@@ -1,6 +1,7 @@
 package com.avoqado.pos.tables.data
 
 import com.avoqado.pos.core.data.local.PayloadCache
+import com.avoqado.pos.core.data.local.database.CachedPayloadDao
 import com.avoqado.pos.core.data.network.ApiService
 import com.avoqado.pos.core.data.sync.SyncOutbox
 import io.mockk.coEvery
@@ -21,9 +22,11 @@ class CuentaCanceladaEnLineaTest {
     private val api = mockk<ApiService>()
     private val cola = mockk<SyncOutbox>(relaxed = true)
     private val carpeta = Files.createTempDirectory("cancelada").toFile()
-    private val repo = TableServiceRepository(api, PayloadCache(mockk(relaxed = true)), cola, TableSession(), mockk(relaxed = true),
+    private val sesion = TableSession()
+    private val guardado = mockk<CachedPayloadDao>(relaxed = true).also { dao -> coEvery { dao.get(any()) } returns null }
+    private val repo = TableServiceRepository(api, PayloadCache(guardado), cola, sesion, mockk(relaxed = true),
         TableRoundDraftStore(carpeta), coloresDeMesaEnMemoria())
-    private val uno = listOf("i1")
+    private val uno = listOf(OrderDetailItem("i1"))
     @After fun limpiar() { carpeta.deleteRecursively() }
 
     @Test fun `lo que el SERVIDOR confirma en linea queda anotado`() = runTest {
@@ -50,8 +53,12 @@ class CuentaCanceladaEnLineaTest {
         coEvery { api.cancelOrderEsperando(any(), any(), any(), any(), any()) } returns CancelacionDeCuenta(success = false)
 
         assertTrue(repo.cancelOrder("v", "o", "Error").isSuccess)
+        // Separar por la cola guarda la cuenta nueva en su mesa: hacen falta el plano y la cuenta abierta (hz:14c40593:D4).
+        coEvery { api.getTables("v") } returns TablesResponse(data = listOf(DiningTable("m", "1", openOrders = listOf(OpenCheckSummary("o")))))
+        repo.refresh("v").getOrThrow()
+        sesion.start(TableSession.Active("m", "1", null, "o", "1", 1, 0, TableSession.Mode.ORDERING))
         assertTrue(repo.splitOrder("v", "o", uno, "k1").isSuccess)
-        assertTrue(repo.splitOrder("v", "o", listOf("sync:r1:0"), "k2").isSuccess)
+        assertTrue(repo.splitOrder("v", "o", listOf(OrderDetailItem("sync:r1:0")), "k2").isSuccess)
         assertTrue(repo.splitOrderBySeat("v", "o", listOf(1)).isFailure)
         assertTrue(repo.cancelarEnLinea("v", "o", "Error").isFailure)
 

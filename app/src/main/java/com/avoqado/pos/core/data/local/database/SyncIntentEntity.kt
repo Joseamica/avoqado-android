@@ -291,11 +291,11 @@ interface SyncIntentDao {
     /**
      * D16 (hz:0c7658c1:D16): abrir una mesa sin red es UNA escritura. La fila `OPEN_TABLE` y la tarjeta del plano guardado
      * ([tarjeta], `cached_payloads`) entran juntas o ninguna: si la app muere a la mitad, no queda una apertura en la cola con la
-     * mesa libre en el plano.
+     * mesa libre en el plano. Separar sin red (`SPLIT_ORDER`, hz:14c40593:D4) también crea una cuenta: igual.
      */
     @androidx.room.Transaction
     suspend fun insertWithNextSeqYTarjeta(entity: SyncIntentEntity, tarjeta: CachedPayloadEntity): Long {
-        require(entity.type == "OPEN_TABLE")
+        require(entity.type in com.avoqado.pos.core.data.sync.SyncOutbox.CREAN_CUENTA)
         val seq = insertWithNextSeqTransactionQ16(entity)
         savePreparationSnapshots(listOf(tarjeta))
         return seq

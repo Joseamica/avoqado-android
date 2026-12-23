@@ -4235,7 +4235,7 @@ internal fun SplitCheckDialog(
 internal fun articulosEnElSubtotal(check: OrderDetail?): Int = check?.items.orEmpty().sumOf { it.quantity }
 
 internal fun textoSubtotalDeMesa(check:OrderDetail?):String {
-    if(check==null) return "Por confirmar"
+    if(check==null || check.importePorConfirmar) return "Por confirmar"
     val cents=check.let {
         val sub=kotlin.math.round(it.subtotal*100).toInt()
         if(sub>0) sub else kotlin.math.round(it.total*100).toInt()

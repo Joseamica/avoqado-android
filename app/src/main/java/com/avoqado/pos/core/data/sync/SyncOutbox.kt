@@ -33,6 +33,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import java.util.UUID
 import javax.inject.Inject
@@ -55,6 +56,8 @@ data class FilaDeLaOrden(
     val importeCents: Int?,
     val seq: Long = 0,
     val requiereRevision: Boolean = false,
+    /** hz:14c40593:D4: en un `SPLIT_ORDER`, la llave de la cuenta que se separó. */
+    val cuentaSeparada: String? = null,
 )
 
 /**
@@ -368,10 +371,10 @@ class SyncOutbox @Inject constructor(
         cashTenderedCents: Int? = null, changeCents: Int? = null, splitType: String? = null,
         /** Mesa cobrada sin red: el saldo que el aparato espera tras este cobro (`ConciliacionDelCobro`). */
         restanteEsperadoCents: Int? = null,
-        /** D16: la tarjeta del plano que se guarda en la MISMA transacción que este `OPEN_TABLE` (nunca una sin la otra). */
+        /** D16: la tarjeta del plano que se guarda en la MISMA transacción que este `OPEN_TABLE` o `SPLIT_ORDER` (nunca una sin la otra). */
         tarjetaDelPlano: com.avoqado.pos.core.data.local.database.CachedPayloadEntity? = null,
     ): String {
-        require(tarjetaDelPlano == null || (type == SyncIntentTypes.OPEN_TABLE && !retenido && tarjetaDelPlano.venueId == venueId))
+        require(tarjetaDelPlano == null || (type in CREAN_CUENTA && !retenido && tarjetaDelPlano.venueId == venueId))
         val actor = secureStorage.userId
         if (type == SyncIntentTypes.KDS_ITEM_PROGRESS) {
             check(!actor.isNullOrBlank() && actor == expectedActorStaffId && secureStorage.venueId == venueId) {
@@ -722,20 +725,20 @@ class SyncOutbox @Inject constructor(
                             if (activeVenueId == venueId) _acks.emit(ack.copy(contextoDeSesion = contextoDeSesion))
                             break
                         }
-                        if (ack.isAcked && row.type == SyncIntentTypes.OPEN_TABLE) {
+                        if (ack.isAcked && row.type in CREAN_CUENTA) {
+                            // La llave con que este aparato nombró a la cuenta que nace con esta fila.
+                            val llave = if (row.type == SyncIntentTypes.OPEN_TABLE) "localOrderId" else "newLocalOrderId"
                             try {
-                                val payload = json.decodeFromString(JsonObject.serializer(), row.payloadJson)
-                                if (payload["localOrderId"] != null || ack.result?.get("localOrderId") != null) {
-                                    val local = (ack.result?.get("localOrderId") as? kotlinx.serialization.json.JsonPrimitive)?.content
-                                    val order = (ack.result?.get("orderId") as? kotlinx.serialization.json.JsonPrimitive)?.content
-                                    require(!local.isNullOrBlank() && !order.isNullOrBlank() && payload["localOrderId"] == ack.result?.get("localOrderId"))
-                                    tableDrafts.promote(row.venueId, local, order)
-                                }
+                                val suya = json.decodeFromString(JsonObject.serializer(), row.payloadJson)[llave]
+                                val nacida = cuentaNacida(ack.result)?.takeIf { it.local == (suya as? JsonPrimitive)?.content }
+                                // Una apertura sin su liga no se da por hecha. Una separación sí: detenerla detendría la cola entera.
+                                require(nacida != null || row.type != SyncIntentTypes.OPEN_TABLE || (suya == null && ack.result?.get(llave) == null))
+                                nacida?.let { tableDrafts.promote(row.venueId, it.local, it.real) }
                             } catch (e: Exception) {
                                 val message = "No se pudo recuperar la cuenta guardada. No se borró; se intentará de nuevo."
                                 dao.resolve(ack.id, SyncIntentEntity.STATUS_PENDING, LOCAL_DRAFT_RECOVERY_FAILED, message, null)
-                                val localRef = runCatching { json.decodeFromString(JsonObject.serializer(), row.payloadJson)["localOrderId"] }.getOrNull()
-                                val recoveryResult = JsonObject((ack.result ?: JsonObject(emptyMap())) + listOfNotNull(localRef?.let { "localOrderId" to it }).toMap())
+                                val localRef = runCatching { json.decodeFromString(JsonObject.serializer(), row.payloadJson)[llave] }.getOrNull()
+                                val recoveryResult = JsonObject((ack.result ?: JsonObject(emptyMap())) + listOfNotNull(localRef?.let { llave to it }).toMap())
                                 if (activeVenueId == venueId) _acks.emit(ack.copy(status = "RETRY", errorCode = LOCAL_DRAFT_RECOVERY_FAILED, message = message, result = recoveryResult, contextoDeSesion = contextoDeSesion))
                                 Log.e(TAG, "No se pudo guardar el cambio de identidad de la mesa", e)
                                 sawRetry = true
@@ -996,7 +999,7 @@ class SyncOutbox @Inject constructor(
         val expanded = conAlias(venueId, ids, filas.map { it.payloadJson })
         filas.filter { !it.type.liberaLaMesa() && tocaLaOrden(it.payloadJson, expanded) }.map {
             FilaDeLaOrden(it.id, it.type, it.status, if (it.type == TIPO_PAGO_EN_EFECTIVO) importeDelEfectivo(it.payloadJson) else null,
-                requiereRevision = it.q15Reason != null)
+                requiereRevision = it.q15Reason != null, cuentaSeparada = if (it.type == "SPLIT_ORDER") cuentaSeparada(it.payloadJson) else null)
         }
     }
 
@@ -1124,6 +1127,9 @@ class SyncOutbox @Inject constructor(
         private fun esSeparacion(tipo: String, payloadJson: String): Boolean = tipo == "SPLIT_ORDER" || tipo == "MERGE_ORDERS" &&
             runCatching { (Json.parseToJsonElement(payloadJson) as JsonObject)["deshacerSeparacion"] == JsonPrimitive(true) }.getOrDefault(true)
 
+        private fun cuentaSeparada(payloadJson: String): String? =
+            runCatching { ((Json.parseToJsonElement(payloadJson) as JsonObject)["newLocalOrderId"] as? JsonPrimitive)?.contentOrNull }.getOrNull()
+
         internal fun tocaLaOrden(payloadJson: String, ids: Set<String>): Boolean {
             fun contieneId(value: JsonElement): Boolean = when (value) {
                 is JsonObject -> value.values.any(::contieneId)
@@ -1141,6 +1147,8 @@ class SyncOutbox @Inject constructor(
          */
         internal val TIPOS_QUE_NO_TOCAN_LA_FOTO = setOf(SyncIntentTypes.ADD_ITEMS, SyncIntentTypes.PAY_CASH,
             SyncIntentTypes.KDS_ITEM_PROGRESS, SyncIntentTypes.KDS_TICKET_MARK, "CLEAR_TABLE")
+        /** Lo que hace nacer una cuenta en este aparato: su fila y su tarjeta del plano se guardan juntas y su acuse le da su id del SERVIDOR. */
+        internal val CREAN_CUENTA = setOf(SyncIntentTypes.OPEN_TABLE, "SPLIT_ORDER")
         /** hz:ddfcd1d0:D5: lo que crea o cobra una venta. Una sucursal que no vende no lo encola. */
         internal val TIPOS_DE_VENTA = setOf(SyncIntentTypes.OPEN_TABLE, SyncIntentTypes.ADD_ITEMS, SyncIntentTypes.PAY_CASH)
         /** El tipo de intent que MUEVE DINERO EN EFECTIVO. Espejo exacto del `SyncIntentType` del server. */

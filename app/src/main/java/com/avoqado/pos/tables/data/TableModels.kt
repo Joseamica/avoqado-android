@@ -556,7 +556,16 @@ data class OrderDetail(
     /** Permisos 4e-2 (hz:1c2e2347:D7), aditivo: lo cobrado con tarjetas de regalo vivas (importe + propina, centavos). Es el tope del PIN de
      *  «Regresar el saldo y cancelar». null = SERVIDOR viejo: sin tope no se ofrece con el PIN. */
     val saldoConTarjetasCents: Long? = null,
+    /** hz:14c40593:D4, aditivo: la cuenta de la que se separó ésta. null = de ninguna, o un SERVIDOR que no lo dice. */
+    val separadaDe: CuentaDeOrigen? = null,
+    /** hz:14c40593:D4, sólo de este aparato: de la cuenta se fueron productos y falta la parte de alguno: su importe no se enseña. */
+    val importePorConfirmar: Boolean = false,
+    /** hz:14c40593:D4, sólo de este aparato: las partes de sus renglones ya traen su descuento, su servicio y su IVA (`soloEstos`). */
+    val conAjustes: Boolean = false,
 )
+
+@Serializable
+data class CuentaDeOrigen(val orderId: String, val orderNumber: String = "")
 
 @Serializable
 data class PreBillBalance(

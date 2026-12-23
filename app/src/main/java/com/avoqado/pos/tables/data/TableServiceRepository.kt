@@ -85,12 +85,14 @@ class TableServiceRepository @Inject constructor(
         offlineValue: T,
         /** hz:6d7988af:D4: el id del intent; quien mandó una llave en el POST pasa la MISMA, para que el SERVIDOR reconozca el reenvío. */
         id: String = java.util.UUID.randomUUID().toString(),
+        /** hz:14c40593:D4: separar guarda la cuenta nueva junto con su fila ([guardarSeparacion]). */
+        encolar: suspend (kotlinx.serialization.json.JsonObject) -> Unit = { syncOutbox.enqueue(venueId, type, it, id = id) },
         payload: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit,
     ): Result<T> = recoverCatching { e ->
         // hz:a3cf9914:D28: lo que se reenvió con el PIN del gerente y perdió la respuesta no se encola: la cola lo subiría sin el PIN, y
         // el SERVIDOR quizá ya lo hizo. Sube tal cual y la pantalla dice «No se pudo confirmar».
         if (!isNetworkError(e) || e.sinConfirmarTrasAutorizar()) throw e
-        syncOutbox.enqueue(venueId, type, kotlinx.serialization.json.buildJsonObject(payload), id = id)
+        encolar(kotlinx.serialization.json.buildJsonObject(payload))
         Log.w(TAG, "📴 $type sin red — encolado al outbox")
         offlineValue
     }
@@ -567,6 +569,12 @@ class TableServiceRepository @Inject constructor(
         val tables = _tables.value.map { table ->
             if (table.id != tableId) table else table.copy(status = "OCCUPIED", openOrders = table.openOrders.filterNot { it.id == check.id } + check)
         }
+        guardarPlano(venueId, tables, encolarCon)
+    }
+
+    /** Guarda y pinta el plano, siempre con [floorWrites] tomado; con [encolarCon], en la misma escritura que una fila de la cola. */
+    private suspend fun guardarPlano(venueId: String, tables: List<DiningTable>,
+        encolarCon: (suspend (com.avoqado.pos.core.data.local.database.CachedPayloadEntity) -> Unit)?) {
         val json = cacheJson.encodeToString(TablesCacheBlob.serializer(), TablesCacheBlob(tables, _ownership.value.enforced, _ownership.value.staffId,
             _ownership.value.canManageAll, tablesVersion, floorPlanVersionFromTables, liberadas, servidorConVisitaNueva, ultimaConfirmadaVista))
         if (encolarCon != null) kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
@@ -1078,20 +1086,83 @@ class TableServiceRepository @Inject constructor(
     }.onFailure { Log.e(TAG, "❌ splitOrderBySeat failed: ${it.message}") }
 
     /**
+     * hz:14c40593:D4 · Separar por la cola: la cuenta [nueva] existe en este aparato hasta que su separación suba. En orden:
+     *  1. su borrador, con los renglones que se lleva; sin fila ni se enseña ni se cobra;
+     *  2. en UNA escritura, la fila y el plano: su tarjeta y la original ya sin lo que se fue (si no, la mesa lo sumaría dos veces);
+     *  3. la original deja de enseñarlo ([seFueron]).
+     */
+    private suspend fun guardarSeparacion(venueId: String, orderId: String, nueva: String, renglones: List<OrderDetailItem>,
+        payload: kotlinx.serialization.json.JsonObject) = kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+        val autor = secureStorage.userId
+        val sesion = tableSession.current()?.takeIf { orderId in it.idsDeLaOrden } ?: error("La cuenta cambió. Vuelve a abrirla.")
+        val (original, borrador) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { draftStore.loadResolved(venueId, orderId) }
+        val leida = borrador.cachedCheck ?: OrderDetail(original)
+        val suyas = sesion.idsDeLaOrden + original
+        val origen = _tables.value.firstOrNull { it.id == sesion.tableId }?.openOrders?.firstOrNull { it.id in suyas }
+        val folio = syncOutbox.nextLocalFolio(venueId)
+        // Hereda mesero y comensales; el cliente y la nota no, igual que en el SERVIDOR (el nombre, sólo si es el de la cuenta de barra).
+        // Sin `version`: ésta no salió de ninguna lectura del SERVIDOR.
+        val cheque = com.avoqado.pos.tables.domain.soloEstos(OrderDetail(nueva, orderNumber = folio, status = leida.status,
+            paymentStatus = leida.paymentStatus, customerName = leida.customerName.takeIf { sesion.esFicha }, covers = leida.covers ?: origen?.covers,
+            orderType = leida.orderType, discountAmount = leida.discountAmount, discounts = leida.discounts,
+            serviceChargeAmount = leida.serviceChargeAmount, serviceCharges = leida.serviceCharges, waiter = leida.waiter,
+            promotions = leida.promotions, addedTaxAmount = leida.addedTaxAmount, conAjustes = leida.conAjustes), renglones)
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            draftStore.save(venueId, nueva, emptyList(), emptyMap(), cachedCheck = cheque, separadaDe = original)
+        }
+        // La tarjeta de la original trae lo que el aparato leyó del SERVIDOR, no sus rondas «Por sincronizar».
+        val contados = renglones.filter { r -> leida.items.any { it.id == r.id } }
+        val seVa = com.avoqado.pos.tables.domain.soloEstos(leida, contados)
+        fun sinLoQueSeVa(total: Double) = Math.round(maxOf(0.0, total - seVa.total) * 100) / 100.0
+        val ahora = java.time.Instant.now().toString()
+        val tarjeta = OpenCheckSummary(nueva, folio, cheque.covers, cheque.total, renglones.size, name = sesion.nombreDeCuenta.takeIf { sesion.esFicha },
+            waiterId = origen?.waiterId ?: leida.waiter?.id, waiterName = origen?.waiterName ?: leida.waiter?.name,
+            createdAt = ahora.takeIf { sesion.esFicha }, isProvisional = true, abiertaLocalEn = ahora)
+        floorWrites.withLock {
+            check(loadedVenueId == venueId) { "La sucursal cambió" }
+            check(_tables.value.any { it.id == sesion.tableId }) { "No se pudo guardar la mesa en este aparato" }
+            val tables = _tables.value.map { mesa ->
+                if (mesa.id != sesion.tableId) mesa else mesa.copy(status = "OCCUPIED",
+                    openOrders = mesa.openOrders.map { if (it.id !in suyas) it else
+                        it.copy(total = sinLoQueSeVa(it.total), itemCount = maxOf(0, it.itemCount - contados.size), saldo = null) } + tarjeta,
+                    currentOrder = mesa.currentOrder?.let { o -> if (o.id !in suyas) o else o.copy(total = sinLoQueSeVa(o.total),
+                        itemCount = maxOf(0, o.itemCount - contados.size), items = o.items.filterNot { i -> contados.any { it.id == i.id } }) })
+            }
+            guardarPlano(venueId, tables) { fila ->
+                syncOutbox.enqueue(venueId, "SPLIT_ORDER", payload, expectedActorStaffId = autor, tarjetaDelPlano = fila)
+            }
+        }
+        seFueron(venueId, orderId, nueva, renglones)
+    }
+
+    /** Lo que se fue a la cuenta [nueva] deja de enseñarse en [orderId]. Si el disco no deja, la siguiente lectura del SERVIDOR lo corrige. */
+    private suspend fun seFueron(venueId: String, orderId: String, nueva: String, renglones: List<OrderDetailItem>) {
+        val refs = renglones.flatMapTo(mutableSetOf()) { listOfNotNull(it.id, it.externalId) }
+        runCatching {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable + kotlinx.coroutines.Dispatchers.IO) {
+                draftStore.cambiarSeparados(venueId, orderId) { it + (nueva to refs) }
+            }
+        }.onFailure { Log.e(TAG, "❌ No se guardó lo que se fue de la cuenta: ${it.message}") }
+    }
+
+    /**
      * Separa artículos en una cuenta NUEVA de la misma mesa (Square). hz:14c40593:D4: [newLocalOrderId] es la llave de la cuenta nueva, la
      * misma por HTTP y por la cola: si la directa sí entró y se perdió la respuesta, el SERVIDOR reconoce el reenvío y no crea otra; y un
      * cobro posterior sobre ella aterriza ahí y no en la original (igual que abrir mesa). Si la original tiene trabajo en la cola, va
      * detrás de él ([envioDe], como [mergeOrders]).
      */
-    suspend fun splitOrder(venueId: String, orderId: String, itemIds: List<String>, newLocalOrderId: String): Result<Separada> {
+    suspend fun splitOrder(venueId: String, orderId: String, renglones: List<OrderDetailItem>, newLocalOrderId: String): Result<Separada> {
+        val itemIds = renglones.map { it.id }
         val origen = envioDe(venueId, orderId)
         return runCatching {
             // Un producto «Por sincronizar» sólo tiene la llave de su ronda, y la directa sólo conoce ids del SERVIDOR.
             if (origen.porCola || itemIds.any(RondaConLlave::esLlave)) throw PorLaCola()
             val creada = apiService.splitOrder(venueId, origen.id, SplitOrderRequest(itemIds, newLocalOrderId)).data?.created
             syncOutbox.anotarHechoEnLinea(venueId, "SPLIT_ORDER", origen.id)
+            seFueron(venueId, origen.id, newLocalOrderId, renglones)
             Separada(Aplicado.AHORA, creada)
-        }.orQueueOffline(venueId, "SPLIT_ORDER", Separada(Aplicado.AL_SINCRONIZAR)) {
+        }.orQueueOffline(venueId, "SPLIT_ORDER", Separada(Aplicado.AL_SINCRONIZAR),
+            encolar = { guardarSeparacion(venueId, orderId, newLocalOrderId, renglones, it) }) {
             put(if (origen.local) "localOrderId" else "orderId", kotlinx.serialization.json.JsonPrimitive(origen.id))
             put("itemRefs", kotlinx.serialization.json.buildJsonArray {
                 itemIds.forEach { id ->

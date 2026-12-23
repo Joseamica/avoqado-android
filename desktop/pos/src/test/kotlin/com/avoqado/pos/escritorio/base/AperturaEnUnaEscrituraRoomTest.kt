@@ -26,7 +26,7 @@ class AperturaEnUnaEscrituraRoomTest {
 
     @AfterTest fun cerrar() { runCatching { db.close() }; carpeta.toFile().deleteRecursively() }
 
-    private fun intent(id: String) = SyncIntentEntity(id = id, venueId = "FULLTEST-v", seq = 0, type = "OPEN_TABLE",
+    private fun intent(id: String, tipo: String = "OPEN_TABLE") = SyncIntentEntity(id = id, venueId = "FULLTEST-v", seq = 0, type = tipo,
         payloadJson = """{"tableId":"m1","covers":2,"localOrderId":"l-$id"}""")
     private fun tarjeta(json: String) = CachedPayloadEntity("tables:FULLTEST-v", "FULLTEST-v", json, 1L)
 
@@ -38,12 +38,22 @@ class AperturaEnUnaEscrituraRoomTest {
         assertEquals("""{"ocupada":"m1"}""", db.cachedPayloadDao().get("tables:FULLTEST-v")?.json)
     }
 
-    @Test fun siLaTarjetaNoEntraTampocoQuedaLaFila() = runBlocking {
+    /** hz:14c40593:D4: separar sin red también crea una cuenta en este aparato: su fila y su tarjeta, juntas o ninguna. */
+    @Test fun unaSeparacionLlevaSuTarjetaIgualQueUnaApertura() = runBlocking {
+        db.syncIntentDao().insertWithNextSeqYTarjeta(intent("s1", "SPLIT_ORDER"), tarjeta("""{"cuentas":2}"""))
+        assertEquals("SPLIT_ORDER", db.syncIntentDao().findById("s1")?.type)
+        assertEquals("""{"cuentas":2}""", db.cachedPayloadDao().get("tables:FULLTEST-v")?.json)
+        siLaTarjetaNoEntraNoQuedaLaFila("SPLIT_ORDER")
+    }
+
+    @Test fun siLaTarjetaNoEntraTampocoQuedaLaFila() = siLaTarjetaNoEntraNoQuedaLaFila("OPEN_TABLE")
+
+    private fun siLaTarjetaNoEntraNoQuedaLaFila(tipo: String) = runBlocking {
         db.cachedPayloadDao().upsert(tarjeta("""{"libre":"m1"}""")) // el plano guardado de antes del toque
         sql("CREATE TRIGGER muere BEFORE INSERT ON cached_payloads BEGIN SELECT RAISE(ABORT, 'muere a la mitad'); END")
         sql("CREATE TRIGGER muere2 BEFORE UPDATE ON cached_payloads BEGIN SELECT RAISE(ABORT, 'muere a la mitad'); END")
-        assertFailsWith<Exception> { db.syncIntentDao().insertWithNextSeqYTarjeta(intent("i2"), tarjeta("""{"ocupada":"m1"}""")) }
-        assertNull(db.syncIntentDao().findById("i2"), "la fila OPEN_TABLE se deshizo con la tarjeta")
+        assertFailsWith<Exception> { db.syncIntentDao().insertWithNextSeqYTarjeta(intent("i2", tipo), tarjeta("""{"ocupada":"m1"}""")) }
+        assertNull(db.syncIntentDao().findById("i2"), "la fila $tipo se deshizo con la tarjeta")
         assertEquals("""{"libre":"m1"}""", db.cachedPayloadDao().get("tables:FULLTEST-v")?.json, "el plano sigue como antes del toque")
     }
 }

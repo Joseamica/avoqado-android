@@ -5,7 +5,6 @@ import android.content.SharedPreferences
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
 import com.avoqado.pos.core.data.local.PayloadCache
-import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.local.database.CachedPayloadDao
 import com.avoqado.pos.core.data.local.database.CachedPayloadEntity
 import com.avoqado.pos.core.data.local.database.FilaConSecuencia
@@ -19,6 +18,9 @@ import com.avoqado.pos.core.data.local.database.SyncIntentEntity.Companion.STATU
 import com.avoqado.pos.core.data.local.database.SyncIntentEntity.Companion.STATUS_REJECTED
 import com.avoqado.pos.core.data.local.database.SyncIntentPayload
 import com.avoqado.pos.core.data.network.ApiService
+import com.avoqado.pos.core.data.sync.SyncAck
+import com.avoqado.pos.core.data.sync.SyncIntentsRequest
+import com.avoqado.pos.core.data.sync.SyncIntentsResponse
 import com.avoqado.pos.core.data.sync.SyncOutbox
 import com.avoqado.pos.core.data.sync.vincularCallFixtureQ16
 import com.avoqado.pos.core.util.ConnectivityMonitor
@@ -35,6 +37,7 @@ import com.avoqado.pos.tables.data.PreBillBalance
 import com.avoqado.pos.tables.data.TableRoundDraftStore
 import com.avoqado.pos.tables.data.TableServiceRepository
 import com.avoqado.pos.tables.data.TableSession
+import com.avoqado.pos.tables.data.TableSyncCoordinator
 import com.avoqado.pos.tables.data.TableWaiter
 import com.avoqado.pos.tables.data.TablesResponse
 import com.avoqado.pos.tables.data.coloresDeMesaEnMemoria
@@ -50,16 +53,17 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.runCurrent
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
@@ -176,6 +180,8 @@ internal class DiscoDeLaTablet(resto: SyncIntentDao = mockk(relaxed = true)) : S
     override suspend fun pendingPayloads(venueId: String, type: String) =
         de(venueId, STATUS_PENDING).filter { it.type == type }.map { SyncIntentPayload(it.payloadJson, it.createdAt, it.id, it.q15Reason) }
     override fun observarEstado(id: String): Flow<String?> = enDisco.map { todas -> todas.firstOrNull { it.id == id }?.status }.distinctUntilChanged()
+    override suspend fun preparationStatusesSql(venueId: String, ids: List<String>) = filas.filter { it.venueId == venueId && it.id in ids }
+    override suspend fun preparationStatuses(venueId: String, ids: List<String>) = super<SyncIntentDao>.preparationStatuses(venueId, ids)
 }
 
 /** `cached_payloads` del mismo disco: el plano guardado, que `savePreparationSnapshots` escribe junto con su fila. */
@@ -194,6 +200,8 @@ internal class GuardadoDeLaTablet(private val disco: DiscoDeLaTablet, resto: Cac
  * [api] es estricta: una petición que la prueba no contesta no pasa por buena.
  */
 internal class TabletaDePrueba {
+    /** El hilo principal de la prueba (su `MainDispatcherRule`): en él vive la pantalla. */
+    val hilo = StandardTestDispatcher()
     private val carpeta: File = Files.createTempDirectory("separar").toFile()
     val disco = DiscoDeLaTablet()
     private val guardado = GuardadoDeLaTablet(disco)
@@ -202,7 +210,8 @@ internal class TabletaDePrueba {
     /** Lo que el SERVIDOR contesta al leer cada cuenta y el plano (con red). */
     val cuentas = ConcurrentHashMap<String, OrderDetail>()
     @Volatile var plano: List<DiningTable> = planoConMesa4()
-    val storage = mockk<SecureStorage>(relaxed = true)
+    /** Uno solo para la pantalla, el repositorio y la cola, como en la app: la cola revisa que quien guarda siga siendo quien está. */
+    val storage = coloresDeMesaEnMemoria()
     private val red = mockk<ConnectivityMonitor>(relaxed = true)
     private val cajon = mockk<CashDrawerRepository>(relaxed = true)
     private val contexto = mockk<Context>(relaxed = true)
@@ -233,6 +242,9 @@ internal class TabletaDePrueba {
         coEvery { api.getOrderDetail(SUCURSAL, any()) } answers { val cual = secondArg<String>(); enLinea { OrderDetailResponse(order = cuentas[cual]) } }
         coEvery { api.getOrderDetailEnSegundoPlano(SUCURSAL, any()) } answers { val cual = secondArg<String>(); enLinea { OrderDetailResponse(order = cuentas[cual]) } }
         coEvery { api.getTables(SUCURSAL) } answers { enLinea { TablesResponse(data = plano) } }
+        // Lo que el MESERO hace sin red no llega; con red, cada prueba dice qué contesta el SERVIDOR.
+        coEvery { api.splitOrder(SUCURSAL, any(), any()) } answers { enLinea { error("La prueba no dijo qué contesta el SERVIDOR al separar") } }
+        coEvery { api.addOrderItems(SUCURSAL, any(), any()) } answers { enLinea { error("La prueba no dijo qué contesta el SERVIDOR a la ronda") } }
         encender()
     }
 
@@ -247,7 +259,8 @@ internal class TabletaDePrueba {
         val trabajo = SupervisorJob().also { trabajos += it }
         cola.usarContextoDeSincronizacion(Dispatchers.IO + trabajo)
         colas += cola
-        repo = TableServiceRepository(api, PayloadCache(guardado), cola, sesion, mockk(relaxed = true), borradores, coloresDeMesaEnMemoria())
+        repo = TableServiceRepository(api, PayloadCache(guardado), cola, sesion, mockk(relaxed = true), borradores, storage)
+        TableSyncCoordinator(cola, sesion, repo, storage, disco).start() // al abrir la app, antes de cualquier mesa
     }
 
     fun abrir(cuenta: TableSession.Active) { sesion.start(cuenta) }
@@ -267,6 +280,16 @@ internal class TabletaDePrueba {
     suspend fun encolar(tipo: String, payload: String, id: String = "$tipo-${disco.filas.size}", retenido: Boolean = false): String =
         cola.enqueue(SUCURSAL, tipo, json(payload), id = id, retenido = retenido)
 
+    /** La cola sube de verdad y el SERVIDOR contesta cada fila con [contesta]; con null la deja esperando (RETRY). */
+    fun sincronizar(contesta: (tipo: String, payload: JsonObject) -> SyncAck?) {
+        coEvery { api.syncIntents(SUCURSAL, any(), any()) } answers {
+            val filas = secondArg<SyncIntentsRequest>().intents
+            enLinea { SyncIntentsResponse(data = filas.map { (contesta(it.type, it.payload) ?: SyncAck("", "RETRY")).copy(id = it.id) }) }
+        }
+        conRed.value = true
+        cola.start(SUCURSAL)
+    }
+
     /** Las filas de la cola en su orden: «TIPO ESTADO». */
     fun enLaCola(): List<String> = disco.filas.map { "${it.type} ${it.status}" }
     fun payload(tipo: String): JsonObject = json(disco.filas.last { it.type == tipo }.payloadJson)
@@ -274,8 +297,10 @@ internal class TabletaDePrueba {
     // MARK: Apagar
 
     private fun apagarProcesos() {
-        pantallas.forEach { it.viewModelScope.cancel() }
+        // Lo que la pantalla dejó en disco regresa a su hilo: se espera a que termine antes de que la prueba lo suelte.
+        val cerrando = pantallas.map { it.viewModelScope.coroutineContext.job.apply { cancel() } }
         pantallas.clear()
+        hilo.scheduler.esperarHasta("cerrar la pantalla") { cerrando.all { it.isCompleted } }
         colas.forEach { it.stop() }
         colas.clear()
         runBlocking { trabajos.forEach { it.cancelAndJoin() } }
@@ -290,7 +315,10 @@ internal class TabletaDePrueba {
  * [que]). No avanza el reloj de la prueba: ningún plazo de la app se vence por esperar aquí.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
-internal fun TestScope.esperarHasta(que: String, listo: () -> Boolean) {
+internal fun TestScope.esperarHasta(que: String, listo: () -> Boolean) = testScheduler.esperarHasta(que, listo)
+
+@OptIn(ExperimentalCoroutinesApi::class)
+internal fun TestCoroutineScheduler.esperarHasta(que: String, listo: () -> Boolean) {
     val limite = System.nanoTime() + 10_000_000_000L
     while (true) {
         runCurrent()

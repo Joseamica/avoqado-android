@@ -4,6 +4,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import com.avoqado.pos.core.data.local.database.MAX_SYNC_SEQUENCE
 
@@ -89,3 +90,19 @@ data class SyncIntentsResponse(
     val success: Boolean = true,
     val data: List<SyncAck> = emptyList(),
 )
+
+/** Una cuenta que este aparato creó sin red y el SERVIDOR ya registró: su id [local] ahora es [real]. */
+internal data class CuentaNacida(val local: String, val real: String, val folio: String?, val version: Int)
+
+/**
+ * hz:14c40593:D4: qué cuenta nació con un acuse: la mesa que se abrió sin red (`localOrderId` → `orderId`) o la que se separó
+ * (`newLocalOrderId` → `createdOrderId`). null = ninguna.
+ */
+internal fun cuentaNacida(result: JsonObject?): CuentaNacida? {
+    fun texto(campo: String) = (result?.get(campo) as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+    fun nacida(local: String, real: String, folio: String, version: String): CuentaNacida? {
+        return CuentaNacida(texto(local) ?: return null, texto(real) ?: return null, texto(folio), texto(version)?.toIntOrNull() ?: 1)
+    }
+    return nacida("newLocalOrderId", "createdOrderId", "createdOrderNumber", "createdVersion")
+        ?: nacida("localOrderId", "orderId", "orderNumber", "version")
+}
