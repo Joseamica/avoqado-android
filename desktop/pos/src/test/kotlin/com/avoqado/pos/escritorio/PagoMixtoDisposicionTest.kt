@@ -140,15 +140,15 @@ class PagoMixtoDisposicionTest {
         onAllNodesWithText("Cobros por servicio").assertCountEquals(0)
     }
 
-    // hz:c17d3715:D2 (auditoría r1 #1): la columna de una tableta chica, con dos abonos con propina. Los renglones nuevos los cede Pagos.
+    // hz:c17d3715:D2 (auditoría r1 #1): la columna de una tableta chica con abonos que llenan «Pagos». Los renglones nuevos los cede Pagos.
     @Test fun `el descuento y el cargo no recortan el Total ni la lista en una tableta chica`() = runComposeUiTest {
-        val pagos = listOf(1, 2).map { PagoDeLaCuenta("pago-$it", "Efectivo", 5_000, 500, recibidoCents = 10_000, cambioCents = 5_000, esEfectivo = true) }
+        val pagos = (1..5).map { PagoDeLaCuenta("pago-$it", "Efectivo", 5_000, 500, recibidoCents = 10_000, cambioCents = 5_000, esEfectivo = true) }
         val ajustes = mutableStateOf(emptyList<AjusteDeLaCuenta>())
         setContent {
             MaterialTheme {
-                Box(Modifier.size(350.dp, 436.dp)) {
+                Box(Modifier.size(350.dp, 400.dp)) {
                     PagosDelCobro(
-                        EstadoDeLaCuenta(24_100, 10_000, 14_100, 1_000, false, pagos, ajustes = ajustes.value),
+                        EstadoDeLaCuenta(27_500, 25_000, 2_500, 2_500, false, pagos, ajustes = ajustes.value),
                         onPropina = {}, items = List(7) { PaymentItem("Taco $it", 1, 3_000, 3_000) }, acotada = true,
                     )
                 }
