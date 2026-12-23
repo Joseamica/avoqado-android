@@ -48,7 +48,7 @@ class CashDrawerSelloDeLaPasadaTest {
     private fun cliente(pedidas: MutableList<Request>, falla: () -> IOException = { IOException("sin red") }): OkHttpClient = mockk {
         every { newCall(any()) } answers {
             pedidas += firstArg<Request>()
-            mockk<Call> { every { execute() } throws falla() }
+            llamadaFalsa { every { execute() } throws falla() }
         }
     }
 

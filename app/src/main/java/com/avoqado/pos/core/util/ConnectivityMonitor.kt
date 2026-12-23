@@ -101,6 +101,20 @@ class ConnectivityMonitor @Inject constructor(
         ultimaSinRespuestaMs = System.nanoTime() / 1_000_000
     }
 
+    /**
+     * D9 (hz:ca384958): la llave de la venta cuya cajera tocó «Reintentar». `RendirseRapido` deja salir a la red las peticiones de
+     * ESA venta (crear la orden y registrar el efectivo, que viajan con [com.avoqado.pos.core.data.network.RendirseRapido.LLAVE]) aunque
+     * recuerde que nadie contestaba; las demás (otra venta, abrir mesa) siguen rindiéndose rápido. Un solo lugar: el siguiente
+     * «Reintentar» lo reemplaza. Va por llave y no por hora para que ninguna otra noticia (un ping que vence, otra petición) le gane.
+     */
+    @Volatile var llaveConReintento: String? = null
+        private set
+
+    /** La cajera pidió intentar otra vez la venta con [llave]. Ver [llaveConReintento]. */
+    fun pedirReintento(llave: String?) {
+        llaveConReintento = llave
+    }
+
     /** Seam de pruebas: la URL del servidor para el ping y la salud. En producción, [ApiConstants.BASE_URL]. */
     @androidx.annotation.VisibleForTesting
     internal var urlBase: String = ApiConstants.BASE_URL
@@ -192,10 +206,16 @@ class ConnectivityMonitor @Inject constructor(
      * a más tardar un plazo después (cada espera de conectar o leer dura ≤ [plazoMs]). Cerrarla desde el hilo de quien pregunta no sirve:
      * `disconnect()` espera el candado de la conexión, que el hilo que lee vuelve a tomar en cada byte.
      */
-    suspend fun elServidorContestaEn(plazoMs: Long): Boolean {
-        if (!_isConnected.value || _sinRespuesta.value) return false
+    suspend fun elServidorContestaEn(
+        plazoMs: Long,
+        /** D13 (hz:ca384958): la cajera tocó «Reintentar»: se pregunta aunque la última se haya quedado sin respuesta. */
+        aunqueNadieContestara: Boolean = false,
+        /** hz:83064746:D4: `false` = sólo pregunta; no prende [isServerReachable] (prenderla despierta a TODAS las colas). */
+        prenderLaBandera: Boolean = true,
+    ): Boolean {
+        if (!_isConnected.value || (_sinRespuesta.value && !aunqueNadieContestara)) return false
         val plazo = PlazoDeLaSalud(plazoMs.toInt())
-        val consulta = scope.async { consultarSalud(plazo) }
+        val consulta = scope.async { consultarSalud(plazo, prenderLaBandera) }
         try {
             return kotlinx.coroutines.withTimeoutOrNull(plazoMs) { consulta.await() } == true
         } finally {
@@ -221,7 +241,7 @@ class ConnectivityMonitor @Inject constructor(
     suspend fun nadieContesta(): Boolean = consultarSalud() == null
 
     /** La salud profunda: true = nuestra API contestó bien · false = alguien contestó, pero no eso · null = nadie contestó (o sin red). */
-    private suspend fun consultarSalud(plazo: PlazoDeLaSalud? = null): Boolean? = kotlinx.coroutines.withContext(Dispatchers.IO) {
+    private suspend fun consultarSalud(plazo: PlazoDeLaSalud? = null, prenderLaBandera: Boolean = true): Boolean? = kotlinx.coroutines.withContext(Dispatchers.IO) {
         if (!_isConnected.value) return@withContext null
         var connection: HttpURLConnection? = null
         var contesto = false // Codex D12 r4 #2: ya llegó un código; si después falla el cuerpo, eso no es «nadie contestó»
@@ -244,7 +264,8 @@ class ConnectivityMonitor @Inject constructor(
             _sinRespuesta.value = false // alguien contestó, aunque sea mal
             val cuerpo = if (code == 200) leerCuerpo(connection, plazo) else null
             val ok = saludContesta(code, connection.contentType, cuerpo)
-            if (ok) reportServerSuccess() else Log.d("📡", "Salud del servidor: $code (${connection.contentType}) — no cuenta")
+            if (!ok) Log.d("📡", "Salud del servidor: $code (${connection.contentType}) — no cuenta")
+            else if (prenderLaBandera) reportServerSuccess()
             ok
         } catch (e: java.io.IOException) {
             Log.d("📡", "Salud del servidor sin respuesta: ${e.message}")
@@ -328,5 +349,8 @@ class ConnectivityMonitor @Inject constructor(
 
         private const val RETRY_INTERVAL_MS = 10_000L
         private const val PING_TIMEOUT_MS = 5_000
+
+        /** hz:83064746:D4: para quien pregunta en segundo plano. Con la red lenta (3 s ± 1 por respuesta) la salud sana tarda más de 3 s. */
+        const val PLAZO_DE_LA_SALUD_DE_FONDO_MS = 10_000L
     }
 }

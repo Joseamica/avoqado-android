@@ -1258,4 +1258,25 @@ class VigilanteDePedidosEnLineaTest {
         assertEquals("Nuevo pedido en línea #W3 (2 por aceptar)", textoDelBanner(listOf("W2", "W3")))
         assertEquals("", textoDelBanner(emptyList()))
     }
+
+    // MARK: - «Se prepara al llegar»: cuenta en la insignia, abre la entrada y NUNCA suena
+
+    @Test
+    fun guardadosNoSuenan() = runTest {
+        val guardados = (1..3).map {
+            com.avoqado.pos.onlineorders.domain.GuardadoParaCaja("g$it", "W${it}AA", "Ana", 8400, emptyList(), null, null, null, null)
+        }
+        val lista = ListaPorPagar(
+            true, false, 30, ConteosPorPagar(0, 0, alLlegar = 3), emptyList(), emptyList(), CursoresPorPagar(null, null), alLlegar = guardados,
+        )
+        val f = armarConFolios(Folios(Result.success(lista)))
+        f.tienePlan = false
+        f.vigilante.onStart(owner); runCurrent()
+        assertEquals(3, f.vigilante.alLlegar.value)
+        assertTrue("la sección se pinta: la entrada se abre sin plan", f.vigilante.hayAlLlegar.value)
+        assertTrue(f.vigilante.hayPedidosAbiertos.value)
+        advanceTimeBy(60_000); runCurrent()
+        assertEquals("un guardado nunca suena", 0, f.sonidos)
+        f.vigilante.onStop(owner)
+    }
 }

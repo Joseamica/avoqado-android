@@ -1,7 +1,11 @@
 package com.avoqado.pos.escritorio.teclado
 
 import android.util.Log
+import com.avoqado.pos.bloqueo.PantallaDelPos
+import com.avoqado.pos.bloqueo.VentanaDelCandadoAbierta
 import com.avoqado.pos.pos.data.LectorHidBus
+import com.avoqado.pos.pos.presentation.scanner.BuscadorConElCursor
+import com.avoqado.pos.giftcards.presentation.AvisosPasajeros
 import java.awt.KeyEventDispatcher
 import java.awt.KeyboardFocusManager
 import java.awt.Window
@@ -21,7 +25,9 @@ import javax.swing.Timer
  * demora de [esperaMs] como mucho.
  *
  * 🔴 Con un campo de texto escribiendo no se toca nada: la pistola teclea ahí como un teclado (el campo manual de
- * «Escanear» y los buscadores dependen de eso).
+ * «Escanear» y los demás buscadores dependen de eso). La excepción es «Buscar» de productos ([BuscadorConElCursor], hz:bddf63f4:D1):
+ * ahí tampoco se retiene nada, sólo se MIRA; si lo escrito resultó ser una ráfaga con su Enter, se regresa la búsqueda a como estaba
+ * y el código entra a la venta. Una ráfaga puede empezar en el campo y acabar retenida, o al revés: un aviso se abrió o se quitó en medio.
  *
  * Todo corre en el hilo de Swing (el despachador de teclas y el Timer). Lógica pura salvo las tres funciones que recibe.
  */
@@ -37,7 +43,10 @@ class LectorDePistola(
     private val largoMinimo: Int = 4,
 ) {
     private val retenidas = mutableListOf<KeyEvent>()
-    private val texto = StringBuilder()
+    private val texto = StringBuilder()               // la ráfaga entera: lo retenido y lo que se fue escribiendo en «Buscar»
+    private var buscar: BuscadorConElCursor.Campo? = null   // el «Buscar» donde cayó parte de la ráfaga…
+    private var antes = ""                                  // …y lo que decía antes de ella
+    private var seMovio = false                             // …y si cambió en algún momento (con todo seleccionado, el mismo código lo deja igual)
     private val abajo = mutableSetOf<Int>()           // retenidas que bajaron y todavía no suben
     private val tragarAlSoltar = mutableSetOf<Int>()  // teclas de un código ya emitido: su «soltar» tampoco llega
     private var tragarTipeoDelFinal = false
@@ -48,9 +57,9 @@ class LectorDePistola(
     private var partida = false
     private var turno = 0
 
-    /** @return true si [e] NO sigue su camino ahora (se retuvo, o era del código). */
-    fun procesar(e: KeyEvent, escribiendo: Boolean): Boolean = when (e.id) {
-        KeyEvent.KEY_PRESSED -> alBajar(e, escribiendo)
+    /** @param buscador «Buscar», si tiene el cursor. @return true si [e] NO sigue su camino ahora (se retuvo, o era del código). */
+    fun procesar(e: KeyEvent, escribiendo: Boolean, buscador: BuscadorConElCursor.Campo? = null): Boolean = when (e.id) {
+        KeyEvent.KEY_PRESSED -> alBajar(e, escribiendo, buscador)
         KeyEvent.KEY_TYPED -> when {
             tragarTipeoDelFinal && e.keyChar in FINALES -> { tragarTipeoDelFinal = false; true }
             retenidas.isEmpty() -> false
@@ -65,11 +74,12 @@ class LectorDePistola(
         else -> false
     }
 
-    private fun alBajar(e: KeyEvent, escribiendo: Boolean): Boolean {
+    private fun alBajar(e: KeyEvent, escribiendo: Boolean, buscador: BuscadorConElCursor.Campo?): Boolean {
         tragarTipeoDelFinal = false
         // La letra ya trae su Shift en los modificadores: un Shift suelto ni parte la ráfaga ni se retiene.
         if (e.keyCode in MODIFICADORES) return false
-        if (escribiendo) {
+        buscar?.let { if (it.texto() != antes) seMovio = true }
+        if (escribiendo && buscador == null) {
             soltar()
             partida = false
             return false
@@ -93,10 +103,15 @@ class LectorDePistola(
         }
         if (esFinal) {
             val codigo = texto.toString().trim()
-            if (retenidas.isEmpty() || !seguida || codigo.length < largoMinimo) {
+            // «Buscar» puede seguir marcado detrás de una ventana con su propio campo: si no cambió en toda la ráfaga, las letras no cayeron en él.
+            val seEscribio = buscar != null && seMovio
+            // En «Buscar» persona y pistola son el mismo teclado: una palabra corta tecleada muy rápido con su Enter no es un disparo (r3 #1).
+            // Tampoco si el catálogo la conoce: una persona rápida que busca «1234» la agregaría sin querer (Codex r5 #2 y #3).
+            if (retenidas.isEmpty() && !seEscribio || !seguida || codigo.length < if (seEscribio) LARGO_EN_BUSCAR else largoMinimo) {
                 soltar()
                 return false
             }
+            if (seEscribio) buscar?.poner(antes)
             tragarAlSoltar += abajo
             tragarAlSoltar += e.keyCode
             tragarTipeoDelFinal = true
@@ -110,7 +125,18 @@ class LectorDePistola(
             soltar()
             return false
         }
-        if (retenidas.isNotEmpty() && !seguida) soltar()
+        if (texto.isNotEmpty() && !seguida) soltar()
+        if (escribiendo) {
+            if (buscar == null) {
+                buscar = buscador
+                antes = buscador!!.texto()
+                seMovio = false
+            }
+            entregar()
+            texto.append(c)
+            ultimaMs = e.`when`
+            return false
+        }
         retenidas += e
         abajo += e.keyCode
         texto.append(c)
@@ -128,10 +154,30 @@ class LectorDePistola(
     /** Ctrl o Alt solos (no los dos: Ctrl+Alt es AltGr, que escribe «@» en teclado español) o la tecla Windows. */
     private fun esAtajo(e: KeyEvent) = e.isControlDown != e.isAltDown || e.isMetaDown
 
+    /**
+     * Bloqueo de pantalla (hz:5e806e4b): con la caja tapada se tira lo retenido SIN entregarlo (ni a la caja ni como código) y el
+     * temporizador pendiente ya no suelta nada.
+     */
+    fun vaciarSinEntregar() {
+        descartar()
+        partida = false
+        tragarTipeoDelFinal = false
+        // El «soltar» pendiente de un código leído antes de taparse (o en el candado) no se come la siguiente tecla de la otra
+        // ventana (hz:4e87da3e:D12, Codex r1 #5).
+        tragarAlSoltar.clear()
+    }
+
     /** Devuelve lo retenido, una sola vez y en su orden. */
     private fun soltar() {
-        val salen = retenidas.toList()
+        entregar()
         descartar()
+    }
+
+    private fun entregar() {
+        val salen = retenidas.toList()
+        turno++
+        retenidas.clear()
+        abajo.clear()
         salen.forEach(reenviar)
     }
 
@@ -139,11 +185,15 @@ class LectorDePistola(
         turno++
         retenidas.clear()
         texto.setLength(0)
+        buscar = null
         abajo.clear()
     }
 
     private companion object {
         val FINALES = setOf('\n', '\r', '\t')
+        // ponytail: en «Buscar» un código de 4 o 5 se queda escrito (la búsqueda lo enseña y se toca). Lo exacto es saber de qué aparato
+        // llega cada tecla (Raw Input de Windows); hacerlo si un negocio con pistola USB y etiquetas cortas lo reporta.
+        const val LARGO_EN_BUSCAR = 6
         val MODIFICADORES = setOf(
             KeyEvent.VK_SHIFT, KeyEvent.VK_CONTROL, KeyEvent.VK_ALT, KeyEvent.VK_ALT_GRAPH, KeyEvent.VK_META,
             KeyEvent.VK_WINDOWS, KeyEvent.VK_CAPS_LOCK, KeyEvent.VK_NUM_LOCK,
@@ -160,6 +210,19 @@ fun emisorDelBus(bus: LectorHidBus): (String) -> Unit {
 }
 
 /**
+ * Qué «Buscar» vigila el lector: el que tiene el cursor, sólo con la pantalla principal enfocada. Con una ventana encima (un diálogo, una
+ * hoja) las teclas son de ella y el lector se porta como antes; con la caja tapada, sólo existe el PIN (Codex r3 #4). PURA.
+ */
+internal fun buscadorParaElLector(tapada: Boolean, capaEncima: Boolean, actual: BuscadorConElCursor.Campo?): BuscadorConElCursor.Campo? =
+    actual.takeUnless { tapada || capaEncima }
+
+/**
+ * A qué ventana le toca el teclado físico: con la caja tapada, sólo a la del candado (la cajera teclea su PIN, hz:4e87da3e:D12); sin
+ * tapar, sólo a la de la caja. Las demás ventanas de la app no pasan por el lector.
+ */
+internal fun leTocaAlLector(tapada: Boolean, deLaCaja: Boolean, delCandado: Boolean): Boolean = if (tapada) delCandado else deLaCaja
+
+/**
  * Engancha [LectorDePistola] a la ventana de la caja con un KeyEventDispatcher de AWT, que ve cada tecla ANTES que Compose.
  * Si algo truena aquí, la tecla sigue su camino: el lector nunca deja al cajero sin teclado.
  */
@@ -170,20 +233,48 @@ object PistolaDeLaVentana {
         desinstalar()
         val focos = KeyboardFocusManager.getCurrentKeyboardFocusManager()
         val lector = LectorDePistola(
-            // La entrega normal de AWT al componente, SIN volver a pasar por este despachador.
-            reenviar = { focos.redispatchEvent(it.component, it) },
-            // Nunca se registra el código (puede ser la tarjeta de un cliente): sólo cuántos caracteres.
-            emitir = { Log.i("Lector", "código leído (${it.length} caracteres)"); emitir(it) },
+            // La entrega normal de AWT al componente, SIN volver a pasar por este despachador. Una tecla que el temporizador suelta
+            // tarde sólo se entrega si su ventana todavía es la que oye el teclado (la caja tapada no recibe nada).
+            reenviar = { if (leToca(it, ventana)) focos.redispatchEvent(it.component, it) },
+            // Nunca se registra el código (puede ser la tarjeta de un cliente): sólo cuántos caracteres. Con la caja tapada se tira:
+            // no llega al cobro ni al PIN del candado (hz:5e806e4b; hz:4e87da3e:D12).
+            emitir = {
+                if (PantallaDelPos.tapada.value) {
+                    Log.i("Lector", "código descartado con la caja tapada (${it.length} caracteres)")
+                } else {
+                    Log.i("Lector", "código leído (${it.length} caracteres)")
+                    emitir(it)
+                }
+            },
             programar = { ms, f -> Timer(ms) { f() }.apply { isRepeats = false }.start() },
         )
+        var tapadaAntes = PantallaDelPos.tapada.value
         despachador = KeyEventDispatcher { e ->
-            val origen = e.component ?: return@KeyEventDispatcher false
-            val deLaCaja = origen === ventana || SwingUtilities.getWindowAncestor(origen) === ventana
+            val tapada = PantallaDelPos.tapada.value
+            // Al taparse o destaparse, lo retenido de antes se tira: no se mezcla con lo que llega a la otra ventana. Un Enter que la
+            // cajera sostiene al destapar sí llega a la caja, como en «Cambiar usuario» (Codex r3: filtrarlo abría casos peores).
+            if (tapada != tapadaAntes) {
+                tapadaAntes = tapada
+                runCatching { lector.vaciarSinEntregar() }
+            }
+            // Bloqueo de pantalla (hz:5e806e4b): con la caja tapada sólo el candado oye el teclado físico; lo de las demás ventanas
+            // se tira. hz:4e87da3e:D12: lo del candado pasa por el lector, que separa la pistola (se tira) de la persona (al PIN).
+            if (!leToca(e, ventana)) return@KeyEventDispatcher tapada
+            // El aviso que se quita solo no tiene el foco: su Esc se atiende aquí, no en la ventana de abajo (Codex r4 #1).
+            if (!tapada && AvisosPasajeros.atenderEsc(e)) return@KeyEventDispatcher true
+            val origen = e.component
             // inputMethodRequests != null = un campo de Compose escribiendo (lo mismo que lee TecladoDeLaVentana).
-            deLaCaja && runCatching { lector.procesar(e, escribiendo = origen.inputMethodRequests != null) }
+            val buscador = buscadorParaElLector(tapada, TecladoDeLaVentana.capaEnfocada() != null, BuscadorConElCursor.actual)
+            runCatching { lector.procesar(e, escribiendo = origen.inputMethodRequests != null, buscador) }
                 .onFailure { Log.w("Lector", "El lector de pistola falló; la tecla sigue su camino", it) }
                 .getOrDefault(false)
         }.also(focos::addKeyEventDispatcher)
+    }
+
+    private fun leToca(e: KeyEvent, caja: Window): Boolean {
+        val origen = e.component ?: return false
+        fun de(ventana: Window?) = ventana != null && (origen === ventana || SwingUtilities.getWindowAncestor(origen) === ventana)
+        return leTocaAlLector(PantallaDelPos.tapada.value, deLaCaja = de(caja), delCandado = de(VentanaDelCandadoAbierta.actual))
     }
 
     fun desinstalar() {

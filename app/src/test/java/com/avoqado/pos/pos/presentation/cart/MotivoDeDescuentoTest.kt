@@ -217,4 +217,28 @@ class MotivoDeDescuentoTest {
         val foto = Json { ignoreUnknownKeys = true }.decodeFromString(com.avoqado.pos.giftcards.domain.FotoDeLaVenta.serializer(), vieja)
         assertNull(foto.orderDiscountReason)
     }
+
+    @Test
+    fun `P1 D19 Codex r8 5 - un descuento de la cuenta dormido y sin motivo tambien lo pide antes de cobrar, y el motivo no viaja mientras duerme`() {
+        // Una venta de $100 con «10 % arriba de $500» restaurada de antes del motivo: duerme, pero «Revisa el precio» puede despertarla
+        // dentro del cobro, que ya no vuelve a preguntar.
+        val dormida = CartState(items = listOf(linea()), orderDiscount = diezPorCiento.copy(minPurchaseAmount = 500.0))
+        assertTrue(dormida.descuentoDeCuentaDormido)
+        assertEquals(listOf("Cuenta · 10% frecuente"), dormida.descuentosSinMotivo(prendido))
+        val conMotivo = dormida.copy(orderDiscountReason = "Queja del cliente")
+        assertTrue(conMotivo.descuentosSinMotivo(prendido).isEmpty())
+        assertNull(conMotivo.motivoDeCuentaQueViaja)
+    }
+
+    @Test
+    fun `P1 D19 Codex r9 1 - el motivo elegido en la ventana se guarda en el descuento dormido y la ventana ya no vuelve a salir`() {
+        // CAJERA toca «Cobrar» → «Falta el motivo del descuento» → elige «Queja del cliente» y «Continuar». Antes la ventana volvía a
+        // salir: lo detectaba `descuentosSinMotivo` pero `conMotivoEnLoQueFalta` sólo lo guardaba si el descuento rebajaba.
+        val dormida = CartState(items = listOf(linea()), orderDiscount = diezPorCiento.copy(minPurchaseAmount = 500.0))
+        val trasLaVentana = dormida.conMotivoEnLoQueFalta(MotivoElegido("Queja del cliente", "llegó tarde"))
+        assertTrue(trasLaVentana.descuentosSinMotivo(prendido).isEmpty())
+        assertEquals("Queja del cliente", trasLaVentana.orderDiscountReason)
+        assertEquals("llegó tarde", trasLaVentana.orderDiscountReasonComment)
+        assertNull(trasLaVentana.motivoDeCuentaQueViaja)
+    }
 }

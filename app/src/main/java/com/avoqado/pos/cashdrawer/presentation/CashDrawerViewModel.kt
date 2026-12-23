@@ -1,17 +1,29 @@
 package com.avoqado.pos.cashdrawer.presentation
 
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.delay
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
+import com.avoqado.pos.cashdrawer.data.LlegoDespues
+import com.avoqado.pos.cashdrawer.data.LoQueLlegoDespues
+import com.avoqado.pos.cashdrawer.data.PaginasDeMas
 import com.avoqado.pos.cashdrawer.data.ComprobanteDeRetiro
 import com.avoqado.pos.cashdrawer.data.ComprobantesDeRetiroPorImprimir
 import com.avoqado.pos.cashdrawer.data.ResultadoDelRetiro
+import com.avoqado.pos.cashdrawer.data.VentasPorCategoria
 import com.avoqado.pos.cashdrawer.data.RetiroTicketBuilder
 import com.avoqado.pos.cashdrawer.data.llaveDelRetiro
 import com.avoqado.pos.cashdrawer.data.nombreDeLaSesion
 import com.avoqado.pos.cashdrawer.domain.AccesoAlRetiro
+import com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir
 import com.avoqado.pos.cashdrawer.domain.accesoAlRetiro
+import com.avoqado.pos.cashdrawer.data.CierreConFondo
+import com.avoqado.pos.cashdrawer.data.CuentaDelCierre
+import com.avoqado.pos.cashdrawer.data.PreferenciasDelCierre
 import com.avoqado.pos.cashdrawer.domain.puedeRetirar
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.OverrideResult
@@ -20,10 +32,14 @@ import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.core.util.VenueTimeZone
 import com.avoqado.pos.core.util.formatMoneyFromCents
-import com.avoqado.pos.printing.data.model.PrinterConnectionType
+import com.avoqado.pos.dactilar.DedoAPin
+import com.avoqado.pos.dactilar.DelDedo
+import com.avoqado.pos.dactilar.QuienEntro
+import com.avoqado.pos.dactilar.huellaDelPin
 import com.avoqado.pos.printing.data.model.TablaDeAcentos
 import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import java.time.format.DateTimeFormatter
 import java.util.UUID
@@ -35,7 +51,9 @@ import com.avoqado.pos.printing.data.ESCPOSPrinter
 import com.avoqado.pos.printing.data.PrinterService
 import com.avoqado.pos.printing.data.model.PrinterRole
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
@@ -48,13 +66,25 @@ import com.avoqado.pos.cashdrawer.data.CorteTicketBuilder
 
 private const val TAG = "💰 CashDrawerVM"
 
+/** Lo que ve el cajero cuando el servidor dice que la caja que contó ya la había cerrado otro aparato (hz:de3ca3e4:D1). */
+internal const val MENSAJE_CAJA_YA_CERRADA = "Esta caja ya la había cerrado otro aparato. Tu conteo no se guardó."
+
+/** Lo mismo cuando la cerró el cierre AUTOMÁTICO del servidor (409 con `cierreAutomatico`). */
+internal const val MENSAJE_CAJA_SE_CERRO_SOLA = "Esta caja ya se había cerrado sola. Tu conteo no se guardó."
+
+/** Codex llave r4 #4: la cola no guardó el cierre; la caja sigue abierta. */
+internal const val MENSAJE_CIERRE_NO_GUARDADO = "No se pudo guardar el cierre. Intenta de nuevo."
+
+private fun esAvisoDeCajaYaCerrada(mensaje: String?) = mensaje == MENSAJE_CAJA_YA_CERRADA || mensaje == MENSAJE_CAJA_SE_CERRO_SOLA
+
 enum class CashDrawerSection(val label: String) {
-    // "Turno en curso": el encabezado de la pantalla ya dice "Turno de caja" (decisión del
-    // founder, 27-ago/2-sep) — dejar esta pestaña como "Caja en curso" se leía inconsistente
-    // justo debajo, porque las dos conviven a la vista en el mismo sidebar.
-    CURRENT("Turno en curso"),
+    // D2 (un mismo nombre, 12-dic): el encabezado dice "Caja" y la pestaña "Caja actual"; «Turno» queda sólo
+    // para la jornada de una persona (checador).
+    CURRENT("Caja actual"),
     HISTORY("Historial"),
 }
+
+private const val CADA_CUANTO_SE_PONE_AL_DIA_MS = 30_000L
 
 @HiltViewModel
 class CashDrawerViewModel @Inject constructor(
@@ -66,6 +96,8 @@ class CashDrawerViewModel @Inject constructor(
     private val permissionOverrideRepository: PermissionOverrideRepository,
     private val comprobantes: ComprobantesDeRetiroPorImprimir,
     private val secureStorage: SecureStorage,
+    /** hz:45c542ef:D1: el dedo en «Autorizar retiro». Default para las pruebas que lo construyen a mano. */
+    private val dedoAPin: DedoAPin? = null,
 ) : ViewModel() {
 
     /**
@@ -78,6 +110,10 @@ class CashDrawerViewModel @Inject constructor(
     val puedeVerEsperado: Boolean
         get() = roleManager.hasVenuePermission(PERMISO_VER_ESPERADO, ROLES_VER_ESPERADO)
 
+    /** M2: el aparato está en «Ninguna» (no lleva caja): la pantalla no ofrece «Abrir caja». */
+    val aparatoEnNinguna: Boolean
+        get() = runCatching { repository.aparatoEnNinguna() }.getOrDefault(false)
+
     // MARK: - State
 
     private val _currentSession = MutableStateFlow<CashDrawerSessionEntity?>(null)
@@ -88,9 +124,6 @@ class CashDrawerViewModel @Inject constructor(
 
     private val _expectedAmountCents = MutableStateFlow(0)
     val expectedAmountCents: StateFlow<Int> = _expectedAmountCents.asStateFlow()
-
-    private val _closedSessions = MutableStateFlow<List<CashDrawerSessionEntity>>(emptyList())
-    val closedSessions: StateFlow<List<CashDrawerSessionEntity>> = _closedSessions.asStateFlow()
 
     private val _selectedSection = MutableStateFlow(CashDrawerSection.CURRENT)
     val selectedSection: StateFlow<CashDrawerSection> = _selectedSection.asStateFlow()
@@ -126,46 +159,130 @@ class CashDrawerViewModel @Inject constructor(
     private val _estadoDeLaApertura = MutableStateFlow(EstadoDeLaApertura.CONFIRMADA)
     val estadoDeLaApertura: StateFlow<EstadoDeLaApertura> = _estadoDeLaApertura.asStateFlow()
 
-    private val _tenderBreakdown = MutableStateFlow<List<CashDrawerRepository.TenderRow>?>(null)
-    val tenderBreakdown: StateFlow<List<CashDrawerRepository.TenderRow>?> = _tenderBreakdown.asStateFlow()
+    /**
+     * hz:nube0000:na12fc7f: el desglose por método de pago de CADA corte, por su llave ([llaveDelCorte]). Antes era UN solo valor
+     * para todos: el corte B a media carga enseñaba (e imprimía) el de A, y la impresión del parcial escribía encima de lo que
+     * hubiera en pantalla. Ahora sólo la pantalla escribe aquí ([loadTenderBreakdown]), cada lectura sólo toca SU corte y, dentro de
+     * un corte, sólo publica la que empezó al último. La impresión del parcial lee por su cuenta ([printPartialCorte]).
+     */
+    private val _desgloses = MutableStateFlow<Map<String, DesgloseDelCorte>>(emptyMap())
+    val desgloses: StateFlow<Map<String, DesgloseDelCorte>> = _desgloses.asStateFlow()
+
+    /** Cuántas lecturas se han empezado de cada corte: sólo la última publica (una vieja que llega tarde no pisa a una nueva). */
+    private val lecturasDelDesglose = mutableMapOf<String, Int>()
 
     /**
      * D68 #13 (prueba final del 13-nov): el corte hecho sin red seguía diciendo «No se pudo consultar el desglose por método de
-     * pago…» después de volver la red, hasta tocar «Reintentar». Lo que se arregla es SÓLO eso: con el desglose en «No se pudo
-     * consultar», al volver la red se pide otra vez ([recargarDesgloseSiFalta]). Codex r1–r5 encontraron carreras más viejas en
-     * esta pieza (otra caja a media carga, la impresión que escribe en la pantalla); no son de esta tarjeta y quedaron anotadas
-     * en el pizarrón. Aquí sólo: la última lectura que se pidió es la que se publica, y si la red volvió con una lectura en
-     * vuelo que después falla, se pide otra vez al terminar.
+     * pago…» después de volver la red, hasta tocar «Reintentar». Con el desglose en «No se pudo consultar», al volver la red se pide
+     * otra vez ([recargarDesgloseSiFalta]); si la red volvió con una lectura en vuelo que después falla, se pide otra vez al terminar.
+     * Sólo lo consume la lectura más reciente de ese corte, al terminar (nunca otra lectura al empezar).
      */
-    private var cargandoDesglose = false
-    private var generacionDelDesglose = 0
-    private var reintentoPendiente: Pair<Long, Long>? = null
+    private val reintentosDelDesglose = mutableMapOf<String, Triple<Long, Long?, String?>>()
 
-    /** Fetch the payment-method breakdown for a session's window (corte de caja). */
-    fun loadTenderBreakdown(fromMillis: Long, toMillis: Long) {
-        val generacion = ++generacionDelDesglose
-        cargandoDesglose = true
-        reintentoPendiente = null
+    /**
+     * El desglose por método de pago del corte [corte] (su ventana: [fromMillis]–[toMillis]), para la PANTALLA. [toMillis] `null` =
+     * parcial, «hasta ahora»: se calcula al EMPEZAR cada lectura y nunca se guarda (Codex r5 del 17-nov: un reintento o una
+     * impresión lenta pedían hasta una hora vieja, ganaban por ser los últimos y decían «No hubo cobros» después de un cobro). Mientras consulta,
+     * el corte dice «Consultando…»; si falla, «No se pudo consultar» (como siempre: nunca se queda con un dato de otra ventana).
+     * [sesionId]: la caja del corte (plan v12 §6): el SERVIDOR contesta con la foto que firmó, no con lo que llegó después.
+     */
+    fun loadTenderBreakdown(corte: String, fromMillis: Long, toMillis: Long?, sesionId: String? = null) {
+        val lectura = (lecturasDelDesglose[corte] ?: 0) + 1
+        lecturasDelDesglose[corte] = lectura
+        publicarDesglose(corte, DesgloseDelCorte(filas = null, consultando = true))
+        val hasta = toMillis ?: System.currentTimeMillis()
         viewModelScope.launch {
-            var desglose: List<CashDrawerRepository.TenderRow>? = null
+            var filas: List<CashDrawerRepository.TenderRow>? = null
             try {
-                desglose = repository.getTenderBreakdown(fromMillis, toMillis)
+                filas = repository.getTenderBreakdown(fromMillis, hasta, sesionId)
             } finally {
-                if (generacion == generacionDelDesglose) {
-                    _tenderBreakdown.value = desglose
-                    cargandoDesglose = false
-                    val otra = reintentoPendiente
-                    reintentoPendiente = null
-                    if (desglose == null && otra != null) loadTenderBreakdown(otra.first, otra.second)
+                if (lecturasDelDesglose[corte] == lectura) {
+                    publicarDesglose(corte, DesgloseDelCorte(filas))
+                    val otra = reintentosDelDesglose.remove(corte)
+                    if (filas == null && otra != null) loadTenderBreakdown(corte, otra.first, otra.second, otra.third)
                 }
             }
         }
     }
 
-    /** D68 #13: al volver la red, si el corte está en «No se pudo consultar», se pide otra vez (o al terminar la que va en vuelo). */
-    fun recargarDesgloseSiFalta(fromMillis: Long, toMillis: Long) {
-        if (_tenderBreakdown.value != null) return
-        if (cargandoDesglose) reintentoPendiente = fromMillis to toMillis else loadTenderBreakdown(fromMillis, toMillis)
+    private fun publicarDesglose(corte: String, desglose: DesgloseDelCorte) {
+        _desgloses.value = _desgloses.value + (corte to desglose)
+    }
+
+    /** D68 #13: al volver la red, si el corte [corte] está en «No se pudo consultar», se pide otra vez (o al terminar la que va en vuelo). */
+    fun recargarDesgloseSiFalta(corte: String, fromMillis: Long, toMillis: Long?, sesionId: String? = null) {
+        val actual = _desgloses.value[corte]
+        if (actual?.filas != null) return
+        if (actual?.consultando == true) {
+            reintentosDelDesglose[corte] = Triple(fromMillis, toMillis, sesionId)
+        } else {
+            loadTenderBreakdown(corte, fromMillis, toMillis, sesionId)
+        }
+    }
+
+    /** «Ventas por categoría» de cada corte (hz:310453f8:D3), por su llave como [desgloses]. Sólo la pantalla escribe aquí. */
+    private val _categorias = MutableStateFlow<Map<String, VentasPorCategoria>>(emptyMap())
+    val categorias: StateFlow<Map<String, VentasPorCategoria>> = _categorias.asStateFlow()
+
+    /** Cuántas lecturas se han empezado de cada corte: sólo publica la última. */
+    private val lecturasDeCategorias = mutableMapOf<String, Int>()
+
+    /** La red volvió con una lectura en vuelo: si ésa falla, se pide otra vez al terminar (como [reintentosDelDesglose]). */
+    private val categoriasPorRepetir = mutableSetOf<String>()
+
+    fun loadCategorias(corte: String, sesionId: String) {
+        val lectura = (lecturasDeCategorias[corte] ?: 0) + 1
+        lecturasDeCategorias[corte] = lectura
+        _categorias.value += corte to VentasPorCategoria.Consultando
+        viewModelScope.launch {
+            var ventas: VentasPorCategoria = VentasPorCategoria.NoDisponible
+            try {
+                ventas = repository.getCategoriasDelCorte(sesionId)
+            } finally {
+                if (lecturasDeCategorias[corte] == lectura) {
+                    _categorias.value += corte to ventas
+                    if (categoriasPorRepetir.remove(corte) && ventas == VentasPorCategoria.NoDisponible) loadCategorias(corte, sesionId)
+                }
+            }
+        }
+    }
+
+    /** Al volver la red, si a este corte le faltan sus categorías. */
+    fun recargarCategoriasSiFaltan(corte: String, sesionId: String) {
+        when (_categorias.value[corte]) {
+            is VentasPorCategoria.Lista, VentasPorCategoria.SinSoporte -> Unit
+            null, VentasPorCategoria.Consultando -> categoriasPorRepetir += corte
+            else -> loadCategorias(corte, sesionId)
+        }
+    }
+
+    /** El corte PARCIAL sigue vendiendo: sus dos consultas se piden juntas, o «Ventas netas» y las categorías dirían horas distintas. */
+    fun cargarParcial(caja: CashDrawerSessionEntity) {
+        loadTenderBreakdown(llaveDelCorte(caja), caja.openedAt, null, caja.id)
+        loadCategorias(llaveDelCorte(caja), caja.id)
+    }
+
+    /** Al volver la red: si al parcial le falló una de las dos, se piden las dos. */
+    fun recargarParcialSiFalta(caja: CashDrawerSessionEntity) {
+        val corte = llaveDelCorte(caja)
+        val falloElDesglose = _desgloses.value[corte]?.let { it.filas == null && !it.consultando } == true
+        if (falloElDesglose || _categorias.value[corte] == VentasPorCategoria.NoDisponible) return cargarParcial(caja)
+        recargarDesgloseSiFalta(corte, caja.openedAt, null, caja.id)
+        recargarCategoriasSiFaltan(corte, caja.id)
+    }
+
+    /**
+     * Las categorías del papel. El corte cerrado imprime lo que ya se ve; si falta, y siempre en el parcial (que imprime lo de este
+     * momento), se consultan con el mismo tope que los vales: el papel nunca espera por ellas más de eso.
+     */
+    private suspend fun categoriasParaElCorte(session: CashDrawerSessionEntity, isPartial: Boolean): VentasPorCategoria {
+        val aLaVista = _categorias.value[llaveDelCorte(session)]
+        if (aLaVista == VentasPorCategoria.SinSoporte || (aLaVista is VentasPorCategoria.Lista && !isPartial)) return aLaVista
+        if (!conectividad.isConnected.value || !conectividad.isServerReachable.value) return VentasPorCategoria.NoDisponible
+        // La sucursal de la CAJA del corte, no la activa: el usuario puede cambiarla mientras se espera.
+        val sucursal = session.venueId.ifBlank { secureStorage.venueId.orEmpty() }
+        return consultarConTope(viewModelScope, TOPE_VALES_DEL_CORTE_MS) { repository.getCategoriasDelCorte(session.id, sucursal) }
+            ?: VentasPorCategoria.NoDisponible
     }
 
     /** D68 #13: con red y servidor; lo observa sólo la pantalla del corte (perezoso: las pruebas que no lo leen no lo arman). */
@@ -182,12 +299,32 @@ class CashDrawerViewModel @Inject constructor(
     private val _isLoadingEndOfDay = MutableStateFlow(false)
     val isLoadingEndOfDay: StateFlow<Boolean> = _isLoadingEndOfDay.asStateFlow()
 
+    /** Varias cajas (Task 17): sin red, la caja de ESTE aparato con lo que sabe Room. null = no hay (o hubo red). */
+    private val _cierreLocal = MutableStateFlow<CierreLocal?>(null)
+    val cierreLocal: StateFlow<CierreLocal?> = _cierreLocal.asStateFlow()
+
     fun loadEndOfDay() {
         viewModelScope.launch {
             _isLoadingEndOfDay.value = true
-            _endOfDay.value = repository.getEndOfDay()
+            val resumen = repository.getEndOfDay()
+            _endOfDay.value = resumen
+            _cierreLocal.value = if (resumen == null) runCatching { cierreLocalDeEsteAparato() }.getOrNull() else null
             _isLoadingEndOfDay.value = false
         }
+    }
+
+    /**
+     * Sin red el «Cierre del día» no puede reunir a los demás aparatos; lo que sí sabe este aparato es su propia caja abierta (y en
+     * «Ninguna», la que quedó abierta de antes). Conteo ciego: sin el permiso, el «debe haber» no se enseña.
+     */
+    private suspend fun cierreLocalDeEsteAparato(): CierreLocal? {
+        val sesion = repository.getOpenSession()
+            ?: (if (repository.aparatoEnNinguna()) repository.sesionQueQuedoAbierta() else null)
+            ?: return null
+        val nombre = repository.nombreDeLaCaja(sesion.cajaId)
+            ?: if (sesion.cajaId.isNullOrBlank()) CierreDelDiaPorCaja.NOMBRE_DE_LA_PRINCIPAL else "Caja de este aparato"
+        val debeHaber = if (puedeVerEsperado) repository.computeExpectedAmount(sesion.id, sesion.startingAmountCents) else null
+        return CierreLocal(nombre, debeHaber)
     }
 
     // MARK: - Init
@@ -202,13 +339,15 @@ class CashDrawerViewModel @Inject constructor(
     val confirmadoConServidor: StateFlow<Boolean> = _confirmadoConServidor.asStateFlow()
 
     /**
-     * D2 (Codex r1 #4): el cierre de ESTA caja sigue en la cola (cerrado sin internet): su diferencia todavía no es la del servidor.
-     * Si no se puede leer la cola, se dice «por confirmar» (nunca un sobrante o faltante sin respaldo).
+     * El corte de una caja, de la ÚNICA fuente ([CashDrawerRepository.corte]; Codex llave r4 #3, #5 y #6): la hoja que se abre al
+     * cerrar, el detalle desde Historial y el papel enseñan lo mismo. Vivo: si a media pantalla llega el 409, el 200 corto o el corte
+     * oficial, cambia solo. «Por confirmar» lo decide esa fuente con lo de ESA caja, no la última consulta de la caja abierta
+     * (Codex llave r5 #5: un `/current` caído antes de un cierre aceptado dejaba el corte oficial en «Sin conexión»).
      */
-    fun cierrePorConfirmar(sessionId: String): Boolean = runCatching { repository.tieneCierrePendiente(sessionId) }.getOrDefault(true)
+    fun corte(sessionId: String): Flow<CashDrawerRepository.CorteDeLaCaja?> = repository.corte(sessionId)
 
-    /** Lo mismo para toda la lista del historial, en una lectura. Null = no se pudo leer (la lista dice «por confirmar»). */
-    fun cierresPorConfirmar(): Set<String>? = runCatching { repository.cierresPendientes() }.getOrNull()
+    /** Las tarjetas del historial, de la misma regla que [corte]. */
+    fun historial(): Flow<List<CashDrawerRepository.CajaCerrada>> = repository.historial()
 
     /** Dos entradas seguidas no mandan dos syncs encimados: el segundo espera al primero. */
     private val candadoDelSync = Mutex()
@@ -230,12 +369,92 @@ class CashDrawerViewModel @Inject constructor(
     private val candadoDelPapel = Mutex()
     private val retirosEnCurso = mutableSetOf<String>()
 
+    /// Drawer-op failures were Log.e-only — the VM had NO error channel at
+    /// all, so a failed pay-out/close looked identical to success. Va antes del `init`: [alEntrar] ya puede escribir aquí (el aviso de una caja
+    /// que cerró otro aparato), y un campo declarado después se reiniciaría a `null` encima.
+    val errorMessage = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+
+    /** La caja cuyo «Tu conteo no se guardó» está en [errorMessage]; se marca vista sólo al cerrarlo ([cerrarAviso]). */
+    private var avisoDeCajaEnPantalla: String? = null
+
+    private fun mostrarAvisoDeCajaYaCerrada(sessionId: String) {
+        avisoDeCajaEnPantalla = sessionId
+        errorMessage.value = if (runCatching { repository.seCerroSola(sessionId) }.getOrDefault(false)) MENSAJE_CAJA_SE_CERRO_SOLA else MENSAJE_CAJA_YA_CERRADA
+    }
+
+    private fun mostrarElSiguienteAvisoDeCajaYaCerrada() {
+        if (avisoDeCajaEnPantalla != null && esAvisoDeCajaYaCerrada(errorMessage.value)) return
+        runCatching { repository.avisosDeCajaYaCerradaSinVer() }.getOrNull()?.firstOrNull()?.let(::mostrarAvisoDeCajaYaCerrada)
+    }
+
+    /**
+     * El cajero cerró el aviso de Caja («Entendido» o fuera del diálogo). Si era el de una caja que cerró otro aparato, ESA caja
+     * queda vista (las demás no) y sale la siguiente pendiente. Si otro error lo había tapado, no se vio: sigue pendiente.
+     */
+    fun cerrarAviso() {
+        val vista = avisoDeCajaEnPantalla?.takeIf { esAvisoDeCajaYaCerrada(errorMessage.value) }
+        avisoDeCajaEnPantalla = null
+        errorMessage.value = null
+        if (vista != null) {
+            runCatching { repository.marcarAvisoVisto(vista) }
+            mostrarElSiguienteAvisoDeCajaYaCerrada()
+        }
+    }
+
+    /** De una en una (Codex r1 #5): la última en empezar es la última en pintar, y una lectura vieja no tapa a la nueva. Antes del `init`, que ya relee. */
+    private val candadoDeLaRelectura = Mutex()
+
     init {
         alEntrar()
     }
 
+    /**
+     * Codex llave r3 #5: cambia con cada cambio del cajón, también cuando nace una marca de «Tu conteo no se guardó». La pantalla lo
+     * observa y llama [alCambiarLasMarcas]: el aviso sale aunque la cajera siga en el corte de esa caja. No se colecciona en
+     * `viewModelScope`: un colector eterno ahí no termina nunca.
+     */
+    val cambiosDelCajon: StateFlow<Int> get() = repository.cambiosDelCajon
+
+    fun alCambiarLasMarcas() {
+        mostrarElSiguienteAvisoDeCajaYaCerrada()
+        // Codex D9 r3 #2: «ya estaba abierta» se guarda justo después de la caja; si la pantalla releyó en medio, llega aquí.
+        runCatching { repository.cajasAdoptadas() }.onSuccess { _cajasAdoptadas.value = it }
+        // hz:133bb4b6:D3: el rechazo que la cola marca con Caja abierta sale ya en «Un movimiento no se registró», sin salir y volver.
+        val habiaRechazadas = _rechazadas.value.isNotEmpty()
+        runCatching { repository.operacionesRechazadas() }.onSuccess { _rechazadas.value = it }
+        // hz:da5edf63:D1: y lo rechazado deja de contar en esta misma pantalla (o vuelve a contar, si el SERVIDOR sí lo tenía). Sólo lee
+        // lo guardado (sin red).
+        if (habiaRechazadas || _rechazadas.value.isNotEmpty()) viewModelScope.launch { releerSinTronar() }
+        // hz:bac4f430:D9: «Caja abierta sin conexión» se quedaba puesto después de sincronizar. Sólo lee lo guardado (sin red).
+        if (_estadoDeLaApertura.value != EstadoDeLaApertura.PENDIENTE) return
+        viewModelScope.launch {
+            val caja = _currentSession.value?.id
+            if (runCatching { repository.estadoDeApertura(caja) }.getOrNull() != EstadoDeLaApertura.PENDIENTE) {
+                releerSinTronar()
+            }
+        }
+    }
+
+    /** Sólo lo guardado en el aparato, sin red. */
+    suspend fun releerSinTronar() {
+        runCatching { releerLaCaja() }.onFailure { Log.e(TAG, "❌ Error releyendo la caja: ${it.message}") }
+    }
+
+    // La respuesta se anota DENTRO del candado: quien espera ese candado ([sincronizarOUsarLaQueVa]) la lee ya escrita.
     private suspend fun sincronizar(): Boolean =
-        candadoDelSync.withLock { repository.syncFromApi() }.also { _confirmadoConServidor.value = it }
+        candadoDelSync.withLock { repository.syncFromApi().also { _confirmadoConServidor.value = it } }
+
+    /**
+     * 🔴 D7 (Codex r3 #1 y r4 #1, #2): entrar a Caja, abrir «Corte parcial» y tocar «Imprimir corte» le preguntan al SERVIDOR.
+     * Si ya va una pregunta en camino se espera ESA: si el SERVIDOR no contestó, se usa su «no se supo» y no se forma otra
+     * detrás (con el SERVIDOR colgado eran dos o tres topes seguidos antes del desglose); si contestó, se pregunta otra vez,
+     * para que el papel traiga lo que entró mientras tanto (un retiro hecho en otro POS).
+     */
+    private suspend fun sincronizarOUsarLaQueVa(): Boolean {
+        if (!candadoDelSync.isLocked) return sincronizar()
+        val contesto = candadoDelSync.withLock { _confirmadoConServidor.value }
+        return if (contesto) sincronizar() else false
+    }
 
     /**
      * 🔴 CADA ENTRADA A CAJA PREGUNTA AL SERVIDOR, no sólo la primera.
@@ -249,16 +468,63 @@ class CashDrawerViewModel @Inject constructor(
      * servidor y se vuelve a pintar.
      */
     fun alEntrar() {
+        // El aviso de un retiro es de la visita en que se hizo: este ViewModel vive días, y volver a Caja horas después con el
+        // mismo «El retiro quedó registrado…» hacía creer que se había registrado otro (hz:45c542ef:D5).
+        _avisoDelRetiro.value = null
         loadCurrentSession()
         viewModelScope.launch { reimprimirPendientes() }
         viewModelScope.launch {
-            sincronizar()
+            sincronizarOUsarLaQueVa()
+            // Un cierre hecho sin red que, al volver la red, el servidor dijo que ya lo había firmado otro aparato. Se enseña y queda
+            // pendiente hasta que el cajero toque «Entendido» ([cerrarAviso]): si Caja no estaba en pantalla, sale la próxima vez.
+            mostrarElSiguienteAvisoDeCajaYaCerrada()
             loadCurrentSession()
-            if (_selectedSection.value == CashDrawerSection.HISTORY) {
-                _closedSessions.value = runCatching { repository.getHistory() }.getOrDefault(_closedSessions.value)
-            }
         }
     }
+
+    /** Cuántas hojas y cortes hay abiertos. Con uno a la vista la caja no cambia debajo de quien captura o lee. */
+    private var pausas = 0
+
+    fun pausarAlDia() { pausas++ }
+
+    fun seguirDespuesDeLaPausa() { pausas-- }
+
+
+    /** Cambia cuando muere el proceso: una captura restaurada de OTRO ViewModel no sabe de qué caja era. */
+    val instancia: String = java.util.UUID.randomUUID().toString()
+
+    /**
+     * hz:fb02e3e1:D1: con «Caja» a la vista, lo que cobra otro aparato no se veía hasta salir y entrar. Pregunta cada 30 s y al
+     * volver la conexión. No pregunta mientras hay algo abierto, un aviso sin leer o algo por subir: preguntar reenvía la cola
+     * ([CashDrawerRepository.syncFromApi]) y un retiro se quedaría esperando detrás.
+     */
+    suspend fun seguirAlDia() {
+        var volvioLaRed = false
+        combine(conectividad.isConnected, conectividad.isServerReachable) { red, servidor -> red && servidor }
+            .distinctUntilChanged()
+            .collectLatest { enLinea ->
+                if (!enLinea) {
+                    volvioLaRed = true
+                    return@collectLatest
+                }
+                while (true) {
+                    if (!volvioLaRed) delay(CADA_CUANTO_SE_PONE_AL_DIA_MS)
+                    volvioLaRed = false
+                    if (!puedePonerseAlDia()) continue
+                    // En viewModelScope: salir de la pantalla corta la espera, nunca la lectura a medias.
+                    viewModelScope.launch {
+                        sincronizar()
+                        releerSinTronar()
+                    }.join()
+                }
+            }
+    }
+
+    /** Con otra lectura en camino se salta la vuelta: quien espera turno arrancaría con lo que se haya abierto mientras tanto. */
+    fun puedePonerseAlDia(): Boolean = pausas == 0 && !candadoDelSync.isLocked && errorMessage.value == null &&
+        _avisoDelRetiro.value == null && _retiro.value == RetiroUi.Cerrado && !_cerrandoCaja.value &&
+        printCorteResult.value == null && repository.movimientosPorSubir.value == 0 && roleManager.puedeOperarCajon &&
+        conectividad.isConnected.value && conectividad.isServerReachable.value
 
     // MARK: - Navigation
 
@@ -279,7 +545,7 @@ class CashDrawerViewModel @Inject constructor(
     fun descartarRechazada(op: CashDrawerRepository.OperacionRechazada) {
         viewModelScope.launch {
             runCatching { repository.descartarRechazada(op.localKey) }
-            _rechazadas.value = runCatching { repository.operacionesRechazadas() }.getOrDefault(emptyList())
+            releerSinTronar() // también relee los avisos
         }
     }
 
@@ -307,25 +573,15 @@ class CashDrawerViewModel @Inject constructor(
         viewModelScope.launch {
             _isLoading.value = true
             try {
+                // Primero lo guardado: con el servidor colgado, la cola de abajo tarda en contestar y Caja decía «No hay caja abierta»
+                // con la caja abierta (hz:b258abec:D3, Codex r8 #3). Con la entrada que un cierre de la app dejó a medias, ya repuesta (r9 #4).
+                // Sólo la caja y sus movimientos: si la apertura va en camino, todavía no se sabe si hay que decir «sin conexión» (D9).
+                runCatching { repository.reponerEntradasEncoladas() }
+                releerLaCaja(sinPonerAviso = true)
                 // Un cierre que se quedó sin red se reintenta cada vez que se entra a Caja, no sólo al
                 // crear el ViewModel (que sobrevive entre visitas): visto en la Samsung, 27-ago.
                 runCatching { repository.reproducirCierresPendientes() }
-                _rechazadas.value = runCatching { repository.operacionesRechazadas() }.getOrDefault(emptyList())
-                _cajasAdoptadas.value = runCatching { repository.cajasAdoptadas() }.getOrDefault(emptyList())
-                val session = repository.getOpenSession()
-                _currentSession.value = session
-                _estadoDeLaApertura.value = runCatching { repository.estadoDeApertura(session?.id) }
-                    .getOrDefault(EstadoDeLaApertura.CONFIRMADA)
-                if (session != null) {
-                    _events.value = repository.getEvents(session.id)
-                    _expectedAmountCents.value = repository.computeExpectedAmount(
-                        session.id,
-                        session.startingAmountCents,
-                    )
-                } else {
-                    _events.value = emptyList()
-                    _expectedAmountCents.value = 0
-                }
+                releerLaCaja()
             } catch (e: Exception) {
                 Log.e(TAG, "❌ Error loading session: ${e.message}")
             } finally {
@@ -334,73 +590,105 @@ class CashDrawerViewModel @Inject constructor(
         }
     }
 
+    /**
+     * La caja, sus avisos y su estado, tal como están guardados en el aparato. No toca la red. [sinPonerAviso]: antes de
+     * preguntar; puede quitar el «sin conexión» de una caja que ya no es ésta, pero no ponerlo: todavía no se sabe.
+     */
+    private suspend fun releerLaCaja(sinPonerAviso: Boolean = false) = candadoDeLaRelectura.withLock {
+        // Codex D9 r1 #5: si la cola confirma a media lectura, la caja cambia de id; se lee una vez más para no quedarse con la
+        // provisional.
+        for (intento in 1..2) {
+            val session = cajaGuardada()
+            _rechazadas.value = runCatching { repository.operacionesRechazadas() }.getOrDefault(emptyList())
+            _cajasAdoptadas.value = runCatching { repository.cajasAdoptadas() }.getOrDefault(emptyList())
+            pintarLaCaja(session)
+            val estado = runCatching { repository.estadoDeApertura(session?.id) }.getOrDefault(EstadoDeLaApertura.CONFIRMADA)
+            if (!sinPonerAviso || estado != EstadoDeLaApertura.PENDIENTE) _estadoDeLaApertura.value = estado
+            if (cajaGuardada()?.id == session?.id) break
+        }
+    }
+
+    // Varias cajas (Task 17): en «Ninguna», la caja que quedó abierta de antes, para poder cerrarla.
+    private suspend fun cajaGuardada(): CashDrawerSessionEntity? = repository.getOpenSession()
+        ?: if (repository.aparatoEnNinguna()) runCatching { repository.sesionQueQuedoAbierta() }.getOrNull() else null
+
+    private suspend fun pintarLaCaja(session: CashDrawerSessionEntity?) {
+        _currentSession.value = session
+        _events.value = session?.let { repository.getEvents(it.id) }.orEmpty()
+        _expectedAmountCents.value = session?.let { repository.computeExpectedAmount(it.id, it.startingAmountCents) } ?: 0
+    }
+
     private fun loadHistory() {
         viewModelScope.launch {
             _isLoading.value = true
+            // La lista la pinta [historial] (se actualiza sola con lo que escriba la sincronización).
             try {
-                // Sync from API first, then read from Room
                 sincronizar()
-                _closedSessions.value = repository.getHistory()
             } catch (e: Exception) {
                 Log.e(TAG, "❌ Error loading history: ${e.message}")
-                // Fall back to local data
-                try {
-                    _closedSessions.value = repository.getHistory()
-                } catch (_: Exception) { /* ignore */ }
             } finally {
                 _isLoading.value = false
             }
         }
     }
 
-    /// Drawer-op failures were Log.e-only — the VM had NO error channel at
-    /// all, so a failed pay-out/close looked identical to success.
-    val errorMessage = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
-
     // MARK: - Actions
 
+    /** hz:bac4f430:D9: mientras la caja nueva no queda guardada en el aparato, la pantalla dice «Abriendo caja…» y no se abre otra. */
+    private val _abriendoCaja = MutableStateFlow(false)
+    val abriendoCaja: StateFlow<Boolean> = _abriendoCaja.asStateFlow()
+
+    /** Lo ya cobrado en efectivo con la caja cerrada, para «Abrir caja» (hz:nube0000:nadb8e1e). null = sin respuesta del SERVIDOR. */
+    suspend fun efectivoAntesDeAbrir(): EfectivoAntesDeAbrir? = repository.efectivoAntesDeAbrir(guardarFoto = false)
+
     fun openSession(startingAmountCents: Int) {
+        if (!_abriendoCaja.compareAndSet(expect = false, update = true)) return
         viewModelScope.launch {
+            var guardada = false
             try {
-                val session = repository.openSession(startingAmountCents)
-                _currentSession.value = session
-                _events.value = repository.getEvents(session.id)
-                // 🔴 EL ESPERADO SALE DE LA CAJA QUE QUEDÓ, NO DEL MONTO TECLEADO (hallazgo N4).
-                // Si el servidor LIGÓ esta apertura a una caja que ya estaba abierta, el fondo
-                // bueno es el de ESA caja: pintar los $2,000 que tecleó el cajero encima de una
-                // caja de $500 es un número que miente hasta el siguiente `loadCurrentSession()`.
-                _expectedAmountCents.value = repository.computeExpectedAmount(
-                    session.id,
-                    session.startingAmountCents,
-                )
+                repository.openSession(startingAmountCents) {
+                    // La caja ya está en el aparato: se pinta sin esperar al servidor. El aviso de «sin conexión» todavía no: no
+                    // se sabe si la apertura va a llegar.
+                    guardada = true
+                    _estadoDeLaApertura.value = EstadoDeLaApertura.CONFIRMADA
+                    pintarLaCaja(it)
+                    _abriendoCaja.value = false
+                }
                 Log.d(TAG, "✅ Session opened")
+            } catch (e: com.avoqado.pos.cashdrawer.data.AperturaNoGuardada) {
+                Log.e(TAG, "❌ La apertura no quedó guardada en el aparato: ${e.message}")
+                errorMessage.value = e.message
+            } catch (e: com.avoqado.pos.cashdrawer.data.AperturaEnNinguna) {
+                errorMessage.value = e.message
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e(TAG, "❌ Error opening session: ${e.message}")
-                errorMessage.value = "No se pudo abrir la caja. Intenta de nuevo."
+                // Ya guardada, sigue en la cola: decir «No se pudo abrir» invitaba a abrir otra.
+                if (!guardada) errorMessage.value = "No se pudo abrir la caja. Intenta de nuevo."
+            } finally {
+                _abriendoCaja.value = false
             }
-            // 🔴 EL AVISO SE PINTA EN EL MOMENTO EN QUE LA ADOPCIÓN OCURRE (hallazgo N1).
-            //
-            // Abrir la caja es el ÚNICO instante en que el servidor LIGA, y este camino no volvía
-            // a leer los avisos: `_cajasAdoptadas` sólo se llenaba en `loadCurrentSession()`, que
-            // la pantalla llama al ENTRAR. El cajero tecleaba su fondo, tocaba «Abrir caja» y se
-            // quedaba operando la caja de otro sin un solo indicio, hasta que salía y volvía a
-            // entrar a Caja — normalmente ya para cerrarla, con el sobrante encima.
-            //
-            // Va FUERA del `try`: si la apertura falló, el aviso de una adopción anterior —o el de
-            // una apertura rechazada— sigue siendo justo lo que hay que enseñar.
-            _cajasAdoptadas.value = runCatching { repository.cajasAdoptadas() }.getOrDefault(emptyList())
-            _rechazadas.value = runCatching { repository.operacionesRechazadas() }.getOrDefault(emptyList())
-            _estadoDeLaApertura.value = runCatching { repository.estadoDeApertura(_currentSession.value?.id) }
-                .getOrDefault(EstadoDeLaApertura.CONFIRMADA)
+            // 🔴 SE VUELVE A LEER LO GUARDADO, no se pinta lo que devolvió la apertura: mientras subía, el servidor pudo LIGARLA a
+            // la caja de otro (hallazgos N1 y N4: aviso y fondo de ESA caja), renombrarla, rechazarla, o la cajera pudo cerrarla.
+            // Va fuera del `try`: si la apertura falló, los avisos anteriores siguen siendo lo que hay que enseñar.
+            runCatching { releerLaCaja() }.onFailure { Log.e(TAG, "❌ Error releyendo la caja: ${it.message}") }
         }
     }
 
     fun addPayIn(amountCents: Int, note: String?) {
         viewModelScope.launch {
             try {
-                repository.addPayIn(amountCents, note)
+                repository.addPayIn(amountCents, note) {
+                    // hz:b258abec:D3: ya está en el aparato: se pinta sin esperar al servidor. Ya guardada, un tropiezo al pintar no la detiene.
+                    runCatching { releerLaCaja() }.onFailure { Log.e(TAG, "❌ Error releyendo la caja: ${it.message}") }
+                }
                 loadCurrentSession()
                 Log.d(TAG, "✅ Pay-in added: $amountCents")
+            } catch (e: com.avoqado.pos.cashdrawer.data.EntradaNoRegistrada) {
+                Log.e(TAG, "❌ ${e.message}")
+                errorMessage.value = e.message
+                loadCurrentSession()
             } catch (e: Exception) {
                 Log.e(TAG, "❌ Error adding pay-in: ${e.message}")
                 errorMessage.value = "No se pudo registrar la entrada de efectivo."
@@ -427,11 +715,7 @@ class CashDrawerViewModel @Inject constructor(
 
     /** Cómo puede retirar quien está en la sesión, AHORA: con la lista y el rol de este momento, el interruptor del PIN y la red. */
     private fun accesoAhora(): AccesoAlRetiro = accesoAlRetiro(
-        puedeRetirar(
-            listaVigente = secureStorage.listaDePermisosVigente,
-            tieneElPermiso = roleManager.hasVenuePermission(PERMISO_RETIRAR),
-            rol = roleManager.role,
-        ),
+        puedeRetirarAhora(),
         tpvSettingsRepository.managerPinOverrideEnabled.value,
         conectividad.isOnline(),
     )
@@ -455,16 +739,30 @@ class CashDrawerViewModel @Inject constructor(
         }
     }
 
-    /** El gerente teclea su PIN. Lo que no sea `Granted` se queda en el teclado, que ya sabe pintarlo. */
-    suspend fun teclearPinDelRetiro(pin: String): OverrideResult {
+    /** La sucursal cuyo dedo escucha el teclado del retiro (hz:45c542ef:D1). */
+    val venueId: String? get() = secureStorage.venueId
+
+    /**
+     * El gerente teclea su PIN (o pone su dedo: [dedo], hz:45c542ef:D1, como en cualquier autorización). Lo que no sea `Granted` se
+     * queda en el teclado, que ya sabe pintarlo.
+     */
+    suspend fun teclearPinDelRetiro(pin: String, dedo: DelDedo? = null): OverrideResult {
         val p = _retiro.value as? RetiroUi.PidiendoPin ?: return OverrideResult.Failed("Este retiro ya no espera autorización.")
+        val venueId = secureStorage.venueId.orEmpty()
         val r = permissionOverrideRepository.requestToken(
-            secureStorage.venueId.orEmpty(), pin, PERMISO_RETIRAR, llaveDelRetiro(p.hoja.localId, p.amountCents),
+            venueId, pin, PERMISO_RETIRAR, llaveDelRetiro(p.hoja.localId, p.amountCents), dedo.huellaDelPin(),
         )
         // Sólo si sigue abierto ESTE teclado: si lo cancelaron con el PIN en camino, no se manda nada.
         if (r is OverrideResult.Granted && _retiro.value === p) {
             enviar(p.hoja, p.amountCents, p.concepto, r.token, autorizadoPor = r.authorizedByName.ifBlank { "Gerente" })
         }
+        // Después de mandar el retiro: lo del dedo nunca se interpone en él.
+        dedoAPin?.alContestar(
+            venueId, dedo, pin,
+            entro = (r as? OverrideResult.Granted)?.authorizedById?.let { QuienEntro.StaffVenue(it) },
+            code = (r as? OverrideResult.Failed)?.code,
+            alcance = viewModelScope,
+        )
         return r
     }
 
@@ -498,7 +796,7 @@ class CashDrawerViewModel @Inject constructor(
                         repository.addPayOut(amountCents, concepto, hoja.localId, autorizacion, c)
                     } catch (e: Exception) {
                         Log.e(TAG, "❌ Error adding pay-out: ${e.message}")
-                        _retiro.value = hoja.copy(error = "No se pudo registrar la salida de efectivo.")
+                        _retiro.value = hoja.copy(error = "No se pudo registrar el retiro de efectivo.")
                         loadCurrentSession()
                         return@withContext
                     }
@@ -506,7 +804,7 @@ class CashDrawerViewModel @Inject constructor(
                         is ResultadoDelRetiro.Hecho -> {
                             _retiro.value = RetiroUi.Cerrado
                             loadCurrentSession()
-                            val fallo = candadoDelPapel.withLock { imprimirYQuitar(c, reimpresion = false) }
+                            val fallo = candadoDelPapel.withLock { imprimirYGuardar(c, reimpresion = false) }
                             _avisoDelRetiro.value = listOfNotNull(RETIRO_SIN_CONFIRMAR.takeUnless { r.confirmado }, fallo)
                                 .joinToString("\n\n").ifEmpty { null }
                         }
@@ -540,12 +838,21 @@ class CashDrawerViewModel @Inject constructor(
     }
 
     /**
-     * Imprime el comprobante y lo quita SÓLO si el papel salió (H10). Sin impresora o con error, se queda: sale en la siguiente entrada
+     * Imprime el comprobante y, SÓLO si el papel salió (H10), deja de estar pendiente y se guarda para «Reimprimir». Sin impresora o con error, se queda: sale en la siguiente entrada
      * a Caja como REIMPRESIÓN. Devuelve el aviso si no salió. Va bajo [candadoDelPapel]. La impresora es la de recibos o, si no hay,
      * la integrada del aparato, como los demás recibos.
      */
-    private suspend fun imprimirYQuitar(c: ComprobanteDeRetiro, reimpresion: Boolean): String? {
-        val fallo = try {
+    private suspend fun imprimirYGuardar(c: ComprobanteDeRetiro, reimpresion: Boolean): String? {
+        val fallo = imprimir(c, reimpresion)
+        if (fallo == null) {
+            runCatching { comprobantes.marcarImpreso(c) }.onFailure { Log.e(TAG, "❌ No se pudo marcar impreso el comprobante: ${it.message}") }
+        }
+        return fallo
+    }
+
+    /** Sólo el papel: `null` si salió, o el aviso si no. Va bajo [candadoDelPapel]. */
+    private suspend fun imprimir(c: ComprobanteDeRetiro, reimpresion: Boolean): String? =
+        try {
             val printer = printerService.getDefaultPrinterWithHardwareFallback(PrinterRole.RECEIPT)
             if (printer == null) {
                 RETIRO_SIN_IMPRESORA
@@ -555,7 +862,7 @@ class CashDrawerViewModel @Inject constructor(
                         c,
                         reimpresion = reimpresion,
                         paperWidth = printer.paperWidth,
-                        switchToSingleByteFirst = printer.connectionTypeEnum == PrinterConnectionType.INTERNAL,
+                        switchToSingleByteFirst = printer.empiezaEnUnByte, // la integrada, o la genérica con su ajuste (hz:b0c28cec:D4)
                         tablaDeAcentos = TablaDeAcentos.deGuardada(printer.tablaDeAcentos),
                     ),
                     printer,
@@ -566,10 +873,65 @@ class CashDrawerViewModel @Inject constructor(
             Log.e(TAG, "❌ No se pudo imprimir el comprobante del retiro: ${e.message}", e)
             RETIRO_NO_SE_IMPRIMIO
         }
-        if (fallo == null) {
-            runCatching { comprobantes.quitar(c.venueId, c.localId) }.onFailure { Log.e(TAG, "❌ No se pudo quitar el comprobante: ${it.message}") }
+
+    /** Hay una reimpresión en curso: el botón «Reimprimir» se apaga para que un doble toque no saque dos papeles. */
+    private val _reimprimiendoRetiro = MutableStateFlow(false)
+    val reimprimiendoRetiro: StateFlow<Boolean> = _reimprimiendoRetiro.asStateFlow()
+
+    /** El papel de la reimpresión salió: la pantalla lo celebra y lo apaga con [descartarRetiroReimpreso]. */
+    private val _retiroReimpreso = MutableStateFlow(false)
+    val retiroReimpreso: StateFlow<Boolean> = _retiroReimpreso.asStateFlow()
+
+    fun descartarRetiroReimpreso() {
+        _retiroReimpreso.value = false
+    }
+
+    /**
+     * «Reimprimir» de un retiro en Movimientos (La Galeterie, 27-nov: firmaban una copia y no había cómo sacar otra, y repetían el
+     * retiro). Sale el MISMO papel guardado al imprimirlo (con quién lo autorizó) y la leyenda REIMPRESIÓN. Si este aparato no lo
+     * tiene (lo hizo otra caja, o es de antes de esta versión), se arma con el movimiento y sin «Autorizado por»: no se inventa.
+     * Sin red funciona igual: todo es del aparato. No registra nada ni toca el dinero.
+     */
+    fun reimprimirRetiro(evento: CashDrawerEventEntity) {
+        if (evento.type != CashDrawerEventType.PAY_OUT.name || _reimprimiendoRetiro.value) return
+        val venueId = secureStorage.venueId ?: return
+        _reimprimiendoRetiro.value = true
+        viewModelScope.launch {
+            withContext(NonCancellable) {
+                try {
+                    val guardado = runCatching { comprobantes.buscar(venueId, evento.id) }.getOrNull()
+                    val c = guardado ?: comprobanteDelMovimiento(evento, venueId)
+                    val fallo = candadoDelPapel.withLock {
+                        if (guardado != null) imprimirYGuardar(c, reimpresion = true) else imprimir(c, reimpresion = true)
+                    }
+                    when (fallo) {
+                        null -> _retiroReimpreso.value = true
+                        RETIRO_SIN_IMPRESORA -> _avisoDelRetiro.value = REIMPRESION_SIN_IMPRESORA
+                        else -> _avisoDelRetiro.value = REIMPRESION_NO_SALIO
+                    }
+                } finally {
+                    _reimprimiendoRetiro.value = false
+                }
+            }
         }
-        return fallo
+    }
+
+    /** El papel de un retiro sin comprobante guardado en este aparato, con lo que dice su fila de Caja. */
+    private fun comprobanteDelMovimiento(e: CashDrawerEventEntity, venueId: String): ComprobanteDeRetiro {
+        val cuando = VenueTimeZone.at(java.time.Instant.ofEpochMilli(e.createdAt))
+        return ComprobanteDeRetiro(
+            venueId = venueId,
+            localId = e.id,
+            venueName = repository.venueName,
+            nombreDelAparato = null, // pudo hacerlo otra caja
+            fechaTexto = cuando.format(DateTimeFormatter.ofPattern("dd/MM/yyyy")),
+            horaTexto = cuando.format(DateTimeFormatter.ofPattern("HH:mm")),
+            concepto = e.note?.takeIf { it.isNotBlank() } ?: "Retiro",
+            amountCents = e.amountCents,
+            hizo = e.staffName,
+            rolDeQuienHizo = null,
+            autorizadoPor = null,
+        )
     }
 
     /**
@@ -589,8 +951,13 @@ class CashDrawerViewModel @Inject constructor(
             // Para en el primer papel que no sale: cada intento espera su tiempo bajo este candado (y el papel de un retiro nuevo, detrás).
             // Los demás se quedan para la siguiente entrada a Caja.
             for (c in porImprimir.filter { it.localId !in rechazados }) {
-                val fallo = imprimirYQuitar(c, reimpresion = true) ?: continue
-                _avisoDelRetiro.value = fallo
+                val fallo = imprimirYGuardar(c, reimpresion = true) ?: continue
+                // Sin impresora no hay nada nuevo que decir (se avisó al hacer el retiro): el papel queda pendiente en silencio.
+                // Si la impresora falla, se dice CUÁL retiro, nunca «quedó registrado», que suena a uno nuevo (hz:45c542ef:D5).
+                if (fallo != RETIRO_SIN_IMPRESORA) {
+                    _avisoDelRetiro.value = "No salió el papel del retiro de ${formatMoneyFromCents(c.amountCents)} de las ${c.horaTexto} " +
+                        "(${c.concepto}). Revisa la impresora: se vuelve a intentar al entrar a Caja."
+                }
                 break
             }
         }
@@ -600,38 +967,116 @@ class CashDrawerViewModel @Inject constructor(
     /// the daily report on this (before, the report was FABRICATED client-side
     /// and shown even when the close failed).
     /**
-     * El corte que se enseña al cerrar.
-     *
-     * 🔴 Se lee de Room DESPUÉS de que el servidor contestó el cierre: si lo aceptó, la caja ya
-     * trae sus movimientos (el reembolso que la tablet no tenía) y su diferencia. Antes la pantalla
-     * armaba el corte con una foto tomada ANTES de cerrar y el «Faltante $145» salía aunque el
-     * servidor dijera $0.00. [confirmado] = `false` si el cierre sigue en la cola (sin red).
+     * La caja que se acaba de cerrar. Su corte NO viaja aquí: la hoja lo lee de [corte], la misma fuente viva que el detalle,
+     * la tarjeta y el papel (Codex llave r4 #3/#5/#6), y cambia sola cuando llega el 409 o el corte oficial.
      */
     data class CorteCerrado(
-        val session: CashDrawerSessionEntity,
-        val events: List<CashDrawerEventEntity>,
-        val confirmado: Boolean,
+        /** La caja que se cerró (por alias, la del servidor si ya la tiene). Su corte se lee de [corte]. */
+        val sessionId: String,
+        /**
+         * El servidor dijo que esta caja ya la había cerrado otro aparato (`YA_CERRADA`, hz:de3ca3e4:D1): este conteo no se
+         * guardó. La pantalla no enseña el corte y dice [MENSAJE_CAJA_YA_CERRADA]; D6 lo usa para no pedir que se retire nada.
+         */
+        val yaLaHabiaCerradoOtroAparato: Boolean = false,
+        /** La cuenta que confirmó la hoja (D6): sólo con fondo y con la caja cerrada por este aparato. */
+        val cuenta: CuentaDelCierre? = null,
     )
 
-    /** `null` = no se pudo cerrar; el motivo queda en [errorMessage]. */
-    suspend fun closeSession(actualAmountCents: Int, note: String?): CorteCerrado? {
+    /** Lo que este aparato recuerda del «fondo para mañana», por negocio (hz:38821b26:D6). */
+    private val _preferenciasDelCierre = MutableStateFlow(
+        PreferenciasDelCierre.fromJson(secureStorage.venueId?.let { secureStorage.leerTexto(CierreConFondo.llaveDelCierre(it)) }),
+    )
+    val preferenciasDelCierre: StateFlow<PreferenciasDelCierre> = _preferenciasDelCierre.asStateFlow()
+
+    /** Misma regla que «Retirar» (el PIN y la red no cuentan aquí): decide si el papel dice «Retira» o «Entrega al gerente». */
+    fun puedeRetirarAhora(): Boolean = puedeRetirar(
+        listaVigente = secureStorage.listaDePermisosVigente,
+        tieneElPermiso = roleManager.hasVenuePermission(PERMISO_RETIRAR),
+        rol = roleManager.role,
+    )
+
+    /** ¿El servidor rechazó el cierre de esta caja? El corte lo pregunta en cada recomposición: un rechazo tardío también quita la orden. */
+    fun cierreRechazado(sessionId: String): Boolean = repository.cierreRechazado(sessionId)
+
+    private fun guardarPreferencias(p: PreferenciasDelCierre, sucursal: String? = secureStorage.venueId) {
+        _preferenciasDelCierre.value = p
+        sucursal?.let { secureStorage.guardarTexto(CierreConFondo.llaveDelCierre(it), p.toJson()) }
+    }
+
+    /** La caja que se está contando: la fija la hoja de cierre al abrirse y es la que se cierra, aunque la mostrada cambie. */
+    private var cajaContada: String? = null
+
+    /** Se llama al abrir la hoja de cierre, ANTES de recargar: fija el id de la caja que se va a contar (hz:de3ca3e4:D1). */
+    fun abrirHojaDeCierre() {
+        cajaContada = _currentSession.value?.id
+    }
+
+    /** El cierre va en camino: la hoja apaga su botón. Al terminar sin cerrar, se prende otra vez con el importe capturado. */
+    private val _cerrandoCaja = MutableStateFlow(false)
+    val cerrandoCaja: StateFlow<Boolean> = _cerrandoCaja.asStateFlow()
+
+    /** `null` = no se pudo cerrar; el motivo queda en [errorMessage]. Un segundo toque con el cierre en vuelo no hace nada. */
+    suspend fun closeSession(actualAmountCents: Int, note: String?, fondoCents: Int? = null): CorteCerrado? {
+        if (!_cerrandoCaja.compareAndSet(expect = false, update = true)) return null
+        // La sesión puede vencer durante el cierre y borrar la sucursal: se toma la de ahora, antes de tocar la red.
+        val sucursal = secureStorage.venueId
         return try {
-            val cerrada = repository.closeSession(actualAmountCents, note)
-            _currentSession.value = null
-            _events.value = emptyList()
-            _expectedAmountCents.value = 0
-            if (cerrada == null) {
-                errorMessage.value = "No hay una caja abierta en este aparato."
+            cerrarLaCajaContada(actualAmountCents, note, fondoCents)
+        } finally {
+            // Después del cierre (que ya se escribió) y en toda salida, también sin caja contada.
+            recordarLoConfirmado(fondoCents, sucursal)
+            _cerrandoCaja.value = false
+        }
+    }
+
+    /** Lo último que la persona confirmó en la hoja, sea cual sea el desenlace. Recordar es comodidad: nunca vuelve error un cierre. */
+    private fun recordarLoConfirmado(fondoCents: Int?, sucursal: String?) {
+        runCatching {
+            val antes = _preferenciasDelCierre.value
+            guardarPreferencias(
+                if (fondoCents != null) PreferenciasDelCierre(prendido = true, fondoCents = fondoCents) else antes.copy(prendido = false),
+                sucursal,
+            )
+        }.onFailure { Log.e(TAG, "❌ No se pudieron guardar las preferencias del cierre: ${it.message}") }
+    }
+
+    private suspend fun cerrarLaCajaContada(actualAmountCents: Int, note: String?, fondoCents: Int?): CorteCerrado? {
+        val caja = cajaContada ?: run {
+            errorMessage.value = "No hay una caja abierta en este aparato."
+            return null
+        }
+        return try {
+            // El desenlace viene del cierre mismo, no de releer Room: un sync en medio reescribe la fila (hz:de3ca3e4:D1).
+            val cuenta = fondoCents?.let { CuentaDelCierre(actualAmountCents, it) }
+            val notaDelCierre = if (cuenta != null) CierreConFondo.notaDelCierre(note, cuenta) else note
+            val resultado = repository.closeSession(caja, actualAmountCents, notaDelCierre) ?: run {
+                errorMessage.value = "La caja que contabas ya no está abierta en este aparato. Revisa la caja y vuelve a contar."
                 return null
             }
-            Log.d(TAG, "✅ Session closed")
-            val confirmado = !repository.tieneCierrePendiente(cerrada.id)
-            _confirmadoConServidor.value = confirmado
-            CorteCerrado(
-                session = repository.getSession(cerrada.id) ?: cerrada,
-                events = repository.getEvents(cerrada.id),
-                confirmado = confirmado,
-            )
+            val fila = resultado.caja
+            val yaCerrada = resultado.laCerroOtroAparato
+            // Se marca vista ESTA caja cuando el cajero cierre el aviso ([cerrarAviso]), no antes.
+            if (yaCerrada) mostrarAvisoDeCajaYaCerrada(fila.id)
+            // Sólo se quita de la pantalla si es la que se ve: si el sondeo trajo otra a media hoja, ésa sigue.
+            if (_currentSession.value?.id == caja || _currentSession.value?.id == fila.id) {
+                _currentSession.value = null
+                _events.value = emptyList()
+                _expectedAmountCents.value = 0
+            }
+            cajaContada = null
+            Log.d(TAG, if (yaCerrada) "🔒 La caja ${fila.id} ya la había cerrado otro aparato" else "✅ Session closed")
+            // La orden de retirar sólo vale si lo guardado ES lo que se contó aquí: otro aparato la cerró, el servidor rechazó el
+            // cierre, o el repositorio terminó un cierre anterior de la cola (con SU conteo y SU nota) la invalidan.
+            val cierreBueno = !yaCerrada && !repository.cierreRechazado(caja) && !repository.cierreRechazado(fila.id) &&
+                fila.actualAmountCents == actualAmountCents &&
+                (cuenta == null || CierreConFondo.cuentaDeLaNota(fila.closingNote) == cuenta)
+            val cuentaValida = cuenta?.takeIf { cierreBueno }
+            CorteCerrado(sessionId = fila.id, yaLaHabiaCerradoOtroAparato = yaCerrada, cuenta = cuentaValida)
+        } catch (e: CashDrawerRepository.CierreNoGuardado) {
+            // Codex llave r4 #4: no se cerró nada; la caja sigue abierta y la hoja sigue en pantalla para intentarlo otra vez.
+            Log.e(TAG, "❌ El cierre no quedó guardado en la cola")
+            errorMessage.value = MENSAJE_CIERRE_NO_GUARDADO
+            null
         } catch (e: Exception) {
             Log.e(TAG, "❌ Error closing session: ${e.message}")
             errorMessage.value = "No se pudo cerrar la caja. Intenta de nuevo."
@@ -639,27 +1084,23 @@ class CashDrawerViewModel @Inject constructor(
         }
     }
 
-    // MARK: - Load events for a specific session (used by history -> report)
-
-    fun loadEventsForSession(sessionId: String, onResult: (List<CashDrawerEventEntity>) -> Unit) {
-        viewModelScope.launch {
-            try {
-                val events = repository.getEvents(sessionId)
-                onResult(events)
-            } catch (e: Exception) {
-                Log.e(TAG, "❌ Error loading events for session $sessionId: ${e.message}")
-                onResult(emptyList())
-            }
-        }
-    }
-
     // MARK: - Helpers
 
+    /** Las ventas en efectivo EXACTAS de la caja abierta (sin el redondeo de efectivo, que va aparte: [redondeoALaVista]). */
     fun cashSalesTotal(): Int {
         return _events.value
             .filter { it.type == CashDrawerEventType.CASH_SALE.name }
-            .sumOf { it.amountCents }
+            .sumOf { it.amountCents - it.roundingCents }
     }
+
+    /**
+     * Redondeo de efectivo de la caja abierta («Redondeo de efectivo $0.08»), con el MISMO candado que «Ventas»: sin
+     * `cash-drawer:view-expected` no se enseña (con las ventas reconstruiría el esperado). null = no se enseña (o es 0).
+     */
+    fun redondeoALaVista(): Int? = _events.value
+        .filter { it.type == CashDrawerEventType.CASH_SALE.name }
+        .sumOf { it.roundingCents }
+        .takeIf { it != 0 && puedeVerEsperado }
 
     fun payInsTotal(): Int {
         return _events.value
@@ -700,6 +1141,25 @@ class CashDrawerViewModel @Inject constructor(
     }
 
     /**
+     * 🔴 Un toque, un papel (hz:ddfcd1d0:D2). La guarda se toma al ENTRAR, para el corte de caja y para el parcial, y se suelta
+     * cuando el papel ya salió (o falló). Antes el parcial marcaba «Imprimiendo…» después de preguntarle al servidor: dos toques
+     * seguidos imprimían dos papeles, y el primero que terminaba volvía a habilitar el botón con el otro todavía en curso.
+     * Mientras una impresión del corte está en curso, otro toque no hace nada.
+     */
+    private val corteEnCurso = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    private fun unCorteALaVez(imprimir: suspend () -> Unit) {
+        if (!corteEnCurso.compareAndSet(false, true)) return
+        _isPrintingCorte.value = true
+        // Se suelta al TERMINAR el trabajo, haya corrido o no: si se cancela antes de arrancar, un `finally` adentro nunca corre
+        // y la guarda se quedaría tomada (Codex r3).
+        viewModelScope.launch { imprimir() }.invokeOnCompletion {
+            _isPrintingCorte.value = false
+            corteEnCurso.set(false)
+        }
+    }
+
+    /**
      * Imprime el corte de caja en la impresora de recibos.
      *
      * El desglose por método sale de [tenders] (lo que mandó el server, con TODOS
@@ -708,6 +1168,77 @@ class CashDrawerViewModel @Inject constructor(
      * realidad no pudo consultar es peor que uno incompleto y honesto.
      */
     fun printCorte(
+        sessionId: String,
+        tenders: List<CashDrawerRepository.TenderRow>?,
+        venueName: String,
+    ) = unCorteALaVez {
+        // 🔴 Codex llave r4 #6: el papel sale de la MISMA fuente que la pantalla, leída al imprimir: la fila y SUS movimientos juntos.
+        // Si mientras se veía llegó el corte oficial, sale el oficial completo, nunca su conteo con los movimientos viejos.
+        val corte = corte(sessionId).first()
+        if (corte == null) {
+            _printCorteResult.value = PrintCorteResult.Failure("No se encontró esta caja en el aparato.")
+            return@unCorteALaVez
+        }
+        imprimirElCorte(
+            session = corte.caja,
+            events = corte.movimientos,
+            tenders = tenders,
+            venueName = venueName,
+            isPartial = false,
+            sinConfirmar = corte.estado.porConfirmar,
+            textoSinConteo = corte.estado.textoSinConteo,
+            conteoNoGuardado = corte.estado.conteoNoGuardado,
+            firmado = corte.firmaDelServidor,
+            llegoDespues = corte.llegoDespues,
+        )
+    }
+
+    private val _cargandoLlegoDespues = MutableStateFlow(false)
+    /** «Ver más» esperando su página: el botón se apaga y otro toque no lanza otra petición. */
+    val cargandoLlegoDespues: StateFlow<Boolean> = _cargandoLlegoDespues.asStateFlow()
+
+    private val _masLlegoDespues = MutableStateFlow<PaginasDeMas?>(null)
+    /** Los renglones de «Ver más» ya leídos, sólo en memoria; la pantalla los pega con [LlegoDespues.enPantalla]. */
+    val masLlegoDespues: StateFlow<PaginasDeMas?> = _masLlegoDespues.asStateFlow()
+
+    /**
+     * «Ver más» de «Llegó después» (B9) sobre el bloque [guardado] que se ve. Una a la vez. Codex v12 clientes r4 B1: la página sólo
+     * agrega renglones y avanza el cursor EN MEMORIA; el total y la diferencia siguen siendo los del bloque guardado, y el disco no cambia.
+     */
+    fun verMasLlegoDespues(sessionId: String, guardado: LoQueLlegoDespues) {
+        val cursor = LlegoDespues.enPantalla(guardado, _masLlegoDespues.value, sessionId).siguiente ?: return
+        if (!_cargandoLlegoDespues.compareAndSet(false, true)) return
+        viewModelScope.launch {
+            try {
+                val pagina = repository.paginaDeLlegoDespues(sessionId, cursor) ?: return@launch
+                val antes = _masLlegoDespues.value?.takeIf { it.sessionId == sessionId && it.base == guardado }
+                if (LlegoDespues.enPantalla(guardado, antes, sessionId).siguiente != cursor) return@launch
+                _masLlegoDespues.value = PaginasDeMas(
+                    sessionId, guardado, antes?.movimientos.orEmpty() + pagina.movimientos, pagina.siguiente,
+                )
+            } finally {
+                _cargandoLlegoDespues.value = false
+            }
+        }
+    }
+
+    private var redDelCorte: Pair<String, Boolean>? = null
+
+    /**
+     * Codex v12 clientes r4 B2: con un corte CERRADO abierto, al VOLVER la red (sin red → con red) corre la misma sincronización del
+     * historial que al elegir «Historial»; así llega su «Llegó después» nuevo. Abrirlo ya con red no pide nada de más.
+     */
+    fun redDelCorteCambio(sessionId: String, enLinea: Boolean, cerrada: Boolean) {
+        val antes = redDelCorte?.takeIf { it.first == sessionId }?.second
+        redDelCorte = sessionId to enLinea
+        if (cerrada && enLinea && antes == false) loadHistory()
+    }
+
+    /** Plan v12 §9: «Última actividad de Barra: 20:45» de las otras cajas calladas, para la hoja de «Cerrar caja». Vacía si falla. */
+    suspend fun actividadDeOtrosAparatos(): List<String> = repository.aparatosSinConectar()
+
+    /** El papel del corte, ya dentro de la guarda de [unCorteALaVez]. */
+    private suspend fun imprimirElCorte(
         session: CashDrawerSessionEntity,
         events: List<CashDrawerEventEntity>,
         tenders: List<CashDrawerRepository.TenderRow>?,
@@ -715,48 +1246,79 @@ class CashDrawerViewModel @Inject constructor(
         // Corte PARCIAL: se saca con la caja todavía abierta para revisar el turno a
         // media jornada. No cierra nada, no cuenta el dinero y no arroja diferencia
         // — sólo dice cuánto DEBERÍA haber en el cajón en este momento.
-        isPartial: Boolean = false,
+        isPartial: Boolean,
         /** El corte no se pudo confirmar con el servidor: el papel lo dice. */
-        sinConfirmar: Boolean = false,
+        sinConfirmar: Boolean,
+        textoSinConteo: String = CorteTicketBuilder.SIN_CONTEO,
+        conteoNoGuardado: String? = null,
+        firmado: Boolean = false,
+        llegoDespues: com.avoqado.pos.cashdrawer.data.LoQueLlegoDespues? = null,
     ) {
         val printer = printerService.getDefaultPrinter(PrinterRole.RECEIPT)
         if (printer == null) {
             _printCorteResult.value = PrintCorteResult.Failure(
-                "No hay impresora de recibos en esta caja. Agrégala en Más › Impresoras y cajón.",
+                "No hay impresora de tickets en esta caja. Agrégala en Más › Impresoras y cajón.",
             )
             return
         }
 
-        viewModelScope.launch {
-            _isPrintingCorte.value = true
-            try {
-                val data = CorteTicketBuilder.build(
-                    session = session,
-                    events = events,
-                    tenders = tenders,
-                    venueName = venueName,
-                    paperWidth = printer.paperWidth,
-                    isPartial = isPartial,
-                    showExpected = !isPartial || puedeVerEsperado, // conteo ciego también en el ticket del corte parcial
-                    // La integrada de Sunmi necesita el cambio a un solo byte o el
-                    // papel sale en blanco. Mismo criterio que `escposFor`.
-                    switchToSingleByteFirst =
-                        printer.connectionTypeEnum == com.avoqado.pos.printing.data.model.PrinterConnectionType.INTERNAL,
-                    tablaDeAcentos = com.avoqado.pos.printing.data.model.TablaDeAcentos.deGuardada(printer.tablaDeAcentos),
-                    sinConfirmar = sinConfirmar,
-                )
-                printerService.sendPrintData(data, printer)
-                _printCorteResult.value = PrintCorteResult.Success(isPartial)
-                Log.d(TAG, "✅ Corte${if (isPartial) " parcial" else ""} impreso en ${printer.name}")
-            } catch (e: Exception) {
-                Log.e(TAG, "❌ No se pudo imprimir el corte: ${e.message}", e)
-                _printCorteResult.value = PrintCorteResult.Failure(
-                    "No se pudo imprimir: ${e.message ?: "revisa que la impresora esté encendida y conectada"}",
-                )
-            } finally {
-                _isPrintingCorte.value = false
-            }
+        try {
+            // Las dos consultas opcionales van A LA VEZ: sus topes no se suman.
+            val categorias = viewModelScope.async { categoriasParaElCorte(session, isPartial) }
+            val valesSinCobrar = valesSinCobrarParaElCorte(session)
+            val ventasPorCategoria = categorias.await()
+            val data = CorteTicketBuilder.build(
+                session = session,
+                nombreDeLaCaja = runCatching { repository.nombreDeLaCaja(session.cajaId) }.getOrNull(),
+                textoSinConteo = textoSinConteo,
+                conteoNoGuardado = conteoNoGuardado,
+                events = events,
+                // Con la red lenta, el desglose del corte cerrado pudo llegar a la pantalla durante esa espera.
+                tenders = tenders ?: _desgloses.value[llaveDelCorte(session)]?.filas.takeIf { !isPartial },
+                venueName = venueName,
+                paperWidth = printer.paperWidth,
+                isPartial = isPartial,
+                showExpected = !isPartial || puedeVerEsperado, // conteo ciego también en el ticket del corte parcial
+                // La integrada de Sunmi necesita el cambio a un solo byte o el
+                // papel sale en blanco; la genérica china, con su ajuste. Mismo criterio que `escposFor`.
+                switchToSingleByteFirst = printer.empiezaEnUnByte,
+                tablaDeAcentos = com.avoqado.pos.printing.data.model.TablaDeAcentos.deGuardada(printer.tablaDeAcentos),
+                sinConfirmar = sinConfirmar,
+                valesSinCobrar = valesSinCobrar,
+                firmado = firmado,
+                llegoDespues = llegoDespues,
+                ventasPorCategoria = ventasPorCategoria,
+            )
+            printerService.sendPrintData(data, printer)
+            _printCorteResult.value = PrintCorteResult.Success(isPartial)
+            Log.d(TAG, "✅ Corte${if (isPartial) " parcial" else ""} impreso en ${printer.name}")
+        } catch (e: Exception) {
+            Log.e(TAG, "❌ No se pudo imprimir el corte: ${e.message}", e)
+            _printCorteResult.value = PrintCorteResult.Failure(
+                "No se pudo imprimir: ${e.message ?: "revisa que la impresora esté encendida y conectada"}",
+            )
         }
+    }
+
+    /**
+     * Los vales por área sin cobrar que van en el papel de este corte (hz:ddfcd1d0:D2). Salen del «Cierre del día» del
+     * servidor (los emitidos HOY en todo el negocio), se piden frescos al imprimir y sólo van en el corte de una caja de hoy
+     * ([com.avoqado.pos.cashdrawer.data.EndOfDaySummary.valesParaElCorte]).
+     *
+     * `null` = la sección no sale: el negocio no usa vales, el corte es de otro día, no hay conexión, el servidor no contestó
+     * en [TOPE_VALES_DEL_CORTE_MS] o el usuario cambió de sucursal mientras se esperaba. Las reglas, en [valesSinCobrarDelCorte].
+     *
+     * Se pregunta por la sucursal de la CAJA del corte ([CashDrawerSessionEntity.venueId]), no por la activa.
+     */
+    private suspend fun valesSinCobrarParaElCorte(session: CashDrawerSessionEntity): com.avoqado.pos.cashdrawer.data.ValesDelDia? {
+        val sucursal = session.venueId.ifBlank { secureStorage.venueId.orEmpty() }
+        return valesSinCobrarDelCorte(
+            alcance = viewModelScope,
+            enLinea = conectividad.isConnected.value && conectividad.isServerReachable.value,
+            cierreMillis = session.closedAt ?: System.currentTimeMillis(),
+            sucursalDelCorte = sucursal,
+            sucursalActiva = { secureStorage.venueId },
+        ) { repository.getEndOfDayDe(it) }
     }
 
     /**
@@ -773,19 +1335,29 @@ class CashDrawerViewModel @Inject constructor(
         session: CashDrawerSessionEntity,
         events: List<CashDrawerEventEntity>,
     ) {
-        viewModelScope.launch {
+        unCorteALaVez {
             // 🔴 El papel se archiva: antes de imprimirlo se le pregunta al servidor, o sale sin el
             // egreso del reembolso o la venta de la terminal que sólo él conoce. Sin red se imprime
             // con lo que hay y el ticket lo DICE.
-            val confirmado = sincronizar()
+            val confirmado = sincronizarOUsarLaQueVa()
             val frescos = runCatching { repository.getEvents(session.id) }.getOrDefault(events)
             loadCurrentSession()
+            // Codex r1 #4 (17-nov): si mientras esperaba otro aparato cerró la caja, la consulta termina en su cierre. «Hasta ahora»
+            // sumaba los cobros de la caja siguiente: el servidor suma los pagos de la sucursal en esa ventana.
+            val cierre = runCatching { repository.getSession(session.id) }.getOrNull()?.closedAt
+            val hasta = cierre ?: System.currentTimeMillis()
             // `null` si no se pudo consultar — NUNCA `emptyList()`, que significa "no hubo cobros".
             val tenders = runCatching {
-                repository.getTenderBreakdown(session.openedAt, System.currentTimeMillis())
+                // M5 (revisión de la Task 15): el corte es de ESTA sesión; no se deduce por su hora de apertura.
+                repository.getTenderBreakdown(session.openedAt, hasta, sesionId = session.id)
             }.getOrNull()
-            _tenderBreakdown.value = tenders
-            printCorte(
+            // hz:nube0000:na12fc7f: la impresión NUNCA escribe en la pantalla ni toca su reintento. Si su lectura salió bien (hay red),
+            // la pantalla del parcial vuelve a leer por SU camino, para que pantalla y papel no se queden distintos (Codex r1 #6).
+            if (tenders != null) {
+                loadTenderBreakdown(llaveDelCorte(session), session.openedAt, cierre, session.id)
+                loadCategorias(llaveDelCorte(session), session.id)
+            }
+            imprimirElCorte(
                 session = session,
                 events = frescos,
                 tenders = tenders,
@@ -798,6 +1370,21 @@ class CashDrawerViewModel @Inject constructor(
 
 
 }
+
+/**
+ * hz:nube0000:na12fc7f: el desglose por método de pago de UN corte. [filas] `null` = no se pudo consultar; [consultando] = hay una
+ * lectura en vuelo (y entonces [filas] es `null`).
+ */
+data class DesgloseDelCorte(val filas: List<CashDrawerRepository.TenderRow>?, val consultando: Boolean = false)
+
+/**
+ * La llave de un corte: la caja y su hora de cierre, o «parcial» con la caja abierta. El parcial y el definitivo de la misma caja
+ * son cortes distintos; el fin del parcial («ahora») no entra en la llave porque cambia en cada lectura (Codex r5 #1 de #266).
+ */
+fun llaveDelCorte(session: CashDrawerSessionEntity): String = "${session.id}|${session.closedAt ?: "parcial"}"
+
+/** El corte dice «Consultando…»: todavía no tiene lectura suya, o hay una en vuelo. */
+fun estaConsultando(desglose: DesgloseDelCorte?): Boolean = desglose == null || desglose.consultando
 
 /** Espejo EXACTO del permiso del server que gobierna el back-office de turnos. */
 const val PERMISO_VER_ESPERADO = "cash-drawer:view-expected"
@@ -824,4 +1411,6 @@ private const val RETIRO_SOLO_GERENTE =
     "Sólo un gerente puede retirar efectivo. Pídele que lo haga con su usuario, o que el dueño active el PIN de gerente en el panel."
 private const val RETIRO_SIN_CONFIRMAR = "Retiro registrado. Se subirá al servidor cuando vuelva la conexión."
 private const val RETIRO_NO_SE_IMPRIMIO = "El retiro quedó registrado, pero no se imprimió el comprobante."
-private const val RETIRO_SIN_IMPRESORA = "El retiro quedó registrado, pero no hay impresora de recibos en esta caja."
+private const val RETIRO_SIN_IMPRESORA = "El retiro quedó registrado, pero no hay impresora de tickets en esta caja."
+private const val REIMPRESION_NO_SALIO = "No se pudo reimprimir el retiro. Revisa la impresora y vuelve a intentarlo."
+private const val REIMPRESION_SIN_IMPRESORA = "No se pudo reimprimir el retiro: no hay impresora de tickets en esta caja."

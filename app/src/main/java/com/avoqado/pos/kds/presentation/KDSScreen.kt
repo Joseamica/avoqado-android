@@ -32,7 +32,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.CloudOff
-import androidx.compose.material3.AlertDialog
+import com.avoqado.pos.designsystem.components.AvoqadoAlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -70,6 +70,8 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 // D14: aquí y no en orden alfabético, para no chocar con los imports de la rama de D17.
+import com.avoqado.pos.core.domain.PlanManager
+import com.avoqado.pos.core.domain.PlanTier
 import com.avoqado.pos.onlineorders.data.VentanaALaVista
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -88,9 +90,11 @@ import com.avoqado.pos.kds.domain.EstadoDeCasilla
 import com.avoqado.pos.kds.domain.KDSOrder
 import com.avoqado.pos.kds.domain.MotivoSoloApagar
 import com.avoqado.pos.kds.domain.TextosDeCocina
+import com.avoqado.pos.kds.domain.enEsperaDeLiberar
 import com.avoqado.pos.kds.domain.etiquetaDeEstacion
 import com.avoqado.pos.kds.domain.idsParaMarcarTodas
 import com.avoqado.pos.kds.domain.puedeApagar
+import com.avoqado.pos.kds.domain.seTerminaAqui
 import com.avoqado.pos.printing.routing.PrintConfig
 import com.avoqado.pos.printing.routing.PrinterInfo
 import com.avoqado.pos.printing.routing.StationInfo
@@ -149,6 +153,9 @@ fun KDSScreen(
     val config by viewModel.config.collectAsState()
     val paging by viewModel.boardPaging.collectAsState()
     val preparationCapabilities by viewModel.preparationCapabilities.collectAsState()
+    val terminando by viewModel.terminando.collectAsState()
+    // hz:6ee38407:D2: la comanda cuyo «Terminar» se está confirmando. `null` = sin diálogo.
+    var terminarDe by remember { mutableStateOf<KDSOrder?>(null) }
     // El permiso cambia después de cargar capacidades, aunque los productos sean iguales.
     val allowedPreparationActions = remember(preparationCapabilities, viewModel) {
         com.avoqado.pos.kds.domain.PreparationAction.entries.filter(viewModel::canPreparation).toSet()
@@ -223,6 +230,8 @@ fun KDSScreen(
             is VistaDeCocina.SinPantalla -> PanelSinPantalla(
                 estacion = v.estacion,
                 estado = v.estado,
+                plan = viewModel.planDeCocina,
+                tier = viewModel.tierDeCocina,
                 cambiandoPantalla = cambiandoPantalla,
                 onDismiss = onDismiss,
                 onPrender = { confirmacion = Confirmacion.PRENDER },
@@ -245,6 +254,10 @@ fun KDSScreen(
                 onListo = viewModel::listo,
                 canPreparation = { it in allowedPreparationActions },
                 onPreparation = viewModel::progress,
+                terminar = { com.avoqado.pos.kds.domain.botonTerminar(it, preparationCapabilities,
+                    puedeMarcarListo = com.avoqado.pos.kds.domain.PreparationAction.READY in allowedPreparationActions, sinConexion = sinConexion) },
+                terminando = terminando,
+                onTerminar = { terminarDe = it },
                 onAcceptDelivery = viewModel::acceptDeliveryOrder,
                 onDenyDelivery = viewModel::denyDeliveryOrder,
                 onPausar = { pausando = it },
@@ -314,10 +327,40 @@ fun KDSScreen(
         }
     }
 
+    // MARK: - hz:6ee38407:D2 ¿Terminar la comanda? (WINDOWS sin `sinTeclasDeClic`: no es dinero)
+    // #5: si la comanda se fue del tablero con el diálogo abierto (otra pantalla la terminó), se cierra y se dice.
+    LaunchedEffect(terminarDe, comandas) {
+        val c = terminarDe ?: return@LaunchedEffect
+        if (comandas.none { it.id == c.id }) { terminarDe = null; viewModel.comandaDelDialogoSeFue() }
+    }
+    terminarDe?.let { c ->
+        val cerrar = { terminarDe = null }
+        val porLiberar = com.avoqado.pos.kds.domain.porLiberarEnCaja(c)
+        AvoqadoDialog(
+            title = TextosDeCocina.terminarTitulo(c),
+            onDismiss = cerrar,
+            description = if (seTerminaAqui(c, sinConexion)) TextosDeCocina.terminarTardeDetalle(enEsperaDeLiberar(c))
+                else TextosDeCocina.TERMINAR_DETALLE + (if (porLiberar.isEmpty()) "" else "\n\n" + TextosDeCocina.cajaTieneQueLiberar(porLiberar)),
+            actionButton = {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
+                    OutlinedButton(onClick = cerrar, modifier = Modifier.weight(1f).heightIn(min = AvoqadoTheme.dimensions.buttonLarge)) {
+                        Text(TextosDeCocina.CANCELAR)
+                    }
+                    PrimaryButton(
+                        text = TextosDeCocina.TERMINAR,
+                        onClick = { viewModel.terminarComanda(c); cerrar() },
+                        modifier = Modifier.weight(1f).testTag("kds-terminar-confirmar"),
+                    )
+                }
+            },
+            content = {},
+        )
+    }
+
     // MARK: - ¿Cuánto frenar?
     pausando?.let { canal ->
         val cerrar = { pausando = null }
-        AlertDialog(
+        AvoqadoAlertDialog(
             onDismissRequest = cerrar,
             title = { Text("Frenar el reparto") },
             text = {
@@ -551,6 +594,8 @@ private fun SelectorDeEstacion(
 private fun PanelSinPantalla(
     estacion: StationInfo,
     estado: EstadoDeCasilla,
+    plan: String,
+    tier: PlanTier?,
     cambiandoPantalla: Boolean,
     onDismiss: () -> Unit,
     onPrender: () -> Unit,
@@ -573,20 +618,23 @@ private fun PanelSinPantalla(
         ) {
             if (estado is EstadoDeCasilla.RequierePro) {
                 Text(
-                    text = TextosDeCocina.REQUIERE_PRO,
+                    text = TextosDeCocina.requierePlan(plan),
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
                     textAlign = TextAlign.Center,
                 )
                 Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
-                TierBadge(tierLabel = "Pro")
-                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
-                Text(
-                    text = TextosDeCocina.PIDE_MEJORAR,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
+                TierBadge(tierLabel = plan, tier = tier)
+                // Si ningún plan la trae, mejorar el plan no la prende: no se pide.
+                if (plan != PlanManager.NINGUN_PLAN) {
+                    Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+                    Text(
+                        text = TextosDeCocina.PIDE_MEJORAR,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                }
             } else {
                 Text(
                     text = TextosDeCocina.sinPantalla(estacion.name),
@@ -660,6 +708,9 @@ private fun TableroDeCocina(
     onListo: (String) -> Unit,
     canPreparation: (com.avoqado.pos.kds.domain.PreparationAction) -> Boolean,
     onPreparation: (String, com.avoqado.pos.kds.domain.KDSOrderItem, com.avoqado.pos.kds.domain.PreparationAction, Int, com.avoqado.pos.kds.domain.PreparationState?, String?) -> Unit,
+    terminar: (KDSOrder) -> com.avoqado.pos.kds.domain.BotonTerminar,
+    terminando: Set<String>,
+    onTerminar: (KDSOrder) -> Unit,
     onAcceptDelivery: (String) -> Unit,
     onDenyDelivery: (String) -> Unit,
     onPausar: (CanalReparto) -> Unit,
@@ -766,6 +817,9 @@ private fun TableroDeCocina(
                         onListo = { onListo(order.id) },
                         canPreparation = canPreparation,
                         onPreparation = { item, action, quantity, from, reason -> onPreparation(order.id, item, action, quantity, from, reason) },
+                        terminar = terminar(order),
+                        terminando = order.id in terminando,
+                        onTerminar = { onTerminar(order) },
                         onAcceptDelivery = { onAcceptDelivery(order.id) },
                         onDenyDelivery = { onDenyDelivery(order.id) },
                     )

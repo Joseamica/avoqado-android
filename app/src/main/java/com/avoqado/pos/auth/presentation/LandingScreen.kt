@@ -31,6 +31,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,7 +52,7 @@ import androidx.core.view.WindowCompat
 fun LandingScreen(
     onLoginSuccess: () -> Unit,
 ) {
-    var showSignIn by remember { mutableStateOf(false) }
+    var showSignIn by rememberSaveable { mutableStateOf(false) }
 
     // Make status bar icons white on the dark landing screen
     val view = LocalView.current

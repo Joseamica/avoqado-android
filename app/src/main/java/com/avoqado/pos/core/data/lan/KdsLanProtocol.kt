@@ -48,6 +48,22 @@ object KdsLanProtocol {
     fun acuse(sourceKey: String, preparationVersion: Int = 0) = KdsComandaAck(status = LeaseProtocol.STATUS_OK,
         sourceKey = sourceKey, preparationVersion = preparationVersion.takeIf { it > 0 })
 
+    /**
+     * hz:74e85c6b:D2: la comanda tardía lleva la hora y el estado de cada producto y puede pasar del tope de una línea
+     * ([LineaAcotada.MAX_BYTES]). Se parte por productos con el mismo folio —la pantalla los une— y cuenta como recibida cuando acusa
+     * TODAS las partes. Sólo la que se cierra producto por producto: en una de un solo «Listo», cerrarla con la mitad escondería el
+     * resto. Ésa va entera, y si lo que no cabe es la hora, sin ella: al hacerla sí cabía.
+     */
+    fun partesQueCaben(comanda: KdsComanda, tope: Int = LineaAcotada.MAX_BYTES - 1): List<KdsComanda> = when {
+        cabe(comanda, tope) -> listOf(comanda)
+        comanda.preparationVersion != 1 -> listOf(comanda.copy(haceMillis = null))
+        comanda.items.size < 2 -> listOf(comanda)
+        else -> comanda.items.chunked((comanda.items.size + 1) / 2).flatMap { partesQueCaben(comanda.copy(items = it), tope) }
+    }
+
+    /** Lo que pasa de una línea, la otra punta lo corta sin contestar: por más que se le mande, nunca llega. */
+    fun cabe(comanda: KdsComanda, tope: Int = LineaAcotada.MAX_BYTES - 1): Boolean = encode(comanda).toByteArray().size <= tope
+
     fun rechazo(mensaje: String) = KdsComandaAck(status = LeaseProtocol.STATUS_ERROR, message = mensaje)
 }
 
@@ -70,6 +86,15 @@ data class KdsComandaItem(
     val orderPromotionId: String? = null,
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val preparation: com.avoqado.pos.kds.domain.PreparationCounts? = null,
+    /**
+     * hz:74e85c6b:D2, sólo en una comanda tardía: la revisión de [preparation], que ahí es lo CONFIRMADO que sabe la caja. Lo que falta
+     * sincronizar llega por su propio mensaje (`preparation_progress`): dentro de la comanda, su rechazo no tendría a quién avisarle.
+     */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val preparationRevision: Int = 0,
+    /** «Llegó tarde». La pone SÓLO la pantalla al guardar (`KdsTicketsLocalesStore.unir`); lo que diga el mensaje se ignora. */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val tardia: Boolean = false,
 )
 
 @Serializable
@@ -91,6 +116,9 @@ data class KdsComanda(
     val items: List<KdsComandaItem>,
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val preparationVersion: Int = 0,
+    /** hz:74e85c6b:D2: cuánto hace que se mandó a cocina. Una duración: no depende del reloj de cada aparato. `null` = llega en vivo. */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val haceMillis: Long? = null,
 )
 
 @Serializable

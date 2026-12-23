@@ -5,8 +5,8 @@ import android.content.Context
 /**
  * Qué entradas del menú «Más» decidió esconder este aparato.
  *
- * 🔴 Existía desde antes, pero NADIE la leía: `CustomizeMenuSheet` guardaba once preferencias en
- * `avoqado_menu_prefs` y ningún otro archivo del repo las consultaba. O sea que «Personalizar
+ * 🔴 Existía desde antes, pero NADIE la leía: «Personalizar menú» (hoy `CustomizeMenuContent`) guardaba once
+ * preferencias en `avoqado_menu_prefs` y ningún otro archivo del repo las consultaba. O sea que «Personalizar
  * menú» era un botón que decía haber hecho algo y no hacía nada — el mismo defecto de
  * «Complementos». Se conectó el 2026-09-18.
  *
@@ -41,8 +41,8 @@ object PreferenciasDelMenu {
 
     /** Las que el comerciante puede esconder, en el orden en que se le ofrecen. */
     val configurables: List<Pair<String, String>> = listOf(
-        PEDIDOS to "Pedidos",
-        ARTICULOS to "Artículos",
+        PEDIDOS to "Cuentas",
+        ARTICULOS to "Catálogo",
         CLIENTES to "Clientes",
         PRESUPUESTOS to "Presupuestos",
         RESERVACIONES to "Reservaciones",

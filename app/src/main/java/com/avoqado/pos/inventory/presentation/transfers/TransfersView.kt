@@ -26,6 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,6 +50,9 @@ import com.avoqado.pos.inventory.presentation.InventoryViewModel
 import com.avoqado.pos.inventory.presentation.purchaseorders.StatusBadge
 
 // MARK: - Transfers List
+
+/** hz:a96be2f0:D3: «Transferencias» sólo anota; «Completar» no suma ni resta existencias. Se dice en la pantalla. */
+internal const val TRANSFERENCIA_SOLO_REGISTRO = "Sólo es un registro: no cambia tus existencias."
 
 @Composable
 fun TransfersView(viewModel: InventoryViewModel) {
@@ -105,6 +109,13 @@ fun TransfersView(viewModel: InventoryViewModel) {
             }
         }
 
+        Text(
+            text = TRANSFERENCIA_SOLO_REGISTRO,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = AvoqadoTheme.spacing.lg),
+        )
+
         if (filteredTransfers.isEmpty()) {
             // Empty state
             Box(
@@ -129,7 +140,7 @@ fun TransfersView(viewModel: InventoryViewModel) {
                         text = if (searchQuery.isNotEmpty()) {
                             "Intenta con otro término de búsqueda"
                         } else {
-                            "Crea tu primera transferencia para mover inventario entre ubicaciones"
+                            "Anota lo que mueves entre ubicaciones"
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -157,6 +168,10 @@ fun TransfersView(viewModel: InventoryViewModel) {
             }
         }
     }
+
+    // hz:7dc9092c:D8 (Codex r1 #2): si la primera carga del catálogo falló, «Seleccionar artículo» abría vacío y
+    // esta sección no lo volvía a pedir. Al abrir la nueva transferencia se usa el rescate del cíclico.
+    LaunchedEffect(showCreateSheet) { if (showCreateSheet) viewModel.asegurarCatalogo() }
 
     // Create sheet
     if (showCreateSheet) {
@@ -215,7 +230,7 @@ private fun TransferRow(
             ) {
                 StatusBadge(status = transfer.status, label = transfer.statusDisplay)
                 Text(
-                    text = Plurales.articulos(transfer.items.size),
+                    text = Plurales.renglones(transfer.items.size),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

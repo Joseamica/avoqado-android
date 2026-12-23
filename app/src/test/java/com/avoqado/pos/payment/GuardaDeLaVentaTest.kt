@@ -99,7 +99,7 @@ class GuardaDeLaVentaTest {
             }
             coEvery { dao.findForVenue(any(), any()) } coAnswers { filas[secondArg<String>()]?.takeIf { it.venueId == firstArg<String>() } }
             coEvery { dao.findByIdQ15(any()) } coAnswers { filas[firstArg<String>()] }
-            coEvery { dao.actualizarApartadoEnVuelo(any(), any(), any(), any()) } coAnswers {
+            coEvery { dao.actualizarApartadoEnVuelo(any(), any(), any(), any(), any(), any(), any()) } coAnswers {
                 val f = filas[firstArg()]?.takeIf { it.syncStatus == "EN_VUELO" } ?: return@coAnswers 0
                 filas[f.id] = f.copy(amountCents = secondArg(), orderId = thirdArg()); 1
             }
@@ -155,7 +155,7 @@ class GuardaDeLaVentaTest {
         every { terminalPaymentService.contextoDe(any()) } returns null
         every { terminalPaymentService.pendienteDeLaVenta(any()) } returns null
         coEvery { cashDrawerRepository.getOpenSession() } returns null
-        coEvery { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any()) } returns null
+        coEvery { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any()) } returns null
         every { secureStorage.venueId } returns VENUE
         every { secureStorage.userId } returns "user-1"
         every { secureStorage.selectedStaffIdForCurrentVenue } returns "staff-1"
@@ -189,7 +189,7 @@ class GuardaDeLaVentaTest {
         advanceUntilIdle()
 
         assertTrue(vm.state.value is PaymentFlowState.Success)
-        coVerify(exactly = 0) { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any()) }
+        coVerify(exactly = 0) { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any()) }
     }
 
     // MARK: - Codex r9 #5: el éxito de A tras encolar, con B ya empezada
@@ -279,8 +279,8 @@ class GuardaDeLaVentaTest {
         coEvery { printerService.autoPrintReceipt(any()) } coAnswers { ticket.await() }
         val ordenDeLaComanda = slot<String?>()
         coEvery {
-            comandaDispatcher.dispatch(any(), any(), any(), any(), any(), any(), any(), captureNullable(ordenDeLaComanda), any(), any(), any(), any(), any(), any(), any(), omitirSinComanda = any())
-        } returns null
+            comandaDispatcher.despacharEnFondo(any(), any(), any(), captureNullable(ordenDeLaComanda), any(), any(), any(), any())
+        } returns kotlinx.coroutines.Job()
 
         vm.startPaymentFlow(dosCafes)
         vm.selectPaymentMethod(PaymentMethod.CASH)
@@ -292,6 +292,50 @@ class GuardaDeLaVentaTest {
         advanceUntilIdle()
 
         assertEquals("la comanda de A sale con la orden de A", "orden-A", ordenDeLaComanda.captured)
+    }
+
+    // MARK: - hz:86fd7984:D3: la comanda lleva el folio del ticket y de la pantalla de cocina
+
+    private fun foliosDelPapelDeCocina(): List<String> {
+        val folios = mutableListOf<String>()
+        coVerify(atLeast = 0) {
+            comandaDispatcher.despacharEnFondo(any(), capture(folios), any(), any(), any(), any(), any(), any())
+        }
+        return folios
+    }
+
+    private suspend fun cobrarEnEfectivoConFolio(folio: String?) {
+        coEvery { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any()) } returns ordenCreada("orden-A", folio)
+        coEvery { orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), importeAceptadoCents = any(), lineasDelTicket = any()) } returns pagado()
+        vm.startPaymentFlow(dosCafes)
+        vm.selectPaymentMethod(PaymentMethod.CASH)
+        vm.processCashPayment(10_000)
+    }
+
+    @Test
+    fun `D3 la comanda en papel sale con el folio real de la venta`() = runTest {
+        cobrarEnEfectivoConFolio("ORD-0000000000200")
+        advanceUntilIdle()
+        assertEquals(listOf("ORD-0000000000200"), foliosDelPapelDeCocina())
+    }
+
+    @Test
+    fun `D3 sin folio del servidor la comanda cae al final del id como siempre`() = runTest {
+        cobrarEnEfectivoConFolio("  ")
+        advanceUntilIdle()
+        assertEquals(listOf("en-A"), foliosDelPapelDeCocina())
+    }
+
+    @Test
+    fun `D3 la comanda de la venta vieja conserva SU folio aunque empiece otra mientras imprimia`() = runTest {
+        val ticket = CompletableDeferred<Unit>()
+        coEvery { printerService.autoPrintReceipt(any()) } coAnswers { ticket.await() }
+        cobrarEnEfectivoConFolio("ORD-0000000000200")
+        advanceUntilIdle()
+        vm.startPaymentFlow(otroImporte(5_000)) // B limpia el folio de A
+        ticket.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(listOf("ORD-0000000000200"), foliosDelPapelDeCocina())
     }
 
     // MARK: - N1: la orden de A que nace con B en pantalla se cancela por la vía durable, sin tocar B
@@ -461,7 +505,7 @@ class GuardaDeLaVentaTest {
         advanceUntilIdle()
 
         coVerify(exactly = 1) { orderRepository.recordCashPayment("orden-A", 10_000, any(), any(), any(), any(), any(), any(), capturedVenueId = any(), importeAceptadoCents = any(), lineasDelTicket = any()) }
-        coVerify(exactly = 1) { cashDrawerRepository.addCashSale(10_000, "orden-A", any(), any(), any(), llaveDelCobro = any()) }
+        coVerify(exactly = 1) { cashDrawerRepository.addCashSale(10_000, "orden-A", any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any()) }
         verify(exactly = 0) { cancelacionDeCobro.registrar(any()) }
         assertNull("la orden de A no es la de B", campo("createdOrderId"))
         assertEquals("B no cambia", deB, vm.state.value)
@@ -487,7 +531,7 @@ class GuardaDeLaVentaTest {
 
         assertEquals("el cobro de A quedó en la cola", listOf("PENDING"), disco.filas.values.map { it.syncStatus })
         assertEquals(10_000, disco.filas.values.single().let { it.amountCents + it.tipCents })
-        coVerify(exactly = 1) { cashDrawerRepository.addCashSale(10_000, any(), any(), any(), any(), llaveDelCobro = any()) }
+        coVerify(exactly = 1) { cashDrawerRepository.addCashSale(10_000, any(), any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any()) }
         assertEquals("B no cambia", deB, vm.state.value)
     }
 

@@ -16,6 +16,8 @@ import org.junit.Rule
 import org.junit.Test
 
 class TableProvisionalFloorTest {
+    private val coloresDeMesa = com.avoqado.pos.tables.data.coloresDeMesaEnMemoria()
+
     @get:Rule val main = MainDispatcherRule()
     @Test fun `provisional check is durable and survives a server floor read before open ack`() = runTest {
         val root = java.nio.file.Files.createTempDirectory("floor-draft").toFile()
@@ -29,7 +31,7 @@ class TableProvisionalFloorTest {
             val session = TableSession()
             val original = DiningTable(id = "t1", number = "5", shape = "ROUND", positionX = 0.25f, positionY = 0.75f, rotation = 45)
             coEvery { api.getTables("venue-floor") } returns TablesResponse(data = listOf(original))
-            val repository = TableServiceRepository(api, PayloadCache(dao), mockk<SyncOutbox>(relaxed = true), session, mockk<RoleManager>(relaxed = true), drafts)
+            val repository = TableServiceRepository(api, PayloadCache(dao), mockk<SyncOutbox>(relaxed = true), session, mockk<RoleManager>(relaxed = true), drafts, coloresDeMesa)
             repository.refresh("venue-floor").getOrThrow()
             session.start(TableSession.Active(tableId = "t1", tableNumber = "5", areaName = null, orderId = "local", orderNumber = "LOCAL", version = 1, totalCents = 0, mode = TableSession.Mode.ORDERING, isProvisional = true))
             coEvery { dao.upsert(any()) } throws java.io.IOException("FULLTEST disk full")
@@ -46,7 +48,7 @@ class TableProvisionalFloorTest {
             assertEquals("local", repository.tables.value.single().primaryCheck!!.id)
             assertTrue(repository.tables.value.single().isOccupied)
             coEvery { api.getTables(any()) } throws java.io.IOException("sin red")
-            val cold = TableServiceRepository(api, PayloadCache(dao), mockk(relaxed = true), TableSession(), mockk(relaxed = true), drafts)
+            val cold = TableServiceRepository(api, PayloadCache(dao), mockk(relaxed = true), TableSession(), mockk(relaxed = true), drafts, coloresDeMesa)
             cold.refresh("venue-floor")
             assertEquals("local", cold.tables.value.single().primaryCheck!!.id)
             assertTrue(cold.tables.value.single().isOccupied)

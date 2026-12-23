@@ -36,7 +36,36 @@ data class PlanSnapshot(
     val accessSchemaVersion: Int? = null,
     val accessObservedAt: String? = null,
     val grantedFeatureCodes: List<String>? = null,
+    /** Plan más bajo que trae cada función en la versión vigente de los planes; "NONE" = ningún plan. Aditivo. */
+    val planFeatureTiers: Map<String, String>? = null,
+    /** Nombre de cada plan en la vigente ({"FREE": "Gratis", "PRO": "Pro", "PREMIUM": "Premium"} con la v1). Aditivo. */
+    val planNames: Map<String, String>? = null,
+    // Planes libres (A7 del SERVIDOR, `getVenuePlanInfo`): sólo llegan con una oferta v2 vigente; con la v1 van null. Aditivos.
+    /** El plan de este negocio (id) y su nombre, en la versión de SU contrato. */
+    val planId: String? = null,
+    val planName: String? = null,
+    /** Los planes que se venden (y el del negocio), con su nombre y su orden. */
+    val planLadder: List<PlanDeLaEscalera>? = null,
+    /** Qué plan (id) trae cada función, como se le vendería a ESTE negocio; "NONE" = ningún plan. */
+    val planFeaturePlans: Map<String, String>? = null,
 )
+
+/**
+ * Un plan de la escalera de planes libres, como lo manda el SERVIDOR (`planLadder`). Su `rango` no se lee a propósito (Codex b3 r1 #3):
+ * la app no lo usa, y un número fuera de `Int` tumbaría todos los ajustes del aparato.
+ */
+@Serializable
+data class PlanDeLaEscalera(
+    val id: String,
+    val nombre: String,
+)
+
+/**
+ * El texto de un candado con la etiqueta de [PlanManager.requiredTierLabel]: si ningún plan trae la función, dice sólo
+ * [PlanManager.NINGUN_PLAN] — nunca recomienda un plan que no la trae.
+ */
+inline fun textoDePlan(etiqueta: String, conPlan: (String) -> String): String =
+    if (etiqueta == PlanManager.NINGUN_PLAN) PlanManager.NINGUN_PLAN else conPlan(etiqueta)
 
 fun retainNewestPlan(previous: PlanSnapshot?, next: PlanSnapshot?): PlanSnapshot? {
     if (next == null || PlanTier.fromStorage(next.tier) == null) return previous
@@ -65,6 +94,10 @@ class PlanManager @Inject constructor(
     val tier: PlanTier?
         get() = PlanTier.fromStorage(secureStorage.planTier)
 
+    /** La revisión de la foto del plan: llave de lo que memoriza un candado (Codex b3 r2 #2, «Cobrar»). */
+    val revision: Int
+        get() = secureStorage.revisionDelPlan
+
     /** Grandfathered legacy or demo venues bypass ALL gates and badges. */
     val isExempt: Boolean
         get() = secureStorage.planExempt
@@ -80,13 +113,15 @@ class PlanManager @Inject constructor(
      * - otherwise → tier rank comparison (FREE < PRO < PREMIUM < ENTERPRISE)
      */
     fun hasFeature(code: String): Boolean {
-        val requiredTier = FEATURE_REQUIRED_TIER[code] ?: return true
+        if (code !in FEATURE_REQUIRED_TIER) return true
         val snapshot = secureStorage.planSnapshot
         if (snapshot?.exempt ?: isExempt) return true
         snapshot?.takeIf { it.accessSchemaVersion == 1 }?.let {
             return code in it.grantedFeatureCodes.orEmpty()
         }
+        // Sin la lista exacta (servidor viejo): el plan que dice el servidor y, si no lo dice, el mapa fijo.
         val currentTier = PlanTier.fromStorage(snapshot?.tier) ?: tier ?: return true
+        val requiredTier = requiredTier(code) ?: return false // "NONE": ningún plan la trae
         return currentTier.rank >= requiredTier.rank
     }
 
@@ -121,10 +156,40 @@ class PlanManager @Inject constructor(
     fun concedidaPorAvoqado(code: String): Boolean =
         secureStorage.planSnapshot?.takeIf { it.accessSchemaVersion == 1 }?.grantedFeatureCodes.orEmpty().contains(code)
 
-    /** Display label ("Pro"/"Premium") of the tier required for [code], or null if ungated. */
-    fun requiredTierLabel(code: String): String? = FEATURE_REQUIRED_TIER[code]?.displayLabel
+    /**
+     * El plan más bajo que trae [code]: primero el que manda el servidor (`planFeatureTiers`, la versión vigente de los
+     * planes) y, si no lo trae o no se entiende, [FEATURE_REQUIRED_TIER]. `null` si nada la cobra o si el servidor dice
+     * "NONE" (ningún plan la trae): ahí nunca cae al mapa fijo.
+     */
+    fun requiredTier(code: String): PlanTier? {
+        val delServidor = secureStorage.planSnapshot?.planFeatureTiers?.get(code)
+        if (delServidor == NINGUNO) return null
+        return PlanTier.fromStorage(delServidor) ?: FEATURE_REQUIRED_TIER[code]
+    }
+
+    /**
+     * Nombre del plan que trae [code] («Pro», o el que le puso el editor de planes), [NINGUN_PLAN] si ningún plan la trae,
+     * o null si nada la cobra.
+     */
+    fun requiredTierLabel(code: String): String? {
+        val snapshot = secureStorage.planSnapshot
+        // Planes libres B3: con una oferta v2, el plan nuevo que trae la función y su nombre (el «Básico» de la escalera, no el
+        // tier clásico). Un id que no está en la escalera, o sin nombre, cae a lo de hoy.
+        snapshot?.planFeaturePlans?.get(code)?.let { id ->
+            if (id == NINGUNO) return NINGUN_PLAN
+            snapshot.planLadder?.firstOrNull { it.id == id }?.nombre?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+        }
+        if (snapshot?.planFeatureTiers?.get(code) == NINGUNO) return NINGUN_PLAN
+        val tier = requiredTier(code) ?: return null
+        return snapshot?.planNames?.get(tier.name)?.trim()?.takeIf { it.isNotEmpty() } ?: tier.displayLabel
+    }
 
     companion object {
+        private const val NINGUNO = "NONE"
+
+        /** Lo que dice el candado cuando ningún plan trae la función: sin botón ni texto de «mejora tu plan». */
+        const val NINGUN_PLAN = "No se incluye en los planes"
+
         // Mirror of the backend feature→tier map by EXACT code name.
         // Todo código que la app consulte con hasFeature() TIENE que estar aquí: uno ausente
         // se permite en cualquier plan. PlanManagerTest barre el código fuente y lo exige.

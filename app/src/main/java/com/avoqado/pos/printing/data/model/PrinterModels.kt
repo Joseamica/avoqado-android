@@ -37,7 +37,7 @@ enum class PrinterRole(val value: String) {
 
     val displayName: String
         get() = when (this) {
-            RECEIPT -> "Recibos"
+            RECEIPT -> "Tickets"
             KITCHEN -> "Cocina"
             BAR -> "Bar"
             LABEL -> "Etiquetas"
@@ -139,6 +139,11 @@ data class SavedPrinter(
     val cashDrawerPin: Int = 2,
     /** [TablaDeAcentos] por nombre; null (las ya guardadas) = la de siempre. */
     val tablaDeAcentos: String? = null,
+    /**
+     * «Impresora genérica: corregir acentos y QR» (hz:b0c28cec:D4/D5). Apagado por default: las ya guardadas no lo
+     * traen y salen exactamente como siempre. Prendido: `FS .` al inicio y el QR como imagen (ver [ESCPOSPrinter]).
+     */
+    val corregirAcentosYQr: Boolean = false,
     val numberOfCopies: Int = 1,
     val dateAdded: Long = System.currentTimeMillis(),
     val lastConnected: Long? = null,
@@ -150,6 +155,24 @@ data class SavedPrinter(
             "internal" -> PrinterConnectionType.INTERNAL
             else -> PrinterConnectionType.WIFI
         }
+
+    /** La integrada de Sunmi: por su servicio, o guardada por Bluetooth como «InnerPrinter» (el nombre sólo cuenta ahí). */
+    val esIntegrada: Boolean
+        get() = connectionTypeEnum == PrinterConnectionType.INTERNAL ||
+            (connectionTypeEnum == PrinterConnectionType.BLUETOOTH && esSunmiInner(name))
+
+    /** El ajuste sólo vale fuera de la integrada (Codex r3, bloqueante 3): ahí no se ofrece ni se obedece. */
+    val corregirAcentosYQrVigente: Boolean
+        get() = corregirAcentosYQr && !esIntegrada
+
+    /** `FS .` al inicio: la integrada de Sunmi siempre (arranca en GB18030); las demás sólo con [corregirAcentosYQr]. */
+    val empiezaEnUnByte: Boolean
+        get() = connectionTypeEnum == PrinterConnectionType.INTERNAL || corregirAcentosYQrVigente
+
+    companion object {
+        /** El nombre con que la integrada de Sunmi se anuncia por Bluetooth. */
+        fun esSunmiInner(name: String?): Boolean = name?.replace(" ", "")?.equals("innerprinter", ignoreCase = true) == true
+    }
 
     val paperWidth: PaperWidth
         get() = when (paperWidthMm) {
@@ -298,6 +321,8 @@ data class ReceiptData(
     val tipAmount: Int? = null, // cents
     val discountAmount: Int? = null, // cents
     val total: Int, // cents
+    /** hz:a029cb6b:D28: el nombre de cada descuento ([descuentosDelTicket]). Sólo se pintan si suman exacto [discountAmount]. */
+    val discounts: List<com.avoqado.pos.printing.receiptlayout.ReceiptDiscount>? = null,
     val paymentMethod: String? = null,
     val cardLastFour: String? = null,
     val venueName: String,
@@ -363,6 +388,13 @@ data class ReceiptData(
     val paymentRowLabel: String? = null,
     /** C7: el cobro de la máquina de efectivo (su referencia, lo que se le debe y si el precio está por confirmar). */
     val cashMachine: com.avoqado.pos.printing.receiptlayout.ReceiptCashMachine? = null,
+    /** Desglose de la cuenta de Mesa. Null conserva el recibo de un pago individual. */
+    val pagos: List<PagoDelTicket>? = null,
+    /**
+     * Redondeo de efectivo (27-nov, centavos con signo). [total] sigue siendo la venta exacta; el bloque de pago imprime «Redondeo»
+     * y Recibido − Cambio = total + redondeo. 0 = sin redondeo.
+     */
+    val cashRoundingCents: Int = 0,
 ) {
     val isCashPayment: Boolean
         get() = paymentMethod == "Efectivo"
@@ -382,6 +414,16 @@ data class ReceiptData(
         return String.format(Locale.US, "$%.2f", amount)
     }
 }
+
+@Serializable
+data class PagoDelTicket(
+    val etiqueta: String,
+    val montoCents: Int,
+    val recibidoCents: Int? = null,
+    val cambioCents: Int? = null,
+    val ultimos4: String? = null,
+    val redondeoCents: Int = 0,
+)
 
 // MARK: - Receipt Item
 

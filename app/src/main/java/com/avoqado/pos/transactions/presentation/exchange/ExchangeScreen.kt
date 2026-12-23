@@ -43,9 +43,18 @@ fun ExchangeScreen(viewModel: ExchangeViewModel, onClose: () -> Unit,
     val draft by payments.draft.collectAsState()
     val terminals by payments.terminals.collectAsState()
     val storeCreditCustomer by payments.storeCreditCustomer.collectAsState()
+    val tenderTypes by payments.tenderTypes.collectAsState()
     val online by viewModel.online.collectAsState()
+    // Task 16 (hz:de3ca3e4:D1): la puerta de la caja antes de cobrar la diferencia.
+    val puertaDeLaCaja by payments.puertaDeLaCajaEnPantalla.collectAsState()
+    com.avoqado.pos.cashdrawer.presentation.PuertaDeLaCajaUi(
+        estado = puertaDeLaCaja,
+        onAbrir = payments::abrirCajaDesdeElCambio,
+        onCerrar = payments::cerrarPuertaDeLaCaja,
+    )
     var pickingCustomer by remember { mutableStateOf(false) }
     var createSearch by remember { mutableStateOf<String?>(null) }
+    var cardTenderToConfirm by remember { mutableStateOf<ExchangeSettlementOption?>(null) }
     // El alta que pidió el formulario abierto: misma persistencia que su bandera, y se borra al abrir otro (Codex apps r5).
     var altaDelFormulario by remember { mutableStateOf<Long?>(null) }
     LaunchedEffect(state.transaction?.id) { state.transaction?.let { payments.open(it) } }
@@ -55,6 +64,7 @@ fun ExchangeScreen(viewModel: ExchangeViewModel, onClose: () -> Unit,
     LaunchedEffect(send.phase) { if (send.phase == ExchangeSendPhase.COMPLETED) successMessage = TextosCambio.CAMBIO_HECHO }
     LaunchedEffect(message) { if (message == TextosCambio.TICKET_IMPRESO) successMessage = message }
     var showCart by rememberSaveable { mutableStateOf(false) }
+    com.avoqado.pos.payment.presentation.TonoDeNoCobro(claveDelTonoDelCambio(send))
     BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).imePadding().navigationBarsPadding()) {
         val isTablet = maxWidth >= 600.dp
         BackHandler { if (!busy) { if (!isTablet && showCart) showCart = false else onClose() } }
@@ -115,8 +125,8 @@ fun ExchangeScreen(viewModel: ExchangeViewModel, onClose: () -> Unit,
             }
         }
     }
-    if (draft != null && !send.locked && !pickingCustomer) {
-        val options = payments.options(draft!!, online)
+    if (draft != null && !send.locked && !pickingCustomer && cardTenderToConfirm == null) {
+        val options = payments.options(draft!!, online, tenderTypes)
         AvoqadoDialog(title = if (terminals.isNotEmpty()) TextosCambio.EN_CUAL_TERMINAL
             else if (draft!!.settlement.kind == "PAYOUT") TextosCambio.ELIGE_DEVOLUCION else TextosCambio.ELIGE_METODO,
             description = exchangeBar(draft!!.settlement.expectedDifferenceCents).label,
@@ -125,9 +135,13 @@ fun ExchangeScreen(viewModel: ExchangeViewModel, onClose: () -> Unit,
                 if (terminals.isNotEmpty()) terminals.forEach { terminal ->
                     PrimaryButton(terminal.name, { payments.chooseTerminal(terminal.terminalId) }, enabled = !busy, fullWidth = true)
                 } else options.forEach { option ->
+                    // D2: cada botón es de SU opción; si la lista cambia bajo el dedo, el botón viejo se quita y no registra otra.
+                    key(option.method, option.tenderTypeId, option.tenderRevision) {
                     if (option.requiresPin) Text(TextosCambio.PIN_EFECTIVO, style = MaterialTheme.typography.bodySmall)
-                    PrimaryButton(option.label, { payments.choose(option) }, enabled = !busy && option.disabledReason == null, fullWidth = true)
+                    PrimaryButton(option.label, { if (option.askAvoqadoTerminal) cardTenderToConfirm = option else payments.choose(option) },
+                        enabled = !busy && option.disabledReason == null, fullWidth = true)
                     option.disabledReason?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    }
                 }
                 // «Saldo a favor para: Ana López · 55 1234 5678 [Cambiar]» (spec §4): sólo si el saldo a favor se puede dar aquí.
                 if (terminals.isEmpty() && options.any { it.method == "STORE_CREDIT" && it.disabledReason != TextosCambio.SALDO_PIDE_A_AVOQADO }) {
@@ -149,6 +163,15 @@ fun ExchangeScreen(viewModel: ExchangeViewModel, onClose: () -> Unit,
             }
         }
     }
+    // D2: «Tarjeta de crédito/débito» del negocio no pasa por la terminal; antes de registrarla, la pregunta de Cobrar (D57).
+    cardTenderToConfirm?.let { option ->
+        val pendiente = draft
+        if (pendiente == null || send.locked) cardTenderToConfirm = null
+        else com.avoqado.pos.payment.presentation.AvisoDeTerminalDeAvoqadoDialog(
+            amountCents = 0, montoConFormato = exchangeMoney(pendiente.settlement.expectedDifferenceCents), revisarUltimoPago = false,
+            onRegistrar = { cardTenderToConfirm = null; payments.choose(option) }, onNoRegistrar = { cardTenderToConfirm = null },
+            consejo = TextosCambio.CONSEJO_TERMINAL_CAMBIO)
+    }
     if (pickingCustomer) {
         // «Cambiar» reusa la búsqueda y el alta de clientes de siempre; al volver, el diálogo sigue con lo capturado.
         val customers: com.avoqado.pos.customers.presentation.CustomersViewModel = androidx.hilt.navigation.compose.hiltViewModel()
@@ -165,7 +188,7 @@ fun ExchangeScreen(viewModel: ExchangeViewModel, onClose: () -> Unit,
                 else CustomersView(viewModel = customers,
                     onCustomerSelected = { payments.chooseCustomer(it); pickingCustomer = false },
                     onDismiss = { pickingCustomer = false }, onCreateCustomer = { altaDelFormulario = null; createSearch = it },
-                    canCreateCustomer = payments.canCreateCustomer)
+                    crearCliente = payments.crearCliente)
             }
         }
     }
@@ -222,3 +245,7 @@ fun ExchangeRecoveryNotice(transaction: com.avoqado.pos.transactions.data.model.
         }
     }
 }
+
+/** Ajustes › Sonidos: el «Cambio» cancelado porque la tarjeta de la diferencia no se cobró (no el cancelado sin tarjeta). */
+internal fun claveDelTonoDelCambio(send: ExchangeSendState): String? =
+    send.message.takeIf { send.phase == ExchangeSendPhase.CANCELLED && it == TextosCambio.NO_COBRADO_CANCELADO }

@@ -75,6 +75,16 @@ class Q15QuarantineOutcomeTest {
    }
   }
  }
+ // hz:ddfcd1d0:D5 (full-testing en la D3, F1): el cobro que llegó con las ventas apagadas no manda a revisar el rol.
+ @Test fun rechazo403_por_ventas_apagadas_dice_como_recuperarlo_y_no_habla_del_rol() {
+  val hint=vm().detalleRechazo("Error 403: {\"message\":\"La sucursal \\\"Centro\\\" no está habilitada para registrar ventas\",\"code\":\"VENUE_SALES_DISABLED\",\"errorName\":\"Error\"}")
+  assertTrue(hint,hint.contains("ventas apagadas"));assertTrue(hint,hint.contains("Reintentar"))
+  assertFalse(hint,hint.contains("permiso"));assertFalse(hint,hint.contains("rol"))
+ }
+ @Test fun rechazo403_que_solo_menciona_el_codigo_en_su_mensaje_sigue_siendo_de_permiso() {
+  val hint=vm().detalleRechazo("Error 403: {\"message\":\"VENUE_SALES_DISABLED\",\"required\":\"payments:create\"}")
+  assertTrue(hint,hint.contains("no tenía permiso"))
+ }
  @Test fun codigos401_403_404_reales_con400_en_cuerpo_conservan_su_guia() {
   for((code,message) in listOf(401 to "La sesión expiró",403 to "no tenía permiso",404 to "ya no existe")) {
    val hint=vm().detalleRechazo("Error $code: {\"message\":\"Folio400\"}")

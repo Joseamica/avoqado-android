@@ -789,7 +789,7 @@ class AreaTicketOperationsViewModel @Inject constructor(
         val avisar: (String?, List<String>) -> Unit = { causa, estaciones ->
             // D2: si no salió porque nadie la recibe (sin impresora), puede ser un área que no prepara nada: se dice dónde apagarla.
             val pista = if (causa == ReintentoDeComanda.CAUSA_SIN_IMPRESORA) {
-                " Si ${ticket.fulfillmentArea.name} no usa comanda, apágala en Más › Ajustes › Impresoras y cajón."
+                " Si ${ticket.fulfillmentArea.name} no usa comanda, apágala en Más › Impresoras y cajón."
             } else {
                 ""
             }
@@ -821,7 +821,7 @@ class AreaTicketOperationsViewModel @Inject constructor(
     private suspend fun printAndRecord(ticket: AreaTicket, reprint: Boolean, venueId: String?) {
         val printer = printerService.getDefaultPrinterWithHardwareFallback(PrinterRole.RECEIPT)
         if (printer == null) {
-            recordFailedPrint(ticket, reprint, "No hay impresora de recibos configurada.", "PRINTER_NOT_CONFIGURED")
+            recordFailedPrint(ticket, reprint, "No hay impresora de tickets configurada.", "PRINTER_NOT_CONFIGURED")
             throw IllegalStateException(
                 areaTicketPrintFailureMessage(
                     code = ticket.code,
@@ -864,7 +864,7 @@ class AreaTicketOperationsViewModel @Inject constructor(
      */
     private suspend fun recordOutput(venueId: String?, ticketId: String, code: String, reprint: Boolean, reason: String? = null) {
         if (venueId.isNullOrBlank()) {
-            throw AreaTicketException("VENUE_REQUIRED", "Selecciona un local antes de continuar.", false)
+            throw AreaTicketException("VENUE_REQUIRED", "Selecciona una sucursal antes de continuar.", false)
         }
         val record = PendingAreaTicketPrintRecord(
             venueId = venueId,
@@ -1057,7 +1057,8 @@ internal fun valeQueYaNoSirve(ticket: AreaTicket, ahora: Instant = Instant.now()
  */
 internal fun areaTicketIssueBlocker(cart: CartState): String? {
     val renglon = cart.items.any { it.isCortesia || it.priceAdjustment != null || it.promotionInstanceId != null }
-    val cuenta = cart.orderDiscount != null || cart.pendingStampReward != null || cart.orderTaxPercent != null
+    // D19 (Codex r1 #7): un descuento de cuenta dormido (no llega a su mínimo) rebaja $0: no estorba al vale.
+    val cuenta = (cart.orderDiscount != null && !cart.descuentoDeCuentaDormido) || cart.pendingStampReward != null || cart.orderTaxPercent != null
     return if (renglon || cuenta) {
         "El vale sólo puede llevar productos del área a su precio. Quita cortesías, precios manuales, " +
             "promociones, descuentos de cuenta, impuestos agregados o premios; se aplican al cobrar."

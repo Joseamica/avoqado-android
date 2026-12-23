@@ -40,7 +40,9 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.avoqado.pos.core.domain.PlanTier
 import com.avoqado.pos.designsystem.components.TierBadge
+import com.avoqado.pos.designsystem.components.textoDelCandado
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.referrals.domain.model.ValidationResult
 
@@ -90,6 +92,8 @@ fun ReferralCaptureSection(
     onForceOverride: () -> Unit,
     modifier: Modifier = Modifier,
     planAllowsReferrals: Boolean = true,
+    planLabel: String = "Pro",
+    planTier: PlanTier? = null,
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
 
@@ -118,7 +122,7 @@ fun ReferralCaptureSection(
             )
             if (!planAllowsReferrals) {
                 Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.sm))
-                TierBadge(tierLabel = "Pro")
+                TierBadge(tierLabel = planLabel, tier = planTier)
             }
         }
 
@@ -126,8 +130,7 @@ fun ReferralCaptureSection(
         // the surface is small, so a full-screen gate would be overkill.
         if (!planAllowsReferrals) {
             Text(
-                text = "Esta función es parte del plan Pro. " +
-                    "Actívala desde tu dashboard web (Configuración → Plan).",
+                text = textoDelCandado(planLabel),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -183,12 +186,14 @@ private fun InputRow(
     ) {
         OutlinedTextField(
             value = code,
-            onValueChange = { raw -> onCodeChange(raw.uppercase().take(64)) },
+            // hz:9520ac8a:D5: sin `uppercase()` aquí (se come letras). El teclado escribe en mayúsculas y el repositorio las envía así.
+            onValueChange = { raw -> onCodeChange(raw.take(64)) },
             placeholder = { Text("CÓDIGO") },
             singleLine = true,
             enabled = !isValidating,
             keyboardOptions = KeyboardOptions(
                 capitalization = KeyboardCapitalization.Characters,
+                autoCorrectEnabled = false,
                 imeAction = ImeAction.Done,
                 keyboardType = KeyboardType.Text,
             ),
@@ -338,7 +343,7 @@ private fun reasonHeadline(reason: ValidationResult.Reason): String = when (reas
 }
 
 private fun reasonExplanation(reason: ValidationResult.Reason): String = when (reason) {
-    ValidationResult.Reason.PROGRAM_INACTIVE -> "Este venue no tiene el programa de referidos activo."
+    ValidationResult.Reason.PROGRAM_INACTIVE -> "Esta sucursal no tiene el programa de referidos activo."
     ValidationResult.Reason.CODE_NOT_FOUND -> "No encontramos a quién pertenece este código."
     ValidationResult.Reason.SELF_REFERRAL -> "El código pertenece al mismo cliente seleccionado."
     ValidationResult.Reason.EXISTING_CUSTOMER -> "Este cliente ya compró aquí antes. Necesitas a un manager para forzar la atribución."

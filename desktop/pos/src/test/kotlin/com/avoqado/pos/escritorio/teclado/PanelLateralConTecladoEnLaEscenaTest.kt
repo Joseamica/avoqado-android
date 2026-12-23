@@ -51,7 +51,7 @@ class PanelLateralConTecladoEnLaEscenaTest {
     private val contexto = ContextoDeEscritorio(carpeta)
     @AfterTest fun limpiar() { carpeta.toFile().deleteRecursively() }
 
-    private val texto = "Agrega una nota para este artículo. Se mostrará en el ticket y en la cocina."
+    private val texto = "Agrega una nota para este producto. Se mostrará en el ticket y en la cocina."
 
     @Composable private fun superficie(content: @Composable () -> Unit) {
         CompositionLocalProvider(
@@ -120,7 +120,7 @@ class PanelLateralConTecladoEnLaEscenaTest {
                 )
             }
         }
-        onNodeWithText("Nota del artículo").performClick()
+        onNodeWithText("Nota del producto").performClick()
         onNodeWithText(texto).assertExists()
     }
 
@@ -154,7 +154,7 @@ class PanelLateralConTecladoEnLaEscenaTest {
                 )
             }
         }
-        onNodeWithText("Nota del artículo").performClick()
+        onNodeWithText("Nota del producto").performClick()
         onNodeWithText(texto).assertExists()
     }
 

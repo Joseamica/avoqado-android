@@ -17,20 +17,24 @@ import okio.Buffer
  * reproduce o consulta: `/sync/intents` (la cola ya decide en ②), `/sync/recovery` y `/print-jobs/sync`. Y liberar la mesa
  * (`POST …/tables/{id}/clear`, B3 C1): el SERVIDOR la rechaza si alguna cuenta de la mesa debe y, si no, sólo cambia el estado de la
  * MESA (`clearTableInTransaction`): nunca toca el saldo de una cuenta, así que no invalida la foto. Era la que, justo después de
- * cobrar sin red, borraba la foto y dejaba la mesa en «Saldo por confirmar» al reabrir.
+ * cobrar sin red, borraba la foto y dejaba la mesa en «Saldo por confirmar» al reabrir. Y «Terminar comanda» de la cocina
+ * (`POST …/kds/orders/{id}/finish`, hz:6ee38407:D2 R3-1): sólo cambia la preparación de la comanda, nunca el saldo de una cuenta, y su
+ * cuerpo de un solo uso contaría como que menciona todas las mesas.
  */
 class PuertaDeLaFoto(private val fotos: FotosDeMesas) : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
         val ruta = request.url.encodedPath
         if (request.method == "GET" || request.method == "HEAD" || EXCEPCIONES.any { ruta.endsWith(it) } ||
-            request.method == "POST" && LIBERAR_MESA.matches(ruta)) return chain.proceed(request)
+            request.method == "POST" && (LIBERAR_MESA.matches(ruta) || TERMINAR_COMANDA.matches(ruta))) return chain.proceed(request)
         val ronda = request.method == "POST" && RONDA.matches(ruta)
         val escritura = fotos.empezarEscritura(diferida = ronda) { textoDe(request) }
         // B3: la ruta (nunca el cuerpo) de cada escritura que tocó una mesa vigilada.
         if (escritura.ids.isNotEmpty()) android.util.Log.d(TAG, "${if (ronda) "Ronda en vuelo sobre" else "Foto borrada por"} ${request.method} $ruta")
         val response = try { chain.proceed(request) } catch (e: Throwable) { fotos.terminarEscritura(escritura); throw e }
-        val borrar = ronda && (response.code in 200..299 || (response.code in 400..499 && response.code != 409))
+        // hz:4e87da3e:D9: un 401 es un rechazo de la SESIÓN antes de tocar la cuenta (la de quien salió en un «Cambiar usuario», o una
+        // que ya se cerró): la ronda no se aplicó y la foto sigue siendo verdad. Igual que el 409, no la borra.
+        val borrar = ronda && (response.code in 200..299 || (response.code in 400..499 && response.code != 409 && response.code != 401))
         // Lo que ya pasó no se convierte en falla de red: si el disco no deja borrar, la foto queda muerta y la respuesta sigue
         // tal cual (un 4xx es rechazo y la ronda no queda pendiente sumando).
         fotos.terminarEscritura(escritura, borrar)
@@ -50,6 +54,7 @@ class PuertaDeLaFoto(private val fotos: FotosDeMesas) : Interceptor {
         const val TAG = "📸 PuertaDeLaFoto"
         val RONDA = Regex(".*/orders/[^/]+/items/?")
         val LIBERAR_MESA = Regex(".*/tables/[^/]+/clear/?")
+        val TERMINAR_COMANDA = Regex(".*/kds/orders/[^/]+/finish/?")
         val EXCEPCIONES = listOf("/sync/intents", "/sync/recovery", "/print-jobs/sync")
         const val LIMITE = 1L * 1024 * 1024
     }

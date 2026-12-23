@@ -21,11 +21,11 @@ package com.avoqado.pos.core.domain
  * nombre de permiso. No salen aquí porque el modal nunca los pide; sus etiquetas
  * existen para el resto de la app, no para ese modal.
  *
- * Derivado de avoqado-server · huella 0eec0629697e2b4e.
+ * Derivado de avoqado-server · huella be15334f1d27de33.
  */
 object PermisosDeRutasDelServer {
 
-    /** Los 62 permisos que un `checkPermission(...)` de `mobile.routes.ts` puede rechazar. */
+    /** Los 65 permisos que un `checkPermission(...)` de `mobile.routes.ts` puede rechazar. */
     val MOBILE: List<String> = listOf(
         "area-tickets:cancel",
         "area-tickets:checkout",
@@ -34,6 +34,7 @@ object PermisosDeRutasDelServer {
         "area-tickets:deliver",
         "area-tickets:issue",
         "cash-drawer:pay-out",
+        "cash-machine:configure",
         "class-sessions:read-assigned",
         "coupons:create",
         "coupons:delete",
@@ -75,6 +76,7 @@ object PermisosDeRutasDelServer {
         "orders:merge",
         "orders:read",
         "orders:update",
+        "orders:void",
         "payments:create",
         "payments:read",
         "payments:refund",
@@ -86,12 +88,13 @@ object PermisosDeRutasDelServer {
         "tables:read",
         "tables:update",
         "teams:read",
+        "teams:update",
         "tpv-products:write",
         "tpv-settings:update",
         "upsells:read",
     )
 
-    /** Los 36 permisos que un `checkPermission(...)` de `tpv.routes.ts` puede rechazar. */
+    /** Los 35 permisos que un `checkPermission(...)` de `tpv.routes.ts` puede rechazar. */
     val TPV: List<String> = listOf(
         "cash-out:view_own",
         "cash-out:withdraw",
@@ -111,7 +114,6 @@ object PermisosDeRutasDelServer {
         "orders:void",
         "payments:create",
         "payments:read",
-        "payments:refund",
         "referral:override-existing-customer",
         "referral:read",
         "serialized-inventory:create",

@@ -23,7 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material3.AlertDialog
+import com.avoqado.pos.designsystem.components.AvoqadoAlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -144,10 +144,20 @@ fun OnlineOrdersScreen(
     var cobroAnteriorResuelto by remember { mutableStateOf<String?>(null) }
     val puedeActualizar = viewModel.puedeActualizar
     val puedeCancelar = viewModel.puedeCancelar
+    // Permisos 4e-1 (hz:1c2e2347:D7): lo AUTORIZABLE se ve con el permiso o con el PIN de gerente prendido; «Reimprimir», «Cobrar» y
+    // «Abrir y cobrar» siguen con los `puede…` de arriba. Lectura en ESTE ámbito, junto a `ocupados`: un 403 apaga «Ya llegó» y
+    // «Cancelar pedido» (los `muestra…` leen los mismos `puede…`) y la tarjeta se recompone sin ellos.
+    val muestraAcciones = viewModel.muestraAccionesDePedido
+    val muestraCancelar = viewModel.muestraCancelar
+    val muestraYaLlego = viewModel.muestraYaLlego
+    val muestraCancelarGuardado = viewModel.muestraCancelarGuardado
+    val coincidenciasAlLlegar by viewModel.coincidenciasAlLlegar.collectAsState()
+    val cambioDeTotal by viewModel.cambioDeTotal.collectAsState()
     val dialogo = rememberDialogoDePedido()
     // La sección sale si el servidor la tiene (aunque haya algo guardado, un «no disponible» la esconde) y hay algo que decir.
     // D661: también mientras haya pagados en línea por abrir, aunque el negocio haya cambiado de modo (`seccionDeFoliosVisible`).
-    val seccionFolios = folios?.takeIf { seccionDeFoliosVisible(it) }
+    // «Se prepara al llegar» también la abre (con sólo guardados `showTile` es falso): así el buscador y la sección se pintan.
+    val seccionFolios = folios?.takeIf { seccionDeFoliosVisible(it) || seccionAlLlegarVisible(it) }
     // R2-6: un pagado en línea con el «confirmando» del SERVIDOR sigue «Cobrándose en otra caja…» hasta que una lectura buena diga dónde quedó.
     val cobrandoEnOtraCaja by viewModel.cobrandoEnOtraCaja.collectAsState()
     val foliosEnPantalla = remember(seccionFolios, cobradosEnElAparato, cobradosConTarjeta, ocultos, cobrandoEnOtraCaja) {
@@ -195,9 +205,8 @@ fun OnlineOrdersScreen(
                         onAccion = { viewModel.pausar(null) },
                     )
                 }
-                aviso?.let { texto ->
-                    AvisoNeutro(texto, accion = TextosPedidosEnLinea.ENTENDIDO, onAccion = viewModel::cerrarAviso)
-                }
+                // «Ya llegó» sin confirmar también va aquí, con «Entendido»: el aviso dice qué hacer (la tarjeta sigue con su botón).
+                aviso?.let { texto -> AvisoNeutro(texto, accion = TextosPedidosEnLinea.ENTENDIDO, onAccion = viewModel::cerrarAviso) }
 
                 // Rappi 2b: la sección sale si el servidor la tiene y hay pedidos; sin tienda web, también vacía (con su texto).
                 val reparto = porCobrar?.takeIf { it.disponible && viewModel.muestraReparto && (it.pedidos.isNotEmpty() || !muestraTienda) }
@@ -229,6 +238,8 @@ fun OnlineOrdersScreen(
                             puedeActualizar = puedeActualizar,
                             puedeCancelar = puedeCancelar,
                             puedeCobrar = viewModel.puedeCobrar,
+                            muestraAcciones = muestraAcciones,
+                            muestraCancelar = muestraCancelar,
                             onPedirDialogo = dialogo::abrir,
                             onListo = viewModel::marcarListo,
                             onEntregado = viewModel::marcarEntregado,
@@ -250,6 +261,7 @@ fun OnlineOrdersScreen(
                                         ahora = ahora,
                                         sinConexion = sinConexion,
                                         puedeActualizar = puedeActualizar,
+                                        muestraAcciones = muestraAcciones,
                                         ocupados = ocupados,
                                         cargandoMas = cargandoMas,
                                         onBuscar = viewModel::buscarFolio,
@@ -260,10 +272,15 @@ fun OnlineOrdersScreen(
                                         cobradosEnElAparato = cobradosEnElAparato,
                                         cobradosConTarjeta = cobradosConTarjeta,
                                         puedeCobrar = viewModel.puedeCobrar && puedeActualizar,
-                                        puedeCancelar = puedeCancelar,
+                                        puedeCancelar = muestraCancelar,
                                         onCobrar = viewModel::cobrarFolio,
                                         onCancelar = { dialogo.abrir(it, TipoDeDialogo.CANCELAR_FOLIO) },
                                         onAbrirYCobrar = viewModel::abrirYCobrar,
+                                        coincidenciasAlLlegar = coincidenciasAlLlegar,
+                                        puedeYaLlego = muestraYaLlego,
+                                        puedeCancelarGuardado = muestraCancelarGuardado,
+                                        onYaLlego = viewModel::yaLlego,
+                                        onCancelarGuardado = { dialogo.abrir(it.guardadoId, TipoDeDialogo.CANCELAR_GUARDADO) },
                                     )
                                 }
                             },
@@ -304,7 +321,7 @@ fun OnlineOrdersScreen(
             cobroAnteriorResuelto = null
             cobroViewModel.reconocerCobroAnteriorResuelto()
         }
-        AlertDialog(
+        AvoqadoAlertDialog(
             onDismissRequest = reconocer,
             title = { Text(TextosPedidosEnLinea.COBRO_ANTERIOR_TITULO) },
             text = { Text(TextosPedidosEnLinea.cobroAnteriorResuelto(mensaje)) },
@@ -320,10 +337,18 @@ fun OnlineOrdersScreen(
         onRechazar = viewModel::rechazar,
         onCancelar = viewModel::cancelar,
         folios = foliosEnPantalla?.porPagar.orEmpty(),
+        guardados = (foliosEnPantalla?.alLlegar.orEmpty() + coincidenciasAlLlegar?.alLlegar.orEmpty()).distinctBy { it.guardadoId },
+        sinConexion = sinConexion,
+        onCancelarGuardado = viewModel::cancelarGuardado,
     )
 
+    cambioDeTotal?.let {
+        DialogoDeCambioDeTotal(it, sinConexion, enCurso = hayYaLlegoEnCurso(ocupados), onCobrar = { viewModel.cobrarConElTotalNuevo(it) },
+            onNo = viewModel::noCobrarElTotalNuevo)
+    }
+
     if (pausando) {
-        AlertDialog(
+        AvoqadoAlertDialog(
             onDismissRequest = { pausando = false },
             title = { Text(TextosPedidosEnLinea.PAUSAR_TITULO) },
             text = {
@@ -379,6 +404,8 @@ private fun CobroDelPedido(cobro: CobroDePedido, onTerminado: () -> Unit, onCobr
                 onCobroAnteriorResuelto(mensaje)
             },
             resumeOrderId = cobro.orderId,
+            preselectedCustomerId = cobro.cliente?.id,
+            preselectedCustomerName = cobro.cliente?.nombre,
             origen = cobro.origen,
             apertura = cobro.apertura,
             // m1: se decide al fallar (venció o lo canceló otra caja), no al abrir.
@@ -393,7 +420,7 @@ private fun CobroDelPedido(cobro: CobroDePedido, onTerminado: () -> Unit, onCobr
 
 /** Banda neutra (nunca rojo de error): sin conexión, o lo último que pasó con una acción. */
 @Composable
-private fun AvisoNeutro(texto: String, accion: String? = null, onAccion: () -> Unit = {}) {
+private fun AvisoNeutro(texto: String, accion: String? = null, onAccion: () -> Unit = {}, accionActiva: Boolean = true) {
     val espacio = AvoqadoTheme.spacing
     Surface(
         modifier = Modifier.fillMaxWidth().padding(horizontal = espacio.lg, vertical = espacio.xxs),
@@ -402,7 +429,7 @@ private fun AvisoNeutro(texto: String, accion: String? = null, onAccion: () -> U
     ) {
         Row(Modifier.padding(horizontal = espacio.md, vertical = espacio.sm), verticalAlignment = Alignment.CenterVertically) {
             Text(texto, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (accion != null) TextButton(onClick = onAccion) { Text(accion) }
+            if (accion != null) TextButton(onClick = onAccion, enabled = accionActiva) { Text(accion) }
         }
     }
 }
@@ -466,6 +493,8 @@ internal fun pedidoDelDialogo(
     TipoDeDialogo.CANCELAR ->
         (secciones.enPreparacion + secciones.listos).firstOrNull { it.orderId == orderId && sinDinero(it) }
     TipoDeDialogo.CANCELAR_FOLIO -> folios.firstOrNull { it.orderId == orderId && sinDinero(it) }
+    // Un guardado no es un pedido: su diálogo lo resuelve [DialogosDeLaBandeja] con la lista de guardados.
+    TipoDeDialogo.CANCELAR_GUARDADO -> null
 }
 
 /** El diálogo abierto de la bandeja (de qué pedido y cuál). Sobrevive a un giro de la tableta: se guarda como dos textos. */
@@ -512,6 +541,9 @@ internal fun ListaDeBandeja(
     puedeActualizar: Boolean,
     puedeCancelar: Boolean,
     puedeCobrar: Boolean,
+    /** Permisos 4e-1: ver las acciones autorizables (permiso o PIN de gerente prendido); por defecto, los `puede…` de hoy. */
+    muestraAcciones: Boolean = puedeActualizar,
+    muestraCancelar: Boolean = puedeCancelar,
     onPedirDialogo: (orderId: String, tipo: TipoDeDialogo) -> Unit,
     onListo: (String) -> Unit,
     onEntregado: (String) -> Unit,
@@ -565,6 +597,8 @@ internal fun ListaDeBandeja(
                     puedeActualizar = puedeActualizar,
                     puedeCancelar = puedeCancelar,
                     puedeCobrar = puedeCobrar,
+                    muestraAcciones = muestraAcciones,
+                    muestraCancelar = muestraCancelar,
                     sinConexion = sinConexion,
                     ocupado = pedido.orderId in ocupados,
                     onPedirDialogo = { onPedirDialogo(pedido.orderId, it) },
@@ -619,10 +653,24 @@ internal fun DialogosDeLaBandeja(
     onCancelar: (orderId: String) -> Unit,
     /** A3: los folios de «Por pagar» (lo que se pinta), para «Cancelar folio». */
     folios: List<OnlineOrder> = emptyList(),
+    /** «Se prepara al llegar»: los guardados que se ven (el id del diálogo es el `guardadoId`). */
+    guardados: List<com.avoqado.pos.onlineorders.domain.GuardadoParaCaja> = emptyList(),
+    sinConexion: Boolean = false,
+    onCancelarGuardado: (com.avoqado.pos.onlineorders.domain.GuardadoParaCaja) -> Unit = {},
 ) {
     val orderId = dialogo.orderId
     val tipo = dialogo.tipo
     if (orderId == null || tipo == null) return
+    if (tipo == TipoDeDialogo.CANCELAR_GUARDADO) {
+        // Si el guardado ya no está vivo (se canceló, venció o salió de la lista), el diálogo se cierra solo.
+        val guardado = guardados.firstOrNull { it.guardadoId == orderId && it.desenlace == null }
+        if (guardado == null) {
+            SideEffect { dialogo.cerrar() }
+        } else {
+            DialogoDeCancelarGuardado(guardado, sinConexion, onSi = { dialogo.cerrar(); onCancelarGuardado(guardado) }, onNo = dialogo::cerrar)
+        }
+        return
+    }
     // Si el pedido ya no está donde la acción vale (otro aparato lo atendió), el diálogo se cierra, igual que cuando vivía en la tarjeta.
     val pedido = pedidoDelDialogo(orderId, tipo, secciones, folios)
     if (pedido == null) {
@@ -631,7 +679,7 @@ internal fun DialogosDeLaBandeja(
     }
     val cerrar = dialogo::cerrar
     when (tipo) {
-        TipoDeDialogo.ACEPTAR -> AlertDialog(
+        TipoDeDialogo.ACEPTAR -> AvoqadoAlertDialog(
             onDismissRequest = cerrar,
             title = { Text(TextosPedidosEnLinea.ACEPTAR_TITULO) },
             text = {
@@ -646,7 +694,7 @@ internal fun DialogosDeLaBandeja(
             confirmButton = {},
             dismissButton = { TextButton(onClick = cerrar) { Text(TextosPedidosEnLinea.CERRAR) } },
         )
-        TipoDeDialogo.RECHAZAR -> AlertDialog(
+        TipoDeDialogo.RECHAZAR -> AvoqadoAlertDialog(
             onDismissRequest = cerrar,
             title = { Text(TextosPedidosEnLinea.RECHAZAR_TITULO) },
             text = {
@@ -662,7 +710,7 @@ internal fun DialogosDeLaBandeja(
             confirmButton = {},
             dismissButton = { TextButton(onClick = cerrar) { Text(TextosPedidosEnLinea.CERRAR) } },
         )
-        TipoDeDialogo.CANCELAR -> AlertDialog(
+        TipoDeDialogo.CANCELAR -> AvoqadoAlertDialog(
             onDismissRequest = cerrar,
             title = { Text(TextosPedidosEnLinea.CANCELAR_TITULO) },
             text = { Text(TextosPedidosEnLinea.pedidoNumero(pedido.orderNumber)) },
@@ -694,6 +742,8 @@ internal fun DialogosDeLaBandeja(
                 }
             },
         ) {}
+        // Ya se atendió arriba (no es un pedido).
+        TipoDeDialogo.CANCELAR_GUARDADO -> Unit
     }
 }
 

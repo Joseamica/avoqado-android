@@ -1,8 +1,10 @@
 package com.avoqado.pos.inventory.presentation
 
+import com.avoqado.pos.designsystem.components.AvoqadoDropdownMenu
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.avoqado.pos.core.domain.PlanTier
 import com.avoqado.pos.designsystem.components.AvoqadoRefreshable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,7 +20,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,6 +40,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -45,11 +50,11 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import com.avoqado.pos.designsystem.components.AvoqadoErrorToast
 import com.avoqado.pos.designsystem.components.AvoqadoSuccessToast
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,6 +67,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -79,6 +85,7 @@ import com.avoqado.pos.inventory.data.ConteoEnCurso
 import com.avoqado.pos.inventory.data.model.StockCount
 import com.avoqado.pos.inventory.data.model.StockItem
 import com.avoqado.pos.inventory.data.model.StockSortOption
+import com.avoqado.pos.inventory.presentation.purchaseorders.AvisoDeLaFicha
 import com.avoqado.pos.inventory.presentation.purchaseorders.PurchaseOrderDetailView
 import com.avoqado.pos.inventory.presentation.purchaseorders.PurchaseOrdersView
 import com.avoqado.pos.inventory.presentation.transfers.TransferDetailView
@@ -86,11 +93,28 @@ import com.avoqado.pos.inventory.presentation.transfers.TransfersView
 import com.avoqado.pos.inventory.presentation.traslados.InterVenueTransfersView
 import com.avoqado.pos.inventory.waste.domain.TextosMerma
 import com.avoqado.pos.inventory.waste.presentation.LogWasteScreen
+import com.avoqado.pos.onlineorders.presentation.debeQuedarseArriba
 import com.avoqado.pos.inventory.waste.presentation.preseleccionDesdeInventario
 import com.avoqado.pos.scale.ScaleCaptureViewModel
 import com.avoqado.pos.scale.ScaleUsageContext
 import com.avoqado.pos.scale.configuredProfileFor
 import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
+
+// hz:fadcb147:D27/D28 — la lista vacía porque la carga falló sin red. Sin red es un estado normal: tono neutro, sin «No hay…».
+const val SIN_RED_EXISTENCIAS = "Sin conexión: la lista aparecerá al recuperar la conexión."
+const val SIN_RED_CONTEOS = "Sin conexión: los conteos aparecerán al recuperar la conexión."
+
+/** El aviso gris de [SIN_RED_EXISTENCIAS] y [SIN_RED_CONTEOS]. */
+@Composable
+private fun AvisoSinRed(texto: String) {
+    Text(
+        text = texto,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.padding(horizontal = AvoqadoTheme.spacing.xl),
+    )
+}
 
 // MARK: - Entry Point
 
@@ -113,9 +137,27 @@ fun InventoryScreen(
     // Show error as Snackbar
     LaunchedEffect(errorMessage) {
         errorMessage?.let {
-            snackbarHostState.showSnackbar(it)
+            // Un aviso largo («No supimos si se guardó la recepción…») no se alcanza a leer en 4 s: se queda hasta cerrarlo
+            // (full-testing en aparato, 8-dic: a los 6 s ya no estaba).
+            if (it.length > 120) {
+                snackbarHostState.showSnackbar(it, withDismissAction = true, duration = SnackbarDuration.Indefinite)
+            } else {
+                snackbarHostState.showSnackbar(it)
+            }
             viewModel.clearError()
         }
+    }
+
+    // Va ANTES de los returns tempranos: sale encima de lo que quede en pantalla (la lista, tras recibir).
+    val avisoDeExito by viewModel.avisoDeExito.collectAsState()
+    avisoDeExito?.let {
+        AvoqadoSuccessToast(message = it.titulo, subtitle = it.subtitulo, onDismiss = viewModel::avisoDeExitoVisto)
+    }
+
+    // También antes de los returns: se ve sobre el detalle y sobre la hoja de crear, y se queda hasta cerrarlo (hz:8a5afd58:D5).
+    val errorDeTransferencia by viewModel.errorDeTransferencia.collectAsState()
+    errorDeTransferencia?.let {
+        AvisoDeLaFicha(titulo = "No se pudo confirmar", texto = it, onCerrar = viewModel::errorDeTransferenciaVisto)
     }
 
     // Disparadores del spec de refresco §4.8: entrada + regreso de background.
@@ -263,7 +305,7 @@ fun InventoryScreen(
         StockItemDetailSheet(
             item = item,
             onDismiss = { viewModel.selectStockItem(null) },
-            onRegistrarMerma = if (viewModel.canLogWaste && preseleccion != null) {
+            onRegistrarMerma = if (muestraRegistrarMerma(viewModel) && preseleccion != null) {
                 { viewModel.abrirMerma(preseleccion) }
             } else {
                 null
@@ -271,6 +313,11 @@ fun InventoryScreen(
         )
     }
 }
+
+/** Lo decide el ViewModel, con el interruptor observado: se vuelve a preguntar si lo prenden o apagan con la pantalla abierta. */
+@Composable
+private fun muestraRegistrarMerma(viewModel: InventoryViewModel): Boolean =
+    viewModel.muestraRegistrarMerma(viewModel.pinDeGerentePrendido.collectAsState().value)
 
 @Composable
 private fun TabletInventoryLayout(
@@ -322,6 +369,7 @@ private fun TabletInventoryLayout(
                         isSelected = section == selectedSection,
                         onClick = { onSectionSelected(section) },
                         tierBadgeLabel = sectionTierBadge(section, viewModel),
+                        tierBadgeTier = viewModel.inventoryTier,
                     )
                 }
             }
@@ -387,6 +435,7 @@ private fun PhoneInventoryLayout(
                     isSelected = section == selectedSection,
                     onClick = { onSectionSelected(section) },
                     tierBadgeLabel = sectionTierBadge(section, viewModel),
+                    tierBadgeTier = viewModel.inventoryTier,
                 )
             }
         }
@@ -415,6 +464,7 @@ private fun PhoneSectionChip(
     isSelected: Boolean,
     onClick: () -> Unit,
     tierBadgeLabel: String? = null,
+    tierBadgeTier: PlanTier? = null,
 ) {
     val backgroundColor = if (isSelected) {
         MaterialTheme.colorScheme.primary
@@ -446,7 +496,7 @@ private fun PhoneSectionChip(
             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
         )
         if (tierBadgeLabel != null) {
-            TierBadge(tierLabel = tierBadgeLabel)
+            TierBadge(tierLabel = tierBadgeLabel, tier = tierBadgeTier)
         }
     }
 }
@@ -468,7 +518,7 @@ private fun InventorySectionContentOrLoading(
                 AvoqadoBrandLoader(size = 72.dp)
                 // 🔴 Codex r8: con WiFi sin internet las existencias tardan hasta el timeout, y la merma no las
                 // necesita (su catálogo vive en el aparato): el botón se queda a la vista mientras cargan.
-                if (selectedSection == InventorySection.OVERVIEW && viewModel.canLogWaste) {
+                if (selectedSection == InventorySection.OVERVIEW && muestraRegistrarMerma(viewModel)) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
@@ -493,6 +543,7 @@ private fun SectionRow(
     isSelected: Boolean,
     onClick: () -> Unit,
     tierBadgeLabel: String? = null,
+    tierBadgeTier: PlanTier? = null,
 ) {
     val bgColor = if (isSelected) {
         MaterialTheme.colorScheme.surfaceContainerLow
@@ -536,6 +587,7 @@ private fun SectionRow(
         if (tierBadgeLabel != null) {
             TierBadge(
                 tierLabel = tierBadgeLabel,
+                tier = tierBadgeTier,
                 modifier = Modifier.padding(end = AvoqadoTheme.spacing.md),
             )
         }
@@ -583,6 +635,7 @@ private fun SectionContent(
         locked = section in inventoryGatedSections && !viewModel.hasInventoryTracking,
         featureName = section.label,
         requiredTierLabel = viewModel.inventoryTierLabel,
+        tier = viewModel.inventoryTier,
     ) {
         val isManualRefreshing by viewModel.isManualRefreshing.collectAsState()
         val sectionBody: @Composable () -> Unit = {
@@ -592,7 +645,11 @@ private fun SectionContent(
                 val rawMaterials by viewModel.countableRawMaterials.collectAsState()
                 val searchQuery by viewModel.searchQuery.collectAsState()
                 val sortOption by viewModel.sortOption.collectAsState()
+                val productosSinRed by viewModel.existenciasSinRed.collectAsState()
+                val insumosSinRed by viewModel.insumosSinRed.collectAsState()
                 StockOverviewContent(
+                    // Una fuente que falló sin red y quedó vacía: el vacío (o la búsqueda sin resultados) no es la verdad (Codex r2 #5).
+                    sinRed = (productosSinRed && stockItems.isEmpty()) || (insumosSinRed && rawMaterials.isEmpty()),
                     items = stockItems,
                     rawMaterials = rawMaterials,
                     searchQuery = searchQuery,
@@ -600,7 +657,7 @@ private fun SectionContent(
                     onSearchChange = { viewModel.updateSearch(it) },
                     onSortChange = { viewModel.updateSort(it) },
                     onItemTap = { viewModel.selectStockItem(it) },
-                    onRegistrarMerma = if (viewModel.canLogWaste) ({ viewModel.abrirMerma(null) }) else null,
+                    onRegistrarMerma = if (muestraRegistrarMerma(viewModel)) ({ viewModel.abrirMerma(null) }) else null,
                 )
             }
             InventorySection.COUNTS -> {
@@ -671,6 +728,7 @@ private fun List<StockItem>.filtrarYOrdenar(
  */
 @Composable
 private fun StockOverviewContent(
+    sinRed: Boolean,
     items: List<StockItem>,
     rawMaterials: List<StockItem>,
     searchQuery: String,
@@ -733,7 +791,7 @@ private fun StockOverviewContent(
                     contentDescription = "Imprimir",
                     tint = MaterialTheme.colorScheme.onSurface,
                 )
-                DropdownMenu(expanded = showPrintMenu, onDismissRequest = { showPrintMenu = false }) {
+                AvoqadoDropdownMenu(expanded = showPrintMenu, onDismissRequest = { showPrintMenu = false }) {
                     DropdownMenuItem(
                         text = {
                             Text(if (impresion.locked) "Etiquetas de precio · ${impresion.tierLabel}" else "Etiquetas de precio")
@@ -783,7 +841,9 @@ private fun StockOverviewContent(
                     .verticalScroll(rememberScrollState()),
                 contentAlignment = Alignment.Center,
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                if (sinRed) {
+                    AvisoSinRed(SIN_RED_EXISTENCIAS)
+                } else Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(
                         Icons.Filled.Inventory2,
                         contentDescription = null,
@@ -792,7 +852,7 @@ private fun StockOverviewContent(
                     )
                     Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
                     Text(
-                        text = "Sin artículos con inventario",
+                        text = "Sin productos con inventario",
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
@@ -962,6 +1022,8 @@ private fun StockCountsContent(
     val borrador by viewModel.borradorLocal.collectAsState()
     val resultadoNoAplicado by viewModel.resultadoNoAplicado.collectAsState()
     val conteoSinComprobar by viewModel.conteoSinComprobar.collectAsState()
+    val sinRed by viewModel.conteosSinRed.collectAsState()
+    val cargando by viewModel.conteosCargando.collectAsState()
     // Se relee al volver a la lista: el borrador pudo nacer o morir en la pantalla
     // de conteo, y el StateFlow no se entera de un cambio hecho en disco.
     LaunchedEffect(Unit) { viewModel.refrescarBorradorLocal() }
@@ -986,7 +1048,17 @@ private fun StockCountsContent(
         // a los hijos SIN peso contra el alto que queda, no contra el total. El
         // trade-off real es el inverso: `weight` colapsa a 0 de alto bajo un padre de
         // altura no acotada —un `verticalScroll`—, y los dos padres de aqui la acotan.)
-        if (counts.isEmpty()) {
+        if (counts.isEmpty() && (sinRed || cargando)) {
+            // Sin «Crea tu primer conteo» ni el botón: el conteo puede existir y no se ve (hz:fadcb147:D27). El SERVIDOR deja
+            // crear un segundo «Conteo completo» con otro en progreso. Desplazable para que el gesto de refrescar funcione.
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState()),
+                contentAlignment = Alignment.Center,
+            ) { if (sinRed) AvisoSinRed(SIN_RED_CONTEOS) else CircularProgressIndicator() }
+        } else if (counts.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1035,18 +1107,46 @@ private fun StockCountsContent(
                     )
                 }
 
-                LazyColumn(
-                    contentPadding = PaddingValues(horizontal = AvoqadoTheme.spacing.lg),
-                ) {
-                    items(counts, key = { it.id }) { count ->
-                        StockCountRow(
-                            count = count,
-                            onTap = { viewModel.selectCountDetail(count) },
-                        )
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    }
-                }
+                ListaDeConteos(counts = counts, onTap = { viewModel.selectCountDetail(it) })
             }
+        }
+    }
+}
+
+/**
+ * La lista de conteos, del más nuevo al más viejo.
+ *
+ * 🔴 «Si estabas hasta arriba, te quedas hasta arriba» (hz:a66e7173:D6). Al confirmar un conteo la lista se vuelve a leer y el
+ * nuevo llega como PRIMERA fila; el anclaje por clave de LazyColumn dejaba arriba a la fila que ya estaba y el conteo recién
+ * hecho quedaba fuera de la ventana: parecía que no se había guardado. Es el mismo arreglo de la bandeja de pedidos en línea
+ * ([debeQuedarseArriba]): se mira ANTES de la medición nueva y `requestScrollToItem(0)` salta el anclaje sólo en esa medición.
+ * Si la persona está más abajo (o deslizando), manda el anclaje de siempre y la lista no se le mueve.
+ */
+@Composable
+internal fun ListaDeConteos(
+    counts: List<StockCount>,
+    onTap: (StockCount) -> Unit,
+    estadoLista: LazyListState = rememberLazyListState(),
+) {
+    val estabaArriba = estadoLista.firstVisibleItemIndex == 0 && estadoLista.firstVisibleItemScrollOffset == 0 && !estadoLista.isScrollInProgress
+    val primeraClaveAhora = counts.firstOrNull()?.id
+    val primeraClaveAntes = remember { arrayOfNulls<String>(1) }
+    val quedarseArriba = debeQuedarseArriba(estabaArriba, primeraClaveAntes[0], primeraClaveAhora)
+    SideEffect {
+        if (quedarseArriba) estadoLista.requestScrollToItem(0)
+        primeraClaveAntes[0] = primeraClaveAhora
+    }
+
+    LazyColumn(
+        state = estadoLista,
+        contentPadding = PaddingValues(horizontal = AvoqadoTheme.spacing.lg),
+    ) {
+        items(counts, key = { it.id }) { count ->
+            StockCountRow(
+                count = count,
+                onTap = { onTap(count) },
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         }
     }
 }

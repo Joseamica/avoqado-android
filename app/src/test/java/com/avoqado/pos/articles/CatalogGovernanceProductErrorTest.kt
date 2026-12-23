@@ -65,6 +65,7 @@ class CatalogGovernanceProductErrorTest {
 
     private fun secureStorage(): SecureStorage = mockk<SecureStorage> {
         every { venueId } returns "venue-1"
+        every { generacion } returns 0L
     }
 
     private fun clientReturning(status: Int, body: String): OkHttpClient {

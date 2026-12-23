@@ -1,5 +1,9 @@
 package com.avoqado.pos.cashdrawer.presentation
 
+import androidx.compose.material3.SheetState
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.runtime.key
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -45,13 +49,13 @@ fun PayInOutSheet(
     /** Retiro: al confirmar, un gerente teclea su PIN. */
     conPin: Boolean = false,
 ) {
-    var amountText by remember { mutableStateOf("") }
-    var noteText by remember { mutableStateOf("") }
+    var amountText by rememberSaveable { mutableStateOf("") }
+    var noteText by rememberSaveable { mutableStateOf("") }
     val ocupadoAhora by rememberUpdatedState(ocupado)
 
-    val title = if (isPayIn) "Registrar ingreso" else "Registrar egreso"
+    val title = if (isPayIn) "Registrar entrada de efectivo" else "Registrar retiro de efectivo"
     val subtitle = when {
-        isPayIn -> "Ingresa el monto y una nota opcional para el ingreso de efectivo."
+        isPayIn -> "Ingresa el monto y una nota opcional para la entrada de efectivo."
         conPin -> "Ingresa el monto y el concepto. Al confirmar, un gerente lo autoriza con su PIN."
         else -> "Ingresa el monto y el concepto del retiro de efectivo."
     }
@@ -60,10 +64,7 @@ fun PayInOutSheet(
     AvoqadoModalBottomSheet(
         onDismissRequest = onDismiss,
         // Mientras se registra no se esconde (arrastrar o tocar fuera): un rechazo quedaría en una hoja oculta.
-        sheetState = rememberModalBottomSheetState(
-            skipPartiallyExpanded = true,
-            confirmValueChange = { it != SheetValue.Hidden || !ocupadoAhora },
-        ),
+        sheetState = estadoDeHojaDeCaja { it != SheetValue.Hidden || !ocupadoAhora },
         // En Windows la X baja la hoja sin preguntar: mientras se registra, sin X.
         conXPropia = ocupado,
     ) {
@@ -162,3 +163,14 @@ fun PayInOutSheet(
         }
     }
 }
+
+/**
+ * El estado de una hoja de Caja, nuevo al girar (22-dic): la hoja que sobrevivía al giro podía quedar fuera de la
+ * pantalla, invisible y comiéndose los toques (medido en la CPAD, con el teclado flotante). Lo tecleado no vive aquí.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun estadoDeHojaDeCaja(puedeCambiar: (SheetValue) -> Boolean = { true }): SheetState =
+    key(LocalConfiguration.current.orientation) {
+        rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = puedeCambiar)
+    }

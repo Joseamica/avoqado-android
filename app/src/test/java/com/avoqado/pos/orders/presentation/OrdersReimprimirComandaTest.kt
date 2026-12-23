@@ -104,6 +104,11 @@ class OrdersReimprimirComandaTest {
     fun setup() {
         every { secureStorage.venueId } returns "venue-1"
         every { repository.selectedOrder } returns MutableStateFlow(ordenDePrueba)
+        every { repository.orders } returns MutableStateFlow(emptyList())
+        every { repository.avisoDeLaLista } returns kotlinx.coroutines.flow.MutableStateFlow<String?>(null) // D6: la lista que se pinta los combina
+        every { repository.copiaVistaA } returns kotlinx.coroutines.flow.MutableStateFlow<Long?>(null)
+        every { repository.lecturaDelServidorEn } returns kotlinx.coroutines.flow.MutableStateFlow<Long?>(null)
+        every { repository.listaSinRed } returns kotlinx.coroutines.flow.MutableStateFlow(false)
     }
 
     private fun createViewModel(): OrdersViewModel {
@@ -181,7 +186,7 @@ class OrdersReimprimirComandaTest {
         val viewModel = createViewModel()
         viewModel.selectOrder("orden-1")
         viewModel.reimprimirComanda("orden-1")
-        assertEquals("No hay artículos para reimprimir en este pedido", viewModel.mensajeDeReimpresion.value)
+        assertEquals("No hay productos para reimprimir en esta cuenta", viewModel.mensajeDeReimpresion.value)
     }
 
     /**

@@ -1,9 +1,12 @@
 package com.avoqado.pos.articles.data
 
+import com.avoqado.pos.core.data.network.RespuestaProhibida
+import com.avoqado.pos.core.domain.RoleManager
 import android.util.Log
 import com.avoqado.pos.articles.data.model.AdminCoupon
 import com.avoqado.pos.articles.data.model.AdminDiscount
 import com.avoqado.pos.articles.data.model.ArticleCategory
+import com.avoqado.pos.articles.data.model.ArticleSection
 import com.avoqado.pos.articles.data.model.ArticleProduct
 import com.avoqado.pos.articles.data.model.CreditPack
 import com.avoqado.pos.articles.data.model.CreditPurchaseBalance
@@ -14,12 +17,18 @@ import com.avoqado.pos.articles.data.model.RawMaterial
 import com.avoqado.pos.core.data.local.PayloadCache
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
+import com.avoqado.pos.core.data.network.EnvioConLlave
 import com.avoqado.pos.core.data.network.ServerErrorText
+import com.avoqado.pos.core.data.network.SesionCambiada
+import com.avoqado.pos.core.data.network.conSello
 import com.avoqado.pos.pos.data.model.Product
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
@@ -27,6 +36,8 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -49,7 +60,41 @@ private data class ApiEnvelope<T>(val success: Boolean = true, val data: T)
 private data class CustomerBalanceEnvelope(
     val success: Boolean = true,
     val purchases: List<CreditPurchaseBalance> = emptyList(),
+    /** hz:e681e423:D2: paquetes que la clienta ya compró hasta su máximo. Null = servidor viejo que no lo manda. */
+    val packsAtLimit: List<String>? = null,
+    /** El servidor no pudo revisar el máximo (Codex r4 #5): no se sabe si ya lo compró. */
+    val packsAtLimitUnknown: Boolean? = null,
 )
+
+/**
+ * El saldo de la clienta y los paquetes que ya no puede comprar (su máximo). Un servidor viejo no lo dice: conjunto vacío, se vende
+ * como antes. Null = el servidor no pudo revisarlo: la ficha no vende uno con máximo.
+ */
+data class SaldoDelCliente(
+    val compras: List<CreditPurchaseBalance>,
+    val paquetesEnSuMaximo: Set<String>?,
+)
+
+private val jsonDelSaldo = Json { ignoreUnknownKeys = true }
+
+internal fun saldoDeRespuesta(body: String): SaldoDelCliente {
+    val sobre = jsonDelSaldo.decodeFromString(CustomerBalanceEnvelope.serializer(), body)
+    val enSuMaximo = if (sobre.packsAtLimitUnknown == true) null else sobre.packsAtLimit.orEmpty().toSet()
+    return SaldoDelCliente(sobre.purchases, enSuMaximo)
+}
+
+/** hz:16b4e757:D3: cómo terminó un toque en «Canjear». */
+sealed interface ResultadoDeCanje {
+    data object Hecho : ResultadoDeCanje
+
+    /** Se mandó y no sabemos si quedó. Nunca es «falló»: tocar otra vez en la misma ventana lo confirma, sin descontar otro. */
+    data object SinConfirmar : ResultadoDeCanje
+    data object SinRed : ResultadoDeCanje
+
+    /** No se descontó nada: a esa clienta ya se le descontó hace poco, y esta ventana no lo había enseñado. [texto]: quién y a qué hora. */
+    data class Repetido(val texto: String, val ultimo: String) : ResultadoDeCanje
+    data class Error(val mensaje: String) : ResultadoDeCanje
+}
 
 /** Lo que contestó el servidor al entregar un paquete. `code` null = no hubo respuesta. */
 data class RespuestaDeEntrega(val code: Int?, val mensaje: String?)
@@ -119,6 +164,101 @@ class ArticlesRepository @Inject constructor(
      *  re-triggered the snackbar (LaunchedEffect only fires on value change). */
     fun clearError() { _errorMessage.value = null }
 
+    // MARK: - Listas que el servidor le niega al puesto (hz:5fad4f26:D7)
+
+    /**
+     * Las listas que NUESTRO servidor le negó a quien está adentro por permisos (403 de `checkPermission`, no de plan ni de un
+     * intermediario). Toda lectura de una lista de Artículos va de fondo, así que ese «no» ya no abre el aviso global: la
+     * sección lo dice en su lugar. Se quita con una lectura buena o al cambiar la sesión.
+     */
+    private val _listasNegadas = MutableStateFlow<Set<ArticleSection>>(emptySet())
+    val listasNegadas: StateFlow<Set<ArticleSection>> = _listasNegadas.asStateFlow()
+
+    /**
+     * ¿Es el «no» por el permiso de LECTURA de [lista], para quien sigue adentro? Si sí, la marca y contesta `true`. Otro 403
+     * nuestro (sin acceso al negocio, plan) no culpa al puesto ni vacía la lista: queda el aviso genérico (Codex r1 de D7).
+     */
+    private fun negadaAlPuesto(lista: ArticleSection, code: Int, body: String, sello: Long): Boolean {
+        val permiso = when (lista) {
+            ArticleSection.DISCOUNTS -> "discounts:read"
+            ArticleSection.COUPONS -> "coupons:read"
+            ArticleSection.CREDIT_PACKS -> "creditPacks:read"
+            // Productos, categorías y modificadores (`mobile.routes.ts`, `dashboard.routes.ts`).
+            else -> "menu:read"
+        }
+        if (code != 403 || !RespuestaProhibida.esFaltaDePermiso(body, permiso) || !sigue(sello)) return false
+        _listasNegadas.update { it + lista }
+        return true
+    }
+
+    private fun leida(lista: ArticleSection) = _listasNegadas.update { it - lista }
+
+    // MARK: - Listas de quien salió (hz:5fad4f26:D4)
+
+    /** La [SecureStorage.generacion] (quién está adentro y en qué sucursal) con la que se llenaron estas listas. */
+    /**
+     * El servidor le negó los productos a quien está adentro (un 403 NUESTRO, no de un intermediario): ya no se le enseña la
+     * copia guardada del cobro aunque luego falle la red. Se apaga con una lectura buena o al cambiar la sesión (Codex r2 de D4).
+     */
+    @Volatile
+    private var productosNegados = false
+
+    /** Turno de cada carga de productos: una respuesta que salió ANTES de un «no» ya aplicado no se publica (Codex r3 de D4). */
+    private val turnoDeProductos = java.util.concurrent.atomic.AtomicLong(0)
+
+    @Volatile
+    private var turnoNegado = -1L
+
+    /**
+     * ¿Puede quien está adentro leer el menú? La copia guardada del cobro sólo se le enseña a quien la podría pedir
+     * (`menu:read`, Codex r3 de D4). Una sesión vieja sin lista de permisos queda como antes. La regla es una sola en toda la
+     * app: [RoleManager.canReadMenu] (D7).
+     */
+    private fun puedeLeerElMenu(): Boolean = RoleManager(secureStorage).canReadMenu
+
+    private var generacionDeLasListas: Long? = null
+
+    /**
+     * Este repositorio vive lo que vive la app, así que sus listas sobrevivían a «Cambiar usuario» y al cambio de
+     * sucursal: si a quien entraba el servidor le contestaba 403, veía las de quien salió (Codex r1 de D3). Cada carga
+     * pasa por aquí antes de pedir nada; las pantallas que pintan sin pedir lo llaman al abrirse. `true` = se vaciaron.
+     */
+    @Synchronized
+    fun vaciarSiCambioLaSesion(): Boolean {
+        val actual = secureStorage.generacion
+        val anterior = generacionDeLasListas
+        generacionDeLasListas = actual
+        if (anterior == null || anterior == actual) return false
+        _products.value = emptyList()
+        _categories.value = emptyList()
+        _modifierGroups.value = emptyList()
+        _discounts.value = emptyList()
+        _coupons.value = emptyList()
+        _creditPacks.value = emptyList()
+        _productOptions.value = emptyList()
+        _vistaSinConexion.value = false
+        _errorMessage.value = null
+        _isLoading.value = false
+        _listasNegadas.value = emptySet()
+        productosNegados = false
+        turnoNegado = -1L
+        Log.d(TAG, "🧹 Cambió la sesión: se vacían las listas de Artículos")
+        return true
+    }
+
+    /** El sello con el que sale una carga: primero tira lo de quien salió. */
+    @Synchronized
+    private fun selloDeEstaCarga(): Long {
+        vaciarSiCambioLaSesion()
+        return secureStorage.generacion
+    }
+
+    /**
+     * ¿Sigue adentro quien pidió esta carga? Una respuesta que llega cuando ya entró otra persona NO se publica: volvería a
+     * llenar la lista que se acababa de vaciar (Codex r1 de D4).
+     */
+    private fun sigue(sello: Long): Boolean = secureStorage.generacion == sello
+
     // MARK: - Helpers
 
     private fun baseUrl(): String? {
@@ -164,7 +304,9 @@ class ArticlesRepository @Inject constructor(
     // MARK: - Products
 
     suspend fun fetchProducts(): Result<Unit> {
-        val url = baseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
+        val sello = selloDeEstaCarga()
+        val turno = turnoDeProductos.incrementAndGet()
+        val url = baseUrl() ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
         _isLoading.value = _products.value.isEmpty()
 
@@ -172,43 +314,66 @@ class ArticlesRepository @Inject constructor(
             val request = Request.Builder()
                 .url("$url/products")
                 .get()
+                .markBackground(true) // D7: toda lectura de una lista de Artículos va de fondo
                 .build()
 
             val (code, body) = executeRequest(request)
             if (code in 200..299 && body.isNotEmpty()) {
                 val list = decodeListEnvelope(body, ArticleProduct.serializer())
+                if (!sigue(sello)) return Result.failure(IllegalStateException("Cambió la sesión"))
+                if (turno < turnoNegado) return Result.failure(IllegalStateException("Salió antes de un «no» del servidor"))
                 _products.value = list
                 _vistaSinConexion.value = false
+                productosNegados = false
+                leida(ArticleSection.PRODUCTS)
                 Log.d(TAG, "✅ Loaded ${list.size} products")
                 Result.success(Unit)
             } else {
                 // Fallo tipado, datos previos INTACTOS; error visible sólo sin datos (spec §4.1/§6).
                 Log.e(TAG, "❌ fetchProducts error: HTTP $code")
                 val e = Exception("Products HTTP $code")
-                if (_products.value.isEmpty() && hidratarDelCatalogoGuardado()) return Result.failure(e)
-                if (_products.value.isEmpty()) _errorMessage.value = "Error al cargar productos"
+                // Un «no» de NUESTRO servidor no es «sin red»: se vacía la lista y no se enseña la copia guardada (Codex r1 y r2 de
+                // D4). Un 403 de un intermediario (portal del WiFi, proxy) sí cuenta como sin red: no trae nuestro JSON. D7 (Codex
+                // r2): «nuestro» es un rechazo de ACCESO reconocible (falta de permiso o del negocio), no cualquier JSON con `message`.
+                // hz:4e87da3e:D4: un 401 «fue un relevo» (otra persona entró con su PIN) no niega nada a quien está: no vacía la lista.
+                val negado = (code == 401 && !com.avoqado.pos.core.data.network.esRechazoPorRelevo(body)) ||
+                    (code == 403 && RespuestaProhibida.esRechazoDeAcceso(body))
+                if (negado && sigue(sello)) {
+                    productosNegados = true
+                    // El mayor: un «no» de una consulta más vieja no le reabre la puerta a otra intermedia (Codex r4 de D4).
+                    turnoNegado = maxOf(turnoNegado, turno)
+                    _products.value = emptyList()
+                    _vistaSinConexion.value = false
+                }
+                if (!negado && _products.value.isEmpty() && hidratarDelCatalogoGuardado(sello)) return Result.failure(e)
+                // D7: si el «no» es del puesto, la sección lo dice en su lugar; sin el aviso rojo encima.
+                val delPuesto = negadaAlPuesto(ArticleSection.PRODUCTS, code, body, sello)
+                if (!delPuesto && sigue(sello) && _products.value.isEmpty()) _errorMessage.value = "Error al cargar productos"
                 Result.failure(e)
             }
         } catch (e: Exception) {
             Log.e(TAG, "❌ fetchProducts exception: ${e.message}", e)
             // Sin red (IVA por producto, plan 7, spec §10): sin lista, se enseña el catálogo que ya guardó el cobro, con su IVA.
             // Es lectura: crear o editar sigue necesitando red. Nunca pisa una lista buena.
-            if (_products.value.isEmpty() && hidratarDelCatalogoGuardado()) return Result.failure(e)
-            if (_products.value.isEmpty()) _errorMessage.value = "Error al cargar productos"
+            if (_products.value.isEmpty() && hidratarDelCatalogoGuardado(sello)) return Result.failure(e)
+            if (sigue(sello) && _products.value.isEmpty()) _errorMessage.value = "Error al cargar productos"
             Result.failure(e)
         } finally {
-            _isLoading.value = false
+            if (sigue(sello)) _isLoading.value = false
         }
     }
 
     /** El catálogo que guardó el cobro (`ProductsRepository`, mismo endpoint), en lectura. `true` si había algo que enseñar. */
-    private suspend fun hidratarDelCatalogoGuardado(): Boolean {
+    private suspend fun hidratarDelCatalogoGuardado(sello: Long): Boolean {
+        if (productosNegados || !sigue(sello) || !puedeLeerElMenu()) return false
         val venue = secureStorage.venueId ?: return false
         val guardado = payloadCache.load(PayloadCache.TYPE_PRODUCTS, venue) ?: return false
         val productos = runCatching {
             json.decodeFromString(kotlinx.serialization.builtins.ListSerializer(Product.serializer()), guardado.json)
         }.getOrNull().orEmpty()
         if (productos.isEmpty()) return false
+        // Leer el disco suspende: si en medio entró otra persona o cambió la sucursal, esto ya no es de quien está adentro.
+        if (productosNegados || !sigue(sello) || !puedeLeerElMenu()) return false
         _products.value = productos.map { it.aArticuloDeLectura() }
         _vistaSinConexion.value = true
         Log.w(TAG, "📴 Sin red: Artículos enseña el catálogo guardado (${productos.size} productos, hace ${guardado.ageMinutes} min)")
@@ -295,7 +460,8 @@ class ArticlesRepository @Inject constructor(
     // MARK: - Categories
 
     suspend fun fetchCategories(): Result<Unit> {
-        val url = baseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
+        val sello = selloDeEstaCarga()
+        val url = baseUrl() ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
         _isLoading.value = _categories.value.isEmpty()
 
@@ -303,27 +469,32 @@ class ArticlesRepository @Inject constructor(
             val request = Request.Builder()
                 .url("$url/categories")
                 .get()
+                .markBackground(true) // D7: toda lectura de una lista de Artículos va de fondo
                 .build()
 
             val (code, body) = executeRequest(request)
             if (code in 200..299 && body.isNotEmpty()) {
                 val list = decodeListEnvelope(body, ArticleCategory.serializer())
+                if (!sigue(sello)) return Result.failure(IllegalStateException("Cambió la sesión"))
                 _categories.value = list
+                leida(ArticleSection.CATEGORIES)
                 Log.d(TAG, "✅ Loaded ${list.size} categories")
                 Result.success(Unit)
             } else {
                 // Fallo tipado, datos previos INTACTOS; error visible sólo sin datos (spec §4.1/§6).
                 Log.e(TAG, "❌ fetchCategories error: HTTP $code")
-                if (_categories.value.isEmpty() && !_vistaSinConexion.value) _errorMessage.value = "Error al cargar categorías"
+                if (negadaAlPuesto(ArticleSection.CATEGORIES, code, body, sello)) {
+                    _categories.value = emptyList()
+                } else if (sigue(sello) && _categories.value.isEmpty() && !_vistaSinConexion.value) _errorMessage.value = "Error al cargar categorías"
                 Result.failure(Exception("Categories HTTP $code"))
             }
         } catch (e: Exception) {
             Log.e(TAG, "❌ fetchCategories exception: ${e.message}", e)
             // Sin red con el catálogo guardado la banda ámbar ya lo dice (como iOS): sin un segundo aviso rojo encima.
-            if (_categories.value.isEmpty() && !_vistaSinConexion.value) _errorMessage.value = "Error al cargar categorías"
+            if (sigue(sello) && _categories.value.isEmpty() && !_vistaSinConexion.value) _errorMessage.value = "Error al cargar categorías"
             Result.failure(e)
         } finally {
-            _isLoading.value = false
+            if (sigue(sello)) _isLoading.value = false
         }
     }
 
@@ -407,7 +578,8 @@ class ArticlesRepository @Inject constructor(
     // MARK: - Modifier Groups
 
     suspend fun fetchModifierGroups(): Result<Unit> {
-        val url = modifierBaseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
+        val sello = selloDeEstaCarga()
+        val url = modifierBaseUrl() ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
         _isLoading.value = _modifierGroups.value.isEmpty()
 
@@ -415,26 +587,31 @@ class ArticlesRepository @Inject constructor(
             val request = Request.Builder()
                 .url("$url/modifier-groups")
                 .get()
+                .markBackground(true) // D7: toda lectura de una lista de Artículos va de fondo
                 .build()
 
             val (code, body) = executeRequest(request)
             if (code in 200..299 && body.isNotEmpty()) {
                 val list = decodeListEnvelope(body, ModifierGroup.serializer())
+                if (!sigue(sello)) return Result.failure(IllegalStateException("Cambió la sesión"))
                 _modifierGroups.value = list
+                leida(ArticleSection.MODIFIERS)
                 Log.d(TAG, "✅ Loaded ${list.size} modifier groups")
                 Result.success(Unit)
             } else {
                 // Fallo tipado, datos previos INTACTOS; error visible sólo sin datos (spec §4.1/§6).
                 Log.e(TAG, "❌ fetchModifierGroups error: HTTP $code")
-                if (_modifierGroups.value.isEmpty()) _errorMessage.value = "Error al cargar grupos de modificadores"
+                if (negadaAlPuesto(ArticleSection.MODIFIERS, code, body, sello)) {
+                    _modifierGroups.value = emptyList()
+                } else if (sigue(sello) && _modifierGroups.value.isEmpty()) _errorMessage.value = "Error al cargar grupos de modificadores"
                 Result.failure(Exception("ModifierGroups HTTP $code"))
             }
         } catch (e: Exception) {
             Log.e(TAG, "❌ fetchModifierGroups exception: ${e.message}", e)
-            if (_modifierGroups.value.isEmpty()) _errorMessage.value = "Error al cargar grupos de modificadores"
+            if (sigue(sello) && _modifierGroups.value.isEmpty()) _errorMessage.value = "Error al cargar grupos de modificadores"
             Result.failure(e)
         } finally {
-            _isLoading.value = false
+            if (sigue(sello)) _isLoading.value = false
         }
     }
 
@@ -589,7 +766,8 @@ class ArticlesRepository @Inject constructor(
     // MARK: - Discounts
 
     suspend fun fetchDiscounts(): Result<Unit> {
-        val url = baseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
+        val sello = selloDeEstaCarga()
+        val url = baseUrl() ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
         _isLoading.value = _discounts.value.isEmpty()
 
@@ -597,26 +775,31 @@ class ArticlesRepository @Inject constructor(
             val request = Request.Builder()
                 .url("$url/discounts")
                 .get()
+                .markBackground(true) // D7: toda lectura de una lista de Artículos va de fondo
                 .build()
 
             val (code, body) = executeRequest(request)
             if (code in 200..299 && body.isNotEmpty()) {
                 val list = decodeListEnvelope(body, AdminDiscount.serializer())
+                if (!sigue(sello)) return Result.failure(IllegalStateException("Cambió la sesión"))
                 _discounts.value = list
+                leida(ArticleSection.DISCOUNTS)
                 Log.d(TAG, "✅ Loaded ${list.size} discounts")
                 Result.success(Unit)
             } else {
                 // Fallo tipado, datos previos INTACTOS; error visible sólo sin datos (spec §4.1/§6).
                 Log.e(TAG, "❌ fetchDiscounts error: HTTP $code")
-                if (_discounts.value.isEmpty()) _errorMessage.value = "Error al cargar descuentos"
+                if (negadaAlPuesto(ArticleSection.DISCOUNTS, code, body, sello)) {
+                    _discounts.value = emptyList()
+                } else if (sigue(sello) && _discounts.value.isEmpty()) _errorMessage.value = "Error al cargar descuentos"
                 Result.failure(Exception("Discounts HTTP $code"))
             }
         } catch (e: Exception) {
             Log.e(TAG, "❌ fetchDiscounts exception: ${e.message}", e)
-            if (_discounts.value.isEmpty()) _errorMessage.value = "Error al cargar descuentos"
+            if (sigue(sello) && _discounts.value.isEmpty()) _errorMessage.value = "Error al cargar descuentos"
             Result.failure(e)
         } finally {
-            _isLoading.value = false
+            if (sigue(sello)) _isLoading.value = false
         }
     }
 
@@ -700,7 +883,8 @@ class ArticlesRepository @Inject constructor(
     // MARK: - Coupons
 
     suspend fun fetchCoupons(): Result<Unit> {
-        val url = baseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
+        val sello = selloDeEstaCarga()
+        val url = baseUrl() ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
         _isLoading.value = _coupons.value.isEmpty()
 
@@ -708,26 +892,31 @@ class ArticlesRepository @Inject constructor(
             val request = Request.Builder()
                 .url("$url/coupons")
                 .get()
+                .markBackground(true) // D7: toda lectura de una lista de Artículos va de fondo
                 .build()
 
             val (code, body) = executeRequest(request)
             if (code in 200..299 && body.isNotEmpty()) {
                 val list = decodeListEnvelope(body, AdminCoupon.serializer())
+                if (!sigue(sello)) return Result.failure(IllegalStateException("Cambió la sesión"))
                 _coupons.value = list
+                leida(ArticleSection.COUPONS)
                 Log.d(TAG, "✅ Loaded ${list.size} coupons")
                 Result.success(Unit)
             } else {
                 // Fallo tipado, datos previos INTACTOS; error visible sólo sin datos (spec §4.1/§6).
                 Log.e(TAG, "❌ fetchCoupons error: HTTP $code")
-                if (_coupons.value.isEmpty()) _errorMessage.value = "Error al cargar cupones"
+                if (negadaAlPuesto(ArticleSection.COUPONS, code, body, sello)) {
+                    _coupons.value = emptyList()
+                } else if (sigue(sello) && _coupons.value.isEmpty()) _errorMessage.value = "Error al cargar cupones"
                 Result.failure(Exception("Coupons HTTP $code"))
             }
         } catch (e: Exception) {
             Log.e(TAG, "❌ fetchCoupons exception: ${e.message}", e)
-            if (_coupons.value.isEmpty()) _errorMessage.value = "Error al cargar cupones"
+            if (sigue(sello) && _coupons.value.isEmpty()) _errorMessage.value = "Error al cargar cupones"
             Result.failure(e)
         } finally {
-            _isLoading.value = false
+            if (sigue(sello)) _isLoading.value = false
         }
     }
 
@@ -813,10 +1002,12 @@ class ArticlesRepository @Inject constructor(
     /**
      * @param background la lista de membresías se precarga sola al pintar la
      * cuadrícula de productos: nadie la pidió y es opcional (no todos los venues
-     * las usan). Su 403 no puede interrumpir una venta en curso.
+     * las usan). Su 403 no puede interrumpir una venta en curso. Desde D7 también es de fondo por omisión: en «Artículos»
+     * toda lectura de una lista lo es, y la sección dice si el servidor la negó.
      */
-    suspend fun fetchCreditPacks(background: Boolean = false): Result<Unit> {
-        val url = creditPackBaseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
+    suspend fun fetchCreditPacks(background: Boolean = true): Result<Unit> {
+        val sello = selloDeEstaCarga()
+        val url = creditPackBaseUrl() ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
         _isLoading.value = _creditPacks.value.isEmpty()
 
@@ -830,21 +1021,27 @@ class ArticlesRepository @Inject constructor(
             val (code, body) = executeRequest(request)
             if (code in 200..299 && body.isNotEmpty()) {
                 val list = decodeListEnvelope(body, CreditPack.serializer())
+                if (!sigue(sello)) return Result.failure(IllegalStateException("Cambió la sesión"))
                 _creditPacks.value = list
+                leida(ArticleSection.CREDIT_PACKS)
                 Log.d(TAG, "✅ Loaded ${list.size} credit packs")
                 Result.success(Unit)
             } else {
                 // Fallo tipado, datos previos INTACTOS; error visible sólo sin datos (spec §4.1/§6).
                 Log.e(TAG, "❌ fetchCreditPacks error: HTTP $code")
-                if (_creditPacks.value.isEmpty()) _errorMessage.value = "Error al cargar paquetes de crédito"
+                if (negadaAlPuesto(ArticleSection.CREDIT_PACKS, code, body, sello)) {
+                    _creditPacks.value = emptyList()
+                } else if (sigue(sello) && _creditPacks.value.isEmpty()) _errorMessage.value = "Error al cargar paquetes de crédito"
                 Result.failure(Exception("CreditPacks HTTP $code"))
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e   // la releva una lectura más nueva: no es un fallo
         } catch (e: Exception) {
             Log.e(TAG, "❌ fetchCreditPacks exception: ${e.message}", e)
-            if (_creditPacks.value.isEmpty()) _errorMessage.value = "Error al cargar paquetes de crédito"
+            if (sigue(sello) && _creditPacks.value.isEmpty()) _errorMessage.value = "Error al cargar paquetes de crédito"
             Result.failure(e)
         } finally {
-            _isLoading.value = false
+            if (sigue(sello)) _isLoading.value = false
         }
     }
 
@@ -941,7 +1138,7 @@ class ArticlesRepository @Inject constructor(
     suspend fun fetchCustomerCredits(
         customerId: String,
         background: Boolean = false,
-    ): List<CreditPurchaseBalance>? {
+    ): SaldoDelCliente? {
         val url = baseUrl() ?: return null
         return try {
             val request = Request.Builder()
@@ -951,12 +1148,17 @@ class ArticlesRepository @Inject constructor(
                 .build()
             val (code, body) = executeRequest(request)
             if (code in 200..299 && body.isNotEmpty()) {
-                json.decodeFromString(CustomerBalanceEnvelope.serializer(), body).purchases
+                saldoDeRespuesta(body)
             } else {
                 Log.e(TAG, "❌ fetchCustomerCredits error: HTTP $code")
                 null
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            // Codex r4 #2: la carga cancelada (se abrió otra clienta o «Vender») no es «sin respuesta» y no debe escribir nada.
+            throw e
         } catch (e: Exception) {
+            // Codex r5 #2: OkHttp sigue corriendo tras cancelar; si después falla la red, la carga sigue siendo cancelada.
+            currentCoroutineContext().ensureActive()
             Log.e(TAG, "❌ fetchCustomerCredits exception: ${e.message}", e)
             null
         }
@@ -970,6 +1172,7 @@ class ArticlesRepository @Inject constructor(
      * @param saleProof la foto firmada de lo vendido, tal como la mandó el servidor en la lista.
      * @param cobradoEnOrden se cobró en una orden del carrito, cuyo cobro ya sumó al «Total gastado» del cliente: el servidor no lo
      *   vuelve a sumar (D17). La ficha cobra a mano, sin orden: false.
+     * @param soldByStaffId quién vendió, si se sabe: la sesión de ahora puede ser de otra persona (hz:1f4cd856:D1).
      * @return lo que contestó el servidor, sin decidir nada: lo clasifica la cola.
      */
     suspend fun sellPackToCustomer(
@@ -979,6 +1182,7 @@ class ArticlesRepository @Inject constructor(
         deliveryKey: String? = null,
         saleProof: String? = null,
         cobradoEnOrden: Boolean = false,
+        soldByStaffId: String? = null,
     ): RespuestaDeEntrega {
         val url = baseUrl() ?: return RespuestaDeEntrega(null, null)
         return try {
@@ -987,9 +1191,11 @@ class ArticlesRepository @Inject constructor(
                 deliveryKey?.let { put("deliveryKey", kotlinx.serialization.json.JsonPrimitive(it)) }
                 saleProof?.let { put("saleProof", kotlinx.serialization.json.JsonPrimitive(it)) }
                 if (cobradoEnOrden) put("cobradoEnOrden", kotlinx.serialization.json.JsonPrimitive(true))
+                soldByStaffId?.let { put("soldByStaffId", kotlinx.serialization.json.JsonPrimitive(it)) }
             }.toString()
             val request = Request.Builder()
                 .url("$url/credit-packs/$packId/sell")
+                .tag(com.avoqado.pos.core.data.network.ColaConReloj::class.java, com.avoqado.pos.core.data.network.ColaConReloj)
                 .markBackground(background)
                 .post(payload.toRequestBody(JSON_MEDIA))
                 .build()
@@ -1044,34 +1250,64 @@ class ArticlesRepository @Inject constructor(
         null
     }
 
-    /** Redeem one credit from a balance. */
-    suspend fun redeemCredit(balanceId: String): Boolean {
-        val url = baseUrl() ?: return false
+    /**
+     * hz:16b4e757:D3: la llave dura lo que la ventana «Canjear crédito», aunque se quede abierta toda la noche: tocar otra vez en ella repite el
+     * mismo canje, nunca hace otro.
+     */
+    internal var canje = canjeDeUnaVentana()
+        private set
+
+    private fun canjeDeUnaVentana() = EnvioConLlave(client, vigenciaNanos = Long.MAX_VALUE)
+
+    /** Otra ventana es otro canje. Lo que quedó sin confirmar no se recuerda: si ya se descontó, el SERVIDOR pregunta «¿Es otro?». */
+    fun abrirCanje() {
+        canje = canjeDeUnaVentana()
+    }
+
+    /**
+     * Canjear un crédito de un saldo. [visto]: el último movimiento que la ventana ya enseñó («Sí, canjear otro»), o null. Online-only a
+     * propósito.
+     */
+    suspend fun redeemCredit(balanceId: String, visto: String?): ResultadoDeCanje {
+        val url = baseUrl() ?: return ResultadoDeCanje.Error("Sin negocio activo")
+        // Todo sale sólo con la sesión de quien tocó «Canjear», también la repetición.
+        val sello = secureStorage.generacion
+        val cuerpo = JsonObject(mapOf("lastSeenTransactionId" to JsonPrimitive(visto))).toString()
         return try {
-            val request = Request.Builder()
-                .url("$url/credit-balances/$balanceId/redeem")
-                .post("{}".toRequestBody(JSON_MEDIA))
-                .build()
-            val (code, _) = executeRequest(request)
-            if (code in 200..299) {
-                Log.d(TAG, "✅ Credit $balanceId redeemed")
-                true
-            } else {
-                Log.e(TAG, "❌ redeemCredit error: HTTP $code")
-                _errorMessage.value = "Error al canjear el crédito"
-                false
+            when (val r = canje.post("$url/credit-balances/$balanceId/redeem", cuerpo, confirma = ::esCanje) { conSello(sello) }) {
+                EnvioConLlave.Desenlace.SinConfirmar -> ResultadoDeCanje.SinConfirmar
+                EnvioConLlave.Desenlace.NuncaSalio -> ResultadoDeCanje.SinRed
+                is EnvioConLlave.Desenlace.Respondio -> {
+                    val motivo = ServerErrorText.fromResponseBody(r.cuerpo, "No se pudo canjear el crédito")
+                    if (r.codigo in 200..299) ResultadoDeCanje.Hecho
+                    else ultimoDescontado(r.cuerpo)?.let { ResultadoDeCanje.Repetido(motivo, it) } ?: ResultadoDeCanje.Error(motivo)
+                }
             }
+        } catch (e: SesionCambiada) {
+            ResultadoDeCanje.SinConfirmar // entró otra persona a media petición
+        } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+            throw e
         } catch (e: Exception) {
-            Log.e(TAG, "❌ redeemCredit exception: ${e.message}", e)
-            _errorMessage.value = "Error al canjear el crédito"
-            false
+            Log.e(TAG, "❌ redeemCredit: ${e.message}", e)
+            ResultadoDeCanje.SinConfirmar // no se sabe hasta dónde llegó
         }
     }
+
+    /** El 2xx de NUESTRA ruta trae el movimiento; uno cortado o ajeno (la página de un WiFi con portal) no es un «sí». */
+    private fun esCanje(cuerpo: String): Boolean = runCatching {
+        !json.parseToJsonElement(cuerpo).jsonObject.getValue("transaction").jsonObject["id"]?.jsonPrimitive?.contentOrNull.isNullOrBlank()
+    }.getOrDefault(false)
+
+    /** Sólo el «¿Es otro?» del SERVIDOR (409 `CREDIT_LOOKS_REPEATED`) lo trae. */
+    private fun ultimoDescontado(cuerpo: String): String? = runCatching {
+        json.parseToJsonElement(cuerpo).jsonObject.getValue("details").jsonObject["lastTransactionId"]?.jsonPrimitive?.contentOrNull
+    }.getOrNull()
 
     // MARK: - Product Options
 
     suspend fun fetchProductOptions(): Result<Unit> {
-        val venueId = secureStorage.venueId ?: return Result.failure(IllegalStateException("Sin venue activo"))
+        val sello = selloDeEstaCarga()
+        val venueId = secureStorage.venueId ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
         val url = "${ApiConstants.BASE_URL}/mobile/venues/$venueId/product-options"
         _isLoading.value = _productOptions.value.isEmpty()
 
@@ -1085,20 +1321,21 @@ class ArticlesRepository @Inject constructor(
             if (code in 200..299 && body.isNotEmpty()) {
                 val wrapper = json.decodeFromString<ProductOptionsListResponse>(body)
                 val list = wrapper.data
+                if (!sigue(sello)) return Result.failure(IllegalStateException("Cambió la sesión"))
                 _productOptions.value = list
                 Log.d(TAG, "✅ Loaded ${list.size} product options")
                 Result.success(Unit)
             } else {
                 Log.e(TAG, "❌ fetchProductOptions error: HTTP $code")
-                if (_productOptions.value.isEmpty()) _errorMessage.value = "Error al cargar opciones de producto"
+                if (sigue(sello) && _productOptions.value.isEmpty()) _errorMessage.value = "Error al cargar opciones de producto"
                 Result.failure(Exception("ProductOptions HTTP $code"))
             }
         } catch (e: Exception) {
             Log.e(TAG, "❌ fetchProductOptions exception: ${e.message}", e)
-            if (_productOptions.value.isEmpty()) _errorMessage.value = "Error al cargar opciones de producto"
+            if (sigue(sello) && _productOptions.value.isEmpty()) _errorMessage.value = "Error al cargar opciones de producto"
             Result.failure(e)
         } finally {
-            _isLoading.value = false
+            if (sigue(sello)) _isLoading.value = false
         }
     }
 
@@ -1164,6 +1401,8 @@ class ArticlesRepository @Inject constructor(
             val request = Request.Builder()
                 .url("$url/inventory/raw-materials?active=true&search=$encodedQuery")
                 .get()
+                // En primer plano a propósito (Codex r1 de D7): la búsqueda la inicia la persona y, sin `inventory:read`, el
+                // 403 puede abrir el PIN de un gerente que la autorice.
                 .build()
 
             val (code, body) = executeRequest(request)

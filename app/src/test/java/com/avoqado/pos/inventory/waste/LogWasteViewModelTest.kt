@@ -2,6 +2,9 @@ package com.avoqado.pos.inventory.waste
 
 import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.network.ManagerOverrideCoordinator
+import com.avoqado.pos.core.domain.PlanManager
+import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.inventory.data.RespuestaHttp
 import com.avoqado.pos.inventory.data.model.StockItem
@@ -12,8 +15,11 @@ import com.avoqado.pos.inventory.waste.data.ProductoNoRegistrable
 import com.avoqado.pos.inventory.waste.data.PendingWasteEntity
 import com.avoqado.pos.inventory.waste.data.TransporteDeMerma
 import com.avoqado.pos.inventory.waste.data.WasteCatalogEntity
+import com.avoqado.pos.inventory.waste.data.WasteCatalogItem
 import com.avoqado.pos.inventory.waste.data.WasteSyncCoordinator
+import com.avoqado.pos.inventory.waste.domain.PinDeMerma
 import com.avoqado.pos.inventory.waste.domain.WasteReason
+import com.avoqado.pos.inventory.waste.presentation.AccesoDeMerma
 import com.avoqado.pos.inventory.waste.presentation.ArticuloPreseleccionado
 import com.avoqado.pos.inventory.waste.presentation.AvisoDeMerma
 import com.avoqado.pos.inventory.waste.presentation.preseleccionDesdeInventario
@@ -29,11 +35,13 @@ import com.avoqado.pos.pos.data.ProductsRepository
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.printing.data.ComprobanteDeMerma
 import com.avoqado.pos.printing.data.PrinterService
+import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.advanceTimeBy
@@ -42,16 +50,20 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import java.util.UUID
 
 /**
  * La captura de una merma: lo que se puede confirmar, lo que se le dice al cajero, y que funcione
  * sin red. La cola corre el SQL real; el catálogo y el servidor son dobles.
  * Espejo exacto de `LogWasteViewModelTests.swift` de avoqado-ios.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class LogWasteViewModelTest {
 
     @get:Rule
@@ -79,6 +91,7 @@ class LogWasteViewModelTest {
         every { userFirstName } returns "Ana"
         every { userLastName } returns "Pérez"
         every { venueDisplayName } returns "Testarudo"
+        every { planSnapshot } returns null
     }
     /** La impresora de recibos: apunta cada comprobante que le llega. */
     private val impresos = mutableListOf<ComprobanteDeMerma>()
@@ -101,8 +114,12 @@ class LogWasteViewModelTest {
     /** Si trae algo, se contesta en orden (una por envío); si no, `respuestaDelServidor`. */
     private val respuestas = ArrayDeque<RespuestaHttp>()
     private var retrasoDelServidor = 0L
+
+    /** Lo que le llegó al servidor, en orden. */
+    private val enviadas = mutableListOf<PendingWasteEntity>()
     private val transporte = object : TransporteDeMerma {
         override suspend fun enviar(fila: PendingWasteEntity): RespuestaHttp {
+            enviadas += fila
             if (retrasoDelServidor > 0) delay(retrasoDelServidor)
             return respuestas.removeFirstOrNull() ?: respuestaDelServidor
         }
@@ -847,6 +864,19 @@ class LogWasteViewModelTest {
         )
     }
 
+    /** El plan sale del servidor: con otro nombre lo dice; si ningún plan la trae, no recomienda ninguno. */
+    @Test
+    fun `la entrada dice el plan que manda el servidor y nunca uno que no la trae`() {
+        assertEquals(
+            EntradaDeMerma(habilitada = true, subtitulo = "Incluido en el Plan Plus", insignia = "Plus"),
+            entradaDeMerma(puedeRegistrar = true, bloqueadaPorPlan = true, plan = "Plus"),
+        )
+        assertEquals(
+            EntradaDeMerma(habilitada = true, subtitulo = PlanManager.NINGUN_PLAN, insignia = PlanManager.NINGUN_PLAN),
+            entradaDeMerma(puedeRegistrar = true, bloqueadaPorPlan = true, plan = PlanManager.NINGUN_PLAN),
+        )
+    }
+
     @Test
     fun `con permiso y plan la entrada esta encendida y sin avisos`() {
         assertEquals(
@@ -906,5 +936,548 @@ class LogWasteViewModelTest {
         vm.buscar("muerto")
 
         assertEquals(emptyList<ProductoNoRegistrable>(), vm.estado.value.noRegistrables)
+    }
+
+    // MARK: - PIN de gerente (Permisos 4e-4, hz:1c2e2347:D7)
+
+    private data class Pedido(val permiso: String, val llave: String?, val contexto: String?) {
+        val folio: String get() = llave.orEmpty().removePrefix("merma:")
+    }
+
+    /** El teclado del gerente: apunta qué se le pidió y contesta un token distinto cada vez (`tok-1`, `tok-2`…), o nada si cancela. */
+    private class Gerente : ManagerOverrideCoordinator(mockk(relaxed = true)) {
+        val pedidos = mutableListOf<Pedido>()
+        var acepta = true
+
+        /** Lo que pasa mientras el teclado está abierto. */
+        var mientras: suspend () -> Unit = {}
+        private val tokens = mutableMapOf<String?, String>()
+
+        override suspend fun preauthorize(permission: String, operationKey: String?, contexto: String?): Boolean {
+            pedidos += Pedido(permission, operationKey, contexto)
+            val token = "tok-${pedidos.size}"
+            mientras()
+            if (acepta) tokens[operationKey] = token
+            return acepta
+        }
+
+        override fun tomarPreautorizado(permission: String, operationKey: String?): String? = tokens.remove(operationKey)
+    }
+
+    private val gerente = Gerente()
+    private val pinPrendido = MutableStateFlow(true)
+    private var conPermiso = false
+    private var persona = YO
+    private var generacion = 7L
+
+    /** El formulario de quien NO tiene el permiso (salvo que la prueba se lo dé), con un gerente a quien pedirle su PIN. */
+    private fun vmConGerente(): LogWasteViewModel {
+        every { almacen.userId } answers { persona }
+        every { almacen.generacion } answers { generacion }
+        return LogWasteViewModel(
+            catalogo, motor, bloqueo, almacen, red, impresora, formato, productos,
+            roles = mockk<RoleManager> { every { canLogWaste } answers { conPermiso } },
+            ajustes = mockk<TpvSettingsRepository> { every { managerPinOverrideEnabled } returns pinPrendido },
+            coordinador = gerente,
+        ).apply { reloj = { AHORA } }
+    }
+
+    /** Entra otra persona al aparato: es otra, y es otra sesión. */
+    private fun entra(quien: String) {
+        persona = quien
+        generacion++
+    }
+
+    @Test
+    fun `con permiso no pide PIN y todo es como hoy`() = runTest {
+        conPermiso = true
+        val vm = vmConGerente()
+
+        vm.abrirFormulario(sigApertura(), null).join()
+        vm.capturar()
+        vm.confirmar().join()
+
+        assertTrue(vm.tienePermiso)
+        assertEquals(emptyList<Pedido>(), gerente.pedidos)
+        assertNull(cola.todas().single().autorizacion)
+        assertEquals(listOf<PinDeMerma?>(null, null), catalogo.pines)
+    }
+
+    /**
+     * El PIN va ANTES del catálogo, y el catálogo baja con ÉL: su folio, su token y el sello de la sesión que lo pidió (sin el sello,
+     * la página que falta saldría con la sesión de quien entró después).
+     */
+    @Test
+    fun `sin permiso pide UN PIN al abrir y baja el catalogo con el`() = runTest {
+        val vm = vmConGerente()
+        var conElTecladoAbierto: Pair<AccesoDeMerma, Int>? = null
+        gerente.mientras = { conElTecladoAbierto = vm.estado.value.acceso to catalogo.pines.size }
+
+        vm.abrirFormulario(sigApertura(), null).join()
+
+        assertFalse(vm.tienePermiso)
+        assertEquals(AccesoDeMerma.PidiendoPin to 0, conElTecladoAbierto)
+        val pedido = gerente.pedidos.single()
+        assertEquals(Pedido("inventory:log-waste", "merma:${pedido.folio}", "Registrar una merma"), pedido)
+        assertEquals("un UUID en minúsculas", UUID.fromString(pedido.folio).toString(), pedido.folio)
+        val pin = PinDeMerma(pedido.folio, "tok-1", sello = 7)
+        assertEquals("el plan y el catálogo", listOf<PinDeMerma?>(pin, pin), catalogo.pines)
+        assertEquals(AccesoDeMerma.Abierto, vm.estado.value.acceso)
+        assertEquals(listOf("Aguacate"), vm.estado.value.resultados.map { it.name })
+    }
+
+    @Test
+    fun `registra con el folio y el token de esa apertura, sin otro teclado`() = runTest {
+        val vm = vmConGerente()
+        vm.abrirFormulario(sigApertura(), null).join()
+        vm.capturar()
+
+        vm.confirmar().join()
+
+        val fila = cola.todas().single()
+        assertEquals(gerente.pedidos.single().folio to "tok-1", fila.idempotencyKey to fila.autorizacion)
+    }
+
+    /**
+     * 🔴 Review Focus 1: un PIN por merma. Con la primera ya registrada y borrada de la cola nada en el aparato detendría un folio
+     * repetido: el SERVIDOR contestaría con la primera y la segunda se perdería en silencio.
+     */
+    @Test
+    fun `dos mermas seguidas, dos PIN, dos folios, dos filas`() = runTest {
+        motor.start(backgroundScope)
+        runCurrent()
+        val vm = vmConGerente()
+        vm.abrirFormulario(sigApertura(), null).join()
+        vm.capturar()
+        vm.confirmar().join()
+        assertEquals("la primera ya subió", emptyList<PendingWasteEntity>(), cola.todas())
+
+        vm.capturar(cantidad = "1")
+        vm.confirmar().join()
+
+        assertEquals(2, gerente.pedidos.size)
+        assertEquals("Vas a registrar 1 kg de Aguacate como merma", gerente.pedidos.last().contexto)
+        assertNotEquals(gerente.pedidos[0].folio, gerente.pedidos[1].folio)
+        assertEquals(gerente.pedidos.map { it.folio }, enviadas.map { it.idempotencyKey })
+        assertEquals(listOf("3" to "tok-1", "1" to "tok-2"), enviadas.map { it.quantity to it.autorizacion })
+        motor.stop()
+    }
+
+    @Test
+    fun `si cancela al abrir se cierra, si cancela en la siguiente, la captura queda igual y no se guarda nada`() = runTest {
+        val vm = vmConGerente()
+        gerente.acepta = false
+        val cancelada = sigApertura()
+        vm.abrirFormulario(cancelada, null).join()
+        assertEquals(AccesoDeMerma.Cerrado(cancelada, motivo = null), vm.estado.value.acceso)
+        assertEquals("sin PIN no se lee nada", emptyList<PinDeMerma?>(), catalogo.pines)
+
+        gerente.acepta = true
+        vm.abrirFormulario(sigApertura(), null).join()
+        vm.capturar()
+        vm.confirmar().join()
+        vm.capturar(cantidad = "1")
+        val antes = vm.estado.value
+        gerente.acepta = false
+        vm.confirmar().join()
+
+        assertEquals("ni un aviso de error", antes, vm.estado.value)
+        assertTrue(vm.estado.value.puedeConfirmar)
+        assertEquals(1, cola.todas().size)
+    }
+
+    @Test
+    fun `sin red al abrir lo dice y no abre el teclado`() = runTest {
+        conexion.value = false
+        val vm = vmConGerente()
+        val apertura = sigApertura()
+
+        vm.abrirFormulario(apertura, null).join()
+
+        assertEquals(AccesoDeMerma.Cerrado(apertura, "Necesitas conexión para pedir autorización"), vm.estado.value.acceso)
+        assertEquals(emptyList<Pedido>(), gerente.pedidos)
+    }
+
+    /** Girar la tablet, con el teclado todavía abierto o ya con el formulario a la vista, es la misma apertura. */
+    @Test
+    fun `volver a mostrar la misma apertura no pide otro PIN ni cambia el folio`() = runTest {
+        val teclado = CompletableDeferred<Unit>()
+        gerente.mientras = { teclado.await() }
+        val vm = vmConGerente()
+        val apertura = sigApertura()
+        val enCurso = vm.abrirFormulario(apertura, null)
+
+        vm.formularioCerrado()
+        assertSame(enCurso, vm.abrirFormulario(apertura, null))
+        assertEquals(AccesoDeMerma.PidiendoPin, vm.estado.value.acceso)
+        teclado.complete(Unit)
+        enCurso.join()
+
+        vm.formularioCerrado()
+        vm.abrirFormulario(apertura, null).join()
+        vm.capturar()
+        vm.confirmar().join()
+
+        assertEquals(gerente.pedidos.single().folio, cola.todas().single().idempotencyKey)
+    }
+
+    /** Se gira al pasarle la tablet al gerente: lo que autorizó se dice igual, también si el SERVIDOR lo rechaza. */
+    @Test
+    fun `giran la tablet con el teclado de la segunda abierto, y sale el aviso de esa merma o su rechazo`() = runTest {
+        motor.start(backgroundScope)
+        runCurrent()
+        val vm = vmConGerente()
+        val apertura = sigApertura()
+        vm.abrirFormulario(apertura, null).join()
+        vm.capturar()
+        vm.confirmar().join()
+        vm.avisoVisto(vm.estado.value.avisoId)
+        gerente.mientras = { vm.formularioCerrado(); vm.abrirFormulario(apertura, null) }
+
+        vm.capturar(cantidad = "1")
+        vm.confirmar().join()
+        val aviso = vm.estado.value.aviso
+        respuestaDelServidor = RespuestaHttp(422, """{"code":"UNIT_MISMATCH"}""")
+        vm.capturar(cantidad = "2")
+        vm.confirmar().join()
+
+        assertEquals(3, gerente.pedidos.size)
+        assertEquals(AvisoDeMerma("¡Merma registrada!") to listOf("Aguacate"), aviso to vm.estado.value.rechazos)
+        motor.stop()
+    }
+
+    /** 🔴 Review Focus 3: el `Cerrado` de antes trae SU apertura, y la pantalla sólo atiende el de la suya (`LogWasteConPinPantallaTest`). */
+    @Test
+    fun `reabrir despues de cancelar vuelve a pedir el PIN y el cierre viejo no le toca`() = runTest {
+        val vm = vmConGerente()
+        gerente.acepta = false
+        val vieja = sigApertura()
+        vm.abrirFormulario(vieja, null).join()
+        vm.abrirFormulario(vieja, null).join()
+        assertEquals("mostrarla otra vez la deja como está", AccesoDeMerma.Cerrado(vieja, null), vm.estado.value.acceso)
+        assertEquals(1, gerente.pedidos.size)
+
+        val teclado = CompletableDeferred<Unit>()
+        gerente.mientras = { teclado.await() }
+        gerente.acepta = true
+        val nueva = vm.abrirFormulario(sigApertura(), null)
+        assertEquals(AccesoDeMerma.PidiendoPin, vm.estado.value.acceso)
+        assertNotEquals(gerente.pedidos[0].folio, gerente.pedidos[1].folio)
+        teclado.complete(Unit)
+        nueva.join()
+
+        assertEquals(AccesoDeMerma.Abierto, vm.estado.value.acceso)
+    }
+
+    /** 🔴 Review Focus 4. */
+    @Test
+    fun `cerrar y abrir mientras se guarda, la nueva conserva su PIN y su folio`() = runTest {
+        val puerta = CompletableDeferred<Unit>()
+        cola.antesDeEncolar = { puerta.await() }
+        val vm = vmConGerente()
+        vm.abrirFormulario(sigApertura(), null).join()
+        vm.capturar()
+        val vieja = vm.confirmar()
+        vm.formularioCerrado()
+        vm.abrirFormulario(sigApertura(), null).join()
+        vm.capturar(cantidad = "1")
+
+        puerta.complete(Unit)
+        vieja.join()
+        assertNull("el aviso de la vieja no sale en la nueva", vm.estado.value.aviso)
+        vm.confirmar().join()
+
+        assertEquals("el suyo sí", AvisoDeMerma("Merma guardada", "Se está subiendo."), vm.estado.value.aviso)
+        assertEquals(2, gerente.pedidos.size)
+        assertEquals(
+            mapOf(gerente.pedidos[0].folio to ("3" to "tok-1"), gerente.pedidos[1].folio to ("1" to "tok-2")),
+            cola.todas().associate { it.idempotencyKey to (it.quantity to it.autorizacion) },
+        )
+    }
+
+    /** 🔴 Review Focus 6. Ni su folio: el SERVIDOR deja descartar una merma a quien pidió su PIN, y la anterior podría descartar ésta. */
+    @Test
+    fun `si cambio la persona, el PIN de la anterior no se usa`() = runTest {
+        val vm = vmConGerente()
+        vm.abrirFormulario(sigApertura(), null).join()
+        vm.capturar()
+        entra("otra")
+
+        vm.confirmar().join()
+
+        assertEquals(2, gerente.pedidos.size)
+        val fila = cola.todas().single()
+        assertEquals("otra" to "tok-2", fila.staffId to fila.autorizacion)
+        assertNotEquals(gerente.pedidos[0].llave, gerente.pedidos[1].llave)
+        assertEquals("merma:${fila.idempotencyKey}", gerente.pedidos[1].llave)
+    }
+
+    /** Tampoco si el PIN de la anterior nunca se recibió: con el mismo folio, las dos contarían como quien pidió el PIN de ésta. */
+    @Test
+    fun `entra otra persona con el primer teclado abierto, y su PIN se pide con otro folio`() = runTest {
+        conPermiso = true
+        val vm = vmConGerente()
+        vm.abrirFormulario(sigApertura(), null).join()
+        vm.capturar()
+        conPermiso = false
+        gerente.mientras = { entra("otra") }
+        vm.confirmar().join()
+        assertEquals("el que pidió la anterior no se manda", 0, cola.todas().size)
+
+        gerente.mientras = {}
+        vm.confirmar().join()
+
+        assertEquals(2, gerente.pedidos.size)
+        assertNotEquals(gerente.pedidos[0].llave, gerente.pedidos[1].llave)
+        assertEquals("otra" to gerente.pedidos[1].folio, cola.todas().single().let { it.staffId to it.idempotencyKey })
+    }
+
+    /**
+     * Detrás del teclado nada dice que se está guardando: la confirmación ya se cerró, la captura sigue como estaba y «Registrar» va
+     * apagado hasta que el teclado se cierra.
+     */
+    @Test
+    fun `doble toque en Confirmar con el teclado abierto, un PIN y una merma`() = runTest {
+        val vm = vmConGerente()
+        vm.abrirFormulario(sigApertura(), null).join()
+        vm.capturar()
+        vm.confirmar().join()
+        vm.capturar(cantidad = "1")
+        val antes = vm.estado.value
+        vm.pedirConfirmacion()
+        val teclado = CompletableDeferred<Unit>()
+        gerente.mientras = { teclado.await() }
+
+        val toque = vm.confirmar()
+        vm.confirmar()
+
+        assertEquals(antes.copy(enviando = true), vm.estado.value)
+        assertFalse(vm.estado.value.puedeConfirmar)
+        teclado.complete(Unit)
+        toque.join()
+        assertEquals(2, gerente.pedidos.size)
+        assertEquals(2, cola.todas().size)
+    }
+
+    /** Quien abrió con el permiso y lo perdió: «Actualizar» lee como puede, sin PIN, y nunca abre el teclado por su cuenta. */
+    @Test
+    fun `Actualizar del aviso de plan no abre el teclado`() = runTest {
+        conPermiso = true
+        catalogo.plan = false
+        val vm = vmConGerente()
+        vm.abrirFormulario(sigApertura(), null).join()
+        conPermiso = false
+
+        vm.alAbrir().join()
+
+        assertEquals(emptyList<Pedido>(), gerente.pedidos)
+        assertEquals(listOf<PinDeMerma?>(null, null), catalogo.pines)
+    }
+
+    /** Codex r1 #3: el PIN que ya se gastó en una merma sigue sirviendo para LEER en su apertura. */
+    @Test
+    fun `despues de registrar con PIN, Actualizar lee con ese PIN, levanta el aviso y baja el catalogo`() = runTest {
+        catalogo.plan = false
+        val vm = vmConGerente()
+        vm.abrirFormulario(sigApertura(), null).join()
+        vm.capturar()
+        vm.confirmar().join()
+        assertTrue(vm.estado.value.bloqueadaPorPlan)
+        catalogo.pines.clear()
+        catalogo.plan = true
+
+        vm.alAbrir().join()
+
+        val pin = PinDeMerma(gerente.pedidos.single().folio, "tok-1", sello = 7)
+        assertEquals(listOf<PinDeMerma?>(pin, pin), catalogo.pines)
+        assertFalse(vm.estado.value.bloqueadaPorPlan)
+        assertEquals(1, catalogo.refrescos)
+    }
+
+    /** Con una captura más: lo que dice el renglón de arriba y lo que contesta «Confirmar» (`null` = la guardó). */
+    private suspend fun LogWasteViewModel.renglonYConfirmar(): Pair<String, String?> {
+        capturar()
+        val filas = cola.todas().size
+        val renglon = renglonSinRed
+        confirmar().join()
+        assertEquals(if (estado.value.error == null) filas + 1 else filas, cola.todas().size)
+        return renglon to estado.value.error
+    }
+
+    /** La tabla de la decisión 5, con el permiso y el interruptor de ESE momento. */
+    @Test
+    fun `sin red el renglon dice lo mismo que hara Confirmar`() = runTest {
+        val seGuarda = TextosMerma.SIN_RED to null
+        val pideConexion = "Necesitas conexión para pedir autorización" to "Necesitas conexión para pedir autorización"
+        val vm = vmConGerente()
+        vm.abrirFormulario(sigApertura(), null).join()
+        conexion.value = false
+
+        assertEquals("caso 2, con el PIN de esta captura", seGuarda, vm.renglonYConfirmar())
+        assertEquals("caso 2, la primera ya usó ese PIN", pideConexion, vm.renglonYConfirmar())
+        pinPrendido.value = false
+        assertEquals("caso 3", TextosMerma.SIN_PERMISO to TextosMerma.SIN_PERMISO, vm.renglonYConfirmar())
+        conPermiso = true
+        assertEquals("caso 1, aunque abrió con PIN", seGuarda, vm.renglonYConfirmar())
+
+        conPermiso = false
+        vm.abrirFormulario(sigApertura(), null).join()
+        assertEquals("caso 4: esta apertura nunca recibió un PIN", seGuarda, vm.renglonYConfirmar())
+
+        conPermiso = true
+        pinPrendido.value = true
+        vm.abrirFormulario(sigApertura(), null).join()
+        assertEquals("caso 1", seGuarda, vm.renglonYConfirmar())
+        conPermiso = false
+        assertEquals("le quitan SÓLO el permiso, sin que vuelva la red", pideConexion, vm.renglonYConfirmar())
+
+        conexion.value = true
+        vm.abrirFormulario(sigApertura(), null).join()
+        conexion.value = false
+        entra("otra")
+        entra(YO)
+        assertEquals("caso 2, el PIN era de otra sesión aunque regrese la misma persona", pideConexion, vm.renglonYConfirmar())
+    }
+
+    @Test
+    fun `si apagan el PIN con el formulario abierto por PIN, con token vivo o sin el, no se guarda, dice SIN_PERMISO y la captura queda igual`() = runTest {
+        val vm = vmConGerente()
+        vm.abrirFormulario(sigApertura(), null).join()
+        vm.capturar()
+        val conToken = vm.estado.value
+        pinPrendido.value = false
+        vm.confirmar().join()
+        assertEquals(conToken.copy(error = "Pídele acceso a tu gerente"), vm.estado.value)
+        assertEquals(0, cola.todas().size)
+
+        pinPrendido.value = true
+        vm.confirmar().join()
+        vm.capturar()
+        val sinToken = vm.estado.value
+        pinPrendido.value = false
+        vm.confirmar().join()
+
+        assertEquals(sinToken.copy(error = "Pídele acceso a tu gerente"), vm.estado.value)
+        assertEquals(1, cola.todas().size)
+        assertEquals(1, gerente.pedidos.size)
+    }
+
+    @Test
+    fun `abre con PIN, le dan el permiso y apagan el PIN, Confirmar guarda una vez, con autorizacion nula`() = runTest {
+        val vm = vmConGerente()
+        vm.abrirFormulario(sigApertura(), null).join()
+        vm.capturar()
+        conPermiso = true
+        pinPrendido.value = false
+
+        vm.confirmar().join()
+
+        assertEquals("el PIN fue sólo el de abrir", 1, gerente.pedidos.size)
+        assertNull(cola.todas().single().autorizacion)
+
+        // También si se lo dan con el teclado ya abierto: el PIN que ponga el gerente sobra.
+        conPermiso = false
+        pinPrendido.value = true
+        gerente.mientras = { conPermiso = true }
+        vm.capturar(cantidad = "1")
+        vm.confirmar().join()
+
+        assertEquals(2, gerente.pedidos.size)
+        assertEquals(listOf<String?>(null, null), cola.todas().map { it.autorizacion })
+    }
+
+    /** Lo apagan con el teclado abierto: nada nace y nada se pierde. Al prenderlo otra vez, sale con el PIN que el gerente ya había puesto. */
+    private suspend fun LogWasteViewModel.loApaganMientrasTeclea() {
+        val antes = estado.value
+        val filas = cola.todas().size
+        gerente.mientras = { pinPrendido.value = false }
+        confirmar().join()
+        assertEquals(antes.copy(error = "Pídele acceso a tu gerente"), estado.value)
+        assertEquals(filas, cola.todas().size)
+
+        val teclados = gerente.pedidos.size
+        pinPrendido.value = true
+        confirmar().join()
+        assertEquals(filas + 1, cola.todas().size)
+        assertEquals(teclados, gerente.pedidos.size)
+    }
+
+    @Test
+    fun `apagan el PIN mientras el gerente lo teclea, la captura queda igual, no nace fila y se puede reintentar`() = runTest {
+        val vm = vmConGerente()
+        // La PRIMERA de quien abrió con permiso y lo perdió: el PIN que se acaba de recibir ya cuenta (Codex r3 #1).
+        conPermiso = true
+        vm.abrirFormulario(sigApertura(), null).join()
+        vm.capturar()
+        conPermiso = false
+        vm.loApaganMientrasTeclea()
+
+        vm.capturar(cantidad = "1")
+        vm.loApaganMientrasTeclea()
+    }
+
+    /** Codex r2 #3. */
+    @Test
+    fun `cambia la persona y toca Actualizar antes de registrar, no lee con el PIN de la anterior`() = runTest {
+        val vm = vmConGerente()
+        vm.abrirFormulario(sigApertura(), null).join()
+        catalogo.pines.clear()
+        entra("otra")
+
+        vm.alAbrir().join()
+
+        assertEquals(listOf<PinDeMerma?>(null, null), catalogo.pines)
+        assertEquals(1, gerente.pedidos.size)
+    }
+
+    /**
+     * La confirmaron y el gerente la autorizó viendo qué era: se guarda aunque el formulario ya se haya cerrado (y abierto otra vez, que
+     * conserva su propio PIN). Si lo que cambió fue la persona, no.
+     */
+    @Test
+    fun `cierran el formulario con el teclado de la segunda abierto, se guarda, y si cambio la persona no`() = runTest {
+        val vm = vmConGerente()
+        vm.abrirFormulario(sigApertura(), null).join()
+        vm.capturar()
+        vm.confirmar().join()
+        vm.capturar(cantidad = "1")
+        val teclado = CompletableDeferred<Unit>()
+        gerente.mientras = { teclado.await() }
+        val segunda = vm.confirmar()
+        vm.formularioCerrado()
+        gerente.mientras = {}
+        vm.abrirFormulario(sigApertura(), null).join()
+        teclado.complete(Unit)
+        segunda.join()
+        assertEquals("tok-2", cola.porFolio(gerente.pedidos[1].folio)?.autorizacion)
+        assertEquals("el PIN de la nueva sigue vivo", TextosMerma.SIN_RED, vm.renglonSinRed)
+
+        vm.capturar(cantidad = "2")
+        vm.confirmar().join()
+        assertEquals(3, cola.todas().size)
+        vm.capturar(cantidad = "4")
+        gerente.mientras = { vm.formularioCerrado(); entra("otra") }
+        vm.confirmar().join()
+
+        assertEquals(3, cola.todas().size)
+    }
+
+    /** El mismo folio chocaría en cada intento: al saberlo se estrena otro, con su PIN, y el siguiente «Confirmar» sí puede. */
+    @Test
+    fun `si el folio ya estaba en la cola no se guarda, y el siguiente intento lleva otro`() = runTest {
+        val vm = vmConGerente()
+        vm.abrirFormulario(sigApertura(), null).join()
+        val otra = WasteCatalogItem("RAW_MATERIAL", "rm-1", "Aguacate", "AGU-01", "KILOGRAM")
+        motor.registrar(VENUE, YO, otra, "9", WasteReason.SPOILED, null, PinDeMerma(gerente.pedidos.single().folio, "otro"))
+        vm.capturar()
+        val antes = vm.estado.value
+
+        vm.confirmar().join()
+        assertEquals(antes.copy(error = "No se pudo guardar la merma. Vuelve a intentarlo."), vm.estado.value)
+        assertEquals("9", cola.todas().single().quantity)
+
+        vm.confirmar().join()
+        assertNull(vm.estado.value.error)
+        assertEquals("3" to "tok-2", cola.porFolio(gerente.pedidos[1].folio)?.let { it.quantity to it.autorizacion })
     }
 }

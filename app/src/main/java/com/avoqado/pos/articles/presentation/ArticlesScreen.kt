@@ -23,6 +23,7 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.avoqado.pos.core.domain.PlanTier
 import com.avoqado.pos.designsystem.components.AvoqadoRefreshable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -90,9 +91,11 @@ private fun TabletArticlesLayout(
     val selectedSection by viewModel.selectedSection.collectAsState()
     val errorMessage by viewModel.errorMessage.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
-    val visibleSections = remember {
-        // Próximamente: habilitar sección "Opciones" cuando esté lista para producción.
-        ArticleSection.entries.filterNot { it == ArticleSection.OPTIONS }
+    // hz:5fad4f26:D4: sólo las secciones donde a quien está adentro le queda algo que hacer (`AccionDeArticulos`).
+    val visibleSections = viewModel.seccionesVisibles()
+    // Si el permiso cambió con la pantalla abierta, no se queda enseñando una sección que ya no se lista (Codex r1 de D4).
+    LaunchedEffect(visibleSections, selectedSection) {
+        if (selectedSection !in visibleSections) visibleSections.firstOrNull()?.let(viewModel::selectSection)
     }
 
     LaunchedEffect(errorMessage) {
@@ -125,7 +128,7 @@ private fun TabletArticlesLayout(
                 CircleBackButton(onClick = onDismiss)
                 Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
                 Text(
-                    text = "Artículos",
+                    text = "Catálogo",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -144,6 +147,7 @@ private fun TabletArticlesLayout(
                         isSelected = section == selectedSection,
                         onClick = { viewModel.selectSection(section) },
                         tierBadgeLabel = sectionTierBadge(section, viewModel),
+                        tierBadgeTier = viewModel.promotionsTier,
                     )
                 }
             }
@@ -158,7 +162,7 @@ private fun TabletArticlesLayout(
                 .weight(1f)
                 .fillMaxHeight(),
         ) {
-            SectionContent(section = selectedSection, viewModel = viewModel)
+            if (visibleSections.isEmpty()) SinNadaQueAdministrar() else SectionContent(section = selectedSection, viewModel = viewModel)
         }
     }
 
@@ -178,10 +182,8 @@ private fun PhoneArticlesLayout(
 ) {
     val errorMessage by viewModel.errorMessage.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
-    val visibleSections = remember {
-        // Próximamente: habilitar sección "Opciones" cuando esté lista para producción.
-        ArticleSection.entries.filterNot { it == ArticleSection.OPTIONS }
-    }
+    // hz:5fad4f26:D4: sólo las secciones donde a quien está adentro le queda algo que hacer (`AccionDeArticulos`).
+    val visibleSections = viewModel.seccionesVisibles()
 
     LaunchedEffect(errorMessage) {
         errorMessage?.let {
@@ -190,6 +192,8 @@ private fun PhoneArticlesLayout(
     }
 
     var showingSection by remember { mutableStateOf<ArticleSection?>(null) }
+    // Si el permiso cambió con la pantalla abierta, no se queda dentro de una sección que ya no se lista (Codex r1 de D4).
+    LaunchedEffect(visibleSections) { if (showingSection != null && showingSection !in visibleSections) showingSection = null }
 
     Box(modifier = Modifier.fillMaxSize()) {
     if (showingSection != null) {
@@ -237,7 +241,7 @@ private fun PhoneArticlesLayout(
                 CircleBackButton(onClick = onDismiss)
                 Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.md))
                 Text(
-                    text = "Artículos",
+                    text = "Catálogo",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -251,6 +255,7 @@ private fun PhoneArticlesLayout(
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState()),
             ) {
+                if (visibleSections.isEmpty()) SinNadaQueAdministrar()
                 visibleSections.forEach { section ->
                     SectionRow(
                         section = section,
@@ -260,6 +265,7 @@ private fun PhoneArticlesLayout(
                             showingSection = section
                         },
                         tierBadgeLabel = sectionTierBadge(section, viewModel),
+                        tierBadgeTier = viewModel.promotionsTier,
                     )
                 }
             }
@@ -281,6 +287,7 @@ private fun SectionRow(
     isSelected: Boolean,
     onClick: () -> Unit,
     tierBadgeLabel: String? = null,
+    tierBadgeTier: PlanTier? = null,
 ) {
     val bgColor = if (isSelected) {
         MaterialTheme.colorScheme.surfaceContainerLow
@@ -330,6 +337,7 @@ private fun SectionRow(
         if (tierBadgeLabel != null) {
             TierBadge(
                 tierLabel = tierBadgeLabel,
+                tier = tierBadgeTier,
                 modifier = Modifier.padding(end = AvoqadoTheme.spacing.md),
             )
         }
@@ -367,6 +375,7 @@ private fun SectionContent(
         locked = section in promotionsGatedSections && !viewModel.hasPromotions,
         featureName = section.label,
         requiredTierLabel = viewModel.promotionsTierLabel,
+        tier = viewModel.promotionsTier,
     ) {
         // Gesto de refresco (spec §4.7): isRefreshing = SOLO el gesto manual.
         val isManualRefreshing by viewModel.isManualRefreshing.collectAsState()
@@ -387,4 +396,18 @@ private fun SectionContent(
             }
         }
     }
+}
+
+/** El permiso se retiró con «Artículos» abierta y ya no queda nada que administrar: se dice, en vez de una pantalla vacía (D4). */
+internal const val TEXTO_SIN_NADA_QUE_ADMINISTRAR =
+    "Tu puesto ya no tiene permiso para cambiar nada en «Catálogo». Pídeselo a quien administra el negocio."
+
+@Composable
+private fun SinNadaQueAdministrar() {
+    Text(
+        text = TEXTO_SIN_NADA_QUE_ADMINISTRAR,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(AvoqadoTheme.spacing.xl),
+    )
 }

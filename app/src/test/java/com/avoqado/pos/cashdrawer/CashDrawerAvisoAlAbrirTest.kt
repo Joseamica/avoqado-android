@@ -101,7 +101,7 @@ class CashDrawerAvisoAlAbrirTest {
                 val request = firstArg<Request>()
                 val path = request.url.encodedPath
                 val configurada = porRuta.entries.firstOrNull { path.endsWith(it.key) }?.value
-                val call = mockk<Call>()
+                val call = llamadaFalsa()
                 if (path.endsWith("/current")) {
                     every { call.execute() } answers {
                         portero.await(10, TimeUnit.SECONDS)
@@ -213,11 +213,14 @@ class CashDrawerAvisoAlAbrirTest {
         vm.openSession(200_000)
 
         esperar("la apertura nunca llego al servidor falso") { vm.currentSession.value?.id == "srv-1" }
+        // `openSession` publica la sesion ANTES de calcular el esperado: leerlo justo despues era una carrera.
+        esperar("el esperado nunca quedo en el fondo tecleado") {
+            vm.expectedAmountCents.value == 200_000
+        }
         assertTrue(
             "una apertura normal no puede avisar de nada: ${vm.cajasAdoptadas.value}",
             vm.cajasAdoptadas.value.isEmpty(),
         )
-        assertEquals(200_000, vm.expectedAmountCents.value)
     }
 
     /**
@@ -286,5 +289,21 @@ class CashDrawerAvisoAlAbrirTest {
         assertEquals("2 cajas no se registraron en el servidor", encabezadoDeRechazos(listOf("OPEN", "OPEN")).first)
         assertEquals("Un movimiento no se registró", encabezadoDeRechazos(listOf("PAY_OUT")).first)
         assertEquals("2 movimientos no se registraron", encabezadoDeRechazos(listOf("PAY_OUT", "PAY_IN")).first)
+    }
+
+    /** hz:da5edf63:D1: lo rechazado ya no cuenta, y el aviso dice qué va a pasar al cerrar: una entrada sobra y un retiro falta. */
+    @Test
+    fun `el aviso de un movimiento rechazado dice que no cuenta y si al cerrar sobra o falta`() {
+        val entrada = encabezadoDeRechazos(listOf("PAY_IN")).second
+        val retiro = encabezadoDeRechazos(listOf("PAY_OUT", "OPEN")).second
+        val varios = encabezadoDeRechazos(listOf("PAY_IN", "PAY_OUT")).second
+
+        assertTrue(entrada, entrada.contains("no cuenta en el corte") && entrada.contains("te va a sobrar") && !entrada.contains("faltar"))
+        assertTrue(retiro, retiro.contains("no cuenta en el corte") && retiro.contains("te va a faltar") && !retiro.contains("sobrar"))
+        assertTrue(varios, varios.contains("no cuentan en el corte") && varios.contains("sobrar") && varios.contains("faltar"))
+        // Codex r1 #6: la tarjeta junta los rechazos de la sucursal; el de la caja anterior no es de «esta caja».
+        listOf(entrada, retiro, varios).forEach { assertTrue(it, !it.contains("esta caja")) }
+        // Un cierre rechazado no es un movimiento que deje de contar: conserva su texto.
+        assertTrue(!encabezadoDeRechazos(listOf("CLOSE")).second.contains("no cuenta"))
     }
 }

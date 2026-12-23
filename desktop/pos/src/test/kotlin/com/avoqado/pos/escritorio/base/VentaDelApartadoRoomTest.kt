@@ -649,6 +649,9 @@ class VentaDelApartadoRoomTest {
      * Codex r14 A4: dos consultas de `/current` se cruzan. La nueva dice que ya no hay caja abierta (otro aparato la cerró) y la caja
      * se cierra aquí; después llega la vieja, que todavía la traía abierta. La vieja es anterior a la última aplicada: se descarta y no
      * reabre la caja (ni borra por tipo lo que la nueva ya importó).
+     *
+     * Varias cajas (Task 13): `syncFromApi` ya es de un solo vuelo, así que dos `syncFromApi` no se cruzan; la vieja es otra consulta
+     * de `/current` (la de la cola o la del corte, [CashDrawerRepository.syncCurrentSession]) que viaja mientras corre el sync.
      */
     @Test fun `una respuesta de la caja mas vieja que la ultima aplicada se descarta`() = runBlocking {
         val abrio = System.currentTimeMillis() - 120 * 60_000
@@ -665,7 +668,7 @@ class VentaDelApartadoRoomTest {
             inyector.getInstance(AvoqadoDatabase::class.java),
         )
 
-        val vieja = async(kotlinx.coroutines.Dispatchers.IO) { repo.syncFromApi() }
+        val vieja = async(kotlinx.coroutines.Dispatchers.IO) { repo.syncCurrentSession() }
         while (llamadas.get() < 1) kotlinx.coroutines.delay(10)
         sinCaja = true
         repo.syncFromApi() // la nueva: ya no hay caja abierta

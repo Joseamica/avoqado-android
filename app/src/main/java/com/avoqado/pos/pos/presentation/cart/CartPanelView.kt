@@ -1,5 +1,8 @@
 package com.avoqado.pos.pos.presentation.cart
 
+import com.avoqado.pos.designsystem.components.AvoqadoDropdownMenu
+import com.avoqado.pos.designsystem.components.AvoqadoAlertDialog
+import com.avoqado.pos.core.domain.PlanTier
 import com.avoqado.pos.designsystem.components.BarreraDeAtajos
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -28,8 +31,8 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.AttachMoney
 import androidx.compose.material.icons.automirrored.filled.CallSplit
 import androidx.compose.material.icons.filled.CardGiftcard
+import androidx.compose.material.icons.filled.Loyalty
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.LocalOffer
@@ -39,7 +42,6 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PersonRemove
 import androidx.compose.material.icons.filled.ShoppingCart
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -83,6 +85,10 @@ import com.avoqado.pos.pos.presentation.product.inicialesDeTile
 import com.avoqado.pos.referrals.presentation.ReferralCaptureSection
 import com.avoqado.pos.referrals.presentation.ReferralCaptureUiState
 
+/** Por qué «Dividir cuenta» sale en gris (fase 2, Codex r3 #4): con un premio combo, «El premio combo se cobra en un solo pago». null = se puede. */
+internal fun motivoSinDividir(s: CartState): String? =
+    if (s.comboQueAplica) com.avoqado.pos.pos.data.model.COMBO_UN_SOLO_PAGO else null
+
 @Composable
 fun CartPanelView(
     cartState: CartState,
@@ -92,6 +98,8 @@ fun CartPanelView(
     onSaveCart: () -> Unit = {},
     onAddCustomAmount: () -> Unit = {},
     onTarjetaDeRegalo: (() -> Unit)? = null,
+    /** D39 (atajo): «Usar puntos» en el menú ⋯; null = no se ofrece (sin lealtad en el plan). */
+    onUsarPuntos: (() -> Unit)? = null,
     onRemoveItem: (String) -> Unit = {},
     /**
      * Abre los descuentos de la CUENTA COMPLETA desde el carrito — el
@@ -135,12 +143,16 @@ fun CartPanelView(
     onRemoveStampReward: () -> Unit,
     /** false con una venta a medio cobrar: el premio ya quedó en su orden y no se quita (sin X). */
     premioEditable: Boolean = true,
+    /** Fase 2 (hz:ca384958:D3): «Agregar …» y «Usar sin …» del premio combo. null = no se ofrecen (como hoy). */
+    accionesDelCombo: AccionesDelCombo? = null,
     /** D2: por qué el descuento del cliente no está (o no alcanza); null = nada que decir. */
     avisoDescuentoDelCliente: AvisoDescuentoDelCliente?,
     /** D2: «Quitar» de la línea del descuento del cliente. SIN default, por la misma lección que [onSplitPayment]. */
     onQuitarDescuentoDelCliente: () -> Unit,
     /** D2: el botón del aviso («Pedir autorización» o «Usar el de <Nombre>»). SIN default, igual. */
     onAccionDescuentoDelCliente: (AvisoDescuentoDelCliente.Accion) -> Unit,
+    /** hz:797e1cc9:D2: «🎁 1 premio por cobrar» bajo el nombre; null = no se ofrece. SIN default, por la misma lección que [onSplitPayment]. */
+    premioPorVer: PremioPorVer?,
     /** Cumplimiento de la venta (header de la sección, antes fijo "En tienda"). */
     onOrderTypeChange: (String) -> Unit = {},
     // Referral capture (Plan 5B) — optional, the cart still works without it.
@@ -153,6 +165,8 @@ fun CartPanelView(
     onForceOverrideReferral: () -> Unit = {},
     // Plan gate (REFERRAL_PROGRAM, Pro). Default true = fail-open.
     referralPlanAllowed: Boolean = true,
+    referralPlanLabel: String = "Pro",
+    referralPlanTier: PlanTier? = null,
     primaryActionLabel: String? = null,
     /** false mientras se emite un vale (Codex final #3): el botón dice «Emitiendo vale…» y no se toca. */
     primaryActionEnabled: Boolean = true,
@@ -186,6 +200,7 @@ fun CartPanelView(
                 onCustomerRemove = onCustomerRemove,
                 clienteQuitable = clienteQuitable,
                 sellosDelCliente = sellosDelCliente,
+                premioPorVer = premioPorVer,
                 staffName = staffName,
                 onStaffTap = onStaffTap,
                 useDenseTabletLayout = useDenseTabletLayout,
@@ -283,7 +298,7 @@ fun CartPanelView(
                                     )
                                 }
                                 if (showFulfillmentMenu) BarreraDeAtajos()   // menú abierto: F12 espera
-                                DropdownMenu(
+                                AvoqadoDropdownMenu(
                                     expanded = showFulfillmentMenu,
                                     onDismissRequest = { showFulfillmentMenu = false },
                                 ) {
@@ -313,12 +328,19 @@ fun CartPanelView(
                                         .clickable { showSectionMenu = true },
                                 )
                                 if (showSectionMenu) BarreraDeAtajos()   // menú abierto: F12 espera
-                                DropdownMenu(
+                                AvoqadoDropdownMenu(
                                     expanded = showSectionMenu,
                                     onDismissRequest = { showSectionMenu = false },
                                 ) {
+                                    val sinDividir = motivoSinDividir(cartState)
                                     DropdownMenuItem(
-                                        text = { Text("Dividir cuenta") },
+                                        text = {
+                                            Column {
+                                                Text("Dividir cuenta")
+                                                sinDividir?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                                            }
+                                        },
+                                        enabled = motivoSinDividir(cartState) == null,
                                         leadingIcon = {
                                             Icon(
                                                 Icons.AutoMirrored.Filled.CallSplit,
@@ -380,19 +402,24 @@ fun CartPanelView(
                     // sin descuento de orden no se pintaba NADA, así que un
                     // descuento por artículo era invisible en el carrito aunque sí
                     // se cobrara.
-                    if (cartState.itemDiscountCents > 0) {
+                    if (cartState.descuentoDeProductosMostradoCents > 0) {
                         SummaryAmountRow(
-                            name = "Descuentos por artículo",
+                            name = "Descuentos por producto",
                             amount = "-${cartState.itemDiscountDisplay}",
                             useDenseTabletLayout = useDenseTabletLayout,
                         )
                     }
 
-                    if (cartState.orderDiscountCents > 0 && cartState.orderDiscount != null) {
+                    // D19: bajo su «Compra mínima» el descuento sigue a la vista, sin monto y con lo que falta (vuelve solo al llegar).
+                    val faltaParaElMinimo = cartState.faltaParaElMinimoDeCuentaCents
+                    if ((cartState.orderDiscountCents > 0 || faltaParaElMinimo > 0) && cartState.orderDiscount != null) {
                         DiscountItemRow(
                             name = cartState.orderDiscount.name,
                             displayValue = cartState.orderDiscount.displayValue,
                             amount = "-${cartState.orderDiscountDisplay}",
+                            faltante = faltaParaElMinimo.takeIf { it > 0 }?.let {
+                                com.avoqado.pos.pos.data.model.textoDeCompraMinima(cartState.orderDiscount, it)
+                            },
                             useDenseTabletLayout = useDenseTabletLayout,
                             // D2: el del cliente lleva «Quitar» en su propia línea (vale para esta venta y este cliente). Con
                             // una venta a medio cobrar (`premioEditable` false) su orden ya lo lleva: sin botón, como el premio.
@@ -404,15 +431,26 @@ fun CartPanelView(
                     // Toast): el cajero y el cliente ven lo mismo que se va a cobrar. El monto es
                     // un estimado; al cobrar manda el que confirma el servidor.
                     cartState.pendingStampReward?.let { premio ->
+                        // Rumbo A (hz:ca384958:D3): el combo pinta lo que contestó el SERVIDOR; «Quitar premio» siempre, también calculando.
+                        val calculando = accionesDelCombo?.calculando == true
+                        val fallo = cartState.cotizacionVigente?.fallo
                         PremioDeCartillaRow(
                             etiqueta = premio.etiqueta,
+                            // Tarjeta de sellos fase 1: sin la pieza que regala, en vez del monto dice qué agregar.
+                            faltante = cartState.faltanteDelPremio ?: com.avoqado.pos.loyalty.data.avisoDelCombo(cartState, calculando),
                             monto = when {
                                 !cartState.premioAplica -> "No aplica a esta venta"
-                                cartState.stampRewardCents > 0 -> "-${cartState.stampRewardDisplay}"
+                                calculando -> com.avoqado.pos.loyalty.data.COMBO_CALCULANDO
+                                cartState.stampRewardCents > 0 || cartState.desgloseDelCombo != null -> "-${cartState.stampRewardDisplay}"
                                 else -> "Se calcula al cobrar"
                             },
                             onQuitar = onRemoveStampReward.takeIf { premioEditable },
                             useDenseTabletLayout = useDenseTabletLayout,
+                            // Codex rumbo A r2 #7: «sin Limonada» con «Usar sin …», o lo que el SERVIDOR confirmó que regala el combo completo.
+                            sinPartes = cartState.textoSinPartes ?: cartState.textoDelRegalo,
+                            acciones = accionesDelCombo?.takeIf { premioEditable && !calculando && (fallo != null || cartState.comboPorDecidir != null) },
+                            usarSinEtiqueta = cartState.usarSinEtiqueta,
+                            conReintentar = fallo != null,
                         )
                     }
 
@@ -433,6 +471,8 @@ fun CartPanelView(
                         onClear = onClearReferral,
                         onForceOverride = onForceOverrideReferral,
                         planAllowsReferrals = referralPlanAllowed,
+                        planLabel = referralPlanLabel,
+                        planTier = referralPlanTier,
                         modifier = Modifier.padding(
                             horizontal = AvoqadoTheme.spacing.xl,
                             vertical = AvoqadoTheme.spacing.md,
@@ -498,12 +538,49 @@ fun CartPanelView(
                     showCartOptions = false
                     abrir()
                 } },
+                onUsarPuntos = onUsarPuntos?.let { abrir -> {
+                    showCartOptions = false
+                    abrir()
+                } },
             )
         }
     }
 }
 
 // MARK: - Customer Header
+
+/** hz:797e1cc9:D2: el premio de sellos de la clienta elegida por nombre. Tocarlo abre el mismo aviso que el escaneo. */
+class PremioPorVer(val texto: String, val onVer: () -> Unit)
+
+@Composable
+private fun PremioPorVerRow(premio: PremioPorVer) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(AvoqadoTheme.cornerRadius.md))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .clickable(onClick = premio.onVer)
+            .padding(horizontal = AvoqadoTheme.spacing.md),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = premio.texto,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        Text(
+            text = "Ver",
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            textDecoration = TextDecoration.Underline,
+        )
+    }
+}
 
 @Composable
 private fun CustomerHeader(
@@ -514,6 +591,7 @@ private fun CustomerHeader(
     onCustomerRemove: () -> Unit,
     clienteQuitable: Boolean,
     sellosDelCliente: String?,
+    premioPorVer: PremioPorVer?,
     staffName: String,
     onStaffTap: () -> Unit,
     useDenseTabletLayout: Boolean = false,
@@ -584,7 +662,7 @@ private fun CustomerHeader(
                     }
                 }
                 if (showCustomerMenu) BarreraDeAtajos()   // menú abierto: F12 espera
-                DropdownMenu(
+                AvoqadoDropdownMenu(
                     expanded = showCustomerMenu,
                     onDismissRequest = { showCustomerMenu = false },
                 ) {
@@ -640,6 +718,8 @@ private fun CustomerHeader(
             }
         }
 
+        premioPorVer?.let { PremioPorVerRow(it) }
+
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.md),
@@ -678,7 +758,7 @@ private fun CustomerHeader(
             }
             if (hasItems) {
                 Text(
-                    text = "$itemCount artículo${if (itemCount == 1) "" else "s"}",
+                    text = "$itemCount producto${if (itemCount == 1) "" else "s"}",
                     style = if (useDenseTabletLayout) {
                         MaterialTheme.typography.bodySmall
                     } else {
@@ -706,11 +786,11 @@ private fun CartItemRow(
         confirmValueChange = { value ->
             if (value == SwipeToDismissBoxValue.EndToStart) {
                 onDelete()
-                // En una promoción el borrado abre un aviso ("se quitará el
-                // combo completo"), así que la fila NO se da por desaparecida:
-                // si el cajero cancela, se quedaría barrida fuera de pantalla
-                // con el producto todavía en el carrito.
-                !item.isPromotionLine
+                // En una promoción o un vale el borrado puede abrir un aviso
+                // ("se quitará el combo/vale completo"), así que la fila NO se
+                // da por desaparecida: si el cajero cancela, se quedaría barrida
+                // fuera de pantalla con el producto todavía en el carrito.
+                seDaPorQuitadaAlDeslizar(item)
             } else {
                 false
             }
@@ -732,7 +812,7 @@ private fun CartItemRow(
             ) {
                 Icon(
                     Icons.Filled.Delete,
-                    contentDescription = "Eliminar",
+                    contentDescription = "Quitar",
                     tint = Color.White,
                 )
             }
@@ -983,6 +1063,8 @@ private fun DiscountItemRow(
     useDenseTabletLayout: Boolean = false,
     /** D2: «Quitar» (sólo el descuento del cliente lo trae); null = sin botón, como siempre. */
     onQuitar: (() -> Unit)? = null,
+    /** D19: «Compra mínima $500.00 · faltan $300.00»: va EN LUGAR del monto, en ámbar bajo el nombre (no es un error). */
+    faltante: String? = null,
 ) {
     Row(
         modifier = Modifier
@@ -1021,18 +1103,23 @@ private fun DiscountItemRow(
                 },
                 color = MaterialTheme.colorScheme.onSurface,
             )
+            if (faltante != null) {
+                Text(text = faltante, style = MaterialTheme.typography.bodySmall, color = Warning)
+            }
         }
 
         // Discount amount
-        Text(
-            text = amount,
-            style = if (useDenseTabletLayout) {
-                MaterialTheme.typography.bodySmall
-            } else {
-                MaterialTheme.typography.bodyMedium
-            },
-            color = DiscountText,
-        )
+        if (faltante == null) {
+            Text(
+                text = amount,
+                style = if (useDenseTabletLayout) {
+                    MaterialTheme.typography.bodySmall
+                } else {
+                    MaterialTheme.typography.bodyMedium
+                },
+                color = DiscountText,
+            )
+        }
         // TextButton ya respeta el área táctil mínima de 48dp (igual que la línea del descuento del cliente de la TPV).
         if (onQuitar != null) {
             TextButton(onClick = onQuitar) { Text("Quitar") }
@@ -1078,7 +1165,29 @@ private fun PremioDeCartillaRow(
     monto: String,
     onQuitar: (() -> Unit)?,
     useDenseTabletLayout: Boolean = false,
+    /** «Agrega Cafés para usar el premio»: va EN LUGAR del monto (bajo la etiqueta, porque es largo y no cabe a su lado). */
+    faltante: String? = null,
+    /** Fase 2: «sin Limonada» bajo la etiqueta con la elección vigente. */
+    sinPartes: String? = null,
+    acciones: AccionesDelCombo? = null,
+    /** «Usar sin Limonada», sólo si la cotización vigente lo ofrece. */
+    usarSinEtiqueta: String? = null,
+    /** La cotización no contestó: «Reintentar». */
+    conReintentar: Boolean = false,
 ) {
+    var confirmacion by remember { mutableStateOf<ConfirmacionSinPartes?>(null) }
+    confirmacion?.let { c ->
+        AvoqadoAlertDialog(
+            onDismissRequest = { confirmacion = null },
+            title = { Text(c.pregunta) },
+            text = { Text(c.detalle) },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { acciones?.usarSin?.invoke(c); confirmacion = null }) { Text(c.boton) }
+            },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { confirmacion = null }) { Text("Cancelar") } },
+        )
+    }
+    Column {
     val estilo = if (useDenseTabletLayout) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium
     Row(
         modifier = Modifier
@@ -1104,13 +1213,20 @@ private fun PremioDeCartillaRow(
                 modifier = Modifier.size(if (useDenseTabletLayout) 18.dp else 20.dp),
             )
         }
-        Text(
-            text = "Premio: $etiqueta",
-            style = estilo,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f),
-        )
-        Text(text = monto, style = estilo, color = DiscountText)
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "Premio: $etiqueta",
+                style = estilo,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            if (faltante != null) {
+                Text(text = faltante, style = MaterialTheme.typography.bodySmall, color = DiscountText)
+            }
+            if (sinPartes != null) {
+                Text(text = sinPartes, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        if (faltante == null) Text(text = monto, style = estilo, color = DiscountText)
         if (onQuitar != null) {
             IconButton(onClick = onQuitar) {
                 Icon(
@@ -1121,7 +1237,37 @@ private fun PremioDeCartillaRow(
             }
         }
     }
+    if (acciones != null && faltante != null) {
+        Column(
+            modifier = Modifier.padding(horizontal = AvoqadoTheme.spacing.xl),
+            verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.xs),
+        ) {
+            acciones.productosParaAgregar.forEach { producto ->
+                OutlinedButton(onClick = { acciones.onAgregar(producto) }) { Text("Agregar ${producto.name}") }
+            }
+            if (usarSinEtiqueta != null) {
+                OutlinedButton(onClick = { confirmacion = acciones.prepararUsarSin() }) { Text(usarSinEtiqueta) }
+            }
+            if (conReintentar) OutlinedButton(onClick = acciones.reintentar) { Text("Reintentar") }
+            OutlinedButton(onClick = acciones.cobrarSinElPremio) { Text("Cobrar sin el premio") }
+        }
+    }
+    }
 }
+
+/** Fase 2 (hz:ca384958:D3): lo que la fila del premio combo ofrece; lo arma `CheckoutScreen` con el catálogo y el menú del aparato. */
+class AccionesDelCombo(
+    val productosParaAgregar: List<com.avoqado.pos.pos.data.model.Product>,
+    /** El MISMO toque del menú (`handleProductTap`): con modificadores abre su ficha. */
+    val onAgregar: (com.avoqado.pos.pos.data.model.Product) -> Unit,
+    val prepararUsarSin: () -> ConfirmacionSinPartes?,
+    val usarSin: (ConfirmacionSinPartes) -> Unit,
+    /** Rumbo A: el SERVIDOR cotiza ESTA venta ahora: el renglón dice «Calculando el premio…». */
+    val calculando: Boolean = false,
+    val reintentar: () -> Unit = {},
+    /** Quita el premio del carrito; no se gasta. */
+    val cobrarSinElPremio: () -> Unit = {},
+)
 
 @Composable
 private fun SummaryAmountRow(
@@ -1170,6 +1316,7 @@ private fun CartOptionsSheet(
     onClearCart: () -> Unit,
     onAddCustomAmount: () -> Unit,
     onTarjetaDeRegalo: (() -> Unit)?,
+    onUsarPuntos: (() -> Unit)? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -1197,13 +1344,17 @@ private fun CartOptionsSheet(
                 HorizontalDivider(modifier = Modifier.padding(start = 56.dp))
             }
 
-            CartOptionButton(
-                icon = Icons.Filled.Campaign,
-                title = "Canjear recompensa",
-                onClick = { onDismiss() },
-            )
-
-            HorizontalDivider(modifier = Modifier.padding(start = 56.dp))
+            // D31 quitó «Canjear recompensa» (sólo cerraba el menú). D39 (atajo, founder 26-nov): «Usar puntos» manda la venta a
+            // «Pagar después» y abre esa cuenta en Pedidos con «Recompensas»; el canje es el de la fase 1 (MenuDelCarritoEnLaEscenaTest).
+            if (onUsarPuntos != null) {
+                CartOptionButton(
+                    icon = Icons.Filled.Loyalty,
+                    title = com.avoqado.pos.pos.presentation.cart.USAR_PUNTOS,
+                    enabled = hasItems,
+                    onClick = onUsarPuntos,
+                )
+                HorizontalDivider(modifier = Modifier.padding(start = 56.dp))
+            }
 
             CartOptionButton(
                 icon = Icons.Filled.AttachMoney,

@@ -21,6 +21,8 @@ object UndoNoShowTexts {
     const val OFFLINE_RESOLVE = "Necesita conexión para marcarlo resuelto"
     const val OFFLINE_TITLE = "Sin conexión"
     const val ERROR_TITLE = "No se pudo completar la acción"
+    /** El mismo texto del 409 del SERVIDOR (D17), para cuando el POS ya sabe que la clase se canceló (hz:3306cf47:D1). */
+    const val CLASS_CANCELLED = "La clase se canceló: esta llegada ya no se registra."
     const val CUT = "Se cortó la conexión. Vuelve a tocar «Sí llegó»: si ya se había corregido, no se repite."
     const val INTRO = "Esto deshace lo que hizo el «No se presentó»:"
     const val LOG = "Queda en la bitácora quién lo deshizo y a qué hora."

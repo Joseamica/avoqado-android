@@ -3,6 +3,7 @@ package com.avoqado.pos.tables.presentation
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.avoqado.pos.payment.presentation.PaymentCompletion
 import com.avoqado.pos.payment.presentation.SplitConfig
 
 /**
@@ -40,27 +41,54 @@ internal class CobroDeLaMesa {
     /** La hoja «Dividir importe» está abierta. */
     var dividiendo by mutableStateOf(false)
 
-    /** Lo que el cobro confirmado dejó por pagar (null = no consta un cobro confirmado). Decide la salida tras el recibo. */
-    var restanteConfirmado by mutableStateOf<Int?>(null)
+    /** El resultado de esta apertura, conservado hasta salir del recibo aunque se recree la pantalla. */
+    var ultimoPago by mutableStateOf<PaymentCompletion?>(null)
+
+    /** hz:08ce1314:D1: el último cobro de la mesa, también ya cerrado su recibo: dice cuántas personas faltan en «Partes iguales». */
+    private var ultimoCobrado by mutableStateOf<PaymentCompletion?>(null)
+
+    fun anotarPago(completion: PaymentCompletion) {
+        ultimoPago = completion
+        // Salir con una tarjeta sin confirmar entrega un saldo, no un cobro (Codex r1 #3).
+        if (completion.saldoConfirmado != false) ultimoCobrado = completion
+    }
+
+    /** Sólo de la cuenta abierta ([idsDeLaOrden]) y si se debe exactamente lo que quedó: si cambió, se vuelve a preguntar (founder, 16-dic). */
+    fun personasQueFaltan(idsDeLaOrden: Set<String>, saldoCents: Int): Int? = ultimoCobrado
+        ?.takeIf { it.orderId in idsDeLaOrden && saldoCents == it.remainingBalanceCents }?.personasQueFaltan
 
     /** «Cobro anterior resuelto»: el dinero de un cobro que el cajero creía sin confirmar, hasta que lo reconoce. */
     var avisoCobroAnterior by mutableStateOf<String?>(null)
 
-    fun abrir() {
+    var continuacionDePagoMixto by mutableStateOf(false)
+        private set
+
+    fun abrir() = abrir(continuacion = false)
+
+    fun abrir(continuacion: Boolean) {
+        continuacionDePagoMixto = continuacion
         apertura = java.util.UUID.randomUUID().toString()
         abierto = true
     }
 }
 
-/** Qué hace la mesa cuando el cajero sale del recibo de su cobro («Venta nueva»). */
-internal enum class SalidaTrasElRecibo {
-    /** Queda resto (pago parcial) o no consta un cobro: regresa a la cuenta por `cerrarCobro()` (ORDERING y relee). */
-    CERRAR_COBRO,
-
-    /** La mesa quedó pagada (ya se liberó al confirmar): regresa al plano. */
-    SALIR_AL_PLANO,
+internal sealed interface PasoTrasCobrar {
+    data object Cerrar : PasoTrasCobrar
+    data object Salir : PasoTrasCobrar
+    data class SiguienteParte(val saldoCents: Int) : PasoTrasCobrar
 }
 
-/** `restanteConfirmado`: lo que el cobro confirmado dejó por pagar (null = no consta un cobro confirmado en esta pantalla). */
-internal fun salidaTrasElRecibo(restanteConfirmado: Int?): SalidaTrasElRecibo =
-    if (restanteConfirmado == 0) SalidaTrasElRecibo.SALIR_AL_PLANO else SalidaTrasElRecibo.CERRAR_COBRO
+internal fun siguientePasoTrasCobrar(completion: PaymentCompletion?): PasoTrasCobrar = when {
+    completion == null -> PasoTrasCobrar.Cerrar
+    completion.saldoConfirmado == false || completion.quedoEnCola() -> PasoTrasCobrar.Salir
+    completion.remainingBalanceCents <= 0 -> PasoTrasCobrar.Salir
+    completion.saldoConfirmado == true -> PasoTrasCobrar.SiguienteParte(completion.remainingBalanceCents)
+    // D17: «Dividir» vuelve a la cuenta y relee antes de que la cajera toque «Pagar».
+    else -> PasoTrasCobrar.Cerrar
+}
+
+private fun PaymentCompletion.quedoEnCola() = parteEnCola != null || colaDelCobro != null
+
+/** Mantener la liberación del cobro completo legado, incluida su cola. */
+internal fun PaymentCompletion.liquidaLaMesa(): Boolean = remainingBalanceCents <= 0 &&
+    (saldoConfirmado == null || saldoConfirmado == true && !quedoEnCola())

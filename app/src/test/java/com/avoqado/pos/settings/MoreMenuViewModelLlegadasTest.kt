@@ -5,10 +5,6 @@ import com.avoqado.pos.auth.data.AuthRepository
 import com.avoqado.pos.auth.data.SwitchUserResult
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.local.StoredVenue
-import com.avoqado.pos.kiosk.data.KioskTap
-import com.avoqado.pos.reservations.data.PendingReservationActionDao
-import com.avoqado.pos.reservations.data.PendingReservationActionEntity
-import com.avoqado.pos.reservations.data.ReservationRepository
 import com.avoqado.pos.tpvsettings.data.TerminalNavigationSettings
 import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
 import io.mockk.coEvery
@@ -22,37 +18,13 @@ import org.junit.Rule
 import org.junit.Test
 
 /**
- * Las llegadas del kiosco guardadas sin red bloquean el cambio de sucursal (Modo Autoservicio 0.e).
- *
- * 🔴 Cada llegada guarda su sucursal y el reintentador sólo manda las de la sucursal activa: si se cambiara con
- * llegadas pendientes, se quedarían esperando a que alguien vuelva a esa sucursal. Igual que con los cobros sin red.
+ * Lo que sólo sube con SU sucursal (o SU persona) frena el cambio. D6 · A (7-dic): las llegadas del kiosco que dejó una
+ * versión anterior ya no se mandan (esperan en «Operaciones por revisar»), así que ya no frenan nada.
  */
 class MoreMenuViewModelLlegadasTest {
 
     @get:Rule
     val mainRule = MainDispatcherRule()
-
-    @Test
-    fun `cambiar de sucursal se bloquea con llegadas del kiosco pendientes`() = runTest {
-        val storage = mockk<SecureStorage>(relaxed = true) { every { venueId } returns "v1" }
-        val auth = mockk<AuthRepository>(relaxed = true)
-        val llegadas = mockk<PendingReservationActionDao> {
-            coEvery { all() } returns listOf(
-                PendingReservationActionEntity(
-                    reservationId = "r1",
-                    action = KioskTap.ACTION,
-                    payloadJson = KioskTap.payload("v1", "2026-10-28T19:20:00.000Z", 900_000),
-                ),
-            )
-        }
-        val vm = construir(storage, auth, llegadas)
-
-        vm.switchVenue(StoredVenue(id = "v2", name = "Sucursal Centro"))
-
-        coVerify(exactly = 0) { auth.switchVenue(any()) }
-        val aviso = vm.sessionGuardMessage.value.orEmpty()
-        assertTrue("esperaba el aviso de pendientes, llegó «$aviso»", aviso.contains("1 operación offline"))
-    }
 
     /** Retiro con gerente (Task 9, Codex r3 #12): el replay usa la sesión vigente; relevar con un retiro sin subir lo dejaría a nombre de otro. */
     @Test
@@ -100,7 +72,6 @@ class MoreMenuViewModelLlegadasTest {
     private fun construir(
         storage: SecureStorage,
         auth: AuthRepository,
-        llegadas: PendingReservationActionDao = mockk { coEvery { all() } returns emptyList() },
         cajon: com.avoqado.pos.cashdrawer.data.CashDrawerRepository? = null,
         cobrosEnMaquina: com.avoqado.pos.maquina.CobroEnMaquinaDao? = null,
     ): MoreMenuViewModel {
@@ -133,7 +104,6 @@ class MoreMenuViewModelLlegadasTest {
             tpvSettingsRepository = tpv,
             vigilanteDePedidos = mockk(relaxed = true),
             pedidosEnLineaRepository = mockk(relaxed = true) { coEvery { porCobrarGuardado() } returns null },
-            pendingReservationDao = llegadas,
             cashDrawerRepository = cajon,
             cobrosEnMaquinaDao = cobrosEnMaquina,
         )

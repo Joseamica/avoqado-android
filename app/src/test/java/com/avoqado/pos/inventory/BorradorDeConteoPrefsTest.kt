@@ -6,6 +6,7 @@ import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.inventory.data.BorradorDeConteo
 import com.avoqado.pos.inventory.data.BorradorDeConteoPrefs
 import com.avoqado.pos.inventory.data.ConteoEnCurso
+import com.avoqado.pos.inventory.data.EnvioDeConteo
 import com.avoqado.pos.inventory.data.model.StockCountItem
 import com.avoqado.pos.inventory.data.model.StockCountType
 import io.mockk.every
@@ -14,6 +15,7 @@ import io.mockk.slot
 import io.mockk.verify
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -65,6 +67,80 @@ class BorradorDeConteoPrefsTest {
         revision = 4,
         actualizadoEn = 1_700_000_000_000,
     )
+
+    // hz:fadcb147:D35 — el número de envío se guarda con commit ANTES de tocar la red y se reusa desde la misma base.
+    @Test
+    fun `P1 D35 prepararEnvio guarda un cuid con commit y lo reusa con el orden siguiente desde la misma base`() {
+        val guardado = slot<String>()
+        every { editor.putString("envio.$VENUE", capture(guardado)) } returns editor
+        every { prefs.getString("envio.$VENUE", any()) } answers { if (guardado.isCaptured) guardado.captured else null }
+        val s = store()
+
+        val primero = s.prepararEnvio(VENUE, "count-1", 4)!!
+        assertTrue("cuid v1, como lo exige el servidor: ${primero.writeId}", Regex("^c[a-z0-9]{24}$").matches(primero.writeId))
+        assertEquals(EnvioDeConteo("count-1", primero.writeId, 4, 1), primero)
+        assertEquals(primero.copy(seq = 2), s.prepararEnvio(VENUE, "count-1", 4))
+        assertEquals(primero.copy(seq = 2), s.envioVigente(VENUE, "count-1"))
+
+        val otraBase = s.prepararEnvio(VENUE, "count-1", 6)!!
+        assertNotEquals(primero.writeId, otraBase.writeId)
+        assertEquals(1, otraBase.seq)
+        val otroConteo = s.prepararEnvio(VENUE, "count-2", 6)!!
+        assertNotEquals(otraBase.writeId, otroConteo.writeId)
+        assertNull(s.envioVigente(VENUE, "count-1"))
+        verify(exactly = 4) { editor.commit() }
+        verify(exactly = 0) { editor.apply() }
+    }
+
+    // hz:fadcb147:D35 (Codex código r1 #2): «Descartar lo que conté aquí» borra el borrador. Si el número se quedaba, un borrador nuevo
+    // armado desde un detalle atrasado con la misma revisión lo reusaba y el SERVIDOR aceptaba una cantidad vieja encima.
+    @Test
+    fun `P1 D35 borrar el borrador quita tambien su numero de envio en el MISMO commit`() {
+        assertTrue(store().borrar(VENUE))
+        verify(exactly = 1) { editor.remove("borrador.$VENUE") }
+        verify(exactly = 1) { editor.remove("envio.$VENUE") }
+        verify(exactly = 1) { editor.commit() }
+    }
+
+    // hz:fadcb147:D35 (Codex código r2 #1): abrir OTRO conteo reemplaza el borrador. Si el número del anterior se quedaba, volver a
+    // él con «Continuar conteo» desde un detalle atrasado lo reusaba y el SERVIDOR aceptaba encima una cantidad ya corregida.
+    @Test
+    fun `P1 D35 un borrador de otro conteo reemplaza al actual y borra su numero en el MISMO commit`() {
+        every { prefs.getString("borrador.$VENUE", any()) } returns ConteoEnCurso.codificar(borrador())
+        assertTrue(store().guardar(VENUE, borrador().copy(countId = "count-2", revision = 0)))
+        verify(exactly = 1) { editor.putString("borrador.$VENUE", any()) }
+        verify(exactly = 1) { editor.remove("envio.$VENUE") }
+        verify(exactly = 1) { editor.commit() }
+    }
+
+    @Test
+    fun `P1 D35 el mismo conteo en la misma revision conserva su numero para el reintento`() {
+        every { prefs.getString("borrador.$VENUE", any()) } returns ConteoEnCurso.codificar(borrador())
+        assertTrue(store().guardar(VENUE, borrador().copy(nota = "estante 4")))
+        verify(exactly = 0) { editor.remove("envio.$VENUE") }
+    }
+
+    @Test
+    fun `P1 D35 si el disco no guarda el numero el envio sale sin numero`() {
+        every { editor.commit() } returns false
+        assertNull(store().prepararEnvio(VENUE, "count-1", 4))
+    }
+
+    @Test
+    fun `P1 D35 descartar con numero lo guarda en la cancelacion y quita el envio en el MISMO commit`() {
+        val cancelacion = slot<String>()
+        every { editor.putString("cancelar.$VENUE", capture(cancelacion)) } returns editor
+        val envio = EnvioDeConteo("count-1", "cabcdefghijklmnopqrstuvwx", 4, 2)
+
+        assertTrue(store().descartarYEncolarCancelacion(VENUE, "count-1", 4, envio))
+
+        val guardada = ConteoEnCurso.decodificarCancelacionesConRevision(cancelacion.captured)!!.single()
+        assertEquals("cabcdefghijklmnopqrstuvwx", guardada.writeId)
+        assertEquals(2, guardada.writeSeq)
+        assertEquals(4, guardada.expectedRevision)
+        verify(exactly = 1) { editor.remove("envio.$VENUE") }
+        verify(exactly = 1) { editor.commit() }
+    }
 
     @Test
     fun `P1 guardar escribe con commit y nunca con apply`() {

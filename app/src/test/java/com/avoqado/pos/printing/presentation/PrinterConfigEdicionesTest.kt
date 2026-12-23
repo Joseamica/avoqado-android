@@ -1,10 +1,17 @@
 package com.avoqado.pos.printing.presentation
 
+import android.content.Context
+import android.content.SharedPreferences
+import com.avoqado.pos.printing.data.PrinterService
+import com.avoqado.pos.printing.data.conDireccionNueva
 import com.avoqado.pos.printing.data.model.PaperWidth
 import com.avoqado.pos.printing.data.model.PrinterConnectionType
 import com.avoqado.pos.printing.data.model.PrinterRole
 import com.avoqado.pos.printing.data.model.SavedPrinter
+import io.mockk.every
+import io.mockk.mockk
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -192,5 +199,118 @@ class PrinterConfigEdicionesTest {
         // La identidad no cambia: sigue siendo la misma impresora.
         assertEquals("p1", editada.id)
         assertEquals("192.168.1.50", editada.address)
+    }
+
+    // MARK: - Guardar sobre la impresora vigente (Codex código r1 #2)
+
+    @Test
+    fun `al guardar se conserva la IP que el servicio corrigio y entra el nombre nuevo`() {
+        val original = base()                                                   // la hoja se abrió con .50
+        val vigente = original.copy(address = "192.168.1.77", port = 9101)      // la página de prueba la encontró en .77
+        val editado = original.copy(name = "Barra")                             // el usuario sólo cambió el nombre
+
+        val guardada = aplicarCambiosDelUsuario(vigente, original, editado)
+
+        assertEquals("192.168.1.77", guardada.address)
+        assertEquals(9101, guardada.port)
+        assertEquals("Barra", guardada.name)
+    }
+
+    @Test
+    fun `si el usuario cambio la IP gana la suya`() {
+        val original = base()
+        val vigente = original.copy(address = "192.168.1.77")
+        val editado = original.copy(address = "192.168.1.90")
+
+        assertEquals("192.168.1.90", aplicarCambiosDelUsuario(vigente, original, editado).address)
+    }
+
+    @Test
+    fun `lo que el servicio cambio y el usuario no toco no se pisa`() {
+        val original = base().copy(name = "Impresora 192.168.1.50")
+        val vigente = original.copy(address = "192.168.1.77", name = "Impresora 192.168.1.77", lastConnected = 5L)
+        val editado = original.copy(paperWidthMm = 58)
+
+        val guardada = aplicarCambiosDelUsuario(vigente, original, editado)
+
+        assertEquals(vigente.copy(paperWidthMm = 58), guardada)
+    }
+
+    @Test
+    fun `regresar un valor al de antes tambien se guarda`() {
+        val ultimaGuardada = base().copy(paperWidthMm = 58)   // ya había guardado 58
+        val vigente = ultimaGuardada.copy(address = "192.168.1.77")
+        val editado = ultimaGuardada.copy(paperWidthMm = 80)    // y la regresa a 80, el ancho con que se abrió
+
+        val guardada = aplicarCambiosDelUsuario(vigente, ultimaGuardada, editado)
+
+        assertEquals(80, guardada.paperWidthMm)
+        assertEquals("192.168.1.77", guardada.address)
+    }
+
+    // MARK: - Un solo guardado bajo el candado del servicio (Codex código r2: girar la tablet justo cuando el POS halla la IP)
+
+    /** Cuántas veces se escribió la lista de impresoras en el aparato. */
+    private var escrituras = 0
+
+    private fun servicio(): PrinterService {
+        val editor = mockk<SharedPreferences.Editor>(relaxed = true)
+        every { editor.putString("saved_printers", any()) } answers { escrituras++; editor }
+        val prefs = mockk<SharedPreferences>(relaxed = true)
+        every { prefs.getString(any(), any()) } returns null
+        every { prefs.edit() } returns editor
+        val context = mockk<Context>(relaxed = true)
+        every { context.getSharedPreferences(any(), any()) } returns prefs
+        return PrinterService(context, mockk(relaxed = true), mockk(relaxed = true))
+    }
+
+    /** Lo que escribe el servicio al hallar la impresora en otra IP. */
+    private fun PrinterService.corrigeLaIp() = actualizarImpresora("p1") { conDireccionNueva(it, "192.168.1.50", "192.168.1.77") }
+
+    /** Lo que escribe la hoja al guardar (al tocar un interruptor o al salir): la misma función que usa la hoja. */
+    private fun PrinterService.guardaLaHoja(original: SavedPrinter, editado: SavedPrinter) =
+        guardarCambiosDeLaHoja("p1", original, editado)
+
+    @Test
+    fun `si la cajera no cambio nada la hoja no escribe aunque el servicio haya corregido la IP`() {
+        val abierta = base()
+        val s = servicio().apply { savePrinter(abierta) }
+        s.corrigeLaIp()
+        val antes = escrituras
+
+        s.guardaLaHoja(original = abierta, editado = abierta)   // gira la tablet sin tocar nada
+
+        assertEquals(antes, escrituras)
+        assertEquals("192.168.1.77", s.savedPrinters.value.single().address)
+    }
+
+    @Test
+    fun `la IP del servicio y el nombre de la cajera quedan los dos en cualquier orden`() {
+        val abierta = base()
+        val editado = abierta.copy(name = "Barra")
+        for (servicioPrimero in listOf(true, false)) {
+            val s = servicio().apply { savePrinter(abierta) }
+            if (servicioPrimero) {
+                s.corrigeLaIp(); s.guardaLaHoja(abierta, editado)
+            } else {
+                s.guardaLaHoja(abierta, editado); s.corrigeLaIp()
+            }
+            val guardada = s.savedPrinters.value.single()
+            assertEquals("servicio primero = $servicioPrimero", "192.168.1.77", guardada.address)
+            assertEquals("servicio primero = $servicioPrimero", "Barra", guardada.name)
+        }
+    }
+
+    @Test
+    fun `si la impresora ya se borro no se escribe nada`() {
+        val abierta = base()
+        val s = servicio().apply { savePrinter(abierta); deletePrinter(abierta) }
+        val antes = escrituras
+
+        s.guardaLaHoja(abierta, abierta.copy(name = "Barra"))
+        s.corrigeLaIp()
+
+        assertEquals(antes, escrituras)
+        assertTrue(s.savedPrinters.value.isEmpty())
     }
 }

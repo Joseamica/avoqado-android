@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -57,6 +58,9 @@ fun AvoqadoFullscreenHeader(
     showDivider: Boolean = false,
     backContentDescription: String = "Regresar",
     navEnabled: Boolean = true,
+    primaryActionModifier: Modifier = Modifier,
+    /** En pantalla ancha el botón crece con su texto en vez de partirlo. Sólo donde el título corto deja lugar. */
+    primaryActionEnUnRenglon: Boolean = false,
 ) {
     val compact = AvoqadoTheme.adaptive.sizeClass == AvoqadoAdaptiveSizeClass.Compact ||
         AvoqadoTheme.adaptive.isAggressiveCompact
@@ -93,13 +97,14 @@ fun AvoqadoFullscreenHeader(
                 Spacer(modifier = Modifier.weight(1f))
 
                 Box(
-                    modifier = Modifier.width(actionSlotWidth),
+                    modifier = if (compact || !primaryActionEnUnRenglon) Modifier.width(actionSlotWidth) else Modifier.widthIn(min = actionSlotWidth),
                     contentAlignment = Alignment.CenterEnd,
                 ) {
                     when {
                         primaryActionText != null && onPrimaryAction != null -> {
                             Button(
                                 onClick = onPrimaryAction,
+                                modifier = primaryActionModifier,
                                 enabled = primaryActionEnabled,
                                 shape = RoundedCornerShape(50),
                                 colors = ButtonDefaults.buttonColors(
@@ -119,6 +124,7 @@ fun AvoqadoFullscreenHeader(
                         primaryActionIcon != null && onPrimaryAction != null -> {
                             CircularIconButton(
                                 onClick = onPrimaryAction,
+                                modifier = primaryActionModifier,
                                 icon = primaryActionIcon,
                                 contentDescription = "Acción",
                             )

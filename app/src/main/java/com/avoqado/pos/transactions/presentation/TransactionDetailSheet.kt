@@ -1,5 +1,6 @@
 package com.avoqado.pos.transactions.presentation
 
+import com.avoqado.pos.designsystem.components.AvoqadoDropdownMenu
 import com.avoqado.pos.pos.domain.juntarExtrasRepetidos
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -84,7 +85,6 @@ import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 import com.avoqado.pos.transactions.presentation.exchange.ExchangeEntry
 import com.avoqado.pos.transactions.presentation.exchange.TextosCambio
 import androidx.compose.material.icons.filled.MoreHoriz
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 
 // MARK: - Responsive metrics
@@ -159,6 +159,7 @@ fun TransactionDetailPanel(
     viewModel: TransactionsViewModel,
     showBackButton: Boolean = false,
     modifier: Modifier = Modifier,
+    permiteCambioDeProductos: Boolean = true,
 ) {
     val transaction by viewModel.selectedTransaction.collectAsState()
     val isLoadingDetail by viewModel.isLoadingDetail.collectAsState()
@@ -185,6 +186,7 @@ fun TransactionDetailPanel(
                         showBackButton = showBackButton,
                         onBack = { viewModel.clearSelection() },
                         viewModel = viewModel,
+                        permiteCambioDeProductos = permiteCambioDeProductos,
                     )
                 }
                 else -> {
@@ -248,6 +250,7 @@ private fun LoadedDetailView(
     showBackButton: Boolean,
     onBack: () -> Unit,
     viewModel: TransactionsViewModel,
+    permiteCambioDeProductos: Boolean,
 ) {
     // Receipt dialog states
     var showReceiptMethodDialog by remember { mutableStateOf(false) }
@@ -279,8 +282,8 @@ private fun LoadedDetailView(
     androidx.compose.runtime.LaunchedEffect(receiptResultMessage) {
         val msg = receiptResultMessage ?: return@LaunchedEffect
         val channel = when (msg) {
-            "Recibo enviado por correo" -> "correo"
-            "Recibo enviado por WhatsApp" -> "WhatsApp"
+            "Ticket enviado por correo" -> "correo"
+            "Ticket enviado por WhatsApp" -> "WhatsApp"
             else -> null
         }
         if (channel != null) {
@@ -302,7 +305,7 @@ private fun LoadedDetailView(
 
         // Fixed header
         Text(
-            text = "Venta de ${transaction.totalDisplay}",
+            text = transaction.tituloDelDetalle,
             fontSize = metrics.bodySize,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface,
@@ -351,9 +354,11 @@ private fun LoadedDetailView(
             val connected by viewModel.customerConnection.collectAsState()
             val reachable by viewModel.customerServerReachable.collectAsState()
             val canRefund = viewModel.roleManager.canIssueRefund
-            val exchangeEntry = ExchangeEntry.decide(transaction, exchangesEnabled, connected && reachable, canRefund, overrideEnabled)
-            com.avoqado.pos.transactions.presentation.exchange.ExchangeRecoveryNotice(transaction) {
-                viewModel.resumePendingExchange(transaction)
+            val exchangeEntry = ExchangeEntry.decide(transaction, exchangesEnabled && permiteCambioDeProductos, connected && reachable, canRefund, overrideEnabled)
+            if (permiteCambioDeProductos) {
+                com.avoqado.pos.transactions.presentation.exchange.ExchangeRecoveryNotice(transaction) {
+                    viewModel.resumePendingExchange(transaction)
+                }
             }
             // Reembolso a saldo a favor sin confirmar (A3): sólo «Confirmar estado» lo reenvía (Opción A); mientras siga, no se empieza otro.
             val reembolsoBloqueado by viewModel.reembolsoBloqueado.collectAsState()
@@ -373,7 +378,9 @@ private fun LoadedDetailView(
                             label = TextosCambio.EMITIR_REEMBOLSO,
                             modifier = Modifier.weight(1f),
                             enabled = transaction.remainingRefundable > 0.001 && !reembolsoBloqueado,
-                            locked = !canRefund,
+                            // hz:bdaccc8f:D2: lo pagado en línea al reservar se devuelve desde la reservación: apagado y con su motivo.
+                            locked = !canRefund && transaction.motivoSinReembolso == null,
+                            blockedReason = transaction.motivoSinReembolso,
                             // Con candado esto pide el PIN PRIMERO y sólo abre el
                             // formulario si alguien autoriza. Sin candado, abre
                             // directo — y el 403 del server sigue siendo la red.
@@ -390,7 +397,7 @@ private fun LoadedDetailView(
                     IconButton(onClick = { showMoreActions = true }) {
                         Icon(Icons.Filled.MoreHoriz, contentDescription = TextosCambio.MAS_OPCIONES)
                     }
-                    DropdownMenu(expanded = showMoreActions, onDismissRequest = { showMoreActions = false }) {
+                    AvoqadoDropdownMenu(expanded = showMoreActions, onDismissRequest = { showMoreActions = false }) {
                         DropdownMenuItem(text = { Text(TextosCambio.IMPRIMIR) }, enabled = !isPrintingReceipt,
                             onClick = { showMoreActions = false; viewModel.printTransactionReceipt(transaction) })
                         DropdownMenuItem(text = { Text(TextosCambio.RECIBO_NUEVO) }, onClick = {
@@ -401,7 +408,7 @@ private fun LoadedDetailView(
                     }
                 }
             }
-            exchangeEntry.blockedReason?.let { reason ->
+            (transaction.motivoSinReembolso ?: exchangeEntry.blockedReason)?.let { reason ->
                 Text(reason, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = AvoqadoTheme.spacing.sm))
             }
@@ -410,7 +417,7 @@ private fun LoadedDetailView(
             if (isPrintingReceipt || printReceiptResult != null) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = if (isPrintingReceipt) "Imprimiendo recibo…" else printReceiptResult?.mensaje.orEmpty(),
+                    text = if (isPrintingReceipt) "Imprimiendo ticket…" else printReceiptResult?.mensaje.orEmpty(),
                     fontSize = metrics.smallSize,
                     // 🔴 El color sale del TONO, nunca comparando el texto: comparar contra
                     // "Recibo impreso" pintaba de rojo un ticket que SÍ salió cuando el aviso
@@ -474,8 +481,8 @@ private fun LoadedDetailView(
     // Receipt method chooser dialog
     if (showReceiptMethodDialog) {
         AvoqadoDialog(
-            title = "Enviar recibo",
-            description = "Elige como enviar el recibo al cliente",
+            title = "Enviar ticket",
+            description = "Elige cómo enviar el ticket al cliente",
             onDismiss = { showReceiptMethodDialog = false },
         ) {
             PrimaryButton(
@@ -503,7 +510,7 @@ private fun LoadedDetailView(
     // Email input dialog
     if (showEmailInput) {
         ReceiptInputDialog(
-            title = "Enviar recibo por correo",
+            title = "Enviar ticket por correo",
             description = "Ingresa el correo electrónico del cliente",
             placeholder = "cliente@ejemplo.com",
             value = emailAddress,
@@ -578,7 +585,7 @@ private fun LoadedDetailView(
     // Success celebration toast (auto-dismisses after ~1.6s)
     successToastChannel?.let { channel ->
         AvoqadoSuccessToast(
-            message = "¡Recibo enviado!",
+            message = "¡Ticket enviado!",
             subtitle = "Enviado por $channel",
             onDismiss = { successToastChannel = null },
         )
@@ -785,7 +792,7 @@ private fun ItemsSection(transaction: Transaction) {
     val isCourtesyTransaction = transaction.amount == 0.0 && transaction.items.any { it.amount > 0 }
     Column(modifier = Modifier.padding(bottom = metrics.sectionBottomSpacing)) {
         Text(
-            text = "Artículos",
+            text = "Productos",
             fontSize = metrics.sectionTitleSize,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurface,
@@ -794,86 +801,100 @@ private fun ItemsSection(transaction: Transaction) {
         Spacer(modifier = Modifier.height(12.dp))
 
         // Items
-        transaction.items.forEach { item ->
-            val isItemComped = isCourtesyTransaction && item.amount > 0
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                // D16 (3-nov): la miniatura en todo renglón, como Square. Sin foto, o si no carga (sin red), salen las
-                // iniciales de lo que dice el renglón; antes sólo se dibujaba con foto y los renglones quedaban chuecos.
-                MiniaturaConIniciales(
-                    url = item.productImageUrl,
-                    nombre = item.productName,
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(6.dp)),
+        // «Ventas» (founder, 5-dic): con tiempos, los productos van agrupados en el orden del negocio («Inmediato», «Aperitivos»…).
+        // Sin tiempos (mostrador, SERVIDOR viejo) la lista queda como antes.
+        val grupos = transaction.productosPorTiempo ?: listOf(null to transaction.items)
+        grupos.forEach { (tiempo, suyos) ->
+            if (tiempo != null) {
+                Text(
+                    text = tiempo,
+                    fontSize = metrics.smallSize,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 12.dp),
                 )
-
-                // Name + modifiers
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
+            }
+            suyos.forEach { item ->
+                val isItemComped = isCourtesyTransaction && item.amount > 0
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    // D16 (3-nov): la miniatura en todo renglón, como Square. Sin foto, o si no carga (sin red), salen las
+                    // iniciales de lo que dice el renglón; antes sólo se dibujaba con foto y los renglones quedaban chuecos.
+                    MiniaturaConIniciales(
+                        url = item.productImageUrl,
+                        nombre = item.productName,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(6.dp)),
+                    )
+
+                    // Name + modifiers
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
-                        Text(
-                            text = item.productName,
-                            fontSize = metrics.bodySize,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        if (isItemComped) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
                             Text(
-                                text = "Cortesía",
+                                text = item.productName,
+                                fontSize = metrics.bodySize,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            if (isItemComped) {
+                                Text(
+                                    text = "Cortesía",
+                                    fontSize = metrics.smallSize,
+                                    fontWeight = FontWeight.Medium,
+                                    color = Color(0xFF10B981),
+                                    modifier = Modifier
+                                        .border(1.dp, Color(0xFF10B981).copy(alpha = 0.4f), RoundedCornerShape(999.dp))
+                                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                        if (item.modifiers.isNotEmpty()) {
+                            Text(
+                                text = juntarExtrasRepetidos(item.modifiers.mapNotNull { it.name }.filter { it.isNotBlank() }).joinToString(", "),
                                 fontSize = metrics.smallSize,
-                                fontWeight = FontWeight.Medium,
-                                color = Color(0xFF10B981),
-                                modifier = Modifier
-                                    .border(1.dp, Color(0xFF10B981).copy(alpha = 0.4f), RoundedCornerShape(999.dp))
-                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
-                    if (item.modifiers.isNotEmpty()) {
-                        Text(
-                            text = juntarExtrasRepetidos(item.modifiers.mapNotNull { it.name }.filter { it.isNotBlank() }).joinToString(", "),
-                            fontSize = metrics.smallSize,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
 
-                // Price
-                if (isItemComped) {
-                    Column(horizontalAlignment = Alignment.End) {
+                    // Price
+                    if (isItemComped) {
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                text = item.formattedTotal,
+                                fontSize = metrics.smallSize,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textDecoration = TextDecoration.LineThrough,
+                            )
+                            Text(
+                                text = "$0.00",
+                                fontSize = metrics.bodySize,
+                                fontWeight = FontWeight.Medium,
+                                color = Color(0xFF10B981),
+                            )
+                        }
+                    } else {
                         Text(
                             text = item.formattedTotal,
-                            fontSize = metrics.smallSize,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textDecoration = TextDecoration.LineThrough,
-                        )
-                        Text(
-                            text = "$0.00",
                             fontSize = metrics.bodySize,
-                            fontWeight = FontWeight.Medium,
-                            color = Color(0xFF10B981),
+                            color = MaterialTheme.colorScheme.onSurface,
                         )
                     }
-                } else {
-                    Text(
-                        text = item.formattedTotal,
-                        fontSize = metrics.bodySize,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
                 }
-            }
 
-            ThinDivider()
+                ThinDivider()
+            }
         }
     }
 }
@@ -904,6 +925,12 @@ private fun TotalSection(transaction: Transaction) {
 
         TotalRow(label = "Total", value = transaction.totalDisplay, isBold = true)
         ThinDivider()
+
+        // Redondeo de efectivo: el total de arriba es la venta exacta; aquí, el ajuste y lo que entró al cajón.
+        transaction.renglonesDeRedondeo.forEach { (label, value) ->
+            TotalRow(label = label, value = value)
+            ThinDivider()
+        }
     }
 }
 
@@ -986,8 +1013,8 @@ private fun ReceiptInputDialog(
     dismissEnabled: Boolean,
     keyboardType: KeyboardType,
 ) {
-    val isSuccess = resultMessage == "Recibo enviado por correo" ||
-        resultMessage == "Recibo enviado por WhatsApp"
+    val isSuccess = resultMessage == "Ticket enviado por correo" ||
+        resultMessage == "Ticket enviado por WhatsApp"
 
     AvoqadoDialog(
         title = title,
@@ -1043,11 +1070,11 @@ private fun PhoneReceiptDialog(
     onDismiss: () -> Unit,
     dismissEnabled: Boolean,
 ) {
-    val isSuccess = resultMessage == "Recibo enviado por WhatsApp"
+    val isSuccess = resultMessage == "Ticket enviado por WhatsApp"
     val confirmEnabled = digits.trim().isNotEmpty() && !isSending && resultMessage == null
 
     AvoqadoDialog(
-        title = "Enviar recibo por WhatsApp",
+        title = "Enviar ticket por WhatsApp",
         description = "Selecciona el país y escribe el número",
         onDismiss = onDismiss,
         dismissOnClickOutside = dismissEnabled,
@@ -1160,7 +1187,8 @@ private fun CustomerAssignmentSection(transaction: Transaction, viewModel: Trans
             containerColor = MaterialTheme.colorScheme.surface,
         ) {
             Box(Modifier.fillMaxSize()) {
-                if (createSearch != null && viewModel.canCreateCustomerForAssignment) {
+                // hz:a3cf9914:D28: con candado el formulario también se abre (después del PIN).
+                if (createSearch != null && viewModel.crearClienteParaAsignar != ActionVisibility.HIDDEN) {
                     val search = createSearch.orEmpty()
                     CreateCustomerView(
                         viewModel = customers,
@@ -1177,7 +1205,7 @@ private fun CustomerAssignmentSection(transaction: Transaction, viewModel: Trans
                         onCustomerSelected = viewModel::chooseCustomer,
                         onDismiss = viewModel::cancelCustomerAssignment,
                         onCreateCustomer = { altaDelFormulario = null; createSearch = it },
-                        canCreateCustomer = viewModel.canCreateCustomerForAssignment && online,
+                        crearCliente = if (online) viewModel.crearClienteParaAsignar else ActionVisibility.HIDDEN,
                     )
                 }
             }

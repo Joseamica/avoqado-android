@@ -21,6 +21,9 @@ import com.avoqado.pos.kds.domain.KDSOrder
 import com.avoqado.pos.kds.domain.KDSOrderItem
 import com.avoqado.pos.kds.domain.KDSOrderStatus
 import com.avoqado.pos.kds.domain.KdsTicketLocal
+import com.avoqado.pos.kds.domain.PreparationAction
+import com.avoqado.pos.kds.domain.PreparationCounts as Conteos
+import com.avoqado.pos.kds.domain.PreparationLine
 import com.avoqado.pos.kds.domain.TextosDeCocina
 import com.avoqado.pos.printing.routing.PrintConfig
 import com.avoqado.pos.printing.routing.PrintConfigRepository
@@ -121,6 +124,8 @@ class KDSViewModelTest {
         comandas: List<KDSOrder> = listOf(comanda("k1", 1_000), comanda("k2", 2_000)),
         kdsPrefs: KdsPrefs = prefs,
         lectura: Result<List<KDSOrder>> = Result.success(comandas),
+        preparacion: com.avoqado.pos.kds.data.KitchenPreparationRepository? = null,
+        entrega: com.avoqado.pos.kds.data.PreparationDeliveryService? = null,
     ): KDSViewModel {
         every { repo.venueIdActual() } returns "v1"
         every { printConfig.getCurrentConfig() } answers { config }
@@ -131,15 +136,16 @@ class KDSViewModelTest {
         every { roleManager.role } returns "MANAGER"
         every { roleManager.canManagePrinters } returns true
         every { planManager.hasFeature("KITCHEN_DISPLAY") } returns true
+        every { planManager.requiredTierLabel("KITCHEN_DISPLAY") } returns "Pro"
         coEvery { repo.fetchOrders(any()) } returns lectura
-        coEvery { repo.fetchBoardPage(any(), any()) } coAnswers {
+        coEvery { repo.fetchBoardPage(any(), any(), any(), any()) } coAnswers {
             repo.fetchOrders(firstArg()).map { KDSRepository.BoardPage(it) }
         }
         coEvery { repo.fetchDeliveryChannels() } returns Result.success(emptyList())
         return KDSViewModel(
             repo, mockk(relaxed = true), mockk(relaxed = true), printConfig, Provider { cola },
             kdsPrefs, roleManager, planManager, mockk(relaxed = true),
-            receptor, ticketsLocales,
+            receptor, ticketsLocales, preparationRepository = preparacion, preparationDelivery = entrega,
         ).also { it.refrescar() }
     }
 
@@ -161,16 +167,16 @@ class KDSViewModelTest {
 
     @Test fun `board pagination keeps server total and the last good page when the next request fails`() = runTest {
         val vm = armar(comandas = listOf(comanda("first", 1)))
-        coEvery { repo.fetchBoardPage("st-barra", 0) } returns Result.success(
+        coEvery { repo.fetchBoardPage("st-barra", 0, any(), any()) } returns Result.success(
             KDSRepository.BoardPage(listOf(comanda("first", 1)), total = 205, nextOffset = 100))
         vm.refrescar()
         assertEquals(205, vm.boardPaging.value.total)
         assertEquals(100, vm.boardPaging.value.nextOffset)
-        coEvery { repo.fetchBoardPage("st-barra", 100) } returns Result.failure(IOException("sin internet"))
+        coEvery { repo.fetchBoardPage("st-barra", 100, any(), any()) } returns Result.failure(IOException("sin internet"))
         vm.nextBoardPage(); runCurrent()
         assertEquals(0, vm.boardPaging.value.offset)
         assertEquals(listOf("first"), vm.comandas.value.map { it.id })
-        coEvery { repo.fetchBoardPage("st-barra", 100) } returns Result.success(
+        coEvery { repo.fetchBoardPage("st-barra", 100, any(), any()) } returns Result.success(
             KDSRepository.BoardPage(listOf(comanda("second", 2)), total = 205, nextOffset = 200))
         vm.nextBoardPage(); runCurrent()
         assertEquals(100, vm.boardPaging.value.offset)
@@ -362,8 +368,9 @@ class KDSViewModelTest {
         every { roleManager.role } returns "KITCHEN"
         every { roleManager.canManagePrinters } returns false
         every { planManager.hasFeature("KITCHEN_DISPLAY") } returns true
+        every { planManager.requiredTierLabel("KITCHEN_DISPLAY") } returns "Pro"
         coEvery { repo.fetchOrders(any()) } returns Result.success(listOf(conTiempos))
-        coEvery { repo.fetchBoardPage(any(), any()) } coAnswers { repo.fetchOrders(firstArg()).map { KDSRepository.BoardPage(it) } }
+        coEvery { repo.fetchBoardPage(any(), any(), any(), any()) } coAnswers { repo.fetchOrders(firstArg()).map { KDSRepository.BoardPage(it) } }
         coEvery { repo.fetchDeliveryChannels() } returns Result.success(emptyList())
         val vm = KDSViewModel(
             repo, mockk(relaxed = true), mockk(relaxed = true), printConfig, Provider { cola },
@@ -400,7 +407,8 @@ class KDSViewModelTest {
         every { roleManager.role } returns "KITCHEN"
         every { roleManager.canManagePrinters } returns false
         every { planManager.hasFeature("KITCHEN_DISPLAY") } returns true
-        coEvery { repo.fetchBoardPage(any(), any()) } coAnswers { repo.fetchOrders(firstArg()).map { KDSRepository.BoardPage(it) } }
+        every { planManager.requiredTierLabel("KITCHEN_DISPLAY") } returns "Pro"
+        coEvery { repo.fetchBoardPage(any(), any(), any(), any()) } coAnswers { repo.fetchOrders(firstArg()).map { KDSRepository.BoardPage(it) } }
         coEvery { repo.fetchDeliveryChannels() } returns Result.success(emptyList())
         val vm = KDSViewModel(
             repo, mockk(relaxed = true), mockk(relaxed = true), printConfig, Provider { cola },
@@ -977,9 +985,13 @@ class KDSViewModelTest {
     /** Lo terminado EN LÍNEA no puede regresar de la foto al reabrir sin internet: la cocina lo volvería a preparar. */
     @Test
     fun `P1 lo marcado LISTO en linea no regresa de la foto al reabrir sin internet`() = runTest {
-        coEvery { repo.bumpOrder("k1") } returns Result.success(Unit)
         val disco = prefsEnDisco()
         val antes = armar(kdsPrefs = disco)
+        // D1 «B»: tras el 200 se relee el tablero y esa lectura (ya sin k1) es la foto.
+        coEvery { repo.bumpOrder("k1") } coAnswers {
+            coEvery { repo.fetchOrders(any()) } returns Result.success(listOf(comanda("k2", 2_000)))
+            Result.success(Unit)
+        }
         antes.listo("k1")
         runCurrent()
 
@@ -1101,6 +1113,161 @@ class KDSViewModelTest {
         } finally {
             unmockkStatic(RingtoneManager::class)
         }
+    }
+
+    // MARK: - hz:74e85c6b:D2: las comandas que llegan tarde por el WiFi
+
+    private fun tarde(folio: String, recibida: Long) = local(folio, recibida).let { it.copy(items = it.items.map { i -> i.copy(tardia = true) }) }
+
+    /** La pantalla abierta y sondeando; [prueba] recibe cuántas veces ha sonado. */
+    private suspend fun kotlinx.coroutines.test.TestScope.conLaPantallaAbierta(vm: KDSViewModel, prueba: suspend (sonidos: () -> Int) -> Unit) {
+        var sonidos = 0
+        mockkStatic(RingtoneManager::class)
+        every { RingtoneManager.getDefaultUri(any()) } answers { sonidos++; null }
+        every { RingtoneManager.getRingtone(any(), any()) } returns null
+        val job = launch { vm.mientrasSeVe() }
+        try {
+            runCurrent()
+            assertEquals("abrir no suena", 0, sonidos)
+            prueba { sonidos }
+        } finally {
+            job.cancelAndJoin()
+            unmockkStatic(RingtoneManager::class)
+        }
+    }
+
+    @Test
+    fun `P2 de varias atrasadas juntas suena la primera, y otra vez pasados 10 s`() = runTest {
+        val vm = armar(lectura = sinInternet)
+        conLaPantallaAbierta(vm) { sonidos ->
+            locales.value = listOf(tarde("round:a:st-barra", 1_000)); runCurrent()
+            assertEquals(1, sonidos())
+            locales.value += tarde("round:b:st-barra", 2_000); runCurrent()
+            advanceTimeBy(5_000)
+            locales.value += tarde("round:c:st-barra", 3_000); runCurrent()
+            assertEquals("llegan con la primera", 1, sonidos())
+            advanceTimeBy(6_000)
+            locales.value += tarde("round:d:st-barra", 4_000); runCurrent()
+            assertEquals(2, sonidos())
+            assertEquals("la más vieja primero", listOf("a", "b", "c", "d").map { "lan:round:$it:st-barra" }, vm.comandas.value.map { it.id })
+        }
+    }
+
+    @Test
+    fun `P1 una comanda en vivo suena aunque una atrasada acabe de sonar, y la misma dos veces suena una`() = runTest {
+        val vm = armar(lectura = sinInternet)
+        conLaPantallaAbierta(vm) { sonidos ->
+            locales.value = listOf(tarde("round:a:st-barra", 1_000)); runCurrent()
+            locales.value += local("round:viva:st-barra", 5_000); runCurrent()
+            assertEquals(2, sonidos())
+            // Se perdió el acuse y la caja la manda otra vez: es la misma tarjeta.
+            locales.value = locales.value.map { it.copy(recibidaEnMillis = it.recibidaEnMillis - 1) }; runCurrent()
+            assertEquals(2, sonidos())
+        }
+    }
+
+    /** Con el SERVIDOR mudo la primera lectura tarda hasta 30 s en fallar, y las atrasadas llegan antes: se oían hasta la siguiente. */
+    @Test
+    fun `P1 con el SERVIDOR mudo desde que se abrio, lo que llega por el WiFi suena y lo guardado no`() = runTest {
+        val vm = armar(lectura = sinInternet)
+        val muda = CompletableDeferred<Unit>()
+        coEvery { repo.fetchOrders(any()) } coAnswers { muda.await(); Result.failure(IOException("sin respuesta")) }
+        every { prefs.foto("v1", "st-barra", any()) } returns listOf(comanda("k9", 500))
+        vm.elegirEstacion("st-barra")
+        locales.value = listOf(tarde("round:guardada:st-barra", 1_000))
+        conLaPantallaAbierta(vm) { sonidos ->
+            locales.value += tarde("round:nueva:st-barra", 2_000); runCurrent()
+            assertEquals(1, sonidos())
+            muda.complete(Unit); runCurrent()
+            assertEquals(listOf("k9", "lan:round:guardada:st-barra", "lan:round:nueva:st-barra"), vm.comandas.value.map { it.id })
+            assertEquals("la foto del aparato no es comanda nueva", 1, sonidos())
+        }
+    }
+
+    @Test
+    fun `P1 al volver internet la atrasada conserva su hora y su letrero, y la foto se guarda sin marcas`() = runTest {
+        val vm = armar(lectura = sinInternet)
+        conLaPantallaAbierta(vm) { sonidos ->
+            locales.value = listOf(tarde("sale:k3:st-barra", 3_000)); runCurrent()
+            coEvery { repo.fetchOrders(any()) } returns Result.success(listOf(comanda("k3", 90_000)))
+            repeat(2) { // la segunda lectura ya no tiene la copia del WiFi en el disco
+                vm.refrescar(); runCurrent()
+                val tarjeta = vm.comandas.value.single()
+                assertEquals("k3", tarjeta.id)
+                assertEquals(3_000L, tarjeta.createdAt)
+                assertTrue(com.avoqado.pos.kds.domain.llegoTarde(tarjeta))
+            }
+            assertEquals(1, sonidos())
+            verify { prefs.guardarFoto("v1", "st-barra", listOf(comanda("k3", 90_000)), any()) }
+        }
+    }
+
+    /** Le llegó por internet y el WiFi falló: para esta pantalla no llegó tarde. */
+    @Test
+    fun `P1 la que ya estaba en el tablero por internet no suena ni pinta el letrero`() = runTest {
+        val vm = armar()
+        conLaPantallaAbierta(vm) { sonidos ->
+            locales.value = listOf(tarde("sale:k1:st-barra", 900)); runCurrent()
+            vm.refrescar(); runCurrent()
+            assertEquals(0, sonidos())
+            val k1 = vm.comandas.value.first { it.id == "k1" }
+            assertEquals(1_000L, k1.createdAt)
+            assertFalse(com.avoqado.pos.kds.domain.llegoTarde(k1))
+        }
+    }
+
+    @Test
+    fun `P1 una venta de un solo Listo ya terminada con internet no revive por el WiFi, y Deshacer la deja volver`() = runTest {
+        coEvery { repo.bumpOrder("k1") } returns Result.success(Unit)
+        coEvery { repo.bumpBatch(any()) } returns Result.success(1)
+        coEvery { repo.fetchRecientes("st-barra") } returns Result.success(listOf(comanda("k1", 1_000)))
+        coEvery { repo.recall("k1", any()) } returns Result.success(Unit)
+        val vm = armar()
+        conLaPantallaAbierta(vm) { sonidos ->
+            coEvery { repo.fetchOrders(any()) } returns Result.success(listOf(comanda("k2", 2_000)))
+            vm.listo("k1"); runCurrent()
+            coEvery { repo.fetchOrders(any()) } returns Result.success(emptyList())
+            vm.marcarTodasListas(); runCurrent()
+            coEvery { repo.fetchOrders(any()) } returns sinInternet
+
+            locales.value = listOf(tarde("sale:k1:st-barra", 900), tarde("sale:k2:st-barra", 1_900)); runCurrent()
+            assertEquals(emptyList<String>(), vm.comandas.value.map { it.id })
+            assertEquals(0, sonidos())
+
+            vm.abrirRecientes(); runCurrent()
+            vm.deshacer("k1"); runCurrent()
+            assertEquals(listOf("lan:sale:k1:st-barra"), vm.comandas.value.map { it.id })
+        }
+    }
+
+    /** Si otra pantalla la deshizo, el SERVIDOR la vuelve a mandar: ya no está terminada, y su copia del WiFi tampoco se esconde. */
+    @Test
+    fun `una terminada con internet que el SERVIDOR vuelve a mandar deja de estar terminada`() = runTest {
+        coEvery { repo.bumpOrder("k1") } returns Result.success(Unit)
+        val vm = armar()
+        conLaPantallaAbierta(vm) {
+            coEvery { repo.fetchOrders(any()) } returns Result.success(emptyList())
+            vm.listo("k1"); runCurrent()
+            coEvery { repo.fetchOrders(any()) } returns Result.success(listOf(comanda("k1", 1_000)))
+            vm.refrescar(); runCurrent()
+            assertEquals(listOf("k1"), vm.comandas.value.map { it.id })
+            coEvery { repo.fetchOrders(any()) } returns Result.success(emptyList())
+            vm.refrescar(); runCurrent()
+            coEvery { repo.fetchOrders(any()) } returns sinInternet
+            locales.value = listOf(tarde("sale:k1:st-barra", 900)); runCurrent()
+            assertEquals(listOf("lan:sale:k1:st-barra"), vm.comandas.value.map { it.id })
+        }
+    }
+
+    @Test
+    fun `la cantidad de la tarjeta es la de su linea`() = runTest {
+        val tres = conTiempos(filas = 1).let { it.copy(items = it.items.map { i -> i.copy(quantity = 3) }) }
+        coEvery { preparacion.merge(any(), any(), any()) } answers {
+            secondArg<List<com.avoqado.pos.kds.domain.PreparationLine>>().map { it.copy(quantity = 2, preparation = com.avoqado.pos.kds.domain.PreparationCounts(PENDING = 2)) }
+        }
+        val vm = armar(comandas = listOf(tres), preparacion = preparacion)
+        advanceUntilIdle()
+        assertEquals(2, vm.comandas.value.single().items.single().quantity)
     }
 
     // MARK: - Revisión final de la rama (3.5): M1, M3 y M4
@@ -1277,6 +1444,66 @@ class KDSViewModelTest {
         coVerify(exactly = 0) { ticketsLocales.retirarPendientes(match { "sale:vieja:st-barra" in it }) }
     }
 
+    /** hz:6ee38407:D2 regla D: otra pantalla terminó la comanda; esta sólo tenía su copia del WiFi y el servidor ya no la manda. */
+    @Test
+    fun `D2 la copia del WiFi de un folio que el servidor ya cerro sale del tablero y del disco`() = runTest {
+        val vm = armar(comandas = listOf(comanda("k2", 2_000)))
+        backgroundScope.launch { vm.mientrasSeVe() }
+        runCurrent()
+        locales.value = listOf(local("round:r1:st-barra", 900), local("round:r2:st-barra", 950))
+        runCurrent()
+        assertEquals(listOf("lan:round:r1:st-barra", "lan:round:r2:st-barra", "k2"), vm.comandas.value.map { it.id })
+
+        coEvery { repo.fetchBoardPage("st-barra", 0, any(), any()) } returns Result.success(
+            KDSRepository.BoardPage(listOf(comanda("k2", 2_000)), cerradasRecientes = listOf("round:r1:st-barra")))
+        vm.refrescar()
+        runCurrent()
+
+        assertEquals(listOf("lan:round:r2:st-barra", "k2"), vm.comandas.value.map { it.id })
+        coVerify { ticketsLocales.retirarPendientes(match { "round:r1:st-barra" in it && "round:r2:st-barra" !in it }) }
+        // hz:6ee38407:D4: la vuelta del sondeo pregunta por las dos copias que el SERVIDOR no le devolvió.
+        coVerify { repo.fetchBoardPage("st-barra", 0, true, listOf("round:r1:st-barra", "round:r2:st-barra")) }
+    }
+
+    /** hz:6ee38407:D4 (Codex r1 #3): al abrir, la primera lectura de la estación ya pregunta por las copias guardadas. */
+    @Test
+    fun `D4 la primera lectura de la estacion pregunta por las copias del WiFi que ya guarda`() = runTest {
+        locales.value = listOf(local("round:viejo:st-barra", 900))
+        val vm = armar(comandas = listOf(comanda("k2", 2_000)))
+        backgroundScope.launch { vm.mientrasSeVe() }
+        runCurrent()
+        coVerify { repo.fetchBoardPage("st-barra", 0, true, listOf("round:viejo:st-barra")) }
+    }
+
+    /** hz:6ee38407:D4 (Codex r2 #2): lo guardado llega DESPUÉS de la primera lectura: una lectura más pregunta por esas copias. */
+    @Test
+    fun `D4 si las copias guardadas llegan tarde se lee otra vez preguntando por ellas`() = runTest {
+        val guardadas = MutableSharedFlow<List<KdsTicketLocal>>()
+        every { ticketsLocales.deLaEstacion(any(), any()) } returns guardadas
+        val vm = armar(comandas = listOf(comanda("k2", 2_000)))
+        val job = launch { vm.mientrasSeVe() }
+        runCurrent()
+        coVerify(exactly = 0) { repo.fetchBoardPage("st-barra", 0, true, listOf("round:tarde:st-barra")) }
+
+        guardadas.emit(listOf(local("round:tarde:st-barra", 900)))
+        runCurrent()
+        coVerify(exactly = 1) { repo.fetchBoardPage("st-barra", 0, true, listOf("round:tarde:st-barra")) }
+        job.cancelAndJoin()
+    }
+
+    /** hz:6ee38407:D4 (Codex r2 #2): elegir la estación a mano también pregunta por sus copias en la primera lectura. */
+    @Test
+    fun `D4 al elegir la estacion a mano la primera lectura pide los cierres y pregunta por las copias`() = runTest {
+        config = PrintConfig(stations = listOf(barra, StationInfo(id = "st-cocina", name = "Cocina", hasKitchenDisplay = true)), version = "v1")
+        val vm = armar(comandas = listOf(comanda("k2", 2_000)))
+        backgroundScope.launch { vm.mientrasSeVe() } // sólo con la pantalla abierta se observan las copias guardadas
+        runCurrent()
+        locales.value = listOf(local("round:viejo:st-cocina", 900).copy(stationId = "st-cocina"))
+        vm.elegirEstacion("st-cocina")
+        runCurrent()
+        coVerify { repo.fetchBoardPage("st-cocina", 0, true, listOf("round:viejo:st-cocina")) }
+    }
+
     // MARK: - D14 (Flautas, 20-nov): la ventana minimizada de WINDOWS
 
     /**
@@ -1378,5 +1605,759 @@ class KDSViewModelTest {
         puerta.complete(Unit)
         runCurrent()
         assertEquals(listOf("k2"), vm.comandas.value.map { it.id })
+    }
+
+    // MARK: - hz:6ee38407:D2 «Terminar comanda» (sólo con internet; nunca por la cola)
+
+    private val terminarDe = "k7"
+    private fun conTiempos(id: String = terminarDe, filas: Int = 2) = comanda(id, 500).copy(preparationVersion = 1, orderType = "Mesa 3",
+        items = (0 until filas).map { i -> KDSOrderItem(id = "i-$id-$i", productName = "Plato $i", quantity = 1, externalId = "sync:r:$i",
+            preparation = com.avoqado.pos.kds.domain.PreparationCounts(PENDING = 1), preparationRevision = 3) })
+
+    /** Lo que contesta el SERVIDOR: cada fila Lista con su revisión nueva (la 4). */
+    private fun terminadas(comanda: KDSOrder) = comanda.items.map {
+        com.avoqado.pos.kds.domain.PreparationLineaDelServidor(it.id, com.avoqado.pos.kds.domain.PreparationCounts(READY = 1), 4)
+    }
+
+    private val guardadasDeTerminar = mutableListOf<Pair<List<com.avoqado.pos.kds.domain.PreparationLine>, Boolean>>()
+    private val preparacion = mockk<com.avoqado.pos.kds.data.KitchenPreparationRepository>(relaxed = true).also {
+        every { it.capabilities } returns MutableStateFlow(com.avoqado.pos.kds.domain.PreparationCapabilities(
+            version = 1, enabled = true, kitchenDoneVersion = 1, finishVersion = 1))
+        every { it.notice } returns MutableStateFlow<String?>(null)
+        coEvery { it.merge(any(), any(), any()) } answers {
+            secondArg<List<com.avoqado.pos.kds.domain.PreparationLine>>().also { filas ->
+                // Las de «Terminar» (revisión 4), no las de las lecturas del tablero.
+                if (filas.all { f -> f.preparationRevision == 4 }) guardadasDeTerminar.add(filas to thirdArg<Boolean>())
+            }
+        }
+        coEvery { it.pendingKeys(any(), any()) } returns emptySet()
+        coEvery { it.apartarParaTerminar(any(), any()) } returns true
+        coEvery { it.act(any(), any(), any(), any(), any(), any(), any(), any()) } returns emptyList()
+    }
+
+    private suspend fun armarTerminar(c: KDSOrder = conTiempos()): KDSViewModel {
+        return armar(comandas = listOf(c, comanda("k1", 1_000)), preparacion = preparacion)
+    }
+
+    @Test fun `D2 regla C al confirmar se vuelve a preguntar al repositorio y con un avance pendiente no se llama`() = runTest {
+        val c = conTiempos()
+        val vm = armarTerminar(c)
+        advanceUntilIdle()
+        // Lo pintado no lo sabe todavía (el avance se acaba de guardar): el repositorio sí.
+        coEvery { preparacion.apartarParaTerminar("v1", any()) } returns false
+
+        vm.terminarComanda(c)
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { repo.terminar(any(), any()) }
+        assertEquals("Espera a que se sincronice", vm.aviso.value?.texto)
+        assertTrue(terminarDe !in vm.terminando.value)
+    }
+
+    @Test fun `D2 regla C con un avance de esa comanda guardandose no se llama`() = runTest {
+        val c = conTiempos()
+        val vm = armarTerminar(c)
+        advanceUntilIdle()
+        val puerta = CompletableDeferred<Unit>()
+        coEvery { preparacion.act(any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers { puerta.await(); emptyList() }
+
+        vm.progress(terminarDe, c.items[0], com.avoqado.pos.kds.domain.PreparationAction.START, 1, null, null)
+        runCurrent()
+        vm.terminarComanda(c)
+        runCurrent()
+
+        coVerify(exactly = 0) { repo.terminar(any(), any()) }
+        assertEquals("Espera a que se sincronice", vm.aviso.value?.texto)
+        puerta.complete(Unit)
+        advanceUntilIdle()
+    }
+
+    @Test fun `D2 mientras Terminar va al SERVIDOR no se guardan avances de esa comanda y otro toque no hace nada`() = runTest {
+        val c = conTiempos()
+        val vm = armarTerminar(c)
+        advanceUntilIdle()
+        val respuesta = CompletableDeferred<com.avoqado.pos.kds.data.TerminarRespuesta>()
+        coEvery { repo.terminar(terminarDe, any()) } coAnswers { respuesta.await() }
+
+        vm.terminarComanda(c)
+        runCurrent()
+        assertTrue(terminarDe in vm.terminando.value)
+        vm.terminarComanda(c)
+        vm.progress(terminarDe, c.items[0], com.avoqado.pos.kds.domain.PreparationAction.START, 1, null, null)
+        runCurrent()
+
+        coVerify(exactly = 1) { repo.terminar(terminarDe, listOf(
+            com.avoqado.pos.kds.data.FilaVista("i-k7-0", 3), com.avoqado.pos.kds.data.FilaVista("i-k7-1", 3))) }
+        coVerify(exactly = 0) { preparacion.act(any(), any(), any(), any(), any(), any(), any(), any()) }
+
+        coEvery { repo.fetchBoardPage(any(), any(), any(), any()) } returns Result.success(KDSRepository.BoardPage(listOf(comanda("k1", 1_000))))
+        respuesta.complete(com.avoqado.pos.kds.data.TerminarRespuesta.Confirmado(true, emptyList(), terminadas(c)))
+        advanceUntilIdle()
+        assertTrue(terminarDe !in vm.terminando.value)
+    }
+
+    @Test fun `D2 exito con 101 filas - se guardan en lotes de 100, se relee y dice Comanda terminada`() = runTest {
+        val c = conTiempos(filas = 101)
+        val vm = armarTerminar(c)
+        advanceUntilIdle()
+        coEvery { repo.terminar(terminarDe, any()) } returns
+            com.avoqado.pos.kds.data.TerminarRespuesta.Confirmado(true, emptyList(), terminadas(c))
+        coEvery { repo.fetchBoardPage(any(), any(), any(), any()) } returns Result.success(KDSRepository.BoardPage(listOf(comanda("k1", 1_000))))
+
+        vm.terminarComanda(c)
+        advanceUntilIdle()
+
+        assertTrue("como línea base", guardadasDeTerminar.all { it.second })
+        val lotes = guardadasDeTerminar.map { it.first }
+        assertEquals(listOf(100, 1), lotes.map { it.size })
+        // Regla E: conservan folio, renglón externo y estación de la fila conocida; sólo cambian conteo y revisión.
+        assertEquals(c.sourceKey, lotes[1].single().sourceKey)
+        assertEquals("sync:r:100", lotes[1].single().externalId)
+        assertEquals(com.avoqado.pos.kds.domain.PreparationCounts(READY = 1), lotes[1].single().preparation)
+        coVerify(exactly = 1) { repo.terminar(any(), any()) }
+        assertEquals("Comanda terminada", vm.exito.value)
+        assertNull(vm.aviso.value)
+        assertEquals(listOf("k1"), vm.comandas.value.map { it.id })
+    }
+
+    /** hz:128dcac1:D1 «B», hueco 1: la foto es lo que dijo el SERVIDOR; un «Listo» en vuelo (que luego falla) no la resta. */
+    @Test
+    fun `D1 B un Listo en vuelo no sale de la foto - si falla y la app muere, al reabrir sin red sigue`() = runTest {
+        val disco = prefsEnDisco()
+        val vm = armar(kdsPrefs = disco)
+        runCurrent()
+        val puerta = CompletableDeferred<Result<Unit>>()
+        coEvery { repo.bumpOrder("k1") } coAnswers { puerta.await() }
+        vm.listo("k1")
+        runCurrent()
+        vm.refrescar() // un sondeo con el «Listo» todavía en vuelo: el SERVIDOR todavía la manda
+        runCurrent()
+
+        val reabierta = armar(kdsPrefs = disco, lectura = sinInternet)
+        assertEquals(listOf("k1", "k2"), reabierta.comandas.value.map { it.id })
+        puerta.complete(Result.failure(IOException("se cayó")))
+        advanceUntilIdle()
+    }
+
+    /**
+     * Codex código r6 #4 con D1 «B»: las filas se guardan antes de decir «Comanda terminada»; la foto no la toca el botón: la deja al
+     * día la relectura que sigue al 200 (el SERVIDOR ya no la manda).
+     */
+    @Test fun `D2 r6 4 las filas se guardan antes de decir Comanda terminada y la relectura deja la foto al dia`() = runTest {
+        val disco = prefsEnDisco()
+        val c = conTiempos()
+        val vm = armar(comandas = listOf(c, comanda("k1", 1_000)), kdsPrefs = disco, preparacion = preparacion)
+        advanceUntilIdle()
+        val guardando = CompletableDeferred<Unit>()
+        coEvery { preparacion.merge("v1", match { filas -> filas.all { it.preparationRevision == 4 } }, true) } coAnswers {
+            guardando.await(); secondArg()
+        }
+        coEvery { repo.terminar(terminarDe, any()) } coAnswers {
+            coEvery { repo.fetchOrders(any()) } returns Result.success(listOf(comanda("k1", 1_000)))
+            com.avoqado.pos.kds.data.TerminarRespuesta.Confirmado(true, emptyList(), terminadas(c))
+        }
+
+        vm.terminarComanda(c)
+        runCurrent()
+        assertNull("todavía no se anuncia: las filas se están guardando", vm.exito.value)
+
+        guardando.complete(Unit)
+        advanceUntilIdle()
+        assertEquals("Comanda terminada", vm.exito.value)
+        val reabierta = armar(kdsPrefs = disco, lectura = sinInternet)
+        assertTrue("tras la relectura, al reabrir sin red no regresa", reabierta.comandas.value.none { it.id == terminarDe })
+    }
+
+    @Test fun `D2 tras el 200 si fallan la cache y la relectura igual dice Comanda terminada y relee despues`() = runTest {
+        val c = conTiempos()
+        val vm = armarTerminar(c)
+        advanceUntilIdle()
+        coEvery { repo.terminar(terminarDe, any()) } returns
+            com.avoqado.pos.kds.data.TerminarRespuesta.Confirmado(true, emptyList(), terminadas(c))
+        coEvery { preparacion.merge("v1", match { filas -> filas.all { it.preparationRevision == 4 } }, true) } throws IllegalStateException("disco lleno")
+        coEvery { repo.fetchBoardPage(any(), any(), any(), any()) } returns Result.failure(IOException("se fue la red"))
+
+        vm.terminarComanda(c)
+        advanceUntilIdle()
+
+        assertEquals("Comanda terminada", vm.exito.value)
+        assertTrue("la comanda no se sigue viendo", vm.comandas.value.none { it.id == terminarDe })
+
+        coEvery { repo.fetchBoardPage(any(), any(), any(), any()) } returns Result.success(KDSRepository.BoardPage(listOf(comanda("k1", 1_000))))
+        vm.refrescar()
+        advanceUntilIdle()
+        assertEquals(listOf("k1"), vm.comandas.value.map { it.id })
+        coVerify(exactly = 1) { repo.terminar(any(), any()) }
+    }
+
+    @Test fun `D2 regla F varias estaciones - dice que la caja tiene que liberar y relee sin decir terminada`() = runTest {
+        val c = conTiempos()
+        val vm = armarTerminar(c)
+        advanceUntilIdle()
+        val lecturas = mutableListOf<Int>()
+        coEvery { repo.fetchBoardPage(any(), any(), any(), any()) } answers { lecturas.add(0); Result.success(KDSRepository.BoardPage(listOf(c))) }
+        coEvery { repo.terminar(terminarDe, any()) } returns
+            com.avoqado.pos.kds.data.TerminarRespuesta.Confirmado(false, listOf("Flan", "Pastel"), terminadas(c))
+
+        vm.terminarComanda(c)
+        advanceUntilIdle()
+
+        assertEquals("La caja todavía tiene que liberar: Flan, Pastel", vm.aviso.value?.texto)
+        assertNull(vm.exito.value)
+        assertTrue("relee el tablero", lecturas.isNotEmpty())
+    }
+
+    @Test fun `D2 terminada false sin nombres relee y no dice terminada`() = runTest {
+        val c = conTiempos()
+        val vm = armarTerminar(c)
+        advanceUntilIdle()
+        val lecturas = mutableListOf<Int>()
+        coEvery { repo.fetchBoardPage(any(), any(), any(), any()) } answers { lecturas.add(0); Result.success(KDSRepository.BoardPage(listOf(c))) }
+        coEvery { repo.terminar(terminarDe, any()) } returns
+            com.avoqado.pos.kds.data.TerminarRespuesta.Confirmado(false, emptyList(), terminadas(c))
+
+        vm.terminarComanda(c)
+        advanceUntilIdle()
+
+        assertTrue(vm.exito.value != "Comanda terminada")
+        assertTrue("relee el tablero", lecturas.isNotEmpty())
+        assertTrue(vm.comandas.value.any { it.id == terminarDe })
+    }
+
+    @Test fun `D2 regla G sin respuesta - no se pudo confirmar, relee al volver la red y nunca reenvia solo`() = runTest {
+        val c = conTiempos()
+        val vm = armarTerminar(c)
+        advanceUntilIdle()
+        coEvery { repo.terminar(terminarDe, any()) } returns com.avoqado.pos.kds.data.TerminarRespuesta.Incierto
+        coEvery { repo.fetchBoardPage(any(), any(), any(), any()) } returns Result.failure(IOException("sin red"))
+
+        vm.terminarComanda(c)
+        advanceUntilIdle()
+
+        assertEquals("No se pudo confirmar. Revisa el tablero cuando vuelva la red.", vm.aviso.value?.texto)
+        assertFalse(vm.aviso.value!!.esError)
+        assertNull(vm.exito.value)
+        assertTrue("sigue a la vista: no se afirma que se terminó", vm.comandas.value.any { it.id == terminarDe })
+
+        // Vuelve la red: el SERVIDOR sí la había terminado y la lectura dice la verdad.
+        coEvery { repo.fetchBoardPage(any(), any(), any(), any()) } returns Result.success(KDSRepository.BoardPage(listOf(comanda("k1", 1_000))))
+        vm.refrescar()
+        advanceUntilIdle()
+        vm.refrescar()
+        advanceUntilIdle()
+        assertEquals(listOf("k1"), vm.comandas.value.map { it.id })
+        coVerify(exactly = 1) { repo.terminar(any(), any()) }
+    }
+
+    @Test fun `D2 un no del SERVIDOR dice su mensaje y KDS_FINISH_STALE relee`() = runTest {
+        val c = conTiempos()
+        val vm = armarTerminar(c)
+        advanceUntilIdle()
+        val lecturas = mutableListOf<Int>()
+        coEvery { repo.fetchBoardPage(any(), any(), any(), any()) } answers { lecturas.add(0); Result.success(KDSRepository.BoardPage(listOf(c))) }
+        coEvery { repo.terminar(terminarDe, any()) } returns
+            com.avoqado.pos.kds.data.TerminarRespuesta.Rechazado("otro texto del servidor", "KDS_FINISH_STALE")
+
+        vm.terminarComanda(c)
+        advanceUntilIdle()
+        assertEquals("La comanda cambió. Revisa el tablero.", vm.aviso.value?.texto)
+        assertTrue("relee el tablero", lecturas.isNotEmpty())
+
+        lecturas.clear()
+        coEvery { repo.terminar(terminarDe, any()) } returns
+            com.avoqado.pos.kds.data.TerminarRespuesta.Rechazado("Tu rol no permite marcar listo", "FORBIDDEN")
+        vm.terminarComanda(c)
+        advanceUntilIdle()
+        assertEquals("Tu rol no permite marcar listo", vm.aviso.value?.texto)
+        assertNull(vm.exito.value)
+    }
+
+    @Test fun `D2 sin red no se llama - el dialogo pudo quedarse abierto al caerse la red`() = runTest {
+        val c = conTiempos()
+        val vm = armarTerminar(c)
+        advanceUntilIdle()
+        coEvery { repo.fetchBoardPage(any(), any(), any(), any()) } returns Result.failure(IOException("sin red"))
+        vm.refrescar()
+        advanceUntilIdle()
+
+        vm.terminarComanda(c)
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { repo.terminar(any(), any()) }
+        assertEquals("Sin conexión: márcala producto por producto o espera a que regrese la red", vm.aviso.value?.texto)
+    }
+
+    // MARK: - hz:6ee38407:D2 arreglos de la auditoría de Codex del código r1 (#5, #6, #7, #9)
+
+    @Test fun `D2 numero 5 el dialogo manda las revisiones que vio al abrirse, no las de la ultima lectura`() = runTest {
+        val c = conTiempos()
+        val vm = armarTerminar(c)
+        advanceUntilIdle()
+        val alAbrir = vm.comandas.value.first { it.id == terminarDe }
+        // Con el diálogo abierto, otra cocina la terminó y la deshizo: el sondeo ya trae revisiones nuevas.
+        val regresada = c.copy(items = c.items.map { it.copy(preparationRevision = 7) })
+        coEvery { repo.fetchBoardPage(any(), any(), any(), any()) } returns Result.success(KDSRepository.BoardPage(listOf(regresada, comanda("k1", 1_000))))
+        vm.refrescar()
+        advanceUntilIdle()
+        coEvery { repo.terminar(terminarDe, any()) } returns
+            com.avoqado.pos.kds.data.TerminarRespuesta.Rechazado("La comanda cambió. Revisa el tablero.", "KDS_FINISH_STALE")
+
+        vm.terminarComanda(alAbrir)
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { repo.terminar(terminarDe, listOf(
+            com.avoqado.pos.kds.data.FilaVista("i-k7-0", 3), com.avoqado.pos.kds.data.FilaVista("i-k7-1", 3))) }
+        assertEquals("La comanda cambió. Revisa el tablero.", vm.aviso.value?.texto)
+    }
+
+    @Test fun `D2 numero 5 si la comanda ya no esta en el tablero no se manda y se dice`() = runTest {
+        val c = conTiempos()
+        val vm = armarTerminar(c)
+        advanceUntilIdle()
+        coEvery { repo.fetchBoardPage(any(), any(), any(), any()) } returns Result.success(KDSRepository.BoardPage(listOf(comanda("k1", 1_000))))
+        vm.refrescar()
+        advanceUntilIdle()
+
+        vm.terminarComanda(c)
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { repo.terminar(any(), any()) }
+        assertEquals("La comanda cambió. Revisa el tablero.", vm.aviso.value?.texto)
+    }
+
+    @Test fun `D2 numero 6 el apartado vive en el repositorio compartido y se suelta al terminar`() = runTest {
+        val c = conTiempos()
+        val vm = armarTerminar(c)
+        advanceUntilIdle()
+        coEvery { repo.terminar(terminarDe, any()) } returns
+            com.avoqado.pos.kds.data.TerminarRespuesta.Confirmado(true, emptyList(), terminadas(c))
+
+        vm.terminarComanda(c)
+        advanceUntilIdle()
+
+        coVerifyOrder {
+            preparacion.apartarParaTerminar("v1", match { filas -> filas.map { it.id } == listOf("i-k7-0", "i-k7-1") })
+            repo.terminar(terminarDe, any())
+            preparacion.soltarTerminar(match { filas -> filas.map { it.id } == listOf("i-k7-0", "i-k7-1") })
+        }
+    }
+
+    @Test fun `D2 numero 9 No se pudo confirmar suelta en seguida los avances y relee en segundo plano`() = runTest {
+        val c = conTiempos()
+        val vm = armarTerminar(c)
+        advanceUntilIdle()
+        coEvery { repo.terminar(terminarDe, any()) } returns com.avoqado.pos.kds.data.TerminarRespuesta.Incierto
+        // El SERVIDOR sigue mudo: la relectura se queda colgada (hasta 30 s en un aparato).
+        val colgada = CompletableDeferred<Result<KDSRepository.BoardPage>>()
+        coEvery { repo.fetchBoardPage(any(), any(), any(), any()) } coAnswers { colgada.await() }
+
+        vm.terminarComanda(c)
+        runCurrent()
+
+        assertEquals("No se pudo confirmar. Revisa el tablero cuando vuelva la red.", vm.aviso.value?.texto)
+        assertTrue("el botón ya no trabaja", terminarDe !in vm.terminando.value)
+        coVerify(exactly = 1) { preparacion.soltarTerminar(any()) }
+        vm.progress(terminarDe, c.items[0], com.avoqado.pos.kds.domain.PreparationAction.START, 1, null, null)
+        runCurrent()
+        coVerify(exactly = 1) { preparacion.act(any(), any(), any(), any(), any(), any(), any(), any()) }
+
+        colgada.complete(Result.failure(IOException("sin red")))
+        advanceUntilIdle()
+        coVerify(exactly = 1) { repo.terminar(any(), any()) }
+    }
+
+    @Test fun `D2 numero 7 cada vuelta del sondeo pide los cerrados aunque la pantalla este en la pagina 2, y cambiar de pagina no`() = runTest {
+        val vm = armar(comandas = listOf(comanda("first", 1)))
+        coEvery { repo.fetchBoardPage("st-barra", 0, any(), any()) } returns Result.success(
+            KDSRepository.BoardPage(listOf(comanda("first", 1)), total = 205, nextOffset = 100))
+        coEvery { repo.fetchBoardPage("st-barra", 100, any(), any()) } returns Result.success(
+            KDSRepository.BoardPage(listOf(comanda("second", 2)), total = 205, nextOffset = null))
+        vm.refrescar()
+        vm.nextBoardPage(); runCurrent()
+        assertEquals(100, vm.boardPaging.value.offset)
+        coVerify(exactly = 1) { repo.fetchBoardPage("st-barra", 100, false, any()) }
+
+        val job = launch { vm.mientrasSeVe() }
+        runCurrent()
+        advanceTimeBy(10_001); runCurrent()
+        job.cancelAndJoin()
+
+        // La apertura y una vuelta del sondeo: las dos en la página 2 y las dos con los cerrados.
+        coVerify(exactly = 2) { repo.fetchBoardPage("st-barra", 100, true, any()) }
+        coVerify(exactly = 1) { repo.fetchBoardPage("st-barra", 100, false, any()) }
+    }
+
+    @Test fun `D2 N6 un Deshacer de otra pantalla que llega en la primera relectura no queda escondido por la proteccion`() = runTest {
+        val c = conTiempos()
+        val vm = armarTerminar(c)
+        advanceUntilIdle()
+        coEvery { repo.terminar(terminarDe, any()) } returns
+            com.avoqado.pos.kds.data.TerminarRespuesta.Confirmado(true, emptyList(), terminadas(c))
+        // Una lectura que salió antes del 200 todavía la trae como estaba (revisión 3): la protección la sigue escondiendo.
+        coEvery { repo.fetchBoardPage(any(), any(), any(), any()) } returns Result.success(KDSRepository.BoardPage(listOf(c, comanda("k1", 1_000))))
+
+        vm.terminarComanda(c)
+        advanceUntilIdle()
+        assertTrue("lectura vieja: sigue escondida", vm.comandas.value.none { it.id == terminarDe })
+
+        // Otra pantalla la deshizo: regresa con una revisión más nueva que la que dio «Terminar» (la 4).
+        val regresada = c.copy(items = c.items.map { it.copy(preparation = com.avoqado.pos.kds.domain.PreparationCounts(PREPARING = 1), preparationRevision = 5) })
+        coEvery { repo.fetchBoardPage(any(), any(), any(), any()) } returns Result.success(KDSRepository.BoardPage(listOf(regresada, comanda("k1", 1_000))))
+        vm.refrescar()
+        advanceUntilIdle()
+
+        assertTrue("el Deshacer de la otra pantalla se ve", vm.comandas.value.any { it.id == terminarDe })
+    }
+
+    @Test fun `D2 R3-4 una proyeccion anterior al 200 que termina despues no vuelve a pintar la comanda terminada`() = runTest {
+        val c = conTiempos()
+        val vm = armarTerminar(c)
+        advanceUntilIdle()
+        // Un sondeo arma su proyección con la comanda viva y se queda esperando los pendientes del disco.
+        val disco = CompletableDeferred<Unit>()
+        coEvery { preparacion.pendingKeys(any(), any()) } coAnswers { disco.await(); emptySet() }
+        vm.refrescar()
+        runCurrent()
+        coEvery { repo.terminar(terminarDe, any()) } returns
+            com.avoqado.pos.kds.data.TerminarRespuesta.Confirmado(true, emptyList(), terminadas(c))
+        // Tras el 200 se cae la red: la relectura se queda colgada.
+        val colgada = CompletableDeferred<Result<KDSRepository.BoardPage>>()
+        coEvery { repo.fetchBoardPage(any(), any(), any(), any()) } coAnswers { colgada.await() }
+
+        vm.terminarComanda(c)
+        runCurrent()
+        assertEquals("Comanda terminada", vm.exito.value)
+        disco.complete(Unit)
+        runCurrent()
+
+        assertTrue("la proyección vieja no la regresa", vm.comandas.value.none { it.id == terminarDe })
+        colgada.complete(Result.failure(IOException("sin red")))
+        advanceUntilIdle()
+    }
+
+    /** R3-5: los folios cerrados se borran del disco por folio, aunque la copia del WiFi todavía no haya salido del disco. */
+    @Test fun `D2 R3-5 el folio cerrado se borra del disco aunque la copia del WiFi cargue despues de la lectura`() = runTest {
+        val retirados = mutableSetOf<String>()
+        coEvery { ticketsLocales.retirarPendientes(any()) } answers {
+            val folios = firstArg<Collection<String>>()
+            retirados += folios
+            locales.value = locales.value.filterNot { it.listaEnMillis == null && it.sourceKey in folios }
+        }
+        val vm = armar(comandas = listOf(comanda("k2", 2_000)))
+        coEvery { repo.fetchBoardPage("st-barra", 0, any(), any()) } returns Result.success(
+            KDSRepository.BoardPage(listOf(comanda("k2", 2_000)), cerradasRecientes = listOf("round:r1:st-barra")))
+        // El disco todavía no entrega las copias del WiFi cuando llega la lectura con los folios cerrados.
+        backgroundScope.launch { vm.mientrasSeVe() }
+        runCurrent()
+        assertTrue("se borra por folio, sin esperar a la copia en memoria", "round:r1:st-barra" in retirados)
+
+        // Ahora el disco entrega lo que quedó en él (Room ya no tiene la del folio cerrado).
+        locales.value = listOf(local("round:r1:st-barra", 900), local("round:r2:st-barra", 950)).filterNot { it.sourceKey in retirados }
+        runCurrent()
+        assertEquals(listOf("lan:round:r2:st-barra", "k2"), vm.comandas.value.map { it.id })
+    }
+
+    /** Codex código r4 #4: al confirmarse A, la tarjeta de B (con un «Preparando» guardado aquí y sin subir) no regresa a «Pendiente». */
+    @Test fun `D2 r4 numero 4 terminar A no repinta B con los datos del servidor`() = runTest {
+        val a = conTiempos()
+        val b = conTiempos("k8")
+        val deB = { filas: List<com.avoqado.pos.kds.domain.PreparationLine> -> filas.filter { it.id.startsWith("i-k8") } }
+        coEvery { preparacion.merge(any(), any(), any()) } answers {
+            secondArg<List<com.avoqado.pos.kds.domain.PreparationLine>>().map { f ->
+                if (f.id.startsWith("i-k8")) f.copy(preparation = com.avoqado.pos.kds.domain.PreparationCounts(PREPARING = 1)) else f }
+        }
+        coEvery { preparacion.pendingKeys(any(), any()) } answers { deB(secondArg()).map { it.stableKey }.toSet() }
+        val vm = armar(comandas = listOf(a, b), preparacion = preparacion)
+        advanceUntilIdle()
+        fun estadoDeB() = vm.comandas.value.first { it.id == "k8" }.items.first().preparation
+        assertEquals(com.avoqado.pos.kds.domain.PreparationCounts(PREPARING = 1), estadoDeB())
+
+        // El disco tarda en contestar y, tras el 200, se cae la red.
+        val disco = CompletableDeferred<Unit>()
+        coEvery { preparacion.pendingKeys(any(), any()) } coAnswers { disco.await(); deB(secondArg()).map { it.stableKey }.toSet() }
+        coEvery { repo.terminar(terminarDe, any()) } returns
+            com.avoqado.pos.kds.data.TerminarRespuesta.Confirmado(true, emptyList(), terminadas(a))
+        val colgada = CompletableDeferred<Result<KDSRepository.BoardPage>>()
+        coEvery { repo.fetchBoardPage(any(), any(), any(), any()) } coAnswers { colgada.await() }
+
+        vm.terminarComanda(a)
+        runCurrent()
+
+        assertTrue(vm.comandas.value.none { it.id == terminarDe })
+        assertEquals("B conserva su Preparando", com.avoqado.pos.kds.domain.PreparationCounts(PREPARING = 1), estadoDeB())
+        disco.complete(Unit)
+        colgada.complete(Result.failure(IOException("sin red")))
+        advanceUntilIdle()
+    }
+
+    // MARK: - hz:74e85c6b:D2 P6: «Terminar comanda» sin internet, sólo en lo que llegó tarde
+
+    private val folioTarde = "round:t:st-barra"
+    private val avances = mutableListOf<String>()
+
+    /** Sin internet, con una comanda que llegó tarde por el WiFi; los avances mueven de verdad los conteos de cada producto. */
+    private suspend fun conUnaTardia(vararg conteos: Conteos, entrega: com.avoqado.pos.kds.data.PreparationDeliveryService? = null): KDSViewModel {
+        val lineas = mutableMapOf<String, PreparationLine>()
+        coEvery { preparacion.merge(any(), any(), any()) } answers {
+            secondArg<List<PreparationLine>>().map { lineas.getOrPut(it.stableKey) { it } }
+        }
+        coEvery { preparacion.act(any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers { avanza(lineas, invocation.args) }
+        val renglones = conteos.mapIndexed { i, c -> KDSOrderItem("r$i", "Plato $i", listOf(c.HELD, c.PENDING, c.PREPARING, c.READY).sum(),
+            externalId = "sync:t:$i", preparation = c, tardia = true,
+            serviceCourse = com.avoqado.pos.pos.data.model.ServiceCourseSnapshot("immediate", "Inmediato", "IMMEDIATE", 1)) }
+        val vm = armar(lectura = sinInternet, preparacion = preparacion, entrega = entrega)
+        locales.value = listOf(local(folioTarde, 1_000).copy(items = renglones))
+        return vm
+    }
+
+    /**
+     * Codex código r1 #8: su cancelación llegó por el WiFi antes que la comanda. Qué falta de verdad se sabe al leer lo guardado aquí: antes de
+     * eso la cocina no la oye ni la ve un instante. La que sí falta suena UNA vez, al aparecer.
+     */
+    @Test fun `P1 una que llega tarde suena y aparece hasta saber que le falta, y la ya terminada nunca`() = runTest {
+        val vm = conUnaTardia(Conteos(PENDING = 1))
+        val primera = locales.value.single()
+        locales.value = emptyList()
+        val vistas = mutableListOf<List<String>>()
+        val mira = launch { vm.comandas.collect { v -> vistas += v.map { it.id } } }
+        conLaPantallaAbierta(vm) { sonidos ->
+            val lee = CompletableDeferred<Unit>()
+            var estado = Conteos(CANCELLED = 1)
+            coEvery { preparacion.merge(any(), any(), any()) } coAnswers {
+                lee.await(); secondArg<List<PreparationLine>>().map { it.copy(preparation = estado, preparationRevision = 1) }
+            }
+            locales.value = listOf(primera); runCurrent()
+            assertEquals("todavía no se sabe", 0, sonidos())
+            lee.complete(Unit); runCurrent()
+            assertEquals("ya estaba cancelada", 0, sonidos())
+            assertEquals("ni un instante", emptyList<String>(), vistas.flatten())
+
+            estado = Conteos(PENDING = 1)
+            locales.value += primera.copy(sourceKey = "round:u:st-barra"); runCurrent()
+            assertTrue("lan:round:u:st-barra" in vm.comandas.value.map { it.id })
+            assertEquals(1, sonidos())
+            vm.refrescar(); runCurrent()
+            assertEquals("la misma no suena otra vez", 1, sonidos())
+        }
+        mira.cancelAndJoin()
+    }
+
+    /** Codex código r2 #9: aquí ya se sabe que uno se canceló. Cada vez que algo se mueve se vuelve a leer, y mientras la tarjeta no regresa a dos. */
+    @Test fun `P1 la que ya se ve no regresa a lo que dice la caja mientras se vuelve a leer`() = runTest {
+        val vm = conUnaTardia(Conteos(PENDING = 2))
+        val llega = locales.value.single()
+        locales.value = emptyList()
+        val conUnoCancelado = Conteos(PENDING = 1, CANCELLED = 1)
+        var lee = CompletableDeferred(Unit)
+        coEvery { preparacion.merge(any(), any(), any()) } coAnswers {
+            lee.await(); secondArg<List<PreparationLine>>().map { it.copy(preparation = conUnoCancelado, preparationRevision = 1) }
+        }
+        val vistos = mutableListOf<Conteos?>()
+        val mira = launch { vm.comandas.collect { v -> vistos += v.flatMap { it.items }.map { it.preparation } } }
+        conLaPantallaAbierta(vm) {
+            locales.value = listOf(llega); runCurrent()
+            lee = CompletableDeferred()
+            // Le llega otro tiempo a la misma comanda.
+            locales.value = listOf(llega.copy(items = llega.items + llega.items.single().copy(id = "r9", externalId = "sync:t:9"))); runCurrent()
+            lee.complete(Unit); runCurrent()
+            assertEquals(2, vm.comandas.value.single().items.size)
+            assertEquals("ni un instante", setOf<Conteos?>(conUnoCancelado), vistos.toSet())
+        }
+        mira.cancelAndJoin()
+    }
+
+    /** Codex código r2 #1: a la caja se le contesta «ya lo enseño» cuando lo de aquí ya está pintado, no al empezar a leerlo. */
+    @Test fun `P1 no dice que ensena un producto hasta pintarlo con lo que se sabe de el`() = runTest {
+        val ensena = mutableListOf<Set<String>>()
+        val entrega = mockk<com.avoqado.pos.kds.data.PreparationDeliveryService>(relaxed = true) {
+            every { changes } returns MutableSharedFlow(); every { notice } returns MutableStateFlow(null)
+            every { setDisplayedKeys(any(), any()) } answers { ensena += secondArg<Set<String>>() }
+        }
+        val vm = conUnaTardia(Conteos(PENDING = 1), entrega = entrega)
+        val llega = locales.value
+        locales.value = emptyList()
+        conLaPantallaAbierta(vm) {
+            val lee = CompletableDeferred<Unit>()
+            coEvery { preparacion.merge(any(), any(), any()) } coAnswers { lee.await(); secondArg() }
+            locales.value = llega; runCurrent()
+            assertTrue(ensena.toString(), ensena.all { it.isEmpty() })
+            lee.complete(Unit); runCurrent()
+            assertEquals(1, ensena.last().size)
+        }
+    }
+
+    /** Mientras se lee lo guardado, otra actualización la vuelve a pintar en silencio: no se come el sonido de la que acaba de llegar. */
+    @Test fun `P1 una actualizacion silenciosa no se come el sonido de la que llego tarde`() = runTest {
+        val vm = conUnaTardia(Conteos(PENDING = 1))
+        val llega = locales.value
+        locales.value = emptyList()
+        conLaPantallaAbierta(vm) { sonidos ->
+            val lee = CompletableDeferred<Unit>()
+            coEvery { preparacion.merge(any(), any(), any()) } coAnswers { lee.await(); secondArg() }
+            locales.value = llega; runCurrent()
+            vm.refrescar(); runCurrent()
+            assertEquals(0, sonidos())
+            lee.complete(Unit); runCurrent()
+            assertEquals(1, sonidos())
+        }
+    }
+
+    /** Venía terminada y aquí la reabrieron antes de que llegara: manda lo de aquí, así que aparece y suena. */
+    @Test fun `P1 la que llega tarde terminada pero reabierta aqui aparece y suena`() = runTest {
+        val vm = conUnaTardia(Conteos(READY = 1))
+        val llega = locales.value
+        locales.value = emptyList()
+        conLaPantallaAbierta(vm) { sonidos ->
+            coEvery { preparacion.merge(any(), any(), any()) } answers {
+                secondArg<List<PreparationLine>>().map { it.copy(preparation = Conteos(PENDING = 1), preparationRevision = 2) }
+            }
+            locales.value = llega; runCurrent()
+            assertEquals(listOf("lan:$folioTarde"), vm.comandas.value.map { it.id })
+            assertEquals(1, sonidos())
+        }
+    }
+
+    /** Codex código r3 #5: para la caja sigue «Lista» y aquí la reabrieron. Que llegue otra no la quita del tablero mientras se lee lo guardado. */
+    @Test fun `P1 la reabierta aqui no desaparece mientras se lee otra que llega`() = runTest {
+        val vm = conUnaTardia(Conteos(READY = 1))
+        val llega = locales.value.single()
+        locales.value = emptyList()
+        var lee = CompletableDeferred(Unit)
+        coEvery { preparacion.merge(any(), any(), any()) } coAnswers {
+            lee.await(); secondArg<List<PreparationLine>>().map { it.copy(preparation = Conteos(PENDING = 1), preparationRevision = 2) }
+        }
+        conLaPantallaAbierta(vm) {
+            locales.value = listOf(llega); runCurrent()
+            lee = CompletableDeferred()
+            locales.value = listOf(llega, llega.copy(sourceKey = "round:u:st-barra")); runCurrent()
+            assertEquals("la otra todavía se está leyendo", listOf("lan:$folioTarde"), vm.comandas.value.map { it.id })
+            lee.complete(Unit); runCurrent()
+            assertEquals(2, vm.comandas.value.size)
+        }
+    }
+
+    /** Sin poder leer lo guardado, la cocina ve lo que hay y lo oye: nunca menos que hoy. */
+    @Test fun `P1 si no se puede leer lo guardado la que llego tarde se ve y suena`() = runTest {
+        val vm = conUnaTardia(Conteos(PENDING = 1))
+        val llega = locales.value
+        locales.value = emptyList()
+        conLaPantallaAbierta(vm) { sonidos ->
+            coEvery { preparacion.merge(any(), any(), any()) } throws IllegalStateException("disco ocupado")
+            locales.value = llega; runCurrent()
+            assertEquals(listOf("lan:$folioTarde"), vm.comandas.value.map { it.id })
+            assertEquals(1, sonidos())
+        }
+    }
+
+    private fun avanza(lineas: MutableMap<String, PreparationLine>, args: List<Any?>): List<PreparationLine> {
+        val fila = (args[1] as List<*>).single() as PreparationLine
+        val accion = args[2] as PreparationAction
+        val cantidad = args[3] as Int
+        check(lineas[fila.stableKey]!!.preparationRevision == fila.preparationRevision) { "Este producto cambió. Actualiza su estado." }
+        assertEquals("sin la hoja de la caja y con el permiso de la cocina", listOf(false, true), listOf(args[6], args[7]))
+        avances += "${fila.productName} ${accion.name} $cantidad"
+        val nueva = fila.copy(preparation = fila.preparation.move(accion, cantidad), preparationRevision = fila.preparationRevision + 1)
+        lineas[fila.stableKey] = nueva
+        return listOf(nueva)
+    }
+
+    @Test fun `P1 termina producto por producto lo que falta y no toca lo que espera su tiempo`() = runTest {
+        val vm = conUnaTardia(Conteos(PENDING = 2), Conteos(PREPARING = 1), Conteos(HELD = 1, PENDING = 1, PREPARING = 1), Conteos(READY = 1), Conteos(HELD = 2))
+        val job = launch { vm.mientrasSeVe() }
+        runCurrent()
+        val tarjeta = vm.comandas.value.single()
+        assertEquals("lan:$folioTarde", tarjeta.id)
+
+        vm.terminarComanda(tarjeta)
+        runCurrent()
+
+        assertEquals(listOf("Plato 0 START 2", "Plato 0 READY 2", "Plato 1 READY 1", "Plato 2 START 1", "Plato 2 READY 2"), avances)
+        coVerify(exactly = 0) { repo.terminar(any(), any()) }
+        assertEquals("Listo. Quedan 3 en espera de liberar.", vm.exito.value)
+        assertNull(vm.aviso.value)
+        assertEquals(listOf(0, 0, 1, 0, 2), vm.comandas.value.single().items.map { it.preparation!!.unfinished })
+        assertTrue(vm.terminando.value.isEmpty())
+        job.cancelAndJoin()
+    }
+
+    @Test fun `P1 sin nada en espera la tarjeta que llego tarde se va del tablero`() = runTest {
+        val vm = conUnaTardia(Conteos(PENDING = 1), Conteos(PREPARING = 1))
+        val job = launch { vm.mientrasSeVe() }
+        runCurrent()
+        vm.terminarComanda(vm.comandas.value.single())
+        runCurrent()
+        assertEquals("Comanda terminada", vm.exito.value)
+        assertEquals(emptyList<String>(), vm.comandas.value.map { it.id })
+        job.cancelAndJoin()
+    }
+
+    @Test fun `P1 si se corta a la mitad lo hecho queda, se dice por que y el boton sigue`() = runTest {
+        val vm = conUnaTardia(Conteos(PENDING = 1), Conteos(PENDING = 1))
+        val job = launch { vm.mientrasSeVe() }
+        runCurrent()
+        coEvery { preparacion.act(any(), match { it.single().productName == "Plato 1" }, any(), any(), any(), any(), any(), any()) } throws
+            IllegalStateException("Hay 20 acciones de este producto por sincronizar. Conecta antes de continuar.")
+        vm.terminarComanda(vm.comandas.value.single())
+        runCurrent()
+        assertEquals("Hay 20 acciones de este producto por sincronizar. Conecta antes de continuar.", vm.aviso.value?.texto)
+        assertNull(vm.exito.value)
+        val quedo = vm.comandas.value.single()
+        assertEquals(listOf(0, 1), quedo.items.map { it.preparation!!.unfinished })
+        assertEquals(com.avoqado.pos.kds.domain.BotonTerminar.HABILITADO, com.avoqado.pos.kds.domain.botonTerminar(quedo,
+            com.avoqado.pos.kds.domain.PreparationCapabilities(version = 1, enabled = true), puedeMarcarListo = true, sinConexion = true))
+        assertTrue(vm.terminando.value.isEmpty())
+        job.cancelAndJoin()
+    }
+
+    @Test fun `P1 dos toques seguidos terminan una vez, y mientras no se guarda otro avance de esa tarjeta`() = runTest {
+        val vm = conUnaTardia(Conteos(PENDING = 1))
+        val job = launch { vm.mientrasSeVe() }
+        runCurrent()
+        val puerta = CompletableDeferred<Unit>()
+        coEvery { preparacion.act(any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+            avances += thirdArg<PreparationAction>().name; puerta.await(); throw IllegalStateException("fin") }
+        val tarjeta = vm.comandas.value.single()
+        vm.terminarComanda(tarjeta)
+        vm.terminarComanda(tarjeta)
+        vm.progress(tarjeta.id, tarjeta.items.single(), PreparationAction.READY, 1, null, null)
+        runCurrent()
+        assertEquals("sólo el primero de «Terminar»", listOf("START"), avances)
+        puerta.complete(Unit); runCurrent()
+        job.cancelAndJoin()
+    }
+
+    /** La red volvió (la tarjeta ya es la del SERVIDOR) y se fue otra vez: sigue diciendo «Llegó tarde» y se termina igual. */
+    @Test fun `P1 sin internet tambien termina la que llego tarde cuando su tarjeta ya es la del SERVIDOR`() = runTest {
+        val vm = conUnaTardia(Conteos(PENDING = 1), Conteos(HELD = 1))
+        val job = launch { vm.mientrasSeVe() }
+        runCurrent()
+        coEvery { repo.fetchOrders(any()) } returns Result.success(listOf(vm.comandas.value.single().copy(id = "k5")))
+        vm.refrescar(); runCurrent()
+        coEvery { repo.fetchOrders(any()) } returns sinInternet
+        vm.refrescar(); runCurrent()
+        val tarjeta = vm.comandas.value.single()
+        assertEquals("k5", tarjeta.id)
+        assertTrue(vm.sinConexion.value)
+
+        vm.terminarComanda(tarjeta); runCurrent()
+
+        assertEquals(listOf("Plato 0 START 1", "Plato 0 READY 1"), avances)
+        coVerify(exactly = 0) { repo.terminar(any(), any()) }
+        assertEquals("Listo. Queda 1 en espera de liberar.", vm.exito.value)
+        job.cancelAndJoin()
+    }
+
+    /** Volvió internet con el diálogo abierto: la tarjeta ya es la del SERVIDOR. */
+    @Test fun `si al confirmar la tarjeta ya es la del SERVIDOR no se aplica encima y se dice`() = runTest {
+        val vm = conUnaTardia(Conteos(PENDING = 1))
+        val job = launch { vm.mientrasSeVe() }
+        runCurrent()
+        val delDialogo = vm.comandas.value.single()
+        coEvery { repo.fetchOrders(any()) } returns Result.success(listOf(delDialogo.copy(id = "k5")))
+        vm.refrescar(); runCurrent()
+        vm.terminarComanda(delDialogo); runCurrent()
+        assertEquals("La comanda cambió. Revisa el tablero.", vm.aviso.value?.texto)
+        assertEquals(emptyList<String>(), avances)
+        job.cancelAndJoin()
     }
 }

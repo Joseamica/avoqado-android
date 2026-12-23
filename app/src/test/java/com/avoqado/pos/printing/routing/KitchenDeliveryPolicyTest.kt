@@ -162,6 +162,16 @@ class KitchenDeliveryPolicyTest {
     }
 
     @Test
+    fun `P1 juntar sin notas no junta dos pesadas distintas del mismo producto (hz a9657299 D1)`() {
+        val lineas = listOf("0.850", "0.500", "0.850").mapIndexed { i, kg -> ConsolidatedLine("Arrachera ($kg kg)", 1, listOf("Salsa\nNota: $i"), null, listOf("r$i")) }
+        val juntas = KitchenDeliveryPolicy.juntarSinNotas(lineas, mapOf("r0" to "arrachera", "r1" to "arrachera", "r2" to "arrachera"))
+        assertEquals(listOf(2 to "Arrachera (0.850 kg)", 1 to "Arrachera (0.500 kg)"), juntas.map { it.quantity to it.productName })
+        // Sin peso, como siempre: el producto manda, no su nombre (cambiaron «Taco» por «Taco al pastor» a media cuenta).
+        val renombrado = listOf("Taco", "Taco al pastor").mapIndexed { i, n -> ConsolidatedLine(n, 1, emptyList(), null, listOf("t$i")) }
+        assertEquals(listOf(2 to "Taco"), KitchenDeliveryPolicy.juntarSinNotas(renombrado, mapOf("t0" to "taco", "t1" to "taco")).map { it.quantity to it.productName })
+    }
+
+    @Test
     fun `P1 H4 - estacion sin impresora y SIN pantalla imprime como hoy`() {
         val r = KitchenDeliveryPolicy.decidir(listOf(plan("st_postres")), config(cocina, postresSinNada), acusadas = emptySet())
         assertEquals(listOf("st_postres"), r.aImprimir.map { it.stationId })
@@ -205,15 +215,13 @@ class KitchenDeliveryPolicyTest {
     }
 
     @Test
-    fun `P1 solo se marca el respaldo que SI salio, y sin folio no se marca nada`() {
-        val c = config(cocina, barraSoloPantalla, StationInfo(id = "st_postres", name = "Postres", hasKitchenDisplay = true))
-        val marcas = KitchenDeliveryPolicy.marcasDeRespaldo(
-            listOf("st_barra", "st_postres"), c, sinPapel = listOf("Postres"), origen = "sale:ext-1", label = "1234",
-        )
+    fun `P1 se marca el respaldo de estaciones que existen, y sin folio no se marca nada`() {
+        val c = config(cocina, barraSoloPantalla)
+        val marcas = KitchenDeliveryPolicy.marcasDeRespaldo(listOf("st_barra", "st_borrada"), c, origen = "sale:ext-1", label = "1234")
         assertEquals(listOf(KitchenDeliveryPolicy.MarcaDePapel("sale:ext-1:st_barra", "st_barra", "1234")), marcas)
         assertEquals(
             emptyList<KitchenDeliveryPolicy.MarcaDePapel>(),
-            KitchenDeliveryPolicy.marcasDeRespaldo(listOf("st_barra"), c, emptyList(), origen = null, label = "1234"),
+            KitchenDeliveryPolicy.marcasDeRespaldo(listOf("st_barra"), c, origen = null, label = "1234"),
         )
     }
 

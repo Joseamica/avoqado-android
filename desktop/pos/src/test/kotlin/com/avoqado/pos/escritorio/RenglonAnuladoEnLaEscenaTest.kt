@@ -52,7 +52,7 @@ class RenglonAnuladoEnLaEscenaTest {
             KDSOrderCard(comanda(0), elapsedText = "00:30", isLargeFont = false, etiqueta = null, onListo = {})
         } } }
         onNodeWithTag("kds-renglon-quitado-anulado").assertIsDisplayed()
-        onNodeWithText("ANULADO").assertIsDisplayed()
+        onNodeWithText("CANCELADO").assertIsDisplayed()
         onNodeWithText("1x Agua de pepino").assertIsDisplayed()
         onNodeWithTag("kds-renglon-vivo").assertIsDisplayed()
         onNodeWithTag("kds-listo-ticket").assertIsDisplayed()
@@ -63,7 +63,7 @@ class RenglonAnuladoEnLaEscenaTest {
             KDSOrderCard(comanda(1), elapsedText = "00:30", isLargeFont = false, etiqueta = null, onListo = {},
                 canPreparation = { true })
         } } }
-        onNodeWithText("ANULADO").assertIsDisplayed()
+        onNodeWithText("CANCELADO").assertIsDisplayed()
         onNodeWithText("1 · Cancelado").assertIsDisplayed()
         onNodeWithTag("preparation-START-Taco").assertIsDisplayed()
         onNodeWithTag("preparation-START-ANULADO · Agua de pepino").assertDoesNotExist()

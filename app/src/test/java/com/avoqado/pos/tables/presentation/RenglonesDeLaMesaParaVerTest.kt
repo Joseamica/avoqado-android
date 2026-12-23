@@ -25,6 +25,15 @@ class RenglonesDeLaMesaParaVerTest {
     }
 
     @Test
+    fun `lo vendido por kilo dice sus kilos, de la cuenta y de la cola (hz a9657299 D1)`() {
+        val deLaCuenta = OrderDetailItem(id = "i", productName = "Arrachera", quantity = 1, unitPrice = 420.0, total = 357.0, weightQuantity = 0.85)
+        val enCola = CartItem(id = "c", type = CartItemType.ProductItem("p"), name = "Arrachera", unitPrice = 42000, weightKg = 0.5)
+        val vistos = renglonesDeLaMesaParaVer(listOf(deLaCuenta, renglon("Agua", 20.0)), listOf(enCola), subtotalCents = 35700 + 2000 + 21000)
+        assertEquals(listOf("0.850 kg × $420.00/kg", null, "0.500 kg × $420.00/kg"), vistos.map { it.weightSummary })
+        assertEquals(listOf(35700, 2000, 21000), vistos.map { it.lineTotal })
+    }
+
+    @Test
     fun `D39 cuenta con cantidades cuenta piezas`() {
         val vistos = renglonesDeLaMesaParaVer(listOf(renglon("Taco", 20.0, cantidad = 3), renglon("Agua", 20.0)), emptyList(), 8000)
         assertEquals(4, vistos.sumOf { it.quantity })
@@ -46,5 +55,17 @@ class RenglonesDeLaMesaParaVerTest {
         )
         val vistos = renglonesDeLaMesaParaVer(emptyList(), enCola, subtotalCents = 6500)
         assertEquals(3, vistos.sumOf { it.quantity })
+    }
+
+    private fun enCola(nombre: String, centavos: Int) =
+        CartItem(id = nombre, type = CartItemType.ProductItem("p-$nombre"), name = nombre, unitPrice = centavos)
+
+    @Test
+    fun `D14 el papel de una cuenta abierta sin red lleva sus rondas solo si cuadran y solo si es de esta caja`() {
+        val rondas = listOf(enCola("Agua", 2000), enCola("Cafe", 3000))
+        assertEquals(rondas, renglonesDelPapelSinRed(provisional = true, rondas, subtotalCents = 5000))
+        assertTrue("cuenta del SERVIDOR: «Cuenta Mesa N» (D4)", renglonesDelPapelSinRed(provisional = false, rondas, 5000).isEmpty())
+        assertTrue("no cuadran con lo cobrado", renglonesDelPapelSinRed(provisional = true, rondas, 4500).isEmpty())
+        assertTrue("sin rondas", renglonesDelPapelSinRed(provisional = true, emptyList(), 0).isEmpty())
     }
 }

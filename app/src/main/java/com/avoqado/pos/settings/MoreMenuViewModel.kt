@@ -10,8 +10,14 @@ import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.local.StoredVenue
 import com.avoqado.pos.core.data.local.roleDisplayName
 import com.avoqado.pos.core.domain.PlanManager
+import com.avoqado.pos.core.domain.PlanTier
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.core.data.sync.SyncOutbox
+import com.avoqado.pos.dactilar.DedoAPin
+import com.avoqado.pos.dactilar.DelDedo
+import com.avoqado.pos.dactilar.QuienEntro
+import com.avoqado.pos.dactilar.huellaDelPin
+import com.avoqado.pos.inventory.waste.presentation.planQueTraeLaMerma
 import com.avoqado.pos.payment.data.PaymentSyncService
 import com.avoqado.pos.pos.data.ActiveCartState
 import com.avoqado.pos.printing.data.PrinterService
@@ -55,15 +61,27 @@ class MoreMenuViewModel @Inject constructor(
     private val tpvSettingsRepository: com.avoqado.pos.tpvsettings.data.TpvSettingsRepository,
     private val vigilanteDePedidos: com.avoqado.pos.onlineorders.data.VigilanteDePedidosEnLinea,
     private val pedidosEnLineaRepository: com.avoqado.pos.onlineorders.data.OnlineOrdersRepository,
-    /** Las llegadas del kiosco guardadas sin red (Modo Autoservicio 0.e): también bloquean el cambio de sucursal. */
-    private val pendingReservationDao: com.avoqado.pos.reservations.data.PendingReservationActionDao,
     /** D4: paquetes cobrados por entregar. Default para las pruebas que construyen este ViewModel a mano. */
     private val pendingGrantQueue: com.avoqado.pos.customers.data.PendingGrantQueue? = null,
     /** Retiro con gerente: la cola del cajón también bloquea el cambio de usuario. Default para las pruebas que lo construyen a mano. */
     private val cashDrawerRepository: com.avoqado.pos.cashdrawer.data.CashDrawerRepository? = null,
     /** R5#2: los cobros de la máquina sin subir o en duda frenan el cambio de sucursal. Default para las pruebas que lo construyen a mano. */
     private val cobrosEnMaquinaDao: com.avoqado.pos.maquina.CobroEnMaquinaDao? = null,
+    /** hz:52819893:D4: el relevo por PIN olvida los cambios por entregar de las mesas. Default para las pruebas que lo construyen a mano. */
+    private val avisosDeCambioDeMesa: com.avoqado.pos.payment.presentation.AvisosDeCambioDeMesa? = null,
+    /** hz:45c542ef:D1: el dedo en «Cambiar usuario». Default para las pruebas que lo construyen a mano. */
+    private val dedoAPin: DedoAPin? = null,
+    /** Varias cajas (Task 17): la caja del aparato, para volver a pintar «Más» cuando cambia. Default para las pruebas a mano. */
+    private val cajaDelAparatoStore: com.avoqado.pos.cashdrawer.data.CajaDelAparatoStore? = null,
+    /** Ajustes › Este aparato: lo escriben sus páginas; lo leen todas por `LocalAjustesDelAparato`. */
+    val preferenciasDelAparato: com.avoqado.pos.settings.domain.PreferenciasDelAparato? = null,
+    /** El candado del modo (hz:66afeac5, Tanda B). Default para las pruebas que construyen este ViewModel a mano. */
+    private val cambioDeModo: com.avoqado.pos.settings.domain.CambioDeModo? = null,
 ) : ViewModel() {
+
+    /** Cambiar el modo de esta caja SIEMPRE por el candado; sin él (sólo en pruebas a mano) no cambia nada. */
+    suspend fun cambiarModo(modo: com.avoqado.pos.settings.domain.PosMode): com.avoqado.pos.settings.domain.ResultadoDelCambio =
+        cambioDeModo?.cambiar(modo) ?: com.avoqado.pos.settings.domain.ResultadoDelCambio.Cancelado
 
     // MARK: - Pedidos en línea (A3)
 
@@ -75,6 +93,9 @@ class MoreMenuViewModel @Inject constructor(
 
     /** D661: pagados con tarjeta en línea que esperan que una caja los abra; también se suman a la insignia. */
     val tarjetasPorAbrir = vigilanteDePedidos.tarjetasPorAbrir
+
+    /** «Se prepara al llegar»: guardados que esperan a su clienta; se suman a la insignia (nunca suenan). */
+    val alLlegar = vigilanteDePedidos.alLlegar
 
     /** `pendientes + activos > 0`: con eso la entrada se atiende aunque el plan haya vencido (R14). */
     val hayPedidosEnLineaAbiertos = vigilanteDePedidos.hayPedidosAbiertos
@@ -104,10 +125,34 @@ class MoreMenuViewModel @Inject constructor(
             tienePlan = planManager.hasFeature("ONLINE_ORDERING"),
             hayPedidosAbiertos = vigilanteDePedidos.hayPedidosAbiertos.value,
             tieneReparto = planManager.hasFeature("DELIVERY_CHANNELS") || hayRepartoPorCobrarGuardado.value,
+            hayAlLlegar = vigilanteDePedidos.hayAlLlegar.value,
         )
 
     val pedidosEnLineaTierLabel: String
         get() = planManager.requiredTierLabel("ONLINE_ORDERING") ?: "Pro"
+
+    /** El plan que trae la pantalla de cocina, para «Servicio y entregas» (planes libres B3, Codex b3 r1 #1). */
+    val cocinaTierLabel: String
+        get() = planManager.requiredTierLabel("KITCHEN_DISPLAY") ?: "Pro"
+    val pedidosEnLineaTier: PlanTier?
+        get() = planManager.requiredTier("ONLINE_ORDERING")
+
+    /** El plan que trae la merma (INVENTORY_TRACKING), con el nombre que manda el servidor. */
+    val mermaTierLabel: String
+        get() = planQueTraeLaMerma(planManager)
+    val mermaTier: PlanTier?
+        get() = planManager.requiredTier("INVENTORY_TRACKING")
+
+    // MARK: - Bloqueo de pantalla con PIN (hz:5e806e4b)
+
+    val bloqueoDePantalla: StateFlow<com.avoqado.pos.bloqueo.AjusteDelBloqueo> = tpvSettingsRepository.bloqueoDePantalla
+
+    val puedeCambiarBloqueo: Boolean
+        get() = roleManager.canChangeScreenLock
+
+    /** null = guardado; si no, lo que se le dice a la persona (un 403 con su mensaje). */
+    suspend fun guardarBloqueoDePantalla(prendido: Boolean?, minutos: Int?): String? =
+        tpvSettingsRepository.guardarBloqueoDePantalla(prendido, minutos)
 
     /** Cómo se llama este aparato en el panel, para la pantalla «Impresoras y cajón». null = no se sabe. */
     val nombreDeEsteAparato: StateFlow<String?> = tpvSettingsRepository.terminalNavigation
@@ -121,7 +166,7 @@ class MoreMenuViewModel @Inject constructor(
     val ligaDeImpresorasDelPanel: String?
         get() = com.avoqado.pos.printing.presentation.ligaDeImpresorasDelPanel(secureStorage.venueSlug, roleManager.canManagePrinters)
 
-    private val _venueName = MutableStateFlow(secureStorage.venueName ?: "Sin establecimiento")
+    private val _venueName = MutableStateFlow(secureStorage.venueName ?: "Sin sucursal")
     val venueName: StateFlow<String> = _venueName.asStateFlow()
 
     private val _venueRole = MutableStateFlow(secureStorage.userRole)
@@ -173,14 +218,37 @@ class MoreMenuViewModel @Inject constructor(
     val venueSlug: String?
         get() = secureStorage.venueSlug
 
-    val canCreateProducts: Boolean
-        get() = roleManager.canCreateProducts
+    /** La fila «Artículos»: por permiso del negocio, no por puesto (hz:5fad4f26:D3). */
+    val canAccessArticles: Boolean
+        get() = roleManager.canAccessArticles
+
+    /** Atajos al panel web «sólo para quien administra»: siguen por puesto. */
+    val seesAdminPanelLinks: Boolean
+        get() = roleManager.seesAdminPanelLinks
 
     val canAccessReports: Boolean
         get() = roleManager.canAccessReports
 
     val canManageCashDrawer: Boolean
         get() = roleManager.canManageCashDrawer
+
+    // MARK: - Varias cajas (hz:de3ca3e4:D1, Task 17)
+
+    /** La caja del aparato: «Más» la escucha para volver a pintar «Caja» al pasar a «Ninguna» o volver a una caja. */
+    val cajaDelAparato: StateFlow<com.avoqado.pos.cashdrawer.data.CajaDelAparato?> =
+        cajaDelAparatoStore?.cajaDelAparato ?: MutableStateFlow(null)
+
+    /** Qué entradas de dinero enseña «Más» ([EntradasDeCaja]); [cajaQueQuedoAbierta] sale de [hayCajaQueQuedoAbierta]. */
+    /** ¿Puede operar el cajón AHORA? Se lee al tocar «Caja»: la lista pudo cambiar con la pantalla abierta (Codex 4c r2 #4). */
+    val puedeOperarCajon: Boolean
+        get() = roleManager.puedeOperarCajon
+
+    fun entradasDeCaja(cajaQueQuedoAbierta: Boolean): EntradasDeCaja =
+        EntradasDeCaja.de(roleManager.puedeOperarCajon, roleManager.aparatoEnNinguna, cajaQueQuedoAbierta)
+
+    /** En «Ninguna»: ¿quedó abierta en este aparato la caja que abrió antes? (Room, sin red). Fuera de «Ninguna», false. */
+    suspend fun hayCajaQueQuedoAbierta(): Boolean =
+        runCatching { cashDrawerRepository?.sesionQueQuedoAbierta() != null }.getOrDefault(false)
 
     val canAccessKDS: Boolean
         get() = roleManager.canAccessKDS
@@ -207,6 +275,13 @@ class MoreMenuViewModel @Inject constructor(
     /** Spec §5: «Registrar merma» se decide por PERMISO, con el nombre exacto del servidor. */
     val canLogWaste: Boolean
         get() = roleManager.canLogWaste
+
+    /** El interruptor «PIN de gerente», como estado: «Más» lo observa y se lo pasa a [muestraRegistrarMerma]. */
+    val pinDeGerentePrendido: StateFlow<Boolean>
+        get() = tpvSettingsRepository.managerPinOverrideEnabled
+
+    /** Permisos 4e-4 (hz:1c2e2347:D7): sin el permiso también se ofrece, si un gerente puede poner su PIN (lo pide el formulario). */
+    fun muestraRegistrarMerma(pinPrendido: Boolean): Boolean = canLogWaste || pinPrendido
 
     /** Las sucursales donde el servidor dijo que la merma no está en el plan. */
     val mermaBloqueada: StateFlow<Set<String>>
@@ -250,6 +325,8 @@ class MoreMenuViewModel @Inject constructor(
     /** Tier label required for reservations ("Pro") for badges/upsell copy. */
     val reservationsTierLabel: String
         get() = planManager.requiredTierLabel("RESERVATIONS") ?: "Pro"
+    val reservationsTier: PlanTier?
+        get() = planManager.requiredTier("RESERVATIONS")
 
 
 
@@ -261,12 +338,6 @@ class MoreMenuViewModel @Inject constructor(
             val blocking = (currentVenueId?.let { paymentSyncService.bloqueantesDeLaSucursal(it) } ?: paymentSyncService.blockingWorkCount()) +
                 (currentVenueId?.let { syncOutbox.blockingWorkCount(it) } ?: 0) +
                 secureStorage.areaTicketRecoveryCount(currentVenueId) +
-                // Cada llegada guarda su sucursal y sólo se manda con esa sucursal activa: cambiar la dejaría esperando.
-                com.avoqado.pos.kiosk.data.KioskTap.pendingFor(
-                    pendingReservationDao.all(),
-                    currentVenueId,
-                    com.avoqado.pos.reservations.data.ReservationRepository.MAX_ATTEMPTS,
-                ) +
                 // D4: un paquete cobrado sólo se entrega con SU sucursal activa.
                 (pendingGrantQueue?.bloqueantes(currentVenueId) ?: 0) +
                 // Retiro con gerente (H6): la cola del cajón sólo se manda con SU sucursal activa; cambiar dejaría el retiro atrás y,
@@ -283,15 +354,15 @@ class MoreMenuViewModel @Inject constructor(
             val conRechazo = rechazadas?.coerceAtMost(blocking) ?: 0
             if (conRechazo > 0) {
                 _sessionGuardMessage.value = com.avoqado.pos.auth.presentation.textoDelFrenoConRechazos(
-                    blocking, conRechazo, roleManager.canResolveQuarantine, "cambiar de establecimiento",
+                    blocking, conRechazo, roleManager.canResolveQuarantine, "cambiar de sucursal",
                 )
                 return@launch
             }
             if (blocking > 0) {
                 _sessionGuardMessage.value = if (blocking == 1) {
-                    "Hay 1 operación offline pendiente o en conciliación. Resuélvela antes de cambiar de establecimiento."
+                    "Hay 1 operación offline pendiente o en conciliación. Resuélvela antes de cambiar de sucursal."
                 } else {
-                    "Hay $blocking operaciones offline pendientes o en conciliación. Resuélvelas antes de cambiar de establecimiento."
+                    "Hay $blocking operaciones offline pendientes o en conciliación. Resuélvelas antes de cambiar de sucursal."
                 }
                 return@launch
             }
@@ -300,7 +371,11 @@ class MoreMenuViewModel @Inject constructor(
             // Loader GLOBAL (sobrevive al rebuild del NavHost que detona el cambio).
             venueSwitchState.begin("Cambiando a ${venue.name}…")
             try {
-                authRepository.switchVenue(venue)
+                if (!authRepository.switchVenue(venue)) {
+                    // hz:b258abec:D1: la caja sigue completa en la anterior y la pantalla también. Lo dice el aviso de WINDOWS
+                    // (`AvisoDeFallaDeGuardado`), que sale con cualquier escritura que el disco no acepta.
+                    return@launch
+                }
 
                 _venueName.value = venue.name
                 _venueRole.value = venue.role
@@ -337,15 +412,12 @@ class MoreMenuViewModel @Inject constructor(
      * Lo rechazado («Operaciones por revisar») NO frena (D28): no vuelve a salir solo, y sólo un
      * gerente lo resuelve EN la sesión abierta, así que frenarlo dejaba al mesero sin poder dejarlo
      * entrar. Su reintento manda al autor original. Cerrar sesión y cambiar de sucursal sí lo cuentan.
+     *
+     * hz:45c542ef:D1: [dedo] es lo que dijo el lector de huellas. Con el PIN de la cajita ([DelDedo.MandarPin]) viaja su huella; con
+     * «Primera vez», lo tecleado va sin ella y se guarda si quien entró es la persona del dedo. El freno de arriba es el mismo.
      */
-    suspend fun switchUser(pin: String): SwitchUserResult {
-        val currentVenueId = secureStorage.venueId
-        // D53: los cobros que esperan a una persona («Ya pagó de otra forma» a medias) no frenan: no salen solos y el gerente entra a resolverlos.
-        val blocking = paymentSyncService.sinEnviarParaElRelevo() +
-            (currentVenueId?.let { syncOutbox.sinEnviarCount(it) } ?: 0) +
-            secureStorage.areaTicketRecoveryCount(currentVenueId) +
-            // Codex r3 #12: el replay del cajón usa la sesión vigente; con un retiro sin subir, saldría a nombre de quien entra.
-            (currentVenueId?.let { cashDrawerRepository?.movimientosSinSubir(it) } ?: 0)
+    suspend fun switchUser(pin: String, dedo: DelDedo? = null): SwitchUserResult {
+        val blocking = sinEnviarParaElRelevo(paymentSyncService, syncOutbox, secureStorage, cashDrawerRepository)
         if (blocking > 0) {
             return SwitchUserResult.Error(
                 if (blocking == 1) {
@@ -360,16 +432,54 @@ class MoreMenuViewModel @Inject constructor(
         // persona que sale, así que lo suyo se intenta subir ANTES, con un plazo corto; lo que no
         // alcance se queda con su dueño. No bloquea el cambio (a diferencia de las ventas).
         wasteSyncCoordinator.vaciarAntesDeCerrarSesion(secureStorage.userId)
-        val result = authRepository.switchUser(pin)
+        val venueId = secureStorage.venueId.orEmpty()   // la de antes del relevo: la del dedo
+        val result = authRepository.switchUser(pin, dedo.huellaDelPin())
         if (result is SwitchUserResult.Success) {
-            // Lo mismo que hace `switchVenue`: sin recargar estos dos, la app seguiría pintando el
-            // modo y los complementos con los que entró la persona anterior.
             _venueRole.value = result.role ?: _venueRole.value
-            posModeManager.reloadForCurrentVenue()
-            addonsManager.reloadForCurrentVenue()
+            alEntrarConPin(posModeManager, addonsManager, avisosDeCambioDeMesa)
             Log.d("🔐", "✅ Cambio de usuario completo: ${result.firstName} (${result.role})")
         }
+        // Después de instalar a quien entró: lo del dedo nunca se interpone en el relevo.
+        dedoAPin?.alContestar(
+            venueId, dedo, pin,
+            entro = (result as? SwitchUserResult.Success)?.let { QuienEntro.Staff(it.userId) },
+            code = (result as? SwitchUserResult.Error)?.code,
+            alcance = viewModelScope,
+        )
         return result
     }
 
+}
+
+/**
+ * El contador de «Cambiar usuario» de hoy: lo que frena relevar a otra persona por PIN. Lo usan Más y el candado de la pantalla
+ * (`bloqueo/FuenteRealDelCandado`), con el MISMO código.
+ * D53: los cobros que esperan a una persona («Ya pagó de otra forma» a medias) no frenan: no salen solos y el gerente entra a resolverlos.
+ */
+internal suspend fun sinEnviarParaElRelevo(
+    pagos: PaymentSyncService,
+    cola: SyncOutbox,
+    almacen: SecureStorage,
+    cajon: com.avoqado.pos.cashdrawer.data.CashDrawerRepository?,
+): Int {
+    val venueId = almacen.venueId
+    return pagos.sinEnviarParaElRelevo() +
+        (venueId?.let { cola.sinEnviarCount(it) } ?: 0) +
+        almacen.areaTicketRecoveryCount(venueId) +
+        // Codex r3 #12: el replay del cajón usa la sesión vigente; con un retiro sin subir, saldría a nombre de quien entra.
+        (venueId?.let { cajon?.movimientosSinSubir(it) } ?: 0)
+}
+
+/** Lo que hace la app cuando entra otra persona con su PIN (Más y el candado de la pantalla), con el MISMO código. */
+internal fun alEntrarConPin(
+    modo: PosModeManager,
+    complementos: AddonsManager,
+    avisos: com.avoqado.pos.payment.presentation.AvisosDeCambioDeMesa?,
+) {
+    // Lo mismo que hace `switchVenue`: sin recargar estos dos, la app seguiría pintando el modo y los complementos con los que entró
+    // la persona anterior.
+    modo.reloadForCurrentVenue()
+    complementos.reloadForCurrentVenue()
+    // hz:52819893:D4 (Codex d3-d4 #7): el cambio que la persona anterior ya entregó no se le pide a quien entra.
+    avisos?.vaciar()
 }

@@ -16,7 +16,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.AlertDialog
+import com.avoqado.pos.designsystem.components.AvoqadoAlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -38,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.avoqado.pos.articles.data.model.ModifierGroup
+import com.avoqado.pos.articles.presentation.AccionDeArticulos
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
 import com.avoqado.pos.articles.presentation.coupons.soloDigitosDeLimite
 import com.avoqado.pos.designsystem.components.AvoqadoFullScreenModal
@@ -90,7 +91,7 @@ fun ModifierGroupFormSheet(
     // MARK: - Delete modifier confirmation dialog
     if (showDeleteModifierDialog != null) {
         val index = showDeleteModifierDialog!!
-        AlertDialog(
+        AvoqadoAlertDialog(
             onDismissRequest = { showDeleteModifierDialog = null },
             title = { Text("Eliminar modificador") },
             text = { Text("Ya no se ofrecerá al vender. Las ventas y los reportes anteriores no cambian. Puedes volver a activarlo desde la lista de modificadores.") },
@@ -159,6 +160,13 @@ fun ModifierGroupFormSheet(
                         val fila = modifiers.indexOfFirst { it.key == filas[indice].key }
                         if (fila >= 0) modifiers[fila] = modifiers[fila].copy(id = id)
                     },
+                    // hz:5fad4f26:D10: lo que el SERVIDOR no dejó quitar sigue activo en caja: la hoja lo vuelve a enseñar.
+                    onSiguenActivas = { ids ->
+                        ids.forEach { id ->
+                            val fila = modifiers.indexOfFirst { it.id == id }
+                            if (fila >= 0) modifiers[fila] = modifiers[fila].copy(isDeleted = false)
+                        }
+                    },
                     onResult = handle,
                 )
             } else {
@@ -178,8 +186,13 @@ fun ModifierGroupFormSheet(
                 )
             }
         },
-        primaryActionEnabled = groupName.isNotBlank() && !isSaving,
-        primaryActionDisabledReason = if (isSaving) null else "Ponle nombre al grupo de modificadores",
+        // Una opción sin nombre la rechaza el servidor DESPUÉS de guardar el nombre del grupo: se pide antes (Codex r1 de D4).
+        primaryActionEnabled = groupName.isNotBlank() && !isSaving && modifiers.none { !it.isDeleted && it.name.isBlank() },
+        primaryActionDisabledReason = when {
+            isSaving -> null
+            groupName.isBlank() -> "Ponle nombre al grupo de modificadores"
+            else -> "Ponle nombre a cada opción o quítala"
+        },
     ) {
         Column(
             modifier = Modifier
@@ -291,8 +304,8 @@ fun ModifierGroupFormSheet(
                     }
                 }
 
-                // "Agregar" button
-                TextButton(
+                // "Agregar" button. Una opción nueva es un alta (`menu:create`): quien sólo puede editar no la ve (D4).
+                if (viewModel.puede(AccionDeArticulos.CREAR_MODIFICADORES)) TextButton(
                     onClick = { modifiers.add(InlineModifierState()) },
                 ) {
                     Icon(

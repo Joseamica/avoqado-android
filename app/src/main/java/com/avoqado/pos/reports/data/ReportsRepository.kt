@@ -16,6 +16,7 @@ import com.avoqado.pos.reports.data.model.ConsultaDeInforme
 import com.avoqado.pos.reports.data.model.InformeConsultado
 import com.avoqado.pos.reports.data.model.HourlySales
 import com.avoqado.pos.reports.data.model.PaymentMethodBreakdown
+import com.avoqado.pos.reports.data.model.conTarjetasEnUnRenglon
 import com.avoqado.pos.reports.data.model.PeriodSales
 import com.avoqado.pos.reports.data.model.ReportData
 import com.avoqado.pos.reports.data.model.SalesSummaryReport
@@ -126,6 +127,12 @@ class ReportsRepository @Inject constructor(
 
     // MARK: - Sales Summary
 
+    /**
+     * hz:117e7d39:D12: horas y barras del día de negocio (de 4:00 a 4:00), como el «Resumen de ventas» del panel. Sin la marca el
+     * SERVIDOR las corta a medianoche (así siguen las apps viejas). «Ventas por producto/categoría» no agrupa por día: no la lleva.
+     */
+    private val DIA_DE_NEGOCIO = "&diaDeNegocio=1"
+
     suspend fun fetchSalesSummary(
         startDate: String,
         endDate: String,
@@ -141,7 +148,7 @@ class ReportsRepository @Inject constructor(
         endDate: String,
         rafaga: String? = null,
     ): Result<Triple<SalesSummaryReport?, List<PaymentMethodBreakdown>, List<HourlySales>>> = interpretar(
-        leer("$url/reports/sales-summary?startDate=$startDate&endDate=$endDate&groupBy=paymentMethod&reportType=hourlySum", rafaga),
+        leer("$url/reports/sales-summary?startDate=$startDate&endDate=$endDate&groupBy=paymentMethod&reportType=hourlySum$DIA_DE_NEGOCIO", rafaga),
         "resumen",
     ) { body ->
         leerResumenDeVentas(body)?.let { (summary, paymentMethods) ->
@@ -170,7 +177,7 @@ class ReportsRepository @Inject constructor(
         reportType: String,
         rafaga: String? = null,
     ): Result<List<PeriodSales>> = interpretar(
-        leer("$url/reports/sales-summary?startDate=$startDate&endDate=$endDate&reportType=$reportType", rafaga),
+        leer("$url/reports/sales-summary?startDate=$startDate&endDate=$endDate&reportType=$reportType$DIA_DE_NEGOCIO", rafaga),
         "ventas por periodo",
     ) { body ->
         val data = json.parseToJsonElement(body).jsonObject["data"]?.jsonObject ?: return@interpretar null
@@ -354,7 +361,8 @@ internal fun leerResumenDeVentas(body: String): Pair<SalesSummaryReport?, List<P
         // Una lista de ventas vacía también manda: no revivir las cargas de byPaymentMethod.
         val methods = data["salesByPaymentMethod"]?.takeUnless { it == kotlinx.serialization.json.JsonNull }
             ?: data["byPaymentMethod"]?.takeUnless { it == kotlinx.serialization.json.JsonNull }
-        val paymentMethods = methods?.jsonArray?.map { parsePaymentMethodBreakdown(it.jsonObject) } ?: emptyList()
+        val paymentMethods = methods?.jsonArray?.map { parsePaymentMethodBreakdown(it.jsonObject) }?.conTarjetasEnUnRenglon()
+            ?: emptyList()
         Pair(summary, paymentMethods)
     } catch (_: Exception) {
         null

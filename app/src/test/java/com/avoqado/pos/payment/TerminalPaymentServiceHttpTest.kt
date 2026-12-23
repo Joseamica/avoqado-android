@@ -115,6 +115,26 @@ class TerminalPaymentServiceHttpTest {
     private suspend fun charge() = service.sendPaymentToTerminal(terminalId = "t1", amountCents = 25)
 
     @Test
+    fun `P1 recupera la cuenta no cobrable desde el resultado de su misma solicitud`() = runBlocking {
+        pendientes = PendientesDeTarjeta.agregar(null, "pending", null, "{}")
+        enqueue(200, """{"status":"FAILED","inProgress":false,"failureCode":"REJECTED_ORDER_PAID","outcome":"NOT_CHARGED"}""")
+        val result = service.resolveOutcome("pending") as TerminalPaymentResult.Error
+        assertTrue(result.cuentaNoCobrable)
+        assertEquals("pending", result.requestId)
+        assertTrue(idsPendientes().isEmpty())
+    }
+
+    @Test
+    fun `P1 recupera la orden inexistente desde el rechazo de admision guardado`() = runBlocking {
+        pendientes = PendientesDeTarjeta.agregar(null, "pending", null, "{}")
+        enqueue(200, """{"status":"FAILED","inProgress":false,"failureCode":"REJECTED_ORDER_NOT_FOUND","outcome":"NOT_CHARGED"}""")
+        val result = service.resolveOutcome("pending") as TerminalPaymentResult.Error
+        assertTrue(result.cuentaNoCobrable)
+        assertTrue(result.cuentaInexistente)
+        assertTrue(idsPendientes().isEmpty())
+    }
+
+    @Test
     fun `legacy cancellation or rejected cancellation does not prove no charge`() = runBlocking {
         for (status in listOf("CANCELLED", "FAILED")) {
             pendientes = PendientesDeTarjeta.agregar(null, "pending", null, "{}")
@@ -816,6 +836,7 @@ class TerminalPaymentServiceHttpTest {
         val error = result as TerminalPaymentResult.Error
         assertTrue("el SERVIDOR no creó el cobro", error.noSeCreo)
         assertTrue("es la cuenta que cambió", error.cuentaCambio)
+        assertEquals("el 412 conserva el saldo numérico", 7950, error.remainingCents)
         assertTrue(error.message, error.message.startsWith("La cuenta AREA-80 cambió"))
         assertTrue("la llave se soltó", idsPendientes().isEmpty())
         assertEquals("no hay nada que consultar", 1, server.requestCount)
@@ -830,6 +851,7 @@ class TerminalPaymentServiceHttpTest {
         val error = result as TerminalPaymentResult.Error
         assertFalse("sin correlación no prueba nada de ésta", error.cuentaCambio)
         assertFalse(error.noSeCreo)
+        assertNull(error.remainingCents)
     }
 
     // MARK: - La sonda de terminales corre SOLA
@@ -912,6 +934,46 @@ class TerminalPaymentServiceHttpTest {
         assertEquals(listOf("t1"), (r as TerminalListResult.Success).terminals.map { it.terminalId })
         server.takeRequest()
         assertEquals("el reintento lleva el token del gerente", "tok-gerente", server.takeRequest().getHeader(ForbiddenInterceptor.PERMISSION_OVERRIDE_HEADER))
+    }
+
+    @Test
+    fun `D28 con el PIN el 503 de admision del reenvio se sigue reintentando con el MISMO requestId y cobra`() = runBlocking {
+        // hz:a3cf9914:D28: el reenvío con el PIN sale marcado (encabezado propio). El reintento de admisión del cobro lee su
+        // 503 igual que siempre: la marca no le cambia nada.
+        val gerente = object : com.avoqado.pos.core.data.network.ManagerOverrideCoordinator(mockk(relaxed = true)) {
+            override fun awaitToken(permission: String, rafaga: String?, vivo: () -> Boolean): String? = "tok-gerente"
+        }
+        val conOverride = TerminalPaymentService(
+            secureStorage,
+            OkHttpClient.Builder()
+                .addInterceptor(ForbiddenInterceptor(com.avoqado.pos.core.data.network.ErrorNotifier(), gerente))
+                .build(),
+        )
+        conOverride.baseUrl = service.baseUrl
+        val ids = mutableListOf<String>()
+        val tokens = mutableListOf<String?>()
+        server.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+            override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): MockResponse {
+                if (request.method == "GET") return MockResponse().setResponseCode(404)
+                ids += org.json.JSONObject(request.body.readUtf8()).getString("requestId")
+                tokens += request.getHeader(ForbiddenInterceptor.PERMISSION_OVERRIDE_HEADER)
+                return when (ids.size) {
+                    1 -> MockResponse().setResponseCode(403).setHeader("Content-Type", "application/json").setBody(
+                        """{"error":"Forbidden","message":"Permission 'payments:create' required","required":"payments:create","userRole":"WAITER","overridable":true}""",
+                    )
+                    2 -> MockResponse().setResponseCode(503)
+                        .setBody("""{"success":false,"code":"TERMINAL_PAYMENT_ADMISSION_RETRY","message":"Vuelve a intentarlo"}""")
+                    else -> MockResponse().setBody("""{"success":true,"status":"success","paymentId":"pay-1"}""")
+                }
+            }
+        }
+
+        val r = conOverride.sendPaymentToTerminal(terminalId = "t1", amountCents = 25)
+
+        assertTrue("$r", r is TerminalPaymentResult.Success)
+        assertEquals(3, ids.size)
+        assertEquals("los tres POST son el mismo cobro", 1, ids.toSet().size)
+        assertEquals(listOf(null, "tok-gerente"), tokens.take(2))
     }
     // ══════════════════════════════════════════════════════════════════════════════════════
     // La declaración del cajero, contra un SERVIDOR REAL. Las del ViewModel sustituyen el
@@ -1328,6 +1390,57 @@ class TerminalPaymentServiceHttpTest {
             }
         }
         assertEquals(2, server.requestCount)
+    }
+
+    /** hz:ea7cb746:D2 (Codex r2 #2): la terminal no tiene renglón de peso; la PAX corta el nombre a 16 letras: los
+     *  kilos van en la nota, que sale entera. */
+    @Test
+    fun `receipt HTTP carries the weight in the item note`() = runBlocking {
+        val pesado = com.avoqado.pos.printing.data.model.ReceiptItem("Arrachera", 1, 42000, 31500, weightSummary = "0.750 kg × $420.00/kg")
+        enqueue(200, "{}")
+        assertTrue(service.printReceiptOnTerminal("terminal-A", com.avoqado.pos.printing.data.model.ReceiptData(
+            orderNumber = "A-1", orderType = "En tienda", items = listOf(pesado, pesado.copy(note = "en trozos"),
+                pesado.copy(weightSummary = null, note = "sin hielo"), pesado.copy(weightSummary = null)),
+            subtotal = 31500, taxAmount = 0, total = 31500, venueName = "Negocio A")).isSuccess)
+        val items = org.json.JSONObject(requireNotNull(server.takeRequest(3, java.util.concurrent.TimeUnit.SECONDS)).body.readUtf8())
+            .getJSONObject("receipt").getJSONArray("items")
+        assertEquals(listOf("0.750 kg", "0.750 kg, en trozos", "sin hielo", ""), (0 until items.length()).map { items.getJSONObject(it).optString("note") })
+        assertEquals("Arrachera", items.getJSONObject(0).getString("name"))
+    }
+
+    /** hz:eee2741e:D2: la terminal no sabe de combos: las piezas van en la nota del combo y nunca como renglones de $0.00. */
+    @Test
+    fun `receipt HTTP carries the combo pieces in its note`() = runBlocking {
+        fun renglon(nombre: String, cents: Int) = com.avoqado.pos.printing.data.model.ReceiptItem(nombre, 1, cents, cents)
+        val pieza = renglon("Papas", 0).copy(isComboComponent = true)
+        enqueue(200, "{}")
+        service.printReceiptOnTerminal("terminal-A", com.avoqado.pos.printing.data.model.ReceiptData(orderNumber = "A-1", orderType = "En tienda",
+            items = listOf(renglon("Combo", 9000).copy(isComboHeader = true),
+                pieza.copy(name = "Hamburguesa", modifiers = listOf("Queso"), note = "sin cebolla"), pieza.copy(quantity = 2), renglon("Agua", 2000)),
+            subtotal = 11000, taxAmount = 0, total = 11000, venueName = "Negocio A"))
+        val items = org.json.JSONObject(requireNotNull(server.takeRequest(3, java.util.concurrent.TimeUnit.SECONDS)).body.readUtf8())
+            .getJSONObject("receipt").getJSONArray("items")
+        assertEquals(listOf("Combo|9000|1x Hamburguesa [Queso,\n       sin cebolla]\n       2x Papas", "Agua|2000|"), (0 until items.length()).map {
+            val i = items.getJSONObject(it); "${i.getString("name")}|${i.getInt("totalPrice")}|${i.optString("note")}" })
+        // La PAX sin actualizar imprime «      (nota)» de un jalón y corta a 32 letras: ningún renglón puede pasarse.
+        assertTrue("      (${items.getJSONObject(0).getString("note")})".lines().all { it.length <= 32 })
+    }
+
+    /** hz:eee2741e:D3: los nombres de los descuentos viajan a la terminal en centavos; sin ellos, la llave no existe. */
+    @Test
+    fun `receipt HTTP carries the discount names`() = runBlocking {
+        val base = com.avoqado.pos.printing.data.model.ReceiptData(orderNumber = "A-1", orderType = "En tienda", items = emptyList(),
+            subtotal = 12000, taxAmount = 0, discountAmount = 1500, total = 10500, venueName = "Negocio A")
+        fun enviado() = org.json.JSONObject(requireNotNull(server.takeRequest(3, java.util.concurrent.TimeUnit.SECONDS)).body.readUtf8())
+            .getJSONObject("receipt")
+        enqueue(200, "{}")
+        service.printReceiptOnTerminal("terminal-A",
+            base.copy(discounts = listOf(com.avoqado.pos.printing.receiptlayout.ReceiptDiscount("Martes 2x1", 1500))))
+        val uno = enviado().getJSONArray("discounts").getJSONObject(0)
+        assertEquals("Martes 2x1" to 1500L, uno.getString("name") to uno.getLong("amount"))
+        enqueue(200, "{}")
+        service.printReceiptOnTerminal("terminal-A", base)
+        assertFalse(enviado().has("discounts"))
     }
 
     @Test

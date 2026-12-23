@@ -62,6 +62,11 @@ import javax.inject.Singleton
         if (SolicitudesDeTarjeta.leer(raw).none { it.llave == llave && it.tipo == "GIFT_CARD_REDEEM" }) null
         else SolicitudesDeTarjeta.conPorTerminar(raw, llave, orderId, orderNumber, restanteCents)
     }
+    /** Ronda 1, C4: cambia sólo la foto de una venta nueva por recuperar/entregar, ANTES de reservarla o dejarla por recuperar. */
+    fun corregirFoto(llave: String, foto: String): Boolean = mutar { raw ->
+        if (SolicitudesDeTarjeta.leer(raw).none { it.llave == llave && it.tipo == "GIFT_CARD_REDEEM" && it.nuevaCuenta && it.orderId == null }) null
+        else SolicitudesDeTarjeta.conFoto(raw, llave, foto)
+    }
     fun dejarPorRecuperar(llave: String): Boolean = mutar { raw ->
         if (SolicitudesDeTarjeta.leer(raw).none { it.llave == llave && it.tipo == "GIFT_CARD_REDEEM" && it.nuevaCuenta && it.orderId == null }) null
         else SolicitudesDeTarjeta.conPorRecuperar(raw, llave)

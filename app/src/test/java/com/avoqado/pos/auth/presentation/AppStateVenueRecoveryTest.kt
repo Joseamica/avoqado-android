@@ -174,6 +174,21 @@ class AppStateVenueRecoveryTest {
         assertEquals(null, pantalla.venueLogoUrl.value)
     }
 
+    // hz:52819893:D4: el aviso del cambio vive en memoria mientras la app siga abierta; a quien entra después no se le pide.
+    @Test
+    fun `cerrar sesion olvida los cambios por entregar de las mesas`() = runTest {
+        val avisos = com.avoqado.pos.payment.presentation.AvisosDeCambioDeMesa().apply {
+            anotar("venue-atole", "orden-1", com.avoqado.pos.payment.presentation.PaymentFlowViewModel.CambioDeMesa("p-1", 1_000, 4_000, 5_000))
+        }
+        val appState = createAppState(true, {}, {}, {}, onOutboxStart = {}, avisosDeCambio = avisos)
+        advanceUntilIdle()
+
+        appState.onLogout()
+        advanceUntilIdle()
+
+        assertTrue(avisos.leer("venue-atole", "orden-1").isEmpty())
+    }
+
     @Test
     fun `logout detiene inventory sync sin bloquear por trabajo durable separado`() = runTest {
         val events = mutableListOf<String>()
@@ -234,6 +249,192 @@ class AppStateVenueRecoveryTest {
         advanceTimeBy(1100)
         runCurrent()
         assertEquals(initial + 1, refreshes)
+    }
+
+    // ── hz:1f4cd856:D1: al entrar otra persona la pantalla se rehace aunque muera la ventana que pidió el cambio («×», otro tamaño de
+    //    ventana, el candado). Si no, quien entra cobra la venta que dejó la anterior y sale a nombre equivocado. ──
+
+    @Test
+    fun `P1 si entra otra persona la pantalla se rehace sin que nadie llame a refreshTabs`() = runTest {
+        var persona = "ana"
+        val generacion = MutableStateFlow(1L)
+        val appState = createAppState(
+            true, {}, {}, {}, onOutboxStart = {},
+            configurarSesion = { every { userId } answers { persona }; every { generacionDeSesion } returns generacion },
+        )
+        advanceUntilIdle()
+        val deAna = appState.mainNavigation.value.contentKey
+
+        generacion.value = 2L // Ana sigue siendo quien está (p. ej. su propio PIN): su venta no se borra
+        advanceUntilIdle()
+        assertEquals(deAna, appState.mainNavigation.value.contentKey)
+
+        persona = "luis"
+        generacion.value = 3L
+        advanceUntilIdle()
+        val deLuis = appState.mainNavigation.value.contentKey
+        org.junit.Assert.assertNotEquals(deAna, deLuis)
+
+        generacion.value = 4L
+        advanceUntilIdle()
+        assertEquals("una sola vez por persona", deLuis, appState.mainNavigation.value.contentKey)
+    }
+
+    // ── hz:83064746:D6: «Más › Cambiar usuario» con tu PROPIO PIN rehacía la pantalla y borraba la venta que traías. ──
+
+    @Test
+    fun `D6 tu propio PIN conserva la venta y otra persona, sucursal o permisos la rehacen`() = runTest {
+        var persona = "ana"
+        var sucursal = "venue-1"
+        var permisos = listOf("orders:create")
+        var reservas = false
+        val appState = createAppState(
+            true, {}, {}, {}, onOutboxStart = {},
+            configurarSesion = {
+                every { userId } answers { persona }
+                every { venueId } answers { sucursal }
+                every { venuePermissions } answers { permisos }
+                every { reservationsEnabled } answers { reservas }
+            },
+        )
+        advanceUntilIdle()
+        fun llave() = appState.mainNavigation.value.contentKey
+        fun rehecha(porque: String, cambio: () -> Unit) {
+            val antes = llave()
+            cambio()
+            appState.refreshTabsSiCambio()
+            advanceUntilIdle()
+            org.junit.Assert.assertNotEquals(porque, antes, llave())
+        }
+
+        val deAna = llave()
+        appState.refreshTabsSiCambio() // Ana volvió a poner su propio PIN
+        advanceUntilIdle()
+        assertEquals(deAna, llave())
+
+        rehecha("otra persona") { persona = "luis" }
+        rehecha("otra sucursal") { sucursal = "venue-2" }
+        rehecha("otros permisos") { permisos = listOf("orders:create", "payments:create") }
+        rehecha("se activaron las reservas") { reservas = true }
+    }
+
+    // ── hz:e218a244:D1: si entra OTRA persona, la venta a medias se guarda ANTES de rehacer la pantalla (que destruye el carrito). ──
+
+    @Test
+    fun `D1 otra persona guarda la venta antes de rehacer y avisa, tu propio PIN y otra sucursal no`() = runTest {
+        var persona = "ana"
+        var sucursal = "venue-1"
+        val guardadas = mutableListOf<String>()
+        val appState = createAppState(
+            true, {}, {}, {}, onOutboxStart = {},
+            configurarSesion = {
+                every { userId } answers { persona }
+                every { venueId } answers { sucursal }
+            },
+        )
+        advanceUntilIdle()
+        val aviso = "La venta de $115.00 que estaba en «Cobrar» quedó en «Carritos guardados»."
+        // Lo que hace la pestaña «Cobrar» al pintarse. La llave todavía no cambia cuando se guarda: el carrito sigue vivo.
+        fun anotar() = appState.anotarCarritoDeCobrar(Any(), guardar = { guardadas += "${persona}@${appState.mainNavigation.value.contentKey}"; aviso })
+        anotar()
+        val deAna = appState.mainNavigation.value.contentKey
+
+        appState.refreshTabsSiCambio() // Ana pone su propio PIN
+        advanceUntilIdle()
+        assertEquals(emptyList<String>(), guardadas)
+        assertEquals(null, appState.avisoAlCambiarDePersona.value)
+
+        persona = "luis"
+        appState.refreshTabsSiCambio()
+        advanceUntilIdle()
+        assertEquals(listOf("luis@$deAna"), guardadas)
+        assertEquals(aviso, appState.avisoAlCambiarDePersona.value)
+        org.junit.Assert.assertNotEquals(deAna, appState.mainNavigation.value.contentKey)
+
+        // Codex r2 #2: el segundo refresco del candado (misma persona, otros permisos) no borra el aviso que no ha visto.
+        appState.refreshTabs()
+        advanceUntilIdle()
+        assertEquals(aviso, appState.avisoAlCambiarDePersona.value)
+
+        // Codex r1 #1: el carrito anotado era el de la pantalla que se fue; si la nueva no pinta «Cobrar», no hay qué guardar.
+        // Codex r1 #2: el aviso es sólo de ese relevo: el siguiente lo quita (o pone el suyo).
+        persona = "eva"
+        appState.refreshTabsSiCambio()
+        advanceUntilIdle()
+        assertEquals(1, guardadas.size)
+        assertEquals(null, appState.avisoAlCambiarDePersona.value)
+
+        // Otra persona Y otra sucursal: la venta se termina a propósito (su cliente es de la sucursal anterior), no se guarda aquí.
+        anotar()
+        persona = "rosa"
+        sucursal = "venue-2"
+        appState.refreshTabsSiCambio()
+        advanceUntilIdle()
+        assertEquals(1, guardadas.size)
+    }
+
+    @Test
+    fun `D1 un inicio de sesion olvida el carrito y el aviso de la sesion anterior`() = runTest {
+        var persona = "ana"
+        val guardadas = mutableListOf<String>()
+        val appState = createAppState(
+            true, {}, {}, {}, onOutboxStart = {},
+            configurarSesion = { every { userId } answers { persona } },
+        )
+        advanceUntilIdle()
+        appState.anotarCarritoDeCobrar(Any(), guardar = { guardadas += "vieja"; "aviso viejo" })
+
+        persona = "luis"
+        appState.onLoginSuccess()
+        advanceUntilIdle()
+
+        assertEquals(emptyList<String>(), guardadas)
+        assertEquals(null, appState.carritoDeCobrar)
+        assertEquals(null, appState.avisoAlCambiarDePersona.value)
+    }
+
+    @Test
+    fun `D1 la pantalla que se desmonta suelta su carrito y nunca el de la pantalla nueva`() = runTest {
+        val appState = createAppState(true, {}, {}, {}, onOutboxStart = {})
+        advanceUntilIdle()
+        val vieja = Any()
+        val nueva = Any()
+        appState.anotarCarritoDeCobrar(vieja, guardar = { "vieja" })
+        appState.anotarCarritoDeCobrar(nueva, guardar = { "nueva" })
+
+        appState.soltarCarritoDeCobrar(vieja) // la pantalla vieja se desmonta después de que la nueva anotó el suyo
+        assertEquals(nueva, appState.carritoDeCobrar?.first)
+
+        appState.soltarCarritoDeCobrar(nueva) // cambio de modo: la pantalla se va sin rehacer por refreshTabs (Codex r2 #1)
+        assertEquals(null, appState.carritoDeCobrar)
+
+        // Lo que frena «Cambiar usuario» viene del carrito anotado; sin carrito, nada.
+        appState.anotarCarritoDeCobrar(nueva, { null }, { "cobro parcial" })
+        assertEquals("cobro parcial", appState.motivoParaNoCambiarUsuario())
+        appState.soltarCarritoDeCobrar(nueva)
+        assertEquals(null, appState.motivoParaNoCambiarUsuario())
+    }
+
+    @Test
+    fun `una sesion que se cierra no rehace la pantalla`() = runTest {
+        var dentro = true
+        val generacion = MutableStateFlow(1L)
+        val appState = createAppState(
+            true, {}, {}, {}, onOutboxStart = {},
+            configurarSesion = {
+                every { isLoggedIn } answers { dentro }
+                every { userId } answers { if (dentro) "ana" else null }
+                every { generacionDeSesion } returns generacion
+            },
+        )
+        advanceUntilIdle()
+        val antes = appState.mainNavigation.value.contentKey
+
+        dentro = false
+        generacion.value = 2L
+        advanceUntilIdle()
+
+        assertEquals(antes, appState.mainNavigation.value.contentKey)
     }
 
     // ── D17 (hz:248b195b:D17): al arrancar o iniciar sesión, `/settings` (hasta 30 s con red lenta) terminaba en refreshTabs(),
@@ -701,24 +902,6 @@ class AppStateVenueRecoveryTest {
         org.junit.Assert.assertTrue("esperaba el aviso de pendientes, llegó «$aviso»", aviso.contains("1 operación offline"))
     }
 
-    @Test
-    fun `cerrar sesion se bloquea con llegadas del kiosco pendientes`() = runTest {
-        var cerro = false
-        val appState = createAppState(
-            true, {}, {}, {}, onOutboxStart = {},
-            configurarSesion = { every { clearSession() } answers { cerro = true } },
-            llegadasDelKiosco = 1,
-        )
-        advanceUntilIdle()
-
-        appState.onLogout()
-        advanceUntilIdle()
-
-        org.junit.Assert.assertFalse(cerro)
-        val aviso = appState.sessionGuardMessage.value.orEmpty()
-        org.junit.Assert.assertTrue("esperaba el aviso de pendientes, llegó «$aviso»", aviso.contains("1 operación offline"))
-    }
-
     /** D34: el freno se queda, pero a un mesero no se le dice «resuélvela»: no puede «Marcar resuelta». */
     @Test
     fun `P1 un mesero con un cobro rechazado no cierra sesion y el aviso le dice que entre un gerente`() = runTest {
@@ -966,7 +1149,6 @@ class AppStateVenueRecoveryTest {
         configurarSesion: SecureStorage.() -> Unit = {},
         storageReal: SecureStorage? = null,
         resolverReal: com.avoqado.pos.giftcards.data.ResolutorDeSolicitudesDeTarjeta? = null,
-        llegadasDelKiosco: Int = 0,
         movimientosDeCaja: Int = 0,
         /** D40: se llama cada vez que `AppState` pide recontar la cola del cajón. */
         alRecontarCaja: () -> Unit = {},
@@ -987,12 +1169,14 @@ class AppStateVenueRecoveryTest {
         cobrosEnMaquina: Int = 0,
         /** D17: si viene, el arranque espera aquí (renovación del token) antes de pedir `/settings`. */
         reparacion: kotlinx.coroutines.CompletableDeferred<Unit>? = null,
+        avisosDeCambio: com.avoqado.pos.payment.presentation.AvisosDeCambioDeMesa? = null,
     ): AppState {
         val secureStorage = storageReal ?: mockk<SecureStorage>(relaxed = true) {
             every { isLoggedIn } returns true
             every { venueId } returns "venue-atole"
             every { reservationsEnabled } returns false
             every { this@mockk.sessionInvalidated } returns sessionInvalidated
+            every { generacionDeSesion } returns MutableStateFlow(0L)
             // D4: por defecto nadie entra ni sale a media prueba (la sesión sigue siendo la de su sello).
             every { siSigueLaGeneracion(any(), any()) } answers { secondArg<() -> Unit>().invoke(); true }
             every { clearSessionSiSigueLaGeneracion(any()) } answers { clearSession(); true }
@@ -1022,7 +1206,6 @@ class AppStateVenueRecoveryTest {
         }
         val reservationRepository = mockk<ReservationRepository>(relaxed = true) {
             every { quarantinedCount } returns MutableStateFlow(0)
-            coEvery { pendingKioskArrivals(any()) } returns llegadasDelKiosco
         }
         val posModeManager = mockk<PosModeManager>(relaxed = true) {
             every { currentMode } returns modo
@@ -1075,6 +1258,7 @@ class AppStateVenueRecoveryTest {
             cobrosEnMaquinaDao = mockk<com.avoqado.pos.maquina.CobroEnMaquinaDao> {
                 coEvery { pendientes(any()) } returns cobrosEnMaquina
             },
+            avisosDeCambioDeMesa = avisosDeCambio,
         )
         if (resolverReal == null) return plantilla
         // La fábrica generada ejecuta también la inyección de miembros de Hilt.
@@ -1141,10 +1325,15 @@ class AppStateVenueRecoveryTest {
         }
         val appState = createAppState(repairResult = true, onRepair = {}, onPaymentStart = {}, onInventoryStart = {}, onOutboxStart = {}, printConfigRepository = printConfig)
         appState.transporteLan = transporte
+        val guardadas = MutableStateFlow(emptyList<com.avoqado.pos.printing.data.model.SavedPrinter>())
+        appState.printerService = mockk { every { savedPrinters } returns guardadas }
 
         // Con tope: si la banda nunca llega al texto esperado, la prueba falla en vez de colgar la corrida entera.
         runBlocking {
             withTimeout(10_000) {
+                // hz:74e85c6b:D2: sin ninguna impresora no salen en papel: la banda no lo dice.
+                assertEquals(null, kotlinx.coroutines.withTimeoutOrNull(500) { appState.avisoDeCocinaSinRed.first { it != null } })
+                guardadas.value = listOf(com.avoqado.pos.printing.data.model.SavedPrinter(id = "r", name = "Recibos", connectionType = "wifi", address = "192.168.1.60", roles = listOf("receipt")))
                 assertEquals("Las comandas de Barra salen en papel si la pantalla no contesta", appState.avisoDeCocinaSinRed.first { it != null })
                 receptorActivo.value = true
                 assertEquals(null, appState.avisoDeCocinaSinRed.first { it == null })

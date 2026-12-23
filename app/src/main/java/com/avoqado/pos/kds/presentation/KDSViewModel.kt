@@ -23,13 +23,18 @@ import com.avoqado.pos.kds.domain.KDSOrder
 import com.avoqado.pos.kds.domain.KdsTicketLocal
 import com.avoqado.pos.kds.domain.TextosDeCocina
 import com.avoqado.pos.kds.domain.avisoDeFallo
+import com.avoqado.pos.kds.domain.comoLlegoTarde
+import com.avoqado.pos.kds.domain.enEsperaDeLiberar
 import com.avoqado.pos.kds.domain.esLocal
+import com.avoqado.pos.kds.domain.seTerminaAqui
 import com.avoqado.pos.kds.domain.sinTerminadasEnCocina
 import com.avoqado.pos.kds.domain.esSinRed
 import com.avoqado.pos.kds.domain.estacionElegida
 import com.avoqado.pos.kds.domain.estacionesParaElegir
 import com.avoqado.pos.kds.domain.estadoDeCasilla
 import com.avoqado.pos.kds.domain.idsParaMarcarTodas
+import com.avoqado.pos.kds.domain.foliosLocalesCerrados
+import com.avoqado.pos.kds.domain.foliosPorPreguntar
 import com.avoqado.pos.kds.domain.juntarPorFolio
 import com.avoqado.pos.printing.data.ComandaPrinter
 import com.avoqado.pos.printing.data.EstadoDeComanda
@@ -60,6 +65,9 @@ private const val TAG = "🍳 KDS-VM"
 
 /** M4: ventana en la que un LISTO recién confirmado protege su comanda de un sondeo viejo que la traiga de vuelta. */
 private const val VENTANA_BUMP_RECIENTE_MS = 15_000L
+
+/** hz:74e85c6b:D2: las comandas atrasadas llegan en montón: suena la primera, y otra vez si siguen llegando pasado este tiempo. */
+private const val ENTRE_SONIDOS_DE_TARDIAS_MS = 10_000L
 
 /** Ajustes de ESTA tablet (se guardan en [KdsPrefs]). «Auto-completar» se quitó: nadie cierra por tiempo (spec §7). */
 data class KDSSettings(
@@ -123,6 +131,10 @@ class KDSViewModel @Inject constructor(
     private var boardOffset = 0
     fun nextBoardPage() { _boardPaging.value.nextOffset?.let { boardOffset = it; viewModelScope.launch { refrescarTablero() } } }
     fun previousBoardPage() { boardOffset = maxOf(0, _boardPaging.value.offset - 100); viewModelScope.launch { refrescarTablero() } }
+
+    /** El plan que trae la pantalla de cocina, con el nombre que manda el servidor. */
+    val planDeCocina: String get() = planManager.requiredTierLabel("KITCHEN_DISPLAY") ?: "Pro"
+    val tierDeCocina: com.avoqado.pos.core.domain.PlanTier? get() = planManager.requiredTier("KITCHEN_DISPLAY")
 
     // MARK: - Estado
 
@@ -221,6 +233,12 @@ class KDSViewModel @Inject constructor(
 
     /** M4: ids marcados LISTO hace poco → cuándo. Ver `bumpsVigentes()`. */
     private val bumpsRecientes = mutableMapOf<String, Long>()
+    /**
+     * hz:6ee38407:D2 N6: comandas que ESTA pantalla terminó → la revisión de cada fila al quedar Listo (la de la respuesta, o la
+     * que se mandó si no vino). Si una lectura la trae con una revisión más nueva, otra pantalla la deshizo: la protección de M4
+     * ya no la esconde.
+     */
+    private val revisionesDeTerminar = mutableMapOf<String, Map<String, Int>>()
 
     // Etapa 3 del KDS (3.5, D9): las dos fuentes de la mezcla por folio.
     private var delServidor: List<KDSOrder> = emptyList()
@@ -238,6 +256,21 @@ class KDSViewModel @Inject constructor(
     /** Codex 3.6 (#2): la estación de la que viene [delServidor] (lectura buena o foto del aparato); `null` = nada todavía. */
     private var estacionDelServidor: String? = null
     private var locales: List<KdsTicketLocal> = emptyList()
+    /**
+     * hz:74e85c6b:D2: las tarjetas que llegaron tarde por el WiFi, por folio, mientras la app siga abierta: su hora y su letrero pasan a la copia
+     * del SERVIDOR ([comoLlegoTarde]). Sólo las que aquí se vieron primero por el WiFi: la que ya estaba por internet no llegó tarde.
+     */
+    private val tardias = mutableMapOf<String, KDSOrder>()
+    private var sonoUnaTardia: Job? = null
+    /**
+     * hz:74e85c6b:D2 (Codex código r1 #8): las que acaban de llegar tarde, con tiempos y sin leer todavía qué le falta a cada una AQUÍ, por folio →
+     * si suenan al aparecer. Su cancelación o su «Listo» pudieron llegar antes que ellas: no se enseñan ni suenan hasta saberlo.
+     */
+    private val porLeer = mutableMapOf<String, Boolean>()
+    /** hz:74e85c6b:D2: folios de un solo «Listo» que esta pantalla terminó con internet: si su copia llega después por el WiFi, no reviven. */
+    private val terminadasEnLinea = mutableSetOf<String>()
+    /** hz:6ee38407:D4 (Codex r1 #4): desde qué copia sigue la pregunta de folios en la próxima vuelta. */
+    private var inicioDeFolios = 0
     private var localesJob: Job? = null
     private var estacionObservada: String? = null
     /** Sólo mientras `mientrasSeVe()` corre: el receptor NO puede acusar con la pantalla cerrada (D8). */
@@ -295,7 +328,7 @@ class KDSViewModel @Inject constructor(
                     // abierto; sin esto «Liberar» no aparecía hasta reabrir la pantalla.
                     kdsRepository.venueIdActual()?.let { preparationRepository?.refreshCapabilities(it) }
                     refrescar()
-                } else refrescarTablero()
+                } else refrescarTablero(conCerradas = true)
                 fetchCanalesReparto()
             }
         } finally {
@@ -323,7 +356,7 @@ class KDSViewModel @Inject constructor(
         sincronizarReceptor()
     }
 
-    /** Relee la config (cache-first), decide qué enseñar y, si es tablero, trae sus comandas. */
+    /** Relee la config (cache-first), decide qué enseñar y, si es tablero, trae sus comandas (con los folios cerrados, #7). */
     internal suspend fun refrescar() {
         val venueId = kdsRepository.venueIdActual() ?: return
         // Cache-first: primero lo que el aparato ya sabe, sin esperar a la red…
@@ -338,7 +371,7 @@ class KDSViewModel @Inject constructor(
         // En el tablero sólo el fetch de comandas decide si hay red (abajo); fuera de él, si nunca vio la config
         // (`version` vacía = sin red desde que se instaló: se dice, en vez de afirmar que no hay estaciones).
         if (_vista.value !is VistaDeCocina.Tablero) _sinConexion.value = _config.value.version.isEmpty()
-        refrescarTablero()
+        refrescarTablero(conCerradas = true)
     }
 
     private fun vistaPara(guardada: String?): VistaDeCocina {
@@ -360,7 +393,11 @@ class KDSViewModel @Inject constructor(
         return if (elegida.hasKitchenDisplay) VistaDeCocina.Tablero(elegida, estado) else VistaDeCocina.SinPantalla(elegida, estado)
     }
 
-    private suspend fun refrescarTablero() {
+    /**
+     * @param conCerradas hz:6ee38407:D2 #7: la primera lectura de cada vuelta del sondeo (en la página que se esté viendo) pide los
+     * folios que la cocina cerró; cambiar de página o releer tras una acción no (le cuestan al SERVIDOR).
+     */
+    private suspend fun refrescarTablero(conCerradas: Boolean = false) {
         val tablero = _vista.value as? VistaDeCocina.Tablero ?: return
         val venueId = kdsRepository.venueIdActual()
         if (estacionDelServidor != tablero.estacion.id) {
@@ -373,7 +410,12 @@ class KDSViewModel @Inject constructor(
         }
         val requestedOffset = boardOffset
         _boardPaging.value = _boardPaging.value.copy(loading = true)
-        val lectura = kdsRepository.fetchBoardPage(tablero.estacion.id, requestedOffset)
+        // hz:6ee38407:D4: en la vuelta del sondeo pregunta por sus copias del WiFi que el SERVIDOR no le devolvió la última vez; en la
+        // primera lectura de la estación, por todas (Codex r1 #3). Va rotando por si son más de las que caben (r1 #4).
+        val devueltas = if (estacionDelServidor == tablero.estacion.id) delServidor else emptyList()
+        val folios = if (conCerradas) foliosPorPreguntar(locales, devueltas, inicioDeFolios) else emptyList()
+        inicioDeFolios += folios.size
+        val lectura = kdsRepository.fetchBoardPage(tablero.estacion.id, requestedOffset, conCerradas, folios)
         // Codex 3.6 (#7): si mientras tanto eligieron OTRA estación (o cambió la sucursal), esta respuesta es de la anterior:
         // no se pinta bajo el encabezado nuevo, ni se guarda como su foto, ni retira copias locales. La nueva trae la suya.
         val sigue = (_vista.value as? VistaDeCocina.Tablero)?.estacion?.id == tablero.estacion.id &&
@@ -388,9 +430,14 @@ class KDSViewModel @Inject constructor(
                 // M4: un sondeo que arrancó ANTES de un LISTO puede traer todavía esa comanda — se ignora mientras
                 // el bump está en vuelo, o hasta que el servidor confirme que ya no la manda.
                 olvidarBumpsConfirmadosPorElServidor(nuevas)
+                soltarTerminadasQueRegresaron(nuevas)
+                terminadasEnLinea -= nuevas.filterNot { it.id in bumpsVigentes() }.mapNotNull { it.sourceKey }.toSet() // la regresaron
                 val antes = delServidor
                 delServidor = nuevas
                 estacionDelServidor = tablero.estacion.id
+                // hz:6ee38407:D2 regla D: otra pantalla terminó una comanda que aquí sólo estaba por el WiFi: no se vuelve a pintar.
+                val cerradas = foliosLocalesCerrados(locales, page.cerradasRecientes)
+                if (cerradas.isNotEmpty()) locales = locales.filterNot { it.sourceKey in cerradas }
                 guardarFoto()
                 publicar(desdeServidor = true)
                 // Después de publicar: la cocina ve el pedido primero, el papel sale enseguida.
@@ -400,7 +447,11 @@ class KDSViewModel @Inject constructor(
                 // I1 (revisión T8): también los de la lectura ANTERIOR — si la copia del WiFi llegó después de la lectura
                 // que traía su folio y se terminó antes de la siguiente, un folio que el servidor devolvía y ya no devuelve
                 // está terminado. (El tope de 100 sólo deja fuera folios viejos, cuyas copias ya se retiraron.)
-                ticketsLocales.retirarPendientes((antes + nuevas).mapNotNull { it.sourceKey }.toSet())
+                // R3-5: los folios cerrados se borran del disco POR FOLIO, aunque su copia del WiFi todavía no haya salido del disco
+                // (si sale después, Room ya no la tiene).
+                // «Un solo jefe»: un reenvío por WiFi de un folio cerrado puede volver a aparecer hasta la siguiente lectura buena,
+                // que lo vuelve a borrar (aceptado; D4).
+                ticketsLocales.retirarPendientes((antes + nuevas).mapNotNull { it.sourceKey }.toSet() + page.cerradasRecientes)
             },
             onFailure = { e ->
                 boardOffset = _boardPaging.value.offset
@@ -424,36 +475,47 @@ class KDSViewModel @Inject constructor(
     }
 
     /**
-     * Codex 3.6 (#2): la foto del aparato = lo que la pantalla muestra del servidor: lo último que devolvió, menos los LISTO
-     * en vuelo o recién confirmados (M4). Una comanda terminada en línea que regresara de la foto al reabrir sin internet, la
-     * cocina la volvería a preparar. Se reescribe en cada lectura buena y al confirmar un LISTO.
+     * Codex 3.6 (#2) y hz:128dcac1:D1 «B» (founder, 29-nov): la foto del aparato para abrir sin internet es EXACTAMENTE lo último que
+     * devolvió el SERVIDOR, sin restar nada que la tablet crea terminado: se escribe sólo en cada lectura buena. Los botones no la
+     * tocan; tras su 200 se relee el tablero en seguida, y esa lectura la deja al día. Aceptado: si la tablet se reinicia sin red
+     * entre el 200 y esa lectura (~1 s), la comanda se vuelve a ver y la cocina la vuelve a marcar; nunca se pierde una.
      */
     private fun guardarFoto() {
         val estacion = estacionDelServidor ?: return
         val venueId = kdsRepository.venueIdActual() ?: return
-        val enVuelo = bumpsVigentes()
-        prefs.guardarFoto(venueId, estacion, delServidor.filterNot { it.id in enVuelo })
+        prefs.guardarFoto(venueId, estacion, delServidor)
     }
 
     /**
-     * D9: `servidor ∪ locales` por folio, menos los bumps en vuelo (M4). Suena sólo si ya hubo un tablero base y [sonar]
-     * (la primera lectura de Room de cada apertura es parte de la base, M2).
+     * D9: `servidor ∪ locales` por folio, menos los bumps en vuelo (M4). Lo del SERVIDOR suena sólo si ya hubo un tablero base; lo que
+     * llega por el WiFi, desde la segunda lectura de Room de cada apertura (la primera es parte de la base, M2), aunque el SERVIDOR siga
+     * sin contestar (hz:74e85c6b:D2: mudo, tarda hasta 30 s y las atrasadas llegan antes).
      */
-    private fun publicar(desdeServidor: Boolean, sonar: Boolean = true) {
-        val todas = juntarPorFolio(delServidor, locales).filterNot { it.id in bumpsVigentes() }
-        val juntas = sinTerminadasEnCocina(todas, capacidadesDePreparacion()).filterNot {
+    private fun publicar(desdeServidor: Boolean, sonar: Boolean = hasLoadedFromAPI) {
+        val servidor = delServidor.map { c -> tardias[c.sourceKey]?.let(c::comoLlegoTarde) ?: c }
+        val todas = juntarPorFolio(servidor, locales.filterNot { it.sourceKey in terminadasEnLinea }).filterNot { it.id in bumpsVigentes() }
+        todas.filter { esLocal(it.id) && it.conTardias() }.forEach { tardias[it.sourceKey!!] = it }
+        // hz:74e85c6b:D2 (Codex código r2 #9 y r3 #5): qué le falta a cada producto lo dice lo guardado aquí. Mientras se lee, la que ya se ve se
+        // queda como está: con lo que dicen el SERVIDOR o la caja, uno ya cancelado reaparecía un instante y una reabierta aquí se quitaba.
+        fun seLee(c: KDSOrder) = preparationRepository != null && c.preparationVersion == 1 && c.items.any { it.preparation != null }
+        val aLaVista = _comandas.value.associateBy { it.sourceKey ?: it.id }
+        val juntas = sinTerminadasEnCocina(todas.map { c -> aLaVista[c.sourceKey ?: c.id]?.takeIf { seLee(c) } ?: c }, capacidadesDePreparacion()).filterNot {
             // Codex r6 #3: antes de la primera proyección de ESTA estación no se sabe cuáles terminó la cocina, sin depender de que ya
             // se hayan leído las capacidades guardadas.
             it.id in ocultasPorTerminadas || (!proyeccionLeida && preparationRepository != null && it.preparationVersion == 1)
         }
         // Codex r7 #2: el sonido se decide aquí con lo que dice el servidor (también las comandas con tiempos que todavía esperan su
         // proyección), no después: una actualización silenciosa que se cruzara ya no puede comérselo.
-        val porSonar = sinTerminadasEnCocina(todas, capacidadesDePreparacion()).filterNot { it.id in ocultasPorTerminadas }
-        val claves = porSonar.map { it.sourceKey ?: it.id }.toSet()
-        if (sonar && hasLoadedFromAPI && (claves - previousOrderIds).isNotEmpty()) playNotificationSound()
-        previousOrderIds = claves
+        // Excepto las que llegaron tarde: ésas las decide lo guardado aquí ([porLeer]), también si venían terminadas y aquí las reabrieron.
+        val porSonar = (sinTerminadasEnCocina(todas, capacidadesDePreparacion()) + todas.filter { it.conTardias() }).distinctBy { it.id }
+            .filterNot { it.id in ocultasPorTerminadas }
+        val (sinLeer, listas) = porSonar.filterNot { (it.sourceKey ?: it.id) in previousOrderIds }
+            .partition { c -> seLee(c) && c.conTardias() && c.sourceKey !in aLaVista }
+        sinLeer.forEach { porLeer.putIfAbsent(it.sourceKey ?: it.id, sonar) }
+        if (sonar) suenan(listas)
+        previousOrderIds = porSonar.map { it.sourceKey ?: it.id }.toSet()
         if (desdeServidor) hasLoadedFromAPI = true
-        _comandas.value = juntas
+        _comandas.value = juntas.filterNot { (it.sourceKey ?: it.id) in porLeer }
         val epoch = ++preparationEpoch
         val venueId = kdsRepository.venueIdActual() ?: return
         val repository = preparationRepository ?: return
@@ -462,8 +524,9 @@ class KDSViewModel @Inject constructor(
             if (epoch != preparationEpoch || kdsRepository.venueIdActual() != venueId) return@launch
             val raw = todas.flatMap { order -> if (order.preparationVersion == 1)
                 order.items.mapNotNull { item -> preparationLine(order, item) } else emptyList() }
-            preparationDelivery?.setDisplayedKeys(venueId, if (pantallaVisible) raw.map { it.stableKey }.toSet() else emptySet())
-            if (raw.isEmpty()) return@launch
+            // Lo que se le contesta a la caja («ya lo enseño»): hasta que lo guardado aquí está pintado, también lo que la cocina ya terminó.
+            fun seEnsenan() = preparationDelivery?.setDisplayedKeys(venueId, if (pantallaVisible) raw.map { it.stableKey }.toSet() else emptySet())
+            if (raw.isEmpty()) { seEnsenan(); return@launch }
             val projected = raw.chunked(100).flatMap { repository.merge(venueId, it, acceptBaseline = desdeServidor) }.associateBy { it.stableKey }
             val pending = repository.pendingKeys(venueId, projected.values.toList())
             if (epoch != preparationEpoch || kdsRepository.venueIdActual() != venueId) return@launch
@@ -471,13 +534,14 @@ class KDSViewModel @Inject constructor(
             val proyectadas = todas.map { order -> order.copy(items = order.items.map { item ->
                 val baseline = preparationLine(order, item)
                 val row = baseline?.let { projected[it.stableKey] }
-                if (row == null) item else item.copy(preparation = row.preparation,
+                if (row == null) item else item.copy(quantity = row.quantity, preparation = row.preparation,
                     preparationRevision = row.preparationRevision, pendingPreparation = row.stableKey in pending)
             }) }
             val visibles = sinTerminadasEnCocina(proyectadas, capacidadesDePreparacion())
             ocultasPorTerminadas = (proyectadas.map { it.id }.toSet() - visibles.map { it.id }.toSet())
             proyeccionLeida = true
-            _comandas.value = visibles
+            aparecen(visibles)
+            seEnsenan()
             // QA del conjunto (20-nov): con el tablero leyéndose bien, un «Sin conexión» viejo del repositorio no se vuelve a pintar.
             repository.notice.value?.takeUnless { it.esSinConexion() && !_sinConexion.value }
                 ?.let { _aviso.value = AvisoDeCocina(it, esError = false) }
@@ -486,14 +550,28 @@ class KDSViewModel @Inject constructor(
                 if (epoch == preparationEpoch) {
                     preparationDelivery?.setDisplayedKeys(null, emptySet())
                     // Sin la proyección, la cocina ve lo que dice el servidor (nunca se queda sin las comandas con tiempos).
-                    _comandas.value = sinTerminadasEnCocina(todas, capacidadesDePreparacion())
+                    aparecen(sinTerminadasEnCocina(todas, capacidadesDePreparacion()))
                     _aviso.value = AvisoDeCocina(e.message ?: "No se pudo recuperar la preparación guardada", esError = true)
                 }
             }
         }
     }
 
+    private fun aparecen(visibles: List<KDSOrder>) {
+        _comandas.value = visibles
+        suenan(visibles.filter { porLeer[it.sourceKey ?: it.id] == true })
+        porLeer.clear()
+    }
+
+    /** Las que llegan tarde llegan juntas: suena la primera, y las demás hasta pasados [ENTRE_SONIDOS_DE_TARDIAS_MS]. */
+    private fun suenan(nuevas: List<KDSOrder>) {
+        if (nuevas.isEmpty() || nuevas.all { it.conTardias() } && sonoUnaTardia?.isActive == true) return
+        playNotificationSound()
+        if (nuevas.any { it.conTardias() }) sonoUnaTardia = viewModelScope.launch { delay(ENTRE_SONIDOS_DE_TARDIAS_MS) }
+    }
+
     private fun String.esSinConexion() = startsWith("Sin conexión")
+    private fun KDSOrder.conTardias() = items.any { it.tardia }
 
     /**
      * QA del conjunto (20-nov): la UI no miente. Al primer sondeo bueno del tablero se quita todo «Sin conexión…» que se quedó a
@@ -556,13 +634,151 @@ class KDSViewModel @Inject constructor(
             try {
                 val repository = preparationRepository ?: error("Actualiza la app para usar preparación por producto")
                 if (!repository.negotiated(venueId)) repository.refreshCapabilities(venueId)
+                // hz:6ee38407:D2 regla C: con su «Terminar» en vuelo, ningún avance de esta comanda se guarda (se reproduciría encima).
+                if (orderId in _terminando.value) return@launch
+                avanzando[orderId] = (avanzando[orderId] ?: 0) + 1
                 // D17: lo que se libera desde la cocina no imprime el papel «LIBERAR» (la cocina ya lo ve en su pantalla).
-                repository.act(venueId, listOf(row), action, quantity, from, reason, withPaper = false, fromKitchen = true)
+                try { repository.act(venueId, listOf(row), action, quantity, from, reason, withPaper = false, fromKitchen = true) }
+                finally { val n = (avanzando[orderId] ?: 1) - 1; if (n <= 0) avanzando.remove(orderId) else avanzando[orderId] = n }
                 publicar(desdeServidor = false, sonar = false)
                 _exito.value = "${action.label}: $quantity · ${item.productName}"
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: Exception) { _aviso.value = AvisoDeCocina(e.message ?: "No se pudo guardar el avance", esError = true) }
         }
+    }
+
+    // MARK: - hz:6ee38407:D2 «Terminar comanda» (sólo con internet; nunca por la cola)
+
+    /** Comandas cuyo «Terminar» va al SERVIDOR: su botón trabaja y no acepta otro toque, y sus avances no se guardan. */
+    private val _terminando = MutableStateFlow<Set<String>>(emptySet())
+    val terminando: StateFlow<Set<String>> = _terminando.asStateFlow()
+
+    /** Regla C: cuántos avances de cada comanda se están guardando ahora mismo (mientras, no se termina). */
+    private val avanzando = mutableMapOf<String, Int>()
+
+    /**
+     * La pantalla confirma antes. Una llamada directa: el SERVIDOR deja Listo todo lo que falta, en una transacción. Sin respuesta
+     * no se reenvía sola (regla G): se dice y el tablero se relee, ahora y en cada sondeo.
+     *
+     * @param vista la comanda tal como la vio el diálogo al abrirse (#5): sus revisiones viajan aunque un sondeo la haya cambiado
+     * después; si cambió, el SERVIDOR contesta `KDS_FINISH_STALE`.
+     */
+    fun terminarComanda(vista: KDSOrder) {
+        val id = vista.id
+        // #5: se fue del tablero con el diálogo abierto (otra pantalla la terminó): se dice, no se calla.
+        if (_comandas.value.none { it.id == id }) { comandaDelDialogoSeFue(); return }
+        if (id in _terminando.value) return
+        val venueId = kdsRepository.venueIdActual() ?: return
+        val repository = preparationRepository ?: return
+        val filas = vista.items.filter { it.removedAt == null }.mapNotNull { preparationLine(vista, it) }
+        if (seTerminaAqui(vista, _sinConexion.value)) return terminarEnEsteAparato(vista, filas, venueId, repository)
+        // El diálogo pudo quedarse abierto al caerse la red: sólo con internet.
+        if (_sinConexion.value) {
+            _aviso.value = AvisoDeCocina(TextosDeCocina.TERMINAR_SIN_RED, esError = false)
+            return
+        }
+        if ((avanzando[id] ?: 0) > 0) {
+            _aviso.value = AvisoDeCocina(TextosDeCocina.TERMINAR_PENDIENTE, esError = false)
+            return
+        }
+        _terminando.value = _terminando.value + id
+        viewModelScope.launch {
+            var apartada = false
+            var releer = false
+            try {
+                // Regla C y #6: lo pintado puede ir atrasado; el repositorio de todo el aparato sabe si algo de estas filas espera
+                // sincronizarse y, si no, las aparta: ningún avance suyo se guarda (tablero ni «Servicio y entregas») hasta soltarlas.
+                apartada = try { repository.apartarParaTerminar(venueId, filas) }
+                    catch (e: CancellationException) { throw e } catch (e: Exception) { false }
+                if (!apartada) {
+                    _aviso.value = AvisoDeCocina(TextosDeCocina.TERMINAR_PENDIENTE, esError = false)
+                    return@launch
+                }
+                when (val r = kdsRepository.terminar(id, filas.map { com.avoqado.pos.kds.data.FilaVista(it.id, it.preparationRevision) })) {
+                    is com.avoqado.pos.kds.data.TerminarRespuesta.Confirmado -> {
+                        // Regla G: el 200 manda; si la caché o la relectura fallan, sigue confirmado. Codex código r6 #4: primero se
+                        // guardan sus filas y DESPUÉS se anuncia; la foto del aparato la deja al día la relectura (D1 «B»).
+                        val terminada = r.pendientesDeLiberar.isEmpty() && r.terminada
+                        if (terminada) {
+                            // Como un LISTO (M4): un sondeo que salió antes no la regresa y la foto del aparato ya no la trae.
+                            bumpsRecientes[id] = System.currentTimeMillis()
+                            revisionesDeTerminar[id] = vista.items.associate { it.id to it.preparationRevision } +
+                                r.items.associate { it.id to it.preparationRevision }
+                            // R3-4 / r4 #4: la proyección que un sondeo armó ANTES del 200 queda invalidada.
+                            preparationEpoch++
+                        }
+                        try {
+                            // Regla E: unidas por id a las filas conocidas, sólo si son más nuevas, en lotes de 100.
+                            com.avoqado.pos.kds.domain.unirDevueltas(filas, r.items).chunked(100)
+                                .forEach { repository.merge(venueId, it, acceptBaseline = true) }
+                        } catch (e: CancellationException) { throw e }
+                        catch (e: Exception) { Log.w(TAG, "No se guardó la respuesta de Terminar (la relectura la corrige): ${e.message}") }
+                        if (r.pendientesDeLiberar.isNotEmpty()) {
+                            _aviso.value = AvisoDeCocina(TextosDeCocina.cajaTieneQueLiberar(r.pendientesDeLiberar), esError = false)
+                        } else if (terminada) {
+                            _exito.value = TextosDeCocina.COMANDA_TERMINADA
+                            // R3-4: sale sólo esta tarjeta (las demás conservan su proyección: un «Preparando» guardado aquí no
+                            // regresa a «Pendiente»).
+                            _comandas.value = _comandas.value.filterNot { it.id == id }
+                        }
+                        releer = true
+                    }
+                    com.avoqado.pos.kds.data.TerminarRespuesta.Incierto -> {
+                        _aviso.value = AvisoDeCocina(TextosDeCocina.TERMINAR_INCIERTO, esError = false)
+                        releer = true
+                    }
+                    is com.avoqado.pos.kds.data.TerminarRespuesta.Rechazado -> {
+                        val cambio = r.codigo == "KDS_FINISH_STALE"
+                        _aviso.value = AvisoDeCocina(if (cambio) TextosDeCocina.TERMINAR_CAMBIO else r.mensaje, esError = true)
+                        releer = cambio
+                    }
+                }
+            } finally {
+                // #9: en cuanto hay respuesta (o no la hubo) se sueltan los avances por producto: no esperan a la relectura, que con el
+                // SERVIDOR mudo puede tardar otro plazo de 30 s.
+                if (apartada) repository.soltarTerminar(filas)
+                _terminando.value = _terminando.value - id
+            }
+            if (releer) releerTrasTerminar()
+        }
+    }
+
+    /**
+     * hz:74e85c6b:D2: la que llegó tarde ([seTerminaAqui]), sin el SERVIDOR. Son los mismos toques de siempre, producto por producto, y van
+     * por la cola: lo pendiente a «Preparando» y lo que se prepara a «Listo». Lo retenido no se toca. Si uno no se puede, lo ya
+     * hecho queda y lo demás sigue en la tarjeta.
+     */
+    private fun terminarEnEsteAparato(vista: KDSOrder, filas: List<com.avoqado.pos.kds.domain.PreparationLine>, venueId: String,
+        repository: com.avoqado.pos.kds.data.KitchenPreparationRepository) {
+        _terminando.value += vista.id
+        viewModelScope.launch {
+            suspend fun avanza(fila: com.avoqado.pos.kds.domain.PreparationLine, accion: com.avoqado.pos.kds.domain.PreparationAction) =
+                fila.preparation.available(accion).takeIf { it > 0 }
+                    ?.let { repository.act(venueId, listOf(fila), accion, it, withPaper = false, fromKitchen = true).single() } ?: fila
+            try {
+                filas.forEach {
+                    avanza(avanza(it, com.avoqado.pos.kds.domain.PreparationAction.START), com.avoqado.pos.kds.domain.PreparationAction.READY)
+                }
+                _exito.value = TextosDeCocina.terminadaTarde(enEsperaDeLiberar(vista))
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { _aviso.value = AvisoDeCocina(e.message ?: "No se pudo guardar el avance", esError = true) }
+            finally {
+                _terminando.value -= vista.id
+                publicar(desdeServidor = false, sonar = false)
+            }
+        }
+    }
+
+    /** #5: la comanda del diálogo ya no está en el tablero (otra pantalla la terminó): la pantalla cierra el diálogo y lo dice. */
+    fun comandaDelDialogoSeFue() {
+        _aviso.value = AvisoDeCocina(TextosDeCocina.TERMINAR_CAMBIO, esError = true)
+    }
+
+    /** Si la relectura falla, el sondeo de cada 10 s vuelve a leer: nada de lo ya dicho cambia. */
+    private suspend fun releerTrasTerminar() {
+        try { refrescarTablero() }
+        catch (e: CancellationException) { throw e }
+        catch (e: Exception) { Log.w(TAG, "No se releyó el tablero tras Terminar: ${e.message}") }
     }
 
     /**
@@ -604,6 +820,11 @@ class KDSViewModel @Inject constructor(
                     .collect {
                         locales = it
                         publicar(desdeServidor = false, sonar = !primera)
+                        // hz:6ee38407:D4 (Codex r2 #2): si lo guardado llegó DESPUÉS de la primera lectura del tablero, esa lectura
+                        // no preguntó por estas copias: una lectura más, sólo si alguna no la devolvió el SERVIDOR (no bloquea nada).
+                        if (primera && estacionDelServidor == tablero.estacion.id && foliosPorPreguntar(it, delServidor).isNotEmpty()) {
+                            viewModelScope.launch { refrescarTablero(conCerradas = true) }
+                        }
                         primera = false
                     }
             }
@@ -615,6 +836,18 @@ class KDSViewModel @Inject constructor(
         val corte = System.currentTimeMillis() - VENTANA_BUMP_RECIENTE_MS
         bumpsRecientes.entries.removeAll { it.value < corte }
         return bumpsRecientes.keys
+    }
+
+    /** N6: una comanda terminada aquí que el SERVIDOR devuelve con una fila más nueva que su «Listo» regresó (Deshacer): se ve. */
+    private fun soltarTerminadasQueRegresaron(nuevas: List<KDSOrder>) {
+        revisionesDeTerminar.keys.retainAll(bumpsVigentes())
+        for (c in nuevas) {
+            val listas = revisionesDeTerminar[c.id] ?: continue
+            if (c.items.any { it.removedAt == null && it.preparation != null && it.preparationRevision > (listas[it.id] ?: -1) }) {
+                bumpsRecientes.remove(c.id)
+                revisionesDeTerminar.remove(c.id)
+            }
+        }
     }
 
     /** El servidor ya no manda estos ids: dejó de hacer falta protegerlos (no hay que esperar los 15 s). */
@@ -635,7 +868,8 @@ class KDSViewModel @Inject constructor(
         delServidor = emptyList()
         estacionDelServidor = null
         sincronizarReceptor()
-        viewModelScope.launch { refrescarTablero() }
+        // Codex r2 #2 (D4): la primera lectura de la estación elegida también pide los cierres y pregunta por sus copias.
+        viewModelScope.launch { refrescarTablero(conCerradas = true) }
     }
 
     fun cambiarEstacion() {
@@ -665,7 +899,8 @@ class KDSViewModel @Inject constructor(
         // M4: protege contra un sondeo que ya estaba en vuelo y todavía no sabe de este bump.
         bumpsRecientes[id] = System.currentTimeMillis()
         viewModelScope.launch {
-            kdsRepository.bumpOrder(id).onSuccess { guardarFoto() }.onFailure { e ->
+            // D1 «B»: tras el 200 se relee el tablero en seguida; esa lectura deja la foto al día (los botones no la tocan).
+            kdsRepository.bumpOrder(id).onSuccess { comanda.sourceKey?.let(terminadasEnLinea::add); refrescarTablero() }.onFailure { e ->
                 bumpsRecientes.remove(id)
                 if (esSinRed(e) && comanda.sourceKey != null) {
                     // D10: sin red, con folio ⇒ marca BUMP por la cola + `listaEnMillis`. Sale de la pantalla y NO dice error.
@@ -736,8 +971,8 @@ class KDSViewModel @Inject constructor(
         viewModelScope.launch {
             kdsRepository.bumpBatch(delServidorIds)
                 .onSuccess {
-                    guardarFoto()
-                    refrescarTablero()
+                    quitadas.filter { it.id in delServidorIds }.mapNotNullTo(terminadasEnLinea) { it.sourceKey }
+                    refrescarTablero() // D1 «B»: la relectura deja la foto al día
                 }
                 .onFailure { e ->
                     // El lote no aplicó: se sueltan del blindaje también, o un sondeo real que SÍ las trae de
@@ -825,6 +1060,7 @@ class KDSViewModel @Inject constructor(
                     // Ronda 1 (Task 8): lo mismo con la marca LISTO sin red de este folio, que la escondería 12 h. En
                     // memoria al instante (se ve ya) y en el disco (sobrevive a cerrar la pantalla).
                     if (folio != null) {
+                        terminadasEnLinea -= folio
                         locales = locales.map { if (it.sourceKey == folio) it.copy(listaEnMillis = null) else it }
                         ticketsLocales.quitarLista(folio)
                     }
@@ -866,7 +1102,7 @@ class KDSViewModel @Inject constructor(
                     _exito.value = if (prender) TextosDeCocina.prendida(estacion.name) else TextosDeCocina.apagada(estacion.name)
                     refrescar()
                 }
-                .onFailure { e -> _aviso.value = avisoDeFallo(e, AccionDeCocina.PANTALLA) }
+                .onFailure { e -> _aviso.value = avisoDeFallo(e, AccionDeCocina.PANTALLA, planDeCocina) }
             _cambiandoPantalla.value = false
         }
     }

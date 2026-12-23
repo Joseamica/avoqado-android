@@ -147,7 +147,10 @@ class HistorialDeMermaTest {
     private val fuente = FuenteFalsa()
     private fun vm() = HistorialDeMermaViewModel(
         fuente,
-        mockk<SecureStorage> { every { venueId } returns "venue-centro" },
+        mockk<SecureStorage> {
+            every { venueId } returns "venue-centro"
+            every { planSnapshot } returns null
+        },
         mockk<VenueDateTimeFormatter> { every { formatShort(any<String>()) } returns "hora" },
     )
 
@@ -229,7 +232,7 @@ class HistorialDeMermaTest {
     @Test
     fun `sin plan y fallo dicen cada uno lo suyo`() = runTest {
         fuente.respuestas += ResultadoDeHistorial.SinPlan
-        assertEquals(TextosMerma.HISTORIAL_SIN_PLAN, vm().also { it.cargar().join() }.estado.value.aviso)
+        assertEquals("El historial de mermas está incluido en el Plan Premium.", vm().also { it.cargar().join() }.estado.value.aviso)
         fuente.respuestas += ResultadoDeHistorial.Fallo
         assertEquals(TextosMerma.HISTORIAL_FALLO, vm().also { it.cargar().join() }.estado.value.aviso)
     }

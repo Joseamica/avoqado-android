@@ -3,10 +3,12 @@ package com.avoqado.pos.onlineorders
 import com.avoqado.pos.core.data.local.PayloadCache
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
+import com.avoqado.pos.core.data.network.sello
 import com.avoqado.pos.core.domain.PlanManager
 import com.avoqado.pos.core.domain.PlanTier
 import com.avoqado.pos.onlineorders.data.OnlineOrdersRepository
 import com.avoqado.pos.onlineorders.domain.AccionResultado
+import com.avoqado.pos.onlineorders.domain.ConfirmacionDeComanda
 import com.avoqado.pos.onlineorders.domain.OnlineOrderStatus
 import com.avoqado.pos.onlineorders.domain.ReclamoDeImpresion
 import io.mockk.coEvery
@@ -14,12 +16,15 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
+import com.avoqado.pos.onlineorders.domain.ClienteDelFolio
 import com.avoqado.pos.onlineorders.domain.PrecioDeRenglon
 import com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
 import org.json.JSONObject
+import com.avoqado.pos.onlineorders.domain.ResultadoCancelarGuardado
+import com.avoqado.pos.onlineorders.domain.ResultadoYaLlego
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -62,7 +67,8 @@ class OnlineOrdersRepositoryTest {
         "customerName":"Ana","customerPhone":null,"note":null,"createdAt":"2026-10-21T12:00:00.000Z",
         "acceptDeadlineAt":"2026-10-21T12:05:00.000Z","estimatedReadyAt":null,"total":$total,"remaining":$remaining,
         "paymentStatus":"PENDING","needsPrint":true,
-        "items":[{"productId":"p1","categoryId":null,"name":"Taco","quantity":2,"note":"sin cebolla","modifiers":[{"name":"Queso","quantity":1}]}]}"""
+        "items":[{"productId":"p1","categoryId":null,"name":"Taco","quantity":2,"note":"sin cebolla","modifiers":[{"name":"Queso","quantity":1}]},
+        {"productId":null,"creditPackId":"pack-1","categoryId":null,"name":"5 clases","quantity":1,"note":null,"modifiers":[]}]}"""
 
     private fun bandeja(orders: String = pedido(), store: String = """{"status":"OPEN"}""", extra: String = "") =
         """{"success":true,"data":{"serverTime":"2026-10-21T12:00:30.000Z","counts":{"pending":3,"active":2,"done":7,"accepted":1,"ready":1},
@@ -79,9 +85,13 @@ class OnlineOrdersRepositoryTest {
         val o = inbox.orders.single()
         assertEquals(18550L, o.totalCents)
         assertEquals(29L, o.remainingCents)
-        assertEquals("Taco", o.items.single().name)
-        assertEquals("Queso", o.items.single().modifiers.single().name)
-        assertNull(o.items.single().categoryId)
+        val taco = o.items.first()
+        assertEquals("Taco", taco.name)
+        assertEquals("Queso", taco.modifiers.single().name)
+        assertNull(taco.categoryId)
+        // hz:3a184f5b:D7: un paquete de clases se reconoce por `creditPackId`; un producto no lo trae.
+        assertNull(taco.creditPackId)
+        assertEquals("pack-1", o.items.last().creditPackId)
         assertTrue(o.needsPrint)
         assertEquals(OnlineOrderStatus.PENDING_ACCEPTANCE, o.status)
         assertEquals(3, inbox.pending); assertEquals(2, inbox.active); assertEquals(7, inbox.done)
@@ -207,6 +217,18 @@ class OnlineOrdersRepositoryTest {
         assertEquals(AccionResultado.Error("Cobra el pedido antes de entregarlo."), r)
     }
 
+    // hz:b81d3c03:D2: el 403 del permiso trae `error: "Forbidden"` y `message: "Permission '…' required"`; la franja los pintaba crudos en inglés.
+    @Test
+    fun `403 por permiso se dice en español y nombra la accion, nunca Forbidden`() = runTest {
+        server.enqueue(MockResponse().setResponseCode(403).setBody("""{"error":"Forbidden","message":"Permission 'payments:create' required"}"""))
+        assertEquals(
+            AccionResultado.Error("No tienes permiso para hacer esto. Pídele a un administrador que te active «cobrar»."),
+            repo.accept("o1", 15),
+        )
+        server.enqueue(MockResponse().setResponseCode(403).setBody("""{"error":"Forbidden"}"""))
+        assertEquals(AccionResultado.Error("No tienes permiso para hacer esto."), repo.ready("o1"))
+    }
+
     @Test
     fun `card order fields are read and an old server without them parses as null`() = runTest {
         val tarjeta = pedido().replace("\"paymentMode\":\"PAY_AT_PICKUP\"", "\"paymentMode\":\"CARD_ONLINE\",\"cardStatus\":\"CONFIRMING\"," +
@@ -305,12 +327,24 @@ class OnlineOrdersRepositoryTest {
     }
 
     @Test
+    fun `P1 opening a paid online order reads a 502 503 504 and any 2xx exactly as today`() = runTest {
+        // Permisos 4e-1 (hz:1c2e2347:D7): «Abrir y cobrar» no cambia en 4e-1: un 5xx de pasarela sigue siendo el error de hoy.
+        for (codigo in 502..504) {
+            server.enqueue(MockResponse().setResponseCode(codigo).setBody("<html>bad gateway</html>"))
+            assertEquals(AccionResultado.Error("Error del servidor ($codigo)"), repo.abrirPagadoEnLinea("o1"))
+        }
+        // Y todo 2xx es hecho, aunque traiga `aplicadoAqui` con otro estado (eso es del reenvío con PIN, que esta acción no manda).
+        server.enqueue(MockResponse().setBody("""{"success":true,"data":{"status":"COMPLETED","aplicadoAqui":true}}"""))
+        assertEquals(AccionResultado.Hecho, repo.abrirPagadoEnLinea("o1"))
+    }
+
+    @Test
     fun `Ruling 14 one order is read through the mobile route with its items`() = runTest {
         server.enqueue(MockResponse().setBody("""{"success":true,"data":${pedido(status = "COMPLETED", remaining = "0")}}"""))
         val o = repo.pedidoEnLinea("o1").getOrThrow()
         assertEquals("o1", o.orderId)
         assertEquals(OnlineOrderStatus.COMPLETED, o.status)
-        assertEquals("Taco", o.items.single().name)
+        assertEquals("Taco", o.items.first().name)
         assertTrue(o.needsPrint)
         val r = server.takeRequest(1, TimeUnit.SECONDS)!!
         assertEquals("GET", r.method)
@@ -439,6 +473,18 @@ class OnlineOrdersRepositoryTest {
 
     private fun detalle(saldo: Int, items: String, pagado: Int = 0) =
         """{"success":true,"order":{"id":"o1","preBillBalance":{"orderTotalCents":${saldo + pagado},"totalPaidCents":$pagado,"remainingBalanceCents":$saldo,"tipAmountCents":0},"items":[$items]}}"""
+
+    @Test
+    fun `D2 saldoDelPedido trae a la clienta ligada - sin nombre lo dice, y sin id no hay clienta`() = runTest {
+        suspend fun leer(campos: String) = run {
+            server.enqueue(MockResponse().setBody(detalle(10000, "").replace(""""id":"o1",""", """"id":"o1",$campos""")))
+            repo.saldoDelPedido("o1").getOrThrow().cliente
+        }
+        assertEquals(ClienteDelFolio("c1", "Ana López"), leer(""""customerId":"c1","customerDisplayName":"Ana López","""))
+        assertEquals(ClienteDelFolio("c1", "Cliente sin nombre"), leer(""""customerId":"c1","customerDisplayName":null,"""))
+        assertNull("la etiqueta no es una clienta", leer(""""customerId":null,"customerName":"Ana","""))
+        assertNull("un SERVIDOR que no lo manda", leer(""))
+    }
 
     @Test
     fun `saldoDelPedido trae el precio de cada producto`() = runTest {
@@ -574,5 +620,508 @@ class OnlineOrdersRepositoryTest {
         assertTrue(o.refundRequestedAt != null)
         assertEquals("Devolviendo…", com.avoqado.pos.onlineorders.presentation.marcaDelPedido(o))
         assertFalse(com.avoqado.pos.onlineorders.presentation.sePuedeEntregar(o))
+    }
+
+    // --- «Se prepara al llegar» (guardados) ---
+
+    private fun guardado(extra: String = "", lines: String = """[{"name":"Café","quantity":2,"note":null,"modifiers":[{"name":"Leche de avena","quantity":1}]}]""") =
+        """{"guardadoId":"g1","folio":"W4K7","customerName":"Ana","total":84.5,"lines":$lines,
+        "valeHasta":"2026-12-05T18:00:00.000Z","abrimos":null,"createdAt":"2026-12-04T23:10:00.000Z","desenlace":null$extra}"""
+
+    private fun toPay(alLlegar: String? = null, counts: String = """{"toPay":0,"toDeliver":0}""", cursores: String = "{}") =
+        """{"success":true,"data":{"showTile":false,"pollSeconds":600,"counts":$counts,"toPay":[],"toDeliver":[],
+        "nextCursors":$cursores${if (alLlegar != null) ""","alLlegar":$alLlegar""" else ""}}}"""
+
+    @Test
+    fun `cabeceraAlLlegarEnCadaLectura`() = runTest {
+        repeat(3) { server.enqueue(MockResponse().setBody(toPay())) }
+        repo.porPagar(conLatido = true).getOrThrow()
+        repo.porPagar(conLatido = false).getOrThrow()
+        repo.porPagar(conLatido = true, seccion = "alLlegar", cursor = "c1").getOrThrow()
+        repeat(3) { assertEquals("1", server.takeRequest(1, TimeUnit.SECONDS)!!.getHeader("x-online-orders-al-llegar")) }
+    }
+
+    @Test
+    fun `cabeceraAlLlegarSinPermisoDeCobro`() = runTest {
+        server.enqueue(MockResponse().setBody(toPay()))
+        repo.porPagar(conLatido = false).getOrThrow()
+        val r = server.takeRequest(1, TimeUnit.SECONDS)!!
+        assertNull(r.getHeader("x-online-orders-to-pay"))
+        assertEquals("1", r.getHeader("x-online-orders-al-llegar"))
+    }
+
+    @Test
+    fun `leeLaSeccionAlLlegar`() = runTest {
+        server.enqueue(MockResponse().setBody(toPay("[${guardado()}]", """{"toPay":0,"toDeliver":0,"alLlegar":1}""", """{"alLlegar":"c2"}""")))
+        val l = repo.porPagar(conLatido = false).getOrThrow()
+        val g = l.alLlegar.single()
+        assertEquals("g1", g.guardadoId)
+        assertEquals("W4K7", g.folio)
+        assertEquals("Ana", g.nombre)
+        assertEquals(8450L, g.totalCents)
+        assertEquals(2, g.renglones[0].cantidad)
+        assertEquals(listOf("Leche de avena" to 1), g.renglones[0].extras)
+        assertEquals(java.time.Instant.parse("2026-12-05T18:00:00Z"), g.valeHasta)
+        assertNull(g.abrimos)
+        assertNull(g.desenlace)
+        assertEquals(1, l.counts.alLlegar)
+        assertEquals("c2", l.nextCursors.alLlegar)
+    }
+
+    @Test
+    fun `listaSinAlLlegarEsSeccionVacia`() = runTest {
+        server.enqueue(MockResponse().setBody(toPay()))
+        server.enqueue(MockResponse().setBody(toPay().replace(""""nextCursors":{}""", """"nextCursors":{},"alLlegar":null""")))
+        repeat(2) {
+            val l = repo.porPagar(conLatido = false).getOrThrow()
+            assertTrue(l.alLlegar.isEmpty())
+            assertEquals(0, l.counts.alLlegar)
+            assertNull(l.counts.alLlegarCoincidencias)
+            assertNull(l.nextCursors.alLlegar)
+        }
+    }
+
+    @Test
+    fun `guardadoRaroSeDescartaSinTumbarLaLista`() = runTest {
+        val sinId = guardado().replace(""""guardadoId":"g1",""", "")
+        val otro = guardado(""","desenlace2":1""").replace(""""desenlace":null""", """"desenlace":"OTRO"""")
+        val bueno = guardado().replace("g1", "g9").replace(""""desenlace":null""", """"desenlace":"VENCIDO"""")
+        server.enqueue(MockResponse().setBody(toPay("[$sinId,$otro,$bueno]")))
+        val l = repo.porPagar(conLatido = false).getOrThrow()
+        assertEquals(listOf("g9"), l.alLlegar.map { it.guardadoId })
+        assertEquals(com.avoqado.pos.onlineorders.domain.DesenlaceDeGuardado.VENCIDO, l.alLlegar[0].desenlace)
+    }
+
+    @Test
+    fun `nombresNulosNoTumbanLaTarjeta`() = runTest {
+        val lines = """[{"name":null,"quantity":1,"modifiers":[{"name":null,"quantity":1},{"name":"Avena","quantity":1}]}]"""
+        server.enqueue(MockResponse().setBody(toPay("[${guardado(lines = lines)}]")))
+        val g = repo.porPagar(conLatido = false).getOrThrow().alLlegar.single()
+        assertNull(g.renglones[0].nombre)
+        assertNull(g.renglones[0].nota)
+        assertEquals(listOf("Avena" to 1), g.renglones[0].extras)
+    }
+
+    @Test
+    fun `busquedaMandaQConSeccion`() = runTest {
+        server.enqueue(MockResponse().setBody(toPay("[${guardado()}]", """{"toPay":0,"toDeliver":0,"alLlegar":4,"alLlegarCoincidencias":1}""")))
+        val l = repo.porPagar(conLatido = false, seccion = "alLlegar", q = "ana").getOrThrow()
+        val url = server.takeRequest(1, TimeUnit.SECONDS)!!.requestUrl!!
+        assertEquals("alLlegar", url.queryParameter("section"))
+        assertEquals("ana", url.queryParameter("q"))
+        assertEquals(1, l.counts.alLlegarCoincidencias)
+    }
+
+    @Test
+    fun `qSinSeccionAlLlegarNoSeManda`() = runTest {
+        server.enqueue(MockResponse().setBody(toPay()))
+        repo.porPagar(conLatido = false, seccion = "toPay", q = "ana").getOrThrow()
+        assertNull(server.takeRequest(1, TimeUnit.SECONDS)!!.requestUrl!!.queryParameter("q"))
+    }
+
+    @Test
+    fun `guardadoIdNuloSeDescarta`() = runTest {
+        val nulo = guardado().replace(""""guardadoId":"g1"""", """"guardadoId":null""")
+        val sinFolio = guardado().replace("g1", "g8").replace(""""folio":"W4K7"""", """"folio":null""")
+        val bueno = guardado().replace("g1", "g9")
+        server.enqueue(MockResponse().setBody(toPay("[$nulo,$sinFolio,$bueno]")))
+        assertEquals(listOf("g9"), repo.porPagar(conLatido = false).getOrThrow().alLlegar.map { it.guardadoId })
+    }
+
+    // --- «Ya llegó» y cancelar ---
+
+    private fun yaLlegoCon(data: String) = MockResponse().setBody("""{"success":true,"data":$data}""")
+
+    private suspend fun yaLlego(data: String): ResultadoYaLlego {
+        server.enqueue(yaLlegoCon(data))
+        return repo.yaLlego("g1")
+    }
+
+    @Test
+    fun `yaLlegoOkAbreCobro`() = runTest {
+        assertEquals(ResultadoYaLlego.Cobrar("o1", "W4K7"), yaLlego("""{"outcome":"OK","orderId":"o1","folio":"W4K7"}"""))
+        val r = server.takeRequest(1, TimeUnit.SECONDS)!!
+        assertEquals("POST", r.method)
+        assertTrue(r.path!!.endsWith("/mobile/venues/v1/online-orders/guardados/g1/ya-llego"))
+        assertEquals("{}", r.body.readUtf8())
+    }
+
+    @Test
+    fun `yaLlegoOkEnCero`() = runTest {
+        assertEquals(
+            ResultadoYaLlego.Entregar("o1", "W4K7", enCero = true),
+            yaLlego("""{"outcome":"OK","orderId":"o1","folio":"W4K7","pagado":true}"""),
+        )
+    }
+
+    @Test
+    fun `productoNoDisponibleSinNombres`() = runTest {
+        assertEquals(ResultadoYaLlego.NoDisponible(emptyList()), yaLlego("""{"outcome":"PRODUCTO_NO_DISPONIBLE"}"""))
+        assertEquals(ResultadoYaLlego.NoDisponible(emptyList()), yaLlego("""{"outcome":"PRODUCTO_NO_DISPONIBLE","productos":[]}"""))
+        assertEquals(
+            ResultadoYaLlego.NoDisponible(listOf("Café americano", "Pan")),
+            yaLlego("""{"outcome":"PRODUCTO_NO_DISPONIBLE","productos":["Café americano","Pan"]}"""),
+        )
+    }
+
+    @Test
+    fun `yaLlegoRepetido`() = runTest {
+        fun y(estado: String) = """{"outcome":"YA_LLEGO","orderId":"o1","folio":"W4K7","estadoFolio":"$estado"}"""
+        assertEquals(ResultadoYaLlego.Cobrar("o1", "W4K7"), yaLlego(y("POR_PAGAR")))
+        assertEquals(ResultadoYaLlego.Entregar("o1", "W4K7", enCero = false), yaLlego(y("POR_ENTREGAR")))
+        assertEquals(ResultadoYaLlego.YaEntregado, yaLlego(y("ENTREGADO")))
+        assertEquals(ResultadoYaLlego.SeCancelo, yaLlego(y("CANCELADO")))
+        assertEquals(ResultadoYaLlego.Desconocido, yaLlego(y("NUEVO_ESTADO")))
+    }
+
+    @Test
+    fun `cambioDeTotalLeeAntesAhoraYQuitar`() = runTest {
+        assertEquals(
+            ResultadoYaLlego.CambioDeTotal("84.00", "90.00", listOf("PUNTOS"), false),
+            yaLlego("""{"outcome":"CAMBIO_DE_TOTAL","antes":"84.00","ahora":"90.00","quitar":["PUNTOS"]}"""),
+        )
+        assertEquals(
+            ResultadoYaLlego.CambioDeTotal("84.00", "90.00", emptyList(), true),
+            yaLlego("""{"outcome":"CAMBIO_DE_TOTAL","antes":"84.00","ahora":"90.00","quitar":[],"motivo":"FICHA_INACTIVA"}"""),
+        )
+    }
+
+    @Test
+    fun `reenvioConTotalAceptado`() = runTest {
+        server.enqueue(yaLlegoCon("""{"outcome":"OK","orderId":"o1","folio":"W4K7"}"""))
+        repo.yaLlego("g1", "90.00", listOf("PUNTOS"))
+        assertEquals("""{"totalAceptado":"90.00","quitarBeneficios":["PUNTOS"]}""", server.takeRequest(1, TimeUnit.SECONDS)!!.body.readUtf8())
+    }
+
+    @Test
+    fun `outcomeDesconocido`() = runTest {
+        assertEquals(ResultadoYaLlego.Desconocido, yaLlego("""{"outcome":"OTRO"}"""))
+        assertEquals(ResultadoYaLlego.NoSePuede, yaLlego("""{"outcome":"NO_SE_PUEDE_CONVERTIR","motivo":"PLAN_NUEVO"}"""))
+        assertEquals(ResultadoYaLlego.SeCancelo, yaLlego("""{"outcome":"CANCELADO"}"""))
+        assertEquals(ResultadoYaLlego.Vencido, yaLlego("""{"outcome":"VENCIDO"}"""))
+    }
+
+    @Test
+    fun `guardadoNoEncontrado`() = runTest {
+        server.enqueue(MockResponse().setResponseCode(404).setBody("""{"success":false,"code":"GUARDADO_NOT_FOUND","error":"no existe"}"""))
+        assertEquals(ResultadoYaLlego.YaNoEsta, repo.yaLlego("g1"))
+        server.enqueue(MockResponse().setResponseCode(404).setBody("""{"success":false,"code":"GUARDADO_NOT_FOUND"}"""))
+        assertEquals(ResultadoCancelarGuardado.YA_NO_ESTA, repo.cancelarGuardado("g1"))
+    }
+
+    @Test
+    fun `yaLlegoConTiempoAgotadoEsSinRespuesta`() = runTest {
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        assertEquals(ResultadoYaLlego.SinRespuesta, repo.yaLlego("g1"))
+        server.enqueue(MockResponse().setResponseCode(503).setBody("""{"error":"Service Unavailable"}"""))
+        assertEquals(ResultadoYaLlego.SinRespuesta, repo.yaLlego("g1"))
+        server.enqueue(MockResponse().setBody("no es json"))
+        assertEquals(ResultadoYaLlego.SinRespuesta, repo.yaLlego("g1"))
+    }
+
+    @Test
+    fun `cuatrocientosTresRealEsSinPermiso`() = runTest {
+        val real = """{"error":"Forbidden","message":"Permission 'orders:update' required","required":"orders:update","userRole":"CASHIER"}"""
+        for (cuerpo in listOf(real, real.replace("orders:update", "payments:create"), real.dropLast(1) + ""","overridable":true}""")) {
+            server.enqueue(MockResponse().setResponseCode(403).setBody(cuerpo))
+            assertEquals(ResultadoYaLlego.SinPermiso, repo.yaLlego("g1"))
+        }
+        server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":"Bad Request","message":"totalAceptado inválido"}"""))
+        assertEquals(ResultadoYaLlego.Rechazo("totalAceptado inválido"), repo.yaLlego("g1"))
+    }
+
+    @Test
+    fun `cancelarGuardadoTabla`() = runTest {
+        for (o in listOf("CANCELADO", "CANCELADO_POR_CLIENTA", "YA_LLEGO", "VENCIDO")) {
+            server.enqueue(yaLlegoCon("""{"outcome":"$o"}"""))
+            assertEquals(ResultadoCancelarGuardado.valueOf(o), repo.cancelarGuardado("g1"))
+            val r = server.takeRequest(1, TimeUnit.SECONDS)!!
+            assertEquals("POST", r.method)
+            assertTrue(r.path!!.endsWith("/mobile/venues/v1/online-orders/guardados/g1/cancel"))
+            assertEquals("{}", r.body.readUtf8())
+        }
+        server.enqueue(yaLlegoCon("""{"outcome":"OTRO"}"""))
+        assertEquals(ResultadoCancelarGuardado.RECHAZO, repo.cancelarGuardado("g1"))
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        assertEquals(ResultadoCancelarGuardado.SIN_RESPUESTA, repo.cancelarGuardado("g1"))
+        server.enqueue(MockResponse().setResponseCode(403).setBody(
+            """{"error":"Forbidden","message":"Permission 'orders:cancel-unpaid' required","required":"orders:cancel-unpaid","userRole":"CASHIER"}""",
+        ))
+        assertEquals(ResultadoCancelarGuardado.SIN_PERMISO, repo.cancelarGuardado("g1"))
+        server.enqueue(MockResponse().setResponseCode(400).setBody("""{"message":"x"}"""))
+        assertEquals(ResultadoCancelarGuardado.RECHAZO, repo.cancelarGuardado("g1"))
+    }
+
+    // MARK: - Permisos 4e-1 (hz:1c2e2347:D7): el PIN del gerente en las siete acciones y en la comanda
+
+    private val textoNoSirve = "La autorización ya no sirve para este pedido. Pide el PIN otra vez."
+
+    private fun noSirve() = MockResponse().setResponseCode(403).setBody("""{"message":"$textoNoSirve","code":"AUTORIZACION_NO_SIRVE"}""")
+
+    private fun ok(data: String = "{}") = MockResponse().setBody("""{"success":true,"data":$data}""")
+
+    private fun cuerpoDe() = JSONObject(server.takeRequest(1, TimeUnit.SECONDS)!!.body.readUtf8())
+
+    /** Una de las siete acciones que aceptan el PIN, con lo que contesta cuando no se sabe cómo quedó. */
+    private class Accion(val nombre: String, val desconocido: Any, val llamar: suspend (String?) -> Any)
+
+    private fun acciones() = listOf(
+        Accion("aceptar", AccionResultado.SinConexion) { repo.accept("o1", 15, it) },
+        Accion("rechazar", AccionResultado.SinConexion) { repo.reject("o1", "TOO_BUSY", null, it) },
+        Accion("listo", AccionResultado.SinConexion) { repo.ready("o1", it) },
+        Accion("entregado", AccionResultado.SinConexion) { repo.delivered("o1", it) },
+        Accion("cancelar", AccionResultado.SinConexion) { repo.cancel("o1", it) },
+        Accion("ya llegó", ResultadoYaLlego.SinRespuesta) { repo.yaLlego("g1", null, null, it) },
+        Accion("cancelar guardado", ResultadoCancelarGuardado.SIN_RESPUESTA) { repo.cancelarGuardado("g1", it) },
+    )
+
+    @Test
+    fun `P1 con PIN cada accion manda la autorizacion y sin PIN el cuerpo de hoy`() = runTest {
+        for (a in acciones()) {
+            server.enqueue(ok("""{"outcome":"CANCELADO"}"""))
+            a.llamar("tok")
+            assertEquals(a.nombre, "tok", cuerpoDe().getString("autorizacion"))
+            server.enqueue(ok("""{"outcome":"CANCELADO"}"""))
+            a.llamar(null)
+            assertFalse(a.nombre, cuerpoDe().has("autorizacion"))
+        }
+        server.enqueue(ok())
+        repo.ready("o1", "tok")
+        assertEquals("""{"autorizacion":"tok"}""", server.takeRequest(1, TimeUnit.SECONDS)!!.body.readUtf8())
+        server.enqueue(ok())
+        repo.ready("o1")
+        assertEquals("{}", server.takeRequest(1, TimeUnit.SECONDS)!!.body.readUtf8())
+        server.enqueue(ok())
+        repo.accept("o1", 15, "tok")
+        val aceptar = cuerpoDe()
+        assertEquals(15, aceptar.getInt("estimatedMinutes"))
+        assertEquals("tok", aceptar.getString("autorizacion"))
+        server.enqueue(ok())
+        repo.reject("o1", "TOO_BUSY", "sin gas", "tok")
+        val rechazar = cuerpoDe()
+        assertEquals("TOO_BUSY", rechazar.getString("reason"))
+        assertEquals("sin gas", rechazar.getString("note"))
+        assertEquals("tok", rechazar.getString("autorizacion"))
+        server.enqueue(ok("""{"outcome":"OK","orderId":"o1","folio":"W4K7"}"""))
+        repo.yaLlego("g1", "90.00", listOf("PUNTOS"), "tok")
+        val llego = cuerpoDe()
+        assertEquals("90.00", llego.getString("totalAceptado"))
+        assertEquals("PUNTOS", llego.getJSONArray("quitarBeneficios").getString(0))
+        assertEquals("tok", llego.getString("autorizacion"))
+    }
+
+    @Test
+    fun `P1 con PIN la peticion sale con el sello de la sesion que lo pidio y sin sello como hoy`() = runTest {
+        // Permisos 4e-1 (hz:1c2e2347:D7): el sello viaja en un tag que lee `AuthInterceptor` (si entró otra persona, no sale).
+        val sellos = mutableListOf<Long?>()
+        val conSello = OnlineOrdersRepository(
+            secureStorage,
+            OkHttpClient.Builder().addInterceptor { c -> sellos += c.request().sello; c.proceed(c.request()) }
+                .readTimeout(2, TimeUnit.SECONDS).retryOnConnectionFailure(false).build(),
+            cache,
+        )
+        repeat(5) { server.enqueue(ok()) }
+        repeat(2) { server.enqueue(ok("""{"outcome":"CANCELADO"}""")) }
+        conSello.accept("o1", 15, "tok", 7L)
+        conSello.reject("o1", "TOO_BUSY", null, "tok", 7L)
+        conSello.ready("o1", "tok", 7L)
+        conSello.delivered("o1", "tok", 7L)
+        conSello.cancel("o1", "tok", 7L)
+        conSello.yaLlego("g1", null, null, "tok", 7L)
+        conSello.cancelarGuardado("g1", "tok", 7L)
+        assertEquals(List(7) { 7L }, sellos)
+        server.enqueue(ok())
+        conSello.ready("o1")
+        assertNull(sellos.last())
+    }
+
+    @Test
+    fun `P1 403 AUTORIZACION_NO_SIRVE dice el texto del SERVIDOR en cada accion`() = runTest {
+        for (a in acciones().take(5)) {
+            server.enqueue(noSirve())
+            assertEquals(a.nombre, AccionResultado.PinNoSirve(textoNoSirve), a.llamar("tok"))
+        }
+        server.enqueue(noSirve())
+        assertEquals(ResultadoYaLlego.NoSirveElPin(textoNoSirve), repo.yaLlego("g1", null, null, "tok"))
+        server.enqueue(noSirve())
+        assertEquals(ResultadoCancelarGuardado.NO_SIRVE_EL_PIN, repo.cancelarGuardado("g1", "tok"))
+        // El lector de siempre también entiende el texto en `error`.
+        server.enqueue(MockResponse().setResponseCode(403).setBody("""{"error":"$textoNoSirve","code":"AUTORIZACION_NO_SIRVE"}"""))
+        assertEquals(AccionResultado.PinNoSirve(textoNoSirve), repo.ready("o1", "tok"))
+        // Un 403 sin el código del PIN sigue siendo el de permisos.
+        server.enqueue(MockResponse().setResponseCode(403).setBody("""{"error":"Forbidden"}"""))
+        assertEquals(ResultadoYaLlego.SinPermiso, repo.yaLlego("g1", null, null, "tok"))
+    }
+
+    @Test
+    fun `P1 502 503 y 504 en las cinco acciones son sin conexion`() = runTest {
+        for (codigo in listOf(502, 503, 504)) for (a in acciones().take(5)) {
+            server.enqueue(MockResponse().setResponseCode(codigo).setBody("""{"error":"Bad Gateway"}"""))
+            assertEquals("${a.nombre} $codigo", AccionResultado.SinConexion, a.llamar(null))
+        }
+    }
+
+    @Test
+    fun `P1 el reenvio con el mismo PIN que trae otro estado no es hecho`() = runTest {
+        suspend fun con(estado: String, aplicado: Boolean = true, llamar: suspend () -> AccionResultado): AccionResultado {
+            server.enqueue(ok("""{"status":"$estado"${if (aplicado) ""","aplicadoAqui":true""" else ""}}"""))
+            return llamar()
+        }
+        assertEquals(AccionResultado.YaNoDisponible(OnlineOrderStatus.COMPLETED), con("COMPLETED") { repo.ready("o1", "tok") })
+        assertEquals(AccionResultado.Hecho, con("READY") { repo.ready("o1", "tok") })
+        assertEquals(AccionResultado.Hecho, con("COMPLETED") { repo.delivered("o1", "tok") })
+        assertEquals(AccionResultado.YaNoDisponible(OnlineOrderStatus.CANCELLED_BY_STAFF), con("CANCELLED_BY_STAFF") { repo.delivered("o1", "tok") })
+        assertEquals(AccionResultado.Hecho, con("CANCELLED_BY_STAFF") { repo.cancel("o1", "tok") })
+        assertEquals(AccionResultado.Hecho, con("CANCELLED_BY_CUSTOMER") { repo.cancel("o1", "tok") })
+        assertEquals(AccionResultado.YaNoDisponible(OnlineOrderStatus.COMPLETED), con("COMPLETED") { repo.cancel("o1", "tok") })
+        for (e in listOf("ACCEPTED", "READY", "COMPLETED")) assertEquals(e, AccionResultado.Hecho, con(e) { repo.accept("o1", 15, "tok") })
+        assertEquals(
+            AccionResultado.YaNoDisponible(OnlineOrderStatus.CANCELLED_BY_CUSTOMER),
+            con("CANCELLED_BY_CUSTOMER") { repo.accept("o1", 15, "tok") },
+        )
+        assertEquals(AccionResultado.Hecho, con("REJECTED") { repo.reject("o1", "TOO_BUSY", null, "tok") })
+        assertEquals(AccionResultado.YaNoDisponible(OnlineOrderStatus.ACCEPTED), con("ACCEPTED") { repo.reject("o1", "TOO_BUSY", null, "tok") })
+        // Sin `aplicadoAqui` (la primera vez o un SERVIDOR viejo): hecho, como hoy.
+        assertEquals(AccionResultado.Hecho, con("COMPLETED", aplicado = false) { repo.ready("o1", "tok") })
+        assertEquals(AccionResultado.Hecho, con("COMPLETED", aplicado = false) { repo.ready("o1") })
+    }
+
+    @Test
+    fun `P1 con PIN un 2xx sin estado legible es sin conexion y sin PIN sigue siendo hecho`() = runTest {
+        val cinco = listOf<suspend (String?) -> AccionResultado>(
+            { repo.accept("o1", 15, it) }, { repo.reject("o1", "TOO_BUSY", null, it) }, { repo.ready("o1", it) },
+            { repo.delivered("o1", it) }, { repo.cancel("o1", it) },
+        )
+        for ((i, llamar) in cinco.withIndex()) {
+            for (cuerpo in listOf("{}", """{"status":null}""")) {
+                server.enqueue(ok(cuerpo))
+                assertEquals("accion $i con PIN $cuerpo", AccionResultado.SinConexion, llamar("tok"))
+                server.enqueue(ok(cuerpo))
+                assertEquals("accion $i sin PIN $cuerpo", AccionResultado.Hecho, llamar(null))
+            }
+        }
+        // Un estado que la app no conoce (UNKNOWN) tampoco dice cómo quedó: con PIN conserva el PIN, sin PIN es hecho.
+        for ((i, llamar) in cinco.withIndex()) {
+            server.enqueue(ok("""{"status":"ALGO_NUEVO"}"""))
+            assertEquals("accion $i con PIN y estado nuevo", AccionResultado.SinConexion, llamar("tok"))
+            server.enqueue(ok("""{"status":"ALGO_NUEVO"}"""))
+            assertEquals("accion $i sin PIN y estado nuevo", AccionResultado.Hecho, llamar(null))
+        }
+        // Con estado legible y sin `aplicadoAqui`, con PIN sigue siendo hecho.
+        server.enqueue(ok("""{"status":"READY"}"""))
+        assertEquals(AccionResultado.Hecho, repo.ready("o1", "tok"))
+    }
+
+    @Test
+    fun `P1 cancelar guardado con PIN y un outcome desconocido es sin respuesta y sin PIN sigue siendo rechazo`() = runTest {
+        server.enqueue(yaLlegoCon("""{"outcome":"OTRO"}"""))
+        assertEquals(ResultadoCancelarGuardado.SIN_RESPUESTA, repo.cancelarGuardado("g1", "tok"))
+        server.enqueue(yaLlegoCon("""{"outcome":"OTRO"}"""))
+        assertEquals(ResultadoCancelarGuardado.RECHAZO, repo.cancelarGuardado("g1"))
+        // Un outcome conocido con PIN sigue siendo el suyo.
+        server.enqueue(yaLlegoCon("""{"outcome":"CANCELADO"}"""))
+        assertEquals(ResultadoCancelarGuardado.CANCELADO, repo.cancelarGuardado("g1", "tok"))
+    }
+
+    @Test
+    fun `P1 ya llego reenviado con el mismo PIN se lee por el estado de hoy del folio`() = runTest {
+        fun y(estado: String) = """{"outcome":"OK","orderId":"o1","folio":"W4K7","pagado":true,"aplicadoAqui":true,"estadoFolio":"$estado"}"""
+        assertEquals(ResultadoYaLlego.YaEntregado, yaLlego(y("ENTREGADO")))
+        assertEquals(ResultadoYaLlego.Entregar("o1", "W4K7", enCero = false), yaLlego(y("POR_ENTREGAR")))
+        assertEquals(ResultadoYaLlego.Cobrar("o1", "W4K7"), yaLlego(y("POR_PAGAR")))
+        assertEquals(ResultadoYaLlego.SeCancelo, yaLlego(y("CANCELADO")))
+        assertEquals(ResultadoYaLlego.Desconocido, yaLlego(y("OTRO")))
+    }
+
+    @Test
+    fun `P1 ya llego lee puedeCobrar y sin el campo es null`() = runTest {
+        assertEquals(
+            ResultadoYaLlego.Cobrar("o1", "W4K7", puedeCobrar = false),
+            yaLlego("""{"outcome":"OK","orderId":"o1","folio":"W4K7","puedeCobrar":false}"""),
+        )
+        assertEquals(
+            ResultadoYaLlego.Cobrar("o1", "W4K7", puedeCobrar = true),
+            yaLlego("""{"outcome":"OK","orderId":"o1","folio":"W4K7","puedeCobrar":true}"""),
+        )
+        assertEquals(ResultadoYaLlego.Cobrar("o1", "W4K7", puedeCobrar = null), yaLlego("""{"outcome":"OK","orderId":"o1","folio":"W4K7"}"""))
+        assertEquals(
+            ResultadoYaLlego.Cobrar("o1", "W4K7", puedeCobrar = false),
+            yaLlego("""{"outcome":"YA_LLEGO","orderId":"o1","folio":"W4K7","estadoFolio":"POR_PAGAR","puedeCobrar":false}"""),
+        )
+    }
+
+    @Test
+    fun `P1 con PIN todo desenlace desconocido conserva el PIN en las siete acciones`() = runTest {
+        val desconocidos = listOf<() -> MockResponse>(
+            { MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST) },
+            { MockResponse().setResponseCode(408).setBody("{}") },
+            { MockResponse().setResponseCode(429).setBody("""{"error":"Too Many Requests"}""") },
+            { MockResponse().setResponseCode(500).setBody("""{"error":"Internal"}""") },
+            { MockResponse().setResponseCode(502).setBody("") },
+            { MockResponse().setResponseCode(503).setBody("") },
+            { MockResponse().setResponseCode(504).setBody("") },
+            { MockResponse().setBody("no es json") },
+            { MockResponse().setBody("""{"success":true}""") },
+        )
+        for (a in acciones()) for ((i, respuesta) in desconocidos.withIndex()) {
+            server.enqueue(respuesta())
+            assertEquals("${a.nombre} #$i", a.desconocido, a.llamar("tok"))
+        }
+    }
+
+    @Test
+    fun `sin PIN lo de hoy y con PIN un 4xx es definitivo`() = runTest {
+        server.enqueue(MockResponse().setResponseCode(500).setBody("""{"error":"Internal"}"""))
+        assertEquals(AccionResultado.Error("Internal"), repo.ready("o1"))
+        server.enqueue(MockResponse().setResponseCode(408).setBody("""{"error":"Request Timeout"}"""))
+        assertEquals(AccionResultado.Error("Request Timeout"), repo.ready("o1"))
+        server.enqueue(MockResponse().setBody("no es json"))
+        assertEquals(AccionResultado.Hecho, repo.ready("o1"))
+        server.enqueue(MockResponse().setResponseCode(429).setBody("""{"message":"x"}"""))
+        assertEquals(ResultadoYaLlego.Rechazo("x"), repo.yaLlego("g1"))
+        server.enqueue(MockResponse().setResponseCode(429).setBody("""{"message":"x"}"""))
+        assertEquals(ResultadoCancelarGuardado.RECHAZO, repo.cancelarGuardado("g1"))
+        server.enqueue(MockResponse().setResponseCode(400).setBody("""{"message":"x"}"""))
+        assertEquals(AccionResultado.Error("x"), repo.ready("o1", "tok"))
+        server.enqueue(conflicto("EXPIRED"))
+        assertEquals(AccionResultado.YaNoDisponible(OnlineOrderStatus.EXPIRED), repo.accept("o1", 15, "tok"))
+        server.enqueue(MockResponse().setResponseCode(409).setBody("""{"success":false,"code":"ONLINE_ORDER_CONFIRMING_PAYMENT","error":"El banco aún confirma el pago."}"""))
+        assertEquals(AccionResultado.ConfirmandoPago("El banco aún confirma el pago."), repo.accept("o1", 15, "tok"))
+        server.enqueue(MockResponse().setResponseCode(400).setBody("""{"message":"x"}"""))
+        assertEquals(ResultadoYaLlego.Rechazo("x"), repo.yaLlego("g1", null, null, "tok"))
+        server.enqueue(MockResponse().setResponseCode(400).setBody("""{"message":"x"}"""))
+        assertEquals(ResultadoCancelarGuardado.RECHAZO, repo.cancelarGuardado("g1", "tok"))
+    }
+
+    @Test
+    fun `P1 la comanda con PIN manda la autorizacion y distingue el PIN que ya no sirve`() = runTest {
+        server.enqueue(ok("""{"claimed":true}"""))
+        assertEquals(ReclamoDeImpresion(true), repo.reclamarComanda("o1", "dev-9", "tok"))
+        assertEquals("""{"autorizacion":"tok"}""", server.takeRequest(1, TimeUnit.SECONDS)!!.body.readUtf8())
+        server.enqueue(ok("""{"claimed":true}"""))
+        repo.reclamarComanda("o1", "dev-9")
+        assertEquals("{}", server.takeRequest(1, TimeUnit.SECONDS)!!.body.readUtf8())
+        server.enqueue(noSirve())
+        assertEquals(ReclamoDeImpresion(false, pinNoSirve = true), repo.reclamarComanda("o1", "dev-9", "tok"))
+        server.enqueue(MockResponse().setResponseCode(503))
+        assertEquals(ReclamoDeImpresion(false), repo.reclamarComanda("o1", "dev-9", "tok"))
+        server.takeRequest(1, TimeUnit.SECONDS)
+        server.takeRequest(1, TimeUnit.SECONDS)
+
+        server.enqueue(ok("""{"ok":true}"""))
+        assertTrue(repo.confirmPrint("o1", "dev-9", "tok"))
+        val confirmar = server.takeRequest(1, TimeUnit.SECONDS)!!
+        assertEquals("/api/v1/mobile/venues/v1/online-orders/o1/print/confirm", confirmar.requestUrl!!.encodedPath)
+        assertEquals("""{"autorizacion":"tok"}""", confirmar.body.readUtf8())
+        server.enqueue(ok("""{"ok":true}"""))
+        assertEquals(ConfirmacionDeComanda.CONFIRMADA, repo.confirmarComanda("o1", "dev-9", "tok"))
+        server.enqueue(ok("""{"ok":false}"""))
+        assertEquals(ConfirmacionDeComanda.SIN_CONFIRMAR, repo.confirmarComanda("o1", "dev-9", "tok"))
+        server.enqueue(noSirve())
+        assertEquals(ConfirmacionDeComanda.PIN_NO_SIRVE, repo.confirmarComanda("o1", "dev-9", "tok"))
+        server.enqueue(MockResponse().setResponseCode(503))
+        assertEquals(ConfirmacionDeComanda.SIN_CONFIRMAR, repo.confirmarComanda("o1", "dev-9", "tok"))
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
+        assertEquals(ConfirmacionDeComanda.SIN_CONFIRMAR, repo.confirmarComanda("o1", "dev-9", "tok"))
     }
 }

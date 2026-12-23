@@ -1,5 +1,6 @@
 package com.avoqado.pos.articles.presentation.coupons
 
+import com.avoqado.pos.designsystem.components.AvoqadoDropdownMenu
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -20,8 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ConfirmationNumber
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
+import com.avoqado.pos.designsystem.components.AvoqadoAlertDialog
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -29,6 +29,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,7 +44,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.avoqado.pos.articles.data.model.AdminCoupon
+import com.avoqado.pos.articles.presentation.AccionDeArticulos
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
+import com.avoqado.pos.articles.presentation.avisoDeListaNegada
+import com.avoqado.pos.articles.data.model.ArticleSection
 import com.avoqado.pos.designsystem.components.AvoqadoLoadingState
 import com.avoqado.pos.designsystem.components.BotonDeMasAcciones
 import com.avoqado.pos.designsystem.components.clicDerecho
@@ -57,8 +61,14 @@ private val ErrorSubtleBg = Error.copy(alpha = 0.15f)
 
 @Composable
 fun CouponListView(viewModel: ArticlesViewModel) {
+    // hz:5fad4f26:D4: cada botón sale sólo si el SERVIDOR va a aceptar esa llamada.
+    val puedeCrear = viewModel.puede(AccionDeArticulos.CREAR_CUPON)
+    val puedeEditar = viewModel.puede(AccionDeArticulos.EDITAR_CUPON)
+    val puedeEliminar = viewModel.puede(AccionDeArticulos.ELIMINAR_CUPON)
     val coupons by viewModel.coupons.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
+    // hz:5fad4f26:D7: si el servidor le negó la lista al puesto, «No hay cupones» sería mentira: se dice por qué.
+    val negada = ArticleSection.COUPONS in viewModel.listasNegadas.collectAsState().value
 
     var editingCoupon by remember { mutableStateOf<AdminCoupon?>(null) }
     var showCreateForm by remember { mutableStateOf(false) }
@@ -107,7 +117,7 @@ fun CouponListView(viewModel: ArticlesViewModel) {
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Spacer(modifier = Modifier.weight(1f))
-            Box(
+            if (puedeCrear) Box(
                 modifier = Modifier
                     .size(if (denseListMode) 34.dp else 36.dp)
                     .background(
@@ -119,7 +129,7 @@ fun CouponListView(viewModel: ArticlesViewModel) {
             ) {
                 Icon(
                     imageVector = Icons.Filled.Add,
-                    contentDescription = "Nuevo cupon",
+                    contentDescription = "Nuevo cupón",
                     tint = MaterialTheme.colorScheme.onPrimary,
                     modifier = Modifier.size(if (denseListMode) 18.dp else 20.dp),
                 )
@@ -150,13 +160,14 @@ fun CouponListView(viewModel: ArticlesViewModel) {
                         modifier = Modifier.size(48.dp),
                     )
                     Text(
-                        text = "No hay cupones",
+                        text = if (negada) avisoDeListaNegada(ArticleSection.COUPONS, puedeCrear) else "No hay cupones",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                         textAlign = TextAlign.Center,
                     )
-                    Text(
-                        text = "Crea tu primer cupon",
+                    // Invita a crear sólo a quien puede (D4).
+                    if (puedeCrear && !negada) Text(
+                        text = "Crea tu primer cupón",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
@@ -171,9 +182,9 @@ fun CouponListView(viewModel: ArticlesViewModel) {
                         denseMode = denseListMode,
                         horizontalPadding = contentHorizontalPadding,
                         rowVerticalPadding = rowVerticalPadding,
-                        onTap = { editingCoupon = coupon },
-                        onEdit = { editingCoupon = coupon },
-                        onDelete = { deletingCoupon = coupon },
+                        onTap = { if (puedeEditar) editingCoupon = coupon },
+                        onEdit = { editingCoupon = coupon }.takeIf { puedeEditar },
+                        onDelete = { deletingCoupon = coupon }.takeIf { puedeEliminar },
                     )
                 }
             }
@@ -182,10 +193,10 @@ fun CouponListView(viewModel: ArticlesViewModel) {
 
     // MARK: - Delete confirmation dialog
     deletingCoupon?.let { coupon ->
-        AlertDialog(
+        AvoqadoAlertDialog(
             onDismissRequest = { deletingCoupon = null },
             title = {
-                Text(text = "Eliminar cupon")
+                Text(text = "Eliminar cupón")
             },
             text = {
                 Text(text = "Esta acción no se puede deshacer")
@@ -220,19 +231,22 @@ private fun CouponRow(
     horizontalPadding: androidx.compose.ui.unit.Dp,
     rowVerticalPadding: androidx.compose.ui.unit.Dp,
     onTap: () -> Unit,
-    onEdit: () -> Unit,
-    onDelete: () -> Unit,
+    onEdit: (() -> Unit)?,
+    onDelete: (() -> Unit)?,
 ) {
     var showMenu by remember { mutableStateOf(false) }
+    // Sin «Editar» ni «Eliminar» que ofrecer no hay menú: ni mantener presionado, ni clic derecho, ni «⋯» (D4).
+    val hayMenu = onEdit != null || onDelete != null
+    LaunchedEffect(hayMenu) { if (!hayMenu) showMenu = false }
     val isActive = coupon.active ?: false
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clicDerecho { showMenu = true }   // mouse: clic derecho = mantener presionado (D9, 20-nov)
+            .clicDerecho { showMenu = hayMenu }   // mouse: clic derecho = mantener presionado (D9, 20-nov)
             .combinedClickable(
                 onClick = { onTap() },
-                onLongClick = { showMenu = true },
+                onLongClick = { showMenu = hayMenu },
             )
             .padding(
                 horizontal = horizontalPadding,
@@ -325,18 +339,18 @@ private fun CouponRow(
                 }
             }
 
-            DropdownMenu(
-                expanded = showMenu,
+            AvoqadoDropdownMenu(
+                expanded = showMenu && hayMenu,
                 onDismissRequest = { showMenu = false },
             ) {
-                DropdownMenuItem(
+                if (onEdit != null) DropdownMenuItem(
                     text = { Text("Editar") },
                     onClick = {
                         showMenu = false
                         onEdit()
                     },
                 )
-                DropdownMenuItem(
+                if (onDelete != null) DropdownMenuItem(
                     text = {
                         Text(
                             text = "Eliminar",
@@ -351,7 +365,7 @@ private fun CouponRow(
             }
         }
         // Windows: el mismo menú con un clic, a la vista (D9, 20-nov). En ANDROID no se pinta.
-        BotonDeMasAcciones(onClick = { showMenu = true })
+        if (hayMenu) BotonDeMasAcciones(onClick = { showMenu = true })
     }
 
     // Divider

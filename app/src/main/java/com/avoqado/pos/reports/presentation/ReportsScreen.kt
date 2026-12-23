@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import com.avoqado.pos.core.domain.textoDePlan
 import com.avoqado.pos.core.util.FechaDelCalendario
 import com.avoqado.pos.designsystem.components.CircleBackButton
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
@@ -390,7 +391,7 @@ private fun PeriodSelectorSection(
                     if (isLocked) {
                         Icon(
                             imageVector = Icons.Filled.Lock,
-                            contentDescription = "Disponible en $lockedTierLabel",
+                            contentDescription = textoDePlan(lockedTierLabel) { "Disponible en $it" },
                             modifier = Modifier.size(12.dp),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -434,6 +435,14 @@ private fun PeriodSelectorSection(
             }
         }
 
+        // hz:117e7d39:D12: qué es «un día» aquí (lo mismo que el «Resumen de ventas» del panel).
+        Text(
+            text = com.avoqado.pos.core.util.DiaDeNegocio.LEYENDA,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = spacing.lg, end = spacing.lg, bottom = spacing.sm),
+        )
+
         // Upsell note (instructional only — no purchase links)
         if (historyLocked) {
             Row(
@@ -445,8 +454,9 @@ private fun PeriodSelectorSection(
                 TierBadge(tierLabel = lockedTierLabel)
                 Spacer(modifier = Modifier.width(spacing.sm))
                 Text(
-                    text = "El histórico está disponible en $lockedTierLabel. " +
-                        "Actívalo desde tu dashboard web (Configuración → Plan).",
+                    text = textoDePlan(lockedTierLabel) {
+                        "El histórico está disponible en $it. Actívalo desde tu dashboard web (Configuración → Plan)."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
@@ -661,7 +671,7 @@ private fun SalesSummarySection(
                     ),
                     MetricCardData(
                         icon = Icons.AutoMirrored.Filled.Undo,
-                        label = "Devoluciones",
+                        label = "Reembolsos",
                         value = summary.refundsFormatted,
                     ),
                     MetricCardData(
@@ -1015,7 +1025,7 @@ private fun PaymentMethodsSection(paymentMethods: List<PaymentMethodBreakdown>) 
                 .padding(spacing.lg),
             verticalArrangement = Arrangement.spacedBy(spacing.lg),
         ) {
-            SectionHeader(title = "MÉTODOS DE PAGO")
+            SectionHeader(title = "FORMAS DE PAGO")
 
             paymentMethods.forEach { method ->
                 PaymentMethodRow(method = method)

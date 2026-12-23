@@ -23,6 +23,8 @@ import org.junit.Test
 
 /** Mesa abierta y cobrada sin red: cuando la cola ya confirmó todo de esa cuenta, el plano dice lo que dice el servidor. */
 class MesaFantasmaTest {
+    private val coloresDeMesa = com.avoqado.pos.tables.data.coloresDeMesaEnMemoria()
+
     @get:Rule val main = MainDispatcherRule()
     private val venue = "venue-fantasma"
     private val mesa = DiningTable(id = "t11", number = "M11", shape = "ROUND", positionX = 0.5f, positionY = 0.5f, rotation = 0)
@@ -43,7 +45,7 @@ class MesaFantasmaTest {
         coEvery { api.getTables(venue) } returns TablesResponse(data = listOf(mesa))
         // El servidor ya la cobró y cerró; las pruebas de una cuenta viva lo cambian.
         coEvery { api.getOrderDetailEnSegundoPlano(venue, "real") } returns cuenta("COMPLETED")
-        val repository = TableServiceRepository(api, PayloadCache(dao), outbox, session, mockk(relaxed = true), drafts)
+        val repository = TableServiceRepository(api, PayloadCache(dao), outbox, session, mockk(relaxed = true), drafts, coloresDeMesa)
         repository.refresh(venue).getOrThrow()
         session.start(TableSession.Active(tableId = "t11", tableNumber = "M11", areaName = null, orderId = "local", orderNumber = "LOCAL",
             version = 1, totalCents = 0, mode = TableSession.Mode.ORDERING, isProvisional = true))

@@ -14,6 +14,7 @@ import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.UpsellCard
 import com.avoqado.pos.pos.domain.UpsellHoldout
 import com.avoqado.pos.pos.domain.resolveUpsellSuggestions
+import com.avoqado.pos.pos.domain.sinDescuentosDeCupon
 import com.avoqado.pos.pos.presentation.cart.CartState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -49,6 +50,7 @@ class UpsellViewModel @Inject constructor(
     private val productsRepository: ProductsRepository,
     private val customerDisplay: CustomerDisplayState,
     private val secureStorage: SecureStorage,
+    private val discountsRepository: com.avoqado.pos.pos.data.DiscountsRepository,
 ) : ViewModel() {
 
     /**
@@ -135,7 +137,9 @@ class UpsellViewModel @Inject constructor(
         val impressionId = UUID.randomUUID().toString()
         val cartProductIds = cart.items.mapNotNull { (it.type as? CartItemType.ProductItem)?.productId }.toSet()
         val cards = resolveUpsellSuggestions(
-            rules = repository.rules,
+            rules = repository.rules.sinDescuentosDeCupon(
+                discountsRepository.discounts.value.filter { it.soloConCupon }.mapTo(HashSet()) { it.id },
+            ),
             cartProductIds = cartProductIds,
             cartCategoryIds = cartProductIds.mapNotNull { catalog[it]?.categoryId }.toSet(),
             catalog = catalog,

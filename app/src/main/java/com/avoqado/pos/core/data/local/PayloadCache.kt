@@ -40,8 +40,11 @@ class PayloadCache @Inject constructor(
 
     /** A local mutation must be on disk before the caller lets the user continue. */
     suspend fun saveDurable(type: String, venueId: String, json: String) {
-        dao.upsert(CachedPayloadEntity(key(type, venueId), venueId, json, System.currentTimeMillis()))
+        dao.upsert(fila(type, venueId, json))
     }
+
+    /** La fila que [saveDurable] escribiría, para guardarla dentro de otra transacción (D16: con su `OPEN_TABLE`). */
+    fun fila(type: String, venueId: String, json: String) = CachedPayloadEntity(key(type, venueId), venueId, json, System.currentTimeMillis())
 
     /** Al cambiar de venue no arrastramos catálogo ajeno. */
     suspend fun pruneOtherVenues(venueId: String) {
@@ -81,6 +84,9 @@ class PayloadCache @Inject constructor(
         /** D12: las cuentas que abrió ESTE aparato, por sucursal (`orders.data.CuentasAbiertasAqui`). */
         const val TYPE_CUENTAS_ABIERTAS_AQUI = "cuentas_abiertas_aqui"
 
+        /** D39 (Codex r5 #1): las cuentas a las que ESTE aparato les mandó un canje de puntos; sin red no se cobran (`CuentasAbiertasAqui.tieneCanje`). */
+        const val TYPE_CUENTAS_CON_CANJE_AQUI = "cuentas_con_canje_aqui"
+
         /** D12 · Opción D: el registro de la caja DUEÑA de cada cuenta que abrió (`core.data.lan.DuenoDeCuentas`). */
         const val TYPE_REGISTRO_DE_CUENTAS = "registro_de_cuentas"
 
@@ -89,6 +95,9 @@ class PayloadCache @Inject constructor(
 
         /** D12 · tubería: las cajas que NSD resolvió en la sucursal, para seguir hablándoles por TCP si NSD las pierde (`core.data.lan.CajasRecordadas`). */
         const val TYPE_CAJAS_RECORDADAS = "cajas_recordadas"
+
+        /** hz:c17d3715:D1: el nombre de las cuentas que ya salieron del plano con algo por subir o por revisar (`TableServiceRepository`). */
+        const val TYPE_NOMBRES_POR_REVISAR = "nombres_por_revisar"
 
         /** D12 · tubería, ronda 1: el último puerto propio en la sucursal, para que las otras cajas lo sigan encontrando tras reiniciar la app. */
         const val TYPE_PUERTO_PROPIO = "puerto_propio"

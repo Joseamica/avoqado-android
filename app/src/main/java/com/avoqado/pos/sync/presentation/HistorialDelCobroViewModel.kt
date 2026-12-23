@@ -144,7 +144,7 @@ class HistorialDelCobroViewModel @Inject constructor(
     // Un tipo de pago personalizado viaja SIN método a propósito: ahí el tipo es el método, no un «Sin confirmar».
     private fun metodoLegible(method:String?,splitType:String?,tenderTypeId:String?):String = listOfNotNull(
         method?.let { com.avoqado.pos.transactions.data.model.PaymentMethodDisplay.label(it) }
-            ?: if(tenderTypeId!=null) "Tipo de pago personalizado" else "Sin confirmar",
+            ?: if(tenderTypeId!=null) "Forma de pago personalizada" else "Sin confirmar",
         when(splitType) {
             null->null
             "FULLPAYMENT"->"cuenta completa"
@@ -153,13 +153,14 @@ class HistorialDelCobroViewModel @Inject constructor(
             "CUSTOMAMOUNT"->"monto personalizado"
             else->splitType.lowercase().replace('_',' ')
         },
-        tenderTypeId?.takeIf { method!=null }?.let { "tipo de pago personalizado" },
+        tenderTypeId?.takeIf { method!=null }?.let { "forma de pago personalizada" },
     ).joinToString(" · ")
     fun motivo(row:RevisionDelCobroRecord)=when(row.q15Reason) {
         com.avoqado.pos.core.data.local.database.RevisionCanceladoCero.MOTIVO -> com.avoqado.pos.core.data.local.database.RevisionCanceladoCero.AVISO
         ConciliacionDelCobro.DIFERENCIA->"El registro del pago cambió al sincronizar."
         ConciliacionDelCobro.CAPTURA_SIN_EVIDENCIA->"Falta la evidencia original de este pago."
         ConciliacionDelCobro.PRICE_PROOF_PENDING->"El pago espera comprobar el precio original."
+        ConciliacionDelCobro.CUENTA_YA_PAGADA->ConciliacionDelCobro.AVISO_CUENTA_YA_PAGADA
         else->"Todavía no podemos comprobar el resultado de este pago."
     }
     fun detalle(row:RevisionDelCobroRecord):List<String> {
@@ -167,7 +168,7 @@ class HistorialDelCobroViewModel @Inject constructor(
         fun money(value:Int?)=value?.let {java.lang.String.format(java.util.Locale.US,"$%.2f",it/100.0)} ?: "Sin confirmar"
         val lines=mutableListOf(if(capture==null) "Captura original: sin evidencia" else
             "Captura original: importe ${money(capture.amountCents)} · propina ${money(capture.tipCents)}")
-        capture?.let { c -> lines.add("Método original: ${metodoLegible(c.method,c.splitType,c.tenderTypeId)}") }
+        capture?.let { c -> lines.add("Forma de pago original: ${metodoLegible(c.method,c.splitType,c.tenderTypeId)}") }
         fun result(label:String,raw:String?) {
             val obj=raw?.let {runCatching {Json.parseToJsonElement(it) as? JsonObject}.getOrNull()}
             fun cents(key:String)=(obj?.get(key) as? JsonPrimitive)?.takeUnless {it.isString}?.intOrNull?.takeIf {it>=0}
@@ -175,8 +176,8 @@ class HistorialDelCobroViewModel @Inject constructor(
             lines.add("$label: importe ${money(cents("amountCents"))} · propina ${money(cents("tipCents"))}")
             text("paymentId")?.let {lines.add("Folio del servidor: $it")}
             if(obj!=null) {
-                lines.add("Método registrado: ${metodoLegible(text("method"),text("splitType"),text("tenderTypeId"))}")
-                val labels=mapOf("amountCents" to "importe","tipCents" to "propina","method" to "método","splitType" to "reparto","tenderTypeId" to "tipo de pago","tenderRevision" to "versión del tipo de pago","totalDeLaOrden" to "total de la orden","saldoDeLaMesa" to "saldo de la mesa","saldoDeLaCuenta" to "saldo de la cuenta")
+                lines.add("Forma de pago registrada: ${metodoLegible(text("method"),text("splitType"),text("tenderTypeId"))}")
+                val labels=mapOf("amountCents" to "importe","tipCents" to "propina","method" to "forma de pago","splitType" to "reparto","tenderTypeId" to "tipo de pago","tenderRevision" to "versión del tipo de pago","totalDeLaOrden" to "total de la orden","saldoDeLaMesa" to "saldo de la mesa","saldoDeLaCuenta" to "saldo de la cuenta","cashRoundingCents" to "redondeo","cashRetainedCents" to "efectivo retenido")
                 for((key,title) in listOf("camposDiferentes" to "Campos distintos","camposNoComprobados" to "Sin confirmar")) {
                     val fields=(obj[key] as? JsonArray)?.mapNotNull {(it as? JsonPrimitive)?.content?.let(labels::get)} ?: emptyList()
                     if(fields.isNotEmpty()) lines.add("$title: ${fields.joinToString()}")
@@ -187,6 +188,9 @@ class HistorialDelCobroViewModel @Inject constructor(
                 // Mesa cobrada sin red (19-oct): el servidor la valoró con su precio de hoy (mismo texto en iOS).
                 val saldoEsperado=cents("saldoEsperadoCents");val saldoServidor=cents("saldoEnElServidorCents")
                 if(saldoEsperado!=null && saldoServidor!=null) lines.add("Saldo esperado ${money(saldoEsperado)} · saldo en el servidor ${money(saldoServidor)}")
+                // Redondeo de efectivo (r8 #2): el ajuste cobrado y el registrado, y lo que de verdad quedó en el cajón.
+                lineaDeRedondeo(obj)?.let(lines::add)
+                cents("cashRetainedCents")?.let { lines.add("Efectivo retenido: ${money(it)}") }
                 // D12: la cuenta cobrada con la copia que creció en otra caja (mismo texto en el aviso de Inicio y en iOS).
                 lineaQuedoDebiendo(obj)?.let(lines::add)
                 cents("cobradoDeMasCents")?.let { lines.add("Se cobró de más: ${money(it)}") }

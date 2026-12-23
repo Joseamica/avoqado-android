@@ -46,10 +46,12 @@ object ReceiptInputMapper {
         subtotalCents = r.subtotal.toLong(),
         taxCents = r.taxAmount.toLong(),
         discountCents = r.discountAmount?.toLong(),
+        discounts = r.discounts,
         tipCents = r.tipAmount?.toLong(),
         serviceChargeCents = r.serviceChargeAmount?.toLong(),
         totalCents = r.total.toLong(),
-        tender = tender(r),
+        tender = if (r.pagos == null) tender(r) else null,
+        pagos = r.pagos,
         staffName = r.cashierName,
         transactionId = r.transactionId,
         receiptUrl = r.receiptUrl,
@@ -70,7 +72,10 @@ object ReceiptInputMapper {
     private fun tender(r: ReceiptData): ReceiptTender? {
         val label = r.paymentMethod ?: return null
         return when {
-            r.isCashPayment -> ReceiptTender(kind = "CASH", label = label, tenderedCents = r.cashTendered?.toLong(), changeCents = r.changeAmount?.toLong())
+            r.isCashPayment -> ReceiptTender(
+                kind = "CASH", label = label, tenderedCents = r.cashTendered?.toLong(), changeCents = r.changeAmount?.toLong(),
+                roundingCents = r.cashRoundingCents.takeIf { it != 0 }?.toLong(),
+            )
             r.cardLastFour != null || r.cardBrand != null || label == "Tarjeta" ->
                 ReceiptTender(kind = "CARD", label = label, cardBrand = r.cardBrand, cardLastFour = r.cardLastFour)
             else -> ReceiptTender(kind = "OTHER", label = label, rowLabel = r.paymentRowLabel)
@@ -88,7 +93,7 @@ object ReceiptInputMapper {
             callerEmisor -> listOf(ReceiptFiscalEmisor(id = "caller", legalName = r.venueLegalName, rfc = r.venueRfc, lugarExpedicion = r.venueLugarExpedicion))
             info?.fiscalEmisors != null -> info.fiscalEmisors
             info?.legalName != null || info?.rfc != null ->
-                listOf(ReceiptFiscalEmisor(id = "principal", legalName = info?.legalName, rfc = info?.rfc, lugarExpedicion = info?.lugarExpedicion))
+                listOf(ReceiptFiscalEmisor(id = "principal", legalName = info?.legalName, rfc = info?.rfc, lugarExpedicion = info?.lugarExpedicion, regimenFiscal = info?.regimenFiscal))
             else -> emptyList()
         }
         val callerAddress = r.venueAddress != null

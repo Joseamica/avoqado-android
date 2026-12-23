@@ -33,7 +33,7 @@ private class InicioDeDevolucion {
     init {
         coEvery { terminal.requestRefundOnTerminal(any(), any(), any()) } returns Result.success(Unit)
         coEvery { terminal.fetchOnlineTerminals(any()) } returns TerminalListResult.Success(emptyList())
-        coEvery { refunds.issueAssociatedRefund(any(), any(), any(), any(), any(), any(), any(), any()) } returns
+        coEvery { refunds.issueAssociatedRefund(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns
             Result.success(AssociatedRefundData("refund", 5.01, 0.0, "COMPLETED"))
     }
     suspend fun llamar(punto: String) {
@@ -51,7 +51,7 @@ private class InicioDeDevolucion {
         coVerify(exactly = if (punto == "I1") cantidad else 0) { terminal.requestRefundOnTerminal(any(), any(), any()) }
         coVerify(exactly = if (punto == "I2") cantidad else 0) { terminal.fetchOnlineTerminals(any()) }
         coVerify(exactly = if (punto in listOf("I3", "I4")) cantidad else 0) {
-            refunds.issueAssociatedRefund(any(), any(), any(), any(), any(), any(), any(), any())
+            refunds.issueAssociatedRefund(any(), any(), any(), any(), any(), any(), any(), any(), any())
         }
     }
 }

@@ -34,10 +34,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import com.avoqado.pos.designsystem.theme.Warning
+import com.avoqado.pos.kds.domain.BotonTerminar
 import com.avoqado.pos.kds.domain.KDSOrder
 import com.avoqado.pos.kds.domain.KDSOrderStatus
 import com.avoqado.pos.kds.domain.TextosDeCocina
 import com.avoqado.pos.kds.domain.gruposPorTiempo
+import com.avoqado.pos.kds.domain.llegoTarde
 import com.avoqado.pos.kds.domain.quitado
 
 // MARK: - Color Constants
@@ -63,6 +66,11 @@ fun KDSOrderCard(
     onDenyDelivery: () -> Unit = {},
     canPreparation: (com.avoqado.pos.kds.domain.PreparationAction) -> Boolean = { false },
     onPreparation: (com.avoqado.pos.kds.domain.KDSOrderItem, com.avoqado.pos.kds.domain.PreparationAction, Int, com.avoqado.pos.kds.domain.PreparationState?, String?) -> Unit = { _, _, _, _, _ -> },
+    /** hz:6ee38407:D2: «Terminar comanda» de una comanda con tiempos (la pantalla decide el estado y confirma antes). */
+    terminar: BotonTerminar = BotonTerminar.OCULTO,
+    /** Su «Terminar» va al SERVIDOR: el botón trabaja, no acepta otro toque y los avances de cada producto esperan. */
+    terminando: Boolean = false,
+    onTerminar: () -> Unit = {},
 ) {
     val isLate = (System.currentTimeMillis() - order.createdAt) > LATE_THRESHOLD_MS
             && order.status != KDSOrderStatus.READY
@@ -126,6 +134,18 @@ fun KDSOrderCard(
             val urgentProducts = order.items.count { it.preparation?.urgent == true }
             if (urgentProducts > 0) Text("Urgente · $urgentProducts ${if (urgentProducts == 1) "producto" else "productos"}",
                 style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.error)
+            // hz:74e85c6b:D2: se mandó cuando esta pantalla no estaba. El mismo tinte que los estados de cada producto: se lee en claro y oscuro.
+            if (llegoTarde(order)) Text(
+                text = TextosDeCocina.LLEGO_TARDE,
+                style = if (isLargeFont) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier
+                    .padding(top = AvoqadoTheme.spacing.xs)
+                    .background(Warning.copy(alpha = .14f), MaterialTheme.shapes.small)
+                    .padding(horizontal = AvoqadoTheme.spacing.sm, vertical = AvoqadoTheme.spacing.xxs)
+                    .testTag("kds-tarde-${order.id}"),
+            )
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xs))
 
             // Order type badge
@@ -162,7 +182,7 @@ fun KDSOrderCard(
                                 listOf(com.avoqado.pos.kds.domain.PreparationAction.RELEASE, com.avoqado.pos.kds.domain.PreparationAction.START,
                                     com.avoqado.pos.kds.domain.PreparationAction.READY, com.avoqado.pos.kds.domain.PreparationAction.ACK_URGENT),
                                 // D17 (Codex r6 #1): liberar un producto de varias estaciones es de la caja (todas juntas, con su papel).
-                                can = { action -> canPreparation(action) &&
+                                can = { action -> !terminando && canPreparation(action) &&
                                     (action != com.avoqado.pos.kds.domain.PreparationAction.RELEASE ||
                                         (item.stationCount == 1 && !com.avoqado.pos.kds.domain.esLocal(order.id))) },
                                 onAction = { action, quantity, from, reason -> onPreparation(item, action, quantity, from, reason) })
@@ -180,7 +200,7 @@ fun KDSOrderCard(
             // ponerse a cocinar antes de aceptar es cocinar algo que quizá ya se canceló.
             if (order.needsAcceptance) {
                 Text(
-                    text = "Falta aceptarlo en la app de delivery",
+                    text = "Falta aceptarlo en la app de reparto",
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium,
                     color = LateRedBorder,
@@ -222,6 +242,30 @@ fun KDSOrderCard(
                 fullWidth = true,
                 modifier = Modifier.testTag("kds-listo-${order.id}"),
             )
+
+            // hz:6ee38407:D2: con tiempos, toda la comanda de un toque (sólo con internet y sin avances por sincronizar).
+            if (order.preparationVersion == 1 && terminar != BotonTerminar.OCULTO) {
+                PrimaryButton(
+                    text = TextosDeCocina.TERMINAR_COMANDA,
+                    onClick = onTerminar,
+                    enabled = terminar == BotonTerminar.HABILITADO,
+                    isLoading = terminando,
+                    fullWidth = true,
+                    modifier = Modifier.testTag("kds-terminar-${order.id}"),
+                )
+                when (terminar) {
+                    BotonTerminar.GRIS_SIN_RED -> TextosDeCocina.TERMINAR_SIN_RED
+                    BotonTerminar.GRIS_PENDIENTE -> TextosDeCocina.TERMINAR_PENDIENTE
+                    else -> null
+                }?.let {
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = AvoqadoTheme.spacing.xs),
+                    )
+                }
+            }
         }
     }
 }
@@ -232,12 +276,12 @@ fun KDSOrderCard(
 private fun OrderTypeBadge(orderType: String) {
     val backgroundColor = when (orderType.lowercase()) {
         "para llevar" -> Color(0xFFFFF3E0)
-        "delivery" -> Color(0xFFE3F2FD)
+        "a domicilio", "delivery" -> Color(0xFFE3F2FD)
         else -> MaterialTheme.colorScheme.surfaceVariant
     }
     val textColor = when (orderType.lowercase()) {
         "para llevar" -> Color(0xFFE65100)
-        "delivery" -> Color(0xFF1565C0)
+        "a domicilio", "delivery" -> Color(0xFF1565C0)
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 

@@ -4,6 +4,7 @@ import com.avoqado.pos.onlineorders.data.encabezadoDeComanda
 import com.avoqado.pos.onlineorders.domain.OnlineOrder
 import com.avoqado.pos.onlineorders.domain.OnlineOrderStatus
 import com.avoqado.pos.onlineorders.presentation.SeccionesBandeja
+import com.avoqado.pos.onlineorders.presentation.faltaCobrar
 import com.avoqado.pos.onlineorders.presentation.formatoPesos
 import com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea
 import com.avoqado.pos.onlineorders.presentation.TipoDeDialogo
@@ -63,6 +64,16 @@ class TarjetaEnLineaTest {
         assertFalse(sePuedeCobrar(pedido(status = OnlineOrderStatus.READY, pago = "PAID", restante = 0), permiso = true))
         assertTrue(sePuedeCobrar(pedido(modo = "PAY_AT_PICKUP", status = OnlineOrderStatus.ACCEPTED, cardStatus = null), permiso = true))
         assertFalse(sePuedeCobrar(pedido(modo = "PAY_AT_PICKUP", status = OnlineOrderStatus.ACCEPTED, cardStatus = null), permiso = false))
+    }
+
+    /** hz:a79a8778:D1: el SERVIDOR contesta 409 a «Entregado» de un pedido que debe; una tarjeta en línea nunca se cobra en la caja. */
+    @Test fun `only a pay at pickup order with a balance still has to be charged`() {
+        fun alRecoger(pago: String, restante: Long) =
+            pedido(modo = "PAY_AT_PICKUP", status = OnlineOrderStatus.READY, pago = pago, restante = restante, cardStatus = null)
+        assertTrue(faltaCobrar(alRecoger("PENDING", 20000)))
+        assertTrue("con un abono sigue debiendo", faltaCobrar(alRecoger("PARTIAL", 5000)))
+        assertFalse(faltaCobrar(alRecoger("PAID", 0)))
+        assertFalse(faltaCobrar(pedido(status = OnlineOrderStatus.READY, restante = 20000)))
     }
 
     @Test fun `Aceptar is off while CONFIRMING, also in the dialog`() {

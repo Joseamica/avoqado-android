@@ -1,5 +1,6 @@
 package com.avoqado.pos.articles.presentation.creditpacks
 
+import com.avoqado.pos.designsystem.components.AvoqadoDropdownMenu
 import androidx.compose.foundation.ExperimentalFoundationApi
 import com.avoqado.pos.core.util.Plurales
 import androidx.compose.foundation.background
@@ -23,8 +24,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
+import com.avoqado.pos.designsystem.components.AvoqadoAlertDialog
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -33,6 +33,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -47,7 +48,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.avoqado.pos.articles.data.model.CreditPack
+import com.avoqado.pos.articles.presentation.AccionDeArticulos
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
+import com.avoqado.pos.articles.presentation.avisoDeListaNegada
+import com.avoqado.pos.articles.data.model.ArticleSection
 import com.avoqado.pos.designsystem.components.AvoqadoLoadingState
 import com.avoqado.pos.designsystem.components.BotonDeMasAcciones
 import com.avoqado.pos.designsystem.components.clicDerecho
@@ -57,8 +61,14 @@ import com.avoqado.pos.designsystem.theme.Success
 
 @Composable
 fun CreditPackListView(viewModel: ArticlesViewModel) {
+    // hz:5fad4f26:D4: cada botón sale sólo si el SERVIDOR va a aceptar esa llamada.
+    val puedeCrear = viewModel.puede(AccionDeArticulos.CREAR_PAQUETE)
+    val puedeEditar = viewModel.puede(AccionDeArticulos.EDITAR_PAQUETE)
+    val puedeEliminar = viewModel.puede(AccionDeArticulos.ELIMINAR_PAQUETE)
     val creditPacks by viewModel.creditPacks.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
+    // hz:5fad4f26:D7: si el servidor le negó la lista al puesto, «No hay paquetes» sería mentira: se dice por qué.
+    val negada = ArticleSection.CREDIT_PACKS in viewModel.listasNegadas.collectAsState().value
 
     var editingPack by remember { mutableStateOf<CreditPack?>(null) }
     var showCreateForm by remember { mutableStateOf(false) }
@@ -101,12 +111,12 @@ fun CreditPackListView(viewModel: ArticlesViewModel) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "Paquetes de creditos",
+                text = "Paquetes de créditos",
                 style = if (denseListMode) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Spacer(modifier = Modifier.weight(1f))
-            Box(
+            if (puedeCrear) Box(
                 modifier = Modifier
                     .size(if (denseListMode) 34.dp else 36.dp)
                     .background(
@@ -149,13 +159,14 @@ fun CreditPackListView(viewModel: ArticlesViewModel) {
                         modifier = Modifier.size(48.dp),
                     )
                     Text(
-                        text = "No hay paquetes",
+                        text = if (negada) avisoDeListaNegada(ArticleSection.CREDIT_PACKS, puedeCrear) else "No hay paquetes",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                         textAlign = TextAlign.Center,
                     )
-                    Text(
-                        text = "Crea tu primer paquete de creditos",
+                    // Invita a crear sólo a quien puede (D4).
+                    if (puedeCrear && !negada) Text(
+                        text = "Crea tu primer paquete de créditos",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
@@ -175,9 +186,9 @@ fun CreditPackListView(viewModel: ArticlesViewModel) {
                     CreditPackCard(
                         pack = pack,
                         denseMode = denseListMode,
-                        onTap = { editingPack = pack },
-                        onEdit = { editingPack = pack },
-                        onDelete = { deletingPack = pack },
+                        onTap = { if (puedeEditar) editingPack = pack },
+                        onEdit = { editingPack = pack }.takeIf { puedeEditar },
+                        onDelete = { deletingPack = pack }.takeIf { puedeEliminar },
                     )
                 }
             }
@@ -186,7 +197,7 @@ fun CreditPackListView(viewModel: ArticlesViewModel) {
 
     // MARK: - Delete confirmation dialog
     deletingPack?.let { pack ->
-        AlertDialog(
+        AvoqadoAlertDialog(
             onDismissRequest = { deletingPack = null },
             title = {
                 Text(text = "Eliminar paquete")
@@ -222,20 +233,23 @@ private fun CreditPackCard(
     pack: CreditPack,
     denseMode: Boolean,
     onTap: () -> Unit,
-    onEdit: () -> Unit,
-    onDelete: () -> Unit,
+    onEdit: (() -> Unit)?,
+    onDelete: (() -> Unit)?,
 ) {
     var showMenu by remember { mutableStateOf(false) }
+    // Sin «Editar» ni «Eliminar» que ofrecer no hay menú: ni mantener presionado, ni clic derecho, ni «⋯» (D4).
+    val hayMenu = onEdit != null || onDelete != null
+    LaunchedEffect(hayMenu) { if (!hayMenu) showMenu = false }
     val isActive = pack.active ?: false
     val packItems = pack.items ?: emptyList()
 
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .clicDerecho { showMenu = true }   // mouse: clic derecho = mantener presionado (D9, 20-nov)
+            .clicDerecho { showMenu = hayMenu }   // mouse: clic derecho = mantener presionado (D9, 20-nov)
             .combinedClickable(
                 onClick = { onTap() },
-                onLongClick = { showMenu = true },
+                onLongClick = { showMenu = hayMenu },
             )
             .border(
                 width = 1.dp,
@@ -302,7 +316,7 @@ private fun CreditPackCard(
                     modifier = Modifier.size(if (denseMode) 14.dp else 16.dp),
                 )
                 Text(
-                    text = " ${pack.validityDays ?: "∞"} días",
+                    text = " ${pack.validityLabel}",
                     style = if (denseMode) MaterialTheme.typography.labelSmall else MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -329,18 +343,18 @@ private fun CreditPackCard(
                         )
                     }
 
-                    DropdownMenu(
-                        expanded = showMenu,
+                    AvoqadoDropdownMenu(
+                        expanded = showMenu && hayMenu,
                         onDismissRequest = { showMenu = false },
                     ) {
-                        DropdownMenuItem(
+                        if (onEdit != null) DropdownMenuItem(
                             text = { Text("Editar") },
                             onClick = {
                                 showMenu = false
                                 onEdit()
                             },
                         )
-                        DropdownMenuItem(
+                        if (onDelete != null) DropdownMenuItem(
                             text = {
                                 Text(
                                     text = "Eliminar",
@@ -355,7 +369,7 @@ private fun CreditPackCard(
                     }
                 }
                 // Windows: el mismo menú con un clic, a la vista (D9, 20-nov). En ANDROID no se pinta.
-                BotonDeMasAcciones(onClick = { showMenu = true })
+                if (hayMenu) BotonDeMasAcciones(onClick = { showMenu = true })
             }
 
             // MARK: - Items list (if any)

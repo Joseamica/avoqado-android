@@ -23,7 +23,7 @@ import org.junit.Test
  *     incluso en un venue sin autofacturación: eso manda al cliente a buscar un botón que no existe.
  *
  * Y el caso hermano que ya mordió en avoqado-tpv: una URL VACÍA no puede imprimir la leyenda sola.
- * Ahí el ticket salía con «Escanea para tu recibo y factura» y ningún QR debajo — peor que no decir
+ * Ahí el ticket salía con «Escanea para tu ticket y factura» y ningún QR debajo — peor que no decir
  * nada, porque el cliente se queda buscando un código que nunca se imprimió.
  */
 class QrDeFacturacionEnElTicketTest {
@@ -53,14 +53,14 @@ class QrDeFacturacionEnElTicketTest {
         val text = printedText(receipt(receiptUrl = URL, autofacturaAvailable = true))
 
         assertTrue("la URL va dentro del QR", text.contains(URL))
-        assertTrue(text.contains("Escanea para tu recibo y factura"))
+        assertTrue(text.contains("Escanea para tu ticket y factura"))
     }
 
     @Test
     fun `P1 sin liga no se imprime ni QR ni leyenda`() {
         val text = printedText(receipt(receiptUrl = null))
 
-        assertFalse(text.contains("Escanea para tu recibo"))
+        assertFalse(text.contains("Escanea para tu"))
         assertFalse(text.contains("/receipts/public/"))
     }
 
@@ -69,7 +69,7 @@ class QrDeFacturacionEnElTicketTest {
         // El defecto hermano de avoqado-tpv: cadena vacía ⇒ leyenda sin QR debajo.
         val text = printedText(receipt(receiptUrl = "", autofacturaAvailable = true))
 
-        assertFalse("nunca la leyenda sin su QR", text.contains("Escanea para tu recibo"))
+        assertFalse("nunca la leyenda sin su QR", text.contains("Escanea para tu"))
     }
 
     @Test
@@ -77,7 +77,7 @@ class QrDeFacturacionEnElTicketTest {
         val text = printedText(receipt(receiptUrl = URL, autofacturaAvailable = false))
 
         assertTrue("el QR sale igual: lleva al recibo", text.contains(URL))
-        assertTrue(text.contains("Escanea para tu recibo digital"))
+        assertTrue(text.contains("Escanea para tu ticket digital"))
         assertFalse("no se promete lo que el negocio no tiene prendido", text.contains("y factura"))
     }
 
@@ -85,7 +85,7 @@ class QrDeFacturacionEnElTicketTest {
 
     @Test
     fun `leyendaDelQr distingue los dos casos`() {
-        assertEquals("Escanea para tu recibo y factura", leyendaDelQr(true))
-        assertEquals("Escanea para tu recibo digital", leyendaDelQr(false))
+        assertEquals("Escanea para tu ticket y factura", leyendaDelQr(true))
+        assertEquals("Escanea para tu ticket digital", leyendaDelQr(false))
     }
 }

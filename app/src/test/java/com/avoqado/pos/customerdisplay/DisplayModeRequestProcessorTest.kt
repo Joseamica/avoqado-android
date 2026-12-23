@@ -334,7 +334,7 @@ class DisplayModeRequestProcessorTest {
             ackOutcomes = ArrayDeque(
                 listOf(
                     DisplayModeRemoteOutcome.Retryable(503),
-                    DisplayModeRemoteOutcome.SessionInvalid,
+                    DisplayModeRemoteOutcome.SessionInvalid(),
                     DisplayModeRemoteOutcome.Rejected(409, "DEVICE_REQUEST_SUPERSEDED", "old"),
                 ),
             ),

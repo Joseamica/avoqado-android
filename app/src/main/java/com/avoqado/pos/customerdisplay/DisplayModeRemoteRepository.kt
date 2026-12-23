@@ -1,6 +1,8 @@
 package com.avoqado.pos.customerdisplay
 
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
+import com.avoqado.pos.core.data.network.esRechazoPorRelevo
+import com.avoqado.pos.core.data.network.sello
 import java.io.IOException
 import java.time.Instant
 import javax.inject.Inject
@@ -55,7 +57,11 @@ sealed interface DisplayModeRemoteOutcome<out T> {
         val message: String?,
     ) : DisplayModeRemoteOutcome<Nothing>
 
-    data object SessionInvalid : DisplayModeRemoteOutcome<Nothing>
+    /**
+     * 401 sin la marca de relevo. [generacion]: el sello de la sesión con que salió la petición (hz:5e806e4b:D7, B′ v3): la pausa
+     * del sondeo es de ESA sesión, nunca de la de quien entró después. `null` = la petición no llevaba sello.
+     */
+    data class SessionInvalid(val generacion: Long? = null) : DisplayModeRemoteOutcome<Nothing>
 }
 
 /** GET exitoso con una solicitud activa y su terminal server-bound. */
@@ -69,6 +75,8 @@ data class DisplayModeRequestBinding(
 data class PollFingerprints(
     val customerDisplay: String? = null,
     val settings: String? = null,
+    /** Varias cajas (hz:de3ca3e4:D1): cambia al abrir o cerrar la caja de ESTE aparato o al cambiarlo de caja. */
+    val cajaDelAparato: String? = null,
 )
 
 /**
@@ -79,6 +87,8 @@ data class PollSignals(
     val fingerprints: PollFingerprints = PollFingerprints(),
     val designCapability: Int? = null,
     val capabilityReportRequested: Boolean = false,
+    /** Varias cajas: la caja del aparato. Sólo viene junto con una huella `cajaDelAparato` válida; si no, null y no se toca nada. */
+    val cajaDelAparato: com.avoqado.pos.cashdrawer.data.CajaDelAparato? = null,
 )
 
 /** El bloque de `GET …/customer-display`: la ficha cruda (se normaliza con `toFicha`) y los orígenes de imagen permitidos. */
@@ -208,6 +218,9 @@ class DisplayModeRemoteRepository @Inject constructor(
             Request.Builder()
                 .url(venueUrl(venueId).newBuilder().addPathSegment("display-mode-request").build())
                 .header(ForbiddenInterceptor.BACKGROUND_HEADER, BACKGROUND_HEADER_VALUE)
+                // Sólo el POS de Windows lo llena (hz:a5fa2439:D1); en Android es null y la petición es la de siempre. Si
+                // OkHttp lo rechaza, el sondeo sale sin él.
+                .apply { ResumenDelEquipo.cabecera?.let { valor -> runCatching { header(DEVICE_DIAGNOSTICS_HEADER, valor) } } }
                 .get()
                 .build()
         },
@@ -335,7 +348,11 @@ class DisplayModeRemoteRepository @Inject constructor(
             fingerprints = PollFingerprints(
                 customerDisplay = fingerprints?.customerDisplay?.takeIf(::isPollFingerprint),
                 settings = fingerprints?.settings?.takeIf(::isPollFingerprint),
+                cajaDelAparato = fingerprints?.cajaDelAparato?.takeIf(::isPollFingerprint),
             ),
+            cajaDelAparato = data.cajaDelAparato?.takeIf { fingerprints?.cajaDelAparato?.let(::isPollFingerprint) == true }?.let { element ->
+                runCatching { json.decodeFromJsonElement(com.avoqado.pos.cashdrawer.data.CajaDelAparato.serializer(), element) }.getOrNull()
+            },
             designCapability = data.capabilities?.let { element ->
                 runCatching { json.decodeFromJsonElement(PollCapabilitiesWire.serializer(), element) }.getOrNull()
             }?.customerDisplayDesign?.takeIf { it > 0 },   // ≤ 0 = no anunciada
@@ -371,7 +388,11 @@ class DisplayModeRemoteRepository @Inject constructor(
                 DisplayModeRemoteOutcome.Retryable(response.status)
             }
 
-            response.status == 401 -> DisplayModeRemoteOutcome.SessionInvalid
+            // hz:5e806e4b:D7 (B′): un 401 «fue un relevo» (otra persona entró con su PIN) no es una sesión inválida: se reintenta,
+            // y la siguiente vuelta sale con la sesión de quien entró. Cerrar o no la sesión lo decide sólo el autenticador.
+            response.status == 401 ->
+                if (esRechazoPorRelevo(response.body)) DisplayModeRemoteOutcome.Retryable(response.status)
+                else DisplayModeRemoteOutcome.SessionInvalid(response.sello)
             response.status == 408 || response.status == 429 || response.status >= 500 ->
                 DisplayModeRemoteOutcome.Retryable(response.status)
 
@@ -419,6 +440,7 @@ class DisplayModeRemoteRepository @Inject constructor(
                                     status = httpResponse.code,
                                     body = boundedBody.body,
                                     bodyTooLarge = boundedBody.tooLarge,
+                                    sello = httpResponse.request.sello,
                                 )
                             }
                         } catch (cancellation: CancellationException) {
@@ -493,6 +515,8 @@ class DisplayModeRemoteRepository @Inject constructor(
         val status: Int,
         val body: String,
         val bodyTooLarge: Boolean,
+        /** El sello de la sesión con que salió la petición (lo pone `AuthInterceptor`). */
+        val sello: Long? = null,
     )
 
     private data class BoundedBody(
@@ -547,12 +571,14 @@ class DisplayModeRemoteRepository @Inject constructor(
         val fingerprints: JsonElement? = null,
         val capabilities: JsonElement? = null,
         val capabilityReport: JsonElement? = null,
+        val cajaDelAparato: JsonElement? = null,
     )
 
     @Serializable
     private data class PollFingerprintsWire(
         val customerDisplay: String? = null,
         val settings: String? = null,
+        val cajaDelAparato: String? = null,
     )
 
     @Serializable
@@ -581,6 +607,7 @@ class DisplayModeRemoteRepository @Inject constructor(
         const val DISPLAY_MODE_PROTOCOL_VERSION = 1
         const val INSTALLATION_RACE_CODE = "CUSTOMER_DISPLAY_INSTALLATION_RACE"
         const val BACKGROUND_HEADER_VALUE = "1"
+        const val DEVICE_DIAGNOSTICS_HEADER = "x-device-diagnostics"
         const val MAX_SERVER_ID_LENGTH = 128
         const val MAX_RESPONSE_BODY_BYTES = 64L * 1024L
         const val MAX_ERROR_CODE_LENGTH = 128

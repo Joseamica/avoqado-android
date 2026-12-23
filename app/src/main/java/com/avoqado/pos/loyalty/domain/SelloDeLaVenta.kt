@@ -2,6 +2,7 @@ package com.avoqado.pos.loyalty.domain
 
 import com.avoqado.pos.loyalty.data.SaleStampOutcome
 import com.avoqado.pos.loyalty.data.SaleStampReason
+import com.avoqado.pos.loyalty.data.StampThisSale
 
 /**
  * Textos del renglón del sello en «Cobro exitoso». 🔴 Espejo EXACTO de iOS (mismo contrato): cambiar uno aquí sin
@@ -14,6 +15,8 @@ object TextosDelSello {
     const val YA_RECIBIO_HOY = "Ya recibió su sello de hoy"
     const val FUERA_DE_PLAZO = "Pasaron más de 24 h: esta venta no suma sello"
     const val NO_PAGADA = "Esta venta no está pagada completa: no suma sello"
+    /** Tarjeta de sellos fase 1: el negocio dijo qué da sello y la venta no trae nada de eso (`NOT_QUALIFYING`). */
+    const val NO_SUMA_SELLO = "Esta compra no suma sello"
     const val SE_SUMA_AL_SINCRONIZAR = "El sello se suma al sincronizar"
     const val SIN_RED_AL_AGREGAR_CLIENTE =
         "Sin conexión: agrégalo cuando vuelva la red. Tienes 24 h para que sume el sello."
@@ -24,6 +27,30 @@ object TextosDelSello {
 
     fun selloSumado(stampsEarned: Int, stampsRequired: Int): String =
         "✓ +1 sello · $stampsEarned de $stampsRequired"
+
+    // MARK: - Aviso del escaneo de la tarjeta digital (D50, hz:b37dd7ea:D50): va después del avance, «3 de 7 sellos · …».
+    const val ESTA_COMPRA_SUMA = "esta compra le suma otro"
+    const val ESTA_COMPRA_YA_SELLO_HOY = "ya recibió su sello de hoy"
+    const val ESTA_COMPRA_SELLOS_APAGADOS = "la tarjeta de sellos está apagada"
+    const val ESTA_COMPRA_NO_SUMA = "esta compra no suma sello"
+
+    /**
+     * Lo que el aviso dice de ESTA compra. Sin el dato (servidor viejo), lo de siempre; una razón nueva no promete el sello.
+     * `UNCHECKED` (el servidor no pudo comprobar a tiempo) → null: el aviso sólo enseña el avance, sin prometer ni negar.
+     * [califica] = la cuenta trae algo de lo que el negocio dijo que da sello (`ventaCalifica`): va después de «sellos apagados» y
+     * antes del tope del día, y no depende del pronóstico (la regla se lee aparte, así que vale aunque salga `UNCHECKED`).
+     * [puedeQuedarSinSello] = el premio o un descuento de la cuenta puede dejar en $0 lo único que da sello (`puedeDejarSinSello`):
+     * se calla la PROMESA «le suma otro» (sólo queda el avance); lo negativo del programa se sigue diciendo.
+     */
+    fun estaCompra(pronostico: StampThisSale?, califica: Boolean = true, puedeQuedarSinSello: Boolean = false): String? = when {
+        pronostico != null && !pronostico.willStamp && pronostico.reason == "STAMPS_DISABLED" -> ESTA_COMPRA_SELLOS_APAGADOS
+        !califica -> ESTA_COMPRA_NO_SUMA
+        (pronostico == null || pronostico.willStamp) && puedeQuedarSinSello -> null
+        pronostico == null || pronostico.willStamp -> ESTA_COMPRA_SUMA
+        pronostico.reason == "DAILY_LIMIT_REACHED" -> ESTA_COMPRA_YA_SELLO_HOY
+        pronostico.reason == "UNCHECKED" -> null
+        else -> ESTA_COMPRA_NO_SUMA
+    }
 
     // MARK: - Tarjetita de sellos (21-oct)
     /** «+1 sello» / «+2 sellos». */
@@ -148,6 +175,7 @@ fun textoDelSello(outcome: SaleStampOutcome?): String? {
         SaleStampReason.DAILY_LIMIT -> TextosDelSello.YA_RECIBIO_HOY
         SaleStampReason.WINDOW_EXPIRED -> TextosDelSello.FUERA_DE_PLAZO
         SaleStampReason.NOT_PAID -> TextosDelSello.NO_PAGADA
+        SaleStampReason.NOT_QUALIFYING -> TextosDelSello.NO_SUMA_SELLO
         SaleStampReason.PENDING, SaleStampReason.ERROR, null -> null
     }
 }
@@ -162,5 +190,8 @@ data class RenglonDelSello(val texto: String, val positivo: Boolean, val tarjeta
 
         /** Venta en efectivo encolada sin red, con cliente: el servidor da el sello al reproducirla. */
         val SE_SUMA_AL_SINCRONIZAR = RenglonDelSello(TextosDelSello.SE_SUMA_AL_SINCRONIZAR, positivo = false)
+
+        /** hz:797e1cc9:D4: venta encolada sin red que no cobró nada: el servidor no la sella (D3), no se promete. */
+        val NO_SUMA_SELLO = RenglonDelSello(TextosDelSello.NO_SUMA_SELLO, positivo = false)
     }
 }

@@ -152,7 +152,9 @@ class VigilanteDeImpresoras @Inject constructor(
                 // TODAS las rutas lean la dirección buena de ahí.
                 if (r?.motivo == "ACTUALIZADA" || r?.motivo == "DIRECCION_YA_CAMBIO") refrescar = aviso.venueId
             } catch (e: HttpException) {
-                if (e.code() in 400..499) {
+                // hz:4e87da3e:D9: un 401 es de la SESIÓN (la de quien salió en un «Cambiar usuario», o una vencida), no del
+                // aviso: se reintenta con la siguiente sesión en vez de perder la dirección nueva de la impresora.
+                if (e.code() in 400..499 && e.code() != 401) {
                     quitarSiSigueIgual(idImpresora, aviso)
                     Log.w(TAG, "Aviso de $idImpresora rechazado (${e.code()}): no se reintenta")
                 } else {

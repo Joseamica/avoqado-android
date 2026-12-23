@@ -43,6 +43,18 @@ fun parseWeightKg(raw: String, gramsMode: Boolean = false): Double? {
 fun weightTotalCents(weightKg: Double, unitPriceCents: Int): Int =
     (weightKg * unitPriceCents).roundToInt()
 
+/** «0.435 kg × $420.00/kg», bajo el nombre en el papel. [precioPorKg] en pesos. */
+fun resumenDelPeso(kg: Double, precioPorKg: Double): String =
+    "${formatWeightKg(kg)} kg × $${String.format(java.util.Locale.US, "%.2f", precioPorKg)}/kg"
+
+/** «Arrachera (0.850 kg)»: cómo se nombra una pieza por kilo en cocina. Sin kilos, el nombre tal cual. Igual que `nombreEnCocina` del SERVIDOR. */
+fun nombreConPeso(nombre: String, kg: Double?): String = if (kg == null) nombre else "$nombre (${formatWeightKg(kg)} kg)"
+
+private val CON_PESO = Regex("""\(\d+\.\d{3} kg\)$""")
+
+/** ¿Ese nombre de cocina lleva kilos ([nombreConPeso])? La comanda no junta pesos distintos del mismo producto. */
+fun dicePeso(nombreEnCocina: String): Boolean = CON_PESO.containsMatchIn(nombreEnCocina)
+
 /** "0.435" — 3 decimales, sin depender de Locale (String.format es Locale-sensible). */
 fun formatWeightKg(kg: Double): String {
     val milli = (kg * 1000).roundToLong()

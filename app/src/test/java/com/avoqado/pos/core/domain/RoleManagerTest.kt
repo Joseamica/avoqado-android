@@ -33,6 +33,8 @@ class RoleManagerTest {
     @Before
     fun cachePermisosVacia() {
         every { secureStorage.venuePermissions } returns emptyList()
+        every { secureStorage.listaDePermisosVigente } returns false
+        every { secureStorage.listaConSecciones } returns false   // 4c: lista de la app de antes, decide el puesto
     }
 
     @Test fun `tarjetas espejo de permisos reales y respaldo por rol`() {
@@ -212,6 +214,33 @@ class RoleManagerTest {
         )
 
         assertTrue(roleManager.canReadCreditPacks)
+    }
+
+    /** hz:b81d3c03:D3 (Codex r1 #1): sin lista guardada decide el puesto, como el SERVIDOR de fábrica; con lista, sólo la lista. */
+    @Test
+    fun `ver membresias - respaldo por rol y gemelo con los permisos reales`() {
+        for ((role, real, ve) in listOf(
+            Triple("WAITER", PermisosRealesDelServer.WAITER, true),
+            Triple("CASHIER", PermisosRealesDelServer.CASHIER, true),
+            Triple("MANAGER", PermisosRealesDelServer.MANAGER, true),
+            Triple("OWNER", PermisosRealesDelServer.OWNER, true),
+            Triple("HOST", PermisosRealesDelServer.HOST, false),
+            Triple("KITCHEN", PermisosRealesDelServer.KITCHEN, false),
+        )) {
+            every { secureStorage.userRole } returns role
+            every { secureStorage.venuePermissions } returns emptyList()
+            every { secureStorage.listaDePermisosVigente } returns false
+            assertEquals("$role (respaldo por rol)", ve, roleManager.canVerSaldoDePaquetes)
+            assertFalse("$role: sin lista no abre la venta", roleManager.canReadCreditPacks)
+            every { secureStorage.venuePermissions } returns real
+            every { secureStorage.listaDePermisosVigente } returns true
+            assertEquals("$role (permisos reales)", ve, roleManager.canVerSaldoDePaquetes)
+        }
+        // Lista vigente y vacía: el SERVIDOR dijo que no.
+        every { secureStorage.userRole } returns "OWNER"
+        every { secureStorage.venuePermissions } returns emptyList()
+        every { secureStorage.listaDePermisosVigente } returns true
+        assertFalse(roleManager.canVerSaldoDePaquetes)
     }
 
     @Test
@@ -646,6 +675,17 @@ class RoleManagerTest {
         every { secureStorage.venuePermissions } returns listOf("inventory-transfers:*")
         assertTrue(roleManager.canViewInventoryTransfers)
         assertTrue(roleManager.canDecideInventoryTransfers)
+
+        // hz:def4cf7a:D2: un puesto a la medida que pide pero no aprueba puede cancelar lo que pidió
+        every { secureStorage.venuePermissions } returns listOf("inventory-transfers:read", "inventory-transfers:request")
+        assertTrue(roleManager.canDoInventoryTransfer("inventory-transfers:request"))
+        assertFalse(roleManager.canDoInventoryTransfer("inventory-transfers:approve"))
+
+        // Sin lista (sesión vieja) decide el puesto, como antes
+        every { secureStorage.venuePermissions } returns emptyList()
+        assertFalse(roleManager.canDoInventoryTransfer("inventory-transfers:request"))
+        every { secureStorage.userRole } returns "MANAGER"
+        assertTrue(roleManager.canDoInventoryTransfer("inventory-transfers:request"))
     }
 
     // MARK: - Unknown role treated as no access
@@ -765,5 +805,49 @@ class RoleManagerTest {
         every { secureStorage.userRole } returns "VIEWER"
         assertFalse(roleManager.canOperateOnlineOrders)
         assertFalse(roleManager.canCancelOnlineOrders)
+    }
+
+    // MARK: - Cambiar el modo de la caja (hz:66afeac5, Tanda B)
+
+    @Test
+    fun `canChangeDeviceMode sin lista (respaldo por rol) deja a administrador y dueño, no al gerente`() {
+        every { secureStorage.userRole } returns "ADMIN"
+        assertTrue(roleManager.canChangeDeviceMode)
+        every { secureStorage.userRole } returns "MANAGER"
+        assertFalse(roleManager.canChangeDeviceMode)
+    }
+
+    @Test
+    fun `P1 canChangeDeviceMode con la lista vigente y vacía es un no aunque sea administrador (Codex b5 #3)`() {
+        every { secureStorage.userRole } returns "ADMIN"
+        every { secureStorage.listaDePermisosVigente } returns true // el SERVIDOR dijo «aquí no puedes nada»
+        assertFalse(roleManager.canChangeDeviceMode)
+    }
+
+    @Test
+    fun `canChangeDeviceMode gemelo con las listas reales del SERVIDOR - administrador y dueño sí, los demás no`() {
+        every { secureStorage.listaDePermisosVigente } returns true
+        for ((role, permisos, puede) in listOf(
+            Triple("CASHIER", PermisosRealesDelServer.CASHIER, false),
+            Triple("WAITER", PermisosRealesDelServer.WAITER, false),
+            Triple("MANAGER", PermisosRealesDelServer.MANAGER, false),
+            Triple("ADMIN", PermisosRealesDelServer.ADMIN, true),
+            Triple("OWNER", PermisosRealesDelServer.OWNER, true),
+        )) {
+            every { secureStorage.userRole } returns role
+            every { secureStorage.venuePermissions } returns permisos
+            assertEquals(role, puede, roleManager.canChangeDeviceMode)
+        }
+    }
+
+    @Test
+    fun `canChangeDeviceMode con la lista vigente sigue el permiso y no el puesto`() {
+        every { secureStorage.listaDePermisosVigente } returns true
+        every { secureStorage.userRole } returns "MANAGER"
+        every { secureStorage.venuePermissions } returns listOf("tpv-terminal:settings")
+        assertTrue(roleManager.canChangeDeviceMode)
+        every { secureStorage.userRole } returns "ADMIN"
+        every { secureStorage.venuePermissions } returns listOf("orders:read")
+        assertFalse(roleManager.canChangeDeviceMode)
     }
 }

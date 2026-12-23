@@ -37,10 +37,11 @@ class ReservationStateMachineTest {
     }
 
     @Test
-    fun `cancel allowed from any active status`() {
+    fun `cancel allowed before arrival, like the server (Codex A2 #4)`() {
         assertTrue(ReservationStateMachine.canExecute(PENDING, ReservationAction.CANCEL))
         assertTrue(ReservationStateMachine.canExecute(CONFIRMED, ReservationAction.CANCEL))
-        assertTrue(ReservationStateMachine.canExecute(CHECKED_IN, ReservationAction.CANCEL))
+        // El SERVIDOR sólo deja COMPLETED desde CHECKED_IN: un botón de cancelar ahí sólo daría un rechazo.
+        assertFalse(ReservationStateMachine.canExecute(CHECKED_IN, ReservationAction.CANCEL))
         assertFalse(ReservationStateMachine.canExecute(COMPLETED, ReservationAction.CANCEL))
     }
 
@@ -53,11 +54,10 @@ class ReservationStateMachineTest {
     }
 
     @Test
-    fun `predicted next status follows happy path`() {
-        assertEquals(CONFIRMED, ReservationStateMachine.predictedNextStatus(PENDING, ReservationAction.CONFIRM))
-        assertEquals(CHECKED_IN, ReservationStateMachine.predictedNextStatus(CONFIRMED, ReservationAction.CHECK_IN))
-        assertEquals(COMPLETED, ReservationStateMachine.predictedNextStatus(CHECKED_IN, ReservationAction.COMPLETE))
-        assertEquals(CANCELLED, ReservationStateMachine.predictedNextStatus(PENDING, ReservationAction.CANCEL))
-        assertEquals(NO_SHOW, ReservationStateMachine.predictedNextStatus(CONFIRMED, ReservationAction.NO_SHOW))
+    fun `deshacer llegada solo desde Llego`() {
+        assertTrue(ReservationStateMachine.canExecute(CHECKED_IN, ReservationAction.UNDO_CHECK_IN))
+        for (otro in listOf(PENDING, CONFIRMED, COMPLETED, CANCELLED, NO_SHOW)) {
+            assertFalse("$otro", ReservationStateMachine.canExecute(otro, ReservationAction.UNDO_CHECK_IN))
+        }
     }
 }

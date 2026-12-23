@@ -42,6 +42,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -88,6 +89,9 @@ import com.avoqado.pos.designsystem.components.ManagerOverrideSheet
 import com.avoqado.pos.payment.domain.CancelacionDeCobro
 import com.avoqado.pos.payment.domain.CardChargeDecision
 
+/** Un solo ancho para todo lo de esta pantalla (30-nov): antes cada bloque traía el suyo (400, 500 y 520) y nada alineaba. */
+internal val ANCHO_DEL_RECIBO = 480.dp
+
 @Composable
 fun PaymentResultScreen(
     totalCents: Int,
@@ -99,6 +103,15 @@ fun PaymentResultScreen(
      */
     methodLabel: String? = null,
     changeCents: Int = 0,
+    /**
+     * Mesas (opción B y «un solo aviso», 29-nov): el aviso «Entrega el cambio» de cada efectivo hasta su «Listo». Con él, la
+     * pantalla no dice «Cambio:» por su cuenta (lo que ya se entregó no vuelve a salir).
+     */
+    avisoDeCambioDeMesa: (@Composable () -> Unit)? = null,
+    /** Lo que dice ese aviso ahora: sus filas no lo repiten. */
+    cambiosDelAviso: List<PaymentFlowViewModel.CambioDeMesa> = emptyList(),
+    /** Redondeo de efectivo: «Venta $39.92 · Redondeo +$0.08» en gris bajo lo cobrado ([totalCents]). null = sin redondeo. */
+    lineaDeRedondeo: String? = null,
     isQueued: Boolean = false,
     /**
      * Lo que la cola dice HOY de este cobro. Sin esto el aviso «Se sincronizará…» se quedaba pegado
@@ -154,6 +167,9 @@ fun PaymentResultScreen(
      * «Revisar en el panel»). Sin esto la pantalla sólo decía «$280.00 Efectivo» y, sin papel, el cliente se iba sin saberlo.
      */
     avisoDeLaMaquina: String? = null,
+    cuentaMixta: com.avoqado.pos.payment.domain.EstadoDeLaCuenta? = null,
+    comprobantes: Map<String, String> = emptyMap(),
+    onImprimirComprobante: ((String) -> Unit)? = null,
 ) {
     var showWhatsAppInput by remember { mutableStateOf(false) }
     var whatsAppPhoneDigits by remember { mutableStateOf("") }
@@ -166,10 +182,10 @@ fun PaymentResultScreen(
     // Combine result messages for display (customer/whatsApp/email/print)
     val visiblePrintResult = printResultMessage?.takeUnless { it == LOCAL_PRINTER_UNAVAILABLE }
     val resultMessage = customerResultMessage ?: whatsAppResultMessage ?: emailResultMessage ?: visiblePrintResult
-    val isResultSuccess = resultMessage == "Recibo enviado por WhatsApp" ||
-        resultMessage == "Recibo enviado por correo" ||
-        resultMessage == "Recibo impreso" ||
-        resultMessage == "Recibo impreso en TPV" ||
+    val isResultSuccess = resultMessage == "Ticket enviado por WhatsApp" ||
+        resultMessage == "Ticket enviado por correo" ||
+        resultMessage == "Ticket impreso" ||
+        resultMessage == "Ticket impreso en la terminal" ||
         resultMessage?.startsWith("Cliente agregado") == true
 
     androidx.compose.runtime.LaunchedEffect(Unit) { onRevisarImpresora?.invoke() }
@@ -263,6 +279,7 @@ fun PaymentResultScreen(
                     color = color.copy(alpha = 0.15f),
                     shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.md),
                     modifier = Modifier
+                        .widthIn(max = ANCHO_DEL_RECIBO)
                         .fillMaxWidth()
                         .padding(bottom = AvoqadoTheme.spacing.lg),
                 ) {
@@ -294,11 +311,39 @@ fun PaymentResultScreen(
                 fontWeight = FontWeight.SemiBold,
             )
 
-            Text(
-                text = methodLabel ?: method.displayName,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (cuentaMixta == null) {
+                lineaDeRedondeo?.let {
+                    Text(text = it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Text(
+                    text = methodLabel ?: method.displayName,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            // 30-nov (founder: «este UI está horrible»): lo urgente va primero. El cambio por entregar sale arriba de los pagos,
+            // y los pagos ya no repiten «Cambio $X» (lo dice el aviso).
+            if (avisoDeCambioDeMesa != null) {
+                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
+                Box(Modifier.widthIn(max = ANCHO_DEL_RECIBO).fillMaxWidth()) { avisoDeCambioDeMesa() }
+            }
+
+            // Codex recibo r2 #2: lo que el aviso ya dijo en esta pantalla, aunque «Listo» lo haya quitado. Tras entregarlo, el
+            // cambio no reaparece en la fila.
+            var avisados by remember { mutableStateOf(emptyList<PaymentFlowViewModel.CambioDeMesa>()) }
+            val yaAvisados = juntarAvisados(avisados, cambiosDelAviso)
+            SideEffect { avisados = yaAvisados }
+            if (cuentaMixta != null) {
+                Column(Modifier.widthIn(max = ANCHO_DEL_RECIBO).fillMaxWidth().padding(top = AvoqadoTheme.spacing.lg, bottom = AvoqadoTheme.spacing.md)) {
+                    FilasDePagos(
+                        cuentaMixta, comprobantes, onImprimirComprobante,
+                        habilitarImpresion = accionesDeRedHabilitadas && !isPrintingReceipt,
+                        mostrarAjuste = true,
+                        cambiosYaAvisados = yaAvisados,
+                    )
+                }
+            }
 
             saldoPagado?.let { saldo ->
                 if (saldo.orderRemaining > 0) Text(com.avoqado.pos.giftcards.domain.TextosDeTarjetas.cobroConfirmadoFaltan(kotlin.math.round(saldo.orderRemaining * 100).toInt()))
@@ -308,7 +353,7 @@ fun PaymentResultScreen(
                 }
             }
 
-            if (method == PaymentMethod.CASH && methodLabel == null && changeCents > 0) {
+            if (avisoDeCambioDeMesa == null && method == PaymentMethod.CASH && methodLabel == null && changeCents > 0) {
                 Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
                 Text(
                     text = "Cambio: ${formatMoney(changeCents / 100.0)}",
@@ -324,7 +369,7 @@ fun PaymentResultScreen(
                 com.avoqado.pos.designsystem.components.PrimaryButton(
                     text = com.avoqado.pos.giftcards.domain.TextosDeTarjetas.ENTREGAR_TARJETA,
                     onClick = onDone,
-                    modifier = Modifier.widthIn(max = 400.dp),
+                    modifier = Modifier.widthIn(max = ANCHO_DEL_RECIBO),
                     fullWidth = true,
                     tecla = "Esc",
                 )
@@ -337,7 +382,7 @@ fun PaymentResultScreen(
                     color = Success.copy(alpha = 0.15f),
                     shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.md),
                     modifier = Modifier
-                        .widthIn(max = 400.dp)
+                        .widthIn(max = ANCHO_DEL_RECIBO)
                         .fillMaxWidth(),
                 ) {
                     Text(
@@ -364,7 +409,7 @@ fun PaymentResultScreen(
                     TarjetaDeSellos(
                         tarjeta = tarjeta,
                         modifier = Modifier
-                            .widthIn(max = 400.dp)
+                            .widthIn(max = ANCHO_DEL_RECIBO)
                             .fillMaxWidth(),
                     )
                 } else {
@@ -372,7 +417,7 @@ fun PaymentResultScreen(
                         color = if (renglonDelSello.positivo) Success.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surfaceVariant,
                         shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.md),
                         modifier = Modifier
-                            .widthIn(max = 400.dp)
+                            .widthIn(max = ANCHO_DEL_RECIBO)
                             .fillMaxWidth(),
                     ) {
                         Text(
@@ -389,7 +434,7 @@ fun PaymentResultScreen(
 
             Column(
                 modifier = Modifier
-                    .widthIn(max = 400.dp)
+                    .widthIn(max = ANCHO_DEL_RECIBO)
                     .fillMaxWidth(),
             ) {
                 // D39 (Flautas, 21-nov): con sólo el enlace «Venta nueva» la cajera creía que tenía que imprimir. «Sin
@@ -398,7 +443,7 @@ fun PaymentResultScreen(
                 if (!entregarTarjeta) {
                     ReceiptOptionRow(
                         icon = rememberVectorPainter(Icons.Filled.Block),
-                        title = "Sin recibo",
+                        title = "Sin ticket",
                         onClick = onDone,
                         esSalida = true,
                     )
@@ -407,7 +452,7 @@ fun PaymentResultScreen(
 
                 ReceiptOptionRow(
                     icon = rememberVectorPainter(Icons.Filled.Print),
-                    title = if (isPrintingReceipt) "Imprimiendo..." else "Imprimir recibo",
+                    title = if (isPrintingReceipt) "Imprimiendo..." else "Imprimir ticket",
                     detalle = if (!hayImpresoraDeRecibos && !isPrintingReceipt) "Sin impresora · Configurar" else null,
                     enabled = !isPrintingReceipt,
                     onClick = {
@@ -430,7 +475,7 @@ fun PaymentResultScreen(
                 if (offerReceipt) {
                     ReceiptOptionRow(
                         icon = rememberVectorPainter(Icons.Filled.Email),
-                        title = "Enviar por correo",
+                        title = if (cuentaMixta == null) "Enviar por correo" else "Enviar último pago por correo",
                         enabled = accionesDeRedHabilitadas && canSendReceipt && onSendEmail != null,
                         onClick = {
                             onClearCustomerResult?.invoke()
@@ -444,7 +489,7 @@ fun PaymentResultScreen(
 
                     ReceiptOptionRow(
                         icon = painterResource(R.drawable.ic_whatsapp),
-                        title = "Enviar por WhatsApp",
+                        title = if (cuentaMixta == null) "Enviar por WhatsApp" else "Enviar último pago por WhatsApp",
                         enabled = accionesDeRedHabilitadas && canSendReceipt && onSendWhatsApp != null,
                         onClick = {
                             onClearCustomerResult?.invoke()
@@ -465,7 +510,7 @@ fun PaymentResultScreen(
     // WhatsApp phone input dialog
     if (showWhatsAppInput) {
         WhatsAppReceiptDialog(
-            title = "Enviar recibo por WhatsApp",
+            title = if (cuentaMixta == null) "Enviar ticket por WhatsApp" else "Enviar ticket del último pago",
             description = if (!accionesDeRedHabilitadas) com.avoqado.pos.giftcards.domain.TextosDeTarjetas.SIN_RED else "Selecciona el país y escribe el número del cliente",
             country = whatsAppCountry,
             onCountryChange = { whatsAppCountry = it },
@@ -488,7 +533,7 @@ fun PaymentResultScreen(
     // Email input dialog
     if (showEmailInput) {
         ReceiptInputDialog(
-            title = "Enviar recibo por correo",
+            title = if (cuentaMixta == null) "Enviar ticket por correo" else "Enviar ticket del último pago",
             description = if (!accionesDeRedHabilitadas) com.avoqado.pos.giftcards.domain.TextosDeTarjetas.SIN_RED else "Ingresa el correo electronico del cliente",
             placeholder = "cliente@ejemplo.com",
             value = emailAddress,
@@ -536,11 +581,11 @@ fun PaymentResultScreen(
     if (showNoPrinterDialog) {
         val enTerminal = canPrintOnTerminal && onPrintOnTerminalReceipt != null
         AvoqadoDialog(
-            title = "Sin impresora de recibos",
+            title = "Sin impresora de tickets",
             description = if (enTerminal) {
-                "Esta caja no tiene impresora de recibos. Imprímelo en la terminal o configura una impresora."
+                "Esta caja no tiene impresora de tickets. Imprímelo en la terminal o configura una impresora."
             } else {
-                "Esta caja no tiene impresora de recibos. Configura una para imprimir tickets y abrir el cajón."
+                "Esta caja no tiene impresora de tickets. Configura una para imprimir tickets y abrir el cajón."
             },
             onDismiss = { showNoPrinterDialog = false },
             actionButton = {
@@ -585,7 +630,7 @@ fun PaymentResultScreen(
     if (showTerminalPrintDialog) {
         AvoqadoDialog(
             title = "Sin impresora local",
-            description = if (!accionesDeRedHabilitadas) com.avoqado.pos.giftcards.domain.TextosDeTarjetas.SIN_RED else "No hay una impresora de recibos disponible en este dispositivo.",
+            description = if (!accionesDeRedHabilitadas) com.avoqado.pos.giftcards.domain.TextosDeTarjetas.SIN_RED else "No hay una impresora de tickets disponible en este dispositivo.",
             onDismiss = {
                 showTerminalPrintDialog = false
                 onClearPrintResult?.invoke()
@@ -855,7 +900,7 @@ fun PaymentErrorView(
                 noSeCobro -> Icons.Filled.Info
                 else -> Icons.Filled.Error
             },
-            contentDescription = when {
+            contentDescription = titleLabel ?: when {
                 sinRed -> "Sin conexión"
                 pideGerente -> "Lo autoriza un gerente"
                 noSeCobro -> "No se cobró"
@@ -1423,3 +1468,9 @@ fun PaymentLoadingView() {
 
 internal fun controlDeReciboDeTarjeta(cuenta: Boolean, conectado: Boolean, servidor: Boolean, disponible: Boolean): Boolean = disponible && (!cuenta || conectado && servidor)
 internal fun cerrarDialogoDeRecibo(peticionDespachada: Boolean): Boolean = peticionDespachada
+
+/** Lo que el aviso dijo antes más lo que dice ahora, una vez por pago. */
+internal fun juntarAvisados(
+    antes: List<PaymentFlowViewModel.CambioDeMesa>,
+    ahora: List<PaymentFlowViewModel.CambioDeMesa>,
+): List<PaymentFlowViewModel.CambioDeMesa> = (antes + ahora).distinctBy { it.paymentId }

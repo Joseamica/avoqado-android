@@ -93,7 +93,7 @@ class DescuentoDeCuentaQueRegalaCobroTest {
         coEvery { terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any()) } returns
             TerminalPaymentResult.Error("Terminal timeout")
         every { cashPaymentRepository.processCashPayment(any(), any()) } returns CashPaymentResult.Success(changeCents = 0)
-        coEvery { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any()) } returns null
+        coEvery { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any()) } returns null
         every { secureStorage.venueId } returns "venue-1"
         every { secureStorage.userId } returns "mesero-1"
         every { secureStorage.selectedStaffIdForCurrentVenue } returns "mesero-1"
@@ -101,6 +101,8 @@ class DescuentoDeCuentaQueRegalaCobroTest {
         coEvery { printConfigRepository.refresh(any()) } returns Unit
         every { printConfigRepository.getCurrentConfig() } returns PrintConfig()
         every { roles.canCompOrders } returns false
+        // D6: de fábrica la cajera tiene «Aplicar descuentos»; las pruebas de D6 se lo quitan.
+        every { roles.canApplyDiscounts } returns true
         every { conexion.isConnected } returns enLinea
         every { conexion.isServerReachable } returns enLinea
         coEvery { coordinador.preauthorize("orders:comp") } returns true
@@ -125,7 +127,7 @@ class DescuentoDeCuentaQueRegalaCobroTest {
                 printConfigRepository,
                 ReintentoDeComanda(comandaPrinter, reporteDeComandas = mockk<ReporteDeComandas>(relaxed = true)),
                 mockk(relaxed = true),
-            ),
+            ).enElHiloDeLaPrueba(),
             tableSession = com.avoqado.pos.tables.data.TableSession(),
             syncOutbox = mockk(relaxed = true),
             customerDisplay = com.avoqado.pos.customerdisplay.CustomerDisplayState(),

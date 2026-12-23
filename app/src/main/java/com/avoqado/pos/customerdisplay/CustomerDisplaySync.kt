@@ -737,7 +737,7 @@ internal fun ackActionFor(
     }
     // 404 (el aparato ya no es de esta sucursal; el poll lo desliga) u otro 4xx: el server no lo va a aceptar nunca.
     is DisplayModeRemoteOutcome.Rejected -> AckAction.Close
-    is DisplayModeRemoteOutcome.Retryable, DisplayModeRemoteOutcome.SessionInvalid, is DisplayModeRemoteOutcome.NoRequest -> AckAction.Keep
+    is DisplayModeRemoteOutcome.Retryable, is DisplayModeRemoteOutcome.SessionInvalid, is DisplayModeRemoteOutcome.NoRequest -> AckAction.Keep
 }
 
 private const val OTHER_INSTALLATION = "OTHER_INSTALLATION"

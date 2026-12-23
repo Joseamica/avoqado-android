@@ -16,6 +16,11 @@ class PlanManagerTest {
     private val secureStorage = mockk<SecureStorage>()
     private val planManager = PlanManager(secureStorage)
 
+    init {
+        // Las etiquetas leen la foto del plan; sin stub explícito, no hay foto.
+        every { secureStorage.planSnapshot } returns null
+    }
+
     private fun stubPlan(tier: String?, exempt: Boolean = false) {
         every { secureStorage.planTier } returns tier
         every { secureStorage.planExempt } returns exempt
@@ -354,6 +359,173 @@ class PlanManagerTest {
         assertTrue(planManager.concedidaPorAvoqado("MESAS_SIN_RED"))
     }
 
+    // MARK: - Planes editables (fase 2): el plan y el nombre salen del servidor
+
+    private fun foto(
+        tier: String = "FREE",
+        tiers: Map<String, String>? = null,
+        nombres: Map<String, String>? = null,
+        concedidas: List<String>? = null,
+    ) {
+        stubPlan(tier)
+        every { secureStorage.planSnapshot } returns PlanSnapshot(
+            tier = tier,
+            accessSchemaVersion = concedidas?.let { 1 },
+            grantedFeatureCodes = concedidas,
+            planFeatureTiers = tiers,
+            planNames = nombres,
+        )
+    }
+
+    @Test fun `el plan de cada funcion sale del servidor primero`() {
+        foto(tiers = mapOf("RESERVATIONS" to "FREE"))
+        assertEquals(PlanTier.FREE, planManager.requiredTier("RESERVATIONS"))
+        // Lo que el servidor no menciona sigue con el mapa fijo.
+        assertEquals(PlanTier.PREMIUM, planManager.requiredTier("CFDI"))
+    }
+
+    @Test fun `la etiqueta lleva el nombre que el servidor le da al plan`() {
+        foto(nombres = mapOf("FREE" to "Gratis", "PRO" to "Plus", "PREMIUM" to "Premium"))
+        assertEquals("Plus", planManager.requiredTierLabel("PROMOTIONS"))
+        assertEquals("Premium", planManager.requiredTierLabel("CFDI"))
+    }
+
+    @Test fun `un nombre vacio cae al nombre de siempre`() {
+        foto(nombres = mapOf("PRO" to "  "))
+        assertEquals("Pro", planManager.requiredTierLabel("PROMOTIONS"))
+    }
+
+    @Test fun `una foto sin los campos nuevos deja las etiquetas de hoy`() {
+        foto()
+        PlanManager.FEATURE_REQUIRED_TIER.forEach { (code, tier) ->
+            assertEquals(code, tier, planManager.requiredTier(code))
+            assertEquals(code, tier.displayLabel, planManager.requiredTierLabel(code))
+        }
+        assertNull(planManager.requiredTier("ORDERS"))
+        assertNull(planManager.requiredTierLabel("ORDERS"))
+    }
+
+    /** Lo que manda HOY producción (versión 1): el reparto v1 del servidor y sus nombres. Nada visible puede cambiar. */
+    @Test fun `con la version 1 del servidor ninguna etiqueta ni candado cambia`() {
+        val premiumSolo = setOf("CFDI", "INVENTORY_TRACKING", "SCALE_INTEGRATION", "OFFLINE_LAN_HUB", "DELIVERY_CHANNELS")
+        val v1 = PlanManager.FEATURE_REQUIRED_TIER.keys.associateWith { if (it in premiumSolo) "PREMIUM" else "PRO" }
+        val nombresV1 = mapOf("FREE" to "Gratis", "PRO" to "Pro", "PREMIUM" to "Premium")
+        for (tier in listOf("FREE", "PRO", "PREMIUM")) {
+            foto(tier = tier)
+            val hoy = PlanManager.FEATURE_REQUIRED_TIER.keys.associateWith {
+                Triple(planManager.requiredTier(it), planManager.requiredTierLabel(it), planManager.hasFeature(it))
+            }
+            foto(tier = tier, tiers = v1, nombres = nombresV1)
+            val conV1 = PlanManager.FEATURE_REQUIRED_TIER.keys.associateWith {
+                Triple(planManager.requiredTier(it), planManager.requiredTierLabel(it), planManager.hasFeature(it))
+            }
+            assertEquals("plan $tier", hoy, conV1)
+        }
+    }
+
+    @Test fun `un plan que no se entiende cae al mapa fijo`() {
+        foto(tiers = mapOf("PROMOTIONS" to "ORO"))
+        assertEquals(PlanTier.PRO, planManager.requiredTier("PROMOTIONS"))
+        assertEquals("Pro", planManager.requiredTierLabel("PROMOTIONS"))
+    }
+
+    @Test fun `la lista exacta deja entrar aunque el mapa fijo pida Pro`() {
+        foto(tier = "FREE", concedidas = listOf("RESERVATIONS"))
+        assertTrue(planManager.hasFeature("RESERVATIONS"))
+        assertFalse(planManager.hasFeature("PROMOTIONS"))
+    }
+
+    @Test fun `NONE es ningun plan y nunca cae al mapa fijo`() {
+        foto(tier = "PREMIUM", tiers = mapOf("PROMOTIONS" to "NONE"), nombres = mapOf("PRO" to "Plus"))
+        assertNull(planManager.requiredTier("PROMOTIONS"))
+        assertEquals(PlanManager.NINGUN_PLAN, planManager.requiredTierLabel("PROMOTIONS"))
+        // Sin la lista exacta, ni Premium la tiene: ningún plan la trae.
+        assertFalse(planManager.hasFeature("PROMOTIONS"))
+        assertTrue(planManager.requiresUpgrade("PROMOTIONS"))
+        // Con la lista exacta manda la lista (una suelta o lo que conserva quien paga).
+        foto(tier = "FREE", tiers = mapOf("PROMOTIONS" to "NONE"), concedidas = listOf("PROMOTIONS"))
+        assertTrue(planManager.hasFeature("PROMOTIONS"))
+    }
+
+    @Test fun `el plan del servidor tambien decide sin la lista exacta`() {
+        foto(tier = "FREE", tiers = mapOf("RESERVATIONS" to "FREE", "PROMOTIONS" to "PREMIUM"))
+        assertTrue(planManager.hasFeature("RESERVATIONS"))
+        foto(tier = "PRO", tiers = mapOf("RESERVATIONS" to "FREE", "PROMOTIONS" to "PREMIUM"))
+        assertFalse(planManager.hasFeature("PROMOTIONS"))
+    }
+
+    @Test fun `textoDePlan nunca recomienda un plan que no la trae`() {
+        assertEquals("Incluido en el Plan Plus", textoDePlan("Plus") { "Incluido en el Plan $it" })
+        assertEquals(PlanManager.NINGUN_PLAN, textoDePlan(PlanManager.NINGUN_PLAN) { "Incluido en el Plan $it" })
+    }
+
+    @Test fun `la foto guarda los campos nuevos y lee una vieja sin ellos`() {
+        val json = Json { ignoreUnknownKeys = true }
+        val nueva = PlanSnapshot(tier = "PRO", planFeatureTiers = mapOf("CFDI" to "NONE"), planNames = mapOf("PRO" to "Plus"))
+        assertEquals(nueva, json.decodeFromString<PlanSnapshot>(json.encodeToString(nueva)))
+        val vieja = json.decodeFromString<PlanSnapshot>("""{"tier":"PRO","grandfathered":false,"exempt":false}""")
+        assertNull(vieja.planFeatureTiers)
+        assertNull(vieja.planNames)
+    }
+
+    // MARK: - Planes libres B3 (hz:e5b93316:D6): con una oferta v2, el SERVIDOR manda el plan de cada función por id
+    // (`planFeaturePlans`, "NONE" = ninguno) y el nombre de cada plan (`planLadder`). La etiqueta del candado los usa.
+
+    private val escaleraV2 = listOf(
+        PlanDeLaEscalera(id = "FREE", nombre = "Gratis"),
+        PlanDeLaEscalera(id = "BASICO_2", nombre = "Básico"),
+        PlanDeLaEscalera(id = "PRO", nombre = "Pro"),
+        PlanDeLaEscalera(id = "PREMIUM", nombre = "Premium"),
+    )
+
+    @Test fun `con planes libres la etiqueta nombra el plan nuevo que trae la funcion`() {
+        every { secureStorage.planSnapshot } returns PlanSnapshot(
+            tier = "FREE",
+            planFeatureTiers = mapOf("RESERVATIONS" to "PRO", "CFDI" to "PREMIUM"),
+            planNames = mapOf("FREE" to "Gratis", "PRO" to "Pro", "PREMIUM" to "Premium"),
+            planLadder = escaleraV2,
+            planFeaturePlans = mapOf("RESERVATIONS" to "BASICO_2", "CFDI" to "NONE"),
+        )
+        assertEquals("Básico", planManager.requiredTierLabel("RESERVATIONS"))
+        assertEquals(PlanManager.NINGUN_PLAN, planManager.requiredTierLabel("CFDI"))
+        // Lo que la lista de planes libres no menciona sigue como hoy.
+        assertEquals("Premium", planManager.requiredTierLabel("INVENTORY_TRACKING"))
+        assertNull(planManager.requiredTierLabel("ORDERS"))
+    }
+
+    @Test fun `un plan que no esta en la escalera o sin nombre cae a la etiqueta de hoy`() {
+        every { secureStorage.planSnapshot } returns PlanSnapshot(
+            tier = "FREE",
+            planLadder = escaleraV2 + PlanDeLaEscalera(id = "SIN_NOMBRE", nombre = "  "),
+            planFeaturePlans = mapOf("RESERVATIONS" to "OTRO_7", "CFDI" to "SIN_NOMBRE"),
+        )
+        assertEquals("Pro", planManager.requiredTierLabel("RESERVATIONS"))
+        assertEquals("Premium", planManager.requiredTierLabel("CFDI"))
+    }
+
+    // Codex b3 r2 #2: «Cobrar» memoriza el candado de Promociones; la revisión de la foto es su llave para no quedarse con el plan viejo.
+    @Test fun `la revision del plan es la de la foto guardada`() {
+        every { secureStorage.revisionDelPlan } returnsMany listOf(3, 4)
+        assertEquals(3, planManager.revision)
+        assertEquals(4, planManager.revision)
+    }
+
+    @Test fun `la foto lee el plan nuevo como lo manda el SERVIDOR y una vieja sin el`() {
+        val json = Json { ignoreUnknownKeys = true }
+        // El JSON literal de `getVenuePlanInfo` (A7) con una v2 vigente. Un `rango` fuera de `Int` no la tumba (Codex b3 r1 #3).
+        val delServidor = json.decodeFromString<PlanSnapshot>(
+            """{"tier":"FREE","accessSchemaVersion":1,"accessObservedAt":"2026-12-20T18:00:00.000Z","grantedFeatureCodes":[],"planId":"FREE","planName":"Gratis","planLadder":[{"id":"FREE","nombre":"Gratis","rango":0},{"id":"BASICO_2","nombre":"Básico","rango":99999999999}],"planFeaturePlans":{"RESERVATIONS":"BASICO_2"}}""",
+        )
+        assertEquals("FREE", delServidor.planId)
+        assertEquals("Gratis", delServidor.planName)
+        assertEquals(listOf(escaleraV2[0], escaleraV2[1]), delServidor.planLadder)
+        assertEquals(mapOf("RESERVATIONS" to "BASICO_2"), delServidor.planFeaturePlans)
+        assertEquals(delServidor, json.decodeFromString<PlanSnapshot>(json.encodeToString(delServidor)))
+        val vieja = json.decodeFromString<PlanSnapshot>("""{"tier":"PRO","grandfathered":false,"exempt":false}""")
+        assertNull(vieja.planLadder)
+        assertNull(vieja.planFeaturePlans)
+    }
+
     /**
      * Candado estructural: TODO código que la app consulta al plan tiene que estar en el mapa.
      * Un código que falte no truena — `hasFeature` lo deja pasar en cualquier plan (así se
@@ -369,6 +541,7 @@ class PlanManagerTest {
             Regex("""hasFeature\("([A-Z0-9_]+)"\)"""),
             Regex("""requiresUpgrade\("([A-Z0-9_]+)"\)"""),
             Regex("""requiredTierLabel\("([A-Z0-9_]+)"\)"""),
+            Regex("""requiredTier\("([A-Z0-9_]+)"\)"""),
             Regex("""FEATURE_CODE\s*=\s*"([A-Z0-9_]+)""""),
         )
         val used = root.walkTopDown()

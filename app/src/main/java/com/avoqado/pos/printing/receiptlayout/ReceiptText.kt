@@ -84,8 +84,10 @@ object ReceiptText {
             var rest = word
             while (rest.length > width) {
                 if (current.isNotEmpty()) { lines += current; current = "" }
-                lines += rest.substring(0, width)
-                rest = rest.substring(width)
+                // Un emoji son dos `char`: no se parte a la mitad. Un texto ya pasado por `force` no los trae: sale igual que siempre.
+                val cut = if (width > 1 && rest[width - 1].isHighSurrogate()) width - 1 else width
+                lines += rest.substring(0, cut)
+                rest = rest.substring(cut)
             }
             if (current.isEmpty()) current = rest
             else if (current.length + 1 + rest.length <= width) current += " $rest"

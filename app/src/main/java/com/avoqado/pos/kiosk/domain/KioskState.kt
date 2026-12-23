@@ -42,23 +42,48 @@ class KioskState @Inject constructor() {
         _enabled.value = value
         // Al apagar se vuelve a reposo: si no, al re-prenderlo aparecería el
         // nombre del cliente anterior en la pantalla, de cara a la entrada.
-        if (!value) restart()
+        if (!value) {
+            restart()
+            _notice.value = null
+            // Al prenderlo otra vez todavía no ha contestado nadie: «Cargando…», no lo de la vez anterior (D3, 30-nov).
+            _sinRed.value = null
+        }
     }
 
-    // MARK: - El QR de la llegada (asistencia verificada, 16-nov-2026)
+    // MARK: - ¿La última lista falló por red? (Codex r4 #8)
 
-    private val _qr = MutableStateFlow<String?>(null)
+    private val _sinRed = MutableStateFlow<Boolean?>(null)
 
     /**
-     * La liga que se pinta como QR para que cada alumna registre su llegada con SU celular. La firma este aparato y cambia
-     * sola cada 30 s ([com.avoqado.pos.kiosk.domain.KioskDriver]); null = todavía sin llave (el aparato nunca habló con el
-     * servidor). No lleva datos de nadie: es la misma para toda la fila.
+     * true ⇒ la última consulta de la lista falló (sin red, o el SERVIDOR no dio una lista válida, Codex r8): el reposo dice
+     * «Sin conexión…» y no «se abre antes…».
+     * null ⇒ todavía no contesta la primera (D3, 30-nov): el reposo dice «Cargando…».
      */
-    val qr: StateFlow<String?> = _qr.asStateFlow()
+    val sinRed: StateFlow<Boolean?> = _sinRed.asStateFlow()
 
-    fun setQr(url: String?) {
-        if (_qr.value != url) _qr.value = url
+    fun setSinRed(value: Boolean) {
+        _sinRed.value = value
     }
+
+    // MARK: - El aviso general (Codex r6 #3)
+
+    private val _notice = MutableStateFlow<KioskNotice?>(null)
+
+    /**
+     * «¡Listo, Sofía! Cama 4» / «Ya habías registrado tu llegada», en su PROPIO estado: ningún refresco de la lista, cambio
+     * de clase ni rechazo de otra alumna lo toca. Lo pone y lo quita (a los 5 s, con OK o con el toque de otro nombre)
+     * quien conduce.
+     */
+    val notice: StateFlow<KioskNotice?> = _notice.asStateFlow()
+
+    fun setNotice(value: KioskNotice?) {
+        _notice.value = value
+    }
+
+    // MARK: - El QR de la llegada: ya no existe (hz:d46b99a0)
+
+    /** Siempre null: la app nueva no pinta QR de llegada. Queda sólo hasta que la pantalla deje de leerlo (A4). */
+    val qr: StateFlow<String?> = MutableStateFlow<String?>(null).asStateFlow()
 
     // MARK: - Lo que se ve
 
@@ -99,7 +124,10 @@ class KioskState @Inject constructor() {
         // nombre y las clases de quien acaba de pasar se quedan ahí para el
         // siguiente de la fila.
         val timeoutMs = when (content) {
-            is KioskContent.CheckedIn, is KioskContent.Purchased -> DONE_TIMEOUT_MS
+            is KioskContent.CheckedIn -> DONE_TIMEOUT_MS
+            // r4 #40: 20 s pase lo que pase; ni «Imprimir» ni un toque la alargan ([keepAlive], [replaceQuietly]).
+            is KioskContent.Purchased -> PURCHASED_TIMEOUT_MS
+            is KioskContent.Coach -> coachTimeout(content)
             // Identify también: cada tecla reinicia la cuenta (`keepAlive`), así que a quien
             // teclea despacio no se le borra; lo que se borra es el número que alguien dejó
             // a medias y se fue (Codex r1, 26-oct).
@@ -133,7 +161,9 @@ class KioskState @Inject constructor() {
     fun keepAlive() {
         val c = _content.value
         val timeoutMs = when (c) {
-            is KioskContent.CheckedIn, is KioskContent.Purchased -> DONE_TIMEOUT_MS
+            is KioskContent.CheckedIn -> DONE_TIMEOUT_MS
+            is KioskContent.Purchased -> return
+            is KioskContent.Coach -> coachTimeout(c) ?: return
             is KioskContent.Identify -> if (c.searching) return else IDENTIFIED_TIMEOUT_MS
             is KioskContent.Found, is KioskContent.Offer -> IDENTIFIED_TIMEOUT_MS
             is KioskContent.Trouble -> TROUBLE_TIMEOUT_MS
@@ -141,6 +171,30 @@ class KioskState @Inject constructor() {
             else -> return
         }
         scheduleRestart(timeoutMs)
+    }
+
+    /**
+     * El panel «Coach»: 6 s con el resultado; nada mientras se manda (la respuesta tiene que verse); 30 s sin toques en lo
+     * demás. La espera corta de 3 PIN malos (30 s) se ve entera y luego cuenta lo de siempre; una larga del SERVIDOR (429) no
+     * tapa la lista de las alumnas: el panel se cierra a los 30 s y al abrirlo otra vez sigue la cuenta.
+     */
+    private fun coachTimeout(c: KioskContent.Coach): Long? {
+        val aviso = c.aviso
+        return when {
+            aviso is CoachAviso.Hecho -> COACH_DONE_MS
+            c.sending -> null
+            aviso is CoachAviso.Espera && aviso.segundos * 1_000L <= COACH_IDLE_MS -> aviso.segundos * 1_000L + COACH_IDLE_MS
+            else -> COACH_IDLE_MS
+        }
+    }
+
+    /**
+     * Cambia lo que se ve SIN tocar su reloj, y sólo si sigue la MISMA pantalla. Lo que no es un toque —el PIN que se borra
+     * solo, la cuenta regresiva, el aviso de la impresión— no alarga la pantalla.
+     */
+    fun replaceQuietly(content: KioskContent) {
+        if (content::class != _content.value::class) return
+        _content.value = content
     }
 
     /**
@@ -169,7 +223,17 @@ class KioskState @Inject constructor() {
     fun backToList() {
         val lista = lastRoster?.takeIf { now() - lastRosterAt < LIST_FRESH_MS }
         if (lista == null) return restart()
-        show(lista.copy(busyId = null, justConfirmedId = null))
+        // El panel abierto era de quien ya se fue; los paneles se quedan (con lo que contestó el SERVIDOR mientras tanto)
+        // y el aviso también: se quita solo a los 5 s.
+        show(lista.copy(busyId = null, justConfirmedId = null, openPanelId = null))
+    }
+
+    /**
+     * Otra pantalla está encima (comprar un paquete): lo que contesta el SERVIDOR de un código se guarda en la lista que
+     * «Cancelar» restaura, sin enseñarla y sin hacerla más nueva. Así no se pierde un ✓ aceptado ni queda un panel atorado.
+     */
+    fun updateHiddenRoster(roster: KioskContent.Roster) {
+        if (_content.value !is KioskContent.Roster && lastRoster != null) lastRoster = roster
     }
 
     /** La lista recién llegada del servidor: la única que cuenta para su vigencia. */
@@ -198,8 +262,7 @@ class KioskState @Inject constructor() {
      */
     fun forgetRoster() {
         epoch++
-        // Asistencia verificada (Codex r3 #3): el QR es de la sucursal anterior; nunca se deja a la vista de la nueva.
-        _qr.value = null
+        _notice.value = null
         restart()
     }
 
@@ -245,6 +308,39 @@ class KioskState @Inject constructor() {
     /** Una pantalla de persona se venció sola: quien conduce pide la lista al día. */
     var onTimedOut: (() -> Unit)? = null
 
+    // MARK: - El panel del código (hz:d46b99a0)
+
+    /** Un dígito del código de llegada; al 2.º el panel confirma solo. */
+    var onCodeDigit: ((String) -> Unit)? = null
+    var onCodeDelete: (() -> Unit)? = null
+
+    /** «Reenviar»: el mismo código por otra entrega (sólo con `canResend`). */
+    var onCodeResend: (() -> Unit)? = null
+
+    /** «Reintentar» sin red: repite la misma petición (al confirmar, el mismo `attemptId`). */
+    var onCodeRetry: (() -> Unit)? = null
+
+    /** «Cancelar»: cierra el panel visible; su petición sigue. */
+    var onCodeCancel: (() -> Unit)? = null
+
+    /** «OK» del aviso «¡Listo, …!» / «Ya habías registrado tu llegada». */
+    var onNoticeOk: (() -> Unit)? = null
+
+    // MARK: - Coach (contratos §1) y el recibo de la compra (contratos §2)
+
+    /** «Coach» de la esquina (bienvenida y lista): abre el panel del PIN. Sin callback, la esquina no lo pinta. */
+    var onCoach: (() -> Unit)? = null
+    var onCoachDigit: ((String) -> Unit)? = null
+    var onCoachDelete: (() -> Unit)? = null
+    var onCoachRegister: (() -> Unit)? = null
+    var onCoachCancel: (() -> Unit)? = null
+
+    /** «Listo» del resultado del Coach: a la lista sin esperar los 6 s. */
+    var onCoachDone: (() -> Unit)? = null
+
+    /** [Imprimir recibo] de «Compra confirmada». */
+    var onPrintReceipt: (() -> Unit)? = null
+
     /** Suelta las devoluciones de llamada al desmontar quien conducía. */
     fun clearCallbacks() {
         onStart = null
@@ -260,17 +356,41 @@ class KioskState @Inject constructor() {
         onBuy = null
         onRestart = null
         onTimedOut = null
+        onCodeDigit = null
+        onCodeDelete = null
+        onCodeResend = null
+        onCodeRetry = null
+        onCodeCancel = null
+        onNoticeOk = null
+        onCoach = null
+        onCoachDigit = null
+        onCoachDelete = null
+        onCoachRegister = null
+        onCoachCancel = null
+        onCoachDone = null
+        onPrintReceipt = null
     }
 
-    private companion object {
+    companion object {
+        /** Sin tocar el panel del código este tiempo, se cierra (su petición sigue). */
+        const val PANEL_IDLE_MS = 60_000L
+
+        /** Lo que dura a la vista el aviso de llegada, o un rechazo antes de volver a la lista. */
+        const val NOTICE_MS = 5_000L
+
         // Alcanza para leer "listo, Ana" y alejarse.
-        const val DONE_TIMEOUT_MS = 12_000L
+        private const val DONE_TIMEOUT_MS = 12_000L
+        // «Compra confirmada»: leer el folio y, si quiere, imprimir (r4 #40).
+        private const val PURCHASED_TIMEOUT_MS = 20_000L
+        /** El panel «Coach»: sin toques se cierra; con el resultado, lo que tarda en leerse. */
+        const val COACH_IDLE_MS = 30_000L
+        const val COACH_DONE_MS = 6_000L
         // Con datos de una persona en pantalla se corta antes: es lo que
         // vería el siguiente de la fila si ella se va sin cerrar.
-        const val IDENTIFIED_TIMEOUT_MS = 45_000L
-        const val TROUBLE_TIMEOUT_MS = 15_000L
-        const val PAYING_TIMEOUT_MS = 300_000L
+        private const val IDENTIFIED_TIMEOUT_MS = 45_000L
+        private const val TROUBLE_TIMEOUT_MS = 15_000L
+        private const val PAYING_TIMEOUT_MS = 300_000L
         // Lo que tarda alguien en teclear y elegir; más viejo que esto, mejor preguntar.
-        const val LIST_FRESH_MS = 120_000L
+        private const val LIST_FRESH_MS = 120_000L
     }
 }

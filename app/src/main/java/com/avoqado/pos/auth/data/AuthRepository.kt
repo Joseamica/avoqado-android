@@ -1,11 +1,18 @@
 package com.avoqado.pos.auth.data
 
 import android.util.Log
+import com.avoqado.pos.auth.data.model.marca
 import com.avoqado.pos.auth.data.model.AuthError
+import com.avoqado.pos.auth.data.model.GoogleCodeRequest
+import com.avoqado.pos.auth.data.model.GoogleConfigResponse
+import com.avoqado.pos.auth.data.model.GoogleStateRequest
 import com.avoqado.pos.auth.data.model.LoginRequest
+import com.avoqado.pos.auth.data.model.LoginResponse
+import com.avoqado.pos.auth.data.model.PaseDeGoogle
 import com.avoqado.pos.auth.data.model.LoginResult
 import com.avoqado.pos.auth.data.model.RefreshRequest
 import com.avoqado.pos.auth.data.model.SwitchUserRequest
+import kotlinx.serialization.json.contentOrNull
 import com.avoqado.pos.auth.data.model.VenueData
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.local.StoredVenue
@@ -19,7 +26,13 @@ import com.avoqado.pos.pos.data.PromotionsRepository
 import com.avoqado.pos.pos.data.SavedCartsRepository
 import com.avoqado.pos.transactions.data.TransactionRepository
 import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -27,6 +40,13 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
+
+sealed interface ConfigDeGoogle {
+    data class Lista(val config: GoogleConfigResponse) : ConfigDeGoogle
+    data object SinRed : ConfigDeGoogle
+    /** [texto]: lo que dijo el SERVIDOR, si hay que enseñarlo (un 429 dice cuándo reintentar). */
+    data class NoDisponible(val texto: String? = null) : ConfigDeGoogle
+}
 
 @Singleton
 class AuthRepository @Inject constructor(
@@ -47,10 +67,22 @@ class AuthRepository @Inject constructor(
      * sesión del cajero. Ver `RefrescoExclusivo`.
      */
     private val refrescoExclusivo: RefrescoExclusivo,
+    /** Huella (hz:45c542ef:D1): la lista y los PINs son de la sucursal; se vacían al cambiar de sucursal. Default para las pruebas de JVM. */
+    private val almacenDactilar: com.avoqado.pos.dactilar.AlmacenDactilar? = null,
+    /** Huella: el sondeo de la sucursal anterior se detiene ANTES de vaciar (Codex windows r1 #4). Default para las pruebas de JVM. */
+    private val sincronizadorDeHuellas: com.avoqado.pos.dactilar.SincronizadorDeHuellas? = null,
+    /** hz:fa9f0001:D3: la renovación con plazo total del autenticador, para ligar la sucursal. Default (Retrofit) para las pruebas de JVM. */
+    private val renovador: com.avoqado.pos.core.data.network.TokenRefreshAuthenticator? = null,
 ) {
     // Event emitted when venue changes — CartViewModel observes this to clear the cart
     private val _venueSwitched = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val venueSwitched: SharedFlow<Unit> = _venueSwitched.asSharedFlow()
+
+    /**
+     * hz:fa9f0001:D3 (dirección A): los ajustes de la sucursal nueva llegaron por detrás, ya soltada la ventana «Cambiando a…». La
+     * pantalla recalcula sólo sus pestañas (p. ej. «Calendario») sin rehacer la navegación: una venta empezada entretanto se queda.
+     */
+    @Volatile var alLlegarAjustesDeLaSucursal: (() -> Unit)? = null
 
     /**
      * «¿Olvidaste tu contraseña?» (1-nov-2026: en ANDROID no hacía nada; iOS ya lo pedía). Devuelve `false` sólo si no
@@ -88,49 +120,7 @@ class AuthRepository @Inject constructor(
             )
 
             if (response.success && response.accessToken != null && response.user != null) {
-                val user = response.user
-                val venues = user.venues
-                val primaryVenue = venues.firstOrNull()
-
-                if (primaryVenue == null) {
-                    Log.e("🔐", "Login failed: no venues")
-                    return LoginResult.Error("No tienes acceso a ningún establecimiento.")
-                }
-
-                // Save session data (y la lista de venues del MISMO login, en el mismo paso: D4)
-                val instalada = secureStorage.instalarSiSigue(sello) {
-                    secureStorage.saveLogin(
-                        userId = user.id,
-                        email = user.email,
-                        firstName = user.firstName,
-                        lastName = user.lastName,
-                        venueId = primaryVenue.id,
-                        venueName = primaryVenue.name,
-                        venueSlug = primaryVenue.slug,
-                        role = primaryVenue.role,
-                        accessToken = response.accessToken,
-                        refreshToken = response.refreshToken ?: "",
-                        venueTimezone = primaryVenue.timezone,
-                        venuePermissions = primaryVenue.permissions,
-                        permisosVigentes = primaryVenue.permisosVigentes,
-                    )
-                    secureStorage.venuesList = venues.map { it.toStoredVenue() }
-                    venderComoQuienEntra(user.id, user.firstName, user.lastName, user.email)
-                }
-                if (instalada == null) {
-                    Log.w("🔐", "Login tardío: ya entró otra persona en este aparato, no se instala")
-                    return LoginResult.Error(OTRA_PERSONA_ENTRO)
-                }
-
-                Log.d("🔐", "✅ Login successful - user: ${user.id}, venue: ${primaryVenue.name}")
-
-                LoginResult.Success(
-                    userId = user.id,
-                    email = user.email,
-                    firstName = user.firstName,
-                    lastName = user.lastName,
-                    venues = venues,
-                )
+                instalarLogin(response, sello)
             } else {
                 val message = response.message ?: "Error al iniciar sesión"
                 Log.e("🔐", "❌ Login failed: $message")
@@ -150,6 +140,101 @@ class AuthRepository @Inject constructor(
         }
     }
 
+    /** El guardado compartido del correo y de Google: la sucursal la elige el SERVIDOR (`selectedVenueId`), si no, la primera. */
+    private fun instalarLogin(response: LoginResponse, sello: Long): LoginResult {
+        val user = response.user!!
+        val venues = user.venues
+        val primaryVenue = venues.firstOrNull { it.id == response.selectedVenueId } ?: venues.firstOrNull()
+
+        if (primaryVenue == null) {
+            Log.e("🔐", "Login failed: no venues")
+            return LoginResult.Error("No tienes acceso a ninguna sucursal.")
+        }
+
+        // Save session data (y la lista de venues del MISMO login, en el mismo paso: D4)
+        var guardada = true
+        val instalada = secureStorage.instalarSiSigue(sello) {
+            // hz:66afeac5:D6: son dos archivos. Primero «Vendiendo» y las sucursales, y AL FINAL las llaves: si se va la luz en medio, la
+            // caja abre en «Iniciar sesión» y nunca con quien entra «Vendiendo» como quien salió. Si algo no se guarda, ya no se sigue.
+            guardada = venderComoQuienEntra(primaryVenue.id, user.id, user.firstName, user.lastName, user.email) &&
+                secureStorage.guardarSucursales(venues.map { it.toStoredVenue() }) &&
+                secureStorage.saveLogin(
+                    userId = user.id,
+                    email = user.email,
+                    firstName = user.firstName,
+                    lastName = user.lastName,
+                    venueId = primaryVenue.id,
+                    venueName = primaryVenue.name,
+                    venueSlug = primaryVenue.slug,
+                    role = primaryVenue.role,
+                    accessToken = response.accessToken!!,
+                    refreshToken = response.refreshToken ?: "",
+                    venueTimezone = primaryVenue.timezone,
+                    venuePermissions = primaryVenue.permissions,
+                    permisosVigentes = primaryVenue.permisosVigentes,
+                )
+            secureStorage.anotarMarcas(venues.map { it.marca() })
+        }
+        if (instalada == null) {
+            Log.w("🔐", "Login tardío: ya entró otra persona en este aparato, no se instala")
+            return LoginResult.Error(OTRA_PERSONA_ENTRO)
+        }
+        if (!guardada) {
+            // hz:66afeac5:D6: el disco no aceptó la entrada (en WINDOWS la memoria vuelve a la sesión anterior): se cierra, como el relevo.
+            Log.e("🔐", "La entrada no se pudo guardar en el aparato: se cierra la sesión")
+            secureStorage.clearSessionSiSigueLaGeneracion(instalada)
+            return LoginResult.Error(NO_SE_GUARDO_LA_ENTRADA)
+        }
+
+        Log.d("🔐", "✅ Login successful - user: ${user.id}, venue: ${primaryVenue.name}")
+
+        return LoginResult.Success(
+            userId = user.id,
+            email = user.email,
+            firstName = user.firstName,
+            lastName = user.lastName,
+            venues = venues,
+        )
+    }
+
+    /** ¿Este servidor y este aparato pueden entrar con Google? (hz:6bfcd3a1:D1) */
+    suspend fun configDeGoogle(): ConfigDeGoogle = try {
+        val c = apiService.configDeGoogle()
+        if (c.android || c.windows) ConfigDeGoogle.Lista(c) else ConfigDeGoogle.NoDisponible()
+    } catch (e: java.io.IOException) {
+        ConfigDeGoogle.SinRed
+    } catch (e: retrofit2.HttpException) {
+        // 429: el SERVIDOR dice cuándo reintentar y eso se enseña (Codex r3 #4); lo demás es «no disponible».
+        ConfigDeGoogle.NoDisponible(if (e.code() == 429) mensajeDelServidor(e) else null)
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        // Un 200 que no es JSON (portal cautivo) es «sin internet de verdad».
+        ConfigDeGoogle.SinRed
+    }
+
+    /** Entrar con el pase de Google. El [sello] se toma ANTES de pedirlo (D4), como en `loginWithEmail`. */
+    suspend fun loginWithGoogle(pase: PaseDeGoogle, sello: Long, rememberMe: Boolean = true): LoginResult = try {
+        val response = when (pase) {
+            is PaseDeGoogle.Vuelta -> apiService.loginWithGoogleState(GoogleStateRequest(pase.state, pase.codeVerifier, rememberMe))
+            is PaseDeGoogle.Codigo -> apiService.loginWithGoogleCode(
+                GoogleCodeRequest(pase.code, pase.codeVerifier, pase.redirectUri, rememberMe),
+            )
+            is PaseDeGoogle.Fallo -> return LoginResult.Error(pase.texto)
+            PaseDeGoogle.Cancelado -> return LoginResult.Error(NO_SE_PUDO_ENTRAR)
+        }
+        if (response.success && response.accessToken != null && response.user != null) instalarLogin(response, sello)
+        else LoginResult.Error(response.message ?: NO_SE_PUDO_ENTRAR)
+    } catch (e: retrofit2.HttpException) {
+        LoginResult.Error(mensajeDelServidor(e) ?: "Error del servidor (${e.code()})")
+    } catch (e: java.io.IOException) {
+        LoginResult.Error(SIN_CONEXION_PARA_GOOGLE)
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        LoginResult.Error(SIN_CONEXION_PARA_GOOGLE)
+    }
+
     /**
      * Cambiar de usuario con PIN, sin cerrar sesión.
      *
@@ -166,7 +251,8 @@ class AuthRepository @Inject constructor(
      * 🔴 Sin red no se cambia de usuario, y se dice. No se guarda ningún verificador de PIN en el
      * aparato: cuatro dígitos se rompen probando diez mil veces.
      */
-    suspend fun switchUser(pin: String): SwitchUserResult {
+    /** [huella]: el PIN viene de la cajita de esa persona (hz:45c542ef:D1); sin ella, el cuerpo es el de hoy. */
+    suspend fun switchUser(pin: String, huella: com.avoqado.pos.dactilar.HuellaDelPin? = null): SwitchUserResult {
         val venueId = secureStorage.venueId
         if (venueId.isNullOrBlank()) {
             Log.e("🔐", "switchUser sin venue local")
@@ -179,57 +265,25 @@ class AuthRepository @Inject constructor(
         val sello = secureStorage.generacion
 
         return try {
-            val response = apiService.switchUser(venueId, SwitchUserRequest(pin))
-            val user = response.user
-            val venue = user?.venues?.firstOrNull()
-
-            if (!response.success || response.accessToken == null || user == null || venue == null) {
-                return SwitchUserResult.Error(response.message ?: "No se pudo cambiar de usuario.")
+            enRelevo(pin) { derivado ->
+                // hz:4e87da3e:D15: tope total sólo a la llamada (nunca a la instalación): con el SERVIDOR mudo la CAJERA esperaba ~40 s.
+                // Si vence, la caja se queda con quien estaba; perder la respuesta es seguro desde D2 (la sesión nueva queda pendiente).
+                val response = kotlinx.coroutines.withTimeoutOrNull(PLAZO_DEL_PIN_MS) { apiService.switchUser(venueId, SwitchUserRequest(pin, huella?.paraStaffVenueId, huella?.huellaRevision)) }
+                    ?: throw java.net.SocketTimeoutException("switch-user sin respuesta en $PLAZO_DEL_PIN_MS ms")
+                instalarRelevo(response, sello, derivado)
             }
-
-            // Reemplaza la sesión ENTERA: rol y permisos incluidos. Es lo que hace que el menú, los
-            // botones y lo que se ve se repinten para quien acaba de entrar.
-            val instalada = secureStorage.instalarSiSigue(sello) {
-                secureStorage.saveLogin(
-                    userId = user.id,
-                    email = user.email,
-                    firstName = user.firstName,
-                    lastName = user.lastName,
-                    venueId = venue.id,
-                    venueName = venue.name,
-                    venueSlug = venue.slug,
-                    role = venue.role,
-                    accessToken = response.accessToken,
-                    refreshToken = response.refreshToken ?: "",
-                    venueTimezone = venue.timezone,
-                    venuePermissions = venue.permissions,
-                    permisosVigentes = venue.permisosVigentes,
-                )
-
-                // 🔴 `venuesList` TAMBIÉN se reemplaza. Se descubrió en el simulador de iPad, donde la
-                // tarjeta de identidad saca el rol de esta lista y no de `saveLogin`: con sólo
-                // `saveLogin`, el nombre cambiaba a la persona nueva y la píldora seguía diciendo
-                // «Propietario». Un rol que miente sobre lo que alguien puede hacer es peor que no
-                // mostrarlo. Se arregla en las DOS apps aunque el síntoma se viera en una: la lista
-                // la leen varias pantallas y el dato quedaba viejo igual.
-                secureStorage.venuesList = listOf(venue.toStoredVenue())
-
-                // 🔴 La venta se atribuye a quien acaba de entrar. Sin esto, entra Ana y las ventas
-                // siguen saliendo a nombre del anterior. El cajero puede cambiarlo enseguida desde
-                // Cobrar, sin PIN — eso no se toca.
-                venderComoQuienEntra(user.id, user.firstName, user.lastName, user.email)
-            }
-            if (instalada == null) {
-                Log.w("🔐", "PIN tardío: ya entró otra persona en este aparato, no se instala")
-                return SwitchUserResult.Error(OTRA_PERSONA_ENTRO)
-            }
-
-            Log.d("🔐", "✅ Cambio de usuario: ${user.email} (${venue.role})")
-            SwitchUserResult.Success(userId = user.id, firstName = user.firstName, role = venue.role)
         } catch (e: retrofit2.HttpException) {
+            // hz:45c542ef:D1: el `code` del SERVIDOR (sólo en el 422 de la huella) viaja con el rechazo.
+            var codigo: String? = null
             // 401 es el rechazo esperado del PIN; el resto se nombra sin adornos.
             val message = when (e.code()) {
-                401 -> "PIN incorrecto"
+                // Un 422 con `code` (p. ej. `HUELLA_PIN_VIEJO`) trae su texto tal cual; sin `code`, lo de hoy.
+                422 -> mensajeYCodigoDelServidor(e).let { (texto, c) ->
+                    codigo = c
+                    if (c != null && texto != null) texto else "Error del servidor (422)"
+                }
+                // hz:4e87da3e:D5: la sesión de este aparato ya se cerró (la sacaron desde el panel, se cerró en otro lado): no es el PIN.
+                401 -> if (esSesionCerrada(e)) SESION_YA_CERRADA else "PIN incorrecto"
                 429 -> "Demasiados intentos. Espera unos minutos o inicia sesión con tu contraseña."
                 // 🔴 [Auditoría 2026-08-30] Un 403 aquí NO es un PIN equivocado: es el servidor
                 // diciendo por qué ESTA sesión no puede relevar (el negocio está suspendido, o la
@@ -245,11 +299,188 @@ class AuthRepository @Inject constructor(
                 else -> "Error del servidor (${e.code()})"
             }
             Log.e("🔐", "❌ switchUser HTTP ${e.code()}")
-            SwitchUserResult.Error(message)
+            SwitchUserResult.Error(message, codigo)
         } catch (e: Exception) {
             Log.e("🔐", "❌ switchUser: ${e.message}")
             SwitchUserResult.Error("Sin conexión. Para cambiar de usuario necesitas internet.")
         }
+    }
+
+    /**
+     * «Cambiar usuario» de hoy, tal cual: instala la sesión de quien entró con su PIN. Lo usan Más (`switch-user`) y el candado de la
+     * pantalla (`screen-unlock` con `SWITCHED`), con el MISMO código (bloqueo de pantalla, hz:5e806e4b).
+     *
+     * 🔴 El verificador local del PIN de quien entra se guarda en la MISMA escritura que su sesión (si el SERVIDOR mandó su
+     * `pinVersion`): nunca queda en disco una sesión de B sin su verificador ni con el de A. Se calcula ANTES (PBKDF2 tarda) y fuera
+     * del candado.
+     */
+    private suspend fun instalarRelevo(
+        response: com.avoqado.pos.auth.data.model.LoginResponse,
+        sello: Long,
+        derivado: kotlinx.coroutines.Deferred<com.avoqado.pos.bloqueo.PinDerivado>,
+    ): SwitchUserResult {
+        val user = response.user
+        val venue = user?.venues?.firstOrNull()
+
+        if (!response.success || response.accessToken == null || user == null || venue == null) {
+            return SwitchUserResult.Error(response.message ?: "No se pudo cambiar de usuario.")
+        }
+        val verificador = verificadorDeQuienEntra(derivado, user.id, venue.id, response.accessToken, response.pinVersion)
+
+        // Reemplaza la sesión ENTERA: rol y permisos incluidos. Es lo que hace que el menú, los
+        // botones y lo que se ve se repinten para quien acaba de entrar.
+        // ponytail: entre que el SERVIDOR cierra la sesión de quien sale y aquí se instala la de quien entra hay ~0.1-1 s en que una
+        // consulta de rutina con la llave vieja puede recibir 401 y cerrar la sesión. Es el mismo hueco de «Cambiar usuario» de hoy; se
+        // anota como deuda aparte (el verificador ya no lo alarga: se calcula en paralelo).
+        var guardada = true
+        val instalada = secureStorage.instalarSiSigue(sello) {
+            // hz:66afeac5:D6: el mismo orden que al entrar con contraseña (ver `instalarLogin`): las llaves, al final.
+            // 🔴 La venta se atribuye a quien acaba de entrar. Sin esto, entra Ana y las ventas
+            // siguen saliendo a nombre del anterior. El cajero puede cambiarlo enseguida desde
+            // Cobrar, sin PIN — eso no se toca.
+            guardada = venderComoQuienEntra(venue.id, user.id, user.firstName, user.lastName, user.email) &&
+                // 🔴 `venuesList` TAMBIÉN se reemplaza. Se descubrió en el simulador de iPad, donde la
+                // tarjeta de identidad saca el rol de esta lista y no de `saveLogin`: con sólo
+                // `saveLogin`, el nombre cambiaba a la persona nueva y la píldora seguía diciendo
+                // «Propietario». Un rol que miente sobre lo que alguien puede hacer es peor que no
+                // mostrarlo. Se arregla en las DOS apps aunque el síntoma se viera en una: la lista
+                // la leen varias pantallas y el dato quedaba viejo igual.
+                secureStorage.guardarSucursales(listOf(venue.toStoredVenue())) &&
+                secureStorage.saveLogin(
+                    userId = user.id,
+                    email = user.email,
+                    firstName = user.firstName,
+                    lastName = user.lastName,
+                    venueId = venue.id,
+                    venueName = venue.name,
+                    venueSlug = venue.slug,
+                    role = venue.role,
+                    accessToken = response.accessToken,
+                    refreshToken = response.refreshToken ?: "",
+                    venueTimezone = venue.timezone,
+                    venuePermissions = venue.permissions,
+                    permisosVigentes = venue.permisosVigentes,
+                    // El verificador del PIN de quien entra va en la MISMA escritura que su sesión (Codex bloqueo r1 #4).
+                    verificadorDePin = verificador,
+                )
+            secureStorage.anotarMarcas(user.venues.map { it.marca() })
+
+            // hz:4e87da3e:D8 (Codex r1): los avisos personales de quien salió no se le enseñan a quien entra, ni un instante al abrir
+            // «Notificaciones»: se vacían en la misma instalación.
+            notificationsRepository.clearCache()
+        }
+        if (instalada == null) {
+            Log.w("🔐", "PIN tardío: ya entró otra persona en este aparato, no se instala")
+            return SwitchUserResult.Error(OTRA_PERSONA_ENTRO)
+        }
+        if (!guardada) {
+            // El disco no aceptó la sesión de quien entró (se espera al disco; hz:66afeac5:D6 también sin verificador): no se dice «listo» con una sesión
+            // que se perdería al reiniciar. Se cierra (como una sesión vencida) y se vuelve a entrar con contraseña.
+            Log.e("🔐", "El relevo no se pudo guardar en el aparato: se cierra la sesión")
+            secureStorage.clearSessionSiSigueLaGeneracion(instalada)
+            return SwitchUserResult.Error("No se pudo guardar el cambio de usuario en este aparato. Vuelve a iniciar sesión.")
+        }
+
+        Log.d("🔐", "✅ Cambio de usuario: ${user.email} (${venue.role})")
+        return SwitchUserResult.Success(userId = user.id, firstName = user.firstName, role = venue.role)
+    }
+
+    private suspend fun verificadorDeQuienEntra(
+        derivado: kotlinx.coroutines.Deferred<com.avoqado.pos.bloqueo.PinDerivado>,
+        staffId: String,
+        venueId: String,
+        token: String,
+        pinVersion: String?,
+    ): com.avoqado.pos.bloqueo.VerificadorDePin? {
+        val version = pinVersion ?: return null
+        val sid = com.avoqado.pos.bloqueo.sidDelToken(token) ?: return null
+        return derivado.await().para(com.avoqado.pos.bloqueo.SesionDelCandado(staffId, venueId, sid), version)
+    }
+
+    /**
+     * Un relevo por PIN: el PBKDF2 del PIN de quien entra se calcula AL MISMO TIEMPO que la petición (QA D1 en la D3), y al llegar la
+     * respuesta se instala en seguida, en la misma escritura que su sesión.
+     */
+    private suspend fun <T> enRelevo(
+        pin: String,
+        esRelevo: Boolean = true,
+        bloque: suspend (kotlinx.coroutines.Deferred<com.avoqado.pos.bloqueo.PinDerivado>) -> T,
+    ): T {
+        // hz:5e806e4b:D7 (B′): desde antes de mandar el PIN hasta terminar de instalar, un rechazo «fue un relevo» del SERVIDOR a
+        // una consulta de quien sale no saca a nadie a «Iniciar sesión». Si al terminar no entró nadie y el SERVIDOR ya cerró a
+        // quien salía, se cierra entonces (`terminarRelevo`), como hoy.
+        if (esRelevo) secureStorage.empezarRelevo()
+        try {
+            return kotlinx.coroutines.coroutineScope {
+                bloque(async(Dispatchers.Default) { com.avoqado.pos.bloqueo.VerificadorDePin.derivar(pin) })
+            }
+        } finally {
+            if (esRelevo && secureStorage.terminarRelevo()) Log.w("🔐", "El SERVIDOR cerró la sesión por un relevo que no se instaló: se cierra")
+        }
+    }
+
+    /**
+     * Bloqueo de pantalla con PIN (hz:5e806e4b): `screen-unlock`. Con [puedeRelevo] y el PIN de otra persona, el SERVIDOR corre el
+     * «Cambiar usuario» de hoy y aquí se instala con [instalarRelevo]. Sin respuesta (sin red, DNS, plazo vencido) o con 5xx ⇒
+     * [com.avoqado.pos.bloqueo.RespuestaDelServidor.SinRespuesta]; cualquier otra respuesta se respeta.
+     */
+    suspend fun destaparPantalla(
+        pin: String,
+        puedeRelevo: Boolean,
+        huella: com.avoqado.pos.dactilar.HuellaDelPin? = null,
+    ): com.avoqado.pos.bloqueo.RespuestaDelServidor {
+        val venueId = secureStorage.venueId
+            ?: return com.avoqado.pos.bloqueo.RespuestaDelServidor.Mensaje("Vuelve a iniciar sesión para continuar.")
+        val sello = secureStorage.generacion
+        return try {
+            // Sólo con [puedeRelevo] el SERVIDOR puede relevar (y cerrar la sesión de quien la tiene): sólo entonces cuenta.
+            enRelevo(pin, esRelevo = puedeRelevo) { derivado ->
+                val r = apiService.screenUnlock(venueId, com.avoqado.pos.auth.data.model.ScreenUnlockRequest(pin, puedeRelevo, huella?.paraStaffVenueId, huella?.huellaRevision))
+                when (r.result) {
+                    "UNLOCKED" -> com.avoqado.pos.bloqueo.RespuestaDelServidor.Abierto(r.pinVersion)
+                    "SWITCHED" -> when (val entro = instalarRelevo(r.comoLogin(), sello, derivado)) {
+                        is SwitchUserResult.Success -> com.avoqado.pos.bloqueo.RespuestaDelServidor.Entro(entro.firstName)
+                        is SwitchUserResult.Error -> com.avoqado.pos.bloqueo.RespuestaDelServidor.Mensaje(entro.message)
+                    }
+                    else -> com.avoqado.pos.bloqueo.RespuestaDelServidor.Mensaje("No se pudo abrir la caja. Inténtalo de nuevo.")
+                }
+            }
+        } catch (e: retrofit2.HttpException) {
+            Log.w("🔒", "screen-unlock HTTP ${e.code()}")
+            respuestaDelCandado(e)
+        } catch (e: java.io.IOException) {
+            Log.w("🔒", "screen-unlock sin respuesta: ${e.javaClass.simpleName}")
+            com.avoqado.pos.bloqueo.RespuestaDelServidor.SinRespuesta
+        }
+    }
+
+    /** Bloqueo de pantalla (hz:5e806e4b): `screen-lock/learn`. 200 ⇒ su `pinVersion`; 422 ⇒ no es el PIN de quien tiene la sesión. */
+    suspend fun aprenderPinDelCandado(pin: String): com.avoqado.pos.bloqueo.RespuestaDelServidor {
+        val venueId = secureStorage.venueId
+            ?: return com.avoqado.pos.bloqueo.RespuestaDelServidor.Mensaje("Vuelve a iniciar sesión para continuar.")
+        return try {
+            com.avoqado.pos.bloqueo.RespuestaDelServidor.Abierto(
+                apiService.screenLockLearn(venueId, com.avoqado.pos.auth.data.model.AprenderPinRequest(pin)).pinVersion,
+            )
+        } catch (e: retrofit2.HttpException) {
+            Log.w("🔒", "screen-lock/learn HTTP ${e.code()}")
+            respuestaDelCandado(e)
+        } catch (e: java.io.IOException) {
+            com.avoqado.pos.bloqueo.RespuestaDelServidor.SinRespuesta
+        }
+    }
+
+    private fun respuestaDelCandado(e: retrofit2.HttpException): com.avoqado.pos.bloqueo.RespuestaDelServidor = when {
+        // hz:45c542ef:D1: un 422 de la huella (`HUELLA_*`) NO es «PIN incorrecto»: trae su `code` y su texto tal cual.
+        e.code() == 422 -> mensajeYCodigoDelServidor(e).let { (texto, c) ->
+            if (c != null && c.startsWith("HUELLA_") && texto != null) com.avoqado.pos.bloqueo.RespuestaDelServidor.Mensaje(texto, c)
+            else com.avoqado.pos.bloqueo.RespuestaDelServidor.Incorrecto
+        }
+        e.code() >= 500 -> com.avoqado.pos.bloqueo.RespuestaDelServidor.SinRespuesta
+        e.code() == 429 -> com.avoqado.pos.bloqueo.RespuestaDelServidor.Mensaje(
+            mensajeDelServidor(e) ?: "Demasiados intentos. Espera unos minutos.",
+        )
+        else -> com.avoqado.pos.bloqueo.RespuestaDelServidor.Mensaje(mensajeDelServidor(e) ?: "Error del servidor (${e.code()})")
     }
 
     /**
@@ -287,8 +518,9 @@ class AuthRepository @Inject constructor(
             secureStorage.guardarRotadaDeLaHuellaSiSigue(refreshToken, response.refreshToken)
             val instalada = secureStorage.instalarSiSigue(sello) {
                 secureStorage.updateTokens(accessToken = response.accessToken, refreshToken = response.refreshToken)
+                secureStorage.anotarMarcas(response.marcasDeSucursal)
                 if (secureStorage.restoreBiometricSession(venue)) {
-                    secureStorage.userId?.let { venderComoQuienEntra(it, null, null, secureStorage.userEmail) }
+                    secureStorage.userId?.let { venderComoQuienEntra(venue.id, it, null, null, secureStorage.userEmail) }
                 }
             }
             Log.d("🔐", if (instalada != null) "✅ Biometric login" else "Huella tardía: ya entró otra persona, no se instala")
@@ -307,13 +539,19 @@ class AuthRepository @Inject constructor(
      * Falla abierto cuando no hay red. El POS conserva su sesión y puede seguir
      * trabajando offline; el siguiente arranque o cambio de venue reintentará.
      */
-    suspend fun repairCurrentVenueBinding(): Boolean {
+    /**
+     * hz:fa9f0001:D3: liga la sesión a la sucursal sólo si el cambio de sucursal todavía no lo logró ([SecureStorage.sucursalPorLigar]).
+     * La usa la cola de Mesas antes de mandar: así una liga que falló (sin red, el SERVIDOR mudo) se reintenta con sus disparadores.
+     */
+    suspend fun ligarSiFalta(): Boolean = !secureStorage.sucursalPorLigar() || repairCurrentVenueBinding(soloSiFalta = true)
+
+    suspend fun repairCurrentVenueBinding(soloSiFalta: Boolean = false): Boolean {
         // D4: si la sucursal cambia con la renovación en vuelo, las llaves rotadas se guardan igual (tirarlas deja un
         // refresh consumido) y se da UNA vuelta más por la sucursal que quedó (Codex plan r1 #4). Las dos vueltas son de
         // la sesión con que empezó: si mientras tanto entró otra persona, la segunda no la adopta (Codex código r1 #4).
         val sello = secureStorage.generacion
         repeat(2) {
-            when (ligarAlVenueActual(sello)) {
+            when (ligarAlVenueActual(sello, soloSiFalta)) {
                 Ligado.SI -> return true
                 Ligado.NO -> return false
                 Ligado.CAMBIO_LA_SUCURSAL -> Log.w("🔄", "La sucursal cambió mientras se ligaba: otra vuelta por la vigente")
@@ -324,7 +562,7 @@ class AuthRepository @Inject constructor(
 
     private enum class Ligado { SI, NO, CAMBIO_LA_SUCURSAL }
 
-    private suspend fun ligarAlVenueActual(sello: Long): Ligado {
+    private suspend fun ligarAlVenueActual(sello: Long, soloSiFalta: Boolean = false): Ligado {
         val venueId = secureStorage.venueId?.takeIf { it.isNotBlank() } ?: return Ligado.NO
 
         return try {
@@ -334,11 +572,16 @@ class AuthRepository @Inject constructor(
             // Pedir y GUARDAR van los dos adentro: guardando afuera, otro renovador podía tomar turno con el refresh
             // que esta petición acababa de consumir (Codex plan r1).
             enExclusiva {
+                // hz:fa9f0001:D3: otro ya la ligó mientras esta esperaba turno: no se rota el token otra vez.
+                if (soloSiFalta && !secureStorage.sucursalPorLigar()) return@enExclusiva Ligado.SI
                 // Si mientras esperaba turno entró o salió alguien, o se eligió otra sucursal, no se pide nada: esta
                 // reparación ya no es de la sesión ni del local que hay (D4; el cambio de sucursal pide la suya).
                 // Sesión, sucursal y llave se leen en un solo paso: entre mirar y leer no se cuela otra persona.
                 val vigente = secureStorage.refreshSiSigue(sello, venueId) ?: return@enExclusiva Ligado.NO
-                val tokens = apiService.refreshToken(RefreshRequest(vigente, venueId = venueId))
+                val tokens = renovador?.let { it.renovarParaLaSucursal(vigente, venueId) ?: return@enExclusiva Ligado.NO }
+                    ?: apiService.refreshToken(RefreshRequest(vigente, venueId = venueId))
+                // hz:ddfcd1d0:D5: es un dato de las sucursales, no de la sesión: se guarda aunque la sesión ya sea otra.
+                secureStorage.anotarMarcas(tokens.marcasDeSucursal)
                 // Si mientras tanto entró otra persona o se cerró la sesión, no se pisa (Codex, D9 del Cambio, 29-oct).
                 if (!secureStorage.updateTokensSiSigue(vigente, tokens.accessToken, tokens.refreshToken)) {
                     Log.w("🔄", "La sesión cambió mientras se ligaba al venue: no se guarda")
@@ -347,6 +590,7 @@ class AuthRepository @Inject constructor(
                     Ligado.CAMBIO_LA_SUCURSAL
                 } else {
                     Log.d("🔄", "✅ Token ligado al venue actual")
+                    secureStorage.marcarLigada(sello)
                     Ligado.SI
                 }
             }
@@ -356,14 +600,36 @@ class AuthRepository @Inject constructor(
         }
     }
 
-    suspend fun switchVenue(venue: StoredVenue) {
-        Log.d("🔄", "Switching to venue: ${venue.name}")
+    /** hz:fa9f0001:D3: donde corre la red del cambio de sucursal; no depende de la pantalla. Una prueba pone el suyo. */
+    internal var alcanceDeLaRed: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-        // 1. Update SecureStorage with new venue
-        secureStorage.switchVenue(venue)
-        // 1.a D8: los carritos guardados ya no se borran: cada uno se queda con su sucursal y se enseña sólo en ella.
-        savedCartsRepository.alCambiarLaSesion()
+    /**
+     * La red del cambio de sucursal, por detrás: primero el token ([ligarLaSucursal]), después el catálogo, los descuentos, las promociones y los
+     * ajustes, como siempre. Si mientras tanto se eligió otra sucursal, no se pide nada: esa trae su propio refresco.
+     */
+    private suspend fun refrescarLaSucursal(venueId: String, sello: Long, liga: Job) {
+        liga.join()
+        // Dirección A: por generación, no sólo por sucursal (Centro → Norte → Centro: el primer Centro ya caducó).
+        if (secureStorage.selloYSucursal() != (sello to venueId)) return
 
+        // 3. Refetch essential data for the new venue
+        // Codex r4 #6 y r6 #2: van «de fondo», con la venta quizá ya empezada: un 403 no abre el PIN de gerente encima de la caja.
+        productsRepository.fetchProducts(venueId, enSegundoPlano = true)
+        discountsRepository.fetchDiscounts(venueId, enFondo = true)
+        promotionsRepository.refresh(venueId)
+        tpvSettingsRepository.refreshSettingsForVenue(venueId)
+        if (secureStorage.selloYSucursal() == (sello to venueId)) alLlegarAjustesDeLaSucursal?.invoke()
+    }
+
+    /**
+     * hz:fa9f0001:D3 (Codex r1 #5): ligar el token a la sucursal nueva, que puede seguir en vuelo cuando la ventana ya se soltó. Quien
+     * mande algo que el SERVIDOR compara contra el token (`sync/intents`) espera a que termine: [AppState] arranca la cola de Mesas detrás.
+     */
+    @Volatile
+    var ligaDeLaSucursal: Job? = null
+        private set
+
+    private suspend fun ligarLaSucursal() {
         // 1.b 🔴 Re-emitir el token para el local nuevo.
         //
         // Sin esto la sesión quedaba partida: el storage decía un local y el
@@ -381,6 +647,25 @@ class AuthRepository @Inject constructor(
             // callar, que es justo lo que escondía el desajuste.
             Log.w("🔄", "Sin refresh token guardado: el token sigue apuntando al local anterior")
         }
+    }
+
+    /** `false` = el aparato no lo pudo guardar (o la sesión ya se cerró): sigue en la sucursal anterior y aquí no se tocó nada. */
+    suspend fun switchVenue(venue: StoredVenue): Boolean {
+        Log.d("🔄", "Switching to venue: ${venue.name}")
+
+        // 1. Update SecureStorage with new venue
+        if (!secureStorage.switchVenue(venue)) {
+            Log.e("🔄", "❌ El cambio de sucursal no quedó guardado en el aparato: sigue en la anterior")
+            return false
+        }
+        // Huella (hz:45c542ef:D1): la lista y los PINs eran de la sucursal anterior (la época sube: lo que venía en camino no escribe).
+        // El secreto de cada caja se queda: la activación vive en el SERVIDOR. Primero se detiene el sondeo de la anterior: un tic suyo
+        // después de vaciar preguntaría ya con la época nueva (Codex windows r1 #4); arranca otra vez con la nueva al rearmar la sesión.
+        // Vaciar abre y escribe el archivo cifrado: fuera del hilo de pantalla, y antes de seguir (revisión final, menor 4).
+        sincronizadorDeHuellas?.detener()
+        almacenDactilar?.let { almacen -> withContext(Dispatchers.IO) { almacen.vaciar() } }
+        // 1.a D8: los carritos guardados ya no se borran: cada uno se queda con su sucursal y se enseña sólo en ella.
+        savedCartsRepository.alCambiarLaSesion()
 
         // 2. Clear ALL venue-specific cached data
         productsRepository.clearCache()
@@ -391,21 +676,31 @@ class AuthRepository @Inject constructor(
         transactionRepository.clearCache()
         notificationsRepository.clearCache()
 
-        // 3. Refetch essential data for the new venue
-        productsRepository.fetchProducts()
-        discountsRepository.fetchDiscounts()
-        promotionsRepository.refresh(venue.id)
-        tpvSettingsRepository.refreshSettings()
+        // 2.b hz:fa9f0001:D3: lo guardado en el aparato de la sucursal nueva, sin red: catálogo y ajustes (sin ellos un cobro saldría
+        // con los de fábrica). Es lo mismo que queda hoy al cambiar SIN WiFi, cuando cada petición falla al instante.
+        productsRepository.hidratarDelDisco(venue.id)
+        tpvSettingsRepository.hidratarDelDisco(venue.id)
+
+        // 3. La red, en su orden de siempre (ligar el token y luego pedir), en un alcance propio que no se corta: la ventana
+        // «Cambiando a …» la espera a lo más [ESPERA_CON_LA_VENTANA_MS] y lo que falte sigue por detrás. Con el SERVIDOR mudo cada
+        // petición esperaba hasta 30 s y la ventana tapaba la caja más de un minuto (medido en la SAMSUNG el 15-dic).
+        val sello = secureStorage.generacion
+        val liga = alcanceDeLaRed.launch { ligarLaSucursal() }.also { ligaDeLaSucursal = it }
+        val red = alcanceDeLaRed.launch { refrescarLaSucursal(venue.id, sello, liga) }
+        withTimeoutOrNull(ESPERA_CON_LA_VENTANA_MS) { red.join() }
+            ?: Log.w("🔄", "La sucursal sigue refrescándose por detrás: el SERVIDOR tarda")
 
         // 4. Notify observers (CartViewModel) to clear cart
         _venueSwitched.tryEmit(Unit)
 
         Log.d("🔄", "✅ Switched to venue: ${venue.name}")
+        return true
     }
 
     /** D66: toda sesión nueva vende a nombre de quien entró (ver [SecureStorage.venderComoQuienEntra]). */
-    private fun venderComoQuienEntra(userId: String, firstName: String?, lastName: String?, email: String?) =
+    private fun venderComoQuienEntra(venueId: String, userId: String, firstName: String?, lastName: String?, email: String?) =
         secureStorage.venderComoQuienEntra(
+            venueId = venueId,
             staffId = userId,
             staffName = listOfNotNull(firstName, lastName).joinToString(" ").ifBlank { email.orEmpty() }.ifBlank { "Staff" },
         )
@@ -415,11 +710,29 @@ class AuthRepository @Inject constructor(
         secureStorage.clearSession()
     }
 
+    /**
+     * hz:4e87da3e:D7 · después de «Cerrar sesión» (ya cerrada en la tablet), le avisa al SERVIDOR para que cierre la sesión de su
+     * lado; antes seguía viva allá y su llave de renovación servía días. Sin red o con error no pasa nada: la tablet ya salió y la
+     * sesión vence sola. Nunca frena ni deshace el cierre.
+     */
+    suspend fun avisarCierreAlServidor(refreshToken: String?) {
+        if (refreshToken.isNullOrBlank()) return
+        try {
+            apiService.cerrarSesionEnElServidor(com.avoqado.pos.auth.data.model.CerrarSesionRequest(refreshToken))
+        } catch (e: Exception) {
+            Log.w("🔐", "No se pudo avisar el cierre al SERVIDOR (${e.javaClass.simpleName}): la sesión vence sola")
+        }
+    }
+
     fun isLoggedIn(): Boolean = secureStorage.isLoggedIn
 
     companion object {
         /** Un intento de entrar cuya respuesta llegó después de que entró o salió alguien (D4). */
+        /** hz:fa9f0001:D3: lo más que la ventana «Cambiando a …» espera a la red; con red normal termina antes. */
+        const val ESPERA_CON_LA_VENTANA_MS = 5_000L
+
         const val OTRA_PERSONA_ENTRO = "Ya entró otra persona en este aparato."
+        const val NO_SE_GUARDO_LA_ENTRADA = "No se pudo guardar tu sesión. Vuelve a intentarlo. Si sigue igual, avisa a tu encargado: puede faltar espacio en este aparato."
 
         /**
          * C2 (ensayo 16-nov, `hz:033d44ca:D9`): entrar con correo y contraseña sin internet decía «Error de conexión. Verifica tu
@@ -427,10 +740,26 @@ class AuthRepository @Inject constructor(
          */
         const val SIN_CONEXION_PARA_ENTRAR =
             "Sin conexión: para entrar con correo y contraseña se necesita internet. Inténtalo cuando vuelva la conexión."
+        const val SIN_CONEXION_PARA_GOOGLE = "Sin conexión: conéctate a internet para entrar con Google."
         const val NO_SE_PUDO_ENTRAR = "No se pudo iniciar sesión. Inténtalo de nuevo."
+
+        /** hz:4e87da3e:D5: «Cambiar usuario» con la sesión del aparato ya cerrada en el SERVIDOR (`code: SESSION_CLOSED`). */
+        const val SESION_YA_CERRADA = "Esta sesión ya se cerró (por ejemplo, desde el panel). Vuelve a iniciar sesión."
+
+        /** Los avisos de «sin conexión» de la entrada: van en gris, no como error (C2). PURA. */
+        fun esAvisoSinConexion(mensaje: String): Boolean = mensaje == SIN_CONEXION_PARA_ENTRAR || mensaje == SIN_CONEXION_PARA_GOOGLE
 
         /** Un fallo de red (sin respuesta del servidor) es «sin conexión»; otra excepción, un fallo genérico. PURA. */
         fun textoDeFalloAlEntrar(e: Throwable): String = if (e is java.io.IOException) SIN_CONEXION_PARA_ENTRAR else NO_SE_PUDO_ENTRAR
+    }
+
+    /** hz:4e87da3e:D5: ¿el 401 dice que la sesión ya está cerrada (`code: SESSION_CLOSED`)? Un cuerpo ilegible no lo prueba. */
+    private fun esSesionCerrada(e: retrofit2.HttpException): Boolean = try {
+        val cuerpo = e.response()?.errorBody()?.string()
+        (kotlinx.serialization.json.Json.parseToJsonElement(cuerpo ?: "") as? kotlinx.serialization.json.JsonObject)
+            ?.get("code")?.let { it as? kotlinx.serialization.json.JsonPrimitive }?.content == "SESSION_CLOSED"
+    } catch (_: Exception) {
+        false
     }
 
     /**
@@ -444,6 +773,17 @@ class AuthRepository @Inject constructor(
         mensajeDelCuerpo(e.response()?.errorBody()?.string())
     } catch (_: Exception) {
         null
+    }
+
+    /** `message` y `code` del cuerpo de error global (`{ message, code? }`), leído UNA vez; lo que no se pueda leer, `null`. */
+    private fun mensajeYCodigoDelServidor(e: retrofit2.HttpException): Pair<String?, String?> = try {
+        val raiz = kotlinx.serialization.json.Json.parseToJsonElement(e.response()?.errorBody()?.string().orEmpty())
+            as? kotlinx.serialization.json.JsonObject
+        fun texto(llave: String) =
+            (raiz?.get(llave) as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+        texto("message") to texto("code")
+    } catch (_: Exception) {
+        null to null
     }
 
     /** El cuerpo de un error sólo se puede leer UNA vez: quien ya lo leyó le pasa el texto. */
@@ -463,7 +803,7 @@ class AuthRepository @Inject constructor(
                 body.contains("locked", ignoreCase = true) ->
                     "Cuenta bloqueada temporalmente. Intenta de nuevo más tarde."
                 body.contains("NO_VENUE_ACCESS", ignoreCase = true) ->
-                    "No tienes acceso a ningún establecimiento."
+                    "No tienes acceso a ninguna sucursal."
                 // Cualquier otro rechazo (negocio suspendido o cerrado, alta sin terminar…) trae en `message` qué pasa
                 // y qué hacer: se muestra tal cual. «Acceso denegado.» a secas no le decía nada al dueño (D7, 26-oct).
                 else -> mensajeDelCuerpo(body) ?: "Acceso denegado."
@@ -485,10 +825,15 @@ private fun VenueData.toStoredVenue() = StoredVenue(
     organizationId = organizationId,
     venueType = type,
     permisosVigentes = permisosVigentes,
+    listaConSecciones = true,
 )
 
 /** Resultado de cambiar de usuario con PIN. */
+/** D15: lo más que espera la CAJERA a que el SERVIDOR conteste su PIN en «Cambiar usuario» (regla offline §2.5: 15 s en total). */
+internal const val PLAZO_DEL_PIN_MS = 15_000L
+
 sealed class SwitchUserResult {
     data class Success(val userId: String, val firstName: String?, val role: String?) : SwitchUserResult()
-    data class Error(val message: String) : SwitchUserResult()
+    /** [code]: el `code` del SERVIDOR cuando contesta uno (hz:45c542ef:D1: `HUELLA_PIN_VIEJO`); si no, `null` y todo como hoy. */
+    data class Error(val message: String, val code: String? = null) : SwitchUserResult()
 }

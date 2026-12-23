@@ -66,6 +66,7 @@ object NetworkModule {
         fotosDeMesas: com.avoqado.pos.core.data.sync.FotosDeMesas,
     ): OkHttpClient {
         val logging = registroDeRed(BuildConfig.DEBUG)
+        tokenRefreshAuthenticator.encabezadosDelAparato = deviceHeadersInterceptor // la liga a otra sucursal registra el aparato
 
         // Nace del cliente base compartido (ver ConexionesCompartidas): el refresco de sesión reusa estas conexiones.
         return com.avoqado.pos.core.data.network.ConexionesCompartidas.base.newBuilder()
@@ -79,7 +80,7 @@ object NetworkModule {
             // los headers X-Device-* para que el server registre este aparato en el
             // venue. Si falla, el request sigue sin ellos — nunca bloquea un cobro.
             .addInterceptor(deviceHeadersInterceptor)
-            .addInterceptor(ForbiddenInterceptor(errorNotifier, managerOverrideCoordinator) { secureStorage.siSigueLaGeneracion(it) })
+            .addInterceptor(ForbiddenInterceptor(errorNotifier, managerOverrideCoordinator, secureStorage::sucursalPorLigar) { secureStorage.siSigueLaGeneracion(it) })
             .addInterceptor(ConnectivityInterceptor(connectivityMonitor))
             .addInterceptor(logging)
             .addNetworkInterceptor(com.avoqado.pos.core.data.sync.InterceptorDePrecioQ16)
@@ -109,23 +110,65 @@ object NetworkModule {
 
 /**
  * El log de red de depuración (en release no registra nada). 🔴 Tapa los headers que valen algo por sí solos: la sesión, la
- * autorización del gerente, que en un retiro vive 7 días (Codex r3 #11), y la credencial de la máquina de efectivo (Codex código r1 #18:
- * una copia del registro no puede llevarse lo que DPAPI guarda cifrado). Y lo que viaja en el CUERPO: la autorización del descuento del
- * cliente (vive 7 días, D2) y la credencial que entrega el emparejamiento de la máquina. Se tapa en el texto que se registra, así vale
+ * autorización del gerente, que en un retiro vive 7 días (Codex r3 #11), también la atada a una operación (hz:1c2e2347:D7), la
+ * credencial de la máquina de efectivo (Codex código r1 #18: una copia del registro no puede llevarse lo que DPAPI guarda cifrado) y el
+ * secreto de la caja para las huellas (hz:45c542ef:D1). Y lo que viaja en el CUERPO: la autorización del descuento del cliente (vive 7
+ * días, D2), la del gerente y la credencial que entrega el emparejamiento de la máquina. Se tapa en el texto que se registra, así vale
  * para todo cliente que nace del compartido.
  */
 internal fun registroDeRed(
     depuracion: Boolean,
     logger: HttpLoggingInterceptor.Logger = HttpLoggingInterceptor.Logger.DEFAULT,
-): HttpLoggingInterceptor = HttpLoggingInterceptor { linea -> logger.log(taparSecretosDelCuerpo(linea)) }.apply {
-    redactHeader("Authorization")
-    redactHeader(ForbiddenInterceptor.PERMISSION_OVERRIDE_HEADER)
-    redactHeader(com.avoqado.pos.maquina.CierresDeLaMaquinaApi.CREDENCIAL)
-    level = if (depuracion) HttpLoggingInterceptor.Level.BODY else HttpLoggingInterceptor.Level.NONE
+): RegistroDeRed {
+    fun nuevo(nivel: HttpLoggingInterceptor.Level) = HttpLoggingInterceptor { linea -> logger.log(taparSecretosDelCuerpo(linea)) }.apply {
+        redactHeader("Authorization")
+        redactHeader(ForbiddenInterceptor.PERMISSION_OVERRIDE_HEADER)
+        redactHeader(ForbiddenInterceptor.AUTORIZACION_ATADA_HEADER)
+        redactHeader(com.avoqado.pos.maquina.CierresDeLaMaquinaApi.CREDENCIAL)
+        redactHeader(com.avoqado.pos.dactilar.DactilarRepository.ENCABEZADO_CAJA)
+        level = nivel
+    }
+    val conCuerpo = nuevo(HttpLoggingInterceptor.Level.BODY)
+    val soloEncabezados = nuevo(HttpLoggingInterceptor.Level.HEADERS)
+    val apagado = nuevo(HttpLoggingInterceptor.Level.NONE)
+    return RegistroDeRed { chain ->
+        when (nivelDeRegistro(chain.request().url.encodedPath, depuracion)) {
+            HttpLoggingInterceptor.Level.BODY -> conCuerpo.intercept(chain)
+            HttpLoggingInterceptor.Level.HEADERS -> soloEncabezados.intercept(chain)
+            else -> apagado.intercept(chain)
+        }
+    }
 }
 
+/** El registro compartido, con nombre propio para que los clientes con PIN en el cuerpo puedan quitarlo POR TIPO. */
+internal class RegistroDeRed(private val alPasar: (okhttp3.Interceptor.Chain) -> okhttp3.Response) : okhttp3.Interceptor {
+    override fun intercept(chain: okhttp3.Interceptor.Chain): okhttp3.Response = alPasar(chain)
+}
+
+/** Lo que los clientes que llevan un PIN en el cuerpo quitan del cliente compartido. */
+internal fun esRegistroDeRed(i: okhttp3.Interceptor): Boolean = i is HttpLoggingInterceptor || i is RegistroDeRed
+
+/**
+ * Las rutas de entrar (`/mobile/auth/`) y las del pago de paquetes del kiosco (`/kiosk/pack-checkout`) llevan contraseña, el pase de Google o los tokens en el cuerpo, de ida o de vuelta:
+ * ni en depuración se registra. (hz:6bfcd3a1:D1) Tampoco las de la sesión dentro de una sucursal (`/mobile/venues/{id}/auth/`):
+ * `switch-user`, `screen-unlock` y `screen-lock/learn` llevan un PIN de ida y tokens de vuelta (bloqueo de pantalla, hz:5e806e4b). PURA.
+ */
+internal fun nivelDeRegistro(ruta: String, debug: Boolean): HttpLoggingInterceptor.Level = when {
+    !debug -> HttpLoggingInterceptor.Level.NONE
+    "/mobile/auth/" in ruta -> HttpLoggingInterceptor.Level.HEADERS
+    RUTA_DE_SESION_EN_SUCURSAL.containsMatchIn(ruta) -> HttpLoggingInterceptor.Level.HEADERS
+    // Kiosco: el teléfono que tecleó la clienta (ida) no se registra, y la vuelta tampoco (Codex contacto r1 #3).
+    "/kiosk/pack-checkout" in ruta -> HttpLoggingInterceptor.Level.HEADERS
+    // Huella (hz:45c542ef:D1): plantillas, PINs, la llave del alta y el secreto de la caja (éste además se tapa en el encabezado).
+    RUTA_DE_HUELLAS.containsMatchIn(ruta) -> HttpLoggingInterceptor.Level.HEADERS
+    else -> HttpLoggingInterceptor.Level.BODY
+}
+
+private val RUTA_DE_SESION_EN_SUCURSAL = Regex("/mobile/venues/[^/]+/auth/")
+private val RUTA_DE_HUELLAS = Regex("/mobile/venues/[^/]+/dactilar")
+
 /** Los campos del cuerpo que no se registran nunca (su valor de texto se tapa). */
-private val SECRETOS_DEL_CUERPO = listOf("autorizacionDelDescuento", "credential")
+private val SECRETOS_DEL_CUERPO = listOf("autorizacionDelDescuento", "autorizacion", "credential")
 private val SECRETO_DEL_CUERPO =
     Regex("(\"(?:${SECRETOS_DEL_CUERPO.joinToString("|")})\"\\s*:\\s*)\"(?:[^\"\\\\]|\\\\.)*\"")
 

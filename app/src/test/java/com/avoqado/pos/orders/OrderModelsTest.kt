@@ -13,6 +13,31 @@ import org.junit.Test
 
 class OrderModelsTest {
 
+    // MARK: - D3 (hz:abdd85a0:D3): ningún estado del servidor se pinta como otro
+
+    @Test
+    fun `un pedido en linea listo o en preparacion ya no dice Pendiente`() {
+        assertEquals("Listo", OrderSummary(id = "1", status = "READY").orderStatus.label)
+        assertEquals("En preparación", OrderSummary(id = "1", status = "PREPARING").orderStatus.label)
+        assertEquals("Eliminado", OrderSummary(id = "1", status = "DELETED").orderStatus.label)
+    }
+
+    @Test
+    fun `listo y en preparacion siguen siendo cuentas abiertas, como PENDING`() {
+        assertTrue(OrderSummary(id = "1", status = "READY").orderStatus.abierta)
+        assertTrue(OrderSummary(id = "1", status = "PREPARING").orderStatus.abierta)
+        assertTrue(OrderSummary(id = "1", status = "PENDING").orderStatus.abierta)
+        assertFalse(OrderSummary(id = "1", status = "COMPLETED").orderStatus.abierta)
+        assertFalse(OrderSummary(id = "1", status = "DELETED").orderStatus.abierta)
+    }
+
+    @Test
+    fun `una venta reembolsada ya no dice Sin pagar`() {
+        val order = OrderSummary(id = "1", status = "COMPLETED", paymentStatus = "REFUNDED")
+        assertEquals(PaymentStatus.REFUNDED, order.orderPaymentStatus)
+        assertEquals("Reembolsado", order.orderPaymentStatus.label)
+    }
+
     // MARK: - OrderSummary
 
     @Test

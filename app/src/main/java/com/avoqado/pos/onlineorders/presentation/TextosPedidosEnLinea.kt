@@ -1,5 +1,7 @@
 package com.avoqado.pos.onlineorders.presentation
 
+import com.avoqado.pos.core.domain.textoDePlan
+
 /** Anexo A del spec (es-MX, literales). iOS usa los mismos textos. */
 object TextosPedidosEnLinea {
     const val MENU = "Pedidos en línea"
@@ -18,6 +20,8 @@ object TextosPedidosEnLinea {
     const val PARA_RECOGER = "Para recoger"
     const val PAGADO = "Pagado"
     fun cobrarAlRecoger(monto: String) = "Cobrar al recoger $monto"
+    /** Junto a «Entregado» apagado de un pedido que debe: las mismas palabras que el DASHBOARD (hz:a79a8778:D1). */
+    const val FALTA_COBRARLO = "Falta cobrarlo"
 
     // Pedidos en línea fase 2 (tarjeta): iOS debe copiarlos igual.
     const val TARJETA_SE_COBRA_AL_ACEPTAR = "Con tarjeta: se cobra al aceptar"
@@ -72,8 +76,11 @@ object TextosPedidosEnLinea {
     fun listoALas(hora: String) = "Listo a las $hora"
     fun notaDelPedido(nota: String) = "Nota: $nota"
     const val REIMPRIMIR = "Reimprimir"
+    const val REIMPRIMIENDO = "Reimprimiendo…"
     const val REIMPRESA = "Comanda enviada a la impresora"
     const val REIMPRESION_FALLO = "No se pudo imprimir la comanda"
+    /** hz:d97109a2:D7: salió en una impresora de cocina y en otra no (iOS debe copiarlo igual). */
+    fun noSalioEn(folio: String, faltan: List<String>) = "El pedido #$folio no salió en ${faltan.joinToString(" ni en ")}. Revisa la impresora."
     // Task A5 — textos nuevos fuera del Anexo A: iOS debe copiarlos igual.
     const val COBRO_EN_EFECTIVO_GUARDADO = "Cobro en efectivo guardado: se sube al volver la conexión"
     const val COBRO_EN_EFECTIVO_POR_REVISAR =
@@ -84,7 +91,7 @@ object TextosPedidosEnLinea {
     const val TARJETA_CAMBIO = "El cobro con tarjeta de este pedido acaba de cambiar. Intenta de nuevo."
     // Los mismos textos que el aviso de las mesas (`TableOrderScreen`): un cobro con tarjeta de OTRA venta que sí pasó.
     const val COBRO_ANTERIOR_TITULO = "Cobro anterior resuelto"
-    fun cobroAnteriorResuelto(mensaje: String) = "$mensaje. Búscala en Ventas si necesitas dar el recibo."
+    fun cobroAnteriorResuelto(mensaje: String) = "$mensaje. Búscala en Ventas si necesitas dar el ticket."
     const val NO_SE_PUDO_LEER = "No se pudo leer la bandeja. Reintentando…"
     const val SIN_PEDIDOS = "No hay pedidos por ahora"
     const val PAUSAR_TIENDA = "Pausar pedidos"
@@ -103,7 +110,7 @@ object TextosPedidosEnLinea {
     const val ENTENDIDO = "Entendido"
     const val TEASER_TITULO = "Pedidos en línea"
     const val TEASER_CUERPO = "Recibe los pedidos de la tienda web de tu negocio y acéptalos desde aquí."
-    fun teaserPlan(plan: String) = "Incluido en el Plan $plan"
+    fun teaserPlan(plan: String) = textoDePlan(plan) { "Incluido en el Plan $it" }
     fun pedidoNumero(folio: String) = "Pedido #$folio"
 
     // Rappi 2b — textos nuevos: iOS debe copiarlos igual.
@@ -145,8 +152,11 @@ object TextosPedidosEnLinea {
     const val POR_PAGAR_VACIO = "No hay pedidos por pagar"
     const val POR_PAGAR_VACIO_AYUDA = "Cuando alguien pida por el QR, aparece aquí con su folio y su nombre."
     fun sinResultados(texto: String) = "No encontramos «$texto»"
-    // A3 (A2-m5): la clienta que llega tarde — la cajera sabe qué hacer, igual que en la TPV.
-    const val SIN_RESULTADOS_AYUDA = "Si ya venció o ya se pagó, revisa «Por entregar». Si venció, cóbralo en «Cobrar» como venta normal."
+    // A3 (A2-m5) + rumbo A (Codex r5): una búsqueda sin resultados nunca invita a «venta normal» (puede ser una lista vieja o un
+    // folio que se acaba de convertir); esa invitación sólo sale de lo que el SERVIDOR contesta al tocar el folio.
+    const val SIN_RESULTADOS_AYUDA = "Revisa que esté bien escrito. Si ya se pagó, búscalo en «Por entregar»."
+    // Codex r3 #1: sin red la lista es la copia del aparato; el folio pudo pagarse o cambiar. Nunca se sugiere la venta normal.
+    const val SIN_RESULTADOS_SIN_CONEXION = "Sin conexión: la lista puede estar vieja. Búscalo otra vez al volver la conexión."
 
     // Tienda híbrida (etapa 1, A3) — cobrar y cancelar un folio: iOS debe copiarlos igual.
     const val COBRAR_EN_EFECTIVO = "Cobrar en efectivo"
@@ -205,6 +215,8 @@ object TextosPedidosEnLinea {
     const val ABRIR_SIN_CONEXION = "Sin conexión: no se pudo confirmar. Al volver la conexión la lista dice dónde quedó; nunca se cobra dos veces."
     /** Ruling 9: arriba de una comanda cuyo reclamo anterior venció sin confirmarse. */
     const val POSIBLE_REPETIDA = "POSIBLE REPETIDA: revisa si ya salió"
+    /** hz:d97109a2:D7: arriba de lo que sale con «Reimprimir»: la impresora que no falló ya lo tiene. */
+    const val REIMPRESION = "REIMPRESIÓN: revisa si ya salió"
     // Revisión del PR #308 (Ruling 19): la banda del timbre de los pagados en línea, en cualquier pantalla. iOS los copia igual.
     const val PAGADO_EN_LINEA_POR_ABRIR = "Pedido pagado en línea · ábrelo para cobrar"
     /** La banda: el texto oficial y, con más de uno, cuántos hay por abrir. */
@@ -214,4 +226,73 @@ object TextosPedidosEnLinea {
     const val DEVOLVIENDO = "Devolviendo…"
     const val DEVUELTO = "Devuelto"
     const val NO_LO_RECOGIO = "No lo recogió"
+
+    // «Se prepara al llegar» (pedir sin caja prendida): la tabla «Textos fijos», igual en ANDROID y TPV. iOS los copia igual.
+    fun seccionAlLlegar(n: Int) = "Se prepara al llegar · $n"
+    const val NOTA_AL_LLEGAR = "Los pidieron antes de que abrieras caja. No van a cocina hasta que la clienta llegue y los cobres."
+    const val YA_LLEGO = "Ya llegó"
+    fun valeHastaLas(hora: String) = "Vale hasta las $hora"
+    const val NECESITA_CONEXION = "Necesita conexión"
+    const val VENCIO = "Venció"
+    const val CANCELADO = "Cancelado"
+    const val PRODUCTO_YA_NO_DISPONIBLE = "Producto ya no disponible"
+    fun cancelarGuardadoPregunta(folio: String, nombre: String?) =
+        nombre?.trim()?.takeIf { it.isNotEmpty() }?.let { "¿Cancelar el pedido $folio de $it? No se le cobra nada." }
+            ?: "¿Cancelar el pedido $folio? No se le cobra nada."
+    const val NO_CANCELAR = "No cancelar"
+    fun nadaPorCobrar(folio: String) = "Folio $folio: no hay nada por cobrar"
+    const val YA_QUEDO_PAGADO = "Ya quedó pagado: entrégalo"
+    const val YA_SE_ENTREGO = "Este pedido ya se entregó"
+    const val SE_CANCELO = "Este pedido se canceló"
+    const val VENCIO_COBRALO = "Este pedido venció: cóbralo como venta nueva"
+    fun yaNoHay(productos: List<String>) = "Ya no hay ${productos.joinToString(", ")}: cóbralo como venta nueva"
+    const val UNO_YA_NO_DISPONIBLE = "Uno de los productos ya no está disponible"
+    const val NO_SE_PUEDE_CONVERTIR = "No se puede pasar a cuenta: cóbralo como venta nueva"
+    fun noSeComoQuedo(folio: String) = "No sé cómo quedó el pedido $folio: revisa con el gerente antes de cobrar"
+    fun cambioDeTotal(ahora: String, antes: String, razon: String) = "Cambió desde la noche: ahora $ahora (era $antes; $razon). ¿Cobrar $ahora?"
+    fun fichaInactiva(ahora: String) = "Su cuenta de cliente ya no está activa: ahora $ahora sin sus puntos. ¿Cobrar $ahora?"
+    /** Por qué cambió el total, por cada `quitar` del SERVIDOR (lo que no se conoce se omite). */
+    val RAZONES_DE_CAMBIO = mapOf(
+        "PUNTOS" to "sus puntos ya se usaron en otra compra",
+        "PREMIO" to "su premio ya se usó",
+        "CUPON" to "su cupón ya no aplica",
+    )
+    const val CAMBIO_UN_PRECIO = "cambió un precio"
+    fun cobrarMonto(monto: String) = "Cobrar $monto"
+    const val NO_COBRAR = "No cobrar"
+    const val YA_NO_ESTA_EN_LA_LISTA = "Este pedido ya no está en la lista"
+    /** Toda salida de «Ya llegó» sin confirmar: tocarlo otra vez es seguro (el SERVIDOR es idempotente por guardado). Igual en la TPV. */
+    const val NO_SE_PUDO_CONFIRMAR_LLEGADA = "No se pudo confirmar si ya llegó: vuelve a tocar «Ya llegó» o búscalo en «Por pagar»"
+    const val SIN_PERMISO_YA_LLEGO = "Tu puesto ya no puede cobrar pedidos en línea"
+    const val SIN_PERMISO_CANCELAR_GUARDADO = "Tu puesto ya no puede cancelar pedidos"
+    const val CLIENTA_YA_CANCELO = "La clienta ya lo había cancelado"
+    fun yaLlegoComoFolio(folio: String) = "Este pedido ya llegó a caja como folio $folio. Pide a un gerente que lo revise."
+    const val GUARDADO_YA_VENCIO = "Este pedido ya venció"
+    /** Cancelar contestó algo que esta versión no conoce: no se dice que se canceló. */
+    const val NO_SE_PUDO_CANCELAR = "No se pudo cancelar el pedido"
+    /** Permisos 4e-1 (hz:1c2e2347:D7): el PIN del gerente ya no sirve para esa acción (mismo texto que la TPV). */
+    const val PIN_YA_NO_SIRVE = "La autorización ya no sirve. Pide el PIN otra vez."
+    /** Permisos 4e-1: sin red no se pide el PIN (el mismo texto que el teclado y que la TPV). */
+    const val PIN_SIN_RED = "Necesitas conexión para pedir autorización"
+    /** Permisos 4e-1: «Ya llegó» con el PIN de un gerente, pero esta caja no cobra: la cuenta nació y espera en «Por pagar». */
+    fun loCobraQuienPuede(folio: String) = "El folio $folio ya está en «Por pagar»: lo cobra alguien con permiso de cobrar"
+    /** Permisos 4e-1: lo que lee el gerente en el teclado del PIN (la acción y el folio). */
+    fun motivoDeAccion(accion: com.avoqado.pos.onlineorders.data.AccionDeFolio, folio: String) = when (accion) {
+        com.avoqado.pos.onlineorders.data.AccionDeFolio.ACEPTAR -> "Aceptar el pedido $folio"
+        com.avoqado.pos.onlineorders.data.AccionDeFolio.RECHAZAR -> "Rechazar el pedido $folio"
+        com.avoqado.pos.onlineorders.data.AccionDeFolio.LISTO -> "Marcar listo el pedido $folio"
+        com.avoqado.pos.onlineorders.data.AccionDeFolio.ENTREGADO -> "Marcar entregado el pedido $folio"
+        com.avoqado.pos.onlineorders.data.AccionDeFolio.CANCELAR -> motivoDeCancelarPedido(folio)
+    }
+    fun motivoDeCancelarPedido(folio: String) = "Cancelar el pedido $folio"
+    fun motivoYaLlego(folio: String, hasta: String, sin: List<String>) =
+        "Ya llegó el pedido $folio · hasta $hasta" + if (sin.isEmpty()) "" else " · sin ${sin.joinToString(" / ")}"
+    /** Lo que se quita en «Ya llegó» (`quitar` del SERVIDOR), como lo lee el gerente en el teclado del PIN. */
+    val BENEFICIO_QUE_SE_QUITA = mapOf("CUPON" to "cupón", "PREMIO" to "premio", "PUNTOS" to "puntos")
+    /** Cancelar sin respuesta: pudo cancelarse; la relectura lo dice. */
+    const val NO_SE_PUDO_CONFIRMAR_CANCELACION = "No se pudo confirmar si se canceló"
+    /** «Ya llegó» con otro cobro abierto: la cuenta ya existe y espera ahí. */
+    fun folioYaEnPorPagar(folio: String) = "El folio $folio ya está en «Por pagar»: cóbralo desde ahí"
+    /** Un rechazo del SERVIDOR: nunca su texto crudo ni «cóbralo como venta nueva» (la cuenta pudo nacer). */
+    fun noSePudoAbrir(folio: String) = "No se pudo abrir el pedido $folio: intenta de nuevo"
 }

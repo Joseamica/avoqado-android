@@ -72,6 +72,8 @@ class CartSplitContinuidadTest {
         every { discountsRepository.discounts } returns MutableStateFlow<List<Discount>>(emptyList())
         every { authRepository.venueSwitched } returns MutableSharedFlow<Unit>(extraBufferCapacity = 1)
         every { secureStorage.venueId } returns "venue-1"
+        // D6: quien cobra en estas pruebas tiene «Aplicar descuentos» (de fábrica en el piso).
+        every { secureStorage.venuePermissions } returns listOf("discounts:apply")
         coEvery { staffRepository.getActiveStaff() } returns Result.success(emptyList())
     }
 
@@ -127,6 +129,62 @@ class CartSplitContinuidadTest {
 
         assertEquals("order-parte-1", vm.resolvePendingSplitOrderForCharge())
         assertEquals("order-parte-1", vm.resolvePendingSplitOrderForCharge())
+    }
+
+    // ── hz:08ce1314:D1: «Partes iguales» recuerda cuántas personas faltan ─────────
+
+    private fun CartViewModel.cobrarParte(saldo: Int, faltan: Int?, tipo: String = "EQUALPARTS") =
+        aplicarCobroConfirmado(splitType = tipo, paidItemIds = emptySet(), remainingBalanceCents = saldo, personasQueFaltan = faltan)
+
+    @Test
+    fun `400 entre 4 cobra cien a cada persona`() = runTest {
+        val vm = createViewModel()
+        vm.addCustomAmount(name = "Cena", amountCents = 40000)
+        var partes = 4
+        val cobrado = mutableListOf<Int>()
+        while (!vm.cartState.value.isEmpty) {
+            val total = vm.cartState.value.totalCents
+            val parte = (total + partes - 1) / partes
+            cobrado += parte
+            vm.cobrarParte(total - parte, (partes - 1).takeIf { it > 0 })
+            partes = vm.cartState.value.personasQueFaltan ?: 2   // donde abre la ventana
+        }
+        assertEquals(listOf(10000, 10000, 10000, 10000), cobrado)
+    }
+
+    @Test
+    fun `cobrar de otra forma, vaciar o terminar la venta olvida las personas que faltan`() = runTest {
+        val vm = createViewModel()
+        vm.addCustomAmount(name = "Cena", amountCents = 40000)
+        vm.cobrarParte(30000, 3)
+        assertEquals(3, vm.cartState.value.personasQueFaltan)
+        vm.cobrarParte(25000, null, tipo = "CUSTOMAMOUNT")
+        assertNull(vm.cartState.value.personasQueFaltan)
+        vm.cobrarParte(20000, 2)
+        vm.clearCart()
+        assertNull(vm.cartState.value.personasQueFaltan)
+        vm.addCustomAmount(name = "Cena", amountCents = 40000)
+        vm.cobrarParte(30000, 3)
+        vm.cobrarParte(0, null)
+        assertNull(vm.cartState.value.personasQueFaltan)
+    }
+
+    @Test
+    fun `si la venta cambia se vuelve a preguntar cuantos son`() = runTest {
+        val vm = createViewModel()
+        vm.addCustomAmount(name = "Cena", amountCents = 40000)
+        vm.cobrarParte(30000, 3)
+        assertEquals(3, vm.cartState.value.personasQueFaltan)
+        vm.addCustomAmount(name = "Postre", amountCents = 5000)
+        assertNull(vm.cartState.value.personasQueFaltan)
+        val postre = vm.cartState.value.items.last().id
+        vm.aplicarCobroConfirmado(splitType = "BYPRODUCT", paidItemIds = setOf(postre), remainingBalanceCents = 30000)
+        assertNull(vm.cartState.value.personasQueFaltan)
+
+        vm.cobrarParte(20000, 2)
+        vm.removeItem(vm.cartState.value.items.single().id)
+        vm.addCustomAmount(name = "Saldo pendiente", amountCents = 9000)   // un importe nuevo, aunque se llame igual
+        assertNull(vm.cartState.value.personasQueFaltan)
     }
 
     // ── Cuándo se borra ────────────────────────────────────────────────────────

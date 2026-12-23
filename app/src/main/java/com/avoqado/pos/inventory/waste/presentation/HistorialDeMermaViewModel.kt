@@ -3,6 +3,7 @@ package com.avoqado.pos.inventory.waste.presentation
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.domain.PlanManager
 import com.avoqado.pos.core.util.VenueDateTimeFormatter
 import com.avoqado.pos.inventory.waste.data.FolioDeHistorial
 import com.avoqado.pos.inventory.waste.data.HistorialDeMerma
@@ -124,7 +125,7 @@ class HistorialDeMermaViewModel @Inject constructor(
                 )
             }
             ResultadoDeHistorial.SinRed -> actual.copy(cargando = false, aviso = TextosMerma.HISTORIAL_SIN_RED)
-            ResultadoDeHistorial.SinPlan -> actual.copy(cargando = false, aviso = TextosMerma.HISTORIAL_SIN_PLAN)
+            ResultadoDeHistorial.SinPlan -> actual.copy(cargando = false, aviso = TextosMerma.conPlan(TextosMerma.HISTORIAL_SIN_PLAN, planQueTraeLaMerma(PlanManager(secureStorage))))
             ResultadoDeHistorial.Fallo -> actual.copy(cargando = false, aviso = TextosMerma.HISTORIAL_FALLO)
         }
     }

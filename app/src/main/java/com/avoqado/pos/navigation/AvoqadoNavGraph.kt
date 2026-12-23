@@ -20,6 +20,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.key
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -35,6 +36,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -68,6 +70,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import com.avoqado.pos.core.util.findActivity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
@@ -75,7 +78,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavDestination.Companion.hierarchy
-import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -108,7 +111,7 @@ import dagger.hilt.android.EntryPointAccessors
 import java.time.format.DateTimeFormatter
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
-import com.avoqado.pos.designsystem.components.ManagerOverrideSheet
+import com.avoqado.pos.designsystem.components.TecladoDelGerente
 
 // MARK: - Hilt entry point for singleton dependencies needed in NavGraph composables
 @dagger.hilt.EntryPoint
@@ -122,6 +125,11 @@ interface FormatterEntryPoint {
     fun secureStorage(): com.avoqado.pos.core.data.local.SecureStorage
     fun vigilanteDePedidosEnLinea(): com.avoqado.pos.onlineorders.data.VigilanteDePedidosEnLinea
     fun vigilanteDeReparto(): com.avoqado.pos.kds.data.VigilanteDeReparto
+    fun impresionDePedidoEnLinea(): com.avoqado.pos.onlineorders.data.ImpresionDePedidoEnLinea
+    /** Bloqueo de pantalla con PIN (hz:5e806e4b). */
+    fun candadoDePantalla(): com.avoqado.pos.bloqueo.CandadoDePantalla
+    /** El lector de códigos: la ventana del candado de ANDROID le pasa sus teclas para descartar la pistola. */
+    fun lectorHidBus(): com.avoqado.pos.pos.data.LectorHidBus
 }
 
 @Composable
@@ -154,6 +162,7 @@ fun AvoqadoNavGraph(
     }
     val q15HistoryUnavailable by appState.q15HistoryUnavailable.collectAsState()
     val sessionGuardMessage by appState.sessionGuardMessage.collectAsState()
+    val avisoAlCambiarDePersona by appState.avisoAlCambiarDePersona.collectAsState()
     val visibleTabs by appState.visibleTabs.collectAsState()
     val mainNavigation by appState.mainNavigation.collectAsState()
     val isSwitchingContext by appState.venueSwitchState.isSwitching.collectAsState()
@@ -163,7 +172,31 @@ fun AvoqadoNavGraph(
     val papelDelAparato: PapelDelAparatoGateViewModel = hiltViewModel()
     val consultaDelPapel by appState.consultaDelPapel.collectAsState()
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    // Bloqueo de pantalla con PIN (hz:5e806e4b): vigila siempre (sin sesión se quita solo) y cuenta los toques y las teclas de la ventana
+    // del POS como uso. El candado es una ventana propia (`VentanaDelCandado`), encima de ésta.
+    val contextoDelCandado = LocalContext.current
+    val candado = remember {
+        EntryPointAccessors.fromApplication(contextoDelCandado.applicationContext, FormatterEntryPoint::class.java).candadoDePantalla()
+    }
+    LaunchedEffect(candado) { candado.arrancar() }
+    val estadoDelCandado by candado.estado.collectAsState()
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .pointerInput(candado) {
+                awaitPointerEventScope {
+                    while (true) {
+                        awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                        candado.actividad()
+                    }
+                }
+            }
+            .onPreviewKeyEvent {
+                candado.actividad()
+                false
+            },
+    ) {
         if (isLoggedIn) {
 
             CompositionLocalProvider(LocalPapelDelAparato provides papelDelAparato) {
@@ -191,7 +224,10 @@ fun AvoqadoNavGraph(
                         payLaterReviewCount = payLaterReviewCount,
                         reservationIssueCount = reservationIssueCount,
                         q15HistoryUnavailable = q15HistoryUnavailable,
-                        onTabsShouldRefresh = { appState.refreshTabs() },
+                        onTabsShouldRefresh = { appState.refreshTabsSiCambio() },
+                        anotarCarritoDeCobrar = appState::anotarCarritoDeCobrar,
+                        soltarCarritoDeCobrar = appState::soltarCarritoDeCobrar,
+                        motivoParaNoCambiarUsuario = appState::motivoParaNoCambiarUsuario,
                     )
                 }
             }
@@ -249,7 +285,51 @@ fun AvoqadoNavGraph(
             }
         }
 
-        sessionGuardMessage?.let { message ->
+        // Bloqueo de pantalla (hz:5e806e4b): la ventana del candado y, en un arranque en frío armado, la pantalla de arranque hasta saber
+        // si todo es reposo.
+        if (isLoggedIn && estadoDelCandado.tapada) {
+            val secureStorageDelCandado = remember {
+                EntryPointAccessors.fromApplication(contextoDelCandado.applicationContext, FormatterEntryPoint::class.java).secureStorage()
+            }
+            com.avoqado.pos.bloqueo.VentanaDelCandado {
+                com.avoqado.pos.bloqueo.PantallaDelCandado(
+                    estado = estadoDelCandado,
+                    encabezado = listOfNotNull("Pantalla bloqueada", secureStorageDelCandado.venueDisplayName).joinToString(" · "),
+                    // «Cerrar sesión» del candado hace lo mismo que el de Más, con sus frenos y avisos aquí, visibles.
+                    avisoDeSesion = sessionGuardMessage,
+                    onEntrar = { pin, dedo ->
+                        // Entró otra persona: el MISMO refresco de pestañas que «Cambiar usuario».
+                        if (candado.destapar(pin, dedo) == com.avoqado.pos.bloqueo.ResultadoDelDestape.ENTRO_OTRA_PERSONA) {
+                            appState.refreshTabs()
+                        }
+                    },
+                    onCerrarSesion = { appState.onLogout() },
+                    onCerrarAviso = appState::clearSessionGuard,
+                    // hz:45c542ef:D1: el dedo de la sucursal de la sesión (la de antes de un relevo).
+                    venueId = secureStorageDelCandado.venueId,
+                )
+            }
+        }
+        if (isLoggedIn && estadoDelCandado.cubriendoArranque) {
+            com.avoqado.pos.designsystem.components.AvoqadoLaunchSplash()
+        }
+
+        // hz:e218a244:D1: la venta a medias de la persona anterior quedó en «Carritos guardados» (o no se pudo guardar, y por qué).
+        avisoAlCambiarDePersona?.takeIf { isLoggedIn && !estadoDelCandado.tapada }?.let { aviso ->
+            com.avoqado.pos.designsystem.components.AvoqadoDialog(
+                title = "Venta a medias",
+                description = aviso,
+                onDismiss = appState::cerrarAvisoAlCambiarDePersona,
+                actionButton = {
+                    com.avoqado.pos.designsystem.components.PrimaryButton(
+                        text = "Entendido",
+                        onClick = appState::cerrarAvisoAlCambiarDePersona,
+                        fullWidth = true,
+                    )
+                },
+            ) {}
+        }
+        sessionGuardMessage?.takeIf { !(isLoggedIn && estadoDelCandado.tapada) }?.let { message ->
             com.avoqado.pos.designsystem.components.AvoqadoDialog(
                 title = "Sincronización pendiente",
                 description = message,
@@ -291,10 +371,14 @@ private fun MainScaffold(
     reservationIssueCount: Int? = null,
     q15HistoryUnavailable:Boolean=false,
     onTabsShouldRefresh: () -> Unit = {},
+    /** hz:e218a244:D1: la pestaña «Cobrar» anota su carrito para que se guarde si entra otra persona; al desmontarse lo suelta. */
+    anotarCarritoDeCobrar: (Any, () -> String?, () -> String?) -> Unit = { _, _, _ -> },
+    soltarCarritoDeCobrar: (Any?) -> Unit = {},
+    motivoParaNoCambiarUsuario: () -> String? = { null },
 ) {
     // Status bar icons: follow theme (light icons on dark, dark icons on light)
     val view = LocalView.current
-    val isDark = androidx.compose.foundation.isSystemInDarkTheme()
+    val isDark = com.avoqado.pos.designsystem.theme.LocalEsOscuro.current
     SideEffect {
         val window = (view.context as Activity).window
         WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !isDark
@@ -306,6 +390,7 @@ private fun MainScaffold(
     // El cobro se abre en un Dialog que NO cubre la pantalla completa: sin esto
     // el tab bar asomaba por debajo y era tocable a media transacción.
     val isPaying by com.avoqado.pos.payment.domain.PaymentOverlayState.isPaying.collectAsState()
+    val cobroDeCobrarAbierto by com.avoqado.pos.bloqueo.PantallaDelPos.cobroAbierto.collectAsState()
     // Session invalidation clears RoleManager's storage before AppState can
     // remove this scaffold. Capture permissions once so tabs, start route and
     // registered destinations cannot describe different instants mid-frame.
@@ -322,14 +407,26 @@ private fun MainScaffold(
     val startTab = graphSnapshot.startTab
     val registeredTabs = graphSnapshot.registeredTabs
 
+    // Bloqueo de pantalla (hz:5e806e4b): reposo empieza en la raíz de cualquier pestaña que `MainTabsPolicy` muestra para este aparato.
+    val enRaizDePestana = graphVisibleTabs.any { it.route == currentDestination?.route }
+    // El destino ya está compuesto (con lo que se restauró dentro) cuando `currentDestination` deja de ser null: hasta entonces la ruta
+    // del arranque en frío no se conoce (Codex bloqueo r1 #3).
+    val rutaConocida = currentDestination != null
+    LaunchedEffect(enRaizDePestana, rutaConocida) {
+        com.avoqado.pos.bloqueo.PantallaDelPos.enRaiz.value = enRaizDePestana
+        if (rutaConocida) com.avoqado.pos.bloqueo.PantallaDelPos.rutaConocida.value = true
+    }
+    DisposableEffect(Unit) { onDispose { com.avoqado.pos.bloqueo.PantallaDelPos.enRaiz.value = false } }
+    val tapada by com.avoqado.pos.bloqueo.PantallaDelPos.tapada.collectAsState()
+    // Los avisos con dinero que se abren solos esperan con la caja tapada y mientras el arranque decide (hz:5e806e4b, hz:d1835da2:D1).
+    val avisosEsperan by com.avoqado.pos.bloqueo.PantallaDelPos.avisosEsperan.collectAsState()
+
+    var ultimaPestana by remember { mutableStateOf(startTab) }
+    // Se anota al IR, no sólo al llegar: volver a una pestaña puede restaurar encima una pantalla que no es pestaña (la cita que
+    // se abrió desde «Calendario») y la barra se quedaba marcando la anterior.
     fun navigateToTab(tab: MainTab) {
-        navController.navigate(tab.route) {
-            popUpTo(navController.graph.findStartDestination().id) {
-                saveState = true
-            }
-            launchSingleTop = true
-            restoreState = true
-        }
+        ultimaPestana = tab
+        navController.irAPestana(tab.route)
     }
 
     // D3 (Codex final #2): tras guardar el papel del aparato se va a SU pestaña de inicio, también si la llave no cambió
@@ -381,6 +478,8 @@ private fun MainScaffold(
     val pendientesDeTarjetas by solicitudesDeTarjetas.solicitudes.collectAsState()
     val resultadosRecuperados by resolutorDeTarjetas.ventasListas.collectAsState()
     val cobrosRecuperadosDeSaldo by resolutorDeTarjetas.recuperados.collectAsState()
+    // hz:655766e6:D1: la sesión de AHORA; «Cambiar usuario» entre dos puestos iguales no rearma esta pantalla (D17).
+    val sesionDeTarjetas by resolutorDeTarjetas.sesion.collectAsState()
     val cuentasPorOfrecerDeSaldo by resolutorDeTarjetas.porOfrecerAlArrancar.collectAsState()
     val almacenDeTarjetas = remember { entryPoint.secureStorage() }
     val contextoDeTarjetas = remember { almacenDeTarjetas.userId to almacenDeTarjetas.venueId }
@@ -393,7 +492,10 @@ private fun MainScaffold(
         if (resultadosDeTarjetas.none { it.second == orderId }) resultadosDeTarjetas.add(s?.llave to orderId)
         s?.llave?.let { if (it !in resultadosVistos) resultadosVistos.add(it) }
     }
-    LaunchedEffect(resultadosRecuperados, pendientesDeTarjetas) {
+    // hz:a23ac506:D1: con la caja tapada el resultado que se abre solo espera a que se destape (si ya estaba abierto, queda debajo
+    // del candado con lo tecleado).
+    LaunchedEffect(resultadosRecuperados, pendientesDeTarjetas, avisosEsperan) {
+        if (avisosEsperan) return@LaunchedEffect
         pendientesDeTarjetas.filter { it.venueId == entryPoint.secureStorage().venueId && it.tipo == "GIFT_CARD_SALE" &&
             it.llave in resultadosRecuperados && it.llave !in resultadosVistos }.forEach { s -> s.orderId?.let(::abrirResultadoDeTarjetas) }
     }
@@ -408,8 +510,11 @@ private fun MainScaffold(
     }
 
     val vigilanteDePedidos = remember { entryPoint.vigilanteDePedidosEnLinea() }
+    val candadoEnLaCaja = remember { entryPoint.candadoDePantalla() }
+    val estadoDelCandadoEnLaCaja by candadoEnLaCaja.estado.collectAsState()
     // Rappi/Uber: la franja «Nuevo pedido de Rappi #folio» en cualquier pantalla (12-nov-2026).
     val vigilanteDeReparto = remember { entryPoint.vigilanteDeReparto() }
+    val impresionDePedidos = remember { entryPoint.impresionDePedidoEnLinea() }
     // Los rechazos por permiso (403) eran invisibles: el botón simplemente no
     // hacía nada. Se taparon con un Toast, que en la Sunmi con pantalla de cliente
     // vuelve a ser invisible — el mismo agujero, otra forma.
@@ -420,17 +525,18 @@ private fun MainScaffold(
     // eso, y este puede aparecer sobre CUALQUIER pantalla de la app.
     val errorNotifier = remember { entryPoint.errorNotifier() }
     val forbiddenError by errorNotifier.forbiddenError.collectAsState()
-    var forbiddenDialog by remember { mutableStateOf<String?>(null) }
+    var forbiddenDialog by remember { mutableStateOf<com.avoqado.pos.core.data.network.AvisoDeRechazo?>(null) }
     LaunchedEffect(forbiddenError) {
         forbiddenError?.let {
             forbiddenDialog = it
             errorNotifier.clear()
         }
     }
-    forbiddenDialog?.let { motivo ->
+    // Con la caja tapada el aviso espera a que se destape (bloqueo de pantalla, hz:5e806e4b).
+    forbiddenDialog?.takeIf { !tapada }?.let { aviso ->
         AvoqadoDialog(
-            title = "No tienes permiso",
-            description = motivo,
+            title = aviso.titulo,
+            description = aviso.mensaje,
             onDismiss = { forbiddenDialog = null },
             actionButton = {
                 PrimaryButton(text = "Entendido", onClick = { forbiddenDialog = null })
@@ -444,21 +550,7 @@ private fun MainScaffold(
     // la acción bloqueada.
     val overrideCoordinator = remember { entryPoint.managerOverrideCoordinator() }
     val overrideSecureStorage = remember { entryPoint.secureStorage() }
-    val overridePrompt by overrideCoordinator.prompt.collectAsState()
-    overridePrompt?.let { prompt ->
-        ManagerOverrideSheet(
-            prompt = prompt,
-            // El venue se lee AL ENVIAR, no al componer: si alguien cambió de
-            // sucursal, el código tiene que validarse contra la sucursal activa.
-            // Con el id del teclado (D24, Codex r1 #2): si éste ya se cerró y otra acción de la fila instaló el suyo, el
-            // PIN tecleado aquí no la autoriza.
-            onSubmit = { pin -> overrideCoordinator.submitPin(overrideSecureStorage.venueId.orEmpty(), pin, prompt.id) },
-            // Con el id: una cancelación que llega tarde (el teclado ya se cerró
-            // solo al autorizar o al vencer) no tumba la espera de la siguiente
-            // acción de la fila.
-            onDismiss = { overrideCoordinator.cancel(prompt.id) },
-        )
-    }
+    TecladoDelGerente(overrideCoordinator) { overrideSecureStorage.venueId }
 
     var showTimeClock by remember { mutableStateOf(false) }
     var moreTabReselectionTick by remember { mutableIntStateOf(0) }
@@ -468,7 +560,6 @@ private fun MainScaffold(
     val pestanaDeLaRuta = graphVisibleTabs.firstOrNull { tab ->
         currentDestination?.hierarchy?.any { it.route == tab.route } == true
     }
-    var ultimaPestana by remember { mutableStateOf(startTab) }
     LaunchedEffect(pestanaDeLaRuta) { if (pestanaDeLaRuta != null) ultimaPestana = pestanaDeLaRuta }
     val pestanaMarcada = PestanaDeLaBarra.marcada(pestanaDeLaRuta, ultimaPestana, graphVisibleTabs, startTab)
     // «Ver» del banner de «Pedidos en línea»: debe abrir la bandeja desde CUALQUIER pantalla. Aquí (siempre compuesto) se lleva
@@ -488,7 +579,21 @@ private fun MainScaffold(
     }
 
     val isExchanging = currentDestination?.route == EXCHANGE_ROUTE
+    // El `.value` directo además del recolectado: éste se entera un cuadro después, y ahí «atrás» ya sacaba a la cajera (hz:7bbc2870:D1).
+    fun cobrandoEn(ruta: String?) = PestanaDeLaBarra.cobrandoEnCobrar(
+        cobroDeCobrarAbierto || com.avoqado.pos.bloqueo.PantallaDelPos.cobroAbierto.value, ruta, sucursalSinVentas = !almacenDeTarjetas.avisoSinVentas.isNullOrBlank())
+    val cobrandoEnCobrar = cobrandoEn(currentDestination?.route)
+    // Toda pestaña se registra con ésta y no con `composable` a secas: ver `AtrasEnLasPestanas.kt`.
+    fun NavGraphBuilder.pestana(tab: MainTab, contenido: @Composable () -> Unit) {
+        pestana(navController, tab.route, cobrando = { cobrandoEn(tab.route) }, contenido = contenido)
+    }
     var carritoVivo by remember { mutableStateOf<com.avoqado.pos.pos.presentation.cart.CartViewModel?>(null) }
+    // hz:e218a244:D1 (Codex r2 #1): esta pantalla se va (otro modo, otra terminal, otra persona): su carrito ya no es el de «Cobrar».
+    // La marca de ESTA pantalla: sobrevive al giro (el carrito también) y cambia con otro modo, terminal o persona (Codex r3 #1, r4 #1).
+    // Girar la tablet recrea la Activity pero el carrito sigue vivo: ahí no se suelta (igual que CheckoutScreen).
+    val pantallaDelCarrito = androidx.compose.runtime.saveable.rememberSaveable { java.util.UUID.randomUUID().toString() }
+    val actividadDelCarrito = LocalContext.current.findActivity()
+    DisposableEffect(Unit) { onDispose { if (actividadDelCarrito?.isChangingConfigurations != true) soltarCarritoDeCobrar(pantallaDelCarrito) } }
     var cuentaConSaldoDeArranque by rememberSaveable { mutableStateOf<String?>(null) }
     androidx.compose.runtime.CompositionLocalProvider(
         com.avoqado.pos.payment.presentation.LocalResultadoDeTarjetas provides ::abrirResultadoDeTarjetas,
@@ -501,13 +606,13 @@ private fun MainScaffold(
         },
     ) {
     com.avoqado.pos.giftcards.presentation.AvisoDeCobroRecuperado(cobrosRecuperadosDeSaldo, cuentasPorOfrecerDeSaldo,
-        contextoDeTarjetas, contextoActual = { almacenDeTarjetas.userId to almacenDeTarjetas.venueId }, alVer = { aviso ->
+        sesionDeTarjetas, contextoActual = { almacenDeTarjetas.userId to almacenDeTarjetas.venueId }, alVer = { aviso ->
             when (aviso) {
                 is AvisoDeSaldo.Cobro -> { resolutorDeTarjetas.visto(aviso.cobro.paymentId); resolutorDeTarjetas.ofrecido(aviso.cobro.orderId) }
                 is AvisoDeSaldo.Cuenta -> aviso.cuenta.orderId?.let(resolutorDeTarjetas::ofrecido)
             }
         }, onAbrirCuenta = { cuentaConSaldoDeArranque = it },
-        otraPantallaAbierta = resultadosDeTarjetas.isNotEmpty() || cuentaConSaldoDeArranque != null)
+        otraPantallaAbierta = avisosEsperan || resultadosDeTarjetas.isNotEmpty() || cuentaConSaldoDeArranque != null)
     cuentaConSaldoDeArranque?.let { id -> com.avoqado.pos.payment.presentation.CobroDeCuentaScreen(id,
         onSalir = { cuentaConSaldoDeArranque = null }) }
 
@@ -531,9 +636,12 @@ private fun MainScaffold(
                         avisoDeRacha = avisoDeRacha,
                         avisoDePantallas = avisoDePantallas,
                     )
+                    // Bloqueo de pantalla (hz:5e806e4b): prendido sin poder armarse ⇒ la franja lo dice (y pide el PIN si hace falta).
+                    com.avoqado.pos.bloqueo.FranjaDelBloqueo(estadoDelCandadoEnLaCaja.armado, candadoEnLaCaja::aprender)
                     com.avoqado.pos.onlineorders.presentation.BannerDePedidoEnLinea(vigilanteDePedidos)
                     // D661 (Ruling 19): los pagados con tarjeta en línea por abrir; puede verse junto con el de arriba.
                     com.avoqado.pos.onlineorders.presentation.BannerDePagadosEnLinea(vigilanteDePedidos)
+                    com.avoqado.pos.onlineorders.presentation.BannerDeComandaIncompleta(impresionDePedidos, roleManager.canOperateOnlineOrders)
                     com.avoqado.pos.kds.presentation.BannerDeReparto(vigilanteDeReparto)
                     com.avoqado.pos.sync.presentation.QuarantineBanner(count=salesBannerCount,
                         historyAvailable=salesSummary==null && roleManager.canResolveQuarantine,historyUnavailable=q15HistoryUnavailable,
@@ -552,7 +660,7 @@ private fun MainScaffold(
             bottomBar = {
                 // Durante el cobro el tab bar se esconde: el diálogo del pago no
                 // cubre la pantalla completa y este quedaba asomando y tocable.
-                if (!isPaying && !isExchanging) TabletTabBar(
+                if (!isPaying && !isExchanging && !cobrandoEnCobrar) TabletTabBar(
                     visibleTabs = graphVisibleTabs,
                     selectedTab = selectedTab,
                     onTabSelected = { tab -> tocarPestana(tab) },
@@ -562,18 +670,23 @@ private fun MainScaffold(
                 )
             },
         ) { innerPadding ->
-            NavHost(
+            NavHostDelPos(
                 navController = navController,
                 startDestination = startTab.route,
                 modifier = Modifier.padding(innerPadding),
             ) {
                 if (MainTab.CHECKOUT in registeredTabs) {
-                    composable(MainTab.CHECKOUT.route) {
+                    pestana(MainTab.CHECKOUT) {
+                        // hz:ddfcd1d0:D5: en una sucursal que no vende, el aviso en lugar de la caja (también sin red: dato guardado).
+                        val sinVentas = almacenDeTarjetas.avisoSinVentas
+                        if (!sinVentas.isNullOrBlank()) return@pestana SucursalSinVentas(sinVentas)
                         val carrito: com.avoqado.pos.pos.presentation.cart.CartViewModel = hiltViewModel()
-                        SideEffect { carritoVivo = carrito }
+                        SideEffect { carritoVivo = carrito; anotarCarritoDeCobrar(pantallaDelCarrito, carrito::guardarAlEntrarOtraPersona, carrito::motivoParaNoCambiarDePersona) } // hz:e218a244:D1
                         CheckoutScreen(isTablet = true, cartViewModel = carrito, roleManager = roleManager, onResultadoDeTarjetas = ::abrirResultadoDeTarjetas)
                     }
-                    composable(MainTab.TABLES.route) {
+                    pestana(MainTab.TABLES) {
+                        val sinVentas = almacenDeTarjetas.avisoSinVentas
+                        if (!sinVentas.isNullOrBlank()) return@pestana SucursalSinVentas(sinVentas)
                         com.avoqado.pos.tables.presentation.TablesScreen(
                             // Same save/restore discipline the bottom bar uses —
                             // a plain navigate() here corrupts the per-tab stacks.
@@ -586,6 +699,7 @@ private fun MainScaffold(
                         com.avoqado.pos.tables.presentation.TableOrderScreen(
                             isTablet = true,
                             onExit = { navController.popBackStack() },
+                            onRevisarCobro = { showQuarantineSheet = true },
                             onPagar = {
                                 navController.popBackStack()
                                 navigateToTab(MainTab.CHECKOUT)
@@ -594,30 +708,28 @@ private fun MainScaffold(
                     }
                 }
                 if (MainTab.INVENTORY in registeredTabs) {
-                    composable(MainTab.INVENTORY.route) { InventoryScreen(isTablet = true) }
+                    pestana(MainTab.INVENTORY) { InventoryScreen(isTablet = true) }
                 }
                 if (MainTab.TRANSACTIONS in registeredTabs) {
-                    composable(MainTab.TRANSACTIONS.route) {
+                    pestana(MainTab.TRANSACTIONS) {
                         TransactionsScreen(isTablet = true, openPendingsRequest = pendingSalesRequest, reviewCourtesyPaymentId = pendingCourtesyId, onCourtesyNavigationConsumed = { pendingCourtesyId=null }, onOpenExchange = { navController.navigate(EXCHANGE_ROUTE) { launchSingleTop = true } })
                     }
-                    composable(EXCHANGE_ROUTE) { ExchangeDestination(navController) }
+                    composable(EXCHANGE_ROUTE) { ExchangeDestination(navController, it) }
                 }
-                composable(MainTab.NOTIFICATIONS.route) {
+                pestana(MainTab.NOTIFICATIONS) {
                     NotificationsScreen(
                         // El aviso lleva a su pestaña: antes tocarlo sólo lo
                         // marcaba como leído y la acción no iba a ninguna parte.
                         onOpenTab = { tab ->
-                            navController.navigate(tab.route) {
-                                popUpTo(navController.graph.startDestinationId) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
+                            // hz:a3cf9914:D28 (4c): sin la casilla de esa sección su ruta no está registrada y navegar ahí
+                            // tronaba la app; el aviso queda sólo como leído (como uno sin destino).
+                            if (tab in registeredTabs) navigateToTab(tab)
                         },
                         // «Ver reserva»: la misma ruta del detalle que abre el calendario.
                         onOpenReservation = { id -> navController.navigate("reservations/$id") },
                     )
                 }
-                composable(MainTab.MORE.route) {
+                pestana(MainTab.MORE) {
                     MoreMenuScreen(
                         onLogout = onLogout,
                         moreTabReselectionTick = moreTabReselectionTick,
@@ -625,9 +737,10 @@ private fun MainScaffold(
                         onOpenWaitlist = { navController.navigate("waitlist") },
                         onOpenMyClass = { navController.navigate("my-class-now") },
                         onTabsShouldRefresh = onTabsShouldRefresh,
+                        antesDeCambiarUsuario = motivoParaNoCambiarUsuario,
                     )
                 }
-                composable(MainTab.CALENDAR.route) {
+                pestana(MainTab.CALENDAR) {
                     com.avoqado.pos.reservations.presentation.calendar.CalendarTabHost(
                         onOpenReservation = { id -> navController.navigate("reservations/$id") },
                         onOpenClassSession = { id -> navController.navigate("class-sessions/$id") },
@@ -680,6 +793,10 @@ private fun MainScaffold(
                                         encodeNavArg(entry.guestName),
                                     )
                                 }
+                                // hz:fa9494ad:D9 (Codex p1 #4): con su teléfono, el SERVIDOR reconoce si ya tiene esa cita.
+                                if (entry.customerId == null && !entry.guestPhone.isNullOrBlank()) {
+                                    append("&prefillGuestPhone=").append(encodeNavArg(entry.guestPhone))
+                                }
                                 append("&prefillPartySize=").append(entry.partySize)
                                 append("&prefillStart=").append(
                                     encodeNavArg(entry.desiredStartAt),
@@ -696,7 +813,7 @@ private fun MainScaffold(
                     )
                 }
                 composable(
-                    route = "reservations/create?date={date}&time={time}&walkin={walkin}&promoteWaitlistId={promoteWaitlistId}&prefillCustomerId={prefillCustomerId}&prefillGuestName={prefillGuestName}&prefillPartySize={prefillPartySize}&prefillStart={prefillStart}",
+                    route = "reservations/create?date={date}&time={time}&walkin={walkin}&promoteWaitlistId={promoteWaitlistId}&prefillCustomerId={prefillCustomerId}&prefillGuestName={prefillGuestName}&prefillGuestPhone={prefillGuestPhone}&prefillPartySize={prefillPartySize}&prefillStart={prefillStart}",
                     arguments = listOf(
                         navArgument("date") {
                             type = NavType.StringType
@@ -728,6 +845,11 @@ private fun MainScaffold(
                             nullable = true
                             defaultValue = null
                         },
+                        navArgument("prefillGuestPhone") {
+                            type = NavType.StringType
+                            nullable = true
+                            defaultValue = null
+                        },
                         navArgument("prefillPartySize") {
                             type = NavType.StringType
                             nullable = true
@@ -742,6 +864,10 @@ private fun MainScaffold(
                 ) {
                     com.avoqado.pos.reservations.presentation.create.CreateReservationScreen(
                         onClose = { navController.popBackStack() },
+                        onOpenReservation = { id ->
+                            navController.popBackStack()
+                            navController.navigate("reservations/$id")
+                        },
                     )
                 }
                 composable(
@@ -801,6 +927,10 @@ private fun MainScaffold(
                 ) {
                     com.avoqado.pos.reservations.presentation.create.CreateReservationScreen(
                         onClose = { navController.popBackStack() },
+                        onOpenReservation = { id ->
+                            navController.popBackStack()
+                            navController.navigate("reservations/$id")
+                        },
                     )
                 }
                 composable(
@@ -840,9 +970,12 @@ private fun MainScaffold(
                         avisoDeRacha = avisoDeRacha,
                         avisoDePantallas = avisoDePantallas,
                     )
+                    // Bloqueo de pantalla (hz:5e806e4b): prendido sin poder armarse ⇒ la franja lo dice (y pide el PIN si hace falta).
+                    com.avoqado.pos.bloqueo.FranjaDelBloqueo(estadoDelCandadoEnLaCaja.armado, candadoEnLaCaja::aprender)
                     com.avoqado.pos.onlineorders.presentation.BannerDePedidoEnLinea(vigilanteDePedidos)
                     // D661 (Ruling 19): los pagados con tarjeta en línea por abrir; puede verse junto con el de arriba.
                     com.avoqado.pos.onlineorders.presentation.BannerDePagadosEnLinea(vigilanteDePedidos)
+                    com.avoqado.pos.onlineorders.presentation.BannerDeComandaIncompleta(impresionDePedidos, roleManager.canOperateOnlineOrders)
                     com.avoqado.pos.kds.presentation.BannerDeReparto(vigilanteDeReparto)
                     com.avoqado.pos.sync.presentation.QuarantineBanner(count=salesBannerCount,
                         historyAvailable=salesSummary==null && roleManager.canResolveQuarantine,historyUnavailable=q15HistoryUnavailable,
@@ -863,7 +996,7 @@ private fun MainScaffold(
                 // muestra, porque asoma por debajo del diálogo del pago.
                 // Pegada a la orilla, sin el relleno de la barra del sistema (ver TabletTabBar):
                 // si el cajero la asoma con un deslizón, se encima unos segundos y se va sola.
-                if (!isPaying && !isExchanging) NavigationBar(windowInsets = WindowInsets(0, 0, 0, 0)) {
+                if (!isPaying && !isExchanging && !cobrandoEnCobrar) NavigationBar(windowInsets = WindowInsets(0, 0, 0, 0)) {
                     graphVisibleTabs.forEach { tab ->
                         val selected = tab == pestanaMarcada
                         NavigationBarItem(
@@ -896,18 +1029,23 @@ private fun MainScaffold(
                 }
             },
         ) { innerPadding ->
-            NavHost(
+            NavHostDelPos(
                 navController = navController,
                 startDestination = startTab.route,
                 modifier = Modifier.padding(innerPadding),
             ) {
                 if (MainTab.CHECKOUT in registeredTabs) {
-                    composable(MainTab.CHECKOUT.route) {
+                    pestana(MainTab.CHECKOUT) {
+                        // hz:ddfcd1d0:D5: en una sucursal que no vende, el aviso en lugar de la caja (también sin red: dato guardado).
+                        val sinVentas = almacenDeTarjetas.avisoSinVentas
+                        if (!sinVentas.isNullOrBlank()) return@pestana SucursalSinVentas(sinVentas)
                         val carrito: com.avoqado.pos.pos.presentation.cart.CartViewModel = hiltViewModel()
-                        SideEffect { carritoVivo = carrito }
+                        SideEffect { carritoVivo = carrito; anotarCarritoDeCobrar(pantallaDelCarrito, carrito::guardarAlEntrarOtraPersona, carrito::motivoParaNoCambiarDePersona) } // hz:e218a244:D1
                         CheckoutScreen(isTablet = false, cartViewModel = carrito, roleManager = roleManager, onResultadoDeTarjetas = ::abrirResultadoDeTarjetas)
                     }
-                    composable(MainTab.TABLES.route) {
+                    pestana(MainTab.TABLES) {
+                        val sinVentas = almacenDeTarjetas.avisoSinVentas
+                        if (!sinVentas.isNullOrBlank()) return@pestana SucursalSinVentas(sinVentas)
                         com.avoqado.pos.tables.presentation.TablesScreen(
                             // Same save/restore discipline the bottom bar uses —
                             // a plain navigate() here corrupts the per-tab stacks.
@@ -920,6 +1058,7 @@ private fun MainScaffold(
                         com.avoqado.pos.tables.presentation.TableOrderScreen(
                             isTablet = false,
                             onExit = { navController.popBackStack() },
+                            onRevisarCobro = { showQuarantineSheet = true },
                             onPagar = {
                                 navController.popBackStack()
                                 navigateToTab(MainTab.CHECKOUT)
@@ -928,30 +1067,28 @@ private fun MainScaffold(
                     }
                 }
                 if (MainTab.INVENTORY in registeredTabs) {
-                    composable(MainTab.INVENTORY.route) { InventoryScreen(isTablet = false) }
+                    pestana(MainTab.INVENTORY) { InventoryScreen(isTablet = false) }
                 }
                 if (MainTab.TRANSACTIONS in registeredTabs) {
-                    composable(MainTab.TRANSACTIONS.route) {
+                    pestana(MainTab.TRANSACTIONS) {
                         TransactionsScreen(openPendingsRequest = pendingSalesRequest, reviewCourtesyPaymentId = pendingCourtesyId, onCourtesyNavigationConsumed = { pendingCourtesyId=null }, onOpenExchange = { navController.navigate(EXCHANGE_ROUTE) { launchSingleTop = true } })
                     }
-                    composable(EXCHANGE_ROUTE) { ExchangeDestination(navController) }
+                    composable(EXCHANGE_ROUTE) { ExchangeDestination(navController, it) }
                 }
-                composable(MainTab.NOTIFICATIONS.route) {
+                pestana(MainTab.NOTIFICATIONS) {
                     NotificationsScreen(
                         // El aviso lleva a su pestaña: antes tocarlo sólo lo
                         // marcaba como leído y la acción no iba a ninguna parte.
                         onOpenTab = { tab ->
-                            navController.navigate(tab.route) {
-                                popUpTo(navController.graph.startDestinationId) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
+                            // hz:a3cf9914:D28 (4c): sin la casilla de esa sección su ruta no está registrada y navegar ahí
+                            // tronaba la app; el aviso queda sólo como leído (como uno sin destino).
+                            if (tab in registeredTabs) navigateToTab(tab)
                         },
                         // «Ver reserva»: la misma ruta del detalle que abre el calendario.
                         onOpenReservation = { id -> navController.navigate("reservations/$id") },
                     )
                 }
-                composable(MainTab.MORE.route) {
+                pestana(MainTab.MORE) {
                     MoreMenuScreen(
                         onLogout = onLogout,
                         moreTabReselectionTick = moreTabReselectionTick,
@@ -959,9 +1096,10 @@ private fun MainScaffold(
                         onOpenWaitlist = { navController.navigate("waitlist") },
                         onOpenMyClass = { navController.navigate("my-class-now") },
                         onTabsShouldRefresh = onTabsShouldRefresh,
+                        antesDeCambiarUsuario = motivoParaNoCambiarUsuario,
                     )
                 }
-                composable(MainTab.CALENDAR.route) {
+                pestana(MainTab.CALENDAR) {
                     com.avoqado.pos.reservations.presentation.calendar.CalendarTabHost(
                         onOpenReservation = { id -> navController.navigate("reservations/$id") },
                         onOpenClassSession = { id -> navController.navigate("class-sessions/$id") },
@@ -1014,6 +1152,10 @@ private fun MainScaffold(
                                         encodeNavArg(entry.guestName),
                                     )
                                 }
+                                // hz:fa9494ad:D9 (Codex p1 #4): con su teléfono, el SERVIDOR reconoce si ya tiene esa cita.
+                                if (entry.customerId == null && !entry.guestPhone.isNullOrBlank()) {
+                                    append("&prefillGuestPhone=").append(encodeNavArg(entry.guestPhone))
+                                }
                                 append("&prefillPartySize=").append(entry.partySize)
                                 append("&prefillStart=").append(
                                     encodeNavArg(entry.desiredStartAt),
@@ -1030,7 +1172,7 @@ private fun MainScaffold(
                     )
                 }
                 composable(
-                    route = "reservations/create?date={date}&time={time}&walkin={walkin}&promoteWaitlistId={promoteWaitlistId}&prefillCustomerId={prefillCustomerId}&prefillGuestName={prefillGuestName}&prefillPartySize={prefillPartySize}&prefillStart={prefillStart}",
+                    route = "reservations/create?date={date}&time={time}&walkin={walkin}&promoteWaitlistId={promoteWaitlistId}&prefillCustomerId={prefillCustomerId}&prefillGuestName={prefillGuestName}&prefillGuestPhone={prefillGuestPhone}&prefillPartySize={prefillPartySize}&prefillStart={prefillStart}",
                     arguments = listOf(
                         navArgument("date") {
                             type = NavType.StringType
@@ -1062,6 +1204,11 @@ private fun MainScaffold(
                             nullable = true
                             defaultValue = null
                         },
+                        navArgument("prefillGuestPhone") {
+                            type = NavType.StringType
+                            nullable = true
+                            defaultValue = null
+                        },
                         navArgument("prefillPartySize") {
                             type = NavType.StringType
                             nullable = true
@@ -1076,6 +1223,10 @@ private fun MainScaffold(
                 ) {
                     com.avoqado.pos.reservations.presentation.create.CreateReservationScreen(
                         onClose = { navController.popBackStack() },
+                        onOpenReservation = { id ->
+                            navController.popBackStack()
+                            navController.navigate("reservations/$id")
+                        },
                     )
                 }
                 composable(
@@ -1135,6 +1286,10 @@ private fun MainScaffold(
                 ) {
                     com.avoqado.pos.reservations.presentation.create.CreateReservationScreen(
                         onClose = { navController.popBackStack() },
+                        onOpenReservation = { id ->
+                            navController.popBackStack()
+                            navController.navigate("reservations/$id")
+                        },
                     )
                 }
                 composable(
@@ -1341,8 +1496,9 @@ private fun EtiquetaDePestana(texto: String) {
 private const val EXCHANGE_ROUTE = "exchange"
 
 @Composable
-private fun ExchangeDestination(navController: androidx.navigation.NavHostController) {
-    val parent = remember(navController) { navController.getBackStackEntry(MainTab.TRANSACTIONS.route) }
+private fun ExchangeDestination(navController: androidx.navigation.NavHostController, entry: androidx.navigation.NavBackStackEntry) {
+    // Atado a la entrada de ESTA pantalla, como «calendar/settings»: así lo pide el lint de navigation-compose.
+    val parent = remember(entry) { navController.getBackStackEntry(MainTab.TRANSACTIONS.route) }
     val transactions: TransactionsViewModel = hiltViewModel(parent)
     val exchange: ExchangeViewModel = hiltViewModel()
     val exchangePayments: com.avoqado.pos.transactions.presentation.exchange.ExchangePaymentViewModel = hiltViewModel()
@@ -1379,6 +1535,39 @@ private fun ExchangeDestination(navController: androidx.navigation.NavHostContro
 }
 
 /**
+ * El NavHost de las dos disposiciones. Sin modo ligero (siempre en Android) es la llamada de siempre, con las transiciones
+ * de la librería. En modo ligero (POS de Windows sin tarjeta de video, hz:a5fa2439:D2) cambia de pantalla sin transición.
+ * 🔴 El modo se toma al MONTAR: cambiar de llamada con el NavHost ya montado lo volvería a crear y perdería lo capturado.
+ * Si Skiko cae solo a software con una sesión ya abierta, las transiciones se quitan la próxima vez que se monte (entrar,
+ * cambiar de sucursal o de modo). Esa PC lo recuerda en su archivo de dibujo y, desde la siguiente apertura, arranca ya en
+ * modo ligero.
+ */
+@Composable
+internal fun NavHostDelPos(
+    navController: androidx.navigation.NavHostController,
+    startDestination: String,
+    modifier: Modifier,
+    builder: androidx.navigation.NavGraphBuilder.() -> Unit,
+) {
+    val ligero = com.avoqado.pos.designsystem.LocalModoLigero.current
+    val sinTransiciones = remember { ligero }
+    if (sinTransiciones) {
+        NavHost(
+            navController = navController,
+            startDestination = startDestination,
+            modifier = modifier,
+            enterTransition = { androidx.compose.animation.EnterTransition.None },
+            exitTransition = { androidx.compose.animation.ExitTransition.None },
+            popEnterTransition = { androidx.compose.animation.EnterTransition.None },
+            popExitTransition = { androidx.compose.animation.ExitTransition.None },
+            builder = builder,
+        )
+    } else {
+        NavHost(navController = navController, startDestination = startDestination, modifier = modifier, builder = builder)
+    }
+}
+
+/**
  * Encodes a value for use as a Compose Navigation query argument.
  *
  * Java's [java.net.URLEncoder] is form-urlencoded (`application/x-www-form-urlencoded`) and
@@ -1391,3 +1580,45 @@ private fun ExchangeDestination(navController: androidx.navigation.NavHostContro
  */
 private fun encodeNavArg(value: String): String =
     java.net.URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+
+/**
+ * hz:ddfcd1d0:D5 · CEDIS fase 0: lo que se ve en Cobrar y Mesas de una sucursal que no vende. Gris, no rojo: no falló nada. El almacén
+ * se usa desde Inventario (contar, merma, recibir).
+ */
+@Composable
+private fun SucursalSinVentas(aviso: String) {
+    val esAlmacen = aviso.contains("almacén")
+    androidx.compose.foundation.layout.Box(
+        modifier = Modifier.fillMaxSize().padding(AvoqadoTheme.spacing.xxl),
+        contentAlignment = androidx.compose.ui.Alignment.Center,
+    ) {
+        androidx.compose.foundation.layout.Column(
+            horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+            verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(AvoqadoTheme.spacing.md),
+            modifier = Modifier.widthIn(max = 420.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Inventory2,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(48.dp),
+            )
+            Text(
+                text = aviso,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+            Text(
+                text = if (esAlmacen) {
+                    "Para contar, registrar merma o recibir mercancía, entra a Inventario."
+                } else {
+                    "Si aquí sí se debe vender, pídele al dueño que lo revise en el panel."
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+        }
+    }
+}

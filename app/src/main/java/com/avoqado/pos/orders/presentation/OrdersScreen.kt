@@ -22,6 +22,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -39,6 +42,7 @@ import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.SwapHoriz
 import com.avoqado.pos.designsystem.components.PrimaryButton
+import com.avoqado.pos.designsystem.components.SecondaryButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -47,6 +51,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
@@ -57,6 +62,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.avoqado.pos.onlineorders.data.VentanaALaVista
+import com.avoqado.pos.transactions.presentation.SubirAlInicioDeLaLista
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import com.avoqado.pos.designsystem.components.AvoqadoRefreshable
@@ -170,6 +176,7 @@ fun OrdersScreen(
                 // D12 (Codex r3 H4): y al irse la red, el pedido a la vista se respalda con la copia sin otra consulta.
                 if (seVe) kotlinx.coroutines.coroutineScope {
                     launch { viewModel.copiaAlPerderLaRed() }
+                    launch { viewModel.recargarSolaMientrasSeVe() }
                     viewModel.reabrirAlVolverLaRed()
                 }
             }
@@ -283,7 +290,7 @@ internal fun estadoDelDetalle(
         EstadoDelDetalle.Detalle(ultimo)
     isLoadingDetail -> EstadoDelDetalle.Cargando
     selectedOrder?.id == selectedOrderId -> EstadoDelDetalle.Detalle(selectedOrder)
-    else -> EstadoDelDetalle.Fallo(errorMessage ?: "No se pudo cargar el pedido")
+    else -> EstadoDelDetalle.Fallo(errorMessage ?: "No se pudo cargar la cuenta")
 }
 
 /**
@@ -327,6 +334,27 @@ private fun PhoneOrdersLayout(
     onDismiss: () -> Unit,
     onCuentaCancelada: () -> Unit,
 ) {
+    DetalleDeUnaCuenta(viewModel, onBack = { viewModel.clearSelection() }, onCuentaCancelada = onCuentaCancelada) {
+        OrderListView(
+            viewModel = viewModel,
+            isTablet = false,
+            onBack = onDismiss,
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
+}
+
+/**
+ * El detalle de la cuenta elegida a pantalla completa (el del teléfono): cargando, falló o la cuenta con sus acciones. Sin cuenta elegida
+ * pinta [sinCuenta]. D39 v3: el atajo «Usar puntos» lo abre encima de Cobrar con su propio [OrdersViewModel].
+ */
+@Composable
+internal fun DetalleDeUnaCuenta(
+    viewModel: OrdersViewModel,
+    onBack: () -> Unit,
+    onCuentaCancelada: () -> Unit,
+    sinCuenta: @Composable () -> Unit,
+) {
     val selectedOrder by viewModel.selectedOrder.collectAsState()
     val selectedOrderId by viewModel.selectedOrderId.collectAsState()
     val isLoadingDetail by viewModel.isLoadingDetail.collectAsState()
@@ -337,6 +365,7 @@ private fun PhoneOrdersLayout(
     val ultimo = ultimoDetalleVisto(selectedOrder)
     val isReimprimiendoComanda by viewModel.isReimprimiendoComanda.collectAsState()
     val mensajeDeReimpresion by viewModel.mensajeDeReimpresion.collectAsState()
+    val ofreceComanda by viewModel.ofreceComanda.collectAsState()
 
     when (val estado = estadoDelDetalle(HostDelDetalle.TELEFONO, selectedOrderId, isLoadingDetail, selectedOrder, errorMessage, cobrando, ultimo)) {
         is EstadoDelDetalle.Detalle -> {
@@ -351,11 +380,12 @@ private fun PhoneOrdersLayout(
                 onCuentaActualizada = { viewModel.invalidateAndRefresh(); viewModel.selectOrder(pedido.id) },
                 onSalioSinCobrar = { viewModel.invalidateAndRefresh(); viewModel.refrescarDetalle(pedido.id) },
                 onCuentaCancelada = onCuentaCancelada,
-                onBack = { viewModel.clearSelection() },
+                onBack = onBack,
                 modifier = Modifier.fillMaxSize(),
                 isReimprimiendoComanda = isReimprimiendoComanda,
                 mensajeDeReimpresion = mensajeDeReimpresion,
-                onReimprimirComanda = { viewModel.reimprimirComanda(pedido.id) },
+                onReimprimirComanda = { viewModel.reimprimirComanda(pedido.id) }.takeIf { ofreceComanda },
+                ticket = ticketDelPedido(viewModel, pedido),
                 avisoSinRed = errorMessage.takeIf { detalleDeLaCopia != null || pedido !== selectedOrder },
                 copia = copiaParaCobrar(detalleDeLaCopia, detalleSinRed),
                 onReintentarDetalle = { viewModel.refrescarDetalle(pedido.id) },
@@ -369,34 +399,30 @@ private fun PhoneOrdersLayout(
         }
         is EstadoDelDetalle.Fallo -> FalloDelDetalle(estado.mensaje,
             onReintentar = { selectedOrderId?.let(viewModel::selectOrder) },
-            onBack = viewModel::clearSelection)
-        else -> {
-            OrderListView(
-                viewModel = viewModel,
-                isTablet = false,
-                onBack = onDismiss,
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
+            onBack = onBack)
+        else -> sinCuenta()
     }
 }
 
 // MARK: - Order List View
 
 @Composable
-private fun OrderListView(
+internal fun OrderListView(
     viewModel: OrdersViewModel,
     isTablet: Boolean,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val orders by viewModel.orders.collectAsState()
+    val lista by viewModel.lista.collectAsState() // D6: filas y aviso con la regla de lo elegido
+    val orders = lista.filas
     val isLoading by viewModel.isLoading.collectAsState()
     val isLoadingMore by viewModel.isLoadingMore.collectAsState()
+    val falloAlCargarMas by viewModel.falloAlCargarMas.collectAsState()
+    val hasMore by viewModel.hasMore.collectAsState()
     val searchText by viewModel.searchText.collectAsState()
     val statusFilter by viewModel.statusFilter.collectAsState()
     val selectedOrderId by viewModel.selectedOrderId.collectAsState()
-    val avisoDeLaLista by viewModel.avisoDeLaLista.collectAsState()
+    val avisoDeLaLista = lista.aviso
     // Frescura: a qué hora se leyó del SERVIDOR lo que se ve (null = la copia); «Cobrada en <caja>» gana si el registro es más nuevo.
     val lecturaDelServidorEn by viewModel.lecturaDelServidorEn.collectAsState()
 
@@ -420,7 +446,7 @@ private fun OrderListView(
             CircleBackButton(onClick = onBack)
             Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.sm))
             Text(
-                text = "Pedidos",
+                text = "Cuentas",
                 style = MaterialTheme.typography.headlineLarge,
                 modifier = Modifier.weight(1f),
             )
@@ -439,7 +465,7 @@ private fun OrderListView(
         // Status filter pills
         StatusFilterRow(
             currentFilter = statusFilter,
-            onFilterSelected = { viewModel.setStatusFilter(it) },
+            onFilterSelected = { viewModel.setStatusFilter(it, porLaPersona = true) },
         )
 
         // D12: sin red, la lista dice de qué hora es lo que enseña (estado normal, nunca en rojo). T12b: o que buscar necesita
@@ -471,7 +497,12 @@ private fun OrderListView(
             // T12b: vacía por una búsqueda sin red, el aviso de arriba lo dice; «No se encontraron pedidos» mentiría.
             orders.isEmpty() -> if (avisoDeLaLista == null) OrdersEmptyState()
             else -> {
+                // hz:6745134d:D1: la primera cuenta del día entra arriba de lo que se veía; como en Ventas, si la lista estaba hasta
+                // arriba sube para enseñarla, y si la cajera ya había bajado no se mueve.
+                val listState = rememberLazyListState()
+                SubirAlInicioDeLaLista(listState, primeraLlave = grouped.firstOrNull()?.let { (dateGroup, _) -> "header_$dateGroup" })
                 LazyColumn(
+                    state = listState,
                     contentPadding = PaddingValues(horizontal = AvoqadoTheme.spacing.lg),
                     modifier = Modifier.fillMaxSize(),
                 ) {
@@ -498,11 +529,30 @@ private fun OrderListView(
                                 onClick = { viewModel.selectOrder(order.id) },
                             )
 
-                            // Trigger load-more when last item is visible
+                            // Trigger load-more when last item is visible. También cuando llega otra lista que acaba en el mismo renglón
+                            // (otro filtro, una recarga): lo pedido para la anterior ya no cuenta (hz:6745134d:D3).
                             if (index == groupOrders.lastIndex && dateGroup == grouped.lastOrNull()?.first) {
-                                LaunchedEffect(order.id) {
+                                LaunchedEffect(order.id, lecturaDelServidorEn) {
                                     viewModel.loadMore()
                                 }
+                            }
+                        }
+                    }
+
+                    if (falloAlCargarMas && hasMore) { // sin red ya no hay más que pedir: un botón que no hace nada, no
+                        item(key = "fallo_al_cargar_mas") {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = AvoqadoTheme.spacing.sm),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = "No se pudieron cargar más cuentas",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(onClick = viewModel::loadMore) { Text("Reintentar") }
                             }
                         }
                     }
@@ -545,6 +595,7 @@ private fun OrderDetailPanel(
     val ultimo = ultimoDetalleVisto(selectedOrder)
     val isReimprimiendoComanda by viewModel.isReimprimiendoComanda.collectAsState()
     val mensajeDeReimpresion by viewModel.mensajeDeReimpresion.collectAsState()
+    val ofreceComanda by viewModel.ofreceComanda.collectAsState()
 
     Box(
         modifier = modifier.background(MaterialTheme.colorScheme.surface),
@@ -571,7 +622,8 @@ private fun OrderDetailPanel(
                     modifier = Modifier.fillMaxSize(),
                     isReimprimiendoComanda = isReimprimiendoComanda,
                     mensajeDeReimpresion = mensajeDeReimpresion,
-                    onReimprimirComanda = { viewModel.reimprimirComanda(pedido.id) },
+                    onReimprimirComanda = { viewModel.reimprimirComanda(pedido.id) }.takeIf { ofreceComanda },
+                    ticket = ticketDelPedido(viewModel, pedido),
                     avisoSinRed = errorMessage.takeIf { detalleDeLaCopia != null || pedido !== selectedOrder },
                     copia = copiaParaCobrar(detalleDeLaCopia, detalleSinRed),
                     onReintentarDetalle = { viewModel.refrescarDetalle(pedido.id) },
@@ -593,7 +645,7 @@ private fun OrderDetailPanel(
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        text = "Selecciona un pedido",
+                        text = "Selecciona una cuenta",
                         style = MaterialTheme.typography.headlineMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -618,6 +670,8 @@ fun OrderDetailView(
     isReimprimiendoComanda: Boolean = false,
     mensajeDeReimpresion: String? = null,
     onReimprimirComanda: (() -> Unit)? = null,
+    /** hz:06263b22:D1: «Imprimir ticket» de la venta cobrada; null = no se ofrece (sin cobros o sin `payments:read`). */
+    ticket: TicketDelPedido? = null,
     /** D12: «Sin conexión · como estaba a las HH:MM» cuando lo que se ve sale de la copia. */
     avisoSinRed: String? = null,
     /** D12: la cuenta de la copia que respalda este detalle sin red: con ella se ofrece (o no) el cobro en efectivo. */
@@ -647,7 +701,7 @@ fun OrderDetailView(
                 Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.sm))
             }
             Text(
-                text = if (order.esCuentaDeTarjetas) com.avoqado.pos.giftcards.domain.TextosDeTarjetas.NOMBRE_EN_CUENTAS else "Pedido #${order.orderNumber}",
+                text = if (order.esCuentaDeTarjetas) com.avoqado.pos.giftcards.domain.TextosDeTarjetas.NOMBRE_EN_CUENTAS else "Folio ${order.orderNumber}",
                 style = MaterialTheme.typography.headlineLarge,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f),
@@ -665,22 +719,27 @@ fun OrderDetailView(
 
             // Items section
             if (!order.items.isNullOrEmpty()) {
-                OrderItemsSection(items = order.items)
+                OrderItemsSection(order)
             }
+            // hz:97e5caff:D4: la cuenta de una cita (lo dice el SERVIDOR). Sigue montada aunque otra caja la cobre con la ventana abierta.
+            if (order.aceptaProductos != null) com.avoqado.pos.payment.presentation.CancelarProductoEncima(order, alCerrar = onSalioSinCobrar)
 
             // Totals section
             OrderTotalsSection(order = order)
-            com.avoqado.pos.payment.presentation.AccionesDeCuentaAbierta(order, onCuentaActualizada, onCuentaCancelada, onSalioSinCobrar, copia, onReintentarDetalle)
+            // Codex código r2 #2: el resultado de una comanda se dice aunque el botón ya no se ofrezca.
+            val reimprimir: (@Composable (Modifier) -> Unit)? = if (onReimprimirComanda == null && mensajeDeReimpresion == null) null else { celda ->
+                ReprintComandaSection(isReimprimiendoComanda, mensajeDeReimpresion, onReimprimirComanda, celda)
+            }
+            // En la cuenta por cobrar, «Cobrar» es la única acción principal y la comanda va con las demás; en la que ya no, va sola abajo.
+            val porCobrar = com.avoqado.pos.payment.presentation.loQueSePinta(order, abierta = false, cobroSinRed = null).acciones
+            com.avoqado.pos.payment.presentation.AccionesDeCuentaAbierta(order, onCuentaActualizada, onCuentaCancelada, onSalioSinCobrar, copia, onReintentarDetalle,
+                reimprimir = reimprimir)
 
             // Reimprimir comanda (mostrador, Task 6) — junto a los totales, a propósito: es
             // la acción de "algo salió mal con ESTA cuenta", no un dato más de la orden.
-            if (onReimprimirComanda != null) {
-                ReprintComandaSection(
-                    isReimprimiendoComanda = isReimprimiendoComanda,
-                    mensajeDeReimpresion = mensajeDeReimpresion,
-                    onReimprimirComanda = onReimprimirComanda,
-                )
-            }
+            // hz:06263b22:D1: el ticket primero (lo que la cajera busca); la comanda sólo si el negocio tiene cocina.
+            if (ticket != null) ImprimirTicketSection(ticket, principal = !porCobrar)
+            if (!porCobrar) reimprimir?.invoke(Modifier.fillMaxWidth())
 
             // Payments section
             if (!order.payments.isNullOrEmpty()) {
@@ -750,9 +809,14 @@ private fun OrderStatusSection(order: OrderDetail) {
 // MARK: - Items Section
 
 @Composable
-private fun OrderItemsSection(items: List<OrderDetailItem>) {
+internal fun OrderItemsSection(
+    order: OrderDetail,
+    /** null = el de la pantalla; sólo se pide si hay algo que se pueda cancelar. */
+    cancelar: com.avoqado.pos.payment.presentation.CancelarProductoViewModel? = null,
+) {
+    val items = order.items.orEmpty()
     Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
-        DetailSectionHeader(title = "ARTÍCULOS")
+        DetailSectionHeader(title = "PRODUCTOS")
 
         Card(
             colors = CardDefaults.cardColors(
@@ -839,6 +903,8 @@ private fun OrderItemsSection(items: List<OrderDetailItem>) {
                                 )
                             }
                         }
+                        if (item.sePuedeCancelar == true) com.avoqado.pos.payment.presentation.BotonCancelarProducto(
+                            order, item, cancelar ?: hiltViewModel())
                     }
 
                     if (index < items.lastIndex) {
@@ -857,6 +923,13 @@ private fun OrderItemsSection(items: List<OrderDetailItem>) {
  * contrato (`addedTaxAmount`); un servidor anterior (sin el campo) nunca afirma un IVA agregado.
  */
 internal fun ivaAgregadoDeLaOrden(order: OrderDetail): Double? = order.addedTaxAmount?.takeIf { it > 0 }
+
+/**
+ * hz:bdaccc8f:D2: por qué una cuenta de $800 cobra $600: lo que la clienta pagó en línea al reservar. Null sin anticipo, con la llegada
+ * deshecha (0) o con un SERVIDOR viejo. Lo que falta lo dice sólo el botón «Cobrar», con su propia lectura (Codex r1 #1).
+ */
+internal fun importePagadoEnLinea(order: OrderDetail): String? =
+    order.pagadoEnLineaCents?.takeIf { it > 0 }?.let { "-$%,.2f".format(it / 100.0) }
 
 @Composable
 private fun OrderTotalsSection(order: OrderDetail) {
@@ -908,6 +981,9 @@ private fun OrderTotalsSection(order: OrderDetail) {
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                 }
+                importePagadoEnLinea(order)?.let {
+                    TotalRow(label = com.avoqado.pos.transactions.data.model.PAGADO_EN_LINEA, amount = it)
+                }
             }
         }
     }
@@ -937,22 +1013,23 @@ private fun TotalRow(label: String, amount: String) {
  * ([com.avoqado.pos.tables.presentation.TableOrderViewModel.reprintComandas]): antes de esto,
  * una comanda que no salía en un negocio SIN mesas se quedaba sin ningún botón que tocar.
  *
- * El botón se deshabilita mientras corre (`enabled`/`isLoading` de [PrimaryButton]) para que un
+ * Va con contorno: nunca es la acción principal de la cuenta. Se deshabilita mientras corre para que un
  * doble toque no dispare dos reimpresiones y duplique el ticket de cocina.
  */
 @Composable
 private fun ReprintComandaSection(
     isReimprimiendoComanda: Boolean,
     mensajeDeReimpresion: String?,
-    onReimprimirComanda: () -> Unit,
+    /** null = el negocio no tiene cocina: sólo se dice el resultado de la última comanda, si lo hay. */
+    onReimprimirComanda: (() -> Unit)?,
+    modifier: Modifier = Modifier,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
-        PrimaryButton(
-            text = "Reimprimir comanda",
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.xs)) {
+        if (onReimprimirComanda != null) SecondaryButton(
+            text = if (isReimprimiendoComanda) "Reimprimiendo comanda…" else "Reimprimir comanda",
             onClick = onReimprimirComanda,
             enabled = !isReimprimiendoComanda,
-            isLoading = isReimprimiendoComanda,
-            fullWidth = true,
+            modifier = Modifier.fillMaxWidth(),
         )
         // 🔴 El mensaje se DICE, nunca se calla — es lo que evita el bug de la T3 (cantar
         // éxito sin haber impreso nada). Verde sólo cuando el texto es EXACTAMENTE el de
@@ -967,6 +1044,96 @@ private fun ReprintComandaSection(
                     // «No lleva comanda»: no es un error, va en neutro.
                     com.avoqado.pos.printing.data.EstadoDeComanda.SinComanda.MENSAJE -> MaterialTheme.colorScheme.onSurfaceVariant
                     else -> Error
+                },
+            )
+        }
+    }
+}
+
+// MARK: - Imprimir ticket (hz:06263b22:D1)
+
+/** Lo que la sección del ticket necesita del ViewModel; null = no se ofrece. */
+class TicketDelPedido(
+    val cobros: List<OrderPaymentInfo>,
+    val imprimiendo: Boolean,
+    val aviso: com.avoqado.pos.transactions.data.model.ResultadoDeReimpresion?,
+    val onImprimir: (paymentId: String) -> Unit,
+    /** hz:d97109a2:D2: el ticket de toda la venta; null = no se ofrece (un solo cobro, una devolución…). */
+    val onImprimirVenta: (() -> Unit)? = null,
+)
+
+@Composable
+private fun ticketDelPedido(viewModel: OrdersViewModel, pedido: OrderDetail): TicketDelPedido? {
+    val imprimiendo by viewModel.imprimiendoTicket.collectAsState()
+    val aviso by viewModel.avisoDelTicket.collectAsState()
+    val cobros = viewModel.cobrosConTicket(pedido).ifEmpty { return null }
+    return TicketDelPedido(
+        cobros, imprimiendo, aviso,
+        onImprimir = { viewModel.imprimirTicket(pedido.id, it) },
+        onImprimirVenta = { viewModel.imprimirTicketDeLaVenta(pedido.id) }.takeIf { viewModel.ofreceTicketDeLaVenta(pedido) },
+    )
+}
+
+/**
+ * El mismo ticket que Ventas › ⋮ › Imprimir, en la impresora de recibos de esta caja. Antes, en una cafetería sin cocina, el
+ * único botón de imprimir del pedido era «Reimprimir comanda». Un botón por cobro, como Ventas: con uno solo dice «Imprimir
+ * ticket»; pagada en partes, cada botón dice cuál («Imprimir ticket 1 · Efectivo $60.00»). El aviso pinta su TONO, como
+ * Ventas: verde salió, ámbar salió sin QR o sin red (estado normal), rojo no salió.
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+internal fun ImprimirTicketSection(ticket: TicketDelPedido, /** false = la cuenta sigue por cobrar: «Cobrar» es la principal. */ principal: Boolean = true) {
+    Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
+        // Codex código r3 #2: numerados en el orden en que se cobraron (el de «PAGOS»), para distinguir dos tarjetas del mismo importe.
+        // hz:d97109a2:D2: el de toda la venta primero y solo él resaltado: es el que pide el cliente. Los de cada cobro quedan debajo.
+        ticket.onImprimirVenta?.let { imprimirVenta ->
+            if (principal) PrimaryButton(text = "Imprimir ticket de la venta", onClick = imprimirVenta, enabled = !ticket.imprimiendo, fullWidth = true)
+            else SecondaryButton("Imprimir ticket de la venta", onClick = imprimirVenta, modifier = Modifier.fillMaxWidth(), enabled = !ticket.imprimiendo)
+        }
+        ticket.cobros.forEachIndexed { i, cobro ->
+            val texto = if (ticket.cobros.size == 1 && ticket.onImprimirVenta == null) {
+                "Imprimir ticket"
+            } else {
+                "Imprimir ticket ${i + 1} · ${cobro.methodLabel} ${"$%,.2f".format(cobro.amount)}"
+            }
+            if (ticket.onImprimirVenta != null || !principal) {
+                SecondaryButton(texto, onClick = { ticket.onImprimir(cobro.id) }, modifier = Modifier.fillMaxWidth(), enabled = !ticket.imprimiendo)
+            } else {
+                PrimaryButton(
+                    text = texto,
+                    onClick = { ticket.onImprimir(cobro.id) },
+                    enabled = !ticket.imprimiendo,
+                    isLoading = ticket.imprimiendo && ticket.cobros.size == 1,
+                    fullWidth = true,
+                )
+            }
+        }
+        // Mientras imprime se dice, en vez del aviso anterior: con varios cobros los botones sólo se apagan, y con red lenta
+        // la espera llega a ~8 s (medido en la SAMSUNG con 3 s ± 1 s por respuesta).
+        // hz:d97109a2:D2: va debajo de todos los botones y en la tablet quedaba bajo el borde: al tocar, la pantalla se desliza hasta él.
+        // Un aviso que ya estaba (se volvió a la misma cuenta) no mueve nada.
+        val aLaVista = remember { BringIntoViewRequester() }
+        var imprimioAqui by remember(ticket.cobros.firstOrNull()?.id) { mutableStateOf(false) }
+        LaunchedEffect(ticket.imprimiendo, ticket.aviso) {
+            if (ticket.imprimiendo) imprimioAqui = true
+            if (imprimioAqui) aLaVista.bringIntoView()
+        }
+        if (ticket.imprimiendo) {
+            Text(
+                text = "Imprimiendo ticket…",
+                modifier = Modifier.bringIntoViewRequester(aLaVista),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else ticket.aviso?.let { aviso ->
+            Text(
+                text = aviso.mensaje,
+                modifier = Modifier.bringIntoViewRequester(aLaVista),
+                style = MaterialTheme.typography.bodySmall,
+                color = when (aviso.tono) {
+                    com.avoqado.pos.transactions.data.model.TonoDelAviso.EXITO -> Success
+                    com.avoqado.pos.transactions.data.model.TonoDelAviso.AVISO -> Warning
+                    com.avoqado.pos.transactions.data.model.TonoDelAviso.ERROR -> Error
                 },
             )
         }
@@ -1145,7 +1312,7 @@ private fun OrderRow(
     val versionDelRegistro by diario.versionDelRegistro.collectAsState()
     val cobradaEn by androidx.compose.runtime.produceState<String?>(null, order.id, order.status, order.saldoPendienteCents, lecturaDelServidorEn,
         versionDelRegistro) {
-        value = if (order.orderStatus == OrderStatus.PENDING) diario.textoDeLaLista(order.id, order.saldoPendienteCents, lecturaDelServidorEn) else null
+        value = if (order.orderStatus.abierta) diario.textoDeLaLista(order.id, order.saldoPendienteCents, lecturaDelServidorEn) else null
     }
     Row(
         modifier = Modifier
@@ -1168,8 +1335,8 @@ private fun OrderRow(
         ) {
             val (icon, iconTint) = when (order.orderStatus) {
                 OrderStatus.COMPLETED, OrderStatus.CONFIRMED -> Icons.Filled.CheckCircle to Success
-                OrderStatus.PENDING -> Icons.Filled.Schedule to Warning
-                OrderStatus.CANCELLED -> Icons.Filled.Cancel to Error
+                OrderStatus.PENDING, OrderStatus.PREPARING, OrderStatus.READY -> Icons.Filled.Schedule to Warning
+                OrderStatus.CANCELLED, OrderStatus.DELETED -> Icons.Filled.Cancel to Error
             }
             Icon(
                 imageVector = icon,
@@ -1238,10 +1405,10 @@ private fun OrderRow(
 @Composable
 private fun OrderStatusBadge(status: OrderStatus) {
     val (bgColor, textColor) = when (status) {
-        OrderStatus.PENDING -> OrderPendingBg to Warning
+        OrderStatus.PENDING, OrderStatus.PREPARING -> OrderPendingBg to Warning
         OrderStatus.COMPLETED -> OrderCompletedBg to Success
-        OrderStatus.CONFIRMED -> OrderConfirmedBg to Info
-        OrderStatus.CANCELLED -> OrderCancelledBg to Error
+        OrderStatus.CONFIRMED, OrderStatus.READY -> OrderConfirmedBg to Info
+        OrderStatus.CANCELLED, OrderStatus.DELETED -> OrderCancelledBg to Error
     }
 
     Box(
@@ -1265,6 +1432,7 @@ private fun PaymentStatusBadge(status: PaymentStatus) {
         PaymentStatus.PENDING -> PaymentPendingBg to Warning
         PaymentStatus.PARTIAL -> PaymentPartialBg to Info
         PaymentStatus.PAID -> PaymentPaidBg to Success
+        PaymentStatus.REFUNDED -> OrderCancelledBg to Error
     }
 
     Box(
@@ -1393,7 +1561,7 @@ private fun OrderSearchBar(
             onValueChange = onValueChange,
             placeholder = {
                 Text(
-                    "Buscar por número de orden...",
+                    "Buscar por folio...",
                     style = MaterialTheme.typography.bodyMedium,
                 )
             },
@@ -1448,13 +1616,13 @@ private fun OrdersEmptyState() {
             )
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
             Text(
-                text = "No hay pedidos",
+                text = "No hay cuentas",
                 style = MaterialTheme.typography.headlineMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
             Text(
-                text = "No se encontraron pedidos para los filtros seleccionados",
+                text = "No se encontraron cuentas con los filtros seleccionados",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,

@@ -30,6 +30,8 @@ class CreadoresDeCuentaDeMostradorTest {
             "com/avoqado/pos/payment/presentation/PaymentFlowViewModel.kt:materializeAreaTicketCheckout:materialize" to "T10",
             // «Pagar después» de develop (27-oct): sin premio la venta sale del carrito ANTES de mandarse; con premio se queda y se marca.
             "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:pagarDespues:createPayLaterOrder" to "C3",
+            // D39 (atajo «Usar puntos»): el mismo «Pagar después» con fila, por otra puerta.
+            "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:usarPuntos:createPayLaterOrder" to "C3",
             "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:diferirConFila:mandar" to "C3_FUERA",
             "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:diferirConPremio:mandar" to "C3",
             "com/avoqado/pos/payment/data/PayLaterQueue.kt:procesar:mandar" to "C4",
@@ -37,6 +39,8 @@ class CreadoresDeCuentaDeMostradorTest {
             // `mandar` también nombra la impresión de etiquetas: no crea cuentas.
             "com/avoqado/pos/inventory/presentation/PriceLabelViewModel.kt:imprimirComprobante:mandar" to "NO_CREA",
             "com/avoqado/pos/inventory/presentation/PriceLabelViewModel.kt:imprimirLista:mandar" to "NO_CREA",
+            // Y el «Guardar» de un formulario con candado (ajuste de sellos o alta de cliente): no crea cuentas.
+            "com/avoqado/pos/core/data/network/AperturaConPin.kt:guardarConCandado:mandar" to "NO_CREA",
             "com/avoqado/pos/tables/data/TableServiceRepository.kt:openTable:openTable" to "T8",
             "com/avoqado/pos/tables/data/TableServiceRepository.kt:mergeOrders:mergeOrders" to "T8",
             "com/avoqado/pos/tables/data/TableServiceRepository.kt:splitOrderBySeat:splitOrderBySeat" to "T8",

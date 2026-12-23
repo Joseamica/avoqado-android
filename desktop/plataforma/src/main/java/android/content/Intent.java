@@ -13,4 +13,6 @@ public class Intent {
     public Intent(String action, Uri uri) { this.action = action; this.data = uri; }
     public String getAction() { return action; }
     public Uri getData() { return data; }
+    /** En escritorio no hay a quién elegir: el navegador abre la liga (Ajustes › Actualizar la app sólo manda la web). */
+    public Intent setPackage(String packageName) { return this; }
 }

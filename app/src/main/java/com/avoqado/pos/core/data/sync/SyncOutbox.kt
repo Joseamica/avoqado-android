@@ -41,12 +41,21 @@ import kotlin.math.abs
 
 private const val TAG = "🔁 SyncOutbox"
 
-data class TrabajoSinResolver(val intents: Int, val rechazados: Int, val tipos: Set<String>, val cobradoEnColaCents: Int) {
+data class TrabajoSinResolver(val intents: Int, val rechazados: Int, val tipos: Set<String>, val cobradoEnColaCents: Int,
+    /** hz:d8f737a3:D1: entre los rechazados hay un cobro en efectivo (se revisa como cobro, no se «marca resuelto»). */
+    val cobroRechazado: Boolean = false) {
     val enCamino: Int get() = intents - rechazados
 }
 
 /** D5 · B2a: una fila sin resolver de la cola que toca la orden. `importeCents` sólo en el efectivo. B2b: `seq` (0 = no se leyó). */
-data class FilaDeLaOrden(val id: String, val tipo: String, val estado: String, val importeCents: Int?, val seq: Long = 0)
+data class FilaDeLaOrden(
+    val id: String,
+    val tipo: String,
+    val estado: String,
+    val importeCents: Int?,
+    val seq: Long = 0,
+    val requiereRevision: Boolean = false,
+)
 
 /**
  * Offline-first Corte B — el OUTBOX del POS.
@@ -88,6 +97,8 @@ class SyncOutbox @Inject constructor(
     private val avisosDeVentas: AvisosDeVentasSubidas = AvisosDeVentasSubidas(),
     /** D5 · B2b (piloto): punto de paso ② — lo que entra a la cola y no es ronda, cobro ni cocina borra la foto de su mesa. */
     private val fotos: FotosDeMesas? = null,
+    /** hz:74e85c6b:D2: las copias que una pantalla de cocina no ha recibido; las de una ronda descartada se van con ella. */
+    private val entregasKds: com.avoqado.pos.kds.data.local.EntregasKdsPendientesDao? = null,
 ) {
     private var scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     /** Se fija antes de start; producción conserva IO. Permite probar el drenaje real sin timers concurrentes. */
@@ -321,6 +332,12 @@ class SyncOutbox @Inject constructor(
     /** El estado en vivo de un intent (lo mira la pantalla de resultado de un cobro encolado). */
     fun observarEstado(id: String): kotlinx.coroutines.flow.Flow<String?> = dao.observarEstado(id)
 
+    /** Codex D3 #1: ¿queda en este aparato el intento [intentId]? Sin sucursal se responde que sí (como hoy). */
+    suspend fun tieneElIntento(intentId: String): Boolean {
+        val venueId = secureStorage.venueId ?: return true
+        return dao.findForVenue(venueId, intentId) != null
+    }
+
     /**
      * El id que el servidor le dio al pago de un `PAY_CASH` ya confirmado (ACKED) de ESTA sucursal: con él se liga el
      * cliente a SU venta. Sin él (no ha subido, rechazado, otra sucursal) es null y no se liga. Calca
@@ -351,7 +368,10 @@ class SyncOutbox @Inject constructor(
         cashTenderedCents: Int? = null, changeCents: Int? = null, splitType: String? = null,
         /** Mesa cobrada sin red: el saldo que el aparato espera tras este cobro (`ConciliacionDelCobro`). */
         restanteEsperadoCents: Int? = null,
+        /** D16: la tarjeta del plano que se guarda en la MISMA transacción que este `OPEN_TABLE` (nunca una sin la otra). */
+        tarjetaDelPlano: com.avoqado.pos.core.data.local.database.CachedPayloadEntity? = null,
     ): String {
+        require(tarjetaDelPlano == null || (type == SyncIntentTypes.OPEN_TABLE && !retenido && tarjetaDelPlano.venueId == venueId))
         val actor = secureStorage.userId
         if (type == SyncIntentTypes.KDS_ITEM_PROGRESS) {
             check(!actor.isNullOrBlank() && actor == expectedActorStaffId && secureStorage.venueId == venueId) {
@@ -359,6 +379,14 @@ class SyncOutbox @Inject constructor(
             }
             require(!retenido && preparationSnapshots != null)
         } else require(preparationSnapshots == null)
+        // D16 r5 #2: abrir una mesa espera el candado del plano antes de escribir; si en esa espera entró otra persona con su PIN, la
+        // apertura no se escribe a su nombre (el `catch` de quien llama desiste en silencio porque la sesión ya cambió).
+        if (tarjetaDelPlano != null && expectedActorStaffId != null) check(actor == expectedActorStaffId && secureStorage.venueId == venueId) {
+            "Cambió la sesión. Vuelve a abrir la mesa."
+        }
+        // hz:ddfcd1d0:D5: en una sucursal que no vende (almacén o ventas apagadas) no se encola abrir mesa, ronda ni efectivo, ni sin
+        // red. Lo demás (liberar una mesa, marcas de cocina…) sigue como siempre.
+        if (type in TIPOS_DE_VENTA) secureStorage.avisoSinVentasDe(venueId)?.takeIf { it.isNotBlank() }?.let { error(it) }
         val originalPayload = json.encodeToString(JsonObject.serializer(), payload)
         // D5 · B2b, punto de paso ②: antes de escribirse. Si el disco falla, no se encola (y el llamador lo dice).
         if (type !in TIPOS_QUE_NO_TOCAN_LA_FOTO) fotos?.let { f ->
@@ -382,9 +410,15 @@ class SyncOutbox @Inject constructor(
                 status = if (retenido) SyncIntentEntity.STATUS_HELD else SyncIntentEntity.STATUS_PENDING,
                 createdAt = createdAtLocal ?: System.currentTimeMillis(),
             )
-        val seq = if (preparationSnapshots == null) dao.insertWithNextSeq(entity)
-            else dao.insertPreparationWithNextSeq(entity, preparationSnapshots)
-        refreshCounts(venueId)
+        val seq = when {
+            preparationSnapshots != null -> dao.insertPreparationWithNextSeq(entity, preparationSnapshots)
+            tarjetaDelPlano != null -> dao.insertWithNextSeqYTarjeta(entity, tarjetaDelPlano)
+            else -> dao.insertWithNextSeq(entity)
+        }
+        // D16 r5 #1: la apertura ya quedó escrita con su tarjeta; un fallo al releer el contador no puede decirle al MESERO que no se
+        // guardó. (Los demás tipos siguen como antes: el cobro en efectivo tiene su propio reintento con la misma llave.)
+        if (tarjetaDelPlano != null) runCatching { refreshCounts(venueId) }.onFailure { Log.w(TAG, "No se pudo releer el contador de la cola", it) }
+        else refreshCounts(venueId)
         Log.d(TAG, "📥 Encolado $type seq=$seq id=$id${if (retenido) " (retenido)" else ""}")
         if (!retenido) scope.launch { replayNow(venueId) }
         return id
@@ -540,17 +574,25 @@ class SyncOutbox @Inject constructor(
         if (!admitted && continuation.isActive) continuation.resumeWith(Result.failure(AdmisionDePrecioQ16.Changed()))
     }
 
+    /**
+     * hz:83064746:D4: como el efectivo de mostrador (`PaymentSyncService.elServidorRecibeCobros`): el 500 constante de OTRA cola («Pagar
+     * después») apaga la bandera en cada reconexión, y el efectivo de Mesas podía no salir nunca. Con algo por mandar decide la salud.
+     */
+    private suspend fun elServidorContesta(venueId: String): Boolean = connectivityMonitor.isServerReachable.value ||
+        (dao.pendingFifo(venueId, 1).isNotEmpty() && connectivityMonitor.elServidorContestaEn(
+            ConnectivityMonitor.PLAZO_DE_LA_SALUD_DE_FONDO_MS, prenderLaBandera = false))
+
     /** @return cuántos intents resolvió el servidor en esta corrida (lo usan las vueltas de `PaymentSyncService.syncNow`). */
+    /**
+     * hz:fa9f0001:D3 (dirección A): liga la sesión a la sucursal si el cambio de sucursal no lo logró (`AuthRepository.ligarSiFalta`).
+     * Lo pone [com.avoqado.pos.auth.presentation.AppState]; sin él (pruebas) no se detiene nada.
+     */
+    @Volatile var ligarLaSucursal: (suspend () -> Boolean)? = null
+
     suspend fun replayNow(venueId: String): Int {
         var resueltos = 0
         var huboReintenta = false // na31f0d7: alguna corrida del carril cortó por un RETRY (o un tropiezo local)
-        if (
-            activeVenueId != venueId ||
-            !connectivityMonitor.isConnected.value ||
-            !connectivityMonitor.isServerReachable.value
-        ) {
-            return 0
-        }
+        if (activeVenueId != venueId || !connectivityMonitor.isConnected.value || !elServidorContesta(venueId)) return 0
         // 🔴 D80: la corrida manda con UNA sesión: la de la pasada que la corre (`PaymentSyncService`) o, si viene de los disparadores
         // propios (reloj, reconexión, un intent nuevo), la que hay al empezar. Si a media corrida entra otra persona, sus lotes no
         // salen con la sesión de ella (`AuthInterceptor` ⇒ `SesionCambiada`): se quedan PENDIENTES y los sube la pasada de quien
@@ -568,16 +610,26 @@ class SyncOutbox @Inject constructor(
         // 🔴 La barrera de la apertura POR CAJA (efectivo sin red en el turno correcto): un intent con caja espera a la apertura de
         // SU caja, no a la de cualquiera. Barrera de datos, no de errores: si no se pudo leer, no detiene nada (como arriba).
         val cajasEsperando = runCatching { cajon.cajasQueEsperanSuApertura() }.getOrDefault(emptySet())
+        // hz:fa9f0001:D3 (dirección A): `sync/intents` compara la sucursal con la del token. Tras un cambio de sucursal cuya liga no ha
+        // salido bien, aquí se intenta; si no sale, los intents se quedan pendientes y el reintento corto (o la reconexión) vuelve.
+        ligarLaSucursal?.takeIf { secureStorage.sucursalPorLigar() }?.let { ligar ->
+            if (!runCatching { ligar() }.getOrDefault(false)) {
+                Log.w(TAG, "⏸️ El token sigue en la sucursal anterior: Mesas espera a ligarlo")
+                programarReintentoCorto(venueId)
+                return 0
+            }
+        }
         replayMutex.withLock {
             val soltadasEnEsteCiclo = mutableSetOf<String>()
             val lanes: List<Boolean?> = if (preparationLanesNegotiated(venueId)) listOf(false, true) else listOf(null)
             for (lane in lanes) {
+                var despuesDe = -1L // hz:f9598584:D1: lo que espera solo ya se mandó en esta corrida; se sigue con lo de atrás
                 while (true) {
                     if (activeVenueId != venueId || lane != null && secureStorage.venueId != venueId) break
                     val contextoDeSesion = tableSession.contextoActual()
                     val precioToken = AdmisionDePrecioQ16.snapshot(venueId)
                     val leidos = if (lane == null) dao.pendingFifo(venueId, BATCH_SIZE)
-                        else dao.pendingFifoLane(venueId, lane, BATCH_SIZE)
+                        else dao.pendingFifoLane(venueId, lane, BATCH_SIZE, despuesDe)
                     if (leidos.isEmpty()) break
                     if (leidos.first().q15Reason != null) {
                         // Soltada (19-oct): vuelve a pasar por la admisión de precio UNA vez por ciclo; nunca un bucle caliente.
@@ -659,8 +711,11 @@ class SyncOutbox @Inject constructor(
                     }
 
                     var sawRetry = false
+                    var algunoEspera = false
                     for (ack in response.data) {
                         val row = batch.firstOrNull { it.id == ack.id } ?: continue
+                        // No se avisa a las pantallas: nada cambió, y la hoja se recargaría una vez por cada uno.
+                        if (lane == true && ack.esperaSolo) { algunoEspera = true; continue }
                         if (ack.isRetry) {
                             // Transitorio: el intent se queda PENDING (no lo resolvemos).
                             // El server ya cortó el batch aquí (FIFO), así que salimos
@@ -681,7 +736,7 @@ class SyncOutbox @Inject constructor(
                                     tableDrafts.promote(row.venueId, local, order)
                                 }
                             } catch (e: Exception) {
-                                val message = "No se pudo recuperar el pedido guardado. No se borró; se intentará de nuevo."
+                                val message = "No se pudo recuperar la cuenta guardada. No se borró; se intentará de nuevo."
                                 dao.resolve(ack.id, SyncIntentEntity.STATUS_PENDING, LOCAL_DRAFT_RECOVERY_FAILED, message, null)
                                 val localRef = runCatching { json.decodeFromString(JsonObject.serializer(), row.payloadJson)["localOrderId"] }.getOrNull()
                                 val recoveryResult = JsonObject((ack.result ?: JsonObject(emptyMap())) + listOfNotNull(localRef?.let { "localOrderId" to it }).toMap())
@@ -710,6 +765,7 @@ class SyncOutbox @Inject constructor(
                     refreshCounts(venueId)
                     if (!sawRetry) Log.d(TAG, "✅ Replay de ${batch.size} intents aplicado")
                     if (sawRetry) { huboReintenta = true; break } // no hot-loop sobre el mismo PENDING
+                    if (algunoEspera) { huboReintenta = true; despuesDe = batch.last().seq }
                     if (response.data.size != batch.size) break // partial response must not spin
                     if (batch.size < leidos.size) {
                         // El lote venía recortado por la barrera del cajón o por una ronda en vuelo. Volver al
@@ -733,16 +789,16 @@ class SyncOutbox @Inject constructor(
 
     /**
      * 🔴 EL PAYLOAD QUE SALE AL SERVIDOR: el de disco, con la caja de la venta TRADUCIDA al id del servidor
-     * (`CashDrawerRepository.idDeCajaParaElServidor`). Una caja local sin alias se QUITA: nunca sale un id que el servidor no
-     * conoce, y sin el campo el intent sube como hoy. Lo de disco no cambia: la captura Q15 sigue siendo la original. Un intent
-     * sin caja sale tal cual.
+     * (`CashDrawerRepository.cajaDelCobroParaElServidor`): el alias, o la llave de su apertura si ésta sigue en la cola (salida A,
+     * el SERVIDOR la resuelve); con la apertura rechazada se QUITA y el intent sube como hoy. Lo de disco no cambia: la captura Q15
+     * sigue siendo la original. Un intent sin caja sale tal cual.
      */
     private fun payloadParaElCable(row: SyncIntentEntity): JsonObject {
         val payload = json.decodeFromString(JsonObject.serializer(), row.payloadJson)
         val campo = com.avoqado.pos.cashdrawer.data.PendingCashSales.CAMPO_DE_LA_CAJA
         if ((row.type != SyncIntentTypes.PAY_CASH && row.type != SyncIntentTypes.OPEN_TABLE) || !payload.containsKey(campo)) return payload
         val traducida = (payload[campo] as? JsonPrimitive)?.takeIf { it.isString }?.content
-            ?.let { cajon.idDeCajaParaElServidor(it, row.venueId) }
+            ?.let { cajon.cajaDelCobroParaElServidor(it, row.venueId) }
             ?.takeIf { it.isNotBlank() && it.length <= 64 }
         return if (traducida == null) JsonObject(payload - campo) else JsonObject(payload + (campo to JsonPrimitive(traducida)))
     }
@@ -760,7 +816,9 @@ class SyncOutbox @Inject constructor(
                 ack.latestSeqFor(row.id,row.seq,row.venueId,venueId,sentDeviceId,currentDeviceId),ack.errorCode,ack.message,resultJson)
         } else if(row.type == SyncIntentTypes.PAY_CASH) {
             val evaluation = if(ack.isAcked) com.avoqado.pos.payment.data.ConciliacionDelCobro.evaluar(row.q15CaptureJson,row.venueId,row.id,
-                com.avoqado.pos.payment.data.CanalDelCobro.ACK,resultJson ?: "") else null
+                com.avoqado.pos.payment.data.CanalDelCobro.ACK,resultJson ?: "",
+                // Redondeo de efectivo: el ajuste firmado viaja en el payload del intento (el mismo que se mandó).
+                redondeoFirmadoCents = redondeoDelIntento(row.payloadJson)) else null
             dao.resolverCobroQ15(row.id,venueId,row.seq,if(ack.isAcked) SyncIntentEntity.STATUS_ACKED else SyncIntentEntity.STATUS_REJECTED,
                 ack.errorCode,ack.message,resultJson,evaluation?.motivo ?: if(!ack.isAcked) com.avoqado.pos.payment.data.ConciliacionDelCobro.RESULTADO_NO_COMPROBADO else null,
                 evaluation?.resultadoJson,System.currentTimeMillis())
@@ -782,6 +840,12 @@ class SyncOutbox @Inject constructor(
         if (ack.isAcked) avisosDeVentas.subio(row.venueId)
     }
 
+    /** El `cashRoundingCents` (entero con signo) del payload de un `PAY_CASH`; 0 si no trae o no se lee. */
+    private fun redondeoDelIntento(payloadJson: String): Int = runCatching {
+        (json.decodeFromString(JsonObject.serializer(), payloadJson)["cashRoundingCents"] as? JsonPrimitive)
+            ?.takeIf { !it.isString }?.content?.let { java.math.BigDecimal(it).intValueExact() }
+    }.getOrNull() ?: 0
+
     private suspend fun refreshCounts(venueId: String) {
         _pendingCount.value = dao.pendingCount(venueId)
         _rejectedCount.value = dao.rejectedCount(venueId)
@@ -796,12 +860,14 @@ class SyncOutbox @Inject constructor(
         val errorCode: String?,
         val message: String?,
         val createdAt: Long,
+        /** Lo que se mandó: de aquí sale de qué mesa es (hz:c17d3715:D1). */
+        val payloadJson: String = "",
     )
 
     suspend fun rejectedIntents(venueId: String): List<QuarantinedIntent> =
         // D5 · B3 (C3): el mismo «Liberar mesa» rechazado dos veces porque la mesa sigue debiendo se ve una vez: el más reciente.
         dao.rejectedIntents(venueId).distinctBy { if (it.esMesaConSaldo()) "CLEAR_TABLE|${it.payloadJson}" else it.id }.map {
-            QuarantinedIntent(it.id, it.type, it.errorCode, it.message, it.createdAt)
+            QuarantinedIntent(it.id, it.type, it.errorCode, it.message, it.createdAt, it.payloadJson)
         }
 
     /** El gerente resolvió el rechazo a mano y lo descarta de la cuarentena. */
@@ -816,18 +882,71 @@ class SyncOutbox @Inject constructor(
         if (fila?.type == SyncIntentTypes.ADD_ITEMS) cuentaDeLaRonda(fila.payloadJson)?.let { cuenta ->
             withContext(Dispatchers.IO) { tableDrafts.descartarRonda(venueId, cuenta, id) }
         }
-        dao.dismiss(id)
+        // hz:74e85c6b:D2: y ANTES que la fila, sus copias para la pantalla de cocina: sin la fila ya nadie sabe que esa ronda no existe
+        // y le llegaría tarde a la cocina.
+        if (fila?.type == SyncIntentTypes.ADD_ITEMS) {
+            resueltas += id // antes de borrar: la copia que se esté guardando ahora se borra sola ([seDioPorResuelta])
+            entregasKds?.borrarDeLaRonda(venueId, "round:$id:")
+        }
+        // Y un avance de cocina se esconde en vez de borrarse: la pantalla que lo guardó todavía no sabe que lo rechazaron (Codex código r3 #2).
+        if (fila?.type == SyncIntentTypes.KDS_ITEM_PROGRESS) dao.esconderAvance(id) else dao.dismiss(id)
         // D5 · B3 (C3): resolver el «Liberar mesa» que se ve resuelve también sus gemelos escondidos (misma mesa, mismo motivo).
         if (fila?.esMesaConSaldo() == true) dao.rejectedIntents(venueId)
             .filter { it.id != id && it.esMesaConSaldo() && it.payloadJson == fila.payloadJson }.forEach { dao.dismiss(it.id) }
         refreshCounts(venueId)
     }
 
+    // MARK: - hz:74e85c6b:D2: ¿la comanda atrasada todavía hace falta en la cocina?
+
+    /** Las rondas que se dieron por resueltas con la app abierta. En memoria basta: quien puede guardar tarde su copia vive en este proceso. */
+    private val resueltas = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /** ¿Ese folio es de una ronda rechazada que ya se dio por resuelta? */
+    fun seDioPorResuelta(sourceKey: String): Boolean = sourceKey.startsWith("round:") && sourceKey.split(':')[1] in resueltas
+
+    /**
+     * ¿Hay que mandarle [comanda] a la pantalla que no la recibió? No, si el SERVIDOR rechazó su ronda o si en este aparato se canceló su
+     * cuenta. Una que se separó no cuenta como cancelada aunque se cancele el resto: parte de la ronda vive en la otra. Ante la duda, sí:
+     * la cocina nunca ve menos que hoy, y la tarjeta dice que llegó tarde.
+     */
+    suspend fun sigueEnPie(venueId: String, comanda: com.avoqado.pos.core.data.lan.KdsComanda): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val ronda = comanda.sourceKey.split(':').takeIf { it.first() == "round" }?.getOrNull(1)?.let { dao.findForVenue(venueId, it) }
+            if (ronda?.status == SyncIntentEntity.STATUS_REJECTED) return@withContext false
+            val aparte = cuentaAparteDelAcuse(ronda?.resultJson?.let { json.decodeFromString(JsonObject.serializer(), it) })
+            val nombrada = if (aparte != null) listOf(aparte) else listOfNotNull(comanda.orderId, ronda?.let { cuentaDeLaRonda(it.payloadJson) })
+            // La abierta sin red se nombra con su id local; el borrador sabe cuál le dio el SERVIDOR.
+            val suya = nombrada.flatMap { listOf(it, tableDrafts.loadResolved(venueId, it).first) }.toSet()
+            fun esLaSuya(fila: IntentSinResolver) = cuentaDeLaRonda(fila.payloadJson)
+                ?.let { it in suya || tableDrafts.loadResolved(venueId, it).first in suya } == true
+            val (canceladas, separadas) = dao.canceladasYSeparadas(venueId).partition { it.type == "CANCEL_ORDER" }
+            canceladas.none(::esLaSuya) || separadas.any(::esLaSuya)
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: Exception) {
+            Log.w(TAG, "No se pudo revisar si ${comanda.sourceKey} sigue en pie; se manda: ${e.message}")
+            true
+        }
+    }
+
+    /**
+     * Lo que se canceló o se separó EN LÍNEA no pasa por la cola; sin anotarlo, nadie lo sabría al mandar una comanda atrasada. Es una
+     * fila ya confirmada: no sale, no cuenta como pendiente, no toca fotos y se limpia con las demás. El SERVIDOR ya dijo que sí, así que
+     * un tropiezo aquí sólo se registra.
+     */
+    suspend fun anotarHechoEnLinea(venueId: String, type: String, orderId: String) {
+        runCatching {
+            withContext(NonCancellable + Dispatchers.IO) {
+                dao.insertWithNextSeq(SyncIntentEntity(id = UUID.randomUUID().toString(), venueId = venueId, staffId = secureStorage.userId, seq = 0,
+                    type = type, payloadJson = JsonObject(mapOf("orderId" to JsonPrimitive(orderId))).toString(), status = SyncIntentEntity.STATUS_ACKED))
+            }
+        }.onFailure { Log.w(TAG, "No se pudo anotar $type hecho en línea: ${it.message}") }
+    }
+
     /** nac50984 (0199df): `result.cuentaAparte.orderId` del ACK de `ADD_ITEMS` (SERVIDOR #471), o null. */
     private fun cuentaAparteDelAcuse(result: JsonObject?): String? =
         ((result?.get("cuentaAparte") as? JsonObject)?.get("orderId") as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
 
-    /** La cuenta de una ronda encolada: `orderId` (mesa del servidor) o `localOrderId` (abierta sin red; el borrador sigue su alias). */
+    /** La cuenta de una operación encolada: `orderId` (mesa del servidor) o `localOrderId` (abierta sin red; el borrador sigue su alias). */
     private fun cuentaDeLaRonda(payloadJson: String): String? = runCatching {
         val payload = Json.parseToJsonElement(payloadJson) as JsonObject
         listOf("orderId", "localOrderId").firstNotNullOfOrNull { campo ->
@@ -856,13 +975,52 @@ class SyncOutbox @Inject constructor(
         resumirTrabajo(filas, conAlias(venueId, ids, filas.map { it.payloadJson }))
     }
 
+    /** hz:b7db38c8:D2: ¿a esta tablet le rechazaron algo de CUALQUIER cuenta que nadie ha revisado? «Liberar mesa» y las marcas de cocina no pesan en un saldo. */
+    suspend fun hayCambiosDeCuentaRechazados(venueId: String): Boolean = withContext(Dispatchers.IO) {
+        dao.sinResolver(venueId).any { it.status == SyncIntentEntity.STATUS_REJECTED && !it.type.noPesaEnLaCuenta() }
+    }
+
+    /**
+     * Ola 7 (Codex r11): ¿hay trabajo de la cola EN CAMINO (pendiente, en vuelo o retenido; no lo rechazado) que nombre esta cuenta, por
+     * cualquiera de [ids] o por el id local que la cola ya le mapeó? Entonces su Anular / Unir sale por la cola, detrás de él.
+     */
+    suspend fun trabajoEnCamino(venueId: String, ids: Set<String>): Boolean =
+        withContext(Dispatchers.IO) {
+            val filas = dao.sinResolver(venueId)
+            // Aquí la cocina sí cuenta, como siempre: Anular y Unir salen detrás de lo que tenga por subir.
+            resumirTrabajo(filas, conAlias(venueId, ids, filas.map { it.payloadJson }), conCocina = true).enCamino > 0
+        }
+
     /** D5 · B2a: las filas sin resolver de la orden con su id, y el importe de cada efectivo (ilegible ⇒ falla, nunca cero). */
     suspend fun filasSinResolverDeLaOrden(venueId: String, ids: Set<String>): List<FilaDeLaOrden> = withContext(Dispatchers.IO) {
         val filas = dao.filasSinResolver(venueId)
         val expanded = conAlias(venueId, ids, filas.map { it.payloadJson })
-        filas.filter { !it.type.liberaLaMesa() && tocaLaOrden(it.payloadJson, expanded) }.map {
-            FilaDeLaOrden(it.id, it.type, it.status, if (it.type == TIPO_PAGO_EN_EFECTIVO) importeDelEfectivo(it.payloadJson) else null)
+        filas.filter { !it.type.noPesaEnLaCuenta() && tocaLaOrden(it.payloadJson, expanded) }.map {
+            FilaDeLaOrden(it.id, it.type, it.status, if (it.type == TIPO_PAGO_EN_EFECTIVO) importeDelEfectivo(it.payloadJson) else null,
+                requiereRevision = it.q15Reason != null)
         }
+    }
+
+    /**
+     * hz:c17d3715:D1: de [cuentas], las que alguna operación sin resolver nombra. Cuentan también cocina y «Liberar mesa», que no pesan en
+     * el saldo pero sí salen en «Operaciones por revisar».
+     */
+    suspend fun conAlgoSinResolver(venueId: String, cuentas: Set<String>): Set<String> = withContext(Dispatchers.IO) {
+        val payloads = dao.sinResolver(venueId).map { it.payloadJson }
+        cuentas.filterTo(mutableSetOf()) { id -> conAlias(venueId, setOf(id), payloads).let { ids -> payloads.any { tocaLaOrden(it, ids) } } }
+    }
+
+    /**
+     * hz:a3cf9914:D15: los descuentos de la LISTA que la orden todavía tiene por subir, por la fila que los lleva (fila → descuento). El
+     * manual no cuenta (cada uno es otro) y lo rechazado tampoco: se puede volver a dar. Una fila ilegible se salta.
+     */
+    suspend fun descuentosEnLaCola(venueId: String, ids: Set<String>): Map<String, String> = withContext(Dispatchers.IO) {
+        val filas = dao.filasSinResolver(venueId).filter { it.type == "APPLY_DISCOUNT" && it.status != SyncIntentEntity.STATUS_REJECTED }
+        val expanded = conAlias(venueId, ids, filas.map { it.payloadJson })
+        filas.filter { tocaLaOrden(it.payloadJson, expanded) }.mapNotNull { fila ->
+            val descuento = runCatching { json.parseToJsonElement(fila.payloadJson).jsonObject["discountId"] as? JsonPrimitive }.getOrNull()
+            descuento?.takeIf { it.isString }?.let { fila.id to it.content }
+        }.toMap()
     }
 
     /**
@@ -872,43 +1030,88 @@ class SyncOutbox @Inject constructor(
     suspend fun filasDeLaOrdenDesde(venueId: String, ids: Set<String>, desdeSeq: Long): List<FilaDeLaOrden> = withContext(Dispatchers.IO) {
         val filas = dao.filasDesde(venueId, desdeSeq)
         val expanded = conAlias(venueId, ids, filas.map { it.payloadJson })
-        filas.filter { !it.type.liberaLaMesa() && tocaLaOrden(it.payloadJson, expanded) }.map {
+        filas.filter { !it.type.noPesaEnLaCuenta() && tocaLaOrden(it.payloadJson, expanded) }.map {
             FilaDeLaOrden(it.id, it.type, it.status, if (it.type == TIPO_PAGO_EN_EFECTIVO) importeDelEfectivo(it.payloadJson) else null, it.seq)
         }
     }
 
     /** D5 · B2b: la secuencia de la cola ahora; lo que se encole después tendrá una mayor. */
-    suspend fun secuenciaActual(): Long = withContext(Dispatchers.IO) { maxOf(dao.sequenceState() ?: 0L, dao.maxSeq()) }
-
-    private fun conAlias(venueId: String, ids: Set<String>, payloads: List<String>): Set<String> {
-        val expanded = ids.toMutableSet()
-        val localIds = payloads.mapNotNull { payloadJson ->
-            runCatching {
-                val payload = Json.parseToJsonElement(payloadJson) as? JsonObject
-                (payload?.get("localOrderId") as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
-            }.getOrNull()
-        }.toSet()
-        // OPEN puede estar confirmado y depurado mientras ADD conserva el id local.
-        for (local in localIds - ids) {
-            if (tableDrafts.loadResolved(venueId, local).first in ids) expanded += local
-        }
-        return expanded
+    /**
+     * Cuenta con nombre: los `OPEN_TABLE` de este aparato que todavía no suben. El selector de fichas no elige la ficha de una que siga viva
+     * (Arreglo #2; Codex r5 #3: sí la de una cuenta ya cobrada y soltada aquí), y el plano rearma con ellas la tarjeta que no alcanzó a
+     * guardarse si la app murió entre las dos escrituras (Codex r5 #5). Una fila ilegible se salta.
+     */
+    suspend fun aperturasPendientes(venueId: String): List<AperturaPendiente> = withContext(Dispatchers.IO) {
+        dao.pendingPayloads(venueId, SyncIntentTypes.OPEN_TABLE).mapNotNull { aperturaDe(it.payloadJson, it.createdAt, confirmada = false) }
     }
 
+    /**
+     * Codex r6 #5, r7 y r8 #3: TODAS las aperturas de ficha (con nombre) ya confirmadas después de la secuencia [desdeSeq] (la última que el
+     * plano vio resuelta), en orden de la cola, leídas por páginas de [PAGINA_DE_CONFIRMADAS] (sin un tope que esconda una cuenta viva).
+     * La tarjeta pudo no guardarse antes del acuse. Se purgan a los 7 días (`ACKED_TTL_MS`).
+     */
+    suspend fun aperturasConNombreConfirmadas(venueId: String, desdeSeq: Long): List<AperturaPendiente> = withContext(Dispatchers.IO) {
+        paginarPorSecuencia(desdeSeq, PAGINA_DE_CONFIRMADAS, { desde, tope -> dao.aperturasConNombreConfirmadas(venueId, desde, tope) }) { it.seq }
+            .mapNotNull { aperturaDe(it.payloadJson, it.createdAt, confirmada = true, it.seq) }
+    }
+
+    private fun aperturaDe(payloadJson: String, creadaEn: Long, confirmada: Boolean, seq: Long = 0): AperturaPendiente? = runCatching {
+        val p = json.parseToJsonElement(payloadJson) as JsonObject
+        fun texto(k: String) = (p[k] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
+        AperturaPendiente(tableId = texto("tableId")!!, localOrderId = texto("localOrderId"),
+            covers = (p["covers"] as? JsonPrimitive)?.content?.toIntOrNull(), nombre = texto("customerName"),
+            folio = texto("folioLocal"), mesero = texto("meseroNombre"), creadaEnMillis = creadaEn, confirmada = confirmada, seq = seq)
+    }.getOrNull()
+
+    suspend fun secuenciaActual(): Long = withContext(Dispatchers.IO) { maxOf(dao.sequenceState() ?: 0L, dao.maxSeq()) }
+
+    private fun conAlias(venueId: String, ids: Set<String>, payloads: List<String>): Set<String> =
+        expandirAlias(ids, payloads) { local -> tableDrafts.loadResolved(venueId, local).first }
+
     companion object {
-        internal fun resumirTrabajo(filas: List<IntentSinResolver>, ids: Set<String>): TrabajoSinResolver {
+        /**
+         * [ids] más los ids LOCALES de [payloads] que la cola ya ligó a alguno de ellos ([resolver]: local → id del servidor). Ola 8 (Codex
+         * r12 #2): no sólo `localOrderId`, también `sourceLocalOrderId` y cualquier otra referencia local (`…LocalOrderId`, anidada): una
+         * fusión encolada con su origen local cuenta como trabajo de esa cuenta aunque se la elija después por su id real.
+         * (OPEN puede estar confirmado y depurado mientras ADD o MERGE conservan el id local.)
+         */
+        internal fun expandirAlias(ids: Set<String>, payloads: List<String>, resolver: (String) -> String): Set<String> {
+            val expanded = ids.toMutableSet()
+            fun locales(value: JsonElement, out: MutableSet<String>) {
+                when (value) {
+                    is JsonObject -> value.forEach { (k, v) ->
+                        if ((k == "localOrderId" || k.endsWith("LocalOrderId")) && v is JsonPrimitive && v.isString && v.content.isNotBlank()) out += v.content
+                        else locales(v, out)
+                    }
+                    is JsonArray -> value.forEach { locales(it, out) }
+                    else -> {}
+                }
+            }
+            val localIds = mutableSetOf<String>()
+            payloads.forEach { runCatching { locales(Json.parseToJsonElement(it), localIds) } }
+            for (local in localIds - ids) {
+                if (resolver(local) in ids) expanded += local // un fallo de disco se propaga (nunca «la cuenta está limpia»)
+            }
+            return expanded
+        }
+
+        internal fun resumirTrabajo(filas: List<IntentSinResolver>, ids: Set<String>, conCocina: Boolean = false): TrabajoSinResolver {
             var intents = 0
             var rechazados = 0
             var cobrado = 0
+            var cobroRechazado = false
             val tipos = mutableSetOf<String>()
             for (fila in filas) {
-                if (fila.type.liberaLaMesa() || !tocaLaOrden(fila.payloadJson, ids)) continue
+                if ((if (conCocina) fila.type.liberaLaMesa() else fila.type.noPesaEnLaCuenta()) || !tocaLaOrden(fila.payloadJson, ids)) continue
                 intents++
-                if (fila.status == SyncIntentEntity.STATUS_REJECTED) rechazados++
+                if (fila.status == SyncIntentEntity.STATUS_REJECTED) {
+                    rechazados++
+                    if (fila.type == TIPO_PAGO_EN_EFECTIVO) cobroRechazado = true
+                }
                 tipos += fila.type
                 if (fila.type == TIPO_PAGO_EN_EFECTIVO) cobrado = Math.addExact(cobrado, importeDelEfectivo(fila.payloadJson))
             }
-            return TrabajoSinResolver(intents, rechazados, tipos, cobrado)
+            return TrabajoSinResolver(intents, rechazados, tipos, cobrado, cobroRechazado)
         }
 
         internal fun importeDelEfectivo(payloadJson: String): Int {
@@ -927,6 +1130,12 @@ class SyncOutbox @Inject constructor(
          */
         internal fun String.liberaLaMesa() = this == "CLEAR_TABLE"
 
+        /**
+         * hz:fa553db3:D1: las marcas de cocina («Liberar» un tiempo) nombran la cuenta pero no cambian lo que se debe. Contaban como
+         * «cambios sin sincronizar»: liberar sin internet, o que el SERVIDOR rechazara la liberación, dejaba la mesa sin poder cobrarse.
+         */
+        internal fun String.noPesaEnLaCuenta() = liberaLaMesa() || startsWith("KDS_")
+
         internal fun tocaLaOrden(payloadJson: String, ids: Set<String>): Boolean {
             fun contieneId(value: JsonElement): Boolean = when (value) {
                 is JsonObject -> value.values.any(::contieneId)
@@ -944,6 +1153,8 @@ class SyncOutbox @Inject constructor(
          */
         internal val TIPOS_QUE_NO_TOCAN_LA_FOTO = setOf(SyncIntentTypes.ADD_ITEMS, SyncIntentTypes.PAY_CASH,
             SyncIntentTypes.KDS_ITEM_PROGRESS, SyncIntentTypes.KDS_TICKET_MARK, "CLEAR_TABLE")
+        /** hz:ddfcd1d0:D5: lo que crea o cobra una venta. Una sucursal que no vende no lo encola. */
+        internal val TIPOS_DE_VENTA = setOf(SyncIntentTypes.OPEN_TABLE, SyncIntentTypes.ADD_ITEMS, SyncIntentTypes.PAY_CASH)
         /** El tipo de intent que MUEVE DINERO EN EFECTIVO. Espejo exacto del `SyncIntentType` del server. */
         internal const val TIPO_PAGO_EN_EFECTIVO = "PAY_CASH"
 
@@ -994,5 +1205,38 @@ class SyncOutbox @Inject constructor(
         internal const val REINTENTO_CORTO_MIN_MS = 15_000L
         internal const val REINTENTO_CORTO_MAX_MS = 60_000L
         private const val ACKED_TTL_MS = 7L * 24 * 60 * 60 * 1000
+    }
+}
+
+/**
+ * Un `OPEN_TABLE` de este aparato que todavía no sube ([SyncOutbox.aperturasPendientes]). [folio] y [mesero] sólo los lleva la apertura de
+ * una ficha, para rearmar su tarjeta en este aparato (el SERVIDOR no los lee).
+ */
+data class AperturaPendiente(
+    val tableId: String,
+    val localOrderId: String?,
+    val covers: Int? = null,
+    val nombre: String? = null,
+    val folio: String? = null,
+    val mesero: String? = null,
+    val creadaEnMillis: Long = 0,
+    /** Ya subió (`ACKED`): el SERVIDOR la conoce con el id al que el borrador liga [localOrderId]. */
+    val confirmada: Boolean = false,
+    /** La secuencia de la cola (sólo en las confirmadas: la marca de hasta dónde el plano ya las vio resueltas). */
+    val seq: Long = 0,
+)
+
+/** Codex r8 #3: cuántas aperturas confirmadas se leen por página. */
+internal const val PAGINA_DE_CONFIRMADAS = 50
+
+/** Lee [leer] por páginas de [pagina], en orden de secuencia, desde [desde] hasta que una página llega incompleta (todas, sin tope). */
+internal suspend fun <T> paginarPorSecuencia(desde: Long, pagina: Int, leer: suspend (Long, Int) -> List<T>, seqDe: (T) -> Long): List<T> {
+    val todas = mutableListOf<T>()
+    var cursor = desde
+    while (true) {
+        val filas = leer(cursor, pagina)
+        todas += filas
+        if (filas.size < pagina) return todas
+        cursor = seqDe(filas.last())
     }
 }

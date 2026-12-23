@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.local.database.PendingPaymentEntity
 import com.avoqado.pos.core.data.sync.SyncOutbox
+import com.avoqado.pos.core.data.network.RespuestaProhibida
 import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.payment.data.CortesiaPersistida
@@ -17,9 +18,12 @@ import com.avoqado.pos.reservations.domain.ReservationsCapability
 import com.avoqado.pos.reservations.domain.UndoNoShowTexts
 import com.avoqado.pos.reservations.presentation.undo.UndoNoShowFlow
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -46,7 +50,17 @@ class QuarantineViewModel @Inject constructor(
     private val cobrosParaSoporte: com.avoqado.pos.payment.data.CobrosParaSoporte? = null,
     /** D68 #5: el catálogo de tipos de pago guardado en el aparato. Default para las pruebas que construyen este ViewModel a mano. */
     private val tenderTypeRepository: com.avoqado.pos.payment.data.TenderTypeRepository? = null,
+    /** hz:c17d3715:D1: de qué mesa es cada operación rechazada. Default para las pruebas que construyen este ViewModel a mano. */
+    private val mesas: com.avoqado.pos.tables.data.TableServiceRepository? = null,
 ) : ViewModel() {
+
+    /** hz:c17d3715:D1: operación rechazada → «Mesa 5» o «Juan»; la que no se sabe no viene. */
+    private val _mesaDeCadaOperacion = MutableStateFlow<Map<String, String>>(emptyMap())
+    val mesaDeCadaOperacion: StateFlow<Map<String, String>> = _mesaDeCadaOperacion.asStateFlow()
+
+    /** «Mesa 5 · 22 dic, 17:41»: la mesa de su cuenta y cuándo se hizo. No dice si la cuenta sigue abierta. */
+    fun dondeYCuando(item: SyncOutbox.QuarantinedIntent, hora: String, mesas: Map<String, String> = mesaDeCadaOperacion.value): String =
+        listOfNotNull(mesas[item.id], hora).joinToString(" · ")
 
     /** D68 #5: para que «Cobros interrumpidos» diga «Cobro con Transferencia» y no «Cobro con otro tipo de pago». */
     val tiposDePago: StateFlow<List<com.avoqado.pos.payment.domain.TenderTypeOption>> =
@@ -311,6 +325,7 @@ class QuarantineViewModel @Inject constructor(
         val epoch = syncOutbox.contextoDeSesionQ15()
         viewModelScope.launch {
             val items = syncOutbox.rejectedIntents(venueId)
+            val mesasDeItems = mesas?.nombresDeOperaciones(venueId, items.associate { it.id to it.payloadJson }).orEmpty()
             // D63 (Codex r1 #1, r3 #2): también lo que el freno cuenta y nadie veía (filas viejas sin sucursal, cola sin captura).
             val failed = (paymentSyncService.failedPayments().filter { it.venueId == venueId || it.venueId.isBlank() } +
                 paymentSyncService.retenidasSinOtraVista()).distinctBy { it.id }
@@ -320,10 +335,20 @@ class QuarantineViewModel @Inject constructor(
             val deOtras = paymentSyncService.pendientesDeOtrasSucursales(venueId).map { CobroDeOtraSucursal(it, nombres[it.venueId]) }
             if (secureStorage.venueId != venueId || secureStorage.userId != actor ||
                 secureStorage.userRole != role || syncOutbox.contextoDeSesionQ15() != epoch) return@launch
+            _mesaDeCadaOperacion.value = mesasDeItems
             _items.value = items
             _failedPayments.value = failed
             _failedReservationActions.value = reservations
             _deOtrasSucursales.value = deOtras
+            // D6 · B (Codex A2 #7): el alta vieja de una clienta registrada sólo guardó su `customerId`; su nombre se lee de su
+            // ficha, en paralelo y con su propio tope. Codex A3 #11: DESPUÉS de enseñar la lista, para que una ficha lenta no
+            // esconda los cobros y las mesas por revisar.
+            val sinNombre = reservations.mapNotNull { altaDe(it) }
+                .filter { it.guestName.isNullOrBlank() && it.guestPhone.isNullOrBlank() }
+                .mapNotNull { it.customerId }.distinct().filter { !_nombresDeClientes.value.containsKey(it) }
+            kotlinx.coroutines.coroutineScope {
+                sinNombre.map { id -> async { id to reservationRepository.nombreDelCliente(id) } }.awaitAll()
+            }.forEach { (id, nombre) -> if (nombre != null) _nombresDeClientes.update { it + (id to nombre) } }
         }
     }
 
@@ -546,16 +571,74 @@ class QuarantineViewModel @Inject constructor(
      * deja a alguien sin lugar, y una cancelación que no llegó deja una mesa
      * bloqueada toda la noche.
      */
-    /** Lo que dijo el server, si lo dijo. Es más útil que cualquier guía nuestra. */
+    /**
+     * Lo que dijo el server, si lo dijo: es más útil que cualquier guía nuestra. D6 · A: una fila que nunca tuvo respuesta final
+     * la dejó la cola de una versión anterior, y ya no se manda.
+     */
     fun reservationRejectionReason(entry: PendingReservationActionEntity): String? =
-        entry.lastError?.takeIf { it.isNotBlank() }?.let { ServerErrorText.humanize(it) }
+        ReservationRepository.motivoDeRevision(entry)?.let {
+            if (entry.attemptCount < ReservationRepository.MAX_ATTEMPTS) it else ServerErrorText.humanize(it)
+        }
 
-    fun reservationResolutionHint(entry: PendingReservationActionEntity): String = when (entry.action) {
-        "CREATE" -> "La reserva NUNCA se creó en el sistema. Agéndala de nuevo antes de descartarla, o el cliente llegará sin lugar."
-        "CANCEL" -> "La cancelación no llegó: la reserva sigue ocupando el horario. Cancélala a mano para liberarlo."
-        "RESCHEDULE" -> "El cambio de horario no se aplicó. La reserva sigue en su hora original — reagéndala o avisa al cliente."
-        "NO_SHOW" -> "No quedó marcada como no presentado. Si aplica un cargo, revísalo antes de descartarla."
-        "CHECK_IN" -> "La llegada no quedó registrada. Márcala a mano si el cliente sí llegó."
+    fun reservationResolutionHint(entry: PendingReservationActionEntity): String = when {
+        // Codex A1 #6 y A2 #7: la versión anterior pudo mandar el alta y cerrarse antes de anotar el intento, y contaba como
+        // intento un tiempo agotado: ningún número de intentos prueba que no quedó. Repetirla a ciegas haría otra cita.
+        entry.action == "CREATE" -> "Pudo haberse creado: búscala en la agenda y, si no aparece, agéndala de nuevo."
+        // Se intentó sin respuesta final: pudo haber llegado. En una reserva, siempre (Codex A6 #4): la versión anterior pudo
+        // mandarla y cerrarse antes de anotar el intento, así que ni cero ni todos los intentos prueban que no llegó.
+        entry.action in accionesDeReserva || entry.attemptCount in 1 until ReservationRepository.MAX_ATTEMPTS ->
+            "Pudo haber llegado al servidor: revisa la reserva antes de repetirla."
+        else -> reservationResolutionHintPorAccion(entry)
+    }
+
+    private val accionesDeReserva = com.avoqado.pos.reservations.domain.ReservationAction.entries.map { it.name }.toSet()
+
+    /** customerId → nombre, leído en [load] para las altas viejas de clientas registradas (llega después de la lista). */
+    private val _nombresDeClientes = MutableStateFlow<Map<String, String>>(emptyMap())
+    val nombresDeClientes: StateFlow<Map<String, String>> = _nombresDeClientes.asStateFlow()
+
+    private fun altaDe(entry: PendingReservationActionEntity): com.avoqado.pos.reservations.data.model.CreateReservationRequest? =
+        if (entry.action != "CREATE") null else runCatching {
+            jsonDeFilas.decodeFromString(
+                com.avoqado.pos.reservations.data.model.CreateReservationRequest.serializer(),
+                entry.payloadJson ?: return null,
+            )
+        }.getOrNull()
+
+    /** Para quién y a qué hora era un alta vieja, para buscarla en la agenda. */
+    fun reservationRequestLine(entry: PendingReservationActionEntity, nombres: Map<String, String> = nombresDeClientes.value): String? {
+        val alta = altaDe(entry) ?: return null
+        val quien = alta.guestName?.takeIf { it.isNotBlank() }
+            ?: alta.guestPhone?.takeIf { it.isNotBlank() }
+            ?: alta.customerId?.let { nombres[it] ?: "un cliente registrado" }
+        return listOfNotNull(quien, horaEnCadaZona(alta.startsAt)).takeIf { it.isNotEmpty() }?.joinToString(" · ", prefix = "Era para ")
+    }
+
+    /**
+     * Codex A2 #7: la fila vieja no guardó su sucursal. Si las sucursales del usuario están en una sola zona, su hora; si no, la
+     * hora en cada zona («10:00 en Centro o 11:00 en Cancún»), sin adivinar cuál era. La de la sucursal abierta va primero.
+     */
+    private fun horaEnCadaZona(startsAt: String): String? {
+        val instante = runCatching { java.time.Instant.parse(startsAt) }.getOrNull() ?: return null
+        val sucursales = secureStorage.venuesList
+        val activa = zonaDe(null) ?: com.avoqado.pos.core.util.VenueTimeZone.DEFAULT_TZ
+        val zonas = (
+            listOf(activa to (sucursales.firstOrNull { it.id == secureStorage.venueId }?.name ?: "esta sucursal")) +
+                sucursales.mapNotNull { v -> v.timezone?.takeIf { it.isNotBlank() }?.let { it to v.name } }
+            ).distinctBy { it.first }
+        val conFecha = java.time.format.DateTimeFormatter.ofPattern("dd/MM HH:mm")
+        val primera = com.avoqado.pos.core.util.VenueTimeZone.at(instante, activa)
+        if (zonas.size == 1) return primera.format(conFecha)
+        return zonas.joinToString(" o ") { (zona, nombre) ->
+            val t = com.avoqado.pos.core.util.VenueTimeZone.at(instante, zona)
+            val hora = if (zona == activa || t.toLocalDate() != primera.toLocalDate()) t.format(conFecha) else t.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
+            "$hora en $nombre"
+        }
+    }
+
+    private val jsonDeFilas = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; isLenient = true }
+
+    private fun reservationResolutionHintPorAccion(entry: PendingReservationActionEntity): String = when (entry.action) {
         // El texto del servidor (renglón de arriba) ya dice quién llegó, a qué hora y qué pasó; aquí sólo a dónde ir.
         com.avoqado.pos.kiosk.data.KioskTap.ACTION -> "Revisa la reserva en Reservaciones."
         // Asistencia verificada: si la alumna sí llegó, se marca a mano (cuenta «a mano por» quien la marque).
@@ -576,11 +659,13 @@ class QuarantineViewModel @Inject constructor(
         "APPLY_SERVICE_CHARGE" -> "Cargo por servicio"
         "COMP_ORDER" -> "Cortesía de cuenta"
         "UPDATE_DETAILS" -> "Editar detalles"
-        "CANCEL_ORDER" -> "Anular cuenta"
+        "CANCEL_ORDER" -> "Cancelar cuenta"
         "MOVE_ORDER" -> "Mover mesa"
+        "MERGE_ORDERS" -> "Unir cuentas"
         "ASSIGN_ORDER" -> "Asignar mesero"
         "CLEAR_TABLE" -> "Liberar mesa"
         "KDS_TICKET_MARK" -> "Marca de comanda en papel"
+        "KDS_ITEM_PROGRESS" -> "Avance de cocina"
         else -> type
     }
 
@@ -614,14 +699,16 @@ class QuarantineViewModel @Inject constructor(
         com.avoqado.pos.payment.domain.CancelacionDeCobro.ORDER_CANCEL_BLOCKED_BY_TERMINAL_CHARGE ->
             com.avoqado.pos.payment.domain.CancelacionDeCobro.COBRO_EN_CURSO_BLOQUEA_CUENTA
         "TABLE_OWNED_BY_OTHER" -> "Otro mesero ya trabajaba esta mesa. Revisa con él y vuelve a hacer la operación si aplica."
-        "FEATURE_LOCKED" -> "El plan del local no tiene esta función activa. Contacta a administración."
+        // Ola 4: Anular / Unir de la cola, rechazado porque la cuenta ya no estaba donde se eligió.
+        com.avoqado.pos.tables.domain.ORDER_MOVED -> com.avoqado.pos.tables.domain.CUENTA_CAMBIO_DE_LUGAR
+        "FEATURE_LOCKED" -> "El plan de la sucursal no tiene esta función activa. Contacta a administración."
         "ORDER_NOT_FOUND" -> "La orden ya no existe (pudo cancelarse). No requiere acción."
         "OUTCOME_UNKNOWN" -> "El servidor evitó repetirla porque su resultado quedó incierto. Revisa la cuenta y la caja antes de hacer cualquier corrección."
         "STALE_DEVICE_SEQUENCE" -> "El dispositivo detectó una numeración anterior. Revisa la cuenta y los cobros antes de repetir esta operación."
         else -> if (type == "PAY_CASH") {
             "El resultado de este pago no está confirmado. Conserva su folio y el efectivo registrado. No vuelvas a cobrar."
         } else {
-            "El server rechazó esta operación. Revísala y vuelve a hacerla manualmente si sigue aplicando."
+            "El servidor rechazó esta operación. Revísala y vuelve a hacerla manualmente si sigue aplicando."
         }
     }
 
@@ -655,6 +742,10 @@ class QuarantineViewModel @Inject constructor(
         return when {
         code == 401 ->
             "La sesión expiró. Inicia sesión de nuevo cuando no queden operaciones pendientes y vuelve a intentar."
+        // hz:ddfcd1d0:D5: llegó con las ventas apagadas. No es del puesto de nadie, y se recupera con «Reintentar».
+        code == 403 && error.indexOf('{').let { it >= 0 && RespuestaProhibida.esVentasApagadas(error.substring(it)) } ->
+            "La sucursal tenía las ventas apagadas y este cobro no se registró. Si aquí sí se vende, pide al dueño que " +
+                "prenda las ventas en el panel y después un gerente toca «Reintentar»."
         code == 403 ->
             "El empleado no tenía permiso para registrar este cobro. Un gerente debe revisar el rol y reintentarlo."
         code == 404 ->
@@ -679,5 +770,5 @@ data class CobroDeOtraSucursal(val cobro: PendingPaymentEntity, val sucursal: St
 
 /** D52: qué hacer con un cobro de otra sucursal. Sin botones: los permisos son por sucursal. PURA. */
 fun textoDeCobroDeOtraSucursal(sucursal: String?): String =
-    if (sucursal != null) "Es de $sucursal. Cambia a $sucursal para resolverla (Más › Cambiar de establecimiento)."
+    if (sucursal != null) "Es de $sucursal. Cambia a $sucursal para resolverla (Más › Sucursal)."
     else "Es de otra sucursal a la que esta sesión no tiene acceso: avisa a un gerente de esa sucursal."

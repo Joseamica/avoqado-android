@@ -1,5 +1,6 @@
 package com.avoqado.pos.articles.presentation.products
 
+import com.avoqado.pos.designsystem.components.AvoqadoDropdownMenu
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -23,8 +24,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.LocalOffer
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
+import com.avoqado.pos.designsystem.components.AvoqadoAlertDialog
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -53,7 +53,10 @@ import com.avoqado.pos.articles.data.model.ProductType
 import android.widget.Toast
 import androidx.compose.ui.platform.LocalContext
 import com.avoqado.pos.articles.data.AVISO_CATALOGO_GUARDADO
+import com.avoqado.pos.articles.presentation.AccionDeArticulos
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
+import com.avoqado.pos.articles.presentation.avisoDeListaNegada
+import com.avoqado.pos.articles.data.model.ArticleSection
 import com.avoqado.pos.designsystem.components.BotonDeMasAcciones
 import com.avoqado.pos.designsystem.components.clicDerecho
 import com.avoqado.pos.inventory.presentation.BandaDeAvisoDeConteo
@@ -66,11 +69,17 @@ import com.avoqado.pos.inventory.presentation.PriceLabelSheet
 
 @Composable
 fun ProductListView(viewModel: ArticlesViewModel) {
+    // hz:5fad4f26:D4: cada botón sale sólo si el SERVIDOR va a aceptar esa llamada.
+    val puedeCrear = viewModel.puede(AccionDeArticulos.CREAR_PRODUCTO)
+    val puedeEditar = viewModel.puede(AccionDeArticulos.EDITAR_PRODUCTO)
+    val puedeEliminar = viewModel.puede(AccionDeArticulos.ELIMINAR_PRODUCTO)
     val products by viewModel.products.collectAsState()
     val categories by viewModel.categories.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
     val vistaSinConexion by viewModel.vistaSinConexion.collectAsState()
+    // hz:5fad4f26:D7: si el servidor le negó la lista al puesto, se dice por qué en vez de una lista vacía.
+    val negada = ArticleSection.PRODUCTS in viewModel.listasNegadas.collectAsState().value
     val lastSaveSuccess by viewModel.lastSaveSuccess.collectAsState()
     val context = LocalContext.current
 
@@ -127,12 +136,12 @@ fun ProductListView(viewModel: ArticlesViewModel) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "Todos los artículos",
+                text = "Todos los productos",
                 style = if (denseListMode) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Spacer(modifier = Modifier.weight(1f))
-            Box(
+            if (puedeCrear) Box(
                 modifier = Modifier
                     .size(if (denseListMode) 34.dp else 36.dp)
                     .background(
@@ -144,7 +153,7 @@ fun ProductListView(viewModel: ArticlesViewModel) {
             ) {
                 Icon(
                     imageVector = Icons.Filled.Add,
-                    contentDescription = "Crear artículo",
+                    contentDescription = "Crear producto",
                     tint = MaterialTheme.colorScheme.onPrimary,
                     modifier = Modifier.size(if (denseListMode) 18.dp else 20.dp),
                 )
@@ -155,7 +164,7 @@ fun ProductListView(viewModel: ArticlesViewModel) {
         SearchPillField(
             query = searchQuery,
             onQueryChange = { viewModel.updateSearch(it) },
-            placeholder = "Buscar artículos...",
+            placeholder = "Buscar productos...",
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = contentHorizontalPadding, vertical = AvoqadoTheme.spacing.xs),
@@ -165,10 +174,11 @@ fun ProductListView(viewModel: ArticlesViewModel) {
         // MARK: - Content
         if (isLoading && products.isEmpty()) {
             AvoqadoLoadingState(
-                message = "Cargando artículos...",
+                message = "Cargando productos...",
                 compact = denseListMode,
             )
-        } else if (filteredProducts.isEmpty() && searchQuery.isNotBlank()) {
+        } else if (filteredProducts.isEmpty() && searchQuery.isNotBlank() && !negada) {
+            // Con la lista negada manda el aviso de abajo, no «No hay artículos» (Codex r1 de D7).
             // Empty state
             Box(
                 modifier = Modifier
@@ -187,13 +197,13 @@ fun ProductListView(viewModel: ArticlesViewModel) {
                         modifier = Modifier.size(48.dp),
                     )
                     Text(
-                        text = "No hay artículos",
+                        text = "No hay productos",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                         textAlign = TextAlign.Center,
                     )
-                    Text(
-                        text = "Crea tu primer artículo para empezar",
+                    if (puedeCrear) Text(
+                        text = "Crea tu primer producto para empezar",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
@@ -202,8 +212,8 @@ fun ProductListView(viewModel: ArticlesViewModel) {
             }
         } else {
             LazyColumn(modifier = Modifier.fillMaxSize()) {
-                // MARK: - Quick-add inline row
-                item {
+                // MARK: - Quick-add inline row (es un alta: sólo con permiso de crear, D4)
+                if (puedeCrear) item {
                     QuickAddRow(
                         name = quickAddName,
                         price = quickAddPrice,
@@ -239,6 +249,18 @@ fun ProductListView(viewModel: ArticlesViewModel) {
                     )
                 }
 
+                if (negada) item {
+                    Text(
+                        text = avisoDeListaNegada(ArticleSection.PRODUCTS, puedeCrear),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(AvoqadoTheme.spacing.xl),
+                    )
+                }
+
                 items(filteredProducts, key = { it.id }) { product ->
                     val category = categoryMap[product.categoryId]
                         ?: product.category
@@ -250,8 +272,8 @@ fun ProductListView(viewModel: ArticlesViewModel) {
                         rowVerticalPadding = rowVerticalPadding,
                         leadingVisualSize = leadingVisualSize,
                         onTap = { editingProduct = product },
-                        onEdit = { editingProduct = product },
-                        onDelete = { deletingProduct = product },
+                        onEdit = { editingProduct = product }.takeIf { puedeEditar },
+                        onDelete = { deletingProduct = product }.takeIf { puedeEliminar },
                         // Etiquetas de precio (PRO), con este artículo ya elegido.
                         onPrintLabel = { labelProductId = product.id },
                     )
@@ -262,10 +284,10 @@ fun ProductListView(viewModel: ArticlesViewModel) {
 
     // MARK: - Delete confirmation dialog
     deletingProduct?.let { product ->
-        AlertDialog(
+        AvoqadoAlertDialog(
             onDismissRequest = { deletingProduct = null },
             title = {
-                Text(text = "Eliminar artículo")
+                Text(text = "Eliminar producto")
             },
             text = {
                 Text(text = "Esta acción no se puede deshacer")
@@ -358,7 +380,7 @@ private fun QuickAddRow(
         Box(modifier = Modifier.weight(1f)) {
             if (name.isEmpty()) {
                 Text(
-                    text = "Nombre del artículo",
+                    text = "Nombre del producto",
                     style = nameStyle,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -421,8 +443,8 @@ private fun ProductRow(
     rowVerticalPadding: androidx.compose.ui.unit.Dp,
     leadingVisualSize: androidx.compose.ui.unit.Dp,
     onTap: () -> Unit,
-    onEdit: () -> Unit,
-    onDelete: () -> Unit,
+    onEdit: (() -> Unit)?,
+    onDelete: (() -> Unit)?,
     onPrintLabel: () -> Unit = {},
 ) {
     var showMenu by remember { mutableStateOf(false) }
@@ -483,11 +505,11 @@ private fun ProductRow(
                 textAlign = TextAlign.End,
             )
 
-            DropdownMenu(
+            AvoqadoDropdownMenu(
                 expanded = showMenu,
                 onDismissRequest = { showMenu = false },
             ) {
-                DropdownMenuItem(
+                if (onEdit != null) DropdownMenuItem(
                     text = { Text("Editar") },
                     onClick = {
                         showMenu = false
@@ -501,7 +523,7 @@ private fun ProductRow(
                         onPrintLabel()
                     },
                 )
-                DropdownMenuItem(
+                if (onDelete != null) DropdownMenuItem(
                     text = {
                         Text(
                             text = "Eliminar",

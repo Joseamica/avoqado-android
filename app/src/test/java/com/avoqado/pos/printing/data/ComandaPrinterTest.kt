@@ -112,6 +112,21 @@ class ComandaPrinterTest {
     }
 
     @Test
+    fun `resolve la comanda de una estacion hereda el ajuste de impresora generica de la guardada con su misma direccion`() {
+        // Codex r3, bloqueante 2: la misma china guardada en el aparato con el ajuste prendido y usada por una estación del panel.
+        every { printerService.heredaCorregirAcentosYQr(match { it.address in setOf("192.168.1.50", "AA:BB:CC:DD:EE:FF") }) } returns true
+
+        val red = comandaPrinter.resolve(plan("st_cocina", listOf(tacoLine)), config, orderNumber = "1", orderType = "En tienda")
+        val bt = comandaPrinter.resolve(plan("st_bt", listOf(tacoLine)), config, orderNumber = "1", orderType = "En tienda")
+        val otra = comandaPrinter.resolve(plan("st_barra", listOf(cervezaLine)), config, orderNumber = "1", orderType = "En tienda")
+
+        assertTrue(red.savedPrinter!!.corregirAcentosYQr)
+        assertTrue(bt.savedPrinter!!.corregirAcentosYQr)
+        // Sin guardada con el ajuste en esa dirección: como siempre.
+        assertFalse(otra.savedPrinter!!.corregirAcentosYQr)
+    }
+
+    @Test
     fun `resolve defaults to port 9100 when the printer address has none`() {
         val resolved = comandaPrinter.resolve(
             plan("st_barra", listOf(cervezaLine)),
@@ -570,6 +585,226 @@ class ComandaPrinterTest {
         )
 
         assertEquals("reimprimió las 2 copias en vez de la que faltaba", 1, copiasImpresas)
+    }
+
+    // MARK: - hz:d97109a2:D3: un negocio sin estaciones de cocina y con varias impresoras de cocina en la caja
+
+    private fun deCocina(id: String, automatica: Boolean = true) = SavedPrinter(
+        id = id, name = "Impresora $id", connectionType = "wifi", address = "10.0.0.$id", port = 9100,
+        roles = listOf(PrinterRole.KITCHEN.value), autoPrintKitchenTickets = automatica,
+    )
+
+    private fun guardadas(vararg impresoras: SavedPrinter) {
+        every { printerService.getPrinters(PrinterRole.KITCHEN) } returns impresoras.toList()
+        every { printerService.getDefaultPrinter(PrinterRole.KITCHEN) } returns impresoras.firstOrNull()
+    }
+
+    /** Las hojas que salen, por impresora; las de [truenan] no contestan. */
+    private fun papeles(vararg truenan: String): MutableList<Pair<String, KitchenTicketData>> {
+        val salieron = mutableListOf<Pair<String, KitchenTicketData>>()
+        coEvery { printerService.printKitchenTicket(any(), any()) } coAnswers {
+            val impresora = secondArg<SavedPrinter>()
+            if (impresora.id in truenan) throw RuntimeException("no contesta")
+            salieron += impresora.id to firstArg()
+        }
+        return salieron
+    }
+
+    private val sinRuta = plan(null, listOf(tacoLine))
+
+    @Test
+    fun `D3 sin estaciones la comanda sale en todas las impresoras de cocina y se titula COCINA`() = runTest {
+        guardadas(deCocina("1"), deCocina("2"))
+        val salieron = papeles()
+
+        val r = comandaPrinter.printComandas(listOf(sinRuta), PrintConfig(), "1234")
+
+        assertEquals(listOf("1", "2"), salieron.map { it.first })
+        // Sin nombre de estación el papel se titula «COCINA», como el del mostrador sin tiempos.
+        assertTrue(salieron.all { it.second.stationName == null })
+        assertEquals(2, r.attempted)
+        assertEquals(2, r.printed)
+    }
+
+    @Test
+    fun `D3 con una sola impresora de cocina el plan no cambia`() = runTest {
+        guardadas(deCocina("1"))
+        papeles("1")
+
+        val r = comandaPrinter.printComandas(listOf(sinRuta), PrintConfig(), "1234")
+
+        assertEquals(listOf(sinRuta), r.failedPlans)
+        assertEquals(listOf("Cocina"), r.failedStations)
+    }
+
+    @Test
+    fun `D3 una estacion sin comanda no cuenta como cocina`() = runTest {
+        guardadas(deCocina("1"), deCocina("2"))
+        val salieron = papeles()
+        val soloTienda = PrintConfig(stations = listOf(StationInfo(id = "t", name = "Tienda", sendsComanda = false)))
+
+        comandaPrinter.printComandas(listOf(sinRuta), soloTienda, "1234")
+
+        assertEquals(listOf("1", "2"), salieron.map { it.first })
+    }
+
+    /** Cada hoja lleva el pedido completo, o no se reparte (Codex r2 #1). */
+    @Test
+    fun `D3 si algo va a una estacion sin comanda no se reparte, como hasta hoy`() = runTest {
+        guardadas(deCocina("1"), deCocina("2"))
+        val salieron = papeles()
+        val soloTienda = PrintConfig(stations = listOf(StationInfo(id = "t", name = "Tienda", sendsComanda = false)))
+
+        comandaPrinter.printComandas(listOf(plan("t", listOf(tacoLine)), sinRuta), soloTienda, "1234")
+
+        assertEquals(listOf("1", "1"), salieron.map { it.first })
+    }
+
+    @Test
+    fun `D3 con estaciones lo sin ruta sigue saliendo en una sola y marcado`() = runTest {
+        guardadas(deCocina("1"), deCocina("2"))
+        val salieron = papeles()
+
+        comandaPrinter.printComandas(listOf(sinRuta), config, "1234")
+
+        assertEquals(listOf("1"), salieron.map { it.first })
+        assertEquals("SIN ESTACIÓN", salieron.single().second.stationName)
+    }
+
+    @Test
+    fun `D3 la que no imprime comandas sola no se agrega, y la primera sale como siempre`() = runTest {
+        guardadas(deCocina("1", automatica = false), deCocina("2"), deCocina("3", automatica = false))
+        val salieron = papeles()
+
+        comandaPrinter.printComandas(listOf(sinRuta), PrintConfig(), "1234")
+
+        assertEquals(listOf("1", "2"), salieron.map { it.first })
+    }
+
+    @Test
+    fun `D3 si una truena la otra si sale, se dice cual fallo y el reintento solo va a esa`() = runTest {
+        guardadas(deCocina("1"), deCocina("2"))
+        papeles("2")
+
+        val r = comandaPrinter.printComandas(listOf(sinRuta), PrintConfig(), "1234")
+
+        assertEquals(1, r.printed)
+        assertEquals(listOf("Impresora 2"), r.failedStations)
+
+        val segunda = papeles()
+        val r2 = comandaPrinter.printComandas(r.failedPlans, PrintConfig(), "1234", copiasPendientes = r.copiasPendientes)
+
+        assertEquals("la que ya salió no se repite", listOf("2"), segunda.map { it.first })
+        assertEquals(emptyList<TicketPlan>(), r2.failedPlans)
+    }
+
+    /** Codex r1 #1 de D6: la impresora tronó y la app ya aprendió su dirección nueva. Es el mismo aparato: el tiempo siguiente espera. */
+    @Test
+    fun `P1 D6 una impresora ocupada lo sigue estando aunque cambie de direccion o la use otra estacion`() = runTest {
+        guardadas(deCocina("1"))
+        papeles("1")
+        val caidas = comandaPrinter.printComandas(listOf(sinRuta), PrintConfig(), "1234").impresorasCaidas
+
+        for (misma in listOf(deCocina("1").copy(address = "10.0.0.77"), deCocina("1").copy(id = "otro registro"))) {
+            guardadas(misma)
+            val salieron = papeles()
+            val r = comandaPrinter.printComandas(listOf(sinRuta), PrintConfig(), "1234", ocupadas = caidas)
+            assertEquals(emptyList<String>(), salieron.map { it.first })
+            assertEquals(1, r.detenidos.size)
+        }
+        guardadas(deCocina("2"))
+        val salieron = papeles()
+        comandaPrinter.printComandas(listOf(sinRuta), PrintConfig(), "1234", ocupadas = caidas)
+        assertEquals("otro aparato no espera", listOf("2"), salieron.map { it.first })
+    }
+
+    @Test
+    fun `D3 si el panel agrega una estacion antes del reintento, la hoja sale en la que faltaba`() = runTest {
+        guardadas(deCocina("1"), deCocina("2"))
+        papeles("2")
+        val r = comandaPrinter.printComandas(listOf(sinRuta), PrintConfig(), "1234")
+
+        val segunda = papeles()
+        comandaPrinter.printComandas(r.failedPlans, config, "1234", copiasPendientes = r.copiasPendientes)
+
+        assertEquals(listOf("2"), segunda.map { it.first })
+    }
+
+    @Test
+    fun `D3 si la que falto ya se quito de la caja, sale una hoja en la primera de cocina`() = runTest {
+        guardadas(deCocina("1"), deCocina("2"))
+        papeles("2")
+        val r = comandaPrinter.printComandas(listOf(sinRuta), PrintConfig(), "1234")
+
+        guardadas(deCocina("1"), deCocina("3"))
+        val segunda = papeles()
+        comandaPrinter.printComandas(r.failedPlans, PrintConfig(), "1234", copiasPendientes = r.copiasPendientes)
+
+        assertEquals(listOf("1"), segunda.map { it.first })
+        // Codex r7 #2: la 1 ya tiene su hoja; ésta no puede parecer un pedido nuevo. La que ya dice «ATRASADA» se queda como está.
+        assertEquals(listOf("\u0001ATRASADA · era de otra impresora"), segunda.single().second.encabezado)
+        val conHora = listOf("\u0001ATRASADA · se pidió a las 14:07")
+        comandaPrinter.printComandas(r.failedPlans, PrintConfig(), "1234", copiasPendientes = r.copiasPendientes, encabezado = conHora)
+        assertEquals(conHora, segunda.last().second.encabezado)
+    }
+
+    /** hz:ffa5d034:D2 (Codex r6 #1 y r7 #1): la misma hoja se les debe a la 1 y a la 2, y al reabrir ya no están las mismas impresoras. */
+    @Test
+    fun `P1 la hoja de una impresora que quitaron sale una sola vez en la que le toca`() = runTest {
+        val seDebe = listOf("1", "2").map { sinRuta.copy(stationId = "impresora:$it") }
+        suspend fun salenCon(vararg quedan: String, truenan: Array<String> = emptyArray()): Pair<List<String>, List<String?>> {
+            guardadas(*quedan.map { deCocina(it) }.toTypedArray())
+            val salieron = papeles(*truenan)
+            val r = comandaPrinter.printComandas(seDebe, PrintConfig(), "1234")
+            return salieron.map { it.first } to r.failedPlans.map { it.stationId }
+        }
+
+        assertEquals("cada una la suya", listOf("1", "2") to emptyList<String?>(), salenCon("1", "2"))
+        assertEquals("la que queda, una vez", listOf("2") to emptyList<String?>(), salenCon("2"))
+        assertEquals("quitaron las dos y pusieron otra", listOf("3") to emptyList<String?>(), salenCon("3"))
+        assertEquals(
+            "la 1 cae en la 3, que no tenía hoja: no se pierde aunque la 2 siga apagada",
+            listOf("3") to listOf<String?>("impresora:2"), salenCon("3", "2", truenan = arrayOf("2")),
+        )
+    }
+
+    /** Codex r8 #2: sin ninguna impresora al empezar, la que dan de alta a medio intento espera al siguiente: no recibe las dos hojas. */
+    @Test
+    fun `P1 la impresora que llega a medio intento no recibe las hojas de las dos que quitaron`() = runTest {
+        every { printerService.getPrinters(PrinterRole.KITCHEN) } returns emptyList()
+        every { printerService.getDefaultPrinter(PrinterRole.KITCHEN) } returns deCocina("3")
+        val salieron = papeles()
+
+        val r = comandaPrinter.printComandas(listOf("1", "2").map { sinRuta.copy(stationId = "impresora:$it") }, PrintConfig(), "1234")
+
+        assertEquals(emptyList<String>(), salieron.map { it.first })
+        assertEquals("las dos se siguen debiendo", 2, r.skippedPlans.size)
+    }
+
+    /** Codex r7 #1: quitan la 2 mientras la 1 imprime. Lo que se decidió al empezar el intento se queda: la 1 no recibe dos. */
+    @Test
+    fun `P1 quitar una impresora a medio intento no le manda su hoja a la otra`() = runTest {
+        guardadas(deCocina("1"), deCocina("2"))
+        val salieron = mutableListOf<String>()
+        coEvery { printerService.printKitchenTicket(any(), any()) } coAnswers {
+            salieron += secondArg<SavedPrinter>().id
+            guardadas(deCocina("1"))
+        }
+
+        comandaPrinter.printComandas(listOf(sinRuta), PrintConfig(), "1234")
+
+        assertEquals(listOf("1", "2"), salieron)
+    }
+
+    /** Guardado en la libreta por la versión anterior: sin estación y con su copia pendiente. Actualizar no lo multiplica. */
+    @Test
+    fun `D3 un pendiente de la version anterior sigue pidiendo una sola hoja`() = runTest {
+        guardadas(deCocina("1"), deCocina("2"))
+        val salieron = papeles()
+
+        comandaPrinter.printComandas(listOf(sinRuta), PrintConfig(), "1234", copiasPendientes = mapOf(null to 1))
+
+        assertEquals(listOf("1"), salieron.map { it.first })
     }
 
     // MARK: - Etapa 3 del KDS (3.4): papel de RESPALDO de una estación «sólo pantalla»

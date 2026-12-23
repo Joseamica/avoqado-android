@@ -7,12 +7,18 @@ import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
 import com.avoqado.pos.cashdrawer.data.ComprobanteDeRetiro
 import com.avoqado.pos.cashdrawer.data.ComprobantesDeRetiroPorImprimir
 import com.avoqado.pos.cashdrawer.data.ResultadoDelRetiro
+import com.avoqado.pos.cashdrawer.data.model.CashDrawerEventEntity
+import com.avoqado.pos.cashdrawer.data.model.CashDrawerEventType
 import com.avoqado.pos.cashdrawer.esperarSuTrabajo
+import com.avoqado.pos.cashdrawer.llamadaFalsa
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.OverrideResult
 import com.avoqado.pos.core.data.network.PermissionOverrideRepository
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.core.util.ConnectivityMonitor
+import com.avoqado.pos.dactilar.DedoAPin
+import com.avoqado.pos.dactilar.DedoDePrueba
+import com.avoqado.pos.dactilar.DelDedo
 import com.avoqado.pos.printing.data.PrinterService
 import com.avoqado.pos.printing.data.model.PrinterRole
 import com.avoqado.pos.printing.data.model.SavedPrinter
@@ -91,10 +97,13 @@ class CashDrawerRetiroFlujoTest {
     private var impresoraFalla = false
     /** Sin impresora de recibos configurada, pero con la integrada del aparato (H10, caso B). */
     private var soloIntegrada = false
+    /** Si está puesta, la impresora no termina hasta que la prueba la abra: así un toque llega mientras el papel sale. */
+    @Volatile private var compuerta: CompletableDeferred<Unit>? = null
     private val printer = mockk<PrinterService>(relaxed = true).also {
         every { it.getDefaultPrinter(PrinterRole.RECEIPT) } answers { if (soloIntegrada) null else impresora }
         coEvery { it.getDefaultPrinterWithHardwareFallback(PrinterRole.RECEIPT) } answers { impresora }
         coEvery { it.sendPrintData(any(), any()) } coAnswers {
+            compuerta?.await()
             if (impresoraFalla) throw IOException("sin papel")
             papeles += String(firstArg<ByteArray>(), Charsets.ISO_8859_1)
         }
@@ -116,8 +125,8 @@ class CashDrawerRetiroFlujoTest {
         scope.cancel()
     }
 
-    private fun vm(comprobantes: ComprobantesDeRetiroPorImprimir = store) =
-        CashDrawerViewModel(repo, printer, roles, ajustes, red, override, comprobantes, storage).also { pantallas += it }
+    private fun vm(comprobantes: ComprobantesDeRetiroPorImprimir = store, dedoAPin: DedoAPin? = null) =
+        CashDrawerViewModel(repo, printer, roles, ajustes, red, override, comprobantes, storage, dedoAPin).also { pantallas += it }
 
     private fun gerente() { conPermiso = true; rol = "MANAGER"; nombre = "Daniel" }
 
@@ -367,7 +376,7 @@ class CashDrawerRetiroFlujoTest {
         assertEquals("Retiro registrado. Se subirá al servidor cuando vuelva la conexión.", vm.avisoDelRetiro.value)
         assertEquals(1, papeles.size)
         assertTrue("el nombre del teclado, aunque el servidor no contestó", papeles[0].contains("Daniel"))
-        coVerify { store.quitar(VENUE_ID, h.localId) }
+        coVerify { store.marcarImpreso(match { it.localId == h.localId }, any()) }
         vm.descartarAvisoDelRetiro()
         assertNull(vm.avisoDelRetiro.value)
     }
@@ -390,6 +399,7 @@ class CashDrawerRetiroFlujoTest {
         assertFalse("el texto técnico del servidor no llega a la pantalla: $error", error.contains("Permission '"))
         assertTrue(papeles.isEmpty())
         coVerify(exactly = 0) { store.quitar(any(), any()) }
+        coVerify(exactly = 0) { store.marcarImpreso(any(), any()) }
     }
 
     @Test
@@ -413,7 +423,7 @@ class CashDrawerRetiroFlujoTest {
 
     /** H10: el comprobante sólo se quita cuando el papel salió. Sin impresora o con error, se queda para la siguiente entrada a Caja. */
     @Test
-    fun `se quita el comprobante sólo si salió el papel`() {
+    fun `el comprobante deja de estar pendiente sólo si salió el papel`() {
         gerente()
         val vm = vm()
         vm.tocarRetiro()
@@ -421,7 +431,7 @@ class CashDrawerRetiroFlujoTest {
         vm.confirmarRetiro(500_000, "Bajada")
         coVerifyOrder {
             printer.sendPrintData(any(), any())
-            store.quitar(VENUE_ID, bien)
+            store.marcarImpreso(match { it.localId == bien }, any())
         }
         assertNull(vm.avisoDelRetiro.value)
 
@@ -429,7 +439,7 @@ class CashDrawerRetiroFlujoTest {
         vm.tocarRetiro()
         val falla = hoja(vm).localId
         vm.confirmarRetiro(500_000, "Bajada")
-        coVerify(exactly = 0) { store.quitar(VENUE_ID, falla) }
+        coVerify(exactly = 0) { store.marcarImpreso(match { it.localId == falla }, any()) }
         assertEquals("El retiro quedó registrado, pero no se imprimió el comprobante.", vm.avisoDelRetiro.value)
         vm.descartarAvisoDelRetiro()
 
@@ -437,8 +447,8 @@ class CashDrawerRetiroFlujoTest {
         vm.tocarRetiro()
         val sinImpresora = hoja(vm).localId
         vm.confirmarRetiro(500_000, "Bajada")
-        coVerify(exactly = 0) { store.quitar(VENUE_ID, sinImpresora) }
-        assertEquals("El retiro quedó registrado, pero no hay impresora de recibos en esta caja.", vm.avisoDelRetiro.value)
+        coVerify(exactly = 0) { store.marcarImpreso(match { it.localId == sinImpresora }, any()) }
+        assertEquals("El retiro quedó registrado, pero no hay impresora de tickets en esta caja.", vm.avisoDelRetiro.value)
     }
 
     /** H10: el papel que no salió (impresora apagada) sale al volver a Caja con la impresora buena, como REIMPRESIÓN, y entonces se quita. */
@@ -474,6 +484,53 @@ class CashDrawerRetiroFlujoTest {
         assertNull(vm.avisoDelRetiro.value)
     }
 
+    /**
+     * hz:45c542ef:D5: en una caja sin impresora la cajera se fue sin tocar «Entendido» y, horas después, al volver a Caja le salía
+     * otra vez «El retiro quedó registrado…» y creía que se había registrado otro retiro. El aviso de una visita no sale en la
+     * siguiente, y reintentar el papel sin impresora no vuelve a avisar: ya se le dijo al hacerlo. El papel sigue pendiente.
+     */
+    @Test
+    fun `al volver a Caja sin impresora no sale otra vez el aviso de un retiro viejo`() {
+        val real = almacenReal()
+        coEvery { repo.addPayOut(any(), any(), any(), any(), capture(comprobanteEnviado)) } coAnswers {
+            real.anotar(comprobanteEnviado.captured)
+            resultado
+        }
+        gerente()
+        impresora = null
+        val vm = vm(real)
+        vm.tocarRetiro()
+        val id = hoja(vm).localId
+        vm.confirmarRetiro(500_000, "Bajada")
+        vm.esperarSuTrabajo()
+        assertEquals("El retiro quedó registrado, pero no hay impresora de tickets en esta caja.", vm.avisoDelRetiro.value)
+
+        // Se fue a otra pantalla sin tocar «Entendido» y volvió a Caja.
+        vm.alEntrar()
+        vm.esperarSuTrabajo()
+
+        assertNull(vm.avisoDelRetiro.value)
+        runBlocking { assertEquals("el papel sigue pendiente", listOf(id), real.pendientes(VENUE_ID).map { it.localId }) }
+    }
+
+    /** hz:45c542ef:D5: si hay impresora y el papel viejo vuelve a fallar al entrar, el aviso dice CUÁL retiro, no «quedó registrado». */
+    @Test
+    fun `al volver a Caja con la impresora fallando el aviso nombra el retiro viejo`() {
+        val real = almacenReal()
+        runBlocking { real.anotar(comprobante(VENUE_ID, "loc-viejo", hizo = "Beatriz Luna", concepto = "Bajada vieja")) }
+        impresoraFalla = true
+        val vm = vm(real)
+
+        vm.alEntrar()
+        esperar("no salió el aviso") { vm.avisoDelRetiro.value != null }
+        vm.esperarSuTrabajo()
+
+        assertEquals(
+            "No salió el papel del retiro de \$1,200.00 de las 18:40 (Bajada vieja). Revisa la impresora: se vuelve a intentar al entrar a Caja.",
+            vm.avisoDelRetiro.value,
+        )
+    }
+
     /** H10 (caso B): sin impresora de recibos configurada, sale por la integrada del aparato, como los demás recibos. */
     @Test
     fun `sin impresora de recibos configurada usa la integrada del aparato`() {
@@ -487,7 +544,7 @@ class CashDrawerRetiroFlujoTest {
 
         assertEquals(1, papeles.size)
         assertNull(vm.avisoDelRetiro.value)
-        coVerify { store.quitar(VENUE_ID, id) }
+        coVerify { store.marcarImpreso(match { it.localId == id }, any()) }
     }
 
     /** H9: un comprobante cuyo retiro quedó RECHAZADO en la cola no se imprime al entrar a Caja: se quita. */
@@ -523,7 +580,7 @@ class CashDrawerRetiroFlujoTest {
         val cliente = mockk<okhttp3.OkHttpClient> {
             every { newCall(any()) } answers {
                 val peticion = firstArg<okhttp3.Request>()
-                mockk<okhttp3.Call> {
+                llamadaFalsa {
                     every { execute() } answers {
                         val r = payOut?.takeIf { peticion.url.encodedPath.endsWith("/pay-out") } ?: throw IOException("sin red")
                         okhttp3.Response.Builder().request(peticion).protocol(okhttp3.Protocol.HTTP_1_1).code(r.first).message("x")
@@ -563,7 +620,11 @@ class CashDrawerRetiroFlujoTest {
         vm.esperarSuTrabajo()
 
         coVerify(exactly = 1) { printer.sendPrintData(any(), any()) }
-        assertEquals("El retiro quedó registrado, pero no se imprimió el comprobante.", vm.avisoDelRetiro.value)
+        // hz:45c542ef:D5: el papel viejo que no sale nombra SU retiro, nunca «quedó registrado» (sonaba a uno nuevo).
+        assertEquals(
+            "No salió el papel del retiro de \$1,200.00 de las 18:40 (Bajada). Revisa la impresora: se vuelve a intentar al entrar a Caja.",
+            vm.avisoDelRetiro.value,
+        )
         runBlocking { assertEquals("los tres se quedan", 3, real.pendientes(VENUE_ID).size) }
     }
 
@@ -634,5 +695,191 @@ class CashDrawerRetiroFlujoTest {
             assertTrue(real.pendientes(VENUE_ID).isEmpty())
             assertEquals("el de otro negocio se queda", 1, real.pendientes("venue-otro").size)
         }
+    }
+
+    // MARK: - Reimprimir un retiro (La Galeterie, 27-nov)
+
+    private fun movimiento(id: String, tipo: CashDrawerEventType = CashDrawerEventType.PAY_OUT) = CashDrawerEventEntity(
+        id = id, sessionId = "caja-1", venueId = VENUE_ID, type = tipo.name, amountCents = 300_000, note = "Bajada",
+        staffId = "staff-luis", staffName = "Luis Garcia", createdAt = 1_795_000_000_000L,
+    )
+
+    /** Un retiro hecho aquí: imprime su papel y lo deja guardado en el almacén real. Devuelve su id local. */
+    private fun retiroImpreso(real: ComprobantesDeRetiroPorImprimir): Pair<CashDrawerViewModel, String> {
+        coEvery { repo.addPayOut(any(), any(), any(), any(), capture(comprobanteEnviado)) } coAnswers {
+            real.anotar(comprobanteEnviado.captured)
+            resultado
+        }
+        gerente()
+        val vm = vm(real)
+        vm.tocarRetiro()
+        val id = hoja(vm).localId
+        vm.confirmarRetiro(300_000, "Bajada")
+        vm.esperarSuTrabajo()
+        assertEquals(1, papeles.size)
+        return vm to id
+    }
+
+    @Test
+    fun `reimprimir saca el mismo papel guardado, con quien lo autorizo y la leyenda REIMPRESION`() {
+        val real = almacenReal()
+        val (vm, id) = retiroImpreso(real)
+
+        vm.reimprimirRetiro(movimiento(id))
+        esperar("no salió la reimpresión") { papeles.size == 2 }
+        vm.esperarSuTrabajo()
+
+        val papel = papeles[1]
+        assertTrue(papel.contains("REIMPRESI"))
+        assertTrue("el autorizador guardado", papel.contains("Autorizado por") && papel.contains("Daniel Ruiz"))
+        assertTrue("la caja donde se hizo", papel.contains("Caja 1"))
+        assertTrue(vm.retiroReimpreso.value)
+        assertNull(vm.avisoDelRetiro.value)
+        runBlocking { assertTrue("no vuelve a salir solo al entrar a Caja", real.pendientes(VENUE_ID).isEmpty()) }
+    }
+
+    @Test
+    fun `reimprimir encuentra el papel con el id que le dio el servidor`() {
+        val real = almacenReal()
+        val (vm, id) = retiroImpreso(real)
+        runBlocking { real.ligarAlServidor(VENUE_ID, id, "srv-retiro-1") } // la fila de Caja ya se llama como en el servidor
+
+        vm.reimprimirRetiro(movimiento("srv-retiro-1"))
+        esperar("no salió la reimpresión") { papeles.size == 2 }
+
+        assertTrue("usó el papel guardado", papeles[1].contains("Caja 1") && papeles[1].contains("Daniel Ruiz"))
+    }
+
+    @Test
+    fun `sin papel guardado se arma con el movimiento y no inventa quien lo autorizo`() {
+        val real = almacenReal()
+        val vm = vm(real)
+
+        vm.reimprimirRetiro(movimiento("srv-de-otra-caja"))
+        esperar("no salió la reimpresión") { papeles.size == 1 }
+
+        val papel = papeles[0]
+        assertTrue(papel.contains("REIMPRESI"))
+        assertTrue(papel.contains("Luis Garcia") && papel.contains("Bajada") && papel.contains("3,000.00"))
+        assertFalse("no se inventa", papel.contains("Autorizado por"))
+        runBlocking { assertTrue("no deja nada pendiente", real.pendientes(VENUE_ID).isEmpty()) }
+    }
+
+    @Test
+    fun `doble toque en Reimprimir saca un solo papel, y sólo los retiros se reimprimen`() {
+        val real = almacenReal()
+        val vm = vm(real)
+        // El papel no termina hasta abrir la compuerta: el segundo toque llega con el primero todavía imprimiendo,
+        // sin depender de qué tan rápido corra la máquina (antes fallaba a veces con la suite completa en paralelo).
+        compuerta = CompletableDeferred()
+
+        vm.reimprimirRetiro(movimiento("srv-1"))
+        vm.reimprimirRetiro(movimiento("srv-1"))
+        vm.reimprimirRetiro(movimiento("srv-2", CashDrawerEventType.PAY_IN))
+        compuerta?.complete(Unit)
+        esperar("no salió la reimpresión") { papeles.isNotEmpty() }
+        vm.esperarSuTrabajo()
+
+        assertEquals(1, papeles.size)
+        assertFalse(vm.reimprimiendoRetiro.value)
+    }
+
+    @Test
+    fun `si la reimpresion no sale se dice, sin festejar`() {
+        val vm = vm(almacenReal())
+        impresora = null
+        vm.reimprimirRetiro(movimiento("srv-1"))
+        esperar("sin aviso") { vm.avisoDelRetiro.value != null }
+        assertEquals("No se pudo reimprimir el retiro: no hay impresora de tickets en esta caja.", vm.avisoDelRetiro.value)
+
+        vm.descartarAvisoDelRetiro()
+        impresora = SavedPrinter(name = "Recibos", connectionType = "wifi", address = "10.0.0.9", port = 9100)
+        impresoraFalla = true
+        vm.reimprimirRetiro(movimiento("srv-1"))
+        esperar("sin aviso") { vm.avisoDelRetiro.value != null }
+        assertEquals("No se pudo reimprimir el retiro. Revisa la impresora y vuelve a intentarlo.", vm.avisoDelRetiro.value)
+        assertFalse(vm.retiroReimpreso.value)
+    }
+
+    // MARK: - El dedo en «Autorizar retiro» (hz:45c542ef:D1)
+
+    private val dedo = DedoDePrueba(VENUE_ID)
+    private val suMensaje = "No pude usar tu huella: escribe tu PIN"
+
+    /** El cajero confirma un retiro de $5,000.00 y el gerente pone su dedo (y, si es «Primera vez», teclea [pin]). */
+    private fun autorizarCon(pin: String, d: DelDedo, contesta: OverrideResult): Pair<CashDrawerViewModel, OverrideResult> {
+        coEvery { override.requestToken(any(), any(), any(), any(), any()) } returns contesta
+        val vm = vm(dedoAPin = dedo.dedoAPin)
+        vm.tocarRetiro()
+        vm.confirmarRetiro(500_000, "Bajada")
+        return vm to runBlocking { vm.teclearPinDelRetiro(pin, d) }
+    }
+
+    @Test
+    fun `PrimeraVez con el PIN de otra persona entra esa persona y no guarda`() {
+        val (_, r) = autorizarCon("5555", dedo.primeraVez(), OverrideResult.Granted("tok-1", "Otra persona", "sv-otra"))
+
+        assertTrue(r is OverrideResult.Granted)
+        coVerify { override.requestToken(VENUE_ID, "5555", "cash-drawer:pay-out", any(), null) }   // lo tecleado va sin huella
+        coVerify { repo.addPayOut(500_000, "Bajada", any(), "tok-1", any()) }
+        assertNull(dedo.guardado())
+    }
+
+    @Test
+    fun `PrimeraVez con su PIN guarda`() {
+        autorizarCon("1234", dedo.primeraVez(), OverrideResult.Granted("tok-1", "Persona", "sv-1"))
+
+        assertEquals("1234", dedo.guardado())
+    }
+
+    /** El aviso sale sin esperar la lista de la sucursal (que aquí no contesta nunca), y el retiro no sale. */
+    @Test
+    fun `MandarPin con HUELLA_PIN_VIEJO quita de la cajita y avisa`() {
+        val mandar = dedo.conPinGuardado("4321")
+
+        val (vm, r) = autorizarCon(mandar.pin, mandar, OverrideResult.Failed(suMensaje, DedoAPin.HUELLA_PIN_VIEJO))
+
+        assertEquals(OverrideResult.Failed(suMensaje, DedoAPin.HUELLA_PIN_VIEJO), r)
+        assertTrue("el teclado sigue abierto", vm.retiro.value is RetiroUi.PidiendoPin)
+        dedo.esperarQueSeQuite()
+        coVerify(timeout = 5_000) { dedo.sinc.pedirAhora(VENUE_ID, true) }
+        coVerify(exactly = 0) { repo.addPayOut(any(), any(), any(), any(), any()) }
+        dedo.soltarLaLista()
+    }
+
+    @Test
+    fun `401, 403, 429 y sin red no tocan la cajita`() {
+        val mandar = dedo.conPinGuardado("4321")
+        for (fallo in listOf(
+            OverrideResult.WrongPin,
+            OverrideResult.Insufficient,
+            OverrideResult.TooManyAttempts,
+            OverrideResult.Failed("Sin conexión"),
+        )) {
+            assertEquals(fallo, autorizarCon(mandar.pin, mandar, fallo).second)
+        }
+
+        assertEquals("4321", dedo.guardado())
+        coVerify(exactly = 0) { dedo.sinc.pedirAhora(any(), any()) }
+    }
+
+    @Test
+    fun `MandarPin manda la huella con su revisión, sin dedo el retiro pide el PIN como hoy`() {
+        coEvery { override.requestToken(any(), any(), any(), any(), any()) } returns OverrideResult.Granted("tok-1", "Daniel", "sv-9")
+        val vm = vm(dedoAPin = dedo.dedoAPin)
+        vm.tocarRetiro()
+        val h = hoja(vm)
+        vm.confirmarRetiro(500_000, "Bajada")
+        val mandar = dedo.conPinGuardado("1234")
+
+        runBlocking { vm.teclearPinDelRetiro(mandar.pin, mandar) }
+
+        coVerify { override.requestToken(VENUE_ID, "1234", "cash-drawer:pay-out", "pay-out:${h.localId}:500000", dedo.suHuella) }
+        val vm2 = vm()
+        vm2.tocarRetiro()
+        val h2 = hoja(vm2)
+        vm2.confirmarRetiro(600_000, "Otra")
+        runBlocking { vm2.teclearPinDelRetiro("1234") }
+        coVerify { override.requestToken(VENUE_ID, "1234", "cash-drawer:pay-out", "pay-out:${h2.localId}:600000", null) }
     }
 }

@@ -17,14 +17,18 @@ data class IntentSinResolver(
     @ColumnInfo(name = "payload_json") val payloadJson: String,
 )
 
+/** hz:74e85c6b:D2: lo que este aparato canceló o separó, en la cola o ya confirmado: decide si una comanda atrasada todavía se manda. */
+internal const val CANCELADAS_Y_SEPARADAS_SQL = "SELECT type, status, payload_json FROM pos_sync_intents WHERE venue_id = :venueId AND status != 'REJECTED' AND type IN ('CANCEL_ORDER','SPLIT_ORDER','SPLIT_BY_SEAT')"
+
 /** D5 · B2a: las mismas filas, con su id (la llave de la ronda o del cobro). */
-internal const val FILAS_SIN_RESOLVER_SQL = "SELECT id, type, status, payload_json FROM pos_sync_intents WHERE venue_id = :venueId AND status IN ('PENDING','HELD','REJECTED')"
+internal const val FILAS_SIN_RESOLVER_SQL = "SELECT id, type, status, payload_json, q15Reason FROM pos_sync_intents WHERE venue_id = :venueId AND status IN ('PENDING','HELD','REJECTED')"
 
 data class FilaSinResolver(
     @ColumnInfo(name = "id") val id: String,
     @ColumnInfo(name = "type") val type: String,
     @ColumnInfo(name = "status") val status: String,
     @ColumnInfo(name = "payload_json") val payloadJson: String,
+    val q15Reason: String? = null,
 )
 
 /** D5 · B2b: lo que la foto de una mesa necesita de la cola: lo posterior a ella (cualquier estado) y lo que sigue sin resolver. */
@@ -41,6 +45,19 @@ internal const val REJECTED_COUNT_SQL = "SELECT COUNT(*) FROM (SELECT 1 FROM pos
 /** El «Liberar mesa» rechazado porque la cuenta debe: sus gemelos (misma mesa, mismo motivo) se ven y se resuelven juntos. */
 internal fun SyncIntentEntity.esMesaConSaldo() =
     type == "CLEAR_TABLE" && errorCode == "BUSINESS_RULE" && message?.startsWith(RECHAZO_MESA_CON_SALDO) == true
+/**
+ * Cuenta con nombre (Codex r7, r8 #3): sólo las aperturas de ficha (`OPEN_TABLE` con `customerName`) ya confirmadas DESPUÉS de la secuencia
+ * [desdeSeq], en orden de la cola y por páginas de [tope]: quien lee pagina hasta agotarlas (`paginarPorSecuencia`), así ninguna se esconde.
+ */
+internal const val APERTURAS_CON_NOMBRE_CONFIRMADAS_SQL = "SELECT id, seq, payload_json, created_at FROM pos_sync_intents WHERE venue_id = :venueId AND status = 'ACKED' AND type = 'OPEN_TABLE' AND payload_json LIKE '%\"customerName\"%' AND seq > :desdeSeq ORDER BY seq ASC LIMIT :tope"
+
+data class AperturaConfirmadaFila(
+    @ColumnInfo(name = "id") val id: String,
+    @ColumnInfo(name = "seq") val seq: Long,
+    @ColumnInfo(name = "payload_json") val payloadJson: String,
+    @ColumnInfo(name = "created_at") val createdAt: Long,
+)
+
 internal const val FILAS_DESDE_SQL = "SELECT id, type, status, seq, payload_json FROM pos_sync_intents WHERE venue_id = :venueId AND (seq > :desde OR status IN ('PENDING','HELD','REJECTED'))"
 
 data class FilaConSecuencia(
@@ -111,6 +128,12 @@ data class SyncIntentEntity(
          * servidor nunca lo ve, y no cambia el esquema (`status` es texto).
          */
         const val STATUS_HELD = "HELD"
+
+        /**
+         * hz:74e85c6b:D2: un avance de cocina que el SERVIDOR rechazó y el gerente ya marcó resuelto. No se ve ni cuenta en ningún lado, pero a las
+         * pantallas que lo guardaron todavía hay que decirles que no ([SyncIntentDao.preparationStatuses]). Se limpia con lo ya confirmado. LOCAL.
+         */
+        const val STATUS_DISMISSED = "DISMISSED"
     }
 }
 
@@ -253,6 +276,8 @@ interface SyncIntentDao {
 
     @Query(INTENTS_SIN_RESOLVER_SQL)
     suspend fun sinResolver(venueId: String): List<IntentSinResolver>
+    @Query(CANCELADAS_Y_SEPARADAS_SQL)
+    suspend fun canceladasYSeparadas(venueId: String): List<IntentSinResolver>
     @Query(FILAS_SIN_RESOLVER_SQL)
     suspend fun filasSinResolver(venueId: String): List<FilaSinResolver>
     @Query(FILAS_DESDE_SQL)
@@ -262,6 +287,19 @@ interface SyncIntentDao {
     suspend fun preparationBefore(venueId: String, keys: List<String>): List<CachedPayloadEntity>
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun savePreparationSnapshots(snapshots: List<CachedPayloadEntity>)
+
+    /**
+     * D16 (hz:0c7658c1:D16): abrir una mesa sin red es UNA escritura. La fila `OPEN_TABLE` y la tarjeta del plano guardado
+     * ([tarjeta], `cached_payloads`) entran juntas o ninguna: si la app muere a la mitad, no queda una apertura en la cola con la
+     * mesa libre en el plano.
+     */
+    @androidx.room.Transaction
+    suspend fun insertWithNextSeqYTarjeta(entity: SyncIntentEntity, tarjeta: CachedPayloadEntity): Long {
+        require(entity.type == "OPEN_TABLE")
+        val seq = insertWithNextSeqTransactionQ16(entity)
+        savePreparationSnapshots(listOf(tarjeta))
+        return seq
+    }
 
     /** Intent and its optimistic progress survive together, including a process killed after the commit. */
     @androidx.room.Transaction
@@ -287,7 +325,10 @@ interface SyncIntentDao {
     }
 
     @Query("SELECT * FROM pos_sync_intents WHERE venue_id = :venueId AND id IN (:ids)")
-    suspend fun preparationStatuses(venueId: String, ids: List<String>): List<SyncIntentEntity>
+    suspend fun preparationStatusesSql(venueId: String, ids: List<String>): List<SyncIntentEntity>
+    /** Para la cocina, un rechazo marcado resuelto sigue siendo un rechazo. */
+    suspend fun preparationStatuses(venueId: String, ids: List<String>): List<SyncIntentEntity> = preparationStatusesSql(venueId, ids)
+        .map { if (it.status == SyncIntentEntity.STATUS_DISMISSED) it.copy(status = SyncIntentEntity.STATUS_REJECTED) else it }
     /** IGNORE: el mismo intent nunca se encola dos veces (dedup local). */
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertSqlQ16(entity: SyncIntentEntity): Long
@@ -325,8 +366,8 @@ interface SyncIntentDao {
     suspend fun pendingFifo(venueId: String, limit: Int = 50): List<SyncIntentEntity>
 
     /** Negotiated lanes share the global seq, but each keeps its own held/retry barrier. */
-    @Query("SELECT * FROM pos_sync_intents WHERE venue_id = :venueId AND status IN ('PENDING', 'HELD') AND ((:preparationLane = 1 AND type = 'KDS_ITEM_PROGRESS') OR (:preparationLane = 0 AND type != 'KDS_ITEM_PROGRESS')) ORDER BY seq ASC LIMIT :limit")
-    suspend fun pendingFifoLane(venueId: String, preparationLane: Boolean, limit: Int = 50): List<SyncIntentEntity>
+    @Query("SELECT * FROM pos_sync_intents WHERE venue_id = :venueId AND status IN ('PENDING', 'HELD') AND ((:preparationLane = 1 AND type = 'KDS_ITEM_PROGRESS') OR (:preparationLane = 0 AND type != 'KDS_ITEM_PROGRESS')) AND seq > :despuesDe ORDER BY seq ASC LIMIT :limit")
+    suspend fun pendingFifoLane(venueId: String, preparationLane: Boolean, limit: Int = 50, despuesDe: Long = -1): List<SyncIntentEntity>
 
     /** La ronda en vuelo falló por red: vuelve a la cola como un intent cualquiera. */
     @Query("UPDATE pos_sync_intents SET status = '${SyncIntentEntity.STATUS_PENDING}' WHERE id = :id AND status = '${SyncIntentEntity.STATUS_HELD}'")
@@ -366,6 +407,10 @@ interface SyncIntentDao {
     @Query("SELECT id, payload_json, created_at, q15Reason FROM pos_sync_intents WHERE venue_id = :venueId AND status = 'PENDING' AND type = :type")
     suspend fun pendingPayloads(venueId: String, type: String): List<SyncIntentPayload>
 
+    /** Cuenta con nombre (Codex r6 #5, r7): [APERTURAS_CON_NOMBRE_CONFIRMADAS_SQL]. */
+    @Query(APERTURAS_CON_NOMBRE_CONFIRMADAS_SQL)
+    suspend fun aperturasConNombreConfirmadas(venueId: String, desdeSeq: Long, tope: Int): List<AperturaConfirmadaFila>
+
     @Query(Q15_HISTORY_COUNT_SQL)
     fun observarRevisionesQ15(venueId:String,revisadas:Boolean,busqueda:String):kotlinx.coroutines.flow.Flow<Int>
 
@@ -380,6 +425,10 @@ interface SyncIntentDao {
     @Query(Q15_INTENT_DISMISS_SQL)
     suspend fun dismiss(id: String)
 
+    /** hz:74e85c6b:D2: lo mismo sobre un avance de cocina ([SyncIntentEntity.STATUS_DISMISSED]). */
+    @Query("UPDATE pos_sync_intents SET status = 'DISMISSED' WHERE id = :id AND status = 'REJECTED'")
+    suspend fun esconderAvance(id: String)
+
     /** El estado de UN intent, en vivo. Lo mira la pantalla de resultado de un cobro encolado. */
     @Query("SELECT status FROM pos_sync_intents WHERE id = :id")
     fun observarEstado(id: String): kotlinx.coroutines.flow.Flow<String?>
@@ -390,7 +439,7 @@ interface SyncIntentDao {
     @Query(RESOLVE_SYNC_INTENT_SQL)
     suspend fun resolve(id: String, status: String, errorCode: String?, message: String?, resultJson: String?)
 
-    /** ACKED viejos se limpian; PENDING/REJECTED jamás se borran automáticos. */
+    /** ACKED (y avances ya resueltos) viejos se limpian; PENDING/REJECTED jamás se borran automáticos. */
     @Query(Q15_INTENT_TTL_SQL)
     suspend fun deleteOldAcked(olderThan: Long)
 }

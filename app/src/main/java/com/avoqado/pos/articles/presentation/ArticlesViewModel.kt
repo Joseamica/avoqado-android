@@ -14,6 +14,8 @@ import com.avoqado.pos.articles.data.model.ProductOption
 import com.avoqado.pos.articles.data.model.ProductType
 import com.avoqado.pos.articles.data.model.RawMaterial
 import com.avoqado.pos.core.domain.PlanManager
+import com.avoqado.pos.core.domain.PlanTier
+import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.core.domain.refresh.RefreshGateFactory
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,6 +40,7 @@ class ArticlesViewModel @Inject constructor(
     private val repository: ArticlesRepository,
     private val planManager: PlanManager,
     refreshGateFactory: RefreshGateFactory,
+    private val roleManager: RoleManager,
 ) : ViewModel() {
 
     // MARK: - Refresco (spec estrategia-de-refresco)
@@ -60,6 +63,27 @@ class ArticlesViewModel @Inject constructor(
     /** Tier label required for promotions ("Pro") for badges/upsell copy. */
     val promotionsTierLabel: String
         get() = planManager.requiredTierLabel("PROMOTIONS") ?: "Pro"
+    val promotionsTier: PlanTier?
+        get() = planManager.requiredTier("PROMOTIONS")
+
+    // MARK: - Permisos por botón (hz:5fad4f26:D4)
+
+    /** ¿Se le ofrece este botón a quien está adentro? El permiso que el SERVIDOR pide en esa llamada ([AccionDeArticulos]). */
+    fun puede(accion: AccionDeArticulos): Boolean = roleManager.puedeEnArticulos(accion.permiso)
+
+    /** Las secciones donde le queda algo que hacer; las demás no se listan. */
+    fun seccionesVisibles(): List<ArticleSection> = AccionDeArticulos.seccionesVisibles(::puede)
+
+    /**
+     * El mismo candado en la acción, por si llega sin botón (una hoja que ya estaba abierta cuando cambió el permiso):
+     * no sale ninguna llamada, deja el motivo donde la hoja ya lo lee y contesta `false`. `true` = hay que detenerse.
+     */
+    private fun sinPermiso(accion: AccionDeArticulos, onResult: (Boolean) -> Unit = {}): Boolean {
+        if (puede(accion)) return false
+        repository.setError(accion.motivo)
+        onResult(false)
+        return true
+    }
 
     // MARK: - Expose repository flows
 
@@ -74,10 +98,13 @@ class ArticlesViewModel @Inject constructor(
     val errorMessage = repository.errorMessage
     /** Sin red, la lista es el catálogo guardado: la pantalla lo DICE (IVA por producto, plan 7). */
     val vistaSinConexion = repository.vistaSinConexion
+    /** D7: las listas que el servidor le negó al puesto; su sección lo dice ([avisoDeListaNegada]) en vez del aviso global. */
+    val listasNegadas = repository.listasNegadas
 
     // MARK: - Local state
 
-    private val _selectedSection = MutableStateFlow(ArticleSection.PRODUCTS)
+    /** Arranca en la primera sección que se le enseña (quien sólo administra descuentos no ve «Productos»). */
+    private val _selectedSection = MutableStateFlow(seccionesVisibles().firstOrNull() ?: ArticleSection.PRODUCTS)
     val selectedSection: StateFlow<ArticleSection> = _selectedSection.asStateFlow()
 
     private val _searchQuery = MutableStateFlow("")
@@ -147,19 +174,50 @@ class ArticlesViewModel @Inject constructor(
                 }
                 ArticleSection.COUPONS -> {
                     repository.fetchCoupons()
-                    repository.fetchDiscounts()
+                    siPuede(puedeLeerDescuentos) { repository.fetchDiscounts() }
                 }
                 ArticleSection.OPTIONS -> {
                     repository.fetchProductOptions()
                 }
                 ArticleSection.CREDIT_PACKS -> {
                     repository.fetchCreditPacks()
-                    repository.fetchProducts()
+                    siPuede(puedeLeerElMenu) { repository.fetchProducts() }
                 }
                 ArticleSection.UNITS -> {
                     // Built-in units are always available; no fetch needed
                 }
             }
+        }
+    }
+
+    /**
+     * hz:5fad4f26:D7: ¿quien está adentro puede leer el menú? Una sola regla en la app: [RoleManager.canReadMenu] (`menu:read`,
+     * lo que el SERVIDOR pide para listar productos y categorías). Un puesto a la medida puede crear descuentos sin él.
+     */
+    val puedeLeerElMenu: Boolean
+        get() = roleManager.canReadMenu
+
+    /** hz:5fad4f26:D7: ¿puede ver los descuentos (`discounts:read`)? El selector del cupón los necesita. */
+    val puedeLeerDescuentos: Boolean
+        get() = roleManager.puedeEnArticulos("discounts:read")
+
+    /**
+     * hz:5fad4f26:D7: la lista de un SELECTOR (los descuentos del cupón, los productos del paquete) se pide sólo con su permiso
+     * de lectura: sin él no sale la petición, así que no hay 403 ni aviso global; el selector dice por qué está vacío.
+     */
+    private suspend fun siPuede(puede: Boolean, carga: suspend () -> Result<Unit>): Result<Unit> =
+        if (puede) carga() else Result.success(Unit)
+
+    /**
+     * hz:5fad4f26:D7: los productos y categorías que la hoja de descuento ofrece para elegir. Sin [puedeLeerElMenu] no sale la
+     * petición (sin ella no hay 403). Con él van de fondo, como toda lectura de una lista de Artículos: si el servidor aun así
+     * dice que no (le quitaron el permiso después de entrar), su 403 no abre el aviso global encima de una hoja permitida.
+     */
+    fun cargarListasDelDescuento() {
+        if (!puedeLeerElMenu) return
+        viewModelScope.launch {
+            repository.fetchProducts()
+            repository.fetchCategories()
         }
     }
 
@@ -172,9 +230,9 @@ class ArticlesViewModel @Inject constructor(
         ArticleSection.CATEGORIES -> repository.fetchCategories()
         ArticleSection.MODIFIERS -> repository.fetchModifierGroups()
         ArticleSection.DISCOUNTS -> repository.fetchDiscounts()
-        ArticleSection.COUPONS -> combine(repository.fetchCoupons(), repository.fetchDiscounts())
+        ArticleSection.COUPONS -> combine(repository.fetchCoupons(), siPuede(puedeLeerDescuentos) { repository.fetchDiscounts() })
         ArticleSection.OPTIONS -> repository.fetchProductOptions()
-        ArticleSection.CREDIT_PACKS -> combine(repository.fetchCreditPacks(), repository.fetchProducts())
+        ArticleSection.CREDIT_PACKS -> combine(repository.fetchCreditPacks(), siPuede(puedeLeerElMenu) { repository.fetchProducts() })
         // Unidades integradas: no hay nada remoto que refrescar.
         ArticleSection.UNITS -> Result.success(Unit)
     }
@@ -186,8 +244,16 @@ class ArticlesViewModel @Inject constructor(
     private fun workInProgress(): Boolean = _isSaving.value
 
     fun autoRefresh() {
+        // hz:5fad4f26:D4: si entró otra persona («Cambiar usuario») u otra sucursal, las listas en memoria son de quien salió.
+        // Se vacían y se piden ya, sin esperar a que caduque el refresco anterior: si a quien entra el servidor le dice 403,
+        // ve la lista vacía y no la del anterior.
+        val cambioLaSesion = repository.vaciarSiCambioLaSesion()
+        val visibles = seccionesVisibles()
+        // Sin nada que administrar no se pide nada: la pantalla lo dice (Codex r2 de D4).
+        if (visibles.isEmpty()) return
+        if (_selectedSection.value !in visibles) _selectedSection.value = visibles.first()
         viewModelScope.launch {
-            gate.run(workInProgress = ::workInProgress, manual = false, block = ::refreshNow)
+            gate.run(workInProgress = ::workInProgress, manual = cambioLaSesion, block = ::refreshNow)
         }
     }
 
@@ -226,6 +292,7 @@ class ArticlesViewModel @Inject constructor(
         durationMinutes: Int? = null,
         onResult: (Boolean) -> Unit = {},
     ) {
+        if (sinPermiso(AccionDeArticulos.CREAR_PRODUCTO, onResult)) return
         viewModelScope.launch {
             _isSaving.value = true
             try {
@@ -251,7 +318,7 @@ class ArticlesViewModel @Inject constructor(
                 }.toString()
                 val success = repository.createProduct(payload)
                 Log.d(TAG, if (success) "✅ Product created" else "❌ Product creation failed")
-                if (success) _lastSaveSuccess.value = "¡Artículo creado!"
+                if (success) _lastSaveSuccess.value = "¡Producto creado!"
                 onResult(success)
                 if (!success && repository.errorMessage.value.isNullOrBlank()) {
                     repository.setError("No se pudo guardar. Intenta de nuevo.")
@@ -283,6 +350,7 @@ class ArticlesViewModel @Inject constructor(
         abiertaSinConexion: Boolean = false,
         onResult: (Boolean) -> Unit = {},
     ) {
+        if (sinPermiso(AccionDeArticulos.EDITAR_PRODUCTO, onResult)) return
         if (abiertaSinConexion) { repository.clearError(); onResult(false); return } // r2 R2-14: la ficha trae datos viejos (sin motivo viejo: la hoja lee errorMessage)
         viewModelScope.launch {
             _isSaving.value = true
@@ -307,7 +375,7 @@ class ArticlesViewModel @Inject constructor(
                 }.toString()
                 val success = repository.updateProduct(productId, payload)
                 Log.d(TAG, if (success) "✅ Product $productId updated" else "❌ Product update failed")
-                if (success) _lastSaveSuccess.value = "¡Artículo actualizado!"
+                if (success) _lastSaveSuccess.value = "¡Producto actualizado!"
                 onResult(success)
                 if (!success && repository.errorMessage.value.isNullOrBlank()) {
                     repository.setError("No se pudo guardar. Intenta de nuevo.")
@@ -319,9 +387,10 @@ class ArticlesViewModel @Inject constructor(
     }
 
     fun deleteProduct(productId: String) {
+        if (sinPermiso(AccionDeArticulos.ELIMINAR_PRODUCTO)) return
         viewModelScope.launch {
             val success = repository.deleteProduct(productId)
-            if (success) _lastSaveSuccess.value = "¡Artículo eliminado!"
+            if (success) _lastSaveSuccess.value = "¡Producto eliminado!"
         }
     }
 
@@ -333,6 +402,7 @@ class ArticlesViewModel @Inject constructor(
         color: String? = null,
         onResult: (Boolean) -> Unit = {},
     ) {
+        if (sinPermiso(AccionDeArticulos.CREAR_CATEGORIA, onResult)) return
         viewModelScope.launch {
             _isSaving.value = true
             try {
@@ -358,6 +428,7 @@ class ArticlesViewModel @Inject constructor(
         color: String? = null,
         onResult: (Boolean) -> Unit = {},
     ) {
+        if (sinPermiso(AccionDeArticulos.EDITAR_CATEGORIA, onResult)) return
         viewModelScope.launch {
             _isSaving.value = true
             try {
@@ -377,6 +448,7 @@ class ArticlesViewModel @Inject constructor(
     }
 
     fun deleteCategory(categoryId: String) {
+        if (sinPermiso(AccionDeArticulos.ELIMINAR_CATEGORIA)) return
         viewModelScope.launch {
             repository.deleteCategory(categoryId)
         }
@@ -393,6 +465,9 @@ class ArticlesViewModel @Inject constructor(
         modifiers: List<InlineModifier>,
         onResult: (Boolean) -> Unit = {},
     ) {
+        if (sinPermiso(AccionDeArticulos.CREAR_MODIFICADORES, onResult)) return
+        // Lo que el SERVIDOR rechazaría de una opción se revisa ANTES del primer envío: el grupo no queda a medias (Codex r2 de D4).
+        motivoDeOpcionInvalida(modifiers)?.let { repository.setError(it); onResult(false); return }
         viewModelScope.launch {
             _isSaving.value = true
             try {
@@ -431,25 +506,26 @@ class ArticlesViewModel @Inject constructor(
         originalModifiers: List<ArticleModifier>,
         currentModifiers: List<InlineModifier>,
         onModificadorCreado: (indice: Int, id: String) -> Unit = { _, _ -> },
+        /** hz:5fad4f26:D10: las opciones que el SERVIDOR no dejó quitar; la hoja las vuelve a enseñar. */
+        onSiguenActivas: (ids: List<String>) -> Unit = {},
         onResult: (Boolean) -> Unit = {},
     ) {
+        if (sinPermiso(AccionDeArticulos.EDITAR_MODIFICADORES, onResult)) return
+        // Lo que el SERVIDOR rechazaría de una opción se revisa ANTES del primer envío: el grupo no queda a medias (Codex r2 de D4).
+        motivoDeOpcionInvalida(currentModifiers)?.let { repository.setError(it); onResult(false); return }
+        // Y lo que rechazaría del grupo: las opciones ya se guardan antes que él (Codex r4 de D4).
+        motivoDeGrupoInvalido(name, allowMultiple, minSelections, maxSelections)?.let { repository.setError(it); onResult(false); return }
+        // Una opción nueva es otra llamada con otro permiso (`menu:create`): se revisa antes de tocar nada, para no dejar el
+        // nombre del grupo guardado y la opción rechazada (guardado a medias, Codex r1 de D3).
+        if (currentModifiers.any { it.id == null && !it.isDeleted } && sinPermiso(AccionDeArticulos.CREAR_MODIFICADORES, onResult)) return
         viewModelScope.launch {
             _isSaving.value = true
             val respaldo = "No se pudo guardar el grupo de modificadores. Intenta de nuevo."
             try {
                 repository.clearError()
-                // La caja exige ese mínimo y sólo ofrece las activas: quitar de más dejaría el producto imposible de agregar.
+                // hz:5fad4f26:D10: si quitar opciones deja el grupo sin vender lo decide el SERVIDOR al archivar (`minimoDelGrupo.ts`, que
+                // cuenta las que se repiten y la hoja no ve); su motivo se queda en la hoja. Contar filas aquí bloqueaba de más.
                 // Vacío no borra el mínimo: el PATCH omite el campo y el servidor conserva el que tenía.
-                val minimoGuardado = repository.modifierGroups.value.firstOrNull { it.id == groupId }?.minSelections
-                val minimo = if (required) minSelections ?: minimoGuardado ?: 1 else 0
-                val quedan = currentModifiers.count { !it.isDeleted }
-                val quitaAlguno = currentModifiers.any { it.isDeleted && it.id != null } ||
-                    originalModifiers.any { original -> currentModifiers.none { it.id == original.id } }
-                if (quitaAlguno && quedan < minimo) {
-                    repository.setError(textoFaltanOpciones(minimo))
-                    onResult(false)
-                    return@launch
-                }
                 // PATCH group metadata
                 val groupPayload = buildJsonObject {
                     put("name", name)
@@ -461,8 +537,11 @@ class ArticlesViewModel @Inject constructor(
                     if (allowMultiple) put("maxSelections", maxSelections)
                 }.toString()
                 // Se detiene en el primer paso rechazado: el repositorio ya dejó el motivo y la hoja se queda abierta.
-                val guardado = repository.updateModifierGroup(groupId, groupPayload) &&
-                    guardarModificadores(groupId, originalModifiers, currentModifiers, minimo, onModificadorCreado)
+                // Orden (Codex r3 de D4): primero las opciones, luego el grupo (nombre, mínimo) y al final archivar. Un corte a la
+                // mitad deja de más opciones, nunca un mínimo que las opciones vivas no alcanzan: la caja sigue pudiendo vender.
+                val guardado = guardarOpciones(groupId, currentModifiers, onModificadorCreado) &&
+                    repository.updateModifierGroup(groupId, groupPayload) &&
+                    archivarQuitadas(groupId, originalModifiers, currentModifiers, onSiguenActivas)
                 if (!guardado && repository.errorMessage.value.isNullOrBlank()) {
                     repository.setError(respaldo)
                 }
@@ -492,11 +571,9 @@ class ArticlesViewModel @Inject constructor(
      * se toca. Lo ya archivado o inexistente se salta. Archivar va al final: si un alta falla, el grupo no se queda sin la
      * opción que se iba a reemplazar.
      */
-    private suspend fun guardarModificadores(
+    private suspend fun guardarOpciones(
         groupId: String,
-        originalModifiers: List<ArticleModifier>,
         currentModifiers: List<InlineModifier>,
-        minimo: Int,
         onModificadorCreado: (indice: Int, id: String) -> Unit,
     ): Boolean {
         for ((indice, modifier) in currentModifiers.withIndex()) {
@@ -514,30 +591,69 @@ class ArticlesViewModel @Inject constructor(
                 onModificadorCreado(indice, idCreado)
             }
         }
+        return true
+    }
 
+    /** Archiva lo que la hoja quitó (ver [guardarOpciones]); va al final, después del grupo. */
+    private suspend fun archivarQuitadas(
+        groupId: String,
+        originalModifiers: List<ArticleModifier>,
+        currentModifiers: List<InlineModifier>,
+        onSiguenActivas: (List<String>) -> Unit,
+    ): Boolean {
         val listaViva = repository.modifierGroups.value.firstOrNull { it.id == groupId }?.modifiers
         val archivables = (listaViva ?: originalModifiers).filter { it.active != false }.map { it.id }.toSet()
         val seQuedan = currentModifiers.filterNot { it.isDeleted }.mapNotNull { it.id }.toSet()
         val quitados = (originalModifiers.map { it.id } + currentModifiers.filter { it.isDeleted }.mapNotNull { it.id }).distinct()
         val aArchivar = quitados.filter { it !in seQuedan && it in archivables }
-        // Otro aparato pudo apagar opciones con la hoja abierta: el mínimo se revisa otra vez con lo que hay ahora.
-        if (aArchivar.isNotEmpty() && listaViva != null && listaViva.count { it.active != false && it.id !in aArchivar } < minimo) {
-            repository.setError(textoFaltanOpciones(minimo))
-            return false
-        }
+        // El mínimo lo revisa el SERVIDOR en cada archivado, bajo el candado del grupo (también si otro aparato apagó opciones).
         val archivar = buildJsonObject { put("active", false) }.toString()
         for (id in aArchivar) {
-            if (!repository.updateModifier(groupId, id, archivar)) return false
+            if (!repository.updateModifier(groupId, id, archivar)) {
+                return avisarQueSiguen(groupId, aArchivar, originalModifiers, currentModifiers, onSiguenActivas)
+            }
         }
         return true
     }
 
-    private fun textoFaltanOpciones(minimo: Int): String {
-        val opciones = if (minimo == 1) "opción" else "opciones"
-        return "Este grupo es obligatorio y pide al menos $minimo $opciones. Déjalas o baja el mínimo antes de quitar esta."
+    /**
+     * hz:5fad4f26:D10 (Codex r1 #3): el SERVIDOR no dejó quitar una opción cuando lo demás de la hoja (nombre, precios, el grupo) ya se
+     * guardó. «No se pudo guardar» a secas mentía y la hoja la seguía escondiendo: se recarga el grupo, se le regresan a la hoja las que
+     * siguen activas y se dice qué sí se guardó y por qué siguen.
+     *
+     * Codex r2 #6: si la relectura dice que ya no queda ninguna activa (el archivado llegó y se perdió la respuesta), es un guardado
+     * completo: devuelve true y limpia el error del paso perdido.
+     */
+    private suspend fun avisarQueSiguen(
+        groupId: String,
+        aArchivar: List<String>,
+        originalModifiers: List<ArticleModifier>,
+        currentModifiers: List<InlineModifier>,
+        onSiguenActivas: (List<String>) -> Unit,
+    ): Boolean {
+        val motivo = repository.errorMessage.value.orEmpty()
+        // Sin la recarga (sin red) no se sabe: se dan por activas, como las deja el SERVIDOR al rechazar. hz:5fad4f26:D10 (Codex r3 #6):
+        // sólo cuenta ESTA relectura; si falló, la lista en memoria puede ser de una consulta anterior y no confirma nada.
+        val releido = repository.fetchModifierGroups().isSuccess
+        val vivas = repository.modifierGroups.value.takeIf { releido }?.firstOrNull { it.id == groupId }?.modifiers
+        val siguen = aArchivar.filter { id -> vivas?.firstOrNull { it.id == id }?.active != false }
+        if (siguen.isEmpty()) {
+            repository.clearError()
+            return true
+        }
+        onSiguenActivas(siguen)
+        // Sin motivo del SERVIDOR (p. ej. se cortó la red) queda el texto propio de la hoja.
+        if (motivo.isBlank()) return false
+        val nombres = siguen.joinToString(", ") { id ->
+            "«${originalModifiers.firstOrNull { it.id == id }?.name ?: currentModifiers.firstOrNull { it.id == id }?.name ?: id}»"
+        }
+        val siguenActivas = if (siguen.size == 1) "sigue activa" else "siguen activas"
+        repository.setError("Se guardaron los demás cambios. $nombres $siguenActivas: $motivo")
+        return false
     }
 
     fun deleteModifierGroup(groupId: String) {
+        if (sinPermiso(AccionDeArticulos.ELIMINAR_MODIFICADORES)) return
         viewModelScope.launch {
             repository.deleteModifierGroup(groupId)
         }
@@ -555,7 +671,9 @@ class ArticlesViewModel @Inject constructor(
         inventoryMode: String? = null,
         quantityPerUnit: Double? = null,
         unit: String? = null,
+        onResult: (Boolean) -> Unit = {},
     ) {
+        if (sinPermiso(AccionDeArticulos.EDITAR_MODIFICADORES, onResult)) return
         viewModelScope.launch {
             _isSaving.value = true
             try {
@@ -577,6 +695,10 @@ class ArticlesViewModel @Inject constructor(
                 }.toString()
                 val success = repository.updateModifier(groupId, modifierId, payload)
                 Log.d(TAG, if (success) "✅ Modifier $modifierId updated" else "❌ Modifier update failed")
+                onResult(success)
+            } catch (e: Exception) {
+                Log.e(TAG, "❌ Modifier update failed: ${e.message}")
+                onResult(false)
             } finally {
                 _isSaving.value = false
             }
@@ -610,6 +732,7 @@ class ArticlesViewModel @Inject constructor(
         targetCategoryIds: List<String> = emptyList(),
         onResult: (Boolean) -> Unit = {},
     ) {
+        if (sinPermiso(AccionDeArticulos.CREAR_DESCUENTO, onResult)) return
         viewModelScope.launch {
             _isSaving.value = true
             try {
@@ -657,8 +780,15 @@ class ArticlesViewModel @Inject constructor(
         requiresApproval: Boolean,
         targetItemIds: List<String> = emptyList(),
         targetCategoryIds: List<String> = emptyList(),
+        /**
+         * hz:5fad4f26:D7 (Codex r1): `false` si la persona no tocó el alcance ni su selección. Entonces no se mandan `scope` ni
+         * los ids: el servidor escribe lo que llega, y reenviar lo que había al abrir deshacía un cambio que el dueño hizo en
+         * el panel mientras tanto.
+         */
+        enviarAlcance: Boolean = true,
         onResult: (Boolean) -> Unit = {},
     ) {
+        if (sinPermiso(AccionDeArticulos.EDITAR_DESCUENTO, onResult)) return
         viewModelScope.launch {
             _isSaving.value = true
             try {
@@ -672,15 +802,15 @@ class ArticlesViewModel @Inject constructor(
                     put("name", name)
                     put("type", typeString)
                     put("value", resolvedValue)
-                    put("scope", scope.name)
+                    if (enviarAlcance) put("scope", scope.name)
                     put("active", active)
                     put("requiresApproval", requiresApproval)
-                    if (scope == DiscountScope.ITEM) {
+                    if (enviarAlcance && scope == DiscountScope.ITEM) {
                         putJsonArray("targetItemIds") {
                             targetItemIds.forEach { add(it) }
                         }
                     }
-                    if (scope == DiscountScope.CATEGORY) {
+                    if (enviarAlcance && scope == DiscountScope.CATEGORY) {
                         putJsonArray("targetCategoryIds") {
                             targetCategoryIds.forEach { add(it) }
                         }
@@ -697,6 +827,7 @@ class ArticlesViewModel @Inject constructor(
     }
 
     fun deleteDiscount(discountId: String) {
+        if (sinPermiso(AccionDeArticulos.ELIMINAR_DESCUENTO)) return
         viewModelScope.launch {
             repository.deleteDiscount(discountId)
         }
@@ -712,6 +843,7 @@ class ArticlesViewModel @Inject constructor(
         active: Boolean,
         onResult: (Boolean) -> Unit = {},
     ) {
+        if (sinPermiso(AccionDeArticulos.CREAR_CUPON, onResult)) return
         viewModelScope.launch {
             _isSaving.value = true
             try {
@@ -741,6 +873,7 @@ class ArticlesViewModel @Inject constructor(
         active: Boolean,
         onResult: (Boolean) -> Unit = {},
     ) {
+        if (sinPermiso(AccionDeArticulos.EDITAR_CUPON, onResult)) return
         viewModelScope.launch {
             _isSaving.value = true
             try {
@@ -763,6 +896,7 @@ class ArticlesViewModel @Inject constructor(
     }
 
     fun deleteCoupon(couponId: String) {
+        if (sinPermiso(AccionDeArticulos.ELIMINAR_CUPON)) return
         viewModelScope.launch {
             repository.deleteCoupon(couponId)
         }
@@ -780,6 +914,7 @@ class ArticlesViewModel @Inject constructor(
         items: List<CreditPackItemInput>,
         onResult: (Boolean) -> Unit = {},
     ) {
+        if (sinPermiso(AccionDeArticulos.CREAR_PAQUETE, onResult)) return
         viewModelScope.launch {
             _isSaving.value = true
             try {
@@ -814,6 +949,7 @@ class ArticlesViewModel @Inject constructor(
         items: List<CreditPackItemInput>?,
         onResult: (Boolean) -> Unit = {},
     ) {
+        if (sinPermiso(AccionDeArticulos.EDITAR_PAQUETE, onResult)) return
         viewModelScope.launch {
             _isSaving.value = true
             try {
@@ -839,6 +975,7 @@ class ArticlesViewModel @Inject constructor(
     }
 
     fun deleteCreditPack(packId: String) {
+        if (sinPermiso(AccionDeArticulos.ELIMINAR_PAQUETE)) return
         viewModelScope.launch {
             repository.deleteCreditPack(packId)
         }
@@ -851,6 +988,7 @@ class ArticlesViewModel @Inject constructor(
         values: List<String>,
         onSuccess: () -> Unit = {},
     ) {
+        if (sinPermiso(AccionDeArticulos.CAMBIAR_OPCIONES)) return
         viewModelScope.launch {
             _isSaving.value = true
             try {
@@ -876,6 +1014,7 @@ class ArticlesViewModel @Inject constructor(
     }
 
     fun deleteProductOption(optionId: String) {
+        if (sinPermiso(AccionDeArticulos.CAMBIAR_OPCIONES)) return
         viewModelScope.launch {
             repository.deleteProductOption(optionId)
         }
@@ -922,3 +1061,64 @@ internal fun renglonesSiCambiaron(
     actuales: List<ArticlesViewModel.CreditPackItemInput>,
 ): List<ArticlesViewModel.CreditPackItemInput>? =
     actuales.takeIf { it != leidos.orEmpty().map { r -> ArticlesViewModel.CreditPackItemInput(r.productId, r.quantity, r.unlimited) } }
+
+/**
+ * Lo que el SERVIDOR rechazaría de una opción de modificador (`CreateModifierSchema`: nombre, precio ≥ 0 en centavos), o `null`
+ * si todas pasan. Se revisa antes del primer envío: un rechazo a la mitad dejaba el grupo guardado a medias, p. ej. con el
+ * mínimo nuevo y sin la opción, y la caja ya no podía vender el producto (Codex r2 de D4). PURA.
+ */
+internal fun motivoDeOpcionInvalida(opciones: List<ArticlesViewModel.InlineModifier>): String? {
+    val mala = opciones.filterNot { it.isDeleted }
+        .firstOrNull { it.name.isBlank() || it.name.length > NOMBRE_DE_OPCION_MAX || it.price < 0 || !enCentavos(it.price) }
+        ?: return null
+    return when {
+        mala.name.isBlank() -> "Ponle nombre a cada opción o quítala."
+        mala.name.length > NOMBRE_DE_OPCION_MAX -> "El nombre de una opción puede tener máximo $NOMBRE_DE_OPCION_MAX letras."
+        mala.price < 0 -> "El precio de «${mala.name.trim()}» no puede ser negativo."
+        else -> "El precio de «${mala.name.trim()}» lleva máximo dos decimales."
+    }
+}
+
+/**
+ * Lo que el SERVIDOR rechazaría del grupo (`UpdateModifierGroupSchema`): nombre y máximo ≥ mínimo con selección múltiple. Se
+ * revisa antes del primer envío porque las opciones se guardan antes que el grupo (Codex r4 de D4). PURA.
+ */
+internal fun motivoDeGrupoInvalido(nombre: String, multiple: Boolean, minimo: Int?, maximo: Int?): String? = when {
+    nombre.isBlank() -> "Ponle nombre al grupo de modificadores."
+    nombre.length > NOMBRE_DE_OPCION_MAX -> "El nombre del grupo puede tener máximo $NOMBRE_DE_OPCION_MAX letras."
+    // Mínimo y máximo sólo viajan con selección múltiple (ver el PATCH de [ArticlesViewModel.updateModifierGroup]).
+    multiple && minimo != null && minimo < 0 -> "El mínimo de selecciones no puede ser negativo."
+    multiple && maximo != null && maximo < 1 -> "El máximo de selecciones debe ser al menos 1."
+    multiple && minimo != null && maximo != null && maximo < minimo -> "El máximo de selecciones debe ser mayor o igual al mínimo."
+    else -> null
+}
+
+/** El tope del SERVIDOR para el nombre de una opción y de un grupo (`menu.schema.ts`). */
+private const val NOMBRE_DE_OPCION_MAX = 255
+
+private fun enCentavos(precio: Double): Boolean = kotlin.math.abs(precio * 100 - kotlin.math.round(precio * 100)) < 1e-6
+
+/**
+ * hz:5fad4f26:D7: lo que dice una sección cuya lista el SERVIDOR le negó al puesto ([ArticlesViewModel.listasNegadas]), en vez
+ * de «No hay …» (sería mentira) y del aviso global. Si aun así puede crear, se lo dice. PURA.
+ */
+internal fun avisoDeListaNegada(seccion: ArticleSection, puedeCrear: Boolean): String {
+    val (lasCosas, crear) = when (seccion) {
+        ArticleSection.PRODUCTS -> "los productos" to "crear productos"
+        ArticleSection.CATEGORIES -> "las categorías" to "crear categorías"
+        ArticleSection.MODIFIERS -> "los modificadores" to "crear modificadores"
+        ArticleSection.DISCOUNTS -> "los descuentos" to "crear descuentos"
+        ArticleSection.COUPONS -> "los cupones" to "crear cupones"
+        ArticleSection.CREDIT_PACKS -> "los paquetes de crédito" to "crear paquetes de crédito"
+        ArticleSection.OPTIONS, ArticleSection.UNITS -> "esta lista" to "agregar"
+    }
+    return if (puedeCrear) "Tu puesto puede $crear pero no ver la lista." else "Tu puesto no puede ver $lasCosas."
+}
+
+/**
+ * hz:5fad4f26:D7 (Codex r1): ¿un selector tiene su lista? Con el permiso de lectura que guardó el POS Y sin un «no» del
+ * servidor para esas [listas] ([ArticlesViewModel.listasNegadas]): si el permiso guardado quedó viejo, el selector se porta
+ * igual que sin permiso, con el mismo texto. PURA.
+ */
+internal fun selectorDisponible(permisoLocal: Boolean, negadas: Set<ArticleSection>, vararg listas: ArticleSection): Boolean =
+    permisoLocal && listas.none { it in negadas }

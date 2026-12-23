@@ -37,7 +37,7 @@ class ComprobanteDeMermaTest {
         assertTrue(t.contains("Folio 3F9C2C1E"))
         assertTrue(t.contains("23/09/2026 09:30"))
         assertTrue(t.contains("Registró: Ana Pérez"))
-        assertTrue(t.contains("Artículo: Leche"))
+        assertTrue(t.contains("Producto o insumo: Leche"))
         assertTrue(t.contains("Cantidad: 2.5 L"))
         assertTrue(t.contains("Motivo: Se echó a perder"))
         assertTrue(t.contains("Nota: se cortó"))

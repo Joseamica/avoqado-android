@@ -30,7 +30,167 @@ class ExchangePaymentViewModelTest {
         every { storeCreditAvailable } returns kotlinx.coroutines.flow.MutableStateFlow<Boolean?>(true)
     }
     private val customers = mockk<com.avoqado.pos.customers.data.CustomersRepository>()
-    private fun vm()=ExchangePaymentViewModel(repo,store,secure,mockk(relaxed=true),drawer,mockk(relaxed=true),mockk(relaxed=true),mockk(relaxed=true),monitor,settings,customers)
+    private val terminal = mockk<com.avoqado.pos.payment.data.TerminalPaymentService>(relaxed=true)
+    private val printer = mockk<com.avoqado.pos.printing.data.PrinterService>(relaxed=true)
+    private val tenderFlow = kotlinx.coroutines.flow.MutableStateFlow<List<com.avoqado.pos.payment.domain.TenderTypeOption>>(emptyList())
+    private val tenders = mockk<com.avoqado.pos.payment.data.TenderTypeRepository> {
+        every { tenderTypes } returns tenderFlow
+        coEvery { refresh() } answers { tenderFlow.value }
+    }
+    private fun vm()=ExchangePaymentViewModel(repo,store,secure,mockk(relaxed=true),drawer,terminal,mockk(relaxed=true),printer,monitor,settings,customers,tenders)
+
+    private fun tender(id: String, name: String, base: String = "BANK_TRANSFER", revision: Int = 2) =
+        com.avoqado.pos.payment.domain.TenderTypeOption(id, revision, name, true, base, true, "MORE", 3)
+    private fun collectResult(method: String) = ExchangeResult("exchange", "COMPLETED", "original", "ORD-1", "new", "ORD-2", 1000, 1250,
+        250, ExchangeResultSettlement("COLLECT", method, 250), ExchangeResultLines(emptyList(), emptyList()))
+
+    @Test fun `D2 la diferencia se cobra con un tipo de pago del negocio y el ticket lo nombra`() {
+        tenderFlow.value = listOf(tender("t-transfer", "Transferencia"))
+        coEvery { store.load("venue", "payment") } returns null
+        coEvery { store.save(any()) } answers { firstArg<PendingExchange>() }
+        coEvery { store.remove(any()) } just Runs
+        var sentBody: String? = null
+        coEvery { repo.create(any(), "venue") } answers { sentBody = firstArg(); collectResult("TENDER") }
+        val vm = vm()
+        vm.open(Transaction("payment"))
+        val draft = ExchangeDraft("payment", emptyList(), emptyList(), ExchangeSettlementDraft("COLLECT", 250))
+        vm.begin(draft)
+        vm.choose(vm.options(draft).single { it.method == "TENDER" })
+        val settlement = Json.parseToJsonElement(requireNotNull(sentBody)).jsonObject.getValue("settlement").jsonObject
+        assertEquals("TENDER", settlement.getValue("method").jsonPrimitive.content)
+        assertEquals("t-transfer", settlement.getValue("tenderTypeId").jsonPrimitive.content)
+        assertEquals(2, settlement.getValue("tenderRevision").jsonPrimitive.int)
+        assertNull(settlement["cashDrawerSessionId"])
+        assertNull(settlement["terminalId"])
+        assertEquals(ExchangeSendPhase.COMPLETED, vm.state.value.phase)
+        coVerify(exactly = 0) { drawer.getOpenSession() }
+        val receipt = slot<com.avoqado.pos.printing.data.model.ReceiptData>()
+        coEvery { printer.manualPrintReceipt(capture(receipt)) } returns com.avoqado.pos.printing.data.PrinterService.PrintOutcome.Printed(1)
+        vm.print()
+        assertEquals("Transferencia", receipt.captured.exchange?.methodLabel)
+    }
+
+    @Test fun `D2 con tipos del negocio en la lista, la terminal sigue cobrando con tarjeta`() {
+        tenderFlow.value = listOf(tender("t-transfer", "Transferencia"))
+        coEvery { store.load("venue", "payment") } returns null
+        coEvery { store.save(any()) } answers { firstArg<PendingExchange>() }
+        coEvery { store.remove(any()) } just Runs
+        coEvery { terminal.fetchOnlineTerminals() } returns com.avoqado.pos.payment.data.TerminalListResult.Success(listOf(
+            com.avoqado.pos.payment.data.OnlineTerminal("T1", "Caja 1"), com.avoqado.pos.payment.data.OnlineTerminal("T2", "Caja 2")))
+        var sentBody: String? = null
+        coEvery { repo.create(any(), "venue") } answers { sentBody = firstArg(); collectResult("CARD_TERMINAL") }
+        val vm = vm()
+        vm.open(Transaction("payment"))
+        val draft = ExchangeDraft("payment", emptyList(), emptyList(), ExchangeSettlementDraft("COLLECT", 250))
+        vm.begin(draft)
+        vm.choose(vm.options(draft).single { it.method == "CARD_TERMINAL" })
+        vm.chooseTerminal("T2")
+        val settlement = Json.parseToJsonElement(requireNotNull(sentBody)).jsonObject.getValue("settlement").jsonObject
+        assertEquals("CARD_TERMINAL", settlement.getValue("method").jsonPrimitive.content)
+        assertEquals("T2", settlement.getValue("terminalId").jsonPrimitive.content)
+        assertNull(settlement["tenderTypeId"])
+    }
+
+    @Test fun `D2 un tipo que cambió bajo la hoja se manda como lo vio la cajera y el SERVIDOR decide`() {
+        tenderFlow.value = listOf(tender("t-vale", "Vale local", "OTHER", 1))
+        coEvery { store.load("venue", "payment") } returns null
+        coEvery { store.save(any()) } answers { firstArg<PendingExchange>() }
+        coEvery { store.remove(any()) } just Runs
+        var sentBody: String? = null
+        coEvery { repo.create(any(), "venue") } answers {
+            sentBody = firstArg(); throw ExchangeApiException(400, "VALIDATION_ERROR", "El tipo de pago cambió. Elige otra vez.")
+        }
+        val vm = vm()
+        vm.open(Transaction("payment"))
+        val draft = ExchangeDraft("payment", emptyList(), emptyList(), ExchangeSettlementDraft("COLLECT", 250))
+        vm.begin(draft)
+        val seen = vm.options(draft).single { it.method == "TENDER" }
+        // El dueño lo renombra o lo apaga con la pregunta de la tarjeta abierta: la cajera confirma y no se descarta en silencio.
+        tenderFlow.value = listOf(tender("t-vale", "Vale empresa", "OTHER", 2))
+        vm.choose(seen)
+        val settlement = Json.parseToJsonElement(requireNotNull(sentBody)).jsonObject.getValue("settlement").jsonObject
+        assertEquals(1, settlement.getValue("tenderRevision").jsonPrimitive.int)
+        assertEquals(ExchangeSendPhase.EDITING, vm.state.value.phase)
+        assertEquals("El tipo de pago cambió. Elige otra vez.", vm.state.value.message)
+    }
+
+    @Test fun `D2 un intento nuevo borra el aviso de sin conexión del anterior`() {
+        tenderFlow.value = listOf(tender("t-transfer", "Transferencia"))
+        coEvery { store.load("venue", "payment") } returns null
+        coEvery { store.save(any()) } answers { firstArg<PendingExchange>() }
+        coEvery { store.remove(any()) } just Runs
+        coEvery { repo.create(any(), "venue") } returns collectResult("TENDER")
+        val vm = vm()
+        vm.open(Transaction("payment"))
+        val draft = ExchangeDraft("payment", emptyList(), emptyList(), ExchangeSettlementDraft("COLLECT", 250))
+        vm.begin(draft)
+        val transfer = vm.options(draft).single { it.method == "TENDER" }
+        every { monitor.isOnline() } returns false
+        vm.choose(transfer)
+        assertEquals(TextosCambio.SIN_CONEXION, vm.message.value)
+        every { monitor.isOnline() } returns true
+        vm.choose(transfer)
+        assertEquals(ExchangeSendPhase.COMPLETED, vm.state.value.phase)
+        assertNull(vm.message.value)
+    }
+
+    @Test fun `D2 si el rechazo del tipo llega al reintentar, la hoja también trae la lista vigente`() {
+        val body = """{"staffId":"actor","settlement":{"kind":"COLLECT","method":"TENDER","expectedDifferenceCents":250,"tenderTypeId":"t-transfer","tenderRevision":1}}"""
+        coEvery { store.load("venue", "payment") } returns PendingExchange("venue", "payment", "ORD-1", "Ana", body, tenderLabel = "Transferencia")
+        coEvery { store.remove(any()) } just Runs
+        coEvery { repo.create(body, "venue") } throws ExchangeApiException(400, "VALIDATION_ERROR", "El tipo de pago cambió. Elige otra vez.")
+        val vm = vm()
+        vm.open(Transaction("payment"))
+        coVerify(exactly = 1) { tenders.refresh() }
+        vm.retry()
+        assertEquals(ExchangeSendPhase.EDITING, vm.state.value.phase)
+        coVerify(exactly = 2) { tenders.refresh() }
+    }
+
+    @Test fun `D2 si el SERVIDOR rechaza el tipo (editado o apagado), nada queda pendiente y la hoja trae la lista vigente`() {
+        tenderFlow.value = listOf(tender("t-transfer", "Transferencia", revision = 1))
+        coEvery { store.load("venue", "payment") } returns null
+        coEvery { store.save(any()) } answers { firstArg<PendingExchange>() }
+        coEvery { store.remove(any()) } just Runs
+        coEvery { repo.create(any(), "venue") } throws ExchangeApiException(400, "VALIDATION_ERROR", "El tipo de pago cambió. Elige otra vez.")
+        val vm = vm()
+        vm.open(Transaction("payment"))
+        val draft = ExchangeDraft("payment", emptyList(), emptyList(), ExchangeSettlementDraft("COLLECT", 250))
+        vm.begin(draft)
+        coVerify(exactly = 2) { tenders.refresh() }
+        vm.choose(vm.options(draft).single { it.method == "TENDER" })
+        assertEquals(ExchangeSendPhase.EDITING, vm.state.value.phase)
+        assertEquals("El tipo de pago cambió. Elige otra vez.", vm.state.value.message)
+        coVerify(exactly = 1) { store.remove(any()) }
+        coVerify(exactly = 3) { tenders.refresh() }
+    }
+
+    @Test fun `D2 una tarjeta del negocio pregunta antes si fue una terminal de Avoqado y la transferencia no`() {
+        tenderFlow.value = listOf(tender("t-credit", "Tarjeta de crédito", "CREDIT_CARD"), tender("t-transfer", "Transferencia"))
+        coEvery { store.load("venue", "payment") } returns null
+        val vm = vm()
+        vm.open(Transaction("payment"))
+        val draft = ExchangeDraft("payment", emptyList(), emptyList(), ExchangeSettlementDraft("COLLECT", 250))
+        assertEquals(mapOf("Tarjeta de crédito" to true, "Transferencia" to false),
+            vm.options(draft).filter { it.method == "TENDER" }.associate { it.label to it.askAvoqadoTerminal })
+    }
+
+    @Test fun `D2 si la app murió a media venta, el ticket del cambio recuperado nombra el tipo de pago`() {
+        // El dueño lo renombró o lo apagó mientras la app estaba cerrada: el ticket nombra lo que vio la cajera.
+        tenderFlow.value = listOf(tender("t-transfer", "Transferencia SPEI", revision = 3))
+        val body = """{"staffId":"actor","settlement":{"kind":"COLLECT","method":"TENDER","expectedDifferenceCents":250,"tenderTypeId":"t-transfer","tenderRevision":2}}"""
+        coEvery { store.load("venue", "payment") } returns PendingExchange("venue", "payment", "ORD-1", "Ana", body, tenderLabel = "Transferencia")
+        coEvery { store.remove(any()) } just Runs
+        coEvery { repo.create(body, "venue") } returns collectResult("TENDER")
+        val vm = vm()
+        vm.open(Transaction("payment"))
+        vm.retry()
+        assertEquals(ExchangeSendPhase.COMPLETED, vm.state.value.phase)
+        val receipt = slot<com.avoqado.pos.printing.data.model.ReceiptData>()
+        coEvery { printer.manualPrintReceipt(capture(receipt)) } returns com.avoqado.pos.printing.data.PrinterService.PrintOutcome.Printed(1)
+        vm.print()
+        assertEquals("Transferencia", receipt.captured.exchange?.methodLabel)
+    }
 
     @Test fun `cash collection and payout send with only a confirmed open drawer from this venue`() {
         val confirmed = CashDrawerSessionEntity("c123456789012345678901234", "venue", null, "actor", "Ana", 0L, 0)
@@ -72,6 +232,200 @@ class ExchangePaymentViewModelTest {
             assertNull(label, vm.message.value)
             coVerify(exactly = 1) { repo.create(any(), "venue") }
         }
+    }
+
+    /** Varias cajas (vc-r3 #1): el «Cambio» lleva la caja del aparato con que se ABRIÓ, aunque el sondeo lo mueva antes de confirmar. */
+    @Test fun `el cambio lleva la caja del aparato con que se abrio`() {
+        coEvery { store.load("venue", "payment") } returns null
+        coEvery { store.save(any()) } answers { firstArg<PendingExchange>() }
+        coEvery { store.remove(any()) } just Runs
+        var vigente: com.avoqado.pos.cashdrawer.data.CajaDelAparato? = com.avoqado.pos.cashdrawer.data.CajaDelAparato(id = "caja-barra", nombre = "Barra")
+        every { drawer.cajaDelAparato } returns { vigente }
+        val cuerpos = mutableListOf<String>()
+        coEvery { repo.create(any(), "venue") } answers {
+            cuerpos += firstArg<String>()
+            ExchangeResult("exchange", "COMPLETED", "original", "ORD-1", "new", "ORD-2", 1000, 1250, 250,
+                ExchangeResultSettlement("COLLECT", "CASH", 250), ExchangeResultLines(emptyList(), emptyList()))
+        }
+        val vm = vm()
+        vm.open(Transaction("payment", payoutOptions = listOf(com.avoqado.pos.transactions.data.model.PayoutOption("CASH", 1000, 1000, false))))
+        vigente = com.avoqado.pos.cashdrawer.data.CajaDelAparato(id = null, nombre = "Caja principal")
+        val draft = ExchangeDraft("payment", emptyList(), emptyList(), ExchangeSettlementDraft("COLLECT", 250L))
+        vm.begin(draft)
+        vm.choose(vm.options(draft).single { it.method == "CASH" })
+        assertEquals("caja-barra", Json.parseToJsonElement(cuerpos.single()).jsonObject["cajaDelCobro"]?.jsonPrimitive?.content)
+    }
+
+    // MARK: - Task 16: la puerta de la caja antes de COBRAR la diferencia
+
+    /**
+     * vc-r3-final #7: la puerta y el envío leen la MISMA caja, la congelada al abrir el Cambio (`cajaDelCambio`). Puerta real sobre el
+     * cajón falso: **CAJERA** abre el Cambio con el aparato en «Ninguna» → **DUEÑO** lo pasa a la principal, cerrada → ella cobra la
+     * diferencia en efectivo. Antes la puerta leía la caja de HOY y pedía abrir la principal, aunque el envío iba sin caja.
+     */
+    @Test fun `P1 la puerta del cambio decide con la caja con que se abrio y no con la de hoy`() {
+        val cuerpos = cobroDelCambio()
+        var vigente: com.avoqado.pos.cashdrawer.data.CajaDelAparato? = com.avoqado.pos.cashdrawer.data.CajaDelAparato(nombre = "Ninguna", ninguna = true)
+        every { drawer.cajaDelAparato } returns { vigente }
+        coEvery { drawer.sesionVigenteDeLaCaja(any()) } returns null
+        coEvery { drawer.sesionVigenteDelCobro(any()) } returns null
+        val roles = mockk<com.avoqado.pos.core.domain.RoleManager> { every { canManageCashDrawer } returns true }
+        val vm = vmConPuerta(com.avoqado.pos.cashdrawer.data.PuertaDelCobro(drawer, roles))
+        vm.open(Transaction("payment", payoutOptions = listOf(com.avoqado.pos.transactions.data.model.PayoutOption("CASH", 1000, 1000, false))))
+        vigente = com.avoqado.pos.cashdrawer.data.CajaDelAparato(id = null, nombre = "Caja principal")
+        val draft = ExchangeDraft("payment", emptyList(), emptyList(), ExchangeSettlementDraft("COLLECT", 250L))
+        vm.begin(draft)
+        vm.choose(vm.options(draft).single { it.method == "CASH" })
+        assertNull("no pide abrir una caja que no es la del cambio", vm.puertaDeLaCajaEnPantalla.value)
+        assertEquals("NINGUNA", Json.parseToJsonElement(cuerpos.single()).jsonObject["cajaDelCobro"]?.jsonPrimitive?.content)
+    }
+
+    /** P2: al revés. Se abrió con «Barra» y el aparato pasó a la principal; «Barra» está cerrada: avisa (abrir aquí abriría la de HOY). */
+    @Test fun `P2 si la caja del cambio ya no es la del aparato y esta cerrada avisa y no cobra`() {
+        val cuerpos = cobroDelCambio()
+        var vigente: com.avoqado.pos.cashdrawer.data.CajaDelAparato? = com.avoqado.pos.cashdrawer.data.CajaDelAparato(id = "caja-barra", nombre = "Barra")
+        every { drawer.cajaDelAparato } returns { vigente }
+        coEvery { drawer.sesionVigenteDeLaCaja(any()) } returns null
+        coEvery { drawer.sesionVigenteDeLaCaja(null) } returns "c123456789012345678901234"
+        val roles = mockk<com.avoqado.pos.core.domain.RoleManager> { every { canManageCashDrawer } returns true }
+        val vm = vmConPuerta(com.avoqado.pos.cashdrawer.data.PuertaDelCobro(drawer, roles))
+        vm.open(Transaction("payment", payoutOptions = listOf(com.avoqado.pos.transactions.data.model.PayoutOption("CASH", 1000, 1000, false))))
+        vigente = com.avoqado.pos.cashdrawer.data.CajaDelAparato(id = null, nombre = "Caja principal")
+        val draft = ExchangeDraft("payment", emptyList(), emptyList(), ExchangeSettlementDraft("COLLECT", 250L))
+        vm.begin(draft)
+        vm.choose(vm.options(draft).single { it.method == "CASH" })
+        assertTrue(vm.puertaDeLaCajaEnPantalla.value is com.avoqado.pos.cashdrawer.presentation.HojaDeAbrirCaja.Estado.Avisando)
+        assertTrue("no se mandó nada", cuerpos.isEmpty())
+    }
+
+    private fun conPuerta(decision: com.avoqado.pos.cashdrawer.domain.DecisionDeCaja) =
+        mockk<com.avoqado.pos.cashdrawer.data.PuertaDelCobro>().also { p ->
+            coEvery { p.revisar() } returns com.avoqado.pos.cashdrawer.data.PuertaDelCobro.Revision("PRINCIPAL", decision)
+            coEvery { p.revisar(any()) } returns com.avoqado.pos.cashdrawer.data.PuertaDelCobro.Revision("PRINCIPAL", decision)
+            coEvery { p.efectivoAntesDeAbrir() } returns null
+            coEvery { p.sesionDelCobro(any()) } returns "c123456789012345678901234"
+            coEvery { p.abrir(any()) } just Runs
+            coEvery { p.subirLaApertura() } just Runs
+            coEvery { p.aperturaEnElServidor(any()) } returns true
+        }
+
+    private fun vmConPuerta(p: com.avoqado.pos.cashdrawer.data.PuertaDelCobro) =
+        ExchangePaymentViewModel(repo,store,secure,mockk(relaxed=true),drawer,mockk(relaxed=true),mockk(relaxed=true),mockk(relaxed=true),monitor,settings,customers,tenders, p)
+
+    private fun cobroDelCambio(): MutableList<String> {
+        coEvery { store.load("venue", "payment") } returns null
+        coEvery { store.save(any()) } answers { firstArg<PendingExchange>() }
+        coEvery { store.remove(any()) } just Runs
+        val cuerpos = mutableListOf<String>()
+        coEvery { repo.create(any(), "venue") } answers {
+            cuerpos += firstArg<String>()
+            ExchangeResult("exchange", "COMPLETED", "original", "ORD-1", "new", "ORD-2", 1000, 1250, 250,
+                ExchangeResultSettlement("COLLECT", "CASH", 250), ExchangeResultLines(emptyList(), emptyList()))
+        }
+        return cuerpos
+    }
+
+    @Test fun `P1 cobrar la diferencia con la caja cerrada pide abrirla, no guarda nada y al abrir sigue sola`() {
+        val cuerpos = cobroDelCambio()
+        val puerta = conPuerta(com.avoqado.pos.cashdrawer.domain.DecisionDeCaja.PedirAbrir("Caja principal"))
+        val vm = vmConPuerta(puerta)
+        vm.open(Transaction("payment", payoutOptions = listOf(com.avoqado.pos.transactions.data.model.PayoutOption("CASH", 1000, 1000, false))))
+        val draft = ExchangeDraft("payment", emptyList(), emptyList(), ExchangeSettlementDraft("COLLECT", 250L))
+        vm.begin(draft)
+        val efectivo = vm.options(draft).single { it.method == "CASH" }
+        vm.choose(efectivo)
+        assertTrue(vm.puertaDeLaCajaEnPantalla.value is com.avoqado.pos.cashdrawer.presentation.HojaDeAbrirCaja.Estado.Pidiendo)
+        coVerify(exactly = 0) { store.save(any()) }
+        coVerify(exactly = 0) { repo.create(any(), any()) }
+        assertNotNull("el cambio sigue en la elección de pago", vm.draft.value)
+
+        // vc-r3-final #7: la puerta del Cambio revisa con la caja congelada (`revisar(caja)`).
+        coEvery { puerta.revisar(any()) } returns com.avoqado.pos.cashdrawer.data.PuertaDelCobro.Revision("PRINCIPAL", com.avoqado.pos.cashdrawer.domain.DecisionDeCaja.Pasa)
+        vm.abrirCajaDesdeElCambio(50_000)
+        coVerify(exactly = 1) { puerta.abrir(50_000) }
+        assertNull(vm.puertaDeLaCajaEnPantalla.value)
+        val settlement = Json.parseToJsonElement(cuerpos.single()).jsonObject.getValue("settlement").jsonObject
+        assertEquals("la gaveta de la caja con que se abrió el cambio", "c123456789012345678901234",
+            settlement["cashDrawerSessionId"]?.jsonPrimitive?.contentOrNull)
+    }
+
+    /**
+     * vc-r4 #2: el Cambio manda su efectivo DIRECTO al SERVIDOR, que deja fuera de toda caja un cambio sin gaveta. La CAJERA cambia
+     * una prenda de $300 por otra de $380 → abre «Caja principal» con $500 desde la hoja → la apertura no llega al SERVIDOR → no se
+     * manda el cambio de $80: le sale el aviso y el cambio sigue en la elección de pago. Cuando el SERVIDOR la confirma, el mismo
+     * «Efectivo» sí cobra.
+     */
+    @Test fun `P1 el cambio no cobra la diferencia hasta que el servidor confirma la apertura`() {
+        val cuerpos = cobroDelCambio()
+        val puerta = conPuerta(com.avoqado.pos.cashdrawer.domain.DecisionDeCaja.PedirAbrir("Caja principal"))
+        coEvery { puerta.aperturaEnElServidor(any()) } returns false
+        val vm = vmConPuerta(puerta)
+        vm.open(Transaction("payment", payoutOptions = listOf(com.avoqado.pos.transactions.data.model.PayoutOption("CASH", 30_000, 30_000, false))))
+        val draft = ExchangeDraft("payment", emptyList(), emptyList(), ExchangeSettlementDraft("COLLECT", 8_000L))
+        vm.begin(draft)
+        val efectivo = vm.options(draft).single { it.method == "CASH" }
+        vm.choose(efectivo)
+        coEvery { puerta.revisar(any()) } returns com.avoqado.pos.cashdrawer.data.PuertaDelCobro.Revision("PRINCIPAL", com.avoqado.pos.cashdrawer.domain.DecisionDeCaja.Pasa)
+
+        vm.abrirCajaDesdeElCambio(50_000)
+
+        coVerify(exactly = 1) { puerta.abrir(50_000) }
+        assertTrue("no se mandó el cambio de $80", cuerpos.isEmpty())
+        val aviso = vm.puertaDeLaCajaEnPantalla.value as com.avoqado.pos.cashdrawer.presentation.HojaDeAbrirCaja.Estado.Avisando
+        assertEquals(com.avoqado.pos.cashdrawer.presentation.HojaDeAbrirCaja.TEXTO_APERTURA_SIN_SERVIDOR, aviso.texto)
+        assertNotNull("el cambio sigue en la elección de pago", vm.draft.value)
+
+        // Vuelve a tocar «Efectivo» sin que el SERVIDOR conteste: tampoco sale.
+        vm.cerrarPuertaDeLaCaja()
+        vm.choose(efectivo)
+        assertTrue(cuerpos.isEmpty())
+        assertTrue(vm.puertaDeLaCajaEnPantalla.value is com.avoqado.pos.cashdrawer.presentation.HojaDeAbrirCaja.Estado.Avisando)
+
+        coEvery { puerta.aperturaEnElServidor(any()) } returns true
+        vm.cerrarPuertaDeLaCaja()
+        vm.choose(efectivo)
+        val settlement = Json.parseToJsonElement(cuerpos.single()).jsonObject.getValue("settlement").jsonObject
+        assertEquals("c123456789012345678901234", settlement["cashDrawerSessionId"]?.jsonPrimitive?.contentOrNull)
+    }
+
+    @Test fun `P1 cerrar la hoja del cambio no guarda ni manda nada`() {
+        cobroDelCambio()
+        val vm = vmConPuerta(conPuerta(com.avoqado.pos.cashdrawer.domain.DecisionDeCaja.AvisarCerrada("Caja principal")))
+        vm.open(Transaction("payment", payoutOptions = listOf(com.avoqado.pos.transactions.data.model.PayoutOption("CASH", 1000, 1000, false))))
+        val draft = ExchangeDraft("payment", emptyList(), emptyList(), ExchangeSettlementDraft("COLLECT", 250L))
+        vm.begin(draft)
+        vm.choose(vm.options(draft).single { it.method == "CASH" })
+        val aviso = vm.puertaDeLaCajaEnPantalla.value as com.avoqado.pos.cashdrawer.presentation.HojaDeAbrirCaja.Estado.Avisando
+        assertEquals("La caja «Caja principal» está cerrada. Pide a un gerente o a la cajera que la abra.", aviso.texto)
+        vm.cerrarPuertaDeLaCaja()
+        assertNull(vm.puertaDeLaCajaEnPantalla.value)
+        coVerify(exactly = 0) { store.save(any()) }
+        coVerify(exactly = 0) { repo.create(any(), any()) }
+    }
+
+    @Test fun `devolver la diferencia es un reembolso y no pasa por la puerta`() {
+        coEvery { store.load("venue", "payment") } returns null
+        coEvery { store.save(any()) } answers { firstArg<PendingExchange>() }
+        coEvery { store.remove(any()) } just Runs
+        coEvery { repo.create(any(), "venue") } returns ExchangeResult("exchange", "COMPLETED", "original", "ORD-1", "new", "ORD-2",
+            1000, 750, -250, ExchangeResultSettlement("PAYOUT", "CASH", 250), ExchangeResultLines(emptyList(), emptyList()))
+        val puerta = conPuerta(com.avoqado.pos.cashdrawer.domain.DecisionDeCaja.AvisarCerrada("Caja principal"))
+        val vm = vmConPuerta(puerta)
+        vm.open(Transaction("payment", payoutOptions = listOf(com.avoqado.pos.transactions.data.model.PayoutOption("CASH", 1000, 1000, false))))
+        val draft = ExchangeDraft("payment", emptyList(), emptyList(), ExchangeSettlementDraft("PAYOUT", -250L))
+        vm.begin(draft)
+        vm.choose(vm.options(draft).single { it.method == "CASH" })
+        coVerify(exactly = 0) { puerta.revisar() }
+        coVerify(exactly = 0) { puerta.revisar(any()) }
+        coVerify(exactly = 1) { repo.create(any(), "venue") }
+    }
+
+    @Test fun `sin caja conocida el cambio no manda el campo`() {
+        val draft = ExchangeDraft("payment", emptyList(), emptyList(), ExchangeSettlementDraft("COLLECT", 250L))
+        val settlement = ExchangeSettlementInput("COLLECT", "CASH", 250L, null, null, null, null)
+        assertFalse(Json.parseToJsonElement(freezeExchange(draft, settlement, "actor", "device", "2026-12-05T00:00:00Z")).jsonObject.containsKey("cajaDelCobro"))
+        assertEquals("PRINCIPAL", Json.parseToJsonElement(freezeExchange(draft, settlement, "actor", "device", "2026-12-05T00:00:00Z", "PRINCIPAL"))
+            .jsonObject["cajaDelCobro"]?.jsonPrimitive?.content)
     }
 
     @Test fun `disabled cash cannot create pending even after override changes`() {

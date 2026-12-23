@@ -40,3 +40,10 @@ enum class ManualPaymentMethod(
         description = "Vale, cortesía de un tercero, o cualquier otro acuerdo",
     ),
 }
+
+/**
+ * hz:89bb2e77:D1: el nombre propio de la forma de pago de un cobro guardado («Vales»), como lo mandó el SERVIDOR; null = basta el método.
+ * El efectivo se sigue llamando «Efectivo», que es como el papel y la pantalla lo reconocen.
+ */
+fun nombrePropioDelPago(method: String?, tenderLabel: String?): String? =
+    tenderLabel?.trim()?.takeIf { it.isNotEmpty() && !method.equals("CASH", ignoreCase = true) }

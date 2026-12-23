@@ -33,6 +33,10 @@ class OrdersViewModelTest {
     @Before
     fun setup() {
         every { repository.orders } returns MutableStateFlow(emptyList())
+        every { repository.avisoDeLaLista } returns kotlinx.coroutines.flow.MutableStateFlow<String?>(null) // D6: la lista que se pinta los combina
+        every { repository.copiaVistaA } returns kotlinx.coroutines.flow.MutableStateFlow<Long?>(null)
+        every { repository.lecturaDelServidorEn } returns kotlinx.coroutines.flow.MutableStateFlow<Long?>(null)
+        every { repository.listaSinRed } returns kotlinx.coroutines.flow.MutableStateFlow(false)
         every { repository.selectedOrder } returns MutableStateFlow(null)
         every { repository.isLoading } returns MutableStateFlow(false)
         every { repository.isLoadingMore } returns MutableStateFlow(false)
@@ -83,6 +87,24 @@ class OrdersViewModelTest {
         coVerify(exactly = 1) {
             repository.loadOrders(page = 1, search = null, status = null, append = false)
         }
+    }
+
+    // MARK: - D39 C1: la cuenta del atajo tiene su propia libreta
+
+    @Test
+    fun `con libreta propia la cuenta se carga en ella y no en la de Pedidos`() = runTest {
+        val propia = mockk<OrdersRepository.LectorDeCuenta>(relaxed = true)
+        every { repository.lectorPropio() } returns propia
+        every { propia.selectedOrder } returns MutableStateFlow(null)
+        val viewModel = createViewModel()
+        viewModel.usarLibretaPropia()
+        viewModel.selectOrder("B")
+        coVerify(exactly = 1) { propia.loadOrderDetail("B", any(), any()) }
+        coVerify(exactly = 0) { repository.loadOrderDetail(any(), any(), any()) }
+        assertEquals(propia.selectedOrder, viewModel.selectedOrder)
+        viewModel.clearSelection()
+        io.mockk.verify(exactly = 1) { propia.clearSelectedOrder() }
+        io.mockk.verify(exactly = 0) { repository.clearSelectedOrder() }
     }
 
     // MARK: - Search

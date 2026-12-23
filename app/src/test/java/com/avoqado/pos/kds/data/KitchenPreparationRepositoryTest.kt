@@ -27,6 +27,9 @@ import okhttp3.Response
 import okhttp3.Request
 import okhttp3.Protocol
 import okhttp3.ResponseBody.Companion.toResponseBody
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -174,6 +177,45 @@ class KitchenPreparationRepositoryTest {
         coVerify { outbox.enqueue("v1", "KDS_ITEM_PROGRESS", match { it["localOrderId"]?.toString() == "\"local-order\"" }, any(), false, null, any(), "staff-a") }
     }
 
+    /** hz:f9598584:D1 (Codex r2 #2): si el SERVIDOR rechaza una de las dos rondas, lo urgente de la otra no se rechaza con ella. */
+    @Test fun `enviar urgente dos rondas por sincronizar sale por separado, y lo ya confirmado junto`() = runTest {
+        fun deRonda(ronda: String, estacion: String) = line.copy(id = "local:$ronda:$estacion", sourceKey = "round:$ronda:$estacion",
+            externalId = "sync:$ronda:0", stationId = estacion, localOrderId = "local-order")
+        val urgentes = listOf(deRonda("r1", "barra"), line, deRonda("r2", "barra"), deRonda("r1", "cocina"), line.copy(id = "otra"))
+        val mandados = mutableListOf<kotlinx.serialization.json.JsonObject>(); val ids = mutableListOf<String>()
+        coEvery { outbox.enqueue(any(), any(), capture(mandados), capture(ids), any(), any(), any(), any()) } returns "ok"
+
+        val quedaron = repository(capability = """{"version":1,"enabled":true,"urgencyVersion":1}""").act("v1", urgentes, PreparationAction.URGENT, 1)
+
+        assertEquals(urgentes.map { it.stableKey }.toSet(), quedaron.filter { it.preparation.urgency != null }.map { it.stableKey }.toSet())
+        assertEquals(listOf(listOf("round:r1:barra", "round:r1:cocina"), listOf("line", "otra"), listOf("round:r2:barra")), mandados.map { envio ->
+            envio.getValue("items").jsonArray.map { (it.jsonObject["sourceKey"] ?: it.jsonObject.getValue("id")).jsonPrimitive.content } })
+        assertEquals("cada ronda con su propio envío", 3, ids.distinct().size)
+    }
+
+    /** hz:f9598584:D1: lo que hace la hoja de la mesa con una ronda que sigue por sincronizar. */
+    @Test fun `una ronda provisional en espera se libera desde lo guardado en el aparato`() = runTest {
+        val root = java.nio.file.Files.createTempDirectory("preparation-release-offline").toFile()
+        try {
+            val drafts = com.avoqado.pos.tables.data.TableRoundDraftStore(root)
+            val item = com.avoqado.pos.pos.data.model.CartItem(id = "product", type = com.avoqado.pos.pos.data.model.CartItemType.ProductItem("coffee"), name = "Café", unitPrice = 8000,
+                serviceCourse = com.avoqado.pos.pos.data.model.ServiceCourseSnapshot("dessert", "Postre", "STANDARD", preparationVersion = 1))
+            drafts.save("v1", "local-order", emptyList(), mapOf("round" to listOf(com.avoqado.pos.tables.presentation.TableOrderViewModel.PendingLine(item, null))),
+                preparationRouting = mapOf("round" to com.avoqado.pos.printing.routing.PrintConfig()))
+            coEvery { intents.preparationStatuses("v1", listOf("round")) } returns listOf(
+                com.avoqado.pos.core.data.local.database.SyncIntentEntity("round", "v1", "staff-a", 1, "ADD_ITEMS", """{"localOrderId":"local-order"}"""))
+            val repo = repository(drafts)
+            val retenido = repo.localPage("v1", "local-order", folio = "84-002")!!.items.single()
+            assertEquals(1, retenido.preparation.HELD)
+            // El papel «LIBERAR» lleva el folio con el que la cocina ya tiene la comanda; antes todas decían «Pedido local».
+            assertEquals("84-002", retenido.orderNumber)
+            val liberado = repo.act("v1", listOf(retenido), PreparationAction.RELEASE, 1).single()
+            assertEquals(PreparationCounts(PENDING = 1), liberado.preparation)
+            coVerify(exactly = 1) { outbox.enqueue("v1", "KDS_ITEM_PROGRESS", match {
+                it["action"]?.toString() == "\"RELEASE\"" && it["localOrderId"]?.toString() == "\"local-order\"" }, any(), false, null, any(), "staff-a") }
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun `promoted local round preserves reducer reference while uncommitted or foreign proof stays blocked`() = runTest {
         val root = java.nio.file.Files.createTempDirectory("preparation-round-proof").toFile()
         try {
@@ -234,6 +276,23 @@ class KitchenPreparationRepositoryTest {
         coVerify { outbox.enqueue("v1", "KDS_ITEM_PROGRESS", match { it["action"]?.toString() == "\"START\"" && it["origen"] == null }, any(), false, null, any(), "staff-a") }
     }
 
+    /** hz:9a3fa1e1:D2: con el servicio de verdad; lo guardado junto con la acción es lo que se imprime después, también al reintentar. */
+    @Test fun `la liberacion se guarda con la mesa del momento del toque`() = runTest {
+        repository()
+        val configs = mockk<com.avoqado.pos.printing.routing.PrintConfigRepository>()
+        coEvery { configs.savedConfig("v1") } returns com.avoqado.pos.printing.routing.PrintConfig()
+        val transporte = mockk<com.avoqado.pos.core.data.lan.TransporteLan>(relaxed = true); every { transporte.deviceId } returns "d1"
+        val entrega = PreparationDeliveryService(mockk(relaxed = true), storage, transporte, mockk(), configs, mockk(), roles)
+        val repo = KitchenPreparationRepository(storage, mockk(), cache, intents, outbox, roles, delivery = entrega)
+        repo.restoreCapabilities("v1")
+        repo.act("v1", listOf(line.copy(preparation = PreparationCounts(HELD = 1))), PreparationAction.RELEASE, 1, etiqueta = "Mesa M4")
+        val guardado = io.mockk.slot<List<CachedPayloadEntity>>()
+        coVerify(exactly = 1) { outbox.enqueue("v1", "KDS_ITEM_PROGRESS", any(), any(), false, null, capture(guardado), "staff-a") }
+        val job = com.avoqado.pos.kds.domain.PreparationPeerProtocol.json.decodeFromString<com.avoqado.pos.kds.domain.PreparationDeliveryJob>(
+            guardado.captured.single { ":delivery:" in it.cacheKey }.json)
+        assertEquals("Mesa M4 · LIBERAR · Productos", job.paper!!.orderType)
+    }
+
     @Test fun `expired session retains confirmed capability without calling it offline`() = runTest {
         val repo = repository()
         every { call.execute() } answers {
@@ -243,6 +302,62 @@ class KitchenPreparationRepositoryTest {
         repo.refreshCapabilities("v1")
         assertTrue(repo.negotiated("v1"))
         assertEquals("Tu sesión necesita validarse para sincronizar. Lo guardado se conserva.", repo.notice.value)
+    }
+
+    // Planes libres B3 (Codex b3 r1 #1): el aviso nombra el plan que de verdad trae la pantalla de cocina, no un «Pro» fijo.
+    @Test fun `el aviso de preparacion nombra el plan nuevo que trae la pantalla de cocina`() = runTest {
+        val repo = repository()
+        fun responde(code: Int, body: String) = every { call.execute() } answers {
+            Response.Builder().request(Request.Builder().url("http://localhost/fulltest").build())
+                .protocol(Protocol.HTTP_1_1).code(code).message("x").body(body.toResponseBody()).build()
+        }
+        every { storage.planSnapshot } returns com.avoqado.pos.core.domain.PlanSnapshot(tier = "FREE",
+            planLadder = listOf(com.avoqado.pos.core.domain.PlanDeLaEscalera("basico", "Básico")),
+            planFeaturePlans = mapOf("KITCHEN_DISPLAY" to "basico"))
+        responde(200, """{"data":{"version":1,"enabled":false}}""")
+        repo.refreshCapabilities("v1")
+        assertEquals("La preparación por producto requiere Básico.", repo.notice.value)
+        responde(403, "{}")
+        repo.refreshCapabilities("v1")
+        assertEquals("La preparación por producto requiere Básico y acceso a las comandas.", repo.notice.value)
+        every { storage.planSnapshot } returns null
+        repo.refreshCapabilities("v1")
+        assertEquals("La preparación por producto requiere Pro y acceso a las comandas.", repo.notice.value)
+        // Codex b3 r2 #1: si ningún plan la trae (función concedida suelta), el 403 sigue diciendo que falta el acceso a las comandas.
+        every { storage.planSnapshot } returns com.avoqado.pos.core.domain.PlanSnapshot(tier = "FREE",
+            planFeaturePlans = mapOf("KITCHEN_DISPLAY" to "NONE"))
+        repo.refreshCapabilities("v1")
+        assertEquals("La preparación por producto necesita acceso a las comandas.", repo.notice.value)
+        responde(200, """{"data":{"version":1,"enabled":false}}""")
+        repo.refreshCapabilities("v1")
+        assertEquals("La preparación por producto no se incluye en los planes.", repo.notice.value)
+    }
+
+    // Codex b3 r3 #1: la lista de preparación contesta 403 por el PLAN (trae featureCode) o por el PERMISO (no lo trae); el aviso dice cuál.
+    @Test fun `el 403 de la lista dice si falta el plan o el acceso a las comandas`() = runTest {
+        val repo = repository()
+        fun responde(code: Int, body: String) = every { call.execute() } answers {
+            Response.Builder().request(Request.Builder().url("http://localhost/fulltest").build())
+                .protocol(Protocol.HTTP_1_1).code(code).message("x").body(body.toResponseBody()).build()
+        }
+        suspend fun aviso() = runCatching { repo.page("v1") }.exceptionOrNull()?.message
+        every { storage.planSnapshot } returns com.avoqado.pos.core.domain.PlanSnapshot(tier = "FREE",
+            planFeaturePlans = mapOf("KITCHEN_DISPLAY" to "NONE"))
+        responde(403, """{"error":"Feature not available","featureCode":"KITCHEN_DISPLAY","subscriptionRequired":true}""")
+        assertEquals("La preparación por producto no se incluye en los planes.", aviso())
+        responde(403, """{"error":"Forbidden","message":"Permission 'orders:read' required","required":"orders:read"}""")
+        assertEquals("La preparación por producto necesita acceso a las comandas.", aviso())
+        every { storage.planSnapshot } returns com.avoqado.pos.core.domain.PlanSnapshot(tier = "FREE",
+            planLadder = listOf(com.avoqado.pos.core.domain.PlanDeLaEscalera("basico", "Básico")),
+            planFeaturePlans = mapOf("KITCHEN_DISPLAY" to "basico"))
+        responde(403, """{"error":"Feature trial expired","featureCode":"KITCHEN_DISPLAY","trialExpired":true}""")
+        assertEquals("La preparación por producto requiere Básico.", aviso())
+        // Codex b3 r4 #1: el candado del propio servicio de preparación manda su código, sin featureCode: también es el plan.
+        responde(403, """{"message":"El seguimiento de preparación requiere Básico y Pantalla de cocina.","code":"FEATURE_ACCESS_REQUIRED"}""")
+        assertEquals("La preparación por producto requiere Básico.", aviso())
+        // Un cuerpo que no se entiende: el aviso de siempre, con los dos motivos.
+        responde(403, "no es json")
+        assertEquals("La preparación por producto requiere Básico y acceso a las comandas.", aviso())
     }
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
@@ -281,5 +396,119 @@ class KitchenPreparationRepositoryTest {
         assertEquals(listOf("orders:update"), prendido.permissionsFor(PreparationAction.RELEASE))
         assertEquals(listOf("orders:update", "orders:create"), prendido.permissionsFor(PreparationAction.DELIVER))
         assertEquals(1, prendido.capabilities.value.kitchenDoneVersion)
+    }
+
+    // hz:6ee38407:D2: otra pantalla terminó la comanda mientras ésta tenía encolados «Liberar → Preparar → Listo». El SERVIDOR los
+    // reconoce con `yaAplicada` y contesta SU revisión (6), menor que la que esta tablet proyectó (8): nada queda pendiente ni truena.
+    private fun guardada(local: com.avoqado.pos.kds.domain.PreparationLocalLine) = CachedPayloadEntity("preparation:v1:line", "v1",
+        com.avoqado.pos.kds.domain.PreparationPeerProtocol.json.encodeToString(com.avoqado.pos.kds.domain.PreparationLocalLine.serializer(), local), 100)
+    private fun ack(id: String, revision: Int, yaAplicada: Boolean) = com.avoqado.pos.core.data.local.database.SyncIntentEntity(
+        id, "v1", "staff-a", 1, "KDS_ITEM_PROGRESS", "{}", status = "ACKED",
+        resultJson = """{"orderId":"order","items":[{"id":"line","preparation":{"READY":1},"preparationRevision":$revision${if (yaAplicada) ",\"yaAplicada\":true" else ""}}]}""")
+
+    @Test fun `D2 avances encolados que el servidor reconocio tras Terminar comanda no dejan la fila pendiente`() = runTest {
+        val repo = repository()
+        val base = line.copy(preparation = PreparationCounts(HELD = 1), preparationRevision = 5)
+        val efectos = listOf(com.avoqado.pos.kds.domain.PreparationEffect("rel", 5, PreparationAction.RELEASE, 1),
+            com.avoqado.pos.kds.domain.PreparationEffect("ini", 6, PreparationAction.START, 1),
+            com.avoqado.pos.kds.domain.PreparationEffect("lis", 7, PreparationAction.READY, 1))
+        coEvery { cache.preparationSnapshots("v1", listOf("preparation:v1:line")) } returns
+            listOf(guardada(com.avoqado.pos.kds.domain.PreparationLocalLine(base, efectos)))
+        coEvery { intents.preparationStatuses("v1", any()) } returns listOf(ack("rel", 6, true), ack("ini", 6, true), ack("lis", 6, true))
+        val escritas = io.mockk.slot<List<CachedPayloadEntity>>()
+        coEvery { cache.upsertAll(capture(escritas)) } returns Unit
+
+        val fila = repo.merge("v1", listOf(base.copy(preparation = PreparationCounts(READY = 1), preparationRevision = 6))).single()
+
+        assertEquals(PreparationCounts(READY = 1), fila.preparation); assertEquals(6, fila.preparationRevision)
+        val guardado = com.avoqado.pos.kds.domain.PreparationPeerProtocol.json.decodeFromString(
+            com.avoqado.pos.kds.domain.PreparationLocalLine.serializer(), escritas.captured.single().json)
+        assertEquals(emptyList<com.avoqado.pos.kds.domain.PreparationEffect>(), guardado.effects)
+    }
+
+    @Test fun `D2 una lectura mas vieja que el ACK no regresa la fila`() = runTest {
+        val repo = repository()
+        val base = line.copy(preparation = PreparationCounts(PENDING = 1), preparationRevision = 5)
+        val inicio = com.avoqado.pos.kds.domain.PreparationEffect("ini", 5, PreparationAction.START, 1)
+        coEvery { cache.preparationSnapshots("v1", listOf("preparation:v1:line")) } returns
+            listOf(guardada(com.avoqado.pos.kds.domain.PreparationLocalLine(base, listOf(inicio))))
+        // ACK normal: el servidor ya va en la 6, pero la lectura que llega salió antes (revisión 5).
+        coEvery { intents.preparationStatuses("v1", any()) } returns listOf(ack("ini", 6, false))
+        val fila = repo.merge("v1", listOf(base)).single()
+        assertEquals(PreparationCounts(PREPARING = 1), fila.preparation); assertEquals(6, fila.preparationRevision)
+    }
+
+    @Test fun `D2 el ACK que ya esta en la linea base se suelta pero un avance pendiente a su lado se conserva y se proyecta`() = runTest {
+        val repo = repository()
+        val base = line.copy(preparation = PreparationCounts(PREPARING = 1), preparationRevision = 6)
+        val inicio = com.avoqado.pos.kds.domain.PreparationEffect("ini", 6, PreparationAction.START, 1)
+        val listo = com.avoqado.pos.kds.domain.PreparationEffect("lis", 6, PreparationAction.READY, 1)
+        coEvery { cache.preparationSnapshots("v1", listOf("preparation:v1:line")) } returns
+            listOf(guardada(com.avoqado.pos.kds.domain.PreparationLocalLine(base, listOf(inicio, listo))))
+        // «ini» ya reconocido por el SERVIDOR en la 6 (la de la base): sobra. «lis» sigue sin enviar (sin fila de estado): se queda.
+        coEvery { intents.preparationStatuses("v1", any()) } returns listOf(ack("ini", 6, true))
+        val escritas = io.mockk.slot<List<CachedPayloadEntity>>()
+        coEvery { cache.upsertAll(capture(escritas)) } returns Unit
+
+        val fila = repo.merge("v1", listOf(base)).single()
+
+        val guardado = com.avoqado.pos.kds.domain.PreparationPeerProtocol.json.decodeFromString(
+            com.avoqado.pos.kds.domain.PreparationLocalLine.serializer(), escritas.captured.single().json)
+        assertEquals(listOf("lis"), guardado.effects.map { it.intentId })
+        assertEquals(PreparationCounts(READY = 1), fila.preparation); assertEquals(7, fila.preparationRevision)
+    }
+
+    // hz:74e85c6b:D2 (Codex plan r1 #6): el SERVIDOR rechazó «Liberar» y esta cocina ya había preparado encima. Esa fila ya no encadena;
+    // antes tronaba el `merge` entero y el tablero perdía los avances guardados de TODAS las comandas (las terminadas reaparecían).
+    @Test fun `una liberacion rechazada con avances propios encima no tumba a las demas filas`() = runTest {
+        val repo = repository()
+        fun efecto(id: String, revision: Int, accion: PreparationAction) = com.avoqado.pos.kds.domain.PreparationEffect(id, revision, accion, 1)
+        val retenida = line.copy(preparation = PreparationCounts(HELD = 1))
+        val terminada = line.copy(id = "otra", productName = "Jugo")
+        coEvery { cache.preparationSnapshots("v1", any()) } returns listOf(
+            guardada(com.avoqado.pos.kds.domain.PreparationLocalLine(retenida, listOf(efecto("rel", 0, PreparationAction.RELEASE),
+                efecto("ini", 1, PreparationAction.START), efecto("lis", 2, PreparationAction.READY)))),
+            guardada(com.avoqado.pos.kds.domain.PreparationLocalLine(terminada, listOf(efecto("ini2", 0, PreparationAction.START),
+                efecto("lis2", 1, PreparationAction.READY)))).copy(cacheKey = "preparation:v1:otra"))
+        coEvery { intents.preparationStatuses("v1", any()) } returns listOf(com.avoqado.pos.core.data.local.database.SyncIntentEntity(
+            "rel", "v1", "staff-a", 1, "KDS_ITEM_PROGRESS", "{}", status = "REJECTED", message = "otro compañero cambió el producto"))
+        val escritas = io.mockk.slot<List<CachedPayloadEntity>>()
+        coEvery { cache.upsertAll(capture(escritas)) } returns Unit
+
+        val filas = repo.merge("v1", listOf(retenida, terminada))
+
+        assertEquals(PreparationCounts(HELD = 1), filas[0].preparation); assertEquals(0, filas[0].preparationRevision)
+        assertEquals("la otra comanda conserva lo que la cocina ya hizo", PreparationCounts(READY = 1), filas[1].preparation)
+        // Los avances propios no se tiran: el SERVIDOR todavía los va a contestar.
+        val guardado = com.avoqado.pos.kds.domain.PreparationPeerProtocol.json.decodeFromString(
+            com.avoqado.pos.kds.domain.PreparationLocalLine.serializer(), escritas.captured.first().json)
+        assertEquals(listOf("ini", "lis"), guardado.effects.map { it.intentId })
+        assertTrue(repo.notice.value.orEmpty().startsWith("Una acción no fue aceptada: otro compañero cambió el producto."))
+    }
+
+    // hz:6ee38407:D2 #6: con «Terminar» en vuelo, ni el tablero ni «Servicio y entregas» del mismo aparato guardan avances de esas filas.
+    @Test fun `D2 numero 6 con su Terminar en vuelo ningun avance de esas filas se guarda y al soltarlo si`() = runTest {
+        val repo = repository()
+        assertTrue(repo.apartarParaTerminar("v1", listOf(line)))
+        org.junit.Assert.assertFalse("otro Terminar de la misma fila espera", repo.apartarParaTerminar("v1", listOf(line)))
+
+        assertEquals(com.avoqado.pos.kds.domain.TextosDeCocina.TERMINANDO,
+            runCatching { repo.act("v1", listOf(line), PreparationAction.START, 1) }.exceptionOrNull()?.message)
+        coVerify(exactly = 0) { outbox.enqueue(any(), any(), any(), any(), any(), any(), any(), any()) }
+
+        repo.soltarTerminar(listOf(line))
+        assertEquals(1, repo.act("v1", listOf(line), PreparationAction.START, 1).single().preparation.PREPARING)
+    }
+
+    @Test fun `D2 numero 6 con un avance por sincronizar no se aparta`() = runTest {
+        val repo = repository()
+        val efecto = com.avoqado.pos.kds.domain.PreparationEffect("e1", 0, PreparationAction.START, 1)
+        coEvery { cache.preparationSnapshots("v1", listOf("preparation:v1:line")) } returns
+            listOf(guardada(com.avoqado.pos.kds.domain.PreparationLocalLine(line, listOf(efecto))))
+
+        org.junit.Assert.assertFalse(repo.apartarParaTerminar("v1", listOf(line)))
+        // No quedó apartada: el avance de la cocina sigue.
+        coEvery { cache.preparationSnapshots(any(), any()) } returns emptyList()
+        assertTrue(repo.apartarParaTerminar("v1", listOf(line)))
     }
 }

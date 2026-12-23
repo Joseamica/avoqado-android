@@ -56,7 +56,8 @@ class TableOrderCuentaGarantizadaTest {
     @After fun limpiarDisco() { raizDisco.deleteRecursively() }
     private fun detail(total: Double = 100.0, id: String = "o1") = OrderDetail(id = id, orderNumber = "ORD-1", total = total, items = emptyList(), version = 3)
 
-    private fun vm(provisional: Boolean = false, keepSession: Boolean = false, drafts: TableRoundDraftStore? = null): TableOrderViewModel {
+    private fun vm(provisional: Boolean = false, keepSession: Boolean = false, drafts: TableRoundDraftStore? = null,
+        servidorMudo: Boolean = false): TableOrderViewModel {
         every { repository.tables } returns MutableStateFlow(emptyList())
         every { repository.ownership } returns MutableStateFlow(TableServiceRepository.TableOwnership())
         every { outbox.acks } returns acks
@@ -71,6 +72,7 @@ class TableOrderCuentaGarantizadaTest {
         every { config.getCurrentConfig() } returns PrintConfig()
         val connectivity = mockk<ConnectivityMonitor>(relaxed = true)
         every { connectivity.isConnected } returns MutableStateFlow(true)
+        every { connectivity.sinRespuesta } returns MutableStateFlow(servidorMudo)
         if (!keepSession) session.start(TableSession.Active("t1", "5", "Patio", "o1", "ORD-1", 3, 10000, TableSession.Mode.ORDERING,
             isProvisional = provisional, localOrderId = "local-origin"))
         return TableOrderViewModel(repository, session, config, mockk(relaxed = true), printer, storage, outbox,
@@ -79,7 +81,7 @@ class TableOrderCuentaGarantizadaTest {
 
     @Test fun `mutacion invalida al empezar y el GET durante ella no garantiza la cuenta`() = runTest {
         val subject = vm()
-        val write = CompletableDeferred<Result<Unit>>()
+        val write = CompletableDeferred<Result<com.avoqado.pos.tables.data.Aplicado>>()
         val during = CompletableDeferred<Result<OrderDetail>>()
         val after = CompletableDeferred<Result<OrderDetail>>()
         coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detail())
@@ -94,7 +96,7 @@ class TableOrderCuentaGarantizadaTest {
             subject.loadCheck(); runCurrent(); during.complete(Result.success(detail(105.0))); runCurrent()
             assertFalse(subject.chequeAlDia.value)
             coEvery { repository.getOrderDetail(any(), any()) } coAnswers { after.await() }
-            write.complete(Result.success(Unit)); runCurrent()
+            write.complete(Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)); runCurrent()
             assertFalse(subject.chequeAlDia.value)
             assertFalse(subject.hayMutacionEnVuelo)
             after.complete(Result.success(detail(110.0))); advanceUntilIdle()
@@ -103,12 +105,167 @@ class TableOrderCuentaGarantizadaTest {
         } finally { subject.viewModelScope.cancel() }
     }
 
+    @Test fun `hz-26a49023-D2 dos toques en un cargo por servicio mandan uno, hasta releer la cuenta`() = runTest {
+        val subject = vm()
+        val write = CompletableDeferred<Result<Unit>>()
+        val reread = CompletableDeferred<Result<OrderDetail>>()
+        coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detail())
+        try {
+            subject.loadCheck(); advanceUntilIdle()
+            coEvery { repository.removeServiceCharge(any(), any(), any()) } coAnswers { write.await() }
+            coEvery { repository.applyServiceCharge(any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
+            coEvery { repository.getOrderDetail(any(), any()) } coAnswers { reread.await() }
+            subject.removeServiceCharge("c1"); subject.removeServiceCharge("c1"); runCurrent()
+            subject.applyServiceCharge("s1"); runCurrent()
+            write.complete(Result.success(Unit)); runCurrent()
+            // El SERVIDOR ya contestó, pero la hoja todavía enseña el cargo viejo: tampoco sale otro.
+            subject.removeServiceCharge("c1"); runCurrent()
+            coVerify(exactly = 1) { repository.removeServiceCharge(any(), any(), any()) }
+            coVerify(exactly = 0) { repository.applyServiceCharge(any(), any(), any()) }
+            reread.complete(Result.success(detail(90.0))); advanceUntilIdle()
+            subject.applyServiceCharge("s1"); advanceUntilIdle()
+            coVerify(exactly = 1) { repository.applyServiceCharge(any(), any(), any()) }
+        } finally { subject.viewModelScope.cancel() }
+    }
+
+    @Test fun `hz-26a49023-D2 si el cargo falla y la cuenta no se puede releer, se puede intentar otra vez`() = runTest {
+        val subject = vm()
+        coEvery { repository.getOrderDetail(any(), any()) } returns Result.failure(IOException("sin red"))
+        coEvery { repository.applyServiceCharge(any(), any(), any()) } returns Result.failure(IOException("sin red"))
+        try {
+            subject.loadCheck(); advanceUntilIdle()
+            subject.applyServiceCharge("s1"); advanceUntilIdle()
+            subject.applyServiceCharge("s1"); advanceUntilIdle()
+            coVerify(exactly = 2) { repository.applyServiceCharge(any(), any(), any()) }
+        } finally { subject.viewModelScope.cancel() }
+    }
+
+    @Test fun `hz-26a49023-D2 quitado el cargo y sin poder releer la cuenta, no se vuelve a quitar`() = runTest {
+        val subject = vm()
+        coEvery { repository.getOrderDetail(any(), any()) } returns Result.failure(IOException("sin red"))
+        coEvery { repository.removeServiceCharge(any(), any(), any()) } returns Result.success(Unit)
+        try {
+            subject.loadCheck(); advanceUntilIdle()
+            subject.removeServiceCharge("c1"); advanceUntilIdle()
+            subject.removeServiceCharge("c1"); advanceUntilIdle()
+            coVerify(exactly = 1) { repository.removeServiceCharge(any(), any(), any()) }
+        } finally { subject.viewModelScope.cancel() }
+    }
+
+    @Test fun `hz-26a49023-D2 un refresco lento del plano no detiene el siguiente cargo`() = runTest {
+        val subject = vm()
+        val plano = CompletableDeferred<Result<List<DiningTable>>>()
+        coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detail())
+        coEvery { repository.applyServiceCharge(any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
+        coEvery { repository.refresh(any()) } coAnswers { plano.await() }
+        try {
+            subject.loadCheck(); advanceUntilIdle()
+            subject.applyServiceCharge("s1"); advanceUntilIdle()
+            subject.applyServiceCharge("s2"); advanceUntilIdle()
+            coVerify(exactly = 2) { repository.applyServiceCharge(any(), any(), any()) }
+        } finally { subject.viewModelScope.cancel() }
+    }
+
+    @Test fun `hz-26a49023-D5 dos toques en Quitar un descuento mandan uno, hasta releer la cuenta`() = runTest {
+        val subject = vm()
+        val write = CompletableDeferred<Result<Unit>>()
+        val reread = CompletableDeferred<Result<OrderDetail>>()
+        coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detail())
+        try {
+            subject.loadCheck(); advanceUntilIdle()
+            coEvery { repository.removeOrderDiscount(any(), any(), any()) } coAnswers { write.await() }
+            coEvery { repository.getOrderDetail(any(), any()) } coAnswers { reread.await() }
+            subject.removeDiscount("d1"); subject.removeDiscount("d1"); runCurrent()
+            write.complete(Result.success(Unit)); runCurrent()
+            // El SERVIDOR ya contestó, pero la hoja todavía enseña el descuento viejo: tampoco sale otro.
+            subject.removeDiscount("d1"); subject.removeDiscount("d2"); runCurrent()
+            coVerify(exactly = 1) { repository.removeOrderDiscount(any(), any(), any()) }
+            reread.complete(Result.success(detail(90.0))); advanceUntilIdle()
+            subject.removeDiscount("d2"); advanceUntilIdle()
+            coVerify(exactly = 2) { repository.removeOrderDiscount(any(), any(), any()) }
+        } finally { subject.viewModelScope.cancel() }
+    }
+
+    @Test fun `hz-39c8d06e-D2 dos toques en Aplicar un descuento mandan uno, hasta releer la cuenta`() = runTest {
+        val subject = vm()
+        val write = CompletableDeferred<Result<com.avoqado.pos.tables.data.Aplicado>>()
+        val reread = CompletableDeferred<Result<OrderDetail>>()
+        coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detail())
+        try {
+            subject.loadCheck(); advanceUntilIdle()
+            coEvery { repository.applyOrderDiscount(any(), any(), any(), any(), any(), any()) } coAnswers { write.await() }
+            coEvery { repository.getOrderDetail(any(), any()) } coAnswers { reread.await() }
+            subject.applyDiscount("d1"); subject.applyDiscount("d1"); runCurrent()
+            assertEquals("d1", subject.botonEnCurso.value)
+            write.complete(Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)); runCurrent()
+            // El SERVIDOR ya contestó, pero la hoja todavía lo ofrece: tampoco sale otro.
+            subject.applyDiscount("d1"); runCurrent()
+            coVerify(exactly = 1) { repository.applyOrderDiscount(any(), any(), any(), any(), any(), any()) }
+            reread.complete(Result.success(detail(90.0))); advanceUntilIdle()
+            assertEquals(null, subject.botonEnCurso.value)
+        } finally { subject.viewModelScope.cancel() }
+    }
+
+    @Test fun `hz-39c8d06e-D2 un refresco lento del plano no deja Aplicando ni bloquea Quitar`() = runTest {
+        val subject = vm()
+        val plano = CompletableDeferred<Result<List<DiningTable>>>()
+        coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detail())
+        coEvery { repository.applyOrderDiscount(any(), any(), any(), any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
+        coEvery { repository.refresh(any()) } coAnswers { plano.await() }
+        try {
+            subject.loadCheck(); advanceUntilIdle()
+            subject.applyDiscount("d1"); advanceUntilIdle()
+            assertEquals(null, subject.botonEnCurso.value)
+        } finally { subject.viewModelScope.cancel() }
+    }
+
+    @Test fun `hz-39c8d06e-D2 si el descuento falla se puede intentar otra vez`() = runTest {
+        val subject = vm()
+        coEvery { repository.getOrderDetail(any(), any()) } returns Result.failure(IOException("sin red"))
+        coEvery { repository.applyOrderDiscount(any(), any(), any(), any(), any(), any()) } returns Result.failure(IOException("sin red"))
+        try {
+            subject.loadCheck(); advanceUntilIdle()
+            subject.applyDiscount("d1"); advanceUntilIdle()
+            subject.applyDiscount("d1"); advanceUntilIdle()
+            coVerify(exactly = 2) { repository.applyOrderDiscount(any(), any(), any(), any(), any(), any()) }
+        } finally { subject.viewModelScope.cancel() }
+    }
+
+    @Test fun `hz-26a49023-D5 si quitar el descuento falla se puede intentar otra vez, y ya quitado no se repite`() = runTest {
+        val subject = vm()
+        coEvery { repository.getOrderDetail(any(), any()) } returns Result.failure(IOException("sin red"))
+        coEvery { repository.removeOrderDiscount(any(), any(), any()) } returns Result.failure(IOException("sin red"))
+        try {
+            subject.loadCheck(); advanceUntilIdle()
+            subject.removeDiscount("d1"); advanceUntilIdle()
+            coEvery { repository.removeOrderDiscount(any(), any(), any()) } returns Result.success(Unit)
+            subject.removeDiscount("d1"); advanceUntilIdle()
+            subject.removeDiscount("d1"); advanceUntilIdle()
+            coVerify(exactly = 2) { repository.removeOrderDiscount(any(), any(), any()) }
+        } finally { subject.viewModelScope.cancel() }
+    }
+
+    @Test fun `hz-26a49023-D5 al salir y volver a entrar a la mesa, lo ya quitado no se vuelve a quitar`() = runTest {
+        val antes = vm()
+        coEvery { repository.getOrderDetail(any(), any()) } returns Result.failure(IOException("sin red"))
+        coEvery { repository.removeOrderDiscount(any(), any(), any()) } returns Result.success(Unit)
+        antes.loadCheck(); advanceUntilIdle()
+        antes.removeDiscount("d1"); advanceUntilIdle()
+        antes.viewModelScope.cancel()
+        val despues = vm(keepSession = true)
+        try {
+            despues.loadCheck(); advanceUntilIdle()
+            despues.removeDiscount("d1"); advanceUntilIdle()
+            coVerify(exactly = 1) { repository.removeOrderDiscount(any(), any(), any()) }
+        } finally { despues.viewModelScope.cancel() }
+    }
+
     @Test fun `GET emitido antes de mutacion y recibido despues no sustituye cuenta vigente`() = runTest {
         val subject = vm()
         val old = CompletableDeferred<Result<OrderDetail>>()
         val fresh = CompletableDeferred<Result<OrderDetail>>()
         coEvery { repository.getOrderDetail(any(), any()) } coAnswers { old.await() }
-        coEvery { repository.applyServiceCharge(any(), any(), any()) } returns Result.success(Unit)
+        coEvery { repository.applyServiceCharge(any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
         try {
             subject.loadCheck(); runCurrent()
             coEvery { repository.getOrderDetail(any(), any()) } coAnswers { fresh.await() }
@@ -126,7 +283,7 @@ class TableOrderCuentaGarantizadaTest {
         try {
             subject.loadCheck(); advanceUntilIdle()
             assertNull(subject.check.value); assertFalse(subject.chequeAlDia.value)
-            assertEquals("La cuenta todavía no se puede leer del servidor. Sin conexión no se imprime la pre-cuenta.", subject.motivoDePreCuentaAhora())
+            assertEquals("La cuenta todavía no se puede leer del servidor. Sin conexión no se imprime la precuenta.", subject.motivoDePreCuentaAhora())
         } finally { subject.viewModelScope.cancel() }
     }
 
@@ -220,6 +377,20 @@ class TableOrderCuentaGarantizadaTest {
         } finally { old.complete(Result.failure(IOException("cleanup"))); subject.viewModelScope.cancel() }
     }
 
+    // hz:08ce1314:D1 (Codex r2 #2, r3 #1): el menú de la mesa se saltaba la regla que en «Pagar» esconde «Dividir cuenta».
+    @Test fun `con un pago preparado sin registrar la mesa no se divide y dice por que`() = runTest {
+        val subject = vm()
+        try {
+            val orden = session.current()!!.orderId
+            every { storage.leerPreparacionDeMesa("v-cuenta-garantizada", orden) } returns null
+            assertTrue(subject.puedeDividirEnPartes())
+            every { storage.leerPreparacionDeMesa("v-cuenta-garantizada", orden) } returns
+                com.avoqado.pos.payment.domain.PreparacionDeMesa().agregar(10_000, com.avoqado.pos.payment.domain.FormaPreparadaDeMesa.Efectivo(null))
+            assertFalse(subject.puedeDividirEnPartes())
+            assertEquals(MESA_CON_PAGOS_PREPARADOS, subject.blockedNotice.value)
+        } finally { subject.viewModelScope.cancel() }
+    }
+
     @Test fun `ACK por alias local invalida y refresco fallido no recupera garantia`() = runTest {
         val subject = vm()
         coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detail())
@@ -230,12 +401,13 @@ class TableOrderCuentaGarantizadaTest {
             advanceUntilIdle()
             assertFalse(subject.chequeAlDia.value); assertTrue(subject.vioCambios)
             assertFalse(subject.preparePagar())
-            assertEquals("No se pudo confirmar el saldo actual de esta cuenta: intenta de nuevo en un momento.", subject.blockedNotice.value)
+            assertEquals("No se pudo confirmar el saldo de esta cuenta con el servidor. Revisa que haya internet y vuelve a intentarlo.", subject.blockedNotice.value)
         } finally { subject.viewModelScope.cancel() }
     }
 
     // D3 (20-oct): volvió la red con la mesa abierta y Pagar seguía bloqueado — nada volvía a pedir la cuenta. El aviso dice
-    // «intenta de nuevo en un momento»: el toque bloqueado la vuelve a pedir, y el siguiente toque ya cobra.
+    // «vuelve a intentarlo» (D8; antes «intenta de nuevo en un momento»): el toque bloqueado la vuelve a pedir, y el siguiente
+    // toque ya cobra.
     @Test fun `sin saldo fresco tocar Pagar vuelve a pedir la cuenta y el siguiente toque cobra`() = runTest {
         val subject = vm()
         coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detail())
@@ -247,10 +419,28 @@ class TableOrderCuentaGarantizadaTest {
             assertFalse(subject.chequeAlDia.value)
             coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detail())
             assertFalse(subject.preparePagar())
-            assertEquals("No se pudo confirmar el saldo actual de esta cuenta: intenta de nuevo en un momento.", subject.blockedNotice.value)
+            assertEquals(MESA_SALDO_SIN_CONFIRMAR, subject.blockedNotice.value)
             advanceUntilIdle()
             assertTrue("El toque bloqueado volvió a pedir la cuenta", subject.chequeAlDia.value)
             assertTrue(subject.preparePagar())
+        } finally { subject.viewModelScope.cancel() }
+    }
+
+    // D8: el aviso no afirma la causa. Con un error del SERVIDOR (un 500 de verdad) dice lo mismo que sin red, y el toque bloqueado
+    // vuelve a pedir la cuenta, como promete.
+    @Test fun `D8 el aviso es el mismo si el servidor contesta con un error y el toque vuelve a pedir la cuenta`() = runTest {
+        val subject = vm()
+        coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detail())
+        try {
+            subject.loadCheck(); advanceUntilIdle()
+            coEvery { repository.getOrderDetail(any(), any()) } returns Result.failure(
+                retrofit2.HttpException(retrofit2.Response.error<Any>(500, """{"message":"Internal Server Error"}""".toResponseBody())))
+            subject.loadCheck(); advanceUntilIdle()
+            assertFalse(subject.chequeAlDia.value)
+            assertFalse(subject.preparePagar())
+            assertEquals(MESA_SALDO_SIN_CONFIRMAR, subject.blockedNotice.value)
+            advanceUntilIdle() // el toque bloqueado volvió a pedir la cuenta y el servidor contestó otro 500
+            coVerify(atLeast = 3) { repository.getOrderDetail(any(), any()) }
         } finally { subject.viewModelScope.cancel() }
     }
 
@@ -273,8 +463,28 @@ class TableOrderCuentaGarantizadaTest {
                 subject.loadCheck(); advanceUntilIdle()
                 coEvery { outbox.trabajoSinResolverDeLaOrden(any(), any()) } returns TrabajoSinResolver(1, rejected, setOf("ADD_ITEMS"), 0)
                 assertFalse(subject.preparePagar())
-                assertEquals("Esta mesa tiene cambios sin sincronizar: cóbrala cuando se sincronicen.", subject.blockedNotice.value)
-                assertEquals("Esta mesa tiene cambios sin sincronizar: la pre-cuenta sale cuando se sincronicen.", subject.motivoDePreCuentaAhora())
+                // hz:d8f737a3:D1: lo rechazado no se manda a esperar.
+                assertEquals(if (rejected > 0) MESA_CAMBIO_RECHAZADO else CAMBIOS_SIN_SINCRONIZAR, subject.blockedNotice.value)
+                assertEquals(if (rejected > 0) PRE_CUENTA_CON_RECHAZO else PRE_CUENTA_CON_PENDIENTES, subject.motivoDePreCuentaAhora())
+            } finally { subject.viewModelScope.cancel() }
+        }
+    }
+
+    // 🔴 hz:b7db38c8:D2: el MESERO mandó una ronda a la Mesa 7, el SERVIDOR la rechazó y la Mesa 7 se juntó con ésta. Lo rechazado sigue a
+    // nombre de la Mesa 7: «Pagar», la pre-cuenta y el cupón de la cuenta donde quedó todo tienen que verlo (antes se cobraba sin la ronda).
+    @Test fun `lo rechazado de una cuenta que se junto en esta frena pagar y pre cuenta`() = runTest {
+        for (unidas in listOf(listOf("mesa-7"), emptyList())) {
+            val subject = vm()
+            coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detail().copy(cuentasUnidas = unidas))
+            coEvery { outbox.trabajoSinResolverDeLaOrden(any(), match { "mesa-7" in it }) } returns
+                TrabajoSinResolver(1, 1, setOf("ADD_ITEMS"), 0)
+            try {
+                subject.loadCheck(); advanceUntilIdle()
+                assertEquals(unidas.isEmpty(), subject.preparePagar())
+                if (unidas.isNotEmpty()) {
+                    assertEquals(MESA_CAMBIO_RECHAZADO, subject.blockedNotice.value)
+                    assertEquals(PRE_CUENTA_CON_RECHAZO, subject.motivoDePreCuentaAhora())
+                }
             } finally { subject.viewModelScope.cancel() }
         }
     }
@@ -336,7 +546,8 @@ class TableOrderCuentaGarantizadaTest {
             assertFalse(subject.saldoDeMesaConocido)
             acks.emit(SyncAck(llaves.last(), "ACKED", result = buildJsonObject { put("orderId", "o1") }))
             advanceUntilIdle()
-            assertEquals("La tarjeta sigue: su renglón no está en esta cuenta", 1, subject.queued.value.size)
+            // hz:cf2c4372:D1: confirmada y la cuenta leída después no la trae ⇒ está guardada en otra cuenta; aquí ya no se pinta.
+            assertEquals("La tarjeta sale: el SERVIDOR la guardó en otra cuenta", 0, subject.queued.value.size)
             assertTrue("Confirmada y con la cuenta recién leída, el saldo sí se conoce", subject.saldoDeMesaConocido)
         } finally { subject.viewModelScope.cancel() }
     }
@@ -414,7 +625,7 @@ class TableOrderCuentaGarantizadaTest {
             assertEquals(11000, session.current()!!.valorRondasSinRedCents)
             coEvery { outbox.trabajoSinResolverDeLaOrden(any(), any()) } returns TrabajoSinResolver(2, 0, setOf("OPEN_TABLE", "ADD_ITEMS"), 0)
             assertTrue(subject.preparePagar()); assertEquals(11000, session.current()!!.totalCents)
-            val recreated = vm(keepSession = true, drafts = disco)
+            val recreated = vm(keepSession = true, drafts = disco, servidorMudo = true)
             try {
                 cola += FilaDeLaOrden("cobro", "PAY_CASH", "PENDING", 3300)
                 coEvery { outbox.trabajoSinResolverDeLaOrden(any(), any()) } returns TrabajoSinResolver(3, 0, setOf("OPEN_TABLE", "ADD_ITEMS", "PAY_CASH"), 3300)
@@ -594,10 +805,12 @@ class TableOrderCuentaGarantizadaTest {
 
     private fun String.componentsCount(value: String): Int = split(value).size - 1
 
-    @Test fun `las diecisiete llamadas de escritura reales llevan la barrera de generacion`() {
+    /** Ola 8 (Codex r12 #1): «Anular» ya no libera la mesa aparte, así que esta pantalla ya no llama `clearTable` (eran diecisiete). */
+    @Test fun `las dieciseis llamadas de escritura reales llevan la barrera de generacion`() {
         val path = "src/main/java/com/avoqado/pos/tables/presentation/TableOrderViewModel.kt"
         val source = listOf(File(path), File("app/$path")).first { it.exists() }.readText()
-        val names = listOf("addRound", "applyManualOrderDiscount", "applyOrderDiscount", "applyServiceCharge", "assignOrder", "cancelOrder", "clearTable", "compItem", "compWholeOrder", "mergeOrders", "moveOrder", "redeemLoyaltyPoints", "removeOrderDiscount", "removeServiceCharge", "splitOrder", "splitOrderBySeat", "updateOrderDetails")
+        assertEquals("anular ya no libera la mesa aparte", 0, Regex("repository\\.clearTable\\(").findAll(source).count())
+        val names = listOf("addRound", "applyManualOrderDiscount", "applyOrderDiscount", "applyServiceCharge", "assignOrder", "cancelOrder", "compItem", "compWholeOrder", "mergeOrders", "moveOrder", "redeemLoyaltyPoints", "removeOrderDiscount", "removeServiceCharge", "splitOrder", "splitOrderBySeat", "updateOrderDetails")
         for (name in names) {
             val real = Regex("repository\\.$name\\(").findAll(source).count()
             val wrapped = Regex("mutar\\s*\\{\\s*repository\\.$name\\(").findAll(source).count()
@@ -609,6 +822,7 @@ class TableOrderCuentaGarantizadaTest {
     private fun floor(): TablesViewModel {
         every { repository.isLoading } returns MutableStateFlow(false)
         return TablesViewModel(repository, mockk(relaxed = true), session, mockk(relaxed = true), storage, outbox, mockk(relaxed = true), com.avoqado.pos.tables.data.FloorPlanRepository(io.mockk.mockk(relaxed = true), io.mockk.mockk(relaxed = true)), io.mockk.mockk(relaxed = true), io.mockk.mockk<com.avoqado.pos.tables.data.ApiFuenteDeVersiones>(relaxed = true), io.mockk.mockk(relaxed = true))
+            .also { it.discoParaFusionar = kotlin.coroutines.EmptyCoroutineContext }
     }
     private fun table(id: String = "o1", tableId: String = "t1", provisional: Boolean = true) =
         DiningTable(tableId, "5", openOrders = listOf(OpenCheckSummary(id, "LOCAL", total = 0.0, isProvisional = provisional)))
@@ -695,7 +909,7 @@ class TableOrderCuentaGarantizadaTest {
     }
 
     @Test fun `abono de outbox se resta una vez despues de reabrir contador bruto`() = runTest {
-        val a = vm(provisional = true, drafts = disco); val f = floor()
+        val a = vm(provisional = true, drafts = disco, servidorMudo = true); val f = floor()
         try {
             a.addCustomAmount("Ronda", 11000); a.sendRound(); advanceUntilIdle()
             assertTrue(a.exitToFloor()); f.startOrdering(table()) {}
@@ -907,14 +1121,131 @@ class TableOrderCuentaGarantizadaTest {
     }
 
 
+    /** Ola 6 (r10): anular desde la cuenta una provisional no libera su mesa por HTTP; y el rechazo no sale con la palomita (WARN-1). */
+    @Test fun `r10-1 anular una cuenta provisional desde su pantalla no libera la mesa y un rechazo se pinta como fallo`() = runTest {
+        val subject = vm(provisional = true)
+        coEvery { repository.cancelOrder(any(), any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
+        try {
+            var hecho: Boolean? = null
+            subject.anularCuenta("Error") { ok, _ -> hecho = ok }
+            advanceUntilIdle()
+            assertEquals(true, hecho)
+            coVerify(exactly = 1) { repository.cancelOrder(any(), "o1", "Error", any()) }
+            coVerify(exactly = 0) { repository.clearTable(any(), any(), any()) }
+            subject.mostrarResultado(false, com.avoqado.pos.tables.domain.CUENTA_CAMBIO_DE_LUGAR)
+            assertTrue(subject.actionIsError.value)
+            assertEquals(com.avoqado.pos.tables.domain.CUENTA_CAMBIO_DE_LUGAR, subject.actionMessage.value)
+            subject.mostrarResultado(true, "Cuenta movida")
+            assertFalse(subject.actionIsError.value)
+        } finally { subject.viewModelScope.cancel() }
+    }
+
+    /** Ola 9 (r13 #3): anular encolado desde la cuenta deja el aviso para el plano (esta pantalla se cierra); hecho en línea, no. */
+    @Test fun `r13-3 anular encolado desde la cuenta deja el aviso para el plano`() = runTest {
+        val subject = vm(provisional = true)
+        coEvery { repository.cancelOrder(any(), any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AL_SINCRONIZAR)
+        try {
+            subject.anularCuenta("Error") { _, _ -> }
+            advanceUntilIdle()
+            io.mockk.verify(exactly = 1) { repository.avisarAlPlano(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR) }
+        } finally { subject.viewModelScope.cancel() }
+        val enLinea = vm(provisional = true)
+        io.mockk.clearMocks(repository, answers = false, recordedCalls = true, childMocks = false, verificationMarks = true, exclusionRules = false)
+        coEvery { repository.cancelOrder(any(), any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
+        try {
+            enLinea.anularCuenta("Error") { _, _ -> }
+            advanceUntilIdle()
+            io.mockk.verify(exactly = 0) { repository.avisarAlPlano(any()) }
+        } finally { enLinea.viewModelScope.cancel() }
+    }
+
+    /** D19 (hz:0c7658c1:D19): «Mover» encolado sin red no dice «Cuenta movida»: dice el aviso neutral, aquí y en el plano. Con red, igual que antes. */
+    @Test fun `D19 mover encolado sin red no se anuncia como movida`() = runTest {
+        val sinRed = vm(provisional = true)
+        coEvery { repository.moveOrder(any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AL_SINCRONIZAR)
+        var texto: Pair<Boolean, String>? = null
+        try {
+            sinRed.moveTable("t2") { ok, msg -> texto = ok to msg }
+            advanceUntilIdle()
+            assertEquals(true to com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR, texto)
+            io.mockk.verify(exactly = 1) { repository.avisarAlPlano(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR) }
+            sinRed.mostrarResultado(texto!!.first, texto!!.second)
+            assertFalse(sinRed.actionIsError.value)
+        } finally { sinRed.viewModelScope.cancel() }
+        val conRed = vm(provisional = true)
+        io.mockk.clearMocks(repository, answers = false, recordedCalls = true, childMocks = false, verificationMarks = true, exclusionRules = false)
+        coEvery { repository.moveOrder(any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
+        texto = null
+        try {
+            conRed.moveTable("t2") { ok, msg -> texto = ok to msg }
+            advanceUntilIdle()
+            assertTrue(texto!!.first)
+            assertTrue(texto!!.second, texto!!.second.startsWith("Cuenta movida"))
+            io.mockk.verify(exactly = 0) { repository.avisarAlPlano(any()) }
+        } finally { conRed.viewModelScope.cancel() }
+    }
+
+    @Test fun `D19 mover desde el plano encolado sin red no se anuncia como movida`() = runTest {
+        val f = floor()
+        try {
+            coEvery { repository.moveOrder(any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AL_SINCRONIZAR)
+            var texto: Pair<Boolean, String>? = null
+            f.bulkMover(table(provisional = false), "t2") { ok, msg -> texto = ok to msg }
+            advanceUntilIdle()
+            assertEquals(true to com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR, texto)
+            coEvery { repository.moveOrder(any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
+            texto = null
+            f.bulkMover(table(provisional = false), "t2") { ok, msg -> texto = ok to msg }
+            advanceUntilIdle()
+            assertEquals(true to "Cuenta movida", texto)
+        } finally { f.viewModelScope.cancel() }
+    }
+
+    /** D24 (hz:0c7658c1:D24): «Asignar» encolado sin red no dice «Cuenta asignada a …»: aviso gris. Con red, igual que antes; un rechazo, fallo. */
+    @Test fun `D24 asignar encolado sin red no se anuncia como asignada`() = runTest {
+        val s = vm(provisional = true)
+        try {
+            coEvery { repository.assignOrder(any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AL_SINCRONIZAR)
+            s.assignWaiter("staff-2", "Ana")
+            advanceUntilIdle()
+            assertEquals(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR, s.actionMessage.value)
+            assertFalse(s.actionIsError.value)
+            coEvery { repository.assignOrder(any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
+            s.assignWaiter("staff-2", "Ana")
+            advanceUntilIdle()
+            assertEquals("Cuenta asignada a Ana", s.actionMessage.value)
+            assertFalse(s.actionIsError.value)
+            coEvery { repository.assignOrder(any(), any(), any()) } returns Result.failure(java.io.IOException("x"))
+            s.assignWaiter("staff-2", "Ana")
+            advanceUntilIdle()
+            assertTrue(s.actionIsError.value)
+        } finally { s.viewModelScope.cancel() }
+    }
+
+    @Test fun `D24 asignar desde el plano encolado sin red no se cuenta como asignada`() = runTest {
+        val f = floor()
+        try {
+            coEvery { repository.assignOrder(any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AL_SINCRONIZAR)
+            var enCola = -1; var lote: Pair<Int, Int>? = null
+            f.bulkAsignar(listOf(table(provisional = false)), "staff-2", alEncolar = { enCola = it }) { ok, fail -> lote = ok to fail }
+            advanceUntilIdle()
+            assertEquals(1, enCola); assertEquals(0 to 0, lote)
+            coEvery { repository.assignOrder(any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
+            f.bulkAsignar(listOf(table(provisional = false)), "staff-2", alEncolar = { enCola = it }) { ok, fail -> lote = ok to fail }
+            advanceUntilIdle()
+            assertEquals(0, enCola); assertEquals(1 to 0, lote)
+        } finally { f.viewModelScope.cancel() }
+    }
+
     @Test fun `anulacion masiva desde piso invalida A estacionada sin borrar B`() = runTest {
         val a = vm(provisional = true); val f = floor()
         try {
             a.addCustomAmount("Ronda A", 11000); a.sendRound(); advanceUntilIdle(); assertTrue(a.exitToFloor())
             f.startOrdering(table("b", "t2")) {}; val b = session.current()
-            coEvery { repository.cancelOrder(any(), any(), any()) } returns Result.success(Unit)
+            coEvery { repository.cancelOrder(any(), any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
             coEvery { repository.clearTable(any(), any(), any()) } returns Result.success(Unit)
             var completed = false
+            every { repository.tables } returns MutableStateFlow(listOf(table(), table("b", "t2"))) // r7: la cuenta sigue en su mesa
             f.bulkAnular(listOf(table()), "Cancelación autorizada") { ok, fail, _ -> assertEquals(1, ok); assertEquals(0, fail); completed = true }
             advanceUntilIdle(); assertTrue(completed); assertEquals(b, session.current())
             assertTrue(a.exitToFloor()); f.startOrdering(table()) {}; assertFalse(session.current()!!.saldoSinRedConocido)
@@ -941,8 +1272,9 @@ class TableOrderCuentaGarantizadaTest {
             val target = session.current()!!.copy(saldoSinRedConocido = true, valorRondasSinRedCents = 7000)
             session.start(target, ownedVenue); assertTrue(a.exitToFloor())
             f.startOrdering(table("other", "t3")) {}; val other = session.current()
-            coEvery { repository.mergeOrders(any(), any(), any()) } returns Result.success(Unit)
+            coEvery { repository.mergeOrders(any(), any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
             var finished = false
+            every { repository.tables } returns MutableStateFlow(listOf(table(), table("target", "t2"))) // r7: siguen en su mesa
             f.bulkUnir(table("target", "t2"), listOf(table())) { ok, fail, _ -> assertEquals(1, ok); assertEquals(0, fail); finished = true }
             advanceUntilIdle(); assertTrue(finished); assertEquals(other, session.current())
             assertTrue(a.exitToFloor()); f.startOrdering(table()) {}; assertFalse(session.current()!!.saldoSinRedConocido)
@@ -954,7 +1286,7 @@ class TableOrderCuentaGarantizadaTest {
         val a = vm(provisional = true); val f = floor()
         try {
             a.addCustomAmount("Ronda A", 11000); a.sendRound(); advanceUntilIdle(); assertTrue(a.exitToFloor())
-            coEvery { repository.moveOrder(any(), any(), any()) } returns Result.success(Unit)
+            coEvery { repository.moveOrder(any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
             var finished = false; f.bulkMover(table(), "t2") { ok, _ -> assertTrue(ok); finished = true }
             advanceUntilIdle(); assertTrue(finished); assertNull(session.current())
             f.startOrdering(table()) {}; assertFalse(session.current()!!.saldoSinRedConocido)
@@ -1227,10 +1559,74 @@ class TableOrderCuentaGarantizadaTest {
             acks.emit(SyncAck("ronda", "ACKED", result = buildJsonObject { put("orderId", "o1") })); advanceUntilIdle()
             assertNull(subject.blockedNotice.value)
             assertTrue(subject.preparePagar())
-            subject.showBlockedReason("No hay impresora de recibos en esta caja. Agrégala en Más › Impresoras y cajón.")
+            subject.showBlockedReason("No hay impresora de tickets en esta caja. Agrégala en Más › Impresoras y cajón.")
             acks.emit(SyncAck("otra-ronda", "ACKED", result = buildJsonObject { put("orderId", "o1") })); advanceUntilIdle()
             assertEquals("Codex r2: el acuse sólo quita su propio aviso",
-                "No hay impresora de recibos en esta caja. Agrégala en Más › Impresoras y cajón.", subject.blockedNotice.value)
+                "No hay impresora de tickets en esta caja. Agrégala en Más › Impresoras y cajón.", subject.blockedNotice.value)
+        } finally { subject.viewModelScope.cancel() }
+    }
+
+    // hz:d8f737a3:D1 (Codex r1 #1): el SERVIDOR rechaza el cambio con el aviso «cuando se sincronicen» todavía en pantalla.
+    @Test fun `el rechazo cambia el aviso de espera que ya estaba en pantalla`() = runTest {
+        val subject = vm()
+        coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detail())
+        try {
+            subject.loadCheck(); advanceUntilIdle()
+            coEvery { outbox.trabajoSinResolverDeLaOrden(any(), any()) } returns TrabajoSinResolver(1, 0, setOf("APPLY_DISCOUNT"), 0)
+            assertFalse(subject.preparePagar())
+            coEvery { outbox.trabajoSinResolverDeLaOrden(any(), any()) } returns TrabajoSinResolver(1, 1, setOf("APPLY_DISCOUNT"), 0)
+            acks.emit(SyncAck("descuento", "REJECTED")); advanceUntilIdle() // un rechazo puede llegar sin resultado
+            assertEquals(MESA_CAMBIO_RECHAZADO, subject.blockedNotice.value)
+        } finally { subject.viewModelScope.cancel() }
+    }
+
+    // Codex r2 #2: el rechazo llegó entre que «Pagar» leyó la cola y escribió el aviso.
+    @Test fun `un aviso escrito con una lectura vieja se corrige solo`() = runTest {
+        val subject = vm()
+        coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detail())
+        try {
+            subject.loadCheck(); advanceUntilIdle()
+            coEvery { outbox.trabajoSinResolverDeLaOrden(any(), any()) } returns TrabajoSinResolver(1, 1, setOf("APPLY_DISCOUNT"), 0)
+            subject.showBlockedReason(CAMBIOS_SIN_SINCRONIZAR); advanceUntilIdle()
+            assertEquals(MESA_CAMBIO_RECHAZADO, subject.blockedNotice.value)
+            // Codex r2 #1: el botón gris de «Imprimir cuenta» sin red tampoco manda a esperar la conexión.
+            subject.showBlockedReason(PRE_CUENTA_SIN_CONEXION); advanceUntilIdle()
+            assertEquals(PRE_CUENTA_CON_RECHAZO, subject.blockedNotice.value)
+        } finally { subject.viewModelScope.cancel() }
+    }
+
+    // Codex r4 #1: la lectura lenta de antes de «Marcar resuelta» no revive el rechazo.
+    @Test fun `una lectura vieja no revive un rechazo ya resuelto`() = runTest {
+        val subject = vm()
+        coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detail())
+        try {
+            subject.loadCheck(); advanceUntilIdle()
+            coEvery { outbox.trabajoSinResolverDeLaOrden(any(), any()) } coAnswers {
+                kotlinx.coroutines.delay(100); TrabajoSinResolver(1, 1, setOf("APPLY_DISCOUNT"), 0)
+            }
+            subject.showBlockedReason(CAMBIOS_SIN_SINCRONIZAR); testScheduler.runCurrent()
+            coEvery { outbox.trabajoSinResolverDeLaOrden(any(), any()) } returns TrabajoSinResolver(0, 0, emptySet(), 0)
+            subject.ponerAlDiaElAvisoDeLaCola(); advanceUntilIdle()
+            assertEquals(CAMBIOS_SIN_SINCRONIZAR, subject.blockedNotice.value)
+        } finally { subject.viewModelScope.cancel() }
+    }
+
+    // Codex r2 #3: «Marcar resuelta» no manda acuse.
+    @Test fun `resuelto el rechazo el aviso pasa a lo que sigue o se quita`() = runTest {
+        val subject = vm()
+        coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detail())
+        try {
+            subject.loadCheck(); advanceUntilIdle()
+            coEvery { outbox.trabajoSinResolverDeLaOrden(any(), any()) } returns TrabajoSinResolver(2, 1, setOf("APPLY_DISCOUNT"), 0)
+            subject.showBlockedReason(CAMBIOS_SIN_SINCRONIZAR); advanceUntilIdle()
+            coEvery { outbox.trabajoSinResolverDeLaOrden(any(), any()) } returns TrabajoSinResolver(1, 0, setOf("APPLY_DISCOUNT"), 0)
+            subject.ponerAlDiaElAvisoDeLaCola(); advanceUntilIdle()
+            assertEquals(CAMBIOS_SIN_SINCRONIZAR, subject.blockedNotice.value)
+            coEvery { outbox.trabajoSinResolverDeLaOrden(any(), any()) } returns TrabajoSinResolver(1, 1, setOf("APPLY_DISCOUNT"), 0)
+            subject.ponerAlDiaElAvisoDeLaCola(); advanceUntilIdle()
+            coEvery { outbox.trabajoSinResolverDeLaOrden(any(), any()) } returns TrabajoSinResolver(0, 0, emptySet(), 0)
+            subject.ponerAlDiaElAvisoDeLaCola(); advanceUntilIdle()
+            assertNull(subject.blockedNotice.value)
         } finally { subject.viewModelScope.cancel() }
     }
 

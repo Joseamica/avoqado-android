@@ -92,7 +92,8 @@ class CashDrawerColaEnOrdenDeLlegadaTest {
         assertEquals(
             "el orden del replay no es el orden en que se hicieron: ${llamadas.map { it.path }}",
             listOf("pay-out", "close"),
-            llamadas.map { it.path.substringAfterLast('/') },
+            // W1: el 200 sin su corte pide /history al terminar la corrida; es una lectura, no una operación de la cola.
+            llamadas.map { it.path.substringAfterLast('/') }.filterNot { it == "history" },
         )
     }
 

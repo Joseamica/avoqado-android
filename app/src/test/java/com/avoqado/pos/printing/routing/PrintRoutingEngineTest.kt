@@ -132,6 +132,17 @@ class PrintRoutingEngineTest {
     }
 
     @Test
+    fun `P1 dos pesadas distintas del mismo producto no se juntan y las iguales si (hz a9657299 D1)`() {
+        fun lineas(vararg nombres: String) = PrintRoutingEngine.buildTicketPlans(
+            nombres.mapIndexed { i, n -> item(orderItemId = "oi_$i", productName = n, categoryStationId = cocina) }, cfg(),
+        ).single().lines.map { it.quantity to it.productName }
+        assertEquals(listOf(2 to "Arrachera (0.850 kg)", 1 to "Arrachera (0.500 kg)"),
+            lineas("Arrachera (0.850 kg)", "Arrachera (0.500 kg)", "Arrachera (0.850 kg)"))
+        // Sin peso se agrupa como siempre: por producto, aunque su nombre haya cambiado a media cuenta.
+        assertEquals(listOf(2 to "Taco"), lineas("Taco", "Taco al pastor"))
+    }
+
+    @Test
     fun `does NOT consolidate lines with different modifiers or notes`() {
         val plans = PrintRoutingEngine.buildTicketPlans(
             listOf(

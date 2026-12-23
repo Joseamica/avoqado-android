@@ -16,6 +16,10 @@ data class CreateReservationRequest(
     val productIds: List<String>? = null,
     val windowSemantics: String? = null,
     val allowOverCapacity: Boolean? = null,
+    /** hz:fa9494ad:D9: que el SERVIDOR revise si ya hay una cita igual (409 POSSIBLE_DUPLICATE_RESERVATION). */
+    val checkDuplicates: Boolean? = null,
+    /** hz:fa9494ad:D9: «Crear otra»: la persona ya vio la cita que existe. */
+    val allowDuplicate: Boolean? = null,
     val classSessionId: String? = null,
     val tableId: String? = null,
     val assignedStaffId: String? = null,
