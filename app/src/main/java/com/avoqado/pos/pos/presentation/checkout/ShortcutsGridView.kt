@@ -146,7 +146,7 @@ fun ShortcutsGridView(
     onTarjetaDeRegalo: (() -> Unit)? = null,
 ) {
     val cartState by cartViewModel.cartState.collectAsState()
-    val allProducts by cartViewModel.products.collectAsState()
+    val allProducts by cartViewModel.enVenta.collectAsState()
     var currentScreen by remember { mutableStateOf(ShortcutsScreen.MAIN) }
     var showPayLaterModal by remember { mutableStateOf(false) }
     // 27-oct (R2-4): mientras se manda, la pantalla de «Pagar después» sigue a la vista y no se puede cerrar. Lo dice el

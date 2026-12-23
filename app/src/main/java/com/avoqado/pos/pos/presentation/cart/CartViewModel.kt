@@ -34,9 +34,11 @@ import com.avoqado.pos.pos.data.model.DescuentoCongelado
 import com.avoqado.pos.pos.data.model.Discount
 import com.avoqado.pos.pos.data.model.aplicarCambiosDePrecio
 import com.avoqado.pos.pos.data.model.avisoDeCambioDePrecio
+import com.avoqado.pos.pos.data.model.avisoDeCategoriaDesactivada
 import com.avoqado.pos.pos.data.model.parecidoACodigo
 import com.avoqado.pos.pos.data.model.coincidenciasDeLaLectura
 import com.avoqado.pos.pos.data.model.Product
+import com.avoqado.pos.pos.data.model.ProductCategory
 import com.avoqado.pos.pos.data.model.Promotion
 import com.avoqado.pos.pos.data.model.SavedCart
 import com.avoqado.pos.pos.data.model.SavedCartItem
@@ -2020,8 +2022,16 @@ class CartViewModel @Inject constructor(
         customerDisplay.showCart(_cartState.value)
     }
 
+    /** El catálogo completo, para buscar por id o por código. Lo que se OFRECE es [enVenta]. */
     val products = productsRepository.products
-    val categories = productsRepository.categories
+
+    /** Lo que se ofrece en la cuadrícula, el buscador y los atajos: sin lo de una categoría desactivada (hz:d5513640:D1). */
+    val enVenta: StateFlow<List<Product>> = productsRepository.products
+        .map { todos -> todos.filter { it.categoriaEncendida } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), productsRepository.products.value.filter { it.categoriaEncendida })
+    val categories: StateFlow<List<ProductCategory>> = productsRepository.categories
+        .map { todas -> todas.filter { it.active != false } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), productsRepository.categories.value.filter { it.active != false })
     val isLoading = productsRepository.isLoading
     val savedCarts = savedCartsRepository.deLaSucursal
 
@@ -2048,10 +2058,10 @@ class CartViewModel @Inject constructor(
      * principal (Codex 6, meta 5,000 variantes). La cuadrícula y la búsqueda las colocan en O(n); el catálogo sigue PLANO (el
      * escáner, promociones y merma buscan por id ahí).
      */
-    val familias: StateFlow<Map<String, Familia>> = productsRepository.products
+    val familias: StateFlow<Map<String, Familia>> = enVenta
         .map { withContext(calculoDeCatalogo) { familiasDe(it) } }
         // Valor inicial = lo ya cargado: cada mesa y el cobro crean un ViewModel nuevo y el primer cuadro no puede pintar las variantes sueltas.
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), familiasDe(productsRepository.products.value))
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), familiasDe(enVenta.value))
 
     /**
      * Q6: por nombre sale la familia (una vez); sólo por código (SKU, barcode, GTIN), la variante. La lógica vive en `Familias.kt`.
@@ -2059,7 +2069,7 @@ class CartViewModel @Inject constructor(
      * «Sin resultados» sólo con los resultados de lo que está escrito AHORA (ver [Busqueda]).
      */
     val busqueda: StateFlow<Busqueda> = combine(
-        productsRepository.products,
+        enVenta,
         familias,
         _searchQuery,
     ) { ps, fs, q -> Busqueda(q, withContext(calculoDeCatalogo) { buscarEnCatalogo(ps, fs, q) }) }
@@ -3519,6 +3529,9 @@ class CartViewModel @Inject constructor(
         consultasDeCodigo.update { it + 1 }
         try {
             val resultado = conLasDosLecturas(rawCode, lecturaUs)
+            // hz:d5513640:D1: se dice por qué; «Producto no encontrado · Crear nuevo» haría un duplicado.
+            val leido = (resultado as? ScannedBarcodeResult.ProductFound)?.product ?: (resultado as? ScannedBarcodeResult.WeightedProductFound)?.product
+            if (leido?.categoriaEncendida == false) return ScannedBarcodeResult.Error(avisoDeCategoriaDesactivada(leido))
             // D56: la tarjeta pegada al FINAL de lo que ya había en el campo manual de «Escanear» (WINDOWS: la pistola teclea en
             // el campo) nunca ofrece «Crear nuevo». No se lee: se pide volver a escanearla (leerla abría la respuesta tardía que se
             // liga a otra venta y los choques con el catálogo, Codex D56 r2–r3). Al último: lo que el catálogo reconoce gana.
@@ -3936,7 +3949,7 @@ class CartViewModel @Inject constructor(
     fun productoParaAgregar(parte: com.avoqado.pos.loyalty.data.ParteDelPremio, menu: Set<String>?): Product? {
         if (parte.tipo != "PRODUCTO") return null
         val producto = products.value.firstOrNull { it.id == parte.productId } ?: return null
-        if (producto.soldByWeight || producto.active == false) return null
+        if (producto.soldByWeight || producto.active == false || !producto.categoriaEncendida) return null
         val categoria = producto.categoryId ?: producto.category?.id // fix round 1 #10: como la cuadrícula
         if (menu != null && (categoria == null || categoria !in menu)) return null
         return producto

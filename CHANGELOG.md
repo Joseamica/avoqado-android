@@ -3,6 +3,11 @@
 ## [Unreleased]
 
 ### Fixed
+- **Lo de una categoría desactivada en el panel ya no se vende (ANDROID y WINDOWS, hz:d5513640:D1).** Al apagar «Desayunos», la caja seguía
+  enseñando su botón y sus productos en Cobrar, en las mesas, en el buscador y en los atajos. Ahora no salen, con y sin internet, como en la
+  tienda en línea; al escanear uno dice «su categoría está desactivada» y no lo agrega. Lo que ya estaba en una venta o en una cuenta se
+  queda y se cobra. Artículos, inventario, combos, reservas, reembolsos y «Cambio» siguen igual. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
 - **Pantalla de cocina sin internet: se quita la barra de abajo que tapaba botones (ANDROID y WINDOWS, hz:f9598584:D4).** La franja de arriba ya dice
   «Sin conexión»; los demás avisos siguen. En la caja el texto queda «Sin conexión: se usa lo último que se guardó en este aparato.». iOS: ficha en
   `docs/proyectos/ios-por-hacer.md`.

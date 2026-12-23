@@ -93,7 +93,7 @@ fun ProductGridView(
     // conserva la etiqueta. (Antes el tap abría un modal que mataba la venta.)
     val tapOrInfo: (Product) -> Unit = { p -> onProductTap(p) }
 
-    val allProductsUnfiltered by viewModel.products.collectAsState()
+    val allProductsUnfiltered by viewModel.enVenta.collectAsState()
     val categoriesUnfiltered by viewModel.categories.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
     // Variantes: la familia ocupa el lugar de su primera variante; sin familias, la cuadrícula de hoy (mismas llaves y orden).

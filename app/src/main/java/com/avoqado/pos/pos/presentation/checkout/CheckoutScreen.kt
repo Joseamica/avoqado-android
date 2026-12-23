@@ -393,7 +393,7 @@ fun CheckoutScreen(
     val aparatoId by filtroDelAparato.terminalId.collectAsState()
     var verTodo by remember { mutableStateOf(false) }
     LaunchedEffect(aparatoId) { verTodo = false }
-    val productosDelCatalogo by cartViewModel.products.collectAsState()
+    val productosDelCatalogo by cartViewModel.enVenta.collectAsState()
     val categoriasConProductos = remember(productosDelCatalogo) {
         productosDelCatalogo.mapNotNullTo(HashSet()) { it.categoryId ?: it.category?.id }
     }

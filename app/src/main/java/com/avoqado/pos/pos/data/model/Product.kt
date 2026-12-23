@@ -106,6 +106,12 @@ data class Product(
     val isOutOfStock: Boolean
         get() = trackInventory == true && (availableQuantity ?: 1) <= 0
 
+    /**
+     * `false` = el dueño desactivó su categoría en el panel: no se ofrece en ninguna pantalla de venta, como en la tienda en línea y en
+     * la terminal (hz:d5513640:D1). `ProductsRepository.products` SÍ lo trae: comandas, combos y las cuentas que ya lo tienen lo buscan por id.
+     */
+    val categoriaEncendida: Boolean get() = category?.active != false
+
     val displayPrice: String
         get() = precioConUnidad(priceValue, soldByWeight)
 
@@ -173,7 +179,13 @@ data class ProductCategory(
     val name: String,
     val color: String? = null,
     val sortOrder: Int? = null,
+    /** El interruptor del panel. `null` = catálogo guardado de antes o servidor viejo: se vende, como hasta ahora. */
+    val active: Boolean? = null,
 )
+
+/** hz:d5513640:D1: lo que dice el POS al escanear algo cuya categoría está desactivada en el panel (lo demás ya no lo enseña). */
+fun avisoDeCategoriaDesactivada(p: Product) =
+    "«${p.name}» no está a la venta: su categoría «${p.category?.name.orEmpty()}» está desactivada."
 
 /** Sin defaults A PROPÓSITO (Codex 5): `[{}]` o un campo faltante no decodifica y el tolerante deja la lista en null (producto suelto). */
 @Serializable

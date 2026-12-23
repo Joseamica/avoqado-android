@@ -147,6 +147,12 @@ class UpsellResolverTest {
     }
 
     @Test
+    fun `D1 no se sugiere lo de una categoría desactivada en el panel`() {
+        val desayunos = com.avoqado.pos.pos.data.model.ProductCategory(id = "c", name = "Desayunos", active = false)
+        assertTrue(resolve(listOf(rule()), listOf(product("galleta").copy(category = desayunos))).isEmpty())
+    }
+
+    @Test
     fun `no se sugiere lo que ya está en el carrito`() {
         val cards = resolve(listOf(rule()), listOf(product("galleta")), cart = setOf("galleta"))
         assertTrue(cards.isEmpty())

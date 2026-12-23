@@ -95,6 +95,7 @@ import com.avoqado.pos.designsystem.components.AvoqadoSuccessToast
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Success
+import com.avoqado.pos.pos.data.model.avisoDeCategoriaDesactivada
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.parecidoACodigo
 import com.avoqado.pos.pos.data.model.coincidenciasDeLaLectura
@@ -303,7 +304,7 @@ fun TableOrderScreen(
     val filtroDelAparato: com.avoqado.pos.pos.presentation.product.FiltroDelAparatoViewModel = hiltViewModel()
     val visiblesDelAparato by filtroDelAparato.visibleCategoryIds.collectAsState()
     val menusDelAparatoIds by filtroDelAparato.visibleMenuIds.collectAsState()
-    val productosDelCatalogo by catalogViewModel.products.collectAsState()
+    val productosDelCatalogo by catalogViewModel.enVenta.collectAsState()
     val categoriasConProductos = remember(productosDelCatalogo) {
         productosDelCatalogo.mapNotNullTo(HashSet()) { it.categoryId ?: it.category?.id }
     }
@@ -1168,6 +1169,8 @@ fun TableOrderScreen(
         val doble = if (delAparato != null) enIngles.any { it.id != delAparato.id } else !empateDelAparato && enIngles.size > 1
         if (lecturaUs != null && doble) {
             codigoDoble = com.avoqado.pos.pos.presentation.cart.avisoDeCodigoDoble(barcode.trim(), lecturaUs.trim())
+        } else if (matched?.categoriaEncendida == false) {
+            viewModel.showError(avisoDeCategoriaDesactivada(matched))
         } else if (matched != null) {
             // Como en Cobrar: en el teléfono la ficha tapa la cuenta, y lo que entró sin opciones quedaría detrás.
             if (!isTablet && (matched.soldByWeight || !matched.hasModifiers)) selectedProduct = null

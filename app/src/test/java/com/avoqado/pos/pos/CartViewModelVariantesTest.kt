@@ -140,6 +140,52 @@ class CartViewModelVariantesTest {
         return vm.searchResults.value.ids()
     }
 
+    // ---- Categoría desactivada en el panel (hz:d5513640:D1) ----
+
+    private fun desayunos(encendida: Boolean?) = ProductCategory(id = "cat-2", name = "Desayunos", active = encendida)
+    private fun chilaquiles(encendida: Boolean?) = Product(
+        id = "chilaquiles", name = "Chilaquiles", priceValue = 120.0, sku = "CH-1", categoryId = "cat-2", category = desayunos(encendida),
+    )
+
+    @Test
+    fun `D1 lo de una categoria desactivada no sale en la cuadricula ni en el buscador, con su boton`() = runTest {
+        productos.value = listOf(agua, chilaquiles(encendida = false))
+        every { productsRepository.categories } returns
+            MutableStateFlow(listOf(ProductCategory(id = "cat-1", name = "Bebidas"), desayunos(encendida = false)))
+        val vm = viewModelSuscrito()
+
+        assertEquals(listOf("agua"), vm.enVenta.value.map { it.id })
+        assertEquals(listOf("cat-1"), vm.categories.value.map { it.id })
+        assertEquals(emptyList<String>(), buscar(vm, "chilaquiles"))
+        // El catálogo completo sigue: combos, comandas y lo que ya está en una cuenta lo buscan por id.
+        assertEquals(listOf("agua", "chilaquiles"), vm.products.value.map { it.id })
+
+        // El DUEÑO la vuelve a activar: regresa sin reabrir la pantalla.
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.enVenta.collect {} }
+        productos.value = listOf(agua, chilaquiles(encendida = true))
+        assertEquals(listOf("agua", "chilaquiles"), vm.enVenta.value.map { it.id })
+    }
+
+    @Test
+    fun `D1 escanear lo de una categoria desactivada dice por que y no ofrece crearlo`() = runTest {
+        productos.value = listOf(agua, chilaquiles(encendida = false))
+        val vm = viewModelSuscrito()
+
+        assertEquals(
+            ScannedBarcodeResult.Error("«Chilaquiles» no está a la venta: su categoría «Desayunos» está desactivada."),
+            vm.resolveScannedBarcode("CH-1"),
+        )
+    }
+
+    @Test
+    fun `D1 un catalogo guardado sin el dato de la categoria se sigue vendiendo`() = runTest {
+        productos.value = listOf(chilaquiles(encendida = null))
+        val vm = viewModelSuscrito()
+
+        assertEquals(listOf("chilaquiles"), vm.enVenta.value.map { it.id })
+        assertEquals(ScannedBarcodeResult.ProductFound(chilaquiles(encendida = null)), vm.resolveScannedBarcode("CH-1"))
+    }
+
     // ---- Búsqueda ----
 
     @Test
