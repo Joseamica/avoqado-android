@@ -9,6 +9,10 @@
   marcado. Si el SERVIDOR no contesta, el cobro espera y lo dice; antes, quitar un vale sin conexión no avisaba nada. Si un cambio se quedó
   sin respuesta, al cobrar no se arma la venta con otros importes: la caja se pone al día y pide revisar el total. Un producto por peso
   sólo se quita entero. Con un SERVIDOR anterior sigue como antes (sólo el vale completo). iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Al completar una cita, avisa si falta cobrar su cuenta (ANDROID y WINDOWS, hz:97e5caff:D1).** «¡Reserva completada! · Falta cobrar
+  $350.00 de su cuenta RES-…», y la ficha lo sigue diciendo mientras deba, con «Cobrar $350.00» ahí mismo. «Completar» no se bloquea ni
+  cobra. Si la cuenta está en una mesa, manda a Mesas; sin internet, «Cobrar» se apaga y dice por qué. Necesita el SERVIDOR que dice cuánto
+  falta; con uno anterior todo sale como antes. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **«Agregar productos» a la cuenta de una cita (ANDROID y WINDOWS, hz:nube0000:na59c6c6).** En Más › Cuentas, la cuenta que se abrió al
   llegar una clienta trae «Agregar productos» junto a «Cobrar»: se buscan o se escanean, con sus opciones, cantidad y nota, y todo se cobra
   junto. Antes había que cobrarlos en otra venta. Sólo con internet; si alguien cambió la cuenta mientras se elegía, no entra y enseña cómo
@@ -53,6 +57,11 @@
   cambian. iOS: va en la misma ficha de las estrellas.
 
 ### Added
+- **Ventas por categoría en el corte de caja, en pantalla y en papel (ANDROID y WINDOWS, tarjeta hz:310453f8:D3).** El corte dice cuánto
+  se cobró de cada categoría y cuántas unidades, ya con descuentos y sin propina, y su total es el de «Ventas netas». Lo ve quien hace
+  el corte, sin «Ver reportes»; con conteo a ciegas, hasta cerrar la caja. Sin internet el corte se cierra e imprime igual y dice que
+  esa parte aparece al volver a imprimirlo. Necesita el SERVIDOR con `cash-drawer/category-breakdown`; con uno viejo la
+  sección no sale. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Mesas · la pistola de códigos agrega en la cuenta (ANDROID y WINDOWS, tarjeta hz:01dc5c72:D1).** Con la cuenta de una mesa abierta,
   disparar la pistola (o el lector de la Sunmi) agrega el producto a lo que falta por mandar, igual que tocarlo: con opciones, abre su
   ficha; con un código que no existe, dice «Producto no encontrado». Antes no pasaba nada, salvo en Acciones › Escanear. Con el cobro o
