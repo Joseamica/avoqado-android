@@ -3,6 +3,8 @@ package com.avoqado.pos.designsystem.components
 import android.view.View
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.platform.LocalView
 import java.util.WeakHashMap
 
@@ -18,8 +20,13 @@ fun PantallaPrendida() {
     val vista = LocalView.current
     DisposableEffect(vista) {
         peticiones.merge(vista, 1, Int::plus)
-        vista.keepScreenOn = true
         onDispose { vista.keepScreenOn = peticiones.merge(vista, -1, Int::plus)!! > 0 }
+    }
+    // 🔴 Un cuadro después, nunca al componerse: con la ventana a medio abrir ANDROID deja la bandera para la siguiente pasada sin pedirla, y en una
+    // pantalla quieta (la del candado) esa pasada no llega: la tablet se dormía con comandas por salir (SAMSUNG, 23-dic).
+    LaunchedEffect(vista) {
+        withFrameNanos { }
+        vista.keepScreenOn = true
     }
 }
 

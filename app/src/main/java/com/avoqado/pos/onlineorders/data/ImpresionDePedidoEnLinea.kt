@@ -149,8 +149,11 @@ private const val REFRESCO_DE_CONFIG_MS = 30 * 1000L
  */
 private const val VIGENCIA_UTIL_DEL_RECLAMO_MS = 75 * 1000L
 
-/** Los 90 s que vive un reclamo (`PRINT_CLAIM_TTL_MS` del SERVIDOR): mientras tanto no le pide esa comanda a nadie. */
-private const val VIDA_DEL_RECLAMO_MS = 90 * 1000L
+/**
+ * Los 90 s que vive un reclamo (`PRINT_CLAIM_TTL_MS` del SERVIDOR): mientras tanto no le pide esa comanda a nadie. Más 15 s: la lista que armó con el
+ * reclamo vivo llega después de que venció, y su aviso se iba una vuelta entera sin que el papel saliera (medido en la N86, 23-dic).
+ */
+private const val VIDA_DEL_RECLAMO_MS = 105 * 1000L
 
 /**
  * hz:a5bfc2b4:D1: cuánto se espera a que otra caja saque la comanda desde que ESTA ve que falta (todas leen la lista cada 30 s), y cuánto lleva sin

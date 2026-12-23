@@ -1,6 +1,7 @@
 package com.avoqado.pos.onlineorders
 
 import android.view.View
+import android.view.WindowManager
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -28,6 +29,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
 
 /**
  * hz:a5bfc2b4:D1 · La raíz, «Pedidos en línea» y la pantalla de cocina prenden la MISMA vista: al salir de una, la pantalla sigue prendida mientras
@@ -99,9 +101,37 @@ class PantallaPrendidaTest {
         rule.runOnIdle {
             assertNotSame(caja, candado)
             assertTrue(caja.keepScreenOn && candado.keepScreenOn)
+            assertTrue("la ventana del candado, sin que nadie la toque", ventanaPrendida(candado))
         }
         algoEspera = false
-        rule.runOnIdle { assertFalse(caja.keepScreenOn || candado.keepScreenOn) }
+        rule.runOnIdle {
+            assertFalse(caja.keepScreenOn || candado.keepScreenOn)
+            assertFalse(ventanaPrendida(candado))
+        }
+    }
+
+    /**
+     * ANDROID junta las banderas al empezar cada pasada de dibujo: lo que se pide a la mitad (la ventana del candado se compone mientras se abre)
+     * espera a la siguiente, y en una pantalla quieta no la hay. Así se durmió la SAMSUNG bloqueada, con comandas por salir (23-dic). Aquí siempre
+     * hay otra pasada, así que se cuida la causa: nunca se pide al componerse, sino un cuadro después.
+     */
+    @Test
+    fun `P1 se pide un cuadro despues y nunca al componerse`() {
+        lateinit var vista: View
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            vista = LocalView.current
+            PantallaPrendida()
+        }
+        assertFalse("al componerse, con la ventana a medio abrir", vista.keepScreenOn)
+        repeat(2) { rule.mainClock.advanceTimeByFrame() }
+        rule.runOnIdle { assertTrue(vista.keepScreenOn && ventanaPrendida(vista)) }
+    }
+
+    /** Lo que ANDROID obedece es la bandera de la VENTANA. La de la vista ya estaba puesta cuando la SAMSUNG bloqueada se durmió (23-dic). */
+    private fun ventanaPrendida(vista: View): Boolean {
+        val atributos = ReflectionHelpers.getField<WindowManager.LayoutParams>(vista.rootView.parent, "mWindowAttributes")
+        return atributos.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0
     }
 
     /** Quien la prenda a mano se la apagaría a las demás al salir. La cocina y la raíz no se pueden montar enteras aquí. */
