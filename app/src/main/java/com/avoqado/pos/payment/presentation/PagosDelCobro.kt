@@ -234,7 +234,7 @@ internal fun PagosDelCobro(
                         verticalArrangement = Arrangement.spacedBy(espacio.xxs),
                     ) {
                         for (item in items) {
-                            RenglonDeImporte("${item.quantity} × ${item.name}", formatMoneyFromCents(item.lineTotal))
+                            RenglonDeImporte(item.weightSummary?.let { "${item.name} · $it" } ?: "${item.quantity} × ${item.name}", formatMoneyFromCents(item.lineTotal))
                         }
                     }
                     HorizontalDivider()

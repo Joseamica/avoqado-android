@@ -26,9 +26,11 @@ fun FormularioDeVenta.invalidos(a: AjustesDeTarjetas): Set<String> = buildSet {
     if (deParteDe.trim().length > 80 || (deParteDe.isBlank() && sobres.any { it.canal in setOf("WHATSAPP", "EMAIL") })) add("deParteDe")
     if (a.topePorOperacion != null && sobres.sumOf { (it.montoCents ?: 0).toLong() } >= a.topePorOperacion.aCentavos()) add("total")
 }
-fun FormularioDeVenta.cuerpo(llave: String, iniciadoPor: String, iniciadoPorNombre: String): String = buildJsonObject {
+/** Permisos 4e-3 (hz:1c2e2347:D7): [autorizacion] es el token del PIN del gerente; va en el cuerpo para que el reenvío lleve el mismo. */
+fun FormularioDeVenta.cuerpo(llave: String, iniciadoPor: String, iniciadoPorNombre: String, autorizacion: String? = null): String = buildJsonObject {
     put("idempotencyKey", llave); put("source", "AVOQADO_ANDROID")
     put("iniciadoPor", iniciadoPor); put("iniciadoPorNombre", iniciadoPorNombre)
+    if (autorizacion != null) put("autorizacion", autorizacion)
     if (deParteDe.isNotBlank()) put("purchaserName", deParteDe.trim().take(80))
     putJsonArray("sobres") {
         sobres.forEach { s -> add(buildJsonObject {
@@ -41,6 +43,10 @@ fun FormularioDeVenta.cuerpo(llave: String, iniciadoPor: String, iniciadoPorNomb
         }) }
     }
 }.toString()
+
+/** El token con que se guardó esta venta; null sin él. */
+fun autorizacionDelCuerpo(cuerpo: String): String? =
+    runCatching { Json.parseToJsonElement(cuerpo).jsonObject["autorizacion"]?.jsonPrimitive?.contentOrNull }.getOrNull()
 
 /**
  * Por qué «Cobrar» está gris, en palabras, para el renglón de abajo del encabezado: «Revisa el celular y «De parte de»».

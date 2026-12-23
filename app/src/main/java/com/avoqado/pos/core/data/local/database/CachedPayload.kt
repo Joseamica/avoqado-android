@@ -60,9 +60,21 @@ interface CachedPayloadDao {
     @Query(PreparationCacheSql.PAPER_PAGE)
     suspend fun preparationPaperPage(venueId: String, prefix: String, after: String): List<CachedPayloadEntity>
 
+    @Query(PreparationCacheSql.RECEIPTS_SINCE)
+    suspend fun recibosDePreparacion(venueId: String, prefix: String, desde: Long, contiene: String): List<CachedPayloadEntity>
+
+    @Query(PreparationCacheSql.PURGE_RECEIPTS)
+    suspend fun purgarRecibos(venueId: String, prefix: String, antesDe: Long): Int
+
     /** Read caches may be pruned; durable preparation, receipts and negotiated capabilities stay scoped until resolved. */
     @Query("DELETE FROM cached_payloads WHERE venue_id != :venueId AND cache_key NOT GLOB 'preparation:*' AND cache_key NOT GLOB 'preparation_capabilities:*'")
     suspend fun deleteOtherVenues(venueId: String)
+
+    @Query(PreparationCacheSql.UNRESOLVED)
+    suspend fun avancesSinResolver(): List<String>
+
+    @Query(PreparationCacheSql.PURGE_OLD)
+    suspend fun purgarPreparacionVieja(antesDe: Long, sinResolver: List<String>): Int
 
     /**
      * Borrado de UN payload. Distinto de un fallo de red: se usa cuando el server

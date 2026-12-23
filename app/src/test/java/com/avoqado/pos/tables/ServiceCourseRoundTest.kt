@@ -1,6 +1,5 @@
 package com.avoqado.pos.tables
 
-import com.avoqado.pos.tables.data.categoriaDelCatalogo
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.pos.data.model.ServiceCourseSnapshot
@@ -43,6 +42,14 @@ class ServiceCourseRoundTest {
         assertEquals(listOf("bebidas" to null), congelada(tienda, com.avoqado.pos.printing.routing.StationInfo("bebidas", "Bebidas", printerId = "integrada"),
             com.avoqado.pos.printing.routing.StationInfo("otra", "Otra")))
         assertTrue(congelada(tienda).isEmpty())
+    }
+    /** hz:a9657299:D1: «Servicio y entregas» y su comanda dicen cuánto pesa cada pieza, y dos pesos distintos no se confunden. */
+    @Test fun `P1 local preparation names each weighed piece with its kilos`() {
+        fun pesada(id: String, kg: Double) = line(id, dessert.copy(preparationVersion = 1)).copy(promotionInstanceId = null, promotionGroupId = null, name = "Arrachera", weightKg = kg)
+        val source = listOf(pesada("a", 0.85), pesada("b", 0.5)).map { com.avoqado.pos.tables.presentation.TableOrderViewModel.PendingLine(it, null) }
+        val rows = com.avoqado.pos.tables.data.seedTableRoundPreparation(source, "r", "o", "8", com.avoqado.pos.printing.routing.PrintConfig(
+            stations = listOf(com.avoqado.pos.printing.routing.StationInfo("cocina", "Cocina")), defaultStationId = "cocina"))
+        assertEquals(listOf("Arrachera (0.850 kg)", "Arrachera (0.500 kg)"), rows.map { it.productName })
     }
     @Test fun `local preparation uses frozen route stable component identities and initial quantities`() {
         val first = line("g1", immediate.copy(preparationVersion = 1))
@@ -152,7 +159,7 @@ class ServiceCourseRoundTest {
                 category = com.avoqado.pos.pos.data.model.ProductCategory(id = "panaderia", name = "Panadería")),
         )
         val copies = com.avoqado.pos.tables.data.buildRepeatedTableLines(listOf(cafe, pan)) { id ->
-            catalogo.firstOrNull { it.id == id }?.let { categoriaDelCatalogo(it) }
+            catalogo.firstOrNull { it.id == id }
         }
         assertEquals(listOf("barra", "panaderia"), copies.map { it.categoryId })
     }

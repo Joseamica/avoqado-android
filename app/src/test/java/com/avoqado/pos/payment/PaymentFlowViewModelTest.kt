@@ -6752,7 +6752,7 @@ class PaymentFlowViewModelTest {
         viewModel.ocultarInsistiendo()
 
         assertEquals("XXXX", storeDePendientes.pendiente.value?.orderNumber)
-        coVerify(exactly = 0) { entregaPorWifi.cerrarPorPapel(any(), any(), any()) }
+        coVerify(exactly = 0) { entregaPorWifi.quitarPapel(any(), any(), any()) }
     }
 
     /**
@@ -6922,7 +6922,7 @@ class PaymentFlowViewModelTest {
         viewModel.ocultarInsistiendo()
 
         assertEquals(comandaX, storeDePendientes.pendiente.value)
-        coVerify(exactly = 0) { entregaPorWifi.cerrarPorPapel(any(), any(), any()) }
+        coVerify(exactly = 0) { entregaPorWifi.quitarPapel(any(), any(), any()) }
     }
 
     /** «Ya la canté» sobre el aviso de OTRA venta (sin trabajo: estación sin impresora) tampoco resuelve la libreta. */
@@ -6942,7 +6942,7 @@ class PaymentFlowViewModelTest {
         yaLaCante(deOtraVenta)
 
         assertEquals(listOf(comandaX), storeDePendientes.pendientes.value)
-        coVerify(exactly = 0) { entregaPorWifi.cerrarPorPapel(any(), any(), any()) }
+        coVerify(exactly = 0) { entregaPorWifi.quitarPapel(any(), any(), any()) }
     }
 
     // ── La MISMA apertura del cobro no lo reinicia (D3, 29-sep) ─────────────────────────────
@@ -7159,7 +7159,7 @@ class PaymentFlowViewModelTest {
         yaLaCante()
 
         assertNull(storeDePendientes.pendiente.value)
-        coVerify(timeout = 5_000, exactly = 1) { entregaPorWifi.cerrarPorPapel("venue-1", "XXXX", listOf(planBarraDeX)) }
+        coVerify(timeout = 5_000, exactly = 1) { entregaPorWifi.quitarPapel("venue-1", "XXXX", listOf(planBarraDeX)) }
     }
 
     // MARK: - Testarudo, 15-oct: la sesión no se renovó por un parpadeo del internet

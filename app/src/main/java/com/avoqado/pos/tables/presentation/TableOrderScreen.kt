@@ -166,10 +166,10 @@ internal fun continuarPagoMixtoDeMesa(
 internal fun renglonesDeLaMesaParaVer(cuenta: List<OrderDetailItem>, enCola: List<com.avoqado.pos.pos.data.model.CartItem>,
     subtotalCents: Int): List<com.avoqado.pos.payment.data.model.PaymentItem> {
     val renglones = renglonesDePreCuenta(cuenta).map {
-        com.avoqado.pos.payment.data.model.PaymentItem(it.name, it.quantity, it.unitPrice, it.totalPrice, it.modifiers.orEmpty(), it.note, it.isCortesia)
+        com.avoqado.pos.payment.data.model.PaymentItem(it.name, it.quantity, it.unitPrice, it.totalPrice, it.modifiers.orEmpty(), it.note, it.isCortesia, it.weightSummary)
     } + enCola.map {
         com.avoqado.pos.payment.data.model.PaymentItem(it.name, it.quantity, it.effectiveUnitPrice + it.selectedModifiers.sumOf { m -> m.priceInCents },
-            it.grossPrice, it.selectedModifiers.map { m -> m.modifierName }, it.itemNote, it.isCortesia)
+            it.grossPrice, it.selectedModifiers.map { m -> m.modifierName }, it.itemNote, it.isCortesia, it.weightSummary)
     }
     return if (renglones.isNotEmpty() && renglones.sumOf { it.lineTotal } == subtotalCents) renglones else emptyList()
 }
@@ -263,6 +263,7 @@ fun TableOrderScreen(
     val hideSent by viewModel.hideSent.collectAsState()
     val isSending by viewModel.isSending.collectAsState()
     val actionMessage by viewModel.actionMessage.collectAsState()
+    val avisoDePrecio by viewModel.avisoDePrecio.collectAsState()
     val loyalty by viewModel.loyalty.collectAsState()
     val loyaltyFallo by viewModel.loyaltyFallo.collectAsState()
     // El canje es sólo en línea: hace falta red Y que el servidor conteste (WiFi sin internet deja `isConnected` en true). Es lo
@@ -334,6 +335,7 @@ fun TableOrderScreen(
 
     val context = LocalContext.current
     var selectedProduct by remember { mutableStateOf<Product?>(null) }
+    val porPesar by viewModel.porPesar.collectAsState()
     var notaDeLinea by remember { mutableStateOf<String?>(null) }
     var showSearch by remember { mutableStateOf(false) }
     // Square's right-panel tabs: Cuenta (the check) / Acciones (the catalog).
@@ -483,6 +485,7 @@ fun TableOrderScreen(
         // Mientras el cobro se prepara o está abierto, lo leído (cámara o pistola) no entra: el importe ya se está congelando.
         if (preparandoPago || showPayment || showSplitImporte) return
         if (blockIfReadOnly()) return
+        if (product.soldByWeight) return viewModel.pedirPeso(product) // el peso manda sobre los extras, como en Cobrar
         if (product.hasModifiers) selectedProduct = product else viewModel.addProduct(product)
     }
 
@@ -981,10 +984,24 @@ fun TableOrderScreen(
                 }
             }
         }
+        // El mismo aviso que en Cobrar. Aquí nadie está pagando y llega solo, a veces a media captura: se quita en 5 s y no le quita la
+        // pistola a la cuenta. Espera a que se vaya el otro.
+        if (!showPayment && actionMessage == null) avisoDePrecio?.let { aviso ->
+            com.avoqado.pos.designsystem.components.AvoqadoWarningToast(
+                message = com.avoqado.pos.pos.data.model.TITULO_AVISO_DE_PRECIO,
+                subtitle = aviso,
+                onDismiss = { viewModel.descartarAvisoDePrecio() },
+                durationMs = 5_000L,
+                pasajero = true,
+            )
+        }
+    // hz:f9598584:D1: `active` es la foto de cuando se abrió la mesa; con su id local, al volver el internet la hoja salía vacía.
+    val sesionViva by viewModel.tableSession.active.collectAsState()
+    val cuentaAlDia = active.alDia(sesionViva)
     if (showPreparation) com.avoqado.pos.kds.presentation.PreparationServiceScreen(
-        orderId = active.orderId, onDismiss = { showPreparation = false })
+        orderId = cuentaAlDia.orderId, folio = cuentaAlDia.orderNumber, etiqueta = cuentaAlDia.etiqueta, onDismiss = { showPreparation = false })
     if (showUrgentPreparation) com.avoqado.pos.kds.presentation.PreparationServiceScreen(
-        orderId = active.orderId, onDismiss = { showUrgentPreparation = false }, urgentSelection = true)
+        orderId = cuentaAlDia.orderId, folio = cuentaAlDia.orderNumber, etiqueta = cuentaAlDia.etiqueta, onDismiss = { showUrgentPreparation = false }, urgentSelection = true)
 
     // Nota de una línea pendiente («sin aceite»): la misma hoja que el carrito de Mostrador.
     // Si la línea ya se envió mientras la hoja estaba abierta, simplemente no se pinta.
@@ -1015,6 +1032,28 @@ fun TableOrderScreen(
             teclasDeLaHoja = catalogViewModel::procesarTecla,
             // Encargo 1afe04: la cuenta de la mesa no guarda ajustes de precio (se tiraban en silencio): la fila no sale.
             ajusteDePrecio = com.avoqado.pos.pos.domain.AccesoAlAjuste.NO_APLICA,
+        )
+    }
+
+    // Venta por kilo (hz:a9657299:D1). Con el cobro preparándose o abierto espera: el importe ya se está congelando.
+    porPesar.firstOrNull()?.takeIf { !preparandoPago && !showPayment && !showSplitImporte }?.let { pieza ->
+        // Se crean sólo al pesar: la mesa que no vende por kilo no lee los ajustes de la báscula.
+        val bascula: com.avoqado.pos.scale.ScaleCaptureViewModel = hiltViewModel()
+        val ajustes: com.avoqado.pos.areatickets.presentation.AreaTicketOperationsViewModel = hiltViewModel()
+        val estadoDeLaBascula by bascula.state.collectAsState()
+        val ajustesDelAparato by ajustes.state.collectAsState()
+        LaunchedEffect(pieza.captura.apertura, ajustesDelAparato.settings?.scaleIntegration) {
+            bascula.start(ajustesDelAparato.settings?.scaleIntegration)
+        }
+        // Se para al cerrarse como sea: X, «Agregar», otra cuenta, otra persona o salir de la mesa.
+        DisposableEffect(Unit) { onDispose { bascula.stop() } }
+        VentanaDePeso(
+            pieza = pieza,
+            isTablet = isTablet,
+            scaleState = estadoDeLaBascula,
+            onRetryScale = bascula::retry,
+            onAdd = viewModel::agregarPesada,
+            onDismiss = viewModel::cerrarPesada,
         )
     }
 
@@ -1056,7 +1095,7 @@ fun TableOrderScreen(
     courseMenuTarget?.let { (course, label) ->
         val count = (check?.items?.filter { it.course == course }?.sumOf { it.quantity } ?: 0) +
             viewModel.porSincronizarDelTiempo(course).sumOf { it.item.quantity }
-        val perProduct = check?.items?.any { it.course == course && it.serviceCourse?.preparationVersion == 1 } == true
+        val perProduct = viewModel.seLiberaPorProducto(course)
         AvoqadoDialog(
             title = label,
             description = "${com.avoqado.pos.core.util.Plurales.articulos(count)} en este tiempo.",
@@ -1072,6 +1111,10 @@ fun TableOrderScreen(
                 )
             },
         ) {
+            if (perProduct && viewModel.hayPorMarchar(course)) TextButton(
+                onClick = { courseMenuTarget = null; viewModel.marcharCourse(course) },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("¡MARCHAR!") }
             // "Repetir" es la acción secundaria: queda sobre el botón primario,
             // no compitiendo a su lado como en el AlertDialog anterior.
             TextButton(
@@ -1105,7 +1148,7 @@ fun TableOrderScreen(
             codigoDoble = com.avoqado.pos.pos.presentation.cart.avisoDeCodigoDoble(barcode.trim(), lecturaUs.trim())
         } else if (matched != null) {
             // Como en Cobrar: en el teléfono la ficha tapa la cuenta, y lo que entró sin opciones quedaría detrás.
-            if (!isTablet && !matched.hasModifiers) selectedProduct = null
+            if (!isTablet && (matched.soldByWeight || !matched.hasModifiers)) selectedProduct = null
             handleProductTap(matched)
             panelTab = PanelTab.CUENTA
         } else {
@@ -1118,10 +1161,12 @@ fun TableOrderScreen(
     val alDisparar by rememberUpdatedState<(com.avoqado.pos.pos.data.CodigoLeido) -> Unit> { leido ->
         if (disparoEntraALaCuenta(
                 cobroAbierto = preparandoPago || showPayment || showSplitImporte,
-                // Estos tres tapan toda la pantalla sin ser ventana: `ventanasAbiertas` no los cuenta.
-                panelEncima = showPreparation || showUrgentPreparation || showCustomerPicker,
+                // Éstos tapan toda la pantalla sin ser ventana: `ventanasAbiertas` no los cuenta.
+                panelEncima = showPreparation || showUrgentPreparation || showCustomerPicker || porPesar.isNotEmpty(),
                 ventanasAbiertas = com.avoqado.pos.bloqueo.PantallaDelPos.ventanasAbiertas.value -
-                    ventanasQueNoFrenan(fichaAbierta = selectedProduct != null, isTablet = isTablet, avisoPasajero = actionMessage != null),
+                    // El del precio espera a que se vaya el otro: nunca hay más de uno.
+                    ventanasQueNoFrenan(fichaAbierta = selectedProduct != null, isTablet = isTablet,
+                        avisoPasajero = actionMessage != null || avisoDePrecio != null),
             )
         ) alEscanearLectura(leido.texto, leido.lecturaUs)
     }
@@ -1628,7 +1673,7 @@ fun TableOrderScreen(
     compTarget?.let { target ->
         // Flautas (20-nov): lo enviado se anula o se regala, en la misma ventana.
         RenglonEnviadoDialog(
-            productName = target.productName ?: "Producto",
+            productName = com.avoqado.pos.pos.data.model.nombreConPeso(target.productName ?: "Producto", target.weightQuantity),
             sinAnular = motivoParaNoAnular(target, check),
             onDismiss = { compTarget = null },
             onAnular = { reason ->
@@ -2114,6 +2159,7 @@ private fun SentCard(
                         Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.sm))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(item.productName ?: "Producto", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            ResumenDePeso(item.resumenDePeso)
                             if (item.modifiers.isNotEmpty()) {
                                 Text(
                                     text = juntarExtrasRepetidos(item.modifiers.map { etiquetaEnCocina(it.name, it.notes) }).map(::enUnRenglon).joinToString(", "), // D40
@@ -2220,6 +2266,7 @@ private fun PendingCard(
                             // Los componentes de un combo viajan como paquete y su nota no llegaría: no se anotan.
                             Column(modifier = Modifier.weight(1f).clickable(enabled = line.item.promotionInstanceId == null) { onEditNote(line.item.id) }) {
                                 Text(line.item.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                ResumenDePeso(line.item.weightSummary)
                                 line.item.itemNote?.takeIf { it.isNotBlank() }?.let {
                                     Text(
                                         text = "Nota: $it",
@@ -2491,14 +2538,15 @@ internal fun QueuedRoundsCard(queuedLines: List<TableOrderViewModel.PendingLine>
                 color = if (rechazada) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        // hz:ffa5d034:D4: cada tiempo trae el mismo «…» que lo ya enviado. Sin él, lo rechazado y lo que se libera por producto.
-        val (conMenu, sinMenu) = queuedLines.partition { !rechazada && it.item.serviceCourse?.preparationVersion != 1 }
-        conMenu.groupBy { it.tiempoEnLaCuenta }.forEach { (course, lines) ->
+        // hz:ffa5d034:D4 y hz:f9598584:D1: cada tiempo trae el mismo «…» que lo ya enviado, también el que se libera por producto. Sin él, lo rechazado.
+        if (rechazada) queuedLines.forEach { QueuedLineRow(it) }
+        else queuedLines.groupBy { it.tiempoEnLaCuenta }.forEach { (course, lines) ->
+            // Un importe suelto no va a cocina: su «…» no tendría nada que liberar, marchar ni repetir (Codex r1 #8).
+            if (lines.none { it.item.type is com.avoqado.pos.pos.data.model.CartItemType.ProductItem }) return@forEach lines.forEach { QueuedLineRow(it) }
             val label = lines.first().item.serviceCourse?.label ?: course ?: "Inmediato"
             EncabezadoDelTiempo(label) { onCourseMenu(course, label) }
             lines.forEach { QueuedLineRow(it, conTiempo = false) }
         }
-        sinMenu.forEach { QueuedLineRow(it) }
     }
 }
 
@@ -2511,6 +2559,7 @@ private fun QueuedLineRow(line: TableOrderViewModel.PendingLine, conTiempo: Bool
                     (com.avoqado.pos.tables.data.kitchenCourseLabel(line.item.serviceCourse, line.course)?.takeIf { conTiempo }?.let { " · $it" } ?: ""),
                 style = MaterialTheme.typography.bodyMedium,
             )
+            ResumenDePeso(line.item.weightSummary)
             line.item.modifiersSummaryEnCaja?.let {
                 Text(
                     text = it,
@@ -3587,7 +3636,8 @@ private fun OrderDiscountsDialog(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(d.name, style = MaterialTheme.typography.bodyMedium)
                             Text(
-                                if (d.type == "PERCENTAGE") "${d.value.toInt()}%" else centsDisplay(kotlin.math.round(d.value * 100).toInt()),
+                                // D14 (hz:a3cf9914:D14): una cortesía dice «toda la cuenta», no su `value` guardado como pesos.
+                                d.valorEnDisponibles,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -4029,8 +4079,64 @@ private fun CalculatorDialog(onDismiss: () -> Unit) {
 
 // MARK: - Separar en otra cuenta (Square's separate checks)
 
+/**
+ * hz:a9657299:D1: la ventana «Peso» de Cobrar, para la primera pieza de la fila. `key` por apertura: la siguiente (aunque sea del mismo
+ * producto) empieza vacía. Como se abre en el mismo lugar y con la pieza anterior quizá todavía en el plato (auditoría r1), dice qué pieza
+ * es, no hace caso a un toque doble y no ofrece el peso que se acaba de agregar.
+ */
 @Composable
-private fun SplitCheckDialog(
+internal fun VentanaDePeso(
+    pieza: TableOrderViewModel.PiezaPorPesar,
+    isTablet: Boolean,
+    scaleState: com.avoqado.pos.scale.ScaleConnectionState,
+    onRetryScale: () -> Unit,
+    onAdd: (apertura: Long, kg: Double) -> Unit,
+    onDismiss: (apertura: Long) -> Unit,
+) = androidx.compose.runtime.key(pieza.captura.apertura) {
+    val apertura = pieza.captura.apertura
+    var atiende by remember { mutableStateOf(pieza.numero == 1) }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(ESPERA_ENTRE_PESADAS_MS)
+        atiende = true
+    }
+    val plato = remember { com.avoqado.pos.scale.PlatoPorCambiar(pieza.kgYaAgregados) }
+    val bascula = plato.filtra(scaleState)
+    val faltaCambiarla = bascula != scaleState
+    val cerrar = { if (atiende) onDismiss(apertura) }
+    BackHandler { cerrar() }
+    com.avoqado.pos.pos.presentation.product.WeightCapturePanel(
+        product = pieza.captura.product,
+        isTablet = isTablet,
+        scaleState = bascula,
+        avisoDeEtiqueta = if (pieza.de == 1) null
+            else "Pieza ${pieza.numero} de ${pieza.de}" + if (faltaCambiarla) ": cambia la pieza de la báscula" else "",
+        atiende = atiende,
+        onRetryScale = onRetryScale,
+        onAdd = { kg -> onAdd(apertura, kg) },
+        onDismiss = cerrar,
+    )
+}
+
+private const val ESPERA_ENTRE_PESADAS_MS = 500L
+
+/** «0.850 kg × $420.00/kg» bajo el nombre, como en el carrito de Cobrar. Nada en lo que no es por kilo. */
+@Composable
+private fun ResumenDePeso(resumen: String?) {
+    resumen ?: return
+    Text(
+        text = resumen,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+private val OrderDetailItem.resumenDePeso: String?
+    get() = weightQuantity?.let { com.avoqado.pos.pos.data.model.resumenDelPeso(it, unitPrice) }
+
+@Composable
+internal fun SplitCheckDialog(
     items: List<OrderDetailItem>,
     onDismiss: () -> Unit,
     onConfirm: (List<String>) -> Unit,
@@ -4068,6 +4174,7 @@ private fun SplitCheckDialog(
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text("${item.quantity}× ${item.productName ?: "Producto"}", style = MaterialTheme.typography.bodyMedium)
+                            ResumenDePeso(item.resumenDePeso)
                             item.seat?.let { Text("Asiento $it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                         }
                         Text("$${String.format(java.util.Locale.US, "%.2f", item.total)}")

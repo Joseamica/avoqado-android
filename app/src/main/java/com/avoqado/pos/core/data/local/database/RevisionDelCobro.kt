@@ -136,7 +136,7 @@ const val Q15_PAYMENT_HOLD_SQL = "UPDATE pending_payments SET q15Reason=COALESCE
 const val Q16_INTENT_RELEASE_SQL = "UPDATE pos_sync_intents SET q15Reason=NULL,q15DetectedAt=NULL WHERE venue_id=:venueId AND id=:id AND q15Reason='PRICE_PROOF_PENDING' AND type IN ('OPEN_TABLE','ADD_ITEMS') AND status IN ('PENDING','HELD')"
 const val Q15_INTENT_HOLD_SQL = "UPDATE pos_sync_intents SET q15Reason=COALESCE(q15Reason,:motivo),q15DetectedAt=COALESCE(q15DetectedAt,:ahora) WHERE venue_id=:venueId AND id=:id AND status!='ACKED'"
 const val Q15_PAYMENT_TTL_SQL = "DELETE FROM pending_payments WHERE syncStatus='SYNCED' AND createdAt<:olderThan AND q15CaptureJson IS NULL AND q15Reason IS NULL"
-const val Q15_INTENT_TTL_SQL = "DELETE FROM pos_sync_intents WHERE status='ACKED' AND created_at<:olderThan AND q15CaptureJson IS NULL AND q15Reason IS NULL"
+const val Q15_INTENT_TTL_SQL = "DELETE FROM pos_sync_intents WHERE status IN ('ACKED','DISMISSED') AND created_at<:olderThan AND q15CaptureJson IS NULL AND q15Reason IS NULL"
 const val Q15_PAYMENT_DELETE_FAILED_SQL = "DELETE FROM pending_payments WHERE id=:id AND 0"
 const val Q15_INTENT_DISMISS_SQL = "DELETE FROM pos_sync_intents WHERE id=:id AND type!='PAY_CASH' AND q15CaptureJson IS NULL AND q15Reason IS NULL"
 const val Q15_CAPTURED_ORDER_EXISTS_SQL = "SELECT (EXISTS(SELECT 1 FROM pending_payments WHERE venueId=:venueId AND capturedOrderRef=:orderRef) OR EXISTS(SELECT 1 FROM pos_sync_intents WHERE venue_id=:venueId AND capturedOrderRef=:orderRef)) AS hayCaptura"

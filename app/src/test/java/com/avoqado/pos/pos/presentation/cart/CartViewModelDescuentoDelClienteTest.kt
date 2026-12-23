@@ -481,6 +481,28 @@ class CartViewModelDescuentoDelClienteTest {
         assertNull(vm.avisoDescuentoDelCliente.value)
     }
 
+    // MARK: - hz:a3cf9914:D14 · el DUEÑO volvió cortesía el descuento de un carrito guardado (Codex r2 #2)
+
+    @Test
+    fun `D14 el que pedia aprobacion y hoy es cortesia no pide un codigo que el SERVIDOR ya no espera`() {
+        val conAprobacion = manual.copy(requiresApproval = true)
+        val repo = SavedCartsRepository(PrefsDeDosCapas().context)
+        val antes = carrito(repo).apply { addProduct(playera); applyOrderDiscount(conAprobacion) }
+        assertTrue(antes.cartState.value.pideAprobacionDeGerente)
+        assertTrue(antes.saveCurrentCart("Barra"))
+        every { discountsRepository.discounts } returns MutableStateFlow(listOf(conAprobacion.copy(type = "COMP")))
+
+        val vm = carrito()
+        vm.restoreSavedCart(repo.savedCarts.value.single())
+        assertEquals("lo que se le dijo a la clienta", 9500, vm.cartState.value.totalCents)
+        assertFalse(vm.cartState.value.pideAprobacionDeGerente)
+        assertFalse("quien puede aplicar descuentos la cobra", vm.detenerCobroPorDescuentoDelCliente())
+
+        permisos = listOf("orders:read")
+        assertTrue("quien no puede, como cualquier carrito guardado", vm.detenerCobroPorDescuentoDelCliente())
+        assertEquals(DESCUENTO_DE_CUENTA_PIDE_GERENTE, vm.avisoDeDescuento.value)
+    }
+
     // MARK: - 6g · re-revisión antes de crear la orden
 
     @Test
