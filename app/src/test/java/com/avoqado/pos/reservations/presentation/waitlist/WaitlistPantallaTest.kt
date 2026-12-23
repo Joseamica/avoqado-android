@@ -1,5 +1,7 @@
 package com.avoqado.pos.reservations.presentation.waitlist
 
+import android.os.SystemClock
+import android.view.MotionEvent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -37,6 +39,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
 import java.net.UnknownHostException
 
 /** hz:446f6f48:D5 · RECEPCIÓN toca «Agregar» y el SERVIDOR tarda o dice que no: cuántas altas salen y qué queda en la hoja. */
@@ -121,6 +124,21 @@ class WaitlistPantallaTest {
         agregar().assertIsEnabled().performClick()
         rule.waitForIdle()
         assertEquals(2, altas.size)
+    }
+
+    /** Sin internet falla al instante, y el segundo toque de quien toca dos veces cae fuera del aviso. */
+    @Test
+    fun `D5 - un toque de mas fuera del aviso no lo cierra`() {
+        abrirLaHojaYEscribir("Ana")
+        agregar().performClick()
+        contestar(Result.failure(UnknownHostException()))
+
+        rule.runOnIdle {
+            val t = SystemClock.uptimeMillis()
+            listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)
+                .forEach { ShadowDialog.getLatestDialog().onTouchEvent(MotionEvent.obtain(t, t, it, -5f, -5f, 0)) }
+        }
+        rule.onNodeWithText("No se pudo agregar").assertExists()
     }
 
     @Test

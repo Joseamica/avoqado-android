@@ -177,6 +177,7 @@ fun WaitlistScreen(
             title = titulo,
             description = texto,
             onDismiss = viewModel::descartarAvisoAlAgregar,
+            dismissOnClickOutside = false, // quien toca de más lo cerraba sin leerlo
             actionButton = { PrimaryButton(text = "Entendido", onClick = viewModel::descartarAvisoAlAgregar, fullWidth = true) },
             content = {},
         )
