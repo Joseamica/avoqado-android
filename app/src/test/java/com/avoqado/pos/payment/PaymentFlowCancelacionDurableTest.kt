@@ -1456,7 +1456,7 @@ class PaymentFlowCancelacionDurableTest {
             totals = com.avoqado.pos.areatickets.data.AreaTicketCheckoutTotals(subtotal = "3.00", discountAmount = "0.00", total = "3.00"),
         )
         every { areaTicketRepository.session.current() } returns sesion
-        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) } returns sesion
+        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns sesion
         coEvery { terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
             kotlinx.coroutines.delay(600_000)
             TerminalPaymentResult.Undetermined("x", "req-1")

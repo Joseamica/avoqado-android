@@ -62,6 +62,18 @@ private fun sesionReemplazada() = AreaTicketException(
     true,
 )
 
+/** El SERVIDOR no armó la venta: sus vales ya no son los que la caja tiene en pantalla. */
+internal const val VALES_CAMBIARON = "CHECKOUT_TICKETS_CHANGED"
+internal const val SESION_VENCIDA = "CHECKOUT_SESSION_STALE"
+internal const val COBRO_YA_EMPEZO = "CHECKOUT_SESSION_FROZEN"
+internal const val VALE_FUERA_DE_LA_VENTA = "AREA_TICKET_NOT_IN_CHECKOUT"
+internal const val VALE_EN_OTRA_VENTA = "AREA_TICKET_ALREADY_CLAIMED"
+internal const val SIN_CONEXION = "AREA_TICKETS_REQUIRE_CONNECTION"
+
+/** hz:310453f8:D2: no afirma que siga ni que se haya quitado; si sí se quitó, la caja se pone al día sola antes de cobrar. */
+const val CAMBIO_DE_VALES_SIN_CONFIRMAR =
+    "No hay conexión con Avoqado y no pudimos confirmar el cambio. Revisa la cuenta e inténtalo otra vez."
+
 internal fun parseAreaTicketHttpError(body: String?, statusCode: Int): AreaTicketException {
     val apiError = body?.let { raw ->
         runCatching {
@@ -230,6 +242,9 @@ class AreaTicketSession @Inject constructor(
 
     fun anotarCobroQueLaArmo(cobroId: String) { cobroQueLaArmo = cobroId }
 
+    /** hz:310453f8:D2: el SERVIDOR dijo que NO la armó (`CHECKOUT_TICKETS_CHANGED`): el siguiente cobro la arma sin volver a escanear. */
+    fun noSeArmo(checkoutId: String) { if (_checkout.value?.id == checkoutId) cobroQueLaArmo = null }
+
     /**
      * Adopta la sesión que devolvió una restauración sólo si nadie puso otra mientras tanto y sigue siendo la persistida
      * (Codex r3 #4): la restauración tardía de A no pisa la sesión B.
@@ -320,7 +335,7 @@ class AreaTicketRepository @Inject constructor(
             // finge una emisión local que la caja de otra tablet no podría
             // resolver ni cobrar de forma autoritativa.
             throw AreaTicketException(
-                code = "AREA_TICKETS_REQUIRE_CONNECTION",
+                code = SIN_CONEXION,
                 message = "Los vales por área requieren conexión con Avoqado. El POS normal sigue disponible; reintenta el vale cuando vuelva el servidor.",
                 retryable = true,
             )
@@ -503,7 +518,21 @@ class AreaTicketRepository @Inject constructor(
     suspend fun resolveCheckoutScan(code: String): AreaTicketScanData =
         request { api.resolveAreaTicketScan(venueId(), ScanRequest(code.trim(), "CHECKOUT")) }
 
-    suspend fun addTicket(code: String): AreaTicketCheckout {
+    /**
+     * hz:310453f8:D2: quitar el último vale deja la sesión abierta y sin latido, y a los 2 min vence. El siguiente escaneo la olvida y
+     * abre otra, una sola vez. Con vales adentro no: esos están en la cuenta y la cajera tiene que saber que vencieron.
+     */
+    suspend fun addTicket(code: String): AreaTicketCheckout = try {
+        agregarVale(code)
+    } catch (error: AreaTicketException) {
+        val vacia = session.current()?.takeIf { error.code == SESION_VENCIDA && it.tickets.isEmpty() } ?: throw error
+        val duena = session.ventaDuena
+        session.clearIf(vacia.id)
+        duena?.let(session::anotarVentaDuena)
+        agregarVale(code)
+    }
+
+    private suspend fun agregarVale(code: String): AreaTicketCheckout {
         val venueId = venueId()
         session.ensureVenue(venueId)
         val checkout = session.current() ?: run {
@@ -540,19 +569,46 @@ class AreaTicketRepository @Inject constructor(
     }
 
     suspend fun removeTicket(ticketId: String): AreaTicketCheckout {
+        val llave = IdempotentRequest(UUID.randomUUID().toString())
+        return cambiarLosVales { venueId, checkoutId -> api.removeAreaTicketFromCheckout(venueId, checkoutId, ticketId, llave) }
+    }
+
+    /** hz:310453f8:D2: deja [piezas] en un renglón del vale; 0 lo quita sin llevarse el vale completo. */
+    suspend fun fijarPiezas(ticketId: String, lineId: String, piezas: Int): AreaTicketCheckout =
+        cambiarLosVales { venueId, checkoutId ->
+            api.setAreaTicketLineQuantity(venueId, checkoutId, ticketId, lineId, PiezasDelRenglonRequest(piezas))
+        }
+
+    /**
+     * hz:310453f8:D2. Quitar algo de los vales, con alguien esperando: si no contesta en [PLAZO_POR_INTENTO_MS] o se cae la red, se manda
+     * UNA vez más la MISMA petición (repetirla deja lo mismo en el SERVIDOR). Así una respuesta perdida termina en lo que pidió la cajera.
+     */
+    private suspend fun cambiarLosVales(
+        pedir: suspend (venueId: String, checkoutId: String) -> AreaTicketEnvelope<CheckoutData>,
+    ): AreaTicketCheckout {
         val venueId = venueId()
         val checkout = session.current()
             ?: throw AreaTicketException("CHECKOUT_NOT_FOUND", "No hay una sesión de vales abierta.", false)
-        val updated = request {
-            api.removeAreaTicketFromCheckout(
-                venueId,
-                checkout.id,
-                ticketId,
-                IdempotentRequest(UUID.randomUUID().toString()),
-            )
-        }.checkout
-        if (!session.updateIf(checkout.id, venueId, updated)) throw sesionReemplazada()
-        return updated
+        suspend fun intento(): AreaTicketCheckout? = kotlinx.coroutines.withTimeoutOrNull(PLAZO_POR_INTENTO_MS) {
+            try {
+                request { pedir(venueId, checkout.id) }.checkout
+            } catch (error: AreaTicketException) {
+                when (error.code) {
+                    SIN_CONEXION -> null
+                    // Tras un corte de más de 2 min la sesión venció, pero el latido la revive mientras sea joven. Si ya murió, el
+                    // latido la olvida y se dice que venció.
+                    SESION_VENCIDA -> {
+                        runCatching { heartbeat() }
+                        if (session.current()?.id == checkout.id) null else throw error
+                    }
+                    else -> throw error
+                }
+            }
+        }
+        val updated = intento() ?: intento() ?: throw AreaTicketException(SIN_CONEXION, CAMBIO_DE_VALES_SIN_CONFIRMAR, true)
+        if (session.updateIf(checkout.id, venueId, updated)) return updated
+        // Un latido ya trajo algo más nuevo de ESTA sesión: vale esa copia. Si es otra sesión, no.
+        return session.current()?.takeIf { it.id == checkout.id } ?: throw sesionReemplazada()
     }
 
     suspend fun heartbeat(): AreaTicketCheckout? {
@@ -582,6 +638,8 @@ class AreaTicketRepository @Inject constructor(
         llave: String = session.materializeIdempotencyKey(),
         negocio: String? = null,
         cobroQueLaArmo: String? = session.cobroQueLaArmo,
+        /** hz:310453f8:D2: los renglones de vale que la caja tiene en pantalla; el SERVIDOR no arma la venta si ya son otros. */
+        enPantalla: List<RenglonEnPantalla>? = null,
     ): AreaTicketCheckout {
         val venueId = negocio ?: venueId()
         val checkout = objetivo
@@ -604,18 +662,24 @@ class AreaTicketRepository @Inject constructor(
         if (checkout.order != null) return checkout
 
         if (session.current()?.id == checkout.id) session.anotarCobroQueLaArmo(cobroId)
-        val updated = request {
-            api.materializeAreaTicketCheckout(
-                venueId,
-                checkout.id,
-                MaterializeCheckoutRequest(
-                    idempotencyKey = llave,
-                    normalItems = normalItems,
-                    customerName = customerName,
-                    note = note,
-                ),
-            )
-        }.checkout
+        val updated = try {
+            request {
+                api.materializeAreaTicketCheckout(
+                    venueId,
+                    checkout.id,
+                    MaterializeCheckoutRequest(
+                        idempotencyKey = llave,
+                        normalItems = normalItems,
+                        customerName = customerName,
+                        note = note,
+                        expectedAreaTicketLines = enPantalla,
+                    ),
+                )
+            }.checkout
+        } catch (error: AreaTicketException) {
+            if (error.code == VALES_CAMBIARON) session.noSeArmo(checkout.id)
+            throw error
+        }
         session.updateIf(checkout.id, venueId, updated)
         return updated
     }
@@ -708,6 +772,7 @@ class AreaTicketRepository @Inject constructor(
 
     private companion object {
         const val TAG = "AreaTicketRepository"
+        const val PLAZO_POR_INTENTO_MS = 5_000L
     }
 }
 

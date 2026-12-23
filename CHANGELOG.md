@@ -31,6 +31,12 @@
   cambió o no se pudo consultar. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **«Buscar» de Cobrar abre vacío (ANDROID y WINDOWS, tarjeta hz:310453f8:D1).** Con F3 o tocando la barra, el campo ya no trae lo que
   se buscó antes: se escribe de una vez, sin borrar. En Mesas no cambia. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Vales por área · se quita un solo producto, o se le bajan piezas, sin que se vaya el vale completo (ANDROID y WINDOWS, tarjeta
+  hz:310453f8:D2).** En Cobrar, tocar o deslizar un producto de un vale abre su ventana: «Quitar sólo éste», − N + para dejar menos piezas
+  («Dejar 8 piezas») o «Quitar el vale completo». Queda «Quitaste Jamón · Deshacer» bajo los productos. «Cancelar productos» quita sólo lo
+  marcado. Si el SERVIDOR no contesta, el cobro espera y lo dice; antes, quitar un vale sin conexión no avisaba nada. Si un cambio se quedó
+  sin respuesta, al cobrar no se arma la venta con otros importes: la caja se pone al día y pide revisar el total. Un producto por peso
+  sólo se quita entero. Con un SERVIDOR anterior sigue como antes (sólo el vale completo). iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Pedidos en línea · «Entregado» apagado mientras falte cobrar (ANDROID y WINDOWS, tarjeta hz:a79a8778:D1).** En un pedido «pagar al
   recoger» que todavía debe, «Entregado» sale en gris y abajo dice «Falta cobrarlo», igual que en el panel. Antes se podía tocar y
   contestaba «Cobra el pedido antes de entregarlo.»; con el PIN de gerente prendido, el gerente ponía su código para nada. Pagado, se
