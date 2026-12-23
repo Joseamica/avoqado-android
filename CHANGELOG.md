@@ -78,6 +78,13 @@
   comandas», aunque la segunda sea de la misma cuenta. Se quita solo cuando salen o alguien toca «Ya la canté». En la caja no cambia nada.
   Va en segundo plano y nunca detiene una venta; sin internet, o si cierran la app, llega al volver la red con la hora en que falló.
   Necesita el SERVIDOR que recibe la lista; con uno anterior no pasa nada. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **La pantalla de cocina que se prende tarde se pone al día sola, sin internet (ANDROID y WINDOWS, tarjeta hz:74e85c6b:D2).** Si la
+  pantalla de una estación estaba apagada mientras se vendía sin internet, al abrirla la caja le manda por el WiFi del local lo que no
+  recibió en las últimas 8 horas. Cada comanda sale en su lugar por la hora en que se pidió, con «Llegó tarde · revisa si ya se preparó»,
+  y se puede terminar ahí mismo sin internet. La hoja de respaldo sale igual, y la que ya sobra no. Si la estación no tiene impresora, la
+  caja dice «Su pantalla no contesta. En cuanto la prendan, la comanda le llega sola.». 🔴 Se publica DESPUÉS del SERVIDOR que trae el PR
+  #1383 de avoqado-server: con uno anterior, al volver internet la cocina ve dos veces la venta de Mostrador que salió en papel y pierde
+  lo que marcó. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Ventas por categoría en el corte de caja, en pantalla y en papel (ANDROID y WINDOWS, tarjeta hz:310453f8:D3).** El corte dice cuánto
   se cobró de cada categoría y cuántas unidades, ya con descuentos y sin propina, y su total es el de «Ventas netas». Lo ve quien hace
   el corte, sin «Ver reportes»; con conteo a ciegas, hasta cerrar la caja. Sin internet el corte se cierra e imprime igual y dice que
