@@ -48,6 +48,9 @@ class ComandaDeSalidaSinSalirTest {
         /** Cuándo lo suelta el SERVIDOR: en los segundos 10 y 40 de cada minuto. El que no es de salida pide su comanda desde el principio. */
         var suelto: Long? = if (esDeSalida) sale?.let { it + Math.floorMod(10_000L - it, 30_000L) } else 0L
         var pagado = true
+
+        /** A qué hora sale la clase: el estudio la puede mover. */
+        var clase = SU_HORA
         var reclamadaEn: Long? = null
         var reclamadaPor: Caja? = null
         var reclamos = 0
@@ -76,7 +79,7 @@ class ComandaDeSalidaSinSalirTest {
             totalCents = 9_000, remainingCents = if (p.pagado) 0 else 9_000, needsPrint = p.laPide(ahora),
             items = listOf(OnlineOrderItem("prod-1", "cat-1", "Shake", 1, null, emptyList())), esDeSalida = p.esDeSalida,
             salida = if (p.esDeSalida && p.suelto.let { it == null || ahora < it }) p.sale?.let(INICIO::plusMillis).let {
-                SalidaDeClase(INICIO.plusMillis(SU_HORA), "Yoga", sale = it.takeIf { p.pagado }, prepararA = it.takeUnless { p.pagado })
+                SalidaDeClase(INICIO.plusMillis(p.clase), "Yoga", sale = it.takeIf { p.pagado }, prepararA = it.takeUnless { p.pagado })
             } else null,
         )
 
@@ -103,8 +106,12 @@ class ComandaDeSalidaSinSalirTest {
         private val tarda: Long = 5_000,
         private val pantalla: Boolean = false,
         private val relojCorrido: Long = 0,
+        private val sinCocina: Boolean = false,
     ) {
         var red = Red.BUENA
+
+        /** Su configuración de impresoras bajó bien del SERVIDOR. */
+        var configBuena = true
         var papel: (String) -> EstadoDeComanda = { EstadoDeComanda.Salio }
         var puedeReclamar = true
 
@@ -153,6 +160,7 @@ class ComandaDeSalidaSinSalirTest {
             repositorio = repositorio, hayImpresoraDeCocina = { impresora }, venueId = { sucursal },
             despachar = { _, _, folio, _, _, _ -> intentos++; delay(tarda); papel(folio) },
             reloj = { pared }, relojMonotono = { 7_000_000L + servidor.ahora }, enPantalla = { pantalla },
+            configSinDescargar = { !configBuena }, sinCocina = { sinCocina },
         )
 
         val vigilante = VigilanteDePedidosEnLinea(
@@ -494,6 +502,60 @@ class ComandaDeSalidaSinSalirTest {
             hasta(1500)
             assertEquals(listOf("Barra"), caja.impresion.incompletas.value.single().faltan)
         }
+    }
+
+    // MARK: - Un negocio sin impresora ni pantalla de cocina: nadie va a sacar la comanda, sólo hay que decir que ya es hora
+
+    @Test
+    fun `P1 sin cocina se dice a los 45 s de su hora, con red y sin ella, y Entendido o Listo la quitan`() = prueba(Pedido("p1"), Pedido("p2")) { servidor ->
+        fun caja() = Caja(this, servidor, impresora = false, sinCocina = true).apply { prende() }
+        val conRed = caja()
+        val sinRed = caja()
+        hasta(305)
+        sinRed.red = Red.SIN_INTERNET
+        hasta(644)
+        assertEquals(NADA, conRed.dicho + sinRed.dicho)
+        hasta(650) // en la primera vuelta tras los 45 s: sin red son cada 10 s y con red cada 30
+        assertEquals(listOf("p1", "p2"), sinRed.franja)
+        hasta(660)
+        assertEquals(listOf("p1", "p2"), conRed.franja)
+        assertTrue((conRed.impresion.incompletas.value + sinRed.impresion.incompletas.value).all { it.sinCocina })
+        conRed.impresion.entendido("p1")
+        servidor.pedidos[1].listo = true
+        hasta(1500)
+        assertEquals(NADA, conRed.franja)
+    }
+
+    /** Sin haberla bajado no se sabe si el negocio tiene cocina: puede ser que esta caja sólo no lo sepa. */
+    @Test
+    fun `P1 con la configuracion sin bajar son los tiempos y el texto de siempre, y la que ya habia bajado se cree aunque se vaya la red`() = prueba(Pedido("p1")) { servidor ->
+        fun caja(conocida: Boolean) = Caja(this, servidor, impresora = false, sinCocina = true).apply { configBuena = conocida; prende() }
+        val desconocida = caja(false)
+        val desconocidaSinRed = caja(false)
+        val conocida = caja(true)
+        hasta(305)
+        desconocidaSinRed.red = Red.SIN_INTERNET
+        conocida.red = Red.SIN_INTERNET
+        conocida.configBuena = false // el refresco que falla olvida que ya había bajado
+        hasta(650)
+        assertEquals(listOf("p1"), conocida.franja)
+        assertTrue(conocida.impresion.incompletas.value.single().sinCocina)
+        hasta(749)
+        assertEquals(NADA, desconocida.dicho + desconocidaSinRed.dicho)
+        hasta(750)
+        for (caja in listOf(desconocida, desconocidaSinRed)) {
+            assertEquals(listOf("p1"), caja.franja)
+            assertFalse(caja.impresion.incompletas.value.single().sinCocina)
+        }
+    }
+
+    @Test
+    fun `P1 si el estudio mueve la clase, el aviso trae la hora nueva`() = prueba(Pedido("p1")) { servidor ->
+        val caja = Caja(this, servidor, impresora = false, sinCocina = true).apply { prende() }
+        hasta(200)
+        servidor.pedidos.single().clase = SU_HORA + 1_800_000
+        hasta(660)
+        assertEquals(INICIO.plusMillis(SU_HORA + 1_800_000), caja.impresion.incompletas.value.single().pedido.salida?.hora)
     }
 
     // MARK: - Cobrado en esta caja y el SERVIDOR no lo sabe

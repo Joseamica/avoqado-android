@@ -141,7 +141,10 @@ class VigilanteDePedidosEnLinea internal constructor(
      * Sólo decide el encabezado que ofrece la tarjeta: el sondeo, el timbre y la banda no cambian.
      */
     private val ventanaActiva: () -> Boolean = { VentanaActiva.activa.value },
-    /** hz:a5bfc2b4:D1: ¿este aparato tiene impresora de cocina? Sólo se pregunta con un pedido de salida de hoy que falta por imprimir ([noSeDuerme]). */
+    /**
+     * hz:a5bfc2b4:D1: ¿este aparato tiene impresora de cocina, o el negocio no usa comandas y él avisa la hora? Sólo se pregunta con un pedido de
+     * salida de hoy que falta por imprimir ([noSeDuerme]).
+     */
     private val hayCocina: suspend () -> Boolean = { false },
     private val ahoraMs: () -> Long = System::currentTimeMillis,
 ) : DefaultLifecycleObserver {
@@ -186,7 +189,7 @@ class VigilanteDePedidosEnLinea internal constructor(
         revisarAdelantados = impresion::revisarAdelantados,
         anotarSalidas = impresion::anotarSalidas,
         revisarSinLista = impresion::revisarSinLista,
-        hayCocina = impresion::hayCocinaConfirmada,
+        hayCocina = { impresion.hayCocinaConfirmada() || impresion.sinComandas() },
     )
 
     private val _pendientes = MutableStateFlow<List<OnlineOrder>>(emptyList())

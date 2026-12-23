@@ -80,6 +80,10 @@ fun hayImpresoraDeCocina(localDeCocina: Boolean, config: PrintConfig): Boolean {
     return config.printers.any { it.active && it.id in ligadas }
 }
 
+/** hz:a5bfc2b4:D1: ni impresora de cocina ni una estación con pantalla: aquí no hay comanda que esperar, sólo la hora de prepararlo. PURA. */
+fun sinCocina(localDeCocina: Boolean, config: PrintConfig): Boolean =
+    !hayImpresoraDeCocina(localDeCocina, config) && config.stations.none { it.active && it.hasKitchenDisplay }
+
 /**
  * hz:a5bfc2b4:D1: ¿la cocina ve TODO [pedido] en sus pantallas aunque no salga ningún papel? Lo que no tiene estación el SERVIDOR lo pone en
  * todas, y lo de una estación «No lleva comanda» no se prepara. PURA.
@@ -98,9 +102,13 @@ fun llevaPapel(stationId: String?, config: PrintConfig): Boolean =
 
 /**
  * hz:d97109a2:D7: [pedido] salió en una impresora de cocina de esta caja y no en [faltan]. Lo enseña `BannerDeComandaIncompleta`.
- * hz:a5bfc2b4:D1: sin [faltan], la comanda de un pedido de salida que no ha salido en ninguna, lo haya adelantado esta caja o no.
+ * hz:a5bfc2b4:D1: sin [faltan], la comanda de un pedido de salida que no ha salido en ninguna, lo haya adelantado esta caja o no. Con [sinCocina] el
+ * negocio no tiene dónde sacarla: no es una falla, es la hora de prepararlo.
  */
-data class ComandaIncompleta(val pedido: OnlineOrder, val sucursal: String, val faltan: List<String>)
+data class ComandaIncompleta(val pedido: OnlineOrder, val sucursal: String, val faltan: List<String>, val sinCocina: Boolean = false)
+
+/** Una impresora de cocina guardada en ESTE aparato (USB, Bluetooth o WiFi). */
+private fun PrinterService.hayDeCocina() = savedPrinters.value.any { it.isEnabled && it.hasRole(PrinterRole.KITCHEN) }
 
 /** Cada cuánto vuelve a intentar el «Reimprimir» del aviso mientras ese pedido sigue en curso aquí. */
 private const val ESPERA_DEL_AVISO_MS = 300L
@@ -184,6 +192,8 @@ class ImpresionDePedidoEnLinea internal constructor(
     private val enPantalla: (OnlineOrder) -> Boolean = { false },
     /** hz:a5bfc2b4:D1: las estaciones de ahora: qué lleva papel ([llevaPapel]) y cómo se llama la que faltó. */
     private val config: () -> PrintConfig = { PrintConfig() },
+    /** hz:a5bfc2b4:D1: [sinCocina] con lo de ahora. Sólo se cree con una configuración que bajó bien del SERVIDOR ([sinComandas]). */
+    private val sinCocina: () -> Boolean = { false },
 ) {
     @Inject
     constructor(
@@ -195,12 +205,8 @@ class ImpresionDePedidoEnLinea internal constructor(
     ) : this(
         repositorio = repositorio,
         // Una impresora de cocina de ESTE aparato (USB/BT/WiFi guardada) o una activa en la configuración del negocio.
-        hayImpresoraDeCocina = {
-            hayImpresoraDeCocina(
-                localDeCocina = printerService.savedPrinters.value.any { it.isEnabled && it.hasRole(PrinterRole.KITCHEN) },
-                config = printConfigRepository.getCurrentConfig(),
-            )
-        },
+        hayImpresoraDeCocina = { hayImpresoraDeCocina(printerService.hayDeCocina(), printConfigRepository.getCurrentConfig()) },
+        sinCocina = { sinCocina(printerService.hayDeCocina(), printConfigRepository.getCurrentConfig()) },
         venueId = { secureStorage.venueId },
         personaEnSesion = { secureStorage.userId },
         enPantalla = { saleEnPantalla(it, printConfigRepository.getCurrentConfig()) },
@@ -251,7 +257,7 @@ class ImpresionDePedidoEnLinea internal constructor(
      * hz:a5bfc2b4:D1: un pedido de salida ya pagado, con el [aviso] que le toca si su comanda no sale. A su hora nadie está cobrando: lo dice toda caja
      * prendida, no sólo la que lo cobró o lo adelantó. Las horas, del reloj monotónico; todo se toca con el candado de [entendido].
      */
-    private class Vigilada(val aviso: ComandaIncompleta) {
+    private class Vigilada(var aviso: ComandaIncompleta) {
         /** Se tocó «Preparar ya» en esta caja. */
         var adelantadaAqui = false
 
@@ -281,8 +287,24 @@ class ImpresionDePedidoEnLinea internal constructor(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Vigilada>?) = size > TOPE_DE_VIGILADAS
     }
 
+    /** Se queda con la última salida que se le vio: el estudio puede mover la clase, y ya suelto el pedido no la trae. */
     private fun vigilar(pedido: OnlineOrder, sucursal: String) =
         vigiladas.getOrPut(pedido.orderId) { Vigilada(ComandaIncompleta(pedido, sucursal, emptyList())) }
+            .also { if (pedido.salida != null) it.aviso = it.aviso.copy(pedido = pedido) }
+
+    /** La sucursal cuya configuración ya bajó bien en este proceso: si después se va la red, la del aparato es esa misma. */
+    private var configConocidaDe: String? = null
+
+    /**
+     * hz:a5bfc2b4:D1: en este negocio no hay comanda que esperar ([sinCocina]): se avisa que ya es hora, y esta caja tampoco se duerme. Sin una
+     * configuración que haya bajado bien no se sabe: como en cualquier negocio.
+     */
+    @Synchronized
+    fun sinComandas(): Boolean {
+        val sucursal = venueId() ?: return false
+        if (!configSinDescargar()) configConocidaDe = sucursal
+        return configConocidaDe == sucursal && sinCocina()
+    }
 
     /** Desde cuándo no se puede leer la lista; null = la última lectura fue buena. */
     private var sinListaDesde: Long? = null
@@ -343,19 +365,24 @@ class ImpresionDePedidoEnLinea internal constructor(
      * El vigilante, con cada lectura fresca: [pendientes] = las comandas que el SERVIDOR sigue pidiendo. Así se sabe que nadie sacó la de uno de
      * salida, sea por lo que sea: esta caja no tiene impresora, su sesión no puede reclamar (403) o las demás están apagadas. La que se adelantó aquí
      * se dice a los [ESPERA_A_OTRA_CAJA_MS]; las demás, además, a los [ESPERA_TRAS_SU_HORA_MS] de su hora. Cuando deja de pedirla, el aviso se va solo.
+     * Donde no hay comandas ([sinComandas]) no se espera a ninguna caja: a los [ESPERA_A_OTRA_CAJA_MS] de su hora.
      */
     @Synchronized
     fun revisarAdelantados(pendientes: Set<String>) {
         val ahora = relojMonotono()
+        val sinComandas = sinComandas()
         for ((orderId, vigilada) in vigiladas) {
             if (orderId in pendientes) {
                 val desde = vigilada.pedidaDesde ?: ahora.also { vigilada.pedidaDesde = it }
-                val yaEsHora = vigilada.adelantadaAqui || vigilada.debioSalir.let { it != null && ahora - it >= ESPERA_TRAS_SU_HORA_MS }
+                fun pasaronDeSuHora(ms: Long) = vigilada.debioSalir.let { it != null && ahora - it >= ms }
+                val yaEsHora = if (sinComandas) pasaronDeSuHora(ESPERA_A_OTRA_CAJA_MS) else {
+                    (vigilada.adelantadaAqui || pasaronDeSuHora(ESPERA_TRAS_SU_HORA_MS)) && ahora - desde >= ESPERA_A_OTRA_CAJA_MS
+                }
                 // La reclamó otra caja, tampoco le salió, y el SERVIDOR la vuelve a pedir: su aviso regresa.
                 if (vigilada.aMedias != null) avisar(vigilada)
                 // Con red la pantalla de cocina ya la recibió: el aviso que salió sin red también se va.
                 else if (enPantalla(vigilada.aviso.pedido)) esconder(orderId)
-                else if (yaEsHora && ahora - desde >= ESPERA_A_OTRA_CAJA_MS) avisar(vigilada)
+                else if (yaEsHora) avisar(vigilada)
             } else if (vigilada.reclamadaEn.let { it == null || ahora - it >= VIDA_DEL_RECLAMO_MS }) {
                 esconder(orderId)
             }
@@ -371,11 +398,12 @@ class ImpresionDePedidoEnLinea internal constructor(
     fun revisarSinLista(cobradasAqui: Set<String> = emptySet()): Long? {
         val ahora = relojMonotono()
         val desde = sinListaDesde ?: ahora.also { sinListaDesde = it }
+        val trasSuHora = if (sinComandas()) ESPERA_A_OTRA_CAJA_MS else ESPERA_TRAS_SU_HORA_MS
         var siguiente: Long? = null
         for ((orderId, vigilada) in vigiladas) {
             val debioSalir = (if (vigilada.falta) vigilada.debioSalir else vigilada.siSeCobraAqui.takeIf { orderId in cobradasAqui }) ?: continue
             if (vigilada.entendida || ahora - debioSalir >= LA_PIDE_DURANTE_MS) continue
-            val resta = maxOf(debioSalir + ESPERA_TRAS_SU_HORA_MS, desde + ESPERA_A_OTRA_CAJA_MS) - ahora
+            val resta = maxOf(debioSalir + trasSuHora, desde + ESPERA_A_OTRA_CAJA_MS) - ahora
             if (resta <= 0) avisar(vigilada) else siguiente = minOf(siguiente ?: resta, resta)
         }
         return siguiente
@@ -396,7 +424,7 @@ class ImpresionDePedidoEnLinea internal constructor(
 
     private fun avisar(vigilada: Vigilada) {
         if (vigilada.entendida) return
-        val aviso = vigilada.aMedias ?: vigilada.aviso
+        val aviso = vigilada.aMedias ?: vigilada.aviso.copy(sinCocina = sinComandas())
         _incompletas.update { lista -> if (lista.any { it.pedido.orderId == aviso.pedido.orderId }) lista else lista + aviso }
     }
 

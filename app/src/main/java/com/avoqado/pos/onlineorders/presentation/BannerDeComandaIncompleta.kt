@@ -42,10 +42,13 @@ private fun juntas(avisos: List<ComandaIncompleta>): List<ComandaIncompleta> =
 /** Lo que dice la franja, aquí y en la caja bloqueada (`PantallaDelCandado`, hz:a5bfc2b4:D1); null = nada que decir. PURA. */
 fun textoDeLasComandasIncompletas(avisos: List<ComandaIncompleta>): String? {
     val aviso = avisos.firstOrNull() ?: return null
-    val folios = juntas(avisos).map { it.pedido.orderNumber }
+    val juntas = juntas(avisos)
+    val folios = juntas.map { it.pedido.orderNumber }
     val franjas = avisos.distinctBy { if (it.faltan.isEmpty()) "" else it.pedido.orderId }.size
     return when {
         aviso.faltan.isNotEmpty() -> TextosPedidosEnLinea.noSalioEn(folios.single(), aviso.faltan)
+        juntas.all { it.sinCocina } && folios.size > 1 -> TextosPedidosEnLinea.yaEsHoraDePrepararVarios(folios)
+        juntas.all { it.sinCocina } -> TextosPedidosEnLinea.yaEsHoraDePreparar(folios.single(), aviso.pedido.salida?.let { horaDelNegocio(it.hora) })
         folios.size > 1 -> TextosPedidosEnLinea.comandasNoSalieron(folios)
         else -> TextosPedidosEnLinea.comandaNoSalio(folios.single())
     } + if (franjas > 1) " (1 de $franjas)" else ""

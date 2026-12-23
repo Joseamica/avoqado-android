@@ -16,13 +16,16 @@ import androidx.compose.ui.unit.Density
 import com.avoqado.pos.bloqueo.Armado
 import com.avoqado.pos.bloqueo.EstadoDelCandado
 import com.avoqado.pos.bloqueo.PantallaDelCandado
+import com.avoqado.pos.core.util.VenueTimeZone
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.onlineorders.data.ComandaIncompleta
 import com.avoqado.pos.onlineorders.domain.OnlineOrder
+import com.avoqado.pos.onlineorders.domain.SalidaDeClase
 import com.avoqado.pos.onlineorders.presentation.FranjaDeComandaIncompleta
 import com.avoqado.pos.onlineorders.presentation.textoDeLasComandasIncompletas
 import io.mockk.every
 import io.mockk.mockk
+import java.time.Instant
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -149,6 +152,44 @@ class FranjaDeComandaIncompletaTest {
         rule.runOnIdle { conAviso = false }
         rule.onNodeWithText(texto).assertDoesNotExist()
         rule.onNodeWithText("Entra quien lo escriba, con su nombre y sus permisos.").assertExists()
+    }
+
+    // MARK: - hz:a5bfc2b4:D1 · Un negocio sin impresora ni pantalla de cocina: no hay comanda que esperar, sólo la hora de prepararlo
+
+    private fun yaEsHora(id: String, folio: String, salida: SalidaDeClase? = SalidaDeClase(Instant.parse("2026-12-24T15:00:00Z"), "Yoga")) =
+        aviso(id, folio).let { it.copy(sinCocina = true, pedido = it.pedido.also { p -> every { p.salida } returns salida }) }
+
+    @Test
+    fun `P1 sin cocina dice que ya es hora y para que salida es, y varios van juntos`() {
+        val zona = VenueTimeZone.current
+        VenueTimeZone.set("America/Mexico_City")
+        try {
+            val folios = listOf("W7K3P", "W2ABC", "W9PQR", "WTUVX", "WDY2C", "W6QYG", "WFEGW", "W4K7M")
+            fun dice(cuantos: Int) = textoDeLasComandasIncompletas(folios.take(cuantos).mapIndexed { i, folio -> yaEsHora("p$i", folio) })
+            assertEquals("Ya es hora de preparar el pedido W7K3P. Es para la salida de las 09:00.", dice(1))
+            assertEquals("Ya es hora de preparar los pedidos W7K3P y W2ABC.", dice(2))
+            assertEquals("Ya es hora de preparar los pedidos W7K3P, W2ABC y W9PQR.", dice(3))
+            assertEquals("Ya es hora de preparar los pedidos W7K3P, W2ABC, W9PQR, WTUVX, WDY2C y W6QYG.", dice(6))
+            assertEquals("Ya es hora de preparar los pedidos W7K3P, W2ABC, W9PQR, WTUVX, WDY2C y 3 más.", dice(8))
+            assertEquals("Ya es hora de preparar el pedido W7K3P.", textoDeLasComandasIncompletas(listOf(yaEsHora("p1", "W7K3P", salida = null))))
+            assertEquals(
+                "si apenas agregaron la impresora, lo de siempre: algo sí debió salir",
+                "Las comandas de los pedidos W7K3P y W2ABC no salieron en esta caja: prepáralas o avísale a quien las prepara",
+                textoDeLasComandasIncompletas(listOf(yaEsHora("p1", "W7K3P"), aviso("p2", "W2ABC"))),
+            )
+        } finally {
+            VenueTimeZone.set(zona)
+        }
+    }
+
+    @Test
+    fun `P1 sin cocina trae solo Entendido, que los quita todos`() {
+        val cerrados = mutableListOf<String>()
+        rule.setContent { FranjaDeComandaIncompleta(listOf(yaEsHora("p1", "W7K3P"), yaEsHora("p2", "W2ABC")), true, {}, { cerrados += it }) }
+        rule.onNodeWithText("Ya es hora de preparar los pedidos W7K3P y W2ABC.").assertExists()
+        rule.onNodeWithText("Reimprimir").assertDoesNotExist()
+        rule.onNodeWithText("Entendido").performClick()
+        assertEquals(listOf("p1", "p2"), cerrados)
     }
 
     @Test

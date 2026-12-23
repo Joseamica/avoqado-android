@@ -5,6 +5,7 @@ import com.avoqado.pos.onlineorders.data.OnlineOrdersRepository
 import com.avoqado.pos.onlineorders.data.ResultadoImpresion
 import com.avoqado.pos.onlineorders.data.encabezadoDeComanda
 import com.avoqado.pos.onlineorders.data.hayImpresoraDeCocina
+import com.avoqado.pos.onlineorders.data.sinCocina
 import com.avoqado.pos.onlineorders.data.lineasDeComanda
 import com.avoqado.pos.onlineorders.data.saleEnPantalla
 import com.avoqado.pos.printing.data.model.MARCA_NEGRITA_ENCABEZADO
@@ -648,6 +649,20 @@ class ImpresionDePedidoEnLineaTest {
         assertFalse(hayImpresoraDeCocina(false, PrintConfig(printers = listOf(cocina.copy(active = false)), stations = listOf(StationInfo("st", "Cocina", printerId = "pr_cocina")))))
         // Una cocina local del aparato basta.
         assertTrue(hayImpresoraDeCocina(true, PrintConfig()))
+    }
+
+    /** hz:a5bfc2b4:D1: sólo es «no hay comandas» si nadie en el negocio las puede recibir, ni en papel ni en pantalla. */
+    @Test
+    fun `P1 un negocio sin cocina no tiene impresora de cocina, ni aqui ni en el panel, ni una estacion con pantalla`() {
+        val recibo = PrinterInfo("pr_caja", "Caja", "NETWORK", "192.168.1.9:9100")
+        val cocina = PrinterInfo("pr_cocina", "Cocina", "NETWORK", "192.168.1.50:9100")
+        val barra = StationInfo("st", "Barra")
+        assertTrue(sinCocina(false, PrintConfig()))
+        assertTrue("la de los recibos no cuenta", sinCocina(false, PrintConfig(printers = listOf(recibo), stations = listOf(barra))))
+        assertTrue("una pantalla apagada tampoco", sinCocina(false, PrintConfig(stations = listOf(barra.copy(hasKitchenDisplay = true, active = false)))))
+        assertFalse("la guardada en esta caja", sinCocina(true, PrintConfig()))
+        assertFalse("la del panel", sinCocina(false, PrintConfig(printers = listOf(cocina), stations = listOf(barra.copy(printerId = "pr_cocina")))))
+        assertFalse("con pantalla", sinCocina(false, PrintConfig(stations = listOf(barra.copy(hasKitchenDisplay = true)))))
     }
 
     @Test

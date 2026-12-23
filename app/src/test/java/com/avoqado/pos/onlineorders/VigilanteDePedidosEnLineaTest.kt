@@ -978,7 +978,9 @@ class VigilanteDePedidosEnLineaTest {
         assertTrue("adelantadoAqui = impresion::adelantadoAqui" in fuente("$carpeta/presentation/OnlineOrdersViewModel.kt"))
         assertTrue("noSeAdelanto = impresion::noSeAdelanto" in fuente("$carpeta/presentation/OnlineOrdersViewModel.kt"))
         assertTrue("revisarAdelantados = impresion::revisarAdelantados" in fuente("$carpeta/data/VigilanteDePedidosEnLinea.kt"))
-        assertTrue("enPantalla = { saleEnPantalla(it, printConfigRepository.getCurrentConfig()) }" in fuente("$carpeta/data/ImpresionDePedidoEnLinea.kt"))
+        val impresion = fuente("$carpeta/data/ImpresionDePedidoEnLinea.kt")
+        assertTrue("enPantalla = { saleEnPantalla(it, printConfigRepository.getCurrentConfig()) }" in impresion)
+        assertTrue("sinCocina = { sinCocina(printerService.hayDeCocina(), printConfigRepository.getCurrentConfig()) }" in impresion)
     }
 
     @Test

@@ -424,13 +424,18 @@ class NoSeDuermeTest {
 
     /** El que arma Hilt: le pregunta a la misma pieza que saca la comanda y usa el reloj del aparato. */
     @Test
-    fun `P1 en produccion pregunta por la impresora a quien saca la comanda`() = runBlocking {
+    fun `P1 en produccion pregunta por la impresora a quien saca la comanda, y donde no hay comandas tampoco se duerme`() = runBlocking {
+        for (hayCocina in listOf(true, false)) enProduccion(hayCocina, sinComandas = !hayCocina)
+    }
+
+    private suspend fun enProduccion(hayCocina: Boolean, sinComandas: Boolean) {
         val hora = Instant.now()
         val repositorio = mockk<OnlineOrdersRepository>()
         coEvery { repositorio.inbox(any(), any(), any()) } returns Result.success(bandeja(hora))
         coEvery { repositorio.porPagar(any(), any(), any(), any(), any()) } returns Result.success(lista(hora.toString()))
         val impresion = mockk<ImpresionDePedidoEnLinea>(relaxed = true)
-        coEvery { impresion.hayCocinaConfirmada() } returns true
+        coEvery { impresion.hayCocinaConfirmada() } returns hayCocina
+        every { impresion.sinComandas() } returns sinComandas
         val vigilante = VigilanteDePedidosEnLinea(
             repositorio, mockk<RoleManager>(relaxed = true) { every { canReadOnlineOrders } returns true }, mockk(relaxed = true),
             mockk<SecureStorage>(relaxed = true) { every { venueId } returns "v1"; every { accessToken } returns "t" },

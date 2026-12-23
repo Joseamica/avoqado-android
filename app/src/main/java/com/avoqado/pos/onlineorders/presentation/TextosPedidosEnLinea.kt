@@ -88,11 +88,21 @@ object TextosPedidosEnLinea {
     fun comandaNoSalio(folio: String) = "La comanda del pedido $folio no salió en esta caja: prepáralo o avísale a quien lo prepara"
 
     /** hz:a5bfc2b4:D1: varias a la vez (una clase entera). Dice cuáles; de más de seis, las primeras cinco y cuántas más. */
-    fun comandasNoSalieron(folios: List<String>): String {
-        val nombrados = if (folios.size > 6) 5 else folios.size - 1
-        val resto = if (folios.size > 6) "${folios.size - nombrados} más" else folios.last()
-        return "Las comandas de los pedidos ${folios.take(nombrados).joinToString(", ")} y $resto no salieron en esta caja: " +
-            "prepáralas o avísale a quien las prepara"
+    fun comandasNoSalieron(folios: List<String>) =
+        "Las comandas de los pedidos ${nombrados(folios)} no salieron en esta caja: prepáralas o avísale a quien las prepara"
+
+    /**
+     * hz:a5bfc2b4:D1: en un negocio sin impresora ni pantalla de cocina no hay comanda: sólo se dice que ya es hora. [hora]: la de su salida, si se
+     * sabe. iOS los copia igual.
+     */
+    fun yaEsHoraDePreparar(folio: String, hora: String?) =
+        "Ya es hora de preparar el pedido $folio." + hora?.let { " Es para la salida de las $it." }.orEmpty()
+    fun yaEsHoraDePrepararVarios(folios: List<String>) = "Ya es hora de preparar los pedidos ${nombrados(folios)}."
+
+    private fun nombrados(folios: List<String>): String {
+        val cuantos = if (folios.size > 6) 5 else folios.size - 1
+        val resto = if (folios.size > 6) "${folios.size - cuantos} más" else folios.last()
+        return "${folios.take(cuantos).joinToString(", ")} y $resto"
     }
     // Task A5 — textos nuevos fuera del Anexo A: iOS debe copiarlos igual.
     const val COBRO_EN_EFECTIVO_GUARDADO = "Cobro en efectivo guardado: se sube al volver la conexión"
