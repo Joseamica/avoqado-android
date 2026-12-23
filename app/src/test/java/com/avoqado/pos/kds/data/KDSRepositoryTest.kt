@@ -163,8 +163,8 @@ class KDSRepositoryTest {
         assertNull(c.sourceKey)
         assertNull(c.printStationId)
         assertEquals("101", c.orderNumber)
-        // Sin mesa: «En tienda», como siempre, y sin tiempos.
-        assertEquals("En tienda", c.orderType)
+        // Sin mesa: «En el local», como siempre, y sin tiempos.
+        assertEquals("En el local", c.orderType)
         assertNull(c.items.single().course)
     }
 
@@ -209,7 +209,7 @@ class KDSRepositoryTest {
 
         val c = repo.fetchOrders("st-barra").getOrThrow().single()
 
-        assertEquals("En tienda", c.orderType)
+        assertEquals("En el local", c.orderType)
         assertNull(c.items.single().course)
     }
 
