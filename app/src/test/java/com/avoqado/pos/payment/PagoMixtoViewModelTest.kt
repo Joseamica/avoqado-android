@@ -4223,6 +4223,21 @@ class PagoMixtoViewModelTest {
         }
     }
 
+    // H44: salir y volver a entrar no sirve de nada mientras siga sin internet: hasta que vuelva la red, ese consejo no se da.
+    @Test fun `la mesa abierta sin internet pide internet para la tarjeta, y al volver la red dice que salga y vuelva a entrar`() = runTest {
+        val vm = modelo()
+        conectado.value = false
+        abrir(vm, apertura = "abierta-sin-red", orderId = "llave-de-aqui", provisional = true)
+        for (red in listOf(false, true, false)) {
+            conectado.value = red
+            runCurrent()
+            assertEquals("con red: $red", if (red) PaymentFlowViewModel.TEXTO_ABIERTA_SIN_RED else PaymentFlowViewModel.TARJETA_SIN_RED, vm.motivoSinTarjeta())
+            pagarConTarjeta(vm)
+            assertEquals("la fila sigue apagada, con red: $red", PaymentFlowState.SelectingPaymentMethod(100_000), vm.state.value)
+        }
+        coVerify(exactly = 0) { terminal.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+    }
+
     @Test fun `al salir del cobro y volver a entrar, la mesa que ya subió cobra con tarjeta y con el id del SERVIDOR`() = runTest {
         val vm = modelo()
         conectado.value = false

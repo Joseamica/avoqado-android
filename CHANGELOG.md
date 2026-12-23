@@ -5,7 +5,7 @@
 ### Fixed
 - **Una mesa abierta sin internet ya no ofrece una terminal que no la puede cobrar (ANDROID y WINDOWS, hz:14c40593:D4).** Si la red volvía con
   el cobro abierto, «Cobrar con terminal» se prendía y la tarjeta no salía: daba error. Ahora sigue en gris y dice qué hacer: salir del cobro y
-  volver a entrar. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+  volver a entrar. Mientras no haya internet, dice que la tarjeta lo necesita. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **En la lista de mesas, una mesa con varias cuentas dice cuántas tiene (ANDROID y WINDOWS, hz:14c40593:D4).** Decía el importe de una sola,
   como si fuera lo que debe la mesa. Ahora dice «2 cuentas · 0:17», como el plano. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Un cobro en efectivo que empezó sin internet ya no truena si la red vuelve con él abierto (ANDROID y WINDOWS, hz:14c40593:D4).** En una

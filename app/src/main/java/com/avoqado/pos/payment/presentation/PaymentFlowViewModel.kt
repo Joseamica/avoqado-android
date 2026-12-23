@@ -10926,9 +10926,11 @@ class PaymentFlowViewModel @Inject constructor(
 
     /**
      * hz:14c40593:D4 (A12): por qué la mesa ABIERTA sin red no ofrece la terminal, aunque vuelva la red con el cobro abierto: a la terminal le
-     * llegaría la llave de aquí y en el SERVIDOR esa orden no existe. Al volver a entrar ya trae su id. null = [cobroDeMesaSinRed] ya lo dice.
+     * llegaría la llave de aquí y en el SERVIDOR esa orden no existe. Al volver a entrar ya trae su id; mientras siga sin red no, y dice lo de
+     * siempre. null = [cobroDeMesaSinRed] ya lo dice.
      */
-    fun motivoSinTarjeta(): String? = TEXTO_ABIERTA_SIN_RED.takeIf { vaPorLaColaDeMesas(mesaDelCobro?.orderId) && !cobroDeMesaSinRed() }
+    fun motivoSinTarjeta(): String? = (if (sinRedEnElCobro.value) TARJETA_SIN_RED else TEXTO_ABIERTA_SIN_RED)
+        .takeIf { vaPorLaColaDeMesas(mesaDelCobro?.orderId) && !cobroDeMesaSinRed() }
 
     /**
      * D15 (28-oct): venta rápida NUEVA (importe sin productos, sin orden creada todavía, sin mesa, sin dividir) que un descuento
