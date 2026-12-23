@@ -444,7 +444,7 @@ class TableServiceRepository @Inject constructor(
 
     // MARK: - hz:c17d3715:D1 · de qué mesa es una operación por revisar
 
-    /** id de cada cuenta abierta → cómo se llama: «Mesa 5» o, en una ficha de barra, «Juan». */
+    /** Cada cuenta abierta → cómo se llama: «Mesa 5» o, en una ficha de barra, «Juan». */
     private fun nombresDe(mesas: List<DiningTable>): Map<String, String> = mesas.flatMap { mesa ->
         mesa.openOrders.map { it.id to com.avoqado.pos.tables.domain.etiquetaDeMesa(mesa.number, mesa.isTabSlot, it.name) }
     }.toMap()
@@ -461,11 +461,15 @@ class TableServiceRepository @Inject constructor(
      * que ubicar en «Operaciones por revisar». Nunca estorba al plano: si algo falla, la operación sale sin mesa.
      */
     private suspend fun guardarNombresPorRevisar(venueId: String, antes: List<DiningTable>, ahora: List<DiningTable>) {
-        val salieron = nombresDe(antes) - nombresDe(ahora).keys
-        if (salieron.isEmpty()) return
+        val siguen = nombresDe(ahora).keys
+        val fuera = nombresDe(antes) - siguen
+        if (fuera.isEmpty()) return
         try {
+            // Por su id del SERVIDOR: la que se abrió sin red sigue en el plano con él, y si luego se mueve diría la mesa vieja (auditoría r1 #1).
+            val salieron = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { fuera.mapKeys { idDelServidor(venueId, it.key) } } - siguen
+            if (salieron.isEmpty()) return
             val guardados = nombresGuardados(venueId)
-            val nombres = (guardados + salieron).filterKeys { syncOutbox.trabajoSinResolverDeLaOrden(venueId, setOf(it)).intents > 0 }
+            val nombres = (guardados + salieron).let { todos -> todos.filterKeys(syncOutbox.conAlgoSinResolver(venueId, todos.keys)::contains) }
             if (nombres != guardados) payloadCache.save(com.avoqado.pos.core.data.local.PayloadCache.TYPE_NOMBRES_POR_REVISAR, venueId,
                 cacheJson.encodeToString(serieDeNombres, nombres))
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { Log.w(TAG, "Sin nombres por revisar: ${e.message}") }
@@ -480,12 +484,13 @@ class TableServiceRepository @Inject constructor(
             if (payloads.isEmpty()) return@withContext emptyMap()
             try {
                 val mesas = cachedFloor(venueId)?.tables.orEmpty()
-                val cuentas = nombresGuardados(venueId) + nombresDe(mesas)
+                val enElPlano = nombresDe(mesas)
+                val guardados = nombresGuardados(venueId)
                 payloads.mapNotNull { (id, json) ->
                     val campos = runCatching { cacheJson.parseToJsonElement(json) as kotlinx.serialization.json.JsonObject }.getOrNull()
                         ?.mapNotNull { (k, v) -> (v as? kotlinx.serialization.json.JsonPrimitive)?.let { k to it.content } }.orEmpty()
                     campos.filter { (k, _) -> k.endsWith("orderId", ignoreCase = true) }
-                        .mapNotNull { (_, v) -> cuentas[v] ?: cuentas[idDelServidor(venueId, v)] }
+                        .mapNotNull { (_, v) -> idDelServidor(venueId, v).let { real -> enElPlano[real] ?: enElPlano[v] ?: guardados[real] } }
                         .ifEmpty { campos.filter { (k, _) -> k == "tableId" }.mapNotNull { (_, v) -> mesas.firstOrNull { it.id == v } }
                             .map { com.avoqado.pos.tables.domain.etiquetaDeMesa(it.number, it.isTabSlot, null) } }
                         .distinct().takeIf { it.isNotEmpty() }?.let { id to it.joinToString(" y ") }

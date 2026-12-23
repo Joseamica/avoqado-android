@@ -1002,6 +1002,15 @@ class SyncOutbox @Inject constructor(
     }
 
     /**
+     * hz:c17d3715:D1: de [cuentas], las que alguna operación sin resolver nombra. Cuentan también cocina y «Liberar mesa», que no pesan en
+     * el saldo pero sí salen en «Operaciones por revisar».
+     */
+    suspend fun conAlgoSinResolver(venueId: String, cuentas: Set<String>): Set<String> = withContext(Dispatchers.IO) {
+        val payloads = dao.sinResolver(venueId).map { it.payloadJson }
+        cuentas.filterTo(mutableSetOf()) { id -> conAlias(venueId, setOf(id), payloads).let { ids -> payloads.any { tocaLaOrden(it, ids) } } }
+    }
+
+    /**
      * hz:a3cf9914:D15: los descuentos de la LISTA que la orden todavía tiene por subir, por la fila que los lleva (fila → descuento). El
      * manual no cuenta (cada uno es otro) y lo rechazado tampoco: se puede volver a dar. Una fila ilegible se salta.
      */
