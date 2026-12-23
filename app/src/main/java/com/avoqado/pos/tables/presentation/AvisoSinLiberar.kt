@@ -87,6 +87,8 @@ internal fun AvisoSinLiberarDialog(aviso: AvisoSinLiberar, onCerrar: () -> Unit,
         title = PreparationState.HELD.label,
         description = "La cocina no lo prepara hasta que se libere.",
         onDismiss = cerrar,
+        // Sale de «Pagar», que se toca dos veces: el segundo toque cae afuera y la cerraba.
+        dismissOnClickOutside = false,
         actionButton = {
             Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
                 if (aviso.puedeLiberar) {

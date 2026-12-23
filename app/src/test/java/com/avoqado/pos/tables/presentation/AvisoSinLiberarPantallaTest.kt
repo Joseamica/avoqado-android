@@ -1,10 +1,12 @@
 package com.avoqado.pos.tables.presentation
 
+import android.view.MotionEvent
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.kds.domain.PreparationCounts
 import com.avoqado.pos.kds.domain.PreparationLine
@@ -15,6 +17,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
 
 /** hz:fa553db3:D1: lo que ve la cajera al tocar «Pagar» con un tiempo sin liberar. */
 @RunWith(RobolectricTestRunner::class)
@@ -54,6 +57,24 @@ class AvisoSinLiberarPantallaTest {
         compose.onNodeWithText("Cobrar sin liberar").assertIsNotEnabled()
         compose.onNodeWithContentDescription("Cerrar").performClick()
         assertEquals(emptyList<String>(), toques)
+    }
+
+    private fun tocarAfuera() = compose.runOnIdle {
+        for (accion in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP))
+            ShadowDialog.getLatestDialog().onTouchEvent(MotionEvent.obtain(0, 0, accion, 1f, 1f, 0))
+    }
+
+    @Test fun `el segundo toque de Pagar cae afuera y no la cierra`() {
+        pintar(aviso)
+        tocarAfuera()
+        compose.onNodeWithText("Liberar y cobrar").assertExists()
+        assertEquals(emptyList<String>(), toques)
+    }
+
+    @Test fun `control - ese mismo toque si cierra una ventana comun`() {
+        compose.setContent { AvoqadoTheme { AvoqadoDialog(title = "Otra", onDismiss = { toques += "cerrar" }) {} } }
+        tocarAfuera()
+        assertEquals(listOf("cerrar"), toques)
     }
 
     @Test fun `si no se pudo liberar dice por que`() {
