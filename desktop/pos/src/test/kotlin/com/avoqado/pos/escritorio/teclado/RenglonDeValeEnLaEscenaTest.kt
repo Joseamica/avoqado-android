@@ -170,7 +170,7 @@ class RenglonDeValeEnLaEscenaTest {
                         cartState = cart, onCharge = {}, onItemTap = onTocar, onClearCart = {}, onAddCustomAmount = {}, onTarjetaDeRegalo = {},
                         onUsarPuntos = null, onDiscountTap = {}, customerName = null, onCustomerRemove = {}, onSplitPayment = {},
                         onRemoveStampReward = {}, avisoDescuentoDelCliente = null, onQuitarDescuentoDelCliente = {},
-                        onAccionDescuentoDelCliente = {}, premioPorVer = null,
+                        onAccionDescuentoDelCliente = {}, premioPorVer = null, sucursal = null,
                     )
                 }
             }

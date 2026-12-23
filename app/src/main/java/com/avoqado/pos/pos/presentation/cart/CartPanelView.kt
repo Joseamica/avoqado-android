@@ -130,6 +130,8 @@ fun CartPanelView(
     sellosDelCliente: String? = null,
     staffName: String = cartState.selectedStaffName,
     onStaffTap: () -> Unit = {},
+    /** hz:23ae0a89:D3: «Sucursal: Norte» bajo «Vendiendo»; null = la persona sólo tiene una. SIN default, por la misma lección que [onSplitPayment]. */
+    sucursal: String?,
     /**
      * "Dividir cuenta" del menú de sección.
      *
@@ -208,6 +210,7 @@ fun CartPanelView(
                 premioPorVer = premioPorVer,
                 staffName = staffName,
                 onStaffTap = onStaffTap,
+                sucursal = sucursal,
                 useDenseTabletLayout = useDenseTabletLayout,
                 onMenuTap = { showCartOptions = true },
             )
@@ -594,6 +597,7 @@ private fun CustomerHeader(
     premioPorVer: PremioPorVer?,
     staffName: String,
     onStaffTap: () -> Unit,
+    sucursal: String?,
     useDenseTabletLayout: Boolean = false,
     onMenuTap: () -> Unit,
 ) {
@@ -768,6 +772,16 @@ private fun CustomerHeader(
                     maxLines = 1,
                 )
             }
+        }
+
+        sucursal?.let {
+            Text(
+                text = "Sucursal: $it",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

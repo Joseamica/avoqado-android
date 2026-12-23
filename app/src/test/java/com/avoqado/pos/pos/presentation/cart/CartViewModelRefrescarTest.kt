@@ -25,8 +25,10 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -107,6 +109,27 @@ class CartViewModelRefrescarTest {
         vm.refreshProducts()
 
         coVerify(exactly = 2) { productsRepository.fetchProducts(any(), any()) }
+    }
+
+    /** hz:23ae0a89:D3: la sucursal se dice sólo a quien tiene varias, y cambia con la sucursal y con la persona. */
+    @Test
+    fun `el carrito dice en que sucursal se vende, solo con varias, y sigue al cambio de sucursal y de persona`() {
+        val sesion = MutableStateFlow(0L)
+        val norte = com.avoqado.pos.core.data.local.StoredVenue(id = "venue-1", name = "Norte")
+        val centro = com.avoqado.pos.core.data.local.StoredVenue(id = "venue-2", name = "Centro")
+        every { secureStorage.generacionDeSesion } returns sesion
+        every { secureStorage.venuesList } returns listOf(centro, norte)
+        val vistas = mutableListOf<String?>()
+        val alcance = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined)
+        alcance.launch { carrito().sucursal.collect { vistas += it } }
+
+        every { secureStorage.venueId } returns "venue-2"
+        sesion.value = 1
+        every { secureStorage.venuesList } returns listOf(centro)
+        sesion.value = 2
+        alcance.cancel()
+
+        org.junit.Assert.assertEquals(listOf("Norte", "Centro", null), vistas)
     }
 
     /**

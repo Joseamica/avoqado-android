@@ -100,6 +100,7 @@ class MenuDelCarritoEnLaEscenaTest {
                             onQuitarDescuentoDelCliente = {},
                             onAccionDescuentoDelCliente = {},
                             premioPorVer = premio,
+                            sucursal = null,
                         )
                     }
                 }
