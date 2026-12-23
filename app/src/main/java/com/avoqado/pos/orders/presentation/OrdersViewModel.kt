@@ -401,9 +401,6 @@ class OrdersViewModel @Inject constructor(
 
     private val venueId: String? get() = secureStorage.venueId
 
-    /** El giro del negocio (`Venue.type`): decide cómo se llama el tipo de la cuenta. */
-    val giro: String? get() = secureStorage.venueType
-
     private val _isReimprimiendoComanda = MutableStateFlow(false)
     val isReimprimiendoComanda: StateFlow<Boolean> = _isReimprimiendoComanda.asStateFlow()
 
