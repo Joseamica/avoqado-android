@@ -3,6 +3,10 @@
 ## [Unreleased]
 
 ### Changed
+- **Al completar una cita, avisa si falta cobrar su cuenta (ANDROID y WINDOWS, hz:97e5caff:D1).** «¡Reserva completada! · Falta cobrar
+  $350.00 de su cuenta RES-…», y la ficha lo sigue diciendo mientras deba, con «Cobrar $350.00» ahí mismo. «Completar» no se bloquea ni
+  cobra. Si la cuenta está en una mesa, manda a Mesas; sin internet, «Cobrar» se apaga y dice por qué. Necesita el SERVIDOR que dice cuánto
+  falta; con uno anterior todo sale como antes. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **«Agregar productos» a la cuenta de una cita (ANDROID y WINDOWS, hz:nube0000:na59c6c6).** En Más › Cuentas, la cuenta que se abrió al
   llegar una clienta trae «Agregar productos» junto a «Cobrar»: se buscan o se escanean, con sus opciones, cantidad y nota, y todo se cobra
   junto. Antes había que cobrarlos en otra venta. Sólo con internet; si alguien cambió la cuenta mientras se elegía, no entra y enseña cómo
