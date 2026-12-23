@@ -14,6 +14,9 @@
   internet. Si no se separa, la propina elegida sigue ahí. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Una cuenta separada sin internet que ya tiene un abono dice «Por pagar $64.35» (ANDROID y WINDOWS, hz:14c40593:D4).** Decía sólo «$64.35», como si
   fuera su total. Ahora se lee igual que la original. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Una cuenta separada sin internet sigue bien al volver la red, sin salir de ella (ANDROID y WINDOWS, hz:14c40593:D4).** Su reloj saltaba al de
+  la cuenta original, «Cuentas de la mesa» ya no la marcaba «Actual» y el aviso «falta confirmar su importe» se quedaba junto a «Pagar
+  $118.80». iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **En el plano, una mesa chica con varias cuentas ya dice «6 cuentas» completo (ANDROID y WINDOWS, hz:14c40593:D4).** Se leía sólo «6», pegado a
   la orilla. La letra se achica nada más donde no cabe. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **En la lista de mesas, una mesa con varias cuentas dice cuántas tiene (ANDROID y WINDOWS, hz:14c40593:D4).** Decía el importe de una sola,

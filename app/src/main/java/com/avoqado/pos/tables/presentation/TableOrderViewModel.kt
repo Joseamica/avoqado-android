@@ -1351,6 +1351,8 @@ class TableOrderViewModel @Inject constructor(
             if (generation == checkLoadGeneration && (!_chequeAlDia.value || separados.isNotEmpty() || saldoSinRedDelServidor?.porSeparacion == true))
                 refrescarSaldoSinRed()
             if (generation != checkLoadGeneration) return@launch
+            // hz:14c40593:D4 (H51): ya subió y «Pagar» dice cuánto es: «falta confirmar su importe» dejó de ser cierto (sólo ESE aviso).
+            if (_blockedNotice.value == SEPARADA_POR_CONFIRMAR && saldoDeMesaConocido) invalidateBlockedNotice()
             _isLoadingCheck.value = false
             if (tableSession.contextoActual() != contextoDeSesion) return@launch
             // El saldo de puntos depende de la clienta de la cuenta: sólo se lee con la cuenta al día. Con la cuenta vieja (la lectura

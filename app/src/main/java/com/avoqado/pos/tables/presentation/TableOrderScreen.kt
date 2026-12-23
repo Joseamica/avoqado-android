@@ -581,7 +581,7 @@ fun TableOrderScreen(
                     label = nombreDeLaCuenta + active.areaName?.let { " · $it" }.orEmpty(),
                     covers = floorTable?.currentOrder?.covers,
                     // La hora de ESTA cuenta (la del servidor o, abierta sin red, la del aparato); si no está en la lista, como antes.
-                    openedAt = floorTable?.openOrders?.firstOrNull { it.id in active.idsDeLaOrden }
+                    openedAt = floorTable?.openOrders?.firstOrNull { it.id in idsDeLaCuenta }
                         ?.let(::horaDeApertura) ?: floorTable?.currentOrder?.createdAt,
                     onBack = { requestExit() },
                     // Multi-cheque: cuál de las cuentas de la mesa estamos viendo.
@@ -1250,7 +1250,7 @@ fun TableOrderScreen(
         ) {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                     cuentas.forEachIndexed { index, cuenta ->
-                        val esActual = cuenta.id == session?.orderId
+                        val esActual = cuenta.id in idsDeLaCuenta
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1343,7 +1343,7 @@ fun TableOrderScreen(
                         unitPrice = subtotal,
                     ),
                 ),
-                renglonesParaVer = renglonesDeLaMesaParaVer(check?.takeIf { it.id == session?.orderId }?.items.orEmpty(),
+                renglonesParaVer = renglonesDeLaMesaParaVer(check?.takeIf { it.id in idsDeLaCuenta }?.items.orEmpty(),
                     queuedLines.map { it.item }, subtotal),
                 renglonesDelPapel = renglonesDelPapelSinRed(session?.isProvisional == true, queuedLines.map { it.item }, subtotal),
                 descuentosDelPapel = check?.let { com.avoqado.pos.printing.data.model.descuentosDelTicket(it) }.orEmpty(),

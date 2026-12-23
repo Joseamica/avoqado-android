@@ -425,6 +425,42 @@ class SaldoDeCuentaSeparadaTest : ConTabletaDePrueba() {
         enGris(pantalla, faltaSuImporte)
     }
 
+    /** H51: al volver el internet, «falta confirmar su importe» seguía arriba de «Pagar $118.80». */
+    @Test fun `cuando la separada sube y ya se sabe cuánto debe, se quita el aviso de que falta su importe`() = runTest {
+        val pantalla = mesa4EnPantalla(cuenta = sinPartes())
+        separada(pantalla, "i2", "i3")
+        verLaNueva(pantalla)
+        enGris(pantalla, faltaSuImporte)
+        tablet.cuentas["o2"] = mesa4(REFRESCO, POZOLE, total = 128.7, version = 1).copy(id = "o2", orderNumber = "1002")
+        sube(pantalla, "SPLIT_ORDER ACKED") { _, payload -> separacionSubida(payload) }
+        dice(pantalla, "Pagar $128.70")
+        assertNull(pantalla.blockedNotice.value)
+    }
+
+    @Test fun `en la original el aviso espera a que su separación suba, aunque ya haya internet`() = runTest {
+        val pantalla = mesa4EnPantalla(cuenta = sinPartes())
+        separada(pantalla, "i2", "i3")
+        enGris(pantalla, faltaSuImporte)
+        tablet.conRed.value = true
+        pantalla.loadCheck()
+        esperarHasta("volver a leer") { !pantalla.isLoadingCheck.value }
+        assertEquals(faltaSuImporte, pantalla.blockedNotice.value)
+        tablet.cuentas["o1"] = mesa4(TACOS, total = 118.8, version = 4)
+        sube(pantalla, "SPLIT_ORDER ACKED") { _, payload -> separacionSubida(payload) }
+        dice(pantalla, "Pagar $118.80")
+        assertNull(pantalla.blockedNotice.value)
+    }
+
+    @Test fun `al subir la separación no se borra un aviso que dice otra cosa`() = runTest {
+        val pantalla = mesa4EnPantalla(cuenta = sinPartes())
+        separada(pantalla, "i2", "i3")
+        pantalla.showBlockedReason(ENVIA_ANTES_DE_MOVER)
+        tablet.cuentas["o1"] = mesa4(TACOS, total = 118.8, version = 4)
+        sube(pantalla, "SPLIT_ORDER ACKED") { _, payload -> separacionSubida(payload) }
+        dice(pantalla, "Pagar $118.80")
+        assertEquals(ENVIA_ANTES_DE_MOVER, pantalla.blockedNotice.value)
+    }
+
     @Test fun `un cobro que entró a otra cola después de separar deja la original en gris`() = runTest {
         val pantalla = mesa4EnPantalla()
         separada(pantalla, "i2", "i3")
@@ -870,6 +906,33 @@ class SaldoDeCuentaSeparadaTest : ConTabletaDePrueba() {
         assertFalse(pantalla.separacionPorSincronizar)
         dice(pantalla, "Pagar $118.80")
     }
+
+    /**
+     * H51: la pantalla guarda la foto de la cuenta con su id LOCAL; cuando sube, el plano ya la trae con el del SERVIDOR y sólo la sesión
+     * viva tiene los dos. `TableOrderScreen` no cabe en una prueba: se revisa con qué ids la busca.
+     */
+    @Test fun `al subir, la cuenta que se ve sólo se encuentra en el plano con los ids de la sesión viva`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        separada(pantalla, "i2", "i3")
+        verLaNueva(pantalla)
+        val foto = tablet.sesion.current()!!
+        tablet.plano = planoConMesa4(OpenCheckSummary("o1", total = 118.8), OpenCheckSummary("o2", total = 128.7))
+        sube(pantalla, "SPLIT_ORDER ACKED") { _, payload -> separacionSubida(payload) }
+        tablet.repo.refresh(SUCURSAL).getOrThrow()
+        assertEquals(emptyList<String>(), cuentas().map { it.id }.filter { it in foto.idsDeLaOrden })
+        assertEquals(listOf("o2"), cuentas().map { it.id }.filter { it in foto.idsDeLaOrden + tablet.sesion.current()!!.idsDeLaOrden })
+    }
+
+    private val laPantalla by lazy { java.io.File("src/main/java/com/avoqado/pos/tables/presentation/TableOrderScreen.kt").readText() }
+
+    @Test fun `el reloj de la barra es el de la cuenta que se ve, también cuando ya subió`() =
+        assertTrue(laPantalla.contains("openedAt = floorTable?.openOrders?.firstOrNull { it.id in idsDeLaCuenta }"))
+
+    @Test fun `en «Cuentas de la mesa» la que se ve dice «Actual» y no se toca, también cuando ya subió`() =
+        assertTrue(laPantalla.contains("val esActual = cuenta.id in idsDeLaCuenta"))
+
+    @Test fun `«Ver productos» del cobro enseña los de la cuenta, también cuando ya subió`() =
+        assertTrue(laPantalla.contains("renglonesDeLaMesaParaVer(check?.takeIf { it.id in idsDeLaCuenta }"))
 
     // MARK: - Con qué lectura se cobra (A10): el importe y la versión, siempre de la misma
 
