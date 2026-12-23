@@ -3307,14 +3307,16 @@ class PaymentFlowViewModel @Inject constructor(
             } else "Revisa los importes, la propina y el efectivo recibido de los pagos preparados."
             return null
         }
-        if ((sinConexionDePagoMixto() || cobroDeMesaSinRed()) && (!reparto.alcanzaParaFinalizar || reparto.partes.size != 1 ||
-                reparto.partes.single().forma !is FormaPreparadaDeMesa.Efectivo || soloConConexion)
-        ) {
+        if ((sinConexionDePagoMixto() || cobroDeMesaSinRed()) && !reparto.seGuardaSinRed()) {
             _avisoPagoMixto.value = "Se necesita conexión para registrar estos pagos. La preparación quedó guardada."
             return null
         }
         return reparto
     }
+
+    /** Sin red sólo se registra un efectivo que cubre todo. */
+    private fun ResultadoPreparacionDeMesa.Valida.seGuardaSinRed(): Boolean =
+        alcanzaParaFinalizar && partes.singleOrNull()?.forma is FormaPreparadaDeMesa.Efectivo && !soloConConexion
 
     private fun registrarSiguientePreparado(cuenta: EstadoDeLaCuenta) {
         val apertura = aperturaMixta ?: return
@@ -3696,10 +3698,15 @@ class PaymentFlowViewModel @Inject constructor(
     private val _avisoPagoMixto = MutableStateFlow<String?>(null)
     private val _ofreceTotalSinRed = MutableStateFlow(false)
     val avisoPagoMixto: StateFlow<String?> = combine(
-        _avisoPagoMixto, _ofreceTotalSinRed, sinRedEnElCobro, state, estadoDeLaCuenta,
-    ) { aviso, ofreceTotal, sinRed, fase, cuenta ->
-        aviso ?: PAGO_MIXTO_SIN_CONEXION.takeIf {
-            ofreceTotal && sinRed && fase is PaymentFlowState.SelectingPaymentMethod && cuenta?.admitePagoMixto != false
+        _avisoPagoMixto, _ofreceTotalSinRed, sinRedEnElCobro, state, estadoDeLaCuenta.combine(preparacionDeMesa) { cuenta, foto -> cuenta to foto },
+    ) { aviso, ofreceTotal, sinRed, fase, (cuenta, foto) ->
+        when {
+            aviso != null -> aviso
+            !ofreceTotal || !sinRed || fase !is PaymentFlowState.SelectingPaymentMethod || cuenta?.admitePagoMixto == false -> null
+            // H52: ya es una sola forma de pago; lo que falta es el toque.
+            cuenta != null && foto.intento == null && (repartirPreparacion(foto, cuenta.faltaCents, modoDeRedondeoDelCobro ?: ModoDeRedondeo.OFF)
+                as? ResultadoPreparacionDeMesa.Valida)?.seGuardaSinRed() == true -> PAGO_LISTO_SIN_CONEXION
+            else -> PAGO_MIXTO_SIN_CONEXION
         }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
@@ -11345,6 +11352,7 @@ class PaymentFlowViewModel @Inject constructor(
         internal fun textoDePagosDeOtros(cents: Int): String =
             "Mientras tanto se cobraron ${formatMoneyFromCents(cents)} de esta cuenta. Revisa que no sea uno de estos pagos."
         internal const val PAGO_MIXTO_SIN_CONEXION = "Sin conexión: cobra el total con una sola forma de pago"
+        internal const val PAGO_LISTO_SIN_CONEXION = "Sin conexión: toca «Finalizar cobro» y se guarda en este aparato."
         internal const val ABONO_SIN_CONEXION = "Se perdió la conexión. El abono no se registró."
 
         /** Sellos tardíos: si la lealtad de la venta aún se procesa (PENDING), se vuelve a preguntar UNA vez, a los 2 s. */

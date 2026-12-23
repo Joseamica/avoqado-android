@@ -78,8 +78,10 @@ class CandadoEnMesasTest(private val action:String,private val mode:String) {
         val config=mockk<PrintConfigRepository>(relaxed=true);every {config.getCurrentConfig()} returns PrintConfig()
         val order=TableOrderViewModel(repo,session,config,mockk(relaxed=true),mockk(relaxed=true),storage,outbox,
             mockk(relaxed=true),network,mockk(relaxed=true),mockk(relaxed=true),mockk(relaxed=true))
+            .also {it.discoParaFusionar=kotlin.coroutines.EmptyCoroutineContext}
         val floor=TablesViewModel(repo,mockk(relaxed=true),session,mockk(relaxed=true),storage,outbox,mockk(relaxed=true),
             mockk(relaxed=true),mockk(relaxed=true),mockk(relaxed=true),cashDrawerRepository=mockk(relaxed=true))
+            .also {it.discoParaFusionar=kotlin.coroutines.EmptyCoroutineContext}
         try {
             order.loadCheck();advanceUntilIdle()
             if(mode!="posterior" && mode!="cambioSucursal") pending()

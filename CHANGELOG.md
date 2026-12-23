@@ -28,6 +28,9 @@
   importe sin confirmar, el botón decía «Separar y cobrar $118.80» y la cuenta nueva no se podía cobrar. Ahora dice «Separar» y avisa que se
   cobra cuando vuelva la conexión. La hoja también avisa «Sin internet» cuando hay WiFi pero nadie contesta. iOS: ficha en
   `docs/proyectos/ios-por-hacer.md`.
+- **Sin internet y con un solo efectivo por el total, el cobro de una mesa ya dice qué falta (ANDROID y WINDOWS, hz:14c40593:D4).** Pedía «cobra el
+  total con una sola forma de pago» y ya lo era. Ahora dice «toca «Finalizar cobro» y se guarda en este aparato.». No cambia cómo se
+  registra el pago. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **En el plano, una mesa chica con varias cuentas ya dice «6 cuentas» completo (ANDROID y WINDOWS, hz:14c40593:D4).** Se leía sólo «6», pegado a
   la orilla. La letra se achica nada más donde no cabe. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **En la lista de mesas, una mesa con varias cuentas dice cuántas tiene (ANDROID y WINDOWS, hz:14c40593:D4).** Decía el importe de una sola,
