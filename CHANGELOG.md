@@ -3,6 +3,14 @@
 ## [Unreleased]
 
 ### Fixed
+- **Los botones de una cita ya no salen en blanco en un teléfono o una terminal (ANDROID y WINDOWS, tarjeta hz:b7281909:D1).** Abajo de la
+  ficha había siete botones apretados en una sola fila: en una pantalla angosta quedaban como círculos sin texto. Ahora cada uno mide lo que
+  su texto y, si no caben, bajan de renglón; y salen sólo los que se pueden usar en ese momento (una cita ya confirmada no enseña «Confirmar»
+  ni «Completar»). Antes los demás salían apagados. Una cita completada o cancelada ya no trae esa barra.
+  iOS: no aplica, allá ya sale así.
+- **Dos avisos de la ficha de una cita ya salen en llano (ANDROID y WINDOWS, hz:c9c10e68:D2).** Al marcar «No se presentó» decía «Marcada como
+  no-show». Y si otra persona ya había movido la cita, «No se puede cambiar de CONFIRMED a CONFIRMED…»: ahora dice «La reserva ya está en
+  «Confirmada». Te la enseñamos actualizada.», como el panel. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **La quinta estrella de la calificación ya se ve en pantallas angostas (ANDROID, hz:e37ffebf:D2).** Tras cobrar, en «¿Cómo fue tu
   experiencia?», la quinta quedaba en un puntito en aparatos de 360 dp de ancho y parecía que el máximo eran 4. Ahora las 5 se encogen
   parejo hasta caber; en tableta, WINDOWS y la pantalla del cliente quedan igual que antes.
