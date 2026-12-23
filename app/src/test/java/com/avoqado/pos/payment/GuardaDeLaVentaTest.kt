@@ -228,7 +228,7 @@ class GuardaDeLaVentaTest {
     fun `vales - si otra venta empieza mientras se materializa, la orden no se escribe en ella y el efectivo de la vieja se cobra`() = runTest {
         every { areaTicketRepository.session.current() } returns sesionConVale("sesion", "a1")
         val materializada = CompletableDeferred<AreaTicketCheckout>()
-        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers { materializada.await() }
+        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers { materializada.await() }
 
         vm.startPaymentFlow(carritoDeVales("a1"))
         vm.confirmCashCustom(10_000)

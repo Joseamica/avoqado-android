@@ -276,7 +276,7 @@ private fun successCopy(action: ReservationAction): String = when (action) {
     ReservationAction.CHECK_IN -> "¡Cliente registrado!"
     ReservationAction.UNDO_CHECK_IN -> "Llegada deshecha"
     ReservationAction.COMPLETE -> "¡Reserva completada!"
-    ReservationAction.NO_SHOW -> "Marcada como no-show"
+    ReservationAction.NO_SHOW -> "Marcada como «No se presentó»"
     ReservationAction.CANCEL -> "Reserva cancelada"
     ReservationAction.RESCHEDULE -> "¡Reserva reagendada!"
     ReservationAction.CREATE -> "¡Reserva creada!"
