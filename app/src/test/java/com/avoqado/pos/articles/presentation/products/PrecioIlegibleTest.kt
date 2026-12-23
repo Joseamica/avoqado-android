@@ -75,14 +75,25 @@ class PrecioIlegibleTest {
         altas(1, 1250.0)
     }
 
-    @Test fun `con precio variable lo que quedo escrito no estorba`() {
+    /** El campo queda apagado, pero su texto SÍ se manda: sin aviso, el producto quedaba en $0 (auditoría r1 #1). */
+    @Test fun `con precio variable lo que quedo escrito tambien se revisa y dice como corregirlo`() {
         rule.setContent { AvoqadoTheme { ProductDetailView(product = null, viewModel = vm, onDismiss = {}) } }
         campo("Nombre").performTextInput("Silla")
         campo("Precio").performTextInput("1,250")
         rule.onNodeWithText("Precio fijo").performClick()
         rule.onNodeWithText("Precio variable").performClick()
         rule.onNodeWithText("Crear").performClick()
-        altas(1)
+        rule.onNodeWithText("$AVISO\nRegresa a «Precio fijo» para corregirlo.").assertIsDisplayed()
+        altas(0)
+
+        rule.onNodeWithText("Entendido").performClick()
+        rule.onNodeWithText("Precio variable").performClick()
+        rule.onNodeWithText("Precio fijo").performClick()
+        campo("Precio").performTextReplacement("1250")
+        rule.onNodeWithText("Precio fijo").performClick()
+        rule.onNodeWithText("Precio variable").performClick()
+        rule.onNodeWithText("Crear").performClick()
+        altas(1, 1250.0)
     }
 
     @Test fun `al editar con coma no se manda y se explica`() {

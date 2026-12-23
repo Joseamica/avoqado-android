@@ -135,15 +135,12 @@ fun ProductDetailView(
         val handle: (Boolean) -> Unit = { ok ->
             if (ok) onDismiss() else saveError = viewModel.errorMessage.value ?: "No se pudo guardar. Intenta de nuevo."
         }
-        // Con «Precio variable» el campo está apagado: lo que haya quedado escrito no cuenta.
-        val avisoDelPrecio = when {
-            priceType != PriceType.FIXED -> null
-            // hz:00e03653:D1: al editar, sin precio no se mandaba nada: conservaba el viejo y decía «¡Producto actualizado!».
-            product != null && price.isBlank() -> "Escribe el precio del producto."
-            else -> avisoDeImporte("precio", price)
-        }
-        val aviso = avisoDelPrecio ?: avisoDeImporte("costo", cost)
-        aviso?.let {
+        // Con «Precio variable» el campo está apagado, pero lo escrito se manda igual (y el SERVIDOR lo guarda como fijo): también se revisa.
+        val fijo = priceType == PriceType.FIXED
+        // hz:00e03653:D1: al editar, sin precio no se mandaba nada: conservaba el viejo y decía «¡Producto actualizado!».
+        val avisoDePrecio = if (product != null && fijo && price.isBlank()) "Escribe el precio del producto."
+            else avisoDeImporte("precio", price)?.let { if (fijo) it else "$it\nRegresa a «Precio fijo» para corregirlo." }
+        (avisoDePrecio ?: avisoDeImporte("costo", cost))?.let {
             saveError = it
             return
         }
