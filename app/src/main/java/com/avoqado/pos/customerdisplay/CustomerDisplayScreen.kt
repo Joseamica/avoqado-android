@@ -1508,10 +1508,11 @@ private fun PhoneEntryPad(
         }
         // Qué le falta al número, en su país («Falta 1 dígito: un número de México lleva 10»): gris mientras falta, rojo si
         // sobra o empieza mal. Si ya está completo, que no se pudo enviar. La línea siempre ocupa su lugar: las teclas toman
-        // el alto que sobra (hz:7fab3d27:D2) y, si apareciera y se quitara, se moverían bajo el dedo del cliente.
+        // el alto que sobra (hz:7fab3d27:D2) y, si apareciera y se quitara, se moverían bajo el dedo del cliente. Sin nada que
+        // decir va un espacio y no "": a un texto vacío Android le da menos alto y las teclas brincaban 14 px (visto en la D3).
         Spacer(Modifier.height(AvoqadoTheme.spacing.xs))
         Text(
-            text = aviso ?: if (error) "No se pudo enviar. Revisa e intenta de nuevo." else "",
+            text = aviso ?: if (error) "No se pudo enviar. Revisa e intenta de nuevo." else " ",
             fontSize = CdBody,
             color = if (aviso?.startsWith("Falta") == true) MaterialTheme.colorScheme.onSurfaceVariant
                     else MaterialTheme.colorScheme.error,
