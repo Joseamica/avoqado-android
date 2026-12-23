@@ -119,8 +119,13 @@ fun DiscountFormSheet(
         onDismiss = onDismiss,
         primaryActionText = if (isEditing) "Guardar" else "Crear",
         onPrimaryAction = {
-            // hz:00e03653:D1: «12,5» se guardaba como 0 y el descuento no descontaba. Una cortesía no lleva valor (queda vacío).
-            val aviso = if (type == DiscountType.PERCENTAGE) avisoDeImporte("porcentaje", value, ejemplo = "12.5") else avisoDeImporte("monto", value)
+            // hz:00e03653:D1: «12,5» o vacío se guardaba como 0 y el descuento no descontaba. Una cortesía no lleva valor.
+            val campo = if (type == DiscountType.PERCENTAGE) "porcentaje" else "monto"
+            val aviso = when {
+                type == DiscountType.COMP -> null
+                value.isBlank() -> "Escribe el $campo del descuento."
+                else -> avisoDeImporte(campo, value, ejemplo = if (type == DiscountType.PERCENTAGE) "12.5" else "1250.50")
+            }
             if (aviso != null) {
                 saveError = aviso
                 return@AvoqadoFullScreenModal

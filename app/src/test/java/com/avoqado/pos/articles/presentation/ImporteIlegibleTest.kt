@@ -217,6 +217,29 @@ class ImporteIlegibleTest {
         descuentoCreado(1, 1250.0)
     }
 
+    @Test fun `descuento con el valor borrado avisa y no lo deja en cero`() {
+        val promo = AdminDiscount(id = "d1", name = "Promo", type = "PERCENTAGE", value = 10.0)
+        abrir { DiscountFormSheet(discount = promo, viewModel = vm, onDismiss = {}) }
+        campo("Porcentaje").performTextClearance()
+        toca("Guardar")
+        rule.onNodeWithText("Escribe el porcentaje del descuento.").assertIsDisplayed()
+        descuentoGuardado(0)
+
+        toca("Entendido")
+        toca("Monto fijo")
+        toca("Guardar")
+        rule.onNodeWithText("Escribe el monto del descuento.").assertIsDisplayed()
+        descuentoGuardado(0)
+    }
+
+    @Test fun `una cortesia no pide valor`() {
+        abrir { DiscountFormSheet(discount = null, viewModel = vm, onDismiss = {}) }
+        campo("Nombre del descuento").performTextInput("Invita la casa")
+        toca("Cortesía")
+        toca("Crear")
+        descuentoCreado(1, 100.0)
+    }
+
     // MARK: - Paquete
 
     @Test fun `paquete con coma dice la causa real, y corregido se manda`() {
