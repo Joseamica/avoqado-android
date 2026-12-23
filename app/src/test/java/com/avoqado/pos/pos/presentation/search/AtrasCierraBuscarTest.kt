@@ -18,6 +18,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
@@ -258,6 +259,19 @@ class AtrasCierraBuscarTest {
         rule.onNodeWithText("No se pudo crear").assertDoesNotExist()
         assertTrue("sólo se cerró el aviso", creando)
         atras()
+        assertFalse(creando)
+    }
+
+    /** hz:310453f8:D11: la ✕ cerraba a medio guardar; el producto se creaba pero no entraba a la venta. */
+    @Test fun `mientras guarda la X tampoco cierra, y al contestar el producto se entrega`() {
+        montar()
+        rule.runOnIdle { creando = true }
+        guardar()
+        rule.onNodeWithContentDescription("Cerrar").performClick()
+        rule.waitForIdle()
+        assertTrue("guardando", creando)
+        alta.complete(Result.success(agua))
+        rule.waitForIdle()
         assertFalse(creando)
     }
 

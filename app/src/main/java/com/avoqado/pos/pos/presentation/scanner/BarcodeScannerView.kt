@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.hardware.camera2.CameraManager
 import android.util.Log
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
@@ -102,6 +103,7 @@ fun BarcodeScannerView(
      */
     lectorIntegrado: Boolean = false,
 ) {
+    BackHandler(onBack = onDismiss)   // sin esto «Atrás» mandaba el POS al fondo (hz:310453f8:D12)
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var camera by remember { mutableStateOf<androidx.camera.core.Camera?>(null) }
