@@ -140,6 +140,31 @@ class PagoMixtoDisposicionTest {
         onAllNodesWithText("Cobros por servicio").assertCountEquals(0)
     }
 
+    // hz:c17d3715:D2 (auditoría r1 #1): la columna de una tableta chica, con dos abonos con propina. Los renglones nuevos los cede Pagos.
+    @Test fun `el descuento y el cargo no recortan el Total ni la lista en una tableta chica`() = runComposeUiTest {
+        val pagos = listOf(1, 2).map { PagoDeLaCuenta("pago-$it", "Efectivo", 5_000, 500, recibidoCents = 10_000, cambioCents = 5_000, esEfectivo = true) }
+        val ajustes = mutableStateOf(emptyList<AjusteDeLaCuenta>())
+        setContent {
+            MaterialTheme {
+                Box(Modifier.size(350.dp, 436.dp)) {
+                    PagosDelCobro(
+                        EstadoDeLaCuenta(24_100, 10_000, 14_100, 1_000, false, pagos, ajustes = ajustes.value),
+                        onPropina = {}, items = List(7) { PaymentItem("Taco $it", 1, 3_000, 3_000) }, acotada = true,
+                    )
+                }
+            }
+        }
+        fun alto(texto: String) = onNodeWithText(texto).getUnclippedBoundsInRoot().let { it.bottom - it.top }
+        val entero = alto("Total")
+        assertEquals(alto("Consumo"), entero)
+        ajustes.value = listOf(AjusteDeLaCuenta("Descuentos", -4_000), AjusteDeLaCuenta("Cobros por servicio", 2_100))
+        waitForIdle()
+        assertEquals(entero, alto("Total"))
+        onNodeWithText("Total").assertIsDisplayed()
+        onNodeWithText("1 × Taco 0").assertIsDisplayed()
+        onNodeWithText("Descuentos").assertIsDisplayed()
+    }
+
     @Test fun `B dos efectivos enseñan un cambio por pago con a quién le toca`() = runComposeUiTest {
         var listo = false
         setContent {
