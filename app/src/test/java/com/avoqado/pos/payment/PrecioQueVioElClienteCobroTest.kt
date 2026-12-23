@@ -27,6 +27,8 @@ import com.avoqado.pos.payment.data.model.OrderItemRequest
 import com.avoqado.pos.payment.data.model.PaymentFlowState
 import com.avoqado.pos.payment.data.model.PaymentMethod
 import com.avoqado.pos.payment.data.model.StampRewardOnOrder
+import com.avoqado.pos.payment.domain.ManualPaymentChoice
+import com.avoqado.pos.payment.domain.ManualPaymentMethod
 import com.avoqado.pos.payment.presentation.PaymentFlowViewModel
 import com.avoqado.pos.pos.data.ActiveCartState
 import com.avoqado.pos.pos.data.ClassCheckoutSeed
@@ -247,6 +249,20 @@ class PrecioQueVioElClienteCobroTest {
         assertEquals(listOf(9900), montos)
         assertEquals(listOf(1500, 2000), pedidos.map { it.items.single().modifiers.single().price })
         assertEquals("el producto sigue a su precio", listOf(7900, 7900), pedidos.map { it.items.single().displayedUnitPrice })
+    }
+
+    @Test
+    fun `P1 «Ya pagó de otra forma» y el extra bajó - se registra lo que ya entró, sin aviso, como siempre (founder, 7-dic)`() = runTest {
+        cuandoSeCreaLaOrden(creada(89.0, cambioDelQueso(1000)))
+        val cobrados = cobradoEnEfectivo()
+
+        vm.startPaymentFlow(CartState(items = listOf(hamburguesa)))
+        vm.confirmManualChoice(ManualPaymentChoice.Fixed(ManualPaymentMethod.TRANSFER))
+        advanceUntilIdle()
+
+        assertEquals("los 94 que transfirió el cliente", listOf(9400), cobrados)
+        assertTrue("${vm.state.value}", vm.state.value is PaymentFlowState.Success)
+        assertNull(vm.avisoDePrecio.value)
     }
 
     // MARK: - 409: no se cobra, se estrena llave y se vuelve a elegir; la reserva vieja se va con el intento nuevo (D2 v7)
