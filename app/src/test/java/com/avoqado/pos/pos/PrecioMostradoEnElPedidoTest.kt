@@ -141,10 +141,9 @@ class PrecioMostradoEnElPedidoTest {
     }
 
     @Test
-    fun `D7 sin premio, fuera del mostrador, en la cola, sin catalogAt o sin extras no viaja la llave (el pedido sale como hoy)`() {
+    fun `D7 si quien arma el pedido no los pide, sin catalogAt o sin extras no viaja la llave (el pedido sale como hoy)`() {
         assertFalse(pedido(cafeConExtras()).linea().containsKey("displayedModifierPrices"))
         assertFalse("saldo de regalo, «Pagar después», máquina", pedidoConPremio(cafeConExtras(), delMostrador = false).linea().containsKey("displayedModifierPrices"))
-        assertFalse(pedidoConPremio(cafeConExtras(), isOfflineReplay = true).linea().containsKey("displayedModifierPrices"))
         assertFalse(pedidoConPremio(cafeConExtras(catalogAt = null)).linea().containsKey("displayedModifierPrices"))
         assertFalse(pedidoConPremio(cafeConExtras().copy(selectedModifiers = emptyList())).linea().containsKey("displayedModifierPrices"))
     }
@@ -184,6 +183,68 @@ class PrecioMostradoEnElPedidoTest {
                 assertEquals("en la caja = $enLaCaja", enLaCaja, linea.containsKey("displayedModifierPrices"))
             }
         } finally { server.shutdown() }
+    }
+
+    // MARK: - hz:nube0000:nba5c5af: los EXTRAS que vio el cliente en la venta normal, con internet y guardada sin él
+
+    /** El cuerpo que de verdad sale por la red al crear una venta normal (sin premio) en Cobrar. */
+    private fun altaNormal(linea: CartItem): JsonObject = kotlinx.coroutines.runBlocking {
+        val server = okhttp3.mockwebserver.MockWebServer().apply { start() }
+        try {
+            val storage = mockk<SecureStorage>(relaxed = true)
+            every { storage.venueId } returns "venue-A"
+            every { storage.accessToken } returns "token-QA"
+            val repository = OrderRepository(storage, okhttp3.OkHttpClient()).apply { baseUrl = server.url("/api/v1").toString().trimEnd('/') }
+            server.enqueue(okhttp3.mockwebserver.MockResponse().setResponseCode(201).setBody("""{"success":true,"data":{"id":"orden-A","total":46}}"""))
+            val request = CreateOrderRequest(items = buildOrderItemRequests(listOf(linea)), subtotal = 4600, total = 4600, paymentMethod = "CASH")
+            repository.createOrder(request, "staff-A", externalId = "venta-1")
+            Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+        } finally { server.shutdown() }
+    }
+
+    /** El pedido que la caja guarda en el aparato (la cola sin red y el apartado del efectivo son la misma fila). */
+    private fun filaSinRed(linea: CartItem): JsonObject = kotlinx.coroutines.runBlocking {
+        val storage = mockk<SecureStorage>(relaxed = true)
+        every { storage.venueId } returns "venue-A"
+        val dao = mockk<com.avoqado.pos.core.data.local.database.PendingPaymentDao>(relaxed = true)
+        val filas = mutableListOf<com.avoqado.pos.core.data.local.database.PendingPaymentEntity>()
+        coEvery { dao.insert(capture(filas)) } returns Unit
+        val request = CreateOrderRequest(items = buildOrderItemRequests(listOf(linea)), subtotal = 4600, total = 4600, paymentMethod = "CASH")
+        com.avoqado.pos.payment.data.CashPaymentRepository(storage, dao).queueCashPayment(request, "staff-A", null, null, null)
+        Json.parseToJsonElement(filas.single().orderRequestJson!!).jsonObject
+    }
+
+    private fun JsonObject.extras(): Map<String, Int> =
+        linea().getValue("displayedModifierPrices").jsonObject.mapValues { it.value.jsonPrimitive.int }
+
+    @Test
+    fun `P1 la venta normal manda el precio de cada extra que vio el cliente, con internet y guardada sin él`() {
+        for ((camino, cuerpo) in listOf("con internet" to altaNormal(cafeConExtras()), "sin internet" to filaSinRed(cafeConExtras()))) {
+            assertEquals(camino, mapOf("m-avena" to 100, "m-shot" to 0), cuerpo.extras())
+            assertEquals(camino, cat, cuerpo.linea().getValue("catalogAt").jsonPrimitive.content)
+        }
+    }
+
+    @Test
+    fun `un extra elegido varias veces va una sola vez, por unidad`() {
+        val doble = cafeConExtras().let { it.copy(selectedModifiers = it.selectedModifiers + it.selectedModifiers.first()) }
+        for (cuerpo in listOf(altaNormal(doble), filaSinRed(doble))) {
+            assertEquals(mapOf("m-avena" to 100, "m-shot" to 0), cuerpo.extras())
+            assertEquals(listOf("m-avena", "m-shot", "m-avena"), cuerpo.linea().getValue("modifierIds").jsonArray.map { it.jsonPrimitive.content })
+        }
+    }
+
+    @Test
+    fun `P1 un extra con dos precios en el mismo renglón no se manda (el SERVIDOR sólo sabe uno)`() {
+        val dosPrecios = cafeConExtras().let { it.copy(selectedModifiers = it.selectedModifiers + it.selectedModifiers.first().copy(priceInCents = 150)) }
+        for (cuerpo in listOf(altaNormal(dosPrecios), filaSinRed(dosPrecios))) assertEquals(mapOf("m-shot" to 0), cuerpo.extras())
+    }
+
+    @Test
+    fun `sin extras o sin hora de catálogo la venta normal sale como siempre`() {
+        for (linea in listOf(cafeConExtras().copy(selectedModifiers = emptyList()), cafeConExtras(catalogAt = null))) {
+            for (cuerpo in listOf(altaNormal(linea), filaSinRed(linea))) assertFalse(cuerpo.linea().containsKey("displayedModifierPrices"))
+        }
     }
 
     // MARK: - D12: el «Ajuste de precio» viaja como adjustedUnitPrice

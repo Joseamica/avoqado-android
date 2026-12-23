@@ -5,7 +5,10 @@ import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.pos.data.model.Discount
 import com.avoqado.pos.pos.data.model.LinkedDiscount
+import com.avoqado.pos.pos.data.model.Modifier
+import com.avoqado.pos.pos.data.model.ModifierGroupData
 import com.avoqado.pos.pos.data.model.Product
+import com.avoqado.pos.pos.data.model.ProductModifierGroupEntry
 import com.avoqado.pos.pos.data.model.ResolvedModifier
 import com.avoqado.pos.pos.data.model.SelectedModifier
 import com.avoqado.pos.pos.data.model.UpsellCard
@@ -232,6 +235,28 @@ class UpsellAcceptorTest {
         // 🔴 Si esto se quedara en addProduct(), la línea entraría SIN el tamaño
         // y se cobraría el precio pelón: la tarjeta dijo un precio y se cobra otro.
         verify(exactly = 0) { vm.addProduct(any()) }
+    }
+
+    @Test
+    fun `P1 la opción entra al precio VIVO del catálogo, el mismo que la hora que declara la línea (hz-nube0000-nba5c5af)`() = runBlocking {
+        val vm = fakeCart()
+        // La tarjeta se pintó con «Grande» a $15 y el catálogo se refrescó con $20 antes del toque.
+        val agua = product("prod_agua", price = 35.0).copy(
+            modifierGroups = listOf(
+                ProductModifierGroupEntry(
+                    groupId = "g_tam",
+                    group = ModifierGroupData(id = "g_tam", name = "Tamaño", required = true, modifiers = listOf(Modifier("m_gr", "Grande", 20.0))),
+                ),
+            ),
+        )
+
+        val result = CounterUpsellAcceptor(vm).accept(
+            listOf(card("prod_agua", price = 5000, modifiers = listOf(ResolvedModifier("g_tam", "m_gr", "Grande", 15.0)))),
+            mapOf("prod_agua" to agua),
+        )
+
+        assertEquals(2000, result.cart.items.single().selectedModifiers.single().priceInCents)
+        assertEquals(5500, result.cart.subtotalCents)
     }
 
     @Test

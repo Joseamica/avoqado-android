@@ -11,6 +11,7 @@ import com.avoqado.pos.payment.data.model.OrderData
 import com.avoqado.pos.payment.domain.CancelacionDeCobro
 import com.avoqado.pos.payment.domain.ResultadoDeCancelarOrden
 import com.avoqado.pos.pos.data.model.CambioDePrecio
+import com.avoqado.pos.pos.data.model.preciosDeExtrasQueVioElCliente
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.withContext
@@ -855,9 +856,11 @@ class OrderRepository @Inject constructor(
             /** Epoch ms del aparato al CAPTURAR la venta (una sola vez). Viaja sólo con [isOfflineReplay]. */
             createdAtLocal: Long? = null,
             /**
-             * D7 (hz:ca384958:D7): el precio de cada extra que vio el cliente (`displayedModifierPrices`) en los renglones con `catalogAt`.
-             * Sólo el alta del mostrador con premio ([createOrder]), con o sin el total: el SERVIDOR respeta el precio que se vio también en
-             * el cobro siguiente de una venta ya revisada. Los demás pedidos salen byte a byte como hoy.
+             * El precio de cada extra que vio el cliente (`displayedModifierPrices`) en los renglones con `catalogAt`: el SERVIDOR lo respeta
+             * con la misma regla que el del producto. Lo pide quien arma el pedido: el alta de Cobrar ([createOrder]; con premio, sólo cuando
+             * lo dice [CreateOrderRequest.preciosDeExtras], hz:ca384958:D7) y su fila sin red, que ya no se puede rechazar por precio
+             * (hz:nube0000:nba5c5af). «Pagar después», la máquina de efectivo y el saldo de regalo sin combo cotizado no lo mandan: ese último
+             * no lee los precios de un rechazo y repetiría el mismo.
              */
             preciosDeExtras: Boolean = false,
             /** Fase 2 (hz:ca384958:D3): la versión del premio que leyó el escaneo, SÓLO si es combo (`versionSiEsCombo`). */
@@ -950,9 +953,9 @@ class OrderRepository @Inject constructor(
                                         if (displayed != null && horaDelCatalogo != null) {
                                             put("displayedUnitPrice", displayed)
                                             put("catalogAt", horaDelCatalogo)
-                                            item.modifiers.filter { it.modifierId.isNotBlank() }.distinctBy { it.modifierId }
-                                                .takeIf { preciosDeExtras && !isOfflineReplay && it.isNotEmpty() }
-                                                ?.let { extras -> put("displayedModifierPrices", buildJsonObject { extras.forEach { put(it.modifierId, it.price) } }) }
+                                            item.preciosDeExtrasQueVioElCliente().takeIf { preciosDeExtras && it.isNotEmpty() }?.let { extras ->
+                                                put("displayedModifierPrices", buildJsonObject { extras.forEach { (id, cents) -> put(id, cents) } })
+                                            }
                                         }
                                         // D12: el «Ajuste de precio» (la cola sin red arma el pedido por aquí también).
                                         item.adjustedUnitPrice?.takeIf { !item.isCortesia }?.let { put("adjustedUnitPrice", it) }
@@ -1253,7 +1256,7 @@ class OrderRepository @Inject constructor(
                 externalId = externalId,
                 stampRewardId = stampRewardId,
                 stampRewardExpectedDiscount = stampRewardExpectedDiscount,
-                preciosDeExtras = stampRewardId != null && request.preciosDeExtras,
+                preciosDeExtras = stampRewardId == null || request.preciosDeExtras,
                 stampRewardVersion = stampRewardVersion,
                 stampRewardCash = stampRewardCash,
                 stampRewardSkipParts = stampRewardSkipParts,

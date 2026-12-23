@@ -1249,12 +1249,13 @@ class PaymentFlowViewModel @Inject constructor(
     }
 
     /** D7 (r8 #3): con el total revisado, el 201 ES el total que vio el cliente: sus `priceChanges` (un extra que bajó) no corrigen nada. */
-    private fun cambiosQueCorrigen(pedido: CreateOrderRequest, respuesta: CreateOrderResponse): List<CambioDePrecio> =
+    private fun cambiosQueCorrigen(pedido: CreateOrderRequest, respuesta: CreateOrderResponse, porFuera: Boolean): List<CambioDePrecio> =
         when {
             totalRevisadoPorElServidor(pedido, respuesta) != null -> emptyList()
             // v30 (r31 #1, #2): como `develop`, que nunca manda el precio visto de un extra: tomar sólo la baja del extra, sin el descuento
-            // que la compensaba, cobraba $41 de una venta de $51.
-            pedido.stampRewardExpectedTotal != null -> respuesta.data?.priceChanges.orEmpty().filter { it.modifierId == null }
+            // que la compensaba, cobraba $41 de una venta de $51. Por fuera («Ya pagó de otra forma») tampoco: ese dinero ya entró, así que
+            // se registra lo que entró y no lo que hoy vale el extra (founder, 7-dic; hz:nube0000:nba5c5af).
+            pedido.stampRewardExpectedTotal != null || porFuera -> respuesta.data?.priceChanges.orEmpty().filter { it.modifierId == null }
             else -> respuesta.data?.priceChanges.orEmpty()
         }
 
@@ -6574,7 +6575,7 @@ class PaymentFlowViewModel @Inject constructor(
                                 }
                                 // 🔴 El servidor cobró otro precio en algunas líneas: el carrito del cobro se
                                 // corrige (el descuento de cuenta que viajó queda fijo) y el estimado sale de él.
-                                val cambios = cambiosQueCorrigen(orderRequest, response)
+                                val cambios = cambiosQueCorrigen(orderRequest, response, porFuera = false)
                                 val estimado = if (corregirPrecios(cambios, congelar = true)) currentBaseAmount() + tipCapturado else total
                                 // La orden ya existe y todavía no se ha tomado
                                 // dinero: se cobra lo que dice el server, no el
@@ -7613,7 +7614,7 @@ class PaymentFlowViewModel @Inject constructor(
                                     // estimado (como hasta hoy) en vez de dejar
                                     // al cajero pidiendo centavos de vuelta.
                                     // 🔴 Antes, el precio que decidió el servidor: el estimado sale del carrito corregido.
-                                    val cambios = cambiosQueCorrigen(orderRequest, orderResponse)
+                                    val cambios = cambiosQueCorrigen(orderRequest, orderResponse, cobradoPorFuera(manualCapturado, tenderCapturado))
                                     val estimado = if (corregirPrecios(cambios, congelar = true)) currentBaseAmount() + tipCapturado else total
                                     val hayAvisoDePrecio = cambios.isNotEmpty() || totalAntesDelRechazoDePrecio != null
                                     val adoptado = adoptarTotalDelServer(orderRequest, orderResponse, estimado)
