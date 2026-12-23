@@ -58,7 +58,7 @@ class MiPropioPinDesdeLaBarraEnLaEscenaTest {
                 }
             }
         }
-        waitUntil(10_000) { onAllNodesWithText("Vendiendo: Ana", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("Vendiendo: Ana", substring = true).fetchSemanticsNodes().isNotEmpty() }
     }
 
     @Test fun `sin venta vuelves a vender tu, sin salir de Cobrar`() = runDesktopComposeUiTest(width = 1280, height = 800) {
@@ -67,7 +67,7 @@ class MiPropioPinDesdeLaBarraEnLaEscenaTest {
         onNodeWithText("Vendiendo: María").assertExists()
 
         runOnIdle { entraAna() }
-        waitUntil(10_000) { onAllNodesWithText("Vendiendo: Ana", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("Vendiendo: Ana", substring = true).fetchSemanticsNodes().isNotEmpty() }
     }
 
     @Test fun `con una venta a medias la venta conserva a su vendedor`() = runDesktopComposeUiTest(width = 1280, height = 800) {
