@@ -4220,8 +4220,13 @@ class TableOrderViewModel @Inject constructor(
         val releer = !s.isProvisional && completion.parteEnCola == null && completion.colaDelCobro == null
         if (!tableSession.startIfCurrent(s.copy(totalCents = completion.remainingBalanceCents, serviceChargeCents = 0,
                 requiereLecturaServidor = releer || s.requiereLecturaServidor), s, vId, contextoDeSesion, entradas)) return
-        // hz:14c40593:D4 (A12): su tarjeta en el plano. El cobro ya está guardado: si el disco no deja, al volver la red lo corrige el SERVIDOR.
-        viewModelScope.launch { runCatching { repository.importePorSincronizar(vId, completion.orderId.orEmpty(), completion.remainingBalanceCents) } }
+        // hz:14c40593:D4 (A12): su tarjeta en el plano, si el cobro fue por la cola de mesas (con red manda el saldo del SERVIDOR). El cobro ya
+        // está guardado: si el disco no deja, al volver la red lo corrige el SERVIDOR.
+        if (s.isProvisional || s.cobroSinRed) viewModelScope.launch {
+            val falta = completion.remainingBalanceCents
+            val saldo = com.avoqado.pos.tables.data.SaldoDeLaCuenta(s.totalCents / 100.0, (s.totalCents - falta) / 100.0, falta / 100.0)
+            runCatching { repository.importePorSincronizar(vId, completion.orderId.orEmpty(), saldo) }
+        }
         if (releer) {
             fotos?.invalidar(vId, s.orderId)
             marcarCambio()

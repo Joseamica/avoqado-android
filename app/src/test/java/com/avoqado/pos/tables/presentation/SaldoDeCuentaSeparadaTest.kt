@@ -5,6 +5,7 @@ import com.avoqado.pos.core.data.local.database.SyncIntentEntity.Companion.STATU
 import com.avoqado.pos.core.data.sync.SyncAck
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.core.domain.printing.ComandaDispatcher
+import com.avoqado.pos.payment.data.model.ColaDelCobro
 import com.avoqado.pos.payment.presentation.PaymentCompletion
 import com.avoqado.pos.sync.presentation.QuarantineViewModel
 import com.avoqado.pos.tables.data.Aplicado
@@ -14,6 +15,7 @@ import com.avoqado.pos.tables.data.OpenCheckSummary
 import com.avoqado.pos.tables.data.OrderDetail
 import com.avoqado.pos.tables.data.OrderDetailItem
 import com.avoqado.pos.tables.data.PreBillBalance
+import com.avoqado.pos.tables.data.SaldoDeLaCuenta
 import com.avoqado.pos.tables.data.SplitOrderData
 import com.avoqado.pos.tables.data.SplitOrderResponse
 import com.avoqado.pos.tables.data.TableOrder
@@ -203,8 +205,8 @@ class SaldoDeCuentaSeparadaTest : ConTabletaDePrueba() {
     private suspend fun TestScope.abonar(pantalla: TableOrderViewModel, cents: Int) {
         assertTrue(pantalla.blockedNotice.value, abreElCobro(pantalla))
         val mesa = tablet.sesion.current()!!
-        tablet.encolar("PAY_CASH", """{"localOrderId":"${mesa.orderId}","amountCents":$cents,"tipCents":0,"method":"CASH"}""")
-        pantalla.registrarAbonoLegacy(PaymentCompletion("CUSTOMAMOUNT", mesa.totalCents - cents, orderId = mesa.orderId))
+        val fila = tablet.encolar("PAY_CASH", """{"${if (mesa.isProvisional) "localOrderId" else "orderId"}":"${mesa.orderId}","amountCents":$cents,"tipCents":0,"method":"CASH"}""")
+        pantalla.registrarAbonoLegacy(PaymentCompletion("CUSTOMAMOUNT", mesa.totalCents - cents, orderId = mesa.orderId, colaDelCobro = ColaDelCobro.Outbox(fila)))
         pantalla.cerrarCobroDeMesa()
         esperarHasta("cerrar el cobro") { !pantalla.isLoadingCheck.value }
     }
@@ -224,6 +226,55 @@ class SaldoDeCuentaSeparadaTest : ConTabletaDePrueba() {
         tablet.encender()
         tablet.repo.hydrate(SUCURSAL)
         dicen("$64.35")
+    }
+
+    private fun TestScope.dicenLasTarjetas(vararg textos: String) {
+        runCatching { esperarHasta("leer ${textos.toList()}") { importes() == textos.toList() } }
+        assertEquals(textos.toList(), importes())
+    }
+
+    // H45: la original es una cuenta del SERVIDOR: con un abono, su tarjeta dice lo mismo que dirá cuando suba.
+    @Test fun `tras un abono sin internet la original también dice lo que le falta, y al subir no se le resta otra vez`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        separada(pantalla, "i2", "i3")
+        dicenLasTarjetas("$118.80", "$128.70")
+        abonar(pantalla, 5940)
+        dice(pantalla, "Pagar $59.40")
+        dicenLasTarjetas("Por pagar $59.40", "$128.70")
+        abonar(pantalla, 1940) // un segundo abono parte de lo que falta
+        dicenLasTarjetas("Por pagar $40.00", "$128.70")
+
+        seReleeElPlano("o1" to 247.5) // vuelve la red y la cola todavía no sube
+        dicenLasTarjetas("Por pagar $40.00", "$128.70")
+
+        tablet.plano = planoConMesa4(OpenCheckSummary("o1", total = 118.8, saldo = SaldoDeLaCuenta(118.8, 78.8, 40.0)), OpenCheckSummary("o2", total = 128.7))
+        sube(pantalla, "SPLIT_ORDER ACKED", "PAY_CASH ACKED", "PAY_CASH ACKED") { tipo, payload ->
+            if (tipo == "SPLIT_ORDER") separacionSubida(payload) else SyncAck("", "ACKED")
+        }
+        dicenLasTarjetas("Por pagar $40.00", "$128.70")
+    }
+
+    @Test fun `la original con su abono sin subir dice lo que le falta al volver a abrir la app`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        separada(pantalla, "i2", "i3")
+        abonar(pantalla, 5940)
+        dicenLasTarjetas("Por pagar $59.40", "$128.70")
+        tablet.encender()
+        tablet.repo.hydrate(SUCURSAL)
+        assertEquals(listOf("Por pagar $59.40", "$128.70"), importes())
+    }
+
+    @Test fun `un abono con internet no toca la tarjeta, manda el saldo del SERVIDOR`() = runTest {
+        val pantalla = mesa4EnPantalla(sinRed = false)
+        assertTrue(pantalla.blockedNotice.value, abreElCobro(pantalla))
+        assertFalse(tablet.sesion.current()!!.cobroSinRed)
+        pantalla.registrarAbonoLegacy(PaymentCompletion("CUSTOMAMOUNT", 12375, orderId = "o1"))
+        pantalla.cerrarCobroDeMesa()
+        esperarHasta("cerrar el cobro") { !pantalla.isLoadingCheck.value }
+        assertEquals(listOf("$247.50"), importes())
+        tablet.plano = planoConMesa4(OpenCheckSummary("o1", total = 247.5, saldo = SaldoDeLaCuenta(247.5, 123.75, 123.75)))
+        tablet.repo.refresh(SUCURSAL).getOrThrow()
+        assertEquals(listOf("Por pagar $123.75"), importes())
     }
 
     @Test fun `el abono no le inventa un importe a la separada que ya estaba por sincronizar`() = runTest {

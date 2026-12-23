@@ -147,7 +147,8 @@ data class OpenCheckSummary(
      * cuenta su tiempo antes de que el servidor mande `createdAt` (colores de mesa por tiempo).
      */
     val abiertaLocalEn: String? = null,
-    /** hz:403fe421:D3: lo que falta según el SERVIDOR. null = servidor viejo, cuenta de otro sistema o abierta aquí sin red. */
+    /** hz:403fe421:D3: lo que falta según el SERVIDOR; tras un abono sin red, según este aparato hasta que suba (hz:14c40593:D4). null = servidor
+     *  viejo, cuenta de otro sistema o abierta aquí sin red. */
     val saldo: SaldoDeLaCuenta? = null,
     /** hz:14c40593:D4: sólo la pone este aparato: el [total] de una cuenta [isProvisional] es exacto (se separó aquí y nada lo ha cambiado). */
     val importeSabido: Boolean = false,
