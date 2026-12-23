@@ -9,6 +9,13 @@
 - **La barra de abajo marca «Calendario» al volver a una cita (ANDROID y WINDOWS, hz:08b281ad:D3).** Si desde una cita se iba a «Ventas» y se tocaba «Calendario», se veía la cita pero la barra seguía marcando «Ventas».
 
 ### Changed
+- **En Mesas, cobrar «Por producto» es separar la cuenta, también sin internet (ANDROID y WINDOWS, hz:14c40593:D4).** Se eligen los
+  productos de un comensal y «Separar y cobrar $89.10» abre el cobro de su propia cuenta, «Mesa 4 - 2», con su parte del descuento y del
+  servicio. Sin internet, las dos cuentas siguen en la tablet con lo que debe cada una y suben en orden al volver. «Deshacer separación»
+  regresa los productos mientras ninguna de las dos se haya cobrado ni cambiado; si no se pudo, te quedas en la cuenta que falta por cobrar.
+  Lo que no se puede sale en gris y dice por qué. Si otra tablet separó o juntó la cuenta mientras tanto, el cobro lo dice y nunca se
+  registra por un importe que ya no es. Necesita el SERVIDOR que manda la parte de cada producto; con uno anterior, lo separado sin internet
+  se cobra cuando sube. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Al cobrar una mesa, avisa si falta liberar un tiempo (ANDROID y WINDOWS, hz:fa553db3:D1).** Si algo sigue «En espera de liberar»,
   «Pagar» lo enseña antes de abrir el cobro: «Liberar y cobrar» lo manda a preparar y sigue; «Cobrar sin liberar» cobra y lo deja en espera.
   Antes se cobraba sin decir nada y la cocina no lo preparaba. Sale una vez por cobro, no en cada parte, y también sin internet. Quien no
