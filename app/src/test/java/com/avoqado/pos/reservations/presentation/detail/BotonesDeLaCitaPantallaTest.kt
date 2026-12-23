@@ -10,8 +10,10 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.util.VenueDateTimeFormatter
@@ -176,6 +178,37 @@ class BotonesDeLaCitaPantallaTest {
 
         estado.update { it.copy(reservation = cita.copy(status = ReservationStatus.CHECKED_IN), justCompletedAction = ReservationAction.CHECK_IN) }
         assertEnGrisYLuegoNo(seVa = "Check-in", quedan = llego)
+    }
+
+    /** «Guardando…» mide distinto que el botón que se tocó: al fallar, los demás regresan a su lugar aunque la cita siga igual. */
+    @Test
+    fun `si falla tambien quedan un segundo en gris`() {
+        rule.mainClock.autoAdvance = false
+        pintar(ReservationStatus.CONFIRMED)
+        estado.update { it.copy(pendingAction = ReservationAction.NO_SHOW) }
+        rule.mainClock.advanceTimeBy(3_000)
+
+        estado.update { it.copy(pendingAction = null, error = "Sin conexión: no sabemos si se guardó.") }
+        assertEnGrisYLuegoNo(seVa = GUARDANDO, quedan = confirmada)
+    }
+
+    /** El dedo se queda puesto en «Guardando…» y se levanta cuando ahí ya está «Check-in», encendido. */
+    @Test
+    fun `un dedo que se queda puesto no aprieta el boton que llego a su lugar`() {
+        pintar()
+        estado.update { it.copy(pendingAction = ReservationAction.CONFIRM) }
+        val dedo = rule.onNodeWithText(GUARDANDO).fetchSemanticsNode().boundsInRoot.center
+        rule.onRoot().performTouchInput { down(dedo) }
+
+        estado.update { it.copy(pendingAction = null, reservation = cita.copy(status = ReservationStatus.CONFIRMED)) }
+        rule.waitForIdle()
+        rule.mainClock.advanceTimeBy(1_500)
+        rule.onNodeWithText("Check-in").assertIsEnabled()
+        assertTrue("el dedo ya no queda sobre «Check-in»", dedo in rule.onNodeWithText("Check-in").fetchSemanticsNode().boundsInRoot)
+        rule.onRoot().performTouchInput { up() }
+
+        rule.waitForIdle()
+        verify(exactly = 0) { vm.runAction(any()) }
     }
 
     private fun assertEnGrisYLuegoNo(seVa: String, quedan: List<String>) {

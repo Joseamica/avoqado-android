@@ -316,12 +316,12 @@ private fun ActionBar(
         Triple(ReservationAction.UPDATE, "Editar", onEdit),
         Triple(ReservationAction.CANCEL, "Cancelar", onCancel),
     ).filter { (accion) -> state.isAllowed(accion) || accion == state.pendingAction } // el tocado se queda, aunque otro aparato mueva la cita
-    // Si cambia la cita, los botones cambian de lugar: un segundo en gris, para que un segundo toque no caiga en otro.
+    // Los botones cambian de lugar si cambia la cita y también al quitarse «Guardando…», que mide distinto (aunque haya fallado): un
+    // segundo en gris, para que un segundo toque no caiga en otro.
     val visibles = acciones.map { it.first }
-    var asentados by remember { mutableStateOf(visibles) }
-    LaunchedEffect(visibles) {
-        delay(1_000)
-        asentados = visibles
+    var asentados by remember { mutableStateOf<List<ReservationAction>?>(visibles) }
+    LaunchedEffect(visibles, state.pendingAction) {
+        asentados = if (state.pendingAction != null) null else { delay(1_000); visibles }
     }
     val libre = state.pendingAction == null && visibles == asentados // D6 · A: también en gris mientras espera al SERVIDOR
     if (acciones.isEmpty()) return
