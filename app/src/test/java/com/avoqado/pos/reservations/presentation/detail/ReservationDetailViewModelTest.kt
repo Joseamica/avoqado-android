@@ -216,6 +216,24 @@ class ReservationDetailViewModelTest {
     }
 
     @Test
+    fun `si otra persona ya la movio lo dice en llano y no con los nombres del servidor`() = runTest(dispatcher) {
+        val repo: ReservationRepository = mockk()
+        every { repo.changes } returns kotlinx.coroutines.flow.MutableSharedFlow<Unit>()
+        coEvery { repo.fetchOne("r1") } returns Result.success(stub(ReservationStatus.PENDING))
+        coEvery { repo.runAction("r1", ReservationAction.CONFIRM, null) } returns Result.failure(
+            ReservationApiException(400, "No se puede cambiar de COMPLETED a CONFIRMED. Transiciones validas: ninguna"),
+        )
+        val vm = buildVm(repo)
+        advanceUntilIdle()
+
+        vm.runAction(ReservationAction.CONFIRM)
+        advanceUntilIdle()
+
+        assertEquals("La reserva ya está en «Completada». Te la enseñamos actualizada.", vm.state.value.error)
+        assertNull(vm.state.value.justCompletedAction)
+    }
+
+    @Test
     fun `reschedule over capacity asks for confirmation and retries with consent`() = runTest(dispatcher) {
         val repo: ReservationRepository = mockk()
         every { repo.changes } returns kotlinx.coroutines.flow.MutableSharedFlow<Unit>()
