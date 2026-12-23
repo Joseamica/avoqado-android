@@ -733,29 +733,7 @@ class ComandaDispatcher @Inject constructor(
             .partition { noMarcar(it.sourceKey) }
         if (compartidas.isNotEmpty()) Log.i(TAG, "🧾 Papel de un tiempo sin marca: ${compartidas.map { it.sourceKey }} va en otros tiempos")
         if (marcas.isEmpty()) Log.w(TAG, "🧾 Respaldo sin marca (origen=$origen)")
-        encolarMarcas(vId, marcas)
-    }
-
-    private suspend fun encolarMarcas(venueId: String, marcas: List<KitchenDeliveryPolicy.MarcaDePapel>) {
-        val cola = syncOutbox ?: return
-        for (m in marcas) {
-            try {
-                cola.enqueue(
-                    venueId,
-                    SyncIntentTypes.KDS_TICKET_MARK,
-                    buildJsonObject {
-                        put("sourceKey", m.sourceKey)
-                        put("stationId", m.stationId)
-                        put("action", KitchenDeliveryPolicy.FALLBACK_PRINTED)
-                        put("label", m.label)
-                    },
-                )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w(TAG, "No se pudo encolar la marca de papel ${m.sourceKey}: ${e.message}")
-            }
-        }
+        syncOutbox?.encolarMarcas(vId, marcas)
     }
 
     /**
@@ -874,7 +852,7 @@ class ComandaDispatcher @Inject constructor(
             val avisan = entregaPorWifi?.cerrarPorPapel(vId, trabajo.orderNumber, deRespaldo).orEmpty().filter { fila ->
                 KdsLanProtocol.decodeComanda(fila.mensajeJson)?.preparationVersion == 1 && fila.trabajo()?.planes.orEmpty().any { it in impresos }
             }
-            encolarMarcas(vId, avisan.map { KitchenDeliveryPolicy.MarcaDePapel(it.sourceKey, it.stationId, trabajo.orderNumber) })
+            syncOutbox?.encolarMarcas(vId, avisan.map { KitchenDeliveryPolicy.MarcaDePapel(it.sourceKey, it.stationId, trabajo.orderNumber) })
         }
         val propias = salieron.filter { it.stationId !in respaldo }
         if (propias.isNotEmpty()) entregaPorWifi?.quitarPapel(vId, trabajo.orderNumber, propias)
@@ -921,5 +899,27 @@ class ComandaDispatcher @Inject constructor(
     private fun areaTicketHeader(areaName: String?, moment: ComandaMoment): String {
         val area = areaName?.takeIf { it.isNotBlank() } ?: "Vale de área"
         return if (moment == ComandaMoment.AREA_TICKET_PAID) "$area · PAGADO" else area
+    }
+}
+
+/** El único lugar que encola `KDS_TICKET_MARK FALLBACK_PRINTED`: quien sacó la hoja la avisa DESPUÉS de que salió. Nunca lanza. */
+internal suspend fun SyncOutbox.encolarMarcas(venueId: String, marcas: List<KitchenDeliveryPolicy.MarcaDePapel>) {
+    for (m in marcas) {
+        try {
+            enqueue(
+                venueId,
+                SyncIntentTypes.KDS_TICKET_MARK,
+                buildJsonObject {
+                    put("sourceKey", m.sourceKey)
+                    put("stationId", m.stationId)
+                    put("action", KitchenDeliveryPolicy.FALLBACK_PRINTED)
+                    put("label", m.label)
+                },
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "No se pudo encolar la marca de papel ${m.sourceKey}: ${e.message}")
+        }
     }
 }
