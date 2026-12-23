@@ -36,8 +36,8 @@ class CargoConLaMismaLlaveTest {
             arg(3)
         }
         val repo = TableServiceRepository(
-            api, PayloadCache(mockk<CachedPayloadDao>(relaxed = true)), outbox, TableSession(), mockk(relaxed = true), mockk(relaxed = true),
-            coloresDeMesaEnMemoria(),
+            api, PayloadCache(mockk<CachedPayloadDao>(relaxed = true)), outbox, TableSession(), mockk(relaxed = true),
+            TableRoundDraftStore(kotlin.io.path.createTempDirectory("misma-llave").toFile()), coloresDeMesaEnMemoria(),
         )
         return Mundo(repo, api, encolados)
     }

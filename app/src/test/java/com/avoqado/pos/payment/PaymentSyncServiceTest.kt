@@ -43,6 +43,8 @@ class PaymentSyncServiceTest {
     private val cajon = mockk<CashDrawerRepository>(relaxed = true)
     private val outbox = mockk<SyncOutbox>(relaxed = true)
 
+    private val mesas = mockk<com.avoqado.pos.tables.data.TableServiceRepository>(relaxed = true)
+
     private lateinit var service: PaymentSyncService
 
     @Before
@@ -58,7 +60,7 @@ class PaymentSyncServiceTest {
         coEvery { cajon.sincronizarCajonPrimero() } returns true
 
         coEvery { outbox.trabajoSinResolverDeLaOrden(any(), any()) } returns TrabajoSinResolver(0, 0, emptySet(), 0)
-        service = PaymentSyncService(dao, secureStorage, client, connectivityMonitor, cajon, outbox, io.mockk.mockk<com.avoqado.pos.payment.data.CashPaymentRepository>(relaxed = true))
+        service = PaymentSyncService(dao, secureStorage, client, connectivityMonitor, cajon, outbox, io.mockk.mockk<com.avoqado.pos.payment.data.CashPaymentRepository>(relaxed = true), mesas = mesas)
     }
 
     @After
@@ -540,5 +542,18 @@ class PaymentSyncServiceTest {
         coVerify(exactly = 1) { dao.updateStatus(cobro.id, PaymentSyncStatus.PENDING.name) }
         coVerify(exactly = 0) { dao.incrementRetry(any(), any()) }
         coVerify(exactly = 0) { dao.updateStatusWithError(any(), PaymentSyncStatus.FAILED.name, any()) }
+    }
+
+    /** hz:14c40593:D4 (A10): el efectivo que subió por la cola de cobros y entró a la cuenta donde quedaron sus productos. */
+    @Test fun `el cobro reenviado que entro a otra cuenta dice en el plano en cual, y el de siempre no dice nada`() = runTest {
+        val original = conCaptura(pendingPayment())
+        coEvery { dao.registrarResultadoQ15(original.venueId, original.id, true, null, any(), any()) } returns 1
+        fun respuesta(aparte: String) = """{"success":true,"payment":{"paymentId":"server-payment","orderId":"order-1","amount":4500,"tipAmount":0,""" +
+            """"method":"CASH","splitType":"FULLPAYMENT","status":"COMPLETED"$aparte}}"""
+
+        assertEquals(false, service.handleSyncResult(original, 200, respuesta("")))
+        coVerify(exactly = 0) { mesas.avisarAlPlano(any()) }
+        assertEquals(false, service.handleSyncResult(original, 200, respuesta(""","cuentaAparte":{"orderId":"o1","orderNumber":"1001"}""")))
+        coVerify(exactly = 1) { mesas.avisarAlPlano("El cobro quedó en la cuenta #1001. Ábrela desde el plano.") }
     }
 }

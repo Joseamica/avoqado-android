@@ -115,11 +115,21 @@ class TableServiceRepository @Inject constructor(
 
     private suspend fun envioDe(venueId: String, elegido: String): Envio {
         val antes = idAlEnviar(venueId, elegido)
-        val enCamino = try { syncOutbox.trabajoEnCamino(venueId, setOf(elegido, antes)) }
+        val enCamino = try { syncOutbox.trabajoEnCamino(venueId, llavesEnLaCola(venueId, elegido) + antes) }
             catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { true }
         val real = idAlEnviar(venueId, elegido)
         return if (enCamino) Envio(true, elegido, local = real != elegido || esProvisional(elegido)) else Envio(false, real, false)
     }
+
+    /**
+     * hz:14c40593:D4 · Con qué ids pudo quedar en la cola lo de una cuenta: el suyo y las otras llaves que trae su última lectura guardada
+     * ([OrderDetail.otrasLlaves], lo mismo que pregunta «Pagar»): la nueva, vista con su folio antes de que suba su separación, tiene su
+     * efectivo con la llave con que nació aquí. Lee disco.
+     */
+    private suspend fun llavesEnLaCola(venueId: String, orderId: String): Set<String> =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            draftStore.loadResolved(venueId, orderId).second.cachedCheck?.otrasLlaves.orEmpty().toSet() + orderId
+        }
 
     private fun esProvisional(orderId: String): Boolean {
         val session = tableSession.current()
@@ -1491,6 +1501,10 @@ class TableServiceRepository @Inject constructor(
         /** Ola 4: dónde estaba la cuenta al elegirla; el SERVIDOR la rechaza con `ORDER_MOVED` si cambió (también en la cola). */
         esperado: EsperadoDeAnular? = null,
     ): Result<Aplicado> {
+        // hz:14c40593:D4: el efectivo que el SERVIDOR rechazó ya está en la caja y sólo la cuenta dice de qué fue. Sin poder leer la cola, por ella.
+        val efectivoRechazado = try { syncOutbox.trabajoSinResolverDeLaOrden(venueId, llavesEnLaCola(venueId, elegida)).cobroRechazado }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { false }
+        if (efectivoRechazado) return Result.failure(IllegalStateException(com.avoqado.pos.tables.presentation.MESA_COBRO_POR_REVISAR))
         // Ola 7: la cola decide (r11): con trabajo de la cuenta en camino, por la cola detrás de él; si no, HTTP con el id del servidor.
         val envio = envioDe(venueId, elegida)
         return runCatching {

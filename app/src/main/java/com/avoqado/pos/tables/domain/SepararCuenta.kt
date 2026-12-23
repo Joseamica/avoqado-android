@@ -3,12 +3,31 @@ package com.avoqado.pos.tables.domain
 import com.avoqado.pos.tables.data.OrderDetail
 import com.avoqado.pos.tables.data.OrderDetailItem
 import com.avoqado.pos.tables.data.RondaConLlave
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
 import kotlin.math.round
 
 /** hz:14c40593:D4: el código del SERVIDOR cuando ya no se puede deshacer una separación (409 o el rechazo de la cola), y lo que se lee. */
 const val SEPARACION_CAMBIO = "SEPARACION_CAMBIO"
 const val LA_CUENTA_CAMBIO_DESPUES =
     "La cuenta cambió después de separar. Para unirlas usa «Fusionar cuentas»: se quedan los importes de ahora."
+
+/**
+ * hz:14c40593:D4 (A10): el dinero entró a otra cuenta (`cuentaAparte`), la que tiene sus productos: otra tablet la separó, la juntó o la
+ * deshizo mientras tanto. null = entró en la que se pidió. [cobro]: el acuse de un `PAY_CASH` o el `payment` de `/pay`.
+ */
+internal fun cobroEnOtraCuenta(cobro: JsonObject?): String? {
+    val aparte = cobro?.get("cuentaAparte") as? JsonObject ?: return null
+    val folio = (aparte["orderNumber"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+    return "El cobro quedó en ${if (folio != null) "la cuenta #$folio" else "otra cuenta"}. Ábrela desde el plano."
+}
+
+/** Lo mismo, del cuerpo de `/pay`. */
+internal fun cobroEnOtraCuenta(cuerpo: String): String? =
+    cobroEnOtraCuenta(runCatching { Json.parseToJsonElement(cuerpo).jsonObject["payment"] }.getOrNull() as? JsonObject)
 
 /** hz:14c40593:D4: ¿nada mueve el total de esta cuenta fuera del precio de sus renglones? Sin descuentos, cargos ni IVA aparte. */
 internal fun OrderDetail.sinAjustes(): Boolean = !conAjustes && discountAmount == 0.0 && discounts.isEmpty() &&

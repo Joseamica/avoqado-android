@@ -80,6 +80,11 @@ class TableSession @Inject constructor() {
         val esFicha: Boolean = false,
         /** El nombre de la cuenta («Juan»), guardado desde el toque: tarjeta, comanda, MARCHAR, pre-cuenta y ticket lo dicen sin red. */
         val nombreDeCuenta: String? = null,
+        /**
+         * hz:14c40593:D4 (A10): la `version` de la lectura del SERVIDOR de la que sale [totalCents], aunque encima lleve cosas de la cola. null =
+         * no hubo lectura (o el importe vino de otro lado): el cobro no la manda. Nunca el 1 por default de [version].
+         */
+        val versionVista: Int? = null,
     ) {
         /** «Juan» (ficha con nombre), «Barra 7» (ficha sin nombre) o «Mesa 5»: lo que dicen la comanda, los avisos y los impresos. */
         val etiqueta: String get() = etiquetaDeMesa(tableNumber, esFicha, nombreDeCuenta)
@@ -164,7 +169,7 @@ class TableSession @Inject constructor() {
         true
     }
     fun updateVersion(version: Int) = synchronized(lock) { revision++; _active.update { it?.copy(version = version) } }
-    fun updateRemaining(remainingCents: Int) = synchronized(lock) { revision++; _active.update { it?.copy(totalCents = remainingCents, serviceChargeCents = 0) } }
+    fun updateRemaining(remainingCents: Int) = synchronized(lock) { revision++; _active.update { it?.copy(totalCents = remainingCents, versionVista = null, serviceChargeCents = 0) } }
 
     /** Reset de identidad/logout, no navegación. No borra el outbox ni el draft durable. */
     fun clear() = synchronized(lock) {
@@ -257,7 +262,7 @@ class TableSession @Inject constructor() {
         if (!acepta(venueId) || epoch != expectedEpoch) return@synchronized
         revision++
         fun changed(s: Active) = s.copy(version = version ?: s.version,
-            totalCents = remainingCents?.takeIf { it >= 0 } ?: s.totalCents,
+            totalCents = remainingCents?.takeIf { it >= 0 } ?: s.totalCents, versionVista = s.versionVista.takeIf { remainingCents == null },
             saldoSinRedConocido = s.saldoSinRedConocido && !(s.isProvisional && remainingCents != null), requiereLecturaServidor = true, serviceChargeCents = 0)
         estacionadas.replaceAll { key, value -> if (key.first == venueId && misma(value, ids)) changed(value) else value }
         _active.update { if ((activeVenue == null || activeVenue == venueId) && it != null && misma(it, ids)) changed(it) else it }

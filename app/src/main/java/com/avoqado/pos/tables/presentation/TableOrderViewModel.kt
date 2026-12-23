@@ -895,7 +895,7 @@ class TableOrderViewModel @Inject constructor(
                     }
                     if (!ack.isAcked) return@collect
                     rondasConfirmadas += ack.id
-                    cuentaAparteDelAcuse(ack.id, result, session)
+                    if (ack.tipo != com.avoqado.pos.core.data.sync.SyncIntentTypes.PAY_CASH) cuentaAparteDelAcuse(ack.id, result, session)
                     if (nacida != null) {
                         tableSession.promoteProvisional(vId, nacida.local, nacida.real, nacida.folio, nacida.version, ackEpoch)
                         if (tableSession.contextoActual() != contextoDeSesion || venueId != vId) return@collect
@@ -4482,6 +4482,8 @@ class TableOrderViewModel @Inject constructor(
         // D4 (mesas40): «Atendió» del ticket = el mesero dueño de la cuenta. Ronda 2 de Codex: si hay detalle de ESTA cuenta,
         // manda él, también cuando dice que no tiene mesero (asignación quitada); el nombre guardado sólo si falta el detalle.
         val meseroDeLaCuenta = if (checkDeLaSesion != null) checkDeLaSesion.waiter?.name?.takeIf { it.isNotBlank() } else session.meseroNombre
+        // hz:14c40593:D4 (A10): la de la lectura de la que sale [totalCents]. El saldo que dijo la respuesta de un pago no viene de ella.
+        val versionVista = checkDeLaSesion?.version.takeIf { saldoConfirmadoCents == null }
         // hz:14c40593:D4: una cuenta separada sin red también es sólo efectivo y manda cuánto creía este aparato que debía.
         val porLaCola = sinRed != null || session.isProvisional && tieneSeparacion
 
@@ -4506,7 +4508,7 @@ class TableOrderViewModel @Inject constructor(
                     // es equivalente: el producto salió del almacén y la
                     // cortesía tiene que quedar registrada como venta en $0.
                     tableSession.start(session.copy(mode = TableSession.Mode.PAYING, totalCents = 0, serviceChargeCents = 0,
-                        meseroNombre = meseroDeLaCuenta, cobroSinRed = porLaCola))
+                        meseroNombre = meseroDeLaCuenta, cobroSinRed = porLaCola, versionVista = versionVista))
                     return true
                 }
             }
@@ -4515,7 +4517,7 @@ class TableOrderViewModel @Inject constructor(
 
         // D5 · B1/B2b: `cobroSinRed` se prende AQUÍ, antes de abrir el cobro: su efectivo va por la cola de mesas con `orderId`.
         tableSession.start(session.copy(mode = TableSession.Mode.PAYING, totalCents = totalCents, serviceChargeCents = cargoDeLaCuenta,
-            meseroNombre = meseroDeLaCuenta, cobroSinRed = porLaCola))
+            meseroNombre = meseroDeLaCuenta, cobroSinRed = porLaCola, versionVista = versionVista))
         return true
     }
 

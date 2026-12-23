@@ -870,6 +870,7 @@ class PaymentFlowViewModel @Inject constructor(
         cambioEnsenadoCents: Int? = null,
         /** M1: la caja del aparato con que EMPEZÓ esta venta (`cajaDelCobro`), capturada por quien llama. */
         cajaDelAparato: String?,
+        loQueVio: com.avoqado.pos.payment.data.LoQueVio? = null,
     ): Apartado {
         if (cart == null || pedido == null) return Apartado.NINGUNO
         if (!permiteColaCapturada) return Apartado.NINGUNO
@@ -916,6 +917,7 @@ class PaymentFlowViewModel @Inject constructor(
                 cashRoundingCents = redondeoCents,
                 cashRoundingMode = modoDeRedondeo,
                 cambioEnsenadoCents = cambioEnsenadoCents,
+                loQueVio = loQueVio,
             )
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -3636,6 +3638,8 @@ class PaymentFlowViewModel @Inject constructor(
         val respaldo: PaymentCompletion,
         val cierreDeReserva: kotlinx.coroutines.Job?,
         val ultimoPagoRegistrado: UltimoPagoDeMesa?,
+        /** hz:14c40593:D4 (A10): el dinero entró a otra cuenta; al releer ésta ya no hay nada que cobrar y se dice dónde quedó. */
+        val enOtraCuenta: String? = null,
     )
 
     private var aperturaMixta: AperturaMixta? = null
@@ -4228,6 +4232,11 @@ class PaymentFlowViewModel @Inject constructor(
         return IntentoDeParteMixta(apertura, paymentGeneration, contextoDeLaMesaDelCobro, cuenta, ultimo, preparado)
     }
 
+    /** hz:14c40593:D4 (A10): lo que debía la cuenta y su versión, de la misma lectura: la que hizo «Cobrar» o, sin ella, la de la mesa. */
+    private fun loQueVio(intento: IntentoDeParteMixta?, mesa: com.avoqado.pos.tables.data.TableSession.Active?, orderId: String?) =
+        intento?.cuenta?.let { com.avoqado.pos.payment.data.LoQueVio(it.faltaCents, it.version) }
+            ?: mesa?.takeIf { it.orderId == orderId && it.totalCents >= 0 }?.let { com.avoqado.pos.payment.data.LoQueVio(it.totalCents, it.versionVista) }
+
     private fun IntentoDeParteMixta.sigueVigente() = sigueLaAperturaMixta(apertura, generacion, contexto)
 
     private fun publicarParteMixta(
@@ -4239,6 +4248,7 @@ class PaymentFlowViewModel @Inject constructor(
         tarjeta: TerminalPaymentResult.Success? = null,
         saldoDelPost: Int? = null,
         propinaRegistradaCents: Int? = null,
+        enOtraCuenta: String? = null,
     ): Boolean {
         if (intento == null) return false
         if (intento.generacion != paymentGeneration || aperturaMixta !== intento.apertura || parteCobradaMixta != null) {
@@ -4286,7 +4296,7 @@ class PaymentFlowViewModel @Inject constructor(
                 urlDelReciboDelPago = com.avoqado.pos.core.data.network.resolveReceiptUrl(exito.receiptUrl, exito.receiptAccessKey),
             )
         }
-        parteCobradaMixta = ParteCobradaMixta(intento, exito, respaldo, cierre, ultimoPagoRegistrado)
+        parteCobradaMixta = ParteCobradaMixta(intento, exito, respaldo, cierre, ultimoPagoRegistrado, enOtraCuenta)
         if (exito.isQueued) {
             if (intento.preparado != null) registroEnEstaMesa = false
             val espera = LeyendoLaCuenta(Paso.EN_COLA, exito.changeAmount)
@@ -4394,7 +4404,7 @@ class PaymentFlowViewModel @Inject constructor(
             }
             _estadoDeLaCuenta.value = cuenta
             if (cuenta.cierre != null || !cuenta.admitePagoMixto) {
-                _state.value = leyendo.copy(paso = Paso.CERRADA, aviso = cuenta.motivoParaNoCobrar(), ultimoPagoDeMesa = null)
+                _state.value = leyendo.copy(paso = Paso.CERRADA, aviso = parte.enOtraCuenta ?: cuenta.motivoParaNoCobrar(), ultimoPagoDeMesa = null)
                 return@launch
             }
             val intentoPreparado = parte.intento.preparado
@@ -5463,7 +5473,7 @@ class PaymentFlowViewModel @Inject constructor(
                 pedirLecturaDelPagoMixto(LecturaMixta.ENTRADA, cambioAnterior.takeIf { continuaMismaMesa } ?: 0, aprobadaPendiente)
             saldoLocal != null -> {
                 val total = saldoLocal.totalCents
-                _estadoDeLaCuenta.value = EstadoDeLaCuenta(total, 0, total, 0, false, emptyList())
+                _estadoDeLaCuenta.value = EstadoDeLaCuenta(total, 0, total, 0, false, emptyList(), version = saldoLocal.versionVista)
                 aperturaMixta?.saldoLocal = true
                 _state.value = PaymentFlowState.SelectingPaymentMethod(total + currentTipCents)
             }
@@ -6994,6 +7004,7 @@ class PaymentFlowViewModel @Inject constructor(
                     )
                     payResult.fold(
                         onSuccess = { result ->
+                            result.enOtraCuenta?.let { tableServiceRepository?.avisarAlPlano(it) }
                             // 🔴 Ronda 1b (como I2): otra venta ya está en pantalla. El cobro de ésta SÍ ocurrió: su cajón se registra,
                             // pero su saldo, su recibo y su éxito no se escriben sobre la venta nueva.
                             if (generacion != paymentGeneration) {
@@ -7442,7 +7453,7 @@ class PaymentFlowViewModel @Inject constructor(
                                     }
                                     comprobarConexion
                                 } else vigencia
-                                reservarEfectivo(generacion, anterioresDeEstaVenta, cart, total, cashReceivedCents, result.changeCents, tipCapturado, splitCapturado, llaveCapturada, manualCapturado, tenderCapturado, pedidoCapturado, ordenCapturada, empleadoCapturado, clienteCapturado, ratingCapturado, venueCapturado, provisionalCapturada, permiteColaCapturada, cajaCapturada, actorCapturado, nombreActorCapturado, papelCapturado, restanteEsperadoCents = restanteEsperadoCapturado, antesDeGuardar = validarAntesDeGuardar, redondeoCents = redondeoCapturado, modoDeRedondeo = modoCapturado, cajaDelAparato = cajaDelAparatoCapturada)
+                                reservarEfectivo(generacion, anterioresDeEstaVenta, cart, total, cashReceivedCents, result.changeCents, tipCapturado, splitCapturado, llaveCapturada, manualCapturado, tenderCapturado, pedidoCapturado, ordenCapturada, empleadoCapturado, clienteCapturado, ratingCapturado, venueCapturado, provisionalCapturada, permiteColaCapturada, cajaCapturada, actorCapturado, nombreActorCapturado, papelCapturado, restanteEsperadoCents = restanteEsperadoCapturado, antesDeGuardar = validarAntesDeGuardar, redondeoCents = redondeoCapturado, modoDeRedondeo = modoCapturado, cajaDelAparato = cajaDelAparatoCapturada, loQueVio = loQueVio(intentoMixto, mesaCapturada?.mesa, ordenCapturada))
                             }
                         } catch (e: kotlinx.coroutines.CancellationException) {
                             throw e
@@ -8108,8 +8119,10 @@ class PaymentFlowViewModel @Inject constructor(
                         // D5 · B2b (piloto): lo que la tablet creía que debía la cuenta ANTES de este cobro. Si el SERVIDOR tiene otro
                         // saldo deja `COBRO_SIN_RED_CON_DIFERENCIA` en la bitácora (no cambia ni rechaza el cobro). La provisional no lo manda,
                         // salvo la que se separó sin red (hz:14c40593:D4): su importe es la parte que se calculó al separarla.
-                        porLaCola?.takeIf { it.orderId == orderId && it.totalCents >= 0 }
-                            ?.let { put("expectedBalanceBeforeCents", kotlinx.serialization.json.JsonPrimitive(it.totalCents)) }
+                        porLaCola?.let { loQueVio(intentoMixto, it, orderId) }?.let { vio ->
+                            put("expectedBalanceBeforeCents", kotlinx.serialization.json.JsonPrimitive(vio.saldoCents))
+                            vio.version?.let { put("versionVista", kotlinx.serialization.json.JsonPrimitive(it)) }
+                        }
                         // Redondeo de efectivo: el ajuste y su modo viajan en el intento (guardado ANTES de la red); el replay manda éstos.
                         if (redondeoCents != 0 && modoDeRedondeo != null) {
                             put("cashRoundingCents", kotlinx.serialization.json.JsonPrimitive(redondeoCents))
@@ -8181,6 +8194,7 @@ class PaymentFlowViewModel @Inject constructor(
             ?: payResultDelEnvio
         payResult.fold(
             onSuccess = { result ->
+                result.enOtraCuenta?.let { tableServiceRepository?.avisarAlPlano(it) }
                 // Una segunda caja pudo mover la orden mientras cobrábamos. En
                 // ese caso el server recorta SÓLO efectivo de cajón al saldo
                 // fresco y devuelve el importe/cambio que de verdad registró.
@@ -8249,6 +8263,7 @@ class PaymentFlowViewModel @Inject constructor(
                 if (!publicarParteMixta(exito, result.recordedTipCents ?: tipCapturado, intentoMixto, etiqueta, recibido,
                         saldoDelPost = saldoDelPost,
                         propinaRegistradaCents = result.recordedTipCents,
+                        enOtraCuenta = result.enOtraCuenta,
                     )) {
                     _state.value = exito
                     autoPrintAfterPayment(PaymentMethod.CASH, finalChange)

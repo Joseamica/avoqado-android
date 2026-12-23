@@ -59,6 +59,17 @@ class TableSessionCargoTest {
         assertEquals(0, session.current()!!.serviceChargeCents); assertTrue(session.current()!!.requiereLecturaServidor)
     }
 
+    /** hz:14c40593:D4 (A10): la versión va con el importe de SU lectura; un saldo que llegó por otro lado no la conserva. */
+    @Test fun `un saldo nuevo no viaja con la version de la lectura anterior`() {
+        fun leida() = session.start(cuenta().copy(versionVista = 3), "venue-A")
+        leida(); session.updateRemaining(6500)
+        assertNull("tras un cobro parcial", session.current()!!.versionVista)
+        leida(); session.confirmarCambio("venue-A", setOf("o1"), 9, 9000, session.contextoActual())
+        assertNull("cambio confirmado con saldo", session.current()!!.versionVista)
+        leida(); session.confirmarCambio("venue-A", setOf("o1"), 9, null, session.contextoActual())
+        assertEquals("el importe sigue siendo el de su lectura", 3, session.current()!!.versionVista)
+    }
+
     /** D4 (mesas40): el mesero es de la cuenta, no de su saldo: un cobro parcial, un saldo desconocido o un cambio no lo borran. */
     @Test fun `D4 el mesero se conserva aunque cambie el saldo de la cuenta`() {
         fun conMesero() = cuenta().copy(meseroNombre = "Ana")

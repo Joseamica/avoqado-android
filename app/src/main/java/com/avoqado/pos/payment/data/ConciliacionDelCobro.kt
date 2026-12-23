@@ -5,6 +5,12 @@ import java.math.BigDecimal
 
 enum class CanalDelCobro { ORDER, FAST, ACK }
 
+/**
+ * hz:14c40593:D4 (A10): lo que la CAJERA vio que debía la cuenta ANTES de su cobro y la versión de esa MISMA lectura. Con las dos el
+ * SERVIDOR sabe si ese efectivo ya contaba con lo que otra tablet separó.
+ */
+data class LoQueVio(val saldoCents: Int, val version: Int?)
+
 /** Evidencia local del importe elegido; no es prueba servidor del precio antiguo (Q16). */
 data class CapturaDelCobro(
     val venueId: String, val key: String, val orderId: String? = null,
@@ -43,6 +49,8 @@ data class CapturaDelCobro(
      * alimenta el aviso «CAMBIO»; no es evidencia del cobro: `evaluar` no lo compara. Null = el mismo que [changeCents].
      */
     val cambioEnsenadoCents: Int? = null,
+    /** Viaja en el reenvío de `/pay`; no es evidencia del cobro: `evaluar` no lo compara. Null = no hubo lectura, o captura vieja. */
+    val loQueVio: LoQueVio? = null,
 )
 
 data class EvaluacionDelCobro(
@@ -90,6 +98,7 @@ object ConciliacionDelCobro {
             c.primeraCapturaEn?.let { put("primeraCapturaEn", it) }
             c.ventasYaEnLaCaja?.let { put("ventasYaEnLaCaja", JsonArray(it.map(::JsonPrimitive))) }
             c.cambioEnsenadoCents?.let { put("cambioEnsenadoCents", it) }
+            c.loQueVio?.let { vio -> put("expectedBalanceBeforeCents", vio.saldoCents); vio.version?.let { put("versionVista", it) } }
         }.toString()
     }
 
@@ -122,7 +131,8 @@ object ConciliacionDelCobro {
             daPorCobradaAlAbandonar = (o["daPorCobradaAlAbandonar"] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull,
             primeraCapturaEn = (o["primeraCapturaEn"] as? JsonPrimitive)?.takeIf { !it.isString }?.longOrNull,
             ventasYaEnLaCaja = (o["ventasYaEnLaCaja"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content },
-            cambioEnsenadoCents = integer(o["cambioEnsenadoCents"]))
+            cambioEnsenadoCents = integer(o["cambioEnsenadoCents"]),
+            loQueVio = integer(o["expectedBalanceBeforeCents"])?.let { LoQueVio(it, integer(o["versionVista"])) })
             .also { guardarCaptura(it) }
     }.getOrNull()
 
@@ -204,10 +214,14 @@ object ConciliacionDelCobro {
         // 19-oct (mesa sin red retenida, founder «a»): la mesa cobrada sin red ya no espera a comprobar el precio; el servidor la
         // valora con el de HOY. Si el saldo que dejó no es el que el aparato esperaba, o el cobro sobró (pagado > total: el saldo
         // queda en 0 en los dos lados), el gerente lo ve. Propinas fuera: se cancelan entre total y pagado (`orderBalance.ts`).
+        // hz:14c40593:D4 (A10): entró a la cuenta donde están sus productos y el saldo que contesta es el de ÉSA: no se compara con el de la
+        // pedida. Lo cobrado de más sí se avisa.
+        val enOtraCuenta = payment["cuentaAparte"] is JsonObject
         fun saldo(campo: String, tolerancia: Long, enServidor: Int? = integer(payment["remainingBalanceCents"])): Triple<Int, Int, Long?>? {
             val deMas = integer(payment["totalPaidCents"])?.let { pagado -> integer(payment["orderTotalCents"])?.let { pagado.toLong() - it } }
                 ?.takeIf { it > tolerancia }
             return when {
+                enOtraCuenta && deMas == null -> null
                 enServidor == null -> { missing.add(campo); null }
                 c.restanteEsperadoCents == null -> { missing.add(campo); null }
                 kotlin.math.abs(enServidor.toLong() - c.restanteEsperadoCents) > tolerancia || deMas != null -> {
@@ -231,9 +245,9 @@ object ConciliacionDelCobro {
             put("paymentId", paymentId); put("orderId", orderId)
             // D1 (26-oct): lo que la orden quedó debiendo tras ESTE pago. La parte 2 de una venta dividida que esperó a esta
             // parte guardada sin red se cobra contra ese saldo, no contra el del carrito (el servidor valora al subir).
-            integer(payment["remainingBalanceCents"])?.let { put("saldoCents", it) }
+            if (!enOtraCuenta) integer(payment["remainingBalanceCents"])?.let { put("saldoCents", it) }
             // …y si la orden quedó PAGADA: el servidor perdona un centavo y aun así dice PAID (Codex D1 código r1 #3).
-            text(payment["orderPaymentStatus"])?.let { put("estadoDeLaOrden", it) }
+            if (!enOtraCuenta) text(payment["orderPaymentStatus"])?.let { put("estadoDeLaOrden", it) }
             amount?.let { put("amountCents", it) }; tip?.let { put("tipCents", it) }
             for (field in listOf("method", "splitType", "tenderTypeId")) text(payment[field])?.let { put(field, it) }
             integer(payment["tenderRevision"])?.let { put("tenderRevision", it) }

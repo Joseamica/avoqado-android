@@ -90,6 +90,7 @@ interface PendingPaymentDao {
                         daPorCobradaAlAbandonar = original.daPorCobradaAlAbandonar,
                         primeraCapturaEn = original.primeraCapturaEn,
                         ventasYaEnLaCaja = original.ventasYaEnLaCaja,
+                        loQueVio = original.loQueVio,
                         cashTenderedCents = incoming.cashTenderedCents ?: original.cashTenderedCents,
                         changeCents = incoming.changeCents ?: original.changeCents) == original) {
                     "La misma llave debe conservar la captura y el pedido originales"

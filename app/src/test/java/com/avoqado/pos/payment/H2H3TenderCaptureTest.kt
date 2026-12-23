@@ -368,9 +368,9 @@ class H2H3TenderCaptureTest {
     }
 
     /** D5 · B1: una mesa nacida en el SERVIDOR (id real). Sin la bandera es la mesa de hoy; con `cobroSinRed` (la prende B2b) va por la cola de mesas. */
-    private fun mesaDelServidor(cobroSinRed: Boolean) {
+    private fun mesaDelServidor(cobroSinRed: Boolean, versionVista: Int? = null) {
         tableSession.start(TableSession.Active("table-A", "5", null, "order-R", "R-7", 3, 4000,
-            TableSession.Mode.PAYING, cobroSinRed = cobroSinRed))
+            TableSession.Mode.PAYING, cobroSinRed = cobroSinRed, versionVista = versionVista))
         open(orderId = "order-R")
     }
 
@@ -418,6 +418,26 @@ class H2H3TenderCaptureTest {
         assertFalse(payload.containsKey("orderId"))
         assertEquals(4000, payload.getValue("amountCents").jsonPrimitive.int)
         assertEquals(4000, payload["expectedBalanceBeforeCents"]?.jsonPrimitive?.int)
+    }
+
+    /** hz:14c40593:D4 (A10): el SERVIDOR sabe si este cobro ya conocía lo que otra tablet separó. Sin lectura, no se inventa una versión. */
+    @Test fun `el cobro de la mesa lleva el saldo y la version que se leyo, por las dos colas`() = runTest {
+        coEvery { cashDrawerRepository.getOpenSession() } returns sesionLocal("drawer-A", openedAt = 1L)
+        fun enMesas() = Json.parseToJsonElement(intents.last().payloadJson).jsonObject.let { it["expectedBalanceBeforeCents"].toString() to it["versionVista"].toString() }
+        fun enCobros() = Json.parseToJsonElement(PaymentSyncService.buildReplayBody(rows.values.last(), "venue-1", esCobroDeOrden = true)).jsonObject
+            .let { it["expectedBalanceBeforeCents"].toString() to it["versionVista"].toString() }
+
+        mesaDelServidor(cobroSinRed = true, versionVista = 3)
+        viewModel.processCashPayment(4500); finishCash()
+        assertEquals("4000" to "3", enMesas())
+        mesaDelServidor(cobroSinRed = true)
+        viewModel.processCashPayment(4500); finishCash()
+        assertEquals("4000" to "null", enMesas())
+
+        mesaDelServidor(cobroSinRed = false, versionVista = 3)
+        viewModel.processCashPayment(4500); finishCash()
+        assertEquals("4000" to "3", enCobros())
+        assertEquals(2, intents.size)
     }
 
     /** B1, lo más importante: sin la bandera, la mesa del servidor cobra EXACTAMENTE como hoy (por `/pay`; sin red, su apartado). */

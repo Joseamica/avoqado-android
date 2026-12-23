@@ -1,6 +1,7 @@
 package com.avoqado.pos.payment
 
 import com.avoqado.pos.payment.data.CanalDelCobro
+import com.avoqado.pos.payment.data.CapturaDelCobro
 import com.avoqado.pos.payment.data.ConciliacionDelCobro
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -77,5 +78,48 @@ class MesaSinRedSaldoTest {
     @Test fun `sin saldo en el ACK (servidor que no lo resolvio) queda como antes`() {
         val e = ConciliacionDelCobro.evaluar(captura(4500), venue, "pay", CanalDelCobro.ACK, ack(null))
         assertNull(e.motivo); assertTrue("saldoDeLaMesa" in e.camposNoComprobados)
+    }
+
+    // MARK: - hz:14c40593:D4 (A10): el dinero entró a la cuenta donde quedaron sus productos
+
+    private fun String.enOtraCuenta() = JSONObject(this).put("cuentaAparte", JSONObject().put("orderId", "O").put("orderNumber", "1001")).toString()
+    private fun pay(acuse: String) = JSONObject().put("success", true).put("payment", JSONObject(acuse).put("status", "COMPLETED")).toString()
+    private fun capturaDelPay(restante: Int?) = ConciliacionDelCobro.guardarCaptura(CapturaDelCobro(venue, "pay", "R", 3000, 0, method = "CASH",
+        restanteEsperadoCents = restante))
+
+    @Test fun `el cobro que entro a otra cuenta queda confirmado y sin nada por revisar, por las dos colas`() {
+        val suSaldoEsOtro = ack(2000, total = 5000).enOtraCuenta() // la cuenta donde entró todavía debe $20.00; la pedida esperaba $0.00
+        for (e in listOf(
+            ConciliacionDelCobro.evaluar(captura(0), venue, "pay", CanalDelCobro.ACK, suSaldoEsOtro),
+            ConciliacionDelCobro.evaluar(capturaDelServidor(0), venue, "pay", CanalDelCobro.ACK, suSaldoEsOtro),
+            ConciliacionDelCobro.evaluar(captura(null), venue, "pay", CanalDelCobro.ACK, suSaldoEsOtro),
+            ConciliacionDelCobro.evaluar(capturaDelPay(0), venue, "pay", CanalDelCobro.ORDER, pay(suSaldoEsOtro)),
+        )) {
+            assertTrue(e.aplicado); assertNull(e.motivo)
+            assertEquals(emptyList<String>(), e.camposDiferentes + e.camposNoComprobados.filter { it.startsWith("saldo") })
+            // Quien lea este resultado buscando cuánto debe la cuenta pedida no encuentra el saldo de otra.
+            assertFalse(JSONObject(e.resultadoJson!!).has("saldoCents"))
+        }
+    }
+
+    @Test fun `lo cobrado de mas en esa otra cuenta si lo ve el gerente`() {
+        val sobro = ack(0, total = 2500, pagado = 3000).enOtraCuenta()
+        for (e in listOf(
+            ConciliacionDelCobro.evaluar(capturaDelServidor(0), venue, "pay", CanalDelCobro.ACK, sobro),
+            ConciliacionDelCobro.evaluar(capturaDelPay(0), venue, "pay", CanalDelCobro.ORDER, pay(sobro)),
+        )) {
+            assertEquals(ConciliacionDelCobro.DIFERENCIA, e.motivo)
+            assertEquals(500, JSONObject(e.resultadoJson!!).getInt("cobradoDeMasCents"))
+        }
+    }
+
+    @Test fun `un cobro que nombra otra cuenta sin decir que es aparte sigue sin confirmar`() {
+        val otra = JSONObject(ack(0)).put("orderId", "O").toString()
+        for (e in listOf(
+            ConciliacionDelCobro.evaluar(capturaDelServidor(0), venue, "pay", CanalDelCobro.ACK, otra),
+            ConciliacionDelCobro.evaluar(capturaDelPay(0), venue, "pay", CanalDelCobro.ORDER, pay(otra)),
+        )) {
+            assertFalse(e.aplicado); assertEquals(ConciliacionDelCobro.RESULTADO_NO_COMPROBADO, e.motivo)
+        }
     }
 }

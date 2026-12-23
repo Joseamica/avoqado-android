@@ -8,10 +8,14 @@ import com.avoqado.pos.core.domain.printing.ComandaDispatcher
 import com.avoqado.pos.sync.presentation.QuarantineViewModel
 import com.avoqado.pos.tables.data.Aplicado
 import com.avoqado.pos.tables.data.CuentaDeOrigen
+import com.avoqado.pos.tables.data.CuentaSeparada
 import com.avoqado.pos.tables.data.OpenCheckSummary
 import com.avoqado.pos.tables.data.OrderDetail
 import com.avoqado.pos.tables.data.OrderDetailItem
 import com.avoqado.pos.tables.data.PreBillBalance
+import com.avoqado.pos.tables.data.SplitOrderData
+import com.avoqado.pos.tables.data.SplitOrderResponse
+import com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -513,6 +517,43 @@ class SaldoDeCuentaSeparadaTest : ConTabletaDePrueba() {
         assertFalse(abreElCobro(pantalla))
     }
 
+    // MARK: - Cancelar la cuenta nueva con su efectivo en la cola
+
+    /** «Cancelar cuenta» de la que está a la vista; contesta lo que leyó el MESERO. */
+    private fun TestScope.cancelarCuenta(pantalla: TableOrderViewModel): Pair<Boolean, String> {
+        var dijo: Pair<Boolean, String>? = null
+        pantalla.anularCuenta("Error") { ok, texto -> dijo = ok to texto }
+        esperarHasta("cancelar la cuenta") { dijo != null }
+        return dijo!!
+    }
+
+    /** Directa, el SERVIDOR la cancelaba y el efectivo llegaba después a una cuenta que ya no existe. */
+    @Test fun `cancelar la cuenta nueva leída con su folio sale detrás de su efectivo`() = runTest {
+        val (pantalla, _) = leidaConSuFolio({ it }, cobradaAqui = true)
+        assertEquals(true to SE_APLICARA_AL_SINCRONIZAR, cancelarCuenta(pantalla))
+        assertEquals(listOf("SPLIT_ORDER PENDING", "PAY_CASH PENDING", "CANCEL_ORDER PENDING"), tablet.enLaCola())
+        assertEquals("o2", tablet.payload("CANCEL_ORDER").getValue("orderId").jsonPrimitive.content)
+    }
+
+    @Test fun `desde el plano y tras reiniciar la app, también`() = runTest {
+        leidaConSuFolio({ it }, cobradaAqui = true)
+        tablet.encender()
+        tablet.repo.hydrate(SUCURSAL)
+        assertEquals(Aplicado.AL_SINCRONIZAR, tablet.repo.cancelOrder(SUCURSAL, "o2", "Error").getOrThrow())
+        assertEquals("CANCEL_ORDER PENDING", tablet.enLaCola().last())
+    }
+
+    /** Ese dinero ya está en la caja y su fila se queda horas esperando a un gerente: la cuenta no se cancela por debajo. */
+    @Test fun `con su efectivo rechazado, la cuenta nueva no se cancela y dice lo mismo que Pagar`() = runTest {
+        val (pantalla, _) = leidaConSuFolio({ it }, cobradaAqui = true)
+        sube(pantalla, "SPLIT_ORDER ACKED", "PAY_CASH PENDING") { tipo, payload -> separacionSubida(payload).takeIf { tipo == "SPLIT_ORDER" } }
+        tablet.disco.resolve(tablet.disco.filas.last { it.type == "PAY_CASH" }.id, STATUS_REJECTED, "BUSINESS_RULE", "No se pudo registrar", null)
+        assertFalse(abreElCobro(pantalla))
+        assertEquals(MESA_COBRO_POR_REVISAR, pantalla.blockedNotice.value)
+        assertEquals(false to MESA_COBRO_POR_REVISAR, cancelarCuenta(pantalla))
+        assertEquals(listOf("SPLIT_ORDER ACKED", "PAY_CASH REJECTED"), tablet.enLaCola())
+    }
+
     @Test fun `la cuenta que separó otra tablet se cobra como cualquiera`() = runTest {
         val (pantalla, _) = leidaConSuFolio({ "la-llave-de-otra-tablet" })
         assertTrue(abreElCobro(pantalla))
@@ -601,5 +642,48 @@ class SaldoDeCuentaSeparadaTest : ConTabletaDePrueba() {
         esperarHasta("leer la original") { pantalla.check.value?.id == "o1" && pantalla.chequeAlDia.value }
         assertFalse(pantalla.separacionPorSincronizar)
         dice(pantalla, "Pagar $118.80")
+    }
+
+    // MARK: - Con qué lectura se cobra (A10): el importe y la versión, siempre de la misma
+
+    /** Con cuánto y con qué versión se abre el cobro. */
+    private fun TestScope.seCobraCon(pantalla: TableOrderViewModel): Pair<Int, Int?> {
+        assertTrue(pantalla.blockedNotice.value, abreElCobro(pantalla))
+        return tablet.sesion.current()!!.let { it.totalCents to it.versionVista }
+    }
+
+    @Test fun `la original se cobra diciendo la version que se leyo, aunque su separacion siga en la cola`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        separada(pantalla, "i3")
+        assertEquals(15840 to 3, seCobraCon(pantalla))
+    }
+
+    @Test fun `sin ninguna lectura del SERVIDOR no se inventa una version`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        separada(pantalla, "i3")
+        verLaNueva(pantalla)
+        assertEquals(8910 to null, seCobraCon(pantalla))
+    }
+
+    /**
+     * Otra tablet separó el Pozole; ésta, con la lectura de antes, separa el Refresco con internet. Cobrar los $207.90 de su pantalla
+     * con la versión de la respuesta le diría al SERVIDOR que ya sabía lo del Pozole.
+     */
+    @Test fun `tras separar en linea la original no se cobra con lo de antes, y releida lleva su importe y su version`() = runTest {
+        val pantalla = mesa4EnPantalla(sinRed = false)
+        coEvery { tablet.api.splitOrder(SUCURSAL, "o1", any()) } answers {
+            tablet.cuentas.remove("o1") // la original no se alcanza a releer
+            SplitOrderResponse(data = SplitOrderData(CuentaSeparada("o3", "1003", 39.6, 1)))
+        }
+        assertNull(separar(pantalla, "i2"))
+        assertFalse(abreElCobro(pantalla))
+        assertEquals(sinConfirmar, pantalla.blockedNotice.value)
+        esperarHasta("terminar de leer") { !pantalla.isLoadingCheck.value }
+        assertEquals("Pagar", pantalla.boton())
+
+        tablet.cuentas["o1"] = mesa4(TACOS, total = 118.8, version = 5)
+        pantalla.loadCheck()
+        dice(pantalla, "Pagar $118.80")
+        assertEquals(11880 to 5, seCobraCon(pantalla))
     }
 }

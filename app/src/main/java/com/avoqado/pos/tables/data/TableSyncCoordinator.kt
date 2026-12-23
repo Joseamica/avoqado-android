@@ -7,6 +7,7 @@ import com.avoqado.pos.core.data.local.database.SyncIntentEntity
 import com.avoqado.pos.core.data.sync.SyncIntentTypes
 import com.avoqado.pos.core.data.sync.SyncOutbox
 import com.avoqado.pos.core.data.sync.cuentaNacida
+import com.avoqado.pos.tables.domain.cobroEnOtraCuenta
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -94,7 +95,12 @@ class TableSyncCoordinator @Inject constructor(
             tableSession.promoteProvisional(venueId, it.local, it.real, it.folio, it.version, sessionEpoch)
         }
         val ids = setOfNotNull(orderId, localOrderId)
-        if (ids.isNotEmpty()) {
+        // hz:14c40593:D4 (A10): su saldo y su versión son los de la cuenta donde entró, no los de la que se cobró.
+        val enOtraCuenta = if (type == SyncIntentTypes.PAY_CASH) cobroEnOtraCuenta(result) else null
+        if (enOtraCuenta != null) {
+            repository.avisarAlPlano(enOtraCuenta)
+            tableSession.confirmarCambio(venueId, ids, null, null, sessionEpoch)
+        } else if (ids.isNotEmpty()) {
             val remaining = if (type == SyncIntentTypes.PAY_CASH) result["remainingBalanceCents"]?.jsonPrimitive?.intOrNull else null
             if (remaining == 0) tableSession.finalizar(venueId, ids, sessionEpoch)
             else tableSession.confirmarCambio(venueId, ids, version, remaining, sessionEpoch)

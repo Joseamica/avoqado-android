@@ -344,13 +344,11 @@ class TablesViewModel @Inject constructor(
     // MARK: - Lifecycle
 
     fun startPolling() {
-        // Ola 9 (r13 #3): lo que la pantalla de la cuenta dejó para el plano al cerrarse (p. ej. una anulación que quedó en la cola).
-        repository.tomarAvisoDelPlano()?.takeIf { it.isNotBlank() }?.let(::showAviso)
-        avisarAperturasRechazadas()
+        darAvisos()
         if (pollJob?.isActive == true) return
         pollJob = viewModelScope.launch {
             // D20: el aviso sale junto con el cambio del plano, no en la siguiente vuelta (en la D3 tardaba ~9 s).
-            launch { repository.tables.collect { avisarAperturasRechazadas() } }
+            launch { repository.tables.collect { darAvisos() } }
             var enPantalla: String? = null
             while (isActive) {
                 val vId = venueId
@@ -364,14 +362,18 @@ class TablesViewModel @Inject constructor(
                     _rememberedTab.value = secureStorage.floorAreaTab(vId)
                     poller.entrar(vId)
                 }
-                avisarAperturasRechazadas()
+                darAvisos()
                 delay(POLL_MS)
             }
         }
     }
 
-    /** D20 (hz:0c7658c1:D20): una vez, en rojo, las mesas que salieron del plano porque el SERVIDOR rechazó su apertura sin red. */
-    private fun avisarAperturasRechazadas() {
+    /** Una vez cada uno. */
+    private fun darAvisos() {
+        // Ola 9 (r13 #3): lo que la pantalla de la cuenta dejó para el plano al cerrarse (p. ej. una anulación que quedó en la cola) y,
+        // hz:14c40593:D4, un cobro que al subir quedó en otra cuenta: puede llegar con el plano ya a la vista.
+        repository.tomarAvisoDelPlano()?.takeIf { it.isNotBlank() }?.let(::showAviso)
+        // D20 (hz:0c7658c1:D20): en rojo, las mesas que salieron del plano porque el SERVIDOR rechazó su apertura sin red.
         repository.tomarAvisoDeAperturasRechazadas(venueId)?.let { (texto, queHacer) -> showError(texto, queHacer) }
     }
 

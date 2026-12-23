@@ -49,6 +49,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -1079,6 +1080,19 @@ class FichasDeBarraTest {
             assertEquals("No se pudo abrir «Mesa 5»", subject.actionMessage.value)
             assertTrue(subject.actionIsError.value)
             assertEquals(aviso!!.second, subject.actionHint.value)
+        } finally { subject.viewModelScope.cancel() }
+    }
+
+    /** hz:14c40593:D4 (A10): la CAJERA ya está en el plano cuando sube su efectivo; antes el aviso esperaba a que saliera y volviera a entrar. */
+    @Test fun `el aviso que llega con el plano a la vista se dice ahi mismo`() = runTest {
+        val texto = "El cobro quedó en la cuenta #1001. Ábrela desde el plano."
+        every { repo.tomarAvisoDelPlano() } returnsMany listOf(null, texto, null)
+        val subject = vm()
+        try {
+            subject.startPolling()
+            runCurrent()
+            assertEquals(texto, subject.actionMessage.value)
+            assertTrue(subject.actionEsAviso.value)
         } finally { subject.viewModelScope.cancel() }
     }
 

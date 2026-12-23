@@ -81,6 +81,8 @@ class PaymentSyncService @Inject constructor(
     private val cuentasAbiertasAqui: com.avoqado.pos.orders.data.CuentasAbiertasAqui? = null,
     /** D63: los cobros retenidos que un gerente dejó para soporte ya no frenan cerrar sesión ni cambiar de sucursal. */
     private val cobrosParaSoporte: CobrosParaSoporte? = null,
+    /** hz:14c40593:D4 (A10): el plano dice en qué cuenta quedó un cobro que no entró en la que se pidió. */
+    private val mesas: com.avoqado.pos.tables.data.TableServiceRepository? = null,
 ) {
     // MARK: - Constants
 
@@ -202,8 +204,8 @@ class PaymentSyncService @Inject constructor(
             cajaParaElServidor: String? = null,
         ): String = buildJsonObject {
             // La hora de la PRIMERA captura (Q15); fila heredada sin ella: el `createdAt`. Un «Reintentar» reescribe `createdAt`, no la captura.
-            val horaDeLaVenta = ConciliacionDelCobro.leerCaptura(payment.q15CaptureJson, payment.venueId, payment.id)
-                ?.primeraCapturaEn ?: payment.createdAt
+            val captura = ConciliacionDelCobro.leerCaptura(payment.q15CaptureJson, payment.venueId, payment.id)
+            val horaDeLaVenta = captura?.primeraCapturaEn ?: payment.createdAt
             put("venueId", venueId)
             put("amount", payment.amountCents)
             put("tip", payment.tipCents)
@@ -243,6 +245,11 @@ class PaymentSyncService @Inject constructor(
             // banner que el cajero no puede quitar. Sólo lo manda ESTA cola, nunca un
             // cobro en vivo.
             put("isOfflineReplay", true)
+            // hz:14c40593:D4 (A10): lo que decía la cuenta al cobrarla. Una fila de antes no lo trae y sube como hoy.
+            if (esCobroDeOrden) captura?.loQueVio?.let { vio ->
+                put("expectedBalanceBeforeCents", vio.saldoCents)
+                vio.version?.let { put("versionVista", it) }
+            }
             // 🔴 EL CLIENTE de la venta rápida. Sólo en `/fast`: el cobro de una ORDEN
             // ya lleva su cliente desde que la orden se creó (`orderRequestJson`), y
             // `recordOrderPayment` ni siquiera lee este campo — mandarlo ahí sería
@@ -1880,7 +1887,10 @@ class PaymentSyncService @Inject constructor(
                     check(dao.registrarResultadoQ15(payment.venueId, payment.id, evaluation.aplicado,
                         evaluation.motivo, evaluation.resultadoJson, System.currentTimeMillis()) == 1) { "No se pudo conservar el resultado del cobro" }
                     // D22: confirmado y guardado: Ventas e Informes de esta sucursal se recargan solos.
-                    if (evaluation.aplicado) avisosDeVentas.subio(payment.venueId)
+                    if (evaluation.aplicado) {
+                        avisosDeVentas.subio(payment.venueId)
+                        com.avoqado.pos.tables.domain.cobroEnOtraCuenta(body)?.let { mesas?.avisarAlPlano(it) }
+                    }
                 } catch (e: kotlinx.coroutines.CancellationException) { throw e }
                 catch (e: Exception) {
                     // Codex N3: el respaldo deja la fila PENDIENTE con su marca en una sola escritura (no SYNCING).

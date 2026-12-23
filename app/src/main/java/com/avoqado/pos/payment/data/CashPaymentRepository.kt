@@ -271,6 +271,8 @@ class CashPaymentRepository @Inject constructor(
         cambioEnsenadoCents: Int? = null,
         /** Varias cajas: la caja del APARATO al empezar el cobro; ver [queueCashPayment]. */
         cajaDelAparato: String? = null,
+        /** hz:14c40593:D4 (A10): sólo la captura; el reenvío de `/pay` lo manda. */
+        loQueVio: LoQueVio? = null,
     ) {
         require(venueId == null || venueId.isNotBlank()) { "No venue" }
         val venue = venueId ?: secureStorage.venueId.orEmpty()
@@ -291,7 +293,7 @@ class CashPaymentRepository @Inject constructor(
             lineasDelTicket = lineasDelTicket, restanteEsperadoCents = restanteEsperadoCents,
             daPorCobradaAlAbandonar = seDaPorCobradaAlAbandonar,
             cashRoundingCents = cashRoundingCents, cashRoundingMode = cashRoundingMode, cambioEnsenadoCents = cambioEnsenadoCents,
-            cajaDelAparato = original?.cajaDelCobro ?: cajaDelAparato,
+            cajaDelAparato = original?.cajaDelCobro ?: cajaDelAparato, loQueVio = loQueVio,
         )
         val anteriores = enLugarDe.filter { it != entity.id }
         // Primero la marca en memoria y DESPUÉS la fila: quien observe la tabla nunca ve este
@@ -690,6 +692,7 @@ class CashPaymentRepository @Inject constructor(
         cambioEnsenadoCents: Int? = null,
         /** Varias cajas: la caja del aparato al empezar el cobro, en su columna (`cajaDelCobro`). */
         cajaDelAparato: String? = null,
+        loQueVio: LoQueVio? = null,
     ): PendingPaymentEntity {
         require(kotlin.math.abs(cashRoundingCents) <= 49 && (cashRoundingCents == 0 || cashRoundingMode != null)) { "Redondeo fuera de forma" }
         val localId = idempotencyKey?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
@@ -764,7 +767,7 @@ class CashPaymentRepository @Inject constructor(
             // Codex r11 #1: la hora de ESTE intento; si ya había captura en disco, `filaAlReemplazar` conserva la del primero.
             primeraCapturaEn = capturadaEn,
             ventasYaEnLaCaja = ventasYaEnLaCaja,
-            restanteEsperadoCents = restanteEsperadoCents)
+            restanteEsperadoCents = restanteEsperadoCents, loQueVio = loQueVio)
         return entity.copy(q15CaptureJson = ConciliacionDelCobro.guardarCaptura(capture),
             capturedOrderRef = entity.orderId ?: if (hasOrderItems) orderExternalId ?: "offline-order:$localId" else null)
     }

@@ -2849,6 +2849,7 @@ class PagoMixtoViewModelTest {
         provisional: Boolean = false,
         cobroSinRed: Boolean = false,
         prepararMedios: Boolean = false,
+        versionVista: Int? = null,
         obtenerDetalle: suspend () -> Result<OrderDetail> = { Result.success(detalle.copy(id = orderId)) },
     ) {
         coEvery { mesas.getOrderDetail("venue-1", orderId) } coAnswers { obtenerDetalle() }
@@ -2863,6 +2864,7 @@ class PagoMixtoViewModelTest {
             mode = TableSession.Mode.PAYING,
             isProvisional = provisional,
             cobroSinRed = cobroSinRed,
+            versionVista = versionVista,
         ))
         modelo.setSplitConfig(split, customAmountCents = if (split == "CUSTOMAMOUNT") 30_000 else null)
         modelo.startPaymentFlow(
@@ -5871,5 +5873,54 @@ class PagoMixtoViewModelTest {
         assertEquals("M-42", ticket.orderNumber)
         assertNull(ticket.cashTendered)
         assertNull(ticket.changeAmount)
+    }
+
+    // MARK: - hz:14c40593:D4 (A10): el importe y la versión, de la misma lectura; y el dinero que entró a otra cuenta
+
+    /** La mesa se abrió con $247.50 (versión 3); «Cobrar» la vuelve a leer y otra tablet ya había separado algo: $118.80 (versión 5). */
+    @Test fun `el efectivo sin respuesta se guarda con el saldo y la version de la lectura del cobro`() = runTest {
+        simularDiscoDePreparacion()
+        val vm = modelo()
+        abrir(vm, semilla = 24_750, detalle = cuenta(total = 11_880, falta = 11_880).copy(version = 5), versionVista = 3, prepararMedios = true)
+        runCurrent()
+        vm.prepararPagoDeMesa(11_880, FormaPreparadaDeMesa.Efectivo(null))
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } returns
+            Result.failure(IOException("sin respuesta"))
+        // Como el DAO de verdad: al pasar a la cola, la fila conserva la captura con que se apartó.
+        coEvery { dao.insert(any(), any()) } coAnswers {
+            secondArg<(() -> Unit)?>()?.invoke()
+            val fila = firstArg<PendingPaymentEntity>()
+            reservas[fila.id] = com.avoqado.pos.core.data.local.database.filaAlReemplazar(reservas[fila.id], fila, false)
+        }
+
+        vm.registrarPreparadosDeMesa(vm.preparacionDeMesa.value)
+        runCurrent()
+
+        val cuerpo = kotlinx.serialization.json.Json.parseToJsonElement(com.avoqado.pos.payment.data.PaymentSyncService.buildReplayBody(
+            reservas.values.single(), "venue-1", esCobroDeOrden = true)) as kotlinx.serialization.json.JsonObject
+        assertEquals(listOf("11880", "11880", "5"), listOf("amount", "expectedBalanceBeforeCents", "versionVista").map { cuerpo[it].toString() })
+    }
+
+    @Test fun `la transferencia que entro a otra cuenta lo dice, aqui y en el plano, y no que la cuenta ya se junto`() = runTest {
+        val texto = "El cobro quedó en la cuenta #1001. Ábrela desde el plano."
+        every { mesas.avisarAlPlano(any()) } returns Unit
+        simularDiscoDePreparacion()
+        val vm = modelo()
+        abrir(vm, semilla = 11_880, detalle = cuenta(total = 11_880, falta = 11_880), prepararMedios = true)
+        runCurrent()
+        vm.prepararPagoDeMesa(11_880, FormaPreparadaDeMesa.Otro(ManualPaymentChoice.Fixed(ManualPaymentMethod.TRANSFER)))
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
+            marcarConciliado(arg(5))
+            coEvery { mesas.getOrderDetail("venue-1", "orden-1") } returns Result.success(cuenta(total = 0, falta = 0)
+                .copy(status = "CANCELLED", juntadaCon = com.avoqado.pos.tables.data.CuentaDeOrigen("orden-0", "1001")))
+            Result.success(OrderRepository.CashPayResult("p-otra", null, recordedAmountCents = 11_880, enOtraCuenta = texto))
+        }
+
+        vm.registrarPreparadosDeMesa(vm.preparacionDeMesa.value)
+        runCurrent()
+
+        val lectura = vm.state.value as PaymentFlowState.LeyendoLaCuenta
+        assertEquals(PaymentFlowState.LeyendoLaCuenta.Paso.CERRADA to texto, lectura.paso to lectura.aviso)
+        io.mockk.verify(exactly = 1) { mesas.avisarAlPlano(texto) }
     }
 }
