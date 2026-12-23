@@ -114,6 +114,7 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarHost
 import com.avoqado.pos.core.util.aCentavos
+import com.avoqado.pos.core.util.findActivity
 
 /**
  * TABLE_SERVICE (PRO) — the DEDICATED table screen (Square's check view).
@@ -125,6 +126,37 @@ import com.avoqado.pos.core.util.aCentavos
 /** El toque real pasa por la guarda de la cuenta antes de abrir el flujo de pago. */
 internal suspend fun prepararPagoDeMesa(viewModel: TableOrderViewModel, onReady: () -> Unit) {
     if (viewModel.preparePagar()) onReady()
+}
+
+/**
+ * «Cobrar». Permisos 4e-5 (hz:1c2e2347:D7): en la mesa de otro mesero, sin `tables:pay-any`, primero pone su PIN un gerente y el cobro
+ * sigue en [SigueElCobro]. Sólo aquí se pregunta: lo que venga después de ese PIN abre el cobro sin pedir otro.
+ */
+internal fun cobrarLaMesa(viewModel: TableOrderViewModel, abrirElCobro: () -> Unit) {
+    if (viewModel.readOnlyForPayment.value) viewModel.autorizarCobroAjeno() else abrirElCobro()
+}
+
+/** Entre el toque en «Cobrar» y el cobro abierto: el PIN del gerente que ya regresó y el aviso de lo que falta liberar. */
+@Composable
+internal fun SigueElCobro(viewModel: TableOrderViewModel, abrirElCobro: () -> Unit, partesIguales: () -> Unit) {
+    val cobro = viewModel.cobroDeLaMesa
+    val alcance = rememberCoroutineScope()
+    LaunchedEffect(cobro.ajenaAutorizada) { if (viewModel.usarCobroAutorizado()) abrirElCobro() }
+    // Irse de la mesa, también por la barra de abajo, olvida el PIN: al volver, el cobro no se abre solo. Girar no es irse.
+    val actividad = LocalContext.current.findActivity()
+    DisposableEffect(viewModel) { onDispose { if (actividad?.isChangingConfigurations != true) viewModel.olvidarCobroAutorizado() } }
+    cobro.avisoSinLiberar?.let { aviso ->
+        // Ya se preguntó de quién es la mesa: volver a [cobrarLaMesa] pediría un segundo PIN por el mismo cobro.
+        fun seguir(decidido: AvisoSinLiberar?) {
+            if (decidido == null) return
+            if (decidido.paraDividir) partesIguales() else abrirElCobro()
+        }
+        AvisoSinLiberarDialog(aviso,
+            onCerrar = { cobro.avisoSinLiberar = null },
+            onLiberarYCobrar = { alcance.launch { seguir(viewModel.liberarYCobrar()) } },
+            onCobrarSinLiberar = { seguir(viewModel.cobrarSinLiberar()) },
+        )
+    }
 }
 
 internal fun continuarPagoMixtoDeMesa(
@@ -466,21 +498,6 @@ fun TableOrderScreen(
         return true
     }
 
-    /**
-     * Lo mismo, pero para COBRAR — y cobrar no es editar.
-     *
-     * 🔴 El server exime la ruta de cobro de la propiedad de mesa con
-     * `tables:pay-any`, que es justo lo que estrena el CAJERO. Mientras "Pagar"
-     * usó [blockIfReadOnly], la caja no podía liquidar ninguna mesa abierta por un
-     * mesero —su trabajo literal— y el gate del cliente era lo ÚNICO que
-     * bloqueaba: el 403 nunca llegaba porque la llamada nunca salía.
-     */
-    fun blockIfCannotPay(): Boolean {
-        if (!readOnlyForPayment) return false
-        viewModel.showError("Mesa de ${lockOwnerName ?: "otro mesero"} — pídele que la cobre él")
-        return true
-    }
-
     fun handleProductTap(product: Product) {
         // Mientras el cobro se prepara o está abierto, lo leído (cámara o pistola) no entra: el importe ya se está congelando.
         if (preparandoPago || showPayment || showSplitImporte) return
@@ -524,8 +541,7 @@ fun TableOrderScreen(
         viewModel.cerrarCobroDeMesa()
     }
 
-    fun firePagar() {
-        if (blockIfCannotPay()) return
+    fun abrirElCobro() {
         prepararPago {
             paymentSeedCents = viewModel.tableSession.current()?.totalCents ?: 0
             if (paymentSeedCents <= 0) paymentSeedCents = viewModel.payableTotalCents
@@ -544,6 +560,9 @@ fun TableOrderScreen(
         // no hacer nada.
     }
 
+    // Mientras el cobro se prepara, otro toque no hace nada: en una mesa ajena abriría otro teclado del gerente.
+    fun firePagar() { if (!preparandoPago) cobrarLaMesa(viewModel) { abrirElCobro() } }
+
     fun firePartesIguales() {
         if (viewModel.puedeDividirEnPartes()) prepararPago(dividir = true) {
             paymentSeedCents = viewModel.tableSession.current()?.totalCents ?: 0
@@ -553,17 +572,7 @@ fun TableOrderScreen(
         }
     }
 
-    cobroDeLaMesa.avisoSinLiberar?.let { aviso ->
-        fun seguir(decidido: AvisoSinLiberar?) {
-            if (decidido == null) return
-            if (decidido.paraDividir) firePartesIguales() else firePagar()
-        }
-        AvisoSinLiberarDialog(aviso,
-            onCerrar = { cobroDeLaMesa.avisoSinLiberar = null },
-            onLiberarYCobrar = { pagarScope.launch { seguir(viewModel.liberarYCobrar()) } },
-            onCobrarSinLiberar = { seguir(viewModel.cobrarSinLiberar()) },
-        )
-    }
+    SigueElCobro(viewModel, abrirElCobro = { abrirElCobro() }, partesIguales = { firePartesIguales() })
 
     Box(modifier = Modifier.fillMaxSize()) {
     if (!showPayment) Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {

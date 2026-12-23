@@ -13,6 +13,9 @@ import com.avoqado.pos.core.data.local.database.AvoqadoDatabase
 import com.avoqado.pos.core.data.local.database.SyncIntentEntity
 import com.avoqado.pos.core.data.sync.SyncIntentTypes
 import com.avoqado.pos.core.data.sync.TrabajoSinResolver
+import com.avoqado.pos.core.domain.PinAtado
+import com.avoqado.pos.core.domain.pinAtado
+import com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea
 import com.avoqado.pos.payment.data.EfectivoDelPedido
 import com.avoqado.pos.payment.data.PaymentSyncService
 import com.avoqado.pos.payment.presentation.PaymentCompletion
@@ -40,6 +43,8 @@ import com.avoqado.pos.tables.data.OrderDetailItem
 import com.avoqado.pos.tables.data.RondaConLlave
 import com.avoqado.pos.tables.data.TableServiceRepository
 import com.avoqado.pos.tables.data.TableSession
+import com.avoqado.pos.tables.domain.LlavesDeMesa
+import com.avoqado.pos.tables.domain.TextosDeMesaConPin
 import com.avoqado.pos.tables.domain.etiqueta
 import com.avoqado.pos.tables.domain.soloLaCuenta
 import com.avoqado.pos.tables.data.paraLaCuenta
@@ -326,6 +331,9 @@ class TableOrderViewModel @Inject constructor(
         com.avoqado.pos.payment.presentation.AvisosDeCambioDeMesa(),
     /** hz:fa553db3:D1: lo que falta liberar en cocina, para avisarlo al cobrar. */
     private val preparacion: com.avoqado.pos.kds.data.KitchenPreparationRepository? = null,
+    /** Permisos 4e-5 (hz:1c2e2347:D7): el interruptor «PIN de gerente» y su teclado. Sin ellos está apagado. */
+    private val ajustes: com.avoqado.pos.tpvsettings.data.TpvSettingsRepository? = null,
+    private val coordinador: com.avoqado.pos.core.data.network.ManagerOverrideCoordinator? = null,
 ) : ViewModel() {
 
     /** D61: el cobro de la mesa vive aquí y no en la pantalla: sobrevive a girar el aparato (ver [CobroDeLaMesa]). */
@@ -406,6 +414,54 @@ class TableOrderViewModel @Inject constructor(
         combine(_check, repository.ownership) { check, ownership ->
             if (ownership.isLockedForMe(check?.waiter?.id)) check?.waiter?.name else null
         }.stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Eagerly, null)
+
+    /** Permisos 4e-5 (hz:1c2e2347:D7): el PIN del gerente en la cuenta abierta. */
+    private val pin = pinAtado(coordinador, ajustes, secureStorage, connectivityMonitor)
+
+    /** El gerente está tecleando para dejar cobrar esta cuenta: mientras tanto, otro «Cobrar» no abre otro teclado. */
+    private var pidiendoCobroAjeno: Job? = null
+
+    /**
+     * «Cobrar» en la mesa de otro mesero ([readOnlyForPayment]): un gerente pone su PIN, uno por cada toque. El cobro sale igual que
+     * siempre, sin token: el SERVIDOR ya lo anotó para esta cuenta y esta persona. Aquí sólo queda la marca
+     * [CobroDeLaMesa.ajenaAutorizada]; abre el cobro la pantalla viva ([usarCobroAutorizado]). Con «PIN de gerente» apagado, el aviso de
+     * siempre.
+     */
+    fun autorizarCobroAjeno() {
+        // Lo que devolvió el SERVIDOR: su id (el de la sesión puede ser el local) y su total (lo que está sin mandar no se suma).
+        val cuenta = _check.value ?: return
+        val mesa = tableSession.current() ?: return
+        if (pidiendoCobroAjeno?.isActive == true) return
+        val dueno = cuenta.waiter?.name ?: "otro mesero"
+        if (!pin.prendido()) { showError("Mesa de $dueno — pídele que la cobre él"); return }
+        val llave = LlavesDeMesa.cobrarAjena(cuenta.id)
+        val contexto = TextosDeMesaConPin.cobrarAjena(mesa, dueno, saldoDelCheque(cuenta).totalCents)
+        val sello = pin.sello()
+        pidiendoCobroAjeno = viewModelScope.launch {
+            when (pin.autorizar(llave, "tables:pay-any", tienePermiso = false, contexto)) {
+                is PinAtado.Envio.ConPin -> {
+                    pin.olvidar(llave) // vale por este «Cobrar»; el siguiente pide otro
+                    cobroDeLaMesa.ajenaAutorizada = CobroAutorizado(cuenta.id, sello)
+                }
+                PinAtado.Envio.SinRed -> showSinRed(TextosPedidosEnLinea.PIN_SIN_RED)
+                PinAtado.Envio.SinPin, PinAtado.Envio.NoMandar -> {} // sin permiso nunca es SinPin; canceló: nada
+            }
+        }
+    }
+
+    /** Consume la marca. `true` sólo si sigue abierta ESA cuenta y con la misma persona; si no, el cobro no se abre ni ahora ni después. */
+    internal fun usarCobroAutorizado(): Boolean {
+        val marca = cobroDeLaMesa.ajenaAutorizada ?: return false
+        cobroDeLaMesa.ajenaAutorizada = null
+        return marca.sello == pin.sello() && _check.value?.id == marca.orderId &&
+            tableSession.current()?.let { marca.orderId in it.idsDeLaOrden } == true
+    }
+
+    /** Se abrió otra cuenta o la pantalla se fue (girar no es irse): el teclado se retira y ese PIN ya no abre ningún cobro. */
+    internal fun olvidarCobroAutorizado() {
+        pidiendoCobroAjeno?.cancel()
+        cobroDeLaMesa.ajenaAutorizada = null
+    }
 
     private val _isLoadingCheck = MutableStateFlow(false)
     /** D19 (Codex r4): cuándo empezó la lectura en vuelo (ms monotónicos), para que «Pagar» no la espere más de [ESPERA_DE_LA_RELECTURA_MS]. */
@@ -3021,7 +3077,10 @@ class TableOrderViewModel @Inject constructor(
         clearPending()
         _porPesar.value = emptyList()
         // Los productos de la otra cuenta no se quedan en pantalla mientras carga ésta: «¡MARCHAR!» los mandaba con el folio de ésta.
-        if (!mismaCuenta) _check.value = null
+        if (!mismaCuenta) {
+            _check.value = null
+            olvidarCobroAutorizado()
+        }
         _actionMessage.value = null
         _avisoDePrecio.value = null
         invalidateBlockedNotice()
