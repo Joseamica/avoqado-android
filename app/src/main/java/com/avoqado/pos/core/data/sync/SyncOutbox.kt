@@ -860,12 +860,14 @@ class SyncOutbox @Inject constructor(
         val errorCode: String?,
         val message: String?,
         val createdAt: Long,
+        /** Lo que se mandó: de aquí sale de qué mesa es (hz:c17d3715:D1). */
+        val payloadJson: String = "",
     )
 
     suspend fun rejectedIntents(venueId: String): List<QuarantinedIntent> =
         // D5 · B3 (C3): el mismo «Liberar mesa» rechazado dos veces porque la mesa sigue debiendo se ve una vez: el más reciente.
         dao.rejectedIntents(venueId).distinctBy { if (it.esMesaConSaldo()) "CLEAR_TABLE|${it.payloadJson}" else it.id }.map {
-            QuarantinedIntent(it.id, it.type, it.errorCode, it.message, it.createdAt)
+            QuarantinedIntent(it.id, it.type, it.errorCode, it.message, it.createdAt, it.payloadJson)
         }
 
     /** El gerente resolvió el rechazo a mano y lo descarta de la cuarentena. */

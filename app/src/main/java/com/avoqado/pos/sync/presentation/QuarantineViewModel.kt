@@ -50,7 +50,17 @@ class QuarantineViewModel @Inject constructor(
     private val cobrosParaSoporte: com.avoqado.pos.payment.data.CobrosParaSoporte? = null,
     /** D68 #5: el catálogo de tipos de pago guardado en el aparato. Default para las pruebas que construyen este ViewModel a mano. */
     private val tenderTypeRepository: com.avoqado.pos.payment.data.TenderTypeRepository? = null,
+    /** hz:c17d3715:D1: de qué mesa es cada operación rechazada. Default para las pruebas que construyen este ViewModel a mano. */
+    private val mesas: com.avoqado.pos.tables.data.TableServiceRepository? = null,
 ) : ViewModel() {
+
+    /** hz:c17d3715:D1: operación rechazada → «Mesa 5» o «Juan»; la que no se sabe no viene. */
+    private val _mesaDeCadaOperacion = MutableStateFlow<Map<String, String>>(emptyMap())
+    val mesaDeCadaOperacion: StateFlow<Map<String, String>> = _mesaDeCadaOperacion.asStateFlow()
+
+    /** «Aplicar descuento · Mesa 5». */
+    fun tituloDeOperacion(item: SyncOutbox.QuarantinedIntent, mesas: Map<String, String> = mesaDeCadaOperacion.value): String =
+        listOfNotNull(describeType(item.type), mesas[item.id]).joinToString(" · ")
 
     /** D68 #5: para que «Cobros interrumpidos» diga «Cobro con Transferencia» y no «Cobro con otro tipo de pago». */
     val tiposDePago: StateFlow<List<com.avoqado.pos.payment.domain.TenderTypeOption>> =
@@ -315,6 +325,7 @@ class QuarantineViewModel @Inject constructor(
         val epoch = syncOutbox.contextoDeSesionQ15()
         viewModelScope.launch {
             val items = syncOutbox.rejectedIntents(venueId)
+            val mesasDeItems = mesas?.nombresDeOperaciones(venueId, items.associate { it.id to it.payloadJson }).orEmpty()
             // D63 (Codex r1 #1, r3 #2): también lo que el freno cuenta y nadie veía (filas viejas sin sucursal, cola sin captura).
             val failed = (paymentSyncService.failedPayments().filter { it.venueId == venueId || it.venueId.isBlank() } +
                 paymentSyncService.retenidasSinOtraVista()).distinctBy { it.id }
@@ -324,6 +335,7 @@ class QuarantineViewModel @Inject constructor(
             val deOtras = paymentSyncService.pendientesDeOtrasSucursales(venueId).map { CobroDeOtraSucursal(it, nombres[it.venueId]) }
             if (secureStorage.venueId != venueId || secureStorage.userId != actor ||
                 secureStorage.userRole != role || syncOutbox.contextoDeSesionQ15() != epoch) return@launch
+            _mesaDeCadaOperacion.value = mesasDeItems
             _items.value = items
             _failedPayments.value = failed
             _failedReservationActions.value = reservations
@@ -696,7 +708,7 @@ class QuarantineViewModel @Inject constructor(
         else -> if (type == "PAY_CASH") {
             "El resultado de este pago no está confirmado. Conserva su folio y el efectivo registrado. No vuelvas a cobrar."
         } else {
-            "El server rechazó esta operación. Revísala y vuelve a hacerla manualmente si sigue aplicando."
+            "El servidor rechazó esta operación. Revísala y vuelve a hacerla manualmente si sigue aplicando."
         }
     }
 
