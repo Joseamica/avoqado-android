@@ -3,6 +3,9 @@
 ## [Unreleased]
 
 ### Fixed
+- **Un cobro en efectivo que empezó sin internet ya no truena si la red vuelve con él abierto (ANDROID y WINDOWS, hz:14c40593:D4).** En una
+  mesa abierta sin internet, al tocar el billete salía «Error en el pago · Order not found» y no quedaba cobrado. Ahora termina por donde
+  empezó: se guarda y se sube solo. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Pantalla de cocina sin internet: se quita la barra de abajo que tapaba botones (ANDROID y WINDOWS, hz:f9598584:D4).** La franja de arriba ya dice
   «Sin conexión»; los demás avisos siguen. En la caja el texto queda «Sin conexión: se usa lo último que se guardó en este aparato.». iOS: ficha en
   `docs/proyectos/ios-por-hacer.md`.

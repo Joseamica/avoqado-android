@@ -420,6 +420,92 @@ class H2H3TenderCaptureTest {
         assertEquals(4000, payload["expectedBalanceBeforeCents"]?.jsonPrimitive?.int)
     }
 
+    // MARK: - hz:14c40593:D4 (A12): vuelve la red con el cobro abierto
+
+    /** Se abre el cobro de una cuenta que sólo existe aquí. Como en el SERVIDOR, un `/pay` con su llave contesta 404 y eso no se encola. */
+    private fun cobroConLlaveDeAqui(cobroSinRed: Boolean = true) {
+        coEvery { cashDrawerRepository.getOpenSession() } returns sesionLocal("drawer-A", openedAt = 1L)
+        coEvery { orderRepository.recordCashPayment("k1", any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any()) } returns
+            Result.failure(OrderRepository.ServerException(404, "Order not found"))
+        colaQueConservaElMismoId()
+        tableSession.start(TableSession.Active("table-A", "5", null, "k1", "LOCAL", 1, 4000, TableSession.Mode.PAYING,
+            isProvisional = true, localOrderId = "k1", cobroSinRed = cobroSinRed))
+        open(orderId = "k1")
+    }
+
+    /** Su apertura o su separación sube: la sesión ya trae el id del SERVIDOR y lo que se volvió a leer de ella. */
+    private fun sube() {
+        online.value = true
+        tableSession.promoteProvisional("k1", "order-K", "1002", 2)
+        tableSession.updateRemaining(3900)
+        assertEquals("order-K", tableSession.current()?.orderId)
+    }
+
+    /** Un solo cobro, por la cola de mesas y con lo que decía al abrirse: su llave, su importe y su saldo. Ningún `/pay`. */
+    private fun cobradoConSuLlave(cobroSinRed: Boolean = true) {
+        val estado = viewModel.state.value
+        assertTrue("$estado", estado is PaymentFlowState.Success && estado.isQueued)
+        coVerify { orderRepository wasNot Called }
+        assertTrue("nada en la cola de cobros", rows.isEmpty())
+        val fila = intents.single()
+        assertEquals("PAY_CASH", fila.type)
+        val cobro = Json.parseToJsonElement(fila.payloadJson).jsonObject
+        assertEquals("k1", cobro["localOrderId"]?.jsonPrimitive?.content)
+        assertFalse(cobro.containsKey("orderId"))
+        assertEquals(4000, cobro.getValue("amountCents").jsonPrimitive.int)
+        assertEquals(4000.takeIf { cobroSinRed }, cobro["expectedBalanceBeforeCents"]?.jsonPrimitive?.int)
+        assertFalse(cobro.containsKey("versionVista"))
+        val captura = com.avoqado.pos.payment.data.ConciliacionDelCobro.leerCaptura(fila.q15CaptureJson, "venue-1", fila.id)!!
+        assertEquals("k1" to 0, captura.localOrderId to captura.restanteEsperadoCents)
+        assertEquals(CashDrawerRepository.idDeLaVentaEnEfectivo(fila.id), ventasDelCajon().single().id)
+    }
+
+    @Test fun `la separacion sube con el cobro abierto y Exacto cobra con su llave`() = runTest {
+        cobroConLlaveDeAqui(); sube()
+        viewModel.confirmCashPreset(4500); finishCash()
+        cobradoConSuLlave()
+    }
+
+    @Test fun `la separacion sube con el cobro abierto y Personalizado cobra con su llave`() = runTest {
+        cobroConLlaveDeAqui(); sube()
+        viewModel.confirmCashCustom(5000); finishCash()
+        cobradoConSuLlave()
+    }
+
+    @Test fun `la separacion sube despues de tocar el billete y antes de registrarlo`() = runTest {
+        cobroConLlaveDeAqui()
+        coEvery { cashDrawerRepository.getOpenSession() } coAnswers { if (tableSession.current()?.orderId == "k1") sube(); sesionLocal("drawer-A", openedAt = 1L) }
+        viewModel.confirmCashPreset(4500); finishCash()
+        assertEquals("order-K", tableSession.current()?.orderId)
+        cobradoConSuLlave()
+    }
+
+    @Test fun `la separacion sube entre el error y Reintentar, y queda un solo cobro con la misma llave`() = runTest {
+        cobroConLlaveDeAqui()
+        var falla = true
+        coEvery { intentDao.pendingCount(any()) } coAnswers { if (falla && intents.isNotEmpty()) { falla = false; error("contadores") }; intents.size }
+        viewModel.confirmCashPreset(4500); finishCash()
+        assertTrue(viewModel.state.value is PaymentFlowState.Error)
+        sube()
+        viewModel.retry(); finishCash()
+        cobradoConSuLlave()
+    }
+
+    @Test fun `aunque la cuenta ya no este abierta aqui, su cobro termina por la cola`() = runTest {
+        cobroConLlaveDeAqui(); sube()
+        tableSession.finalizar("venue-1", setOf("order-K"))
+        assertNull(tableSession.current())
+        viewModel.confirmCashPreset(4500); finishCash()
+        cobradoConSuLlave()
+    }
+
+    /** Lo mismo le pasaba a la mesa abierta sin internet, sin separar nada. */
+    @Test fun `la mesa abierta sin internet sube con el cobro abierto y cobra con su llave`() = runTest {
+        cobroConLlaveDeAqui(cobroSinRed = false); sube()
+        viewModel.confirmCashPreset(4500); finishCash()
+        cobradoConSuLlave(cobroSinRed = false)
+    }
+
     /** hz:14c40593:D4 (A10): el SERVIDOR sabe si este cobro ya conocía lo que otra tablet separó. Sin lectura, no se inventa una versión. */
     @Test fun `el cobro de la mesa lleva el saldo y la version que se leyo, por las dos colas`() = runTest {
         coEvery { cashDrawerRepository.getOpenSession() } returns sesionLocal("drawer-A", openedAt = 1L)
@@ -1130,6 +1216,9 @@ class H2H3TenderCaptureTest {
         tableSession.promoteProvisional("local-12e4", "order-real", "ORD-0099", 2)
         viewModel.processCashPayment(5000); finishCash()
         assertTrue("montaje: cobrado", viewModel.state.value is PaymentFlowState.Success)
+        assertEquals("cobrada por la cola, con su llave", "local-12e4",
+            Json.parseToJsonElement(intents.single().payloadJson).jsonObject["localOrderId"]?.jsonPrimitive?.content)
+        coVerify { orderRepository wasNot Called }
         val impreso = slot<com.avoqado.pos.printing.data.model.ReceiptData>()
         coEvery { printerService.manualPrintReceipt(capture(impreso)) } returns PrinterService.PrintOutcome.Printed(1)
         viewModel.reprintReceipt(); advanceUntilIdle()

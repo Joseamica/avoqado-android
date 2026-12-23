@@ -556,6 +556,15 @@ class PaymentFlowViewModel @Inject constructor(
 
     private fun mesaCapturada(venueId: String): MesaCapturada? =
         mesaDelCobro?.let { MesaCapturada(it, venueId, contextoDeLaMesaDelCobro) }
+
+    /**
+     * D5 · B1: ¿el efectivo de [orderId] va por la cola de mesas? La abierta sin red y la que se cobra con `cobroSinRed`. hz:14c40593:D4 (A12):
+     * lo dice la foto del cobro, no la sesión viva: si la cuenta sube con el cobro abierto, la sesión ya trae el id del SERVIDOR, pero este
+     * cobro sigue con la llave de aquí, que sólo la cola traduce (un `/pay` contesta 404 y no se encola).
+     */
+    private fun vaPorLaColaDeMesas(orderId: String?): Boolean =
+        mesaDelCobro?.let { (it.isProvisional || it.cobroSinRed) && it.orderId == orderId } == true
+
     private var nombreDelNegocioDelCobro: String = "Avoqado"
     /** D4 (mesas40): quien tiene la sesión al abrir el cobro — «Atendió» sin mesero ni vendedor elegido. Nunca «Staff». */
     private var nombreDeLaSesionDelCobro: String? = null
@@ -6439,10 +6448,7 @@ class PaymentFlowViewModel @Inject constructor(
         // D1: el papel de esta parte, con lo demás capturado (null si no es parte de una venta dividida).
         val papelCapturado = papelDeLaParte()
         val ordenCapturada = createdOrderId
-        // D5 · B1: «por la cola de mesas» = la provisional de hoy o la mesa del servidor con `cobroSinRed` (B2b; en B1 nadie la prende).
-        val provisionalCapturada = tableSession.current()?.let {
-            (it.isProvisional || it.cobroSinRed) && it.orderId == ordenCapturada
-        } == true
+        val provisionalCapturada = vaPorLaColaDeMesas(ordenCapturada)
         val valesCapturados = valesDelCobro()
         val permiteColaCapturada = valesCapturados == null && !soloConConexion
         val empleadoCapturado = selectedStaffId()
@@ -7298,10 +7304,7 @@ class PaymentFlowViewModel @Inject constructor(
         }
         // D1: el papel de esta parte, con lo demás capturado y ANTES de la reserva (null si no es parte de una venta dividida).
         val papelCapturado = papelDeLaParte()
-        // D5 · B1: «por la cola de mesas» = la provisional de hoy o la mesa del servidor con `cobroSinRed` (B2b; en B1 nadie la prende).
-        val provisionalCapturada = tableSession.current()?.let {
-            (it.isProvisional || it.cobroSinRed) && it.orderId == ordenCapturada
-        } == true
+        val provisionalCapturada = vaPorLaColaDeMesas(ordenCapturada)
         val valesCapturados = valesDelCobro()
         val permiteColaCapturada = valesCapturados == null && !soloConConexion
         val empleadoCapturado = selectedStaffId()
@@ -8133,7 +8136,7 @@ class PaymentFlowViewModel @Inject constructor(
                     cashTenderedCents = cashReceivedCents, changeCents = changeCents, splitType = splitCapturado,
                     // 19-oct (mesa sin red retenida): lo que la mesa debía al empezar el cobro, menos lo cobrado. Al confirmarse, si
                     // el servidor (que valora con el precio de HOY) deja otro saldo, el gerente ve DIFERENCIA.
-                    restanteEsperadoCents = mesaDelCobro?.takeIf { it.orderId == orderId }?.let { (it.totalCents - subtotal).coerceAtLeast(0) },
+                    restanteEsperadoCents = mesaCapturada?.mesa?.takeIf { it.orderId == orderId }?.let { (it.totalCents - subtotal).coerceAtLeast(0) },
                     // D5 · B0: el id es la llave del cobro. Si el INSERT entró y algo después falló, «Reintentar» reusa la fila (la
                     // cola ignora un id repetido) en vez de encolar un segundo cobro; el servidor deduplica por este id.
                     id = llaveCapturada,
