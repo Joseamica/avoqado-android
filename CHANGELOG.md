@@ -9,12 +9,12 @@
 - **Mesas se lee completo en un aparato angosto (ANDROID, hz:9a3fa1e1:D4).** En un teléfono o una terminal (360 dp de ancho), «Mesas» salía
   una letra por renglón, las mesas iban de cuatro en cuatro con el número y el importe partidos, y «Pagar $65.00» ocupaba dos renglones.
   Ahora, ahí, el conteo va debajo del título, van tres por renglón y «Pagar» toma el espacio que sobra; con la letra grande del aparato,
-  «+ Abrir cuenta» y «Acciones» bajan a otro renglón para que «Mesas» no salga cortado. Dentro de la mesa, «Productos», «Combos y paquetes» y la lupa van en un renglón, y el tiempo se elige abajo del menú sin abrir la
-  cuenta, siempre con el elegido a la vista; un toque en un hueco de la cuenta ya no llega al menú que está debajo; y en «Acciones» los botones
-  largos («Volver a imprimir comanda») se leen completos, en dos renglones y del mismo alto que los demás. Las listas de «Dar de cortesía»,
-  «Cortesía en la cuenta» y «Unir cuentas» se deslizan: el sexto motivo salía aplastado, sin su texto. En Android 9 y 10 se quita
-  un hueco de 24 dp arriba de toda la app (guardaba lugar para la barra del sistema, que ya va escondida), y en un celular la cámara ya no
-  tapa lo de hasta arriba.
+  «+ Abrir cuenta» y «Acciones» bajan a otro renglón para que «Mesas» no salga cortado. Dentro de la mesa, «Productos», «Combos y paquetes»
+  y la lupa van en un renglón, y el tiempo se elige abajo del menú sin abrir la cuenta, siempre con el elegido a la vista; un toque en un
+  hueco de la cuenta ya no llega al menú que está debajo; y en «Acciones» los botones largos («Volver a imprimir comanda») se leen completos,
+  en dos renglones y del mismo alto que los demás. Las listas de «Dar de cortesía», «Cortesía en la cuenta» y «Unir cuentas» se deslizan: el
+  sexto motivo salía aplastado, sin su texto. En Android 9 y 10 se quita un hueco de 24 dp arriba de toda la app (guardaba lugar para la
+  barra del sistema, que ya va escondida), y en un celular la cámara ya no tapa lo de hasta arriba.
   La tableta y WINDOWS se quedan como estaban, menos esto: «Ver cheque», «Seleccionar cheques» y «Un cheque por asiento» dicen «cuenta»;
   «Servicio y entregas» dice cuántos productos hay (un platillo que va a dos estaciones es uno), con un párrafo menos; y «atrás» cierra
   «Agregar cliente» y «Escanear» de una mesa en vez de sacarte de ella. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.

@@ -61,6 +61,12 @@ class MesasEnPantallaAngostaTest {
 
     private fun renglonesDe(texto: String): Int = medidaDe(texto).lineCount
 
+    /** Compara el ancho pintado con el que pide el texto. `hasVisualOverflow` no sirve: Compose rehace esta medida con todo el espacio libre. */
+    private fun enUnRenglonCompleto(texto: String) = medidaDe(texto).let {
+        assertEquals(texto, 1, it.lineCount)
+        assertTrue("«$texto» sale cortado", it.size.width >= it.multiParagraph.maxIntrinsicWidth.toInt())
+    }
+
     private fun encabezado(seleccionando: Boolean, letra: Float = 1f) = compose.setContent {
         CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, letra)) {
             AvoqadoTheme {
@@ -89,17 +95,14 @@ class MesasEnPantallaAngostaTest {
     @Test
     fun `el titulo, el conteo y los botones caben cada uno en un renglon`() {
         encabezado(seleccionando = false)
-        listOf("Mesas", "102/130 ocupadas", TEXTO_ABRIR_CUENTA, "Acciones").forEach { assertEquals(it, 1, renglonesDe(it)) }
+        listOf("Mesas", "102/130 ocupadas", TEXTO_ABRIR_CUENTA, "Acciones").forEach(::enUnRenglonCompleto)
     }
 
     /** Auditoría r1 #6: con la letra grande del aparato, «Mesas» volvía a salir «Mesa/s»; en un renglón pero cortado, tampoco vale. */
     @Test
     fun `con la letra grande del aparato el titulo se lee completo y los botones bajan`() {
         encabezado(seleccionando = false, letra = 1.3f)
-        listOf("Mesas", "102/130 ocupadas", TEXTO_ABRIR_CUENTA, "Acciones").forEach {
-            assertEquals(it, 1, renglonesDe(it))
-            assertTrue("«$it» sale cortado", !medidaDe(it).hasVisualOverflow)
-        }
+        listOf("Mesas", "102/130 ocupadas", TEXTO_ABRIR_CUENTA, "Acciones").forEach(::enUnRenglonCompleto)
         compose.onNodeWithContentDescription("Actualizar").assertIsDisplayed()
     }
 
@@ -112,7 +115,7 @@ class MesasEnPantallaAngostaTest {
                 Column(Modifier.width(164.dp)) { textos.forEach { ActionPill(it, enabled = true, onClick = {}, modifier = Modifier.fillMaxWidth()) } }
             }
         }
-        textos.forEach { assertTrue("«$it» sale cortado", !medidaDe(it).hasVisualOverflow) }
+        textos.forEach { assertTrue("«$it» sale cortado", !medidaDe(it).multiParagraph.didExceedMaxLines) }
         val altos = textos.map { t -> compose.onNodeWithText(t).getUnclippedBoundsInRoot().let { (it.bottom - it.top).value } }
         altos.forEach { assertEquals(altos.first(), it, 0.5f) }
     }
