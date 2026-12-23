@@ -1266,7 +1266,8 @@ private fun DoneInteractive(
                 canSend = whatsAppDelClienteCompleto(input, country),
                 aviso = avisoDelWhatsAppDelCliente(input, country),
                 onPickCountry = { touched(); showCountryPicker = true },
-                onKey = { touched(); if (input.length < digitosMaximosDelWhatsApp(country)) input += it },
+                // Hasta 15 (E.164) y no hasta el tope del país: cortar en silencio volvía bueno un número incompleto al cambiar la bandera.
+                onKey = { touched(); if (input.length < 15) input += it },
                 onDelete = { touched(); input = input.dropLast(1) },
                 onBack = { touched(); mode = DoneMode.Options },
                 // Mismo formato que el cajero: "+{lada}{dígitos}", y sólo si está completo.

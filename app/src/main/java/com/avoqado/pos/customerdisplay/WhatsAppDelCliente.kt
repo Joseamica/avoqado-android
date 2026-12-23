@@ -10,11 +10,13 @@ import com.avoqado.pos.kiosk.domain.nationalDigitsFor
  * 8 o 9 dígitos salían a «+5212345678»: el recibo iba a un número que no existe o de otra persona.
  *
  * La regla de cuántos dígitos lleva cada país es la del kiosco ([nationalDigitsFor]): México y Norteamérica exactamente 10;
- * otra lada, su rango sin pasar de los 15 dígitos de E.164. El teclado sólo da dígitos, así que aquí no hay letras ni «+».
+ * otra lada, su rango sin pasar de los 15 dígitos de E.164. Menos Cuba, que lleva 8: el kiosco le pide 9 porque el SERVIDOR lee
+ * «+» y 10 dígitos como un celular mexicano al buscar la ficha de una persona, y el recibo no busca a nadie.
+ * El teclado sólo da dígitos, así que aquí no hay letras ni «+».
  */
 internal fun avisoDelWhatsAppDelCliente(digitos: String, pais: Country): String? {
     if (digitos.isEmpty()) return null
-    val rango = nationalDigitsFor(pais)
+    val rango = if (pais.dialCode == "53") 8..8 else nationalDigitsFor(pais)
     val lleva = if (rango.first == rango.last) "${rango.first}" else "de ${rango.first} a ${rango.last}"
     val diezFijos = pais.dialCode == "52" || pais.dialCode == "1"
     return when {
@@ -33,9 +35,6 @@ internal fun whatsAppDelClienteCompleto(digitos: String, pais: Country): Boolean
 /** El número listo para mandar («+525591873922»), o null si no está completo. Nunca se manda uno a medias. */
 internal fun whatsAppDelCliente(digitos: String, pais: Country): String? =
     if (whatsAppDelClienteCompleto(digitos, pais)) "+${pais.dialCode}$digitos" else null
-
-/** Hasta dónde deja teclear el teclado con ese país. */
-internal fun digitosMaximosDelWhatsApp(pais: Country): Int = nationalDigitsFor(pais).last
 
 private fun conCuantos(n: Int, uno: String, varios: String): String =
     if (n == 1) "$uno 1 dígito" else "$varios $n dígitos"
