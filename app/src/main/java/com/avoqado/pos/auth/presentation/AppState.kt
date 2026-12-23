@@ -275,8 +275,9 @@ class AppState @Inject constructor(
             if (_isLoggedIn.value) {
                 // D17: rehacer la navegación borra el carrito. Tras `/settings` del arranque o del login se hace todo lo de
                 // refreshTabs(), pero la pantalla sólo se rehace si lo que no escucha cambió desde que se montó; iguales, sin red
-                // o con error, la venta empezada en esos segundos se queda. Si cambió, como siempre (con venta a medias también:
-                // no rehacer ahí no basta, ver docs/audit/2026-11-21-venta-borrada-al-iniciar-sesion/promesa.md).
+                // o con error, la venta empezada en esos segundos se queda. Si cambió se rehace también con venta a medias, que queda
+                // en «Carritos guardados» (hz:d4b40380:D1); no rehacer ahí no basta, ver
+                // docs/audit/2026-11-21-venta-borrada-al-iniciar-sesion/promesa.md.
                 if (rebuildNavigation) refreshTabs(rehacerLaPantalla = loQueLaPantallaNoEscucha() != fotoDeLaPantalla) else {
                     _reservationsEnabled.value = secureStorage.reservationsEnabled
                     _accessVersion.value += 1
