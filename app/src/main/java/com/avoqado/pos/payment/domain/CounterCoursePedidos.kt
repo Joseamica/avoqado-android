@@ -6,6 +6,7 @@ import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.printing.routing.RoutableItem
 import com.avoqado.pos.tables.data.kitchenCourseLabel
+import com.avoqado.pos.tables.presentation.EN_EL_LOCAL
 
 /** Frozen choices reach paper and KDS; null keeps the existing counter dispatch unchanged. */
 fun buildCounterCoursePedidos(items: List<CartItem>): List<ComandaDispatcher.Pedido>? =
@@ -25,8 +26,8 @@ fun pedidosPorTiempo(lineas: List<RoutableItem>): List<ComandaDispatcher.Pedido>
     return lineas.groupBy { kitchenCourseLabel(it.serviceCourse, null) }.map { (course, deEseTiempo) ->
         ComandaDispatcher.Pedido(
             lines = deEseTiempo,
-            orderType = "En tienda" + (course?.let { " · $it" } ?: ""),
-            curso = course, etiquetaPantalla = "En tienda",
+            orderType = EN_EL_LOCAL + (course?.let { " · $it" } ?: ""),
+            curso = course, etiquetaPantalla = EN_EL_LOCAL,
             omitirSinComanda = true, // «No lleva comanda»: venta del POS.
         )
     }

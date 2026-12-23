@@ -61,7 +61,7 @@ data class KdsTicketLocalEntity(
     val venueId: String,
     val stationId: String,
     val orderNumber: String,
-    /** Texto para mostrar («En tienda», «Mesa 8 · Aperitivos»). */
+    /** Texto para mostrar («En el local», «Mesa 8 · Aperitivos»). */
     val orderType: String,
     /** `List<KdsComandaItem>` en JSON. */
     val itemsJson: String,
