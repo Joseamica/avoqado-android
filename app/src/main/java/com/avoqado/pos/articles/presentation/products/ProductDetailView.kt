@@ -161,6 +161,7 @@ fun ProductDetailView(
                 unit = if (trackInventory) unit.name else null,
                 durationMinutes = durationMinutes.toIntOrNull(),
                 abiertaSinConexion = abiertaSinConexion,
+                abiertaCon = product,
                 onResult = handle,
             )
         }
