@@ -422,26 +422,27 @@ class TableOrderViewModel @Inject constructor(
     private var pidiendoCobroAjeno: Job? = null
 
     /**
-     * «Cobrar» en la mesa de otro mesero ([readOnlyForPayment]): un gerente pone su PIN, uno por cada toque. El cobro sale igual que
-     * siempre, sin token: el SERVIDOR ya lo anotó para esta cuenta y esta persona. Aquí sólo queda la marca
-     * [CobroDeLaMesa.ajenaAutorizada]; abre el cobro la pantalla viva ([usarCobroAutorizado]). Con «PIN de gerente» apagado, el aviso de
-     * siempre.
+     * «Cobrar» en la mesa de otro mesero ([readOnlyForPayment]): un gerente pone su PIN, uno por cuenta mientras siga en la mesa. El
+     * cobro sale igual que siempre, sin token: el SERVIDOR ya lo anotó para todos los pagos de esta cuenta y esta persona. Aquí queda
+     * [CobroDeLaMesa.ajenaAutorizada], y abre el cobro la pantalla viva ([usarCobroAutorizado]). Con «PIN de gerente» apagado, el aviso
+     * de siempre.
      */
     fun autorizarCobroAjeno() {
-        // Lo que devolvió el SERVIDOR: su id (el de la sesión puede ser el local) y su total (lo que está sin mandar no se suma).
+        // Lo que devolvió el SERVIDOR: su id (el de la sesión puede ser el local) y lo que falta por cobrar (sin lo que está sin mandar).
         val cuenta = _check.value ?: return
         val mesa = tableSession.current() ?: return
         if (pidiendoCobroAjeno?.isActive == true) return
         val dueno = cuenta.waiter?.name ?: "otro mesero"
         if (!pin.prendido()) { showError("Mesa de $dueno — pídele que la cobre él"); return }
         val llave = LlavesDeMesa.cobrarAjena(cuenta.id)
-        val contexto = TextosDeMesaConPin.cobrarAjena(mesa, dueno, saldoDelCheque(cuenta).totalCents)
+        val contexto = TextosDeMesaConPin.cobrarAjena(mesa, dueno, saldoDelCheque(cuenta).porPagarCents)
         val sello = pin.sello()
         pidiendoCobroAjeno = viewModelScope.launch {
             when (pin.autorizar(llave, "tables:pay-any", tienePermiso = false, contexto)) {
                 is PinAtado.Envio.ConPin -> {
-                    pin.olvidar(llave) // vale por este «Cobrar»; el siguiente pide otro
+                    pin.olvidar(llave) // el token no viaja: lo que vale mientras siga en la mesa es la marca de abajo
                     cobroDeLaMesa.ajenaAutorizada = CobroAutorizado(cuenta.id, sello)
+                    cobroDeLaMesa.abrirConElPin = true
                 }
                 PinAtado.Envio.SinRed -> showSinRed(TextosPedidosEnLinea.PIN_SIN_RED)
                 PinAtado.Envio.SinPin, PinAtado.Envio.NoMandar -> {} // sin permiso nunca es SinPin; canceló: nada
@@ -449,18 +450,25 @@ class TableOrderViewModel @Inject constructor(
         }
     }
 
-    /** Consume la marca. `true` sólo si sigue abierta ESA cuenta y con la misma persona; si no, el cobro no se abre ni ahora ni después. */
-    internal fun usarCobroAutorizado(): Boolean {
+    /** ¿Un gerente ya dejó cobrar la cuenta que está abierta, a la persona que está en la caja? */
+    internal fun cobroAjenoAutorizado(): Boolean {
         val marca = cobroDeLaMesa.ajenaAutorizada ?: return false
-        cobroDeLaMesa.ajenaAutorizada = null
         return marca.sello == pin.sello() && _check.value?.id == marca.orderId &&
             tableSession.current()?.let { marca.orderId in it.idsDeLaOrden } == true
     }
 
-    /** Se abrió otra cuenta o la pantalla se fue (girar no es irse): el teclado se retira y ese PIN ya no abre ningún cobro. */
+    /** El PIN acaba de regresar: `true` una sola vez, y sólo si todavía vale; si no, el cobro no se abre ni ahora ni después. */
+    internal fun usarCobroAutorizado(): Boolean {
+        if (!cobroDeLaMesa.abrirConElPin) return false
+        cobroDeLaMesa.abrirConElPin = false
+        return cobroAjenoAutorizado()
+    }
+
+    /** Se abrió otra cuenta o la pantalla se fue (girar no es irse): el teclado se retira y el siguiente «Cobrar» pide otro PIN. */
     internal fun olvidarCobroAutorizado() {
         pidiendoCobroAjeno?.cancel()
         cobroDeLaMesa.ajenaAutorizada = null
+        cobroDeLaMesa.abrirConElPin = false
     }
 
     private val _isLoadingCheck = MutableStateFlow(false)

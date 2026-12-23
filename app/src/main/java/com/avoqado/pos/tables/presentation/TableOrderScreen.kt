@@ -130,10 +130,10 @@ internal suspend fun prepararPagoDeMesa(viewModel: TableOrderViewModel, onReady:
 
 /**
  * «Cobrar». Permisos 4e-5 (hz:1c2e2347:D7): en la mesa de otro mesero, sin `tables:pay-any`, primero pone su PIN un gerente y el cobro
- * sigue en [SigueElCobro]. Sólo aquí se pregunta: lo que venga después de ese PIN abre el cobro sin pedir otro.
+ * sigue en [SigueElCobro]. Un PIN por cuenta: mientras siga en la mesa, los demás «Cobrar» entran directo.
  */
 internal fun cobrarLaMesa(viewModel: TableOrderViewModel, abrirElCobro: () -> Unit) {
-    if (viewModel.readOnlyForPayment.value) viewModel.autorizarCobroAjeno() else abrirElCobro()
+    if (viewModel.readOnlyForPayment.value && !viewModel.cobroAjenoAutorizado()) viewModel.autorizarCobroAjeno() else abrirElCobro()
 }
 
 /** Entre el toque en «Cobrar» y el cobro abierto: el PIN del gerente que ya regresó y el aviso de lo que falta liberar. */
@@ -141,12 +141,11 @@ internal fun cobrarLaMesa(viewModel: TableOrderViewModel, abrirElCobro: () -> Un
 internal fun SigueElCobro(viewModel: TableOrderViewModel, abrirElCobro: () -> Unit, partesIguales: () -> Unit) {
     val cobro = viewModel.cobroDeLaMesa
     val alcance = rememberCoroutineScope()
-    LaunchedEffect(cobro.ajenaAutorizada) { if (viewModel.usarCobroAutorizado()) abrirElCobro() }
-    // Irse de la mesa, también por la barra de abajo, olvida el PIN: al volver, el cobro no se abre solo. Girar no es irse.
+    LaunchedEffect(cobro.abrirConElPin) { if (viewModel.usarCobroAutorizado()) abrirElCobro() }
+    // Irse de la mesa, también por la barra de abajo, olvida el PIN: al volver se pide otro. Girar no es irse.
     val actividad = LocalContext.current.findActivity()
     DisposableEffect(viewModel) { onDispose { if (actividad?.isChangingConfigurations != true) viewModel.olvidarCobroAutorizado() } }
     cobro.avisoSinLiberar?.let { aviso ->
-        // Ya se preguntó de quién es la mesa: volver a [cobrarLaMesa] pediría un segundo PIN por el mismo cobro.
         fun seguir(decidido: AvisoSinLiberar?) {
             if (decidido == null) return
             if (decidido.paraDividir) partesIguales() else abrirElCobro()
@@ -560,8 +559,7 @@ fun TableOrderScreen(
         // no hacer nada.
     }
 
-    // Mientras el cobro se prepara, otro toque no hace nada: en una mesa ajena abriría otro teclado del gerente.
-    fun firePagar() { if (!preparandoPago) cobrarLaMesa(viewModel) { abrirElCobro() } }
+    fun firePagar() = cobrarLaMesa(viewModel) { abrirElCobro() }
 
     fun firePartesIguales() {
         if (viewModel.puedeDividirEnPartes()) prepararPago(dividir = true) {

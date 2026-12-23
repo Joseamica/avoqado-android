@@ -15,10 +15,13 @@ object TextosDeMesaConPin {
     /** Lo que lee el gerente en el teclado al autorizar «+ Abrir cuenta». */
     fun abrirCuenta(nombre: String): String = "Abrir la cuenta «$nombre»"
 
-    /** Lo que lee al autorizar «Cobrar» en la mesa de otro mesero: «… de la Mesa 5», «… de Bar 1» o, en una ficha, «… «Juan»». */
-    fun cobrarAjena(mesa: TableSession.Active, dueno: String, totalCents: Int): String {
+    /**
+     * Lo que lee al autorizar «Cobrar» en la mesa de otro mesero: «… de la Mesa 5», «… de Bar 1» o, en una ficha, «… «Juan»», y lo que
+     * falta por cobrar.
+     */
+    fun cobrarAjena(mesa: TableSession.Active, dueno: String, porPagarCents: Int): String {
         val nombre = mesa.nombreDeCuenta?.trim()?.takeIf { mesa.esFicha && it.isNotEmpty() }
         val cual = nombre?.let { "«$it»" } ?: if (mesa.etiqueta.startsWith("Mesa ")) "de la ${mesa.etiqueta}" else "de ${mesa.etiqueta}"
-        return "Cobrar la cuenta $cual (de $dueno): ${formatMoneyFromCents(totalCents)}"
+        return "Cobrar la cuenta $cual (de $dueno): ${formatMoneyFromCents(porPagarCents)}"
     }
 }

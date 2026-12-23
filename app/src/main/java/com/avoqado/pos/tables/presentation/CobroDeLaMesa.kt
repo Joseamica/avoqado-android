@@ -83,10 +83,16 @@ internal class CobroDeLaMesa {
     }
 
     /**
-     * Permisos 4e-5 (hz:1c2e2347:D7): un gerente ya puso su PIN para cobrar esta cuenta. La consume UNA vez la pantalla que esté viva
-     * ([SigueElCobro]): la que recibió el toque pudo irse al girar con el teclado abierto.
+     * Permisos 4e-5 (hz:1c2e2347:D7): un gerente ya puso su PIN para cobrar esta cuenta. Como Square, vale para todos sus cobros mientras
+     * siga en la mesa; irse lo olvida y no se guarda en disco. Si todavía vale lo dice [TableOrderViewModel.cobroAjenoAutorizado].
      */
-    var ajenaAutorizada by mutableStateOf<CobroAutorizado?>(null)
+    var ajenaAutorizada: CobroAutorizado? = null
+
+    /**
+     * Ese PIN acaba de regresar: falta abrir el cobro. Lo consume UNA vez la pantalla que esté viva ([SigueElCobro]): la que recibió el
+     * toque pudo irse al girar con el teclado abierto. Volver a la cuenta tras cobrar una parte ya no lo abre solo.
+     */
+    var abrirConElPin by mutableStateOf(false)
 
     /** «Cobro anterior resuelto»: el dinero de un cobro que el cajero creía sin confirmar, hasta que lo reconoce. */
     var avisoCobroAnterior by mutableStateOf<String?>(null)
@@ -103,7 +109,7 @@ internal class CobroDeLaMesa {
     }
 }
 
-/** La cuenta ([orderId], el del SERVIDOR) que un gerente dejó cobrar, y el [sello] de la sesión que lo pidió. Cada PIN es una marca distinta. */
+/** La cuenta ([orderId], el del SERVIDOR) que un gerente dejó cobrar, y el [sello] de la sesión que lo pidió. */
 internal class CobroAutorizado(val orderId: String, val sello: Long)
 
 internal sealed interface PasoTrasCobrar {

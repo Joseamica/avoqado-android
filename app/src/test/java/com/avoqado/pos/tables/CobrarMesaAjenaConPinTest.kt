@@ -89,6 +89,8 @@ private class MesaDeAna {
     val sesion = TableSession()
 
     private val postres = ServiceCourseSnapshot("desserts", "Postres", "STANDARD", preparationVersion = 1)
+    /** Lo que ya se pagó de los $450. */
+    var abonadoCents = 0
     /** Lo que sigue «En espera de liberar». */
     var retenido = emptyList<PreparationLine>()
     fun conUnPostreRetenido() {
@@ -100,7 +102,7 @@ private class MesaDeAna {
         every { tables } returns MutableStateFlow(emptyList())
         every { ownership } returns propiedad
         coEvery { getOrderDetail(VENUE, any()) } answers { Result.success(OrderDetail(id = secondArg(), total = 450.0,
-            preBillBalance = PreBillBalance(45_000, 0, 45_000), version = 3, waiter = TableWaiter("ana", "Ana"),
+            preBillBalance = PreBillBalance(45_000, abonadoCents, 45_000 - abonadoCents), version = 3, waiter = TableWaiter("ana", "Ana"),
             items = listOf(OrderDetailItem(id = "r1", productName = "Flan", quantity = 2, course = "Postres", serviceCourse = postres)))) }
     }
     private val cola = mockk<SyncOutbox>(relaxed = true) {
@@ -182,7 +184,7 @@ class CobrarMesaAjenaConPinTest {
         assertEquals(sinCandado.size, entradas)
     }
 
-    /** El total es el que devolvió el SERVIDOR: lo que está sin mandar en la pantalla no se suma. Y la llave, con el id que él conoce. */
+    /** El importe es el que devolvió el SERVIDOR: lo que está sin mandar en la pantalla no se suma. Y la llave, con el id que él conoce. */
     @Test fun `mesa ajena con el PIN prendido - pide «Cobrar la cuenta de la Mesa 5 (de Ana)» con su total y entra a cobrar`() = conLaCuenta {
         vm.addCustomAmount("Sin mandar", 12_000)
         tocaCobrar()
@@ -199,10 +201,36 @@ class CobrarMesaAjenaConPinTest {
         assertEquals("Cobrar la cuenta de Bar 1 (de Ana): $450.00", TextosDeMesaConPin.cobrarAjena(MESA_5.copy(tableNumber = "Bar 1"), "Ana", 45_000))
     }
 
-    @Test fun `cada «Cobrar» pide su PIN`() = conLaCuenta {
-        repeat(2) { tocaCobrar() }
-        assertEquals(List(2) { "cuenta:cobrar-ajena:cuenta-del-servidor" to PIDE }, mesa.teclados)
+    @Test fun `con un abono - el gerente lee lo que falta por cobrar`() {
+        mesa.abonadoCents = 20_000
+        conLaCuenta { tocaCobrar() }
+        assertEquals("Cobrar la cuenta de la Mesa 5 (de Ana): $250.00", mesa.teclados.single().second)
+    }
+
+    /** También si el cobro se cerró sin cobrar, si apagaron «PIN de gerente» o si se fue la red: el SERVIDOR ya lo anotó. */
+    @Test fun `el segundo «Cobrar» en la misma mesa no pide otro PIN`() = conLaCuenta {
+        tocaCobrar()
+        vm.cerrarCobroDeMesa()
+        tocaCobrar()
+        mesa.pinDeGerente.value = false
+        mesa.conRed.value = false
+        tocaCobrar()
+        assertEquals(1, mesa.teclados.size)
+        assertEquals(3, entradas)
+        assertNull(vm.actionMessage.value)
+        assertNull(vm.mensajeSinRed.value)
+    }
+
+    @Test fun `tras cobrar una parte y volver a la cuenta, el cobro no se abre solo y «Cobrar» entra sin teclado`() = conLaCuenta {
+        tocaCobrar()
+        mesa.abonadoCents = 20_000
+        vm.cerrarCobroDeMesa()
+        pantalla()
+        assertEquals("ya se ve el abono", 25_000, vm.payableTotalCents)
+        assertEquals("no se abre solo", 1, entradas)
+        tocaCobrar()
         assertEquals(2, entradas)
+        assertEquals(1, mesa.teclados.size)
     }
 
     @Test fun `cancela - no entra`() = conLaCuenta {
@@ -243,9 +271,10 @@ class CobrarMesaAjenaConPinTest {
         assertEquals(1, entradas)
     }
 
+    private val deJuan = OpenCheckSummary(id = "cuenta-de-juan", orderNumber = "2", waiterName = "Ana")
+    private val deAntes = OpenCheckSummary(id = MESA_5.orderId, orderNumber = "1", waiterName = "Ana")
+
     @Test fun `cambia la cuenta o la persona mientras el gerente teclea - no entra`() {
-        val deJuan = OpenCheckSummary(id = "cuenta-de-juan", orderNumber = "2", waiterName = "Ana")
-        val deAntes = OpenCheckSummary(id = MESA_5.orderId, orderNumber = "1", waiterName = "Ana")
         fun alTeclear(cual: String, cambia: () -> Unit) {
             val gerente = CompletableDeferred<Boolean>()
             mesa.gerente = { gerente.await() }
@@ -258,7 +287,7 @@ class CobrarMesaAjenaConPinTest {
                 gerente.complete(true)
                 pantalla()
                 assertEquals(cual, 0, entradas)
-                assertNull(cual, vm.cobroDeLaMesa.ajenaAutorizada)
+                assertFalse(cual, vm.cobroAjenoAutorizado())
             }
         }
         alTeclear("otra cuenta de la mesa") { vm.switchToCheck(deJuan) }
@@ -266,6 +295,26 @@ class CobrarMesaAjenaConPinTest {
         alTeclear("otra cuenta, por fuera del selector") { mesa.sesion.start(MESA_5.copy(orderId = "cuenta-de-juan", localOrderId = null), VENUE) }
         alTeclear("salió al plano") { assertTrue(vm.exitToFloor()) }
         alTeclear("otra persona") { mesa.sello++ }
+    }
+
+    @Test fun `cambia la cuenta o la persona con la cuenta ya autorizada - el siguiente «Cobrar» pide otro PIN`() {
+        fun yaAutorizada(cual: String, cambia: () -> Unit) {
+            mesa.teclados.clear()
+            entradas = 0
+            conLaCuenta {
+                tocaCobrar()
+                assertEquals(cual, 1, entradas)
+                cambia()
+                pantalla()
+                assertFalse(cual, vm.cobroAjenoAutorizado())
+                assertEquals("$cual: no se abre solo", 1, entradas)
+                tocaCobrar()
+                assertEquals(cual, 2, mesa.teclados.size)
+            }
+        }
+        yaAutorizada("otra cuenta de la mesa") { vm.switchToCheck(deJuan) }
+        yaAutorizada("otra cuenta y de regreso") { vm.switchToCheck(deJuan); vm.switchToCheck(deAntes) }
+        yaAutorizada("otra persona") { mesa.sello++ }
     }
 
     /** El PIN ya regresó y todavía no hay pantalla que lo use (se está rehaciendo): si entra otra persona, no le sirve ni después. */
@@ -357,7 +406,21 @@ class CobrarMesaAjenaConPinEnPantallaTest {
         rule.activityRule.scenario.recreate()
         rule.waitForIdle()
         assertEquals("girar otra vez no lo repite", listOf("pantalla 2"), entro)
+        toca("Cobrar")
+        assertEquals("girar no es irse: sigue autorizada", listOf("pantalla 2", "pantalla 3"), entro)
         assertEquals(1, mesa.teclados.size)
+    }
+
+    @Test fun `salir y volver a entrar a la mesa pide otro PIN`() {
+        abrir()
+        toca("Cobrar")
+        rule.runOnIdle { enLaMesa = false }
+        rule.waitForIdle()
+        rule.runOnIdle { enLaMesa = true }
+        rule.waitForIdle()
+        assertEquals("no se abre solo", listOf("pantalla 1"), entro)
+        toca("Cobrar")
+        assertEquals(2 to listOf("pantalla 1", "pantalla 2"), mesa.teclados.size to entro.toList())
     }
 
     /** Por la barra de abajo la cuenta sobrevive sin pantalla: su ViewModel es el mismo al volver. */
