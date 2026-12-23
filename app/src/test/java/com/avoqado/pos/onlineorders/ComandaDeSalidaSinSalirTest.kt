@@ -88,6 +88,8 @@ class ComandaDeSalidaSinSalirTest {
             porPagar = pedidos.filter { !it.pagado }.map(::fila), porEntregar = pedidos.filter { it.pagado }.map(::fila), nextCursors = CursoresPorPagar(null, null),
             comandasPorImprimir = pedidos.filter { it.laPide(ahora) }.map { ComandaPorImprimir(it.id, it.id.uppercase()) },
             horaDelServidor = INICIO.plusMillis(ahora),
+            // Como el de verdad (PROXIMA_SALIDA_VENCIDA_MS): la primera de las pagadas, hasta 45 s después de su hora.
+            proximaSalida = pedidos.filter { it.pagado && it.esDeSalida }.mapNotNull { it.sale }.filter { ahora < it + 45_000 }.minOrNull()?.let(INICIO::plusMillis),
         )
 
         private fun de(id: String) = pedidos.first { it.id == id }
