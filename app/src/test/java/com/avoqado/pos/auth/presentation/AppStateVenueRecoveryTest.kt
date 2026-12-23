@@ -415,6 +415,76 @@ class AppStateVenueRecoveryTest {
         assertEquals(null, appState.motivoParaNoCambiarUsuario())
     }
 
+    // ── hz:77a30fe8:D8: el SERVIDOR cierra la sesión (sucursal suspendida, llave vencida) con una venta a medias en «Cobrar». ──
+
+    @Test
+    fun `P1 D8 al cerrarse la sesion guarda la venta antes de soltar la sucursal y dice el motivo y donde quedo`() = runTest {
+        val cierre = MutableSharedFlow<Long>()
+        var motivo: String? = "Esta sucursal está suspendida temporalmente."
+        val pasos = mutableListOf<String>()
+        val carritos = mockk<com.avoqado.pos.pos.data.SavedCartsRepository>(relaxed = true)
+        val appState = createAppState(
+            true, {}, {}, {}, onOutboxStart = {}, sessionInvalidated = cierre, savedCartsRepository = carritos,
+            configurarSesion = {
+                every { motivoDelCierre } answers { motivo }
+                every { motivoDelCierre = any() } answers { motivo = firstArg() }
+            },
+        )
+        advanceUntilIdle()
+        every { carritos.alCambiarLaSesion() } answers { pasos += "los carritos sueltan la sucursal" }
+        appState.anotarCarritoDeCobrar(Any(), guardar = { pasos += "guardar"; "La venta quedó en Centro." })
+
+        cierre.emit(2L)
+        advanceUntilIdle()
+
+        assertEquals(listOf("guardar", "los carritos sueltan la sucursal"), pasos)
+        val aviso = appState.sessionGuardMessage.value
+        assertEquals("Esta sucursal está suspendida temporalmente.\n\nLa venta quedó en Centro.", aviso)
+        assertEquals("Se cerró la sesión", appState.tituloDelAviso(aviso!!))
+        assertEquals("el motivo es de este cierre, no del siguiente", null, motivo)
+        assertEquals(null, appState.carritoDeCobrar)
+        assertEquals(false, appState.isLoggedIn.value)
+    }
+
+    @Test
+    fun `P2 D8 sin motivo ni venta a medias el cierre no abre ningun aviso`() = runTest {
+        val cierre = MutableSharedFlow<Long>()
+        val appState = createAppState(
+            true, {}, {}, {}, onOutboxStart = {}, sessionInvalidated = cierre,
+            configurarSesion = { every { motivoDelCierre } returns null },
+        )
+        advanceUntilIdle()
+
+        cierre.emit(2L)
+        advanceUntilIdle()
+
+        assertEquals(null, appState.sessionGuardMessage.value)
+        assertEquals(false, appState.isLoggedIn.value)
+        assertEquals("Sincronización pendiente", appState.tituloDelAviso("Hay 1 operación offline pendiente."))
+    }
+
+    @Test
+    fun `P2 D8 cerrar sesion a mano no guarda la venta ni abre el aviso`() = runTest {
+        val cierre = MutableSharedFlow<Long>(extraBufferCapacity = 1)
+        var guardo = false
+        val appState = createAppState(
+            true, {}, {}, {}, onOutboxStart = {}, sessionInvalidated = cierre,
+            configurarSesion = {
+                every { motivoDelCierre } returns null
+                every { clearSession() } answers { cierre.tryEmit(2L) }
+            },
+        )
+        advanceUntilIdle()
+        appState.anotarCarritoDeCobrar(Any(), guardar = { guardo = true; "La venta quedó en Centro." })
+
+        appState.onLogout()
+        advanceUntilIdle()
+
+        assertEquals(false, guardo)
+        assertEquals(null, appState.sessionGuardMessage.value)
+        assertEquals(false, appState.isLoggedIn.value)
+    }
+
     @Test
     fun `una sesion que se cierra no rehace la pantalla`() = runTest {
         var dentro = true

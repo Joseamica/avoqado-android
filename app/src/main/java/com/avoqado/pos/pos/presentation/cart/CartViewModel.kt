@@ -761,8 +761,10 @@ const val VENTA_A_MEDIAS_NO_SE_GUARDA =
     "Esta venta ya tiene un cobro parcial: cobra primero su saldo pendiente. No se puede guardar ni dejar para pagar después."
 
 /** hz:e218a244:D1: lo que ve quien entra con su PIN cuando la persona anterior dejó una venta a medias en «Cobrar». */
-fun ventaGuardadaAlCambiarDePersona(total: String) =
-    "La venta de $total que estaba en «Cobrar» quedó en «Carritos guardados»."
+fun ventaGuardadaAlCambiarDePersona(total: String, sucursal: String? = null) =
+    "La venta de $total que estaba en «Cobrar» quedó en «Carritos guardados»" +
+        // hz:77a30fe8:D8: tras un cierre forzado se puede entrar a otra sucursal, o a ésta suspendida, y ahí no se ve.
+        (sucursal?.let { " de $it. La verás cuando entres a esa sucursal y pueda vender." } ?: ".")
 
 const val VENTA_NO_SE_GUARDO_EN_EL_APARATO = "El aparato no pudo guardarla en su memoria: vuelve a capturarla."
 
@@ -1170,10 +1172,14 @@ class CartViewModel @Inject constructor(
         val venta = _cartState.value
         if (venta.isEmpty) return null
         val total = venta.totalDisplay
-        if (saveCurrentCart()) return ventaGuardadaAlCambiarDePersona(total)
+        // hz:77a30fe8:D8: sin sucursal, la sesión se cerró sola: quien tiene varias puede volver a entrar a otra, así que se dice cuál es.
+        val sucursal = if (secureStorage.venueId != null) null
+        else secureStorage.venuesList.takeIf { it.size > 1 }?.firstOrNull { it.id == sucursalDeLaVenta }?.name
+        if (saveCurrentCart()) return ventaGuardadaAlCambiarDePersona(total, sucursal)
         return ventaNoGuardadaAlCambiarDePersona(
             total,
-            "Tenía un cobro en curso: revisa en «Ventas» si se cobró antes de volver a capturarla.".takeIf { cobroLoImpide(avisar = false) }
+            "Tenía un cobro en curso: revisa en «Ventas»${sucursal?.let { " de $it" }.orEmpty()} si se cobró antes de volver a capturarla."
+                .takeIf { cobroLoImpide(avisar = false) }
                 ?: bloqueoDeEntrega()
                 ?: com.avoqado.pos.payment.presentation.VALES_CON_ABONO.takeIf { vaciarBloqueadoPorAbono() }
                 ?: VENTA_A_MEDIAS_NO_SE_GUARDA.takeIf { hayVentaAMedias() }
@@ -3112,7 +3118,7 @@ class CartViewModel @Inject constructor(
             // restaurarla pregunta; si no, después de «Recuperar» salía como segundo vale.
             cobroIniciadoEn = savedCartsRepository.savedCarts.value.firstOrNull { it.id == state.carritoGuardadoId }?.cobroIniciadoEn
                 ?: System.currentTimeMillis().takeIf {
-                    secureStorage.venueId?.let { v -> lineasDeValeEnPantalla()?.let { secureStorage.mercanciaDeValeEnDuda(v, it) } } == true
+                    sucursalDeLaVenta?.let { v -> lineasDeValeEnPantalla()?.let { secureStorage.mercanciaDeValeEnDuda(v, it) } } == true
                 }
                 // hz:83064746:D5: se guarda con un cobro con tarjeta de esta venta todavía en duda.
                 ?: com.avoqado.pos.payment.domain.PendientesDeTarjeta.enDudaDesde(secureStorage.pendingCardChargesJson, state.llaveParaLaMaquina),
@@ -5370,8 +5376,14 @@ class CartViewModel @Inject constructor(
     }
     fun cuentaLigada(): String? = _pendingSplitOrder.value?.orderId
 
+    /**
+     * 🔴 hz:77a30fe8:D8: la sucursal de lo que está en pantalla, también cuando la sesión se acaba de cerrar y ya no tiene. Sin esto, al
+     * guardar por un cierre forzado una venta con su pago con saldo por recuperar parecía libre y se podía volver a cobrar.
+     */
+    private val sucursalDeLaVenta: String? get() = secureStorage.venueId ?: savedCartsRepository.sucursal
+
     fun bloqueoDeEntrega(): String? = com.avoqado.pos.giftcards.domain.SolicitudesDeTarjeta.reservas(secureStorage.giftCardRequestsJson)
-        .takeIf { rows -> rows.any { it.venueId == secureStorage.venueId } }
+        .takeIf { rows -> rows.any { it.venueId == sucursalDeLaVenta } }
         ?.let { com.avoqado.pos.giftcards.domain.TextosDeTarjetas.NO_SE_PUDO_RECUPERAR }
 
     /**

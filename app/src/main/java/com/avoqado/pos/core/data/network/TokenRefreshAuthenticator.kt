@@ -154,8 +154,8 @@ class TokenRefreshAuthenticator @Inject constructor(
         /** El servidor respondió 401/403: dijo explícitamente que el refresh
          *  token ya no sirve. El ÚNICO caso (junto con no tener refresh
          *  token guardado) que cierra sesión. [porRelevo]: el rechazo trae
-         *  `code: SESSION_SWITCHED_USER` (hz:5e806e4b:D7). */
-        data class Rejected(val httpCode: Int, val porRelevo: Boolean = false) : RefreshOutcome()
+         *  `code: SESSION_SWITCHED_USER` (hz:5e806e4b:D7). [motivo]: lo que se le dice a la persona ([motivoParaLaPersona]). */
+        data class Rejected(val httpCode: Int, val porRelevo: Boolean = false, val motivo: String? = null) : RefreshOutcome()
 
         /** La renovación salió bien, pero mientras viajaba la sesión cambió (otra persona entró con su PIN, o se
          *  cerró): sus llaves no se guardan ni se reenvía nada con ellas (Codex, D9 del Cambio, 29-oct). */
@@ -322,7 +322,11 @@ class TokenRefreshAuthenticator @Inject constructor(
                             if (r.porRelevo && secureStorage.anotarRechazoPorRelevo(sello)) {
                                 Log.w("🔐", "Renovación rechazada por un relevo en camino: no se cierra")
                                 RefreshOutcome.SesionCambiada
-                            } else if (secureStorage.clearSessionSiSigue(refreshToken)) r else RefreshOutcome.SesionCambiada
+                            } else {
+                                secureStorage.motivoDelCierre = r.motivo // antes de cerrar: el cierre avisa a la pantalla (hz:77a30fe8:D8)
+                                if (secureStorage.clearSessionSiSigue(refreshToken)) r
+                                else RefreshOutcome.SesionCambiada.also { secureStorage.motivoDelCierre = null }
+                            }
                         else -> r
                     }
                 }
@@ -493,7 +497,7 @@ class TokenRefreshAuthenticator @Inject constructor(
                     // clasificarlo aquí desloguearía a cualquier POS con el
                     // access vencido durante un deploy normal del backend.
                     val cuerpo = try { httpResponse.body?.string() } catch (_: IOException) { null }
-                    RefreshOutcome.Rejected(httpResponse.code, porRelevo = esRechazoPorRelevo(cuerpo))
+                    RefreshOutcome.Rejected(httpResponse.code, esRechazoPorRelevo(cuerpo), motivoParaLaPersona(httpResponse.code, cuerpo))
                 } else {
                     RefreshOutcome.TransientServerFailure(httpResponse.code)
                 }
@@ -516,6 +520,16 @@ class TokenRefreshAuthenticator @Inject constructor(
 
 /** hz:5e806e4b:D7 (B′): el `code` con que el SERVIDOR dice «esta sesión la cerró un relevo por PIN en este aparato». */
 internal const val SESION_CERRADA_POR_RELEVO = "SESSION_SWITCHED_USER"
+
+/** hz:77a30fe8:D8: el `code` con que el SERVIDOR dice «la sucursal de esta sesión ya no opera» (suspendida o cerrada). */
+internal const val SUCURSAL_NO_OPERA = "VENUE_NOT_OPERATIONAL"
+
+/**
+ * hz:77a30fe8:D8: el motivo de un rechazo que sí le sirve a la persona: el de un 403 o el de su sucursal suspendida. El de una llave
+ * vencida («Token de refresco inválido o expirado») no se enseña, y un cuerpo que no es del SERVIDOR no trae ninguno.
+ */
+internal fun motivoParaLaPersona(httpCode: Int, cuerpo: String?): String? =
+    ServerErrorText.mensajeYCodigo(cuerpo).let { (mensaje, codigo) -> mensaje.takeIf { httpCode == 403 || codigo == SUCURSAL_NO_OPERA } }
 
 /** ¿El cuerpo de un 401 dice que la sesión la cerró un relevo por PIN? Un cuerpo ilegible no lo prueba: `false`. */
 internal fun esRechazoPorRelevo(cuerpo: String?): Boolean = try {

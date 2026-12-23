@@ -55,6 +55,8 @@ interface ApiService {
     @POST("mobile/auth/google")
     suspend fun loginWithGoogleCode(@Body request: com.avoqado.pos.auth.data.model.GoogleCodeRequest): LoginResponse
 
+    /** hz:77a30fe8:D8: la entrada con huella. Su «no» lo dice «Iniciar sesión», no el aviso global de «No tienes permiso». */
+    @Headers("X-Avoqado-Local-Error: 1")
     @POST("mobile/auth/refresh")
     suspend fun refreshToken(@Body request: RefreshRequest): RefreshResponse
 

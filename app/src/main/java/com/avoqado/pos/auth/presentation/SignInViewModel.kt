@@ -24,6 +24,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
+import com.avoqado.pos.core.data.network.SUCURSAL_NO_OPERA
 import com.avoqado.pos.core.data.network.ServerErrorText
 
 enum class SignInStep { EMAIL, PASSWORD, SUCURSAL }
@@ -260,17 +261,14 @@ class SignInViewModel @Inject constructor(
 
                 Log.d("🔐", "✅ Biometric login success")
                 alEntrar(onSuccess)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("🔐", "❌ Biometric login failed: ${e.message}")
-                _uiState.update {
-                    it.copy(
-                        isLoading = false,
-                        errorMessage = "Sesión expirada. Inicia sesión con tu contraseña.",
-                        canUseBiometric = false,
-                    )
-                }
+                val (texto, yaNoSirve) = falloDeLaHuella(e)
+                _uiState.update { it.copy(isLoading = false, errorMessage = texto, canUseBiometric = it.canUseBiometric && !yaNoSirve) }
                 // Clear expired biometric credentials (sólo si siguen siendo las que mandó ESTE intento)
-                secureStorage.clearBiometricCredentialsSiSigue(refreshToken)
+                if (yaNoSirve) secureStorage.clearBiometricCredentialsSiSigue(refreshToken)
             }
         }
     }
@@ -370,5 +368,23 @@ class SignInViewModel @Inject constructor(
             "Entrar con Google no está disponible por ahora. Entra con tu correo y contraseña."
 
         const val SIN_RED_PARA_EL_ENLACE = "Sin conexión: conéctate a internet para recibir el enlace."
+    }
+}
+
+/**
+ * hz:77a30fe8:D8: qué lee la persona cuando su huella no entró y si la huella guardada ya no sirve. Sólo la mata un 401 del SERVIDOR que no
+ * sea por su sucursal, o que al aparato le falten sus datos. Antes la borraba cualquier fallo, también la falta de internet.
+ */
+private fun falloDeLaHuella(e: Exception): Pair<String, Boolean> {
+    val vencida = "Sesión expirada. Inicia sesión con tu contraseña." to true
+    if (e is IllegalStateException) return vencida
+    val noSePudo = "No pudimos entrar con tu huella. Inténtalo otra vez o usa tu contraseña."
+    if (e !is retrofit2.HttpException) return ServerErrorText.humanize(e, noSePudo) to false
+    val (mensaje, codigo) = ServerErrorText.mensajeYCodigo(runCatching { e.response()?.errorBody()?.string() }.getOrNull())
+    return when {
+        mensaje == null -> noSePudo to false // no contestó el SERVIDOR (un proxy, un 502)
+        codigo == SUCURSAL_NO_OPERA -> "$mensaje Para entrar a otra sucursal, inicia sesión sin la huella." to false
+        e.code() == 401 -> vencida
+        else -> ServerErrorText.humanize(mensaje, noSePudo) to false
     }
 }

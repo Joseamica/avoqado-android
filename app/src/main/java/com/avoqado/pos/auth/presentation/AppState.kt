@@ -386,6 +386,7 @@ class AppState @Inject constructor(
                 // D4: el aviso se procesa en el hilo principal, después. Si mientras tanto entró otra persona (PIN), el
                 // cierre ya no es de quien está: no se le apaga nada.
                 if (!secureStorage.siSigueLaGeneracion(generacionDelCierre)) return@collect
+                avisarDelCierre()
                 soltarAjustesDeLaSesion()
                 tableSyncCoordinator.onSessionInvalidated()
                 stopInventorySync()
@@ -571,6 +572,24 @@ class AppState @Inject constructor(
 
     private val _sessionGuardMessage = MutableStateFlow<String?>(null)
     val sessionGuardMessage: StateFlow<String?> = _sessionGuardMessage.asStateFlow()
+
+    /**
+     * hz:77a30fe8:D8: el SERVIDOR cerró la sesión (sucursal suspendida, llave vencida…). La venta a medias se perdía sin avisar: se guarda
+     * con las reglas de «entró otra persona», ANTES de soltar nada (después, los carritos guardados ya no saben de qué sucursal es), y se
+     * dice el motivo y dónde quedó. El cierre a mano ([onLogout]) suelta antes su carrito: sigue como estaba.
+     */
+    private fun avisarDelCierre() {
+        val motivo = secureStorage.motivoDelCierre?.takeIf { it.isNotBlank() }
+        secureStorage.motivoDelCierre = null
+        val venta = carritoDeCobrar?.second?.invoke()
+        carritoDeCobrar = null
+        val aviso = listOfNotNull(motivo, venta).joinToString("\n\n").ifEmpty { return }
+        avisoDelCierre = aviso
+        _sessionGuardMessage.value = aviso
+    }
+    private var avisoDelCierre: String? = null
+
+    fun tituloDelAviso(texto: String): String = if (texto == avisoDelCierre) "Se cerró la sesión" else "Sincronización pendiente"
 
     private val _reservationsEnabled = MutableStateFlow(secureStorage.reservationsEnabled)
 
@@ -827,6 +846,7 @@ class AppState @Inject constructor(
             // D52 (a): el aviso de lo que queda sólo si de verdad se cerró (el diálogo vive fuera de la sesión: se ve en la entrada).
             // hz:4e87da3e:D7: la llave se toma ANTES de borrarla, para avisarle al SERVIDOR que cierre la sesión de su lado.
             val llave = secureStorage.refreshToken
+            carritoDeCobrar = null // hz:77a30fe8:D8: sólo el cierre que nadie pidió guarda la venta ([avisarDelCierre])
             if (secureStorage.clearSessionSiSigueLaGeneracion(sello)) {
                 loQueQueda?.let { _sessionGuardMessage.value = it }
                 launch { authRepository.avisarCierreAlServidor(llave) }

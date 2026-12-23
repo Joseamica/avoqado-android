@@ -318,7 +318,7 @@ fun AvoqadoNavGraph(
         }
         sessionGuardMessage?.takeIf { !(isLoggedIn && estadoDelCandado.tapada) }?.let { message ->
             com.avoqado.pos.designsystem.components.AvoqadoDialog(
-                title = "Sincronización pendiente",
+                title = appState.tituloDelAviso(message),
                 description = message,
                 onDismiss = appState::clearSessionGuard,
                 dismissOnClickOutside = false,
