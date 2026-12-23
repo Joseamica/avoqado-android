@@ -51,7 +51,7 @@ class ReporteDePendientesTest {
 
     private fun reportero() = ReporteDePendientes(
         store, deviceId = { "tablet" }, haySesion = { sesion }, nombreDeLaImpresora = { if (it == "impresora:p1") "Parrilla" else null },
-        mandar = { venue, lista -> mandadas += venue to lista; ComandasPendientesResponse(data = responder(lista)) },
+        subirLista = { venue, lista -> mandadas += venue to lista; ComandasPendientesResponse(data = responder(lista)) },
         reloj = { hora },
     )
     private fun TestScope.arrancar() = reportero().also { it.iniciar(backgroundScope); runCurrent() }

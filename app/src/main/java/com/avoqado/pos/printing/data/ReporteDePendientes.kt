@@ -38,7 +38,7 @@ class ReporteDePendientes internal constructor(
     private val deviceId: () -> String,
     private val haySesion: () -> Boolean,
     private val nombreDeLaImpresora: (stationId: String) -> String?,
-    private val mandar: suspend (venueId: String, lista: ComandasPendientesRequest) -> ComandasPendientesResponse,
+    private val subirLista: suspend (venueId: String, lista: ComandasPendientesRequest) -> ComandasPendientesResponse,
     private val reloj: () -> Long = System::currentTimeMillis,
 ) {
     @Inject
@@ -54,7 +54,7 @@ class ReporteDePendientes internal constructor(
         // Mientras el token siga siendo de la sucursal anterior, el SERVIDOR la rechazaría.
         haySesion = { secureStorage.isLoggedIn && !secureStorage.sucursalPorLigar() },
         nombreDeLaImpresora = { id -> printerService.getPrinters(PrinterRole.KITCHEN).firstOrNull { IMPRESORA_DE_LA_CAJA + it.id == id }?.name },
-        mandar = { venueId, lista -> api.reportarComandasPendientes(venueId, lista) },
+        subirLista = { venueId, lista -> api.reportarComandasPendientes(venueId, lista) },
     )
 
     private var job: Job? = null
@@ -83,7 +83,7 @@ class ReporteDePendientes internal constructor(
         val estaciones = estacionesQueDeben(foto.pendientes, reloj(), nombreDeLaImpresora)
         suspend fun intento(): Boolean {
             rev = maxOf(rev + 1, reloj())
-            val r = withTimeout(TOPE_MS) { mandar(foto.venueId, ComandasPendientesRequest(deviceId(), rev, estaciones)) }.data
+            val r = withTimeout(TOPE_MS) { subirLista(foto.venueId, ComandasPendientesRequest(deviceId(), rev, estaciones)) }.data
             // El reloj de este aparato se atrasó: se sigue desde la revisión del SERVIDOR.
             if (!r.accepted) rev = maxOf(rev, r.rev)
             return r.accepted
