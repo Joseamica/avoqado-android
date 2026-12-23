@@ -420,8 +420,17 @@ class SyncOutbox @Inject constructor(
         if (tarjetaDelPlano != null) runCatching { refreshCounts(venueId) }.onFailure { Log.w(TAG, "No se pudo releer el contador de la cola", it) }
         else refreshCounts(venueId)
         Log.d(TAG, "📥 Encolado $type seq=$seq id=$id${if (retenido) " (retenido)" else ""}")
-        if (!retenido) scope.launch { replayNow(venueId) }
+        // La marca de cocina se escribe dentro de la transacción de `KitchenPreparationRepository.act`, que la despierta al cerrarla.
+        if (!retenido && preparationSnapshots == null) despertar(venueId)
         return id
+    }
+
+    /**
+     * Manda lo pendiente sin esperarlo. Quien encola dentro de una transacción suya la llama DESPUÉS de cerrarla: una corrida que lee
+     * antes no ve la fila, termina callada y nadie la repite hasta la siguiente acción o el reloj de 5 min (hz:fb02e3e1:D8).
+     */
+    fun despertar(venueId: String) {
+        scope.launch { replayNow(venueId) }
     }
 
     /** La ronda en vuelo falló por red: su red de seguridad vuelve a la cola y el replay la manda (y lo de detrás). */

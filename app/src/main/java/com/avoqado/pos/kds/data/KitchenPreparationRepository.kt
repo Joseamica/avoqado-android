@@ -593,7 +593,10 @@ class KitchenPreparationRepository @Inject constructor(
         }
         // hz:f9598584:D1 (Codex r2 #2): una acción sobre dos rondas por sincronizar («Enviar urgente») sale por separado, todo o nada aquí.
         // Junta, si el SERVIDOR rechazaba una ronda, el producto bueno de la otra se quedaba esperando un avance que nunca llegaba.
-        val updated = mutex.withLock { atomic { selected.groupBy { it.rondaPorSincronizar }.values.flatMap { una(it) } } }
+        // hz:fb02e3e1:D8: la cola se despierta con la transacción ya cerrada, también si la pantalla se cerró justo al guardar.
+        val updated = try {
+            mutex.withLock { atomic { selected.groupBy { it.rondaPorSincronizar }.values.flatMap { una(it) } } }
+        } finally { outbox.despertar(venueId) }
         delivery?.wake(venueId)
         return updated
     }
