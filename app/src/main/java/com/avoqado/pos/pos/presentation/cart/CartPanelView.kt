@@ -84,6 +84,8 @@ import com.avoqado.pos.pos.presentation.product.FotoConRespaldo
 import com.avoqado.pos.pos.presentation.product.inicialesDeTile
 import com.avoqado.pos.referrals.presentation.ReferralCaptureSection
 import com.avoqado.pos.referrals.presentation.ReferralCaptureUiState
+import com.avoqado.pos.tables.presentation.FULFILLMENT_OPTIONS
+import com.avoqado.pos.tables.presentation.etiquetaDelTipoDeOrden
 
 /** Por qué «Dividir cuenta» sale en gris (fase 2, Codex r3 #4): con un premio combo, «El premio combo se cobra en un solo pago». null = se puede. */
 internal fun motivoSinDividir(s: CartState): String? =
@@ -125,6 +127,8 @@ fun CartPanelView(
     sellosDelCliente: String? = null,
     staffName: String = cartState.selectedStaffName,
     onStaffTap: () -> Unit = {},
+    /** hz:23ae0a89:D3: «Sucursal: Norte» bajo «Vendiendo»; null = la persona sólo tiene una. SIN default, por la misma lección que [onSplitPayment]. */
+    sucursal: String?,
     /**
      * "Dividir cuenta" del menú de sección.
      *
@@ -153,7 +157,7 @@ fun CartPanelView(
     onAccionDescuentoDelCliente: (AvisoDescuentoDelCliente.Accion) -> Unit,
     /** hz:797e1cc9:D2: «🎁 1 premio por cobrar» bajo el nombre; null = no se ofrece. SIN default, por la misma lección que [onSplitPayment]. */
     premioPorVer: PremioPorVer?,
-    /** Cumplimiento de la venta (header de la sección, antes fijo "En tienda"). */
+    /** Cumplimiento de la venta (header de la sección, antes fija). */
     onOrderTypeChange: (String) -> Unit = {},
     // Referral capture (Plan 5B) — optional, the cart still works without it.
     referralCode: String = "",
@@ -203,6 +207,7 @@ fun CartPanelView(
                 premioPorVer = premioPorVer,
                 staffName = staffName,
                 onStaffTap = onStaffTap,
+                sucursal = sucursal,
                 useDenseTabletLayout = useDenseTabletLayout,
                 onMenuTap = { showCartOptions = true },
             )
@@ -244,7 +249,7 @@ fun CartPanelView(
                         .weight(1f)
                         .verticalScroll(rememberScrollState()),
                 ) {
-                    // "En tienda" section with border (matching iOS)
+                    // Sección del cumplimiento («En el local») with border (matching iOS)
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -268,14 +273,9 @@ fun CartPanelView(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             // Cumplimiento (Square): el título de la sección ES el
-                            // selector — tap para cambiar En tienda/Llevar/Entrega/Pickup.
+                            // selector — tap para cambiar En el local/Llevar/Entrega/Recoger.
                             var showFulfillmentMenu by remember { mutableStateOf(false) }
-                            val fulfillmentLabel = when (cartState.orderType) {
-                                "TAKEOUT" -> "Para llevar"
-                                "DELIVERY" -> "Entrega"
-                                "PICKUP" -> "Pickup"
-                                else -> "En tienda"
-                            }
+                            val fulfillmentLabel = etiquetaDelTipoDeOrden(mesa = null, cartState.orderType)
                             Box {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -302,12 +302,7 @@ fun CartPanelView(
                                     expanded = showFulfillmentMenu,
                                     onDismissRequest = { showFulfillmentMenu = false },
                                 ) {
-                                    listOf(
-                                        "DINE_IN" to "En tienda",
-                                        "TAKEOUT" to "Para llevar",
-                                        "DELIVERY" to "Entrega",
-                                        "PICKUP" to "Pickup",
-                                    ).forEach { (code, label) ->
+                                    FULFILLMENT_OPTIONS.forEach { (code, label) ->
                                         DropdownMenuItem(
                                             text = { Text(label) },
                                             onClick = {
@@ -594,6 +589,7 @@ private fun CustomerHeader(
     premioPorVer: PremioPorVer?,
     staffName: String,
     onStaffTap: () -> Unit,
+    sucursal: String?,
     useDenseTabletLayout: Boolean = false,
     onMenuTap: () -> Unit,
 ) {
@@ -768,6 +764,16 @@ private fun CustomerHeader(
                     maxLines = 1,
                 )
             }
+        }
+
+        sucursal?.let {
+            Text(
+                text = "Sucursal: $it",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

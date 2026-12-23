@@ -20,6 +20,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -32,7 +33,10 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.test.swipeDown
@@ -227,4 +231,121 @@ class HojaConXEnLaEscenaTest {
         waitForIdle()
         onAllNodesWithContentDescription("Cerrar").assertCountEquals(1)
     }
+
+    /**
+     * hz:d07a9dd4:D2: con «Guardando el cierre…», arrastrar, tocar fuera, Esc y la X escondían «Cerrar caja»; si fallaba, se perdía lo
+     * contado. Cada prueba corre en las dos ramas de la hoja.
+     */
+    private fun cerrarCajaMientrasGuarda(enWindows: Boolean) = runDesktopComposeUiTest(1280, 800) {
+        var cerrando by mutableStateOf(true)
+        var salidas = 0
+        setContent {
+            CompositionLocalProvider(LocalEsEscritorio provides enWindows) {
+                MaterialTheme {
+                    com.avoqado.pos.cashdrawer.presentation.CloseDrawerSheet(
+                        expectedAmountCents = 0, onConfirm = { _, _, _ -> }, onDismiss = { salidas++ }, cerrando = cerrando,
+                    )
+                }
+            }
+        }
+        waitForIdle()
+        val titulo = onNodeWithText("Conteo real ($)")
+        val arriba = titulo.getUnclippedBoundsInRoot().top
+        onAllNodesWithContentDescription("Cerrar").assertCountEquals(0)
+        titulo.performTouchInput { swipeDown(startY = 0f, endY = 700f) }
+        waitForIdle()
+        titulo.performTouchInput { click(androidx.compose.ui.geometry.Offset(-250f, 10f)) } // fuera de la hoja (640 dp al centro)
+        waitForIdle()
+        titulo.performKeyInput { pressKey(Key.Escape) }
+        waitForIdle()
+        assertEquals(0, salidas, "la hoja se escondió mientras guardaba")
+        assertEquals(arriba, titulo.getUnclippedBoundsInRoot().top, "la hoja quedó corrida")
+
+        cerrando = false
+        waitForIdle()
+        onAllNodesWithContentDescription("Cerrar").assertCountEquals(if (enWindows) 1 else 0)
+        titulo.performTouchInput { click(androidx.compose.ui.geometry.Offset(-250f, 10f)) }
+        waitForIdle()
+        assertEquals(1, salidas, "sin guardar, tocar fuera la cierra")
+    }
+
+    /** En una ventana baja, lo que la rueda del mouse ya no puede subir del formulario no baja la hoja (Codex r3 #2). */
+    private fun laRuedaNoCorreLaHoja(enWindows: Boolean) = runDesktopComposeUiTest(1280, 400) {
+        setContent {
+            CompositionLocalProvider(LocalEsEscritorio provides enWindows) {
+                MaterialTheme {
+                    com.avoqado.pos.cashdrawer.presentation.CloseDrawerSheet(
+                        expectedAmountCents = 0, onConfirm = { _, _, _ -> }, onDismiss = {}, cerrando = true,
+                    )
+                }
+            }
+        }
+        waitForIdle()
+        val texto = onNodeWithText("Cuenta los billetes", substring = true)
+        val arriba = texto.getUnclippedBoundsInRoot().top
+        texto.performMouseInput { moveTo(center); scroll(1f) }
+        waitForIdle()
+        assertTrue(texto.getUnclippedBoundsInRoot().top < arriba, "la prueba necesita algo que desplazar")
+        texto.performMouseInput { scroll(-30f) }
+        waitForIdle()
+        assertEquals(arriba, texto.getUnclippedBoundsInRoot().top, "la rueda corrió la hoja")
+    }
+    @Test fun `la rueda no corre Cerrar caja mientras guarda en Windows`() = laRuedaNoCorreLaHoja(enWindows = true)
+    @Test fun `la rueda no corre Cerrar caja mientras guarda en Android`() = laRuedaNoCorreLaHoja(enWindows = false)
+
+    /** La X ya venía bajando la hoja cuando empezó a guardar: regresa sola, no se queda escondida (Codex r1 #2). */
+    @Test
+    fun `Cerrar caja regresa si la X la bajaba cuando empezo a guardar`() = runDesktopComposeUiTest(1280, 800) {
+        var cerrando by mutableStateOf(false)
+        var salidas = 0
+        setContent {
+            CompositionLocalProvider(LocalEsEscritorio provides true) {
+                MaterialTheme {
+                    com.avoqado.pos.cashdrawer.presentation.CloseDrawerSheet(
+                        expectedAmountCents = 0, onConfirm = { _, _, _ -> }, onDismiss = { salidas++ }, cerrando = cerrando,
+                    )
+                }
+            }
+        }
+        waitForIdle()
+        val titulo = onNodeWithText("Conteo real ($)")
+        val arriba = titulo.getUnclippedBoundsInRoot().top
+        mainClock.autoAdvance = false
+        onNodeWithContentDescription("Cerrar").performClick()
+        mainClock.advanceTimeBy(80)
+        // En el hilo de la pantalla y avisando del cambio: con el reloj detenido, nadie lo repinta hasta el siguiente cuadro.
+        runOnUiThread { cerrando = true; androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications() }
+        repeat(40) { mainClock.advanceTimeByFrame() }
+        mainClock.autoAdvance = true
+        waitForIdle()
+        assertEquals(0, salidas, "se escondió mientras guardaba")
+        // Sin la X la hoja mide menos: lo que importa es que está entera dentro de la ventana.
+        assertTrue(titulo.getUnclippedBoundsInRoot().bottom.value < 800f, "la hoja quedó abajo: estaba en $arriba")
+    }
+
+    /** Con el dedo abajo la hoja sigue el arrastre; si en eso cambia de alto, al soltar regresa y no se queda escondida (Codex r2 #9). */
+    @Test
+    fun `Cerrar caja regresa si cambia de alto a medio arrastre mientras guarda`() = runDesktopComposeUiTest(1280, 800) {
+        var actividad by mutableStateOf(emptyList<String>())
+        setContent {
+            CompositionLocalProvider(LocalEsEscritorio provides false) {
+                MaterialTheme {
+                    com.avoqado.pos.cashdrawer.presentation.CloseDrawerSheet(
+                        expectedAmountCents = 0, onConfirm = { _, _, _ -> }, onDismiss = {}, cerrando = true, actividadDeOtrosAparatos = actividad,
+                    )
+                }
+            }
+        }
+        waitForIdle()
+        val titulo = onNodeWithText("Nota (opcional)")
+        titulo.performTouchInput { down(center); repeat(10) { moveBy(androidx.compose.ui.geometry.Offset(0f, 60f)) } }
+        actividad = listOf("Última actividad de Barra: 20:45")
+        waitForIdle()
+        titulo.performTouchInput { up() }
+        waitForIdle()
+        assertTrue(titulo.getUnclippedBoundsInRoot().bottom.value < 800f, "la hoja se quedó escondida")
+    }
+
+    @Test fun `Cerrar caja no se esconde mientras guarda en Windows`() = cerrarCajaMientrasGuarda(enWindows = true)
+    @Test fun `Cerrar caja no se esconde mientras guarda en Android`() = cerrarCajaMientrasGuarda(enWindows = false)
 }
