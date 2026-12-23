@@ -10,8 +10,13 @@ import com.avoqado.pos.onlineorders.data.VigilanteDePedidosEnLinea
 import com.avoqado.pos.onlineorders.domain.ComandaPorImprimir
 import com.avoqado.pos.onlineorders.domain.ConteosPorPagar
 import com.avoqado.pos.onlineorders.domain.CursoresPorPagar
+import com.avoqado.pos.onlineorders.domain.DesenlaceDeGuardado
+import com.avoqado.pos.onlineorders.domain.GuardadoParaCaja
 import com.avoqado.pos.onlineorders.domain.Inbox
 import com.avoqado.pos.onlineorders.domain.ListaPorPagar
+import com.avoqado.pos.onlineorders.domain.OnlineOrder
+import com.avoqado.pos.onlineorders.domain.OnlineOrderStatus
+import com.avoqado.pos.onlineorders.domain.SalidaDeClase
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -61,6 +66,8 @@ class NoSeDuermeTest {
     private var ahora = Instant.parse("2026-12-24T14:10:00Z") // 08:10 del 24 en el negocio
     private var proxima: String? = null
     private var comandas = emptyList<String>() // las que faltan por imprimir y ninguna caja tiene reclamadas
+    private var porPagar = emptyList<String?>() // a qué hora sale la clase de cada uno (null = no es de salida)
+    private var alLlegar = emptyList<Pair<String, DesenlaceDeGuardado?>>()
     private var conRed = true
     private var alContestar: () -> Unit = {}
     private var alAplicar: () -> Unit = {}
@@ -77,8 +84,18 @@ class NoSeDuermeTest {
     private val deHoy = "2026-12-24T15:45:00Z"
 
     private fun lista(proxima: String?) = ListaPorPagar(
-        true, true, 30, ConteosPorPagar(0, 0), emptyList(), emptyList(), CursoresPorPagar(null, null), proximaSalida = proxima?.let(Instant::parse),
+        true, true, 30, ConteosPorPagar(0, 0), porPagar.mapIndexed(::folio), emptyList(), CursoresPorPagar(null, null), proximaSalida = proxima?.let(Instant::parse),
+        alLlegar = alLlegar.mapIndexed { i, (sale, desenlace) ->
+            GuardadoParaCaja("g$i", "G$i", "Ana", 9_000, emptyList(), null, null, null, desenlace, SalidaDeClase(Instant.parse(sale), "Yoga"))
+        },
         comandasPorImprimir = comandas.map { ComandaPorImprimir(it, "T-$it") },
+    )
+
+    private fun folio(i: Int, sale: String?) = OnlineOrder(
+        orderId = "f$i", onlineOrderId = "o$i", orderNumber = "F$i", status = OnlineOrderStatus.ACCEPTED, paymentMode = "PAY_AT_PICKUP", paymentStatus = "PENDING",
+        customerName = "Ana", customerPhone = null, note = null, createdAt = ahora, acceptDeadlineAt = null, estimatedReadyAt = null,
+        totalCents = 9_000, remainingCents = 9_000, needsPrint = false, items = emptyList(), esDeSalida = sale != null,
+        salida = sale?.let { SalidaDeClase(Instant.parse(it), "Yoga") },
     )
 
     private fun bandeja(hora: Instant) = Inbox(hora, 0, 0, 0, emptyList(), storeOff = false, truncated = false, nextCursor = null)
@@ -228,6 +245,51 @@ class NoSeDuermeTest {
             assertEquals(2, preguntasPorLaImpresora)
             vigilante.onStop(owner); runCurrent()
             assertTrue("si no, al volver la pantalla puede apagarse antes de la primera lectura", vigilante.noSeDuerme.value)
+        }
+    }
+
+    // El que se paga al llegar: nada espera todavía su hora, pero en cuanto lo cobren sale su comanda, y la caja tiene que estar despierta.
+
+    /** Clase que sale a las 09:00 del negocio: cuenta toda la mañana y hasta las 09:30. */
+    @Test
+    fun `P1 con uno de hoy por pagar o que espera a que llegue no se duerme hasta media hora despues de su salida`() {
+        val salen = "2026-12-24T15:00:00Z"
+        for (caso in listOf("por pagar", "al llegar")) {
+            ahora = Instant.parse("2026-12-24T12:00:00Z")
+            porPagar = if (caso == "por pagar") listOf(null, salen) else emptyList()
+            alLlegar = if (caso == "al llegar") listOf(salen to null) else emptyList()
+            prueba { vigilante ->
+                assertTrue("$caso, desde las 6:00", vigilante.noSeDuerme.value)
+                ahora = Instant.parse("2026-12-24T15:29:30Z"); vuelta()
+                assertTrue("$caso, a las 9:29: todavía pueden pasar", vigilante.noSeDuerme.value)
+                pasan(300)
+                assertFalse("$caso: media hora después ya nadie lo espera", vigilante.noSeDuerme.value)
+            }
+        }
+    }
+
+    @Test
+    fun `P1 no la prenden los de manana, los que no son de salida ni los que ya no van`() {
+        porPagar = listOf(null, "2026-12-25T15:00:00Z")
+        alLlegar = listOf("2026-12-25T15:00:00Z" to null) + DesenlaceDeGuardado.entries.map { "2026-12-24T15:00:00Z" to it }
+        prueba { vigilante ->
+            assertFalse(vigilante.noSeDuerme.value)
+            assertEquals("y sin uno de hoy no se pregunta por la impresora", 0, preguntasPorLaImpresora)
+        }
+    }
+
+    /** Lo cobran a las 9:10, ya pasada su hora: deja de estar por pagar y su comanda sale enseguida. */
+    @Test
+    fun `P1 lo cobran despues de su hora y sigue prendida mientras sale su comanda`() {
+        ahora = Instant.parse("2026-12-24T15:10:00Z")
+        porPagar = listOf("2026-12-24T15:00:00Z")
+        prueba { vigilante ->
+            porPagar = emptyList(); pasan(30)
+            assertTrue("el SERVIDOR la suelta en su siguiente vuelta", vigilante.noSeDuerme.value)
+            comandas = listOf("f0"); pasan(600)
+            assertTrue("no ha salido", vigilante.noSeDuerme.value)
+            comandas = emptyList(); pasan(300)
+            assertFalse("ya salió", vigilante.noSeDuerme.value)
         }
     }
 
