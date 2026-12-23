@@ -923,7 +923,7 @@ internal fun importePagadoEnLinea(order: OrderDetail): String? =
     order.pagadoEnLineaCents?.takeIf { it > 0 }?.let { "-$%,.2f".format(it / 100.0) }
 
 @Composable
-private fun OrderTotalsSection(order: OrderDetail) {
+internal fun OrderTotalsSection(order: OrderDetail) {
     Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
         DetailSectionHeader(title = "TOTAL")
 
@@ -949,6 +949,10 @@ private fun OrderTotalsSection(order: OrderDetail) {
                 ivaAgregadoDeLaOrden(order)?.let { iva -> TotalRow(label = "IVA agregado", amount = "$%,.2f".format(iva)) }
                 if (order.discountAmount > 0) {
                     TotalRow(label = "Descuento", amount = "-$%,.2f".format(order.discountAmount))
+                }
+                // hz:c17d3715:D5: con el nombre del ticket y del DASHBOARD; sin él, Subtotal y Total no sumaban.
+                if (order.serviceChargeAmount > 0) {
+                    TotalRow(label = "Cargo por servicio", amount = "$%,.2f".format(order.serviceChargeAmount))
                 }
 
                 HorizontalDivider(
