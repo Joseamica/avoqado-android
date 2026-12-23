@@ -31,4 +31,13 @@ class TextoDelTecladoTest {
         )
         assertNull(textoDelRechazo(OverrideResult.Granted(token = "t", authorizedByName = "Encargado"), "customers:create"))
     }
+
+    /** hz:nube0000:nb1b7f75: de fábrica el gerente no trae estos dos; decirle «pide a un gerente» mandaba con quien no puede. */
+    @Test
+    fun `lo que un gerente no trae de fabrica se le pide a alguien con permiso`() {
+        assertEquals("Pide a un gerente su PIN.", aQuienPedirElPin("cash-drawer:pay-out"))
+        assertEquals("Pide a un gerente su PIN.", aQuienPedirElPin("un:permiso-nuevo"))
+        assertEquals("Pide su PIN a alguien con permiso.", aQuienPedirElPin("tpv-terminal:settings"))
+        assertEquals("Pide su PIN a alguien con permiso.", aQuienPedirElPin("giftCards:enable"))
+    }
 }

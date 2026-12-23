@@ -91,8 +91,7 @@ fun ManagerOverrideSheet(
      */
     title: String = "Se necesita autorización",
     /** El texto bajo el título. Por omisión, «Para <acción>…»; el retiro pasa el suyo («Retiro de $X · concepto…»). */
-    description: String = prompt.contexto?.let { "$it. Pide a un gerente su PIN." }
-        ?: "Para ${prompt.actionLabel}. Pide a un gerente su PIN.",
+    description: String = "${prompt.contexto ?: "Para ${prompt.actionLabel}"}. ${aQuienPedirElPin(prompt.permission)}",
 ) = ManagerOverrideSheet(prompt, venueId = null, onSubmit = { pin, _ -> onSubmit(pin) }, onDismiss, title, description)
 
 /**
@@ -106,12 +105,18 @@ fun ManagerOverrideSheet(
     onSubmit: suspend (pin: String, dedo: DelDedo?) -> OverrideResult,
     onDismiss: () -> Unit,
     title: String = "Se necesita autorización",
-    description: String = prompt.contexto?.let { "$it. Pide a un gerente su PIN." }
-        ?: "Para ${prompt.actionLabel}. Pide a un gerente su PIN.",
+    description: String = "${prompt.contexto ?: "Para ${prompt.actionLabel}"}. ${aQuienPedirElPin(prompt.permission)}",
 ) {
     val dactilar = rememberDelDedo(venueId)
     ManagerOverrideSheet(prompt, venueId, dactilar?.first, dactilar?.second, onSubmit, onDismiss, title, description)
 }
+
+/** De fábrica las traen el administrador y el dueño, no el gerente (`DEFAULT_PERMISSIONS` del SERVIDOR, 22-dic). */
+private val SIN_EL_GERENTE = setOf("tpv-terminal:settings", "giftCards:enable")
+
+/** A quién pedirle el PIN: decir «un gerente» donde de fábrica no puede manda con alguien a quien el teclado va a rechazar. */
+internal fun aQuienPedirElPin(permission: String): String =
+    if (permission in SIN_EL_GERENTE) "Pide su PIN a alguien con permiso." else "Pide a un gerente su PIN."
 
 /**
  * Lo que dice el teclado tras un intento; `null` si autorizó. Con [OverrideResult.Insufficient] nombra la acción del [permission]
