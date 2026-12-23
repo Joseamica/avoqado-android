@@ -258,9 +258,6 @@ class HojaConXEnLaEscenaTest {
         waitForIdle()
         titulo.performKeyInput { pressKey(Key.Escape) }
         waitForIdle()
-        // La rueda baja la hoja sin «soltarla»: nada la regresaba (Codex r3 #2).
-        titulo.performMouseInput { moveTo(center); repeat(5) { scroll(-5f) } }
-        waitForIdle()
         assertEquals(0, salidas, "la hoja se escondió mientras guardaba")
         assertEquals(arriba, titulo.getUnclippedBoundsInRoot().top, "la hoja quedó corrida")
 
@@ -271,6 +268,30 @@ class HojaConXEnLaEscenaTest {
         waitForIdle()
         assertEquals(1, salidas, "sin guardar, tocar fuera la cierra")
     }
+
+    /** En una ventana baja, lo que la rueda del mouse ya no puede subir del formulario no baja la hoja (Codex r3 #2). */
+    private fun laRuedaNoCorreLaHoja(enWindows: Boolean) = runDesktopComposeUiTest(1280, 400) {
+        setContent {
+            CompositionLocalProvider(LocalEsEscritorio provides enWindows) {
+                MaterialTheme {
+                    com.avoqado.pos.cashdrawer.presentation.CloseDrawerSheet(
+                        expectedAmountCents = 0, onConfirm = { _, _, _ -> }, onDismiss = {}, cerrando = true,
+                    )
+                }
+            }
+        }
+        waitForIdle()
+        val texto = onNodeWithText("Cuenta los billetes", substring = true)
+        val arriba = texto.getUnclippedBoundsInRoot().top
+        texto.performMouseInput { moveTo(center); scroll(1f) }
+        waitForIdle()
+        assertTrue(texto.getUnclippedBoundsInRoot().top < arriba, "la prueba necesita algo que desplazar")
+        texto.performMouseInput { scroll(-30f) }
+        waitForIdle()
+        assertEquals(arriba, texto.getUnclippedBoundsInRoot().top, "la rueda corrió la hoja")
+    }
+    @Test fun `la rueda no corre Cerrar caja mientras guarda en Windows`() = laRuedaNoCorreLaHoja(enWindows = true)
+    @Test fun `la rueda no corre Cerrar caja mientras guarda en Android`() = laRuedaNoCorreLaHoja(enWindows = false)
 
     /** La X ya venía bajando la hoja cuando empezó a guardar: regresa sola, no se queda escondida (Codex r1 #2). */
     @Test
