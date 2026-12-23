@@ -1217,6 +1217,37 @@ class TableOrderReprintComandasTest {
         noSeMarcha(buildVm(rondas = mapOf("r1" to listOf(enCola("c1", "Flan", postres.copy(preparationVersion = 1)))), provisional = true))
     }
 
+    /** hz:f9598584:D1: mandado sin internet, ese tiempo se libera por producto igual que si ya hubiera sincronizado. */
+    @Test
+    fun `un tiempo por sincronizar con preparacion por producto se libera por producto, se cuenta y se repite`() = runTest {
+        val porProducto = postres.copy(preparationVersion = 1)
+        val vm = buildVm(rondas = mapOf("r1" to listOf(enCola("c1", "Flan", porProducto))), provisional = true)
+
+        assertTrue(vm.seLiberaPorProducto("Postres"))
+        assertFalse("otro tiempo", vm.seLiberaPorProducto(null))
+        assertEquals(1, vm.porSincronizarDelTiempo("Postres").size)
+        vm.repeatCourse("Postres")
+        assertEquals("1 producto repetido en Postres", vm.actionMessage.value)
+        assertEquals(porProducto, vm.pending.value.single().item.serviceCourse)
+    }
+
+    /** Codex r1 #2: el platillo de antes no sale en la hoja de liberar; sin su «¡MARCHAR!» no había cómo pedirlo. */
+    @Test
+    fun `en un tiempo mezclado lo que no se libera por producto conserva su MARCHAR`() = runTest {
+        val porProducto = postres.copy(preparationVersion = 1)
+        val vm = buildVm(rondas = mapOf("r1" to listOf(enCola("c1", "Flan")), "r2" to listOf(enCola("c2", "Pastel", porProducto))), provisional = true)
+        assertTrue(vm.seLiberaPorProducto("Postres"))
+        assertTrue(vm.hayPorMarchar("Postres"))
+        assertFalse(buildVm(rondas = mapOf("r1" to listOf(enCola("c1", "Pastel", porProducto))), provisional = true).hayPorMarchar("Postres"))
+    }
+
+    @Test
+    fun `un tiempo sin preparacion por producto o de una ronda rechazada no se libera por producto`() = runTest {
+        assertFalse(buildVm(rondas = mapOf("r1" to listOf(enCola("c1", "Flan"))), provisional = true).seLiberaPorProducto("Postres"))
+        assertFalse(buildVm(rondas = mapOf("r1" to listOf(enCola("c1", "Flan", postres.copy(preparationVersion = 1)))),
+            estadoDeRondas = "REJECTED", provisional = true).seLiberaPorProducto("Postres"))
+    }
+
     /** El borrador de la otra cuenta no se pudo leer: en memoria siguen los platillos de la anterior. */
     @Test
     fun `lo por sincronizar de una cuenta no se marcha con el folio de otra`() = runTest {
@@ -1276,6 +1307,30 @@ class TableOrderReprintComandasTest {
 
         assertTrue(vm.actionMessage.value.orEmpty().startsWith("Este tiempo incluye un combo"))
         assertTrue(vm.pending.value.isEmpty())
+    }
+
+    // MARK: - Por kilo (hz:a9657299:D1)
+
+    /** Dos arracheras de distinto peso y dos del mismo: cocina tiene que saber cuánto servir de cada una. */
+    private val porKilo = listOf(0.850, 0.500, 0.850).mapIndexed { i, kg ->
+        linea("k$i", "Arrachera", "Postres").copy(productId = "arrachera", weightQuantity = kg)
+    }
+
+    @Test
+    fun `P1 reimprimir dice los kilos y no junta pesos distintos`() = runTest {
+        val hojas = hojasImpresas()
+        buildVm(items = porKilo).reprintComandas()
+        assertEquals(listOf("2 Arrachera (0.850 kg)", "1 Arrachera (0.500 kg)"), hojas.single().third)
+    }
+
+    @Test
+    fun `P1 marchar dice los kilos de lo que ya esta en la cuenta y de lo que sigue por sincronizar`() = runTest {
+        val hojas = hojasImpresas()
+        val pesada = enCola("c1", "Arrachera").let { it.copy(item = it.item.copy(weightKg = 0.320)) }
+        val vm = buildVm(items = porKilo.take(2), rondas = mapOf("r1" to listOf(pesada)))
+        vm.marcharCourse("Postres")
+        esperarAviso(vm, "¡Marchando Postres!")
+        assertEquals(listOf("1 Arrachera (0.850 kg)", "1 Arrachera (0.500 kg)", "1 Arrachera (0.320 kg)"), hojas.single().third)
     }
 
     // MARK: - Nada que reimprimir

@@ -286,6 +286,8 @@ data class PaymentItem(
     val modifiers: List<String> = emptyList(),
     val note: String? = null,
     val isCortesia: Boolean = false,
+    /** hz:a9657299:D1: «0.850 kg × $420.00/kg» en lo vendido por peso; null en lo demás. */
+    val weightSummary: String? = null,
 )
 
 @Serializable
