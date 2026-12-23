@@ -59,19 +59,21 @@ private suspend fun todas(leer: suspend (cursor: String?) -> PreparationPage?): 
 private fun List<PreparationLine>.retenidas() = filter { it.preparation.HELD > 0 && it.removedAt == null }
 
 /**
- * Lo retenido de la cuenta según ESTE aparato: lo último leído, las rondas por subir y lo [recienMandado] cuya preparación no ha bajado,
- * con lo ya liberado aquí. Si dos fuentes traen el mismo producto, manda lo leído del SERVIDOR. Nunca toca la red.
+ * Lo retenido de la cuenta según ESTE aparato, con lo ya liberado aquí. Una ronda viaja del borrador a lo [recienMandado] y de ahí a lo leído
+ * del SERVIDOR, y nunca deja un lugar antes de estar en el siguiente: leídos en ESE orden, la que se mueve a media lectura sale en alguno
+ * (auditoría r2 #1). Si dos traen el mismo producto, manda el lugar más avanzado. Nunca toca la red.
  */
 internal suspend fun KitchenPreparationRepository.sinLiberarEnElAparato(venueId: String, orderId: String,
-    recienMandado: List<PreparationLine> = emptyList()): List<PreparationLine> {
+    recienMandado: () -> List<PreparationLine> = { emptyList() }): List<PreparationLine> {
     restoreCapabilities(venueId)
     if (!negotiated(venueId)) return emptyList()
     // Cada fuente por su lado: que una no se pueda leer no esconde la otra.
     suspend fun fuente(leer: suspend () -> List<PreparationLine>) = try { leer() }
         catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() }
-    return (fuente { todas { savedPage(venueId, orderId, it) } } + fuente { todas { localPage(venueId, orderId, it) } } +
-        fuente { recienMandado.chunked(100).flatMap { merge(venueId, it, acceptBaseline = false) } })
-        .distinctBy { it.stableKey }.retenidas()
+    val porSubir = fuente { todas { localPage(venueId, orderId, it) } }
+    val nuevas = fuente { recienMandado().chunked(100).flatMap { merge(venueId, it, acceptBaseline = false) } }
+    val leidas = fuente { todas { savedPage(venueId, orderId, it) } }
+    return (leidas + nuevas + porSubir).distinctBy { it.stableKey }.retenidas()
 }
 
 /**

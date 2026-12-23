@@ -76,6 +76,10 @@ class AvisoSinLiberarTest {
         coEvery { c.guardarPreparacion(any(), any()) } returns true
     }
     private var enLaCuenta = listOf(OrderDetailItem(id = "r1", productName = "Flan", quantity = 2, course = "Postres", serviceCourse = postres))
+    private val payEnLaCuenta = listOf(OrderDetailItem(id = "r2", productName = "Pay", quantity = 1, course = "Postres", serviceCourse = postres,
+        externalId = "sync:ronda:0"))
+    private var sinTiempo = false
+    private var borrador: TableRoundDraftStore? = null
     private var guardado = listOf(flan)
     private val cocina = mockk<KitchenPreparationRepository>(relaxed = true).also { c ->
         every { c.negotiated("sucursal") } returns true
@@ -100,7 +104,7 @@ class AvisoSinLiberarTest {
         })
         coEvery { repository.getOrderDetail("sucursal", "cuenta") } answers { Result.success(OrderDetail(
             id = "cuenta", total = 1000.0, preBillBalance = PreBillBalance(100_000, 0, 100_000),
-            items = enLaCuenta.map { it.copy(serviceCourse = tiempo) })) }
+            items = enLaCuenta.map { it.copy(serviceCourse = tiempo.takeUnless { sinTiempo }) })) }
         every { outbox.acks } returns acuses
         every { outbox.pendingCount } returns MutableStateFlow(0)
         coEvery { outbox.trabajoSinResolverDeLaOrden(any(), any()) } returns TrabajoSinResolver(0, 0, emptySet(), 0)
@@ -129,17 +133,16 @@ class AvisoSinLiberarTest {
         runTest { val vm = mesa(tiempo, ajena, borrador); try { prueba(vm) } finally { vm.viewModelScope.cancel() } }
 
     /** Un Pay de «Postres» que ESTA tableta mandó: la cuenta ya lo trae y su ronda sale del borrador al leerla. [ronda]: lo que dice la cola. */
-    private fun conPayRecienMandado(ronda: String = "ACKED", prueba: suspend TestScope.(TableOrderViewModel) -> Unit) {
+    private fun conPayRecienMandado(ronda: String = "ACKED", yaEnLaCuenta: Boolean = true, prueba: suspend TestScope.(TableOrderViewModel) -> Unit) {
         val carpeta = java.nio.file.Files.createTempDirectory("aviso-sin-liberar").toFile()
         try {
             val pay = CartItem(id = "linea", type = CartItemType.ProductItem("pay"), name = "Pay", unitPrice = 5_000, serviceCourse = postres)
-            val borrador = TableRoundDraftStore(carpeta)
+            val borrador = TableRoundDraftStore(carpeta).also { this.borrador = it }
             borrador.save("sucursal", "cuenta", emptyList(), mapOf("ronda" to listOf(TableOrderViewModel.PendingLine(pay, "Postres"))),
                 preparationRouting = mapOf("ronda" to PrintConfig(stations = listOf(StationInfo("cocina", "Cocina")), defaultStationId = "cocina")))
             every { outbox.observarEstado("ronda") } returns flow { delay(1); emit(ronda) }
             guardado = emptyList() // lo último que bajó es de antes de esa ronda
-            enLaCuenta = listOf(OrderDetailItem(id = "r2", productName = "Pay", quantity = 1, course = "Postres", serviceCourse = postres,
-                externalId = "sync:ronda:0"))
+            if (yaEnLaCuenta) enLaCuenta = payEnLaCuenta
             conMesa(borrador = borrador, prueba = prueba)
         } finally { carpeta.deleteRecursively() }
     }
@@ -357,7 +360,9 @@ class AvisoSinLiberarTest {
         val bajada = CompletableDeferred<Boolean>()
         coEvery { cursos.guardarPreparacion("sucursal", "cuenta") } coAnswers { bajada.await() }
         conPayRecienMandado { vm ->
+            val antes = testScheduler.currentTime
             assertTrue(vm.avisarSinLiberar())
+            assertEquals("con algo a la vista no espera a que baje", antes, testScheduler.currentTime)
             assertEquals(listOf("1× Pay · Postres"), vm.aviso?.productos)
             assertEquals(true, vm.aviso?.puedeLiberar)
             assertNotNull(vm.liberarYCobrar())
@@ -506,6 +511,108 @@ class AvisoSinLiberarTest {
         assertNotNull(vm.liberarYCobrar())
         nadaLiberado()
         assertTrue(vm.preparePagar())
+    }
+
+    @Test fun `lo que otra caja mando con la ventana abierta no se libera sin verse, y se pregunta por eso`() = conMesa { vm ->
+        assertTrue(vm.avisarSinLiberar())
+        guardado = guardado + flan.copy(id = "k2", orderItemId = null, productName = "Pay")
+        assertNotNull(vm.liberarYCobrar())
+        coVerify(exactly = 1) { cocina.act(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 1) { cocina.act("sucursal", listOf(flan), PreparationAction.RELEASE, 2, any(), any(), any(), any(), "Mesa 5") }
+        assertTrue("el cobro espera la respuesta de lo nuevo", vm.avisarSinLiberar())
+        assertEquals(listOf("2× Pay · Postres"), vm.aviso?.productos)
+    }
+
+    @Test fun `si la relectura trae menos que la ventana, por lo demas se vuelve a preguntar`() = conMesa { vm ->
+        val cafe = flan.copy(id = "k2", orderItemId = null, productName = "Café")
+        guardado = listOf(flan, cafe)
+        assertTrue(vm.avisarSinLiberar())
+        guardado = listOf(flan) // esta vez el aparato no pudo leer el café
+        assertNotNull(vm.liberarYCobrar())
+        guardado = guardado + cafe
+        assertTrue("el café no se liberó: no se cobra como si sí", vm.avisarSinLiberar())
+        assertEquals(listOf("2× Café · Postres"), vm.aviso?.productos)
+    }
+
+    @Test fun `si otra caja anula lo unico con tiempo, la ventana en gris se cierra y lo anulado no se libera`() = conMesa { vm ->
+        val anulado = listOf(OrderDetailItem(id = "r5", productName = "Refresco", quantity = 1))
+        guardado = listOf(porConfirmar)
+        assertTrue(vm.avisarSinLiberar())
+        val conFlan = enLaCuenta
+        enLaCuenta = anulado
+        sinTiempo = true
+        vm.loadCheck()
+        advanceUntilIdle()
+        assertNull("ya no hay nada que liberar", vm.aviso)
+
+        enLaCuenta = conFlan
+        sinTiempo = false
+        guardado = listOf(flan)
+        vm.loadCheck()
+        advanceUntilIdle()
+        assertTrue(vm.avisarSinLiberar())
+        enLaCuenta = anulado
+        sinTiempo = true
+        vm.loadCheck()
+        advanceUntilIdle()
+        assertNotNull(vm.liberarYCobrar())
+        nadaLiberado()
+    }
+
+    @Test fun `con la cuenta recien abierta, Pagar le da hasta un segundo a lo de cocina que viene en camino`() {
+        val bajada = CompletableDeferred<Unit>()
+        guardado = emptyList()
+        coEvery { cursos.guardarPreparacion("sucursal", "cuenta") } coAnswers { bajada.await(); guardado = listOf(flan); true }
+        conMesa { vm ->
+            var aviso: Boolean? = null
+            launch { aviso = vm.avisarSinLiberar() }
+            runCurrent()
+            assertNull("espera", aviso)
+            bajada.complete(Unit)
+            runCurrent()
+            assertEquals("llegó y avisó, sin agotar el segundo", true, aviso)
+        }
+        guardado = emptyList()
+        coEvery { cursos.guardarPreparacion("sucursal", "cuenta") } coAnswers { awaitCancellation() }
+        conMesa { vm ->
+            val antes = testScheduler.currentTime
+            assertFalse("no llegó: se cobra como hoy", vm.avisarSinLiberar())
+            assertEquals(1_000L, testScheduler.currentTime - antes)
+        }
+    }
+
+    @Test fun `si la cuenta llega a media lectura, lo recien mandado no se escapa entre dos lecturas`() {
+        val pay = flan.copy(id = "local", orderItemId = null, productName = "Pay", externalId = "sync:ronda:0", sourceKey = "round:ronda:cocina",
+            draftRoundKey = "ronda")
+        coEvery { cursos.guardarPreparacion("sucursal", "cuenta") } coAnswers { awaitCancellation() }
+        conPayRecienMandado(ronda = "PENDING", yaEnLaCuenta = false) { vm ->
+            coEvery { cocina.localPage("sucursal", "cuenta", any(), any(), any()) } answers {
+                pagina(if ("ronda" in borrador!!.load("sucursal", "cuenta").rounds) listOf(pay) else emptyList())
+            }
+            val disco = CompletableDeferred<Unit>()
+            coEvery { cocina.savedPage("sucursal", "cuenta", any(), any()) } coAnswers { disco.await(); pagina(guardado) }
+            var aviso: Boolean? = null
+            launch { aviso = vm.avisarSinLiberar() }
+            runCurrent()
+            enLaCuenta = payEnLaCuenta
+            vm.loadCheck()
+            runCurrent()
+            assertTrue("la ronda ya salió del borrador", borrador!!.load("sucursal", "cuenta").rounds.isEmpty())
+            disco.complete(Unit)
+            runCurrent()
+            assertEquals(true, aviso)
+        }
+    }
+
+    // Una ronda pasa del borrador a lo recién mandado y de ahí a lo bajado del SERVIDOR, y está en el siguiente antes de dejar el anterior.
+    @Test fun `en cualquier momento del viaje de una ronda alguna de las tres lecturas la trae`() = runTest {
+        for (a in 0..4) for (b in a..4) for (c in b..4) {
+            val momentos = listOf(a, b, c).iterator()
+            fun si(lugar: IntRange) = if (momentos.next() in lugar) listOf(flan) else emptyList()
+            coEvery { cocina.localPage("sucursal", "cuenta", any(), any(), any()) } answers { pagina(si(0..1)) }
+            coEvery { cocina.savedPage("sucursal", "cuenta", any(), any()) } answers { pagina(si(3..4)) }
+            assertEquals("leída en los momentos $a, $b y $c", listOf(flan), cocina.sinLiberarEnElAparato("sucursal", "cuenta") { si(1..3) })
+        }
     }
 
     @Test fun `si la cuenta llega mientras se abre la ventana o mientras se libera, no se queda en gris`() = conMesa { vm ->

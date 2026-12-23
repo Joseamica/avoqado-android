@@ -269,7 +269,7 @@ internal fun valorDelManual(value: Double): Double =
 /** hz:39c8d06e:D1: cada cuánto la cuenta abierta pregunta si otro aparato la cambió (lo mismo que el plano de Mesas). */
 internal const val VIGIA_DE_OTROS_APARATOS_MS = 10_000L
 
-/** hz:fa553db3:D1: topes del aviso al cobrar. Las dos esperas son sólo del disco del aparato; vencidas, el cobro sigue. */
+/** hz:fa553db3:D1: topes del aviso al cobrar: leer el aparato (y, aparte, lo de cocina que ya viene en camino) y guardar. Vencidos, el cobro sigue. */
 private const val ESPERA_SIN_LIBERAR_MS = 1_000L
 private const val ESPERA_LIBERAR_MS = 2_000L
 private const val LIBERAR_NO_SE_PUDO = "No se pudo liberar."
@@ -1203,6 +1203,7 @@ class TableOrderViewModel @Inject constructor(
 
     /** La cuenta y sus productos por tiempo cuya preparación ya se pidió guardar. */
     private var preparacionPedida: Pair<String, List<Pair<String, Int>>>? = null
+    private var bajandoPreparacion: Job? = null
 
     /**
      * hz:9a3fa1e1:D1: lo mandado con internet (aquí o en otra caja) también se puede liberar si después se cae la red. Una petición aparte
@@ -1216,7 +1217,7 @@ class TableOrderViewModel @Inject constructor(
         val confirmadas = recienMandado.filter { (ronda, filas) -> ronda in rondasConfirmadas && filas.any { it.orderId == detail.id } }.keys
         if (productos.isEmpty() || pedida == preparacionPedida && confirmadas.isEmpty()) return
         preparacionPedida = pedida
-        viewModelScope.launch { withContext(NonCancellable) {
+        bajandoPreparacion = viewModelScope.launch { withContext(NonCancellable) {
             when (serviceCoursesRepository?.guardarPreparacion(vId, detail.id)) {
                 true -> recienMandado = recienMandado - confirmadas
                 false -> if (preparacionPedida == pedida) preparacionPedida = null
@@ -3895,24 +3896,32 @@ class TableOrderViewModel @Inject constructor(
 
     /**
      * Antes de cobrar: si queda algo «En espera de liberar», abre el aviso y contesta `true` (el cobro espera lo que elija la cajera).
-     * Sólo lee el aparato y a lo más [ESPERA_SIN_LIBERAR_MS]; si no se puede leer, `false`: se cobra como siempre.
+     * Sólo lee el aparato y a lo más [ESPERA_SIN_LIBERAR_MS]; si no se puede leer, `false`: se cobra como siempre. Sin nada a la vista y con la
+     * cuenta recién llegada (la mandó otra tablet, lo de cocina viene detrás), le da ese mismo tiempo a que llegue.
      */
     internal suspend fun avisarSinLiberar(paraDividir: Boolean = false): Boolean {
-        val aviso = leerSinLiberar(paraDividir) ?: return false
+        var aviso = leerSinLiberar(paraDividir) ?: return false
+        val enCamino = bajandoPreparacion?.takeIf { it.isActive && aviso.filas.isEmpty() && llevaTiempos() }
+        if (enCamino != null) {
+            withTimeoutOrNull(ESPERA_SIN_LIBERAR_MS) { enCamino.join() }
+            aviso = leerSinLiberar(paraDividir) ?: return false
+        }
         if (cobroDeLaMesa.yaDecidio(aviso.llaves)) return false
         cobroDeLaMesa.avisoSinLiberar = aviso
         ponerAlDiaElAvisoSinLiberar()
         return true
     }
 
+    /** @return lo que falta liberar ahora (sin [AvisoSinLiberar.filas], nada); `null` si no se pudo leer. */
     private suspend fun leerSinLiberar(paraDividir: Boolean): AvisoSinLiberar? {
         val cocina = preparacion ?: return null
         val vId = venueId ?: return null
         val s = tableSession.current() ?: return null
-        if (!llevaTiempos()) return null
-        val nuevas = recienMandado.values.flatten().filter { it.orderId == s.orderId }
-        val retenidas = try { withTimeoutOrNull(ESPERA_SIN_LIBERAR_MS) { cocina.sinLiberarEnElAparato(vId, s.orderId, nuevas) } }
-            catch (e: CancellationException) { throw e } catch (_: Exception) { null } ?: return null
+        // Sin tiempos en la cuenta (o si otra caja anuló el último) no falta nada, y no se lee.
+        if (!llevaTiempos()) return AvisoSinLiberar(emptyList(), puedeLiberar = false, paraDividir = paraDividir)
+        val retenidas = try { withTimeoutOrNull(ESPERA_SIN_LIBERAR_MS) {
+            cocina.sinLiberarEnElAparato(vId, s.orderId) { recienMandado.values.flatten().filter { it.orderId == s.orderId } }
+        } } catch (e: CancellationException) { throw e } catch (_: Exception) { null } ?: return null
         if (venueId != vId || tableSession.current()?.orderId != s.orderId) return null
         // Lo guardado puede ser de antes de que otra caja anulara o cambiara un producto: sólo cuenta lo que la cuenta todavía trae, y lo que
         // sigue por subir.
@@ -3964,19 +3973,22 @@ class TableOrderViewModel @Inject constructor(
         val aviso = cobroDeLaMesa.avisoSinLiberar?.takeIf { it.puedeLiberar && !it.liberando } ?: return null
         cobroDeLaMesa.avisoSinLiberar = aviso.copy(liberando = true)
         var error: String? = null
+        var contestadas = aviso.llaves // si el disco no contesta a tiempo; si contesta, sólo lo que de verdad salió
         try {
             val mesa = tableSession.current()?.etiqueta
             // Girar el aparato o salir de la mesa no la corta a la mitad.
             val guardando = viewModelScope.async(NonCancellable) {
-                // Con la ventana abierta la ronda se pudo confirmar u otra caja liberar: sale lo que falta AHORA, no lo de cuando se abrió.
-                guardarLiberacion(leerSinLiberar(aviso.paraDividir)?.filas ?: aviso.filas, mesa)
+                // Con la ventana abierta la ronda se pudo confirmar u otra caja liberar: de lo que la ventana enseñó, sale lo que falta AHORA.
+                // Lo que otra caja mandó mientras tanto no se libera sin enseñarlo: al seguir con el cobro sale su aviso.
+                val filas = leerSinLiberar(aviso.paraDividir)?.filas?.filter { it.urgencyProductKey in aviso.llaves } ?: aviso.filas
+                guardarLiberacion(filas, mesa).also { contestadas = filas.map { it.urgencyProductKey }.toSet() }
             }
             error = withTimeoutOrNull(ESPERA_LIBERAR_MS) { guardando.await() }
         } finally {
             cobroDeLaMesa.avisoSinLiberar = error?.let { aviso.copy(puedeLiberar = false, error = it) }
         }
         if (error != null) { ponerAlDiaElAvisoSinLiberar(error); return null }
-        cobroDeLaMesa.decidir(aviso.llaves)
+        cobroDeLaMesa.decidir(contestadas)
         return aviso
     }
 
