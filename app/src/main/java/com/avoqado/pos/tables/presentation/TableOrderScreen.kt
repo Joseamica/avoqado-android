@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -84,6 +85,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -98,6 +100,7 @@ import com.avoqado.pos.designsystem.components.AvoqadoPillTextField
 import com.avoqado.pos.designsystem.components.AvoqadoErrorToast
 import com.avoqado.pos.designsystem.components.AvoqadoSuccessToast
 import com.avoqado.pos.designsystem.components.PrimaryButton
+import com.avoqado.pos.designsystem.theme.AvoqadoAdaptiveSizeClass
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Success
 import com.avoqado.pos.pos.data.model.Product
@@ -836,7 +839,8 @@ fun TableOrderScreen(
                 }
             }
             if (showPhoneCheck) {
-                Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+                // Sin detener el toque, uno en un hueco de la cuenta llegaba al menú de abajo: cambiaba el tiempo o agregaba un producto.
+                Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).pointerInput(Unit) { detectTapGestures { } }) {
                     Column(modifier = Modifier.fillMaxSize()) {
                         contextBar { showPhoneCheck = false }
                         HorizontalDivider()
@@ -1194,6 +1198,7 @@ fun TableOrderScreen(
 
     // "Escanear" (Acciones): mismo escáner que la venta rápida.
     if (showBarcodeScanner) {
+        BackHandler { showBarcodeScanner = false }
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -1629,6 +1634,7 @@ fun TableOrderScreen(
     }
 
     if (showCustomerPicker) {
+        BackHandler { showCustomerPicker = false }
         val customersViewModel: com.avoqado.pos.customers.presentation.CustomersViewModel =
             androidx.hilt.navigation.compose.hiltViewModel()
         Box(
@@ -2024,6 +2030,7 @@ internal fun TableCheckPanel(
                     modifier = Modifier.weight(0.65f),
                 )
             } else {
+                val angosta = AvoqadoTheme.adaptive.sizeClass == AvoqadoAdaptiveSizeClass.Compact
                 // Square: ícono de impresora a la izquierda de los CTAs.
                 // Se ve deshabilitado, pero sigue siendo tappable para poder
                 // decir POR QUÉ. Sin impresora configurada el botón lucía
@@ -2062,8 +2069,8 @@ internal fun TableCheckPanel(
                 BlockedTapOverlay(
                     reason = motivoParaNoPagar,
                     onBlocked = onBlocked,
-                    // Todo lo que sobra: a la mitad, en 360 dp «Pagar $65.00» se partía en dos renglones (hz:9a3fa1e1:D4).
-                    modifier = Modifier.weight(1f),
+                    // En 360 dp, a la mitad, «Pagar $65.00» se partía en dos renglones: ahí toma todo lo que sobra (hz:9a3fa1e1:D4).
+                    modifier = Modifier.weight(if (angosta) 1f else 0.5f),
                 ) {
                     PrimaryButton(
                         text = when {
@@ -2075,13 +2082,14 @@ internal fun TableCheckPanel(
                         onClick = onPagar,
                         enabled = motivoParaNoPagar == null,
                         modifier = Modifier.fillMaxWidth(),
+                        horizontalPadding = if (angosta) AvoqadoTheme.spacing.md else AvoqadoTheme.adaptive.primaryButtonHorizontalPadding,
                     )
                 }
                 OutlinedButton(
                     onClick = onGuardar,
-                    modifier = Modifier.height(AvoqadoTheme.dimensions.buttonLarge),
+                    modifier = (if (angosta) Modifier else Modifier.weight(0.5f)).height(AvoqadoTheme.dimensions.buttonLarge),
                     shape = RoundedCornerShape(50),
-                    contentPadding = PaddingValues(horizontal = AvoqadoTheme.spacing.lg),
+                    contentPadding = if (angosta) PaddingValues(horizontal = AvoqadoTheme.spacing.lg) else ButtonDefaults.ContentPadding,
                 ) { Text("Guardar") }
             }
         }

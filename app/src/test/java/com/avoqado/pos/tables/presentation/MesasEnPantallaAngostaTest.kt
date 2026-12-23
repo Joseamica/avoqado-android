@@ -2,11 +2,14 @@ package com.avoqado.pos.tables.presentation
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -15,6 +18,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.pos.data.model.ServiceCourseSnapshot
@@ -48,11 +52,27 @@ class MesasEnPantallaAngostaTest {
         return medidas.single().lineCount
     }
 
-    private fun encabezado(seleccionando: Boolean) = compose.setContent {
-        AvoqadoTheme {
-            Box(Modifier.padding(horizontal = AvoqadoTheme.spacing.lg)) {
-                TablesHeader(selectionMode = seleccionando, selectedCount = 0, occupiedCount = 102, totalCount = 130, isLoading = false,
-                    onAcciones = {}, onListo = {}, onRefresh = {}, onAbrirCuenta = {})
+    private fun encabezado(seleccionando: Boolean, letra: Float = 1f) = compose.setContent {
+        CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, letra)) {
+            AvoqadoTheme {
+                Box(Modifier.padding(horizontal = AvoqadoTheme.spacing.lg)) {
+                    TablesHeader(selectionMode = seleccionando, selectedCount = 0, occupiedCount = 102, totalCount = 130, isLoading = false,
+                        onAcciones = {}, onListo = {}, onRefresh = {}, onAbrirCuenta = {})
+                }
+            }
+        }
+    }
+
+    private fun pieDeLaCuenta(total: Double, letra: Float = 1f) = compose.setContent {
+        CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, letra)) {
+            AvoqadoTheme {
+                TableCheckPanel(
+                    check = OrderDetail(id = "o1", items = listOf(OrderDetailItem(id = "i1", productId = "a", productName = "Arrachera", unitPrice = total, total = total))),
+                    isLoadingCheck = false, pendingLines = emptyList(), selectedCourse = null, availableCourses = emptyList(), hideSent = false,
+                    isSending = false, onToggleHideSent = {}, onSelectCourse = {}, onAddCourse = {}, onRemovePending = {}, onSentItemTap = {},
+                    pendingCount = 0, pendingTotalCents = 0, saldo = TableOrderViewModel.SaldoDeMesa.soloSaldo((total * 100).toInt()),
+                    saldoDeMesaConocido = true, cuentaCompletaAqui = true, cargandoCuenta = false, onEnviar = {}, onPagar = {}, onGuardar = {},
+                )
             }
         }
     }
@@ -61,6 +81,22 @@ class MesasEnPantallaAngostaTest {
     fun `el titulo, el conteo y los botones caben cada uno en un renglon`() {
         encabezado(seleccionando = false)
         listOf("Mesas", "102/130 ocupadas", TEXTO_ABRIR_CUENTA, "Acciones").forEach { assertEquals(it, 1, renglonesDe(it)) }
+    }
+
+    /** Auditoría r1 #6: con la letra grande del aparato, «Mesas» volvía a salir «Mesa/s». */
+    @Test
+    fun `con la letra grande del aparato el titulo y Pagar siguen en un renglon`() {
+        encabezado(seleccionando = false, letra = 1.3f)
+        listOf("Mesas", TEXTO_ABRIR_CUENTA, "Acciones").forEach { assertEquals(it, 1, renglonesDe(it)) }
+        val medidas = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText("Mesas", useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(medidas) }
+        assertTrue("«Mesas» sale cortado", !medidas.single().hasVisualOverflow)
+    }
+
+    @Test
+    fun `con la letra grande del aparato Pagar con su importe sigue en un renglon`() {
+        pieDeLaCuenta(265.0, letra = 1.3f)
+        listOf("Pagar \$265.00", "Guardar").forEach { assertEquals(it, 1, renglonesDe(it)) }
     }
 
     @Test
@@ -126,17 +162,53 @@ class MesasEnPantallaAngostaTest {
 
     @Test
     fun `Pagar con su importe y Guardar caben en un renglon`() {
-        compose.setContent {
-            AvoqadoTheme {
-                TableCheckPanel(
-                    check = OrderDetail(id = "o1", items = listOf(OrderDetailItem(id = "i1", productId = "a", productName = "Arrachera", unitPrice = 12540.0, total = 12540.0))),
-                    isLoadingCheck = false, pendingLines = emptyList(), selectedCourse = null, availableCourses = emptyList(), hideSent = false,
-                    isSending = false, onToggleHideSent = {}, onSelectCourse = {}, onAddCourse = {}, onRemovePending = {}, onSentItemTap = {},
-                    pendingCount = 0, pendingTotalCents = 0, saldo = TableOrderViewModel.SaldoDeMesa.soloSaldo(1254000),
-                    saldoDeMesaConocido = true, cuentaCompletaAqui = true, cargandoCuenta = false, onEnviar = {}, onPagar = {}, onGuardar = {},
-                )
-            }
-        }
+        pieDeLaCuenta(12540.0)
         listOf("Pagar \$12540.00", "Guardar").forEach { assertEquals(it, 1, renglonesDe(it)) }
+    }
+
+    /** Auditoría r1 #7: con muchos tiempos, el elegido quedaba fuera de la fila y parecía que lo tocado iba a «Inmediato». */
+    @Test
+    fun `el tiempo elegido siempre queda a la vista`() {
+        val tiempos = ServiceCourseSnapshot.DEFAULTS.take(1) +
+            (1..9).map { ServiceCourseSnapshot("c$it", "Tiempo número $it", "STANDARD") }
+        var elegido by mutableStateOf<String?>(null)
+        compose.setContent { AvoqadoTheme { TiemposDelMenuAngosto(tiempos, elegido, aviso = null, onElegir = { elegido = it }) } }
+        compose.onNodeWithText("Inmediato").assertIsDisplayed()
+
+        elegido = "Tiempo número 9" // lo deja elegido un combo, «Repetir» o la cuenta
+        compose.onNodeWithText("Tiempo número 9").assertIsDisplayed()
+
+        elegido = null
+        compose.onNodeWithText("Inmediato").assertIsDisplayed()
+    }
+
+    /** Tocar uno que ya se ve no mueve la fila debajo del dedo. */
+    @Test
+    fun `elegir un tiempo que ya se ve no mueve la fila`() {
+        var elegido by mutableStateOf<String?>(null)
+        compose.setContent { AvoqadoTheme { TiemposDelMenuAngosto(ServiceCourseSnapshot.DEFAULTS, elegido, aviso = null, onElegir = { elegido = it }) } }
+        val antes = compose.onNodeWithText("Inmediato").getUnclippedBoundsInRoot()
+        compose.onNodeWithText("Aperitivos").performClick()
+        assertEquals(antes, compose.onNodeWithText("Inmediato").getUnclippedBoundsInRoot())
+    }
+
+    /** Auditoría r1 #2: en la tableta y en WINDOWS todo se queda donde estaba; quien toca «Guardar» de memoria no abre el cobro. */
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-land-mdpi")
+    fun `en la tableta Pagar y Guardar siguen mitad y mitad`() {
+        pieDeLaCuenta(265.0)
+        val pagar = compose.onNodeWithText("Pagar \$265.00").getUnclippedBoundsInRoot()
+        val guardar = compose.onNodeWithText("Guardar").getUnclippedBoundsInRoot()
+        assertEquals((pagar.right - pagar.left).value, (guardar.right - guardar.left).value, 1f)
+    }
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-land-mdpi")
+    fun `en la tableta el conteo va en la fila del titulo`() {
+        encabezado(seleccionando = false)
+        val titulo = compose.onNodeWithText("Mesas").getUnclippedBoundsInRoot()
+        val conteo = compose.onNodeWithText("102/130 ocupadas").getUnclippedBoundsInRoot()
+        assertTrue(conteo.top > titulo.top && conteo.bottom < titulo.bottom)
+        assertTrue(conteo.left > titulo.right)
     }
 }

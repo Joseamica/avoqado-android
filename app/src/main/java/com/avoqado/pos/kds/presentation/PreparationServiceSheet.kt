@@ -269,12 +269,16 @@ class PreparationServiceViewModel @Inject constructor(
     }
 }
 
-/** Cuántos se ven y, si faltan por cargar, de cuántos (hz:9a3fa1e1:D4). [total] null: hay guardados aquí o no se le pudo preguntar al SERVIDOR. PURA. */
-internal fun textoDeCuantosProductos(visibles: Int, total: Int?): String = when {
-    total != null && total > visibles -> "$visibles de $total productos"
-    visibles == 0 -> "" // lo dice la lista
-    visibles == 1 -> "1 producto"
-    else -> "$visibles productos"
+/** Cuántos PRODUCTOS se ven (hz:9a3fa1e1:D4): el que va a dos estaciones trae dos renglones y es uno solo. [faltan]: hay más por cargar. PURA. */
+internal fun textoDeCuantosProductos(renglones: List<PreparationLine>, consultando: Boolean = false, faltan: Boolean = false): String {
+    val productos = renglones.distinctBy { it.urgencyProductKey }.size
+    return when {
+        consultando -> "Consultando…" // lo guardado en este aparato parecería ser todo
+        productos == 0 -> "" // lo dice la lista
+        faltan -> "Primeros $productos productos"
+        productos == 1 -> "1 producto"
+        else -> "$productos productos"
+    }
 }
 
 /** Codex r1 #7: extras y nota. Sin ellos, dos «1 × Flan» del mismo tiempo son iguales y se libera el que no es. */
@@ -320,7 +324,8 @@ fun PreparationServiceScreen(orderId: String? = null, folio: String? = null, eti
                 state.message?.let { Text(it, Modifier.padding(vertical = AvoqadoTheme.spacing.sm), style = MaterialTheme.typography.bodyMedium) }
                 Row(verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
-                    Text(textoDeCuantosProductos(state.items.size, state.total.takeIf { state.serverTotalKnown && state.localTotal == 0 }),
+                    Text(textoDeCuantosProductos(if (urgentSelection) urgentRows else state.items,
+                        consultando = state.loading && !state.serverTotalKnown, faltan = state.hasMore),
                         Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
                     TextButton(onClick = { viewModel.refresh() }, enabled = !state.loading) { Text("Actualizar") }
                 }

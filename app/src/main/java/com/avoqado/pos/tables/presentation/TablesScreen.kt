@@ -748,27 +748,37 @@ internal fun TablesHeader(
     /** Null: sin `tables:update` no se ofrece (Codex r5 #4). */
     onAbrirCuenta: (() -> Unit)?,
 ) {
+    val angosta = AvoqadoTheme.adaptive.sizeClass == AvoqadoAdaptiveSizeClass.Compact
+    val conteo = when {
+        !selectionMode -> "$occupiedCount/$totalCount ocupadas".takeIf { totalCount > 0 }
+        selectedCount == 0 -> "Ninguna seleccionada"
+        selectedCount == 1 -> "1 seleccionada"
+        else -> "$selectedCount seleccionadas"
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = AvoqadoTheme.spacing.xs),
+            .padding(vertical = if (angosta) AvoqadoTheme.spacing.xs else AvoqadoTheme.spacing.lg),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // hz:9a3fa1e1:D4: el conteo va DEBAJO del título, no en su fila: en 360 dp, con los botones al lado, al título no le quedaba
-        // ancho y «Mesas» salía una letra por renglón.
+        // hz:9a3fa1e1:D4: en 360 dp el conteo va DEBAJO del título, no en su fila: con los botones al lado, al título no le quedaba ancho y
+        // «Mesas» salía una letra por renglón.
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = if (selectionMode) "Seleccionar cuentas" else "Mesas",
-                style = MaterialTheme.typography.headlineMedium,
+                style = if (angosta) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold,
+                softWrap = selectionMode, // «Mesas» es una palabra: partirla es partir sus letras
             )
-            val conteo = when {
-                !selectionMode -> "$occupiedCount/$totalCount ocupadas".takeIf { totalCount > 0 }
-                selectedCount == 0 -> "Ninguna seleccionada"
-                selectedCount == 1 -> "1 seleccionada"
-                else -> "$selectedCount seleccionadas"
-            }
-            if (conteo != null) Text(conteo, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (angosta && conteo != null) Text(conteo, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (!angosta) {
+            if (conteo != null) Text(
+                text = conteo,
+                style = if (selectionMode) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.width(if (selectionMode) AvoqadoTheme.spacing.md else AvoqadoTheme.spacing.sm))
         }
         if (selectionMode) {
             // Las acciones viven ABAJO (BulkActionBar): aquí sólo la salida.

@@ -2,6 +2,7 @@ package com.avoqado.pos
 
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
+import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -12,14 +13,15 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.displayCutout
-import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi
 import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
@@ -232,15 +234,28 @@ class MainActivity : FragmentActivity() {
                 // ⚠️ NO cubre las hojas ni los dialogos: cada uno abre su PROPIA
                 // ventana. Las hojas se arreglan en `ImmersiveWindow`; los
                 // dialogos ya suben solos (Compose les pone ADJUST_RESIZE).
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        // La barra del sistema siempre va escondida (hideNavigationBar), pero Android 9 y 10 la siguen reportando: cada
-                        // pantalla dejaba 24 dp vacíos arriba (hz:9a3fa1e1:D4, visto en la N86). El recorte de la cámara sí se respeta.
-                        .consumeWindowInsets(WindowInsets.statusBars.exclude(WindowInsets.displayCutout))
-                        .imePadding(),
-                ) {
-                    AvoqadoNavGraph(windowSizeClass = windowSizeClass)
+                // El fondo es para la franja de la cámara: el de la ventana sigue al sistema, no al Aspecto elegido.
+                Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            // La app se dibuja también debajo de la cámara (enableEdgeToEdge): en un celular tapaba lo de hasta arriba. Sin
+                            // cámara en la pantalla mide 0.
+                            .windowInsetsPadding(WindowInsets.displayCutout)
+                            // La barra del sistema va escondida (hideNavigationBar), pero Android 9 y 10 la siguen reportando: cada pantalla
+                            // dejaba 24 dp vacíos arriba (hz:9a3fa1e1:D4, visto en la N86). Desde Android 11 la escondida ya mide 0, y en
+                            // pantalla dividida Android no deja esconderla: ahí se respeta.
+                            .then(
+                                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R && !isInMultiWindowMode) {
+                                    Modifier.consumeWindowInsets(WindowInsets.statusBars)
+                                } else {
+                                    Modifier
+                                },
+                            )
+                            .imePadding(),
+                    ) {
+                        AvoqadoNavGraph(windowSizeClass = windowSizeClass)
+                    }
 
                     AnimatedVisibility(
                         visible = showBrandSplash,
