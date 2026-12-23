@@ -66,6 +66,8 @@ object TextosCambio {
     // D661: un pedido «No, entran solos» pagado con tarjeta en línea; el mismo texto del SERVIDOR. iOS lo copia igual.
     const val ONLINE_CARD =
         "Este pedido se pagó con tarjeta en línea y no admite Cambio. Para regresarle su dinero a la clienta, usa el reembolso del pedido."
+    // hz:a5bfc2b4:D1: la venta de un pedido que espera la hora de su clase; el mismo texto del SERVIDOR. iOS lo copia igual.
+    const val EN_ESPERA = "Este pedido todavía no se prepara. Reembólsalo y cóbralo de nuevo con lo que quiere."
     const val TITULO = "Cambio · Venta {folio} · {cuando}"
     const val REGRESA = "REGRESA"
     const val REGRESAR = "Regresar"

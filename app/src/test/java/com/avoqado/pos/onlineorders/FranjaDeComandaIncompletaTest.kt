@@ -1,12 +1,19 @@
 package com.avoqado.pos.onlineorders
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.onlineorders.data.ComandaIncompleta
 import com.avoqado.pos.onlineorders.domain.OnlineOrder
 import com.avoqado.pos.onlineorders.presentation.FranjaDeComandaIncompleta
@@ -14,11 +21,13 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /** hz:d97109a2:D7: «El pedido #W-17 no salió en Barra», con sus dos botones del MISMO pedido. */
 @RunWith(RobolectricTestRunner::class)
@@ -49,15 +58,33 @@ class FranjaDeComandaIncompletaTest {
         rule.onNodeWithText("El pedido #W-18 no salió en Cocina ni en Barra. Revisa la impresora.").assertExists()
     }
 
-    /** hz:a5bfc2b4:D1: sin «Reimprimir»: el SERVIDOR la sigue pidiendo y sale sola en cuanto una caja pueda; reimprimirla sacaría dos. */
+    /**
+     * hz:a5bfc2b4:D1: puede ser la tablet de un negocio sin impresora ni cocina: lo prepara quien la lee. Sin «Reimprimir»: el SERVIDOR la sigue
+     * pidiendo y sale sola en cuanto una caja pueda; reimprimirla sacaría dos.
+     */
     @Test
-    fun `P1 si no salio ningun papel dice que avise a cocina y solo trae Entendido`() {
+    fun `P1 si no salio ningun papel dice que lo prepare o avise y solo trae Entendido`() {
         var cerrado: String? = null
         rule.setContent { FranjaDeComandaIncompleta(listOf(aviso("p1", "W-17"), aviso("p2", "W-18", "Barra")), true, {}, { cerrado = it }) }
-        rule.onNodeWithText("La comanda del pedido W-17 no salió en esta caja: avísale a cocina (1 de 2)").assertExists()
+        rule.onNodeWithText("La comanda del pedido W-17 no salió en esta caja: prepáralo o avísale a quien lo prepara (1 de 2)").assertExists()
         rule.onNodeWithText("Reimprimir").assertDoesNotExist()
         rule.onNodeWithText("Entendido").performClick()
         assertEquals("p1", cerrado)
+    }
+
+    /** La franja tiene tope de 4 renglones y qué hacer va al final: con la letra grande de Android (1.3) no se corta. */
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `P2 en un telefono con letra grande se lee completo`() {
+        rule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 1.3f)) {
+                AvoqadoTheme { FranjaDeComandaIncompleta(listOf(aviso("p1", "W4K7M"), aviso("p2", "W8MMW")), true, {}, {}) }
+            }
+        }
+        val texto = mutableListOf<TextLayoutResult>()
+        rule.onNodeWithText("La comanda del pedido W4K7M", substring = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(texto) }
+        assertFalse("${texto.single().lineCount} renglones", texto.single().hasVisualOverflow)
     }
 
     @Test

@@ -114,6 +114,16 @@ class ExchangeRepositoryHttpTest {
             if(status=="FUTURE") assertNotNull(store.load("venue","payment"))
         }
     }
+    // hz:a5bfc2b4:D1: si la espera se descubre hasta confirmar, se lee lo que dice el SERVIDOR; sin candado, que es como la pantalla lo enseña.
+    @Test fun `a 422 with reason EN_ESPERA shows the message of the server and releases the exchange`()=runBlocking {
+        val message="Este pedido todavía no se prepara. Reembólsalo y cóbralo de nuevo con lo que quiere."
+        server.enqueue(MockResponse().setResponseCode(422).setBody("""{"code":"EXCHANGE_ITEM_NOT_RETURNABLE","message":"$message","details":{"orderItemId":"line","reason":"EN_ESPERA"}}"""))
+        flow.submit(pending())
+        assertEquals(message,flow.state.value.message)
+        assertEquals(ExchangeSendPhase.EDITING,flow.state.value.phase)
+        assertFalse(flow.state.value.locked)
+        assertNull(store.load("venue","payment"))
+    }
     @Test fun `complete and cancel use exact mobile routes and reason body`()=runBlocking {
         enqueue("COMPLETED"); repo.complete("exchange")
         assertEquals("/api/v1/mobile/venues/venue/exchanges/exchange/complete",server.takeRequest().path)

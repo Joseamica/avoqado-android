@@ -28,6 +28,7 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
 import java.time.Instant
+import kotlin.concurrent.thread
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
@@ -102,7 +103,7 @@ class ImpresionDePedidoEnLineaTest {
 
     private var ahora = 1_000_000L
 
-    private fun armar(despacho: Despacho = Despacho(), hayImpresora: Boolean = true, enPantalla: Boolean = false) = ImpresionDePedidoEnLinea(
+    private fun armar(despacho: Despacho = Despacho(), hayImpresora: Boolean = true, enPantalla: () -> Boolean = { false }) = ImpresionDePedidoEnLinea(
         repositorio = repo,
         hayImpresoraDeCocina = { hayImpresora },
         venueId = { "v1" },
@@ -114,7 +115,7 @@ class ImpresionDePedidoEnLineaTest {
         },
         reloj = { ahora },
         relojMonotono = { ahora },
-        enPantalla = { enPantalla },
+        enPantalla = { enPantalla() },
     )
 
     private fun pedido(items: List<OnlineOrderItem> = listOf(renglon("Taco", 2))) = OnlineOrder(
@@ -816,7 +817,7 @@ class ImpresionDePedidoEnLineaTest {
         assertEquals(ResultadoImpresion.NoSalio, noSeAdelantoAqui.imprimirSiToca(pedido(), "dev-1"))
         assertTrue("como siempre", noSeAdelantoAqui.lee(120, "p1").isEmpty())
 
-        val conPantalla = armar(Despacho(EstadoDeComanda.NoSalio(listOf("Cocina"), "sin papel", "W-17")), enPantalla = true)
+        val conPantalla = armar(Despacho(EstadoDeComanda.NoSalio(listOf("Cocina"), "sin papel", "W-17")), enPantalla = { true })
         conPantalla.adelantadoAqui(pedido())
         conPantalla.lee(0, "p1")
         assertEquals(ResultadoImpresion.NoSalio, conPantalla.imprimirSiToca(pedido(), "dev-1"))
@@ -846,6 +847,22 @@ class ImpresionDePedidoEnLineaTest {
         assertEquals(noSalio, sut.lee(45, "p1"))
         sut.entendido("p1")
         assertTrue(sut.lee(300, "p1").isEmpty())
+    }
+
+    /** El vigilante la imprime en otro hilo: el toque puede caer entre que ve que falló y que lo dice. Ese aviso ya no lo quitaría nadie. */
+    @Test
+    fun `P1 un Entendido en el instante en que la impresora falla no deja el aviso puesto`() = runTest {
+        coEvery { repo.reclamarComanda("p1", "dev-1") } returns ReclamoDeImpresion(true)
+        lateinit var sut: ImpresionDePedidoEnLinea
+        lateinit var toque: Thread
+        sut = armar(Despacho(EstadoDeComanda.NoSalio(listOf("Cocina"), "sin papel", "W-17")), enPantalla = {
+            toque = thread { sut.entendido("p1") }.apply { join(500) }
+            false
+        })
+        sut.adelantadoAqui(pedido())
+        assertEquals(ResultadoImpresion.NoSalio, sut.imprimirSiToca(pedido(), "dev-1"))
+        toque.join()
+        assertTrue(sut.avisos().isEmpty())
     }
 
     @Test

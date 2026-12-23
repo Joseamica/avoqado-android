@@ -241,6 +241,12 @@ class ImpresionDePedidoEnLinea internal constructor(
         }
     }
 
+    /** Con el candado de [entendido]: un toque en este mismo instante no deja puesto un aviso que ya nadie quita solo. */
+    @Synchronized
+    private fun avisarSiSeAdelantoAqui(orderId: String) {
+        adelantados[orderId]?.let { avisar(it.aviso) }
+    }
+
     private fun avisar(aviso: ComandaIncompleta) {
         if (enPantalla(aviso.pedido)) return
         _incompletas.update { lista -> if (lista.any { it.pedido.orderId == aviso.pedido.orderId }) lista else lista + aviso }
@@ -302,7 +308,7 @@ class ImpresionDePedidoEnLinea internal constructor(
                     if (permiso.vencioSinEmpezar()) return@run ResultadoImpresion.ReclamoVencido
                     if (papel == ResultadoImpresion.NoSalio) {
                         // hz:a5bfc2b4:D1: con el reclamo de esta caja nadie más la saca en 90 s: si se adelantó aquí, se dice ya.
-                        adelantados[order.orderId]?.let { avisar(it.aviso) }
+                        avisarSiSeAdelantoAqui(order.orderId)
                         return@run papel
                     }
                     // Si la confirmación se pierde, el papel ya salió: a los 90 s otro aparato puede repetirla (límite aceptado, R20).

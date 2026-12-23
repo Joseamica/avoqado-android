@@ -214,7 +214,10 @@ class VigilanteDePedidosEnLinea internal constructor(
     /** hz:a5bfc2b4:D1: cuánto va el SERVIDOR delante del reloj del aparato, según la última bandeja leída; 0 = todavía ninguna. */
     @Volatile private var desfaseDelServidorMs = 0L
 
-    /** hz:a5bfc2b4:D1: la última vez que se vio la salida de HOY o su comanda, con la hora del SERVIDOR; null = nada espera ([revisarSiSeDuerme]). */
+    /**
+     * hz:a5bfc2b4:D1: la última vez que se vio la salida de HOY o una comanda por imprimir (la de cualquier pedido en línea), con la hora del
+     * SERVIDOR; null = nada espera ([revisarSiSeDuerme]).
+     */
     @Volatile private var salidaVistaEn: Instant? = null
 
     private fun olvidarTarjetas() {
