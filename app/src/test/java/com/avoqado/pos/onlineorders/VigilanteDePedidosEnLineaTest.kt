@@ -985,6 +985,7 @@ class VigilanteDePedidosEnLineaTest {
         val vigilante = fuente("src/main/java/com/avoqado/pos/onlineorders/data/VigilanteDePedidosEnLinea.kt")
         assertTrue("anotarSalidas = impresion::anotarSalidas" in vigilante)
         assertTrue("revisarSinLista = impresion::revisarSinLista" in vigilante)
+        assertTrue("confirmarLoQueYaSalio = { deviceIdDe(syncOutbox)?.let { impresion.confirmarLoQueYaSalio(it) } }" in vigilante)
     }
 
     // MARK: - Revisión del PR #308, Important #1 (Ruling 19): la banda propia del timbre de los pagados en línea

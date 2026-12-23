@@ -62,14 +62,15 @@ internal fun FranjaDeComandaIncompleta(
             text = (
                 when {
                     !nadaSalio -> TextosPedidosEnLinea.noSalioEn(folio, aviso.faltan)
-                    juntas.size > 1 -> TextosPedidosEnLinea.comandasNoSalieron(juntas.size)
+                    juntas.size > 1 -> TextosPedidosEnLinea.comandasNoSalieron(juntas.map { it.pedido.orderNumber })
                     else -> TextosPedidosEnLinea.comandaNoSalio(folio)
                 }
                 ) + if (franjas > 1) " (1 de $franjas)" else "",
             color = MaterialTheme.colorScheme.onPrimaryContainer,
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.SemiBold,
-            maxLines = 4, // en un teléfono caben folio e impresora; un nombre larguísimo no empuja a «Cobrar»
+            // Los folios nunca se cortan. Con impresora, 4: en un teléfono caben, y un nombre larguísimo no empuja a «Cobrar».
+            maxLines = if (nadaSalio) Int.MAX_VALUE else 4,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )

@@ -749,6 +749,8 @@ class ImpresionDePedidoEnLineaTest {
         val sut = armarConPersona()
         sut.recordarAutorizacionDeComanda("p1", "persona-1", "tok")
         assertEquals(ResultadoImpresion.Impresa, sut.imprimirSiToca(pedido(), "dev-1"))
+        sut.confirmarLoQueYaSalio("dev-1") // contestó: no se insiste sin el PIN
+        coVerify(exactly = 0) { repo.confirmPrint(any(), any(), any()) }
         sut.imprimirSiToca(pedido(), "dev-1")
         coVerify(exactly = 1) { repo.reclamarComanda("p1", "dev-1", "tok") }
         coVerify(exactly = 1) { repo.reclamarComanda("p1", "dev-1", null) }
@@ -805,7 +807,7 @@ class ImpresionDePedidoEnLineaTest {
     @Test
     fun `P1 ni la que salio aqui, ni la de otro pedido, ni la que ya se ve en la pantalla de cocina avisan`() = runTest {
         coEvery { repo.reclamarComanda("p1", "dev-1") } returns ReclamoDeImpresion(true)
-        coEvery { repo.confirmPrint("p1", "dev-1") } returns false // salió y se perdió la confirmación: el SERVIDOR la vuelve a pedir
+        coEvery { repo.confirmPrint("p1", "dev-1") } returns null // salió y se perdió la confirmación: el SERVIDOR la vuelve a pedir
         val salio = armar()
         salio.adelantadoAqui(pedido())
         salio.lee(0, "p1")
@@ -888,14 +890,82 @@ class ImpresionDePedidoEnLineaTest {
     @Test
     fun `P1 una falla de red al reclamar o al confirmar conserva el PIN para el siguiente intento`() = runTest {
         // El reclamo sin respuesta (red o 5xx) llega como no reclamado, sin la marca del PIN.
-        coEvery { repo.reclamarComanda("p1", "dev-1", "tok") } returnsMany listOf(ReclamoDeImpresion(false), ReclamoDeImpresion(true), ReclamoDeImpresion(true))
-        coEvery { repo.confirmarComanda("p1", "dev-1", "tok") } returnsMany listOf(ConfirmacionDeComanda.SIN_CONFIRMAR, ConfirmacionDeComanda.CONFIRMADA)
+        coEvery { repo.reclamarComanda("p1", "dev-1", "tok") } returnsMany listOf(ReclamoDeImpresion(false), ReclamoDeImpresion(true))
+        coEvery { repo.confirmarComanda("p1", "dev-1", "tok") } returnsMany
+            listOf(ConfirmacionDeComanda.SIN_CONFIRMAR, ConfirmacionDeComanda.NO_QUEDO, ConfirmacionDeComanda.CONFIRMADA)
         val sut = armarConPersona()
         sut.recordarAutorizacionDeComanda("p1", "persona-1", "tok")
         assertEquals(ResultadoImpresion.OtroAparato, sut.imprimirSiToca(pedido(), "dev-1"))
-        assertEquals(ResultadoImpresion.Impresa, sut.imprimirSiToca(pedido(), "dev-1"))
-        assertEquals(ResultadoImpresion.Impresa, sut.imprimirSiToca(pedido(), "dev-1"))
-        coVerify(exactly = 3) { repo.reclamarComanda("p1", "dev-1", "tok") }
+        repeat(3) { assertEquals(ResultadoImpresion.Impresa, sut.imprimirSiToca(pedido(), "dev-1")) }
+        coVerify(exactly = 4) { repo.reclamarComanda("p1", "dev-1", "tok") }
         coVerify(exactly = 0) { repo.reclamarComanda("p1", "dev-1", null) }
+    }
+
+    // MARK: - Lo que ya salió aquí se confirma, no se imprime otra vez (hz:a5bfc2b4:D1)
+
+    @Test
+    fun `P1 la que salio y no tuvo respuesta se confirma con el PIN de quien este en la sesion en ese momento`() = runTest {
+        coEvery { repo.reclamarComanda("p1", "dev-1", "tok") } returns ReclamoDeImpresion(true)
+        coEvery { repo.confirmarComanda("p1", "dev-1", "tok") } returns ConfirmacionDeComanda.SIN_CONFIRMAR
+        coEvery { repo.confirmPrint("p1", "dev-1", null) } returnsMany listOf(null, true)
+        val sut = armarConPersona()
+        sut.recordarAutorizacionDeComanda("p1", "persona-1", "tok")
+        assertEquals(ResultadoImpresion.Impresa, sut.imprimirSiToca(pedido(), "dev-1"))
+        sut.confirmarLoQueYaSalio("dev-1")
+        personaEnSesion = "persona-2"
+        repeat(3) { sut.confirmarLoQueYaSalio("dev-1") }
+        coVerify(exactly = 2) { repo.confirmarComanda("p1", "dev-1", "tok") }
+        coVerify(exactly = 2) { repo.confirmPrint("p1", "dev-1", null) } // la segunda ya tuvo respuesta
+    }
+
+    @Test
+    fun `P1 mientras su confirmacion sigue en camino no se manda otra`() = runTest {
+        val respuesta = CompletableDeferred<Boolean?>()
+        var mandadas = 0
+        coEvery { repo.reclamarComanda("p1", "dev-1") } returns ReclamoDeImpresion(true)
+        coEvery { repo.confirmPrint("p1", "dev-1") } coAnswers { mandadas++; respuesta.await() }
+        val sut = armar()
+        val primera = async { sut.imprimirSiToca(pedido(), "dev-1") }
+        testScheduler.runCurrent()
+        val otra = async { sut.confirmarLoQueYaSalio("dev-1") }
+        testScheduler.runCurrent()
+        val conLaPrimeraEnCamino = mandadas
+        respuesta.complete(null)
+        assertEquals(ResultadoImpresion.Impresa, primera.await())
+        otra.await()
+        assertEquals(1, conLaPrimeraEnCamino)
+        sut.confirmarLoQueYaSalio("dev-1")
+        assertEquals(2, mandadas)
+    }
+
+    @Test
+    fun `P1 si cambian de sucursal mientras confirma varias, las que faltan se quedan para cuando vuelvan`() = runTest {
+        var venue = "v1"
+        var contesta: () -> Boolean? = { null }
+        coEvery { repo.reclamarComanda(any(), any()) } returns ReclamoDeImpresion(true)
+        coEvery { repo.confirmPrint(any(), any()) } coAnswers { contesta() }
+        val sut = ImpresionDePedidoEnLinea(repo, { true }, { venue }, { _, _, _, _, _, _ -> EstadoDeComanda.Salio })
+        for (id in listOf("p1", "p2")) sut.imprimirSiToca(pedido().copy(orderId = id), "dev-1")
+        contesta = { venue = "v2"; true }
+        sut.confirmarLoQueYaSalio("dev-1")
+        coVerify(exactly = 1) { repo.confirmPrint("p2", "dev-1") }
+        venue = "v1"
+        sut.confirmarLoQueYaSalio("dev-1")
+        coVerify(exactly = 2) { repo.confirmPrint("p1", "dev-1") }
+        coVerify(exactly = 2) { repo.confirmPrint("p2", "dev-1") }
+    }
+
+    @Test
+    fun `P2 recuerda las ultimas 200 que salieron aqui`() = runTest {
+        coEvery { repo.reclamarComanda(any(), any()) } returns ReclamoDeImpresion(true)
+        coEvery { repo.confirmPrint(any(), any()) } returns null
+        val despacho = Despacho()
+        val sut = armar(despacho)
+        for (i in 0..200) sut.imprimirSiToca(pedido().copy(orderId = "p$i"), "dev-1")
+        assertEquals(201, despacho.llamadas)
+        sut.imprimirSiToca(pedido().copy(orderId = "p1"), "dev-1")
+        assertEquals("sigue recordada", 201, despacho.llamadas)
+        sut.imprimirSiToca(pedido().copy(orderId = "p0"), "dev-1")
+        assertEquals("la más vieja ya no cabe", 202, despacho.llamadas)
     }
 }

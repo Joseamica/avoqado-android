@@ -311,7 +311,7 @@ class OnlineOrdersRepositoryTest {
         server.enqueue(MockResponse().setBody("""{"success":true,"data":{"claimed":true}}"""))
         server.enqueue(MockResponse().setBody("""{"success":true,"data":{"ok":false}}"""))
         assertTrue(repo.reclamarComanda("o1", "dev-9").reclamado)
-        assertFalse(repo.confirmPrint("o1", "dev-9"))
+        assertEquals(false, repo.confirmPrint("o1", "dev-9"))
         val c = server.takeRequest(1, TimeUnit.SECONDS)!!
         assertEquals("/api/v1/mobile/venues/v1/online-orders/o1/print/claim", c.requestUrl!!.encodedPath)
         assertEquals("dev-9", c.getHeader("x-device-id"))
@@ -1313,19 +1313,35 @@ class OnlineOrdersRepositoryTest {
         server.takeRequest(1, TimeUnit.SECONDS)
 
         server.enqueue(ok("""{"ok":true}"""))
-        assertTrue(repo.confirmPrint("o1", "dev-9", "tok"))
+        assertEquals(true, repo.confirmPrint("o1", "dev-9", "tok"))
         val confirmar = server.takeRequest(1, TimeUnit.SECONDS)!!
         assertEquals("/api/v1/mobile/venues/v1/online-orders/o1/print/confirm", confirmar.requestUrl!!.encodedPath)
         assertEquals("""{"autorizacion":"tok"}""", confirmar.body.readUtf8())
         server.enqueue(ok("""{"ok":true}"""))
         assertEquals(ConfirmacionDeComanda.CONFIRMADA, repo.confirmarComanda("o1", "dev-9", "tok"))
         server.enqueue(ok("""{"ok":false}"""))
-        assertEquals(ConfirmacionDeComanda.SIN_CONFIRMAR, repo.confirmarComanda("o1", "dev-9", "tok"))
+        assertEquals(ConfirmacionDeComanda.NO_QUEDO, repo.confirmarComanda("o1", "dev-9", "tok"))
         server.enqueue(noSirve())
         assertEquals(ConfirmacionDeComanda.PIN_NO_SIRVE, repo.confirmarComanda("o1", "dev-9", "tok"))
         server.enqueue(MockResponse().setResponseCode(503))
         assertEquals(ConfirmacionDeComanda.SIN_CONFIRMAR, repo.confirmarComanda("o1", "dev-9", "tok"))
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
         assertEquals(ConfirmacionDeComanda.SIN_CONFIRMAR, repo.confirmarComanda("o1", "dev-9", "tok"))
+    }
+
+    /** hz:a5bfc2b4:D1: «contestó» (diga sí o no, o un 4xx) contra «no contestó»: lo segundo se vuelve a confirmar. */
+    @Test
+    fun `P1 confirmar una comanda distingue el no del SERVIDOR de la falta de respuesta`() = runTest {
+        for (codigo in listOf(400, 403, 404, 409)) {
+            server.enqueue(MockResponse().setResponseCode(codigo).setBody("""{"message":"x"}"""))
+            assertEquals("$codigo", false, repo.confirmPrint("o1", "dev-9"))
+        }
+        server.enqueue(MockResponse().setResponseCode(503))
+        assertEquals(null, repo.confirmPrint("o1", "dev-9"))
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
+        assertEquals(null, repo.confirmPrint("o1", "dev-9"))
+        // El portal de un WiFi contesta 200 con su página: no la contestó el SERVIDOR.
+        server.enqueue(MockResponse().setBody("<html>Acepta las condiciones</html>"))
+        assertEquals(null, repo.confirmPrint("o1", "dev-9"))
     }
 }

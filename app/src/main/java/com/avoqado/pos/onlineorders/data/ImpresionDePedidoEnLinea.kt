@@ -127,6 +127,9 @@ private const val LA_PIDE_DURANTE_MS = 2 * 60 * 60 * 1000L
 // ponytail: pasado el tope se olvidan las más viejas; caben varios días de un estudio grande.
 private const val TOPE_DE_VIGILADAS = 500
 
+// ponytail: igual; sólo hace falta recordar las de los últimos minutos, mientras el SERVIDOR las puede volver a pedir.
+private const val TOPE_DE_LAS_QUE_SALIERON = 200
+
 /**
  * Task A4: la comanda de un pedido en línea sale UNA vez, en UN aparato.
  *
@@ -135,6 +138,9 @@ private const val TOPE_DE_VIGILADAS = 500
  *   servidor decide quién la saca.
  * - `confirmPrint` SÓLO si la comanda salió de verdad ([laComandaSalio]); si no, no se confirma y a los 90 s otro aparato la
  *   saca. Límite aceptado (R20): si una estación imprimió y otra falló, a los 90 s se reimprime el pedido completo.
+ * - hz:a5bfc2b4:D1: lo que ya salió completo aquí no se vuelve a imprimir solo. Si su confirmación se quedó sin respuesta se repite en cada
+ *   vuelta del vigilante ([confirmarLoQueYaSalio]), y si el SERVIDOR la vuelve a pedir se reclama y se confirma sin papel. En memoria: si la
+ *   app se reinicia entre el papel y la confirmación, u otra caja la reclama antes, sale otra con «POSIBLE REPETIDA» (límite aceptado).
  * - hz:d97109a2:D7: sin estaciones sale una hoja en CADA impresora de cocina de la caja. Si salió en una y falló otra SÍ se confirma, y
  *   queda un aviso ([incompletas]) con el folio y la impresora. 🔴 No se guarda la hoja suelta para mandarla después: el pedido vive en el
  *   SERVIDOR y cualquier caja lo cancela o lo reimprime (dos rondas de Codex, 26 huecos). Se recupera con [reimprimir], el pedido completo.
@@ -362,6 +368,37 @@ class ImpresionDePedidoEnLinea internal constructor(
 
     private fun esconder(orderId: String) = _incompletas.update { lista -> lista.filterNot { it.pedido.orderId == orderId && it.faltan.isEmpty() } }
 
+    /** hz:a5bfc2b4:D1: su papel salió completo aquí, en esa [sucursal]. [contestada] = el SERVIDOR ya contestó la confirmación, diga sí o no. */
+    private class YaSalio(val sucursal: String) { var contestada = false }
+
+    private val yaSalieron = object : LinkedHashMap<String, YaSalio>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, YaSalio>?) = size > TOPE_DE_LAS_QUE_SALIERON
+    }
+
+    @Synchronized
+    private fun anotarQueSalio(orderId: String, sucursal: String) { yaSalieron[orderId] = YaSalio(sucursal) }
+
+    @Synchronized
+    private fun anotarRespuesta(orderId: String, contestada: Boolean) { yaSalieron[orderId]?.contestada = contestada }
+
+    @Synchronized
+    private fun yaSalioAqui(orderId: String) = orderId in yaSalieron
+
+    @Synchronized
+    private fun sinRespuesta(sucursal: String) = yaSalieron.filterValues { it.sucursal == sucursal && !it.contestada }.keys.toList()
+
+    /**
+     * hz:a5bfc2b4:D1: el vigilante, en cada vuelta y ANTES de leer la lista: confirma otra vez lo que ya salió aquí y no tuvo respuesta, sólo lo de
+     * la sucursal de ahora. Al primero sin respuesta deja los demás para la siguiente vuelta: con el SERVIDOR colgado se espera una sola vez.
+     */
+    suspend fun confirmarLoQueYaSalio(deviceId: String) {
+        val sucursal = venueId() ?: return
+        for (orderId in sinRespuesta(sucursal)) {
+            if (orderId in enCurso) continue // su propia confirmación va en camino
+            if (venueId() != sucursal || !confirmar(orderId, deviceId)) return
+        }
+    }
+
     /** orderId -> cuándo (reloj) falló aquí por última vez. En memoria: reiniciar la app lo olvida, que es lo seguro. */
     private val fallosRecientes = ConcurrentHashMap<String, Long>()
 
@@ -404,6 +441,10 @@ class ImpresionDePedidoEnLinea internal constructor(
                     if (!reclamo.reclamado) return@run ResultadoImpresion.OtroAparato
                     anotarReclamo(order, sucursal)
                     if (venueId() != sucursal) return@run ResultadoImpresion.NoSalio
+                    if (yaSalioAqui(order.orderId)) {
+                        confirmar(order.orderId, deviceId)
+                        return@run ResultadoImpresion.Impresa
+                    }
                     val permiso = PermisoDelReclamo(pedidoEn, relojMonotono)
                     // Ruling 50 enmendado (el 66 de la TPV): el tope es SÓLO de la comanda que el vigilante vuelve a pedir solo: la de tarjeta
                     // de «Nadie» y la de un pedido de salida (hz:a5bfc2b4:D1). Las demás salen aunque tarden, como antes de la ronda 3: sólo
@@ -421,10 +462,10 @@ class ImpresionDePedidoEnLinea internal constructor(
                         avisarQueFalloAqui(order.orderId)
                         return@run papel
                     }
-                    // Si la confirmación se pierde, el papel ya salió: a los 90 s otro aparato puede repetirla (límite aceptado, R20).
-                    // Permisos 4e-1 (hz:1c2e2347:D7): la confirmación usa a la persona de ESTE momento: si cambió a media impresión, va sin el PIN
-                    // de la anterior (con el token de la nueva, el SERVIDOR lo rechazaría y la comanda podría repetirse) (Codex código r1 #4).
-                    if (venueId() == sucursal) confirmar(order.orderId, deviceId, autorizaciones[order.orderId]?.takeIf { it.first == personaEnSesion() })
+                    // Se anota ANTES de confirmar: si la respuesta se pierde (o cambiaron de sucursal), se vuelve a confirmar, no a imprimir. Una a
+                    // medias no se anota: a los 90 s se repite completa (R20).
+                    if (papel == ResultadoImpresion.Impresa) anotarQueSalio(order.orderId, sucursal)
+                    if (venueId() == sucursal) confirmar(order.orderId, deviceId)
                     papel
                 }
                 if (resultado == ResultadoImpresion.NoSalio) fallosRecientes[order.orderId] = reloj() else fallosRecientes.remove(order.orderId)
@@ -437,17 +478,23 @@ class ImpresionDePedidoEnLinea internal constructor(
 
     /**
      * Permisos 4e-1 (hz:1c2e2347:D7): sin PIN, el `confirmPrint` de hoy. Con PIN, se olvida al quedar confirmada o si ya no sirve; sin
-     * respuesta, 5xx u otro aparato lo conservan para el siguiente intento.
+     * respuesta, 5xx u otro aparato lo conservan para el siguiente intento. Usa a la persona de ESTE momento: si cambió a media impresión, va sin
+     * el PIN de la anterior (con el token de la nueva, el SERVIDOR lo rechazaría y la comanda podría repetirse) (Codex código r1 #4).
+     * Devuelve si el SERVIDOR contestó, diga sí o no.
      */
-    private suspend fun confirmar(orderId: String, deviceId: String, conPin: Pair<String, String>?) {
-        if (conPin == null) {
-            if (repositorio.confirmPrint(orderId, deviceId)) autorizaciones.remove(orderId)
-            return
+    private suspend fun confirmar(orderId: String, deviceId: String): Boolean {
+        val conPin = autorizaciones[orderId]?.takeIf { it.first == personaEnSesion() }
+        val contestada = if (conPin == null) {
+            val quedo = repositorio.confirmPrint(orderId, deviceId)
+            if (quedo == true) autorizaciones.remove(orderId)
+            quedo != null
+        } else {
+            val como = repositorio.confirmarComanda(orderId, deviceId, conPin.second)
+            if (como == ConfirmacionDeComanda.CONFIRMADA || como == ConfirmacionDeComanda.PIN_NO_SIRVE) autorizaciones.remove(orderId, conPin)
+            como != ConfirmacionDeComanda.SIN_CONFIRMAR
         }
-        when (repositorio.confirmarComanda(orderId, deviceId, conPin.second)) {
-            ConfirmacionDeComanda.CONFIRMADA, ConfirmacionDeComanda.PIN_NO_SIRVE -> autorizaciones.remove(orderId, conPin)
-            ConfirmacionDeComanda.SIN_CONFIRMAR -> Unit
-        }
+        anotarRespuesta(orderId, contestada)
+        return contestada
     }
 
     /**

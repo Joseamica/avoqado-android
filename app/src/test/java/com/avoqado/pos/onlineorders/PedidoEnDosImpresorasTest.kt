@@ -151,11 +151,13 @@ class PedidoEnDosImpresorasTest {
 
     @Test
     fun `P1 D7 si la confirmacion se pierde y el pedido se repite hay UN aviso, y se quita al salir completo`() = runTest {
-        coEvery { repo.confirmPrint(any(), any()) } returns false
+        coEvery { repo.confirmPrint(any(), any()) } returns null
         faltaBarra()
         coEvery { repo.reclamarComanda(any(), any()) } returns ReclamoDeImpresion(true, posibleRepetida = true)
         enLinea.imprimirSiToca(pedido(), "dev-1")
         assertEquals(listOf("W-17" to listOf("Barra")), avisos())
+        enLinea.confirmarLoQueYaSalio("dev-1")
+        coVerify(exactly = 2) { repo.confirmPrint(any(), any()) } // las dos de arriba: a medias no cuenta como que ya salió
         apagadas.clear()
         enLinea.imprimirSiToca(pedido(), "dev-1")
         assertTrue(avisos().isEmpty())

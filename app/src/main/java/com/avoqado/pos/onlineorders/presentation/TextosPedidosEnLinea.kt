@@ -86,7 +86,14 @@ object TextosPedidosEnLinea {
      * negocio sin impresora ni cocina, y ahí sale en cada pedido: por eso no es el texto de la TPV («…en esta terminal: avísale a cocina»).
      */
     fun comandaNoSalio(folio: String) = "La comanda del pedido $folio no salió en esta caja: prepáralo o avísale a quien lo prepara"
-    fun comandasNoSalieron(cuantas: Int) = "$cuantas comandas no salieron en esta caja: prepáralas o avísale a quien las prepara"
+
+    /** hz:a5bfc2b4:D1: varias a la vez (una clase entera). Dice cuáles; de más de seis, las primeras cinco y cuántas más. */
+    fun comandasNoSalieron(folios: List<String>): String {
+        val nombrados = if (folios.size > 6) 5 else folios.size - 1
+        val resto = if (folios.size > 6) "${folios.size - nombrados} más" else folios.last()
+        return "Las comandas de los pedidos ${folios.take(nombrados).joinToString(", ")} y $resto no salieron en esta caja: " +
+            "prepáralas o avísale a quien las prepara"
+    }
     // Task A5 — textos nuevos fuera del Anexo A: iOS debe copiarlos igual.
     const val COBRO_EN_EFECTIVO_GUARDADO = "Cobro en efectivo guardado: se sube al volver la conexión"
     const val COBRO_EN_EFECTIVO_POR_REVISAR =

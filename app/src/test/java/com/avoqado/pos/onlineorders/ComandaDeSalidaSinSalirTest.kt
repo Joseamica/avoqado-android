@@ -29,6 +29,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -36,16 +37,19 @@ import org.junit.Test
  * hz:a5bfc2b4:D1 · La comanda de un pedido de salida que no salió la dice TODA caja prendida, no sólo la que lo cobró o tocó «Preparar ya»: a la hora
  * de la clase nadie está cobrando. Con el vigilante y la impresión de verdad contra un SERVIDOR falso y el reloj virtual, en segundos desde [INICIO]:
  * la clase sale en el 600, el SERVIDOR suelta el pedido en el 610 y la franja sale en el 750 (2 min 30 s).
+ * Y al final, la que sí salió pero cuya confirmación se quedó sin respuesta: se vuelve a confirmar, no a imprimir.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class ComandaDeSalidaSinSalirTest {
 
-    private enum class Red { BUENA, SIN_INTERNET, ERROR_5XX, RECHAZO_4XX, NO_DISPONIBLE }
+    private enum class Red { BUENA, SIN_INTERNET, ERROR_5XX, COLGADO, RECHAZO_4XX, NO_DISPONIBLE }
 
     private class Pedido(val id: String, val sale: Long? = SU_HORA, val esDeSalida: Boolean = true) {
         /** Cuándo lo suelta el SERVIDOR: en los segundos 10 y 40 de cada minuto. El que no es de salida pide su comanda desde el principio. */
         var suelto: Long? = if (esDeSalida) sale?.let { it + Math.floorMod(10_000L - it, 30_000L) } else 0L
         var reclamadaEn: Long? = null
+        var reclamadaPor: Caja? = null
+        var reclamos = 0
         var impresa = false
         var listo = false
 
@@ -74,8 +78,12 @@ class ComandaDeSalidaSinSalirTest {
         )
 
         private fun de(id: String) = pedidos.first { it.id == id }
-        fun reclama(id: String): Boolean = de(id).let { p -> p.laPide(ahora).also { if (it) p.reclamadaEn = ahora } }
-        fun confirma(id: String) { de(id).impresa = true }
+        fun reclama(id: String, caja: Caja): Boolean = de(id).let { p ->
+            p.laPide(ahora).also { if (it) { p.reclamadaEn = ahora; p.reclamadaPor = caja; p.reclamos++ } }
+        }
+
+        /** La sella si nadie lo había hecho y la última que la reclamó fue [caja], aunque ya pasaran los 90 s. */
+        fun confirma(id: String, caja: Caja): Boolean = de(id).let { p -> (!p.impresa && p.reclamadaPor === caja).also { if (it) p.impresa = true } }
     }
 
     private class Caja(
@@ -89,12 +97,22 @@ class ComandaDeSalidaSinSalirTest {
         var red = Red.BUENA
         var papel: (String) -> EstadoDeComanda = { EstadoDeComanda.Salio }
         var puedeReclamar = true
+
+        /** `false` = su confirmación no llega al SERVIDOR aunque haya red. */
         var confirma = true
+
+        /** Llega y la sella, pero la respuesta no regresa. */
+        var pierdeLaRespuesta = false
+        var truena = false
         var venue = "v1"
         var sesion = true
         var guardada: ListaPorPagar? = null
         var lecturas = 0
         var intentos = 0
+
+        /** En orden: [LEE] la lista o el pedido que mandó confirmar. */
+        val pasos = mutableListOf<String>()
+        val confirmaciones get() = pasos.count { it != LEE }
 
         /** Todo lo que la franja llegó a decir, aunque haya sido un instante. */
         val dicho = mutableListOf<String>()
@@ -104,8 +122,17 @@ class ComandaDeSalidaSinSalirTest {
         private val sucursal get() = venue.takeIf { sesion }
 
         private val repositorio = mockk<OnlineOrdersRepository>().also { repo ->
-            coEvery { repo.reclamarComanda(any(), any(), any()) } coAnswers { ReclamoDeImpresion(red == Red.BUENA && puedeReclamar && servidor.reclama(firstArg())) }
-            coEvery { repo.confirmPrint(any(), any(), any()) } coAnswers { (red == Red.BUENA && confirma).also { if (it) servidor.confirma(firstArg()) } }
+            coEvery { repo.reclamarComanda(any(), any(), any()) } coAnswers { ReclamoDeImpresion(red == Red.BUENA && puedeReclamar && servidor.reclama(firstArg(), this@Caja)) }
+            coEvery { repo.confirmPrint(any(), any(), any()) } coAnswers {
+                pasos += firstArg<String>()
+                if (truena) error("no debió escapar")
+                if (red == Red.COLGADO) delay(PLAZO)
+                when {
+                    red in SIN_RESPUESTA || !confirma -> null
+                    red != Red.BUENA -> false
+                    else -> servidor.confirma(firstArg(), this@Caja).takeUnless { pierdeLaRespuesta }
+                }
+            }
         }
 
         val impresion = ImpresionDePedidoEnLinea(
@@ -117,22 +144,30 @@ class ComandaDeSalidaSinSalirTest {
         val vigilante = VigilanteDePedidosEnLinea(
             consultar = { _, _ -> contesta(Inbox(INICIO.plusMillis(servidor.ahora), 0, 0, 0, emptyList(), storeOff = false, truncated = false, nextCursor = null)) },
             puedeLeer = { sesion }, tienePlan = { true }, sonar = {}, scope = prueba.backgroundScope, venueActual = { sucursal },
-            consultarPorPagar = { _, _ -> lecturas++; if (red == Red.NO_DISPONIBLE) Result.success(SIN_LISTA) else contesta(servidor.lista()) },
+            consultarPorPagar = { _, _ ->
+                lecturas++
+                pasos += LEE
+                val lista = servidor.lista().let { if (venue == "v1") it else it.copy(porEntregar = emptyList(), comandasPorImprimir = emptyList()) }
+                if (red == Red.NO_DISPONIBLE) Result.success(SIN_LISTA) else contesta(lista)
+            },
             puedeCobrar = { true }, foliosGuardados = { guardada }, seVe = { true }, imprimirComanda = { impresion.imprimirSiToca(it, "dev") },
             puedeImprimirComanda = impresion::puedeIntentar, descansarComanda = impresion::descansar,
             retirarAvisosDeOtrasSucursales = impresion::retirarAvisosDeOtrasSucursales, revisarAdelantados = impresion::revisarAdelantados,
             anotarSalidas = impresion::anotarSalidas, revisarSinLista = impresion::revisarSinLista, ventanaActiva = { true }, hayCocina = { impresora },
-            ahoraMs = { pared },
+            confirmarLoQueYaSalio = { impresion.confirmarLoQueYaSalio("dev") }, ahoraMs = { pared },
         )
 
         init {
             prueba.backgroundScope.launch { impresion.incompletas.collect { lista -> dicho += lista.map { it.pedido.orderId } } }
         }
 
-        private fun <T> contesta(dato: T): Result<T> = when (red) {
-            Red.BUENA -> Result.success(dato)
-            Red.SIN_INTERNET -> Result.failure(IOException("sin internet"))
-            else -> Result.failure(IllegalStateException("HTTP $red"))
+        private suspend fun <T> contesta(dato: T): Result<T> {
+            if (red == Red.COLGADO) delay(PLAZO)
+            return when (red) {
+                Red.BUENA -> Result.success(dato)
+                Red.SIN_INTERNET, Red.COLGADO -> Result.failure(IOException("sin internet"))
+                else -> Result.failure(IllegalStateException("HTTP $red"))
+            }
         }
 
         fun prende() { vigilante.onStart(DUENO); prueba.runCurrent() }
@@ -368,13 +403,11 @@ class ComandaDeSalidaSinSalirTest {
     }
 
     @Test
-    fun `P1 la que ya salio aqui no se dice aunque su confirmacion se pierda y la copia falle`() = prueba(Pedido("p1")) { servidor ->
+    fun `P1 la que ya salio aqui no se dice ni se repite aunque su confirmacion nunca llegue`() = prueba(Pedido("p1")) { servidor ->
         val caja = Caja(this, servidor).apply { confirma = false; prende() }
-        hasta(640)
-        caja.papel = SIN_PAPEL
-        val antes = caja.intentos
         hasta(1500)
-        assertTrue("la volvió a sacar", caja.intentos > antes)
+        assertTrue("el SERVIDOR la siguió pidiendo cada 90 s", servidor.pedidos.single().reclamos > 5)
+        assertEquals(1, caja.intentos)
         assertEquals(NADA, caja.dicho)
     }
 
@@ -448,11 +481,123 @@ class ComandaDeSalidaSinSalirTest {
         }
     }
 
+    // MARK: - Lo que ya salió aquí se confirma, no se imprime otra vez
+
+    /** Sale el papel (635) y en ese instante se va la red: la confirmación no llega y desde el 720 el SERVIDOR la vuelve a pedir. */
+    @Test
+    fun `P1 si la confirmacion se queda sin respuesta, al volver la red se confirma y no sale otro papel`() {
+        for (falla in listOf(Red.SIN_INTERNET, Red.ERROR_5XX)) for (vuelve in listOf(660L, 800L)) prueba(Pedido("p1")) { servidor ->
+            val caja = Caja(this, servidor).apply { papel = { red = falla; EstadoDeComanda.Salio }; prende() }
+            val pedido = servidor.pedidos.single()
+            hasta(vuelve)
+            assertEquals("$falla $vuelve", 1, caja.intentos)
+            assertFalse("$falla $vuelve", pedido.impresa)
+            caja.red = Red.BUENA
+            hasta(vuelve + 11)
+            assertTrue("$falla $vuelve", pedido.impresa)
+            hasta(1500)
+            assertEquals("$falla $vuelve", 1, caja.intentos)
+            assertEquals("$falla $vuelve", 1, pedido.reclamos)
+            assertEquals("$falla $vuelve: primero confirma y luego lee", listOf("p1", "p1", LEE), caja.pasos.dropWhile { it == LEE }.take(3))
+            assertEquals("$falla $vuelve", NADA, caja.dicho)
+        }
+    }
+
+    @Test
+    fun `P1 si el SERVIDOR contesta que no, no se insiste, y si la vuelve a pedir se reclama y se confirma sin papel`() {
+        prueba(Pedido("p1")) { servidor ->
+            val caja = Caja(this, servidor).apply { papel = { red = Red.RECHAZO_4XX; EstadoDeComanda.Salio }; prende() }
+            hasta(640)
+            caja.red = Red.BUENA
+            hasta(719)
+            assertEquals("un 4xx es respuesta", 1, caja.confirmaciones)
+            hasta(760)
+            assertTrue(servidor.pedidos.single().impresa)
+            assertEquals(2, servidor.pedidos.single().reclamos)
+            hasta(1500)
+            assertEquals(2, caja.confirmaciones)
+            assertEquals(1, caja.intentos)
+            assertEquals(NADA, caja.dicho)
+        }
+        // La primera sí llegó y sólo se perdió la respuesta: la segunda contesta «ya estaba» (`ok: false`).
+        prueba(Pedido("p1")) { servidor ->
+            val caja = Caja(this, servidor).apply { pierdeLaRespuesta = true; prende() }
+            hasta(640)
+            caja.pierdeLaRespuesta = false
+            hasta(1500)
+            assertEquals(2, caja.confirmaciones)
+            assertEquals(1, caja.intentos)
+        }
+    }
+
+    @Test
+    fun `P1 con el SERVIDOR colgado y varias sin confirmar se espera una sola vez por vuelta`() = prueba(Pedido("p1"), Pedido("p2"), Pedido("p3")) { servidor ->
+        val caja = Caja(this, servidor).apply { confirma = false; prende() }
+        hasta(655)
+        assertEquals(3, caja.intentos)
+        caja.red = Red.COLGADO
+        caja.pasos.clear()
+        hasta(900)
+        assertTrue("${caja.pasos}", caja.confirmaciones > 3 && caja.pasos.zipWithNext().none { (a, b) -> a != LEE && b != LEE })
+        caja.red = Red.BUENA
+        caja.confirma = true
+        hasta(960)
+        assertTrue(servidor.pedidos.all { it.impresa })
+        assertTrue("al contestar van todas en la misma vuelta: ${caja.pasos}", listOf("p1", "p2", "p3", LEE) in caja.pasos.windowed(4))
+        hasta(1500)
+        assertEquals(3, caja.intentos)
+    }
+
+    @Test
+    fun `P1 en otra sucursal no se confirman las de la primera, y al volver si`() {
+        for (aMediaImpresion in listOf(true, false)) prueba(Pedido("p1")) { servidor ->
+            val caja = Caja(this, servidor).apply { papel = { if (aMediaImpresion) venue = "v2" else red = Red.SIN_INTERNET; EstadoDeComanda.Salio }; prende() }
+            hasta(636)
+            caja.venue = "v2"
+            caja.red = Red.BUENA
+            val antes = caja.confirmaciones
+            hasta(900)
+            assertEquals("a media impresión: $aMediaImpresion", antes, caja.confirmaciones)
+            caja.venue = "v1"
+            hasta(940)
+            assertTrue("a media impresión: $aMediaImpresion", servidor.pedidos.single().impresa)
+            hasta(1500)
+            assertEquals("a media impresión: $aMediaImpresion", 1, caja.intentos)
+            assertEquals("a media impresión: $aMediaImpresion", NADA, caja.dicho)
+        }
+    }
+
+    @Test
+    fun `P1 Reimprimir a mano sigue sacando papel, sin reclamar ni confirmar`() = prueba(Pedido("p1")) { servidor ->
+        val caja = Caja(this, servidor).apply { prende() }
+        hasta(640)
+        backgroundScope.launch { caja.impresion.reimprimir(servidor.fila(servidor.pedidos.single())) }
+        hasta(1500)
+        assertEquals(2, caja.intentos)
+        assertEquals(1, caja.confirmaciones)
+        assertEquals(1, servidor.pedidos.single().reclamos)
+    }
+
+    @Test
+    fun `P2 si confirmar truena, la lista se lee igual`() = prueba(Pedido("p1")) { servidor ->
+        val caja = Caja(this, servidor).apply { confirma = false; prende() }
+        hasta(640)
+        caja.truena = true
+        val antes = caja.lecturas
+        hasta(715)
+        assertTrue("${caja.lecturas - antes}", caja.lecturas >= antes + 2)
+    }
+
     private companion object {
         /** El segundo 0, en el reloj del SERVIDOR. */
         val INICIO: Instant = Instant.parse("2026-12-24T14:00:00Z")
         const val SU_HORA = 600_000L
         val NADA = emptyList<String>()
+        const val LEE = "lee"
+
+        /** Lo que se espera a un SERVIDOR que no contesta. */
+        const val PLAZO = 15_000L
+        val SIN_RESPUESTA = setOf(Red.SIN_INTERNET, Red.ERROR_5XX, Red.COLGADO)
         val DUENO = mockk<LifecycleOwner>(relaxed = true)
         val SIN_PAPEL: (String) -> EstadoDeComanda = { EstadoDeComanda.NoSalio(listOf("Cocina"), "sin papel", it) }
 

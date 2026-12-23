@@ -592,17 +592,28 @@ class OnlineOrdersRepository @Inject constructor(
             .onFailure { Log.d(TAG, "Pedido $orderId no leído: ${it.message}") }
     }
 
-    /** `true` = quedó sellada. `false` = ya estaba sellada o este aparato perdió el reclamo (NO significa «reimprime»). */
-    suspend fun confirmPrint(orderId: String, deviceId: String, autorizacion: String? = null): Boolean =
-        confirmarComanda(orderId, deviceId, autorizacion) == ConfirmacionDeComanda.CONFIRMADA
+    /**
+     * `true` = quedó sellada. `false` = el SERVIDOR contestó que no: ya estaba sellada, este aparato perdió el reclamo o un 4xx (NO significa
+     * «reimprime»). `null` = no contestó (sin red o 5xx): se puede volver a confirmar (hz:a5bfc2b4:D1).
+     */
+    suspend fun confirmPrint(orderId: String, deviceId: String, autorizacion: String? = null): Boolean? =
+        when (confirmarComanda(orderId, deviceId, autorizacion)) {
+            ConfirmacionDeComanda.CONFIRMADA -> true
+            ConfirmacionDeComanda.NO_QUEDO, ConfirmacionDeComanda.PIN_NO_SIRVE -> false
+            ConfirmacionDeComanda.SIN_CONFIRMAR -> null
+        }
 
     /** Permisos 4e-1 (hz:1c2e2347:D7): [confirmPrint] que además distingue el PIN que ya no sirve (la comanda lo olvida). */
     suspend fun confirmarComanda(orderId: String, deviceId: String, autorizacion: String?): ConfirmacionDeComanda {
         val (venueId, token) = sesion() ?: return ConfirmacionDeComanda.SIN_CONFIRMAR
         val r = ejecutar(post(ruta(venueId, "online-orders/$orderId/print/confirm"), token, conAutorizacion(autorizacion), deviceId))
         if (pinNoSirve(r)) return ConfirmacionDeComanda.PIN_NO_SIRVE
-        val ok = r.map { JSONObject(it).optJSONObject("data")?.optBoolean("ok", false) ?: false }.getOrDefault(false)
-        return if (ok) ConfirmacionDeComanda.CONFIRMADA else ConfirmacionDeComanda.SIN_CONFIRMAR
+        val ok = r.mapCatching { JSONObject(it).optJSONObject("data")?.optBoolean("ok", false) ?: false }
+        return when {
+            ok.getOrNull() == true -> ConfirmacionDeComanda.CONFIRMADA
+            ok.isSuccess || (r.exceptionOrNull() as? RechazoException)?.rechazo?.status in 400..499 -> ConfirmacionDeComanda.NO_QUEDO
+            else -> ConfirmacionDeComanda.SIN_CONFIRMAR
+        }
     }
 
     private fun conAutorizacion(autorizacion: String?): JSONObject? = autorizacion?.let { JSONObject().put("autorizacion", it) }

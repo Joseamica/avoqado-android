@@ -315,10 +315,11 @@ data class ReclamoDeImpresion(
 )
 
 /**
- * Permisos 4e-1 (hz:1c2e2347:D7): cómo terminó confirmar una comanda reclamada con el PIN del gerente. [SIN_CONFIRMAR] = no quedó sellada
- * o no se sabe (sin red, 5xx, otro aparato); [PIN_NO_SIRVE] = `403 AUTORIZACION_NO_SIRVE`.
+ * Permisos 4e-1 (hz:1c2e2347:D7): cómo terminó confirmar una comanda reclamada con el PIN del gerente. [NO_QUEDO] = el SERVIDOR contestó que
+ * no (ya estaba sellada, la tiene otro aparato o un 4xx); [SIN_CONFIRMAR] = no contestó (sin red o 5xx); [PIN_NO_SIRVE] =
+ * `403 AUTORIZACION_NO_SIRVE`.
  */
-enum class ConfirmacionDeComanda { CONFIRMADA, SIN_CONFIRMAR, PIN_NO_SIRVE }
+enum class ConfirmacionDeComanda { CONFIRMADA, NO_QUEDO, SIN_CONFIRMAR, PIN_NO_SIRVE }
 
 /**
  * R100/R101 (Codex r2 #3): cómo se veía un folio ANTES de una acción: su sección (`toPay`/`toDeliver`), su estado y lo que falta.

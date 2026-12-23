@@ -79,7 +79,9 @@ class FranjaDeComandaIncompletaTest {
         var avisos by mutableStateOf((1..8).map { aviso("p$it", "W-$it") } + enBarra)
         val cerrados = mutableListOf<String>()
         rule.setContent { FranjaDeComandaIncompleta(avisos, true, {}, { id -> cerrados += id; avisos = avisos.filterNot { it.pedido.orderId == id } }) }
-        rule.onNodeWithText("8 comandas no salieron en esta caja: prepáralas o avísale a quien las prepara (1 de 2)").assertExists()
+        rule.onNodeWithText(
+            "Las comandas de los pedidos W-1, W-2, W-3, W-4, W-5 y 3 más no salieron en esta caja: prepáralas o avísale a quien las prepara (1 de 2)",
+        ).assertExists()
         rule.onNodeWithText("Reimprimir").assertDoesNotExist()
         rule.onNodeWithText("Entendido").performClick()
         assertEquals((1..8).map { "p$it" }, cerrados)
@@ -88,26 +90,36 @@ class FranjaDeComandaIncompletaTest {
         rule.runOnIdle { avisos = listOf(enBarra, aviso("p1", "W-1"), aviso("p2", "W-2")) }
         rule.onNodeWithText("El pedido #W-20 no salió en Barra. Revisa la impresora. (1 de 2)").assertExists()
         rule.onNodeWithText("Entendido").performClick()
-        rule.onNodeWithText("2 comandas no salieron en esta caja: prepáralas o avísale a quien las prepara").assertExists()
+        rule.onNodeWithText("Las comandas de los pedidos W-1 y W-2 no salieron en esta caja: prepáralas o avísale a quien las prepara").assertExists()
     }
 
-    /** La franja tiene tope de 4 renglones y qué hacer va al final: con la letra grande de Android (1.3) no se corta. */
+    /** hz:a5bfc2b4:D1: dice CUÁLES, que en «Por entregar» nada las distingue. Crece lo que haga falta: ningún folio cortado, ni con la letra más grande. */
     @Test
     @Config(qualifiers = "w360dp-h640dp-xhdpi")
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun `P2 en un telefono con letra grande se lee completo`() {
-        val enBarra = aviso("b1", "W8MMW", "Barra")
-        var avisos by mutableStateOf(listOf(aviso("p1", "W4K7M"), enBarra))
+    fun `P1 dice los folios hasta seis, y con mas los primeros cinco y cuantas mas, sin cortarse en un telefono`() {
+        val folios = listOf("WDY2C", "W6QYG", "WFEGW", "W4K7M", "W8MMW", "WMWM2", "W3HJK", "W9PQR", "WTUVX", "W2ABC")
+        val enBarra = aviso("b1", "WBARR", "Barra")
+        var avisos by mutableStateOf(emptyList<ComandaIncompleta>())
+        var letra by mutableStateOf(1f)
         rule.setContent {
-            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 1.3f)) {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = letra)) {
                 AvoqadoTheme { FranjaDeComandaIncompleta(avisos, true, {}, {}) }
             }
         }
-        for (principio in listOf("La comanda del pedido W4K7M", "12 comandas no salieron")) {
-            val texto = mutableListOf<TextLayoutResult>()
-            rule.onNodeWithText(principio, substring = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(texto) }
-            assertFalse("$principio: ${texto.single().lineCount} renglones", texto.single().hasVisualOverflow)
-            rule.runOnIdle { avisos = (1..12).map { aviso("p$it", "W$it") } + enBarra }
+        val dice = mapOf(
+            1 to "La comanda del pedido WDY2C no salió en esta caja: prepáralo o avísale a quien lo prepara",
+            2 to "Las comandas de los pedidos WDY2C y W6QYG no salieron en esta caja: prepáralas o avísale a quien las prepara",
+            3 to "Las comandas de los pedidos WDY2C, W6QYG y WFEGW no salieron en esta caja: prepáralas o avísale a quien las prepara",
+            6 to "Las comandas de los pedidos WDY2C, W6QYG, WFEGW, W4K7M, W8MMW y WMWM2 no salieron en esta caja: prepáralas o avísale a quien las prepara",
+            7 to "Las comandas de los pedidos WDY2C, W6QYG, WFEGW, W4K7M, W8MMW y 2 más no salieron en esta caja: prepáralas o avísale a quien las prepara",
+            10 to "Las comandas de los pedidos WDY2C, W6QYG, WFEGW, W4K7M, W8MMW y 5 más no salieron en esta caja: prepáralas o avísale a quien las prepara",
+        )
+        for ((cuantas, texto) in dice) for (tamano in listOf(1f, 1.3f, 2f)) {
+            rule.runOnIdle { avisos = folios.take(cuantas).mapIndexed { i, folio -> aviso("p$i", folio) } + enBarra; letra = tamano }
+            val medido = mutableListOf<TextLayoutResult>()
+            rule.onNodeWithText("$texto (1 de 2)").performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(medido) }
+            assertFalse("$cuantas con letra $tamano: ${medido.single().lineCount} renglones", medido.single().hasVisualOverflow)
         }
     }
 

@@ -47,6 +47,10 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 private const val TAG = "🛎 PedidosEnLinea-Vigilante"
 
+/** El deviceId del outbox, NO uno nuevo (regla de offline-first): sin él no se reclama ni se confirma nada. */
+private fun deviceIdDe(outbox: Provider<SyncOutbox>): String? =
+    try { outbox.get().deviceId } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
+
 /**
  * D661: los pagados en línea que AVISAN: los que suenan y los que dice la banda propia (Ruling 19). Sólo los de una lectura EN VIVO de
  * esta vuelta al frente ([enVivo]) y sin los que otra caja está cobrando. Una sola regla para el sonido y la banda. PURA.
@@ -112,6 +116,8 @@ class VigilanteDePedidosEnLinea internal constructor(
     private val leerPedido: suspend (orderId: String) -> Result<OnlineOrder> = { Result.failure(IllegalStateException("sin lector")) },
     /** D661: saca la comanda (reclamo + papel + confirmación, `ImpresionDePedidoEnLinea`). */
     private val imprimirComanda: suspend (OnlineOrder) -> Unit = {},
+    /** hz:a5bfc2b4:D1: confirma otra vez las que ya salieron aquí y no tuvieron respuesta (`ImpresionDePedidoEnLinea.confirmarLoQueYaSalio`). */
+    private val confirmarLoQueYaSalio: suspend () -> Unit = {},
     /**
      * D661 (revisión del PR #308, Important #2): ¿este aparato podría sacar la comanda de ESE pedido? Se pregunta ANTES de leerlo del
      * servidor y sin red (`ImpresionDePedidoEnLinea.puedeIntentar`): un aparato sin impresora de cocina no lee ningún pedido.
@@ -172,11 +178,8 @@ class VigilanteDePedidosEnLinea internal constructor(
                 .associate { it.orderId!! to (it.amountCents ?: 0).toLong() }
         },
         leerPedido = { orderId -> repositorio.pedidoEnLinea(orderId) },
-        // El deviceId del outbox, NO uno nuevo (regla de offline-first): sin él no se reclama nada.
-        imprimirComanda = { pedido ->
-            val deviceId = try { syncOutbox.get().deviceId } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
-            if (deviceId != null) impresion.imprimirSiToca(pedido, deviceId)
-        },
+        imprimirComanda = { pedido -> deviceIdDe(syncOutbox)?.let { impresion.imprimirSiToca(pedido, it) } },
+        confirmarLoQueYaSalio = { deviceIdDe(syncOutbox)?.let { impresion.confirmarLoQueYaSalio(it) } },
         puedeImprimirComanda = impresion::puedeIntentar,
         descansarComanda = impresion::descansar,
         retirarAvisosDeOtrasSucursales = impresion::retirarAvisosDeOtrasSucursales,
@@ -537,6 +540,14 @@ class VigilanteDePedidosEnLinea internal constructor(
         if (venueDeLasTarjetas != null && venueDeLasTarjetas != venue) {
             olvidarTarjetas()
             actualizarAbiertos()
+        }
+        // hz:a5bfc2b4:D1: antes de leer, para que la lista ya no pida lo que salió aquí y el SERVIDOR no supo.
+        try {
+            confirmarLoQueYaSalio()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.d(TAG, "Comanda sin confirmar: ${e.message}")
         }
         // Ruling 93: el anuncio se decide al ARMAR la petición (ya con el candado de la página 1), con el foco de ese instante: una caja que se
         // volvió a tapar mientras esperaba la lectura de la bandeja ya no se anuncia. La marca del compás guarda lo que de verdad se mandó.
