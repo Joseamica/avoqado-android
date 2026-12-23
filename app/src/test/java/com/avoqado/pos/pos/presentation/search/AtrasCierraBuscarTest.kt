@@ -14,11 +14,13 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.Lifecycle
 import androidx.navigation.NavHostController
@@ -38,6 +40,7 @@ import com.avoqado.pos.pos.presentation.product.CreateProductView
 import com.avoqado.pos.pos.presentation.product.variantes.Familia
 import com.avoqado.pos.pos.presentation.product.variantes.ResultadoDeBusqueda
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
@@ -124,7 +127,7 @@ class AtrasCierraBuscarTest {
     /** Como Android: «atrás» es de la ventana de encima (una hoja o un aviso) y, si no hay, de la pantalla. */
     private fun atras() {
         rule.runOnUiThread {
-            val ventana = ShadowDialog.getLatestDialog()?.takeIf { it.isShowing } as ComponentDialog?
+            val ventana = ShadowDialog.getShownDialogs().lastOrNull { it.isShowing } as ComponentDialog?
             (ventana?.onBackPressedDispatcher ?: rule.activity.onBackPressedDispatcher).onBackPressed()
         }
         rule.waitForIdle()
@@ -215,12 +218,17 @@ class AtrasCierraBuscarTest {
         assertEquals(0, alFondo)
     }
 
-    private fun llenar() {
+    /** Llena el alta y toca «Guardar»; el SERVIDOR todavía no contesta. Dentro de una hoja el toque simulado no llega: va por la acción. */
+    private fun guardar() {
         rule.onNode(hasSetTextAction() and hasText("Nombre *")).performTextInput("Agua")
         rule.onNode(hasSetTextAction() and hasText("Precio", substring = true)).performTextInput("20")
-        rule.onNodeWithText("Categoría *").performClick()
-        rule.onNodeWithText("Bebidas").performClick()
+        rule.onNodeWithText("Categoría *").performSemanticsAction(SemanticsActions.OnClick)
+        rule.onNodeWithText("Bebidas").performSemanticsAction(SemanticsActions.OnClick)
         rule.waitForIdle()
+        rule.onNodeWithText("Seleccionar categoría").assertDoesNotExist()
+        rule.onNodeWithText("Guardar").performSemanticsAction(SemanticsActions.OnClick)
+        rule.waitForIdle()
+        coVerify(exactly = 1) { repo.createProduct(any()) }
     }
 
     @Test fun `el selector de categoria se cierra primero`() {
@@ -238,9 +246,7 @@ class AtrasCierraBuscarTest {
     @Test fun `mientras guarda atras no hace nada, y el aviso de error se cierra primero`() {
         montar()
         rule.runOnIdle { creando = true }
-        llenar()
-        rule.onNodeWithText("Guardar").performClick()
-        rule.waitForIdle()
+        guardar()
         atras()
         assertTrue("guardando", creando)
         assertEquals(0, alFondo)
@@ -277,9 +283,7 @@ class AtrasCierraBuscarTest {
         }
         rule.runOnIdle { creando = true }
         rule.onNodeWithText("Crear clase nueva").assertExists()
-        llenar()
-        rule.onNodeWithText("Guardar").performClick()
-        rule.waitForIdle()
+        guardar()
         atras()
         assertTrue("guardando", creando)
         alta.complete(Result.failure(Exception("Sin conexión")))
