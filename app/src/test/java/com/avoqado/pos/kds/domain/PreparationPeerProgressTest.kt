@@ -191,6 +191,16 @@ class PreparationPeerProgressTest {
     }
 
 
+    /** hz:9a3fa1e1:D2: decía «LIBERAR · Postres» sin mesa y cocina tenía que buscar la comanda por folio. */
+    @Test fun `la hoja de liberar y la de urgente dicen la mesa, y sin saberla quedan como antes`() {
+        val config = com.avoqado.pos.printing.routing.PrintConfig()
+        fun tipo(accion: PreparationAction, etiqueta: String?) = preparationDeliveryJob("v1", "staff1", "d1", "a1", listOf(row), accion,
+            1, null, null, config, etiqueta = etiqueta).paper!!.orderType
+        assertEquals("Mesa M4 · LIBERAR · Con el postre", tipo(PreparationAction.RELEASE, "Mesa M4"))
+        assertEquals("Juan · URGENTE · Con el postre", tipo(PreparationAction.URGENT, "Juan"))
+        for (sinSaberla in listOf(null, " ")) assertEquals("LIBERAR · Con el postre", tipo(PreparationAction.RELEASE, sinSaberla))
+    }
+
     @Test fun `D17 la cocina que libera desde su pantalla no manda el papel LIBERAR, la caja si`() {
         val config = com.avoqado.pos.printing.routing.PrintConfig()
         val caja = preparationDeliveryJob("v1", "staff1", "d1", "a1", listOf(row), PreparationAction.RELEASE, 1, null, null, config)
@@ -217,5 +227,47 @@ class PreparationPeerProgressTest {
 
         assertEquals(2, ambosAcusados.projected().preparationRevision)
         assertEquals(PreparationCounts(PENDING = 3), ambosAcusados.projected().preparation)
+    }
+
+    // hz:74e85c6b:D2: el avance pudo llegar antes que la comanda, o en desorden. `conciliar` lo aplica cuando embona y nunca lanza.
+    private fun liberaUno(id: String, revision: Int, antes: PreparationCounts, fase: String = "ACTION") = PreparationPeerProgress(
+        venueId = "v1", deviceId = "d2", staffId = "staff2", deliveryId = "$id:0", intentId = id, phase = fase,
+        action = PreparationAction.RELEASE, quantity = 1,
+        items = listOf(PreparationPeerItem(row.sourceKey!!, row.externalId!!, row.stationId, 2, revision, antes)))
+    private val dosRetenidos = PreparationLocalLine(row.copy(quantity = 2, preparation = PreparationCounts(HELD = 2)))
+    private val primera get() = liberaUno("a", 0, PreparationCounts(HELD = 2))
+    private val segunda get() = liberaUno("b", 1, PreparationCounts(HELD = 1, PENDING = 1))
+
+    @Test fun `conciliar dos liberar en desorden deja las dos liberadas`() {
+        val hecha = conciliar(dosRetenidos, listOf(segunda, primera)).projected()
+        assertEquals(PreparationCounts(PENDING = 2), hecha.preparation); assertEquals(2, hecha.preparationRevision)
+    }
+    @Test fun `conciliar dos veces da lo mismo`() {
+        val una = conciliar(dosRetenidos, listOf(segunda, primera))
+        assertEquals(una, conciliar(una, listOf(segunda, primera)))
+    }
+    @Test fun `conciliar deja esperando el avance adelantado al que le falta su anterior`() {
+        assertEquals(dosRetenidos, conciliar(dosRetenidos, listOf(segunda)))
+    }
+    @Test fun `conciliar salta un avance que contradice el estado y sigue con los demas`() {
+        val contradice = liberaUno("x", 0, PreparationCounts(HELD = 1, PREPARING = 1))
+        assertEquals(PreparationCounts(HELD = 1, PENDING = 1), conciliar(dosRetenidos, listOf(contradice, primera)).projected().preparation)
+    }
+    @Test fun `conciliar quita el efecto de un recibo rechazado y no lo vuelve a poner`() {
+        val con = conciliar(dosRetenidos, listOf(primera))
+        assertEquals(1, con.effects.size)
+        assertEquals(dosRetenidos, conciliar(con, listOf(primera.copy(phase = "REJECTED"))))
+    }
+    @Test fun `conciliar no toca lo que ya trae el SERVIDOR ni los avances de otro producto`() {
+        val yaListo = PreparationLocalLine(dosRetenidos.base.copy(preparationRevision = 5, preparation = PreparationCounts(READY = 2)))
+        assertEquals(yaListo, conciliar(yaListo, listOf(primera, segunda, primera.copy(phase = "ACKED"))))
+        val ajeno = primera.copy(items = primera.items.map { it.copy(externalId = "otro") })
+        assertEquals(dosRetenidos, conciliar(dosRetenidos, listOf(ajeno)))
+    }
+    @Test fun `conciliar con una linea cuya proyeccion no cuadra la regresa igual`() {
+        val rota = dosRetenidos.copy(effects = listOf(PreparationEffect("z", 3, PreparationAction.RELEASE, 1)))
+        assertEquals(rota, conciliar(rota, listOf(primera)))
+        assertEquals("y si lo que sobraba era lo rechazado, vuelve a cuadrar", dosRetenidos,
+            conciliar(rota, listOf(liberaUno("z", 3, PreparationCounts(HELD = 2), fase = "REJECTED"))))
     }
 }

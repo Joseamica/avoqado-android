@@ -178,4 +178,41 @@ class KdsTicketsLocalesStoreTest {
         store.retirarPendientes(listOf("sale:a:st-barra"))
         store.quitarLista("sale:a:st-barra")
     }
+
+    // MARK: - hz:74e85c6b:D2, la comanda que llega tarde
+
+    private suspend fun guardada(comanda: KdsComanda, ahora: Long): KdsTicketLocalEntity {
+        val fila = slot<KdsTicketLocalEntity>()
+        coEvery { dao.unir(capture(fila), any()) } returns true
+        assertTrue(store.unir(comanda, ahora))
+        return fila.captured
+    }
+    private suspend fun enElTablero(fila: KdsTicketLocalEntity) = run {
+        every { dao.deLaEstacion("v1", "st-barra") } returns flowOf(listOf(fila))
+        store.deLaEstacion("v1", "st-barra").first().single()
+    }
+
+    @Test
+    fun `una tardia nace con la hora en que se mando, sin depender del reloj de la caja`() = runTest {
+        assertEquals(7 * HORA, guardada(comanda.copy(haceMillis = 3 * HORA), ahora = 10 * HORA).recibidaEnMillis)
+    }
+
+    @Test
+    fun `una hora imposible se acota - ni en el futuro ni de hace mas de 8 h`() = runTest {
+        assertEquals(10 * HORA, guardada(comanda.copy(haceMillis = -5), ahora = 10 * HORA).recibidaEnMillis)
+        assertEquals(2 * HORA, guardada(comanda.copy(haceMillis = 30 * HORA), ahora = 10 * HORA).recibidaEnMillis)
+    }
+
+    @Test
+    fun `la marca de tardia la pone la pantalla, no el mensaje, y llega al tablero con su revision`() = runTest {
+        val mentirosa = comanda.copy(items = comanda.items.map { it.copy(tardia = true) })
+        assertFalse(enElTablero(guardada(mentirosa, 100)).items.single().tardia)
+
+        val tarde = comanda.copy(haceMillis = 60_000, items = comanda.items.map { it.copy(preparationRevision = 2) })
+        val renglon = enElTablero(guardada(tarde, 100)).items.single()
+        assertTrue(renglon.tardia)
+        assertEquals(2, renglon.preparationRevision)
+    }
+
+    private companion object { const val HORA = 3_600_000L }
 }

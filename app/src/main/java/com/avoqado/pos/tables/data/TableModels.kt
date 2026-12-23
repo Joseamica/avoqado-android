@@ -265,6 +265,9 @@ data class AddOrderItemRequest(
     val productId: String? = null,
     val promotionRef: com.avoqado.pos.payment.data.model.PromotionRefRequest? = null,
     val quantity: Int,
+    /** hz:a9657299:D1: los kilos de una pieza por peso (con `quantity = 1`). Null = la llave NO viaja, como en [modifierNotes]. */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val weightQuantity: Double? = null,
     val notes: String? = null,
     /** Modifier ids picked with the normal product detail panel. */
     val modifierIds: List<String>? = null,

@@ -30,6 +30,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,11 +38,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.avoqado.pos.articles.data.ResultadoDeCanje
 import com.avoqado.pos.articles.data.model.CreditBalanceItem
 import com.avoqado.pos.articles.data.model.CreditPack
 import com.avoqado.pos.articles.data.model.textoDelSaldo
 import com.avoqado.pos.customers.data.model.Customer
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import kotlinx.coroutines.delay
+
+private const val DOBLE_TOQUE_MS = 500L
 
 /** hz:1f4cd856:D2: no se pudo leer ≠ no tiene. Vale para sin red y para un error del SERVIDOR: la carga no los distingue. */
 internal const val PAQUETES_SIN_LEER = "No se pudieron cargar sus paquetes. Puede que sí tenga: revisa la conexión y toca «Reintentar»."
@@ -139,7 +144,10 @@ fun CustomerCreditsSection(
                                 RedeemChip(
                                     enabled = canRedeem && item.remainingQuantity > 0 && busyId == null,
                                     busy = busyId == item.id,
-                                    onClick = { showRedeemConfirm = item },
+                                    onClick = {
+                                        viewModel.abrirCanje()
+                                        showRedeemConfirm = item
+                                    },
                                 )
                             }
                         }
@@ -150,14 +158,7 @@ fun CustomerCreditsSection(
     }
 
     showRedeemConfirm?.let { item ->
-        ConfirmarCanjeDialog(
-            item = item,
-            onDismiss = { showRedeemConfirm = null },
-            onConfirm = {
-                viewModel.redeem(item.id, customer.id)
-                showRedeemConfirm = null
-            },
-        )
+        ConfirmarCanjeDialog(item, viewModel, customer.id, onDismiss = { showRedeemConfirm = null })
     }
 
     if (showSell) {
@@ -169,16 +170,78 @@ fun CustomerCreditsSection(
     }
 }
 
-/** La confirmación antes de registrar un uso. La usan la ficha del cliente y la tarjeta «Membresías» del carrito (D687). */
+/**
+ * La confirmación antes de registrar un uso. La usan la ficha del cliente y la tarjeta «Membresías» del carrito (D687); antes de abrirla,
+ * `viewModel.abrirCanje()`.
+ *
+ * hz:16b4e757:D3: se queda abierta hasta saber cómo terminó. Antes se cerraba al tocar, y si la respuesta se perdía nadie se enteraba: el
+ * saldo se veía igual y se volvía a canjear.
+ */
 @Composable
-internal fun ConfirmarCanjeDialog(item: CreditBalanceItem, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+internal fun ConfirmarCanjeDialog(item: CreditBalanceItem, viewModel: CustomerCreditsViewModel, customerId: String, onDismiss: () -> Unit) {
+    val enviando by viewModel.busyBalanceId.collectAsStateWithLifecycle()
+    val resultado by viewModel.ultimoCanje.collectAsStateWithLifecycle()
+
+    (resultado as? ResultadoDeCanje.Repetido)?.let { ya ->
+        // Sale donde estaba «Canjear»: el segundo toque de un doble toque no la contesta. El medio segundo corre desde que SE VE, no desde que
+        // llegó la respuesta: una PC lenta tarda más que eso en pintarla.
+        var contestable by remember(ya) { mutableStateOf(false) }
+        LaunchedEffect(ya) {
+            withFrameNanos { }
+            delay(DOBLE_TOQUE_MS)
+            contestable = true
+        }
+        val contestar = { hacer: () -> Unit -> if (contestable) hacer() }
+        AvoqadoDialog(
+            title = "¿Es otro?",
+            description = ya.texto,
+            onDismiss = { contestar(onDismiss) },
+            actionButton = {
+                Column {
+                    PrimaryButton(
+                        text = "Sí, canjear otro",
+                        onClick = { contestar { viewModel.siEsOtro(ya, item.id, customerId, onHecho = onDismiss) } },
+                        fullWidth = true,
+                    )
+                    TextButton(onClick = { contestar(onDismiss) }, modifier = Modifier.fillMaxWidth()) { Text("No, ya quedó") }
+                }
+            },
+            content = {},
+        )
+        return
+    }
+
     AvoqadoDialog(
         title = "Canjear crédito",
-        description = if (item.unlimited) "Se registrará 1 uso del Ilimitado de ${item.productName}. Esta acción no se puede deshacer."
-        else "Se descontará 1 de ${item.productName}. Esta acción no se puede deshacer.",
-        onDismiss = onDismiss,
-        actionButton = { PrimaryButton(text = "Canjear", onClick = onConfirm) },
-        content = {},
+        description = when {
+            // En la duda pudo ya descontarse, y junto a un «no» se contradice.
+            resultado != null && resultado != ResultadoDeCanje.SinRed -> null
+            item.unlimited -> "Se registrará 1 uso del Ilimitado de ${item.productName}. Esta acción no se puede deshacer."
+            else -> "Se descontará 1 de ${item.productName}. Esta acción no se puede deshacer."
+        },
+        onDismiss = { if (enviando == null) onDismiss() },
+        actionButton = {
+            PrimaryButton(
+                text = "Canjear",
+                isLoading = enviando != null,
+                onClick = { viewModel.redeem(item.id, customerId, onHecho = onDismiss) },
+            )
+        },
+        content = {
+            val rechazo = (resultado as? ResultadoDeCanje.Error)?.mensaje
+            val aviso = when (resultado) {
+                ResultadoDeCanje.SinConfirmar -> CANJE_SIN_CONFIRMAR
+                ResultadoDeCanje.SinRed -> CANJE_SIN_RED
+                else -> rechazo
+            }
+            if (aviso != null) {
+                Text(
+                    text = aviso,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (rechazo != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                )
+            }
+        },
     )
 }
 

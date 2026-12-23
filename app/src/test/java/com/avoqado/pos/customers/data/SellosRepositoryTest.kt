@@ -132,7 +132,7 @@ class SellosRepositoryTest {
     @Test
     fun `P1 el segundo contesta que cambio - Cambio, nunca Hecho`() = runTest {
         server.enqueue(seCorta)
-        server.enqueue(MockResponse().setResponseCode(409).setBody("""{"code":"STAMPS_CHANGED","details":{"stampsEarned":6}}"""))
+        server.enqueue(MockResponse().setResponseCode(409).setBody("""{"message":"Los sellos de este cliente cambiaron mientras tanto","code":"STAMPS_CHANGED","details":{"stampsEarned":6}}"""))
         assertEquals(ResultadoDeAjuste.Cambio(6), repo.ajustar("c1", 8, "Migracion de sellos", vista))
     }
 }

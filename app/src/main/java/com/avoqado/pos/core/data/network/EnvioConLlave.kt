@@ -26,8 +26,10 @@ import javax.net.ssl.SSLPeerUnverifiedException
  * la venta de otra caja). Se repite sola una vez, salvo que ya se haya esperado el plazo completo, y esa repetición nunca abre el
  * teclado del gerente: nadie la tocó, y su formulario pudo cerrarse. Si sigue en duda, [Desenlace.SinConfirmar] y la llave se queda
  * para el siguiente «Guardar» con lo mismo. Sólo en memoria: si la app muere, el formulario también.
+ *
+ * @param vigenciaNanos cuánto vale la llave de algo que quedó en duda.
  */
-class EnvioConLlave(private val client: OkHttpClient) {
+class EnvioConLlave(private val client: OkHttpClient, private val vigenciaNanos: Long = DIEZ_MINUTOS) {
     sealed interface Desenlace {
         /** El SERVIDOR contestó, y eso es lo que pasó. */
         data class Respondio(val codigo: Int, val cuerpo: String) : Desenlace
@@ -58,7 +60,7 @@ class EnvioConLlave(private val client: OkHttpClient) {
         val firma = "$url\n$json"
         val nuevo = Intento(UUID.randomUUID().toString(), reloj())
         // ponytail: una llave en duda vale 10 min; después, el único del SERVIDOR (teléfono, versión de la tarjeta) dice la verdad.
-        abiertos.entries.removeAll { nuevo.desdeNanos - it.value.desdeNanos >= VIGENCIA_NANOS }
+        abiertos.entries.removeAll { nuevo.desdeNanos - it.value.desdeNanos >= vigenciaNanos }
         val intento = abiertos.putIfAbsent(firma, nuevo) ?: nuevo
         val peticion = Request.Builder().url(url).apply(cabeceras)
             .header("Idempotency-Key", intento.llave)
@@ -81,12 +83,13 @@ class EnvioConLlave(private val client: OkHttpClient) {
                     codigo == 408 || codigo >= 500 -> true
                     codigo in 200..299 -> !confirma(cuerpo)
                     // La primera con esta llave sigue en el SERVIDOR.
-                    codigo == 409 -> "IDEMPOTENCY_IN_FLIGHT" in cuerpo
+                    "IDEMPOTENCY_IN_FLIGHT" in cuerpo -> true
                     // Se contestan antes de mirar la llave: no dicen nada del envío anterior.
                     codigo == 401 || codigo == 429 -> pudoLlegar
-                    // El de un intermediario tampoco. Y el nuestro a la repetición sola: el siguiente «Guardar» sí pide el PIN.
-                    codigo == 403 -> pudoLlegar && (sola || !RespuestaProhibida.esDenegacionPropia(cuerpo))
-                    else -> false
+                    // Nuestro 403 a la repetición sola: el siguiente «Guardar» sí pide el PIN.
+                    codigo == 403 && sola -> pudoLlegar
+                    // El «no» de un intermediario, con el código que sea, tampoco dice nada.
+                    else -> pudoLlegar && !RespuestaProhibida.esDenegacionPropia(cuerpo)
                 }
                 if (!duda) {
                     abiertos.remove(firma, intento)
@@ -108,7 +111,7 @@ class EnvioConLlave(private val client: OkHttpClient) {
 
     private companion object {
         const val ESPERA_MS = 1_000L
-        const val VIGENCIA_NANOS = 10 * 60_000_000_000L
+        const val DIEZ_MINUTOS = 10 * 60_000_000_000L
     }
 }
 

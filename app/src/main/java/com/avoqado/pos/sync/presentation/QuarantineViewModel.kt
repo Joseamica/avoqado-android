@@ -653,6 +653,7 @@ class QuarantineViewModel @Inject constructor(
         "ASSIGN_ORDER" -> "Asignar mesero"
         "CLEAR_TABLE" -> "Liberar mesa"
         "KDS_TICKET_MARK" -> "Marca de comanda en papel"
+        "KDS_ITEM_PROGRESS" -> "Avance de cocina"
         else -> type
     }
 
