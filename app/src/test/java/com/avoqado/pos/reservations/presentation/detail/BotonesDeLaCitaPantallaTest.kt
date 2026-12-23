@@ -1,5 +1,6 @@
 package com.avoqado.pos.reservations.presentation.detail
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -192,12 +193,13 @@ class BotonesDeLaCitaPantallaTest {
         assertEnGrisYLuegoNo(seVa = GUARDANDO, quedan = confirmada)
     }
 
-    /** El dedo se queda puesto en «Guardando…» y se levanta cuando ahí ya está «Check-in», encendido. */
+    /** El dedo se queda puesto en la orilla de «Guardando…» y se levanta cuando ahí ya está «Check-in», encendido. En una sola fila: se recorren. */
     @Test
+    @Config(qualifiers = "w1280dp-h800dp-land-mdpi")
     fun `un dedo que se queda puesto no aprieta el boton que llego a su lugar`() {
         pintar()
         estado.update { it.copy(pendingAction = ReservationAction.CONFIRM) }
-        val dedo = rule.onNodeWithText(GUARDANDO).fetchSemanticsNode().boundsInRoot.center
+        val dedo = rule.onNodeWithText(GUARDANDO).fetchSemanticsNode().boundsInRoot.centerRight - Offset(8f, 0f)
         rule.onRoot().performTouchInput { down(dedo) }
 
         estado.update { it.copy(pendingAction = null, reservation = cita.copy(status = ReservationStatus.CONFIRMED)) }
