@@ -20,6 +20,7 @@ import com.avoqado.pos.printing.data.UNROUTED_STATION_LABEL
 import com.avoqado.pos.printing.data.esImpresoraDeLaCaja
 import com.avoqado.pos.printing.data.model.MARCA_NEGRITA_ENCABEZADO
 import com.avoqado.pos.printing.data.model.PrinterRole
+import com.avoqado.pos.printing.routing.KitchenDeliveryPolicy
 import com.avoqado.pos.printing.routing.PrintConfig
 import com.avoqado.pos.printing.routing.PrintConfigRepository
 import com.avoqado.pos.printing.routing.PrintRoutingMapper
@@ -98,10 +99,11 @@ fun saleEnPantalla(pedido: OnlineOrder, config: PrintConfig): Boolean {
 }
 
 /**
- * hz:a5bfc2b4:D1: ¿lo de esa estación se espera en papel? No, si «No lleva comanda» o si tiene pantalla de cocina. Lo que no tiene estación, sí. PURA.
+ * hz:a5bfc2b4:D1: ¿lo de esa estación se espera en papel? No, si «No lleva comanda» o si es «sólo pantalla». A una con impresora se le debe su hoja
+ * aunque también tenga pantalla, y a lo que no tiene estación, igual. PURA.
  */
 fun llevaPapel(stationId: String?, config: PrintConfig): Boolean =
-    !PrintRoutingMapper.esSinComanda(stationId, config) && config.stations.none { it.id == stationId && it.active && it.hasKitchenDisplay }
+    !PrintRoutingMapper.esSinComanda(stationId, config) && config.stations.none { it.id == stationId && KitchenDeliveryPolicy.esSoloPantalla(it) }
 
 /**
  * hz:d97109a2:D7: [pedido] salió en una impresora de cocina de esta caja y no en [faltan]. Lo enseña `BannerDeComandaIncompleta`.
@@ -376,10 +378,10 @@ class ImpresionDePedidoEnLinea internal constructor(
             if (orderId in pendientes) {
                 val desde = vigilada.pedidaDesde ?: ahora.also { vigilada.pedidaDesde = it }
                 val yaEsHora = vigilada.adelantadaAqui || vigilada.debioSalir.let { it != null && ahora - it >= ESPERA_TRAS_SU_HORA_MS }
-                // La reclamó otra caja, tampoco le salió, y el SERVIDOR la vuelve a pedir: su aviso regresa.
-                if (vigilada.aMedias != null) avisar(vigilada)
                 // Con red la pantalla de cocina ya la recibió: el aviso que salió sin red también se va.
-                else if (enPantalla(vigilada.aviso.pedido)) esconder(orderId)
+                if (enPantalla(vigilada.aviso.pedido)) esconder(orderId)
+                // La reclamó otra caja, tampoco le salió, y el SERVIDOR la vuelve a pedir: su aviso regresa.
+                else if (vigilada.aMedias != null) avisar(vigilada)
                 else if (yaEsHora && ahora - desde >= ESPERA_A_OTRA_CAJA_MS) avisar(vigilada)
             } else if (vigilada.reclamadaEn.let { it == null || ahora - it >= VIDA_DEL_RECLAMO_MS }) {
                 esconder(orderId)
@@ -690,8 +692,9 @@ class ImpresionDePedidoEnLinea internal constructor(
             noSalio.trabajo?.planes?.all { plan -> esImpresoraDeLaCaja(plan.stationId) } == true -> ResultadoImpresion.Parcial(noSalio.estaciones)
             else -> return ResultadoImpresion.NoSalio
         }
-        // Un aviso por pedido, con lo que dijo la ÚLTIMA impresión (la bandeja dice lo mismo).
-        _incompletas.update { lista -> lista.filterNot { it.pedido.orderId == order.orderId } + ComandaIncompleta(order, sucursal, parcial.faltan) }
+        // Un aviso por pedido, con lo que dijo la ÚLTIMA impresión (la bandeja dice lo mismo). La hoja de otra caja que la cocina ya ve, no se avisa.
+        val aviso = ComandaIncompleta(order, sucursal, parcial.faltan).takeUnless { parcial.enOtraCaja && enPantalla(order) }
+        _incompletas.update { lista -> lista.filterNot { it.pedido.orderId == order.orderId } + listOfNotNull(aviso) }
         return parcial
     }
 }

@@ -48,8 +48,8 @@ import org.junit.Before
 import org.junit.Test
 
 /**
- * hz:a5bfc2b4:D1: un pedido en línea con productos de una estación sin impresora en esta caja. Lo que no lleva papel («No lleva comanda» o con
- * pantalla) no deja la comanda como «no salió»; lo que sí lleva se avisa, y su hoja sale UNA vez. Todo es de verdad menos el SERVIDOR y las
+ * hz:a5bfc2b4:D1: un pedido en línea con productos de una estación sin impresora en esta caja. Lo que no lleva papel («No lleva comanda» o «sólo
+ * pantalla») no deja la comanda como «no salió»; lo que sí lleva se avisa, y su hoja sale UNA vez. Todo es de verdad menos el SERVIDOR y las
  * impresoras: la caja no tiene ninguna guardada y «Shakes» es de red, del panel.
  */
 class EstacionSinImpresoraTest {
@@ -72,10 +72,13 @@ class EstacionSinImpresoraTest {
     /** Su impresora es la USB de otra caja: aquí el panel no trae a dónde mandarle. */
     private val barra = StationInfo("st-barra", "Barra")
 
+    /** Con pantalla y, además, la impresora integrada de otra caja: la cocina ya la ve y su hoja se debe igual. */
+    private val barraConPantalla = StationInfo("st-barra-3", "Barra", printerId = "pr-integrada", hasKitchenDisplay = true)
+
     /** Cada producto va a la estación de su categoría, que se llama igual que la estación. */
     private fun conEstaciones(vararg estaciones: StationInfo) {
         val config = PrintConfig(
-            printers = listOf(PrinterInfo("pr-shakes", "Shakes", "NETWORK", "10.0.0.5:9100")),
+            printers = listOf(PrinterInfo("pr-shakes", "Shakes", "NETWORK", "10.0.0.5:9100"), PrinterInfo("pr-integrada", "Integrada", "POS_INTERNAL")),
             stations = estaciones.toList(), categoryRouting = estaciones.map { CategoryRoute("de-${it.id}", it.id) },
         )
         every { configuracion.getCurrentConfig() } returns config
@@ -90,6 +93,7 @@ class EstacionSinImpresoraTest {
         every { impresoras.savedPrinters } returns MutableStateFlow(emptyList())
         every { impresoras.getPrinters(any()) } returns emptyList()
         every { impresoras.getDefaultPrinter(any()) } returns null
+        coEvery { impresoras.internalPrinterForRouting() } returns null
         coEvery { impresoras.printKitchenTicket(any(), any()) } coAnswers {
             val nombre = secondArg<SavedPrinter>().name
             if (nombre in apagadas) throw IOException("no contesta")
@@ -148,6 +152,35 @@ class EstacionSinImpresoraTest {
         assertTrue(avisos().isEmpty())
         confirmadas(1)
         assertEquals(ResultadoImpresion.Impresa, enLinea.reimprimir(pedido(shakes, pantalla)))
+    }
+
+    // MARK: - Con pantalla y con impresora: su hoja se debe
+
+    @Test
+    fun `P1 a una con pantalla y la integrada de otra caja se le debe su hoja, y no se avisa porque la cocina ya la ve`() = runTest {
+        conEstaciones(barraConPantalla)
+        for (deSalida in listOf(true, false)) enLinea.imprimirSiToca(pedido(barraConPantalla, id = "p-$deSalida", deSalida = deSalida), "dev-1")
+        reloj += 600_000; enLinea.revisarAdelantados(setOf("p-true"))
+        assertTrue(papel.isEmpty() && avisos().isEmpty())
+        confirmadas(0)
+    }
+
+    @Test
+    fun `P1 si aqui sale una y falta la de otra caja no se confirma, y solo se avisa si alguna no se ve en pantalla`() = runTest {
+        val shakesConPantalla = shakes.copy(hasKitchenDisplay = true)
+        conEstaciones(shakesConPantalla, barraConPantalla)
+        val falta = ResultadoImpresion.Parcial(listOf("Barra"), enOtraCaja = true)
+        for (deSalida in listOf(true, false)) {
+            assertEquals(falta, enLinea.imprimirSiToca(pedido(shakesConPantalla, barraConPantalla, id = "p-$deSalida", deSalida = deSalida), "dev-1"))
+        }
+        repeat(3) { reloj += 180_000; enLinea.revisarAdelantados(setOf("p-true")) }
+        assertEquals(2, papel.size)
+        assertTrue(avisos().isEmpty())
+
+        conEstaciones(shakes, barraConPantalla)
+        assertEquals(falta, enLinea.imprimirSiToca(pedido(shakes, barraConPantalla, id = "p3"), "dev-1"))
+        assertEquals(listOf("W7K3P" to listOf("Barra")), avisos())
+        confirmadas(0)
     }
 
     // MARK: - Falta una que sí lleva papel
