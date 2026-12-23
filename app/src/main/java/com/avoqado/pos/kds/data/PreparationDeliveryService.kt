@@ -392,11 +392,17 @@ class PreparationDeliveryService @Inject constructor(
                                     waitingNow = true
                                     job.copy(paper = pending.copy(planes = result.saltados), paperState = "QUEUED")
                                 }
-                                else -> job.copy(paper = result.trabajo ?: pending.copy(planes = result.saltados.ifEmpty { pending.planes }),
-                                    paperState = "FAILED", esperaPantalla = faltaSuPantalla,
-                                    // Esta tarea se la sigue mandando a su pantalla hasta que la enseñe.
-                                    message = if (faltaSuPantalla) ReintentoDeComanda.CAUSA_SU_PANTALLA
-                                        else result.causa ?: "No salió el ticket de liberación. Avisa a cocina.")
+                                else -> {
+                                    // hz:fb02e3e1:D5: se guarda lo que FALTA, por plan: lo que tronó y lo que no tuvo en qué imprimirse. Con lo
+                                    // saltado sólo por nombre, al salir lo demás se volvía a guardar todo y «Reimprimir» repetía la hoja que ya salió.
+                                    val falta = (result.trabajo?.planes.orEmpty() + result.saltados).distinct().ifEmpty { pending.planes }
+                                    val causa = result.causa ?: "No salió el ticket de liberación. Avisa a cocina."
+                                    job.copy(paper = (result.trabajo ?: pending).copy(planes = falta, saltadas = pending.saltadas),
+                                        paperState = "FAILED", esperaPantalla = faltaSuPantalla,
+                                        // Esta tarea se la sigue mandando a su pantalla hasta que la enseñe.
+                                        message = if (faltaSuPantalla) ReintentoDeComanda.CAUSA_SU_PANTALLA
+                                            else if (falta.size < pending.planes.size) "Falta en ${result.estaciones.joinToString()}. $causa" else causa)
+                                }
                             }
                         }
                         else -> job.copy(paperState = "UNCERTAIN", message = "Revisa si salió el ticket de liberación.")

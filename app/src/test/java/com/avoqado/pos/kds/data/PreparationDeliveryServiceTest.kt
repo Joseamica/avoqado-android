@@ -411,6 +411,39 @@ class PreparationDeliveryServiceTest {
             coVerify(exactly = 1) { f.printer.reintentar(any(), any(), any()) }
         } finally { f.service.stop() }
     }
+    /**
+     * hz:fb02e3e1:D5: la parrilla («p») truena y la barra («s», sólo pantalla) no tiene en qué imprimir. «Reimprimir» saca la de la parrilla;
+     * otro «Reimprimir» sólo puede intentar la de la barra: repetir la de la parrilla es un platillo de más.
+     */
+    @Test fun `Reimprimir no repite la hoja que ya salio y dice que estacion falta`() = runTest {
+        val f = fixture(backgroundScope, screensFromServer = emptySet(), connected = false, stations = dosEstaciones)
+        f.libera(row, row.copy(id = "local:y", sourceKey = "round:r:p", stationId = "p"), en = dosEstaciones)
+        val mandadas = mutableListOf<List<String?>>(); var parrillaTruena = true; var barraConImpresora = false
+        coEvery { f.printer.reintentar(any(), any(), any()) } coAnswers {
+            val hoja = firstArg<TrabajoPendiente>(); mandadas += hoja.planes.map { it.stationId }.sortedBy { it }
+            // Como la de verdad: lo que truena vuelve en `trabajo`; lo que no tiene impresora, en `saltados` (y su nombre en `trabajo.saltadas`).
+            val tronaron = hoja.planes.filter { it.stationId == "p" && parrillaTruena }
+            val saltados = hoja.planes.filter { it.stationId == "s" && !barraConImpresora }
+            val nombres = (tronaron.map { "Parrilla" } + saltados.map { "Cocina" } + hoja.saltadas).distinct()
+            if (nombres.isEmpty()) EstadoDeComanda.Salio
+            else EstadoDeComanda.NoSalio(nombres, if (tronaron.isEmpty()) ReintentoDeComanda.CAUSA_SIN_IMPRESORA else "Sin papel", "24",
+                if (tronaron.isEmpty()) null else hoja.copy(planes = tronaron, saltadas = saltados.map { "Cocina" })).also { it.saltados = saltados }
+        }
+        try {
+            f.service.start("v1"); f.service.pass("v1")
+            assertEquals("FAILED", f.job().paperState)
+            parrillaTruena = false
+            f.service.resolvePaper("v1", "a", true); f.service.pass("v1")
+            assertEquals("la de la barra sigue faltando", "FAILED", f.job().paperState)
+            assertEquals(listOf("s"), f.job().paper!!.planes.map { it.stationId })
+            assertEquals("Falta en Cocina. ${ReintentoDeComanda.CAUSA_SIN_IMPRESORA}", f.job().message)
+            f.service.resolvePaper("v1", "a", true); f.service.pass("v1")
+            assertEquals(listOf(listOf("p", "s"), listOf("p", "s"), listOf("s")), mandadas.map { it.map { id -> id!! } })
+            barraConImpresora = true // le pusieron una: ahora sí hay qué sacar
+            f.service.resolvePaper("v1", "a", true); f.service.pass("v1")
+            assertEquals("DONE", f.job().paperState); assertEquals(listOf("s"), mandadas.last())
+        } finally { f.service.stop() }
+    }
     @Test fun `D2 con internet lo de la pantalla espera el si y no avisa aunque la otra hoja haya salido`() = runTest {
         val f = fixture(backgroundScope, screensFromServer = setOf("s"), stations = dosEstaciones); enDosEstaciones(f)
         try {
