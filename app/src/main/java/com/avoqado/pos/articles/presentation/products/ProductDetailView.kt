@@ -120,6 +120,11 @@ fun ProductDetailView(
         val handle: (Boolean) -> Unit = { ok ->
             if (ok) onDismiss() else saveError = viewModel.errorMessage.value ?: "No se pudo guardar. Intenta de nuevo."
         }
+        // hz:8241b8ca:D2: «1,250» no se puede leer; sin este aviso el costo no se mandaba y decía «¡Producto creado!».
+        if (cost.isNotBlank() && cost.toDoubleOrNull() == null) {
+            saveError = "El costo no es válido: escríbelo sin comas, por ejemplo 1250.50"
+            return
+        }
         if (product == null) {
             viewModel.createProduct(
                 name = name,
