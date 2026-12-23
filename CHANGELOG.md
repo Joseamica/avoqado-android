@@ -10,7 +10,9 @@
   una letra por renglón, las mesas iban de cuatro en cuatro con el número y el importe partidos, y «Pagar $65.00» ocupaba dos renglones.
   Ahora, ahí, el conteo va debajo del título, van tres por renglón y «Pagar» toma el espacio que sobra, también con la letra grande del
   aparato. Dentro de la mesa, «Productos», «Combos y paquetes» y la lupa van en un renglón, y el tiempo se elige abajo del menú sin abrir la
-  cuenta, siempre con el elegido a la vista; un toque en un hueco de la cuenta ya no llega al menú que está debajo. En Android 9 y 10 se quita
+  cuenta, siempre con el elegido a la vista; un toque en un hueco de la cuenta ya no llega al menú que está debajo; y en «Acciones» los botones
+  largos («Volver a imprimir comanda») se leen completos, en dos renglones y del mismo alto que los demás. Las listas de «Dar de cortesía»,
+  «Cortesía en la cuenta» y «Unir cuentas» se deslizan: el sexto motivo salía aplastado, sin su texto. En Android 9 y 10 se quita
   un hueco de 24 dp arriba de toda la app (guardaba lugar para la barra del sistema, que ya va escondida), y en un celular la cámara ya no
   tapa lo de hasta arriba.
   La tableta y WINDOWS se quedan como estaban, menos esto: «Ver cheque», «Seleccionar cheques» y «Un cheque por asiento» dicen «cuenta»;

@@ -460,7 +460,7 @@ fun TablesScreen(
             description = "¿En qué mesa se queda la cuenta? Las otras mesas se liberan y TODOS sus productos pasan a ella, en una sola cuenta.",
             onDismiss = { showBulkUnir = false },
         ) {
-            Column {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                 val seleccion = seleccionDelDialogo
                 // Codex r5 #9: dos «Juan» se distinguen por su lugar y folio, como las tarjetas.
                 val etiquetas = etiquetasParaElegir(seleccion)
@@ -1224,7 +1224,8 @@ internal fun CortesiaDialog(
             )
         },
     ) {
-        Column {
+        // Se desliza: en un teléfono el último motivo quedaba aplastado y no se podía leer (hz:9a3fa1e1:D4).
+        Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
             Text("Motivo", fontWeight = FontWeight.SemiBold)
             reasons.forEach { reason ->
                 Row(

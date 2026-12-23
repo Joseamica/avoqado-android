@@ -1,7 +1,11 @@
 package com.avoqado.pos.tables.presentation
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -12,10 +16,13 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
@@ -46,11 +53,13 @@ class MesasEnPantallaAngostaTest {
     @get:Rule
     val compose = createComposeRule()
 
-    private fun renglonesDe(texto: String): Int {
+    private fun medidaDe(texto: String): TextLayoutResult {
         val medidas = mutableListOf<TextLayoutResult>()
         compose.onNodeWithText(texto, useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(medidas) }
-        return medidas.single().lineCount
+        return medidas.single()
     }
+
+    private fun renglonesDe(texto: String): Int = medidaDe(texto).lineCount
 
     private fun encabezado(seleccionando: Boolean, letra: Float = 1f) = compose.setContent {
         CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, letra)) {
@@ -88,10 +97,37 @@ class MesasEnPantallaAngostaTest {
     fun `con la letra grande del aparato el titulo y Pagar siguen en un renglon`() {
         encabezado(seleccionando = false, letra = 1.3f)
         listOf("Mesas", TEXTO_ABRIR_CUENTA, "Acciones").forEach { assertEquals(it, 1, renglonesDe(it)) }
-        val medidas = mutableListOf<TextLayoutResult>()
-        compose.onNodeWithText("Mesas", useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(medidas) }
-        assertTrue("«Mesas» sale cortado", !medidas.single().hasVisualOverflow)
+        assertTrue("«Mesas» sale cortado", !medidaDe("Mesas").hasVisualOverflow)
     }
+
+    /** N86, 23-dic: «Quitar productos nue…», «Volver a imprimir co…» e «Importe personaliza…». */
+    @Test
+    fun `los botones de Acciones se leen completos y miden lo mismo con uno o dos renglones`() {
+        val textos = listOf("Mover", "Quitar productos nuevos", "Volver a imprimir comanda", "Importe personalizado")
+        compose.setContent {
+            AvoqadoTheme {
+                Column(Modifier.width(164.dp)) { textos.forEach { ActionPill(it, enabled = true, onClick = {}, modifier = Modifier.fillMaxWidth()) } }
+            }
+        }
+        textos.forEach { assertTrue("«$it» sale cortado", !medidaDe(it).hasVisualOverflow) }
+        val altos = textos.map { t -> compose.onNodeWithText(t).getUnclippedBoundsInRoot().let { (it.bottom - it.top).value } }
+        altos.forEach { assertEquals(altos.first(), it, 0.5f) }
+    }
+
+    /** N86, 23-dic: son seis motivos y el último salía aplastado contra el botón, sin su texto. */
+    private fun elUltimoMotivoSeAlcanza(ventana: @Composable (onConfirm: (String) -> Unit) -> Unit) {
+        var motivo: String? = null
+        compose.setContent { AvoqadoTheme { ventana { motivo = it } } }
+        compose.onNodeWithText("Especial del administrador").performScrollTo().performClick()
+        compose.onNode(hasText("Dar de cortesía") and hasClickAction()).performClick()
+        assertEquals("Especial del administrador", motivo)
+    }
+
+    @Test
+    fun `al regalar un producto el ultimo motivo se alcanza`() = elUltimoMotivoSeAlcanza { CortesiaDialog("Arrachera", onDismiss = {}, onConfirm = it) }
+
+    @Test
+    fun `al regalar la cuenta el ultimo motivo se alcanza`() = elUltimoMotivoSeAlcanza { WholeCortesiaDialog(onDismiss = {}, onConfirm = it) }
 
     @Test
     fun `con la letra grande del aparato Pagar con su importe sigue en un renglon`() {

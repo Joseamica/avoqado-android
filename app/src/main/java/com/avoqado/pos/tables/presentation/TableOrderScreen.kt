@@ -87,6 +87,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -3082,7 +3083,7 @@ internal fun TableActionsPanel(
  *   - motivo de estado       = "te falta un paso"    → sin ícono
  */
 @Composable
-private fun ActionPill(
+internal fun ActionPill(
     label: String,
     enabled: Boolean,
     onClick: () -> Unit,
@@ -3108,7 +3109,9 @@ private fun ActionPill(
                 enabled = enabled || blockedReason != null,
                 onClick = { if (enabled) onClick() else blockedReason?.let(onBlocked) },
             )
-            .padding(horizontal = AvoqadoTheme.spacing.md, vertical = AvoqadoTheme.spacing.lg),
+            // Con uno o con dos renglones mide lo mismo: en un teléfono «Volver a imprimir comanda» salía cortado (hz:9a3fa1e1:D4).
+            .heightIn(min = with(LocalDensity.current) { MaterialTheme.typography.bodyMedium.lineHeight.toDp() } + AvoqadoTheme.spacing.lg * 2)
+            .padding(horizontal = AvoqadoTheme.spacing.md),
         contentAlignment = Alignment.Center,
     ) {
         Row(
@@ -3128,7 +3131,8 @@ private fun ActionPill(
             text = label,
             style = MaterialTheme.typography.bodyMedium,
             color = contentColor,
-            maxLines = 1,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
         }
@@ -3282,7 +3286,7 @@ internal fun TableClientePanel(
 // MARK: - Cortesía en la cuenta (toda)
 
 @Composable
-private fun WholeCortesiaDialog(
+internal fun WholeCortesiaDialog(
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit,
 ) {
@@ -3311,7 +3315,7 @@ private fun WholeCortesiaDialog(
             )
         },
     ) {
-        Column {
+        Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
             Text("Motivo", fontWeight = FontWeight.SemiBold)
             reasons.forEach { reason ->
                 Row(
