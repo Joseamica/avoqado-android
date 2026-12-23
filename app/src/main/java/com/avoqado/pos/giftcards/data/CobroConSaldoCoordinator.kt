@@ -4,6 +4,7 @@ import com.avoqado.pos.core.data.network.ErrorNotifier
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.giftcards.domain.*
 import com.avoqado.pos.loyalty.data.conMontoDelServidor
+import com.avoqado.pos.payment.data.OrderRepository
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.map
@@ -65,12 +66,14 @@ enum class Recuperacion { RECUPERADA, CARRITO_OCUPADO, NO_SE_PUDO_SOLTAR, PENDIE
 
     suspend fun cobrar(venueId: String, orderId: String, prueba: PruebaDeTarjeta, montoCents: Int,
         propinaCents: Int, foto: FotoDeLaVenta? = null, vaciarCarrito: (() -> Unit)? = null,
-        deMostrador: Boolean = foto != null, deFolio: Boolean = false, cajaDelCobro: String? = null): DesenlaceDeCobro = exclusivo {
+        deMostrador: Boolean = foto != null, deFolio: Boolean = false, cajaDelCobro: String? = null, rating: Int? = null): DesenlaceDeCobro = exclusivo {
         if (secureStorage.venueId != venueId || montoCents <= 0 || propinaCents < 0) return@exclusivo DesenlaceDeCobro.NoSalio(TextosDeTarjetas.SIN_RED)
         if (cuentaTrabada(orderId)) return@exclusivo DesenlaceDeCobro.NoSalio(TextosDeTarjetas.COMPROBANDO_COBRO)
         if (cobrosLocales.hayPendiente(venueId, orderId)) return@exclusivo DesenlaceDeCobro.NoSalio(TextosDeTarjetas.COBRO_SIN_SINCRONIZAR)
         val llave = UUID.randomUUID().toString()
-        val cuerpo = cuerpo(llave, prueba, montoCents, propinaCents, JsonObject(emptyMap()), cajaDelCobro)
+        // hz:e37ffebf:D4: las estrellas del cliente. En una venta nueva ya vienen en su `cuentaJson`.
+        val estrellas = OrderRepository.calificacionParaElServidor(rating)?.let { mapOf("reviewRating" to JsonPrimitive(it)) }.orEmpty()
+        val cuerpo = cuerpo(llave, prueba, montoCents, propinaCents, JsonObject(estrellas), cajaDelCobro)
         val s = SolicitudDeTarjeta(tipo = "GIFT_CARD_REDEEM", llave = llave, venueId = venueId,
             creadaEn = System.currentTimeMillis(), orderId = orderId, cuerpo = cuerpo,
             foto = foto?.let { json.encodeToString(FotoDeLaVenta.serializer(), it) }, deMostrador = deMostrador,

@@ -210,8 +210,8 @@ class PagoMixtoViewModelTest {
         }
     }
 
-    // hz:e37ffebf:D4 (auditoría r1 #1): al salir del cobro la propina se recordaba y las estrellas no.
-    @Test fun `D4 las estrellas de la mesa vuelven con la propina y solo las lleva la primera parte`() = runTest {
+    // hz:e37ffebf:D4 (founder, 23-dic): las estrellas no se guardan con la mesa; al volver a una cuenta sin pagos se piden otra vez.
+    @Test fun `D4 al volver a la mesa se piden otra vez las estrellas y solo las lleva la primera parte`() = runTest {
         simularDiscoDePreparacion()
         val vm = modelo(pideRevision = true, pidePropina = true)
         abrir(vm, prepararMedios = true)
@@ -222,6 +222,10 @@ class PagoMixtoViewModelTest {
 
         abrir(vm, prepararMedios = true)
         runCurrent()
+        assertEquals(PaymentFlowState.CollectingRating(100_000), vm.state.value)
+        assertNull(vm.buildPaymentContext().rating)
+        // La propina ya se eligió: no se pide otra vez, y el total que se ve la trae.
+        vm.submitRating(2)
         assertEquals(PaymentFlowState.SelectingPaymentMethod(110_000), vm.state.value)
         vm.prepararPagoDeMesa(50_000, FormaPreparadaDeMesa.Otro(ManualPaymentChoice.Fixed(ManualPaymentMethod.TRANSFER)))
         vm.prepararPagoDeMesa(60_000, FormaPreparadaDeMesa.Efectivo(null))
@@ -247,10 +251,11 @@ class PagoMixtoViewModelTest {
             detalle = cuenta(pagado = 50_000, falta = 50_000, pagos = listOf(primero)))
         runCurrent()
 
-        assertEquals(listOf(4, null), estrellas)
+        assertEquals(listOf(2, null), estrellas)
     }
 
-    @Test fun `D4 al volver a la mesa no se piden otra vez las estrellas que el cliente ya dio`() = runTest {
+    // Auditoría de dirección, A #1 y #2: se separó la cuenta, o paga otra persona más tarde: las estrellas de la primera no van en ese pago.
+    @Test fun `D4 si nadie contesta al volver, el pago no lleva las estrellas de antes`() = runTest {
         simularDiscoDePreparacion()
         val vm = modelo(pideRevision = true, pidePropina = true)
         abrir(vm, prepararMedios = true)
@@ -259,18 +264,18 @@ class PagoMixtoViewModelTest {
         vm.submitTip(0)
         vm.alSalirSinCobrar()
 
-        abrir(vm, prepararMedios = true)
+        abrir(vm, prepararMedios = true, semilla = 60_000, detalle = cuenta(total = 60_000, falta = 60_000))
         runCurrent()
-        assertEquals(PaymentFlowState.CollectingTip(100_000, 4), vm.state.value)
-
-        // Otra mesa no las hereda.
-        abrir(vm, prepararMedios = true, orderId = "orden-2")
-        runCurrent()
-        assertEquals(PaymentFlowState.CollectingRating(100_000), vm.state.value)
+        assertEquals(PaymentFlowState.CollectingRating(60_000), vm.state.value)
+        vm.submitRating(null)
+        assertEquals(PaymentFlowState.CollectingTip(60_000, null), vm.state.value)
+        vm.submitTip(0)
+        assertEquals(PaymentFlowState.SelectingPaymentMethod(60_000), vm.state.value)
+        assertNull(vm.buildPaymentContext().rating)
     }
 
     // Auditoría r2 #1: tras las estrellas, «Dividir cuenta» (u otra caja) cobró una parte; el resto repetía las de la primera persona.
-    @Test fun `D4 las estrellas recordadas no van en el resto de una cuenta que ya tiene un pago`() = runTest {
+    @Test fun `D4 una cuenta que ya tiene un pago no pide ni hereda estrellas`() = runTest {
         simularDiscoDePreparacion()
         val vm = modelo(pideRevision = true)
         abrir(vm, prepararMedios = true)
@@ -301,14 +306,54 @@ class PagoMixtoViewModelTest {
         runCurrent()
 
         assertEquals(80_000, vm.estadoDeLaCuenta.value?.faltaCents)
+        assertEquals(PaymentFlowState.SelectingPaymentMethod(80_000), vm.state.value)
         assertEquals(4, vm.buildPaymentContext().rating)
     }
 
-    // Auditoría r2: la app murió con el pago en vuelo; al volver se confirma que sí entró y la siguiente parte no repite sus estrellas.
-    @Test fun `D4 al recuperar un pago que quedo en vuelo la siguiente parte no repite sus estrellas`() = runTest {
+    // Auditoría r3 #1 y de dirección: sin internet la cuenta sale del aparato; también ahí se pide la calificación (y no otra propina).
+    @Test fun `D4 al volver a la mesa sin internet se piden las estrellas y la propina se recuerda`() = runTest {
         simularDiscoDePreparacion()
-        assertTrue(storage.guardarPreparacionDeMesa("venue-1", "orden-1", null,
-            preparacionConIntento("k-previa").copy(calificacionPendiente = 4), 0L))
+        val vm = modelo(pideRevision = true, pidePropina = true)
+        abrir(vm, prepararMedios = true)
+        runCurrent()
+        vm.submitRating(4)
+        vm.submitTip(10_000)
+        vm.alSalirSinCobrar()
+        servidor.value = false
+
+        abrir(vm, prepararMedios = true)
+        runCurrent()
+        assertEquals(PaymentFlowState.CollectingRating(100_000), vm.state.value)
+        vm.submitRating(3)
+        assertEquals(PaymentFlowState.SelectingPaymentMethod(110_000), vm.state.value)
+        assertEquals(3, vm.buildPaymentContext().rating)
+
+        // Al volver la red se relee la cuenta: no se piden otra vez y siguen puestas.
+        servidor.value = true
+        runCurrent()
+        assertEquals(PaymentFlowState.SelectingPaymentMethod(110_000), vm.state.value)
+        assertEquals(3, vm.buildPaymentContext().rating)
+    }
+
+    @Test fun `D4 si la red vuelve mientras el cliente califica, la cuenta se relee y las estrellas siguen a la vista`() = runTest {
+        simularDiscoDePreparacion()
+        servidor.value = false
+        val vm = modelo(pideRevision = true, pidePropina = true)
+        abrir(vm, prepararMedios = true)
+        runCurrent()
+        assertEquals(PaymentFlowState.CollectingRating(100_000), vm.state.value)
+
+        servidor.value = true
+        runCurrent()
+        assertEquals(PaymentFlowState.CollectingRating(100_000), vm.state.value)
+        vm.submitRating(5)
+        assertEquals(PaymentFlowState.CollectingTip(100_000, 5), vm.state.value)
+    }
+
+    // La app murió con el pago en vuelo. Si entró, ya llevó sus estrellas; si no entró, se fueron con el proceso y se piden otra vez.
+    @Test fun `D4 al recuperar un pago que quedo en vuelo la siguiente parte no pide ni repite estrellas`() = runTest {
+        simularDiscoDePreparacion()
+        assertTrue(storage.guardarPreparacionDeMesa("venue-1", "orden-1", null, preparacionConIntento("k-previa"), 0L))
         reservas["k-previa"] = PendingPaymentEntity(id = "k-previa", venueId = "venue-1", staffId = "staff-1", amountCents = 100_000,
             tipCents = 0, method = "CASH", paymentType = "ORDER", orderId = "orden-1", syncStatus = "SYNCED",
             q15ResultJson = """{"paymentId":"p-previo","orderId":"orden-1","amountCents":100000}""")
@@ -320,6 +365,59 @@ class PagoMixtoViewModelTest {
         assertNull(vm.preparacionDeMesa.value.intento)
         assertEquals(PaymentFlowState.SelectingPaymentMethod(100_000), vm.state.value)
         assertNull(vm.buildPaymentContext().rating)
+    }
+
+    // Mientras no se sabe si ese pago entró, no se le pregunta nada al cliente: primero se resuelve el cobro.
+    @Test fun `D4 con un pago en duda no se piden las estrellas`() = runTest {
+        simularDiscoDePreparacion()
+        assertTrue(storage.guardarPreparacionDeMesa("venue-1", "orden-1", null, preparacionConIntento("k-duda"), 0L))
+        reservas["k-duda"] = PendingPaymentEntity(id = "k-duda", venueId = "venue-1", staffId = "staff-1", amountCents = 100_000,
+            tipCents = 0, method = "CASH", paymentType = "ORDER", orderId = "orden-1", syncStatus = "PENDING")
+        val vm = modelo(pideRevision = true)
+        abrir(vm, prepararMedios = true)
+        runCurrent()
+
+        assertEquals(PaymentFlowState.LeyendoLaCuenta.Paso.REINTENTAR, (vm.state.value as PaymentFlowState.LeyendoLaCuenta).paso)
+        assertEquals("k-duda", vm.preparacionDeMesa.value.intento?.llave)
+    }
+
+    @Test fun `D4 si el efectivo en vuelo no se registro se piden otra vez las estrellas`() = runTest {
+        simularDiscoDePreparacion()
+        assertTrue(storage.guardarPreparacionDeMesa("venue-1", "orden-1", null, preparacionConIntento("k-perdida"), 0L))
+        val vm = modelo(pideRevision = true)
+        abrir(vm, prepararMedios = true)
+        runCurrent()
+
+        assertNull(vm.preparacionDeMesa.value.intento)
+        assertEquals(PaymentFlowState.CollectingRating(100_000), vm.state.value)
+        assertTrue(vm.avisoPagoMixto.value.orEmpty().startsWith("El pago anterior"))
+        vm.submitRating(5)
+        assertEquals(PaymentFlowState.SelectingPaymentMethod(100_000), vm.state.value)
+    }
+
+    // La relectura tras un «no se cobró» de la tarjeta no se salta por pedir las estrellas: se cobraría con un saldo viejo.
+    @Test fun `D4 si la tarjeta en vuelo no se cobro se relee la cuenta y luego se piden las estrellas`() = runTest {
+        simularDiscoDePreparacion()
+        val base = PreparacionDeMesa().agregar(100_000, FormaPreparadaDeMesa.Tarjeta("terminal-1", "Barra"))!!
+        val numero = base.pagos.single().numero
+        assertTrue(storage.guardarPreparacionDeMesa("venue-1", "orden-1", null, base.copy(
+            numerosAutorizados = listOf(numero), saldoBaseEsperadoCents = 100_000,
+            intento = com.avoqado.pos.payment.domain.IntentoDePagoPreparado(numero, "k-tarjeta", 100_000, 0, 100_000, operadorId = "staff-1"),
+        ), 0L))
+        coEvery { terminal.consultarEstado("k-tarjeta", "venue-1", any()) } returns ConsultaDeEstado(
+            ChargeStatusProbe.Known("FAILED", inProgress = false, orderId = "orden-1", terminalId = "terminal-1"),
+            sinRespuesta = false,
+        )
+        var lecturas = 0
+        val vm = modelo(pideRevision = true)
+        abrir(vm, prepararMedios = true, obtenerDetalle = {
+            lecturas++
+            Result.success(if (lecturas == 1) cuenta() else cuenta(total = 120_000, falta = 120_000))
+        })
+        runCurrent()
+
+        assertEquals(2, lecturas)
+        assertEquals(PaymentFlowState.CollectingRating(120_000), vm.state.value)
     }
 
     // Opción B (founder, 29-nov): al finalizar dos efectivos juntos, un cambio por pago («$100 a quien pagó $400 con $500»).

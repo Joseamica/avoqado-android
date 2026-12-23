@@ -3089,16 +3089,17 @@ class PaymentFlowViewModel @Inject constructor(
     private var registroEnEstaMesa = false
     private var selloDelRegistro = -1L
     private var recuperarPreparacionDeMesa = false
-    /** hz:e37ffebf:D4: las estrellas vienen de una entrada anterior a este cobro, no de un toque en éste. */
-    private var estrellasRecordadas = false
+    /**
+     * hz:e37ffebf:D4 (founder, 23-dic): en esta entrada a la mesa el cliente todavía no califica. Las estrellas NO se guardan con la mesa,
+     * como la propina: nadie las vería y acabarían en el pago de otra persona. Al volver a una cuenta sin pagos se piden otra vez.
+     */
+    private var faltanLasEstrellas = false
 
     private fun cargarPreparacionDeMesa(apertura: AperturaMixta) {
         val registro = runCatching { secureStorage.leerPreparacionDeMesa(apertura.venueId, apertura.orderId) }
         preparacionLegible = registro.isSuccess
         _preparacionDeMesa.value = registro.getOrNull() ?: PreparacionDeMesa()
         currentTipCents = _preparacionDeMesa.value.propinaPendienteCents
-        currentRating = _preparacionDeMesa.value.calificacionPendiente
-        estrellasRecordadas = currentRating != null
         if (!preparacionLegible) _avisoPagoMixto.value = "No se pudo leer la preparación de esta mesa."
     }
 
@@ -3513,6 +3514,9 @@ class PaymentFlowViewModel @Inject constructor(
             lecturaMixtaPendiente = null
             detenerPreparacion(rechazado)
             if (releerLaCuenta) releerTrasCambioDeOtraCaja(rechazado, LecturaMixta.RECONEXION)
+            // Ese pago no entró y sus estrellas se fueron con él. Si hay que releer, las pide esa lectura (nunca antes: el saldo es viejo).
+            else if (faltanLasEstrellas && cuenta.pagadoCents == 0 && _state.value is PaymentFlowState.SelectingPaymentMethod)
+                enterInitialState(currentBaseAmount())
             return true
         }
         if (id != null && asentarPreparado(intento, cuenta, id)) {
@@ -3560,8 +3564,6 @@ class PaymentFlowViewModel @Inject constructor(
         val guardada = guardarPreparacion(foto.copy(
             pagos = foto.pagos.filterNot { it.numero == intento.numero },
             propinaPendienteCents = (foto.propinaPendienteCents - pago.propinaCents).coerceAtLeast(0),
-            // hz:e37ffebf:D4: ya las llevó este pago; la siguiente parte no las repite.
-            calificacionPendiente = null,
             saldoBaseEsperadoCents = cuenta.faltaCents.takeIf { conservarAutorizacion },
             pagosAntesIds = if (conservarAutorizacion) ids else emptySet(),
             numerosAutorizados = if (conservarAutorizacion) foto.numerosAutorizados - intento.numero else emptyList(),
@@ -3849,8 +3851,6 @@ class PaymentFlowViewModel @Inject constructor(
             _estadoDeLaCuenta.value = cuentaConDatosLocales
             apertura.saldoLocal = false
             if (recuperarPreparacionDeMesa && resolverPreparadoAnterior(apertura, cuentaConDatosLocales, leyendo)) return@launch
-            // Un pago hecho después de esas estrellas («Dividir cuenta», otra caja) ya tuvo las suyas: el resto no las repite.
-            if (estrellasRecordadas && cuenta.pagos.isNotEmpty()) currentRating = null
             lecturaMixtaPendiente = null
             cuenta.motivoParaNoCobrar()?.let { mensaje ->
                 // D6 (CPad, WARN 1): la relectura tras un rechazo de otra caja (trae [aviso]) dice la cuenta cerrada con el texto largo y
@@ -3875,6 +3875,7 @@ class PaymentFlowViewModel @Inject constructor(
             when {
                 fasePendiente is PaymentFlowState.CollectingRating -> _state.value = fasePendiente.copy(amount = base)
                 fasePendiente is PaymentFlowState.CollectingTip -> _state.value = fasePendiente.copy(amount = base)
+                faltanLasEstrellas && cuenta.pagadoCents == 0 -> enterInitialState(base)
                 motivo != LecturaMixta.ENTRADA || apertura.continuacion || cuenta.pagadoCents > 0 ||
                     preparacionDeMesa.value.propinaPendienteCents > 0 || preparacionDeMesa.value.pagos.isNotEmpty() ->
                     _state.value = PaymentFlowState.SelectingPaymentMethod(base + currentTipCents)
@@ -4877,7 +4878,7 @@ class PaymentFlowViewModel @Inject constructor(
                     // Rumbo A (A5): con un combo, el importe de su cotización vigente (`comboSinCotizarSale` lo garantiza arriba).
                     stampRewardExpectedDiscount=snapshot.stampRewardCents,stampRewardExpectedZeroExplicit=true,
                     stampRewardVersion=snapshot.pendingStampReward?.takeIf { snapshot.premioAplica }?.versionSiEsCombo(),
-                    stampRewardSkipParts=snapshot.partesQueSeSaltan())).jsonObject
+                    stampRewardSkipParts=snapshot.partesQueSeSaltan(),rating=currentRating)).jsonObject
                 var identidadEntregada: String? = null
                 // Fix round 1 #7: el alta por saldo también anota el combo antes de tocar la red.
                 if (!otraVenta(apertura)) anotarComboEnviado(snapshot)
@@ -4893,7 +4894,7 @@ class PaymentFlowViewModel @Inject constructor(
                 val deMostrador = fila.fila == FilaDeLaCaja.T2 && !origenDelCobro.esPedidoEnLinea
                 coordinator.cobrar(venue,id,identificada.prueba,montoCents,monto.propinaCents,
                     vaciarCarrito=if(deMostrador) vaciarDeSaldo else null,deMostrador=deMostrador,
-                    deFolio=origenDelCobro.esPedidoEnLinea && cobroDeLaBandeja?.esFolio == true, cajaDelCobro = cajaDelSaldo)
+                    deFolio=origenDelCobro.esPedidoEnLinea && cobroDeLaBandeja?.esFolio == true, cajaDelCobro = cajaDelSaldo, rating = currentRating)
             })
             if (venue == secureStorage.venueId && epoch == paymentGeneration) {
                 llaveDelSaldo = SolicitudesDeTarjeta.leer(secureStorage.giftCardRequestsJson).firstOrNull {
@@ -5449,6 +5450,8 @@ class PaymentFlowViewModel @Inject constructor(
                 ?.let { guardarPreparacion(it.sinAutorizacion()) }
             recuperarPreparacionDeMesa = preparacionDeMesa.value.intento != null
         }
+        faltanLasEstrellas = aperturaMixta != null && !continuacionDePagoMixto && settings.showReviewScreen &&
+            origenDelCobro.pideCalificacionYPropina
         val aprobadaPendiente = aperturaMixta?.let(::solicitudAprobadaDeLaCuenta)
         val saldoLocal = mesaDelCobro?.takeIf { mesa -> usaPreparacionDeMesa && sinConexionDePagoMixto() &&
             !mesa.isProvisional && mesa.mode == com.avoqado.pos.tables.data.TableSession.Mode.PAYING &&
@@ -5461,7 +5464,8 @@ class PaymentFlowViewModel @Inject constructor(
                 val total = saldoLocal.totalCents
                 _estadoDeLaCuenta.value = EstadoDeLaCuenta(total, 0, total, 0, false, emptyList())
                 aperturaMixta?.saldoLocal = true
-                _state.value = PaymentFlowState.SelectingPaymentMethod(total + currentTipCents)
+                if (faltanLasEstrellas) enterInitialState(total)
+                else _state.value = PaymentFlowState.SelectingPaymentMethod(total + currentTipCents)
             }
             continuacionDePagoMixto ->
                 _state.value = LeyendoLaCuenta(Paso.CERRADA, aviso = "La cuenta ya no está abierta.")
@@ -5548,14 +5552,13 @@ class PaymentFlowViewModel @Inject constructor(
 
     /** Primer paso del cobro según la configuración de la TPV (calificación → propina → método). */
     private fun enterInitialState(amount: Int) {
-        val estrellasDeLaMesa = preparacionDeMesa.value.calificacionPendiente // ya las dio: no se piden otra vez
         if (cuentaDeTarjetas.value || !origenDelCobro.pideCalificacionYPropina) {
             // La cuenta de tarjetas de regalo no pide calificación ni propina. Rappi 2b: la propina ya viene en el pedido; pedir otra sumaría una segunda. Directo al método (sólo efectivo).
             _state.value = PaymentFlowState.SelectingPaymentMethod(amount)
-        } else if (settings.showReviewScreen && estrellasDeLaMesa == null) {
+        } else if (settings.showReviewScreen) {
             _state.value = PaymentFlowState.CollectingRating(amount)
         } else if (settings.showTipScreen) {
-            _state.value = PaymentFlowState.CollectingTip(amount, estrellasDeLaMesa)
+            _state.value = PaymentFlowState.CollectingTip(amount, null)
         } else {
             _state.value = PaymentFlowState.SelectingPaymentMethod(amount)
         }
@@ -5618,6 +5621,7 @@ class PaymentFlowViewModel @Inject constructor(
                 orderType = r.orderType ?: "TAKEOUT",
                 // R5#4: el premio pendiente viaja para que la máquina (y el SERVIDOR) lo vean y no cobren.
                 stampRewardId = cart.pendingStampRewardId,
+                rating = currentRating,
             )
         }
         // Codex código r1 #14: los renglones del ticket de la caja, por si no hay red para cotizar (con red mandan los del SERVIDOR). Codex
@@ -5667,16 +5671,16 @@ class PaymentFlowViewModel @Inject constructor(
         // esto reescribía el paso ya cerrado. Solo se acepta si seguimos en él.
         if (_state.value !is PaymentFlowState.CollectingRating || aplazarCobroHastaLeerLaMesa()) return
         currentRating = rating
-        estrellasRecordadas = false
-        // hz:e37ffebf:D4: se guardan con la mesa, como la propina: salir del cobro y volver no las pierde.
-        preparacionDeMesa.value.takeIf { usaPreparacionDeMesa && preparacionLegible && it.calificacionPendiente != rating }
-            ?.let { guardarPreparacion(it.copy(calificacionPendiente = rating)) }
+        faltanLasEstrellas = false
         val amount = currentBaseAmount()
+        // Al volver a una mesa, su propina y sus pagos preparados ya se eligieron; y sin internet la mesa nunca ofrece la propina.
+        val propinaYaVista = aperturaMixta?.saldoLocal == true ||
+            preparacionDeMesa.value.let { it.propinaPendienteCents > 0 || it.pagos.isNotEmpty() }
 
-        if (settings.showTipScreen && origenDelCobro.pideCalificacionYPropina) {
+        if (settings.showTipScreen && origenDelCobro.pideCalificacionYPropina && !propinaYaVista) {
             _state.value = PaymentFlowState.CollectingTip(amount, rating)
         } else {
-            _state.value = PaymentFlowState.SelectingPaymentMethod(amount)
+            _state.value = PaymentFlowState.SelectingPaymentMethod(amount + currentTipCents)
         }
     }
 

@@ -44,7 +44,6 @@ internal object PersistenciaPreparacionDeMesa {
     private fun guardarPlan(plan: PreparacionDeMesa): JSONObject = JSONObject()
         .put("pagos", JSONArray(plan.pagos.map(::guardarPago)))
         .put("propina", plan.propinaPendienteCents)
-        .put("estrellas", plan.calificacionPendiente)
         .put("revision", plan.revision)
         .put("siguiente", plan.siguienteNumero)
         .put("intento", plan.intento?.let(::guardarIntento))
@@ -56,8 +55,6 @@ internal object PersistenciaPreparacionDeMesa {
     private fun leerPlan(o: JSONObject) = PreparacionDeMesa(
         pagos = o.getJSONArray("pagos").let { a -> List(a.length()) { leerPago(a.getJSONObject(it)) } },
         propinaPendienteCents = o.getInt("propina"),
-        // Un plan de la versión anterior no las trae, y unas imposibles no dejan ilegible el plan del dinero.
-        calificacionPendiente = o.optInt("estrellas").takeIf { it in 1..5 },
         revision = o.getLong("revision"),
         siguienteNumero = o.getLong("siguiente"),
         intento = if (o.isNull("intento")) null else leerIntento(o.getJSONObject("intento")),

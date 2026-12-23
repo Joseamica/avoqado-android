@@ -863,6 +863,8 @@ class OrderRepository @Inject constructor(
             stampRewardExpectedZeroExplicit: Boolean = false,
             /** Sólo la cola sin red y la reserva del efectivo: «la venta ya ocurrió», el servidor nunca la rechaza por precio. */
             isOfflineReplay: Boolean = false,
+            /** hz:e37ffebf:D4: las estrellas del cliente, sólo donde la venta y su cobro van juntos (saldo de regalo y máquina de efectivo). */
+            rating: Int? = null,
             /** Epoch ms del aparato al CAPTURAR la venta (una sola vez). Viaja sólo con [isOfflineReplay]. */
             createdAtLocal: Long? = null,
             /**
@@ -1118,6 +1120,7 @@ class OrderRepository @Inject constructor(
                     put("isOfflineReplay", true)
                     createdAtLocal?.let { put("createdAtLocal", it) }
                 }
+                calificacionParaElServidor(rating)?.let { put("reviewRating", it) }
             }.toString()
         }
 
