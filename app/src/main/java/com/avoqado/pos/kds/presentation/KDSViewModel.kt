@@ -602,7 +602,8 @@ class KDSViewModel @Inject constructor(
                 if (pantallaVisible && kdsRepository.venueIdActual() == venueId) publicar(desdeServidor = false, sonar = false)
             } }
             // hz:fb02e3e1:D8: la marca la hizo OTRO aparato y llegó por el WiFi: su confirmación le llega a él, no a esta pantalla. Al segundo
-            // el SERVIDOR casi siempre ya la tiene; si «Pendiente de sincronizar» sigue a la vista, se relee.
+            // el SERVIDOR casi siempre ya la tiene; si «Pendiente de sincronizar» sigue a la vista, se relee. `changes` también suena con las
+            // entregas propias: con internet lento cuesta una lectura de más.
             viewModelScope.launch { service.changes.debounce(1_000).conflate().collect { venueId ->
                 if (pantallaVisible && kdsRepository.venueIdActual() == venueId &&
                     _comandas.value.any { comanda -> comanda.items.any { it.pendingPreparation } }) refrescarTablero()

@@ -356,6 +356,9 @@ class PreparationDeliveryService @Inject constructor(
             // `yaAplicada` lo que ya estaba hecho. Si TODO venía hecho, otra caja ya liberó e imprimió: sin papel y sin aviso.
             // Una parte (mixto) o un servidor viejo sin el campo: como hoy. «Reimprimir» lo pidió una persona: sale igual.
             else if (acked && !job.manualPaper && todoYaAplicado(latestOrigin?.resultJson)) { job = job.copy(paperState = "DONE", message = null); save(row, job) }
+            // hz:fb02e3e1:D8: confirmada a media pasada (un aparato apagado la alarga). La pantalla sólo oyó el avance sin confirmar: la siguiente
+            // pasada (ya, como con el rechazo) se lo dice, y si lo enseña no hay hoja de respaldo.
+            else if (soloPantallas && acked && job.phase != "ACKED") { wakeRequested = true; return }
             // D16: el papel se decide cuando el servidor ya tiene la liberación (su pantalla la toma de ahí), no a milisegundos
             // del toque. Mientras tanto la tarea sigue QUEUED, sin papel ni aviso. Sin conexión o pasado el tope, como hoy.
             else if (soloPantallas && !acked && origin != null && esperaElSi(job)) waitingNow = true

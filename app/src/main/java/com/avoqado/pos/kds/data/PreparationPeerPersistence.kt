@@ -57,7 +57,9 @@ class PreparationPeerPersistence(private val database: AvoqadoDatabase) {
                 val photo = saved["preparation:${command.venueId}:${item.stableKey}"] ?: return@mapNotNull null
                 val local = json.decodeFromString<PreparationLocalLine>(photo.json)
                 check(local.base.unavailableReason == null) { "Revisa la ronda antes de recibir su avance" }
-                val yaContado = command.phase == "ACKED" && local.base.preparationRevision > item.expectedRevision
+                // hz:fb02e3e1:D8: también uno SIN confirmar. El SERVIDOR ya pasó esa revisión: o es este mismo avance, que esta pantalla leyó
+                // de él antes que por el WiFi, o ganó otro y su rechazo le llega a quien lo hizo. En los dos casos aquí ya está lo más nuevo.
+                val yaContado = command.phase != "REJECTED" && local.base.preparationRevision > item.expectedRevision
                 val adelantado = command.phase != "REJECTED" &&
                     runCatching { local.projected().preparationRevision < item.expectedRevision }.getOrDefault(false)
                 val aplicada = if (yaContado || adelantado) local else applyPreparationPeerProgress(local, item, command)
