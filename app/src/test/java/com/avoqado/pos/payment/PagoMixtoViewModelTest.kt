@@ -4402,12 +4402,33 @@ class PagoMixtoViewModelTest {
         assertEquals(com.avoqado.pos.tables.presentation.CAMBIOS_SIN_SINCRONIZAR, vm.lectura()?.aviso)
 
         coEvery { colaDeMesas.trabajoSinResolverDeLaOrden("venue-1", setOf("orden-1")) } throws IOException("disco")
+        coVerify(exactly = 0) { colaDeMesas.replayNow(any()) }
         vm.retry()
         runCurrent()
+        coVerify(exactly = 1) { colaDeMesas.replayNow("venue-1") } // si no, la cola espera su reloj (hasta 60 s) y el toque no sirve de nada
         assertEquals(PaymentFlowState.LeyendoLaCuenta.Paso.REINTENTAR, vm.lectura()?.paso)
         assertNull(vm.lectura()?.aviso)
         assertNull(vm.estadoDeLaCuenta.value)
         coVerify(exactly = 0) { mesas.getOrderDetail(any(), any()) }
+    }
+
+    // Visto en la CPAD: la ronda ya había subido y la pantalla seguía en «Reintentar», sin nada que se lo dijera a la cajera.
+    @Test fun `D11 en cuanto sube la ronda, el cobro sigue solo aunque nadie toque Reintentar`() = runTest {
+        var porSubir = 1
+        coEvery { colaDeMesas.trabajoSinResolverDeLaOrden("venue-1", setOf("orden-1")) } answers { enLaCola("ADD_ITEMS", porSubir) }
+        val vm = cobroAbiertoSinRed(local = 30_000, delServidor = 30_000)
+
+        conectado.value = true
+        advanceTimeBy(30_000)
+        runCurrent()
+        assertEquals(PaymentFlowState.LeyendoLaCuenta.Paso.REINTENTAR, vm.lectura()?.paso)
+        coVerify(exactly = 0) { mesas.getOrderDetail(any(), any()) }
+
+        porSubir = 0
+        advanceTimeBy(1_001)
+        runCurrent()
+        assertEquals(PaymentFlowState.SelectingPaymentMethod(30_000), vm.state.value)
+        coVerify(exactly = 1) { mesas.getOrderDetail(any(), any()) }
     }
 
     // El SERVIDOR no aceptó la ronda: lo que falta no la trae. El mismo freno y el mismo texto que «Pagar» de la mesa.
@@ -4419,6 +4440,54 @@ class PagoMixtoViewModelTest {
         runCurrent()
         assertEquals(PaymentFlowState.LeyendoLaCuenta.Paso.CERRADA, vm.lectura()?.paso)
         assertEquals(com.avoqado.pos.tables.presentation.MESA_CAMBIO_RECHAZADO, vm.lectura()?.aviso)
+    }
+
+    // Otra caja juntó en ésta la cuenta que recibió la ronda: la lectura ya la trae junta, pero sin esa ronda.
+    @Test fun `D11 también espera lo que falta subir de una cuenta que otra caja juntó en ésta`() = runTest {
+        var porSubir = 1
+        coEvery { colaDeMesas.trabajoSinResolverDeLaOrden("venue-1", setOf("orden-unida")) } answers { enLaCola("ADD_ITEMS", porSubir) }
+        val vm = cobroAbiertoSinRed(local = 20_000, delServidor = 20_000)
+        coEvery { mesas.getOrderDetail("venue-1", "orden-1") } answers {
+            val total = if (porSubir > 0) 25_000 else 33_000
+            Result.success(cuenta(total = total, falta = total).copy(cuentasUnidas = listOf("orden-unida")))
+        }
+
+        conectado.value = true
+        advanceTimeBy(5_001)
+        runCurrent()
+        assertNull("nunca enseña la cuenta junta sin la ronda", vm.estadoDeLaCuenta.value)
+        assertEquals(PaymentFlowState.LeyendoLaCuenta.Paso.REINTENTAR, vm.lectura()?.paso)
+        assertEquals(com.avoqado.pos.tables.presentation.CAMBIOS_SIN_SINCRONIZAR, vm.lectura()?.aviso)
+
+        vm.retry()
+        advanceTimeBy(1_000)
+        porSubir = 0
+        advanceTimeBy(300)
+        runCurrent()
+        assertEquals(PaymentFlowState.SelectingPaymentMethod(33_000), vm.state.value)
+    }
+
+    // hz:14c40593:D13: la propina era de toda la cuenta. Si otra persona ya cobró una parte, la última no la paga completa.
+    @Test fun `D13 si otro cobró una parte después de elegir la propina, se quita y lo dice`() = runTest {
+        simularDiscoDePreparacion()
+        val vm = modelo()
+        val anticipo = abono("p-anticipo", 10_000)
+        abrir(vm, detalle = cuenta(pagado = 10_000, falta = 90_000, pagos = listOf(anticipo)), prepararMedios = true)
+        runCurrent()
+        vm.abrirPropinaDesdeElCobro()
+        vm.submitTip(9_000)
+
+        val otraVez = modelo()
+        abrir(otraVez, detalle = cuenta(pagado = 10_000, falta = 90_000, pagos = listOf(anticipo)), prepararMedios = true)
+        runCurrent()
+        assertEquals("nadie más cobró: sigue puesta", PaymentFlowState.SelectingPaymentMethod(99_000), otraVez.state.value)
+
+        val deOtro = modelo()
+        abrir(deOtro, detalle = cuenta(pagado = 50_000, falta = 50_000, pagos = listOf(anticipo, abono("p-otro", 40_000))), prepararMedios = true)
+        runCurrent()
+        assertEquals(PaymentFlowState.SelectingPaymentMethod(50_000), deOtro.state.value)
+        assertEquals(0, deOtro.preparacionDeMesa.value.propinaPendienteCents)
+        assertEquals("Ya se cobró una parte de esta cuenta: se quitó la propina de $90.00.", deOtro.avisoPagoMixto.value)
     }
 
     @Test fun `P1 aviso de red aparece y se retira sin tocar dinero en el selector de mesa`() = runTest {

@@ -3244,6 +3244,21 @@ class PaymentFlowViewModel @Inject constructor(
         if (guardarPreparacion(foto.copy(pagosVistosIds = foto.pagosVistosIds + revisados))) _avisoPagoMixto.value = null
     }
 
+    /**
+     * hz:14c40593:D13: la propina pendiente era de toda la cuenta y otra caja u otra persona ya cobró una parte: si se quedara, la pagaría
+     * completa quien cubre lo que falta. Con pagos preparados no se toca: ahí se revisa con «Son otros pagos».
+     * @return lo que se le dice a la cajera si la quitó.
+     */
+    private fun quitarPropinaSiOtroCobro(cuenta: EstadoDeLaCuenta): String? {
+        val foto = preparacionDeMesa.value
+        val propina = foto.propinaPendienteCents
+        if (propina == 0 || foto.pagos.isNotEmpty() || foto.intento != null || foto.pagosVistosIds.containsAll(cuenta.pagos.idsDePagos()) ||
+            !guardarPreparacion(foto.copy(propinaPendienteCents = 0))
+        ) return null
+        currentTipCents = 0
+        return "Ya se cobró una parte de esta cuenta: se quitó la propina de ${formatMoneyFromCents(propina)}."
+    }
+
     private fun List<PagoDeLaCuenta>.idsDePagos(): Set<String> = mapTo(mutableSetOf()) { it.paymentId }
 
     private fun PreparacionDeMesa.sinAutorizacion() =
@@ -3739,25 +3754,42 @@ class PaymentFlowViewModel @Inject constructor(
         else copy(rechazoEnLaCola = com.avoqado.pos.tables.presentation.motivoDeRechazo(trabajo.cobroRechazado))
     }
 
-    /** La cuenta como se va a cobrar: TODA relectura de esta pantalla pasa por aquí (Codex r5 #1 y #2). */
-    private suspend fun leerCuentaACobrar(apertura: AperturaMixta): EstadoDeLaCuenta? {
-        val trabajo = kotlinx.coroutines.withTimeoutOrNull(5_000) {
-            var enLaCola = loDeLaCola(apertura)
-            while (enLaCola != null && enLaCola.enCamino > 0) { delay(250); enLaCola = loDeLaCola(apertura) }
-            enLaCola
-        } ?: return null
-        val cuenta = tableServiceRepository?.leerCuenta(apertura.venueId, apertura.orderId) ?: return null
-        return if (trabajo.rechazados == 0) cuenta.conLoRechazado(apertura.venueId)
-        else cuenta.copy(rechazoEnLaCola = com.avoqado.pos.tables.presentation.motivoDeRechazo(trabajo.cobroRechazado))
-    }
+    /** Las cuentas que en la última lectura todavía traían algo por subir: por eso no se leyó, y es lo que dice «Reintentar». */
+    private var porSubir = emptySet<String>()
+
+    private fun LeyendoLaCuenta.paraReintentar() = copy(paso = Paso.REINTENTAR,
+        aviso = if (porSubir.isNotEmpty()) com.avoqado.pos.tables.presentation.CAMBIOS_SIN_SINCRONIZAR else aviso)
 
     /**
-     * Lo que este aparato trae en la cola de la cuenta que se cobra (null = no se pudo leer). Hasta que sube, el SERVIDOR no lo sabe: le falta
-     * la última ronda (hz:14c40593:D11) o sigue contando lo que ya se separó (hz:14c40593:D4). Al volver la red la cola sube sola:
-     * [leerCuentaACobrar] le da 5 s y, si no, no hay lectura y la pantalla ofrece «Reintentar».
+     * La cuenta como se va a cobrar: TODA relectura de esta pantalla pasa por aquí (Codex r5 #1 y #2). Hasta que sube lo que este aparato trae
+     * en la cola, el SERVIDOR no lo sabe: le falta la última ronda (hz:14c40593:D11) o sigue contando lo que ya se separó (hz:14c40593:D4). Al
+     * volver la red la cola sube sola: se le dan 5 s y, si no, no hay lectura (null) y la pantalla ofrece «Reintentar».
      */
-    private suspend fun loDeLaCola(apertura: AperturaMixta): com.avoqado.pos.core.data.sync.TrabajoSinResolver? = try {
-        kotlinx.coroutines.withTimeoutOrNull(2_000) { syncOutbox.trabajoSinResolverDeLaOrden(apertura.venueId, setOf(apertura.orderId)) }
+    private suspend fun leerCuentaACobrar(apertura: AperturaMixta): EstadoDeLaCuenta? {
+        porSubir = emptySet()
+        suspend fun leer() = tableServiceRepository?.leerCuenta(apertura.venueId, apertura.orderId)
+        val trabajo = esperarALaCola(apertura.venueId, setOf(apertura.orderId)) ?: return null
+        if (trabajo.enCamino > 0) { porSubir = setOf(apertura.orderId); return null }
+        val cuenta = leer() ?: return null
+        if (trabajo.rechazados > 0) return cuenta.copy(rechazoEnLaCola = com.avoqado.pos.tables.presentation.motivoDeRechazo(trabajo.cobroRechazado))
+        // Otra caja juntó en ésta una cuenta que aquí todavía tiene algo por subir: esta lectura no lo trae.
+        val unidas = cuenta.cuentasUnidas.toSet()
+        if (unidas.isEmpty() || (loDeLaCola(apertura.venueId, unidas)?.enCamino ?: 0) == 0) return cuenta.conLoRechazado(apertura.venueId)
+        if ((esperarALaCola(apertura.venueId, unidas)?.enCamino ?: 1) > 0) { porSubir = unidas; return null }
+        return leer()?.conLoRechazado(apertura.venueId)
+    }
+
+    /** Lo que queda en la cola de [ids] cuando termina de subir, o a los 5 s; null = no se pudo leer. */
+    private suspend fun esperarALaCola(venueId: String, ids: Set<String>): com.avoqado.pos.core.data.sync.TrabajoSinResolver? {
+        var trabajo = loDeLaCola(venueId, ids)
+        kotlinx.coroutines.withTimeoutOrNull(5_000) {
+            while ((trabajo?.enCamino ?: 0) > 0) { delay(250); trabajo = loDeLaCola(venueId, ids) }
+        }
+        return trabajo
+    }
+
+    private suspend fun loDeLaCola(venueId: String, ids: Set<String>): com.avoqado.pos.core.data.sync.TrabajoSinResolver? = try {
+        kotlinx.coroutines.withTimeoutOrNull(2_000) { syncOutbox.trabajoSinResolverDeLaOrden(venueId, ids) }
     } catch (e: kotlinx.coroutines.CancellationException) { throw e }
     catch (e: Exception) { Log.w("💳", "No se pudo revisar la cola de la cuenta: ${e.message}"); null }
 
@@ -3867,17 +3899,23 @@ class PaymentFlowViewModel @Inject constructor(
                 if (cuenta?.pagos?.any { it.paymentId == idDelPago } != true ||
                     solicitudAprobadaDeLaCuenta(apertura)?.let { it != aprobada } == true
                 ) {
-                    _state.value = leyendo.copy(paso = Paso.REINTENTAR)
+                    _state.value = leyendo.paraReintentar()
                     return@launch
                 }
                 terminalPaymentService.reconocerCobro(aprobada)
                 _avisoPagoMixto.value = "El cobro anterior sí se había realizado"
             }
             if (cuenta == null) {
-                val porSubir = (loDeLaCola(apertura)?.enCamino ?: 0) > 0
-                if (!sigueLaAperturaMixta(apertura, generacion, contexto)) return@launch
-                _state.value = leyendo.copy(paso = Paso.REINTENTAR,
-                    aviso = if (porSubir) com.avoqado.pos.tables.presentation.CAMBIOS_SIN_SINCRONIZAR else leyendo.aviso)
+                val espera = leyendo.paraReintentar()
+                _state.value = espera
+                // En cuanto sube, sigue sola: la cajera no tiene cómo saber que ya puede cobrar.
+                while (porSubir.isNotEmpty() && _state.value === espera) {
+                    delay(1_000)
+                    if (loDeLaCola(apertura.venueId, porSubir)?.enCamino != 0) continue
+                    if (_state.value === espera && sigueLaAperturaMixta(apertura, generacion, contexto))
+                        pedirLecturaDelPagoMixto(motivo, cambioAnteriorCents, aprobadaAntesDelGet, faseAlReconectar, aviso)
+                    break
+                }
                 return@launch
             }
             val cuentaConDatosLocales = cuenta.conDatosLocales(apertura)
@@ -3885,6 +3923,7 @@ class PaymentFlowViewModel @Inject constructor(
             _estadoDeLaCuenta.value = cuentaConDatosLocales
             apertura.saldoLocal = false
             if (recuperarPreparacionDeMesa && resolverPreparadoAnterior(apertura, cuentaConDatosLocales, leyendo)) return@launch
+            val propinaQuitada = quitarPropinaSiOtroCobro(cuenta)
             lecturaMixtaPendiente = null
             cuenta.motivoParaNoCobrar()?.let { mensaje ->
                 // D6 (CPad, WARN 1): la relectura tras un rechazo de otra caja (trae [aviso]) dice la cuenta cerrada con el texto largo y
@@ -3896,9 +3935,8 @@ class PaymentFlowViewModel @Inject constructor(
                 return@launch
             }
             if (cuenta.esRepartible()) saldoQueVioLaPantalla = SaldoQueVioLaPantalla(apertura.orderId, cuenta.faltaCents)
-            if (motivo == LecturaMixta.SALDO_CAMBIO) {
-                _avisoPagoMixto.value = "La cuenta cambió: ahora faltan ${formatMoneyFromCents(cuenta.faltaCents)}"
-            }
+            val cambio = "La cuenta cambió: ahora faltan ${formatMoneyFromCents(cuenta.faltaCents)}".takeIf { motivo == LecturaMixta.SALDO_CAMBIO }
+            listOfNotNull(cambio, propinaQuitada).takeIf { it.isNotEmpty() }?.let { _avisoPagoMixto.value = it.joinToString(". ") }
             if (registroEnEstaMesa && preparacionDeMesa.value.numerosAutorizados.isNotEmpty()) {
                 registrarSiguientePreparado(cuentaConDatosLocales)
                 if (_state.value !== leyendo) return@launch
@@ -5738,7 +5776,9 @@ class PaymentFlowViewModel @Inject constructor(
             val plan = preparacionDeMesa.value
             if (preparacionLegible && plan.propinaPendienteCents != tipCents &&
                 !guardarPreparacion(plan.copy(propinaPendienteCents = tipCents, numerosAutorizados = emptyList(),
-                    saldoBaseEsperadoCents = null, pagosAntesIds = emptySet()))
+                    saldoBaseEsperadoCents = null, pagosAntesIds = emptySet(),
+                    // Los pagos que ya había al elegirla: uno que aparezca después la quita ([quitarPropinaSiOtroCobro]).
+                    pagosVistosIds = if (plan.pagos.isEmpty()) estadoDeLaCuenta.value?.pagos.orEmpty().idsDePagos() else plan.pagosVistosIds))
             ) return
             limpiarMontoDeParte()
         }
@@ -8520,6 +8560,8 @@ class PaymentFlowViewModel @Inject constructor(
             if (lectura.paso == Paso.REINTENTAR) {
                 if (parteCobradaMixta != null) leerSaldoDeLaParteCobrada(lectura.aviso)
                 else lecturaMixtaPendiente?.let {
+                    // Sin este empujón la cola espera su propio reloj (hasta 60 s) y el toque sólo vuelve a esperar.
+                    aperturaMixta?.venueId?.let { venue -> viewModelScope.launch { runCatching { syncOutbox.replayNow(venue) } } }
                     pedirLecturaDelPagoMixto(it.motivo, lectura.cambioCents, it.solicitudAprobada, it.faseAlReconectar, it.aviso)
                 }
             }

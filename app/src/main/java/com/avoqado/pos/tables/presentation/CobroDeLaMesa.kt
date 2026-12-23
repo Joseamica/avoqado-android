@@ -41,6 +41,9 @@ internal class CobroDeLaMesa {
     /** La hoja «Dividir importe» está abierta. */
     var dividiendo by mutableStateOf(false)
 
+    /** hz:14c40593:D13: la propina elegida en el cobro del que se salió a «Dividir importe». Sin red sólo él la sabe. */
+    var propinaDelCobro by mutableStateOf(0)
+
     /** El resultado de esta apertura, conservado hasta salir del recibo aunque se recree la pantalla. */
     var ultimoPago by mutableStateOf<PaymentCompletion?>(null)
 
