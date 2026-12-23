@@ -59,7 +59,7 @@ class CandadoEnMesasTest(private val action:String,private val mode:String) {
         coEvery {repo.clearTable(any(),any(),any())} answers {writes++;Result.success(Unit)}
         coEvery {repo.mergeOrders(any(),any(),any(), any())} answers {writes++;Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)}
         coEvery {repo.splitOrderBySeat(any(),any(),any())} answers {writes++;Result.success(Unit)}
-        coEvery {repo.splitOrder(any(),any(),any())} answers {writes++;Result.success(Unit)}
+        coEvery {repo.splitOrder(any(),any(),any(),any())} answers {writes++;Result.success(com.avoqado.pos.tables.data.Separada(com.avoqado.pos.tables.data.Aplicado.AHORA))}
         coEvery {repo.applyOrderDiscount(any(),any(),any(),any(),any(),any())} answers {writes++;Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)}
         coEvery {repo.removeOrderDiscount(any(),any(),any())} answers {writes++;Result.success(Unit)}
         coEvery {repo.applyServiceCharge(any(),any(),any())} answers {writes++;Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)}

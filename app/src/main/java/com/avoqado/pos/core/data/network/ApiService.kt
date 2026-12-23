@@ -501,12 +501,13 @@ interface ApiService {
     ): com.avoqado.pos.tables.data.SimpleSuccessResponse
 
     // Separar artículos en una cuenta NUEVA de la misma mesa (TABLE_SERVICE).
+    @Headers("${RendirseRapido.HEADER}: 1") // hz:14c40593:D4: sin respuesta, rápido a la cola con la misma llave
     @POST("mobile/venues/{venueId}/orders/{orderId}/split")
     suspend fun splitOrder(
         @Path("venueId") venueId: String,
         @Path("orderId") orderId: String,
         @Body request: com.avoqado.pos.tables.data.SplitOrderRequest,
-    ): com.avoqado.pos.tables.data.SimpleSuccessResponse
+    ): com.avoqado.pos.tables.data.SplitOrderResponse
 
     // Descuentos de orden en el cheque (TABLE_SERVICE).
     @POST("mobile/venues/{venueId}/orders/{orderId}/discounts")

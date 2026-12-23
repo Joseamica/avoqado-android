@@ -384,11 +384,27 @@ data class MergeOrdersRequest(
     /** hz:b7db38c8:D1: la llave del toque, la misma con que la cola lo reenvía. Null (aparato sin UUID) = no viaja. */
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val httpOperation: HttpOperationToken? = null,
+    /** hz:14c40593:D4: esta unión DESHACE una separación (el SERVIDOR regresa los productos, no junta dos cuentas). Null = no viaja. */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val deshacerSeparacion: Boolean? = null,
 )
 
-/** POST .../orders/:orderId/split body — separar artículos en cuenta nueva. */
+/**
+ * POST .../orders/:orderId/split body — separar artículos en cuenta nueva. hz:14c40593:D4: [newLocalOrderId] es la llave de la cuenta
+ * nueva, la misma con que la cola la reenvía si se pierde la respuesta (un SERVIDOR viejo la ignora).
+ */
 @Serializable
-data class SplitOrderRequest(val itemIds: List<String>)
+data class SplitOrderRequest(val itemIds: List<String>, val newLocalOrderId: String)
+
+/** hz:14c40593:D4: la cuenta que nació al separar, como la contesta el SERVIDOR. */
+@Serializable
+data class CuentaSeparada(val id: String, val orderNumber: String = "", val total: Double = 0.0, val version: Int = 0)
+
+@Serializable
+data class SplitOrderData(val created: CuentaSeparada? = null)
+
+@Serializable
+data class SplitOrderResponse(val success: Boolean = true, val data: SplitOrderData? = null)
 
 /** hz:9520ac8a:D2: POST .../orders/:orderId/discounts/coupon — el código del cupón que dio la clienta (sólo en línea). */
 @Serializable
@@ -621,6 +637,11 @@ data class OrderDetailItem(
     val sentToKitchenAt: String? = null,
     val isCortesia: Boolean = false,
     val cortesiaReason: String? = null,
+    /**
+     * hz:14c40593:D4: lo que paga esta línea si se va a otra cuenta, con su parte del descuento, el cargo por servicio y el IVA aparte. Lo
+     * calcula el SERVIDOR: null (SERVIDOR viejo, o una cuenta que no se puede repartir) = no se sabe, nunca se estima aquí.
+     */
+    val parteCents: Int? = null,
 )
 
 @Serializable

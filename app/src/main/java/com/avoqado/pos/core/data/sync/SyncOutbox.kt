@@ -980,6 +980,16 @@ class SyncOutbox @Inject constructor(
     suspend fun trabajoEnCamino(venueId: String, ids: Set<String>): Boolean =
         trabajoSinResolverDeLaOrden(venueId, ids).let { it.intents - it.rechazados > 0 }
 
+    /**
+     * hz:14c40593:D4: ¿hay EN CAMINO (pendiente o retenida; no rechazada) una separación de esta cuenta, o el «Deshacer» de una? Lo demás de
+     * la cuenta sale detrás de ella. Una fila ilegible cuenta: no permite afirmar que no lo es.
+     */
+    suspend fun separacionEnCamino(venueId: String, orderId: String): Boolean = withContext(Dispatchers.IO) {
+        val separaciones = dao.sinResolver(venueId).filter { it.status != SyncIntentEntity.STATUS_REJECTED && esSeparacion(it.type, it.payloadJson) }
+        val ids by lazy { conAlias(venueId, setOf(orderId, tableDrafts.loadResolved(venueId, orderId).first), separaciones.map { it.payloadJson }) }
+        separaciones.any { tocaLaOrden(it.payloadJson, ids) }
+    }
+
     /** D5 · B2a: las filas sin resolver de la orden con su id, y el importe de cada efectivo (ilegible ⇒ falla, nunca cero). */
     suspend fun filasSinResolverDeLaOrden(venueId: String, ids: Set<String>): List<FilaDeLaOrden> = withContext(Dispatchers.IO) {
         val filas = dao.filasSinResolver(venueId)
@@ -1109,6 +1119,10 @@ class SyncOutbox @Inject constructor(
          * cuenta ni toca su foto: las lecturas por cuenta lo saltan, como cuando sólo llevaba la mesa.
          */
         internal fun String.liberaLaMesa() = this == "CLEAR_TABLE"
+
+        /** «Separar en otra cuenta», o la unión que la deshace (`deshacerSeparacion`); una unión normal no lo es. */
+        private fun esSeparacion(tipo: String, payloadJson: String): Boolean = tipo == "SPLIT_ORDER" || tipo == "MERGE_ORDERS" &&
+            runCatching { (Json.parseToJsonElement(payloadJson) as JsonObject)["deshacerSeparacion"] == JsonPrimitive(true) }.getOrDefault(true)
 
         internal fun tocaLaOrden(payloadJson: String, ids: Set<String>): Boolean {
             fun contieneId(value: JsonElement): Boolean = when (value) {

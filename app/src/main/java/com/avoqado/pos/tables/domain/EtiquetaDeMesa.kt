@@ -33,6 +33,9 @@ const val CUENTA_CAMBIO_DE_LUGAR = "Esa cuenta cambió de lugar; vuelve a elegir
 /** Ola 8: un Anular / Unir que quedó en la cola (no hecho todavía): aviso neutral, ni éxito ni error. */
 const val SE_APLICARA_AL_SINCRONIZAR = "Se aplicará al sincronizar"
 
+/** hz:14c40593:D4: lo que sólo va en línea espera a que la separación de su cuenta (o su «Deshacer») suba: no se le adelanta. */
+const val ESPERA_A_QUE_SE_SINCRONICE = "Esta mesa tiene cambios sin sincronizar: espera a que se sincronicen."
+
 /** hz:a3cf9914:D23: el mismo descuento sigue en el aire (el mesero salió de la mesa por la barra de abajo y volvió). */
 const val DESCUENTO_EN_CAMINO = "Ese descuento todavía se está aplicando. Espera un momento."
 

@@ -863,6 +863,9 @@ class TableOrderViewModel @Inject constructor(
         /** La ronda se guardó, pero el aparato no tiene red; la impresión se confirma aparte. */
         const val MENSAJE_RONDA_SIN_CONEXION = "Sin conexión — ronda guardada; se sincronizará sola"
 
+        /** hz:14c40593:D4: hay red, pero la separación de esta cuenta todavía no sube y la ronda va detrás de ella. El mismo texto que la TPV. */
+        const val MENSAJE_RONDA_TRAS_SEPARAR = "Ronda guardada: sale en cuanto suba la separación."
+
         /**
          * El aparato SÍ tiene red, pero el server respondió algo que no confirma ni descarta la ronda
          * (409 por CAS perdido, cualquier 5xx, o un error que no es HTTP) — `addItemsToOrder` no es
@@ -945,7 +948,8 @@ class TableOrderViewModel @Inject constructor(
          * cuenta. Los demás (la comanda que no salió, un rechazo) se leen antes de seguir, como siempre (Codex r10).
          */
         fun dejaSeguirLaPistola(mensaje: String): Boolean = mensaje.startsWith("⚠️ \"") && mensaje.endsWith(AVISO_DE_AGOTADO) ||
-            mensaje.startsWith(RONDA_ENVIADA) || mensaje.startsWith(COMANDA_REGISTRADA) || mensaje == MENSAJE_RONDA_SIN_CONEXION
+            mensaje.startsWith(RONDA_ENVIADA) || mensaje.startsWith(COMANDA_REGISTRADA) || mensaje == MENSAJE_RONDA_SIN_CONEXION ||
+            mensaje == MENSAJE_RONDA_TRAS_SEPARAR
         const val AVISO_DE_AGOTADO = "marcaba 0 — se agregó, revisa tus existencias"
         const val RONDA_ENVIADA = "Ronda enviada a cocina — "
         const val COMANDA_REGISTRADA = "Comanda registrada — "
@@ -1686,8 +1690,11 @@ class TableOrderViewModel @Inject constructor(
                 // La MISMA red de seguridad quedó suelta en la cola (misma llave); el replay la reproduce y el
                 // reducer deduplica por (orderId, externalId). El mensaje SÍ importa: "Sin conexión" sólo si de
                 // verdad no hay red — un 409/5xx con red viva es un caso distinto (ver constantes arriba).
-                val motivo = ultimoErrorEnLinea?.let { if (isNetworkError(it)) MENSAJE_RONDA_SIN_CONEXION else MENSAJE_RONDA_INCIERTA }
-                    ?: MENSAJE_RONDA_SIN_CONEXION
+                val motivo = ultimoErrorEnLinea.let { e -> when {
+                    e is TableServiceRepository.PorLaCola -> MENSAJE_RONDA_TRAS_SEPARAR
+                    e == null || isNetworkError(e) -> MENSAJE_RONDA_SIN_CONEXION
+                    else -> MENSAJE_RONDA_INCIERTA
+                } }
                 marcarRondaEncolada(vId, session, lines, roundKey, onDone, motivo)
             }
             is RondaConLlave.Desenlace.Rechazada -> {
@@ -3097,21 +3104,12 @@ class TableOrderViewModel @Inject constructor(
         val vId = venueId ?: return
         bloqueoDeSaldo(vId, session)?.let { showBlockedReason(it); return }
         if (itemIds.isEmpty()) return
-        // Una línea seleccionada es "del outbox" si su id es un externalId que
-        // pusimos al encolarla; si no, es un id real del server.
-        val offlineIds = _queued.value.mapNotNull { it.externalId }.toSet()
-        val refs = itemIds.map { id ->
-            if (id in offlineIds) {
-                TableServiceRepository.SplitItemRef(serverId = null, externalId = id)
-            } else {
-                TableServiceRepository.SplitItemRef(serverId = id, externalId = null)
-            }
-        }
-        val offline = !connectivityMonitor.isConnected.value
+        // La llave de la cuenta nueva nace aquí, con el toque: es la misma si sale directa o si la reenvía la cola.
+        val nueva = java.util.UUID.randomUUID().toString()
         viewModelScope.launch {
-            mutarCuenta(vId, session) { mutar { repository.splitOrder(vId, session.orderId, refs)  }}.fold(
+            mutarCuenta(vId, session) { mutar { repository.splitOrder(vId, session.orderId, itemIds, nueva)  }}.fold(
                 onSuccess = {
-                    showMessage(if (offline) {
+                    showMessage(if (it.aplicado == com.avoqado.pos.tables.data.Aplicado.AL_SINCRONIZAR) {
                         "Cuenta separada — ${com.avoqado.pos.core.util.Plurales.articulos(itemIds.size)}; se sincroniza al volver la señal"
                     } else {
                         "Cuenta separada — ${com.avoqado.pos.core.util.Plurales.articulos(itemIds.size)} a la cuenta nueva"

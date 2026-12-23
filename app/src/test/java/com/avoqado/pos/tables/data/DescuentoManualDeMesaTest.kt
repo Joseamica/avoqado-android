@@ -36,6 +36,7 @@ class DescuentoManualDeMesaTest {
         val api = mockk<ApiService>()
         val encolados = mutableListOf<Pair<String, JsonObject>>()
         val outbox = mockk<SyncOutbox>()
+        coEvery { outbox.separacionEnCamino(any(), any()) } returns false
         coEvery { outbox.enqueue(venue, any(), any(), any()) } answers {
             encolados += secondArg<String>() to thirdArg<JsonObject>()
             "intent-${encolados.size}"

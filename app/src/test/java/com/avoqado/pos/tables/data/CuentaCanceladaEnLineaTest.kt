@@ -23,18 +23,18 @@ class CuentaCanceladaEnLineaTest {
     private val carpeta = Files.createTempDirectory("cancelada").toFile()
     private val repo = TableServiceRepository(api, PayloadCache(mockk(relaxed = true)), cola, TableSession(), mockk(relaxed = true),
         TableRoundDraftStore(carpeta), coloresDeMesaEnMemoria())
-    private val uno = listOf(TableServiceRepository.SplitItemRef("i1", null))
+    private val uno = listOf("i1")
     @After fun limpiar() { carpeta.deleteRecursively() }
 
     @Test fun `lo que el SERVIDOR confirma en linea queda anotado`() = runTest {
         coEvery { api.cancelOrder("v", "mesa", any()) } returns SimpleSuccessResponse()
         coEvery { api.cancelOrderEsperando("v", "cobro", any(), any(), any()) } returns CancelacionDeCuenta(success = true)
-        coEvery { api.splitOrder("v", "por-producto", any()) } returns SimpleSuccessResponse()
+        coEvery { api.splitOrder("v", "por-producto", any()) } returns SplitOrderResponse()
         coEvery { api.splitOrderBySeat("v", "por-puesto") } returns SimpleSuccessResponse()
 
         repo.cancelOrder("v", "mesa", "Error").getOrThrow()
         repo.cancelarEnLinea("v", "cobro", "Error").getOrThrow()
-        repo.splitOrder("v", "por-producto", uno).getOrThrow()
+        repo.splitOrder("v", "por-producto", uno, "k1").getOrThrow()
         repo.splitOrderBySeat("v", "por-puesto", listOf(1, 2)).getOrThrow()
 
         coVerify(exactly = 1) { cola.anotarHechoEnLinea("v", "CANCEL_ORDER", "mesa") }
@@ -50,8 +50,8 @@ class CuentaCanceladaEnLineaTest {
         coEvery { api.cancelOrderEsperando(any(), any(), any(), any(), any()) } returns CancelacionDeCuenta(success = false)
 
         assertTrue(repo.cancelOrder("v", "o", "Error").isSuccess)
-        assertTrue(repo.splitOrder("v", "o", uno).isSuccess)
-        assertTrue(repo.splitOrder("v", "o", listOf(TableServiceRepository.SplitItemRef(null, "sin-subir"))).isSuccess)
+        assertTrue(repo.splitOrder("v", "o", uno, "k1").isSuccess)
+        assertTrue(repo.splitOrder("v", "o", listOf("sync:r1:0"), "k2").isSuccess)
         assertTrue(repo.splitOrderBySeat("v", "o", listOf(1)).isFailure)
         assertTrue(repo.cancelarEnLinea("v", "o", "Error").isFailure)
 
