@@ -95,7 +95,7 @@ class ReceiptTicketBrandingTest {
         val text = printedText(receipt())
         val firma = text.indexOf("Powered by Avoqado")
         assertTrue(firma >= 0)
-        assertTrue("va después del gracias", text.indexOf("Gracias por su compra") < firma)
+        assertTrue("va después del gracias", text.indexOf("Gracias por tu compra") < firma)
     }
 
     @Test

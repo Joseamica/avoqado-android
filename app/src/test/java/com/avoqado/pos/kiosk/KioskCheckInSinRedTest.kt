@@ -3,7 +3,6 @@ package com.avoqado.pos.kiosk
 import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.kiosk.data.KioskCheckInApi
 import com.avoqado.pos.kiosk.data.KioskRosterDto
-import com.avoqado.pos.kiosk.data.KioskTap
 import com.avoqado.pos.kiosk.domain.KioskCodePanel
 import com.avoqado.pos.kiosk.domain.KioskContent
 import com.avoqado.pos.kiosk.domain.KioskDriver
@@ -11,17 +10,11 @@ import com.avoqado.pos.kiosk.domain.KioskPack
 import com.avoqado.pos.kiosk.domain.KioskPerson
 import com.avoqado.pos.kiosk.domain.KioskState
 import com.avoqado.pos.designsystem.components.Countries
-import com.avoqado.pos.reservations.data.PendingReservationActionDao
-import com.avoqado.pos.reservations.data.PendingReservationActionEntity
-import com.avoqado.pos.reservations.data.ReservationActionsRetrier
-import com.avoqado.pos.reservations.data.ReservationRepository
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -40,8 +33,8 @@ import java.io.IOException
  * El kiosco SIN RED desde la llegada con código (hz:d46b99a0): **online-only a propósito, y lo dice**.
  *
  * 🔴 Lo que se prueba: el toque por nombre NUNCA guarda una llegada en el aparato (sin código no hay llegada); la cola de
- * la versión anterior (filas ya guardadas) se sigue mandando por su ruta vieja; y la lista caduca sola sin borrar a quien
- * está confirmando, tecleando o pagando.
+ * la versión anterior (filas ya guardadas) ya no se manda (D6 · A); y la lista caduca sola sin borrar a quien está
+ * confirmando, tecleando o pagando.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class KioskCheckInSinRedTest {
@@ -65,8 +58,6 @@ class KioskCheckInSinRedTest {
         coEvery { it.roster() } returns Result.failure(IOException())
         coEvery { it.requestCode(any(), any()) } returns Result.failure(IOException())
     }
-    private val dao = FakeReservationDao()
-    private val retrier = mockk<ReservationActionsRetrier>().also { coEvery { it.drain(any()) } returns emptyMap() }
 
     // Perezoso: KioskState toma Dispatchers.Main al construirse, y la regla lo cambia hasta que empieza la prueba.
     private val kiosk by lazy { KioskState() }
@@ -88,7 +79,7 @@ class KioskCheckInSinRedTest {
     }
 
     private fun TestScope.arrancar() {
-        KioskDriver(kiosk, mockk(relaxed = true), api, dao, retrier, mockk(relaxed = true)).apply {
+        KioskDriver(kiosk, mockk(relaxed = true), api, mockk(relaxed = true)).apply {
             mono = { (monoMs ?: testScheduler.currentTime) * 1_000_000 }
             attach()
         }
@@ -114,13 +105,11 @@ class KioskCheckInSinRedTest {
 
     private fun pantalla() = kiosk.content.value as KioskContent.Roster
     private fun persona(id: String) = pantalla().people.first { it.reservationId == id }
-    private fun filaVieja(id: String) =
-        PendingReservationActionEntity(reservationId = id, action = KioskTap.ACTION, payloadJson = KioskTap.payload("v1", C, 60_000))
 
     // MARK: - El toque nunca guarda
 
     @Test
-    fun `sin red el toque por nombre no guarda nada, lo dice en gris y no despierta a la cola`() = prueba {
+    fun `sin red el toque por nombre no guarda nada y lo dice en gris`() = prueba {
         unaListaYSinRed()
         arrancar()
 
@@ -130,89 +119,20 @@ class KioskCheckInSinRedTest {
         assertEquals(KioskCodePanel.Stage.Mostrador, panel.stage)
         assertEquals(KioskCodePanel.Note.OfflineSend, panel.note)
         assertFalse(persona("r1").checkedIn)
-        assertTrue(dao.rows.isEmpty())
-        coVerify(exactly = 0) { retrier.drain(any()) }
         coVerify(exactly = 0) { api.checkInReservation(any(), any(), any(), any()) }
     }
 
-    // MARK: - La cola de la versión anterior se sigue mandando por su ruta vieja
+    // MARK: - D6 · A: la cola de la versión anterior ya no se manda
 
     @Test
-    fun `la lista del servidor no borra una palomita que sigue en la cola, y despues vacia la cola del kiosco`() = prueba {
-        dao.insert(filaVieja("r1"))
-        unaListaYSinRed()
-        arrancar()
-
-        assertTrue(persona("r1").checkedIn)
-        assertFalse(persona("r2").checkedIn)
-        coVerify(exactly = 1) { retrier.drain(KioskTap.ACTION) }
-    }
-
-    @Test
-    fun `sin clase en la lista tambien vacia la cola del kiosco`() = prueba {
-        dao.insert(filaVieja("r1"))
-        coEvery { api.roster() } returns Result.success(null)
-        arrancar()
-
-        assertEquals(KioskContent.Welcome, kiosk.content.value)
-        coVerify(atLeast = 1) { retrier.drain(KioskTap.ACTION) }
-    }
-
-    @Test
-    fun `sin llegadas en la cola la lista no despierta al reintentador`() = prueba {
-        unaListaYSinRed()
-        arrancar()
-
-        assertTrue(kiosk.content.value is KioskContent.Roster)
-        coVerify(exactly = 0) { retrier.drain(any()) }
-    }
-
-    @Test
-    fun `si el envio del refresco rechaza una fila vieja, se le quita la palomita`() = prueba {
-        dao.insert(filaVieja("r1"))
+    fun `una llegada vieja de la cola no se manda ni lleva palomita - espera en Operaciones por revisar`() = prueba {
+        // El kiosco ya ni lee la cola vieja (no la recibe): sin el SERVIDOR, ninguna llegada.
         coEvery { api.roster() } returns Result.success(lista())
-        var vuelta = 0
-        coEvery { retrier.drain(KioskTap.ACTION) } coAnswers {
-            vuelta++
-            val a = dao.rows.single { it.reservationId == "r1" }.rowId
-            if (vuelta == 1) mapOf(a to KioskTap.Outcome.Kept)
-            else {
-                dao.quarantine(a, ReservationRepository.MAX_ATTEMPTS, "No asistió")
-                mapOf(a to KioskTap.Outcome.Refused("No asistió"))
-            }
-        }
-        arrancar()
-        assertTrue(persona("r1").checkedIn)
-
-        advanceTimeBy(15_001)
-
-        assertEquals(2, vuelta)
-        assertFalse("con red, un rechazo no pinta palomita", persona("r1").checkedIn)
-    }
-
-    @Test
-    fun `nunca se le quita la palomita a quien el SERVIDOR da por llegada`() = prueba {
-        dao.insert(filaVieja("r1"))
-        var llamadas = 0
-        coEvery { api.roster() } coAnswers {
-            llamadas++
-            Result.success(if (llamadas == 1) lista() else lista(people = listOf(ana.copy(checkedIn = true), bea)))
-        }
-        var vuelta = 0
-        coEvery { retrier.drain(KioskTap.ACTION) } coAnswers {
-            vuelta++
-            val a = dao.rows.single { it.reservationId == "r1" }.rowId
-            if (vuelta == 1) mapOf(a to KioskTap.Outcome.Kept)
-            else {
-                dao.quarantine(a, ReservationRepository.MAX_ATTEMPTS, "Otra cosa")
-                mapOf(a to KioskTap.Outcome.Refused("Otra cosa"))
-            }
-        }
         arrancar()
         advanceTimeBy(15_001)
 
-        assertEquals(2, vuelta)
-        assertTrue(persona("r1").checkedIn)
+        assertFalse("sin el SERVIDOR no hay palomita", persona("r1").checkedIn)
+        coVerify(exactly = 0) { api.checkInReservation(any(), any(), any(), any()) }
     }
 
     // MARK: - La lista caduca sola
@@ -328,7 +248,6 @@ class KioskCheckInSinRedTest {
         monoMs = 61_000 // el reloj monótono ya pasó el cierre, antes de que corra el delay
         tocar(ana)
 
-        assertTrue(dao.rows.isEmpty())
         assertEquals(KioskContent.Welcome, kiosk.content.value)
         coVerify(exactly = 0) { api.requestCode(any(), any()) }
     }
@@ -347,48 +266,5 @@ class KioskCheckInSinRedTest {
         monoMs = 26_000
         advanceTimeBy(15_000)
         coVerify(exactly = 2) { api.roster() } // 26 s en el reloj monótono: la lista se vuelve a pedir
-    }
-}
-
-/** La tabla `pending_reservation_action` en memoria, con el mismo comportamiento que las consultas de Room. */
-internal class FakeReservationDao : PendingReservationActionDao {
-    val rows = mutableListOf<PendingReservationActionEntity>()
-    private var next = 1L
-
-    override suspend fun insert(action: PendingReservationActionEntity): Long =
-        next++.also { rows += action.copy(rowId = it) }
-
-    override suspend fun deleteEquivalent(reservationId: String, action: String, payloadJson: String?) {
-        rows.removeAll { it.reservationId == reservationId && it.action == action && it.payloadJson == payloadJson }
-    }
-
-    override suspend fun all() = rows.sortedBy { it.createdAt }.toList()
-    override fun pendingCount(): Flow<Int> = flowOf(rows.size)
-    override suspend fun exhausted(maxAttempts: Int) = rows.filter { it.attemptCount >= maxAttempts }
-    override fun exhaustedCount(maxAttempts: Int): Flow<Int> = flowOf(rows.count { it.attemptCount >= maxAttempts })
-    override suspend fun delete(rowId: Long) { rows.removeAll { it.rowId == rowId } }
-
-    override suspend fun incrementAttempt(rowId: Long, error: String?) =
-        update(rowId) { it.copy(attemptCount = it.attemptCount + 1, lastError = error) }
-
-    override suspend fun pendingIds(action: String, maxAttempts: Int) =
-        rows.filter { it.action == action && it.attemptCount < maxAttempts }.map { it.reservationId }
-
-    override suspend fun countPending(action: String, maxAttempts: Int) = pendingIds(action, maxAttempts).size
-
-    override suspend fun quarantine(rowId: Long, maxAttempts: Int, lastError: String?) =
-        update(rowId) { it.copy(attemptCount = maxAttempts, lastError = lastError) }
-
-    override suspend fun byId(rowId: Long) = rows.firstOrNull { it.rowId == rowId }
-    /** Punto de corte para pruebas: corre al empezar [deleteQuarantined] (p. ej. `yield()` con el trabajo ya cancelado). */
-    var alResolverCuarentena: suspend () -> Unit = {}
-    override suspend fun deleteQuarantined(action: String, reservationId: String, maxAttempts: Int) {
-        alResolverCuarentena()
-        rows.removeAll { it.action == action && it.reservationId == reservationId && it.attemptCount >= maxAttempts }
-    }
-
-    private fun update(rowId: Long, f: (PendingReservationActionEntity) -> PendingReservationActionEntity) {
-        val i = rows.indexOfFirst { it.rowId == rowId }
-        if (i >= 0) rows[i] = f(rows[i])
     }
 }

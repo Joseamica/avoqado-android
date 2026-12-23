@@ -48,6 +48,13 @@ fun VenderTarjetaScreen(
     var montos by rememberSaveable { mutableStateOf(listOf("")) }
     val invalidos = form.invalidos(ajustes)
     LaunchedEffect(viewModel, venueId) { viewModel.alAbrir(venueId, ajustes) }
+    // Task 16 (hz:de3ca3e4:D1): la puerta de la caja antes de crear la venta.
+    val puertaDeLaCaja by viewModel.puertaDeLaCajaEnPantalla.collectAsState()
+    com.avoqado.pos.cashdrawer.presentation.PuertaDeLaCajaUi(
+        estado = puertaDeLaCaja,
+        onAbrir = viewModel::abrirCajaDesdeLaVenta,
+        onCerrar = viewModel::cerrarPuertaDeLaCaja,
+    )
     LaunchedEffect(estado) {
         when (val e = estado) {
             is VenderTarjetaViewModel.Estado.Cobro -> cuenta = e.orderId
@@ -58,9 +65,9 @@ fun VenderTarjetaScreen(
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
         AvoqadoFullscreenHeader(
             title = TextosDeTarjetas.VENDER, onNav = onSalir,
-            primaryActionText = if (viewModel.bloqueado) TextosDeTarjetas.REINTENTAR else TextosDeTarjetas.cobrar(form.sobres.sumOf { it.montoCents ?: 0 }),
-            primaryActionEnabled = controlDeVentaDeTarjeta(conectado, servidor, estado != VenderTarjetaViewModel.Estado.Enviando && (viewModel.bloqueado || (entradaDisponible && invalidos.isEmpty()))),
-            primaryActionDisabledReason = if (!conectado || !servidor) TextosDeTarjetas.SIN_RED else if (!viewModel.bloqueado) motivoDeCobrarApagado(invalidos, form.sobres.size) else null,
+            primaryActionText = if (viewModel.reintenta) TextosDeTarjetas.REINTENTAR else TextosDeTarjetas.cobrar(form.sobres.sumOf { it.montoCents ?: 0 }),
+            primaryActionEnabled = controlDeVentaDeTarjeta(conectado, servidor, !estado.enCurso && (viewModel.reintenta || (entradaDisponible && invalidos.isEmpty()))),
+            primaryActionDisabledReason = if (!conectado || !servidor) TextosDeTarjetas.SIN_RED else if (!viewModel.reintenta) motivoDeCobrarApagado(invalidos, form.sobres.size) else null,
             onPrimaryAction = { scope.launch { viewModel.cobrarDesdePantalla() } },
             showDivider = true,
         )
@@ -75,13 +82,13 @@ fun VenderTarjetaScreen(
             }
             solicitudes.filter { it.venueId == venueId && it.tipo == "GIFT_CARD_SALE" }.forEach { solicitud ->
                 key(solicitud.llave) {
-                    VentaGuardada(solicitud, enabled = controlDeVentaDeTarjeta(conectado, servidor, estado != VenderTarjetaViewModel.Estado.Enviando), onClick = {
+                    VentaGuardada(solicitud, enabled = controlDeVentaDeTarjeta(conectado, servidor, !estado.enCurso), onClick = {
                         if (viewModel.reanudar(solicitud.llave)) scope.launch { viewModel.cobrarDesdePantalla() }
                         else mensaje = TextosDeTarjetas.CUENTA_NO_ENCONTRADA
                     })
                 }
             }
-            if (!viewModel.bloqueado && entradaDisponible) {
+            if (!viewModel.reintenta && entradaDisponible) {
                 form.sobres.forEachIndexed { i, sobre ->
                     Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
                         Text("${TextosDeTarjetas.MOSAICO} ${i + 1}", style = MaterialTheme.typography.titleMedium)

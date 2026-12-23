@@ -1,5 +1,9 @@
 package com.avoqado.pos.tables.presentation
 
+import com.avoqado.pos.printing.data.EstadoDeComanda
+import com.avoqado.pos.printing.data.ReintentoDeComanda
+import com.avoqado.pos.printing.data.TrabajoPendiente
+import com.avoqado.pos.printing.routing.PrintConfig
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -10,5 +14,24 @@ class AvisoDeComandaEnLaMesaTest {
         assertEquals(60_000L, TableOrderViewModel.duracionDelAvisoDeError(TableOrderViewModel.PISTA_COMANDA_REINTENTO))
         assertEquals(2_200L, TableOrderViewModel.duracionDelAvisoDeError(null))
         assertEquals(2_200L, TableOrderViewModel.duracionDelAvisoDeError("Revisa la conexión"))
+        // hz:d8f737a3:D3: un rechazo largo del SERVIDOR se deja 5 s para poder leerlo; uno corto, como siempre.
+        val largo = "Esta cuenta ya recibió un pago y lleva un descuento o un canje que sólo es de la clienta actual, así que no se puede cambiar de clienta. Cóbrala a su nombre: el saldo lo puede pagar cualquiera."
+        assertEquals(5_000L, TableOrderViewModel.duracionDelAvisoDeError(null, largo))
+        assertEquals(2_200L, TableOrderViewModel.duracionDelAvisoDeError(null, "No se pudo actualizar la cuenta"))
+    }
+
+    /** hz:74e85c6b:D2: sin impresora y con la pantalla apagada, el mesero lee que la comanda llega sola, no que revise las impresoras. */
+    @Test fun `la mesa dice con sus palabras que a su pantalla le llega sola, y da tiempo de leerlo`() {
+        fun pista(causa: String?, conHoja: Boolean = false) = TableOrderViewModel.pistaDeComanda(
+            EstadoDeComanda.NoSalio(listOf("Barra"), causa, "1234", if (conHoja) TrabajoPendiente(
+                planes = emptyList(), config = PrintConfig(), orderNumber = "1234", orderType = "Mesa 5", serverName = null, comboNames = emptyMap(), venueId = "v", orderId = null,
+            ) else null),
+        )
+        val suPantalla = "Su pantalla no contesta. En cuanto la prendan, la comanda le llega sola."
+        assertEquals(suPantalla, pista(ReintentoDeComanda.CAUSA_SU_PANTALLA))
+        assertEquals(60_000L, TableOrderViewModel.duracionDelAvisoDeError(suPantalla))
+        assertEquals(TableOrderViewModel.PISTA_COMANDA_SIN_IMPRESORA, pista(ReintentoDeComanda.CAUSA_SIN_IMPRESORA))
+        assertEquals("sin hoja y por otra causa, como siempre", TableOrderViewModel.PISTA_COMANDA_SIN_IMPRESORA, pista("No hay ninguna impresora de cocina configurada."))
+        assertEquals(TableOrderViewModel.PISTA_COMANDA_REINTENTO, pista("timeout", conHoja = true))
     }
 }

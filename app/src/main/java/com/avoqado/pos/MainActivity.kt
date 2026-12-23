@@ -5,6 +5,8 @@ import android.annotation.SuppressLint
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.MotionEvent
+import androidx.activity.ComponentActivity
+import androidx.activity.addCallback
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedVisibility
@@ -13,20 +15,28 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi
 import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import com.avoqado.pos.settings.domain.LocalAjustesDelAparato
+import com.avoqado.pos.settings.domain.esOscuro
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.colorResource
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.fragment.app.FragmentActivity
 import com.avoqado.pos.designsystem.components.AvoqadoLaunchSplash
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import com.avoqado.pos.giftcards.presentation.enterParaUnBoton
 import com.avoqado.pos.navigation.AvoqadoNavGraph
 import dagger.hilt.android.AndroidEntryPoint
 import com.avoqado.pos.customerdisplay.CustomerDisplayManager
@@ -40,6 +50,10 @@ class MainActivity : FragmentActivity() {
      *  similares). Se ata al ciclo de vida de la Activity: sin el detach la
      *  ventana de la segunda pantalla se filtra. */
     @Inject lateinit var customerDisplay: CustomerDisplayManager
+
+    /** Ajustes › Este aparato (aspecto, lado del carrito…): la raíz los publica en `LocalAjustesDelAparato`. */
+    @Inject lateinit var preferenciasDelAparato: com.avoqado.pos.settings.domain.PreferenciasDelAparato
+    @Inject lateinit var sonidoDeNoCobro: com.avoqado.pos.payment.presentation.SonidoDeNoCobro
 
     /** Esconder las barras de Android: sin esto el navbar del sistema se asoma
      *  al pasar el mouse. No es el autoservicio — ver [ScreenPinningManager]. */
@@ -144,6 +158,8 @@ class MainActivity : FragmentActivity() {
      * TODAS las teclas antes de llegar a un campo. Si el bus reconoce una ráfaga de lector,
      * la tecla se corta aquí para que no ensucie lo que el cajero tenía con foco; si no,
      * sigue su camino normal. Sin lector conectado nunca toma nada.
+     *
+     * Un Enter suelto (un código muy corto, o el que llega tarde) tampoco aprieta el botón con el foco (hz:f28a005c:D9).
      */
     // dispatchKeyEvent es un callback público de Activity. Lint hereda el @RestrictTo de
     // androidx.core.app.ComponentActivity a través de FragmentActivity; la excepción queda
@@ -151,7 +167,7 @@ class MainActivity : FragmentActivity() {
     // https://developer.android.com/reference/android/app/Activity#dispatchKeyEvent(android.view.KeyEvent)
     @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (lectorHid.procesar(event)) return true
+        if (lectorHid.procesar(event) || enterParaUnBoton(event, currentFocus)) return true
         return super.dispatchKeyEvent(event)
     }
 
@@ -166,6 +182,7 @@ class MainActivity : FragmentActivity() {
         // tarea y recrea la Activity, y si por lo que sea no se mueve, la caja
         // sigue siendo usable donde está.
         cashierGuard.enforce(this)
+        atrasNoCierraLaCaja()
         enableEdgeToEdge()
         hideNavigationBar()
         setContent {
@@ -182,7 +199,15 @@ class MainActivity : FragmentActivity() {
                 }
             }
 
-            AvoqadoTheme(windowSizeClass = windowSizeClass) {
+            val ajustesDelAparato by preferenciasDelAparato.ajustes.collectAsState()
+            AvoqadoTheme(
+                darkTheme = ajustesDelAparato.aspecto.esOscuro(isSystemInDarkTheme()),
+                windowSizeClass = windowSizeClass,
+            ) { CompositionLocalProvider(
+                LocalAjustesDelAparato provides ajustesDelAparato,
+                com.avoqado.pos.pos.presentation.scanner.LocalLectorHid provides lectorHid,
+                com.avoqado.pos.payment.presentation.LocalTonoDeNoCobro provides sonidoDeNoCobro::sonar,
+            ) {
                 // 🔴 `imePadding` GLOBAL de la ventana principal. La app corre
                 // edge-to-edge, y con eso el `adjustResize` del manifiesto deja
                 // de encoger la ventana: sin esto, el teclado tapa lo que haya
@@ -217,10 +242,16 @@ class MainActivity : FragmentActivity() {
                             ),
                         ),
                     ) {
-                        AvoqadoLaunchSplash()
+                        // Con animaciones, continúa la pantalla de arranque de Android con SU color (sigue al sistema: aún no
+                        // sabe el Aspecto) y se desvanece al Aspecto elegido (Codex código r3 #4). Sin animaciones no hay
+                        // desvanecido: el Aspecto elegido desde el primer cuadro, como antes (r4 #3).
+                        AvoqadoLaunchSplash(
+                            fondo = if (animationsEnabled) colorResource(R.color.avoqado_launch_background)
+                            else MaterialTheme.colorScheme.background,
+                        )
                     }
                 }
-            }
+            } }
         }
     }
 
@@ -242,6 +273,17 @@ class MainActivity : FragmentActivity() {
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             hide(WindowInsetsCompat.Type.systemBars())
         }
+    }
+}
+
+/**
+ * «Atrás» en la pestaña de inicio manda la caja al fondo, nunca la cierra: cerrarla borra la venta a medias (hz:7bbc2870:D1).
+ * Android 12+ ya lo hace si se abrió desde su ícono; Android 11 o menor, o abierta al conectar una impresora USB, la cerraba.
+ * Una segunda ventana encima de la caja sí se cierra. Se registra en `onCreate`, antes que todo: cualquier otro «atrás» va primero.
+ */
+internal fun ComponentActivity.atrasNoCierraLaCaja() {
+    onBackPressedDispatcher.addCallback(this) {
+        if (isTaskRoot) moveTaskToBack(true) else finish()
     }
 }
 

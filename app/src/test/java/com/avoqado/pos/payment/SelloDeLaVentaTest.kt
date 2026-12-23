@@ -110,7 +110,7 @@ class SelloDeLaVentaTest {
         coEvery {
             orderRepository.recordFastCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any())
         } returns Result.success(OrderRepository.CashPayResult(paymentId = "pago-1", receiptAccessKey = null))
-        coEvery { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any()) } returns null
+        coEvery { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any()) } returns null
         coEvery { kdsRepository.createOrder(any(), any(), any(), any()) } returns Result.success(Unit)
         coEvery { kdsOrderBus.publish(any()) } returns Unit
         every { secureStorage.userId } returns "user-456"
@@ -136,7 +136,7 @@ class SelloDeLaVentaTest {
                 printConfigRepository,
                 ReintentoDeComanda(comandaPrinter, reporteDeComandas = mockk<ReporteDeComandas>(relaxed = true)),
                 printerService,
-            ),
+            ).enElHiloDeLaPrueba(),
             tableSession = tableSession,
             syncOutbox = syncOutbox,
             customerDisplay = com.avoqado.pos.customerdisplay.CustomerDisplayState(),
@@ -411,6 +411,48 @@ class SelloDeLaVentaTest {
         assertTrue(exito.isQueued)
         assertEquals(RenglonDelSello.SE_SUMA_AL_SINCRONIZAR, viewModel.renglonDelSello.value)
         coVerify(exactly = 0) { orderRepository.consultarSelloDeLaVenta(any()) }
+    }
+
+    @Test
+    fun `D4 venta en 0 encolada sin red con cliente no promete el sello - dice que no suma`() = runTest {
+        every { orderRepository.programaDeSellosActivo("venue-1") } returns true
+        coEvery {
+            orderRepository.recordFastCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any())
+        } returns Result.failure(java.net.UnknownHostException("sin red"))
+        val enCero = otroImporte().copy(
+            orderDiscount = com.avoqado.pos.pos.data.model.Discount(id = "d-toda", name = "Toda la cuenta", value = 100.0),
+        )
+        assertEquals("premisa: la cuenta no cobra nada", 0, enCero.totalCents)
+
+        viewModel.startPaymentFlow(enCero, customerId = "cm-dany", customerName = "Dany")
+        viewModel.confirmCashCustom(0)
+        advanceUntilIdle()
+
+        val exito = viewModel.state.value as PaymentFlowState.Success
+        assertTrue(exito.isQueued)
+        assertEquals(RenglonDelSello.NO_SUMA_SELLO, viewModel.renglonDelSello.value)
+    }
+
+    @Test
+    fun `D4 r7 venta en 0 con propina encolada sin red dice que no suma - la propina no es venta`() = runTest {
+        every { tpvSettingsRepository.getCurrentSettings() } returns TpvSettings(showReviewScreen = false, showTipScreen = true)
+        every { orderRepository.programaDeSellosActivo("venue-1") } returns true
+        coEvery {
+            orderRepository.recordFastCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any())
+        } returns Result.failure(java.net.UnknownHostException("sin red"))
+        val enCero = otroImporte().copy(
+            orderDiscount = com.avoqado.pos.pos.data.model.Discount(id = "d-toda", name = "Toda la cuenta", value = 100.0),
+        )
+
+        viewModel.startPaymentFlow(enCero, customerId = "cm-dany", customerName = "Dany")
+        viewModel.submitTip(500)
+        viewModel.confirmCashCustom(500)
+        advanceUntilIdle()
+
+        val exito = viewModel.state.value as PaymentFlowState.Success
+        assertTrue(exito.isQueued)
+        assertEquals("premisa: se cobró la propina", 500, exito.totalAmount)
+        assertEquals(RenglonDelSello.NO_SUMA_SELLO, viewModel.renglonDelSello.value)
     }
 
     @Test

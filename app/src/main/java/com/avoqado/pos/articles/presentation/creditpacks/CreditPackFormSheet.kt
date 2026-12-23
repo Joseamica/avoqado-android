@@ -1,5 +1,6 @@
 package com.avoqado.pos.articles.presentation.creditpacks
 
+import com.avoqado.pos.designsystem.components.AvoqadoExposedDropdownMenu
 import androidx.compose.foundation.layout.Arrangement
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
@@ -60,9 +61,9 @@ import com.avoqado.pos.designsystem.theme.Success
  */
 internal fun avisoPaqueteSinMenu(editando: Boolean): String =
     if (editando) {
-        "Tu puesto no puede ver el menú: el paquete conserva sus artículos, pero no los puedes cambiar."
+        "Tu puesto no puede ver el menú: el paquete conserva sus productos, pero no los puedes cambiar."
     } else {
-        "Tu puesto no puede ver el menú: un paquete necesita al menos un artículo, así que no lo puedes crear."
+        "Tu puesto no puede ver el menú: un paquete necesita al menos un producto, así que no lo puedes crear."
     }
 
 /**
@@ -106,7 +107,7 @@ internal fun paqueteSePuedeGuardar(
 internal fun renglonNoDisponible(productId: String, disponibles: Set<String>): Boolean =
     productId.isNotBlank() && productId !in disponibles
 
-internal const val AVISO_RENGLON_NO_DISPONIBLE = "Este artículo ya no está disponible: elige otro o quítalo."
+internal const val AVISO_RENGLON_NO_DISPONIBLE = "Este producto ya no está disponible: elige otro o quítalo."
 
 /**
  * hz:5fad4f26:D7 (Codex r5): ¿el renglón dice [AVISO_RENGLON_NO_DISPONIBLE]? En uno nuevo, con el catálogo ya cargado, aunque
@@ -116,7 +117,7 @@ internal fun marcarRenglonNoDisponible(editando: Boolean, productId: String, dis
     !editando && !cargandoCatalogo && renglonNoDisponible(productId, disponibles)
 
 internal const val AVISO_PAQUETE_CAMBIOS_DESCARTADOS =
-    "Tu puesto no puede ver el menú: los cambios a los artículos no se pueden guardar con este puesto; quedaron como estaban."
+    "Tu puesto no puede ver el menú: los cambios a los productos no se pueden guardar con este puesto; quedaron como estaban."
 
 // MARK: - Local state class for an item row
 
@@ -313,7 +314,7 @@ fun CreditPackFormSheet(
             // MARK: - ARTICULOS INCLUIDOS
             Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
                 Text(
-                    text = "ARTÍCULOS INCLUIDOS",
+                    text = "PRODUCTOS INCLUIDOS",
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -461,7 +462,7 @@ private fun CreditPackItemRow(
                     .fillMaxWidth(),
                 singleLine = true,
             )
-            ExposedDropdownMenu(
+            AvoqadoExposedDropdownMenu(
                 expanded = expanded,
                 onDismissRequest = { expanded = false },
             ) {

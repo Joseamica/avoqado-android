@@ -14,7 +14,7 @@ object EnrutadorLan {
         hub: ((String) -> LeaseResponse)?,
         receptor: (suspend (KdsComanda) -> Boolean)?,
         preparation: (suspend (com.avoqado.pos.kds.domain.PreparationPeerProgress) -> Boolean)? = null,
-        preparationDisplay: ((com.avoqado.pos.kds.domain.PreparationPeerProgress) -> Set<String>)? = null,
+        preparationDisplay: (suspend (com.avoqado.pos.kds.domain.PreparationPeerProgress) -> Set<String>)? = null,
         /** D12 · Opción D: las ops `cuenta_*` (sólo con el hub Premium encendido aquí). null = «Operación desconocida». */
         cuentas: (suspend (String) -> String)? = null,
         /** D12 · tubería: el TXT del anuncio, que es la respuesta a [LeaseProtocol.OP_QUIEN]. null = «Operación desconocida». */

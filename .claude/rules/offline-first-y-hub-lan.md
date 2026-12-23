@@ -230,12 +230,55 @@ No depende del hub Premium: viaja por el MISMO transporte. Espejo en iOS con los
   sin guardado previo y con más de un tiempo, ninguno marca; el replay no marca filas `round:`. Costo aceptado: ese tiempo
   se ve en papel Y en la pantalla (duplicado, nunca pérdida). Mostrador (`sale:`) y ronda de un tiempo marcan como siempre.
 - **Se guarda ANTES de tocar la red:** cada entrega «sólo pantalla» va a `entregas_kds_pendientes` (una fila por plan:
-  `<folio>|<orderItemIds>`). Una fila se borra sólo cuando su papel se DECIDIÓ (acusó, salió, o la estación no tiene
-  impresora). Si el despacho truena o se cancela —también a media entrega—, sus filas se SUELTAN (`soltadaEnMillis`, bajo
-  `NonCancellable`).
-- **Replay** (`ReplayDeEntregasKds`, al abrir y cada 60 s): toma filas de un proceso muerto o ya soltadas; una fila de
-  este proceso sin soltar es de un despacho vivo y no se toca. < 10 min ⇒ se reempuja (espera ≤ 3 s a que aparezca la
-  pantalla); el resto, o sin acuse ⇒ papel + marca. Revalida la sucursal por fila; > 8 h se descarta con log.
+  `<folio>|<orderItemIds>`). 🔴 **Papel y pantalla son DOS obligaciones de la misma fila** (hz:74e85c6b:D2): decidido el papel (salió, o
+  la estación no tiene impresora), la fila se queda sin él (`planes` vacíos) para la pantalla que no la ha recibido; y si la pantalla acusa
+  antes, se queda sin mensaje (`mensajeJson` vacío) como prueba de que su hoja de respaldo ya no hace falta: se pregunta justo antes de mandar
+  CADA hoja de respaldo, en cada intento (`ReintentoDeComanda.insistir`, `yaEnSuPantalla`). 🔴 Esa prueba (`respaldoQueSobra`) dura lo que la hoja:
+  8 h, o lo que la deba la libreta; nadie la borra antes («Ya la canté», la venta en vivo y descartar la ronda tampoco), porque otro puede
+  estar por imprimirla. Si
+  quitaron la estación, también se pregunta; ante la duda, la hoja sale. Una hoja son todas sus copias: si ya empezó, terminan. La hoja que se
+  rescata de una estación con impresora Y pantalla sale en SU impresora, sin «RESPALDO». La copia de una ronda que ya se dio por resuelta no se
+  escribe (se revisa antes y después). Se borra cuando no debe
+  ninguna, a las 8 h, si es ilegible, o si es de un solo «Listo» y su hoja salió (su marca esconde el folio en la cocina). El papel se
+  anota en cuanto sale, no al terminar de insistir con las demás impresoras (hz:ffa5d034:D7: un reinicio en ese minuto repetía la hoja).
+  Si el despacho truena o se cancela —también a media entrega—, sus filas se SUELTAN (`soltadaEnMillis`, bajo `NonCancellable`).
+- **Un solo reloj** (`ReplayDeEntregasKds.iniciar`: un tic al abrir y otro cada 10 s), en este orden: las pantallas
+  (`PantallasAlDia`), los avisos de lo que ya les llegó y, cada 6 tics (~1 min), EMPIEZA el papel que sigue debiéndose. El papel va aparte y de a
+  una pasada: una impresora apagada tarda minutos y las pantallas no la esperan. Si a una estación le falta su
+  pantalla, el tic la busca hasta 3 s y le manda en ESE mismo tic (buscarla en uno y mandarle en el siguiente: 22 s medidos). Toma filas de un
+  proceso muerto o ya soltadas. Una de este proceso sin soltar es de un despacho vivo: el papel no la toca, y a su pantalla se le ofrece a los
+  15 s, porque el despacho puede seguir insistiendo con la impresora ~1 min. Revalida la sucursal por fila.
+- 🔴 **La pantalla que se prende tarde se pone al día sola** (`PantallasAlDia`, hz:74e85c6b:D2), de lo más viejo a lo más nuevo, hasta 8 h:
+  - Lo que viaja es lo que HOY sabe la caja (`KitchenPreparationRepository.paraPantalla`): cada producto con su estado y su revisión
+    CONFIRMADOS (el servidor sólo acepta un avance sobre el anterior: confirmado uno, lo están los que le preceden), primero los avances de otros aparatos que el servidor no ha confirmado (también los que ya rechazó: la vez anterior pudo
+    llegarle el avance y cortarse antes de la comanda), y sin lo quitado de la cuenta. La de una cuenta
+    cancelada o una ronda rechazada no se manda (`SyncOutbox.sigueEnPie`; lo cancelado o separado en línea lo apunta `anotarHechoEnLinea`),
+    pero se queda en disco: una cancelación hecha sin red todavía puede acabar rechazada. Si esa cuenta además se separó, sí se manda:
+    parte de la ronda vive en la otra.
+  - `haceMillis` es la EDAD de la comanda, no una hora: los relojes de los aparatos no coinciden. Sólo una tardía lo lleva. Una comanda que
+    no cabe en 64 KiB va en partes; cada parte espera el acuse de la anterior. La de un solo «Listo» no se parte: si no cabe, ni se ofrece ni se
+    promete (`leLlegaSola`), y sin impresora la caja dice que a la estación le falta.
+  - Las estaciones van en paralelo, ≤ 8 s por pasada. Un silencio termina el turno de esa estación y la siguiente pasada empieza en la que
+    sigue: una comanda que nunca pasa no estorba a las demás. Basta el acuse de UNA pantalla de la estación.
+  - La pantalla concilia con lo suyo y guarda el estado ANTES que la tarjeta y que el acuse (`recibirDeLaCaja`). Guarda lo CONFIRMADO, nunca
+    la suma con lo pendiente: un avance rechazado después tiene que poder deshacerse.
+  - La cocina la ve en su lugar por la hora en que se mandó, con «Llegó tarde · revisa si ya se preparó» mientras falte prepararla (pudo
+    haberse hecho con el papel), y suena una vez por montón (10 s). No se enseña ni suena hasta leer qué le falta AQUÍ (`porLeer`): su cancelación
+    pudo llegar antes que ella. Y la que ya se ve se queda como está mientras se vuelve a leer: lo que dicen el servidor o la caja puede ir
+    atrás de lo guardado aquí (ni la quita una copia de ellos que la da por terminada: aquí la pudieron reabrir). Si no se puede leer, se enseña lo de ellos con el aviso. Ésas, y sólo ésas, se pueden terminar enteras sin internet: son los
+    mismos avances de siempre, producto por producto, sin tocar lo retenido. Al volver internet conserva su hora y su letrero (`comoLlegoTarde`).
+  - Sin impresora, la caja dice «Su pantalla no contesta. En cuanto la prendan, la comanda le llega sola.» y el aviso se quita solo al llegar.
+    Al liberar un tiempo, igual (`PreparationDeliveryService`): se le sigue mandando hasta que su pantalla lo ENSEÑE (la tarjeta ya pintada con lo
+    guardado aquí Y ESE avance puesto en el producto, `aplicado`: volver a aplicarlo no cambia nada y lo que se pinta llega hasta él); el acuse
+    solo no basta, porque un aparato guarda el avance de un producto que todavía no tiene, el que contradice al que quedó y el que perdió a su
+    anterior. Si el producto va también a una impresora, sólo
+    cuenta la estación que no tuvo en qué (`esperaPantalla`). De vuelta el internet, el
+    aviso se quita cuando el SERVIDOR ya la tiene y esa estación es pantalla (la regla de D16).
+  - 🔴 Un avance RECHAZADO se le dice a todo aparato que lo pudo guardar. Al que se le mandó y no contestó (`ENVIADO`, anotado ANTES de
+    mandárselo: pudo guardarlo y perderse la respuesta) se le espera; si se confirmó, no: lo que guardó está bien. Por eso «Marcar resuelta» no
+    borra el intent de un avance: lo ESCONDE (`STATUS_DISMISSED`: no se ve ni cuenta, y para la cocina sigue rechazado) hasta que se limpia con
+    los confirmados. Que el intent falte NO prueba un rechazo (uno confirmado también se limpia): sin haberlo visto, no se le dice a nadie. A los
+    7 días de hecho el avance se acaba la espera, sea de quien sea: ya nadie guarda su recibo, y un aparato que ya no existe no la tiene abierta.
 - **La pantalla** (`kds/data/ReceptorDeComandas` + `KdsTicketsLocalesStore`): el receptor vive SÓLO con el Tablero a la
   vista (se apaga en `ON_STOP`, al cambiar de estación y si la observación de lo guardado se cae). Guarda en
   `kds_tickets_locales` ANTES de acusar, y acusa sólo si el mismo receptor sigue enganchado con esa estación (la
@@ -254,7 +297,7 @@ No depende del hub Premium: viaja por el MISMO transporte. Espejo en iOS con los
 - **LISTO sin red:** `KDS_TICKET_MARK BUMP` por la cola PRIMERO y DESPUÉS `listaEnMillis`, en UNA transacción del DAO
   (`marcarListaOCrear`: marca la fila pendiente o, si no hay ninguna, inserta la sombra LISTA; nunca reemplaza una fila).
   La sombra va con la estación del TABLERO donde se tocó; el BUMP, con la de la comanda.
-- **Banda de la caja:** «Las comandas de Barra salen en papel si la pantalla no contesta»; tras 3 entregas seguidas sin
+- **Banda de la caja:** «Las comandas de Barra salen en papel si la pantalla no contesta», sólo si hay en qué imprimirlas; tras 3 entregas seguidas sin
   acuse a la misma estación, fija «La pantalla de Barra no se alcanza por el WiFi» (la limpia el primer acuse). Nada de
   eso en la tablet que ES la pantalla. Pantalla sin internet con receptor vivo: «Sin internet: recibiendo por el WiFi del
   local».
@@ -269,6 +312,11 @@ config de ruteo distinta en caja y servidor la rompe, y ese renglón aparece en 
 red (`despacharEnFondo` refresca la config una vez, rutea todos y los guarda; cada curso se despacha sin volver a
 refrescar). Si el proceso muere entre dos cursos, el replay empuja o imprime el que faltaba. Sin esto el curso 2 no existía
 en ningún lado, y un LISTO sin red sobre el curso 1 cerraba el folio entero en el servidor: pérdida, no duplicado.
+
+🔴 **Los tiempos en papel (hz:d97109a2:D6):** primero UN intento de todos los tiempos, en orden, y después se insiste con lo que
+tronó, también en orden (`TurnoDeTiempo`). Así una impresora apagada no retrasa ~50 s el siguiente tiempo de las que sí sirven. La
+impresora que tronó con un tiempo no recibe los siguientes hasta que aquél salga o se rinda (`Result.detenidos`): si revive en
+medio, nunca salen al revés. Se reconoce por su dirección o su registro, no por la estación. Nunca hay dos tiempos imprimiendo a la vez.
 
 ---
 
@@ -413,7 +461,8 @@ relevo de árbitro).
 
 **KDS por el WiFi del local (3.5, §3.4): construido y con pruebas unitarias (2026-09-29); falta el QA en aparato apagando
 la red** (Home con comanda empujada, SIM + WiFi sin internet, pantalla en segundo plano, cambio de estación a
-media entrega, WiFi que aísla aparatos). Límites declarados: con un WiFi que aísla aparatos todo lo «sólo pantalla» sale
+media entrega, WiFi que aísla aparatos). Ponerse al día al prenderse tarde (hz:74e85c6b:D2, dic-2026) tiene su propio recorrido en
+aparato. Límites declarados: con un WiFi que aísla aparatos todo lo «sólo pantalla» sale
 en papel (sin perder nada, y la caja lo dice); los planes «Sin estación» no se empujan (el servidor los pone en todas las
 pantallas); cambiar de sucursal sin red (`switchVenue` NO se aborta sin red) usa la config de impresión GUARDADA de la nueva, o ninguna (ticket legado) si el aparato nunca la vio — nunca la de la anterior (Codex 3.6 #3); una ronda en fondo sale entera con la config con que se ruteó (#4); lo
 marcado LISTO sin red no aparece en «Recientes» y «Deshacer» sigue sólo en línea.

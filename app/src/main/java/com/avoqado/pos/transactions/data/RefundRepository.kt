@@ -203,9 +203,11 @@ class RefundRepository @Inject constructor(
         refundMethod: String? = null,
         /** «Es por defecto» con «Sólo saldo a favor» (`defectoParaEnvio`); null => no viaja. */
         defective: Boolean? = null,
+        /** hz:79185340:D3: la misma en cada reenvío del mismo reembolso; el SERVIDOR devuelve el que ya existe en vez de otro. */
+        idempotencyKey: String? = null,
     ): Result<AssociatedRefundData> = enviarCuerpo(
         paymentId,
-        cuerpoDeReembolso(reason, amountCents, items, restockItemIds, note, tipRefundCents, refundMethod, defective = defective),
+        cuerpoDeReembolso(reason, amountCents, items, restockItemIds, note, tipRefundCents, refundMethod, idempotencyKey = idempotencyKey, defective = defective),
     )
 
     /** El JSON del reembolso. El de saldo a favor se guarda tal cual en `RefundPendingStore` y se reenvía con los MISMOS bytes. */

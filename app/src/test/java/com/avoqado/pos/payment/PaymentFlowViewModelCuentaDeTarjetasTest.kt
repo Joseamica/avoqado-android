@@ -356,7 +356,8 @@ class PaymentFlowViewModelCuentaDeTarjetasTest {
         coEvery { repo.cancelarEnLinea("v", "o", "Prueba") } returns Result.failure(IOException("sin respuesta"))
         assertFalse(m.cancelar("Prueba"))
         assertEquals(detalle, m.detalle.value)
-        assertEquals(TextosDeTarjetas.CUENTA_NO_SE_CANCELO_SIN_RED, m.mensaje.value)
+        // Permisos 4e-2 (hz:1c2e2347:D7): con la respuesta perdida no se sabe si se canceló.
+        assertEquals(TextosDeTarjetas.CUENTA_SIN_CONFIRMAR, m.mensaje.value)
         coEvery { repo.cancelarEnLinea("v", "o", "Prueba") } returns Result.success(Unit)
         assertTrue(m.cancelar("Prueba"))
         assertNull(m.detalle.value)
@@ -386,6 +387,28 @@ class PaymentFlowViewModelCuentaDeTarjetasTest {
             assertEquals(if (escrituraOk) listOf("otra") else listOf("venta", "otra"), store.delNegocio("v").map { it.llave })
             if (!escrituraOk) assertEquals("La cuenta se canceló. No se pudo actualizar el registro del aparato; vuelve a consultarla.", m.mensaje.value)
         }
+    }
+
+    /** Codex r6 #1: «lectura fallida» es que la consulta tronó; una cuenta que ya está pagada contestó bien y no se vuelve a leer. */
+    @Test fun `una cuenta ya pagada no cuenta como lectura fallida y un error de red si`() = runTest {
+        val storage = mockk<SecureStorage>(relaxed = true) {
+            every { venueId } returns "v"; every { giftCardRequestsJson } returns "[]"
+        }
+        val repo = mockk<TableServiceRepository>()
+        val roles = mockk<com.avoqado.pos.core.domain.RoleManager> { every { hasVenuePermission(any()) } returns true }
+        val m = com.avoqado.pos.payment.presentation.CobroDeCuentaViewModel(repo, storage, red, roles,
+            com.avoqado.pos.giftcards.data.SolicitudesDeTarjetaStore(storage))
+        coEvery { repo.getOrderDetail("v", "o") } returns Result.success(OrderDetail("o", paymentStatus = "PAID"))
+        m.cargar("o")
+        assertFalse(m.lecturaFallida)
+        assertNull(m.detalle.value)
+        coEvery { repo.getOrderDetail("v", "o") } returns Result.failure(java.io.IOException("sin red"))
+        m.cargar("o")
+        assertTrue(m.lecturaFallida)
+        coEvery { repo.getOrderDetail("v", "o") } returns Result.success(OrderDetail("o"))
+        m.cargar("o")
+        assertFalse(m.lecturaFallida)
+        assertEquals("o", m.detalle.value?.id)
     }
 
     @Test fun `una consulta cancelada no deja un texto tecnico en la cuenta`() = runTest {
@@ -453,9 +476,10 @@ class PaymentFlowViewModelCuentaDeTarjetasTest {
         val outbox = mockk<SyncOutbox>(relaxed = true)
         val repo = TableServiceRepository(api, mockk(relaxed = true), outbox, TableSession(),
             mockk(relaxed = true), mockk(relaxed = true), coloresDeMesa)
-        coEvery { api.cancelOrder("v", "o", any()) } returns SimpleSuccessResponse(success = true)
+        coEvery { api.cancelOrderEsperando("v", "o", any()) } returns com.avoqado.pos.tables.data.CancelacionDeCuenta(success = true)
         assertTrue(repo.cancelarEnLinea("v", "o", "Prueba").isSuccess)
-        coVerify(exactly = 1) { api.cancelOrder("v", "o", CancelOrderRequest("Prueba")) }
+        coVerify(exactly = 1) { api.cancelOrderEsperando("v", "o", CancelOrderRequest("Prueba")) }
+        coEvery { api.cancelOrderEsperando("v", "o", any()) } throws IOException("sin respuesta")
         coEvery { api.cancelOrder("v", "o", any()) } throws IOException("sin respuesta")
         assertTrue(repo.cancelarEnLinea("v", "o", "Prueba").isFailure)
         coVerify(exactly = 0) { outbox.enqueue(any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }

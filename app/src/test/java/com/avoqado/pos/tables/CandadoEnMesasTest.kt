@@ -54,20 +54,20 @@ class CandadoEnMesasTest(private val action:String,private val mode:String) {
         coEvery {repo.getCustomerLoyalty(any(),any(),any())} returns Result.failure(IllegalStateException("sin lealtad en esta prueba"))
         coEvery {repo.compItem(any(),any(),any(),any())} answers {writes++;Result.success(Unit)}
         coEvery {repo.voidItem(any(),any(),any(),any())} answers {writes++;Result.success(2)}
-        coEvery {repo.compWholeOrder(any(),any(),any())} answers {writes++;Result.success(Unit)}
+        coEvery {repo.compWholeOrder(any(),any(),any())} answers {writes++;Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)}
         coEvery {repo.cancelOrder(any(),any(),any(), any())} answers {writes++;Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)}
         coEvery {repo.clearTable(any(),any(),any())} answers {writes++;Result.success(Unit)}
         coEvery {repo.mergeOrders(any(),any(),any(), any())} answers {writes++;Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)}
         coEvery {repo.splitOrderBySeat(any(),any(),any())} answers {writes++;Result.success(Unit)}
         coEvery {repo.splitOrder(any(),any(),any())} answers {writes++;Result.success(Unit)}
-        coEvery {repo.applyOrderDiscount(any(),any(),any())} answers {writes++;Result.success(Unit)}
+        coEvery {repo.applyOrderDiscount(any(),any(),any(),any(),any(),any())} answers {writes++;Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)}
         coEvery {repo.removeOrderDiscount(any(),any(),any())} answers {writes++;Result.success(Unit)}
-        coEvery {repo.applyServiceCharge(any(),any(),any())} answers {writes++;Result.success(Unit)}
+        coEvery {repo.applyServiceCharge(any(),any(),any())} answers {writes++;Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)}
         coEvery {repo.removeServiceCharge(any(),any(),any())} answers {writes++;Result.success(Unit)}
         coEvery {repo.redeemLoyaltyPoints(any(),any(),any(),any(),any())} answers {writes++;Result.success(com.avoqado.pos.tables.data.RedeemPointsData(10,1.0))}
         coEvery {repo.moveOrder(any(),any(),any())} answers {writes++;Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)}
         coEvery {repo.assignOrder(any(),any(),any())} answers {writes++;Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)}
-        coEvery {repo.updateOrderDetails(any(),any(),any())} answers {writes++;Result.success(Unit)}
+        coEvery {repo.updateOrderDetails(any(),any(),any())} answers {writes++;Result.success(com.avoqado.pos.tables.data.DetallesGuardados(com.avoqado.pos.tables.data.Aplicado.AHORA))}
         coEvery {repo.addRound(any(),any(),any(),any())} answers {writes++;Result.success(UpdatedOrder("o",2,110.0))}
         session.start(TableSession.Active("t","1",null,"o","ORD",1,10000,TableSession.Mode.ORDERING))
     }

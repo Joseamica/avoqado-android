@@ -3,6 +3,7 @@ package com.avoqado.pos.onlineorders.data
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.domain.printing.ComandaDispatcher
 import com.avoqado.pos.kds.presentation.laComandaSalio
+import com.avoqado.pos.onlineorders.domain.ConfirmacionDeComanda
 import com.avoqado.pos.onlineorders.domain.OnlineOrder
 import com.avoqado.pos.core.util.VenueTimeZone
 import com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea
@@ -12,6 +13,7 @@ import java.time.format.DateTimeFormatter
 import com.avoqado.pos.printing.data.EstadoDeComanda
 import com.avoqado.pos.printing.data.GuardaDelPrimerByte
 import com.avoqado.pos.printing.data.PrinterService
+import com.avoqado.pos.printing.data.esImpresoraDeLaCaja
 import com.avoqado.pos.printing.data.model.MARCA_NEGRITA_ENCABEZADO
 import com.avoqado.pos.printing.data.model.PrinterRole
 import com.avoqado.pos.printing.routing.PrintConfigRepository
@@ -23,12 +25,20 @@ import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 
 /** Qué pasó al intentar sacar la comanda de un pedido en línea. */
 sealed interface ResultadoImpresion {
     /** Salió el papel (y se avisó al servidor). */
     data object Impresa : ResultadoImpresion
+
+    /** hz:d97109a2:D7: salió en una impresora de cocina de esta caja y no en [faltan]. */
+    data class Parcial(val faltan: List<String>) : ResultadoImpresion
 
     /** Otro aparato ganó el reclamo, o no se pudo reclamar (sin red / error): este aparato NO imprime. */
     data object OtroAparato : ResultadoImpresion
@@ -58,6 +68,12 @@ fun hayImpresoraDeCocina(localDeCocina: Boolean, config: com.avoqado.pos.printin
     return config.printers.any { it.active && it.id in ligadas }
 }
 
+/** hz:d97109a2:D7: [pedido] salió en una impresora de cocina de esta caja y no en [faltan]. Lo enseña `BannerDeComandaIncompleta`. */
+data class ComandaIncompleta(val pedido: OnlineOrder, val sucursal: String, val faltan: List<String>)
+
+/** Cada cuánto vuelve a intentar el «Reimprimir» del aviso mientras ese pedido sigue en curso aquí. */
+private const val ESPERA_DEL_AVISO_MS = 300L
+
 /** Tras un `NoSalio` este aparato deja pasar este tiempo antes de volver a reclamar el mismo pedido (otro aparato lo toma). */
 private const val DESCANSO_TRAS_NO_SALIO_MS = 3 * 60 * 1000L
 
@@ -78,6 +94,9 @@ private const val VIGENCIA_UTIL_DEL_RECLAMO_MS = 75 * 1000L
  *   servidor decide quién la saca.
  * - `confirmPrint` SÓLO si la comanda salió de verdad ([laComandaSalio]); si no, no se confirma y a los 90 s otro aparato la
  *   saca. Límite aceptado (R20): si una estación imprimió y otra falló, a los 90 s se reimprime el pedido completo.
+ * - hz:d97109a2:D7: sin estaciones sale una hoja en CADA impresora de cocina de la caja. Si salió en una y falló otra SÍ se confirma, y
+ *   queda un aviso ([incompletas]) con el folio y la impresora. 🔴 No se guarda la hoja suelta para mandarla después: el pedido vive en el
+ *   SERVIDOR y cualquier caja lo cancela o lo reimprime (dos rondas de Codex, 26 huecos). Se recupera con [reimprimir], el pedido completo.
  * - Ruling 9 (D661): el reclamo es «al menos una vez». Si se concede sobre otro que venció sin confirmarse (`posibleRepetida`), la
  *   comanda dice arriba «POSIBLE REPETIDA: revisa si ya salió» (también en «Mi equipo»: la regla del SERVIDOR es de todo reclamo).
  * - Nunca dos veces a la vez el mismo pedido en este aparato ([ResultadoImpresion.YaEnCurso]); y el trabajo corre en
@@ -99,6 +118,8 @@ class ImpresionDePedidoEnLinea internal constructor(
     private val refrescarConfig: suspend () -> Unit = {},
     /** Ruling 50: reloj monotónico (ms) para la edad del reclamo; no salta con la hora del aparato. */
     private val relojMonotono: () -> Long = { android.os.SystemClock.elapsedRealtime() },
+    /** Permisos 4e-1 (hz:1c2e2347:D7): quién está en la sesión ahora (el mismo id que la caché de PIN de la pantalla). */
+    private val personaEnSesion: () -> String? = { null },
 ) {
     @Inject
     constructor(
@@ -117,6 +138,7 @@ class ImpresionDePedidoEnLinea internal constructor(
             )
         },
         venueId = { secureStorage.venueId },
+        personaEnSesion = { secureStorage.userId },
         configSinDescargar = { secureStorage.venueId?.let { !printConfigRepository.descargadaDelServidor(it) } ?: false },
         refrescarConfig = { secureStorage.venueId?.let { printConfigRepository.refreshConTope(it) } },
         despachar = { venue, lineas, folio, tipo, orderId, encabezado ->
@@ -137,13 +159,42 @@ class ImpresionDePedidoEnLinea internal constructor(
 
     private val enCurso: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
+    private val _incompletas = MutableStateFlow<List<ComandaIncompleta>>(emptyList())
+
+    /** hz:d97109a2:D7: lo que no salió en alguna impresora de cocina, del más viejo al más nuevo. En memoria, como los avisos de reparto. */
+    val incompletas: StateFlow<List<ComandaIncompleta>> = _incompletas.asStateFlow()
+
+    /** «Entendido»: quita SÓLO el aviso de ese pedido. */
+    fun entendido(orderId: String) = _incompletas.update { lista -> lista.filterNot { it.pedido.orderId == orderId } }
+
+    /** ¿Ese aviso es de la sucursal de ahora? La franja pregunta al pintar: uno de la anterior que llega tarde no se ve. */
+    fun esDeAqui(aviso: ComandaIncompleta): Boolean = aviso.sucursal == venueId()
+
+    /** Cambió la sucursal (o ya no hay): los avisos de las demás se van. */
+    fun retirarAvisosDeOtrasSucursales(sucursal: String?) = _incompletas.update { lista -> lista.filter { it.sucursal == sucursal } }
+
     /** orderId -> cuándo (reloj) falló aquí por última vez. En memoria: reiniciar la app lo olvida, que es lo seguro. */
     private val fallosRecientes = ConcurrentHashMap<String, Long>()
 
+    /**
+     * Permisos 4e-1 (hz:1c2e2347:D7): orderId -> (persona, token) del PIN del gerente con que se aceptó el pedido. Sólo en memoria y una
+     * por proceso. Sirve para reclamar y confirmar ESA comanda sólo mientras siga en la sesión la misma persona; con otra, la comanda va
+     * sin token (los permisos propios de hoy).
+     * ponytail: un token de un pedido que nunca llega a imprimirse aquí (sin impresora de cocina) se queda hasta reiniciar la app;
+     * son unos cuantos textos cortos al día. Si un día pesa, se tiran los de más de 15 min.
+     */
+    private val autorizaciones = ConcurrentHashMap<String, Pair<String, String>>()
+
+    /** «Aceptar» con el PIN del gerente lo llama ANTES de mandar la aceptación: sirve aunque se pierda la respuesta. */
+    fun recordarAutorizacionDeComanda(orderId: String, persona: String, token: String) {
+        autorizaciones[orderId] = persona to token
+    }
+
     suspend fun imprimirSiToca(order: OnlineOrder, deviceId: String): ResultadoImpresion {
-        // Sin renglones no hay comanda que sacar: reclamar sólo retendría el pedido a otro aparato. R2-6: descansa como una que no salió
+        // Sin nada que preparar (ni renglones, o sólo paquetes) no hay comanda que sacar: reclamar sólo retendría el pedido a otro aparato.
+        // R2-6: descansa como una que no salió
         // (si no, el vigilante lo volvía a leer en cada sondeo).
-        if (order.items.isEmpty()) {
+        if (lineasDeComanda(order).isEmpty()) {
             descansar(order.orderId)
             return ResultadoImpresion.NoSalio
         }
@@ -156,7 +207,11 @@ class ImpresionDePedidoEnLinea internal constructor(
                     if (!hayCocinaConfirmada() || venueId() != sucursal) return@run ResultadoImpresion.NoSalio
                     // Ruling 50: la edad del reclamo se cuenta desde ANTES de pedirlo (lo que tarda la respuesta también se lo come).
                     val pedidoEn = relojMonotono()
-                    val reclamo = repositorio.reclamarComanda(order.orderId, deviceId)
+                    // Permisos 4e-1 (hz:1c2e2347:D7): el PIN de «Aceptar», sólo si sigue en la sesión quien lo pidió.
+                    val conPin = autorizaciones[order.orderId]?.takeIf { it.first == personaEnSesion() }
+                    val reclamo = repositorio.reclamarComanda(order.orderId, deviceId, conPin?.second)
+                    // Ya no sirve: el siguiente intento va sin él (los permisos de hoy). Sin respuesta o 5xx lo conserva.
+                    if (reclamo.pinNoSirve && conPin != null) autorizaciones.remove(order.orderId, conPin)
                     if (!reclamo.reclamado) return@run ResultadoImpresion.OtroAparato
                     if (venueId() != sucursal) return@run ResultadoImpresion.NoSalio
                     val permiso = PermisoDelReclamo(pedidoEn, relojMonotono)
@@ -164,21 +219,38 @@ class ImpresionDePedidoEnLinea internal constructor(
                     // tarden, como antes de la ronda 3: sólo las vuelve a reclamar la bandeja a la vista, y negarlas las volvería «nunca».
                     val guarda = if (esComandaDeTarjetaEnNadie(order)) GuardaDelPrimerByte(permiso::puedeEscribir) else EmptyCoroutineContext
                     // Ruling 9: el reclamo se concedió sobre otro que venció sin confirmarse; el papel pudo haber salido ya.
-                    val salio = withContext(guarda) {
-                        sacarComanda(order, sucursal, posibleRepetida = reclamo.posibleRepetida)
+                    val papel = withContext(guarda) {
+                        sacarComanda(order, sucursal, marca = TextosPedidosEnLinea.POSIBLE_REPETIDA.takeIf { reclamo.posibleRepetida })
                     }
                     // Esperó su impresora hasta que el reclamo se hizo viejo y no salió ni un byte: se suelta sin confirmar ni descansar.
                     if (permiso.vencioSinEmpezar()) return@run ResultadoImpresion.ReclamoVencido
-                    if (!salio) return@run ResultadoImpresion.NoSalio
+                    if (papel == ResultadoImpresion.NoSalio) return@run papel
                     // Si la confirmación se pierde, el papel ya salió: a los 90 s otro aparato puede repetirla (límite aceptado, R20).
-                    if (venueId() == sucursal) repositorio.confirmPrint(order.orderId, deviceId)
-                    ResultadoImpresion.Impresa
+                    // Permisos 4e-1 (hz:1c2e2347:D7): la confirmación usa a la persona de ESTE momento: si cambió a media impresión, va sin el PIN
+                    // de la anterior (con el token de la nueva, el SERVIDOR lo rechazaría y la comanda podría repetirse) (Codex código r1 #4).
+                    if (venueId() == sucursal) confirmar(order.orderId, deviceId, autorizaciones[order.orderId]?.takeIf { it.first == personaEnSesion() })
+                    papel
                 }
                 if (resultado == ResultadoImpresion.NoSalio) fallosRecientes[order.orderId] = reloj() else fallosRecientes.remove(order.orderId)
                 resultado
             }
         } finally {
             enCurso.remove(order.orderId)
+        }
+    }
+
+    /**
+     * Permisos 4e-1 (hz:1c2e2347:D7): sin PIN, el `confirmPrint` de hoy. Con PIN, se olvida al quedar confirmada o si ya no sirve; sin
+     * respuesta, 5xx u otro aparato lo conservan para el siguiente intento.
+     */
+    private suspend fun confirmar(orderId: String, deviceId: String, conPin: Pair<String, String>?) {
+        if (conPin == null) {
+            if (repositorio.confirmPrint(orderId, deviceId)) autorizaciones.remove(orderId)
+            return
+        }
+        when (repositorio.confirmarComanda(orderId, deviceId, conPin.second)) {
+            ConfirmacionDeComanda.CONFIRMADA, ConfirmacionDeComanda.PIN_NO_SIRVE -> autorizaciones.remove(orderId, conPin)
+            ConfirmacionDeComanda.SIN_CONFIRMAR -> Unit
         }
     }
 
@@ -233,7 +305,24 @@ class ImpresionDePedidoEnLinea internal constructor(
         return fallosRecientes.containsKey(orderId)
     }
 
-    /** «Reimprimir»: la saca en ESTE aparato sin reclamar ni confirmar (no toca el estado de impresión del servidor). */
+    /**
+     * El «Reimprimir» del aviso: el mismo de la bandeja, sólo en la sucursal donde faltó. Si la primera impresión sigue confirmándose con el
+     * SERVIDOR (red lenta), espera a que termine en vez de ignorar el toque; si en eso el pedido ya salió completo, no manda otra.
+     */
+    suspend fun reimprimir(aviso: ComandaIncompleta): ResultadoImpresion {
+        while (esDeAqui(aviso)) {
+            if (_incompletas.value.none { it.pedido.orderId == aviso.pedido.orderId }) return ResultadoImpresion.Impresa
+            val resultado = reimprimir(aviso.pedido)
+            if (resultado != ResultadoImpresion.YaEnCurso) return resultado
+            delay(ESPERA_DEL_AVISO_MS)
+        }
+        return ResultadoImpresion.NoSalio
+    }
+
+    /**
+     * «Reimprimir»: la saca en ESTE aparato sin reclamar ni confirmar (no toca el estado de impresión del servidor). Sale en todas sus
+     * impresoras de cocina con «REIMPRESIÓN: revisa si ya salió» arriba.
+     */
     suspend fun reimprimir(order: OnlineOrder): ResultadoImpresion {
         val sucursal = venueId() ?: return ResultadoImpresion.NoSalio
         if (!enCurso.add(order.orderId)) return ResultadoImpresion.YaEnCurso
@@ -241,7 +330,7 @@ class ImpresionDePedidoEnLinea internal constructor(
             withContext(NonCancellable) {
                 if (!hayCocinaConfirmada() || venueId() != sucursal) return@withContext ResultadoImpresion.NoSalio
                 // Sin reclamo: la pidió una persona, no tiene edad que cuidar (Ruling 50).
-                if (sacarComanda(order, sucursal)) ResultadoImpresion.Impresa else ResultadoImpresion.NoSalio
+                sacarComanda(order, sucursal, marca = TextosPedidosEnLinea.REIMPRESION)
             }
         } finally {
             enCurso.remove(order.orderId)
@@ -249,9 +338,8 @@ class ImpresionDePedidoEnLinea internal constructor(
     }
 
     /** `dispatch` nunca lanza ante una impresora caída: devuelve el estado. «No lanzó» NO es «salió». */
-    private suspend fun sacarComanda(order: OnlineOrder, sucursal: String, posibleRepetida: Boolean = false): Boolean {
-        val encabezado = (if (posibleRepetida) listOf(MARCA_NEGRITA_ENCABEZADO + TextosPedidosEnLinea.POSIBLE_REPETIDA) else emptyList()) +
-            encabezadoDeComanda(order)
+    private suspend fun sacarComanda(order: OnlineOrder, sucursal: String, marca: String?): ResultadoImpresion {
+        val encabezado = listOfNotNull(marca?.let { MARCA_NEGRITA_ENCABEZADO + it }) + encabezadoDeComanda(order)
         val estado = try {
             despachar(sucursal, lineasDeComanda(order), order.orderNumber, TextosPedidosEnLinea.PARA_RECOGER, order.orderId, encabezado)
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -259,7 +347,17 @@ class ImpresionDePedidoEnLinea internal constructor(
         } catch (e: Exception) {
             null
         }
-        return laComandaSalio(estado)
+        if (laComandaSalio(estado)) {
+            entendido(order.orderId)
+            return ResultadoImpresion.Impresa
+        }
+        // Con estaciones, lo parcial sigue sin contar como salida (R20).
+        val falto = (estado as? EstadoDeComanda.NoSalio)
+            ?.takeIf { it.algoSalio && it.trabajo?.planes?.all { plan -> esImpresoraDeLaCaja(plan.stationId) } == true }
+            ?: return ResultadoImpresion.NoSalio
+        // Un aviso por pedido, con lo que dijo la ÚLTIMA impresión (la bandeja dice lo mismo).
+        _incompletas.update { lista -> lista.filterNot { it.pedido.orderId == order.orderId } + ComandaIncompleta(order, sucursal, falto.estaciones) }
+        return ResultadoImpresion.Parcial(falto.estaciones)
     }
 }
 
@@ -297,8 +395,12 @@ private class PermisoDelReclamo(private val pedidoEn: Long, private val relojMon
     fun vencioSinEmpezar(): Boolean = vencio && !empezo
 }
 
-/** Los renglones del pedido como los entiende el ruteo por estación (`productId`/`categoryId` de S3; sin ellos ⇒ estación por defecto). */
-fun lineasDeComanda(order: OnlineOrder): List<RoutableItem> = order.items.mapIndexed { i, item ->
+/**
+ * Los renglones del pedido como los entiende el ruteo por estación (`productId`/`categoryId` de S3; sin ellos ⇒ estación por defecto).
+ * hz:3a184f5b:D7: un paquete de clases no se prepara, no va a la cocina. Se reconoce por su `creditPackId`, nunca por venir sin
+ * `productId`: un SERVIDOR viejo tampoco lo manda en un platillo.
+ */
+fun lineasDeComanda(order: OnlineOrder): List<RoutableItem> = order.items.filter { it.creditPackId == null }.mapIndexed { i, item ->
     RoutableItem(
         orderItemId = "${order.orderId}-$i",
         productId = item.productId,

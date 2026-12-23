@@ -41,7 +41,11 @@ class FotoDeLaVentaTest {
         val recuperada = Json.decodeFromString<FotoDeLaVenta>(Json.encodeToString(foto))
         assertEquals("cliente", recuperada.clienteId)
         assertEquals("Luz", recuperada.clienteNombre)
-        assertEquals(original.copy(identidadDeVenta = "comparacion"), recuperada.aCartState().copy(identidadDeVenta = "comparacion"))
+        // 🔴 hz:83064746:D5: la identidad se estrena, pero la VENTA (la llave de la máquina y de la tarjeta) es la misma: si una tarjeta
+        // anterior de esta venta se aprueba tarde, la que vuelve de la foto tampoco se cobra otra vez. Para la máquina da igual: con ella
+        // activa el saldo no se ofrece (Codex código r1 #2).
+        assertEquals(original.copy(identidadDeVenta = "comparacion", llaveDeLaMaquina = "venta-anterior"),
+            recuperada.aCartState().copy(identidadDeVenta = "comparacion"))
         assertNotEquals("venta-anterior", recuperada.aCartState().identidadDeVenta)
         assertNotEquals(recuperada.aCartState().identidadDeVenta, recuperada.aCartState().identidadDeVenta)
     }
@@ -81,14 +85,23 @@ class FotoDeLaVentaTest {
             // D14: sólo el ticket del cobro de una cuenta de Mesas abierta sin red, que la mesa siembra al abrir el cobro: como
             // `renglonesParaVer`, una venta restaurada de la foto no es esa cuenta y no lo lleva.
             "renglonesDelPapel" -
-            // Máquina de efectivo (Codex código r1 #2): la identidad de la venta para la máquina, como `identidadDeVenta`: lo que se
-            // restaura de la foto es otra venta (y con la máquina activa el saldo no se ofrece: sólo la máquina o la tarjeta).
-            "llaveDeLaMaquina" -
+            // hz:a029cb6b:D28: igual que `renglonesDelPapel`: los nombres de los descuentos de una cuenta de Mesas, que la mesa siembra al
+            // abrir el cobro. En el carrito de mostrador, el único que se fotografía, siempre es `null`.
+            "descuentosDelPapel" -
             // Máquina de efectivo (Codex código POS r8 #2): «nació en esta caja» NUNCA viaja: lo que vuelve de una foto es «restaurado».
             "nacioEnEstaCaja" -
             // D6 (Codex r3 #2 y #9): el PIN del gerente del descuento de cuenta sirve a la venta donde se pidió: no se fotografía y la
             // venta restaurada lo vuelve a pedir («Este descuento lo autoriza un gerente…»).
-            "autorizacionDeCuenta"
+            "autorizacionDeCuenta" -
+            // D21 (hz:a3cf9914:D21): la generación del PIN de cuenta es de ESA venta, como el PIN: la restaurada estrena identidad y
+            // un PIN que llegue en camino se descarta por la identidad, así que la cuenta vuelve a empezar en 0.
+            "generacionDelPinDeCuenta" -
+            // Rumbo A (hz:ca384958:D3): la cotización del combo es de ESA venta y sus entradas: la restaurada nace sin ella y «Cobrar»
+            // la vuelve a pedir (el cobro sale al carrito si llega sin cotización). La huella es su caché.
+            "cotizacionDelCombo" - "huellaDeLaCotizacion\$delegate" -
+            // hz:08ce1314:D1: cuántas personas faltan en «Partes iguales» sólo sirve a la hoja «Dividir» de ESA venta; la restaurada lo
+            // vuelve a preguntar, como cuando la cuenta cambió. No mueve dinero: lo que se debe viaja en los renglones.
+            "restoDeLaDivision"
         val deFoto = FotoDeLaVenta::class.java.declaredFields.filterNot { it.isSynthetic || java.lang.reflect.Modifier.isStatic(it.modifiers) }.map { it.name }.toSet() - setOf("clienteId", "clienteNombre", "clienteDescuento") -
             // D19 (Codex r8 #2): dice de qué app es la FOTO (si ya conocía la «Compra mínima»), no es un dato del carrito.
             "minimoConocido"

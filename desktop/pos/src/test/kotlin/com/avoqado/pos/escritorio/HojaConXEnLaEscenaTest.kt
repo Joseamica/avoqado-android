@@ -208,4 +208,23 @@ class HojaConXEnLaEscenaTest {
     }
     @Test fun `sin pantalla completa la hoja sigue igual en Windows`() = hojaComun(enWindows = true)
     @Test fun `sin pantalla completa la hoja sigue igual en Android`() = hojaComun(enWindows = false)
+
+    /** hz:7bbc2870:D1 (Codex r3): mientras se abre la caja la X la bajaba sin preguntar y un error quedaba en una hoja invisible. */
+    @Test fun `en Windows Abrir caja no lleva X mientras abre y si fallo la recupera`() = runDesktopComposeUiTest(1280, 800) {
+        var abriendo by mutableStateOf(true)
+        setContent {
+            CompositionLocalProvider(LocalEsEscritorio provides true) {
+                MaterialTheme {
+                    com.avoqado.pos.cashdrawer.presentation.OpenDrawerSheet(
+                        onConfirm = {}, onDismiss = {}, antes = null, revisando = false, abriendo = abriendo,
+                    )
+                }
+            }
+        }
+        waitForIdle()
+        onAllNodesWithContentDescription("Cerrar").assertCountEquals(0)
+        abriendo = false
+        waitForIdle()
+        onAllNodesWithContentDescription("Cerrar").assertCountEquals(1)
+    }
 }

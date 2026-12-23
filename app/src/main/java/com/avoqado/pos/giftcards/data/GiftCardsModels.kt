@@ -51,15 +51,50 @@ data class TarjetaIdentificada(val prueba: PruebaDeTarjeta, val tarjeta: Tarjeta
 }
 @Serializable data class ConsultaDeSaldo(val usableBalance: Double, val cards: List<TarjetaConsultada>)
 @Serializable data class Redimido(val giftCardId: String, val last4: String, val amount: Double, val balanceAfter: Double)
-data class CobroConSaldo(
+/** hz:655766e6:D1: serializable para guardar el aviso «Cobro con saldo recuperado» en el aparato hasta «Entendido». */
+@Serializable data class CobroConSaldo(
     val paymentId: String, val orderId: String, val orderNumber: String, val amount: Double, val tipAmount: Double,
     val redeemed: List<Redimido>, val orderRemaining: Double, val orderPaymentStatus: String,
     val receiptAccessKey: String?, val receiptUrl: String?, val replay: Boolean = false,
     val priceChanges: List<CambioDePrecio>? = null,
     /** Tienda híbrida (A1, Codex r1 #2): lo recuperó el resolutor de un cobro de folio; lo que falte se cobra en «Por pagar». No viene del servidor. */
     val deFolio: Boolean = false,
+    /** hz:a5bfa5e4:D6: el `externalId` que el SERVIDOR le pone a la cuenta que nace con este cobro (`giftpay:<llave>`); es la base del
+     *  folio de su comanda. Lo pone el coordinador al confirmar una cuenta nueva. No viene del servidor. */
+    val externalIdDeLaCuenta: String? = null,
 )
-@Serializable data class Cancelacion(val allowed: Boolean, val reason: String? = null, val message: String? = null)
+/** hz:a5bfa5e4:D6: espejo exacto de `llaveDeLaCuentaConSaldo` del SERVIDOR (`pay-new-order`): con él la comanda lleva el folio del servidor. */
+fun externalIdDeCuentaConSaldo(llave: String): String = "giftpay:$llave"
+/**
+ * hz:a5bfa5e4:D6 (plan B, founder 14-dic): una venta de Cobrar que nació de un abono con saldo. Al quedar pagada salen, una vez, su comanda
+ * (con el folio del SERVIDOR, `sale:<externalId>`) y su ticket con los productos y todas las formas de pago.
+ */
+data class CuentaNacidaDeSaldo(val externalId: String, val detalle: com.avoqado.pos.tables.data.OrderDetail)
+/**
+ * hz:a5bfa5e4:D6: ¿el cobro con saldo dejó algo por cobrar? La respuesta normal trae lo que faltaba AL cobrar. La repetida (`replay`, tras
+ * perder la respuesta) trae lo que falta AHORA: si otra caja liquidó mientras tanto dice 0 aunque este cobro sólo abonó (Codex r2 #3). Ahí
+ * decide lo cobrado contra lo que costaba la venta, salvo que el SERVIDOR haya cambiado precios (entonces manda su 0). Codex r4 #1: el
+ * SERVIDOR da por pagada una venta a la que le falta un centavo; un cobro que la cubre salvo ese centavo no es abono.
+ */
+fun esAbonoConSaldo(r: CobroConSaldo, cobradoCents: Int, baseDeLaVentaCents: Int): Boolean =
+    r.orderRemaining > 0 || (r.replay && r.priceChanges.isNullOrEmpty() && cobradoCents + 1 < baseDeLaVentaCents)
+/**
+ * hz:a5bfa5e4:D6 (Codex r4 #1): lo que se le dice a la cajera al volver de un abono con saldo. Si la respuesta repetida dice que la venta
+ * ya quedó pagada, esta caja no puede saber si la liquidó este cobro u otra caja después: no imprime sola y lo dice.
+ */
+fun CobroConSaldo.avisoTrasElAbono(): String =
+    if (orderPaymentStatus == "PAID") textoDelAbono() + " " + com.avoqado.pos.giftcards.domain.TextosDeTarjetas.RECUPERADO_Y_PAGADA else textoDelAbono()
+/** hz:a5bfa5e4:D6 (plan B): «Ya pagó $80.00 con saldo de la tarjeta •••• 1234 (a la tarjeta le quedan $0.00).» */
+fun CobroConSaldo.textoDelAbono(): String = redeemed.singleOrNull().let { tarjeta ->
+    com.avoqado.pos.giftcards.domain.TextosDeTarjetas.yaPagoConSaldo(kotlin.math.round(amount * 100).toInt(), tarjeta?.last4,
+        tarjeta?.let { kotlin.math.round(it.balanceAfter * 100).toInt() })
+}
+/** La cuenta nació de un abono con saldo si su `externalId` (el del SERVIDOR, o el que guardó esta caja al cobrar) empieza con `giftpay:`. */
+fun cuentaNacidaDeSaldo(detalle: com.avoqado.pos.tables.data.OrderDetail, externalIdConocido: String?): CuentaNacidaDeSaldo? =
+    (detalle.externalId ?: externalIdConocido)?.takeIf { it.startsWith("giftpay:") }?.let { CuentaNacidaDeSaldo(it, detalle) }
+@Serializable data class Cancelacion(val allowed: Boolean, val reason: String? = null, val message: String? = null,
+    /** Permisos 4e-3 (hz:1c2e2347:D7): desde cuándo está la cancelación en curso; «Liberar» la regresa como `cancelacionDesde`. */
+    val desde: String? = null)
 @Serializable data class SobreDeLaCuenta(
     val id: String, val ultimos4: String, val monto: Double, val saldo: Double, val status: String, val venceEl: String? = null,
     val deliveryChannel: String, val deliveryStatus: String? = null, val deliveredAt: String? = null,

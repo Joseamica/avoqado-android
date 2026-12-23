@@ -38,7 +38,7 @@ class AvisoDelBotonGrisEnLaEscenaTest {
     @AfterTest fun cleanup() { folder.toFile().deleteRecursively() }
 
     private val sinPuntos = "En esta cuenta ya no se pueden canjear puntos: tiene un pago registrado o no queda nada que descontar."
-    private val sinCajon = "No hay impresora de recibos con cajón en esta caja. Agrégala en Más › Impresoras y cajón."
+    private val sinCajon = "No hay impresora de tickets con cajón en esta caja. Agrégala en Más › Impresoras y cajón."
 
     @Composable
     private fun Acciones(aviso: MutableState<String?>) {
@@ -77,7 +77,7 @@ class AvisoDelBotonGrisEnLaEscenaTest {
     @Test fun `b - otro boton gris hasta el fondo (Caja abierta) - el aviso se ve`() = runComposeUiTest {
         val aviso = mutableStateOf<String?>(null)
         setContent { Acciones(aviso) }
-        onNodeWithText("Caja abierta").performScrollTo().performClick()
+        onNodeWithText("Abrir cajón").performScrollTo().performClick()
         waitForIdle()
         onNodeWithText(sinCajon).assertIsDisplayed()
     }
@@ -87,7 +87,7 @@ class AvisoDelBotonGrisEnLaEscenaTest {
         setContent { Acciones(aviso) }
         onNodeWithText("Recompensas").performScrollTo().performClick()
         waitForIdle()
-        onNodeWithText("Caja abierta").performScrollTo() // la cajera baja sin cerrar el aviso
+        onNodeWithText("Abrir cajón").performScrollTo() // la cajera baja sin cerrar el aviso
         onNodeWithText("Recompensas").performScrollTo().performClick() // mismo texto: no hay estado nuevo que lo anuncie
         waitForIdle()
         onNodeWithText(sinPuntos).assertIsDisplayed()
@@ -96,7 +96,7 @@ class AvisoDelBotonGrisEnLaEscenaTest {
     @Test fun `d - Entendido lo cierra`() = runComposeUiTest {
         val aviso = mutableStateOf<String?>(null)
         setContent { Acciones(aviso) }
-        onNodeWithText("Caja abierta").performScrollTo().performClick()
+        onNodeWithText("Abrir cajón").performScrollTo().performClick()
         waitForIdle()
         onNodeWithText("Entendido").performClick()
         waitForIdle()

@@ -113,7 +113,7 @@ private fun SalesNoticesList(rows:List<SalesNoticeSnapshot>,total:Int,query:Stri
 }
 
 @Composable
-private fun SalesNoticeDetail(row:SalesNoticeSnapshot?,acknowledging:Boolean,mobile:Boolean,
+internal fun SalesNoticeDetail(row:SalesNoticeSnapshot?,acknowledging:Boolean,mobile:Boolean,
     onClose:()->Unit,onAcknowledge:()->Unit,onOpenLegacyReview:()->Unit,
     canPreviewCourtesy:Boolean,online:Boolean,courtesyBusy:Boolean,onReviewCourtesy:()->Unit,modifier:Modifier) {
     val clipboard=LocalClipboardManager.current
@@ -146,6 +146,10 @@ private fun SalesNoticeDetail(row:SalesNoticeSnapshot?,acknowledging:Boolean,mob
                 }
                 unavailable?.let { Text(it,style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant) }
             }
+            // D5 (hz:7790b122:D5): primero, justo bajo el texto que lo nombra; abajo quedaba fuera de la vista en la tablet horizontal.
+            if(!salesNoticeCourtesy(row) && salesNoticeStatus(row)!="Por sincronizar") {
+                OutlinedButton(onClick=onOpenLegacyReview,shape=RoundedCornerShape(50),modifier=Modifier.heightIn(min=48.dp)) { Text("Abrir revisión") }
+            }
             if(row.eligible() && row.acknowledgement==null) {
                 Button(onClick=onAcknowledge,enabled=!acknowledging,shape=RoundedCornerShape(50),modifier=Modifier.heightIn(min=48.dp)) {
                     Text(if(acknowledging) "Guardando…" else "Entendido")
@@ -155,9 +159,6 @@ private fun SalesNoticeDetail(row:SalesNoticeSnapshot?,acknowledging:Boolean,mob
                     style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
             OutlinedButton(onClick={clipboard.setText(AnnotatedString(row.id))},shape=RoundedCornerShape(50),modifier=Modifier.heightIn(min=48.dp)) { Text("Copiar folio") }
-            if(!salesNoticeCourtesy(row) && salesNoticeStatus(row)!="Por sincronizar") {
-                OutlinedButton(onClick=onOpenLegacyReview,shape=RoundedCornerShape(50),modifier=Modifier.heightIn(min=48.dp)) { Text("Abrir revisión") }
-            }
         }
     }
 }
@@ -174,8 +175,11 @@ internal fun salesNoticeStatus(row:SalesNoticeSnapshot)=when {
         row.tenderTypeId==null && row.tenderRevision==null -> "Por sincronizar"
     salesNoticeCourtesy(row) -> "Cortesía no registrada"
     row.reason==ConciliacionDelCobro.CUENTA_YA_PAGADA -> "No se registró"
+    // D9 (hz:77672fb6:D9): la cola se rindió (rechazo del SERVIDOR o sin respuesta tras sus intentos): ya no se resuelve sola.
+    row.reason==null && row.state in setOf("FAILED","REJECTED") -> SALES_NOTICE_NEEDS_REVIEW
     else -> "Sin confirmar"
 }
+internal const val SALES_NOTICE_NEEDS_REVIEW="Necesita revisión"
 internal fun salesNoticeReason(row:SalesNoticeSnapshot)=when {
     row.registeredResult()!=null -> if ((row.registeredResult()?.get("camposDiferentes") as? JsonArray)?.isNotEmpty()==true)
         "El pago ya está registrado. Revisa las diferencias; sus datos se conservan."
@@ -186,6 +190,8 @@ internal fun salesNoticeReason(row:SalesNoticeSnapshot)=when {
     row.reason==ConciliacionDelCobro.CAPTURA_SIN_EVIDENCIA -> "Falta la evidencia original de este pago."
     row.reason==ConciliacionDelCobro.PRICE_PROOF_PENDING -> "El pago espera comprobar el precio original."
     row.reason==ConciliacionDelCobro.CUENTA_YA_PAGADA -> ConciliacionDelCobro.AVISO_CUENTA_YA_PAGADA
+    salesNoticeStatus(row)==SALES_NOTICE_NEEDS_REVIEW ->
+        "No se pudo registrar sola: un gerente tiene que revisarla en «Abrir revisión». No la vuelvas a cobrar; sus datos siguen guardados."
     else -> "Todavía no podemos comprobar el resultado de este pago. Sus datos siguen guardados."
 }
 /**
@@ -210,8 +216,8 @@ internal fun salesNoticeServerMoney(row:SalesNoticeSnapshot):String {
 }
 internal fun salesNoticeResultWarnings(row:SalesNoticeSnapshot):List<String> {
     val result=row.registeredResult() ?: return emptyList()
-    val labels=mapOf("amountCents" to "importe","tipCents" to "propina","method" to "método","splitType" to "reparto",
-        "tenderTypeId" to "tipo de pago","tenderRevision" to "versión del tipo de pago","totalDeLaOrden" to "total de la orden",
+    val labels=mapOf("amountCents" to "importe","tipCents" to "propina","method" to "forma de pago","splitType" to "reparto",
+        "tenderTypeId" to "forma de pago del negocio","tenderRevision" to "versión de la forma de pago","totalDeLaOrden" to "total de la orden",
         "saldoDeLaMesa" to "saldo de la mesa","saldoDeLaCuenta" to "saldo de la cuenta","cashRetainedCents" to "efectivo retenido",
         "cashRoundingCents" to "redondeo")
     val campos = listOf("camposDiferentes" to "Campos distintos","camposNoComprobados" to "Sin confirmar").mapNotNull { (key,title) ->
@@ -279,7 +285,7 @@ private fun CourtesyReviewDialog(ui:CourtesyReviewUi,online:Boolean,authorized:B
                 (snapshot["lines"] as? JsonArray)?.forEachIndexed { index,value ->
                     val line=value.jsonObject;val externalId=line.text("externalId").orEmpty()
                     Column(verticalArrangement=Arrangement.spacedBy(AvoqadoTheme.spacing.xs)) {
-                        Text("${line["quantity"]?.jsonPrimitive?.intOrNull ?: "—"} × ${ui.names[externalId] ?: "Artículo original ${index+1}"}",
+                        Text("${line["quantity"]?.jsonPrimitive?.intOrNull ?: "—"} × ${ui.names[externalId] ?: "Producto original ${index+1}"}",
                             style=MaterialTheme.typography.titleSmall,fontWeight=FontWeight.SemiBold)
                         Text("Precio unitario · ${courtesyMoney(line["unitPrice"])}",style=MaterialTheme.typography.bodyMedium)
                         (line["modifiers"] as? JsonArray)?.forEach { modifier ->

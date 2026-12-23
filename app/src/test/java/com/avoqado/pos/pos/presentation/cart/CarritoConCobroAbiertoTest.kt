@@ -226,7 +226,7 @@ class CarritoConCobroAbiertoTest {
 
         every { secureStorage.selectedStaffIdForCurrentVenue } returns null
         every { secureStorage.selectedStaffNameForCurrentVenue } returns null
-        vm.cerrarCobro()
+        vm.cerrarCobro(null, null)
 
         assertEquals("la venta sigue (puede traer su «Saldo pendiente»)", listOf("Café"), vm.cartState.value.items.map { it.name })
         assertEquals("user-1", vm.cartState.value.selectedStaffId)
@@ -255,7 +255,7 @@ class CarritoConCobroAbiertoTest {
         vm.aplicarCobroConfirmado(splitType = "EQUALPARTS", paidItemIds = emptySet(), remainingBalanceCents = 1_000)
         assertEquals("el «Saldo pendiente» no tapa lo que enseña el cobro", delCobro, pantallaDelCliente.content.value)
 
-        vm.cerrarCobro()
+        vm.cerrarCobro(null, null)
         vm.refreshCustomerDisplay()
         assertTrue(pantallaDelCliente.content.value != delCobro)
     }
@@ -318,6 +318,25 @@ class CarritoConCobroAbiertoTest {
         assertNull(vm.avisoDelCobroAbierto.value)
     }
 
+    // hz:a029cb6b:D26 (QA en tableta): con saldo de tarjeta de regalo, la clienta se quedaba puesta y la venta siguiente era suya.
+    @Test
+    fun `D26 pagar con saldo suelta a la clienta, y si no se cobro vuelve con su venta`() {
+        val vm = carrito()
+        vm.setSelectedCustomer("cli-1", "Ana")
+        vm.addProduct(cafe)
+        val foto = vm.fotoDeLaVenta()
+        vm.abrirCobro()
+
+        vm.vaciarDesdeElCobro()
+        assertTrue(vm.cartState.value.isEmpty)
+        assertNull("la venta siguiente no es de Ana", vm.selectedCustomer.value)
+
+        assertTrue(vm.restaurarFotoDelCobro(foto))
+        assertEquals("cli-1", vm.selectedCustomer.value?.id)
+        assertEquals(listOf("Café"), vm.cartState.value.items.map { it.name })
+        assertNull(vm.avisoDelCobroAbierto.value)
+    }
+
     @Test
     fun `P1 la venta por recuperar no restaura su foto con el cobro abierto, el cobro si`() {
         val vm = carrito()
@@ -360,7 +379,7 @@ class CarritoConCobroAbiertoTest {
         assertNull(vm.cartState.value.reservationId)
         assertTrue("la clase no se pierde", semilla.hasPending())
 
-        vm.cerrarCobro()
+        vm.cerrarCobro(null, null)
         vm.consumePendingClassSeed()
         assertTrue("D13: ya no entra sola", vm.cartState.value.isEmpty)
         assertNull(vm.agregarClasePendiente(semilla.enEspera.value.single()))   // la cajera la agrega desde «Clase pendiente»
@@ -372,7 +391,7 @@ class CarritoConCobroAbiertoTest {
     fun `al cerrar el cobro la cajera vuelve a poder cambiar la venta`() {
         val vm = cafeConElCobroAbierto()
         vm.addProduct(pan)
-        vm.cerrarCobro()
+        vm.cerrarCobro(null, null)
         vm.consumeAvisoDelCobroAbierto()
 
         vm.addProduct(pan)
@@ -396,7 +415,7 @@ class CarritoConCobroAbiertoTest {
         cursos.value = listOf(com.avoqado.pos.pos.data.model.ServiceCourseSnapshot("immediate", "Inmediato", "IMMEDIATE", preparationVersion = 1))
 
         assertEquals("el saldo de regalo compara el carrito vivo con la foto: no cambia durante el cobro", antes, vm.cartState.value)
-        vm.cerrarCobro()
+        vm.cerrarCobro(null, null)
         assertEquals("immediate", vm.cartState.value.items.single().serviceCourse?.id)
     }
 
@@ -493,7 +512,7 @@ class CarritoConCobroAbiertoTest {
         val vm = carrito(semilla)
         vm.abrirCobro()
         vm.consumePendingClassSeed()
-        vm.cerrarCobro()
+        vm.cerrarCobro(null, null)
         vm.setSelectedCustomer("cliente-beto", "Beto")   // quitó el último artículo de Beto y quedó Beto elegido
 
         assertNotNull(vm.agregarClasePendiente(bea()))
@@ -507,7 +526,7 @@ class CarritoConCobroAbiertoTest {
         val vm = carrito(semilla)
         vm.abrirCobro()
         vm.consumePendingClassSeed()
-        vm.cerrarCobro()
+        vm.cerrarCobro(null, null)
 
         vm.quitarClasePendiente(bea())
 
@@ -522,7 +541,7 @@ class CarritoConCobroAbiertoTest {
         val vm = carrito(semilla)
         vm.abrirCobro()
         vm.consumePendingClassSeed()
-        vm.cerrarCobro()
+        vm.cerrarCobro(null, null)
         val deBeto = vm.cartState.value.identidadDeVenta
 
         assertNull(vm.agregarClasePendiente(bea()))
@@ -552,7 +571,7 @@ class CarritoConCobroAbiertoTest {
         val vm = carrito(semilla)
         vm.abrirCobro()
         vm.consumePendingClassSeed()
-        vm.cerrarCobro()
+        vm.cerrarCobro(null, null)
         vm.quitarClasePendiente(bea())
 
         assertEquals("Esta clase ya no está pendiente.", vm.agregarClasePendiente(bea()))
@@ -600,7 +619,7 @@ class CarritoConCobroAbiertoTest {
 
         catalogo.value = listOf(sinMinimo.copy(minPurchaseAmount = 500.0))
         assertEquals("la venta fotografiada cambió con el cobro abierto", foto, vm.cartState.value)
-        vm.cerrarCobro()
+        vm.cerrarCobro(null, null)
         assertNull(vm.cartState.value.orderDiscount?.minPurchaseAmount)
         assertEquals(350, vm.cartState.value.orderDiscountCents)
     }

@@ -81,6 +81,8 @@ object TextosDeTarjetas {
     const val MONTO_CON_SALDO = "Monto a pagar con saldo"
     const val PAGAR_CON_SALDO = "Pagar con saldo"
     const val COMPROBANDO_COBRO = "Comprobando el cobro con saldo…"
+    /** Fase 2 (hz:ca384958:D3, Codex r2 #1): con un combo, el SERVIDOR no tiene el cobro de la llave: no se gastó nada. */
+    const val COMBO_NO_SE_COBRO = "No se cobró y el premio sigue en el carrito: cobra otra vez."
     const val REGRESAR_SALDO_Y_CANCELAR = "Regresar el saldo y cancelar la cuenta"
     const val REGRESAR_SALDO_CUERPO = "Todo lo que se pagó con tarjeta de regalo en esta cuenta regresa a su misma tarjeta, y la cuenta se cancela. No se entrega efectivo."
     const val COBRAR_CON_ESTA = "Cobrar con esta tarjeta"
@@ -89,14 +91,18 @@ object TextosDeTarjetas {
     const val REGRESAR_A_LA_TARJETA = "Regresar a la tarjeta"
     const val CANCELAR_VENTA = "Cancelar venta"
     const val LIBERAR = "Liberar"
-    const val COMPROBE_NO_DEVUELTO = "Comprobé que la devolución NO se hizo"
+    const val COMPROBE_NO_DEVUELTO = "Comprobé que el reembolso NO se hizo"
     const val METODO_EN_INFORMES = "Tarjeta de regalo"
     const val VENDIDAS_EN_INFORMES = "Tarjetas de regalo vendidas"
     const val OBLIGATORIO_CON_ENTREGA = "Obligatorio con WhatsApp o correo"
-    const val DEVUELVE_COMPLETO = "Ahora devuelve completo cada cobro de esta venta."
+    const val DEVUELVE_COMPLETO = "Ahora reembolsa completo cada cobro de esta venta."
     const val LO_REVISO_DESPUES = "Lo reviso después"
     const val TARJETA_SIN_SALDO = "Esta tarjeta de regalo no tiene saldo."
     const val SALDO_NO_ALCANZA_PROPINA = "El saldo no alcanza para la propina; cobra la propina con otro medio."
+    const val SALDO_NO_ALCANZA_PROPINA_COMBO =
+        "El saldo alcanza para la venta, pero no para la propina. Usa otra forma de pago o cobra otra vez sin propina."
+    const val SALDO_NO_ALCANZA_COMBO = "El saldo no alcanza. El premio combo se cobra en un solo pago: usa otra forma de pago."
+    const val PREMIO_CUBRE_TODO = "El premio cubre toda la cuenta: cobra la propina con otro medio."
     const val VENTA_EN_CUENTAS_ABIERTAS = "La venta quedó en Cuentas abiertas."
     const val VALES_SIN_SALDO = "Los vales por área no se pagan con tarjeta de regalo."
     const val MEMBRESIA_SIN_SALDO = "Las membresías no se pagan con tarjeta de regalo."
@@ -114,9 +120,15 @@ object TextosDeTarjetas {
     const val REINTENTAR = "Reintentar"
     const val CONSULTANDO = "Consultando…"
     const val CUENTA_NO_SE_CANCELO_SIN_RED = "Sin conexión: la cuenta no se canceló. Inténtalo cuando vuelva la conexión."
+    /** Permisos 4e-2 (hz:1c2e2347:D7): la respuesta de «Cancelar cuenta» se perdió; no se sabe si se canceló. */
+    const val CUENTA_SIN_CONFIRMAR = "No pudimos confirmar si la cuenta se canceló. Vuelve a intentarlo."
+    /** Permisos 4e-2 (hz:1c2e2347:D7): respuesta perdida de «Regresar el saldo»; al volver la red sigue sin saberse, así que no se borra. */
+    const val REGRESO_SIN_CONFIRMAR = "No pudimos confirmar si el saldo regresó. Vuelve a intentarlo."
+    /** Permisos 4e-2 (hz:1c2e2347:D7): lo que lee el gerente en el teclado del PIN. */
+    const val CONTEXTO_CANCELAR_CUENTA = "Cancelar la cuenta de tarjetas de regalo"
     const val COBRO_SIN_SINCRONIZAR = "Hay un cobro sin sincronizar de esta venta; espera a que se sincronice."
     const val POR_TERMINAR = "Por terminar"
-    const val VENTA_RAPIDA_SIN_ARTICULOS = "Para pagar con tarjeta de regalo, la venta necesita artículos del catálogo."
+    const val VENTA_RAPIDA_SIN_ARTICULOS = "Para pagar con tarjeta de regalo, la venta necesita productos del catálogo."
     const val NO_SE_PUDO_GUARDAR = "No se pudo guardar en el aparato; no se mandó nada. Inténtalo de nuevo."
     const val LIGA_COPIADA = "¡Liga copiada!"
     const val CANCELAR_CUENTA = "Cancelar cuenta"
@@ -133,6 +145,8 @@ object TextosDeTarjetas {
     const val CERT_BARRAS = "Mismo código en barras, para lectores de rayas."
     const val CERT_NO_EFECTIVO = "No se cambia por efectivo. Quien tenga el código puede usarla: cuídala como efectivo."
     const val COBRO_RECUPERADO = "Cobro con saldo recuperado"
+    /** hz:a5bfa5e4:D6 (Codex r3 #7): el cobro se confirmó en segundo plano, fuera de la pantalla que imprime. */
+    const val RECUPERADO_Y_PAGADA = "La venta quedó pagada. Si falta su ticket o su comanda, reimprímelos en Más › Cuentas."
     const val CONTINUAR = "Continuar"
     const val ENTENDIDO = "Entendido"
     const val VOLVER_A_CONSULTAR_TARJETAS = "Volver a consultar las tarjetas"
@@ -141,7 +155,31 @@ object TextosDeTarjetas {
     const val FOLIO_FALTA_EN_POR_PAGAR = "Cobra lo que falta en «Pedidos en línea», en «Por pagar»."
     fun cobroRecuperado(montoCents: Int, ultimos4: String, folio: String) =
         "Se terminó un cobro con saldo que había quedado pendiente: se cobraron ${formatMoneyFromCents(montoCents)} con la tarjeta •••• $ultimos4 en la venta #$folio."
+    /**
+     * hz:6855eadb:D1: franja fija en Cobrar mientras un cobro con saldo de este aparato sigue sin respuesta (tras «Lo reviso
+     * después» el carrito queda vacío). [cents] = lo PEDIDO (saldo + propina; el SERVIDOR puede cobrar menos, Codex r1 #2); null si
+     * no se pudo leer. No promete cuándo se resuelve (Codex r1 #3: una sesión sin permiso lo deja esperando aun con red). iOS lo
+     * copia igual.
+     */
+    /** hz:655766e6:D1: la sesión no tiene `giftCards:redeem` y el SERVIDOR no le deja revisar el cobro (403). */
+    const val SALDO_SIN_PERMISO_PARA_REVISAR = "Pide a alguien con permiso de tarjetas de regalo que entre para revisarlo."
+    fun saldoSinConfirmar(n: Int, cents: Int?): String {
+        val monto = cents?.let { ": se pidieron ${formatMoneyFromCents(it)}" }.orEmpty()
+        return if (n == 1) "Cobro con saldo sin confirmar$monto. Todavía puede cobrarse: no cobres otra vez esa venta."
+        else "$n cobros con saldo sin confirmar$monto. Todavía pueden cobrarse: no cobres otra vez esas ventas."
+    }
+    /** Permisos 4e-3 (hz:1c2e2347:D7): el PIN de la venta ya no sirve y quien está en la caja no es quien la empezó: no se borra. */
+    fun ventaDeOtraPersona(nombre: String?) =
+        "Esta venta la empezó ${nombre?.takeIf { it.isNotBlank() } ?: "otra persona"}: que la retome con su sesión."
     fun cobrar(totalCents: Int) = "Cobrar ${formatMoneyFromCents(totalCents)}"
+    /** hz:a5bfa5e4:D6 (plan B): en la ventana de la cuenta, arriba de «Falta $X de $Y», tras un abono con saldo. */
+    fun yaPagoConSaldo(montoCents: Int, last4: String?, quedanCents: Int?) =
+        "Ya pagó ${formatMoneyFromCents(montoCents)} con saldo" + (last4?.let { " de la tarjeta •••• $it" } ?: "") +
+            (quedanCents?.let { " (a la tarjeta le quedan ${formatMoneyFromCents(it)})" } ?: "") + "."
+    /** hz:a5bfa5e4:D6: la cajera salió de la cuenta con saldo sin cobrar lo que falta. */
+    const val SALDO_REGRESADO = "Cuenta cancelada"
+    const val SALDO_REGRESADO_DETALLE = "El saldo regresó a su tarjeta de regalo."
+    const val CUENTA_QUEDO_ABIERTA = "La cuenta sigue abierta con saldo por cobrar. También la encuentras en Más › Cuentas."
     fun yaPago(xCents: Int, yCents: Int) = "Ya pagó ${formatMoneyFromCents(xCents)} con saldo; faltan ${formatMoneyFromCents(yCents)}"
     fun venceEl(fecha: String) = "Vence el $fecha"
     fun entre(minCents: Int, maxCents: Int) = "Entre ${formatMoneyFromCents(minCents)} y ${formatMoneyFromCents(maxCents)}"

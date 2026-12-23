@@ -59,6 +59,31 @@ class KioskCheckInApiTest {
         )
     }
 
+    /** hz:79185340:D6: el kiosco manda lo que enseñó, también si el paquete cuenta desde la primera clase. */
+    @Test
+    fun `packCheckout manda startsOnFirstClass dentro de shown sólo si el SERVIDOR lo mando`() = runTest {
+        server.enqueue(MockResponse().setBody("""{"url":"https://pay/x","sessionId":"cs_1"}"""))
+        server.enqueue(MockResponse().setBody("""{"url":"https://pay/x","sessionId":"cs_2"}"""))
+        server.enqueue(MockResponse().setBody("""{"url":"https://pay/x","sessionId":"cs_3"}"""))
+
+        api().packCheckout("p1", "+525512345678", 49900, 30, true).getOrThrow()
+        assertEquals(
+            """{"packId":"p1","phone":"+525512345678","shown":{"priceCents":49900,"validityDays":30,"startsOnFirstClass":true}}""",
+            server.takeRequest().body.readUtf8(),
+        )
+        api().packCheckout("p1", "+525512345678", 49900, 30, false).getOrThrow()
+        assertEquals(
+            """{"packId":"p1","phone":"+525512345678","shown":{"priceCents":49900,"validityDays":30,"startsOnFirstClass":false}}""",
+            server.takeRequest().body.readUtf8(),
+        )
+        // SERVIDOR viejo (null): el cuerpo de siempre, byte por byte.
+        api().packCheckout("p1", "+525512345678", 49900, 30, null).getOrThrow()
+        assertEquals(
+            """{"packId":"p1","phone":"+525512345678","shown":{"priceCents":49900,"validityDays":30}}""",
+            server.takeRequest().body.readUtf8(),
+        )
+    }
+
     @Test
     fun `packCheckout sin url es falla, nunca un QR vacio`() = runTest {
         server.enqueue(MockResponse().setBody("""{"url":null,"sessionId":"cs_1"}"""))
@@ -246,6 +271,22 @@ class KioskCheckInApiTest {
         val l = api().packs().getOrThrow()
         assertEquals(30, l[0].validityDays)
         assertNull(l[1].validityDays)
+    }
+
+    @Test
+    fun `packs lee validityStartsOnFirstClass y sin el campo (SERVIDOR viejo) queda null`() = runTest {
+        server.enqueue(
+            MockResponse().setBody(
+                """{"packs":[{"id":"p1","name":"10","price":499,"validityDays":30,"validityStartsOnFirstClass":true},
+                {"id":"p2","name":"5","price":100,"validityDays":30,"validityStartsOnFirstClass":false},
+                {"id":"p3","name":"3","price":50,"validityDays":30}]}""",
+            ),
+        )
+
+        val l = api().packs().getOrThrow()
+        assertEquals(true, l[0].startsOnFirstClass)
+        assertEquals(false, l[1].startsOnFirstClass)
+        assertNull(l[2].startsOnFirstClass)
     }
 
     @Test
@@ -450,6 +491,31 @@ class KioskCheckInApiTest {
         assertEquals(true, nueva.unlimited)
         assertEquals("Clases: Ilimitado", com.avoqado.pos.kiosk.domain.resumenDeClases(nueva))
         assertEquals(null, nueva.phone)
+    }
+
+    @Test
+    fun `packCheckoutStatus lee daysFromFirstClass de una compra sin estrenar y sin el campo queda null`() = runTest {
+        server.enqueue(
+            MockResponse().setBody(
+                """{"status":"PAID","purchase":{"ref":"B","packName":"Todo","items":[],"amountPaidCents":100,"currency":"MXN",
+                "expiresAt":null,"daysFromFirstClass":30}}""",
+            ),
+        )
+        server.enqueue(
+            MockResponse().setBody(
+                """{"status":"PAID","purchase":{"ref":"B","packName":"Todo","items":[],"amountPaidCents":100,"currency":"MXN",
+                "expiresAt":null,"daysFromFirstClass":null}}""",
+            ),
+        )
+        server.enqueue(
+            MockResponse().setBody(
+                """{"status":"PAID","purchase":{"ref":"B","packName":"Todo","items":[],"amountPaidCents":100,"currency":"MXN"}}""",
+            ),
+        )
+
+        assertEquals(30, api().packCheckoutStatus("cs_1").getOrThrow().purchase!!.daysFromFirstClass)
+        assertNull(api().packCheckoutStatus("cs_1").getOrThrow().purchase!!.daysFromFirstClass)
+        assertNull(api().packCheckoutStatus("cs_1").getOrThrow().purchase!!.daysFromFirstClass)
     }
 
     @Test

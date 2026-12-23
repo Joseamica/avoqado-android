@@ -69,7 +69,7 @@ fun StaffSelectorSheet(
                     ) {
                         CircularProgressIndicator(modifier = Modifier.size(22.dp))
                         Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.md))
-                        Text("Cargando staff")
+                        Text("Cargando personal")
                     }
                 }
                 error != null -> {

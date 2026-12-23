@@ -36,7 +36,10 @@ class ReagendarSinRedTest {
     @Before fun s() { Dispatchers.setMain(dispatcher) }
     @After fun t() { Dispatchers.resetMain() }
 
-    private fun vm(repo: ReservationRepository) = ReservationDetailViewModel(
+    private fun vm(repo: ReservationRepository) = run {
+        io.mockk.every { repo.tomarAviso(any()) } returns null
+        io.mockk.every { repo.avisosDeHojas } returns MutableSharedFlow()
+    }.let { ReservationDetailViewModel(
         repository = repo,
         capabilityProvider = { ReservationsCapability(true, true, true, true) },
         secureStorage = mockk<SecureStorage>(relaxed = true).also {
@@ -52,7 +55,7 @@ class ReagendarSinRedTest {
             every { it.isServerReachable } returns MutableStateFlow(false)
             every { it.isFullyConnected } returns false
         },
-    )
+    ) }
 
     @Test
     fun `sin red al abrir la hoja el aviso va en espanol y nunca el texto crudo del sistema`() = runTest(dispatcher) {
@@ -84,38 +87,44 @@ class ReagendarSinRedTest {
     )
 
     @Test
-    fun `la red se corta a media peticion - se pide revisar la cita y no se dice error crudo`() = runTest(dispatcher) {
+    fun `D6 B - sin respuesta y sin relectura - no sabemos si se guardo, en gris`() = runTest(dispatcher) {
         val repo: ReservationRepository = mockk(relaxed = true)
         every { repo.changes } returns MutableSharedFlow()
         coEvery { repo.fetchOne("r1", any()) } returns Result.success(cita())
         coEvery { repo.runAction("r1", com.avoqado.pos.reservations.domain.ReservationAction.RESCHEDULE, reagendar) } returns
-            Result.failure(java.net.SocketException("Connection reset"))
+            Result.failure(ReservationRepository.UnknownOutcomeException(ReservationRepository.SIN_SABER_SI_SE_GUARDO))
 
         val v = vm(repo)
         advanceUntilIdle()
         v.runAction(com.avoqado.pos.reservations.domain.ReservationAction.RESCHEDULE, reagendar)
         advanceUntilIdle()
 
-        assertEquals(ReservationDetailViewModel.TEXTO_SIN_CONFIRMAR, v.state.value.error)
+        assertEquals("Sin conexión: no sabemos si se guardó. Revisa la reserva.", v.state.value.error)
         assertEquals(true, v.state.value.errorSinRed)
-        assertEquals(null, v.state.value.queuedMessage)
+        assertEquals(null, v.state.value.pendingAction)
     }
 
     @Test
-    fun `sin red el reagendar queda guardado y el aviso lo dice en espanol`() = runTest(dispatcher) {
+    fun `D6 A - sin red no se guarda nada y el aviso dice que hace falta internet, en gris`() = runTest(dispatcher) {
         val repo: ReservationRepository = mockk(relaxed = true)
         every { repo.changes } returns MutableSharedFlow()
         coEvery { repo.fetchOne("r1", any()) } returns Result.success(cita())
         coEvery { repo.runAction("r1", com.avoqado.pos.reservations.domain.ReservationAction.RESCHEDULE, reagendar) } returns
-            Result.failure(ReservationRepository.OfflineEnqueuedException(com.avoqado.pos.reservations.domain.ReservationAction.RESCHEDULE))
+            Result.failure(
+                ReservationRepository.OfflineRequiredException(
+                    ReservationRepository.mensajeSinRed(com.avoqado.pos.reservations.domain.ReservationAction.RESCHEDULE),
+                ),
+            )
 
         val v = vm(repo)
         advanceUntilIdle()
         v.runAction(com.avoqado.pos.reservations.domain.ReservationAction.RESCHEDULE, reagendar)
         advanceUntilIdle()
 
-        assertEquals("Sin conexión: se reagendará al volver el internet.", v.state.value.queuedMessage)
-        assertEquals(null, v.state.value.error)
+        assertEquals("Sin conexión: para reagendar necesitas internet. Inténtalo cuando regrese.", v.state.value.error)
+        assertEquals(true, v.state.value.errorSinRed)
+        assertEquals(cita(), v.state.value.reservation)
+        assertEquals(null, v.state.value.justCompletedAction)
     }
 
     @Test
@@ -136,19 +145,22 @@ class ReagendarSinRedTest {
     }
 
     @Test
-    fun `una respuesta cortada a la mitad tambien pide revisar la cita`() = runTest(dispatcher) {
+    fun `D6 B - sigue sin respuesta - no sabemos si se guardo, con la reserva releida`() = runTest(dispatcher) {
         val repo: ReservationRepository = mockk(relaxed = true)
         every { repo.changes } returns MutableSharedFlow()
         coEvery { repo.fetchOne("r1", any()) } returns Result.success(cita())
+        val ahora = cita().copy(status = com.avoqado.pos.reservations.data.model.ReservationStatus.CHECKED_IN)
         coEvery { repo.runAction("r1", com.avoqado.pos.reservations.domain.ReservationAction.RESCHEDULE, reagendar) } returns
-            Result.failure(java.net.ProtocolException("unexpected end of stream"))
+            Result.failure(ReservationRepository.UnknownOutcomeException(ReservationRepository.SIN_SABER_SI_SE_GUARDO, ahora))
 
         val v = vm(repo)
         advanceUntilIdle()
         v.runAction(com.avoqado.pos.reservations.domain.ReservationAction.RESCHEDULE, reagendar)
         advanceUntilIdle()
 
-        assertEquals(ReservationDetailViewModel.TEXTO_SIN_CONFIRMAR, v.state.value.error)
+        assertEquals(ReservationRepository.SIN_SABER_SI_SE_GUARDO, v.state.value.error)
+        assertEquals(true, v.state.value.errorSinRed)
+        assertEquals("enseña la reserva releída, no la de antes", ahora, v.state.value.reservation)
     }
 
     @Test

@@ -354,6 +354,18 @@ class MaquinaDeEfectivoTest {
         assertEquals("175.00", canal.paycash()!!.getString("due"))
     }
 
+    /** hz:ddfcd1d0:D5 (Codex r6 #1): la marca de «no se vende» llega con «Cobrar» abierto: la máquina no recibe billetes, ni sin red. */
+    @Test
+    fun `P1 en una sucursal que no vende la maquina no recibe billetes, con o sin red`() = runTest {
+        val aviso = "Esta sucursal tiene las ventas apagadas: aquí no se vende."
+        every { sesion.avisoSinVentasDe("venue-1") } returns aviso
+        coEvery { api.cotizar(any(), any()) } throws IOException("sin red")
+        assertEquals(InicioEnLaMaquina.NoSeCobra(aviso), maquina().cobrar(venta()))
+        coEvery { api.cotizar(any(), any()) } returns cotizacion(18_000, 750)
+        assertEquals(InicioEnLaMaquina.NoSeCobra(aviso), maquina().cobrar(venta()))
+        assertTrue(dao.todas().isEmpty() && canal.enviados.isEmpty())
+    }
+
     @Test
     fun `sin red y con centavos raros no se manda nada`() = runTest {
         coEvery { api.cotizar(any(), any()) } throws IOException("sin red")

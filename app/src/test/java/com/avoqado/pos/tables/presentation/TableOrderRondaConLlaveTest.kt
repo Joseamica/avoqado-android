@@ -220,12 +220,14 @@ class TableOrderRondaConLlaveTest {
             acknowledgedCold.loadCheck(); advanceUntilIdle()
             assertEquals("An ack alone cannot replace the previous cached bill", 4900, acknowledgedCold.payableTotalCents)
             assertEquals(false, acknowledgedCold.preparePagar())
+            val llavesDeLaRonda = acknowledgedCold.queued.value
             coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(acknowledgedCold.check.value!!)
             acknowledgedCold.loadCheck(); advanceUntilIdle()
-            assertEquals("A detail without the round preserves it without adding it to the server balance", 4900, acknowledgedCold.payableTotalCents)
-            assertEquals(2, acknowledgedCold.queued.value.size)
+            assertEquals("A detail without the round never adds it to the server balance", 4900, acknowledgedCold.payableTotalCents)
+            // hz:cf2c4372:D1: confirmed before a good read that does not carry it ⇒ it lives in another check: it leaves «por sincronizar».
+            assertEquals(0, acknowledgedCold.queued.value.size)
             val complete = acknowledgedCold.check.value!!.copy(total = 184.0,
-                items = acknowledgedCold.queued.value.mapIndexed { index, line -> com.avoqado.pos.tables.data.OrderDetailItem(id = "sent-$index", externalId = line.externalId) })
+                items = llavesDeLaRonda.mapIndexed { index, line -> com.avoqado.pos.tables.data.OrderDetailItem(id = "sent-$index", externalId = line.externalId) })
             coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(complete)
             acknowledgedCold.loadCheck(); advanceUntilIdle()
             assertEquals(12400, acknowledgedCold.payableTotalCents)
@@ -446,7 +448,7 @@ class TableOrderRondaConLlaveTest {
 
         assertEquals(false, ok)
         coVerify { syncOutbox.descartar("venue-1", ids.single()) }
-        verify(exactly = 0) { dispatcher.despacharEnFondo(any(), any(), any(), any(), any(), any(), any()) }
+        verify(exactly = 0) { dispatcher.despacharEnFondo(any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -538,8 +540,8 @@ class TableOrderRondaConLlaveTest {
                 serverName = null, comboNames = emptyMap(), venueId = "venue-1", orderId = null,
             ),
         )
-        every { dispatcher.despacharEnFondo(any(), any(), any(), any(), any(), any(), any()) } answers {
-            arg<(EstadoDeComanda) -> Unit>(6).invoke(noSalio)
+        every { dispatcher.despacharEnFondo(any(), any(), any(), any(), any(), any(), any(), any()) } answers {
+            arg<(EstadoDeComanda) -> Unit>(7).invoke(noSalio)
             Job()
         }
         val vm = vm(store)
@@ -548,7 +550,7 @@ class TableOrderRondaConLlaveTest {
         vm.sendRound { _, _ -> }
         advanceUntilIdle()
 
-        verify { store.guardar(noSalio, any()) }
+        verify(exactly = 1) { store.hoja(any(), any()) } // la guarda el despachador, desde antes de imprimir
         assertEquals("No salió la comanda de: Barra", vm.actionMessage.value)
         assertEquals(true, vm.actionIsError.value)
     }
@@ -581,8 +583,8 @@ class TableOrderRondaConLlaveTest {
     private fun kotlinx.coroutines.test.TestScope.rondaQueTermina(estado: EstadoDeComanda): Pair<TableOrderViewModel, ComandasPendientesStore> {
         coEvery { repository.addRound(any(), any(), any(), any()) } returns Result.success(UpdatedOrder(id = "o1", version = 4))
         val store = mockk<ComandasPendientesStore>(relaxed = true)
-        every { dispatcher.despacharEnFondo(any(), any(), any(), any(), any(), any(), any()) } answers {
-            arg<(EstadoDeComanda) -> Unit>(6).invoke(estado)
+        every { dispatcher.despacharEnFondo(any(), any(), any(), any(), any(), any(), any(), any()) } answers {
+            arg<(EstadoDeComanda) -> Unit>(7).invoke(estado)
             Job()
         }
         val vm = vm(store)
@@ -604,15 +606,21 @@ class TableOrderRondaConLlaveTest {
     @Test
     fun `P1 cerrar la pantalla de la mesa NO cancela la comanda de la ronda - la que no sale se guarda y se avisa`() = runTest {
         coEvery { repository.addRound(any(), any(), any(), any()) } returns Result.success(UpdatedOrder(id = "o1", version = 4))
-        val store = mockk<ComandasPendientesStore>(relaxed = true)
+        val store = ComandasPendientesStore(object : com.avoqado.pos.printing.data.AlmacenDeTexto {
+            @Volatile var texto: String? = null
+            override fun leer() = texto
+            override fun escribir(texto: String): Boolean { this.texto = texto; return true }
+            override fun borrar() { texto = null }
+        }).also { it.cargar("venue-1") }
         val configDeBarra = mockk<PrintConfigRepository>(relaxed = true)
         every { configDeBarra.getCurrentConfig() } returns PrintConfig(
             stations = listOf(StationInfo(id = "st_barra", name = "Barra", printerId = "pr_1", active = true)),
             defaultStationId = "st_barra",
         )
+        coEvery { configDeBarra.savedConfig(any()) } coAnswers { configDeBarra.getCurrentConfig() }
         val puerta = CompletableDeferred<Unit>()
         val impresora = mockk<ComandaPrinter>(relaxed = true)
-        coEvery { impresora.printComandas(any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { impresora.printComandas(any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
             puerta.await()
             ComandaPrinter.Result(
                 attempted = 1, printed = 0, skippedNoPrinter = 0, lastError = "offline",
@@ -622,7 +630,7 @@ class TableOrderRondaConLlaveTest {
         val despachadorReal = ComandaDispatcher(
             configDeBarra,
             ReintentoDeComanda(impresora, esperar = {}, reporteDeComandas = mockk(relaxed = true)),
-            mockk(relaxed = true),
+            mockk(relaxed = true) { every { savedPrinters } returns MutableStateFlow(emptyList()) },
         )
         val vm = vm(store = store, despachador = despachadorReal)
         vm.addProduct(cafe)
@@ -632,7 +640,9 @@ class TableOrderRondaConLlaveTest {
         vm.viewModelScope.cancel() // el mesero regresó al plano: la pantalla de la mesa ya no existe
         puerta.complete(Unit)
 
-        verify(timeout = 5_000) { store.guardar(match { it.estaciones == listOf("Barra") }, any()) }
+        val limite = System.currentTimeMillis() + 5_000
+        while (store.pendiente.value == null && System.currentTimeMillis() < limite) Thread.sleep(5)
+        assertEquals(listOf("Barra"), store.pendiente.value?.estaciones)
     }
 
     /**
@@ -658,10 +668,10 @@ class TableOrderRondaConLlaveTest {
                 serverName = null, comboNames = emptyMap(), venueId = "venue-1", orderId = null,
             ),
         )
-        every { dispatcher.despacharEnFondo(any(), any(), any(), any(), any(), any(), any()) } answers {
+        every { dispatcher.despacharEnFondo(any(), any(), any(), any(), any(), any(), any(), any()) } answers {
             // El mesero ya cambió de sucursal para cuando el despacho (en fondo) por fin reporta.
             venueActual = "venue-2"
-            arg<(EstadoDeComanda) -> Unit>(6).invoke(noSalioDeVenue1)
+            arg<(EstadoDeComanda) -> Unit>(7).invoke(noSalioDeVenue1)
             Job()
         }
         val vm = vm(store = store, secureStorage = secureStorage)
@@ -670,7 +680,7 @@ class TableOrderRondaConLlaveTest {
         vm.sendRound { _, _ -> }
         advanceUntilIdle()
 
-        verify(exactly = 1) { store.guardar(noSalioDeVenue1, any()) }
+        verify(exactly = 1) { store.hoja(any(), any()) } // la guarda el despachador, con la sucursal de la ronda
         // El aviso en pantalla SÍ sale — la mesa que sigue abierta no tiene por qué mentir del todo.
         assertEquals("No salió la comanda de: Barra", vm.actionMessage.value)
     }
@@ -797,20 +807,54 @@ class TableOrderRondaConLlaveTest {
             assertEquals("lo que va en la ronda no cambia", enVuelo, vm.pending.value)
             assertEquals(TableOrderViewModel.RENGLON_EN_VUELO, vm.blockedNotice.value)
             vm.clearPending()
-            assertEquals("Borrar nuevos artículos deja lo que se está mandando", enVuelo, vm.pending.value)
-            org.junit.Assert.assertNotEquals("no dice que borró lo que dejó", "Artículos sin enviar borrados", vm.actionMessage.value)
+            assertEquals("Borrar nuevos productos deja lo que se está mandando", enVuelo, vm.pending.value)
+            org.junit.Assert.assertNotEquals("no dice que borró lo que dejó", "Productos sin enviar borrados", vm.actionMessage.value)
             vm.addCustomAmount("Agua", 2000)
             val agua = vm.pending.value.last().item.id
             vm.cyclePendingSeat(agua, 4)
             assertEquals("lo agregado durante el envío sí se cambia", 1, vm.pending.value.last().seat)
             vm.clearPending()
             assertEquals("y sí se borra", enVuelo, vm.pending.value)
-            assertEquals("Artículos sin enviar borrados", vm.actionMessage.value)
+            assertEquals("Productos sin enviar borrados", vm.actionMessage.value)
             assertEquals("y dice qué quedó", TableOrderViewModel.RENGLON_EN_VUELO, vm.blockedNotice.value)
             puerta.complete(Unit)
             advanceUntilIdle()
             assertEquals("el rechazo devuelve lo que se mandó, sin cambios", enVuelo, vm.pending.value)
             org.junit.Assert.assertNull("al terminar, «Ya se está enviando…» ya no es cierto", vm.blockedNotice.value)
+        } finally { vm.viewModelScope.cancel() }
+    }
+
+    /**
+     * hz:61702e3d:D4 (red lenta, OrderPAD): «Pagar» gris tocado mientras «Enviar» va en camino dice que ya se está enviando, y al
+     * terminar el envío los dos avisos de «Pagar» se van solos; antes «Toca «Enviar»…» se quedaba junto a «Pagar $90.00» y «Guardar».
+     */
+    @Test
+    fun `D4 el aviso de Pagar gris se va solo cuando termina el envio`() = runTest {
+        val puerta = CompletableDeferred<Unit>()
+        coEvery { repository.addRound(any(), any(), any(), any()) } coAnswers { puerta.await(); Result.success(UpdatedOrder(id = "o1", version = 4)) }
+        val vm = vm()
+        try {
+            vm.showBlockedReason(TableOrderViewModel.PRIMERO_ENVIA_PARA_COBRAR)
+            runCurrent()
+            assertEquals("con productos por enviar el aviso sigue siendo cierto", TableOrderViewModel.PRIMERO_ENVIA_PARA_COBRAR, vm.blockedNotice.value)
+            vm.sendRound()
+            runCurrent()
+            vm.showBlockedReason(TableOrderViewModel.PAGAR_EN_VUELO)
+            runCurrent()
+            assertEquals(TableOrderViewModel.PAGAR_EN_VUELO, vm.blockedNotice.value)
+            puerta.complete(Unit)
+            advanceUntilIdle()
+            assertEquals("ya se envió todo", emptyList<Any>(), vm.pending.value)
+            org.junit.Assert.assertNull("al terminar, el aviso de «Pagar» ya no es cierto", vm.blockedNotice.value)
+            vm.showBlockedReason(TableOrderViewModel.PAGAR_EN_VUELO) // toque tardío con el texto del dibujo anterior (Codex r1 #1)
+            org.junit.Assert.assertNull("un toque tardío no lo revive", vm.blockedNotice.value)
+
+            vm.addCustomAmount("Agua", 2000)
+            vm.showBlockedReason(TableOrderViewModel.PAGAR_EN_VUELO)
+            assertEquals("sin envío en curso dice lo de hoy", TableOrderViewModel.PRIMERO_ENVIA_PARA_COBRAR, vm.blockedNotice.value)
+            vm.clearPending()
+            runCurrent()
+            org.junit.Assert.assertNull("sin nada por enviar, «Toca «Enviar»» tampoco", vm.blockedNotice.value)
         } finally { vm.viewModelScope.cancel() }
     }
 
@@ -838,7 +882,7 @@ class TableOrderRondaConLlaveTest {
             vm.showError("No salió la comanda de: Cocina", TableOrderViewModel.PISTA_COMANDA_SIN_IMPRESORA)
             vm.consumeActionMessage()
             vm.clearPending()
-            assertEquals("Artículos sin enviar borrados", vm.actionMessage.value)
+            assertEquals("Productos sin enviar borrados", vm.actionMessage.value)
             org.junit.Assert.assertFalse("salió bien: no va en rojo", vm.actionIsError.value)
             org.junit.Assert.assertNull("y sin la pista de la impresora", vm.actionHint.value)
 

@@ -88,14 +88,18 @@ class EfectivoSinConfirmarTest {
             arg<String?>(8) ?: "sin-llave"
         }
         every { cashPaymentRepository.observarEstado(any()) } returns estadoEnCola
-        coEvery { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any()) } returns null
+        coEvery { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any()) } returns null
         coEvery { kdsRepository.createOrder(any(), any(), any(), any()) } returns Result.success(Unit)
         coEvery { kdsOrderBus.publish(any()) } returns Unit
         every { secureStorage.userId } returns "user-456"
         every { secureStorage.venueId } returns "venue-1"
         every { areaTicketRepository.session.current() } returns null
 
-        viewModel = PaymentFlowViewModel(
+        viewModel = vm()
+    }
+
+    private fun vm(red: com.avoqado.pos.core.util.ConnectivityMonitor? = null) =
+        PaymentFlowViewModel(
             orderRepository = orderRepository,
             cashPaymentRepository = cashPaymentRepository,
             tenderTypeRepository = mockk(relaxed = true),
@@ -113,15 +117,15 @@ class EfectivoSinConfirmarTest {
                 mockk<PrintConfigRepository>(relaxed = true),
                 ReintentoDeComanda(mockk<ComandaPrinter>(relaxed = true), reporteDeComandas = mockk<ReporteDeComandas>(relaxed = true)),
                 printerService,
-            ),
+            ).enElHiloDeLaPrueba(),
             tableSession = com.avoqado.pos.tables.data.TableSession(),
             syncOutbox = mockk(relaxed = true),
             customerDisplay = com.avoqado.pos.customerdisplay.CustomerDisplayState(),
             areaTicketRepository = areaTicketRepository,
             cancelacionDeCobro = mockk(relaxed = true),
             savedStateHandle = androidx.lifecycle.SavedStateHandle(),
+            connectivityMonitor = red,
         )
-    }
 
     private fun llaveReservada(): String {
         val llave = slot<String>()
@@ -200,6 +204,21 @@ class EfectivoSinConfirmarTest {
         coVerify(exactly = 0) { cashPaymentRepository.descartarReservaRechazada(any()) }
         coVerify(exactly = 0) { cashPaymentRepository.queueCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), venueId = any(), lineasDelTicket = any()) }
         assertTrue(viewModel.state.value is PaymentFlowState.Error)
+    }
+
+    /** hz:f32fb920:D9: un 403 del servidor no es una falla que se reintente: gris, sin «Reintentar» (la pantalla lo decide por esta fuente). */
+    @Test
+    fun `D9 un 403 del cobro rapido sale como RECHAZADO y no como error del servidor`() = runTest {
+        coEvery { orderRepository.recordFastCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any()) } returns
+            Result.failure(OrderRepository.ServerException(403, OrderRepository.COBRO_RECHAZADO_SIN_PERMISO))
+
+        viewModel.startPaymentFlow(otroImporte())
+        viewModel.confirmCashCustom(10_000)
+        advanceUntilIdle()
+
+        val estado = viewModel.state.value as PaymentFlowState.Error
+        assertEquals(com.avoqado.pos.payment.data.model.PaymentErrorSource.RECHAZADO, estado.source)
+        assertEquals(OrderRepository.COBRO_RECHAZADO_SIN_PERMISO, estado.message)
     }
 
     // MARK: - Defecto 2: el aviso cambia cuando la cola sube la venta
@@ -369,5 +388,35 @@ class EfectivoSinConfirmarTest {
             assertEquals("tok-1", pedido.autorizacionDelDescuento)
         }
         assertTrue((viewModel.state.value as PaymentFlowState.Success).isQueued)
+    }
+
+    /**
+     * D9 (hz:77672fb6:D9, QA de D6): con el WiFi y el SERVIDOR arriba, la venta encolada (un 408/429 de un intermediario, la red
+     * lenta) se está subiendo: el recibo dice «Registrando la venta…», no «Se sincronizará cuando haya conexión». Sin red, lo de antes.
+     */
+    @Test
+    fun `P2 con red la venta encolada dice que se esta registrando y sin red que espera la conexion`() = runTest {
+        val ruta = MutableStateFlow(true)
+        val servidor = MutableStateFlow(true)
+        viewModel = vm(red = mockk(relaxed = true) {
+            every { isConnected } returns ruta
+            every { isServerReachable } returns servidor
+        })
+        coEvery { orderRepository.recordFastCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any()) } returns
+            Result.failure(IOException("408 de un intermediario"))
+
+        viewModel.startPaymentFlow(otroImporte())
+        viewModel.confirmCashCustom(10_000)
+        advanceUntilIdle()
+        assertEquals(SincronizacionDelCobro.REGISTRANDO, viewModel.sincronizacionDelCobro.value)
+
+        servidor.value = false
+        advanceUntilIdle()
+        assertEquals(SincronizacionDelCobro.PENDIENTE, viewModel.sincronizacionDelCobro.value)
+
+        servidor.value = true
+        estadoEnCola.value = null // la cola la subió y limpió su fila
+        advanceUntilIdle()
+        assertEquals(SincronizacionDelCobro.SINCRONIZADA, viewModel.sincronizacionDelCobro.value)
     }
 }

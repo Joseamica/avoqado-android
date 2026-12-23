@@ -16,6 +16,9 @@ import kotlinx.coroutines.sync.withLock
 import javax.inject.Inject
 import javax.inject.Singleton
 
+/** Lo que vive en el SERVIDOR el PIN del gerente atado a una operación (`OVERRIDE_TTL_ATADO_MS`). */
+private const val VIDA_DEL_PIN_MS = 7 * 24 * 60 * 60 * 1000L
+
 @Singleton class ResolutorDeSolicitudesDeTarjeta @Inject constructor(
     private val repo: GiftCardsRepository,
     private val store: SolicitudesDeTarjetaStore,
@@ -38,7 +41,11 @@ import javax.inject.Singleton
     private val cuentasPorOfrecer = MutableStateFlow<List<SolicitudDeTarjeta>>(emptyList())
     val porOfrecerAlArrancar = cuentasPorOfrecer.asStateFlow()
     private val ofrecidas = mutableSetOf<String>()
-    fun visto(paymentId: String) { cobrosRecuperados.value = cobrosRecuperados.value.filterNot { it.paymentId == paymentId } }
+    /** hz:655766e6:D1: «Entendido» lo borra del disco, lo haya tocado quien sea de la sucursal. */
+    @Synchronized fun visto(paymentId: String) {
+        secureStorage.escribirAvisosDeSaldoRecuperado(jsonAvisos.encodeToString(listaDeAvisos, avisosEnDisco().filterNot { it.cobro.paymentId == paymentId }))
+        cobrosRecuperados.value = cobrosRecuperados.value.filterNot { it.paymentId == paymentId }
+    }
     fun ofrecido(orderId: String) { ofrecidas.add(orderId); cuentasPorOfrecer.value = cuentasPorOfrecer.value.filterNot { it.orderId == orderId } }
     private var venueDeLasListas: String? = null
     private data class Turno(val version: Long, val usuario: String?, val venue: String?)
@@ -46,6 +53,35 @@ import javax.inject.Singleton
     private var sesionDisponible = secureStorage.isLoggedIn
     private var version = 0L
     private var programada: Turno? = null
+    private val sesionActual = MutableStateFlow(if (sesionDisponible) identidad else null to null)
+    /** hz:655766e6:D1: (usuario, sucursal) de la sesión: el aviso la sigue aunque «Cambiar usuario» no rearme la pantalla (D17). */
+    val sesion = sesionActual.asStateFlow()
+
+    /**
+     * hz:655766e6:D1: el aviso «Cobro con saldo recuperado» vive en disco, por sucursal, hasta que alguien de ella toque «Entendido».
+     * Antes vivía en memoria y sólo para la sesión que lo pidió: si la app moría o entraba otra cajera antes de verlo, nadie decía que
+     * sí se cobró. No es dinero (el cobro ya está en Ventas): un aviso. Tope de 20 por si nadie los ve nunca.
+     */
+    @kotlinx.serialization.Serializable private data class AvisoGuardado(val venueId: String, val cobro: CobroConSaldo)
+    private val jsonAvisos = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val listaDeAvisos = kotlinx.serialization.builtins.ListSerializer(AvisoGuardado.serializer())
+    // Auditor r1 #6: uno por uno, para que un aviso que ya no se lee (otra versión) no se lleve a los demás.
+    private fun avisosEnDisco(): List<AvisoGuardado> = secureStorage.avisosDeSaldoRecuperadoJson
+        ?.let { runCatching { jsonAvisos.parseToJsonElement(it) as? kotlinx.serialization.json.JsonArray }.getOrNull() }.orEmpty()
+        .mapNotNull { runCatching { jsonAvisos.decodeFromJsonElement(AvisoGuardado.serializer(), it) }.getOrNull() }
+    @Synchronized private fun publicarAvisos() {
+        val venue = if (sesionDisponible) identidad.second else null
+        cobrosRecuperados.value = avisosEnDisco().filter { venue != null && it.venueId == venue }.map { it.cobro }
+    }
+    @Synchronized private fun guardarAviso(venue: String, cobro: CobroConSaldo) {
+        val enDisco = avisosEnDisco()
+        val guardado = enDisco.any { it.cobro.paymentId == cobro.paymentId } ||
+            secureStorage.escribirAvisosDeSaldoRecuperado(jsonAvisos.encodeToString(listaDeAvisos, (enDisco + AvisoGuardado(venue, cobro)).takeLast(20)))
+        publicarAvisos()
+        // Si el disco no lo aceptó, al menos se ve en esta sesión (lo de antes).
+        if (!guardado && venue == identidad.second && sesionDisponible) cobrosRecuperados.value = (cobrosRecuperados.value + cobro).distinctBy { it.paymentId }
+    }
+    init { publicarAvisos() }
 
     @Synchronized fun onSessionChanged(sesionDisponible: Boolean) {
         val actual = if (sesionDisponible) secureStorage.userId to secureStorage.venueId else null to null
@@ -56,7 +92,8 @@ import javax.inject.Singleton
             programada = null
             listas.value = emptyList()
             venueDeLasListas = null
-            cobrosRecuperados.value = emptyList()
+            publicarAvisos()
+            sesionActual.value = if (sesionDisponible) actual else null to null
             recuperables.value = emptyList()
             cuentasPorOfrecer.value = emptyList()
             sondeo?.cancel()
@@ -126,8 +163,11 @@ import javax.inject.Singleton
                 try {
                     val actual = store.delNegocio(venue).firstOrNull { it.llave == fila.llave && it.porTerminar } ?: continue
                     val detalle = cuentas?.getOrderDetail(venue, orderId)?.getOrNull() ?: continue
-                    if (detalle.paymentStatus == "PAID" || detalle.status == "CANCELLED") store.quitar(actual.llave)
-                    else {
+                    // hz:a5bfa5e4:D6 (full-testing): la cuenta que ya quedó pagada tampoco se sigue ofreciendo: el aviso «faltan $X» se retira.
+                    if (detalle.paymentStatus == "PAID" || detalle.status == "CANCELLED") {
+                        store.quitar(actual.llave)
+                        cuentasPorOfrecer.value = cuentasPorOfrecer.value.filterNot { it.orderId == orderId }
+                    } else {
                         val restante = restanteCents(detalle)
                         if (store.dejarPorTerminar(actual.llave, orderId, actual.orderNumber, restante) && vigente(t) && restante != null && restante > 0 && orderId !in ofrecidas) {
                             cuentasPorOfrecer.value = (cuentasPorOfrecer.value.filterNot { it.orderId == orderId } + actual.copy(restanteCents = restante)).distinctBy { it.orderId }
@@ -135,9 +175,9 @@ import javax.inject.Singleton
                     }
                 } finally { store.enVueloDeEsteProceso.remove(fila.llave) }
             } else {
-                val r = cobroConSaldo?.resolver(fila.llave)
-                if (r is DesenlaceDeCobro.Cobrado && vigente(t)) cobrosRecuperados.value =
-                    (cobrosRecuperados.value + r.cobro.copy(deFolio = fila.deFolio)).distinctBy { it.paymentId }
+                // hz:655766e6:D1: el coordinador guarda el aviso ANTES de soltar la duda (auditor r1 #1), y sin `vigente(t)`: si entró
+                // otra cajera de la sucursal mientras se revisaba, también lo ve.
+                cobroConSaldo?.resolver(fila.llave, alConfirmar = { guardarAviso(fila.venueId, it) })
             }
         }
         recuperables.value = store.delNegocio(venue).filter { it.porRecuperar }
@@ -162,7 +202,14 @@ import javax.inject.Singleton
                         is Respuesta.Ok -> if (store.anotarOrden(s.llave, r.valor.orderId, r.valor.orderNumber)) {
                             estado(s.llave, t, r.valor.sobres.map { it.status })
                         }
-                        is Respuesta.Rechazo -> if (vigente(t) && r.fallo.code != null) store.quitar(s.llave)
+                        is Respuesta.Rechazo -> {
+                            // Permisos 4e-3 (hz:1c2e2347:D7): el PIN del gerente sólo le sirve a quien empezó la venta: se queda hasta que
+                            // vuelva, mientras ese PIN viva. Después ya no puede crear nada; si la venta sí entró, se abre desde Pedidos.
+                            val esperaAQuienLaEmpezo = r.fallo.code == "AUTORIZACION_NO_SIRVE" &&
+                                System.currentTimeMillis() - actual.creadaEn <= VIDA_DEL_PIN_MS
+                            // El 401 y el 429 frenan antes de procesar: la venta se queda para la siguiente vuelta.
+                            if (vigente(t) && r.fallo.code != null && r.fallo.http !in setOf(401, 429) && !esperaAQuienLaEmpezo) store.quitar(s.llave)
+                        }
                         Respuesta.SinRespuesta -> Unit
                     }
                 }

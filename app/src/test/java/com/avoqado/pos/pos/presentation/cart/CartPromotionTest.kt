@@ -61,7 +61,7 @@ class CartPromotionTest {
     private val discountsRepository = mockk<DiscountsRepository>(relaxed = true)
     private val savedCartsRepository = mockk<SavedCartsRepository>(relaxed = true)
     private val authRepository = mockk<AuthRepository>(relaxed = true)
-    private val secureStorage = mockk<SecureStorage>(relaxed = true)
+    internal val secureStorage = mockk<SecureStorage>(relaxed = true)
     private val activeCartState = mockk<ActiveCartState>(relaxed = true)
     private val orderRepository = mockk<OrderRepository>(relaxed = true)
     private val staffRepository = mockk<StaffRepository>(relaxed = true)
@@ -91,7 +91,11 @@ class CartPromotionTest {
         )
     }
 
-    internal fun createViewModel(repo: SavedCartsRepository = savedCartsRepository, staff: StaffRepository = staffRepository): CartViewModel = CartViewModel(
+    internal fun createViewModel(
+        repo: SavedCartsRepository = savedCartsRepository,
+        staff: StaffRepository = staffRepository,
+        terminal: com.avoqado.pos.payment.data.TerminalPaymentService? = null,
+    ): CartViewModel = CartViewModel(
         productsRepository = productsRepository,
         discountsRepository = discountsRepository,
         savedCartsRepository = repo,
@@ -108,6 +112,7 @@ class CartPromotionTest {
         customerDisplay = com.avoqado.pos.customerdisplay.CustomerDisplayState(),
         areaTicketRepository = areaTicketRepository,
         walletScanRepository = mockk(relaxed = true),
+        terminalPaymentService = terminal,
     )
 
     // MARK: - Fixtures

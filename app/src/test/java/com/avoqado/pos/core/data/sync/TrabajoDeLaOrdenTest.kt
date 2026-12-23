@@ -2,6 +2,7 @@ package com.avoqado.pos.core.data.sync
 
 import android.content.Context
 import com.avoqado.pos.core.data.local.database.INTENTS_SIN_RESOLVER_SQL
+import com.avoqado.pos.core.data.local.database.FilaSinResolver
 import com.avoqado.pos.core.data.local.database.IntentSinResolver
 import com.avoqado.pos.core.data.local.database.SyncIntentDao
 import io.mockk.coEvery
@@ -23,6 +24,25 @@ class TrabajoDeLaOrdenTest {
             fila("CLEAR_TABLE", "REJECTED", """{"tableId":"t1","orderId":"o1"}"""),
         ), ids)
         assertEquals(0, t.intents); assertEquals(0, t.rechazados); assertEquals(emptySet<String>(), t.tipos)
+    }
+
+    // hz:fa553db3:D1: «Liberar» un tiempo no cambia lo que se debe. Contaba como «cambios sin sincronizar» y dejaba la mesa sin poder cobrarse.
+    @Test fun `hz fa553db3 D1 liberar un tiempo por subir o rechazado no es trabajo de la cuenta`() = runTest {
+        val liberar = """{"orderId":"o1","action":"RELEASE","items":[{"id":"k1","expectedRevision":0,"quantity":1}]}"""
+        val t = SyncOutbox.resumirTrabajo(listOf(
+            fila("KDS_ITEM_PROGRESS", "PENDING", liberar), fila("KDS_ITEM_PROGRESS", "REJECTED", liberar),
+            fila("KDS_TICKET_MARK", "HELD", """{"orderId":"o1"}"""), fila("PAY_CASH", "PENDING", """{"orderId":"o1","amountCents":5000}"""),
+        ), ids)
+        assertEquals(1, t.intents); assertEquals(0, t.rechazados); assertEquals(setOf("PAY_CASH"), t.tipos); assertEquals(5000, t.cobradoEnColaCents)
+
+        // El saldo de una mesa sin internet (borrador ↔ cola) tampoco las ve.
+        val dao = mockk<SyncIntentDao>(relaxed = true)
+        coEvery { dao.filasSinResolver("v1") } returns listOf(
+            FilaSinResolver("k", "KDS_ITEM_PROGRESS", "REJECTED", liberar), FilaSinResolver("a", "ADD_ITEMS", "PENDING", """{"orderId":"o1"}"""))
+        assertEquals(listOf("a"), outbox(dao).filasSinResolverDeLaOrden("v1", ids).map { it.id })
+        // Anular y Unir sí siguen saliendo detrás de lo que cocina tiene por subir, como hoy.
+        coEvery { dao.sinResolver("v1") } returns listOf(fila("KDS_ITEM_PROGRESS", "PENDING", liberar))
+        assertTrue(outbox(dao).trabajoEnCamino("v1", ids))
     }
 
     @Test fun `incluye retenidos y rechazados por el id real y local`() {
@@ -99,6 +119,17 @@ class TrabajoDeLaOrdenTest {
         coEvery { dao.sinResolver("v1") } returns listOf(fila("ADD_ITEMS", "HELD", """{"orderId":"o1"}"""))
         assertEquals(1, outbox(dao).trabajoSinResolverDeLaOrden("v1", ids).enCamino)
         coVerify(exactly = 1) { dao.sinResolver("v1") }
+    }
+
+    /** hz:b7db38c8:D2 (Codex r5 #3): «Liberar mesa» rechazado no pesa en un saldo; una ronda rechazada, de cualquier cuenta, sí. */
+    @Test fun `hay cambios de cuenta rechazados no cuenta liberar mesa ni lo pendiente`() = runTest {
+        val dao = mockk<SyncIntentDao>(relaxed = true)
+        coEvery { dao.sinResolver("v1") } returns listOf(
+            fila("CLEAR_TABLE", "REJECTED", """{"orderId":"o9"}"""), fila("KDS_ITEM_PROGRESS", "REJECTED", """{"orderId":"o9"}"""),
+            fila("ADD_ITEMS", "PENDING", """{"orderId":"o1"}"""))
+        assertEquals(false, outbox(dao).hayCambiosDeCuentaRechazados("v1"))
+        coEvery { dao.sinResolver("v1") } returns listOf(fila("ADD_ITEMS", "REJECTED", """{"orderId":"o9"}"""))
+        assertEquals(true, outbox(dao).hayCambiosDeCuentaRechazados("v1"))
     }
 
     @Test fun `un fallo de disco se propaga y no dice que la cuenta esta limpia`() = runTest {

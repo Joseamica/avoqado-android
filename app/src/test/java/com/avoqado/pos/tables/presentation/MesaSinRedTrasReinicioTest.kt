@@ -363,7 +363,7 @@ class MesaSinRedTrasReinicioTest {
             assertEquals(1, subject.queued.value.size)
             subject.sendRound { ok, _ -> enviada = ok }; advanceUntilIdle()
             assertEquals("una sola ronda en la cola", 1, rondasEnCola().size)
-            verify(exactly = 1) { despachador.despacharEnFondo(any(), any(), any(), any(), any(), any(), any()) }
+            verify(exactly = 1) { despachador.despacharEnFondo(any(), any(), any(), any(), any(), any(), any(), any()) }
             assertTrue(subject.preparePagar()); assertEquals(3000, session.current()!!.totalCents)
             val b = reiniciar(subject)
             try {
@@ -410,7 +410,7 @@ class MesaSinRedTrasReinicioTest {
             assertEquals(1, subject.queued.value.size)
             subject.sendRound(); advanceUntilIdle()
             assertEquals(1, rondasEnCola().size)
-            verify(exactly = 1) { despachador.despacharEnFondo(any(), any(), any(), any(), any(), any(), any()) }
+            verify(exactly = 1) { despachador.despacharEnFondo(any(), any(), any(), any(), any(), any(), any(), any()) }
             assertFalse("el dinero de una mesa que cambió no se suma en memoria", session.current()!!.saldoSinRedConocido)
         } finally { subject.viewModelScope.cancel() }
     }
@@ -445,7 +445,7 @@ class MesaSinRedTrasReinicioTest {
             cola += FilaDeLaOrden(arg(3), arg(1), "PENDING", null); throw kotlinx.coroutines.CancellationException("se cerró la pantalla")
         }
         cafe(subject); subject.sendRound(); advanceUntilIdle()
-        verify(exactly = 1) { despachador.despacharEnFondo(any(), any(), any(), any(), any(), any(), any()) }
+        verify(exactly = 1) { despachador.despacharEnFondo(any(), any(), any(), any(), any(), any(), any(), any()) }
         coEvery { outbox.enqueue(any(), any(), any(), any(), any(), any()) } answers {
             arg<String>(3).also { id -> if (cola.none { it.id == id }) cola += FilaDeLaOrden(id, arg(1), "PENDING", null) }
         }
@@ -495,7 +495,7 @@ class MesaSinRedTrasReinicioTest {
             assertTrue("$texto", texto!!.contains("intenta de nuevo"))
             subject.sendRound(); advanceUntilIdle()
             assertEquals("una sola ronda", 1, rondasEnCola().size)
-            verify(exactly = 1) { despachador.despacharEnFondo(any(), any(), any(), any(), any(), any(), any()) }
+            verify(exactly = 1) { despachador.despacharEnFondo(any(), any(), any(), any(), any(), any(), any(), any()) }
         } finally { subject.viewModelScope.cancel() }
     }
 
@@ -524,7 +524,7 @@ class MesaSinRedTrasReinicioTest {
             assertEquals(0, rondasEnCola().size)
             subject.sendRound(); advanceUntilIdle()
             assertEquals("una sola ronda", 1, rondasEnCola().size)
-            verify(exactly = 1) { despachador.despacharEnFondo(any(), any(), any(), any(), any(), any(), any()) }
+            verify(exactly = 1) { despachador.despacharEnFondo(any(), any(), any(), any(), any(), any(), any(), any()) }
         } finally { subject.viewModelScope.cancel() }
     }
 
@@ -545,7 +545,7 @@ class MesaSinRedTrasReinicioTest {
             cola.removeAll { it.id == llave } // rechazada por el SERVIDOR y «Marcar resuelta» (D29): fuera del borrador y de la cola
             drafts.descartarRonda("v-b2a", "real-1", llave)
             sigue.complete(Unit); advanceUntilIdle()
-            verify(exactly = 0) { despachador.despacharEnFondo(any(), any(), any(), any(), any(), any(), any()) }
+            verify(exactly = 0) { despachador.despacharEnFondo(any(), any(), any(), any(), any(), any(), any(), any()) }
             assertTrue("$texto", texto!!.contains("intenta de nuevo"))
         } finally { subject.viewModelScope.cancel() }
     }

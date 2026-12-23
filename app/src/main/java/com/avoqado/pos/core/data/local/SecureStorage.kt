@@ -86,15 +86,21 @@ class SecureStorage @Inject constructor(
     @Volatile
     private var sidCerradoAlArrancar: String? = null
 
+    /** hz:66afeac5:D6: la generación en que se empezó a cerrar una sesión que el disco no soltó (ver [cerradaSinGuardar]). Antes del `init`,
+     *  por lo mismo que [sidCerradoAlArrancar] (Codex r2 #4). `Long?` y no -1: hay pruebas que arman esta clase sin constructor y un
+     *  `Long` valdría 0, la generación inicial. */
+    @Volatile
+    private var cierreSinGuardar: Long? = null
+
     init {
         // hz:5e806e4b:D7 (Codex código r1 #2): la app murió a media entrada de otra persona, DESPUÉS de que el SERVIDOR dijo «esta
         // sesión la cerró un relevo» y ANTES de instalar a quien entraba. Si la sesión guardada es la que el SERVIDOR cerró, se cierra
         // al arrancar, como habría hecho `terminarRelevo`: nadie abre el candado con el PIN local de alguien que ya está fuera.
         prefs.getString(KEY_SID_RECHAZADO_POR_RELEVO, null)?.let { rechazado ->
-            if (rechazado == com.avoqado.pos.bloqueo.sidDelToken(accessToken)) clearSession()
+            if (rechazado == com.avoqado.pos.bloqueo.sidDelToken(accessGuardado())) clearSession()
             // hz:4e87da3e:D3: si el disco no dejó cerrar (WINDOWS restaura lo anterior al fallar), en ESTA corrida tampoco se entra
             // como quien el SERVIDOR ya cerró: [isLoggedIn] la da por cerrada. El siguiente arranque vuelve a intentar el cierre.
-            if (rechazado == com.avoqado.pos.bloqueo.sidDelToken(accessToken)) sidCerradoAlArrancar = rechazado
+            if (rechazado == com.avoqado.pos.bloqueo.sidDelToken(accessGuardado())) sidCerradoAlArrancar = rechazado
             soltarMarcaDeRelevoSiYaNoEsLaSesion()
         }
     }
@@ -106,8 +112,11 @@ class SecureStorage @Inject constructor(
      */
     private fun soltarMarcaDeRelevoSiYaNoEsLaSesion() {
         val marca = prefs.getString(KEY_SID_RECHAZADO_POR_RELEVO, null) ?: return
-        if (marca != com.avoqado.pos.bloqueo.sidDelToken(accessToken)) prefs.edit().remove(KEY_SID_RECHAZADO_POR_RELEVO).commit()
+        if (marca != com.avoqado.pos.bloqueo.sidDelToken(accessGuardado())) prefs.edit().remove(KEY_SID_RECHAZADO_POR_RELEVO).commit()
     }
+
+    /** La llave que hay en el archivo, aunque una salida sin disco ya la dé por cerrada ([accessToken]): la marca del relevo se compara con ésta. */
+    private fun accessGuardado(): String? = prefs.getString(KEY_ACCESS_TOKEN, null)
 
     fun readPendingCustomerAssignment(actorId: String, venueId: String, paymentId: String): PendingCustomerAssignment? =
         prefs.getString(customerAssignmentKey(actorId, venueId, paymentId), null)?.let {
@@ -136,47 +145,58 @@ class SecureStorage @Inject constructor(
 
     // MARK: - Session Data
 
+    /**
+     * hz:66afeac5:D6: un dato de la sesión. Tras una salida (o una entrada) que el disco no guardó, WINDOWS regresa la memoria a quien
+     * estaba: aquí TODO se lee vacío junto, como tras una salida normal. A medias era peor: sin llave y con usuario, un 401 tardío volvía
+     * a cerrar (Codex r2 #3); sin usuario y con sucursal, un movimiento de caja quedaba sin autor (Codex r3 #2). Se mira DESPUÉS de leer:
+     * la lectura pudo esperar al disco que está fallando (Codex r4 #1).
+     */
+    private fun deLaSesion(llave: String): String? = prefs.getString(llave, null).takeUnless { cerradaSinGuardar() }
+
+    /** Desde que una salida (o una entrada que falló) empieza a cerrarse y hasta la entrada siguiente, que sube la [generacion] otra vez. */
+    private fun cerradaSinGuardar(): Boolean = cierreSinGuardar.let { it != null && generacion - it <= 1 }
+
     var userId: String?
-        get() = prefs.getString(KEY_USER_ID, null)
+        get() = deLaSesion(KEY_USER_ID)
         set(value) = prefs.edit().putString(KEY_USER_ID, value).apply()
 
     var userEmail: String?
-        get() = prefs.getString(KEY_USER_EMAIL, null)
+        get() = deLaSesion(KEY_USER_EMAIL)
         set(value) = prefs.edit().putString(KEY_USER_EMAIL, value).apply()
 
     var userFirstName: String?
-        get() = prefs.getString(KEY_USER_FIRST_NAME, null)
+        get() = deLaSesion(KEY_USER_FIRST_NAME)
         set(value) = prefs.edit().putString(KEY_USER_FIRST_NAME, value).apply()
 
     var userLastName: String?
-        get() = prefs.getString(KEY_USER_LAST_NAME, null)
+        get() = deLaSesion(KEY_USER_LAST_NAME)
         set(value) = prefs.edit().putString(KEY_USER_LAST_NAME, value).apply()
 
     var userRole: String?
-        get() = prefs.getString(KEY_USER_ROLE, null)
+        get() = deLaSesion(KEY_USER_ROLE)
         set(value) = prefs.edit().putString(KEY_USER_ROLE, value).apply()
 
     var venueId: String?
-        get() = prefs.getString(KEY_VENUE_ID, null)
+        get() = deLaSesion(KEY_VENUE_ID)
         set(value) = prefs.edit().putString(KEY_VENUE_ID, value).apply()
 
     var venueName: String?
-        get() = prefs.getString(KEY_VENUE_NAME, null)
+        get() = deLaSesion(KEY_VENUE_NAME)
         set(value) = prefs.edit().putString(KEY_VENUE_NAME, value).apply()
 
     var venueSlug: String?
-        get() = prefs.getString(KEY_VENUE_SLUG, null)
+        get() = deLaSesion(KEY_VENUE_SLUG)
         set(value) = prefs.edit().putString(KEY_VENUE_SLUG, value).apply()
 
     var venueTimezone: String?
-        get() = prefs.getString(KEY_VENUE_TIMEZONE, null)
+        get() = deLaSesion(KEY_VENUE_TIMEZONE)
         set(value) {
             prefs.edit().putString(KEY_VENUE_TIMEZONE, value).apply()
             com.avoqado.pos.core.util.VenueTimeZone.set(value)
         }
 
     var venueMode: String?
-        get() = prefs.getString(KEY_VENUE_MODE, null)
+        get() = deLaSesion(KEY_VENUE_MODE)
         set(value) { prefs.edit().putString(KEY_VENUE_MODE, value).apply() }
 
     var reservationsEnabled: Boolean
@@ -303,6 +323,10 @@ class SecureStorage @Inject constructor(
         set(value) = prefs.edit().putString(KEY_PLAN_TIER, value).apply()
 
     private val planRevision = mutableIntStateOf(0)
+
+    /** Sube cada vez que cambia la foto del plan guardada (leerla dentro de un Composable lo vuelve a pintar). */
+    val revisionDelPlan: Int
+        get() = planRevision.intValue
 
     val planSnapshot: PlanSnapshot?
         get() {
@@ -459,9 +483,7 @@ class SecureStorage @Inject constructor(
      * subiría sin su caja. Ver `CashDrawerRepository.idDeCajaParaElServidor`.
      */
     fun drawerSessionAliasesJson(venueId: String): String? = prefs.getString("drawerSessionAliases.$venueId", null)
-    fun setDrawerSessionAliasesJson(venueId: String, value: String?) {
-        prefs.edit().putString("drawerSessionAliases.$venueId", value).commit()
-    }
+    fun setDrawerSessionAliasesJson(venueId: String, value: String?) = guardarDelCajon("drawerSessionAliases.$venueId", value)
 
     /**
      * Cajas que este aparato contó y cerró, pero cuyo cierre ya lo había firmado OTRO aparato (el servidor contestó 404 al
@@ -478,9 +500,16 @@ class SecureStorage @Inject constructor(
     fun drawerCortesPorVerificarJson(venueId: String): String? = prefs.getString("drawerCortesPorVerificar.$venueId", null)
     fun setDrawerCortesPorVerificarJson(venueId: String, value: String?) = guardarDelCajon("drawerCortesPorVerificar.$venueId", value)
 
+    /**
+     * «Llegó después» de las cajas cerradas, POR VENUE (JSON: id de la caja → lo que el SERVIDOR registró después de firmarla;
+     * hz:de3ca3e4:D1, plan v12 §5). Aparte de Room: se reimprime sin red con lo último que dijo el servidor.
+     */
+    fun drawerLlegoDespuesJson(venueId: String): String? = prefs.getString("drawerLlegoDespues.$venueId", null)
+    fun setDrawerLlegoDespuesJson(venueId: String, value: String?) = guardarDelCajon("drawerLlegoDespues.$venueId", value)
+
     var venuePermissions: List<String>
         get() {
-            val raw = prefs.getString(KEY_VENUE_PERMISSIONS, null) ?: return emptyList()
+            val raw = deLaSesion(KEY_VENUE_PERMISSIONS) ?: return emptyList()
             return try {
                 json.decodeFromString(raw)
             } catch (_: Exception) {
@@ -498,8 +527,18 @@ class SecureStorage @Inject constructor(
      * apaga. Ver `puedeRetirar`.
      */
     var listaDePermisosVigente: Boolean
-        get() = prefs.getBoolean(KEY_LISTA_DE_PERMISOS_VIGENTE, false)
+        get() = prefs.getBoolean(KEY_LISTA_DE_PERMISOS_VIGENTE, false) && !cerradaSinGuardar()   // ver [deLaSesion]
         set(value) { prefs.edit().putBoolean(KEY_LISTA_DE_PERMISOS_VIGENTE, value).apply() }
+
+    /**
+     * hz:a3cf9914:D28 (4c): `true` si [venuePermissions] la guardó una app que ya decide las secciones del POS (Inventario,
+     * Transacciones, Caja) por sus casillas. Una lista guardada por la app de antes no las trae aunque el dueño no haya
+     * quitado nada: sin esta marca cada sección decide por puesto, como antes (Codex 4c r1 #4). Depende de publicar el
+     * SERVIDOR antes que la app, la regla de siempre.
+     */
+    var listaConSecciones: Boolean
+        get() = prefs.getBoolean(KEY_LISTA_CON_SECCIONES, false) && !cerradaSinGuardar()   // ver [deLaSesion]
+        set(value) { prefs.edit().putBoolean(KEY_LISTA_CON_SECCIONES, value).apply() }
 
     /**
      * Guarda la lista vigente y su marca en UNA escritura, sólo si sigue siendo la sesión ([sello]) y la sucursal
@@ -508,11 +547,30 @@ class SecureStorage @Inject constructor(
     @Synchronized
     fun guardarPermisosDeLaSesionSi(sello: Long, venueId: String, permisos: List<String>): Boolean {
         if (generacion != sello || this.venueId != venueId) return false
-        prefs.edit()
-            .putString(KEY_VENUE_PERMISSIONS, json.encodeToString(permisos))
-            .putBoolean(KEY_LISTA_DE_PERMISOS_VIGENTE, true)
-            .apply()
-        return true
+        // Codex 4c r2 #2: la copia de esta sucursal en [venuesList] es la que instala «Cambiar de sucursal» sin red: también se pone al día.
+        fun copiaAlDia(v: StoredVenue) = v.permisosVigentes && v.listaConSecciones && v.permissions.toSet() == permisos.toSet()
+        fun yaValen() = listaDePermisosVigente && listaConSecciones && permisos.toSet() == venuePermissions.toSet() &&
+            venuesList.none { it.id == venueId && !copiaAlDia(it) }
+        // La misma lista ya vigente no se vuelve a escribir: el sondeo de ajustes no toca el disco en cada vuelta.
+        if (yaValen()) return true
+        // Codex 4c r3 #3: la lista de la sesión y la copia de la sucursal van en UNA escritura del mismo archivo. Un apagón deja las dos
+        // viejas o las dos nuevas: al reabrir sin red no regresa un permiso quitado por la que no alcanzó a guardarse.
+        val sucursales = venuesList
+        val editor = prefs.edit().putString(KEY_VENUE_PERMISSIONS, json.encodeToString(permisos))
+            .putBoolean(KEY_LISTA_DE_PERMISOS_VIGENTE, true).putBoolean(KEY_LISTA_CON_SECCIONES, true)
+        if (sucursales.any { it.id == venueId }) {
+            val alDia = sucursales.map {
+                if (it.id == venueId) it.copy(permissions = permisos, permisosVigentes = true, listaConSecciones = true) else it
+            }
+            editor.putString(KEY_VENUES_LIST, json.encodeToString(alDia))
+        }
+        // Con `apply()` y releyendo, como [clearSession]: en ANDROID la pantalla no espera al disco (Codex r3 #3).
+        editor.apply()
+        if (yaValen()) return true
+        // hz:66afeac5:D6: el disco no guardó la lista (WINDOWS deja en memoria la anterior, o una sin la marca de vigente): un permiso
+        // quitado seguiría valiendo en esta caja. Se cierra la sesión, como el relevo que no se guarda.
+        clearSession()
+        return false
     }
 
     /** Ajustes sin secretos por negocio; "null" distingue un 404 de una caché que nunca existió. */
@@ -602,12 +660,14 @@ class SecureStorage @Inject constructor(
         return guardado
     }
 
+    /** hz:66afeac5:D6: tras una salida que el disco no guardó (WINDOWS deja en memoria a quien salió), no hay llaves: nadie manda
+     *  peticiones, abre el candado ni da la sesión por abierta con las de quien salió. La entrada siguiente sube la generación. */
     var accessToken: String?
-        get() = prefs.getString(KEY_ACCESS_TOKEN, null)
+        get() = deLaSesion(KEY_ACCESS_TOKEN)
         set(value) = prefs.edit().putString(KEY_ACCESS_TOKEN, value).apply()
 
     var refreshToken: String?
-        get() = prefs.getString(KEY_REFRESH_TOKEN, null)
+        get() = deLaSesion(KEY_REFRESH_TOKEN)
         set(value) = prefs.edit().putString(KEY_REFRESH_TOKEN, value).apply()
 
     /**
@@ -656,8 +716,29 @@ class SecureStorage @Inject constructor(
      * hasta el «Entendido» de ESE cobro: la venta siguiente, o reabrir la app, ya no lo callan.
      */
     @Synchronized
-    fun persistCobroQueSiPaso(requestId: String, orderId: String?, contextJson: String, cobradoEn: Long): Boolean =
-        escribirPendientes { PendientesDeTarjeta.agregar(it, requestId, orderId, contextJson, cobrado = true, cobradoEn = cobradoEn) }
+    fun persistCobroQueSiPaso(requestId: String, orderId: String?, contextJson: String, cobradoEn: Long): Boolean {
+        // 🔴 hz:83064746:D5: si era una venta de mostrador, en el MISMO commit queda «esta venta ya la pagó una tarjeta». No hay instante
+        // en que el aparato sepa del cobro y la venta se pueda cobrar otra vez, aunque la app muera aquí.
+        val venta = PendientesDeTarjeta.ventaDe(contextJson)
+        return escribirPendientes(ademas = { editor ->
+            venta?.let {
+                editor.putString(KEY_VENTAS_COBRADAS_CON_TARJETA, com.avoqado.pos.payment.domain.VentasCobradasConTarjeta.anotar(
+                    ventasCobradasConTarjetaJson, requestId, it, PendientesDeTarjeta.creadoEn(contextJson) ?: cobradoEn))
+            }
+        }) { PendientesDeTarjeta.agregar(it, requestId, orderId, contextJson, cobrado = true, cobradoEn = cobradoEn) }
+    }
+
+    /**
+     * hz:83064746:D5: [com.avoqado.pos.payment.domain.VentasCobradasConTarjeta]. En `commit()` y **NO se limpia en `clearSession`**:
+     * una venta pagada sigue pagada aunque entre otra persona.
+     */
+    val ventasCobradasConTarjetaJson: String?
+        @Synchronized get() = prefs.getString(KEY_VENTAS_COBRADAS_CON_TARJETA, null)
+
+    /** hz:83064746:D5: su propio cobro ya aplicó ese pago a la venta. */
+    @Synchronized
+    fun olvidarVentaCobrada(requestId: String): Boolean = prefs.edit().putString(KEY_VENTAS_COBRADAS_CON_TARJETA,
+        com.avoqado.pos.payment.domain.VentasCobradasConTarjeta.quitar(ventasCobradasConTarjetaJson, requestId)).commit()
 
     @Synchronized
     fun removePendingCardCharge(requestId: String) {
@@ -754,6 +835,13 @@ class SecureStorage @Inject constructor(
         return true
     }
 
+    /**
+     * hz:655766e6:D1: los avisos «Cobro con saldo recuperado» que nadie ha visto (JSON del resolutor de tarjetas). Viven en disco
+     * para que la app cerrada o «Cambiar usuario» no los borre antes de que alguien de la sucursal toque «Entendido».
+     */
+    val avisosDeSaldoRecuperadoJson: String? get() = prefs.getString(KEY_AVISOS_SALDO_RECUPERADO, null)
+    fun escribirAvisosDeSaldoRecuperado(json: String): Boolean = prefs.edit().putString(KEY_AVISOS_SALDO_RECUPERADO, json).commit()
+
     var isBiometricLoginEnabled: Boolean
         get() = plainPrefs.getBoolean(KEY_BIOMETRIC_ENABLED, false)
         set(value) = plainPrefs.edit().putBoolean(KEY_BIOMETRIC_ENABLED, value).apply()
@@ -795,10 +883,18 @@ class SecureStorage @Inject constructor(
         set(value) = prefs.edit().putString(KEY_USER_PIN, value).apply()
 
     val selectedStaffIdForCurrentVenue: String?
-        get() = plainPrefs.getString(selectedStaffIdKey(), null)
+        get() = if (vendiendoEsDeOtraSesion()) null else plainPrefs.getString(selectedStaffIdKey(), null)
 
     val selectedStaffNameForCurrentVenue: String?
-        get() = plainPrefs.getString(selectedStaffNameKey(), null)
+        get() = if (vendiendoEsDeOtraSesion()) null else plainPrefs.getString(selectedStaffNameKey(), null)
+
+    /**
+     * hz:66afeac5:D6 (Codex r3 #1): «Vendiendo» y las llaves viven en dos archivos. Si se va la luz entre los dos (cambio por PIN), al
+     * reabrir uno es de quien entraba y el otro de quien estaba: lo elegido en otra sesión no vale y vende quien está adentro. Sin dueño
+     * guardado (una versión anterior de la app) vale, como siempre.
+     */
+    private fun vendiendoEsDeOtraSesion(): Boolean =
+        plainPrefs.getString(KEY_VENDIENDO_LO_ELIGIO, null).let { it != null && it != userId }
 
     var calendarViewForCurrentVenue: String?
         get() = plainPrefs.getString(calendarViewKey(), null)
@@ -839,6 +935,7 @@ class SecureStorage @Inject constructor(
         plainPrefs.edit()
             .putString(selectedStaffIdKey(currentVenueId), staffId)
             .putString(selectedStaffNameKey(currentVenueId), staffName)
+            .putString(KEY_VENDIENDO_LO_ELIGIO, userId)
             .apply()
     }
 
@@ -846,14 +943,16 @@ class SecureStorage @Inject constructor(
      * D66 (13-nov, D3): «Vendiendo: X» es de la SESIÓN. Al entrar alguien (contraseña, huella o PIN) vende él en esta
      * sucursal, y se olvida lo que eligió la sesión anterior en TODAS: si no, entraba la cajera y el cobro salía a nombre
      * del gerente que ya se había ido. Elegir otro vendedor dentro de la sesión sigue siendo libre (`selectStaff`).
+     * [venueId] es la sucursal a la que entra: se llama ANTES de [saveLogin], que guarda las llaves al final (hz:66afeac5:D6).
      */
-    fun venderComoQuienEntra(staffId: String, staffName: String) {
-        val currentVenueId = venueId ?: return
+    fun venderComoQuienEntra(venueId: String, staffId: String, staffName: String): Boolean {
         val editor = plainPrefs.edit()
         llavesDelVendedorElegido(plainPrefs.all.keys).forEach { editor.remove(it) }
-        editor.putString(selectedStaffIdKey(currentVenueId), staffId)
-            .putString(selectedStaffNameKey(currentVenueId), staffName)
-            .apply()
+        // hz:66afeac5:D6: espera al disco; quien entra sabe si «Vendiendo» quedó con él (en WINDOWS, si no, seguiría quien salió).
+        return editor.putString(selectedStaffIdKey(venueId), staffId)
+            .putString(selectedStaffNameKey(venueId), staffName)
+            .putString(KEY_VENDIENDO_LO_ELIGIO, staffId)
+            .commit()
     }
 
     fun clearSelectedStaffForCurrentVenue() {
@@ -866,9 +965,13 @@ class SecureStorage @Inject constructor(
 
     // MARK: - Venues List
 
+    /**
+     * Codex 4c r3 #3: vive en el archivo de la sesión ([prefs]), para que [guardarPermisosDeLaSesionSi] guarde la lista de la sesión y la
+     * copia de su sucursal en un solo `commit`. Las versiones anteriores la guardaban en [plainPrefs]: se lee de ahí hasta que se escriba.
+     */
     var venuesList: List<StoredVenue>
         get() {
-            val raw = plainPrefs.getString(KEY_VENUES_LIST, null) ?: return emptyList()
+            val raw = prefs.getString(KEY_VENUES_LIST, null) ?: plainPrefs.getString(KEY_VENUES_LIST, null) ?: return emptyList()
             return try {
                 json.decodeFromString(raw)
             } catch (_: Exception) {
@@ -876,8 +979,12 @@ class SecureStorage @Inject constructor(
             }
         }
         set(value) {
-            plainPrefs.edit().putString(KEY_VENUES_LIST, json.encodeToString(value)).apply()
+            prefs.edit().putString(KEY_VENUES_LIST, json.encodeToString(value)).apply()
         }
+
+    /** Como [venuesList], esperando al disco: la entrada sabe si las sucursales de quien entra quedaron guardadas (hz:66afeac5:D6). */
+    fun guardarSucursales(value: List<StoredVenue>): Boolean =
+        prefs.edit().putString(KEY_VENUES_LIST, json.encodeToString(value)).commit()
 
     /** Venue ACTUAL resuelto desde la lista (por venueId). Fuente robusta para
      *  la pantalla del cliente: el campo suelto `venueName` a veces viene vacío. */
@@ -891,6 +998,35 @@ class SecureStorage @Inject constructor(
     /** Giro del venue ACTUAL (`Venue.type`). Sólo SUGIERE el modo de punto de venta. */
     val venueType: String?
         get() = currentVenue?.venueType
+
+    // MARK: - Sucursal que no vende (hz:ddfcd1d0:D5, CEDIS fase 0)
+
+    /**
+     * De cada sucursal que este aparato conoce: ¿es almacén? ¿vende? Es un dato de la SUCURSAL, no de quien entra: se guarda por
+     * id, se suma (nunca se reemplaza la lista) y sobrevive a salir, al relevo y a reiniciar, así que sirve sin red. Lo escriben el
+     * login, el relevo por PIN y las tres renovaciones con lo que manda el SERVIDOR. Una sucursal sin dato vende, como antes.
+     */
+    private var marcasDeVenta: Map<String, MarcaDeSucursal>
+        get() = plainPrefs.getString(KEY_MARCAS_DE_VENTA, null)
+            ?.let { runCatching { JSON_DEL_CANDADO.decodeFromString<Map<String, MarcaDeSucursal>>(it) }.getOrNull() }
+            .orEmpty()
+        set(value) {
+            plainPrefs.edit().putString(KEY_MARCAS_DE_VENTA, JSON_DEL_CANDADO.encodeToString(value)).apply()
+        }
+
+    /** Suma lo que dijo el SERVIDOR. Una marca sin el dato (servidor viejo) no borra la que ya se sabía. */
+    @Synchronized
+    fun anotarMarcas(marcas: List<MarcaDeSucursal>) {
+        val conDato = marcas.filter { it.salesEnabled != null }
+        if (conDato.isNotEmpty()) marcasDeVenta = marcasDeVenta + conDato.associateBy { it.venueId }
+    }
+
+    /** El aviso si [venueId] no vende; null = vende. */
+    fun avisoSinVentasDe(venueId: String?): String? = avisoSinVentas(venueId?.let { marcasDeVenta[it] })
+
+    /** El de la sucursal ACTUAL. */
+    val avisoSinVentas: String?
+        get() = avisoSinVentasDe(venueId)
 
     /** Nombre a mostrar del venue: el de la lista si el campo suelto viene vacío. */
     val venueDisplayName: String?
@@ -941,6 +1077,7 @@ class SecureStorage @Inject constructor(
             .putString(KEY_USER_FIRST_NAME, firstName)
             .putString(KEY_USER_LAST_NAME, lastName)
             .putString(KEY_VENUE_ID, venueId)
+            .remove(KEY_SUCURSAL_POR_LIGAR) // el login ya da un token de esta sucursal
             .putString(KEY_VENUE_NAME, venueName)
             .putString(KEY_VENUE_SLUG, venueSlug)
             .putString(KEY_VENUE_TIMEZONE, venueTimezone)
@@ -949,6 +1086,7 @@ class SecureStorage @Inject constructor(
             .putString(KEY_REFRESH_TOKEN, refreshToken)
             .putString(KEY_VENUE_PERMISSIONS, json.encodeToString(venuePermissions))
             .putBoolean(KEY_LISTA_DE_PERMISOS_VIGENTE, permisosVigentes)
+            .putBoolean(KEY_LISTA_CON_SECCIONES, true)   // la lista acaba de llegar del SERVIDOR a esta app (4c)
             .remove(KEY_VERIFICADOR_DE_PIN)
             .remove(KEY_PIN_DE_LA_SESION)
         val sesion = com.avoqado.pos.bloqueo.sidDelToken(accessToken)?.let { com.avoqado.pos.bloqueo.SesionDelCandado(userId, venueId, it) }
@@ -963,9 +1101,13 @@ class SecureStorage @Inject constructor(
                     ),
                 )
         }
-        // Con verificador se espera al disco: quien instala el relevo sabe si quedó guardado. Sin él, como siempre.
-        val guardada = if (verificador != null) editor.commit() else editor.apply().let { true }
+        // Se espera al disco: quien instala sabe si quedó guardada. hz:66afeac5:D6: en WINDOWS una entrada que no se guarda deja en
+        // memoria la sesión anterior (la de quien salió, si su salida tampoco se guardó); con `apply()` se daba por hecha.
+        val guardada = editor.commit()
         com.avoqado.pos.core.util.VenueTimeZone.set(venueTimezone)
+        // hz:66afeac5:D6: una entrada que no llegó al disco no queda abierta en memoria (en WINDOWS ahí sigue la sesión anterior). Se
+        // marca ANTES de subir la generación: subirla despierta a quien pinta «para esta persona» (anuncios, QA en el aparato 14-dic).
+        if (!guardada) cierreSinGuardar = generacion
         generacion++
         return guardada
     }
@@ -982,6 +1124,17 @@ class SecureStorage @Inject constructor(
     @Synchronized
     fun refreshSiSigue(sello: Long, venueId: String): String? =
         if (generacion == sello && this.venueId == venueId) refreshToken?.takeIf { it.isNotBlank() } else null
+
+    /**
+     * El sello y la sucursal de la sesión, leídos juntos: [clearSession] no se cuela entre los dos (candado del modo, Codex b3 #1).
+     * Tras una salida no hay sucursal aunque el disco no haya podido borrarla (WINDOWS revierte la memoria si el disco falla, b4 #1).
+     */
+    @Synchronized
+    fun selloYSucursal(): Pair<Long, String?> = generacion to (if (generacion == selloDelCierre) null else venueId)
+
+    /** La generación que dejó la última [clearSession]; -1 si en este proceso nadie ha salido. */
+    private var selloDelCierre = -1L
+
 
     /** Corre [efecto] sólo si la sesión sigue siendo la de [sello], sin que nada se cuele entre mirar y hacer. */
     @Synchronized
@@ -1067,8 +1220,8 @@ class SecureStorage @Inject constructor(
 
     @Synchronized
     fun updateTokens(accessToken: String, refreshToken: String) {
-        this.accessToken = accessToken
-        this.refreshToken = refreshToken
+        // Una escritura: en WINDOWS cada una puede fallar sola y quedaba una llave nueva con la otra vieja (hz:b258abec:D1).
+        prefs.edit().putString(KEY_ACCESS_TOKEN, accessToken).putString(KEY_REFRESH_TOKEN, refreshToken).apply()
     }
 
     /**
@@ -1118,34 +1271,63 @@ class SecureStorage @Inject constructor(
     /**
      * Bajo el mismo candado que [guardarPermisosDeLaSesionSi] y subiendo la [generacion] (H5): un refresco de permisos de la
      * sucursal anterior no se cuela entre su comprobación y su escritura, ni instala su lista en la sucursal nueva.
+     *
+     * 🔴 hz:b258abec:D1: UNA escritura. En WINDOWS cada escritura que el disco no acepta regresa la memoria a lo de antes: con una por
+     * dato podía quedar la sucursal nueva con el rol o los permisos de la anterior. `false` = no se cambió y la caja sigue completa
+     * donde estaba, con su sello (lo que venía en camino sigue valiendo).
      */
     @Synchronized
-    fun switchVenue(venue: StoredVenue) {
-        this.venueId = venue.id
-        this.venueName = venue.name
-        this.venueSlug = venue.slug
-        this.venueTimezone = venue.timezone
-        this.userRole = venue.role
-        // La marca se apaga ANTES de escribir la lista nueva: nunca conviven una lista nueva y un `true` viejo.
-        this.listaDePermisosVigente = false
-        this.venuePermissions = venue.permissions
-        this.listaDePermisosVigente = venue.permisosVigentes
-        // Bloqueo de pantalla (hz:5e806e4b): el verificador es de (persona, sucursal, sesión); en otra sucursal se vuelve a aprender.
-        olvidarDelCandado()
+    fun switchVenue(venue: StoredVenue): Boolean {
+        // hz:66afeac5:D6 (Codex r2 #2 y r5 #1): un cambio que esperaba turno no se instala si la sesión ya se cerró (se haya guardado o
+        // no el cierre): dejaba la sucursal puesta sin nadie adentro y, al subir la generación, la pantalla tiraba el aviso del cierre.
+        if (userId == null) return false
+        prefs.edit()
+            .putString(KEY_VENUE_ID, venue.id)
+            // hz:fa9f0001:D3: el token sigue en la anterior hasta que la liga salga (Codex r3 #7: en disco, sobrevive a un reinicio).
+            .putString(KEY_SUCURSAL_POR_LIGAR, venue.id)
+            .putString(KEY_VENUE_NAME, venue.name)
+            .putString(KEY_VENUE_SLUG, venue.slug)
+            .putString(KEY_VENUE_TIMEZONE, venue.timezone)
+            .putString(KEY_USER_ROLE, venue.role)
+            .putString(KEY_VENUE_PERMISSIONS, json.encodeToString(venue.permissions))
+            .putBoolean(KEY_LISTA_DE_PERMISOS_VIGENTE, venue.permisosVigentes)
+            .putBoolean(KEY_LISTA_CON_SECCIONES, venue.listaConSecciones)   // 4c: la marca viaja con su lista (Codex 4c r2 #3)
+            // Bloqueo de pantalla (hz:5e806e4b): el verificador es de (persona, sucursal, sesión); en otra sucursal se vuelve a aprender.
+            .remove(KEY_VERIFICADOR_DE_PIN)
+            .remove(KEY_PIN_DE_LA_SESION)
+            // Plan is per-venue: clear stale plan from the previous venue so we
+            // fail OPEN until the new venue's settings (with plan) are fetched.
+            .remove(KEY_PLAN_TIER)
+            .remove(KEY_PLAN_EXEMPT)
+            // El PIN de autorización también es POR VENUE. Se apaga hasta que
+            // lleguen los ajustes de la nueva sucursal: heredar un ON ajeno pintaría
+            // candados que ese local no activó, y al tocarlos saldría el 403 pelón.
+            .remove(KEY_MANAGER_PIN_OVERRIDE_ENABLED)
+            .remove(KEY_DISCOUNT_REASON_REQUIRED)
+            .remove(KEY_DISCOUNT_REASONS)
+            .remove(KEY_EXCHANGES_ENABLED)
+            .remove(KEY_STORE_CREDIT_ONLY)
+            .remove(KEY_STORE_CREDIT_AVAILABLE)
+            .apply()
+        // Releer dice si quedó sin esperar al disco en el hilo de pantalla de ANDROID (como [clearSession]).
+        if (prefs.getString(KEY_VENUE_ID, null) != venue.id) return false
+        com.avoqado.pos.core.util.VenueTimeZone.set(venue.timezone)
         generacion++
-        // Plan is per-venue: clear stale plan from the previous venue so we
-        // fail OPEN until the new venue's settings (with plan) are fetched.
-        this.planTier = null
-        this.planExempt = false
-        // El PIN de autorización también es POR VENUE. Se apaga hasta que
-        // lleguen los ajustes de la nueva sucursal: heredar un ON ajeno pintaría
-        // candados que ese local no activó, y al tocarlos saldría el 403 pelón.
-        this.managerPinOverrideEnabled = false
-        this.discountReasonRequired = false
-        this.discountReasons = emptyList()
-        this.exchangesEnabled = false
-        this.storeCreditOnly = false
-        this.storeCreditAvailable = null
+        return true
+    }
+
+    /**
+     * hz:fa9f0001:D3 (dirección A): tras un cambio de sucursal el token sigue ligado a la anterior. `sync/intents` compara la sucursal de la
+     * URL con la del token: la cola de Mesas no manda hasta que la liga salga bien ([marcarLigada]). En disco (Codex r3 #7): si la app se
+     * reinicia sin internet, al volver la red se liga antes de mandar. Lo borran el login y la salida (su token ya es de su sucursal).
+     */
+    @Synchronized
+    fun sucursalPorLigar(): Boolean = prefs.getString(KEY_SUCURSAL_POR_LIGAR, null).let { it != null && it == venueId }
+
+    /** La liga de la sesión [sello] salió bien (el SERVIDOR devolvió y aquí se guardó el token de la sucursal vigente). */
+    @Synchronized
+    fun marcarLigada(sello: Long) {
+        if (generacion == sello && sucursalPorLigar()) prefs.edit().remove(KEY_SUCURSAL_POR_LIGAR).apply()
     }
 
     fun saveBiometricCredentials(
@@ -1183,15 +1365,17 @@ class SecureStorage @Inject constructor(
 
         userId = restoredUserId
         userEmail = biometricUserEmail
-        switchVenue(restoredVenue)
+        if (!switchVenue(restoredVenue)) return false   // Codex 4c r3 #4: la sucursal no se guardó, no se instala
         generacion++
         return true
     }
 
     @Synchronized
     fun clearSession() {
-        generacion++
-        _sessionInvalidated.tryEmit(generacion)
+        // hz:66afeac5:D6: desde aquí nadie lee a quien sale, ni quien ya esperaba al disco (en WINDOWS, si falla, reintenta ~1.5 s; Codex
+        // r4 #1). Luego se borra y, al final, se sube la generación y se avisa: quien despierta con el aviso (anuncios, pantallas «para
+        // esta persona») ya no ve las llaves de quien salió (QA en el aparato, 14-dic).
+        cierreSinGuardar = generacion
         prefs.edit()
             .remove(KEY_USER_ID)
             .remove(KEY_USER_EMAIL)
@@ -1199,6 +1383,7 @@ class SecureStorage @Inject constructor(
             .remove(KEY_USER_LAST_NAME)
             .remove(KEY_USER_ROLE)
             .remove(KEY_VENUE_ID)
+            .remove(KEY_SUCURSAL_POR_LIGAR)
             .remove(KEY_VENUE_NAME)
             .remove(KEY_VENUE_SLUG)
             .remove(KEY_VENUE_TIMEZONE)
@@ -1221,6 +1406,7 @@ class SecureStorage @Inject constructor(
             .remove(KEY_STORE_CREDIT_AVAILABLE)
             .remove(KEY_VENUE_PERMISSIONS)
             .remove(KEY_LISTA_DE_PERMISOS_VIGENTE)
+            .remove(KEY_LISTA_CON_SECCIONES)
             .remove(KEY_ACCESS_TOKEN)
             .remove(KEY_REFRESH_TOKEN)
             .remove(KEY_TERMINAL_ID)
@@ -1229,6 +1415,12 @@ class SecureStorage @Inject constructor(
             .remove(KEY_VERIFICADOR_DE_PIN)
             .remove(KEY_PIN_DE_LA_SESION)
             .apply()
+        // hz:66afeac5:D6: en WINDOWS `apply()` guarda en el momento y, si el disco no lo acepta, la memoria vuelve a quien salió; en
+        // ANDROID la memoria ya quedó vacía. Releer dice cuál pasó sin esperar al disco en el hilo de pantalla (Codex r2 #6).
+        if (prefs.getString(KEY_ACCESS_TOKEN, null) == null && prefs.getString(KEY_USER_ID, null) == null) cierreSinGuardar = null
+        generacion++
+        selloDelCierre = generacion
+        _sessionInvalidated.tryEmit(generacion)
     }
 
     // MARK: - Bloqueo de pantalla con PIN (hz:5e806e4b, bloqueo-final.md)
@@ -1308,10 +1500,6 @@ class SecureStorage @Inject constructor(
     private fun <T> leerDelCandado(llave: String, serializer: kotlinx.serialization.KSerializer<T>): T? =
         prefs.getString(llave, null)?.takeIf { it.isNotBlank() }?.let { runCatching { JSON_DEL_CANDADO.decodeFromString(serializer, it) }.getOrNull() }
 
-    private fun olvidarDelCandado() {
-        prefs.edit().remove(KEY_VERIFICADOR_DE_PIN).remove(KEY_PIN_DE_LA_SESION).apply()
-    }
-
     /** Borra la huella sólo si su llave sigue siendo la que mandó el intento que falló: un error que llega tarde no
      *  borra la que otro intento acaba de renovar (Codex plan r2 #5). */
     @Synchronized
@@ -1338,11 +1526,13 @@ class SecureStorage @Inject constructor(
     fun clearAll() {
         val solicitudes = giftCardRequestsJson
         val respaldo = respaldoSolicitudesConfirmado
+        val avisosDeSaldo = avisosDeSaldoRecuperadoJson
         clearSession()
         clearBiometricCredentials()
         prefs.edit().clear().apply {
             solicitudes?.let { putString(KEY_GIFT_CARD_REQUESTS, it) }
             respaldo?.let { putString(KEY_GIFT_CARD_REQUESTS_ILEGIBLE, it) }
+            avisosDeSaldo?.let { putString(KEY_AVISOS_SALDO_RECUPERADO, it) }
         }.commit()
         plainPrefs.edit().clear().apply()
     }
@@ -1353,6 +1543,7 @@ class SecureStorage @Inject constructor(
             llaves.filter { it.startsWith("${KEY_SELECTED_STAFF_ID_PREFIX}_") || it.startsWith("${KEY_SELECTED_STAFF_NAME_PREFIX}_") }
 
         private const val KEY_GIFT_CARD_REQUESTS = "giftCardRequests"
+        private const val KEY_AVISOS_SALDO_RECUPERADO = "avisosDeSaldoRecuperado"
         private const val KEY_GIFT_CARD_REQUESTS_ILEGIBLE = "giftCardRequestsIlegible"
         // Session
         private const val KEY_USER_ID = "userId"
@@ -1361,6 +1552,7 @@ class SecureStorage @Inject constructor(
         private const val KEY_USER_LAST_NAME = "userLastName"
         private const val KEY_USER_ROLE = "userRole"
         private const val KEY_VENUE_ID = "venueId"
+        private const val KEY_SUCURSAL_POR_LIGAR = "sucursalPorLigar"
         private const val KEY_VENUE_NAME = "venueName"
         private const val KEY_VENUE_SLUG = "venueSlug"
         private const val KEY_VENUE_TIMEZONE = "venueTimezone"
@@ -1369,6 +1561,7 @@ class SecureStorage @Inject constructor(
         private const val KEY_PENDING_CARD_CHARGE = "pendingCardChargeRequestId"
         private const val KEY_PENDING_CARD_CHARGE_CONTEXT = "pendingCardChargeContext"
         private const val KEY_PENDING_CARD_CHARGES = "pendingCardCharges"
+        private const val KEY_VENTAS_COBRADAS_CON_TARJETA = "ventasCobradasConTarjeta"
         private const val KEY_FOLIOS_COBRADOS_CON_TARJETA = "foliosCobradosConTarjeta"
         private const val KEY_CUENTAS_COBRADAS_AQUI = "cuentasCobradasAqui"
         /** M-10: el último blob de la lista que no se pudo leer, tal cual, para conciliar. No lo borra `clearSession`. */
@@ -1393,6 +1586,7 @@ class SecureStorage @Inject constructor(
         private const val KEY_STORE_CREDIT_AVAILABLE = "storeCreditAvailable"
         private const val KEY_VENUE_PERMISSIONS = "venuePermissions"
         private const val KEY_LISTA_DE_PERMISOS_VIGENTE = "listaDePermisosVigente"
+        private const val KEY_LISTA_CON_SECCIONES = "listaConSecciones"
         private const val KEY_ACCESS_TOKEN = "accessToken"
         private const val KEY_REFRESH_TOKEN = "refreshToken"
         // Biometric
@@ -1407,8 +1601,10 @@ class SecureStorage @Inject constructor(
         private const val KEY_TERMINAL_ID = "terminalId"
         private const val KEY_USER_PIN = "userPin"
         private const val KEY_VENUES_LIST = "venuesList"
+        private const val KEY_MARCAS_DE_VENTA = "marcasDeVenta"
         private const val KEY_SELECTED_STAFF_ID_PREFIX = "selectedStaffId"
         private const val KEY_SELECTED_STAFF_NAME_PREFIX = "selectedStaffName"
+        private const val KEY_VENDIENDO_LO_ELIGIO = "vendiendoLoEligio"
         private const val KEY_CALENDAR_VIEW_PREFIX = "calendarView"
         private const val KEY_SHOW_CLASS_SESSIONS_PREFIX = "showClassSessions"
         private const val KEY_FLOOR_AREA_TAB_PREFIX = "floorAreaTab"
@@ -1442,6 +1638,27 @@ class SecureStorage @Inject constructor(
 /** El del bloqueo de pantalla: de archivo y no del objeto, para que las pruebas que arman el almacén sin constructor lo tengan. */
 private val JSON_DEL_CANDADO = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
 
+/**
+ * hz:ddfcd1d0:D5 · Lo que el SERVIDOR dice de una sucursal: si es almacén (`operationalRole = CEDIS`) y si vende. null = no lo
+ * dijo (servidor viejo).
+ */
+@kotlinx.serialization.Serializable
+data class MarcaDeSucursal(
+    val venueId: String,
+    val operationalRole: String? = null,
+    val salesEnabled: Boolean? = null,
+)
+
+/** El aviso corto de una sucursal con las ventas apagadas (no almacén); la pantalla del cobro lo amplía con a quién pedirlo. */
+const val AVISO_VENTAS_APAGADAS = "Esta sucursal tiene las ventas apagadas: aquí no se vende."
+
+/** El texto que ve quien toca algo que cobra en una sucursal que no vende; null = vende (también sin dato, como antes). */
+fun avisoSinVentas(marca: MarcaDeSucursal?): String? = when {
+    marca?.salesEnabled != false -> null
+    marca.operationalRole == "CEDIS" -> "Esta sucursal es un almacén: aquí no se vende."
+    else -> AVISO_VENTAS_APAGADAS
+}
+
 @kotlinx.serialization.Serializable
 data class StoredVenue(
     val id: String,
@@ -1460,6 +1677,9 @@ data class StoredVenue(
     // La lista de [permissions] es la vigente del SERVIDOR (`VenueData.permisosVigentes`, H3). Default false: el JSON ya
     // persistido de sesiones viejas decodifica sin él y su lista sigue siendo de origen desconocido.
     val permisosVigentes: Boolean = false,
+    // hz:a3cf9914:D28 (4c): la guardó una app que ya decide las secciones por casilla ([SecureStorage.listaConSecciones]).
+    // Default false: la sucursal guardada por la app de antes decide por puesto hasta el siguiente login.
+    val listaConSecciones: Boolean = false,
 ) {
     val displayRole: String
         get() = roleDisplayName(role) ?: "Staff"

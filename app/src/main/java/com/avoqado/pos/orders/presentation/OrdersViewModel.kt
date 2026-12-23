@@ -16,9 +16,15 @@ import com.avoqado.pos.transactions.data.TransactionRepository
 import com.avoqado.pos.transactions.data.model.ResultadoDeReimpresion
 import com.avoqado.pos.transactions.data.model.TonoDelAviso
 import com.avoqado.pos.transactions.presentation.imprimirTicketDelCobro
+import com.avoqado.pos.core.data.network.ClaseDeFallo
+import com.avoqado.pos.core.data.sync.AvisosDeVentasSubidas
 import com.avoqado.pos.core.domain.refresh.Necesidad
+import com.avoqado.pos.core.domain.refresh.RecargaSola
+import com.avoqado.pos.core.domain.refresh.RelojDeRecarga
 import com.avoqado.pos.core.domain.refresh.RefreshGateFactory
+import com.avoqado.pos.core.domain.refresh.RefreshOutcome
 import com.avoqado.pos.core.util.ConnectivityMonitor
+import com.avoqado.pos.core.util.aCentavos
 import com.avoqado.pos.orders.data.Lectura
 import com.avoqado.pos.orders.data.OrdersRepository
 import com.avoqado.pos.orders.data.lecturaDe
@@ -38,6 +44,7 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
@@ -57,7 +64,8 @@ internal const val TICKET_SIN_RED = "Sin conexión: el ticket se trae del servid
  */
 internal val PUESTOS_CON_PAYMENTS_READ =
     setOf("WAITER", "VIEWER", "HOST", "KITCHEN", "CASHIER", "MANAGER", "ADMIN", "OWNER", "SUPERADMIN")
-internal const val TICKET_DE_OTRA_VENTA = "Este cobro ya es de otra venta. Cierra y vuelve a abrir el pedido."
+internal const val TICKET_DE_OTRA_VENTA = "Este cobro ya es de otra cuenta. Cierra y vuelve a abrir la cuenta."
+internal const val TICKET_DE_LA_VENTA_SIN_RESPUESTA = "No se pudo traer el ticket de la venta. Revisa la conexión e inténtalo de nuevo."
 internal const val TICKET_NO_DISPONIBLE = "No se pudo traer el ticket de este cobro. Inténtalo de nuevo."
 
 /**
@@ -114,6 +122,11 @@ class OrdersViewModel @Inject constructor(
     private val printerService: PrinterService? = null,
     private val printConfigRepository: PrintConfigRepository? = null,
     private val roleManager: RoleManager? = null,
+    /** hz:d97109a2:D2: la lectura con que se arma el ticket de toda la venta, la misma del ticket final del cobro. */
+    private val cuentas: com.avoqado.pos.tables.data.TableServiceRepository? = null,
+    /** hz:6745134d:D2: lo de la cola que el servidor ya confirmó, por sucursal. Ver [recargarSolaMientrasSeVe]. */
+    private val avisosDeVentas: AvisosDeVentasSubidas = AvisosDeVentasSubidas(),
+    private val reloj: RelojDeRecarga = RelojDeRecarga(),
 ) : ViewModel() {
 
     // MARK: - Refresco (spec estrategia-de-refresco)
@@ -166,6 +179,7 @@ class OrdersViewModel @Inject constructor(
     val selectedOrder: StateFlow<com.avoqado.pos.orders.data.model.OrderDetail?> get() = libretaPropia?.selectedOrder ?: repository.selectedOrder
     val isLoading = repository.isLoading
     val isLoadingMore = repository.isLoadingMore
+    val falloAlCargarMas = repository.falloAlCargarMas
     val isLoadingDetail: StateFlow<Boolean> get() = libretaPropia?.isLoadingDetail ?: repository.isLoadingDetail
     val errorMessage: StateFlow<String?> get() = libretaPropia?.errorMessage ?: repository.errorMessage
     val hasMore = repository.hasMore
@@ -206,10 +220,11 @@ class OrdersViewModel @Inject constructor(
         if (query.isBlank()) verLoGuardadoSinRed()
     }
 
-    fun setStatusFilter(status: String?) {
+    /** [porLaPersona]: la cajera tocó el filtro (no el regreso a «Todos» al reabrir la pantalla): ver [invalidateAndRefresh]. */
+    fun setStatusFilter(status: String?, porLaPersona: Boolean = false) {
         _statusFilter.value = status
         // Otro filtro = otra identidad (spec §4.4): invalida el TTL y re-pide.
-        invalidateAndRefresh()
+        invalidateAndRefresh(porLaPersona)
         verLoGuardadoSinRed()
     }
 
@@ -223,17 +238,86 @@ class OrdersViewModel @Inject constructor(
         viewModelScope.launch { repository.ensenarLoGuardadoSinRed() }
     }
 
-    /** Final fix ronda 2 (R2-3): el «Cargar más» en vuelo; una lectura nueva de la página 1 lo corta. */
+    /** El «Cargar más» de la lista a la vista. Una lectura nueva de la página 1 lo suelta, sin cortarlo (hz:6745134d:D3). */
     private var cargandoMas: kotlinx.coroutines.Job? = null
 
     /** Contrato §4.2: sin launch interno; el gate decide y sella el reloj. */
-    suspend fun refreshNow(): Result<Unit> {
-        cargandoMas?.cancel() // R2-3: otra búsqueda, filtro o recarga: la página vieja ya no es de lo que se ve
-        return repository.loadOrders(
-            page = 1,
-            search = _searchText.value.takeIf { it.isNotBlank() },
-            status = _statusFilter.value,
-            append = false,
+    suspend fun refreshNow(): Result<Unit> = cargarPrimeraPagina(sola = false)
+
+    /** hz:6745134d:D2: si a la lista le falta algo que subió de la cola (el mismo mecanismo de Ventas, D22). */
+    private val necesidad = MutableStateFlow(Necesidad())
+    private var lecturas = 0
+    private val enCurso = MutableStateFlow(0) // lecturas de la página 1 en camino, de la persona o sola
+    private var recargaSola: kotlinx.coroutines.Job? = null
+
+    private fun avisosDe(sucursal: String): Long = avisosDeVentas.conCuentas.value[sucursal] ?: 0L
+
+    /**
+     * Toda carga de la página 1. La instantánea se toma ANTES de consultar: lo que sube durante la carga sigue pendiente. Sólo la carga
+     * [sola] insiste tras un fallo: una que pidió la persona y que el servidor contestó mal no se repite (como el detalle, D22). Si otra
+     * lectura salió después, la respuesta de ésta se descarta sin pintarse (`consultaVigente`) y no cuenta como vista.
+     */
+    private suspend fun cargarPrimeraPagina(sola: Boolean): Result<Unit> {
+        // Un «Cargar más» ya en camino no se corta: el repositorio no lo pinta (`consultaVigente`, R2-3) y sí guarda lo que trae, p. ej.
+        // que otra caja ya cobró una cuenta (hz:6745134d:D3). Se suelta para que no detenga el «Cargar más» de la lista nueva.
+        cargandoMas = null
+        val sucursal = secureStorage.venueId.orEmpty()
+        val inst = necesidad.value.instantanea(sucursal, avisosDe(sucursal))
+        // Lo que suba desde la primera lectura cuenta aunque ella falle (una sucursal nunca cargada no pide nada).
+        necesidad.update { if (sucursal in it.avisosAtendidos) it else it.alTerminarBien(inst) }
+        val lectura = ++lecturas
+        enCurso.update { it + 1 }
+        val texto = _searchText.value
+        val filtro = _statusFilter.value
+        val resultado = try {
+            repository.loadOrders(
+                page = 1,
+                search = texto.takeIf { it.isNotBlank() },
+                status = filtro,
+                append = false,
+                enFondo = sola,
+            )
+        } finally {
+            enCurso.update { it - 1 }
+        }
+        if (lectura != lecturas) return resultado
+        val error = resultado.exceptionOrNull()
+        // hz:6745134d:D3: falló la de antes y ya se eligió otra cosa. Si lo elegido lo contestan las guardadas, se enseñan ya, sin esperar
+        // a que también se agote su consulta (con el servidor colgado eran ~30 s más con el aviso del otro filtro).
+        if (error != null && (texto != _searchText.value || filtro != _statusFilter.value)) verLoGuardadoSinRed()
+        necesidad.update {
+            when {
+                error == null -> it.alTerminarBien(inst)
+                sola -> it.alFallar(inst, ClaseDeFallo.de(error), reloj.ahora(), avisosAhora = avisosDe(sucursal))
+                else -> it
+            }
+        }
+        return resultado
+    }
+
+    /**
+     * hz:6745134d:D2: mientras Cuentas se ve, la lista se vuelve a leer cuando el servidor confirma algo vendido sin red. Al volver la
+     * conexión [copiaAlPerderLaRed] la lee ANTES de que las colas suban, y la venta no salía hasta jalarla. Corre fuera del gate: nadie se
+     * une a ella, y otra búsqueda o filtro le gana (`consultaVigente` del repositorio). Siempre espera su turno: no sale con otra
+     * lectura en camino (la de la persona, p. ej. mientras el gerente pone su PIN, u otra recarga) ni con un «Cargar más» pedido. Ya en
+     * otra página no se mueve sola: le quitaría las filas a quien las está leyendo. Un «Cargar más» durante ella la espera ([loadMore]).
+     */
+    suspend fun recargarSolaMientrasSeVe() {
+        necesidad.update { it.alVolverAVerse() }
+        RecargaSola.atender(
+            necesidad = necesidad,
+            avisos = avisosDeVentas.conCuentas,
+            conRed = red?.isConnected ?: MutableStateFlow(true),
+            otras = combine(repository.currentPage, repository.isLoadingMore, enCurso, ::Triple),
+            sucursal = { secureStorage.venueId },
+            ocupada = { enCurso.value > 0 || cargandoMas?.isActive == true },
+            puedeSola = { repository.currentPage.value <= 1 },
+            reloj = reloj,
+            recargar = {
+                gate.resetCooldown()
+                // En viewModelScope: tapar la pantalla corta la espera, no la lectura (a medias dejaría «cargando» prendido).
+                viewModelScope.launch { cargarPrimeraPagina(sola = true) }.also { recargaSola = it }.join()
+            },
         )
     }
 
@@ -255,22 +339,34 @@ class OrdersViewModel @Inject constructor(
         }
     }
 
-    /** Búsqueda o filtro nuevos = identidad nueva: invalida el TTL y re-pide. */
-    fun invalidateAndRefresh() {
+    /**
+     * Búsqueda o filtro nuevos = identidad nueva: invalida el TTL y re-pide.
+     * hz:85cc037f:D2: el toque de la persona ([porLaPersona]) es manual (spec §4.3 inv. 5): tras un error del servidor no espera la
+     * compuerta. Con la lista ya sin red sí la espera, como siempre: lo contestan las guardadas ([verLoGuardadoSinRed]). Si la red se
+     * fue sin que la lista lo sepa (Codex r1 #2), sale una petición que falla y enseña lo guardado: lo mismo que deslizar para
+     * actualizar. No se mira la bandera del WiFi: en WINDOWS va atrasada hasta 5 s y saltaría el toque con red (Codex r2).
+     */
+    fun invalidateAndRefresh(porLaPersona: Boolean = false) {
         gate.invalidate()
+        val manual = porLaPersona && !repository.listaEsperaLaRed
         viewModelScope.launch {
-            gate.run(workInProgress = { false }, manual = false, block = ::refreshNow)
+            repository.quitarLasDeOtraConsulta(_searchText.value, _statusFilter.value)
+            val salida = gate.run(workInProgress = { false }, manual = manual, block = ::refreshNow)
+            if (salida == RefreshOutcome.SkippedCooldown) {
+                repository.noSePidio()
+                verLoGuardadoSinRed() // la red se pudo ir entre lo que se eligió y esto (los 400 ms de la búsqueda, Codex r8)
+            }
         }
     }
 
     fun loadMore() {
-        val currentPage = repository.currentPage.value
-        val hasMore = repository.hasMore.value
-        if (!hasMore || repository.isLoadingMore.value) return
+        if (!repository.hasMore.value || repository.isLoadingMore.value || cargandoMas?.isActive == true) return
 
         cargandoMas = viewModelScope.launch {
+            recargaSola?.join() // la página 1 que viene en camino reemplaza la lista: la 2 se pide encima de ella, no antes
+            if (!repository.hasMore.value) return@launch
             repository.loadOrders(
-                page = currentPage + 1,
+                page = repository.currentPage.value + 1,
                 search = _searchText.value.takeIf { it.isNotBlank() },
                 status = _statusFilter.value,
                 append = true,
@@ -340,7 +436,7 @@ class OrdersViewModel @Inject constructor(
         if (_isReimprimiendoComanda.value) return
         val order = selectedOrder.value?.takeIf { it.id == orderId }
         if (order == null) {
-            _mensajeDeReimpresion.value = MensajeDeReimpresion(orderId, "No se encontró el pedido para reimprimir")
+            _mensajeDeReimpresion.value = MensajeDeReimpresion(orderId, "No se encontró la cuenta para reimprimir")
             return
         }
 
@@ -362,7 +458,7 @@ class OrdersViewModel @Inject constructor(
                     orderItemId = item.id,
                     productId = item.productId,
                     categoryId = item.productId?.let { categoriaPorProducto[it] },
-                    productName = item.productName.ifBlank { "Artículo" },
+                    productName = item.productName.ifBlank { "Producto" },
                     quantity = item.quantity,
                     // D40 (Codex r1 #1): reimprimir desde Pedidos conserva la nota de cada parte.
                     modifiers = item.modifiers?.map { modifier -> etiquetaEnCocina(modifier.name, modifier.notes) } ?: emptyList(),
@@ -372,7 +468,7 @@ class OrdersViewModel @Inject constructor(
             ?: emptyList()
 
         if (lineas.isEmpty()) {
-            _mensajeDeReimpresion.value = MensajeDeReimpresion(orderId, "No hay artículos para reimprimir en este pedido")
+            _mensajeDeReimpresion.value = MensajeDeReimpresion(orderId, "No hay productos para reimprimir en esta cuenta")
             return
         }
 
@@ -479,12 +575,36 @@ class OrdersViewModel @Inject constructor(
     }
 
     /**
+     * hz:d97109a2:D2 (regla del mercado: Toast, Lightspeed, Fudo y Soft Restaurant reimprimen la venta entera): ¿se ofrece el ticket de
+     * toda la venta? Sólo pagada en dos o más partes (el anticipo en línea es una), sin devoluciones, y no de plataforma ni de venta de
+     * tarjetas de regalo, que no arman el completo ([com.avoqado.pos.payment.presentation.reciboFinalDeLaCuenta]).
+     */
+    fun ofreceTicketDeLaVenta(order: OrderDetail): Boolean {
+        if (cuentas == null || order.paymentStatus != "PAID" || order.refundState != "NONE" || order.esCuentaDeTarjetas ||
+            order.source in com.avoqado.pos.payment.data.fuentesDePlataforma
+        ) return false
+        val cobros = cobrosConTicket(order).filter { it.amount > 0 || it.tipAmount > 0 }
+        val enLinea = (order.pagadoEnLineaCents ?: 0).coerceAtLeast(0)
+        if (cobros.isEmpty() || cobros.size + (if (enLinea > 0) 1 else 0) < 2) return false
+        // Codex r6 #3: si los pagos no suman la venta (un cobro de más) el papel no se arma: no se ofrece un botón que dirá que no.
+        val total = order.preBillBalance?.orderTotalCents ?: return false
+        return kotlin.math.abs(cobros.sumOf { it.amount.aCentavos() + it.tipAmount.aCentavos() } + enLinea - total) <= 1
+    }
+
+    /** Un solo papel con los productos y todas las formas de pago; su liga y su QR son los del último cobro, como al terminar de cobrar. */
+    fun imprimirTicketDeLaVenta(orderId: String) {
+        val order = selectedOrder.value?.takeIf { it.id == orderId && ofreceTicketDeLaVenta(it) } ?: return
+        val ultimo = cobrosConTicket(order).filter { it.amount > 0 }.maxByOrNull { it.createdAt } ?: return
+        imprimirTicket(orderId, ultimo.id, deLaVenta = true)
+    }
+
+    /**
      * Imprime el ticket de UN cobro en la(s) impresora(s) de recibos de esta caja, con la MISMA reimpresión de Ventas
      * ([imprimirTicketDelCobro]). Una venta pagada en partes da un botón por parte, como Ventas (Codex código r2 #4 y #5:
      * imprimirlos de un jalón obligaba a recordar cuáles ya salieron). Sin red no imprime: el ticket exacto lo da el servidor,
      * y se dice en ámbar.
      */
-    fun imprimirTicket(orderId: String, paymentId: String) {
+    fun imprimirTicket(orderId: String, paymentId: String, deLaVenta: Boolean = false) {
         if (_imprimiendoTicket.value) return
         val transacciones = transactionRepository ?: return
         val impresoras = printerService ?: return
@@ -495,15 +615,24 @@ class OrdersViewModel @Inject constructor(
             try {
                 val lectura = transacciones.leerDetalle(cobro.id, secureStorage.userId, secureStorage.venueId)
                 val transaccion = lectura.transaccion?.takeIf { it.id == cobro.id }
+                val venta = if (deLaVenta) secureStorage.venueId?.let { cuentas?.cuentaEnSegundoPlano(it, orderId) } else null
                 // Codex código r3 #4: si el cobro ya es de otra venta (lo movieron), su papel diría otro folio: no se imprime.
                 val deOtraVenta = transaccion?.orderNumber != null && order.orderNumber.isNotBlank() && transaccion.orderNumber != order.orderNumber
                 _avisoDelTicket.value = AvisoDelTicket(
                     orderId,
                     when {
                         deOtraVenta -> ResultadoDeReimpresion(TICKET_DE_OTRA_VENTA, TonoDelAviso.ERROR)
+                        deLaVenta && transaccion != null && venta == null ->
+                            ResultadoDeReimpresion(TICKET_DE_LA_VENTA_SIN_RESPUESTA, TonoDelAviso.AVISO)
                         transaccion != null -> imprimirTicketDelCobro(
                             transaccion, transacciones, impresoras, secureStorage.venueName ?: "Avoqado",
-                        )
+                        ) { base ->
+                            // Sin el nombre del cobro: el de cada forma de pago lo da la cuenta («Vales», no «Otro»).
+                            if (venta == null) base
+                            else com.avoqado.pos.payment.presentation.reciboFinalDeLaCuenta(
+                                base.copy(paymentMethod = null), venta, cobro.id,
+                            )
+                        }
                         lectura.sinRespuesta -> ResultadoDeReimpresion(TICKET_SIN_RED, TonoDelAviso.AVISO)
                         else -> ResultadoDeReimpresion(TICKET_NO_DISPONIBLE, TonoDelAviso.ERROR)
                     },
@@ -605,8 +734,7 @@ class OrdersViewModel @Inject constructor(
                 // primera búsqueda).
                 .drop(1)
                 .debounce(400)
-                .distinctUntilChanged()
-                .collect { invalidateAndRefresh() }
+                .collect { invalidateAndRefresh(porLaPersona = true) }
         }
     }
 }

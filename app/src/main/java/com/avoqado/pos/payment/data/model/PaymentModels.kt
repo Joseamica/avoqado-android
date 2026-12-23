@@ -24,6 +24,18 @@ enum class PaymentErrorSource {
 
     /** D14: no es una falla. Sólo la cobra alguien con el permiso, con su sesión (el PIN de gerente está apagado): nada que reintentar. */
     SOLO_GERENTE,
+
+    /**
+     * hz:f32fb920:D9: el SERVIDOR dijo «no» (403: permiso o ventas apagadas) y ya se explicó con su ventana. No es una falla ni
+     * hay nada que reintentar (daría el mismo 403): gris, «No se cobró» y la salida es «Volver al carrito».
+     */
+    RECHAZADO,
+
+    /**
+     * D1 (hz:34b8fc6d:D1): la cajera canceló el cobro en vuelo y la terminal aceptó el cancel. La venta se conserva: gris, «No
+     * se cobró», con «Reintentar tarjeta» (la misma orden) y «Cancelar venta» (la borra).
+     */
+    CANCELADO,
 }
 
 /** En qué cola quedó un cobro hecho sin red. Son dos: la de cobros y el outbox de mesas provisionales. */
@@ -182,6 +194,12 @@ sealed class PaymentFlowState {
         val revisarCobroId: String? = null,
         val volverAMetodosMixtos: Boolean = false,
         val rechazoDefinitivoUltimoPago: Boolean = false,
+        /** Fase 2 (hz:ca384958:D3, v19): la venta con combo que la limpieza canceló: sólo «Volver al carrito», sin DELETE. */
+        val soloVolverAlCarrito: Boolean = false,
+        /** Fase 2 (fix round 1 #1): la venta no se puede cobrar con este cuerpo: no hay «Reintentar», sólo «Cancelar». */
+        val sinReintentar: Boolean = false,
+        /** hz:83064746:D5: el título, si no es el de su [source] (p. ej. «Esta venta ya se cobró» en vez de «No se cobró»). */
+        val titulo: String? = null,
     ) : PaymentFlowState()
 
     /**
@@ -268,6 +286,8 @@ data class PaymentItem(
     val modifiers: List<String> = emptyList(),
     val note: String? = null,
     val isCortesia: Boolean = false,
+    /** hz:a9657299:D1: «0.850 kg × $420.00/kg» en lo vendido por peso; null en lo demás. */
+    val weightSummary: String? = null,
 )
 
 @Serializable
@@ -278,12 +298,25 @@ data class CreateOrderRequest(
     val tip: Int = 0,
     val total: Int,
     val paymentMethod: String,
+    /**
+     * D7 B (hz:ca384958:D7): el total que vio el cliente, en centavos y sin propina. Viaja SÓLO con el premio y nunca en la cola: el
+     * SERVIDOR canjea dentro de la creación y, si calcula otro total, no crea nada y contesta 409 `ORDER_TOTAL_CHANGED`.
+     */
+    val stampRewardExpectedTotal: Int? = null,
+    /**
+     * D7 (r13 #1): la venta de mostrador con premio cobrada en la caja (no «Ya pagó de otra forma» ni un tipo sin cajón) manda el
+     * precio de cada extra que vio el cliente (`displayedModifierPrices`), con o sin el total. No viaja ni se guarda: sólo lo lee
+     * `createOrder` al armar el cuerpo. Cobrado por fuera, el dinero ya entró: un extra corregido cambiaría lo que se registra.
+     */
+    @kotlinx.serialization.Transient val preciosDeExtras: Boolean = false,
     val rating: Int? = null,
     val note: String? = null,
     val splitType: String? = null,
     /** Links the resulting sale to a class/appointment reservation (walk-in flow).
      *  Null for ordinary sales. */
     val reservationId: String? = null,
+    /** hz:539f3754:D1: con cuántas personas se armó el carrito de esa reserva. Null en ventas sin cita y pedidos viejos de la cola. */
+    val personasDeLaCita: Int? = null,
     /**
      * Epoch ms del aparato al CAPTURAR la venta, una sola vez (`processCashPayment`). Viaja con el pedido de la
      * reserva a la cola —también si la reserva ya se soltó— y sólo sale por el cable con `isOfflineReplay`.
@@ -304,6 +337,8 @@ data class CreateOrderRequest(
     val descuentoDelClienteId: String? = null,
     /** D2: el token del PIN de gerente atado al monto. Viaja en el CUERPO, nunca en `X-Permission-Override` ni en la llave. */
     val autorizacionDelDescuento: String? = null,
+    /** D21: el carrito que pidió el PIN del descuento de cuenta ([autorizacionDelDescuento]); viaja sólo con él. Null = el cuerpo no cambia. */
+    val ventaDelDescuento: String? = null,
     /**
      * D4: el id del descuento de cuenta del catálogo ([com.avoqado.pos.pos.presentation.cart.CartState.descuentoDeCatalogoQueViaja]).
      * Etiqueta junto a [discount], que no cambia: el SERVIDOR revisa si pide aprobación. Null = el cuerpo no cambia.
@@ -410,6 +445,12 @@ data class OrderItemRequest(
      */
     val discountReason: String? = null,
     val discountReasonComment: String? = null,
+    /**
+     * 🔴 D7 v16 (hz:ca384958:D7): lo que el cliente vio que cuesta este renglón ya con su descuento (centavos; null en cortesía). Sólo
+     * viaja como `displayedLineTotal` junto con el total que se revisa ([OrderRepository.buildCreateOrderPayload]); nunca se serializa.
+     */
+    @kotlinx.serialization.Transient
+    val lineaQueVioElCliente: Int? = null,
 ) {
     /** Línea de promoción: el ref y nada más. Ver [promotionRef]. */
     companion object {
@@ -596,8 +637,20 @@ private fun queSePasoConElPremio(resultado: StampRewardOnOrder?): String = when 
     // premio (sigue sin gastar para la próxima venta): se dice cuánto descuenta ahora.
     resultado?.code == "STAMP_REWARD_AMOUNT_CHANGED" && resultado.discount != null ->
         "El premio ahora descuenta ${com.avoqado.pos.core.util.formatMoney(resultado.discount)}. No se aplicó a esta venta."
-    else -> "No se aplicó el premio: ${motivoDelPremio(resultado)}"
+    // Tarjeta de sellos fase 2 (hz:ca384958:D3): los rechazos del combo, con su texto fijo (no el `reason` del servidor).
+    else -> textoDelRechazoDelCombo[resultado?.code] ?: "No se aplicó el premio: ${motivoDelPremio(resultado)}"
 }
+
+/** Fase 2 (hz:ca384958:D3): el texto fijo de un rechazo del premio por su `code`; null = se dice el `reason` del SERVIDOR. */
+internal fun textoFijoDelRechazoDelPremio(code: String?): String? = textoDelRechazoDelCombo[code]
+
+private val textoDelRechazoDelCombo = mapOf(
+    "STAMP_REWARD_UPDATE_APP" to "Actualiza la app para canjear este premio.",
+    "STAMP_REWARD_CHANGED" to "El premio cambió: vuelve a leer la tarjeta.",
+    "STAMP_REWARD_SKIP_INVALID" to "Este premio no se puede usar sin una parte.",
+    "STAMP_REWARD_NEEDS_NETWORK" to "El premio necesita internet: quítalo o cóbralo con red.",
+    "STAMP_REWARD_ONLY_AT_CHECKOUT" to "El premio combo se usa al cobrar: cóbralo ahora o guárdalo para otra visita.",
+)
 
 private fun motivoDelPremio(resultado: StampRewardOnOrder?): String =
     resultado?.reason?.trim()?.takeIf { it.isNotEmpty() } ?: "el servidor no lo confirmó."
@@ -667,6 +720,20 @@ data class StampRewardOnOrder(
     val code: String? = null,
     /** Con [code]: lo que el premio descuenta ahora, en PESOS (como todo el dinero de esta respuesta). */
     val discount: Double? = null,
+    /**
+     * D7 (aditivo; hz:ca384958:D7): true sólo del SERVIDOR que revisó el total que vio el cliente (`stampRewardExpectedTotal`) y creó la
+     * venta por ése. Sin él (un SERVIDOR anterior, o el reintento con la misma llave), el cobro sale como hoy.
+     */
+    val totalRevisado: Boolean? = null,
+    /** Fase 2 (hz:ca384958:D3, S5; aditivo): true sólo cuando esta venta CANJEÓ un combo. Nunca con un rechazo. */
+    val combo: Boolean? = null,
+    /**
+     * Fase 2 (S5): false = el reintento encontró la venta pagada o cancelada, o el cuerpo ya no es el de la venta: la caja no manda dinero
+     * y relee la orden. null o true = se cobra.
+     */
+    val cobrable: Boolean? = null,
+    /** Fase 2 (S5): lo que se cobra (centavos enteros, sin propina), también en «Reintentar». Con un combo rechazado, sin el premio. */
+    val amountDueCents: Int? = null,
 ) {
     /** Lo que el servidor descontó, en centavos. 0 si no se aplicó. */
     val discountCents: Int

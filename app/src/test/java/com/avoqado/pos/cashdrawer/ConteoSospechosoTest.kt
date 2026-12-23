@@ -50,6 +50,15 @@ class ConteoSospechosoTest {
         assertEquals(listOf(14_800, 281_400, 604_200), retiros.map { it.amountCents })
     }
 
+    /** hz:da5edf63:D1, Codex r1 #7: el SERVIDOR no lo registró, pero el dinero sí salió del cajón: «Lo que ya sacaste hoy» lo sigue diciendo. */
+    @Test
+    fun `P1 un retiro que el servidor no registro sigue entre lo que ya se saco`() {
+        val rechazado = testarudo6Sep.map { if (it.note == "venta final") it.copy(type = "PAY_OUT_NO_REGISTRADO") else it }
+        val retiros = ConteoSospechoso.retirosDelDia(rechazado)
+        assertEquals(listOf("hielo", "propinas", "venta final"), retiros.map { it.nota })
+        assertEquals(MotivoDeSospecha.MISMO_QUE_RETIROS, ConteoSospechoso.evaluar(604_200, retiros, 885_600)?.motivo)
+    }
+
     @Test
     fun `el efectivo cobrado es la suma de las CASH_SALE y nada mas`() {
         assertEquals(885_600, ConteoSospechoso.efectivoCobradoCents(testarudo6Sep))

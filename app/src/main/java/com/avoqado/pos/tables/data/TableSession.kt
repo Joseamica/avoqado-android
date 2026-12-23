@@ -27,6 +27,18 @@ import javax.inject.Singleton
 @Singleton
 class TableSession @Inject constructor() {
 
+    /**
+     * hz:26a49023:D5: ids de cargos y descuentos que el SERVIDOR ya confirmó quitados. Vive aquí y no en la pantalla porque al salir y
+     * volver a entrar a la mesa la copia guardada puede traer todavía la fila vieja. Los ids no se reusan.
+     */
+    val botonesQuitados = MutableStateFlow(emptySet<String>())
+
+    /**
+     * hz:ffa5d034:D4: rondas confirmadas que una lectura buena de su cuenta ya reflejó: lo que esa cuenta no trajo, otra caja lo anuló. Aquí
+     * y no en la pantalla por lo mismo de arriba: al reabrir la mesa, el borrador todavía lo trae.
+     */
+    var rondasYaLeidas = emptySet<String>()
+
     enum class Mode { ORDERING, PAYING }
 
     data class Active(
@@ -73,6 +85,8 @@ class TableSession @Inject constructor() {
         val etiqueta: String get() = etiquetaDeMesa(tableNumber, esFicha, nombreDeCuenta)
         val label: String get() = etiqueta + (areaName?.let { " · $it" } ?: "")
         val idsDeLaOrden: Set<String> get() = setOfNotNull(orderId, localOrderId)
+        /** Esta misma cuenta como está ahora: abierta sin internet cambia de id y de folio al sincronizar. Si [viva] es otra, ésta. */
+        fun alDia(viva: Active?): Active = viva?.takeIf { orderId in it.idsDeLaOrden } ?: this
     }
 
     private val lock = Any()

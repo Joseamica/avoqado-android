@@ -1,6 +1,7 @@
 package com.avoqado.pos.customers
 
 import com.avoqado.pos.articles.data.ArticlesRepository
+import com.avoqado.pos.articles.data.ResultadoDeCanje
 import com.avoqado.pos.articles.data.model.CreditPack
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.customers.data.DesenlaceDeEntrega
@@ -18,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -50,7 +52,9 @@ class CustomerCreditsGrantTest {
         queue: PendingGrantQueue,
     ): CustomerCreditsViewModel {
         val roles: RoleManager = mockk()
-        every { roles.canManageCustomers } returns true
+        every { roles.canVenderPaquetes } returns true
+        every { roles.canUsarPaquetes } returns true
+        every { roles.canVerSaldoDePaquetes } returns true
         every { roles.canReadCreditPacks } returns true
         every { repo.creditPacks } returns MutableStateFlow(emptyList())
         // hz:5fad4f26:D4: la ficha tira los paquetes de quien salió antes de leer la lista; aquí la sesión no cambia.
@@ -211,25 +215,143 @@ class CustomerCreditsGrantTest {
         // hz:73e6a32c:D687: con un Ilimitado la pantalla no cambia al canjear, así que el segundo toque no se nota y quedaban 2 usos.
         val repo: ArticlesRepository = mockk(relaxed = true)
         val queue: PendingGrantQueue = mockk(relaxed = true)
-        val enVuelo = CompletableDeferred<Boolean>()
-        coEvery { repo.redeemCredit("saldo-1") } coAnswers { enVuelo.await() }
+        val enVuelo = CompletableDeferred<ResultadoDeCanje>()
+        coEvery { repo.redeemCredit("saldo-1", any()) } coAnswers { enVuelo.await() }
 
         val vm = buildViewModel(repo, queue)
-        vm.redeem("saldo-1", "cli-1")
-        vm.redeem("saldo-1", "cli-1")   // mismo cuadro: el botón todavía no se apagó
+        vm.redeem("saldo-1", "cli-1") {}
+        vm.redeem("saldo-1", "cli-1") {}   // mismo cuadro: el botón todavía no se apagó
         advanceUntilIdle()
-        vm.redeem("saldo-1", "cli-1")   // con el primero esperando al servidor
+        vm.redeem("saldo-1", "cli-1") {}   // con el primero esperando al servidor
         assertEquals("saldo-1", vm.busyBalanceId.value)
-        enVuelo.complete(true)
+        enVuelo.complete(ResultadoDeCanje.Hecho)
         advanceUntilIdle()
 
-        coVerify(exactly = 1) { repo.redeemCredit(any()) }
+        coVerify(exactly = 1) { repo.redeemCredit(any(), any()) }
         assertNull(vm.busyBalanceId.value)
 
         // Terminado el primero, otro canje sí sale.
-        vm.redeem("saldo-1", "cli-1")
+        vm.redeem("saldo-1", "cli-1") {}
         advanceUntilIdle()
-        coVerify(exactly = 2) { repo.redeemCredit(any()) }
+        coVerify(exactly = 2) { repo.redeemCredit(any(), any()) }
+    }
+
+    // hz:16b4e757:D3: la ventana «Canjear crédito» dice cómo terminó. Antes se cerraba al tocar y una respuesta perdida no se veía.
+
+    private class Ventana(val vm: CustomerCreditsViewModel, val repo: ArticlesRepository, var cerradas: Int = 0) {
+        fun canjear() = vm.redeem("saldo-1", "cli-1") { cerradas++ }
+        fun siEsOtro(ya: ResultadoDeCanje.Repetido) = vm.siEsOtro(ya, "saldo-1", "cli-1") { cerradas++ }
+        fun lecturas(n: Int) = coVerify(exactly = n) { repo.fetchCustomerCredits("cli-1", any()) }
+    }
+
+    /** La clienta en pantalla y la ventana recién abierta. */
+    private fun TestScope.ventana(vararg respuestas: ResultadoDeCanje): Ventana {
+        val repo: ArticlesRepository = mockk(relaxed = true)
+        coEvery { repo.redeemCredit("saldo-1", any()) } returnsMany respuestas.toList()
+        val vm = buildViewModel(repo, mockk(relaxed = true))
+        vm.load("cli-1")
+        advanceUntilIdle()
+        vm.abrirCanje()
+        return Ventana(vm, repo)
+    }
+
+    private val pregunta = ResultadoDeCanje.Repetido("Lupita ya descontó 1 de Yoga a las 9:55 a.m. Quedan 4.", "mov-1")
+
+    @Test
+    fun `P1 canje hecho cierra la ventana y relee el saldo`() = runTest {
+        val v = ventana(ResultadoDeCanje.Hecho)
+        v.canjear()
+        advanceUntilIdle()
+        assertEquals(1, v.cerradas)
+        assertNull("el botón vuelve a servir", v.vm.busyBalanceId.value)
+        v.lecturas(2)
+    }
+
+    @Test
+    fun `P1 lo que no quedo deja la ventana abierta y lo dice - el saldo se relee, salvo que no haya salido`() = runTest {
+        val sinRed = ventana(ResultadoDeCanje.SinRed)
+        sinRed.canjear()
+        advanceUntilIdle()
+        assertEquals(ResultadoDeCanje.SinRed, sinRed.vm.ultimoCanje.value)
+        assertEquals(0, sinRed.cerradas)
+        sinRed.lecturas(1)
+
+        for (r in listOf(ResultadoDeCanje.SinConfirmar, ResultadoDeCanje.Error("Los créditos han expirado"), pregunta)) {
+            val v = ventana(r)
+            v.canjear()
+            advanceUntilIdle()
+            assertEquals(r, v.vm.ultimoCanje.value)
+            assertEquals(0, v.cerradas)
+            assertNull(v.vm.busyBalanceId.value)
+            v.lecturas(2)
+        }
+    }
+
+    @Test
+    fun `P1 si es otro - va sobre el que se enseno, y asi sigue aunque se pierda la respuesta - otra ventana empieza de cero`() = runTest {
+        val v = ventana(pregunta, ResultadoDeCanje.SinConfirmar, ResultadoDeCanje.Hecho, ResultadoDeCanje.Hecho)
+        v.canjear()
+        advanceUntilIdle()
+        v.siEsOtro(pregunta)
+        assertNull("mientras envía no enseña cómo terminó el toque anterior", v.vm.ultimoCanje.value)
+        advanceUntilIdle()
+        assertEquals(ResultadoDeCanje.SinConfirmar, v.vm.ultimoCanje.value)
+        v.canjear()
+        advanceUntilIdle()
+        assertEquals(1, v.cerradas)
+
+        v.vm.abrirCanje()
+        assertNull(v.vm.ultimoCanje.value)
+        v.canjear()
+        advanceUntilIdle()
+        coVerifyOrder {
+            v.repo.abrirCanje()
+            v.repo.redeemCredit("saldo-1", null)
+            v.repo.redeemCredit("saldo-1", "mov-1")
+            v.repo.redeemCredit("saldo-1", "mov-1")
+            v.repo.abrirCanje()
+            v.repo.redeemCredit("saldo-1", null)
+        }
+        coVerify(exactly = 4) { v.repo.redeemCredit(any(), any()) }
+    }
+
+    // Codex código r14: con un doble toque en «Sí» y otra pregunta recién llegada, el segundo confirmaba un movimiento que nadie había leído.
+    @Test
+    fun `P1 el si es sobre la pregunta que se leyo, aunque ya haya llegado otra`() = runTest {
+        val v = ventana(pregunta.copy(ultimo = "mov-2"), pregunta.copy(ultimo = "mov-2"))
+        v.canjear()
+        advanceUntilIdle()
+        v.siEsOtro(pregunta)
+        advanceUntilIdle()
+        coVerify(exactly = 1) { v.repo.redeemCredit("saldo-1", "mov-1") }
+        coVerify(exactly = 0) { v.repo.redeemCredit("saldo-1", "mov-2") }
+    }
+
+    // Codex código r8 #2: al reintentar se iba «No supimos si quedó» y volvía «Se descontará 1…», con el crédito ya descontado.
+    @Test
+    fun `P1 mientras se reintenta una duda, la ventana la sigue diciendo - lo demas se quita al tocar`() = runTest {
+        for ((antes, mientras) in listOf(ResultadoDeCanje.SinConfirmar to ResultadoDeCanje.SinConfirmar, ResultadoDeCanje.SinRed to null)) {
+            val v = ventana(antes, ResultadoDeCanje.Hecho)
+            v.canjear()
+            advanceUntilIdle()
+            v.canjear()
+            assertEquals(mientras, v.vm.ultimoCanje.value)
+            advanceUntilIdle()
+            assertEquals(1, v.cerradas)
+        }
+    }
+
+    @Test
+    fun `P1 un reintento que no sale por falta de red no quita la duda - el primero pudo quedar`() = runTest {
+        val v = ventana(ResultadoDeCanje.SinConfirmar, ResultadoDeCanje.SinRed, ResultadoDeCanje.Hecho)
+        repeat(2) {
+            v.canjear()
+            advanceUntilIdle()
+            assertEquals(ResultadoDeCanje.SinConfirmar, v.vm.ultimoCanje.value)
+        }
+        v.canjear()
+        advanceUntilIdle()
+        assertEquals(1, v.cerradas)
     }
 
     @Test

@@ -70,10 +70,10 @@ class RenglonEnviadoEnLaEscenaTest {
     @Test fun `con clics - motivo y Anular producto lo quitan con ese motivo`() = runComposeUiTest {
         val salida = Salida()
         setContent { EnWindows(salida) }
-        onNodeWithText("Anular producto").assertIsNotEnabled()
+        onNodeWithText("Cancelar producto").assertIsNotEnabled()
         onNodeWithText("Dar de cortesía").assertIsNotEnabled()
         onNodeWithText("El cliente cambió de parecer").performClick()
-        onNodeWithText("Anular producto").assertIsEnabled().performClick()
+        onNodeWithText("Cancelar producto").assertIsEnabled().performClick()
         runOnIdle { assertEquals("El cliente cambió de parecer", salida.anular); assertNull(salida.cortesia) }
     }
 
@@ -89,7 +89,7 @@ class RenglonEnviadoEnLaEscenaTest {
         val salida = Salida()
         setContent { EnWindows(salida) }
         onNodeWithText("Error de entrada").performClick()
-        for (boton in listOf("Anular producto", "Dar de cortesía")) {
+        for (boton in listOf("Cancelar producto", "Dar de cortesía")) {
             onNodeWithText(boton).performSemanticsAction(SemanticsActions.RequestFocus)
             onNodeWithText(boton).performKeyInput { pressKey(Key.Enter); pressKey(Key.Spacebar) }
         }
@@ -100,8 +100,8 @@ class RenglonEnviadoEnLaEscenaTest {
         val salida = Salida()
         setContent { EnWindows(salida) }
         onNodeWithText("Error de entrada").performClick()
-        onNodeWithText("Anular producto").performSemanticsAction(SemanticsActions.RequestFocus)
-        onNodeWithText("Anular producto").performKeyInput { pressKey(Key.Escape) }
+        onNodeWithText("Cancelar producto").performSemanticsAction(SemanticsActions.RequestFocus)
+        onNodeWithText("Cancelar producto").performKeyInput { pressKey(Key.Escape) }
         runOnIdle { assertEquals(1, salida.cerrada); assertNull(salida.anular); assertNull(salida.cortesia) }
     }
 
@@ -115,7 +115,7 @@ class RenglonEnviadoEnLaEscenaTest {
         setContent { EnWindows(salida, ULTIMO_PRODUCTO_SIN_ANULAR) }
         onNodeWithText("Error de entrada").performClick()
         onNodeWithText(ULTIMO_PRODUCTO_SIN_ANULAR).assertExists()
-        onNodeWithText("Anular producto").assertIsNotEnabled()
+        onNodeWithText("Cancelar producto").assertIsNotEnabled()
         onNodeWithText("Dar de cortesía").assertIsEnabled()
     }
 }

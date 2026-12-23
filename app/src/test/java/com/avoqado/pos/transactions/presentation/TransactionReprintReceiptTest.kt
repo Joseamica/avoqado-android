@@ -52,6 +52,26 @@ class TransactionReprintReceiptTest {
         assertEquals("Mesa 5", tipo(base.copy(tableNumber = "5", etiqueta = " ")))
     }
 
+    /** hz:eee2741e:D2: la reimpresión agrupa el combo como el ticket del cobro y dice los kilos; con un SERVIDOR viejo, como antes. */
+    @Test
+    fun `D2 la reimpresion dice el nombre del combo con su precio y los kilos de lo pesado`() {
+        fun renglones(json: String) =
+            Json { ignoreUnknownKeys = true }.decodeFromString<Transaction>(json).toReceiptData(venueName = "T", reprintedAt = cuando).items
+        fun pieza(nombre: String, combo: String) =
+            """{"productName":"$nombre","unitPrice":50,"total":40,"orderPromotionId":"op1"$combo}"""
+        val nombrado = ""","promotionName":"Combo Desayuno""""
+        val jamon = """{"productName":"Jamón","unitPrice":420,"total":147,"weightQuantity":0.35}"""
+        val papel = renglones("""{"id":"p1","amount":227,"items":[${pieza("Café", nombrado)},$jamon,${pieza("Pan", nombrado)}]}""")
+        assertEquals(listOf("Combo Desayuno" to 8000, "Café" to 0, "Pan" to 0, "Jamón" to 14700), papel.map { it.name to it.totalPrice })
+        assertEquals(listOf(true, false, false, false), papel.map { it.isComboHeader })
+        assertEquals(listOf(false, true, true, false), papel.map { it.isComboComponent })
+        assertEquals("0.350 kg × \$420.00/kg", papel.last().weightSummary)
+        val regalada = renglones("""{"id":"p1","amount":80,"items":[${pieza("Café", nombrado)},${pieza("Pan", "$nombrado,\"isCortesia\":true")}]}""")
+        assertEquals(listOf("Combo Desayuno", "Café", "Pan (Cortesía)"), regalada.map { it.name })
+        val viejo = renglones("""{"id":"p1","amount":40,"items":[${pieza("Café", "")}]}""")
+        assertEquals(listOf("Café" to 4000), viejo.map { it.name to it.totalPrice })
+    }
+
     @Test
     fun `efectivo sigue siendo Efectivo y sin datos de tarjeta`() {
         val r = Transaction(id = "pay_1", method = "CASH", amount = 10.0).toReceiptData(venueName = "T", reprintedAt = cuando)

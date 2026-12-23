@@ -15,11 +15,14 @@ class ArmadosDelCarritoTest {
             "com/avoqado/pos/payment/presentation/CobroDeCuentaScreen.kt:CobroDesdeLaCopia:CartState" to 1,
             // D9: el cobro devuelve su foto y vacía la venta por sus propias puertas (pasan con el cobro abierto).
             "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:restaurarFotoDelCobro:restaurarFoto" to 1,
-            "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:vaciarDesdeElCobro:clearCart" to 1,
+            "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:vaciarDesdeElCobro:finalizarVenta" to 1,
             "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:<fuera>:_cartState = MutableStateFlow" to 1,
             "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:<fuera>:defaultCartState" to 1,
             "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:<fuera>:finalizarVenta" to 1,
             "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:defaultCartState:CartState" to 1,
+            // D7 (hz:ca384958:D7): el 409 de total corrige precios y descuentos de la MISMA venta y pega el monto del premio (copy).
+            "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:aplicarTotalCambiado:_cartState.value =" to 2,
+            "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:aplicarTotalCambiadoDelCombo:_cartState.value =" to 1,
             "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:aplicarVendedores:_cartState.value =" to 1,
             // D9: al cerrar un cobro, la baja del vendedor sólo cambia el vendedor (la venta puede traer un abono).
             "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:aplicarVendedores:defaultCartState" to 2,
@@ -42,6 +45,8 @@ class ArmadosDelCarritoTest {
             // D5 de vales: «Recuperar» termina la venta en pantalla si es la misma mercancía del vale.
             "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:alRecuperarVale:finalizarVenta" to 1,
             "com/avoqado/pos/pos/presentation/checkout/CheckoutScreen.kt:CheckoutScreen:saveCurrentCart" to 2,
+            // hz:e218a244:D1: entra OTRA persona y la venta a medias va a «Carritos guardados» por el mismo botón.
+            "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:guardarAlEntrarOtraPersona:saveCurrentCart" to 1,
             "com/avoqado/pos/pos/presentation/checkout/ShortcutsGridView.kt:SavedCartsSubView:restoreSavedCart" to 2,
             // OnlineOrdersViewModel.carritoDelCobro: saldo excluido por origen (decisión 5 de ROOT).
             "com/avoqado/pos/onlineorders/presentation/OnlineOrdersViewModel.kt:<fuera>:CartState" to 1,
@@ -60,11 +65,14 @@ class ArmadosDelCarritoTest {
             "com/avoqado/pos/payment/presentation/CobroDeCuentaScreen.kt:CobroDeCuentaScreen:CartState" to "ninguna / cuenta-del-server / ninguna",
             "com/avoqado/pos/payment/presentation/CobroDeCuentaScreen.kt:CobroDesdeLaCopia:CartState" to "ninguna / cuenta-del-server / ninguna",
             "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:restaurarFotoDelCobro:restaurarFoto" to "regresa-foto / sin-vinculo / origen-de-foto-T1",
-            "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:vaciarDesdeElCobro:clearCart" to "borra-o-inicia-vacio / borra-o-inicia-vacio / borra-o-inicia-vacio",
+            "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:vaciarDesdeElCobro:finalizarVenta" to "borra-o-inicia-vacio / borra-o-inicia-vacio / borra-o-inicia-vacio",
             "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:<fuera>:_cartState = MutableStateFlow" to "borra-o-inicia-vacio / borra-o-inicia-vacio / borra-o-inicia-vacio",
             "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:<fuera>:defaultCartState" to "borra-o-inicia-vacio / borra-o-inicia-vacio / borra-o-inicia-vacio",
             "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:<fuera>:finalizarVenta" to "borra-o-inicia-vacio / borra-o-inicia-vacio / borra-o-inicia-vacio",
             "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:defaultCartState:CartState" to "borra-o-inicia-vacio / borra-o-inicia-vacio / borra-o-inicia-vacio",
+            "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:aplicarTotalCambiado:_cartState.value =" to "conserva / conserva / conserva",
+            // Rumbo A (Codex rumbo A r1 #1): el 409 de total de un combo toma precios y descuentos sobre la misma venta (copy).
+            "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:aplicarTotalCambiadoDelCombo:_cartState.value =" to "conserva / conserva / conserva",
             "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:aplicarVendedores:_cartState.value =" to "borra-o-inicia-vacio / borra-o-inicia-vacio / borra-o-inicia-vacio",
             "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:aplicarVendedores:defaultCartState" to "borra-o-inicia-vacio / borra-o-inicia-vacio / borra-o-inicia-vacio",
             "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:consumePendingTableCobrar:clearCart" to "borra-o-inicia-vacio / borra-o-inicia-vacio / borra-o-inicia-vacio",
@@ -83,6 +91,7 @@ class ArmadosDelCarritoTest {
             "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:volverAlCarrito:_cartState.value =" to "regresa-la-venta / sin-vinculo / marca-T6-con-su-copia",
             "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:alRecuperarVale:finalizarVenta" to "borra-o-inicia-vacio / borra-o-inicia-vacio / borra-o-inicia-vacio",
             "com/avoqado/pos/pos/presentation/checkout/CheckoutScreen.kt:CheckoutScreen:saveCurrentCart" to "guarda-sin-marca-y-finaliza / no-persiste / no-persiste",
+            "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:guardarAlEntrarOtraPersona:saveCurrentCart" to "guarda-sin-marca-y-finaliza / no-persiste / no-persiste",
             "com/avoqado/pos/pos/presentation/checkout/ShortcutsGridView.kt:SavedCartsSubView:restoreSavedCart" to "borra / borra / marca-T6",
             "com/avoqado/pos/onlineorders/presentation/OnlineOrdersViewModel.kt:<fuera>:CartState" to "ninguna / vínculo-en-origen-pedido / ninguna",
             "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:adoptarOrdenDeLaParte:finalizarVenta" to "borra-o-inicia-vacio / borra-o-inicia-vacio / borra-o-inicia-vacio",

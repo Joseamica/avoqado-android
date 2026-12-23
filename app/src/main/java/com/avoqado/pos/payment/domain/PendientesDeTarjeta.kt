@@ -70,6 +70,16 @@ object PendientesDeTarjeta {
     fun quitar(crudo: String?, requestId: String): String =
         json.encodeToString(serializer, leer(crudo).filterNot { it.requestId == requestId })
 
+    /** hz:83064746:D5: la venta de mostrador (la llave del carrito) que cobraba ese contexto; null en mesas o en uno de una versión anterior. */
+    fun ventaDe(contexto: String): String? = campo(contexto, "ventaLocal")
+
+    /** Cuándo salió ese cobro a la terminal; null si el contexto no lo dice. */
+    fun creadoEn(contexto: String): Long? = campo(contexto, "creadoEn")?.toLongOrNull()
+
+    /** A qué hora salió el cobro de esa [venta] que sigue EN DUDA; null = no hay. */
+    fun enDudaDesde(crudo: String?, venta: String): Long? = leer(crudo)
+        .lastOrNull { !it.cobrado && ventaDe(it.contexto) == venta }?.let { creadoEn(it.contexto) }
+
     /**
      * La llave ÚNICA de versiones anteriores, pasada a la lista. null = no había nada que migrar.
      *
@@ -87,4 +97,39 @@ object PendientesDeTarjeta {
     private fun campo(contexto: String, llave: String): String? =
         runCatching { Json.parseToJsonElement(contexto).jsonObject[llave]?.jsonPrimitive?.contentOrNull }
             .getOrNull()?.takeIf { it.isNotBlank() }
+}
+
+/**
+ * 🔴 DINERO. hz:83064746:D5: las ventas de mostrador que una tarjeta SÍ pagó y que el cobro que la mandó todavía no aplicó (se aprobó
+ * cuando la cajera ya se había ido, o la app murió antes de aplicarla). Esa venta no se vuelve a cobrar ni con otra forma de pago: ni
+ * en pantalla, ni guardada en «Carritos guardados». A diferencia del aviso «SÍ pasó» de [PendientesDeTarjeta], no se borra con
+ * «Entendido» ni a los 10 min: sale sólo cuando su propio cobro la aplica (`TerminalPaymentService.adoptarCobro`). Como Square, Toast y
+ * Shopify, se decide por VENTA, nunca por producto: la misma mercancía en otra venta se cobra normal. Puro, sin Android.
+ */
+object VentasCobradasConTarjeta {
+    @Serializable
+    data class Venta(val requestId: String, val venta: String, val en: Long)
+
+    /**
+     * ponytail: las más nuevas. Cada cobro normal sale de aquí al aplicarse, así que sólo se juntan las que nadie aplicó (aprobadas
+     * tarde, o la app murió). Llegar a 200 sin aplicar es extremadamente raro; si pasa, se olvida la más vieja.
+     */
+    const val TOPE = 200
+
+    private val json = Json { ignoreUnknownKeys = true }
+    private val serializer = ListSerializer(Venta.serializer())
+
+    fun leer(crudo: String?): List<Venta> = crudo?.let { runCatching { json.decodeFromString(serializer, it) }.getOrNull() } ?: emptyList()
+
+    /** Idempotente por `requestId`. */
+    fun anotar(crudo: String?, requestId: String, venta: String, en: Long): String {
+        val lista = leer(crudo)
+        if (lista.any { it.requestId == requestId }) return json.encodeToString(serializer, lista)
+        return json.encodeToString(serializer, (lista + Venta(requestId, venta, en)).takeLast(TOPE))
+    }
+
+    fun quitar(crudo: String?, requestId: String): String = json.encodeToString(serializer, leer(crudo).filterNot { it.requestId == requestId })
+
+    /** Cuándo salió la tarjeta que ya pagó esa [venta]; null = ninguna. */
+    fun en(crudo: String?, venta: String): Long? = leer(crudo).firstOrNull { it.venta == venta }?.en
 }

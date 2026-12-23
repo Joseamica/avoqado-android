@@ -77,6 +77,11 @@ class WasteOutcomeTest {
         assertTrue(
             clasificarRespuestaDeMerma(403, "WASTE_ACCESS_REVOKED", null) is WasteOutcome.NecesitaRevision,
         )
+        // Permisos 4e-4 (hz:1c2e2347:D7): el PIN del gerente caducó o ya se usó, y reintentar no lo revive.
+        assertEquals(
+            WasteOutcome.NecesitaRevision("AUTORIZACION_NO_SIRVE"),
+            clasificarRespuestaDeMerma(403, "AUTORIZACION_NO_SIRVE", null),
+        )
     }
 
     /** `WASTE_VOIDED` es TERMINAL: alguien anuló el folio. Ni reintenta ni pide revisión. */

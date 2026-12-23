@@ -5,11 +5,17 @@ import com.avoqado.pos.BuildConfig
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
+import com.avoqado.pos.core.data.network.RespuestaProhibida
 import com.avoqado.pos.core.data.network.ServerErrorText
+import com.avoqado.pos.core.data.network.EnvioConLlave
+import com.avoqado.pos.core.data.network.SesionCambiada
+import com.avoqado.pos.core.data.network.conSello
+import com.avoqado.pos.core.data.network.nuncaSalio
 import com.avoqado.pos.inventory.data.local.InventoryTransferDao
 import com.avoqado.pos.inventory.data.local.InventoryTransferEntity
 import com.avoqado.pos.inventory.data.local.PurchaseOrderDao
 import com.avoqado.pos.inventory.data.local.PurchaseOrderEntity
+import com.avoqado.pos.inventory.data.model.CorreoAlProveedor
 import com.avoqado.pos.inventory.data.model.InventoryTransfer
 import com.avoqado.pos.inventory.data.model.PurchaseOrder
 import com.avoqado.pos.inventory.data.model.PurchaseOrderItem
@@ -26,10 +32,15 @@ import com.avoqado.pos.inventory.data.model.SuppliersResponse
 import com.avoqado.pos.inventory.data.model.TransferItem
 import com.avoqado.pos.inventory.data.model.TransfersResponse
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -38,71 +49,181 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 
 // MARK: - API Request Models
 
+/** hz:99a60f18:D1: el costo que la hoja «Crear orden» le pone a cada renglón (`GET …/purchase-orders/costos-sugeridos`). */
 @Serializable
-data class CreatePurchaseOrderRequest(
-    val supplierName: String,
-    val items: List<CreatePOItemRequest>,
-    val notes: String? = null,
-    val expectedDeliveryDate: String? = null,
+data class CostoSugerido(
+    val id: String,
+    val tipo: String,
+    val nombre: String,
+    val unidad: String? = null,
+    /** Pesos por unidad del artículo; null = la persona lo escribe. */
+    val costo: Double? = null,
+    val fuente: String? = null,
+    val ivaCompra: String,
+    val comprable: Boolean,
+    val motivo: String? = null,
 )
 
 @Serializable
-data class CreatePOItemRequest(
-    val productId: String,
-    val productName: String,
-    val orderedQuantity: Int,
-    val unitCost: Double? = null,
+private data class CostosSugeridosResponse(val data: List<CostoSugerido> = emptyList())
+
+/** Un renglón del alta con llave: insumo O producto, cantidad entera, costo en pesos y su IVA de compra. */
+@Serializable
+data class RenglonNuevo(
+    val productId: String? = null,
+    val rawMaterialId: String? = null,
+    val quantity: Int,
+    val unitCost: Double,
+    val unit: String,
+    val ivaCompra: String,
 )
+
+/** El alta con llave (hz:99a60f18:D1). El ViewModel lo arma UNA vez; «Reintentar» manda el mismo texto. */
+@Serializable
+data class NuevaOrdenDeCompra(
+    val operationId: String,
+    val supplierId: String,
+    val orderDate: String,
+    val expectedDeliveryDate: String? = null,
+    val notes: String? = null,
+    val items: List<RenglonNuevo>,
+)
+
+/** hz:99a60f18:D1: cómo terminó «Mandar por correo», según el SERVIDOR. La tablet no lo deduce. */
+sealed interface DesenlaceDelCorreo {
+    /** [info]: lo que la ficha enseña ahora del correo. */
+    data class Enviado(val correo: String, val info: CorreoAlProveedor?) : DesenlaceDelCorreo
+
+    /** Seguro no salió: lo dijo el SERVIDOR, o la petición nunca dejó el aparato ([reintentar]). */
+    data class NoSalio(val mensaje: String, val info: CorreoAlProveedor? = null, val reintentar: Boolean = false) : DesenlaceDelCorreo
+
+    /** El SERVIDOR no dejó pasar ESTE toque (permiso, la orden cambió). De un intento anterior no dice nada, salvo [enDuda]. */
+    data class Rechazado(val mensaje: String, val enDuda: Boolean = false) : DesenlaceDelCorreo
+
+    /** Pudo haber salido. Repetir es seguro: si ya salió, el SERVIDOR no manda otro. */
+    data object SinConfirmar : DesenlaceDelCorreo
+}
+
+internal const val SIN_CONEXION_CORREO = "Sin conexión: el correo no se mandó. Toca «Reintentar» cuando vuelva la red."
+internal const val EN_DUDA_CORREO = "No pudimos confirmar si el correo salió. Toca «Reintentar»: si ya le llegó, no se le manda otro."
+
+/** Cómo terminó el alta. Sólo [Creada] dice que la orden existe; [EnDuda] pudo haber entrado (reintentar con el mismo texto). */
+sealed interface DesenlaceDeAlta {
+    data class Creada(val orden: PurchaseOrder) : DesenlaceDeAlta
+    /** La petición no salió del aparato (sin red, o entró otra persona): no se creó nada. */
+    data object NoSalio : DesenlaceDeAlta
+    /** Salió y no hubo respuesta que leer: pudo crearse. */
+    data object EnDuda : DesenlaceDeAlta
+    /** El SERVIDOR la rechazó y dijo por qué: no se creó nada. [enLaPuerta]: sin permiso o sin sesión, ni siquiera miró la llave. */
+    data class Rechazada(val mensaje: String, val enLaPuerta: Boolean = false) : DesenlaceDeAlta
+}
 
 @Serializable
 private data class UpdateStatusRequest(
     val status: String,
 )
 
+/** «Enviar orden» con la versión que vio la persona y el SERVIDOR contestó que la orden cambió (409, Codex r9 #2): hay que releerla. */
+class OrdenCambiada(message: String) : Exception(message)
+
+/** El estado que la tablet VIO: si otra ya la cambió, el SERVIDOR no guarda y dice cómo quedó (hz:a96be2f0:D2). */
+@Serializable
+private data class CambioDeTransferencia(
+    val status: String,
+    val fromStatus: String,
+)
+
 @Serializable
 data class ReceiveItemRequest(
     val purchaseOrderItemId: String,
     val receivedQuantity: Int,
+    /**
+     * Los «Ya recibidos» que enseñaba el renglón al abrir la hoja (hz:b269897f:D1). El SERVIDOR lo compara con la orden
+     * bloqueada: si otra entrega movió el renglón contesta 409 `RECEIVE_ORDER_CHANGED` sin escribir. `null` = como antes.
+     */
+    val quantityReceivedBefore: Int? = null,
 )
 
 /**
- * Un «Confirmar recepcion» que todavía no tiene respuesta definitiva del SERVIDOR (hz:a66e7173:D1, familia 2a v11).
- *
- * Viaja con el mismo número (`Idempotency-Key`) en cada reintento o corrección: si el primero ya entró, el SERVIDOR contesta
- * «ya entró» y no suma otra vez. `enDuda` = algún envío con ese número terminó sin respuesta definitiva (sin red, tiempo
- * agotado, 5xx, 408, 429 o una respuesta sin el cuerpo JSON del SERVIDOR). Vive en memoria: si la app muere se pierde.
+ * El SERVIDOR ya resolvió la recepción (409 «La orden cambió») o no se supo si entró: la orden abierta quedó vieja. Con `releida`, la
+ * ficha enseña la orden al día y el mensaje dice qué pasó; sin ella, la pantalla sale a la lista (hz:b269897f:D1, Codex r15 #2).
  */
-data class RecepcionPendiente(
-    val poId: String,
-    val llave: String,
-    val items: List<ReceiveItemRequest>,
-    val enDuda: Boolean = false,
-)
+class RecepcionYaResuelta(message: String, val releida: Boolean) : Exception(message)
+
+/** Tras «La orden cambió» la captura se descarta: la pantalla vuelve a la lista con este aviso (hz:b269897f:D1). */
+const val LA_ORDEN_CAMBIO =
+    "Alguien más cambió esta orden mientras capturabas: se borró tu captura. Así quedó la orden: captura lo que llegó."
+
+/** Si tras el 409 la lista no se pudo recargar, abrir la orden enseñaría lo de antes: el aviso lo dice (Codex r7 #5). */
+const val NO_SE_PUDO_RECARGAR =
+    "No se pudo cargar cómo quedó: cuando vuelva la conexión, desliza la lista hacia abajo para actualizarla y vuelve a abrirla."
+
+const val LA_ORDEN_CAMBIO_SIN_RECARGA =
+    "Alguien más cambió esta orden mientras capturabas: se borró tu captura. " + NO_SE_PUDO_RECARGAR
 
 /**
- * El SERVIDOR ya resolvió ese número (409 «ya entró con otras cantidades» u «orden cambió»): la orden abierta quedó vieja.
- * La pantalla sale a la lista, ya recargada, para que nadie vuelva a confirmar con otro número (Codex 2a r4 #1 y #2).
+ * La respuesta se perdió (sin red, tiempo agotado, 5xx, 408, 429 o una página que no es del SERVIDOR): la tablet no guarda el envío
+ * ni lo repite. Relee la orden y la enseña como quedó (hz:b269897f:D1, camino D, founder 8-dic). Volver a capturar no suma dos veces:
+ * cada renglón lleva los «Ya recibidos» que vio quien capturó y, si el envío perdido sí entró (o entra después), el SERVIDOR contesta
+ * «La orden cambió» sin escribir.
  */
-class RecepcionYaResuelta(message: String) : Exception(message)
+const val NO_SUPIMOS_SI_SE_GUARDO =
+    "No supimos si se guardó la recepción. Así quedó la orden: revisa «Ya recibidos»; si no aparece lo que capturaste, vuelve a " +
+        "capturarlo (no se suma dos veces)."
 
-/** El envío puede haber entrado o no: se reintenta con el mismo número. */
-class RecepcionEnDuda : Exception(
-    "No se pudo confirmar. Vuelve a tocar «Confirmar recepcion»: si ya entró, no se suma dos veces.",
-)
+const val NO_SUPIMOS_SIN_RECARGA =
+    "No supimos si se guardó la recepción. " + NO_SE_PUDO_RECARGAR + " Si no aparece lo que capturaste, vuelve a capturarlo (no se suma dos veces)."
 
 @Serializable
 private data class ReceivePORequest(
     val items: List<ReceiveItemRequest>,
+    /** «Sí, llegaron otras» tras el 409 `RECEIVE_LOOKS_REPEATED` (hz:b269897f:D1). `null` se omite. */
+    val confirmarRepetida: Boolean? = null,
 )
+
+/**
+ * El SERVIDOR vio esa MISMA cantidad recibida hace minutos en el renglón y pregunta «¿Son otras?» (409 `RECEIVE_LOOKS_REPEATED`,
+ * hz:b269897f:D1, founder 8-dic «A»). No entró nada: la hoja sigue con lo capturado y ENCARGADO elige.
+ */
+class RecepcionRepetida(message: String) : Exception(message)
+
+/**
+ * «Hace 3 min ya se registraron 2 de Harina, por Ana López.», un renglón por línea y TODOS: con «Volver», ENCARGADO pone en 0 los que
+ * eran los mismos, y no puede quitar un renglón que la ventana no nombró (Codex r22 #1). El texto de la ventana se desplaza.
+ */
+internal fun textoDeRepetida(delServidor: org.json.JSONObject, ahoraMs: Long = System.currentTimeMillis()): String {
+    val lista = delServidor.optJSONObject("details")?.optJSONArray("repetidos") ?: delServidor.optJSONArray("repetidos")
+    val lineas = (0 until (lista?.length() ?: 0)).mapNotNull { i ->
+        val r = lista!!.optJSONObject(i) ?: return@mapNotNull null
+        val cuando = runCatching { java.time.Instant.parse(r.optString("recibidoEn")).toEpochMilli() }.getOrNull()
+        val minutos = cuando?.let { ((ahoraMs - it) / 60_000).coerceAtLeast(1) }
+        val cantidad = r.optDouble("cantidad").let { if (it % 1.0 == 0.0) it.toLong().toString() else it.toString() }
+        val por = r.optString("por").takeIf { it.isNotBlank() && it != "null" }
+        // Con su unidad si la trae («4 kg de Harina», «2 caja de Vasos»; traslados y compras la mandan), con las mismas etiquetas
+        // que la captura (Codex r3 #4 y r4 #5). Sin unidad, sólo la cantidad.
+        val unidad = r.optString("unidad").takeIf { it.isNotBlank() && it != "null" }
+            ?.let { " " + com.avoqado.pos.inventory.waste.domain.etiquetaDeUnidad(it) }.orEmpty()
+        buildString {
+            append(if (minutos != null) "Hace $minutos min" else "Hace poco")
+            append(if (cantidad == "1") " ya se registró 1$unidad de " else " ya se registraron $cantidad$unidad de ")
+            append(r.optString("nombre", "este producto"))
+            if (por != null) append(", por $por")
+            append(".")
+        }
+    }
+    return lineas.joinToString("\n").ifBlank { delServidor.optString("message", "Hace poco ya se recibió esa misma cantidad.") }
+}
 
 @Serializable
 data class CreateTransferRequest(
@@ -111,6 +232,13 @@ data class CreateTransferRequest(
     val items: List<CreateTransferItemRequest>,
     val notes: String? = null,
 )
+
+/** Lo que ve quien opera cuando una transferencia no se confirma (hz:8a5afd58:D5). */
+const val TRANSFERENCIA_SIN_CONEXION = "Sin conexión: las transferencias necesitan internet."
+const val TRANSFERENCIA_SIN_CONFIRMAR = "No supimos si se guardó: revisa la lista antes de repetirlo."
+
+/** El «no» de permisos ya salió en el aviso de la app (o la persona canceló el PIN de gerente): Inventario no pone otro. */
+class RechazoYaAvisado : Exception()
 
 @Serializable
 data class CreateTransferItemRequest(
@@ -250,6 +378,13 @@ class InventoryRepository @Inject constructor(
     private val _purchaseOrders = MutableStateFlow<List<PurchaseOrder>>(emptyList())
     val purchaseOrders: StateFlow<List<PurchaseOrder>> = _purchaseOrders.asStateFlow()
 
+    /** La última carga de órdenes de compra falló: la lista que se ve es la guardada (o nada), no «Sin órdenes» (hz:8a5afd58:D2). */
+    private val _purchaseOrdersLoadFailed = MutableStateFlow(false)
+    val purchaseOrdersLoadFailed: StateFlow<Boolean> = _purchaseOrdersLoadFailed.asStateFlow()
+
+    /** Número de la última carga de órdenes: sólo ella escribe el aviso (dos cargas que se cruzan, Codex D2 r2). */
+    private val cargaDeOrdenes = java.util.concurrent.atomic.AtomicLong()
+
     private val _transfers = MutableStateFlow<List<InventoryTransfer>>(emptyList())
     val transfers: StateFlow<List<InventoryTransfer>> = _transfers.asStateFlow()
 
@@ -284,6 +419,7 @@ class InventoryRepository @Inject constructor(
         rawMaterialIdSet = emptySet()
         _stockCounts.value = emptyList()
         _purchaseOrders.value = emptyList()
+        _purchaseOrdersLoadFailed.value = false
         _transfers.value = emptyList()
         _suppliers.value = emptyList()
         _isLoading.value = false
@@ -295,6 +431,11 @@ class InventoryRepository @Inject constructor(
 
     /** El venue activo. La pantalla del conteo llavea con esto su borrador en disco. */
     fun venueIdActual(): String? = secureStorage.venueId
+
+    /** hz:99a60f18:D1: el sello de la sesión y quién la tiene, para que el alta de una persona no salga ni pinte con la de otra. */
+    fun selloDeSesion(): Long = secureStorage.generacion
+
+    fun personaEnSesion(): String? = secureStorage.userId
 
     /**
      * El NOMBRE del venue activo, para nombrar la sucursal en un aviso. Un `venueId` es un cuid:
@@ -354,7 +495,7 @@ class InventoryRepository @Inject constructor(
         }
     }
     suspend fun fetchStockOverview(): Result<Unit> {
-        val base = venueBaseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
+        val base = venueBaseUrl() ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
         val estaConsulta = ultimaConsultaDeExistencias.incrementAndGet()
         val sucursal = generacionDeSucursal.get()
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
@@ -449,7 +590,7 @@ class InventoryRepository @Inject constructor(
     private data class RawMaterialsResponse(val success: Boolean = false, val rawMaterials: List<RawMaterialLite> = emptyList())
 
     suspend fun fetchRawMaterials(): Result<Unit> {
-        val base = venueBaseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
+        val base = venueBaseUrl() ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
         val estaConsulta = ultimaConsultaDeInsumos.incrementAndGet()
         val sucursal = generacionDeSucursal.get()
         return try {
@@ -490,7 +631,7 @@ class InventoryRepository @Inject constructor(
     // MARK: - Stock Counts
 
     suspend fun fetchStockCounts(): Result<Unit> {
-        val base = venueBaseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
+        val base = venueBaseUrl() ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
         val estaConsulta = ultimaConsultaDeConteos.incrementAndGet()
         val sucursal = generacionDeSucursal.get()
         _conteosCargando.value = _stockCounts.value.isEmpty()
@@ -846,9 +987,10 @@ class InventoryRepository @Inject constructor(
 
     // MARK: - Purchase Orders
 
-    suspend fun fetchPurchaseOrders(): Result<Unit> {
-        val base = venueBaseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
-        val venueId = secureStorage.venueId ?: return Result.failure(IllegalStateException("Sin venue activo"))
+    suspend fun fetchPurchaseOrders(cliente: OkHttpClient = client): Result<Unit> {
+        val base = venueBaseUrl() ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
+        val venueId = secureStorage.venueId ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
+        val carga = cargaDeOrdenes.incrementAndGet()
 
         return try {
             val request = Request.Builder()
@@ -856,7 +998,7 @@ class InventoryRepository @Inject constructor(
                 .build()
 
             val (responseCode, body) = withContext(Dispatchers.IO) {
-                val response = client.newCall(request).execute()
+                val response = cliente.newCall(request).execute()
                 response.code to (response.body?.string() ?: "")
             }
             Log.d("📦", "PO response: HTTP $responseCode, body length=${body.length}")
@@ -870,100 +1012,120 @@ class InventoryRepository @Inject constructor(
                 purchaseOrderDao.deleteForVenue(venueId)
                 purchaseOrderDao.insertAll(entities)
                 Log.d("📦", "✅ Loaded ${orders.size} purchase orders")
+                marcarCargaDeOrdenes(venueId, carga, fallo = false)
                 Result.success(Unit)
             } else {
                 Log.e("📦", "❌ Purchase orders fetch failed: HTTP $responseCode")
+                // Un 503 con la lista vacía también enseña lo guardado, no sólo un corte de red (Codex D2 r1 #1). Si ya hay lista,
+                // se queda: puede traer una recepción más nueva que la copia guardada. Se revisa DESPUÉS de leer: otra carga pudo
+                // llenarla mientras tanto (Codex D2 r2 #1).
+                val guardadas = leerOrdenesGuardadas(venueId)
+                currentCoroutineContext().ensureActive()
+                if (esLaUltimaCarga(venueId, carga) && _purchaseOrders.value.isEmpty() && guardadas != null) {
+                    _purchaseOrders.value = guardadas
+                }
+                marcarCargaDeOrdenes(venueId, carga, fallo = true)
                 Result.failure(Exception("Purchase orders HTTP $responseCode"))
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            // Cancelar la carga (salir de la sección) no es un fallo: no prende el aviso (Codex D2 r1 #4).
+            throw e
         } catch (e: Exception) {
+            // Un GET cancelado puede terminar con el tiempo agotado: sigue siendo una cancelación (Codex D2 r2 #3).
+            currentCoroutineContext().ensureActive()
             Log.e("📦", "❌ Purchase orders fetch error: ${e.message}")
             // Fall back to cached data — la UI se llena del caché, pero el fetch FALLÓ
-            // y el gate no debe sellar su reloj (spec refresco §4.3).
-            loadCachedPurchaseOrders()
+            // y el gate no debe sellar su reloj (spec refresco §4.3). Sólo si es la última carga: una vieja que agota su
+            // espera no pisa la lista que otra ya trajo (Codex D2 r3 #1).
+            val guardadas = leerOrdenesGuardadas(venueId)
+            currentCoroutineContext().ensureActive()
+            if (esLaUltimaCarga(venueId, carga) && guardadas != null) _purchaseOrders.value = guardadas
+            marcarCargaDeOrdenes(venueId, carga, fallo = true)
             Result.failure(e)
         }
     }
 
     /**
-     * Create a new purchase order.
-     * @param supplierName Supplier name
-     * @param items List of items with productId, productName, orderedQuantity, unitCost
-     * @param notes Optional notes
-     * @param expectedDeliveryDate Optional expected delivery date (ISO-8601 string)
-     * @return The created PurchaseOrder, or null on failure
+     * Sólo la carga más reciente, y en la misma sucursal, escribe el aviso: una respuesta tardía (de la sucursal anterior o de
+     * una carga más vieja de ésta) no lo prende ni lo apaga (Codex D2 r1 #3 y r2 #2).
      */
-    suspend fun createPurchaseOrder(
-        supplierName: String,
-        items: List<CreatePOItemRequest>,
-        notes: String? = null,
-        expectedDeliveryDate: String? = null,
-    ): Result<PurchaseOrder> {
-        val base = venueBaseUrl()
-            ?: return Result.failure(Exception("No venue selected"))
+    private fun esLaUltimaCarga(venueId: String, carga: Long): Boolean =
+        cargaDeOrdenes.get() == carga && secureStorage.venueId == venueId
 
-        return try {
-            val requestBody = json.encodeToString(
-                CreatePurchaseOrderRequest.serializer(),
-                CreatePurchaseOrderRequest(
-                    supplierName = supplierName,
-                    items = items,
-                    notes = notes,
-                    expectedDeliveryDate = expectedDeliveryDate,
-                ),
-            ).toRequestBody("application/json".toMediaType())
+    private fun marcarCargaDeOrdenes(venueId: String, carga: Long, fallo: Boolean) {
+        if (esLaUltimaCarga(venueId, carga)) _purchaseOrdersLoadFailed.value = fallo
+    }
 
-            val request = Request.Builder()
-                .url("$base/purchase-orders")
-                .post(requestBody)
-                .build()
-
-            val (code, body) = withContext(Dispatchers.IO) {
-                val response = client.newCall(request).execute()
-                response.code to (response.body?.string() ?: "")
-            }
-
-            if (code in 200..299 && body.isNotEmpty()) {
-                // Response is wrapped: { success: true, data: { ... } }
-                val jsonObj = org.json.JSONObject(body)
-                val dataObj = jsonObj.optJSONObject("data") ?: jsonObj
-
-                val notes = if (dataObj.has("notes") && !dataObj.isNull("notes")) {
-                    dataObj.getString("notes")
-                } else {
-                    null
-                }
-                val expectedDate = if (dataObj.has("expectedDeliveryDate") && !dataObj.isNull("expectedDeliveryDate")) {
-                    dataObj.getString("expectedDeliveryDate")
-                } else {
-                    null
-                }
-
-                val po = PurchaseOrder(
-                    id = dataObj.getString("id"),
-                    venueId = dataObj.getString("venueId"),
-                    supplierName = dataObj.optJSONObject("supplier")?.optString("name")
-                        ?: dataObj.optString("supplierName", ""),
-                    status = dataObj.optString("status", "DRAFT"),
-                    notes = notes,
-                    expectedDate = expectedDate,
-                    createdAt = dataObj.optString("orderDate", dataObj.optString("createdAt", "")),
-                    createdByName = dataObj.optString("createdByName", ""),
-                )
-
-                // Cache to Room
-                purchaseOrderDao.insert(po.toEntity())
-                // Refresh the list
-                fetchPurchaseOrders()
-                Log.d("📦", "✅ Purchase order created: ${po.id}")
-                Result.success(po)
-            } else {
-                Log.e("📦", "❌ Create PO failed: $code - $body")
-                Result.failure(Exception("Error al crear orden de compra ($code)"))
-            }
+    /** La copia guardada de las órdenes, sin escribirla en la lista; `null` si no se pudo leer. */
+    private suspend fun leerOrdenesGuardadas(venueId: String): List<PurchaseOrder>? =
+        try {
+            // Una sola lectura: el Flow de Room nunca termina, y con collect toda recarga sin red se quedaba esperando para
+            // siempre (también la de «La orden cambió», hz:b269897f:D1 codex r5 #3).
+            purchaseOrderDao.getByVenue(venueId).first().map { it.toDomain() }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
-            Log.e("📦", "❌ Create PO error: ${e.message}")
+            Log.e("📦", "❌ Cache read error: ${e.message}")
+            null
+        }
+
+    /**
+     * hz:77bc0e80:D54 — lo ya pedido de estos artículos en otras órdenes abiertas de la sucursal. Se pide al servidor cada vez
+     * (nunca de un guardado) y sólo informa: si falla, quien llama no enseña nada. Va «de fondo» para que un 403 no abra el
+     * diálogo de permisos encima de la hoja. Cada id va como producto y como insumo (la hoja no distingue), y cancelar a quien
+     * llama corta la petición en curso (cerrar la hoja no deja trabajo de red).
+     */
+    suspend fun fetchYaPedido(ids: List<String>): Result<List<ArticuloYaPedido>> {
+        val base = venueBaseUrl() ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
+        val articulos = ids.filter { it.isNotBlank() }.distinct()
+        if (articulos.isEmpty()) return Result.success(emptyList())
+        return try {
+            Result.success(
+                articulos.chunked(YA_PEDIDO_POR_CONSULTA).flatMap { lote ->
+                    val url = "$base/purchase-orders/on-order".toHttpUrl().newBuilder()
+                        .addQueryParameter("productIds", lote.joinToString(","))
+                        .addQueryParameter("rawMaterialIds", lote.joinToString(","))
+                        .build()
+                    val body = cuerpoOCancela(clienteDelAviso.newCall(Request.Builder().url(url).marcarDeFondo(true).build()))
+                    json.decodeFromString<YaPedidoResponse>(body).data
+                },
+            )
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("📦", "Ya pedido: no se pudo consultar (${e.message})")
             Result.failure(e)
         }
+    }
+
+    /**
+     * El aviso «Ya pedido» es opcional: si su consulta falla (un 500, un corte), sólo no hay aviso. No mueve la bandera
+     * «Sin conexión» de toda la app (Codex r5 #3); mismo recorte que las escrituras de reservas, el resto del cliente se queda.
+     */
+    private val clienteDelAviso by lazy {
+        client.newBuilder()
+            .apply { interceptors().removeAll { it is com.avoqado.pos.core.data.network.ConnectivityInterceptor } }
+            .build()
+    }
+
+    /** El cuerpo de una respuesta 2xx. Si cancelan la corrutina, se cancela la llamada: no se queda esperando al servidor. */
+    private suspend fun cuerpoOCancela(call: okhttp3.Call): String = kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+        cont.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : okhttp3.Callback {
+            override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {
+                if (cont.isActive) cont.resumeWith(Result.failure(e))
+            }
+
+            override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
+                val resultado = runCatching {
+                    response.use { r ->
+                        if (!r.isSuccessful) throw java.io.IOException("Ya pedido HTTP ${r.code}")
+                        r.body?.string().orEmpty()
+                    }
+                }
+                if (cont.isActive) cont.resumeWith(resultado)
+            }
+        })
     }
 
     /**
@@ -971,19 +1133,26 @@ class InventoryRepository @Inject constructor(
      * @param poId Purchase order ID
      * @param status New status (DRAFT, SENT, PARTIALLY_RECEIVED, RECEIVED, CANCELLED)
      */
-    suspend fun updatePurchaseOrderStatus(poId: String, status: String): Result<Unit> {
+    suspend fun updatePurchaseOrderStatus(
+        poId: String,
+        status: String,
+        sello: Long? = null,
+        /** El `updatedAt` que vio la persona (Codex r9 #2): si el panel cambió la orden, el SERVIDOR contesta 409 y no la envía. */
+        version: String? = null,
+    ): Result<PurchaseOrder?> {
         val base = venueBaseUrl()
             ?: return Result.failure(Exception("No venue selected"))
+        val sucursal = secureStorage.venueId
 
         return try {
-            val requestBody = json.encodeToString(
-                UpdateStatusRequest.serializer(),
-                UpdateStatusRequest(status = status),
-            ).toRequestBody("application/json".toMediaType())
+            val requestBody = org.json.JSONObject().put("status", status)
+                .apply { if (version != null) put("updatedAt", version) }
+                .toString().toRequestBody("application/json".toMediaType())
 
             val request = Request.Builder()
                 .url("$base/purchase-orders/$poId/status")
                 .put(requestBody)
+                .conSello(sello)
                 .build()
 
             val (code, body) = withContext(Dispatchers.IO) {
@@ -993,12 +1162,19 @@ class InventoryRepository @Inject constructor(
 
             if (code in 200..299) {
                 Log.d("📦", "✅ PO status updated: $poId -> $status")
-                // Refresh the list to get the latest state
-                fetchPurchaseOrders()
-                Result.success(Unit)
+                // hz:99a60f18:D1: la orden que devuelve trae su versión nueva y si se le puede mandar el correo al proveedor. Va a la lista
+                // y a la copia local en el momento; la lista completa NO se espera (Codex r8 #7: con la red lenta, «Enviar orden» se
+                // quedaba girando tras el «sí» del SERVIDOR y, si la lista fallaba, la ficha no se enteraba de que ya se envió).
+                val devuelta = ordenDeLaRespuesta(body, poId)
+                // Codex r9 #7: si mientras viajaba entró otra persona o cambió la sucursal, el acuse no se pinta en la lista de la otra.
+                val mismaSesion = (sello == null || secureStorage.generacion == sello) && secureStorage.venueId == sucursal
+                if (devuelta != null && mismaSesion) ponerOrdenDelAcuse(body, poId)
+                Result.success(devuelta)
             } else {
                 Log.e("📦", "❌ Update PO status failed: $code - $body")
-                Result.failure(Exception("Error al actualizar estado ($code)"))
+                // El motivo del SERVIDOR («Esta orden del reorden…», «No se puede cambiar…») es lo que la persona tiene que leer.
+                val mensaje = extractApiMessage(body, fallback = "No se pudo cambiar el estado de la orden ($code)")
+                Result.failure(if (code == 409) OrdenCambiada(mensaje) else Exception(mensaje))
             }
         } catch (e: Exception) {
             Log.e("📦", "❌ Update PO status error: ${e.message}")
@@ -1006,78 +1182,236 @@ class InventoryRepository @Inject constructor(
         }
     }
 
-    // MARK: - Recepción con número de envío (hz:a66e7173:D1, 2a)
+    // MARK: - Recepción (hz:b269897f:D1, camino D)
 
-    private val _recepcionesPendientes = MutableStateFlow<Map<String, RecepcionPendiente>>(emptyMap())
-
-    /** Los envíos de «Confirmar recepcion» sin respuesta definitiva, por orden de compra. */
-    val recepcionesPendientes: StateFlow<Map<String, RecepcionPendiente>> = _recepcionesPendientes.asStateFlow()
-
-    private fun soltarRecepcion(poId: String, llave: String) {
-        _recepcionesPendientes.update { m -> if (m[poId]?.llave == llave) m - poId else m }
+    /**
+     * Pone en la lista (y en Room) la orden que trae una respuesta del SERVIDOR: sólo con `success: true` y el id de ESTA orden. Si no
+     * está en la lista (la lista es la página 1), la agrega arriba para que «Abre la orden» se pueda hacer (Codex r14 #7).
+     */
+    private fun ordenDeLaRespuesta(body: String, poId: String): PurchaseOrder? = try {
+        val respuesta = org.json.JSONObject(body)
+        if (!respuesta.optBoolean("success", false)) null
+        else json.decodeFromString(PurchaseOrder.serializer(), respuesta.getJSONObject("data").toString()).takeIf { it.id == poId }
+    } catch (_: Exception) {
+        null
     }
 
-    /** Reemplaza en la lista (y en Room) la orden que trae el acuse; si no se puede leer, se queda la recarga. */
-    private suspend fun ponerOrdenDelAcuse(body: String) {
-        val orden = try {
-            json.decodeFromString(PurchaseOrder.serializer(), org.json.JSONObject(body).getJSONObject("data").toString())
-        } catch (_: Exception) {
-            return
+    private suspend fun ponerOrdenDelAcuse(body: String, poId: String): Boolean {
+        val orden = ordenDeLaRespuesta(body, poId) ?: return false
+        _purchaseOrders.update { lista ->
+            if (lista.any { it.id == orden.id }) lista.map { if (it.id == orden.id) orden else it } else listOf(orden) + lista
         }
-        _purchaseOrders.update { lista -> lista.map { if (it.id == orden.id) orden else it } }
         try {
             purchaseOrderDao.insert(orden.toEntity())
         } catch (e: Exception) {
             Log.e("📦", "❌ Cache PO error: ${e.message}")
         }
+        return true
     }
 
-    private fun ponerEnDuda(poId: String, llave: String) {
-        _recepcionesPendientes.update { m ->
-            val p = m[poId]
-            if (p?.llave == llave) m + (poId to p.copy(enDuda = true)) else m
+    /**
+     * Tras «La orden cambió» o una respuesta perdida: recarga la lista y relee ESTA orden. Lo que decide si el aviso puede mandar a
+     * abrirla es la orden con `success: true`, no la lista: un 200 `{}` de la lista contaba como recargada (Codex r14 #7).
+     */
+    // Con el SERVIDOR colgado, «Recibir» daba vueltas 90 s: 30 del envío y 30 + 30 de las dos relecturas (full-testing en aparato,
+    // 8-dic). Rendirse pronto no duplica: cada renglón lleva sus «Ya recibidos», y un envío que entra tarde hace que la recaptura
+    // choque con «La orden cambió». Peor caso ahora: 15 + 6 + 6 s.
+    /**
+     * hz:99a60f18:D1: manda el alta con llave. [cuerpo] es el JSON de [NuevaOrdenDeCompra] tal cual lo armó el ViewModel, y reintentar
+     * es llamar otra vez con el mismo texto: si la primera sí entró, el SERVIDOR devuelve la misma orden. Sale con el [sello] de quien
+     * la capturó: si mientras tanto entró otra persona, no sale. No guarda nada en el aparato: eso lo decide quien llama
+     * ([guardarOrdenCreada]).
+     */
+    suspend fun crearOrden(cuerpo: String, sello: Long): DesenlaceDeAlta {
+        val base = venueBaseUrl() ?: return DesenlaceDeAlta.NoSalio
+        val request = Request.Builder()
+            .url("$base/purchase-orders")
+            .post(cuerpo.toRequestBody("application/json".toMediaType()))
+            .conSello(sello)
+            .build()
+        return try {
+            val (code, body) = withContext(Dispatchers.IO) {
+                clienteDelEnvio.newCall(request).execute().use { it.code to (it.body?.string() ?: "") }
+            }
+            val respuesta = try {
+                org.json.JSONObject(body)
+            } catch (_: Exception) {
+                null
+            }
+            when {
+                code in 200..299 && respuesta?.optBoolean("success", false) == true ->
+                    DesenlaceDeAlta.Creada(json.decodeFromString(PurchaseOrder.serializer(), respuesta.getJSONObject("data").toString()))
+                // Sólo un 4xx con el texto del SERVIDOR dice «no se creó». Un 408 o un 429 no prueban nada: con la llave, reintentar es seguro.
+                code in 400..499 && code != 408 && code != 429 && respuesta?.has("message") == true ->
+                    DesenlaceDeAlta.Rechazada(extractApiMessage(body, fallback = "No se pudo crear la orden ($code)"), enLaPuerta = code == 401 || code == 403)
+                else -> DesenlaceDeAlta.EnDuda
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("📦", "❌ Alta de orden: ${e.message}")
+            if (e is SesionCambiada || nuncaSalio(e)) DesenlaceDeAlta.NoSalio else DesenlaceDeAlta.EnDuda
+        }
+    }
+
+    /** La orden recién creada: arriba de la lista, en la copia local, y la lista se recarga. */
+    suspend fun guardarOrdenCreada(orden: PurchaseOrder) {
+        if (orden.venueId != venueIdActual()) return // Codex r7 #14: la de otra sucursal no entra a esta lista.
+        _purchaseOrders.update { lista -> listOf(orden) + lista.filterNot { it.id == orden.id } }
+        try {
+            purchaseOrderDao.insert(orden.toEntity())
+        } catch (e: Exception) {
+            Log.e("📦", "❌ Cache PO error: ${e.message}")
+        }
+        fetchPurchaseOrders()
+    }
+
+    /** hz:99a60f18:D1: el costo sugerido de cada artículo, en tandas de 100 (el tope del SERVIDOR). */
+    suspend fun costosSugeridos(supplierId: String?, ids: List<String>): Result<List<CostoSugerido>> {
+        val base = venueBaseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
+        return try {
+            Result.success(
+                ids.distinct().chunked(100).flatMap { tanda ->
+                    val url = "$base/purchase-orders/costos-sugeridos".toHttpUrl().newBuilder()
+                        .addQueryParameter("ids", tanda.joinToString(","))
+                        .apply { supplierId?.let { addQueryParameter("supplierId", it) } }
+                        .build()
+                    val (code, body) = withContext(Dispatchers.IO) {
+                        client.newCall(Request.Builder().url(url).build()).execute().use { it.code to (it.body?.string() ?: "") }
+                    }
+                    if (code !in 200..299) error(extractApiMessage(body, fallback = "No se pudieron calcular los costos ($code)"))
+                    json.decodeFromString(CostosSugeridosResponse.serializer(), body).data
+                },
+            )
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("📦", "❌ Costos sugeridos: ${e.message}")
+            Result.failure(e)
+        }
+    }
+
+    private val clienteDelEnvio by lazy { client.newBuilder().callTimeout(15, java.util.concurrent.TimeUnit.SECONDS).build() }
+    private val clienteDeRelectura by lazy { client.newBuilder().callTimeout(6, java.util.concurrent.TimeUnit.SECONDS).build() }
+
+    private suspend fun releerLaOrden(base: String, poId: String): Boolean {
+        // La orden se relee aunque falle la lista (Codex r16 #5): la lista puede fallar por OTRA orden que no se deja leer, y esta
+        // orden quedaría sin poderse abrir. Si llega, va arriba de la lista.
+        fetchPurchaseOrders(clienteDeRelectura)
+        return try {
+            val body = withContext(Dispatchers.IO) {
+                clienteDeRelectura.newCall(Request.Builder().url("$base/purchase-orders/$poId").build()).execute().use { r ->
+                    if (r.isSuccessful) r.body?.string() else null
+                }
+            } ?: return false
+            ponerOrdenDelAcuse(body, poId)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
         }
     }
 
     /**
+     * hz:99a60f18:D1: la orden como la tiene el SERVIDOR ahora, con su versión y lo del correo al proveedor (la lista no lo trae). Va a la
+     * lista y a la copia local. Sin red, null: la ficha se queda con lo que ya enseña. Con [sello], sale con esa sesión y, si al volver
+     * ya entró otra persona o se cambió de sucursal, no escribe nada (Codex r8 #8).
+     */
+    suspend fun leerOrden(poId: String, sello: Long? = null): PurchaseOrder? {
+        val base = venueBaseUrl() ?: return null
+        val sucursal = secureStorage.venueId
+        return try {
+            val body = withContext(Dispatchers.IO) {
+                clienteDeRelectura.newCall(Request.Builder().url("$base/purchase-orders/$poId").conSello(sello).build()).execute().use { r ->
+                    if (r.isSuccessful) r.body?.string() else null
+                }
+            } ?: return null
+            if ((sello != null && secureStorage.generacion != sello) || secureStorage.venueId != sucursal) return null
+            if (ponerOrdenDelAcuse(body, poId)) ordenDeLaRespuesta(body, poId) else null
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private val envioDelCorreo by lazy { EnvioConLlave(clienteDelEnvio) }
+
+    /**
+     * hz:99a60f18:D1 (founder, «A» y 15-dic): «Mandar por correo». Viaja lo que enseñaba la ficha de quien confirma: la [version] de la
+     * orden, el [correo] y su [revision]. Con eso el SERVIDOR decide: si cambió, no sale; si es el mismo envío otra vez (respuesta perdida,
+     * otra ventana, la app cerrada), lo termina sin mandar dos; si ya se veía enviado, es otro. Sale con el [sello] de quien tocó.
+     */
+    suspend fun mandarCorreo(poId: String, version: String, correo: String, revision: Int, sello: Long): DesenlaceDelCorreo {
+        val base = venueBaseUrl() ?: return DesenlaceDelCorreo.NoSalio(SIN_CONEXION_CORREO, reintentar = true)
+        val desenlace = try {
+            envioDelCorreo.post(
+                url = "$base/purchase-orders/$poId/email",
+                json = org.json.JSONObject().put("updatedAt", version).put("correo", correo).put("revision", revision).toString(),
+                confirma = { cuerpo -> datosDelCorreo(cuerpo)?.optString("estado") in setOf("ENVIADO", "NO_SALIO") },
+            ) { conSello(sello) }
+        } catch (_: SesionCambiada) {
+            return DesenlaceDelCorreo.NoSalio("Cambió la cuenta: el correo no salió.")
+        }
+        val (code, body) = when (desenlace) {
+            EnvioConLlave.Desenlace.NuncaSalio -> return DesenlaceDelCorreo.NoSalio(SIN_CONEXION_CORREO, reintentar = true)
+            EnvioConLlave.Desenlace.SinConfirmar -> return DesenlaceDelCorreo.SinConfirmar
+            is EnvioConLlave.Desenlace.Respondio -> desenlace
+        }
+        if (code !in 200..299) {
+            return DesenlaceDelCorreo.Rechazado(
+                extractApiMessage(body, fallback = "No se pudo mandar el correo ($code)"),
+                enDuda = "PURCHASE_ORDER_EMAIL_UNCONFIRMED" in body,
+            )
+        }
+        val datos = datosDelCorreo(body) ?: return DesenlaceDelCorreo.SinConfirmar
+        val info = datos.optJSONObject("correoAlProveedor")?.let { o ->
+            runCatching { json.decodeFromString(CorreoAlProveedor.serializer(), o.toString()) }.getOrNull()
+        }
+        return if (datos.optString("estado") == "ENVIADO") {
+            DesenlaceDelCorreo.Enviado(datos.optString("correo").ifBlank { correo }, info)
+        } else {
+            DesenlaceDelCorreo.NoSalio(datos.optString("mensaje").ifBlank { "No se pudo mandar el correo." }, info)
+        }
+    }
+
+    private fun datosDelCorreo(cuerpo: String): org.json.JSONObject? =
+        runCatching { org.json.JSONObject(cuerpo).takeIf { it.optBoolean("success") }?.optJSONObject("data") }.getOrNull()
+
+    /**
      * Receive items for a purchase order.
      *
-     * El envío pendiente se guarda ANTES de tocar la red; su número se reusa mientras no haya respuesta definitiva.
+     * Cada renglón lleva los «Ya recibidos» que vio quien capturó: el SERVIDOR los compara bajo el candado y, si la orden cambió, contesta
+     * «La orden cambió» sin escribir. Por eso la tablet no guarda el envío ni lo repite: si la respuesta se pierde, relee la orden y la
+     * enseña como quedó; volver a capturar sobre lo que ya entró choca solo (hz:b269897f:D1, camino D, founder 8-dic). El número de envío
+     * (`Idempotency-Key`) es nuevo en cada toque y sólo cubre el reintento que OkHttp hace dentro de la misma llamada.
      * @param poId Purchase order ID
-     * @param items List of items with purchaseOrderItemId and receivedQuantity
+     * @param items List of items with purchaseOrderItemId, receivedQuantity and quantityReceivedBefore
      */
     suspend fun receivePurchaseOrder(
         poId: String,
         items: List<ReceiveItemRequest>,
+        confirmarRepetida: Boolean = false,
     ): Result<Unit> {
         val base = venueBaseUrl()
             ?: return Result.failure(Exception("No venue selected"))
-
-        // Con un envío guardado, se repite ESE cuerpo con su número: otro cuerpo con el mismo número no se manda nunca
-        // (Codex 2a r6 #2: la hoja abierta podía cambiar el 2 por 3).
-        val previa = _recepcionesPendientes.value[poId]
-        val pendiente = previa ?: RecepcionPendiente(
-            poId = poId,
-            llave = java.util.UUID.randomUUID().toString(),
-            items = items,
-            enDuda = false,
-        )
-        _recepcionesPendientes.update { it + (poId to pendiente) }
+        suspend fun noSupimos(): Result<Unit> =
+            releerLaOrden(base, poId).let { Result.failure(RecepcionYaResuelta(if (it) NO_SUPIMOS_SI_SE_GUARDO else NO_SUPIMOS_SIN_RECARGA, it)) }
 
         return try {
             val requestBody = json.encodeToString(
                 ReceivePORequest.serializer(),
-                ReceivePORequest(items = pendiente.items),
+                ReceivePORequest(items = items, confirmarRepetida = true.takeIf { confirmarRepetida }),
             ).toRequestBody("application/json".toMediaType())
 
             val request = Request.Builder()
                 .url("$base/purchase-orders/$poId/receive")
-                .header("Idempotency-Key", pendiente.llave)
+                .header("Idempotency-Key", java.util.UUID.randomUUID().toString())
                 .post(requestBody)
                 .build()
 
             val (code, body) = withContext(Dispatchers.IO) {
-                val response = client.newCall(request).execute()
+                val response = clienteDelEnvio.newCall(request).execute()
                 response.code to (response.body?.string() ?: "")
             }
 
@@ -1090,9 +1424,8 @@ class InventoryRepository @Inject constructor(
             }
             if (code in 200..299 && exito) {
                 Log.d("📦", "✅ PO items received: $poId")
-                soltarRecepcion(poId, pendiente.llave)
                 // La orden del acuse se guarda YA: si la recarga falla, la lista no vuelve a «Recibido: 0» (r6 #1).
-                ponerOrdenDelAcuse(body)
+                ponerOrdenDelAcuse(body, poId)
                 fetchPurchaseOrders()
                 return Result.success(Unit)
             }
@@ -1102,50 +1435,38 @@ class InventoryRepository @Inject constructor(
             } catch (_: Exception) {
                 null
             }
-            if (delServidor == null || code in 200..299 || code >= 500 || code == 408 || code == 429) {
-                ponerEnDuda(poId, pendiente.llave)
-                return Result.failure(RecepcionEnDuda())
+            if (delServidor == null || code in 200..299 || code >= 500 || code == 408 || code == 429) return noSupimos()
+            // No entró nada: se recarga la lista y la pantalla vuelve a ella. Lo capturado se descarta y se vuelve a capturar sobre la
+            // orden al día (hz:b269897f:D1, como NetSuite y Business Central).
+            if (delServidor.optString("code") == "RECEIVE_ORDER_CHANGED") {
+                return releerLaOrden(base, poId).let { Result.failure(RecepcionYaResuelta(if (it) LA_ORDEN_CAMBIO else LA_ORDEN_CAMBIO_SIN_RECARGA, it)) }
             }
-            when (delServidor.optString("code")) {
-                "RECEIVE_KEY_REUSED", "RECEIVE_ORDER_CHANGED" -> {
-                    soltarRecepcion(poId, pendiente.llave)
-                    fetchPurchaseOrders()
-                    return Result.failure(
-                        RecepcionYaResuelta(extractApiMessage(body, fallback = "La orden cambió. Vuelve a abrirla.")),
-                    )
-                }
-                // Sin duda, un rechazo se porta como hoy. Con duda, ningún otro rechazo prueba que el primer envío no vaya a
-                // entrar (un 400 puede salir antes de revisar el número, o la causa se puede corregir): el número se queda y
-                // el aviso lo enseña hasta que el SERVIDOR diga «entró» o uno de los dos 409 (r6 #3, #4).
-                else -> if (!pendiente.enDuda) soltarRecepcion(poId, pendiente.llave)
+            // «¿Son otras?»: no entró nada y la pregunta sale YA, sin releer la orden (Codex r20 #2: la relectura la retrasaba). Sólo
+            // sale si el «Ya recibidos» de cada renglón mandado es el del SERVIDOR, así que la hoja ya está al día en ellos; otro
+            // renglón atrasado choca con «La orden cambió» cuando se capture.
+            if (delServidor.optString("code") == "RECEIVE_LOOKS_REPEATED") {
+                return Result.failure(RecepcionRepetida(textoDeRepetida(delServidor)))
             }
+            // Cualquier otro rechazo del SERVIDOR: no entró; la hoja sigue abierta con lo capturado y el motivo.
             Result.failure(Exception(extractApiMessage(body, fallback = "Error al recibir mercancía ($code)")))
         } catch (e: kotlinx.coroutines.CancellationException) {
-            ponerEnDuda(poId, pendiente.llave)
             throw e
         } catch (e: Exception) {
             Log.e("📦", "❌ Receive PO error: ${e.message}")
-            ponerEnDuda(poId, pendiente.llave)
-            Result.failure(RecepcionEnDuda())
-        }
-    }
-
-    private suspend fun loadCachedPurchaseOrders() {
-        val venueId = secureStorage.venueId ?: return
-        try {
-            purchaseOrderDao.getByVenue(venueId).collect { entities ->
-                _purchaseOrders.value = entities.map { it.toDomain() }
-            }
-        } catch (e: Exception) {
-            Log.e("📦", "❌ Cache read error: ${e.message}")
+            noSupimos()
         }
     }
 
     // MARK: - Inventory Transfers
 
-    suspend fun fetchTransfers(): Result<Unit> {
-        val base = venueBaseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
-        val venueId = secureStorage.venueId ?: return Result.failure(IllegalStateException("Sin venue activo"))
+    /** De una en una: con dos lecturas a la vez, la que salió primero podía llegar al final y pisar lo nuevo. */
+    private val lecturaDeTransferencias = Mutex()
+
+    suspend fun fetchTransfers(): Result<Unit> = lecturaDeTransferencias.withLock { leerTransferencias() }
+
+    private suspend fun leerTransferencias(): Result<Unit> {
+        val base = venueBaseUrl() ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
+        val venueId = secureStorage.venueId ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
 
         return try {
             val request = Request.Builder()
@@ -1170,6 +1491,8 @@ class InventoryRepository @Inject constructor(
                 Result.success(Unit)
             } else {
                 Log.e("📦", "❌ Transfers fetch failed: HTTP $responseCode")
+                // Un error del servidor tampoco vacía la lista: sin esto decía «Sin transferencias».
+                loadCachedTransfers()
                 Result.failure(Exception("Transfers HTTP $responseCode"))
             }
         } catch (e: Exception) {
@@ -1213,10 +1536,7 @@ class InventoryRepository @Inject constructor(
                 .post(requestBody)
                 .build()
 
-            val (code, body) = withContext(Dispatchers.IO) {
-                val response = client.newCall(request).execute()
-                response.code to (response.body?.string() ?: "")
-            }
+            val (code, body) = enviarTransferencia(request)
 
             if (code in 200..299 && body.isNotEmpty()) {
                 val transfer = json.decodeFromString<InventoryTransfer>(body)
@@ -1228,11 +1548,11 @@ class InventoryRepository @Inject constructor(
                 Result.success(transfer)
             } else {
                 Log.e("📦", "❌ Create transfer failed: $code - $body")
-                Result.failure(Exception("Error al crear transferencia ($code)"))
+                Result.failure(rechazoDeTransferencia(code, body, "Error al crear transferencia ($code)"))
             }
         } catch (e: Exception) {
             Log.e("📦", "❌ Create transfer error: ${e.message}")
-            Result.failure(e)
+            Result.failure(fallaDeTransferencia(e))
         }
     }
 
@@ -1241,14 +1561,14 @@ class InventoryRepository @Inject constructor(
      * @param transferId Transfer ID
      * @param status New status (DRAFT, IN_TRANSIT, COMPLETED, CANCELLED)
      */
-    suspend fun updateTransferStatus(transferId: String, status: String): Result<Unit> {
+    suspend fun updateTransferStatus(transferId: String, status: String, fromStatus: String): Result<Unit> {
         val base = venueBaseUrl()
             ?: return Result.failure(Exception("No venue selected"))
 
         return try {
             val requestBody = json.encodeToString(
-                UpdateStatusRequest.serializer(),
-                UpdateStatusRequest(status = status),
+                CambioDeTransferencia.serializer(),
+                CambioDeTransferencia(status = status, fromStatus = fromStatus),
             ).toRequestBody("application/json".toMediaType())
 
             val request = Request.Builder()
@@ -1256,32 +1576,58 @@ class InventoryRepository @Inject constructor(
                 .put(requestBody)
                 .build()
 
-            val (code, body) = withContext(Dispatchers.IO) {
-                val response = client.newCall(request).execute()
-                response.code to (response.body?.string() ?: "")
-            }
+            val (code, body) = enviarTransferencia(request)
 
             if (code in 200..299) {
+                // Hecho sólo si el servidor contesta ESA transferencia en el estado pedido: un 2xx de un intermediario no lo es.
+                val dato = json.parseToJsonElement(body).jsonObject["data"]?.jsonObject
+                check(dato?.get("id")?.jsonPrimitive?.contentOrNull == transferId && dato["status"]?.jsonPrimitive?.contentOrNull == status) {
+                    "2xx sin confirmación"
+                }
                 Log.d("📦", "✅ Transfer status updated: $transferId -> $status")
                 // Refresh the list to get the latest state
                 fetchTransfers()
                 Result.success(Unit)
             } else {
                 Log.e("📦", "❌ Update transfer status failed: $code - $body")
-                Result.failure(Exception("Error al actualizar estado ($code)"))
+                Result.failure(rechazoDeTransferencia(code, body, "Error al actualizar estado ($code)"))
             }
         } catch (e: Exception) {
             Log.e("📦", "❌ Update transfer status error: ${e.message}")
-            Result.failure(e)
+            Result.failure(fallaDeTransferencia(e))
         }
     }
+
+    /**
+     * Un envío que cambia una transferencia. El interceptor de RED sólo corre con la conexión ya abierta: si no corrió, nada pudo
+     * llegar al servidor («Sin conexión»); si corrió y no hubo respuesta, no se sabe qué quedó guardado.
+     */
+    private suspend fun enviarTransferencia(request: Request): Pair<Int, String> = withContext(Dispatchers.IO) {
+        var salio = false
+        val cliente = client.newBuilder().addNetworkInterceptor { salio = true; it.proceed(it.request()) }.build()
+        try {
+            cliente.newCall(request).execute().use { it.code to (it.body?.string() ?: "") }
+        } catch (e: IOException) {
+            throw IOException(if (!salio) TRANSFERENCIA_SIN_CONEXION else TRANSFERENCIA_SIN_CONFIRMAR, e)
+        }
+    }
+
+    private fun rechazoDeTransferencia(code: Int, body: String, respaldo: String): Exception = when {
+        // Con 5xx o 408 pudo guardarse antes de fallar.
+        code >= 500 || code == 408 -> Exception(TRANSFERENCIA_SIN_CONFIRMAR)
+        code == 403 && RespuestaProhibida.esRechazoDeAcceso(body) -> RechazoYaAvisado()
+        // Con los demás 4xx el servidor dijo que no, y por qué.
+        else -> Exception(ServerErrorText.fromResponseBody(body, respaldo))
+    }
+
+    /** Una falla del envío ya trae su texto; cualquier otra pasó con la respuesta en la mano: no se sabe qué quedó. */
+    private fun fallaDeTransferencia(e: Exception): Exception = e as? IOException ?: Exception(TRANSFERENCIA_SIN_CONFIRMAR, e)
 
     private suspend fun loadCachedTransfers() {
         val venueId = secureStorage.venueId ?: return
         try {
-            inventoryTransferDao.getByVenue(venueId).collect { entities ->
-                _transfers.value = entities.map { it.toDomain() }
-            }
+            // Una sola lectura, como en las órdenes de compra: el Flow de Room nunca termina.
+            _transfers.value = inventoryTransferDao.getByVenue(venueId).first().map { it.toDomain() }
         } catch (e: Exception) {
             Log.e("📦", "❌ Cache read error: ${e.message}")
         }

@@ -71,7 +71,7 @@ class AuthRepositoryLoginRechazoTest {
     @Test
     fun `sin acceso a ningun negocio - conserva el texto de la app`() = runTest {
         assertEquals(
-            "No tienes acceso a ningún establecimiento.",
+            "No tienes acceso a ninguna sucursal.",
             mensajeDeLogin("""{"success":false,"code":"NO_VENUE_ACCESS","message":"No tienes acceso a ningún establecimiento"}"""),
         )
     }

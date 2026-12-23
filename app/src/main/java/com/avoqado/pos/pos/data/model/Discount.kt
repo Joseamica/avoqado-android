@@ -59,7 +59,24 @@ data class Discount(
      * como Square): el carrito es la única autoridad; el SERVIDOR no revisa el mínimo de un descuento que llega como importe.
      */
     val minPurchaseAmount: Double? = null,
+    /**
+     * hz:3f9045b4:D2: tiene un cupón activo (lo manda el SERVIDOR en la lista). Se da tecleando su código en «Cupón»: la caja no lo
+     * ofrece en sus listas (regla «a» del founder del 8-dic, como la TPV y Toast). Ausente = false (servidor viejo: se ve como antes).
+     */
+    val soloConCupon: Boolean = false,
 ) {
+    /**
+     * hz:9520ac8a:D4: va en la lista de la caja: activo y no es un premio de referidos (es de UNA clienta; le llega por su ficha). Codex B
+     * r1 #2: la copia guardada por una versión anterior, o un servidor anterior a D4, todavía los traía.
+     */
+    val esDeLaListaGeneral: Boolean get() = active && source != "REFERRAL_TIER"
+
+    /**
+     * hz:3f9045b4:D2: lo que la caja ofrece en sus listas de descuentos (cuenta, Mesas y producto). D14 (Codex r2 #4): sólo los alcances que
+     * sabe aplicar; cualquier otro del catálogo ([discountScope]) se leía como «toda la cuenta».
+     */
+    val seOfreceEnCaja: Boolean get() = active && !soloConCupon && DiscountScope.entries.any { it.name.equals(scope, ignoreCase = true) }
+
     /** D4: un % o fijo que pide aprobación de un gerente (una cortesía la decide `orders:comp`). */
     val pideAprobacion: Boolean get() = requiresApproval && !type.equals("COMP", ignoreCase = true)
 
@@ -83,10 +100,32 @@ data class Discount(
             else -> DiscountType.PERCENTAGE
         }
 
+    /**
+     * hz:a3cf9914:D14: una cortesía del catálogo regala lo que queda de la cuenta (el SERVIDOR la calcula como el 100 % de la base y
+     * luego el tope). Su `value` guardado no cuenta: el DASHBOARD la crea con 100, y al editarla puede quedar en 0 o con el importe de
+     * un fijo anterior. Para el carrito es siempre un 100 %.
+     */
+    val esCortesia: Boolean get() = type.equals("COMP", ignoreCase = true)
+
+    /** El % o los pesos que de verdad descuenta: una cortesía es 100 % (ver [esCortesia]). También es lo que autoriza el PIN del gerente. */
+    internal val valorEfectivo: Double get() = if (esCortesia) 100.0 else value
+
     val displayValue: String
         get() = when (discountType) {
-            DiscountType.PERCENTAGE -> "${value.toInt()}%"
+            DiscountType.PERCENTAGE -> "${valorEfectivo.toInt()}%"
             DiscountType.FIXED -> formatMoney(value)
+        }
+
+    /**
+     * Lo que se lee debajo del nombre en «Descuentos › Disponibles» de MESAS (hz:a3cf9914:D14). Una cortesía dice lo que hace en
+     * lugar de un importe: antes salía su `value` como pesos («$100.00» o «$0.00») y al aplicarla se descontaba la cuenta entera.
+     * Con tope en el catálogo, el SERVIDOR regala lo que queda hasta ese tope (D13): entonces dice «hasta $X».
+     */
+    val valorEnDisponibles: String
+        get() = when {
+            !esCortesia -> displayValue
+            maxDiscountAmount != null -> "Cortesía · hasta ${formatMoney(maxDiscountAmount)}"
+            else -> "Cortesía · toda la cuenta"
         }
 
     /**
@@ -122,7 +161,7 @@ data class Discount(
         // Espejo de `calcularDescuentoExactoCents` del servidor: todo en BigDecimal (con Double, 375¢ × 9.2 % daba 34 por
         // 3449.9999…), el tope del catálogo (pesos → centavos) ANTES de redondear, centavos half-up al final, y nunca más que la base.
         val base = BigDecimal(subtotalCents.coerceAtLeast(0))
-        val valor = BigDecimal.valueOf(value)
+        val valor = BigDecimal.valueOf(valorEfectivo)
         var bruto = when (discountType) {
             DiscountType.PERCENTAGE -> base.multiply(valor).divide(BigDecimal(100))
             DiscountType.FIXED -> valor.multiply(BigDecimal(100)).min(base)
@@ -151,13 +190,17 @@ data class AutorizacionDelDescuento(
 
 /**
  * D6 (hz:1d10e3f9:D6): el PIN de un gerente para `discounts:apply` que pidió al TOCAR un descuento de cuenta quien no tiene el permiso,
- * atado a ESE descuento ([etiqueta]: el id del catálogo o `manual`; el SERVIDOR lo emitió con `descuento-cuenta:<etiqueta>`), sin
- * monto, como Square: la cuenta puede crecer. Vive en el carrito (nunca en disco) y viaja en el cuerpo de la venta, que lo reclama.
+ * atado a ESE descuento ([etiqueta]: el id del catálogo o `manual`), sin monto, como Square: la cuenta puede crecer. Vive en el carrito
+ * (nunca en disco) y viaja en el cuerpo de la venta, que lo reclama.
+ * D21 (hz:a3cf9914:D21): también atado a ESE carrito ([venta], su identidad) y a ESE valor ([valor]: `p<diezmilésimas de %>` o
+ * `m<centavos>`); el SERVIDOR lo emitió con `descuento-venta:<etiqueta>:<venta>:<valor>` y sólo lo gasta esa venta con ese valor.
  * [emitidoEnMs]: el SERVIDOR lo vence a los 7 días; la caja deja de usarlo a los 6 ([PIN_DE_CUENTA_VIGENCIA_MS]).
  */
 data class AutorizacionDeCuenta(
     val token: String,
     val etiqueta: String,
+    val venta: String,
+    val valor: String,
     val emitidoEnMs: Long = System.currentTimeMillis(),
 )
 

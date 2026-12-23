@@ -34,11 +34,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import com.avoqado.pos.designsystem.theme.Warning
 import com.avoqado.pos.kds.domain.BotonTerminar
 import com.avoqado.pos.kds.domain.KDSOrder
 import com.avoqado.pos.kds.domain.KDSOrderStatus
 import com.avoqado.pos.kds.domain.TextosDeCocina
 import com.avoqado.pos.kds.domain.gruposPorTiempo
+import com.avoqado.pos.kds.domain.llegoTarde
 import com.avoqado.pos.kds.domain.quitado
 
 // MARK: - Color Constants
@@ -132,6 +134,18 @@ fun KDSOrderCard(
             val urgentProducts = order.items.count { it.preparation?.urgent == true }
             if (urgentProducts > 0) Text("Urgente · $urgentProducts ${if (urgentProducts == 1) "producto" else "productos"}",
                 style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.error)
+            // hz:74e85c6b:D2: se mandó cuando esta pantalla no estaba. El mismo tinte que los estados de cada producto: se lee en claro y oscuro.
+            if (llegoTarde(order)) Text(
+                text = TextosDeCocina.LLEGO_TARDE,
+                style = if (isLargeFont) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier
+                    .padding(top = AvoqadoTheme.spacing.xs)
+                    .background(Warning.copy(alpha = .14f), MaterialTheme.shapes.small)
+                    .padding(horizontal = AvoqadoTheme.spacing.sm, vertical = AvoqadoTheme.spacing.xxs)
+                    .testTag("kds-tarde-${order.id}"),
+            )
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xs))
 
             // Order type badge
@@ -186,7 +200,7 @@ fun KDSOrderCard(
             // ponerse a cocinar antes de aceptar es cocinar algo que quizá ya se canceló.
             if (order.needsAcceptance) {
                 Text(
-                    text = "Falta aceptarlo en la app de delivery",
+                    text = "Falta aceptarlo en la app de reparto",
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium,
                     color = LateRedBorder,
@@ -262,12 +276,12 @@ fun KDSOrderCard(
 private fun OrderTypeBadge(orderType: String) {
     val backgroundColor = when (orderType.lowercase()) {
         "para llevar" -> Color(0xFFFFF3E0)
-        "delivery" -> Color(0xFFE3F2FD)
+        "a domicilio", "delivery" -> Color(0xFFE3F2FD)
         else -> MaterialTheme.colorScheme.surfaceVariant
     }
     val textColor = when (orderType.lowercase()) {
         "para llevar" -> Color(0xFFE65100)
-        "delivery" -> Color(0xFF1565C0)
+        "a domicilio", "delivery" -> Color(0xFF1565C0)
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 

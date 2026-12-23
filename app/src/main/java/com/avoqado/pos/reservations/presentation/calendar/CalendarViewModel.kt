@@ -66,13 +66,6 @@ class CalendarViewModel @Inject constructor(
             initialValue = true,
         )
 
-    val pendingActionsCount: StateFlow<Int> = repository.pendingActionsCount
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5_000),
-            initialValue = 0,
-        )
-
     private var fetchJob: Job? = null
 
     /** La carga en camino la pidió la persona (no es una recarga automática). Vale mientras [fetchJob] siga activa. */
@@ -136,7 +129,7 @@ class CalendarViewModel @Inject constructor(
         val newEnds: ZonedDateTime,
         val channel: RescheduleNotificationChannel?,
         val customMessage: String?,
-        val onResult: (Boolean, String?) -> Unit,
+        val onResult: (Boolean, Throwable?) -> Unit,
     )
 
     private var pendingRescheduleRetry: PendingRescheduleRetry? = null
@@ -147,7 +140,8 @@ class CalendarViewModel @Inject constructor(
         newEnds: ZonedDateTime,
         channel: RescheduleNotificationChannel?,
         customMessage: String?,
-        onResult: (Boolean, String?) -> Unit,
+        /** El error tal cual (D6 · B): la pantalla decide si es un aviso en gris o un rechazo. */
+        onResult: (Boolean, Throwable?) -> Unit,
     ) {
         performReschedule(
             PendingRescheduleRetry(
@@ -188,7 +182,7 @@ class CalendarViewModel @Inject constructor(
             }
             pendingRescheduleRetry = null
             _rescheduleOverCapacityConfirmation.value = null
-            request.onResult(result.isSuccess, result.exceptionOrNull()?.message)
+            request.onResult(result.isSuccess, result.exceptionOrNull())
         }
     }
 

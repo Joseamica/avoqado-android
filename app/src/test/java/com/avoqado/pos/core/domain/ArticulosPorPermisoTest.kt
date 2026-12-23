@@ -14,16 +14,20 @@ import org.junit.Test
  * candados decidían por PUESTO. El SERVIDOR sí juzgaba bien (`mobile.routes.ts`: crear = `tpv-products:write`,
  * editar = `menu:update`, borrar = `menu:delete`, categorías = `menu:create|update|delete`).
  *
- * Ahora los dos piden el piso gerencial Y el permiso en la lista que el servidor manda para ese negocio: el permiso sólo
- * QUITA, no le abre nada a un puesto que antes no lo veía (Codex r1). Con la lista de fábrica no cambia nada para ningún
- * puesto: la tabla de abajo lo fija con `PermisosRealesDelServer`.
+ * Ahora deciden por el permiso en la lista que el servidor manda para ese negocio. Hasta hz:a3cf9914:D28 (4c) además
+ * pedían el piso gerencial; 4c lo quita: lo que el dueño marca en «Roles y permisos» es lo que el POS hace (medido el 15-dic:
+ * ninguna lista debajo de gerente trae un permiso de Artículos, y de fábrica ningún puesto de piso lo tiene). Sin lista
+ * (sesión anterior al campo) se sigue decidiendo por puesto. Con la lista de fábrica no cambia nada para ningún puesto: la
+ * tabla de abajo lo fija con `PermisosRealesDelServer`.
  */
 class ArticulosPorPermisoTest {
 
     private val secureStorage = mockk<SecureStorage>()
     private val roleManager = RoleManager(secureStorage)
 
-    private fun sesion(rol: String, permisos: List<String>, vigente: Boolean = permisos.isNotEmpty()) {
+    /** [conSecciones]: la lista ya viene del SERVIDOR de 4c (Artículos decide por permiso); en false, la de antes (piso de gerente). */
+    private fun sesion(rol: String, permisos: List<String>, vigente: Boolean = permisos.isNotEmpty(), conSecciones: Boolean = true) {
+        every { secureStorage.listaConSecciones } returns conSecciones
         every { secureStorage.userRole } returns rol
         every { secureStorage.venuePermissions } returns permisos
         every { secureStorage.listaDePermisosVigente } returns vigente
@@ -57,10 +61,21 @@ class ArticulosPorPermisoTest {
     }
 
     @Test
-    fun `el permiso solo quita - un cajero con crear productos en TPV sigue sin ver Crear producto ni Articulos`() {
+    fun `4c - un cajero al que el dueno le dio crear productos en TPV ve Crear producto y Articulos`() {
         sesion("CASHIER", PermisosRealesDelServer.CASHIER + "tpv-products:write")
+        assertTrue(roleManager.canCreateProducts)
+        assertTrue(roleManager.canAccessArticles)
+        assertTrue(roleManager.puedeEnArticulos("tpv-products:write"))
+        assertFalse("editar sigue pidiendo su permiso", roleManager.puedeEnArticulos("menu:update"))
+    }
+
+    @Test
+    fun `4c - un cajero con solo cambiar descuentos ve Articulos y nada mas que descuentos`() {
+        sesion("CASHIER", PermisosRealesDelServer.CASHIER + "discounts:update" + "discounts:read")
+        assertTrue(roleManager.canAccessArticles)
+        assertTrue(roleManager.puedeEnArticulos("discounts:update"))
+        assertFalse(roleManager.puedeEnArticulos("menu:create"))
         assertFalse(roleManager.canCreateProducts)
-        assertFalse(roleManager.canAccessArticles)
     }
 
     // ── La fila «Artículos» de «Más»: sale si puede cambiar ALGO del catálogo ───────────────────

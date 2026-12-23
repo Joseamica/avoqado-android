@@ -268,7 +268,7 @@ private fun ShortcutsMainGrid(
         ) else null,
         if (canCreateProducts) ShortcutItem(
             id = "createitem",
-            name = "Crear artículo",
+            name = "Crear producto",
             icon = Icons.Filled.LocalOffer,
             color = ActionColors.createItem,
             screen = ShortcutsScreen.CREATE_ITEM,
@@ -289,7 +289,7 @@ private fun ShortcutsMainGrid(
         ),
         ShortcutItem(
             id = "voiditems",
-            name = "Anular artículos",
+            name = "Cancelar productos",
             icon = Icons.Filled.Delete,
             color = ActionColors.voidItems,
             screen = ShortcutsScreen.VOID_ITEMS,
@@ -604,7 +604,11 @@ internal fun OrderDiscountsContent(
 ) {
     val discounts by discountsRepository.discounts.collectAsState()
     val cartState by cartViewModel.cartState.collectAsState()
-    val orderDiscounts = discounts.filter { it.discountScope == com.avoqado.pos.pos.data.model.DiscountScope.ORDER }
+    // hz:3f9045b4:D2: la lista se vuelve a pedir al abrir, para que un cupón puesto en el panel en pleno turno ya no salga aquí
+    // (lo que ya está en el carrito se queda, como Square). Sin red sigue la guardada.
+    LaunchedEffect(Unit) { discountsRepository.fetchDiscounts(enFondo = true) }
+    // hz:3f9045b4:D2: los de cupón no se ofrecen; se dan con su código.
+    val orderDiscounts = discounts.filter { it.seOfreceEnCaja && it.discountScope == com.avoqado.pos.pos.data.model.DiscountScope.ORDER }
     var showManualDiscount by remember { mutableStateOf(false) }
     // f998c8: con «Pedir motivo», el descuento elegido espera su motivo antes de ponerse (como Toast).
     var esperandoMotivo by remember { mutableStateOf<Discount?>(null) }
@@ -786,6 +790,45 @@ internal fun OrderDiscountsContent(
     }
 }
 
+/** Codex D21 r7: el tope del monto fijo es lo que el SERVIDOR guarda (`OrderDiscount.value`, Decimal(10,4)): $999,999.99. */
+private const val MAX_DESCUENTO_FIJO_CENTS = 99_999_999L
+
+/**
+ * Codex D21 r8 #1: sólo un decimal normal (dígitos y un punto), sin espacios alrededor; `1.25E+1`, signo o coma no son un número aquí.
+ * r9 #1: un dígito de otro alfabeto (`１５` de ancho completo) se lee antes como 0-9: en WINDOWS (JVM) `\d` sólo es 0-9 y en ANDROID
+ * cualquier dígito, así que la regla va con 0-9 explícito y las dos apps leen lo mismo.
+ */
+private val NUMERO_NORMAL = Regex("""[0-9]+\.?[0-9]*|\.[0-9]+""")
+
+private fun numeroDelDescuentoManual(texto: String): java.math.BigDecimal? =
+    texto.trim().map { c -> c.digitToIntOrNull()?.let { '0' + it } ?: c }.joinToString("")
+        .takeIf { NUMERO_NORMAL.matches(it) }?.toBigDecimalOrNull()
+
+/**
+ * Codex D21 r4 #2: lo que el formulario «Descuento manual» (Cobrar y Mesas) no puede aplicar se dice ahí, antes de pedir el PIN: más de
+ * 100 % (Mesas lo rechaza y la llave del PIN del gerente no lo admite) o un monto que el SERVIDOR no guarda. Vacío, letras o cero: null
+ * (el botón no aplica, como antes).
+ */
+internal fun errorDelDescuentoManual(texto: String, esPorcentaje: Boolean): String? {
+    val valor = numeroDelDescuentoManual(texto) ?: return null
+    return when {
+        valor.signum() <= 0 -> null
+        esPorcentaje && valor > java.math.BigDecimal(100) -> "El porcentaje no puede ser mayor a 100"
+        !esPorcentaje && valor.movePointRight(2) > java.math.BigDecimal(MAX_DESCUENTO_FIJO_CENTS) ->
+            "El monto no puede ser mayor a " + formatMoney(MAX_DESCUENTO_FIJO_CENTS / 100.0)
+        else -> null
+    }
+}
+
+/**
+ * Codex D21 r5 #4: lo que «Aplicar descuento» aplica se lee IGUAL que lo que se revisa (sin espacios, sólo un número decimal normal:
+ * `toDoubleOrNull` aceptaba « 1000 », «Infinity» o «10f» que la revisión no veía). null = no aplica.
+ */
+internal fun valorDelDescuentoManual(texto: String, esPorcentaje: Boolean): Double? {
+    val valor = numeroDelDescuentoManual(texto) ?: return null
+    return if (valor.signum() > 0 && errorDelDescuentoManual(texto, esPorcentaje) == null) valor.toDouble() else null
+}
+
 /** El formulario del descuento manual (nombre, % o $, valor). Lo reusan MOSTRADOR (aquí) y MESAS (`TableOrderScreen`, 7133e3). */
 @Composable
 internal fun ManualDiscountEntry(
@@ -794,6 +837,7 @@ internal fun ManualDiscountEntry(
     var name by remember { mutableStateOf("") }
     var value by remember { mutableStateOf("") }
     var isPercentage by remember { mutableStateOf(true) }
+    val error = errorDelDescuentoManual(value, isPercentage)
 
     Column(
         modifier = Modifier
@@ -857,15 +901,15 @@ internal fun ManualDiscountEntry(
             label = { Text(if (isPercentage) "Porcentaje" else "Monto") },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
+            isError = error != null,
+            supportingText = error?.let { { Text(it) } },
         )
 
         PrimaryButton(
             text = "Aplicar descuento",
             onClick = {
-                val numValue = value.toDoubleOrNull() ?: return@PrimaryButton
-                if (numValue > 0) {
-                    onApply(name, numValue, isPercentage)
-                }
+                val numValue = valorDelDescuentoManual(value, isPercentage) ?: return@PrimaryButton
+                onApply(name, numValue, isPercentage)
             },
             modifier = Modifier.fillMaxWidth(),
         )
@@ -913,7 +957,7 @@ private fun DiscountCard(
                 } else {
                     when (discount.discountScope) {
                         com.avoqado.pos.pos.data.model.DiscountScope.ORDER -> "Aplica a toda la orden"
-                        com.avoqado.pos.pos.data.model.DiscountScope.ITEM -> "Aplica a artículos especificos"
+                        com.avoqado.pos.pos.data.model.DiscountScope.ITEM -> "Aplica a productos especificos"
                         com.avoqado.pos.pos.data.model.DiscountScope.CATEGORY -> "Aplica a categorías"
                     }
                 },
@@ -965,13 +1009,19 @@ private fun CouponsSubView(
             OutlinedTextField(
                 value = couponCode,
                 onValueChange = {
-                    couponCode = it.uppercase()
+                    // hz:9520ac8a:D2: sin `uppercase()` aquí (se comía letras con el autocompletado; visto en la D3). El código viaja en
+                    // mayúsculas desde `validateCoupon`, y el teclado ya escribe en mayúsculas.
+                    couponCode = it
                     validatedCoupon = null
                     errorMessage = null
                 },
                 label = { Text("Código de cupón") },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Characters,
+                    autoCorrectEnabled = false,
+                ),
             )
 
             PrimaryButton(
@@ -1124,7 +1174,7 @@ private fun VoidItemsSubView(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        BreadcrumbHeader(title = "Anular artículos", onBack = onBack)
+        BreadcrumbHeader(title = "Cancelar productos", onBack = onBack)
 
         Column(
             modifier = Modifier
@@ -1134,7 +1184,7 @@ private fun VoidItemsSubView(
             verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
         ) {
             Text(
-                text = "Selecciona los artículos a anular",
+                text = "Selecciona los productos a cancelar",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -1160,7 +1210,7 @@ private fun VoidItemsSubView(
                 OutlinedTextField(
                     value = voidReason,
                     onValueChange = { voidReason = it },
-                    label = { Text("Razón de anulacion (requerido)") },
+                    label = { Text("Motivo de la cancelación (obligatorio)") },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                 )
@@ -1171,7 +1221,7 @@ private fun VoidItemsSubView(
             HorizontalDivider()
             Box(modifier = Modifier.padding(AvoqadoTheme.spacing.lg)) {
                 PrimaryButton(
-                    text = "Anular ${selectedItemIds.size} artículo${if (selectedItemIds.size == 1) "" else "s"}",
+                    text = "Cancelar ${selectedItemIds.size} producto${if (selectedItemIds.size == 1) "" else "s"}",
                     onClick = {
                         if (voidReason.isNotBlank()) {
                             // Un renglón de vale se lleva el vale completo: si quedan renglones suyos sin marcar, se avisa antes.
@@ -1270,7 +1320,7 @@ private fun CortesiaSubView(
             )
 
             Text(
-                text = "Se aplicará un descuento del 100% al pedido actual",
+                text = "Se aplicará un descuento del 100% a la cuenta actual",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1322,7 +1372,7 @@ private fun CortesiaSubView(
     if (showConfirmation) {
         AvoqadoDialog(
             title = "Confirmar cortesía",
-            description = "Se aplicará un descuento del 100% (${cartState.subtotalDisplay}) al pedido.",
+            description = "Se aplicará un descuento del 100% (${cartState.subtotalDisplay}) a la cuenta.",
             onDismiss = { showConfirmation = false },
             actionButton = {
                 PrimaryButton(
@@ -1398,7 +1448,7 @@ private fun PayLaterFullScreenModal(
             )
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
             Text(
-                text = "Vincula este pedido a un cliente para que pueda pagarlo mas tarde",
+                text = "Vincula esta cuenta a un cliente para que pueda pagarla más tarde",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = AvoqadoTheme.spacing.xl),
@@ -1424,9 +1474,19 @@ private fun PayLaterFullScreenModal(
                 )
                 Text(
                     // La venta ya salió del carrito mientras se manda: su total es el de la operación.
-                    text = enCurso?.let { com.avoqado.pos.core.util.formatMoneyFromCents(it.totalCents) } ?: cartState.totalDisplay,
+                    // Fase 2 (r5 #5): sin el premio combo, que se usa al cobrar.
+                    text = enCurso?.let { com.avoqado.pos.core.util.formatMoneyFromCents(it.totalCents) } ?: cartState.sinCombo().totalDisplay,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
+                )
+            }
+            if (cartState.premioEsCombo && enCurso == null) {
+                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+                Text(
+                    text = com.avoqado.pos.pos.presentation.cart.PREMIO_COMBO_SOLO_AL_COBRAR,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 )
             }
 
@@ -1470,7 +1530,7 @@ private fun CreateItemSubView(
     onCreateNew: () -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
-        BreadcrumbHeader(title = "Crear artículo", onBack = onBack)
+        BreadcrumbHeader(title = "Crear producto", onBack = onBack)
 
         Column(
             modifier = Modifier
@@ -1501,7 +1561,7 @@ private fun CreateItemSubView(
                     tint = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = "Crear artículo nuevo",
+                    text = "Crear producto nuevo",
                     style = MaterialTheme.typography.bodyLarge,
                     modifier = Modifier.weight(1f),
                 )
@@ -1531,7 +1591,7 @@ private fun CreateItemSubView(
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Agregar variante a un artículo existente",
+                        text = "Agregar variante a un producto existente",
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1560,6 +1620,8 @@ private fun SavedCartsSubView(
     onBack: () -> Unit,
 ) {
     val savedCarts by cartViewModel.savedCarts.collectAsState()
+    val revision by cartViewModel.revisionDeTarjetas.collectAsState()
+    LaunchedEffect(Unit) { cartViewModel.revisarCarritosEnDuda() }
     var confirmarRestauracion by remember { mutableStateOf<SavedCart?>(null) }
     // Por qué no se puede restaurar (vales con abono, o una copia ya dejada para pagar después); null = nada que decir.
     var restauracionBloqueada by remember { mutableStateOf<String?>(null) }
@@ -1601,13 +1663,16 @@ private fun SavedCartsSubView(
                 savedCarts.forEach { cart ->
                     SavedCartCard(
                         cart = cart,
+                        cobradoConTarjetaEn = remember(cart, revision) { cartViewModel.yaCobradoConTarjeta(cart) },
                         onRestore = {
-                            when (cartViewModel.restoreSavedCart(cart)) {
+                            when (val r = cartViewModel.restoreSavedCart(cart)) {
                                 Restauracion.Hecha -> onBack()
                                 is Restauracion.PideConfirmacion -> confirmarRestauracion = cart
                                 Restauracion.BloqueadaPorAbono -> restauracionBloqueada = com.avoqado.pos.payment.presentation.VALES_CON_ABONO
                                 Restauracion.YaDejadaParaDespues ->
                                     restauracionBloqueada = com.avoqado.pos.pos.presentation.cart.YA_SE_DEJO_PARA_PAGAR_DESPUES
+                                is Restauracion.YaCobrado ->
+                                    restauracionBloqueada = com.avoqado.pos.pos.presentation.cart.textoYaCobrado(r.en)
                                 // D9: el cobro se abrió; el carrito ya avisó encima del cobro.
                                 Restauracion.CobroAbierto -> Unit
                             }
@@ -1656,12 +1721,17 @@ private fun SavedCartsSubView(
             onDismiss = { confirmarRestauracion = null },
             actionButton = {
                 PrimaryButton(text = "Restaurar de todos modos", fullWidth = true, onClick = {
-                    when (cartViewModel.restoreSavedCart(copia, confirmado = true)) {
+                    when (val r = cartViewModel.restoreSavedCart(copia, confirmado = true)) {
                         Restauracion.Hecha -> { confirmarRestauracion = null; onBack() }
                         // Ni confirmando: la copia es de una cuenta de «Pagar después» viva.
                         Restauracion.YaDejadaParaDespues -> {
                             confirmarRestauracion = null
                             restauracionBloqueada = com.avoqado.pos.pos.presentation.cart.YA_SE_DEJO_PARA_PAGAR_DESPUES
+                        }
+                        // La tarjeta se aprobó con este aviso abierto.
+                        is Restauracion.YaCobrado -> {
+                            confirmarRestauracion = null
+                            restauracionBloqueada = com.avoqado.pos.pos.presentation.cart.textoYaCobrado(r.en)
                         }
                         Restauracion.CobroAbierto -> confirmarRestauracion = null
                         else -> Unit
@@ -1679,6 +1749,8 @@ private fun SavedCartsSubView(
 @Composable
 private fun SavedCartCard(
     cart: SavedCart,
+    /** hz:83064746:D5: una tarjeta ya pagó esta venta (aprobada tarde); null = no. */
+    cobradoConTarjetaEn: Long?,
     onRestore: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -1701,16 +1773,22 @@ private fun SavedCartCard(
                 fontWeight = FontWeight.SemiBold,
             )
             Text(
-                text = "${cart.items.size} artículo${if (cart.items.size == 1) "" else "s"}",
+                text = "${cart.items.size} producto${if (cart.items.size == 1) "" else "s"}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
 
-        cart.cobroIniciadoEn?.let { inicio ->
+        cobradoConTarjetaEn?.let {
+            Text("Ya se cobró con tarjeta el ${com.avoqado.pos.pos.presentation.cart.horaDelCobro(it)}: búscalo en Ventas.",
+                style = MaterialTheme.typography.bodySmall, color = Warning)
+        } ?: cart.cobroIniciadoEn?.let { inicio ->
             val hora = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(inicio))
             Text("Cobro iniciado a las $hora: revisa Ventas antes de cobrarlo otra vez.",
                 style = MaterialTheme.typography.bodySmall, color = Warning)
+        }
+        cart.motivoPagarDespues?.let {
+            Text("No se pudo dejar para después: $it", style = MaterialTheme.typography.bodySmall, color = Warning)
         }
 
         cart.items.take(3).forEach { item ->

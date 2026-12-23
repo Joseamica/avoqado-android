@@ -77,6 +77,18 @@ class AvisosDeRepartoTest {
         assertTrue(p.avisos.value.isEmpty())
     }
 
+    /** hz:d97109a2:D7 (Codex r2 #12): «Entendido» borraba también lo que faltaba de otros pedidos. */
+    @Test
+    fun `P1 Entendido sobre un pedido deja los avisos de los demas`() {
+        val p = AvisosDeReparto()
+        val epocaDelIntento = p.epoca()
+        p.publicar(aviso("uno"), epocaDelIntento)
+        p.publicar(aviso("otro"), epocaDelIntento)
+        p.descartar(listOf("uno"))
+        p.publicar(aviso("uno"), epocaDelIntento)
+        assertEquals(listOf("otro"), p.avisos.value.map { it.kdsId })
+    }
+
     @Test
     fun `olvidar todo cierra la puerta a lo que estaba en vuelo aunque fuera un pedido nuevo`() {
         val p = AvisosDeReparto()

@@ -21,7 +21,7 @@ object TextosMerma {
     const val INCLUIDO_EN_PLAN = "Incluido en el Plan {plan}"
 
     const val BUSCAR = "Busca por nombre o SKU"
-    const val ARTICULO = "Artículo"
+    const val ARTICULO = "Producto o insumo"
     const val CAMBIAR = "Cambiar"
     const val CANTIDAD = "Cantidad"
     const val MOTIVO = "Motivo"
@@ -29,7 +29,7 @@ object TextosMerma {
     const val NOTA_OPCIONAL = "Agrega una nota (opcional)"
     const val NOTA_OBLIGATORIA = "Escribe qué pasó (obligatoria con «Otro»)"
     const val REGISTRAR = "Registrar"
-    const val SIN_RESULTADOS = "No encontramos ese artículo."
+    const val SIN_RESULTADOS = "No encontramos ese producto o insumo."
 
     const val NO_REGISTRABLES = "Estos productos no aparecen en la lista de merma:"
     // Lo ya vendido salió del inventario al venderse: mermarlo lo descontaría dos veces (Testarudo, 30-oct).
@@ -46,6 +46,10 @@ object TextosMerma {
     const val SIN_CATALOGO = "Sin catálogo guardado. Conéctate a internet para descargarlo."
     const val SIN_RED = "Sin conexión: la merma se guarda en este aparato y se sube sola."
     const val SIN_SESION = "Inicia sesión para registrar mermas."
+    const val NO_SE_GUARDO = "No se pudo guardar la merma. Vuelve a intentarlo."
+
+    /** Permisos 4e-4 (hz:1c2e2347:D7): lo que dice el teclado del PIN del gerente al abrir el formulario. */
+    const val PIN_AL_ABRIR = "Registrar una merma"
 
     const val AVISO_DE_PLAN =
         "Registrar merma está incluido en el Plan {plan}. Lo que registres se guarda y se sube cuando tu negocio lo active."
@@ -76,11 +80,12 @@ object TextosMerma {
     const val ESTADO_DESCARTADA = "Descartada."
     const val ESTADO_APLICADA = "Sí se había registrado."
     const val CAPTURADA_POR_OTRA = "La capturó otra persona."
-    const val REVISION_UNIDAD = "La unidad del artículo cambió. Descártala y captúrala de nuevo."
-    const val REVISION_ARTICULO = "El artículo ya no existe. Descártala."
+    const val REVISION_UNIDAD = "Su unidad cambió. Descártala y captúrala de nuevo."
+    const val REVISION_ARTICULO = "Ese producto o insumo ya no existe. Descártala."
     const val REVISION_FOLIO = "El servidor ya tiene otra merma con este folio. Descártala y captúrala de nuevo."
     const val REVISION_CANTIDAD = "La cantidad es demasiado grande. Descártala y captúrala de nuevo."
     const val REVISION_PERMISO = "Ya no tienes permiso para registrar mermas. Pídeselo a tu gerente."
+    const val REVISION_AUTORIZACION = "La autorización del gerente ya no sirve. Descártala y regístrala de nuevo con su PIN."
     const val REVISION_OTRA = "El servidor no la aceptó. Descártala y captúrala de nuevo."
 
     const val DESCARTAR = "Descartar"
@@ -137,5 +142,21 @@ object TextosMerma {
         "BOTTLE" to "bot",
         "BAG" to "bolsa",
         "CAN" to "lata",
+        "CASE" to "caja",
+        "JAR" to "frasco",
+        "TON" to "ton",
+        "GALLON" to "gal",
+        "QUART" to "cuarto",
+        "PINT" to "pinta",
+        "METER" to "m",
+        "CENTIMETER" to "cm",
+        "MILLIMETER" to "mm",
+        "INCH" to "pulg",
+        "FOOT" to "pie",
+        "CELSIUS" to "°C",
+        "FAHRENHEIT" to "°F",
+        "MINUTE" to "min",
+        "HOUR" to "h",
+        "DAY" to "día",
     )
 }

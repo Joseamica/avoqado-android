@@ -234,7 +234,7 @@ internal fun PagosDelCobro(
                         verticalArrangement = Arrangement.spacedBy(espacio.xxs),
                     ) {
                         for (item in items) {
-                            RenglonDeImporte("${item.quantity} × ${item.name}", formatMoneyFromCents(item.lineTotal))
+                            RenglonDeImporte(item.weightSummary?.let { "${item.name} · $it" } ?: "${item.quantity} × ${item.name}", formatMoneyFromCents(item.lineTotal))
                         }
                     }
                     HorizontalDivider()
@@ -312,6 +312,8 @@ internal fun SaldoDeMesa(
     saldoDeLaMesaCents: Int? = null,
     textoAccion: String = "Finalizar cobro",
     avisoDeRegistro: String? = null,
+    /** hz:0e17ea18:D2: «Son otros pagos», cuando otro cobró de la cuenta desde que se prepararon estos pagos. */
+    onSonOtrosPagos: (() -> Unit)? = null,
 ) {
     val espacio = AvoqadoTheme.spacing
     // Un destello verde cuando baja, para que se note que el pago agregado ya cuenta.
@@ -348,6 +350,13 @@ internal fun SaldoDeMesa(
             )
         }
         avisoDeRegistro?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        onSonOtrosPagos?.let { alRevisar ->
+            androidx.compose.material3.OutlinedButton(
+                onClick = alRevisar,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).sinTeclasDeClic(LocalEsEscritorio.current),
+                shape = RoundedCornerShape(50),
+            ) { Text("Son otros pagos", style = MaterialTheme.typography.titleSmall) }
+        }
         if (!saldoPorConfirmar) Button(
             onClick = { finalizar?.invoke() },
             enabled = finalizar != null,
@@ -417,7 +426,7 @@ internal fun RevisionDelUltimoPagoDeMesa(
                 }
                 if (saldoPorConfirmar) pago.urlDelReciboDelPago?.let { url ->
                     TextButton(onClick = { abrirRecibo.openUri(url) }, enabled = !sinRed) {
-                        Text("Ver recibo del pago")
+                        Text("Ver ticket del pago")
                     }
                 }
                 if (!registrando) TextButton(onClick = onCambiar) {
@@ -634,7 +643,8 @@ internal fun ModificarPagoPreparadoSheet(
         LaunchedEffect(Unit) { foco.requestFocus() }
         Column(
             Modifier.fillMaxWidth().focusRequester(foco).onPreviewKeyEvent { e ->
-                if (enWindows && e.key == Key.Escape) {
+                if (!enWindows) return@onPreviewKeyEvent false   // ver `montoConTecla`
+                if (e.key == Key.Escape) {
                     if (e.type == KeyEventType.KeyDown) onDismiss()
                     return@onPreviewKeyEvent true
                 }
@@ -769,7 +779,7 @@ internal fun EditorDeMontoMixto(
                 prepararEnLista -> "Quedarían ${formatMoneyFromCents(porPagarCents - montoCents)} por pagar"
                 sinRed -> "Sin conexión: cobra el saldo completo con una sola forma."
                 montoCents > porPagarCents -> "Puedes aplicar hasta ${formatMoneyFromCents(porPagarCents)} a la cuenta."
-                montoCents == porPagarCents -> "Elige el método del último pago para finalizar."
+                montoCents == porPagarCents -> "Elige la forma de pago del último pago para finalizar."
                 montoCents == 0 -> "Ingresa cuánto paga esta persona."
                 else -> "Quedarán ${formatMoneyFromCents(porPagarCents - montoCents)} por pagar"
             }
@@ -998,6 +1008,8 @@ class PagoMixtoVisible(
     val onRegistrarPreparados: (PreparacionDeMesa) -> Unit = {},
     val onVerRegistrado: (String) -> Unit = {},
     val onRegistrarAbono: (PreparacionDeMesa, Long) -> Unit = { _, _ -> },
+    /** hz:0e17ea18:D2: «Son otros pagos», con los pagos de otros que se ven en pantalla. */
+    val onConfirmarPagosDeOtros: (Set<String>) -> Unit = {},
     val efectivoParaPreparar: (Int) -> Int = { it },
     /** Codex v5 #5: lo que se pide en efectivo para la última fila ya preparada, con el reparto del registro. */
     val efectivoDeLaUltimaFila: () -> Int? = { null },

@@ -5,9 +5,22 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
-class RoleManager @Inject constructor(
+class RoleManager internal constructor(
     private val secureStorage: SecureStorage,
+    /**
+     * Varias cajas (hz:de3ca3e4:D1, Task 17): ¿este aparato está en «Ninguna»? Lo lee [canManageCashDrawer]. Las pruebas que construyen
+     * `RoleManager(storage)` no tienen caja: nunca «Ninguna», como hoy.
+     */
+    private val aparatoEnNingunaDe: () -> Boolean,
 ) {
+    /** Para las pruebas (y quien no tiene caja del aparato): el aparato nunca está en «Ninguna». */
+    constructor(secureStorage: SecureStorage) : this(secureStorage, { false })
+
+    /** Hilt y Guice: la caja del aparato sale del almacén de la sucursal de la sesión. */
+    @Inject
+    constructor(secureStorage: SecureStorage, cajas: com.avoqado.pos.cashdrawer.data.CajaDelAparatoStore) :
+        this(secureStorage, { cajas.confirmadaDe(secureStorage.venueId ?: "")?.ninguna == true })
+
     val role: String
         get() = secureStorage.userRole?.uppercase() ?: "VIEWER"
 
@@ -56,35 +69,14 @@ class RoleManager @Inject constructor(
         get() = role in setOf("WAITER", "CASHIER", "MANAGER", "ADMIN", "OWNER", "SUPERADMIN")
 
     /**
-     * Inventario: MANAGER, ADMIN, OWNER, SUPERADMIN
-     *
-     * ⚠️ DIVERGE (decisión de producto NO tomada) — y ojo, esto SÍ se espejó de
-     * `inventory:read` el 2026-08-17 y se revirtió el mismo día, porque encendía
-     * una pestaña entera de la barra para tres roles sin que nadie lo decidiera.
-     *
-     * El permiso existe y el server SÍ se los da, pero por DEPENDENCIA
-     * IMPLÍCITA, no porque alguien se los concediera: `orders:create` y
-     * `orders:update` arrastran `inventory:read`
-     * (`avoqado-server/src/lib/permissions.ts`), para que el POS pueda
-     * CONSULTAR existencias mientras se toma una orden. La tabla real, medida
-     * contra `getEffectiveRolePermissions()`:
-     *
-     * ```
-     *                        VIEWER  HOST  KITCHEN  WAITER  CASHIER  MANAGER+
-     * lista de roles (hoy)     no     no     no       no      no       sí
-     * `inventory:read` real    no     no     SÍ       SÍ      SÍ       sí
-     * ```
-     *
-     * Este gate gobierna TRES cosas —la pestaña INVENTARIO de la barra
-     * (`MainTabsPolicy`), las dos rutas `MainTab.INVENTORY` del `NavGraph`, y la
-     * única puerta a Traslados entre sucursales, que vive dentro de
-     * `InventoryScreen`—, así que espejarlo le abre el módulo de inventario
-     * completo a la cocina y al piso. Puede que sea lo correcto; es una decisión
-     * del founder, no la traducción mecánica de un permiso. Fijado en
-     * `navigation/InventarioTabPermisoTest`.
+     * Inventario (la pestaña, sus rutas del `NavGraph` y Traslados, que vive dentro): la casilla «Entrar a Inventario en el
+     * punto de venta» (`inventory:pos-section`), hz:a3cf9914:D28 (4c). No es `inventory:read`: ése lo arrastran `orders:create`
+     * y `orders:update` para CONSULTAR existencias al tomar una orden, y le abría el módulo a la cocina y al piso (se revirtió
+     * el 17-ago). De fábrica la traen gerente, administrador y dueño, los mismos que entraban; el dueño la da o la quita en
+     * «Roles y permisos». Fijado en `SeccionesDelPosTest` y `navigation/InventarioTabPermisoTest`.
      */
     val canAccessInventory: Boolean
-        get() = role in MANAGER_UP
+        get() = seccion("inventory:pos-section", requiere = listOf("inventory:read"), antes = MANAGER_UP)
 
     /**
      * Registrar merma — espejo EXACTO de `inventory:log-waste`.
@@ -113,47 +105,58 @@ class RoleManager @Inject constructor(
         get() = role in MANAGER_UP
 
     /**
-     * Transactions: CASHIER, MANAGER, ADMIN, OWNER, SUPERADMIN
-     *
-     * ⚠️ DIVERGE (E3): el server da `payments:read` también a WAITER y VIEWER, o
-     * sea que el mesero NO ve sus ventas aunque el server se las serviría.
-     * Espejarlo le daría la pestaña de Transacciones —con TODAS las ventas del
-     * negocio, no sólo las suyas—, y eso es una decisión de producto: el permiso
-     * del server no distingue "las mías" de "las de todos".
+     * «Ventas» (la pestaña TRANSACTIONS, «Ver venta» al terminar un cobro y las ventas pendientes): la casilla «Entrar a Ventas
+     * en el punto de venta» (`payments:pos-section`), hz:a3cf9914:D28 (4c). No es `payments:read`: el servidor se lo da también
+     * al mesero y al observador, y la pestaña enseña TODAS las ventas del negocio. De fábrica la traen cajero, gerente,
+     * administrador y dueño, los mismos que entraban.
      */
     val canAccessTransactions: Boolean
-        get() = role in setOf("CASHIER", "MANAGER", "ADMIN", "OWNER", "SUPERADMIN")
+        get() = seccion("payments:pos-section", requiere = listOf("payments:read"), antes = CAJERO_UP)
 
     /**
-     * «Crear producto» desde el cobro: piso gerencial (MANAGER+) Y `tpv-products:write`, el permiso que el SERVIDOR pide en
-     * `POST /mobile/venues/:venueId/products` (`mobile.routes.ts`).
+     * «Crear producto» desde el cobro: `tpv-products:write`, el permiso que el SERVIDOR pide en
+     * `POST /mobile/venues/:venueId/products` (`mobile.routes.ts`). hz:a3cf9914:D28 (4c) quitó el piso gerencial: lo que
+     * el dueño marca es lo que el POS hace (el editor del panel obliga `menu:read` con él). Sin lista, por puesto (MANAGER+).
      *
      * hz:5fad4f26:D3 (1-dic-2026): decidía sólo por PUESTO, así que un gerente al que el dueño le apagó el permiso en
      * «Roles y permisos» seguía viendo el mosaico. El permiso sólo QUITA: el piso por puesto se conserva a propósito
      * (Codex r1): abrirle esto a un cajero con un conjunto a la medida lo deja ante un formulario que pide categorías
-     * (`menu:read`) y ante listas que dejó en memoria quien salió con «Cambiar usuario». Con la lista de fábrica la
-     * tabla por puesto queda igual (`ArticulosPorPermisoTest`).
+     * (`menu:read`) y ante listas que dejó en memoria quien salió con «Cambiar usuario». Desde 4c ese piso sólo queda con
+     * la lista de antes ([articulos]). Con la lista de fábrica la tabla por puesto queda igual (`ArticulosPorPermisoTest`).
      */
     val canCreateProducts: Boolean
-        get() = role in MANAGER_UP && tieneAlgunoVigente(listOf("tpv-products:write"))
+        get() = articulos(listOf("tpv-products:write"))
 
     /**
      * La fila «Artículos» de «Más»: piso gerencial (MANAGER+) Y poder cambiar ALGO de lo que vive ahí dentro — los
      * mismos permisos que el SERVIDOR pide en `/mobile/venues/:venueId/…` para productos, categorías, modificadores,
      * descuentos, cupones y paquetes de créditos ([PERMISOS_DE_ARTICULOS]). Leer no basta: es una pantalla de edición.
      *
-     * Antes colgaba de `canCreateProducts` (sólo por puesto). El permiso sólo QUITA; no le abre la fila a nadie nuevo.
+     * Antes colgaba de `canCreateProducts` (sólo por puesto). Desde 4c decide el permiso, sin piso ([articulos]).
      */
     val canAccessArticles: Boolean
-        get() = role in MANAGER_UP && tieneAlgunoVigente(PERMISOS_DE_ARTICULOS)
+        get() = articulos(PERMISOS_DE_ARTICULOS)
 
     /**
      * Un botón de DENTRO de «Artículos» («+», «Editar», «Eliminar»…): el mismo piso gerencial que la fila Y el permiso
      * exacto que el SERVIDOR pide en esa llamada (`AccionDeArticulos`). hz:5fad4f26:D4: la pantalla los ofrecía todos y
-     * el 403 llegaba al confirmar. El permiso sólo QUITA.
+     * el 403 llegaba al confirmar. Desde 4c decide el permiso, sin piso ([articulos]).
      */
     fun puedeEnArticulos(permiso: String): Boolean =
-        role in MANAGER_UP && tieneAlgunoVigente(listOf(permiso))
+        articulos(listOf(permiso))
+
+    /**
+     * Artículos (hz:a3cf9914:D28, 4c, Codex r1 #6): con la lista del SERVIDOR de 4c decide el permiso, sin el piso de gerente.
+     * Con una lista de antes ([SecureStorage.listaConSecciones] en false: el SERVIDOR todavía no se publica, o la app arrancó
+     * sin red con la lista vieja) decide como antes de 4c, piso de gerente Y el permiso, para que nadie gane un botón al
+     * actualizar la app antes que el SERVIDOR (lo mismo que hacen las secciones con [seccion]).
+     */
+    private fun articulos(permisos: List<String>): Boolean =
+        if (!secureStorage.listaConSecciones) {
+            role in MANAGER_UP && tieneAlgunoVigente(permisos)
+        } else {
+            porLista(permisos, antes = MANAGER_UP)
+        }
 
     /**
      * ¿Trae alguno de [permisos]? Sin lista (sesión anterior al campo) devuelve `true`: quien llama ya aplicó su piso
@@ -166,6 +169,30 @@ class RoleManager @Inject constructor(
             permisos.any { hasVenuePermission(it) }
         }
 
+    /** ¿Trae alguno de [permisos]? Sin lista (sesión anterior al campo) decide el puesto, con [antes]. */
+    private fun porLista(permisos: List<String>, antes: Set<String>): Boolean =
+        if (secureStorage.venuePermissions.isEmpty() && !secureStorage.listaDePermisosVigente) {
+            role in antes
+        } else {
+            permisos.any { hasVenuePermission(it) }
+        }
+
+    /**
+     * hz:a3cf9914:D28 (4c): una sección del POS se abre con su casilla «Entrar a … en el punto de venta». Una lista guardada por
+     * la app de antes no la trae aunque nadie la haya quitado: sin [SecureStorage.listaConSecciones] decide el puesto que
+     * entraba antes ([antes]), igual que hasta hoy.
+     *
+     * Con la casilla no basta: también pide [requiere], lo que la sección usa (la dependencia que el editor del panel enseña).
+     * Un conjunto de permisos no obliga dependencias, y sin ellas la sección abría vacía o, en «Caja», abría la caja en el
+     * aparato y el SERVIDOR la rechazaba al sincronizar (Codex 4c r2 #1 y #8).
+     */
+    private fun seccion(casilla: String, requiere: List<String>, antes: Set<String>): Boolean =
+        if (!secureStorage.listaConSecciones) {
+            role in antes
+        } else {
+            porLista(listOf(casilla), antes) && requiere.all { porLista(listOf(it), antes) }
+        }
+
     /**
      * Los atajos al panel web marcados «sólo para quien administra» (`EnElPanelWeb.soloAdministradores`): suscripción,
      * datos fiscales… Siguen por PUESTO a propósito: no son catálogo y el panel web tiene sus propios candados. Antes
@@ -175,17 +202,26 @@ class RoleManager @Inject constructor(
         get() = role in MANAGER_UP
 
     /**
-     * Manage customers (create/edit): MANAGER, ADMIN, OWNER, SUPERADMIN
-     *
-     * ⚠️ DIVERGE (E4): este gate MEZCLA dos permisos que el server ya separó.
-     * Desde 2026-08-16 WAITER, CASHIER y HOST tienen `customers:create` a
-     * propósito ("sin esto la venta queda anónima"), pero editar/borrar sigue en
-     * MANAGER+. El arreglo correcto es PARTIRLO en `canCreateCustomers`
-     * (`customers:create`) y `canEditCustomers` (`customers:update`) y repartir
-     * los 4 sitios que hoy lo usan — cambio de significado, no mecánico.
+     * «Crear cliente» en «Clientes» y en el cobro: `customers:create`, el permiso que el SERVIDOR pide al dar de alta un cliente.
+     * hz:a3cf9914:D28 (4c, founder 15-dic «A»): lo que el dueño marca es lo que el POS hace. De fábrica lo traen mesero, cajero,
+     * recepción y de gerente para arriba («sin esto la venta queda anónima», 16-ago); antes la pantalla se lo escondía a los
+     * tres primeros aunque el SERVIDOR los dejaba. Sin lista (sesión anterior al campo), por puesto como antes (MANAGER+).
+     * Editar es [canEditCustomers] (`customers:update`); vender o usar membresías, [canVenderPaquetes] y [canUsarPaquetes].
      */
     val canManageCustomers: Boolean
-        get() = role in setOf("MANAGER", "ADMIN", "OWNER", "SUPERADMIN")
+        get() = porLista(listOf("customers:create"), antes = MANAGER_UP)
+
+    /**
+     * «Vender paquete» en la ficha del cliente: `creditPacks:sell`, lo que pide `POST /mobile/.../credit-packs/:packId/sell`.
+     * hz:1c2e2347:D2: de fábrica lo traen mesero y cajero (founder, 16-ago: «el mostrador vende y canjea paquetes»); antes la app
+     * lo dejaba sólo a gerente para arriba. Sin lista (sesión anterior al campo), por puesto como antes (MANAGER+).
+     */
+    val canVenderPaquetes: Boolean
+        get() = porLista(listOf("creditPacks:sell"), antes = MANAGER_UP)
+
+    /** «Usar» una clase o sesión ya pagada de la ficha del cliente: `creditPacks:redeem` (`POST /mobile/.../credit-balances/:id/redeem`). */
+    val canUsarPaquetes: Boolean
+        get() = porLista(listOf("creditPacks:redeem"), antes = MANAGER_UP)
 
     /**
      * Editar cliente — espejo de `customers:update` (`PUT /mobile/venues/:id/customers/:customerId`, 26-oct-2026).
@@ -208,6 +244,10 @@ class RoleManager @Inject constructor(
      */
     val canViewCustomers: Boolean
         get() = hasVenuePermission("customers:read", fallbackRoles = FLOOR)
+
+    /** Agregar productos a una cuenta que ya existe: `orders:create`, el que pide el SERVIDOR en esa ruta. */
+    val canAddToOrders: Boolean
+        get() = hasVenuePermission("orders:create", fallbackRoles = FLOOR)
 
     /** «Pedidos en línea» (bandeja y vigilante): `orders:read`, nombre EXACTO del servidor. Con o sin plan (R14). */
     val canReadOnlineOrders: Boolean
@@ -368,7 +408,8 @@ class RoleManager @Inject constructor(
         get() = role in MANAGER_UP
 
     /**
-     * Cash-drawer ops (open/close/pay-in-out): CASHIER, MANAGER, ADMIN, OWNER, SUPERADMIN
+     * Cash-drawer ops (open/close/pay-in-out): CASHIER, MANAGER, ADMIN, OWNER, SUPERADMIN, y el aparato NO está en «Ninguna»
+     * (varias cajas, Task 17: en «Ninguna» no hay caja que operar; la puerta del cobro ya deja pasar antes de mirar esto).
      *
      * ⚠️ DIVERGE (E5): el server gobierna el cajón con `payments:create` (abrir,
      * ingreso, retiro, cerrar) y `payments:read` (ver) — y el WAITER tiene los
@@ -378,7 +419,23 @@ class RoleManager @Inject constructor(
      * es dinero. Decisión del founder.
      */
     val canManageCashDrawer: Boolean
-        get() = role in setOf("CASHIER", "MANAGER", "ADMIN", "OWNER", "SUPERADMIN")
+        get() = puedeOperarCajon && !aparatoEnNinguna
+
+    /**
+     * Quien opera el cajón, sin mirar la caja del aparato (lo de [canManageCashDrawer] antes de varias cajas). Lo usa «Más»
+     * para dejar «Caja» a la vista en «Ninguna» mientras quede abierta la caja que se abrió antes de pasar a «Ninguna».
+     * hz:a3cf9914:D28 (4c): la casilla «Usar Caja y Cierre del día en el punto de venta» (`cash-drawer:pos-section`), que
+     * también decide «Abrir caja» desde el cobro. De fábrica: cajero, gerente, administrador y dueño, los que entraban.
+     */
+    val puedeOperarCajon: Boolean
+        get() = seccion("cash-drawer:pos-section", requiere = listOf("payments:read", "payments:create"), antes = CAJERO_UP)
+
+    /**
+     * Varias cajas (hz:de3ca3e4:D1, Task 17): el aparato está en «Ninguna» (no lleva caja). Ahí no hay «Caja» en «Más» ni «Abrir caja»;
+     * la puerta del cobro deja pasar sin mirar [canManageCashDrawer]. Si no se puede leer, como hoy: no está en «Ninguna».
+     */
+    val aparatoEnNinguna: Boolean
+        get() = runCatching { aparatoEnNingunaDe() }.getOrDefault(false)
 
     /**
      * Pantalla de cocina — espejo EXACTO de `orders:update`, el permiso de las rutas que la OPERAN (LISTO, deshacer,
@@ -452,6 +509,25 @@ class RoleManager @Inject constructor(
         get() = hasVenuePermission("cash-machine:configure", fallbackRoles = MANAGER_UP)
 
     /**
+     * Cambiar el modo de ESTA caja (Mostrador, Mesas, Citas) directo: «cambiar los ajustes de esta terminal» (`tpv-terminal:settings`; de
+     * fábrica administrador y dueño). Sin él, `CambioDeModo` pide el PIN de gerente o dice a quién pedírselo (hz:66afeac5, Tanda B).
+     */
+    val canChangeDeviceMode: Boolean
+        get() = if (secureStorage.venuePermissions.isEmpty() && !secureStorage.listaDePermisosVigente) {
+            role in ADMIN_UP // sin lista (sesión o SERVIDOR viejos): el respaldo por puesto de siempre
+        } else {
+            // Una lista VIGENTE y vacía (membresía dada de baja con la sesión viva) es un «no», como `tieneAlgunoVigente` (Codex b5 #3).
+            hasVenuePermission(com.avoqado.pos.settings.domain.PERMISO_CAMBIAR_MODO)
+        }
+
+    /**
+     * Varias cajas (hz:de3ca3e4:D1): administrar las cajas de la sucursal y cambiar de caja a un aparato (`cash-registers:manage`; de
+     * fábrica gerente, admin y dueño). Espejo por nombre EXACTO del SERVIDOR; el juez sigue siendo él. Lo usan «Más» y la puerta.
+     */
+    val canManageCashRegisters: Boolean
+        get() = hasVenuePermission("cash-registers:manage", fallbackRoles = MANAGER_UP)
+
+    /**
      * D2: aplicar un descuento a la cuenta (`discounts:apply`; de fábrica mesero, cajero y gerente para arriba). Lo pide el descuento
      * que el negocio le asignó al cliente: sin él, el carrito avisa y pide el PIN de un gerente. El juez sigue siendo el SERVIDOR.
      */
@@ -465,9 +541,17 @@ class RoleManager @Inject constructor(
     val canApproveDiscounts: Boolean
         get() = hasVenuePermission("tpv-orders:discount", fallbackRoles = MANAGER_UP)
 
-    /** Membership tiles are optional and must not trigger a forbidden request. */
+    /** Membership tiles are optional and must not trigger a forbidden request. Sin lista guardada: no (abre la VENTA; Codex r2 de D3). */
     val canReadCreditPacks: Boolean
         get() = hasVenuePermission("creditPacks:read")
+
+    /**
+     * Sólo VER el saldo de membresías de una clienta (ficha y carrito): `creditPacks:read` (`GET /mobile/.../credit-balance`). Sin
+     * lista (sesión anterior al campo) decide el puesto que lo trae de fábrica en el SERVIDOR: mesero, cajero y de gerente para
+     * arriba (hz:b81d3c03:D3, Codex r1 #1). No abre ninguna venta: para vender sigue [canReadCreditPacks] + [canVenderPaquetes].
+     */
+    val canVerSaldoDePaquetes: Boolean
+        get() = porLista(listOf("creditPacks:read"), antes = setOf("WAITER", "CASHIER") + MANAGER_UP)
 
     /**
      * hz:5fad4f26:D7: leer el menú — espejo EXACTO de `menu:read`, lo que el SERVIDOR pide en `GET /mobile/venues/:venueId/products`
@@ -493,10 +577,13 @@ class RoleManager @Inject constructor(
     val canViewInventoryTransfers: Boolean
         get() = hasVenuePermission("inventory-transfers:read", fallbackRoles = MANAGER_UP)
 
-    /** Decidir traslados — aprobar/rechazar/despachar/recibir/cancelar
-     *  — espejo de `inventory-transfers:approve`. */
+    /** Aprobar o rechazar traslados — espejo de `inventory-transfers:approve`. */
     val canDecideInventoryTransfers: Boolean
         get() = hasVenuePermission("inventory-transfers:approve", fallbackRoles = MANAGER_UP)
+
+    /** hz:def4cf7a:D2: un botón del detalle del traslado, con el permiso exacto de su ruta (`transferActionPermission`). */
+    fun canDoInventoryTransfer(permission: String): Boolean =
+        hasVenuePermission(permission, fallbackRoles = MANAGER_UP)
 
     // MARK: - PIN de autorización de gerente
 
@@ -518,6 +605,8 @@ class RoleManager @Inject constructor(
         val GIFT_CARDS_PISO = setOf("CASHIER", "MANAGER", "ADMIN", "OWNER", "SUPERADMIN")
         /** El respaldo histórico de todo lo administrativo. */
         val MANAGER_UP = setOf("MANAGER", "ADMIN", "OWNER", "SUPERADMIN")
+        /** Quienes entraban a Transacciones y Caja antes de 4c. */
+        val CAJERO_UP = setOf("CASHIER", "MANAGER", "ADMIN", "OWNER", "SUPERADMIN")
 
         /** Lo que deja cambiar algo desde «Artículos» (ver [canAccessArticles]). */
         val PERMISOS_DE_ARTICULOS = listOf(

@@ -1,7 +1,9 @@
 package com.avoqado.pos.pos.presentation.scanner
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
+import android.hardware.camera2.CameraManager
 import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -16,6 +18,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -47,11 +50,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -60,10 +58,32 @@ import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.avoqado.pos.designsystem.components.PrimaryButton
+import com.avoqado.pos.designsystem.components.mandaAlSoltarEnter
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.common.InputImage
 import java.util.concurrent.Executors
+
+/** Cómo abre el escáner: con el lector integrado de Sunmi (cámara apagada), con la cámara, o sin cámara (Ajustes › Escáner). */
+internal enum class ArranqueDelEscaner { CAMARA, LECTOR_INTEGRADO, MANUAL }
+
+internal fun arranqueDelEscaner(
+    lectorIntegrado: Boolean,
+    escanerConCamara: Boolean,
+    hayCamara: Boolean = true,
+): ArranqueDelEscaner = when {
+    lectorIntegrado -> ArranqueDelEscaner.LECTOR_INTEGRADO
+    escanerConCamara && hayCamara -> ArranqueDelEscaner.CAMARA
+    else -> ArranqueDelEscaner.MANUAL
+}
+
+/**
+ * ¿Este aparato tiene cámara? La Sunmi D3 no, y el escáner le pedía el permiso y dejaba el fondo en negro (hz:f28a005c:D7). Sólo es
+ * «no» si el aparato no la declara Y Android no ve ninguna: una cámara USB conectada cuenta, y ante la duda se queda como siempre.
+ */
+fun hayCamara(context: Context): Boolean =
+    context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY) ||
+        runCatching { context.getSystemService(CameraManager::class.java).cameraIdList.isNotEmpty() }.getOrDefault(true)
 
 @OptIn(ExperimentalGetImage::class)
 @Composable
@@ -93,7 +113,11 @@ fun BarcodeScannerView(
             ) == PackageManager.PERMISSION_GRANTED,
         )
     }
-    var usarCamara by remember { mutableStateOf(!lectorIntegrado) }
+    val escanerConCamara = com.avoqado.pos.settings.domain.LocalAjustesDelAparato.current.escanerConCamara
+    val tieneCamara = remember { hayCamara(context) }
+    var usarCamara by remember {
+        mutableStateOf(arranqueDelEscaner(lectorIntegrado, escanerConCamara, tieneCamara) == ArranqueDelEscaner.CAMARA)
+    }
     var hasScanned by remember { mutableStateOf(false) }
     var manualCode by remember { mutableStateOf("") }
 
@@ -124,7 +148,7 @@ fun BarcodeScannerView(
 
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         if (!usarCamara) {
-            LectorListo(onUsarCamara = { usarCamara = true }, onDismiss = onDismiss)
+            LectorListo(onUsarCamara = { usarCamara = true }.takeIf { tieneCamara }, onDismiss = onDismiss, conBotonNaranja = lectorIntegrado)
         } else if (hasCameraPermission) {
             // Camera preview with barcode analysis
             val cameraExecutor = remember { Executors.newSingleThreadExecutor() }
@@ -336,25 +360,25 @@ fun BarcodeScannerView(
                 .padding(AvoqadoTheme.spacing.lg),
             verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.md),
         ) {
-            Text(
-                text = manualTitle,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = manualTitle,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                // Ajustes › Escáner con la cámara apagado: la salida a la cámara, junto al título: el teclado ni el poco alto la
+                // tapan (Codex código r1 #3 y r2 #4).
+                if (!usarCamara && !lectorIntegrado && tieneCamara) {
+                    androidx.compose.material3.TextButton(onClick = { usarCamara = true }) { Text("Usar cámara") }
+                }
+            }
             OutlinedTextField(
                 value = manualCode,
                 onValueChange = { manualCode = it },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .onPreviewKeyEvent { event ->
-                        val isSubmitKey = event.key == Key.Enter || event.key == Key.Tab
-                        if (isSubmitKey && event.type == KeyEventType.KeyUp) {
-                            submitCode(manualCode)
-                            true
-                        } else {
-                            false
-                        }
-                    },
+                    .mandaAlSoltarEnter { submitCode(manualCode) },
                 label = { Text(manualLabel) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
@@ -369,9 +393,13 @@ fun BarcodeScannerView(
     }
 }
 
-/** Cámara apagada: el lector integrado lee con el botón naranja y el código llega por el aviso de Sunmi. */
+/**
+ * Cámara apagada: con lector integrado, lee con el botón naranja y el código llega por el aviso de Sunmi. Sin él (Ajustes › Escáner
+ * con la cámara apagado, o un aparato sin cámara), sólo la X: la entrada de arriba recibe la pistola o el teclado y, si hay
+ * cámara, trae «Usar cámara».
+ */
 @Composable
-private fun LectorListo(onUsarCamara: () -> Unit, onDismiss: () -> Unit) {
+private fun LectorListo(onUsarCamara: (() -> Unit)?, onDismiss: () -> Unit, conBotonNaranja: Boolean) {
     Box(modifier = Modifier.fillMaxSize()) {
         Box(
             modifier = Modifier
@@ -398,18 +426,20 @@ private fun LectorListo(onUsarCamara: () -> Unit, onDismiss: () -> Unit) {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.lg),
         ) {
-            Icon(
-                Icons.Outlined.QrCodeScanner,
-                contentDescription = null,
-                tint = Color.White,
-                modifier = Modifier.size(64.dp),
-            )
-            Text(
-                text = "Apunta a la etiqueta y aprieta el botón naranja",
-                style = MaterialTheme.typography.titleMedium,
-                color = Color.White,
-            )
-            PrimaryButton(text = "Usar cámara", onClick = onUsarCamara)
+            if (conBotonNaranja) {
+                Icon(
+                    Icons.Outlined.QrCodeScanner,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(64.dp),
+                )
+                Text(
+                    text = "Apunta a la etiqueta y aprieta el botón naranja",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White,
+                )
+                onUsarCamara?.let { PrimaryButton(text = "Usar cámara", onClick = it) }
+            }
         }
     }
 }

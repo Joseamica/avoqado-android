@@ -92,6 +92,27 @@ data class GatewayHeartbeatResult(
     val printersUpdated: Int = 0,
 )
 
+/** PUT mobile/venues/{venueId}/kitchen-pending — la lista COMPLETA de comandas que este aparato debe; vacía = ya no debe nada. */
+@Serializable
+data class ComandasPendientesRequest(val deviceId: String, val rev: Long, val stations: List<EstacionQueDebe>)
+
+@Serializable
+data class EstacionQueDebe(val station: String, val total: Int, val cause: String?, val tickets: List<ComandaQueFalta>)
+
+/** [ageSeconds]: hace cuánto falló. La hora la calcula el SERVIDOR: un aparato con el reloj mal puesto no miente. */
+@Serializable
+data class ComandaQueFalta(val orderNumber: String, val place: String?, val ageSeconds: Long, val items: List<RenglonQueFalta>)
+
+@Serializable
+data class RenglonQueFalta(val name: String, val quantity: Int)
+
+@Serializable
+data class ComandasPendientesResponse(val success: Boolean = true, val data: ComandasPendientesResult = ComandasPendientesResult())
+
+/** `accepted = false`: el SERVIDOR ya tenía una lista más nueva de este aparato, la [rev]. */
+@Serializable
+data class ComandasPendientesResult(val accepted: Boolean = false, val rev: Long = 0)
+
 /**
  * POST mobile/venues/{venueId}/printers/{printerId}/observed — «la impresora que se encuentra sola».
  * `previousAddress` es la dirección que la tablet tenía del servidor: el servidor sólo la cambia si sigue siendo ésa.

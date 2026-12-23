@@ -271,12 +271,21 @@ class CorteTicketBuilderTest {
      */
     @Test
     fun `si el server contesta que no hubo cobros el ticket no habla de conexion`() {
-        val t = papel(tenders = emptyList())
+        val t = papel(tenders = emptyList(), events = eventos.filterNot { it.type == CashDrawerEventType.CASH_SALE.name })
         assertTrue("dice lo que de verdad pasó", t.contains("No hubo cobros en este corte"))
         assertFalse("y NO culpa a la conexión", t.contains("No se pudo consultar"))
         assertFalse("ni al desconectarse", t.contains("Sin conexión"))
         // El servidor SÍ contestó, así que el resumen es total, no sólo del efectivo.
         assertFalse("el resumen no es parcial", t.contains("(EFECTIVO)"))
+    }
+
+    /** hz:bac4f430:D9: con una venta en efectivo en el corte que todavía no sube, el [] del servidor no es «No hubo cobros». */
+    @Test
+    fun `con efectivo en el corte una lista vacia del server no dice que no hubo cobros`() {
+        val t = papel(tenders = emptyList())
+        assertFalse(t.contains("No hubo cobros en este corte"))
+        assertTrue(t.contains("No se pudo consultar el desglose"))
+        assertTrue(t.contains("(EFECTIVO)"))
     }
 
     // MARK: - Higiene del ticket
@@ -436,8 +445,8 @@ class CorteTicketBuilderTest {
 
         assertTrue("debe existir su propio renglón", t.contains("Reembolsos en efectivo"))
         assertTrue("con su importe", t.contains("$25.00"))
-        // El egreso de $10.00 de los eventos base sigue en "Egresos", sin el reembolso.
-        assertTrue("los otros egresos siguen aparte", t.contains("Egresos"))
+        // El retiro de $10.00 de los eventos base sigue en "Retiros de efectivo", sin el reembolso.
+        assertTrue("los otros retiros siguen aparte", t.contains("Retiros de efectivo"))
     }
 
     @Test

@@ -8,6 +8,8 @@ import com.avoqado.pos.loyalty.data.ScannedCustomer
 import com.avoqado.pos.loyalty.data.TarjetaSinLeer
 import com.avoqado.pos.loyalty.data.WalletScanRepository
 import com.avoqado.pos.loyalty.data.WalletScanResponse
+import com.avoqado.pos.loyalty.data.avisoDelPremio
+import com.avoqado.pos.loyalty.data.tituloDelPremio
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -130,5 +132,55 @@ class WalletScanRepositoryTest {
             assertTrue(motivo.name, "al cliente a mano desde el carrito" in motivo.aviso)
         }
         assertTrue("cuando vuelva la red" in TarjetaSinLeer.SIN_RED.aviso)
+    }
+
+    /** Fase 2 (hz:ca384958:D3): esta caja entiende los combos; sin la marca el SERVIDOR no se los enseña. */
+    @Test
+    fun `el escaneo manda acceptsComboRewards`() = runBlocking {
+        val pedido = io.mockk.slot<com.avoqado.pos.loyalty.data.WalletScanRequest>()
+        coEvery { api.scanWalletPass(any(), capture(pedido)) } returns encontrada
+        repo.escanear(pase)
+        assertTrue(pedido.captured.acceptsComboRewards)
+        val cuerpo = kotlinx.serialization.json.Json { encodeDefaults = true }
+            .encodeToString(com.avoqado.pos.loyalty.data.WalletScanRequest.serializer(), pedido.captured)
+        assertTrue(cuerpo, cuerpo.contains("\"acceptsComboRewards\":true"))
+    }
+
+    // ── hz:797e1cc9:D2: en «Cobrar», el premio también al elegir a la clienta por nombre. Se lee al tocarlo. ──
+
+    @Test
+    fun `P1 por nombre se lee la tarjeta de esa clienta, y la caja declara que entiende combos`() = runBlocking {
+        coEvery { api.tarjetaParaCobrar("venue-1", "c1", true) } returns encontrada
+        assertEquals(LecturaDeTarjeta.Leida(encontrada), repo.leerPorCliente("c1"))
+    }
+
+    @Test
+    fun `P1 por nombre sin red es sin conexion y cualquier otro fallo es no se pudo leer`() = runBlocking {
+        coEvery { api.tarjetaParaCobrar(any(), any(), any()) } throws UnknownHostException("api.avoqado.io")
+        assertEquals(LecturaDeTarjeta.SinLeer(TarjetaSinLeer.SIN_RED), repo.leerPorCliente("c1"))
+        for (codigo in listOf(403, 404, 500)) { // 404: un SERVIDOR viejo, sin la ruta
+            coEvery { api.tarjetaParaCobrar(any(), any(), any()) } throws http(codigo)
+            assertEquals("$codigo", LecturaDeTarjeta.SinLeer(TarjetaSinLeer.FALLO), repo.leerPorCliente("c1"))
+        }
+        coEvery { api.tarjetaParaCobrar(any(), any(), any()) } returns WalletScanResponse(found = false)
+        assertEquals(LecturaDeTarjeta.SinLeer(TarjetaSinLeer.NO_ENCONTRADA), repo.leerPorCliente("c1"))
+    }
+
+    @Test
+    fun `P1 con el servidor mudo la lectura por nombre se rinde a los 10 s`() = kotlinx.coroutines.test.runTest {
+        coEvery { api.tarjetaParaCobrar(any(), any(), any()) } coAnswers { kotlinx.coroutines.awaitCancellation() }
+        assertEquals(LecturaDeTarjeta.SinLeer(TarjetaSinLeer.SIN_RED), repo.leerPorCliente("c1"))
+        assertEquals(10_000L, testScheduler.currentTime)
+    }
+
+    @Test
+    fun `P1 el aviso del premio dice que la venta sigue igual y no manda a elegir a quien ya esta elegida`() {
+        for (motivo in TarjetaSinLeer.entries) {
+            assertTrue(motivo.name, "La venta sigue igual" in motivo.avisoDelPremio)
+            assertFalse(motivo.name, "a mano" in motivo.avisoDelPremio)
+        }
+        assertEquals("Sin conexión", TarjetaSinLeer.SIN_RED.tituloDelPremio)
+        assertTrue("necesita internet" in TarjetaSinLeer.SIN_RED.avisoDelPremio)
+        assertEquals("No se pudo leer su premio", TarjetaSinLeer.FALLO.tituloDelPremio)
     }
 }

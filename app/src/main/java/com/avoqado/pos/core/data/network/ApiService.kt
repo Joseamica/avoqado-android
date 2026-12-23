@@ -108,6 +108,14 @@ interface ApiService {
         @Body request: com.avoqado.pos.loyalty.data.WalletScanRequest,
     ): com.avoqado.pos.loyalty.data.WalletScanResponse
 
+    /** hz:797e1cc9:D2: lo mismo que el escaneo, de una clienta que la caja ya eligió por nombre (sin su nombre: la caja lo tiene). */
+    @GET("mobile/venues/{venueId}/customers/{customerId}/stamp-card/checkout")
+    suspend fun tarjetaParaCobrar(
+        @Path("venueId") venueId: String,
+        @Path("customerId") customerId: String,
+        @Query("acceptsComboRewards") acceptsComboRewards: Boolean,
+    ): com.avoqado.pos.loyalty.data.WalletScanResponse
+
     // MARK: - Products
 
     @GET("dashboard/venues/{venueId}/products")
@@ -294,6 +302,16 @@ interface ApiService {
         @Body request: SyncPrintJobsRequest,
     ): SyncPrintJobsResponse // { success, data: { upserted, errors, newlyFailed, registered } }
 
+    /** hz:ffa5d034:D3: la lista completa de comandas que este aparato debe. De FONDO: un 403 no abre el diálogo ni pide PIN, y su 500 no
+     * pone toda la caja «Sin conexión». */
+    @Headers("${com.avoqado.pos.core.data.network.ForbiddenInterceptor.BACKGROUND_HEADER}: 1")
+    @PUT("mobile/venues/{venueId}/kitchen-pending")
+    suspend fun reportarComandasPendientes(
+        @Path("venueId") venueId: String,
+        @Body request: com.avoqado.pos.printing.routing.ComandasPendientesRequest,
+        @retrofit2.http.Tag cola: com.avoqado.pos.core.data.network.ColaConReloj = com.avoqado.pos.core.data.network.ColaConReloj,
+    ): com.avoqado.pos.printing.routing.ComandasPendientesResponse
+
     /** La tablet encontró una impresora de red en otra dirección (DHCP) o aprendió su identidad. */
     @POST("mobile/venues/{venueId}/printers/{printerId}/observed")
     suspend fun reportarImpresoraObservada(
@@ -331,6 +349,14 @@ interface ApiService {
     ): Any
 
     // MARK: - Offline-first sync (Corte B/D)
+
+    // hz:ffa5d034:D6: la pregunta sola el reintento de comandas, así que un 403 no abre el PIN de gerente.
+    @Headers("X-Avoqado-Background: 1")
+    @POST("mobile/venues/{venueId}/comandas/canceladas")
+    suspend fun comandasCanceladas(
+        @Path("venueId") venueId: String,
+        @Body request: com.avoqado.pos.printing.data.ComandasCanceladasRequest,
+    ): com.avoqado.pos.printing.data.ComandasCanceladasResponse
 
     // Corre sola al reconectar: su rechazo va a cuarentena, no a un diálogo
     // encima de la pantalla del mesero.
@@ -415,6 +441,7 @@ interface ApiService {
     ): com.avoqado.pos.tables.data.SimpleSuccessResponse
 
     // "Asignar" (TABLE_SERVICE) — reassigns the OPEN check to another waiter.
+    @Headers("${RendirseRapido.HEADER}: 1") // hz:95925cb6:D16: sin respuesta, rápido a la cola (en lote, las demás ni esperan)
     @POST("mobile/venues/{venueId}/orders/{orderId}/assign")
     suspend fun assignOrder(
         @Path("venueId") venueId: String,
@@ -499,6 +526,14 @@ interface ApiService {
         @Body request: com.avoqado.pos.tables.data.ApplyOrderDiscountRequest,
     ): com.avoqado.pos.tables.data.SimpleSuccessResponse
 
+    // hz:9520ac8a:D2: el cupón (por su código) en la cuenta de MESAS. Sólo en línea: el SERVIDOR lo valida y aparta su uso.
+    @POST("mobile/venues/{venueId}/orders/{orderId}/discounts/coupon")
+    suspend fun applyOrderCoupon(
+        @Path("venueId") venueId: String,
+        @Path("orderId") orderId: String,
+        @Body request: com.avoqado.pos.tables.data.ApplyOrderCouponRequest,
+    ): com.avoqado.pos.tables.data.SimpleSuccessResponse
+
     // 7133e3: «Descuento manual» (% o fijo) de la cuenta de MESAS, con su llave anti-duplicado.
     @POST("mobile/venues/{venueId}/orders/{orderId}/discounts/manual")
     suspend fun applyManualOrderDiscount(
@@ -515,6 +550,7 @@ interface ApiService {
     ): com.avoqado.pos.tables.data.SimpleSuccessResponse
 
     // "Cortesía en la cuenta" (TABLE_SERVICE) — comps EVERY line with one reason.
+    @Headers("${RendirseRapido.HEADER}: 1") // hz:95925cb6:D16: sin respuesta, rápido a la cola (en lote, las demás ni esperan)
     @POST("mobile/venues/{venueId}/orders/{orderId}/comp")
     suspend fun compWholeOrder(
         @Path("venueId") venueId: String,
@@ -529,7 +565,7 @@ interface ApiService {
         @Path("venueId") venueId: String,
         @Path("orderId") orderId: String,
         @Body request: com.avoqado.pos.tables.data.OrderDetailsRequest,
-    ): com.avoqado.pos.tables.data.SimpleSuccessResponse
+    ): com.avoqado.pos.tables.data.OrderDetailsResponse
 
     // "Dar de cortesía" (TABLE_SERVICE) — comps one line with a required reason.
     @POST("mobile/venues/{venueId}/orders/{orderId}/items/{itemId}/comp")
@@ -552,10 +588,90 @@ interface ApiService {
 
     // "Anular cuenta" (TABLE_SERVICE) — cancels the open order with a required
     // reason; the server releases the bound table (Square's void-check flow).
+    @Headers("${RendirseRapido.HEADER}: 1") // hz:95925cb6:D16: sin respuesta, rápido a la cola (en lote, las demás ni esperan)
     @retrofit2.http.HTTP(method = "DELETE", path = "mobile/venues/{venueId}/orders/{orderId}", hasBody = true)
     suspend fun cancelOrder(
         @Path("venueId") venueId: String,
         @Path("orderId") orderId: String,
         @Body request: com.avoqado.pos.tables.data.CancelOrderRequest,
     ): com.avoqado.pos.tables.data.SimpleSuccessResponse
+
+    /**
+     * La misma anulación SIN la marca: la cuenta de tarjetas de regalo no tiene cola y, si se rinde, dice «la cuenta no se canceló». Con el
+     * plazo corto lo diría de una que sí se canceló y tardó más de 10 s en contestar (hz:95925cb6:D16, Codex r1 #4).
+     */
+    @retrofit2.http.HTTP(method = "DELETE", path = "mobile/venues/{venueId}/orders/{orderId}", hasBody = true)
+    suspend fun cancelOrderEsperando(
+        @Path("venueId") venueId: String,
+        @Path("orderId") orderId: String,
+        @Body request: com.avoqado.pos.tables.data.CancelOrderRequest,
+        /** Permisos 4e-2 (hz:1c2e2347:D7): con el PIN del gerente, su 403 vuelve como respuesta (sin el teclado viejo). null = no viaja. */
+        @retrofit2.http.Header(ForbiddenInterceptor.LOCAL_ERROR_HEADER) errorLocal: String? = null,
+        /** La sesión de quien pidió el PIN: si entró otra persona antes de salir, el interceptor no la manda. */
+        @retrofit2.http.Tag sello: SelloDePeticion? = null,
+    ): com.avoqado.pos.tables.data.CancelacionDeCuenta
+
+    // MARK: - Huella (hz:45c542ef:D1)
+    // Las siete rutas presentan su propio error (`X-Avoqado-Local-Error`): un 403 vuelve como respuesta y la página pide la autorización
+    // del gerente; nunca un teclado por su cuenta. El secreto de la caja va en `X-Dactilar-Caja` en todas menos al activar (todavía
+    // no lo tiene). Un nulo omite el encabezado. Todas devuelven la respuesta cruda: `DactilarRepository` la lee.
+
+    @Headers("X-Avoqado-Local-Error: 1")
+    @POST("mobile/venues/{venueId}/dactilar/caja")
+    suspend fun activarCajaDactilar(
+        @Path("venueId") venueId: String,
+        @retrofit2.http.Header(ForbiddenInterceptor.PERMISSION_OVERRIDE_HEADER) override: String?,
+    ): retrofit2.Response<com.avoqado.pos.dactilar.CajaActivada>
+
+    @Headers("X-Avoqado-Local-Error: 1")
+    @GET("mobile/venues/{venueId}/dactilar/permiso")
+    suspend fun permisoDactilar(
+        @Path("venueId") venueId: String,
+        @retrofit2.http.Header(com.avoqado.pos.dactilar.DactilarRepository.ENCABEZADO_CAJA) secreto: String?,
+        @Query("staffVenueId") staffVenueId: String,
+    ): retrofit2.Response<com.avoqado.pos.dactilar.PermisoDeHuella>
+
+    @Headers("X-Avoqado-Local-Error: 1")
+    @POST("mobile/venues/{venueId}/dactilar/altas")
+    suspend fun empezarAltaDactilar(
+        @Path("venueId") venueId: String,
+        @retrofit2.http.Header(com.avoqado.pos.dactilar.DactilarRepository.ENCABEZADO_CAJA) secreto: String?,
+        @retrofit2.http.Header(ForbiddenInterceptor.PERMISSION_OVERRIDE_HEADER) override: String?,
+        @Body body: com.avoqado.pos.dactilar.EmpezarAltaBody,
+    ): retrofit2.Response<com.avoqado.pos.dactilar.AltaEmpezada>
+
+    @Headers("X-Avoqado-Local-Error: 1")
+    @POST("mobile/venues/{venueId}/dactilar/altas/guardar")
+    suspend fun guardarAltaDactilar(
+        @Path("venueId") venueId: String,
+        @retrofit2.http.Header(com.avoqado.pos.dactilar.DactilarRepository.ENCABEZADO_CAJA) secreto: String?,
+        @Body body: com.avoqado.pos.dactilar.GuardarAltaBody,
+    ): retrofit2.Response<com.avoqado.pos.dactilar.AltaGuardada>
+
+    @Headers("X-Avoqado-Local-Error: 1")
+    @GET("mobile/venues/{venueId}/dactilar")
+    suspend fun huellasDactilares(
+        @Path("venueId") venueId: String,
+        @retrofit2.http.Header(com.avoqado.pos.dactilar.DactilarRepository.ENCABEZADO_CAJA) secreto: String?,
+        @Query("version") version: Int,
+    ): retrofit2.Response<com.avoqado.pos.dactilar.ListaDeHuellas>
+
+    @Headers("X-Avoqado-Local-Error: 1")
+    @GET("mobile/venues/{venueId}/dactilar/personas")
+    suspend fun personasDactilares(
+        @Path("venueId") venueId: String,
+        @retrofit2.http.Header(com.avoqado.pos.dactilar.DactilarRepository.ENCABEZADO_CAJA) secreto: String?,
+        @Query("buscar") buscar: String?,
+        @Query("pagina") pagina: Int,
+    ): retrofit2.Response<com.avoqado.pos.dactilar.PaginaDePersonas>
+
+    @Headers("X-Avoqado-Local-Error: 1")
+    @retrofit2.http.DELETE("mobile/venues/{venueId}/dactilar/{staffVenueId}")
+    suspend fun quitarDactilar(
+        @Path("venueId") venueId: String,
+        @Path("staffVenueId") staffVenueId: String,
+        @Query("revision") revision: String,
+        @retrofit2.http.Header(com.avoqado.pos.dactilar.DactilarRepository.ENCABEZADO_CAJA) secreto: String?,
+        @retrofit2.http.Header(ForbiddenInterceptor.PERMISSION_OVERRIDE_HEADER) override: String?,
+    ): retrofit2.Response<com.avoqado.pos.dactilar.Quitada>
 }

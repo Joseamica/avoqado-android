@@ -32,7 +32,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.CloudOff
-import androidx.compose.material3.AlertDialog
+import com.avoqado.pos.designsystem.components.AvoqadoAlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -90,9 +90,11 @@ import com.avoqado.pos.kds.domain.EstadoDeCasilla
 import com.avoqado.pos.kds.domain.KDSOrder
 import com.avoqado.pos.kds.domain.MotivoSoloApagar
 import com.avoqado.pos.kds.domain.TextosDeCocina
+import com.avoqado.pos.kds.domain.enEsperaDeLiberar
 import com.avoqado.pos.kds.domain.etiquetaDeEstacion
 import com.avoqado.pos.kds.domain.idsParaMarcarTodas
 import com.avoqado.pos.kds.domain.puedeApagar
+import com.avoqado.pos.kds.domain.seTerminaAqui
 import com.avoqado.pos.printing.routing.PrintConfig
 import com.avoqado.pos.printing.routing.PrinterInfo
 import com.avoqado.pos.printing.routing.StationInfo
@@ -337,8 +339,8 @@ fun KDSScreen(
         AvoqadoDialog(
             title = TextosDeCocina.terminarTitulo(c),
             onDismiss = cerrar,
-            description = TextosDeCocina.TERMINAR_DETALLE +
-                (if (porLiberar.isEmpty()) "" else "\n\n" + TextosDeCocina.cajaTieneQueLiberar(porLiberar)),
+            description = if (seTerminaAqui(c, sinConexion)) TextosDeCocina.terminarTardeDetalle(enEsperaDeLiberar(c))
+                else TextosDeCocina.TERMINAR_DETALLE + (if (porLiberar.isEmpty()) "" else "\n\n" + TextosDeCocina.cajaTieneQueLiberar(porLiberar)),
             actionButton = {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
                     OutlinedButton(onClick = cerrar, modifier = Modifier.weight(1f).heightIn(min = AvoqadoTheme.dimensions.buttonLarge)) {
@@ -358,7 +360,7 @@ fun KDSScreen(
     // MARK: - ¿Cuánto frenar?
     pausando?.let { canal ->
         val cerrar = { pausando = null }
-        AlertDialog(
+        AvoqadoAlertDialog(
             onDismissRequest = cerrar,
             title = { Text("Frenar el reparto") },
             text = {

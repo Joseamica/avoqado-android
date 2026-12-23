@@ -138,6 +138,16 @@ fun WaitlistScreen(
         }
     }
 
+    state.avisoAlQuitar?.let { aviso ->
+        com.avoqado.pos.designsystem.components.AvoqadoDialog(
+            title = "No se pudo quitar",
+            description = aviso,
+            onDismiss = viewModel::descartarAvisoAlQuitar,
+            actionButton = { PrimaryButton(text = "Entendido", onClick = viewModel::descartarAvisoAlQuitar, fullWidth = true) },
+            content = {},
+        )
+    }
+
     if (showAdd) {
         AddWaitlistSheet(
             customers = customers,

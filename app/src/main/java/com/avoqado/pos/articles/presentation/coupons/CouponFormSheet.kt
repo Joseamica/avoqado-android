@@ -1,5 +1,6 @@
 package com.avoqado.pos.articles.presentation.coupons
 
+import com.avoqado.pos.designsystem.components.AvoqadoExposedDropdownMenu
 import androidx.compose.foundation.layout.Arrangement
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
@@ -92,7 +93,9 @@ fun CouponFormSheet(
     val isEditing = coupon != null
 
     val selectedDiscount = remember(discounts, selectedDiscountId) {
-        discounts.firstOrNull { it.id == selectedDiscountId }
+        // hz:9520ac8a:D4 · B (Codex B r1 #5): el descuento de un cupón que ya existe viaja con él. El premio de referidos ya no está en la
+        // lista (para no crearle cupones nuevos), y sin esto el editor de su cupón salía con «Descuento» en blanco.
+        discounts.firstOrNull { it.id == selectedDiscountId } ?: coupon?.discount?.takeIf { it.id == selectedDiscountId }
     }
 
     // D7 (Codex r2): si llega el «no» de los descuentos con la hoja abierta, un cupón NUEVO no se queda con el id que había
@@ -118,7 +121,7 @@ fun CouponFormSheet(
     }
 
     AvoqadoFullScreenModal(
-        title = if (isEditing) "Editar cupon" else "Nuevo cupon",
+        title = if (isEditing) "Editar cupón" else "Nuevo cupón",
         onDismiss = onDismiss,
         primaryActionText = if (isEditing) "Guardar" else "Crear",
         onPrimaryAction = {
@@ -164,12 +167,14 @@ fun CouponFormSheet(
                 )
                 OutlinedTextField(
                     value = code,
-                    onValueChange = { code = it.uppercase() },
+                    // hz:9520ac8a:D5: sin `uppercase()` aquí (se come letras). El teclado escribe en mayúsculas y se envía así.
+                    onValueChange = { code = it },
                     label = { Text("Código") },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.Characters,
+                        autoCorrectEnabled = false,
                     ),
                     isError = code.isBlank(),
                 )
@@ -207,7 +212,7 @@ fun CouponFormSheet(
                             .fillMaxWidth(),
                         isError = selectedDiscountId.isBlank(),
                     )
-                    ExposedDropdownMenu(
+                    AvoqadoExposedDropdownMenu(
                         expanded = discountMenuExpanded,
                         onDismissRequest = { discountMenuExpanded = false },
                     ) {

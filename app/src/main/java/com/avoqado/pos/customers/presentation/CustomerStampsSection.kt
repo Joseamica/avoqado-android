@@ -6,8 +6,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -23,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.avoqado.pos.customers.data.ResultadoDeAjuste
@@ -80,7 +86,16 @@ fun CustomerStampsSection(
                             Text(e.tarjeta.rewardLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
-                    if (e.puedeAjustar) TextButton(onClick = viewModel::abrirAjuste) { Text("Ajustar sellos") }
+                    // hz:a3cf9914:D28: sin el permiso y con el PIN de gerente prendido, con candado: al tocar pide el PIN.
+                    if (e.puedeAjustar || e.ajusteConPin) {
+                        TextButton(onClick = viewModel::abrirAjuste) {
+                            if (e.ajusteConPin) {
+                                Icon(Icons.Outlined.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(AvoqadoTheme.spacing.xxs))
+                            }
+                            Text("Ajustar sellos")
+                        }
+                    }
                 }
             }
         }
@@ -113,7 +128,7 @@ fun CustomerStampsSection(
                 resultado = resultado,
                 guardando = guardando,
                 onEditar = viewModel::limpiarResultado,
-                onDismiss = { viewModel.cerrarAjuste(); viewModel.limpiarResultado() },
+                onDismiss = viewModel::descartarAjuste,
                 onGuardar = viewModel::guardarAjuste,
             )
         }
@@ -153,13 +168,25 @@ private fun AjustarSellosDialog(
         title = "Ajustar sellos",
         onDismiss = onDismiss,
         actionButton = {
-            PrimaryButton(
-                text = "Guardar",
-                // W4: sin red Guardar sigue vivo; al volver la red se reintenta sin tener que editar.
-                enabled = validoTotal && validoMotivo && !guardando,
-                fullWidth = true,
-                onClick = { onGuardar(total!!, motivo.trim()) },
-            )
+            Column {
+                PrimaryButton(
+                    text = "Guardar",
+                    // W4: sin red Guardar sigue vivo; al volver la red se reintenta sin tener que editar.
+                    enabled = validoTotal && validoMotivo,
+                    isLoading = guardando,
+                    fullWidth = true,
+                    onClick = { onGuardar(total!!, motivo.trim()) },
+                )
+                // hz:a3cf9914:D28: cancelaron el teclado (o el PIN renovado no sirvió): gris, sin rojo, y Guardar lo vuelve a pedir.
+                if (resultado == ResultadoDeAjuste.SinAutorizar) {
+                    Text(
+                        "Se necesita autorización",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = AvoqadoTheme.spacing.sm),
+                    )
+                }
+            }
         },
     ) {
         Column {
@@ -190,6 +217,14 @@ private fun AjustarSellosDialog(
             Text("Motivo", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
             Spacer(Modifier.height(AvoqadoTheme.spacing.xs))
             AvoqadoPillTextField(value = motivo, onValueChange = { motivo = it.take(500); onEditar() }, placeholder = "Ej. Migración de sellos")
+            if (resultado == ResultadoDeAjuste.SinConfirmar) {
+                Text(
+                    "No se pudo confirmar si se guardó. Toca «Guardar» otra vez: no se suma dos veces.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = AvoqadoTheme.spacing.sm),
+                )
+            }
             if (sinRed) {
                 Text(TEXTO_SIN_RED, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = AvoqadoTheme.spacing.sm))
             }

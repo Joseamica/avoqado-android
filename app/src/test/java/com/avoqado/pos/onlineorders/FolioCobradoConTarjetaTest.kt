@@ -232,6 +232,18 @@ class FolioCobradoConTarjetaTest {
     }
 
     @Test
+    fun `D5 r7-10 adopting a tray charge while the disk rejects the positive still writes its marker`() {
+        cobroEnviado("req-1", "f1")
+        every { secureStorage.persistCobroQueSiPaso(any(), any(), any(), any()) } returns false
+        servicio.aplicarDesenlaceTardio("req-1", CardChargeOutcome.Charged("pay-1"))
+
+        servicio.adoptarCobro("req-1") // the flow that sent it applies it as its own payment
+
+        assertEquals("f1", marcas.marcas().single().orderId)
+        assertTrue(PendientesDeTarjeta.leer(pendientes).isEmpty())
+    }
+
+    @Test
     fun `a card charge that did not come from the tray leaves no marker`() {
         pendientes = PendientesDeTarjeta.agregar(
             null, "req-9", "venta-9", """{"requestId":"req-9","venueId":"$venue","orderId":"venta-9","amountCents":500,"creadoEn":${System.currentTimeMillis()}}""",

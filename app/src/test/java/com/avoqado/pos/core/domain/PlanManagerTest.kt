@@ -468,6 +468,64 @@ class PlanManagerTest {
         assertNull(vieja.planNames)
     }
 
+    // MARK: - Planes libres B3 (hz:e5b93316:D6): con una oferta v2, el SERVIDOR manda el plan de cada función por id
+    // (`planFeaturePlans`, "NONE" = ninguno) y el nombre de cada plan (`planLadder`). La etiqueta del candado los usa.
+
+    private val escaleraV2 = listOf(
+        PlanDeLaEscalera(id = "FREE", nombre = "Gratis"),
+        PlanDeLaEscalera(id = "BASICO_2", nombre = "Básico"),
+        PlanDeLaEscalera(id = "PRO", nombre = "Pro"),
+        PlanDeLaEscalera(id = "PREMIUM", nombre = "Premium"),
+    )
+
+    @Test fun `con planes libres la etiqueta nombra el plan nuevo que trae la funcion`() {
+        every { secureStorage.planSnapshot } returns PlanSnapshot(
+            tier = "FREE",
+            planFeatureTiers = mapOf("RESERVATIONS" to "PRO", "CFDI" to "PREMIUM"),
+            planNames = mapOf("FREE" to "Gratis", "PRO" to "Pro", "PREMIUM" to "Premium"),
+            planLadder = escaleraV2,
+            planFeaturePlans = mapOf("RESERVATIONS" to "BASICO_2", "CFDI" to "NONE"),
+        )
+        assertEquals("Básico", planManager.requiredTierLabel("RESERVATIONS"))
+        assertEquals(PlanManager.NINGUN_PLAN, planManager.requiredTierLabel("CFDI"))
+        // Lo que la lista de planes libres no menciona sigue como hoy.
+        assertEquals("Premium", planManager.requiredTierLabel("INVENTORY_TRACKING"))
+        assertNull(planManager.requiredTierLabel("ORDERS"))
+    }
+
+    @Test fun `un plan que no esta en la escalera o sin nombre cae a la etiqueta de hoy`() {
+        every { secureStorage.planSnapshot } returns PlanSnapshot(
+            tier = "FREE",
+            planLadder = escaleraV2 + PlanDeLaEscalera(id = "SIN_NOMBRE", nombre = "  "),
+            planFeaturePlans = mapOf("RESERVATIONS" to "OTRO_7", "CFDI" to "SIN_NOMBRE"),
+        )
+        assertEquals("Pro", planManager.requiredTierLabel("RESERVATIONS"))
+        assertEquals("Premium", planManager.requiredTierLabel("CFDI"))
+    }
+
+    // Codex b3 r2 #2: «Cobrar» memoriza el candado de Promociones; la revisión de la foto es su llave para no quedarse con el plan viejo.
+    @Test fun `la revision del plan es la de la foto guardada`() {
+        every { secureStorage.revisionDelPlan } returnsMany listOf(3, 4)
+        assertEquals(3, planManager.revision)
+        assertEquals(4, planManager.revision)
+    }
+
+    @Test fun `la foto lee el plan nuevo como lo manda el SERVIDOR y una vieja sin el`() {
+        val json = Json { ignoreUnknownKeys = true }
+        // El JSON literal de `getVenuePlanInfo` (A7) con una v2 vigente. Un `rango` fuera de `Int` no la tumba (Codex b3 r1 #3).
+        val delServidor = json.decodeFromString<PlanSnapshot>(
+            """{"tier":"FREE","accessSchemaVersion":1,"accessObservedAt":"2026-12-20T18:00:00.000Z","grantedFeatureCodes":[],"planId":"FREE","planName":"Gratis","planLadder":[{"id":"FREE","nombre":"Gratis","rango":0},{"id":"BASICO_2","nombre":"Básico","rango":99999999999}],"planFeaturePlans":{"RESERVATIONS":"BASICO_2"}}""",
+        )
+        assertEquals("FREE", delServidor.planId)
+        assertEquals("Gratis", delServidor.planName)
+        assertEquals(listOf(escaleraV2[0], escaleraV2[1]), delServidor.planLadder)
+        assertEquals(mapOf("RESERVATIONS" to "BASICO_2"), delServidor.planFeaturePlans)
+        assertEquals(delServidor, json.decodeFromString<PlanSnapshot>(json.encodeToString(delServidor)))
+        val vieja = json.decodeFromString<PlanSnapshot>("""{"tier":"PRO","grandfathered":false,"exempt":false}""")
+        assertNull(vieja.planLadder)
+        assertNull(vieja.planFeaturePlans)
+    }
+
     /**
      * Candado estructural: TODO código que la app consulta al plan tiene que estar en el mapa.
      * Un código que falte no truena — `hasFeature` lo deja pasar en cualquier plan (así se

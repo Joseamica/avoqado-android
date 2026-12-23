@@ -12,6 +12,7 @@ import com.avoqado.pos.onlineorders.domain.OnlineOrder
 import com.avoqado.pos.onlineorders.domain.OnlineOrderItem
 import com.avoqado.pos.onlineorders.domain.OnlineOrderModifier
 import com.avoqado.pos.onlineorders.domain.OnlineOrderStatus
+import com.avoqado.pos.onlineorders.domain.ConfirmacionDeComanda
 import com.avoqado.pos.onlineorders.domain.ReclamoDeImpresion
 import com.avoqado.pos.printing.data.EstadoDeComanda
 import com.avoqado.pos.printing.routing.CategoryRoute
@@ -204,7 +205,7 @@ class ImpresionDePedidoEnLineaTest {
         val despacho = Despacho()
         armar(despacho).imprimirSiToca(pedido(), "dev-1")
         assertEquals("Para recoger", despacho.tipo)
-        assertFalse(despacho.tipo!!.contains("Delivery", ignoreCase = true))
+        assertFalse(despacho.tipo!!.contains("Delivery", ignoreCase = true) || despacho.tipo!!.contains("domicilio", ignoreCase = true))
         // Lo que el cliente pidió llega a la comanda con su cantidad, notas y modificadores.
         val r = armar(despacho)
         r.imprimirSiToca(
@@ -241,6 +242,28 @@ class ImpresionDePedidoEnLineaTest {
         assertEquals(setOf("Flan"), planes["postres"])
         // Un producto de otra categoría y uno SIN ids (servidor viejo) caen en la estación por defecto.
         assertEquals(setOf("Taco", "Viejo"), planes["cocina"])
+    }
+
+    private fun paquete() = OnlineOrderItem(null, null, "5 clases", 1, null, emptyList(), creditPackId = "pack-1")
+
+    @Test
+    fun `D7 a class pack never goes to the kitchen, the rest of the order does`() = runTest {
+        coEvery { repo.reclamarComanda(any(), any()) } returns ReclamoDeImpresion(true)
+        coEvery { repo.confirmPrint(any(), any()) } returns true
+        val despacho = Despacho()
+        armar(despacho).imprimirSiToca(pedido(listOf(paquete(), renglon("Taco", 2))), "dev-1")
+        assertEquals(listOf("Taco"), despacho.lineas.map { it.productName })
+        val otra = Despacho()
+        armar(otra).reimprimir(pedido(listOf(paquete(), renglon("Taco", 2))))
+        assertEquals(listOf("Taco"), otra.lineas.map { it.productName })
+    }
+
+    @Test
+    fun `D7 an order with only class packs neither claims nor prints`() = runTest {
+        val despacho = Despacho()
+        assertEquals(ResultadoImpresion.NoSalio, armar(despacho).imprimirSiToca(pedido(listOf(paquete())), "dev-1"))
+        assertEquals(0, despacho.llamadas)
+        coVerify(exactly = 0) { repo.reclamarComanda(any(), any()) }
     }
 
     @Test
@@ -638,5 +661,105 @@ class ImpresionDePedidoEnLineaTest {
         assertEquals(listOf("Ana", "5512345678"), cobrar.filterNot { it.contains("Cobrar al recoger") })
         val pagado = encabezadoDeComanda(pedido().copy(paymentStatus = "PAID", remainingCents = 0))
         assertTrue(pagado.single { it.contains("Pagado") }.startsWith(MARCA_NEGRITA_ENCABEZADO))
+    }
+
+    // MARK: - Permisos 4e-1 (hz:1c2e2347:D7): el PIN con que se aceptó también saca la comanda
+
+    private var personaEnSesion: String? = "persona-1"
+
+    private fun armarConPersona() = ImpresionDePedidoEnLinea(
+        repositorio = repo,
+        hayImpresoraDeCocina = { true },
+        venueId = { "v1" },
+        despachar = { _, _, _, _, _, _ -> EstadoDeComanda.Salio },
+        reloj = { ahora },
+        personaEnSesion = { personaEnSesion },
+    )
+
+    @Test
+    fun `P1 el PIN recordado de quien esta en la sesion reclama y confirma y se olvida al confirmar`() = runTest {
+        coEvery { repo.reclamarComanda("p1", "dev-1", "tok") } returns ReclamoDeImpresion(true)
+        coEvery { repo.confirmarComanda("p1", "dev-1", "tok") } returns ConfirmacionDeComanda.CONFIRMADA
+        coEvery { repo.reclamarComanda("p1", "dev-1", null) } returns ReclamoDeImpresion(false)
+        val sut = armarConPersona()
+        sut.recordarAutorizacionDeComanda("p1", "persona-1", "tok")
+        assertEquals(ResultadoImpresion.Impresa, sut.imprimirSiToca(pedido(), "dev-1"))
+        // Ya confirmada: el siguiente intento va sin el token, con los permisos propios de hoy.
+        assertEquals(ResultadoImpresion.OtroAparato, sut.imprimirSiToca(pedido(), "dev-1"))
+        coVerify(exactly = 1) { repo.reclamarComanda("p1", "dev-1", "tok") }
+        coVerify(exactly = 1) { repo.reclamarComanda("p1", "dev-1", null) }
+        coVerify(exactly = 0) { repo.confirmPrint(any(), any(), any()) }
+    }
+
+    @Test
+    fun `P1 con otra persona en la sesion la comanda sale sin el PIN de la anterior`() = runTest {
+        coEvery { repo.reclamarComanda("p1", "dev-1", null) } returns ReclamoDeImpresion(true)
+        coEvery { repo.confirmPrint("p1", "dev-1", null) } returns true
+        val sut = armarConPersona()
+        sut.recordarAutorizacionDeComanda("p1", "persona-1", "tok")
+        personaEnSesion = "persona-2"
+        assertEquals(ResultadoImpresion.Impresa, sut.imprimirSiToca(pedido(), "dev-1"))
+        personaEnSesion = null
+        assertEquals(ResultadoImpresion.Impresa, sut.imprimirSiToca(pedido(), "dev-1"))
+        coVerify(exactly = 0) { repo.reclamarComanda(any(), any(), "tok") }
+        coVerify(exactly = 0) { repo.confirmarComanda(any(), any(), any()) }
+    }
+
+    @Test
+    fun `P1 si cambia la persona entre el reclamo y la confirmacion la confirmacion va sin el PIN de la anterior`() = runTest {
+        coEvery { repo.reclamarComanda("p1", "dev-1", "tok") } returns ReclamoDeImpresion(true)
+        coEvery { repo.confirmPrint("p1", "dev-1", null) } returns true
+        val sut = ImpresionDePedidoEnLinea(
+            repositorio = repo,
+            hayImpresoraDeCocina = { true },
+            venueId = { "v1" },
+            // Cambio de usuario a media impresión: ya reclamó con el PIN de persona-1, pero al confirmar manda persona-2.
+            despachar = { _, _, _, _, _, _ -> personaEnSesion = "persona-2"; EstadoDeComanda.Salio },
+            reloj = { ahora },
+            personaEnSesion = { personaEnSesion },
+        )
+        sut.recordarAutorizacionDeComanda("p1", "persona-1", "tok")
+        assertEquals(ResultadoImpresion.Impresa, sut.imprimirSiToca(pedido(), "dev-1"))
+        coVerify(exactly = 1) { repo.confirmPrint("p1", "dev-1", null) }
+        coVerify(exactly = 0) { repo.confirmarComanda(any(), any(), any()) }
+    }
+
+    @Test
+    fun `P1 el PIN que ya no sirve al reclamar se olvida y el siguiente intento va sin el`() = runTest {
+        coEvery { repo.reclamarComanda("p1", "dev-1", "tok") } returns ReclamoDeImpresion(false, pinNoSirve = true)
+        coEvery { repo.reclamarComanda("p1", "dev-1", null) } returns ReclamoDeImpresion(false)
+        val sut = armarConPersona()
+        sut.recordarAutorizacionDeComanda("p1", "persona-1", "tok")
+        assertEquals(ResultadoImpresion.OtroAparato, sut.imprimirSiToca(pedido(), "dev-1"))
+        assertEquals(ResultadoImpresion.OtroAparato, sut.imprimirSiToca(pedido(), "dev-1"))
+        coVerify(exactly = 1) { repo.reclamarComanda("p1", "dev-1", "tok") }
+        coVerify(exactly = 1) { repo.reclamarComanda("p1", "dev-1", null) }
+    }
+
+    @Test
+    fun `P1 el PIN que ya no sirve al confirmar se olvida`() = runTest {
+        coEvery { repo.reclamarComanda("p1", "dev-1", "tok") } returns ReclamoDeImpresion(true)
+        coEvery { repo.confirmarComanda("p1", "dev-1", "tok") } returns ConfirmacionDeComanda.PIN_NO_SIRVE
+        coEvery { repo.reclamarComanda("p1", "dev-1", null) } returns ReclamoDeImpresion(false)
+        val sut = armarConPersona()
+        sut.recordarAutorizacionDeComanda("p1", "persona-1", "tok")
+        assertEquals(ResultadoImpresion.Impresa, sut.imprimirSiToca(pedido(), "dev-1"))
+        sut.imprimirSiToca(pedido(), "dev-1")
+        coVerify(exactly = 1) { repo.reclamarComanda("p1", "dev-1", "tok") }
+        coVerify(exactly = 1) { repo.reclamarComanda("p1", "dev-1", null) }
+    }
+
+    @Test
+    fun `P1 una falla de red al reclamar o al confirmar conserva el PIN para el siguiente intento`() = runTest {
+        // El reclamo sin respuesta (red o 5xx) llega como no reclamado, sin la marca del PIN.
+        coEvery { repo.reclamarComanda("p1", "dev-1", "tok") } returnsMany listOf(ReclamoDeImpresion(false), ReclamoDeImpresion(true), ReclamoDeImpresion(true))
+        coEvery { repo.confirmarComanda("p1", "dev-1", "tok") } returnsMany listOf(ConfirmacionDeComanda.SIN_CONFIRMAR, ConfirmacionDeComanda.CONFIRMADA)
+        val sut = armarConPersona()
+        sut.recordarAutorizacionDeComanda("p1", "persona-1", "tok")
+        assertEquals(ResultadoImpresion.OtroAparato, sut.imprimirSiToca(pedido(), "dev-1"))
+        assertEquals(ResultadoImpresion.Impresa, sut.imprimirSiToca(pedido(), "dev-1"))
+        assertEquals(ResultadoImpresion.Impresa, sut.imprimirSiToca(pedido(), "dev-1"))
+        coVerify(exactly = 3) { repo.reclamarComanda("p1", "dev-1", "tok") }
+        coVerify(exactly = 0) { repo.reclamarComanda("p1", "dev-1", null) }
     }
 }

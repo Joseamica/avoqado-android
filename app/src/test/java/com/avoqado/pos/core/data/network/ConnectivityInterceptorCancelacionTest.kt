@@ -61,4 +61,32 @@ class ConnectivityInterceptorCancelacionTest {
         assertThrows(IOException::class.java) { llamada.execute() }
         verify(exactly = 1) { monitor.reportServerError() }
     }
+
+    // ── hz:83064746:D4: una entrega de paquete que SIEMPRE da 500 dejaba a toda la caja «Sin conexión», con el efectivo sin subir. ──
+
+    private fun contesta(codigo: Int, deUnaCola: Boolean) {
+        server.enqueue(MockResponse().setResponseCode(codigo))
+        val p = peticion().newBuilder().apply { if (deUnaCola) tag(ColaConReloj::class.java, ColaConReloj) }.build()
+        cliente().newCall(p).execute().close()
+    }
+
+    @Test fun `D4 el 500 de una cola con reloj propio no apaga a toda la caja si el servidor esta sano`() {
+        io.mockk.coEvery { monitor.elServidorContestaEn(any(), any(), prenderLaBandera = false) } returns true
+        contesta(500, deUnaCola = true)
+        verify(exactly = 0) { monitor.reportServerError() }
+    }
+
+    /** Codex r1 #2: con la base del SERVIDOR caída ese 500 sí es de todos; ignorarlo gastaba intentos del efectivo en cola. */
+    @Test fun `D4 el 500 de esa cola con el servidor enfermo si apaga la bandera`() {
+        io.mockk.coEvery { monitor.elServidorContestaEn(any(), any(), any()) } returns false
+        contesta(500, deUnaCola = true)
+        verify(exactly = 1) { monitor.reportServerError() }
+    }
+
+    @Test fun `D4 un 503 de esa cola y un 500 de cualquier otra peticion si cuentan`() {
+        contesta(503, deUnaCola = true)
+        verify(exactly = 1) { monitor.reportServerError() }
+        contesta(500, deUnaCola = false)
+        verify(exactly = 2) { monitor.reportServerError() }
+    }
 }
