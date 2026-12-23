@@ -25,6 +25,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.LocalOffer
 import com.avoqado.pos.designsystem.components.AvoqadoAlertDialog
+import com.avoqado.pos.designsystem.components.AvoqadoDialog
+import com.avoqado.pos.designsystem.components.PrimaryButton
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -99,6 +101,7 @@ fun ProductListView(viewModel: ArticlesViewModel) {
     // Quick-add inline state
     var quickAddName by remember { mutableStateOf("") }
     var quickAddPrice by remember { mutableStateOf("") }
+    var avisoDePrecio by remember { mutableStateOf<String?>(null) }
 
     val detailProduct = if (showCreateForm) null else editingProduct
 
@@ -227,6 +230,10 @@ fun ProductListView(viewModel: ArticlesViewModel) {
                         onPriceChange = { quickAddPrice = it },
                         onSubmit = {
                             if (quickAddName.isNotBlank()) {
+                                avisoDeImporte("precio", quickAddPrice)?.let {
+                                    avisoDePrecio = it
+                                    return@QuickAddRow
+                                }
                                 val nombre = quickAddName
                                 val precio = quickAddPrice
                                 viewModel.createProduct(
@@ -289,6 +296,16 @@ fun ProductListView(viewModel: ArticlesViewModel) {
                 }
             }
         }
+    }
+
+    avisoDePrecio?.let { aviso ->
+        AvoqadoDialog(
+            title = "No se pudo guardar",
+            description = aviso,
+            onDismiss = { avisoDePrecio = null },
+            actionButton = { PrimaryButton(text = "Entendido", onClick = { avisoDePrecio = null }) },
+            content = {},
+        )
     }
 
     // MARK: - Delete confirmation dialog

@@ -56,6 +56,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.avoqado.pos.articles.presentation.products.avisoDeImporte
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.pos.data.ProductsRepository
 import com.avoqado.pos.pos.data.model.CreateProductRequest
@@ -170,6 +171,10 @@ fun CreateProductView(
                     onClick = {
                         if (!puedeCrear()) {
                             createError = AccionDeArticulos.CREAR_PRODUCTO.motivo
+                            return@Button
+                        }
+                        avisoDeImporte("precio", price)?.let {
+                            createError = it
                             return@Button
                         }
                         val priceDouble = price.toDoubleOrNull() ?: return@Button
