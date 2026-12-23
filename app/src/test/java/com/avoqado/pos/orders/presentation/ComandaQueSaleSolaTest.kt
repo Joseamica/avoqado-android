@@ -14,6 +14,7 @@ import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.orders.data.model.OrderDetail
+import com.avoqado.pos.payment.presentation.AgregarProductosViewModel
 import com.avoqado.pos.payment.presentation.CobroDeCuentaViewModel
 import io.mockk.every
 import io.mockk.mockk
@@ -52,12 +53,18 @@ class ComandaQueSaleSolaTest {
             every { conectado } returns MutableStateFlow(true)
             every { servidor } returns MutableStateFlow(true)
         }
-        // El detalle pide las acciones de la cuenta con hiltViewModel(key): aquí ya está puesto, sin Hilt.
+        val agregar = mockk<AgregarProductosViewModel>(relaxed = true) {
+            every { estado } returns MutableStateFlow(AgregarProductosViewModel.Estado())
+            every { agregado } returns MutableStateFlow(null)
+        }
+        // El detalle pide las acciones de la cuenta con hiltViewModel(): aquí ya están puestas, sin Hilt.
         val dueno = object : ViewModelStoreOwner { override val viewModelStore = ViewModelStore() }
-        ViewModelProvider(dueno, object : ViewModelProvider.Factory {
+        val puestos = ViewModelProvider(dueno, object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
-            override fun <T : ViewModel> create(modelClass: Class<T>): T = cobro as T
-        })["cuenta-e1", CobroDeCuentaViewModel::class.java]
+            override fun <T : ViewModel> create(modelClass: Class<T>): T = (if (modelClass == AgregarProductosViewModel::class.java) agregar else cobro) as T
+        })
+        puestos["cuenta-e1", CobroDeCuentaViewModel::class.java]
+        puestos[AgregarProductosViewModel::class.java]
         rule.setContent {
             CompositionLocalProvider(LocalViewModelStoreOwner provides dueno) {
                 AvoqadoTheme(darkTheme = true) {
