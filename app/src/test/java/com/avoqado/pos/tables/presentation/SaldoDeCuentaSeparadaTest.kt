@@ -3,7 +3,9 @@ package com.avoqado.pos.tables.presentation
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.core.data.local.database.SyncIntentEntity.Companion.STATUS_REJECTED
 import com.avoqado.pos.core.data.sync.SyncAck
+import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.core.domain.printing.ComandaDispatcher
+import com.avoqado.pos.sync.presentation.QuarantineViewModel
 import com.avoqado.pos.tables.data.Aplicado
 import com.avoqado.pos.tables.data.CuentaDeOrigen
 import com.avoqado.pos.tables.data.OpenCheckSummary
@@ -339,6 +341,84 @@ class SaldoDeCuentaSeparadaTest : ConTabletaDePrueba() {
         assertNull(cobrar(pantalla))
         assertEquals("Esta mesa tiene un cambio que el servidor rechazó: un gerente lo resuelve en Operaciones por revisar antes de cobrarla.",
             pantalla.blockedNotice.value)
+    }
+
+    /** La cuenta nueva (Refresco y Pozole) se cobró sin red y el SERVIDOR rechaza su separación; su efectivo sigue en la cola. Contesta su llave. */
+    private suspend fun TestScope.rechazadaYCobrada(pantalla: TableOrderViewModel): String {
+        val k = separada(pantalla, "i2", "i3")
+        tablet.encolar("PAY_CASH", """{"localOrderId":"$k","amountCents":12870,"tipCents":0,"method":"CASH"}""", id = "cobro")
+        sube(pantalla, "SPLIT_ORDER REJECTED", "PAY_CASH PENDING") { tipo, _ -> rechazo.takeIf { tipo == "SPLIT_ORDER" } }
+        return k
+    }
+    private val rechazo = SyncAck("", STATUS_REJECTED, errorCode = "ITEMS_NOT_RESOLVED", message = "No se pudo separar")
+
+    /** El GERENTE toca «Marcar resuelta» en la separación rechazada y regresa a la cuenta. Contesta lo que leyó. */
+    private fun TestScope.marcarResuelta(pantalla: TableOrderViewModel): String {
+        every { tablet.storage.userRole } returns "MANAGER"
+        val bandeja = QuarantineViewModel(tablet.cola, tablet.storage, mockk(relaxed = true), mockk(relaxed = true), RoleManager(tablet.storage), mockk(relaxed = true))
+        bandeja.load()
+        esperarHasta("abrir Operaciones por revisar") { bandeja.items.value.isNotEmpty() }
+        bandeja.dismiss(bandeja.items.value.single { it.type == "SPLIT_ORDER" }.id)
+        esperarHasta("marcar") { bandeja.errorMessage.value != null || bandeja.successMessage.value != null }
+        val lecturas = tablet.lecturas.get()
+        pantalla.loadCheck()
+        esperarHasta("regresar a la cuenta") { tablet.lecturas.get() > lecturas && !pantalla.isLoadingCheck.value }
+        return (bandeja.errorMessage.value ?: bandeja.successMessage.value)!!
+    }
+
+    /** Sin esa fila nada liga el efectivo de la nueva con la original: se ofrecería cobrar otra vez los $247.50. */
+    @Test fun `la separación rechazada no se marca resuelta con el efectivo de la nueva en la cola`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        rechazadaYCobrada(pantalla)
+        assertEquals("Falta subir lo que se cobró o agregó en esa cuenta. Márcala cuando termine.", marcarResuelta(pantalla))
+        assertEquals(listOf("SPLIT_ORDER REJECTED", "PAY_CASH PENDING"), tablet.enLaCola())
+        assertNull(cobrar(pantalla))
+        assertEquals("Esta mesa tiene un cambio que el servidor rechazó: un gerente lo resuelve en Operaciones por revisar antes de cobrarla.",
+            pantalla.blockedNotice.value)
+    }
+
+    @Test fun `ya subido ese efectivo, se marca y la original debe lo que dice el SERVIDOR`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        rechazadaYCobrada(pantalla)
+        tablet.cuentas["o1"] = mesa4().copy(paymentStatus = "PARTIAL", preBillBalance = PreBillBalance(24750, 12870, 11880))
+        sube(pantalla, "SPLIT_ORDER REJECTED", "PAY_CASH ACKED") { _, _ -> SyncAck("", "ACKED", result = json("""{"orderId":"o1"}""")) }
+        assertEquals("Operación marcada como resuelta", marcarResuelta(pantalla))
+        assertEquals(listOf("PAY_CASH ACKED"), tablet.enLaCola())
+        dice(pantalla, "Pagar \$118.80")
+    }
+
+    /** Un efectivo rechazado nunca se puede marcar: contarlo dejaría la original en gris para siempre. */
+    @Test fun `con el efectivo de la nueva rechazado, se marca diciéndolo y la original se puede cobrar`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        rechazadaYCobrada(pantalla)
+        tablet.disco.resolve("cobro", STATUS_REJECTED, "BUSINESS_RULE", "La cuenta no existe", null)
+        assertEquals("El cobro de esa cuenta no se registró: revísalo antes de cobrar la original.", marcarResuelta(pantalla))
+        assertEquals(listOf("PAY_CASH REJECTED"), tablet.enLaCola())
+        dice(pantalla, "Pagar \$247.50")
+    }
+
+    @Test fun `si de la nueva sólo falta liberar la mesa, se marca`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        val k = separada(pantalla, "i3")
+        tablet.encolar("CLEAR_TABLE", """{"tableId":"m4","localOrderId":"$k"}""")
+        sube(pantalla, "SPLIT_ORDER REJECTED", "CLEAR_TABLE PENDING") { tipo, _ -> rechazo.takeIf { tipo == "SPLIT_ORDER" } }
+        assertEquals("Operación marcada como resuelta", marcarResuelta(pantalla))
+    }
+
+    @Test fun `al volver al plano, una vez, dice cuál no se pudo separar y dónde quedó lo suyo`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        separada(pantalla, "i3")
+        sube(pantalla, "SPLIT_ORDER REJECTED") { _, _ -> rechazo }
+        assertEquals(listOf("o1"), cuentas().map { it.id })
+        assertEquals("No se pudo separar «Mesa 4 - 2»" to
+            "Lo que agregaste y cobraste se quedó en la cuenta original. Está en «Operaciones por revisar»: avísale a un gerente.",
+            tablet.repo.tomarAvisoDeAperturasRechazadas(SUCURSAL))
+        assertNull(tablet.repo.tomarAvisoDeAperturasRechazadas(SUCURSAL))
+    }
+
+    @Test fun `en Operaciones por revisar, cada separación dice cómo se llama en el POS`() {
+        val bandeja = QuarantineViewModel(tablet.cola, tablet.storage, mockk(relaxed = true), mockk(relaxed = true), RoleManager(tablet.storage), mockk(relaxed = true))
+        assertEquals(listOf("Separar cuenta", "Separar por puesto"), listOf("SPLIT_ORDER", "SPLIT_BY_SEAT").map(bandeja::describeType))
     }
 
     // MARK: - La cocina no mueve dinero

@@ -231,13 +231,18 @@ class TableServiceRepository @Inject constructor(
      * ([tomarAvisoDeAperturasRechazadas]). Sólo en memoria: si la app muere antes, se pierde el aviso, no la evidencia (sigue en
      * «Operaciones por revisar»).
      */
-    private val aperturasRechazadasPorAvisar = java.util.concurrent.ConcurrentLinkedQueue<Pair<String, String>>()
+    private val aperturasRechazadasPorAvisar = java.util.concurrent.ConcurrentLinkedQueue<PorAvisar>()
+    private class PorAvisar(val venueId: String, val nombre: String, val separada: Boolean)
     /** Las ya avisadas (sucursal, cuenta): una foto del plano que no se pudo guardar no repite el aviso (Codex r1 #5). */
     private val avisadas: MutableSet<Pair<String, String>> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     /** Sólo las de [venueId] (Codex r1 #8): las de otra sucursal se descartan. */
-    fun tomarAvisoDeAperturasRechazadas(venueId: String?): Pair<String, String>? =
-        com.avoqado.pos.tables.domain.avisoDeAperturasRechazadas(generateSequence { aperturasRechazadasPorAvisar.poll() }
-            .filter { it.first == venueId }.map { it.second }.toList())
+    fun tomarAvisoDeAperturasRechazadas(venueId: String?): Pair<String, String>? {
+        val suyas = generateSequence { aperturasRechazadasPorAvisar.poll() }.filter { it.venueId == venueId }.toList()
+        val nombres = suyas.map { it.nombre }
+        // hz:14c40593:D4: si también se rechazó la mesa de la que salió, no hay original: todas «no se pudieron abrir».
+        return if (suyas.isNotEmpty() && suyas.all { it.separada }) com.avoqado.pos.tables.domain.avisoDeSeparacionesRechazadas(nombres)
+            else com.avoqado.pos.tables.domain.avisoDeAperturasRechazadas(nombres)
+    }
 
     private val _tables = MutableStateFlow<List<DiningTable>>(emptyList())
     val tables: StateFlow<List<DiningTable>> = _tables.asStateFlow()
@@ -404,8 +409,8 @@ class TableServiceRepository @Inject constructor(
         return merged + locals.values.filter { it.id !in freshIds }
     }
 
-    /** D20: una apertura sin red que murió: las rondas de su borrador al revisarla y si su `OPEN_TABLE` rechazado sigue a la vista. */
-    private class AperturaMuerta(val rondas: Set<String>, val avisar: Boolean)
+    /** D20: una apertura sin red que murió: las rondas de su borrador al revisarla y la operación rechazada que sigue a la vista (null = ya no). */
+    private class AperturaMuerta(val rondas: Set<String>, val rechazada: String?)
 
     /**
      * D20 (hz:0c7658c1:D20): las provisionales (del plano o de una cuenta soltada sin red, D8) cuya apertura murió: la cola no tiene
@@ -430,7 +435,7 @@ class TableServiceRepository @Inject constructor(
         val (resuelta, snapshot) = draftStore.loadResolved(venueId, id)
         return if (trabajo.enCamino == 0 && resuelta == id && snapshot.pending.isEmpty() &&
             snapshot.rounds.keys.all { syncOutbox.observarEstado(it).first() != null })
-            AperturaMuerta(snapshot.rounds.keys, avisar = com.avoqado.pos.core.data.sync.SyncIntentTypes.OPEN_TABLE in trabajo.tipos)
+            AperturaMuerta(snapshot.rounds.keys, listOf(com.avoqado.pos.core.data.sync.SyncIntentTypes.OPEN_TABLE, "SPLIT_ORDER").firstOrNull { it in trabajo.tipos })
         else null
     }
 
@@ -448,11 +453,14 @@ class TableServiceRepository @Inject constructor(
     }
 
     /** D20: cómo se llama en el aviso la cuenta [id] que estaba en [antes] o en una marca D8 de [marcas]; null si no se sabe. */
-    private fun nombreDeLaApertura(id: String, antes: List<DiningTable>, marcas: List<LiberadaSinRed>): String? {
+    private fun nombreDeLaApertura(id: String, separada: Boolean, antes: List<DiningTable>, marcas: List<LiberadaSinRed>): String? {
         val enElPlano = antes.firstOrNull { t -> t.openOrders.any { it.id == id } }
         val marca = if (enElPlano == null) marcas.firstOrNull { m -> m.cuentas.any { it.id == id } } else null
         val mesa = enElPlano ?: marca?.let { m -> antes.firstOrNull { it.id == m.tableId } } ?: return null
-        val cuenta = (enElPlano?.openOrders ?: marca?.cuentas.orEmpty()).first { it.id == id }
+        val cuentas = enElPlano?.openOrders ?: marca?.cuentas.orEmpty()
+        val cuenta = cuentas.first { it.id == id }
+        if (separada) return "«${com.avoqado.pos.tables.domain.etiquetaDeCuenta(
+            com.avoqado.pos.tables.domain.etiquetaDeMesa(mesa.number, mesa.isTabSlot, cuenta.name), cuentas, setOf(id))}»"
         return com.avoqado.pos.tables.domain.nombreEnAvisoDeApertura(mesa.number, mesa.isTabSlot, cuenta.name)
     }
 
@@ -581,8 +589,10 @@ class TableServiceRepository @Inject constructor(
                 _floorPlanVersionFromTables.value = response.floorPlanVersion
                 // D20: lo que salió por su apertura rechazada se avisa una vez (después de guardar), si su rechazo sigue por revisar
                 // (Codex r1 #7: si el gerente ya lo descartó, no se le manda a buscarlo). Antes de pintar: el plano lo toma al cambiar.
-                quitadas.filter { muertas.getValue(it).avisar && avisadas.add(venueId to it) }
-                    .mapNotNull { nombreDeLaApertura(it, antes, marcas) }.forEach { aperturasRechazadasPorAvisar += venueId to it }
+                quitadas.filter { muertas.getValue(it).rechazada != null && avisadas.add(venueId to it) }.forEach { id ->
+                    val separada = muertas.getValue(id).rechazada == "SPLIT_ORDER"
+                    nombreDeLaApertura(id, separada, antes, marcas)?.let { aperturasRechazadasPorAvisar += PorAvisar(venueId, it, separada) }
+                }
                 _falloSinMesas.value = null
                 _tables.value = tables
                 _ownership.value = ownership

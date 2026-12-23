@@ -352,6 +352,12 @@ class QuarantineViewModel @Inject constructor(
         }
     }
 
+    /** La cuenta que habría nacido de una separación rechazada; null = no es una separación. */
+    private fun cuentaSeparada(item: SyncOutbox.QuarantinedIntent): String? = item.takeIf { it.type == "SPLIT_ORDER" }?.let {
+        (kotlinx.serialization.json.Json.parseToJsonElement(it.payloadJson) as? kotlinx.serialization.json.JsonObject)
+            ?.get("newLocalOrderId") as? kotlinx.serialization.json.JsonPrimitive
+    }?.content
+
     /** El gerente resolvió el rechazo a mano (recobró, re-comandó) y lo descarta. */
     fun dismiss(id: String) {
         if (!canResolve) return
@@ -362,10 +368,20 @@ class QuarantineViewModel @Inject constructor(
                 return@launch
             }
             // D5 · B2b (R5-1) y D29: si no se pudo borrar la foto de su mesa o sacar la ronda de su borrador, la operación se queda.
-            try { syncOutbox.dismissRejected(venueId,id) }
-            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            val deLaNueva = try {
+                // hz:14c40593:D4 (A7): esta fila es lo único que liga la cuenta separada con la original: sin ella, la original se volvería a
+                // cobrar completa mientras el efectivo de la separada sigue por subir.
+                val suyas = _items.value.firstOrNull { it.id == id }?.let(::cuentaSeparada)
+                    ?.let { syncOutbox.filasSinResolverDeLaOrden(venueId, setOf(it)) }.orEmpty()
+                if (suyas.any { it.estado != com.avoqado.pos.core.data.local.database.SyncIntentEntity.STATUS_REJECTED }) {
+                    _errorMessage.value = "Falta subir lo que se cobró o agregó en esa cuenta. Márcala cuando termine."
+                    return@launch
+                }
+                suyas.also { syncOutbox.dismissRejected(venueId,id) }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (_: Exception) { _errorMessage.value = "No se pudo marcar como resuelta. Libera espacio en el aparato e intenta de nuevo."; return@launch }
-            _successMessage.value="Operación marcada como resuelta"
+            _successMessage.value = if (deLaNueva.any { it.tipo == "PAY_CASH" })
+                "El cobro de esa cuenta no se registró: revísalo antes de cobrar la original." else "Operación marcada como resuelta"
             load()
         }
     }
@@ -662,6 +678,8 @@ class QuarantineViewModel @Inject constructor(
         "CANCEL_ORDER" -> "Cancelar cuenta"
         "MOVE_ORDER" -> "Mover mesa"
         "MERGE_ORDERS" -> "Unir cuentas"
+        "SPLIT_ORDER" -> "Separar cuenta"
+        "SPLIT_BY_SEAT" -> "Separar por puesto"
         "ASSIGN_ORDER" -> "Asignar mesero"
         "CLEAR_TABLE" -> "Liberar mesa"
         "KDS_TICKET_MARK" -> "Marca de comanda en papel"

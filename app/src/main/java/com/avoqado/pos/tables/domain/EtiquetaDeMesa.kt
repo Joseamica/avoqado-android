@@ -71,6 +71,12 @@ fun avisoDeAperturasRechazadas(nombres: List<String>): Pair<String, String>? = w
         "El servidor las rechazó al volver la conexión. Quedaron en «Operaciones por revisar»: avísale a un encargado."
 }
 
+/** hz:14c40593:D4 (A7): el SERVIDOR rechazó la separación sin red de [nombres] y su tarjeta salió del plano: lo suyo sigue en la original. */
+fun avisoDeSeparacionesRechazadas(nombres: List<String>): Pair<String, String> =
+    (if (nombres.size == 1) "No se pudo separar ${nombres.single()}"
+        else "No se pudieron separar ${nombres.dropLast(1).joinToString(", ")} y ${nombres.last()}") to
+        "Lo que agregaste y cobraste se quedó en la cuenta original. Está en «Operaciones por revisar»: avísale a un gerente."
+
 /** La etiqueta de la cuenta principal de la mesa; en una tarjeta de «Sin mesa» ([soloLaCuenta]), la de SU cuenta. */
 val DiningTable.etiqueta: String get() = etiquetaDeMesa(number, isTabSlot, primaryCheck?.name)
 

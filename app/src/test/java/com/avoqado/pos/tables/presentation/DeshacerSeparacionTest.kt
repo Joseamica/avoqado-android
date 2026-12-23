@@ -57,7 +57,7 @@ class DeshacerSeparacionTest : ConTabletaDePrueba() {
     /** Separa el Pozole sin internet y se queda viendo la cuenta nueva; contesta su llave. */
     private fun TestScope.pozoleAparte(pantalla: TableOrderViewModel): String {
         assertNull(separar(pantalla, "i3"))
-        return verLaNueva(pantalla)
+        return verLaNueva(pantalla).also { esperarHasta("leer lo que debe") { pantalla.saldoDeMesaConocido } }
     }
 
     private fun total(pantalla: TableOrderViewModel) = pantalla.renglones() to pantalla.payableTotalCents
