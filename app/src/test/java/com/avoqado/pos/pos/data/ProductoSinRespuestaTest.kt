@@ -33,6 +33,7 @@ class ProductoSinRespuestaTest {
     private val creados = Collections.synchronizedList(mutableListOf<String>())
     private val porLlave = Collections.synchronizedMap(HashMap<String, String>())
     private val llaves = Collections.synchronizedList(mutableListOf<String?>())
+    private val cuerpos = Collections.synchronizedList(mutableListOf<String>())
 
     /** Cuántas respuestas de alta se pierden (después de guardar), en orden. */
     private var perder = 0
@@ -41,6 +42,7 @@ class ProductoSinRespuestaTest {
         if (r.method != "POST") return MockResponse().setBody("""{"success":true,"data":[]}""")
         val llave = r.getHeader("Idempotency-Key")
         llaves += llave
+        cuerpos += r.body.readUtf8()
         val respuesta = llave?.let { porLlave[it] } ?: run {
             val id = "p${creados.size + 1}"
             creados += id
@@ -110,6 +112,17 @@ class ProductoSinRespuestaTest {
         assertTrue(aviso, aviso.startsWith("No se pudo confirmar"))
         assertTrue(repo.createProduct(alta))
         assertEquals(1, creados.size)
+    }
+
+    // El SKU inventado vive en el repositorio (uno por app): la pantalla se rehace al entrar otra persona y uno nuevo dejaba dos.
+    @Test fun `Articulos - sin SKU, repetir lo no confirmado manda el mismo SKU, y tras guardarse, otro`() = runTest {
+        perder = 2
+        val repo = articulos()
+        repeat(3) { repo.createProduct(alta) }
+        val skus = cuerpos.map { Regex("\"sku\":\"([^\"]+)\"").find(it)?.groupValues?.get(1) }
+        assertEquals("todos los envíos llevan SKU: $skus", 0, skus.count { it == null })
+        assertEquals("los de la misma alta, el mismo: $skus", 1, skus.dropLast(1).toSet().size)
+        assertTrue("la siguiente, otro: $skus", skus.last() != skus.first())
     }
 
     @Test fun `no salio de la tablet - lo dice`() = runTest {

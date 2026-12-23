@@ -1,5 +1,6 @@
 package com.avoqado.pos.articles.data
 
+import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
 import com.avoqado.pos.pos.data.ProductoSinConfirmar
 import com.avoqado.pos.core.data.network.RespuestaProhibida
@@ -383,11 +384,23 @@ class ArticlesRepository @Inject constructor(
         return true
     }
 
+    /**
+     * hz:310453f8:D14: el SKU inventado de cada alta sin confirmar, por sucursal y contenido. Vive aquí (uno por app) porque la
+     * pantalla se rehace al entrar otra persona: con un SKU nuevo, repetir el alta dejaba dos productos.
+     */
+    private val skusSinConfirmar = mutableMapOf<String, String>()
+
     suspend fun createProduct(productJson: String): Boolean {
         val url = baseUrl() ?: return false
         return try {
+            var datos = json.parseToJsonElement(productJson) as JsonObject
+            val alta = "$url|$datos"
+            if ("sku" !in datos) {
+                val sku = skusSinConfirmar.getOrPut(alta) { UUID.randomUUID().toString().take(8).uppercase() }
+                datos = JsonObject(datos + ("sku" to JsonPrimitive(sku)))
+            }
             // hz:310453f8:D14: con llave; si la respuesta se pierde, la repetición contesta lo que el SERVIDOR ya hizo.
-            val desenlace = envio.post("$url/products", productJson, confirma = { cuerpo ->
+            val desenlace = envio.post("$url/products", datos.toString(), confirma = { cuerpo ->
                 runCatching { (json.parseToJsonElement(cuerpo) as JsonObject)["data"] is JsonObject }.getOrDefault(false)
             }) { conSello(secureStorage.generacion) }
             when (desenlace) {
@@ -401,6 +414,7 @@ class ArticlesRepository @Inject constructor(
                 }
                 is EnvioConLlave.Desenlace.Respondio -> if (desenlace.codigo in 200..299) {
                     Log.d(TAG, "✅ Product created")
+                    skusSinConfirmar.remove(alta)
                     fetchProducts()
                     true
                 } else {

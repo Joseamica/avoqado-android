@@ -82,6 +82,8 @@ fun CreateProductView(
     var price by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf<ProductCategory?>(null) }
     var sku by remember { mutableStateOf(initialSku ?: generateRandomSku()) }
+    // hz:310453f8:D14: si lo borran, va éste: sin SKU el SERVIDOR inventa otro y, pasados 10 min, repetir dejaba dos.
+    val skuSiLoBorran = remember { generateRandomSku() }
     var gtin by remember { mutableStateOf(initialGtin) }
     var durationMinutes by remember { mutableStateOf(if (productType == "CLASS") "60" else "") }
     var maxParticipants by remember { mutableStateOf(if (productType == "CLASS") "10" else "") }
@@ -178,7 +180,7 @@ fun CreateProductView(
                                 price = priceDouble,
                                 type = productType,
                                 categoryId = selectedCategory?.id,
-                                sku = sku.ifBlank { null },
+                                sku = sku.ifBlank { skuSiLoBorran },
                                 gtin = gtin.ifBlank { null },
                                 duration = durationMinutes.toIntOrNull(),
                                 maxParticipants = maxParticipants.toIntOrNull(),

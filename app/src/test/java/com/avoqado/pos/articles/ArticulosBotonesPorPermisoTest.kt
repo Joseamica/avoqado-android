@@ -1,5 +1,7 @@
 package com.avoqado.pos.articles
 
+import kotlinx.serialization.json.jsonPrimitive
+import io.mockk.slot
 import com.avoqado.pos.articles.data.model.PriceType
 import com.avoqado.pos.articles.data.model.ProductType
 import io.mockk.coEvery
@@ -179,20 +181,18 @@ class ArticulosBotonesPorPermisoTest {
         return ArticlesViewModel(repository, PlanManager(plan), fabrica, roleManager)
     }
 
-    // hz:310453f8:D14: un SKU distinto en cada intento hacía que repetir un alta sin respuesta dejara dos productos.
+    // hz:310453f8:D14: «Café » y «Café» son la misma alta (la fila rápida recortaba y el formulario no).
     @Test
-    fun `sin SKU, repetir el alta que no se confirmo manda el mismo - y tras guardarse, otro`() = runTest {
+    fun `el nombre sale recortado y sin SKU inventado por la pantalla`() = runTest {
         sesion("MANAGER", PermisosRealesDelServer.MANAGER)
-        val altas = mutableListOf<String>()
-        coEvery { repository.createProduct(capture(altas)) } returnsMany listOf(false, true, true)
-        val vm = modelo()
+        val alta = slot<String>()
+        coEvery { repository.createProduct(capture(alta)) } returns true
 
-        repeat(3) { vm.createProduct(name = "Café", type = ProductType.REGULAR, priceType = PriceType.FIXED, isActive = true, trackInventory = false) }
+        modelo().createProduct(name = "Café ", type = ProductType.REGULAR, priceType = PriceType.FIXED, isActive = true, trackInventory = false)
 
-        val skus = altas.map { Json.parseToJsonElement(it).jsonObject.getValue("sku").toString() }
-        assertEquals(3, skus.size)
-        assertEquals(skus[0], skus[1])
-        assertFalse(skus[1] == skus[2])
+        val datos = Json.parseToJsonElement(alta.captured).jsonObject
+        assertEquals("Café", datos.getValue("name").jsonPrimitive.content)
+        assertFalse("sku" in datos)
     }
 
     @Test
