@@ -925,6 +925,15 @@ internal fun OrderItemsSection(
 internal fun ivaAgregadoDeLaOrden(order: OrderDetail): Double? = order.addedTaxAmount?.takeIf { it > 0 }
 
 /**
+ * hz:c17d3715:D5: la propina, sólo si va dentro del Total. Al cobrar, el SERVIDOR la suma ahí; un pedido de plataforma la trae aparte, y
+ * enseñarla en esa suma mentiría. Se ve siempre junto a su pago, más abajo.
+ */
+internal fun propinaDentroDelTotal(order: OrderDetail): Double? = order.tipAmount.takeIf { propina ->
+    val sinPropina = order.subtotal + (ivaAgregadoDeLaOrden(order) ?: 0.0) - order.discountAmount + order.serviceChargeAmount
+    propina > 0 && kotlin.math.abs(sinPropina + propina - order.total) < 0.005
+}
+
+/**
  * hz:bdaccc8f:D2: por qué una cuenta de $800 cobra $600: lo que la clienta pagó en línea al reservar. Null sin anticipo, con la llegada
  * deshecha (0) o con un SERVIDOR viejo. Lo que falta lo dice sólo el botón «Cobrar», con su propia lectura (Codex r1 #1).
  */
@@ -932,7 +941,7 @@ internal fun importePagadoEnLinea(order: OrderDetail): String? =
     order.pagadoEnLineaCents?.takeIf { it > 0 }?.let { "-$%,.2f".format(it / 100.0) }
 
 @Composable
-private fun OrderTotalsSection(order: OrderDetail) {
+internal fun OrderTotalsSection(order: OrderDetail) {
     Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
         DetailSectionHeader(title = "TOTAL")
 
@@ -959,6 +968,11 @@ private fun OrderTotalsSection(order: OrderDetail) {
                 if (order.discountAmount > 0) {
                     TotalRow(label = "Descuento", amount = "-$%,.2f".format(order.discountAmount))
                 }
+                // hz:c17d3715:D5: con el nombre del ticket y del DASHBOARD; sin él, Subtotal y Total no sumaban.
+                if (order.serviceChargeAmount > 0) {
+                    TotalRow(label = "Cargo por servicio", amount = "$%,.2f".format(order.serviceChargeAmount))
+                }
+                propinaDentroDelTotal(order)?.let { TotalRow(label = "Propina", amount = "$%,.2f".format(it)) }
 
                 HorizontalDivider(
                     color = MaterialTheme.colorScheme.outlineVariant,
