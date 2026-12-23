@@ -27,6 +27,9 @@ import okhttp3.Response
 import okhttp3.Request
 import okhttp3.Protocol
 import okhttp3.ResponseBody.Companion.toResponseBody
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -174,6 +177,45 @@ class KitchenPreparationRepositoryTest {
         coVerify { outbox.enqueue("v1", "KDS_ITEM_PROGRESS", match { it["localOrderId"]?.toString() == "\"local-order\"" }, any(), false, null, any(), "staff-a") }
     }
 
+    /** hz:f9598584:D1 (Codex r2 #2): si el SERVIDOR rechaza una de las dos rondas, lo urgente de la otra no se rechaza con ella. */
+    @Test fun `enviar urgente dos rondas por sincronizar sale por separado, y lo ya confirmado junto`() = runTest {
+        fun deRonda(ronda: String, estacion: String) = line.copy(id = "local:$ronda:$estacion", sourceKey = "round:$ronda:$estacion",
+            externalId = "sync:$ronda:0", stationId = estacion, localOrderId = "local-order")
+        val urgentes = listOf(deRonda("r1", "barra"), line, deRonda("r2", "barra"), deRonda("r1", "cocina"), line.copy(id = "otra"))
+        val mandados = mutableListOf<kotlinx.serialization.json.JsonObject>(); val ids = mutableListOf<String>()
+        coEvery { outbox.enqueue(any(), any(), capture(mandados), capture(ids), any(), any(), any(), any()) } returns "ok"
+
+        val quedaron = repository(capability = """{"version":1,"enabled":true,"urgencyVersion":1}""").act("v1", urgentes, PreparationAction.URGENT, 1)
+
+        assertEquals(urgentes.map { it.stableKey }.toSet(), quedaron.filter { it.preparation.urgency != null }.map { it.stableKey }.toSet())
+        assertEquals(listOf(listOf("round:r1:barra", "round:r1:cocina"), listOf("line", "otra"), listOf("round:r2:barra")), mandados.map { envio ->
+            envio.getValue("items").jsonArray.map { (it.jsonObject["sourceKey"] ?: it.jsonObject.getValue("id")).jsonPrimitive.content } })
+        assertEquals("cada ronda con su propio envío", 3, ids.distinct().size)
+    }
+
+    /** hz:f9598584:D1: lo que hace la hoja de la mesa con una ronda que sigue por sincronizar. */
+    @Test fun `una ronda provisional en espera se libera desde lo guardado en el aparato`() = runTest {
+        val root = java.nio.file.Files.createTempDirectory("preparation-release-offline").toFile()
+        try {
+            val drafts = com.avoqado.pos.tables.data.TableRoundDraftStore(root)
+            val item = com.avoqado.pos.pos.data.model.CartItem(id = "product", type = com.avoqado.pos.pos.data.model.CartItemType.ProductItem("coffee"), name = "Café", unitPrice = 8000,
+                serviceCourse = com.avoqado.pos.pos.data.model.ServiceCourseSnapshot("dessert", "Postre", "STANDARD", preparationVersion = 1))
+            drafts.save("v1", "local-order", emptyList(), mapOf("round" to listOf(com.avoqado.pos.tables.presentation.TableOrderViewModel.PendingLine(item, null))),
+                preparationRouting = mapOf("round" to com.avoqado.pos.printing.routing.PrintConfig()))
+            coEvery { intents.preparationStatuses("v1", listOf("round")) } returns listOf(
+                com.avoqado.pos.core.data.local.database.SyncIntentEntity("round", "v1", "staff-a", 1, "ADD_ITEMS", """{"localOrderId":"local-order"}"""))
+            val repo = repository(drafts)
+            val retenido = repo.localPage("v1", "local-order", folio = "84-002")!!.items.single()
+            assertEquals(1, retenido.preparation.HELD)
+            // El papel «LIBERAR» lleva el folio con el que la cocina ya tiene la comanda; antes todas decían «Pedido local».
+            assertEquals("84-002", retenido.orderNumber)
+            val liberado = repo.act("v1", listOf(retenido), PreparationAction.RELEASE, 1).single()
+            assertEquals(PreparationCounts(PENDING = 1), liberado.preparation)
+            coVerify(exactly = 1) { outbox.enqueue("v1", "KDS_ITEM_PROGRESS", match {
+                it["action"]?.toString() == "\"RELEASE\"" && it["localOrderId"]?.toString() == "\"local-order\"" }, any(), false, null, any(), "staff-a") }
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun `promoted local round preserves reducer reference while uncommitted or foreign proof stays blocked`() = runTest {
         val root = java.nio.file.Files.createTempDirectory("preparation-round-proof").toFile()
         try {
@@ -232,6 +274,23 @@ class KitchenPreparationRepositoryTest {
         coVerify { outbox.enqueue("v1", "KDS_ITEM_PROGRESS", match { it["origen"]?.toString() == "\"COCINA\"" }, any(), false, null, any(), "staff-a") }
         repo.act("v1", listOf(line), PreparationAction.START, 1)
         coVerify { outbox.enqueue("v1", "KDS_ITEM_PROGRESS", match { it["action"]?.toString() == "\"START\"" && it["origen"] == null }, any(), false, null, any(), "staff-a") }
+    }
+
+    /** hz:9a3fa1e1:D2: con el servicio de verdad; lo guardado junto con la acción es lo que se imprime después, también al reintentar. */
+    @Test fun `la liberacion se guarda con la mesa del momento del toque`() = runTest {
+        repository()
+        val configs = mockk<com.avoqado.pos.printing.routing.PrintConfigRepository>()
+        coEvery { configs.savedConfig("v1") } returns com.avoqado.pos.printing.routing.PrintConfig()
+        val transporte = mockk<com.avoqado.pos.core.data.lan.TransporteLan>(relaxed = true); every { transporte.deviceId } returns "d1"
+        val entrega = PreparationDeliveryService(mockk(relaxed = true), storage, transporte, mockk(), configs, mockk(), roles)
+        val repo = KitchenPreparationRepository(storage, mockk(), cache, intents, outbox, roles, delivery = entrega)
+        repo.restoreCapabilities("v1")
+        repo.act("v1", listOf(line.copy(preparation = PreparationCounts(HELD = 1))), PreparationAction.RELEASE, 1, etiqueta = "Mesa M4")
+        val guardado = io.mockk.slot<List<CachedPayloadEntity>>()
+        coVerify(exactly = 1) { outbox.enqueue("v1", "KDS_ITEM_PROGRESS", any(), any(), false, null, capture(guardado), "staff-a") }
+        val job = com.avoqado.pos.kds.domain.PreparationPeerProtocol.json.decodeFromString<com.avoqado.pos.kds.domain.PreparationDeliveryJob>(
+            guardado.captured.single { ":delivery:" in it.cacheKey }.json)
+        assertEquals("Mesa M4 · LIBERAR · Productos", job.paper!!.orderType)
     }
 
     @Test fun `expired session retains confirmed capability without calling it offline`() = runTest {

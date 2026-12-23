@@ -43,6 +43,14 @@ class ServiceCourseRoundTest {
             com.avoqado.pos.printing.routing.StationInfo("otra", "Otra")))
         assertTrue(congelada(tienda).isEmpty())
     }
+    /** hz:a9657299:D1: «Servicio y entregas» y su comanda dicen cuánto pesa cada pieza, y dos pesos distintos no se confunden. */
+    @Test fun `P1 local preparation names each weighed piece with its kilos`() {
+        fun pesada(id: String, kg: Double) = line(id, dessert.copy(preparationVersion = 1)).copy(promotionInstanceId = null, promotionGroupId = null, name = "Arrachera", weightKg = kg)
+        val source = listOf(pesada("a", 0.85), pesada("b", 0.5)).map { com.avoqado.pos.tables.presentation.TableOrderViewModel.PendingLine(it, null) }
+        val rows = com.avoqado.pos.tables.data.seedTableRoundPreparation(source, "r", "o", "8", com.avoqado.pos.printing.routing.PrintConfig(
+            stations = listOf(com.avoqado.pos.printing.routing.StationInfo("cocina", "Cocina")), defaultStationId = "cocina"))
+        assertEquals(listOf("Arrachera (0.850 kg)", "Arrachera (0.500 kg)"), rows.map { it.productName })
+    }
     @Test fun `local preparation uses frozen route stable component identities and initial quantities`() {
         val first = line("g1", immediate.copy(preparationVersion = 1))
         val second = line("g2", dessert.copy(preparationVersion = 1)).copy(quantity = 2)

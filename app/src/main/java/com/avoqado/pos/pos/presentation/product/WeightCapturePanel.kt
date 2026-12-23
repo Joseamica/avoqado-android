@@ -71,6 +71,8 @@ fun WeightCapturePanel(
     scaleState: ScaleConnectionState = ScaleConnectionState.NotConfigured,
     /** D7: «Ya entró … por su etiqueta» (la etiqueta del mismo producto ya está en el carrito; la captura sigue abierta). */
     avisoDeEtiqueta: String? = null,
+    /** hz:a9657299:D1: false mientras la ventana se acaba de abrir en el lugar de otra: «Agregar» y F12 esperan. */
+    atiende: Boolean = true,
     onRetryScale: () -> Unit = {},
     onAdd: (weightKg: Double) -> Unit,
     onDismiss: () -> Unit,
@@ -99,6 +101,7 @@ fun WeightCapturePanel(
                     product = product,
                     scaleState = scaleState,
                     avisoDeEtiqueta = avisoDeEtiqueta,
+                    atiende = atiende,
                     onRetryScale = onRetryScale,
                     onAdd = onAdd,
                     onDismiss = onDismiss,
@@ -121,6 +124,7 @@ fun WeightCapturePanel(
                 product = product,
                 scaleState = scaleState,
                 avisoDeEtiqueta = avisoDeEtiqueta,
+                atiende = atiende,
                 onRetryScale = onRetryScale,
                 onAdd = onAdd,
                 onDismiss = onDismiss,
@@ -134,6 +138,7 @@ private fun WeightCaptureContent(
     product: Product,
     scaleState: ScaleConnectionState,
     avisoDeEtiqueta: String?,
+    atiende: Boolean,
     onRetryScale: () -> Unit,
     onAdd: (weightKg: Double) -> Unit,
     onDismiss: () -> Unit,
@@ -157,7 +162,7 @@ private fun WeightCaptureContent(
     // Un solo «Agregar» por hoja: dos F12 (o dos clics) antes de que la hoja se cierre no agregan dos líneas.
     var agregado by remember(product.id) { mutableStateOf(false) }
     fun submit() {
-        if (agregado) return
+        if (agregado || !atiende) return
         // Se vuelve a preguntar AL TOCAR (Codex r1): F12 justo cuando el peso caduca, antes del siguiente cuadro, no agrega.
         val texto = if (manualMode) weightText else scaleState.pesoEstableVigente(alAbrir)?.netKg.orEmpty()
         val kg = parseWeightKg(texto) ?: return
@@ -168,7 +173,7 @@ private fun WeightCaptureContent(
 
     // POS de Windows (founder, 4-nov): F12 = «Agregar», sólo con un peso válido. La hoja es barrera: mientras está
     // abierta F12 no cobra el carrito de abajo, y con el botón apagado no hace nada.
-    HojaConAtajo(Key.F12, activo = weightKg != null) { submit() }
+    HojaConAtajo(Key.F12, activo = weightKg != null && atiende) { submit() }
 
     Column(modifier = Modifier.fillMaxSize()) {
         // Header: precio por kg + nombre + cerrar (espejo del header de ProductDetailPanel).
@@ -328,7 +333,7 @@ private fun WeightCaptureContent(
         PrimaryButton(
             text = if (totalCents != null) "Agregar • ${money(totalCents)}" else "Agregar",
             onClick = { submit() },
-            enabled = weightKg != null,
+            enabled = weightKg != null && atiende,
             fullWidth = true,
             tecla = "F12",
             modifier = Modifier.padding(AvoqadoTheme.spacing.xl),
