@@ -13,6 +13,10 @@ import com.avoqado.pos.kds.domain.KDSOrderStatus
 import com.avoqado.pos.onlineorders.data.ImpresionDePedidoEnLinea
 import com.avoqado.pos.onlineorders.data.OnlineOrdersRepository
 import com.avoqado.pos.onlineorders.data.ResultadoImpresion
+import com.avoqado.pos.onlineorders.domain.ComandaPorImprimir
+import com.avoqado.pos.onlineorders.domain.ConteosPorPagar
+import com.avoqado.pos.onlineorders.domain.CursoresPorPagar
+import com.avoqado.pos.onlineorders.domain.ListaPorPagar
 import com.avoqado.pos.onlineorders.domain.OnlineOrder
 import com.avoqado.pos.onlineorders.domain.OnlineOrderItem
 import com.avoqado.pos.onlineorders.domain.OnlineOrderStatus
@@ -78,7 +82,8 @@ class EstacionSinImpresoraTest {
     /** Cada producto va a la estación de su categoría, que se llama igual que la estación. */
     private fun conEstaciones(vararg estaciones: StationInfo) {
         val config = PrintConfig(
-            printers = listOf(PrinterInfo("pr-shakes", "Shakes", "NETWORK", "10.0.0.5:9100"), PrinterInfo("pr-integrada", "Integrada", "POS_INTERNAL")),
+            printers = listOf(PrinterInfo("pr-shakes", "Shakes", "NETWORK", "10.0.0.5:9100"), PrinterInfo("pr-integrada", "Integrada", "POS_INTERNAL"),
+                PrinterInfo("pr-usb", "USB", "USB_SPOOLER", "la-de-otra-caja")),
             stations = estaciones.toList(), categoryRouting = estaciones.map { CategoryRoute("de-${it.id}", it.id) },
         )
         every { configuracion.getCurrentConfig() } returns config
@@ -273,13 +278,60 @@ class EstacionSinImpresoraTest {
         )
     }
 
+    // MARK: - Ninguna de sus hojas sale en esta caja
+
+    /** Reclamarla se la quitaría 90 s a la caja que sí tiene la impresora, y ésta diría que no salió. */
+    @Test
+    fun `P1 la que solo puede sacar otra caja no se reclama aqui, y si nadie la saca se dice a los 2 min 30 s`() = runTest {
+        val conUsb = StationInfo("st-usb", "Barra", printerId = "pr-usb")
+        val integrada = StationInfo("st-int", "Barra", printerId = "pr-integrada")
+        conEstaciones(shakes, conUsb, integrada, vitrina)
+        for (estacion in listOf(conUsb, integrada, null)) {
+            assertEquals(ResultadoImpresion.OtroAparato, enLinea.imprimirSiToca(pedido(estacion, vitrina), "dev-1"))
+        }
+        assertTrue("sin descanso: si le ligan una impresora, sale en la siguiente vuelta", enLinea.puedeIntentar("p1"))
+        coVerify(exactly = 0) { repo.reclamarComanda(any(), any()) }
+
+        enLinea.anotarSalidas(
+            ListaPorPagar(
+                disponible = true, showTile = true, pollSeconds = 30, counts = ConteosPorPagar(0, 1), porPagar = emptyList(),
+                porEntregar = listOf(pedido(integrada)), nextCursors = CursoresPorPagar(null, null),
+                comandasPorImprimir = listOf(ComandaPorImprimir("p1", "W7K3P")), horaDelServidor = Instant.parse("2026-12-15T10:00:00Z"),
+            ),
+            "v1",
+        )
+        enLinea.revisarAdelantados(setOf("p1"))
+        reloj = 149_000; enLinea.revisarAdelantados(setOf("p1"))
+        assertTrue(avisos().isEmpty())
+        reloj = 150_000; enLinea.revisarAdelantados(setOf("p1"))
+        assertEquals(listOf("W7K3P" to emptyList<String>()), avisos())
+    }
+
+    @Test
+    fun `P1 con la impresora en esta caja si se reclama, sea la integrada o una de cocina guardada`() = runTest {
+        val integrada = StationInfo("st-int", "Barra", printerId = "pr-integrada")
+        conEstaciones(integrada)
+        val deAqui = SavedPrinter(id = "deAqui", name = "Guardada", connectionType = "internal", address = "internal", roles = listOf("kitchen"))
+        coEvery { impresoras.internalPrinterForRouting() } returns deAqui
+        assertEquals(ResultadoImpresion.Impresa, enLinea.imprimirSiToca(pedido(integrada), "dev-1"))
+
+        coEvery { impresoras.internalPrinterForRouting() } returns null
+        every { impresoras.savedPrinters } returns MutableStateFlow(listOf(deAqui))
+        every { impresoras.getPrinters(any()) } returns listOf(deAqui)
+        every { impresoras.getDefaultPrinter(any()) } returns deAqui
+        assertEquals(ResultadoImpresion.Impresa, enLinea.imprimirSiToca(pedido(integrada, id = "p2"), "dev-1"))
+        assertEquals(listOf("Integrada: de Barra", "Guardada: de Barra"), papel)
+        confirmadas(2)
+    }
+
     // MARK: - Como hoy
 
     @Test
-    fun `P1 si no salio nada y falta una con papel es como hoy`() = runTest {
+    fun `P1 si no salio nada de uno de Mi equipo y falta una con papel es como hoy`() = runTest {
         conEstaciones(shakes, barra, vitrina)
-        assertEquals(ResultadoImpresion.NoSalio, enLinea.imprimirSiToca(pedido(barra, vitrina), "dev-1"))
-        assertEquals("la de uno de salida que falló aquí se dice ya", listOf("W7K3P" to emptyList<String>()), avisos())
+        assertEquals(ResultadoImpresion.NoSalio, enLinea.imprimirSiToca(pedido(barra, vitrina, deSalida = false), "dev-1"))
+        coVerify(exactly = 1) { repo.reclamarComanda(any(), any()) }
+        assertTrue(avisos().isEmpty())
         confirmadas(0)
         assertFalse("en su descanso", enLinea.puedeIntentar("p1"))
     }

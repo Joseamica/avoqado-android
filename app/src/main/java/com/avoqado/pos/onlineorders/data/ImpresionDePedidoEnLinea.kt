@@ -13,6 +13,7 @@ import com.avoqado.pos.onlineorders.presentation.formatoPesos
 import com.avoqado.pos.onlineorders.presentation.yaEstaListo
 import java.time.Duration
 import java.time.format.DateTimeFormatter
+import com.avoqado.pos.printing.data.ComandaPrinter
 import com.avoqado.pos.printing.data.EstadoDeComanda
 import com.avoqado.pos.printing.data.GuardaDelPrimerByte
 import com.avoqado.pos.printing.data.PrinterService
@@ -20,6 +21,7 @@ import com.avoqado.pos.printing.data.UNROUTED_STATION_LABEL
 import com.avoqado.pos.printing.data.esImpresoraDeLaCaja
 import com.avoqado.pos.printing.data.model.MARCA_NEGRITA_ENCABEZADO
 import com.avoqado.pos.printing.data.model.PrinterRole
+import com.avoqado.pos.printing.data.model.SavedPrinter
 import com.avoqado.pos.printing.routing.KitchenDeliveryPolicy
 import com.avoqado.pos.printing.routing.PrintConfig
 import com.avoqado.pos.printing.routing.PrintConfigRepository
@@ -51,7 +53,8 @@ sealed interface ResultadoImpresion {
     data class Parcial(val faltan: List<String>, val enOtraCaja: Boolean = false) : ResultadoImpresion
 
     /**
-     * Otro aparato ganó el reclamo, o no se pudo reclamar (sin red, un error, o quien tiene la sesión no puede: 403): este aparato NO imprime.
+     * Otro aparato ganó el reclamo, o no se pudo reclamar (sin red, un error, o quien tiene la sesión no puede: 403), o ni se pidió porque ninguna de
+     * sus hojas sale aquí ([sacaAlgunaHoja]): este aparato NO imprime.
      * No prueba que el papel haya salido en otro ([ImpresionDePedidoEnLinea.revisarAdelantados]).
      */
     data object OtroAparato : ResultadoImpresion
@@ -115,6 +118,17 @@ data class ComandaIncompleta(val pedido: OnlineOrder, val sucursal: String, val 
 /** Una impresora de cocina guardada en ESTE aparato (USB, Bluetooth o WiFi). */
 private fun PrinterService.hayDeCocina() = savedPrinters.value.any { it.isEnabled && it.hasRole(PrinterRole.KITCHEN) }
 
+/**
+ * hz:a5bfc2b4:D1: ¿alguna hoja de [pedido] sale en ESTA caja, o ninguna lleva papel? Con la misma impresora que le daría el envío. La integrada se busca
+ * sólo si con ella saldría alguna: preguntarla liga el servicio del aparato.
+ */
+private suspend fun PrinterService.sacaAlgunaHoja(pedido: OnlineOrder, config: PrintConfig): Boolean {
+    val hojas = PrintRoutingMapper.buildComandas(lineasDeComanda(pedido), config)
+    if (hayDeCocina() || hojas.none { llevaPapel(it.stationId, config) }) return true
+    fun con(integrada: SavedPrinter?) = hojas.any { ComandaPrinter(this).resolve(it, config, "", "", internalPrinter = integrada).savedPrinter != null }
+    return con(null) || (con(SavedPrinter(name = "", connectionType = "", address = "")) && internalPrinterForRouting() != null)
+}
+
 /** Cada cuánto vuelve a intentar el «Reimprimir» del aviso mientras ese pedido sigue en curso aquí. */
 private const val ESPERA_DEL_AVISO_MS = 300L
 
@@ -159,7 +173,7 @@ private const val TOPE_DE_LAS_QUE_SALIERON = 200
  *
  * - Sólo reclama (`reclamarComanda`) si ESTE aparato tiene al menos una impresora de cocina: así S4 no detiene la entrega por
  *   hora de quien no imprime. Cualquier `false` del reclamo (perdido, sin red, 5xx) = no imprimir: el TTL de 90 s del
- *   servidor decide quién la saca.
+ *   servidor decide quién la saca. hz:a5bfc2b4:D1: la que el SERVIDOR pide solo, además, sólo si alguna de sus hojas sale aquí.
  * - `confirmPrint` SÓLO si la comanda salió de verdad ([laComandaSalio]); si no, no se confirma y a los 90 s otro aparato la
  *   saca. Límite aceptado (R20): si una estación imprimió y otra falló, a los 90 s se reimprime el pedido completo.
  * - hz:a5bfc2b4:D1: una estación sin impresora en esta caja no es una falla. Si no lleva papel ([llevaPapel]), la comanda salió completa; pero sin UNA
@@ -200,6 +214,8 @@ class ImpresionDePedidoEnLinea internal constructor(
     private val config: () -> PrintConfig = { PrintConfig() },
     /** hz:a5bfc2b4:D1: [sinCocina] con lo de ahora. Sólo se cree con una configuración que bajó bien del SERVIDOR ([sinComandas]). */
     private val sinCocina: () -> Boolean = { false },
+    /** hz:a5bfc2b4:D1: [sacaAlgunaHoja] con lo de ahora. */
+    private val saleAqui: suspend (OnlineOrder) -> Boolean = { true },
 ) {
     @Inject
     constructor(
@@ -213,6 +229,7 @@ class ImpresionDePedidoEnLinea internal constructor(
         // Una impresora de cocina de ESTE aparato (USB/BT/WiFi guardada) o una activa en la configuración del negocio.
         hayImpresoraDeCocina = { hayImpresoraDeCocina(printerService.hayDeCocina(), printConfigRepository.getCurrentConfig()) },
         sinCocina = { sinCocina(printerService.hayDeCocina(), printConfigRepository.getCurrentConfig()) },
+        saleAqui = { printerService.sacaAlgunaHoja(it, printConfigRepository.getCurrentConfig()) },
         venueId = { secureStorage.venueId },
         personaEnSesion = { secureStorage.userId },
         enPantalla = { saleEnPantalla(it, printConfigRepository.getCurrentConfig()) },
@@ -508,6 +525,8 @@ class ImpresionDePedidoEnLinea internal constructor(
             withContext(NonCancellable) {
                 val resultado = run {
                     if (!hayCocinaConfirmada() || venueId() != sucursal) return@run ResultadoImpresion.NoSalio
+                    // hz:a5bfc2b4:D1: reclamarla la retendría 90 s a la caja que sí tiene la impresora. Si nadie la saca, se dice a su hora.
+                    if (laPideElServidor(order) && !saleAqui(order)) return@run ResultadoImpresion.OtroAparato
                     // Ruling 50: la edad del reclamo se cuenta desde ANTES de pedirlo (lo que tarda la respuesta también se lo come).
                     val pedidoEn = relojMonotono()
                     // Permisos 4e-1 (hz:1c2e2347:D7): el PIN de «Aceptar», sólo si sigue en la sesión quien lo pidió.
