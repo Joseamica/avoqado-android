@@ -6,6 +6,7 @@ import com.avoqado.pos.pos.data.CategoriasDelAlta
 import com.avoqado.pos.pos.data.categoriaEsOpcional
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -109,6 +110,9 @@ fun CreateProductView(
         (selectedCategory != null || categoriaOpcional) &&
         (productType != "CLASS" || (durationMinutes.toIntOrNull() ?: 0) > 0) &&
         (productType != "CLASS" || (maxParticipants.toIntOrNull() ?: 0) > 0)
+
+    // Guardando no sale: el alta llegaría sin pantalla que la agregue a la venta (hz:310453f8:D5).
+    BackHandler { if (!isSaving) onDismiss() }
 
     // Fetch menu categories on appear
     LaunchedEffect(Unit) {

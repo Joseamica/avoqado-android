@@ -3,6 +3,9 @@
 ## [Unreleased]
 
 ### Changed
+- **«Atrás» cierra «Buscar» y «Crear producto» (ANDROID, tarjeta hz:310453f8:D5).** Con «Buscar» abierto en Cobrar o en una mesa, el botón
+  o gesto «Atrás» lo cierra y lo deja vacío, igual que su «←». Antes minimizaba el POS y, en una mesa, pedía salir de ella. En «Crear
+  producto» cierra la pantalla, igual que su ✕; mientras guarda no hace nada. Sin nada abierto, «Atrás» no cambia. iOS y WINDOWS: no aplica.
 - **«Buscar» de Cobrar abre vacío (ANDROID y WINDOWS, tarjeta hz:310453f8:D1).** Con F3 o tocando la barra, el campo ya no trae lo que
   se buscó antes: se escribe de una vez, sin borrar. En Mesas no cambia. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Pedidos en línea · «Entregado» apagado mientras falte cobrar (ANDROID y WINDOWS, tarjeta hz:a79a8778:D1).** En un pedido «pagar al
