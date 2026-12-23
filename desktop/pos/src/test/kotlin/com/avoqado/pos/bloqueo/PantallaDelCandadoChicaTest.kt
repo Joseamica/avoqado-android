@@ -108,6 +108,15 @@ class PantallaDelCandadoChicaTest {
             cabeEntero()
             for (boton in listOf("Entendido", "Reimprimir")) onNodeWithText(boton).assertDoesNotExist()
         }
+        // El aviso toma el lugar del candadito y de la frase: las teclas casi no se mueven (encima de ellos bajarían media franja).
+        fun ComposeUiTest.teclas() = onNodeWithText("1").getBoundsInRoot().top
+        var sinAviso = 0.dp
+        runDesktopComposeUiTest(360, 668) { candado(360.dp, 668.dp); sinAviso = teclas() }
+        runDesktopComposeUiTest(360, 668) {
+            candado(360.dp, 668.dp, aviso)
+            val franja = onNodeWithText(aviso).getBoundsInRoot()
+            assertTrue(teclas() - sinAviso <= (franja.bottom - franja.top) / 4, "las teclas bajaron ${teclas() - sinAviso}")
+        }
     }
 
     @Test fun `en una ventana apaisada baja y angosta las teclas caben completas`() = runDesktopComposeUiTest(400, 300) {

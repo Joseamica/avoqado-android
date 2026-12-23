@@ -176,7 +176,9 @@ class ComandaDeSalidaSinSalirTest {
             imprimirComanda = { impresion.imprimirSiToca(it, "dev") },
             puedeImprimirComanda = impresion::puedeIntentar, descansarComanda = impresion::descansar,
             retirarAvisosDeOtrasSucursales = impresion::retirarAvisosDeOtrasSucursales, revisarAdelantados = impresion::revisarAdelantados,
-            anotarSalidas = impresion::anotarSalidas, revisarSinLista = impresion::revisarSinLista, ventanaActiva = { true }, hayCocina = { impresora },
+            anotarSalidas = impresion::anotarSalidas, revisarSinLista = impresion::revisarSinLista, ventanaActiva = { true },
+            // Como en la app: preguntarlo en cada vuelta es lo que recuerda que la configuración ya bajó.
+            hayCocina = { impresora || impresion.sinComandas() },
             confirmarLoQueYaSalio = { impresion.confirmarLoQueYaSalio("dev") }, ahoraMs = { pared },
         )
 
