@@ -2,7 +2,7 @@ PANTALLA DEL CLIENTE EN UN SEGUNDO MONITOR — cómo probarla (5 minutos)
 
 Qué hace: si la PC tiene DOS monitores, el segundo se vuelve la pantalla del cliente, igual que la
 pantallita de la Sunmi D3. El cliente ve el carrito, el total, la propina, la calificación, el recibo
-por WhatsApp o correo, el logo del negocio y, si está prendido, el kiosco de check-in.
+por WhatsApp o correo, el logo del negocio y, si está prendido, el kiosco de llegadas.
 Con un solo monitor, Avoqado POS funciona igual que siempre.
 
 ANTES
