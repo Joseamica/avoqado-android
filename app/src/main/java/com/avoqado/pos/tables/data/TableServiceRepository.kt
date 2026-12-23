@@ -402,6 +402,26 @@ class TableServiceRepository @Inject constructor(
         (cachedFloor(venueId)?.tables ?: _tables.value).flatMap { it.openOrders }.filter { it.isProvisional }
             .map { it.id }.filterTo(mutableSetOf()) { rondasSiYaNoRetiene(venueId, it) != null }
 
+    /**
+     * hz:14c40593:D4 (A12): mientras su «Separar» siga en la cola, el SERVIDOR todavía cuenta en la original lo que aquí ya está en la cuenta
+     * nueva: se queda lo que decía el plano, o la mesa lo sumaría dos veces. Sin poder leer la cola, lo que diga el SERVIDOR.
+     */
+    private suspend fun sinLoSeparadoAqui(venueId: String, fresh: List<DiningTable>, cached: List<DiningTable>): List<DiningTable> = try {
+        val guardadas = cached.flatMap { it.openOrders }.filter { !it.isProvisional || it.importeSabido }
+            .associateBy { if (it.isProvisional) idDelServidor(venueId, it.id) else it.id }
+        val siguen = fresh.flatMap { it.openOrders }.filter { it.total != (guardadas[it.id] ?: it).total }.map { it.id }.filterTo(mutableSetOf()) { id ->
+            syncOutbox.filasSinResolverDeLaOrden(venueId, setOf(id))
+                .any { it.tipo == "SPLIT_ORDER" && it.estado != com.avoqado.pos.core.data.local.database.SyncIntentEntity.STATUS_REJECTED }
+        }
+        if (siguen.isEmpty()) fresh else fresh.map { mesa ->
+            mesa.copy(
+                openOrders = mesa.openOrders.map { c -> guardadas[c.id]?.takeIf { c.id in siguen }
+                    ?.let { c.copy(total = it.total, itemCount = it.itemCount, saldo = it.saldo) } ?: c },
+                currentOrder = mesa.currentOrder?.let { o -> cached.mapNotNull { it.currentOrder }.firstOrNull { it.id == o.id && o.id in siguen } ?: o },
+            )
+        }
+    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { fresh }
+
     /** An early GET cannot erase an OPEN_TABLE or its unsent products. */
     private suspend fun preserveLocalChecks(venueId: String, fresh: List<DiningTable>, cached: List<DiningTable>, sueltas: Set<String>): List<DiningTable> {
         val serverIds = fresh.flatMap { it.openOrders.map { check -> check.id } + listOfNotNull(it.currentOrder?.id) }.toSet()
@@ -566,7 +586,7 @@ class TableServiceRepository @Inject constructor(
                 val conVisitaNueva = response.capabilities?.openTableNewVisit == true
                 val antes = cachedFloor(venueId)?.tables ?: _tables.value
                 val (conMarcas, vivas) = aplicarMarcas(venueId,
-                    preserveLocalChecks(venueId, response.data, antes, cerradas),
+                    preserveLocalChecks(venueId, sinLoSeparadoAqui(venueId, response.data, antes), antes, cerradas),
                     // Una marca escrita mientras tanto (otro cobro soltado durante el GET) se conserva tal cual. Codex r2 #4: si este
                     // servidor ya no anuncia la visita nueva (lo regresaron a una versión vieja), ninguna marca sigue: lo soltado se
                     // vuelve a ver como hoy y la siguiente cuenta de esa mesa se abre como siempre.

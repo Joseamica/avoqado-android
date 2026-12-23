@@ -16,6 +16,8 @@ import com.avoqado.pos.tables.data.OrderDetailItem
 import com.avoqado.pos.tables.data.PreBillBalance
 import com.avoqado.pos.tables.data.SplitOrderData
 import com.avoqado.pos.tables.data.SplitOrderResponse
+import com.avoqado.pos.tables.data.TableOrder
+import com.avoqado.pos.tables.data.TableOrderItem
 import com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR
 import io.mockk.coEvery
 import io.mockk.every
@@ -236,6 +238,59 @@ class SaldoDeCuentaSeparadaTest : ConTabletaDePrueba() {
     @Test fun `sin el importe del SERVIDOR la separada sigue por sincronizar`() = runTest {
         separada(mesa4EnPantalla(cuenta = sinPartes()), "i3")
         assertEquals("Por sincronizar", importes().last())
+    }
+
+    // MARK: - El plano se vuelve a leer antes de que la separación suba (A12)
+
+    /** Vuelve la red y el SERVIDOR contesta el plano con [cuentas] (id → total) sin que la cola haya terminado. */
+    private suspend fun seReleeElPlano(vararg cuentas: Pair<String, Double>) {
+        tablet.conRed.value = true
+        tablet.plano = conSusProductos(*cuentas.map { (id, total) -> OpenCheckSummary(id, total = total, itemCount = 3, version = 3) }.toTypedArray())
+        tablet.repo.refresh(SUCURSAL).getOrThrow()
+    }
+
+    /** El plano como lo manda el SERVIDOR: la cuenta de la mesa, además, con sus productos. */
+    private fun conSusProductos(vararg cuentas: OpenCheckSummary) = planoConMesa4(*cuentas).map { mesa -> mesa.copy(currentOrder = TableOrder("o1", "1001",
+        total = cuentas.first().total, itemCount = 3, items = listOf(TACOS, REFRESCO, POZOLE).map { TableOrderItem(it.id, it.productName.orEmpty()) })) }
+
+    @Test fun `mientras su separación espera en la cola, la original no vuelve a contar lo que ya se fue`() = runTest {
+        tablet.plano = conSusProductos(OpenCheckSummary("o1", "1001", total = 247.5, itemCount = 3, version = 3))
+        val pantalla = mesa4EnPantalla()
+        separada(pantalla, "i3")
+        repeat(2) { // el sondeo la vuelve a leer mientras espera
+            seReleeElPlano("o1" to 247.5)
+            assertEquals(listOf("$158.40", "$89.10"), importes())
+            assertEquals(2, cuentas().first().itemCount)
+            val enLaHoja = tablet.repo.tables.value.single().currentOrder!!
+            assertEquals(Triple(158.4, 2, listOf("i1", "i2")), Triple(enLaHoja.total, enLaHoja.itemCount, enLaHoja.items.map { it.id }))
+        }
+        // Ya arriba, manda el SERVIDOR: otra tablet le agregó algo a la original.
+        tablet.plano = planoConMesa4(OpenCheckSummary("o1", total = 208.4), OpenCheckSummary("o2", total = 89.1))
+        sube(pantalla, "SPLIT_ORDER ACKED") { _, payload -> separacionSubida(payload) }
+        tablet.repo.refresh(SUCURSAL).getOrThrow()
+        assertEquals(listOf("$208.40", "$89.10"), importes())
+    }
+
+    @Test fun `de una separada que ya subió sale otra que no, y la primera tampoco cuenta doble`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        val k = separada(pantalla, "i2", "i3")
+        verLaNueva(pantalla)
+        separada(pantalla, "i2")
+        assertEquals(listOf("$118.80", "$89.10", "$39.60"), importes())
+        tablet.plano = planoConMesa4(OpenCheckSummary("o1", total = 118.8), OpenCheckSummary("o2", total = 128.7))
+        sube(pantalla, "SPLIT_ORDER ACKED", "SPLIT_ORDER PENDING") { _, payload ->
+            separacionSubida(payload).takeIf { payload["newLocalOrderId"]?.jsonPrimitive?.content == k }
+        }
+        seReleeElPlano("o1" to 118.8, "o2" to 128.7)
+        assertEquals(listOf("$118.80", "$89.10", "$39.60"), importes())
+    }
+
+    @Test fun `si el SERVIDOR rechaza la separación, la original vuelve a decir toda la cuenta`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        separada(pantalla, "i3")
+        sube(pantalla, "SPLIT_ORDER REJECTED") { _, _ -> SyncAck("", "REJECTED", errorCode = "CONFLICT", message = "No se pudo separar") }
+        seReleeElPlano("o1" to 247.5)
+        assertEquals("$247.50", importes().first())
     }
 
     // MARK: - Lo que se pide después de separar
