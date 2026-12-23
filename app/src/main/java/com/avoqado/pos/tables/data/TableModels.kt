@@ -149,6 +149,8 @@ data class OpenCheckSummary(
     val abiertaLocalEn: String? = null,
     /** hz:403fe421:D3: lo que falta según el SERVIDOR. null = servidor viejo, cuenta de otro sistema o abierta aquí sin red. */
     val saldo: SaldoDeLaCuenta? = null,
+    /** hz:14c40593:D4: sólo la pone este aparato: el [total] de una cuenta [isProvisional] es exacto (se separó aquí y nada lo ha cambiado). */
+    val importeSabido: Boolean = false,
 ) {
     val totalDisplay: String get() = "$${String.format(java.util.Locale.US, "%.2f", total)}"
 
@@ -588,9 +590,13 @@ data class OrderDetail(
     val otrasLlaves: List<String> get() = cuentasUnidas.orEmpty() + listOfNotNull(separadaDe?.newLocalOrderId)
 }
 
-/** [newLocalOrderId]: la llave con la que nació la cuenta separada (null = el SERVIDOR no la sabe). */
+/**
+ * [newLocalOrderId]: la llave con la que nació la cuenta separada (null = el SERVIDOR no la sabe). [noSePuedeDeshacer]: por qué ya no se puede
+ * regresar a ésta, en palabras del SERVIDOR (p. ej. ya se cobró); null = se puede, o el SERVIDOR no lo dice.
+ */
 @Serializable
-data class CuentaDeOrigen(val orderId: String, val orderNumber: String = "", val newLocalOrderId: String? = null)
+data class CuentaDeOrigen(val orderId: String, val orderNumber: String = "", val newLocalOrderId: String? = null,
+    val noSePuedeDeshacer: String? = null)
 
 @Serializable
 data class PreBillBalance(

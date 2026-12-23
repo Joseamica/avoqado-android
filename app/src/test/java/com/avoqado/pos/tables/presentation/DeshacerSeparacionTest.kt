@@ -116,7 +116,8 @@ class DeshacerSeparacionTest : ConTabletaDePrueba() {
         val pantalla = leidaDelServidor()
         elServidorContesta { throw rechazo("SEPARACION_CAMBIO", cambioDespues) }
         assertNull("lo dice la ventana, no un aviso", tocar(pantalla))
-        assertEquals("o2", pantalla.noSePuedeDeshacer.value)
+        assertEquals("la ventana recuerda con cuál se fusiona", "o1", pantalla.noSePuedeDeshacer.value)
+        siguesEnLaSeparada(pantalla)
         assertEquals(cambioDespues, com.avoqado.pos.tables.domain.LA_CUENTA_CAMBIO_DESPUES)
         assertEquals("la separada sigue ahí", listOf("o1", "o2"), cuentas().map { it.id })
         assertEquals(emptyList<String>(), tablet.enLaCola())
@@ -126,6 +127,61 @@ class DeshacerSeparacionTest : ConTabletaDePrueba() {
         esperarHasta("fusionar") { pantalla.actionMessage.value != null && !pantalla.isLoadingCheck.value }
         assertEquals("Cuentas fusionadas", pantalla.actionMessage.value)
         assertEquals("es una fusión normal", listOf("o2", null), pedidas.last().let { listOf(it.sourceOrderId, it.deshacerSeparacion) })
+        assertNull(pantalla.noSePuedeDeshacer.value)
+        assertEquals(listOf("o1", "o1"), listOf(pantalla.cambioDeCuenta.value?.sesion?.orderId, tablet.sesion.current()?.orderId))
+        assertEquals(completa, total(pantalla))
+    }
+
+    // MARK: - No se pudo: el MESERO se queda donde estaba, con la cuenta que debe a la vista
+
+    private val yaSeCobroLaOtra = "La otra cuenta ya se cobró: esta separación ya no se puede deshacer."
+
+    private fun siguesEnLaSeparada(pantalla: TableOrderViewModel) {
+        assertEquals(listOf("o2", "o2"), listOf(pantalla.cambioDeCuenta.value?.sesion?.orderId, tablet.sesion.current()?.orderId))
+        assertEquals(false, pantalla.cambioDeCuenta.value?.cobrar)
+        assertEquals(listOf("Pozole") to 8910, total(pantalla))
+        assertEquals(emptyList<String>(), tablet.enLaCola())
+    }
+
+    @Test fun `si el SERVIDOR dice que no, el motivo se lee en la cuenta separada`() = runTest {
+        for ((codigo, mensaje) in listOf("SEPARACION_COBRADA" to yaSeCobroLaOtra, "ORDER_MOVED" to com.avoqado.pos.tables.domain.CUENTA_CAMBIO_DE_LUGAR)) {
+            val pantalla = leidaDelServidor()
+            elServidorContesta { throw rechazo(codigo, mensaje) }
+            assertEquals(mensaje, tocar(pantalla))
+            assertTrue(pantalla.actionIsError.value)
+            siguesEnLaSeparada(pantalla)
+        }
+    }
+
+    @Test fun `si «Fusionar cuentas» falla, también regresa a la separada`() = runTest {
+        val pantalla = leidaDelServidor()
+        elServidorContesta { throw rechazo("SEPARACION_CAMBIO", cambioDespues) }
+        tocar(pantalla)
+        elServidorContesta { throw rechazo("X", "La cuenta origen ya tiene pagos; no se puede fusionar") }
+        pantalla.fusionarLaQueCambio()
+        esperarHasta("fallar") { pantalla.actionMessage.value != null && !pantalla.isLoadingCheck.value }
+        assertEquals("La cuenta origen ya tiene pagos; no se puede fusionar", pantalla.actionMessage.value)
+        siguesEnLaSeparada(pantalla)
+    }
+
+    @Test fun `si otra tablet ya la deshizo, se queda en la original y ahí lo lee`() = runTest {
+        val pantalla = leidaDelServidor()
+        elServidorContesta {
+            tablet.cuentas["o1"] = mesa4(version = 6)
+            tablet.plano = planoConMesa4()
+            throw rechazo("SEPARACION_YA_DESHECHA", "Esta separación ya se deshizo.")
+        }
+        assertEquals("Esta separación ya se deshizo.", tocar(pantalla))
+        assertEquals("o1", tablet.sesion.current()?.orderId)
+        assertEquals(completa, total(pantalla))
+    }
+
+    @Test fun `lo que se agregó en la original mientras contestaba no se borra`() = runTest {
+        val pantalla = leidaDelServidor()
+        elServidorContesta { pantalla.addCustomAmount("Café", 3_000); throw rechazo("SEPARACION_CAMBIO", cambioDespues) }
+        assertEquals("sin la ventana, el motivo", cambioDespues, tocar(pantalla))
+        assertEquals("o1", tablet.sesion.current()?.orderId)
+        assertEquals(1, pantalla.pendingCount)
         assertNull(pantalla.noSePuedeDeshacer.value)
     }
 
@@ -306,6 +362,10 @@ class DeshacerSeparacionTest : ConTabletaDePrueba() {
         tablet.pagosPreparados = PreparacionDeMesa(listOf(PagoPreparadoDeMesa(1, 5000, FormaPreparadaDeMesa.Efectivo())))
     }
 
+    @Test fun `con lo que diga el SERVIDOR no deshace, y se lee sin tocarlo`() = frena(yaSeCobroLaOtra, sinRed = false) { _, _ ->
+        tablet.cuentas["o2"] = tablet.cuentas.getValue("o2").let { it.copy(separadaDe = it.separadaDe?.copy(noSePuedeDeshacer = yaSeCobroLaOtra)) }
+    }
+
     @Test fun `con un cambio por entregar no deshace`() = frena("Primero entrega el cambio y toca «Listo».") { pantalla, k ->
         tablet.cambios.anotar(SUCURSAL, k, CambioDeMesa("p1", 1_000, 4_000, 5_000))
         esperarHasta("ver el cambio") { pantalla.cambiosPorEntregar.value.isNotEmpty() }
@@ -353,7 +413,7 @@ class DeshacerSeparacionTest : ConTabletaDePrueba() {
         val pantalla = leidaDelServidor()
         tablet.plano = planoConMesa4(OpenCheckSummary("o2", "1002", total = 89.1, itemCount = 1))
         tablet.repo.refresh(SUCURSAL).getOrThrow()
-        assertEquals(com.avoqado.pos.tables.domain.CUENTA_CAMBIO_DE_LUGAR, tocar(pantalla))
+        assertEquals("La cuenta de la que salió ya no está abierta en esta mesa.", tocar(pantalla))
         assertEquals(emptyList<Any>(), pedidas)
         assertEquals("o2", tablet.sesion.current()?.orderId)
     }

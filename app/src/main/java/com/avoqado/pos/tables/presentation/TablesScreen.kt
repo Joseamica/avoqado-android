@@ -1426,9 +1426,9 @@ internal fun textoCuentaEnPlano(check: com.avoqado.pos.tables.data.OpenCheckSumm
     check.porPagar?.takeUnless { check.isProvisional }?.let { "Por pagar $${String.format(Locale.US, "%.2f", it)}" }
         ?: textoTotalDeCuenta(check)
 
-/** El total completo de la cuenta, con o sin abonos: el renglón «Total» de la hoja y su botón sin abonos. */
+/** El total completo de la cuenta, con o sin abonos: el renglón «Total» de la hoja y su botón sin abonos. Sin red, sólo si se sabe. */
 internal fun textoTotalDeCuenta(check: com.avoqado.pos.tables.data.OpenCheckSummary): String =
-    if (check.isProvisional) "Por sincronizar" else check.totalDisplay
+    if (check.isProvisional && !check.importeSabido) "Por sincronizar" else check.totalDisplay
 
 /** D25: el saldo confirmado de la cuenta de la hoja, leído al día con el total que el plano tenía entonces ([TablesViewModel.leerSaldoDeLaHoja]). */
 data class SaldoDeLaHoja(val orderId: String, val totalDelPlanoCents: Int, val pagadoCents: Int, val porPagarCents: Int)

@@ -847,7 +847,7 @@ class TableOrderViewModel @Inject constructor(
 
     private fun frenoParaDeshacer(s: TableSession.Active, pagosPreparados: Boolean, colas: EnLasColas?, sinLeer: Boolean = false): String? =
         motivoParaNoDeshacer(_pending.value.isNotEmpty() || _isSending.value, pagosPreparados, cambiosPorEntregar.value.isNotEmpty(),
-            idsEnLaCola(s), colas, hayRed = hayConexionParaPagar || sinLeer)
+            _check.value?.separadaDe?.noSePuedeDeshacer, idsEnLaCola(s), colas, hayRed = hayConexionParaPagar || sinLeer)
 
     private fun soltarDescuentos(filas: Set<String>) {
         descuentosSueltos += filas
@@ -1841,7 +1841,10 @@ class TableOrderViewModel @Inject constructor(
     /** El cuerpo de [sendRound] desde que la ronda se guarda en el borrador; [rondaEnVuelo] es suya mientras corre. */
     private suspend fun enviarRondaGuardada(vId: String, session: TableSession.Active, lines: List<PendingLine>,
         requests: List<AddOrderItemRequest>, roundKey: String, onDone: (Boolean, String) -> Unit) {
-        try { stageDraftRound(vId, session.orderId, roundKey, lines) }
+        try {
+            if (session.isProvisional && tieneSeparacion) repository.importePorSincronizar(vId, session.orderId)
+            stageDraftRound(vId, session.orderId, roundKey, lines)
+        }
         catch (_: Exception) { _isSending.value = false; onDone(false, "No se pudo guardar la ronda — intenta de nuevo"); return }
         // Offline-first Corte B: una sesión PROVISIONAL (mesa abierta sin
         // red) nunca toca el server directo — su orden aún no existe allá.
@@ -3267,11 +3270,7 @@ class TableOrderViewModel @Inject constructor(
                     val texto = com.avoqado.pos.core.data.network.ServerErrorText.humanizeCancelacionDeCuenta(e,
                         if (deshacer) "No se pudo deshacer la separación" else "No se pudo fusionar")
                     // D28: lo que se mandó con el PIN y perdió la respuesta lo dice la hoja en gris (no «no se pudo»).
-                    when {
-                        e.sinConfirmarTrasAutorizar() -> showError(texto, causa = e)
-                        texto == com.avoqado.pos.tables.domain.LA_CUENTA_CAMBIO_DESPUES -> { noSePuedeDeshacer.value = sourceOrderId }
-                        else -> onDone(false, texto)
-                    }
+                    if (e.sinConfirmarTrasAutorizar()) showError(texto, causa = e) else onDone(false, texto)
                 },
             )
         }
@@ -3292,20 +3291,46 @@ class TableOrderViewModel @Inject constructor(
             val original = tarjetaEnElPlano(vId, s, de)
             // Desde aquí sin esperas: nadie agrega nada entre la revisión y el cambio de cuenta.
             val motivo = bloqueoDeSaldo(vId, s, de) ?: frenoParaDeshacer(s, hayPagosPreparados(vId, s.orderId), colas)
-                ?: CUENTA_SE_ACTUALIZA.takeIf { hayMutacionEnVuelo || cobroDeLaMesa.abierto || preparandoCobro > 0 }
-            if (motivo != null || original == null) return@launch showBlockedReason(motivo ?: com.avoqado.pos.tables.domain.CUENTA_CAMBIO_DE_LUGAR)
-            cambioDeCuenta.value = CambioDeCuenta(switchToCheck(original) ?: return@launch, cobrar = false)
-            mergeFrom(s.orderId, s.tableId, deshacer = true, onDone = ::mostrarResultado)?.join()
+                ?: CUENTA_SE_ACTUALIZA.takeIf { algoEmpezado }
+            if (motivo != null || original == null) return@launch showBlockedReason(motivo ?: YA_NO_ESTA_EN_LA_MESA)
+            juntarConLaOriginal(vId, s, original, deshacer = true)
         } finally { separando = false }
     }
 
-    /** La cuenta separada que ya no se puede deshacer porque algo cambió después: la pantalla lo dice y ofrece «Fusionar cuentas». */
+    /** Hay algo a medias en la cuenta a la vista: cambiar de cuenta lo borraría o lo dejaría atrás. */
+    private val algoEmpezado: Boolean get() =
+        _pending.value.isNotEmpty() || _isSending.value || hayMutacionEnVuelo || cobroDeLaMesa.abierto || preparandoCobro > 0
+
+    /**
+     * Pasa a la [original] y ahí junta la separada [s]. Si no se pudo, por lo que sea, regresa a la separada (la que todavía debe) y el motivo
+     * se lee ahí. Sólo se queda en la original si la separada ya no está (otra tablet la deshizo) o si aquí ya se empezó otra cosa.
+     */
+    private suspend fun juntarConLaOriginal(vId: String, s: TableSession.Active, original: com.avoqado.pos.tables.data.OpenCheckSummary, deshacer: Boolean) {
+        cambioDeCuenta.value = CambioDeCuenta(switchToCheck(original) ?: return, cobrar = false)
+        var fallo: String? = null
+        mergeFrom(s.orderId, s.tableId, deshacer) { ok, msg -> if (ok) mostrarResultado(true, msg) else fallo = msg }?.join()
+        val motivo = fallo ?: return
+        val regreso = tarjetaEnElPlano(vId, s, s.orderId)
+            ?.takeIf { !algoEmpezado && original.id in tableSession.current()?.idsDeLaOrden.orEmpty() }?.let(::switchToCheck)
+        regreso?.let { cambioDeCuenta.value = CambioDeCuenta(it, cobrar = false) }
+        // Después de regresar: [switchToCheck] borra el aviso.
+        if (regreso != null && motivo == com.avoqado.pos.tables.domain.LA_CUENTA_CAMBIO_DESPUES) noSePuedeDeshacer.value = original.id
+        else showError(motivo)
+    }
+
+    /** La cuenta a la que ya no regresa la separada, porque algo cambió después: la pantalla lo dice y ofrece «Fusionar cuentas». */
     internal val noSePuedeDeshacer = MutableStateFlow<String?>(null)
 
     fun fusionarLaQueCambio() {
-        val separada = noSePuedeDeshacer.value ?: return
+        val laOriginal = noSePuedeDeshacer.value ?: return
         noSePuedeDeshacer.value = null
-        mergeFrom(separada, onDone = ::mostrarResultado)
+        viewModelScope.launch {
+            val vId = venueId ?: return@launch
+            val s = tableSession.current() ?: return@launch
+            val original = tarjetaEnElPlano(vId, s, laOriginal)
+            if (original == null || algoEmpezado) return@launch showBlockedReason(if (original == null) YA_NO_ESTA_EN_LA_MESA else CUENTA_SE_ACTUALIZA)
+            juntarConLaOriginal(vId, s, original, deshacer = false)
+        }
     }
 
     /** ¿Cuántos asientos distintos tienen artículos? Habilita "Dividir por puesto". */

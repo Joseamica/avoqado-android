@@ -22,6 +22,14 @@ class TableSaldoPresentacionTest {
             assertEquals("Por sincronizar",textoCuentaEnPlano(OpenCheckSummary("local_L",total=total,isProvisional=true)))
         }
     }
+    /** hz:14c40593:D4: a la separada sin red sí se le sabe el importe, también si es $0.00. */
+    @Test fun cuenta_separada_sin_red_dice_su_importe_si_se_sabe() {
+        for((total,texto) in listOf(0.0 to "$0.00",89.1 to "$89.10")) {
+            val separada=OpenCheckSummary("local_K",total=total,isProvisional=true,importeSabido=true)
+            assertEquals(texto,textoCuentaEnPlano(separada))
+            assertEquals("Cobrar cuenta • $texto",textoCobrarCuenta(separada,null))
+        }
+    }
     @Test fun cuenta_del_servidor_conserva_cero_conocido_y_total() {
         assertEquals("$0.00",textoCuentaEnPlano(OpenCheckSummary("R",total=0.0)))
         assertEquals("$80.00",textoCuentaEnPlano(OpenCheckSummary("R",total=80.0)))

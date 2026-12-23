@@ -39,6 +39,9 @@ data class ImportesAlSeparar(val importeCents: Int, val restoCents: Int, val sin
 private const val CUENTA_COBRADA = "COMPLETED"
 private val CUENTA_ANULADA = setOf("CANCELLED", "DELETED")
 
+/** hz:14c40593:D4: lo que se encola de una cuenta sin cambiar lo que debe. Separar sí lo cambia, y deja escrito el importe exacto. */
+private val NO_CAMBIAN_EL_IMPORTE = setOf("MOVE_ORDER", "ASSIGN_ORDER", "UPDATE_DETAILS", "SPLIT_ORDER")
+
 /**
  * ¿Cerrada para siempre a ojos del plano? Cobrada no se reabre (otro cobro es venta nueva). Anulada o borrada SÍ se reabre si
  * le llega un abono ya cobrado (Codex r7): en una mesa activa volvería a salir en /tables, en una archivada no, y ahí se
@@ -96,7 +99,10 @@ class TableServiceRepository @Inject constructor(
         // hz:a3cf9914:D28: lo que se reenvió con el PIN del gerente y perdió la respuesta no se encola: la cola lo subiría sin el PIN, y
         // el SERVIDOR quizá ya lo hizo. Sube tal cual y la pantalla dice «No se pudo confirmar».
         if (!isNetworkError(e) || e.sinConfirmarTrasAutorizar()) throw e
-        encolar(kotlinx.serialization.json.buildJsonObject(payload))
+        val intent = kotlinx.serialization.json.buildJsonObject(payload)
+        if (type !in NO_CAMBIAN_EL_IMPORTE && "deshacerSeparacion" !in intent)
+            (intent["localOrderId"] as? kotlinx.serialization.json.JsonPrimitive)?.let { importePorSincronizar(venueId, it.content) }
+        encolar(intent)
         Log.w(TAG, "📴 $type sin red — encolado al outbox")
         offlineValue
     }
@@ -1207,7 +1213,7 @@ class TableServiceRepository @Inject constructor(
         val ahora = java.time.Instant.now().toString()
         val tarjeta = OpenCheckSummary(nueva, folio, cheque.covers, cheque.total, renglones.size, name = sesion.nombreDeCuenta.takeIf { sesion.esFicha },
             waiterId = origen?.waiterId ?: leida.waiter?.id, waiterName = origen?.waiterName ?: leida.waiter?.name,
-            createdAt = ahora.takeIf { sesion.esFicha }, isProvisional = true, abiertaLocalEn = ahora)
+            createdAt = ahora.takeIf { sesion.esFicha }, isProvisional = true, abiertaLocalEn = ahora, importeSabido = !cheque.importePorConfirmar)
         floorWrites.withLock {
             check(loadedVenueId == venueId) { "La sucursal cambió" }
             check(_tables.value.any { it.id == sesion.tableId }) { "No se pudo guardar la mesa en este aparato" }
@@ -1223,6 +1229,17 @@ class TableServiceRepository @Inject constructor(
             }
         }
         seFueron(venueId, orderId, nueva, renglones)
+    }
+
+    /**
+     * hz:14c40593:D4: lo que va a entrar a la cola cambia lo que debe [orderId]. Si es una separada aquí, su tarjeta decía cuánto: vuelve a
+     * «Por sincronizar». Antes de encolarlo: si la app muere en medio, falta un importe, nunca sobra uno viejo.
+     */
+    suspend fun importePorSincronizar(venueId: String, orderId: String) = floorWrites.withLock {
+        if (loadedVenueId != venueId || _tables.value.none { mesa -> mesa.openOrders.any { it.id == orderId && it.importeSabido } }) return@withLock
+        guardarPlano(venueId, _tables.value.map { mesa ->
+            mesa.copy(openOrders = mesa.openOrders.map { if (it.id == orderId) it.copy(importeSabido = false) else it })
+        }, encolarCon = null)
     }
 
     /** Lo que se fue a la cuenta [nueva] deja de enseñarse en [orderId]. Si el disco no deja, la siguiente lectura del SERVIDOR lo corrige. */

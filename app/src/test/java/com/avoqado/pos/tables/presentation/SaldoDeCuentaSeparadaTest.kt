@@ -155,6 +155,51 @@ class SaldoDeCuentaSeparadaTest : ConTabletaDePrueba() {
         dice(pantalla, "Ya pagada")
     }
 
+    // MARK: - Lo que dicen de cada una el plano y «Cuentas de la mesa»
+
+    private fun importes() = cuentas().map(::textoCuentaEnPlano)
+
+    @Test fun `sin internet la lista dice cuánto es de cada cuenta, también al volver a abrir la app`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        separada(pantalla, "i2", "i3")
+        verLaNueva(pantalla)
+        separada(pantalla, "i2") // de la nueva sale otra
+        assertEquals(listOf("$118.80", "$89.10", "$39.60"), importes())
+        assertEquals("Cobrar cuenta • $39.60", textoCobrarCuenta(cuentas().last(), null))
+        tablet.encender()
+        tablet.repo.hydrate(SUCURSAL)
+        assertEquals(listOf("$118.80", "$89.10", "$39.60"), importes())
+    }
+
+    /** En cuanto [cambia] lo que debe la separada, su tarjeta ya no dice un importe que no es; tampoco al volver a abrir la app. */
+    private fun yaNoDiceSuImporte(cambia: suspend TestScope.(TableOrderViewModel, String) -> Unit) = runTest {
+        val pantalla = mesa4EnPantalla()
+        val k = separada(pantalla, "i3")
+        assertEquals(listOf("$158.40", "$89.10"), importes())
+        cambia(pantalla, k)
+        assertEquals("Por sincronizar", importes().last())
+        tablet.encender()
+        tablet.repo.hydrate(SUCURSAL)
+        assertEquals("Por sincronizar", importes().last())
+    }
+    @Test fun `con una ronda más, la separada ya no dice un importe`() = yaNoDiceSuImporte { pantalla, _ -> verLaNueva(pantalla); mandarRonda(pantalla, "Café" to 3000) }
+    @Test fun `con un descuento tampoco`() = yaNoDiceSuImporte { _, k -> tablet.repo.applyOrderDiscount(SUCURSAL, k, "d1").getOrThrow() }
+    @Test fun `ni si se le fusiona otra`() = yaNoDiceSuImporte { _, k -> tablet.repo.mergeOrders(SUCURSAL, k, "o1").getOrThrow() }
+
+    @Test fun `la mesa abierta sin internet sigue sin importe, y lo que salió de ella sí lo dice`() = runTest {
+        abrirSinRed()
+        val pantalla = tablet.pantalla()
+        pantalla.loadCheck()
+        val ronda = mandarRonda(pantalla, "Café" to 3500, "Cerveza" to 10000)
+        separada(pantalla, "sync:$ronda:1")
+        assertEquals(listOf("Por sincronizar", "$100.00"), importes())
+    }
+
+    @Test fun `sin el importe del SERVIDOR la separada sigue por sincronizar`() = runTest {
+        separada(mesa4EnPantalla(cuenta = sinPartes()), "i3")
+        assertEquals("Por sincronizar", importes().last())
+    }
+
     // MARK: - Lo que se pide después de separar
 
     @Test fun `sin descuentos, lo que la cuenta nueva pide después se suma a lo suyo`() = runTest {

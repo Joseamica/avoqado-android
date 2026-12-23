@@ -56,21 +56,23 @@ internal fun motivoDeSepararEnGris(productos: Int, cuentaSinLeer: Boolean, motiv
 internal const val ENVIA_ANTES_DE_DESHACER = "Envía o quita los productos pendientes antes de deshacer"
 internal const val YA_SE_COBRO_DESPUES = "Ya se cobró después de separar: esta separación ya no se puede deshacer."
 internal const val HUBO_CAMBIOS_DESPUES = "Hubo cambios después de separar: para deshacer, espera a que se sincronicen."
+internal const val YA_NO_ESTA_EN_LA_MESA = "La cuenta de la que salió ya no está abierta en esta mesa."
 internal const val YA_SE_SINCRONIZO = "Esta separación ya se sincronizó: para deshacer hace falta internet."
 
 /**
- * Por qué no se puede deshacer la separación ahora; null = se puede. [llaves]: los ids de la cuenta separada. [colas]: lo de las DOS cuentas;
- * null = alguna no se pudo leer. Por la cola sólo detrás de su propia separación, si es lo último de las dos; sin nada en camino, lo decide
- * el SERVIDOR. PURA.
+ * Por qué no se puede deshacer la separación ahora; null = se puede. [loDiceElServidor]: su motivo (p. ej. la otra ya se cobró). [llaves]:
+ * los ids de la cuenta separada. [colas]: lo de las DOS cuentas; null = alguna no se pudo leer. Por la cola sólo detrás de su propia
+ * separación, si es lo último de las dos; sin nada en camino, lo decide el SERVIDOR. PURA.
  */
-internal fun motivoParaNoDeshacer(porEnviar: Boolean, pagosPreparados: Boolean, cambioPorEntregar: Boolean, llaves: Set<String>,
-    colas: EnLasColas?, hayRed: Boolean): String? {
+internal fun motivoParaNoDeshacer(porEnviar: Boolean, pagosPreparados: Boolean, cambioPorEntregar: Boolean, loDiceElServidor: String?,
+    llaves: Set<String>, colas: EnLasColas?, hayRed: Boolean): String? {
     val ultima = colas?.enCamino?.maxByOrNull { it.seq }
     fun esLaSuya(f: FilaDeLaOrden) = f.tipo == "SPLIT_ORDER" && f.cuentaSeparada in llaves
     return when {
         porEnviar -> ENVIA_ANTES_DE_DESHACER
         pagosPreparados -> MESA_CON_PAGOS_PREPARADOS
         cambioPorEntregar -> PRIMERO_ENTREGA_EL_CAMBIO
+        loDiceElServidor != null -> loDiceElServidor
         colas == null -> SEPARAR_SIN_LEER
         colas.yaCobrada -> YA_SE_COBRO_DESPUES
         colas.conTarjeta -> CancelacionDeCobro.COBRO_EN_CURSO_BLOQUEA_CUENTA
