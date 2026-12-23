@@ -29,6 +29,8 @@ class Q16OutboxPrecioTest {
         val drafts=TableRoundDraftStore(File(disk.directory,"table-round-drafts"))
         val outbox:SyncOutbox
         val prefs=mockk<SharedPreferences>(relaxed=true)
+        /** La regla de verdad de qué cobro sube solo (hz:d4a69b04:D1), sobre la misma base. */
+        val cobros=com.avoqado.pos.payment.data.CashPaymentRepository(disk.storage,disk.dao)
         val booted=CompletableDeferred<Unit>()
         init {
             every { prefs.getString(any(),any()) } returns "original-device"
@@ -100,6 +102,15 @@ class Q16OutboxPrecioTest {
             outbox.replayNow(VENUE)
         }
         fun row(id:String)=disk.query("SELECT * FROM pos_sync_intents WHERE id=:id",mapOf("id" to id)).single()
+        fun hold(id:String="held") { disk.sql("UPDATE pos_sync_intents SET q15Reason='PRICE_PROOF_PENDING' WHERE id=:id",mapOf("id" to id)) }
+        /** El SERVIDOR contesta que no tiene ese intent. */
+        fun vacio() { disk.code=200;disk.response="""{"data":{"intents":[],"orders":[]}}""" }
+        /** Un borrador de antes: no guarda los otros folios de su mesa. */
+        fun historical(ref:String="R") {
+            drafts.save(VENUE,ref,emptyList(),emptyMap())
+            val file=File(disk.directory,"table-round-drafts").listFiles()!!.single()
+            val raw=JSONObject(file.readText());raw.remove("originalOrderIdsQ16");file.writeText(raw.toString())
+        }
         override fun close() { every { disk.network.isConnected } returns MutableStateFlow(false);outbox.stop();disk.close() }
     }
     @Test fun `OPEN y ADD anteriores a captura durable no salen ni adelantan FIFO`() = runTest {
@@ -144,7 +155,6 @@ class Q16OutboxPrecioTest {
     private fun recovered(id:String="held",type:String=SyncIntentTypes.ADD_ITEMS,status:String="ACKED",error:Any=JSONObject.NULL):JSONObject = JSONObject()
         .put("id",id).put("type",type).put("deviceId","original-device").put("seq",1).put("localRef","L")
         .put("status",status).put("errorCode",error).put("result",JSONObject().put("orderId","R").put("localOrderId","L").put("paymentId","paid-original").put("amount",10005).put("tipAmount",500).put("status","COMPLETED"))
-    private fun Fixture.hold(id:String="held") { disk.sql("UPDATE pos_sync_intents SET q15Reason='PRICE_PROOF_PENDING' WHERE id=:id",mapOf("id" to id)) }
     private fun Fixture.response(raw:JSONObject) { disk.code=200;disk.response=JSONObject().put("data",JSONObject().put("intents",org.json.JSONArray().put(raw)).put("orders",org.json.JSONArray())).toString() }
     @Test fun `ACK recuperado promueve OPEN sin ejecutar reducer ni siguiente ADD`()=runTest {
         Fixture().use { f ->f.add("held",1,type=SyncIntentTypes.OPEN_TABLE);f.add("next",2);f.hold();f.response(recovered(type=SyncIntentTypes.OPEN_TABLE));f.drain()
@@ -302,11 +312,7 @@ class Q16OutboxPrecioTest {
             assertTrue(runCatching { f.drafts.priceReferencesQ16(VENUE,"R") }.isFailure)
         }
     }
-    private fun historical(f:Fixture,ref:String="R") {
-        f.drafts.save(VENUE,ref,emptyList(),emptyMap())
-        val file=java.io.File(f.disk.directory,"table-round-drafts").listFiles()!!.single()
-        val raw=org.json.JSONObject(file.readText());raw.remove("originalOrderIdsQ16");file.writeText(raw.toString())
-    }
+    private fun historical(f:Fixture,ref:String="R") = f.historical(ref)
     @Test fun `historico impago conserva flujo con historia terminal pero sin captura unresolved`()=runTest {
         Fixture().use { f ->
             historical(f);f.disk.seed(order="old-order");f.disk.sql("UPDATE pending_payments SET syncStatus='SYNCED'")
@@ -386,7 +392,6 @@ class Q16OutboxPrecioTest {
     // Los aparatos que YA tienen la mesa atorada (2.25.3/2.25.4): sin esto, A no suelta nada (la marca ya está puesta). Como
     // mostrador en 2.25.0: si el servidor dice que no tiene ese intent (vacío estricto), se quita la marca y la admisión de
     // precio vuelve a decidir con la regla nueva.
-    private fun Fixture.vacio() { disk.code=200;disk.response="""{"data":{"intents":[],"orders":[]}}""" }
     @Test fun `mesa ya atorada se suelta sola si el servidor no tiene la ronda y sale en su turno`() = runTest {
         Fixture().use { f -> f.add("open",1,type=SyncIntentTypes.OPEN_TABLE);f.add("add",2);f.pagarSinRed();f.hold("open");f.vacio();f.drain()
             assertNull(f.row("open")["q15Reason"])
