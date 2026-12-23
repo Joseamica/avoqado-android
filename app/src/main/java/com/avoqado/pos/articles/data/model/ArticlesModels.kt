@@ -4,9 +4,11 @@ import com.avoqado.pos.core.util.Plurales
 import com.avoqado.pos.core.util.VenueDateTimeFormatter
 import com.avoqado.pos.core.util.VenueTimeZone
 import com.avoqado.pos.pos.presentation.product.inicialesDeTile
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
+import kotlinx.serialization.json.JsonNames
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -208,6 +210,8 @@ data class ArticleModifier(
     val inventoryMode: String? = null,
     val quantityPerUnit: Double? = null,
     val unit: String? = null,
+    /** El insumo ligado (nombre, unidad y existencia), como viene en `modifier-groups`. */
+    val rawMaterial: RawMaterial? = null,
 ) {
     val displayPrice: String
         get() = if (price != null && price != 0.0) {
@@ -435,13 +439,15 @@ data class CreditBalanceProduct(
 
 // MARK: - Raw Material & Recipe Models
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class RawMaterial(
     val id: String,
     val name: String = "",
     val sku: String? = null,
     val category: String? = null,
-    val currentStock: Double? = null,
+    /** `inventory/raw-materials` la manda como `onHand`; `modifier-groups`, como `currentStock`. */
+    @JsonNames("onHand") val currentStock: Double? = null,
     val unit: String? = null,
     val costPerUnit: Double? = null,
     val active: Boolean? = null,

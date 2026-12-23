@@ -48,6 +48,7 @@ class ImporteIlegibleTest {
         every { products } returns MutableStateFlow(emptyList())
         every { categories } returns MutableStateFlow(emptyList())
         every { rawMaterialResults } returns MutableStateFlow(listOf(RawMaterial(id = "rm1", name = "Queso rallado", unit = "GRAM")))
+        every { avisoDeInsumos } returns MutableStateFlow(null)
         every { isLoading } returns MutableStateFlow(false)
         every { isSaving } returns MutableStateFlow(false)
         every { listasNegadas } returns MutableStateFlow(emptySet())
@@ -76,7 +77,7 @@ class ImporteIlegibleTest {
     private fun extraGuardado(veces: Int, precio: Double? = null, cantidad: Double? = null) = verify(exactly = veces) {
         vm.updateModifier(
             any(), any(), any(), if (precio == null) any() else precio, any(), any(), any(),
-            if (cantidad == null) any() else cantidad, any(), any(),
+            if (cantidad == null) any() else cantidad, any(), any(), any(),
         )
     }
 
