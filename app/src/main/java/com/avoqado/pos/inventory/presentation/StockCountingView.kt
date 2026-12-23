@@ -581,18 +581,6 @@ fun StockCountingView(
 }
 
 /**
- * Banda de aviso del conteo — la MISMA en contar y en revisar.
- *
- * Ambar (`Warning`) y nunca roja: sin red es un estado NORMAL y el conflicto es un
- * hecho del servidor, no una falla del cajero.
- *
- * Vive en un solo sitio a proposito: si cada pantalla dibujara la suya, una podria
- * decir el conflicto y la otra callarlo — que es justo el defecto que se arreglo aqui.
- *
- * `Color.White` sobre `Warning` es el patron ya establecido en el repo para esta banda
- * (`QuarantineSheet.kt:317`); hoy no hay token `OnWarning` en el tema.
- */
-/**
  * Lo que el buscador del conteo ofrece con «Agregar al conteo».
  *
  * Sólo lo que se puede contar físicamente, igual que «Agregar artículos»: un artículo por RECETA no
@@ -616,6 +604,18 @@ internal fun sugerenciasDelConteo(
     }.take(10)
 }
 
+/**
+ * Banda de aviso del conteo — la MISMA en contar y en revisar.
+ *
+ * Ambar (`Warning`) y nunca roja: sin red es un estado NORMAL y el conflicto es un
+ * hecho del servidor, no una falla del cajero.
+ *
+ * Vive en un solo sitio a proposito: si cada pantalla dibujara la suya, una podria
+ * decir el conflicto y la otra callarlo — que es justo el defecto que se arreglo aqui.
+ *
+ * `Color.White` sobre `Warning` es el patron ya establecido en el repo para esta banda
+ * (`QuarantineSheet.kt:317`); hoy no hay token `OnWarning` en el tema.
+ */
 @Composable
 internal fun BandaDeAvisoDeConteo(texto: String) {
     Box(
