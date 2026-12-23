@@ -116,7 +116,12 @@ sealed interface ScannedBarcodeResult {
  * lo primero salía un destello de «Sin resultados» en la primera tecla (ronda de arreglo 1 de T4, #2); sin lo segundo quedaban
  * visibles y TOCABLES los de la consulta anterior (Codex P2-3: se vendía «Gorra» con «AG-1» escrito).
  */
-data class Busqueda(val texto: String = "", val resultados: List<ResultadoDeBusqueda> = emptyList()) {
+data class Busqueda(
+    val texto: String = "",
+    val resultados: List<ResultadoDeBusqueda> = emptyList(),
+    /** hz:d5513640:D1: sin resultados, lo que sí existe pero su categoría está desactivada. Sin decirlo, la CAJERA creaba el producto otra vez. */
+    val apagado: Product? = null,
+) {
     fun resultadosPara(query: String): List<ResultadoDeBusqueda> = if (query.isBlank() || texto != query) emptyList() else resultados
     fun sinResultadosPara(query: String): Boolean = query.isNotBlank() && texto == query && resultados.isEmpty()
 }
@@ -2072,7 +2077,13 @@ class CartViewModel @Inject constructor(
         enVenta,
         familias,
         _searchQuery,
-    ) { ps, fs, q -> Busqueda(q, withContext(calculoDeCatalogo) { buscarEnCatalogo(ps, fs, q) }) }
+    ) { ps, fs, q ->
+        withContext(calculoDeCatalogo) {
+            val resultados = buscarEnCatalogo(ps, fs, q)
+            val apagado = if (resultados.isEmpty()) buscarEnCatalogo(products.value.filterNot { it.categoriaEncendida }, emptyMap(), q).firstOrNull() else null
+            Busqueda(q, resultados, (apagado as? ResultadoDeBusqueda.DeProducto)?.producto)
+        }
+    }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), Busqueda())
 
     val searchResults: StateFlow<List<ResultadoDeBusqueda>> = busqueda

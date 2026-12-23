@@ -55,6 +55,8 @@ import com.avoqado.pos.designsystem.components.LocalEsEscritorio
 import com.avoqado.pos.designsystem.components.SearchPillField
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.pos.data.model.Product
+import com.avoqado.pos.pos.data.model.avisoDeCategoriaDesactivada
+import androidx.compose.ui.text.style.TextAlign
 import com.avoqado.pos.pos.presentation.cart.CartViewModel
 import com.avoqado.pos.pos.presentation.product.variantes.HojaDeLaFamiliaAbierta
 import com.avoqado.pos.pos.presentation.product.variantes.ResultadoDeBusqueda
@@ -188,7 +190,8 @@ fun SearchOverlayView(
                             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f),
                         )
                         Text(
-                            text = "Sin resultados para \"$query\"",
+                            text = busqueda.apagado?.let(::avisoDeCategoriaDesactivada) ?: "Sin resultados para \"$query\"",
+                            textAlign = TextAlign.Center,
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

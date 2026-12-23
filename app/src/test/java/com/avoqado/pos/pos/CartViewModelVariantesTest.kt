@@ -177,6 +177,18 @@ class CartViewModelVariantesTest {
         )
     }
 
+    /** Decía «Sin resultados» con «Crear producto» abajo: la CAJERA daba de alta otra vez algo que ya existe. */
+    @Test
+    fun `D1 buscar lo de una categoria desactivada dice por que no sale`() = runTest {
+        productos.value = listOf(agua, chilaquiles(encendida = false))
+        val vm = viewModelSuscrito()
+
+        for ((texto, apagado) in listOf("chila" to "chilaquiles", "CH-1" to "chilaquiles", "agua" to null, "zzz" to null)) {
+            buscar(vm, texto)
+            assertEquals(texto, apagado, vm.busqueda.value.apagado?.id)
+        }
+    }
+
     @Test
     fun `D1 un catalogo guardado sin el dato de la categoria se sigue vendiendo`() = runTest {
         productos.value = listOf(chilaquiles(encendida = null))
