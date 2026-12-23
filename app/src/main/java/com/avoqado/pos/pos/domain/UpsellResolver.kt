@@ -1,6 +1,7 @@
 package com.avoqado.pos.pos.domain
 
 import com.avoqado.pos.pos.data.model.Product
+import com.avoqado.pos.pos.data.model.ResolvedModifier
 import com.avoqado.pos.pos.data.model.UpsellCard
 import com.avoqado.pos.pos.data.model.UpsellRule
 import com.avoqado.pos.pos.data.model.descuentoDeLineaCents
@@ -178,7 +179,18 @@ private fun DayOfWeek.toAvoqadoDay(): Int = value % 7
 private fun String.toLocalTimeOrNull(): LocalTime? =
     runCatching { LocalTime.parse(this) }.getOrNull()
 
+/**
+ * Las opciones con su precio VIVO, el del catálogo, igual que el producto (hz:nube0000:nba5c5af). La lista de sugerencias sólo se baja
+ * al entrar a Cobrar y puede ser más vieja; la línea declara la hora del catálogo, y con un precio que a esa hora ya no valía el
+ * SERVIDOR no lo reconoce como «el que vio el cliente». Si el catálogo no trae la opción, se queda el de la regla, como siempre.
+ */
+internal fun List<ResolvedModifier>.conPrecioVivo(product: Product): List<ResolvedModifier> {
+    val vivas = product.sortedModifierGroups.flatMap { it.modifiers }.associateBy { it.id }
+    return map { opcion -> vivas[opcion.modifierId]?.let { opcion.copy(price = it.price) } ?: opcion }
+}
+
 private fun UpsellRule.toCard(product: Product): UpsellCard {
+    val opciones = suggestedModifiers.conPrecioVivo(product)
     // 🔴 El descuento pega sobre la LÍNEA COMPLETA — producto + modificadores —,
     // no sólo sobre el producto, porque eso es lo que hace el server: descuenta
     // sobre `itemTotal = precio × cantidad + modificadores × cantidad`
@@ -188,7 +200,7 @@ private fun UpsellRule.toCard(product: Product): UpsellCard {
     // Misma función que usa la línea del carrito ([CartItem.itemDiscountCents]):
     // una sola aritmética, imposible que la tarjeta y el cobro digan cosas
     // distintas.
-    val lineaCompleta = product.priceInCents + suggestedModifiers.sumOf { it.priceInCents }
+    val lineaCompleta = product.priceInCents + opciones.sumOf { it.priceInCents }
     // D13: sin `maxPesos` a propósito —el descuento ligado no trae tope porque el servidor NO liga a una regla de upsell
     // un descuento con tope (`HAS_MAX_DISCOUNT_CAP`)—; al aceptar la tarjeta, la línea sí congela el tope del catálogo vivo.
     val withModifiers = lineaCompleta - descuentoDeLineaCents(
@@ -215,7 +227,7 @@ private fun UpsellRule.toCard(product: Product): UpsellCard {
         headline = headline,
         badge = linkedDiscount?.badge,
         linkedDiscount = linkedDiscount,
-        modifiers = suggestedModifiers,
+        modifiers = opciones,
     )
 }
 

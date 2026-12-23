@@ -112,7 +112,7 @@ import dagger.hilt.android.EntryPointAccessors
 import java.time.format.DateTimeFormatter
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
-import com.avoqado.pos.designsystem.components.ManagerOverrideSheet
+import com.avoqado.pos.designsystem.components.TecladoDelGerente
 
 // MARK: - Hilt entry point for singleton dependencies needed in NavGraph composables
 @dagger.hilt.EntryPoint
@@ -430,7 +430,13 @@ private fun MainScaffold(
     // Los avisos con dinero que se abren solos esperan con la caja tapada y mientras el arranque decide (hz:5e806e4b, hz:d1835da2:D1).
     val avisosEsperan by com.avoqado.pos.bloqueo.PantallaDelPos.avisosEsperan.collectAsState()
 
-    fun navigateToTab(tab: MainTab) = navController.irAPestana(tab.route)
+    var ultimaPestana by remember { mutableStateOf(startTab) }
+    // Se anota al IR, no sólo al llegar: volver a una pestaña puede restaurar encima una pantalla que no es pestaña (la cita que
+    // se abrió desde «Calendario») y la barra se quedaba marcando la anterior.
+    fun navigateToTab(tab: MainTab) {
+        ultimaPestana = tab
+        navController.irAPestana(tab.route)
+    }
 
     // D3 (Codex final #2): tras guardar el papel del aparato se va a SU pestaña de inicio, también si la llave no cambió
     // (sólo otra área, o el mismo papel). Se consume una vez: girar la pantalla no vuelve a moverla.
@@ -553,23 +559,7 @@ private fun MainScaffold(
     // la acción bloqueada.
     val overrideCoordinator = remember { entryPoint.managerOverrideCoordinator() }
     val overrideSecureStorage = remember { entryPoint.secureStorage() }
-    val overridePrompt by overrideCoordinator.prompt.collectAsState()
-    overridePrompt?.let { prompt ->
-        ManagerOverrideSheet(
-            prompt = prompt,
-            // hz:45c542ef:D1: el dedo del encargado, en la sucursal activa.
-            venueId = overrideSecureStorage.venueId,
-            // El venue se lee AL ENVIAR, no al componer: si alguien cambió de
-            // sucursal, el código tiene que validarse contra la sucursal activa.
-            // Con el id del teclado (D24, Codex r1 #2): si éste ya se cerró y otra acción de la fila instaló el suyo, el
-            // PIN tecleado aquí no la autoriza.
-            onSubmit = { pin, dedo -> overrideCoordinator.submitPin(overrideSecureStorage.venueId.orEmpty(), pin, prompt.id, dedo) },
-            // Con el id: una cancelación que llega tarde (el teclado ya se cerró
-            // solo al autorizar o al vencer) no tumba la espera de la siguiente
-            // acción de la fila.
-            onDismiss = { overrideCoordinator.cancel(prompt.id) },
-        )
-    }
+    TecladoDelGerente(overrideCoordinator) { overrideSecureStorage.venueId }
 
     var showTimeClock by remember { mutableStateOf(false) }
     var moreTabReselectionTick by remember { mutableIntStateOf(0) }
@@ -579,7 +569,6 @@ private fun MainScaffold(
     val pestanaDeLaRuta = graphVisibleTabs.firstOrNull { tab ->
         currentDestination?.hierarchy?.any { it.route == tab.route } == true
     }
-    var ultimaPestana by remember { mutableStateOf(startTab) }
     LaunchedEffect(pestanaDeLaRuta) { if (pestanaDeLaRuta != null) ultimaPestana = pestanaDeLaRuta }
     val pestanaMarcada = PestanaDeLaBarra.marcada(pestanaDeLaRuta, ultimaPestana, graphVisibleTabs, startTab)
     // «Ver» del banner de «Pedidos en línea»: debe abrir la bandeja desde CUALQUIER pantalla. Aquí (siempre compuesto) se lleva

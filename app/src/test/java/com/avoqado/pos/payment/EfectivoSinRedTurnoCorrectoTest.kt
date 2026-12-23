@@ -24,6 +24,7 @@ import com.avoqado.pos.core.data.sync.SyncOutbox
 import com.avoqado.pos.core.data.sync.TrabajoSinResolver
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.payment.data.CapturaDelCobro
+import com.avoqado.pos.payment.data.CashPaymentRepository
 import com.avoqado.pos.payment.data.ConciliacionDelCobro
 import com.avoqado.pos.payment.data.PaymentSyncService
 import io.mockk.coEvery
@@ -129,6 +130,11 @@ class EfectivoSinRedTurnoCorrectoTest {
         }
         coEvery { dao.forVenue(any()) } answers { filas.values.filter { it.venueId == firstArg<String>() } }
         coEvery { dao.findForVenue(any(), any()) } answers { filas[secondArg()]?.takeIf { it.venueId == firstArg<String>() } }
+        coEvery { dao.enVueloDelVenue(any()) } answers { filas.values.filter { it.venueId == firstArg<String>() && it.syncStatus == "EN_VUELO" } }
+        coEvery { dao.enVueloAPendiente(any()) } answers { // EN_VUELO_A_PENDIENTE_SQL
+            val sale = filas[firstArg<String>()]?.let { it.syncStatus == "EN_VUELO" && it.q15CaptureJson != null && it.q15Reason == null } == true
+            if (sale) { cambiar(firstArg()) { it.copy(syncStatus = "PENDING") }; 1 } else 0
+        }
         coEvery { dao.updateStatus(any(), any()) } answers { cambiar(firstArg()) { it.copy(syncStatus = secondArg()) } }
         coEvery { dao.incrementRetry(any(), any()) } answers {
             cambiar(firstArg()) { it.copy(syncStatus = "PENDING", retryCount = it.retryCount + 1, lastRetryAt = secondArg()) }
@@ -181,7 +187,11 @@ class EfectivoSinRedTurnoCorrectoTest {
         every { st.setDrawerSessionAliasesJson(any(), any()) } answers { alias = secondArg() }
     }
     private val dao = FakeCashDrawerDao()
-    private val cajon = CashDrawerRepository(dao, storage, client, PendingCashSales(intentDao, pagosDao), conectividadDePrueba(hayRed = true))
+    /** El de verdad: decide qué apartado se da por cobrado y, con la misma regla, a cuál espera el cierre (hz:310453f8:D7). */
+    private val cobros = CashPaymentRepository(storage, pagosDao)
+    private val cajon = CashDrawerRepository(
+        dao, storage, client, PendingCashSales(intentDao, pagosDao, cobros = cobros), conectividadDePrueba(hayRed = true),
+    )
 
     /** La cola del cajón tal como la deja un aparato SIN red: abrir A, cerrar A, abrir B. */
     private fun sinRedAbrirCerrarYAbrir() {
@@ -243,7 +253,7 @@ class EfectivoSinRedTurnoCorrectoTest {
 
     /** UNA llamada a `syncNow` (la del arranque) y se espera a que termine. */
     private suspend fun unaSolaSincronizacion(outbox: SyncOutbox) {
-        val service = PaymentSyncService(pagosDao, storage, client, red(), cajon, outbox, io.mockk.mockk<com.avoqado.pos.payment.data.CashPaymentRepository>(relaxed = true))
+        val service = PaymentSyncService(pagosDao, storage, client, red(), cajon, outbox, cobros)
         service.usarContextoDeSincronizacion(Dispatchers.Unconfined)
         try {
             service.start()
@@ -290,6 +300,30 @@ class EfectivoSinRedTurnoCorrectoTest {
             try { unaSolaSincronizacion(outbox) } finally { outbox.stop() }
 
             assertEquals(listOf("OPEN srv-A", "FAST venta-A srv-A", "CLOSE srv-A", "OPEN srv-B", "OPEN_TABLE mesa-B srv-B"), bitacora.toList())
+        } finally { server.shutdown() }
+    }
+
+    /**
+     * hz:310453f8:D7, la pasada entera tras reabrir la app: en la caja A quedó a medias un efectivo (se da por cobrado y sube solo) y un
+     * «Ya pagó de otra forma» rechazado (lo resuelve un gerente). El cierre de A espera al primero y no al segundo.
+     */
+    @Test fun `P1 al reabrir la app el cierre espera al efectivo a medias y no al cobro que resuelve una persona`() = runTest {
+        try {
+            sinRedAbrirCerrarYAbrir()
+            fun aMedias(id: String, method: String) {
+                cobroEnLaCola(id, caja = "A-local", createdAt = 2)
+                filas.computeIfPresent(id) { _, v -> v.copy(syncStatus = "EN_VUELO", method = method, q15CaptureJson = ConciliacionDelCobro.guardarCaptura(
+                    CapturaDelCobro(VENUE, id, null, 10_000, 0, "FULLPAYMENT", method, daPorCobradaAlAbandonar = true))) }
+            }
+            aMedias("efectivo-A", "CASH")
+            aMedias("transferencia-A", "BANK_TRANSFER")
+            val outbox = mockk<SyncOutbox>(relaxed = true)
+            coEvery { outbox.trabajoSinResolverDeLaOrden(any(), any()) } returns TrabajoSinResolver(0, 0, emptySet(), 0)
+
+            unaSolaSincronizacion(outbox)
+
+            assertEquals(listOf("OPEN srv-A", "FAST efectivo-A srv-A", "CLOSE srv-A", "OPEN srv-B"), bitacora.toList())
+            assertEquals("sigue esperando al gerente", PaymentSyncStatus.EN_VUELO.name, filas.getValue("transferencia-A").syncStatus)
         } finally { server.shutdown() }
     }
 }

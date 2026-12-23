@@ -40,6 +40,7 @@ class TecladosDelClienteEnLaEscenaTest {
     @AfterTest fun limpiar() { carpeta.toFile().deleteRecursively() }
 
     private var correo: String? = null
+    private var whatsApp: String? = null
 
     private fun enPantalla(ancho: Int, alto: Int, conFormulario: Boolean = true, redondeo: Int = 0, prueba: ComposeUiTest.(CustomerDisplayState) -> Unit) =
         runDesktopComposeUiTest(ancho, alto) {
@@ -50,7 +51,7 @@ class TecladosDelClienteEnLaEscenaTest {
                 CompositionLocalProvider(
                     LocalContext provides contexto, LocalView provides View(contexto),
                     LocalConfiguration provides configuracionDeAndroid(ancho.dp, alto.dp, 1f),
-                ) { AvoqadoTheme(darkTheme = false) { CustomerDisplayScreen(state, onRating = {}, onTip = {}, onEmail = { correo = it }) } }
+                ) { AvoqadoTheme(darkTheme = false) { CustomerDisplayScreen(state, onRating = {}, onTip = {}, onWhatsApp = { whatsApp = it }, onEmail = { correo = it }) } }
             }
             waitForIdle()
             prueba(state)
@@ -92,6 +93,24 @@ class TecladosDelClienteEnLaEscenaTest {
         listOf("a", "@", "b", ".", "m", "x").forEach { onNodeWithText(it).performClick() }
         onNodeWithText("Enviar").performClick()
         assertEquals("a@b.mx", correo)
+    }
+
+    /** hz:nube0000:nae727f6: el aviso de cuántos dígitos faltan sale y se quita mientras teclea; las teclas no se mueven bajo su dedo. */
+    @Test fun `en la D3 las teclas no se mueven mientras el cliente teclea, y Enviar espera el numero completo`() = enPantalla(853, 533) { state ->
+        onNodeWithText("WhatsApp").performClick()
+        fun lugar() = listOf("1", "0", "Atrás", "Enviar").map { onNodeWithText(it).getUnclippedBoundsInRoot() }
+        val alAbrir = lugar()
+        "787878787".forEach { onNodeWithText("$it").performClick(); assertEquals(alAbrir, lugar(), "tras teclear $it") }
+        onNodeWithText("Falta 1 dígito: un número de México lleva 10").assertExists()
+        onNodeWithText("Enviar").performClick()
+        assertEquals(null, whatsApp, "con 9 dígitos no sale")
+        onNodeWithText("8").performClick()
+        onNodeWithText("dígito", substring = true).assertDoesNotExist()
+        assertEquals(alAbrir, lugar(), "con el número completo")
+        fallaElEnvio(state)
+        assertEquals(alAbrir, lugar(), "cuando el envío falla")
+        onNodeWithText("Enviar").performClick()
+        assertEquals("+527878787878", whatsApp)
     }
 
     @Test fun `en una pantalla grande las teclas miden lo de siempre`() = enPantalla(1280, 1000) {

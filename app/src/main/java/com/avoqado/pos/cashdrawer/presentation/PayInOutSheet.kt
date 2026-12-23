@@ -67,6 +67,8 @@ fun PayInOutSheet(
         sheetState = estadoDeHojaDeCaja { it != SheetValue.Hidden || !ocupadoAhora },
         // En Windows la X baja la hoja sin preguntar: mientras se registra, sin X.
         conXPropia = ocupado,
+        // Atrás y Esc tampoco preguntaban y la dejaban invisible, tragándose los toques (hz:a5fa2439:D5). Igual que [OpenDrawerSheet].
+        alAtras = onDismiss,
     ) {
         com.avoqado.pos.designsystem.components.ImmersiveWindow()
         Column(

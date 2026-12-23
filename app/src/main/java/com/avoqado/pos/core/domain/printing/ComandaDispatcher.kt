@@ -26,6 +26,7 @@
 package com.avoqado.pos.core.domain.printing
 
 import android.util.Log
+import com.avoqado.pos.core.data.lan.KdsLanProtocol
 import com.avoqado.pos.core.data.sync.SyncIntentTypes
 import com.avoqado.pos.core.data.sync.SyncOutbox
 import com.avoqado.pos.printing.data.ComandaPrinter
@@ -42,6 +43,7 @@ import com.avoqado.pos.printing.data.enCadaImpresoraDeCocina
 import com.avoqado.pos.printing.data.IMPRESORA_DE_LA_CAJA
 import com.avoqado.pos.printing.data.model.PrinterRole
 import com.avoqado.pos.printing.data.sin
+import com.avoqado.pos.printing.data.trabajo
 import com.avoqado.pos.printing.presentation.sinImpresoraDeCocina
 import com.avoqado.pos.printing.routing.ConsolidatedLine
 import com.avoqado.pos.printing.routing.KitchenDeliveryPolicy
@@ -216,9 +218,11 @@ class ComandaDispatcher @Inject constructor(
         // un tiempo no cubre un folio que va en más de un tiempo: si otro tiempo llegó a la pantalla sin papel, la marca lo
         // borraría de la cocina. Esos folios no se marcan (papel Y pantalla: duplicado, nunca pérdida). Sin guardado previo no
         // se sabe qué folios comparten: con más de un tiempo, no se marca ninguno.
+        // hz:nube0000:na45839e: por producto la marca no esconde nada, sólo le da su hora al historial: ahí avisa el papel de cualquier tiempo.
         val noMarcar: (String) -> Boolean = when {
-            guardadasAntes != null -> guardadasAntes.groupingBy { it.mensaje.sourceKey }.eachCount().filterValues { it > 1 }.keys::contains
-            pedidos.size > 1 -> { _ -> true }
+            guardadasAntes != null -> guardadasAntes.groupBy { it.mensaje.sourceKey }
+                .filterValues { tiempos -> tiempos.size > 1 && tiempos.none { it.mensaje.preparationVersion == 1 } }.keys::contains
+            pedidos.size > 1 && pedidos.any { p -> p.lines.any { it.serviceCourse?.preparationVersion != 1 } } -> { _ -> true }
             else -> { _ -> false }
         }
         suspend fun despacharTiempo(pedido: Pedido, turno: TurnoDeTiempo) {
@@ -442,7 +446,7 @@ class ComandaDispatcher @Inject constructor(
         curso: String? = null,
         /** Líneas extra del ticket en papel (pedido en línea: cliente, hora, pago, nota). `null` = la comanda de siempre. */
         encabezado: List<String>? = null,
-        /** Folios cuyo papel de respaldo NO se marca: van en más de un tiempo de la ronda ([despacharEnFondo], Codex 3.6 #1). */
+        /** Folios de un solo «Listo» cuyo papel de respaldo NO se marca: van en más de un tiempo de la ronda ([despacharEnFondo], Codex 3.6 #1). */
         noMarcar: (String) -> Boolean = { false },
         /**
          * «No lleva comanda» (10-nov): `true` en las ventas del POS. Lo de estaciones creadas sin comanda no se rutea:
@@ -725,29 +729,11 @@ class ComandaDispatcher @Inject constructor(
         noMarcar: (String) -> Boolean,
     ) {
         val vId = venueId ?: return
-        val cola = syncOutbox ?: return
         val (compartidas, marcas) = KitchenDeliveryPolicy.marcasDeRespaldo(respaldo, config, origen, label)
             .partition { noMarcar(it.sourceKey) }
         if (compartidas.isNotEmpty()) Log.i(TAG, "🧾 Papel de un tiempo sin marca: ${compartidas.map { it.sourceKey }} va en otros tiempos")
         if (marcas.isEmpty()) Log.w(TAG, "🧾 Respaldo sin marca (origen=$origen)")
-        for (m in marcas) {
-            try {
-                cola.enqueue(
-                    vId,
-                    SyncIntentTypes.KDS_TICKET_MARK,
-                    buildJsonObject {
-                        put("sourceKey", m.sourceKey)
-                        put("stationId", m.stationId)
-                        put("action", KitchenDeliveryPolicy.FALLBACK_PRINTED)
-                        put("label", m.label)
-                    },
-                )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w(TAG, "No se pudo encolar la marca de papel ${m.sourceKey}: ${e.message}")
-            }
-        }
+        syncOutbox?.encolarMarcas(vId, marcas)
     }
 
     /**
@@ -822,7 +808,7 @@ class ComandaDispatcher @Inject constructor(
                 alCambiarEstado = alCambiarEstado,
             ).conSusPlanes(originales)
         }
-        cerrarPapelQueSalio(trabajo, estado)
+        cerrarPapelQueSalio(trabajo, estado, impresos = originales.values)
         return estado
     }
 
@@ -849,8 +835,12 @@ class ComandaDispatcher @Inject constructor(
      * ([EntregaPorWifi.quitarPapel]); la fila sigue para la pantalla. Antes, el reloj del replay la imprimía otra vez como
      * RESPALDO después de la libreta. «Salió» es exacto, por plan: lo enviado menos lo que tronó y menos lo que se SALTÓ (sin
      * impresora, [EstadoDeComanda.NoSalio.saltados]). Un plan saltado conserva su fila con papel: es el rescate.
+     *
+     * hz:nube0000:na45839e: por producto, la hoja de RESPALDO que sale aquí también avisa, con el folio y la estación de su fila: el historial
+     * de cocina dice «En papel». La de un solo «Listo» sigue callando: su marca esconde el folio, y la fila no sabe si otro tiempo suyo sí llegó
+     * a la pantalla. [impresos]: lo que se cancelló completo cuenta como salido, pero no hubo hoja.
      */
-    private suspend fun cerrarPapelQueSalio(trabajo: TrabajoPendiente, estado: EstadoDeComanda) {
+    private suspend fun cerrarPapelQueSalio(trabajo: TrabajoPendiente, estado: EstadoDeComanda, impresos: Collection<TicketPlan>) {
         val vId = trabajo.venueId ?: return
         val respaldo = trabajo.config.stations.filter { it.respaldoLocal }.map { it.id }.toSet()
         val noSalio = estado as? EstadoDeComanda.NoSalio
@@ -858,7 +848,12 @@ class ComandaDispatcher @Inject constructor(
         val saltados = noSalio?.saltados.orEmpty()
         val salieron = trabajo.planes.filter { it !in tronaron && it !in saltados }
         val deRespaldo = salieron.filter { it.stationId in respaldo }
-        if (deRespaldo.isNotEmpty()) entregaPorWifi?.cerrarPorPapel(vId, trabajo.orderNumber, deRespaldo)
+        if (deRespaldo.isNotEmpty()) {
+            val avisan = entregaPorWifi?.cerrarPorPapel(vId, trabajo.orderNumber, deRespaldo).orEmpty().filter { fila ->
+                KdsLanProtocol.decodeComanda(fila.mensajeJson)?.preparationVersion == 1 && fila.trabajo()?.planes.orEmpty().any { it in impresos }
+            }
+            syncOutbox?.encolarMarcas(vId, avisan.map { KitchenDeliveryPolicy.MarcaDePapel(it.sourceKey, it.stationId, trabajo.orderNumber) })
+        }
         val propias = salieron.filter { it.stationId !in respaldo }
         if (propias.isNotEmpty()) entregaPorWifi?.quitarPapel(vId, trabajo.orderNumber, propias)
     }
@@ -904,5 +899,27 @@ class ComandaDispatcher @Inject constructor(
     private fun areaTicketHeader(areaName: String?, moment: ComandaMoment): String {
         val area = areaName?.takeIf { it.isNotBlank() } ?: "Vale de área"
         return if (moment == ComandaMoment.AREA_TICKET_PAID) "$area · PAGADO" else area
+    }
+}
+
+/** El único lugar que encola `KDS_TICKET_MARK FALLBACK_PRINTED`: quien sacó la hoja la avisa DESPUÉS de que salió. Nunca lanza. */
+internal suspend fun SyncOutbox.encolarMarcas(venueId: String, marcas: List<KitchenDeliveryPolicy.MarcaDePapel>) {
+    for (m in marcas) {
+        try {
+            enqueue(
+                venueId,
+                SyncIntentTypes.KDS_TICKET_MARK,
+                buildJsonObject {
+                    put("sourceKey", m.sourceKey)
+                    put("stationId", m.stationId)
+                    put("action", KitchenDeliveryPolicy.FALLBACK_PRINTED)
+                    put("label", m.label)
+                },
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "No se pudo encolar la marca de papel ${m.sourceKey}: ${e.message}")
+        }
     }
 }

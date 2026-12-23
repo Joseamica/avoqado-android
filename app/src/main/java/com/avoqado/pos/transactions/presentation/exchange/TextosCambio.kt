@@ -9,8 +9,8 @@ object TextosCambio {
     const val SIN_TERMINALES = "No hay terminales conectadas. Abre la app en la terminal e inténtalo de nuevo."
     /** D2: debajo de «¿Lo cobraste en una terminal de Avoqado?» al cobrar la diferencia con una tarjeta del negocio. */
     const val CONSEJO_TERMINAL_CAMBIO = "Para cobrar la diferencia con la terminal de Avoqado, toca «Tarjeta»."
-    const val PIN_EFECTIVO = "Necesitarás que un encargado autorice el reembolso en efectivo con su código."
-    const val EFECTIVO_SIN_PERMISO = "Reembolsar en efectivo un cobro con otro medio necesita permiso de un encargado"
+    const val PIN_EFECTIVO = "Necesitarás que un gerente autorice el reembolso en efectivo con su PIN."
+    const val EFECTIVO_SIN_PERMISO = "Reembolsar en efectivo un cobro con otro medio necesita permiso de un gerente"
     const val GUARDADO_FALLIDO = "No se pudo guardar el cambio en el aparato. No se envió; inténtalo de nuevo."
     const val RECUPERACION_FALLIDA = "No se pudo leer el cambio guardado. Confirma su estado antes de empezar otro."
     const val TICKET_PAGO = "Pago:"

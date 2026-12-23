@@ -201,7 +201,7 @@ data class Transaction(
     val lineasDelTicket: LineasDelTicketDto? = null,
     /**
      * D4 (mesas40), aditivos: el tipo de la orden (DINE_IN, TAKEOUT…) y el número de su mesa, para que la reimpresión diga
-     * «Mesa 5» / «Para llevar» como el ticket del cobro. 🔴 El servidor todavía no los manda: sin ellos, «En tienda».
+     * «Mesa 5» / «Para llevar» como el ticket del cobro. 🔴 El servidor todavía no los manda: sin ellos, «En el local».
      */
     val orderType: String? = null,
     val tableNumber: String? = null,

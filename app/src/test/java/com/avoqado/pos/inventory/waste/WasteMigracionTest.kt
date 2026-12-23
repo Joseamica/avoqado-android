@@ -1,7 +1,11 @@
 package com.avoqado.pos.inventory.waste
 
+import androidx.sqlite.db.SupportSQLiteDatabase
+import com.avoqado.pos.core.data.local.database.AvoqadoDatabaseMigrations
 import com.avoqado.pos.inventory.waste.data.PendingWasteSql
 import com.avoqado.pos.inventory.waste.data.WasteSql
+import io.mockk.every
+import io.mockk.mockk
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -23,9 +27,14 @@ import java.io.File
  *
  * Lo que sí existe sin aparato: el esquema que ROOM MISMO exporta al compilar
  * (`room.schemaLocation` → `app/schemas/…/N.json`). Se lee el MÁS RECIENTE, que es contra
- * el que Room valida al abrir la base, y se compara su `createSql` con la constante que
- * ejecuta cada migración — si alguien cambia una columna de una entidad y no su migración,
- * cae aquí y no en la tablet de un cliente.
+ * el que Room valida al abrir la base, y se compara su `createSql` con la constante de cada
+ * tabla. En `waste_catalog_item` esa constante es la que ejecuta su migración: cambiar una
+ * columna de la entidad y no la migración cae aquí y no en la tablet de un cliente.
+ *
+ * 🔴 En `pending_waste` ya no (permisos 4e-4, hz:1c2e2347:D7): su 11→12 crea la tabla de la 12,
+ * congelada, lo que llegó después lo agrega un `ALTER`, y la constante de la tabla de hoy no la
+ * ejecuta ninguna migración. Ponerla al día basta para pasar aquí aunque falte la migración: a
+ * ésa la atrapa `MigracionesDeAndroidTest` (WINDOWS), que corre la cadena sobre una base de verdad.
  */
 class WasteMigracionTest {
 
@@ -36,16 +45,16 @@ class WasteMigracionTest {
             .maxByOrNull { it.nameWithoutExtension.toIntOrNull() ?: -1 }
             ?: File("no-hay-esquema-exportado")
 
-    private fun entidad(tabla: String): JsonObject {
-        assertTrue("falta el esquema exportado por Room: ${esquema.absolutePath}", esquema.exists())
-        val raiz = Json.parseToJsonElement(esquema.readText()).jsonObject
+    private fun entidad(tabla: String, de: File = esquema): JsonObject {
+        assertTrue("falta el esquema exportado por Room: ${de.absolutePath}", de.exists())
+        val raiz = Json.parseToJsonElement(de.readText()).jsonObject
         return raiz["database"]!!.jsonObject["entities"]!!.jsonArray
             .map { it.jsonObject }
             .single { it["tableName"]!!.jsonPrimitive.content == tabla }
     }
 
-    private fun tablaEsperada(tabla: String): String =
-        entidad(tabla)["createSql"]!!.jsonPrimitive.content.replace("\${TABLE_NAME}", tabla)
+    private fun tablaEsperada(tabla: String, de: File = esquema): String =
+        entidad(tabla, de)["createSql"]!!.jsonPrimitive.content.replace("\${TABLE_NAME}", tabla)
 
     /**
      * Las migraciones no crean índices, así que las entidades tampoco pueden declararlos: Room
@@ -63,8 +72,21 @@ class WasteMigracionTest {
         sinIndices("waste_catalog_item")
     }
 
+    /**
+     * 🔴 Permisos 4e-4 (hz:1c2e2347:D7): en un aparato que viene de la 11 o antes, la 11→12 corre ANTES de la 27→28, que agrega
+     * `autorizacion`. Si creara la tabla de hoy, la columna ya estaría ahí, la 27→28 tronaría por repetida y la app no abriría. Por eso
+     * crea la de la 12, congelada; la de hoy se compara aparte con la que Room espera hoy.
+     */
     @Test
-    fun `la cola que crea la migracion 11 a 12 es la que Room espera`() {
+    fun `la 11 a 12 crea la tabla como era en la 12`() {
+        val enLa12 = tablaEsperada("pending_waste", File(esquema.parentFile, "12.json"))
+        val corrio = mutableListOf<String>()
+        val db = mockk<SupportSQLiteDatabase>(relaxed = true)
+        every { db.execSQL(any<String>()) } answers { corrio += firstArg<String>() }
+        AvoqadoDatabaseMigrations.MIGRATION_11_12.migrate(db)
+
+        assertEquals(listOf(enLa12), corrio)
+        assertEquals(enLa12, PendingWasteSql.CREAR_TABLA_V12)
         assertEquals(tablaEsperada("pending_waste"), PendingWasteSql.CREAR_TABLA)
         sinIndices("pending_waste")
     }

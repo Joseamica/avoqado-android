@@ -7,12 +7,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import com.avoqado.pos.core.data.network.ManagerOverrideCoordinator
@@ -27,8 +29,46 @@ import com.avoqado.pos.dactilar.rememberDelDedo
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import kotlinx.coroutines.launch
 
+/** Cuadros que espera [TecladoDelGerente] al rehacerse la pantalla: cada ventana dentro de otra tarda uno en volver a abrirse. */
+private const val CUADROS_PARA_LAS_DEMAS = 10
+
 /**
- * "Se necesita autorización": el teclado donde un encargado teclea SU código
+ * El teclado del gerente de TODA la app: va UNA vez, en la raíz, para cualquier acción bloqueada.
+ *
+ * 🔴 Al girar la tableta, Android vuelve a abrir las ventanas en el orden en que se componen y la raíz va primero: el teclado quedaba DETRÁS
+ * del formulario y no había dónde teclear el código hasta cerrarlo (hz:1c2e2347:D7, 22-dic). Por eso, al rehacerse la pantalla, espera a que
+ * las demás ya estén; con la pantalla hecha sale en el acto, como siempre.
+ */
+@Composable
+fun TecladoDelGerente(coordinator: ManagerOverrideCoordinator, venueId: () -> String?) {
+    val actual by coordinator.prompt.collectAsState()
+    var yaVolvieron by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        // ponytail: cuadros fijos; una ventana que lea algo antes de volver a abrirse quedaría encima, como antes.
+        repeat(CUADROS_PARA_LAS_DEMAS) { withFrameNanos { } }
+        yaVolvieron = true
+    }
+    if (!yaVolvieron) return
+    actual?.let { prompt ->
+        ManagerOverrideSheet(
+            prompt = prompt,
+            // hz:45c542ef:D1: el dedo del encargado, en la sucursal activa.
+            venueId = venueId(),
+            // El venue se lee AL ENVIAR, no al componer: si alguien cambió de
+            // sucursal, el código tiene que validarse contra la sucursal activa.
+            // Con el id del teclado (D24, Codex r1 #2): si éste ya se cerró y otra acción de la fila instaló el suyo, el
+            // PIN tecleado aquí no la autoriza.
+            onSubmit = { pin, dedo -> coordinator.submitPin(venueId().orEmpty(), pin, prompt.id, dedo) },
+            // Con el id: una cancelación que llega tarde (el teclado ya se cerró
+            // solo al autorizar o al vencer) no tumba la espera de la siguiente
+            // acción de la fila.
+            onDismiss = { coordinator.cancel(prompt.id) },
+        )
+    }
+}
+
+/**
+ * "Se necesita autorización": el teclado donde un gerente teclea SU PIN
  * para dejar pasar UNA acción.
  *
  * 🔴 Espejo EXACTO de `ManagerOverrideSheet.swift`. Mismos textos en español.
@@ -51,8 +91,7 @@ fun ManagerOverrideSheet(
      */
     title: String = "Se necesita autorización",
     /** El texto bajo el título. Por omisión, «Para <acción>…»; el retiro pasa el suyo («Retiro de $X · concepto…»). */
-    description: String = prompt.contexto?.let { "$it. Pide a un encargado su código." }
-        ?: "Para ${prompt.actionLabel}. Pide a un encargado su código.",
+    description: String = "${prompt.contexto ?: "Para ${prompt.actionLabel}"}. ${aQuienPedirElPin(prompt.permission)}",
 ) = ManagerOverrideSheet(prompt, venueId = null, onSubmit = { pin, _ -> onSubmit(pin) }, onDismiss, title, description)
 
 /**
@@ -66,12 +105,18 @@ fun ManagerOverrideSheet(
     onSubmit: suspend (pin: String, dedo: DelDedo?) -> OverrideResult,
     onDismiss: () -> Unit,
     title: String = "Se necesita autorización",
-    description: String = prompt.contexto?.let { "$it. Pide a un encargado su código." }
-        ?: "Para ${prompt.actionLabel}. Pide a un encargado su código.",
+    description: String = "${prompt.contexto ?: "Para ${prompt.actionLabel}"}. ${aQuienPedirElPin(prompt.permission)}",
 ) {
     val dactilar = rememberDelDedo(venueId)
     ManagerOverrideSheet(prompt, venueId, dactilar?.first, dactilar?.second, onSubmit, onDismiss, title, description)
 }
+
+/** De fábrica las traen el administrador y el dueño, no el gerente (`DEFAULT_PERMISSIONS` del SERVIDOR, 22-dic). */
+private val SIN_EL_GERENTE = setOf("tpv-terminal:settings", "giftCards:enable")
+
+/** A quién pedirle el PIN: decir «un gerente» donde de fábrica no puede manda con alguien a quien el teclado va a rechazar. */
+internal fun aQuienPedirElPin(permission: String): String =
+    if (permission in SIN_EL_GERENTE) "Pide su PIN a alguien con permiso." else "Pide a un gerente su PIN."
 
 /**
  * Lo que dice el teclado tras un intento; `null` si autorizó. Con [OverrideResult.Insufficient] nombra la acción del [permission]
@@ -79,8 +124,8 @@ fun ManagerOverrideSheet(
  */
 internal fun textoDelRechazo(result: OverrideResult, permission: String): String? = when (result) {
     is OverrideResult.Granted -> null
-    OverrideResult.WrongPin -> "Código incorrecto"
-    OverrideResult.Insufficient -> "Ese código no autoriza «${PermissionLabels.of(permission)}»"
+    OverrideResult.WrongPin -> "PIN incorrecto"
+    OverrideResult.Insufficient -> "Ese PIN no autoriza «${PermissionLabels.of(permission)}»"
     OverrideResult.TooManyAttempts -> "Demasiados intentos. Espera 15 minutos."
     is OverrideResult.Failed -> result.message
 }

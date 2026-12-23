@@ -76,7 +76,7 @@ data class ClassSessionAttendee(
     /** Sólo en `noShows`: la falta vino de un pase (TotalPass/Wellhub) y se corrige desde su app. */
     val aggregatorBooking: AggregatorBookingLite? = null,
 ) {
-    val displayName: String get() = customer?.fullName ?: guestName ?: "Invitado"
+    val displayName: String get() = nombreDeQuienReserva(customer, guestName) ?: "Invitado"
     val displayContact: String? get() = customer?.phone ?: guestPhone ?: guestEmail
 }
 
