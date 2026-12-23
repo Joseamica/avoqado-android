@@ -141,10 +141,9 @@ class PrecioMostradoEnElPedidoTest {
     }
 
     @Test
-    fun `D7 sin premio, fuera del mostrador, en la cola, sin catalogAt o sin extras no viaja la llave (el pedido sale como hoy)`() {
+    fun `D7 si quien arma el pedido no los pide, sin catalogAt o sin extras no viaja la llave (el pedido sale como hoy)`() {
         assertFalse(pedido(cafeConExtras()).linea().containsKey("displayedModifierPrices"))
         assertFalse("saldo de regalo, «Pagar después», máquina", pedidoConPremio(cafeConExtras(), delMostrador = false).linea().containsKey("displayedModifierPrices"))
-        assertFalse(pedidoConPremio(cafeConExtras(), isOfflineReplay = true).linea().containsKey("displayedModifierPrices"))
         assertFalse(pedidoConPremio(cafeConExtras(catalogAt = null)).linea().containsKey("displayedModifierPrices"))
         assertFalse(pedidoConPremio(cafeConExtras().copy(selectedModifiers = emptyList())).linea().containsKey("displayedModifierPrices"))
     }

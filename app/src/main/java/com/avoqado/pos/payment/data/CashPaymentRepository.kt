@@ -736,6 +736,7 @@ class CashPaymentRepository @Inject constructor(
                     // «La venta ya ocurrió»: el servidor nunca la rechaza por precio (contrato del precio que vio el cliente).
                     isOfflineReplay = true,
                     createdAtLocal = capturadaEn,
+                    preciosDeExtras = true,
                 )
             } else {
                 null

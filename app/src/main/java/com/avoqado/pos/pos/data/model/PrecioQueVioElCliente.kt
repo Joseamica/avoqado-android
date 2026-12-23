@@ -1,6 +1,7 @@
 package com.avoqado.pos.pos.data.model
 
 import com.avoqado.pos.core.util.formatMoneyFromCents
+import com.avoqado.pos.payment.data.model.OrderItemRequest
 import com.avoqado.pos.pos.presentation.cart.CartState
 import kotlinx.serialization.Serializable
 
@@ -75,8 +76,13 @@ fun avisoDeCambioDePrecio(cambios: List<CambioDePrecio>, totalNuevoCents: Int? =
  * El precio que mostró la caja de cada extra del renglón, por unidad: uno por extra aunque se elija varias veces. Si sus veces traen
  * precios distintos (el catálogo se refrescó con la ficha abierta) ese extra no se manda: el SERVIDOR sólo sabe un precio por extra.
  */
-fun CartItem.preciosDeExtrasQueVioElCliente(): Map<String, Int> =
-    selectedModifiers.filter { it.modifierId.isNotBlank() }.groupBy({ it.modifierId }, { it.priceInCents })
+fun CartItem.preciosDeExtrasQueVioElCliente(): Map<String, Int> = preciosPorExtra(selectedModifiers.map { it.modifierId to it.priceInCents })
+
+/** Lo mismo, del renglón ya armado para crear la venta de Cobrar. */
+fun OrderItemRequest.preciosDeExtrasQueVioElCliente(): Map<String, Int> = preciosPorExtra(modifiers.map { it.modifierId to it.price })
+
+private fun preciosPorExtra(veces: List<Pair<String, Int>>): Map<String, Int> =
+    veces.filter { it.first.isNotBlank() }.groupBy({ it.first }, { it.second })
         .mapNotNull { (id, precios) -> precios.distinct().singleOrNull()?.let { id to it } }.toMap()
 
 /**
