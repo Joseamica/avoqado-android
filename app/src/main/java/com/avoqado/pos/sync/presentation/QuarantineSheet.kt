@@ -438,8 +438,8 @@ fun QuarantineSheet(
                         if (items.isNotEmpty()) item { SeccionDeRevision("Operaciones rechazadas") }
                         items(items, key = { it.id }) { item ->
                             Column(Modifier.fillMaxWidth().padding(vertical = AvoqadoTheme.spacing.md), verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
-                                Text(viewModel.tituloDeOperacion(item, mesaDeCadaOperacion), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                                Text(formatTime(item.createdAt), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(viewModel.describeType(item.type), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                Text(viewModel.dondeYCuando(item, formatTime(item.createdAt), mesaDeCadaOperacion), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 viewModel.describeMessage(item.type, item.message)?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                                 Text(viewModel.resolutionHint(item.errorCode, item.type, item.message), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 if (viewModel.canResolve && item.type != "PAY_CASH") {

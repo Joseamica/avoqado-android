@@ -58,9 +58,9 @@ class QuarantineViewModel @Inject constructor(
     private val _mesaDeCadaOperacion = MutableStateFlow<Map<String, String>>(emptyMap())
     val mesaDeCadaOperacion: StateFlow<Map<String, String>> = _mesaDeCadaOperacion.asStateFlow()
 
-    /** «Aplicar descuento · Mesa 5». */
-    fun tituloDeOperacion(item: SyncOutbox.QuarantinedIntent, mesas: Map<String, String> = mesaDeCadaOperacion.value): String =
-        listOfNotNull(describeType(item.type), mesas[item.id]).joinToString(" · ")
+    /** «Mesa 5 · 22 dic, 17:41»: dónde y cuándo se hizo. */
+    fun dondeYCuando(item: SyncOutbox.QuarantinedIntent, hora: String, mesas: Map<String, String> = mesaDeCadaOperacion.value): String =
+        listOfNotNull(mesas[item.id], hora).joinToString(" · ")
 
     /** D68 #5: para que «Cobros interrumpidos» diga «Cobro con Transferencia» y no «Cobro con otro tipo de pago». */
     val tiposDePago: StateFlow<List<com.avoqado.pos.payment.domain.TenderTypeOption>> =

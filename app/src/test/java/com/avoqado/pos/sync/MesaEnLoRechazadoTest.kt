@@ -18,7 +18,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 
-/** hz:c17d3715:D1: el GERENTE lee «Aplicar descuento · Mesa 5» en «Operaciones por revisar». */
+/** hz:c17d3715:D1: el GERENTE lee «Mesa 5 · 22 dic, 17:41» bajo «Aplicar descuento» en «Operaciones por revisar». */
 @OptIn(ExperimentalCoroutinesApi::class)
 class MesaEnLoRechazadoTest {
     @get:Rule val main = MainDispatcherRule()
@@ -37,7 +37,7 @@ class MesaEnLoRechazadoTest {
         val vm = QuarantineViewModel(outbox, storage, mockk(relaxed = true), mockk(relaxed = true), RoleManager(storage), mockk(relaxed = true), mesas = mesas)
         vm.load(); advanceUntilIdle()
 
-        assertEquals(listOf("Aplicar descuento · Mesa 5", "Cortesía de cuenta"), vm.items.value.map { vm.tituloDeOperacion(it) })
+        assertEquals(listOf("Mesa 5 · 22 dic, 17:41", "22 dic, 17:41"), vm.items.value.map { vm.dondeYCuando(it, "22 dic, 17:41") })
         assertEquals("El servidor rechazó esta operación. Revísala y vuelve a hacerla manualmente si sigue aplicando.",
             vm.resolutionHint(null, "APPLY_DISCOUNT"))
     }

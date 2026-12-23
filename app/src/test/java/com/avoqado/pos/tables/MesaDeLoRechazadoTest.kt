@@ -78,7 +78,7 @@ class MesaDeLoRechazadoTest {
         m.conTrabajo += "real-5"
         m.plano(mesa) // ya no está en el plano
         m.repo = m.nuevo()
-        assertEquals("Mesa 5 (cuenta cerrada)", m.nombre("""{"orderId":"real-5","discountId":"d1"}"""))
+        assertEquals("Mesa 5", m.nombre("""{"orderId":"real-5","discountId":"d1"}"""))
 
         m.conTrabajo.clear() // el gerente ya la resolvió
         m.plano(ficha)
@@ -113,18 +113,23 @@ class MesaDeLoRechazadoTest {
         val descuento = """{"localOrderId":"local-5","discountId":"d1"}"""
         assertEquals("Mesa 7", m.nombre(descuento))
         m.plano(mesa, siete) // y ya cobrada, la última donde estuvo
-        assertEquals("Mesa 7 (cuenta cerrada)", m.nombre(descuento))
-        assertEquals("Mesa 7 (cuenta cerrada)", m.nombre("""{"orderId":"real-5"}"""))
+        assertEquals("Mesa 7", m.nombre(descuento))
+        assertEquals("Mesa 7", m.nombre("""{"orderId":"real-5"}"""))
     }
 
-    /** Auditoría r2 #1: lo rechazado de la Mesa 5, ya unida a la 7 y con otro cliente en la 5, no puede mandar al gerente con ese cliente. */
-    @Test fun `la cuenta se unio a otra y su mesa ya tiene otro cliente - dice que esa cuenta se cerro`() = prueba { m ->
+    /** Auditoría r2 #1 y r3 #1: unida a otra, o con su apertura rechazada, sigue diciendo dónde se hizo; nada dice de cómo está la cuenta. */
+    @Test fun `la cuenta se unio a otra o nunca se abrio - dice la mesa donde se hizo`() = prueba { m ->
         val destino = DiningTable(id = "t7", number = "7", openOrders = listOf(cuenta.copy(id = "real-7")))
         m.conTrabajo += "real-5"
         m.plano(conCuenta, destino)
         m.plano(mesa.copy(openOrders = listOf(cuenta.copy(id = "otro-cliente"))), destino)
-        assertEquals("Mesa 5 (cuenta cerrada)", m.nombre("""{"orderId":"real-5"}"""))
+        assertEquals("Mesa 5", m.nombre("""{"orderId":"real-5"}"""))
         assertEquals("Mesa 5", m.nombre("""{"orderId":"otro-cliente"}"""))
+
+        m.conTrabajo += "local-8" // el SERVIDOR rechazó su apertura: sale del plano sin haber tenido cuenta
+        m.plano(DiningTable(id = "t8", number = "8", openOrders = listOf(cuenta.copy(id = "local-8"))))
+        m.plano(DiningTable(id = "t8", number = "8"))
+        assertEquals("Mesa 8", m.nombre("""{"localOrderId":"local-8"}"""))
     }
 
     @Test fun `si la cola no se puede leer o el nombre no se puede guardar, el plano se actualiza igual`() = prueba { m ->

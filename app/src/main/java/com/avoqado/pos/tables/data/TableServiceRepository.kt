@@ -476,9 +476,9 @@ class TableServiceRepository @Inject constructor(
     }
 
     /**
-     * De qué mesa o cuenta es cada operación de [payloads] (su id → lo que se mandó): la cuenta donde está hoy en el plano, o como se
-     * llamaba al salir de él con «(cuenta cerrada)»: cobrada, cancelada o unida a otra, en esa mesa ya puede haber otro cliente (auditoría
-     * r2 #1). Si no se conoce, la mesa del `tableId`. La que no se sabe no viene: nunca se adivina.
+     * De qué mesa o cuenta es cada operación de [payloads] (su id → lo que se mandó): donde está hoy en el plano, o como se llamaba al salir
+     * de él; si no se conoce, la mesa del `tableId`. La que no se sabe no viene: nunca se adivina. No dice si la cuenta sigue abierta, porque
+     * el aparato no siempre lo sabe (auditorías r2 y r3): por eso la pantalla la pone junto a la hora, como dónde y cuándo se hizo.
      */
     suspend fun nombresDeOperaciones(venueId: String, payloads: Map<String, String>): Map<String, String> =
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -491,7 +491,7 @@ class TableServiceRepository @Inject constructor(
                     val campos = runCatching { cacheJson.parseToJsonElement(json) as kotlinx.serialization.json.JsonObject }.getOrNull()
                         ?.mapNotNull { (k, v) -> (v as? kotlinx.serialization.json.JsonPrimitive)?.let { k to it.content } }.orEmpty()
                     campos.filter { (k, _) -> k.endsWith("orderId", ignoreCase = true) }
-                        .mapNotNull { (_, v) -> idDelServidor(venueId, v).let { real -> enElPlano[real] ?: enElPlano[v] ?: guardados[real]?.let { "$it (cuenta cerrada)" } } }
+                        .mapNotNull { (_, v) -> idDelServidor(venueId, v).let { real -> enElPlano[real] ?: enElPlano[v] ?: guardados[real] } }
                         .ifEmpty { campos.filter { (k, _) -> k == "tableId" }.mapNotNull { (_, v) -> mesas.firstOrNull { it.id == v } }
                             .map { com.avoqado.pos.tables.domain.etiquetaDeMesa(it.number, it.isTabSlot, null) } }
                         .distinct().takeIf { it.isNotEmpty() }?.let { id to it.joinToString(" y ") }
