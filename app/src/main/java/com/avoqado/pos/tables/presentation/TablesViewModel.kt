@@ -10,6 +10,7 @@ import com.avoqado.pos.core.data.network.ManagerOverrideCoordinator
 import com.avoqado.pos.core.data.network.sinConfirmarTrasAutorizar
 import com.avoqado.pos.core.domain.PinAtado
 import com.avoqado.pos.core.domain.pinAtado
+import com.avoqado.pos.onlineorders.data.OnlineOrdersRepository
 import com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea
 import com.avoqado.pos.printing.data.PrinterService
 import com.avoqado.pos.printing.data.model.PrinterRole
@@ -64,7 +65,7 @@ sealed interface TableActionState {
 /**
  * Permisos 4e-5 (hz:1c2e2347:D7): la cuenta con nombre que se está abriendo. Su [localOrderId] nace con la hoja: lo comparten el PIN del
  * gerente, las fichas que se prueben y el `OPEN_TABLE`. [autorizacion] es el token de ese PIN (`null` = quien opera tiene el permiso) y
- * [sello], la sesión que lo pidió.
+ * [sello], la sesión que la empezó.
  */
 class CuentaConNombre(val nombre: String, val localOrderId: String, val autorizacion: String?, val sello: Long)
 
@@ -681,7 +682,8 @@ class TablesViewModel @Inject constructor(
 
     /**
      * Permisos 4e-5 (hz:1c2e2347:D7): «+ Abrir cuenta» se ofrece con el permiso o con «PIN de gerente» prendido, y aparece o se va solo
-     * cuando el dueño lo cambia. (Un cambio de permisos rehace la pantalla entera: `AppState.refreshTabs`.) Perezoso, como [layout].
+     * cuando el dueño lo cambia. Un cambio de permisos no lo mueve: por eso la pantalla mira también [puedeAbrirCuenta] cada vez que se
+     * pinta. Perezoso, como [layout].
      */
     val muestraAbrirCuenta: StateFlow<Boolean> by lazy {
         (ajustes?.managerPinOverrideEnabled ?: MutableStateFlow(false))
@@ -709,8 +711,11 @@ class TablesViewModel @Inject constructor(
         selectTable(null)
     }
 
-    /** ¿La sesión ya no es la que pidió el PIN de [cuenta]? Entonces no se encola ni se toca la pantalla. Sin PIN, como siempre: `false`. */
-    private fun entroOtraSesion(cuenta: CuentaConNombre?): Boolean = cuenta?.autorizacion != null && pin.sello() != cuenta.sello
+    /**
+     * ¿La sesión ya no es la que empezó [cuenta], con PIN o con el permiso? Entonces no se encola ni se toca la pantalla: nacería a nombre de
+     * quien entró. `false` al abrir una mesa del plano, que no es una [CuentaConNombre].
+     */
+    private fun entroOtraSesion(cuenta: CuentaConNombre?): Boolean = cuenta != null && pin.sello() != cuenta.sello
 
     /** Su `OPEN_TABLE` ya está en la cola: aquí, y sólo aquí, su PIN se da por usado y la hoja pasa a otra cuenta. */
     private fun quedoEnLaCola(cuenta: CuentaConNombre) {
@@ -809,8 +814,8 @@ class TablesViewModel @Inject constructor(
     }
 
     /** El SERVIDOR dijo que ese PIN ya no sirve. Con `peek`, el cuerpo queda sin leer para sacar de él su texto. */
-    private fun elPinNoSirve(e: Throwable): Boolean = (e as? retrofit2.HttpException)?.response()?.errorBody()?.source()?.peek()?.readUtf8()
-        ?.let(::codigoDeNegocio) == "AUTORIZACION_NO_SIRVE"
+    private fun elPinNoSirve(e: Throwable): Boolean = e is retrofit2.HttpException && e.code() == 403 &&
+        e.response()?.errorBody()?.source()?.peek()?.readUtf8()?.let(::codigoDeNegocio) == OnlineOrdersRepository.AUTORIZACION_NO_SIRVE
 
     /** D8: la apertura va por la cola aunque haya red (la cuenta anterior de la mesa sigue en ella). Cuenta como fallo de red. */
     private class DetrasDeLaCuentaSoltada : java.io.IOException("La cuenta anterior de la mesa sigue en la cola")

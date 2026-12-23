@@ -334,9 +334,12 @@ class AbrirCuentaConPinTest {
     @Test fun `otro rechazo de ensure no gasta el PIN`() = conLaHoja {
         plano.mesas.value = listOf(ocupada)
         val conFichas = plano.alPedirFichas
-        plano.alPedirFichas = { rechazo(409, "OTRA_COSA", "Intenta de nuevo.") }
-        abrir()
-        assertEquals(TableActionState.Error("Intenta de nuevo."), vm.actionState.value)
+        // El segundo trae ese código, pero no es un 403: no habla del PIN.
+        for (codigo in listOf("OTRA_COSA", "AUTORIZACION_NO_SIRVE")) {
+            plano.alPedirFichas = { rechazo(409, codigo, "Intenta de nuevo.") }
+            abrir()
+            assertEquals(TableActionState.Error("Intenta de nuevo."), vm.actionState.value)
+        }
         plano.alPedirFichas = conFichas
         abrir()
         assertEquals(1, plano.teclados.size)
@@ -345,7 +348,9 @@ class AbrirCuentaConPinTest {
 
     /** Un 200 vuelve como éxito aunque la sesión haya cambiado durante el viaje, y `SesionCambiada` parece falta de red: ninguno abre ni avisa. */
     @Test fun `entra otra sesión mientras contesta ensure - no se encola nada ni se toca la pantalla`() {
-        for (respuesta in listOf(plano.alPedirFichas, { Result.failure<Unit>(SesionCambiada()) }, { rechazo(403, "OTRA_COSA", "No es tuya.") })) {
+        val respuestas = listOf(plano.alPedirFichas, { Result.failure<Unit>(SesionCambiada()) }, { rechazo(403, "OTRA_COSA", "No es tuya.") })
+        for (permiso in listOf(false, true)) for (respuesta in respuestas) {
+            plano.tienePermiso = permiso // con el permiso tampoco: la cuenta nacería a nombre de quien entró
             plano.mesas.value = listOf(ocupada)
             plano.alPedirFichas = { plano.sello++; respuesta() }
             conLaHoja { abrir(); nadaSeAbrio() }

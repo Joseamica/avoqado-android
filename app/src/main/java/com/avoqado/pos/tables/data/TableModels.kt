@@ -791,6 +791,7 @@ fun motivoSinRecompensas(
 data class CustomerLoyaltyResponse(val success: Boolean = true, val data: CustomerLoyalty? = null)
 
 /** POST .../orders/:orderId/loyalty/redeem body. */
+@OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
 @Serializable
 data class RedeemPointsRequest(
     val customerId: String,

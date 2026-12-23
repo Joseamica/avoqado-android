@@ -212,7 +212,7 @@ fun TablesScreen(
     val mesasDelPlano = tables.filterNot { it.isTabSlot }
     // Codex r5 #4 y permisos 4e-5: «+ Abrir cuenta» con el permiso de abrir mesa (`tables:update`) o con «PIN de gerente»; si no, no se ofrece.
     val muestraAbrirCuenta by viewModel.muestraAbrirCuenta.collectAsState()
-    val abrirCuenta: (() -> Unit)? = if (muestraAbrirCuenta) viewModel::empezarAbrirCuenta else null
+    val abrirCuenta: (() -> Unit)? = if (muestraAbrirCuenta || viewModel.puedeAbrirCuenta) viewModel::empezarAbrirCuenta else null
     // Codex r5 (antes de unir): lo que el diálogo de Unir o Anular muestra y confirma se guarda al abrirlo; un acuse que cambia el id de
     // una cuenta mientras tanto ya no la saca del diálogo (el ViewModel actúa con su id de ahora).
     // r7: TODO lo seleccionado (mesas del plano y fichas) con la cuenta que se eligió; el ViewModel revisa, justo antes de cada petición, que

@@ -935,7 +935,7 @@ class OnlineOrdersRepository @Inject constructor(
         }
     }
 
-    private companion object {
+    internal companion object {
         const val TRAY_HEADER = "x-online-orders-tray"
         const val DEVICE_HEADER = "x-device-id"
         const val TO_PAY_HEADER = "x-online-orders-to-pay"
