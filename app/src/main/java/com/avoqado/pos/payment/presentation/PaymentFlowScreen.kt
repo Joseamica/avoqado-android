@@ -1239,7 +1239,7 @@ fun PaymentFlowScreen(
     // hz:3642d917:D2 (Codex r1 #4): el rechazo fijo no tapa un aviso NUEVO (p. ej. la validación del siguiente toque).
     if (eligiendoFormulario != null) {
         avisoMixto?.takeIf { it != eligiendoFormulario.rechazoDefinitivoUltimoPago }?.let { aviso ->
-            val esDeConexion = aviso == PaymentFlowViewModel.PAGO_MIXTO_SIN_CONEXION
+            val esDeConexion = aviso == PaymentFlowViewModel.PAGO_MIXTO_SIN_CONEXION || aviso == PaymentFlowViewModel.PAGO_LISTO_SIN_CONEXION
             if (!esDeConexion || !descartoAvisoDeConexion) {
                 AvoqadoWarningToast(message = aviso, onDismiss = {
                     if (esDeConexion) descartoAvisoDeConexion = true else viewModel.descartarAvisoPagoMixto()

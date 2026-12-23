@@ -524,6 +524,69 @@ class PagoMixtoViewModelTest {
         assertTrue(reservas.isEmpty())
     }
 
+    private val tocaFinalizar = "Sin conexión: toca «Finalizar cobro» y se guarda en este aparato."
+    private val unaSolaForma = "Sin conexión: cobra el total con una sola forma de pago"
+
+    /** H52: con un solo efectivo por el total, el aviso pedía «una sola forma de pago», y ya lo era. */
+    @Test fun `PREPARAR un solo efectivo por todo sin red dice que falta tocar Finalizar cobro, y ese toque lo guarda una vez`() = runTest {
+        simularDiscoDePreparacion()
+        val vm = modelo()
+        abrir(vm, prepararMedios = true)
+        runCurrent()
+        vm.prepararPagoDeMesa(100_000, FormaPreparadaDeMesa.Efectivo(null))
+        coEvery { mesas.getOrderDetail("venue-1", "orden-1") } coAnswers { servidor.value = false; Result.failure(IOException("sin respuesta")) }
+        val llaves = mutableListOf<String?>()
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
+            llaves += arg<String?>(5)
+            Result.failure(IOException("sin respuesta"))
+        }
+
+        vm.registrarPreparadosDeMesa(vm.preparacionDeMesa.value)
+        runCurrent()
+        // No se pudo leer la cuenta: no se apartó ni se mandó nada.
+        assertEquals("No se pudo consultar la cuenta. Revisa la conexión antes de registrar.", vm.avisoPagoMixto.value)
+        assertTrue(reservas.isEmpty())
+        assertTrue(llaves.isEmpty())
+        vm.descartarAvisoPagoMixto()
+        runCurrent()
+        assertEquals(tocaFinalizar, vm.avisoPagoMixto.value)
+
+        vm.registrarPreparadosDeMesa(vm.preparacionDeMesa.value)
+        runCurrent()
+        assertEquals(llaves.single(), reservas.values.single { it.syncStatus == "PENDING" && it.amountCents == 100_000 }.id)
+        assertEquals(1, reservas.size)
+    }
+
+    @Test fun `PREPARAR lo que sin red no se puede registrar sigue pidiendo una sola forma de pago`() = runTest {
+        simularDiscoDePreparacion()
+        val vm = modelo()
+        abrir(vm, prepararMedios = true)
+        runCurrent()
+        servidor.value = false
+        runCurrent()
+        assertEquals(unaSolaForma, vm.avisoPagoMixto.value) // sin nada preparado
+        vm.prepararPagoDeMesa(40_000, FormaPreparadaDeMesa.Efectivo(null))
+        runCurrent()
+        assertEquals(unaSolaForma, vm.avisoPagoMixto.value) // no cubre todo
+        vm.prepararPagoDeMesa(60_000, FormaPreparadaDeMesa.Efectivo(null))
+        runCurrent()
+        assertEquals(unaSolaForma, vm.avisoPagoMixto.value) // cubre todo, pero son dos
+        servidor.value = true
+        runCurrent()
+        assertNull(vm.avisoPagoMixto.value)
+    }
+
+    @Test fun `PREPARAR una tarjeta por todo sin red no dice que se guarda aqui`() = runTest {
+        simularDiscoDePreparacion()
+        val vm = modelo()
+        abrir(vm, prepararMedios = true)
+        runCurrent()
+        vm.prepararPagoDeMesa(100_000, FormaPreparadaDeMesa.Tarjeta("terminal-1", "Barra"))
+        servidor.value = false
+        runCurrent()
+        assertEquals(unaSolaForma, vm.avisoPagoMixto.value)
+    }
+
     @Test fun `PREPARAR un pago de otra caja detiene el registro aun si su saldo coincide`() = runTest {
         simularDiscoDePreparacion()
         val vm = modelo()
