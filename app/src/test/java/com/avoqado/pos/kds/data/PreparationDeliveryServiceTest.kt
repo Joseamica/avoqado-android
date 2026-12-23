@@ -427,8 +427,9 @@ class PreparationDeliveryServiceTest {
         coEvery { f.printer.reintentar(any(), any(), any()) } coAnswers {
             val hoja = firstArg<TrabajoPendiente>(); mandadas += hoja.planes.map { it.stationId }.sortedBy { it }
             // Como la de verdad: lo que truena vuelve en `trabajo`; lo que no tiene impresora, en `saltados` (y su nombre en `trabajo.saltadas`).
+            // De respaldo, `ComandaPrinter` no mira la impresora de la estación sino la de la default (aquí no hay).
             val tronaron = hoja.planes.filter { it.stationId == "p" && parrillaTruena }
-            val saltados = hoja.planes.filter { plan -> plan.stationId == "s" && hoja.config.stations.first { it.id == "s" }.printerId == null }
+            val saltados = hoja.planes.filter { plan -> plan.stationId == "s" && hoja.config.stations.first { it.id == "s" }.let { it.printerId == null || it.respaldoLocal } }
             val nombres = (tronaron.map { "Parrilla" } + saltados.map { "Cocina" } + hoja.saltadas).distinct()
             if (nombres.isEmpty()) EstadoDeComanda.Salio
             else EstadoDeComanda.NoSalio(nombres, if (tronaron.isEmpty()) ReintentoDeComanda.CAUSA_SIN_IMPRESORA else "Sin papel", "24",
@@ -444,6 +445,7 @@ class PreparationDeliveryServiceTest {
             assertEquals("Falta en Cocina. ${ReintentoDeComanda.CAUSA_SIN_IMPRESORA}", f.job().message)
             f.service.resolvePaper("v1", "a", true); f.service.pass("v1")
             assertEquals(listOf(listOf("p", "s"), listOf("p", "s"), listOf("s")), mandadas.map { it.map { id -> id!! } })
+            assertEquals("y lo sigue diciendo", "Falta en Cocina. ${ReintentoDeComanda.CAUSA_SIN_IMPRESORA}", f.job().message)
             // El dueño le pone impresora en el panel. Visto en la D3: con la configuración congelada seguía «sin impresora» para siempre.
             f.setVigente(PrintConfig(stations = dosEstaciones.stations.map { if (it.id == "s") it.copy(printerId = "p2") else it }))
             f.service.resolvePaper("v1", "a", true); f.service.pass("v1")
@@ -646,7 +648,7 @@ class PreparationDeliveryServiceTest {
         }
         try {
             f.service.start("v1"); f.service.pass("v1")
-            assertEquals("FAILED", f.job().paperState); assertEquals("Sin papel", f.service.notice.value)
+            assertEquals("FAILED", f.job().paperState); assertEquals("Falta en Cocina. Sin papel", f.service.notice.value)
         } finally { f.service.stop() }
     }
     @Test fun `D16 una estacion con impresora no espera el si`() = runTest {
@@ -671,7 +673,7 @@ class PreparationDeliveryServiceTest {
         try {
             f.service.start("v1"); f.service.pass("v1")
             assertEquals("FAILED", f.job().paperState)
-            assertEquals(ReintentoDeComanda.CAUSA_SIN_IMPRESORA, f.service.notice.value)
+            assertEquals("Falta en Cocina. ${ReintentoDeComanda.CAUSA_SIN_IMPRESORA}", f.service.notice.value)
         } finally { f.service.stop() }
     }
     @Test fun `D16 la app murio a media espera y al volver decide`() = runTest {
@@ -766,7 +768,7 @@ class PreparationDeliveryServiceTest {
         try {
             f.service.start("v1"); f.service.pass("v1")
             assertEquals("FAILED", f.job().paperState)
-            assertEquals(ReintentoDeComanda.CAUSA_SIN_IMPRESORA, f.service.notice.value)
+            assertEquals("Falta en Cocina. ${ReintentoDeComanda.CAUSA_SIN_IMPRESORA}", f.service.notice.value)
         } finally { f.service.stop() }
     }
     @Test fun `D16 liberar y luego cancelar en la misma caja no imprime un ticket viejo`() = runTest {

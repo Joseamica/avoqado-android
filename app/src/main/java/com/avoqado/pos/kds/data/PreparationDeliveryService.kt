@@ -407,7 +407,7 @@ class PreparationDeliveryService @Inject constructor(
                                         paperState = "FAILED", esperaPantalla = faltaSuPantalla,
                                         // Esta tarea se la sigue mandando a su pantalla hasta que la enseñe.
                                         message = if (faltaSuPantalla) ReintentoDeComanda.CAUSA_SU_PANTALLA
-                                            else if (falta.size < pending.planes.size) "Falta en ${result.estaciones.joinToString()}. $causa" else causa)
+                                            else if (result.estaciones.isEmpty()) causa else "Falta en ${result.estaciones.joinToString()}. $causa")
                                 }
                             }
                         }

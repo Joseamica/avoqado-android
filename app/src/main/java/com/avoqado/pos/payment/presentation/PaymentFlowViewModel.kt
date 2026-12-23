@@ -10127,8 +10127,8 @@ class PaymentFlowViewModel @Inject constructor(
         despuesDe: kotlinx.coroutines.Job,
     ) {
         val realItems = cart.items.filter {
-            it.type is CartItemType.ProductItem && !it.locked && it.quantity > it.piezasEnCocina
-        }.map { it.copy(quantity = it.quantity - it.piezasEnCocina) }
+            it.type is CartItemType.ProductItem && !it.locked && it.piezasPorMandar > 0
+        }.map { it.copy(quantity = it.piezasPorMandar) }
         if (realItems.isEmpty()) return
         val pedidos = com.avoqado.pos.payment.domain.buildCounterCoursePedidos(realItems) ?: pedidoSinTiempos(
             realItems.map { item ->

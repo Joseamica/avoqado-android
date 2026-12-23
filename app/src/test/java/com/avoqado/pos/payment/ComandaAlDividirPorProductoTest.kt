@@ -229,6 +229,30 @@ class ComandaAlDividirPorProductoTest {
     }
 
     @Test
+    fun `una nota que se escribe y se borra no repite la comanda ni deja la venta como cambiada`() = runTest {
+        carrito.addProduct(pizza); carrito.addProduct(flan)
+        cobrar(pizza)
+        val quedaba = carrito.cartState.value.items
+        carrito.updateItemNote(renglon(flan), "Sin nuez"); carrito.updateItemNote(renglon(flan), null)
+        // Con la primera parte guardada sin red, el cobro del resto sólo se abre si los renglones son EXACTAMENTE los que quedaron.
+        assertEquals(quedaba, carrito.cartState.value.items)
+        cobrar()
+        assertEquals(1, aCocina.size)
+    }
+
+    @Test
+    fun `una nota que ya fue con la primera parte no repite, y otra encima si`() = runTest {
+        carrito.addProduct(pizza); carrito.addProduct(flan); carrito.addProduct(cafe)
+        carrito.updateItemNote(renglon(flan), "Sin nuez")
+        cobrar(pizza); cobrar(cafe)
+        assertEquals(1, aCocina.size)
+        carrito.updateItemNote(renglon(flan), "Sin nuez ni leche")
+        cobrar()
+        assertEquals(listOf(mapOf("Flan" to 1)), aCocina.drop(1))
+        assertEquals(listOf<String?>("Sin nuez ni leche"), notas.last())
+    }
+
+    @Test
     fun `abrir la nota y dejarla igual no repite la comanda`() = runTest {
         carrito.addProduct(pizza); carrito.addProduct(flan)
         cobrar(pizza)

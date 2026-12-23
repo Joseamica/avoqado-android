@@ -128,7 +128,13 @@ data class CartItem(
      * manda la comanda completa). Vive en el renglón y no en la venta: así no puede callar la comanda de la siguiente.
      */
     val piezasEnCocina: Int = 0,
+    /** Con qué nota se mandaron: si ahora es otra (una alergia), la cocina las recibe otra vez; si la devuelven a como estaba, no. */
+    val notaEnCocina: String? = null,
 ) {
+    /** hz:fb02e3e1:D6: las piezas que la cocina todavía no tiene, con la nota de ahora. */
+    val piezasPorMandar: Int
+        get() = if (itemNote.orEmpty().trim() == notaEnCocina.orEmpty().trim()) (quantity - piezasEnCocina).coerceAtLeast(0) else quantity
+
     val modifiersPrice: Int
         get() = selectedModifiers.sumOf { it.priceInCents } * quantity
 
