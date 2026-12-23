@@ -199,4 +199,17 @@ class PreparationServiceViewModelTest {
         } finally { model.close() }
     }
 
+    @Test fun `el conteo habla de productos, avisa mientras pregunta y dice si faltan por cargar`() {
+        fun renglon(id: String, producto: String = id) =
+            PreparationLine(id, orderItemId = producto, productName = "Café", quantity = 1, preparation = PreparationCounts(PENDING = 1))
+        val tres = listOf(renglon("a"), renglon("b"), renglon("c"))
+        assertEquals("", textoDeCuantosProductos(emptyList()))
+        assertEquals("1 producto", textoDeCuantosProductos(tres.take(1)))
+        assertEquals("3 productos", textoDeCuantosProductos(tres))
+        assertEquals("Primeros 3 productos", textoDeCuantosProductos(tres, faltan = true))
+        // Con lo guardado aquí a la vista, «3 productos» parecía todo antes de que contestara el SERVIDOR.
+        assertEquals("Consultando…", textoDeCuantosProductos(tres, consultando = true))
+        // El que va a Cocina y a Barra trae dos renglones y es uno solo.
+        assertEquals("1 producto", textoDeCuantosProductos(listOf(renglon("cocina", producto = "platillo"), renglon("barra", producto = "platillo"))))
+    }
 }
