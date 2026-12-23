@@ -374,14 +374,14 @@ fun DiscountFormSheet(
                     )
                 }
 
-                // Requiere aprobacion switch (blue tint)
+                // Requiere aprobación switch (blue tint)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = "Requiere aprobacion",
+                        text = "Requiere aprobación",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                         // El texto cede y envuelve; el Switch nunca se recorta.
