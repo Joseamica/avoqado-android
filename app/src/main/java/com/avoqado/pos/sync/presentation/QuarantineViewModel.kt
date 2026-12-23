@@ -58,7 +58,7 @@ class QuarantineViewModel @Inject constructor(
     private val _mesaDeCadaOperacion = MutableStateFlow<Map<String, String>>(emptyMap())
     val mesaDeCadaOperacion: StateFlow<Map<String, String>> = _mesaDeCadaOperacion.asStateFlow()
 
-    /** «Mesa 5 · 22 dic, 17:41»: dónde y cuándo se hizo. */
+    /** «Mesa 5 · 22 dic, 17:41»: la mesa de su cuenta y cuándo se hizo. No dice si la cuenta sigue abierta. */
     fun dondeYCuando(item: SyncOutbox.QuarantinedIntent, hora: String, mesas: Map<String, String> = mesaDeCadaOperacion.value): String =
         listOfNotNull(mesas[item.id], hora).joinToString(" · ")
 

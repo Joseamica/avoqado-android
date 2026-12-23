@@ -478,7 +478,7 @@ class TableServiceRepository @Inject constructor(
     /**
      * De qué mesa o cuenta es cada operación de [payloads] (su id → lo que se mandó): donde está hoy en el plano, o como se llamaba al salir
      * de él; si no se conoce, la mesa del `tableId`. La que no se sabe no viene: nunca se adivina. No dice si la cuenta sigue abierta, porque
-     * el aparato no siempre lo sabe (auditorías r2 y r3): por eso la pantalla la pone junto a la hora, como dónde y cuándo se hizo.
+     * el aparato no siempre lo sabe (auditorías r2 y r3): por eso la pantalla la pone junto a la hora en que se hizo.
      */
     suspend fun nombresDeOperaciones(venueId: String, payloads: Map<String, String>): Map<String, String> =
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
