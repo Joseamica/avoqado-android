@@ -57,7 +57,9 @@ class PreparationPeerPersistence(private val database: AvoqadoDatabase) {
                 val photo = saved["preparation:${command.venueId}:${item.stableKey}"] ?: return@mapNotNull null
                 val local = json.decodeFromString<PreparationLocalLine>(photo.json)
                 check(local.base.unavailableReason == null) { "Revisa la ronda antes de recibir su avance" }
-                val yaContado = command.phase == "ACKED" && local.base.preparationRevision > item.expectedRevision
+                // hz:fb02e3e1:D8: también uno SIN confirmar. El SERVIDOR ya pasó esa revisión: o es este mismo avance, que esta pantalla leyó
+                // de él antes que por el WiFi, o ganó otro y su rechazo le llega a quien lo hizo. En los dos casos aquí ya está lo más nuevo.
+                val yaContado = command.phase != "REJECTED" && local.base.preparationRevision > item.expectedRevision
                 val adelantado = command.phase != "REJECTED" &&
                     runCatching { local.projected().preparationRevision < item.expectedRevision }.getOrDefault(false)
                 val aplicada = if (yaContado || adelantado) local else applyPreparationPeerProgress(local, item, command)
@@ -75,7 +77,9 @@ class PreparationPeerPersistence(private val database: AvoqadoDatabase) {
      * hz:74e85c6b:D2 (Codex código r1 #1 y r2 #1): ¿[command] ya está en TODOS sus productos? [receive] también guarda el que espera a su producto
      * o a un avance anterior, y el que contradice al que quedó: ésos están recibidos, pero la cocina no ve lo que dicen. Está si aplicarlo otra
      * vez no cambia nada, o si el SERVIDOR ya lo sumó a lo confirmado; y si lo que se pinta llega hasta él: uno al que le rechazaron el anterior
-     * sigue guardado, pero no se ve (r3 #4).
+     * sigue guardado, pero no se ve (r3 #4). Sin confirmar también está si lo del SERVIDOR es justo lo que ese avance deja: esta pantalla lo leyó
+     * de él antes que por el WiFi (hz:fb02e3e1:D8). Si ya va más adelante, o si es «Liberar» sólo una parte (otra caja pudo liberar la suya, como en
+     * [convergen]), no se sabe si es éste: hasta que venga confirmado.
      */
     suspend fun aplicado(command: PreparationPeerProgress): Boolean {
         val filas = database.cachedPayloadDao().preparationSnapshots(command.venueId, command.items.map { "preparation:${command.venueId}:${it.stableKey}" })
@@ -84,8 +88,12 @@ class PreparationPeerPersistence(private val database: AvoqadoDatabase) {
             val fila = filas["preparation:${command.venueId}:${item.stableKey}"] ?: return@all false
             runCatching {
                 val linea = json.decodeFromString<PreparationLocalLine>(fila.json)
+                val loDejoAsi = command.phase != "REJECTED" && linea.base.preparationRevision == item.expectedRevision + 1 &&
+                    linea.base.preparation == item.before.move(command.action, command.quantity, command.from, command.reason, command.intentId) &&
+                    (command.action != PreparationAction.RELEASE || linea.base.preparation.HELD == 0)
                 (command.phase == "REJECTED" || linea.hastaDondeEncadena().preparationRevision > item.expectedRevision) &&
-                    (command.phase == "ACKED" && linea.base.preparationRevision > item.expectedRevision || applyPreparationPeerProgress(linea, item, command) == linea)
+                    (loDejoAsi || command.phase == "ACKED" && linea.base.preparationRevision > item.expectedRevision ||
+                        applyPreparationPeerProgress(linea, item, command) == linea)
             }.getOrDefault(false)
         }
     }

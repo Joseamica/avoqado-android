@@ -168,7 +168,7 @@ fun catalogoDelPos(ctx: ContextoDeAjustes, contenidos: ContenidosDelPos): List<E
                 "No se detecta una segunda pantalla en este equipo.",
                 "El cliente elige propina y calificación",
                 "Actívalo solo si el cliente alcanza la segunda pantalla. El cajero verá una espera mientras el cliente decide.",
-                "Kiosco de check-in",
+                "Kiosco de llegadas", "check-in",
                 "La pantalla del cliente muestra los nombres de la clase: cada quien toca el suyo y confirma su llegada con un " +
                     "código que le llega por WhatsApp y correo. Se abre 20 minutos antes de la clase y se cierra pasada la " +
                     "tolerancia que pusiste en Ajustes de Reservaciones. Necesita que el cliente alcance la segunda pantalla.",

@@ -929,7 +929,8 @@ internal fun ivaAgregadoDeLaOrden(order: OrderDetail): Double? = order.addedTaxA
  * enseñarla en esa suma mentiría. Se ve siempre junto a su pago, más abajo.
  */
 internal fun propinaDentroDelTotal(order: OrderDetail): Double? = order.tipAmount.takeIf { propina ->
-    val sinPropina = order.subtotal + (ivaAgregadoDeLaOrden(order) ?: 0.0) - order.discountAmount + order.serviceChargeAmount
+    val sinPropina = order.subtotal + (ivaAgregadoDeLaOrden(order) ?: 0.0) - order.discountAmount +
+        order.serviceChargeAmount + order.deliveryFee
     propina > 0 && kotlin.math.abs(sinPropina + propina - order.total) < 0.005
 }
 
@@ -971,6 +972,10 @@ internal fun OrderTotalsSection(order: OrderDetail) {
                 // hz:c17d3715:D5: con el nombre del ticket y del DASHBOARD; sin él, Subtotal y Total no sumaban.
                 if (order.serviceChargeAmount > 0) {
                     TotalRow(label = "Cargo por servicio", amount = "$%,.2f".format(order.serviceChargeAmount))
+                }
+                // hz:c17d3715:D7: bolsa y envío de Uber, con el nombre del DASHBOARD, del recibo y de la factura.
+                if (order.deliveryFee > 0) {
+                    TotalRow(label = "Cargos del pedido a domicilio", amount = "$%,.2f".format(order.deliveryFee))
                 }
                 propinaDentroDelTotal(order)?.let { TotalRow(label = "Propina", amount = "$%,.2f".format(it)) }
 

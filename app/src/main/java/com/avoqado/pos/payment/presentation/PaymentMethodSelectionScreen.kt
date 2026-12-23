@@ -31,9 +31,11 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -70,6 +72,7 @@ import com.avoqado.pos.designsystem.components.LocalEsEscritorio
 import com.avoqado.pos.designsystem.components.TeclaDeAtajo
 import com.avoqado.pos.designsystem.components.sinTeclasDeClic
 
+import com.avoqado.pos.designsystem.theme.AvoqadoAdaptiveSizeClass
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Success
 import com.avoqado.pos.payment.data.model.PaymentContext
@@ -402,14 +405,20 @@ fun PaymentMethodSelectionScreen(
             VistaDelPagoMixto(
                 cabecera = {},
                 cabeceraGlobal = { mostrarCuenta ->
+                    // hz:9a3fa1e1:D4: en un teléfono, con el texto de los dos botones «Mesa M10 · Cuenta» salía en tres renglones y sin su flecha;
+                    // con la letra grande, una letra por renglón. Ahí «Volver a Mesas» es sólo la flecha.
+                    val angosta = mostrarCuenta && AvoqadoTheme.adaptive.sizeClass == AvoqadoAdaptiveSizeClass.Compact
                     if (mostrarCuenta || !registrando) Row(
                         Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = AvoqadoTheme.spacing.lg),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.xs),
                     ) {
                         if (!registrando && ultimoPago == null) {
+                            if (angosta) IconButton(onClick = onCancel, enabled = !hayHojaMixta) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver a Mesas")
+                            }
                             // 48 dp de alto también en WINDOWS (allá Material no agranda el área de toque sola): en la CPad se toca con el dedo.
-                            TextButton(onClick = onCancel, enabled = !hayHojaMixta, modifier = Modifier.heightIn(min = 48.dp)) {
+                            else TextButton(onClick = onCancel, enabled = !hayHojaMixta, modifier = Modifier.heightIn(min = 48.dp)) {
                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
                                 Spacer(Modifier.size(AvoqadoTheme.spacing.xs))
                                 Text("Volver a Mesas")
@@ -417,8 +426,14 @@ fun PaymentMethodSelectionScreen(
                             }
                         }
                         if (mostrarCuenta) {
-                            TextButton(onClick = { showItemsSheet = true }, modifier = Modifier.weight(1f)) {
-                                Text(pagoMixto.titulo, style = MaterialTheme.typography.titleSmall)
+                            TextButton(
+                                onClick = { showItemsSheet = true },
+                                modifier = Modifier.weight(1f),
+                                // Con la forma de píldora y tan poco aire, en dos renglones la esquina se comía un pedazo de la «M».
+                                shape = MaterialTheme.shapes.small,
+                                contentPadding = if (angosta) PaddingValues(horizontal = AvoqadoTheme.spacing.xs) else ButtonDefaults.TextButtonContentPadding,
+                            ) {
+                                Text(pagoMixto.titulo, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleSmall)
                                 Icon(Icons.Filled.ExpandMore, contentDescription = "Ver cuenta", modifier = Modifier.size(18.dp))
                             }
                         } else {
@@ -519,7 +534,7 @@ fun PaymentMethodSelectionScreen(
                                 }
                             },
                             recibido = if (preparando && puedeCobrarMonto()) {
-                                {
+                                { enUnRenglon ->
                                     CasillaRecibido(
                                         efectivoCents = efectivoNecesario(),
                                         recibidoCents = billeteEnRevision,
@@ -529,6 +544,7 @@ fun PaymentMethodSelectionScreen(
                                             escribiendoRecibido = !escribiendoRecibido
                                             runCatching { foco.requestFocus() }
                                         },
+                                        enUnRenglon = enUnRenglon,
                                     )
                                 }
                             } else null,

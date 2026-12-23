@@ -20,9 +20,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.Dp
@@ -32,24 +32,43 @@ import kotlin.math.sin
 
 /**
  * Estrella de 5 picos con las puntas redondeadas (founder, 30-nov: «menos puntiaguda» que la de Material). El centro es más
- * ancho (radio interior 0.5 del exterior, contra 0.38 de la clásica) y un trazo con esquinas redondas del mismo color le
- * redondea las puntas. Relleno y trazo son negros: `Icon` la pinta del color que le pidan.
+ * ancho (radio interior 0.5 del exterior, contra 0.38 de la clásica). La redondez va en el dibujo: cada lado se corre
+ * [REDONDEO] hacia afuera y cada punta se une con un arco. Con un trazo de esquinas redondas se veía igual en ANDROID, pero el
+ * escritorio las pintaba en pico (hz:e37ffebf:D5). Es negra: `Icon` la pinta del color que le pidan.
  */
 val EstrellaRedonda: ImageVector by lazy {
     ImageVector.Builder(name = "EstrellaRedonda", defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f)
         .apply {
-            path(fill = SolidColor(Color.Black), stroke = SolidColor(Color.Black), strokeLineWidth = 2.6f, strokeLineJoin = StrokeJoin.Round) {
-                (0 until 10).forEach { i ->
-                    val radio = if (i % 2 == 0) 9.6f else 4.9f
-                    val angulo = Math.toRadians(-90.0 + i * 36.0)
-                    val x = 12f + radio * cos(angulo).toFloat()
-                    val y = 12.6f + radio * sin(angulo).toFloat()
-                    if (i == 0) moveTo(x, y) else lineTo(x, y)
+            val vertices = List(10) { i ->
+                val radio = if (i % 2 == 0) 9.6f else 4.9f
+                val angulo = Math.toRadians(-90.0 + i * 36.0)
+                Offset(12f + radio * cos(angulo).toFloat(), 12.6f + radio * sin(angulo).toFloat())
+            }
+            // Cuánto se corre hacia afuera el lado que sale de cada vértice.
+            val afuera = List(10) { i ->
+                val lado = vertices[(i + 1) % 10] - vertices[i]
+                Offset(lado.y, -lado.x) * (REDONDEO / lado.getDistance())
+            }
+            path(fill = SolidColor(Color.Black)) {
+                vertices.forEachIndexed { i, v ->
+                    val llega = afuera[(i + 9) % 10]
+                    val sale = afuera[i]
+                    if (i % 2 == 0) { // punta: un arco entre sus dos lados
+                        val desde = v + llega
+                        val hasta = v + sale
+                        if (i == 0) moveTo(desde.x, desde.y) else lineTo(desde.x, desde.y)
+                        arcTo(REDONDEO, REDONDEO, 0f, isMoreThanHalf = false, isPositiveArc = true, hasta.x, hasta.y)
+                    } else { // rincón: donde se cruzan los dos lados ya corridos
+                        val cruce = v + (llega + sale) * (1f / (1f + (llega.x * sale.x + llega.y * sale.y) / (REDONDEO * REDONDEO)))
+                        lineTo(cruce.x, cruce.y)
+                    }
                 }
                 close()
             }
         }.build()
 }
+
+private const val REDONDEO = 1.3f
 
 /** Lo que dice el renglón bajo las estrellas: qué significa cada una, o qué hacer si todavía no hay. */
 fun textoDeLaCalificacion(estrellas: Int): String = when (estrellas) {
