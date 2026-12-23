@@ -81,6 +81,8 @@ class MenuDelCarritoEnLaEscenaTest {
                 AvoqadoTheme {
                     Box(Modifier.size(width = 480.dp, height = 700.dp)) {
                         CartPanelView(
+                            deshacerVales = null,
+                            onDeshacerVales = {},
                             cartState = CartState(
                                 items = listOf(CartItem(id = "agua", type = CartItemType.CustomAmount, name = "Agua", unitPrice = 2_500)),
                             ),

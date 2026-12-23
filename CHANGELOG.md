@@ -6,9 +6,24 @@
 - **Pantalla de cocina sin internet: se quita la barra de abajo que tapaba botones (ANDROID y WINDOWS, hz:f9598584:D4).** La franja de arriba ya dice
   «Sin conexión»; los demás avisos siguen. En la caja el texto queda «Sin conexión: se usa lo último que se guardó en este aparato.». iOS: ficha en
   `docs/proyectos/ios-por-hacer.md`.
+- **Los botones de una cita ya no salen en blanco en un teléfono o una terminal (ANDROID y WINDOWS, tarjeta hz:b7281909:D1).** Abajo de la
+  ficha había siete botones apretados en una sola fila: en una pantalla angosta quedaban como círculos sin texto. Ahora cada uno mide lo que
+  su texto y, si no caben, bajan de renglón; y salen sólo los que se pueden usar en ese momento (una cita ya confirmada no enseña «Confirmar»
+  ni «Completar»). Antes los demás salían apagados. Una cita completada o cancelada ya no trae esa barra.
+  iOS: no aplica, allá ya sale así.
+- **Dos avisos de la ficha de una cita ya salen en llano (ANDROID y WINDOWS, hz:c9c10e68:D2).** Al marcar «No se presentó» decía «Marcada como
+  no-show». Y si otra persona ya había movido la cita, «No se puede cambiar de CONFIRMED a CONFIRMED…»: ahora dice «La reserva ya está en
+  «Confirmada». Te la enseñamos actualizada.», como el panel. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **La quinta estrella de la calificación ya se ve en pantallas angostas (ANDROID, hz:e37ffebf:D2).** Tras cobrar, en «¿Cómo fue tu
+  experiencia?», la quinta quedaba en un puntito en aparatos de 360 dp de ancho y parecía que el máximo eran 4. Ahora las 5 se encogen
+  parejo hasta caber; en tableta, WINDOWS y la pantalla del cliente quedan igual que antes.
 - **La barra de abajo marca «Calendario» al volver a una cita (ANDROID y WINDOWS, hz:08b281ad:D3).** Si desde una cita se iba a «Ventas» y se tocaba «Calendario», se veía la cita pero la barra seguía marcando «Ventas».
 
 ### Changed
+- **Al cobrar una mesa, avisa si falta liberar un tiempo (ANDROID y WINDOWS, hz:fa553db3:D1).** Si algo sigue «En espera de liberar»,
+  «Pagar» lo enseña antes de abrir el cobro: «Liberar y cobrar» lo manda a preparar y sigue; «Cobrar sin liberar» cobra y lo deja en espera.
+  Antes se cobraba sin decir nada y la cocina no lo preparaba. Sale una vez por cobro, no en cada parte, y también sin internet. Quien no
+  puede liberar sólo ve «Cobrar sin liberar». iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **«En el local» en lugar de «En tienda» y «Para comer aquí» (ANDROID y WINDOWS, hz:7192648a:D2 y D3).** El carrito, «Cumplimiento», Cuentas,
   el ticket y la comanda dicen lo mismo, y le queda igual a una estética, un consultorio, una tienda o un restaurante. «Pickup» ahora dice
   «Recoger». Las mesas siguen diciendo «Mesa N». Sólo cambia el texto. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
@@ -34,6 +49,12 @@
   cambió o no se pudo consultar. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **«Buscar» de Cobrar abre vacío (ANDROID y WINDOWS, tarjeta hz:310453f8:D1).** Con F3 o tocando la barra, el campo ya no trae lo que
   se buscó antes: se escribe de una vez, sin borrar. En Mesas no cambia. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Vales por área · se quita un solo producto, o se le bajan piezas, sin que se vaya el vale completo (ANDROID y WINDOWS, tarjeta
+  hz:310453f8:D2).** En Cobrar, tocar o deslizar un producto de un vale abre su ventana: «Quitar sólo éste», − N + para dejar menos piezas
+  («Dejar 8 piezas») o «Quitar el vale completo». Queda «Quitaste Jamón · Deshacer» bajo los productos. «Cancelar productos» quita sólo lo
+  marcado. Si el SERVIDOR no contesta, el cobro espera y lo dice; antes, quitar un vale sin conexión no avisaba nada. Si un cambio se quedó
+  sin respuesta, al cobrar no se arma la venta con otros importes: la caja se pone al día y pide revisar el total. Un producto por peso
+  sólo se quita entero. Con un SERVIDOR anterior sigue como antes (sólo el vale completo). iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Pedidos en línea · «Entregado» apagado mientras falte cobrar (ANDROID y WINDOWS, tarjeta hz:a79a8778:D1).** En un pedido «pagar al
   recoger» que todavía debe, «Entregado» sale en gris y abajo dice «Falta cobrarlo», igual que en el panel. Antes se podía tocar y
   contestaba «Cobra el pedido antes de entregarlo.»; con el PIN de gerente prendido, el gerente ponía su código para nada. Pagado, se
@@ -49,9 +70,15 @@
   su precio y debajo sus piezas sin importe, como ya salía al cobrar. Aplica a la pre-cuenta, al ticket de una mesa y a
   «Reimprimir». Si el SERVIDOR no manda el nombre del paquete, sale como antes. Lo pesado dice sus kilos también al reimprimir.
   iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **«Crear producto» sin internet lo dice en español (ANDROID y WINDOWS, hz:310453f8:D10).** El aviso «No se pudo crear» enseñaba el
+  texto del sistema en inglés («Failed to connect to…»). Ahora dice «Sin conexión. Revisa la red e inténtalo de nuevo.», o que el
+  servidor tardó demasiado. Lo que contesta el SERVIDOR en español sale igual. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **El recibo que se manda a la terminal lleva el nombre de cada descuento (hz:eee2741e:D3).** La terminal imprime «Martes 2x1» en
   vez de «Descuento» si ya trae la versión que lo entiende; una vieja lo ignora. Las piezas de un paquete van en la nota de su
   renglón, no como renglones de «$0.00». El papel nunca dice la razón interna de un descuento viejo. iOS: en la misma ficha.
+- **«Atrás» cierra «Buscar» y «Crear producto» (ANDROID, tarjeta hz:310453f8:D5).** Con «Buscar» abierto en Cobrar o en una mesa, el botón
+  o gesto «Atrás» lo cierra y lo deja vacío, igual que su «←». Antes minimizaba el POS y, en una mesa, pedía salir de ella. En «Crear
+  producto» cierra la pantalla, igual que su ✕; mientras guarda no hace nada. Sin nada abierto, «Atrás» no cambia. iOS y WINDOWS: no aplica.
 - **Estrellas de la calificación redondas y con su palabra (ANDROID y WINDOWS).** En «¿Cómo fue tu experiencia?» las 5 estrellas
   salen rellenas en gris suave y con las puntas redondeadas (antes: contorno delgado y picudas). Al tocar una se pintan en ámbar
   hasta esa, con un brinquito, y abajo dice qué significa: «Mala», «Regular», «Buena», «Muy buena» o «¡Excelente!» («Toca una

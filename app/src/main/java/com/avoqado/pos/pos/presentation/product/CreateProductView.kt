@@ -4,8 +4,10 @@ import android.util.Log
 import com.avoqado.pos.articles.presentation.AccionDeArticulos
 import com.avoqado.pos.pos.data.CategoriasDelAlta
 import com.avoqado.pos.pos.data.categoriaEsOpcional
+import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -111,6 +113,9 @@ fun CreateProductView(
         (productType != "CLASS" || (durationMinutes.toIntOrNull() ?: 0) > 0) &&
         (productType != "CLASS" || (maxParticipants.toIntOrNull() ?: 0) > 0)
 
+    // Guardando no sale: el alta llegaría sin pantalla que la agregue a la venta (hz:310453f8:D5).
+    BackHandler { if (!isSaving) onDismiss() }
+
     // Fetch menu categories on appear
     LaunchedEffect(Unit) {
         cargarCategorias()
@@ -186,7 +191,7 @@ fun CreateProductView(
                                 onFailure = { error ->
                                     Log.e("📦", "Create failed: ${error.message}")
                                     isSaving = false
-                                    createError = error.message ?: "No se pudo crear el producto. Intenta de nuevo."
+                                    createError = ServerErrorText.humanize(error, "No se pudo crear el producto. Intenta de nuevo.")
                                 },
                             )
                         }

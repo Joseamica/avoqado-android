@@ -11,9 +11,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * hz:7c75e287:D2. En la caja, quitar UN renglón de un vale escaneado quita el vale completo ([CartViewModel.removeItem]). Antes se
- * iba sin avisar; ahora la pantalla pregunta antes, como con el combo, por deslizar, el panel de detalle, el carrito del teléfono y
- * «Anular artículos». La cantidad a cero no aplica: un renglón de vale es fijo y no cambia de cantidad.
+ * El aviso de que se va el vale COMPLETO (hz:7c75e287:D2). Desde hz:310453f8:D2 (founder, 22-dic) la caja quita un solo producto, así que
+ * el aviso queda para un SERVIDOR de antes, que no manda `issuedQuantity`. Lo nuevo se prueba en `QuitarDelValeTest`.
  */
 class AvisoQuitarValeTest {
 
@@ -33,29 +32,30 @@ class AvisoQuitarValeTest {
 
     @Test
     fun `el aviso sale para un renglon de un vale con su codigo y cuantos productos se van`() {
-        val aviso = valeAQuitar(carrito, siete[0].id)!!
-        assertEquals(siete[0].id, aviso.itemId)
-        assertEquals(7, aviso.productos)
+        val renglon = renglonDeVale(carrito, siete[0].id)!!
+        assertEquals(siete[0].id, renglon.itemId)
+        assertEquals(7, renglon.productosDelVale)
+        assertEquals(false, renglon.seQuitaSolo)
         assertEquals(
             "Este producto es del vale V-a. Se quitarán los 7 productos del vale; si el cliente sí se lleva alguno, agrégalo a mano.",
-            aviso.aviso,
+            avisoDeValeCompleto(renglon),
         )
     }
 
     @Test
     fun `el aviso no sale para un renglon normal`() {
-        assertNull(valeAQuitar(carrito, normal.id))
+        assertNull(renglonDeVale(carrito, normal.id))
     }
 
     @Test
     fun `el aviso no sale para un vale de un solo producto porque no se va nada de mas`() {
         val uno = renglones(vale("b", "Concha"))
-        assertNull(valeAQuitar(uno + normal, uno[0].id))
+        assertTrue(renglonDeVale(uno + normal, uno[0].id)!!.nadaQueElegir)
     }
 
     @Test
     fun `anular articulos avisa si se marco parte del vale y no si se marco completo o nada de vale`() {
-        assertEquals(7, valeQueSeVaCompleto(carrito, setOf(siete[0].id, normal.id))?.productos)
+        assertEquals(7, valeQueSeVaCompleto(carrito, setOf(siete[0].id, normal.id))?.productosDelVale)
         assertNull(valeQueSeVaCompleto(carrito, siete.map { it.id }.toSet()))
         assertNull(valeQueSeVaCompleto(carrito, setOf(normal.id)))
     }
@@ -64,31 +64,23 @@ class AvisoQuitarValeTest {
     private val checkout = java.io.File("src/main/java/com/avoqado/pos/pos/presentation/checkout/CheckoutScreen.kt").readText()
     private val atajos = java.io.File("src/main/java/com/avoqado/pos/pos/presentation/checkout/ShortcutsGridView.kt").readText()
 
-    private fun dialogo(fuente: String): String {
-        val inicio = fuente.indexOf("valeAQuitar?.let { vale ->")
-        assertTrue("falta el diálogo del vale", inicio >= 0)
-        return fuente.substring(inicio, fuente.indexOf("content = {},", inicio))
-    }
-
     @Test
-    fun `quitar desde el carrito pasa por el aviso del vale antes de quitar`() {
+    fun `tocar y deslizar un producto de un vale abren su ventana, y quitar pasa por el camino que avisa si falla`() {
         val quitar = checkout.substringAfter("val quitarLineaDelCarrito").substringBefore("LaunchedEffect")
-        assertTrue(quitar.contains("valeAQuitar(cartState.items, itemId)"))
-        assertTrue(quitar.contains("vale != null -> valeAQuitar = vale"))
-        // Deslizar, el carrito del teléfono y el panel de detalle llegan todos por aquí.
+        assertTrue(quitar.contains("deVale != null && !deVale.nadaQueElegir -> renglonDeValeAbierto = itemId"))
+        // Tableta y teléfono, por el mismo camino.
+        assertEquals(2, Regex("""onItemTap = abrirRenglon""").findAll(checkout).count())
         assertEquals(3, Regex("""onRemoveItem = quitarLineaDelCarrito|quitarLineaDelCarrito\(item\.id\)""").findAll(checkout).count())
+        assertEquals("«Deshacer» en tableta y teléfono", 2, Regex("""onDeshacerVales = cartViewModel::deshacerCambioDeVales""").findAll(checkout).count())
     }
 
     @Test
-    fun `cancelar no quita nada y confirmar quita el vale en los dos dialogos`() {
-        for (d in listOf(dialogo(checkout), dialogo(atajos))) {
-            assertTrue(d.contains("title = \"Quitar el vale completo\""))
-            assertTrue(d.contains("text = \"Quitar vale\""))
-            // Cancelar (la X, afuera o atrás) sólo cierra.
-            assertTrue(d.contains("onDismiss = { valeAQuitar = null }"))
-        }
-        assertTrue(dialogo(checkout).contains("cartViewModel.quitarPorElCajero(vale.itemId)"))
-        assertTrue(dialogo(atajos).contains("anular()"))
+    fun `Cancelar productos quita lo marcado y solo avisa del vale completo con un servidor de antes`() {
+        val inicio = atajos.indexOf("valeAQuitar?.let { vale ->")
+        val dialogo = atajos.substring(inicio, atajos.indexOf("content = {},", inicio))
+        assertTrue(dialogo.contains("title = \"Quitar el vale completo\""))
+        assertTrue("cancelar sólo cierra", dialogo.contains("onDismiss = { valeAQuitar = null }"))
+        assertTrue(atajos.contains("cartViewModel.quitarMarcados(selectedItemIds)"))
         assertTrue(atajos.contains("valeQueSeVaCompleto(cartState.items, selectedItemIds)"))
         assertTrue(atajos.contains("if (valeAQuitar == null) anular()"))
     }
