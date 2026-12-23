@@ -21,7 +21,7 @@ import java.sql.SQLException
  * candados de la cola, que viven en el SQL: quién puede reclamar una fila, quién puede escribir
  * su desenlace, y que nada terminal se reabra.
  *
- * La tabla se crea con [PendingWasteSql.CREAR_TABLA], la MISMA cadena que corre la migración.
+ * La tabla se crea con [PendingWasteSql.CREAR_TABLA], la que Room espera hoy (la vigila `WasteMigracionTest`).
  */
 class PendingWasteSqlTest {
 
@@ -86,15 +86,16 @@ class PendingWasteSqlTest {
         venueId: String = VENUE,
         creadaEn: Long = 0L,
         proximoIntentoEn: Long = 0L,
+        autorizacion: String? = null,
     ) {
         db.prepareStatement(
             "INSERT INTO pending_waste (idempotencyKey, venueId, staffId, itemType, itemId, itemName, unit, " +
                 "quantity, reasonCode, note, clientOccurredAt, estado, intentos, ultimoCodigo, creadaEn, " +
-                "proximoIntentoEn, cerradaPorStaffId, cerradaEn) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "proximoIntentoEn, cerradaPorStaffId, cerradaEn, autorizacion) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         ).use {
             listOf<Any?>(
                 folio, venueId, staffId, "RAW_MATERIAL", "rm-1", "Aguacate", "kg", "3.5", "SPOILED", null,
-                "2026-09-22T12:00:00-06:00", estado, 0, null, creadaEn, proximoIntentoEn, null, null,
+                "2026-09-22T12:00:00-06:00", estado, 0, null, creadaEn, proximoIntentoEn, null, null, autorizacion,
             ).forEachIndexed { i, v -> it.setObject(i + 1, v) }
             it.executeUpdate()
         }
@@ -130,16 +131,17 @@ class PendingWasteSqlTest {
      * 🔴 Review Focus 4 — el proceso murió entre el POST y la respuesta. Una fila en `SENDING` al
      * arrancar tiene desenlace DESCONOCIDO: borrarla perdería una merma que quizá no se aplicó, y
      * darla por buena mentiría. Vuelve a `PENDING` y se reenvía con el MISMO folio, que el
-     * servidor deduplica. Las demás filas no se tocan.
+     * servidor deduplica, y con el PIN del gerente que la autorizó. Las demás filas no se tocan.
      */
     @Test
     fun `al arrancar, una fila en SENDING vuelve a PENDING con su folio intacto`() {
-        insertar(FOLIO, estado = EstadoMerma.SENDING)
+        insertar(FOLIO, estado = EstadoMerma.SENDING, autorizacion = "tok-1")
         insertar("en-revision", estado = EstadoMerma.NEEDS_REVIEW)
 
         assertEquals(1, actualizar(PendingWasteSql.SANAR_SENDING))
 
         assertEquals(EstadoMerma.PENDING, fila(FOLIO)?.get("estado"))
+        assertEquals("tok-1", fila(FOLIO)?.get("autorizacion"))
         assertEquals(EstadoMerma.NEEDS_REVIEW, fila("en-revision")?.get("estado"))
     }
 

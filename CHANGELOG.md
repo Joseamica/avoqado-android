@@ -2,10 +2,21 @@
 
 ## [Unreleased]
 
+### Fixed
+- **La barra de abajo marca «Calendario» al volver a una cita (ANDROID y WINDOWS, hz:08b281ad:D3).** Si desde una cita se iba a «Ventas» y se tocaba «Calendario», se veía la cita pero la barra seguía marcando «Ventas».
+
 ### Changed
-- **«Atrás» cierra «Buscar» y «Crear producto» (ANDROID, tarjeta hz:310453f8:D5).** Con «Buscar» abierto en Cobrar o en una mesa, el botón
-  o gesto «Atrás» lo cierra y lo deja vacío, igual que su «←». Antes minimizaba el POS y, en una mesa, pedía salir de ella. En «Crear
-  producto» cierra la pantalla, igual que su ✕; mientras guarda no hace nada. Sin nada abierto, «Atrás» no cambia. iOS y WINDOWS: no aplica.
+- **«En el local» en lugar de «En tienda» y «Para comer aquí» (ANDROID y WINDOWS, hz:7192648a:D2 y D3).** El carrito, «Cumplimiento», Cuentas,
+  el ticket y la comanda dicen lo mismo, y le queda igual a una estética, un consultorio, una tienda o un restaurante. «Pickup» ahora dice
+  «Recoger». Las mesas siguen diciendo «Mesa N». Sólo cambia el texto. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **«Cancelar producto» en la cuenta de una cita (ANDROID y WINDOWS, hz:97e5caff:D4).** Lo que se agregó por error a la cuenta que se abrió al
+  llegar una clienta se quita desde Más › Cuentas, con motivo y, si hace falta, el código de un gerente; lo reservado no. Pide internet, no
+  se quita dos veces y, si otra caja movió la cuenta, lo dice. Necesita el SERVIDOR que dice qué se puede cancelar. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
+- **Al completar una cita, avisa si falta cobrar su cuenta (ANDROID y WINDOWS, hz:97e5caff:D1).** «¡Reserva completada! · Falta cobrar
+  $350.00 de su cuenta RES-…», y la ficha lo sigue diciendo mientras deba, con «Cobrar $350.00» ahí mismo. «Completar» no se bloquea ni
+  cobra. Si la cuenta está en una mesa, manda a Mesas; sin internet, «Cobrar» se apaga y dice por qué. Necesita el SERVIDOR que dice cuánto
+  falta; con uno anterior todo sale como antes. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **«Agregar productos» a la cuenta de una cita (ANDROID y WINDOWS, hz:nube0000:na59c6c6).** En Más › Cuentas, la cuenta que se abrió al
   llegar una clienta trae «Agregar productos» junto a «Cobrar»: se buscan o se escanean, con sus opciones, cantidad y nota, y todo se cobra
   junto. Antes había que cobrarlos en otra venta. Sólo con internet; si alguien cambió la cuenta mientras se elegía, no entra y enseña cómo
@@ -38,6 +49,9 @@
 - **El recibo que se manda a la terminal lleva el nombre de cada descuento (hz:eee2741e:D3).** La terminal imprime «Martes 2x1» en
   vez de «Descuento» si ya trae la versión que lo entiende; una vieja lo ignora. Las piezas de un paquete van en la nota de su
   renglón, no como renglones de «$0.00». El papel nunca dice la razón interna de un descuento viejo. iOS: en la misma ficha.
+- **«Atrás» cierra «Buscar» y «Crear producto» (ANDROID, tarjeta hz:310453f8:D5).** Con «Buscar» abierto en Cobrar o en una mesa, el botón
+  o gesto «Atrás» lo cierra y lo deja vacío, igual que su «←». Antes minimizaba el POS y, en una mesa, pedía salir de ella. En «Crear
+  producto» cierra la pantalla, igual que su ✕; mientras guarda no hace nada. Sin nada abierto, «Atrás» no cambia. iOS y WINDOWS: no aplica.
 - **Estrellas de la calificación redondas y con su palabra (ANDROID y WINDOWS).** En «¿Cómo fue tu experiencia?» las 5 estrellas
   salen rellenas en gris suave y con las puntas redondeadas (antes: contorno delgado y picudas). Al tocar una se pintan en ámbar
   hasta esa, con un brinquito, y abajo dice qué significa: «Mala», «Regular», «Buena», «Muy buena» o «¡Excelente!» («Toca una
@@ -50,6 +64,11 @@
   cambian. iOS: va en la misma ficha de las estrellas.
 
 ### Added
+- **El gerente ve en el panel que una impresora de cocina no imprime (ANDROID y WINDOWS, tarjeta hz:ffa5d034:D3).** Cuando una comanda no
+  sale, la caja le manda al SERVIDOR la lista de lo que falta y el panel dice «Cocina · no imprime desde las 2:32 p.m.: faltan 2
+  comandas», aunque la segunda sea de la misma cuenta. Se quita solo cuando salen o alguien toca «Ya la canté». En la caja no cambia nada.
+  Va en segundo plano y nunca detiene una venta; sin internet, o si cierran la app, llega al volver la red con la hora en que falló.
+  Necesita el SERVIDOR que recibe la lista; con uno anterior no pasa nada. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Ventas por categoría en el corte de caja, en pantalla y en papel (ANDROID y WINDOWS, tarjeta hz:310453f8:D3).** El corte dice cuánto
   se cobró de cada categoría y cuántas unidades, ya con descuentos y sin propina, y su total es el de «Ventas netas». Lo ve quien hace
   el corte, sin «Ver reportes»; con conteo a ciegas, hasta cerrar la caja. Sin internet el corte se cierra e imprime igual y dice que

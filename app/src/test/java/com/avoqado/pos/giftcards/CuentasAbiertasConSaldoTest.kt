@@ -92,7 +92,7 @@ class CuentasAbiertasConSaldoTest {
         assertEquals(listOf("c1", "c1"), lineas.map { it.orderPromotionId })
         val pedidos = com.avoqado.pos.payment.domain.pedidosPorTiempo(lineas)!!
         assertEquals(listOf(null, "Postres"), pedidos.map { it.curso })
-        assertEquals(listOf("En tienda", "En tienda · Postres"), pedidos.map { it.orderType })
+        assertEquals(listOf("En el local", "En el local · Postres"), pedidos.map { it.orderType })
         assertTrue(pedidos.all { it.omitirSinComanda })
         val sinTiempos = json.decodeFromString<OrderDetail>("""{"id":"o","total":50.0,"items":[{"id":"i1","productId":"p1","productName":"Torta","quantity":1}]}""")
         assertNull(com.avoqado.pos.payment.domain.pedidosPorTiempo(com.avoqado.pos.payment.presentation.lineasDeCocinaDeLaCuenta(sinTiempos, emptyMap())))

@@ -79,6 +79,7 @@ class ColaDeMermaSobreSqlite : PendingWasteDao {
         proximoIntentoEn = getLong("proximoIntentoEn"),
         cerradaPorStaffId = getString("cerradaPorStaffId"),
         cerradaEn = getObject("cerradaEn")?.let { (it as Number).toLong() },
+        autorizacion = getString("autorizacion"),
     )
 
     override suspend fun encolar(fila: PendingWasteEntity): Long {
@@ -90,16 +91,17 @@ class ColaDeMermaSobreSqlite : PendingWasteDao {
         db.prepareStatement(
             "INSERT OR IGNORE INTO pending_waste (idempotencyKey, venueId, staffId, itemType, itemId, " +
                 "itemName, unit, quantity, reasonCode, note, clientOccurredAt, estado, intentos, ultimoCodigo, " +
-                "creadaEn, proximoIntentoEn, cerradaPorStaffId, cerradaEn) " +
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "creadaEn, proximoIntentoEn, cerradaPorStaffId, cerradaEn, autorizacion) " +
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         ).use { st ->
             listOf<Any?>(
                 fila.idempotencyKey, fila.venueId, fila.staffId, fila.itemType, fila.itemId, fila.itemName,
                 fila.unit, fila.quantity, fila.reasonCode, fila.note, fila.clientOccurredAt, fila.estado,
                 fila.intentos, fila.ultimoCodigo, fila.creadaEn, fila.proximoIntentoEn,
-                fila.cerradaPorStaffId, fila.cerradaEn,
+                fila.cerradaPorStaffId, fila.cerradaEn, fila.autorizacion,
             ).forEachIndexed { i, v -> st.setObject(i + 1, v) }
-            st.executeUpdate().toLong()
+            // Como Room: `-1` si `IGNORE` no escribió porque el folio ya estaba.
+            if (st.executeUpdate() == 0) -1L else 1L
         }
     }.also { if (it > 0) version.value++ }
 

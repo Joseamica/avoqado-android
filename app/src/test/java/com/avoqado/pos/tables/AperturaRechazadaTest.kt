@@ -60,6 +60,7 @@ class AperturaRechazadaTest {
         coEvery { outbox.trabajoSinResolverDeLaOrden(venue, any()) } answers {
             secondArg<Set<String>>().firstNotNullOfOrNull { trabajo[it] } ?: TrabajoSinResolver(0, 0, emptySet(), 0)
         }
+        coEvery { outbox.conAlgoSinResolver(venue, any()) } answers { secondArg<Set<String>>().filterTo(mutableSetOf()) { (trabajo[it]?.intents ?: 0) > 0 } }
         coEvery { outbox.aperturasPendientes(venue) } returns emptyList()
         coEvery { outbox.aperturasConNombreConfirmadas(venue, any()) } returns emptyList()
         val session = TableSession()
@@ -100,6 +101,8 @@ class AperturaRechazadaTest {
         assertFalse("El plano guardado ya no la trae", m.filas.getValue("tables:$venue").json.contains("local-5"))
         assertEquals(avisoDeAperturasRechazadas(listOf("«Mesa 5»")), m.repo.tomarAvisoDeAperturasRechazadas(venue))
         assertNull("El aviso sale una sola vez", m.repo.tomarAvisoDeAperturasRechazadas(venue))
+        // hz:c17d3715:D1: y en «Operaciones por revisar», su ronda dice de qué mesa era aunque la tarjeta ya no esté.
+        assertEquals(mapOf("ronda" to "Mesa 5"), m.repo.nombresDeOperaciones(venue, mapOf("ronda" to """{"localOrderId":"local-5"}""")))
     }
 
     @Test fun `la apertura sigue en la cola - sigue Por sincronizar y no hay aviso`() = prueba { drafts ->
