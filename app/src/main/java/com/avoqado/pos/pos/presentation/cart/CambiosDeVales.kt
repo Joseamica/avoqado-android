@@ -140,7 +140,7 @@ data class DeshacerVales(
 )
 
 internal const val COBRO_DE_VALES_SOLTADO =
-    "El cobro de esta venta ya había empezado y lo soltamos. Vuelve a escanear el vale."
+    "El cobro de esta venta ya había empezado y lo soltamos. Vuelve a escanear sus vales."
 /** El mismo texto que el SERVIDOR (`AREA_TICKET_NOT_IN_CHECKOUT`). */
 internal const val VALE_YA_NO_ESTA = "Ese vale ya no está en esta venta. Vuelve a escanearlo."
 internal const val CAMBIO_DE_VALES_EN_CURSO = "Todavía se está quitando lo anterior de los vales. Inténtalo otra vez en un momento."
