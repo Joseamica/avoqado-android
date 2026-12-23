@@ -1,19 +1,15 @@
 package com.avoqado.pos.navigation
 
 import android.app.Activity
-import androidx.compose.animation.core.tween
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.CircularProgressIndicator
@@ -24,24 +20,18 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Inventory2
-import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -54,7 +44,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -66,14 +55,10 @@ import com.avoqado.pos.giftcards.presentation.AvisoDeSaldo
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import com.avoqado.pos.core.util.findActivity
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -100,7 +85,9 @@ import com.avoqado.pos.inventory.presentation.InventoryScreen
 import com.avoqado.pos.notifications.presentation.NotificationsScreen
 import com.avoqado.pos.pos.presentation.checkout.CheckoutScreen
 import com.avoqado.pos.reservations.presentation.list.ReservationsListScreen
+import com.avoqado.pos.settings.CambiarUsuario
 import com.avoqado.pos.settings.MoreMenuScreen
+import com.avoqado.pos.settings.initialsFor
 import com.avoqado.pos.timeclock.data.TimeEntryRepository
 import com.avoqado.pos.timeclock.presentation.TimeClockSheet
 import com.avoqado.pos.transactions.presentation.TransactionsScreen
@@ -553,6 +540,7 @@ private fun MainScaffold(
     TecladoDelGerente(overrideCoordinator) { overrideSecureStorage.venueId }
 
     var showTimeClock by remember { mutableStateOf(false) }
+    var showSwitchUser by remember { mutableStateOf(false) }
     var moreTabReselectionTick by remember { mutableIntStateOf(0) }
 
     // La pestaña que marca la barra: la de la ruta actual o, si la pantalla no es pestaña (lista de
@@ -623,6 +611,10 @@ private fun MainScaffold(
         // nuevo pero la píldora se quedaba en el tab viejo ("Más" resaltado
         // sobre la pantalla de Mesas).
         val selectedTab = pestanaMarcada
+        // Si entra otra persona, toda esta pantalla se rehace (`key(contentKey)`): basta leerlas una vez.
+        val inicialesDeLaSesion = remember {
+            initialsFor("${almacenDeTarjetas.userFirstName.orEmpty()} ${almacenDeTarjetas.userLastName.orEmpty()}", almacenDeTarjetas.userEmail)
+        }
 
         Scaffold(
             contentWindowInsets = WindowInsets.statusBars,
@@ -665,6 +657,8 @@ private fun MainScaffold(
                     selectedTab = selectedTab,
                     onTabSelected = { tab -> tocarPestana(tab) },
                     onClockTap = { showTimeClock = true },
+                    iniciales = inicialesDeLaSesion,
+                    onUserTap = { showSwitchUser = true },
                     pendingPaymentCount = pendingPaymentCount,
                     pendingSalesCount = pendingSalesCount,
                 )
@@ -1322,175 +1316,15 @@ private fun MainScaffold(
             onDismiss = { showTimeClock = false },
         )
     }
-}
 
-// MARK: - iPad Custom Tab Bar (matching iOS)
-
-@Composable
-private fun TabletTabBar(
-    visibleTabs: List<MainTab>,
-    selectedTab: MainTab,
-    onTabSelected: (MainTab) -> Unit,
-    onClockTap: () -> Unit,
-    pendingPaymentCount: Int = 0,
-    pendingSalesCount: Int = 0,
-) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surfaceContainerLow)
-            // 🔴 SIN navigationBarsPadding a propósito. La app esconde el navbar
-            // (modo inmersivo), pero el sistema lo muestra TRANSITORIO al pasar
-            // el mouse por la orilla — y con ese padding la barra de pestañas
-            // saltaba hacia arriba justo debajo del cursor: el cajero apunta a
-            // un botón y le cambia de lugar al tocarlo. La barra transitoria se
-            // superpone unos segundos y se va sola; mover la interfaz es peor.
-            .padding(horizontal = AvoqadoTheme.spacing.lg),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(AvoqadoTheme.dimensions.touchTarget),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            // El área táctil conserva 44dp, pero el círculo visible baja a 36dp
-            // para mantener compacta la barra.
-            Box(
-                modifier = Modifier
-                    .size(AvoqadoTheme.dimensions.touchTarget)
-                    .clip(CircleShape)
-                    .clickable(onClick = onClockTap),
-                contentAlignment = Alignment.Center,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(AvoqadoTheme.dimensions.buttonSmall)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.surfaceContainer),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        Icons.Filled.Schedule,
-                        contentDescription = "Reloj checador",
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(AvoqadoTheme.dimensions.iconMedium),
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.sm))
-            Box(
-                modifier = Modifier
-                    .width(0.5.dp)
-                    .height(AvoqadoTheme.dimensions.buttonSmall)
-                    .background(MaterialTheme.colorScheme.outlineVariant),
-            )
-            Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.md))
-
-            // Tabs LIBRES sobre la barra, a todo el ancho restante y
-            // distribuidos uniformemente — Square no encierra sus tabs en una
-            // cápsula; solo el seleccionado lleva pastilla.
-            Row(
-                modifier = Modifier.weight(1f),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                visibleTabs.forEach { tab ->
-                    val isSelected = selectedTab == tab
-                    TabBarItem(
-                        tab = tab,
-                        isSelected = isSelected,
-                        onClick = { onTabSelected(tab) },
-                        badgeCount = when(tab) { MainTab.CHECKOUT->pendingPaymentCount;MainTab.TRANSACTIONS->pendingSalesCount;else->0 },
-                    )
-                }
-            }
-        }
+    // Las iniciales de la barra: lo mismo que Más › Cambiar usuario, sin salir de la pantalla.
+    if (showSwitchUser) {
+        CambiarUsuario(
+            motivoParaNoCambiar = motivoParaNoCambiarUsuario,
+            onEntro = onTabsShouldRefresh,
+            onCerrar = { showSwitchUser = false },
+        )
     }
-}
-
-@Composable
-private fun TabBarItem(
-    tab: MainTab,
-    isSelected: Boolean,
-    onClick: () -> Unit,
-    badgeCount: Int = 0,
-) {
-    val bgColor by animateColorAsState(
-        targetValue = if (isSelected) MaterialTheme.colorScheme.surfaceContainer else Color.Transparent,
-        animationSpec = tween(durationMillis = 150),
-        label = "tab_bg",
-    )
-    val contentColor by animateColorAsState(
-        targetValue = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-        animationSpec = tween(durationMillis = 150),
-        label = "tab_content",
-    )
-
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .height(AvoqadoTheme.dimensions.touchTarget)
-            .widthIn(min = 72.dp)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Row(
-            modifier = Modifier
-                .height(AvoqadoTheme.dimensions.buttonSmall)
-                .clip(RoundedCornerShape(50))
-                .background(bgColor)
-                .padding(horizontal = AvoqadoTheme.spacing.md),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-        ) {
-            if (badgeCount > 0) {
-                BadgedBox(badge = { Badge { Text("$badgeCount") } }) {
-                    Icon(
-                        imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
-                        contentDescription = tab.label,
-                        tint = contentColor,
-                        modifier = Modifier.size(AvoqadoTheme.dimensions.iconMedium),
-                    )
-                }
-            } else {
-                Icon(
-                    imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
-                    contentDescription = tab.label,
-                    tint = contentColor,
-                    modifier = Modifier.size(AvoqadoTheme.dimensions.iconMedium),
-                )
-            }
-
-            Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.xs))
-            Text(
-                text = tab.shortLabel,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                color = contentColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-/**
- * Un solo renglón en la barra de abajo: en pantalla angosta o con letra grande se achica lo justo,
- * en vez de partir «Inventari/o» o cortarlo con «…».
- */
-@Composable
-private fun EtiquetaDePestana(texto: String) {
-    // ponytail: sólo se achica; si la ventana de WINDOWS crece, se queda chica hasta reabrir la pantalla.
-    var escala by remember(texto) { mutableFloatStateOf(1f) }
-    val estilo = LocalTextStyle.current
-    Text(
-        text = texto,
-        style = estilo.copy(fontSize = estilo.fontSize * escala),
-        maxLines = 1,
-        softWrap = false,
-        onTextLayout = { if (it.didOverflowWidth && escala > 0.7f) escala -= 0.05f },
-    )
 }
 
 private const val EXCHANGE_ROUTE = "exchange"
