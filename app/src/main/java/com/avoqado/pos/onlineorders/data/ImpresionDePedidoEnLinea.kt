@@ -80,7 +80,10 @@ fun hayImpresoraDeCocina(localDeCocina: Boolean, config: PrintConfig): Boolean {
     return config.printers.any { it.active && it.id in ligadas }
 }
 
-/** hz:a5bfc2b4:D1: ni impresora de cocina ni una estación con pantalla: aquí no hay comanda que esperar, sólo la hora de prepararlo. PURA. */
+/**
+ * hz:a5bfc2b4:D1: ni impresora de cocina ni una estación con pantalla: el aviso dice que ya es hora de prepararlo, no que su comanda no salió. Espera lo
+ * mismo que los demás: una terminal imprime comandas aunque el panel no tenga ninguna impresora. PURA.
+ */
 fun sinCocina(localDeCocina: Boolean, config: PrintConfig): Boolean =
     !hayImpresoraDeCocina(localDeCocina, config) && config.stations.none { it.active && it.hasKitchenDisplay }
 
@@ -296,7 +299,7 @@ class ImpresionDePedidoEnLinea internal constructor(
     private var configConocidaDe: String? = null
 
     /**
-     * hz:a5bfc2b4:D1: en este negocio no hay comanda que esperar ([sinCocina]): se avisa que ya es hora, y esta caja tampoco se duerme. Sin una
+     * hz:a5bfc2b4:D1: en este negocio no hay dónde sacar comandas ([sinCocina]): se avisa que ya es hora, y esta caja tampoco se duerme. Sin una
      * configuración que haya bajado bien no se sabe: como en cualquier negocio.
      */
     @Synchronized
@@ -365,24 +368,19 @@ class ImpresionDePedidoEnLinea internal constructor(
      * El vigilante, con cada lectura fresca: [pendientes] = las comandas que el SERVIDOR sigue pidiendo. Así se sabe que nadie sacó la de uno de
      * salida, sea por lo que sea: esta caja no tiene impresora, su sesión no puede reclamar (403) o las demás están apagadas. La que se adelantó aquí
      * se dice a los [ESPERA_A_OTRA_CAJA_MS]; las demás, además, a los [ESPERA_TRAS_SU_HORA_MS] de su hora. Cuando deja de pedirla, el aviso se va solo.
-     * Donde no hay comandas ([sinComandas]) no se espera a ninguna caja: a los [ESPERA_A_OTRA_CAJA_MS] de su hora.
      */
     @Synchronized
     fun revisarAdelantados(pendientes: Set<String>) {
         val ahora = relojMonotono()
-        val sinComandas = sinComandas()
         for ((orderId, vigilada) in vigiladas) {
             if (orderId in pendientes) {
                 val desde = vigilada.pedidaDesde ?: ahora.also { vigilada.pedidaDesde = it }
-                fun pasaronDeSuHora(ms: Long) = vigilada.debioSalir.let { it != null && ahora - it >= ms }
-                val yaEsHora = if (sinComandas) pasaronDeSuHora(ESPERA_A_OTRA_CAJA_MS) else {
-                    (vigilada.adelantadaAqui || pasaronDeSuHora(ESPERA_TRAS_SU_HORA_MS)) && ahora - desde >= ESPERA_A_OTRA_CAJA_MS
-                }
+                val yaEsHora = vigilada.adelantadaAqui || vigilada.debioSalir.let { it != null && ahora - it >= ESPERA_TRAS_SU_HORA_MS }
                 // La reclamó otra caja, tampoco le salió, y el SERVIDOR la vuelve a pedir: su aviso regresa.
                 if (vigilada.aMedias != null) avisar(vigilada)
                 // Con red la pantalla de cocina ya la recibió: el aviso que salió sin red también se va.
                 else if (enPantalla(vigilada.aviso.pedido)) esconder(orderId)
-                else if (yaEsHora) avisar(vigilada)
+                else if (yaEsHora && ahora - desde >= ESPERA_A_OTRA_CAJA_MS) avisar(vigilada)
             } else if (vigilada.reclamadaEn.let { it == null || ahora - it >= VIDA_DEL_RECLAMO_MS }) {
                 esconder(orderId)
             }
@@ -398,12 +396,11 @@ class ImpresionDePedidoEnLinea internal constructor(
     fun revisarSinLista(cobradasAqui: Set<String> = emptySet()): Long? {
         val ahora = relojMonotono()
         val desde = sinListaDesde ?: ahora.also { sinListaDesde = it }
-        val trasSuHora = if (sinComandas()) ESPERA_A_OTRA_CAJA_MS else ESPERA_TRAS_SU_HORA_MS
         var siguiente: Long? = null
         for ((orderId, vigilada) in vigiladas) {
             val debioSalir = (if (vigilada.falta) vigilada.debioSalir else vigilada.siSeCobraAqui.takeIf { orderId in cobradasAqui }) ?: continue
             if (vigilada.entendida || ahora - debioSalir >= LA_PIDE_DURANTE_MS) continue
-            val resta = maxOf(debioSalir + trasSuHora, desde + ESPERA_A_OTRA_CAJA_MS) - ahora
+            val resta = maxOf(debioSalir + ESPERA_TRAS_SU_HORA_MS, desde + ESPERA_A_OTRA_CAJA_MS) - ahora
             if (resta <= 0) avisar(vigilada) else siguiente = minOf(siguiente ?: resta, resta)
         }
         return siguiente

@@ -504,20 +504,19 @@ class ComandaDeSalidaSinSalirTest {
         }
     }
 
-    // MARK: - Un negocio sin impresora ni pantalla de cocina: nadie va a sacar la comanda, sólo hay que decir que ya es hora
+    // MARK: - Un negocio sin impresora ni pantalla de cocina en el panel: se dice que ya es hora, no que su comanda no salió
 
     @Test
-    fun `P1 sin cocina se dice a los 45 s de su hora, con red y sin ella, y Entendido o Listo la quitan`() = prueba(Pedido("p1"), Pedido("p2")) { servidor ->
+    fun `P1 sin cocina se dice a los 2 min 30 s de su hora, con red y sin ella, y Entendido o Listo la quitan`() = prueba(Pedido("p1"), Pedido("p2")) { servidor ->
         fun caja() = Caja(this, servidor, impresora = false, sinCocina = true).apply { prende() }
         val conRed = caja()
         val sinRed = caja()
         hasta(305)
         sinRed.red = Red.SIN_INTERNET
-        hasta(644)
+        hasta(749)
         assertEquals(NADA, conRed.dicho + sinRed.dicho)
-        hasta(650) // en la primera vuelta tras los 45 s: sin red son cada 10 s y con red cada 30
+        hasta(750)
         assertEquals(listOf("p1", "p2"), sinRed.franja)
-        hasta(660)
         assertEquals(listOf("p1", "p2"), conRed.franja)
         assertTrue((conRed.impresion.incompletas.value + sinRed.impresion.incompletas.value).all { it.sinCocina })
         conRed.impresion.entendido("p1")
@@ -526,9 +525,19 @@ class ComandaDeSalidaSinSalirTest {
         assertEquals(NADA, conRed.franja)
     }
 
+    /** Una terminal imprime comandas aunque el panel no tenga ninguna impresora: dormida, despierta a los 45 s de la hora y las saca una por una. */
+    @Test
+    fun `P1 sin cocina en el panel no se dice nunca si una terminal la saca a los 100 s`() = prueba(Pedido("p1")) { servidor ->
+        val caja = Caja(this, servidor, impresora = false, sinCocina = true).apply { prende() }
+        hasta(700)
+        servidor.pedidos.single().impresa = true
+        hasta(1500)
+        assertEquals(NADA, caja.dicho)
+    }
+
     /** Sin haberla bajado no se sabe si el negocio tiene cocina: puede ser que esta caja sólo no lo sepa. */
     @Test
-    fun `P1 con la configuracion sin bajar son los tiempos y el texto de siempre, y la que ya habia bajado se cree aunque se vaya la red`() = prueba(Pedido("p1")) { servidor ->
+    fun `P1 con la configuracion sin bajar es el texto de siempre, y la que ya habia bajado se cree aunque se vaya la red`() = prueba(Pedido("p1")) { servidor ->
         fun caja(conocida: Boolean) = Caja(this, servidor, impresora = false, sinCocina = true).apply { configBuena = conocida; prende() }
         val desconocida = caja(false)
         val desconocidaSinRed = caja(false)
@@ -537,15 +546,12 @@ class ComandaDeSalidaSinSalirTest {
         desconocidaSinRed.red = Red.SIN_INTERNET
         conocida.red = Red.SIN_INTERNET
         conocida.configBuena = false // el refresco que falla olvida que ya había bajado
-        hasta(650)
-        assertEquals(listOf("p1"), conocida.franja)
-        assertTrue(conocida.impresion.incompletas.value.single().sinCocina)
         hasta(749)
-        assertEquals(NADA, desconocida.dicho + desconocidaSinRed.dicho)
+        assertEquals(NADA, desconocida.dicho + desconocidaSinRed.dicho + conocida.dicho)
         hasta(750)
-        for (caja in listOf(desconocida, desconocidaSinRed)) {
+        for (caja in listOf(desconocida, desconocidaSinRed, conocida)) {
             assertEquals(listOf("p1"), caja.franja)
-            assertFalse(caja.impresion.incompletas.value.single().sinCocina)
+            assertEquals(caja === conocida, caja.impresion.incompletas.value.single().sinCocina)
         }
     }
 
@@ -554,7 +560,7 @@ class ComandaDeSalidaSinSalirTest {
         val caja = Caja(this, servidor, impresora = false, sinCocina = true).apply { prende() }
         hasta(200)
         servidor.pedidos.single().clase = SU_HORA + 1_800_000
-        hasta(660)
+        hasta(750)
         assertEquals(INICIO.plusMillis(SU_HORA + 1_800_000), caja.impresion.incompletas.value.single().pedido.salida?.hora)
     }
 
