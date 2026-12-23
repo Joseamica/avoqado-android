@@ -45,6 +45,7 @@ class CandadoEnMesasTest(private val action:String,private val mode:String) {
         every {storage.venueId} answers {venue};every {storage.giftCardRequestsJson} answers {raw}
         // D6: el mesero de estas pruebas tiene «Aplicar descuentos»: el descuento de la mesa no pide PIN ni deja de encolarse.
         every {storage.venuePermissions} returns listOf("discounts:apply")
+        every {storage.leerPreparacionDeMesa(any(),any())} returns null
         every {repo.tables} returns MutableStateFlow(listOf(table,source));every {repo.isLoading} returns MutableStateFlow(false)
         every {repo.ownership} returns MutableStateFlow(TableServiceRepository.TableOwnership())
         every {outbox.acks} returns MutableSharedFlow();every {outbox.pendingCount} returns MutableStateFlow(0)
@@ -58,7 +59,7 @@ class CandadoEnMesasTest(private val action:String,private val mode:String) {
         coEvery {repo.cancelOrder(any(),any(),any(), any())} answers {writes++;Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)}
         coEvery {repo.clearTable(any(),any(),any())} answers {writes++;Result.success(Unit)}
         coEvery {repo.mergeOrders(any(),any(),any(), any())} answers {writes++;Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)}
-        coEvery {repo.splitOrderBySeat(any(),any(),any())} answers {writes++;Result.success(Unit)}
+        coEvery {repo.splitOrderBySeat(any(),any(),any())} answers {writes++;Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)}
         coEvery {repo.splitOrder(any(),any(),any(),any(),any())} answers {writes++;Result.success(com.avoqado.pos.tables.data.Separada(com.avoqado.pos.tables.data.Aplicado.AHORA))}
         coEvery {repo.applyOrderDiscount(any(),any(),any(),any(),any(),any())} answers {writes++;Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)}
         coEvery {repo.removeOrderDiscount(any(),any(),any())} answers {writes++;Result.success(Unit)}
@@ -73,7 +74,7 @@ class CandadoEnMesasTest(private val action:String,private val mode:String) {
     }
     @Test fun cadaEscritorDeMesaConsultaElCandado()=runTest {
         val network=mockk<ConnectivityMonitor>(relaxed=true)
-        every {network.isConnected} returns MutableStateFlow(mode!="offline")
+        every {network.isConnected} returns MutableStateFlow(mode!="offline");every {network.sinRespuesta} returns MutableStateFlow(false)
         val config=mockk<PrintConfigRepository>(relaxed=true);every {config.getCurrentConfig()} returns PrintConfig()
         val order=TableOrderViewModel(repo,session,config,mockk(relaxed=true),mockk(relaxed=true),storage,outbox,
             mockk(relaxed=true),network,mockk(relaxed=true),mockk(relaxed=true),mockk(relaxed=true))
@@ -87,7 +88,7 @@ class CandadoEnMesasTest(private val action:String,private val mode:String) {
                 "voidSentItem"->order.voidSentItem("line","reason")
                 "compWholeCheck"->order.compWholeCheck("reason")
                 "splitBySeat"->order.splitBySeat {_,_->}
-                "splitItems"->order.splitItems(listOf("line")) {}
+                "splitItems"->order.separarYCobrar(listOf("line")) {}
                 "mergeFrom"->order.mergeFrom("source"){_,_->}
                 "applyDiscount"->order.applyDiscount("discount")
                 "removeDiscount"->order.removeDiscount("discount")

@@ -1131,11 +1131,12 @@ class TableServiceRepository @Inject constructor(
      * asientos que el server no llegue a crear (el más bajo se queda en la
      * cuenta original) simplemente no se mapean.
      */
-    suspend fun splitOrderBySeat(venueId: String, orderId: String, seats: List<Int>): Result<Unit> = runCatching {
+    suspend fun splitOrderBySeat(venueId: String, orderId: String, seats: List<Int>): Result<Aplicado> = runCatching {
         detrasDeSuSeparacion(venueId, orderId)
         apiService.splitOrderBySeat(venueId, orderId)
         syncOutbox.anotarHechoEnLinea(venueId, "SPLIT_BY_SEAT", orderId)
-    }.orQueueOffline(venueId, "SPLIT_BY_SEAT", Unit) {
+        Aplicado.AHORA
+    }.orQueueOffline(venueId, "SPLIT_BY_SEAT", Aplicado.AL_SINCRONIZAR) {
         putOrderRef(orderId)
         put(
             "seatLocalOrderIds",

@@ -26,6 +26,10 @@ import com.avoqado.pos.core.data.sync.vincularCallFixtureQ16
 import com.avoqado.pos.core.domain.printing.ComandaDispatcher
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.giftcards.data.CobrosLocalesDeLaCuenta
+import com.avoqado.pos.kds.data.KitchenPreparationRepository
+import com.avoqado.pos.payment.data.CashPaymentRepository
+import com.avoqado.pos.payment.domain.PreparacionDeMesa
+import com.avoqado.pos.payment.presentation.AvisosDeCambioDeMesa
 import com.avoqado.pos.pos.data.ProductsRepository
 import com.avoqado.pos.printing.routing.PrintConfig
 import com.avoqado.pos.printing.routing.PrintConfigRepository
@@ -235,6 +239,11 @@ internal class TabletaDePrueba {
     val puertas = ConcurrentLinkedQueue<CompletableDeferred<Unit>>()
     /** Quien imprime en cocina: lo que manda «¡MARCHAR!». */
     val cocina = mockk<ComandaDispatcher>(relaxed = true)
+    /** Los pagos que el MESERO dejó preparados en la cuenta, los cambios sin entregar y, si la prueba los pone, la cola de COBROS y los tiempos. */
+    @Volatile var pagosPreparados: PreparacionDeMesa? = null
+    val cambios = AvisosDeCambioDeMesa()
+    var colaDeCobros: CashPaymentRepository? = null
+    var tiempos: KitchenPreparationRepository? = null
     private val trabajos = mutableListOf<Job>()
     private val colas = mutableListOf<SyncOutbox>()
     private val pantallas = mutableListOf<TableOrderViewModel>()
@@ -254,6 +263,7 @@ internal class TabletaDePrueba {
         every { storage.userId } returns "mesero-1"
         every { storage.isLoggedIn } returns true
         every { storage.avisoSinVentasDe(any()) } returns null
+        every { storage.leerPreparacionDeMesa(any(), any()) } answers { pagosPreparados }
         every { red.isConnected } returns conRed
         every { red.isServerReachable } returns conRed
         every { red.sinRespuesta } returns MutableStateFlow(false)
@@ -269,6 +279,7 @@ internal class TabletaDePrueba {
         coEvery { api.getTables(SUCURSAL) } answers { planos.incrementAndGet(); enLinea { TablesResponse(data = plano) } }
         // Lo que el MESERO hace sin red no llega; con red, cada prueba dice qué contesta el SERVIDOR.
         coEvery { api.splitOrder(SUCURSAL, any(), any()) } answers { enLinea { error("La prueba no dijo qué contesta el SERVIDOR al separar") } }
+        coEvery { api.splitOrderBySeat(SUCURSAL, any()) } answers { enLinea { error("La prueba no dijo qué contesta el SERVIDOR al dividir por puesto") } }
         coEvery { api.addOrderItems(SUCURSAL, any(), any()) } answers { enLinea { error("La prueba no dijo qué contesta el SERVIDOR a la ronda") } }
         encender()
     }
@@ -297,7 +308,8 @@ internal class TabletaDePrueba {
         val impresion = mockk<PrintConfigRepository>(relaxed = true)
         every { impresion.getCurrentConfig() } returns PrintConfig()
         return TableOrderViewModel(repo, sesion, impresion, mockk(relaxed = true), mockk(relaxed = true), storage, cola, catalogo,
-            red, mockk(relaxed = true), cocina, mockk(relaxed = true), draftStore = borradores, cobrosLocales = cobrosLocales).also { pantallas += it }
+            red, mockk(relaxed = true), cocina, mockk(relaxed = true), draftStore = borradores, cobrosLocales = cobrosLocales,
+            efectivoEnColaDeCobros = colaDeCobros, avisosDeCambio = cambios, preparacion = tiempos).also { pantallas += it }
     }
 
     // MARK: La cola

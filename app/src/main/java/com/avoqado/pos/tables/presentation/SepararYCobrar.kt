@@ -1,0 +1,56 @@
+package com.avoqado.pos.tables.presentation
+
+import com.avoqado.pos.core.data.local.database.SyncIntentEntity
+import com.avoqado.pos.core.data.sync.FilaDeLaOrden
+import com.avoqado.pos.core.data.sync.SyncIntentTypes
+import com.avoqado.pos.payment.data.EfectivoDelPedido
+import com.avoqado.pos.payment.domain.CancelacionDeCobro
+import com.avoqado.pos.tables.data.OrderDetail
+import com.avoqado.pos.tables.data.TableSession
+
+// MARK: - hz:14c40593:D4 · «Separar y cobrar»: lo que lo frena
+
+internal const val ENVIA_ANTES_DE_DIVIDIR = "Envía o quita los productos pendientes antes de dividir"
+internal const val ENVIA_ANTES_DE_MOVER = "Envía o quita los productos pendientes antes de mover"
+/** Empieza como el aviso de «Pagar»: se quita solo cuando la cuenta ya no tiene nada en la cola. */
+internal const val SEPARALA_AL_SINCRONIZAR = "Esta mesa tiene cambios sin sincronizar: sepárala cuando se sincronicen."
+internal const val YA_TIENE_UN_COBRO = "Esta cuenta ya tiene un cobro registrado: ya no se puede separar."
+internal const val SEPARAR_SIN_LEER = "No se pudo revisar si esta mesa tiene cambios sin sincronizar. Intenta de nuevo."
+
+/** Lo que mueve el total o cierra la cuenta y todavía no sube: separarla antes repartiría importes que ya cambiaron. */
+private val CAMBIAN_EL_REPARTO = setOf("APPLY_DISCOUNT", "COMP_ORDER", "APPLY_SERVICE_CHARGE", "CANCEL_ORDER", "SPLIT_BY_SEAT")
+
+/** Lo que las colas de ESTE aparato guardan a nombre de la cuenta. [conTarjeta]: un cobro mandado a la terminal y sin desenlace. */
+internal class EnLasColas(val filas: List<FilaDeLaOrden>, val efectivo: EfectivoDelPedido = EfectivoDelPedido.NINGUNO, val conTarjeta: Boolean = false) {
+    val enCamino: List<FilaDeLaOrden> get() = filas.filter { it.estado != SyncIntentEntity.STATUS_REJECTED }
+}
+
+/**
+ * Por qué no se puede separar la cuenta ahora; null = se puede. [porEnviar]: productos sin mandar (al pasar a la cuenta nueva se borrarían).
+ * [colas] null = alguna no se pudo leer, que nunca quiere decir «no hay nada». El efectivo cuenta también rechazado: ya se recibió. PURA.
+ */
+internal fun motivoParaNoSeparar(porEnviar: Boolean, pagosPreparados: Boolean, cambioPorEntregar: Boolean, cheque: OrderDetail?,
+    colas: EnLasColas?): String? = when {
+    porEnviar -> ENVIA_ANTES_DE_DIVIDIR
+    pagosPreparados -> MESA_CON_PAGOS_PREPARADOS
+    cambioPorEntregar -> PRIMERO_ENTREGA_EL_CAMBIO
+    cheque?.noSePuedeSeparar != null -> cheque.noSePuedeSeparar
+    colas == null -> SEPARAR_SIN_LEER
+    colas.enCamino.any { it.tipo in CAMBIAN_EL_REPARTO } -> SEPARALA_AL_SINCRONIZAR
+    colas.efectivo != EfectivoDelPedido.NINGUNO || colas.filas.any { it.tipo == SyncIntentTypes.PAY_CASH } -> YA_TIENE_UN_COBRO
+    colas.conTarjeta -> CancelacionDeCobro.COBRO_EN_CURSO_BLOQUEA_CUENTA
+    else -> null
+}
+
+/** Por qué «Separar en otra cuenta» sale en gris; null = se puede tocar. Uno se va y otro se queda: hacen falta dos productos. PURA. */
+internal fun motivoDeSepararEnGris(productos: Int, cuentaSinLeer: Boolean, motivo: String?): String? = when (productos) {
+    0 -> if (cuentaSinLeer) CUENTA_SIN_LEER_ESPERA else "Primero envía a cocina lo que quieras separar."
+    1 -> "Necesitas al menos 2 productos: uno se va a la cuenta nueva y otro se queda en esta."
+    else -> motivo
+}
+
+/**
+ * La pantalla guarda una copia de la sesión: cuando el ViewModel la cambia de cuenta se lo dice con esto y, con [cobrar], le pide abrir su
+ * cobro. Vive en el ViewModel: si se gira el aparato a media separación, lo recoge la pantalla nueva.
+ */
+internal class CambioDeCuenta(val sesion: TableSession.Active, val cobrar: Boolean)

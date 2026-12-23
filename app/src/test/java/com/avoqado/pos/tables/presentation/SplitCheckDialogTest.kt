@@ -130,4 +130,30 @@ class SplitCheckDialogTest {
         seLee("Quita los descuentos antes de separar la cuenta.")
         assertNull(separados)
     }
+
+    // MARK: - «Dividir la cuenta»
+
+    private val tocados = mutableListOf<String>()
+    private fun dividir(motivo: String?, asientos: Int = 2) = compose.setContent {
+        AvoqadoTheme { SplitModesDialog(seatsWithItems = asientos, motivoParaNoSeparar = motivo, onPorArticulo = { tocados += "producto" },
+            onPorPuesto = { tocados += "puesto" }, onPartesIguales = { tocados += "partes" }, onDismiss = {}) }
+    }
+
+    @Test fun `con algo pendiente, «Por producto» y «Por puesto» van en gris y dicen por qué`() {
+        dividir("Esta cuenta ya tiene un cobro registrado: ya no se puede separar.")
+        compose.onAllNodesWithText("Esta cuenta ya tiene un cobro registrado: ya no se puede separar.").assertCountEquals(2)
+        tocar("Por producto"); tocar("Por puesto")
+        assertEquals(emptyList<String>(), tocados)
+    }
+
+    @Test fun `sin nada pendiente se pueden tocar, y sin asientos «Por puesto» lo dice primero`() {
+        dividir(null)
+        tocar("Por producto"); tocar("Por puesto")
+        assertEquals(listOf("producto", "puesto"), tocados)
+    }
+
+    @Test fun `sin asientos «Por puesto» pide asignarlos`() {
+        dividir("Esta cuenta ya tiene un cobro registrado: ya no se puede separar.", asientos = 0)
+        seLee("Asigna asientos a los productos para usar esta opción")
+    }
 }

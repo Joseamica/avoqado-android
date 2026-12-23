@@ -1,11 +1,13 @@
 package com.avoqado.pos.tables.presentation
 
+import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.core.data.sync.SyncAck
 import com.avoqado.pos.tables.data.OpenCheckSummary
 import com.avoqado.pos.tables.data.OrderDetail
 import com.avoqado.pos.tables.data.TableSession
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -54,12 +56,12 @@ abstract class ConTabletaDePrueba {
 
     // MARK: - Los toques
 
-    /** Toca «Separar» con [ids] elegidos y espera a que la hoja conteste: null = separada; si no, el motivo. */
+    /** Separa [ids] y se queda en la cuenta original: null = separada; si no, el motivo. */
     protected fun TestScope.separar(pantalla: TableOrderViewModel, vararg ids: String): String? {
-        val respuestas = mutableListOf<String?>()
-        pantalla.splitItems(ids.toList()) { respuestas += it }
-        esperarHasta("separar") { respuestas.isNotEmpty() && !pantalla.isLoadingCheck.value }
-        return respuestas.single()
+        var motivo: Result<String?>? = null
+        pantalla.viewModelScope.launch { motivo = Result.success(pantalla.separar(ids.toList()).exceptionOrNull()?.let { it.message ?: "$it" }) }
+        esperarHasta("separar") { motivo != null && !pantalla.isLoadingCheck.value }
+        return motivo!!.getOrThrow()
     }
 
     /** Manda una ronda con estos importes libres y devuelve su llave. */
@@ -78,6 +80,14 @@ abstract class ConTabletaDePrueba {
     }
 
     protected fun TestScope.verLaNueva(pantalla: TableOrderViewModel): String = cuentas().last().id.also { ver(pantalla, it) }
+
+    /** «Deshacer» sin internet: su fila detrás de la separación, y lo que se había ido regresa a la original. */
+    protected suspend fun TestScope.deshacer(pantalla: TableOrderViewModel, k: String) {
+        tablet.encolar("MERGE_ORDERS", """{"orderId":"o1","sourceLocalOrderId":"$k","porCuenta":true,"deshacerSeparacion":true}""")
+        tablet.borradores.cambiarSeparados(SUCURSAL, "o1") { it - k }
+        pantalla.loadCheck()
+        esperarHasta("volver a leer") { !pantalla.isLoadingCheck.value }
+    }
 
     // MARK: - Lo que quedó
 

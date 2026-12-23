@@ -241,20 +241,12 @@ class SepararConLlaveTest : ConTabletaDePrueba() {
         assertFalse(TableOrderViewModel.dejaSeguirLaPistola("No se pudo enviar la ronda"))
     }
 
-    @Test fun `el aviso de separar sale de lo que pasó y no de la conexión de antes del toque`() = runTest {
-        tablet.cuentas["o1"] = mesa4()
-        abrirMesa4()
-        val pantalla = tablet.pantalla()
-        try {
-            pantalla.loadCheck()
-            esperarHasta("leer la cuenta") { pantalla.check.value?.items?.size == 3 }
-            // Con WiFi, pero el SERVIDOR no contesta: quedó en la cola.
-            coEvery { api.splitOrder(SUCURSAL, "o1", any()) } throws SocketTimeoutException()
-            pantalla.splitItems(listOf("i2", "i3")) {}
-            esperarHasta("separar") { pantalla.actionMessage.value != null }
-            assertEquals("Cuenta separada — 2 productos; se sincroniza al volver la señal", pantalla.actionMessage.value)
-            assertNull(tablet.payload("SPLIT_ORDER")["localOrderId"])
-        } finally { pantalla.viewModelScope.cancel() }
+    @Test fun `con WiFi y el SERVIDOR callado, la separación queda en la cola con el id del SERVIDOR`() = runTest {
+        val pantalla = mesa4EnPantalla(sinRed = false)
+        coEvery { api.splitOrder(SUCURSAL, "o1", any()) } throws SocketTimeoutException()
+        assertNull(separar(pantalla, "i2", "i3"))
+        assertEquals(listOf("SPLIT_ORDER PENDING"), tablet.enLaCola())
+        assertNull(tablet.payload("SPLIT_ORDER")["localOrderId"])
     }
 
     // MARK: - La cuenta nueva existe en el aparato hasta que sube

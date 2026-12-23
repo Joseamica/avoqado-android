@@ -91,14 +91,6 @@ class SaldoDeCuentaSeparadaTest : ConTabletaDePrueba() {
             tablet.lecturas.get() > lecturas && !pantalla.isLoadingCheck.value }
     }
 
-    /** «Deshacer» sin internet: su fila detrás de la separación, y lo que se había ido regresa a la original. */
-    private suspend fun TestScope.deshacer(pantalla: TableOrderViewModel, k: String) {
-        tablet.encolar("MERGE_ORDERS", """{"orderId":"o1","sourceLocalOrderId":"$k","porCuenta":true,"deshacerSeparacion":true}""")
-        tablet.borradores.cambiarSeparados(SUCURSAL, "o1") { it - k }
-        pantalla.loadCheck()
-        esperarHasta("volver a leer") { !pantalla.isLoadingCheck.value }
-    }
-
     /** La «Mesa 4» sin descuento ni servicio: cada producto vale su precio. */
     private fun sinAjustes() = mesa4(TACOS.copy(parteCents = 12000), REFRESCO.copy(parteCents = 4000), POZOLE.copy(parteCents = 9000), total = 250.0)
         .copy(discountAmount = 0.0, discounts = emptyList(), serviceChargeAmount = 0.0, serviceCharges = emptyList())
@@ -205,25 +197,6 @@ class SaldoDeCuentaSeparadaTest : ConTabletaDePrueba() {
         separada(pantalla, "i2") // la que sale de una sin importe tampoco lo tiene
         enGris(pantalla, faltaSuImporte)
         verLaNueva(pantalla)
-        enGris(pantalla, faltaSuImporte)
-    }
-
-    @Test fun `con un cobro de la cuenta en otra cola se separa sin prometer importes`() = runTest {
-        val pantalla = mesa4EnPantalla()
-        tablet.cobroEnOtraCola = true
-        separada(pantalla, "i2", "i3")
-        assertNull(tablet.payload("SPLIT_ORDER")["importeCents"])
-        enGris(pantalla, hayCambios)
-        tablet.cobroEnOtraCola = false // ya subió: tampoco se sabe cuánto quedó
-        enGris(pantalla, faltaSuImporte)
-    }
-
-    @Test fun `sin poder leer la otra cola se separa igual y sin prometer importes`() = runTest {
-        val pantalla = mesa4EnPantalla()
-        tablet.cobroEnOtraCola = null
-        separada(pantalla, "i2", "i3")
-        assertNull(tablet.payload("SPLIT_ORDER")["importeCents"])
-        tablet.cobroEnOtraCola = false
         enGris(pantalla, faltaSuImporte)
     }
 
@@ -527,9 +500,9 @@ class SaldoDeCuentaSeparadaTest : ConTabletaDePrueba() {
     @Test fun `separar en cuanto se ve la cuenta nueva no pierde los importes`() = runTest {
         val pantalla = mesa4EnPantalla()
         val k = separada(pantalla, "i2", "i3")
-        val respuestas = mutableListOf<String?>()
-        alAbrirLaNueva(pantalla) { pantalla.splitItems(listOf("i3")) { respuestas += it } }
-        esperarHasta("separar") { respuestas.isNotEmpty() }
+        var hecha = false
+        alAbrirLaNueva(pantalla) { pantalla.viewModelScope.launch { pantalla.separar(listOf("i3")); hecha = true } }
+        esperarHasta("separar") { hecha }
         assertEquals(json("""{"localOrderId":"$k","itemRefs":[{"id":"i3"}],"newLocalOrderId":"${nueva()}","importeCents":8910,"restoCents":3960,"sinAjustes":false}"""),
             tablet.payload("SPLIT_ORDER"))
     }

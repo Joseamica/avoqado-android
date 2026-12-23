@@ -572,6 +572,8 @@ data class OrderDetail(
     val saldoConTarjetasCents: Long? = null,
     /** hz:14c40593:D4, aditivo: la cuenta de la que se separó ésta. null = de ninguna, o un SERVIDOR que no lo dice. */
     val separadaDe: CuentaDeOrigen? = null,
+    /** hz:14c40593:D4, aditivo: por qué el SERVIDOR no la separa (premio, puntos, vales, abono…), con su texto. null = se puede, o uno viejo. */
+    val noSePuedeSeparar: String? = null,
     /** hz:14c40593:D4, sólo de este aparato: de la cuenta se fueron productos y falta la parte de alguno: su importe no se enseña. */
     val importePorConfirmar: Boolean = false,
     /** hz:14c40593:D4, sólo de este aparato: las partes de sus renglones ya traen su descuento, su servicio y su IVA (`soloEstos`). */
