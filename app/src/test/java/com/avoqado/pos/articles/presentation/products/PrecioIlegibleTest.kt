@@ -104,7 +104,7 @@ class PrecioIlegibleTest {
         rule.onNodeWithText(AVISO).assertIsDisplayed()
         verify(exactly = 0) {
             vm.updateProduct(
-                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
             )
         }
     }

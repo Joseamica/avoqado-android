@@ -293,7 +293,7 @@ class ImporteIlegibleTest {
 
     private fun productoGuardado(veces: Int) = verify(exactly = veces) {
         vm.updateProduct(
-            any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
+            any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
         )
     }
 

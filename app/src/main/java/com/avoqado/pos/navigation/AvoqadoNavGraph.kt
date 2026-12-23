@@ -554,7 +554,9 @@ private fun MainScaffold(
     // a la pestaña «Más»; allí `MoreMenuScreen` abre la superposición y llama `bandejaAtendida()`. Es un StateFlow, no un evento,
     // para que el toque no se pierda si «Más» todavía no está compuesta.
     val bandejaSolicitada by vigilanteDePedidos.bandejaSolicitada.collectAsState()
-    LaunchedEffect(bandejaSolicitada) {
+    // Mientras se guarda un alta no se cambia de pestaña: al terminar se vuelve a intentar.
+    val guardandoAlta by com.avoqado.pos.bloqueo.PantallaDelPos.guardandoAlta.collectAsState()
+    LaunchedEffect(bandejaSolicitada, guardandoAlta) {
         if (bandejaSolicitada && pestanaDeLaRuta != MainTab.MORE) navigateToTab(MainTab.MORE)
     }
     fun tocarPestana(tab: MainTab) {
