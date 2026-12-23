@@ -15,6 +15,7 @@ import com.avoqado.pos.giftcards.TablaDeLaCajaTest
 import com.avoqado.pos.giftcards.data.*
 import com.avoqado.pos.giftcards.domain.*
 import com.avoqado.pos.payment.data.*
+import com.avoqado.pos.payment.data.model.PaymentFlowState
 import com.avoqado.pos.payment.presentation.PaymentFlowViewModel
 import com.avoqado.pos.pos.data.model.*
 import com.avoqado.pos.pos.presentation.cart.CartState
@@ -146,11 +147,11 @@ class PaymentFlowConSaldoTest {
     private val pantallaDelCliente by lazy { com.avoqado.pos.customerdisplay.CustomerDisplayState() } // después de que la regla ponga Dispatchers.Main
     internal fun vm(orderId:String?=null, flags:Set<String> = emptySet(), efectivoReal:Boolean=false,
         colaDeMesas:com.avoqado.pos.core.data.sync.SyncOutbox=mockk(relaxed=true), alFrenarPorDescuento:() -> Unit = {}, cliente:String?=null,
-        motivoDeLaCita:String?=null, pinPrendido:Boolean=false,
+        motivoDeLaCita:String?=null, pinPrendido:Boolean=false, pideCalificacion:Boolean=false,
         coordinador:com.avoqado.pos.core.data.network.ManagerOverrideCoordinator?=null):PaymentFlowViewModel {
         coEvery {terminal.fetchOnlineTerminals(any())} returns TerminalListResult.Success(emptyList())
         val tpv=mockk<com.avoqado.pos.tpvsettings.data.TpvSettingsRepository>()
-        every {tpv.getCurrentSettings()} returns TpvSettings(showReviewScreen=false,showTipScreen=false)
+        every {tpv.getCurrentSettings()} returns TpvSettings(showReviewScreen=pideCalificacion,showTipScreen=false)
         every {tpv.managerPinOverrideEnabled} returns MutableStateFlow(pinPrendido)
         val areas=mockk<com.avoqado.pos.areatickets.data.AreaTicketRepository>(relaxed=true)
         every { areas.session.current() } returns null
@@ -362,6 +363,19 @@ class PaymentFlowConSaldoTest {
     @Test fun guardaYMarcaAntesDeVaciarYDelPost()=runTest {
         val subject=vm();server.enqueue(response());assertTrue(subject.cobrarConSaldo(identified,8000) is DesenlaceDeCobro.Cobrado)
         assertTrue(clearSawDurable);assertEquals(1,cleared);assertTrue(cart.isEmpty)
+    }
+    /** hz:e37ffebf:D4: las estrellas del cliente también viajan al pagar con saldo: una venta nueva y una cuenta que ya existe. */
+    @Test fun lasEstrellasViajanConElSaldo()=runTest {
+        for(orden in listOf(null,"o")) for(estrellas in listOf(4,null)) {
+            cart=CartState(items=listOf(cafeEnLaCuenta().copy(unitPrice=10000)),nacioEnEstaCaja=true)
+            val subject=vm(orden,pideCalificacion=true)
+            assertTrue("orden=$orden",subject.state.value is PaymentFlowState.CollectingRating)
+            subject.submitRating(estrellas)
+            server.enqueue(response())
+            assertTrue("orden=$orden",subject.cobrarConSaldo(identified,8000) is DesenlaceDeCobro.Cobrado)
+            val body=Json.parseToJsonElement(server.takeRequest(1,TimeUnit.SECONDS)!!.body.readUtf8()).jsonObject
+            assertEquals("orden=$orden",estrellas?.let { JsonPrimitive(it.toString()) },body["reviewRating"])
+        }
     }
     @Test fun rechazoT1ActualizaLaIdentidadDelMismoCobroYLuegoEfectivoCreaUnaOrden()=runTest {
         val subject=vm();val identity=cart.identidadDeVenta
