@@ -1,5 +1,12 @@
 package com.avoqado.pos.articles
 
+import kotlinx.serialization.json.jsonPrimitive
+import io.mockk.slot
+import com.avoqado.pos.articles.data.model.PriceType
+import com.avoqado.pos.articles.data.model.ProductType
+import io.mockk.coEvery
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import com.avoqado.pos.articles.data.ArticlesRepository
 import com.avoqado.pos.articles.data.model.ArticleSection
 import com.avoqado.pos.articles.presentation.AccionDeArticulos
@@ -172,6 +179,20 @@ class ArticulosBotonesPorPermisoTest {
         val fabrica = mockk<RefreshGateFactory>()
         every { fabrica.create(any(), any()) } returns RefreshGate(clock = { kotlin.time.Duration.ZERO })
         return ArticlesViewModel(repository, PlanManager(plan), fabrica, roleManager)
+    }
+
+    // hz:310453f8:D14: «Café » y «Café» son la misma alta (la fila rápida recortaba y el formulario no).
+    @Test
+    fun `el nombre sale recortado y sin SKU inventado por la pantalla`() = runTest {
+        sesion("MANAGER", PermisosRealesDelServer.MANAGER)
+        val alta = slot<String>()
+        coEvery { repository.createProduct(capture(alta)) } returns true
+
+        modelo().createProduct(name = "Café ", type = ProductType.REGULAR, priceType = PriceType.FIXED, isActive = true, trackInventory = false)
+
+        val datos = Json.parseToJsonElement(alta.captured).jsonObject
+        assertEquals("Café", datos.getValue("name").jsonPrimitive.content)
+        assertFalse("sku" in datos)
     }
 
     @Test

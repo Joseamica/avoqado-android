@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -28,6 +29,7 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -50,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -71,6 +74,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -94,6 +98,7 @@ import com.avoqado.pos.payment.domain.PagoPreparadoDeMesa
 import com.avoqado.pos.payment.domain.PreparacionDeMesa
 import com.avoqado.pos.payment.domain.UltimoPagoDeMesa
 import com.avoqado.pos.printing.data.model.ReceiptData
+import kotlin.math.ceil
 
 internal fun montoEditable(disponible: Boolean, montoCents: Int, porPagarCents: Int): Boolean =
     disponible && porPagarCents > 0 && montoCents >= 0
@@ -711,8 +716,8 @@ internal fun EditorDeMontoMixto(
     billetes: List<Int> = emptyList(),
     billeteElegido: Int? = null,
     onBillete: (Int) -> Unit = {},
-    /** La casilla «Recibí en efectivo» (v5): va junto al monto. */
-    recibido: (@Composable () -> Unit)? = null,
+    /** La casilla «Recibí en efectivo» (v5): va junto al monto; en compacto, en un renglón y en lugar de la instrucción. */
+    recibido: (@Composable (enUnRenglon: Boolean) -> Unit)? = null,
     /** Codex v5 #8: los pagos listos suman más de lo que debe la mesa (otra caja cobró): hay que corregir antes. */
     sobreasignado: Boolean = false,
     /** Codex v5 r2: por qué todavía no se puede finalizar aunque ya esté todo repartido (p. ej. sin red). */
@@ -720,9 +725,26 @@ internal fun EditorDeMontoMixto(
 ) {
     val espacio = AvoqadoTheme.spacing
     BoxWithConstraints(modifier.fillMaxWidth()) {
-        val compacto = maxHeight < 340.dp
-        val altoDelMonto = if (compacto) 76.dp else 132.dp
-        val altoTecla = ((maxHeight - altoDelMonto) / 4).coerceIn(48.dp, 112.dp)
+        // En un teléfono también por ancho: junto al importe, «Recibí en efectivo» le dejaba 136 dp y «$1,240.00» se partía (hz:9a3fa1e1:D4).
+        // El editor mide 328 dp ahí y 398 o más en cualquier tableta.
+        val compacto = maxHeight < (if (prepararEnLista) 360.dp else 340.dp) || (prepararEnLista && maxWidth < 390.dp)
+        // El hueco de «Recibí en efectivo» se aparta desde antes de que salga. Si entrara al poner la primera cifra, bajaría las teclas y la
+        // segunda caería en otra: en un teléfono, teclear 50 escribía 58 (hz:9a3fa1e1:D4).
+        val huecoDeRecibido = when {
+            !prepararEnLista -> 0.dp
+            compacto -> 44.dp
+            else -> 76.dp
+        }
+        // Lo que no son teclas, con sus huecos de 4: el renglón de arriba, el monto o la instrucción, y lo apartado.
+        // Con la letra grande, «Monto de este pago» pide dos renglones y ese renglón crece: a la última fila le faltaban 9 dp.
+        // Un renglón no mide `lineHeight.toDp()`: Android agranda menos las cifras grandes y Compose lo saca de la letra, en pixeles enteros.
+        val dosRenglones = with(LocalDensity.current) {
+            MaterialTheme.typography.titleSmall.run { ceil(fontSize.toPx() * (lineHeight.value / fontSize.value)).toDp() }
+        } * 2
+        val altoDelMonto =
+            if (compacto) 20.dp + maxOf(44.dp, dosRenglones) + maxOf(16.dp, huecoDeRecibido) else 91.dp + maxOf(41.dp, huecoDeRecibido)
+        // En dp enteros: con fracción, cada tecla se redondea para arriba y a la última fila le cortaba la orilla.
+        val altoTecla = ((maxHeight - altoDelMonto).value.toInt() / 4).dp.coerceIn(if (compacto) 40.dp else 48.dp, 112.dp)
         val valor: @Composable () -> Unit = {
             Box(contentAlignment = Alignment.Center) {
                 val estiloMonto = if (compacto) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.displayLarge
@@ -740,7 +762,13 @@ internal fun EditorDeMontoMixto(
         }
         val usarSaldo: @Composable () -> Unit = {
             if (montoCents != porPagarCents && onUsarSaldo != null) {
-                TextButton(onClick = onUsarSaldo, enabled = editable, modifier = if (compacto) Modifier.height(44.dp) else Modifier) {
+                TextButton(
+                    onClick = onUsarSaldo,
+                    enabled = editable,
+                    modifier = if (compacto) Modifier.height(44.dp) else Modifier,
+                    // Sin aire arriba y abajo: con la letra grande son dos renglones y el segundo salía cortado (hz:9a3fa1e1:D4).
+                    contentPadding = if (compacto) PaddingValues(horizontal = 12.dp) else ButtonDefaults.TextButtonContentPadding,
+                ) {
                     Text("Todo lo que falta", style = MaterialTheme.typography.bodySmall, textDecoration = TextDecoration.Underline)
                 }
             }
@@ -766,16 +794,6 @@ internal fun EditorDeMontoMixto(
                     }
                 }
             }
-            if (!compacto) {
-                if (recibido != null) Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(espacio.md),
-                ) {
-                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) { valor() }
-                    recibido()
-                } else valor()
-            } else recibido?.invoke()
             val instruccion = when {
                 prepararEnLista && sobreasignado -> "Los pagos listos suman más de lo que debe la mesa. Corrige o quita uno."
                 prepararEnLista && porPagarCents == 0 && motivoSinFinalizar != null -> motivoSinFinalizar
@@ -790,9 +808,29 @@ internal fun EditorDeMontoMixto(
                 montoCents == 0 -> "Ingresa cuánto paga esta persona."
                 else -> "Quedarán ${formatMoneyFromCents(porPagarCents - montoCents)} por pagar"
             }
-            if (billeteElegido == null || recibido != null) {
-                Text(instruccion, minLines = 1, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+            val renglonDeInstruccion: @Composable () -> Unit = {
+                if (billeteElegido == null || recibido != null) {
+                    Text(
+                        instruccion, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis,
+                        maxLines = if (compacto && prepararEnLista) 2 else 1, style = MaterialTheme.typography.bodySmall,
+                    )
+                }
             }
+            Box(Modifier.fillMaxWidth().heightIn(min = huecoDeRecibido), contentAlignment = Alignment.Center) {
+                when {
+                    compacto -> if (recibido != null) recibido(true) else renglonDeInstruccion()
+                    recibido != null -> Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(espacio.md),
+                    ) {
+                        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) { valor() }
+                        recibido(false)
+                    }
+                    else -> valor()
+                }
+            }
+            if (!compacto) renglonDeInstruccion()
             aviso?.invoke()
             TecladoDePago(
                 editable, onDigitos, onBorrar, altoTecla,
@@ -902,6 +940,7 @@ internal fun billetesSugeridosParaMesa(importeEnEfectivo: Int): List<Int> {
 /**
  * La casilla «Recibí en efectivo» (v5, 29-nov; como el «Amount tendered» de Toast). Tocarla hace que el teclado escriba aquí;
  * un billete del teclado la llena. Compara contra [efectivoCents], lo que se pide en efectivo ya redondeado.
+ * [enUnRenglon]: en un teléfono, para que quepa con las cuatro filas de teclas.
  */
 @Composable
 internal fun CasillaRecibido(
@@ -910,6 +949,7 @@ internal fun CasillaRecibido(
     escribiendo: Boolean,
     habilitada: Boolean,
     onClick: () -> Unit,
+    enUnRenglon: Boolean = false,
 ) {
     val colores = MaterialTheme.colorScheme
     val espacio = AvoqadoTheme.spacing
@@ -924,17 +964,14 @@ internal fun CasillaRecibido(
         else -> colores.outline
     }
     Surface(
-        modifier = Modifier.widthIn(min = 180.dp).testTag("CasillaRecibi")
+        modifier = (if (enUnRenglon) Modifier.fillMaxWidth().heightIn(min = 44.dp) else Modifier.widthIn(min = 180.dp)).testTag("CasillaRecibi")
             .sinTeclasDeClic(LocalEsEscritorio.current)
             .clickable(enabled = habilitada, onClick = onClick),
         shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.lg),
         color = fondo,
         border = androidx.compose.foundation.BorderStroke(if (escribiendo) 2.dp else 1.dp, borde),
     ) {
-        Column(
-            Modifier.padding(horizontal = espacio.md, vertical = espacio.sm).semantics { liveRegion = LiveRegionMode.Polite },
-            horizontalAlignment = Alignment.End,
-        ) {
+        val textos: @Composable () -> Unit = {
             val recibidoTexto = recibidoCents?.let(::formatMoneyFromCents).orEmpty()
             when (estado) {
                 Recibido.SinDato -> {
@@ -953,10 +990,17 @@ internal fun CasillaRecibido(
                 is Recibido.Falta -> {
                     Text("Recibí $recibidoTexto", style = MaterialTheme.typography.labelLarge)
                     Text("Falta ${formatMoneyFromCents(estado.cents)}", style = MaterialTheme.typography.headlineMedium, color = colores.error)
-                    Text("Sigue escribiendo o toca un billete", style = MaterialTheme.typography.bodySmall, color = colores.onSurfaceVariant)
+                    if (!enUnRenglon) Text(
+                        "Sigue escribiendo o toca un billete",
+                        style = MaterialTheme.typography.bodySmall, color = colores.onSurfaceVariant,
+                    )
                 }
             }
         }
+        val orilla = Modifier.padding(horizontal = espacio.md, vertical = if (enUnRenglon) 0.dp else espacio.sm)
+            .semantics { liveRegion = LiveRegionMode.Polite }
+        if (enUnRenglon) Row(orilla, Arrangement.SpaceBetween, Alignment.CenterVertically) { textos() }
+        else Column(orilla, horizontalAlignment = Alignment.End) { textos() }
     }
 }
 

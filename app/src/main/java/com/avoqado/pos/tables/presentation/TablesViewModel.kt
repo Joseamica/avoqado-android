@@ -1105,7 +1105,7 @@ class TablesViewModel @Inject constructor(
         efectivoDeLaCuentaEnColaDeCobros(efectivoEnColaDeCobros, draftStore, tableSession, vId, orderId, discoParaFusionar) ==
             com.avoqado.pos.payment.data.EfectivoDelPedido.NINGUNO
 
-    // MARK: - Acciones masivas del plano (Square: "Seleccionar cheques")
+    // MARK: - Acciones masivas del plano («Seleccionar cuentas»)
 
     /**
      * hz:95925cb6:D16: lo que dice el plano mientras corre un lote (null = ninguno). Con el SERVIDOR colgado la primera cuenta espera su
