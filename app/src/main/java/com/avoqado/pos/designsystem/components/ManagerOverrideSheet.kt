@@ -68,7 +68,7 @@ fun TecladoDelGerente(coordinator: ManagerOverrideCoordinator, venueId: () -> St
 }
 
 /**
- * "Se necesita autorización": el teclado donde un encargado teclea SU código
+ * "Se necesita autorización": el teclado donde un gerente teclea SU PIN
  * para dejar pasar UNA acción.
  *
  * 🔴 Espejo EXACTO de `ManagerOverrideSheet.swift`. Mismos textos en español.
@@ -91,8 +91,8 @@ fun ManagerOverrideSheet(
      */
     title: String = "Se necesita autorización",
     /** El texto bajo el título. Por omisión, «Para <acción>…»; el retiro pasa el suyo («Retiro de $X · concepto…»). */
-    description: String = prompt.contexto?.let { "$it. Pide a un encargado su código." }
-        ?: "Para ${prompt.actionLabel}. Pide a un encargado su código.",
+    description: String = prompt.contexto?.let { "$it. Pide a un gerente su PIN." }
+        ?: "Para ${prompt.actionLabel}. Pide a un gerente su PIN.",
 ) = ManagerOverrideSheet(prompt, venueId = null, onSubmit = { pin, _ -> onSubmit(pin) }, onDismiss, title, description)
 
 /**
@@ -106,8 +106,8 @@ fun ManagerOverrideSheet(
     onSubmit: suspend (pin: String, dedo: DelDedo?) -> OverrideResult,
     onDismiss: () -> Unit,
     title: String = "Se necesita autorización",
-    description: String = prompt.contexto?.let { "$it. Pide a un encargado su código." }
-        ?: "Para ${prompt.actionLabel}. Pide a un encargado su código.",
+    description: String = prompt.contexto?.let { "$it. Pide a un gerente su PIN." }
+        ?: "Para ${prompt.actionLabel}. Pide a un gerente su PIN.",
 ) {
     val dactilar = rememberDelDedo(venueId)
     ManagerOverrideSheet(prompt, venueId, dactilar?.first, dactilar?.second, onSubmit, onDismiss, title, description)
@@ -119,8 +119,8 @@ fun ManagerOverrideSheet(
  */
 internal fun textoDelRechazo(result: OverrideResult, permission: String): String? = when (result) {
     is OverrideResult.Granted -> null
-    OverrideResult.WrongPin -> "Código incorrecto"
-    OverrideResult.Insufficient -> "Ese código no autoriza «${PermissionLabels.of(permission)}»"
+    OverrideResult.WrongPin -> "PIN incorrecto"
+    OverrideResult.Insufficient -> "Ese PIN no autoriza «${PermissionLabels.of(permission)}»"
     OverrideResult.TooManyAttempts -> "Demasiados intentos. Espera 15 minutos."
     is OverrideResult.Failed -> result.message
 }

@@ -42,14 +42,14 @@ class TecladoRechazoEnPantallaTest {
                 onSubmit = { _, _ -> OverrideResult.Insufficient },
                 onDismiss = {},
                 title = "Autorizar retiro",
-                description = "$etiqueta. Pide a un encargado su código.",
+                description = "$etiqueta. Pide a un gerente su PIN.",
             )
         }
 
         teclearYAutorizar()
 
-        rule.onNodeWithText("Ese código no autoriza «retirar efectivo de la caja»").assertExists()
-        rule.onNodeWithText("$etiqueta. Pide a un encargado su código.").assertExists()
+        rule.onNodeWithText("Ese PIN no autoriza «retirar efectivo de la caja»").assertExists()
+        rule.onNodeWithText("$etiqueta. Pide a un gerente su PIN.").assertExists()
         rule.onNodeWithText("Autorizar").assertIsNotEnabled()
     }
 
@@ -72,8 +72,8 @@ class TecladoRechazoEnPantallaTest {
 
         teclearYAutorizar()
 
-        rule.onNodeWithText("Ese código no autoriza «editar a alguien del equipo»").assertExists()
-        rule.onNodeWithText("Activar el lector de huellas en esta caja. Pide a un encargado su código.").assertExists()
+        rule.onNodeWithText("Ese PIN no autoriza «editar a alguien del equipo»").assertExists()
+        rule.onNodeWithText("Activar el lector de huellas en esta caja. Pide a un gerente su PIN.").assertExists()
         rule.onNodeWithText("Autorizar").assertIsNotEnabled()
     }
 }

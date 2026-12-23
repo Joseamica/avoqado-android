@@ -66,7 +66,7 @@ class AjusteDePrecioPideAprobacionTest {
         assertEquals(AccesoAlAjuste.CON_PIN, accesoAlAjuste(puedeAprobar = false, pinPrendido = true))
         assertEquals(AccesoAlAjuste.LO_APLICA_UN_GERENTE, accesoAlAjuste(puedeAprobar = false, pinPrendido = false))
         assertNull(avisoDeLaFilaDeAjuste(AccesoAlAjuste.LIBRE))
-        assertEquals("Lo autoriza un encargado con su PIN al cobrar", avisoDeLaFilaDeAjuste(AccesoAlAjuste.CON_PIN))
+        assertEquals("Lo autoriza un gerente con su PIN al cobrar", avisoDeLaFilaDeAjuste(AccesoAlAjuste.CON_PIN))
         assertEquals("Lo aplica un gerente con su sesión", avisoDeLaFilaDeAjuste(AccesoAlAjuste.LO_APLICA_UN_GERENTE))
     }
 }

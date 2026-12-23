@@ -13,17 +13,17 @@ class TextoDelTecladoTest {
 
     @Test
     fun `sin el permiso dice que accion no autoriza ese codigo`() {
-        assertEquals("Ese código no autoriza «dar de alta un cliente»", textoDelRechazo(OverrideResult.Insufficient, "customers:create"))
+        assertEquals("Ese PIN no autoriza «dar de alta un cliente»", textoDelRechazo(OverrideResult.Insufficient, "customers:create"))
         assertEquals(
-            "Ese código no autoriza «retirar efectivo de la caja»",
+            "Ese PIN no autoriza «retirar efectivo de la caja»",
             textoDelRechazo(OverrideResult.Insufficient, "cash-drawer:pay-out"),
         )
-        assertEquals("Ese código no autoriza «editar a alguien del equipo»", textoDelRechazo(OverrideResult.Insufficient, "teams:update"))
+        assertEquals("Ese PIN no autoriza «editar a alguien del equipo»", textoDelRechazo(OverrideResult.Insufficient, "teams:update"))
     }
 
     @Test
     fun `los demas rechazos dicen lo de hoy y autorizado no dice nada`() {
-        assertEquals("Código incorrecto", textoDelRechazo(OverrideResult.WrongPin, "customers:create"))
+        assertEquals("PIN incorrecto", textoDelRechazo(OverrideResult.WrongPin, "customers:create"))
         assertEquals("Demasiados intentos. Espera 15 minutos.", textoDelRechazo(OverrideResult.TooManyAttempts, "customers:create"))
         assertEquals(
             "Necesitas conexión para pedir autorización",

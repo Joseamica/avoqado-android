@@ -44,6 +44,6 @@ fun accesoAlAjuste(puedeAprobar: Boolean, pinPrendido: Boolean): AccesoAlAjuste 
 /** Lo que dice la fila cuando todavía no hay ajuste (con ajuste, dice el precio). `null` = nada. */
 fun avisoDeLaFilaDeAjuste(acceso: AccesoAlAjuste): String? = when (acceso) {
     AccesoAlAjuste.LIBRE, AccesoAlAjuste.NO_APLICA -> null
-    AccesoAlAjuste.CON_PIN -> "Lo autoriza un encargado con su PIN al cobrar"
+    AccesoAlAjuste.CON_PIN -> "Lo autoriza un gerente con su PIN al cobrar"
     AccesoAlAjuste.LO_APLICA_UN_GERENTE -> "Lo aplica un gerente con su sesión"
 }

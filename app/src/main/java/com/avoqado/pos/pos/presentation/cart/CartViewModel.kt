@@ -824,14 +824,14 @@ const val DESCUENTO_DE_CUENTA_SIN_PERMISO =
 
 /** D6: cobrar, «Pagar después» o el saldo con un descuento de cuenta sin el permiso ni un PIN vigente (carrito restaurado, otra sesión). */
 const val DESCUENTO_DE_CUENTA_PIDE_GERENTE =
-    "Este descuento lo autoriza un gerente. Quítalo y vuelve a ponerlo para pedir su código."
+    "Este descuento lo autoriza un gerente. Quítalo y vuelve a ponerlo para pedir su PIN."
 
 /**
  * D21 (r2 #1, r3 #1 y #2): la venta cambió mientras el gerente tecleaba su PIN (otro cliente, sin cliente, o se quedó sin
  * productos): el PIN no se pone. Lo decide [CartState.generacionDelPinDeCuenta].
  */
 const val DESCUENTO_DE_CUENTA_CAMBIO_LA_VENTA =
-    "La venta cambió mientras el gerente autorizaba. Vuelve a tocar el descuento para pedir su código."
+    "La venta cambió mientras el gerente autorizaba. Vuelve a tocar el descuento para pedir su PIN."
 
 /** D4: «Pagar después» con un descuento que pide aprobación, sin el permiso. */
 const val APROBACION_NO_PAGAR_DESPUES =
