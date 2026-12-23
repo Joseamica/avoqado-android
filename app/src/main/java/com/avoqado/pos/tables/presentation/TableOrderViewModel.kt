@@ -44,6 +44,8 @@ import com.avoqado.pos.tables.domain.etiqueta
 import com.avoqado.pos.tables.domain.soloLaCuenta
 import com.avoqado.pos.tables.data.paraLaCuenta
 import com.avoqado.pos.tables.domain.etiquetaDeMesa
+import com.avoqado.pos.tables.domain.parteDe
+import com.avoqado.pos.tables.domain.sinAjustes
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.first
@@ -65,6 +67,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
@@ -165,7 +169,8 @@ internal fun motivoParaNoCobrarLaMesa(provisional: Boolean, cheque: OrderDetail?
     // También la provisional espera una mutación en vuelo: el ajuste aún podría no estar persistido en el outbox.
     enVuelo -> "La cuenta se está actualizando. Intenta en un momento."
     trabajo.rechazados > 0 -> motivoDeRechazo(trabajo.cobroRechazado)
-    provisional -> if (trabajo.tipos.all { it in setOf("OPEN_TABLE", "ADD_ITEMS", "PAY_CASH") }) null else CAMBIOS_SIN_SINCRONIZAR
+    // hz:14c40593:D4: separar y deshacer no la detienen aquí: `saldoDeMesaProvisional` ya dijo cuánto debe, y es más estricto.
+    provisional -> if (trabajo.tipos.all { it in setOf("OPEN_TABLE", "ADD_ITEMS", "PAY_CASH", "SPLIT_ORDER", "MERGE_ORDERS") }) null else CAMBIOS_SIN_SINCRONIZAR
     trabajo.intents > 0 -> CAMBIOS_SIN_SINCRONIZAR
     // D59: el SERVIDOR ya la marcó pagada (la cobraron en la terminal con esta pantalla abierta): «Pagar $0.00» no se ofrece.
     cheque?.id == orderId && cheque.paymentStatus.equals("PAID", ignoreCase = true) -> MESA_YA_PAGADA
@@ -378,12 +383,14 @@ class TableOrderViewModel @Inject constructor(
     val check: StateFlow<OrderDetail?> = _check.asStateFlow()
     /** La cuenta como se leyó: la única que se guarda en disco (sin lo separado, un rechazo perdería esos productos). */
     private var chequeLeido: OrderDetail? = null
-    /** Lo que se fue de esta cuenta y de cuál la separó ESTE aparato (`TableRoundDraftStore.Snapshot`). */
-    private var separados: Map<String, Set<String>> = emptyMap()
-    private var separadaAqui: String? = null
+    /** Lo que se fue de esta cuenta y de cuál la separó ESTE aparato (`TableRoundDraftStore.Snapshot`). La barra se entera sola. */
+    private var separados by mutableStateOf<Map<String, Set<String>>>(emptyMap())
+    private var separadaAqui by mutableStateOf<String?>(null)
     /** De qué cuenta salió ésta: lo que guardó este aparato manda; si la separó otro, lo dice el SERVIDOR al leerla. */
     internal val separadaDe: String? get() = separadaAqui ?: _check.value?.separadaDe?.orderId
     private val idos: Set<String> get() = separados.values.flatten().toSet()
+    /** ESTE aparato separó algo de esta cuenta, o la separó de otra. */
+    private val tieneSeparacion: Boolean get() = separadaAqui != null || separados.isNotEmpty()
     private fun ponerCheque(leido: OrderDetail?) {
         chequeLeido = leido
         _check.value = leido?.let { com.avoqado.pos.tables.domain.laCuentaALaVista(it, idos) }
@@ -583,7 +590,7 @@ class TableOrderViewModel @Inject constructor(
      * asegurar y nada cambió mientras se leía (misma cuenta, misma revisión, ninguna ronda mandándose), también queda en la
      * sesión para que la pantalla diga lo mismo que se va a cobrar.
      */
-    private suspend fun saldoSinRedDeDisco(): SaldoSinRed {
+    private suspend fun asegurarSaldoSinRed(): SaldoSinRed {
         val s = tableSession.current()?.takeIf { it.isProvisional } ?: return SaldoSinRed.EnGris(CUENTA_SE_ACTUALIZA)
         val vId = venueId ?: return SaldoSinRed.EnGris(SALDO_NO_RECUPERADO)
         // Una ronda que se está mandando todavía no cuadra entre borrador, cola y memoria.
@@ -591,24 +598,55 @@ class TableOrderViewModel @Inject constructor(
         val revision = tableSession.revisionActual()
         val epoch = generacion
         val saldo = leerSaldoDeDisco(vId, s)
-        if (saldo !is SaldoSinRed.Conocido) return saldo
+        if (saldo !is SaldoSinRed.Conocido) {
+            // hz:14c40593:D4: con 10 % de descuento, «Mesa 4 - 2» + Cerveza decía «Pagar $228.70» (lo sumado en memoria); el SERVIDOR cobra $227.70.
+            if (tieneSeparacion && !hayMutacionEnVuelo && generacion == epoch && venueId == vId && tableSession.current() == s)
+                tableSession.marcarSaldoDesconocido(vId, s.idsDeLaOrden, contextoDeSesion)
+            return saldo
+        }
         if (hayMutacionEnVuelo || generacion != epoch || venueId != vId || tableSession.contextoActual() != contextoDeSesion ||
             !tableSession.rehidratarSaldoSinRed(vId, s, revision, saldo.rondasCents)) return SaldoSinRed.EnGris(CUENTA_SE_ACTUALIZA)
         trabajoParaSaldo = null // la pantalla se entera sola cuando se vuelva a leer la cola
         return saldo
     }
 
-    /** Sólo lee (no guarda): borrador ↔ cola de una mesa provisional. Promovida al id del servidor (B2b) ⇒ gris. */
+    private val asegurandoSaldo = Mutex()
+
+    /**
+     * [asegurarSaldoSinRed], de una en una (hz:14c40593:D4): la pantalla lo lee al abrir la cuenta y, si «Pagar» o «Separar» se tocaban en
+     * ese instante, la que terminaba primero invalidaba la otra: «se está actualizando», o una separación sin importes.
+     */
+    private suspend fun saldoSinRedDeDisco(): SaldoSinRed = asegurandoSaldo.withLock { asegurarSaldoSinRed() }
+
+    /**
+     * Sólo lee (no guarda): borrador ↔ cola de una mesa provisional o, hz:14c40593:D4, de una cuenta del SERVIDOR con una separación en la
+     * cola. Promovida al id del servidor (B2b) ⇒ gris.
+     */
     private suspend fun leerSaldoDeDisco(vId: String, s: TableSession.Active): SaldoSinRed {
         val store = draftStore ?: return SaldoSinRed.EnGris(SALDO_NO_RECUPERADO)
         return try {
             val (canonical, snapshot) = store.loadResolved(vId, s.orderId)
             if (canonical != s.orderId) return SaldoSinRed.EnGris(SALDO_NO_RECUPERADO)
-            val filas = syncOutbox.filasSinResolverDeLaOrden(vId, s.idsDeLaOrden)
+            val ids = idsEnLaCola(s)
+            val filas = syncOutbox.filasSinResolverDeLaOrden(vId, ids)
+            // Con un pago del que esa cola no sabe, lo que decía la separación ya no es lo que falta.
+            val otroPago = if (filas.none { it.tipo == "SPLIT_ORDER" }) null
+                else if (cobroEnOtraCola(vId, ids)) CAMBIOS_SIN_SINCRONIZAR else snapshot.cachedCheck?.let(::motivoCerradaOConAbonos)
             // Codex b2a-r1 #1: el acuse de la apertura guarda la promoción en disco ANTES de avisar; si llegó mientras se leía, ya es B2b.
             if (!sinPromoverEnDisco(vId, s)) return SaldoSinRed.EnGris(SALDO_NO_RECUPERADO)
-            saldoDeMesaProvisional(snapshot.rounds.mapValues { (_, lines) -> lines.map { it.item } }, filas)
+            otroPago?.let { SaldoSinRed.EnGris(it) } ?: saldoDeMesaProvisional(snapshot.rounds.mapValues { (_, lines) -> lines.map { it.item } },
+                filas, s.idsDeLaOrden, loQueSuman(renglonesDeLaCuenta()))
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { SaldoSinRed.EnGris(SALDO_NO_RECUPERADO) }
+    }
+
+    /** ¿Un cobro de la cuenta espera en otra cola que no sea la de Mesas (cobros, tarjeta, tarjeta de regalo)? Sin poder saberlo, sí. */
+    private suspend fun cobroEnOtraCola(vId: String, ids: Set<String>): Boolean =
+        cobrosLocales?.let { c -> ids.any { c.hayPendiente(vId, it, incluirColaDeMesas = false) } } ?: true
+
+    /** Lo que [renglones] de esta cuenta suman si se cobran aparte (su parte); null si de alguno no se sabe. */
+    private fun loQueSuman(renglones: List<OrderDetailItem>): Int? {
+        val cuenta = _check.value ?: OrderDetail("")
+        return renglones.sumOf { cuenta.parteDe(it) ?: return null }
     }
 
     /** La cuenta sigue con su id local en disco (el acuse de su apertura no la ha promovido). Síncrono: sin suspensión. */
@@ -623,16 +661,46 @@ class TableOrderViewModel @Inject constructor(
     /** `restoreDraft` re-encolando rondas del borrador: el saldo sin red espera (gris) y no se toma foto. */
     private var recuperandoBorrador = 0
 
-    /** El último saldo sin red de la mesa del servidor, para que la pantalla diga lo mismo que se va a cobrar. */
-    private var saldoSinRedDelServidor by mutableStateOf<Pair<Pair<String, String>, SaldoSinRed>?>(null)
+    /** El saldo sin red de una [cuenta] del SERVIDOR. hz:14c40593:D4: [porSeparacion] = lo dice su separación en la cola, no el piloto. */
+    private class SaldoLeido(val cuenta: Pair<String, String>, val saldo: SaldoSinRed, val porSeparacion: Boolean)
 
-    /** El saldo sin red que manda en la pantalla: sólo con el piloto, en una mesa del servidor que no se pudo leer al día. */
+    /** El último saldo sin red de la mesa del servidor, para que la pantalla diga lo mismo que se va a cobrar. */
+    private var saldoSinRedDelServidor by mutableStateOf<SaldoLeido?>(null)
+
+    /** El saldo sin red que manda en la pantalla (ver [leidoVigente]). */
     private fun saldoSinRedVigente(s: TableSession.Active): SaldoSinRed.Conocido? = estadoSinRedVigente(s) as? SaldoSinRed.Conocido
 
     /** El último saldo sin red calculado (conocido o gris), si manda en la pantalla. */
-    private fun estadoSinRedVigente(s: TableSession.Active): SaldoSinRed? =
+    private fun estadoSinRedVigente(s: TableSession.Active): SaldoSinRed? = leidoVigente(s)?.saldo
+
+    /**
+     * Con el piloto, sólo en una mesa del servidor que no se pudo leer al día. Con algo separado que todavía no sube, también al día
+     * (hz:14c40593:D4): el SERVIDOR aún no lo sabe, y al volver la red el botón diría $247.50 y cobraría $158.40.
+     */
+    private fun leidoVigente(s: TableSession.Active): SaldoLeido? =
         // Codex b2b-r3 (F2): con el piloto apagado, la pantalla vuelve a decir lo de hoy aunque ya hubiera un saldo calculado.
-        saldoSinRedDelServidor?.takeIf { !s.isProvisional && !cuentaAlDiaAqui && it.first == (venueId to s.orderId) && pilotoSinRed }?.second
+        saldoSinRedDelServidor?.takeIf { !s.isProvisional && it.cuenta == (venueId to s.orderId) &&
+            (if (it.porSeparacion) separados.isNotEmpty() || !cuentaAlDiaAqui else !cuentaAlDiaAqui && pilotoSinRed) }
+
+    /** El saldo sin red de una cuenta del SERVIDOR: el de su separación o, con el piloto, el de su foto. null = manda lo de siempre. */
+    private suspend fun leerSaldoSinRed(vId: String, s: TableSession.Active): SaldoLeido? {
+        val porSeparacion = saldoPorSeparacion(vId, s)
+        // Codex b2b-r3 (F2): si el piloto se apagó mientras se leía, el camino de hoy (el motivo de siempre, sin `cobroSinRed`).
+        val saldo = porSeparacion ?: (if (pilotoSinRed) leerSaldoDelServidorSinRed(vId, s) else null)?.takeIf { pilotoSinRed } ?: return null
+        return SaldoLeido(vId to s.orderId, saldo, porSeparacion != null)
+    }
+
+    /** hz:14c40593:D4: lo que debe una cuenta del SERVIDOR con una separación suya en la cola; null = no la tiene. */
+    private suspend fun saldoPorSeparacion(vId: String, s: TableSession.Active): SaldoSinRed? {
+        val enCamino = separacionesEnCamino(vId, s)
+        return when {
+            enCamino.isNullOrEmpty() && separados.isEmpty() -> null
+            enCamino == null -> SaldoSinRed.EnGris(SALDO_NO_RECUPERADO)
+            // Ya subió y la cuenta no se ha vuelto a leer: lo que enseña es de antes.
+            enCamino.isEmpty() -> SaldoSinRed.EnGris(MESA_SALDO_SIN_CONFIRMAR)
+            else -> leerSaldoDeDisco(vId, s)
+        }
+    }
 
     /** Foto + rondas posteriores − efectivo posterior, leído de disco (foto, borrador y colas). Lo que no se asegura, en gris. */
     private suspend fun leerSaldoDelServidorSinRed(vId: String, s: TableSession.Active): SaldoSinRed {
@@ -648,20 +716,19 @@ class TableOrderViewModel @Inject constructor(
             val ids = idsEnLaCola(s, foto?.detalle)
             val filas = syncOutbox.filasDeLaOrdenDesde(vId, ids, foto?.seq ?: Long.MAX_VALUE)
             // Sólo aquí se excluye la cola de mesas: su efectivo ya lo cuenta la fórmula (acuerdo (b): el saldo de regalo no).
-            val fueraDeLaCola = cobrosLocales?.let { c -> ids.any { c.hayPendiente(vId, it, incluirColaDeMesas = false) } } ?: true
+            val fueraDeLaCola = cobroEnOtraCola(vId, ids)
             saldoDeMesaDelServidor(foto, snapshot.rounds.mapValues { (_, lines) -> lines.map { it.item } }, filas, recuperandoBorrador > 0,
                 snapshot.tomadaAqui, snapshot.cachedCheck, fueraDeLaCola)
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { SaldoSinRed.EnGris(SALDO_NO_RECUPERADO) }
     }
 
-    /** Recalcula el saldo sin red para la pantalla (sólo con el piloto y en una mesa del servidor). */
+    /** Recalcula el saldo sin red para la pantalla (en una mesa del servidor con el piloto o con algo separado sin subir). */
     private suspend fun refrescarSaldoSinRed() {
-        if (!pilotoSinRed) return
         val s = tableSession.current()?.takeIf { !it.isProvisional } ?: return
         val vId = venueId ?: return
         val epoch = generacion
-        val saldo = leerSaldoDelServidorSinRed(vId, s)
-        if (generacion == epoch && venueId == vId && tableSession.current()?.orderId == s.orderId) saldoSinRedDelServidor = (vId to s.orderId) to saldo
+        val leido = leerSaldoSinRed(vId, s)
+        if (generacion == epoch && venueId == vId && tableSession.current()?.orderId == s.orderId) saldoSinRedDelServidor = leido
     }
 
     /** La lectura de la cuenta que puede volverse foto: se registra ANTES del GET (r4 #1) con la secuencia de la cola. */
@@ -1167,9 +1234,9 @@ class TableOrderViewModel @Inject constructor(
         // vive de pending + queued hasta que el ack promueva la sesión.
         if (session.isProvisional) {
             _chequeAlDia.value = false
-            viewModelScope.launch { saldoSinRedDeDisco(); leerTrabajo(session) }
             // hz:14c40593:D4: la que se separó sin red trae sus productos guardados; los de otra cuenta no se quedan a la vista.
             if (chequeLeido?.id != session.orderId) ponerCheque(null)
+            viewModelScope.launch { saldoSinRedDeDisco(); leerTrabajo(session) }
             _isLoadingCheck.value = false
             return
         }
@@ -1230,8 +1297,10 @@ class TableOrderViewModel @Inject constructor(
                     }
                 },
             ) } finally { pedido?.let { fotos?.terminarLectura(it.lectura) } }
-            // D5 · B2b: sin la cuenta al día, la pantalla dice el saldo con el que se cobraría sin internet.
-            if (generation == checkLoadGeneration && !_chequeAlDia.value) refrescarSaldoSinRed()
+            // D5 · B2b: sin la cuenta al día, la pantalla dice el saldo con el que se cobraría sin internet. hz:14c40593:D4: también con algo
+            // separado sin subir, y una vez más cuando ya subió: si la red se va otra vez, el importe de antes no regresa al botón.
+            if (generation == checkLoadGeneration && (!_chequeAlDia.value || separados.isNotEmpty() || saldoSinRedDelServidor?.porSeparacion == true))
+                refrescarSaldoSinRed()
             if (generation != checkLoadGeneration) return@launch
             _isLoadingCheck.value = false
             if (tableSession.contextoActual() != contextoDeSesion) return@launch
@@ -2230,14 +2299,16 @@ class TableOrderViewModel @Inject constructor(
         marcarCambio()
         // Enqueue suspended: never add money to a session that changed meanwhile.
         var mesaCambio = tableSession.current() != session
-        if (!mesaCambio && session.isProvisional) {
+        // hz:14c40593:D4: en una cuenta separada la ronda no siempre vale su precio (descuento, servicio): cuánto debe lo dice el disco, abajo.
+        val porDisco = session.isProvisional && tieneSeparacion
+        if (!mesaCambio && session.isProvisional && !porDisco) {
             tableSession.sumarRondaSinRed(valorRondaSinRedComprobado(lines.map { it.item }))
             // Sumar reemplaza Active: la cerca después de Room compara el estado POST-suma.
             val sessionDespuesDeSumar = tableSession.current() ?: session
             leerTrabajo(sessionDespuesDeSumar)
             mesaCambio = tableSession.contextoActual() != contextoDeSesion || venueId != vId || tableSession.current() != sessionDespuesDeSumar
         }
-        if (mesaCambio) tableSession.marcarSaldoDesconocido(vId, session.idsDeLaOrden, contextoDeSesion)
+        if (mesaCambio || porDisco) tableSession.marcarSaldoDesconocido(vId, session.idsDeLaOrden, contextoDeSesion)
         // Espejo EXACTO de la llave de cada renglón: es lo que deja separar el cheque antes de que sincronice. Sólo en ESTA cuenta
         // y sin repetir lo que una recarga del borrador ya pintó.
         if (tableSession.current()?.idsDeLaOrden?.any { it in session.idsDeLaOrden } == true && !rondasEnCuentaAparte.containsKey(intentId)) {
@@ -2255,6 +2326,7 @@ class TableOrderViewModel @Inject constructor(
         else onDone(true, mensaje)
         // D5 · B2b: la ronda quedó en la cola; con el piloto, «Pagar $X» ya la cuenta (foto + esta ronda).
         if (!session.isProvisional) refrescarSaldoSinRed()
+        else if (porDisco) { saldoSinRedDeDisco(); tableSession.current()?.let { leerTrabajo(it) } }
         // Corte E: la venta offline descuenta el stock local aproximado. Si falla, la ronda sigue guardada (D16).
         try {
             productsRepository.applyLocalSale(
@@ -3184,26 +3256,51 @@ class TableOrderViewModel @Inject constructor(
      * no existe.
      */
     val splittableItems: StateFlow<List<OrderDetailItem>> =
-        combine(_check, _queued) { check, queued ->
-            val fromServer = check?.items ?: emptyList()
-            val fromOutbox = queued.mapNotNull { line ->
-                val ext = line.externalId ?: return@mapNotNull null
-                OrderDetailItem(
-                    id = ext,
-                    productId = (line.item.type as? CartItemType.ProductItem)?.productId,
-                    productName = line.item.name,
-                    quantity = line.item.quantity,
-                    unitPrice = line.item.unitPrice / 100.0,
-                    total = line.item.totalPrice / 100.0,
-                    weightQuantity = line.item.weightKg,
-                    notes = line.item.itemNote,
-                    course = line.course,
-                    seat = line.seat,
-                    orderPromotionId = line.item.promotionInstanceId, // un combo se separa completo
-                )
-            }
-            fromServer + fromOutbox
-        }.stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Eagerly, emptyList())
+        combine(_check, _queued) { check, queued -> check?.items.orEmpty() + queued.mapNotNull(::comoRenglon) }
+            .stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Eagerly, emptyList())
+
+    private fun comoRenglon(line: PendingLine): OrderDetailItem? = line.externalId?.let { llave ->
+        OrderDetailItem(
+            id = llave,
+            productId = (line.item.type as? CartItemType.ProductItem)?.productId,
+            productName = line.item.name,
+            quantity = line.item.quantity,
+            unitPrice = line.item.unitPrice / 100.0,
+            total = line.item.totalPrice / 100.0,
+            weightQuantity = line.item.weightKg,
+            notes = line.item.itemNote,
+            course = line.course,
+            seat = line.seat,
+            orderPromotionId = line.item.promotionInstanceId, // un combo se separa completo
+        )
+    }
+
+    /** Lo mismo que [splittableItems], leído en este instante: el flujo se entera un paso después. */
+    private fun renglonesDeLaCuenta(): List<OrderDetailItem> = _check.value?.items.orEmpty() + _queued.value.mapNotNull(::comoRenglon)
+
+    /**
+     * hz:14c40593:D4: cuánto se lleva la cuenta nueva y cuánto deja, según lo que se ve ANTES de tocar la red. Sólo si en este momento la
+     * cuenta se podía cobrar aquí, no tiene ningún pago y sus productos suman su saldo. Si no, null: se separa igual y las dos esperan
+     * la conexión. No calcula descuentos: suma las partes que mandó el SERVIDOR.
+     */
+    private suspend fun importesAlSeparar(vId: String, s: TableSession.Active, seVan: List<OrderDetailItem>): com.avoqado.pos.tables.data.ImportesAlSeparar? {
+        if (hayMutacionEnVuelo) return null
+        val saldo = (if (s.isProvisional) saldoSinRedDeDisco() else saldoPorSeparacion(vId, s) ?: saldoAlDia(vId, s) ?: leerSaldoSinRed(vId, s)?.saldo)
+            as? SaldoSinRed.Conocido
+        val importe = loQueSuman(seVan) ?: return null
+        val resto = loQueSuman(renglonesDeLaCuenta().filterNot { r -> seVan.any { it.id == r.id } }) ?: return null
+        if (saldo == null || saldo.hayCobro || saldo.rondasCents != importe + resto) return null
+        return com.avoqado.pos.tables.data.ImportesAlSeparar(importe, resto, (_check.value ?: OrderDetail(s.orderId)).sinAjustes())
+    }
+
+    /** Lo que «Pagar» cobraría en línea: la cuenta recién leída, sin pagos y sin nada suyo esperando en ninguna cola. Si no, null. */
+    private suspend fun saldoAlDia(vId: String, s: TableSession.Active): SaldoSinRed? = try {
+        val cobros = cobrosEnColaDeCobros(s)
+        if (leerTrabajo(s)?.intents != 0 || cobroEnOtraCola(vId, idsEnLaCola(s)) ||
+            motivoPorCobroEnColaDeCobros(cobros?.first, cobros?.second, firmaDeCobrosDeLaLectura) != null) null
+        else _check.value?.takeIf { cuentaAlDiaAqui && motivoCerradaOConAbonos(it) == null }?.let(::saldoDelCheque)
+            ?.let { SaldoSinRed.Conocido(it.porPagarCents, 0, hayCobro = false) }
+    } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
 
     /** [alTerminar]: la hoja espera abierta y se cierra con null; con un motivo, no se separó nada y ahí se lee. */
     fun splitItems(itemIds: List<String>, alTerminar: (motivo: String?) -> Unit) {
@@ -3214,7 +3311,8 @@ class TableOrderViewModel @Inject constructor(
         val nueva = java.util.UUID.randomUUID().toString()
         val renglones = splittableItems.value.filter { it.id in itemIds }
         viewModelScope.launch {
-            mutarCuenta(vId, session) { mutar { repository.splitOrder(vId, session.orderId, renglones, nueva)  }}.fold(
+            val importes = importesAlSeparar(vId, session, renglones)
+            mutarCuenta(vId, session) { mutar { repository.splitOrder(vId, session.orderId, renglones, nueva, importes)  }}.fold(
                 onSuccess = {
                     showMessage(if (it.aplicado == com.avoqado.pos.tables.data.Aplicado.AL_SINCRONIZAR) {
                         "Cuenta separada — ${com.avoqado.pos.core.util.Plurales.articulos(itemIds.size)}; se sincroniza al volver la señal"
@@ -3794,7 +3892,10 @@ class TableOrderViewModel @Inject constructor(
     // Una ronda guardada sin red en una mesa del servidor todavía no está en su saldo: «Pagar $0.00» mentía (QA 2.24, 14-oct).
     // Cuenta que el servidor la haya CONFIRMADO, no que siga pintada: un renglón separado a otra cuenta deja la tarjeta
     // (la ronda sólo se retira cuando todos sus renglones están en ESTA cuenta) sin ocultar el saldo (auditoría Codex).
-    internal val saldoDeMesaConocido: Boolean get() = tableSession.contextoActual() == contextoDeSesion && venueId == venueDeSesion && tableSession.current()?.let { if (it.isProvisional) it.saldoSinRedConocido else saldoSinRedVigente(it) != null || (!it.requiereLecturaServidor || cuentaAlDiaAqui) && !hayRondaSinConfirmar() && (_queued.value.isEmpty() || cuentaAlDiaAqui) } == true
+    internal val saldoDeMesaConocido: Boolean get() = tableSession.contextoActual() == contextoDeSesion && venueId == venueDeSesion && tableSession.current()?.let { if (it.isProvisional) it.saldoSinRedConocido else saldoSinRedVigente(it) != null ||
+        // hz:14c40593:D4: con algo separado que no ha subido, lo leído del servidor no es lo que debe: o lo dice el disco, o no se enseña.
+        separados.isEmpty() && leidoVigente(it)?.porSeparacion != true &&
+        (!it.requiereLecturaServidor || cuentaAlDiaAqui) && !hayRondaSinConfirmar() && (_queued.value.isEmpty() || cuentaAlDiaAqui) } == true
 
     /** Llaves de ronda (ADD_ITEMS) que el servidor ya confirmó en esta vida del VM o al reabrir. Estado observable (como
      *  trabajoParaSaldo): la confirmación al reabrir llega DESPUÉS de pintar y la pantalla tiene que enterarse sola. */
@@ -3855,6 +3956,10 @@ class TableOrderViewModel @Inject constructor(
             else -> null
         }
     }
+
+    /** hz:14c40593:D4: una separación de esta cuenta, o la que la creó, todavía no sube: la barra de la mesa lo dice. */
+    internal val separacionPorSincronizar: Boolean get() =
+        tableSession.current()?.let { if (it.isProvisional) tieneSeparacion else leidoVigente(it)?.porSeparacion == true } == true
 
     /**
      * A3 (ensayo del 16-nov, `hz:033d44ca:D9`): por qué «Pagar» sigue en gris cuando aquí no se ve ningún cargo. Con el piloto, si la
@@ -4122,25 +4227,24 @@ class TableOrderViewModel @Inject constructor(
         // antes de que conteste esa lectura (si contesta bien, el cobro de siempre; si no, éste). Sólo si esta pantalla ya la había leído:
         // al entrar sin red (nunca leída) el piloto cobra como siempre, sin esperar a que venza la petición. Y a lo más
         // [ESPERA_DE_LA_RELECTURA_MS] (Codex r4): la petición no tiene plazo total, y un cuerpo que gotea no puede trabar el efectivo.
-        if (motivo != null && pilotoSinRed && !session.isProvisional && _isLoadingCheck.value &&
+        if (motivo != null && (pilotoSinRed || "SPLIT_ORDER" in trabajo?.tipos.orEmpty()) && !session.isProvisional && _isLoadingCheck.value &&
             chequeLeidoEn == venueId?.let { it to session.orderId } && relojMs() - lecturaEnVueloDesdeMs < ESPERA_DE_LA_RELECTURA_MS) {
             showBlockedReason(CUENTA_SE_ACTUALIZA)
             return false
         }
         if (motivo != null) {
-            // Codex b2b-r3 (F2): si el piloto se apagó mientras se leía, el camino de hoy (el motivo de siempre, sin `cobroSinRed`).
-            val saldo = (if (!session.isProvisional && trabajo != null && !hayMutacionEnVuelo && vId != null && pilotoSinRed)
-                leerSaldoDelServidorSinRed(vId, session) else null)?.takeIf { pilotoSinRed }
+            val leido = if (!session.isProvisional && trabajo != null && !hayMutacionEnVuelo && vId != null) leerSaldoSinRed(vId, session) else null
+            val saldo = leido?.saldo
             // La decisión pegada a la acción: de aquí a `tableSession.start(PAYING)` ya no hay suspensión.
             val vigente = tableSession.contextoActual() == contextoDeSesion && venueId == vId && tableSession.current() == session &&
                 generacion == epoch && checkLoadGeneration == read && !hayMutacionEnVuelo
-            if (saldo != null && vigente && vId != null) saldoSinRedDelServidor = (vId to session.orderId) to saldo
+            if (leido != null && vigente) saldoSinRedDelServidor = leido
             sinRed = (saldo as? SaldoSinRed.Conocido)?.takeIf { vigente && !(it.hayCobro && it.porPagarCents <= 0) }
             // B3 C7: una cuenta en $0 (cortesía total) sin internet no se cierra aquí: dice su razón, como los demás grises.
             if (sinRed != null && sinRed.porPagarCents <= 0) { showBlockedReason(CUENTA_EN_CERO_SIN_RED); return false }
             if (sinRed == null) {
                 showBlockedReason(when {
-                    saldo == null -> motivo
+                    saldo == null || trabajo?.rechazados != 0 -> motivo
                     saldo is SaldoSinRed.EnGris -> motivoGrisHonesto(session, saldo.motivo)
                     !vigente -> CUENTA_SE_ACTUALIZA
                     else -> CUENTA_COBRADA_AQUI
@@ -4185,6 +4289,8 @@ class TableOrderViewModel @Inject constructor(
         // D4 (mesas40): «Atendió» del ticket = el mesero dueño de la cuenta. Ronda 2 de Codex: si hay detalle de ESTA cuenta,
         // manda él, también cuando dice que no tiene mesero (asignación quitada); el nombre guardado sólo si falta el detalle.
         val meseroDeLaCuenta = if (checkDeLaSesion != null) checkDeLaSesion.waiter?.name?.takeIf { it.isNotBlank() } else session.meseroNombre
+        // hz:14c40593:D4: una cuenta separada sin red también es sólo efectivo y manda cuánto creía este aparato que debía.
+        val porLaCola = sinRed != null || session.isProvisional && tieneSeparacion
 
         if (totalCents <= 0) {
             val articulos = (checkDeLaSesion?.items?.sumOf { it.quantity } ?: 0) +
@@ -4207,7 +4313,7 @@ class TableOrderViewModel @Inject constructor(
                     // es equivalente: el producto salió del almacén y la
                     // cortesía tiene que quedar registrada como venta en $0.
                     tableSession.start(session.copy(mode = TableSession.Mode.PAYING, totalCents = 0, serviceChargeCents = 0,
-                        meseroNombre = meseroDeLaCuenta, cobroSinRed = sinRed != null))
+                        meseroNombre = meseroDeLaCuenta, cobroSinRed = porLaCola))
                     return true
                 }
             }
@@ -4216,7 +4322,7 @@ class TableOrderViewModel @Inject constructor(
 
         // D5 · B1/B2b: `cobroSinRed` se prende AQUÍ, antes de abrir el cobro: su efectivo va por la cola de mesas con `orderId`.
         tableSession.start(session.copy(mode = TableSession.Mode.PAYING, totalCents = totalCents, serviceChargeCents = cargoDeLaCuenta,
-            meseroNombre = meseroDeLaCuenta, cobroSinRed = sinRed != null))
+            meseroNombre = meseroDeLaCuenta, cobroSinRed = porLaCola))
         return true
     }
 

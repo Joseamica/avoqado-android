@@ -405,6 +405,21 @@ class H2H3TenderCaptureTest {
         assertEquals("una venta en el cajón, con la llave del cobro", CashDrawerRepository.idDeLaVentaEnEfectivo(cobro.id), ventasDelCajon().single().id)
     }
 
+    /** hz:14c40593:D4: la cuenta separada sin internet todavía no tiene id del SERVIDOR: cobra con su llave y manda lo que la tablet creía que debía. */
+    @Test fun `la cuenta separada sin internet cobra con su llave y dice cuánto debía`() = runTest {
+        coEvery { cashDrawerRepository.getOpenSession() } returns sesionLocal("drawer-A", openedAt = 1L)
+        tableSession.start(TableSession.Active("table-A", "5", null, "k1", "LOCAL", 1, 4000, TableSession.Mode.PAYING,
+            isProvisional = true, localOrderId = "k1", cobroSinRed = true))
+        open(orderId = "k1")
+        viewModel.processCashPayment(4500); finishCash()
+
+        val payload = Json.parseToJsonElement(intents.single().payloadJson).jsonObject
+        assertEquals("k1", payload["localOrderId"]?.jsonPrimitive?.content)
+        assertFalse(payload.containsKey("orderId"))
+        assertEquals(4000, payload.getValue("amountCents").jsonPrimitive.int)
+        assertEquals(4000, payload["expectedBalanceBeforeCents"]?.jsonPrimitive?.int)
+    }
+
     /** B1, lo más importante: sin la bandera, la mesa del servidor cobra EXACTAMENTE como hoy (por `/pay`; sin red, su apartado). */
     @Test fun `B1 sin la bandera la mesa del servidor cobra como hoy y no toca la cola de mesas`() = runTest {
         coEvery { cashDrawerRepository.getOpenSession() } returns sesionLocal("drawer-A", openedAt = 1L)

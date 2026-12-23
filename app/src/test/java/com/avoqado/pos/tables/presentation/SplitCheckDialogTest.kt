@@ -49,6 +49,15 @@ class SplitCheckDialogTest {
         assertEquals(listOf("i2", "i3"), separados)
     }
 
+    /** En las dos cuentas mientras la separación espera en la cola: «Mesa 4 - 2 · 3 personas · Por sincronizar». */
+    @Test fun `la barra de la cuenta dice que falta sincronizarla`() {
+        var espera by mutableStateOf(true)
+        compose.setContent { AvoqadoTheme { TableContextBar("Mesa 4 - 2", covers = 3, openedAt = null, onBack = {}, porSincronizar = espera) } }
+        seLee("3 personas · Por sincronizar")
+        espera = false
+        seLee("3 personas")
+    }
+
     @Test fun `el botón apagado dice por qué`() {
         hoja()
         seLee("Elige los productos que quieres separar.")

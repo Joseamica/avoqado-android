@@ -1,7 +1,6 @@
 package com.avoqado.pos.tables.presentation
 
 import androidx.lifecycle.viewModelScope
-import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.core.data.local.database.SyncIntentEntity.Companion.STATUS_ACKED
 import com.avoqado.pos.core.data.local.database.SyncIntentEntity.Companion.STATUS_REJECTED
 import com.avoqado.pos.core.data.network.ApiService
@@ -22,7 +21,6 @@ import com.avoqado.pos.tables.data.SplitOrderData
 import com.avoqado.pos.tables.data.SplitOrderRequest
 import com.avoqado.pos.tables.data.SplitOrderResponse
 import com.avoqado.pos.tables.data.TableServiceRepository
-import com.avoqado.pos.tables.data.TableSession
 import com.avoqado.pos.tables.data.UpdatedOrder
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -30,20 +28,16 @@ import java.net.SocketTimeoutException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.ResponseBody.Companion.toResponseBody
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Rule
 import org.junit.Test
 import retrofit2.HttpException
 import retrofit2.Response
@@ -53,81 +47,14 @@ import retrofit2.Response
  * su separación. Pantalla, repositorio y cola reales sobre la «Mesa 4» ([mesa4]).
  */
 @OptIn(ExperimentalCoroutinesApi::class)
-class SepararConLlaveTest {
-    private val tablet = TabletaDePrueba()
-    @get:Rule val main = MainDispatcherRule(tablet.hilo)
+class SepararConLlaveTest : ConTabletaDePrueba() {
     private val api = tablet.api
     private val espera = "Esta mesa tiene cambios sin sincronizar: espera a que se sincronicen."
     private val separacion = """{"orderId":"o1","itemRefs":[{"id":"i3"}],"newLocalOrderId":"k1"}"""
     private val deshacer = """{"orderId":"o1","sourceLocalOrderId":"k1","porCuenta":true,"deshacerSeparacion":true}"""
 
-    @After fun apagar() = tablet.apagar()
-
-    // MARK: - La mesa de cada prueba
-
-    /** El plano guardado y «Mesa 4» abierta: lo que hay siempre que se puede separar. */
-    private suspend fun abrirMesa4() {
-        tablet.repo.refresh(SUCURSAL).getOrThrow()
-        tablet.abrirMesa4()
-    }
-
-    /** «Mesa 4» abierta SIN red, como `TablesViewModel.openTableOffline`: su fila y su tarjeta del plano, juntas. */
-    private suspend fun abrirSinRed() {
-        tablet.plano = planoConMesa4(*emptyArray())
-        tablet.repo.refresh(SUCURSAL).getOrThrow()
-        tablet.conRed.value = false
-        val abierta = TableSession.Active("m4", "4", "Salón", "local-1", "LOCAL", 1, 0, TableSession.Mode.ORDERING, isProvisional = true, localOrderId = "local-1")
-        tablet.repo.markTableOccupiedLocally("m4", 2, SUCURSAL, abierta) { tarjeta ->
-            tablet.cola.enqueue(SUCURSAL, "OPEN_TABLE", json("""{"tableId":"m4","localOrderId":"local-1"}"""), tarjetaDelPlano = tarjeta)
-        }
-        tablet.abrir(abierta)
-    }
-
-    /** «Mesa 4» leída con red en la pantalla; con [sinRed], el internet se cae después. */
-    private suspend fun TestScope.mesa4EnPantalla(sinRed: Boolean = true, cuenta: OrderDetail = mesa4()): TableOrderViewModel {
-        tablet.cuentas["o1"] = cuenta
-        abrirMesa4()
-        val pantalla = tablet.pantalla()
-        pantalla.loadCheck()
-        esperarHasta("leer la cuenta") { pantalla.check.value != null && !pantalla.isLoadingCheck.value }
-        tablet.conRed.value = !sinRed
-        return pantalla
-    }
-
-    /** Toca «Separar» con [ids] elegidos y espera a que la hoja conteste: null = separada; si no, el motivo. */
-    private fun TestScope.separar(pantalla: TableOrderViewModel, vararg ids: String): String? {
-        val respuestas = mutableListOf<String?>()
-        pantalla.splitItems(ids.toList()) { respuestas += it }
-        esperarHasta("separar") { respuestas.isNotEmpty() && !pantalla.isLoadingCheck.value }
-        return respuestas.single()
-    }
-
-    /** Manda una ronda con estos importes libres y devuelve su llave. */
-    private fun TestScope.mandarRonda(pantalla: TableOrderViewModel, vararg productos: Pair<String, Int>): String {
-        var listo = false
-        productos.forEach { (nombre, cents) -> pantalla.addCustomAmount(nombre, cents) }
-        pantalla.sendRound { _, _ -> listo = true }
-        esperarHasta("mandar la ronda") { listo && !pantalla.isLoadingCheck.value }
-        return tablet.disco.filas.last { it.type == "ADD_ITEMS" }.id
-    }
-
-    private fun TestScope.verLaNueva(pantalla: TableOrderViewModel): String {
-        val nueva = cuentas().last()
-        assertNotNull(pantalla.switchToCheck(nueva))
-        esperarHasta("ver la cuenta nueva") { pantalla.check.value?.id == nueva.id }
-        return nueva.id
-    }
-
     private fun porSincronizar(llave: String) = OrderDetailItem(llave, null, "Café", 1, 35.0, 35.0)
-    /** La llave de la última cuenta separada. */
-    private fun nueva(): String = tablet.payload("SPLIT_ORDER").getValue("newLocalOrderId").jsonPrimitive.content
-    private fun cuentas() = tablet.repo.tables.value.single { it.id == "m4" }.openOrders
     private fun totalesDelPlano() = cuentas().map { it.id to it.total }
-    private fun TableOrderViewModel.renglones() = splittableItems.value.map { it.productName }
-
-    /** El acuse de una separación: la cuenta creada, con su id del SERVIDOR. */
-    private fun separacionSubida(payload: JsonObject) = SyncAck("", "ACKED", result = json(
-        """{"orderId":"o1","sourceVersion":4,"createdOrderId":"o2","createdOrderNumber":"1002","createdVersion":1,"newLocalOrderId":${payload["newLocalOrderId"]}}"""))
 
     /** Con red, el SERVIDOR acepta todo lo que se le manda en directo. */
     private fun elServidorAceptaTodo() {
@@ -490,7 +417,8 @@ class SepararConLlaveTest {
         val k = verLaNueva(pantalla)
         assertEquals(listOf("Pan", "Jugo"), pantalla.renglones())
         separar(pantalla, "sync:$ronda:2")
-        assertEquals(json("""{"localOrderId":"$k","itemRefs":[{"externalId":"sync:$ronda:2"}],"newLocalOrderId":"${nueva()}"}"""), tablet.payload("SPLIT_ORDER"))
+        assertEquals(json("""{"localOrderId":"$k","itemRefs":[{"externalId":"sync:$ronda:2"}],"newLocalOrderId":"${nueva()}",
+            "importeCents":4000,"restoCents":2000,"sinAjustes":true}"""), tablet.payload("SPLIT_ORDER"))
         assertEquals(listOf("Pan"), pantalla.renglones())
         assertEquals(listOf("local-1" to 0.0, k to 20.0, nueva() to 40.0), totalesDelPlano())
     }

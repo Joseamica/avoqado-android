@@ -16,6 +16,9 @@ internal const val CAMBIOS_SIN_SINCRONIZAR = "Esta mesa tiene cambios sin sincro
 /** hz:d8f737a3:D1: un rechazo no se sincroniza nunca: sale cuando un gerente lo marca resuelto. No se manda a esperar. */
 internal const val MESA_CAMBIO_RECHAZADO =
     "Esta mesa tiene un cambio que el servidor rechazó: un gerente lo resuelve en Operaciones por revisar antes de cobrarla."
+/** hz:14c40593:D4: se separó sin poder asegurar cuánto valía cada cuenta (el SERVIDOR no mandó sus partes, o ya tenía algo por subir). */
+internal const val SEPARADA_POR_CONFIRMAR =
+    "Esta cuenta se separó sin internet y falta confirmar su importe: cóbrala cuando vuelva la conexión."
 internal const val PRE_CUENTA_CON_RECHAZO =
     "Esta mesa tiene un cambio que el servidor rechazó: un gerente lo resuelve en Operaciones por revisar antes de imprimir la precuenta."
 internal const val PRE_CUENTA_CON_PENDIENTES = "Esta mesa tiene cambios sin sincronizar: la precuenta sale cuando se sincronicen."
@@ -102,26 +105,48 @@ internal sealed interface SaldoSinRed {
  * D5 · B2a (7b): el saldo de una mesa abierta SIN internet, leído de disco. Es el ÚNICO número con el que se cobra una mesa
  * provisional (se reinicie o no la app): el que se lleva en memoria no decide. Todo es de esta tablet: el servidor nunca la vio. Rondas del borrador cuya fila sigue en la cola, valoradas como al mandarlas
  * ([valorRondaSinRedComprobado]), y el efectivo que sigue en la cola. Lo que no se puede asegurar queda en gris con su razón.
+ *
+ * hz:14c40593:D4 · También dice lo que debe cada cuenta separada, del SERVIDOR o no, mientras su separación espera en la cola. La última
+ * fila que dice cuánto vale pone la base: la separación que creó la cuenta ([ids] trae su llave), lo que se llevó; una que salió de ella,
+ * lo que quedó; esa misma ya deshecha, las dos juntas; su apertura, $0. Sólo se le suman las rondas de después (las de antes ya van
+ * dentro) y sólo si nada de la cuenta se descuenta aparte. Y lo que se enseña ([aLaVistaCents]) tiene que sumar lo que se va a cobrar.
  */
-internal fun saldoDeMesaProvisional(rondas: Map<String, List<CartItem>>, filas: List<FilaDeLaOrden>): SaldoSinRed {
+internal fun saldoDeMesaProvisional(rondas: Map<String, List<CartItem>>, filas: List<FilaDeLaOrden>, ids: Set<String> = emptySet(),
+    aLaVistaCents: Int? = null): SaldoSinRed {
     val enCamino = setOf(SyncIntentEntity.STATUS_PENDING, SyncIntentEntity.STATUS_HELD)
     val tipos = setOf(SyncIntentTypes.OPEN_TABLE, SyncIntentTypes.ADD_ITEMS, SyncIntentTypes.PAY_CASH)
     filas.filter { it.estado == SyncIntentEntity.STATUS_REJECTED }.takeIf { it.isNotEmpty() }?.let { rechazadas ->
         return SaldoSinRed.EnGris(motivoDeRechazo(rechazadas.any { it.tipo == SyncIntentTypes.PAY_CASH }))
     }
-    // Dividir, juntar, mover, descuentos o cancelar: la cuenta ya no es la suma de lo que le registró esta tablet.
-    if (filas.any { it.estado !in enCamino || it.tipo !in tipos }) return SaldoSinRed.EnGris(CAMBIOS_SIN_SINCRONIZAR)
+    val separaciones = filas.filter { it.tipo == "SPLIT_ORDER" }.associateBy { it.cuentaSeparada }
+    // Un «Deshacer» sólo cuenta detrás de su separación y en la cuenta a la que regresa: si ésa ya subió, es un cambio más.
+    fun diceCuantoVale(f: FilaDeLaOrden) = f.tipo == "SPLIT_ORDER" || f.deshace != null && f.deshace !in ids && f.deshace in separaciones
+    // Dividir por puesto, juntar, mover, descuentos o cancelar: la cuenta ya no es la suma de lo que le registró esta tablet.
+    if (filas.any { it.estado !in enCamino || it.tipo !in tipos && !diceCuantoVale(it) }) return SaldoSinRed.EnGris(CAMBIOS_SIN_SINCRONIZAR)
+    val ultima = filas.filter(::diceCuantoVale).maxByOrNull { it.seq }
     // Sin su apertura en la cola, el servidor ya pudo conocerla (B2b): espera al internet.
-    if (filas.none { it.tipo == SyncIntentTypes.OPEN_TABLE }) return SaldoSinRed.EnGris(SALDO_NO_RECUPERADO)
-    val rondasEnCola = filas.filter { it.tipo == SyncIntentTypes.ADD_ITEMS }.map { it.id }.toSet()
+    if (ultima == null && filas.none { it.tipo == SyncIntentTypes.OPEN_TABLE }) return SaldoSinRed.EnGris(SALDO_NO_RECUPERADO)
+    val separacion = ultima?.deshace?.let { separaciones[it] } ?: ultima
+    val base = when {
+        separacion == null -> 0
+        separacion !== ultima -> separacion.restoCents?.let { resto -> separacion.importeCents?.let { resto + it } }
+        separacion.cuentaSeparada in ids -> separacion.importeCents
+        else -> separacion.restoCents
+    } ?: return SaldoSinRed.EnGris(SEPARADA_POR_CONFIRMAR)
+    val rondasEnCola = filas.filter { it.tipo == SyncIntentTypes.ADD_ITEMS }
+    val porSumar = rondasEnCola.filter { ultima == null || it.seq > ultima.seq }.map { it.id }
     // Una ronda en la cola sin su borrador no tiene precio que sumar.
-    if (!rondas.keys.containsAll(rondasEnCola)) return SaldoSinRed.EnGris(SALDO_NO_RECUPERADO)
+    if (!rondas.keys.containsAll(porSumar)) return SaldoSinRed.EnGris(SALDO_NO_RECUPERADO)
     // Un borrador sin fila (la app murió antes de encolarlo) se vuelve a encolar solo al abrir la cuenta (Codex r4 #3).
-    if (!rondasEnCola.containsAll(rondas.keys)) return SaldoSinRed.EnGris(CUENTA_SE_ACTUALIZA)
+    if (!rondasEnCola.map { it.id }.containsAll(rondas.keys)) return SaldoSinRed.EnGris(CUENTA_SE_ACTUALIZA)
+    // El SERVIDOR le aplica a la ronda el descuento y el servicio de la cuenta: aquí no se calculan.
+    if (porSumar.isNotEmpty() && separacion?.sinAjustes == false) return SaldoSinRed.EnGris(CAMBIOS_SIN_SINCRONIZAR)
     val cobros = filas.filter { it.tipo == SyncIntentTypes.PAY_CASH }
     return try {
-        SaldoSinRed.Conocido(
-            rondasCents = rondas.values.fold(0) { total, items -> Math.addExact(total, valorRondaSinRedComprobado(items)) },
+        val vale = porSumar.fold(base) { total, id -> Math.addExact(total, valorRondaSinRedComprobado(rondas.getValue(id))) }
+        if (ultima != null && aLaVistaCents != vale) SaldoSinRed.EnGris(CAMBIOS_SIN_SINCRONIZAR)
+        else SaldoSinRed.Conocido(
+            rondasCents = vale,
             cobradoCents = cobros.fold(0) { total, fila -> Math.addExact(total, requireNotNull(fila.importeCents).also { require(it >= 0) }) },
             hayCobro = cobros.isNotEmpty(),
         )
@@ -155,17 +180,21 @@ internal fun textoDeCuentaYaPagada(mesaEnElPlano: com.avoqado.pos.tables.data.Di
 /** B3 C7: una cuenta en $0 (cortesía total) sin internet. */
 internal const val CUENTA_EN_CERO_SIN_RED = "Esta cuenta está en \$0.00: ciérrala cuando vuelva la conexión."
 
+private fun sinInternet(que: String) = "Esta cuenta tiene $que: sin internet no se cobra aquí. Cóbrala cuando vuelva la conexión."
+
 /** (c) La cuenta es simple: sin abonos, sin descuento de cuenta, sin cargo por servicio, sin IVA aparte y abierta. Null = simple. */
-internal fun motivoCuentaNoSimple(d: com.avoqado.pos.tables.data.OrderDetail): String? {
-    fun sinInternet(que: String) = "Esta cuenta tiene $que: sin internet no se cobra aquí. Cóbrala cuando vuelva la conexión."
-    return when {
-        d.status in setOf("CANCELLED", "COMPLETED", "DELETED") || d.paymentStatus == "PAID" -> "Esta cuenta ya está cerrada en el servidor."
-        d.payments.isNotEmpty() || (d.cobrosConSaldo ?: 0) > 0 || (d.preBillBalance?.totalPaidCents ?: 0) != 0 || d.esCuentaDeTarjetas -> sinInternet("abonos")
-        d.discounts.isNotEmpty() || d.discountAmount != 0.0 -> sinInternet("descuento de cuenta")
-        d.serviceCharges.isNotEmpty() || d.serviceChargeAmount != 0.0 -> sinInternet("cargo por servicio")
-        d.addedTaxAmount != 0.0 -> sinInternet("IVA aparte")
-        else -> null
-    }
+internal fun motivoCuentaNoSimple(d: com.avoqado.pos.tables.data.OrderDetail): String? = motivoCerradaOConAbonos(d) ?: when {
+    d.discounts.isNotEmpty() || d.discountAmount != 0.0 -> sinInternet("descuento de cuenta")
+    d.serviceCharges.isNotEmpty() || d.serviceChargeAmount != 0.0 -> sinInternet("cargo por servicio")
+    d.addedTaxAmount != 0.0 -> sinInternet("IVA aparte")
+    else -> null
+}
+
+/** Null = abierta y sin un solo pago: lo único que se le pide a una cuenta para separarla con su importe (hz:14c40593:D4). */
+internal fun motivoCerradaOConAbonos(d: com.avoqado.pos.tables.data.OrderDetail): String? = when {
+    d.status in setOf("CANCELLED", "COMPLETED", "DELETED") || d.paymentStatus == "PAID" -> "Esta cuenta ya está cerrada en el servidor."
+    d.payments.isNotEmpty() || (d.cobrosConSaldo ?: 0) > 0 || (d.preBillBalance?.totalPaidCents ?: 0) != 0 || d.esCuentaDeTarjetas -> sinInternet("abonos")
+    else -> null
 }
 
 /**

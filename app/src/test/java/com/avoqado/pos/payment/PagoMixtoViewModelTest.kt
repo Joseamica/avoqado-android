@@ -4138,6 +4138,52 @@ class PagoMixtoViewModelTest {
         coVerify(exactly = 0) { mesas.getOrderDetail(any(), any()) }
     }
 
+    /** hz:14c40593:D4: «Pagar $158.40» abierto sin red con la separación en la cola. Hasta que sube, el SERVIDOR sigue contando los $247.50. */
+    private fun TestScope.cobroDeCuentaSeparadaSinRed(): PaymentFlowViewModel {
+        simularDiscoDePreparacion()
+        conectado.value = false
+        val vm = modelo()
+        abrir(vm, semilla = 15_840, detalle = cuenta(total = 24_750, falta = 24_750), cobroSinRed = true, prepararMedios = true)
+        runCurrent()
+        assertEquals(15_840, vm.estadoDeLaCuenta.value?.faltaCents)
+        return vm
+    }
+
+    @Test fun `al volver la red, la cuenta separada espera a que suba su separación antes de leerse`() = runTest {
+        var enLaCola = true
+        coEvery { colaDeMesas.separacionEnCamino("venue-1", "orden-1") } answers { enLaCola }
+        val vm = cobroDeCuentaSeparadaSinRed()
+
+        conectado.value = true
+        runCurrent()
+        coVerify(exactly = 0) { mesas.getOrderDetail(any(), any()) }
+
+        enLaCola = false
+        coEvery { mesas.getOrderDetail("venue-1", "orden-1") } returns Result.success(cuenta(total = 15_840, falta = 15_840))
+        advanceTimeBy(300)
+        runCurrent()
+        assertEquals(PaymentFlowState.SelectingPaymentMethod(15_840), vm.state.value)
+        assertEquals(15_840, vm.estadoDeLaCuenta.value?.faltaCents)
+    }
+
+    @Test fun `si la separación no sube o no se puede leer la cola, el cobro ofrece Reintentar y nunca la cuenta completa`() = runTest {
+        coEvery { colaDeMesas.separacionEnCamino("venue-1", "orden-1") } returns true
+        val vm = cobroDeCuentaSeparadaSinRed()
+        fun paso() = (vm.state.value as? PaymentFlowState.LeyendoLaCuenta)?.paso
+
+        conectado.value = true
+        advanceTimeBy(5_001)
+        runCurrent()
+        assertEquals(PaymentFlowState.LeyendoLaCuenta.Paso.REINTENTAR, paso())
+
+        coEvery { colaDeMesas.separacionEnCamino("venue-1", "orden-1") } throws IOException("disco")
+        vm.retry()
+        runCurrent()
+        assertEquals(PaymentFlowState.LeyendoLaCuenta.Paso.REINTENTAR, paso())
+        assertNull(vm.estadoDeLaCuenta.value)
+        coVerify(exactly = 0) { mesas.getOrderDetail(any(), any()) }
+    }
+
     @Test fun `P1 aviso de red aparece y se retira sin tocar dinero en el selector de mesa`() = runTest {
         val vm = modelo()
         abrir(vm)

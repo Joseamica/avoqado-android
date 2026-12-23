@@ -1,0 +1,490 @@
+package com.avoqado.pos.tables.presentation
+
+import androidx.lifecycle.viewModelScope
+import com.avoqado.pos.core.data.local.database.SyncIntentEntity.Companion.STATUS_REJECTED
+import com.avoqado.pos.core.data.sync.SyncAck
+import com.avoqado.pos.core.domain.printing.ComandaDispatcher
+import com.avoqado.pos.tables.data.Aplicado
+import com.avoqado.pos.tables.data.OrderDetail
+import com.avoqado.pos.tables.data.OrderDetailItem
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.slot
+import java.net.SocketTimeoutException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * hz:14c40593:D4 · Cuánto debe cada cuenta separada sin internet: lo que dice el botón, con cuánto se abre el cobro y cuándo no se ofrece
+ * ningún importe. Pantalla, repositorio y cola reales sobre la «Mesa 4» ([mesa4]): $247.50 = Tacos $118.80 + Refresco $39.60 + Pozole $89.10.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class SaldoDeCuentaSeparadaTest : ConTabletaDePrueba() {
+    private val faltaSuImporte = "Esta cuenta se separó sin internet y falta confirmar su importe: cóbrala cuando vuelva la conexión."
+    private val hayCambios = "Esta mesa tiene cambios sin sincronizar: cóbrala cuando se sincronicen."
+    private val sinConfirmar = "No se pudo confirmar el saldo de esta cuenta con el servidor. Revisa que haya internet y vuelve a intentarlo."
+    private val yaPagada = "Esta cuenta ya está pagada: falta subirla. Se sube sola cuando vuelva la conexión; no la cobres otra vez."
+    private val POSTRE = OrderDetailItem("i4", "p4", "Postre", 1, 50.0, 50.0, parteCents = 4950)
+
+    // MARK: - Lo que lee y lo que toca el MESERO
+
+    /** El botón de cobrar de la cuenta a la vista, con lo mismo que le da la pantalla. */
+    private fun TableOrderViewModel.boton() = textoDePagar(motivoCobradaAqui, conImporte = saldoDeMesaConocido &&
+        !cuentaSinNadaALaVista(cuentaCompletaAqui, check.value?.items.orEmpty().size, isLoadingCheck.value || hayMutacionEnVuelo), payableTotalCents)
+
+    private fun TestScope.dice(pantalla: TableOrderViewModel, texto: String) {
+        runCatching { esperarHasta("leer «$texto»") { pantalla.boton() == texto && !pantalla.isLoadingCheck.value } }
+        assertEquals(texto, pantalla.boton())
+    }
+
+    /** Toca «Pagar» y cobra en efectivo lo que abre. null = no abrió; la razón queda en el aviso. */
+    private suspend fun TestScope.cobrar(pantalla: TableOrderViewModel): Int? {
+        var abrio: Boolean? = null
+        pantalla.viewModelScope.launch { abrio = pantalla.preparePagar() }
+        esperarHasta("tocar Pagar") { abrio != null }
+        if (abrio == false) return null
+        val mesa = tablet.sesion.current()!!
+        assertTrue("su efectivo va por la cola de Mesas", mesa.cobroSinRed)
+        tablet.encolar("PAY_CASH", """{"${if (mesa.isProvisional) "localOrderId" else "orderId"}":"${mesa.orderId}","amountCents":${mesa.totalCents},"tipCents":0,"method":"CASH"}""")
+        pantalla.cerrarCobroDeMesa()
+        esperarHasta("cerrar el cobro") { !pantalla.isLoadingCheck.value }
+        return mesa.totalCents
+    }
+
+    /** «Pagar» no abre nada y dice [motivo], y el botón no enseña ningún importe. */
+    private suspend fun TestScope.enGris(pantalla: TableOrderViewModel, motivo: String) {
+        assertNull(cobrar(pantalla))
+        assertEquals(motivo, pantalla.blockedNotice.value)
+        esperarHasta("terminar de leer") { !pantalla.isLoadingCheck.value }
+        assertEquals("Pagar", pantalla.boton())
+    }
+
+    /** Separa [id] y contesta la llave de la cuenta nueva; la pantalla se queda en la original. */
+    private fun TestScope.separada(pantalla: TableOrderViewModel, vararg id: String): String { assertNull(separar(pantalla, *id)); return nueva() }
+
+    /** Sube la cola (null = la fila sigue esperando) hasta que quede como [cola], la app termine con las respuestas y la pantalla vuelva a leer. */
+    private fun TestScope.sube(pantalla: TableOrderViewModel, vararg cola: String, contesta: (tipo: String, payload: JsonObject) -> SyncAck?) {
+        val (lecturas, planos) = tablet.lecturas.get() to tablet.planos.get()
+        tablet.sincronizar(contesta)
+        esperarHasta("subir ${cola.toList()}") { tablet.enLaCola() == cola.toList() && tablet.planos.get() > planos &&
+            tablet.lecturas.get() > lecturas && !pantalla.isLoadingCheck.value }
+    }
+
+    /** «Deshacer» sin internet: su fila detrás de la separación, y lo que se había ido regresa a la original. */
+    private suspend fun TestScope.deshacer(pantalla: TableOrderViewModel, k: String) {
+        tablet.encolar("MERGE_ORDERS", """{"orderId":"o1","sourceLocalOrderId":"$k","porCuenta":true,"deshacerSeparacion":true}""")
+        tablet.borradores.cambiarSeparados(SUCURSAL, "o1") { it - k }
+        pantalla.loadCheck()
+        esperarHasta("volver a leer") { !pantalla.isLoadingCheck.value }
+    }
+
+    /** La «Mesa 4» sin descuento ni servicio: cada producto vale su precio. */
+    private fun sinAjustes() = mesa4(TACOS.copy(parteCents = 12000), REFRESCO.copy(parteCents = 4000), POZOLE.copy(parteCents = 9000), total = 250.0)
+        .copy(discountAmount = 0.0, discounts = emptyList(), serviceChargeAmount = 0.0, serviceCharges = emptyList())
+    private fun sinPartes() = mesa4(TACOS.copy(parteCents = null), REFRESCO.copy(parteCents = null), POZOLE.copy(parteCents = null))
+
+    // MARK: - Cada quien paga lo suyo
+
+    @Test fun `tres comensales sin internet pagan cada uno lo suyo y entre los tres suman la cuenta`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        val pagado = mutableListOf<Int?>()
+        for (producto in listOf("i3", "i2")) {
+            separada(pantalla, producto)
+            verLaNueva(pantalla)
+            pagado += cobrar(pantalla)
+            ver(pantalla, "o1")
+        }
+        pagado += cobrar(pantalla)
+        assertEquals(listOf(8910, 3960, 11880), pagado)
+        assertEquals(24750, pagado.sumOf { it!! })
+        assertEquals(listOf("SPLIT_ORDER", "PAY_CASH", "SPLIT_ORDER", "PAY_CASH", "PAY_CASH").map { "$it PENDING" }, tablet.enLaCola())
+    }
+
+    @Test fun `la separación guarda en la cola lo que se llevó la nueva y lo que quedó en la original`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        val k = separada(pantalla, "i3")
+        assertEquals(json("""{"orderId":"o1","itemRefs":[{"id":"i3"}],"newLocalOrderId":"$k","importeCents":8910,"restoCents":15840,"sinAjustes":false}"""),
+            tablet.payload("SPLIT_ORDER"))
+        dice(pantalla, "Pagar $158.40")
+        val k2 = separada(pantalla, "i2")
+        assertEquals(json("""{"orderId":"o1","itemRefs":[{"id":"i2"}],"newLocalOrderId":"$k2","importeCents":3960,"restoCents":11880,"sinAjustes":false}"""),
+            tablet.payload("SPLIT_ORDER"))
+        dice(pantalla, "Pagar $118.80")
+    }
+
+    @Test fun `la original cobrada por lo que le quedó dice Ya pagada, también al volver a abrir la app`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        separada(pantalla, "i2", "i3")
+        assertEquals(11880, cobrar(pantalla))
+        dice(pantalla, "Ya pagada")
+        assertNull(cobrar(pantalla))
+        assertEquals(yaPagada, pantalla.blockedNotice.value)
+
+        tablet.encender()
+        tablet.repo.hydrate(SUCURSAL)
+        tablet.abrirMesa4()
+        val otraVez = tablet.pantalla()
+        otraVez.loadCheck()
+        dice(otraVez, "Ya pagada")
+    }
+
+    @Test fun `una mesa abierta sin internet se separa y cada cuenta se cobra por lo suyo`() = runTest {
+        abrirSinRed()
+        val pantalla = tablet.pantalla()
+        pantalla.loadCheck()
+        val ronda = mandarRonda(pantalla, "Café" to 3500, "Cerveza" to 10000)
+        separada(pantalla, "sync:$ronda:1")
+        dice(pantalla, "Pagar $35.00")
+        mandarRonda(pantalla, "Pan" to 2000) // lo que se pide después de separar
+        dice(pantalla, "Pagar $55.00")
+        assertEquals(5500, cobrar(pantalla))
+        verLaNueva(pantalla)
+        dice(pantalla, "Pagar $100.00")
+        assertEquals(10000, cobrar(pantalla))
+        dice(pantalla, "Ya pagada")
+    }
+
+    // MARK: - Lo que se pide después de separar
+
+    @Test fun `sin descuentos, lo que la cuenta nueva pide después se suma a lo suyo`() = runTest {
+        val pantalla = mesa4EnPantalla(cuenta = sinAjustes())
+        separada(pantalla, "i2", "i3")
+        verLaNueva(pantalla)
+        dice(pantalla, "Pagar $130.00")
+        mandarRonda(pantalla, "Café" to 3500)
+        dice(pantalla, "Pagar $165.00")
+        assertEquals(16500, cobrar(pantalla))
+    }
+
+    /** El SERVIDOR le aplica a la cerveza el mismo 10 %: «Mesa 4 - 2» acaba en $227.70, no en $228.70. */
+    @Test fun `con descuento, lo que se pide después deja la cuenta en gris y el botón nunca lo suma`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        separada(pantalla, "i2", "i3")
+        val k = verLaNueva(pantalla)
+        dice(pantalla, "Pagar $128.70")
+        val k2 = separada(pantalla, "i2") // de la nueva sale otra, que hereda sus descuentos
+        dice(pantalla, "Pagar $89.10")
+        for ((cuenta, importe) in listOf(k to "$89.10", k2 to "$39.60", "o1" to "$118.80")) {
+            ver(pantalla, cuenta)
+            dice(pantalla, "Pagar $importe")
+            mandarRonda(pantalla, "Cerveza" to 10000)
+            enGris(pantalla, hayCambios)
+        }
+    }
+
+    // MARK: - Sin un importe seguro no se ofrece ninguno
+
+    @Test fun `sin el importe del SERVIDOR se separa igual y las cuentas esperan la conexión`() = runTest {
+        val pantalla = mesa4EnPantalla(cuenta = sinPartes())
+        val k = separada(pantalla, "i2", "i3")
+        assertEquals(json("""{"orderId":"o1","itemRefs":[{"id":"i2"},{"id":"i3"}],"newLocalOrderId":"$k"}"""), tablet.payload("SPLIT_ORDER"))
+        enGris(pantalla, faltaSuImporte)
+        verLaNueva(pantalla)
+        enGris(pantalla, faltaSuImporte)
+        separada(pantalla, "i2") // la que sale de una sin importe tampoco lo tiene
+        enGris(pantalla, faltaSuImporte)
+        verLaNueva(pantalla)
+        enGris(pantalla, faltaSuImporte)
+    }
+
+    @Test fun `con un cobro de la cuenta en otra cola se separa sin prometer importes`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        tablet.cobroEnOtraCola = true
+        separada(pantalla, "i2", "i3")
+        assertNull(tablet.payload("SPLIT_ORDER")["importeCents"])
+        enGris(pantalla, hayCambios)
+        tablet.cobroEnOtraCola = false // ya subió: tampoco se sabe cuánto quedó
+        enGris(pantalla, faltaSuImporte)
+    }
+
+    @Test fun `sin poder leer la otra cola se separa igual y sin prometer importes`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        tablet.cobroEnOtraCola = null
+        separada(pantalla, "i2", "i3")
+        assertNull(tablet.payload("SPLIT_ORDER")["importeCents"])
+        tablet.cobroEnOtraCola = false
+        enGris(pantalla, faltaSuImporte)
+    }
+
+    @Test fun `un cobro que entró a otra cola después de separar deja la original en gris`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        separada(pantalla, "i2", "i3")
+        dice(pantalla, "Pagar $118.80")
+        tablet.cobroEnOtraCola = true
+        enGris(pantalla, hayCambios)
+    }
+
+    @Test fun `sin poder leer la cola no se cobra ninguna de las dos`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        separada(pantalla, "i2", "i3")
+        dice(pantalla, "Pagar $118.80")
+        tablet.disco.ilegible = true
+        assertNull(cobrar(pantalla))
+        dice(pantalla, "Pagar")
+        verLaNueva(pantalla)
+        assertNull(cobrar(pantalla))
+        dice(pantalla, "Pagar")
+    }
+
+    @Test fun `sin una separación y sin el piloto todo sigue como hoy`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        pantalla.loadCheck()
+        dice(pantalla, "Pagar $247.50")
+        assertNull(cobrar(pantalla))
+        assertEquals(sinConfirmar, pantalla.blockedNotice.value)
+    }
+
+    // MARK: - Unas separaciones ya subieron y otras no
+
+    @Test fun `con la primera ya arriba y la segunda en la cola, la original cobra sólo lo que le queda`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        val pozole = separada(pantalla, "i3")
+        separada(pantalla, "i2")
+        tablet.cuentas.remove("o1") // la cuenta no se puede volver a leer
+        sube(pantalla, "SPLIT_ORDER ACKED", "SPLIT_ORDER PENDING") { _, payload ->
+            separacionSubida(payload).takeIf { payload["newLocalOrderId"]?.jsonPrimitive?.content == pozole }
+        }
+        assertEquals(listOf("Tacos"), pantalla.renglones())
+        dice(pantalla, "Pagar $118.80")
+        assertEquals(11880, cobrar(pantalla))
+    }
+
+    @Test fun `con todo arriba y la cuenta sin releer, la original espera su primera lectura`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        separada(pantalla, "i3")
+        tablet.cuentas.remove("o1")
+        sube(pantalla, "SPLIT_ORDER ACKED") { _, payload -> separacionSubida(payload) }
+        enGris(pantalla, sinConfirmar)
+        tablet.cuentas["o1"] = mesa4(TACOS, REFRESCO, total = 158.4, version = 4)
+        pantalla.loadCheck()
+        dice(pantalla, "Pagar $158.40")
+    }
+
+    @Test fun `cuando la separación ya subió, lo que debía mientras esperaba no regresa al botón`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        separada(pantalla, "i3")
+        dice(pantalla, "Pagar $158.40")
+        tablet.cuentas["o1"] = mesa4(TACOS, REFRESCO, POSTRE, total = 207.9, version = 5) // otro aparato le agregó un postre
+        sube(pantalla, "SPLIT_ORDER ACKED") { _, payload -> separacionSubida(payload) }
+        dice(pantalla, "Pagar $207.90")
+        coEvery { tablet.api.getOrderDetail(SUCURSAL, "o1") } coAnswers { awaitCancellation() } // el SERVIDOR deja de contestar
+        pantalla.loadCheck()
+        runCurrent()
+        assertEquals("Pagar", pantalla.boton())
+    }
+
+    @Test fun `si otro aparato agregó algo mientras la separación espera, no se cobra un importe incompleto`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        separada(pantalla, "i3")
+        dice(pantalla, "Pagar $158.40")
+        tablet.cuentas["o1"] = mesa4(TACOS, REFRESCO, POZOLE, POSTRE, total = 297.0, version = 4)
+        tablet.conRed.value = true
+        pantalla.loadCheck()
+        esperarHasta("leer el postre") { pantalla.renglones() == listOf("Tacos", "Refresco", "Postre") && !pantalla.isLoadingCheck.value }
+        enGris(pantalla, hayCambios)
+    }
+
+    /** Lo que #653 anota en la cola por cada separación directa ya está hecho y no trae importes. */
+    @Test fun `una separación ya hecha en línea no cambia lo que debe nadie`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        separada(pantalla, "i3")
+        tablet.cola.anotarHechoEnLinea(SUCURSAL, "SPLIT_ORDER", "o1")
+        assertEquals(listOf("SPLIT_ORDER PENDING", "SPLIT_ORDER ACKED"), tablet.enLaCola())
+        assertEquals(15840, cobrar(pantalla))
+        verLaNueva(pantalla)
+        assertEquals(8910, cobrar(pantalla))
+    }
+
+    // MARK: - Deshacer
+
+    @Test fun `separar y deshacer deja la cuenta como estaba, y se puede volver a separar`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        deshacer(pantalla, separada(pantalla, "i3"))
+        dice(pantalla, "Pagar $247.50")
+        separada(pantalla, "i2")
+        dice(pantalla, "Pagar $207.90")
+        assertEquals(20790, cobrar(pantalla))
+        verLaNueva(pantalla)
+        assertEquals(3960, cobrar(pantalla))
+    }
+
+    @Test fun `separar y deshacer sin internet, y la cuenta completa se cobra`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        deshacer(pantalla, separada(pantalla, "i3"))
+        assertEquals(24750, cobrar(pantalla))
+    }
+
+    @Test fun `deshacer la primera con la segunda en la cola no inventa un importe`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        val pozole = separada(pantalla, "i3")
+        separada(pantalla, "i2")
+        deshacer(pantalla, pozole)
+        enGris(pantalla, hayCambios)
+    }
+
+    @Test fun `con la separación ya arriba y su Deshacer en la cola, la original espera`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        deshacer(pantalla, separada(pantalla, "i3"))
+        tablet.cuentas.remove("o1")
+        sube(pantalla, "SPLIT_ORDER ACKED", "MERGE_ORDERS PENDING") { tipo, payload -> separacionSubida(payload).takeIf { tipo == "SPLIT_ORDER" } }
+        assertNull(cobrar(pantalla))
+        assertEquals(hayCambios, pantalla.blockedNotice.value)
+    }
+
+    @Test fun `la cuenta que se está deshaciendo no se cobra`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        deshacer(pantalla, separada(pantalla, "i3"))
+        verLaNueva(pantalla)
+        enGris(pantalla, hayCambios)
+    }
+
+    // MARK: - Rechazos
+
+    /** Regresaron los productos, pero la cuenta nueva ya se cobró aquí: cobrar la original completa sería cobrarlos dos veces. */
+    @Test fun `con la separación rechazada y el efectivo de la nueva en la cola, la original no se cobra ni recién leída`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        val k = separada(pantalla, "i2", "i3")
+        tablet.encolar("PAY_CASH", """{"localOrderId":"$k","amountCents":12870,"tipCents":0,"method":"CASH"}""")
+        sube(pantalla, "SPLIT_ORDER REJECTED", "PAY_CASH PENDING") { tipo, _ ->
+            SyncAck("", STATUS_REJECTED, errorCode = "ITEMS_NOT_RESOLVED", message = "No se pudo separar").takeIf { tipo == "SPLIT_ORDER" }
+        }
+        esperarHasta("leer la cuenta") { pantalla.chequeAlDia.value }
+        assertEquals(listOf("Tacos", "Refresco", "Pozole"), pantalla.renglones())
+        assertNull(cobrar(pantalla))
+        assertEquals("Esta mesa tiene un cambio que el servidor rechazó: un gerente lo resuelve en Operaciones por revisar antes de cobrarla.",
+            pantalla.blockedNotice.value)
+    }
+
+    // MARK: - La cocina no mueve dinero
+
+    @Test fun `liberar un tiempo antes y después de separar no cambia lo que debe cada quien`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        tablet.encolar("KDS_ITEM_PROGRESS", """{"orderId":"o1","orderItemIds":["i1"]}""")
+        separada(pantalla, "i3")
+        val rechazada = tablet.encolar("KDS_TICKET_MARK", """{"orderId":"o1"}""")
+        tablet.disco.resolve(rechazada, STATUS_REJECTED, "BUSINESS_RULE", "Ya se había entregado", null)
+        separada(pantalla, "i2")
+        tablet.encolar("KDS_ITEM_PROGRESS", """{"orderId":"o1","orderItemIds":["i2"]}""")
+        val pagado = cuentas().map { cuenta -> ver(pantalla, cuenta.id); cobrar(pantalla) }
+        assertEquals(listOf(11880, 8910, 3960), pagado)
+    }
+
+    @Test fun `con cocina por subir, cancelar la cuenta sigue saliendo detrás de ella`() = runTest {
+        abrirMesa4()
+        tablet.encolar("KDS_ITEM_PROGRESS", """{"orderId":"o1","orderItemIds":["i1"]}""")
+        assertEquals(Aplicado.AL_SINCRONIZAR, tablet.repo.cancelOrder(SUCURSAL, "o1", "Error").getOrThrow())
+        assertEquals(listOf("KDS_ITEM_PROGRESS PENDING", "CANCEL_ORDER PENDING"), tablet.enLaCola())
+    }
+
+    // MARK: - Con internet y la separación todavía en la cola
+
+    /** [enElServidor]: la separación sí llegó o no; la respuesta se perdió de las dos maneras. */
+    private fun conLaRespuestaPerdida(enElServidor: OrderDetail) = runTest {
+        val pantalla = mesa4EnPantalla(sinRed = false)
+        coEvery { tablet.api.splitOrder(SUCURSAL, "o1", any()) } answers { tablet.cuentas["o1"] = enElServidor; throw SocketTimeoutException() }
+        separada(pantalla, "i3")
+        esperarHasta("leer la cuenta al día") { pantalla.chequeAlDia.value && !pantalla.isLoadingCheck.value }
+        assertEquals(listOf("Tacos", "Refresco"), pantalla.renglones())
+        dice(pantalla, "Pagar $158.40")
+        assertEquals(15840, cobrar(pantalla))
+    }
+
+    @Test fun `la cuenta leída antes de que suba su separación dice y cobra sólo lo que le queda`() = conLaRespuestaPerdida(mesa4(version = 4))
+
+    @Test fun `si la separación sí llegó y se perdió la respuesta, el importe es el mismo`() =
+        conLaRespuestaPerdida(mesa4(TACOS, REFRESCO, total = 158.4, version = 4).copy(discountAmount = 16.0, serviceChargeAmount = 14.4))
+
+    /** Los $14.40 de servicio de esa cuenta ya van dentro de cada producto: «Cargo por servicio $22.50» era el de la mesa completa. */
+    @Test fun `el ticket de la original no repite el cargo por servicio de la mesa completa`() = runTest {
+        val pantalla = mesa4EnPantalla(sinRed = false)
+        coEvery { tablet.api.splitOrder(SUCURSAL, "o1", any()) } throws SocketTimeoutException()
+        separada(pantalla, "i3")
+        dice(pantalla, "Pagar $158.40")
+        var abrio: Boolean? = null
+        pantalla.viewModelScope.launch { abrio = pantalla.preparePagar() }
+        esperarHasta("tocar Pagar") { abrio != null }
+        assertEquals(listOf(true, 15840, 0), listOf(abrio, tablet.sesion.current()?.totalCents, tablet.sesion.current()?.serviceChargeCents))
+    }
+
+    @Test fun `Repetir y Marchar en la original no traen lo que ya se fue`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        separada(pantalla, "i2", "i3")
+        val pedidos = slot<List<ComandaDispatcher.Pedido>>()
+        every { tablet.cocina.despacharEnFondo(any(), any(), capture(pedidos), any(), any(), any(), any(), any()) } returns mockk(relaxed = true)
+        pantalla.marcharCourse(null)
+        assertEquals(listOf("Tacos"), pedidos.captured.flatMap { it.lines }.map { it.productName })
+        pantalla.repeatCourse(null)
+        assertEquals(listOf("Tacos"), pantalla.pending.value.map { it.item.name })
+    }
+
+    // MARK: - Tocar en cuanto se ve la cuenta
+
+    /** Abre la cuenta nueva y da [toque] mientras la tablet todavía lee cuánto debe; esa lectura termina primero. */
+    private fun TestScope.alAbrirLaNueva(pantalla: TableOrderViewModel, toque: () -> Unit) {
+        val (alAbrir, alTocar) = List(2) { CompletableDeferred<Unit>().also { tablet.puertas += it } }
+        verLaNueva(pantalla)
+        esperarHasta("empezar a leer cuánto debe") { tablet.puertas.size == 1 }
+        toque()
+        runCurrent()
+        alAbrir.complete(Unit)
+        esperarHasta("saber cuánto debe") { pantalla.saldoDeMesaConocido }
+        alTocar.complete(Unit)
+    }
+
+    @Test fun `Pagar en cuanto se ve la cuenta nueva la cobra, sin pedir que se intente otra vez`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        separada(pantalla, "i3")
+        var abrio: Boolean? = null
+        alAbrirLaNueva(pantalla) { pantalla.viewModelScope.launch { abrio = pantalla.preparePagar() } }
+        esperarHasta("tocar Pagar") { abrio != null }
+        assertNull(pantalla.blockedNotice.value)
+        assertEquals(8910, tablet.sesion.current()!!.takeIf { abrio == true }?.totalCents)
+    }
+
+    @Test fun `separar en cuanto se ve la cuenta nueva no pierde los importes`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        val k = separada(pantalla, "i2", "i3")
+        val respuestas = mutableListOf<String?>()
+        alAbrirLaNueva(pantalla) { pantalla.splitItems(listOf("i3")) { respuestas += it } }
+        esperarHasta("separar") { respuestas.isNotEmpty() }
+        assertEquals(json("""{"localOrderId":"$k","itemRefs":[{"id":"i3"}],"newLocalOrderId":"${nueva()}","importeCents":8910,"restoCents":3960,"sinAjustes":false}"""),
+            tablet.payload("SPLIT_ORDER"))
+    }
+
+    // MARK: - «Por sincronizar»
+
+    @Test fun `las dos cuentas dicen Por sincronizar hasta que su separación sube`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        assertFalse(pantalla.separacionPorSincronizar)
+        val k = separada(pantalla, "i2", "i3")
+        dice(pantalla, "Pagar $118.80")
+        assertTrue(pantalla.separacionPorSincronizar)
+        ver(pantalla, k)
+        assertTrue(pantalla.separacionPorSincronizar)
+
+        tablet.cuentas["o1"] = mesa4(TACOS, total = 118.8, version = 4)
+        tablet.cuentas["o2"] = mesa4(REFRESCO, POZOLE, total = 128.7, version = 1).copy(id = "o2", orderNumber = "1002")
+        sube(pantalla, "SPLIT_ORDER ACKED") { _, payload -> separacionSubida(payload) }
+        esperarHasta("leer la cuenta nueva del SERVIDOR") { pantalla.check.value?.id == "o2" && pantalla.chequeAlDia.value }
+        assertFalse(pantalla.separacionPorSincronizar)
+        dice(pantalla, "Pagar $128.70")
+        tablet.repo.refresh(SUCURSAL)
+        pantalla.switchToCheck(cuentas().first { it.id == "o1" })
+        esperarHasta("leer la original") { pantalla.check.value?.id == "o1" && pantalla.chequeAlDia.value }
+        assertFalse(pantalla.separacionPorSincronizar)
+        dice(pantalla, "Pagar $118.80")
+    }
+}

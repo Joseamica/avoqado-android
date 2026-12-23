@@ -23,7 +23,10 @@ import com.avoqado.pos.core.data.sync.SyncIntentsRequest
 import com.avoqado.pos.core.data.sync.SyncIntentsResponse
 import com.avoqado.pos.core.data.sync.SyncOutbox
 import com.avoqado.pos.core.data.sync.vincularCallFixtureQ16
+import com.avoqado.pos.core.domain.printing.ComandaDispatcher
 import com.avoqado.pos.core.util.ConnectivityMonitor
+import com.avoqado.pos.giftcards.data.CobrosLocalesDeLaCuenta
+import com.avoqado.pos.pos.data.ProductsRepository
 import com.avoqado.pos.printing.routing.PrintConfig
 import com.avoqado.pos.printing.routing.PrintConfigRepository
 import com.avoqado.pos.tables.data.AppliedOrderDiscount
@@ -48,7 +51,10 @@ import java.io.File
 import java.net.UnknownHostException
 import java.nio.file.Files
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -130,6 +136,8 @@ internal class DiscoDeLaTablet(resto: SyncIntentDao = mockk(relaxed = true)) : S
     override suspend fun insertWithNextSeqTransactionQ16(entity: SyncIntentEntity): Long = enUnaTransaccion { super<SyncIntentDao>.insertWithNextSeqTransactionQ16(entity) }
     override suspend fun insertWithNextSeqYTarjeta(entity: SyncIntentEntity, tarjeta: CachedPayloadEntity): Long =
         enUnaTransaccion { super<SyncIntentDao>.insertWithNextSeqYTarjeta(entity, tarjeta) }
+    override suspend fun insertPreparationWithNextSeq(entity: SyncIntentEntity, snapshots: List<CachedPayloadEntity>): Long =
+        enUnaTransaccion { super<SyncIntentDao>.insertPreparationWithNextSeq(entity, snapshots) }
     override suspend fun savePreparationSnapshots(snapshots: List<CachedPayloadEntity>) {
         if (muereAlGuardarLaTarjeta) error("El disco se llenó")
         snapshots.forEach { guardado[it.cacheKey] = it }
@@ -155,7 +163,7 @@ internal class DiscoDeLaTablet(resto: SyncIntentDao = mockk(relaxed = true)) : S
     override suspend fun sinResolver(venueId: String): List<IntentSinResolver> { leer()
         return de(venueId, STATUS_PENDING, STATUS_HELD, STATUS_REJECTED).map { IntentSinResolver(it.type, it.status, it.payloadJson) } }
     override suspend fun filasSinResolver(venueId: String): List<FilaSinResolver> { leer()
-        return de(venueId, STATUS_PENDING, STATUS_HELD, STATUS_REJECTED).map { FilaSinResolver(it.id, it.type, it.status, it.payloadJson, it.q15Reason) } }
+        return de(venueId, STATUS_PENDING, STATUS_HELD, STATUS_REJECTED).map { FilaSinResolver(it.id, it.type, it.status, it.payloadJson, it.q15Reason, it.seq) } }
     override suspend fun filasDesde(venueId: String, desde: Long): List<FilaConSecuencia> { leer()
         return filas.filter { it.venueId == venueId && (it.seq > desde || it.status in setOf(STATUS_PENDING, STATUS_HELD, STATUS_REJECTED)) }
             .map { FilaConSecuencia(it.id, it.type, it.status, it.seq, it.payloadJson) } }
@@ -209,12 +217,24 @@ internal class TabletaDePrueba {
     val api = mockk<ApiService>()
     /** Lo que el SERVIDOR contesta al leer cada cuenta y el plano (con red). */
     val cuentas = ConcurrentHashMap<String, OrderDetail>()
+    /** Cuántas veces se le pidió una cuenta al SERVIDOR. */
+    val lecturas = AtomicInteger()
+    /** Cuántas veces se pidió el plano: es lo último que hace la app con cada respuesta de la cola. */
+    val planos = AtomicInteger()
     @Volatile var plano: List<DiningTable> = planoConMesa4()
     /** Uno solo para la pantalla, el repositorio y la cola, como en la app: la cola revisa que quien guarda siga siendo quien está. */
     val storage = coloresDeMesaEnMemoria()
     private val red = mockk<ConnectivityMonitor>(relaxed = true)
     private val cajon = mockk<CashDrawerRepository>(relaxed = true)
     private val contexto = mockk<Context>(relaxed = true)
+    private val catalogo = mockk<ProductsRepository>(relaxed = true)
+    private val cobrosLocales = mockk<CobrosLocalesDeLaCuenta>()
+    /** Un cobro de la cuenta espera en OTRA cola (cobros, tarjeta o tarjeta de regalo); null = esa cola no se puede leer. */
+    @Volatile var cobroEnOtraCola: Boolean? = false
+    /** Lo que tarda esa cola: cada lectura de la cuenta a la vista toma la primera puerta y espera a que la prueba la abra. */
+    val puertas = ConcurrentLinkedQueue<CompletableDeferred<Unit>>()
+    /** Quien imprime en cocina: lo que manda «¡MARCHAR!». */
+    val cocina = mockk<ComandaDispatcher>(relaxed = true)
     private val trabajos = mutableListOf<Job>()
     private val colas = mutableListOf<SyncOutbox>()
     private val pantallas = mutableListOf<TableOrderViewModel>()
@@ -237,11 +257,16 @@ internal class TabletaDePrueba {
         every { red.isConnected } returns conRed
         every { red.isServerReachable } returns conRed
         every { red.sinRespuesta } returns MutableStateFlow(false)
+        every { catalogo.getProduct(any()) } returns null
+        coEvery { cobrosLocales.hayPendiente(any(), any(), any(), any()) } coAnswers {
+            if (secondArg<String>() == sesion.current()?.orderId) puertas.poll()?.await()
+            cobroEnOtraCola ?: error("El disco no se puede leer")
+        }
         coEvery { cajon.sincronizarCajonPrimero() } returns true
         coEvery { cajon.cajasQueEsperanSuApertura() } returns emptySet()
-        coEvery { api.getOrderDetail(SUCURSAL, any()) } answers { val cual = secondArg<String>(); enLinea { OrderDetailResponse(order = cuentas[cual]) } }
+        coEvery { api.getOrderDetail(SUCURSAL, any()) } answers { val cual = secondArg<String>(); lecturas.incrementAndGet(); enLinea { OrderDetailResponse(order = cuentas[cual]) } }
         coEvery { api.getOrderDetailEnSegundoPlano(SUCURSAL, any()) } answers { val cual = secondArg<String>(); enLinea { OrderDetailResponse(order = cuentas[cual]) } }
-        coEvery { api.getTables(SUCURSAL) } answers { enLinea { TablesResponse(data = plano) } }
+        coEvery { api.getTables(SUCURSAL) } answers { planos.incrementAndGet(); enLinea { TablesResponse(data = plano) } }
         // Lo que el MESERO hace sin red no llega; con red, cada prueba dice qué contesta el SERVIDOR.
         coEvery { api.splitOrder(SUCURSAL, any(), any()) } answers { enLinea { error("La prueba no dijo qué contesta el SERVIDOR al separar") } }
         coEvery { api.addOrderItems(SUCURSAL, any(), any()) } answers { enLinea { error("La prueba no dijo qué contesta el SERVIDOR a la ronda") } }
@@ -271,14 +296,18 @@ internal class TabletaDePrueba {
     fun pantalla(): TableOrderViewModel {
         val impresion = mockk<PrintConfigRepository>(relaxed = true)
         every { impresion.getCurrentConfig() } returns PrintConfig()
-        return TableOrderViewModel(repo, sesion, impresion, mockk(relaxed = true), mockk(relaxed = true), storage, cola, mockk(relaxed = true),
-            red, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), draftStore = borradores).also { pantallas += it }
+        return TableOrderViewModel(repo, sesion, impresion, mockk(relaxed = true), mockk(relaxed = true), storage, cola, catalogo,
+            red, mockk(relaxed = true), cocina, mockk(relaxed = true), draftStore = borradores, cobrosLocales = cobrosLocales).also { pantallas += it }
     }
 
     // MARK: La cola
 
-    suspend fun encolar(tipo: String, payload: String, id: String = "$tipo-${disco.filas.size}", retenido: Boolean = false): String =
-        cola.enqueue(SUCURSAL, tipo, json(payload), id = id, retenido = retenido)
+    suspend fun encolar(tipo: String, payload: String, id: String = "$tipo-${disco.filas.size}", retenido: Boolean = false): String {
+        // «Liberar» un tiempo guarda su avance de cocina en la misma escritura, a nombre de quien lo tocó.
+        val avance = if (tipo == "KDS_ITEM_PROGRESS") listOf(CachedPayloadEntity("preparation:$SUCURSAL:$id", SUCURSAL, "{}", 1L)) else null
+        return cola.enqueue(SUCURSAL, tipo, json(payload), id = id, retenido = retenido, preparationSnapshots = avance,
+            expectedActorStaffId = avance?.let { storage.userId })
+    }
 
     /** La cola sube de verdad y el SERVIDOR contesta cada fila con [contesta]; con null la deja esperando (RETRY). */
     fun sincronizar(contesta: (tipo: String, payload: JsonObject) -> SyncAck?) {

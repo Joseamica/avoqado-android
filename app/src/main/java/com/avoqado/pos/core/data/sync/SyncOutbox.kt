@@ -33,7 +33,6 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import java.util.UUID
 import javax.inject.Inject
@@ -48,7 +47,7 @@ data class TrabajoSinResolver(val intents: Int, val rechazados: Int, val tipos: 
     val enCamino: Int get() = intents - rechazados
 }
 
-/** D5 · B2a: una fila sin resolver de la cola que toca la orden. `importeCents` sólo en el efectivo. B2b: `seq` (0 = no se leyó). */
+/** D5 · B2a: una fila sin resolver de la cola que toca la orden. `importeCents`: en el efectivo y en una separación. B2b: `seq` (0 = no se leyó). */
 data class FilaDeLaOrden(
     val id: String,
     val tipo: String,
@@ -56,8 +55,14 @@ data class FilaDeLaOrden(
     val importeCents: Int?,
     val seq: Long = 0,
     val requiereRevision: Boolean = false,
-    /** hz:14c40593:D4: en un `SPLIT_ORDER`, la llave de la cuenta que se separó. */
+    /** hz:14c40593:D4: en un `SPLIT_ORDER`, la llave de la cuenta que se separó, que se llevó [importeCents]. */
     val cuentaSeparada: String? = null,
+    /** Lo que dejó en la de origen. Sin los dos importes, al separar no se supo cuánto valía cada una. */
+    val restoCents: Int? = null,
+    /** Sin descuentos, servicio ni IVA aparte al separar: lo que se pida después vale su precio en las dos cuentas. */
+    val sinAjustes: Boolean = false,
+    /** En un «Deshacer» (`MERGE_ORDERS`), la llave de la cuenta que regresa. */
+    val deshace: String? = null,
 )
 
 /**
@@ -1010,8 +1015,8 @@ class SyncOutbox @Inject constructor(
         val filas = dao.filasSinResolver(venueId)
         val expanded = conAlias(venueId, ids, filas.map { it.payloadJson })
         filas.filter { !it.type.noPesaEnLaCuenta() && tocaLaOrden(it.payloadJson, expanded) }.map {
-            FilaDeLaOrden(it.id, it.type, it.status, if (it.type == TIPO_PAGO_EN_EFECTIVO) importeDelEfectivo(it.payloadJson) else null,
-                requiereRevision = it.q15Reason != null, cuentaSeparada = if (it.type == "SPLIT_ORDER") cuentaSeparada(it.payloadJson) else null)
+            FilaDeLaOrden(it.id, it.type, it.status, if (it.type == TIPO_PAGO_EN_EFECTIVO) importeDelEfectivo(it.payloadJson) else null, it.seq,
+                requiereRevision = it.q15Reason != null).conLoSeparado(it.payloadJson)
         }
     }
 
@@ -1148,8 +1153,16 @@ class SyncOutbox @Inject constructor(
         private fun esSeparacion(tipo: String, payloadJson: String): Boolean = tipo == "SPLIT_ORDER" || tipo == "MERGE_ORDERS" &&
             runCatching { (Json.parseToJsonElement(payloadJson) as JsonObject)["deshacerSeparacion"] == JsonPrimitive(true) }.getOrDefault(true)
 
-        private fun cuentaSeparada(payloadJson: String): String? =
-            runCatching { ((Json.parseToJsonElement(payloadJson) as JsonObject)["newLocalOrderId"] as? JsonPrimitive)?.contentOrNull }.getOrNull()
+        /** hz:14c40593:D4: lo que una separación, o su «Deshacer», dice de la cuenta. Lo que falta o no se entiende es null, nunca cero. */
+        private fun FilaDeLaOrden.conLoSeparado(payloadJson: String): FilaDeLaOrden {
+            if (tipo != "SPLIT_ORDER" && tipo != "MERGE_ORDERS") return this
+            val datos = runCatching { Json.parseToJsonElement(payloadJson) as JsonObject }.getOrNull() ?: return this
+            fun texto(campo: String) = (datos[campo] as? JsonPrimitive)?.takeIf { it.isString }?.content
+            fun cents(campo: String) = (datos[campo] as? JsonPrimitive)?.takeUnless { it.isString }?.content?.toIntOrNull()?.takeIf { it >= 0 }
+            return copy(cuentaSeparada = texto("newLocalOrderId"), importeCents = cents("importeCents"), restoCents = cents("restoCents"),
+                sinAjustes = datos["sinAjustes"] == JsonPrimitive(true),
+                deshace = texto("sourceLocalOrderId").takeIf { datos["deshacerSeparacion"] == JsonPrimitive(true) })
+        }
 
         /**
          * hz:fa553db3:D1: las marcas de cocina («Liberar» un tiempo) nombran la cuenta pero no cambian lo que se debe. Contaban como

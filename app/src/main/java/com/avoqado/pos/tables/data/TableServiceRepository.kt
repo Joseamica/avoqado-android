@@ -28,6 +28,10 @@ data class DetallesGuardados(val aplicado: Aplicado, val descuentosQuitados: Lis
 
 /** hz:14c40593:D4: cómo quedó separar y, si el SERVIDOR ya la hizo, la cuenta que nació (en la cola nace con la llave que se mandó). */
 data class Separada(val aplicado: Aplicado, val creada: CuentaSeparada? = null)
+
+/** hz:14c40593:D4: lo que se llevó la cuenta nueva y lo que dejó en la original, según lo que se veía al separar (centavos). */
+data class ImportesAlSeparar(val importeCents: Int, val restoCents: Int, val sinAjustes: Boolean)
+
 /**
  * Cobrada en el servidor: no se reabre (otro cobro es venta nueva). Cancelada o borrada NO cuentan: un abono cobrado sin red
  * que llega tarde la reabre (avoqado-server `estadoAlRecibirDinero`, `services/shared/orderBalance.ts`; Codex r7).
@@ -1209,7 +1213,8 @@ class TableServiceRepository @Inject constructor(
      * cobro posterior sobre ella aterriza ahí y no en la original (igual que abrir mesa). Si la original tiene trabajo en la cola, va
      * detrás de él ([envioDe], como [mergeOrders]).
      */
-    suspend fun splitOrder(venueId: String, orderId: String, renglones: List<OrderDetailItem>, newLocalOrderId: String): Result<Separada> {
+    suspend fun splitOrder(venueId: String, orderId: String, renglones: List<OrderDetailItem>, newLocalOrderId: String,
+        importes: ImportesAlSeparar? = null): Result<Separada> {
         val itemIds = renglones.map { it.id }
         val origen = envioDe(venueId, orderId)
         return runCatching {
@@ -1230,6 +1235,12 @@ class TableServiceRepository @Inject constructor(
                 }
             })
             put("newLocalOrderId", kotlinx.serialization.json.JsonPrimitive(newLocalOrderId))
+            // Sólo los lee este aparato (`saldoDeMesaProvisional`): el SERVIDOR valora él mismo lo que se separa.
+            importes?.let {
+                put("importeCents", kotlinx.serialization.json.JsonPrimitive(it.importeCents))
+                put("restoCents", kotlinx.serialization.json.JsonPrimitive(it.restoCents))
+                put("sinAjustes", kotlinx.serialization.json.JsonPrimitive(it.sinAjustes))
+            }
         }.onFailure { Log.e(TAG, "❌ splitOrder failed: ${it.message}") }
     }
 

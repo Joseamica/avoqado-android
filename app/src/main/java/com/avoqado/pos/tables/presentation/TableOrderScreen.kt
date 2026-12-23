@@ -585,6 +585,7 @@ fun TableOrderScreen(
                     checkIndex = floorTable?.openOrders?.indexOfFirst { it.id in idsDeLaCuenta }?.takeIf { it >= 0 },
                     checkCount = floorTable?.openOrders?.size ?: 0,
                     onSwitchCheck = { showCheckSwitcher = true },
+                    porSincronizar = viewModel.separacionPorSincronizar,
                 )
                 if (readOnlyCheck) {
                     ReadOnlyOwnershipBanner(ownerName = lockOwnerName, puedeCobrar = !readOnlyForPayment)
@@ -1728,7 +1729,7 @@ fun TableOrderScreen(
 // MARK: - Context bar
 
 @Composable
-private fun TableContextBar(
+internal fun TableContextBar(
     label: String,
     covers: Int?,
     openedAt: String?,
@@ -1736,6 +1737,7 @@ private fun TableContextBar(
     checkIndex: Int? = null,
     checkCount: Int = 0,
     onSwitchCheck: () -> Unit = {},
+    porSincronizar: Boolean = false,
 ) {
     val nowMs by produceState(initialValue = System.currentTimeMillis()) {
         while (true) {
@@ -1765,6 +1767,7 @@ private fun TableContextBar(
             val parts = buildList {
                 covers?.let { add("$it persona${if (it == 1) "" else "s"}") }
                 elapsedSince(openedAt, nowMs)?.let { add(it) }
+                if (porSincronizar) add("Por sincronizar")
             }
             if (parts.isNotEmpty()) {
                 Text(
@@ -2068,12 +2071,8 @@ internal fun TableCheckPanel(
                     modifier = Modifier.weight(0.5f),
                 ) {
                     PrimaryButton(
-                        text = when {
-                            motivoCobradaAqui != null -> "Ya pagada"
-                            saldoDeMesaConocido && !cuentaSinNadaALaVista(cuentaCompletaAqui, sentItems.size, cargandoCuenta) ->
-                                "Pagar ${centsDisplay(subtotalCents)}"
-                            else -> "Pagar"
-                        },
+                        text = textoDePagar(motivoCobradaAqui,
+                            conImporte = saldoDeMesaConocido && !cuentaSinNadaALaVista(cuentaCompletaAqui, sentItems.size, cargandoCuenta), subtotalCents),
                         onClick = onPagar,
                         enabled = motivoParaNoPagar == null,
                         modifier = Modifier.fillMaxWidth(),
@@ -2087,6 +2086,13 @@ internal fun TableCheckPanel(
             }
         }
     }
+}
+
+/** Lo que dice el botón de cobrar de la cuenta. Sin un importe seguro, nunca enseña uno. PURA. */
+internal fun textoDePagar(motivoCobradaAqui: String?, conImporte: Boolean, porPagarCents: Int): String = when {
+    motivoCobradaAqui != null -> "Ya pagada"
+    conImporte -> "Pagar ${centsDisplay(porPagarCents)}"
+    else -> "Pagar"
 }
 
 /** D3 (11-nov) y A2 (16-nov): la cuenta no se pudo leer y aquí no se ve nada de ella: ni su total ni lo que ya tiene. PURA. */

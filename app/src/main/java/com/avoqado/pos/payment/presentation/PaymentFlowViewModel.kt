@@ -3719,7 +3719,19 @@ class PaymentFlowViewModel @Inject constructor(
 
     /** La cuenta como se va a cobrar: TODA relectura de esta pantalla pasa por aquí (Codex r5 #1 y #2). */
     private suspend fun leerCuentaACobrar(apertura: AperturaMixta): EstadoDeLaCuenta? =
-        tableServiceRepository?.leerCuenta(apertura.venueId, apertura.orderId)?.conLoRechazado(apertura.venueId)
+        if (!subioSuSeparacion(apertura)) null
+        else tableServiceRepository?.leerCuenta(apertura.venueId, apertura.orderId)?.conLoRechazado(apertura.venueId)
+
+    /**
+     * hz:14c40593:D4: hasta que sube su separación, el SERVIDOR sigue contando lo que ya se fue a la otra cuenta. Al volver la red la cola la
+     * sube sola: se le dan 5 s. Si no subió, o no se pudo leer la cola, no hay lectura y la pantalla ofrece «Reintentar».
+     */
+    private suspend fun subioSuSeparacion(apertura: AperturaMixta): Boolean = try {
+        kotlinx.coroutines.withTimeoutOrNull(5_000) {
+            while (syncOutbox.separacionEnCamino(apertura.venueId, apertura.orderId)) delay(250)
+            true
+        } == true
+    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { false }
 
     val pagoMixtoDisponible: StateFlow<Boolean> by lazy {
         combine(estadoDeLaCuenta, sinRedEnElCobro) { cuenta, sinRed ->
@@ -8075,8 +8087,8 @@ class PaymentFlowViewModel @Inject constructor(
                     com.avoqado.pos.core.data.sync.SyncIntentTypes.PAY_CASH,
                     kotlinx.serialization.json.buildJsonObject {
                         // D5 · B1: la mesa del servidor cobrada por la cola de mesas lleva su id real; la provisional, su UUID local.
-                        val conIdDelServidor = mesaCapturada?.mesa?.let { it.cobroSinRed && !it.isProvisional } == true
-                        put(if (conIdDelServidor) "orderId" else "localOrderId", kotlinx.serialization.json.JsonPrimitive(orderId))
+                        val porLaCola = mesaCapturada?.mesa?.takeIf { it.cobroSinRed }
+                        put(if (porLaCola?.isProvisional == false) "orderId" else "localOrderId", kotlinx.serialization.json.JsonPrimitive(orderId))
                         put("amountCents", kotlinx.serialization.json.JsonPrimitive(subtotal))
                         put("tipCents", kotlinx.serialization.json.JsonPrimitive(tipCapturado))
                         // Sin esto, un cobro con terminal ajena hecho sin red
@@ -8093,8 +8105,9 @@ class PaymentFlowViewModel @Inject constructor(
                         // Varias cajas (hz:de3ca3e4:D1, vc-r1 #8): la caja del APARATO con la que empezó este cobro, en SU intento.
                         cajaDelAparato?.let { put("cajaDelCobro", kotlinx.serialization.json.JsonPrimitive(it)) }
                         // D5 · B2b (piloto): lo que la tablet creía que debía la cuenta ANTES de este cobro. Si el SERVIDOR tiene otro
-                        // saldo deja `COBRO_SIN_RED_CON_DIFERENCIA` en la bitácora (no cambia ni rechaza el cobro). La provisional no lo manda.
-                        if (conIdDelServidor) mesaCapturada?.mesa?.takeIf { it.orderId == orderId && it.totalCents >= 0 }
+                        // saldo deja `COBRO_SIN_RED_CON_DIFERENCIA` en la bitácora (no cambia ni rechaza el cobro). La provisional no lo manda,
+                        // salvo la que se separó sin red (hz:14c40593:D4): su importe es la parte que se calculó al separarla.
+                        porLaCola?.takeIf { it.orderId == orderId && it.totalCents >= 0 }
                             ?.let { put("expectedBalanceBeforeCents", kotlinx.serialization.json.JsonPrimitive(it.totalCents)) }
                         // Redondeo de efectivo: el ajuste y su modo viajan en el intento (guardado ANTES de la red); el replay manda éstos.
                         if (redondeoCents != 0 && modoDeRedondeo != null) {
