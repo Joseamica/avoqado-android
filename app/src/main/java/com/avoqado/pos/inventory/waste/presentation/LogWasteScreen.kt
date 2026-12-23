@@ -116,7 +116,8 @@ fun LogWasteScreen(
             if (estado.bloqueadaPorPlan) {
                 AvisoDePlan(plan = viewModel.planDeMerma, onActualizar = { viewModel.alAbrir() })
             }
-            if (estado.sinRed) {
+            // Si «Confirmar» contestó esto mismo, se lee una sola vez: abajo, en rojo.
+            if (estado.sinRed && estado.error != viewModel.renglonSinRed) {
                 TextoSecundario(viewModel.renglonSinRed)
             }
             estado.error?.let { error ->

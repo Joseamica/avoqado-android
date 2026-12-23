@@ -1,9 +1,11 @@
 package com.avoqado.pos.inventory.waste
 
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.avoqado.pos.inventory.waste.data.WasteCatalogEntity
@@ -103,5 +105,13 @@ class LogWasteConPinPantallaTest {
         captura.value = EstadoDeCaptura()
         rule.waitForIdle()
         rule.onNodeWithText(TextosMerma.HISTORIAL).assertExists()
+    }
+
+    /** En tableta, 22-dic: la segunda merma sin red decía «Necesitas conexión para pedir autorización» dos veces, en gris y en rojo. */
+    @Test
+    fun `sin red, si Confirmar contesta lo mismo que el renglon se lee una sola vez`() {
+        captura.value = EstadoDeCaptura(sinRed = true, error = "lo que diga la regla")
+        pintar(apertura = 1)
+        rule.onAllNodesWithText("lo que diga la regla").assertCountEquals(1)
     }
 }
