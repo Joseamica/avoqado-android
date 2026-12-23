@@ -12,6 +12,8 @@
 - **Al separar una cuenta, la propina que se había elegido ya no se queda en la original (ANDROID y WINDOWS, hz:14c40593:D4).** Era de la cuenta
   completa y volvía a salir puesta al cobrar lo que quedó. Ahora cada cobro pregunta la suya, también al deshacer la separación y sin
   internet. Si no se separa, la propina elegida sigue ahí. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **En el plano, una mesa chica con varias cuentas ya dice «6 cuentas» completo (ANDROID y WINDOWS, hz:14c40593:D4).** Se leía sólo «6», pegado a
+  la orilla. La letra se achica nada más donde no cabe. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **En la lista de mesas, una mesa con varias cuentas dice cuántas tiene (ANDROID y WINDOWS, hz:14c40593:D4).** Decía el importe de una sola,
   como si fuera lo que debe la mesa. Ahora dice «2 cuentas · 0:17», como el plano. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Un cobro en efectivo que empezó sin internet ya no truena si la red vuelve con él abierto (ANDROID y WINDOWS, hz:14c40593:D4).** En una
