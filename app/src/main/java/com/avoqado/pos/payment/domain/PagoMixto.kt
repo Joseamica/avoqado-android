@@ -43,10 +43,31 @@ data class EstadoDeLaCuenta(
     val cuentasUnidas: List<String> = emptyList(),
     /** hz:b7db38c8:D2: el SERVIDOR le rechazó a este aparato algo de una cuenta unida y nadie lo ha revisado: no se cobra (el aviso). */
     val rechazoDeUnida: String? = null,
+    /** hz:c17d3715:D2: lo que lleva de [renglones] a [baseDeLaCuentaCents] (descuentos, cargo por servicio, IVA aparte), sólo para mostrarlo. */
+    val ajustes: List<AjusteDeLaCuenta> = emptyList(),
 ) {
     val permiteCobrar: Boolean get() = !pagada && cierre == null && rechazoDeUnida == null
     val baseDeLaCuentaCents: Int get() = totalCents - propinaPagadaCents
 }
+
+/** Un renglón entre los productos y «Consumo»: negativo si baja la cuenta, positivo si la sube. */
+data class AjusteDeLaCuenta(val etiqueta: String, val cents: Int)
+
+/**
+ * hz:c17d3715:D2: productos por $250 y «Consumo $210.00» sin decir por qué. Los nombres son los de la cuenta de la mesa («IVA agregado»,
+ * el de Pedidos). Salen sólo si con ellos la suma da EXACTO el consumo; si no, ninguno: nunca un importe que no se sabe de dónde viene.
+ */
+fun ajustesDeLaCuenta(
+    productosCents: Int,
+    descuentoCents: Int,
+    cargoPorServicioCents: Int,
+    ivaAparteCents: Int,
+    consumoCents: Int,
+): List<AjusteDeLaCuenta> = buildList {
+    if (descuentoCents > 0) add(AjusteDeLaCuenta("Descuentos", -descuentoCents))
+    if (cargoPorServicioCents > 0) add(AjusteDeLaCuenta("Cobros por servicio", cargoPorServicioCents))
+    if (ivaAparteCents > 0) add(AjusteDeLaCuenta("IVA agregado", ivaAparteCents))
+}.takeIf { ajustes -> productosCents + ajustes.sumOf { it.cents } == consumoCents }.orEmpty()
 
 sealed interface RepartoDeParte {
     data class Ok(val baseCents: Int, val propinaCents: Int, val cambioCents: Int) : RepartoDeParte
