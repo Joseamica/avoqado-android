@@ -15,7 +15,7 @@ val ReservationStatus.displayLabel: String
     get() = when (this) {
         ReservationStatus.PENDING -> "Pendiente"
         ReservationStatus.CONFIRMED -> "Confirmada"
-        ReservationStatus.CHECKED_IN -> "En curso"
+        ReservationStatus.CHECKED_IN -> "Llegó"
         ReservationStatus.COMPLETED -> "Completada"
         ReservationStatus.CANCELLED -> "Cancelada"
         ReservationStatus.NO_SHOW -> "No se presentó"
