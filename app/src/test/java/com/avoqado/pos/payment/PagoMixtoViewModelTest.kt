@@ -3878,6 +3878,25 @@ class PagoMixtoViewModelTest {
         assertEquals(PaymentFlowState.SelectingPaymentMethod(70_000), vm.state.value)
     }
 
+    // hz:14c40593:D4 (H47): así abre el cobro de cada cuenta al separar. Quién la borra: `SepararYCobrarTest`.
+    @Test fun `la propina sin cobrar es de su cuenta, y borrada se vuelve a preguntar`() = runTest {
+        simularDiscoDePreparacion()
+        val vm = modelo(pidePropina = true)
+        fun abre(orden: String, cents: Int): PaymentFlowState {
+            abrir(vm, semilla = cents, detalle = cuenta(total = cents, falta = cents), orderId = orden, prepararMedios = true)
+            runCurrent()
+            return vm.state.value
+        }
+        assertEquals(PaymentFlowState.CollectingTip(24_750, null), abre("orden-1", 24_750))
+        vm.submitTip(3_700)
+        assertEquals("la nueva no la hereda", PaymentFlowState.CollectingTip(12_870, null), abre("orden-2", 12_870))
+        assertEquals("«Volver a Mesas» la conserva", PaymentFlowState.SelectingPaymentMethod(28_450), abre("orden-1", 24_750))
+
+        val plan = storage.leerPreparacionDeMesa("venue-1", "orden-1")!!
+        assertTrue(storage.guardarPreparacionDeMesa("venue-1", "orden-1", plan.revision, plan.copy(propinaPendienteCents = 0), 0L))
+        assertEquals("la original, ya separada", PaymentFlowState.CollectingTip(11_880, null), abre("orden-1", 11_880))
+    }
+
     @Test fun `P1 quitar la propina de un monto sugerido deja justo el saldo que aceptan los vales`() = runTest {
         val vm = modelo(pidePropina = true)
         abrir(vm, semilla = 25_000, detalle = cuenta(total = 25_000, falta = 25_000))

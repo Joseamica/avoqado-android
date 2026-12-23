@@ -3313,7 +3313,10 @@ class TableOrderViewModel @Inject constructor(
     private suspend fun juntarConLaOriginal(vId: String, s: TableSession.Active, original: com.avoqado.pos.tables.data.OpenCheckSummary, deshacer: Boolean) {
         cambioDeCuenta.value = CambioDeCuenta(switchToCheck(original) ?: return, cobrar = false)
         var fallo: String? = null
-        mergeFrom(s.orderId, s.tableId, deshacer) { ok, msg -> if (ok) mostrarResultado(true, msg) else fallo = msg }?.join()
+        mergeFrom(s.orderId, s.tableId, deshacer) { ok, msg ->
+            if (ok && deshacer) olvidarPropinaSinCobrar(vId, original.id)
+            if (ok) mostrarResultado(true, msg) else fallo = msg
+        }?.join()
         val motivo = fallo ?: return
         val regreso = tarjetaEnElPlano(vId, s, s.orderId)
             ?.takeIf { !algoEmpezado && original.id in tableSession.current()?.idsDeLaOrden.orEmpty() }?.let(::switchToCheck)
@@ -3494,7 +3497,19 @@ class TableOrderViewModel @Inject constructor(
         val nueva = java.util.UUID.randomUUID().toString()
         val importes = importesAlSeparar(vId, session, renglones)
         return mutarCuenta(vId, session) { mutar { repository.splitOrder(vId, session.orderId, renglones, nueva, importes)  }}
+            .onSuccess { olvidarPropinaSinCobrar(vId, session.orderId) }
             .map { CuentaRecienSeparada(it, nueva, renglones.size) }
+    }
+
+    /**
+     * hz:14c40593:D4 (H47): [orden] ya es de otro tamaño. La propina elegida en «Pagar» y sin cobrar era de la cuenta de antes: se borra y su
+     * cobro la vuelve a preguntar. Con pagos preparados no se toca nada: ya cuentan con ella.
+     */
+    private fun olvidarPropinaSinCobrar(vId: String, orden: String) {
+        runCatching {
+            val plan = secureStorage.leerPreparacionDeMesa(vId, orden)?.takeIf { it.propinaPendienteCents > 0 && it.pagos.isEmpty() } ?: return
+            secureStorage.guardarPreparacionDeMesa(vId, orden, plan.revision, plan.copy(propinaPendienteCents = 0))
+        }
     }
 
     internal class CuentaRecienSeparada(val separada: com.avoqado.pos.tables.data.Separada, val llave: String, val productos: Int)

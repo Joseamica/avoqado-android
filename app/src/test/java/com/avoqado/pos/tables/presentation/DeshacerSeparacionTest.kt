@@ -317,6 +317,43 @@ class DeshacerSeparacionTest : ConTabletaDePrueba() {
         assertEquals(listOf("local-1"), cuentas().map { it.id })
     }
 
+    // MARK: - La propina de la original elegida y sin cobrar (H47)
+
+    private val conPropina = PreparacionDeMesa(propinaPendienteCents = 2400, revision = 1)
+
+    @Test fun `al deshacer, la original vuelve a preguntar la propina`() = runTest {
+        val pantalla = leidaDelServidor()
+        tablet.preparaciones["o1"] = conPropina
+        elServidorContesta()
+        assertEquals("Separación deshecha", tocar(pantalla))
+        assertEquals(0, tablet.preparaciones["o1"]?.propinaPendienteCents)
+    }
+
+    @Test fun `si el SERVIDOR no la deshace, la propina de la original se queda`() = runTest {
+        val pantalla = leidaDelServidor()
+        tablet.preparaciones["o1"] = conPropina
+        elServidorContesta { throw rechazo("SEPARACION_CAMBIO", cambioDespues) }
+        assertNull(tocar(pantalla))
+        assertEquals(conPropina, tablet.preparaciones["o1"])
+    }
+
+    @Test fun `y sin internet también`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        pozoleAparte(pantalla)
+        tablet.preparaciones["o1"] = conPropina
+        assertEquals(SE_APLICARA_AL_SINCRONIZAR, tocar(pantalla))
+        assertEquals(0, tablet.preparaciones["o1"]?.propinaPendienteCents)
+    }
+
+    @Test fun `lo que la original ya tenía preparado no se toca`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        pozoleAparte(pantalla)
+        val preparado = conPropina.copy(pagos = listOf(PagoPreparadoDeMesa(1, 5000, FormaPreparadaDeMesa.Efectivo())))
+        tablet.preparaciones["o1"] = preparado
+        assertEquals(SE_APLICARA_AL_SINCRONIZAR, tocar(pantalla))
+        assertEquals(preparado, tablet.preparaciones["o1"])
+    }
+
     @Test fun `dos toques son un deshacer`() = runTest {
         val pantalla = mesa4EnPantalla()
         pozoleAparte(pantalla)

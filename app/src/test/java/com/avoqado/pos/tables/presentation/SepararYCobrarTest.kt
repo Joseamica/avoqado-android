@@ -22,6 +22,7 @@ import com.avoqado.pos.tables.data.OrderDetailItem
 import com.avoqado.pos.tables.data.SplitOrderData
 import com.avoqado.pos.tables.data.SplitOrderRequest
 import com.avoqado.pos.tables.data.SplitOrderResponse
+import com.avoqado.pos.tables.data.TableSession
 import com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -252,6 +253,65 @@ class SepararYCobrarTest : ConTabletaDePrueba() {
         esperarHasta("abrir el cobro") { cobros.isNotEmpty() }
         assertEquals(listOf("o2" to 8910), cobros)
     }
+
+    // MARK: - La propina elegida en «Pagar» y sin cobrar (H47)
+
+    private fun propina(cuenta: String) = tablet.preparaciones[cuenta]?.propinaPendienteCents ?: 0
+
+    /** «Pagar» → el CLIENTE elige $37.00 de propina → se sale sin cobrar. Así la guarda el cobro: a nombre de la cuenta (`PagoMixtoViewModelTest`). */
+    private fun TestScope.eligePropinaYSale(pantalla: TableOrderViewModel) {
+        assertTrue(pantalla.blockedNotice.value, abreElCobro(pantalla))
+        assertEquals(TableSession.Mode.PAYING to 24750, tablet.sesion.current()!!.let { it.mode to it.totalCents })
+        tablet.preparaciones["o1"] = PreparacionDeMesa(propinaPendienteCents = 3700, revision = 1)
+        pantalla.cerrarCobroDeMesa()
+        assertEquals("la mesa ya no se queda cobrando", TableSession.Mode.ORDERING, tablet.sesion.current()?.mode)
+        esperarHasta("salir del cobro") { !pantalla.isLoadingCheck.value }
+    }
+
+    /** Separa Refresco y Pozole ($128.70), sale de su cobro y toca «Pagar» en la original. */
+    private fun TestScope.separaYVuelveALaOriginal(pantalla: TableOrderViewModel) {
+        assertNull(separarYCobrar(pantalla, "i2", "i3"))
+        val aparte = tablet.sesion.current()!!.orderId
+        assertEquals(listOf(aparte to 12870), cobros)
+        assertEquals("cada cobro pregunta la suya", listOf(0, 0), listOf(propina(aparte), propina("o1")))
+        pantalla.cerrarCobroDeMesa()
+        ver(pantalla, "o1")
+        assertTrue(pantalla.blockedNotice.value, abreElCobro(pantalla))
+        assertEquals("o1" to 11880, tablet.sesion.current()!!.let { it.orderId to it.totalCents })
+    }
+
+    @Test fun `al separar, la original se cobra sin la propina que era de la cuenta completa`() = runTest {
+        coEvery { tablet.api.splitOrder(SUCURSAL, "o1", any()) } answers {
+            tablet.cuentas["o1"] = mesa4(TACOS, total = 118.8, version = 4)
+            tablet.cuentas["o2"] = mesa4(REFRESCO, POZOLE, total = 128.7, version = 1).copy(id = "o2", orderNumber = "1002")
+            tablet.plano = planoConMesa4(OpenCheckSummary("o1", "1001", total = 118.8, version = 4), OpenCheckSummary("o2", "1002", total = 128.7))
+            SplitOrderResponse(data = SplitOrderData(CuentaSeparada("o2", "1002", 128.7, 1)))
+        }
+        val pantalla = conLaPantalla(mesa4EnPantalla(sinRed = false))
+        eligePropinaYSale(pantalla)
+        separaYVuelveALaOriginal(pantalla)
+    }
+
+    @Test fun `y sin internet también, en cuanto la separación queda guardada`() = runTest {
+        val pantalla = conLaPantalla(mesa4EnPantalla(sinRed = false))
+        eligePropinaYSale(pantalla)
+        tablet.conRed.value = false
+        separaYVuelveALaOriginal(pantalla)
+        assertEquals(listOf("SPLIT_ORDER PENDING"), tablet.enLaCola())
+    }
+
+    @Test fun `si no separa, la propina sigue puesta`() = runTest {
+        val pantalla = conLaPantalla(mesa4EnPantalla(sinRed = false))
+        eligePropinaYSale(pantalla)
+        assertEquals("cerró la hoja sin separar", 3700, propina("o1"))
+        tablet.cobroEnOtraCola = true
+        assertEquals(terminal, separarYCobrar(pantalla, "i3"))
+        assertEquals("no se pudo separar", 3700, propina("o1"))
+    }
+
+    private val conPagos = PreparacionDeMesa(listOf(PagoPreparadoDeMesa(1, 5000, FormaPreparadaDeMesa.Efectivo())), propinaPendienteCents = 3700, revision = 4)
+    @Test fun `con pagos preparados no separa ni toca su propina`() = frena(MESA_CON_PAGOS_PREPARADOS,
+        despues = { assertEquals(conPagos, tablet.preparaciones["o1"]) }) { tablet.preparaciones["o1"] = conPagos }
 
     // MARK: - Lo que frena: nada se separa, nada entra a la cola y lo dice
 

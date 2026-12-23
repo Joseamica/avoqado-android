@@ -241,6 +241,8 @@ internal class TabletaDePrueba {
     val cocina = mockk<ComandaDispatcher>(relaxed = true)
     /** Los pagos que el MESERO dejó preparados en la cuenta, los cambios sin entregar y, si la prueba los pone, la cola de COBROS y los tiempos. */
     @Volatile var pagosPreparados: PreparacionDeMesa? = null
+    /** Lo que el cobro deja guardado de cada cuenta (su propina sin cobrar), en el disco: sigue al volver a abrir la app. */
+    val preparaciones = ConcurrentHashMap<String, PreparacionDeMesa>()
     val cambios = AvisosDeCambioDeMesa()
     var colaDeCobros: CashPaymentRepository? = null
     var tiempos: KitchenPreparationRepository? = null
@@ -263,7 +265,11 @@ internal class TabletaDePrueba {
         every { storage.userId } returns "mesero-1"
         every { storage.isLoggedIn } returns true
         every { storage.avisoSinVentasDe(any()) } returns null
-        every { storage.leerPreparacionDeMesa(any(), any()) } answers { pagosPreparados }
+        every { storage.leerPreparacionDeMesa(any(), any()) } answers { preparaciones[secondArg<String>()] ?: pagosPreparados }
+        every { storage.guardarPreparacionDeMesa(SUCURSAL, any(), any(), any(), any()) } answers {
+            val (cuenta, vista) = secondArg<String>() to thirdArg<Long?>()
+            (preparaciones[cuenta]?.revision == vista).also { if (it) preparaciones[cuenta] = arg<PreparacionDeMesa>(3).copy(revision = (vista ?: 0) + 1) }
+        }
         every { red.isConnected } returns conRed
         every { red.isServerReachable } returns conRed
         every { red.sinRespuesta } returns MutableStateFlow(false)
