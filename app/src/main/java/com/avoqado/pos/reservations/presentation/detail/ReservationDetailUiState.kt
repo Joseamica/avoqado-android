@@ -47,7 +47,8 @@ data class ReservationDetailUiState(
 
     /** La franja ámbar: lo que la corrección dejó pendiente y nadie ha marcado resuelto. */
     val openPendingTexts: List<String>
-        get() = reservation?.noShowCorrection?.takeIf { it.isOpen }?.pending?.map(UndoNoShowTexts::pending).orEmpty()
+        get() = reservation?.noShowCorrection?.takeIf { it.isOpen }?.pending
+            ?.map { UndoNoShowTexts.pending(it, cita = reservation.noEsDeClase) }.orEmpty()
 
     fun isAllowed(action: ReservationAction): Boolean {
         val r = reservation ?: return false

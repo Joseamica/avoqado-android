@@ -1,5 +1,7 @@
 package com.avoqado.pos.kiosk.domain
 
+import com.avoqado.pos.core.util.Plurales
+import com.avoqado.pos.core.util.palabrasDelPaquete
 import com.avoqado.pos.designsystem.components.Country
 
 /**
@@ -187,7 +189,7 @@ sealed interface KioskContent {
         val pack: KioskPack,
         val purchase: KioskPurchase? = null,
         /** «Vigencia: hasta el …», «Empieza en tu primera clase · N días» o «Sin vencimiento», ya en hora del NEGOCIO. */
-        val vigencia: String = vigenciaTexto(pack.validityDays, pack.startsOnFirstClass == true),
+        val vigencia: String = vigenciaTexto(pack.validityDays, pack.startsOnFirstClass == true, pack.productTypes),
         /** El aparato trae impresora integrada (y hay compra que imprimir): sólo entonces sale [Imprimir recibo]. */
         val canPrint: Boolean = false,
         val printing: KioskPrint? = null,
@@ -280,6 +282,8 @@ data class KioskPack(
     val validityDays: Int? = null,
     /** hz:79185340:D6: los días corren desde la primera clase; null = el SERVIDOR no lo mandó (viejo). Se manda al comprar. */
     val startsOnFirstClass: Boolean? = null,
+    /** hz:05efe1a4:D3: los tipos de lo que trae, para decir «clase» o «cita»; null = el SERVIDOR no los mandó (viejo). */
+    val productTypes: List<String?>? = null,
 )
 
 /**
@@ -306,6 +310,8 @@ data class KioskPurchase(
     /** hz:79185340:D6: con número y sin [expiresAt], la compra espera su primera clase; con los dos, ya la estrenó. */
     val daysFromFirstClass: Int? = null,
     val phone: String? = null,
+    /** hz:05efe1a4:D3: los tipos de lo comprado; null = SERVIDOR viejo. */
+    val productTypes: List<String?>? = null,
 )
 
 data class KioskPurchaseItem(val name: String, val qty: Int, val unlimited: Boolean)
@@ -313,12 +319,13 @@ data class KioskPurchaseItem(val name: String, val qty: Int, val unlimited: Bool
 /** «20 x Clase de yoga» o «Clase de yoga · Ilimitado». El mismo renglón en la pantalla y en el papel. */
 fun renglonDeLaCompra(i: KioskPurchaseItem): String = if (i.unlimited) "${i.name} · Ilimitado" else "${i.qty} x ${i.name}"
 
-/** «Clases: Ilimitado» o «20 clases», con lo que calculó el SERVIDOR. Sin ese dato (SERVIDOR viejo), null. */
-fun resumenDeClases(p: KioskPurchase): String? = when {
-    p.unlimited == true -> "Clases: Ilimitado"
-    p.totalClasses == 1 -> "1 clase"
-    p.totalClasses != null -> "${p.totalClasses} clases"
-    else -> null
+/** «Clases: Ilimitado» o «20 clases» («Créditos…» si no todo es clase), con lo que calculó el SERVIDOR. Sin ese dato (SERVIDOR viejo), null. */
+fun resumenDeClases(p: KioskPurchase): String? {
+    val palabras = palabrasDelPaquete(p.productTypes)
+    return when {
+        p.unlimited == true -> "${palabras.unidades.replaceFirstChar(Char::uppercase)}: Ilimitado"
+        else -> p.totalClasses?.let { Plurales.contar(it, palabras.unidad) }
+    }
 }
 
 /** «$5,900.00 MXN»: con centavos y la moneda en que se cobró (r3 #27). */

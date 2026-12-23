@@ -491,7 +491,7 @@ class KioskDriver @Inject constructor(
                         KioskContent.Purchased(
                             pack = pack,
                             purchase = confirmada,
-                            vigencia = confirmada?.let { vigenciaDeLaCompra(it) } ?: vigenciaTexto(pack.validityDays, pack.startsOnFirstClass == true),
+                            vigencia = confirmada?.let { vigenciaDeLaCompra(it) } ?: vigenciaTexto(pack.validityDays, pack.startsOnFirstClass == true, pack.productTypes),
                             canPrint = conPapel,
                         ),
                     )
@@ -521,7 +521,7 @@ class KioskDriver @Inject constructor(
         )
     }
 
-    private fun KioskCheckInApi.Pack.toKioskPack() = KioskPack(id, name, priceCents, detail, validityDays, startsOnFirstClass)
+    private fun KioskCheckInApi.Pack.toKioskPack() = KioskPack(id, name, priceCents, detail, validityDays, startsOnFirstClass, productTypes)
 
     /** «+525512345678» → «55 1234 5678»; si no son 10 dígitos de México, tal cual. */
     private fun telefonoParaElPapel(tel: String): String {
@@ -535,7 +535,7 @@ class KioskDriver @Inject constructor(
      */
     private fun vigenciaDeLaCompra(c: KioskPurchase): String =
         c.expiresAt?.let { "Vigencia: hasta el ${enSuZona(it, c.timeZone, VenueDateTimeFormatter.DATE_PATTERN, dates::formatDate)}" }
-            ?: c.daysFromFirstClass?.let(::vigenciaSinEstrenarTexto)
+            ?: c.daysFromFirstClass?.let { vigenciaSinEstrenarTexto(it, c.productTypes) }
             ?: "Sin vencimiento"
 
     /** Codex código r1 #14: en la zona de la sucursal que cobró si la compra la trae; si no, la del negocio de la sesión. */

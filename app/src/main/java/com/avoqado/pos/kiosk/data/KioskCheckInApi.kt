@@ -3,6 +3,7 @@ package com.avoqado.pos.kiosk.data
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
 import com.avoqado.pos.core.data.network.conSello
+import com.avoqado.pos.core.util.tiposLeidos
 import com.avoqado.pos.kiosk.domain.CoachResultado
 import com.avoqado.pos.kiosk.domain.KioskPerson
 import com.avoqado.pos.kiosk.domain.KioskPurchase
@@ -10,6 +11,8 @@ import com.avoqado.pos.kiosk.domain.KioskPurchaseItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -486,6 +489,8 @@ class KioskCheckInApi @Inject constructor(
         val validityDays: Int?,
         /** hz:79185340:D6: lo que mandó el SERVIDOR (`validityStartsOnFirstClass`); null = no lo mandó (SERVIDOR viejo). */
         val startsOnFirstClass: Boolean? = null,
+        /** hz:05efe1a4:D3: los tipos de lo que trae; null = no los mandó. */
+        val productTypes: List<String?>? = null,
     )
 
     /** Lo que el kiosco puede ofrecer. El precio sale del catálogo, no de la pantalla. */
@@ -513,6 +518,7 @@ class KioskCheckInApi @Inject constructor(
                             detail = p["description"]?.jsonPrimitive?.contentOrNull,
                             validityDays = p["validityDays"]?.jsonPrimitive?.contentOrNull?.toIntOrNull(),
                             startsOnFirstClass = (p["validityStartsOnFirstClass"] as? JsonPrimitive)?.booleanOrNull,
+                            productTypes = tiposLeidos(objetos(p["items"]).flatMap(::tiposDelRenglon)),
                         )
                     }
             }
@@ -596,12 +602,18 @@ class KioskCheckInApi @Inject constructor(
         }
     }
 
+    private fun objetos(e: JsonElement?): List<JsonObject> = (e as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+
+    /** Un renglón que sirve para varias manda todas en `covers`; el de una sola, en `product`. */
+    private fun tiposDelRenglon(i: JsonObject): List<String?> =
+        (i["covers"] as? JsonArray)?.let { c -> objetos(c).map { it.text("type") } } ?: listOf((i["product"] as? JsonObject)?.text("type"))
+
     /** Un `purchase` incompleto (sin folio o sin monto) no se enseña: null, nunca una falla del pago. */
     private fun compra(p: JsonObject): KioskPurchase? = runCatching {
         KioskPurchase(
             ref = p.text("ref") ?: return null,
             packName = p.text("packName") ?: "Paquete",
-            items = (p["items"] as? kotlinx.serialization.json.JsonArray).orEmpty().mapNotNull { it as? JsonObject }.map { i ->
+            items = objetos(p["items"]).map { i ->
                 KioskPurchaseItem(
                     name = i.text("name") ?: "Clases",
                     qty = i.text("qty")?.toIntOrNull() ?: 0,
@@ -612,6 +624,7 @@ class KioskCheckInApi @Inject constructor(
             currency = p.text("currency") ?: "MXN",
             expiresAt = p.text("expiresAt"),
             daysFromFirstClass = p.text("daysFromFirstClass")?.toIntOrNull(),
+            productTypes = (p["productTypes"] as? JsonArray)?.map { (it as? JsonPrimitive)?.contentOrNull },
             purchasedAt = p.text("purchasedAt"),
             venueName = p.text("venueName"),
             timeZone = p.text("timeZone"),

@@ -40,6 +40,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.avoqado.pos.core.util.palabrasDelPaquete
 import com.avoqado.pos.customerdisplay.CountryChip
 import com.avoqado.pos.customerdisplay.CountryPicker
 import com.avoqado.pos.customerdisplay.NumericPad
@@ -179,7 +180,7 @@ private fun IdentifyHeader(content: KioskContent.Identify, onPickCountry: () -> 
     // intentar. Un mensaje genérico la deja parada sin saber qué hacer.
     when {
         // Para comprar: no se busca a nadie, sólo se guarda a su nombre.
-        content.forPack != null -> Sub("Para guardar tus clases a tu nombre.")
+        content.forPack != null -> Sub("Para guardar tus ${palabrasDelPaquete(content.forPack.productTypes).unidades} a tu nombre.")
         content.notFound -> Note("No encontramos ese número. Pregunta en el mostrador.")
         // El servidor contestó que no: se dice su motivo (no es falta de red).
         content.rejection != null -> Note(content.rejection)
@@ -470,7 +471,7 @@ private fun PackCard(
         // La vigencia va primero para que nunca se corte; el detalle, a lo más 2 renglones (Codex r1 #19: una descripción larga
         // se llevaba la altura). Codex r3 #39: el paquete ELEGIDO enseña su detalle completo (dos iguales se distinguen por él).
         Text(
-            listOfNotNull(vigenciaTexto(pack.validityDays, pack.startsOnFirstClass == true), pack.detail).joinToString(" · "),
+            listOfNotNull(vigenciaTexto(pack.validityDays, pack.startsOnFirstClass == true, pack.productTypes), pack.detail).joinToString(" · "),
             fontSize = letraDetalle,
             lineHeight = letraDetalle * 1.25f,
             maxLines = if (selected) Int.MAX_VALUE else 2,
@@ -548,7 +549,8 @@ private fun PayingInfo(content: KioskContent.Paying) {
     Spacer(Modifier.height(AvoqadoTheme.spacing.lg))
     // La pantalla cambia sola a «¡Listo!» cuando el servidor ya entregó las clases; antes de
     // eso no se promete nada que no haya pasado.
-    Sub("Tus clases aparecen solas al terminar el pago.")
+    val unidades = palabrasDelPaquete(content.pack.productTypes).unidades
+    Sub("Tus $unidades aparecen ${if (unidades == "clases") "solas" else "solos"} al terminar el pago.")
 }
 
 /**
@@ -589,7 +591,7 @@ internal fun Purchased(content: KioskContent.Purchased, onPrint: (() -> Unit)?, 
         } else {
             // SERVIDOR viejo, sin `purchase`: lo que sí sabemos.
             Sub(content.vigencia)
-            Sub("Tus clases ya están en tu cuenta.")
+            Sub("Tus ${palabrasDelPaquete(content.pack.productTypes).unidades} ya están en tu cuenta.")
         }
         content.printing?.let {
             Spacer(Modifier.height(AvoqadoTheme.spacing.sm))
