@@ -1233,12 +1233,14 @@ class TableServiceRepository @Inject constructor(
 
     /**
      * hz:14c40593:D4: lo que va a entrar a la cola cambia lo que debe [orderId]. Si es una separada aquí, su tarjeta decía cuánto: vuelve a
-     * «Por sincronizar». Antes de encolarlo: si la app muere en medio, falta un importe, nunca sobra uno viejo.
+     * «Por sincronizar». Antes de encolarlo: si la app muere en medio, falta un importe, nunca sobra uno viejo. [faltanCents] (A12): fue un
+     * abono y se sabe cuánto falta, así que dice eso.
      */
-    suspend fun importePorSincronizar(venueId: String, orderId: String) = floorWrites.withLock {
+    suspend fun importePorSincronizar(venueId: String, orderId: String, faltanCents: Int? = null) = floorWrites.withLock {
         if (loadedVenueId != venueId || _tables.value.none { mesa -> mesa.openOrders.any { it.id == orderId && it.importeSabido } }) return@withLock
         guardarPlano(venueId, _tables.value.map { mesa ->
-            mesa.copy(openOrders = mesa.openOrders.map { if (it.id == orderId) it.copy(importeSabido = false) else it })
+            mesa.copy(openOrders = mesa.openOrders.map { if (it.id != orderId) it else
+                faltanCents?.let { falta -> it.copy(total = falta / 100.0) } ?: it.copy(importeSabido = false) })
         }, encolarCon = null)
     }
 

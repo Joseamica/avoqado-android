@@ -5,6 +5,7 @@ import com.avoqado.pos.core.data.local.database.SyncIntentEntity.Companion.STATU
 import com.avoqado.pos.core.data.sync.SyncAck
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.core.domain.printing.ComandaDispatcher
+import com.avoqado.pos.payment.presentation.PaymentCompletion
 import com.avoqado.pos.sync.presentation.QuarantineViewModel
 import com.avoqado.pos.tables.data.Aplicado
 import com.avoqado.pos.tables.data.CuentaDeOrigen
@@ -169,6 +170,43 @@ class SaldoDeCuentaSeparadaTest : ConTabletaDePrueba() {
         tablet.encender()
         tablet.repo.hydrate(SUCURSAL)
         assertEquals(listOf("$118.80", "$89.10", "$39.60"), importes())
+    }
+
+    /** El MESERO cobra una parte sin internet: queda en la cola y la mesa lo anota, como hace la pantalla con cada cobro. */
+    private suspend fun TestScope.abonar(pantalla: TableOrderViewModel, cents: Int) {
+        assertTrue(pantalla.blockedNotice.value, abreElCobro(pantalla))
+        val mesa = tablet.sesion.current()!!
+        tablet.encolar("PAY_CASH", """{"localOrderId":"${mesa.orderId}","amountCents":$cents,"tipCents":0,"method":"CASH"}""")
+        pantalla.registrarAbonoLegacy(PaymentCompletion("CUSTOMAMOUNT", mesa.totalCents - cents, orderId = mesa.orderId))
+        pantalla.cerrarCobroDeMesa()
+        esperarHasta("cerrar el cobro") { !pantalla.isLoadingCheck.value }
+    }
+
+    @Test fun `tras un abono sin internet la separada dice lo que le falta, también al volver a abrir la app`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        separada(pantalla, "i2", "i3")
+        verLaNueva(pantalla)
+        fun dicen(falta: String) {
+            assertEquals(listOf("$118.80", falta), importes())
+            assertEquals("Cobrar cuenta • $falta", textoCobrarCuenta(cuentas().last(), null))
+        }
+        dicen("$128.70")
+        abonar(pantalla, 6435)
+        dice(pantalla, "Pagar $64.35")
+        dicen("$64.35")
+        tablet.encender()
+        tablet.repo.hydrate(SUCURSAL)
+        dicen("$64.35")
+    }
+
+    @Test fun `el abono no le inventa un importe a la separada que ya estaba por sincronizar`() = runTest {
+        val pantalla = mesa4EnPantalla(cuenta = sinAjustes())
+        separada(pantalla, "i2", "i3")
+        verLaNueva(pantalla)
+        mandarRonda(pantalla, "Café" to 3500)
+        dice(pantalla, "Pagar $165.00")
+        abonar(pantalla, 6500)
+        assertEquals("Por sincronizar", importes().last())
     }
 
     /** En cuanto [cambia] lo que debe la separada, su tarjeta ya no dice un importe que no es; tampoco al volver a abrir la app. */

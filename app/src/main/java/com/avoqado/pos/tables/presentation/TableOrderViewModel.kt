@@ -4220,6 +4220,8 @@ class TableOrderViewModel @Inject constructor(
         val releer = !s.isProvisional && completion.parteEnCola == null && completion.colaDelCobro == null
         if (!tableSession.startIfCurrent(s.copy(totalCents = completion.remainingBalanceCents, serviceChargeCents = 0,
                 requiereLecturaServidor = releer || s.requiereLecturaServidor), s, vId, contextoDeSesion, entradas)) return
+        // hz:14c40593:D4 (A12): su tarjeta en el plano. El cobro ya está guardado: si el disco no deja, al volver la red lo corrige el SERVIDOR.
+        viewModelScope.launch { runCatching { repository.importePorSincronizar(vId, completion.orderId.orEmpty(), completion.remainingBalanceCents) } }
         if (releer) {
             fotos?.invalidar(vId, s.orderId)
             marcarCambio()
