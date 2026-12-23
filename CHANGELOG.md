@@ -6,6 +6,12 @@
 - **Pantalla de cocina: «Marcar todas listas» con una sola comanda (ANDROID y WINDOWS, hz:f9598584:D9).** La confirmación decía «Las 1 comandas…» y
   «Marcar 1 listas»; ahora dice «La comanda de Cocina sale de la pantalla» y «Marcar 1 lista». Sólo cambia el texto. iOS: ficha en
   `docs/proyectos/ios-por-hacer.md`.
+- **La calificación del cliente ya se guarda al cobrar en efectivo (ANDROID y WINDOWS, hz:e37ffebf:D4).** Las estrellas de «¿Cómo fue tu
+  experiencia?» sólo llegaban al dueño con tarjeta. Ahora también en efectivo, con «Ya pagó de otra forma», con saldo de tarjeta de regalo y con
+  la máquina de efectivo; sin internet suben junto con la venta. En una mesa se le preguntan a quien paga cada vez que se toca «Pagar», también
+  si la cuenta ya trae un abono: antes, si el mesero salía sin cobrar o dividía la cuenta, se perdían. La propina ya elegida se recuerda, y
+  mientras se cobra en partes sin salir se pregunta una sola vez. Necesita el SERVIDOR nuevo; con el viejo cobra igual, sin guardarlas. iOS:
+  ficha en `docs/proyectos/ios-por-hacer.md`.
 - **La llegada de una cita se llama igual que en el panel (ANDROID y WINDOWS, hz:c9c10e68:D1).** El botón «Check-in» ahora dice «Marcar llegada»,
   el estado «En curso» dice «Llegó» y el aviso «¡Cliente registrado!» dice «Llegada registrada». El «Kiosco de check-in» de la pantalla del
   cliente se llama «Kiosco de llegadas» (en Ajustes se sigue encontrando con «check-in»). Sólo cambian textos. iOS: ficha en

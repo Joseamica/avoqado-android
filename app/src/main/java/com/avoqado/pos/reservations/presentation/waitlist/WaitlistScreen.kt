@@ -33,6 +33,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,9 +46,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.avoqado.pos.core.data.network.FalloDeLectura
+import com.avoqado.pos.designsystem.components.AvisoDeLecturaFallida
 import com.avoqado.pos.designsystem.components.AvoqadoFullscreenHeader
 import com.avoqado.pos.designsystem.components.AvoqadoBrandLoader
 import com.avoqado.pos.designsystem.components.PrimaryButton
+import com.avoqado.pos.designsystem.components.TextosDeLecturaFallida
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.reservations.data.model.WaitlistEntry
 import com.avoqado.pos.reservations.data.model.WaitlistStatus
@@ -116,8 +120,12 @@ fun WaitlistScreen(
                 }
             }
 
+            val fallo = state.falloAlCargar
             when {
                 state.isLoading && state.entries.isEmpty() -> CenteredLoading()
+                state.entries.isEmpty() && fallo != null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    AvisoDeLecturaFallida(fallo = fallo, textos = textosSinCargar(fallo), onReintentar = viewModel::load)
+                }
                 state.entries.isEmpty() -> EmptyState(onAdd = { showAdd = true })
                 else -> {
                     LazyColumn(modifier = Modifier.fillMaxSize()) {
@@ -148,16 +156,32 @@ fun WaitlistScreen(
         )
     }
 
-    if (showAdd) {
+    // Con `agregando`: si gira la tableta a medio envío, la hoja vuelve apagada y no deja salir sin saber si falló.
+    if (showAdd || state.agregando) {
+        LaunchedEffect(Unit) { viewModel.cargarClientesSiFaltan() }
         AddWaitlistSheet(
             customers = customers,
             zone = viewModel.zone,
-            onDismiss = { showAdd = false },
+            agregando = state.agregando,
+            // Mientras manda no se cierra: su respuesta cerraba la hoja de la persona siguiente, y si fallaba nadie se enteraba.
+            onDismiss = { if (!state.agregando) showAdd = false },
             onSubmit = { req ->
                 viewModel.addEntry(req) { success, _ ->
                     if (success) showAdd = false
                 }
             },
+        )
+    }
+
+    // hz:446f6f48:D5: después de la hoja, para que quede encima de ella también en WINDOWS.
+    state.avisoAlAgregar?.let { (titulo, texto) ->
+        com.avoqado.pos.designsystem.components.AvoqadoDialog(
+            title = titulo,
+            description = texto,
+            onDismiss = viewModel::descartarAvisoAlAgregar,
+            dismissOnClickOutside = false, // quien toca de más lo cerraba sin leerlo
+            actionButton = { PrimaryButton(text = "Entendido", onClick = viewModel::descartarAvisoAlAgregar, fullWidth = true) },
+            content = {},
         )
     }
 }
@@ -243,6 +267,13 @@ private fun WaitlistStatusChip(status: WaitlistStatus) {
             style = MaterialTheme.typography.labelSmall.copy(color = color),
         )
     }
+}
+
+private fun textosSinCargar(fallo: FalloDeLectura) = when (fallo) {
+    FalloDeLectura.SIN_RED ->
+        TextosDeLecturaFallida("Sin conexión", "No se pudo cargar la lista de espera. Toca «Reintentar» cuando vuelva la conexión.")
+    FalloDeLectura.SERVIDOR ->
+        TextosDeLecturaFallida("No se pudo cargar la lista de espera", "Toca «Reintentar» en un momento.")
 }
 
 @Composable
