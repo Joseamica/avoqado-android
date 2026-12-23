@@ -2,12 +2,17 @@ package com.avoqado.pos.onlineorders
 
 import com.avoqado.pos.core.util.VenueTimeZone
 import com.avoqado.pos.onlineorders.domain.SalidaDeClase
+import com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea
 import com.avoqado.pos.onlineorders.presentation.cuandoSale
 import com.avoqado.pos.onlineorders.presentation.lineaDeSalida
+import com.avoqado.pos.onlineorders.presentation.preguntaDePrepararYa
+import com.avoqado.pos.onlineorders.presentation.yaEsSuHoraSinRed
 import java.time.Instant
 import java.util.TimeZone
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
@@ -63,6 +68,39 @@ class SalidaTest {
         assertEquals("00:00 del 24", "a las 08:45", cuando("2026-12-24T06:00:00Z"))
         assertEquals("23:50 del 23", "mañana a las 08:45", cuando("2026-12-24T05:50:00Z"))
         assertEquals("el 24 dic a las 08:45", cuando("2026-12-22T14:10:00Z"))
+    }
+
+    @Test
+    fun `P1 Preparar ya pregunta con el dia y la hora en que termina la clase`() {
+        // Termina el 24 de diciembre a las 09:00 del negocio y sale a las 08:45: la pregunta dice la de la clase.
+        val salida = SalidaDeClase(Instant.parse("2026-12-24T15:00:00Z"), "Yoga", sale = Instant.parse("2026-12-24T14:45:00Z"))
+        fun pregunta(ahora: String) = preguntaDePrepararYa(salida, Instant.parse(ahora))
+        val si = "Si lo mandas ahora, sale su comanda en este momento."
+        assertEquals("Es para la salida de hoy, 09:00. $si", pregunta("2026-12-24T14:10:00Z"))
+        assertEquals("23:50 del 23", "Es para la salida de mañana, 09:00. $si", pregunta("2026-12-24T05:50:00Z"))
+        assertEquals("Es para la salida del 24 dic, 09:00. $si", pregunta("2026-12-22T14:10:00Z"))
+    }
+
+    @Test
+    fun `P1 ya es su hora solo si paso y esta caja no puede leer la lista`() {
+        val sale = Instant.parse("2026-12-24T14:45:00Z")
+        assertFalse("un minuto antes", yaEsSuHoraSinRed(sale, sinPoderLeer = true, ahora = sale.minusSeconds(60)))
+        assertTrue("en punto", yaEsSuHoraSinRed(sale, sinPoderLeer = true, ahora = sale))
+        assertTrue("un minuto después", yaEsSuHoraSinRed(sale, sinPoderLeer = true, ahora = sale.plusSeconds(60)))
+        assertFalse("con la lista al día el SERVIDOR lo suelta en segundos", yaEsSuHoraSinRed(sale, sinPoderLeer = false, ahora = sale.plusSeconds(60)))
+    }
+
+    /** Los mismos en la TPV y en el panel: están en el documento de la función. */
+    @Test
+    fun `P1 los textos de los que esperan su salida`() {
+        assertEquals("Salen solos a su hora", TextosPedidosEnLinea.SALEN_SOLOS)
+        assertEquals("Pagado · sale sola a las 08:45", TextosPedidosEnLinea.pagadoSaleSola("a las 08:45"))
+        assertEquals("Preparar ya", TextosPedidosEnLinea.PREPARAR_YA)
+        assertEquals("¿Preparar W7K3P ya?", TextosPedidosEnLinea.prepararTitulo("W7K3P"))
+        assertEquals("No" to "Sí, preparar", TextosPedidosEnLinea.NO to TextosPedidosEnLinea.SI_PREPARAR)
+        assertEquals("W7K3P se está preparando", TextosPedidosEnLinea.sePrepara("W7K3P"))
+        assertEquals("Ya es su hora. Si su comanda no ha salido en otra caja, prepáralo: aquí puede salir después.", TextosPedidosEnLinea.ES_SU_HORA_SIN_RED)
+        assertEquals("Su comanda sale sola a su hora", TextosPedidosEnLinea.COMANDA_SALE_SOLA)
     }
 
     @Test

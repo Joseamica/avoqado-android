@@ -17,6 +17,7 @@ import com.avoqado.pos.printing.data.esImpresoraDeLaCaja
 import com.avoqado.pos.printing.data.model.MARCA_NEGRITA_ENCABEZADO
 import com.avoqado.pos.printing.data.model.PrinterRole
 import com.avoqado.pos.printing.routing.PrintConfigRepository
+import com.avoqado.pos.printing.routing.PrintRoutingMapper
 import com.avoqado.pos.printing.routing.RoutableItem
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
@@ -40,7 +41,10 @@ sealed interface ResultadoImpresion {
     /** hz:d97109a2:D7: salió en una impresora de cocina de esta caja y no en [faltan]. */
     data class Parcial(val faltan: List<String>) : ResultadoImpresion
 
-    /** Otro aparato ganó el reclamo, o no se pudo reclamar (sin red / error): este aparato NO imprime. */
+    /**
+     * Otro aparato ganó el reclamo, o no se pudo reclamar (sin red, un error, o quien tiene la sesión no puede: 403): este aparato NO imprime.
+     * No prueba que el papel haya salido en otro ([ImpresionDePedidoEnLinea.revisarAdelantados]).
+     */
     data object OtroAparato : ResultadoImpresion
 
     /** Este aparato no pudo imprimirla (sin impresora de cocina, o la impresora no respondió). */
@@ -68,7 +72,20 @@ fun hayImpresoraDeCocina(localDeCocina: Boolean, config: com.avoqado.pos.printin
     return config.printers.any { it.active && it.id in ligadas }
 }
 
-/** hz:d97109a2:D7: [pedido] salió en una impresora de cocina de esta caja y no en [faltan]. Lo enseña `BannerDeComandaIncompleta`. */
+/**
+ * hz:a5bfc2b4:D1: ¿la cocina ve TODO [pedido] en sus pantallas aunque no salga ningún papel? Lo que no tiene estación el SERVIDOR lo pone en
+ * todas, y lo de una estación «No lleva comanda» no se prepara. PURA.
+ */
+fun saleEnPantalla(pedido: OnlineOrder, config: com.avoqado.pos.printing.routing.PrintConfig): Boolean {
+    val pantallas = config.stations.filter { it.active && it.hasKitchenDisplay }.map { it.id }.toSet()
+    return pantallas.isNotEmpty() && PrintRoutingMapper.buildComandas(lineasDeComanda(pedido), config)
+        .all { it.stationId == null || it.stationId in pantallas || PrintRoutingMapper.esSinComanda(it.stationId, config) }
+}
+
+/**
+ * hz:d97109a2:D7: [pedido] salió en una impresora de cocina de esta caja y no en [faltan]. Lo enseña `BannerDeComandaIncompleta`.
+ * hz:a5bfc2b4:D1: sin [faltan], se adelantó en esta caja con «Preparar ya» y su comanda no ha salido en ninguna.
+ */
 data class ComandaIncompleta(val pedido: OnlineOrder, val sucursal: String, val faltan: List<String>)
 
 /** Cada cuánto vuelve a intentar el «Reimprimir» del aviso mientras ese pedido sigue en curso aquí. */
@@ -85,6 +102,12 @@ private const val REFRESCO_DE_CONFIG_MS = 30 * 1000L
  * reclamo en el SERVIDOR menos 15 s de margen (red, reloj, la confirmación).
  */
 private const val VIGENCIA_UTIL_DEL_RECLAMO_MS = 75 * 1000L
+
+/** Los 90 s que vive un reclamo (`PRINT_CLAIM_TTL_MS` del SERVIDOR): mientras tanto no le pide esa comanda a nadie. */
+private const val VIDA_DEL_RECLAMO_MS = 90 * 1000L
+
+/** hz:a5bfc2b4:D1: cuánto se espera a que otra caja saque la comanda de uno adelantado aquí: todas leen la lista cada 30 s. */
+private const val ESPERA_A_OTRA_CAJA_MS = 45 * 1000L
 
 /**
  * Task A4: la comanda de un pedido en línea sale UNA vez, en UN aparato.
@@ -120,6 +143,8 @@ class ImpresionDePedidoEnLinea internal constructor(
     private val relojMonotono: () -> Long = { android.os.SystemClock.elapsedRealtime() },
     /** Permisos 4e-1 (hz:1c2e2347:D7): quién está en la sesión ahora (el mismo id que la caché de PIN de la pantalla). */
     private val personaEnSesion: () -> String? = { null },
+    /** hz:a5bfc2b4:D1: la cocina ya lo tiene enfrente ([saleEnPantalla]): no hace falta decir que no salió su papel. */
+    private val enPantalla: (OnlineOrder) -> Boolean = { false },
 ) {
     @Inject
     constructor(
@@ -139,6 +164,7 @@ class ImpresionDePedidoEnLinea internal constructor(
         },
         venueId = { secureStorage.venueId },
         personaEnSesion = { secureStorage.userId },
+        enPantalla = { saleEnPantalla(it, printConfigRepository.getCurrentConfig()) },
         configSinDescargar = { secureStorage.venueId?.let { !printConfigRepository.descargadaDelServidor(it) } ?: false },
         refrescarConfig = { secureStorage.venueId?.let { printConfigRepository.refreshConTope(it) } },
         despachar = { venue, lineas, folio, tipo, orderId, encabezado ->
@@ -164,14 +190,61 @@ class ImpresionDePedidoEnLinea internal constructor(
     /** hz:d97109a2:D7: lo que no salió en alguna impresora de cocina, del más viejo al más nuevo. En memoria, como los avisos de reparto. */
     val incompletas: StateFlow<List<ComandaIncompleta>> = _incompletas.asStateFlow()
 
-    /** «Entendido»: quita SÓLO el aviso de ese pedido. */
-    fun entendido(orderId: String) = _incompletas.update { lista -> lista.filterNot { it.pedido.orderId == orderId } }
+    /** «Entendido» (o su comanda por fin salió aquí): quita SÓLO el aviso de ese pedido; si se adelantó aquí, ya no se vuelve a decir. */
+    @Synchronized
+    fun entendido(orderId: String) {
+        adelantados.remove(orderId)
+        _incompletas.update { lista -> lista.filterNot { it.pedido.orderId == orderId } }
+    }
 
     /** ¿Ese aviso es de la sucursal de ahora? La franja pregunta al pintar: uno de la anterior que llega tarde no se ve. */
     fun esDeAqui(aviso: ComandaIncompleta): Boolean = aviso.sucursal == venueId()
 
     /** Cambió la sucursal (o ya no hay): los avisos de las demás se van. */
     fun retirarAvisosDeOtrasSucursales(sucursal: String?) = _incompletas.update { lista -> lista.filter { it.sucursal == sucursal } }
+
+    /** Un pedido que se adelantó en esta caja y cuya comanda no ha salido aquí, con el [aviso] que le toca. Las horas, del reloj monotónico. */
+    private class Adelantado(val aviso: ComandaIncompleta) {
+        /** La primera vez que el SERVIDOR pidió su comanda. */
+        var pedidaDesde: Long? = null
+
+        /** Cuándo la reclamó esta caja: mientras viva ese reclamo el SERVIDOR no la pide, y eso no quiere decir que haya salido. */
+        @Volatile var reclamadaEn: Long? = null
+    }
+
+    // ponytail: el que sale en otra caja se queda aquí hasta reiniciar la app; son unos cuantos al día.
+    private val adelantados = ConcurrentHashMap<String, Adelantado>()
+
+    /**
+     * hz:a5bfc2b4:D1: «Preparar ya» lo llama ANTES de mandarlo (la respuesta se puede perder). Si su comanda no sale, esta caja lo dice: ya si la
+     * reclamó y su impresora falló ([imprimirSiToca]), y a los [ESPERA_A_OTRA_CAJA_MS] si nadie la saca ([revisarAdelantados]).
+     */
+    fun adelantadoAqui(pedido: OnlineOrder) {
+        adelantados.putIfAbsent(pedido.orderId, Adelantado(ComandaIncompleta(pedido, venueId() ?: return, emptyList())))
+    }
+
+    /**
+     * El vigilante, con cada lectura fresca: [pendientes] = las comandas que el SERVIDOR sigue pidiendo. Así se sabe que nadie sacó la de uno
+     * adelantado aquí, sea por lo que sea: esta caja no tiene impresora, su sesión no puede reclamar (403) o las demás están apagadas. Cuando deja
+     * de pedirla, el aviso se va solo.
+     */
+    @Synchronized
+    fun revisarAdelantados(pendientes: Set<String>) {
+        val ahora = relojMonotono()
+        adelantados.forEach { (orderId, adelantado) ->
+            if (orderId in pendientes) {
+                val desde = adelantado.pedidaDesde ?: ahora.also { adelantado.pedidaDesde = it }
+                if (ahora - desde >= ESPERA_A_OTRA_CAJA_MS) avisar(adelantado.aviso)
+            } else if (adelantado.reclamadaEn.let { it == null || ahora - it >= VIDA_DEL_RECLAMO_MS }) {
+                _incompletas.update { lista -> lista.filterNot { it.pedido.orderId == orderId && it.faltan.isEmpty() } }
+            }
+        }
+    }
+
+    private fun avisar(aviso: ComandaIncompleta) {
+        if (enPantalla(aviso.pedido)) return
+        _incompletas.update { lista -> if (lista.any { it.pedido.orderId == aviso.pedido.orderId }) lista else lista + aviso }
+    }
 
     /** orderId -> cuándo (reloj) falló aquí por última vez. En memoria: reiniciar la app lo olvida, que es lo seguro. */
     private val fallosRecientes = ConcurrentHashMap<String, Long>()
@@ -213,6 +286,7 @@ class ImpresionDePedidoEnLinea internal constructor(
                     // Ya no sirve: el siguiente intento va sin él (los permisos de hoy). Sin respuesta o 5xx lo conserva.
                     if (reclamo.pinNoSirve && conPin != null) autorizaciones.remove(order.orderId, conPin)
                     if (!reclamo.reclamado) return@run ResultadoImpresion.OtroAparato
+                    adelantados[order.orderId]?.reclamadaEn = relojMonotono()
                     if (venueId() != sucursal) return@run ResultadoImpresion.NoSalio
                     val permiso = PermisoDelReclamo(pedidoEn, relojMonotono)
                     // Ruling 50 enmendado (el 66 de la TPV): el tope es SÓLO de la comanda que el vigilante vuelve a pedir solo: la de tarjeta
@@ -226,7 +300,11 @@ class ImpresionDePedidoEnLinea internal constructor(
                     }
                     // Esperó su impresora hasta que el reclamo se hizo viejo y no salió ni un byte: se suelta sin confirmar ni descansar.
                     if (permiso.vencioSinEmpezar()) return@run ResultadoImpresion.ReclamoVencido
-                    if (papel == ResultadoImpresion.NoSalio) return@run papel
+                    if (papel == ResultadoImpresion.NoSalio) {
+                        // hz:a5bfc2b4:D1: con el reclamo de esta caja nadie más la saca en 90 s: si se adelantó aquí, se dice ya.
+                        adelantados[order.orderId]?.let { avisar(it.aviso) }
+                        return@run papel
+                    }
                     // Si la confirmación se pierde, el papel ya salió: a los 90 s otro aparato puede repetirla (límite aceptado, R20).
                     // Permisos 4e-1 (hz:1c2e2347:D7): la confirmación usa a la persona de ESTE momento: si cambió a media impresión, va sin el PIN
                     // de la anterior (con el token de la nueva, el SERVIDOR lo rechazaría y la comanda podría repetirse) (Codex código r1 #4).

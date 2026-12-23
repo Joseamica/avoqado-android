@@ -439,6 +439,8 @@ class OrdersViewModel @Inject constructor(
             _mensajeDeReimpresion.value = MensajeDeReimpresion(orderId, "No se encontró la cuenta para reimprimir")
             return
         }
+        // hz:a5bfc2b4:D1: el botón ya no está; esto cubre el toque que venía de antes de que llegara el detalle nuevo.
+        if (order.retenidaHastaLlegada == true) return
 
         // Mismo filtro que TableOrderViewModel.reprintComandas: sólo lo que es un PRODUCTO
         // real va a cocina — un cargo o un importe libre sin productId no tiene nada que

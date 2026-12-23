@@ -106,7 +106,7 @@ class CopiaGuardadaDeFoliosTest {
                 request.path!!.contains("/online-orders/inbox") -> MockResponse().setBody(
                     """{"success":true,"data":{"serverTime":"2026-11-06T18:10:00.000Z","counts":{"pending":0,"active":0,"done":0},"orders":[]}}""",
                 )
-                request.path!!.endsWith("/ready") || request.path!!.endsWith("/cancel") -> MockResponse().setBody("""{"success":true}""")
+                listOf("/ready", "/cancel", "/preparar-ya").any { request.path!!.endsWith(it) } -> MockResponse().setBody("""{"success":true}""")
                 else -> MockResponse().setResponseCode(404)
             }
         }
@@ -183,6 +183,70 @@ class CopiaGuardadaDeFoliosTest {
         assertEquals(listOf(true to salida), lista.porPagar.map { it.esDeSalida to it.salida })
         assertEquals(listOf(salida), lista.alLlegar.map { it.salida })
         assertEquals(listOf(Triple("e1", false, null)), lista.porEntregar.map { Triple(it.orderId, it.esDeSalida, it.salida) })
+        assertEquals("una copia sin ese conteo es como siempre", 0, lista.counts.enEspera)
+    }
+
+    private val sale = java.time.Instant.parse("2026-12-24T14:45:00Z")
+
+    /** Ya pagado y de salida: esperando a que llegue su hora ([espera]) o ya suelto, que es igual pero sin `salida`. */
+    private fun pagadoDeSalida(id: String, espera: Boolean) = folio(id, "ACCEPTED", "0", "PAID").dropLast(1) + ""","esDeSalida":true""" +
+        (if (espera) ""","salida":{"hora":"2026-12-24T15:00:00.000Z","clase":"Yoga","sale":"2026-12-24T14:45:00.000Z"}""" else "") + "}"
+
+    @Test
+    fun `P1 al reiniciar sin red los que esperan su salida conservan a que hora salen y cuantos son`() = runBlocking {
+        val dos = pagadoDeSalida("e1", espera = true) + "," + folio("e2", "READY", "0", "PAID")
+        toPay = MockResponse().setBody(cuerpo(porEntregar = dos).getBody()!!.readUtf8().replace(""""toDeliver":1""", """"toDeliver":70,"enEspera":61"""))
+        repo.porPagar(conLatido = false).getOrThrow()
+
+        server.shutdown()
+        val vm = pantalla()
+        vm.descubrirPorPagar()
+
+        val lista = vm.porPagar.value!!
+        assertEquals(listOf("e1" to sale, "e2" to null), lista.porEntregar.map { it.orderId to it.salida?.sale })
+        assertEquals(70 to 61, lista.counts.toDeliver to lista.counts.enEspera)
+    }
+
+    /** La copia guardada lo sigue trayendo esperando: sin su marca, tras reiniciar sin red se volvería a ofrecer «Preparar ya». */
+    @Test
+    fun `P1 el adelantado sin poder releer se ve ya suelto, tambien al reiniciar, y una sola vez cuando la lista lo trae suelto`() = runBlocking {
+        fun aLaVista(vm: OnlineOrdersViewModel) = sinLosYaAtendidos(vm.porPagar.value!!, vm.ocultos.value).porEntregar.map { it.orderId to it.salida }
+        val yaSuelto = listOf("e1" to null)
+        toPay = cuerpo(porEntregar = pagadoDeSalida("e1", espera = true))
+        val antes = pantalla()
+        antes.descubrirPorPagar()
+
+        toPay = MockResponse().setResponseCode(500)
+        antes.prepararYa(antes.porPagar.value!!.porEntregar.single())
+        esperarQueTermine(antes, "e1")
+        assertEquals("en este proceso", yaSuelto, aLaVista(antes))
+
+        val tras = pantalla()
+        tras.descubrirPorPagar()
+        assertEquals("y al reiniciar", yaSuelto, aLaVista(tras))
+
+        toPay = cuerpo(porEntregar = pagadoDeSalida("e1", espera = false))
+        tras.refrescar()
+        assertEquals(yaSuelto, aLaVista(tras))
+        assertTrue("la lista ya lo dice sola", tras.ocultos.value.isEmpty())
+        assertTrue(repo.porPagarGuardado()!!.ocultos.isEmpty())
+    }
+
+    /** Pagó con tarjeta en esta caja y se queda esperando su hora: verlo en «Por entregar» ya cuenta ese cobro. */
+    @Test
+    fun `P1 la marca de tarjeta se suelta al ver el folio en Por entregar aunque espere su salida`() = runBlocking {
+        toPay = cuerpo(porPagar = folio("f1", "PENDING_ACCEPTANCE", "134", "PENDING"))
+        val vm = pantalla()
+        vm.descubrirPorPagar()
+        marcas.anotar(FolioCobradoConTarjeta("f1", 13400, 13400, enMs = 0, venueId = "v1", requestId = "req-1"))
+
+        toPay = cuerpo(porEntregar = pagadoDeSalida("f1", espera = true))
+        vm.refrescar()
+
+        assertTrue("el SERVIDOR ya lo cuenta: se suelta", marcas.marcas().isEmpty())
+        val copia = repo.porPagarGuardado()!!
+        assertTrue(copia.porPagar.isEmpty())
+        assertEquals(listOf("f1" to sale), copia.porEntregar.map { it.orderId to it.salida?.sale })
     }
 
     // MARK: - W-1 (full-testing de la tienda híbrida, 10-nov): sin red, la tarjeta dice lo mismo que «Cobrar» va a cobrar

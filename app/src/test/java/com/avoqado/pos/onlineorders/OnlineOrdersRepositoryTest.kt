@@ -6,7 +6,9 @@ import com.avoqado.pos.core.data.network.ForbiddenInterceptor
 import com.avoqado.pos.core.data.network.sello
 import com.avoqado.pos.core.domain.PlanManager
 import com.avoqado.pos.core.domain.PlanTier
+import com.avoqado.pos.onlineorders.data.ImpresionDePedidoEnLinea
 import com.avoqado.pos.onlineorders.data.OnlineOrdersRepository
+import com.avoqado.pos.onlineorders.data.ResultadoImpresion
 import com.avoqado.pos.onlineorders.domain.AccionResultado
 import com.avoqado.pos.onlineorders.domain.ConfirmacionDeComanda
 import com.avoqado.pos.onlineorders.domain.OnlineOrderStatus
@@ -75,6 +77,23 @@ class OnlineOrdersRepositoryTest {
     private fun bandeja(orders: String = pedido(), store: String = """{"status":"OPEN"}""", extra: String = "") =
         """{"success":true,"data":{"serverTime":"2026-10-21T12:00:30.000Z","counts":{"pending":3,"active":2,"done":7,"accepted":1,"ready":1},
         "orders":[$orders],"truncated":false,"nextCursor":null$extra,"store":$store}}"""
+
+    /** hz:a5bfc2b4:D1: con la sesión de recepción el SERVIDOR niega el reclamo. No lo sacó otra caja: su papel no sale y hay que decirlo. */
+    @Test
+    fun `P1 un 403 al reclamar la comanda de uno adelantado aqui termina en el aviso de que no salio`() = runTest {
+        var ahora = 0L
+        val impresion = ImpresionDePedidoEnLinea(repo, { true }, { "v1" }, { _, _, _, _, _, _ -> error("sin reclamo no hay papel") }, relojMonotono = { ahora })
+        server.enqueue(MockResponse().setBody(bandeja(pedido(status = "ACCEPTED", remaining = "0"))))
+        val adelantado = repo.inbox("all", comoBandeja = true).getOrThrow().orders.single()
+        impresion.adelantadoAqui(adelantado)
+        impresion.revisarAdelantados(setOf("o1"))
+
+        server.enqueue(MockResponse().setResponseCode(403).setBody("""{"error":"Forbidden","message":"Permission 'orders:update' required"}"""))
+        assertEquals("para la app es lo mismo que si lo hubiera ganado otra", ResultadoImpresion.OtroAparato, impresion.imprimirSiToca(adelantado, "dev-9"))
+        ahora += 45_000
+        impresion.revisarAdelantados(setOf("o1")) // el SERVIDOR la sigue pidiendo: nadie la sacó
+        assertEquals(listOf("W-101" to emptyList<String>()), impresion.incompletas.value.map { it.pedido.orderNumber to it.faltan })
+    }
 
     private fun conflicto(status: String) =
         MockResponse().setResponseCode(409).setBody("""{"success":false,"code":"ORDER_STATE_CHANGED","status":"$status","error":"cambió"}""")
@@ -861,8 +880,8 @@ class OnlineOrdersRepositoryTest {
     /** El folio de siempre más los campos que agrega el SERVIDOR. */
     private fun folioCon(campos: String, id: String = "o1") = pedido().replace("\"o1\"", "\"$id\"").dropLast(1) + ",$campos}"
 
-    private fun conFolios(porPagar: String = "", porEntregar: String = "", alLlegar: String = "") = MockResponse().setBody(
-        toPay("[$alLlegar]").replace(""""toPay":[]""", """"toPay":[$porPagar]""").replace(""""toDeliver":[]""", """"toDeliver":[$porEntregar]"""),
+    private fun conFolios(porPagar: String = "", porEntregar: String = "", alLlegar: String = "", counts: String = """{"toPay":0,"toDeliver":0}""") = MockResponse().setBody(
+        toPay("[$alLlegar]", counts).replace(""""toPay":[]""", """"toPay":[$porPagar]""").replace(""""toDeliver":[]""", """"toDeliver":[$porEntregar]"""),
     )
 
     @Test
@@ -875,8 +894,94 @@ class OnlineOrdersRepositoryTest {
         assertEquals(listOf("o1" to true, "o2" to true), (l.porPagar + l.porEntregar).map { it.orderId to it.esDeSalida })
         assertEquals(listOf(salida, salida), (l.porPagar + l.porEntregar).map { it.salida })
         assertEquals(salida, l.alLlegar.single().salida)
-        // Hasta que la caja lo entienda completo (parte B) no se anuncia: sin esta cabecera la tienda no se lo ofrece a nadie.
-        assertNull(server.takeRequest(1, TimeUnit.SECONDS)!!.getHeader("x-online-orders-salida"))
+    }
+
+    /** Con esta cabecera la tienda empieza a ofrecer estos pedidos: va en TODA lectura de esa lista (la 1, «Cargar más», la búsqueda, con y sin
+     *  permiso de cobro) y en ninguna otra. La de los pagados al llegar (hz:be9ff982:D1) no: esta app todavía no sabe atenderlos. */
+    @Test
+    fun `P1 cada lectura de Por pagar dice que esta caja sabe de los que esperan su salida`() = runTest {
+        repeat(5) { server.enqueue(MockResponse().setBody(toPay())) }
+        repo.porPagar(conLatido = true).getOrThrow()
+        repo.porPagar(conLatido = false).getOrThrow()
+        repo.porPagar(conLatido = false, seccion = "toDeliver", cursor = "c1").getOrThrow()
+        repo.porPagar(conLatido = true, seccion = "toPay", cursor = "c1").getOrThrow()
+        repo.porPagar(conLatido = false, seccion = "alLlegar", q = "ana").getOrThrow()
+        repeat(5) { i ->
+            val r = server.takeRequest(1, TimeUnit.SECONDS)!!
+            assertEquals("lectura $i", "1", r.getHeader("x-online-orders-salida"))
+            assertEquals("lectura $i", "1", r.getHeader("x-online-orders-al-llegar"))
+            assertNull("lectura $i", r.getHeader("x-online-orders-pagados-al-llegar"))
+        }
+        server.enqueue(MockResponse().setBody(bandeja()))
+        repo.inbox("all", comoBandeja = true).getOrThrow()
+        assertNull("la bandeja no es esa lista", server.takeRequest(1, TimeUnit.SECONDS)!!.getHeader("x-online-orders-salida"))
+    }
+
+    private val espera = """"esDeSalida":true,"salida":{"hora":"2026-12-24T15:00:00.000Z","clase":"Yoga","sale":"2026-12-24T14:45:00.000Z"}"""
+
+    /** Una lista de más de una página: dos que esperan y uno que ya toca entregar, con los conteos que diga el SERVIDOR. */
+    private fun conEspera(counts: String) =
+        conFolios(porEntregar = folioCon(espera) + "," + pedido().replace("\"o1\"", "\"o2\"") + "," + folioCon(espera, id = "o3"), counts = counts)
+
+    @Test
+    fun `P1 la lista trae los que esperan su salida, a que hora salen y cuantos son en total`() = runTest {
+        server.enqueue(conEspera("""{"toPay":0,"toDeliver":70,"enEspera":61}"""))
+        val l = repo.porPagar(conLatido = false).getOrThrow()
+        assertEquals(listOf("o1", "o2", "o3"), l.porEntregar.map { it.orderId })
+        assertEquals(listOf(Instant.parse("2026-12-24T14:45:00Z"), null, Instant.parse("2026-12-24T14:45:00Z")), l.porEntregar.map { it.salida?.sale })
+        assertEquals(70, l.counts.toDeliver)
+        assertEquals(61, l.counts.enEspera)
+    }
+
+    @Test
+    fun `P1 sin enEspera o sin que se entienda cuenta los de esta pagina, y nunca mas de los que hay por entregar`() = runTest {
+        for ((counts, esperan) in listOf(
+            """{"toPay":0,"toDeliver":70}""" to 2, """{"toPay":0,"toDeliver":70,"enEspera":null}""" to 2, """{"toPay":0,"toDeliver":70,"enEspera":"dos"}""" to 2,
+            """{"toPay":0,"toDeliver":3,"enEspera":9}""" to 3, """{"toPay":0,"toDeliver":3,"enEspera":-1}""" to 0, """{"toPay":0,"toDeliver":3,"enEspera":0}""" to 0,
+        )) {
+            server.enqueue(conEspera(counts))
+            assertEquals(counts, esperan, repo.porPagar(conLatido = false).getOrThrow().counts.enEspera)
+        }
+        // Un SERVIDOR viejo: ni conteo ni renglones que esperen.
+        server.enqueue(conFolios(porEntregar = pedido()))
+        assertEquals(0, repo.porPagar(conLatido = false).getOrThrow().counts.enEspera)
+    }
+
+    @Test
+    fun `P1 Preparar ya va a su ruta con el cuerpo de Listo y lee lo que contesta el SERVIDOR`() = runTest {
+        server.enqueue(ok("""{"status":"ACCEPTED","estimatedReadyAt":"2026-12-24T14:20:00.000Z"}"""))
+        assertEquals(AccionResultado.Hecho, repo.prepararYa("o1"))
+        val r = server.takeRequest(1, TimeUnit.SECONDS)!!
+        assertEquals("POST", r.method)
+        assertEquals("/api/v1/mobile/venues/v1/online-orders/o1/preparar-ya", r.requestUrl!!.encodedPath)
+        assertEquals("{}", r.body.readUtf8())
+        // Otra caja lo mandó un segundo antes (409): ya está donde se quería, es hecho. Si ya va más adelante, se dice y se relee.
+        server.enqueue(conflicto("ACCEPTED"))
+        assertEquals(AccionResultado.Hecho, repo.prepararYa("o1"))
+        for (estado in listOf(OnlineOrderStatus.READY, OnlineOrderStatus.COMPLETED, OnlineOrderStatus.CANCELLED_BY_STAFF)) {
+            server.enqueue(conflicto(estado.name))
+            assertEquals(AccionResultado.YaNoDisponible(estado), repo.prepararYa("o1"))
+        }
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        assertEquals("respuesta perdida", AccionResultado.SinConexion, repo.prepararYa("o1"))
+    }
+
+    /** Se devolvió completa mientras esperaba: el SERVIDOR la cierra sin prepararla y contesta 2xx. Con PIN y sin él, y si el toque se repite. */
+    @Test
+    fun `P1 Preparar ya de uno devuelto nunca es hecho`() = runTest {
+        for (pin in listOf(null, "tok")) {
+            server.enqueue(ok("""{"status":"COMPLETED","refundedAt":"2026-12-24T14:00:00.000Z"}"""))
+            assertEquals("$pin", AccionResultado.Error("Devuelto: este pedido ya no se prepara."), repo.prepararYa("o1", pin))
+            server.enqueue(ok("""{"status":"ACCEPTED","refundedAt":"2026-12-24T14:00:00.000Z"}"""))
+            assertEquals("$pin", AccionResultado.Error("Devuelto: este pedido ya no se prepara."), repo.prepararYa("o1", pin))
+        }
+        val texto = "Este pedido ya se devolvió («Devuelto»): no se prepara. No se aplicó nada."
+        server.enqueue(MockResponse().setResponseCode(409).setBody(
+            """{"success":false,"code":"ORDER_CLOSED_NOT_DELIVERED","status":"COMPLETED","refundedAt":"2026-12-24T14:00:00.000Z","error":"$texto"}"""))
+        assertEquals(AccionResultado.Error(texto), repo.prepararYa("o1"))
+        // Las otras acciones no miran ese campo: como hoy.
+        server.enqueue(ok("""{"status":"READY","refundedAt":"2026-12-24T14:00:00.000Z"}"""))
+        assertEquals(AccionResultado.Hecho, repo.ready("o1"))
     }
 
     @Test
@@ -944,7 +1049,7 @@ class OnlineOrdersRepositoryTest {
         }
     }
 
-    // MARK: - Permisos 4e-1 (hz:1c2e2347:D7): el PIN del gerente en las siete acciones y en la comanda
+    // MARK: - Permisos 4e-1 (hz:1c2e2347:D7): el PIN del gerente en las ocho acciones y en la comanda
 
     private val textoNoSirve = "La autorización ya no sirve para este pedido. Pide el PIN otra vez."
 
@@ -954,7 +1059,7 @@ class OnlineOrdersRepositoryTest {
 
     private fun cuerpoDe() = JSONObject(server.takeRequest(1, TimeUnit.SECONDS)!!.body.readUtf8())
 
-    /** Una de las siete acciones que aceptan el PIN, con lo que contesta cuando no se sabe cómo quedó. */
+    /** Una de las ocho acciones que aceptan el PIN, con lo que contesta cuando no se sabe cómo quedó. */
     private class Accion(val nombre: String, val desconocido: Any, val llamar: suspend (String?) -> Any)
 
     private fun acciones() = listOf(
@@ -963,6 +1068,7 @@ class OnlineOrdersRepositoryTest {
         Accion("listo", AccionResultado.SinConexion) { repo.ready("o1", it) },
         Accion("entregado", AccionResultado.SinConexion) { repo.delivered("o1", it) },
         Accion("cancelar", AccionResultado.SinConexion) { repo.cancel("o1", it) },
+        Accion("preparar ya", AccionResultado.SinConexion) { repo.prepararYa("o1", it) },
         Accion("ya llegó", ResultadoYaLlego.SinRespuesta) { repo.yaLlego("g1", null, null, it) },
         Accion("cancelar guardado", ResultadoCancelarGuardado.SIN_RESPUESTA) { repo.cancelarGuardado("g1", it) },
     )
@@ -1012,16 +1118,17 @@ class OnlineOrdersRepositoryTest {
                 .readTimeout(2, TimeUnit.SECONDS).retryOnConnectionFailure(false).build(),
             cache,
         )
-        repeat(5) { server.enqueue(ok()) }
+        repeat(6) { server.enqueue(ok()) }
         repeat(2) { server.enqueue(ok("""{"outcome":"CANCELADO"}""")) }
         conSello.accept("o1", 15, "tok", 7L)
         conSello.reject("o1", "TOO_BUSY", null, "tok", 7L)
         conSello.ready("o1", "tok", 7L)
         conSello.delivered("o1", "tok", 7L)
         conSello.cancel("o1", "tok", 7L)
+        conSello.prepararYa("o1", "tok", 7L)
         conSello.yaLlego("g1", null, null, "tok", 7L)
         conSello.cancelarGuardado("g1", "tok", 7L)
-        assertEquals(List(7) { 7L }, sellos)
+        assertEquals(List(8) { 7L }, sellos)
         server.enqueue(ok())
         conSello.ready("o1")
         assertNull(sellos.last())
@@ -1029,7 +1136,7 @@ class OnlineOrdersRepositoryTest {
 
     @Test
     fun `P1 403 AUTORIZACION_NO_SIRVE dice el texto del SERVIDOR en cada accion`() = runTest {
-        for (a in acciones().take(5)) {
+        for (a in acciones().take(6)) {
             server.enqueue(noSirve())
             assertEquals(a.nombre, AccionResultado.PinNoSirve(textoNoSirve), a.llamar("tok"))
         }
@@ -1046,8 +1153,8 @@ class OnlineOrdersRepositoryTest {
     }
 
     @Test
-    fun `P1 502 503 y 504 en las cinco acciones son sin conexion`() = runTest {
-        for (codigo in listOf(502, 503, 504)) for (a in acciones().take(5)) {
+    fun `P1 502 503 y 504 en las seis acciones son sin conexion`() = runTest {
+        for (codigo in listOf(502, 503, 504)) for (a in acciones().take(6)) {
             server.enqueue(MockResponse().setResponseCode(codigo).setBody("""{"error":"Bad Gateway"}"""))
             assertEquals("${a.nombre} $codigo", AccionResultado.SinConexion, a.llamar(null))
         }
@@ -1073,6 +1180,11 @@ class OnlineOrdersRepositoryTest {
         )
         assertEquals(AccionResultado.Hecho, con("REJECTED") { repo.reject("o1", "TOO_BUSY", null, "tok") })
         assertEquals(AccionResultado.YaNoDisponible(OnlineOrderStatus.ACCEPTED), con("ACCEPTED") { repo.reject("o1", "TOO_BUSY", null, "tok") })
+        // hz:a5bfc2b4:D1: el que se mandó a preparar y ya va más adelante tampoco es «se está preparando».
+        assertEquals(AccionResultado.Hecho, con("ACCEPTED") { repo.prepararYa("o1", "tok") })
+        for (e in listOf(OnlineOrderStatus.READY, OnlineOrderStatus.COMPLETED)) {
+            assertEquals(AccionResultado.YaNoDisponible(e), con(e.name) { repo.prepararYa("o1", "tok") })
+        }
         // Sin `aplicadoAqui` (la primera vez o un SERVIDOR viejo): hecho, como hoy.
         assertEquals(AccionResultado.Hecho, con("COMPLETED", aplicado = false) { repo.ready("o1", "tok") })
         assertEquals(AccionResultado.Hecho, con("COMPLETED", aplicado = false) { repo.ready("o1") })
@@ -1080,11 +1192,11 @@ class OnlineOrdersRepositoryTest {
 
     @Test
     fun `P1 con PIN un 2xx sin estado legible es sin conexion y sin PIN sigue siendo hecho`() = runTest {
-        val cinco = listOf<suspend (String?) -> AccionResultado>(
+        val seis = listOf<suspend (String?) -> AccionResultado>(
             { repo.accept("o1", 15, it) }, { repo.reject("o1", "TOO_BUSY", null, it) }, { repo.ready("o1", it) },
-            { repo.delivered("o1", it) }, { repo.cancel("o1", it) },
+            { repo.delivered("o1", it) }, { repo.cancel("o1", it) }, { repo.prepararYa("o1", it) },
         )
-        for ((i, llamar) in cinco.withIndex()) {
+        for ((i, llamar) in seis.withIndex()) {
             for (cuerpo in listOf("{}", """{"status":null}""")) {
                 server.enqueue(ok(cuerpo))
                 assertEquals("accion $i con PIN $cuerpo", AccionResultado.SinConexion, llamar("tok"))
@@ -1093,7 +1205,7 @@ class OnlineOrdersRepositoryTest {
             }
         }
         // Un estado que la app no conoce (UNKNOWN) tampoco dice cómo quedó: con PIN conserva el PIN, sin PIN es hecho.
-        for ((i, llamar) in cinco.withIndex()) {
+        for ((i, llamar) in seis.withIndex()) {
             server.enqueue(ok("""{"status":"ALGO_NUEVO"}"""))
             assertEquals("accion $i con PIN y estado nuevo", AccionResultado.SinConexion, llamar("tok"))
             server.enqueue(ok("""{"status":"ALGO_NUEVO"}"""))
@@ -1143,7 +1255,7 @@ class OnlineOrdersRepositoryTest {
     }
 
     @Test
-    fun `P1 con PIN todo desenlace desconocido conserva el PIN en las siete acciones`() = runTest {
+    fun `P1 con PIN todo desenlace desconocido conserva el PIN en las ocho acciones`() = runTest {
         val desconocidos = listOf<() -> MockResponse>(
             { MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST) },
             { MockResponse().setResponseCode(408).setBody("{}") },

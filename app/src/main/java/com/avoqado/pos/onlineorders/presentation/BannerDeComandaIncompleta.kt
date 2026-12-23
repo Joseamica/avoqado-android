@@ -26,6 +26,8 @@ import kotlinx.coroutines.launch
 /**
  * hz:d97109a2:D7: «El pedido #17 no salió en Barra. Revisa la impresora.», en CUALQUIER pantalla, con «Reimprimir» (el pedido completo) y
  * «Entendido». Uno a la vez, el más viejo: cada texto y cada botón son del MISMO pedido.
+ * hz:a5bfc2b4:D1: uno adelantado aquí que no salió en ninguna impresora sólo trae «Entendido»: el SERVIDOR sigue pidiendo su comanda y sale sola
+ * en cuanto una caja puede; reimprimirla sacaría dos.
  */
 @Composable
 fun BannerDeComandaIncompleta(impresion: ImpresionDePedidoEnLinea, puedeReimprimir: Boolean, modifier: Modifier = Modifier) {
@@ -44,6 +46,8 @@ internal fun FranjaDeComandaIncompleta(
     val aviso = avisos.firstOrNull() ?: return
     val alcance = rememberCoroutineScope()
     var enviando by remember { mutableStateOf(false) }
+    val folio = aviso.pedido.orderNumber
+    val nadaSalio = aviso.faltan.isEmpty()
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -52,7 +56,8 @@ internal fun FranjaDeComandaIncompleta(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = TextosPedidosEnLinea.noSalioEn(aviso.pedido.orderNumber, aviso.faltan) + if (avisos.size > 1) " (1 de ${avisos.size})" else "",
+            text = (if (nadaSalio) TextosPedidosEnLinea.comandaNoSalio(folio) else TextosPedidosEnLinea.noSalioEn(folio, aviso.faltan)) +
+                if (avisos.size > 1) " (1 de ${avisos.size})" else "",
             color = MaterialTheme.colorScheme.onPrimaryContainer,
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.SemiBold,
@@ -60,7 +65,7 @@ internal fun FranjaDeComandaIncompleta(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        if (puedeReimprimir) {
+        if (puedeReimprimir && !nadaSalio) {
             TextButton(
                 enabled = !enviando,
                 onClick = {
