@@ -232,8 +232,8 @@ class MainActivity : FragmentActivity() {
                 // no se suma dos veces.
                 //
                 // ⚠️ NO cubre las hojas ni los dialogos: cada uno abre su PROPIA
-                // ventana. Las hojas se arreglan en `ImmersiveWindow`; los
-                // dialogos ya suben solos (Compose les pone ADJUST_RESIZE).
+                // ventana. Las hojas llevan `imePadding()` en su contenido (ver
+                // `ImmersiveWindow`); los dialogos lo llevan en `AvoqadoDialog`.
                 // El fondo es para la franja de la cámara: el de la ventana sigue al sistema, no al Aspecto elegido.
                 Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                     Box(

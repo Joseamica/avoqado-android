@@ -30,6 +30,10 @@ public class View {
     public boolean isInEditMode() { return false; }
     /** En Android es el ViewParent; en escritorio nunca es un DialogWindowProvider. */
     public Object getParent() { return null; }
+    // Medidas de la ventana: sólo las usa AvoqadoDialog para apartar el teclado de Android, que en escritorio no existe.
+    public View getRootView() { return this; }
+    public int getHeight() { return 0; }
+    public void getLocationOnScreen(int[] lugar) { }
     public boolean getKeepScreenOn() { return keepScreenOn; }
 
     /**
