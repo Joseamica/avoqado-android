@@ -844,6 +844,7 @@ fun PaymentFlowScreen(
                         }
                         avisoDelCambio()
                     },
+                    cambioPorEntregar = cambiosDeMesa.isNotEmpty(),
                 )
             }
             is PaymentFlowState.Confirming -> {

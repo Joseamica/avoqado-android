@@ -12,6 +12,10 @@
   si la cuenta ya trae un abono: antes, si el mesero salía sin cobrar o dividía la cuenta, se perdían. La propina ya elegida se recuerda, y
   mientras se cobra en partes sin salir se pregunta una sola vez. Necesita el SERVIDOR nuevo; con el viejo cobra igual, sin guardarlas. iOS:
   ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Al cobrar una mesa por partes, las teclas no se mueven ni quedan tapadas (ANDROID y WINDOWS, hz:d5513640:D6).** Mientras sale «Entrega el
+  cambio» no hay teclas: regresan al tocar «Listo» (antes el aviso tapaba las últimas filas). «Sin terminal conectada» espera a que dejes de
+  teclear para entrar. Y en una tableta con la letra grande, el importe se lee en un renglón aunque falte dinero por recibir. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
 - **La llegada de una cita se llama igual que en el panel (ANDROID y WINDOWS, hz:c9c10e68:D1).** El botón «Check-in» ahora dice «Marcar llegada»,
   el estado «En curso» dice «Llegó» y el aviso «¡Cliente registrado!» dice «Llegada registrada». El «Kiosco de check-in» de la pantalla del
   cliente se llama «Kiosco de llegadas» (en Ajustes se sigue encontrando con «check-in»). Sólo cambian textos. iOS: ficha en
