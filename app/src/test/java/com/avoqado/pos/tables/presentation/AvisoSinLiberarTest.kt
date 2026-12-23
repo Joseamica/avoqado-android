@@ -585,22 +585,30 @@ class AvisoSinLiberarTest {
         val pay = flan.copy(id = "local", orderItemId = null, productName = "Pay", externalId = "sync:ronda:0", sourceKey = "round:ronda:cocina",
             draftRoundKey = "ronda")
         coEvery { cursos.guardarPreparacion("sucursal", "cuenta") } coAnswers { awaitCancellation() }
-        conPayRecienMandado(ronda = "PENDING", yaEnLaCuenta = false) { vm ->
-            coEvery { cocina.localPage("sucursal", "cuenta", any(), any(), any()) } answers {
-                pagina(if ("ronda" in borrador!!.load("sucursal", "cuenta").rounds) listOf(pay) else emptyList())
+        val sinElPay = enLaCuenta
+        for (paradaEnElBorrador in listOf(true, false)) {
+            enLaCuenta = sinElPay
+            conPayRecienMandado(ronda = "PENDING", yaEnLaCuenta = false) { vm ->
+                val disco = CompletableDeferred<Unit>()
+                coEvery { cocina.localPage("sucursal", "cuenta", any(), any(), any()) } coAnswers {
+                    if (paradaEnElBorrador) disco.await()
+                    pagina(if ("ronda" in borrador!!.load("sucursal", "cuenta").rounds) listOf(pay) else emptyList())
+                }
+                coEvery { cocina.savedPage("sucursal", "cuenta", any(), any()) } coAnswers {
+                    if (!paradaEnElBorrador) disco.await()
+                    pagina(guardado)
+                }
+                var aviso: Boolean? = null
+                launch { aviso = vm.avisarSinLiberar() }
+                runCurrent()
+                enLaCuenta = payEnLaCuenta
+                vm.loadCheck()
+                runCurrent()
+                assertTrue("la ronda ya salió del borrador", borrador!!.load("sucursal", "cuenta").rounds.isEmpty())
+                disco.complete(Unit)
+                runCurrent() // sin adelantar el reloj: la espera de lo que viene en camino taparía el hueco
+                assertEquals("parada en el borrador: $paradaEnElBorrador", true, aviso)
             }
-            val disco = CompletableDeferred<Unit>()
-            coEvery { cocina.savedPage("sucursal", "cuenta", any(), any()) } coAnswers { disco.await(); pagina(guardado) }
-            var aviso: Boolean? = null
-            launch { aviso = vm.avisarSinLiberar() }
-            runCurrent()
-            enLaCuenta = payEnLaCuenta
-            vm.loadCheck()
-            runCurrent()
-            assertTrue("la ronda ya salió del borrador", borrador!!.load("sucursal", "cuenta").rounds.isEmpty())
-            disco.complete(Unit)
-            runCurrent()
-            assertEquals(true, aviso)
         }
     }
 

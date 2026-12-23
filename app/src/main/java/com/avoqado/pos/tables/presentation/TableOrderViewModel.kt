@@ -3879,7 +3879,7 @@ class TableOrderViewModel @Inject constructor(
     /**
      * [guardarPreparacionParaSinRed] sólo baja la preparación cuando cambian los productos. Con el vigía de 10 s, y sólo mientras este
      * aparato crea que queda algo retenido, se vuelve a bajar: la cocina u otra caja pudo liberarlo. Y si esa bajada falló, se repite:
-     * sin ella este aparato no sabe qué falta liberar. «Pagar» nunca espera a la red.
+     * sin ella este aparato no sabe qué falta liberar. «Pagar» no la espera ([avisarSinLiberar] dice la única excepción).
      */
     internal fun releerLoRetenido() {
         val cocina = preparacion ?: return
