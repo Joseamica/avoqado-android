@@ -8,6 +8,9 @@
   su texto y, si no caben, bajan de renglón; y salen sólo los que se pueden usar en ese momento (una cita ya confirmada no enseña «Confirmar»
   ni «Completar»). Antes los demás salían apagados. Una cita completada o cancelada ya no trae esa barra.
   iOS: no aplica, allá ya sale así.
+- **Dos avisos de la ficha de una cita ya salen en llano (ANDROID y WINDOWS, hz:c9c10e68:D2).** Al marcar «No se presentó» decía «Marcada como
+  no-show». Y si otra persona ya había movido la cita, «No se puede cambiar de CONFIRMED a CONFIRMED…»: ahora dice «La reserva ya está en
+  «Confirmada». Te la enseñamos actualizada.», como el panel. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **La barra de abajo marca «Calendario» al volver a una cita (ANDROID y WINDOWS, hz:08b281ad:D3).** Si desde una cita se iba a «Ventas» y se tocaba «Calendario», se veía la cita pero la barra seguía marcando «Ventas».
 
 ### Changed
