@@ -98,6 +98,7 @@ import com.avoqado.pos.payment.domain.PagoPreparadoDeMesa
 import com.avoqado.pos.payment.domain.PreparacionDeMesa
 import com.avoqado.pos.payment.domain.UltimoPagoDeMesa
 import com.avoqado.pos.printing.data.model.ReceiptData
+import kotlin.math.ceil
 
 internal fun montoEditable(disponible: Boolean, montoCents: Int, porPagarCents: Int): Boolean =
     disponible && porPagarCents > 0 && montoCents >= 0
@@ -736,7 +737,10 @@ internal fun EditorDeMontoMixto(
         }
         // Lo que no son teclas, con sus huecos de 4: el renglón de arriba, el monto o la instrucción, y lo apartado.
         // Con la letra grande, «Monto de este pago» pide dos renglones y ese renglón crece: a la última fila le faltaban 9 dp.
-        val dosRenglones = with(LocalDensity.current) { MaterialTheme.typography.titleSmall.lineHeight.toDp() } * 2
+        // Un renglón no mide `lineHeight.toDp()`: Android agranda menos las cifras grandes y Compose lo saca de la letra, en pixeles enteros.
+        val dosRenglones = with(LocalDensity.current) {
+            MaterialTheme.typography.titleSmall.run { ceil(fontSize.toPx() * (lineHeight.value / fontSize.value)).toDp() }
+        } * 2
         val altoDelMonto =
             if (compacto) 20.dp + maxOf(44.dp, dosRenglones) + maxOf(16.dp, huecoDeRecibido) else 91.dp + maxOf(41.dp, huecoDeRecibido)
         // En dp enteros: con fracción, cada tecla se redondea para arriba y a la última fila le cortaba la orilla.
