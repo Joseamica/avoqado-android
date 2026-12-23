@@ -612,7 +612,9 @@ private fun MainScaffold(
         // sobre la pantalla de Mesas).
         val selectedTab = pestanaMarcada
         // Si entra otra persona, toda esta pantalla se rehace (`key(contentKey)`): basta leerlas una vez.
-        val inicialesDeLaSesion = remember {
+        // Por sesión: con tu PROPIO PIN esta pantalla no se rehace, y entrar puede traer tu nombre ya corregido en el panel.
+        val sesionDeLaBarra by almacenDeTarjetas.generacionDeSesion.collectAsState()
+        val inicialesDeLaSesion = remember(sesionDeLaBarra) {
             initialsFor("${almacenDeTarjetas.userFirstName.orEmpty()} ${almacenDeTarjetas.userLastName.orEmpty()}", almacenDeTarjetas.userEmail)
         }
 
