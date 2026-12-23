@@ -25,6 +25,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.LocalOffer
 import com.avoqado.pos.designsystem.components.AvoqadoAlertDialog
+import com.avoqado.pos.designsystem.components.AvoqadoDialog
+import com.avoqado.pos.designsystem.components.PrimaryButton
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -37,6 +39,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.graphics.Color
@@ -99,6 +103,7 @@ fun ProductListView(viewModel: ArticlesViewModel) {
     // Quick-add inline state
     var quickAddName by remember { mutableStateOf("") }
     var quickAddPrice by remember { mutableStateOf("") }
+    var avisoDePrecio by remember { mutableStateOf<String?>(null) }
 
     val detailProduct = if (showCreateForm) null else editingProduct
 
@@ -227,6 +232,10 @@ fun ProductListView(viewModel: ArticlesViewModel) {
                         onPriceChange = { quickAddPrice = it },
                         onSubmit = {
                             if (quickAddName.isNotBlank()) {
+                                avisoDeImporte("precio", quickAddPrice)?.let {
+                                    avisoDePrecio = it
+                                    return@QuickAddRow
+                                }
                                 val nombre = quickAddName
                                 val precio = quickAddPrice
                                 viewModel.createProduct(
@@ -289,6 +298,16 @@ fun ProductListView(viewModel: ArticlesViewModel) {
                 }
             }
         }
+    }
+
+    avisoDePrecio?.let { aviso ->
+        AvoqadoDialog(
+            title = "No se pudo guardar",
+            description = aviso,
+            onDismiss = { avisoDePrecio = null },
+            actionButton = { PrimaryButton(text = "Entendido", onClick = { avisoDePrecio = null }) },
+            content = {},
+        )
     }
 
     // MARK: - Delete confirmation dialog
@@ -367,21 +386,25 @@ private fun QuickAddRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(if (denseMode) AvoqadoTheme.spacing.sm else AvoqadoTheme.spacing.md),
     ) {
-        // Plus icon in a gray rounded square
+        // El «+» guarda igual que «Listo» del teclado; sin nombre está apagado (hz:8241b8ca:D3).
+        val puedeGuardar = name.isNotBlank()
         Box(
             modifier = Modifier
                 .size(leadingVisualSize)
+                .clip(RoundedCornerShape(AvoqadoTheme.cornerRadius.sm))
                 .background(
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.sm),
-                ),
+                    if (puedeGuardar) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.surfaceContainerHigh,
+                )
+                .clickable(enabled = puedeGuardar, role = Role.Button, onClick = onSubmit),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 imageVector = Icons.Filled.Add,
                 contentDescription = "Agregar",
                 modifier = Modifier.size(leadingIconSize),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = if (puedeGuardar) MaterialTheme.colorScheme.onPrimary
+                else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
 

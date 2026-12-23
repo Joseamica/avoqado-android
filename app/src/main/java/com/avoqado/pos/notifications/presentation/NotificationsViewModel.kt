@@ -20,6 +20,9 @@ class NotificationsViewModel @Inject constructor(
 
     val notifications = repository.notifications
 
+    /** Sube cada vez que alguien entra, también con su propio PIN. */
+    val generacionDeSesion: StateFlow<Long> get() = secureStorage.generacionDeSesion
+
     /** A dónde lleva el aviso, contra la sucursal activa y las del selector ([decidirDestino]). */
     internal fun destinoDe(aviso: AppNotification): DestinoDelAviso? =
         decidirDestino(aviso, secureStorage.venueId, secureStorage.venuesList)
