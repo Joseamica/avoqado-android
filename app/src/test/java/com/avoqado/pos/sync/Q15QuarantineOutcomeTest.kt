@@ -9,6 +9,7 @@ import com.avoqado.pos.reservations.data.ReservationRepository
 import com.avoqado.pos.sync.presentation.QuarantineViewModel
 import io.mockk.*
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.*
 import org.junit.*
 import org.junit.Assert.*
@@ -19,6 +20,7 @@ class Q15QuarantineOutcomeTest {
  private fun vm():QuarantineViewModel {
   val storage=mockk<SecureStorage>(relaxed=true);every {storage.userRole} returns "MANAGER";every {storage.venueId} returns "FULLTEST-A"
   val outbox=mockk<SyncOutbox>(relaxed=true);every {outbox.rejectedCount} returns kotlinx.coroutines.flow.MutableStateFlow(0)
+  every {outbox.q15ReviewCount} returns kotlinx.coroutines.flow.MutableStateFlow(0)
   every {cash.observarSinConfirmar()} returns flowOf(emptyList())
   return QuarantineViewModel(outbox,storage,sync,mockk<ReservationRepository>(relaxed=true),RoleManager(storage),cash)
  }
@@ -90,5 +92,32 @@ class Q15QuarantineOutcomeTest {
    val hint=vm().detalleRechazo("Error $code: {\"message\":\"Folio400\"}")
    assertTrue(hint,hint.contains(message))
   }
+ }
+ // hz:d4a69b04:D3: con la hoja abierta, el SERVIDOR rechaza después del toque y la hoja decía «No hay operaciones pendientes».
+ private val rechazados=kotlinx.coroutines.flow.MutableStateFlow(0)
+ private val rechazado=PendingPaymentEntity(id="old",venueId="FULLTEST-A",staffId="staff",amountCents=5000,tipCents=0,method="CASH",
+  paymentType="FAST",syncStatus="FAILED",lastError="Error 400: {}")
+ private fun rechazadosEnElAparato(vararg filas:PendingPaymentEntity) {
+  every {sync.failedCount} returns rechazados
+  coEvery {sync.failedPayments()} returns filas.toList();coEvery {sync.retenidasSinOtraVista()} returns emptyList()
+  coEvery {sync.pendientesDeOtrasSucursales(any())} returns emptyList();rechazados.value=filas.size
+ }
+ @Test fun un_si_se_cobro_que_el_servidor_rechaza_sale_sin_cerrar_la_hoja()=runTest {
+  rechazadosEnElAparato();coEvery {cash.confirmarQueSeCobro("old")} returns true
+  val subject=vm();backgroundScope.launch {subject.alCambiarLoPorRevisar(subject::load)}
+  subject.confirmarCobroInterrumpido("old");advanceUntilIdle()
+  verify {sync.syncNow()};assertTrue(subject.failedPayments.value.isEmpty())
+  rechazadosEnElAparato(rechazado);advanceUntilIdle()
+  assertEquals(listOf("old"),subject.failedPayments.value.map {it.id})
+ }
+ @Test fun durante_un_reintento_la_tarjeta_no_se_va()=runTest {
+  rechazadosEnElAparato(rechazado);val desenlace=kotlinx.coroutines.CompletableDeferred<PaymentSyncService.RetryOutcome>()
+  coEvery {sync.retryFailedPayment("old")} coAnswers {desenlace.await()}
+  val subject=vm();backgroundScope.launch {subject.alCambiarLoPorRevisar(subject::load)};advanceUntilIdle()
+  subject.retryPayment("old");advanceUntilIdle()
+  rechazadosEnElAparato();advanceUntilIdle()
+  assertEquals("sigue a la vista mientras contesta el servidor",listOf("old"),subject.failedPayments.value.map {it.id})
+  desenlace.complete(PaymentSyncService.RetryOutcome.Applied);advanceUntilIdle()
+  assertTrue(subject.failedPayments.value.isEmpty());assertEquals("Cobro sincronizado",subject.successMessage.value)
  }
 }

@@ -125,7 +125,7 @@ fun QuarantineSheet(
     val cancelacionesPidiendoPin by cancelacionesViewModel.pidiendoPin.collectAsState()
     var cancelacionPorDeclarar by androidx.compose.runtime.remember { mutableStateOf<com.avoqado.pos.payment.data.IntencionDeCancelarCobro?>(null) }
 
-    LaunchedEffect(Unit) { viewModel.load();historial.cargar() }
+    LaunchedEffect(Unit) { viewModel.alCambiarLoPorRevisar { viewModel.load();historial.cargar() } }
     LaunchedEffect(successMessage) { if (successMessage != null) historial.cargar() }
     // D63 (Codex r4): «Conservar para revisión» avisa por el canal de error y le pone motivo Q15: el cobro pasa a «Cobros por
     // revisar», donde está «Dejar para soporte». Sin recargar, había que cerrar y abrir la hoja para verlo.
