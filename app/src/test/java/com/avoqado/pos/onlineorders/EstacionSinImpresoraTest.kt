@@ -83,7 +83,7 @@ class EstacionSinImpresoraTest {
     private fun conEstaciones(vararg estaciones: StationInfo) {
         val config = PrintConfig(
             printers = listOf(PrinterInfo("pr-shakes", "Shakes", "NETWORK", "10.0.0.5:9100"), PrinterInfo("pr-integrada", "Integrada", "POS_INTERNAL"),
-                PrinterInfo("pr-usb", "USB", "USB_SPOOLER", "la-de-otra-caja")),
+                PrinterInfo("pr-usb", "USB", "USB_SPOOLER", "la-de-otra-caja"), PrinterInfo("pr-bt", "Azul", "BLUETOOTH", "00:11:22:33:44:55")),
             stations = estaciones.toList(), categoryRouting = estaciones.map { CategoryRoute("de-${it.id}", it.id) },
         )
         every { configuracion.getCurrentConfig() } returns config
@@ -99,6 +99,7 @@ class EstacionSinImpresoraTest {
         every { impresoras.getPrinters(any()) } returns emptyList()
         every { impresoras.getDefaultPrinter(any()) } returns null
         coEvery { impresoras.internalPrinterForRouting() } returns null
+        every { impresoras.estaEmparejada(any()) } returns false
         coEvery { impresoras.printKitchenTicket(any(), any()) } coAnswers {
             val nombre = secondArg<SavedPrinter>().name
             if (nombre in apagadas) throw IOException("no contesta")
@@ -322,6 +323,19 @@ class EstacionSinImpresoraTest {
         assertEquals(ResultadoImpresion.Impresa, enLinea.imprimirSiToca(pedido(integrada, id = "p2"), "dev-1"))
         assertEquals(listOf("Integrada: de Barra", "Guardada: de Barra"), papel)
         confirmadas(2)
+    }
+
+    @Test
+    fun `P1 una Bluetooth del panel solo la reclama la caja que la tiene emparejada`() = runTest {
+        val azul = StationInfo("st-bt", "Barra", printerId = "pr-bt")
+        conEstaciones(azul)
+        assertEquals(ResultadoImpresion.OtroAparato, enLinea.imprimirSiToca(pedido(azul), "dev-1"))
+        coVerify(exactly = 0) { repo.reclamarComanda(any(), any()) }
+
+        every { impresoras.estaEmparejada("00:11:22:33:44:55") } returns true
+        assertEquals(ResultadoImpresion.Impresa, enLinea.imprimirSiToca(pedido(azul), "dev-1"))
+        assertEquals(listOf("Azul: de Barra"), papel)
+        confirmadas(1)
     }
 
     // MARK: - Como hoy

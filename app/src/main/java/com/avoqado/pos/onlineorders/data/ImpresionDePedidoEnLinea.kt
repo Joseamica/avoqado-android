@@ -20,6 +20,7 @@ import com.avoqado.pos.printing.data.PrinterService
 import com.avoqado.pos.printing.data.UNROUTED_STATION_LABEL
 import com.avoqado.pos.printing.data.esImpresoraDeLaCaja
 import com.avoqado.pos.printing.data.model.MARCA_NEGRITA_ENCABEZADO
+import com.avoqado.pos.printing.data.model.PrinterConnectionType
 import com.avoqado.pos.printing.data.model.PrinterRole
 import com.avoqado.pos.printing.data.model.SavedPrinter
 import com.avoqado.pos.printing.routing.KitchenDeliveryPolicy
@@ -125,7 +126,11 @@ private fun PrinterService.hayDeCocina() = savedPrinters.value.any { it.isEnable
 private suspend fun PrinterService.sacaAlgunaHoja(pedido: OnlineOrder, config: PrintConfig): Boolean {
     val hojas = PrintRoutingMapper.buildComandas(lineasDeComanda(pedido), config)
     if (hayDeCocina() || hojas.none { llevaPapel(it.stationId, config) }) return true
-    fun con(integrada: SavedPrinter?) = hojas.any { ComandaPrinter(this).resolve(it, config, "", "", internalPrinter = integrada).savedPrinter != null }
+    // Una Bluetooth del panel se resuelve en cualquier caja, pero sólo imprime la que la tiene emparejada.
+    fun con(integrada: SavedPrinter?) = hojas.any { hoja ->
+        ComandaPrinter(this).resolve(hoja, config, "", "", internalPrinter = integrada).savedPrinter
+            ?.let { it.connectionType != PrinterConnectionType.BLUETOOTH.value || estaEmparejada(it.address) } == true
+    }
     return con(null) || (con(SavedPrinter(name = "", connectionType = "", address = "")) && internalPrinterForRouting() != null)
 }
 
