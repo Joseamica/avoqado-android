@@ -66,7 +66,7 @@ data class FilaDeLaOrden(
  *
  * Triggers de replay (lección de la auditoría de la TPV — la cola LIGADA a la
  * reconexión, no a un worker de 15 min):
- * 1. Inmediato al encolar (si hay red, el intent ni se nota).
+ * 1. Inmediato al encolar (si hay red, el intent ni se nota). Quien encola dentro de una transacción suya lo dispara al cerrarla ([despertar]).
  * 2. Al evento de reconexión de ConnectivityMonitor.
  * 3. Timer de seguridad (5 min) por si ambos fallan.
  *
@@ -322,7 +322,7 @@ class SyncOutbox @Inject constructor(
     // MARK: - Enqueue (write-ahead)
 
     /**
-     * Escribe el intent ANTES de cualquier efecto y, si no va retenido, dispara el replay.
+     * Escribe el intent ANTES de cualquier efecto y, si no va retenido, dispara el replay (con [preparationSnapshots], quien llama: [despertar]).
      *
      * @param id el id del intent (= idempotencyKey). Un llamador write-ahead pasa el suyo para poner la MISMA llave en
      *   el payload antes de escribirlo (patrón PAX `TablesRepository.addItems`).

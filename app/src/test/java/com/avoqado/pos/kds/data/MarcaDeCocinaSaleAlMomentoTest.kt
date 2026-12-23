@@ -28,15 +28,21 @@ import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -54,13 +60,19 @@ class MarcaDeCocinaSaleAlMomentoTest {
 
     @After fun limpiar() = unmockkStatic(ROOM)
 
-    private suspend fun TestScope.cocina(alCerrar: () -> Unit = {}): Pair<KitchenPreparationRepository, SyncOutbox> {
+    private suspend fun TestScope.cocina(antesDeCerrar: () -> Unit = {}): Pair<KitchenPreparationRepository, SyncOutbox> {
         mockkStatic(ROOM)
         coEvery { any<RoomDatabase>().withTransaction(any<suspend () -> Any?>()) } coAnswers {
             val resultado = secondArg<suspend () -> Any?>().invoke()
             runCurrent() // la cola disparada adentro alcanza a leer: la marca todavía no se ve
-            confirmadas += sinConfirmar; sinConfirmar.clear()
-            alCerrar()
+            fun cerrar() { confirmadas += sinConfirmar; sinConfirmar.clear() }
+            antesDeCerrar()
+            // Room no hace esperar el cierre a quien se cancela: le contesta en ese instante y la base cierra después.
+            if (!currentCoroutineContext().isActive) {
+                backgroundScope.launch { delay(50); cerrar() }
+                throw CancellationException("pantalla cerrada")
+            }
+            cerrar()
             resultado
         }
         val storage = mockk<SecureStorage>(relaxed = true)
@@ -109,12 +121,13 @@ class MarcaDeCocinaSaleAlMomentoTest {
         } finally { cola.stop() }
     }
 
-    /** COCINERO toca y sale de la pantalla en ese instante: la marca ya se guardó, así que también sale. */
+    /** COCINERO toca y sale de la pantalla mientras la base cierra: la marca queda guardada y también sale. */
     @Test fun `si la pantalla se cierra justo al guardar, la marca sale igual`() = runTest {
-        val (repo, cola) = cocina(alCerrar = { throw CancellationException("pantalla cerrada") })
+        val pantalla = Job()
+        val (repo, cola) = cocina(antesDeCerrar = { pantalla.cancel() })
         try {
-            assertTrue(runCatching { repo.act("v1", listOf(linea), PreparationAction.START, 1) }.exceptionOrNull() is CancellationException)
-            runCurrent()
+            CoroutineScope(coroutineContext + pantalla).launch { repo.act("v1", listOf(linea), PreparationAction.START, 1) }
+            advanceTimeBy(1_000)
             coVerify(exactly = 1) { api.syncIntents("v1", any(), any()) }
             assertEquals("ACKED", confirmadas.single().status)
         } finally { cola.stop() }

@@ -601,6 +601,12 @@ class KDSViewModel @Inject constructor(
             viewModelScope.launch { service.changes.debounce(150).collect { venueId ->
                 if (pantallaVisible && kdsRepository.venueIdActual() == venueId) publicar(desdeServidor = false, sonar = false)
             } }
+            // hz:fb02e3e1:D8: la marca la hizo OTRO aparato y llegó por el WiFi: su confirmación le llega a él, no a esta pantalla. Al segundo
+            // el SERVIDOR casi siempre ya la tiene; si «Pendiente de sincronizar» sigue a la vista, se relee.
+            viewModelScope.launch { service.changes.debounce(1_000).conflate().collect { venueId ->
+                if (pantallaVisible && kdsRepository.venueIdActual() == venueId &&
+                    _comandas.value.any { comanda -> comanda.items.any { it.pendingPreparation } }) refrescarTablero()
+            } }
             // hz:fb02e3e1:D8: el SERVIDOR ya contestó la marca: se relee en ese momento (como «Servicio y entregas»), o «Pendiente de
             // sincronizar» y el gris de «Terminar comanda» seguían hasta el sondeo de 10 s.
             viewModelScope.launch {

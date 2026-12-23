@@ -17,6 +17,7 @@ import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.kds.domain.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
@@ -593,9 +594,10 @@ class KitchenPreparationRepository @Inject constructor(
         }
         // hz:f9598584:D1 (Codex r2 #2): una acción sobre dos rondas por sincronizar («Enviar urgente») sale por separado, todo o nada aquí.
         // Junta, si el SERVIDOR rechazaba una ronda, el producto bueno de la otra se quedaba esperando un avance que nunca llegaba.
-        // hz:fb02e3e1:D8: la cola se despierta con la transacción ya cerrada, también si la pantalla se cerró justo al guardar.
+        // hz:fb02e3e1:D8: la cola se despierta con la transacción ya cerrada, también si la pantalla se cerró justo al guardar
+        // (`NonCancellable`: a quien se cancela, Room le contesta sin esperar el cierre).
         val updated = try {
-            mutex.withLock { atomic { selected.groupBy { it.rondaPorSincronizar }.values.flatMap { una(it) } } }
+            mutex.withLock { withContext(NonCancellable) { atomic { selected.groupBy { it.rondaPorSincronizar }.values.flatMap { una(it) } } } }
         } finally { outbox.despertar(venueId) }
         delivery?.wake(venueId)
         return updated

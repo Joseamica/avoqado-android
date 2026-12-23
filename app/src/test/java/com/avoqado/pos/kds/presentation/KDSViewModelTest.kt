@@ -2260,6 +2260,30 @@ class KDSViewModelTest {
         coVerify(exactly = 0) { repo.fetchBoardPage(any(), any(), any(), any()) } // con la pantalla cerrada no lee
     }
 
+    /** hz:fb02e3e1:D8 (auditoría r1 H1): MESERO toca «Liberar» en la caja; la confirmación le llega a ella, no a esta pantalla. */
+    @Test fun `D8 la marca de otro aparato que llega por el WiFi tambien se relee si sigue pendiente`() = runTest {
+        val porWifi = MutableSharedFlow<String>(extraBufferCapacity = 1)
+        val entrega = mockk<com.avoqado.pos.kds.data.PreparationDeliveryService>(relaxed = true) {
+            every { changes } returns porWifi; every { notice } returns MutableStateFlow(null)
+        }
+        val vm = conUnaTardia(Conteos(PENDING = 1), entrega = entrega)
+        conLaPantallaAbierta(vm) {
+            var lecturas = 0
+            coEvery { repo.fetchBoardPage(any(), any(), any(), any()) } coAnswers { lecturas++; Result.success(KDSRepository.BoardPage(emptyList())) }
+            var pendientes = true
+            coEvery { preparacion.pendingKeys(any(), any()) } answers { if (pendientes) secondArg<List<PreparationLine>>().map { it.stableKey }.toSet() else emptySet() }
+            porWifi.emit("v1"); advanceTimeBy(900)
+            assertTrue(vm.comandas.value.single().items.single().pendingPreparation)
+            assertEquals("el SERVIDOR todavía puede no tenerla", 0, lecturas)
+            pendientes = false; advanceTimeBy(300)
+            assertEquals(1, lecturas)
+            assertFalse(vm.comandas.value.single().items.single().pendingPreparation)
+            // Ya no hay nada pendiente a la vista: un avance más no cuesta otra lectura.
+            porWifi.emit("v1"); advanceTimeBy(1_500)
+            assertEquals(1, lecturas)
+        }
+    }
+
     /** Mientras se lee lo guardado, otra actualización la vuelve a pintar en silencio: no se come el sonido de la que acaba de llegar. */
     @Test fun `P1 una actualizacion silenciosa no se come el sonido de la que llego tarde`() = runTest {
         val vm = conUnaTardia(Conteos(PENDING = 1))
