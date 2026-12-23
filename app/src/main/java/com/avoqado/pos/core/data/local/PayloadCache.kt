@@ -96,6 +96,9 @@ class PayloadCache @Inject constructor(
         /** D12 · tubería: las cajas que NSD resolvió en la sucursal, para seguir hablándoles por TCP si NSD las pierde (`core.data.lan.CajasRecordadas`). */
         const val TYPE_CAJAS_RECORDADAS = "cajas_recordadas"
 
+        /** hz:c17d3715:D1: el nombre de las cuentas que ya salieron del plano con algo por subir o por revisar (`TableServiceRepository`). */
+        const val TYPE_NOMBRES_POR_REVISAR = "nombres_por_revisar"
+
         /** D12 · tubería, ronda 1: el último puerto propio en la sucursal, para que las otras cajas lo sigan encontrando tras reiniciar la app. */
         const val TYPE_PUERTO_PROPIO = "puerto_propio"
     }
