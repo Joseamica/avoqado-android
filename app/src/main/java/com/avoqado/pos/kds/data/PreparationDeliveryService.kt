@@ -6,9 +6,11 @@ import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.local.database.AvoqadoDatabase
 import com.avoqado.pos.core.data.local.database.CachedPayloadEntity
 import com.avoqado.pos.core.data.local.database.SyncIntentEntity
+import com.avoqado.pos.core.domain.printing.encolarMarcas
 import com.avoqado.pos.kds.domain.*
 import com.avoqado.pos.printing.data.EstadoDeComanda
 import com.avoqado.pos.printing.data.ReintentoDeComanda
+import com.avoqado.pos.printing.data.TrabajoPendiente
 import com.avoqado.pos.printing.routing.KitchenDeliveryPolicy
 import com.avoqado.pos.printing.routing.PrintConfigRepository
 import kotlinx.coroutines.*
@@ -400,6 +402,7 @@ class PreparationDeliveryService @Inject constructor(
                         else -> job.copy(paperState = "UNCERTAIN", message = "Revisa si salió el ticket de liberación.")
                     }
                     save(row, job)
+                    avisarPapel(job, pending, decision.respaldo, result)
                 }
             }
         }
@@ -416,6 +419,22 @@ class PreparationDeliveryService @Inject constructor(
         if (job.message != null) avisar(job.intentId, job.message!!)
         else if (_notice.value == original.message) _notice.value = null
         if (!waitingNow) enEspera.remove(job.intentId)
+    }
+
+    /**
+     * hz:nube0000:na45839e: la hoja de RESPALDO que sí salió le avisa al SERVIDOR con el folio y la estación de sus renglones: el historial de
+     * cocina dice «En papel». Va DESPUÉS de guardar la tarea, que es la que repetiría la hoja. Salió lo enviado menos lo que tronó y menos lo
+     * que se saltó, como en `ComandaDispatcher.cerrarPapelQueSalio`. En una hoja «URGENTE» sólo va lo que estaba en espera.
+     */
+    private suspend fun avisarPapel(job: PreparationDeliveryJob, hoja: TrabajoPendiente, respaldo: List<String>, resultado: EstadoDeComanda) {
+        val salieron = when (resultado) {
+            EstadoDeComanda.Salio -> hoja.planes
+            is EstadoDeComanda.NoSalio -> hoja.planes.filter { it !in resultado.trabajo?.planes.orEmpty() && it !in resultado.saltados }
+            else -> return // no se sabe si salió
+        }.mapNotNull { it.stationId }.filter { it in respaldo }
+        val marcas = job.commands.flatMap { it.items }.filter { it.stationId in salieron && it.before.HELD > 0 }
+            .map { KitchenDeliveryPolicy.MarcaDePapel(it.sourceKey, it.stationId!!, hoja.orderNumber) }
+        outbox?.encolarMarcas(job.venueId, marcas.distinct())
     }
 
     /**

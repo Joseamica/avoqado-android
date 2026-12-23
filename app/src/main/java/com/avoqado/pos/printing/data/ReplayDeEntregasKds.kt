@@ -3,9 +3,9 @@ package com.avoqado.pos.printing.data
 import android.util.Log
 import com.avoqado.pos.core.data.lan.KdsLanProtocol
 import com.avoqado.pos.core.data.local.SecureStorage
-import com.avoqado.pos.core.data.sync.SyncIntentTypes
 import com.avoqado.pos.core.data.sync.SyncOutbox
 import com.avoqado.pos.core.domain.printing.ComandaDispatcher
+import com.avoqado.pos.core.domain.printing.encolarMarcas
 import com.avoqado.pos.kds.data.local.EntregaKdsPendienteEntity
 import com.avoqado.pos.kds.data.local.EntregasKdsPendientesDao
 import com.avoqado.pos.kds.data.local.enSuPantalla
@@ -18,8 +18,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -239,7 +237,10 @@ class ReplayDeEntregasKds @Inject constructor(
             is EstadoDeComanda.Salio -> {
                 // Codex 3.6 (#1): una fila de RONDA no sabe si su folio tenía otros tiempos (uno ya en la pantalla, sin
                 // papel), y la marca esconde el folio ENTERO: sale en papel sin marca (duplicado, nunca pérdida).
-                if (!fila.sourceKey.startsWith("round:")) marcar(venueId, fila.sourceKey, fila.stationId, trabajo.orderNumber)
+                // hz:nube0000:na45839e: sólo la de un solo «Listo»; la de por producto ya avisó en `reintentar`.
+                if (!fila.sourceKey.startsWith("round:") && KdsLanProtocol.decodeComanda(fila.mensajeJson)?.preparationVersion == 0) {
+                    syncOutbox.encolarMarcas(venueId, listOf(KitchenDeliveryPolicy.MarcaDePapel(fila.sourceKey, fila.stationId, trabajo.orderNumber)))
+                }
                 try {
                     dao.papelDecidido(fila, trabajo, salio = true)
                 } catch (e: Throwable) {
@@ -304,25 +305,6 @@ class ReplayDeEntregasKds @Inject constructor(
                 enLibreta.orderNumber == trabajo.orderNumber &&
                 trabajo.planes.all { it in enLibreta.planes }
         }
-
-    private suspend fun marcar(venueId: String, sourceKey: String, stationId: String, label: String) {
-        try {
-            syncOutbox.enqueue(
-                venueId,
-                SyncIntentTypes.KDS_TICKET_MARK,
-                buildJsonObject {
-                    put("sourceKey", sourceKey)
-                    put("stationId", stationId)
-                    put("action", KitchenDeliveryPolicy.FALLBACK_PRINTED)
-                    put("label", label)
-                },
-            )
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.w(TAG, "No se pudo encolar la marca de papel $sourceKey: ${e.message}")
-        }
-    }
 
     companion object {
         /** hz:74e85c6b:D2: con la pantalla recién prendida la cocina no espera un minuto. */
