@@ -133,7 +133,7 @@ class KitchenPreparationRepository @Inject constructor(
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { mutex.withLock {
             if (storage.venueId == venueId && venue == venueId && epoch == capabilityGeneration)
-                _notice.value = "Sin conexión. Se usa la capacidad confirmada en este aparato."
+                _notice.value = "Sin conexión: se usa lo último que se guardó en este aparato."
         } }
         if (storage.venueId == venueId) delivery?.wake(venueId)
     }
