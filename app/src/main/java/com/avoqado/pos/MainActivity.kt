@@ -13,8 +13,13 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi
 import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
@@ -230,6 +235,9 @@ class MainActivity : FragmentActivity() {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
+                        // La barra del sistema siempre va escondida (hideNavigationBar), pero Android 9 y 10 la siguen reportando: cada
+                        // pantalla dejaba 24 dp vacíos arriba (hz:9a3fa1e1:D4, visto en la N86). El recorte de la cámara sí se respeta.
+                        .consumeWindowInsets(WindowInsets.statusBars.exclude(WindowInsets.displayCutout))
                         .imePadding(),
                 ) {
                     AvoqadoNavGraph(windowSizeClass = windowSizeClass)

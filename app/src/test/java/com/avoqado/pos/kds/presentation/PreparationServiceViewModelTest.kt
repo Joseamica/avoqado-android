@@ -199,4 +199,10 @@ class PreparationServiceViewModelTest {
         } finally { model.close() }
     }
 
+    @Test fun `el conteo habla de productos, y dice de cuantos solo si faltan por cargar`() {
+        assertEquals("1 producto", textoDeCuantosProductos(1, null))
+        assertEquals("3 productos", textoDeCuantosProductos(3, 3))
+        assertEquals("8 de 20 productos", textoDeCuantosProductos(8, 20))
+        assertEquals("", textoDeCuantosProductos(0, 0))
+    }
 }

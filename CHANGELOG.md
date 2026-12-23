@@ -6,6 +6,13 @@
 - **Pantalla de cocina sin internet: se quita la barra de abajo que tapaba botones (ANDROID y WINDOWS, hz:f9598584:D4).** La franja de arriba ya dice
   «Sin conexión»; los demás avisos siguen. En la caja el texto queda «Sin conexión: se usa lo último que se guardó en este aparato.». iOS: ficha en
   `docs/proyectos/ios-por-hacer.md`.
+- **Mesas se lee completo en un aparato angosto (ANDROID, hz:9a3fa1e1:D4).** En un teléfono o una terminal (360 dp de ancho), «Mesas» salía
+  una letra por renglón, las mesas iban de cuatro en cuatro con el número y el importe partidos, y «Pagar $65.00» ocupaba dos renglones.
+  Ahora el conteo va debajo del título, van tres por renglón y «Pagar» toma el espacio que sobra. Dentro de la mesa, «Productos», «Combos y
+  paquetes» y la lupa van en un renglón, y el tiempo se elige abajo del menú sin abrir la cuenta. En Android 9 y 10 se quita además un hueco
+  de 24 dp arriba de toda la app: guardaba lugar para la barra del sistema, que ya va escondida. «Ver cheque», «Seleccionar cheques» y «Un
+  cheque por asiento» dicen «cuenta», y «Servicio y entregas» dice cuántos productos hay con un párrafo menos (también en tableta y WINDOWS).
+  iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Los botones de una cita ya no salen en blanco en un teléfono o una terminal (ANDROID y WINDOWS, tarjeta hz:b7281909:D1).** Abajo de la
   ficha había siete botones apretados en una sola fila: en una pantalla angosta quedaban como círculos sin texto. Ahora cada uno mide lo que
   su texto y, si no caben, bajan de renglón; y salen sólo los que se pueden usar en ese momento (una cita ya confirmada no enseña «Confirmar»

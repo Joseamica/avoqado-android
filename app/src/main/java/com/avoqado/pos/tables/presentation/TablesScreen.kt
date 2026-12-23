@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -63,6 +64,7 @@ import com.avoqado.pos.designsystem.components.PlanGateScreen
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.components.clicDerecho
 import com.avoqado.pos.designsystem.components.sinTeclasDeClic
+import com.avoqado.pos.designsystem.theme.AvoqadoAdaptiveSizeClass
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.OnSurfaceDark
 import com.avoqado.pos.designsystem.theme.OutlineVariantDark
@@ -184,7 +186,7 @@ fun TablesScreen(
     val ajusteDeColores by viewModel.tableTimeColors.collectAsState()
     val selectedTableId by viewModel.selectedTableId.collectAsState()
 
-    // "Seleccionar cheques" (Square): modo de selección múltiple del plano.
+    // Modo de selección múltiple del plano (Square: "Seleccionar cheques").
     var selectionMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf(setOf<String>()) }
     var showBulkAnular by remember { mutableStateOf(false) }
@@ -734,7 +736,7 @@ private fun EmptyFloor() {
 // MARK: - Encabezado (teléfono y tablet sin plano): el de siempre
 
 @Composable
-private fun TablesHeader(
+internal fun TablesHeader(
     selectionMode: Boolean,
     selectedCount: Int,
     occupiedCount: Int,
@@ -749,39 +751,29 @@ private fun TablesHeader(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = AvoqadoTheme.spacing.lg),
+            .padding(vertical = AvoqadoTheme.spacing.xs),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = if (selectionMode) "Seleccionar cheques" else "Mesas",
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.weight(1f),
-        )
-        if (selectionMode) {
-            // Las acciones viven ABAJO (BulkActionBar): aquí solo cuántas
-            // llevas y la salida. Antes los cinco botones se apretaban
-            // contra el título y quedaban ilegibles en pantallas angostas.
+        // hz:9a3fa1e1:D4: el conteo va DEBAJO del título, no en su fila: en 360 dp, con los botones al lado, al título no le quedaba
+        // ancho y «Mesas» salía una letra por renglón.
+        Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = when (selectedCount) {
-                    0 -> "Ninguna seleccionada"
-                    1 -> "1 seleccionada"
-                    else -> "$selectedCount seleccionadas"
-                },
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                text = if (selectionMode) "Seleccionar cuentas" else "Mesas",
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold,
             )
-            Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.md))
+            val conteo = when {
+                !selectionMode -> "$occupiedCount/$totalCount ocupadas".takeIf { totalCount > 0 }
+                selectedCount == 0 -> "Ninguna seleccionada"
+                selectedCount == 1 -> "1 seleccionada"
+                else -> "$selectedCount seleccionadas"
+            }
+            if (conteo != null) Text(conteo, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (selectionMode) {
+            // Las acciones viven ABAJO (BulkActionBar): aquí sólo la salida.
             TextButton(onClick = onListo) { Text("Listo") }
         } else {
-            if (totalCount > 0) {
-                Text(
-                    text = "$occupiedCount/$totalCount ocupadas",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.sm))
             if (onAbrirCuenta != null) TextButton(onClick = onAbrirCuenta) { Text(TEXTO_ABRIR_CUENTA) }
             TextButton(onClick = onAcciones) { Text("Acciones") }
             if (isLoading) {
@@ -895,6 +887,7 @@ internal fun TableCard(table: DiningTable, onTap: () -> Unit, onLongPress: () ->
     val colors = tableColors(occupied, LocalEsOscuro.current, nivel)
     val content = colors.content
     val label = etiquetaDeTarjetaDeMesa(table, nowMs, ajuste)
+    val angosta = AvoqadoTheme.adaptive.sizeClass == AvoqadoAdaptiveSizeClass.Compact
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -911,13 +904,17 @@ internal fun TableCard(table: DiningTable, onTap: () -> Unit, onLongPress: () ->
             }
             .clicDerecho(onLongPress)   // mouse: clic derecho = mantener presionado (D9, 20-nov)
             .combinedClickable(onClick = onTap, onLongClick = onLongPress)
+            // En angosto lo ocupado lleva tres renglones (mesa, importe, tiempo): las libres miden lo mismo.
+            .then(if (angosta) Modifier.heightIn(min = 74.dp) else Modifier)
             .padding(AvoqadoTheme.spacing.md),
         horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
     ) {
         Text(
             text = etiquetaDeMesa(table.number),
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
             color = content,
             modifier = Modifier.clearAndSetSemantics { },
         )
@@ -927,12 +924,13 @@ internal fun TableCard(table: DiningTable, onTap: () -> Unit, onLongPress: () ->
                     val total = table.primaryCheck?.let(::textoCuentaEnPlano) ?: "Ocupada"
                     // El reloj, como el color, de la cuenta abierta más vieja.
                     val elapsed = elapsedLabel(cuentaMasVieja(table)?.let(::horaDeApertura), nowMs)
-                    if (elapsed != null) "$total · $elapsed" else total
+                    if (elapsed != null) total + (if (angosta) "\n" else " · ") + elapsed else total
                 }
                 table.isReserved -> "Reservada"
                 else -> "Libre"
             },
             style = MaterialTheme.typography.bodySmall,
+            textAlign = TextAlign.Center,
             // Sobre naranja o rojo, blanco sin transparencia (contraste).
             color = if (nivel == NivelDeEspera.NORMAL) content.copy(alpha = 0.75f) else content,
             modifier = Modifier.clearAndSetSemantics { },
