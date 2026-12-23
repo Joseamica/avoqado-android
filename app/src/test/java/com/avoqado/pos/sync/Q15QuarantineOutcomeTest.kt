@@ -105,19 +105,19 @@ class Q15QuarantineOutcomeTest {
  @Test fun un_si_se_cobro_que_el_servidor_rechaza_sale_sin_cerrar_la_hoja()=runTest {
   rechazadosEnElAparato();coEvery {cash.confirmarQueSeCobro("old")} returns true
   val subject=vm();backgroundScope.launch {subject.alCambiarLoPorRevisar(subject::load)}
-  subject.confirmarCobroInterrumpido("old");advanceUntilIdle()
+  subject.confirmarCobroInterrumpido("old");runCurrent()
   verify {sync.syncNow()};assertTrue(subject.failedPayments.value.isEmpty())
-  rechazadosEnElAparato(rechazado);advanceUntilIdle()
+  rechazadosEnElAparato(rechazado);runCurrent()
   assertEquals(listOf("old"),subject.failedPayments.value.map {it.id})
  }
  @Test fun durante_un_reintento_la_tarjeta_no_se_va()=runTest {
   rechazadosEnElAparato(rechazado);val desenlace=kotlinx.coroutines.CompletableDeferred<PaymentSyncService.RetryOutcome>()
   coEvery {sync.retryFailedPayment("old")} coAnswers {desenlace.await()}
-  val subject=vm();backgroundScope.launch {subject.alCambiarLoPorRevisar(subject::load)};advanceUntilIdle()
-  subject.retryPayment("old");advanceUntilIdle()
-  rechazadosEnElAparato();advanceUntilIdle()
+  val subject=vm();backgroundScope.launch {subject.alCambiarLoPorRevisar(subject::load)};runCurrent()
+  subject.retryPayment("old");runCurrent()
+  rechazadosEnElAparato();runCurrent()
   assertEquals("sigue a la vista mientras contesta el servidor",listOf("old"),subject.failedPayments.value.map {it.id})
-  desenlace.complete(PaymentSyncService.RetryOutcome.Applied);advanceUntilIdle()
+  desenlace.complete(PaymentSyncService.RetryOutcome.Applied);runCurrent()
   assertTrue(subject.failedPayments.value.isEmpty());assertEquals("Cobro sincronizado",subject.successMessage.value)
  }
 }
