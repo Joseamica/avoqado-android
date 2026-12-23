@@ -5,8 +5,10 @@ import com.avoqado.pos.cashdrawer.data.model.CashDrawerEventEntity
 import com.avoqado.pos.core.data.local.database.AvoqadoDatabase
 import com.avoqado.pos.core.data.local.database.PaymentSyncStatus
 import com.avoqado.pos.core.data.local.database.PendingPaymentDao
+import com.avoqado.pos.core.data.local.database.PendingPaymentEntity
 import com.avoqado.pos.core.data.local.database.SyncIntentDao
 import com.avoqado.pos.core.data.sync.SyncIntentTypes
+import com.avoqado.pos.payment.data.CashPaymentRepository
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -142,6 +144,8 @@ class PendingCashSales @Inject constructor(
     private val pendingPaymentDao: PendingPaymentDao,
     /** null sólo en pruebas con DAOs falsos (sin transacción). Hilt, y Guice en Windows, inyectan siempre la base real. */
     private val database: AvoqadoDatabase? = null,
+    /** Quién dice si un cobro a medias se resuelve solo ([loEsperaElCierre]). null sólo en pruebas que no lo miran: cuenta todos. */
+    private val cobros: CashPaymentRepository? = null,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -286,17 +290,18 @@ class PendingCashSales @Inject constructor(
 
     /**
      * 🔴 BARRERA DEL CIERRE (efectivo sin red en el turno correcto, 21-oct-2026): la caja de cada cobro de esta sucursal que
-     * TODAVÍA PUEDE SUBIR, una entrada por cobro, de las dos colas. El cierre encolado de una caja espera mientras su caja
+     * SUBE SOLO, una entrada por cobro, de las dos colas. El cierre encolado de una caja espera mientras su caja
      * aparezca aquí (`CashDrawerRepository`, [elCierreEspera]).
      *
-     * Cuenta lo que la cola o una persona todavía pueden mandar ([todaviaPuedeSubir]): pendientes, en envío, reservados sin
-     * decidir y retenidos por precio (Q16, se sueltan solos). NO cuenta el rechazo definitivo (FAILED, Review Focus #2) ni lo
-     * que ya nunca va a salir (un «no se cobró» guardado como evidencia): esperarlos detendría el cierre sin razón.
+     * Cuenta lo que sale sin que nadie decida ([loEsperaElCierre]): pendientes, en envío, retenidos por precio (Q16, se sueltan solos) y
+     * los apartados de un flujo vivo o que el barrido da por cobrados. NO cuenta el rechazo definitivo (FAILED, Review Focus #2), lo que
+     * ya nunca va a salir (un «no se cobró» guardado como evidencia; un `PAY_CASH` retenido con motivo) ni el apartado que sólo resuelve
+     * una persona (hz:310453f8:D7): esperarlos detendría el cierre sin razón.
      * Todos los métodos cuentan, no sólo efectivo: el turno firma las ventas de todos.
      */
     suspend fun cajasDeCobrosPorSubir(venueId: String): List<String> =
-        pendingPaymentDao.forVenue(venueId).filter { todaviaPuedeSubir(it) }.mapNotNull { it.cashDrawerSessionId?.takeIf(String::isNotBlank) } +
-            intentDao.pendingPayloads(venueId, SyncIntentTypes.PAY_CASH).mapNotNull { cajaDelPayload(it.payloadJson) }
+        pendingPaymentDao.forVenue(venueId).filter { loEsperaElCierre(it, venueId) }.mapNotNull { it.cashDrawerSessionId?.takeIf(String::isNotBlank) } +
+            intentDao.pendingPayloads(venueId, SyncIntentTypes.PAY_CASH).filter { it.q15Reason == null }.mapNotNull { cajaDelPayload(it.payloadJson) }
 
     /**
      * 🔴 vc-r3-final #2 (regla del mercado C): cuántos cobros de [cajaDelCobro] SIN caja (sin `cashDrawerSessionId`; los de antes de
@@ -304,13 +309,13 @@ class PendingCashSales @Inject constructor(
      * horarias) todavía pueden subir, de las dos colas. El cierre de esa caja los espera: el SERVIDOR
      * los suma a la caja que abrió después («antes de abrir») sólo si llegan ANTES de que cierre; después del cierre ya no, y el corte
      * firmaba un sobrante falso. «Ninguna» no es de ninguna caja. El rechazo definitivo (FAILED) y lo que espera a una persona no
-     * cuentan ([todaviaPuedeSubir]); del outbox, sólo lo PENDIENTE sin marca. Todos los métodos, como [cajasDeCobrosPorSubir].
+     * cuentan ([loEsperaElCierre]); del outbox, sólo lo PENDIENTE sin marca. Todos los métodos, como [cajasDeCobrosPorSubir].
      */
     suspend fun cobrosSinCajaPorSubir(venueId: String, cajaDelCobro: String, hastaMillis: Long): Int {
         fun esDeLaCaja(caja: String?) = (caja?.takeIf { it.isNotBlank() } ?: CAJA_PRINCIPAL) == cajaDelCobro
         fun enVentana(t: Long) = t < hastaMillis
         val deLaCola = pendingPaymentDao.forVenue(venueId).count {
-            todaviaPuedeSubir(it) && it.cashDrawerSessionId.isNullOrBlank() && enVentana(it.createdAt) && esDeLaCaja(it.cajaDelCobro)
+            loEsperaElCierre(it, venueId) && it.cashDrawerSessionId.isNullOrBlank() && enVentana(it.createdAt) && esDeLaCaja(it.cajaDelCobro)
         }
         val deMesas = intentDao.pendingPayloads(venueId, SyncIntentTypes.PAY_CASH).count { p ->
             p.q15Reason == null && cajaDelPayload(p.payloadJson) == null && enVentana(p.createdAt) &&
@@ -318,6 +323,14 @@ class PendingCashSales @Inject constructor(
         }
         return deLaCola + deMesas
     }
+
+    /**
+     * hz:310453f8:D7: el cierre espera a lo que sube solo, no al apartado que sólo resuelve una persona («Ya pagó de otra forma» rechazado o
+     * a medias). Esperándolo, el cierre seguía sin subir, «Cambiar usuario» se negaba y el gerente que lo resuelve no podía entrar. Si al
+     * final sí se cobró, el SERVIDOR lo registra aparte de ese corte, como toda venta que llega con su caja cerrada.
+     */
+    private fun loEsperaElCierre(fila: PendingPaymentEntity, venueId: String): Boolean = todaviaPuedeSubir(fila) &&
+        (fila.syncStatus != PaymentSyncStatus.EN_VUELO.name || cobros?.seResuelveSolo(fila, venueId) != false)
 
     /**
      * La poda del alias (`CashDrawerRepository.aliasTrasPodar`): toda caja que nombra algo que todavía se puede mandar — los
@@ -393,9 +406,10 @@ class PendingCashSales @Inject constructor(
         }.getOrNull()
 
         /**
-         * ¿Este cobro todavía puede subir? Lo decide si espera el cierre de su caja. PENDIENTE o en envío, salvo que esté
+         * ¿Este cobro todavía puede subir, solo o porque lo diga una persona? PENDIENTE o en envío, salvo que esté
          * retenido para siempre (sólo la espera de precio Q16 se suelta sola); reservado SIN decidir (una persona puede decir
-         * «sí se cobró»). FAILED, SYNCED y lo que una persona ya decidió no: nunca van a salir solos.
+         * «sí se cobró»). FAILED, SYNCED y lo que una persona ya decidió no: nunca van a salir solos. Protege su venta en el cajón
+         * ([paresExactos]); si el cierre además lo espera, lo dice [loEsperaElCierre].
          */
         internal fun todaviaPuedeSubir(fila: com.avoqado.pos.core.data.local.database.PendingPaymentEntity): Boolean = when (fila.syncStatus) {
             PaymentSyncStatus.PENDING.name, PaymentSyncStatus.SYNCING.name ->
