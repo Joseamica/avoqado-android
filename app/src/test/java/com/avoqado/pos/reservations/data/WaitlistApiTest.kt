@@ -55,9 +55,9 @@ class WaitlistApiTest {
     }
 
     @Test
-    fun `D5 - con el SERVIDOR mudo se rinde a los 15 s como una reserva, sin poner la caja en Sin conexion`() = runBlocking {
+    fun `D5 - con el SERVIDOR mudo se rinde a los 10 s, sin poner la caja en Sin conexion`() = runBlocking {
         postsTrasUnCorte { api.add(AddToWaitlistRequest(guestName = "Ana", desiredStartAt = "2026-12-23T18:00:00Z")) }
-        assertEquals(5_000 to 10_000, plazos)
+        assertEquals(10_000 to 10_000, plazos)
         verify(exactly = 0) { bandera.reportServerError() }
         // Conexión nueva: sin reenvío, una guardada que el SERVIDOR ya cerró fallaría.
         server.takeRequest()

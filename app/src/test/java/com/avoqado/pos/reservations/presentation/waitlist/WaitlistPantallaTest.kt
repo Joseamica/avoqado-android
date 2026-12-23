@@ -1,5 +1,9 @@
 package com.avoqado.pos.reservations.presentation.waitlist
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
@@ -73,7 +77,10 @@ class WaitlistPantallaTest {
     /** Todo lo que la hoja deja tocar o escribir. */
     private fun vivos() = rule.onAllNodes(hasAnyAncestor(isDialog()) and isEnabled() and (hasClickAction() or hasSetTextAction()))
 
-    private fun abrirLaPantalla() = rule.setContent { WaitlistScreen(onClose = {}, onPromote = {}, viewModel = vm) }
+    /** Girar la tableta recrea la pantalla; el ViewModel sigue. */
+    private var vuelta by mutableStateOf(0)
+
+    private fun abrirLaPantalla() = rule.setContent { key(vuelta) { WaitlistScreen(onClose = {}, onPromote = {}, viewModel = vm) } }
 
     private fun abrirLaHojaYEscribir(nombre: String) {
         abrirLaPantalla()
@@ -128,6 +135,22 @@ class WaitlistPantallaTest {
         contestar(Result.failure(IllegalStateException("La lista de espera esta llena")))
         rule.onNodeWithText("Entendido").performClick()
         cerrarLaHoja()
+        rule.onNode(isDialog()).assertDoesNotExist()
+    }
+
+    @Test
+    fun `D5 - si gira la tableta a medio envio, no deja salir hasta la respuesta, y si falla lo dice`() {
+        abrirLaHojaYEscribir("Ana")
+        agregar().performClick()
+
+        vuelta++
+        rule.waitForIdle()
+        cerrarLaHoja()
+        vivos().assertCountEquals(1) // la X
+
+        contestar(Result.failure(IllegalStateException("La lista de espera esta llena")))
+        rule.onNodeWithText("No se pudo agregar").assertExists()
+        rule.onNodeWithText("Entendido").performClick()
         rule.onNode(isDialog()).assertDoesNotExist()
     }
 

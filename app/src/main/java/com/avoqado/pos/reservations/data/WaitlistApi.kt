@@ -2,7 +2,6 @@ package com.avoqado.pos.reservations.data
 
 import android.util.Log
 import com.avoqado.pos.core.data.local.SecureStorage
-import com.avoqado.pos.core.data.network.ConnectivityInterceptor
 import com.avoqado.pos.reservations.data.model.AddToWaitlistRequest
 import com.avoqado.pos.reservations.data.model.PromoteWaitlistRequest
 import com.avoqado.pos.reservations.data.model.WaitlistEntry
@@ -37,14 +36,14 @@ class WaitlistApi @Inject constructor(
      * hz:446f6f48:D5: el de [add]. OkHttp repite solo un POST cuya conexión se corta a medio envío, y el alta no lleva una llave que el
      * SERVIDOR reconozca: quedaban dos filas con un solo toque. Sin ese reenvío, el corte sale como «No se pudo confirmar». La conexión
      * es nueva porque, sin él, una guardada que el SERVIDOR ya cerró fallaría (igual que «Pagar después» en `OrderRepository`).
-     * La hoja no se puede cerrar mientras manda: con el SERVIDOR mudo se rinde a los ≈15 s y no pone la caja en «Sin conexión»,
-     * como `ReservationApi`.
+     * La hoja no se puede cerrar mientras manda: con el SERVIDOR mudo se rinde a los 10 s, y como en `ReservationApi` no pone la caja en
+     * «Sin conexión».
      */
     private val sinReenvio = client.newBuilder()
-        .apply { interceptors().removeAll { it is ConnectivityInterceptor } }
+        .apply { interceptors().removeAll { it is com.avoqado.pos.core.data.network.ConnectivityInterceptor } }
         .retryOnConnectionFailure(false)
         .connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS))
-        .connectTimeout(5, TimeUnit.SECONDS)
+        .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS)
         .build()
 

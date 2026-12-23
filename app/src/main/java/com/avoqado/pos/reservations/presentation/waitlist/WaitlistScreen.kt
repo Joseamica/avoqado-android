@@ -155,7 +155,8 @@ fun WaitlistScreen(
         )
     }
 
-    if (showAdd) {
+    // Con `agregando`: si gira la tableta a medio envío, la hoja vuelve apagada y no deja salir sin saber si falló.
+    if (showAdd || state.agregando) {
         AddWaitlistSheet(
             customers = customers,
             zone = viewModel.zone,
