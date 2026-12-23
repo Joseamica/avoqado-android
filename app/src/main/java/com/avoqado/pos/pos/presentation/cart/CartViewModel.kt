@@ -5112,7 +5112,9 @@ class CartViewModel @Inject constructor(
         val suyas = venta.items.associateBy { it.id }
         val quedan = actual.items.mapNotNull { linea ->
             val suya = suyas[linea.id] ?: return@mapNotNull linea
-            (linea.quantity - suya.quantity).takeIf { it > 0 }?.let { linea.copy(id = UUID.randomUUID().toString(), quantity = it) }
+            // Lo que se queda entró después: ninguna de esas piezas fue todavía a la cocina.
+            (linea.quantity - suya.quantity).takeIf { it > 0 }
+                ?.let { linea.copy(id = UUID.randomUUID().toString(), quantity = it, piezasEnCocina = 0, notaEnCocina = null) }
         }
         finalizarVenta()
         if (quedan.isNotEmpty()) _cartState.update { it.copy(items = quedan) }
