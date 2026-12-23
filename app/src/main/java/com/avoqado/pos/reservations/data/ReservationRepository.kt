@@ -10,7 +10,9 @@ import com.avoqado.pos.reservations.data.model.Reservation
 import com.avoqado.pos.reservations.data.model.ReservationFilters
 import com.avoqado.pos.reservations.data.model.ReservationListResponse
 import com.avoqado.pos.reservations.data.model.ReservationSettingsContract
+import com.avoqado.pos.reservations.data.model.ReservationStatus
 import com.avoqado.pos.reservations.data.model.RescheduleRequest
+import com.avoqado.pos.reservations.data.model.UndoCheckInRequest
 import com.avoqado.pos.reservations.data.model.UndoNoShowPlan
 import com.avoqado.pos.reservations.data.model.UndoNoShowResult
 import com.avoqado.pos.reservations.data.model.UpdateReservationRequest
@@ -111,10 +113,19 @@ class ReservationRepository @Inject constructor(
     ): Result<Reservation?> {
         if (!connectivity.isOnline()) return Result.failure(OfflineRequiredException(mensajeSinRed(action)))
         val toque = Toque(reservationId, action, payload)
-        val r = conLlave(toque, action, reservationId, sinSaberSiSeGuardo(action), llaveDe(toque)) { llave ->
+        val deshace = action == ReservationAction.UNDO_CHECK_IN
+        // Una llegada sin respuesta guardó su llave. Si ahora se deshace, la SIGUIENTE llegada es otro toque: con aquella llave el SERVIDOR
+        // contestaría que ésa ya se deshizo, y habría que tocar dos veces.
+        if (deshace) llaves.remove(Toque(reservationId, ReservationAction.CHECK_IN, null))
+        val plazo = if (deshace) PLAZO_CON_GERENTE_MS else PLAZO_DE_ESCRITURA_MS
+        val r = conLlave(toque, action, reservationId, sinSaberSiSeGuardo(action), llaveDe(toque), plazo) { llave ->
             when (action) {
                 ReservationAction.CONFIRM -> api.confirm(reservationId, llave).map { it as Reservation? }
                 ReservationAction.CHECK_IN -> api.checkIn(reservationId, llave).map { it as Reservation? }
+                ReservationAction.UNDO_CHECK_IN -> (payload as ActionPayload.UndoCheckIn).let {
+                    val contexto = "Para deshacer la llegada de ${it.deQuien} y cancelar su cuenta sin cobrar"
+                    api.undoCheckIn(reservationId, UndoCheckInRequest(it.expectedCheckedInAt), contexto)
+                }
                 ReservationAction.COMPLETE -> api.complete(reservationId, llave).map { it as Reservation? }
                 ReservationAction.NO_SHOW -> api.noShow(reservationId, llave).map { it as Reservation? }
                 ReservationAction.CANCEL -> api.cancel(
@@ -131,10 +142,14 @@ class ReservationRepository @Inject constructor(
                 ReservationAction.UPDATE -> error("UPDATE is not a runAction transition; call updateReservation()")
             }
         }
-        return if (action == ReservationAction.RESCHEDULE && r.isSuccess && payload is ActionPayload.Reschedule) {
-            comoQuedoAlReagendar(reservationId, payload, r)
-        } else {
-            r
+        val releida = (r.exceptionOrNull() as? UnknownOutcomeException)?.current
+        return when {
+            action == ReservationAction.RESCHEDULE && r.isSuccess && payload is ActionPayload.Reschedule ->
+                comoQuedoAlReagendar(reservationId, payload, r)
+            // Sin respuesta, y al releerla ya hay OTRA llegada: con «no sabemos si se guardó» se volvería a tocar y se borraría la verdadera.
+            payload is ActionPayload.UndoCheckIn && releida?.status == ReservationStatus.CHECKED_IN &&
+                releida.checkedInAt != payload.expectedCheckedInAt -> Result.failure(AvisoConReserva(ES_OTRA_LLEGADA, releida))
+            else -> r
         }
     }
 
@@ -191,10 +206,11 @@ class ReservationRepository @Inject constructor(
         reservationId: String?,
         sinSaber: String,
         llave: Pair<String, Long>,
+        plazo: Long = PLAZO_DE_ESCRITURA_MS,
         intento: suspend (String) -> Result<Reservation?>,
     ): Result<Reservation?> = withContext(NonCancellable) {
-        val r = withTimeoutOrNull(PLAZO_DE_ESCRITURA_MS) { intento(llave.first) }
-            ?: Result.failure(java.net.SocketTimeoutException("Sin respuesta en ${PLAZO_DE_ESCRITURA_MS / 1000} s"))
+        val r = withTimeoutOrNull(plazo) { intento(llave.first) }
+            ?: Result.failure(java.net.SocketTimeoutException("Sin respuesta en ${plazo / 1000} s"))
         val e = r.exceptionOrNull()
         if (e == null) {
             val primera = toque == null || llaves.remove(toque, llave)
@@ -334,6 +350,9 @@ class ReservationRepository @Inject constructor(
             fun toRequest() = CancelReservationRequest(reason)
         }
 
+        /** [expectedCheckedInAt]: la llegada que enseña la ficha; el SERVIDOR no deshace otra. [deQuien]: lo que lee el gerente. */
+        data class UndoCheckIn(val expectedCheckedInAt: String?, val deQuien: String) : ActionPayload
+
         data class Reschedule(
             val startsAt: String,
             val endsAt: String,
@@ -375,8 +394,13 @@ class ReservationRepository @Inject constructor(
 
         /** El tope de un toque, renovar la sesión incluido (Codex A3 #7); el cliente de escritura tiene el mismo. */
         const val PLAZO_DE_ESCRITURA_MS = 10_000L
+        /** «Deshacer llegada»: la petición, lo que tarde el PIN del gerente y el reenvío con él. Un SERVIDOR callado lo corta antes el cliente. */
+        const val PLAZO_CON_GERENTE_MS =
+            com.avoqado.pos.core.data.network.ManagerOverrideCoordinator.PROMPT_TIMEOUT_MS + 2 * PLAZO_DE_ESCRITURA_MS
         const val PLAZO_DE_RELECTURA_MS = 5_000L
         private const val VIGENCIA_DE_LLAVE_MS = 10 * 60_000L
+
+        const val ES_OTRA_LLEGADA = "Esa llegada ya se deshizo. La de ahora es otra, más nueva: revísala."
 
         /** La respuesta repetida de una llave que ya consumió otro toque de este aparato: no imprime otra comanda. */
         const val REPETIDA = "repeated"
@@ -400,6 +424,7 @@ class ReservationRepository @Inject constructor(
             val para = when (action) {
                 ReservationAction.CONFIRM -> "confirmar la reserva"
                 ReservationAction.CHECK_IN -> "marcar la llegada"
+                ReservationAction.UNDO_CHECK_IN -> "deshacer la llegada"
                 ReservationAction.COMPLETE -> "completar la reserva"
                 ReservationAction.NO_SHOW -> "marcar «No se presentó»"
                 ReservationAction.CANCEL -> "cancelar la reserva"

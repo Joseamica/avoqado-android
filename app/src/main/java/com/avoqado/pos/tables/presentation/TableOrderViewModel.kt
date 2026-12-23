@@ -1121,6 +1121,7 @@ class TableOrderViewModel @Inject constructor(
                     // Toda acción del panel incrementa Order.version en el server;
                     // sin refrescarla, el siguiente Enviar da 409 (auditoría).
                     detail.version?.let { tableSession.updateVersion(it) }
+                    guardarPreparacionParaSinRed(vId, detail)
                     if (pedido != null) tomarFoto(vId, session, detail, pedido) {
                         tableSession.contextoActual() == contextoDeSesion && generation == checkLoadGeneration && generacionAlSalir == generacion &&
                             venueId == vId && tableSession.current()?.orderId == session.orderId
@@ -1151,6 +1152,24 @@ class TableOrderViewModel @Inject constructor(
             // falló) se leería el saldo de una clienta que otra caja pudo quitar (Codex android r6 #2).
             if (cuentaAlDiaAqui) loadLoyalty()
         }
+    }
+
+    /** La cuenta y sus productos por tiempo cuya preparación ya se pidió guardar. */
+    private var preparacionPedida: Pair<String, List<Pair<String, Int>>>? = null
+
+    /**
+     * hz:9a3fa1e1:D1: lo mandado con internet (aquí o en otra caja) también se puede liberar si después se cae la red. Una petición aparte
+     * al abrir la mesa y cada vez que cambian esos productos, nunca por sondeo; si falla, se repite con la siguiente lectura. Salir de la
+     * mesa no la corta: el mesero manda y se va.
+     */
+    private fun guardarPreparacionParaSinRed(vId: String, detail: OrderDetail) {
+        val productos = detail.items.filter { it.serviceCourse?.preparationVersion == 1 }.map { it.id to it.quantity }
+        val pedida = detail.id to productos
+        if (productos.isEmpty() || pedida == preparacionPedida) return
+        preparacionPedida = pedida
+        viewModelScope.launch { withContext(NonCancellable) {
+            if (serviceCoursesRepository?.guardarPreparacion(vId, detail.id) == false && preparacionPedida == pedida) preparacionPedida = null
+        } }
     }
 
     // MARK: - Cambios de otro aparato (hz:39c8d06e:D1)
@@ -3392,8 +3411,10 @@ class TableOrderViewModel @Inject constructor(
     fun marcharCourse(course: String?) {
         val session = tableSession.current() ?: return
         val vId = venueId ?: return
-        val deLaCuenta = _check.value?.items?.filter { it.course == course && it.productId != null && it.quantity > 0 } ?: emptyList()
-        val enCola = porSincronizarDelTiempo(course)
+        // Lo que se libera por producto en «Ver preparación y liberar» ([seLiberaPorProducto]) nunca se marcha.
+        val deLaCuenta = _check.value?.items?.filter {
+            it.course == course && it.productId != null && it.quantity > 0 && it.serviceCourse?.preparationVersion != 1 } ?: emptyList()
+        val enCola = porSincronizarDelTiempo(course).filter { it.item.serviceCourse?.preparationVersion != 1 }
         if (deLaCuenta.isEmpty() && enCola.isEmpty()) {
             showMessage("No hay productos en ese tiempo")
             return
@@ -3490,7 +3511,6 @@ class TableOrderViewModel @Inject constructor(
      * hz:ffa5d034:D4: los platillos de ese tiempo que ya se mandaron a cocina y siguen «Por sincronizar» en ESTA cuenta. Fuera:
      * - lo de una ronda que el SERVIDOR rechazó;
      * - lo que la cuenta ya trae, o que ya no trae recién leída aunque su ronda se confirmó (otra caja lo anuló);
-     * - lo que se libera por producto en «Ver preparación y liberar» ([PreparationServiceScreen]);
      * - lo de otra cuenta, si el borrador de ésta no se pudo leer y en memoria sigue el de la anterior.
      */
     internal fun porSincronizarDelTiempo(course: String?): List<PendingLine> {
@@ -3499,10 +3519,20 @@ class TableOrderViewModel @Inject constructor(
         return _queued.value.filter { line ->
             val ronda = rondaDe(line.externalId)
             line.tiempoEnLaCuenta == course && line.item.type is CartItemType.ProductItem && line.item.quantity > 0 &&
-                line.item.serviceCourse?.preparationVersion != 1 && line.externalId !in enLaCuenta &&
+                line.externalId !in enLaCuenta &&
                 ronda !in _rondasRechazadas.value && ronda !in tableSession.rondasYaLeidas && !(cuentaAlDiaAqui && ronda in rondasConfirmadas)
         }
     }
+
+    /** ¿Ese tiempo se libera por producto ([PreparationServiceScreen]) y no con «¡MARCHAR!»? También el que sigue por sincronizar (hz:f9598584:D1). */
+    internal fun seLiberaPorProducto(course: String?): Boolean =
+        _check.value?.items?.any { it.course == course && it.serviceCourse?.preparationVersion == 1 } == true ||
+            porSincronizarDelTiempo(course).any { it.item.serviceCourse?.preparationVersion == 1 }
+
+    /** Codex r1 #2: en el mismo tiempo puede haber platillos de antes, que no salen en la hoja de liberar: ésos conservan su «¡MARCHAR!». */
+    internal fun hayPorMarchar(course: String?): Boolean =
+        _check.value?.items?.any { it.course == course && it.productId != null && it.quantity > 0 && it.serviceCourse?.preparationVersion != 1 } == true ||
+            porSincronizarDelTiempo(course).any { it.item.serviceCourse?.preparationVersion != 1 }
 
     /** "Repetir" del menú por tiempo (Square): duplica los artículos ya
      *  enviados de ese curso como líneas PENDIENTES (nueva ronda). */

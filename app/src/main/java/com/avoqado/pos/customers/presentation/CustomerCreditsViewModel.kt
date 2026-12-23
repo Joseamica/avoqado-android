@@ -3,6 +3,7 @@ package com.avoqado.pos.customers.presentation
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.articles.data.ArticlesRepository
+import com.avoqado.pos.articles.data.ResultadoDeCanje
 import com.avoqado.pos.articles.data.model.CreditPack
 import com.avoqado.pos.articles.data.model.CreditPurchaseBalance
 import com.avoqado.pos.customers.data.DesenlaceDeEntrega
@@ -218,18 +219,50 @@ class CustomerCreditsViewModel @Inject constructor(
         }
     }
 
-    fun redeem(balanceId: String, customerId: String) {
+    /** hz:16b4e757:D3: cómo terminó el último toque en la ventana «Canjear crédito». Null = recién abierta, o enviando (salvo en la duda). */
+    private val _ultimoCanje = MutableStateFlow<ResultadoDeCanje?>(null)
+    val ultimoCanje: StateFlow<ResultadoDeCanje?> = _ultimoCanje.asStateFlow()
+
+    /** El movimiento de la pregunta que ya se contestó con «Sí, canjear otro». */
+    private var visto: String? = null
+
+    /** 🔴 ANTES de abrir la ventana: cada una es UN canje. Sin esto, la segunda repetiría el de la primera y no descontaría nada. */
+    fun abrirCanje() {
+        articlesRepository.abrirCanje()
+        _ultimoCanje.value = null
+        visto = null
+    }
+
+    /** [ya]: la pregunta que se leyó en la pantalla. Aquí puede ya haber llegado otra que nadie ha visto. */
+    fun siEsOtro(ya: ResultadoDeCanje.Repetido, balanceId: String, customerId: String, onHecho: () -> Unit) {
+        visto = ya.ultimo
+        redeem(balanceId, customerId, onHecho)
+    }
+
+    fun redeem(balanceId: String, customerId: String, onHecho: () -> Unit) {
         // hz:73e6a32c:D687: un doble toque llega dos veces antes de que el botón se apague; con un canje en vuelo el segundo no
         // registra otro uso (con un Ilimitado no se nota en la pantalla). Se marca ANTES de lanzar, como `sell`.
         if (_busyBalanceId.value != null) return
         _busyBalanceId.value = balanceId
+        // La duda se sigue diciendo mientras se reintenta: ese crédito pudo ya descontarse.
+        if (_ultimoCanje.value != ResultadoDeCanje.SinConfirmar) _ultimoCanje.value = null
         viewModelScope.launch {
-            val ok = articlesRepository.redeemCredit(balanceId)
-            _busyBalanceId.value = null
-            if (ok && customerId == clienteActual) load(customerId)
+            try {
+                val r = articlesRepository.redeemCredit(balanceId, visto)
+                // Un reintento que no salió no quita la duda: el primero pudo quedar.
+                if (r != ResultadoDeCanje.SinRed || _ultimoCanje.value != ResultadoDeCanje.SinConfirmar) _ultimoCanje.value = r
+                // También en la duda y con un «no»: si se movió desde otro lado, la lista ya lo dice.
+                if (r != ResultadoDeCanje.SinRed && customerId == clienteActual) load(customerId)
+                if (r == ResultadoDeCanje.Hecho) onHecho()
+            } finally {
+                _busyBalanceId.value = null
+            }
         }
     }
 }
+
+internal const val CANJE_SIN_CONFIRMAR = "No supimos si quedó. Toca «Canjear» otra vez: si ya se descontó, no se descuenta otra vez."
+internal const val CANJE_SIN_RED = "Sin conexión: para canjear necesitas internet."
 
 /**
  * hz:e681e423:D2: por qué la ficha no deja vender este paquete, o null si se puede. La cajera cobra ANTES de tocar «Ya cobré», y
