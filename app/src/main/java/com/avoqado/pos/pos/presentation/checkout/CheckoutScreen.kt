@@ -1,6 +1,7 @@
 package com.avoqado.pos.pos.presentation.checkout
 
 import com.avoqado.pos.giftcards.data.avisoTrasElAbono
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -2865,6 +2866,13 @@ fun CheckoutScreen(
     // Customers sheet (full screen overlay matching iOS)
     if (showCustomersSheet) {
         BarreraDeAtajos()   // panel propio encima del mostrador: F12/F3 esperan
+        val cerrarClientes: () -> Unit = {
+            showCustomersSheet = false
+            showCreateCustomer = false
+            customerSelectionContext = CustomerSelectionContext.GENERAL
+        }
+        // «Atrás» hace lo que la ✕ de cada pantalla: sin esto mandaba el POS al fondo (hz:94a235df:D2).
+        BackHandler { if (showCreateCustomer) showCreateCustomer = false else cerrarClientes() }
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -2919,11 +2927,7 @@ fun CheckoutScreen(
                         }
                         customerSelectionContext = CustomerSelectionContext.GENERAL
                     },
-                    onDismiss = {
-                        showCustomersSheet = false
-                        showCreateCustomer = false
-                        customerSelectionContext = CustomerSelectionContext.GENERAL
-                    },
+                    onDismiss = cerrarClientes,
                     onCreateCustomer = { searchText ->
                         createCustomerSearchText = searchText
                         altaDelFormulario = null
@@ -3138,7 +3142,7 @@ private fun handleProductTap(
 // MARK: - iPhone Cart Sheet (full screen, matching iOS fullScreenCover)
 
 @Composable
-private fun IPhoneCartSheet(
+internal fun IPhoneCartSheet(
     cartState: com.avoqado.pos.pos.presentation.cart.CartState,
     /** D8: la tarjeta del cliente se está leyendo (Codex r1 #3: el carrito a pantalla completa tapaba el aviso de atrás). */
     buscandoCliente: Boolean,
@@ -3195,6 +3199,7 @@ private fun IPhoneCartSheet(
     primaryActionLabel: String? = null,
     primaryActionEnabled: Boolean = true,
 ) {
+    BackHandler(onBack = onDismiss)   // como «Cerrar»: sin esto «Atrás» mandaba el POS al fondo (hz:94a235df:D2)
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -3301,6 +3306,8 @@ internal fun CartItemDetailPanel(
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    // Ni el panel de tablet ni el de teléfono son una hoja: sin esto «Atrás» mandaba el POS al fondo (hz:94a235df:D2).
+    BackHandler(onBack = onDismiss)
     if (isTablet) {
         // Side panel overlay from right (matching iOS)
         Box(
@@ -3372,6 +3379,8 @@ private fun CartItemDetailContent(
     // Se reinicia al cambiar de articulo: sin la llave, tocar otra linea del
     // carrito con la nota abierta editaria la nota del articulo equivocado.
     var showNote by remember(item.id) { mutableStateOf(false) }
+    // «Atrás» en la nota regresa al detalle, como su flecha. Va antes de la nota: la nota registra el suyo después y gana.
+    BackHandler(enabled = showNote) { showNote = false }
 
     if (showNote) {
         NoteSubView(
