@@ -99,6 +99,9 @@ class CerrarCajaSinInterrupcionTest {
                     }
                     throw IOException("sin red")
                 }
+                // Las ventas por categoría del corte se piden así (`respuestaCancelable`).
+                every { call.enqueue(any()) } answers { firstArg<okhttp3.Callback>().onFailure(call, IOException("sin red")) }
+                every { call.cancel() } returns Unit
             }
         }
     }
