@@ -2,11 +2,14 @@
 
 ## [Unreleased]
 
+### Fixed
+- **La barra de abajo marca «Calendario» al volver a una cita (ANDROID y WINDOWS, hz:08b281ad:D3).** Si desde una cita se iba a «Ventas» y se tocaba «Calendario», se veía la cita pero la barra seguía marcando «Ventas».
+
 ### Changed
-- **En un aparato nuevo, quien tiene varias sucursales elige a cuál entrar (ANDROID y WINDOWS, tarjetas hz:23ae0a89:D1 y D3).** Tras iniciar
-  sesión sale «¿A qué sucursal vas a entrar?»; desde ahí, ese aparato entra directo a la última que usó. Con una sola sucursal nada cambia. Con
-  10 o más hay buscador. Si se va el internet al tocar, lo dice y se vuelve a tocar; «Atrás» descarta la entrada. En Cobrar, quien tiene varias
-  ve «Sucursal: …» bajo «Vendiendo». Con un SERVIDOR anterior entra como hoy. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Al completar una cita, avisa si falta cobrar su cuenta (ANDROID y WINDOWS, hz:97e5caff:D1).** «¡Reserva completada! · Falta cobrar
+  $350.00 de su cuenta RES-…», y la ficha lo sigue diciendo mientras deba, con «Cobrar $350.00» ahí mismo. «Completar» no se bloquea ni
+  cobra. Si la cuenta está en una mesa, manda a Mesas; sin internet, «Cobrar» se apaga y dice por qué. Necesita el SERVIDOR que dice cuánto
+  falta; con uno anterior todo sale como antes. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **«Agregar productos» a la cuenta de una cita (ANDROID y WINDOWS, hz:nube0000:na59c6c6).** En Más › Cuentas, la cuenta que se abrió al
   llegar una clienta trae «Agregar productos» junto a «Cobrar»: se buscan o se escanean, con sus opciones, cantidad y nota, y todo se cobra
   junto. Antes había que cobrarlos en otra venta. Sólo con internet; si alguien cambió la cuenta mientras se elegía, no entra y enseña cómo
@@ -49,6 +52,10 @@
   que toque) sale pegada a las estrellas, como etiqueta ámbar con una estrellita; «Continuar» es más ancho y queda más abajo, y
   «Omitir» sale en gris. Antes eran tres renglones negros iguales y se confundían. Textos, teclas (F12, Esc) y lo que se manda no
   cambian. iOS: va en la misma ficha de las estrellas.
+- **En un aparato nuevo, quien tiene varias sucursales elige a cuál entrar (ANDROID y WINDOWS, tarjetas hz:23ae0a89:D1 y D3).** Tras iniciar
+  sesión sale «¿A qué sucursal vas a entrar?»; desde ahí, ese aparato entra directo a la última que usó. Con una sola sucursal nada cambia. Con
+  10 o más hay buscador. Si se va el internet al tocar, lo dice y se vuelve a tocar; «Atrás» descarta la entrada. En Cobrar, quien tiene varias
+  ve «Sucursal: …» bajo «Vendiendo». Con un SERVIDOR anterior entra como hoy. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 
 ### Added
 - **Ventas por categoría en el corte de caja, en pantalla y en papel (ANDROID y WINDOWS, tarjeta hz:310453f8:D3).** El corte dice cuánto
@@ -104,9 +111,6 @@
 - **Nota por artículo en Mesas («sin aceite»).** En la ronda que todavía no se manda, tocar el nombre de un artículo abre «Nota del artículo»; la nota se ve en naranja bajo el artículo, viaja a cocina con la ronda (`ADD_ITEMS.items[].notes`) y se guarda en el aparato antes de tocar la red, así que sobrevive a cerrar la app y a no tener internet. Un mismo producto con nota y sin nota quedan en líneas separadas. No aplica a líneas de combo/promoción ni mientras la ronda se está enviando. iOS: pendiente (fase iOS de Mesas).
 
 ### Fixed
-- **La ruedita de los botones que están trabajando ya se ve (ANDROID y WINDOWS, hz:23ae0a89:D4).** «Iniciar sesión» y los botones
-  principales, «Validar» un referido, «Guardar» un producto y «Procesar reembolso» se quedaban grises y aparentemente vacíos: la
-  ruedita iba del color del botón prendido. Ahora va del color del texto apagado. iOS: no aplica (es un color de Compose).
 - **Caja · «Abrir caja» avisa lo que ya se cobró en efectivo antes de abrir (ANDROID y WINDOWS, tarjeta hz:nube0000:nadb8e1e).** Si hoy ya se
   cobró con la caja cerrada, la hoja dice cuánto y pide el fondo sin ese dinero, porque al abrir se suma solo: «Fondo (sin los $461.00)» y
   «Con esos $461.00, la caja empieza con $1,461.00.». Antes, quien contaba todo el cajón lo tecleaba otra vez y el corte firmaba un
@@ -242,6 +246,9 @@
   por servicio dice en gris «Se aplicará al sincronizar» en vez de «aplicado» en verde. Y cancelar, asignar, dar de cortesía, mover o unir
   varias mesas enseña «Procesando 1 de 2…»: si el servidor no contesta, la primera espera ~10 s y las demás se guardan de una vez.
   iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **La ruedita de los botones que están trabajando ya se ve (ANDROID y WINDOWS, hz:23ae0a89:D4).** «Iniciar sesión» y los botones
+  principales, «Validar» un referido, «Guardar» un producto y «Procesar reembolso» se quedaban grises y aparentemente vacíos: la
+  ruedita iba del color del botón prendido. Ahora va del color del texto apagado. iOS: no aplica (es un color de Compose).
 
 ## [2.18.2] - 2026-09-08
 
