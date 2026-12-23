@@ -62,6 +62,8 @@ data class SyncAck(
     /** Local observation context. Never part of the server contract. */
     @Transient val contextoDeSesion: Long? = null,
     val details: JsonObject? = null,
+    /** El tipo de la fila que confirma ([SyncIntentTypes]). Lo pone la cola al avisar; el servidor no lo manda. */
+    @Transient val tipo: String? = null,
 ) {
     /** Sólo el batch enviado y la identidad de su petición pueden aportar el piso. */
     fun latestSeqFor(

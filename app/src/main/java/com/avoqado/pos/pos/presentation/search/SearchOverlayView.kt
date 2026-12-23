@@ -1,5 +1,6 @@
 package com.avoqado.pos.pos.presentation.search
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -117,6 +118,13 @@ fun SearchOverlayView(
         focusRequester.requestFocus()
     }
 
+    // «Atrás» sale igual que la «←». Sin esto lo atendía la pantalla de abajo: minimizaba el POS o pedía salir de la mesa (hz:310453f8:D5).
+    val cerrar = {
+        viewModel.updateSearchQuery("")
+        onDismiss()
+    }
+    BackHandler(onBack = cerrar)
+
     Scaffold(
         contentWindowInsets = WindowInsets(0),
         topBar = {
@@ -124,10 +132,7 @@ fun SearchOverlayView(
                 title = { Text("Buscar") },
                 navigationIcon = {
                     CircleBackButton(
-                        onClick = {
-                            viewModel.updateSearchQuery("")
-                            onDismiss()
-                        },
+                        onClick = cerrar,
                         modifier = Modifier.padding(start = AvoqadoTheme.spacing.sm),
                     )
                 },
