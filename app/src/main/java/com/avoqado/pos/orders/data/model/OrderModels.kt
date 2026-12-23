@@ -253,6 +253,8 @@ data class OrderDetail(
     val pagadoEnLineaCents: Int? = null,
     /** hz:nube0000:na59c6c6: es la cuenta que nació al llegar una cita, y sigue abierta. null = SERVIDOR anterior. */
     val aceptaProductos: Boolean? = null,
+    /** hz:97e5caff:D4: la versión de la cuenta que se tiene a la vista; viaja al cancelar un producto. */
+    val version: Int? = null,
     val esDeMesa: Boolean? = null,
     val cobrosConSaldo: Int? = null,
     val orderNumber: String = "",
@@ -352,6 +354,8 @@ data class OrderDetailItem(
     val total: Double = 0.0,
     val notes: String? = null,
     val modifiers: List<OrderItemModifier>? = null,
+    /** hz:97e5caff:D4: se agregó desde el POS a la cuenta de una cita y se puede cancelar. null = SERVIDOR anterior. */
+    val sePuedeCancelar: Boolean? = null,
 )
 
 @Serializable

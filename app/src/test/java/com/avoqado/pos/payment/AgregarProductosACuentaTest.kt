@@ -294,7 +294,24 @@ class AgregarProductosACuentaTest {
         assertEquals("Esta cuenta cambió: ahora dice $600.00. Revísala antes de agregar.", m.estado.value.aviso)
         m.agregar(); advanceUntilIdle()
         assertEquals(listOf(3, 4), enviados.map { it.second })
-        assertEquals(llaveDe(0), llaveDe(1))
+        assertNotEquals("la de antes murió con su versión", llaveDe(0), llaveDe(1))
+    }
+
+    @Test fun `P1 entro, se perdio la respuesta y otra caja lo cancelo - agregarlo otra vez es otro envio`() = runTest(reloj) {
+        // Con la misma llave, el SERVIDOR contesta «sí» a lo cancelado sin escribirlo: decía «Agregado» y sacaba la comanda (hz:97e5caff:D4, Opus r1 #1).
+        contesta({ Result.failure(IOException("se cortó")) }, { Result.failure(chocoDeVersion) }, { Result.success(UpdatedOrder("o1", 6)) })
+        alReleer { null }
+        val m = vm().conShampoo()
+        m.agregar(); advanceUntilIdle()
+        assertEquals(TextosDeAgregar.EN_DUDA, m.estado.value.aviso)
+        alReleer { cuenta(version = 5) }
+        m.agregar(); advanceUntilIdle()
+        assertEquals("en duda se repite el mismo", llaveDe(0), llaveDe(1))
+        assertFalse(m.estado.value.congelado)
+        m.agregar(); advanceUntilIdle()
+        assertEquals(listOf(3, 3, 5), enviados.map { it.second })
+        assertNotEquals(llaveDe(0), llaveDe(2))
+        assertEquals("o1", m.agregado.value?.orderId)
     }
 
     @Test fun `P1 en duda no se toca lo elegido - si el envio de antes entro y otra caja la cobro, no se pide cobrarlo otra vez`() = runTest(reloj) {

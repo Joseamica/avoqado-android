@@ -6,6 +6,14 @@
 - **«En el local» en lugar de «En tienda» y «Para comer aquí» (ANDROID y WINDOWS, hz:7192648a:D2 y D3).** El carrito, «Cumplimiento», Cuentas,
   el ticket y la comanda dicen lo mismo, y le queda igual a una estética, un consultorio, una tienda o un restaurante. «Pickup» ahora dice
   «Recoger». Las mesas siguen diciendo «Mesa N». Sólo cambia el texto. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **«Cancelar producto» en la cuenta de una cita (ANDROID y WINDOWS, hz:97e5caff:D4).** Lo que se agregó por error a la cuenta que se abrió al
+  llegar una clienta se quita desde Más › Cuentas, con motivo y, si hace falta, el código de un gerente; lo reservado no. Pide internet, no
+  se quita dos veces y, si otra caja movió la cuenta, lo dice. Necesita el SERVIDOR que dice qué se puede cancelar. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
+- **Al completar una cita, avisa si falta cobrar su cuenta (ANDROID y WINDOWS, hz:97e5caff:D1).** «¡Reserva completada! · Falta cobrar
+  $350.00 de su cuenta RES-…», y la ficha lo sigue diciendo mientras deba, con «Cobrar $350.00» ahí mismo. «Completar» no se bloquea ni
+  cobra. Si la cuenta está en una mesa, manda a Mesas; sin internet, «Cobrar» se apaga y dice por qué. Necesita el SERVIDOR que dice cuánto
+  falta; con uno anterior todo sale como antes. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **«Agregar productos» a la cuenta de una cita (ANDROID y WINDOWS, hz:nube0000:na59c6c6).** En Más › Cuentas, la cuenta que se abrió al
   llegar una clienta trae «Agregar productos» junto a «Cobrar»: se buscan o se escanean, con sus opciones, cantidad y nota, y todo se cobra
   junto. Antes había que cobrarlos en otra venta. Sólo con internet; si alguien cambió la cuenta mientras se elegía, no entra y enseña cómo
