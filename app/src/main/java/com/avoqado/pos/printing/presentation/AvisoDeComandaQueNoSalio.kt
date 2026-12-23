@@ -176,7 +176,7 @@ fun AvisoDeComandaPendiente(deComanda: AvisosDeComanda) {
     if (avisosEsperan) return
     deComanda.laQueSeFue(avisos)?.let { seFue ->
         // «Ya no está pendiente» y no «ya salió»: también pudo vencer (8 h) u ocupar su lugar otra hoja del mismo tiempo. Con el folio:
-        // todas las ventas de mostrador dicen «En tienda».
+        // todas las ventas de mostrador dicen «En el local».
         AvoqadoWarningToast(
             message = "Ya no está pendiente la comanda de: " +
                 listOfNotNull(seFue.trabajo?.orderType?.ifBlank { null }, "folio ${seFue.orderNumber}").joinToString(" · "),

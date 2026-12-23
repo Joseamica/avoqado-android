@@ -11,6 +11,13 @@
 - **La barra de abajo marca «Calendario» al volver a una cita (ANDROID y WINDOWS, hz:08b281ad:D3).** Si desde una cita se iba a «Ventas» y se tocaba «Calendario», se veía la cita pero la barra seguía marcando «Ventas».
 
 ### Changed
+- **«En el local» en lugar de «En tienda» y «Para comer aquí» (ANDROID y WINDOWS, hz:7192648a:D2 y D3).** El carrito, «Cumplimiento», Cuentas,
+  el ticket y la comanda dicen lo mismo, y le queda igual a una estética, un consultorio, una tienda o un restaurante. «Pickup» ahora dice
+  «Recoger». Las mesas siguen diciendo «Mesa N». Sólo cambia el texto. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **«Cancelar producto» en la cuenta de una cita (ANDROID y WINDOWS, hz:97e5caff:D4).** Lo que se agregó por error a la cuenta que se abrió al
+  llegar una clienta se quita desde Más › Cuentas, con motivo y, si hace falta, el código de un gerente; lo reservado no. Pide internet, no
+  se quita dos veces y, si otra caja movió la cuenta, lo dice. Necesita el SERVIDOR que dice qué se puede cancelar. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
 - **Al completar una cita, avisa si falta cobrar su cuenta (ANDROID y WINDOWS, hz:97e5caff:D1).** «¡Reserva completada! · Falta cobrar
   $350.00 de su cuenta RES-…», y la ficha lo sigue diciendo mientras deba, con «Cobrar $350.00» ahí mismo. «Completar» no se bloquea ni
   cobra. Si la cuenta está en una mesa, manda a Mesas; sin internet, «Cobrar» se apaga y dice por qué. Necesita el SERVIDOR que dice cuánto
@@ -57,6 +64,10 @@
   que toque) sale pegada a las estrellas, como etiqueta ámbar con una estrellita; «Continuar» es más ancho y queda más abajo, y
   «Omitir» sale en gris. Antes eran tres renglones negros iguales y se confundían. Textos, teclas (F12, Esc) y lo que se manda no
   cambian. iOS: va en la misma ficha de las estrellas.
+- **En un aparato nuevo, quien tiene varias sucursales elige a cuál entrar (ANDROID y WINDOWS, tarjetas hz:23ae0a89:D1 y D3).** Tras iniciar
+  sesión sale «¿A qué sucursal vas a entrar?»; desde ahí, ese aparato entra directo a la última que usó. Con una sola sucursal nada cambia. Con
+  10 o más hay buscador. Si se va el internet al tocar, lo dice y se vuelve a tocar; «Atrás» descarta la entrada. En Cobrar, quien tiene varias
+  ve «Sucursal: …» bajo «Vendiendo». Con un SERVIDOR anterior entra como hoy. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 
 ### Added
 - **El gerente ve en el panel que una impresora de cocina no imprime (ANDROID y WINDOWS, tarjeta hz:ffa5d034:D3).** Cuando una comanda no
@@ -252,6 +263,9 @@
   por servicio dice en gris «Se aplicará al sincronizar» en vez de «aplicado» en verde. Y cancelar, asignar, dar de cortesía, mover o unir
   varias mesas enseña «Procesando 1 de 2…»: si el servidor no contesta, la primera espera ~10 s y las demás se guardan de una vez.
   iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **La ruedita de los botones que están trabajando ya se ve (ANDROID y WINDOWS, hz:23ae0a89:D4).** «Iniciar sesión» y los botones
+  principales, «Validar» un referido, «Guardar» un producto y «Procesar reembolso» se quedaban grises y aparentemente vacíos: la
+  ruedita iba del color del botón prendido. Ahora va del color del texto apagado. iOS: no aplica (es un color de Compose).
 
 ## [2.18.2] - 2026-09-08
 
