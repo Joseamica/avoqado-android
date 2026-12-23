@@ -1192,7 +1192,7 @@ private fun TableCheckSheet(
 
             else -> {
                 Text(
-                    text = "Mesa reservada — se abre desde el check-in de la reservación.",
+                    text = "Mesa reservada — se abre al marcar la llegada en la reservación.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1468,7 +1468,7 @@ internal fun textoCobrarCuenta(check: com.avoqado.pos.tables.data.OpenCheckSumma
 
 /**
  * D48: lo que dice la hoja junto al número. Si el Hub contestó que otra caja la tiene, ya no es «Libre». Lo que dice el SERVIDOR
- * (ocupada, reservada) manda sobre el aviso del Hub (Codex r1 #3: «Reservada» va con «se abre desde el check-in»).
+ * (ocupada, reservada) manda sobre el aviso del Hub (Codex r1 #3: «Reservada» va con «se abre al marcar la llegada»).
  */
 internal fun textoEstadoDeMesa(table: DiningTable, estado: TableActionState): String = when {
     table.isOccupied -> "Ocupada"
