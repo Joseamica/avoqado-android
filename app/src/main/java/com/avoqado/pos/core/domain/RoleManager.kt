@@ -245,6 +245,10 @@ class RoleManager internal constructor(
     val canViewCustomers: Boolean
         get() = hasVenuePermission("customers:read", fallbackRoles = FLOOR)
 
+    /** Agregar productos a una cuenta que ya existe: `orders:create`, el que pide el SERVIDOR en esa ruta. */
+    val canAddToOrders: Boolean
+        get() = hasVenuePermission("orders:create", fallbackRoles = FLOOR)
+
     /** «Pedidos en línea» (bandeja y vigilante): `orders:read`, nombre EXACTO del servidor. Con o sin plan (R14). */
     val canReadOnlineOrders: Boolean
         get() = hasVenuePermission("orders:read", fallbackRoles = FLOOR)
