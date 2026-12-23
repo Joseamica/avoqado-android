@@ -59,6 +59,7 @@ fun explicacionDeFila(fila: PendingWasteEntity, plan: String = PLAN_DE_MERMA_DE_
         "QUANTITY_TOO_LARGE" -> TextosMerma.REVISION_CANTIDAD
         // El 403 de `checkPermission` no trae `code`: el motor guarda «HTTP 403».
         "HTTP 403" -> TextosMerma.REVISION_PERMISO
+        "AUTORIZACION_NO_SIRVE" -> TextosMerma.REVISION_AUTORIZACION
         else -> TextosMerma.REVISION_OTRA
     }
     else -> if (fila.intentos > 0) TextosMerma.SE_REINTENTARA else TextosMerma.EN_ESPERA

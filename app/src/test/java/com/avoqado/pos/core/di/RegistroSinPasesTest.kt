@@ -1,5 +1,6 @@
 package com.avoqado.pos.core.di
 
+import com.avoqado.pos.core.data.network.ForbiddenInterceptor
 import com.avoqado.pos.dactilar.DactilarRepository
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -73,6 +74,36 @@ class RegistroSinPasesTest {
             val registro = lineas.joinToString("\n")
             assertTrue("el registro sí se escribió", registro.contains("/dactilar/altas"))
             listOf("SECRETO-DE-LA-CAJA", "4321", "LLAVE-SECRETA").forEach { assertFalse(registro, registro.contains(it)) }
+        } finally {
+            servidor.shutdown()
+            cliente.dispatcher.executorService.shutdown()
+        }
+    }
+
+    /** Permisos 4e-4 (hz:1c2e2347:D7): el PIN del gerente de una merma viaja en un encabezado al leer y en el cuerpo al registrar. */
+    @Test
+    fun `el PIN del gerente de una merma no queda en el registro de red`() {
+        val servidor = MockWebServer().apply {
+            enqueue(MockResponse().setBody("{}"))
+            start()
+        }
+        val lineas = mutableListOf<String>()
+        val cliente = OkHttpClient.Builder().addInterceptor(registroDeRed(depuracion = true) { lineas += it }).build()
+        try {
+            cliente.newCall(
+                Request.Builder()
+                    .url(servidor.url("/api/v1/mobile/venues/v1/inventory/waste"))
+                    .header(ForbiddenInterceptor.AUTORIZACION_ATADA_HEADER, "TOKEN-DEL-ENCABEZADO")
+                    .post("""{"idempotencyKey":"folio-1","autorizacion":"TOKEN-DEL-CUERPO"}""".toRequestBody())
+                    .build(),
+            ).execute().close()
+
+            val llego = servidor.takeRequest()
+            assertEquals("TOKEN-DEL-ENCABEZADO", llego.getHeader("X-Autorizacion-Atada"))
+            assertTrue(llego.body.readUtf8().contains("TOKEN-DEL-CUERPO"))
+            val registro = lineas.joinToString("\n")
+            assertTrue("el cuerpo sí se registró", registro.contains("folio-1"))
+            listOf("TOKEN-DEL-ENCABEZADO", "TOKEN-DEL-CUERPO").forEach { assertFalse(registro, registro.contains(it)) }
         } finally {
             servidor.shutdown()
             cliente.dispatcher.executorService.shutdown()

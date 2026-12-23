@@ -2,13 +2,17 @@
 
 ## [Unreleased]
 
+### Fixed
+- **La barra de abajo marca «Calendario» al volver a una cita (ANDROID y WINDOWS, hz:08b281ad:D3).** Si desde una cita se iba a «Ventas» y se tocaba «Calendario», se veía la cita pero la barra seguía marcando «Ventas».
+
 ### Changed
-- **Vales por área · se quita un solo producto, o se le bajan piezas, sin que se vaya el vale completo (ANDROID y WINDOWS, tarjeta
-  hz:310453f8:D2).** En Cobrar, tocar o deslizar un producto de un vale abre su ventana: «Quitar sólo éste», − N + para dejar menos piezas
-  («Dejar 8 piezas») o «Quitar el vale completo». Queda «Quitaste Jamón · Deshacer» bajo los productos. «Cancelar productos» quita sólo lo
-  marcado. Si el SERVIDOR no contesta, el cobro espera y lo dice; antes, quitar un vale sin conexión no avisaba nada. Si un cambio se quedó
-  sin respuesta, al cobrar no se arma la venta con otros importes: la caja se pone al día y pide revisar el total. Un producto por peso
-  sólo se quita entero. Con un SERVIDOR anterior sigue como antes (sólo el vale completo). iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **«En el local» en lugar de «En tienda» y «Para comer aquí» (ANDROID y WINDOWS, hz:7192648a:D2 y D3).** El carrito, «Cumplimiento», Cuentas,
+  el ticket y la comanda dicen lo mismo, y le queda igual a una estética, un consultorio, una tienda o un restaurante. «Pickup» ahora dice
+  «Recoger». Las mesas siguen diciendo «Mesa N». Sólo cambia el texto. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **«Cancelar producto» en la cuenta de una cita (ANDROID y WINDOWS, hz:97e5caff:D4).** Lo que se agregó por error a la cuenta que se abrió al
+  llegar una clienta se quita desde Más › Cuentas, con motivo y, si hace falta, el código de un gerente; lo reservado no. Pide internet, no
+  se quita dos veces y, si otra caja movió la cuenta, lo dice. Necesita el SERVIDOR que dice qué se puede cancelar. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
 - **Al completar una cita, avisa si falta cobrar su cuenta (ANDROID y WINDOWS, hz:97e5caff:D1).** «¡Reserva completada! · Falta cobrar
   $350.00 de su cuenta RES-…», y la ficha lo sigue diciendo mientras deba, con «Cobrar $350.00» ahí mismo. «Completar» no se bloquea ni
   cobra. Si la cuenta está en una mesa, manda a Mesas; sin internet, «Cobrar» se apaga y dice por qué. Necesita el SERVIDOR que dice cuánto
@@ -27,6 +31,12 @@
   cambió o no se pudo consultar. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **«Buscar» de Cobrar abre vacío (ANDROID y WINDOWS, tarjeta hz:310453f8:D1).** Con F3 o tocando la barra, el campo ya no trae lo que
   se buscó antes: se escribe de una vez, sin borrar. En Mesas no cambia. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Vales por área · se quita un solo producto, o se le bajan piezas, sin que se vaya el vale completo (ANDROID y WINDOWS, tarjeta
+  hz:310453f8:D2).** En Cobrar, tocar o deslizar un producto de un vale abre su ventana: «Quitar sólo éste», − N + para dejar menos piezas
+  («Dejar 8 piezas») o «Quitar el vale completo». Queda «Quitaste Jamón · Deshacer» bajo los productos. «Cancelar productos» quita sólo lo
+  marcado. Si el SERVIDOR no contesta, el cobro espera y lo dice; antes, quitar un vale sin conexión no avisaba nada. Si un cambio se quedó
+  sin respuesta, al cobrar no se arma la venta con otros importes: la caja se pone al día y pide revisar el total. Un producto por peso
+  sólo se quita entero. Con un SERVIDOR anterior sigue como antes (sólo el vale completo). iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Pedidos en línea · «Entregado» apagado mientras falte cobrar (ANDROID y WINDOWS, tarjeta hz:a79a8778:D1).** En un pedido «pagar al
   recoger» que todavía debe, «Entregado» sale en gris y abajo dice «Falta cobrarlo», igual que en el panel. Antes se podía tocar y
   contestaba «Cobra el pedido antes de entregarlo.»; con el PIN de gerente prendido, el gerente ponía su código para nada. Pagado, se
@@ -57,6 +67,11 @@
   cambian. iOS: va en la misma ficha de las estrellas.
 
 ### Added
+- **El gerente ve en el panel que una impresora de cocina no imprime (ANDROID y WINDOWS, tarjeta hz:ffa5d034:D3).** Cuando una comanda no
+  sale, la caja le manda al SERVIDOR la lista de lo que falta y el panel dice «Cocina · no imprime desde las 2:32 p.m.: faltan 2
+  comandas», aunque la segunda sea de la misma cuenta. Se quita solo cuando salen o alguien toca «Ya la canté». En la caja no cambia nada.
+  Va en segundo plano y nunca detiene una venta; sin internet, o si cierran la app, llega al volver la red con la hora en que falló.
+  Necesita el SERVIDOR que recibe la lista; con uno anterior no pasa nada. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Ventas por categoría en el corte de caja, en pantalla y en papel (ANDROID y WINDOWS, tarjeta hz:310453f8:D3).** El corte dice cuánto
   se cobró de cada categoría y cuántas unidades, ya con descuentos y sin propina, y su total es el de «Ventas netas». Lo ve quien hace
   el corte, sin «Ver reportes»; con conteo a ciegas, hasta cerrar la caja. Sin internet el corte se cierra e imprime igual y dice que

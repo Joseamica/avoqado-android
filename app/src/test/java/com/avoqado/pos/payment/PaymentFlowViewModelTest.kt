@@ -2361,7 +2361,7 @@ class PaymentFlowViewModelTest {
 
     /**
      * 🔴 NO REGRESIÓN del ticket legado, renglón por renglón. El de arriba prueba QUE se imprime;
-     * este prueba QUÉ se imprime — encabezado "En tienda", número de orden, y cada [KitchenItem]
+     * este prueba QUÉ se imprime — encabezado "En el local", número de orden, y cada [KitchenItem]
      * con su cantidad, sus modificadores, su nota y su `category` (que sale del `subtitle` del
      * carrito y el ruteo por estaciones NO lleva). Es el renglón que se pierde primero si alguien
      * "simplifica" la extracción.
@@ -2377,7 +2377,7 @@ class PaymentFlowViewModelTest {
 
         conImpresoraDeCocina()
         val planes = slot<List<TicketPlan>>()
-        coEvery { comandaPrinter.printComandas(capture(planes), any(), "1234", "En tienda", any(), any(), any(), any(), any()) } returns
+        coEvery { comandaPrinter.printComandas(capture(planes), any(), "1234", "En el local", any(), any(), any(), any(), any()) } returns
             ComandaPrinter.Result(attempted = 1, printed = 1, skippedNoPrinter = 0, lastError = null)
 
         val cart = CartState(

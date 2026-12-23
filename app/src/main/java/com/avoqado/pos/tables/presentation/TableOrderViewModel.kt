@@ -455,7 +455,8 @@ class TableOrderViewModel @Inject constructor(
         finally {
             mutacionesEnVuelo--
             marcarCambio()
-            if (venueId == vId && tableSession.current()?.orderId == orderId) loadCheck()
+            // Una pantalla ya cerrada (su descuento terminó después) no relee la cuenta de la que está abierta.
+            if (viewModelScope.isActive && venueId == vId && tableSession.current()?.orderId == orderId) loadCheck()
         }
     }
 
@@ -691,6 +692,32 @@ class TableOrderViewModel @Inject constructor(
     private val _queued = MutableStateFlow<List<PendingLine>>(emptyList())
     val queued: StateFlow<List<PendingLine>> = _queued.asStateFlow()
 
+    /**
+     * hz:a3cf9914:D15: los descuentos de la lista que ESTA cuenta tiene en la cola (fila → descuento): su renglón dice «Se aplicará al
+     * sincronizar» y no se vuelve a tocar. Sale de la cola guardada, así que sigue ahí si se cerró la app; null = todavía no se lee.
+     */
+    private val _descuentosEnLaCola = MutableStateFlow<Map<String, String>?>(null)
+    val descuentosEnLaCola: StateFlow<Map<String, String>?> = _descuentosEnLaCola.asStateFlow()
+    private var cuentaDeLosDescuentos: String? = null
+    /** Filas que ya no esperan (rechazadas, o confirmadas y con la cuenta ya releída): una lectura del disco que empezó antes no las revive. */
+    private var descuentosSueltos = emptySet<String>()
+
+    /**
+     * Agrega lo que trae la cola guardada; nunca suelta: entre el acuse y la relectura la pantalla todavía enseña la cuenta sin el descuento,
+     * y un toque más lo volvería a dar. Si la cola no se puede leer se queda lo que había (el envío la revisa otra vez).
+     */
+    private suspend fun leerDescuentosEnLaCola(vId: String, s: TableSession.Active) {
+        val enLaCola = try { syncOutbox.descuentosEnLaCola(vId, idsEnLaCola(s)) }
+        catch (e: CancellationException) { throw e } catch (_: Exception) { emptyMap() }
+        if (s.orderId in tableSession.current()?.idsDeLaOrden.orEmpty())
+            _descuentosEnLaCola.value = _descuentosEnLaCola.value.orEmpty() + (enLaCola - descuentosSueltos)
+    }
+
+    private fun soltarDescuentos(filas: Set<String>) {
+        descuentosSueltos += filas
+        _descuentosEnLaCola.value = _descuentosEnLaCola.value?.minus(filas)
+    }
+
     /** Pendientes de sincronizar del outbox (badge global de la pantalla). */
     val outboxPending: StateFlow<Int> = syncOutbox.pendingCount
     /** hz:d8f737a3:D1: «Marcar resuelta» no manda acuse; la pantalla avisa cuando cambia lo rechazado. */
@@ -708,6 +735,7 @@ class TableOrderViewModel @Inject constructor(
                 val vId = venueId ?: return@collect
                 val session = tableSession.current() ?: return@collect
                 ponerAlDiaElAvisoDeLaCola() // hz:d8f737a3:D1: un rechazo puede llegar sin resultado
+                if (ack.status == "REJECTED") soltarDescuentos(setOf(ack.id)) // se puede volver a dar
                 val result = ack.result ?: return@collect
                 val ackOrder = result["orderId"]?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
                 val localRef = result["localOrderId"]?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
@@ -1078,6 +1106,9 @@ class TableOrderViewModel @Inject constructor(
         // Un GET nuevo todavía no acredita el cargo anterior, incluso si falla la lectura o el disco.
         tableSession.start(session.copy(serviceChargeCents = 0))
         venueId?.let { restoreDraft(it, session) }
+        if (cuentaDeLosDescuentos !in session.idsDeLaOrden) _descuentosEnLaCola.value = null // los de otra cuenta no dicen nada de ésta
+        cuentaDeLosDescuentos = session.orderId
+        venueId?.let { v -> val s = session; viewModelScope.launch { leerDescuentosEnLaCola(v, s) } } // en paralelo: la cuenta no espera al disco
         if (draftRecoveryFailed) { _chequeAlDia.value = false; _isLoadingCheck.value = false; return }
         session = tableSession.current() ?: return
         // Sesión provisional (mesa abierta offline): la orden aún no existe en
@@ -1121,6 +1152,7 @@ class TableOrderViewModel @Inject constructor(
                     // Toda acción del panel incrementa Order.version en el server;
                     // sin refrescarla, el siguiente Enviar da 409 (auditoría).
                     detail.version?.let { tableSession.updateVersion(it) }
+                    soltarDescuentos(confirmadasAlPedir) // ya vienen en esta lectura; lo que se confirme después, con la suya
                     guardarPreparacionParaSinRed(vId, detail)
                     if (pedido != null) tomarFoto(vId, session, detail, pedido) {
                         tableSession.contextoActual() == contextoDeSesion && generation == checkLoadGeneration && generacionAlSalir == generacion &&
@@ -2384,7 +2416,17 @@ class TableOrderViewModel @Inject constructor(
     val motivosDeDescuento: com.avoqado.pos.pos.domain.MotivosDeDescuento
         get() = com.avoqado.pos.pos.domain.MotivosDeDescuento(secureStorage.discountReasonRequired, secureStorage.discountReasons)
 
-    fun applyDiscount(discountId: String, pideAprobacion: Boolean = false, motivo: com.avoqado.pos.pos.domain.MotivoElegido? = null) {
+    /**
+     * hz:a3cf9914:D15: los renglones que se ven AHORA: lo que una cortesía dada sin internet puede regalar. También los de la ronda que
+     * dice «Enviando…»: el mesero ya la mandó, y si se rinde entra a la cola con esas mismas llaves, antes que la cortesía.
+     */
+    fun renglonesALaVista(): List<String> = splittableItems.value.map { it.id } + rondaEnVuelo?.let { ronda ->
+        com.avoqado.pos.tables.data.stampTableRoundLines(draftRounds[ronda].orEmpty(), ronda).mapNotNull { it.externalId }
+    }.orEmpty()
+
+    fun applyDiscount(discountId: String, pideAprobacion: Boolean = false, motivo: com.avoqado.pos.pos.domain.MotivoElegido? = null,
+        /** Los que se veían al TOCAR: con «Pedir motivo», los de antes del diálogo. */
+        loQueVe: List<String> = renglonesALaVista()) {
         // hz:9520ac8a:D2 (Codex r4 #1, cambio de planteamiento): mientras un cupón se valida, ningún otro descuento sale de esta cuenta:
         // así el cupón nunca se cruza con un cambio que empezó después de revisar la cola.
         if (_aplicandoCupon.value) { showError(CUPON_VALIDANDOSE); return }
@@ -2405,10 +2447,12 @@ class TableOrderViewModel @Inject constructor(
         val sinCola = pideAprobacion || conGerente
         // hz:39c8d06e:D2: un toque, un envío, y «Aplicando…» mientras el SERVIDOR contesta (colgado, tarda más de un minuto en rendirse).
         unSoloEnvio(discountId) {
-            mutarCuenta(vId, session) { mutar { repository.applyOrderDiscount(vId, session.orderId, discountId, sinCola, motivo) }}.fold(
+            mutarCuenta(vId, session) { mutar { repository.applyOrderDiscount(vId, session.orderId, discountId, sinCola, motivo, loQueVe) }}.fold(
                 onSuccess = { aplicado ->
                     avisarAplicado(aplicado, "Descuento aplicado")
                     viewModelScope.launch { repository.refresh(vId) } // el plano no detiene la hoja
+                    // «Aplicando…» no se suelta hasta que su renglón ya diga que espera.
+                    if (aplicado == com.avoqado.pos.tables.data.Aplicado.AL_SINCRONIZAR) tableSession.current()?.let { leerDescuentosEnLaCola(vId, it) }
                 },
                 onFailure = { e ->
                     if (pideAprobacion && repository.esFalloDeRed(e)) showSinRed(DESCUENTO_CON_APROBACION_SIN_RED_MESA)
