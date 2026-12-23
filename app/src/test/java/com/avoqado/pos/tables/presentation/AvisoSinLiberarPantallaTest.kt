@@ -59,9 +59,10 @@ class AvisoSinLiberarPantallaTest {
         assertEquals(emptyList<String>(), toques)
     }
 
+    /** Fuera de verdad: en (1, 1) caía dentro o fuera según si la ventana ya se había medido. */
     private fun tocarAfuera() = compose.runOnIdle {
         for (accion in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP))
-            ShadowDialog.getLatestDialog().onTouchEvent(MotionEvent.obtain(0, 0, accion, 1f, 1f, 0))
+            ShadowDialog.getLatestDialog().onTouchEvent(MotionEvent.obtain(0, 0, accion, -200f, -200f, 0))
     }
 
     @Test fun `el segundo toque de Pagar cae afuera y no la cierra`() {
