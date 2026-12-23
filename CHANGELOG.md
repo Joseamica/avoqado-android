@@ -15,6 +15,11 @@
   experiencia?», la quinta quedaba en un puntito en aparatos de 360 dp de ancho y parecía que el máximo eran 4. Ahora las 5 se encogen
   parejo hasta caber; en tableta, WINDOWS y la pantalla del cliente quedan igual que antes.
 - **La barra de abajo marca «Calendario» al volver a una cita (ANDROID y WINDOWS, hz:08b281ad:D3).** Si desde una cita se iba a «Ventas» y se tocaba «Calendario», se veía la cita pero la barra seguía marcando «Ventas».
+- **Un cobro que tiene que revisar un gerente ya no detiene el cierre de la caja ni deja fuera al gerente (ANDROID y WINDOWS,
+  hz:310453f8:D7).** Si un «Ya pagó de otra forma» se rechazaba o quedaba a medias y se cerraba la caja, la app decía «El cierre de caja
+  espera a que suba 1 venta» hasta una hora, y mientras tanto «Cambiar usuario» no dejaba entrar a nadie, tampoco al gerente que tenía que
+  resolverlo. Ahora el cierre sólo espera a las ventas que suben solas. Si después se confirma que sí se cobró, esa venta queda registrada
+  aparte de ese corte, como ya pasaba. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 
 ### Changed
 - **Al cobrar una mesa, avisa si falta liberar un tiempo (ANDROID y WINDOWS, hz:fa553db3:D1).** Si algo sigue «En espera de liberar»,
