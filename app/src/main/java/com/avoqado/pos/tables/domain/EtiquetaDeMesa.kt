@@ -101,6 +101,15 @@ fun elegirFicha(tables: List<DiningTable>, apartadas: Set<String>): DiningTable?
         .minWithOrNull(compareBy<DiningTable> { Regex("\\d+").find(it.number)?.value?.toIntOrNull() ?: Int.MAX_VALUE }.thenBy { it.number }.thenBy { it.id })
 
 /**
+ * hz:14c40593:D4: el nombre de la cuenta [ids] en la barra y en su cobro. La primera de la mesa sigue siendo «Mesa 4»; las demás llevan su
+ * lugar, «Mesa 4 - 2», «Mesa 4 - 3» (nunca «Mesa 4 - 1»). La misma regla que la TPV.
+ */
+fun etiquetaDeCuenta(etiqueta: String, cuentas: List<OpenCheckSummary>, ids: Set<String>): String {
+    val lugar = cuentas.indexOfFirst { it.id in ids } + 1
+    return if (lugar < 2) etiqueta else "$etiqueta - $lugar"
+}
+
+/**
  * El folio que distingue a cada cuenta cuya etiqueta se repite («Juan» y «Juan»): los últimos 4 dígitos, o los que hagan falta si esos
  * también coinciden (Codex r6 #9: la secuencia de folios es global, «ORD-10007» y «ORD-20007»). Sin repetir, null. Tarjetas y Unir.
  */

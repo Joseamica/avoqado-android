@@ -447,6 +447,10 @@ fun TableOrderScreen(
     }
     val active = session ?: return
     val floorTable = floorTables.firstOrNull { it.id == active.tableId }
+    val activa by viewModel.tableSession.active.collectAsState()
+    // Con la sesión VIVA: a una cuenta que nació sin red, su acuse le cambia el id mientras se está viendo.
+    val idsDeLaCuenta = active.idsDeLaOrden + activa?.idsDeLaOrden.orEmpty()
+    val nombreDeLaCuenta = com.avoqado.pos.tables.domain.etiquetaDeCuenta(active.etiqueta, floorTable?.openOrders.orEmpty(), idsDeLaCuenta)
 
     fun requestExit() {
         if (pendingLines.isNotEmpty()) showDiscardDialog = true
@@ -456,7 +460,6 @@ fun TableOrderScreen(
     }
     BackHandler { if (!showPayment) requestExit() }
     // B3 (visto 1): su cobro y su liberación subieron con la pantalla abierta (fuera del cobro): se dice y «atrás» regresa al plano.
-    val activa by viewModel.tableSession.active.collectAsState()
     LaunchedEffect(activa == null, showPayment) { if (activa == null && !showPayment) viewModel.showBlockedReason(CUENTA_CERRADA) }
 
     /** Read-only por propiedad de mesa: avisa y bloquea la acción de EDITAR. */
@@ -550,14 +553,14 @@ fun TableOrderScreen(
         val contextBar: @Composable () -> Unit = {
             Column {
                 TableContextBar(
-                    label = active.label,
+                    label = nombreDeLaCuenta + active.areaName?.let { " · $it" }.orEmpty(),
                     covers = floorTable?.currentOrder?.covers,
                     // La hora de ESTA cuenta (la del servidor o, abierta sin red, la del aparato); si no está en la lista, como antes.
                     openedAt = floorTable?.openOrders?.firstOrNull { it.id in active.idsDeLaOrden }
                         ?.let(::horaDeApertura) ?: floorTable?.currentOrder?.createdAt,
                     onBack = { requestExit() },
                     // Multi-cheque: cuál de las cuentas de la mesa estamos viendo.
-                    checkIndex = floorTable?.openOrders?.indexOfFirst { it.id == active.orderId }?.takeIf { it >= 0 },
+                    checkIndex = floorTable?.openOrders?.indexOfFirst { it.id in idsDeLaCuenta }?.takeIf { it >= 0 },
                     checkCount = floorTable?.openOrders?.size ?: 0,
                     onSwitchCheck = { showCheckSwitcher = true },
                 )
@@ -821,7 +824,7 @@ fun TableOrderScreen(
                         ) {
                             TextButton(onClick = { showPhoneCheck = false }) { Text("Cerrar") }
                             Spacer(modifier = Modifier.weight(1f))
-                            Text(active.label, fontWeight = FontWeight.SemiBold)
+                            Text(nombreDeLaCuenta, fontWeight = FontWeight.SemiBold)
                             Spacer(modifier = Modifier.weight(1f))
                         }
                         HorizontalDivider()
@@ -1261,7 +1264,7 @@ fun TableOrderScreen(
             items = listOf(
                 com.avoqado.pos.pos.data.model.CartItem(
                     type = com.avoqado.pos.pos.data.model.CartItemType.CustomAmount,
-                    name = "Cuenta ${session?.etiqueta ?: "Mesa"}",
+                    name = "Cuenta $nombreDeLaCuenta",
                     unitPrice = paymentSeedCents,
                 ),
             ),
@@ -1294,7 +1297,7 @@ fun TableOrderScreen(
         val descuentoCents = remember(check?.discountAmount) {
             check?.discountAmount?.let { kotlin.math.round(it * 100).toInt() } ?: 0
         }
-        val paymentCart = remember(paymentSeedCents, session?.orderId, descuentoCents) {
+        val paymentCart = remember(paymentSeedCents, session?.orderId, descuentoCents, nombreDeLaCuenta) {
             val cobrable = paymentSeedCents
             // Sólo se desglosa cuando el descuento CABE en lo que se va a
             // cobrar. En un pago parcial/split la semilla es menor que el
@@ -1305,7 +1308,7 @@ fun TableOrderScreen(
                 items = listOf(
                     com.avoqado.pos.pos.data.model.CartItem(
                         type = com.avoqado.pos.pos.data.model.CartItemType.CustomAmount,
-                        name = "Cuenta ${session?.etiqueta ?: "Mesa"}",
+                        name = "Cuenta $nombreDeLaCuenta",
                         unitPrice = subtotal,
                     ),
                 ),
@@ -1550,16 +1553,9 @@ fun TableOrderScreen(
         )
     }
 
-    if (showSplitCheckDialog) {
-        SplitCheckDialog(
-            items = splittableItems,
-            onDismiss = { showSplitCheckDialog = false },
-            onConfirm = { ids ->
-                showSplitCheckDialog = false
-                viewModel.splitItems(ids)
-                panelTab = PanelTab.CUENTA
-            },
-        )
+    if (showSplitCheckDialog) SepararEnOtraCuenta(viewModel, splittableItems, sinRed = !isConnected) { separada ->
+        showSplitCheckDialog = false
+        if (separada) panelTab = PanelTab.CUENTA
     }
 
     if (showFulfillmentDialog) {
@@ -4132,24 +4128,80 @@ private fun ResumenDePeso(resumen: String?) {
 private val OrderDetailItem.resumenDePeso: String?
     get() = weightQuantity?.let { com.avoqado.pos.pos.data.model.resumenDelPeso(it, unitPrice) }
 
+/** «Separar en otra cuenta» con su espera: la hoja sigue abierta hasta saber qué pasó y, si no se pudo, ahí mismo dice por qué. */
+@Composable
+private fun SepararEnOtraCuenta(viewModel: TableOrderViewModel, items: List<OrderDetailItem>, sinRed: Boolean, onCerrar: (separada: Boolean) -> Unit) {
+    var separando by remember { mutableStateOf(false) }
+    var motivo by remember { mutableStateOf<String?>(null) }
+    SplitCheckDialog(
+        items = items,
+        onDismiss = { onCerrar(false) },
+        onConfirm = { ids ->
+            separando = true
+            motivo = null
+            viewModel.splitItems(ids) { fallo ->
+                separando = false
+                motivo = fallo
+                if (fallo == null) onCerrar(true)
+            }
+        },
+        separando = separando,
+        sinRed = sinRed,
+        motivo = motivo,
+    )
+}
+
+/** Lo elegido se recuerda por esta llave: lo «Por sincronizar» cambia de id al subir y no debe desmarcarse solo. */
+private val OrderDetailItem.llaveDelRenglon: String
+    get() = externalId?.takeIf(com.avoqado.pos.tables.data.RondaConLlave::esLlave) ?: id
+
 @Composable
 internal fun SplitCheckDialog(
     items: List<OrderDetailItem>,
     onDismiss: () -> Unit,
     onConfirm: (List<String>) -> Unit,
+    separando: Boolean = false,
+    sinRed: Boolean = false,
+    motivo: String? = null,
 ) {
-    var selected by remember { mutableStateOf(setOf<String>()) }
+    var marcados by remember { mutableStateOf(setOf<String>()) }
+    // Sólo cuenta lo que sigue en la cuenta: otro aparato pudo llevarse o anular lo marcado.
+    val elegidos = items.filter { it.llaveDelRenglon in marcados }
+    // Lo que se va a cobrar sale de lo que mandó el SERVIDOR (ya con descuentos y servicio); si falta una parte, no se promete ninguno.
+    val importe = elegidos.sumOf { it.parteCents ?: 0 }.takeIf { elegidos.isNotEmpty() && elegidos.all { it.parteCents != null } }
+    val falta = when (elegidos.size) {
+        0 -> "Elige los productos que quieres separar."
+        items.size -> "Deja al menos un producto en la cuenta original."
+        else -> null
+    }
+    // Un combo se va completo (el SERVIDOR no acepta medio): tocar una pieza marca o quita todas.
+    fun alternar(item: OrderDetailItem) {
+        val juntos = items.filter { it.id == item.id || it.orderPromotionId != null && it.orderPromotionId == item.orderPromotionId }
+            .map { it.llaveDelRenglon }.toSet()
+        marcados = if (item.llaveDelRenglon in marcados) marcados - juntos else marcados + juntos
+    }
     AvoqadoDialog(
         title = "Separar en otra cuenta",
-        description = "Los productos elegidos se mueven a una cuenta NUEVA de esta mesa (debe quedar al menos uno).",
-        onDismiss = onDismiss,
+        description = "Elige lo que se va a una cuenta nueva de esta mesa. Debe quedar al menos un producto.".takeIf { !separando },
+        onDismiss = { if (!separando) onDismiss() },
         actionButton = {
-            PrimaryButton(
-                text = "Separar (${selected.size})",
-                onClick = { onConfirm(selected.toList()) },
-                enabled = selected.isNotEmpty() && selected.size < items.size,
-                fullWidth = true,
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
+                motivo?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+                if (!separando) listOfNotNull(
+                    falta ?: "Con descuentos y servicio incluidos.".takeIf { importe != null },
+                    "Sin internet: se cobra en efectivo y se sube sola al volver la conexión.".takeIf { sinRed },
+                ).forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                PrimaryButton(
+                    text = when {
+                        separando -> "Separando…"
+                        falta == null && importe != null -> "Separar y cobrar ${centsDisplay(importe)}"
+                        else -> "Separar y cobrar"
+                    },
+                    onClick = { onConfirm(elegidos.map { it.id }) },
+                    enabled = falta == null && !separando,
+                    fullWidth = true,
+                )
+            }
         },
     ) {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
@@ -4157,24 +4209,21 @@ internal fun SplitCheckDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable {
-                                selected = if (item.id in selected) selected - item.id else selected + item.id
-                            }
+                            .clickable(enabled = !separando) { alternar(item) }
                             .padding(vertical = AvoqadoTheme.spacing.xs),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         androidx.compose.material3.Checkbox(
-                            checked = item.id in selected,
-                            onCheckedChange = { checked ->
-                                selected = if (checked) selected + item.id else selected - item.id
-                            },
+                            checked = item.llaveDelRenglon in marcados,
+                            onCheckedChange = { alternar(item) },
+                            enabled = !separando,
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text("${item.quantity}× ${item.productName ?: "Producto"}", style = MaterialTheme.typography.bodyMedium)
                             ResumenDePeso(item.resumenDePeso)
                             item.seat?.let { Text("Asiento $it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                         }
-                        Text("$${String.format(java.util.Locale.US, "%.2f", item.total)}")
+                        Text(centsDisplay(item.parteCents ?: kotlin.math.round(item.total * 100).toInt()))
                     }
                 }
             }

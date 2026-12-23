@@ -247,7 +247,7 @@ class SepararConLlaveTest {
             esperarHasta("leer la cuenta") { pantalla.check.value?.items?.size == 3 }
             // Con WiFi, pero el SERVIDOR no contesta: quedó en la cola.
             coEvery { api.splitOrder(SUCURSAL, "o1", any()) } throws SocketTimeoutException()
-            pantalla.splitItems(listOf("i2", "i3"))
+            pantalla.splitItems(listOf("i2", "i3")) {}
             esperarHasta("separar") { pantalla.actionMessage.value != null }
             assertEquals("Cuenta separada — 2 productos; se sincroniza al volver la señal", pantalla.actionMessage.value)
             assertNull(tablet.payload("SPLIT_ORDER")["localOrderId"])

@@ -87,7 +87,7 @@ class CandadoEnMesasTest(private val action:String,private val mode:String) {
                 "voidSentItem"->order.voidSentItem("line","reason")
                 "compWholeCheck"->order.compWholeCheck("reason")
                 "splitBySeat"->order.splitBySeat {_,_->}
-                "splitItems"->order.splitItems(listOf("line"))
+                "splitItems"->order.splitItems(listOf("line")) {}
                 "mergeFrom"->order.mergeFrom("source"){_,_->}
                 "applyDiscount"->order.applyDiscount("discount")
                 "removeDiscount"->order.removeDiscount("discount")

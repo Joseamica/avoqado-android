@@ -3094,16 +3094,17 @@ class TableOrderViewModel @Inject constructor(
                     notes = line.item.itemNote,
                     course = line.course,
                     seat = line.seat,
+                    orderPromotionId = line.item.promotionInstanceId, // un combo se separa completo
                 )
             }
             fromServer + fromOutbox
         }.stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Eagerly, emptyList())
 
-    fun splitItems(itemIds: List<String>) {
-        val session = tableSession.current() ?: return
-        val vId = venueId ?: return
-        bloqueoDeSaldo(vId, session)?.let { showBlockedReason(it); return }
-        if (itemIds.isEmpty()) return
+    /** [alTerminar]: la hoja espera abierta y se cierra con null; con un motivo, no se separó nada y ahí se lee. */
+    fun splitItems(itemIds: List<String>, alTerminar: (motivo: String?) -> Unit) {
+        val session = tableSession.current() ?: return alTerminar(null)
+        val vId = venueId ?: return alTerminar(null)
+        bloqueoDeSaldo(vId, session)?.let { return alTerminar(it) }
         // La llave de la cuenta nueva nace aquí, con el toque: es la misma si sale directa o si la reenvía la cola.
         val nueva = java.util.UUID.randomUUID().toString()
         viewModelScope.launch {
@@ -3114,9 +3115,14 @@ class TableOrderViewModel @Inject constructor(
                     } else {
                         "Cuenta separada — ${com.avoqado.pos.core.util.Plurales.articulos(itemIds.size)} a la cuenta nueva"
                     })
+                    alTerminar(null)
                     repository.refresh(vId)
                 },
-                onFailure = { e -> showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo separar la cuenta"), causa = e) },
+                onFailure = { e ->
+                    val motivo = com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo separar la cuenta")
+                    // Autorizado con el PIN y sin respuesta: no se sabe si se separó. La hoja se cierra y la cuenta se relee.
+                    if (e.sinConfirmarTrasAutorizar()) { showError(motivo, causa = e); alTerminar(null) } else alTerminar(motivo)
+                },
             )
         }
     }

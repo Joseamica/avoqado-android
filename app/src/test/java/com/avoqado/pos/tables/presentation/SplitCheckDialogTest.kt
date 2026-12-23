@@ -1,0 +1,124 @@
+package com.avoqado.pos.tables.presentation
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.isToggleable
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import com.avoqado.pos.tables.data.OrderDetailItem
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/** hz:14c40593:D4 · La hoja «Separar en otra cuenta»: qué se va, cuánto se cobra, por qué no se puede todavía y cuándo está esperando. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = android.app.Application::class, qualifiers = "w800dp-h1280dp")
+class SplitCheckDialogTest {
+    @get:Rule val compose = createComposeRule()
+
+    private var renglones by mutableStateOf(listOf(TACOS, REFRESCO, POZOLE))
+    private var separados: List<String>? = null
+
+    private fun hoja(separando: Boolean = false, sinRed: Boolean = false, motivo: String? = null) = compose.setContent {
+        AvoqadoTheme { SplitCheckDialog(renglones, onDismiss = {}, onConfirm = { separados = it }, separando = separando, sinRed = sinRed, motivo = motivo) }
+    }
+    private fun tocar(texto: String) = compose.onNodeWithText(texto).performClick()
+    private fun seLee(texto: String) = compose.onNodeWithText(texto).assertExists()
+    private fun noSeLee(texto: String) = compose.onAllNodesWithText(texto, substring = true).assertCountEquals(0)
+
+    @Test fun `cada producto dice lo que paga y el botón lo que va a cobrar`() {
+        hoja()
+        seLee("Elige lo que se va a una cuenta nueva de esta mesa. Debe quedar al menos un producto.")
+        listOf("$118.80", "$39.60", "$89.10").forEach(::seLee) // su parte, con el descuento y el servicio: nunca $120.00
+        tocar("1× Refresco"); tocar("1× Pozole")
+        seLee("Con descuentos y servicio incluidos.")
+        compose.onNodeWithText("Separar y cobrar $128.70").assertIsEnabled().performClick()
+        assertEquals(listOf("i2", "i3"), separados)
+    }
+
+    @Test fun `el botón apagado dice por qué`() {
+        hoja()
+        seLee("Elige los productos que quieres separar.")
+        compose.onNodeWithText("Separar y cobrar").assertIsNotEnabled()
+        listOf("1× Tacos", "1× Refresco", "1× Pozole").forEach(::tocar)
+        seLee("Deja al menos un producto en la cuenta original.")
+        compose.onNodeWithText("Separar y cobrar").assertIsNotEnabled()
+        noSeLee("Con descuentos")
+    }
+
+    @Test fun `mientras separa lo dice y no se puede tocar otra vez`() {
+        hoja(separando = true)
+        compose.onNodeWithText("Separando…").assertIsNotEnabled()
+        tocar("1× Pozole")
+        compose.onAllNodes(isToggleable())[2].assertIsNotEnabled().assertIsOff()
+        noSeLee("Separar y cobrar")
+        noSeLee("Elige")
+    }
+
+    @Test fun `sin el importe del SERVIDOR no promete ninguno`() {
+        renglones = listOf(TACOS, REFRESCO, POZOLE).map { it.copy(parteCents = null) }
+        hoja()
+        seLee("$90.00")
+        tocar("1× Pozole")
+        compose.onNodeWithText("Separar y cobrar").assertIsEnabled()
+        noSeLee("Con descuentos")
+    }
+
+    @Test fun `sin internet avisa que se cobra en efectivo`() {
+        hoja(sinRed = true)
+        seLee("Sin internet: se cobra en efectivo y se sube sola al volver la conexión.")
+    }
+
+    @Test fun `lo que otro aparato se llevó deja de contar`() {
+        hoja()
+        tocar("1× Refresco"); tocar("1× Pozole")
+        renglones = listOf(TACOS, REFRESCO)
+        compose.waitForIdle()
+        compose.onNodeWithText("Separar y cobrar $39.60").performClick()
+        assertEquals(listOf("i2"), separados)
+        renglones = listOf(REFRESCO)
+        compose.waitForIdle()
+        seLee("Deja al menos un producto en la cuenta original.")
+    }
+
+    @Test fun `un combo se marca completo con cualquiera de sus piezas`() {
+        renglones = listOf(TACOS, REFRESCO.copy(orderPromotionId = "combo"), POZOLE.copy(orderPromotionId = "combo"))
+        hoja()
+        tocar("1× Pozole")
+        compose.onAllNodes(isToggleable())[1].assertIsOn()
+        compose.onNodeWithText("Separar y cobrar $128.70").assertIsEnabled()
+        tocar("1× Refresco")
+        compose.onAllNodes(isToggleable())[2].assertIsOff()
+        seLee("Elige los productos que quieres separar.")
+    }
+
+    @Test fun `lo por sincronizar sigue marcado cuando sube y ya va con su id`() {
+        val porSincronizar = OrderDetailItem("sync:r1:0", "p3", "Pozole", 1, 90.0, 90.0)
+        renglones = listOf(TACOS, porSincronizar)
+        hoja()
+        tocar("1× Pozole")
+        renglones = listOf(TACOS, POZOLE.copy(externalId = "sync:r1:0"))
+        compose.waitForIdle()
+        compose.onNodeWithText("Separar y cobrar $89.10").performClick()
+        assertEquals(listOf("i3"), separados)
+    }
+
+    @Test fun `si no se pudo la hoja sigue abierta y dice el motivo`() {
+        hoja(motivo = "Quita los descuentos antes de separar la cuenta.")
+        seLee("Quita los descuentos antes de separar la cuenta.")
+        assertNull(separados)
+    }
+}
