@@ -737,6 +737,8 @@ class OrderRepository @Inject constructor(
             cajaDelCobro: String? = null,
             /** vc-r7 #2: la gaveta capturada al tocar, con el id del servidor. En blanco o de más de 64 no viaja (sería un 400). */
             cashDrawerSessionId: String? = null,
+            /** hz:e37ffebf:D4: las estrellas que dio el cliente. null = no viaja ([campoDeLaCalificacion]). */
+            rating: Int? = null,
         ): String = buildString {
             append("{")
             append("\"venueId\":\"$venueId\",")
@@ -760,8 +762,16 @@ class OrderRepository @Inject constructor(
             cashDrawerSessionId?.takeIf { it.isNotBlank() && it.length <= 64 }?.let { append(",\"cashDrawerSessionId\":${JsonPrimitive(it)}") }
             append(camposDeRedondeo(cashRoundingCents, cashRoundingMode))
             append(campoDeLaCaja(cajaDelCobro))
+            append(campoDeLaCalificacion(rating))
             append("}")
         }
+
+        /** Las estrellas del cliente como las lee el SERVIDOR: TEXTO de «1» a «5» (`/fast` rechaza un número). null = no viaja. */
+        internal fun calificacionParaElServidor(rating: Int?): String? = rating?.takeIf { it in 1..5 }?.toString()
+
+        /** `,"reviewRating":"4"` si el cliente calificó; vacío si no (el cuerpo queda byte a byte como antes). */
+        internal fun campoDeLaCalificacion(rating: Int?): String =
+            calificacionParaElServidor(rating)?.let { ",\"reviewRating\":\"$it\"" }.orEmpty()
 
         /** `,"cajaDelCobro":"…"` si se conoce la caja del aparato; vacío si no (el cuerpo queda byte a byte como hoy). */
         internal fun campoDeLaCaja(cajaDelCobro: String?): String =
@@ -1520,6 +1530,8 @@ class OrderRepository @Inject constructor(
         cajaDelCobro: String? = null,
         /** vc-r7 #2: la gaveta capturada al tocar, ya con el id del servidor; el SERVIDOR no la cambia por la abierta al recibirlo. */
         cashDrawerSessionId: String? = null,
+        /** hz:e37ffebf:D4: las estrellas que dio el cliente. null = no viaja. */
+        rating: Int? = null,
     ): Result<CashPayResult> {
         if (capturedVenueId != null && capturedVenueId.isBlank()) return Result.failure(Exception("No venue"))
         val venueId = capturedVenueId ?: secureStorage.venueId ?: return Result.failure(Exception("No venue"))
@@ -1540,6 +1552,7 @@ class OrderRepository @Inject constructor(
                 cashRoundingMode = cashRoundingMode,
                 cajaDelCobro = cajaDelCobro,
                 cashDrawerSessionId = cashDrawerSessionId,
+                rating = rating,
             )
 
             val request = Request.Builder()
@@ -1733,6 +1746,8 @@ class OrderRepository @Inject constructor(
         expectedRemainingCents: Int? = null,
         /** Varias cajas: la caja del aparato al empezar el cobro (`cajaDelCobro`). null = no viaja. */
         cajaDelCobro: String? = null,
+        /** hz:e37ffebf:D4: las estrellas que dio el cliente. null = no viaja. */
+        rating: Int? = null,
     ): Result<CashPayResult> {
         if (capturedVenueId != null && capturedVenueId.isBlank()) return Result.failure(Exception("No venue"))
         val venueId = capturedVenueId ?: secureStorage.venueId ?: return Result.failure(Exception("No venue"))
@@ -1769,6 +1784,7 @@ class OrderRepository @Inject constructor(
                 append("\"idempotencyKey\":\"$idempotencyKey\"")
                 append(camposDeRedondeo(cashRoundingCents, cashRoundingMode))
                 append(campoDeLaCaja(cajaDelCobro))
+                append(campoDeLaCalificacion(rating))
                 append("}")
             }
 

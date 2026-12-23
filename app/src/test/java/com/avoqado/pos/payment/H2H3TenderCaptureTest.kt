@@ -242,13 +242,15 @@ class H2H3TenderCaptureTest {
             connectivityMonitor = red,
         )
 
-    private fun open(products: Boolean = true, orderId: String? = null, part: Int = 4000, tip: Int = 500) {
+    private fun open(products: Boolean = true, orderId: String? = null, part: Int = 4000, tip: Int = 500, rating: Int? = null) {
+        if (rating != null) every { tpvSettingsRepository.getCurrentSettings() } returns TpvSettings(showReviewScreen = true, showTipScreen = true)
         val cart = if (products) CartState(items = listOf(
             CartItem(id = "p40", type = CartItemType.ProductItem("product-40"), name = "Producto A", unitPrice = 4000),
             CartItem(id = "p60", type = CartItemType.ProductItem("product-60"), name = "Producto B", unitPrice = 6000),
         )) else otroImporte()
         viewModel.setSplitConfig("CUSTOMAMOUNT", customAmountCents = part)
         viewModel.startPaymentFlow(cart, customerId = "customer-A", resumeOrderId = orderId)
+        if (rating != null) viewModel.submitRating(rating)
         viewModel.submitTip(tip)
         viewModel.selectPaymentMethod(PaymentMethod.CASH)
     }
@@ -280,10 +282,42 @@ class H2H3TenderCaptureTest {
         events.forEach { assertEquals(4500, it.amountCents); assertEquals("venue-1", it.venueId) }
     }
 
-    private fun provisional() {
+    private fun provisional(rating: Int? = null) {
         tableSession.start(TableSession.Active("table-A", "5", null, "local-A", "LOCAL-A", 0, 4000,
             TableSession.Mode.PAYING, isProvisional = true))
-        open(orderId = "local-A")
+        open(orderId = "local-A", rating = rating)
+    }
+
+    // MARK: - hz:e37ffebf:D4: la calificación del cliente viaja con el cobro en efectivo
+
+    @Test fun `D4 la venta con orden en efectivo manda las estrellas del cliente`() = runTest {
+        open(orderId = "orden-1", rating = 4)
+        viewModel.processCashPayment(4500); finishCash()
+        coVerify(exactly = 1) {
+            orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(),
+                lineasDelTicket = any(), rating = 4)
+        }
+    }
+
+    @Test fun `D4 Confirmar en efectivo tambien manda las estrellas del cliente`() = runTest {
+        open(orderId = "orden-1", rating = 4)
+        viewModel.confirmPayment(); finishCash()
+        coVerify(exactly = 1) {
+            orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(),
+                lineasDelTicket = any(), rating = 4)
+        }
+    }
+
+    @Test fun `D4 el PAY_CASH de una mesa sin red lleva las estrellas del cliente`() = runTest {
+        provisional(rating = 4)
+        viewModel.processCashPayment(4500); finishCash()
+        assertEquals("4", Json.parseToJsonElement(intents.single().payloadJson).jsonObject["reviewRating"]?.jsonPrimitive?.content)
+    }
+
+    @Test fun `D4 el PAY_CASH de una mesa sin red y sin calificacion no lleva el campo`() = runTest {
+        provisional()
+        viewModel.processCashPayment(4500); finishCash()
+        assertFalse(Json.parseToJsonElement(intents.single().payloadJson).jsonObject.containsKey("reviewRating"))
     }
 
     @Test fun `provisional captures catalog identity and revision through real outbox replay retry`() = runTest {

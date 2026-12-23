@@ -6979,6 +6979,7 @@ class PaymentFlowViewModel @Inject constructor(
                         // vc-r7 #2: la gaveta capturada al confirmar, con el id del servidor (como en `processCashPayment`).
                         cashDrawerSessionId = runCatching { cashDrawerRepository.cajaDelCobroParaElServidor(cajaCapturada, venueCapturado) }.getOrNull()?.takeIf { it.isNotBlank() },
                         cajaDelCobro = cajaDelAparato,
+                        rating = ratingCapturado,
                     )
                     payResult.fold(
                         onSuccess = { result ->
@@ -7883,6 +7884,7 @@ class PaymentFlowViewModel @Inject constructor(
                             cashRoundingMode = modoCapturado,
                             cajaDelCobro = cajaDelAparatoCapturada,
                             cashDrawerSessionId = cajaParaElServidor,
+                            rating = ratingCapturado,
                         )
                         fastResult.fold(
                             onSuccess = { fast ->
@@ -8097,6 +8099,9 @@ class PaymentFlowViewModel @Inject constructor(
                         // saldo deja `COBRO_SIN_RED_CON_DIFERENCIA` en la bitácora (no cambia ni rechaza el cobro). La provisional no lo manda.
                         if (conIdDelServidor) mesaCapturada?.mesa?.takeIf { it.orderId == orderId && it.totalCents >= 0 }
                             ?.let { put("expectedBalanceBeforeCents", kotlinx.serialization.json.JsonPrimitive(it.totalCents)) }
+                        // hz:e37ffebf:D4: las estrellas del cliente viajan con el cobro, como en `/pay`.
+                        OrderRepository.calificacionParaElServidor(ratingCapturado)
+                            ?.let { put("reviewRating", kotlinx.serialization.json.JsonPrimitive(it)) }
                         // Redondeo de efectivo: el ajuste y su modo viajan en el intento (guardado ANTES de la red); el replay manda éstos.
                         if (redondeoCents != 0 && modoDeRedondeo != null) {
                             put("cashRoundingCents", kotlinx.serialization.json.JsonPrimitive(redondeoCents))
@@ -8151,6 +8156,7 @@ class PaymentFlowViewModel @Inject constructor(
             // efectivo de siempre (Codex D3 #2): el apartado de un método del negocio no se borra tras un rechazo y quedaría vivo.
             expectedRemainingCents = intentoMixto?.preparado?.saldoBaseEsperadoCents?.takeIf { recibido != null },
             cajaDelCobro = cajaDelAparato,
+            rating = ratingCapturado,
         )
         // hz:f32fb920:D1, opción A del founder (7-dic): el REENVÍO de un pago de vales recibió un rechazo (no «sin respuesta»). Ningún
         // tipo de error prueba si el primer envío entró (Codex r4-r6), así que se le pregunta al SERVIDOR por la llave: si lo tiene, la
