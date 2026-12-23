@@ -42,6 +42,7 @@ import com.avoqado.pos.pos.data.model.Discount
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.ProductCategory
 import com.avoqado.pos.pos.data.model.SavedCart
+import com.avoqado.pos.pos.data.model.aplicarCambiosDePrecio
 import com.avoqado.pos.pos.presentation.cart.CartState
 import com.avoqado.pos.pos.presentation.cart.CartViewModel
 import com.avoqado.pos.printing.data.ComandaPrinter
@@ -196,6 +197,56 @@ class PrecioQueVioElClienteCobroTest {
         assertEquals("viajó el 10 % de 100", 1000, pedidos.single().discount)
         assertEquals("80 menos los 10 que viajaron, no menos el 10 % de 80", listOf(7000), montos)
         assertEquals(1000, vm.buildCompletion().descuentoDeCuentaCongelado?.cents)
+    }
+
+    // MARK: - hz:nube0000:nba5c5af: lo que cambió de precio es un EXTRA de una venta normal, no el producto
+
+    private val hamburguesa = linea("e1", 7900).copy(
+        name = "Hamburguesa",
+        selectedModifiers = listOf(com.avoqado.pos.pos.data.model.SelectedModifier("g1", "Extras", "m-queso", "Queso", 1500)),
+    )
+    private fun cambioDelQueso(a: Int) = CambioDePrecio("e1", "p1", "Hamburguesa", catalogo, 1500, a, modifierId = "m-queso")
+
+    @Test
+    fun `P1 efectivo - el SERVIDOR bajó un extra, se cobra lo corregido, el cambio sale bien y se dice`() = runTest {
+        cuandoSeCreaLaOrden(creada(89.0, cambioDelQueso(1000)))
+        val cobrados = cobradoEnEfectivo()
+
+        vm.startPaymentFlow(CartState(items = listOf(hamburguesa)))
+        vm.selectPaymentMethod(PaymentMethod.CASH)
+        vm.processCashPayment(10000)
+        advanceUntilIdle()
+
+        assertEquals("79 de la hamburguesa y 10 del queso", listOf(8900), cobrados)
+        assertEquals(1100, (vm.state.value as PaymentFlowState.Success).changeAmount)
+        assertEquals("Un extra de Hamburguesa bajó de precio: ahora cuesta \$10.00.\nDevuelve \$5.00 más de cambio.", vm.avisoDePrecio.value)
+        val corregida = aplicarCambiosDePrecio(listOf(hamburguesa), vm.buildCompletion().cambiosDePrecio).single()
+        assertEquals("el producto no se toca", 7900, corregida.unitPrice)
+        assertEquals(1000, corregida.selectedModifiers.single().priceInCents)
+    }
+
+    @Test
+    fun `P1 409 por un extra - no se cobra nada, dice el total nuevo y el siguiente pedido lleva el extra corregido`() = runTest {
+        val pedidos = mutableListOf<CreateOrderRequest>()
+        cuandoSeCreaLaOrden(rechazo409(cambioDelQueso(2000)), creada(99.0), pedidos = pedidos)
+        val montos = montoEnLaTerminal()
+
+        vm.startPaymentFlow(CartState(items = listOf(hamburguesa)))
+        vm.selectPaymentMethod(PaymentMethod.CARD)
+        vm.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+
+        assertTrue("nada sale a la terminal", montos.isEmpty())
+        assertEquals(PaymentFlowState.SelectingPaymentMethod(9900), vm.state.value)
+        assertEquals("Un extra de Hamburguesa cambió de precio: ahora cuesta \$20.00.\nTotal nuevo: \$99.00.", vm.avisoDePrecio.value)
+
+        vm.selectPaymentMethod(PaymentMethod.CARD)
+        vm.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+
+        assertEquals(listOf(9900), montos)
+        assertEquals(listOf(1500, 2000), pedidos.map { it.items.single().modifiers.single().price })
+        assertEquals("el producto sigue a su precio", listOf(7900, 7900), pedidos.map { it.items.single().displayedUnitPrice })
     }
 
     // MARK: - 409: no se cobra, se estrena llave y se vuelve a elegir; la reserva vieja se va con el intento nuevo (D2 v7)
