@@ -23,7 +23,7 @@ data class WaitlistEntry(
     val createdAt: String,
     val updatedAt: String,
 ) {
-    val displayName: String get() = customer?.fullName ?: guestName ?: "Sin nombre"
+    val displayName: String get() = nombreDeQuienReserva(customer, guestName) ?: "Sin nombre"
     val displayPhone: String? get() = customer?.phone ?: guestPhone
 }
 

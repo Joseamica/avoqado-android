@@ -21,4 +21,18 @@ object PreparationCacheSql {
     private const val LINES = "$SCOPE AND instr(json, '\"base\":{') > 0 AND instr(json, :orderToken) > 0 AND (instr(json, '\"draftRoundKey\":') = 0 OR instr(json, '\"draftRoundKey\":null') > 0)"
     const val LINE_COUNT = "SELECT COUNT(*) FROM cached_payloads WHERE $LINES"
     const val LINE_PAGE = "SELECT * FROM cached_payloads WHERE $LINES AND cache_key > :after ORDER BY cache_key ASC LIMIT 51"
+    /** Los avances que siguen sin resolver en la cola, de cualquier sucursal. */
+    const val UNRESOLVED = "SELECT payload_json FROM pos_sync_intents WHERE type = 'KDS_ITEM_PROGRESS' AND status != 'ACKED'"
+    // Toda línea se escribe con su id primero: `{"base":{"id":"…`. Sin JSON1, de ahí salen su id y su renglón.
+    private const val LINE_ID = "substr(json, 16, instr(substr(json, 16), '\"') - 1)"
+    private const val EXTERNAL = "substr(json, instr(json, '\"externalId\":\"') + 14)"
+    private const val LINE_EXTERNAL = "substr($EXTERNAL, 1, instr($EXTERNAL, '\"') - 1)"
+    /**
+     * hz:9a3fa1e1:D1: lo que se guardó para liberar sin red y nadie ha tocado desde `:antesDe`, de cualquier sucursal: la página del SERVIDOR
+     * y la línea que el SERVIDOR ya confirmó. Con internet, al abrir la cuenta se vuelve a guardar. Una línea se queda si trae avances (aunque
+     * ya estén confirmados), si es `local:` (una ronda o una comanda del WiFi que el SERVIDOR no ha confirmado aquí) o si su id o su renglón
+     * están en `:sinResolver` ([UNRESOLVED]): el avance rechazado ya no viene en la línea. Entregas, recibos y capacidades no empiezan con
+     * `base`: no entran.
+     */
+    const val PURGE_OLD = "DELETE FROM cached_payloads WHERE updated_at < :antesDe AND (cache_key GLOB 'preparation_page:*' OR cache_key GLOB 'preparation:*' AND substr(json, 1, 15) = '{\"base\":{\"id\":\"' AND substr(json, 16, 6) != 'local:' AND instr(json, '\"effects\":[{') = 0 AND $LINE_ID NOT IN (:sinResolver) AND $LINE_EXTERNAL NOT IN (:sinResolver))"
 }

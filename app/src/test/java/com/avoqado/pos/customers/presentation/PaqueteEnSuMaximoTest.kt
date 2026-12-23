@@ -1,6 +1,7 @@
 package com.avoqado.pos.customers.presentation
 
 import com.avoqado.pos.articles.data.ArticlesRepository
+import com.avoqado.pos.articles.data.ResultadoDeCanje
 import com.avoqado.pos.articles.data.SaldoDelCliente
 import com.avoqado.pos.articles.data.model.CreditPack
 import com.avoqado.pos.articles.data.saldoDeRespuesta
@@ -291,20 +292,20 @@ class PaqueteEnSuMaximoTest {
 
     @Test
     fun `P1 Codex r4 #3 - el canje de Ana que termina despues no vuelve a cargar a Ana encima de Beatriz`() = runTest {
-        val canje = CompletableDeferred<Boolean>()
+        val canje = CompletableDeferred<ResultadoDeCanje>()
         val repo: ArticlesRepository = mockk()
-        coEvery { repo.redeemCredit("saldo-ana") } coAnswers { canje.await() }
+        coEvery { repo.redeemCredit("saldo-ana", any()) } coAnswers { canje.await() }
         coEvery { repo.fetchCustomerCredits("ana", false) } returns SaldoDelCliente(emptyList(), setOf("bienvenida"))
         coEvery { repo.fetchCustomerCredits("beatriz", false) } returns SaldoDelCliente(emptyList(), emptySet())
 
         val vm = viewModel(repo)
         vm.load("ana")
         advanceUntilIdle()
-        vm.redeem("saldo-ana", "ana")
+        vm.redeem("saldo-ana", "ana") {}
         advanceUntilIdle()
         vm.load("beatriz")
         advanceUntilIdle()
-        canje.complete(true)
+        canje.complete(ResultadoDeCanje.Hecho)
         advanceUntilIdle()
 
         assertEquals(MaximoDeLaClienta("beatriz", emptySet()), vm.paquetesEnSuMaximo.value)

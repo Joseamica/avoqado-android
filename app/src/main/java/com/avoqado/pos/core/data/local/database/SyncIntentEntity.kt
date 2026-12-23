@@ -366,8 +366,8 @@ interface SyncIntentDao {
     suspend fun pendingFifo(venueId: String, limit: Int = 50): List<SyncIntentEntity>
 
     /** Negotiated lanes share the global seq, but each keeps its own held/retry barrier. */
-    @Query("SELECT * FROM pos_sync_intents WHERE venue_id = :venueId AND status IN ('PENDING', 'HELD') AND ((:preparationLane = 1 AND type = 'KDS_ITEM_PROGRESS') OR (:preparationLane = 0 AND type != 'KDS_ITEM_PROGRESS')) ORDER BY seq ASC LIMIT :limit")
-    suspend fun pendingFifoLane(venueId: String, preparationLane: Boolean, limit: Int = 50): List<SyncIntentEntity>
+    @Query("SELECT * FROM pos_sync_intents WHERE venue_id = :venueId AND status IN ('PENDING', 'HELD') AND ((:preparationLane = 1 AND type = 'KDS_ITEM_PROGRESS') OR (:preparationLane = 0 AND type != 'KDS_ITEM_PROGRESS')) AND seq > :despuesDe ORDER BY seq ASC LIMIT :limit")
+    suspend fun pendingFifoLane(venueId: String, preparationLane: Boolean, limit: Int = 50, despuesDe: Long = -1): List<SyncIntentEntity>
 
     /** La ronda en vuelo falló por red: vuelve a la cola como un intent cualquiera. */
     @Query("UPDATE pos_sync_intents SET status = '${SyncIntentEntity.STATUS_PENDING}' WHERE id = :id AND status = '${SyncIntentEntity.STATUS_HELD}'")

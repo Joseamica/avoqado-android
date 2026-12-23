@@ -83,6 +83,9 @@ class ServiceCoursesRepository @Inject constructor(
         if (current()) _courses.value = workflowCourses(venueId, _courses.value)
     }
 
+    /** hz:9a3fa1e1:D1: ver [com.avoqado.pos.kds.data.KitchenPreparationRepository.guardarParaSinRed]. */
+    suspend fun guardarPreparacion(venueId: String, orderId: String): Boolean = preparation?.guardarParaSinRed(venueId, orderId) ?: true
+
     private fun workflowCourses(venueId: String, courses: List<ServiceCourseSnapshot>): List<ServiceCourseSnapshot> =
         courses.mapIndexed { index, course -> if (preparation?.negotiated(venueId) == true)
             course.copy(preparationVersion = 1, sortOrder = index) else course.copy(preparationVersion = null, sortOrder = null) }

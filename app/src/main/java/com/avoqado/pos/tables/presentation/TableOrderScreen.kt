@@ -995,10 +995,13 @@ fun TableOrderScreen(
                 pasajero = true,
             )
         }
+    // hz:f9598584:D1: `active` es la foto de cuando se abrió la mesa; con su id local, al volver el internet la hoja salía vacía.
+    val sesionViva by viewModel.tableSession.active.collectAsState()
+    val cuentaAlDia = active.alDia(sesionViva)
     if (showPreparation) com.avoqado.pos.kds.presentation.PreparationServiceScreen(
-        orderId = active.orderId, onDismiss = { showPreparation = false })
+        orderId = cuentaAlDia.orderId, folio = cuentaAlDia.orderNumber, etiqueta = cuentaAlDia.etiqueta, onDismiss = { showPreparation = false })
     if (showUrgentPreparation) com.avoqado.pos.kds.presentation.PreparationServiceScreen(
-        orderId = active.orderId, onDismiss = { showUrgentPreparation = false }, urgentSelection = true)
+        orderId = cuentaAlDia.orderId, folio = cuentaAlDia.orderNumber, etiqueta = cuentaAlDia.etiqueta, onDismiss = { showUrgentPreparation = false }, urgentSelection = true)
 
     // Nota de una línea pendiente («sin aceite»): la misma hoja que el carrito de Mostrador.
     // Si la línea ya se envió mientras la hoja estaba abierta, simplemente no se pinta.
@@ -1092,7 +1095,7 @@ fun TableOrderScreen(
     courseMenuTarget?.let { (course, label) ->
         val count = (check?.items?.filter { it.course == course }?.sumOf { it.quantity } ?: 0) +
             viewModel.porSincronizarDelTiempo(course).sumOf { it.item.quantity }
-        val perProduct = check?.items?.any { it.course == course && it.serviceCourse?.preparationVersion == 1 } == true
+        val perProduct = viewModel.seLiberaPorProducto(course)
         AvoqadoDialog(
             title = label,
             description = "${com.avoqado.pos.core.util.Plurales.articulos(count)} en este tiempo.",
@@ -1108,6 +1111,10 @@ fun TableOrderScreen(
                 )
             },
         ) {
+            if (perProduct && viewModel.hayPorMarchar(course)) TextButton(
+                onClick = { courseMenuTarget = null; viewModel.marcharCourse(course) },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("¡MARCHAR!") }
             // "Repetir" es la acción secundaria: queda sobre el botón primario,
             // no compitiendo a su lado como en el AlertDialog anterior.
             TextButton(
@@ -2531,14 +2538,15 @@ internal fun QueuedRoundsCard(queuedLines: List<TableOrderViewModel.PendingLine>
                 color = if (rechazada) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        // hz:ffa5d034:D4: cada tiempo trae el mismo «…» que lo ya enviado. Sin él, lo rechazado y lo que se libera por producto.
-        val (conMenu, sinMenu) = queuedLines.partition { !rechazada && it.item.serviceCourse?.preparationVersion != 1 }
-        conMenu.groupBy { it.tiempoEnLaCuenta }.forEach { (course, lines) ->
+        // hz:ffa5d034:D4 y hz:f9598584:D1: cada tiempo trae el mismo «…» que lo ya enviado, también el que se libera por producto. Sin él, lo rechazado.
+        if (rechazada) queuedLines.forEach { QueuedLineRow(it) }
+        else queuedLines.groupBy { it.tiempoEnLaCuenta }.forEach { (course, lines) ->
+            // Un importe suelto no va a cocina: su «…» no tendría nada que liberar, marchar ni repetir (Codex r1 #8).
+            if (lines.none { it.item.type is com.avoqado.pos.pos.data.model.CartItemType.ProductItem }) return@forEach lines.forEach { QueuedLineRow(it) }
             val label = lines.first().item.serviceCourse?.label ?: course ?: "Inmediato"
             EncabezadoDelTiempo(label) { onCourseMenu(course, label) }
             lines.forEach { QueuedLineRow(it, conTiempo = false) }
         }
-        sinMenu.forEach { QueuedLineRow(it) }
     }
 }
 
