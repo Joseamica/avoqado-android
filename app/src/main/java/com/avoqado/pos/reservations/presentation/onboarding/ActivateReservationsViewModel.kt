@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.domain.PlanManager
+import com.avoqado.pos.core.domain.PlanTier
+import com.avoqado.pos.core.domain.textoDePlan
 import com.avoqado.pos.reservations.domain.VenueMode
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.delay
@@ -40,6 +42,7 @@ class ActivateReservationsViewModel @Inject constructor(
     private val secureStorage: SecureStorage,
     private val planManager: PlanManager,
     private val posModeManager: com.avoqado.pos.settings.domain.PosModeManager,
+    private val cambioDeModo: com.avoqado.pos.settings.domain.CambioDeModo,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(ActivateReservationsUiState())
@@ -52,6 +55,8 @@ class ActivateReservationsViewModel @Inject constructor(
     /** Label of the plan required for reservations (for the upsell copy). */
     val requiredTierLabel: String
         get() = planManager.requiredTierLabel(RESERVATIONS_FEATURE_CODE) ?: "Pro"
+    val requiredTier: PlanTier?
+        get() = planManager.requiredTier(RESERVATIONS_FEATURE_CODE)
 
     fun activate() {
         if (_state.value.isActivating || _state.value.didSucceed) return
@@ -60,8 +65,9 @@ class ActivateReservationsViewModel @Inject constructor(
             // RESERVATIONS (the screen shows the upsell instead of the CTA,
             // this guard covers any stale UI path).
             _state.value = _state.value.copy(
-                error = "Las reservas son parte del plan $requiredTierLabel. " +
-                    "Actívalo desde tu dashboard web (Configuración → Plan).",
+                error = textoDePlan(requiredTierLabel) {
+                    "Las reservas son parte del plan $it. Actívalo desde tu dashboard web (Configuración → Plan)."
+                },
             )
             return
         }
@@ -79,8 +85,12 @@ class ActivateReservationsViewModel @Inject constructor(
             // El Calendario ya no depende del modo, así que sólo se mueve al
             // dispositivo cuando venía de Retail —una estética que empieza a
             // tomar citas sí quiere la agenda al frente.
+            //
+            // Por el candado del modo (hz:66afeac5, Tanda B): sólo quien puede cambiar el modo lo mueve, y sin abrir el PIN
+            // (Codex r3 #5). Sin el permiso las reservas quedan activadas igual y el modo se queda: el Calendario sale por las
+            // reservas, no por el modo (`MainTabsPolicy`).
             if (posModeManager.currentMode.value != com.avoqado.pos.settings.domain.PosMode.RESTAURANT) {
-                posModeManager.switchMode(com.avoqado.pos.settings.domain.PosMode.RESERVATIONS)
+                cambioDeModo.cambiar(com.avoqado.pos.settings.domain.PosMode.RESERVATIONS, pedirPin = false)
             }
             _state.value = ActivateReservationsUiState(didSucceed = true)
         }

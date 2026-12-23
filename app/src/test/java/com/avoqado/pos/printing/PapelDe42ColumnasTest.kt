@@ -48,6 +48,36 @@ class PapelDe42ColumnasTest {
         assertEquals(42, divisor.length)
     }
 
+    /** hz:d97109a2:D4: tronaba y la hoja entera no salía («Mesa 10 · ¡MARCHAR Plato fuerte!» mide 32, el rollo de 58 mm también). */
+    @Test
+    fun `un valor que no cabe junto a su titulo baja a los renglones que ocupe`() {
+        val tipo = "Mesa 10 · ¡MARCHAR Plato fuerte! · REIMPRESIÓN"
+        val lineas = String(ESCPOSPrinter(paperWidth = PaperWidth.MM58).apply { printTwoColumns("Tipo:", tipo) }.getData(), Charsets.ISO_8859_1)
+            .trimEnd('\n').lines()
+        assertEquals(3, lineas.size)
+        assertEquals("Tipo:", lineas[0])
+        assertEquals(32, lineas[1].length)
+        assertEquals(tipo.length - 32, lineas[2].length)
+    }
+
+    /** hz:9a3fa1e1:D2: con un nombre de cuenta y un tiempo largos, la hoja de liberar no pierde ninguno de los dos. */
+    @Test
+    fun `la hoja de liberar conserva la mesa y el tiempo en papel angosto y ancho`() {
+        // El punto medio sale en la tabla de la impresora, no en ISO: aquí se compara todo menos él.
+        fun tipo(papel: PaperWidth, texto: String) =
+            String(ESCPOSPrinter(paperWidth = papel).apply { printTwoColumns("Tipo:", texto) }.getData(), Charsets.ISO_8859_1).trimEnd('\n').lines()
+        fun palabras(texto: String) = Regex("[A-Za-z0-9]+").findAll(texto).map { it.value }.toList()
+        val corta = "Mesa M4 · LIBERAR · Postres"
+        val larga = "Cumple de Fernanda y sus amigas · LIBERAR · Segundo plato fuerte"
+        for (papel in listOf(PaperWidth.MM58, PaperWidth.MM80)) {
+            assertEquals(palabras(corta), palabras(tipo(papel, corta).single()).drop(1))
+            val renglones = tipo(papel, larga)
+            assertEquals("Tipo:", renglones.first())
+            assertEquals(palabras(larga).joinToString(""), palabras(renglones.drop(1).joinToString("")).joinToString(""))
+            assertEquals(larga.length, renglones.drop(1).sumOf { it.length })
+        }
+    }
+
     @Test
     fun `el reset fija el area de impresion en 512 puntos para este papel`() {
         val comando = ESCPOSPrinter(paperWidth = PaperWidth.MM72).apply { reset() }.getData()

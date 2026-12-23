@@ -25,17 +25,26 @@ fun puedeCobrarseDesdeLaLista(cobrosConSaldo: Int?, detalle: OrderDetail, porTer
 
 // MARK: - Enums
 
+// D3 (hz:abdd85a0:D3): un valor por cada estado del SERVIDOR (`OrderStatus`/`PaymentStatus` de su schema). Antes un pedido
+// en línea «Listo» se pintaba «Pendiente» y la venta de una devolución «Sin pagar».
 enum class OrderStatus(val label: String) {
     PENDING("Pendiente"),
     COMPLETED("Completado"),
     CONFIRMED("Confirmado"),
-    CANCELLED("Cancelado");
+    PREPARING("En preparación"),
+    READY("Listo"),
+    CANCELLED("Cancelado"),
+    DELETED("Eliminado");
+
+    /** La cuenta sigue viva (se puede seguir cobrando): lo que antes era «PENDING» a secas. */
+    val abierta: Boolean get() = this == PENDING || this == PREPARING || this == READY
 }
 
 enum class PaymentStatus(val label: String) {
     PENDING("Sin pagar"),
     PARTIAL("Parcial"),
-    PAID("Pagado");
+    PAID("Pagado"),
+    REFUNDED("Reembolsado");
 }
 
 enum class OrderType(val label: String) {
@@ -115,13 +124,21 @@ data class OrderSummary(
     @Serializable(with = CentavosTolerantes::class) val pagosCompletados: Int? = null,
     /** D12, aditivo: la cuenta es de vales por área. */
     val esDeVales: Boolean? = null,
+    /** D39, aditivo: «Pagar después» a propósito (`Order.payLater`); la copia sin red lo guarda. null = no se sabe. */
+    val payLater: Boolean? = null,
+    /** Permisos 4e-2 (hz:1c2e2347:D7), aditivo: lo cobrado con tarjetas de regalo vivas (importe + propina, centavos). Es el tope del PIN de
+     *  «Regresar el saldo y cancelar». null = SERVIDOR viejo: sin tope no se ofrece con el PIN. */
+    val saldoConTarjetasCents: Long? = null,
 ) {
     @Transient
     val orderStatus: OrderStatus = when (status.uppercase()) {
         "PENDING" -> OrderStatus.PENDING
         "COMPLETED" -> OrderStatus.COMPLETED
         "CONFIRMED" -> OrderStatus.CONFIRMED
+        "PREPARING" -> OrderStatus.PREPARING
+        "READY" -> OrderStatus.READY
         "CANCELLED" -> OrderStatus.CANCELLED
+        "DELETED" -> OrderStatus.DELETED
         else -> OrderStatus.PENDING
     }
 
@@ -129,6 +146,7 @@ data class OrderSummary(
     val orderPaymentStatus: PaymentStatus = when (paymentStatus.uppercase()) {
         "PARTIAL" -> PaymentStatus.PARTIAL
         "PAID" -> PaymentStatus.PAID
+        "REFUNDED" -> PaymentStatus.REFUNDED
         else -> PaymentStatus.PENDING
     }
 
@@ -193,7 +211,8 @@ fun OrderSummary.comoDetalle(): OrderDetail = OrderDetail(
     orderNumber = orderNumber, status = status, paymentStatus = paymentStatus, type = type, source = source,
     subtotal = subtotal, taxAmount = taxAmount, discountAmount = discountAmount, total = total, itemCount = itemCount,
     staffName = staffName, customerName = customerName, createdAt = createdAt, items = null, payments = null,
-    refundState = refundState, refundedAmount = refundedAmount, deLaCopia = true,
+    refundState = refundState, refundedAmount = refundedAmount, deLaCopia = true, payLater = payLater,
+    saldoConTarjetasCents = saldoConTarjetasCents,
 )
 
 /** D12 (Codex r3 H1): lo que este detalle bueno sabe de la cuenta, para poner la copia al día. */
@@ -229,6 +248,12 @@ object SaldoTolerante : KSerializer<PreBillBalance?> {
 data class OrderDetail(
     val id: String,
     val esCuentaDeTarjetas: Boolean = false,
+    /** hz:d97109a2:D2: el anticipo de una reserva pagado en línea (centavos), que el SERVIDOR manda aparte de `payments`. */
+    val pagadoEnLineaCents: Int? = null,
+    /** hz:nube0000:na59c6c6: es la cuenta que nació al llegar una cita, y sigue abierta. null = SERVIDOR anterior. */
+    val aceptaProductos: Boolean? = null,
+    /** hz:97e5caff:D4: la versión de la cuenta que se tiene a la vista; viaja al cancelar un producto. */
+    val version: Int? = null,
     val esDeMesa: Boolean? = null,
     val cobrosConSaldo: Int? = null,
     val orderNumber: String = "",
@@ -245,6 +270,8 @@ data class OrderDetail(
     val customerName: String? = null,
     val createdAt: String = "",
     val specialRequests: String? = null,
+    /** D39, aditivo: «Pagar después» a propósito (`Order.payLater`). Lo trae el detalle y la fila de la copia sin red. */
+    val payLater: Boolean? = null,
     val items: List<OrderDetailItem>? = null,
     val payments: List<OrderPaymentInfo>? = null,
     /** ADITIVO (server 2026-08-18). Ausente en servers viejos ⇒ "NONE". */
@@ -255,6 +282,9 @@ data class OrderDetail(
     val addedTaxAmount: Double? = null,
     /** D12: el saldo que el servidor ya manda en este detalle (el mismo que lee Mesas). Null = no vino o vino raro. */
     @Serializable(with = SaldoTolerante::class) val preBillBalance: PreBillBalance? = null,
+    /** Permisos 4e-2 (hz:1c2e2347:D7), aditivo: lo cobrado con tarjetas de regalo vivas (importe + propina, centavos). Es el tope del PIN de
+     *  «Regresar el saldo y cancelar». null = SERVIDOR viejo: sin tope no se ofrece con el PIN. */
+    val saldoConTarjetasCents: Long? = null,
     /**
      * Final fix (F2, Codex #3): este detalle lo armó la copia sin red ([comoDetalle]), no el servidor. Nunca viaja en el JSON. Mientras
      * no llegue el detalle real, la compuerta EN LÍNEA ([puedeCobrarseDesdeLaLista]) no lo juzga: sus `payments` no son los de verdad.
@@ -266,7 +296,10 @@ data class OrderDetail(
         "PENDING" -> OrderStatus.PENDING
         "COMPLETED" -> OrderStatus.COMPLETED
         "CONFIRMED" -> OrderStatus.CONFIRMED
+        "PREPARING" -> OrderStatus.PREPARING
+        "READY" -> OrderStatus.READY
         "CANCELLED" -> OrderStatus.CANCELLED
+        "DELETED" -> OrderStatus.DELETED
         else -> OrderStatus.PENDING
     }
 
@@ -274,6 +307,7 @@ data class OrderDetail(
     val orderPaymentStatus: PaymentStatus = when (paymentStatus.uppercase()) {
         "PARTIAL" -> PaymentStatus.PARTIAL
         "PAID" -> PaymentStatus.PAID
+        "REFUNDED" -> PaymentStatus.REFUNDED
         else -> PaymentStatus.PENDING
     }
 
@@ -319,6 +353,8 @@ data class OrderDetailItem(
     val total: Double = 0.0,
     val notes: String? = null,
     val modifiers: List<OrderItemModifier>? = null,
+    /** hz:97e5caff:D4: se agregó desde el POS a la cuenta de una cita y se puede cancelar. null = SERVIDOR anterior. */
+    val sePuedeCancelar: Boolean? = null,
 )
 
 @Serializable
@@ -341,9 +377,12 @@ data class OrderPaymentInfo(
     val status: String = "",
     val createdAt: String = "",
     val processedBy: String? = null,
+    /** hz:89bb2e77:D1: el nombre de la forma de pago del negocio («Vales»). Un SERVIDOR viejo no lo manda. */
+    val tenderLabel: String? = null,
 ) {
     @Transient
-    val methodLabel: String = if (esSaldoDeTarjeta == true) com.avoqado.pos.giftcards.domain.TextosDeTarjetas.FILA_COBRO else when (method.uppercase()) {
+    val methodLabel: String = if (esSaldoDeTarjeta == true) com.avoqado.pos.giftcards.domain.TextosDeTarjetas.FILA_COBRO
+    else com.avoqado.pos.payment.domain.nombrePropioDelPago(method, tenderLabel) ?: when (method.uppercase()) {
         "CASH" -> "Efectivo"
         "CARD", "CREDIT_CARD", "DEBIT_CARD" -> "Tarjeta"
         // El server manda BANK_TRANSFER (enum PaymentMethod); sin esto el detalle lo mostraba crudo.

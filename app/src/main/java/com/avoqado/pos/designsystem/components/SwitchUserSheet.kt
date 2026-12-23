@@ -14,8 +14,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import com.avoqado.pos.auth.data.SwitchUserResult
+import com.avoqado.pos.dactilar.DelDedo
+import com.avoqado.pos.dactilar.TecladoConHuella
+import com.avoqado.pos.dactilar.alTeclado
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
-import com.avoqado.pos.timeclock.presentation.PinPadView
 import kotlinx.coroutines.launch
 
 /**
@@ -32,17 +34,45 @@ import kotlinx.coroutines.launch
  * Espejo de `SwitchUserSheet.swift`. Mismos textos en español, y misma estructura que
  * `ManagerOverrideSheet`: el error va INLINE —alguien tecleó mal y va a volver a teclear, eso no
  * es una pantalla de error— y el PIN se borra en cada desenlace.
+ *
+ * hz:45c542ef:D1: con lector de huellas en [venueId], el teclado también escucha el dedo. Si la caja ya tiene el PIN de esa persona,
+ * se manda solo; si es su «Primera vez», teclea su PIN y [onSubmit] lo recibe junto con ese dedo.
  */
 @Composable
 fun SwitchUserSheet(
-    onSubmit: suspend (String) -> SwitchUserResult,
+    venueId: String?,
+    onSubmit: suspend (pin: String, dedo: DelDedo?) -> SwitchUserResult,
     onSuccess: (SwitchUserResult.Success) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var pin by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var isLoading by remember { mutableStateOf(false) }
+    // La «Primera vez» de quien puso el dedo: viaja con lo que teclee después (pase lo que pase, se queda hasta otro dedo).
+    var primeraVez by remember { mutableStateOf<DelDedo.PrimeraVez?>(null) }
     val scope = rememberCoroutineScope()
+    // Se marca ANTES del `launch` (hz:6ee38407:D3, como «Autorizar»): dos Enter seguidos, o un Enter y un dedo, no mandan dos veces.
+    val enviarPin: (String, DelDedo?) -> Unit = enviarPin@{ confirmado, dedo ->
+        if (isLoading) return@enviarPin
+        isLoading = true
+        scope.launch {
+            error = null
+            val result = onSubmit(confirmado, dedo)
+            isLoading = false
+            // El PIN se borra pase lo que pase: si el diálogo se reusa, el siguiente
+            // no puede encontrarse el código de la persona anterior ya escrito.
+            pin = ""
+            when (result) {
+                is SwitchUserResult.Success -> onSuccess(result)
+                is SwitchUserResult.Error -> error = result.message
+            }
+        }
+    }
+    // hz:6ee38407:D3: lo mismo para el botón y para Enter. Se manda el PIN que se confirmó (Codex r4 #2).
+    val cambiar: () -> Unit = cambiar@{
+        if (pin.length !in 4..10) return@cambiar
+        enviarPin(pin, primeraVez)
+    }
 
     AvoqadoDialog(
         title = "Cambiar usuario",
@@ -54,21 +84,7 @@ fun SwitchUserSheet(
         actionButton = {
             PrimaryButton(
                 text = "Cambiar",
-                onClick = {
-                    scope.launch {
-                        isLoading = true
-                        error = null
-                        val result = onSubmit(pin)
-                        isLoading = false
-                        // El PIN se borra pase lo que pase: si el diálogo se reusa, el siguiente
-                        // no puede encontrarse el código de la persona anterior ya escrito.
-                        pin = ""
-                        when (result) {
-                            is SwitchUserResult.Success -> onSuccess(result)
-                            is SwitchUserResult.Error -> error = result.message
-                        }
-                    }
-                },
+                onClick = cambiar,
                 enabled = pin.length in 4..10 && !isLoading,
                 isLoading = isLoading,
                 fullWidth = true,
@@ -83,16 +99,29 @@ fun SwitchUserSheet(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.md),
         ) {
-            PinPadView(
+            TecladoConHuella(
+                venueId = venueId,
+                alDedo = { dedo ->
+                    dedo.alTeclado(isLoading, enviarPin) {
+                        primeraVez = it
+                        error = null
+                    }
+                },
                 pin = pin,
+                leerPin = { pin },
+                // hz:6ee38407:D3: mientras se manda el PIN, no cambia (teclado ni dedo).
                 onPinChange = {
-                    pin = it
-                    error = null
+                    if (!isLoading) {
+                        pin = it
+                        error = null
+                    }
                 },
                 maxLength = 10,
                 minLength = 4,
                 compact = true,
+                onConfirmar = cambiar,
                 aviso = error,
+                ocupado = { isLoading },   // otro dedo mientras entra quien puso el suyo no cambia el «Hola» (hz:45c542ef:D1)
             )
         }
     }

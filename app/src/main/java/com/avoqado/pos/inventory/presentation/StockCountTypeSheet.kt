@@ -30,6 +30,8 @@ import androidx.compose.ui.unit.dp
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.inventory.data.model.StockCountType
 
+const val SIN_RED_AL_CREAR = "Sin conexión: para empezar un conteo hace falta internet."
+
 // MARK: - Stock Count Type Sheet (Bottom Sheet Content)
 
 @Composable
@@ -37,6 +39,7 @@ fun StockCountTypeSheet(
     viewModel: InventoryViewModel,
 ) {
     val isSaving by viewModel.isSaving.collectAsState()
+    val sinRed by viewModel.sinRedAlCrear.collectAsState()
 
     Column(
         modifier = Modifier
@@ -76,6 +79,19 @@ fun StockCountTypeSheet(
             enabled = !isSaving,
             onClick = { viewModel.startFullCount() },
         )
+
+        if (sinRed) {
+            // Sin red es un estado normal, no un error: tono neutro.
+            Text(
+                text = SIN_RED_AL_CREAR,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(
+                    horizontal = AvoqadoTheme.spacing.xl,
+                    vertical = AvoqadoTheme.spacing.md,
+                ),
+            )
+        }
 
         if (isSaving) {
             Row(

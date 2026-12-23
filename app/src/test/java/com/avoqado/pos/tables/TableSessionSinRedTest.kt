@@ -64,6 +64,17 @@ class TableSessionSinRedTest {
         assertEquals("Mesa 5 · Patio", active.label)
     }
 
+    /** hz:f9598584:D1: la pantalla de la mesa guarda la foto de cuando se abrió; con ese id la hoja de liberar salía vacía al volver el internet. */
+    @Test fun `la foto de una mesa abierta sin internet sigue a su cuenta al sincronizar y nunca a otra`() {
+        val foto = provisional()
+        val session = TableSession().apply { start(foto) }
+        assertEquals(foto, foto.alDia(session.current()))
+        session.promoteProvisional("L-1", "o1", "A-7", 2)
+        assertEquals("o1" to "A-7", foto.alDia(session.current()).let { it.orderId to it.orderNumber })
+        assertEquals(foto, foto.alDia(provisional("L-2")))
+        assertEquals(foto, foto.alDia(null))
+    }
+
     @Test fun `id local explicito no se reemplaza y los ids no se duplican`() {
         assertEquals(setOf("L-1"), provisional().copy(localOrderId = "L-1").idsDeLaOrden)
         val session = TableSession().apply { start(provisional().copy(localOrderId = "L-origen")) }

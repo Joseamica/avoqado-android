@@ -49,7 +49,8 @@ sealed interface DesenlacePagarDespues {
      * busque la cuenta por su llave, y un envío anterior pudo crearla y perder la respuesta (D3, Codex r4). Por eso un rechazo
      * del REENVÍO sólo devuelve la venta si el SERVIDOR cierra su llave (D9, [CierreDeLlave]).
      */
-    data class Rechazada(val code: Int, val mensaje: String, val cambios: List<CambioDePrecio>) : DesenlacePagarDespues
+    /** [codigo]: el `code` de negocio del SERVIDOR (hz:0fd37c8c:D1, Codex r2 #3: distinguir «la cita ya tiene su cuenta»). */
+    data class Rechazada(val code: Int, val mensaje: String, val cambios: List<CambioDePrecio>, val codigo: String? = null) : DesenlacePagarDespues
 }
 
 /** D9: qué contestó el SERVIDOR al pedirle cerrar la llave de una «Pagar después» (`…/orders/by-external-id/{llave}/release`). */
@@ -140,6 +141,13 @@ class PayLaterQueue @Inject constructor(
     private val connectivityMonitor: ConnectivityMonitor,
     /** D12: la marca «la abrió aquí» de cada cuenta que este aparato crea (o encuentra creada al cerrar su llave). */
     private val cuentasAbiertasAqui: com.avoqado.pos.orders.data.CuentasAbiertasAqui? = null,
+    /** hz:6745134d:D2: «el servidor ya confirmó esta cuenta»; Cuentas se recarga sola con esto. */
+    private val avisosDeVentas: com.avoqado.pos.core.data.sync.AvisosDeVentasSubidas = com.avoqado.pos.core.data.sync.AvisosDeVentasSubidas(),
+    /**
+     * hz:83064746:D5 (Codex r5 #1): las ventas ya pagadas con tarjeta como las ve el servicio de cobros (disco y lo que el disco no
+     * aceptó). Hilt y Guice lo inyectan siempre; null sólo en pruebas, que leen el disco.
+     */
+    private val cobrosConTarjeta: javax.inject.Provider<TerminalPaymentService>? = null,
 ) {
     private val prefs = context.getSharedPreferences("pagar_despues_pendientes", Context.MODE_PRIVATE)
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -214,7 +222,11 @@ class PayLaterQueue @Inject constructor(
         withContext(io) { bloque().also { _filas.value = leerTodas() } }
     }
 
-    suspend fun guardar(fila: PayLaterRow): Boolean = conCandado { escribir(fila.id, json.encodeToString(fila)) }
+    suspend fun guardar(fila: PayLaterRow): Boolean {
+        // hz:ddfcd1d0:D5: una sucursal que no vende (almacén o ventas apagadas) no guarda ventas «Pagar después», ni sin red.
+        if (!secureStorage.avisoSinVentasDe(fila.venueId).isNullOrBlank()) return false
+        return conCandado { escribir(fila.id, json.encodeToString(fila)) }
+    }
 
     /** Cambia la fila [id] tal como está AHORA en disco. false si ya no existe (nada revive). */
     suspend fun cambiar(id: String, cambio: (PayLaterRow) -> PayLaterRow): Boolean = conCandado {
@@ -241,7 +253,9 @@ class PayLaterQueue @Inject constructor(
         val desenlace: DesenlacePagarDespues
         try {
             respuesta = orderRepository.enviarPagarDespues(venueId, cuerpo)
-            desenlace = OrderRepository.leerPagarDespues(respuesta.code, respuesta.contentType, respuesta.ngrokError, respuesta.body)
+            desenlace = OrderRepository.leerPagarDespues(
+                respuesta.code, respuesta.contentType, respuesta.ngrokError, respuesta.correlationId, respuesta.body,
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -249,7 +263,10 @@ class PayLaterQueue @Inject constructor(
             return DesenlacePagarDespues.SinRespuesta
         }
         // D12: la marca va ANTES de devolver: quien llama borra la evidencia local (`cerrarAceptada`) después, nunca antes.
-        if (desenlace is DesenlacePagarDespues.Creada) cuentasAbiertasAqui?.marcar(venueId, desenlace.orderId)
+        if (desenlace is DesenlacePagarDespues.Creada) {
+            cuentasAbiertasAqui?.marcar(venueId, desenlace.orderId)
+            avisosDeVentas.subioCuenta(venueId)
+        }
         // Una cuenta conocida sin prueba de cortesía no es un fallo de red ni un rechazo que diga que no existe.
         return if (desenlace is DesenlacePagarDespues.Creada && CortesiaPersistida.solicitada(cuerpo) &&
             !CortesiaPersistida.confirmada(cuerpo, respuesta.body)) {
@@ -292,7 +309,9 @@ class PayLaterQueue @Inject constructor(
         val venta = fila.venta ?: return false
         // D8 (Codex r1 #2): con la sucursal de SU fila. Las filas de versiones anteriores traen la venta sin sucursal y, en
         // pleno cambio de sucursal, se habría anotado con la que se deja.
-        return savedCartsRepository.saveCart(venta.copy(venueId = venta.venueId ?: fila.venueId)) && borrar(fila.id)
+        // hz:0fd37c8c:D1 (Codex r1 #2): con el motivo del rechazo, para que la cajera sepa por qué volvió y dónde se cobra.
+        return savedCartsRepository.saveCart(venta.copy(venueId = venta.venueId ?: fila.venueId, motivoPagarDespues = fila.motivo)) &&
+            borrar(fila.id)
     }
 
     /**
@@ -330,8 +349,28 @@ class PayLaterQueue @Inject constructor(
         }
     }
 
+    private fun ventaPagadaEn(llave: String): Long? {
+        val cobros = cobrosConTarjeta?.get()
+            ?: return com.avoqado.pos.payment.domain.VentasCobradasConTarjeta.en(secureStorage.ventasCobradasConTarjetaJson, llave)
+        return if (cobros.ventaYaCobrada(llave)) cobros.ventaCobradaEn(llave) else null
+    }
+
     /** Manda una fila YA marcada en curso con su cuerpo de reenvío y deja escrito su desenlace. */
     private suspend fun procesar(fila: PayLaterRow): DesenlacePagarDespues {
+        // 🔴 DINERO. hz:83064746:D5 (Codex r4 #1): mientras esperaba en la fila se supo que una tarjeta ya pagó esta venta: no se abre
+        // otra cuenta por lo ya cobrado. Se trata como un rechazo: con la llave cerrada vuelve a «Carritos guardados», donde dice «Este
+        // carrito ya se cobró con tarjeta…» y no se restaura; si la cuenta ya existía, la revisa una persona, como cualquier rechazo.
+        // Codex r8 #1: si su tarjeta sigue en duda (se dejó sin red), antes se le pregunta al SERVIDOR hasta 5 s, como la caja: se
+        // espera la consulta, no se corta (r9 #13: la comparte la pantalla de cobro), y su respuesta queda guardada.
+        fila.venta?.llaveDeLaMaquina?.let { llave ->
+            cobrosConTarjeta?.get()?.takeIf { it.hayDudaDe(llave) }?.let { cobros ->
+                val consulta = CoroutineScope(SupervisorJob() + io).launch { cobros.revisarDudasDe(setOf(llave)) }
+                kotlinx.coroutines.withTimeoutOrNull(5_000) { consulta.join() }
+            }
+        }
+        fila.venta?.llaveDeLaMaquina
+            ?.let(::ventaPagadaEn)
+            ?.let { return trasElRechazo(fila, DesenlacePagarDespues.Rechazada(409, com.avoqado.pos.pos.presentation.cart.textoYaCobrado(it), emptyList())) }
         // Va a existir (o ya existe): su copia guardada no se puede volver a fiar. Cubre el intento en línea cancelado.
         retirarCopia(fila.carritoGuardadoId)
         val desenlace = mandar(fila.venueId, fila.cuerpo)
@@ -403,7 +442,12 @@ class PayLaterQueue @Inject constructor(
         val r = orderRepository.cerrarLlaveDePagarDespues(fila.venueId, fila.id)
         OrderRepository.leerCierreDeLlave(r.code, r.contentType, r.ngrokError, r.body)
             // D12: la cuenta existe y la abrió esta llave: se marca antes de que `trasElRechazo` borre la fila.
-            .also { if (it is CierreDeLlave.Existe) cuentasAbiertasAqui?.marcar(fila.venueId, it.orderId) }
+            .also {
+                if (it is CierreDeLlave.Existe) {
+                    cuentasAbiertasAqui?.marcar(fila.venueId, it.orderId)
+                    avisosDeVentas.subioCuenta(fila.venueId)
+                }
+            }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {

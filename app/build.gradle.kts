@@ -28,7 +28,9 @@ fun configValue(key: String, defaultValue: String): String {
 
 val releaseBaseUrl = "https://api.avoqado.io/api/v1"
 val defaultDebugBaseUrl = "https://patchiest-noncommemorational-willia.ngrok-free.dev/api/v1"
-val debugBaseUrl = configValue("avoqado.devBaseUrl", defaultDebugBaseUrl).trim()
+// Sin diagonal final, como `releaseBaseUrl`: el código arma `"${ApiConstants.BASE_URL}/mobile/…"` y Retrofit le pone su propia "/".
+// Con `-Pavoqado.devBaseUrl=http://…/api/v1/` salía `/api/v1//mobile/…` y 24 pruebas de rutas exactas fallaban (hz:9520ac8a:D3).
+val debugBaseUrl = configValue("avoqado.devBaseUrl", defaultDebugBaseUrl).trim().trimEnd('/')
 // Isolated device QA can coexist with DEV and production without replacing their sessions.
 val debugApplicationIdSuffix = configValue("avoqado.devApplicationIdSuffix", ".dev").trim()
 check(debugApplicationIdSuffix.matches(Regex("\\.[a-z][a-z0-9_]*"))) { "Invalid development application suffix" }
@@ -77,8 +79,8 @@ android {
         applicationId = "com.avoqado.pos"
         minSdk = 26
         targetSdk = 36
-        versionCode = 72
-        versionName = "2.25.58"
+        versionCode = 73
+        versionName = "2.25.84"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -141,6 +143,8 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+        // Robolectric (pruebas de pantallas Compose en la JVM) lee el manifiesto y los recursos de la app.
+        unitTests.isIncludeAndroidResources = true
         // Un solo proceso para toda la suite junta memoria de clase en clase (154 MB → 562 MB medido el 28-oct, y
         // creciendo con cada prueba nueva): reiniciarlo cada 150 clases la acota, por grande que sea la suite.
         unitTests.all {
@@ -194,6 +198,9 @@ dependencies {
     // Biometric
     implementation(libs.biometric)
 
+    // Entrar con Google en una pestaña de incógnito de Chrome (Auth Tab efímera; hz:6bfcd3a1:D1)
+    implementation(libs.browser)
+
     // Image Loading
     implementation(libs.coil.compose)
 
@@ -241,6 +248,11 @@ dependencies {
     testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.turbine)
     testImplementation(libs.sqlite.jdbc)
+    // Pantallas Compose en la JVM (SeccionAlLlegarPantallaTest): Robolectric + el probador de Compose; su actividad vive en el manifiesto de debug.
+    testImplementation("org.robolectric:robolectric:4.13")
+    testImplementation(composeBom)
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
     // `org.json` del SDK es un stub en los tests JVM (`unitTests.isReturnDefaultValues`): devuelve
     // valores por default en vez de parsear. Sin la implementación real, un test de parseo pasaría
     // con el código roto — que es exactamente lo que no queremos de un test.

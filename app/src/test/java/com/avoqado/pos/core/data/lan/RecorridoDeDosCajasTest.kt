@@ -31,8 +31,13 @@ import org.junit.Test
 
 private const val V = "V1"
 
-/** Escenario 1 (reloj real): lo más que se acepta entre la flecha de A y la apertura de B. Amplio, y lejos del vencimiento de 30 s. */
-private const val LIMITE_REAL_MS = 10_000L
+/**
+ * Escenario 1 (reloj real): lo más que se acepta entre la flecha de A y la apertura de B. A medio camino entre el latido (10 s) y el
+ * vencimiento (30 s): si el aviso «salí» de A se queda sin respuesta, A lo repite en el latido y C suelta la mesa ahí. Con el límite en
+ * el latido mismo, ese reintento fallaba por 5 ms en un CI cargado (10 005 ms, 6-dic-2026, hz:fff8f29d:D1). Sigue fallando si la mesa
+ * sólo se suelta al vencer.
+ */
+private const val LIMITE_REAL_MS = (LeaseRegistry.RENEW_INTERVAL_MILLIS + LeaseRegistry.DEFAULT_TTL_MILLIS) / 2
 
 /**
  * Hub D3 · el recorrido de la promesa (`docs/audit/2026-11-12-mesa-permiso-hub/promesa.md`) con TRES aparatos, para no mezclar el

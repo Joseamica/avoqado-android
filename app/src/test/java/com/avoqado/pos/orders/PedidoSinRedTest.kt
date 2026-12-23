@@ -90,26 +90,26 @@ class PedidoSinRedTest {
     @Test fun `sin red no dice que el pedido no existe`() = runTest {
         val r = repo { throw UnknownHostException("sin red") }
         r.loadOrderDetail("B")
-        assertEquals("Sin conexión: para ver este pedido necesitas internet. Se abre solo al volver la conexión.", r.errorMessage.value)
+        assertEquals("Sin conexión: para ver esta cuenta necesitas internet. Se abre solo al volver la conexión.", r.errorMessage.value)
         assertNull(r.selectedOrder.value)
     }
 
     @Test fun `un 404 sigue diciendo que no se encontro`() = runTest {
         val r = repo { http(it, 404, """{"success":false,"message":"Order not found"}""") }
         r.loadOrderDetail("B")
-        assertEquals("No se encontró la orden", r.errorMessage.value)
+        assertEquals("No se encontró la cuenta", r.errorMessage.value)
     }
 
     @Test fun `un 500 no dice que el pedido no existe`() = runTest {
         val r = repo { http(it, 500, """{"message":"boom"}""") }
         r.loadOrderDetail("B")
-        assertEquals("Error al cargar detalle de orden", r.errorMessage.value)
+        assertEquals("No se pudo cargar la cuenta", r.errorMessage.value)
     }
 
     @Test fun `un 200 sin pedido no dice que no existe`() = runTest {
         val r = repo { http(it, 200, """{"success":true}""") }
         r.loadOrderDetail("B")
-        assertEquals("Error al cargar detalle de orden", r.errorMessage.value)
+        assertEquals("No se pudo cargar la cuenta", r.errorMessage.value)
     }
 
     /** Codex r1 #1: la conexión se corta al leer el cuerpo. */
@@ -126,14 +126,14 @@ class PedidoSinRedTest {
     @Test fun `un 500 que se corta al leer no dice Sin conexion`() = runTest {
         val r = repo { http(it, 500, "").newBuilder().body(cuerpoQueSeCorta).build() }
         r.loadOrderDetail("B")
-        assertEquals("Error al cargar detalle de orden", r.errorMessage.value)
+        assertEquals("No se pudo cargar la cuenta", r.errorMessage.value)
     }
 
     @Test fun `un 200 que se corta al leer es sin red`() = runTest {
         val r = repo { http(it, 200, "").newBuilder().body(cuerpoQueSeCorta).build() }
         r.loadOrderDetail("B")
         assertEquals("B", r.detalleSinRed.value)
-        assertEquals("Sin conexión: para ver este pedido necesitas internet. Se abre solo al volver la conexión.", r.errorMessage.value)
+        assertEquals("Sin conexión: para ver esta cuenta necesitas internet. Se abre solo al volver la conexión.", r.errorMessage.value)
     }
 
     /** Codex r2 #3: cerrar «Pedidos» corta la consulta, y con ella la llamada (su 403 no sale encima de otra pantalla). */
@@ -163,6 +163,22 @@ class PedidoSinRedTest {
         r.loadOrderDetail("B")
         assertEquals("B", r.selectedOrder.value?.id)
         assertNull(r.errorMessage.value)
+    }
+
+    // D39 C1 (founder, «memoria propia»): la cuenta del atajo encima de Cobrar tiene su libreta; Pedidos no se entera (Codex v3-r2 #2).
+    @Test fun `una libreta propia no pisa la cuenta de Pedidos ni su aviso`() = runTest {
+        val r = repo { chain ->
+            val id = chain.request().url.encodedPath.substringAfterLast("/")
+            if (id == "B") throw UnknownHostException("sin red") else http(chain, 200, """{"success":true,"order":{"id":"$id"}}""")
+        }
+        r.loadOrderDetail("A")
+        val propia = r.lectorPropio()
+        propia.loadOrderDetail("B")
+        assertEquals("A", r.selectedOrder.value?.id)
+        assertNull(r.errorMessage.value)
+        assertEquals(TEXTO_PEDIDO_SIN_RED, propia.errorMessage.value)
+        propia.clearSelectedOrder()
+        assertEquals("A", r.selectedOrder.value?.id)
     }
 
     // MARK: - D12 (Tarea 5): «Pedidos» alimenta la copia y la enseña sin red
@@ -606,7 +622,7 @@ class PedidoSinRedTest {
     private suspend fun dosPaginasYSoloLaPrimeraEnMemoria(): OrdersRepository {
         val p1 = paginaDe(1, 2, fila("A", creada = "2026-11-10T19:00:00Z"))
         val p2 = paginaDe(2, 2, fila("Z", creada = "2026-11-10T10:00:00Z"))
-        lista = { http(it, 200, if (it.request().url.queryParameter("page") == "2") p2 else p1) }
+        lista = { http(it, 200, if (it.request().url.queryParameter("pageSize") == "40") p2 else p1) }
         val r = repoConRutas()
         r.loadOrders(1, null, null)
         r.loadOrders(2, null, null, append = true)
@@ -673,7 +689,7 @@ class PedidoSinRedTest {
         val entro = CompletableDeferred<Unit>()
         val suelta = CompletableDeferred<Unit>()
         lista = { chain ->
-            if (chain.request().url.queryParameter("page") == "2") {
+            if (chain.request().url.queryParameter("pageSize") == "40") {
                 entro.complete(Unit)
                 runBlocking { suelta.await() }
             }
@@ -697,7 +713,7 @@ class PedidoSinRedTest {
         val entro = CompletableDeferred<Unit>()
         val suelta = CompletableDeferred<Unit>()
         lista = { chain ->
-            if (chain.request().url.queryParameter("page") == "2") {
+            if (chain.request().url.queryParameter("pageSize") == "40") {
                 entro.complete(Unit)
                 runBlocking { suelta.await() }
                 http(chain, 200, paginaDe(2, 2, fila("Z", creada = "2026-11-10T10:00:00Z")))
@@ -762,7 +778,7 @@ class PedidoSinRedTest {
         detalle = { http(it, 404, """{"message":"x"}""") }
         q.loadOrderDetail("A", reintento = true)
         assertNull("404: el pedido ya no existe", q.selectedOrder.value)
-        assertEquals(com.avoqado.pos.orders.presentation.EstadoDelDetalle.Fallo("No se encontró la orden"), estado(q, otro, cobrando = false))
+        assertEquals(com.avoqado.pos.orders.presentation.EstadoDelDetalle.Fallo("No se encontró la cuenta"), estado(q, otro, cobrando = false))
         assertEquals(com.avoqado.pos.orders.presentation.EstadoDelDetalle.Detalle(otro), estado(q, otro, cobrando = true))
     }
 
@@ -912,7 +928,7 @@ class PedidoSeAbreAlVolverLaRedTest {
         io.mockk.coEvery { nadieContesta() } answers { nadie }
     }
     private lateinit var vm: com.avoqado.pos.orders.presentation.OrdersViewModel
-    private val sinRed = "Sin conexión: para ver este pedido necesitas internet. Se abre solo al volver la conexión."
+    private val sinRed = "Sin conexión: para ver esta cuenta necesitas internet. Se abre solo al volver la conexión."
     private var consultas = 0
 
     @org.junit.Before fun armar() {
@@ -977,10 +993,10 @@ class PedidoSeAbreAlVolverLaRedTest {
         backgroundScope.launch { vm.reabrirAlVolverLaRed() }
         responde("X") { null }
         vm.selectOrder("X"); runCurrent()
-        assertEquals("No se encontró la orden", vm.errorMessage.value)
+        assertEquals("No se encontró la cuenta", vm.errorMessage.value)
         responde("Y") { throw com.avoqado.pos.core.data.network.LecturaFallida(com.avoqado.pos.core.data.network.FalloDeLectura.SERVIDOR) }
         vm.selectOrder("Y"); runCurrent()
-        assertEquals("Error al cargar detalle de orden", vm.errorMessage.value)
+        assertEquals("No se pudo cargar la cuenta", vm.errorMessage.value)
         advanceTimeBy(300_000); runCurrent()
         assertEquals(2, consultas)
     }
@@ -1079,7 +1095,7 @@ class PedidoSeAbreAlVolverLaRedTest {
         vm.selectOrder("A"); runCurrent()
         responde("A") { throw com.avoqado.pos.core.data.network.LecturaFallida(com.avoqado.pos.core.data.network.FalloDeLectura.SERVIDOR) }
         vm.selectOrder("A"); runCurrent()
-        assertEquals(com.avoqado.pos.orders.presentation.EstadoDelDetalle.Fallo("Error al cargar detalle de orden"),
+        assertEquals(com.avoqado.pos.orders.presentation.EstadoDelDetalle.Fallo("No se pudo cargar la cuenta"),
             com.avoqado.pos.orders.presentation.estadoDelDetalle(com.avoqado.pos.orders.presentation.HostDelDetalle.TABLETA,
                 vm.selectedOrderId.value, vm.isLoadingDetail.value, vm.selectedOrder.value, vm.errorMessage.value))
     }
@@ -1096,14 +1112,14 @@ class PedidoSeAbreAlVolverLaRedTest {
 
         alcanzable.value = false; runCurrent() // se fue la red: la lista dice de qué hora es
         org.junit.Assert.assertNotNull(vm.copiaVistaA.value)
-        org.junit.Assert.assertNotNull(vm.avisoDeLaLista.value)
+        org.junit.Assert.assertNotNull(vm.lista.value.aviso)
 
         io.mockk.coEvery { repository.fetchOrders(any(), any(), any(), any()) } answers { pedidas++; pagina("B") }
         alcanzable.value = true; runCurrent()
         assertEquals("al volver la red se pide sola", 2, pedidas)
         assertNull(vm.copiaVistaA.value)
-        assertNull(vm.avisoDeLaLista.value)
-        assertEquals(listOf("B"), vm.orders.value.map { it.id })
+        assertNull(vm.lista.value.aviso)
+        assertEquals(listOf("B"), vm.lista.value.filas.map { it.id })
     }
 
     @Test fun `tocar otro pedido corta la reapertura del anterior`() = runTest {
@@ -1139,8 +1155,8 @@ class PedidoSeAbreAlVolverLaRedTest {
         vm.selectOrder("A"); runCurrent() // la respuesta 5xx primero…
         alcanzable.value = false; runCurrent() // …y la bandera después
         io.mockk.coVerify(exactly = 0) { repository.alPerderLaRed() }
-        assertEquals("como develop", "Error al cargar detalle de orden", vm.errorMessage.value)
-        assertNull(vm.avisoDeLaLista.value)
+        assertEquals("como develop", "No se pudo cargar la cuenta", vm.errorMessage.value)
+        assertNull(vm.lista.value.aviso)
     }
 
     @Test fun `sin red del aparato o sin nadie que conteste si se fue la red`() = runTest {
@@ -1192,20 +1208,23 @@ class PedidoSeAbreAlVolverLaRedTest {
         io.mockk.coVerify(exactly = 0) { repository.alPerderLaRed() }
     }
 
-    // MARK: - Final fix ronda 2 (R2-3): una búsqueda o recarga nueva corta el «Cargar más» en vuelo
+    // MARK: - Final fix ronda 2 (R2-3): una búsqueda o recarga nueva no enseña el «Cargar más» en vuelo
 
-    @Test fun `una busqueda nueva corta el Cargar mas en vuelo`() = runTest {
-        var cortada = false
-        io.mockk.coEvery { repository.fetchOrders(1, any(), any(), any()) } returns Result.success(
-            com.avoqado.pos.orders.data.model.OrderPage(orders = listOf(com.avoqado.pos.orders.data.model.OrderSummary("A")), total = 2, page = 1, pageCount = 2))
-        io.mockk.coEvery { repository.fetchOrders(2, any(), any(), any()) } coAnswers {
-            try { kotlinx.coroutines.awaitCancellation() } finally { cortada = true }
+    /** hz:6745134d:D3: ya no se corta, para que la copia sin red se entere de lo que trae; sólo no se pinta. */
+    @Test fun `una busqueda nueva no espera ni ensena el Cargar mas en vuelo`() = runTest {
+        fun pagina(id: String, n: Int) = Result.success(
+            com.avoqado.pos.orders.data.model.OrderPage(orders = listOf(com.avoqado.pos.orders.data.model.OrderSummary(id)), total = 2, page = n, pageCount = 2))
+        val vieja = kotlinx.coroutines.CompletableDeferred<Result<com.avoqado.pos.orders.data.model.OrderPage>>()
+        io.mockk.coEvery { repository.fetchOrders(any(), any(), any(), any()) } coAnswers {
+            if (secondArg<Int>() == 40) vieja.await() else pagina(if (thirdArg<String?>() == null) "A" else "Z1", 1)
         }
         vm.refreshNow(); runCurrent()
         assertEquals(true, vm.hasMore.value)
         vm.loadMore(); runCurrent()
-        assertEquals(false, cortada)
         vm.updateSearch("Z"); advanceTimeBy(500); runCurrent()
-        assertEquals("la búsqueda nueva cortó la página vieja", true, cortada)
+        assertEquals("la búsqueda no espera a la página vieja", listOf("Z1"), repository.orders.value.map { it.id })
+        assertEquals(false, vm.isLoadingMore.value)
+        vieja.complete(pagina("A2", 2)); runCurrent()
+        assertEquals("y la vieja no se pinta", listOf("Z1"), repository.orders.value.map { it.id })
     }
 }

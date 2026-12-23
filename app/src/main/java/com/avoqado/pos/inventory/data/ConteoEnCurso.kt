@@ -69,6 +69,23 @@ data class CancelacionPendienteDeConteo(
     val countId: String,
     val expectedRevision: Int? = null,
     val conflictoRevision: ConflictoRevision? = null,
+    /** hz:fadcb147:D35 — el número del guardado cuya respuesta se perdió, si salió desde [expectedRevision]. */
+    val writeId: String? = null,
+    val writeSeq: Int? = null,
+)
+
+/**
+ * hz:fadcb147:D35 — el número con el que este aparato escribe un conteo desde la revisión [base]: TODOS sus envíos desde esa
+ * revisión llevan el mismo [writeId] y un [seq] que sube en cada intento. Si la respuesta de uno se pierde, el SERVIDOR ve que
+ * lo último escrito fue de este mismo envío y acepta el siguiente encima, sin el «El conteo cambió» falso. Al reconocerse un
+ * guardado la base cambia y el siguiente envío estrena número.
+ */
+@Serializable
+data class EnvioDeConteo(
+    val countId: String,
+    val writeId: String,
+    val base: Int,
+    val seq: Int,
 )
 
 /** Qué hacer con la respuesta de un PUT incremental. */
@@ -104,8 +121,8 @@ object ConteoEnCurso {
     const val ESTADO_NO_DISPONIBLE = "No disponible"
     const val DETALLE_NO_ACTUALIZADO =
         "No se pudo actualizar el estado. Se muestra la última información guardada."
-    const val CARGANDO_ARTICULOS = "Cargando artículos..."
-    const val NO_HAY_ARTICULOS_DISPONIBLES = "No hay artículos disponibles"
+    const val CARGANDO_ARTICULOS = "Cargando productos e insumos..."
+    const val NO_HAY_ARTICULOS_DISPONIBLES = "No hay productos ni insumos disponibles"
     const val CONTINUAR = "Continuar"
     const val CONFLICTO = "Este conteo ya se cerró desde otro aparato. Lo que contaste aquí se conserva sólo para consulta."
 
@@ -118,6 +135,16 @@ object ConteoEnCurso {
         "Tienes un conteo sin terminar en este aparato. Continúalo o descártalo antes de empezar otro."
 
     /**
+     * hz:7dc9092c:D12 — la copia de este aparato ya no se puede seguir (409 de revisión o base
+     * desconocida). Su única salida es borrarla de AQUÍ: no cancela ni manda nada al servidor.
+     */
+    const val HAY_UNA_COPIA_SIN_SALIDA =
+        "Tienes un conteo en este aparato que ya no se puede seguir. Ábrelo y descártalo para empezar otro."
+    const val DESCARTAR_LO_CONTADO_AQUI = "Descartar lo que conté aquí"
+    const val DESCRIPCION_DESCARTAR_LO_CONTADO_AQUI =
+        "Se borra sólo de este aparato; el conteo guardado no cambia. Esto no se puede deshacer."
+
+    /**
      * Confirmar es ONLINE-ONLY a propósito: el ajuste de existencias lo aplica el servidor, y
      * fingirlo aquí sería inventar inventario. Lo que faltaba era DECIRLO — medido en la
      * OrderPAD 3 (7-sep), tocar «Confirmar» sin red dejaba la pantalla idéntica, y el único texto
@@ -127,6 +154,17 @@ object ConteoEnCurso {
      */
     const val CONFIRMAR_SIN_RED =
         "Sin conexión: el conteo quedó guardado en este aparato. Confirma cuando vuelva la red."
+
+    /**
+     * hz:7dc9092c:D9 — el SERVIDOR sólo acepta los renglones con que nació el conteo (no tiene ruta para agregar): un renglón
+     * agregado aquí a un conteo con folio no sube nunca y «Confirmar» no cierra. Sólo el cíclico que vive en el aparato agrega.
+     */
+    const val SIN_AGREGAR_ARTICULOS =
+        "A este conteo ya no se le pueden agregar productos ni insumos. Para contar otro, crea un conteo nuevo."
+
+    /** hz:7dc9092c:D9 (Codex r1) — su cancelación sigue en cola: lo que se contara ahí no saldría nunca. */
+    const val DESCARTE_EN_CAMINO =
+        "Este conteo ya se descartó y se cancelará en cuanto haya conexión. Para contar, crea un conteo nuevo."
 
     const val SIN_CONTEO_ACTIVO =
         "No hay un conteo activo para confirmar. Vuelve a abrirlo e intenta de nuevo."
@@ -154,19 +192,22 @@ object ConteoEnCurso {
      * conteo ENTERO— así que lo contado en ellas no se aplica. Se DICE, nunca se calla.
      */
     fun lineasNoIncluidas(cuantas: Int): String =
-        if (cuantas == 1) "1 artículo no entró al conteo: no se cuenta en inventario"
-        else "$cuantas artículos no entraron al conteo: no se cuentan en inventario"
+        if (cuantas == 1) "1 renglón no entró al conteo: no se cuenta en inventario"
+        else "$cuantas renglones no entraron al conteo: no se cuentan en inventario"
 
     fun descripcionSalir(contadas: Int, total: Int, hayConflicto: Boolean = false): String = when {
         hayConflicto -> "El conteo ya se cerró. Lo que contaste aquí se conservará en este aparato para consulta."
-        contadas == 0 -> "Todavía no has contado ningún artículo."
-        else -> "Llevas $contadas de $total artículos contados. Si guardas el avance, puedes continuar después desde este aparato."
+        contadas == 0 -> "Todavía no has contado nada."
+        else -> "Llevas $contadas de $total renglones contados. Si guardas el avance, puedes continuar después desde este aparato."
     }
 
     fun necesitaConfirmarDescarte(lineas: List<StockCountItem>): Boolean = contadas(lineas) > 0
 
-    fun tituloDescartar(contadas: Int): String =
-        if (contadas == 1) "¿Descartar 1 línea contada?" else "¿Descartar $contadas líneas contadas?"
+    fun tituloDescartar(contadas: Int): String = when (contadas) {
+        0 -> "¿Descartar tu nota?" // sólo hay una nota sin subir (Codex D12 r1 #1)
+        1 -> "¿Descartar 1 línea contada?"
+        else -> "¿Descartar $contadas líneas contadas?"
+    }
 
     fun sinResultados(busqueda: String): String = "Sin resultados para \"$busqueda\""
 
@@ -184,6 +225,13 @@ object ConteoEnCurso {
     /** Compatibilidad segura: antes del marcador, una nota no vacía nunca se había enviado en el avance. */
     fun notaPendienteDeEnviar(borrador: BorradorDeConteo): Boolean =
         borrador.notaPendienteDeEnviar ?: borrador.nota.isNotBlank()
+
+    /**
+     * hz:7dc9092c:D10 — el servidor no contestó (o se cortó el cuerpo), falló, o pidió esperar («se está aplicando»): la cola
+     * lo vuelve a mandar sola, con espera. Un rechazo de negocio, un permiso, un 404 o un conflicto no son pasajeros.
+     */
+    fun esPasajera(r: RespuestaHttp): Boolean =
+        r.code == 0 || r.code in 500..599 || r.code == 408 || r.code == 429 || r.codigo == CODIGO_APLICANDO
 
     fun puedeReintentarConfirmacion(borrador: BorradorDeConteo): Boolean =
         borrador.revisionConPutFinalConfirmado != null &&
@@ -210,7 +258,7 @@ object ConteoEnCurso {
     fun lineaDeEstadoBase(count: StockCount): String {
         val s = count.summary
         return if (count.status == "IN_PROGRESS" && s != null) "${count.statusDisplay} · ${avanceTexto(s.countedCount, s.itemCount)}"
-        else "${count.statusDisplay} - ${Plurales.articulos(count.itemCount)}"
+        else "${count.statusDisplay} - ${if (count.itemCount == 1) "1 renglón" else "${count.itemCount} renglones"}"
     }
 
     /** «1 no se aplicó» si el servidor dejó líneas sin aplicar por Shopify (C12); la fila lo pinta en ámbar. */
@@ -346,4 +394,9 @@ object ConteoEnCurso {
 
     fun decodificarCancelacionesConRevision(raw: String?): List<CancelacionPendienteDeConteo>? =
         raw?.let { runCatching { json.decodeFromString<List<CancelacionPendienteDeConteo>>(it) }.getOrNull() }
+
+    fun codificarEnvio(envio: EnvioDeConteo): String = json.encodeToString(envio)
+
+    fun decodificarEnvio(raw: String?): EnvioDeConteo? =
+        raw?.let { runCatching { json.decodeFromString<EnvioDeConteo>(it) }.getOrNull() }
 }

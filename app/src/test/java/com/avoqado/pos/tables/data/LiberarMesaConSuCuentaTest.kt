@@ -22,13 +22,15 @@ import java.io.IOException
  * revisar» que nadie puede resolver (D3 + SAMSUNG, 14-nov). Misma referencia que las demás operaciones de la cuenta.
  */
 class LiberarMesaConSuCuentaTest {
+    private val coloresDeMesa = com.avoqado.pos.tables.data.coloresDeMesaEnMemoria()
+
     private val api = mockk<ApiService>()
     private val outbox = mockk<SyncOutbox>(relaxed = true)
     private val session = TableSession()
     private val payload = slot<JsonObject>()
 
     // Constructor de hoy: apiService, payloadCache, syncOutbox, tableSession, roleManager, draftStore.
-    private fun repo() = TableServiceRepository(api, mockk<PayloadCache>(relaxed = true), outbox, session, mockk(relaxed = true), mockk(relaxed = true))
+    private fun repo() = TableServiceRepository(api, mockk<PayloadCache>(relaxed = true), outbox, session, mockk(relaxed = true), mockk(relaxed = true), coloresDeMesa)
 
     private suspend fun liberarSinRed(tableId: String, orderId: String): JsonObject {
         coEvery { api.clearTable(any(), any()) } throws IOException("sin red")

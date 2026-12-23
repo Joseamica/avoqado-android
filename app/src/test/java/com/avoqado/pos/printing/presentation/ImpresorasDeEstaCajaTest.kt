@@ -2,6 +2,7 @@ package com.avoqado.pos.printing.presentation
 
 import com.avoqado.pos.printing.data.model.SavedPrinter
 import com.avoqado.pos.printing.routing.PrintConfig
+import com.avoqado.pos.printing.routing.PrinterInfo
 import com.avoqado.pos.printing.routing.StationInfo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -42,6 +43,23 @@ class ImpresorasDeEstaCajaTest {
         ))))
     }
 
+    /** hz:74e85c6b:D2: «salen en papel si la pantalla no contesta» sólo es cierto si esta caja tiene en qué: el mismo orden que el despacho. */
+    @Test fun `la caja tiene en que sacar el respaldo con la de la default, una de cocina o la de recibos`() {
+        val barra = StationInfo(id = "b", name = "Barra", hasKitchenDisplay = true)
+        val cocina = StationInfo(id = "c", name = "Cocina", printerId = "p")
+        val impresora = PrinterInfo("p", "Cocina", "NETWORK", "192.168.1.50:9100")
+        val config = PrintConfig(printers = listOf(impresora), stations = listOf(barra, cocina), defaultStationId = "c")
+        assertTrue(hayEnQueSacarRespaldo(emptyList(), config))
+        assertFalse("la default es la de pantalla", hayEnQueSacarRespaldo(emptyList(), config.copy(defaultStationId = "b")))
+        assertFalse("a la default le quitaron su impresora", hayEnQueSacarRespaldo(emptyList(), config.copy(printers = emptyList())))
+        val sinDefault = config.copy(defaultStationId = null)
+        assertFalse(hayEnQueSacarRespaldo(emptyList(), sinDefault))
+        assertTrue(hayEnQueSacarRespaldo(listOf(cocinaLocal), sinDefault))
+        assertTrue(hayEnQueSacarRespaldo(listOf(recibos), sinDefault))
+        assertFalse("apagada no imprime", hayEnQueSacarRespaldo(listOf(recibos.copy(isEnabled = false)), sinDefault))
+        assertFalse("la de etiquetas no saca comandas", hayEnQueSacarRespaldo(listOf(recibos.copy(roles = listOf("label"))), sinDefault))
+    }
+
     @Test fun `el nombre del aparato nunca se inventa`() {
         assertEquals("Avoqado Windows 10 (2)", nombreDelAparato("  Avoqado Windows 10 (2) "))
         assertNull(nombreDelAparato("   "))
@@ -51,10 +69,11 @@ class ImpresorasDeEstaCajaTest {
     }
 
     @Test fun `P1 la liga al panel solo para quien puede editar impresoras`() {
-        assertEquals("https://dashboard.avoqado.io/venues/la-galeterie/print-stations", ligaDeImpresorasDelPanel("la-galeterie", puedeEditar = true))
-        assertNull(ligaDeImpresorasDelPanel("la-galeterie", puedeEditar = false))
+        // La pantalla vive en /settings/print-stations del panel; /print-stations no existe (hz:24296dac:D1).
+        assertEquals("https://dashboard.avoqado.io/venues/mi-negocio/settings/print-stations", ligaDeImpresorasDelPanel("mi-negocio", puedeEditar = true))
+        assertNull(ligaDeImpresorasDelPanel("mi-negocio", puedeEditar = false))
         assertNull(ligaDeImpresorasDelPanel("  ", puedeEditar = true))
         assertNull(ligaDeImpresorasDelPanel(null, puedeEditar = true))
-        assertEquals("https://dashboard.avoqado.io/venues/caf%C3%A9+norte/print-stations", ligaDeImpresorasDelPanel("café norte", puedeEditar = true))
+        assertEquals("https://dashboard.avoqado.io/venues/caf%C3%A9+norte/settings/print-stations", ligaDeImpresorasDelPanel("café norte", puedeEditar = true))
     }
 }

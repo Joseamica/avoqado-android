@@ -3,7 +3,7 @@ package com.avoqado.pos.loyalty.data
 import kotlinx.serialization.Serializable
 
 /** Por qué una venta NO sumó sello. Espejo EXACTO, por nombre, del `SaleStampReason` del servidor. */
-enum class SaleStampReason { NOT_PAID, WINDOW_EXPIRED, OTHER_CUSTOMER, DAILY_LIMIT, PENDING, ERROR }
+enum class SaleStampReason { NOT_PAID, WINDOW_EXPIRED, OTHER_CUSTOMER, DAILY_LIMIT, PENDING, ERROR, NOT_QUALIFYING }
 
 /**
  * Qué pasó con el sello de ESTA venta para ESTE cliente: el campo `loyalty` del attach

@@ -96,6 +96,7 @@ import com.avoqado.pos.pos.domain.ajusteAGuardar
 import com.avoqado.pos.pos.domain.AccesoAlAjuste
 import com.avoqado.pos.pos.domain.ajusteDePrecioPermitido
 import com.avoqado.pos.pos.domain.avisoDeLaFilaDeAjuste
+import kotlinx.coroutines.flow.update
 
 /**
  * Product detail panel matching iOS.
@@ -128,12 +129,16 @@ fun ProductDetailPanel(
     /**
      * Las teclas de la hoja del teléfono, que es otra ventana y no pasa por `MainActivity.dispatchKeyEvent`. El cobro pasa
      * el lector de la pistola (`CartViewModel.procesarTecla`): sin él, un código leído con la hoja abierta se perdía en
-     * silencio (pizarrón D5, 17-nov). El default sólo protege la casilla de cantidad (Mesas lee en «Escanear»).
+     * silencio (pizarrón D5, 17-nov). La cuenta de la mesa hace lo mismo (16-dic). El default sólo protege la casilla de cantidad.
      */
     teclasDeLaHoja: (android.view.KeyEvent) -> Boolean = { evento ->
         com.avoqado.pos.designsystem.components.CasillaDeCantidad.activa &&
             com.avoqado.pos.pos.data.LectorHidBus.esTeclaFisicaQueEscribe(evento)
     },
+    /** La nota, la cortesía o el motivo está a medio escribir (o ya no): Cobrar no deja que un disparo los borre (hz:bddf63f4:D1). */
+    aMedias: (Boolean) -> Unit = {},
+    /** Sólo opciones, cantidad y nota: sin descuento, ajuste de precio ni cortesía («Agregar productos» a la cuenta de una cita, hz:nube0000:na59c6c6). */
+    soloOpciones: Boolean = false,
 ) {
     if (isTablet) {
         // iPad-style: side panel overlay from right
@@ -145,7 +150,7 @@ fun ProductDetailPanel(
         ) {
             Box(
                 modifier = Modifier
-                    .align(Alignment.CenterEnd)
+                    .align(com.avoqado.pos.pos.presentation.ladoDelPanel())
                     .width(400.dp)
                     .fillMaxHeight()
                     // 🔴 Sin esto el contenido se mete DEBAJO de la barra de
@@ -170,6 +175,8 @@ fun ProductDetailPanel(
                     onDismiss = onDismiss,
                     ajusteDePrecio = ajusteDePrecio,
                     conNotaPorParte = conNotaPorParte,
+                    aMedias = aMedias,
+                    soloOpciones = soloOpciones,
                 )
             }
         }
@@ -192,6 +199,8 @@ fun ProductDetailPanel(
                 onDismiss = onDismiss,
                 ajusteDePrecio = ajusteDePrecio,
                 conNotaPorParte = conNotaPorParte,
+                aMedias = aMedias,
+                soloOpciones = soloOpciones,
                 // En Windows la hoja ya trae su X, que sigue a la vista en Nota, Cortesía, Precio y Descuentos (Codex r1 #3).
                 conX = !com.avoqado.pos.designsystem.components.LocalEsEscritorio.current,
             )
@@ -221,6 +230,8 @@ private fun ProductDetailContent(
     conX: Boolean = true,
     ajusteDePrecio: AccesoAlAjuste = AccesoAlAjuste.LIBRE,
     conNotaPorParte: Boolean = true,
+    aMedias: (Boolean) -> Unit = {},
+    soloOpciones: Boolean = false,
 ) = key(product.id) {
     val addToCartTapThrottleMs = 800L
     val selectedModifiers = remember { mutableStateListOf<SelectedModifier>() }
@@ -258,6 +269,19 @@ private fun ProductDetailContent(
             if (currentSubView == DetailSubView.MAIN) onDismiss() else currentSubView = DetailSubView.MAIN
         }
     }
+    // Nota, cortesía o motivo a medio escribir: cuentan como otra ventana, para que un disparo en la cuenta de la mesa no cierre la ficha y
+    // los borre (hz:01dc5c72:D1, Codex r1 #2). No es `BarreraDeAtajos`: con dos barreras, Esc dejaría de atender a la nota.
+    if (currentSubView != DetailSubView.MAIN) {
+        androidx.compose.runtime.DisposableEffect(Unit) {
+            com.avoqado.pos.bloqueo.PantallaDelPos.ventanasAbiertas.update { it + 1 }
+            onDispose { com.avoqado.pos.bloqueo.PantallaDelPos.ventanasAbiertas.update { it - 1 } }
+        }
+        // «Descuentos» es una lista: no hay nada escrito que perder.
+        if (currentSubView != DetailSubView.DISCOUNTS) androidx.compose.runtime.DisposableEffect(Unit) {
+            aMedias(true)
+            onDispose { aMedias(false) }
+        }
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         // Animated content switching between main view and sub-views
@@ -282,6 +306,7 @@ private fun ProductDetailContent(
                         onDismiss = onDismiss,
                         conX = conX,
                         ajusteDePrecio = ajusteDePrecio,
+                        soloOpciones = soloOpciones,
                         onQuantityChange = { quantity = it.coerceAtLeast(1) },
                         onModifierToggled = { modifier, isSelected, group ->
                             if (isSelected) {
@@ -474,6 +499,7 @@ private fun MainDetailView(
     onDismiss: () -> Unit,
     conX: Boolean = true,
     ajusteDePrecio: AccesoAlAjuste = AccesoAlAjuste.LIBRE,
+    soloOpciones: Boolean = false,
     onQuantityChange: (Int) -> Unit,
     onModifierToggled: (com.avoqado.pos.pos.data.model.Modifier, Boolean, com.avoqado.pos.pos.data.model.ProductModifierGroup) -> Unit,
     onSumarExtra: (com.avoqado.pos.pos.data.model.Modifier, com.avoqado.pos.pos.data.model.ProductModifierGroup) -> Unit,
@@ -631,17 +657,19 @@ private fun MainDetailView(
             HorizontalDivider(modifier = Modifier.padding(vertical = AvoqadoTheme.spacing.sm))
 
             // Toggle option rows
-            ToggleOptionRow(
-                icon = Icons.Filled.LocalOffer,
-                title = "Descuentos",
-                subtitle = if (selectedDiscountId != null) "1 descuento aplicado" else null,
-                onClick = { onNavigate(DetailSubView.DISCOUNTS) },
-            )
-            HorizontalDivider(modifier = Modifier.padding(start = 56.dp))
+            if (!soloOpciones) {
+                ToggleOptionRow(
+                    icon = Icons.Filled.LocalOffer,
+                    title = "Descuentos",
+                    subtitle = if (selectedDiscountId != null) "1 descuento aplicado" else null,
+                    onClick = { onNavigate(DetailSubView.DISCOUNTS) },
+                )
+                HorizontalDivider(modifier = Modifier.padding(start = 56.dp))
+            }
 
             // Encargo 1afe04 (founder «A», como Toast): bajar un precio a mano pide «Aplicar descuentos en TPV» o el PIN del encargado
             // al cobrar. Sin permiso ni PIN, la fila se ve y dice por qué (no abre). En Mesas no sale: la cuenta no guarda el ajuste.
-            if (ajusteDePrecio != AccesoAlAjuste.NO_APLICA) {
+            if (!soloOpciones && ajusteDePrecio != AccesoAlAjuste.NO_APLICA) {
                 ToggleOptionRow(
                     icon = Icons.Filled.AttachMoney,
                     title = "Ajuste de precio",
@@ -653,17 +681,19 @@ private fun MainDetailView(
                 HorizontalDivider(modifier = Modifier.padding(start = 56.dp))
             }
 
-            ToggleOptionRow(
-                icon = Icons.Filled.CardGiftcard,
-                title = "Cortesía",
-                subtitle = if (isCortesia) (cortesiaReason ?: "Activado") else null,
-                onClick = { onNavigate(DetailSubView.CORTESIA) },
-            )
-            HorizontalDivider(modifier = Modifier.padding(start = 56.dp))
+            if (!soloOpciones) {
+                ToggleOptionRow(
+                    icon = Icons.Filled.CardGiftcard,
+                    title = "Cortesía",
+                    subtitle = if (isCortesia) (cortesiaReason ?: "Activado") else null,
+                    onClick = { onNavigate(DetailSubView.CORTESIA) },
+                )
+                HorizontalDivider(modifier = Modifier.padding(start = 56.dp))
+            }
 
             ToggleOptionRow(
                 icon = Icons.AutoMirrored.Filled.NoteAdd,
-                title = "Nota del artículo",
+                title = "Nota del producto",
                 subtitle = note,
                 onClick = { onNavigate(DetailSubView.NOTE) },
             )
@@ -722,7 +752,7 @@ private fun MainDetailView(
             // tocar, así que sin esto parecía que la app no respondía.
             Box(modifier = Modifier.weight(1f)) {
                 PrimaryButton(
-                    text = "Agregar al carrito",
+                    text = if (soloOpciones) "Agregar" else "Agregar al carrito",
                     onClick = onAddToCart,
                     enabled = canAddToCart,
                     modifier = Modifier.fillMaxWidth(),
@@ -870,8 +900,8 @@ internal fun NoteSubView(
     onClear: () -> Unit,
     onBack: () -> Unit,
     /** D40: la misma pantalla sirve para la nota de una parte («Nota de Consomé»). */
-    title: String = "Nota del artículo",
-    ayuda: String = "Agrega una nota para este artículo. Se mostrará en el ticket y en la cocina.",
+    title: String = "Nota del producto",
+    ayuda: String = "Agrega una nota para este producto. Se mostrará en el ticket y en la cocina.",
 ) {
     // D20: el cursor empieza al final de la nota que ya tenía (con el foco solo, quedaba al principio).
     var campo by remember { mutableStateOf(TextFieldValue(currentNote, TextRange(currentNote.length))) }
@@ -1027,7 +1057,7 @@ private fun CortesiaSubView(
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
 
             Text(
-                text = "Selecciona un motivo para aplicar la cortesía. El artículo tendrá un precio de \$0.00.",
+                text = "Selecciona un motivo para aplicar la cortesía. El producto tendrá un precio de \$0.00.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1339,7 +1369,7 @@ private fun DiscountsSubView(
                 // no servían. Se dice dónde SÍ se aplican.
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        text = "Este artículo no tiene descuentos propios",
+                        text = "Este producto no tiene descuentos propios",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,

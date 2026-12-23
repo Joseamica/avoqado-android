@@ -1,5 +1,6 @@
 package com.avoqado.pos.auth.data.model
 
+import com.avoqado.pos.core.data.local.MarcaDeSucursal
 import kotlinx.serialization.Serializable
 
 /** «¿Olvidaste tu contraseña?» (POST mobile/auth/request-reset), igual que iOS. */
@@ -20,6 +21,10 @@ data class LoginResponse(
     val refreshToken: String? = null,
     val user: UserData? = null,
     val message: String? = null,
+    // La sucursal que eligió el SERVIDOR (pickOperationalVenueForLogin). Un servidor viejo no lo manda: vale la primera.
+    val selectedVenueId: String? = null,
+    // Bloqueo de pantalla (hz:5e806e4b): en `switch-user`, la versión del PIN de quien entra (`"<id de StaffVenue>:<n>"`). Opcional.
+    val pinVersion: String? = null,
 )
 
 @Serializable
@@ -50,7 +55,12 @@ data class VenueData(
     // `true` = [permissions] es la lista VIGENTE que calculó el SERVIDOR (retiro con gerente, H3): manda ella, también
     // vacía. Un servidor viejo no lo manda (`false`): la lista es de origen desconocido y vale el respaldo por rol.
     val permisosVigentes: Boolean = false,
+    // hz:ddfcd1d0:D5 · ¿Es almacén (`CEDIS`)? ¿Vende? Un servidor viejo no lo manda: null, y la sucursal vende como antes.
+    val operationalRole: String? = null,
+    val salesEnabled: Boolean? = null,
 )
+
+fun VenueData.marca() = MarcaDeSucursal(venueId = id, operationalRole = operationalRole, salesEnabled = salesEnabled)
 
 @Serializable
 data class RefreshRequest(
@@ -60,10 +70,16 @@ data class RefreshRequest(
     val venueId: String? = null,
 )
 
+/** hz:4e87da3e:D7 · «Cerrar sesión» del POS: con la llave de renovación, el SERVIDOR cierra también la sesión de su lado. */
+@Serializable
+data class CerrarSesionRequest(val refreshToken: String)
+
 @Serializable
 data class RefreshResponse(
     val accessToken: String,
     val refreshToken: String,
+    // hz:ddfcd1d0:D5 · Las marcas de venta de TODAS sus sucursales. Un servidor viejo no las manda: vacía.
+    val marcasDeSucursal: List<MarcaDeSucursal> = emptyList(),
 )
 
 sealed class LoginResult {
@@ -84,4 +100,54 @@ sealed class LoginResult {
 @Serializable
 data class SwitchUserRequest(
     val pin: String,
-)
+    // Huella en lugar del PIN (hz:45c542ef:D1): sin huella el cuerpo es el de hoy; el `Json` compartido escribe los default, por eso NEVER.
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val paraStaffVenueId: String? = null,
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val huellaRevision: String? = null,
+) {
+    override fun toString() = "SwitchUserRequest(paraStaffVenueId=$paraStaffVenueId, huellaRevision=$huellaRevision)"   // el PIN no
+}
+
+/** Bloqueo de pantalla (hz:5e806e4b): destapar con un PIN. [puedeRelevo]: si no es de la titular, ¿puede entrar otra persona? */
+@Serializable
+data class ScreenUnlockRequest(
+    val pin: String,
+    val puedeRelevo: Boolean,
+    // Huella en lugar del PIN (hz:45c542ef:D1): ver [SwitchUserRequest].
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val paraStaffVenueId: String? = null,
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val huellaRevision: String? = null,
+) {
+    override fun toString() =
+        "ScreenUnlockRequest(puedeRelevo=$puedeRelevo, paraStaffVenueId=$paraStaffVenueId, huellaRevision=$huellaRevision)"   // el PIN no
+}
+
+/**
+ * `UNLOCKED` = `{result, pinVersion}`; `SWITCHED` = la forma de `switch-user` + `result` + `pinVersion` de quien entra. Todo opcional:
+ * las dos formas caben aquí.
+ */
+@Serializable
+data class ScreenUnlockResponse(
+    val result: String? = null,
+    val pinVersion: String? = null,
+    val success: Boolean = true,
+    val accessToken: String? = null,
+    val refreshToken: String? = null,
+    val user: UserData? = null,
+    val message: String? = null,
+    val selectedVenueId: String? = null,
+) {
+    /** La forma de `switch-user`, para instalarla con el MISMO código de «Cambiar usuario». */
+    fun comoLogin() = LoginResponse(success, accessToken, refreshToken, user, message, selectedVenueId, pinVersion)
+}
+
+/** Bloqueo de pantalla (hz:5e806e4b): aprender el PIN de quien tiene la sesión (la franja). */
+@Serializable
+data class AprenderPinRequest(val pin: String) {
+    override fun toString() = "AprenderPinRequest()"   // el PIN no
+}
+
+@Serializable
+data class AprenderPinResponse(val pinVersion: String? = null)

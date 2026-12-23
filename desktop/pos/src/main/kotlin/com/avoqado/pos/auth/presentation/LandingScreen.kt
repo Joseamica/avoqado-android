@@ -26,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,7 +51,7 @@ import com.avoqado.pos.designsystem.theme.AvoqadoPrimaryLight
 fun LandingScreen(
     onLoginSuccess: () -> Unit,
 ) {
-    var showSignIn by remember { mutableStateOf(false) }
+    var showSignIn by rememberSaveable { mutableStateOf(false) }
 
     if (showSignIn) {
         SignInFlowScreen(

@@ -59,6 +59,9 @@ import com.avoqado.pos.pos.presentation.product.variantes.HojaDeLaFamiliaAbierta
 import com.avoqado.pos.pos.presentation.product.variantes.ResultadoDeBusqueda
 import com.avoqado.pos.pos.presentation.product.variantes.TextosVariantes
 import com.avoqado.pos.pos.presentation.product.variantes.textoDePrecio
+import com.avoqado.pos.pos.presentation.scanner.LocalLectorHid
+import com.avoqado.pos.pos.presentation.scanner.avisaAlLectorDeWindows
+import com.avoqado.pos.pos.presentation.scanner.teclasParaElLector
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -69,6 +72,8 @@ fun SearchOverlayView(
     onDismiss: () -> Unit,
     /** El lector de la pistola para la hoja de tallas (otra ventana); sólo el cobro lo pasa (D6). */
     teclasDeLaHoja: ((android.view.KeyEvent) -> Boolean)? = null,
+    /** Lo que ya lleva la venta, cuando el buscador la tapa (teléfono): la pistola agrega sin cerrarlo y así se ve que entró. */
+    llevas: String? = null,
 ) {
     val query by viewModel.searchQuery.collectAsState()
     // La búsqueda se calcula fuera del hilo principal: puede ir un paso atrás del campo (ver `Busqueda`).
@@ -82,6 +87,9 @@ fun SearchOverlayView(
     var marcada by remember(query) { mutableIntStateOf(-1) }
     val marcadaVigente = marcada.takeIf { it in results.indices } ?: -1
     val lista = rememberLazyListState()
+    // Un disparo con el cursor aquí se escribía y no agregaba nada (hz:bddf63f4:D1): sus teclas van al lector general y la pantalla lo mete
+    // a la venta o a la mesa como siempre. La búsqueda se queda, como con el lector integrado. En WINDOWS, `avisaAlLectorDeWindows`.
+    val lector = LocalLectorHid.current
     val elegir: (ResultadoDeBusqueda) -> Unit = { resultado ->
         when (resultado) {
             is ResultadoDeBusqueda.DeProducto -> onProductTap(resultado.producto)
@@ -123,6 +131,9 @@ fun SearchOverlayView(
                         modifier = Modifier.padding(start = AvoqadoTheme.spacing.sm),
                     )
                 },
+                actions = {
+                    llevas?.let { Text(it, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(end = AvoqadoTheme.spacing.lg)) }
+                },
                 windowInsets = WindowInsets(0),
             )
         },
@@ -146,7 +157,9 @@ fun SearchOverlayView(
                             total = { if (viewModel.searchQuery.value == consultaPintada) results.size else 0 },
                             marcada = { marcada.takeIf { it in results.indices } ?: -1 },
                             onMarcada = { marcada = it },
-                        ) { elegir(results[it]) }
+                        ) { elegir(results[it]) }.avisaAlLectorDeWindows({ viewModel.searchQuery.value }, viewModel::updateSearchQuery)
+                    } else if (lector != null) {
+                        Modifier.teclasParaElLector(lector)
                     } else Modifier,
                 ),
             )
@@ -174,12 +187,24 @@ fun SearchOverlayView(
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        if (onCreateProduct != null) {
+                        // D56: la pistola de WINDOWS teclea en el buscador; la tarjeta de un cliente no es un producto. Sin
+                        // mandar a otra pantalla: este buscador también es el de Mesas (D53 r4 #2).
+                        val esTarjeta = com.avoqado.pos.loyalty.data.tarjetaDeClienteEn(query) != null
+                        if (esTarjeta) {
+                            Text(
+                                text = "Eso es la tarjeta digital de un cliente, no un producto.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (onCreateProduct != null && !esTarjeta) {
                             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
                             PrimaryButton(
                                 text = "Crear producto",
-                                onClick = {
-                                    val searchName = query.trim()
+                                onClick = crear@{
+                                    val searchName = viewModel.searchQuery.value.trim()
+                                    // D56 (Codex r3 #1): el clic en el mismo instante en que termina la pistola, antes del redibujo.
+                                    if (com.avoqado.pos.loyalty.data.tarjetaDeClienteEn(searchName) != null) return@crear
                                     viewModel.updateSearchQuery("")
                                     onCreateProduct(searchName)
                                 },

@@ -21,7 +21,6 @@ import com.avoqado.pos.printing.data.model.AreaTicketData
 import com.avoqado.pos.printing.data.ESCPOSPrinter.BarcodeSymbology
 import com.avoqado.pos.printing.data.model.DiscoveredPrinter
 import com.avoqado.pos.printing.data.model.KitchenTicketData
-import com.avoqado.pos.printing.data.model.TablaDeAcentos
 import com.avoqado.pos.printing.data.model.PaperWidth
 import com.avoqado.pos.printing.data.model.PrinterConnectionType
 import com.avoqado.pos.printing.data.model.PrinterException
@@ -64,6 +63,9 @@ private const val PAPER_STATUS_TIMEOUT_MS = 1500
 
 /** Connection timeout in milliseconds */
 private const val CONNECTION_TIMEOUT_MS = 10_000L
+
+/** Kiosco (r4 #40): lo más que espera el recibo de una compra, fila incluida. Al vencer suelta la fila y no reintenta. */
+internal const val KIOSK_PRINT_TIMEOUT_MS = 15_000L
 
 /**
  * Ventana CORTA para "¿esta impresora responde?" — usada sólo por
@@ -447,11 +449,16 @@ class PrinterService @Inject constructor(
         _printerStatuses.value = statuses
     }
 
-    fun updatePrinter(printer: SavedPrinter) = synchronized(guardado) {
-        val list = _savedPrinters.value.toMutableList()
-        val index = list.indexOfFirst { it.id == printer.id }
-        if (index >= 0) {
-            list[index] = printer
+    /**
+     * Cambia UNA impresora guardada: lee la que está guardada AHORA y escribe [cambio] sobre ella en la misma pieza, bajo
+     * [guardado]. Así la hoja «Configurar impresora» (sólo lo que cambió la cajera) y la corrección de IP del servicio
+     * (sólo la dirección) nunca se pisan, lleguen en el orden que lleguen (Codex código r2). Si ya no existe (se borró) o
+     * [cambio] la deja igual, no escribe nada.
+     */
+    fun actualizarImpresora(id: String, cambio: (SavedPrinter) -> SavedPrinter) {
+        synchronized(guardado) {
+            val list = _savedPrinters.value.map { if (it.id == id) cambio(it) else it }
+            if (list == _savedPrinters.value) return
             _savedPrinters.value = list
             storage.savePrinters(list)
         }
@@ -470,7 +477,7 @@ class PrinterService @Inject constructor(
                     // así que el silencio parecería "impreso". Mejor gritar.
                     if (isSunmiInner(printer.name) && !innerPrinter.hasPhysicalPrinter) {
                         throw PrinterException.ConnectionFailed(
-                            "Este equipo no tiene impresora integrada. Elige otra impresora en Ajustes › Impresora.",
+                            "Este equipo no tiene impresora integrada. Elige otra impresora en Más › Impresoras y cajón.",
                         )
                     }
                     connectBluetooth(printer)
@@ -489,7 +496,7 @@ class PrinterService @Inject constructor(
                     // cocina no se entera y sólo se descubre al servir.
                     if (!innerPrinter.hasPhysicalPrinter) {
                         throw PrinterException.ConnectionFailed(
-                            "Este equipo no tiene impresora integrada. Elige otra impresora en Ajustes › Impresora.",
+                            "Este equipo no tiene impresora integrada. Elige otra impresora en Más › Impresoras y cajón.",
                         )
                     }
                 }
@@ -736,14 +743,10 @@ class PrinterService @Inject constructor(
 
     /**
      * La integrada de Sunmi arranca en multibyte (GB18030) y necesita `FS .`
-     * antes del code page. Las de red/Bluetooth ya están en single-byte.
+     * antes del code page. Las de red/Bluetooth ya están en single-byte, salvo una
+     * genérica china con su ajuste prendido: ver [ESCPOSPrinter.para].
      */
-    private fun escposFor(printer: SavedPrinter) = ESCPOSPrinter(
-        paperWidth = printer.paperWidth,
-        switchToSingleByteFirst = printer.connectionTypeEnum == PrinterConnectionType.INTERNAL,
-        leftMarginChars = printer.leftMarginChars,
-        tablaDeAcentos = TablaDeAcentos.deGuardada(printer.tablaDeAcentos),
-    )
+    private fun escposFor(printer: SavedPrinter) = ESCPOSPrinter.para(printer)
 
     suspend fun printTestPage(printer: SavedPrinter) {
         val escpos = escposFor(printer)
@@ -1182,12 +1185,9 @@ class PrinterService @Inject constructor(
         if (nueva == configurada) mudanzas.quitar(printer.id) else mudanzas.poner(printer.id, Mudanza(original = configurada, nueva = nueva))
         conOtraImpresora.remove(printer.id)
         encolarAviso(printer.id)
-        // Si es una guardada en ESTA tablet, se corrige su dirección de una vez (y su nombre,
-        // si era el automático «Impresora 192.168.1.64»).
-        _savedPrinters.value.firstOrNull { it.id == printer.id }?.let { guardada ->
-            val nombre = if (guardada.name == "Impresora ${printer.address}") "Impresora $nueva" else guardada.name
-            updatePrinter(guardada.copy(address = nueva, name = nombre))
-        }
+        // Si es una guardada en ESTA tablet, se corrige su dirección de una vez (y su nombre, si era el automático
+        // «Impresora 192.168.1.64»), sobre lo guardado en ese momento: lo que la cajera esté guardando no se pisa.
+        actualizarImpresora(printer.id) { conDireccionNueva(it, anterior = printer.address, nueva = nueva) }
         Log.w(TAG, "📍 ${printer.name} se movió de ${printer.address} a $nueva — se recuerda")
         runCatching {
             com.google.firebase.crashlytics.FirebaseCrashlytics.getInstance()
@@ -1362,6 +1362,58 @@ class PrinterService @Inject constructor(
     suspend fun printGiftCardCertificate(c: CertificadoDeTarjeta): PrintOutcome =
         imprimirEnRecibos { it.generateGiftCardCertificate(c) }
 
+    /** El plazo del recibo del kiosco ([KIOSK_PRINT_TIMEOUT_MS]); las pruebas lo acortan para usar el reloj de verdad. */
+    internal var kioskPrintTimeoutMs = KIOSK_PRINT_TIMEOUT_MS
+
+    /** ¿Este aparato trae impresora integrada con cabezal? Sin ella (T3 Pro, WINDOWS) el kiosco no ofrece [Imprimir recibo]. */
+    suspend fun tieneIntegrada(): Boolean =
+        runCatching { innerPrinter.ensureBound() && innerPrinter.hasPhysicalPrinter }.getOrDefault(false)
+
+    /**
+     * Kiosco (diseño r3 #16, r4 #40): el recibo de una compra, SIEMPRE en la integrada y por SU fila: con el `id` de la
+     * integrada guardada, así espera turno con sus recibos y comandas en [turnoPorImpresora]; sin guardada, el mismo id del
+     * respaldo automático de recibos.
+     * - [sigueALaVista] se pregunta justo antes del primer byte ([GuardaDelPrimerByte]): si la pantalla ya cambió, no sale nada.
+     * - Codex código r1 #17: las llamadas a Sunmi son síncronas y pueden trabarse. Todo el trabajo corre aparte ([fondo], IO) y
+     *   quien llama espera a lo más [KIOSK_PRINT_TIMEOUT_MS]: al vencer recibe la falla SIN esperar al hardware, el trabajo se
+     *   cancela (suelta la fila en cuanto el hardware regresa) y no se reintenta.
+     * - Codex código r2 #17: si el hardware regresa DESPUÉS de vencido el plazo, la guarda del primer byte ya dice que no: un
+     *   trabajo vencido nunca manda bytes, aunque el folio siga a la vista.
+     */
+    suspend fun printKioskPurchaseReceipt(recibo: ReciboDeCompraDelKiosco, sigueALaVista: () -> Boolean): PrintOutcome {
+        val vencido = java.util.concurrent.atomic.AtomicBoolean(false)
+        // Codex código r7 #42: la guarda compara contra el plazo con el reloj de verdad. La marca [vencido] la prende quien
+        // espera al procesar el vencimiento, y su hilo (el de la pantalla) puede estar ocupado justo entonces.
+        val limite = System.nanoTime() + kioskPrintTimeoutMs * 1_000_000
+        val trabajo = fondo.async {
+            if (!tieneIntegrada()) return@async PrintOutcome.NoPrinter
+            val integrada = _savedPrinters.value.firstOrNull { it.connectionTypeEnum == PrinterConnectionType.INTERNAL }
+                ?: selectDefaultPrinter(PrinterRole.RECEIPT, emptyList(), integratedAvailable = true, integratedPaperWidthMm = innerPrinter.paperWidthMm)
+                ?: return@async PrintOutcome.NoPrinter
+            withContext(GuardaDelPrimerByte { !vencido.get() && System.nanoTime() < limite && sigueALaVista() }) {
+                sendData(escposFor(integrada).generateKioskPurchaseReceipt(recibo), integrada)
+            }
+            PrintOutcome.Printed(1)
+        }
+        return try {
+            kotlinx.coroutines.withTimeoutOrNull(kioskPrintTimeoutMs) { trabajo.await() } ?: run {
+                vencido.set(true)
+                trabajo.cancel()
+                PrintOutcome.Failed("La impresora integrada no contestó")
+            }
+        } catch (e: PermisoParaImprimirVencido) {
+            PrintOutcome.Failed("La compra ya no está a la vista")
+        } catch (e: PrinterException.OutOfPaper) {
+            PrintOutcome.OutOfPaper
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            vencido.set(true)
+            trabajo.cancel()
+            throw e
+        } catch (e: Exception) {
+            PrintOutcome.Failed(e.message ?: "Error al imprimir")
+        }
+    }
+
     private suspend fun imprimirEnRecibos(armar: (ESCPOSPrinter) -> ByteArray): PrintOutcome {
         val printer = getDefaultPrinterWithHardwareFallback(PrinterRole.RECEIPT)
             ?: return PrintOutcome.NoPrinter
@@ -1434,37 +1486,6 @@ class PrinterService @Inject constructor(
             lastError != null -> PrintOutcome.Failed(lastError!!)
             else -> PrintOutcome.NoPrinter
         }
-    }
-
-    /**
-     * Ticket de cocina del camino LEGADO (venue sin estaciones configuradas).
-     *
-     * 🔴 Devuelve las impresoras que TRONARON en vez de tragarse el fallo. Antes era `Unit` y
-     * cada error moría en un `Log.e`: ese camino se quedaba sin aviso al cajero, sin reintento
-     * y sin telemetría — o sea, EXACTAMENTE el fallo silencioso que este trabajo existe para
-     * matar, conservado en la rama que nadie miró (P1 #10 de la auditoría de Codex, 2026-09-07).
-     *
-     * 🔴 Devuelve TAMBIÉN cuántas se intentaron. Con sólo la lista de fallidas, «ninguna falló»
-     * y «no había ninguna impresora que intentarlo» se ven idénticos, y el despachador cantaba
-     * `Salio` sin haber mandado un solo byte (P2 #14 de la 2ª auditoría de Codex, 2026-09-07).
-     */
-    suspend fun autoPrintKitchenTicket(ticket: KitchenTicketData): ResultadoLegado {
-        val fallidas = mutableListOf<String>()
-        val candidatas = _savedPrinters.value
-            .filter { it.isEnabled && it.autoPrintKitchenTickets && it.hasRole(PrinterRole.KITCHEN) }
-        candidatas
-            .forEach { printer ->
-                try {
-                    repeat(printer.numberOfCopies) {
-                        printKitchenTicket(ticket, printer)
-                    }
-                    Log.d(TAG, "Auto-printed kitchen ticket on ${printer.name}")
-                } catch (e: Exception) {
-                    fallidas += printer.name
-                    Log.e(TAG, "Auto-print failed on ${printer.name}: ${e.message}")
-                }
-            }
-        return ResultadoLegado(intentadas = candidatas.size, fallidas = fallidas)
     }
 
     // MARK: - Discovery
@@ -1678,8 +1699,23 @@ class PrinterService @Inject constructor(
      * identifica por NOMBRE, no por MAC: la MAC (00:11:22:33:44:55) es un
      * patrón de ejemplo que Sunmi reutiliza y podría cambiar entre modelos.
      */
-    private fun isSunmiInner(name: String?): Boolean =
-        name?.replace(" ", "")?.equals("innerprinter", ignoreCase = true) == true
+    private fun isSunmiInner(name: String?): Boolean = SavedPrinter.esSunmiInner(name)
+
+    /**
+     * ¿La comanda de una estación del panel ([estacion]) va al mismo aparato físico que una impresora guardada en ESTE
+     * aparato con «Impresora genérica: corregir acentos y QR» prendido? Entonces lo hereda (Codex r3 a r5). Mismo tipo de
+     * conexión, misma dirección VIGENTE (adonde de verdad va el papel, si la impresora se movió; nunca la vieja, que el
+     * módem pudo darle a otra) y mismo puerto. Sin ninguna así, o con el ajuste apagado o en la integrada: false.
+     */
+    fun heredaCorregirAcentosYQr(estacion: SavedPrinter): Boolean {
+        fun destino(p: SavedPrinter) = conDireccionVigente(p).let {
+            it.address.lowercase() to (it.port ?: if (it.connectionTypeEnum == PrinterConnectionType.WIFI) DEFAULT_PORT else null)
+        }
+        val adonde = destino(estacion)
+        return _savedPrinters.value.any { g ->
+            g.corregirAcentosYQrVigente && g.connectionTypeEnum == estacion.connectionTypeEnum && destino(g) == adonde
+        }
+    }
 
     /**
      * Un resolve, esperando su turno. Suspende hasta que el SO responde, así
@@ -1840,6 +1876,13 @@ class PrinterService @Inject constructor(
 }
 
 /**
+ * La impresora guardada en su dirección [nueva]. Su nombre automático («Impresora [anterior]») la sigue; uno puesto a mano
+ * no cambia.
+ */
+internal fun conDireccionNueva(guardada: SavedPrinter, anterior: String, nueva: String): SavedPrinter =
+    guardada.copy(address = nueva, name = if (guardada.name == "Impresora $anterior") "Impresora $nueva" else guardada.name)
+
+/**
  * Las impresoras guardadas con SÓLO la hora de conexión actualizada en [id]; el resto del
  * registro queda como está guardado. Si [id] ya no existe, la lista no cambia.
  */
@@ -1899,16 +1942,6 @@ private class PrinterStorage(private val context: Context) {
  * descolgado" que se sospecha detrás del caso de Testarudo.
  */
 internal fun puedeSoltarseLaConexion(status: PrinterStatus?): Boolean = status != PrinterStatus.Printing
-
-/**
- * Qué pasó en el camino LEGADO de impresión (venue sin estaciones configuradas).
- *
- * `intentadas == 0` NO es éxito: significa que no había ninguna impresora con rol de cocina y
- * autoimpresión encendida, o sea que la comanda no salió por falta de configuración.
- */
-data class ResultadoLegado(val intentadas: Int, val fallidas: List<String>) {
-    val salio: Boolean get() = intentadas > 0 && fallidas.isEmpty()
-}
 
 /**
  * Un aviso al servidor pendiente de mandar. `previousAddress` es la dirección que el servidor tenía:

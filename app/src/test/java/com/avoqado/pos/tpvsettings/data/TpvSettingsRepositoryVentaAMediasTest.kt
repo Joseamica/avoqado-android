@@ -233,6 +233,7 @@ class TpvSettingsRepositoryVentaAMediasTest {
     private fun sesion(): SecureStorage = mockk(relaxed = true) {
         every { accessToken } returns "access-token"
         every { venueId } returns VENUE
+        every { guardarModoDeRedondeo(any(), any()) } returns true // el disco confirma (r5 #2: si no, la huella no se aplica)
     }
 
     private fun preferencias(disco: MutableMap<String, String>): PreferencesDataStore =

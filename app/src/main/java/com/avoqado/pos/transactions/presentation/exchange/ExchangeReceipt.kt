@@ -8,7 +8,8 @@ import com.avoqado.pos.transactions.data.model.StoreCreditAbono
 import java.util.Date
 
 /** Only the paper document: the payment's digital URL does not describe the exchange. */
-fun exchangeReceipt(result: ExchangeResult, venueName: String, actorName: String, date: Date): ReceiptData {
+/** [tenderLabel]: el nombre del tipo de pago del negocio con que se cobró la diferencia (`TENDER`; el SERVIDOR no lo manda). */
+fun exchangeReceipt(result: ExchangeResult, venueName: String, actorName: String, date: Date, tenderLabel: String? = null): ReceiptData {
     require(result.status == "COMPLETED")
     return ReceiptData(orderNumber = result.newOrderNumber, orderType = TextosCambio.CAMBIO,
         items = emptyList(), subtotal = 0, taxAmount = 0, total = 0, venueName = venueName,
@@ -16,7 +17,8 @@ fun exchangeReceipt(result: ExchangeResult, venueName: String, actorName: String
             result.originalOrderNumber,
             result.lines.returned.map { ReceiptExchangeLine(it.productName, it.quantity, -it.valueCents) },
             result.lines.taken.map { ReceiptExchangeLine(it.productName, it.quantity, it.priceCents) },
-            result.differenceCents, ExchangeSettlement.methodLabel(result.settlement.method), result.settlement.storeCredit))
+            result.differenceCents, ExchangeSettlement.methodLabel(result.settlement.method)
+                ?: tenderLabel?.takeIf { result.settlement.method == "TENDER" }, result.settlement.storeCredit))
 }
 
 /** «Saldo a favor para {nombre}: {monto} · saldo nuevo {saldo}» (spec §4); `null` si el servidor no mandó los tres datos. */

@@ -78,6 +78,22 @@ class ComandasPendientesStoreTest {
         assertEquals("order-1", recuperado?.trabajo?.orderId)
     }
 
+    /** hz:ffa5d034:D2, visto en la tablet: con una sola impresora y sin estaciones decía «No salió la comanda de: SIN ESTACIÓN». */
+    @Test
+    fun `sin estaciones, al reabrir la app el aviso dice Cocina`() {
+        val almacen = AlmacenFalso()
+        val unaSola = fallo.trabajo!!.copy(planes = listOf(plan.copy(stationId = null, unrouted = true)), config = PrintConfig())
+
+        ComandasPendientesStore(almacen).apartar(unaSola, ahora = ahora)
+        val sinEstaciones = ComandasPendientesStore(almacen).leer("venue-1", ahora + 60_000)
+        assertEquals(listOf("Cocina"), sinEstaciones?.estaciones)
+
+        // Con estaciones, lo que nadie asignó sí se dice tal cual: es un producto sin estación.
+        val otro = AlmacenFalso()
+        ComandasPendientesStore(otro).apartar(unaSola.copy(config = config), ahora = ahora)
+        assertEquals(listOf("SIN ESTACIÓN"), ComandasPendientesStore(otro).leer("venue-1", ahora + 60_000)?.estaciones)
+    }
+
     /**
      * Una comanda de ayer ya se resolvió de alguna forma —la cocina la preparó, alguien la
      * cantó, el cliente se fue—. Ofrecer reimprimirla invita a mandar comida que nadie pidió.
@@ -116,12 +132,13 @@ class ComandasPendientesStoreTest {
     }
 
     @Test
-    fun `un reloj que se fue hacia atras tampoco resucita un aviso`() {
+    fun `un reloj que se corrige hacia atras no tira la comanda, pero uno que se fue lejos no resucita un aviso`() {
         val almacen = AlmacenFalso()
         val store = ComandasPendientesStore(almacen)
         store.guardar(fallo, ahora)
 
-        assertNull("un aviso 'del futuro' no es de fiar", store.leer("venue-1", ahora - 60_000))
+        assertNotNull("acaba de fallar: sigue pendiente", store.leer("venue-1", ahora - 60 * 60_000))
+        assertNull("un aviso muy 'del futuro' no es de fiar", store.leer("venue-1", ahora - 6L * 60 * 60_000))
     }
 
     @Test
@@ -250,12 +267,12 @@ class ComandasPendientesStoreTest {
     // MARK: - Etapa 3 del KDS (3.5), ronda 3 de la Task 6 (I2 de la revisión de la Task 7)
 
     /**
-     * «Ya la canté»: una PERSONA resolvió la comanda. Además de soltar la libreta, se cierran las entregas por WiFi de ESE
-     * papel de respaldo (venue + orden + plan exacto): si no, el reloj del replay la imprimiría sola en el siguiente tic o
-     * en la próxima apertura — el duplicado que esta libreta existe para evitar.
+     * «Ya la canté»: una PERSONA resolvió el PAPEL de la comanda. Además de soltar la libreta, sus entregas por WiFi se quedan sin papel:
+     * si no, el reloj del replay la imprimiría sola en el siguiente tic o en la próxima apertura — el duplicado que esta libreta
+     * existe para evitar. hz:74e85c6b:D2: su pantalla todavía no la tiene; la copia sigue para ella, sea de respaldo o propia.
      */
     @Test
-    fun `P1 ya la cante suelta la libreta y cierra las entregas del respaldo de ESA comanda`() = runBlocking {
+    fun `P1 ya la cante suelta la libreta y deja sin papel las copias de respaldo y las propias de ESA comanda`() = runBlocking {
         val entrega = mockk<EntregaPorWifi>(relaxed = true)
         val planCocina = TicketPlan("st_cocina", false, listOf(ConsolidatedLine("Taco", 1, emptyList(), null, listOf("oi_9"))))
         val conRespaldo = fallo.copy(
@@ -271,10 +288,8 @@ class ComandasPendientesStoreTest {
         store.yaLaCante()?.join()
 
         assertNull(store.pendiente.value)
-        // Sólo el plan de la estación de RESPALDO se borra.
-        coVerify(exactly = 1) { entrega.cerrarPorPapel("venue-1", "ORD-42", listOf(plan)) }
-        // D28: la de estación con impresora propia sólo pierde su papel (su pantalla aún puede esperarla).
-        coVerify(exactly = 1) { entrega.quitarPapel("venue-1", "ORD-42", listOf(planCocina)) }
+        coVerify(exactly = 1) { entrega.quitarPapel("venue-1", "ORD-42", listOf(plan, planCocina)) }
+        coVerify(exactly = 0) { entrega.cerrarPorPapel(any(), any(), any()) }
     }
 
     /**
@@ -286,7 +301,7 @@ class ComandasPendientesStoreTest {
     fun `P1 ya la cante dice que se esta cerrando hasta que el borrado de sus filas termina`() = runBlocking {
         val entrega = mockk<EntregaPorWifi>(relaxed = true)
         val compuerta = kotlinx.coroutines.CompletableDeferred<Unit>()
-        coEvery { entrega.cerrarPorPapel(any(), any(), any()) } coAnswers { compuerta.await(); false } // false = cerró (true = la base tropezó)
+        coEvery { entrega.quitarPapel(any(), any(), any()) } coAnswers { compuerta.await(); false } // false = cerró (true = la base tropezó)
         val conRespaldo = fallo.copy(
             trabajo = fallo.trabajo!!.copy(config = KitchenDeliveryPolicy.conRespaldo(config, listOf("st_barra"))),
         )
@@ -312,7 +327,7 @@ class ComandasPendientesStoreTest {
         val segundo = kotlinx.coroutines.CompletableDeferred<Unit>()
         var llamadas = 0
         // Tropieza; el segundo intento espera a la prueba (Codex r4: sin compuerta, la aserción intermedia dependía del reloj real).
-        coEvery { entrega.cerrarPorPapel(any(), any(), any()) } coAnswers { if (++llamadas == 1) true else { segundo.await(); false } }
+        coEvery { entrega.quitarPapel(any(), any(), any()) } coAnswers { if (++llamadas == 1) true else { segundo.await(); false } }
         val conRespaldo = fallo.copy(
             trabajo = fallo.trabajo!!.copy(config = KitchenDeliveryPolicy.conRespaldo(config, listOf("st_barra"))),
         )
@@ -325,7 +340,7 @@ class ComandasPendientesStoreTest {
         assertTrue(store.seEstaCerrando(delReplay))
         segundo.complete(Unit); cierre.join()
 
-        coVerify(exactly = 2) { entrega.cerrarPorPapel("venue-1", "ORD-42", listOf(plan)) }
+        coVerify(exactly = 2) { entrega.quitarPapel("venue-1", "ORD-42", listOf(plan)) }
         assertFalse(store.seEstaCerrando(delReplay))
     }
 
@@ -343,6 +358,7 @@ class ComandasPendientesStoreTest {
         store.limpiar()
 
         coVerify(exactly = 0) { entrega.cerrarPorPapel(any(), any(), any()) }
+        coVerify(exactly = 0) { entrega.quitarPapel(any(), any(), any()) }
     }
 
     // MARK: - D1 (hz:033d44ca:D1, 16-nov-2026): la libreta guarda TODAS las comandas que no salieron, no sólo la última
@@ -691,6 +707,17 @@ class ComandasPendientesStoreTest {
         assertEquals(1, store.pendientes.value.size)
         store.cargar("venue-2", ahora)
         assertEquals("se perdió el aviso de la otra sucursal", 1, store.pendientes.value.size)
+    }
+
+    /** hz:74e85c6b:D2: sin en qué imprimirla no hay hoja que reenviar (su copia busca a su pantalla en la tabla de entregas): la apartada se suelta. */
+    @Test
+    fun `con la causa de su pantalla la libreta no guarda una hoja que reenviar`() {
+        val store = ComandasPendientesStore(AlmacenFalso()).apply { cargar("venue-1") }
+        val hoja = store.hoja().apply { falta(venta(1).trabajo!!) }
+        val aviso = EstadoDeComanda.NoSalio(listOf("Barra"), ReintentoDeComanda.CAUSA_SU_PANTALLA, "ORD-1", trabajo = null)
+
+        assertEquals(aviso, hoja.cerrar(aviso))
+        assertTrue(store.pendientes.value.isEmpty())
     }
 
     /** `sigueVigente`: presente, no vencida y de la sucursal cargada; una vencida se suelta. */

@@ -67,7 +67,7 @@ jobs:
 
       # El E2E (CobroSinRedE2E) NO corre aquí: necesita el backend y la base locales.
       - name: Compilar y probar escritorio
-        run: ./gradlew -p desktop :pos:verificarExcluidos :plataforma:test :pos:test --console=plain
+        run: ./gradlew -p desktop :pos:verificarExcluidos :plataforma:test :pos:test :lector4500:test --console=plain
 
       - name: Reportes y resultados de pruebas
         if: always()

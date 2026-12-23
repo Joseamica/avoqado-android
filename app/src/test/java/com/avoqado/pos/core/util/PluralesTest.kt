@@ -14,14 +14,14 @@ class PluralesTest {
 
     @Test
     fun `uno va en singular`() {
-        assertEquals("1 artículo", Plurales.articulos(1))
+        assertEquals("1 producto", Plurales.articulos(1))
         assertEquals("1 persona", Plurales.personas(1))
         assertEquals("1 cuenta", Plurales.cuentas(1))
     }
 
     @Test
     fun `varios van en plural`() {
-        assertEquals("3 artículos", Plurales.articulos(3))
+        assertEquals("3 productos", Plurales.articulos(3))
         assertEquals("2 personas", Plurales.personas(2))
         assertEquals("2 cuentas", Plurales.cuentas(2))
     }
@@ -29,7 +29,7 @@ class PluralesTest {
     @Test
     fun `cero va en plural, como en español`() {
         // "0 artículo" suena a traducción automática.
-        assertEquals("0 artículos", Plurales.articulos(0))
+        assertEquals("0 productos", Plurales.articulos(0))
         assertEquals("0 personas", Plurales.personas(0))
     }
 

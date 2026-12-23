@@ -59,6 +59,7 @@ data class CreateReservationDraft(
         zone: ZoneId,
         useBaseWindow: Boolean = false,
         allowOverCapacity: Boolean = false,
+        allowDuplicate: Boolean = false,
     ): CreateReservationRequest {
         val startLocal = VenueTimeZone.fromLocalDateTime(date.atTime(time), zone.id)
         val endLocal = startLocal.plusMinutes(durationMinutes.toLong())
@@ -76,6 +77,8 @@ data class CreateReservationDraft(
             productIds = if (useBaseWindow) productId?.let(::listOf) else null,
             windowSemantics = if (useBaseWindow) "base" else null,
             allowOverCapacity = true.takeIf { allowOverCapacity },
+            checkDuplicates = true,
+            allowDuplicate = true.takeIf { allowDuplicate },
             tableId = tableId,
             assignedStaffId = assignedStaffId,
             channel = channel.name,

@@ -1,5 +1,6 @@
 package com.avoqado.pos.articles.presentation.modifiers
 
+import com.avoqado.pos.designsystem.components.AvoqadoExposedDropdownMenu
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -54,7 +55,9 @@ import com.avoqado.pos.articles.data.model.MeasurementUnit
 import com.avoqado.pos.articles.data.model.ModifierInventoryMode
 import com.avoqado.pos.articles.data.model.RawMaterial
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
+import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.AvoqadoFullScreenModal
+import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 
 // MARK: - ModifierDetailSheet
@@ -93,6 +96,17 @@ fun ModifierDetailSheet(
         )
     }
     var materialSearchQuery by remember { mutableStateOf("") }
+    var saveError by remember { mutableStateOf<String?>(null) }
+
+    if (saveError != null) {
+        AvoqadoDialog(
+            title = "No se pudo guardar",
+            description = saveError ?: "",
+            onDismiss = { saveError = null },
+            actionButton = { PrimaryButton(text = "Entendido", onClick = { saveError = null }) },
+            content = {},
+        )
+    }
 
     AvoqadoFullScreenModal(
         title = "Editar modificador",
@@ -109,8 +123,9 @@ fun ModifierDetailSheet(
                 inventoryMode = if (trackInventory) inventoryMode.name else null,
                 quantityPerUnit = if (trackInventory) quantityPerUnit.toDoubleOrNull() else null,
                 unit = if (trackInventory) selectedUnit?.name else null,
+                // Sólo se cierra si quedó guardado; si no, dice por qué y conserva lo escrito (Codex r2 de D4).
+                onResult = { ok -> if (ok) onDismiss() else saveError = viewModel.errorMessage.value ?: "No se pudo guardar. Intenta de nuevo." },
             )
-            onDismiss()
         },
         primaryActionEnabled = name.isNotBlank() && !isSaving,
     ) {
@@ -216,7 +231,7 @@ fun ModifierDetailSheet(
 
                     // MARK: - Raw material search
                     Text(
-                        text = "Materia prima",
+                        text = "Insumo",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -226,7 +241,7 @@ fun ModifierDetailSheet(
                             materialSearchQuery = query
                             viewModel.searchRawMaterials(query)
                         },
-                        label = { Text("Buscar materia prima...") },
+                        label = { Text("Buscar insumo...") },
                         leadingIcon = {
                             Icon(
                                 imageVector = Icons.Filled.Search,
@@ -331,7 +346,7 @@ fun ModifierDetailSheet(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.Close,
-                                        contentDescription = "Quitar materia prima",
+                                        contentDescription = "Quitar insumo",
                                     )
                                 }
                             }
@@ -420,7 +435,7 @@ private fun UnitDropdownSelector(
                 .fillMaxWidth()
                 .menuAnchor(MenuAnchorType.PrimaryNotEditable),
         )
-        ExposedDropdownMenu(
+        AvoqadoExposedDropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
         ) {

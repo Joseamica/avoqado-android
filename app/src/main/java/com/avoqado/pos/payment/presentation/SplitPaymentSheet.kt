@@ -41,6 +41,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,10 +83,12 @@ fun SplitPaymentSheet(
     allowByProduct: Boolean = true,
     /** D10: «Por producto» se ve pero en gris, con esta razón (null = se puede). Apagado se ve y se explica. */
     porProductoApagado: String? = null,
+    /** hz:08ce1314:D1: ya se cobró una de «Partes iguales» y faltan estas personas: la hoja abre ahí. null = cuenta sin empezar a dividir. */
+    personasQueFaltan: Int? = null,
     onDismiss: () -> Unit,
     onConfirm: (SplitConfig) -> Unit,
 ) {
-    var selectedOption by remember { mutableStateOf<SplitType?>(null) }
+    var selectedOption by rememberSaveable { mutableStateOf(personasQueFaltan?.let { SplitType.EQUAL_PARTS }) }
 
     AvoqadoModalBottomSheet(
         conXPropia = true,
@@ -169,10 +172,12 @@ fun SplitPaymentSheet(
                     )
                     SplitType.EQUAL_PARTS -> EqualPartsContent(
                         totalCents = totalCents,
+                        personasQueFaltan = personasQueFaltan,
                         onBack = { selectedOption = null },
                         onConfirm = { parts ->
                             onConfirm(
                                 SplitConfig(
+                                    // También la última: la misma pantalla que las demás, con su importe puesto («Pagar» abre en $0.00).
                                     type = SplitType.EQUAL_PARTS,
                                     numberOfParts = parts,
                                 ),
@@ -339,10 +344,13 @@ private fun ByProductContent(
 @Composable
 private fun EqualPartsContent(
     totalCents: Int,
+    personasQueFaltan: Int?,
     onBack: () -> Unit,
     onConfirm: (Int) -> Unit,
 ) {
-    var parts by remember { mutableIntStateOf(2) }
+    var parts by rememberSaveable { mutableIntStateOf(personasQueFaltan ?: 2) }
+    // A media división puede faltar una sola persona: paga todo lo que queda.
+    val minimo = if (personasQueFaltan == null) 2 else 1
     val perPersonCents = (totalCents + parts - 1) / parts
 
     Column {
@@ -369,7 +377,7 @@ private fun EqualPartsContent(
 
         // Total display
         Text(
-            text = "Total: ${formatMoney(totalCents / 100.0)}",
+            text = "${if (personasQueFaltan == null) "Total" else "Por pagar"}: ${formatMoney(totalCents / 100.0)}",
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -378,7 +386,7 @@ private fun EqualPartsContent(
 
         // People counter
         Text(
-            text = "Número de personas",
+            text = if (personasQueFaltan == null) "Número de personas" else "Faltan por pagar",
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.Medium,
             color = MaterialTheme.colorScheme.onSurface,
@@ -395,7 +403,7 @@ private fun EqualPartsContent(
                     .size(44.dp)
                     .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .clickable { if (parts > 2) parts-- },
+                    .clickable { if (parts > minimo) parts-- },
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
@@ -458,7 +466,7 @@ private fun EqualPartsContent(
                 .height(48.dp),
         ) {
             Text(
-                text = "Dividir en $parts partes",
+                text = if (parts == 1) "Cobrar lo que falta" else "Dividir en $parts partes",
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.SemiBold,
             )

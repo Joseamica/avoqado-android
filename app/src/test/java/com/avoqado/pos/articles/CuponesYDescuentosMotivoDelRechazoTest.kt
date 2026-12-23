@@ -86,7 +86,7 @@ class CuponesYDescuentosMotivoDelRechazoTest {
     }
 
     private fun repositorio(client: OkHttpClient) = ArticlesRepository(
-        mockk<SecureStorage> { every { venueId } returns "venue-1" },
+        mockk<SecureStorage> { every { venueId } returns "venue-1"; every { generacion } returns 0L },
         client,
         mockk(relaxed = true),
     )

@@ -6,33 +6,48 @@ import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.sync.SyncOutbox
 import com.avoqado.pos.core.util.ConnectivityMonitor
+import com.avoqado.pos.core.domain.printing.ComandaDispatcher
+import com.avoqado.pos.printing.data.AlmacenDeTexto
 import com.avoqado.pos.printing.data.ComandaPrinter
+import com.avoqado.pos.printing.data.ComandasPendientesStore
+import com.avoqado.pos.printing.data.ReintentoDeComanda
 import com.avoqado.pos.printing.data.PrinterService
 import com.avoqado.pos.printing.data.model.PrinterRole
 import com.avoqado.pos.printing.data.model.ReceiptData
 import com.avoqado.pos.printing.data.model.SavedPrinter
 import com.avoqado.pos.pos.data.ProductsRepository
+import com.avoqado.pos.pos.data.model.CartItem
+import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.pos.data.model.Product
+import com.avoqado.pos.pos.data.model.SelectedModifier
+import com.avoqado.pos.pos.data.model.ServiceCourseSnapshot
 import com.avoqado.pos.printing.routing.CategoryRoute
 import com.avoqado.pos.printing.routing.PrintConfig
 import com.avoqado.pos.printing.routing.PrintConfigRepository
 import com.avoqado.pos.printing.routing.PrinterInfo
 import com.avoqado.pos.printing.routing.StationInfo
 import com.avoqado.pos.printing.routing.TicketPlan
+import com.avoqado.pos.tables.data.OpenCheckSummary
 import com.avoqado.pos.tables.data.OrderDetail
 import com.avoqado.pos.tables.data.OrderDetailItem
 import com.avoqado.pos.tables.data.OrderDetailModifier
+import com.avoqado.pos.tables.data.TableRoundDraftStore
 import com.avoqado.pos.tables.data.TableServiceRepository
 import com.avoqado.pos.tables.data.TableSession
+import com.avoqado.pos.tables.presentation.TableOrderViewModel.PendingLine
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -75,7 +90,12 @@ class TableOrderReprintComandasTest {
     fun closeSubjects() {
         subjects.forEach { it.viewModelScope.cancel() }
         subjects.clear()
+        carpetas.forEach { it.deleteRecursively() }
     }
+
+    private val carpetas = mutableListOf<java.io.File>()
+    private fun borradoresNuevos() =
+        TableRoundDraftStore(java.nio.file.Files.createTempDirectory("marchar-sin-red").toFile().also { carpetas += it })
 
     // MARK: - Fixtures
 
@@ -117,6 +137,32 @@ class TableOrderReprintComandasTest {
     private val printConfigRepository = mockk<PrintConfigRepository>(relaxed = true)
     private val tableSession = TableSession()
 
+    /** Lo que espera el reintento de una comanda entre intentos; una prueba puede detenerlo aquí. */
+    private var esperaDelReintento: suspend () -> Unit = {}
+
+    private fun despachadorReal() = ComandaDispatcher(
+        printConfigRepository,
+        ReintentoDeComanda(comandaPrinter, esperar = { esperaDelReintento() }, reporteDeComandas = mockk(relaxed = true)),
+        printerService,
+    )
+
+    /** La libreta REAL, sobre un texto en memoria. */
+    private fun libreta(disco: AlmacenDeTexto = discoEnMemoria()) = ComandasPendientesStore(disco).also { it.cargar("venue-1") }
+
+    private fun discoEnMemoria() = object : AlmacenDeTexto {
+        @Volatile var texto: String? = null
+        override fun leer() = texto
+        override fun escribir(texto: String): Boolean { this.texto = texto; return true }
+        override fun borrar() { texto = null }
+    }
+
+    /** Marchar corre en el ámbito del despachador (otro hilo): se espera su aviso en vez de leerlo al instante. */
+    private fun esperarAviso(vm: TableOrderViewModel, texto: String) {
+        val limite = System.currentTimeMillis() + 5_000
+        while (vm.actionMessage.value != texto && System.currentTimeMillis() < limite) Thread.sleep(5)
+        assertEquals(texto, vm.actionMessage.value)
+    }
+
     /**
      * Arma el ViewModel con una mesa abierta y su cheque ya cargado — que es el
      * único estado desde el que "Volver a imprimir pedido" es alcanzable.
@@ -129,6 +175,13 @@ class TableOrderReprintComandasTest {
         order: OrderDetail? = null,
         readOrder: (suspend () -> Result<OrderDetail>)? = null,
         catalogo: List<Product> = emptyList(),
+        comandasPendientes: ComandasPendientesStore = libreta(),
+        despachador: ComandaDispatcher = despachadorReal(),
+        /** Rondas «Por sincronizar» de esta cuenta (llave → renglones), ya en el disco del aparato. */
+        rondas: Map<String, List<PendingLine>> = emptyMap(),
+        estadoDeRondas: String = "PENDING",
+        provisional: Boolean = false,
+        borradores: TableRoundDraftStore? = rondas.takeIf { it.isNotEmpty() }?.let { borradoresNuevos() },
     ): TableOrderViewModel {
         val productsRepository = mockk<ProductsRepository>(relaxed = true)
         every { productsRepository.products } returns MutableStateFlow(catalogo)
@@ -146,24 +199,31 @@ class TableOrderReprintComandasTest {
         val syncOutbox = mockk<SyncOutbox>(relaxed = true)
         every { syncOutbox.acks } returns MutableSharedFlow()
         every { syncOutbox.pendingCount } returns MutableStateFlow(0)
+        every { syncOutbox.observarEstado(any()) } returns flowOf(estadoDeRondas)
+        val orden = if (provisional) "local-1" else "o1"
+        if (rondas.isNotEmpty()) borradores!!.save("venue-1", orden, emptyList(), rondas)
 
         val connectivityMonitor = mockk<ConnectivityMonitor>(relaxed = true)
         every { connectivityMonitor.isConnected } returns MutableStateFlow(true)
 
         coEvery { printConfigRepository.refresh(any()) } returns Unit
         every { printConfigRepository.getCurrentConfig() } returns config
+        coEvery { printConfigRepository.savedConfig("venue-1") } returns config
         every { printerService.getDefaultPrinter(PrinterRole.KITCHEN) } returns defaultKitchenPrinter
+        every { printerService.savedPrinters } returns MutableStateFlow(listOfNotNull(defaultKitchenPrinter))
 
         tableSession.start(
             TableSession.Active(
                 tableId = "t1",
                 tableNumber = "5",
                 areaName = null,
-                orderId = "o1",
-                orderNumber = "ORD-1",
+                orderId = orden,
+                orderNumber = if (provisional) "LOCAL-001" else "ORD-1",
                 version = 1,
                 totalCents = initialTotalCents,
                 mode = TableSession.Mode.ORDERING,
+                isProvisional = provisional,
+                localOrderId = orden.takeIf { provisional },
             ),
         )
 
@@ -178,8 +238,10 @@ class TableOrderReprintComandasTest {
             productsRepository = productsRepository,
             connectivityMonitor = connectivityMonitor,
             timeEntryRepository = mockk(relaxed = true),
-            comandaDispatcher = mockk(relaxed = true),
-            comandasPendientesStore = mockk(relaxed = true),
+            // El despachador REAL (la impresora es la de mentira): «¡MARCHAR!» pasa por él, como la ronda.
+            comandaDispatcher = despachador,
+            comandasPendientesStore = comandasPendientes,
+            draftStore = borradores,
         ).also { subjects += it; it.loadCheck() }
     }
 
@@ -187,7 +249,7 @@ class TableOrderReprintComandasTest {
 
     @Test
     fun `sin papel no canta exito`() = runTest {
-        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } returns
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } returns
             ComandaPrinter.Result(attempted = 2, printed = 0, skippedNoPrinter = 0, lastError = errorRealDeLaT3)
 
         val vm = buildVm()
@@ -203,7 +265,7 @@ class TableOrderReprintComandasTest {
 
     @Test
     fun `el motivo se dice en palabras de mesero, no con el error del socket`() = runTest {
-        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } returns
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } returns
             ComandaPrinter.Result(attempted = 1, printed = 0, skippedNoPrinter = 0, lastError = errorRealDeLaT3)
 
         val vm = buildVm()
@@ -223,7 +285,7 @@ class TableOrderReprintComandasTest {
     @Test
     fun `cero comandas intentadas tampoco es exito`() = runTest {
         // Ruteo que no produjo ni un plan: no hay papel, luego no hay éxito.
-        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } returns ok(attempted = 0, printed = 0)
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } returns ok(attempted = 0, printed = 0)
 
         val vm = buildVm()
         vm.reprintComandas()
@@ -236,7 +298,7 @@ class TableOrderReprintComandasTest {
 
     @Test
     fun `parcial no se puede confundir con exito completo`() = runTest {
-        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } returns
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } returns
             ComandaPrinter.Result(attempted = 3, printed = 1, skippedNoPrinter = 0, lastError = errorRealDeLaT3)
 
         val vm = buildVm()
@@ -254,7 +316,7 @@ class TableOrderReprintComandasTest {
     @Test
     fun `parcial sin error de impresora manda a revisar las estaciones que faltaron`() = runTest {
         // printed < attempted por estaciones sin impresora, no por un fallo de red.
-        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } returns
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } returns
             ComandaPrinter.Result(attempted = 2, printed = 1, skippedNoPrinter = 1, lastError = null)
 
         val vm = buildVm()
@@ -268,7 +330,7 @@ class TableOrderReprintComandasTest {
     @Test
     fun `los cursos se suman entre si — uno bueno y uno malo es parcial`() = runTest {
         // Dos tiempos ⇒ dos llamadas a printComandas. El acumulado manda: 1 de 2.
-        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } returnsMany listOf(
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } returnsMany listOf(
             ok(attempted = 1, printed = 1),
             ComandaPrinter.Result(attempted = 1, printed = 0, skippedNoPrinter = 0, lastError = errorRealDeLaT3),
         )
@@ -281,7 +343,7 @@ class TableOrderReprintComandasTest {
         )
         vm.reprintComandas()
 
-        coVerify(exactly = 2) { comandaPrinter.printComandas(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 2) { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) }
         assertTrue("un curso sin imprimir no puede quedar tapado por el otro", vm.actionIsError.value)
         assertEquals("Sólo se reimprimieron 1 de 2 comandas", vm.actionMessage.value)
     }
@@ -290,7 +352,7 @@ class TableOrderReprintComandasTest {
 
     @Test
     fun `todo impreso canta exito`() = runTest {
-        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } returns ok(attempted = 2, printed = 2)
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } returns ok(attempted = 2, printed = 2)
 
         val vm = buildVm()
         vm.reprintComandas()
@@ -301,7 +363,7 @@ class TableOrderReprintComandasTest {
 
     @Test
     fun `una sola comanda se anuncia en singular`() = runTest {
-        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } returns ok(attempted = 1, printed = 1)
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } returns ok(attempted = 1, printed = 1)
 
         val vm = buildVm()
         vm.reprintComandas()
@@ -316,7 +378,7 @@ class TableOrderReprintComandasTest {
     fun `estaciones sin impresora dicen exactamente que hacer`() = runTest {
         // Hay estación activa (el guard de arriba no aplica), pero ninguna
         // comanda llegó a intentarse: sin impresora resuelta NI default.
-        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } returns
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } returns
             ComandaPrinter.Result(attempted = 1, printed = 0, skippedNoPrinter = 1, lastError = null)
 
         val vm = buildVm()
@@ -325,7 +387,7 @@ class TableOrderReprintComandasTest {
         assertTrue(vm.actionIsError.value)
         assertEquals("No se reimprimió: no hay impresora para esas estaciones", vm.actionMessage.value)
         assertEquals(
-            "Configúralas en Más → Impresoras, o asígnale una impresora de cocina al local.",
+            "Configúralas en Más → Impresoras, o asígnale una impresora de cocina a la sucursal.",
             vm.actionHint.value,
         )
     }
@@ -337,7 +399,7 @@ class TableOrderReprintComandasTest {
      */
     @Test
     fun `saltadas con error gana el motivo de la impresora`() = runTest {
-        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } returns
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } returns
             ComandaPrinter.Result(attempted = 2, printed = 0, skippedNoPrinter = 1, lastError = errorRealDeLaT3)
 
         val vm = buildVm()
@@ -379,7 +441,7 @@ class TableOrderReprintComandasTest {
         assertTrue(vm.actionIsError.value)
         assertEquals("No hay ninguna impresora de cocina configurada", vm.actionMessage.value)
         assertEquals("Agrega una en Más → Impresoras y asígnale el rol de Cocina.", vm.actionHint.value)
-        coVerify(exactly = 0) { comandaPrinter.printComandas(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) }
         assertFalse("el spinner no puede quedarse prendido", vm.isReprinting.value)
     }
 
@@ -391,12 +453,12 @@ class TableOrderReprintComandasTest {
      */
     @Test
     fun `sin estaciones pero con impresora de cocina se reimprime igual`() = runTest {
-        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } returns ok(attempted = 1, printed = 1)
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } returns ok(attempted = 1, printed = 1)
 
         val vm = buildVm(config = PrintConfig(), defaultKitchenPrinter = impresoraCocina)
         vm.reprintComandas()
 
-        coVerify(exactly = 1) { comandaPrinter.printComandas(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 1) { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) }
         assertFalse(vm.actionIsError.value)
         assertEquals("Comanda reimpresa", vm.actionMessage.value)
     }
@@ -420,7 +482,7 @@ class TableOrderReprintComandasTest {
             categoryRouting = listOf(CategoryRoute(categoryId = "cat-bebidas", printStationId = "st-barra")),
         )
         val planes = mutableListOf<List<TicketPlan>>()
-        coEvery { comandaPrinter.printComandas(capture(planes), any(), any(), any(), any()) } returns ok(attempted = 1, printed = 1)
+        coEvery { comandaPrinter.printComandas(capture(planes), any(), any(), any(), any(), any(), any(), any()) } returns ok(attempted = 1, printed = 1)
 
         val vm = buildVm(
             items = listOf(linea("i1", "Limonada")), // productId = "prod-i1", sin estación propia
@@ -429,6 +491,7 @@ class TableOrderReprintComandasTest {
         )
         vm.reprintComandas()
         vm.marcharCourse(null)
+        esperarAviso(vm, "¡Marchando Inmediato!")
 
         assertEquals("una llamada por reimprimir y otra por marchar", 2, planes.size)
         assertEquals("reimprimir sale a Barra", listOf("st-barra"), planes[0].map { it.stationId })
@@ -462,8 +525,10 @@ class TableOrderReprintComandasTest {
         assertEquals(com.avoqado.pos.printing.data.EstadoDeComanda.SinComanda.MENSAJE, vm.actionMessage.value)
         assertFalse("no es un error", vm.actionIsError.value)
 
+        vm.consumeActionMessage()
         vm.marcharCourse(null)
-        coVerify(exactly = 0) { comandaPrinter.printComandas(any(), any(), any(), any(), any()) }
+        esperarAviso(vm, com.avoqado.pos.printing.data.EstadoDeComanda.SinComanda.MENSAJE)
+        coVerify(exactly = 0) { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
     /**
@@ -484,9 +549,788 @@ class TableOrderReprintComandasTest {
 
         vm.marcharCourse(null)
 
-        assertEquals(com.avoqado.pos.printing.data.EstadoDeComanda.SinComanda.MENSAJE, vm.actionMessage.value)
+        esperarAviso(vm, com.avoqado.pos.printing.data.EstadoDeComanda.SinComanda.MENSAJE)
         assertFalse("no es un error", vm.actionIsError.value)
-        coVerify(exactly = 0) { comandaPrinter.printComandas(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    // MARK: - hz:d97109a2:D4 · «¡MARCHAR!» sólo dice «¡Marchando…!» si el papel salió
+
+    private fun fallo(planes: List<TicketPlan>, estacion: String = "Cocina") = ComandaPrinter.Result(
+        attempted = planes.size, printed = 0, skippedNoPrinter = 0, lastError = errorRealDeLaT3,
+        failedStations = listOf(estacion), failedPlans = planes,
+    )
+
+    /** El aviso sale un instante antes de que el despacho termine: se toca hasta que deje de decir «ya se está mandando». */
+    private fun esperarQueTermine(vm: TableOrderViewModel, tiempo: String) {
+        val limite = System.currentTimeMillis() + 5_000
+        do { vm.marcharCourse(tiempo) } while (vm.actionMessage.value == "$tiempo ya se está mandando a cocina" && System.currentTimeMillis() < limite)
+    }
+
+    private val cocinaYBarra = PrintConfig(
+        printers = listOf(PrinterInfo(id = "pr1", name = "Cocina", connectionType = "NETWORK", address = "192.168.1.50:9100")),
+        stations = listOf(
+            StationInfo(id = "st-cocina", name = "Cocina", printerId = "pr1", isDefault = true, active = true),
+            StationInfo(id = "st-barra", name = "Barra", printerId = "pr1", active = true),
+        ),
+        defaultStationId = "st-cocina",
+        categoryRouting = listOf(CategoryRoute(categoryId = "cat-bebidas", printStationId = "st-barra")),
+    )
+
+    private val platoFuerte = listOf(linea("i1", "Arrachera", course = "Plato fuerte"))
+
+    @Test
+    fun `marchar con la impresora apagada no dice Marchando - avisa y lo guarda para cuando vuelva`() = runTest {
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } answers { fallo(firstArg()) }
+        val pendientes = libreta()
+        val vm = buildVm(items = platoFuerte, comandasPendientes = pendientes)
+        val vistos = mutableListOf<String?>()
+        val mirando = CoroutineScope(Dispatchers.Unconfined).launch { vm.actionMessage.collect { synchronized(vistos) { vistos += it } } }
+
+        vm.marcharCourse("Plato fuerte")
+
+        esperarAviso(vm, "No salió la comanda de: Cocina")
+        assertTrue("tiene que verse como fallo", vm.actionIsError.value)
+        assertEquals(TableOrderViewModel.PISTA_COMANDA_REINTENTO, vm.actionHint.value)
+        mirando.cancel()
+        assertFalse("nunca lo dijo, ni un instante", synchronized(vistos) { vistos.any { it?.contains("Marchando") == true } })
+        assertEquals("Mesa 5 · ¡MARCHAR Plato fuerte!", pendientes.pendientes.value.single().trabajo?.orderType)
+        coVerify(exactly = 6) { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    private fun negrita(texto: String) = com.avoqado.pos.printing.data.model.MARCA_NEGRITA_ENCABEZADO + texto
+
+    private fun reloj(pendientes: ComandasPendientesStore, despachador: ComandaDispatcher) =
+        com.avoqado.pos.printing.data.ReplayDeComandasPendientes(pendientes, despachador)
+
+    /** La caja no sabe qué vio la cocina: cada toque manda el tiempo completo, con su leyenda y su hora. */
+    @Test
+    fun `cada toque manda el tiempo completo, con lo nuevo, y la hoja lo dice con su hora`() = runTest {
+        val hojas = java.util.concurrent.CopyOnWriteArrayList<Pair<String, List<String>>>()
+        val leyendas = java.util.concurrent.CopyOnWriteArrayList<String>()
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } answers {
+            hojas += arg<String>(3) to firstArg<List<TicketPlan>>().flatMap { p -> p.lines.flatMap { it.orderItemIds } }
+            leyendas += arg<List<String>?>(7)!!.single()
+            ok(attempted = 1, printed = 1)
+        }
+        var cuenta = platoFuerte
+        val vm = buildVm(readOrder = { Result.success(OrderDetail(id = "o1", orderNumber = "ORD-1", items = cuenta)) })
+        vm.marcharCourse("Plato fuerte")
+        esperarAviso(vm, "¡Marchando Plato fuerte!")
+
+        cuenta = platoFuerte + linea("i2", "Salmón", course = "Plato fuerte")
+        vm.loadCheck()
+        vm.consumeActionMessage()
+        esperarQueTermine(vm, "Plato fuerte")
+        esperarAviso(vm, "¡Marchando Plato fuerte!")
+
+        val titulo = "Mesa 5 · ¡MARCHAR Plato fuerte!"
+        assertEquals(listOf(titulo to listOf("i1"), titulo to listOf("i1", "i2")), hojas.toList())
+        assertTrue(leyendas.toString(), leyendas.all { it.matches(Regex(negrita("TIEMPO COMPLETO · \\d\\d:\\d\\d"))) })
+    }
+
+    /** Barra no contestó, la cuenta se movió de mesa y llegó una bebida nueva: la hoja completa ocupa el lugar de la pendiente. */
+    @Test
+    fun `otro toque con una estacion pendiente manda todo y el reloj ya no la repite`() = runTest {
+        var barraPrendida = false
+        val enviados = java.util.concurrent.CopyOnWriteArrayList<List<String>>()
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } answers {
+            val planes = firstArg<List<TicketPlan>>()
+            enviados += planes.flatMap { p -> p.lines.flatMap { it.orderItemIds } }
+            if (barraPrendida) ok(attempted = planes.size, printed = planes.size)
+            else fallo(planes.filter { it.stationId == "st-barra" }, "Barra").copy(attempted = planes.size, printed = planes.size - 1)
+        }
+        val bebidas = listOf("i2" to "Limonada", "i3" to "Agua").map { (id, n) -> Product(id = "prod-$id", name = n, categoryId = "cat-bebidas") }
+        var cuenta = listOf(linea("i1", "Arrachera", "Plato fuerte"), linea("i2", "Limonada", "Plato fuerte"))
+        val pendientes = libreta()
+        val despachador = despachadorReal()
+        val vm = buildVm(config = cocinaYBarra, catalogo = bebidas, comandasPendientes = pendientes, despachador = despachador,
+            readOrder = { Result.success(OrderDetail(id = "o1", orderNumber = "ORD-1", items = cuenta)) })
+        vm.marcharCourse("Plato fuerte")
+        esperarAviso(vm, "No salió la comanda de: Barra")
+        assertEquals(1, pendientes.pendientes.value.size)
+
+        cuenta = cuenta + linea("i3", "Agua", "Plato fuerte")
+        vm.loadCheck()
+        tableSession.start(tableSession.current()!!.copy(tableNumber = "8"))
+        barraPrendida = true
+        esperarQueTermine(vm, "Plato fuerte")
+
+        esperarAviso(vm, "¡Marchando Plato fuerte!")
+        assertEquals(listOf("i1", "i2", "i3"), enviados.last().sorted())
+        assertNull("nada que repetir", reloj(pendientes, despachador).intentarAhora())
+        assertTrue(pendientes.vigentes().isEmpty())
+    }
+
+    /** Lo que sale después lo manda el reloj: sólo a la estación que falta y marcado con la hora en que se pidió. */
+    @Test
+    fun `el reloj manda solo la estacion que falta, ATRASADA con su hora, y otro fallo no pierde que es una marcha`() = runTest {
+        var barraPrendida = false
+        val enviados = java.util.concurrent.CopyOnWriteArrayList<Pair<List<String?>, List<String>?>>()
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } answers {
+            val planes = firstArg<List<TicketPlan>>()
+            enviados += planes.map { it.stationId } to arg<List<String>?>(7)
+            if (barraPrendida) ok(attempted = planes.size, printed = planes.size)
+            else fallo(planes.filter { it.stationId == "st-barra" }, "Barra").copy(attempted = planes.size, printed = planes.size - 1)
+        }
+        val pendientes = libreta()
+        val despachador = despachadorReal()
+        val vm = buildVm(
+            items = listOf(linea("i1", "Arrachera", "Plato fuerte"), linea("i2", "Limonada", "Plato fuerte")), config = cocinaYBarra,
+            catalogo = listOf(Product(id = "prod-i2", name = "Limonada", categoryId = "cat-bebidas")),
+            comandasPendientes = pendientes, despachador = despachador,
+        )
+        vm.marcharCourse("Plato fuerte")
+        esperarAviso(vm, "No salió la comanda de: Barra")
+
+        reloj(pendientes, despachador).intentarAhora()
+        assertEquals(setOf("i2|Plato fuerte"), pendientes.vigentes().single().trabajo!!.llavesDeMarcha)
+        barraPrendida = true
+        reloj(pendientes, despachador).intentarAhora()
+
+        val (estaciones, leyenda) = enviados.last()
+        assertEquals(listOf<String?>("st-barra"), estaciones)
+        assertEquals(negrita("TIEMPO COMPLETO"), leyenda!!.first())
+        assertTrue(leyenda.last().contains(Regex("ATRASADA · se pidió a las \\d\\d:\\d\\d")))
+        assertTrue(pendientes.vigentes().isEmpty())
+    }
+
+    /** El reloj y el mesero no imprimen la misma hoja a la vez, en ningún orden. */
+    @Test
+    fun `mientras el reloj imprime la pendiente otro toque espera, y mientras el mesero marcha el reloj espera`() = runTest {
+        var puerta = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var responde = false
+        val llamadas = java.util.concurrent.atomic.AtomicInteger()
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+            llamadas.incrementAndGet()
+            if (responde) puerta.await()
+            fallo(firstArg())
+        }
+        val pendientes = libreta()
+        val despachador = despachadorReal()
+        val vm = buildVm(items = platoFuerte, comandasPendientes = pendientes, despachador = despachador)
+        vm.marcharCourse("Plato fuerte")
+        esperarAviso(vm, "No salió la comanda de: Cocina")
+        responde = true
+
+        llamadas.set(0)
+        val delReloj = CoroutineScope(Dispatchers.Default).launch { reloj(pendientes, despachador).intentarAhora() }
+        while (llamadas.get() == 0) Thread.sleep(5)
+        vm.marcharCourse("Plato fuerte")
+        assertEquals("Plato fuerte ya se está mandando a cocina", vm.actionMessage.value)
+        puerta.complete(Unit)
+        kotlinx.coroutines.runBlocking { delReloj.join() }
+        assertEquals(1, llamadas.get())
+
+        puerta = kotlinx.coroutines.CompletableDeferred()
+        llamadas.set(0)
+        esperarQueTermine(vm, "Plato fuerte")
+        while (llamadas.get() == 0) Thread.sleep(5)
+        assertNull("el reloj no manda la vieja", reloj(pendientes, despachador).intentarAhora())
+        assertEquals(1, llamadas.get())
+        puerta.complete(Unit)
+    }
+
+    private fun hojaDeMarcha(vararg renglones: String) = com.avoqado.pos.printing.data.TrabajoPendiente(
+        planes = listOf(TicketPlan(stationId = "st-barra", unrouted = false, lines = renglones.map {
+            com.avoqado.pos.printing.routing.ConsolidatedLine(orderItemIds = listOf(it), productName = it, quantity = 1, modifiers = emptyList(), notes = null)
+        })),
+        config = cocinaYBarra, orderNumber = "ORD-1", orderType = "Mesa 5", serverName = null, comboNames = emptyMap(), venueId = "venue-1", orderId = "o1",
+        marcha = "Plato fuerte",
+    )
+
+    private fun noSalio(t: com.avoqado.pos.printing.data.TrabajoPendiente) =
+        com.avoqado.pos.printing.data.EstadoDeComanda.NoSalio(listOf("Barra"), "La impresora no respondió.", "ORD-1", trabajo = t)
+
+    /** La app puede morir entre dos escrituras: en disco siempre hay una hoja, la vieja o la nueva. */
+    @Test
+    fun `la hoja nueva ocupa el lugar de la pendiente en una sola escritura`() {
+        val escrituras = mutableListOf<String>()
+        val disco = discoEnMemoria()
+        val pendientes = libreta(object : AlmacenDeTexto by disco {
+            override fun escribir(texto: String): Boolean { escrituras += texto; return disco.escribir(texto) }
+        })
+        pendientes.guardar(noSalio(hojaDeMarcha("i2")))
+        escrituras.clear()
+
+        pendientes.apartar(hojaDeMarcha("i1", "i2"))
+
+        assertEquals(1, escrituras.size)
+        assertEquals(hojaDeMarcha("i1", "i2"), libreta(disco).vigentes().single().trabajo)
+        assertTrue("su aviso ya no se ve: va en camino", pendientes.pendientes.value.isEmpty())
+    }
+
+    /** Negocio sin estaciones: a Barra le falta su hoja de «Plato fuerte» y el mesero vuelve a marchar. @return las hojas que quedan pendientes. */
+    private fun marcharOtraVezSinEstaciones(barraSigueImprimiendo: Boolean, alImprimir: (List<String?>) -> Unit = {}): List<List<String?>> {
+        fun cocina(id: String, auto: Boolean) = com.avoqado.pos.printing.data.model.SavedPrinter(
+            id = id, name = id, connectionType = "wifi", address = "192.168.1.5", roles = listOf("kitchen"), autoPrintKitchenTickets = auto,
+        )
+        every { printerService.getPrinters(PrinterRole.KITCHEN) } returns listOf(cocina("p1", true), cocina("p2", barraSigueImprimiendo))
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } answers {
+            alImprimir(firstArg<List<TicketPlan>>().map { it.stationId })
+            ok(attempted = 1, printed = 1)
+        }
+        val pendientes = libreta()
+        val deBarra = hojaDeMarcha("i1").let { h -> h.copy(config = PrintConfig(), planes = h.planes.map { it.copy(stationId = "impresora:p2") }) }
+        pendientes.guardar(noSalio(deBarra))
+        val vm = buildVm(items = platoFuerte, config = PrintConfig(), comandasPendientes = pendientes)
+        vm.marcharCourse("Plato fuerte")
+        esperarAviso(vm, "¡Marchando Plato fuerte!")
+        return pendientes.vigentes().map { p -> p.trabajo!!.planes.map { it.stationId } }
+    }
+
+    @Test
+    fun `sin estaciones, la hoja nueva ocupa el lugar de la que le faltaba a una impresora`() = runTest {
+        assertEquals(emptyList<List<String?>>(), marcharOtraVezSinEstaciones(barraSigueImprimiendo = true))
+    }
+
+    /** Codex r12 #1: el gerente apagó las comandas de Barra; la hoja nueva no va ahí, así que la que le faltaba no se borra. */
+    @Test
+    fun `sin estaciones, la hoja nueva no borra la de una impresora a la que ya no va`() = runTest {
+        assertEquals(listOf(listOf<String?>("impresora:p2")), marcharOtraVezSinEstaciones(barraSigueImprimiendo = false))
+    }
+
+    /** Codex r13 #2: se decide a qué impresoras va UNA vez; un ajuste entre guardar e imprimir no puede dejar a Barra sin hoja. */
+    @Test
+    fun `sin estaciones, se imprime en las mismas impresoras que se guardaron`() = runTest {
+        val impresos = java.util.concurrent.CopyOnWriteArrayList<List<String?>>()
+        marcharOtraVezSinEstaciones(barraSigueImprimiendo = true) { impresos += it }
+        assertEquals(listOf(listOf<String?>("impresora:p1", "impresora:p2")), impresos)
+    }
+
+    @Test
+    fun `una hoja pendiente con algo que la nueva no trae, o de otro tiempo o estacion, se queda`() {
+        val pendientes = libreta()
+        val movida = hojaDeMarcha("i2", "i9")
+        val postre = hojaDeMarcha("i2").copy(marcha = "Postres")
+        val ronda = hojaDeMarcha("i2").copy(marcha = null)
+        // El producto pasó de Cocina a Barra: la nueva no le lleva nada a Cocina, y Barra podría no tener impresora.
+        val deCocina = hojaDeMarcha("i2").let { it.copy(planes = it.planes.map { p -> p.copy(stationId = "st-cocina") }) }
+        listOf(movida, postre, ronda, deCocina).forEach { pendientes.guardar(noSalio(it)) }
+
+        pendientes.apartar(hojaDeMarcha("i1", "i2"))
+
+        assertEquals(listOf(movida, postre, ronda, deCocina), pendientes.vigentes().map { it.trabajo })
+    }
+
+    /** Cambiaron de sucursal mientras cargaba la configuración: la hoja no se guarda con las estaciones de la otra. */
+    @Test
+    fun `la hoja se arma con las estaciones de su sucursal`() = runTest {
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } answers { fallo(firstArg()) }
+        val pendientes = libreta()
+        val vm = buildVm(items = platoFuerte, config = cocinaYBarra, comandasPendientes = pendientes)
+        every { printConfigRepository.getCurrentConfig() } returns configConEstacion
+
+        vm.marcharCourse("Plato fuerte")
+        esperarAviso(vm, "No salió la comanda de: Cocina")
+
+        assertEquals("st-cocina", pendientes.vigentes().single().trabajo!!.planes.single().stationId)
+    }
+
+    /** Cocina ya recibió la suya y la app se cierra mientras insiste con Barra: al reabrir sólo falta Barra. */
+    @Test
+    fun `si la app muere con Barra pendiente, en disco solo queda Barra - y tocar tras reabrir manda todo sin dejar la vieja`() = runTest {
+        esperaDelReintento = { kotlinx.coroutines.awaitCancellation() }
+        val estaciones = java.util.concurrent.CopyOnWriteArrayList<List<String?>>()
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } answers {
+            val planes = firstArg<List<TicketPlan>>()
+            estaciones += planes.map { it.stationId }
+            if (estaciones.size > 1) ok(attempted = planes.size, printed = planes.size)
+            else fallo(planes.filter { it.stationId == "st-barra" }, "Barra").copy(attempted = planes.size, printed = planes.size - 1)
+        }
+        val disco = discoEnMemoria()
+        val dos = listOf(linea("i1", "Arrachera", "Plato fuerte"), linea("i2", "Limonada", "Plato fuerte"))
+        val bebidas = listOf(Product(id = "prod-i2", name = "Limonada", categoryId = "cat-bebidas"))
+        val vm = buildVm(items = dos, config = cocinaYBarra, catalogo = bebidas, comandasPendientes = libreta(disco))
+        vm.marcharCourse("Plato fuerte")
+        esperarAviso(vm, "Todavía no sale la comanda de: Barra")
+
+        val alReabrir = libreta(disco)
+        assertEquals(listOf<String?>("st-barra"), alReabrir.vigentes().single().trabajo!!.planes.map { it.stationId })
+
+        val otra = buildVm(items = dos, config = cocinaYBarra, catalogo = bebidas, comandasPendientes = alReabrir)
+        otra.marcharCourse("Plato fuerte")
+        esperarAviso(otra, "¡Marchando Plato fuerte!")
+        assertEquals(setOf<String?>("st-cocina", "st-barra"), estaciones.last().toSet())
+        assertTrue("el reloj ya no manda la vieja", alReabrir.vigentes().isEmpty())
+    }
+
+    @Test
+    fun `un ajuste de hora hacia atras no borra la hoja que se esta imprimiendo`() = runTest {
+        val disco = discoEnMemoria()
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers { kotlinx.coroutines.awaitCancellation() }
+        val pendientes = libreta(disco)
+        buildVm(items = platoFuerte, comandasPendientes = pendientes).marcharCourse("Plato fuerte")
+        coVerify(timeout = 5_000, exactly = 1) { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) }
+
+        pendientes.vigentes(System.currentTimeMillis() - 60 * 60_000)
+
+        assertEquals("sigue en disco", 1, libreta(disco).vigentes().size)
+    }
+
+    @Test
+    fun `una hoja que se rinde con el reloj atrasado sigue pendiente`() {
+        val config = cocinaYBarra
+        val trabajo = com.avoqado.pos.printing.data.TrabajoPendiente(
+            planes = listOf(TicketPlan(stationId = "st-cocina", unrouted = false, lines = emptyList())),
+            config = config, orderNumber = "ORD-1", orderType = "Mesa 5", serverName = null, comboNames = emptyMap(), venueId = "venue-1", orderId = "o1",
+        )
+        val pendientes = libreta()
+        val hora = System.currentTimeMillis()
+        pendientes.apartar(trabajo, ahora = hora)
+        val atrasado = hora - 60 * 60_000
+        pendientes.reemplazar(trabajo, com.avoqado.pos.printing.data.EstadoDeComanda.NoSalio(listOf("Cocina"), "La impresora no respondió.", "ORD-1", trabajo = trabajo), ahora = atrasado)
+
+        assertEquals(1, pendientes.vigentes(atrasado + 60_000).size)
+    }
+
+    /** La app se cierra mientras insiste: la hoja ya estaba en disco y al reabrir el reloj la saca. */
+    @Test
+    fun `la hoja se apunta antes de imprimir y sobrevive a que la app muera, sin que el reloj la tome mientras`() = runTest {
+        val puerta = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val disco = discoEnMemoria()
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers { puerta.await(); ok(attempted = 1, printed = 1) }
+        val pendientes = libreta(disco)
+        val vm = buildVm(items = platoFuerte, comandasPendientes = pendientes)
+
+        vm.marcharCourse("Plato fuerte")
+        coVerify(timeout = 5_000, exactly = 1) { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) }
+
+        assertTrue("en esta app todavía va en camino: ni aviso ni reloj", pendientes.vigentes().isEmpty())
+        assertEquals("Mesa 5 · ¡MARCHAR Plato fuerte!", libreta(disco).vigentes().single().trabajo?.orderType)
+
+        puerta.complete(Unit)
+        esperarAviso(vm, "¡Marchando Plato fuerte!")
+        assertTrue("ya salió: al reabrir no se repite", libreta(disco).vigentes().isEmpty())
+    }
+
+    @Test
+    fun `marchar a dos estaciones y falla una - se dice cual falto y no se reimprime la que salio`() = runTest {
+        val enviados = java.util.concurrent.CopyOnWriteArrayList<List<String?>>()
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } answers {
+            val planes = firstArg<List<TicketPlan>>()
+            enviados += planes.map { it.stationId }
+            fallo(planes.filter { it.stationId == "st-barra" }, "Barra").copy(attempted = planes.size, printed = planes.size - 1)
+        }
+        val vm = buildVm(
+            items = listOf(linea("i1", "Arrachera", "Plato fuerte"), linea("i2", "Limonada", "Plato fuerte")),
+            config = cocinaYBarra,
+            catalogo = listOf(Product(id = "prod-i2", name = "Limonada", categoryId = "cat-bebidas")),
+        )
+
+        vm.marcharCourse("Plato fuerte")
+
+        esperarAviso(vm, "No salió la comanda de: Barra")
+        assertTrue(vm.actionIsError.value)
+        assertEquals(setOf("st-cocina", "st-barra"), enviados.first().toSet())
+        assertEquals("insistió los 6 intentos", 6, enviados.size)
+        assertTrue("la cocina ya tiene su papel: sólo se insiste con Barra", enviados.drop(1).all { it == listOf("st-barra") })
+    }
+
+    @Test
+    fun `mientras insiste lo dice, otro toque no manda otro papel, y al salir dice Marchando`() = runTest {
+        val puerta = kotlinx.coroutines.CompletableDeferred<Unit>()
+        esperaDelReintento = { puerta.await() }
+        val llamadas = java.util.concurrent.atomic.AtomicInteger()
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } answers {
+            if (llamadas.incrementAndGet() == 1) fallo(firstArg()) else ok(attempted = 1, printed = 1)
+        }
+        val vm = buildVm(items = platoFuerte)
+
+        vm.marcharCourse("Plato fuerte")
+        esperarAviso(vm, "Todavía no sale la comanda de: Cocina")
+        assertTrue("no es un éxito", vm.actionIsError.value)
+
+        vm.consumeActionMessage()
+        vm.marcharCourse("Plato fuerte")
+        assertEquals("Plato fuerte ya se está mandando a cocina", vm.actionMessage.value)
+
+        puerta.complete(Unit)
+        esperarAviso(vm, "¡Marchando Plato fuerte!")
+        assertFalse(vm.actionIsError.value)
+        assertEquals("un papel: el intento fallido y el bueno", 2, llamadas.get())
+    }
+
+    /** El mesero toca «¡MARCHAR!» y regresa al plano: el papel sigue su camino y, si no sale, queda guardado. */
+    @Test
+    fun `cerrar la mesa no cancela el marchar`() = runTest {
+        val puerta = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val enLaImpresora = kotlinx.coroutines.CompletableDeferred<Unit>()
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+            enLaImpresora.complete(Unit)
+            puerta.await()
+            fallo(firstArg())
+        }
+        val pendientes = libreta()
+        val despachador = despachadorReal()
+        val vm = buildVm(items = platoFuerte, comandasPendientes = pendientes, despachador = despachador)
+
+        vm.marcharCourse("Plato fuerte")
+        vm.viewModelScope.cancel()
+        // hz:8d44b903:D1: el segundo buildVm vuelve a armar los simulados que el despacho lee en otro hilo, y MockK truena si se
+        // arma uno mientras otro hilo lo usa («Bad recording sequence»): el despacho caía y soltaba su turno antes de tiempo.
+        val limiteDeEntrada = System.currentTimeMillis() + 5_000
+        while (!enLaImpresora.isCompleted && System.currentTimeMillis() < limiteDeEntrada) Thread.sleep(5)
+        assertTrue("el primer papel ya está en la impresora", enLaImpresora.isCompleted)
+        // Vuelve a entrar a la mesa (otra pantalla) y toca otra vez: el primero sigue en camino.
+        val otraVez = buildVm(items = platoFuerte, comandasPendientes = pendientes, despachador = despachador)
+        otraVez.marcharCourse("Plato fuerte")
+        assertEquals("Plato fuerte ya se está mandando a cocina", otraVez.actionMessage.value)
+        puerta.complete(Unit)
+
+        val limite = System.currentTimeMillis() + 5_000
+        while (pendientes.pendientes.value.isEmpty() && System.currentTimeMillis() < limite) Thread.sleep(5)
+        assertEquals("Mesa 5 · ¡MARCHAR Plato fuerte!", pendientes.pendientes.value.single().trabajo?.orderType)
+    }
+
+    @Test
+    fun `una cuenta en camino no detiene el marchar de otra cuenta de la mesa`() = runTest {
+        val puerta = kotlinx.coroutines.CompletableDeferred<Unit>()
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers { puerta.await(); ok(attempted = 1, printed = 1) }
+        var cuenta = OrderDetail(id = "o1", orderNumber = "ORD-1", items = platoFuerte)
+        val vm = buildVm(readOrder = { Result.success(cuenta) })
+        vm.marcharCourse("Plato fuerte")
+
+        cuenta = OrderDetail(id = "o2", orderNumber = "ORD-2", items = listOf(linea("i7", "Salmón", "Plato fuerte")))
+        tableSession.start(tableSession.current()!!.copy(orderId = "o2", orderNumber = "ORD-2"))
+        vm.loadCheck()
+        vm.marcharCourse("Plato fuerte")
+        puerta.complete(Unit)
+
+        coVerify(timeout = 5_000, exactly = 2) { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    /** Con internet lento la otra cuenta tarda en cargar: sus productos no pueden ser todavía los de la anterior. */
+    @Test
+    fun `al cambiar de cuenta no se marchan los platos de la anterior con el folio nuevo`() = runTest {
+        var cargas = 0
+        val vm = buildVm(readOrder = {
+            if (cargas++ > 0) kotlinx.coroutines.awaitCancellation()
+            Result.success(OrderDetail(id = "o1", orderNumber = "ORD-1", items = platoFuerte))
+        })
+        assertNotNull("la primera cuenta ya cargó", vm.check.value)
+
+        assertNotNull(vm.switchToCheck(OpenCheckSummary(id = "o2", orderNumber = "ORD-2")))
+        vm.marcharCourse("Plato fuerte")
+
+        assertEquals("No hay productos en ese tiempo", vm.actionMessage.value)
+        coVerify(exactly = 0) { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `el Marchando de una cuenta no sale encima de otra cuenta`() = runTest {
+        val puerta = kotlinx.coroutines.CompletableDeferred<Unit>()
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers { puerta.await(); ok(attempted = 1, printed = 1) }
+        val pendientes = libreta()
+        val vm = buildVm(items = platoFuerte, comandasPendientes = pendientes)
+        vm.marcharCourse("Plato fuerte")
+
+        tableSession.start(tableSession.current()!!.copy(orderId = "o2", orderNumber = "ORD-2"))
+        puerta.complete(Unit)
+        val limite = System.currentTimeMillis() + 5_000
+        while (pendientes.tomarMarcha(setOf("i1|Plato fuerte")) == null && System.currentTimeMillis() < limite) Thread.sleep(5)
+        Thread.sleep(200) // el aviso, si saliera, sale justo después de soltar el turno
+
+        assertNull(vm.actionMessage.value)
+    }
+
+    @Test
+    fun `marchar sin ninguna impresora de cocina dice que no hay`() = runTest {
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } answers {
+            ComandaPrinter.Result(attempted = 1, printed = 0, skippedNoPrinter = 1, lastError = null, skippedStations = listOf("SIN ESTACIÓN"), skippedPlans = firstArg())
+        }
+        every { printerService.savedPrinters } returns MutableStateFlow(emptyList())
+        val vm = buildVm(items = platoFuerte, config = PrintConfig(), defaultKitchenPrinter = null)
+
+        vm.marcharCourse("Plato fuerte")
+
+        esperarAviso(vm, "No hay ninguna impresora de cocina configurada")
+        assertTrue(vm.actionIsError.value)
+    }
+
+    // MARK: - hz:ffa5d034:D4 · «¡MARCHAR!» también lo que sigue «Por sincronizar» (sin internet)
+
+    private val postres = ServiceCourseSnapshot("desserts", "Postres", "STANDARD")
+
+    /** Un platillo de una ronda mandada sin internet (su id es el del carrito, no el del SERVIDOR). */
+    private fun enCola(id: String, nombre: String, tiempo: ServiceCourseSnapshot? = postres) =
+        PendingLine(CartItem(id = id, type = CartItemType.ProductItem("prod-$id"), name = nombre, unitPrice = 8000, serviceCourse = tiempo), null)
+
+    /** Los mismos platillos cuando la ronda ya llegó: id del SERVIDOR y la llave de la ronda. */
+    private fun yaEnLaCuenta(id: String, nombre: String, llave: String) = linea(id, nombre, "Postres").copy(externalId = llave)
+
+    /** Cada hoja que pidió la impresora: folio, título y platillos. */
+    private fun hojasImpresas(responder: (List<TicketPlan>) -> ComandaPrinter.Result = { ok(1, 1) }): List<Triple<String, String, List<String>>> {
+        val hojas = java.util.concurrent.CopyOnWriteArrayList<Triple<String, String, List<String>>>()
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } answers {
+            val planes = firstArg<List<TicketPlan>>()
+            hojas += Triple(arg(2), arg(3), planes.flatMap { p -> p.lines.map { "${it.quantity} ${it.productName}" } })
+            responder(planes)
+        }
+        return hojas
+    }
+
+    /** Mesa abierta sin internet: la hoja lleva el folio de la ronda y el platillo completo, a la estación de su categoría. */
+    @Test
+    fun `sin internet se marcha lo que sigue por sincronizar, igual que salio en su ronda`() = runTest {
+        val planes = java.util.concurrent.CopyOnWriteArrayList<TicketPlan>()
+        val hojas = hojasImpresas { planes += it; ok(1, 1) }
+        val flan = enCola("c1", "Flan").let { it.copy(item = it.item.copy(quantity = 2, itemNote = "sin nuez",
+            selectedModifiers = listOf(SelectedModifier("", "", "m1", "Cajeta", 0, note = "aparte")))) }
+        val vm = buildVm(rondas = mapOf("r1" to listOf(flan, enCola("c2", "Limonada"), enCola("c3", "Sopa", null))), provisional = true,
+            config = cocinaYBarra, catalogo = listOf(Product(id = "prod-c2", name = "Limonada", categoryId = "cat-bebidas")))
+
+        vm.marcharCourse("Postres")
+
+        esperarAviso(vm, "¡Marchando Postres!")
+        assertEquals(listOf(Triple("LOCAL-001", "Mesa 5 · ¡MARCHAR Postres!", listOf("2 Flan", "1 Limonada"))),
+            hojas.map { it.copy(third = it.third.sortedDescending()) })
+        assertEquals(setOf("st-cocina" to "Flan", "st-barra" to "Limonada"), planes.flatMap { p -> p.lines.map { p.stationId to it.productName } }.toSet())
+        val renglon = planes.flatMap { it.lines }.single { it.productName == "Flan" }
+        assertEquals("sin nuez", renglon.notes)
+        assertEquals(com.avoqado.pos.tables.data.renglonDeCocinaDeRonda(flan).modifiers, renglon.modifiers)
+    }
+
+    /** Las piezas de un combo salen bajo el nombre del combo, como en su ronda. */
+    @Test
+    fun `el combo por sincronizar conserva su nombre en la hoja de marchar`() = runTest {
+        hojasImpresas()
+        val pieza = enCola("c1", "Flan").let { it.copy(item = it.item.copy(promotionInstanceId = "i1", promotionGroupId = "g1", promotionName = "Menú del día")) }
+        val vm = buildVm(rondas = mapOf("r1" to listOf(pieza)), provisional = true)
+
+        vm.marcharCourse("Postres")
+        esperarAviso(vm, "¡Marchando Postres!")
+
+        coVerify { comandaPrinter.printComandas(any(), any(), any(), any(), any(), match { it.values.toSet() == setOf("Menú del día") }, any(), any()) }
+    }
+
+    @Test
+    fun `lo marchado en la cola que ya sincronizo se puede volver a marchar, completo`() = runTest {
+        val hojas = hojasImpresas()
+        val disco = discoEnMemoria()
+        val vm = buildVm(rondas = mapOf("r1" to listOf(enCola("c1", "Flan"))), provisional = true, comandasPendientes = libreta(disco))
+        vm.marcharCourse("Postres")
+        esperarAviso(vm, "¡Marchando Postres!")
+
+        val despues = buildVm(items = listOf(yaEnLaCuenta("srv-1", "Flan", "sync:r1:0")), comandasPendientes = libreta(disco))
+        esperarQueTermine(despues, "Postres")
+
+        esperarAviso(despues, "¡Marchando Postres!")
+        assertEquals(List(2) { "Mesa 5 · ¡MARCHAR Postres!" to listOf("1 Flan") }, hojas.map { it.second to it.third })
+    }
+
+    /** La hoja que no salió sin internet es la misma cuando el platillo ya trae el id del SERVIDOR: no sale otra junto a la pendiente. */
+    @Test
+    fun `lo que no salio en la cola se vuelve a mandar una sola vez aunque ya haya sincronizado`() = runTest {
+        var prendida = false
+        hojasImpresas { if (prendida) ok(1, 1) else fallo(it) }
+        val pendientes = libreta()
+        val vm = buildVm(rondas = mapOf("r1" to listOf(enCola("c1", "Flan"))), provisional = true, comandasPendientes = pendientes)
+        vm.marcharCourse("Postres")
+        esperarAviso(vm, "No salió la comanda de: Cocina")
+
+        prendida = true
+        val despues = buildVm(items = listOf(yaEnLaCuenta("srv-1", "Flan", "sync:r1:0")), comandasPendientes = pendientes)
+        esperarQueTermine(despues, "Postres")
+
+        esperarAviso(despues, "¡Marchando Postres!")
+        assertTrue("no queda otra hoja para el reloj", pendientes.pendientes.value.isEmpty())
+    }
+
+    /** La mesa se sincroniza mientras la hoja va en camino: la cuenta estrena id, pero sigue siendo la misma. */
+    @Test
+    fun `si la mesa sincroniza con la hoja en camino, otro toque no manda otra`() = runTest {
+        val puerta = kotlinx.coroutines.CompletableDeferred<Unit>()
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers { puerta.await(); ok(1, 1) }
+        val vm = buildVm(rondas = mapOf("r1" to listOf(enCola("c1", "Flan"))), provisional = true)
+        vm.marcharCourse("Postres")
+
+        tableSession.promoteProvisional("local-1", "o1", "ORD-1", 2)
+        vm.marcharCourse("Postres")
+
+        assertEquals("Postres ya se está mandando a cocina", vm.actionMessage.value)
+        puerta.complete(Unit)
+    }
+
+    /** La cuenta ya trae una parte de la ronda y la cola todavía la tiene completa: cada platillo sale una vez. */
+    @Test
+    fun `un platillo que esta en la cuenta y en la cola sale una sola vez`() = runTest {
+        val hojas = hojasImpresas()
+        val vm = buildVm(items = listOf(yaEnLaCuenta("srv-1", "Flan", "sync:r1:0")),
+            rondas = mapOf("r1" to listOf(enCola("c1", "Flan"), enCola("c2", "Pay"))))
+        assertEquals("la ronda incompleta sigue en la cola", 2, vm.queued.value.size)
+
+        vm.marcharCourse("Postres")
+
+        esperarAviso(vm, "¡Marchando Postres!")
+        assertEquals(listOf("1 Flan", "1 Pay"), hojas.single().third.sorted())
+        assertEquals(1, vm.porSincronizarDelTiempo("Postres").size)
+    }
+
+    private fun noSeMarcha(vm: TableOrderViewModel) {
+        vm.marcharCourse("Postres")
+        assertEquals("No hay productos en ese tiempo", vm.actionMessage.value)
+        coVerify(exactly = 0) { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `una ronda rechazada por el servidor no se marcha`() = runTest {
+        noSeMarcha(buildVm(rondas = mapOf("r1" to listOf(enCola("c1", "Flan"))), estadoDeRondas = "REJECTED", provisional = true))
+    }
+
+    /** Otra caja lo anuló: el SERVIDOR confirmó la ronda y la cuenta recién leída ya no lo trae. */
+    @Test
+    fun `lo confirmado que la cuenta al dia ya no trae no se marcha`() = runTest {
+        noSeMarcha(buildVm(items = listOf(linea("i1", "Taco")), rondas = mapOf("r1" to listOf(enCola("c1", "Flan"))), estadoDeRondas = "ACKED"))
+    }
+
+    /** La cuenta ya se leyó sin ese platillo; releerla (o perder el internet a media lectura) no lo revive. */
+    @Test
+    fun `lo anulado que la cuenta ya no trajo no revive mientras se vuelve a leer`() = runTest {
+        var lecturas = 0
+        val vm = buildVm(rondas = mapOf("r1" to listOf(enCola("c1", "Flan"))), estadoDeRondas = "ACKED", readOrder = {
+            if (lecturas++ > 0) kotlinx.coroutines.awaitCancellation()
+            Result.success(OrderDetail(id = "o1", orderNumber = "ORD-1", items = listOf(linea("i1", "Taco"))))
+        })
+        vm.loadCheck()
+        // hz:cf2c4372:D1: al reabrir con una ronda ya confirmada se pide una lectura más; lo que importa es que hay una en camino.
+        assertTrue("se está releyendo", lecturas >= 2)
+        noSeMarcha(vm)
+
+        // Sale al plano y reabre la mesa: el borrador todavía trae el platillo y la lectura sigue en camino.
+        noSeMarcha(buildVm(rondas = mapOf("r1" to listOf(enCola("c1", "Flan"))), estadoDeRondas = "ACKED",
+            readOrder = { kotlinx.coroutines.awaitCancellation() }))
+    }
+
+    @Test
+    fun `lo que falta por enviar a cocina no se marcha`() = runTest {
+        val vm = buildVm(provisional = true)
+        vm.selectCourse("Postres")
+        vm.addProductWithModifiers(Product(id = "p-flan", name = "Flan", priceValue = 80.0), 1, emptyList(), null)
+        assertEquals(1, vm.pending.value.size)
+        noSeMarcha(vm)
+    }
+
+    /** Ésos se liberan por producto en «Ver preparación y liberar». */
+    @Test
+    fun `los tiempos con preparacion por producto no salen por este camino`() = runTest {
+        noSeMarcha(buildVm(rondas = mapOf("r1" to listOf(enCola("c1", "Flan", postres.copy(preparationVersion = 1)))), provisional = true))
+    }
+
+    /** hz:f9598584:D1: mandado sin internet, ese tiempo se libera por producto igual que si ya hubiera sincronizado. */
+    @Test
+    fun `un tiempo por sincronizar con preparacion por producto se libera por producto, se cuenta y se repite`() = runTest {
+        val porProducto = postres.copy(preparationVersion = 1)
+        val vm = buildVm(rondas = mapOf("r1" to listOf(enCola("c1", "Flan", porProducto))), provisional = true)
+
+        assertTrue(vm.seLiberaPorProducto("Postres"))
+        assertFalse("otro tiempo", vm.seLiberaPorProducto(null))
+        assertEquals(1, vm.porSincronizarDelTiempo("Postres").size)
+        vm.repeatCourse("Postres")
+        assertEquals("1 producto repetido en Postres", vm.actionMessage.value)
+        assertEquals(porProducto, vm.pending.value.single().item.serviceCourse)
+    }
+
+    /** Codex r1 #2: el platillo de antes no sale en la hoja de liberar; sin su «¡MARCHAR!» no había cómo pedirlo. */
+    @Test
+    fun `en un tiempo mezclado lo que no se libera por producto conserva su MARCHAR`() = runTest {
+        val porProducto = postres.copy(preparationVersion = 1)
+        val vm = buildVm(rondas = mapOf("r1" to listOf(enCola("c1", "Flan")), "r2" to listOf(enCola("c2", "Pastel", porProducto))), provisional = true)
+        assertTrue(vm.seLiberaPorProducto("Postres"))
+        assertTrue(vm.hayPorMarchar("Postres"))
+        assertFalse(buildVm(rondas = mapOf("r1" to listOf(enCola("c1", "Pastel", porProducto))), provisional = true).hayPorMarchar("Postres"))
+    }
+
+    @Test
+    fun `un tiempo sin preparacion por producto o de una ronda rechazada no se libera por producto`() = runTest {
+        assertFalse(buildVm(rondas = mapOf("r1" to listOf(enCola("c1", "Flan"))), provisional = true).seLiberaPorProducto("Postres"))
+        assertFalse(buildVm(rondas = mapOf("r1" to listOf(enCola("c1", "Flan", postres.copy(preparationVersion = 1)))),
+            estadoDeRondas = "REJECTED", provisional = true).seLiberaPorProducto("Postres"))
+    }
+
+    /** El borrador de la otra cuenta no se pudo leer: en memoria siguen los platillos de la anterior. */
+    @Test
+    fun `lo por sincronizar de una cuenta no se marcha con el folio de otra`() = runTest {
+        val borradores = borradoresNuevos()
+        val vm = buildVm(rondas = mapOf("r1" to listOf(enCola("c1", "Flan"))), provisional = true, borradores = borradores)
+        tableSession.start(tableSession.current()!!.copy(tableId = "t2", tableNumber = "8", orderId = "local-2", localOrderId = "local-2", orderNumber = "LOCAL-002"))
+        assertEquals("siguen en memoria", 1, vm.queued.value.size)
+        noSeMarcha(vm)
+    }
+
+    /**
+     * hz:6e59ff68:D3: la ronda de A se confirmó y el MESERO cambió a la cuenta B antes de que A se releyera. Leer B no dice nada de lo
+     * que A trae: al volver a A sin internet, el Flan sigue «Por sincronizar» y se marcha.
+     */
+    @Test
+    fun `leer otra cuenta no saca de marchar lo por sincronizar de esta`() = runTest {
+        hojasImpresas()
+        var leer: suspend () -> Result<OrderDetail> = { kotlinx.coroutines.awaitCancellation() }
+        val vm = buildVm(rondas = mapOf("r1" to listOf(enCola("c1", "Flan"))), estadoDeRondas = "ACKED", readOrder = { leer() })
+        val cuentaA = tableSession.current()!!
+
+        leer = { Result.success(OrderDetail(id = "o2", orderNumber = "ORD-2", items = listOf(linea("i2", "Agua")))) }
+        tableSession.start(cuentaA.copy(orderId = "o2", orderNumber = "ORD-2"))
+        vm.loadCheck()
+
+        leer = { Result.failure(java.io.IOException("sin internet")) }
+        tableSession.start(cuentaA)
+        vm.loadCheck()
+
+        assertEquals(1, vm.porSincronizarDelTiempo("Postres").size)
+        vm.marcharCourse("Postres")
+        esperarAviso(vm, "¡Marchando Postres!")
+    }
+
+    @Test
+    fun `repetir un tiempo por sincronizar lo deja por enviar, sin la cortesia`() = runTest {
+        val regalado = enCola("c1", "Flan").let { it.copy(item = it.item.copy(quantity = 2, itemNote = "sin nuez", isCortesia = true, cortesiaReason = "Cumpleaños",
+            selectedModifiers = listOf(SelectedModifier("", "", "m1", "Cajeta", 500, note = "aparte")))) }
+        val vm = buildVm(rondas = mapOf("r1" to listOf(regalado)), provisional = true)
+
+        vm.repeatCourse("Postres")
+
+        assertEquals("2 productos repetidos en Postres", vm.actionMessage.value)
+        val copia = vm.pending.value.single().item
+        assertEquals(listOf("Flan", 2, 8000, "sin nuez", "m1", 500, "aparte", postres), listOf(copia.name, copia.quantity, copia.unitPrice, copia.itemNote,
+            copia.selectedModifiers.single().modifierId, copia.selectedModifiers.single().priceInCents, copia.selectedModifiers.single().note, copia.serviceCourse))
+        assertFalse(copia.isCortesia)
+        assertTrue("es otro renglón", copia.id != "c1")
+    }
+
+    @Test
+    fun `repetir un combo por sincronizar pide elegirlo desde Combos`() = runTest {
+        val pieza = enCola("c1", "Flan").let { it.copy(item = it.item.copy(promotionInstanceId = "i1", promotionGroupId = "g1", promotionName = "Menú del día")) }
+        val vm = buildVm(rondas = mapOf("r1" to listOf(pieza)), provisional = true)
+
+        vm.repeatCourse("Postres")
+
+        assertTrue(vm.actionMessage.value.orEmpty().startsWith("Este tiempo incluye un combo"))
+        assertTrue(vm.pending.value.isEmpty())
+    }
+
+    // MARK: - Por kilo (hz:a9657299:D1)
+
+    /** Dos arracheras de distinto peso y dos del mismo: cocina tiene que saber cuánto servir de cada una. */
+    private val porKilo = listOf(0.850, 0.500, 0.850).mapIndexed { i, kg ->
+        linea("k$i", "Arrachera", "Postres").copy(productId = "arrachera", weightQuantity = kg)
+    }
+
+    @Test
+    fun `P1 reimprimir dice los kilos y no junta pesos distintos`() = runTest {
+        val hojas = hojasImpresas()
+        buildVm(items = porKilo).reprintComandas()
+        assertEquals(listOf("2 Arrachera (0.850 kg)", "1 Arrachera (0.500 kg)"), hojas.single().third)
+    }
+
+    @Test
+    fun `P1 marchar dice los kilos de lo que ya esta en la cuenta y de lo que sigue por sincronizar`() = runTest {
+        val hojas = hojasImpresas()
+        val pesada = enCola("c1", "Arrachera").let { it.copy(item = it.item.copy(weightKg = 0.320)) }
+        val vm = buildVm(items = porKilo.take(2), rondas = mapOf("r1" to listOf(pesada)))
+        vm.marcharCourse("Postres")
+        esperarAviso(vm, "¡Marchando Postres!")
+        assertEquals(listOf("1 Arrachera (0.850 kg)", "1 Arrachera (0.500 kg)", "1 Arrachera (0.320 kg)"), hojas.single().third)
     }
 
     // MARK: - Nada que reimprimir
@@ -497,15 +1341,15 @@ class TableOrderReprintComandasTest {
         val vm = buildVm(items = listOf(OrderDetailItem(id = "i1", productId = null, productName = "Varios")))
         vm.reprintComandas()
 
-        assertEquals("No hay artículos enviados para reimprimir", vm.actionMessage.value)
-        coVerify(exactly = 0) { comandaPrinter.printComandas(any(), any(), any(), any(), any()) }
+        assertEquals("No hay productos enviados para reimprimir", vm.actionMessage.value)
+        coVerify(exactly = 0) { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
     // MARK: - El spinner no se queda prendido
 
     @Test
     fun `isReprinting vuelve a false aunque no se imprima nada`() = runTest {
-        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } returns
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } returns
             ComandaPrinter.Result(attempted = 1, printed = 0, skippedNoPrinter = 0, lastError = errorRealDeLaT3)
 
         val vm = buildVm()
@@ -623,7 +1467,7 @@ class TableOrderReprintComandasTest {
         vm.printPreBill()
 
         assertTrue(
-            "la pre-cuenta debe marcar el artículo como cortesía, igual que la del iPad para la misma cuenta",
+            "la pre-cuenta debe marcar el producto como cortesía, igual que la del iPad para la misma cuenta",
             impreso.captured.items.single().isCortesia,
         )
     }
@@ -802,7 +1646,7 @@ class TableOrderReprintComandasTest {
         panel.printPreBill()
         assertTrue(receipt.isCaptured)
         val text = PreCuentaProducto4Fixtures.text(receipt.captured, listOf(com.avoqado.pos.printing.receiptlayout.ReceiptBlock.OrderInfo(showOrderType = false)))
-        assertTrue(text.contains("PRE-CUENTA"))
+        assertTrue(text.contains("PRECUENTA"))
         assertTrue(text.contains("NO ACREDITA PAGO"))
     }
 
@@ -811,7 +1655,7 @@ class TableOrderReprintComandasTest {
         panel.printPreBill()
         assertTrue(receipt.isCaptured)
         val text = PreCuentaProducto4Fixtures.text(receipt.captured, emptyList())
-        assertTrue(text.contains("PRE-CUENTA"))
+        assertTrue(text.contains("PRECUENTA"))
         assertTrue(text.contains("NO ACREDITA PAGO"))
     }
 

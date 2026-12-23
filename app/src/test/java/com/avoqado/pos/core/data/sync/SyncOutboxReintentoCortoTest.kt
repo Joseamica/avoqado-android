@@ -37,10 +37,15 @@ class SyncOutboxReintentoCortoTest {
     init { vincularCallFixtureQ16(api) }
     private var marca = SyncIntentEntity("listo-1", "v1", "staff", 1, SyncIntentTypes.KDS_ITEM_PROGRESS, """{"externalId":"sync:r:0"}""", createdAt = 1)
 
-    private fun subject(): SyncOutbox {
-        val connectivity = mockk<ConnectivityMonitor>()
+    /** hz:fa9f0001:D3: el token sigue ligado a la sucursal anterior (cambio de sucursal cuya liga no salió). */
+    private var porLigar = false
+
+    private val connectivity = mockk<ConnectivityMonitor>()
+
+    private fun subject(bandera: Boolean = true): SyncOutbox {
         every { connectivity.isConnected } returns MutableStateFlow(true)
-        every { connectivity.isServerReachable } returns MutableStateFlow(true)
+        every { connectivity.isServerReachable } returns MutableStateFlow(bandera)
+        coEvery { dao.pendingFifo("v1", any()) } answers { if (marca.status == "PENDING") listOf(marca) else emptyList() }
         val drawer = mockk<CashDrawerRepository>()
         coEvery { drawer.sincronizarCajonPrimero() } returns true
         val prefs = mockk<SharedPreferences>(relaxed = true)
@@ -50,11 +55,12 @@ class SyncOutboxReintentoCortoTest {
         val storage = mockk<SecureStorage>(relaxed = true)
         every { storage.venueId } returns "v1"
         every { storage.isLoggedIn } returns true
+        every { storage.sucursalPorLigar() } answers { porLigar }
         val cached = mockk<CachedPayloadDao>()
         coEvery { cached.get("preparation_capabilities:v1") } returns
             CachedPayloadEntity("preparation_capabilities:v1", "v1", """{"version":1,"enabled":true,"replayLaneVersion":1}""", 1)
-        coEvery { dao.pendingFifoLane("v1", false, any()) } returns emptyList()
-        coEvery { dao.pendingFifoLane("v1", true, any()) } answers { if (marca.status == "PENDING") listOf(marca) else emptyList() }
+        coEvery { dao.pendingFifoLane("v1", false, any(), any()) } returns emptyList()
+        coEvery { dao.pendingFifoLane("v1", true, any(), any()) } answers { if (marca.status == "PENDING") listOf(marca) else emptyList() }
         coEvery { dao.resolve(any(), any(), any(), any(), any()) } answers { marca = marca.copy(status = arg(1)); Unit }
         return SyncOutbox(dao, api, connectivity, storage, drawer, context, cached).also {
             SyncOutbox::class.java.getDeclaredField("activeVenueId").apply { isAccessible = true }.set(it, "v1")
@@ -79,6 +85,49 @@ class SyncOutboxReintentoCortoTest {
             advanceTimeBy(60_000); runCurrent()
             coVerify(exactly = 2) { api.syncIntents("v1", any(), any()) }
             assertEquals("ACKED", marca.status)
+        } finally { cola.stop() }
+    }
+
+    /**
+     * hz:fa9f0001:D3, dirección A: tras cambiar de sucursal con el SERVIDOR mudo, `sync/intents` no sale con el token de la anterior
+     * (respondería 403 en bucle). La cola intenta ligarlo; si no sale, la marca se queda pendiente y el reintento corto vuelve a probar.
+     */
+    @Test fun `con el token en la sucursal anterior Mesas no manda, reintenta ligarlo y manda en cuanto queda ligado`() = runTest {
+        val cola = subject()
+        cola.usarContextoDeSincronizacion(StandardTestDispatcher(testScheduler))
+        porLigar = true
+        var intentos = 0
+        cola.ligarLaSucursal = { intentos++; (intentos >= 2).also { if (it) porLigar = false } }
+        coEvery { api.syncIntents("v1", any(), any()) } returns SyncIntentsResponse(data = listOf(SyncAck("listo-1", "ACKED")))
+        try {
+            cola.replayNow("v1")
+            coVerify(exactly = 0) { api.syncIntents(any(), any(), any()) }
+            assertEquals("PENDING", marca.status)
+
+            advanceTimeBy(60_000); runCurrent()
+            assertEquals(2, intentos)
+            coVerify(exactly = 1) { api.syncIntents("v1", any(), any()) }
+            assertEquals("ACKED", marca.status)
+        } finally { cola.stop() }
+    }
+
+    /** hz:83064746:D4 (Codex r2 #2): el 500 constante de otra cola deja la bandera apagada; si la salud contesta, lo de Mesas sale igual. */
+    @Test fun `D4 con la bandera apagada por otra cola Mesas pregunta la salud y manda`() = runTest {
+        val cola = subject(bandera = false)
+        cola.usarContextoDeSincronizacion(StandardTestDispatcher(testScheduler))
+        coEvery { api.syncIntents("v1", any(), any()) } returns SyncIntentsResponse(data = listOf(SyncAck("listo-1", "ACKED")))
+        try {
+            coEvery { connectivity.elServidorContestaEn(any(), any(), any()) } returns false
+            cola.replayNow("v1") // el SERVIDOR sí está mal: no se manda nada
+            coVerify(exactly = 0) { api.syncIntents(any(), any(), any()) }
+
+            coEvery { connectivity.elServidorContestaEn(any(), any(), any()) } returns true
+            cola.replayNow("v1")
+            coVerify(exactly = 1) { api.syncIntents("v1", any(), any()) }
+            assertEquals("ACKED", marca.status)
+
+            cola.replayNow("v1") // sin nada por mandar ni siquiera pregunta
+            coVerify(exactly = 2) { connectivity.elServidorContestaEn(any(), any(), any()) }
         } finally { cola.stop() }
     }
 }

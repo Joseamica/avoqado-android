@@ -23,6 +23,9 @@ import java.util.concurrent.TimeUnit
  *    contestado desde entonces, la siguiente no toca la red: sale al instante con [SinRespuestaReciente], un
  *    `ConnectException` («no se conectó»), que cada camino ya trata como sin red (el efectivo se encola con su llave, la mesa se
  *    abre sin red, la tarjeta dice «Sin conexión» y conserva su llave). Como nada sale por el cable, nada se puede duplicar.
+ *    Excepción (D9, hz:ca384958): la petición que lleva [LLAVE] igual a `ConnectivityMonitor.llaveConReintento` (la venta cuya
+ *    cajera tocó «Reintentar») sí sale: con el SERVIDOR ya de vuelta y el ping de 10 s todavía sin verlo, decía «Sin conexión» sin
+ *    intentar. Su falla deja el recuerdo como cualquier otra. La misma llave deduplica en el SERVIDOR si la primera sí llegó.
  *
  * Un servidor que contesta, aunque sea con un 5xx, NO es «nadie contesta»: un 5xx de cualquier pantalla apaga
  * `isServerReachable`, pero no deja el recuerdo, y ahí se intenta como siempre. El recuerdo caduca en cuanto alguien contesta (el ping
@@ -46,12 +49,13 @@ class RendirseRapido(
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
         if (request.header(HEADER) == null) return chain.proceed(request)
-        if (nadieContestaAhora()) throw SinRespuestaReciente()
+        val reintentoPedido = request.header(LLAVE)?.let { it == conectividad.llaveConReintento } == true
+        if (!reintentoPedido && nadieContestaAhora()) throw SinRespuestaReciente()
         val response = try {
             chain.withConnectTimeout(conectarMs.toInt(), TimeUnit.MILLISECONDS)
                 .withReadTimeout(leerMs.toInt(), TimeUnit.MILLISECONDS)
                 .withWriteTimeout(leerMs.toInt(), TimeUnit.MILLISECONDS)
-                .proceed(request.newBuilder().removeHeader(HEADER).build())
+                .proceed(request.newBuilder().removeHeader(HEADER).removeHeader(LLAVE).build())
         } catch (e: IOException) {
             if (nadieContesto(e, chain.call().timeout().timeoutNanos())) sinRespuestaEnMs = ahoraMs()
             throw e
@@ -95,6 +99,8 @@ class RendirseRapido(
     companion object {
         /** La marca: sólo la leen este interceptor y quien la pone; se quita antes de salir. */
         const val HEADER = "X-Avoqado-Rendirse-Rapido"
+        /** D9: la llave de la venta (la misma `externalId` / `idempotencyKey` del cuerpo). Sólo la lee este interceptor; se quita antes de salir. */
+        const val LLAVE = "X-Avoqado-Llave-De-La-Venta"
         const val VENTANA_MS = 60_000L
     }
 }

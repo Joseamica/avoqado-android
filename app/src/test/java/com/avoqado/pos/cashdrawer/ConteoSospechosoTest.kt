@@ -50,6 +50,15 @@ class ConteoSospechosoTest {
         assertEquals(listOf(14_800, 281_400, 604_200), retiros.map { it.amountCents })
     }
 
+    /** hz:da5edf63:D1, Codex r1 #7: el SERVIDOR no lo registró, pero el dinero sí salió del cajón: «Lo que ya sacaste hoy» lo sigue diciendo. */
+    @Test
+    fun `P1 un retiro que el servidor no registro sigue entre lo que ya se saco`() {
+        val rechazado = testarudo6Sep.map { if (it.note == "venta final") it.copy(type = "PAY_OUT_NO_REGISTRADO") else it }
+        val retiros = ConteoSospechoso.retirosDelDia(rechazado)
+        assertEquals(listOf("hielo", "propinas", "venta final"), retiros.map { it.nota })
+        assertEquals(MotivoDeSospecha.MISMO_QUE_RETIROS, ConteoSospechoso.evaluar(604_200, retiros, 885_600)?.motivo)
+    }
+
     @Test
     fun `el efectivo cobrado es la suma de las CASH_SALE y nada mas`() {
         assertEquals(885_600, ConteoSospechoso.efectivoCobradoCents(testarudo6Sep))
@@ -158,6 +167,30 @@ class ConteoSospechosoTest {
         assertTrue(mensaje, mensaje.contains("\$8,856.00"))
         assertTrue(mensaje, mensaje.contains("efectivo cobrado hoy"))
         assertTrue(mensaje, mensaje.contains("fondo"))
+    }
+
+    // MARK: - Con fondo para mañana (hz:38821b26:D6)
+
+    @Test
+    fun `conteo igual al fondo con efectivo cobrado pregunta`() {
+        val sospecha = ConteoSospechoso.evaluar(100_000, emptyList(), 50_000, fondoCents = 100_000)!!
+        assertEquals(MotivoDeSospecha.MISMO_QUE_FONDO, sospecha.motivo)
+        assertEquals(
+            "Escribiste \$1,000.00, que es justo el fondo. Cuenta todo lo que hay en el cajón, " +
+                "también la venta del día: el POS te dice cuánto retirar.",
+            ConteoSospechoso.mensaje(sospecha),
+        )
+    }
+
+    @Test
+    fun `sin efectivo cobrado no pregunta`() {
+        assertNull(ConteoSospechoso.evaluar(100_000, emptyList(), 0, fondoCents = 100_000))
+    }
+
+    @Test
+    fun `sin fondo no cambia`() {
+        assertNull(ConteoSospechoso.evaluar(100_000, emptyList(), 50_000))
+        assertNull(ConteoSospechoso.evaluar(100_000, emptyList(), 50_000, fondoCents = null))
     }
 
     @Test

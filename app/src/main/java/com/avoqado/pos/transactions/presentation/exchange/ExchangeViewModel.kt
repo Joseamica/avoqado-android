@@ -72,7 +72,11 @@ fun exchangeBar(difference: Long): ExchangeBar {
 class ExchangeViewModel @Inject constructor(
     private val productsRepository: ProductsRepository,
     private val connectivityMonitor: ConnectivityMonitor,
+    /** La pistola y el lector integrado entregan por aquí, no por el campo (sin él, en pruebas, nada llega). */
+    lectorHidBus: com.avoqado.pos.pos.data.LectorHidBus? = null,
 ) : ViewModel() {
+    val codigosEscaneados: kotlinx.coroutines.flow.Flow<com.avoqado.pos.pos.data.CodigoLeido> =
+        lectorHidBus?.leidos ?: kotlinx.coroutines.flow.emptyFlow()
     private val _state = MutableStateFlow(ExchangeUiState())
     val state: StateFlow<ExchangeUiState> = _state.asStateFlow()
     val products = productsRepository.products
@@ -179,8 +183,25 @@ class ExchangeViewModel @Inject constructor(
         recalculate()
     }
 
+    /**
+     * Lo que enseña la búsqueda de «Cambio». La pistola sólo LLENA la búsqueda y la cajera toca el producto, así que no se adivina
+     * cuál de las dos lecturas es la buena (la del aparato y la del teclado de EE. UU.): se buscan las dos y sale lo de cada una; lo
+     * agotado y lo que se devuelve salen en gris, y lo que «Cambio» no maneja (por peso, servicios) no sale, como siempre (Codex
+     * código r2 #5, r3 #1 y r4 #1: adivinar abría esquinas).
+     */
+    fun buscarLecturas(lecturas: List<String>): List<Product> = lecturas.flatMap(::searchProducts).distinctBy { it.id }
+
+    /**
+     * Lo que se ve en la casilla tras un disparo con dos lecturas: la que encontró algo («AB-1», no «AB'1»). Sólo cambia lo que se
+     * enseña: se siguen buscando las dos, por si el catálogo que viene en camino trae la otra (Codex r1 #2).
+     */
+    fun lecturaQueSeEnsena(query: String, otraLectura: String?): String =
+        if (otraLectura != null && searchProducts(query).isEmpty() && searchProducts(otraLectura).isNotEmpty()) otraLectura else query
+
     fun searchProducts(query: String): List<Product> =
-        (productsRepository.searchProducts(query) + products.value.filter { query.isNotBlank() && it.barcode.equals(query, ignoreCase = true) })
+        // El GTIN también: es lo primero que imprimen nuestras etiquetas y lo que trae la ropa de fábrica (Codex r1 #6).
+        (productsRepository.searchProducts(query) +
+            products.value.filter { p -> query.isNotBlank() && listOf(p.barcode, p.gtin).any { it.equals(query, ignoreCase = true) } })
             .distinctBy { it.id }.filter(::sellable)
     private fun sellable(p: Product) = p.active != false && !p.soldByWeight && catalogPriceCents(p) != null &&
         p.type !in setOf("APPOINTMENTS_SERVICE", "CLASS", "EVENT", "DIGITAL", "GIFT_CARD", "DONATION", "SERVICE")

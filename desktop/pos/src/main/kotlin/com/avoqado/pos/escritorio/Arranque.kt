@@ -21,7 +21,6 @@ import com.avoqado.pos.onlineorders.data.VentanaActiva
 import com.avoqado.pos.onlineorders.data.VigilanteDePedidosEnLinea
 import com.avoqado.pos.pos.data.RefrescoDelCatalogo
 import com.avoqado.pos.printing.data.VigilanteDeImpresoras
-import com.avoqado.pos.reservations.data.ReservationActionsRetrier
 import com.google.inject.CreationException
 import com.google.inject.Injector
 import com.google.inject.ProvisionException
@@ -56,7 +55,7 @@ object Arranque {
         actividad.resources.configuration.copiarDe(
             configuracionDeAndroid(TAMANO_INICIAL.width, TAMANO_INICIAL.height, densidadDeLaPantalla()),
         )
-        val inyector = Inyector.crear(actividad)   // la actividad, no un Context suelto: findActivity() la busca (ScreenPinningSheet)
+        val inyector = Inyector.crear(actividad)   // la actividad, no un Context suelto: findActivity() la busca (ScreenPinningContent)
         // Room abre la base hasta la primera consulta. Se abre aquí (y migra, con respaldo previo) para que una migración
         // que falle truene DENTRO del arranque, con aviso, y no en una corrutina a media venta.
         runBlocking { inyector.getInstance(AvoqadoDatabase::class.java).useReaderConnection { it.usePrepared("SELECT 1") { s -> s.step() } } }
@@ -77,7 +76,6 @@ object Arranque {
         // Rappi/Uber: imprime solo y avisa el pedido de reparto desde cualquier pantalla, espejo de AvoqadoApp.onCreate.
         ciclo.addObserver(inyector.getInstance(com.avoqado.pos.kds.data.VigilanteDeReparto::class.java))
         VenueTimeZone.set(inyector.getInstance(SecureStorage::class.java).venueTimezone)
-        inyector.getInstance(ReservationActionsRetrier::class.java).start(appScope)
         inyector.getInstance(CancelacionDeCobroCoordinator::class.java).start()
         inyector.getInstance(com.avoqado.pos.giftcards.data.ResolutorDeSolicitudesDeTarjeta::class.java).start()
         // «La impresora que se encuentra sola» (Android 3cef2f4, 2-oct): al abrir, al volver la red y cada 10 min revisa que

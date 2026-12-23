@@ -25,20 +25,20 @@ class AvisoDeReimpresionTest {
 
     @Test
     fun `con la liga el aviso es el de siempre`() {
-        assertEquals("Recibo impreso", avisoDeReimpresion("Recibo impreso", imprimio = true, liga = ligaBuena))
+        assertEquals("Ticket impreso", avisoDeReimpresion("Ticket impreso", imprimio = true, liga = ligaBuena))
     }
 
     @Test
     fun `P1 sin red lo dice como falta de conexion`() {
-        val aviso = avisoDeReimpresion("Recibo impreso", imprimio = true, liga = ResultadoLigaRecibo.SinRed)
+        val aviso = avisoDeReimpresion("Ticket impreso", imprimio = true, liga = ResultadoLigaRecibo.SinRed)
 
-        assertTrue(aviso.startsWith("Recibo impreso"))
+        assertTrue(aviso.startsWith("Ticket impreso"))
         assertTrue(aviso.contains("sin conexión"))
     }
 
     @Test
     fun `P1 un fallo del servidor NO se llama falta de conexion`() {
-        val aviso = avisoDeReimpresion("Recibo impreso", imprimio = true, liga = ResultadoLigaRecibo.FalloDelServidor(500))
+        val aviso = avisoDeReimpresion("Ticket impreso", imprimio = true, liga = ResultadoLigaRecibo.FalloDelServidor(500))
 
         assertTrue(aviso.contains("sin QR de facturación"))
         assertFalse("el WiFi no tiene la culpa de un 500", aviso.contains("sin conexión"))
@@ -54,7 +54,7 @@ class AvisoDeReimpresionTest {
     // MARK: - El TONO del aviso
     //
     // 🔴 Regresión encontrada en QA de hardware (Sunmi OrderPAD 3, 12-sep-2026): el sheet decidía el
-    // color comparando el TEXTO contra "Recibo impreso". El aviso "Recibo impreso — sin QR de
+    // color comparando el TEXTO contra "Ticket impreso". El aviso "Recibo impreso — sin QR de
     // facturación (sin conexión)" ya no era igual, así que caía en ROJO de error — sobre un ticket que
     // SÍ salió. La regla del workspace es explícita: sin red es un estado normal, nunca rojo.
     // Ahora el tono sale del RESULTADO (¿imprimió? ¿hubo liga?), no de cómo está escrito el mensaje.

@@ -60,7 +60,11 @@ class TablesVersionPoller(
      * Codex del código, hallazgo 2). Se recuerda en memoria y se olvida al volver a entrar (a lo más un 404 por visita).
      */
     var servidorViejo: Boolean = false
-        private set
+        private set(value) {
+            field = value
+            // Colores de mesa por tiempo: con servidor viejo, un /tables sin versión apaga los colores.
+            mesas.servidorViejo = value
+        }
 
     /** La sucursal de la última `entrar`: lo que llega tarde de otra no vuelve a apuntar los repositorios a ella (A8). */
     private var venueEnPantalla: String? = null

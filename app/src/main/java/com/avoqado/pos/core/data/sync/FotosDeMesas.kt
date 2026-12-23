@@ -138,6 +138,22 @@ class FotosDeMesas(
         Unit
     }
 
+    /** Un abono o una lectura de una cuenta no invalida las otras cuentas de la misma mesa. */
+    fun invalidar(venueId: String, orderId: String) = synchronized(lock) {
+        lecturas.removeAll { it.venueId == venueId && orderId in it.ids }
+        val llave = venueId to orderId
+        val vigentes = fotos()
+        if (llave in vigentes) {
+            if (borrarArchivo(llave)) {
+                vigentes.remove(llave)
+                muertas.remove(llave)
+            } else {
+                muertas += llave
+            }
+        }
+        Unit
+    }
+
     /**
      * La tablet guardó el plan de [venueId]. Con el piloto APAGADO, sus fotos (y sólo las suyas) se borran del disco; si alguna no se
      * puede, queda muerta en memoria y se reintenta en la siguiente lectura del plan. Prendido, nada.

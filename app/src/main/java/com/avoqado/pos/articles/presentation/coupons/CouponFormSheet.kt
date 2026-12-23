@@ -1,5 +1,6 @@
 package com.avoqado.pos.articles.presentation.coupons
 
+import com.avoqado.pos.designsystem.components.AvoqadoExposedDropdownMenu
 import androidx.compose.foundation.layout.Arrangement
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
@@ -23,6 +24,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -34,7 +36,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import com.avoqado.pos.articles.data.model.AdminCoupon
+import com.avoqado.pos.articles.data.model.ArticleSection
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
+import com.avoqado.pos.articles.presentation.selectorDisponible
 import com.avoqado.pos.designsystem.components.AvoqadoFullScreenModal
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Success
@@ -47,6 +51,21 @@ import com.avoqado.pos.designsystem.theme.Success
 internal fun soloDigitosDeLimite(texto: String, anterior: String): String =
     if (texto.length <= 9 && texto.all(Char::isDigit)) texto else anterior
 
+/**
+ * hz:5fad4f26:D7 (Codex r2): ¿se puede «Crear/Guardar» el cupón? Uno NUEVO necesita elegir su descuento de la lista: sin poder
+ * verla (permiso o un «no» del servidor), no, aunque quede un id en el formulario. Al editar el descuento no se cambia. PURA.
+ */
+internal fun cuponSePuedeGuardar(codigo: String, discountId: String, guardando: Boolean, editando: Boolean, puedeLeerDescuentos: Boolean): Boolean =
+    codigo.isNotBlank() && discountId.isNotBlank() && !guardando && (editando || puedeLeerDescuentos)
+
+/** hz:5fad4f26:D7: lo que dice el selector de descuento del cupón a quien no puede ver los descuentos. PURA. */
+internal fun avisoCuponSinDescuentos(editando: Boolean): String =
+    if (editando) {
+        "Tu puesto no puede ver los descuentos: este cupón conserva el que ya tiene."
+    } else {
+        "Tu puesto no puede ver los descuentos: no puedes elegir a cuál aplica el cupón."
+    }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CouponFormSheet(
@@ -56,6 +75,11 @@ fun CouponFormSheet(
 ) {
     val isSaving by viewModel.isSaving.collectAsState()
     val discounts by viewModel.discounts.collectAsState()
+    // hz:5fad4f26:D7: sin `discounts:read` el selector no tiene lista: se dice por qué. También si el servidor ya la negó
+    // aunque el permiso guardado en el POS diga que sí (Codex r1).
+    val permisoDeDescuentos = remember { viewModel.puedeLeerDescuentos }
+    val negadas by viewModel.listasNegadas.collectAsState()
+    val puedeLeerDescuentos = selectorDisponible(permisoDeDescuentos, negadas, ArticleSection.DISCOUNTS)
 
     var code by remember { mutableStateOf(coupon?.code ?: "") }
     var saveError by remember { mutableStateOf<String?>(null) }
@@ -69,7 +93,19 @@ fun CouponFormSheet(
     val isEditing = coupon != null
 
     val selectedDiscount = remember(discounts, selectedDiscountId) {
-        discounts.firstOrNull { it.id == selectedDiscountId }
+        // hz:9520ac8a:D4 · B (Codex B r1 #5): el descuento de un cupón que ya existe viaja con él. El premio de referidos ya no está en la
+        // lista (para no crearle cupones nuevos), y sin esto el editor de su cupón salía con «Descuento» en blanco.
+        discounts.firstOrNull { it.id == selectedDiscountId } ?: coupon?.discount?.takeIf { it.id == selectedDiscountId }
+    }
+
+    // D7 (Codex r2): si llega el «no» de los descuentos con la hoja abierta, un cupón NUEVO no se queda con el id que había
+    // elegido de una lista que ya no se ve: se limpia, el selector se cierra y «Crear» se apaga ([cuponSePuedeGuardar]).
+    val selectorAbierto = !isEditing && puedeLeerDescuentos
+    LaunchedEffect(puedeLeerDescuentos) {
+        if (!puedeLeerDescuentos && !isEditing) {
+            selectedDiscountId = ""
+            discountMenuExpanded = false
+        }
     }
 
     if (saveError != null) {
@@ -85,7 +121,7 @@ fun CouponFormSheet(
     }
 
     AvoqadoFullScreenModal(
-        title = if (isEditing) "Editar cupon" else "Nuevo cupon",
+        title = if (isEditing) "Editar cupón" else "Nuevo cupón",
         onDismiss = onDismiss,
         primaryActionText = if (isEditing) "Guardar" else "Crear",
         onPrimaryAction = {
@@ -113,7 +149,7 @@ fun CouponFormSheet(
                 )
             }
         },
-        primaryActionEnabled = code.isNotBlank() && selectedDiscountId.isNotBlank() && !isSaving,
+        primaryActionEnabled = cuponSePuedeGuardar(code, selectedDiscountId, isSaving, isEditing, puedeLeerDescuentos),
     ) {
         Column(
             modifier = Modifier
@@ -131,12 +167,14 @@ fun CouponFormSheet(
                 )
                 OutlinedTextField(
                     value = code,
-                    onValueChange = { code = it.uppercase() },
+                    // hz:9520ac8a:D5: sin `uppercase()` aquí (se come letras). El teclado escribe en mayúsculas y se envía así.
+                    onValueChange = { code = it },
                     label = { Text("Código") },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.Characters,
+                        autoCorrectEnabled = false,
                     ),
                     isError = code.isBlank(),
                 )
@@ -156,7 +194,7 @@ fun CouponFormSheet(
                 )
                 ExposedDropdownMenuBox(
                     expanded = discountMenuExpanded,
-                    onExpandedChange = { discountMenuExpanded = it },
+                    onExpandedChange = { discountMenuExpanded = it && selectorAbierto },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     // Al editar el descuento se ve pero no se cambia: el SERVIDOR no lo actualiza (igual que el panel web).
@@ -164,17 +202,17 @@ fun CouponFormSheet(
                         value = selectedDiscount?.let { "${it.name} (${it.formattedValue})" } ?: "",
                         onValueChange = {},
                         readOnly = true,
-                        enabled = !isEditing,
+                        enabled = selectorAbierto,
                         label = { Text("Descuento") },
-                        trailingIcon = if (isEditing) null else {
+                        trailingIcon = if (!selectorAbierto) null else {
                             { ExposedDropdownMenuDefaults.TrailingIcon(expanded = discountMenuExpanded) }
                         },
                         modifier = Modifier
-                            .menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = !isEditing)
+                            .menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = selectorAbierto)
                             .fillMaxWidth(),
                         isError = selectedDiscountId.isBlank(),
                     )
-                    ExposedDropdownMenu(
+                    AvoqadoExposedDropdownMenu(
                         expanded = discountMenuExpanded,
                         onDismissRequest = { discountMenuExpanded = false },
                     ) {
@@ -192,6 +230,13 @@ fun CouponFormSheet(
                 if (isEditing) {
                     Text(
                         text = "El descuento de un cupón no se cambia. Para usar otro, crea un cupón nuevo.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (!puedeLeerDescuentos) {
+                    Text(
+                        text = avisoCuponSinDescuentos(isEditing),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

@@ -3,6 +3,7 @@ package com.avoqado.pos.tables.domain
 import androidx.compose.runtime.Immutable
 import com.avoqado.pos.tables.data.DiningTable
 import com.avoqado.pos.tables.data.FloorPlanPayload
+import com.avoqado.pos.tables.data.TableTimeColors
 import java.text.Collator
 import java.time.Instant
 import java.time.OffsetDateTime
@@ -42,6 +43,13 @@ data class FloorLayout(
     /** Alguna mesa con posición o algún elemento (spec §4.2; reemplaza el umbral viejo de ≥2 mesas). */
     val hasPlan: Boolean = false,
     val overLimit: Boolean = false,
+    /**
+     * Cuenta con nombre (fichas de barra): UNA tarjeta por cuenta viva en una ficha —con las provisionales de este aparato y dos
+     * cuentas en la misma ficha—, cada una con la ficha reducida a esa cuenta ([soloLaCuenta]). Las fichas libres no salen.
+     */
+    val cuentasSinMesa: List<Pair<DiningTable, com.avoqado.pos.tables.data.OpenCheckSummary>> = emptyList(),
+    /** El negocio tiene fichas: el teléfono enseña la pestaña «Sin mesa» y la tablet la columna. */
+    val hayFichas: Boolean = false,
 )
 
 /**
@@ -51,6 +59,36 @@ data class FloorLayout(
 object FloorLayoutBuilder {
     const val SIN_AREA_KEY = "__sin_area__"
     const val SIN_AREA_TITLE = "Sin área"
+    const val SIN_MESA_KEY = "__sin_mesa__"
+    const val SIN_MESA_TITLE = "Sin mesa"
+
+    private val porNombre: Collator get() = Collator.getInstance(Locale("es")).apply { strength = Collator.SECONDARY }
+
+    /**
+     * Orden natural de las mesas en la lista (sin plano) y en «sin acomodar»: «Mesa 2» antes que «Mesa 10». El SERVIDOR
+     * las manda por `number` como texto («1, 10, 2»). Los tramos de dígitos se comparan como números y el resto con el
+     * Collator español (sin mayúsculas ni acentos); empate por id. Con plano manda la posición: esto no lo toca.
+     */
+    /** «Mesa 2» antes que «Mesa 10». También lo usan las listas que eligen otra mesa (mover, fusionar: D7, 27-nov). */
+    fun ordenNatural(): Comparator<DiningTable> {
+        val texto = porNombre
+        val tramos = Regex("\\d+|\\D+")
+        val numero = { a: String, b: String ->
+            val x = a.trimStart('0')
+            val y = b.trimStart('0')
+            if (x.length != y.length) x.length.compareTo(y.length) else x.compareTo(y)
+        }
+        return Comparator<DiningTable> { a, b ->
+            val ta = tramos.findAll(a.number).map { it.value }.toList()
+            val tb = tramos.findAll(b.number).map { it.value }.toList()
+            for (i in 0 until minOf(ta.size, tb.size)) {
+                val ambosNumeros = ta[i][0] in '0'..'9' && tb[i][0] in '0'..'9'
+                val c = if (ambosNumeros) numero(ta[i], tb[i]) else texto.compare(ta[i], tb[i])
+                if (c != 0) return@Comparator c
+            }
+            ta.size.compareTo(tb.size)
+        }.thenBy { it.id }
+    }
 
     private data class AreaInfo(val id: String, val name: String, val floorShape: String?, val sortOrder: Int)
 
@@ -65,7 +103,6 @@ object FloorLayoutBuilder {
             tables.mapNotNull { t -> t.areaId?.let { AreaInfo(it, t.areaName ?: "Área", t.areaFloorShape, t.areaSortOrder ?: 0) } }
                 .distinctBy { it.id }
         }
-        val porNombre = Collator.getInstance(Locale("es")).apply { strength = Collator.SECONDARY }
         return areas
             .sortedWith(compareBy<AreaInfo> { it.sortOrder }.thenBy(porNombre) { it.name }.thenBy { it.id })
             .map { FloorTab(it.id, it.name, it.floorShape) }
@@ -77,7 +114,9 @@ object FloorLayoutBuilder {
      * dibujan los elementos de áreas que siguen existiendo. Nunca mesas nuevas sobre un área vieja (auditoría Codex C6). Una versión ausente —el servidor no pudo
      * calcularla— no confirma el plano guardado: camino atrasado.
      */
-    fun build(tables: List<DiningTable>, plan: FloorPlanPayload?, tablesFloorPlanVersion: String? = null): FloorLayout {
+    fun build(todas: List<DiningTable>, plan: FloorPlanPayload?, tablesFloorPlanVersion: String? = null): FloorLayout {
+        // Las fichas de barra no se dibujan ni se acomodan: sus cuentas van a «Sin mesa».
+        val (fichas, tables) = todas.partition { it.isTabSlot }
         val planAlDia = plan != null && plan.floorPlanVersion == tablesFloorPlanVersion
         val areas = areasOf(tables, plan.takeIf { planAlDia })
         val areaIds = areas.map { it.key }.toSet()
@@ -148,17 +187,25 @@ object FloorLayoutBuilder {
 
         // Teléfono (y tablet sin plano): las mismas áreas; lo que no tiene un área conocida va a «Sin área».
         val listKey = { t: DiningTable -> if (t.areaId != null && t.areaId in areaIds) t.areaId else SIN_AREA_KEY }
-        val listTabs = if (tables.any { listKey(it) == SIN_AREA_KEY }) areas + sinArea else areas
+        val listTabs = (if (tables.any { listKey(it) == SIN_AREA_KEY }) areas + sinArea else areas) +
+            listOfNotNull(FloorTab(SIN_MESA_KEY, SIN_MESA_TITLE, null).takeIf { fichas.isNotEmpty() })
+        val cuentasSinMesa = fichas
+            .flatMap { f -> f.openOrders.ifEmpty { listOfNotNull(f.primaryCheck) }.map { c -> f.soloLaCuenta(c) to c } }
+            // La más antigua primero; las provisionales (sin hora del servidor) al final.
+            .sortedWith(compareBy<Pair<DiningTable, com.avoqado.pos.tables.data.OpenCheckSummary>> { it.second.createdAt == null }
+                .thenBy { it.second.createdAt }.thenBy { it.second.orderNumber })
 
         return FloorLayout(
             tabs = tabs,
             listTabs = listTabs,
             placedByTab = placed,
             elementsByTab = elementsByTab,
-            listByTab = tables.groupBy(listKey),
-            unplaced = unplaced,
+            listByTab = tables.sortedWith(ordenNatural()).groupBy(listKey),
+            unplaced = unplaced.sortedWith(ordenNatural()),
             hasPlan = tables.any { it.hasPosition } || elements.isNotEmpty(),
             overLimit = plan?.overLimit == true,
+            cuentasSinMesa = cuentasSinMesa,
+            hayFichas = fichas.isNotEmpty(),
         )
     }
 
@@ -167,16 +214,22 @@ object FloorLayoutBuilder {
         tabs.firstOrNull { it.key == remembered }?.key ?: tabs.firstOrNull()?.key
 
     /** «Mesa 7, ocupada, 12 minutos» — lo que dice un lector de pantalla al tocar una mesa (spec §4.2). */
-    fun tableAccessibilityLabel(table: DiningTable, nowMs: Long): String {
-        val base = "Mesa ${table.number}"
+    fun tableAccessibilityLabel(table: DiningTable, nowMs: Long, ajuste: TableTimeColors? = null): String {
+        val base = etiquetaDeMesa(table.number)
         return when {
             table.isOccupied -> {
                 val detalle = if (table.openOrders.size > 1) {
                     "${table.openOrders.size} cuentas"
                 } else {
-                    minutesSince(table.primaryCheck?.createdAt, nowMs)?.let { durationText(it) }
+                    minutesSince(cuentaMasVieja(table)?.let(::horaDeApertura), nowMs)?.let { durationText(it) }
                 }
-                listOfNotNull(base, "ocupada", detalle).joinToString(", ")
+                // Colores de mesa por tiempo: el lector de pantalla dice el umbral que ya pasó (el color no se oye).
+                val umbral = when (nivelDeEspera(table, ajuste, nowMs)) {
+                    NivelDeEspera.ROJO -> "más de ${ajuste?.redMinutes} minutos"
+                    NivelDeEspera.NARANJA -> "más de ${ajuste?.orangeMinutes} minutos"
+                    NivelDeEspera.NORMAL -> null
+                }
+                listOfNotNull(base, "ocupada", detalle, umbral).joinToString(", ")
             }
             table.isReserved -> "$base, reservada"
             table.capacity > 0 -> "$base, libre, ${table.capacity} ${if (table.capacity == 1) "persona" else "personas"}"
@@ -185,17 +238,21 @@ object FloorLayoutBuilder {
     }
 
     fun minutesSince(iso: String?, nowMs: Long): Int? {
+        val startMs = epochMillis(iso) ?: return null
+        return ((nowMs - startMs).coerceAtLeast(0L) / 60_000L).toInt()
+    }
+
+    fun epochMillis(iso: String?): Long? {
         if (iso.isNullOrBlank()) return null
-        val startMs = try {
+        return try {
             Instant.parse(iso).toEpochMilli()
         } catch (_: Exception) {
             try {
                 OffsetDateTime.parse(iso).toInstant().toEpochMilli()
             } catch (_: Exception) {
-                return null
+                null
             }
         }
-        return ((nowMs - startMs).coerceAtLeast(0L) / 60_000L).toInt()
     }
 
     fun durationText(minutes: Int): String {

@@ -19,6 +19,10 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
@@ -60,9 +64,21 @@ class SyncOutboxRetenidoTest {
     private val startupReleases = java.util.concurrent.atomic.AtomicInteger()
     private val outboxesPropios = mutableListOf<SyncOutbox>()
     private val directoriosPropios = mutableListOf<File>()
+    /**
+     * hz:66afeac5:D3 · El trabajo de cada outbox de la prueba. `stop()` no corta el replay que lanzó `start()` ni el de
+     * `enqueue`/`soltar`: siguen vivos en `Dispatchers.IO`. Si la prueba vuelve a configurar los mocks (`outbox()` otra
+     * vez, como en el ciclo de «old disabled…») mientras ese replay los llama, MockK truena en los dos hilos y `runTest`
+     * culpa a la SIGUIENTE prueba (`UncaughtExceptionsBeforeTest`, CI 11-dic). Por eso se cancela y se espera aquí.
+     */
+    private val trabajosPropios = mutableListOf<Job>()
+
+    private fun terminarOutboxesPropios() {
+        outboxesPropios.forEach { it.stop() }
+        runBlocking { trabajosPropios.forEach { it.cancelAndJoin() } }
+    }
 
     @After fun limpiarRecursosPropios() {
-        try { outboxesPropios.forEach { it.stop() } }
+        try { terminarOutboxesPropios() }
         finally { directoriosPropios.forEach { it.deleteRecursively() } }
     }
 
@@ -81,6 +97,8 @@ class SyncOutboxRetenidoTest {
         SyncIntentEntity(id = id, venueId = VENUE, staffId = "staff-1", seq = seq, type = type, payloadJson = if (type == "OPEN_TABLE" || type == "ADD_ITEMS") ordenImpaga.toString() else "{}", status = status)
 
     private fun outbox(inicial: List<SyncIntentEntity> = emptyList(), filesDirectory: java.io.File? = null): SyncOutbox {
+        // Ningún replay de un outbox anterior puede seguir llamando a los mocks mientras se vuelven a configurar.
+        terminarOutboxesPropios()
         cola.clear(); cola.addAll(inicial); mandados.clear()
         val prefs = mockk<SharedPreferences>(relaxed = true)
         every { prefs.getString(any(), any()) } returns "device-fijo"
@@ -95,10 +113,10 @@ class SyncOutboxRetenidoTest {
         coEvery { dao.pendingFifo(VENUE, any()) } answers {
             cola.filter { it.status == STATUS_PENDING || it.status == STATUS_HELD }.sortedBy { it.seq }
         }
-        coEvery { dao.pendingFifoLane(VENUE, any(), any()) } answers {
+        coEvery { dao.pendingFifoLane(VENUE, any(), any(), any()) } answers {
             val kitchen = secondArg<Boolean>()
             cola.filter { (it.status == STATUS_PENDING || it.status == STATUS_HELD) &&
-                (it.type == "KDS_ITEM_PROGRESS") == kitchen }.sortedBy { it.seq }.take(arg<Int>(2))
+                (it.type == "KDS_ITEM_PROGRESS") == kitchen && it.seq > arg<Long>(3) }.sortedBy { it.seq }.take(arg<Int>(2))
         }
         coEvery { dao.insertWithNextSeq(any()) } answers {
             val seq = (cola.maxOfOrNull { it.seq } ?: 0L) + 1
@@ -138,8 +156,9 @@ class SyncOutboxRetenidoTest {
                 SyncAck(id = wire.id, status = "ACKED", result = result)
             })
         }
+        val trabajo = SupervisorJob().also { trabajosPropios += it }
         return SyncOutbox(dao, apiService, connectivityMonitor, secureStorage, cajon, context, cachedPayloads)
-            .also { outboxesPropios += it }
+            .also { it.usarContextoDeSincronizacion(Dispatchers.IO + trabajo); outboxesPropios += it }
     }
 
     @Test fun `negotiated preparation passes held financial round without advancing cash`() = runTest {
@@ -174,6 +193,33 @@ class SyncOutboxRetenidoTest {
             assertEquals(listOf("round", "cash"), cola.map { it.id })
             assertTrue("one attempt per lane in a replay", mandados.count { it == "round" } <= 2)
         } finally { subject.stop() }
+    }
+
+    // hz:f9598584:D1 (auditoría r5 #1): 60 marcas esperan la comanda de una caja apagada; la 61, de otra mesa, tiene que salir.
+    @Test fun `con mas de un lote esperando solo sale lo de atras y sin la marca del servidor la cola se detiene`() = runTest {
+        for (servidorNuevo in listOf(true, false)) {
+            val subject = outbox()
+            coEvery { cachedPayloads.get("preparation_capabilities:$VENUE") } returns
+                com.avoqado.pos.core.data.local.database.CachedPayloadEntity("preparation_capabilities:$VENUE", VENUE,
+                    """{"version":1,"enabled":true,"replayLaneVersion":1}""", 100)
+            try {
+                startReady(subject)
+                coEvery { apiService.syncIntents(VENUE, any(), any()) } answers {
+                    val request = secondArg<SyncIntentsRequest>()
+                    mandados += request.intents.map { it.id }
+                    val (esperan, pasan) = request.intents.partition { it.id.startsWith("espera") }
+                    SyncIntentsResponse(data = pasan.map { SyncAck(it.id, "ACKED") } + esperan.map {
+                        SyncAck(it.id, "RETRY", "PREPARATION_DEPENDENCY_PENDING",
+                            details = if (servidorNuevo) JsonObject(mapOf("waitsAlone" to JsonPrimitive(true))) else null)
+                    })
+                }
+                cola += (1L..60L).map { intent("espera-$it", it, "KDS_ITEM_PROGRESS") } + intent("otra-mesa", 61, "KDS_ITEM_PROGRESS")
+                subject.replayNow(VENUE)
+                assertEquals(servidorNuevo, cola.none { it.id == "otra-mesa" })
+                assertEquals("lo que espera no se pierde", 60, cola.count { it.id.startsWith("espera") })
+                assertTrue("sin bucle caliente", mandados.count { it == "espera-1" } <= 2)
+            } finally { subject.stop() }
+        }
     }
 
     @Test fun `old disabled unsupported or foreign capabilities keep the global barrier`() = runTest {

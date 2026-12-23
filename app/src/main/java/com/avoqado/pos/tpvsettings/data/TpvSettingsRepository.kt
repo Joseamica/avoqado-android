@@ -86,6 +86,8 @@ data class ReceiptInfo(
     val legalName: String? = null,
     val rfc: String? = null,
     val lugarExpedicion: String? = null,
+    /** hz:41d22374:D3: régimen del emisor principal, «<clave> <nombre>»; null sin datos fiscales o con un SERVIDOR viejo. */
+    val regimenFiscal: String? = null,
     /** Todos los emisores del venue con sus merchants: el ticket elige el de la cuenta que cobró. */
     val fiscalEmisors: List<ReceiptFiscalEmisor>? = null,
     val principalEmisorId: String? = null,
@@ -232,6 +234,8 @@ class TpvSettingsRepository internal constructor(
      * aparato (`PapelDelAparatoGateViewModel.ventaAMediasAhora`). null (pruebas viejas) = nunca hay venta a medias.
      */
     private val activeCartState: com.avoqado.pos.pos.data.ActiveCartState? = null,
+    /** Varias cajas (hz:de3ca3e4:D1): aquí se guarda `deviceTerminal.caja`. null en pruebas viejas = no se guarda nada. */
+    private val cajaDelAparatoStore: com.avoqado.pos.cashdrawer.data.CajaDelAparatoStore? = null,
 ) {
     @Inject
     constructor(
@@ -245,6 +249,7 @@ class TpvSettingsRepository internal constructor(
         receiptLogoCache: com.avoqado.pos.printing.data.ReceiptLogoCache,
         fotosDeMesas: com.avoqado.pos.core.data.sync.FotosDeMesas,
         activeCartState: com.avoqado.pos.pos.data.ActiveCartState,
+        cajaDelAparatoStore: com.avoqado.pos.cashdrawer.data.CajaDelAparatoStore,
     ) : this(
         secureStorage = secureStorage,
         client = client,
@@ -256,6 +261,7 @@ class TpvSettingsRepository internal constructor(
         receiptLogoCache = receiptLogoCache,
         fotosDeMesas = fotosDeMesas,
         activeCartState = activeCartState,
+        cajaDelAparatoStore = cajaDelAparatoStore,
     )
 
     // `coerceInputValues`: un server NUEVO con un modo de panel que esta versión
@@ -431,9 +437,37 @@ class TpvSettingsRepository internal constructor(
     private val _storeCreditOnly = MutableStateFlow(secureStorage.storeCreditOnly)
     val storeCreditOnly: StateFlow<Boolean> = _storeCreditOnly.asStateFlow()
 
+    /**
+     * Redondeo de efectivo del negocio (venta exacta, ajuste de caja). Viaja en la misma fila que el PIN de gerente y se guarda
+     * para cobrar sin red. `null` = el servidor no lo mandó (servidor viejo) o la sucursal se soltó ⇒ no se redondea. Codex POS r4 #3:
+     * al arrancar se lee SÓLO la llave de la sucursal activa; sin ella, no se redondea.
+     */
+    private val _cashRoundingMode = MutableStateFlow(
+        secureStorage.venueId?.let { com.avoqado.pos.payment.domain.modoDeRedondeoDe(secureStorage.modoDeRedondeoDeLaSucursal(it)) },
+    )
+    val cashRoundingMode: StateFlow<com.avoqado.pos.payment.domain.ModoDeRedondeo?> = _cashRoundingMode.asStateFlow()
+
     /** El SERVIDOR sabe dar saldo a favor (tiene las llaves). Apagado o servidor anterior: la opción sale en gris. */
     private val _storeCreditAvailable = MutableStateFlow(secureStorage.storeCreditAvailable)
     val storeCreditAvailable: StateFlow<Boolean?> = _storeCreditAvailable.asStateFlow()
+
+    /**
+     * Bloqueo de pantalla con PIN (hz:5e806e4b): el ajuste de ESTE aparato (`Terminal.screenLockEnabled/Minutes`). Se guarda por
+     * sucursal para armar el candado sin red; llega por la huella de ajustes (~15 s) y lo cambia [guardarBloqueoDePantalla].
+     */
+    private val _bloqueoDePantalla = MutableStateFlow(
+        secureStorage.venueId?.let { leerBloqueoDePantalla(it) } ?: com.avoqado.pos.bloqueo.AjusteDelBloqueo(),
+    )
+    val bloqueoDePantalla: StateFlow<com.avoqado.pos.bloqueo.AjusteDelBloqueo> = _bloqueoDePantalla.asStateFlow()
+
+    private fun leerBloqueoDePantalla(venueId: String): com.avoqado.pos.bloqueo.AjusteDelBloqueo =
+        runCatching {
+            json.decodeFromString(com.avoqado.pos.bloqueo.AjusteDelBloqueo.serializer(), secureStorage.bloqueoDePantallaJson(venueId)!!)
+        }.getOrNull() ?: com.avoqado.pos.bloqueo.AjusteDelBloqueo()
+
+    private fun guardarBloqueoEnDisco(venueId: String, ajuste: com.avoqado.pos.bloqueo.AjusteDelBloqueo) {
+        runCatching { secureStorage.guardarBloqueoDePantallaJson(venueId, json.encodeToString(com.avoqado.pos.bloqueo.AjusteDelBloqueo.serializer(), ajuste)) }
+    }
 
     /** La sucursal cuyos ajustes hay en memoria. `@Volatile`: el poll refresca desde otro hilo (Task 4.1). */
     @Volatile private var loadedVenueId: String? = null
@@ -497,6 +531,48 @@ class TpvSettingsRepository internal constructor(
         }
     }
 
+    /**
+     * hz:fa9f0001:D3: el cambio de sucursal pinta los ajustes guardados de [venueId] antes de ir a la red (la red va por detrás y,
+     * con la sucursal ya cargada, sólo la refresca). No toma boleto: si ya salió un refresco más nuevo, no lo pisa.
+     */
+    suspend fun hidratarDelDisco(venueId: String) {
+        if (secureStorage.venueId != venueId || loadedVenueId == venueId) return
+        val sello = secureStorage.generacion // dirección A: la identidad del cambio, no sólo la sucursal
+        val boleto = refreshTicket.get()
+        try {
+            seleccionarDelDisco(venueId, loadIncludeTaxInTipBaseOverride(venueId)) { write ->
+                synchronized(ticketLock) {
+                    (boleto == refreshTicket.get() && secureStorage.generacion == sello && secureStorage.venueId == venueId && loadedVenueId != venueId)
+                        .also { if (it) write() }
+                }
+            }
+        } catch (e: Exception) {
+            Log.e("📦", "❌ No se pudieron leer los ajustes guardados de $venueId: ${e.message}")
+        }
+    }
+
+    /**
+     * El disco se lee ANTES de seleccionar, y selección e hidratación son UNA escritura: una petición vencida a medio leer no puede
+     * dejar la sucursal marcada como cargada y en fábrica (la siguiente se saltaría la hidratación y, sin red, el cobro saldría con
+     * DEFAULT; lección iOS #2). `false` = ya no era la vigente y no se escribió nada.
+     */
+    private suspend fun seleccionarDelDisco(venueId: String, localIncludeTaxOverride: Boolean?, siSigue: (() -> Unit) -> Boolean): Boolean {
+        val (cachedSettings, cachedNavigation) = readLastKnownSettings(venueId)
+        // Varias cajas: la caja guardada de esta sucursal, en memoria antes de que el cajón o un cobro la pidan.
+        cajaDelAparatoStore?.cargar(venueId)
+        // Codex POS r2 #3 y r4 #3: el modo de redondeo de ESTA sucursal, de su única llave (volver a ella sin red no lo apaga;
+        // sin llave propia no se redondea, nunca se hereda el de otra).
+        val cachedRounding = secureStorage.modoDeRedondeoDeLaSucursal(venueId)
+        val cachedBloqueo = leerBloqueoDePantalla(venueId)
+        return siSigue {
+            loadedVenueId = venueId
+            _bloqueoDePantalla.value = cachedBloqueo
+            _settings.value = applyIncludeTaxOverride(cachedSettings ?: TpvSettings.DEFAULT, localIncludeTaxOverride)
+            _terminalNavigation.value = cachedNavigation ?: TerminalNavigationSettings.DEFAULT
+            _cashRoundingMode.value = com.avoqado.pos.payment.domain.modoDeRedondeoDe(cachedRounding)
+        }
+    }
+
     suspend fun refreshSettingsForVenue(venueId: String) {
         // Un poll que salió con la sesión anterior no toma boleto: vencería el refresco de la sucursal vigente.
         if (secureStorage.venueId != venueId) return
@@ -511,23 +587,15 @@ class TpvSettingsRepository internal constructor(
 
         // El número de ESTA petición: el ticket sólo acepta de ella lo que ninguna más nueva ya escribió.
         val receiptSeq = receiptRequests.incrementAndGet()
+        // Varias cajas (I2 de la revisión de la Task 15): cuántas respuestas del sondeo había al SALIR la petición. Si llega otra
+        // mientras viaja, la caja de esta respuesta ya es vieja y no la pisa.
+        val respuestasDelSondeoAlPedir = cajaDelAparatoStore?.generacion(venueId)
         Log.d("📦", "Fetching settings for venue: $venueId")
 
         try {
             val localIncludeTaxOverride = loadIncludeTaxInTipBaseOverride(venueId)
 
-            if (loadedVenueId != venueId) {
-                // El disco se lee ANTES de seleccionar, y selección e hidratación son UNA escritura: una petición vencida a
-                // medio leer no puede dejar la sucursal marcada como cargada y en fábrica (la siguiente se saltaría la
-                // hidratación y, sin red, el cobro saldría con DEFAULT; lección iOS #2).
-                val (cachedSettings, cachedNavigation) = readLastKnownSettings(venueId)
-                val selected = whileCurrent {
-                    loadedVenueId = venueId
-                    _settings.value = applyIncludeTaxOverride(cachedSettings ?: TpvSettings.DEFAULT, localIncludeTaxOverride)
-                    _terminalNavigation.value = cachedNavigation ?: TerminalNavigationSettings.DEFAULT
-                }
-                if (!selected) return
-            }
+            if (loadedVenueId != venueId && !seleccionarDelDisco(venueId, localIncludeTaxOverride, ::whileCurrent)) return
 
             // D4: el sello de quien manda la petición; si entra otra persona mientras viaja, su lista no se toca.
             val sello = secureStorage.generacion
@@ -547,8 +615,10 @@ class TpvSettingsRepository internal constructor(
             if (!response.isSuccessful) {
                 Log.e("📦", "❌ Failed to fetch settings: ${response.code}")
                 // 408 (timeout) y 429 (límite de peticiones) son de la RED, no del permiso: borrar
-                // lo guardado ahí deja al siguiente arranque sin red sin receta y sin RFC.
-                if (response.code in 400..499 && response.code != 408 && response.code != 429) {
+                // lo guardado ahí deja al siguiente arranque sin red sin receta y sin RFC. Y un 401 es de la SESIÓN, no del permiso
+                // de la sucursal (hz:5e806e4b:D7, B′): la de quien salió en un «Cambiar usuario» o una que el autenticador ya cerró.
+                // Nunca borra lo guardado ni pone fábrica; cerrar la sesión, si toca, lo decide sólo el autenticador.
+                if (response.code in 400..499 && response.code != 401 && response.code != 408 && response.code != 429) {
                     // Una negación VIEJA (otra petición ya contestó después) no borra lo bueno ni pone fábrica.
                     val denied = whileCurrent {
                         _settings.value = applyIncludeTaxOverride(TpvSettings.DEFAULT, localIncludeTaxOverride)
@@ -589,9 +659,26 @@ class TpvSettingsRepository internal constructor(
             // en disco. (`deviceTerminal` ausente CON data sí es legítimo: terminal desactivada.)
             if (!result.success || result.data == null) return
 
+            // Varias cajas (hz:de3ca3e4:D1): la caja de ESTE aparato. Sin el campo (SERVIDOR viejo o aparato sin varias cajas) no se
+            // toca nada y el aparato sigue en la principal, como hoy.
+            result.data.deviceTerminal?.caja?.let { c ->
+                cajaDelAparatoStore?.deAjustes(
+                    venueId, c.id, c.nombre, c.ninguna, generacionAlPedir = respuestasDelSondeoAlPedir, efectiva = c.efectiva,
+                )
+            }
+
             // La lista vigente de permisos (r3 #4): sin el campo (servidor viejo) no se toca nada. Bajo el boleto (H4): una respuesta
             // más vieja que la vigente no repone un permiso que la nueva ya quitó; el sello y la sucursal los mira SecureStorage.
             result.data.permisosDeLaSesion?.let { lista -> whileCurrent { secureStorage.guardarPermisosDeLaSesionSi(sello, venueId, lista) } }
+
+            // Bloqueo de pantalla (hz:5e806e4b): la versión del PIN y si tiene PIN son de la SESIÓN que pidió (el sello, como la lista
+            // de permisos): una respuesta de otra sesión no toca el verificador. Omitidos (el SERVIDOR no pudo leerlos) = se conserva.
+            if (result.data.sessionPinVersion != null || result.data.sessionHasPin != null) {
+                whileCurrent { secureStorage.guardarPinDeLaSesionSi(sello, result.data.sessionPinVersion?.content, result.data.sessionHasPin) }
+            }
+            result.data.bloqueoDelAparato()?.let { bloqueo ->
+                if (whileCurrent { _bloqueoDePantalla.value = bloqueo }) guardarBloqueoEnDisco(venueId, bloqueo)
+            }
 
             val terminalNavigation = result.data.toTerminalNavigationSettings()
             // ec5b28 (founder «A», 21-nov): con venta a medias, lo que entra en la llave de la navegación se queda como estaba
@@ -640,6 +727,7 @@ class TpvSettingsRepository internal constructor(
             }
 
             var resolvedSettings = TpvSettings.DEFAULT
+            var redondeoSinDisco = false
             val applied = whileCurrent {
                 // Missing/unsupported/stale responses preserve the last complete snapshot.
                 if (status?.plan != ComponentsStatusDto.FAILED) secureStorage.storePlanSnapshot(venueId, result.data?.plan)
@@ -671,6 +759,15 @@ class TpvSettingsRepository internal constructor(
                     val storeCreditAvailable = result.data?.storeCreditAvailable
                     _storeCreditAvailable.value = storeCreditAvailable
                     secureStorage.storeCreditAvailable = storeCreditAvailable
+                    val modoDeRedondeo = com.avoqado.pos.payment.domain.modoDeRedondeoDe(result.data?.cashRoundingMode)
+                    // Codex POS r5 #1 y #2: con `commit()` en false, SharedPreferences YA tiene el valor nuevo en memoria; se publica
+                    // igual para que pantalla y lectura de la sucursal coincidan en el proceso (cada cobro guarda su modo y el SERVIDOR
+                    // valida contra ése). La huella queda sin aplicar (abajo): el siguiente sondeo lo vuelve a escribir.
+                    if (!secureStorage.guardarModoDeRedondeo(venueId, modoDeRedondeo?.name)) {
+                        redondeoSinDisco = true
+                        Log.e("📦", "No se guardó en disco el redondeo de $venueId (${modoDeRedondeo?.name}); el sondeo reintenta")
+                    }
+                    _cashRoundingMode.value = modoDeRedondeo
                 }
 
                 // Panel de promociones: es de VENUE, así que aplica HAYA o NO una terminal activa. Fallido ⇒ el previo
@@ -689,7 +786,7 @@ class TpvSettingsRepository internal constructor(
 
                 // La huella sólo cuenta como aplicada si NINGÚN componente falló: si no, el siguiente poll reintenta.
                 val fingerprint = result.data?.fingerprints?.settings
-                if (fingerprint == null || status?.anyFailed == true || navegacionEnEspera) {
+                if (fingerprint == null || status?.anyFailed == true || algunComponenteFallo(body) || navegacionEnEspera || redondeoSinDisco) {
                     appliedFingerprints.remove(venueId)
                 } else {
                     appliedFingerprints[venueId] = fingerprint
@@ -955,6 +1052,58 @@ class TpvSettingsRepository internal constructor(
         return AjusteGuardado.Ok
     }
 
+    /**
+     * Bloqueo de pantalla con PIN (hz:5e806e4b): prende, apaga o cambia los minutos en la ficha de ESTE aparato. Sólo con red y sólo
+     * OWNER/ADMIN/SUPERADMIN (lo decide el SERVIDOR). Devuelve null si quedó guardado; si no, lo que se le dice a la persona (un 403 con
+     * su mensaje) y el interruptor se queda como estaba.
+     */
+    suspend fun guardarBloqueoDePantalla(prendido: Boolean? = null, minutos: Int? = null): String? {
+        val venueId = secureStorage.venueId ?: return SIN_FICHA
+        val terminalId = _terminalNavigation.value.terminalId ?: return SIN_FICHA
+        val token = secureStorage.accessToken ?: return "Vuelve a iniciar sesión para continuar."
+        val cuerpo = buildList {
+            prendido?.let { add("\"screenLockEnabled\":$it") }
+            minutos?.let { add("\"screenLockMinutes\":$it") }
+        }.joinToString(",", "{", "}")
+        val request = Request.Builder()
+            .url("${ApiConstants.BASE_URL}/mobile/venues/$venueId/terminals/$terminalId/settings")
+            .header("Authorization", "Bearer $token")
+            // El 403 lo dice esta pantalla, con su mensaje: no el aviso global de permisos.
+            .header(com.avoqado.pos.core.data.network.ForbiddenInterceptor.LOCAL_ERROR_HEADER, "1")
+            .patch(cuerpo.toRequestBody("application/json".toMediaType()))
+            .build()
+        val response = try {
+            withContext(Dispatchers.IO) { client.newCall(request).execute() }
+        } catch (error: IOException) {
+            Log.w("📦", "Sin red al guardar el bloqueo de pantalla: ${error.message}")
+            return "Sin conexión: este ajuste se cambia con internet."
+        }
+        response.use {
+            if (!it.isSuccessful) {
+                val mensaje = runCatching {
+                    org.json.JSONObject(it.body?.string().orEmpty()).optString("message").takeIf { m -> m.isNotBlank() }
+                }.getOrNull()
+                return when (it.code) {
+                    403 -> mensaje ?: "Sólo un administrador o propietario puede cambiar el bloqueo de pantalla"
+                    else -> mensaje ?: "No se pudo guardar (error ${it.code}). Intenta de nuevo."
+                }
+            }
+        }
+        var guardado: com.avoqado.pos.bloqueo.AjusteDelBloqueo? = null
+        synchronized(ticketLock) {
+            if (secureStorage.venueId == venueId) {
+                refreshTicket.incrementAndGet()
+                _isLoading.value = false
+                guardado = _bloqueoDePantalla.updateAndGet { a ->
+                    a.copy(prendido = prendido ?: a.prendido, minutos = minutos ?: a.minutos, soportado = true)
+                }
+                appliedFingerprints.remove(venueId)
+            }
+        }
+        guardado?.let { guardarBloqueoEnDisco(venueId, it) }
+        return null
+    }
+
     fun clearCache() {
         synchronized(ticketLock) {
             // Vence todo refresco en vuelo: su respuesta es de la sesión que se está soltando.
@@ -964,6 +1113,8 @@ class TpvSettingsRepository internal constructor(
             appliedFingerprints.clear()
             _settings.value = TpvSettings.DEFAULT
             _terminalNavigation.value = TerminalNavigationSettings.DEFAULT
+            // El del bloqueo de pantalla vuelve del disco de la sucursal que se cargue (hz:5e806e4b).
+            _bloqueoDePantalla.value = com.avoqado.pos.bloqueo.AjusteDelBloqueo()
             // El switch es por venue: al soltar el cache no puede quedarse encendido el de la sucursal anterior. Tampoco
             // el GUARDADO, que es una sola llave para todo el aparato: la siguiente sucursal sin red lo heredaría.
             _managerPinOverrideEnabled.value = false
@@ -977,6 +1128,7 @@ class TpvSettingsRepository internal constructor(
             secureStorage.storeCreditOnly = false
             _storeCreditAvailable.value = null
             secureStorage.storeCreditAvailable = null
+            _cashRoundingMode.value = null
         }
     }
 
@@ -1022,6 +1174,7 @@ class TpvSettingsRepository internal constructor(
         runCatching {
             preferencesDataStore.removeString(tpvSettingsKey(venueId))
             preferencesDataStore.removeString(terminalNavigationKey(venueId))
+            secureStorage.olvidarModoDeRedondeoDeLaSucursal(venueId)
         }.onFailure { Log.w("📦", "No se pudo invalidar el cache de terminal: ${it.message}") }
     }
 
@@ -1053,6 +1206,7 @@ class TpvSettingsRepository internal constructor(
         private const val KEY_RECEIPT_INFO_PREFIX = "receipt_info"
         private const val KEY_RECEIPT_TICKET_PREFIX = "receipt_ticket"
         private const val GLOBAL_VENUE_KEY = "global"
+        private const val SIN_FICHA = "Este aparato aún no termina de sincronizar. Intenta en un momento."
     }
 }
 
@@ -1095,6 +1249,8 @@ internal data class VenueSettingsData(
     /** Saldo a favor (aditivo): el SERVIDOR sabe dar saldo (sus dos llaves). Ausente ⇒ null ⇒ no disponible. */
     @Serializable(with = com.avoqado.pos.transactions.data.model.BooleanTolerante::class)
     val storeCreditAvailable: Boolean? = null,
+    /** Redondeo de efectivo del negocio: `OFF`/`DOWN`/`NEAREST`/`UP`. Ausente (servidor viejo) ⇒ null ⇒ no se redondea. */
+    val cashRoundingMode: String? = null,
     /** Permisos vigentes de quien pide (retiro con gerente). Ausente (servidor viejo) ⇒ null ⇒ no se toca la lista guardada. */
     val permisosDeLaSesion: List<String>? = null,
     /**
@@ -1108,7 +1264,41 @@ internal data class VenueSettingsData(
     val componentsStatus: ComponentsStatusDto? = null,
     /** La huella de estos ajustes, leída por el servidor ANTES del cuerpo; la compara la del poll. */
     val fingerprints: SettingsFingerprintsDto? = null,
-)
+    /** Bloqueo de pantalla con PIN (hz:5e806e4b), SÓLO para este aparato. Ausente (servidor viejo) ⇒ no se ofrece. */
+    val screenLockEnabled: Boolean? = null,
+    val screenLockMinutes: Int? = null,
+    /**
+     * `"<id de StaffVenue>:<pinVersion>"` de quien tiene la sesión. Se lee como primitivo para que un número no tumbe el parseo de
+     * TODOS los ajustes. Ausente = el SERVIDOR no pudo leerlo: se conserva lo guardado.
+     */
+    val sessionPinVersion: kotlinx.serialization.json.JsonPrimitive? = null,
+    val sessionHasPin: Boolean? = null,
+) {
+    /**
+     * El ajuste del bloqueo de ESTE aparato, venga en `deviceTerminal` o al lado. null = se conserva lo que había: el SERVIDOR no lo
+     * pudo leer (`screenLock: failed`) o no reconoció al aparato en esta petición (`not_applicable`; también pasa si no viajó su
+     * identidad). Sin el campo y sin `componentsStatus.screenLock` es un SERVIDOR viejo, que no conoce el candado ni su ruta de destape:
+     * el candado se apaga y se quita solo, como en una instalación nueva con ese servidor (Codex bloqueo r1 #7).
+     */
+    fun bloqueoDelAparato(): com.avoqado.pos.bloqueo.AjusteDelBloqueo? {
+        val prendido = deviceTerminal?.screenLockEnabled ?: screenLockEnabled
+            ?: return if (componentsStatus?.screenLock == null) com.avoqado.pos.bloqueo.AjusteDelBloqueo() else null
+        val minutos = (deviceTerminal?.screenLockMinutes ?: screenLockMinutes)
+            ?.takeIf { it in com.avoqado.pos.bloqueo.AjusteDelBloqueo.MINUTOS }
+            ?: com.avoqado.pos.bloqueo.AjusteDelBloqueo.MINUTOS_DE_FABRICA
+        return com.avoqado.pos.bloqueo.AjusteDelBloqueo(prendido, minutos, soportado = true)
+    }
+}
+
+/**
+ * Bloqueo de pantalla (hz:5e806e4b): cualquier componente `"failed"` —también uno que esta versión no conoce, como la lectura de la
+ * versión del PIN— deja la huella SIN aplicar, para que el sondeo la vuelva a pedir. PURA.
+ */
+internal fun algunComponenteFallo(body: String): Boolean = runCatching {
+    val data = (Json.parseToJsonElement(body) as? kotlinx.serialization.json.JsonObject)?.get("data") as? kotlinx.serialization.json.JsonObject
+    val status = data?.get("componentsStatus") as? kotlinx.serialization.json.JsonObject
+    status?.values?.any { (it as? kotlinx.serialization.json.JsonPrimitive)?.content == ComponentsStatusDto.FAILED } == true
+}.getOrDefault(false)
 
 /** Espejo de `componentsStatus` del servidor (spec §5.7.4): `"ok"`, `"failed"` o `"not_applicable"` por componente. */
 @Serializable
@@ -1118,6 +1308,8 @@ internal data class ComponentsStatusDto(
     /** Cubre la fila entera de `VenueSettings`: el panel de promociones Y `managerPinOverrideEnabled`. */
     val promotionsPanel: String? = null,
     val customerDisplay: String? = null,
+    /** Bloqueo de pantalla (hz:5e806e4b): `failed` = conserva el ajuste; ausente (SERVIDOR viejo) o `not_applicable` = no aplica. */
+    val screenLock: String? = null,
 ) {
     val anyFailed: Boolean
         get() = listOf(receipt, plan, promotionsPanel, customerDisplay).any { it == FAILED }
@@ -1165,6 +1357,21 @@ internal data class DeviceTerminalSettingsDto(
     val configurableSettings: List<String> = emptyList(),
     val visibleCategoryIds: List<String>? = null,
     val visibleMenuIds: List<String>? = null,
+    /** Bloqueo de pantalla con PIN (hz:5e806e4b). */
+    val screenLockEnabled: Boolean? = null,
+    val screenLockMinutes: Int? = null,
+    /** Varias cajas (hz:de3ca3e4:D1): la caja de este aparato. Ausente = SERVIDOR viejo o aparato sin varias cajas. */
+    val caja: CajaDeAjustesDto? = null,
+)
+
+/** `deviceTerminal.caja`: la principal llega con `id` null; «Ninguna» con `ninguna` true. */
+@Serializable
+internal data class CajaDeAjustesDto(
+    val id: String? = null,
+    val nombre: String = "Caja principal",
+    val ninguna: Boolean = false,
+    val efectiva: Boolean = true,
+    val fichaNombre: String? = null,
 )
 
 @Serializable

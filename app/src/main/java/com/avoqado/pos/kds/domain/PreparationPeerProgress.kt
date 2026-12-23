@@ -92,6 +92,24 @@ fun applyPreparationPeerProgress(saved: PreparationLocalLine, item: PreparationP
 }
 
 /**
+ * hz:74e85c6b:D2: aplica a [linea] los avances recibidos de otros aparatos que embonan con su estado, de la revisión menor a la mayor y
+ * hasta que ninguno avance: pudieron llegar antes que la comanda, o en desorden. El que no embona (adelantado, ya contado, de otro
+ * producto o contradictorio) se salta y sigue en su recibo; uno rechazado quita su efecto. Nunca lanza.
+ */
+fun conciliar(linea: PreparationLocalLine, recibos: List<PreparationPeerProgress>): PreparationLocalLine {
+    val rechazados = recibos.filter { it.phase == "REJECTED" }.map { it.intentId }.toSet()
+    val porAplicar = recibos.filterNot { it.intentId in rechazados }
+        .mapNotNull { recibo -> recibo.items.firstOrNull { it.stableKey == linea.base.stableKey }?.let { it to recibo } }
+        .sortedBy { (item, _) -> item.expectedRevision }
+    var actual = linea.copy(effects = linea.effects.filterNot { it.intentId in rechazados })
+    do {
+        val antes = actual
+        for ((item, recibo) in porAplicar) actual = runCatching { applyPreparationPeerProgress(actual, item, recibo) }.getOrDefault(actual)
+    } while (actual != antes)
+    return actual
+}
+
+/**
  * Dos avances iguales desde la misma revisión que dejan el producto COMPLETO en su destino (nada retenido tras «Liberar», nada
  * preparando tras «Marcar listo»). Lo parcial no converge: igual que en el SERVIDOR (`accionYaCumplida`), dos «libera 1 de 3» siguen
  * siendo un choque.

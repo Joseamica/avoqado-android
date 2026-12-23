@@ -46,7 +46,7 @@ class Q16PrecioCapturadoTest {
         var code = 503
         private fun connect() = DriverManager.getConnection("jdbc:sqlite:" + directory.resolve("q16.sqlite").absolutePath)
         init {
-            sql("CREATE TABLE pending_payments(id TEXT PRIMARY KEY,venueId TEXT NOT NULL,syncStatus TEXT NOT NULL,createdAt INTEGER NOT NULL, retryCount INTEGER NOT NULL DEFAULT 0,lastRetryAt INTEGER,lastError TEXT,orderId TEXT,original TEXT NOT NULL,paymentType TEXT NOT NULL DEFAULT 'ORDER',amountCents INTEGER NOT NULL DEFAULT 0,tipCents INTEGER NOT NULL DEFAULT 0,orderRequestJson TEXT,method TEXT NOT NULL DEFAULT 'CASH',tenderTypeId TEXT,tenderRevision INTEGER,splitType TEXT NOT NULL DEFAULT 'FULLPAYMENT',customerId TEXT,cashTenderedCents INTEGER,changeCents INTEGER)")
+            sql("CREATE TABLE pending_payments(id TEXT PRIMARY KEY,venueId TEXT NOT NULL,syncStatus TEXT NOT NULL,createdAt INTEGER NOT NULL, retryCount INTEGER NOT NULL DEFAULT 0,fallosDelServidor INTEGER NOT NULL DEFAULT 0,lastRetryAt INTEGER,lastError TEXT,orderId TEXT,original TEXT NOT NULL,paymentType TEXT NOT NULL DEFAULT 'ORDER',amountCents INTEGER NOT NULL DEFAULT 0,tipCents INTEGER NOT NULL DEFAULT 0,orderRequestJson TEXT,method TEXT NOT NULL DEFAULT 'CASH',tenderTypeId TEXT,tenderRevision INTEGER,splitType TEXT NOT NULL DEFAULT 'FULLPAYMENT',customerId TEXT,cashTenderedCents INTEGER,changeCents INTEGER)")
             sql("CREATE TABLE pos_sync_intents(id TEXT PRIMARY KEY,venue_id TEXT NOT NULL,status TEXT NOT NULL,created_at INTEGER NOT NULL,type TEXT NOT NULL,seq INTEGER NOT NULL DEFAULT 1,payload_json TEXT NOT NULL DEFAULT '{}',staff_id TEXT)")
             Q15_MIGRATION_SQL.forEach { sql(it) }
             every { storage.venueId } returns VENUE
@@ -72,7 +72,8 @@ class Q16PrecioCapturadoTest {
             coEvery { dao.soltarVentaSinRedQ16(any(),any()) } answers { sql(Q16_RELEASE_SALE_SQL,mapOf("venueId" to firstArg<String>(),"id" to secondArg<String>())) }
             coEvery { dao.resetSyncingToPending() } answers { sql("UPDATE pending_payments SET syncStatus='PENDING' WHERE syncStatus='SYNCING'"); Unit }
             coEvery { dao.updateStatus(any(),any()) } answers { sql("UPDATE pending_payments SET syncStatus=:s WHERE id=:id",mapOf("id" to firstArg<String>(),"s" to secondArg<String>())); Unit }
-            coEvery { dao.incrementRetry(any(),any()) } answers { sql("UPDATE pending_payments SET syncStatus='PENDING',retryCount=retryCount+1,lastRetryAt=:t WHERE id=:id",mapOf("id" to firstArg<String>(),"t" to secondArg<Long>())); Unit }
+            coEvery { dao.incrementRetry(any(),any()) } answers { sql("UPDATE pending_payments SET syncStatus='PENDING',retryCount=retryCount+1,fallosDelServidor=fallosDelServidor+1,lastRetryAt=:t WHERE id=:id",mapOf("id" to firstArg<String>(),"t" to secondArg<Long>())); Unit }
+            coEvery { dao.incrementRetryDelCamino(any(),any()) } answers { sql("UPDATE pending_payments SET syncStatus='PENDING',retryCount=retryCount+1,lastRetryAt=:t WHERE id=:id",mapOf("id" to firstArg<String>(),"t" to secondArg<Long>())); Unit }
             coEvery { dao.updateStatusWithError(any(),any(),any()) } answers { sql("UPDATE pending_payments SET syncStatus=:s,lastError=:e WHERE id=:id",mapOf("id" to firstArg<String>(),"s" to secondArg<String>(),"e" to arg<String?>(2))); Unit }
             coEvery { dao.retenerPagoQ15(any(),any(),any(),any()) } answers { sql(Q15_PAYMENT_HOLD_SQL,mapOf("venueId" to firstArg<String>(),"id" to secondArg<String>(),"motivo" to arg<String>(2),"ahora" to arg<Long>(3))) }
             coEvery { dao.registrarResultadoQ15(any(),any(),any(),any(),any(),any()) } answers { sql(Q15_PAYMENT_RESULT_SQL,mapOf("venueId" to firstArg<String>(),"id" to secondArg<String>(),"aplicado" to if(arg<Boolean>(2)) 1 else 0,"motivo" to arg<String?>(3),"resultadoJson" to arg<String?>(4),"ahora" to arg<Long>(5))) }
@@ -160,7 +161,7 @@ class Q16PrecioCapturadoTest {
                 cashTenderedCents=if(p.has("cashTendered")&&!p.isNull("cashTendered")) p.getInt("cashTendered") else null,
                 changeCents=if(p.has("change")&&!p.isNull("change")) p.getInt("change") else null,
                 cashDrawerSessionId=if(p.has("caja")) nullable("caja") else null,
-                syncStatus=row["syncStatus"] as String,retryCount=(row["retryCount"] as Number).toInt(),lastRetryAt=(row["lastRetryAt"] as? Number)?.toLong(),
+                syncStatus=row["syncStatus"] as String,retryCount=(row["retryCount"] as Number).toInt(),fallosDelServidor=(row["fallosDelServidor"] as Number).toInt(),lastRetryAt=(row["lastRetryAt"] as? Number)?.toLong(),
                 createdAt=(row["createdAt"] as Number).toLong(),
                 lastError=row["lastError"] as String?,q15InitialResultJson=row["q15InitialResultJson"] as String?,q15ResultJson=row["q15ResultJson"] as String?,
                 q15ReviewedAt=(row["q15ReviewedAt"] as? Number)?.toLong(),q15ReviewedBy=row["q15ReviewedBy"] as String?,q15ReviewRole=row["q15ReviewRole"] as String?,

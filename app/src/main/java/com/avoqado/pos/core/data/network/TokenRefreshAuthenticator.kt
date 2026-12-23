@@ -78,6 +78,14 @@ class TokenRefreshAuthenticator @Inject constructor(
     internal var refreshBaseUrl: String = ApiConstants.BASE_URL
 
     /**
+     * hz:fa9f0001:D3 (Codex r3 #6): los encabezados del aparato (`x-device-id`…) para la liga a otra sucursal. El SERVIDOR registra el
+     * aparato en la sucursal nueva al ligarlo; sin ellos, la primera acción ahí puede salir «Este dispositivo todavía no está
+     * registrado». Lo pone `NetworkModule` (aquí sería un ciclo de dependencias).
+     */
+    @Volatile
+    internal var encabezadosDelAparato: okhttp3.Interceptor? = null
+
+    /**
      * R105 (Codex r7 #2): plazo TOTAL de cada renovación (`callTimeout`: conectar, esperar y leer todo el cuerpo). Los de conexión y
      * lectura valen por cada operación del socket: una respuesta a gotas no los vence nunca, y como la renovación corre DENTRO de la
      * llamada que recibió el 401, cancelar esa llamada no la corta: se quedaba esperando sin fin (y con ella el candado de «Por pagar»).
@@ -122,7 +130,11 @@ class TokenRefreshAuthenticator @Inject constructor(
      * intent; un rechazo de NEGOCIO se propaga tal cual").
      */
     private sealed class RefreshOutcome {
-        data class Success(val accessToken: String, val refreshToken: String) : RefreshOutcome()
+        data class Success(
+            val accessToken: String,
+            val refreshToken: String,
+            val marcasDeSucursal: List<com.avoqado.pos.core.data.local.MarcaDeSucursal> = emptyList(),
+        ) : RefreshOutcome()
         /** [motivo] = `red:<clase del fallo>`, para el reporte. Nunca lleva tokens. */
         data class NetworkFailure(val motivo: String) : RefreshOutcome()
 
@@ -141,8 +153,9 @@ class TokenRefreshAuthenticator @Inject constructor(
 
         /** El servidor respondió 401/403: dijo explícitamente que el refresh
          *  token ya no sirve. El ÚNICO caso (junto con no tener refresh
-         *  token guardado) que cierra sesión. */
-        data class Rejected(val httpCode: Int) : RefreshOutcome()
+         *  token guardado) que cierra sesión. [porRelevo]: el rechazo trae
+         *  `code: SESSION_SWITCHED_USER` (hz:5e806e4b:D7). */
+        data class Rejected(val httpCode: Int, val porRelevo: Boolean = false) : RefreshOutcome()
 
         /** La renovación salió bien, pero mientras viajaba la sesión cambió (otra persona entró con su PIN, o se
          *  cerró): sus llaves no se guardan ni se reenvía nada con ellas (Codex, D9 del Cambio, 29-oct). */
@@ -207,7 +220,11 @@ class TokenRefreshAuthenticator @Inject constructor(
             return null
         }
 
+        val sello = response.request.sello
+
         if (response.request.header("X-Retry-After-Refresh") != null) {
+            // hz:5e806e4b:D7 (B′): renovó bien justo antes de que el SERVIDOR cerrara la sesión por un relevo en camino.
+            if (rechazoPorRelevoEnCurso(response, sello)) return null
             // Esta petición YA se reintentó una vez con el token que un
             // refresco EXITOSO dejó vigente (ver `buildRetry`: el header sólo
             // se agrega tras un `RefreshOutcome.Success`), y aun así volvió
@@ -225,11 +242,13 @@ class TokenRefreshAuthenticator @Inject constructor(
         // es de una sesión que ya no está: no se renueva la de quien está ahora ni se le reenvía lo de otra persona. El
         // 401 llega a quien la mandó, que lo trata como siempre (pausa, aviso), sin cerrar la sesión de nadie. Sin sello
         // (no pasó por `AuthInterceptor`; en la app no pasa) se queda como antes.
-        val sello = response.request.sello
         if (sello != null && !secureStorage.siSigueLaGeneracion(sello)) {
             Log.w("🔐", "401 de una sesión que ya no está: no se renueva ni se reenvía")
             return null
         }
+
+        // hz:5e806e4b:D7 (B′): el SERVIDOR cerró esta sesión porque otra persona entró con su PIN y ese relevo sigue en camino.
+        if (rechazoPorRelevoEnCurso(response, sello)) return null
 
         synchronized(refreshLock) {
             if (isRefreshing) {
@@ -291,12 +310,19 @@ class TokenRefreshAuthenticator @Inject constructor(
                 } else {
                     // Se guarda aquí, comparando con la llave que se mandó: si la sesión ya es otra, no se pisa.
                     when (val r = refreshTokens(refreshToken)) {
-                        is RefreshOutcome.Success ->
+                        is RefreshOutcome.Success -> {
+                            // hz:ddfcd1d0:D5: las marcas son de las sucursales, no de la sesión: se guardan aunque la sesión ya sea otra.
+                            secureStorage.anotarMarcas(r.marcasDeSucursal)
                             if (secureStorage.updateTokensSiSigue(refreshToken, r.accessToken, r.refreshToken)) r
                             else RefreshOutcome.SesionCambiada
-                        // El rechazo cierra sólo la sesión que se renovó: uno tardío no expulsa a quien entró después.
+                        }
+                        // El rechazo cierra sólo la sesión que se renovó: uno tardío no expulsa a quien entró después. Y uno «fue un
+                        // relevo» con el relevo en camino no cierra (hz:5e806e4b:D7, B′): lo anota para cuando el relevo termine.
                         is RefreshOutcome.Rejected ->
-                            if (secureStorage.clearSessionSiSigue(refreshToken)) r else RefreshOutcome.SesionCambiada
+                            if (r.porRelevo && secureStorage.anotarRechazoPorRelevo(sello)) {
+                                Log.w("🔐", "Renovación rechazada por un relevo en camino: no se cierra")
+                                RefreshOutcome.SesionCambiada
+                            } else if (secureStorage.clearSessionSiSigue(refreshToken)) r else RefreshOutcome.SesionCambiada
                         else -> r
                     }
                 }
@@ -379,10 +405,27 @@ class TokenRefreshAuthenticator @Inject constructor(
         throw error
     }
 
-    /** ¿El 401 lo dio el middleware del token? Un cuerpo ilegible no lo prueba: `false`, como un PIN equivocado. */
+    /**
+     * hz:5e806e4b:D7 (B′): ¿el 401 dice que el SERVIDOR cerró la sesión porque otra persona entró con su PIN en este aparato, y ese
+     * relevo sigue en camino? Entonces no se renueva ni se cierra: la consulta recibe su 401, como hoy, y si el relevo termina sin
+     * instalar a nadie lo cierra él (`SecureStorage.terminarRelevo`). Sin relevo en curso es la respuesta perdida del PIN y sigue el
+     * camino de hoy. Ésta es la única decisión de cierre por un 401 marcado: ningún lector de 401 la toma por su cuenta.
+     */
+    private fun rechazoPorRelevoEnCurso(response: Response, sello: Long?): Boolean {
+        val cuerpo = try { response.peekBody(4096).string() } catch (_: Exception) { null }
+        if (!esRechazoPorRelevo(cuerpo) || !secureStorage.anotarRechazoPorRelevo(sello)) return false
+        Log.w("🔐", "401 de la sesión que cerró un relevo en camino: no se renueva ni se cierra")
+        return true
+    }
+
+    /**
+     * ¿El 401 lo dio el middleware del token? Un cuerpo ilegible no lo prueba: `false`, como un PIN equivocado. hz:4e87da3e:D5: también
+     * si dice que la sesión ya se cerró (`code: SESSION_CLOSED`, p. ej. sacaron el aparato desde el panel): no es el PIN.
+     */
     private fun esRechazoDelToken(response: Response): Boolean = try {
-        (json.parseToJsonElement(response.peekBody(4096).string()) as? kotlinx.serialization.json.JsonObject)
-            ?.get("error")?.let { it as? kotlinx.serialization.json.JsonPrimitive }?.content == "Unauthorized"
+        val raiz = json.parseToJsonElement(response.peekBody(4096).string()) as? kotlinx.serialization.json.JsonObject
+        (raiz?.get("error") as? kotlinx.serialization.json.JsonPrimitive)?.content == "Unauthorized" ||
+            (raiz?.get("code") as? kotlinx.serialization.json.JsonPrimitive)?.content == "SESSION_CLOSED"
     } catch (_: Exception) {
         false
     }
@@ -404,11 +447,21 @@ class TokenRefreshAuthenticator @Inject constructor(
             .build()
     }
 
-    private fun refreshTokens(refreshToken: String): RefreshOutcome {
+    /**
+     * hz:fa9f0001:D3 (dirección A, Astra): la renovación que liga la sesión a otra sucursal, por el mismo camino síncrono y con el mismo
+     * plazo total que la del 401. Por el cliente de Retrofit podía quedarse esperando turno detrás de las peticiones que esperan esta
+     * misma renovación (el despachador de OkHttp tiene cupo por servidor) y no terminar nunca. Bloquea: llamarla fuera del hilo de
+     * pantalla y dentro de `RefrescoExclusivo`. `null` = no se renovó (sin red, el SERVIDOR tropezó o la negó): nada se guardó.
+     */
+    internal fun renovarParaLaSucursal(refreshToken: String, venueId: String): com.avoqado.pos.auth.data.model.RefreshResponse? =
+        (refreshTokens(refreshToken, venueId, conElAparato = true) as? RefreshOutcome.Success)
+            ?.let { com.avoqado.pos.auth.data.model.RefreshResponse(it.accessToken, it.refreshToken, it.marcasDeSucursal) }
+
+    private fun refreshTokens(refreshToken: String, venueId: String? = null, conElAparato: Boolean = false): RefreshOutcome {
         return try {
             val body = json.encodeToString(
                 TokenRefreshRequest.serializer(),
-                TokenRefreshRequest(refreshToken),
+                TokenRefreshRequest(refreshToken, venueId),
             ).toRequestBody("application/json".toMediaType())
 
             val request = Request.Builder()
@@ -417,14 +470,15 @@ class TokenRefreshAuthenticator @Inject constructor(
                 .post(body)
                 .build()
 
-            refreshHttpClient.newBuilder().callTimeout(plazoTotalDelRefrescoMs, TimeUnit.MILLISECONDS).build()
+            refreshHttpClient.newBuilder().callTimeout(plazoTotalDelRefrescoMs, TimeUnit.MILLISECONDS)
+                .apply { if (conElAparato) encabezadosDelAparato?.let { addInterceptor(it) } }.build()
                 .newCall(request).execute().use { httpResponse ->
                 if (httpResponse.isSuccessful) {
                     val tokens = httpResponse.body?.string()?.let {
                         json.decodeFromString<TokenRefreshResponse>(it)
                     }
                     if (tokens != null) {
-                        RefreshOutcome.Success(tokens.accessToken, tokens.refreshToken)
+                        RefreshOutcome.Success(tokens.accessToken, tokens.refreshToken, tokens.marcasDeSucursal)
                     } else {
                         // 200 sin cuerpo utilizable: SÍ hubo respuesta, pero
                         // ninguna que afirme que el refresh token es
@@ -438,7 +492,8 @@ class TokenRefreshAuthenticator @Inject constructor(
                     // es el servidor tropezando, no negando la sesión —
                     // clasificarlo aquí desloguearía a cualquier POS con el
                     // access vencido durante un deploy normal del backend.
-                    RefreshOutcome.Rejected(httpResponse.code)
+                    val cuerpo = try { httpResponse.body?.string() } catch (_: IOException) { null }
+                    RefreshOutcome.Rejected(httpResponse.code, porRelevo = esRechazoPorRelevo(cuerpo))
                 } else {
                     RefreshOutcome.TransientServerFailure(httpResponse.code)
                 }
@@ -459,11 +514,23 @@ class TokenRefreshAuthenticator @Inject constructor(
     }
 }
 
+/** hz:5e806e4b:D7 (B′): el `code` con que el SERVIDOR dice «esta sesión la cerró un relevo por PIN en este aparato». */
+internal const val SESION_CERRADA_POR_RELEVO = "SESSION_SWITCHED_USER"
+
+/** ¿El cuerpo de un 401 dice que la sesión la cerró un relevo por PIN? Un cuerpo ilegible no lo prueba: `false`. */
+internal fun esRechazoPorRelevo(cuerpo: String?): Boolean = try {
+    val raiz = kotlinx.serialization.json.Json.parseToJsonElement(cuerpo ?: return false) as? kotlinx.serialization.json.JsonObject
+    (raiz?.get("code") as? kotlinx.serialization.json.JsonPrimitive)?.content == SESION_CERRADA_POR_RELEVO
+} catch (_: Exception) {
+    false
+}
+
 @Serializable
-private data class TokenRefreshRequest(val refreshToken: String)
+private data class TokenRefreshRequest(val refreshToken: String, val venueId: String? = null)
 
 @Serializable
 private data class TokenRefreshResponse(
     val accessToken: String,
     val refreshToken: String,
+    val marcasDeSucursal: List<com.avoqado.pos.core.data.local.MarcaDeSucursal> = emptyList(),
 )

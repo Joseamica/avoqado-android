@@ -1,5 +1,6 @@
 package com.avoqado.pos.tables.data
 
+import com.avoqado.pos.tables.domain.etiquetaDeMesa
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -25,6 +26,18 @@ import javax.inject.Singleton
  */
 @Singleton
 class TableSession @Inject constructor() {
+
+    /**
+     * hz:26a49023:D5: ids de cargos y descuentos que el SERVIDOR ya confirmó quitados. Vive aquí y no en la pantalla porque al salir y
+     * volver a entrar a la mesa la copia guardada puede traer todavía la fila vieja. Los ids no se reusan.
+     */
+    val botonesQuitados = MutableStateFlow(emptySet<String>())
+
+    /**
+     * hz:ffa5d034:D4: rondas confirmadas que una lectura buena de su cuenta ya reflejó: lo que esa cuenta no trajo, otra caja lo anuló. Aquí
+     * y no en la pantalla por lo mismo de arriba: al reabrir la mesa, el borrador todavía lo trae.
+     */
+    var rondasYaLeidas = emptySet<String>()
 
     enum class Mode { ORDERING, PAYING }
 
@@ -63,9 +76,17 @@ class TableSession @Inject constructor() {
          * cobro; la quitan volver al piso y `finalizar`. Un ACK a media pantalla no la quita. Apagada (siempre en B1), todo como antes.
          */
         val cobroSinRed: Boolean = false,
+        /** Cuenta con nombre: la mesa es una ficha de barra («Barra N»); la cuenta se llama [nombreDeCuenta], no «Mesa N». */
+        val esFicha: Boolean = false,
+        /** El nombre de la cuenta («Juan»), guardado desde el toque: tarjeta, comanda, MARCHAR, pre-cuenta y ticket lo dicen sin red. */
+        val nombreDeCuenta: String? = null,
     ) {
-        val label: String get() = "Mesa $tableNumber" + (areaName?.let { " · $it" } ?: "")
+        /** «Juan» (ficha con nombre), «Barra 7» (ficha sin nombre) o «Mesa 5»: lo que dicen la comanda, los avisos y los impresos. */
+        val etiqueta: String get() = etiquetaDeMesa(tableNumber, esFicha, nombreDeCuenta)
+        val label: String get() = etiqueta + (areaName?.let { " · $it" } ?: "")
         val idsDeLaOrden: Set<String> get() = setOfNotNull(orderId, localOrderId)
+        /** Esta misma cuenta como está ahora: abierta sin internet cambia de id y de folio al sincronizar. Si [viva] es otra, ésta. */
+        fun alDia(viva: Active?): Active = viva?.takeIf { orderId in it.idsDeLaOrden } ?: this
     }
 
     private val lock = Any()

@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -127,16 +128,27 @@ class CashPaymentRepository @Inject constructor(
          * 🔴 El MISMO que el de [reservarCobro] con esta llave: `PendingPaymentDao.insert` exige la captura de la reserva.
          */
         restanteEsperadoCents: Int? = null,
+        /** Redondeo de efectivo: el ajuste de caja de ESTE cobro y su modo, tal como se decidieron al cobrar (0/null = sin). */
+        cashRoundingCents: Int = 0,
+        cashRoundingMode: String? = null,
+        /**
+         * Varias cajas (hz:de3ca3e4:D1): la caja del APARATO al empezar el cobro (`PRINCIPAL`, `NINGUNA` o id). Viaja como `cajaDelCobro`
+         * en el reenvío. Si ya había reserva con la misma llave, manda la suya (la del primer intento). null = no se conoce: no viaja.
+         */
+        cajaDelAparato: String? = null,
     ): String {
         require(venueId == null || venueId.isNotBlank()) { "No venue" }
         val venue = venueId ?: secureStorage.venueId.orEmpty()
         val original = idempotencyKey?.takeIf { it.isNotBlank() }?.let { pendingPaymentDao.findForVenue(venue, it) }
+        if (original == null) noSeVendeAqui(venue)
         val hora = original?.createdAt ?: capturadaEn ?: orderRequest.createdAtLocal ?: System.currentTimeMillis()
         val entity = construirFila(
             orderRequest, staffId, cashTenderedCents, changeCents, rating, orderId ?: original?.orderId,
             orderExternalId ?: original?.externalOriginal(),
             customerId, idempotencyKey, manualMethod, tenderType, PaymentSyncStatus.PENDING, amountCents, tipCents, splitType, venue, hora,
             cajaDelCobro, lineasDelTicket = lineasDelTicket, restanteEsperadoCents = restanteEsperadoCents,
+            cashRoundingCents = cashRoundingCents, cashRoundingMode = cashRoundingMode,
+            cajaDelAparato = original?.cajaDelCobro ?: cajaDelAparato,
         )
         // REPLACE: si este cobro se había reservado (`reservarCobro`, misma llave) la reserva se
         // vuelve la fila de la cola, con los datos finales del intento. 🔴 Rediseño r9: si esa reserva seguía `EN_VUELO`, su
@@ -174,6 +186,14 @@ class CashPaymentRepository @Inject constructor(
 
     /** Read-only presentation scope; never releases a live reservation. */
     fun salesNoticeReservedIds(): Set<String> = reservasDeEsteProceso.toSet()
+
+    /**
+     * hz:ddfcd1d0:D5: en una sucursal que no vende no se guarda un cobro NUEVO en el aparato (la pantalla ya lo frena; esto cubre la
+     * marca que llega entre el toque y el guardado). El de una llave ya guardada sigue: ese efectivo ya se recibió.
+     */
+    private fun noSeVendeAqui(venue: String) {
+        secureStorage.avisoSinVentasDe(venue)?.takeIf { it.isNotBlank() }?.let { error(it) }
+    }
 
     /**
      * D15, Codex r19: las llaves que este proceso ya apartó, para siempre. «Cancelar» borra la fila, pero la venta conserva su llave (para
@@ -241,10 +261,21 @@ class CashPaymentRepository @Inject constructor(
          * precio»): sin red no se cobra ni se encola, así que darla por cobrada la subiría sin aprobar aunque la cajera no cobró.
          */
         seDaPorCobradaAlAbandonar: Boolean = true,
+        /** Redondeo de efectivo: el ajuste de caja y su modo, guardados ANTES de la red; el reenvío manda éstos. */
+        cashRoundingCents: Int = 0,
+        cashRoundingMode: String? = null,
+        /**
+         * Codex POS r1 #3: el cambio que se ENSEÑÓ antes de confirmar, si no es [changeCents] (la orden nueva con cupón o premio se aparta
+         * ya con el definitivo). Va sólo a la captura: de la diferencia sale el aviso «CAMBIO» al reabrir. null = el mismo.
+         */
+        cambioEnsenadoCents: Int? = null,
+        /** Varias cajas: la caja del APARATO al empezar el cobro; ver [queueCashPayment]. */
+        cajaDelAparato: String? = null,
     ) {
         require(venueId == null || venueId.isNotBlank()) { "No venue" }
         val venue = venueId ?: secureStorage.venueId.orEmpty()
         val original = pendingPaymentDao.findForVenue(venue, idempotencyKey)
+        if (original == null) noSeVendeAqui(venue)
         val hora = capturadaEn ?: orderRequest.createdAtLocal ?: System.currentTimeMillis()
         // Codex r20: la llave se marca sólo cuando su reserva QUEDÓ guardada (abajo). Si el guardado falla no sale el POST: el
         // reintento sigue siendo la primera vez y toma su foto.
@@ -259,6 +290,8 @@ class CashPaymentRepository @Inject constructor(
             ventasYaEnLaCaja = if (primeraVez) salida?.ventasDelServidorEnLaCaja(cajaDelCobro, venue, hora) else null,
             lineasDelTicket = lineasDelTicket, restanteEsperadoCents = restanteEsperadoCents,
             daPorCobradaAlAbandonar = seDaPorCobradaAlAbandonar,
+            cashRoundingCents = cashRoundingCents, cashRoundingMode = cashRoundingMode, cambioEnsenadoCents = cambioEnsenadoCents,
+            cajaDelAparato = original?.cajaDelCobro ?: cajaDelAparato,
         )
         val anteriores = enLugarDe.filter { it != entity.id }
         // Primero la marca en memoria y DESPUÉS la fila: quien observe la tabla nunca ve este
@@ -300,6 +333,16 @@ class CashPaymentRepository @Inject constructor(
      */
     suspend fun descartarReservaRechazada(id: String) {
         pendingPaymentDao.descartarReservaRechazada(id)
+        reservasDeEsteProceso -= id
+        salida?.olvidarCajero(id)
+    }
+
+    /**
+     * hz:52819893:D6 #3: lo mismo tras el 400 «ya está pagada», pero «ya pagó de otra forma» no se queda para un «Sí se cobró»: se retiene
+     * con su motivo ([PendingPaymentDao.descartarPorCuentaYaPagada]) y pasa a «Cobros por revisar». Si el disco falla, lanza.
+     */
+    suspend fun descartarPorCuentaYaPagada(id: String) {
+        pendingPaymentDao.descartarPorCuentaYaPagada(id, ConciliacionDelCobro.CUENTA_YA_PAGADA, System.currentTimeMillis())
         reservasDeEsteProceso -= id
         salida?.olvidarCajero(id)
     }
@@ -386,7 +429,7 @@ class CashPaymentRepository @Inject constructor(
      * si lo que falló fue anotar su venta en el cajón: es la misma transacción).
      */
     private suspend fun pasarALaCola(id: String, conDosXx: Boolean, delFlujo: Boolean, importeCents: Int? = null): Boolean = try {
-        salir(id, conDosXx, delFlujo, importe = { fila -> importeCents ?: (fila.amountCents + fila.tipCents) }) { pendingPaymentDao.enVueloAPendiente(id) == 1 }
+        salir(id, conDosXx, delFlujo, importe = { fila -> importeCents ?: (fila.amountCents + fila.tipCents + fila.cashRoundingCents) }) { pendingPaymentDao.enVueloAPendiente(id) == 1 }
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -435,9 +478,16 @@ class CashPaymentRepository @Inject constructor(
         orderId: String,
         /** D1 (Codex código r3 #1): la copia del papel con el importe NUEVO; sin ella el reenvío mandaría la vieja, que ya no cuadra. */
         lineasDelTicket: String? = null,
+        /**
+         * Redondeo de efectivo (decisión «B», `decidirTrasCorreccion`): el ajuste, su modo y el cambio DEFINITIVOS, en la MISMA escritura
+         * que el importe. La captura conserva el cambio que se enseñó antes de confirmar (de ahí sale el aviso al reabrir). null = el de hoy.
+         */
+        cashRoundingCents: Int = 0,
+        cashRoundingMode: String? = null,
+        changeCents: Int? = null,
     ) {
         val escritas = com.avoqado.pos.core.data.sync.AdmisionDePrecioQ16.write(venueId) {
-            pendingPaymentDao.actualizarApartadoEnVuelo(id, amountCents, orderId, lineasDelTicket)
+            pendingPaymentDao.actualizarApartadoEnVuelo(id, amountCents, orderId, lineasDelTicket, cashRoundingCents, cashRoundingMode, changeCents)
         }
         check(escritas == 1) { "El apartado $id ya no está en vuelo: no se actualizó su importe ni su orden" }
     }
@@ -446,7 +496,7 @@ class CashPaymentRepository @Inject constructor(
         id: String,
         conDosXx: Boolean,
         delFlujo: Boolean,
-        importe: (PendingPaymentEntity) -> Int = { it.amountCents + it.tipCents },
+        importe: (PendingPaymentEntity) -> Int = { it.amountCents + it.tipCents + it.cashRoundingCents },
         transicion: suspend () -> Boolean,
     ): Boolean = salida?.salir(id, conDosXx, delFlujo, importe, transicion) ?: transicion()
 
@@ -538,6 +588,34 @@ class CashPaymentRepository @Inject constructor(
         return pendingPaymentDao.forVenue(venueId).filter { it.orderId == orderId }.map(::dineroDeLaFila)
     }
 
+    internal data class EfectivoDeAbonoConfirmado(val recibidoCents: Int, val redondeoCents: Int)
+
+    /** Evidencia local para el recibo de pagos que constan en la lectura del servidor. */
+    internal suspend fun efectivoDeAbonosConfirmados(venueId: String, orderId: String, pagos: Set<String>): Map<String, EfectivoDeAbonoConfirmado> {
+        if (pagos.isEmpty() || orderId.isBlank() || secureStorage.venueId != venueId) return emptyMap()
+        val recibidos = mutableMapOf<String, EfectivoDeAbonoConfirmado>()
+        var cursor = ""
+        while (recibidos.size < pagos.size && secureStorage.venueId == venueId) {
+            val filas = pendingPaymentDao.efectivoConfirmadoParaRecibo(venueId, orderId, cursor)
+            for (fila in filas) {
+                val resultado = runCatching { Json.parseToJsonElement(fila.q15ResultJson.orEmpty()).jsonObject }.getOrNull()
+                    ?: continue
+                fun texto(campo: String) = (resultado[campo] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                val pago = texto("paymentId")?.takeIf { it in pagos } ?: continue
+                if (texto("orderId") != orderId) continue
+                val captura = ConciliacionDelCobro.leerCaptura(fila.q15CaptureJson, venueId, fila.id)
+                    ?.takeIf { it.orderId == orderId && it.method == "CASH" && it.tenderTypeId == null }
+                val recibido = captura?.cashTenderedCents?.takeIf { it == fila.cashTenderedCents } ?: continue
+                val redondeo = (resultado["cashRoundingCents"] as? JsonPrimitive)?.intOrNull
+                    ?.takeIf { it in -49..49 } ?: 0
+                recibidos[pago] = EfectivoDeAbonoConfirmado(recibido, redondeo)
+            }
+            if (filas.size < 50) break
+            cursor = filas.last().id
+        }
+        return recibidos
+    }
+
     /** El estado en vivo de un cobro encolado (null = ya no está: la cola lo sincronizó y lo limpió). */
     fun observarEstado(id: String): Flow<String?> = pendingPaymentDao.observarEstado(id)
 
@@ -545,6 +623,12 @@ class CashPaymentRepository @Inject constructor(
     fun observarParte(id: String): Flow<EstadoDeParte> {
         val venueId = secureStorage.venueId ?: return kotlinx.coroutines.flow.flowOf(EstadoDeParte.NoEsta)
         return pendingPaymentDao.observarFila(venueId, id).map(::estadoDeParte)
+    }
+
+    /** Codex D3 #1: ¿queda en este aparato la fila de [id] (apartado, cola o ya subida)? Sin sucursal se responde que sí (como hoy). */
+    suspend fun tieneLaFila(id: String): Boolean {
+        val venueId = secureStorage.venueId ?: return true
+        return pendingPaymentDao.findForVenue(venueId, id) != null
     }
 
     /**
@@ -600,7 +684,14 @@ class CashPaymentRepository @Inject constructor(
         restanteEsperadoCents: Int? = null,
         /** Encargo 1afe04: `false` = el apartado no se da por cobrado solo ([CashPaymentRepository.reservarCobro]). */
         daPorCobradaAlAbandonar: Boolean = true,
+        cashRoundingCents: Int = 0,
+        cashRoundingMode: String? = null,
+        /** Sólo la captura: el cambio enseñado si no es el de la fila ([CashPaymentRepository.reservarCobro]). */
+        cambioEnsenadoCents: Int? = null,
+        /** Varias cajas: la caja del aparato al empezar el cobro, en su columna (`cajaDelCobro`). */
+        cajaDelAparato: String? = null,
     ): PendingPaymentEntity {
+        require(kotlin.math.abs(cashRoundingCents) <= 49 && (cashRoundingCents == 0 || cashRoundingMode != null)) { "Redondeo fuera de forma" }
         val localId = idempotencyKey?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
         // La misma regla que crear la orden en línea: una venta rápida DIVIDIDA también es ORDER (D2 etapa 2), así su parte
         // guardada sin red se reproduce contra la misma orden y entra a la espera de D1-B.
@@ -655,6 +746,9 @@ class CashPaymentRepository @Inject constructor(
             // 🔴 La caja de la venta viaja en la fila desde la PRIMERA escritura (la reserva, antes de la red).
             cashDrawerSessionId = cajaDelCobro?.takeIf { it.isNotBlank() },
             lineasDelTicketJson = lineasDelTicket,
+            cashRoundingCents = cashRoundingCents,
+            cashRoundingMode = cashRoundingMode.takeIf { cashRoundingCents != 0 },
+            cajaDelCobro = cajaDelAparato?.takeIf { it.isNotBlank() },
         )
         val capture = CapturaDelCobro(
             venueId = entity.venueId, key = entity.id, orderId = entity.orderId,
@@ -662,6 +756,7 @@ class CashPaymentRepository @Inject constructor(
             method = if (tenderType == null) manualMethod?.serverMethod ?: "CASH" else null,
             tenderTypeId = entity.tenderTypeId, tenderRevision = entity.tenderRevision,
             cashTenderedCents = entity.cashTenderedCents, changeCents = entity.changeCents,
+            cambioEnsenadoCents = cambioEnsenadoCents?.takeIf { it != entity.changeCents },
             customerId = entity.customerId, orderRequestJson = entity.orderRequestJson,
             // 🔴 D2 v7: el apartado que guarda ESTA app se da por cobrado si nadie lo resuelve. Un reintento con la misma llave
             // conserva la captura de disco (y su marca): `filaAlReemplazar`.

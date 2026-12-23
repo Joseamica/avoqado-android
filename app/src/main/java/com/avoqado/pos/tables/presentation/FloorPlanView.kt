@@ -1,11 +1,13 @@
 package com.avoqado.pos.tables.presentation
 
+import com.avoqado.pos.designsystem.theme.LocalEsOscuro
+import com.avoqado.pos.tables.domain.horaDeApertura
+import com.avoqado.pos.tables.domain.cuentaMasVieja
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -80,6 +82,7 @@ import com.avoqado.pos.tables.data.DiningTable
 import com.avoqado.pos.tables.domain.FloorGeometry
 import com.avoqado.pos.tables.domain.FloorLayoutBuilder
 import com.avoqado.pos.tables.domain.FloorTab
+import com.avoqado.pos.tables.domain.MesaBorrada
 import com.avoqado.pos.tables.domain.PlacedTable
 import java.util.Locale
 import kotlin.math.min
@@ -145,6 +148,8 @@ internal fun FloorTopBar(
     onRefresh: () -> Unit,
     onAcciones: () -> Unit,
     onListo: () -> Unit,
+    /** Null: sin `tables:update` no se ofrece (Codex r5 #4). */
+    onAbrirCuenta: (() -> Unit)? = null,
 ) {
     Row(
         modifier = Modifier
@@ -182,6 +187,8 @@ internal fun FloorTopBar(
                 )
             }
             Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.sm))
+            // Cuenta con nombre: abrir una cuenta sin mesa («Juan»), con la misma letra.
+            if (onAbrirCuenta != null) TextButton(onClick = onAbrirCuenta) { Text(TEXTO_ABRIR_CUENTA, style = MaterialTheme.typography.labelLarge) }
             // La misma letra que las pestañas y «N sin acomodar» (A13).
             TextButton(onClick = onAcciones) { Text("Acciones", style = MaterialTheme.typography.labelLarge) }
             if (isLoading) {
@@ -203,6 +210,7 @@ internal fun FloorPlanCanvas(
     selectedIds: Set<String>,
     onTap: (DiningTable) -> Unit,
     onLongPress: (DiningTable) -> Unit,
+    ajuste: com.avoqado.pos.tables.data.TableTimeColors? = null,
     modifier: Modifier = Modifier,
 ) {
     val grid = FloorGeometry.gridOf(tab.floorShape)
@@ -216,7 +224,7 @@ internal fun FloorPlanCanvas(
         val totalRows = grid.rows + insets.top + insets.bottom
         val cellPx = with(density) { min(maxWidth.toPx() / totalCols, maxHeight.toPx() / totalRows) }
         val cell = with(density) { cellPx.toDp() }
-        val nowMs = rememberFloorClock()
+        val nowMs = rememberFloorClock(ajuste)
         // Se recorta en la caja del lienzo, NUNCA en el borde del área: lo que asoma cabe en el margen y nada pisa la barra.
         Box(modifier = Modifier.size(cell * totalCols, cell * totalRows).clipToBounds()) {
             Box(
@@ -247,6 +255,7 @@ internal fun FloorPlanCanvas(
                             selected = p.table.id in selectedIds,
                             // Sólo una mesa ocupada usa el reloj: las libres no se recomponen cada 30 s.
                             nowMs = if (p.table.isOccupied) nowMs else 0L,
+                            ajuste = ajuste,
                             onTap = { onTap(p.table) },
                             onLongPress = { onLongPress(p.table) },
                         )
@@ -264,7 +273,9 @@ private fun nodeSubtitle(p: PlacedTable, nowMs: Long): String? {
         t.isOccupied -> if (t.openOrders.size > 1) {
             "${t.openOrders.size} cuentas"
         } else {
-            elapsedLabel(t.primaryCheck?.createdAt, nowMs) ?: t.primaryCheck?.let(::textoCuentaEnPlano)
+            // El reloj, como el color, de la cuenta abierta más vieja.
+            elapsedLabel(cuentaMasVieja(t)?.let(::horaDeApertura), nowMs)
+                ?: t.primaryCheck?.let(::textoCuentaEnPlano)
         }
         t.capacity > 0 && min(p.w, p.h) >= 4.0 -> "${t.capacity}p"
         else -> null
@@ -278,13 +289,15 @@ private fun FloorTableNode(
     cellPx: Float,
     selected: Boolean,
     nowMs: Long,
+    ajuste: com.avoqado.pos.tables.data.TableTimeColors?,
     onTap: () -> Unit,
     onLongPress: () -> Unit,
 ) {
     val table = p.table
+    val nivel = com.avoqado.pos.tables.domain.nivelDeEspera(table, ajuste, nowMs)
     val density = LocalDensity.current
     val shape = if (table.shape.uppercase(Locale.ROOT) == "ROUND") CircleShape else RoundedCornerShape(with(density) { (0.6f * cellPx).toDp() })
-    val colors = tableColors(table.isOccupied, isSystemInDarkTheme())
+    val colors = tableColors(table.isOccupied, LocalEsOscuro.current, nivel)
     val content = colors.content
     val widthDp = with(density) { (p.w * cellPx).toFloat().toDp() }
     val heightDp = with(density) { (p.h * cellPx).toFloat().toDp() }
@@ -294,7 +307,7 @@ private fun FloorTableNode(
     val numberSp = with(density) { (numberCells * cellPx).toFloat().toDp().toSp() }
     val subSp = with(density) { (0.75f * cellPx).toDp().toSp() }
     val sub = nodeSubtitle(p, nowMs)
-    val label = FloorLayoutBuilder.tableAccessibilityLabel(table, nowMs)
+    val label = FloorLayoutBuilder.tableAccessibilityLabel(table, nowMs, ajuste)
     Box(
         modifier = Modifier
             .offset { IntOffset(left, top) }
@@ -332,7 +345,9 @@ private fun FloorTableNode(
                 maxLines = 1,
                 textAlign = TextAlign.Center,
             )
-            sub?.let { Text(text = it, fontSize = subSp, lineHeight = subSp, color = content.copy(alpha = 0.75f), maxLines = 1) }
+            // Sobre naranja o rojo, blanco sin transparencia (contraste).
+            val subColor = if (nivel == com.avoqado.pos.tables.domain.NivelDeEspera.NORMAL) content.copy(alpha = 0.75f) else content
+            sub?.let { Text(text = it, fontSize = subSp, lineHeight = subSp, color = subColor, maxLines = 1) }
         }
     }
 }
@@ -453,6 +468,7 @@ internal fun UnplacedTablesSheet(
     onTap: (DiningTable) -> Unit,
     onLongPress: (DiningTable) -> Unit,
     onDismiss: () -> Unit,
+    ajuste: com.avoqado.pos.tables.data.TableTimeColors? = null,
 ) {
     AvoqadoModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -465,14 +481,18 @@ internal fun UnplacedTablesSheet(
                 .padding(bottom = AvoqadoTheme.spacing.xxl),
         ) {
             Text("Sin acomodar", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            Text(
-                text = "Estas mesas no están en el plano. Acomódalas en tu computadora: Configuración › Mesas y plano.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            // D26: «Acomódalas en tu computadora» sólo si hay alguna que acomodar; una mesa borrada ya no está en el panel.
+            MesaBorrada.textoDeLaHoja(tables)?.let {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             Spacer(modifier = Modifier.size(AvoqadoTheme.spacing.md))
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 96.dp),
+                // D26: la línea gris de una mesa borrada no cabe legible en 96 dp.
+                columns = GridCells.Adaptive(minSize = if (tables.any { it.archived }) 160.dp else 96.dp),
                 horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
                 verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
                 modifier = Modifier
@@ -480,19 +500,30 @@ internal fun UnplacedTablesSheet(
                     .heightIn(max = 420.dp),
             ) {
                 items(tables, key = { it.id }) { t ->
-                    // Tocar una tarjeta hace lo mismo que tocar la mesa; fuera de Acciones, la hoja se cierra primero.
-                    TableCard(
-                        table = t,
-                        onTap = {
-                            if (!selectionMode) onDismiss()
-                            onTap(t)
-                        },
-                        onLongPress = {
-                            onDismiss()
-                            onLongPress(t)
-                        },
-                        selected = t.id in selectedIds,
-                    )
+                    Column {
+                        // Tocar una tarjeta hace lo mismo que tocar la mesa; fuera de Acciones, la hoja se cierra primero.
+                        TableCard(
+                            table = t,
+                            onTap = {
+                                if (!selectionMode) onDismiss()
+                                onTap(t)
+                            },
+                            onLongPress = {
+                                onDismiss()
+                                onLongPress(t)
+                            },
+                            selected = t.id in selectedIds,
+                            ajuste = ajuste,
+                        )
+                        MesaBorrada.linea(t)?.let {
+                            Text(
+                                text = it,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = AvoqadoTheme.spacing.xxs),
+                            )
+                        }
+                    }
                 }
             }
         }

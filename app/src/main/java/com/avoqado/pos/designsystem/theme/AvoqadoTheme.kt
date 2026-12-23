@@ -11,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
@@ -73,6 +74,12 @@ private val DarkColorScheme = darkColorScheme(
     onTertiaryContainer = OnSurfaceDark,
 )
 
+/**
+ * Si la app se pinta oscura. Lo publica [AvoqadoTheme] con su `darkTheme`: quien hoy leía `isSystemInDarkTheme()` lee esto,
+ * porque el aspecto ahora lo elige el aparato (Ajustes › Aspecto) y puede no coincidir con el sistema.
+ */
+val LocalEsOscuro = staticCompositionLocalOf { false }
+
 @Composable
 fun AvoqadoTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
@@ -132,6 +139,7 @@ fun AvoqadoTheme(
     }
 
     CompositionLocalProvider(
+        LocalEsOscuro provides darkTheme,
         LocalSpacing provides AvoqadoSpacing(),
         LocalCornerRadius provides AvoqadoCornerRadius(),
         LocalDimensions provides dimensions,

@@ -96,6 +96,7 @@ private fun SalesNoticesList(rows:List<SalesNoticeSnapshot>,total:Int,query:Stri
                     Text("${salesNoticeDate(row.originalCreatedAt)} · ${row.id.take(8)}",style=MaterialTheme.typography.bodySmall,
                         color=MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(salesNoticeStatus(row),style=MaterialTheme.typography.bodyMedium)
+                    salesNoticeChange(row)?.let { Text(it,style=MaterialTheme.typography.bodyMedium,fontWeight=FontWeight.SemiBold) }
                     if(row.acknowledgement!=null) Text(salesNoticeAcknowledged(row),style=MaterialTheme.typography.bodySmall,
                         color=MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -112,7 +113,7 @@ private fun SalesNoticesList(rows:List<SalesNoticeSnapshot>,total:Int,query:Stri
 }
 
 @Composable
-private fun SalesNoticeDetail(row:SalesNoticeSnapshot?,acknowledging:Boolean,mobile:Boolean,
+internal fun SalesNoticeDetail(row:SalesNoticeSnapshot?,acknowledging:Boolean,mobile:Boolean,
     onClose:()->Unit,onAcknowledge:()->Unit,onOpenLegacyReview:()->Unit,
     canPreviewCourtesy:Boolean,online:Boolean,courtesyBusy:Boolean,onReviewCourtesy:()->Unit,modifier:Modifier) {
     val clipboard=LocalClipboardManager.current
@@ -126,6 +127,7 @@ private fun SalesNoticeDetail(row:SalesNoticeSnapshot?,acknowledging:Boolean,mob
             Text("Captura original del aparato",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             Text(salesNoticeStatus(row),style=MaterialTheme.typography.titleSmall)
             Text(salesNoticeReason(row),style=MaterialTheme.typography.bodyLarge)
+            salesNoticeChange(row)?.let { Text(it,style=MaterialTheme.typography.titleSmall,fontWeight=FontWeight.SemiBold) }
             HorizontalDivider()
             Text("Folio ${row.id}",style=MaterialTheme.typography.bodyMedium)
             row.reference?.takeIf { it!=row.id }?.let { Text("Cuenta $it",style=MaterialTheme.typography.bodyMedium) }
@@ -144,6 +146,10 @@ private fun SalesNoticeDetail(row:SalesNoticeSnapshot?,acknowledging:Boolean,mob
                 }
                 unavailable?.let { Text(it,style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant) }
             }
+            // D5 (hz:7790b122:D5): primero, justo bajo el texto que lo nombra; abajo quedaba fuera de la vista en la tablet horizontal.
+            if(!salesNoticeCourtesy(row) && salesNoticeStatus(row)!="Por sincronizar") {
+                OutlinedButton(onClick=onOpenLegacyReview,shape=RoundedCornerShape(50),modifier=Modifier.heightIn(min=48.dp)) { Text("Abrir revisión") }
+            }
             if(row.eligible() && row.acknowledgement==null) {
                 Button(onClick=onAcknowledge,enabled=!acknowledging,shape=RoundedCornerShape(50),modifier=Modifier.heightIn(min=48.dp)) {
                     Text(if(acknowledging) "Guardando…" else "Entendido")
@@ -153,24 +159,27 @@ private fun SalesNoticeDetail(row:SalesNoticeSnapshot?,acknowledging:Boolean,mob
                     style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
             OutlinedButton(onClick={clipboard.setText(AnnotatedString(row.id))},shape=RoundedCornerShape(50),modifier=Modifier.heightIn(min=48.dp)) { Text("Copiar folio") }
-            if(!salesNoticeCourtesy(row) && salesNoticeStatus(row)!="Por sincronizar") {
-                OutlinedButton(onClick=onOpenLegacyReview,shape=RoundedCornerShape(50),modifier=Modifier.heightIn(min=48.dp)) { Text("Abrir revisión") }
-            }
         }
     }
 }
 
 private fun salesNoticeCourtesy(row:SalesNoticeSnapshot)=row.originalAmountCents==0 && row.originalMethod=="CASH"
-private fun salesNoticeTitle(row:SalesNoticeSnapshot)=if(salesNoticeCourtesy(row)) "Intento de cortesía" else
-    row.originalMethod?.let { com.avoqado.pos.transactions.data.model.PaymentMethodDisplay.label(it) } ?: "Cobro sin confirmar"
+internal fun salesNoticeTitle(row:SalesNoticeSnapshot)=if(salesNoticeCourtesy(row)) "Intento de cortesía" else
+    row.originalMethod?.let { com.avoqado.pos.transactions.data.model.PaymentMethodDisplay.label(it) }
+        // D6 (CPad, WARN 2): el SERVIDOR rechazó este pago por «ya está pagada»: no está «sin confirmar».
+        ?: if(row.reason==ConciliacionDelCobro.CUENTA_YA_PAGADA) "Pago no registrado" else "Cobro sin confirmar"
 internal fun salesNoticeStatus(row:SalesNoticeSnapshot)=when {
     row.registeredResult()!=null -> if ((row.registeredResult()?.get("camposDiferentes") as? JsonArray)?.isNotEmpty()==true)
         "Pago registrado · revisa las diferencias" else "Pago registrado"
     row.state in setOf("PENDING","SYNCING","HELD") && row.reason==null && row.originalMethod=="CASH" &&
         row.tenderTypeId==null && row.tenderRevision==null -> "Por sincronizar"
     salesNoticeCourtesy(row) -> "Cortesía no registrada"
+    row.reason==ConciliacionDelCobro.CUENTA_YA_PAGADA -> "No se registró"
+    // D9 (hz:77672fb6:D9): la cola se rindió (rechazo del SERVIDOR o sin respuesta tras sus intentos): ya no se resuelve sola.
+    row.reason==null && row.state in setOf("FAILED","REJECTED") -> SALES_NOTICE_NEEDS_REVIEW
     else -> "Sin confirmar"
 }
+internal const val SALES_NOTICE_NEEDS_REVIEW="Necesita revisión"
 internal fun salesNoticeReason(row:SalesNoticeSnapshot)=when {
     row.registeredResult()!=null -> if ((row.registeredResult()?.get("camposDiferentes") as? JsonArray)?.isNotEmpty()==true)
         "El pago ya está registrado. Revisa las diferencias; sus datos se conservan."
@@ -180,18 +189,37 @@ internal fun salesNoticeReason(row:SalesNoticeSnapshot)=when {
     row.reason==ConciliacionDelCobro.DIFERENCIA -> "El registro del pago cambió al sincronizar."
     row.reason==ConciliacionDelCobro.CAPTURA_SIN_EVIDENCIA -> "Falta la evidencia original de este pago."
     row.reason==ConciliacionDelCobro.PRICE_PROOF_PENDING -> "El pago espera comprobar el precio original."
+    row.reason==ConciliacionDelCobro.CUENTA_YA_PAGADA -> ConciliacionDelCobro.AVISO_CUENTA_YA_PAGADA
+    salesNoticeStatus(row)==SALES_NOTICE_NEEDS_REVIEW ->
+        "No se pudo registrar sola: un gerente tiene que revisarla en «Abrir revisión». No la vuelvas a cobrar; sus datos siguen guardados."
     else -> "Todavía no podemos comprobar el resultado de este pago. Sus datos siguen guardados."
+}
+/**
+ * Redondeo de efectivo (27-nov): el SERVIDOR corrigió el precio y el cambio definitivo no es el que se enseñó. Si la app se cerró antes
+ * de enseñarlo, aquí sale: «El cambio correcto es $9.99: diste $0.51 de más · folio …» o «Devuelve $0.01 más de cambio · folio …».
+ */
+internal fun salesNoticeChange(row:SalesNoticeSnapshot):String? {
+    val diferencia=row.diferenciaDeCambioCents ?: return null
+    val correcto=row.changeCents ?: return null
+    val texto=if(diferencia>0) "Devuelve ${salesNoticeMoney(diferencia)} más de cambio"
+        else "El cambio correcto es ${salesNoticeMoney(correcto)}: diste ${salesNoticeMoney(-diferencia)} de más"
+    return "$texto · folio ${row.id.take(8)}"
 }
 internal fun salesNoticeAcknowledged(row:SalesNoticeSnapshot)=if(row.registeredResult()!=null) "Aviso entendido · datos conservados" else "Aviso entendido · sigue pendiente"
 internal fun salesNoticeServerMoney(row:SalesNoticeSnapshot):String {
-    val result=row.registeredResult() ?: return "Importe del servidor: Sin confirmar"
-    return "Importe registrado: ${salesNoticeMoney(result["amountCents"]?.jsonPrimitive?.intOrNull)} · propina: ${salesNoticeMoney(result["tipCents"]?.jsonPrimitive?.intOrNull)}"
+    // D6 (Codex r4 #2): el SERVIDOR rechazó este pago por «ya está pagada»: su importe no está «sin confirmar», no se registró.
+    val result=row.registeredResult() ?: return if(row.reason==ConciliacionDelCobro.CUENTA_YA_PAGADA) "Importe del servidor: no se registró"
+        else "Importe del servidor: Sin confirmar"
+    val retenido = (result["cashRetainedCents"] as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull?.takeIf { it >= 0 }
+    return "Importe registrado: ${salesNoticeMoney(result["amountCents"]?.jsonPrimitive?.intOrNull)} · propina: ${salesNoticeMoney(result["tipCents"]?.jsonPrimitive?.intOrNull)}" +
+        (retenido?.let { " · efectivo retenido: ${salesNoticeMoney(it)}" } ?: "")
 }
 internal fun salesNoticeResultWarnings(row:SalesNoticeSnapshot):List<String> {
     val result=row.registeredResult() ?: return emptyList()
-    val labels=mapOf("amountCents" to "importe","tipCents" to "propina","method" to "método","splitType" to "reparto",
-        "tenderTypeId" to "tipo de pago","tenderRevision" to "versión del tipo de pago","totalDeLaOrden" to "total de la orden",
-        "saldoDeLaMesa" to "saldo de la mesa","saldoDeLaCuenta" to "saldo de la cuenta","cashRetainedCents" to "efectivo retenido")
+    val labels=mapOf("amountCents" to "importe","tipCents" to "propina","method" to "forma de pago","splitType" to "reparto",
+        "tenderTypeId" to "forma de pago del negocio","tenderRevision" to "versión de la forma de pago","totalDeLaOrden" to "total de la orden",
+        "saldoDeLaMesa" to "saldo de la mesa","saldoDeLaCuenta" to "saldo de la cuenta","cashRetainedCents" to "efectivo retenido",
+        "cashRoundingCents" to "redondeo")
     val campos = listOf("camposDiferentes" to "Campos distintos","camposNoComprobados" to "Sin confirmar").mapNotNull { (key,title) ->
         val fields=(result[key] as? JsonArray)?.map { labels[it.jsonPrimitive.content] ?: "otros datos" }.orEmpty()
         if(fields.isEmpty()) null else "$title: ${fields.joinToString()}"
@@ -201,7 +229,19 @@ internal fun salesNoticeResultWarnings(row:SalesNoticeSnapshot):List<String> {
     fun cents(key:String)=(result[key] as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull?.takeIf { it>=0 }
     val saldo = cents("saldoEsperadoCents")?.let { esperado -> cents("saldoEnElServidorCents")?.let { enServidor ->
         "Saldo esperado ${salesNoticeMoney(esperado)} · saldo en el servidor ${salesNoticeMoney(enServidor)}" } }
-    return campos + listOfNotNull(saldo, lineaQuedoDebiendo(result), cents("cobradoDeMasCents")?.let { "Se cobró de más: ${salesNoticeMoney(it)}" })
+    return campos + listOfNotNull(lineaDeRedondeo(result), saldo, lineaQuedoDebiendo(result), cents("cobradoDeMasCents")?.let { "Se cobró de más: ${salesNoticeMoney(it)}" })
+}
+
+/**
+ * Redondeo de efectivo (r8 #2): «Redondeo: cobrado +$0.08 · registrado $0.00», el ajuste que el POS cobró (firmado en la fila) y el que
+ * el SERVIDOR registró. null si el resultado no habla de redondeo. La usan el aviso de Inicio y el Historial.
+ */
+internal fun lineaDeRedondeo(result:JsonObject):String? {
+    fun conSigno(key:String)=(result[key] as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull
+    val firmado=conSigno("cashRoundingFirmadoCents") ?: return null
+    val registrado=conSigno("cashRoundingCents")
+    fun dinero(c:Int)=(if(c>0) "+" else if(c<0) "−" else "")+com.avoqado.pos.core.util.formatMoneyFromCents(kotlin.math.abs(c))
+    return "Redondeo: cobrado ${dinero(firmado)} · registrado ${registrado?.let(::dinero) ?: "Sin confirmar"}"
 }
 /**
  * D12: la línea «La cuenta quedó debiendo $X» del resultado de un cobro, o null. La usan el aviso de Inicio y el Historial
@@ -245,7 +285,7 @@ private fun CourtesyReviewDialog(ui:CourtesyReviewUi,online:Boolean,authorized:B
                 (snapshot["lines"] as? JsonArray)?.forEachIndexed { index,value ->
                     val line=value.jsonObject;val externalId=line.text("externalId").orEmpty()
                     Column(verticalArrangement=Arrangement.spacedBy(AvoqadoTheme.spacing.xs)) {
-                        Text("${line["quantity"]?.jsonPrimitive?.intOrNull ?: "—"} × ${ui.names[externalId] ?: "Artículo original ${index+1}"}",
+                        Text("${line["quantity"]?.jsonPrimitive?.intOrNull ?: "—"} × ${ui.names[externalId] ?: "Producto original ${index+1}"}",
                             style=MaterialTheme.typography.titleSmall,fontWeight=FontWeight.SemiBold)
                         Text("Precio unitario · ${courtesyMoney(line["unitPrice"])}",style=MaterialTheme.typography.bodyMedium)
                         (line["modifiers"] as? JsonArray)?.forEach { modifier ->

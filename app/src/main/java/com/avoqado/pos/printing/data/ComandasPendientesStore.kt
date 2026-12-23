@@ -75,6 +75,11 @@ class ComandasPendientesStore @Inject constructor(
         val llave: String = java.util.UUID.randomUUID().toString(),
         /** Llaves de avisos idénticos que se juntaron en éste ([reemplazar]): la pantalla pudo pintar cualquiera. */
         val alias: Set<String> = emptySet(),
+        /**
+         * hz:d97109a2:D4: apuntada antes de su primer intento ([apartar]) y todavía imprimiéndose: ni se enseña ni la toma el
+         * reloj. Sólo en memoria: si la app muere a media impresión, al reabrir es un pendiente normal (repetido, nunca perdido).
+         */
+        val enCurso: Boolean = false,
     ) {
         fun es(aviso: EstadoDeComanda.NoSalio): Boolean {
             val l = aviso.llaveEnLaLibreta ?: return false
@@ -127,6 +132,18 @@ class ComandasPendientesStore @Inject constructor(
      */
     val pendiente: StateFlow<EstadoDeComanda.NoSalio?> = _pendiente.asStateFlow()
 
+    /**
+     * hz:ffa5d034:D3: lo que debe [venueId] AHORA y desde cuándo, armado bajo [cerrojo]: la sucursal va con su lista y nunca se cruza con la
+     * de otra a medio cambio. Sólo lo que tiene qué reimprimir: a una estación sin impresora no se le apagó nada.
+     */
+    data class Foto(val venueId: String, val pendientes: List<Debida>)
+    data class Debida(val trabajo: TrabajoPendiente, val causa: String?, val desde: Long)
+
+    private val _foto = MutableStateFlow<Foto?>(null)
+
+    /** `null` = todavía no se carga ninguna sucursal. Cambia con cada comanda que entra, se reduce, sale o vence. */
+    val foto: StateFlow<Foto?> = _foto.asStateFlow()
+
     /** El venue del último [cargar]; `null` = nunca se cargó (sin venue conocido). Lo usa la guarda de [guardar]. */
     @Volatile private var venueCargado: String? = null
 
@@ -144,6 +161,7 @@ class ComandasPendientesStore @Inject constructor(
      * otra sucursal se SUSPENDE, no se borra: al volver a su sucursal, ahí sigue (Codex, 2026-09-08).
      */
     private fun visible(e: Entrada): Boolean {
+        if (e.enCurso) return false
         val cargado = venueCargado
         return if (cargado != null) e.venueId == cargado else e.aqui
     }
@@ -158,7 +176,7 @@ class ComandasPendientesStore @Inject constructor(
 
     /** Suelta lo vencido (8 h desde su primer fallo, o un reloj que se fue hacia atrás). @return si quitó algo. */
     private fun expirar(ahora: Long): Boolean {
-        val siguen = entradas.filter { it.desde == null || !vencida(it.desde, ahora) }
+        val siguen = entradas.filter { it.enCurso || it.desde == null || !vencida(it.desde, ahora) } // la que se está imprimiendo la cierra quien la apartó
         if (siguen.size == entradas.size) return false
         entradas = siguen
         return true
@@ -180,6 +198,11 @@ class ComandasPendientesStore @Inject constructor(
         val visibles = entradas.filter(::visible).map { it.estado }
         _pendientes.value = visibles
         _pendiente.value = visibles.lastOrNull()
+        _foto.value = venueCargado?.let { venue ->
+            Foto(venue, entradas.filter(::visible).mapNotNull { e ->
+                e.estado.trabajo?.let { Debida(it, e.estado.causa, e.desde ?: System.currentTimeMillis()) }
+            })
+        }
     }
 
     /** Se llama al abrir sesión en un venue (y al cambiar de sucursal) — ver `AppState.startOfflineOutbox`. */
@@ -254,7 +277,7 @@ class ComandasPendientesStore @Inject constructor(
      * pueden conservar la suya, pero la verdad vive en este almacén.
      *
      * 1. **Sin trabajo, nada.** Un `NoSalio` sin trabajo (todas las estaciones saltadas, o el camino legado) no se
-     *    puede reimprimir; guardarlo no le da nada al reloj ni al botón. Devuelve `false` sin tocar nada.
+     *    puede reimprimir; guardarlo no le da nada al reloj ni al botón (para enseñarlo: [avisarSinTrabajo]). Devuelve `false` sin tocar nada.
      * 2. **Venue ajeno, se SUSPENDE.** Si `trabajo.venueId` no es el del último [cargar] (cambiaron de sucursal mientras
      *    su comanda seguía insistiendo), entra pero NO se publica: el reloj de reintento y Cobrar, que leen [pendientes],
      *    lo mandarían a las impresoras de la sucursal equivocada. Vuelve al regresar a su sucursal. 🔴 Antes se rechazaba
@@ -284,6 +307,97 @@ class ComandasPendientesStore @Inject constructor(
     }
 
     /**
+     * Un «No salió» que no se puede reimprimir (ninguna de sus estaciones tiene impresora): sólo se AVISA, en memoria, hasta que alguien lo
+     * cante o pasen 8 h. Aquí y no en la pantalla: Cobrar se rehace al cambiar de persona o de sucursal y era su único rastro
+     * (hz:4268d38a:D2, Codex r1 #2). Dos iguales dicen lo mismo: queda uno. [venueId]: la sucursal de la venta; `null` = la cargada.
+     */
+    fun avisarSinTrabajo(estado: EstadoDeComanda.NoSalio, venueId: String?, ahora: Long = System.currentTimeMillis()) = synchronized(cerrojo) {
+        asegurarLeido(ahora)
+        val suya = venueId ?: venueCargado
+        if (entradas.none { it.venueId == suya && it.estado == estado }) entradas = entradas + nuevaEntrada(estado, ahora, suya, aqui = true)
+        publicar()
+    }
+
+    /**
+     * Apunta [trabajo] en disco ANTES de imprimirlo (hz:d97109a2:D4); con [reemplaza], es lo que queda de esa misma hoja. Al
+     * terminar, quien lo apartó llama a [soltarSi] (ya no falta nada) o a [reemplazar] (queda lo que no salió). Mientras, no se
+     * enseña ni lo toma el reloj.
+     *
+     * Otro «¡MARCHAR!» del mismo tiempo: la hoja nueva ocupa el lugar de la que seguía pendiente, en la MISMA escritura, sólo si lleva
+     * todos sus renglones a las MISMAS estaciones. Si no (movieron un platillo a otra cuenta, o cambió de estación), la vieja se queda
+     * ENTERA: puede repetir un platillo, con su «ATRASADA» y su hora, como si las dos hubieran salido a tiempo. No la recortes: los
+     * platillos iguales van sumados en un renglón y el aviso hablaría sólo de una parte (Codex r10).
+     * Sin estaciones pasa igual con la impresora que el gerente ya sacó de las comandas: lo que le faltaba se queda (Codex r12 #1).
+     */
+    fun apartar(trabajo: TrabajoPendiente, reemplaza: TrabajoPendiente? = null, ahora: Long = System.currentTimeMillis()) {
+        synchronized(cerrojo) {
+            asegurarLeido(ahora)
+            if (reemplaza == null) {
+                val nuevas = renglonesPorEstacion(trabajo)
+                entradas = entradas.filterNot { e ->
+                    val suya = e.estado.trabajo
+                    suya?.marcha != null && suya.marcha == trabajo.marcha && e.venueId == trabajo.venueId && nuevas.containsAll(renglonesPorEstacion(suya))
+                }
+            }
+            if (entradas.any { it.estado.trabajo == trabajo }) return
+            val previa = reemplaza?.let { r -> entradas.firstOrNull { it.estado.trabajo == r } }
+            if (reemplaza != null && previa == null) return // ya la resolvió alguien: no se revive
+            val estaciones = trabajo.planes.map { plan ->
+                // Sin estaciones se llama como en el aviso en vivo ([ComandaPrinter]): «Cocina», no «SIN ESTACIÓN».
+                if (esImpresoraDeLaCaja(plan.stationId) || (plan.stationId == null && trabajo.config.sinEstacionesDeCocina())) COCINA_SIN_ESTACIONES
+                else trabajo.config.stations.firstOrNull { it.id == plan.stationId }?.name ?: UNROUTED_STATION_LABEL
+            }.distinct()
+            val aviso = EstadoDeComanda.NoSalio(estaciones, causa = null, orderNumber = trabajo.orderNumber, trabajo = trabajo)
+            entradas = if (previa != null) {
+                entradas.map { if (it === previa) it.copy(estado = it.publicado(aviso)) else it }
+            } else {
+                entradas + nuevaEntrada(aviso, ahora, trabajo.venueId, aqui = true).copy(enCurso = true)
+            }
+            persistir(ahora)
+            publicar()
+        }
+    }
+
+    /**
+     * hz:ffa5d034:D2: UNA hoja que se lleva en disco desde antes de su primer intento. El despachador apunta en ella lo que falta
+     * ([falta]) y la cierra ANTES de avisar ([cerrar]). Si la app o la pantalla se cierran en medio, queda pendiente y la manda el reloj.
+     *
+     * @param encabezado lo que dice la hoja si sale después: la cocina tiene que saber que no es un pedido nuevo.
+     * @param marcha ver [TrabajoPendiente.marcha].
+     */
+    inner class Hoja internal constructor(private val encabezado: List<String>, private val marcha: String?) {
+        private val apartado = java.util.concurrent.atomic.AtomicReference<TrabajoPendiente?>()
+
+        fun falta(trabajo: TrabajoPendiente) {
+            val hoja = trabajo.copy(encabezado = encabezado, marcha = marcha)
+            apartar(hoja, reemplaza = apartado.getAndSet(hoja))
+        }
+
+        /** Deja en la libreta sólo lo que de verdad falta. @return [estado], con el trabajo que quedó guardado. */
+        fun cerrar(estado: EstadoDeComanda): EstadoDeComanda {
+            val hoja = apartado.get() ?: return estado
+            val falta = (estado as? EstadoDeComanda.NoSalio)
+                // Una estación que nunca tuvo impresora: no hay qué reintentar. Sin trabajo por otra causa (tronó a media hoja) se conserva la
+                // completa; también si la caja ya no tiene NINGUNA de cocina: al apartarla sí tenía, la quitaron mientras salía el recibo.
+                ?.takeIf { it.trabajo != null || !ReintentoDeComanda.faltaImpresora(it.causa) || it.sinImpresoraDeCocina }
+                ?.let { it.copy(trabajo = it.trabajo?.copy(encabezado = encabezado, marcha = marcha) ?: hoja, sinImpresoraDeCocina = false) }
+            if (falta == null) soltarSi(hoja) else reemplazar(hoja, falta)
+            return falta ?: estado
+        }
+    }
+
+    /** Una [Hoja] nueva, con la hora de ahora. [titulo] va arriba de «ATRASADA» (el «TIEMPO COMPLETO» de un «¡MARCHAR!»). */
+    fun hoja(titulo: String? = null, marcha: String? = null): Hoja {
+        val hora = com.avoqado.pos.core.util.VenueTimeZone.at(java.time.Instant.now()).format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
+        val encabezado = listOfNotNull(titulo, "ATRASADA · se pidió a las $hora").map { com.avoqado.pos.printing.data.model.MARCA_NEGRITA_ENCABEZADO + it }
+        return Hoja(encabezado, marcha)
+    }
+
+    private fun renglonesPorEstacion(trabajo: TrabajoPendiente): Set<Pair<String?, String>> = trabajo.planes.flatMap { plan ->
+        plan.lines.flatMap { it.orderItemIds }.map { plan.stationId to it }
+    }.toSet()
+
+    /**
      * Lo que dejó un reintento de [anterior] — el reloj o «Volver a imprimir» (D11, 16-nov-2026).
      *
      * 🔴 Existe porque el reintento sólo BORRABA cuando todo salía. Si Cocina salía y Barra volvía a fallar, el
@@ -309,8 +423,8 @@ class ComandasPendientesStore @Inject constructor(
         val previa = entradas.firstOrNull { it.estado.trabajo == anterior } ?: return false
         // Un reintento que falló igual devuelve un aviso NUEVO con el mismo contenido: la comanda se queda con el suyo (su
         // identidad es ese objeto, el que la pantalla pinta) y su historia no crece cada minuto.
-        if (resultado == previa.estado) return !discoAtrasado
-        val nueva = previa.copy(estado = previa.publicado(resultado), desde = previa.desde ?: ahora)
+        if (resultado == previa.estado && !previa.enCurso) return !discoAtrasado
+        val nueva = previa.copy(estado = previa.publicado(resultado), desde = previa.desde ?: ahora, enCurso = false)
         // Sin nada reenviable y con un aviso IDÉNTICO a otro de la MISMA sucursal (mismo folio, estaciones y causa): al
         // cajero le dicen exactamente lo mismo y ninguno tiene qué reintentar, así que se queda uno, que hereda la llave
         // del otro (Codex D1 r7 #2; r8 #2: nunca entre sucursales).
@@ -363,7 +477,8 @@ class ComandasPendientesStore @Inject constructor(
         entradas.lastOrNull { it.venueId == venueIdActual && it.estado.trabajo != null }?.estado
     }
 
-    private fun vencida(desde: Long, ahora: Long) = ahora - desde > VIGENCIA_MS || ahora < desde
+    /** Con margen hacia atrás: un aparato que corrige su hora no puede tirar la comanda que acaba de fallar (hz:d97109a2:D4). */
+    private fun vencida(desde: Long, ahora: Long) = ahora - desde !in -MARGEN_DEL_RELOJ_MS..VIGENCIA_MS
 
     /**
      * Lo que hay en disco, de todas las sucursales, sin lo vencido a [ahora] (`null` = no se mira el reloj). Bajo [cerrojo].
@@ -409,10 +524,9 @@ class ComandasPendientesStore @Inject constructor(
 
     /**
      * «Ya la canté» (I2 de la revisión de la Task 7): una PERSONA resolvió la comanda que se VE ([pendiente], la más
-     * reciente). Se suelta ESA comanda —la anterior, si hay, pasa a verse— Y se cierran las entregas por WiFi del papel
-     * de RESPALDO de esa comanda (venue + orden + plan exacto, como `cerrarPorPapel`): si no, el reloj de
-     * `ReplayDeEntregasKds` la imprimiría sola en el siguiente tic o en la próxima apertura — el ticket duplicado que
-     * esta libreta existe para evitar.
+     * reciente). Se suelta ESA comanda —la anterior, si hay, pasa a verse— Y sus entregas por WiFi se quedan SIN papel
+     * ([EntregaPorWifi.quitarPapel]): si no, el reloj de `ReplayDeEntregasKds` la imprimiría sola en el siguiente tic o en la próxima
+     * apertura — el ticket duplicado que esta libreta existe para evitar. La tarjeta sí le llega a su pantalla (hz:74e85c6b:D2).
      *
      * 🔴 NO va dentro de [limpiar] ni de [soltarSi]: cerrar ahí borraría la fila que recupera la comanda de una ronda de
      * mesa en la próxima apertura (pérdida, no duplicado).
@@ -427,9 +541,9 @@ class ComandasPendientesStore @Inject constructor(
         val cierre = synchronized(cerrojo) {
             val vista = (if (aviso != null) entradas.lastOrNull { visible(it) && it.es(aviso) } else entradas.lastOrNull(::visible))
                 ?: return null
-            // nab17320 (nube, 17-nov): lo que se va a cerrar se anota ANTES de soltar la libreta. El borrado de sus filas corre
-            // en otro hilo: en ese hueco el replay de entregas ya no la ve en la libreta, pero su fila sigue viva, y la
-            // imprimía (el papel de una comanda que la cocina ya cantó). [seEstaCerrando] lo cubre hasta que el borrado termina.
+            // nab17320 (nube, 17-nov): lo que se va a cerrar se anota ANTES de soltar la libreta. Quitarle el papel a sus filas corre
+            // en otro hilo: en ese hueco el replay de entregas ya no la ve en la libreta, pero su fila sigue con papel, y la
+            // imprimía (el papel de una comanda que la cocina ya cantó). [seEstaCerrando] lo cubre hasta que el cierre termina.
             val cierre = vista.estado.trabajo?.let(::cierreDeLaCantada)?.also { cerrandose += it }
             entradas = entradas.filter { it !== vista }
             persistir()
@@ -440,47 +554,53 @@ class ComandasPendientesStore @Inject constructor(
         return fondo.launch {
             var cerrado = false
             try {
-                // Codex r2 #4 y r3: un tropiezo de la base no se queda así: se reintenta el borrado (nunca el papel) a 1 s, 5 s,
+                // Codex r2 #4 y r3: un tropiezo de la base no se queda así: se reintenta quitarlo (nunca se imprime) a 1 s, 5 s,
                 // 30 s y luego cada minuto mientras la app viva. Si la app se cierra antes, al abrir saldría UNA vez (duplicado).
                 var intento = 0
                 while (true) {
                     cerrado = candadoDeCierres.turno.withLock {
-                        // `true` = tropezó. D28: las de estación con impresora propia no se borran (la pantalla aún las
-                        // espera): se quedan sin papel.
-                        val v = cierre.venueId!!
-                        val respaldo = cierre.config.stations.filter { it.respaldoLocal }.map { it.id }.toSet()
-                        val (deRespaldo, propias) = cierre.planes.partition { it.stationId in respaldo }
-                        !entregas.cerrarPorPapel(v, cierre.orderNumber, deRespaldo) && !entregas.quitarPapel(v, cierre.orderNumber, propias)
+                        !entregas.quitarPapel(cierre.venueId!!, cierre.orderNumber, cierre.planes) // `true` = tropezó
                     }
                     if (cerrado) break
                     kotlinx.coroutines.delay(REINTENTOS_DEL_CIERRE_MS.getOrElse(intento++) { REINTENTOS_DEL_CIERRE_MS.last() * 2 })
                 }
             } finally {
-                // Codex r1 #2: si la base nunca dejó borrar, la fila sobrevive; seguir anotada en memoria evita que el replay la
+                // Codex r1 #2: si la base nunca dejó, la fila conserva su papel; seguir anotada en memoria evita que el replay la
                 // imprima en este proceso (al reabrir la app saldría UNA vez: duplicado, nunca pérdida).
                 if (cerrado) cerrandose.remove(cierre)
             }
         }
     }
 
-    /**
-     * Lo que «Ya la canté» cierra de un trabajo: sus planes de RESPALDO (sus filas se borran, como antes) y, D28, los de estación
-     * con impresora propia (sus filas se quedan sin papel). Todos cuentan para [seEstaCerrando] mientras el cierre corre.
-     */
+    /** Lo que «Ya la canté» cierra de un trabajo: todos sus planes. Cuentan para [seEstaCerrando] mientras el cierre corre. */
     private fun cierreDeLaCantada(trabajo: TrabajoPendiente): TrabajoPendiente? {
         if (entregaPorWifi == null || trabajo.venueId == null) return null
         return trabajo.takeIf { it.planes.isNotEmpty() }
     }
 
-    /** nab17320: los cierres de «Ya la canté» que todavía están borrando sus filas de entregas. */
+    /** nab17320: los cierres de «Ya la canté» que todavía le están quitando el papel a sus filas de entregas. */
     private val cerrandose = java.util.concurrent.CopyOnWriteArrayList<TrabajoPendiente>()
 
     /**
-     * nab17320: ¿una persona ya cantó este papel y su cierre sigue en curso? Mismo criterio que `cerrarPorPapel` (venue +
-     * orden + todos sus planes dentro de lo cantado). El replay de entregas lo trata como «ya resuelto»: no lo imprime.
+     * nab17320: ¿una persona ya cantó este papel y su cierre sigue en curso? Venue + orden + todos sus planes dentro de lo cantado.
+     * El replay de entregas lo trata como «ya resuelto»: no lo imprime.
      */
     fun seEstaCerrando(trabajo: TrabajoPendiente): Boolean = trabajo.planes.isNotEmpty() && cerrandose.any { c ->
         c.venueId == trabajo.venueId && c.orderNumber == trabajo.orderNumber && trabajo.planes.all { it in c.planes }
+    }
+
+    private val turnos = HashMap<String, Any>()
+
+    /**
+     * hz:d97109a2:D4: un «¡MARCHAR!» lo imprime UNO a la vez —el toque del mesero, el reloj o «Volver a imprimir»—, también si sale de
+     * la mesa y vuelve a entrar. @return el turno para [soltarMarcha], o `null` si algo de [llaves] ya se está imprimiendo.
+     */
+    fun tomarMarcha(llaves: Set<String>): Any? = synchronized(turnos) {
+        if (llaves.any { it in turnos }) null else Any().also { turno -> llaves.forEach { turnos[it] = turno } }
+    }
+
+    fun soltarMarcha(turno: Any) {
+        synchronized(turnos) { turnos.values.removeAll { it === turno } }
     }
 
     /** Vacía la libreta entera, en memoria y en disco (todas las sucursales). Lo normal es soltar UNA: [soltarSi]. */
@@ -498,6 +618,9 @@ class ComandasPendientesStore @Inject constructor(
         const val TAG = "ComandasPendientes"
         /** 8 horas: cubre un turno de mostrador y nunca llega al día siguiente. */
         const val VIGENCIA_MS = 8L * 60 * 60 * 1000
+
+        /** Más adelantado que esto, el sello no es de fiar: podría ser de otro turno. */
+        const val MARGEN_DEL_RELOJ_MS = 60L * 60 * 1000
     }
 }
 

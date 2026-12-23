@@ -33,6 +33,9 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.plus
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import javax.inject.Inject
@@ -71,6 +74,12 @@ class AppState @Inject constructor(
     private val subidaDeLaMaquina: com.avoqado.pos.maquina.SubidaDeLaMaquina? = null,
     /** C5: la máquina de efectivo arranca con la sesión (rescata lo de un proceso muerto y se conecta). Default para las pruebas de JVM. */
     private val maquinaDeEfectivo: com.avoqado.pos.maquina.MaquinaDeEfectivo? = null,
+    /** hz:52819893:D4: los cambios por entregar de las mesas se olvidan al cerrar la sesión. Default para las pruebas de JVM. */
+    private val avisosDeCambioDeMesa: com.avoqado.pos.payment.presentation.AvisosDeCambioDeMesa? = null,
+    /** Huella (hz:45c542ef:D1): baja la lista de la sucursal mientras hay sesión. Default para las pruebas de JVM. */
+    private val sincronizadorDeHuellas: com.avoqado.pos.dactilar.SincronizadorDeHuellas? = null,
+    /** Huella: la lista y los PINs se vacían al terminar la sesión del aparato (el secreto de la caja se queda). Default para las pruebas de JVM. */
+    private val almacenDactilar: com.avoqado.pos.dactilar.AlmacenDactilar? = null,
 ) : ViewModel() {
 
     /**
@@ -96,12 +105,20 @@ class AppState @Inject constructor(
     @Inject
     lateinit var transporteLan: com.avoqado.pos.core.data.lan.TransporteLan
 
+    /** hz:74e85c6b:D2: ¿hay en qué sacar el papel de respaldo? ([avisoDeCocinaSinRed]). Por miembro, como [transporteLan]. */
+    @Inject
+    lateinit var printerService: com.avoqado.pos.printing.data.PrinterService
+
     @Inject
     lateinit var lanHubService: com.avoqado.pos.core.data.lan.LanHubService
 
     /** Etapa 3 del KDS (3.5, D7): las entregas por WiFi que quedaron en disco se retoman al abrir. */
     @Inject
     lateinit var replayDeEntregasKds: com.avoqado.pos.printing.data.ReplayDeEntregasKds
+
+    /** hz:ffa5d034:D3: el gerente ve en el panel que una impresora de cocina no imprime. Por miembro, como [transporteLan]. */
+    @Inject
+    lateinit var reporteDePendientes: com.avoqado.pos.printing.data.ReporteDePendientes
 
     @Inject
     lateinit var preparationDelivery: com.avoqado.pos.kds.data.PreparationDeliveryService
@@ -195,12 +212,24 @@ class AppState @Inject constructor(
         secureStorage.venueId?.let { venueId ->
             // El observador Q15 debe capturar la identidad/epoch ya sincronizados.
             tableSyncCoordinator.start()
+            // hz:fa9f0001:D3 (dirección A): la cola arranca con sus disparadores; no manda `sync/intents` hasta que el token de ESTE
+            // cambio de sucursal quede ligado (lo intenta ella misma si hace falta). Al ligarse, se pide la pasada.
+            syncOutbox.ligarLaSucursal = { authRepository.ligarSiFalta() }
             syncOutbox.start(venueId)
+            authRepository.ligaDeLaSucursal?.takeIf { !it.isCompleted }?.let { liga ->
+                viewModelScope.launch {
+                    liga.join()
+                    if (!secureStorage.sucursalPorLigar() && secureStorage.isLoggedIn && secureStorage.venueId == venueId) {
+                        syncOutbox.replayNow(venueId)
+                    }
+                }
+            }
             // 🔴 La comanda que no salió: se recupera lo guardado de ESTE venue y se arranca el
             // reloj que la reintenta sola. Es lo que hace que salga al prender la impresora, sin
             // que nadie tenga que tocar un botón. Ver [ReplayDeComandasPendientes].
             comandasPendientesStore.cargar(venueId)
             replayDeComandas.iniciar(viewModelScope)
+            if (::reporteDePendientes.isInitialized) reporteDePendientes.iniciar(viewModelScope + Dispatchers.Default)
             // Etapa 3 del KDS (3.4): la config de impresión entra YA (la guardada si no hay red): la banda de «Sin
             // conexión» tiene que poder decir qué estaciones salen en papel desde el primer minuto, no desde la primera
             // comanda. `topeMs = 0` = no espera a la red; la descarga sigue sola.
@@ -213,10 +242,12 @@ class AppState @Inject constructor(
             // Mostrador pueda pedir el candado de una cuenta. Falla abierto como Mesas; idempotente por venue.
             if (::lanHubService.isInitialized && planManager.hasFeature("OFFLINE_LAN_HUB")) lanHubService.start()
             if (::preparationDelivery.isInitialized) preparationDelivery.start(venueId)
-            // Ronda 2 (N2): una pasada al abrir y otra cada minuto, como el reloj de la libreta. Idempotente: con otra
-            // sucursal sólo cambia a cuál apunta. Su lazo atrapa todo menos la cancelación (N6: al cerrar sesión no hay
-            // «tropezó» falso).
-            if (::replayDeEntregasKds.isInitialized) replayDeEntregasKds.iniciar(viewModelScope, venueId)
+            // Ronda 2 (N2): una pasada al abrir y luego cada 10 s para las pantallas y cada minuto para el papel (hz:74e85c6b:D2).
+            // Idempotente: con otra sucursal sólo cambia a cuál apunta. Su lazo atrapa todo menos la cancelación (N6: al cerrar
+            // sesión no hay «tropezó» falso). Fuera del hilo de la pantalla: con muchas pendientes, armarlas es trabajo.
+            if (::replayDeEntregasKds.isInitialized) replayDeEntregasKds.iniciar(viewModelScope + Dispatchers.Default, venueId)
+            // Huella (hz:45c542ef:D1): la lista de la sucursal se baja sola con el lector listo. Idempotente por venue.
+            sincronizadorDeHuellas?.arrancar(venueId)
         }
     }
 
@@ -272,6 +303,9 @@ class AppState @Inject constructor(
 
     /** D17: con qué se montó la pantalla: al crearse y en cada reconstrucción de verdad ([refreshTabs]). */
     private var fotoDeLaPantalla: List<Any?> = loQueLaPantallaNoEscucha()
+
+    /** hz:1f4cd856:D1: para quién se montó la pantalla, con su venta a medias. Si entra otra persona, se rehace (ver el `init`). */
+    private var personaDeLaPantalla: String? = secureStorage.userId
 
     /**
      * D3: los momentos en que la compuerta del papel del aparato vuelve a preguntar, y sólo ésos: arranque con sesión,
@@ -331,12 +365,20 @@ class AppState @Inject constructor(
         settingsRefreshJob?.cancel()
         settingsRefreshJob = null
         tpvSettingsRepository.clearCache()
+        avisosDeCambioDeMesa?.vaciar()
     }
 
     private val _isLoggedIn = MutableStateFlow(secureStorage.isLoggedIn)
     val isLoggedIn: StateFlow<Boolean> = _isLoggedIn.asStateFlow()
 
     init {
+        // hz:fa9f0001:D3 (dirección A): los ajustes de la sucursal nueva llegaron después de la ventana: sólo las pestañas.
+        authRepository.alLlegarAjustesDeLaSucursal = {
+            if (_isLoggedIn.value) {
+                _reservationsEnabled.value = secureStorage.reservationsEnabled
+                _accessVersion.value += 1
+            }
+        }
         // Reactive logout: a wiped session (failed refresh) now routes the user
         // to Landing instead of leaving a zombie session behind.
         viewModelScope.launch {
@@ -348,7 +390,12 @@ class AppState @Inject constructor(
                 tableSyncCoordinator.onSessionInvalidated()
                 stopInventorySync()
                 detenerRedLocal()
-                _isLoggedIn.value = false
+                // Huella (hz:45c542ef:D1): la lista y los PINs no sobreviven a la sesión del aparato; el secreto de la caja sí. Vaciar abre
+                // y escribe el archivo cifrado: fuera del hilo de pantalla, y antes de dar la sesión por cerrada (revisión final, menor 4).
+                sincronizadorDeHuellas?.detener()
+                almacenDactilar?.let { almacen -> withContext(Dispatchers.IO) { almacen.vaciar() } }
+                // Codex windows r2 #5: mientras se vaciaba pudo entrar otra persona; a ella no se le apaga la sesión.
+                if (!secureStorage.siSigueLaGeneracion(generacionDelCierre) { _isLoggedIn.value = false }) return@collect
                 notifyDeviceSessionChanged()
             }
         }
@@ -408,12 +455,13 @@ class AppState @Inject constructor(
     /**
      * Etapa 3 del KDS (3.5, D11): sin red, las estaciones «sólo pantalla» salen en papel si la pantalla no contesta; la
      * banda lo dice fijo — nunca en rojo, nunca un aviso por comanda — SALVO en la tablet que ES la pantalla (receptor
-     * vivo): ahí es cierto para las cajas y confuso para la cocina.
-     * `by lazy`: combina con [transporteLan], que Hilt inyecta por miembro DESPUÉS del constructor.
+     * vivo): ahí es cierto para las cajas y confuso para la cocina. Tampoco en la caja que no tiene en qué imprimirlo (hz:74e85c6b:D2).
+     * `by lazy`: combina con [transporteLan] y [printerService], que Hilt inyecta por miembro DESPUÉS del constructor.
      */
     val avisoDeCocinaSinRed: StateFlow<String?> by lazy {
-        combine(printConfigRepository.config, transporteLan.receptorActivo) { config, esPantalla ->
-            if (esPantalla) null else com.avoqado.pos.printing.routing.KitchenDeliveryPolicy.avisoSinRed(config)
+        combine(printConfigRepository.config, transporteLan.receptorActivo, printerService.savedPrinters) { config, esPantalla, guardadas ->
+            if (esPantalla || !com.avoqado.pos.printing.presentation.hayEnQueSacarRespaldo(guardadas, config)) null
+            else com.avoqado.pos.printing.routing.KitchenDeliveryPolicy.avisoSinRed(config)
         }.stateIn(scope = viewModelScope, started = SharingStarted.WhileSubscribed(5_000), initialValue = null)
     }
 
@@ -457,9 +505,8 @@ class AppState @Inject constructor(
     /**
      * Todo lo que requiere conciliación humana, aunque la red ya haya vuelto.
      *
-     * Las reservas agotadas entran aquí a propósito: sin sumarlas la cuarentena
-     * las listaría, pero nadie tendría motivo para abrirla — que es como se
-     * perdían antes.
+     * Las reservas que dejó la cola de una versión anterior entran aquí a propósito (D6 · A: ya no se mandan): sin sumarlas
+     * la cuarentena las listaría, pero nadie tendría motivo para abrirla.
      */
     val reservationQuarantinedCount: kotlinx.coroutines.flow.Flow<Int> get()=reservationRepository.quarantinedCount
 
@@ -497,6 +544,30 @@ class AppState @Inject constructor(
     /** Por miembro, como [deviceCapabilitySyncCoordinator]: no rompe a quien construye este ViewModel a mano. */
     @Inject
     lateinit var cashPaymentRepositoryParaAvisos: com.avoqado.pos.payment.data.CashPaymentRepository
+
+    /** hz:e218a244:D1: «La venta de $X que estaba en «Cobrar» quedó en «Carritos guardados»», para quien acaba de entrar. */
+    private val _avisoAlCambiarDePersona = MutableStateFlow<String?>(null)
+    val avisoAlCambiarDePersona: StateFlow<String?> = _avisoAlCambiarDePersona.asStateFlow()
+    fun cerrarAvisoAlCambiarDePersona() { _avisoAlCambiarDePersona.value = null }
+
+    /**
+     * hz:e218a244:D1: la venta a medias de la pestaña «Cobrar» de la pantalla montada. La anota esa pestaña al pintarse (nunca otro
+     * carrito, como el de una mesa); [refreshTabs] la usa y la borra al rehacer, y un inicio de sesión también la borra.
+     */
+    @Volatile var carritoDeCobrar: Pair<Any, () -> String?>? = null
+        private set
+    @Volatile private var motivoDelCarrito: (() -> String?)? = null
+
+    fun anotarCarritoDeCobrar(duenio: Any, guardar: () -> String?, motivoParaNoSalir: () -> String? = { null }) {
+        carritoDeCobrar = duenio to guardar
+        motivoDelCarrito = motivoParaNoSalir
+    }
+
+    /** Lo que frena «Cambiar usuario» antes del PIN (un cobro parcial, vales con abono…), o null. */
+    fun motivoParaNoCambiarUsuario(): String? = if (carritoDeCobrar == null) null else motivoDelCarrito?.invoke()
+
+    /** La pantalla que se desmonta (cambio de modo, de terminal…) suelta SU carrito, nunca el que ya anotó la nueva (Codex r2 #1). */
+    fun soltarCarritoDeCobrar(duenio: Any?) { if (duenio != null && carritoDeCobrar?.first == duenio) carritoDeCobrar = null }
 
     private val _sessionGuardMessage = MutableStateFlow<String?>(null)
     val sessionGuardMessage: StateFlow<String?> = _sessionGuardMessage.asStateFlow()
@@ -590,6 +661,14 @@ class AppState @Inject constructor(
                 }
             }
         }
+        // hz:83064746:D3, hz:1f4cd856:D1: quien rehace la pantalla al entrar otra persona es la sesión instalada, no la ventana que pidió el
+        // cambio: con la «×», un cambio de tamaño o el candado quitándose a medias, esa ventana moría antes de avisar y quien entraba
+        // seguía con la venta de la anterior. `Main` y no `immediate`: la generación sube dentro del candado de `SecureStorage`.
+        viewModelScope.launch(Dispatchers.Main) {
+            secureStorage.generacionDeSesion.collect {
+                if (_isLoggedIn.value && secureStorage.isLoggedIn && secureStorage.userId != personaDeLaPantalla) refreshTabs()
+            }
+        }
         if (secureStorage.isLoggedIn) {
             viewModelScope.launch {
                 // Versiones anteriores podían persistir el venue nuevo junto a
@@ -608,6 +687,10 @@ class AppState @Inject constructor(
                 startOfflineOutbox()
                 refreshPlanAndSettings(sesionNueva = true)
             }
+        } else {
+            // Huella (hz:45c542ef:D1, Codex windows r1 #5): sin sesión del aparato no quedan lista ni cajita, aunque el proceso muriera
+            // entre guardar el cierre de sesión y vaciarlas. El lector y el secreto de cada caja se quedan. Fuera del hilo de pantalla.
+            almacenDactilar?.let { almacen -> viewModelScope.launch(Dispatchers.IO) { almacen.vaciar() } }
         }
     }
 
@@ -637,7 +720,19 @@ class AppState @Inject constructor(
         // C4: sube lo de la máquina de la sucursal que quedó activa.
         subidaDeLaMaquina?.disparar()
         if (rehacerLaPantalla) {
+            // hz:e218a244:D1: entró OTRA persona en la misma sucursal: rehacer destruye el carrito, así que antes se guarda su venta
+            // a medias en «Carritos guardados» (en otra sucursal la venta se termina a propósito: su cliente es de la anterior).
+            // El carrito anotado es el de ESTA pantalla (lo anota la pestaña «Cobrar» al pintarse) y se borra aquí: la pantalla nueva
+            // anota el suyo. El aviso también es sólo de este relevo (Codex r1 #1 y #2).
+            // El aviso sólo cambia en un relevo de verdad: el segundo refresco del candado (huella) no lo borra (Codex r2 #2).
+            val otraPersona = secureStorage.userId
+            val guardar = carritoDeCobrar?.second
+            carritoDeCobrar = null
+            if (otraPersona != null && personaDeLaPantalla != null && otraPersona != personaDeLaPantalla) {
+                _avisoAlCambiarDePersona.value = if (secureStorage.venueId == fotoDeLaPantalla.firstOrNull()) guardar?.invoke() else null
+            }
             fotoDeLaPantalla = loQueLaPantallaNoEscucha()
+            personaDeLaPantalla = secureStorage.userId
             _roleVersion.value += 1
         } else {
             _accessVersion.value += 1
@@ -647,7 +742,18 @@ class AppState @Inject constructor(
         if (sucursalDelPapel != null && secureStorage.venueId != sucursalDelPapel) pedirConsultaDelPapel()
     }
 
+    /**
+     * hz:83064746:D6: lo que pide una pantalla al terminar algo («Cambiar usuario», cambiar de sucursal, activar reservas). Rehacerla borra
+     * la venta a medias, así que sólo se rehace si entró otra persona o cambió algo que la pantalla no escucha. Con tu PROPIO PIN no.
+     */
+    fun refreshTabsSiCambio() = refreshTabs(
+        rehacerLaPantalla = secureStorage.userId != personaDeLaPantalla || loQueLaPantallaNoEscucha() != fotoDeLaPantalla,
+    )
+
     fun onLoginSuccess() {
+        // hz:e218a244:D1 (Codex r1 #1 y #2): un carrito o un aviso de la sesión anterior no pasa a la nueva.
+        carritoDeCobrar = null
+        _avisoAlCambiarDePersona.value = null
         _isLoggedIn.value = true
         notifyDeviceSessionChanged()
         paymentSyncService.start()
@@ -675,8 +781,6 @@ class AppState @Inject constructor(
             val deAqui = (cobros?.deAqui ?: paymentSyncService.blockingWorkCount()) +
                 (venueId?.let { syncOutbox.blockingWorkCount(it) } ?: 0) +
                 secureStorage.areaTicketRecoveryCount() +
-                // Las llegadas del kiosco sólo se mandan con SU sucursal activa: entrar a otra las dejaría varadas.
-                reservationRepository.pendingKioskArrivals(venueId) +
                 // D4: lo mismo los paquetes cobrados por entregar o por revisar.
                 (pendingGrantQueue?.bloqueantes(venueId) ?: 0) +
                 // Retiro con gerente (Codex r3 #12): la cola del cajón se manda con la sesión que esté; no se cierra encima.
@@ -721,7 +825,12 @@ class AppState @Inject constructor(
             // ponytail: los `stop()` de arriba y este borrado no son un solo paso; entre la comprobación y aquí no hay
             // espera, y el borrado igual sólo sale si la sesión sigue siendo la que se cerraba.
             // D52 (a): el aviso de lo que queda sólo si de verdad se cerró (el diálogo vive fuera de la sesión: se ve en la entrada).
-            if (secureStorage.clearSessionSiSigueLaGeneracion(sello)) loQueQueda?.let { _sessionGuardMessage.value = it }
+            // hz:4e87da3e:D7: la llave se toma ANTES de borrarla, para avisarle al SERVIDOR que cierre la sesión de su lado.
+            val llave = secureStorage.refreshToken
+            if (secureStorage.clearSessionSiSigueLaGeneracion(sello)) {
+                loQueQueda?.let { _sessionGuardMessage.value = it }
+                launch { authRepository.avisarCierreAlServidor(llave) }
+            }
             _isLoggedIn.value = false
             notifyDeviceSessionChanged()
         }

@@ -31,6 +31,8 @@ class ResultadoDeVentaViewModelTest {
     private val peticiones = Collections.synchronizedList(mutableListOf<RecordedRequest>())
     private var estados = listOf("ACTIVE")
     private var canal = "PRINTED"
+    private var canales: List<String>? = null
+    private val otraTarjeta = "c423456789012345678901234"
     private var entrega = "PENDING"
     private var permiso = true
     private var gerente: Boolean? = false
@@ -65,7 +67,7 @@ class ResultadoDeVentaViewModelTest {
                     if (motivo !in setOf("REPRINT","SHOW_QR")) return MockResponse().setResponseCode(400).setBody("{\"code\":\"VALIDATION_ERROR\",\"message\":\"El motivo individual debe ser REPRINT o SHOW_QR\"}")
                 }
                 return when {
-                    path.endsWith("/orders/$orden/reveal") -> ok("{\"tarjetas\":[${revelado()}]}")
+                    path.endsWith("/orders/$orden/reveal") -> ok("{\"tarjetas\":[${revelado()}${if(canales==null) "" else ","+revelado(otraTarjeta)}]}")
                     path.endsWith("/reveal") || path.endsWith("/reveal-manager") -> ok(revelado())
                     else -> ok("{\"giftCardId\":\"$tarjeta\",\"deliveryStatus\":\"PENDING\",\"repuesta\":true,\"ultimos4\":\"WXYZ\"}")
                 }
@@ -77,10 +79,10 @@ class ResultadoDeVentaViewModelTest {
     }
     @After fun terminar() { server.shutdown(); System.clearProperty("avoqado.test.baseUrl") }
     private fun ok(json: String) = MockResponse().setResponseCode(200).setBody("{\"success\":true,\"data\":$json}")
-    private fun revelado(): String = "{\"id\":\"$tarjeta\",\"codigo\":\"CODIGO-VIGENTE-B\",\"pageToken\":\"secreto-B\",\"ultimos4\":\"WXYZ\",\"monto\":500.01,\"saldo\":500.01" + (liga?.let { ",\"pageUrl\":\"$it\"" } ?: "") + (venceEl?.let { ",\"venceEl\":\"$it\"" } ?: "") + "}"
+    private fun revelado(id: String = tarjeta): String = "{\"id\":\"$id\",\"codigo\":\"CODIGO-VIGENTE-B\",\"pageToken\":\"secreto-B\",\"ultimos4\":\"WXYZ\",\"monto\":500.01,\"saldo\":500.01" + (liga?.let { ",\"pageUrl\":\"$it\"" } ?: "") + (venceEl?.let { ",\"venceEl\":\"$it\"" } ?: "") + "}"
     private fun detalle(): String {
         val total = if (estados.size == 2) "1000.02" else "500.01"
-        val sobres = estados.mapIndexed { i,s -> "{\"id\":\"${if(i==0) tarjeta else "c423456789012345678901234"}\",\"ultimos4\":\"WXYZ\",\"monto\":500.01,\"saldo\":500.01,\"status\":\"$s\",\"deliveryChannel\":\"$canal\",\"deliveryStatus\":\"$entrega\",\"deliveryError\":\"No llegó el correo\",\"usada\":false,\"puedeReenviar\":$permiso,\"puedeCambiarDestino\":$permiso,\"puedeRevelar\":$permiso${gerente?.let { ",\"revelarPideGerente\":$it" } ?: ""}}" }.joinToString(",")
+        val sobres = estados.mapIndexed { i,s -> "{\"id\":\"${if(i==0) tarjeta else "c423456789012345678901234"}\",\"ultimos4\":\"WXYZ\",\"monto\":500.01,\"saldo\":500.01,\"status\":\"$s\",\"deliveryChannel\":\"${canales?.get(i) ?: canal}\",\"deliveryStatus\":\"$entrega\",\"deliveryError\":\"No llegó el correo\",\"usada\":false,\"puedeReenviar\":$permiso,\"puedeCambiarDestino\":$permiso,\"puedeRevelar\":$permiso${gerente?.let { ",\"revelarPideGerente\":$it" } ?: ""}}" }.joinToString(",")
         return "{\"orderId\":\"$orden\",\"orderNumber\":\"ORD-4\",\"total\":$total,\"paymentStatus\":\"PAID\",\"orderStatus\":\"COMPLETED\",\"sobres\":[$sobres],\"cancel\":{\"allowed\":false}}"
     }
     private fun vm(viva: Boolean = true): ResultadoDeVentaViewModel {
@@ -377,4 +379,113 @@ class ResultadoDeVentaViewModelTest {
     }
     @Test fun limiteAceptadoR2CuentaSinExitoFingidoConservaPendienteYReabrirRecupera() = runBlocking { ventanaAceptadaDeResultadoSeRecuperaAlReabrir(false) }
     @Test fun limiteAceptadoR3IndividualSinExitoFingidoConservaPendienteYReabrirRecupera() = runBlocking { ventanaAceptadaDeResultadoSeRecuperaAlReabrir(true) }
+    // D40 (hz:be99f328:D40): en «Cambiar destino», pasar de WhatsApp a Correo (o al revés) quita el aviso de validación del
+    // destino que ya no aplica, y sólo ése: el del servidor sigue, porque la pantalla de afuera lo usa para «Volver a consultar».
+    @Test fun d40CambiarDeCanalQuitaSoloElAvisoDeValidacionDelDestino() = runBlocking {
+        canal="EMAIL";val vm=vm(false);vm.refrescar();vm.abrirDialogo(tarjeta,"CHANGE_DESTINATION")
+        vm.cambiarDestino(tarjeta,"WHATSAPP","123","")
+        assertEquals(com.avoqado.pos.giftcards.domain.TextosDeTarjetas.CELULAR_INVALIDO,vm.aviso.value)
+        vm.cambiarCanal();assertNull(vm.aviso.value)
+        vm.cambiarDestino(tarjeta,"EMAIL","","no-es-correo")
+        assertEquals(com.avoqado.pos.giftcards.domain.TextosDeTarjetas.CORREO_INVALIDO,vm.aviso.value)
+        vm.cambiarCanal();assertNull(vm.aviso.value)
+        assertFalse(vm.dialogoFijado.value);assertEquals(0,peticiones.count { it.path!!.endsWith("/change-destination") })
+        vm.cerrarDialogo();vm.abrirDialogo(tarjeta,"RESEND");statusAccion=409;vm.reenviar(tarjeta)
+        assertEquals("Texto exacto del servidor",vm.aviso.value)
+        vm.cambiarCanal();assertEquals("Texto exacto del servidor",vm.aviso.value)
+    }
+    @Test fun d40CadaOpcionDeCambiarDestinoEsUnaFilaTocableEntera() {
+        val pantalla=java.io.File("src/main/java/com/avoqado/pos/giftcards/presentation/ResultadoDeVentaScreen.kt").readText()
+        val bloque=pantalla.substring(pantalla.indexOf("if(accion==\"CHANGE_DESTINATION\")"))
+        assertTrue("la fila entera (círculo + texto) responde al toque",bloque.contains(".selectable(selected=canal==opcion,enabled=!fijado,role=Role.RadioButton"))
+        assertTrue("el círculo no tiene toque propio: lo maneja la fila",bloque.contains("RadioButton(selected=canal==opcion,onClick=null,enabled=!fijado)"))
+        assertTrue("cambiar de canal limpia el aviso del destino",bloque.contains("viewModel.cambiarCanal()"))
+    }
+
+    // Permisos 4e-3 (hz:1c2e2347:D7): el PIN con que se vendió también entrega esa venta el mismo día; sin él, el camino de hoy.
+    private val quienVendio = "c423456789012345678901234"
+    private fun conPin(laAbre: String = quienVendio, viva: Boolean = true): ResultadoDeVentaViewModel {
+        fake.values["userId"]=laAbre
+        gerente=true // Sin `giftCards:sell`, el camino de hoy es `reveal-manager`, con teclado.
+        val cuerpo=JsonObject(Json.parseToJsonElement(solicitud.cuerpo).jsonObject + ("autorizacion" to JsonPrimitive("tok-1")))
+        assertTrue(store.guardar(solicitud.copy(cuerpo=cuerpo.toString(),iniciadoPor=quienVendio)))
+        return vm(viva)
+    }
+    /** Cada petición que muestra un código: por dónde salió y con qué token. */
+    private fun revelaciones() = peticiones.filter { it.method=="POST" }.map {
+        it.path!!.substringAfter("/gift-cards/") to Json.parseToJsonElement(it.body.clone().readUtf8()).jsonObject["autorizacion"]?.jsonPrimitive?.content
+    }
+    private val porLaCuentaConPin = "orders/$orden/reveal" to "tok-1"
+
+    @Test fun `venta con PIN - imprime con el token, sin reveal-manager ni teclado`() = runBlocking {
+        val vm=conPin();vm.refrescar()
+        assertEquals(1,papel.size);assertEquals(listOf(porLaCuentaConPin),revelaciones())
+        // Volver a imprimirla el mismo día tampoco pide otro PIN.
+        vm.abrirDialogo(tarjeta,"REPRINT");vm.imprimir(tarjeta)
+        assertEquals(2,papel.size);assertEquals(List(2) { porLaCuentaConPin },revelaciones())
+    }
+    @Test fun `primera entrega en mano con la solicitud ya quitada - muestra el QR con el token`() = runBlocking {
+        canal="HANDED_TO_BUYER";val vm=conPin();vm.refrescar()
+        assertTrue(store.delNegocio(venue).isEmpty())
+        vm.abrirDialogo(tarjeta,"SHOW_QR");vm.mostrarQr(tarjeta)
+        assertEquals(liga,fila(vm).qr);assertEquals(listOf(porLaCuentaConPin),revelaciones())
+    }
+    @Test fun `una impresa y otra en mano - las dos por la cuenta con el token`() = runBlocking {
+        estados=listOf("ACTIVE","ACTIVE");canales=listOf("PRINTED","HANDED_TO_BUYER")
+        val vm=conPin();vm.refrescar();assertEquals(1,papel.size)
+        vm.abrirDialogo(otraTarjeta,"SHOW_QR");vm.mostrarQr(otraTarjeta)
+        assertEquals(listOf(null,liga),vm.sobres.value.map { it.qr })
+        assertEquals(List(2) { porLaCuentaConPin },revelaciones())
+    }
+    @Test fun `respuesta perdida al mostrar el QR - el reintento lleva el token y no abre teclado`() = runBlocking {
+        canal="HANDED_TO_BUYER";val vm=conPin();vm.refrescar();vm.abrirDialogo(tarjeta,"SHOW_QR")
+        statusAccion=503;vm.mostrarQr(tarjeta)
+        assertNull(fila(vm).qr);assertEquals(com.avoqado.pos.giftcards.domain.TextosDeTarjetas.SIN_RED,vm.aviso.value)
+        statusAccion=200;vm.mostrarQr(tarjeta)
+        assertEquals(liga,fila(vm).qr);assertEquals(List(2) { porLaCuentaConPin },revelaciones())
+    }
+    @Test fun `venta sin PIN - como hoy`() = runBlocking {
+        val vm=vm();vm.refrescar();vm.abrirDialogo(tarjeta,"REPRINT");vm.imprimir(tarjeta)
+        assertEquals(2,papel.size)
+        assertEquals(listOf("orders/$orden/reveal" to null,"$tarjeta/reveal" to null),revelaciones())
+    }
+    @Test fun `AUTORIZACION_NO_SIRVE al revelar - el camino de hoy`() = runBlocking {
+        errorReveal="AUTORIZACION_NO_SIRVE"
+        val conGerente="$tarjeta/reveal-manager" to null
+        val impresa=conPin();impresa.refrescar();assertEquals(1,papel.size)
+        // Ese token ya no se intenta: el siguiente toque va directo con el gerente.
+        impresa.abrirDialogo(tarjeta,"REPRINT");impresa.imprimir(tarjeta);assertEquals(2,papel.size)
+        assertEquals(listOf(porLaCuentaConPin,conGerente,conGerente),revelaciones())
+        impresa.cerrar();peticiones.clear();canal="HANDED_TO_BUYER"
+        val enMano=conPin();enMano.refrescar()
+        repeat(2) {
+            enMano.abrirDialogo(tarjeta,"SHOW_QR");enMano.mostrarQr(tarjeta);assertEquals(liga,fila(enMano).qr)
+            assertNull("El texto del rechazo no se enseña junto al QR",enMano.aviso.value)
+        }
+        assertEquals(listOf(porLaCuentaConPin,conGerente,conGerente),revelaciones())
+    }
+    @Test fun `otra cuenta no hereda el token de la venta anterior`() = runBlocking {
+        val vm=conPin();vm.refrescar();vm.cerrar();peticiones.clear();canal="HANDED_TO_BUYER"
+        vm.abrir(null,orden);vm.refrescar();vm.mostrarQr(tarjeta)
+        assertEquals(listOf("orders/$orden/reveal" to null),revelaciones())
+    }
+    @Test fun `la abre otra persona - no manda el PIN de quien vendió`() = runBlocking {
+        canal="HANDED_TO_BUYER";permisoCuentaDenegado=true
+        // Desde el aviso de la venta (con su llave) y desde Pedidos (sin ella): sale por el camino de hoy.
+        for (viva in listOf(true,false)) {
+            val vm=conPin(laAbre="c623456789012345678901234",viva=viva);vm.refrescar();vm.mostrarQr(tarjeta)
+            assertEquals("viva=$viva",liga,fila(vm).qr)
+            assertEquals("viva=$viva",listOf("orders/$orden/reveal" to null,"$tarjeta/reveal-manager" to null),revelaciones())
+            vm.cerrar();peticiones.clear()
+        }
+    }
+    @Test fun `reabierta desde Pedidos con la venta guardada - sale con su token, sin teclado`() = runBlocking {
+        outcome=PrinterService.PrintOutcome.OutOfPaper
+        val sinPapel=conPin();sinPapel.refrescar();sinPapel.cerrar()
+        assertEquals("Sin papel, la venta sigue guardada",1,store.delNegocio(venue).size)
+        outcome=PrinterService.PrintOutcome.Printed(1);peticiones.clear();papel.clear()
+        val vm=vm(viva=false);vm.refrescar();assertTrue("Desde Pedidos no imprime sola, como hoy",papel.isEmpty())
+        vm.abrirDialogo(tarjeta,"REPRINT");vm.imprimir(tarjeta)
+        assertEquals(1,papel.size);assertEquals(listOf(porLaCuentaConPin),revelaciones())
+    }
 }

@@ -25,9 +25,12 @@ class ClienteQuitadoNoRegresaTest {
     fun `P1 la tarjeta escaneada sólo liga al cliente si nadie lo cambió mientras respondía`() {
         val checkout = fuente("pos/presentation/checkout/CheckoutScreen.kt")
         assertTrue(checkout.contains("val clienteAlEscanear = cartViewModel.selectedCustomer.value?.id"))
+        // D8 (hz:ca384958, Codex r3 #1): la misma guarda, ahora también con la venta (`tarjetaLeidaSeAplica`, probada en
+        // `CodigoEntraALaVentaTest`).
+        assertTrue(checkout.contains("is ScannedBarcodeResult.CustomerCardFound -> if (tarjetaSigueVigente())"))
         assertTrue(
             checkout.contains(
-                "is ScannedBarcodeResult.CustomerCardFound -> if (cartViewModel.selectedCustomer.value?.id == clienteAlEscanear)",
+                "tarjetaLeidaSeAplica(clienteAlEscanear, ventaAlEscanear, cartViewModel.selectedCustomer.value?.id, cartViewModel.cartState.value.identidadDeVenta)",
             ),
         )
     }
@@ -64,6 +67,19 @@ class ClienteQuitadoNoRegresaTest {
     fun `P1 los créditos del carrito son de UN cliente`() {
         val tarjeta = fuente("pos/presentation/cart/CartCreditsCard.kt")
         assertTrue(tarjeta.contains("hiltViewModel(key = \"creditos-del-carrito-\$customerId\")"))
+    }
+
+    @Test
+    fun `P2 canjear en el carrito pide la confirmación de la ficha y no sobrevive al cambio de cliente`() {
+        // hz:73e6a32c:D687: el toque sólo abre la confirmación (la misma de la ficha); el canje sale de «Canjear» del diálogo.
+        val tarjeta = fuente("pos/presentation/cart/CartCreditsCard.kt")
+        assertTrue(tarjeta.contains("var porCanjear by remember(customerId) { mutableStateOf<CreditBalanceItem?>(null) }"))
+        assertTrue(Regex("""\.clickable\(enabled = enabled\) \{\s*viewModel\.abrirCanje\(\)\s*porCanjear = item\s*}""").containsMatchIn(tarjeta))
+        assertTrue(tarjeta.contains("ConfirmarCanjeDialog("))
+        assertEquals("la tarjeta nunca canjea por su cuenta", 0, Regex("""viewModel\.redeem\(""").findAll(tarjeta).count())
+        val ficha = fuente("customers/presentation/CustomerCreditsSection.kt")
+        assertTrue(ficha.contains("ConfirmarCanjeDialog("))
+        assertEquals("el canje sale sólo de la ventana", 1, Regex("""viewModel\.redeem\(""").findAll(ficha).count())
     }
 
     private fun raizDelRepo(): File {

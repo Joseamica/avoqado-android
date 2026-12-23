@@ -2,7 +2,11 @@ package com.avoqado.pos.cashdrawer
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.avoqado.pos.cashdrawer.data.CajaDelAparatoStore
 import com.avoqado.pos.cashdrawer.data.CashDrawerDao
+import com.avoqado.pos.cashdrawer.data.PendingDrawerOp
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
 import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.cashdrawer.data.CobroSinReproducir
@@ -27,6 +31,7 @@ import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Timeout
 import java.io.IOException
 
 /**
@@ -92,13 +97,16 @@ internal open class FakeCashDrawerDao : CashDrawerDao {
     val sessions = LinkedHashMap<String, CashDrawerSessionEntity>()
     val events = LinkedHashMap<String, CashDrawerEventEntity>()
 
-    override suspend fun getOpenSession(venueId: String): CashDrawerSessionEntity? =
+    override suspend fun getOpenSession(venueId: String, cajaId: String?): CashDrawerSessionEntity? =
         sessions.values
-            .filter { it.venueId == venueId && it.status == "OPEN" }
+            .filter { it.venueId == venueId && it.cajaId == cajaId && it.status == "OPEN" }
             .sortedWith(compareByDescending<CashDrawerSessionEntity> { it.openedAt }.thenByDescending { it.id })
             .firstOrNull()
 
-    override suspend fun getOpenSessions(venueId: String): List<CashDrawerSessionEntity> =
+    override suspend fun getOpenSessions(venueId: String, cajaId: String?): List<CashDrawerSessionEntity> =
+        sessions.values.filter { it.venueId == venueId && it.cajaId == cajaId && it.status == "OPEN" }
+
+    override suspend fun getOpenSessionsDeTodasLasCajas(venueId: String): List<CashDrawerSessionEntity> =
         sessions.values.filter { it.venueId == venueId && it.status == "OPEN" }
 
     override suspend fun getSession(sessionId: String): CashDrawerSessionEntity? = sessions[sessionId]
@@ -229,7 +237,7 @@ internal fun cashDrawerClient(
                 ),
             )
             val cuerpo = porRuta.entries.firstOrNull { path.endsWith(it.key) }?.value
-            val call = mockk<Call>()
+            val call = llamadaFalsa()
             if (cuerpo == null) {
                 every { call.execute() } throws IOException("sin red: $path")
             } else {
@@ -269,6 +277,8 @@ internal fun sinCobrosEnCola(): PendingCashSales = mockk {
     coEvery { cajasReferenciadas(any()) } returns emptySet()
     // Rediseño r9: ningún apartado de efectivo cuya venta proteger por su pareja exacta.
     coEvery { paresExactos(any(), any(), any()) } returns emptyMap()
+    // vc-r3-final #2: nada cobrado sin caja antes de abrir.
+    coEvery { cobrosSinCajaPorSubir(any(), any(), any()) } returns 0
 }
 
 /** Un cobro en efectivo que sigue esperando a reproducirse, como lo ve el cajón. */
@@ -288,6 +298,8 @@ internal fun cobrosEnCola(vararg cobros: CobroSinReproducir): PendingCashSales =
     coEvery { cajasDeCobrosPorSubir(any()) } returns emptyList()
     coEvery { cajasReferenciadas(any()) } returns emptySet()
     coEvery { paresExactos(any(), any(), any()) } returns emptyMap()
+    // vc-r3-final #2: nada cobrado sin caja antes de abrir.
+    coEvery { cobrosSinCajaPorSubir(any(), any(), any()) } returns 0
 }
 
 /**
@@ -377,6 +389,13 @@ internal fun intentPayCash(
  * `false` por accidente a quien todavía la consulte; el veredicto de «el intento contó» ya no sale
  * de aquí sino del desenlace del intento.
  */
+/**
+ * Una llamada falsa que acepta el tope de las lecturas de la caja (D7, `leerConTope`): `timeout()` devuelve un `Timeout` de
+ * verdad y lo demás queda tan estricto como un `mockk<Call>()` (lo que no se programa, truena).
+ */
+internal fun llamadaFalsa(block: Call.() -> Unit = {}): Call =
+    mockk<Call>(block = block).also { every { it.timeout() } returns Timeout() }
+
 internal fun conectividadDePrueba(hayRed: Boolean = false): ConnectivityMonitor =
     mockk<ConnectivityMonitor>(relaxed = true).also {
         every { it.isConnected } returns MutableStateFlow(hayRed)
@@ -389,12 +408,14 @@ internal fun cashDrawerRepo(
     pendingCashSales: PendingCashSales = sinCobrosEnCola(),
     conectividad: ConnectivityMonitor = conectividadDePrueba(),
     secureStorage: SecureStorage = cashDrawerSecureStorage(),
+    cajaDelAparatoStore: CajaDelAparatoStore? = null,
 ) = CashDrawerRepository(
     dao = dao,
     secureStorage = secureStorage,
     client = client,
     pendingCashSales = pendingCashSales,
     conectividad = conectividad,
+    cajaDelAparatoStore = cajaDelAparatoStore,
 )
 
 // MARK: - Payloads del server (forma real de `formatSession`/`formatEvent`)
@@ -457,9 +478,12 @@ internal fun sesionJson(
      * anterior a N1, o caja abierta por una app sin llave): el cliente cae a la regla heurística.
      */
     localId: String? = null,
+    /** Varias cajas: `cashRegisterId` de la sesión. `null` = el campo NO viene (SERVIDOR viejo o `formatSession` sin él). */
+    cashRegisterId: String? = null,
 ) = """
     {"success":true,"data":{
       "id":"$id","venueId":"venue-1","deviceName":"Sunmi D3","status":"OPEN",
+      ${if (cashRegisterId == null) "" else "\"cashRegisterId\":\"$cashRegisterId\","}
       "openedByStaffId":"staff-1","openedByName":"$openedByName",
       "openedAt":"${isoDe(openedAt)}","startingAmount":$startingAmount,
       "closedByStaffId":null,"closedByName":null,"closedAt":null,
@@ -523,6 +547,7 @@ internal fun sesionLocal(
     openedAt: Long,
     startingAmountCents: Int = FONDO_CENTS,
     status: String = "OPEN",
+    cajaId: String? = null,
 ) = CashDrawerSessionEntity(
     id = id,
     venueId = VENUE_ID,
@@ -532,4 +557,63 @@ internal fun sesionLocal(
     openedAt = openedAt,
     startingAmountCents = startingAmountCents,
     status = status,
+    cajaId = cajaId,
 )
+
+// MARK: - El cierre de la caja (Task 14, hz:de3ca3e4:D1)
+
+/** Cola, avisos y alias guardados en memoria, como el `SecureStorage` real. */
+internal class AlmacenDelCierre {
+    var cola: String? = null
+    var avisos: String? = null
+    var alias: String? = null
+    var yaCerradas: String? = null
+    var porVerificar: String? = null
+    var llegoDespues: String? = null
+    val st: SecureStorage = mockk<SecureStorage>(relaxed = true).also { st ->
+        every { st.venueId } returns VENUE_ID
+        every { st.userId } returns "staff-1"
+        every { st.userFirstName } returns "Ana"
+        every { st.userLastName } returns "Ruiz"
+        every { st.pendingDrawerOpsJson(any()) } answers { cola }
+        every { st.setPendingDrawerOpsJson(any(), any()) } answers { cola = secondArg() }
+        every { st.drawerAdoptionNoticesJson(any()) } answers { avisos }
+        every { st.setDrawerAdoptionNoticesJson(any(), any()) } answers { avisos = secondArg() }
+        every { st.drawerSessionAliasesJson(any()) } answers { alias }
+        every { st.setDrawerSessionAliasesJson(any(), any()) } answers { alias = secondArg() }
+        every { st.drawerClosedElsewhereJson(any()) } answers { yaCerradas }
+        every { st.setDrawerClosedElsewhereJson(any(), any()) } answers { yaCerradas = secondArg() }
+        every { st.drawerCortesPorVerificarJson(any()) } answers { porVerificar }
+        every { st.setDrawerCortesPorVerificarJson(any(), any()) } answers { porVerificar = secondArg() }
+        every { st.drawerLlegoDespuesJson(any()) } answers { llegoDespues }
+        every { st.setDrawerLlegoDespuesJson(any(), any()) } answers { llegoDespues = secondArg() }
+    }
+    fun laCola(): List<PendingDrawerOp> = cola
+        ?.let { Json { ignoreUnknownKeys = true }.decodeFromString(ListSerializer(PendingDrawerOp.serializer()), it) } ?: emptyList()
+}
+
+/** Responde por sufijo de path con su código; lo que no está configurado truena como «sin red». Anota todo lo que salió. */
+internal fun clienteDelCierre(
+    llamadas: MutableList<LlamadaCapturada>,
+    rutas: () -> Map<String, Pair<Int, String>>,
+): OkHttpClient = mockk {
+    every { newCall(any()) } answers {
+        val request = firstArg<Request>()
+        val path = request.url.encodedPath
+        llamadas += LlamadaCapturada(path, request.body?.let { c -> okio.Buffer().also { c.writeTo(it) }.readUtf8() } ?: "")
+        // Una ruta con `?query` (una página del historial) gana a la de sólo path.
+        val conQuery = request.url.encodedQuery?.let { "$path?$it" } ?: path
+        val configurada = (rutas().entries.firstOrNull { conQuery.endsWith(it.key) } ?: rutas().entries.firstOrNull { path.endsWith(it.key) })?.value
+        llamadaFalsa().also { call ->
+            if (configurada == null) {
+                every { call.execute() } throws IOException("sin red: $path")
+            } else {
+                every { call.execute() } answers {
+                    Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(configurada.first)
+                        .message(if (configurada.first in 200..299) "OK" else "Error")
+                        .body(configurada.second.toResponseBody("application/json".toMediaType())).build()
+                }
+            }
+        }
+    }
+}

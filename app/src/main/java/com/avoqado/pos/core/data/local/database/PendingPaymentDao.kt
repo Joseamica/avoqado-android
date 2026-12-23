@@ -198,19 +198,32 @@ interface PendingPaymentDao {
     @Query("SELECT * FROM pending_payments WHERE venueId = :venueId")
     suspend fun forVenue(venueId: String): List<PendingPaymentEntity>
 
+    @Query(
+        """SELECT * FROM pending_payments WHERE venueId = :venueId AND capturedOrderRef = :orderId
+            AND orderId = :orderId AND syncStatus = 'SYNCED' AND paymentType = 'ORDER'
+            AND method = 'CASH' AND tenderTypeId IS NULL AND cashTenderedCents IS NOT NULL
+            AND q15ResultJson IS NOT NULL AND id > :cursor ORDER BY id LIMIT 50""",
+    )
+    suspend fun efectivoConfirmadoParaRecibo(venueId: String, orderId: String, cursor: String): List<PendingPaymentEntity>
+
     @Query("UPDATE pending_payments SET syncStatus = :status WHERE id = :id")
     suspend fun updateStatus(id: String, status: String)
 
     @Query("UPDATE pending_payments SET syncStatus = :status, lastError = :error WHERE id = :id")
     suspend fun updateStatusWithError(id: String, status: String, error: String?)
 
-    @Query("UPDATE pending_payments SET retryCount = retryCount + 1, lastRetryAt = :timestamp, syncStatus = 'PENDING' WHERE id = :id")
+    /** Un fallo del SERVIDOR o de la red: cuenta en el total y en `fallosDelServidor` (hz:7790b122:D2). */
+    @Query("UPDATE pending_payments SET retryCount = retryCount + 1, fallosDelServidor = fallosDelServidor + 1, lastRetryAt = :timestamp, syncStatus = 'PENDING' WHERE id = :id")
     suspend fun incrementRetry(id: String, timestamp: Long = System.currentTimeMillis())
+
+    /** hz:7790b122:D2: un fallo del camino (408/429/4xx de un intermediario) sólo cuenta en el total. */
+    @Query("UPDATE pending_payments SET retryCount = retryCount + 1, lastRetryAt = :timestamp, syncStatus = 'PENDING' WHERE id = :id")
+    suspend fun incrementRetryDelCamino(id: String, timestamp: Long)
 
     @Query("UPDATE pending_payments SET syncStatus = 'PENDING' WHERE syncStatus = 'SYNCING'")
     suspend fun resetSyncingToPending()
 
-    @Query("UPDATE pending_payments SET syncStatus = 'PENDING', retryCount = 0, lastError = NULL, lastRetryAt = NULL WHERE id = :id AND syncStatus = 'FAILED' AND q15Reason IS NULL")
+    @Query("UPDATE pending_payments SET syncStatus = 'PENDING', retryCount = 0, fallosDelServidor = 0, lastError = NULL, lastRetryAt = NULL WHERE id = :id AND syncStatus = 'FAILED' AND q15Reason IS NULL")
     suspend fun retryFailed(id: String)
 
     /** Estado actual de UN cobro. Lo usa el reintento manual para saber cómo le
@@ -251,16 +264,34 @@ interface PendingPaymentDao {
     @Query(DESCARTAR_RESERVA_RECHAZADA_SQL)
     suspend fun descartarReservaRechazada(id: String): Int
 
+    @Query(RETENER_OTRA_FORMA_POR_CUENTA_PAGADA_SQL)
+    suspend fun retenerOtraFormaPorCuentaPagada(id: String, motivo: String, ahora: Long): Int
+
+    /**
+     * hz:52819893:D6 #3: el SERVIDOR contestó «ya está pagada» (400: no registró nada). El efectivo puro se borra como en
+     * [descartarReservaRechazada]; «ya pagó de otra forma» no se borra (pudo entrar por otro lado) pero queda retenido con [motivo]:
+     * «Sí se cobró» ([EN_VUELO_A_PENDIENTE_SQL]) y el barrido exigen `q15Reason IS NULL`. Una transacción: no hay hueco entre las dos.
+     */
+    @androidx.room.Transaction
+    suspend fun descartarPorCuentaYaPagada(id: String, motivo: String, ahora: Long) {
+        retenerOtraFormaPorCuentaPagada(id, motivo, ahora)
+        descartarReservaRechazada(id)
+    }
+
     /**
      * Codex r10 #1 y agregado 1 de la ronda corta: el importe que de verdad se cobra (precio aceptado, total adoptado) y la orden que
      * acaba de nacer, en el apartado que sigue `EN_VUELO`, en UNA escritura antes del `/pay`. Sólo vía
      * `CashPaymentRepository.actualizarApartado` (pasa por `AdmisionDePrecioQ16.write`). La captura no se toca.
      */
     @Query(
-        "UPDATE pending_payments SET amountCents = :amountCents, orderId = :orderId, lineasDelTicketJson = :lineasDelTicketJson " +
+        "UPDATE pending_payments SET amountCents = :amountCents, orderId = :orderId, lineasDelTicketJson = :lineasDelTicketJson, " +
+            "cashRoundingCents = :cashRoundingCents, cashRoundingMode = :cashRoundingMode, changeCents = COALESCE(:changeCents, changeCents) " +
             "WHERE id = :id AND syncStatus = 'EN_VUELO'",
     )
-    suspend fun actualizarApartadoEnVuelo(id: String, amountCents: Int, orderId: String, lineasDelTicketJson: String? = null): Int
+    suspend fun actualizarApartadoEnVuelo(
+        id: String, amountCents: Int, orderId: String, lineasDelTicketJson: String? = null,
+        cashRoundingCents: Int = 0, cashRoundingMode: String? = null, changeCents: Int? = null,
+    ): Int
 
     /**
      * Agregado 5 y Codex r11 #2: una TANDA de los cobros de efectivo PURO que todavía pueden subir, de UN negocio y de las cajas
@@ -395,6 +426,11 @@ const val DESCARTAR_RESERVA_RECHAZADA_SQL =
     "DELETE FROM pending_payments WHERE id = :id AND syncStatus = 'EN_VUELO' AND q15CaptureJson IS NOT NULL AND q15Reason IS NULL " +
         "AND method = 'CASH' AND tenderTypeId IS NULL"
 
+/** Ver [PendingPaymentDao.descartarPorCuentaYaPagada]: sólo lo que NO es efectivo puro y sigue `EN_VUELO`; no pisa otro motivo. */
+const val RETENER_OTRA_FORMA_POR_CUENTA_PAGADA_SQL =
+    "UPDATE pending_payments SET q15Reason = COALESCE(q15Reason, :motivo), q15DetectedAt = COALESCE(q15DetectedAt, :ahora) " +
+        "WHERE id = :id AND syncStatus = 'EN_VUELO' AND NOT (method = 'CASH' AND tenderTypeId IS NULL)"
+
 /** Ver [PendingPaymentDao.cobrosDeEfectivoVivos]: el mismo criterio que `PendingCashSales.todaviaPuedeSubir`, más efectivo puro. */
 const val COBROS_DE_EFECTIVO_VIVOS_SQL =
     "SELECT * FROM pending_payments WHERE venueId = :venueId AND cashDrawerSessionId IN (:cajas) " +
@@ -416,7 +452,7 @@ const val Q16_RELEASE_SALE_SQL = """UPDATE pending_payments SET q15Reason=NULL,q
 
 /** Sólo estado de reintento; la comparación íntegra y el contexto corresponden al wrapper transaccional. */
 const val Q4_COURTESY_RETRY_SQL = """UPDATE pending_payments
-SET syncStatus='PENDING',retryCount=0,lastError=NULL,lastRetryAt=NULL
+SET syncStatus='PENDING',retryCount=0,fallosDelServidor=0,lastError=NULL,lastRetryAt=NULL
 WHERE venueId=:venueId AND id=:id AND syncStatus='FAILED' AND q15Reason IS NULL
   AND paymentType='ORDER' AND method='CASH' AND amountCents=0 AND tipCents=0
   AND tenderTypeId IS NULL AND tenderRevision IS NULL"""

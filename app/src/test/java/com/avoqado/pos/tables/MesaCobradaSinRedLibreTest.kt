@@ -26,6 +26,8 @@ import org.junit.Test
  * «liberar», la cuenta vuelve al plano, también sin red. Con un servidor que no entiende la visita nueva, todo como hoy.
  */
 class MesaCobradaSinRedLibreTest {
+    private val coloresDeMesa = com.avoqado.pos.tables.data.coloresDeMesaEnMemoria()
+
     @get:Rule val main = MainDispatcherRule()
     private val venue = "venue-d8"
     private val mesa = DiningTable(id = "t7", number = "M7", shape = "ROUND", positionX = 0.5f, positionY = 0.5f)
@@ -70,7 +72,7 @@ class MesaCobradaSinRedLibreTest {
         every { drafts.loadResolved(venue, any()) } answers {
             (promovidas[secondArg<String>()] ?: secondArg<String>()) to TableRoundDraftStore.Snapshot()
         }
-        val repo = TableServiceRepository(api, PayloadCache(dao), outbox, sesion, mockk(relaxed = true), drafts)
+        val repo = TableServiceRepository(api, PayloadCache(dao), outbox, sesion, mockk(relaxed = true), drafts, coloresDeMesa)
         return Mundo(repo, api, outbox, filas, estados, trabajo, encolados, promovidas)
     }
 
@@ -106,6 +108,18 @@ class MesaCobradaSinRedLibreTest {
         assertTrue(m.repo.abrirComoVisitaNueva(venue, "t7"))
         assertFalse(m.repo.abrirComoVisitaNueva(venue, "t8"))
         assertNull("Sin versión: el sondeo vuelve a pedir /tables", m.repo.tablesVersion)
+    }
+
+    /** Cuenta con nombre (Codex r5 #3): el selector de fichas pregunta si la cuenta de una apertura en cola ya se soltó aquí. */
+    @Test fun `r5-3 la cuenta cobrada y soltada sin red se reconoce como soltada, la otra no`() = prueba {
+        val m = mundo(TablesResponse(data = listOf(ocupada, otraMesa), capabilities = conCapacidad), sesion = sesionDe(cuentaA))
+        m.repo.refresh(venue).getOrThrow()
+        assertFalse(m.repo.cuentaSoltadaSinRed(venue, "orden-a"))
+        m.cobroEnCamino("orden-a")
+        assertTrue(m.cobrarYSoltar("orden-a"))
+        assertTrue(m.repo.cuentaSoltadaSinRed(venue, "orden-a"))
+        assertFalse(m.repo.cuentaSoltadaSinRed(venue, "orden-b"))
+        assertFalse(m.repo.cuentaSoltadaSinRed("otra-sucursal", "orden-a"))
     }
 
     @Test fun `con un servidor que no anuncia la visita nueva, la mesa se queda como hoy`() = prueba {

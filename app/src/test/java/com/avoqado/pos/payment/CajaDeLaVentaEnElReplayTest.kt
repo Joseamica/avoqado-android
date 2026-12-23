@@ -41,6 +41,7 @@ class CajaDeLaVentaEnElReplayTest {
         Q16PrecioCapturadoTest.Fixture().use { f ->
             val falso = f.arrancar()
             every { f.drawer.idDeCajaParaElServidor("caja-A-local", any()) } returns "srv-A"
+            every { f.drawer.cajaDelCobroParaElServidor("caja-A-local", any()) } returns "srv-A"
             val key = f.venta("venta-A", caja = "caja-A-local")
             f.service.primera()
             f.service.stop()
@@ -61,6 +62,7 @@ class CajaDeLaVentaEnElReplayTest {
         Q16PrecioCapturadoTest.Fixture().use { f ->
             val falso = f.arrancar()
             every { f.drawer.idDeCajaParaElServidor("caja-A-local", any()) } returns "srv-A"
+            every { f.drawer.cajaDelCobroParaElServidor("caja-A-local", any()) } returns "srv-A"
             f.importeLibre("rapida-A", 5_000, caja = "caja-A-local")
             f.service.primera()
             f.service.stop()
@@ -75,6 +77,7 @@ class CajaDeLaVentaEnElReplayTest {
         Q16PrecioCapturadoTest.Fixture().use { f ->
             val falso = f.arrancar()
             every { f.drawer.idDeCajaParaElServidor("caja-sin-alias", any()) } returns null
+            every { f.drawer.cajaDelCobroParaElServidor("caja-sin-alias", any()) } returns null
             f.venta("venta-A", caja = "caja-sin-alias")
             f.service.primera()
             f.service.stop()
@@ -93,13 +96,14 @@ class CajaDeLaVentaEnElReplayTest {
 
             assertFalse(falso.de("orders").single().has("cashDrawerSessionId"))
             assertFalse(falso.de("pay").single().has("cashDrawerSessionId"))
-            coVerify(exactly = 0) { f.drawer.idDeCajaParaElServidor(any(), any()) }
+            coVerify(exactly = 0) { f.drawer.cajaDelCobroParaElServidor(any(), any()) }
         }
     }
 
     /**
      * D12 (Codex r1 #4): el cobro de una cuenta abierta hecho con la copia viaja en el PRIMER envío como captura previa y con la caja
-     * del servidor, igual que el replay. Un cobro que no es captura previa no la manda (su cuerpo queda como hoy).
+     * del servidor, igual que el replay. vc-r7 #2: un cobro en línea que no es captura previa también la manda (sin `isOfflineReplay`),
+     * para que el SERVIDOR no la cambie por la gaveta que esté abierta al recibirlo.
      */
     /** El repositorio real con un cliente que guarda cada cuerpo del `/pay` (y contesta 500: nada se escribe en disco). */
     private fun repoQueGuarda(cuerpos: MutableList<org.json.JSONObject>): com.avoqado.pos.payment.data.OrderRepository {
@@ -116,16 +120,34 @@ class CajaDeLaVentaEnElReplayTest {
     @Test fun `D12 una caja en blanco o demasiado larga no viaja en el primer envio`() = runTest {
         val cuerpos = mutableListOf<org.json.JSONObject>()
         val repo = repoQueGuarda(cuerpos)
-        for (caja in listOf("", "   ", "c".repeat(65))) {
-            repo.recordCashPayment(orderId = "o1", amount = 10000, staffId = "s", capturaPrevia = true,
-                cashDrawerSessionId = caja, capturedVenueId = "v1")
-        }
-        repo.recordCashPayment(orderId = "o1", amount = 10000, staffId = "s", capturaPrevia = true,
-            cashDrawerSessionId = "c".repeat(64), capturedVenueId = "v1")
+        for (previa in listOf(true, false)) {
+            cuerpos.clear()
+            for (caja in listOf("", "   ", "c".repeat(65))) {
+                repo.recordCashPayment(orderId = "o1", amount = 10000, staffId = "s", capturaPrevia = previa,
+                    cashDrawerSessionId = caja, capturedVenueId = "v1")
+            }
+            repo.recordCashPayment(orderId = "o1", amount = 10000, staffId = "s", capturaPrevia = previa,
+                cashDrawerSessionId = "c".repeat(64), capturedVenueId = "v1")
 
-        assertEquals(4, cuerpos.size)
-        cuerpos.take(3).forEach { assertFalse(it.has("cashDrawerSessionId")); assertTrue(it.getBoolean("isOfflineReplay")) }
-        assertEquals("64 sí cabe", "c".repeat(64), cuerpos.last().getString("cashDrawerSessionId"))
+            assertEquals(4, cuerpos.size)
+            cuerpos.take(3).forEach { assertFalse(it.has("cashDrawerSessionId")); assertEquals(previa, it.optBoolean("isOfflineReplay")) }
+            assertEquals("64 sí cabe (previa=$previa)", "c".repeat(64), cuerpos.last().getString("cashDrawerSessionId"))
+        }
+    }
+
+    /** vc-r7 #2: el `/fast` en línea lleva la gaveta del toque; sin gaveta («Ninguna»), en blanco o de más de 64, no viaja. */
+    @Test fun `el fast en linea lleva la gaveta del toque y sin gaveta no la manda`() = runTest {
+        val cuerpos = mutableListOf<org.json.JSONObject>()
+        val repo = repoQueGuarda(cuerpos)
+        repo.recordFastCashPayment(10000, "s", capturedVenueId = "v1", cajaDelCobro = "PRINCIPAL", cashDrawerSessionId = "srv-A")
+        for (caja in listOf(null, "", "   ", "c".repeat(65))) {
+            repo.recordFastCashPayment(10000, "s", capturedVenueId = "v1", cajaDelCobro = "NINGUNA", cashDrawerSessionId = caja)
+        }
+
+        assertEquals(5, cuerpos.size)
+        assertEquals("srv-A", cuerpos.first().getString("cashDrawerSessionId"))
+        assertFalse("en línea no es replay", cuerpos.first().has("isOfflineReplay"))
+        cuerpos.drop(1).forEach { assertFalse(it.has("cashDrawerSessionId")); assertEquals("NINGUNA", it.getString("cajaDelCobro")) }
     }
 
     @Test fun `D12 el primer envio de una captura previa lleva la caja del servidor`() = runTest {
@@ -140,7 +162,7 @@ class CajaDeLaVentaEnElReplayTest {
         val (previa, normal) = cuerpos
         assertTrue(previa.getBoolean("isOfflineReplay"))
         assertEquals("caja-servidor", previa.getString("cashDrawerSessionId"))
-        assertFalse(normal.has("cashDrawerSessionId"))
+        assertEquals("vc-r7 #2: en línea también", "caja-servidor", normal.getString("cashDrawerSessionId"))
         assertFalse(normal.has("isOfflineReplay"))
     }
 

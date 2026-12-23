@@ -8,11 +8,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -23,7 +21,6 @@ import androidx.compose.ui.text.font.FontWeight
 import com.avoqado.pos.core.util.findActivity
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.settings.domain.ScreenPinningManager
-import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 
 /**
  * Esconder las barras de Android + la salida explícita.
@@ -40,80 +37,78 @@ import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
  * a esta pantalla. Son cosas distintas: aquí se decide si se puede salir de la
  * app; allá, quién la opera. Un mostrador con personal también puede querer
  * esconder las barras.
+ *
+ * Es la página «Esconder barras de Android» de Ajustes.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ScreenPinningSheet(
+fun ScreenPinningContent(
     screenPinning: ScreenPinningManager,
-    onDismiss: () -> Unit,
+    mostrarEncabezado: Boolean = true,
 ) {
     val enabled by screenPinning.enabled.collectAsState()
     val activity = LocalContext.current.findActivity()
 
-    AvoqadoModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    com.avoqado.pos.designsystem.components.ImmersiveWindow()
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(AvoqadoTheme.spacing.lg),
     ) {
-        com.avoqado.pos.designsystem.components.ImmersiveWindow()
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(AvoqadoTheme.spacing.lg),
-        ) {
+        if (mostrarEncabezado) {
             Text(
                 text = "Esconder barras de Android",
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
             )
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
+        }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            // 🔴 `weight(1f)`: sin él el Column se queda con todo el ancho que pida su
+            // texto y aplasta al Switch contra el borde. Esta explicación son dos
+            // renglones — es el mismo caso que ya se vio recortado en la hoja de pantalla
+            // del cliente. El texto cede y envuelve; el control nunca.
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = AvoqadoTheme.spacing.md),
             ) {
-                // 🔴 `weight(1f)`: sin él el Column se queda con todo el ancho que pida su
-                // texto y aplasta al Switch contra el borde. Esta explicación son dos
-                // renglones — es el mismo caso que ya se vio recortado en la hoja de pantalla
-                // del cliente. El texto cede y envuelve; el control nunca.
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(end = AvoqadoTheme.spacing.md),
-                ) {
-                    Text(
-                        text = "Fijar Avoqado en pantalla",
-                        style = MaterialTheme.typography.bodyLarge,
-                    )
-                    Text(
-                        text = "Oculta la barra del sistema y evita que se salgan de la app. " +
-                            "Para salir se usa el botón de abajo.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(
-                    checked = enabled,
-                    onCheckedChange = { value -> activity?.let { screenPinning.setEnabled(it, value) } },
+                Text(
+                    text = "Fijar Avoqado en pantalla",
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+                Text(
+                    text = "Oculta la barra del sistema y evita que se salgan de la app. " +
+                        "Para salir se usa el botón de abajo.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-
-            Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xl))
-
-            Button(
-                onClick = { activity?.let { screenPinning.exitToLauncher(it) } },
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text("Salir de la app")
-            }
-            Text(
-                text = "No cierra tu sesión: al volver sigues donde estabas.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = AvoqadoTheme.spacing.sm),
+            Switch(
+                checked = enabled,
+                onCheckedChange = { value -> activity?.let { screenPinning.setEnabled(it, value) } },
             )
-
-            Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxxl))
         }
+
+        Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xl))
+
+        Button(
+            onClick = { activity?.let { screenPinning.exitToLauncher(it) } },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text("Salir de la app")
+        }
+        Text(
+            text = "No cierra tu sesión: al volver sigues donde estabas.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = AvoqadoTheme.spacing.sm),
+        )
+
+        Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxxl))
     }
 }

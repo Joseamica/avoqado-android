@@ -481,6 +481,28 @@ class CartViewModelDescuentoDelClienteTest {
         assertNull(vm.avisoDescuentoDelCliente.value)
     }
 
+    // MARK: - hz:a3cf9914:D14 · el DUEÑO volvió cortesía el descuento de un carrito guardado (Codex r2 #2)
+
+    @Test
+    fun `D14 el que pedia aprobacion y hoy es cortesia no pide un codigo que el SERVIDOR ya no espera`() {
+        val conAprobacion = manual.copy(requiresApproval = true)
+        val repo = SavedCartsRepository(PrefsDeDosCapas().context)
+        val antes = carrito(repo).apply { addProduct(playera); applyOrderDiscount(conAprobacion) }
+        assertTrue(antes.cartState.value.pideAprobacionDeGerente)
+        assertTrue(antes.saveCurrentCart("Barra"))
+        every { discountsRepository.discounts } returns MutableStateFlow(listOf(conAprobacion.copy(type = "COMP")))
+
+        val vm = carrito()
+        vm.restoreSavedCart(repo.savedCarts.value.single())
+        assertEquals("lo que se le dijo a la clienta", 9500, vm.cartState.value.totalCents)
+        assertFalse(vm.cartState.value.pideAprobacionDeGerente)
+        assertFalse("quien puede aplicar descuentos la cobra", vm.detenerCobroPorDescuentoDelCliente())
+
+        permisos = listOf("orders:read")
+        assertTrue("quien no puede, como cualquier carrito guardado", vm.detenerCobroPorDescuentoDelCliente())
+        assertEquals(DESCUENTO_DE_CUENTA_PIDE_GERENTE, vm.avisoDeDescuento.value)
+    }
+
     // MARK: - 6g · re-revisión antes de crear la orden
 
     @Test
@@ -722,10 +744,12 @@ class CartViewModelDescuentoDelClienteTest {
 
     @Test
     fun `R1 sin permiso con un manual puesto no se ofrece Usar, se pide el PIN y el cambio se hace hasta que autoriza`() {
-        permisos = listOf("orders:read")
+        // D6: el manual lo puso alguien con «Aplicar descuentos»; después entra quien no lo tiene.
+        permisos = listOf("discounts:apply")
         val vm = carrito()
         vm.addProduct(playera)
         vm.applyOrderDiscount(manual)
+        permisos = listOf("orders:read")
         vm.setSelectedCustomer(cecilia)
 
         val aviso = vm.avisoDescuentoDelCliente.value!!
@@ -770,11 +794,13 @@ class CartViewModelDescuentoDelClienteTest {
 
     @Test
     fun `R1 sin permiso y con el PIN apagado Usar no quita nada`() {
-        permisos = listOf("orders:read")
+        // D6: el manual lo puso alguien con «Aplicar descuentos»; después entra quien no lo tiene.
+        permisos = listOf("discounts:apply")
         pinPrendido = false
         val vm = carrito()
         vm.addProduct(playera)
         vm.applyOrderDiscount(manual)
+        permisos = listOf("orders:read")
         vm.setSelectedCustomer(cecilia)
         assertNull(vm.avisoDescuentoDelCliente.value?.accion)
 
@@ -970,10 +996,12 @@ class CartViewModelDescuentoDelClienteTest {
 
     @Test
     fun `R5 un PIN que llega tarde para el descuento viejo se descarta y no quita el manual`() {
-        permisos = listOf("orders:read")
+        // D6: el manual lo puso alguien con «Aplicar descuentos»; después entra quien no lo tiene.
+        permisos = listOf("discounts:apply")
         val vm = carrito()
         vm.addProduct(playera)
         vm.applyOrderDiscount(manual)
+        permisos = listOf("orders:read")
         vm.setSelectedCustomer(cecilia)
         val gerente = CompletableDeferred<Boolean>()
         coEvery { coordinador.preauthorize("discounts:apply", llaveCecilia, any()) } coAnswers { gerente.await() }
@@ -1012,4 +1040,69 @@ class CartViewModelDescuentoDelClienteTest {
         assertNull(vm.cartState.value.orderDiscount)
         assertEquals(AVISO_COBRO_ABIERTO, vm.avisoDelCobroAbierto.value)
     }
+
+    // MARK: - hz:9520ac8a:D4 · B · al escanear la tarjeta, la clienta llega con su ficha (como desde «Clientes»)
+
+    @Test
+    fun `D4B la tarjeta escaneada con su ficha pone su descuento, como al elegirla en Clientes`() {
+        val vm = carrito()
+        vm.addProduct(playera)
+
+        vm.setSelectedCustomerConSuFicha("c-cecilia", "FULLTEST-Cecilia", DescuentoDelCliente("d-10", "Cliente frecuente", "PERCENTAGE", 10.0))
+
+        assertEquals("d-10", vm.cartState.value.orderDiscount?.id)
+        assertEquals(DESCUENTO_DEL_CLIENTE_SOURCE, vm.cartState.value.orderDiscount?.source)
+        assertEquals(9000, vm.cartState.value.totalCents)
+    }
+
+    @Test
+    fun `D4B escanear otra vez cuando el panel le quito el descuento lo quita (la ficha dice null)`() {
+        val vm = carrito().conPlayeraYCecilia()
+        assertEquals("d-10", vm.cartState.value.orderDiscount?.id)
+
+        vm.setSelectedCustomerConSuFicha("c-cecilia", "FULLTEST-Cecilia", null)
+
+        assertNull(vm.cartState.value.orderDiscount)
+        assertNull(vm.selectedCustomer.value?.descuentoDelCliente)
+    }
+
+    @Test
+    fun `D4B la respuesta del escaneo trae la ficha, null es ya no tiene y sin ficha es servidor viejo`() {
+        val json = Json { ignoreUnknownKeys = true }
+        val leer = { s: String -> json.decodeFromString<com.avoqado.pos.loyalty.data.WalletScanResponse>(s) }
+        val cliente = """{"found":true,"customer":{"id":"c1","firstName":"Ana","lastName":null}"""
+
+        val conDescuento = leer(cliente + ""","ficha":{"descuentoDelCliente":{"discountId":"p-15","name":"Premio","type":"PERCENTAGE","value":15,"maxDiscountAmount":null}}}""")
+        assertEquals(DescuentoDelCliente("p-15", "Premio", "PERCENTAGE", 15.0, null), conDescuento.ficha?.descuentoDelCliente)
+
+        val yaNoTiene = leer(cliente + ""","ficha":{"descuentoDelCliente":null}}""")
+        assertTrue(yaNoTiene.ficha != null)
+        assertNull(yaNoTiene.ficha?.descuentoDelCliente)
+
+        assertNull(leer("$cliente}").ficha)
+    }
+
+    @Test
+    fun `D4B la tarjeta leida sin su ficha avisa a quien puede ver clientes, y a quien no, nada`() {
+        permisos = listOf("discounts:apply", "customers:read")
+        val vm = carrito()
+        vm.avisarFichaSinLeer("FULLTEST-Cecilia")
+        assertEquals(textoFichaSinLeer("FULLTEST-Cecilia"), vm.avisoDeDescuento.value)
+
+        permisos = listOf("discounts:apply")
+        val sinVer = carrito()
+        sinVer.avisarFichaSinLeer("FULLTEST-Cecilia")
+        assertNull(sinVer.avisoDeDescuento.value)
+    }
+
+    @Test
+    fun `D4B cada eleccion de cliente sube la revision, aunque repita los mismos datos (un escaneo leido antes ya es viejo)`() {
+        val vm = carrito().conPlayeraYCecilia()
+        val antes = vm.revisionDeCliente
+
+        vm.setSelectedCustomer(cecilia)
+
+        assertTrue(vm.revisionDeCliente > antes)
+    }
 }
+

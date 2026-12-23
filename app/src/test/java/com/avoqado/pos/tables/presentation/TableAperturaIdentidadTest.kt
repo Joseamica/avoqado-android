@@ -1,5 +1,6 @@
 package com.avoqado.pos.tables.presentation
 
+import com.avoqado.pos.tables.escribeConLaCola
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.core.data.lan.Apertura
@@ -18,8 +19,10 @@ import org.junit.Assert.*
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class TableAperturaIdentidadTest {
+    private val coloresDeMesa = com.avoqado.pos.tables.data.coloresDeMesaEnMemoria()
+
     @get:Rule val main=MainDispatcherRule()
-    private val repository=mockk<TableServiceRepository>(relaxed=true)
+    private val repository=mockk<TableServiceRepository>(relaxed=true).escribeConLaCola()
     private val hub=mockk<LanHubService>(relaxed=true)
     private val storage=mockk<SecureStorage>(relaxed=true)
     private val session=TableSession()
@@ -49,7 +52,7 @@ class TableAperturaIdentidadTest {
         coEvery { cajon.getOpenSession() } returns com.avoqado.pos.cashdrawer.data.model.CashDrawerSessionEntity(id="caja-B-local",
             venueId=venue,deviceName="D3",openedByStaffId="actor",openedByName="Ana",openedAt=1L,startingAmountCents=50_000,status="OPEN")
         val payload=slot<kotlinx.serialization.json.JsonObject>()
-        coEvery { outbox.enqueue(venue,"OPEN_TABLE",capture(payload),any(),any(),any(),any(),any(),any(),any(),any(),any()) } returns "intent-1"
+        coEvery { outbox.enqueue(venue,"OPEN_TABLE",capture(payload),any(),any(),any(),any(),any(),any(),any(),any(),any(),any()) } returns "intent-1"
         val subject=vm()
         try {
             subject.openTableAndStartOrdering(target,2){};advanceUntilIdle()
@@ -63,7 +66,7 @@ class TableAperturaIdentidadTest {
         coEvery { repository.openTable(any(),any(),any()) } returns Result.failure(java.io.IOException("sin red"))
         coEvery { cajon.getOpenSession() } returns null
         val payload=slot<kotlinx.serialization.json.JsonObject>()
-        coEvery { outbox.enqueue(venue,"OPEN_TABLE",capture(payload),any(),any(),any(),any(),any(),any(),any(),any(),any()) } returns "intent-1"
+        coEvery { outbox.enqueue(venue,"OPEN_TABLE",capture(payload),any(),any(),any(),any(),any(),any(),any(),any(),any(),any()) } returns "intent-1"
         val subject=vm()
         try {
             subject.openTableAndStartOrdering(target,2){};advanceUntilIdle()
@@ -131,14 +134,15 @@ class TableAperturaIdentidadTest {
         val held=CompletableDeferred<String>()
         coEvery {repository.openTable(any(),any(),any())} returns Result.failure(java.io.IOException("red caída"))
         every {outbox.nextLocalFolio(any())} returns "L-1"
-        coEvery {outbox.enqueue(any(),any(),any(),any(),any(),any(),any(),any())} coAnswers {held.await()}
+        coEvery {outbox.enqueue(any(),any(),any(),any(),any(),any(),any(),any(),any(),any(),any(),any(),any())} coAnswers {held.await()}
         val subject=vm();var navigation=0
         try {
             subject.openTableAndStartOrdering(target,2){navigation++};runCurrent()
             val a=active();session.start(a,venue)
             held.complete("intent-open-B");advanceUntilIdle()
             assertEquals(a,session.current());assertEquals(0,navigation)
-            coVerify(exactly=0){repository.markTableOccupiedLocally(any(),any(),any())}
+            // D16: la tarjeta entra con su `OPEN_TABLE` en la misma escritura (r2-H3: el plano dice ocupada por esta caja), sin activarla.
+            coVerify(exactly=1){repository.markTableOccupiedLocally("t-B",2,venue,match{it!=null&&it.orderId!="o-A"&&it.isProvisional},any(),any())}
         } finally {subject.viewModelScope.cancel()}
     }
 
@@ -152,33 +156,63 @@ class TableAperturaIdentidadTest {
             coVerify(exactly=0){hub.abrirApertura(any(),any(),any())}
             coVerify(exactly=0){hub.esperarApertura(any(),any(),any())}
             coVerify(exactly=0){repository.openTable(any(),any(),any())}
-            coVerify(exactly=0){outbox.enqueue(any(),any(),any(),any(),any(),any(),any(),any())}
+            coVerify(exactly=0){outbox.enqueue(any(),any(),any(),any(),any(),any(),any(),any(),any(),any(),any(),any(),any())}
             assertEquals(c,session.current());assertEquals(0,navigation)
         } finally {subject.viewModelScope.cancel()}
     }
-    @Test fun fallo_real_de_saveDurable_del_piso_muestra_error_y_conserva_intent_y_Active_propia()=runTest {
+    /**
+     * D16 (hz:0c7658c1:D16): la fila `OPEN_TABLE` y la tarjeta del plano son UNA escritura. Si falla (disco lleno, la app muere a la
+     * mitad), no queda nada: ni apertura en la cola, ni mesa ocupada, ni cuenta activa. Antes quedaba la apertura en la cola sin la
+     * tarjeta, y la mesa salía libre al reabrir.
+     */
+    @Test fun fallo_de_la_escritura_unica_muestra_error_y_no_deja_cuenta_ni_mesa_ocupada()=runTest {
         vm().viewModelScope.cancel() // configure only this fixture's storage and context
         val api=mockk<com.avoqado.pos.core.data.network.ApiService>(relaxed=true)
         val dao=mockk<com.avoqado.pos.core.data.local.database.CachedPayloadDao>(relaxed=true)
         coEvery {dao.get(any())} returns null
         coEvery {api.getTables(venue)} returns TablesResponse(data=listOf(target))
         coEvery {api.openTable(venue,target.id,any())} throws java.io.IOException("sin red")
-        val real=TableServiceRepository(api,com.avoqado.pos.core.data.local.PayloadCache(dao),outbox,session,mockk(relaxed=true),mockk(relaxed=true))
+        val real=TableServiceRepository(api,com.avoqado.pos.core.data.local.PayloadCache(dao),outbox,session,mockk(relaxed=true),mockk(relaxed=true), coloresDeMesa)
         assertTrue(real.refresh(venue).isSuccess)
-        coEvery {dao.upsert(any())} throws java.io.IOException("disco lleno")
         every {outbox.nextLocalFolio(venue)} returns "L-disk"
-        coEvery {outbox.enqueue(any(),any(),any(),any(),any(),any(),any(),any())} returns "intent-preservado"
+        val tarjeta=slot<com.avoqado.pos.core.data.local.database.CachedPayloadEntity>()
+        coEvery {outbox.enqueue(any(),any(),any(),any(),any(),any(),any(),any(),any(),any(),any(),any(),capture(tarjeta))} throws java.io.IOException("disco lleno")
         val subject=TablesViewModel(repository=real,planManager=mockk(relaxed=true),tableSession=session,
             printerService=mockk(relaxed=true),secureStorage=storage,syncOutbox=outbox,lanHub=hub,floorPlanRepository=com.avoqado.pos.tables.data.FloorPlanRepository(io.mockk.mockk(relaxed=true),io.mockk.mockk(relaxed=true)),roleManager=io.mockk.mockk(relaxed=true),versionSource=io.mockk.mockk<com.avoqado.pos.tables.data.ApiFuenteDeVersiones>(relaxed=true),cashDrawerRepository=cajon)
         var navigation=0
         try {
             subject.openTableAndStartOrdering(target,2){navigation++};advanceUntilIdle()
-            assertEquals("t-B",session.current()?.tableId);assertTrue(session.current()?.isProvisional == true)
+            assertTrue("la tarjeta viajó dentro de la escritura del OPEN_TABLE",tarjeta.isCaptured&&tarjeta.captured.json.contains("L-disk"))
+            assertNull("sin cuenta activa",session.current())
             assertEquals(0,navigation)
             assertEquals(TableActionState.Error("No se pudo guardar la mesa en este aparato. Libera espacio e inténtalo de nuevo."),subject.actionState.value)
-            coVerify(exactly=1){outbox.enqueue(venue,com.avoqado.pos.core.data.sync.SyncIntentTypes.OPEN_TABLE,any(),any(),any(),any(),any(),any())}
-            coVerify(exactly=0){outbox.descartar(any(),any())}
+            assertTrue("la mesa sigue libre en la pantalla",real.tables.value.single { it.id=="t-B" }.openOrders.isEmpty())
+            coVerify(exactly=0){dao.upsert(match{it.json.contains("L-disk")})}
         } finally {subject.viewModelScope.cancel()}
+    }
+
+    /** D16 r6 #1: cerrar «Mesas» mientras se escribe la apertura: la escritura termina (las dos filas), pero no se activa ni se navega. */
+    @Test fun pantalla_cerrada_durante_la_escritura_unica_deja_la_mesa_ocupada_sin_activar_ni_navegar()=runTest {
+        vm().viewModelScope.cancel()
+        val api=mockk<com.avoqado.pos.core.data.network.ApiService>(relaxed=true)
+        val dao=mockk<com.avoqado.pos.core.data.local.database.CachedPayloadDao>(relaxed=true)
+        coEvery {dao.get(any())} returns null
+        coEvery {api.getTables(venue)} returns TablesResponse(data=listOf(target))
+        coEvery {api.openTable(venue,target.id,any())} throws java.io.IOException("sin red")
+        val real=TableServiceRepository(api,com.avoqado.pos.core.data.local.PayloadCache(dao),outbox,session,mockk(relaxed=true),mockk(relaxed=true), coloresDeMesa)
+        assertTrue(real.refresh(venue).isSuccess)
+        every {outbox.nextLocalFolio(venue)} returns "L-cerrada"
+        val escritura=CompletableDeferred<String>()
+        coEvery {outbox.enqueue(any(),any(),any(),any(),any(),any(),any(),any(),any(),any(),any(),any(),any())} coAnswers {escritura.await()}
+        val subject=TablesViewModel(repository=real,planManager=mockk(relaxed=true),tableSession=session,
+            printerService=mockk(relaxed=true),secureStorage=storage,syncOutbox=outbox,lanHub=hub,floorPlanRepository=com.avoqado.pos.tables.data.FloorPlanRepository(io.mockk.mockk(relaxed=true),io.mockk.mockk(relaxed=true)),roleManager=io.mockk.mockk(relaxed=true),versionSource=io.mockk.mockk<com.avoqado.pos.tables.data.ApiFuenteDeVersiones>(relaxed=true),cashDrawerRepository=cajon)
+        var navigation=0
+        subject.openTableAndStartOrdering(target,2){navigation++};runCurrent()
+        subject.viewModelScope.cancel()
+        escritura.complete("intent-B");advanceUntilIdle()
+        assertNull("sin cuenta activa",session.current())
+        assertEquals(0,navigation)
+        assertEquals("la tarjeta quedó con su apertura",listOf(true),real.tables.value.filter{it.id=="t-B"}.map{it.openOrders.isNotEmpty()})
     }
 
 }

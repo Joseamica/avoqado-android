@@ -7,6 +7,7 @@ import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.avoqado.pos.giftcards.presentation.SinDisparosDeLaPistola
 
 /**
  * Mantiene la pantalla completa del POS dentro de un diálogo o bottom sheet.
@@ -46,6 +47,9 @@ import androidx.core.view.WindowInsetsControllerCompat
  * columna raíz. La ventana principal sí se arregla de una vez, en `MainActivity`.
  *
  * Llamar en el PRIMER composable del contenido de la hoja.
+ *
+ * De paso cubre la pistola (hz:f28a005c:D9): por la misma razón —es otra ventana— el Enter de un código apretaba el botón con el foco y
+ * confirmaba un retiro o un reembolso. Va aquí porque todas las hojas y ventanas de la casa ya llaman a esto.
  */
 @Composable
 fun ImmersiveWindow() {
@@ -62,4 +66,5 @@ fun ImmersiveWindow() {
         }
         window
     }
+    SinDisparosDeLaPistola()
 }

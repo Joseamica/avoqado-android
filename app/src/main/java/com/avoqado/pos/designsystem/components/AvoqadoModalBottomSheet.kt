@@ -1,5 +1,7 @@
 package com.avoqado.pos.designsystem.components
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,16 +19,30 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.SheetState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -71,12 +87,20 @@ fun AvoqadoModalBottomSheet(
      * `TableOrderScreen`).
      */
     aPantallaCompleta: Boolean = false,
+    /**
+     * Si no es null, Atrás (ANDROID) y Esc (WINDOWS) ya no esconden la ventana: llaman a esto, que decide qué hacer (p. ej.
+     * Ajustes sube un nivel o no deja salir de una página ocupada). Quien la usa pone su propia forma de cerrarla.
+     */
+    alAtras: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    BarreraDeAtajos()
+    // Con `alAtras`, la hoja atiende su Esc cuando la ventana se lo pasa (el foco no está en su contenido); lo demás espera.
+    if (alAtras != null) HojaConAtajo(Key.Escape, activo = true, accion = alAtras) else BarreraDeAtajos()
     val anchoMaximo = if (aPantallaCompleta) Dp.Unspecified else BottomSheetDefaults.SheetMaxWidth
     val forma = if (aPantallaCompleta) RectangleShape else BottomSheetDefaults.ExpandedShape
     val contenido: @Composable ColumnScope.() -> Unit = if (aPantallaCompleta) ({ ContenidoSinArrastre(content) }) else content
+    // Material esconde la hoja con Atrás/Esc sin preguntar (ni `confirmValueChange`): con `alAtras` se le apaga eso.
+    val propiedades = ModalBottomSheetProperties(shouldDismissOnBackPress = alAtras == null)
     if (!LocalEsEscritorio.current) {
         ModalBottomSheet(
             onDismissRequest = onDismissRequest,
@@ -86,20 +110,35 @@ fun AvoqadoModalBottomSheet(
             shape = forma,
             containerColor = containerColor,
             dragHandle = dragHandle,
+            properties = propiedades,
         ) {
             ImmersiveWindow()
+            if (alAtras != null) BackHandler(onBack = alAtras)   // el de la ventana de la hoja: le gana al de Material
             contenido()
         }
         return
     }
     val scope = rememberCoroutineScope()
+    // Esc de WINDOWS: la tecla llega a lo que tiene el foco; la hoja se queda un ancla para que siempre esté adentro.
+    val ancla = remember { FocusRequester() }
+    var conFoco by remember { mutableStateOf(false) }
+    val esc = if (alAtras == null) Modifier else Modifier
+        .focusRequester(ancla)
+        .onFocusChanged { conFoco = it.hasFocus }
+        .onPreviewKeyEvent { e ->
+            if (e.key != Key.Escape) return@onPreviewKeyEvent false
+            if (e.type == KeyEventType.KeyDown) alAtras()
+            true
+        }
+        .focusable()
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
-        modifier = modifier,
+        modifier = modifier.then(esc),
         sheetState = sheetState,
         sheetMaxWidth = anchoMaximo,
         shape = forma,
         containerColor = containerColor,
+        properties = propiedades,
         dragHandle = if (conXPropia) null else ({
             Box(Modifier.fillMaxWidth().padding(top = 8.dp, end = 8.dp), contentAlignment = Alignment.CenterEnd) {
                 IconButton(
@@ -114,8 +153,11 @@ fun AvoqadoModalBottomSheet(
                 }
             }
         }),
-        content = contenido,
-    )
+    ) {
+        // Al abrir, y cada vez que lo enfocado se va (p. ej. un botón que desaparece al cambiar de nivel), el foco vuelve al ancla.
+        if (alAtras != null) LaunchedEffect(conFoco) { if (!conFoco) runCatching { ancla.requestFocus() } }
+        contenido()
+    }
 }
 
 /**

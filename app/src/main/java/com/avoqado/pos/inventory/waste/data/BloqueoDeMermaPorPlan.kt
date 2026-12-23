@@ -2,6 +2,7 @@ package com.avoqado.pos.inventory.waste.data
 
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.util.ConnectivityMonitor
+import com.avoqado.pos.inventory.waste.domain.PinDeMerma
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -43,9 +44,9 @@ class BloqueoDeMermaPorPlan @Inject constructor(
      * respuesta clara (sin red, 5xx, un 403 que no es de plan) → se conserva: nunca se levanta
      * a ciegas.
      */
-    suspend fun revalidar(venueId: String) {
+    suspend fun revalidar(venueId: String, pin: PinDeMerma? = null) {
         if (!red.isConnected.value || !red.isServerReachable.value) return
-        when (catalogo.consultarPlan(venueId)) {
+        when (catalogo.consultarPlan(venueId, pin)) {
             true -> levantar(venueId)
             false -> bloquear(venueId)
             null -> Unit

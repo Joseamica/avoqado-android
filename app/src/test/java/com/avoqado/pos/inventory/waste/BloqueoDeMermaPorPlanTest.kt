@@ -3,6 +3,7 @@ package com.avoqado.pos.inventory.waste
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.inventory.waste.data.BloqueoDeMermaPorPlan
+import com.avoqado.pos.inventory.waste.domain.PinDeMerma
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -99,5 +100,16 @@ class BloqueoDeMermaPorPlanTest {
 
         assertTrue(bloqueo.estaBloqueado("venue-a"))
         assertEquals(0, catalogo.consultasDePlan)
+    }
+
+    /** Permisos 4e-4 (hz:1c2e2347:D7): quien no tiene el permiso pregunta con el PIN de su captura; sin PIN, como siempre. */
+    @Test
+    fun `revalidar pregunta con el PIN que se le da, y sin PIN como siempre`() = runTest {
+        val pin = PinDeMerma(folio = "folio-1", token = "tok-1", sello = 7)
+
+        bloqueo().revalidar("venue-a", pin)
+        bloqueo().revalidar("venue-a")
+
+        assertEquals(listOf(pin, null), catalogo.pines)
     }
 }

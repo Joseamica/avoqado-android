@@ -1,5 +1,7 @@
 package com.avoqado.pos.printing.data.model
 
+import com.avoqado.pos.printing.receiptlayout.ReceiptText
+
 /**
  * COMBOS EN EL PAPEL — decisión del founder 2026-08-18.
  *
@@ -53,8 +55,29 @@ object ComboPrintLines {
                     isComboHeader = true,
                 )
             },
-            component = { it.copy(unitPrice = 0, totalPrice = 0, isComboComponent = true) },
+            // Sin precio, «Cortesía» ya no cabe en su columna: va junto al nombre de la pieza regalada.
+            component = {
+                it.copy(name = if (it.isCortesia) "${it.name} (Cortesía)" else it.name, unitPrice = 0, totalPrice = 0, isComboComponent = true)
+            },
         )
+
+    /**
+     * El ticket que imprime la TERMINAL: no sabe de combos y pondría «$0.00» a cada pieza. Van en la nota del combo (los extras no: la PAX
+     * los corta y les pone «Gratis»), cada una en su renglón y ya partida a lo que cabe: la PAX sin actualizar imprime la nota de un jalón
+     * y perdía, sin avisar, lo que pasara de 32 letras. Todas las versiones de la PAX y la Nexgo respetan el salto de línea.
+     */
+    fun paraLaTerminal(items: List<ReceiptItem>): List<ReceiptItem> = items.fold(emptyList()) { listos, item ->
+        val combo = listos.lastOrNull()
+        if (!item.isComboComponent || combo?.isComboHeader != true) return@fold listos + item
+        val detalle = (item.modifiers.orEmpty() + listOfNotNull(item.weightSummary?.substringBefore(" × "), item.note)).filter { it.isNotBlank() }
+        val pieza = "${item.quantity}x ${item.name}" + if (detalle.isEmpty()) "" else detalle.joinToString(", ", " [", "]")
+        val renglones = ReceiptText.wrap(pieza, ANCHO_DE_NOTA).joinToString(SANGRIA_DE_NOTA)
+        listos.dropLast(1) + combo.copy(note = listOfNotNull(combo.note, renglones).joinToString(SANGRIA_DE_NOTA))
+    }
+
+    /** La PAX pone la nota así: 6 espacios, «(», la nota y «)», en 32 letras. La sangría alinea los demás renglones con el primero. */
+    private const val ANCHO_DE_NOTA = 24
+    private const val SANGRIA_DE_NOTA = "\n       "
 
     /**
      * Comanda: nombre del combo y debajo los productos con SU cantidad — es lo

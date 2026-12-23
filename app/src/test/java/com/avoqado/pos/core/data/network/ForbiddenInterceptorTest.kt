@@ -1,16 +1,27 @@
 package com.avoqado.pos.core.data.network
 
+import com.avoqado.pos.core.data.local.SecureStorage
+import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
@@ -70,7 +81,7 @@ class ForbiddenInterceptorTest {
         // El mensaje del server es para depurar ("Permission 'orders:create'
         // required"); lo que ve el mesero tiene que estar en su idioma y decirle qué
         // hacer, nombrando la ACCIÓN que le bloquearon y nunca el código técnico.
-        val shown = errorNotifier.forbiddenError.value
+        val shown = errorNotifier.forbiddenError.value?.mensaje
         assertEquals(
             "No tienes permiso para hacer esto. Pídele a un administrador que te active «abrir una cuenta».",
             shown,
@@ -92,7 +103,7 @@ class ForbiddenInterceptorTest {
 
         client.newCall(Request.Builder().url(server.url("/")).build()).execute()
 
-        assertNull(errorNotifier.forbiddenError.value)
+        assertNull(errorNotifier.forbiddenError.value?.mensaje)
     }
 
     @Test
@@ -105,7 +116,7 @@ class ForbiddenInterceptorTest {
 
         client.newCall(Request.Builder().url(server.url("/")).build()).execute()
 
-        assertNull(errorNotifier.forbiddenError.value)
+        assertNull(errorNotifier.forbiddenError.value?.mensaje)
     }
 
     @Test
@@ -124,7 +135,7 @@ class ForbiddenInterceptorTest {
             .build()
         client.newCall(request).execute()
 
-        assertNull(errorNotifier.forbiddenError.value)
+        assertNull(errorNotifier.forbiddenError.value?.mensaje)
     }
 
     @Test
@@ -137,7 +148,7 @@ class ForbiddenInterceptorTest {
 
         client.newCall(Request.Builder().url(server.url("/")).build()).execute()
 
-        assertNull(errorNotifier.forbiddenError.value)
+        assertNull(errorNotifier.forbiddenError.value?.mensaje)
     }
 
     @Test
@@ -150,16 +161,16 @@ class ForbiddenInterceptorTest {
 
         client.newCall(Request.Builder().url(server.url("/")).build()).execute()
 
-        assertNull(errorNotifier.forbiddenError.value)
+        assertNull(errorNotifier.forbiddenError.value?.mensaje)
     }
 
     @Test
     fun `clear resets error to null`() {
         errorNotifier.notify("some error")
-        assertEquals("some error", errorNotifier.forbiddenError.value)
+        assertEquals("some error", errorNotifier.forbiddenError.value?.mensaje)
 
         errorNotifier.clear()
-        assertNull(errorNotifier.forbiddenError.value)
+        assertNull(errorNotifier.forbiddenError.value?.mensaje)
     }
 
     // MARK: - Un 403 que NO viene de nuestra API no es falta de permiso
@@ -182,7 +193,7 @@ class ForbiddenInterceptorTest {
 
         client.newCall(Request.Builder().url(server.url("/")).build()).execute()
 
-        assertNull(errorNotifier.forbiddenError.value)
+        assertNull(errorNotifier.forbiddenError.value?.mensaje)
     }
 
     @Test
@@ -196,7 +207,7 @@ class ForbiddenInterceptorTest {
 
         client.newCall(Request.Builder().url(server.url("/")).build()).execute()
 
-        assertNull(errorNotifier.forbiddenError.value)
+        assertNull(errorNotifier.forbiddenError.value?.mensaje)
     }
 
     @Test
@@ -205,7 +216,7 @@ class ForbiddenInterceptorTest {
 
         client.newCall(Request.Builder().url(server.url("/")).build()).execute()
 
-        assertNull(errorNotifier.forbiddenError.value)
+        assertNull(errorNotifier.forbiddenError.value?.mensaje)
     }
 
     @Test
@@ -219,7 +230,7 @@ class ForbiddenInterceptorTest {
 
         client.newCall(Request.Builder().url(server.url("/")).build()).execute()
 
-        assertNull(errorNotifier.forbiddenError.value)
+        assertNull(errorNotifier.forbiddenError.value?.mensaje)
     }
 
     // MARK: - El candado de PLAN tampoco es falta de permiso
@@ -240,7 +251,7 @@ class ForbiddenInterceptorTest {
 
         client.newCall(Request.Builder().url(server.url("/")).build()).execute()
 
-        assertNull(errorNotifier.forbiddenError.value)
+        assertNull(errorNotifier.forbiddenError.value?.mensaje)
     }
 
     @Test
@@ -255,9 +266,38 @@ class ForbiddenInterceptorTest {
         client.newCall(Request.Builder().url(server.url("/")).build()).execute()
 
         assertEquals(
-            "No tienes permiso para hacer esto. Pídele a un administrador que te active «anular artículos».",
-            errorNotifier.forbiddenError.value,
+            "No tienes permiso para hacer esto. Pídele a un administrador que te active «cancelar productos».",
+            errorNotifier.forbiddenError.value?.mensaje,
         )
+    }
+
+    // hz:ddfcd1d0:D5 (full-testing en la D3, F1): el «no» de una sucursal con las ventas apagadas no es falta de permiso.
+    @Test
+    fun `403 de ventas apagadas dice ventas apagadas y no manda a revisar permisos`() {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(403)
+                .setBody("""{"message":"La sucursal \"Centro\" no está habilitada para registrar ventas","code":"VENUE_SALES_DISABLED","errorName":"Error"}"""),
+        )
+
+        client.newCall(Request.Builder().url(server.url("/")).build()).execute()
+
+        assertEquals(ErrorNotifier.TITULO_VENTAS_APAGADAS, errorNotifier.forbiddenError.value?.titulo)
+        assertEquals(ErrorNotifier.VENTAS_APAGADAS, errorNotifier.forbiddenError.value?.mensaje)
+    }
+
+    @Test
+    fun `un 403 de permiso despues del de ventas apagadas recupera su titulo`() {
+        errorNotifier.notify("x", ErrorNotifier.TITULO_VENTAS_APAGADAS)
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(403)
+                .setBody("""{"error":"Forbidden","message":"Permission 'orders:void' required","required":"orders:void"}"""),
+        )
+
+        client.newCall(Request.Builder().url(server.url("/")).build()).execute()
+
+        assertEquals(ErrorNotifier.TITULO_SIN_PERMISO, errorNotifier.forbiddenError.value?.titulo)
     }
 
     // MARK: - PIN de autorización de gerente
@@ -289,7 +329,26 @@ class ForbiddenInterceptorTest {
         val retried = server.takeRequest()
         assertEquals("tok_abc", retried.getHeader("X-Permission-Override"))
         // Éxito: no se pinta el diálogo de "no tienes permiso".
-        assertNull(errorNotifier.forbiddenError.value)
+        assertNull(errorNotifier.forbiddenError.value?.mensaje)
+    }
+
+    /** hz:nube0000:na59c6c6 (Codex r1 #2): la petición sigue aunque RECEPCIÓN ya esté en la ficha de otra persona. */
+    @Test
+    fun `la peticion que dice de que es lo ensena en el teclado del gerente`() {
+        val coordinator = ManagerOverrideCoordinator(mockk(relaxed = true))
+        server.enqueue(MockResponse().setResponseCode(403).setHeader("Content-Type", "application/json").setBody(overridable403))
+        val pedido = Request.Builder().url(server.url("/undo"))
+            .tag(ContextoDelGerente::class.java, ContextoDelGerente("Para deshacer la llegada de Ana"))
+            .tag(SelloDePeticion::class.java, SelloDePeticion(1)).build()
+
+        var codigo = 0
+        val hilo = kotlin.concurrent.thread { clientWith(coordinator).newCall(pedido).execute().use { codigo = it.code } }
+        val teclado = runBlocking { withTimeout(3_000) { coordinator.prompt.filterNotNull().first() } }
+
+        assertEquals("Para deshacer la llegada de Ana", teclado.contexto)
+        coordinator.cancel(teclado.id)
+        hilo.join(3_000)
+        assertEquals("al cancelar, la petición termina con su 403", 403, codigo)
     }
 
     /**
@@ -353,7 +412,7 @@ class ForbiddenInterceptorTest {
         // Nadie esperó a un humano dentro de la llamada.
         assertNull(coordinator.askedFor)
         // Y el cajero SÍ se entera: no es un "no" mudo.
-        assertNotNull(errorNotifier.forbiddenError.value)
+        assertNotNull(errorNotifier.forbiddenError.value?.mensaje)
         // Una sola petición: no hubo reintento.
         assertEquals(1, server.requestCount)
     }
@@ -373,7 +432,7 @@ class ForbiddenInterceptorTest {
 
         assertEquals(403, response.code)
         assertEquals("orders:merge", coordinator.askedFor)
-        assertNull(errorNotifier.forbiddenError.value)
+        assertNull(errorNotifier.forbiddenError.value?.mensaje)
     }
 
     @Test
@@ -395,7 +454,7 @@ class ForbiddenInterceptorTest {
         assertNull(coordinator.askedFor)
         assertEquals(
             "No tienes permiso para hacer esto. Pídele a un administrador que te active «fusionar cuentas».",
-            errorNotifier.forbiddenError.value,
+            errorNotifier.forbiddenError.value?.mensaje,
         )
     }
 
@@ -420,7 +479,7 @@ class ForbiddenInterceptorTest {
         assertEquals("orders:merge", coordinator.askedFor)
         assertEquals(
             "No tienes permiso para hacer esto. Pídele a un administrador que te active «fusionar cuentas».",
-            errorNotifier.forbiddenError.value,
+            errorNotifier.forbiddenError.value?.mensaje,
         )
     }
 
@@ -440,7 +499,7 @@ class ForbiddenInterceptorTest {
         assertNull(coordinator.askedFor)
         assertEquals(
             "No tienes permiso para hacer esto. Pídele a un administrador que te active «fusionar cuentas».",
-            errorNotifier.forbiddenError.value,
+            errorNotifier.forbiddenError.value?.mensaje,
         )
     }
 
@@ -458,7 +517,7 @@ class ForbiddenInterceptorTest {
         client.newCall(Request.Builder().url(server.url("/x")).build()).execute()
 
         assertNull(coordinator.askedFor)
-        assertNull(errorNotifier.forbiddenError.value)
+        assertNull(errorNotifier.forbiddenError.value?.mensaje)
     }
 
     @Test
@@ -475,7 +534,7 @@ class ForbiddenInterceptorTest {
         client.newCall(Request.Builder().url(server.url("/x")).build()).execute()
 
         assertNull(coordinator.askedFor)
-        assertNull(errorNotifier.forbiddenError.value)
+        assertNull(errorNotifier.forbiddenError.value?.mensaje)
     }
 
     @Test
@@ -496,7 +555,7 @@ class ForbiddenInterceptorTest {
         // El replay del outbox corre solo: pedirle un código a nadie dejaría el
         // hilo de red bloqueado hasta el timeout. Va a cuarentena, como siempre.
         assertNull(coordinator.askedFor)
-        assertNull(errorNotifier.forbiddenError.value)
+        assertNull(errorNotifier.forbiddenError.value?.mensaje)
     }
 
     /**
@@ -530,7 +589,7 @@ class ForbiddenInterceptorTest {
 
         // Ni modal, ni teclado de gerente: el 403 vuelve tal cual y quien llamó
         // decide qué hacer con él (aquí, seguir con la opción de tarjeta viva).
-        assertNull(errorNotifier.forbiddenError.value)
+        assertNull(errorNotifier.forbiddenError.value?.mensaje)
         assertNull(coordinator.askedFor)
         assertEquals(403, response.code)
         assertEquals(1, server.requestCount)
@@ -557,6 +616,181 @@ class ForbiddenInterceptorTest {
 
         // Se afirma que AVISA, no el texto exacto: cómo se nombra el permiso es
         // asunto de `ServerErrorText`/`PermissionLabels` y tiene sus propios tests.
+        assertNotNull(errorNotifier.forbiddenError.value?.mensaje)
+    }
+
+    // MARK: - hz:a3cf9914:D28: el reenvío con el PIN que pierde la respuesta sale MARCADO, con su tipo de siempre
+
+    /**
+     * Un servidor en 127.0.0.1 y la URL con esa dirección. Con «localhost» OkHttp puede tener dos direcciones (IPv4 e IPv6) y, tras un
+     * corte, probar la otra: la excepción final sería «no se pudo conectar» y la prueba ya no mediría el corte.
+     */
+    private fun <T> conServidorLocal(block: (MockWebServer, HttpUrl) -> T): T {
+        val local = MockWebServer().apply { start(java.net.InetAddress.getByName("127.0.0.1"), 0) }
+        try {
+            return block(local, local.url("/mobile/venues/v1/orders/o1/merge").newBuilder().host("127.0.0.1").build())
+        } finally {
+            local.shutdown()
+        }
+    }
+
+    private fun prohibidoRenovable() =
+        MockResponse().setResponseCode(403).setHeader("Content-Type", "application/json").setBody(overridable403)
+
+    private fun corte() = MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)
+
+    /** Cuántas peticiones salieron con el token del gerente. */
+    private fun MockWebServer.conToken(): Int =
+        (0 until requestCount).count { takeRequest().getHeader(ForbiddenInterceptor.PERMISSION_OVERRIDE_HEADER) != null }
+
+    private fun pedir(cliente: OkHttpClient, url: HttpUrl, leerCuerpo: Boolean = false) {
+        cliente.newCall(Request.Builder().url(url).build()).execute().use { if (leerCuerpo) it.body!!.string() }
+    }
+
+    @Test
+    fun `reenvio con corte antes de los encabezados (OkHttp lo repite una vez, dos cortes en la fila) - la misma clase de excepcion que sin PIN, y marcada`() {
+        val sinPin = conServidorLocal { local, url ->
+            local.enqueue(corte())
+            assertThrows(java.io.IOException::class.java) { pedir(clientWith(FakeCoordinator("tok")), url) }
+        }
+        val conPin = conServidorLocal { local, url ->
+            local.enqueue(prohibidoRenovable())
+            // El 403 dejó su conexión en la alberca: OkHttp repite el reenvío UNA vez en una conexión nueva (Dudas #14).
+            local.enqueue(corte())
+            local.enqueue(corte())
+            val e = assertThrows(java.io.IOException::class.java) { pedir(clientWith(FakeCoordinator("tok")), url) }
+            assertEquals("el token salió en el reenvío y en la repetición de OkHttp", 2, local.conToken())
+            e
+        }
+        assertEquals(sinPin.javaClass, conPin.javaClass)
+        assertEquals(sinPin.cause?.javaClass, conPin.cause?.javaClass)
+        assertTrue(conPin.message, conPin.message!!.startsWith("unexpected end of stream"))
+        assertFalse(sinPin.sinConfirmarTrasAutorizar())
+        assertTrue(conPin.sinConfirmarTrasAutorizar())
+    }
+
+    @Test
+    fun `reenvio con cuerpo cortado - igual`() {
+        val cuerpo = """{"ok":true,"relleno":"${"x".repeat(2000)}"}"""
+        val cortado = { MockResponse().setBody(cuerpo).setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY) }
+        val sinPin = conServidorLocal { local, url ->
+            local.enqueue(cortado())
+            assertThrows(java.io.IOException::class.java) { pedir(clientWith(FakeCoordinator("tok")), url, leerCuerpo = true) }
+        }
+        val conPin = conServidorLocal { local, url ->
+            local.enqueue(prohibidoRenovable())
+            local.enqueue(cortado())
+            val e = assertThrows(java.io.IOException::class.java) { pedir(clientWith(FakeCoordinator("tok")), url, leerCuerpo = true) }
+            assertEquals(1, local.conToken())
+            e
+        }
+        assertEquals(sinPin.javaClass, conPin.javaClass)
+        assertEquals(sinPin.message, conPin.message)
+        assertFalse(sinPin.sinConfirmarTrasAutorizar())
+        assertTrue(conPin.sinConfirmarTrasAutorizar())
+    }
+
+    @Test
+    fun `reenvio con 504 - llega la respuesta 504 con su cuerpo y X-Avoqado-Con-Autorizacion`() {
+        conServidorLocal { local, url ->
+            local.enqueue(prohibidoRenovable())
+            local.enqueue(MockResponse().setResponseCode(504).setBody("""{"error":"Gateway Timeout"}"""))
+            clientWith(FakeCoordinator("tok")).newCall(Request.Builder().url(url).build()).execute().use { r ->
+                assertEquals(504, r.code)
+                assertEquals("1", r.header(ForbiddenInterceptor.CON_AUTORIZACION_HEADER))
+                assertEquals("""{"error":"Gateway Timeout"}""", r.body!!.string())
+            }
+            assertEquals(1, local.conToken())
+        }
+    }
+
+    @Test
+    fun `401, renueva la sesion, reenvia con el encabezado y 200 - exito`() {
+        conServidorLocal { local, url ->
+            val storage = mockk<SecureStorage>(relaxed = true)
+            every { storage.refreshToken } returns "refresh-viejo"
+            every { storage.updateTokensSiSigue(any(), any(), any()) } returns true
+            val renovador = TokenRefreshAuthenticator(storage, RefrescoExclusivo())
+            renovador.refreshBaseUrl = local.url("/").newBuilder().host("127.0.0.1").build().toString().removeSuffix("/")
+            val cliente = OkHttpClient.Builder()
+                .addInterceptor(ForbiddenInterceptor(errorNotifier, FakeCoordinator("tok")))
+                .authenticator(renovador)
+                .build()
+            local.enqueue(prohibidoRenovable())
+            local.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":"Unauthorized","message":"Token has expired"}"""))
+            local.enqueue(MockResponse().setResponseCode(200).setBody("""{"accessToken":"access-nuevo","refreshToken":"refresh-nuevo"}"""))
+            local.enqueue(MockResponse().setResponseCode(200).setBody("""{"ok":true}"""))
+
+            cliente.newCall(Request.Builder().url(url).build()).execute().use { r ->
+                assertEquals(200, r.code)
+                assertEquals("""{"ok":true}""", r.body!!.string())
+                assertEquals("1", r.header(ForbiddenInterceptor.CON_AUTORIZACION_HEADER))
+            }
+            assertNull(local.takeRequest().getHeader(ForbiddenInterceptor.PERMISSION_OVERRIDE_HEADER))
+            assertEquals("tok", local.takeRequest().getHeader(ForbiddenInterceptor.PERMISSION_OVERRIDE_HEADER))
+            assertEquals("/mobile/auth/refresh", local.takeRequest().path)
+            val trasRenovar = local.takeRequest()
+            assertEquals("tok", trasRenovar.getHeader(ForbiddenInterceptor.PERMISSION_OVERRIDE_HEADER))
+            assertEquals("Bearer access-nuevo", trasRenovar.getHeader("Authorization"))
+        }
+    }
+
+    @Test
+    fun `control - sin reenvio nada se marca`() {
+        conServidorLocal { local, url ->
+            local.enqueue(MockResponse().setResponseCode(504).setBody("{}"))
+            clientWith(FakeCoordinator("tok")).newCall(Request.Builder().url(url).build()).execute().use { r ->
+                assertEquals(504, r.code)
+                assertNull(r.header(ForbiddenInterceptor.CON_AUTORIZACION_HEADER))
+            }
+            assertEquals(0, local.conToken())
+        }
+    }
+
+    // hz:133bb4b6:D4: tras cambiar de sucursal sin SERVIDOR, una pantalla pide la sucursal nueva con el token todavía de la anterior.
+    private val sinAccesoAlVenue = """{"success":false,"message":"No tienes acceso a este venue"}"""
+
+    private fun conPorLigar(porLigar: () -> Boolean, antesDeLlegar: () -> Unit = {}): OkHttpClient =
+        OkHttpClient.Builder()
+            .addInterceptor(ForbiddenInterceptor(errorNotifier, FakeCoordinator(null), sucursalPorLigar = porLigar))
+            .addInterceptor { chain -> antesDeLlegar(); chain.proceed(chain.request()) }
+            .build()
+
+    @Test
+    fun `D4 - sin acceso al venue con la sucursal por ligar no abre la ventana`() {
+        server.enqueue(MockResponse().setResponseCode(403).setBody(sinAccesoAlVenue))
+        conPorLigar({ true }).newCall(Request.Builder().url(server.url("/")).build()).execute().use { assertEquals(403, it.code) }
+        assertNull(errorNotifier.forbiddenError.value)
+    }
+
+    @Test
+    fun `D4 - la liga que termina mientras viaja no cambia nada - cuenta como salio`() {
+        var porLigar = true
+        server.enqueue(MockResponse().setResponseCode(403).setBody(sinAccesoAlVenue))
+        conPorLigar({ porLigar }, antesDeLlegar = { porLigar = false })
+            .newCall(Request.Builder().url(server.url("/")).build()).execute().close()
+        assertNull(errorNotifier.forbiddenError.value)
+    }
+
+    @Test
+    fun `D4 - control - con la sucursal ya ligada el mismo 403 abre la ventana como hoy`() {
+        server.enqueue(MockResponse().setResponseCode(403).setBody(sinAccesoAlVenue))
+        conPorLigar({ false }).newCall(Request.Builder().url(server.url("/")).build()).execute().close()
+        assertEquals("No tienes permiso", errorNotifier.forbiddenError.value?.titulo)
+    }
+
+    @Test
+    fun `D4 - control - por ligar, otro rechazo del SERVIDOR sigue abriendo la ventana`() {
+        server.enqueue(
+            MockResponse().setResponseCode(403)
+                .setBody("""{"error":"Forbidden","message":"Permission 'orders:create' required","required":"orders:create"}"""),
+        )
+        server.enqueue(MockResponse().setResponseCode(403).setBody("""{"success":false,"message":"No tienes acceso a este establecimiento"}"""))
+        val cliente = conPorLigar({ true })
+        cliente.newCall(Request.Builder().url(server.url("/")).build()).execute().close()
+        assertNotNull(errorNotifier.forbiddenError.value)
+        errorNotifier.clear()
+        cliente.newCall(Request.Builder().url(server.url("/")).build()).execute().close()
         assertNotNull(errorNotifier.forbiddenError.value)
     }
 }

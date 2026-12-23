@@ -80,4 +80,22 @@ class EnElPanelWebTest {
             assertTrue("${destino.etiqueta} sin subtítulo que diga qué hay del otro lado", destino.subtitulo.isNotBlank())
         }
     }
+
+    /**
+     * hz:24296dac:D1 — tres ligas llevaban a páginas que no existen en el panel. Las rutas buenas son las de
+     * `avoqado-web-dashboard/src/routes/venueRoutes.tsx` (develop, 1-dic): `settings/print-stations` y
+     * `settings/billing/subscriptions`. «Métodos de cobro» no tiene página en el panel y se quita: un enlace roto es peor
+     * que no tenerlo. «Pagos a Avoqado» se queda en `settings/billing` (Codex código r2): entra con el permiso del plan y
+     * de ahí llega a Facturas; `settings/billing/payment-methods` pide otro permiso y daba «Acceso Denegado».
+     */
+    @Test
+    fun `P1 las ligas que llevaban a una pagina inexistente van a la buena`() {
+        assertTrue(EnElPanelWeb.SUSCRIPCION.url("mi-negocio")!!.endsWith("/venues/mi-negocio/settings/billing/subscriptions"))
+        assertTrue(EnElPanelWeb.COBRANZA.url("mi-negocio")!!.endsWith("/venues/mi-negocio/settings/billing"))
+        assertTrue(EnElPanelWeb.ESTACIONES_DE_IMPRESION.url("mi-negocio")!!.endsWith("/venues/mi-negocio/settings/print-stations"))
+        val rutasQueNoExisten = setOf("settings/payment-methods", "settings/subscriptions", "print-stations")
+        EnElPanelWeb.entries.forEach { destino ->
+            assertTrue("${destino.etiqueta} apunta a ${destino.ruta}, que no existe en el panel", destino.ruta !in rutasQueNoExisten)
+        }
+    }
 }

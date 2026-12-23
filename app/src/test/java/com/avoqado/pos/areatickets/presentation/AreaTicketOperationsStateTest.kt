@@ -204,7 +204,7 @@ class AreaTicketOperationsStateTest {
                 ticketId = "ticket-1",
                 printed = false,
                 reprint = false,
-                reason = "No hay impresora de recibos configurada.",
+                reason = "No hay impresora de tickets configurada.",
                 errorCode = "PRINTER_NOT_CONFIGURED",
                 idempotencyKey = any(),
             )

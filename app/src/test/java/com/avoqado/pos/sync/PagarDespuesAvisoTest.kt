@@ -93,7 +93,7 @@ class PagarDespuesAvisoTest {
                 estado = PayLaterRow.Estado.PENDIENTE)
             assertTrue(queue.guardar(pending))
             coEvery { orders.enviarPagarDespues(venueId, pending.cuerpo) } returns
-                OrderRepository.RespuestaCruda(400, "application/json", null, """{"message":"Cliente no encontrado"}""")
+                OrderRepository.RespuestaCruda(400, "application/json", null, correlationId = "cid", body = """{"message":"Cliente no encontrado"}""")
             queue.drenar()
             return queue.filas.value.single { it.id == id }.also { assertEquals(PayLaterRow.Estado.RECHAZADA, it.estado) }
         }
@@ -332,7 +332,7 @@ class PagarDespuesAvisoTest {
                 estado = PayLaterRow.Estado.RECHAZADA, motivo = "No tienes permiso",
                 venta = SavedCart(id = "copia-1", name = "Ana", items = emptyList(), venueId = "venue-A"))))
             coEvery { f.orders.enviarPagarDespues(any(), any()) } returns
-                OrderRepository.RespuestaCruda(403, "application/json", null, """{"message":"No tienes permiso"}""")
+                OrderRepository.RespuestaCruda(403, "application/json", null, correlationId = "cid", body = """{"message":"No tienes permiso"}""")
             coEvery { f.orders.cerrarLlaveDePagarDespues(any(), any()) } returns
                 OrderRepository.RespuestaCruda(200, "application/json", null, """{"released":false,"order":{"id":"ord-1","total":100}}""")
             f.copies.discoSano = false
@@ -355,7 +355,7 @@ class PagarDespuesAvisoTest {
                 estado = PayLaterRow.Estado.RECHAZADA, motivo = "No tienes permiso",
                 venta = SavedCart(id = "venta-ana", name = "Ana", items = emptyList(), venueId = "venue-A"))))
             coEvery { f.orders.enviarPagarDespues(any(), any()) } returns
-                OrderRepository.RespuestaCruda(400, "application/json", null, """{"message":"Products not found: p1"}""")
+                OrderRepository.RespuestaCruda(400, "application/json", null, correlationId = "cid", body = """{"message":"Products not found: p1"}""")
             coEvery { f.orders.cerrarLlaveDePagarDespues(any(), any()) } returns
                 OrderRepository.RespuestaCruda(200, "application/json", null, """{"success":true,"released":true}""")
             val vm = f.quarantine()

@@ -62,6 +62,7 @@ fun ActivateReservationsScreen(
             locked = !viewModel.hasReservationsFeature,
             featureName = "Reservas",
             requiredTierLabel = viewModel.requiredTierLabel,
+            tier = viewModel.requiredTier,
         ) {
             Column(
                 Modifier

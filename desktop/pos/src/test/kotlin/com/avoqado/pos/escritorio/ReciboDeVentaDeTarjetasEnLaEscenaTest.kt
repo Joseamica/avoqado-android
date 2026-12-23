@@ -56,7 +56,7 @@ class ReciboDeVentaDeTarjetasEnLaEscenaTest {
 
     @Test fun `el recibo sigue a la vista junto al boton de entregar`() = runComposeUiTest {
         recibo(entregarTarjeta = true)
-        onNodeWithText("Imprimir recibo").assertExists()
+        onNodeWithText("Imprimir ticket").assertExists()
         onNodeWithText("Enviar por correo").assertExists()
     }
 

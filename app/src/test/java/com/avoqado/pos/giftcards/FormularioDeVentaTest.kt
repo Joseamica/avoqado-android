@@ -60,4 +60,20 @@ class FormularioDeVentaTest {
         val f = FormularioDeVenta(listOf(sobre.copy(canal = "WHATSAPP", telefonoDigitos = "5591873922")), "")
         assertEquals("Revisa «De parte de»", motivoDeCobrarApagado(f.invalidos(ajustes), 1))
     }
+    // Permisos 4e-3 (hz:1c2e2347:D7): el token del gerente viaja dentro del cuerpo que se guarda y se reenvía.
+    @Test fun `con autorizacion el cuerpo la lleva, sin ella es igual al de hoy`() {
+        val f = FormularioDeVenta(listOf(sobre), "")
+        val hoy = f.cuerpo("k", "a", "Ana")
+        assertEquals(hoy, f.cuerpo("k", "a", "Ana", autorizacion = null))
+        assertFalse(Json.parseToJsonElement(hoy).jsonObject.containsKey("autorizacion"))
+        val con = Json.parseToJsonElement(f.cuerpo("k", "a", "Ana", autorizacion = "tok")).jsonObject
+        assertEquals("tok", con["autorizacion"]!!.jsonPrimitive.content)
+        assertEquals(Json.parseToJsonElement(hoy).jsonObject, JsonObject(con - "autorizacion"))
+    }
+    @Test fun `autorizacionDelCuerpo la lee y da null sin ella`() {
+        val f = FormularioDeVenta(listOf(sobre), "")
+        assertEquals("tok", autorizacionDelCuerpo(f.cuerpo("k", "a", "Ana", autorizacion = "tok")))
+        assertNull(autorizacionDelCuerpo(f.cuerpo("k", "a", "Ana")))
+        assertNull(autorizacionDelCuerpo("no es json"))
+    }
 }

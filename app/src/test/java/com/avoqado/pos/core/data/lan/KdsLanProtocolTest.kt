@@ -1,5 +1,6 @@
 package com.avoqado.pos.core.data.lan
 
+import com.avoqado.pos.kds.domain.PreparationCounts
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -103,5 +104,85 @@ class KdsLanProtocolTest {
         val fromNewer = """{"v":1,"op":"comanda","venueId":"v","deviceId":"d","sourceKey":"sale:x:st","stationId":"st","orderNumber":"1","orderType":"En tienda","createdAtMillis":1,"items":[],"futureField":"algo"}"""
         assertNotNull(KdsLanProtocol.decodeComanda(fromNewer))
         assertNotNull(KdsLanProtocol.decodeAck("""{"v":1,"status":"ok","sourceKey":"x","extra":42}"""))
+    }
+
+    // MARK: - hz:74e85c6b:D2, la comanda que llega tarde
+
+    @Test
+    fun `P1 una comanda en vivo se escribe byte por byte igual que antes`() {
+        assertEquals(
+            """{"v":1,"op":"comanda","venueId":"venue-1","deviceId":"tablet-1","sourceKey":"sale:ext-1:st_barra","stationId":"st_barra",""" +
+                """"orderNumber":"1234","orderType":"En tienda","orderId":null,"createdAtMillis":1700000000000,"items":[{"id":"oi_2",""" +
+                """"productName":"Café","quantity":1,"modifiers":["Sin azúcar"],"notes":null,"course":null}]}""",
+            KdsLanProtocol.encode(comanda),
+        )
+    }
+
+    private val tardia = comanda.copy(
+        haceMillis = 5_400_000, preparationVersion = 1,
+        items = comanda.items.map { it.copy(externalId = "sync:r:0", preparation = PreparationCounts(PENDING = 1), preparationRevision = 2) },
+    )
+
+    @Test
+    fun `una comanda tardia va y vuelve con su hora y su revision`() {
+        val linea = KdsLanProtocol.encode(tardia)
+        assertTrue(linea, linea.contains("\"haceMillis\":5400000"))
+        assertTrue(linea, linea.contains("\"preparationRevision\":2"))
+        assertEquals(tardia, KdsLanProtocol.decodeComanda(linea))
+    }
+
+    @Test
+    fun `la comanda de una caja vieja se lee sin hora y en revision 0`() {
+        val c = KdsLanProtocol.decodeComanda(KdsLanProtocol.encode(comanda))!!
+        assertNull(c.haceMillis)
+        assertEquals(0, c.items.single().preparationRevision)
+        assertFalse(c.items.single().tardia)
+    }
+
+    @Test
+    fun `una comanda que no cabe en una linea se parte con el mismo folio, en orden y sin perder ni repetir productos`() {
+        assertEquals(listOf(tardia), KdsLanProtocol.partesQueCaben(tardia))
+        val grande = tardia.copy(items = List(90) { i -> tardia.items.single().copy(id = "oi_$i", notes = "ñ".repeat(700)) })
+        assertTrue(KdsLanProtocol.encode(grande).toByteArray().size > LineaAcotada.MAX_BYTES)
+
+        val partes = KdsLanProtocol.partesQueCaben(grande)
+
+        assertTrue(partes.size > 1)
+        assertTrue(partes.all { KdsLanProtocol.encode(it).toByteArray().size < LineaAcotada.MAX_BYTES })
+        assertEquals(grande.items, partes.flatMap { it.items })
+        assertTrue(partes.all { it.copy(items = emptyList()) == grande.copy(items = emptyList()) })
+    }
+
+    // Codex plan r1 #1: su «Listo» cierra el folio entero; con la mitad en la pantalla, la otra mitad quedaría escondida.
+    @Test
+    fun `P1 una comanda de un solo Listo que no cabe no se parte`() {
+        val grande = comanda.copy(items = List(90) { i -> comanda.items.single().copy(id = "oi_$i", notes = "x".repeat(900)) })
+        assertTrue(KdsLanProtocol.encode(grande).toByteArray().size > LineaAcotada.MAX_BYTES)
+        assertEquals(listOf(grande), KdsLanProtocol.partesQueCaben(grande))
+    }
+
+    // Codex plan r2 H10: la caja la guardó porque cabía; la hora que se le agrega al reenviarla no puede volverla imposible de mandar.
+    @Test
+    fun `una de un solo Listo que cabia justo va sin la hora`() {
+        val tope = LineaAcotada.MAX_BYTES - 1
+        val relleno = tope - KdsLanProtocol.encode(comanda.copy(orderNumber = "")).toByteArray().size
+        val justa = comanda.copy(orderNumber = "x".repeat(relleno))
+        assertEquals(tope, KdsLanProtocol.encode(justa).toByteArray().size)
+        assertEquals(listOf(justa), KdsLanProtocol.partesQueCaben(justa.copy(haceMillis = 5_400_000)))
+    }
+
+    /** Lo que decide es el lector de la pantalla: pasado el tope corta sin contestar, y la caja lo volvería a mandar para siempre. */
+    @Test
+    fun `cabe es lo que el lector de la pantalla acepta`() {
+        fun de(bytes: Int) = comanda.copy(orderNumber = "x".repeat(bytes - KdsLanProtocol.encode(comanda.copy(orderNumber = "")).toByteArray().size))
+        fun laLee(c: KdsComanda) = LineaAcotada.leer((KdsLanProtocol.encode(c) + "\n").byteInputStream()) != null
+        for (bytes in listOf(LineaAcotada.MAX_BYTES - 1, LineaAcotada.MAX_BYTES + 1)) assertEquals("$bytes bytes", laLee(de(bytes)), KdsLanProtocol.cabe(de(bytes)))
+        assertTrue(KdsLanProtocol.cabe(de(LineaAcotada.MAX_BYTES - 1)))
+    }
+
+    @Test
+    fun `un solo producto que no cabe ya no se parte`() {
+        val enorme = tardia.copy(items = tardia.items.map { it.copy(notes = "x".repeat(70_000)) })
+        assertEquals(listOf(enorme), KdsLanProtocol.partesQueCaben(enorme))
     }
 }

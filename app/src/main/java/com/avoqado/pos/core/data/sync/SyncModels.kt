@@ -4,6 +4,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.doubleOrNull
 import com.avoqado.pos.core.data.local.database.MAX_SYNC_SEQUENCE
 
@@ -82,6 +83,12 @@ data class SyncAck(
     /** Condición TRANSITORIA (conflicto de versión, etc.): el intent se queda
      *  PENDING y se reintenta — NO es un rechazo terminal, NO va a cuarentena. */
     val isRetry: Boolean get() = status == "RETRY"
+
+    /**
+     * hz:f9598584:D1: un avance de cocina que espera su comanda sin detener a los de atrás: el SERVIDOR lo anotó y lo reconocerá al
+     * volver. Un servidor viejo no manda la marca: ahí un RETRY sigue cortando la cola (seguir rechazaría éste por secuencia repetida).
+     */
+    val esperaSolo: Boolean get() = isRetry && (details?.get("waitsAlone") as? JsonPrimitive)?.booleanOrNull == true
 }
 
 @Serializable

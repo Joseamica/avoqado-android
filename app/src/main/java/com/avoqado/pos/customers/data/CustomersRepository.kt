@@ -3,12 +3,19 @@ package com.avoqado.pos.customers.data
 import android.util.Log
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
+import com.avoqado.pos.core.data.network.AutorizacionDeApertura
+import com.avoqado.pos.core.data.network.EnvioConLlave
+import com.avoqado.pos.core.data.network.ForbiddenInterceptor
+import com.avoqado.pos.core.data.network.RespuestaProhibida
+import com.avoqado.pos.core.data.network.ServerErrorText
+import com.avoqado.pos.core.data.network.conSello
 import com.avoqado.pos.customers.data.model.CreateCustomerRequest
 import com.avoqado.pos.customers.data.model.CreateCustomerResponse
 import com.avoqado.pos.customers.data.model.Customer
 import com.avoqado.pos.customers.data.model.CustomersResponse
 import com.avoqado.pos.customers.data.model.PaginaDeClientes
 import com.avoqado.pos.customers.data.model.UpdateCustomerRequest
+import com.avoqado.pos.customers.domain.filtrarClientesLocal
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -21,8 +28,19 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/** El servidor contestó, y dijo que no ([codigo] = status HTTP). Lo distingue de un fallo de red. */
-class RechazoAlEditarCliente(val codigo: Int, mensaje: String) : Exception(mensaje)
+/**
+ * El servidor contestó, y dijo que no ([codigo] = status HTTP). Lo distingue de un fallo de red.
+ * [yaNoExiste]: la ficha se eliminó (o no es del negocio); la tablet ya la olvidó y la lista la quita (hz:fee4d2f0:D1).
+ */
+class RechazoAlEditarCliente(val codigo: Int, mensaje: String, val yaNoExiste: Boolean = false) : Exception(mensaje)
+
+/** hz:a3cf9914:D28: el 403 renovable de `customers:create` con candado. Sólo va del repositorio al ViewModel; la pantalla nunca lo ve. */
+data object AltaPinOtraVez : Exception("Se necesita autorización")
+
+/** hz:95925cb6:D3: el alta se mandó y no sabemos si quedó. Nunca «falló»: repetirla contesta lo que ya se hizo ([EnvioConLlave]). */
+data object AltaSinConfirmar : Exception(
+    "No se pudo confirmar si el cliente se guardó. Inténtalo otra vez: no se va a duplicar.",
+)
 
 @Singleton
 class CustomersRepository @Inject constructor(
@@ -30,6 +48,7 @@ class CustomersRepository @Inject constructor(
     private val client: OkHttpClient,
 ) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
+    private val envio = EnvioConLlave(client)
 
     /** Seam de pruebas: apuntar a un MockWebServer. En producción es [ApiConstants.BASE_URL]. */
     @androidx.annotation.VisibleForTesting
@@ -52,11 +71,25 @@ class CustomersRepository @Inject constructor(
      */
     private val editadoEn = HashMap<String, Long>()
 
+    /**
+     * Por id, qué tan nuevo es su dato en [guardados]: la [salida] de la búsqueda que lo trajo, o el [reloj] del alta o la edición
+     * que lo escribió. Una búsqueda completa sólo olvida lo que ya era así de viejo cuando ella salió (Codex r1 H5).
+     */
+    private val entroEn = HashMap<String, Long>()
+
+    /**
+     * Por id, desde cuándo se sabe que ya no existe: la [salida] de la búsqueda completa que la olvidó, o el [reloj] del 409 al editarla.
+     * Una búsqueda que salió ANTES ni la guarda ni la pinta; una que salió DESPUÉS sí (si viene, sigue viva: p. ej. cambió de nombre).
+     * Codex r1 H5 y r2 H5/H7.
+     */
+    private val olvidadoEn = HashMap<String, Long>()
+
     @Synchronized
     private fun tic(): Long = ++reloj
 
     /** Sólo la lista: para quien no pinta el total (selectores de cliente de reservas). */
-    suspend fun fetchCustomers(search: String? = null): Result<List<Customer>> = buscarClientes(search).map { it.clientes }
+    suspend fun fetchCustomers(search: String? = null, background: Boolean = false): Result<List<Customer>> =
+        buscarClientes(search, background).map { it.clientes }
 
     /**
      * `GET /mobile/venues/:venueId/customers`. 🔴 El servidor lee `pageSize`: la app mandaba `limit`, recibía los 20 de
@@ -64,7 +97,7 @@ class CustomersRepository @Inject constructor(
      * sobre TODO el negocio (teléfono por dígitos, nombre sin acentos). Devuelve también cuántos cumplen en TODO el negocio
      * y si el servidor topó la búsqueda (auditoría A #10 y B3): antes ese total se tiraba.
      */
-    suspend fun buscarClientes(search: String? = null): Result<PaginaDeClientes> {
+    suspend fun buscarClientes(search: String? = null, background: Boolean = false): Result<PaginaDeClientes> {
         val venueId = secureStorage.venueId ?: return Result.failure(Exception("No venue selected"))
 
         val salida = tic()
@@ -75,7 +108,10 @@ class CustomersRepository @Inject constructor(
                 .addQueryParameter("sortOrder", "desc")
                 .apply { search?.trim()?.takeIf { it.isNotEmpty() }?.let { addQueryParameter("search", it) } }
                 .build()
-            val request = Request.Builder().url(url).get().build()
+            // [background]: nadie la pidió con un toque (D3), así que un 403 no abre el PIN de gerente.
+            val request = Request.Builder().url(url).get()
+                .apply { if (background) header(com.avoqado.pos.core.data.network.ForbiddenInterceptor.BACKGROUND_HEADER, "1") }
+                .build()
 
             val (code, body) = withContext(Dispatchers.IO) {
                 client.newCall(request).execute().use { response -> response.code to (response.body?.string() ?: "") }
@@ -85,10 +121,16 @@ class CustomersRepository @Inject constructor(
                 val decoded = json.decodeFromString<CustomersResponse>(body)
                 Log.d("👤", "Fetched ${decoded.data.size} of ${decoded.totalDelServidor ?: "?"} customers")
                 guardar(venueId, decoded.data, salida)
+                val total = decoded.totalDelServidor
+                if (decoded.meta?.searchCapped != true && total != null && decoded.data.size >= total) {
+                    olvidarLosQueYaNoCumplen(venueId, search?.trim().orEmpty(), decoded.data.mapTo(HashSet()) { it.id }, salida)
+                }
+                val vigentes = synchronized(this) { decoded.data.filterNot { (olvidadoEn[it.id] ?: Long.MIN_VALUE) > salida } }
                 Result.success(
                     PaginaDeClientes(
-                        clientes = decoded.data,
-                        total = decoded.totalDelServidor,
+                        clientes = vigentes,
+                        // Lo que no se pinta tampoco se cuenta: nunca «0 de 1» con la lista vacía (Codex r3 H8).
+                        total = decoded.totalDelServidor?.let { (it - (decoded.data.size - vigentes.size)).coerceAtLeast(vigentes.size) },
                         busquedaTopada = decoded.meta?.searchCapped == true,
                     ),
                 )
@@ -123,53 +165,90 @@ class CustomersRepository @Inject constructor(
         if (venueId != secureStorage.venueId) return
         if (venueId != negocioDeGuardados) {
             guardados.clear()
+            entroEn.clear()
             negocioDeGuardados = venueId
         }
         lista.forEach { cliente ->
             if (salida != null && (editadoEn[cliente.id] ?: Long.MIN_VALUE) > salida) return@forEach
+            if (salida != null && (olvidadoEn[cliente.id] ?: Long.MIN_VALUE) > salida) return@forEach
             if (!guardados.containsKey(cliente.id) && guardados.size >= TOPE_GUARDADOS) {
                 if (salida != null) return@forEach
+                entroEn.remove(guardados.keys.first())
                 guardados.remove(guardados.keys.first()) // la edición entra; sale el más viejo (sigue el tope)
             }
             guardados[cliente.id] = cliente
+            entroEn[cliente.id] = if (salida != null && salida > 0) salida else tic()
         }
     }
 
-    suspend fun createCustomer(request: CreateCustomerRequest): Result<Customer> {
+    /**
+     * hz:fee4d2f0:D1: el servidor contestó TODOS los que cumplen [texto] (ni topado ni a medias) y uno guardado que también lo cumple
+     * no vino: ya no existe para el negocio (se eliminó, se juntó con otra o cambió su nombre o teléfono). Se olvida, para que no salga
+     * sin red ni en la lista instantánea mientras contesta el servidor. El filtro es la misma regla que el servidor
+     * ([filtrarClientesLocal]); lo que entró después de que salió esta búsqueda (un alta, una edición) no se toca.
+     */
+    @Synchronized
+    private fun olvidarLosQueYaNoCumplen(venueId: String, texto: String, recibidos: Set<String>, salida: Long) {
+        if (venueId != secureStorage.venueId || venueId != negocioDeGuardados) return
+        filtrarClientesLocal(guardados.values.toList(), texto)
+            .filter { it.id !in recibidos && (entroEn[it.id] ?: Long.MAX_VALUE) < salida }
+            .forEach { olvidar(it.id, desde = salida) }
+    }
+
+    /** [desde]: ver [olvidadoEn]. */
+    @Synchronized
+    private fun olvidar(id: String, desde: Long) {
+        guardados.remove(id)
+        entroEn.remove(id)
+        olvidadoEn[id] = maxOf(olvidadoEn[id] ?: Long.MIN_VALUE, desde)
+    }
+
+    /**
+     * @param autorizacion hz:a3cf9914:D28: la de un «Crear cliente» con candado. Con ella la petición sale con el sello de la
+     *   apertura, su token y `LOCAL_ERROR` (el interceptor no abre su teclado) y el 403 se clasifica aquí. Sin ella, como siempre.
+     */
+    suspend fun createCustomer(request: CreateCustomerRequest, autorizacion: AutorizacionDeApertura? = null): Result<Customer> {
         val venueId = secureStorage.venueId ?: return Result.failure(Exception("No venue selected"))
 
         return try {
-            val requestBody = json.encodeToString(CreateCustomerRequest.serializer(), request)
-                .toRequestBody("application/json".toMediaType())
-
-            val httpRequest = Request.Builder()
-                .url("$baseUrl/mobile/venues/$venueId/customers")
-                .post(requestBody)
-                .build()
-
-            val (code, body) = withContext(Dispatchers.IO) {
-                val response = client.newCall(httpRequest).execute()
-                response.code to (response.body?.string() ?: "")
+            val cuerpo = json.encodeToString(CreateCustomerRequest.serializer(), request)
+            val desenlace = envio.post("$baseUrl/mobile/venues/$venueId/customers", cuerpo, confirma = { clienteCreado(it) != null }) {
+                // hz:95925cb6:D3: la repetición también sale sólo con la sesión de quien tocó «Guardar».
+                conSello(autorizacion?.sello ?: secureStorage.generacion)
+                if (autorizacion != null) header(ForbiddenInterceptor.LOCAL_ERROR_HEADER, "1")
+                autorizacion?.token?.let { header(ForbiddenInterceptor.PERMISSION_OVERRIDE_HEADER, it) }
             }
-
-            if (code in 200..299) {
-                val decoded = json.decodeFromString<CreateCustomerResponse>(body)
-                val customer = decoded.customer
-                if (customer != null) {
-                    Log.d("👤", "Customer created: ${customer.fullName}")
-                    guardar(venueId, listOf(customer), salida = 0L)
-                    Result.success(customer)
-                } else {
-                    Result.failure(Exception("Respuesta inválida del servidor"))
-                }
-            } else {
-                Log.e("👤", "Create customer failed: $code - $body")
-                val errorMsg = translateError(body)
-                Result.failure(Exception(errorMsg))
+            when (desenlace) {
+                EnvioConLlave.Desenlace.SinConfirmar -> Result.failure(AltaSinConfirmar)
+                EnvioConLlave.Desenlace.NuncaSalio ->
+                    Result.failure(Exception("Sin conexión: para crear al cliente necesitas internet."))
+                is EnvioConLlave.Desenlace.Respondio -> altaContestada(venueId, desenlace.codigo, desenlace.cuerpo, autorizacion != null)
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e("👤", "Create customer error: ${e.message}")
             Result.failure(e)
+        }
+    }
+
+    private fun clienteCreado(body: String): Customer? =
+        runCatching { json.decodeFromString<CreateCustomerResponse>(body).customer }.getOrNull()
+
+    private fun altaContestada(venueId: String, code: Int, body: String, conCandado: Boolean): Result<Customer> {
+        if (code in 200..299) {
+            val customer = clienteCreado(body) ?: return Result.failure(AltaSinConfirmar)
+            Log.d("👤", "Customer created: ${customer.id}")
+            guardar(venueId, listOf(customer), salida = 0L)
+            return Result.success(customer)
+        }
+        Log.e("👤", "Create customer failed: $code")
+        // Con candado el 403 no pasa por el teclado del interceptor: el renovable de ESTE permiso pide el PIN otra vez. Lo demás
+        // (ya existe, plan, acceso) es el rojo del formulario, con el texto del SERVIDOR.
+        return if (code == 403 && conCandado && RespuestaProhibida.esRenovable(body, PERMISO_CREAR)) {
+            Result.failure(AltaPinOtraVez)
+        } else {
+            Result.failure(Exception(ServerErrorText.fromResponseBody(body, "Error al crear cliente")))
         }
     }
 
@@ -211,7 +290,9 @@ class CustomersRepository @Inject constructor(
                 Result.success(actualizado)
             } else {
                 Log.e("👤", "Update customer failed: $code - $body")
-                Result.failure(RechazoAlEditarCliente(code, errorAlEditar(code, body)))
+                val yaNoExiste = code == 404 || codigoDelServidor(body) == CLIENTE_ELIMINADO
+                if (yaNoExiste) olvidar(original.id, desde = tic())
+                Result.failure(RechazoAlEditarCliente(code, errorAlEditar(code, body), yaNoExiste))
             }
         } catch (e: CancellationException) {
             throw e
@@ -227,6 +308,7 @@ class CustomersRepository @Inject constructor(
         // Un 400 de validación ya trae el motivo en español: «Error de validación: email: El correo no es válido».
         val motivo = error?.message?.takeIf { it.startsWith("Error de validación:") }?.substringAfterLast(": ")
         return when {
+            error?.code == CLIENTE_ELIMINADO -> "Este cliente fue eliminado."
             error?.code == "CUSTOMER_PHONE_TAKEN" -> "Ese teléfono ya es de otro cliente."
             error?.code == "CUSTOMER_EMAIL_TAKEN" -> "Ese correo ya es de otro cliente."
             code == 400 && !motivo.isNullOrBlank() -> motivo
@@ -236,26 +318,19 @@ class CustomersRepository @Inject constructor(
         }
     }
 
+    private fun codigoDelServidor(body: String): String? =
+        runCatching { json.decodeFromString<ErrorDelServidor>(body) }.getOrNull()?.code
+
     @kotlinx.serialization.Serializable
     private data class ErrorDelServidor(val code: String? = null, val message: String? = null)
 
-    private fun translateError(body: String): String {
-        return when {
-            body.contains("email or phone must be provided") ->
-                "Debes proporcionar al menos un correo o teléfono."
-            body.contains("email already exists") || body.contains("already registered") ->
-                "Este correo electrónico ya está registrado."
-            body.contains("phone already exists") ->
-                "Este número de teléfono ya está registrado."
-            body.contains("invalid email") ->
-                "El correo electrónico no es válido."
-            body.contains("invalid phone") ->
-                "El número de teléfono no es válido."
-            else -> "Error al crear cliente"
-        }
-    }
-
     companion object {
+        /** El permiso de dar de alta un cliente (`mobile.routes.ts`, `checkPermission('customers:create')`). */
+        const val PERMISO_CREAR = "customers:create"
+
+        /** 409 del SERVIDOR al tocar una ficha que el dueño eliminó en el panel (hz:575c6f3a:D1). */
+        const val CLIENTE_ELIMINADO = "CUSTOMER_DELETED"
+
         /** Lo que pide cada búsqueda. El servidor topa en 100. */
         const val PAGE_SIZE = 50
 

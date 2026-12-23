@@ -42,6 +42,30 @@ class CableadoDelCobroAbiertoTest {
         assertFalse(enLinea.contains("viewModel.cargar("))
     }
 
+    /**
+     * hz:86fd7984:D2: el cobro de «Cuentas» y «Pedidos» lleva a la clienta LIGADA, congelada con el carrito: es llave del arranque del
+     * cobro, y una relectura de la cuenta con el cobro abierto lo reiniciaría encima del recibo. Va la ligada, no la etiqueta: una cuenta
+     * que sólo tiene un nombre escrito sigue ofreciendo «Agregar cliente».
+     */
+    @Test fun `el cobro de la cuenta lleva a su clienta ligada y congelada`() {
+        val enLinea = cobro.substring(cobro.indexOf("valcart=remember(cuenta.id,cents)"), cobro.indexOf("privatefunCobroDesdeLaCopia("))
+        assertTrue(enLinea.contains("valclienta=remember(cuenta.id,cents){cuenta.customerId?.takeIf{it.isNotBlank()}tocuenta.clientaLigada()}"))
+        assertTrue(enLinea.contains("preselectedCustomerId=clienta.first,preselectedCustomerName=clienta.second,"))
+        assertFalse(enLinea.contains("nombreParaElCobro"))
+    }
+
+    @Test fun `el cobro del pedido en linea lleva a la clienta congelada en el cobro`() {
+        val pantalla = fuente("app/src/main/java/com/avoqado/pos/onlineorders/presentation/OnlineOrdersScreen.kt")
+        assertTrue(pantalla.contains("preselectedCustomerId=cobro.cliente?.id,preselectedCustomerName=cobro.cliente?.nombre,"))
+    }
+
+    /** hz:86fd7984:D1: una venta pagada COMPLETA con saldo cuenta su sugerencia antes de salir; un abono no. */
+    @Test fun `la venta sugerida cuenta al pagarse completa con saldo`() {
+        val caja = fuente("app/src/main/java/com/avoqado/pos/pos/presentation/checkout/CheckoutScreen.kt")
+        val conSaldo = caja.substring(caja.indexOf("if(completion.conSaldo){")).substringBefore("return@PaymentFlowScreen")
+        assertTrue(conSaldo.contains("if(completion.remainingBalanceCents==0)completion.orderId?.let{upsellViewModel.onOrderPaid(it)}"))
+    }
+
     /** O2 y O3: el cobro con la copia sobrevive a reconstruir la Activity, y su revalidación compara el saldo del carrito. */
     @Test fun `el cobro con la copia se guarda y revalida con el saldo del carrito`() {
         assertTrue(cobro.contains("varcobroSinRedbyrememberSaveable(order.id){mutableStateOf<Int?>(null)}"))
@@ -68,9 +92,14 @@ class CableadoDelCobroAbiertoTest {
         assertTrue(anfitrion.contains("viewModel.alVolverDelCobroSinRed(order.id)"))
     }
 
-    /** Puntos 1 y 2: la lista enseña el aviso del repositorio (copia, búsqueda sin red o servidor), y vacía no dice «No hay pedidos». */
+    /**
+     * Puntos 1 y 2: la lista enseña el aviso del repositorio (copia, búsqueda sin red o servidor), y vacía no dice «No hay pedidos».
+     * D6: filas y aviso salen de UNA lectura (`viewModel.lista`), la que aplica la regla de lo elegido.
+     */
     @Test fun `la lista ensena el aviso del repositorio`() {
-        assertTrue(pedidos.contains("valavisoDeLaListabyviewModel.avisoDeLaLista.collectAsState()"))
+        assertTrue(pedidos.contains("vallistabyviewModel.lista.collectAsState()"))
+        assertTrue(pedidos.contains("valorders=lista.filas"))
+        assertTrue(pedidos.contains("valavisoDeLaLista=lista.aviso"))
         assertTrue(pedidos.contains("orders.isEmpty()->if(avisoDeLaLista==null)OrdersEmptyState()"))
         assertFalse("el texto ya no se arma aquí", pedidos.contains("copiaVistaA"))
     }

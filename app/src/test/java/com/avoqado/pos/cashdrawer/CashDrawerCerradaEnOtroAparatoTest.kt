@@ -35,7 +35,7 @@ class CashDrawerCerradaEnOtroAparatoTest {
         every { newCall(any()) } answers {
             val request = firstArg<Request>()
             val path = request.url.encodedPath
-            val call = mockk<Call>()
+            val call = llamadaFalsa()
             when {
                 path.endsWith("/cash-drawer/current") ->
                     every { call.execute() } answers { mientrasViaja(); respuesta(sinCajaAbierta, request) }
@@ -57,7 +57,7 @@ class CashDrawerCerradaEnOtroAparatoTest {
 
         cashDrawerRepo(dao, servidor()).syncFromApi()
 
-        assertNull("la caja que el servidor ya no tiene abierta sigue abierta en el aparato", dao.getOpenSession(VENUE_ID))
+        assertNull("la caja que el servidor ya no tiene abierta sigue abierta en el aparato", dao.getOpenSession(VENUE_ID, null))
         assertEquals("Cerrada en otro aparato", dao.getSession(cerradaEnOtro)?.closingNote)
     }
 
@@ -69,7 +69,7 @@ class CashDrawerCerradaEnOtroAparatoTest {
 
         cashDrawerRepo(dao, servidor()).syncFromApi()
 
-        assertEquals(provisional, dao.getOpenSession(VENUE_ID)?.id)
+        assertEquals(provisional, dao.getOpenSession(VENUE_ID, null)?.id)
     }
 
     /** Codex apps r15 #2: el cajero abre J y el servidor la confirma mientras viaja un «ninguna» viejo: J no se cierra. */

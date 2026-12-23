@@ -89,6 +89,21 @@ class VigilanteDeImpresorasTest {
     }
 
     @Test
+    fun `hz-4e87da3e-D9 un 401 es de la sesion y no del aviso - se reintenta con la siguiente sesion`() = runBlocking {
+        // El caso: MESERO A, CAJERA B entra con su PIN → el aviso de la dirección nueva de la impresora sale con la llave de A → 401 →
+        // ⚠️ antes se tiraba para siempre y la impresora se quedaba con la dirección vieja.
+        val api = mockk<ApiService>()
+        coEvery { api.reportarImpresoraObservada(any(), any(), any()) } throws
+            HttpException(Response.error<Any>(401, """{"message":"Sesión cerrada.","code":"SESSION_SWITCHED_USER"}""".toResponseBody()))
+        val (vigilante, service) = armar(api)
+        service.avisosPendientes.poner("cocina", aviso)
+
+        vigilante.mandarAvisos()
+
+        assertEquals(aviso, service.avisosPendientes.todas()["cocina"])
+    }
+
+    @Test
     fun `un rechazo permanente no se reintenta para siempre`() = runBlocking {
         val api = mockk<ApiService>()
         coEvery { api.reportarImpresoraObservada(any(), any(), any()) } throws

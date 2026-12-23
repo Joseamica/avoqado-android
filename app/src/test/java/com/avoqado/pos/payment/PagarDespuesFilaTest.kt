@@ -57,16 +57,38 @@ class PagarDespuesFilaTest {
         PayLaterQueue(disco.context, ordenes, storage, SavedCartsRepository(copias.context), mockk(relaxed = true), marcas)
             .apply { io = Dispatchers.Unconfined }
 
-    private fun responde(code: Int, body: String, contentType: String = "application/json") {
-        coEvery { ordenes.enviarPagarDespues(any(), any()) } returns OrderRepository.RespuestaCruda(code, contentType, null, body)
+    /** [cid] = el `X-Correlation-ID` que el SERVIDOR pone en cada respuesta; null = la contestó un intermediario (hz:77672fb6:D3). */
+    private fun responde(code: Int, body: String, contentType: String = "application/json", cid: String? = "cid") {
+        coEvery { ordenes.enviarPagarDespues(any(), any()) } returns OrderRepository.RespuestaCruda(code, contentType, null, body, cid)
     }
 
     private fun creada(total: String? = "100.0") =
         """{"success":true,"order":{"id":"ord-1"${total?.let { ""","total":$it""" } ?: ""}}}"""
 
+    // MARK: - hz:6745134d:D2: avisa cuando la cuenta existe en el servidor, nunca antes
+
+    @Test
+    fun `avisa al confirmarse la cuenta, no al mandarla ni al fallar`() = runTest {
+        val avisos = com.avoqado.pos.core.data.sync.AvisosDeVentasSubidas()
+        val q = PayLaterQueue(disco.context, ordenes, storage, SavedCartsRepository(copias.context), mockk(relaxed = true), avisosDeVentas = avisos)
+            .apply { io = Dispatchers.Unconfined }
+        q.guardar(fila())
+        coEvery { ordenes.enviarPagarDespues(any(), any()) } throws java.io.IOException("sin red")
+        q.drenar()
+        assertEquals(0L, (avisos.conCuentas.value["venue-A"] ?: 0L))
+
+        coEvery { ordenes.enviarPagarDespues(any(), any()) } coAnswers {
+            assertEquals("todavía no contesta", 0L, (avisos.conCuentas.value["venue-A"] ?: 0L))
+            OrderRepository.RespuestaCruda(201, "application/json", null, creada(), "cid")
+        }
+        q.drenar()
+        assertEquals(1L, (avisos.conCuentas.value["venue-A"] ?: 0L))
+    }
+
     // MARK: - Cómo se lee la respuesta
 
-    private fun lee(code: Int, body: String, ct: String = "application/json") = OrderRepository.leerPagarDespues(code, ct, null, body)
+    private fun lee(code: Int, body: String, ct: String = "application/json", cid: String? = "cid") =
+        OrderRepository.leerPagarDespues(code, ct, null, cid, body)
 
     @Test
     fun `un 2xx sin order id no es una cuenta creada - sigue pendiente`() {
@@ -91,6 +113,22 @@ class PagarDespuesFilaTest {
         assertTrue(lee(408, """{"message":"x"}""") is DesenlacePagarDespues.Pendiente)
         assertTrue(lee(429, """{"message":"x"}""") is DesenlacePagarDespues.Pendiente)
         assertTrue(lee(404, "<html>ngrok</html>", "text/html") is DesenlacePagarDespues.Pendiente)
+    }
+
+    @Test
+    fun `D3 un 4xx en JSON sin X-Correlation-ID lo contesto un intermediario - sigue pendiente, no es un rechazo`() {
+        // hz:77672fb6:D3: el 404 en JSON de un proxy no prueba que la cuenta no exista (la respuesta del primer intento pudo perderse).
+        for (code in listOf(400, 404, 409, 422)) {
+            assertTrue("$code sin marca", lee(code, """{"message":"Not Found"}""", cid = null) is DesenlacePagarDespues.Pendiente)
+            assertTrue("$code con marca vacía", lee(code, """{"message":"Not Found"}""", cid = " ") is DesenlacePagarDespues.Pendiente)
+        }
+        // Con la marca del SERVIDOR, el mismo 404 sí es un rechazo de la API; y el 401 sigue siendo la sesión, con o sin marca.
+        assertTrue(lee(404, """{"message":"Cliente no encontrado"}""") is DesenlacePagarDespues.Rechazada)
+        assertTrue(lee(401, """{"message":"Token has expired"}""", cid = null) is DesenlacePagarDespues.SesionVencida)
+        // Codex D3 r1 #3: el 403 queda como hoy, con o sin marca: la fila pregunta por la llave y no se reintenta (un 403 en JSON
+        // reintentado abriría el aviso global de permisos en cada pasada).
+        assertTrue(lee(403, """{"message":"Sin permiso"}""") is DesenlacePagarDespues.Rechazada)
+        assertTrue(lee(403, """{"message":"Sin permiso"}""", cid = null) is DesenlacePagarDespues.Rechazada)
     }
 
     @Test
@@ -129,6 +167,34 @@ class PagarDespuesFilaTest {
 
             assertTrue("la petición se cortó: sin respuesta, no un 403", error is java.io.IOException)
             assertEquals(2, server.requestCount)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun `D3 el cable - enviarPagarDespues lee el X-Correlation-ID del SERVIDOR, y sin el queda null`() = runTest {
+        val server = okhttp3.mockwebserver.MockWebServer().apply { start() }
+        try {
+            server.enqueue(okhttp3.mockwebserver.MockResponse().setResponseCode(404).setHeader("X-Correlation-ID", "abc-123")
+                .setHeader("Content-Type", "application/json").setBody("""{"message":"Cliente no encontrado"}"""))
+            server.enqueue(okhttp3.mockwebserver.MockResponse().setResponseCode(404)
+                .setHeader("Content-Type", "application/json").setBody("""{"message":"Not Found"}"""))
+            every { storage.accessToken } returns "token-QA"
+            val repositorio = OrderRepository(storage, okhttp3.OkHttpClient()).apply {
+                baseUrl = server.url("/api/v1").toString().trimEnd('/')
+            }
+
+            val deLaApi = repositorio.enviarPagarDespues("venue-A", """{"externalId":"pay-later:1"}""")
+            val delCamino = repositorio.enviarPagarDespues("venue-A", """{"externalId":"pay-later:1"}""")
+
+            assertEquals("abc-123", deLaApi.correlationId)
+            assertNull(delCamino.correlationId)
+            val leer = { r: OrderRepository.RespuestaCruda ->
+                OrderRepository.leerPagarDespues(r.code, r.contentType, r.ngrokError, r.correlationId, r.body)
+            }
+            assertTrue(leer(deLaApi) is DesenlacePagarDespues.Rechazada)
+            assertTrue(leer(delCamino) is DesenlacePagarDespues.Pendiente)
         } finally {
             server.shutdown()
         }
@@ -405,6 +471,24 @@ class PagarDespuesFilaTest {
     }
 
     @Test
+    fun `D3 el 404 en JSON de un intermediario deja la fila pendiente con su llave y no pregunta por la llave`() = runTest {
+        // Con su venta (Codex D3 r1 #1): con un rechazo, esta fila sí preguntaría por la llave y volvería a Carritos guardados.
+        val (q, guardados) = colaConGuardados()
+        q.guardar(fila(estado = Estado.PENDIENTE, copia = "copia-1").copy(venta = ventaDeAna))
+        responde(404, """{"message":"Not Found"}""", cid = null)
+        cierra(200, """{"success":true,"released":true}""")
+
+        q.drenar()
+
+        val pendiente = fila(q, "pay-later:1")!!
+        assertEquals(Estado.PENDIENTE, pendiente.estado)
+        assertEquals("Error 404", pendiente.motivo)
+        assertEquals("la venta conserva su llave", "pay-later:1", pendiente.venta?.llavePagarDespues)
+        assertTrue("nada vuelve a Carritos guardados", guardados.savedCarts.value.isEmpty())
+        coVerify(exactly = 0) { ordenes.cerrarLlaveDePagarDespues(any(), any()) }
+    }
+
+    @Test
     fun `sin respuesta corta la pasada, un 5xx sigue con la siguiente`() = runTest {
         val q = cola()
         q.guardar(fila("pay-later:a", creada = 1))
@@ -486,7 +570,7 @@ class PagarDespuesFilaTest {
         llavePagarDespues = "pay-later:1", cobroIniciadoEn = 5L, venueId = "venue-A")
 
     private fun cierra(code: Int, body: String, contentType: String = "application/json") {
-        coEvery { ordenes.cerrarLlaveDePagarDespues(any(), any()) } returns OrderRepository.RespuestaCruda(code, contentType, null, body)
+        coEvery { ordenes.cerrarLlaveDePagarDespues(any(), any()) } returns OrderRepository.RespuestaCruda(code, contentType, null, correlationId = "cid", body = body)
     }
 
     private fun colaConGuardados(): Pair<PayLaterQueue, SavedCartsRepository> {
@@ -505,8 +589,86 @@ class PagarDespuesFilaTest {
 
         // D1 (full-testing en la SAMSUNG, 31-oct): en la MISMA pasada, no hasta la siguiente (reabrir, reconectar o 15 min).
         assertTrue(q.filas.value.isEmpty())
-        assertEquals(listOf(ventaDeAna.copy(llavePagarDespues = null, cobroIniciadoEn = null)), guardados.savedCarts.value)
+        assertEquals(listOf(ventaDeAna.copy(llavePagarDespues = null, cobroIniciadoEn = null, motivoPagarDespues = "Producto inválido")),
+            guardados.savedCarts.value)
         coVerify(exactly = 1) { ordenes.cerrarLlaveDePagarDespues("venue-A", "pay-later:1") }
+    }
+
+    @Test
+    fun `hz0fd37c8c-D1 la venta que vuelve a Carritos guardados dice por que no se dejo para despues`() = runTest {
+        val (q, guardados) = colaConGuardados()
+        q.guardar(fila(estado = Estado.PENDIENTE, copia = "copia-1").copy(venta = ventaDeAna))
+        responde(400, """{"message":"Esta cita ya tiene su cuenta RES-1: cóbrala ahí.","code":"RESERVATION_ORDER_EXISTS"}""")
+        cierra(200, """{"success":true,"released":true}""")
+
+        q.drenar()
+
+        assertEquals("Esta cita ya tiene su cuenta RES-1: cóbrala ahí.", guardados.savedCarts.value.single().motivoPagarDespues)
+    }
+
+    @Test
+    fun `D5 r4-1 la fila de una venta que una tarjeta ya pago no se manda - vuelve a Carritos guardados frenada`() = runTest {
+        val (q, guardados) = colaConGuardados()
+        every { storage.ventasCobradasConTarjetaJson } returns
+            com.avoqado.pos.payment.domain.VentasCobradasConTarjeta.anotar(null, "req-1", "venta-ana", 1_000L)
+        q.guardar(fila(estado = Estado.PENDIENTE).copy(venta = ventaDeAna.copy(llaveDeLaMaquina = "venta-ana")))
+        cierra(200, """{"success":true,"released":true}""")
+
+        q.drenar()
+
+        coVerify(exactly = 0) { ordenes.enviarPagarDespues(any(), any()) }
+        assertTrue(q.filas.value.isEmpty())
+        assertEquals(listOf("venta-ana"), guardados.savedCarts.value.map { it.llaveDeLaMaquina })
+    }
+
+    @Test
+    fun `D5 r8-1 con la tarjeta de la venta en duda la cola pregunta al SERVIDOR antes de mandar`() = runTest {
+        val cobros = mockk<com.avoqado.pos.payment.data.TerminalPaymentService>(relaxed = true)
+        every { cobros.hayDudaDe("venta-ana") } returns true
+        every { cobros.ventaCobradaEn("venta-ana") } returns 1_000L
+        coEvery { cobros.revisarDudasDe(setOf("venta-ana")) } answers { every { cobros.ventaYaCobrada("venta-ana") } returns true; Unit }
+        val guardados = SavedCartsRepository(copias.context)
+        val q = PayLaterQueue(disco.context, ordenes, storage, guardados, mockk(relaxed = true), cobrosConTarjeta = { cobros })
+            .apply { io = Dispatchers.Unconfined }
+        q.guardar(fila(estado = Estado.PENDIENTE).copy(venta = ventaDeAna.copy(llaveDeLaMaquina = "venta-ana")))
+        cierra(200, """{"success":true,"released":true}""")
+        q.drenar()
+        coVerify(exactly = 1) { cobros.revisarDudasDe(setOf("venta-ana")) }
+        coVerify(exactly = 0) { ordenes.enviarPagarDespues(any(), any()) }
+    }
+
+    @Test
+    fun `D5 r9-13 si el SERVIDOR tarda la cola espera 5 s pero no corta la consulta que comparte con la pantalla`() = runTest {
+        val cobros = mockk<com.avoqado.pos.payment.data.TerminalPaymentService>(relaxed = true)
+        every { cobros.hayDudaDe("venta-ana") } returns true
+        val sigue = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var cortada = false
+        coEvery { cobros.revisarDudasDe(setOf("venta-ana")) } coAnswers {
+            try { sigue.await() } catch (e: kotlinx.coroutines.CancellationException) { cortada = true; throw e }
+        }
+        val guardados = SavedCartsRepository(copias.context)
+        val q = PayLaterQueue(disco.context, ordenes, storage, guardados, mockk(relaxed = true), cobrosConTarjeta = { cobros })
+            .apply { io = Dispatchers.Unconfined }
+        q.guardar(fila(estado = Estado.PENDIENTE).copy(venta = ventaDeAna.copy(llaveDeLaMaquina = "venta-ana")))
+        cierra(200, """{"success":true,"released":true}""")
+        q.drenar()
+        assertFalse("la consulta sigue viva", cortada)
+        sigue.complete(Unit)
+    }
+
+    @Test
+    fun `D5 r5-1 la cola pregunta al servicio de cobros, que tambien ve lo que el disco no acepto`() = runTest {
+        val cobros = mockk<com.avoqado.pos.payment.data.TerminalPaymentService>()
+        every { cobros.hayDudaDe("venta-ana") } returns false // Codex r9 #12
+        every { cobros.ventaYaCobrada("venta-ana") } returns true
+        every { cobros.ventaCobradaEn("venta-ana") } returns 1_000L
+        val guardados = SavedCartsRepository(copias.context)
+        val q = PayLaterQueue(disco.context, ordenes, storage, guardados, mockk(relaxed = true), cobrosConTarjeta = { cobros })
+            .apply { io = Dispatchers.Unconfined }
+        q.guardar(fila(estado = Estado.PENDIENTE).copy(venta = ventaDeAna.copy(llaveDeLaMaquina = "venta-ana")))
+        cierra(200, """{"success":true,"released":true}""")
+        q.drenar()
+        coVerify(exactly = 0) { ordenes.enviarPagarDespues(any(), any()) }
     }
 
     @Test
@@ -524,7 +686,7 @@ class PagarDespuesFilaTest {
         copias.discoSano = true
         q.mantenimientoLocal()
         assertTrue(q.filas.value.isEmpty())
-        assertEquals(listOf(ventaDeAna.copy(llavePagarDespues = null, cobroIniciadoEn = null)), guardados.savedCarts.value)
+        assertEquals(listOf(ventaDeAna.copy(llavePagarDespues = null, cobroIniciadoEn = null, motivoPagarDespues = "Producto inválido")), guardados.savedCarts.value)
     }
 
     @Test
@@ -544,7 +706,7 @@ class PagarDespuesFilaTest {
         every { storage.venueId } returns "venue-A"
         q.mantenimientoLocal()
         assertTrue(q.filas.value.isEmpty())
-        assertEquals(listOf(ventaDeAna.copy(llavePagarDespues = null, cobroIniciadoEn = null)), guardados.savedCarts.value)
+        assertEquals(listOf(ventaDeAna.copy(llavePagarDespues = null, cobroIniciadoEn = null, motivoPagarDespues = "Producto inválido")), guardados.savedCarts.value)
     }
 
     @Test
@@ -557,7 +719,7 @@ class PagarDespuesFilaTest {
         assertTrue(q.reintentar("pay-later:1") is DesenlacePagarDespues.Rechazada)
 
         assertTrue(q.filas.value.isEmpty())
-        assertEquals(listOf(ventaDeAna.copy(llavePagarDespues = null, cobroIniciadoEn = null)), guardados.savedCarts.value)
+        assertEquals(listOf(ventaDeAna.copy(llavePagarDespues = null, cobroIniciadoEn = null, motivoPagarDespues = "Producto inválido")), guardados.savedCarts.value)
     }
 
     @Test

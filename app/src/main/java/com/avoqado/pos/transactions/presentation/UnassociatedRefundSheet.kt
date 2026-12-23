@@ -372,7 +372,7 @@ private fun UnassociatedRefundContent(
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                text = "Método: Efectivo",
+                text = "Forma de pago: Efectivo",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )

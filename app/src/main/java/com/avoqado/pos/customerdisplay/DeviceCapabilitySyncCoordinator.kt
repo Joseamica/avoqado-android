@@ -30,7 +30,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
 
-internal data class DeviceSession(val venueId: String)
+/** [generacion]: la de la sesión (`SecureStorage.generacion`): la pausa por un 401 es de ESA sesión, no de la sucursal (hz:5e806e4b:D7). */
+internal data class DeviceSession(val venueId: String, val generacion: Long = 0)
 
 internal fun interface DeviceSessionProvider {
     fun currentSession(): DeviceSession?
@@ -496,7 +497,7 @@ private class SecureStorageDeviceSessionProvider(
     override fun currentSession(): DeviceSession? {
         if (!secureStorage.isLoggedIn) return null
         val venueId = secureStorage.venueId?.takeIf(String::isNotBlank) ?: return null
-        return DeviceSession(venueId)
+        return DeviceSession(venueId, secureStorage.generacion)
     }
 }
 
@@ -519,6 +520,8 @@ class DeviceCapabilitySyncCoordinator internal constructor(
     private val clock: CoordinatorClock,
     private val jitter: PollJitter,
     private val customerDisplaySync: CustomerDisplaySync? = null,
+    /** Varias cajas (hz:de3ca3e4:D1): donde se guarda la caja que manda el sondeo. null en pruebas que no la miran. */
+    private val cajaDelAparatoStore: com.avoqado.pos.cashdrawer.data.CajaDelAparatoStore? = null,
 ) : DefaultLifecycleObserver {
 
     @Inject
@@ -529,6 +532,7 @@ class DeviceCapabilitySyncCoordinator internal constructor(
         secureStorage: SecureStorage,
         connectivityMonitor: ConnectivityMonitor,
         customerDisplaySync: CustomerDisplaySync,
+        cajaDelAparatoStore: com.avoqado.pos.cashdrawer.data.CajaDelAparatoStore,
     ) : this(
         remote = RepositoryDeviceCapabilityRemote(repository),
         processor = processor,
@@ -542,6 +546,7 @@ class DeviceCapabilitySyncCoordinator internal constructor(
             Random.Default.nextLong(from = baseMs, until = maximumMs + 1L)
         },
         customerDisplaySync = customerDisplaySync,
+        cajaDelAparatoStore = cajaDelAparatoStore,
     )
 
     private val wakeups = Channel<Unit>(Channel.CONFLATED)
@@ -551,8 +556,8 @@ class DeviceCapabilitySyncCoordinator internal constructor(
     @Volatile
     private var foreground = false
 
-    /** Un 401 estaciona ESA sesión hasta que AppState anuncie un cambio. */
-    private val invalidSessionVenue = AtomicReference<String?>(null)
+    /** Un 401 estaciona ESA sesión (sucursal y generación) hasta que AppState anuncie un cambio. */
+    private val invalidSession = AtomicReference<DeviceSession?>(null)
 
     /** Sólo el loop escribe esto; no necesita otra fuente observable. */
     private var lastReported: ReportedCapabilities? = null
@@ -612,7 +617,7 @@ class DeviceCapabilitySyncCoordinator internal constructor(
      * despiertan. Nunca esperan red en el hilo que maneja navegación/sesión.
      */
     fun onSessionChanged() {
-        invalidSessionVenue.set(null)
+        invalidSession.set(null)
         // Antes del wakeup: el tick nuevo ya corre con la generación nueva del sync.
         customerDisplaySync?.onSessionChanged()
         signalWakeup()
@@ -674,7 +679,7 @@ class DeviceCapabilitySyncCoordinator internal constructor(
         if (!foreground) return TickResult.Ineligible
         val session = sessionProvider.currentSession() ?: return TickResult.Ineligible
         val snapshot = snapshots.value ?: return TickResult.Ineligible
-        if (invalidSessionVenue.get() == session.venueId) return TickResult.Ineligible
+        if (invalidSession.get() == session) return TickResult.Ineligible
         if (!connected.value || !serverReachable.value) return TickResult.Retry
 
         var shouldRetrySoon = false
@@ -704,8 +709,8 @@ class DeviceCapabilitySyncCoordinator internal constructor(
                 }
             }
 
-            DisplayModeRemoteOutcome.SessionInvalid -> {
-                parkInvalidSession(session)
+            is DisplayModeRemoteOutcome.SessionInvalid -> {
+                parkInvalidSession(session, pollOutcome.generacion)
                 return TickResult.Ineligible
             }
 
@@ -725,6 +730,16 @@ class DeviceCapabilitySyncCoordinator internal constructor(
         polled?.let { (terminalId, signals) ->
             lastDesignCapability = signals.designCapability
             designCapabilityKnown = true
+            // Varias cajas: la huella nueva SÓLO actualiza la caja guardada. No pide `/current` ni `/history`: un MESERO sin
+            // `payments:read` no gana ningún 403 por cada apertura o cierre de su caja.
+            signals.cajaDelAparato?.let { caja ->
+                try {
+                    cajaDelAparatoStore?.aplicarFoto(session.venueId, caja) // salida A: una foto con n.º menor que el conocido se ignora
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (_: Exception) {
+                }
+            }
             val sync = customerDisplaySync ?: return@let
             try {
                 if (sync.afterPoll(session.venueId, terminalId, signals)) shouldRetrySoon = true
@@ -747,7 +762,7 @@ class DeviceCapabilitySyncCoordinator internal constructor(
         reportWithheld = designWithheld
         val requested = polled?.second?.capabilityReportRequested == true
         if (!designWithheld && capabilityReportIsDue(session, snapshot, design, requested)) {
-            when (remote.reportCapabilities(session.venueId, snapshot, design)) {
+            when (val reporte = remote.reportCapabilities(session.venueId, snapshot, design)) {
                 is DisplayModeRemoteOutcome.Success -> {
                     currentCoroutineContext().ensureActive()
                     lastReported = ReportedCapabilities(
@@ -768,8 +783,8 @@ class DeviceCapabilitySyncCoordinator internal constructor(
                     }
                 }
 
-                DisplayModeRemoteOutcome.SessionInvalid -> {
-                    parkInvalidSession(session)
+                is DisplayModeRemoteOutcome.SessionInvalid -> {
+                    parkInvalidSession(session, reporte.generacion)
                     return TickResult.Ineligible
                 }
 
@@ -811,10 +826,16 @@ class DeviceCapabilitySyncCoordinator internal constructor(
         fallback
     }
 
-    private fun parkInvalidSession(session: DeviceSession) {
-        // Una respuesta tardía de un venue anterior no estaciona el nuevo.
-        if (sessionProvider.currentSession() == session) {
-            invalidSessionVenue.set(session.venueId)
+    /**
+     * La pausa es de la sesión con que salió la petición ([generacion], su sello; sin sello, la del tick) y sólo se guarda si sigue
+     * siendo la vigente: una respuesta tardía de otra sucursal, o de quien salió en un «Cambiar usuario» en la misma, no estaciona a
+     * quien está (hz:5e806e4b:D7, B′ v3). Si la sesión cambia justo entre mirar y guardar, la pausa queda con la generación vieja y
+     * el tick (que compara sucursal Y generación) no la aplica.
+     */
+    private fun parkInvalidSession(session: DeviceSession, generacion: Long?) {
+        val deLaPeticion = generacion?.let { session.copy(generacion = it) } ?: session
+        if (sessionProvider.currentSession() == deLaPeticion) {
+            invalidSession.set(deLaPeticion)
         }
     }
 

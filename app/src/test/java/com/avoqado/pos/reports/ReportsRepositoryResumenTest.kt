@@ -28,6 +28,7 @@ import org.junit.Test
 class ReportsRepositoryResumenTest {
     private var body = ""
     private var sinRed = false
+    private val urls = mutableListOf<String>()
     private lateinit var repository: ReportsRepository
     private val json = Json { encodeDefaults = true }
 
@@ -40,6 +41,7 @@ class ReportsRepositoryResumenTest {
         val storage = mockk<SecureStorage>()
         every { storage.venueId } returns "venue-prueba"
         val client = OkHttpClient.Builder().addInterceptor { chain ->
+            urls += chain.request().url.toString()
             if (sinRed) throw IOException("sin red de prueba")
             Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
                 .body(body.toResponseBody("application/json".toMediaType())).build()
@@ -52,6 +54,20 @@ class ReportsRepositoryResumenTest {
 
     private fun leer() = runBlocking { repository.fetchSalesSummary("2026-10-01", "2026-10-27") }
     private fun campos(summary: SalesSummaryReport) = json.encodeToJsonElement(SalesSummaryReport.serializer(), summary).jsonObject
+
+    @Test
+    fun `P1 el resumen y las barras piden el dia de negocio, productos no`() {
+        body = """{"success":true,"data":{"summary":{"grossSales":1},"byPeriod":[],"items":[]}}"""
+        runBlocking {
+            repository.fetchSalesSummary("a", "b")
+            repository.fetchPeriodSales("a", "b", "days")
+            repository.fetchTopProducts("a", "b")
+        }
+        val (resumen, barras, productos) = urls
+        assertTrue(resumen, resumen.contains("/reports/sales-summary?") && resumen.endsWith("&diaDeNegocio=1"))
+        assertTrue(barras, barras.contains("reportType=days&diaDeNegocio=1"))
+        assertFalse(productos, productos.contains("diaDeNegocio"))
+    }
 
     @Test
     fun `con salesByPaymentMethod la lista sale de ahi y trae GIFT_CARD`() {

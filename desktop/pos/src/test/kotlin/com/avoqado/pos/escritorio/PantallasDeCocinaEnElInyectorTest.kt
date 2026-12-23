@@ -1,14 +1,25 @@
 package com.avoqado.pos.escritorio
 
 import com.avoqado.escritorio.ActividadDeEscritorio
+import com.avoqado.pos.auth.presentation.AppState
 import com.avoqado.pos.core.domain.printing.ComandaDispatcher
 import com.avoqado.pos.core.data.sync.SyncOutbox
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.kds.data.EstadoDePantallasDeCocina
 import com.avoqado.pos.kds.data.PreparationDeliveryService
+import com.avoqado.pos.printing.data.EntregaPorWifi
+import com.avoqado.pos.printing.data.PantallasAlDia
+import com.avoqado.pos.printing.data.PrinterService
+import com.avoqado.pos.printing.data.ReplayDeEntregasKds
 import java.nio.file.Files
 import kotlin.test.Test
+import kotlin.test.assertNotNull
 import kotlin.test.assertSame
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
 
 /**
  * D6 de Flautas (20-nov, opción B): la franja «La pantalla de cocina de X no está conectada a internet» y el silencio del
@@ -50,6 +61,29 @@ class PantallasDeCocinaEnElInyectorTest {
             // Opción B′: el ACK/REJECT de su intent la despierta. Armarla aquí también prueba que no hay ciclo en Guice.
             assertSame(inyector.getInstance(SyncOutbox::class.java), campo("outbox"))
         } finally {
+            carpeta.toFile().deleteRecursively()
+        }
+    }
+
+    /**
+     * hz:74e85c6b:D2: la caja de WINDOWS también le manda sola a la pantalla lo que no recibió. Son parámetros opcionales: si el inyector no los
+     * diera, la app abriría igual y nadie lo notaría hasta ver una comanda de más en papel, una ronda descartada en la cocina o la banda vieja.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `el inyector de escritorio arma lo que pone al dia a la pantalla de cocina`() {
+        Dispatchers.setMain(StandardTestDispatcher())
+        val carpeta = Files.createTempDirectory("Avoqado POS pantalla al dia")
+        try {
+            val inyector = Inyector.crear(ActividadDeEscritorio(carpeta))
+            fun campo(de: Any, nombre: String) = de.javaClass.getDeclaredField(nombre).apply { isAccessible = true }.get(de)
+
+            assertSame(inyector.getInstance(PantallasAlDia::class.java), campo(inyector.getInstance(ReplayDeEntregasKds::class.java), "pantallas"))
+            assertSame(inyector.getInstance(SyncOutbox::class.java), campo(inyector.getInstance(EntregaPorWifi::class.java), "syncOutbox"))
+            assertNotNull(campo(inyector.getInstance(SyncOutbox::class.java), "entregasKds"))
+            assertSame(inyector.getInstance(PrinterService::class.java), inyector.getInstance(AppState::class.java).printerService)
+        } finally {
+            Dispatchers.resetMain()
             carpeta.toFile().deleteRecursively()
         }
     }

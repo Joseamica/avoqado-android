@@ -12,11 +12,13 @@ import com.avoqado.pos.payment.domain.CancelacionDeCobro
 import com.avoqado.pos.payment.domain.ResultadoDeCancelarOrden
 import com.avoqado.pos.pos.data.model.CambioDePrecio
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -24,6 +26,7 @@ import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -124,7 +127,8 @@ class OrderRepository @Inject constructor(
             .build()
         return withContext(Dispatchers.IO) {
             payLaterClient.newCall(request).execute().use {
-                RespuestaCruda(it.code, it.header("content-type"), it.header("ngrok-error-code"), it.body?.string().orEmpty())
+                RespuestaCruda(it.code, it.header("content-type"), it.header("ngrok-error-code"), it.body?.string().orEmpty(),
+                    it.header("X-Correlation-ID"))
             }
         }
     }
@@ -139,10 +143,66 @@ class OrderRepository @Inject constructor(
             .build()
         return withContext(Dispatchers.IO) {
             payLaterClient.newCall(request).execute().use {
-                RespuestaCruda(it.code, it.header("content-type"), it.header("ngrok-error-code"), it.body?.string().orEmpty())
+                RespuestaCruda(it.code, it.header("content-type"), it.header("ngrok-error-code"), it.body?.string().orEmpty(),
+                    it.header("X-Correlation-ID"))
             }
         }
     }
+
+    /**
+     * Rumbo A (hz:ca384958:D3): la cotización del premio combo. Plazo de 8 s y sin el teclado del PIN (el SERVIDOR quita el permiso del
+     * gerente de esta ruta). Sin `RendirseRapido`: una cotización sin respuesta no debe mandar a la cola el siguiente cobro en efectivo.
+     */
+    private val quoteClient: OkHttpClient = client.newBuilder()
+        .callTimeout(8, TimeUnit.SECONDS)
+        .apply {
+            interceptors().add(0, okhttp3.Interceptor { chain ->
+                chain.proceed(chain.request().newBuilder().header(ForbiddenInterceptor.FAIL_FAST_HEADER, "1").build())
+            })
+        }
+        .build()
+
+    /**
+     * Rumbo A (hz:ca384958:D3): `POST /mobile/venues/:venueId/orders/stamp-reward-quote` con el cuerpo del alta ya armado
+     * (`cuerpoDeLaCotizacion`). Cancelar la corrutina cancela la llamada. Nunca lanza salvo la cancelación.
+     */
+    suspend fun cotizarCombo(venueId: String, cuerpo: String): com.avoqado.pos.loyalty.data.ResultadoDeCotizacion {
+        val token = secureStorage.accessToken ?: return com.avoqado.pos.loyalty.data.ResultadoDeCotizacion.SinRespuesta(sinRed = false)
+        val request = Request.Builder()
+            .url("$baseUrl/mobile/venues/$venueId/orders/stamp-reward-quote")
+            .header("Authorization", "Bearer $token")
+            .post(cuerpo.toRequestBody("application/json".toMediaType()))
+            .build()
+        val r = try {
+            quoteClient.newCall(request).respuestaCancelable()
+        } catch (e: java.io.IOException) {
+            // La renovación que el SERVIDOR sí contestó (5xx/429) no es falta de red (mismo criterio que el escaneo, D53 r1 #5).
+            val sinRed = !(e is com.avoqado.pos.core.data.network.SesionSinRenovar && e.motivo.startsWith("servidor"))
+            return com.avoqado.pos.loyalty.data.ResultadoDeCotizacion.SinRespuesta(sinRed)
+        }
+        return leerCotizacion(r.code, r.contentType, r.ngrokError, r.body)
+    }
+
+    /** Código, tipo y cuerpo de la respuesta. Cancelar la corrutina cancela la llamada HTTP ([okhttp3.Call.cancel]). */
+    private suspend fun okhttp3.Call.respuestaCancelable(): RespuestaCruda =
+        kotlinx.coroutines.suspendCancellableCoroutine { espera ->
+            espera.invokeOnCancellation { cancel() }
+            enqueue(object : okhttp3.Callback {
+                override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {
+                    if (espera.isActive) espera.resumeWith(Result.failure(e))
+                }
+
+                override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
+                    val leido = runCatching {
+                        response.use {
+                            RespuestaCruda(it.code, it.header("content-type"), it.header("ngrok-error-code"), it.body?.string().orEmpty(),
+                                it.header("X-Correlation-ID"))
+                        }
+                    }
+                    if (espera.isActive) espera.resumeWith(leido)
+                }
+            })
+        }
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
@@ -172,12 +232,27 @@ class OrderRepository @Inject constructor(
         secureStorage.setProgramaDeSellosActivo(venueId, sello.stampsEnabled)
     }
 
+    /** D14: lo que hace falta de la respuesta de crear la venta para saber si un 4xx lo dijo NUESTRA API ([esRechazoDeLaApi]). */
+    private class RespuestaDeCrear(
+        val code: Int,
+        val body: String,
+        val contentType: String?,
+        val ngrokError: String?,
+        val correlationId: String?,
+    )
+
     // MARK: - Exception types
 
     /**
      * @param cambiosDePrecio sólo en el 409 `ORDER_PRICE_CHANGED` al crear una orden («se cobra el precio que vio el cliente»):
      *   qué líneas cobraría hoy el servidor a otro precio. Vacío en cualquier otro rechazo, que se lee como siempre.
      */
+    /**
+     * hz:ca384958:D3 (Codex r4 #1): crear la venta se detuvo en el aparato, antes de tocar la red (sin sucursal, sin sesión, sin
+     * empleado o sin productos). Prueba de que el SERVIDOR no recibió nada: quien la crea borra su marca de «en duda». El texto es el de siempre.
+     */
+    class AltaSinSalir(message: String) : Exception(message)
+
     class ServerException(
         val code: Int,
         message: String,
@@ -186,6 +261,14 @@ class OrderRepository @Inject constructor(
         val codigo: String? = null,
         /** hz:e0b12f00:D2: el permiso que pidió un 403 de NUESTRA API (`required`), p. ej. `orders:comp`. Lo llena crear la venta. */
         val requerido: String? = null,
+        /**
+         * hz:ca384958:D14: false = este 4xx NO es un «no» de NUESTRA API sobre la venta, y no dice que la orden no exista. Lo llena crear
+         * la venta ([esRechazoDeLaApi]): 408/429, la página o el JSON de un intermediario (sin `X-Correlation-ID`) o el 409 que arma la
+         * app tras un 201 sin la cortesía confirmada. Quien cobra conserva la llave y la creación sigue incierta. Los demás, true.
+         */
+        val rechazoDeLaApi: Boolean = true,
+        /** D7 B (hz:ca384958:D7): el 409 `ORDER_TOTAL_CHANGED` de crear una venta con premio. null en cualquier otro rechazo. */
+        val totalCambiado: com.avoqado.pos.pos.data.model.TotalCambiado? = null,
     ) : Exception(message)
 
     /**
@@ -212,7 +295,13 @@ class OrderRepository @Inject constructor(
         IllegalStateException("El resultado del cobro está por confirmar. Se conservó para revisión; no vuelvas a cobrar.", causa)
 
     companion object {
+        /** hz:f32fb920:D9: el 403 del cobro rápido, en llano. */
+        const val COBRO_RECHAZADO_SIN_PERMISO = "No tienes permiso para cobrar esto. Pídele a un gerente que lo cobre o que te dé el permiso."
+
         private const val CODIGO_PRECIO_CAMBIADO = "ORDER_PRICE_CHANGED"
+
+        /** hz:62375354:D2: pasado esto la cajera ya está cobrando; la revisión de la cita se cancela. */
+        private const val ESPERA_DE_LA_REVISION_MS = 10_000L
 
         /**
          * Los cambios de precio de un rechazo al crear la orden. PURA. Sólo un 409 ESTRUCTURADO (`code == "ORDER_PRICE_CHANGED"`,
@@ -225,6 +314,47 @@ class OrderRepository @Inject constructor(
             val lista = (raiz["details"] as? JsonObject)?.get("priceChanges") as? JsonArray ?: return emptyList()
             return lista.mapNotNull { runCatching { errorParserJson.decodeFromJsonElement(CambioDePrecio.serializer(), it) }.getOrNull() }
         }
+
+        private const val CODIGO_TOTAL_CAMBIADO = "ORDER_TOTAL_CHANGED"
+
+        /**
+         * 🔴 DINERO. D7 B: el 409 `ORDER_TOTAL_CHANGED` al crear una venta con premio (pesos en el cuerpo, centavos en el modelo). PURA. Sólo
+         * con ese `code` y los números legibles (`amountDue`, `stampReward`); otro código, un proxy o basura dan null y el rechazo se lee
+         * como siempre. Un descuento o un precio ilegible se salta.
+         */
+        fun leerTotalCambiado(body: String): com.avoqado.pos.pos.data.model.TotalCambiado? = runCatching {
+            val raiz = errorParserJson.parseToJsonElement(body) as? JsonObject ?: return null
+            if ((raiz["code"] as? JsonPrimitive)?.contentOrNull != CODIGO_TOTAL_CAMBIADO) return null
+            val d = raiz["details"] as? JsonObject ?: return null
+            (d["amountDue"] as? JsonPrimitive)?.doubleOrNull?.takeIf { it >= 0 } ?: return null
+            val premio = d["stampReward"] as? JsonObject ?: return null
+            val aplicado = (premio["applied"] as? JsonPrimitive)?.booleanOrNull ?: return null
+            val premioCents = if (aplicado) {
+                (premio["discount"] as? JsonPrimitive)?.doubleOrNull?.let { kotlin.math.round(it * 100).toInt() } ?: return null
+            } else {
+                null
+            }
+            fun texto(o: JsonObject, k: String) = (o[k] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+            com.avoqado.pos.pos.data.model.TotalCambiado(
+                premioAplicado = aplicado,
+                premioCents = premioCents,
+                motivoDelPremio = if (aplicado) null else texto(premio, "reason"),
+                codigoDelPremio = if (aplicado) null else texto(premio, "code"),
+                descuentos = ((d["discounts"] as? JsonArray) ?: JsonArray(emptyList())).mapNotNull { e ->
+                    val o = e as? JsonObject ?: return@mapNotNull null
+                    com.avoqado.pos.pos.data.model.DescuentoVigente(
+                        id = texto(o, "id") ?: return@mapNotNull null,
+                        name = texto(o, "name"),
+                        type = texto(o, "type") ?: return@mapNotNull null,
+                        value = (o["value"] as? JsonPrimitive)?.doubleOrNull ?: return@mapNotNull null,
+                        maxDiscountAmount = (o["maxDiscountAmount"] as? JsonPrimitive)?.doubleOrNull,
+                    )
+                },
+                cambiosDePrecio = ((d["priceChanges"] as? JsonArray) ?: JsonArray(emptyList())).mapNotNull {
+                    runCatching { errorParserJson.decodeFromJsonElement(CambioDePrecio.serializer(), it) }.getOrNull()
+                },
+            )
+        }.getOrNull()
 
         private val idExtractorJson = Json { ignoreUnknownKeys = true }
         private val errorParserJson = Json { ignoreUnknownKeys = true }
@@ -291,6 +421,56 @@ class OrderRepository @Inject constructor(
             if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return true
             return false
         }
+
+        /**
+         * Rumbo A (hz:ca384958:D3): cómo se lee la respuesta de la cotización. PURA. 2xx = la cotización (`quote`). 5xx, 429 o lo que
+         * contesta un intermediario = sin respuesta («Reintentar»); 502/504 cuentan como sin red. Otro 4xx = el «no» del alta, con su
+         * mensaje y los precios que cambiaron (409 `ORDER_PRICE_CHANGED`).
+         */
+        fun leerCotizacion(code: Int, contentType: String?, ngrokError: String?, body: String): com.avoqado.pos.loyalty.data.ResultadoDeCotizacion {
+            val sinRespuesta = com.avoqado.pos.loyalty.data.ResultadoDeCotizacion.SinRespuesta(sinRed = code == 502 || code == 504)
+            if (code in 200..299) {
+                return runCatching {
+                    val raiz = errorParserJson.parseToJsonElement(body).jsonObject
+                    val quote = (raiz["quote"] ?: raiz["data"])?.takeIf { it is JsonObject } ?: raiz
+                    val r = errorParserJson.decodeFromJsonElement(com.avoqado.pos.loyalty.data.RespuestaDeCotizacion.serializer(), quote)
+                    // Codex rumbo A r1 #8: `priceChanges` dentro de la cotización o junto a ella.
+                    val junto = (raiz["priceChanges"] as? JsonArray)?.takeIf { quote !== raiz && r.priceChanges.isEmpty() }
+                    com.avoqado.pos.loyalty.data.ResultadoDeCotizacion.Lista(junto?.let {
+                        r.copy(priceChanges = errorParserJson.decodeFromJsonElement(kotlinx.serialization.builtins.ListSerializer(CambioDePrecio.serializer()), it))
+                    } ?: r)
+                }.getOrElse { sinRespuesta }
+            }
+            if (code !in 400..499 || code == 429 || isTransient4xx(code, contentType, ngrokError, body)) return sinRespuesta
+            return com.avoqado.pos.loyalty.data.ResultadoDeCotizacion.Rechazo(
+                mensaje = extractErrorMessage(body) ?: "No se pudo calcular el premio",
+                cambiosDePrecio = leerCambiosDePrecio(body),
+            )
+        }
+
+        /**
+         * hz:ca384958:D14 (y Codex r5 #2 de D8/D9): ¿este 4xx al crear la venta lo contestó NUESTRA API? PURA. Además de [isTransient4xx]
+         * pide `X-Correlation-ID`, que el SERVIDOR pone en CADA respuesta (`requestLogger.ts`; medido el 5-dic en local y en producción,
+         * detrás de Cloudflare y Render): un intermediario que contesta 404 con SU propio JSON no la trae. Sólo un «sí» aquí es un «no»
+         * sobre la venta; lo demás no prueba que la orden no exista (la respuesta del primer intento pudo perderse).
+         */
+        fun esRechazoDeLaApi(code: Int, contentType: String?, ngrokError: String?, correlationId: String?, body: String?): Boolean =
+            code in 400..499 && code !in SIN_MIRAR_LA_LLAVE && !isTransient4xx(code, contentType, ngrokError, body) &&
+                !correlationId.isNullOrBlank()
+
+        /**
+         * D14 (Codex r1 #1): 401 y 403 los contestan la sesión y los permisos de la ruta ANTES de que el SERVIDOR busque la venta por su
+         * llave (`createOrderWithItems`): no dicen si la orden A existe. Si le quitaron el permiso a la cajera tras una respuesta perdida
+         * y se lo devuelven, la misma llave recupera A en vez de crear B.
+         */
+        private val SIN_MIRAR_LA_LLAVE = setOf(401, 403)
+
+        /** D14 (Codex r1 #2): lo que dice la cajera si la llave ya era de una venta que alguien canceló (ver [createOrder]). */
+        const val VENTA_CANCELADA_CON_ESTA_LLAVE =
+            "Esta venta se canceló desde otro lugar mientras se guardaba. Toca «Reintentar» para guardarla otra vez."
+
+        /** D14: la orden que devolvió el SERVIDOR por la llave ya no se puede cobrar (cancelada o borrada). */
+        fun ordenYaCancelada(status: String?): Boolean = status == "CANCELLED" || status == "DELETED"
 
         /**
          * Extracts paymentId from known mobile payment response shapes.
@@ -514,7 +694,9 @@ class OrderRepository @Inject constructor(
                 // D4: `/fast` no lleva descuento ni etiqueta: con un descuento que pide aprobación, la venta crea su orden.
                 (request.items.isNotEmpty() && llevaDescuentoDeCatalogo(request) && request.descuentoDeCatalogoPideAprobacion) ||
                 // f998c8: `/fast` manda el neto, sin descuento ni motivo: con un motivo en la cuenta, la venta crea su orden (como D4).
-                (request.items.isNotEmpty() && request.discount > 0 && !request.orderDiscountReason.isNullOrBlank())
+                (request.items.isNotEmpty() && request.discount > 0 && !request.orderDiscountReason.isNullOrBlank()) ||
+                // D6: tampoco lleva el descuento de cuenta: con él la venta crea su orden y el SERVIDOR lo juzga y lo registra.
+                (request.items.isNotEmpty() && request.discount > 0 && request.descuentoDeCuentaCreaOrden)
 
         /** D2: la etiqueta del descuento del cliente sólo viaja con monto (el SERVIDOR exige `montoCents == discount`). */
         private fun llevaDescuentoDelCliente(request: CreateOrderRequest): Boolean =
@@ -547,6 +729,13 @@ class OrderRepository @Inject constructor(
             manualMethod: com.avoqado.pos.payment.domain.ManualPaymentMethod? = null,
             tenderType: com.avoqado.pos.payment.domain.TenderTypeOption? = null,
             customerId: String? = null,
+            /** Redondeo de efectivo: el ajuste de caja (con signo) y su modo. Sólo viajan con `r ≠ 0`: sin él, el cuerpo es el de hoy. */
+            cashRoundingCents: Int = 0,
+            cashRoundingMode: String? = null,
+            /** Varias cajas (hz:de3ca3e4:D1): `PRINCIPAL`, `NINGUNA` o el id de la caja del aparato al empezar. null = no viaja. */
+            cajaDelCobro: String? = null,
+            /** vc-r7 #2: la gaveta capturada al tocar, con el id del servidor. En blanco o de más de 64 no viaja (sería un 400). */
+            cashDrawerSessionId: String? = null,
         ): String = buildString {
             append("{")
             append("\"venueId\":\"$venueId\",")
@@ -567,7 +756,40 @@ class OrderRepository @Inject constructor(
             append("\"source\":\"AVOQADO_ANDROID\",")
             append("\"idempotencyKey\":\"$idempotencyKey\"")
             customerId?.trim()?.takeIf { it.isNotEmpty() }?.let { append(",\"customerId\":\"$it\"") }
+            cashDrawerSessionId?.takeIf { it.isNotBlank() && it.length <= 64 }?.let { append(",\"cashDrawerSessionId\":${JsonPrimitive(it)}") }
+            append(camposDeRedondeo(cashRoundingCents, cashRoundingMode))
+            append(campoDeLaCaja(cajaDelCobro))
             append("}")
+        }
+
+        /** `,"cajaDelCobro":"…"` si se conoce la caja del aparato; vacío si no (el cuerpo queda byte a byte como hoy). */
+        internal fun campoDeLaCaja(cajaDelCobro: String?): String =
+            cajaDelCobro?.takeIf { it.isNotBlank() }?.let { ",\"cajaDelCobro\":${JsonPrimitive(it)}" }.orEmpty()
+
+        /** `,"cashRoundingCents":8,"cashRoundingMode":"UP"` con `r ≠ 0` y modo; vacío si no (el cuerpo queda byte a byte como hoy). */
+        internal fun camposDeRedondeo(cashRoundingCents: Int, cashRoundingMode: String?): String =
+            if (cashRoundingCents == 0 || cashRoundingMode.isNullOrBlank()) ""
+            else ",\"cashRoundingCents\":$cashRoundingCents,\"cashRoundingMode\":${JsonPrimitive(cashRoundingMode)}"
+
+        /**
+         * El ajuste de caja que el SERVIDOR dice que registró (`cashRoundingCents`, entero CON signo, en `payment`, `data` o la raíz).
+         * null = no vino (servidor viejo) o no es un entero.
+         */
+        fun extractCashRoundingCentsFromResponse(responseBody: String): Int? = try {
+            val root = idExtractorJson.parseToJsonElement(responseBody).jsonObject
+            val value = root["payment"]?.jsonObject?.get("cashRoundingCents")?.jsonPrimitive
+                ?: root["data"]?.jsonObject?.get("cashRoundingCents")?.jsonPrimitive
+                ?: root["cashRoundingCents"]?.jsonPrimitive
+            value?.takeIf { !it.isString }?.content?.let { runCatching { java.math.BigDecimal(it).intValueExact() }.getOrNull() }
+        } catch (_: Exception) {
+            null
+        }
+
+        /** Se mandó un ajuste y el éxito no lo trae: no se pierde en silencio (el gerente lo ve en la conciliación). */
+        internal fun avisarSiNoSeRegistroElRedondeo(enviadoCents: Int, responseBody: String, llave: String) {
+            if (enviadoCents != 0 && extractCashRoundingCentsFromResponse(responseBody) == null) {
+                Log.w("💵", "⚠️ redondeo no registrado ($llave): se mandó $enviadoCents ¢ y el servidor no lo devolvió")
+            }
         }
 
         /**
@@ -622,10 +844,28 @@ class OrderRepository @Inject constructor(
             stampRewardId: String? = null,
             /** Cuánto descontó la caja por el premio al cobrar (centavos). Ver `stampRewardExpectedDiscount` en el servidor. */
             stampRewardExpectedDiscount: Int? = null,
+            /**
+             * Ronda 1, C3: manda el esperado `0` en vez de omitirlo. Sólo el cobro con saldo de regalo: ahí el 0 significa «la pantalla
+             * muestra el total SIN descontar el premio» y el SERVIDOR contesta el 409 con el monto real ANTES de debitar (sin él, el 422
+             * «el saldo no paga de más» se repite). Las demás rutas lo omiten como siempre.
+             */
+            stampRewardExpectedZeroExplicit: Boolean = false,
             /** Sólo la cola sin red y la reserva del efectivo: «la venta ya ocurrió», el servidor nunca la rechaza por precio. */
             isOfflineReplay: Boolean = false,
             /** Epoch ms del aparato al CAPTURAR la venta (una sola vez). Viaja sólo con [isOfflineReplay]. */
             createdAtLocal: Long? = null,
+            /**
+             * D7 (hz:ca384958:D7): el precio de cada extra que vio el cliente (`displayedModifierPrices`) en los renglones con `catalogAt`.
+             * Sólo el alta del mostrador con premio ([createOrder]), con o sin el total: el SERVIDOR respeta el precio que se vio también en
+             * el cobro siguiente de una venta ya revisada. Los demás pedidos salen byte a byte como hoy.
+             */
+            preciosDeExtras: Boolean = false,
+            /** Fase 2 (hz:ca384958:D3): la versión del premio que leyó el escaneo, SÓLO si es combo (`versionSiEsCombo`). */
+            stampRewardVersion: String? = null,
+            /** Fase 2: con un combo en efectivo, lo recibido para que el SERVIDOR no cree la venta si no alcanza (S4). */
+            stampRewardCash: EfectivoDelCombo? = null,
+            /** Fase 2: «Usar sin …» vigente, una entrada por parte dejada fuera (S5). Sólo con el importe confirmado. */
+            stampRewardSkipParts: List<com.avoqado.pos.loyalty.data.ParteQueSeSalta>? = null,
         ): String {
             return buildJsonObject {
                 put(
@@ -710,6 +950,9 @@ class OrderRepository @Inject constructor(
                                         if (displayed != null && horaDelCatalogo != null) {
                                             put("displayedUnitPrice", displayed)
                                             put("catalogAt", horaDelCatalogo)
+                                            item.modifiers.filter { it.modifierId.isNotBlank() }.distinctBy { it.modifierId }
+                                                .takeIf { preciosDeExtras && !isOfflineReplay && it.isNotEmpty() }
+                                                ?.let { extras -> put("displayedModifierPrices", buildJsonObject { extras.forEach { put(it.modifierId, it.price) } }) }
                                         }
                                         // D12: el «Ajuste de precio» (la cola sin red arma el pedido por aquí también).
                                         item.adjustedUnitPrice?.takeIf { !item.isCortesia }?.let { put("adjustedUnitPrice", it) }
@@ -721,6 +964,11 @@ class OrderRepository @Inject constructor(
                                     }
 
                                     if (promotionRef == null) {
+                                        // 🔴 D7 v16 (r17 #2): lo que valía el renglón para el cliente, sólo junto con el total que se revisa; nunca en
+                                        // la cola (esa venta ya ocurrió). El SERVIDOR rechaza la venta si valora distinto un renglón aunque la suma cuadre.
+                                        if (request.stampRewardExpectedTotal != null && !isOfflineReplay && !item.isCortesia) {
+                                            item.lineaQueVioElCliente?.let { put("displayedLineTotal", it) }
+                                        }
                                         if (item.isCortesia) {
                                             put("isCortesia", true)
                                             item.cortesiaReason?.trim()?.takeIf { it.isNotEmpty() }?.let { put("cortesiaReason", it) }
@@ -786,8 +1034,11 @@ class OrderRepository @Inject constructor(
                         put("discountId", request.descuentoDelClienteId)
                         put("montoCents", request.discount)
                     })
-                    request.autorizacionDelDescuento?.takeIf { it.isNotBlank() }?.let { put("autorizacionDelDescuento", it) }
                 }
+                // D2 y D6 (Codex r2 #2): el PIN del descuento del cliente o el del descuento de cuenta libre, siempre en el CUERPO.
+                request.autorizacionDelDescuento?.takeIf { it.isNotBlank() }?.let { put("autorizacionDelDescuento", it) }
+                // D21: el carrito que pidió ese PIN (el SERVIDOR sólo lo gasta para él). Sólo junto al PIN; si no, el cuerpo no cambia.
+                if (!request.autorizacionDelDescuento.isNullOrBlank()) request.ventaDelDescuento?.takeIf { it.isNotBlank() }?.let { put("ventaDelDescuento", it) }
                 // D4: el descuento de cuenta del catálogo. Sólo etiqueta (el SERVIDOR revisa su aprobación): el importe sigue siendo `discount`.
                 // ADITIVO: sin él el cuerpo queda byte a byte igual.
                 if (llevaDescuentoDeCatalogo(request)) put("descuentoDeCatalogoId", request.descuentoDeCatalogoId)
@@ -811,13 +1062,45 @@ class OrderRepository @Inject constructor(
                     // ignora: es el candado que impide que una caja vieja (≤ 2.19.1, que
                     // cobraba el precio completo) queme el premio.
                     put("stampRewardAware", true)
+                    // Tarjeta de sellos fase 1 (hz:ca384958:D2): «esta caja estima el premio con su PARTE» (el café, no lo más
+                    // caro). El servidor calcula igual y EXIGE lo que la caja descontó: otro monto ⇒ no aplica el premio y avisa cuánto
+                    // descuenta ahora. Sin la marca, calcula como siempre. Viaja con el id del premio, también en la venta con saldo.
+                    put("stampRewardPartsAware", true)
+                    // Fase 2 (hz:ca384958:D3): «esta caja entiende el premio combo». Sin la marca el SERVIDOR no canjea un combo
+                    // («Actualiza la app para canjear este premio»); un premio de una parte sigue igual.
+                    put("stampRewardComboAware", true)
+                    stampRewardVersion?.takeIf { it.isNotBlank() }?.let { put("stampRewardVersion", it) }
+                    stampRewardCash?.let { e ->
+                        put("stampRewardCash", buildJsonObject {
+                            put("receivedCents", e.receivedCents)
+                            put("tipCents", e.tipCents)
+                            put("roundingMode", e.roundingMode)
+                        })
+                    }
                     // Si el servidor no lo confirma igual (pasa al reconectar una venta cobrada sin red),
                     // lo deja en la bitácora en vez de dejar la cuenta debiendo en silencio.
-                    stampRewardExpectedDiscount?.takeIf { d -> d > 0 }?.let { d -> put("stampRewardExpectedDiscount", d) }
+                    stampRewardExpectedDiscount?.takeIf { d -> d > 0 || (d == 0 && stampRewardExpectedZeroExplicit) }
+                        ?.let { d ->
+                            put("stampRewardExpectedDiscount", d)
+                            // Fase 2 (S5): lo que el cliente decidió no llevarse; nunca sin el importe que la caja confirmó (r6 #9).
+                            stampRewardSkipParts?.takeIf { d > 0 && it.isNotEmpty() }?.let { partes ->
+                                put("stampRewardSkipParts", kotlinx.serialization.json.buildJsonArray {
+                                    partes.forEach { p ->
+                                        add(buildJsonObject {
+                                            p.productId?.let { put("productId", it) } ?: p.categoryId?.let { put("categoryId", it) }
+                                        })
+                                    }
+                                })
+                            }
+                        }
+                    // D7 (hz:ca384958:D7): el total que vio el cliente. Si el SERVIDOR calcula otro, no crea nada y contesta 409
+                    // `ORDER_TOTAL_CHANGED`. Nunca en la cola: esa venta ya ocurrió.
+                    request.stampRewardExpectedTotal?.takeIf { it >= 0 && !isOfflineReplay }?.let { put("stampRewardExpectedTotal", it) }
                 }
                 request.splitType?.let { put("splitType", it) }
                 request.note?.trim()?.takeIf { it.isNotEmpty() }?.let { put("note", it) }
                 request.reservationId?.takeIf { it.isNotBlank() }?.let { put("reservationId", it) }
+                request.personasDeLaCita?.takeIf { !request.reservationId.isNullOrBlank() }?.let { put("personasDeLaCita", it) }
                 if (isOfflineReplay) {
                     put("isOfflineReplay", true)
                     createdAtLocal?.let { put("createdAtLocal", it) }
@@ -845,8 +1128,14 @@ class OrderRepository @Inject constructor(
          * Cómo se lee la respuesta al crear una cuenta de «Pagar después». PURA. Un 2xx sólo es la cuenta si trae `order.id`
          * (R2-1): la página 200 de un portal no prueba nada y la fila sigue con su llave. El total va en pesos y se compara en
          * centavos; ilegible ⇒ null («importe desconocido»), nunca otra llave.
+         *
+         * hz:77672fb6:D3: un 4xx sólo es [DesenlacePagarDespues.Rechazada] si lo contestó NUESTRA API, con su `X-Correlation-ID`, como al
+         * crear la venta ([esRechazoDeLaApi]). El 404 en JSON de un intermediario no dice que la cuenta no exista (la respuesta del primer
+         * intento pudo perderse): queda pendiente con su llave y la duda. El 403 queda como hoy, con o sin marca (Codex D3 r1 #3): la fila
+         * lo resuelve preguntando por la llave (`PayLaterQueue.trasElRechazo`), y un 403 en JSON que se reintentara abriría el aviso
+         * global de permisos (`ForbiddenInterceptor`) en cada pasada.
          */
-        fun leerPagarDespues(code: Int, contentType: String?, ngrokError: String?, body: String): DesenlacePagarDespues {
+        fun leerPagarDespues(code: Int, contentType: String?, ngrokError: String?, correlationId: String?, body: String): DesenlacePagarDespues {
             if (code in 200..299) {
                 val raiz = runCatching { errorParserJson.parseToJsonElement(body) as? JsonObject }.getOrNull()
                 val orden = (raiz?.get("data") as? JsonObject) ?: (raiz?.get("order") as? JsonObject)
@@ -860,10 +1149,10 @@ class OrderRepository @Inject constructor(
             val mensaje = extractErrorMessage(body) ?: "Error al crear orden ($code)"
             if (code == 401) return DesenlacePagarDespues.SesionVencida(mensaje)
             // 5xx, una redirección que no se siguió, 408/429 o un intermediario: nada de eso dice algo de la cuenta.
-            if (code !in 400..499 || isTransient4xx(code, contentType, ngrokError, body)) {
+            if (code !in 400..499 || isTransient4xx(code, contentType, ngrokError, body) || (code != 403 && correlationId.isNullOrBlank())) {
                 return DesenlacePagarDespues.Pendiente("Error $code")
             }
-            return DesenlacePagarDespues.Rechazada(code, mensaje, leerCambiosDePrecio(body))
+            return DesenlacePagarDespues.Rechazada(code, mensaje, leerCambiosDePrecio(body), codigoDelRechazo(body))
         }
 
         /**
@@ -939,14 +1228,18 @@ class OrderRepository @Inject constructor(
          * no abre el teclado ni toma el token aquí), así que viaja a mano en `X-Permission-Override`. null = no se manda nada.
          */
         permisoDeGerente: String? = null,
+        /** Fase 2: ver [buildCreateOrderPayload]. */
+        stampRewardVersion: String? = null,
+        stampRewardCash: EfectivoDelCombo? = null,
+        stampRewardSkipParts: List<com.avoqado.pos.loyalty.data.ParteQueSeSalta>? = null,
     ): Result<CreateOrderResponse> {
-        if (capturedVenueId != null && capturedVenueId.isBlank()) return Result.failure(Exception("No venue"))
-        val venueId = capturedVenueId ?: secureStorage.venueId ?: return Result.failure(Exception("No venue selected"))
-        val token = secureStorage.accessToken ?: return Result.failure(Exception("Not authenticated"))
-        if (staffId.isBlank()) return Result.failure(Exception("No staff"))
+        if (capturedVenueId != null && capturedVenueId.isBlank()) return Result.failure(AltaSinSalir("No venue"))
+        val venueId = capturedVenueId ?: secureStorage.venueId ?: return Result.failure(AltaSinSalir("No venue selected"))
+        val token = secureStorage.accessToken ?: return Result.failure(AltaSinSalir("Not authenticated"))
+        if (staffId.isBlank()) return Result.failure(AltaSinSalir("No staff"))
 
         if (!aceptaCrearOrden(request)) {
-            return Result.failure(Exception("No hay productos válidos para crear la orden"))
+            return Result.failure(AltaSinSalir("No hay productos válidos para crear la orden"))
         }
 
         Log.d("📦", "Creating order for venue: $venueId, total: ${request.total}")
@@ -960,26 +1253,46 @@ class OrderRepository @Inject constructor(
                 externalId = externalId,
                 stampRewardId = stampRewardId,
                 stampRewardExpectedDiscount = stampRewardExpectedDiscount,
+                preciosDeExtras = stampRewardId != null && request.preciosDeExtras,
+                stampRewardVersion = stampRewardVersion,
+                stampRewardCash = stampRewardCash,
+                stampRewardSkipParts = stampRewardSkipParts,
             )
             val body = payload.toRequestBody("application/json".toMediaType())
 
             val httpRequest = Request.Builder()
                 .url("$baseUrl/mobile/venues/$venueId/orders")
                 .header("Authorization", "Bearer $token")
+                .header(com.avoqado.pos.core.data.network.RendirseRapido.LLAVE, externalId) // D9: «Reintentar» de esta venta sí sale
                 .apply { permisoDeGerente?.let { header(ForbiddenInterceptor.PERMISSION_OVERRIDE_HEADER, it) } }
                 .post(body)
                 .build()
 
-            val (responseCode, responseBody) = withContext(Dispatchers.IO) {
-                val response = moneyClient.newCall(httpRequest).execute()
-                response.code to (response.body?.string() ?: "")
+            val respuesta = withContext(Dispatchers.IO) {
+                moneyClient.newCall(httpRequest).execute().use { response ->
+                    RespuestaDeCrear(
+                        response.code, response.body?.string() ?: "", response.header("Content-Type"),
+                        response.header("ngrok-error-code"), response.header("X-Correlation-ID"),
+                    )
+                }
             }
+            val responseCode = respuesta.code
+            val responseBody = respuesta.body
 
             if (responseCode in 200..299) {
-                if (!CortesiaPersistida.confirmada(payload, responseBody)) {
-                    return Result.failure(ServerException(409, CortesiaPersistida.AVISO))
-                }
                 val orderResponse = parseCreateOrderResponse(responseBody)
+                // D14 (Codex r1 #2): el SERVIDOR devuelve la orden de esta llave aunque esté cancelada (respuesta perdida y un gerente la
+                // canceló en el panel, o el combo que falló y no soltó su llave). Esa orden no se cobra: es un «no» sobre la llave, así
+                // que el siguiente «Reintentar» estrena otra y crea la venta de nuevo. Una orden cancelada no tiene cobro que deduplicar.
+                if (ordenYaCancelada(orderResponse.data?.status)) {
+                    Log.w("📦", "⚠️ La llave ya era de una orden ${orderResponse.data?.status}: ${orderResponse.data?.id}")
+                    return Result.failure(ServerException(409, VENTA_CANCELADA_CON_ESTA_LLAVE))
+                }
+                if (!CortesiaPersistida.confirmada(payload, responseBody)) {
+                    // D14: la orden SÍ se creó (201) y no está cancelada; no es un «no» de la API. La llave se conserva: el reintento
+                    // recibe la misma orden.
+                    return Result.failure(ServerException(409, CortesiaPersistida.AVISO, rechazoDeLaApi = false))
+                }
                 Log.d("📦", "✅ Order created: ${orderResponse.data?.id}")
                 // D12: la abrió esta caja (con la sucursal de la PETICIÓN); la marca va antes de que nadie la cobre.
                 orderResponse.data?.id?.takeIf { it.isNotBlank() }?.let { cuentasAbiertasAqui?.marcar(venueId, it) }
@@ -988,7 +1301,13 @@ class OrderRepository @Inject constructor(
                 Log.e("📦", "❌ Order creation failed: $responseCode - $responseBody")
                 val message = extractErrorMessage(responseBody) ?: "Error al crear orden ($responseCode)"
                 Result.failure(
-                    ServerException(responseCode, message, leerCambiosDePrecio(responseBody), requerido = permisoRequerido(responseCode, responseBody)),
+                    ServerException(
+                        responseCode, message, leerCambiosDePrecio(responseBody), requerido = permisoRequerido(responseCode, responseBody),
+                        rechazoDeLaApi = esRechazoDeLaApi(responseCode, respuesta.contentType, respuesta.ngrokError, respuesta.correlationId, responseBody),
+                        totalCambiado = if (responseCode == 409) leerTotalCambiado(responseBody) else null,
+                        // Fase 2 (hz:ca384958:D3): `STAMP_COMBO_CASH_SHORT`, `STAMP_COMBO_ONE_PAYMENT`…
+                        codigo = codigoDelRechazo(responseBody),
+                    ),
                 )
             }
         } catch (e: Exception) {
@@ -1071,8 +1390,17 @@ class OrderRepository @Inject constructor(
         }
     }
 
-    /** Lo que contestó el servidor, tal cual (cancelar una orden, crear una de «Pagar después»). */
-    data class RespuestaCruda(val code: Int, val contentType: String?, val ngrokError: String?, val body: String)
+    /**
+     * Lo que contestó el servidor, tal cual (cancelar una orden, crear una de «Pagar después»). [correlationId] es el `X-Correlation-ID`
+     * que el SERVIDOR pone en cada respuesta (hz:77672fb6:D3): sin él, un 4xx no lo contestó nuestra API ([esRechazoDeLaApi]).
+     */
+    data class RespuestaCruda(
+        val code: Int,
+        val contentType: String?,
+        val ngrokError: String?,
+        val body: String,
+        val correlationId: String? = null,
+    )
 
 
     /**
@@ -1094,11 +1422,11 @@ class OrderRepository @Inject constructor(
         val result = try {
             val original = dao.findForVenue(venueId, key) ?: return // Unsupported/no-reservation flows keep their existing contract.
             if (original.syncStatus == "SYNCED") return
-            // Se compara contra lo que el cajero aceptó; lo que se guarda sigue siendo la captura original (evidencia Q15).
-            val contraQue = importeAceptadoCents?.let { aceptado ->
-                ConciliacionDelCobro.leerCaptura(original.q15CaptureJson, venueId, key)?.let { ConciliacionDelCobro.guardarCaptura(it.copy(amountCents = aceptado)) }
-            } ?: original.q15CaptureJson
-            ConciliacionDelCobro.evaluar(contraQue, venueId, key, channel, body)
+            // Se compara contra lo que el cajero aceptó; lo que se guarda sigue siendo la captura original (evidencia Q15). 🔴 Codex POS
+            // r3 #1: sin importe aceptado, contra la FILA FINAL (su importe y su ajuste, `actualizarApartado`), como la cola y la consulta
+            // por llave: el SERVIDOR pudo corregir el total sin `priceChanges` (un combo) y mezclar la captura con el ajuste final mentía.
+            ConciliacionDelCobro.evaluar(original.q15CaptureJson, venueId, key, channel, body, redondeoFirmadoCents = original.cashRoundingCents,
+                importeFinalCents = importeAceptadoCents ?: original.amountCents)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1182,6 +1510,13 @@ class OrderRepository @Inject constructor(
          */
         customerId: String? = null,
         capturedVenueId: String? = null,
+        /** Redondeo de efectivo: el ajuste de caja y su modo, decididos por el POS (0/null = sin). */
+        cashRoundingCents: Int = 0,
+        cashRoundingMode: String? = null,
+        /** Varias cajas: la caja del aparato al empezar el cobro (`cajaDelCobro`). null = no viaja. */
+        cajaDelCobro: String? = null,
+        /** vc-r7 #2: la gaveta capturada al tocar, ya con el id del servidor; el SERVIDOR no la cambia por la abierta al recibirlo. */
+        cashDrawerSessionId: String? = null,
     ): Result<CashPayResult> {
         if (capturedVenueId != null && capturedVenueId.isBlank()) return Result.failure(Exception("No venue"))
         val venueId = capturedVenueId ?: secureStorage.venueId ?: return Result.failure(Exception("No venue"))
@@ -1198,6 +1533,10 @@ class OrderRepository @Inject constructor(
                 manualMethod = manualMethod,
                 tenderType = tenderType,
                 customerId = customerId,
+                cashRoundingCents = cashRoundingCents,
+                cashRoundingMode = cashRoundingMode,
+                cajaDelCobro = cajaDelCobro,
+                cashDrawerSessionId = cashDrawerSessionId,
             )
 
             val request = Request.Builder()
@@ -1212,7 +1551,9 @@ class OrderRepository @Inject constructor(
 
             if (code in 200..299) {
                 try {
-                    guardarRespuestaDeCaptura(venueId, idempotencyKey, CanalDelCobro.FAST, body, importeCobradoCents = amount + tip)
+                    avisarSiNoSeRegistroElRedondeo(cashRoundingCents, body, idempotencyKey)
+                    guardarRespuestaDeCaptura(venueId, idempotencyKey, CanalDelCobro.FAST, body,
+                        importeCobradoCents = extractCashRetainedCentsFromResponse(body) ?: (amount + tip + cashRoundingCents))
                     Log.d("💵", "✅ Fast cash payment recorded: $amount cents, body: ${body.take(200)}")
                     val paymentId = extractPaymentIdFromResponse(body)
                     val accessKey = extractReceiptAccessKeyFromResponse(body)
@@ -1238,11 +1579,18 @@ class OrderRepository @Inject constructor(
                 } catch (e: Exception) {
                     // 2xx: el servidor ya lo tiene. Lo que falló es de este aparato (D2 v7, punto 7).
                     Log.e("💵", "⚠️ Fast cash payment registrado (2xx) pero no se pudo guardar aquí: ${e.message}")
-                    Result.failure(CobroRegistradoSinGuardar(e, amount + tip))
+                    Result.failure(CobroRegistradoSinGuardar(e, extractCashRetainedCentsFromResponse(body) ?: (amount + tip + cashRoundingCents)))
                 }
             } else {
                 Log.e("💵", "❌ Fast cash payment failed ($code): $body")
-                Result.failure(ServerException(code, "Error al registrar pago rápido ($code)"))
+                // hz:f32fb920:D9: el «(403)» no le dice nada a la cajera; la ventana global ya dijo el motivo y aquí va el resumen en llano.
+                val texto = when {
+                    code == 403 && com.avoqado.pos.core.data.network.RespuestaProhibida.esVentasApagadas(body) ->
+                        com.avoqado.pos.core.data.network.ErrorNotifier.VENTAS_APAGADAS
+                    code == 403 -> COBRO_RECHAZADO_SIN_PERMISO
+                    else -> "Error al registrar pago rápido ($code)"
+                }
+                Result.failure(ServerException(code, texto))
             }
         } catch (e: Exception) {
             Log.e("💵", "❌ Fast cash payment error: ${e.message}")
@@ -1302,7 +1650,36 @@ class OrderRepository @Inject constructor(
          * esto. null = servidor viejo: el cambio se calcula como siempre. Contrato acordado con Rappi 2b (21-oct).
          */
         val cashRetainedCents: Int? = null,
+        /** Redondeo de efectivo que el SERVIDOR registró (centavos con signo, `payment.cashRoundingCents`); null = no vino. */
+        val cashRoundingCents: Int? = null,
     )
+
+    /**
+     * hz:f32fb920:D1 (opción A del founder): el pago de vales en efectivo con esa llave, si el SERVIDOR lo tiene, leído como la respuesta
+     * del `/pay` ([ResultadoDeEfectivoPorLlave.pagoDeVales]). null = no lo tiene TODAVÍA, no se pudo saber (sin red, 403, 5xx) o no es
+     * nuestra API: nunca prueba que el pago no entró (un primer envío lento puede guardarse después, Codex r7 #2).
+     */
+    suspend fun pagoDeValesPorLlave(venueId: String, llave: String, orderId: String): CashPayResult? = try {
+        val url = "${ApiConstants.BASE_URL}/mobile/venues/".toHttpUrl().newBuilder()
+            .addPathSegment(venueId).addPathSegment("payments").addPathSegment("by-key").addPathSegment(llave).build()
+        val request = Request.Builder().url(url).header(ForbiddenInterceptor.BACKGROUND_HEADER, "1").get().build()
+        // Codex r8 #2, r9 y r10: la CAJERA espera esto en «Procesando pago…» sin «Cancelar». Tope de 5 s a la ESPERA: la llamada corre
+        // en su propio hilo (`execute`, cuyo error se atrapa aquí; con `enqueue` OkHttp relanza un error que no es de red en su hilo y
+        // tumba la app) y se corta aunque el autenticador esté renovando la sesión o el DNS siga colgado. Sin respuesta = null.
+        val call = client.newCall(request)
+        val resultado = kotlinx.coroutines.CompletableDeferred<String?>()
+        Dispatchers.IO.asExecutor().execute {
+            resultado.complete(runCatching { call.execute().use { if (it.isSuccessful) it.body?.string() else null } }.getOrNull())
+        }
+        // Al vencer o al cerrarse la pantalla (Codex r11), la llamada se cancela: no se queda ocupando un hilo.
+        val body = try { kotlinx.coroutines.withTimeoutOrNull(5_000) { resultado.await() } } finally { if (!resultado.isCompleted) call.cancel() }
+        body?.let { ResultadoDeEfectivoPorLlave.pagoDeVales(it, venueId, llave, orderId) }
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w("OrderRepository", "No se pudo consultar el pago por llave: ${e.message}")
+        null
+    }
 
     suspend fun recordCashPayment(
         orderId: String,
@@ -1337,10 +1714,22 @@ class OrderRepository @Inject constructor(
          */
         lineasDelTicket: String? = null,
         /**
-         * D12 (Codex r1 #4): la caja de la venta, YA con el id del servidor (`CashDrawerRepository.idDeCajaParaElServidor`). Viaja sólo
-         * con [capturaPrevia], igual que en el replay: el servidor saca de ahí el turno del efectivo ya recibido. null = no viaja.
+         * D12 (Codex r1 #4): la caja de la venta, YA con el id del servidor (`CashDrawerRepository.idDeCajaParaElServidor`). vc-r7 #2:
+         * viaja también en línea (sin [capturaPrevia]): es la gaveta capturada al tocar, y el SERVIDOR no la cambia por la que esté
+         * abierta al recibir el cobro. null = no viaja.
          */
         cashDrawerSessionId: String? = null,
+        /** Redondeo de efectivo: el ajuste de caja y su modo, decididos por el POS (0/null = sin; el cuerpo queda como hoy). */
+        cashRoundingCents: Int = 0,
+        cashRoundingMode: String? = null,
+        /**
+         * hz:52819893:D3: lo que faltaba de la cuenta (centavos, sin propina) cuando la caja la leyó para armar ESTE cobro (pago mixto
+         * de Mesas). Si otra caja abonó en medio y el importe ya no cabe, el SERVIDOR no lo recorta: contesta 409
+         * `ORDER_BALANCE_CHANGED` sin registrar nada. Nunca con [capturaPrevia] (lo ya recibido no se rechaza). null = no viaja.
+         */
+        expectedRemainingCents: Int? = null,
+        /** Varias cajas: la caja del aparato al empezar el cobro (`cajaDelCobro`). null = no viaja. */
+        cajaDelCobro: String? = null,
     ): Result<CashPayResult> {
         if (capturedVenueId != null && capturedVenueId.isBlank()) return Result.failure(Exception("No venue"))
         val venueId = capturedVenueId ?: secureStorage.venueId ?: return Result.failure(Exception("No venue"))
@@ -1367,18 +1756,22 @@ class OrderRepository @Inject constructor(
                 append("\"source\":\"AVOQADO_ANDROID\",")
                 if (capturaPrevia) append("\"isOfflineReplay\":true,")
                 // Un id inválido para el servidor no viaja (sería un 400 permanente), como `PaymentSyncService.cajaDelCobroParaElServidor`.
-                cashDrawerSessionId?.takeIf { capturaPrevia && it.isNotBlank() && it.length <= 64 }
+                cashDrawerSessionId?.takeIf { it.isNotBlank() && it.length <= 64 }
                     ?.let { append("\"cashDrawerSessionId\":${JsonPrimitive(it)},") }
                 // Un OBJETO JSON (sus textos ya vienen escapados): se pega como valor. Se vuelve a leer antes, porque un texto roto
                 // dejaría el body inválido y el cobro rebotaría por una copia que es sólo texto del ticket: sin objeto, no viaja.
                 lineasDelTicket?.let { runCatching { Json.parseToJsonElement(it) as JsonObject }.getOrNull() }
                     ?.let { append("\"lineasDelTicket\":$it,") }
+                expectedRemainingCents?.takeIf { !capturaPrevia && it >= 0 }?.let { append("\"expectedRemainingCents\":$it,") }
                 append("\"idempotencyKey\":\"$idempotencyKey\"")
+                append(camposDeRedondeo(cashRoundingCents, cashRoundingMode))
+                append(campoDeLaCaja(cajaDelCobro))
                 append("}")
             }
 
             val request = Request.Builder()
                 .url("${ApiConstants.BASE_URL}/mobile/venues/$venueId/orders/$orderId/pay")
+                .header(com.avoqado.pos.core.data.network.RendirseRapido.LLAVE, idempotencyKey) // D9: «Reintentar» de esta venta sí sale
                 .post(bodyJson.toRequestBody("application/json".toMediaType()))
                 .build()
 
@@ -1391,9 +1784,10 @@ class OrderRepository @Inject constructor(
                 // Codex r14 A5: lo que el servidor registró, una sola vez: lo usan la captura y, si lo local falla, el respaldo.
                 val cashRetained = extractCashRetainedCentsFromResponse(body)
                 val importeCobrado = importeCobradoEnEfectivo(
-                    extractRecordedAmountCentsFromResponse(body), extractRecordedTipCentsFromResponse(body), amount + tip,
+                    extractRecordedAmountCentsFromResponse(body), extractRecordedTipCentsFromResponse(body), amount + tip + cashRoundingCents,
                     cashRetainedCents = cashRetained,
                 )
+                avisarSiNoSeRegistroElRedondeo(cashRoundingCents, body, idempotencyKey)
                 try {
                     guardarRespuestaDeCaptura(
                         venueId, idempotencyKey, CanalDelCobro.ORDER, body,
@@ -1423,6 +1817,7 @@ class OrderRepository @Inject constructor(
                             recordedTipCents = recordedTip,
                             authoritativeChangeCents = authoritativeChange,
                             cashRetainedCents = cashRetained,
+                            cashRoundingCents = extractCashRoundingCentsFromResponse(body),
                         ),
                     )
                 } catch (e: kotlinx.coroutines.CancellationException) {
@@ -1599,7 +1994,12 @@ class OrderRepository @Inject constructor(
         }
 
     /** Lo que la orden debe según el SERVIDOR (`preBillBalance`) y su estado de pago, de la MISMA respuesta. */
-    data class SaldoDeLaOrden(val remainingCents: Int, val paymentStatus: String?)
+    data class SaldoDeLaOrden(
+        val remainingCents: Int,
+        val paymentStatus: String?,
+        /** Fase 2 (hz:ca384958:D3): el estado de la orden (`CANCELLED`…), para `stampReward.cobrable = false`. */
+        val status: String? = null,
+    )
 
     /**
      * D7 (dividir por producto, fase 1, 27-oct): tras cobrar con TARJETA una parte de una venta partida, la terminal no dice
@@ -1624,11 +2024,67 @@ class OrderRepository @Inject constructor(
             val order = Json.parseToJsonElement(body).jsonObject["order"]?.jsonObject ?: return null
             val saldo = order["preBillBalance"]?.jsonObject?.get("remainingBalanceCents")?.jsonPrimitive?.contentOrNull
                 ?.toDoubleOrNull()?.let { Math.round(it).toInt() } ?: return null
-            SaldoDeLaOrden(remainingCents = saldo, paymentStatus = order["paymentStatus"]?.jsonPrimitive?.contentOrNull?.uppercase())
+            SaldoDeLaOrden(
+                remainingCents = saldo,
+                paymentStatus = order["paymentStatus"]?.jsonPrimitive?.contentOrNull?.uppercase(),
+                status = order["status"]?.jsonPrimitive?.contentOrNull?.uppercase(),
+            )
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.w("💵", "Saldo de la orden $orderId sin respuesta: ${e.message}")
+            null
+        }
+    }
+
+    /**
+     * hz:62375354:D2 (Codex plan r1 #1 y #2): la revisión de la cita no puede estorbarle al cobro que viene detrás. Si falla, no
+     * declara caído al SERVIDOR (apagaría la tarjeta de regalo) ni intenta renovar la sesión (su falla la heredaría el cobro 10 s).
+     */
+    private val revisionClient: OkHttpClient by lazy {
+        client.newBuilder().authenticator(okhttp3.Authenticator.NONE)
+            .apply { interceptors().removeAll { it is com.avoqado.pos.core.data.network.ConnectivityInterceptor } }
+            .build()
+    }
+
+    /** El «no» del SERVIDOR a cobrar una cita: su texto y su código (el mismo con que rechazaría la venta). */
+    data class RechazoDeLaCita(val motivo: String, val codigo: String? = null)
+
+    /**
+     * hz:62375354:D2: ¿por qué NO se puede cobrar la cita [reservationId]? Se pregunta al abrir el cobro, antes de recibir el dinero:
+     * ya tiene su cuenta (abierta, pagada o junta con otra) o trae un anticipo en línea sin aplicar. Trae el texto del SERVIDOR.
+     *
+     * 🔴 Es sólo un aviso temprano: quien decide es crear la venta. Nunca lanza, y todo lo que no sea un «no» claro es null («sigue
+     * como siempre»): sin red, SERVIDOR viejo (404), sin permiso, error o respuesta rara. A los [esperaMs] se cancela.
+     */
+    suspend fun motivoParaNoCobrarLaCita(
+        reservationId: String,
+        esperaMs: Long = ESPERA_DE_LA_REVISION_MS,
+        /** hz:539f3754:D1: con cuántas personas se armó el carrito y cuántos lugares trae hoy; null = no se revisan las personas. */
+        personasYLugares: Pair<Int, Int>? = null,
+    ): RechazoDeLaCita? {
+        val venueId = secureStorage.venueId ?: return null
+        val token = secureStorage.accessToken ?: return null
+        return try {
+            val request = Request.Builder()
+                .url(
+                    "$baseUrl/mobile/venues/$venueId/orders/reservation-check/$reservationId" +
+                        (personasYLugares?.let { (p, l) -> "?personas=$p&lugares=$l" } ?: ""),
+                )
+                .header("Authorization", "Bearer $token")
+                .header(ForbiddenInterceptor.BACKGROUND_HEADER, "1")
+                .get()
+                .build()
+            val (code, body) = kotlinx.coroutines.withTimeoutOrNull(esperaMs) { esperarSinBloquear(revisionClient.newCall(request)) } ?: return null
+            if (code !in 200..299) return null
+            val respuesta = Json.parseToJsonElement(body).jsonObject
+            if (respuesta["chargeable"]?.jsonPrimitive?.contentOrNull != "false") return null
+            respuesta["message"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                ?.let { RechazoDeLaCita(it, codigo = respuesta["code"]?.jsonPrimitive?.contentOrNull) }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("💳", "Revisión de la cita sin respuesta: ${e.message}")
             null
         }
     }
@@ -1672,7 +2128,7 @@ class OrderRepository @Inject constructor(
                 Result.success(Unit)
             } else {
                 Log.e("📧", "❌ Email receipt failed ($code): $body")
-                Result.failure(ServerException(code, "Error al enviar recibo ($code)"))
+                Result.failure(ServerException(code, "Error al enviar el ticket ($code)"))
             }
         } catch (e: Exception) {
             Log.e("📧", "❌ Email receipt error: ${e.message}")
@@ -1719,7 +2175,7 @@ class OrderRepository @Inject constructor(
                 Result.success(Unit)
             } else {
                 Log.e("📨", "❌ WhatsApp receipt failed ($code): $body")
-                Result.failure(ServerException(code, "Error al enviar recibo ($code)"))
+                Result.failure(ServerException(code, "Error al enviar el ticket ($code)"))
             }
         } catch (e: Exception) {
             Log.e("📨", "❌ WhatsApp receipt error: ${e.message}")
@@ -1727,3 +2183,10 @@ class OrderRepository @Inject constructor(
         }
     }
 }
+
+/**
+ * Tarjeta de sellos fase 2 (hz:ca384958:D3): el efectivo de una venta con combo (`stampRewardCash`). El SERVIDOR canjea el combo y
+ * mide en la misma transacción si [receivedCents] alcanza el total con la propina y el redondeo de [roundingMode] (`OFF` · `DOWN` ·
+ * `NEAREST` · `UP`); si no, no crea la venta. 🔴 [roundingMode] es el modo del intento aunque su ajuste sea 0 (r12 #1).
+ */
+data class EfectivoDelCombo(val receivedCents: Int, val tipCents: Int, val roundingMode: String)

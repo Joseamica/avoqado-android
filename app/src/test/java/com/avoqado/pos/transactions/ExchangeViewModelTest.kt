@@ -57,6 +57,40 @@ class ExchangeViewModelTest {
         assertEquals(listOf("scan"), vm.searchProducts("750123456").map { it.id })
     }
 
+    @Test fun `la pistola con dos lecturas ensena lo de las dos y la cajera elige (no se adivina)`() {
+        val vm = vm(item())
+        catalog.value = listOf(Product("a", "A AB'1"), Product("b", "B AB-1"))
+        assertEquals(listOf("a", "b"), vm.buscarLecturas(listOf("AB'1", "AB-1")).map { it.id })
+        // Lo agotado sale (en gris en la lista); lo vendido por peso no se puede elegir en Cambio y no sale.
+        catalog.value = listOf(Product("a", "A AB'1"), Product("p", "Por kilo AB-1", soldByWeight = true))
+        assertEquals(listOf("a"), vm.buscarLecturas(listOf("AB'1", "AB-1")).map { it.id })
+        // El mismo producto por las dos lecturas sale una vez.
+        catalog.value = listOf(Product("a", "A AB'1 AB-1"))
+        assertEquals(listOf("a"), vm.buscarLecturas(listOf("AB'1", "AB-1")).map { it.id })
+        assertEquals(listOf("a"), vm.buscarLecturas(listOf("AB'1")).map { it.id })
+    }
+
+    /** hz:f28a005c:D8: la casilla enseñaba «AB'1» aunque el producto salió por «AB-1». */
+    @Test fun `la casilla ensena la lectura que encontro y sigue buscando las dos`() {
+        val vm = vm(item())
+        catalog.value = listOf(Product("b", "B AB-1"))
+        assertEquals("AB-1", vm.lecturaQueSeEnsena("AB'1", "AB-1"))
+        catalog.value = listOf(Product("a", "A AB'1"), Product("b", "B AB-1"))   // llegó el catálogo nuevo: ninguna se perdió
+        assertEquals("AB'1", vm.lecturaQueSeEnsena("AB'1", "AB-1"))
+        assertEquals(listOf("a", "b"), vm.buscarLecturas(listOf("AB'1", "AB-1")).map { it.id })
+        catalog.value = emptyList()
+        assertEquals("AB'1", vm.lecturaQueSeEnsena("AB'1", "AB-1"))
+        assertEquals("750", vm.lecturaQueSeEnsena("750", null))
+    }
+
+    /** Codex r1 #6: nuestras etiquetas imprimen primero el GTIN y «Cambio» no lo buscaba. */
+    @Test fun `la etiqueta con GTIN encuentra el producto`() {
+        catalog.value = listOf(Product("falda", "Falda M", sku = "F-1", gtin = "7501234567890"))
+        val vm = vm(item())
+        assertEquals(listOf("falda"), vm.searchProducts("7501234567890").map { it.id })
+        assertTrue(vm.searchProducts("75012345").isEmpty())
+    }
+
     @Test fun `barcode search does not distinguish upper and lower case`() {
         catalog.value = listOf(Product("scan", "Shampoo", barcode = "ABC-750"))
         val vm = vm(item())
@@ -222,7 +256,7 @@ class ExchangeViewModelTest {
         assertEquals("La clienta paga $1.25", exchangeBar(125).label)
         assertEquals("Cobrar $1.25", exchangeBar(125).action)
         assertEquals("A favor de la clienta $1.25", exchangeBar(-125).label)
-        assertEquals("Devolver $1.25", exchangeBar(-125).action)
+        assertEquals("Reembolsar $1.25", exchangeBar(-125).action)
         assertTrue(exchangeBar(-125).isPayout)
     }
 

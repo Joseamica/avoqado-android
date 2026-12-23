@@ -25,7 +25,8 @@ object RecargaSola {
 
     suspend fun atender(
         necesidad: StateFlow<Necesidad>,
-        avisos: AvisosDeVentasSubidas,
+        /** Lo que ya subió, por sucursal: un contador de [AvisosDeVentasSubidas]. */
+        avisos: StateFlow<Map<String, Long>>,
         conRed: StateFlow<Boolean>,
         /** Lo que hace cambiar [ocupada] o [puedeSola] (cargas en curso, búsqueda, selector, páginas): despierta la vuelta. */
         otras: Flow<Any?>,
@@ -38,7 +39,7 @@ object RecargaSola {
         // Lo que cambia sólo DESPIERTA la vuelta; lo que se decide se lee en vivo. Una foto de `combine` puede venir atrasada:
         // tras una carga, el «cargando» que vio a medio camino la despertaba antes de que llegara lo que dejó la carga, y con
         // esa foto vieja volvía a pedir (pruebas N3 y r4-2).
-        val despertador = combine(necesidad, avisos.porSucursal, conRed, otras) { n, a, r, o -> listOf(n, a, r, o) }.stateIn(this)
+        val despertador = combine(necesidad, avisos, conRed, otras) { n, a, r, o -> listOf(n, a, r, o) }.stateIn(this)
         var primerAvisoPendienteEn: Long? = null
         var avisosVistos = Long.MIN_VALUE
         var avisosCambiaronEn = 0L
@@ -46,7 +47,7 @@ object RecargaSola {
             val visto = despertador.value
             val ahora = reloj.ahora()
             val suc = sucursal()
-            val cuenta = suc?.let { avisos.de(it) } ?: 0L
+            val cuenta = suc?.let { avisos.value[it] } ?: 0L
             if (cuenta != avisosVistos) {
                 avisosVistos = cuenta
                 avisosCambiaronEn = ahora

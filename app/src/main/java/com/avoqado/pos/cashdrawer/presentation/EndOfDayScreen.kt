@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ConfirmationNumber
 import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.material.icons.filled.Receipt
 import androidx.compose.material.icons.filled.Schedule
@@ -40,6 +41,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.avoqado.pos.cashdrawer.data.EndOfDaySummary
+import com.avoqado.pos.cashdrawer.data.ValesSinCobrar
 import com.avoqado.pos.designsystem.components.CircleBackButton
 import com.avoqado.pos.designsystem.components.AvoqadoBrandLoader
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
@@ -57,7 +59,7 @@ internal fun tenderLabel(method: String): String = when (method) {
     "CASH" -> "Efectivo"
     "CREDIT_CARD" -> "Tarjeta de crédito"
     "DEBIT_CARD" -> "Tarjeta de débito"
-    "DIGITAL_WALLET" -> "Billetera digital"
+    "DIGITAL_WALLET" -> "Cartera digital"
     "BANK_TRANSFER" -> "Transferencia"
     else -> "Otros"
 }
@@ -94,6 +96,7 @@ fun EndOfDayScreen(
 ) {
     val summary by viewModel.endOfDay.collectAsState()
     val isLoading by viewModel.isLoadingEndOfDay.collectAsState()
+    val cierreLocal by viewModel.cierreLocal.collectAsState()
 
     LaunchedEffect(Unit) { viewModel.loadEndOfDay() }
 
@@ -110,12 +113,22 @@ fun EndOfDayScreen(
         ) {
             CircleBackButton(onClick = onDismiss)
             Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.md))
-            Text(
-                text = "Cierre del día",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
+            Column {
+                Text(
+                    text = "Cierre del día",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                // hz:117e7d39:D12: de qué día es (a la 1:30 a. m. todavía es el de anoche).
+                summary?.from?.let { textoDelDiaDelCierre(it) }?.let {
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
@@ -129,6 +142,31 @@ fun EndOfDayScreen(
         }
 
         val s = summary
+        val local = cierreLocal
+        if (s == null && local != null) {
+            // Varias cajas (Task 17): sin red, lo que este aparato sí sabe (su caja), con su aviso. Lo demás llega al reconectar.
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(AvoqadoTheme.spacing.lg),
+            ) {
+                Text(
+                    text = CierreDelDiaPorCaja.AVISO_SIN_RED,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
+                ReportSectionTitle(text = "Cajas")
+                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+                TablaDeCajas(CierreDelDiaPorCaja.tablaLocal(local))
+                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
+                Button(onClick = { viewModel.loadEndOfDay() }) {
+                    Text("Reintentar")
+                }
+            }
+            return
+        }
         if (s == null) {
             // El cierre del día se arma en el server (necesita TODAS las ventas del
             // día, no sólo las de este POS), así que sin conexión no hay nada que
@@ -171,6 +209,19 @@ fun EndOfDayScreen(
             StatusBanner(s)
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
 
+            // Varias cajas (Task 17, decisión 15): una fila por caja, «Sin caja» y «Total». Con un SERVIDOR viejo no sale.
+            CierreDelDiaPorCaja.tabla(s, viewModel.puedeVerEsperado)?.takeIf { it.isNotEmpty() }?.let { filas ->
+                ReportSectionTitle(text = "Cajas")
+                Text(
+                    text = CierreDelDiaPorCaja.encabezado(s.from),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+                TablaDeCajas(filas)
+                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
+            }
+
             // Conteo ciego: con una caja abierta, el efectivo del día (o el total menos las
             // tarjetas, o el promedio × transacciones) es el esperado de esa caja. Mismo
             // candado que el corte parcial (`cash-drawer:view-expected`).
@@ -189,12 +240,16 @@ fun EndOfDayScreen(
             ReportRow(label = "Transacciones", value = "${s.sales.transactionCount}")
             if (!ciego) ReportRow(label = "Ticket promedio", value = money(s.sales.averageTicketCents))
             ReportRow(label = "Propinas", value = money(s.sales.tipsCents))
+            // Redondeo de efectivo: aparte de las ventas (que siguen exactas); el SERVIDOR sólo lo manda con el permiso de ver el esperado.
+            s.redondeoCents?.takeIf { !ciego }?.let {
+                ReportRow(label = "Redondeo de efectivo", value = com.avoqado.pos.payment.domain.importeDeRedondeo(it))
+            }
 
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
-            ReportSectionTitle(text = "Desglose por método de pago")
+            ReportSectionTitle(text = "Desglose por forma de pago")
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
             if (s.sales.tenders.isEmpty()) {
-                ReportRow(label = "Sin ventas hoy", value = money(0))
+                ReportRow(label = etiquetaSinDesglose(s.sales.transactionCount), value = money(0))
             } else {
                 s.sales.tenders.forEach { t ->
                     ReportRow(
@@ -216,16 +271,32 @@ fun EndOfDayScreen(
                 detail = if (s.openChecks.count > 0) "Cóbralas o anúlalas antes de cerrar" else null,
                 onClick = checklistOnClick(ok = s.openChecks.count == 0, destino = onVerCuentasAbiertas),
             )
-            ChecklistItem(
-                icon = Icons.Filled.PointOfSale,
-                ok = s.openDrawers.isEmpty(),
-                okText = "Sin cajas abiertas",
-                warnText = Plurales.contar(s.openDrawers.size, "caja sin cerrar", "cajas sin cerrar"),
-                detail = s.openDrawers.joinToString("\n") {
-                    "${it.openedByName} · abierta ${hhmm(it.openedAt)} · inicial ${money(it.startingAmountCents)}"
-                }.ifEmpty { null },
-                onClick = checklistOnClick(ok = s.openDrawers.isEmpty(), destino = onIrACaja),
-            )
+            val avisoDeCajas = CierreDelDiaPorCaja.avisoDeCajasSinCerrar(s)
+            if (CierreDelDiaPorCaja.hablaDeCajas(s)) {
+                // Varias cajas: una caja abierta AVISA (amarillo, lleva a «Caja») pero no frena el día; no hay interruptor para obligar.
+                ChecklistItem(
+                    icon = Icons.Filled.PointOfSale,
+                    ok = avisoDeCajas == null,
+                    okText = "Sin cajas abiertas",
+                    warnText = avisoDeCajas.orEmpty(),
+                    detail = s.openDrawers.joinToString("\n") {
+                        (it.cajaNombre?.let { n -> "$n · " } ?: "") +
+                            "${it.openedByName} · abierta ${hhmm(it.openedAt)} · inicial ${money(it.startingAmountCents)}"
+                    }.ifEmpty { null },
+                    onClick = checklistOnClick(ok = avisoDeCajas == null, destino = onIrACaja),
+                )
+            } else {
+                ChecklistItem(
+                    icon = Icons.Filled.PointOfSale,
+                    ok = s.openDrawers.isEmpty(),
+                    okText = "Sin cajas abiertas",
+                    warnText = Plurales.contar(s.openDrawers.size, "caja sin cerrar", "cajas sin cerrar"),
+                    detail = s.openDrawers.joinToString("\n") {
+                        "${it.openedByName} · abierta ${hhmm(it.openedAt)} · inicial ${money(it.startingAmountCents)}"
+                    }.ifEmpty { null },
+                    onClick = checklistOnClick(ok = s.openDrawers.isEmpty(), destino = onIrACaja),
+                )
+            }
             ChecklistItem(
                 icon = Icons.Filled.Schedule,
                 ok = s.clockedInStaff.isEmpty(),
@@ -236,15 +307,88 @@ fun EndOfDayScreen(
                 }.ifEmpty { null },
                 onClick = checklistOnClick(ok = s.clockedInStaff.isEmpty(), destino = onIrAChecador),
             )
+            // Vales por área emitidos hoy que nadie cobró (hz:ddfcd1d0:D2). Sólo en negocios con vales (el servidor manda el
+            // campo). Avisa, no bloquea, y no navega: no hay pantalla donde «resolverlo»; se resuelve yendo al área.
+            s.unpaidAreaTickets?.let { vales ->
+                ChecklistItem(
+                    icon = Icons.Filled.ConfirmationNumber,
+                    ok = ValesSinCobrar.resuelto(vales),
+                    okText = ValesSinCobrar.TEXTO_RESUELTO,
+                    warnText = ValesSinCobrar.aviso(vales),
+                    detail = ValesSinCobrar.detalle(vales),
+                )
+            }
 
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
         }
     }
 }
 
+/** La tabla «Debe haber · Contado · Diferencia» del «Cierre del día» (las filas ya vienen en texto de [CierreDelDiaPorCaja]). */
+@Composable
+private fun TablaDeCajas(filas: List<FilaDelCierre>) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        FilaDeLaTabla(
+            caja = "",
+            columnas = listOf(CierreDelDiaPorCaja.DEBE_HABER, CierreDelDiaPorCaja.CONTADO, CierreDelDiaPorCaja.DIFERENCIA),
+            encabezado = true,
+        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        filas.forEach { f ->
+            if (f.esTotal) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            FilaDeLaTabla(
+                caja = f.caja,
+                columnas = listOf(f.debeHaber, f.contado, f.diferencia),
+                negrita = f.esTotal,
+                detalle = f.esDetalle,
+            )
+        }
+    }
+}
+
+@Composable
+private fun FilaDeLaTabla(
+    caja: String,
+    columnas: List<String>,
+    encabezado: Boolean = false,
+    negrita: Boolean = false,
+    detalle: Boolean = false,
+) {
+    val estilo = if (encabezado) MaterialTheme.typography.labelSmall else MaterialTheme.typography.bodySmall
+    val color = if (encabezado || detalle) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
+    val peso = if (negrita) FontWeight.SemiBold else FontWeight.Normal
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = AvoqadoTheme.spacing.xs),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = caja,
+            style = estilo,
+            color = color,
+            fontWeight = peso,
+            modifier = Modifier
+                .weight(1.4f)
+                .padding(start = if (detalle) AvoqadoTheme.spacing.md else 0.dp),
+        )
+        columnas.forEach { c ->
+            Text(
+                text = c,
+                style = estilo,
+                color = if (c == CierreDelDiaPorCaja.SE_REVELA) MaterialTheme.colorScheme.onSurfaceVariant else color,
+                fontWeight = peso,
+                textAlign = TextAlign.End,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
 @Composable
 private fun StatusBanner(s: EndOfDaySummary) {
-    val ok = s.readyToClose
+    // Varias cajas: `listoParaCerrar` (una caja abierta avisa, no frena) si vino; si no, `readyToClose` como hoy.
+    val ok = CierreDelDiaPorCaja.listoParaCerrar(s)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -269,7 +413,7 @@ private fun StatusBanner(s: EndOfDaySummary) {
             )
             Text(
                 text = if (ok) {
-                    "No hay cuentas ni cajas abiertas."
+                    ValesSinCobrar.letreroDeListo(s.unpaidAreaTickets)
                 } else {
                     "Revisa la lista de abajo antes de cerrar el día."
                 },
@@ -328,3 +472,24 @@ private fun ChecklistItem(
         }
     }
 }
+
+/**
+ * hz:117e7d39:D12: el día del cierre, desde el `from` del SERVIDOR: «Viernes 4 de diciembre · de 4:00 a. m. a 4:00 a. m.». Si el
+ * SERVIDOR todavía corta a medianoche (no conoce la marca), sólo la fecha. `null` si no se puede leer.
+ */
+internal fun textoDelDiaDelCierre(from: String, zona: String? = null): String? {
+    val inicio = runCatching { java.time.Instant.parse(from) }.getOrNull() ?: return null
+    val local = com.avoqado.pos.core.util.VenueTimeZone.at(inicio, zona)
+    val fecha = local.format(java.time.format.DateTimeFormatter.ofPattern("EEEE d 'de' MMMM", java.util.Locale("es", "MX")))
+        .replaceFirstChar { it.titlecase(java.util.Locale("es", "MX")) }
+    val esDiaDeNegocio = local.hour == com.avoqado.pos.core.util.DiaDeNegocio.HORA_DE_CORTE && local.minute == 0
+    return if (esDiaDeNegocio) "$fecha · de 4:00 a. m. a 4:00 a. m." else fecha
+}
+
+/**
+ * El renglón del desglose cuando ningún método quedó con saldo (Codex D12 r1 #3 y r2 #3): «Sin ventas hoy» sólo si de verdad no
+ * hubo cobros. Si los hubo y suman cero, puede ser una venta con su devolución o una cortesía cerrada con un cobro de $0: se
+ * nombran las dos.
+ */
+internal fun etiquetaSinDesglose(transacciones: Int): String =
+    if (transacciones == 0) "Sin ventas hoy" else "Sin importe (cortesías o reembolsos)"

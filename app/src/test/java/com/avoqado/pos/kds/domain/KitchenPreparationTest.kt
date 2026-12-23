@@ -85,4 +85,20 @@ class KitchenPreparationTest {
         assertFalse(PreparationCounts(PENDING = -1, READY = 2).validFor(1))
         assertTrue(PreparationCounts.initial(1, false).validFor(1))
     }
+
+    // hz:6ee38407:D2 regla E: lo que contesta «Terminar comanda» se une por id a las filas conocidas, sólo si es más nuevo.
+    @Test fun `D2 las filas devueltas se unen por id conservando folio y estacion y solo si su revision es mas nueva`() {
+        val postre = PreparationLine("a", orderId = "o", externalId = "ext-a", sourceKey = "round:r:st", stationId = "st",
+            productName = "Postre", quantity = 2, preparation = PreparationCounts(HELD = 2), preparationRevision = 3)
+        val cafe = postre.copy(id = "b", externalId = "ext-b", productName = "Café", preparation = PreparationCounts(PENDING = 2), preparationRevision = 7)
+        val anulado = postre.copy(id = "c", externalId = "ext-c", preparationRevision = 1)
+        val unidas = unirDevueltas(listOf(postre, cafe, anulado), listOf(
+            PreparationLineaDelServidor("a", PreparationCounts(READY = 2), 4),
+            PreparationLineaDelServidor("b", PreparationCounts(READY = 2), 7), // la misma revisión: nada nuevo
+            PreparationLineaDelServidor("c", PreparationCounts(READY = 5), 2), // conteo que no cuadra con la cantidad
+            PreparationLineaDelServidor("z", PreparationCounts(READY = 1), 9), // fila que esta tablet no conoce
+        ))
+        assertEquals(listOf(postre.copy(preparation = PreparationCounts(READY = 2), preparationRevision = 4)), unidas)
+        assertEquals("round:r:st", unidas.single().sourceKey); assertEquals("ext-a", unidas.single().externalId)
+    }
 }

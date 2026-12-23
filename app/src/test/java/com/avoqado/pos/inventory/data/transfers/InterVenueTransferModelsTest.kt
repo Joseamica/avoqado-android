@@ -127,4 +127,87 @@ class InterVenueTransferModelsTest {
         assertEquals("Recibido", TransferStatus.label(TransferStatus.COMPLETED))
         assertEquals("Recibido con diferencias", TransferStatus.label(TransferStatus.COMPLETED_WITH_VARIANCE))
     }
+
+    // MARK: - Permiso por acción (hz:def4cf7a:D2): cada botón pide el MISMO permiso que su ruta del SERVIDOR
+
+    @Test
+    fun `cada accion pide el permiso de su ruta y cancelar depende del lado`() {
+        assertEquals("inventory-transfers:approve", transferActionPermission(TransferAction.APPROVE, isSource = true))
+        assertEquals("inventory-transfers:approve", transferActionPermission(TransferAction.REJECT, isSource = true))
+        assertEquals("inventory-transfers:dispatch", transferActionPermission(TransferAction.DISPATCH, isSource = true))
+        assertEquals("inventory-transfers:receive", transferActionPermission(TransferAction.RECEIVE, isSource = false))
+        assertEquals("inventory-transfers:approve", transferActionPermission(TransferAction.CANCEL, isSource = true))
+        assertEquals("inventory-transfers:request", transferActionPermission(TransferAction.CANCEL, isSource = false))
+    }
+
+    @Test
+    fun `el destino que puede pedir pero no aprobar ve Cancelar`() {
+        val actions = allowedTransferActions(TransferStatus.REQUESTED, isSource = false, isDestination = true) {
+            it == "inventory-transfers:request"
+        }
+        assertEquals(setOf(TransferAction.CANCEL), actions)
+    }
+
+    @Test
+    fun `el origen que sólo aprueba no ve Despachar, y el que sólo despacha no ve Aprobar ni Cancelar`() {
+        val soloAprueba = allowedTransferActions(TransferStatus.APPROVED, isSource = true, isDestination = false) {
+            it == "inventory-transfers:approve"
+        }
+        assertEquals(setOf(TransferAction.CANCEL), soloAprueba)
+
+        val soloDespacha = allowedTransferActions(TransferStatus.APPROVED, isSource = true, isDestination = false) {
+            it == "inventory-transfers:dispatch"
+        }
+        assertEquals(setOf(TransferAction.DISPATCH), soloDespacha)
+    }
+
+    @Test
+    fun `el destino que sólo recibe ve Recibir`() {
+        val actions = allowedTransferActions(TransferStatus.IN_TRANSIT, isSource = false, isDestination = true) {
+            it == "inventory-transfers:receive"
+        }
+        assertEquals(setOf(TransferAction.RECEIVE), actions)
+    }
+
+    // MARK: - Lo que falta por recibir (hz:385fe583:D3)
+
+    private fun detalleConDiferencias(lineas: String): InterVenueTransferDetail = json.decodeFromString(
+        """
+        {"id":"t1","number":"T-1","mode":"PULL","status":"PARTIALLY_RECEIVED",
+         "sourceVenueId":"a","destinationVenueId":"b",
+         "sourceVenue":{"id":"a","name":"CEDIS"},"destinationVenue":{"id":"b","name":"Tienda"},
+         "items":[{"id":"i1","quantityRequested":"5","quantityDispatched":"3","quantityReceived":"1",
+                   "quantityVarianceResolved":"0",
+                   "sourceRawMaterial":{"id":"s","name":"Harina"},"destinationRawMaterial":{"id":"d","name":"Harina"}}],
+         "varianceResolutions":[{"id":"r1","lines":[$lineas]}]}
+        """.trimIndent(),
+    )
+
+    @Test
+    fun `lo que el panel ya cerró como perdido en el camino no se propone para recibir`() {
+        // Enviado 3, recibido 1, el panel cerró 1 kg perdido: sólo queda 1 por recibir (el servidor rechaza 2).
+        val d = detalleConDiferencias("""{"itemId":"i1","quantity":"1","reason":"LOST_IN_TRANSIT"}""")
+        assertEquals(1.0, pendienteDeRecibir(d, d.items.single()), 0.0)
+    }
+
+    @Test
+    fun `lo no despachado cerrado en el panel no baja lo que falta por recibir`() {
+        // Pidió 5, salieron 3: cerrar los 2 que nunca salieron no toca los 2 que vienen en camino.
+        val d = detalleConDiferencias(
+            """{"itemId":"i1","quantity":"2","reason":"NOT_DISPATCHED"},{"itemId":"otro","quantity":"1","reason":"DAMAGED"}""",
+        )
+        assertEquals(2.0, pendienteDeRecibir(d, d.items.single()), 0.0)
+    }
+
+    @Test
+    fun `un servidor que no manda las diferencias propone lo de siempre`() {
+        val d = json.decodeFromString<InterVenueTransferDetail>(
+            """{"id":"t1","number":"T-1","mode":"PULL","status":"IN_TRANSIT","sourceVenueId":"a","destinationVenueId":"b",
+               "sourceVenue":{"id":"a","name":"A"},"destinationVenue":{"id":"b","name":"B"},
+               "items":[{"id":"i1","quantityRequested":"3","quantityDispatched":"3","quantityReceived":"0.1",
+                         "sourceRawMaterial":{"id":"s","name":"X"},"destinationRawMaterial":{"id":"d","name":"X"}}]}""",
+        )
+        // Redondeado como se propone: 3 − 0.1 no es «2.9000000000000004».
+        assertEquals(2.9, pendienteDeRecibir(d, d.items.single()), 0.0)
+    }
 }

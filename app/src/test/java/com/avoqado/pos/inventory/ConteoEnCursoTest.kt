@@ -171,8 +171,8 @@ class ConteoEnCursoTest {
 
     @Test
     fun `textos - espejo exacto de iOS`() {
-        assertEquals("Todavía no has contado ningún artículo.", ConteoEnCurso.descripcionSalir(0, 138))
-        assertEquals("Llevas 12 de 138 artículos contados. Si guardas el avance, puedes continuar después desde este aparato.", ConteoEnCurso.descripcionSalir(12, 138))
+        assertEquals("Todavía no has contado nada.", ConteoEnCurso.descripcionSalir(0, 138))
+        assertEquals("Llevas 12 de 138 renglones contados. Si guardas el avance, puedes continuar después desde este aparato.", ConteoEnCurso.descripcionSalir(12, 138))
         assertEquals("Sin conexión — 12 líneas guardadas en este aparato", ConteoEnCurso.avisoSinRed(12))
         assertEquals("Sin conexión — 1 línea guardada en este aparato", ConteoEnCurso.avisoSinRed(1))
         assertEquals("12 líneas guardadas en este aparato sin subir", ConteoEnCurso.avisoPendienteDeSubir(12))
@@ -219,8 +219,8 @@ class ConteoEnCursoTest {
         assertEquals(ConteoEnCurso.CAMBIASTE_DE_SUCURSAL, ConteoEnCurso.cambiasteDeSucursal("  "))
         // Singular y plural cambian TRES palabras (artículo/artículos, entró/entraron,
         // cuenta/cuentan): no basta con una "s" pegada al final.
-        assertEquals("1 artículo no entró al conteo: no se cuenta en inventario", ConteoEnCurso.lineasNoIncluidas(1))
-        assertEquals("3 artículos no entraron al conteo: no se cuentan en inventario", ConteoEnCurso.lineasNoIncluidas(3))
+        assertEquals("1 renglón no entró al conteo: no se cuenta en inventario", ConteoEnCurso.lineasNoIncluidas(1))
+        assertEquals("3 renglones no entraron al conteo: no se cuentan en inventario", ConteoEnCurso.lineasNoIncluidas(3))
     }
 
     @Test
@@ -266,8 +266,8 @@ class ConteoEnCursoTest {
         val enProgreso = StockCount(id = "c1", status = "IN_PROGRESS", itemCount = 138, summary = StockCountSummary(itemCount = 138, countedCount = 12))
         assertEquals("En progreso · 12 de 138 contados", ConteoEnCurso.lineaDeEstado(enProgreso))
         val viejo = StockCount(id = "c2", status = "IN_PROGRESS", itemCount = 5)
-        assertEquals("En progreso - 5 artículos", ConteoEnCurso.lineaDeEstado(viejo))
+        assertEquals("En progreso - 5 renglones", ConteoEnCurso.lineaDeEstado(viejo))
         val completo = StockCount(id = "c3", status = "COMPLETED", itemCount = 5, summary = StockCountSummary(itemCount = 5, countedCount = 5))
-        assertEquals("Completado - 5 artículos", ConteoEnCurso.lineaDeEstado(completo))
+        assertEquals("Completado - 5 renglones", ConteoEnCurso.lineaDeEstado(completo))
     }
 }

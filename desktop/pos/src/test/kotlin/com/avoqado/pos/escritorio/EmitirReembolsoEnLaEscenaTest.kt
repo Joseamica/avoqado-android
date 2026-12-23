@@ -2,6 +2,8 @@ package com.avoqado.pos.escritorio
 
 import android.view.View
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalConfiguration
@@ -48,6 +50,7 @@ import com.avoqado.pos.transactions.data.RefundRepository
 import com.avoqado.pos.transactions.data.model.StoreCreditOption
 import com.avoqado.pos.transactions.data.model.Transaction
 import com.avoqado.pos.transactions.data.model.TransactionItem
+import com.avoqado.pos.transactions.presentation.BorradorDelReembolso
 import com.avoqado.pos.transactions.presentation.ConexionDeDevolucionViewModel
 import com.avoqado.pos.transactions.presentation.IssueRefundSheet
 import com.avoqado.pos.transactions.presentation.SaldoAFavorDelReembolsoViewModel
@@ -105,9 +108,16 @@ class EmitirReembolsoEnLaEscenaTest {
     )
 
     private lateinit var saldo: SaldoAFavorDelReembolsoViewModel
+    private lateinit var almacenDeLaPrueba: SecureStorage
 
     /** A 1 la escena mide en dp lo que mide en px; a 2, la mitad. Cambiarla es como arrastrar la ventana de WINDOWS: no monta nada de nuevo. */
     private val densidad = mutableFloatStateOf(1f)
+
+    /**
+     * Subirlo vuelve a montar la hoja desde cero, como pasa en WINDOWS al achicar la ventana bajo 600 dp: el POS cambia del acomodo
+     * de tablet al de teléfono (`AvoqadoNavGraph`) y la hoja nace otra vez (D12, hz:b0c28cec:D12).
+     */
+    private val montaje = mutableIntStateOf(0)
 
     /** El tamaño de letra del sistema. */
     private val letra = mutableFloatStateOf(1f)
@@ -124,10 +134,12 @@ class EmitirReembolsoEnLaEscenaTest {
     ) = runDesktopComposeUiTest(ancho, alto) {
         val inyector = Escritorio.inyector
         val almacen = inyector.getInstance(SecureStorage::class.java)
+        almacenDeLaPrueba = almacen
         if (saldoDisponible) almacen.storeCreditAvailable = true
         if (soloSaldo) almacen.storeCreditOnly = true
         val conexion = Escritorio.crearViewModel(ConexionDeDevolucionViewModel::class.java, SavedStateHandle())
         saldo = Escritorio.crearViewModel(SaldoAFavorDelReembolsoViewModel::class.java, SavedStateHandle())
+        BorradorDelReembolso.olvidar("${operacion.id}|${almacen.userId}")  // cada prueba abre la hoja por primera vez
         setContent {
             CompositionLocalProvider(
                 LocalContext provides Escritorio.contexto,
@@ -136,7 +148,7 @@ class EmitirReembolsoEnLaEscenaTest {
                 LocalEsEscritorio provides true,
                 LocalDensity provides Density(densidad.floatValue, letra.floatValue),
             ) {
-                AvoqadoTheme(darkTheme = false) {
+                AvoqadoTheme(darkTheme = false) { key(montaje.intValue) {
                     IssueRefundSheet(
                         transaction = operacion,
                         maxRefundable = operacion.remainingRefundable,
@@ -152,7 +164,7 @@ class EmitirReembolsoEnLaEscenaTest {
                         conexion = conexion,
                         saldo = saldo,
                     )
-                }
+                } }
             }
         }
         waitForIdle()
@@ -211,8 +223,8 @@ class EmitirReembolsoEnLaEscenaTest {
 
     @Test fun `la tablet de 8 7 acostada va en dos columnas y con 8 articulos Reembolsar queda a la vista`() = pantalla(1007, 601) {
         val mitad = 1007.dp / 2
-        aLaIzquierda(mitad, "Reembolsar artículos", "Reembolsos por importe", "Artículo 1")
-        aLaDerecha(mitad, "Devolver con", "Motivo del reembolso", "Importe a reembolsar", "Cancelar", "Reembolsar")
+        aLaIzquierda(mitad, "Reembolsar productos", "Reembolsos por importe", "Artículo 1")
+        aLaDerecha(mitad, "Reembolsar con", "Motivo del reembolso", "Importe a reembolsar", "Cancelar", "Reembolsar")
         aLaVista("Motivo del reembolso", "Importe a reembolsar", "Cancelar", "Reembolsar")
         assertEquals(bordes("Efectivo de la caja").top, bordes("Transferencia").top, "con dos medios caben en un renglón")
 
@@ -252,14 +264,14 @@ class EmitirReembolsoEnLaEscenaTest {
 
     @Test fun `con el teclado abierto siguen las dos columnas y Reembolsar se alcanza deslizando la derecha`() = pantalla(1007, 400) {
         val mitad = 1007.dp / 2
-        aLaIzquierda(mitad, "Reembolsar artículos")
+        aLaIzquierda(mitad, "Reembolsar productos")
         aLaDerecha(mitad, "Motivo del reembolso", "Reembolsar")
         assertTrue(bordes("Reembolsar").bottom > 400.dp, "montaje: sin deslizar, el botón no cabe: ${bordes("Reembolsar")}")
 
-        val laIzquierda = bordes("Reembolsar artículos")
+        val laIzquierda = bordes("Reembolsar productos")
         deslizar(750.dp, 380.dp, 80.dp)
         aLaVista("Reembolsar")
-        assertEquals(laIzquierda, bordes("Reembolsar artículos"), "la izquierda se movió con la derecha")
+        assertEquals(laIzquierda, bordes("Reembolsar productos"), "la izquierda se movió con la derecha")
     }
 
     /** Prueba el camino completo en la pantalla real: lo que enciende el botón sigue siendo lo mismo, aunque cambie de lugar. */
@@ -269,6 +281,37 @@ class EmitirReembolsoEnLaEscenaTest {
         waitForIdle()
         onNodeWithText("Productos devueltos").performClick()
         waitForIdle()
+    }
+
+    @Test fun `P1 si la hoja se vuelve a montar, lo elegido sigue - articulo, motivo y lo que dice el boton`() = pantalla(1007, 601) {
+        escogerArticuloYMotivo()
+        val antes = nodo("Reembolsar").fetchSemanticsNode().config[SemanticsProperties.Text].joinToString()
+        montaje.intValue++
+        waitForIdle()
+        aLaVista("Productos devueltos")
+        nodo("Reembolsar").assertIsEnabled()
+        assertEquals(antes, nodo("Reembolsar").fetchSemanticsNode().config[SemanticsProperties.Text].joinToString())
+    }
+
+    @Test fun `P1 otra persona que abre la misma venta empieza de cero`() = pantalla(1007, 601) {
+        escogerArticuloYMotivo()
+        val antes = almacenDeLaPrueba.userId
+        try {
+            almacenDeLaPrueba.userId = "otra-persona-" + System.nanoTime()
+            montaje.intValue++
+            waitForIdle()
+            aLaVista("Selecciona un motivo")
+            nodo("Reembolsar").assertIsNotEnabled()
+        } finally { almacenDeLaPrueba.userId = antes }
+    }
+
+    @Test fun `P1 al volver a montarse no regresa a Reembolsar articulos si estaba en Por importe`() = pantalla(1007, 601) {
+        onNodeWithText("Reembolsos por importe").performClick()
+        onNode(hasSetTextAction()).performTextInput("12.50")
+        waitForIdle()
+        montaje.intValue++
+        waitForIdle()
+        onNodeWithText("Reembolsar $12.50").assertExists()
     }
 
     @Test fun `en dos columnas escoger articulo y motivo enciende Reembolsar`() = pantalla(1007, 601) {
@@ -374,8 +417,8 @@ class EmitirReembolsoEnLaEscenaTest {
     @Test fun `el aviso de la terminal va a la izquierda y lo que no devuelve junto al boton`() = pantalla(1007, 601, ventaEnTerminal) {
         val mitad = 1007.dp / 2
         aLaIzquierda(mitad, "Este cobro fue con tarjeta", "Abrir en la terminal")
-        aLaDerecha(mitad, "Esto no devuelve el dinero a la tarjeta: eso se hace en la terminal.", "Reembolsar")
-        aLaVista("Abrir en la terminal", "Esto no devuelve el dinero a la tarjeta: eso se hace en la terminal.")
+        aLaDerecha(mitad, "Esto no reembolsa el dinero a la tarjeta: eso se hace en la terminal.", "Reembolsar")
+        aLaVista("Abrir en la terminal", "Esto no reembolsa el dinero a la tarjeta: eso se hace en la terminal.")
         assertTrue(bordes("Abrir en la terminal").left > bordes("Este cobro fue con tarjeta").left, "con 503 dp de columna van en un renglón")
     }
 
@@ -427,7 +470,7 @@ class EmitirReembolsoEnLaEscenaTest {
     // MARK: - Una columna: lo mismo de antes
 
     @Test fun `la tablet de 8 7 parada va en una columna con el orden de hoy`() = pantalla(601, 1007) {
-        val orden = listOf("Reembolsar artículos", "Artículo 1", "Incluir propina en el reembolso", "Devolver con", "Motivo del reembolso", "Importe a reembolsar", "Reembolsar")
+        val orden = listOf("Reembolsar productos", "Artículo 1", "Incluir propina en el reembolso", "Reembolsar con", "Motivo del reembolso", "Importe a reembolsar", "Reembolsar")
         val arriba = orden.map { bordes(it).top }
         assertEquals(arriba.sortedBy { it.value }, arriba, "cambió el orden de: $orden")
         orden.forEach { assertTrue(bordes(it).left < 601.dp / 2, "«$it» se salió de la columna: ${bordes(it)}") }
@@ -458,7 +501,7 @@ class EmitirReembolsoEnLaEscenaTest {
         aLaVista("Selecciona el importe a reembolsar", "Incluir propina en el reembolso", "Reembolsar")
         assertTrue(bordes("Incluir propina en el reembolso").bottom < 640.dp, "el campo y su casilla se fueron de la mitad de arriba: ${bordes("Incluir propina en el reembolso")}")
         assertTrue(bordes("Reembolsar").bottom >= 1280.dp - 40.dp, "el pie no tocó el fondo: ${bordes("Reembolsar")}")
-        assertTrue(bordes("Devolver con").top - bordes("Incluir propina en el reembolso").bottom > 300.dp, "lo que sobra va abajo del campo")
+        assertTrue(bordes("Reembolsar con").top - bordes("Incluir propina en el reembolso").bottom > 300.dp, "lo que sobra va abajo del campo")
     }
 
     /** 800×1280 px: a densidad 1 el pie es fijo; a 2.5 (320×512 dp) se desliza todo junto, y no cabe. Es el mismo cambio de alto que abrir y cerrar el teclado. */
@@ -694,7 +737,7 @@ class EmitirReembolsoEnLaEscenaTest {
             waitForIdle()
             saldo.escoger(Customer(id = "ana", firstName = "Ana"))
             waitForIdle()
-            onNodeWithText("Reembolsar artículos").performClick()
+            onNodeWithText("Reembolsar productos").performClick()
             waitForIdle()
 
             seEligeUnArticuloYLuegoSeAlcanzaReembolsar(780.dp)
@@ -729,7 +772,7 @@ class EmitirReembolsoEnLaEscenaTest {
     @Test fun `la tarjeta de regalo va en una columna centrada aunque la pantalla sea ancha`() {
         val regalo = Transaction(id = "regalo", method = "CASH", amount = 500.0, remainingRefundable = 500.0)
         pantalla(1280, 720, regalo, soloCompleto = true) {
-            onNodeWithText("Reembolsar artículos").assertDoesNotExist()
+            onNodeWithText("Reembolsar productos").assertDoesNotExist()
             val borde = (1280.dp - 640.dp) / 2
             listOf("Motivo del reembolso", "Importe a reembolsar", "Cancelar").forEach {
                 assertTrue(bordes(it).left in borde..(1280.dp / 2), "«$it» no va en la columna centrada: ${bordes(it)}")
@@ -819,7 +862,7 @@ class EmitirReembolsoEnLaEscenaTest {
         cruzarElCorte(1f)
         aLaDerecha(640.dp, "Motivo del reembolso")
         onNodeWithText("12.50").assertExists()
-        onNodeWithText("Reembolsar artículos").performClick()
+        onNodeWithText("Reembolsar productos").performClick()
         waitForIdle()
         onNodeWithText("Elige el motivo del reembolso.").assertExists()   // sin el artículo diría «Selecciona al menos un artículo.»
     }

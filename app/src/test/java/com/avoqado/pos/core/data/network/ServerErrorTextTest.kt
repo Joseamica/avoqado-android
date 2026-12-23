@@ -31,7 +31,7 @@ class ServerErrorTextTest {
         // de propina porque la app consulta sola qué terminales están en línea.
         val out = ServerErrorText.humanize("Permission 'tpv:read' required")
         assertEquals(
-            "No tienes permiso para hacer esto. Pídele a un administrador que te active «ver las terminales del local».",
+            "No tienes permiso para hacer esto. Pídele a un administrador que te active «ver las terminales de la sucursal».",
             out,
         )
     }
@@ -176,5 +176,16 @@ class ServerErrorTextTest {
             "la acción se nombra igual que cuando viene en texto plano: $texto",
             texto.contains("modificar mesas de otro mesero"),
         )
+    }
+
+    @Test
+    fun `hz539f3754 D2 un corte a media respuesta se dice sin conexion, no en ingles`() {
+        // Visto en la CPAD (17-dic): «unexpected end of stream on http://…» en «Editar reserva».
+        val corte = java.io.IOException("unexpected end of stream on http://127.0.0.1:3079/...", java.io.EOFException())
+        assertEquals("Sin conexión. Revisa la red e inténtalo de nuevo.", ServerErrorText.humanize(corte))
+        // Sólo el texto: isOffline sigue sin contarlo como sin red (N6).
+        assertFalse(ServerErrorText.isOffline(corte))
+        // Un IOException propio de la app conserva su texto en español.
+        assertEquals("No se pudo guardar la cuenta en este aparato", ServerErrorText.humanize(java.io.IOException("No se pudo guardar la cuenta en este aparato")))
     }
 }

@@ -1,6 +1,7 @@
 package com.avoqado.pos.reservations.presentation.waitlist
 
 import com.avoqado.pos.core.util.telefonoCompleto
+import com.avoqado.pos.designsystem.components.AvoqadoDatePickerDialog
 import com.avoqado.pos.core.util.VenueTimeZone
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -22,9 +23,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Remove
-import androidx.compose.material3.AlertDialog
+import com.avoqado.pos.designsystem.components.AvoqadoAlertDialog
 import androidx.compose.material3.DatePicker
-import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -263,7 +263,7 @@ fun AddWaitlistSheet(
                 val pickerState = rememberDatePickerState(
                     initialSelectedDateMillis = FechaDelCalendario.aMilisDelPicker(date),
                 )
-                DatePickerDialog(
+                AvoqadoDatePickerDialog(
                     onDismissRequest = { showDatePicker = false },
                     confirmButton = {
                         TextButton(onClick = {
@@ -288,7 +288,7 @@ fun AddWaitlistSheet(
                     initialMinute = time.minute,
                     is24Hour = true,
                 )
-                AlertDialog(
+                AvoqadoAlertDialog(
                     onDismissRequest = { showTimePicker = false },
                     title = { Text("Hora") },
                     text = { TimePicker(state = timeState) },

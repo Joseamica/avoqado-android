@@ -97,7 +97,7 @@ class CortesiaDeProductoCobroTest {
         coEvery { terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any()) } returns
             TerminalPaymentResult.Error("Terminal timeout")
         every { cashPaymentRepository.processCashPayment(any(), any()) } returns CashPaymentResult.Success(changeCents = 0)
-        coEvery { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any()) } returns null
+        coEvery { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any()) } returns null
         every { secureStorage.venueId } returns "venue-1"
         every { secureStorage.userId } returns "cajera-1"
         every { secureStorage.selectedStaffIdForCurrentVenue } returns "cajera-1"
@@ -105,6 +105,8 @@ class CortesiaDeProductoCobroTest {
         coEvery { printConfigRepository.refresh(any()) } returns Unit
         every { printConfigRepository.getCurrentConfig() } returns PrintConfig()
         every { roles.canCompOrders } returns false
+        // D6: de fábrica la cajera tiene «Aplicar descuentos»; las pruebas de D6 se lo quitan.
+        every { roles.canApplyDiscounts } returns true
         every { roles.canApproveDiscounts } returns false
         every { conexion.isConnected } returns enLinea
         every { conexion.isServerReachable } returns enLinea
@@ -132,7 +134,7 @@ class CortesiaDeProductoCobroTest {
                 printConfigRepository,
                 ReintentoDeComanda(comandaPrinter, reporteDeComandas = mockk<ReporteDeComandas>(relaxed = true)),
                 mockk(relaxed = true),
-            ),
+            ).enElHiloDeLaPrueba(),
             tableSession = com.avoqado.pos.tables.data.TableSession(),
             syncOutbox = mockk(relaxed = true),
             customerDisplay = com.avoqado.pos.customerdisplay.CustomerDisplayState(),
@@ -314,5 +316,23 @@ class CortesiaDeProductoCobroTest {
         coVerify(exactly = 1) { coordinador.preauthorize("orders:comp", any(), any()) }
         assertEquals(CORTESIA_DE_PRODUCTO_SIN_RED, error().message)
         nadaSeEncolo()
+    }
+
+    @Test
+    fun `D13 Codex r3 #1 - PIN y cae la red al crear - el apartado se guarda pero NO se da por cobrado si la app muere`() = runTest {
+        coEvery { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns
+            Result.failure(java.net.SocketTimeoutException())
+        cobrarEnEfectivo(conCortesia())
+        advanceUntilIdle()
+
+        assertEquals(CORTESIA_DE_PRODUCTO_SIN_RED, error().message)
+        // Si la app muere tras el aviso, al reabrir no se sube como cobrada: el SERVIDOR la rechazaría (el token no va a disco).
+        coVerify(exactly = 1) {
+            cashPaymentRepository.reservarCobro(
+                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
+                venueId = any(), capturadaEn = any(), cajaDelCobro = any(), enLugarDe = any(), lineasDelTicket = any(),
+                restanteEsperadoCents = any(), antesDeGuardar = any(), seDaPorCobradaAlAbandonar = false,
+            )
+        }
     }
 }

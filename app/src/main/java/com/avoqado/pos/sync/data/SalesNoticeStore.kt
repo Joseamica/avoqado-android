@@ -51,7 +51,13 @@ data class SalesNoticeSnapshot(val venueId: String, val origin: String, val id: 
     val reviewedAt: Long?, val reviewedBy: String?, val reviewRole: String?, val cashTenderedCents: Int?,
     val changeCents: Int?, val splitType: String?, val customerId: String?, val failedGroup: Int,
     val interruptedGroup: Int, val q15Group: Int, val rejectedGroup: Int,
-    val acknowledgedActor: String?, val acknowledgedAt: Long?) {
+    val acknowledgedActor: String?, val acknowledgedAt: Long?,
+    /**
+     * Redondeo de efectivo (27-nov): 1 = el SERVIDOR corrigió el precio y el cambio definitivo de la fila no es el que se enseñó al cobrar
+     * (el de la captura). Queda en «Avisos de ventas» hasta «Entendido», aunque el pago ya se haya registrado: si la app se cerró antes de
+     * enseñarlo, la cajera y el gerente se enteran aquí ([diferenciaDeCambioCents]).
+     */
+    val changeGroup: Int = 0) {
     @get:Ignore val key get() = SalesNoticeKey(venueId, SalesNoticeOrigin.valueOf(origin), id)
     @get:Ignore val cursor get() = SalesNoticeCursor(createdAt, key.origin, id)
     @get:Ignore val version get() = SalesNoticeVersion(capture,body,result,reason,error,code,type,method,amountCents,tipCents,
@@ -61,13 +67,21 @@ data class SalesNoticeSnapshot(val venueId: String, val origin: String, val id: 
     @get:Ignore val originalTipCents get() = ConciliacionDelCobro.leerCaptura(capture,venueId,id)?.tipCents
     @get:Ignore val originalMethod get() = ConciliacionDelCobro.leerCaptura(capture,venueId,id)?.method
     @get:Ignore val originalCreatedAt get() = ConciliacionDelCobro.leerCaptura(capture,venueId,id)?.primeraCapturaEn ?: createdAt
+    /** Cambio definitivo − cambio enseñado: + «devuelve más», − «diste de más». null = no se corrigió el cambio. */
+    @get:Ignore val diferenciaDeCambioCents: Int? get() {
+        val definitivo = changeCents ?: return null
+        val ensenado = ConciliacionDelCobro.leerCaptura(capture,venueId,id)?.let { it.cambioEnsenadoCents ?: it.changeCents } ?: return null
+        return (definitivo - ensenado).takeIf { it != 0 && changeGroup == 1 }
+    }
     fun eligible(): Boolean {
-        if (reason == ConciliacionDelCobro.PRICE_PROOF_PENDING || failedGroup+interruptedGroup+q15Group+rejectedGroup == 0) return false
+        if (reason == ConciliacionDelCobro.PRICE_PROOF_PENDING || failedGroup+interruptedGroup+q15Group+rejectedGroup+changeGroup == 0) return false
         if (origin == "PAYMENT" && type !in setOf("FAST","ORDER")) return false
         val c = ConciliacionDelCobro.leerCaptura(capture,venueId,id) ?: return false
         if (ConciliacionDelCobro.guardarCaptura(c) != capture || c.method != "CASH" || c.tenderTypeId != null ||
             c.tenderRevision != null || tenderTypeId != null || tenderRevision != null) return false
-        if (origin == "PAYMENT" && (method != "CASH" || amountCents != c.amountCents || tipCents != c.tipCents)) return false
+        // Redondeo de efectivo (r8 #2): tras corregir un precio la fila guarda el importe FINAL (con su orden) y la captura el original;
+        // el aviso compara contra la fila final. Sin orden, la fila sigue siendo la captura.
+        if (origin == "PAYMENT" && (method != "CASH" || (amountCents != c.amountCents && orderId == null) || tipCents != c.tipCents)) return false
         if (origin == "INTENT" && (type != "PAY_CASH" || c.intentoPayloadJson != body)) return false
         fun native(raw: String?, normalizedResult: Boolean = false): Boolean {
             if (raw == null) return true
@@ -75,13 +89,15 @@ data class SalesNoticeSnapshot(val venueId: String, val origin: String, val id: 
             if(normalizedResult) {
                 val allowed=setOf("paymentId","orderId","amountCents","tipCents","method","splitType","tenderTypeId","tenderRevision",
                     "camposDiferentes","camposNoComprobados","totalAlCobrarCents","totalEnElServidorCents","saldoEsperadoCents","saldoEnElServidorCents","cobradoDeMasCents",
-                    "saldoCents","estadoDeLaOrden")
+                    "saldoCents","estadoDeLaOrden","cashRoundingCents","cashRoundingFirmadoCents","cashRetainedCents")
                 if(o.keys.any {it !in allowed} || listOf("paymentId","orderId").any { key ->
                     (o[key] as? JsonPrimitive)?.takeIf {it.isString}?.content.isNullOrBlank()
                 } || listOf("camposDiferentes","camposNoComprobados").any {key ->
                     val values=o[key] as? JsonArray
                     values == null || values.any {(it as? JsonPrimitive)?.isString != true}
                 }) return false
+                if (listOf("cashRoundingCents","cashRoundingFirmadoCents").any { k -> o.containsKey(k) && o.redondeoAviso(k) == null } ||
+                    o.containsKey("cashRetainedCents") && o.enteroAviso("cashRetainedCents") == null) return false
                 if (o.containsKey("saldoCents") && o.enteroAviso("saldoCents") == null ||
                     o.containsKey("estadoDeLaOrden") && (o["estadoDeLaOrden"] as? JsonPrimitive)?.takeIf { it.isString }?.content !in setOf("PAID","PARTIAL")) return false
             }
@@ -98,7 +114,7 @@ data class SalesNoticeSnapshot(val venueId: String, val origin: String, val id: 
     }
     /** Presentación de componentes conocidos; Entendido conserva todos los datos y no resuelve una revisión financiera. */
     /** D68 #2: la misma condición que `appliedAlerts` del SQL (sin el «Entendido», que se mira aparte). */
-    fun appliedAlert(): Boolean = failedGroup+interruptedGroup+q15Group+rejectedGroup>0 && result != null &&
+    fun appliedAlert(): Boolean = failedGroup+interruptedGroup+q15Group+rejectedGroup+changeGroup>0 && result != null &&
         (origin=="PAYMENT" && state=="SYNCED" || origin=="INTENT" && state=="ACKED")
     fun registeredResult(): JsonObject? {
         // D5 · B3 (5b, C3): el efectivo de MESA de la cola de mesas (`PAY_CASH`, ACKED) también tiene resultado del servidor; sin
@@ -122,6 +138,21 @@ data class SalesNoticeSnapshot(val venueId: String, val origin: String, val id: 
 }
 
 private fun JsonObject.enteroAviso(key:String):Int?=(get(key) as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull?.takeIf { it>=0 }
+/** El ajuste de caja del resultado: entero con signo, `|r| ≤ 49`. */
+private fun JsonObject.redondeoAviso(key:String):Int?=(get(key) as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull?.takeIf { kotlin.math.abs(it)<=49 }
+
+/**
+ * Redondeo de efectivo (27-nov): ¿el cambio de la fila ya no es el que se enseñó al cobrar? La captura lo guarda como `"changeCents":N`
+ * (`ConciliacionDelCobro.guardarCaptura`, sin espacios; dentro de un texto anidado las comillas van escapadas y no coinciden). Sin
+ * captura, sin cambio en ella o con el mismo cambio, 0. Lo escriben la corrección de precio (`CashPaymentRepository.actualizarApartado`) y,
+ * en `"cambioEnsenadoCents":N`, la orden nueva con cupón o premio (`CashPaymentRepository.reservarCobro`).
+ */
+private const val CAMBIO_CORREGIDO = "CASE WHEN q15CaptureJson IS NOT NULL AND changeCents IS NOT NULL AND (" +
+    "(instr(q15CaptureJson,'\"changeCents\":')>0 AND instr(q15CaptureJson,'\"changeCents\":'||changeCents||',')=0 AND " +
+    "instr(q15CaptureJson,'\"changeCents\":'||changeCents||'}')=0) OR " +
+    // Codex POS r2 #1: la orden nueva con cupón o premio guarda el cambio enseñado en su campo propio.
+    "(instr(q15CaptureJson,'\"cambioEnsenadoCents\":')>0 AND instr(q15CaptureJson,'\"cambioEnsenadoCents\":'||changeCents||',')=0 AND " +
+    "instr(q15CaptureJson,'\"cambioEnsenadoCents\":'||changeCents||'}')=0)) THEN 1 ELSE 0 END"
 
 internal object SalesNoticeSql {
     private val payment = """SELECT venueId,'PAYMENT' AS origin,id,createdAt,paymentType AS type,method,amountCents,tipCents,
@@ -131,7 +162,8 @@ internal object SalesNoticeSql {
  q15ReviewedAt AS reviewedAt,q15ReviewedBy AS reviewedBy,q15ReviewRole AS reviewRole,cashTenderedCents,changeCents,splitType,customerId,
  CASE WHEN syncStatus='FAILED' AND (q15Reason IS NULL OR q15ReviewedAt IS NOT NULL) THEN 1 ELSE 0 END AS failedGroup,
  CASE WHEN syncStatus='EN_VUELO' AND (q15Reason IS NULL OR q15ReviewedAt IS NOT NULL) THEN 1 ELSE 0 END AS interruptedGroup,
- CASE WHEN q15Reason IS NOT NULL AND q15ReviewedAt IS NULL THEN 1 ELSE 0 END AS q15Group,0 AS rejectedGroup
+ CASE WHEN q15Reason IS NOT NULL AND q15ReviewedAt IS NULL THEN 1 ELSE 0 END AS q15Group,0 AS rejectedGroup,
+ $CAMBIO_CORREGIDO AS changeGroup
  FROM pending_payments WHERE venueId=?"""
     private val intent = """SELECT venue_id AS venueId,'INTENT' AS origin,id,created_at AS createdAt,type,NULL AS method,
  NULL AS amountCents,NULL AS tipCents,NULL AS tenderTypeId,NULL AS tenderRevision,capturedOrderRef AS reference,NULL AS orderId,
@@ -139,7 +171,7 @@ internal object SalesNoticeSql {
  q15ResultJson AS result,q15Reason AS reason,message AS error,error_code AS code,q15ReviewedAt AS reviewedAt,
  q15ReviewedBy AS reviewedBy,q15ReviewRole AS reviewRole,NULL AS cashTenderedCents,NULL AS changeCents,NULL AS splitType,NULL AS customerId,
  0 AS failedGroup,0 AS interruptedGroup,CASE WHEN q15Reason IS NOT NULL AND q15ReviewedAt IS NULL THEN 1 ELSE 0 END AS q15Group,
- CASE WHEN status='REJECTED' AND q15Reason IS NULL THEN 1 ELSE 0 END AS rejectedGroup
+ CASE WHEN status='REJECTED' AND q15Reason IS NULL THEN 1 ELSE 0 END AS rejectedGroup,0 AS changeGroup
  FROM pos_sync_intents WHERE venue_id=? AND type='PAY_CASH'"""
     private val join = "LEFT JOIN sales_notice_acknowledgements a ON a.venueId=s.venueId AND a.origin=s.origin AND a.id=s.id AND " +
         SALES_NOTICE_VERSION_COLUMNS.joinToString(" AND ") {
@@ -147,7 +179,9 @@ internal object SalesNoticeSql {
         }
     private fun active(reserved: Set<String>): Pair<String,List<Any?>> {
         val reserve = if (reserved.isEmpty()) "1" else "s.id NOT IN (${reserved.joinToString(",") { "?" }})"
-        return "(s.state IN ('PENDING','SYNCING','FAILED','REJECTED','HELD') OR (s.state='EN_VUELO' AND ($reserve OR s.q15Group=1)) OR s.q15Group=1)" to reserved.toList()
+        // Redondeo de efectivo: el cambio corregido se queda hasta su «Entendido» (`a` es el de su versión), aunque el pago ya subió.
+        return "(s.state IN ('PENDING','SYNCING','FAILED','REJECTED','HELD') OR (s.state='EN_VUELO' AND ($reserve OR s.q15Group=1)) OR s.q15Group=1 OR " +
+            "(s.changeGroup=1 AND s.state<>'EN_VUELO' AND a.id IS NULL))" to reserved.toList()
     }
     fun query(venue: String, query: String, reserved: Set<String>, cursor: SalesNoticeCursor? = null,
         count: Boolean = false, key: SalesNoticeKey? = null, candidates: Boolean = false, aggregate: Boolean = false): RoomRawQuery {
@@ -164,11 +198,11 @@ internal object SalesNoticeSql {
             args.addAll(listOf(cursor.createdAt,cursor.createdAt,cursor.origin.name,cursor.origin.name,cursor.id))
         }
         val select = if(aggregate) {
-            "COUNT(*) AS total,COALESCE(SUM(CASE WHEN a.id IS NULL AND s.failedGroup+s.interruptedGroup+s.q15Group+s.rejectedGroup>0 THEN 1 ELSE 0 END),0) AS unseenCount," +
-            listOf("failedGroup","interruptedGroup","q15Group","rejectedGroup").joinToString(",") { "COALESCE(SUM(s.$it),0) AS $it,COALESCE(SUM(CASE WHEN a.id IS NOT NULL THEN s.$it ELSE 0 END),0) AS ack$it" } +
+            "COUNT(*) AS total,COALESCE(SUM(CASE WHEN a.id IS NULL AND s.failedGroup+s.interruptedGroup+s.q15Group+s.rejectedGroup+s.changeGroup>0 THEN 1 ELSE 0 END),0) AS unseenCount," +
+            listOf("failedGroup","interruptedGroup","q15Group","rejectedGroup","changeGroup").joinToString(",") { "COALESCE(SUM(s.$it),0) AS $it,COALESCE(SUM(CASE WHEN a.id IS NOT NULL THEN s.$it ELSE 0 END),0) AS ack$it" } +
             ", (SELECT COUNT(*) FROM pos_sync_intents WHERE venue_id=? AND type!='PAY_CASH' AND q15Reason IS NOT NULL AND q15ReviewedAt IS NULL) AS untouchedQ15" +
             ", (SELECT COUNT(*) FROM pos_sync_intents WHERE venue_id=? AND type!='PAY_CASH' AND status='REJECTED' AND q15Reason IS NULL) AS untouchedRejected" +
-            ", COALESCE(SUM(CASE WHEN a.id IS NULL AND s.failedGroup+s.interruptedGroup+s.q15Group+s.rejectedGroup>0 AND s.result IS NOT NULL AND " +
+            ", COALESCE(SUM(CASE WHEN a.id IS NULL AND s.failedGroup+s.interruptedGroup+s.q15Group+s.rejectedGroup+s.changeGroup>0 AND s.result IS NOT NULL AND " +
             "((s.origin='PAYMENT' AND s.state='SYNCED') OR (s.origin='INTENT' AND s.state='ACKED')) THEN 1 ELSE 0 END),0) AS appliedAlerts"
         } else if(count) "COUNT(*)" else "s.*,a.actor AS acknowledgedActor,a.acknowledgedAt AS acknowledgedAt"
         val sql = "SELECT $select FROM ($payment UNION ALL $intent) s $join WHERE $where" +
@@ -183,7 +217,8 @@ internal object SalesNoticeSql {
 
 data class SalesNoticeAggregate(val total: Int=0,val unseenCount: Int=0,val failedGroup: Int=0,val interruptedGroup: Int=0,
     val q15Group: Int=0,val rejectedGroup: Int=0,val ackfailedGroup: Int=0,val ackinterruptedGroup: Int=0,
-    val ackq15Group: Int=0,val ackrejectedGroup: Int=0,val untouchedQ15: Int=0,val untouchedRejected: Int=0,val appliedAlerts: Int=0)
+    val ackq15Group: Int=0,val ackrejectedGroup: Int=0,val untouchedQ15: Int=0,val untouchedRejected: Int=0,val appliedAlerts: Int=0,
+    val changeGroup: Int=0,val ackchangeGroup: Int=0)
 
 @Dao
 abstract class SalesNoticeDao {
@@ -212,13 +247,14 @@ abstract class SalesNoticeDao {
             for(row in batch) if(row.cancelledReviewed()) {
                 val ack=row.acknowledgement != null
                 result=result.copy(total=result.total+1,
-                    unseenCount=result.unseenCount+if(!ack && row.failedGroup+row.interruptedGroup+row.q15Group+row.rejectedGroup>0)1 else 0,
+                    unseenCount=result.unseenCount+if(!ack && row.failedGroup+row.interruptedGroup+row.q15Group+row.rejectedGroup+row.changeGroup>0)1 else 0,
                     failedGroup=result.failedGroup+row.failedGroup,interruptedGroup=result.interruptedGroup+row.interruptedGroup,
                     q15Group=result.q15Group+row.q15Group,rejectedGroup=result.rejectedGroup+row.rejectedGroup,
                     ackfailedGroup=result.ackfailedGroup+if(ack)row.failedGroup else 0,
                     ackinterruptedGroup=result.ackinterruptedGroup+if(ack)row.interruptedGroup else 0,
                     ackq15Group=result.ackq15Group+if(ack)row.q15Group else 0,
                     ackrejectedGroup=result.ackrejectedGroup+if(ack)row.rejectedGroup else 0,
+                    changeGroup=result.changeGroup+row.changeGroup,ackchangeGroup=result.ackchangeGroup+if(ack)row.changeGroup else 0,
                     appliedAlerts=result.appliedAlerts+if(!ack && row.appliedAlert())1 else 0)
             }
             if(batch.size<50)break;cursor=batch.last().cursor
@@ -231,9 +267,11 @@ abstract class SalesNoticeDao {
         val removed=cancelled(venueId,"",reserved)
         return SalesNoticeSummary(raw.total-removed.total,raw.unseenCount-removed.unseenCount,
             mapOf("FAILED" to raw.failedGroup-removed.failedGroup,"INTERRUPTED" to raw.interruptedGroup-removed.interruptedGroup,
-                "Q15" to raw.q15Group-removed.q15Group,"REJECTED" to raw.rejectedGroup-removed.rejectedGroup),
+                "Q15" to raw.q15Group-removed.q15Group,"REJECTED" to raw.rejectedGroup-removed.rejectedGroup)
+                + (raw.changeGroup-removed.changeGroup).takeIf { it != 0 }?.let { mapOf("CAMBIO" to it) }.orEmpty(),
             mapOf("FAILED" to raw.ackfailedGroup-removed.ackfailedGroup,"INTERRUPTED" to raw.ackinterruptedGroup-removed.ackinterruptedGroup,
-                "Q15" to raw.ackq15Group-removed.ackq15Group,"REJECTED" to raw.ackrejectedGroup-removed.ackrejectedGroup),
+                "Q15" to raw.ackq15Group-removed.ackq15Group,"REJECTED" to raw.ackrejectedGroup-removed.ackrejectedGroup)
+                + (raw.ackchangeGroup-removed.ackchangeGroup).takeIf { it != 0 }?.let { mapOf("CAMBIO" to it) }.orEmpty(),
             raw.untouchedQ15,raw.untouchedRejected,raw.appliedAlerts-removed.appliedAlerts)
     }
     @Transaction

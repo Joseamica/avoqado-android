@@ -142,7 +142,7 @@ class CashDrawerCorteConfirmadoPorElServidorTest {
         val dao = cajaDeLaTablet()
         val repo = repo(dao, "/cash-drawer/close" to """{"success":true,"data":${cajaCerradaJson(*eventosDelServidor(conCierre = true))}}""")
 
-        repo.closeSession(enElCajon, "salvaguardar")
+        repo.closeSession("srv-1", enElCajon, "salvaguardar")
 
         val egresos = dao.egresosDe("srv-1")
         assertTrue(
@@ -159,7 +159,7 @@ class CashDrawerCorteConfirmadoPorElServidorTest {
         val dao = cajaDeLaTablet()
         val repo = repo(dao, "/cash-drawer/close" to """{"success":true,"data":${cajaCerradaJson(*eventosDelServidor(conCierre = true))}}""")
 
-        repo.closeSession(enElCajon, "salvaguardar")
+        repo.closeSession("srv-1", enElCajon, "salvaguardar")
 
         val eventos = dao.getSessionEvents("srv-1")
         assertEquals("ventas: $eventos", listOf(ventas), eventos.filter { it.type == CashDrawerEventType.CASH_SALE.name }.map { it.amountCents })
@@ -177,7 +177,7 @@ class CashDrawerCorteConfirmadoPorElServidorTest {
         val dao = cajaDeLaTablet()
         val repo = repo(dao) // ninguna ruta: todo revienta como "sin red"
 
-        repo.closeSession(enElCajon, "salvaguardar")
+        repo.closeSession("srv-1", enElCajon, "salvaguardar")
 
         assertTrue("el cierre tiene que quedar en la cola", repo.tieneCierrePendiente("srv-1"))
         assertEquals("nada se inventa sin red", listOf(servilletas), dao.egresosDe("srv-1").map { it.amountCents })
@@ -193,7 +193,7 @@ class CashDrawerCorteConfirmadoPorElServidorTest {
         val ajena = cajaCerradaJson(*eventosDelServidor(conCierre = true)).replace("\"id\":\"srv-1\"", "\"id\":\"srv-OTRA\"")
         val repo = repo(dao, "/cash-drawer/close" to """{"success":true,"data":$ajena}""")
 
-        repo.closeSession(enElCajon, "salvaguardar")
+        repo.closeSession("srv-1", enElCajon, "salvaguardar")
 
         assertEquals("no se mezclan cajas", listOf(servilletas), dao.egresosDe("srv-1").map { it.amountCents })
         assertEquals("ni aparece una caja de más", null, dao.getSession("srv-OTRA"))

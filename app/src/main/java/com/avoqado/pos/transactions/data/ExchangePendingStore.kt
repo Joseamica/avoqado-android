@@ -19,7 +19,9 @@ private val Context.exchangePendingDataStore by preferencesDataStore(name = "exc
 @Serializable
 data class PendingExchange(val venueId: String, val originalPaymentId: String, val originalOrderNumber: String,
     val actorName: String, val body: String, val result: ExchangeResult? = null,
-    val cardStarted: Boolean = false, val cardRequestId: String? = null)
+    val cardStarted: Boolean = false, val cardRequestId: String? = null,
+    /** D2: el nombre del tipo de pago del negocio que vio la cajera, para el ticket (el SERVIDOR sólo contesta `TENDER`). */
+    val tenderLabel: String? = null)
 
 /** Manual recovery only: reading notices never sends or schedules an exchange. */
 @Singleton

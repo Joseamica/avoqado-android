@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -20,11 +21,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Card
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,8 +33,14 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.mutableFloatStateOf
+import com.avoqado.pos.designsystem.LocalModoLigero
+import com.avoqado.pos.designsystem.relojAPasos
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,11 +68,15 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.avoqado.pos.designsystem.components.AvoqadoAuroraBackground
 import com.avoqado.pos.designsystem.components.Countries
 import com.avoqado.pos.designsystem.components.Country
+import com.avoqado.pos.designsystem.components.EstrellasDeCalificacion
+import com.avoqado.pos.designsystem.components.textoDeLaCalificacion
+import com.avoqado.pos.designsystem.theme.Warning
 import com.avoqado.pos.designsystem.theme.AvoqadoLoaderGreen
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.payment.presentation.tipRows
@@ -78,6 +86,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.ContentScale
 
 /**
@@ -127,12 +136,17 @@ fun CustomerDisplayScreen(
                     onConfirm = { state.onUpsellConfirmed?.invoke() },
                     onDismiss = { state.onUpsellDismissed?.invoke() },
                 )
-            is CustomerContent.Rating -> RatingPrompt(c) { alCalificar(it) }
-            is CustomerContent.Tip -> TipPrompt(c) { alDejarPropina(it) }
+            // `key`: los botones de otra venta son OTROS; un dedo que ya estaba abajo no los toca al soltar (hz:7fab3d27:D1, Codex r6 #1).
+            is CustomerContent.Rating -> key(c.de) { RatingPrompt(c) { if (state.sigueEnPantalla(c)) alCalificar(it) } }
+            is CustomerContent.Tip -> key(c.de) { TipPrompt(c) { if (state.sigueEnPantalla(c)) alDejarPropina(it) } }
             is CustomerContent.Total -> TotalOnly(c)
             is CustomerContent.Charging -> ChargingPrompt(c)
             is CustomerContent.Done ->
-                DonePrompt(c, canInteract, receiptSend, { alPedirWhatsApp(it) }, { alPedirCorreo(it) }) { state.keepAlive() }
+                DonePrompt(
+                    c, canInteract, receiptSend,
+                    onWhatsApp = { if (state.sigueEnPantalla(c)) alPedirWhatsApp(it) },
+                    onEmail = { if (state.sigueEnPantalla(c)) alPedirCorreo(it) },
+                ) { state.keepAlive() }
         }
     } } }
 
@@ -215,11 +229,14 @@ private fun IdleBranding(venueName: String?, logoUrl: String?, design: AppliedDe
  */
 @Composable
 private fun AvoqadoIdleBranding() {
-    val enter = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { enter.animateTo(1f, tween(1200)) }
+    // Modo ligero (POS de Windows sin tarjeta de video, hz:a5fa2439:D2): sin entrada y con el halo quieto; lo que se
+    // mueve es la aurora, a saltos de 30 s. En Android nunca.
+    val ligero = LocalModoLigero.current
+    val enter = remember { Animatable(if (ligero) 1f else 0f) }
+    LaunchedEffect(ligero) { if (ligero) enter.snapTo(1f) else enter.animateTo(1f, tween(1200)) }
     // El halo late más despacio que el logo para que no se sienta un latido
     // único y mecánico.
-    val halo by rememberInfiniteTransition(label = "halo").animateFloat(
+    val halo by if (ligero) remember { mutableFloatStateOf(HALO_QUIETO) } else rememberInfiniteTransition(label = "halo").animateFloat(
         initialValue = 0.82f,
         targetValue = 1.12f,
         animationSpec = infiniteRepeatable(tween(5200), RepeatMode.Reverse),
@@ -292,14 +309,32 @@ private fun AvoqadoIdleBranding() {
     }
 }
 
+/** Modo ligero: el halo del logo de Avoqado se queda a media escala de su latido. */
+private const val HALO_QUIETO = 0.97f
+
+/** Modo ligero: la respiración del letrero (1 → 1.04 → 1 en 8 s), leída en el reloj de 30 s en 30 s: 1, 1.02, 1.04, 1.02… */
+@Composable
+private fun respiracionAPasos(): State<Float> {
+    val reloj = relojAPasos()
+    return remember(reloj) {
+        derivedStateOf {
+            val t = reloj.value % 8_000L
+            1f + 0.04f * (if (t < 4_000L) t else 8_000L - t) / 4_000f
+        }
+    }
+}
+
 @Composable
 private fun VenueIdleBranding(venueName: String?, logoUrl: String?, design: AppliedDesign?) {
     // Screensaver del negocio: entra con un fade + leve zoom, y luego "respira"
     // muy despacio (escala sutil) para que la pantalla no se vea muerta ni queme
     // pixeles. Nada llamativo — es un letrero en reposo, no una animación.
-    val enter = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { enter.animateTo(1f, tween(900)) }
-    val breathe by rememberInfiniteTransition(label = "breathe").animateFloat(
+    // Modo ligero (POS de Windows sin tarjeta de video, hz:a5fa2439:D2): sin entrada, y la respiración da un paso cada
+    // 30 s en vez de moverse cada cuadro (sigue sin quemar pixeles). En Android nunca.
+    val ligero = LocalModoLigero.current
+    val enter = remember { Animatable(if (ligero) 1f else 0f) }
+    LaunchedEffect(ligero) { if (ligero) enter.snapTo(1f) else enter.animateTo(1f, tween(900)) }
+    val breathe by if (ligero) respiracionAPasos() else rememberInfiniteTransition(label = "breathe").animateFloat(
         initialValue = 1f,
         targetValue = 1.04f,
         animationSpec = infiniteRepeatable(tween(4000), RepeatMode.Reverse),
@@ -933,22 +968,24 @@ private fun RatingPrompt(c: CustomerContent.Rating, onRating: (Int) -> Unit) {
             textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(AvoqadoTheme.spacing.xxl))
-        Row(horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.lg)) {
-            (1..5).forEach { star ->
-                // Área de toque generosa: la usa un desconocido, de pie y de
-                // paso. 64dp era el mínimo de una UI de app, no de señalización.
-                Icon(
-                    imageVector = Icons.Filled.Star,
-                    contentDescription = "$star estrellas",
-                    tint = acento() ?: MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier
-                        .size(104.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .clickable { onRating(star) }
-                        .padding(AvoqadoTheme.spacing.sm),
-                )
-            }
-        }
+        // Área de toque generosa: la usa un desconocido, de pie y de paso. 64dp era el mínimo de una UI de app, no de
+        // señalización. Antes salían las 5 ya pintadas (parecía un 5 de 5): ahora salen en gris y se pintan hasta la que el
+        // cliente aprieta; el toque manda la calificación, como antes.
+        EstrellasDeCalificacion(
+            seleccion = 0,
+            onToque = onRating,
+            tamano = 104.dp,
+            separacion = AvoqadoTheme.spacing.lg,
+            colorLleno = acento() ?: Warning,
+            colorVacio = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f),
+        )
+        Spacer(Modifier.height(AvoqadoTheme.spacing.lg))
+        Text(
+            text = textoDeLaCalificacion(0),
+            fontSize = 22.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -1115,15 +1152,23 @@ private fun DonePrompt(
     // WhatsApp/correo (teclado propio). Si no es táctil (o no hay recibo), queda
     // el QR: el cliente lo hace en su teléfono. La detección de táctil es por
     // hardware (ver CustomerDisplayState.setTouchCapable).
-    if (canInteract && url != null) {
-        DoneInteractive(c.totalCents, url, receiptSend, onWhatsApp, onEmail, onKeepAlive)
+    if (canInteract && url != null && c.conFormulario) {
+        // Un formulario por ticket: el número que tecleó el cliente de una venta no se queda para el ticket de otra (hz:7fab3d27:D1).
+        key(url) { DoneInteractive(c.totalCents, url, receiptSend, onWhatsApp, onEmail, onKeepAlive, c.lineaDeRedondeo) }
     } else {
-        DoneQrOnly(c.totalCents, url)
+        DoneQrOnly(c.totalCents, url, c.lineaDeRedondeo)
     }
 }
 
+/** Redondeo de efectivo: la línea gris bajo lo cobrado («Venta $39.92 · Redondeo +$0.08»). Nada sin redondeo. */
 @Composable
-private fun DoneQrOnly(totalCents: Int, url: String?) {
+private fun LineaDeRedondeo(texto: String?) {
+    if (texto == null) return
+    Text(text = texto, fontSize = CdBody, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+}
+
+@Composable
+private fun DoneQrOnly(totalCents: Int, url: String?, lineaDeRedondeo: String? = null) {
     Column(
         modifier = Modifier.fillMaxSize().padding(AvoqadoTheme.spacing.lg),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1143,23 +1188,24 @@ private fun DoneQrOnly(totalCents: Int, url: String?) {
             fontWeight = FontWeight.Bold,
             color = acento() ?: Color.Unspecified,
         )
+        LineaDeRedondeo(lineaDeRedondeo)
         url?.let { link ->
             Spacer(Modifier.height(AvoqadoTheme.spacing.md))
             Text(
-                text = "Escanea tu recibo",
+                text = "Escanea tu ticket",
                 fontSize = CdActionMain,
                 lineHeight = CdActionMain * 1.15f,
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center,
             )
             Spacer(Modifier.height(AvoqadoTheme.spacing.md))
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(Color.White)
-                    .padding(AvoqadoTheme.spacing.md),
-            ) {
-                QrCode(content = link, size = 240.dp)
+            // El QR cede alto antes que el renglón de abajo, que en la D3 salía cortado (hz:7fab3d27:D2).
+            BoxWithConstraints(Modifier.weight(1f, fill = false)) {
+                val margen = AvoqadoTheme.spacing.md
+                val lado = (maxHeight - margen * 2).coerceIn(1.dp, 240.dp)
+                Box(modifier = Modifier.clip(RoundedCornerShape(24.dp)).background(Color.White).padding(margen)) {
+                    QrCode(content = link, size = lado)
+                }
             }
             Spacer(Modifier.height(AvoqadoTheme.spacing.md))
             Text(
@@ -1183,6 +1229,7 @@ private fun DoneInteractive(
     onWhatsApp: (String) -> Unit,
     onEmail: (String) -> Unit,
     onKeepAlive: () -> Unit,
+    lineaDeRedondeo: String? = null,
 ) {
     var mode by remember { mutableStateOf(DoneMode.Options) }
     var input by remember { mutableStateOf("") }
@@ -1204,6 +1251,7 @@ private fun DoneInteractive(
         DoneMode.Options -> DoneOptions(
             totalCents = totalCents,
             url = url,
+            lineaDeRedondeo = lineaDeRedondeo,
             onWhatsApp = { touched(); input = ""; mode = DoneMode.WhatsApp },
             onEmail = { touched(); input = ""; mode = DoneMode.Email },
         )
@@ -1233,7 +1281,6 @@ private fun DoneInteractive(
             title = "Tu correo",
             value = input,
             placeholder = "correo@ejemplo.com",
-            numeric = false,
             sending = receiptSend == CustomerDisplayState.ReceiptSend.Sending,
             error = receiptSend == CustomerDisplayState.ReceiptSend.Error,
             canSend = input.contains("@") && input.substringAfter("@").contains("."),
@@ -1255,7 +1302,7 @@ private fun SentConfirmation() {
         Text(text = "✓", fontSize = 96.sp, color = com.avoqado.pos.designsystem.theme.Success, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(AvoqadoTheme.spacing.lg))
         Text(
-            text = "¡Recibo enviado!",
+            text = "¡Ticket enviado!",
             fontSize = CdTitle,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center,
@@ -1275,6 +1322,7 @@ private fun DoneOptions(
     url: String,
     onWhatsApp: () -> Unit,
     onEmail: () -> Unit,
+    lineaDeRedondeo: String? = null,
 ) {
     Column(
         modifier = Modifier.fillMaxSize().padding(AvoqadoTheme.spacing.lg),
@@ -1289,9 +1337,10 @@ private fun DoneOptions(
         )
         Spacer(Modifier.height(AvoqadoTheme.spacing.xs))
         Text(text = money(totalCents), fontSize = 44.sp, fontWeight = FontWeight.Bold)
+        LineaDeRedondeo(lineaDeRedondeo)
         Spacer(Modifier.height(AvoqadoTheme.spacing.md))
         Text(
-            text = "¿Cómo quieres tu recibo?",
+            text = "¿Cómo quieres tu ticket?",
             fontSize = CdActionMain,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center,
@@ -1344,7 +1393,6 @@ private fun EntryPad(
     title: String,
     value: String,
     placeholder: String,
-    numeric: Boolean,
     sending: Boolean,
     error: Boolean,
     canSend: Boolean,
@@ -1380,7 +1428,7 @@ private fun EntryPad(
             )
         }
         Spacer(Modifier.height(AvoqadoTheme.spacing.md))
-        if (numeric) NumericPad(onKey, onDelete) else EmailPad(onKey, onDelete)
+        TeclasQueCaben(filas = 5, separacion = 6.dp, altoDeSiempre = 72.dp) { EmailPad(onKey, onDelete, keyHeight = it) }
         Spacer(Modifier.height(AvoqadoTheme.spacing.md))
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1401,6 +1449,19 @@ private fun EntryPad(
                 onClick = onSend,
             )
         }
+    }
+}
+
+/**
+ * El teclado toma el alto que dejan los demás renglones, y «Atrás» y «Enviar» siempre se ven. Con las teclas de alto fijo, en la D3
+ * (533 dp de alto) los botones quedaban fuera de la pantalla, sin poder deslizar (hz:7fab3d27:D2). Donde sobra alto, miden lo de siempre.
+ */
+@Composable
+private fun ColumnScope.TeclasQueCaben(filas: Int, separacion: Dp, altoDeSiempre: Dp, teclado: @Composable (altoDeTecla: Dp) -> Unit) {
+    BoxWithConstraints(Modifier.weight(1f, fill = false)) {
+        // En pixeles enteros, hacia abajo: con medios pixeles cada fila se redondea hacia arriba y la última sale más baja.
+        val alto = with(LocalDensity.current) { ((constraints.maxHeight - separacion.roundToPx() * (filas - 1)) / filas).toDp() }
+        teclado(alto.coerceIn(0.dp, altoDeSiempre))
     }
 }
 
@@ -1452,7 +1513,7 @@ private fun PhoneEntryPad(
             )
         }
         Spacer(Modifier.height(AvoqadoTheme.spacing.md))
-        NumericPad(onKey, onDelete)
+        TeclasQueCaben(filas = 4, separacion = AvoqadoTheme.spacing.sm, altoDeSiempre = 96.dp) { NumericPad(onKey, onDelete, keyHeight = it) }
         Spacer(Modifier.height(AvoqadoTheme.spacing.md))
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1556,7 +1617,14 @@ internal fun CountryPicker(onPick: (Country) -> Unit, onClose: () -> Unit) {
 }
 
 @Composable
-internal fun NumericPad(onKey: (String) -> Unit, onDelete: () -> Unit, compact: Boolean = false) {
+internal fun NumericPad(
+    onKey: (String) -> Unit,
+    onDelete: () -> Unit,
+    compact: Boolean = false,
+    // El panel del código del kiosco (601 dp de alto) necesita teclas más bajas para que «Reenviar» y «Cancelar» quepan
+    // sin deslizar (visto en la D3, F1 del kiosco con código). Sin valor, el alto de siempre.
+    keyHeight: Dp? = null,
+) {
     // `compact` existe por la cara del cliente de la Sunmi D3: 800 px de alto. Con teclas
     // de 96 dp el teclado NO cabía y su última fila —el 0, el borrar y el botón de abajo—
     // quedaba fuera de la pantalla. Con 72 dp entra completo, que es lo que hace usable el
@@ -1565,19 +1633,19 @@ internal fun NumericPad(onKey: (String) -> Unit, onDelete: () -> Unit, compact: 
     Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
         rows.forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
-                row.forEach { k -> Key(k, Modifier.weight(1f), small = compact) { onKey(k) } }
+                row.forEach { k -> Key(k, Modifier.weight(1f), small = compact, height = keyHeight) { onKey(k) } }
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
             Spacer(Modifier.weight(1f))
-            Key("0", Modifier.weight(1f), small = compact) { onKey("0") }
-            Key("⌫", Modifier.weight(1f), small = compact, onClick = onDelete)
+            Key("0", Modifier.weight(1f), small = compact, height = keyHeight) { onKey("0") }
+            Key("⌫", Modifier.weight(1f), small = compact, height = keyHeight, onClick = onDelete)
         }
     }
 }
 
 @Composable
-private fun EmailPad(onKey: (String) -> Unit, onDelete: () -> Unit) {
+private fun EmailPad(onKey: (String) -> Unit, onDelete: () -> Unit, keyHeight: Dp) {
     val rows = listOf(
         "1234567890".map { it.toString() },
         "qwertyuiop".map { it.toString() },
@@ -1588,18 +1656,18 @@ private fun EmailPad(onKey: (String) -> Unit, onDelete: () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         rows.forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                row.forEach { k -> Key(k, Modifier.weight(1f), small = true) { onKey(k) } }
-                if (row === rows.last()) Key("⌫", Modifier.weight(1f), small = true, onClick = onDelete)
+                row.forEach { k -> Key(k, Modifier.weight(1f), small = true, height = keyHeight) { onKey(k) } }
+                if (row === rows.last()) Key("⌫", Modifier.weight(1f), small = true, height = keyHeight, onClick = onDelete)
             }
         }
     }
 }
 
 @Composable
-internal fun Key(label: String, modifier: Modifier, small: Boolean = false, onClick: () -> Unit) {
+internal fun Key(label: String, modifier: Modifier, small: Boolean = false, height: Dp? = null, onClick: () -> Unit) {
     Box(
         modifier = modifier
-            .height(if (small) 72.dp else 96.dp)
+            .height(height ?: if (small) 72.dp else 96.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .clickable(onClick = onClick),

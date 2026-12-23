@@ -107,21 +107,27 @@ fun LogWasteScreen(
             verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.md),
         ) {
             Spacer(Modifier.height(AvoqadoTheme.spacing.xs))
+            // Permisos 4e-4 (hz:1c2e2347:D7): sin el PIN del gerente sólo se ve el encabezado.
+            if (estado.acceso != AccesoDeMerma.Abierto) return@Column
 
             if (estado.rechazos.isNotEmpty()) {
                 LetreroDeRechazos(estado.rechazos, onVisto = viewModel::rechazosVistos)
             }
             if (estado.bloqueadaPorPlan) {
-                AvisoDePlan(onActualizar = { viewModel.alAbrir() })
+                AvisoDePlan(plan = viewModel.planDeMerma, onActualizar = { viewModel.alAbrir() })
             }
-            if (estado.sinRed) {
-                TextoSecundario(TextosMerma.SIN_RED)
+            // Si «Confirmar» contestó esto mismo, se lee una sola vez: abajo, en rojo.
+            if (estado.sinRed && estado.error != viewModel.renglonSinRed) {
+                TextoSecundario(viewModel.renglonSinRed)
             }
             estado.error?.let { error ->
                 Text(error, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
             }
 
-            TextButton(onClick = { verHistorial = true }) { Text(TextosMerma.HISTORIAL) }
+            // Permisos 4e-4 (hz:1c2e2347:D7): el historial no acepta el PIN de una merma; sin el permiso diría «No se pudo cargar».
+            if (viewModel.tienePermiso) {
+                TextButton(onClick = { verHistorial = true }) { Text(TextosMerma.HISTORIAL) }
+            }
 
             // El comprobante para firmar: lo pide el cajero, nunca sale solo.
             estado.ultima?.let { ultima ->
@@ -237,6 +243,20 @@ fun LogWasteScreen(
         ) {}
     }
 
+    // Permisos 4e-4 (hz:1c2e2347:D7): no hubo PIN. El cierre de una apertura anterior sigue en el estado: aquí sólo cuenta el de ésta.
+    (estado.acceso as? AccesoDeMerma.Cerrado)?.takeIf { it.apertura == idApertura }?.let { cierre ->
+        if (cierre.motivo == null) {
+            LaunchedEffect(cierre) { onDismiss() }
+        } else {
+            AvoqadoDialog(
+                title = TextosMerma.TITULO,
+                description = cierre.motivo,
+                onDismiss = onDismiss,
+                actionButton = { PrimaryButton(text = TextosMerma.ENTENDIDO, onClick = onDismiss, fullWidth = true) },
+            ) {}
+        }
+    }
+
     AvisoDeImpresion(estado.avisoDeImpresion, onDismiss = viewModel::avisoDeImpresionVisto)
 
     estado.aviso?.let { aviso ->
@@ -278,13 +298,13 @@ private fun LetreroDeRechazos(rechazos: List<String>, onVisto: () -> Unit) {
 
 /** Apagado se VE y se EXPLICA, con la salida a la mano: «Actualizar» vuelve a preguntar. */
 @Composable
-private fun AvisoDePlan(onActualizar: () -> Unit) {
+private fun AvisoDePlan(plan: String, onActualizar: () -> Unit) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
         shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.lg),
     ) {
         Column(Modifier.padding(AvoqadoTheme.spacing.md)) {
-            Text(TextosMerma.AVISO_DE_PLAN, style = MaterialTheme.typography.bodyMedium)
+            Text(TextosMerma.conPlan(TextosMerma.AVISO_DE_PLAN, plan), style = MaterialTheme.typography.bodyMedium)
             TextButton(onClick = onActualizar) { Text(TextosMerma.ACTUALIZAR) }
         }
     }

@@ -80,7 +80,7 @@ fun HojaDeVariantes(
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
         ImmersiveWindow()
-        teclas?.let { com.avoqado.pos.giftcards.presentation.LectorHidDeLaVentana(it) }
+        if (teclas != null) com.avoqado.pos.giftcards.presentation.LectorHidDeLaVentana(teclas)
         Column(
             modifier = Modifier
                 .fillMaxWidth()

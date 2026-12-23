@@ -230,12 +230,12 @@ object AvoqadoDatabaseMigrations {
      * (`todo-funciona-sin-red.md`, pregunta 2), así que un proceso que muere entre el toque y el
      * POST no pierde nada. NO usa `sync_intents`: ese outbox es FIFO de órdenes (spec §5).
      *
-     * 🔴 El `CREATE TABLE` sale de [PendingWasteSql], la MISMA constante que ejecuta
-     * `PendingWasteSqlTest`, y `WasteMigracionTest` la compara contra el esquema que Room exporta.
+     * 🔴 El `CREATE TABLE` es el de la v12, CONGELADO en [PendingWasteSql]: con la tabla de hoy, un aparato que viene de la v11 o
+     * antes tronaría en [MIGRATION_27_28] por columna repetida. `WasteMigracionTest` lo compara contra el esquema que Room exportó.
      */
     val MIGRATION_11_12 = object : Migration(11, 12) {
         override fun migrate(database: SupportSQLiteDatabase) {
-            database.execSQL(PendingWasteSql.CREAR_TABLA)
+            database.execSQL(PendingWasteSql.CREAR_TABLA_V12)
         }
     }
 
@@ -355,6 +355,54 @@ object AvoqadoDatabaseMigrations {
     val MIGRATION_23_24 = object : Migration(23, 24) {
         override fun migrate(db: SupportSQLiteDatabase) {
             CobroEnMaquinaSql.MIGRAR_23_24.forEach(db::execSQL)
+        }
+    }
+
+    /**
+     * v25 — redondeo de efectivo (27-nov): el ajuste de caja del cobro y su modo en `pending_payments`, y la parte de ajuste de cada
+     * movimiento del cajón. Nada que migrar: una fila vieja queda con 0/NULL y sube exactamente como hoy (sin redondeo). Codex POS r3
+     * #2: la llave del cobro de cada movimiento del cajón y si se sabe; una fila vieja queda «no se sabe» y se parea por importe.
+     */
+    val MIGRATION_24_25 = object : Migration(24, 25) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE pending_payments ADD COLUMN cashRoundingCents INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE pending_payments ADD COLUMN cashRoundingMode TEXT")
+            db.execSQL("ALTER TABLE cash_drawer_events ADD COLUMN roundingCents INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE cash_drawer_events ADD COLUMN paymentIdempotencyKey TEXT")
+            db.execSQL("ALTER TABLE cash_drawer_events ADD COLUMN paymentKeyKnown INTEGER NOT NULL DEFAULT 0")
+        }
+    }
+
+    /**
+     * v26 — hz:7790b122:D2: los fallos del SERVIDOR (5xx, corte, 409, error) se cuentan aparte de los del camino (408/429). Una
+     * venta que ya venía en cola arranca en 0: lo que ya juntó con 429 no cuenta para el tope corto.
+     */
+    val MIGRATION_25_26 = object : Migration(25, 26) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE pending_payments ADD COLUMN fallosDelServidor INTEGER NOT NULL DEFAULT 0")
+        }
+    }
+
+    /**
+     * v27 — varias cajas por sucursal (hz:de3ca3e4:D1): de qué caja es cada sesión del cajón. Aditiva: una fila vieja queda con
+     * `cajaId` NULL, que es la «Caja principal», lo único que existía. Y de qué caja del aparato empezó cada cobro de la cola
+     * (`pending_payments.cajaDelCobro`). `MigracionCajaDeLaSesionTest` la corre sobre SQLite.
+     */
+    val MIGRATION_26_27 = object : Migration(26, 27) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE cash_drawer_sessions ADD COLUMN cajaId TEXT")
+            // Task 15: la caja del aparato con la que empezó cada cobro de la cola (NULL = cobro de antes: sube sin el campo).
+            db.execSQL("ALTER TABLE pending_payments ADD COLUMN cajaDelCobro TEXT")
+        }
+    }
+
+    /**
+     * v28 — permisos 4e-4 (hz:1c2e2347:D7): el PIN del gerente atado al folio de una merma, guardado con su fila. Aditiva: una fila
+     * vieja queda con `autorizacion` NULL y se manda sin el campo, como siempre. `MigracionPinDeLaMermaTest` la corre sobre SQLite.
+     */
+    val MIGRATION_27_28 = object : Migration(27, 28) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE pending_waste ADD COLUMN autorizacion TEXT")
         }
     }
 

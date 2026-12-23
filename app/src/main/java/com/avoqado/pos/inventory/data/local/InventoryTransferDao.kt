@@ -14,7 +14,8 @@ interface InventoryTransferDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(transfer: InventoryTransferEntity)
 
-    @Query("SELECT * FROM inventory_transfers WHERE venueId = :venueId ORDER BY updatedAt DESC")
+    // Como el servidor. `updatedAt` es la hora en que se guardó aquí: la copia salía revuelta.
+    @Query("SELECT * FROM inventory_transfers WHERE venueId = :venueId ORDER BY createdAt DESC")
     fun getByVenue(venueId: String): Flow<List<InventoryTransferEntity>>
 
     @Query("SELECT * FROM inventory_transfers WHERE id = :id")

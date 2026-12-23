@@ -14,6 +14,9 @@ import javax.inject.Inject
 
 private const val TAG = "ClienteDeComandas"
 
+/** Lo que contestó una pantalla: la guardó, dijo que no (o no se entendió), o no contestó a tiempo. */
+enum class RespuestaDePantalla { ACUSE, RECHAZO, SILENCIO }
+
 /**
  * Etapa 3 del KDS (3.5, D5) — la caja le empuja UNA comanda a UNA pantalla. Presupuesto propio, más corto que el del
  * hub: conectar ≤ 1 s, total ≤ 1.5 s. `false` = sin acuse ⇒ papel (nunca lanza).
@@ -28,7 +31,13 @@ private const val TAG = "ClienteDeComandas"
 class ClienteDeComandas @Inject constructor() {
 
     suspend fun entregar(peer: LanPeer, mensaje: KdsComanda, presupuestoMs: Long = PRESUPUESTO_MS): Boolean =
-        KdsLanProtocol.esAcuse(enviar(peer, KdsLanProtocol.encode(mensaje), presupuestoMs), mensaje.sourceKey, mensaje.preparationVersion)
+        ofrecer(peer, mensaje, presupuestoMs) == RespuestaDePantalla.ACUSE
+
+    /** hz:74e85c6b:D2: como [entregar], distinguiendo a la pantalla que dijo que no de la que no contestó. */
+    suspend fun ofrecer(peer: LanPeer, mensaje: KdsComanda, presupuestoMs: Long = PRESUPUESTO_MS): RespuestaDePantalla {
+        val respuesta = enviar(peer, KdsLanProtocol.encode(mensaje), presupuestoMs) ?: return RespuestaDePantalla.SILENCIO
+        return if (KdsLanProtocol.esAcuse(respuesta, mensaje.sourceKey, mensaje.preparationVersion)) RespuestaDePantalla.ACUSE else RespuestaDePantalla.RECHAZO
+    }
 
     /** Una conexión = una línea = una respuesta. `null` = sin respuesta dentro del presupuesto (o ilegible/excesiva). */
     suspend fun enviar(peer: LanPeer, linea: String, presupuestoMs: Long = PRESUPUESTO_MS): String? = coroutineScope {

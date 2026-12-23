@@ -17,6 +17,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -24,8 +27,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.avoqado.pos.articles.data.model.CreditBalanceItem
 import com.avoqado.pos.articles.data.model.textoDelSaldo
+import com.avoqado.pos.customers.presentation.ConfirmarCanjeDialog
 import com.avoqado.pos.customers.presentation.CustomerCreditsViewModel
+import com.avoqado.pos.customers.presentation.MEMBRESIAS_SIN_PERMISO
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 
 /**
@@ -44,12 +50,35 @@ fun CartCreditsCard(
     val balances by viewModel.balances.collectAsStateWithLifecycle()
     val busyId by viewModel.busyBalanceId.collectAsStateWithLifecycle()
     val loadError by viewModel.loadError.collectAsStateWithLifecycle()
+    var porCanjear by remember(customerId) { mutableStateOf<CreditBalanceItem?>(null) }
 
     // Corre sola al adjuntar un cliente: el cajero pidió adjuntarlo, no ver sus
     // créditos. Si el server dice que no, se cuenta abajo, en esta tarjeta.
     LaunchedEffect(customerId) { viewModel.load(customerId, background = true) }
 
+    // hz:73e6a32c:D687: la misma confirmación de la ficha. Con un Ilimitado el saldo no cambia al canjear, y un toque suelto
+    // registraba usos sin que nadie lo notara. Atada al cliente: si lo cambian, la confirmación del anterior se cierra.
+    // hz:16b4e757:D3: va ANTES de los `return`: al releer, la lista puede quedar vacía (último crédito, sin red) y se llevaba la ventana.
+    porCanjear?.let { item -> ConfirmarCanjeDialog(item, viewModel, customerId, onDismiss = { porCanjear = null }) }
+
     val items = balances.flatMap { compra -> compra.itemBalances.map { compra to it } }
+    if (!viewModel.puedeVerSaldo) {
+        // hz:b81d3c03:D3: el puesto no puede verlas. Esconder la tarjeta diría que no tiene, y podría cobrarle otra vez.
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = AvoqadoTheme.spacing.lg, vertical = AvoqadoTheme.spacing.sm),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        ) {
+            Text(
+                text = MEMBRESIAS_SIN_PERMISO,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(AvoqadoTheme.spacing.md),
+            )
+        }
+        return
+    }
     if (items.isEmpty() && loadError) {
         // Fetch failed: without this the card vanished, making "network error"
         // identical to "customer has no credits".
@@ -101,7 +130,8 @@ fun CartCreditsCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    val enabled = item.remainingQuantity > 0 && busyId == null
+                    // «Canjear» sigue `creditPacks:redeem`, como «Usar» de la ficha (hz:1c2e2347:D2, Codex r1 #1).
+                    val enabled = viewModel.canRedeem && item.remainingQuantity > 0 && busyId == null
                     androidx.compose.foundation.layout.Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
@@ -109,7 +139,10 @@ fun CartCreditsCard(
                                 if (enabled) MaterialTheme.colorScheme.primary
                                 else MaterialTheme.colorScheme.surfaceVariant,
                             )
-                            .clickable(enabled = enabled) { viewModel.redeem(item.id, customerId) }
+                            .clickable(enabled = enabled) {
+                                viewModel.abrirCanje()
+                                porCanjear = item
+                            }
                             .padding(horizontal = AvoqadoTheme.spacing.md, vertical = AvoqadoTheme.spacing.xs),
                         contentAlignment = Alignment.Center,
                     ) {

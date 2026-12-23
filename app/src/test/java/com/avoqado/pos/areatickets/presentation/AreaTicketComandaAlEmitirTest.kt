@@ -170,7 +170,7 @@ class AreaTicketComandaAlEmitirTest {
         vm.issue(CartState(items = listOf(capuccino()))) {}
 
         val error = vm.state.value.error.orEmpty()
-        assertTrue(error, error.contains("Si Cafetería no usa comanda, apágala en Más › Ajustes › Impresoras y cajón."))
+        assertTrue(error, error.contains("Si Cafetería no usa comanda, apágala en Más › Impresoras y cajón."))
     }
 
     @Test

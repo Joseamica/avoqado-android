@@ -45,17 +45,13 @@ import androidx.compose.material.icons.outlined.ConfirmationNumber
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Extension
-import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.HourglassEmpty
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
-import androidx.compose.material.icons.outlined.LocalAtm
 import androidx.compose.material.icons.outlined.LocalFireDepartment
 import androidx.compose.material.icons.outlined.LocalOffer
-import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.ShoppingBag
-import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Monitor
 import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.People
@@ -76,6 +72,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -84,14 +81,17 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.core.net.toUri
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -101,15 +101,26 @@ import com.avoqado.pos.areatickets.presentation.AreaTicketDeliveryScreen
 import com.avoqado.pos.articles.presentation.ArticlesScreen
 import com.avoqado.pos.auth.presentation.VenueSwitcherSheet
 import com.avoqado.pos.cashdrawer.presentation.CashDrawerScreen
+import com.avoqado.pos.core.domain.PlanTier
+import com.avoqado.pos.core.domain.textoDePlan
 import com.avoqado.pos.core.util.findActivity
 import com.avoqado.pos.customers.presentation.CustomersScreen
 import com.avoqado.pos.designsystem.components.TierBadge
 import com.avoqado.pos.designsystem.theme.AvoqadoAdaptiveSizeClass
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
-import com.avoqado.pos.settings.domain.EnElPanelWeb
-import com.avoqado.pos.settings.domain.GrupoDelPanel
 import com.avoqado.pos.settings.domain.PreferenciasDelMenu
-import com.avoqado.pos.settings.presentation.CustomizeMenuSheet
+import com.avoqado.pos.settings.ajustes.ContenidosDelPos
+import com.avoqado.pos.settings.ajustes.ContextoDeAjustes
+import com.avoqado.pos.settings.ajustes.DestinoDeAjuste
+import com.avoqado.pos.settings.ajustes.FUENTES_DE_AJUSTES
+import com.avoqado.pos.settings.ajustes.IdsDeAjustes
+import com.avoqado.pos.settings.ajustes.SeccionDeAjustes
+import com.avoqado.pos.settings.ajustes.VentanaDeAjustes
+import com.avoqado.pos.settings.ajustes.anchaPara
+import com.avoqado.pos.settings.ajustes.catalogoDelPos
+import com.avoqado.pos.settings.ajustes.combinar
+import com.avoqado.pos.settings.ajustes.entradasDe
+import com.avoqado.pos.settings.presentation.CustomizeMenuContent
 import com.avoqado.pos.settings.domain.RepartoDeGrupos
 import com.avoqado.pos.estimates.presentation.EstimatesScreen
 import com.avoqado.pos.inventory.waste.domain.TextosMerma
@@ -119,13 +130,15 @@ import com.avoqado.pos.inventory.waste.presentation.entradaDeMerma
 import com.avoqado.pos.kds.presentation.KDSScreen
 import com.avoqado.pos.orders.presentation.OrdersScreen
 import com.avoqado.pos.orders.presentation.OPEN_ORDERS_STATUS_FILTER
-import com.avoqado.pos.printing.presentation.PrinterSettingsSheet
+import com.avoqado.pos.maquina.ui.PaginaDeLaMaquina
+import com.avoqado.pos.printing.presentation.PaginaDeImpresoras
 import com.avoqado.pos.reports.presentation.ReportsScreen
 import com.avoqado.pos.reservations.domain.VenueMode
+import com.avoqado.pos.settings.presentation.ChangeModeContent
 import com.avoqado.pos.settings.presentation.ChangeModeSheet
 import com.avoqado.pos.settings.presentation.posModeIcon
-import com.avoqado.pos.settings.presentation.CustomerDisplaySheet
-import com.avoqado.pos.settings.presentation.ScreenPinningSheet
+import com.avoqado.pos.settings.presentation.CustomerDisplayContent
+import com.avoqado.pos.settings.presentation.ScreenPinningContent
 import com.avoqado.pos.settings.presentation.SetupWizardScreen
 import com.avoqado.pos.settings.presentation.SupportScreen
 import com.avoqado.pos.designsystem.components.SwitchUserSheet
@@ -141,6 +154,8 @@ fun MoreMenuScreen(
     onOpenWaitlist: () -> Unit = {},
     onOpenMyClass: () -> Unit = {},
     onTabsShouldRefresh: () -> Unit = {},
+    /** hz:e218a244:D1: lo que impide «Cambiar usuario» con la venta de «Cobrar» (un cobro parcial…), o null. */
+    antesDeCambiarUsuario: () -> String? = { null },
     viewModel: MoreMenuViewModel = hiltViewModel(),
 ) {
     val venueName by viewModel.venueName.collectAsState()
@@ -158,10 +173,12 @@ fun MoreMenuScreen(
     val avisoVales = if (puedeCambiarVales) null else "Pídele a tu administrador que lo configure"
     var showVenueSwitcher by remember { mutableStateOf(false) }
     var showTimeClock by remember { mutableStateOf(false) }
-    var showPrinter by remember { mutableStateOf(false) }
     var showSwitchUser by remember { mutableStateOf(false) }
+    var avisoAntesDeCambiarUsuario by remember { mutableStateOf<String?>(null) }
     var showArticles by remember { mutableStateOf(false) }
-    var showCustomers by remember { mutableStateOf(false) }
+    // Vive en el VM de Clientes: en un teléfono girar cambia de rama tablet/teléfono y lo guardado por posición se pierde (D10).
+    val clientesVm: com.avoqado.pos.customers.presentation.CustomersViewModel = hiltViewModel()
+    var showCustomers by clientesVm::clientesAbiertos
     // Guardable: girar la tablet recrea la Activity y cerraba el formulario (y con él «Imprimir comprobante»). Codex r5.
     var showLogWaste by rememberSaveable { mutableStateOf(false) }
     var showPendingWaste by remember { mutableStateOf(false) }
@@ -172,31 +189,49 @@ fun MoreMenuScreen(
     // null = "Pedidos" normal, sin tocar filtro. Con valor: Cierre del día
     // → "Cuentas abiertas" abre la lista YA filtrada a abiertas.
     var ordersInitialStatusFilter by remember { mutableStateOf<String?>(null) }
-    var showCashDrawer by remember { mutableStateOf(false) }
+    var showCashDrawer by rememberSaveable { mutableStateOf(false) }
     var showEndOfDay by remember { mutableStateOf(false) }
     var showEstimates by remember { mutableStateOf(false) }
-    var showSetupWizard by remember { mutableStateOf(false) }
     var showSupport by remember { mutableStateOf(false) }
     var showChangeMode by remember { mutableStateOf(false) }
     var showKDS by remember { mutableStateOf(false) }
     var showPreparationService by remember { mutableStateOf(false) }
-    var showCustomerDisplay by remember { mutableStateOf(false) }
     var showAreaTicketDelivery by remember { mutableStateOf(false) }
-    var showScreenPinning by remember { mutableStateOf(false) }
-    var showSettingsHub by remember { mutableStateOf(false) }
-    var showCustomizeMenu by remember { mutableStateOf(false) }
-    var showCashMachine by remember { mutableStateOf(false) }
+    // «Ajustes» en dos columnas; `ajustesEn` = la entrada donde abre (null = la raíz). Guardables: girar la tablet no la cierra.
+    var ajustesAbiertos by rememberSaveable { mutableStateOf(false) }
+    var ajustesEn by rememberSaveable { mutableStateOf<String?>(null) }
+    val abrirAjustes: (String?) -> Unit = { id ->
+        ajustesEn = id
+        ajustesAbiertos = true
+    }
     val screenPinned by viewModel.screenPinningManager.enabled.collectAsState()
     val customerDisplayDetected by viewModel.customerDisplayState.isPresenting.collectAsState()
     val mermaBloqueada by viewModel.mermaBloqueada.collectAsState()
+    val pinDeGerentePrendido by viewModel.pinDeGerentePrendido.collectAsState()
     // Spec §5: el bloqueo de plan de la merma se le vuelve a preguntar al servidor al abrir «Más».
     LaunchedEffect(Unit) { viewModel.revalidarMerma() }
     val mermasPorSubir by viewModel.mermasPorSubir.collectAsState()
     LaunchedEffect(venueName) { viewModel.seguirMermasPorSubir() }
+    // Varias cajas (Task 17): «Caja» se vuelve a decidir al cambiar la caja del aparato y al salir de «Caja» (pudo cerrarse ahí la
+    // caja que quedó abierta antes de pasar a «Ninguna»).
+    val cajaDelAparato by viewModel.cajaDelAparato.collectAsState()
+    var cajaQueQuedoAbierta by remember { mutableStateOf(false) }
+    LaunchedEffect(cajaDelAparato, showCashDrawer, venueName) { cajaQueQuedoAbierta = viewModel.hayCajaQueQuedoAbierta() }
+    val entradasDeCaja = viewModel.entradasDeCaja(cajaQueQuedoAbierta)
+    // hz:a3cf9914:D28 (Codex 4c r2 #4): «Caja» se vuelve a decidir AL TOCAR. «Más» y «Cierre del día» se pintaron con la lista de antes,
+    // y el dueño pudo quitar la casilla mientras seguían abiertas; con la lista nueva ya en el aparato, no se entra.
+    var cajaSinPermiso by remember { mutableStateOf(false) }
+    val abrirCaja: (cerrarAntes: () -> Unit) -> Unit = { cerrarAntes ->
+        if (viewModel.puedeOperarCajon) {
+            cerrarAntes()
+            showCashDrawer = true
+        } else {
+            cajaSinPermiso = true
+        }
+    }
     val closeAllOverlays = {
         showVenueSwitcher = false
         showTimeClock = false
-        showPrinter = false
         showArticles = false
         showCustomers = false
         showLogWaste = false
@@ -208,17 +243,13 @@ fun MoreMenuScreen(
         showCashDrawer = false
         showEndOfDay = false
         showEstimates = false
-        showSetupWizard = false
-        showSettingsHub = false
-        showCustomizeMenu = false
+        ajustesAbiertos = false
+        ajustesEn = null
         showSupport = false
         showChangeMode = false
         showAreaTicketDelivery = false
         showKDS = false
         showPreparationService = false
-        showCustomerDisplay = false
-        showScreenPinning = false
-        showCashMachine = false
     }
 
     LaunchedEffect(moreTabReselectionTick) {
@@ -233,6 +264,7 @@ fun MoreMenuScreen(
     val pedidosEnLineaPendientes by viewModel.pedidosEnLineaPendientes.collectAsState()
     val foliosPorPagar by viewModel.foliosPorPagar.collectAsState()
     val tarjetasPorAbrir by viewModel.tarjetasPorAbrir.collectAsState()
+    val alLlegar by viewModel.alLlegar.collectAsState()
     val hayPedidosEnLineaAbiertos by viewModel.hayPedidosEnLineaAbiertos.collectAsState()
     val hayRepartoPorCobrarGuardado by viewModel.hayRepartoPorCobrarGuardado.collectAsState()
     LaunchedEffect(bandejaSolicitada) {
@@ -300,6 +332,15 @@ fun MoreMenuScreen(
         else -> AvoqadoTheme.spacing.xxl
     }
 
+    // hz:f12ba928:D2: estas pantallas se pintan ENCIMA del menú, que sigue vivo abajo. Tapan los toques, pero Tab llegaba a sus botones
+    // y Enter oprimía «Cerrar sesión» sobre un corte abierto. Es función para que el foco lo lea en vivo: el renglón que abrió la
+    // pantalla también lo suelta. Una pantalla nueva que se pinte encima se agrega aquí (las de `zIndex` las cuida una prueba).
+    val hayPantallaEncima = {
+        showArticles || showLogWaste || showPendingWaste || showCustomers || showReports || showOrders || showOnlineOrders ||
+            showCashDrawer || showEndOfDay || showEstimates || showSupport || showPreparationService || showKDS ||
+            showAreaTicketDelivery || ajustesAbiertos
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
     Column(
         modifier = Modifier
@@ -312,6 +353,9 @@ fun MoreMenuScreen(
     // la fila se estira ~2000px y el chevron acaba a media pantalla del texto.
     Column(
         modifier = Modifier
+            .testTag("menu-de-mas")
+            // Sólo APAGA: escribir `true` le ganaría a cada botón, que suelta el foco solo al usar el dedo.
+            .focusProperties { if (hayPantallaEncima()) canFocus = false }
             .widthIn(max = RepartoDeGrupos.anchoMaximoDp(columnasDelMenu).dp)
             .fillMaxWidth()
             .padding(screenPadding),
@@ -342,7 +386,7 @@ fun MoreMenuScreen(
             email = viewModel.userEmail,
             roleLabel = roleLabel,
             dense = denseMenu,
-            onSwitchUser = { showSwitchUser = true },
+            onSwitchUser = { avisoAntesDeCambiarUsuario = antesDeCambiarUsuario(); if (avisoAntesDeCambiarUsuario == null) showSwitchUser = true },
             onLogout = onLogout,
         )
 
@@ -566,6 +610,27 @@ fun MoreMenuScreen(
 
         Spacer(modifier = Modifier.height(sectionGap))
 
+        // Los dos ajustes del aparato que se buscan a media jornada: abren «Ajustes» directo en su página. El título es el de
+        // su sección en Ajustes, donde viven los dos («Este aparato» allá es Modo, Personalizar menú y Esconder barras).
+        MenuSection(
+            title = SeccionDeAjustes.HARDWARE.titulo,
+            dense = denseMenu,
+            entries = listOf(
+                MenuEntry(
+                    icon = Icons.Outlined.Print,
+                    label = "Impresoras y cajón",
+                    subtitle = "Tickets, comandas y cajón de dinero",
+                    onClick = { abrirAjustes(IdsDeAjustes.IMPRESORAS) },
+                ),
+                MenuEntry(
+                    icon = Icons.Outlined.Monitor,
+                    label = "Pantalla del cliente",
+                    subtitle = if (customerDisplayDetected) "Detectada" else "No detectada",
+                    onClick = { abrirAjustes(IdsDeAjustes.PANTALLA_DEL_CLIENTE) },
+                ),
+            ),
+        )
+
         // Los grupos se arman como DATOS y no como Composables sueltos: así el
         // filtrado por rol/plan decide la MEMBRESÍA de cada tarjeta. Un grupo que
         // se queda sin filas no pinta encabezado ni tarjeta vacía, y cada fila
@@ -585,15 +650,16 @@ fun MoreMenuScreen(
         //     en las preferencias del aparato que ningún otro archivo lee, sin consultar el
         //     plan ni el servidor. El sistema real de activación es Module/VenueModule.
         //   · `Personalizar menú` guardaba 11 preferencias que tampoco consume nadie.
-        // El módulo `addons/` y `CustomizeMenuSheet` siguen en el repo: sólo se les quitó la
-        // puerta, para no borrar trabajo que quizá se conecte después.
+        // El módulo `addons/` sigue en el repo: sólo se le quitó la puerta, para no borrar trabajo
+        // que quizá se conecte después. «Personalizar menú» volvió como página de Ajustes
+        // (`CustomizeMenuContent`), ya leída por `PreferenciasDelMenu`.
         //
         // El orden y los nombres de grupo se espejan en iOS (`MainTabView.swift`).
         val ventasYClientes = buildList {
             if (visible(PreferenciasDelMenu.PEDIDOS)) add(
                 MenuEntry(
                     icon = Icons.AutoMirrored.Outlined.ReceiptLong,
-                    label = "Pedidos",
+                    label = "Cuentas",
                     onClick = {
                         // Botón normal: sin filtro, igual que siempre (Task 7b).
                         ordersInitialStatusFilter = null
@@ -610,7 +676,7 @@ fun MoreMenuScreen(
                     MenuEntry(
                         icon = Icons.Outlined.ShoppingBag,
                         label = com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea.MENU,
-                        badgeCount = com.avoqado.pos.onlineorders.presentation.numeroDelMenu(pedidosEnLineaPendientes.size, foliosPorPagar, tarjetasPorAbrir.size),
+                        badgeCount = com.avoqado.pos.onlineorders.presentation.numeroDelMenu(pedidosEnLineaPendientes.size, foliosPorPagar, tarjetasPorAbrir.size, alLlegar = alLlegar),
                         onClick = { showOnlineOrders = true },
                     ),
                 )
@@ -620,16 +686,17 @@ fun MoreMenuScreen(
                         label = com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea.MENU,
                         subtitle = com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea.teaserPlan(viewModel.pedidosEnLineaTierLabel),
                         tierBadgeLabel = viewModel.pedidosEnLineaTierLabel,
+                        tierBadgeTier = viewModel.pedidosEnLineaTier,
                         onClick = { showOnlineOrders = true },
                     ),
                 )
                 com.avoqado.pos.onlineorders.presentation.EntradaPedidosEnLinea.OCULTA -> Unit
             }
-            if (viewModel.canCreateProducts && visible(PreferenciasDelMenu.ARTICULOS)) {
+            if (viewModel.canAccessArticles && visible(PreferenciasDelMenu.ARTICULOS)) {
                 add(
                     MenuEntry(
                         icon = Icons.Outlined.LocalOffer,
-                        label = "Artículos",
+                        label = "Catálogo",
                         onClick = { showArticles = true },
                     ),
                 )
@@ -680,7 +747,7 @@ fun MoreMenuScreen(
                         icon = Icons.Outlined.CalendarMonth,
                         label = "Reservaciones",
                         subtitle = if (viewModel.reservationsRequireUpgrade) {
-                            "Incluido en el Plan ${viewModel.reservationsTierLabel}"
+                            textoDePlan(viewModel.reservationsTierLabel) { "Incluido en el Plan $it" }
                         } else {
                             "Permite recibir citas. Gratis hoy."
                         },
@@ -689,6 +756,7 @@ fun MoreMenuScreen(
                         } else {
                             null
                         },
+                        tierBadgeTier = viewModel.reservationsTier,
                         onClick = onActivateReservations,
                     ),
                 )
@@ -696,19 +764,24 @@ fun MoreMenuScreen(
         }
 
         val controlDiario = buildList {
-            if (viewModel.canManageCashDrawer && visible(PreferenciasDelMenu.CAJA)) {
+            // Varias cajas (Task 17): «Caja» y «Cierre del día» por separado; en «Ninguna», sólo «Cierre del día» (ver EntradasDeCaja).
+            if (entradasDeCaja.caja && visible(PreferenciasDelMenu.CAJA)) {
                 add(
                     MenuEntry(
                         icon = Icons.Outlined.Payments,
                         label = "Caja",
-                        onClick = { showCashDrawer = true },
+                        onClick = { abrirCaja {} },
                     ),
                 )
+            }
+            if (entradasDeCaja.cierreDelDia && visible(PreferenciasDelMenu.CAJA)) {
                 add(
                     MenuEntry(
                         icon = Icons.AutoMirrored.Outlined.FactCheck,
                         label = "Cierre del día",
-                        onClick = { showEndOfDay = true },
+                        // Codex 4c r3 #2: se decide AL TOCAR con la regla de «Caja»: si al puesto le quitaron la caja con «Más» abierto,
+                        // sale el mismo aviso y no entra al cierre.
+                        onClick = { if (viewModel.puedeOperarCajon) showEndOfDay = true else cajaSinPermiso = true },
                     ),
                 )
             }
@@ -730,9 +803,11 @@ fun MoreMenuScreen(
             )
             // Spec §5: por PERMISO. Sin él se ve apagada y dice a quién pedírselo; con el plan
             // bloqueado sigue encendida y dice qué plan la incluye. Mismo lugar y textos en iOS.
+            // Permisos 4e-4 (hz:1c2e2347:D7): o con el PIN de un gerente, si lo tienen prendido.
             val merma = entradaDeMerma(
-                puedeRegistrar = viewModel.canLogWaste,
+                puedeRegistrar = viewModel.muestraRegistrarMerma(pinDeGerentePrendido),
                 bloqueadaPorPlan = viewModel.currentVenueId?.let { it in mermaBloqueada } == true,
+                plan = viewModel.mermaTierLabel,
             )
             add(
                 MenuEntry(
@@ -740,6 +815,7 @@ fun MoreMenuScreen(
                     label = TextosMerma.TITULO,
                     subtitle = merma.subtitulo,
                     tierBadgeLabel = merma.insignia,
+                    tierBadgeTier = viewModel.mermaTier,
                     enabled = merma.habilitada,
                     onClick = { showLogWaste = true },
                 ),
@@ -761,7 +837,7 @@ fun MoreMenuScreen(
         // una cafetería no pinta nada, porque `canAccessKDS` y las entregas por área se filtran.
         val preparacionYEntrega = buildList {
             add(MenuEntry(icon = Icons.Outlined.LocalFireDepartment, label = "Servicio y entregas",
-                subtitle = "Liberar productos y confirmar la entrega · Pro",
+                subtitle = "Liberar productos y confirmar la entrega · ${viewModel.cocinaTierLabel}",
                 onClick = { showPreparationService = true }))
             if (viewModel.canAccessKDS && visible(PreferenciasDelMenu.PANTALLA_DE_COCINA)) {
                 add(
@@ -782,19 +858,24 @@ fun MoreMenuScreen(
             )
         }
 
+        // Sólo en WINDOWS: los renglones que pone la raíz del escritorio (hz:a5fa2439:D2). En ANDROID nadie los provee.
+        val esEscritorio = com.avoqado.pos.designsystem.components.LocalEsEscritorio.current
+        val renglonesDelEscritorio = LocalRenglonesDeEscritorio.current
+        val delEscritorio = if (esEscritorio && renglonesDelEscritorio != null) renglonesDelEscritorio() else emptyList()
         val sistema = listOf(
             MenuEntry(
                 icon = Icons.Outlined.Tune,
                 label = "Ajustes",
                 subtitle = "Cobro · Hardware · Este aparato",
-                onClick = { showSettingsHub = true },
+                onClick = { abrirAjustes(null) },
             ),
             MenuEntry(
                 icon = Icons.AutoMirrored.Outlined.HelpOutline,
                 label = "Atención al cliente",
                 onClick = { showSupport = true },
             ),
-        ).filter { it.label != "Atención al cliente" || visible(PreferenciasDelMenu.ATENCION_AL_CLIENTE) }
+        ).filter { it.label != "Atención al cliente" || visible(PreferenciasDelMenu.ATENCION_AL_CLIENTE) } +
+            delEscritorio.map { MenuEntry(icon = it.icono, label = it.titulo, onClick = it.alTocar, subtitle = it.valor) }
 
         // El menú era UNA tira en todos los anchos: en una tablet de 1920 px eso dejaba más de la
         // mitad de la pantalla en blanco y obligaba a tres arrastres para llegar al final. Ahora
@@ -992,7 +1073,9 @@ fun MoreMenuScreen(
         }
     }
 
-    // Cash Drawer Fullscreen Overlay
+    // Cash Drawer Fullscreen Overlay. El permiso también aquí: al restaurar la pestaña o girar no hay toque que lo revise.
+    // Se apaga la bandera (no sólo se esconde): con ella prendida el menú se queda sin teclado.
+    if (showCashDrawer && !viewModel.puedeOperarCajon) showCashDrawer = false
     if (showCashDrawer) {
         val overlayInteraction = remember { MutableInteractionSource() }
         BoxWithConstraints(
@@ -1037,10 +1120,7 @@ fun MoreMenuScreen(
                     ordersInitialStatusFilter = OPEN_ORDERS_STATUS_FILTER
                     showOrders = true
                 },
-                onIrACaja = {
-                    showEndOfDay = false
-                    showCashDrawer = true
-                },
+                onIrACaja = { abrirCaja { showEndOfDay = false } },
                 onIrAChecador = {
                     showEndOfDay = false
                     showTimeClock = true
@@ -1067,24 +1147,6 @@ fun MoreMenuScreen(
                 isTablet = isTablet,
                 onDismiss = { showEstimates = false },
             )
-        }
-    }
-
-    // Setup Wizard Fullscreen Overlay
-    if (showSetupWizard) {
-        val overlayInteraction = remember { MutableInteractionSource() }
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .zIndex(10f)
-                .background(MaterialTheme.colorScheme.surface)
-                .clickable(
-                    interactionSource = overlayInteraction,
-                    indication = null,
-                    onClick = {},
-                ),
-        ) {
-            SetupWizardScreen(onDismiss = { showSetupWizard = false })
         }
     }
 
@@ -1133,71 +1195,193 @@ fun MoreMenuScreen(
 
     } // end Box
 
-    if (showSettingsHub) {
-        SettingsHubSheet(
-            dense = denseMenu,
-            customerDisplayDetected = customerDisplayDetected,
-            screenPinned = screenPinned,
-            onOpenTips = {
-                showSettingsHub = false
-                showSetupWizard = true
-            },
-            onOpenPrinter = {
-                showSettingsHub = false
-                showPrinter = true
-            },
-            onOpenCustomerDisplay = {
-                showSettingsHub = false
-                showCustomerDisplay = true
-            },
-            onOpenScreenPinning = {
-                showSettingsHub = false
-                showScreenPinning = true
-            },
-            onOpenCustomizeMenu = {
-                showSettingsHub = false
-                showCustomizeMenu = true
-            },
+    // «Ajustes» en dos columnas: tapa las pestañas; Atrás (ANDROID) y Esc (WINDOWS) suben un nivel. Cada página es el cuerpo
+    // de la hoja que la abría antes, sin su cabecera (la pone Ajustes).
+    if (ajustesAbiertos) {
+        val impresorasGuardadas by viewModel.printerService.savedPrinters.collectAsState()
+        val configDeImpresion by viewModel.printConfigRepository.config.collectAsState()
+        val bloqueoDePantalla by viewModel.bloqueoDePantalla.collectAsState()
+        val delAparato = com.avoqado.pos.settings.domain.LocalAjustesDelAparato.current
+        val cambiarDelAparato: ((com.avoqado.pos.settings.domain.AjustesDelAparato) -> com.avoqado.pos.settings.domain.AjustesDelAparato) -> Unit =
+            { cambio -> viewModel.preferenciasDelAparato?.cambiar(cambio) }
+        val delAparatoNoSeGuardo = viewModel.preferenciasDelAparato?.noSeGuardo?.collectAsState()?.value == true
+        val contexto = ContextoDeAjustes(
+            esEscritorio = com.avoqado.pos.designsystem.components.LocalEsEscritorio.current,
+            // Las ligas «sólo para quien administra» siguen por puesto (hz:5fad4f26:D3 separó este candado del de crear productos).
+            esAdministrador = viewModel.seesAdminPanelLinks,
             puedeConfigurarMaquina = viewModel.puedeConfigurarMaquina,
-            onOpenCashMachine = {
-                showSettingsHub = false
-                showCashMachine = true
-            },
-            enlacesDe = { grupo ->
-                EnElPanelWeb.entries
-                    .filter { it.grupo == grupo }
-                    .filter { viewModel.canCreateProducts || !it.soloAdministradores }
-                    .mapNotNull { destino ->
-                        val url = destino.url(viewModel.venueSlug) ?: return@mapNotNull null
-                        MenuEntry(
-                            icon = Icons.Outlined.OpenInNew,
-                            label = destino.etiqueta,
-                            subtitle = destino.subtitulo + " · en el panel web",
-                            onClick = {
-                                showSettingsHub = false
-                                runCatching {
-                                    contextoDelMenu.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
-                                }
-                            },
-                        )
-                    }
-            },
-            onDismiss = { showSettingsHub = false },
+            venueSlug = viewModel.venueSlug,
+            impresorasGuardadas = impresorasGuardadas.size,
+            rolesDeImpresoras = impresorasGuardadas.flatMap { it.roles }.toSet(),
+            // Lo mismo que decide qué enseña «Impresoras y cajón» (ListaDeImpresoras).
+            hayOtrasImpresoras = com.avoqado.pos.printing.presentation.otrasDeEstaCaja(impresorasGuardadas).isNotEmpty(),
+            hayImpresorasDelLocal = com.avoqado.pos.printing.presentation.impresorasDelLocal(configDeImpresion, impresorasGuardadas)
+                .isNotEmpty(),
+            puedeEditarImpresorasEnElPanel = viewModel.ligaDeImpresorasDelPanel != null,
+            pantallaDelClienteDetectada = customerDisplayDetected,
+            barrasEscondidas = screenPinned,
+            modoActual = currentMode.displayName,
+            bloqueoDePantalla = bloqueoDePantalla,
+            puedeCambiarBloqueo = viewModel.puedeCambiarBloqueo,
+            esTablet = configuration.screenWidthDp >= 600,
+            versionDeLaApp = com.avoqado.pos.BuildConfig.VERSION_NAME,
+            esSunmi = com.avoqado.pos.settings.ajustes.esSunmi(),
+            delAparato = delAparato,
+            tieneCamara = remember { com.avoqado.pos.pos.presentation.scanner.hayCamara(context) },
         )
-    }
-
-    if (showCustomizeMenu) {
-        CustomizeMenuSheet(
-            onDismiss = {
-                showCustomizeMenu = false
-                // Relee lo que la hoja acaba de guardar: sin esto el menú se queda como estaba.
-                revisionDelMenu++
+        val contenidos = ContenidosDelPos(
+            propinas = DestinoDeAjuste.Pagina(contenido = { c ->
+                SetupWizardScreen(onDismiss = c::regresar, mostrarEncabezado = false)
+            }),
+            impresoras = DestinoDeAjuste.Pagina(contenido = { c ->
+                val printConfig by viewModel.printConfigRepository.config.collectAsState()
+                val nombreDelAparato by viewModel.nombreDeEsteAparato.collectAsState()
+                PaginaDeImpresoras(c, viewModel.printerService, printConfig, nombreDelAparato, viewModel.ligaDeImpresorasDelPanel)
+            }),
+            pantallaDelCliente = DestinoDeAjuste.Pagina(contenido = { c ->
+                val carritoConItems by viewModel.activeCartState.itemCount.collectAsState()
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                    CustomerDisplayContent(
+                        prefs = viewModel.customerDisplayPrefs,
+                        displayState = viewModel.customerDisplayState,
+                        displayModePrefs = viewModel.displayModePrefs,
+                        kioskPrefs = viewModel.kioskPrefs,
+                        ventaEnCurso = carritoConItems > 0,
+                        onInvertedChange = { nuevo ->
+                            viewModel.cashierDisplayGuard.resetAttempts()
+                            viewModel.displayModePrefs.setInverted(nuevo)
+                            // findActivity() y no `context as? Activity`: el Context de
+                            // Compose viene envuelto, así que el cast daba null y el
+                            // interruptor se quedaba sin mover la caja — en silencio.
+                            val activity = context.findActivity()
+                            if (activity != null) {
+                                viewModel.cashierDisplayGuard.enforce(activity)
+                            } else {
+                                // No puede pasar (esta pantalla vive dentro de MainActivity),
+                                // pero si pasara, el ajuste ya quedó guardado y la caja se
+                                // colocaría sola en el próximo arranque: se deja rastro en
+                                // vez de fallar mudo.
+                                Log.w(
+                                    "🖥️CashierDisplay",
+                                    "Sin Activity detrás del Context: el modo se guardó pero la caja no se movió ahora",
+                                )
+                            }
+                            // Sin toast de éxito a propósito: enforce() relanza MainActivity
+                            // en la misma vuelta, así que la composición que lo mostraría
+                            // muere antes de pintarlo. La confirmación real es que TODO el
+                            // POS aparece en la otra pantalla.
+                        },
+                        // Después de mover la caja: Ajustes se cierra (lo que antes hacía la hoja al confirmar).
+                        onCerrar = c::cerrarAjustes,
+                        mostrarEncabezado = false,
+                    )
+                }
+            }),
+            modo = DestinoDeAjuste.Pagina(contenido = { c ->
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                    ChangeModeContent(
+                        posModeManager = viewModel.posModeManager,
+                        cambiarModo = viewModel::cambiarModo,
+                        reservationsAvailable = viewModel.reservationsEnabled,
+                        onListo = c::regresar,
+                        mostrarEncabezado = false,
+                    )
+                }
+            }),
+            personalizarMenu = DestinoDeAjuste.Pagina(
+                contenido = { c -> CustomizeMenuContent(onGuardado = c::regresar, mostrarEncabezado = false) },
+                // Lo que hacía el cierre de la hoja: al salir de la página el menú relee lo que se guardó.
+                mientrasEstaAbierta = { DisposableEffect(Unit) { onDispose { revisionDelMenu++ } } },
+            ),
+            esconderBarras = DestinoDeAjuste.Pagina(contenido = {
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                    ScreenPinningContent(screenPinning = viewModel.screenPinningManager, mostrarEncabezado = false)
+                }
+            }),
+            // Sólo WINDOWS (el catálogo no la ofrece en ANDROID); sin permiso se ve en gris y no se abre.
+            maquinaDeEfectivo = DestinoDeAjuste.Pagina(contenido = { c -> PaginaDeLaMaquina(c) }),
+            // Bloqueo de pantalla con PIN (hz:5e806e4b): editable con ADMIN_UP; los demás lo ven en gris.
+            bloqueoDePantalla = DestinoDeAjuste.Pagina(contenido = {
+                com.avoqado.pos.bloqueo.ContenidoDelBloqueoDePantalla(
+                    ajuste = bloqueoDePantalla,
+                    puedeCambiar = viewModel.puedeCambiarBloqueo,
+                    nombreDeLaSesion = viewModel.userDisplayName,
+                    onGuardar = viewModel::guardarBloqueoDePantalla,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }),
+            // Sólo WINDOWS (hz:45c542ef:D1): el lector, activar la caja, registrar y quitar huellas.
+            lectorDeHuellas = DestinoDeAjuste.Pagina(contenido = { c -> com.avoqado.pos.dactilar.ajustes.PaginaDelLector(c) }),
+            aspecto = DestinoDeAjuste.Pagina(contenido = {
+                val opciones = com.avoqado.pos.settings.domain.Aspecto.entries
+                com.avoqado.pos.settings.ajustes.PaginaDeOpciones(
+                    descripcion = com.avoqado.pos.settings.ajustes.TextosDelAparato.ASPECTO,
+                    opciones = opciones.map { it.etiqueta },
+                    elegida = opciones.indexOf(delAparato.aspecto),
+                    noSeGuardo = delAparatoNoSeGuardo && !contexto.esEscritorio,
+                ) { i -> cambiarDelAparato { it.copy(aspecto = opciones[i]) } }
+            }),
+            ladoDelCarrito = DestinoDeAjuste.Pagina(contenido = {
+                com.avoqado.pos.settings.ajustes.PaginaDeOpciones(
+                    descripcion = com.avoqado.pos.settings.ajustes.TextosDelAparato.LADO_DEL_CARRITO,
+                    opciones = listOf(com.avoqado.pos.settings.ajustes.TextosDelAparato.DERECHA, com.avoqado.pos.settings.ajustes.TextosDelAparato.IZQUIERDA),
+                    elegida = if (delAparato.carritoALaIzquierda) 1 else 0,
+                    noSeGuardo = delAparatoNoSeGuardo && !contexto.esEscritorio,
+                ) { i -> cambiarDelAparato { it.copy(carritoALaIzquierda = i == 1) } }
+            }),
+            sonidoSinCobro = DestinoDeAjuste.Pagina(contenido = {
+                com.avoqado.pos.settings.ajustes.PaginaDeInterruptor(
+                    titulo = com.avoqado.pos.settings.ajustes.TextosDelAparato.SONAR,
+                    descripcion = com.avoqado.pos.settings.ajustes.TextosDelAparato.SONAR_DESCRIPCION,
+                    prendido = delAparato.sonarSiNoSeCobra,
+                    noSeGuardo = delAparatoNoSeGuardo && !contexto.esEscritorio,
+                ) { _ -> cambiarDelAparato { it.copy(sonarSiNoSeCobra = !it.sonarSiNoSeCobra) } }
+            }),
+            escanerConCamara = DestinoDeAjuste.Pagina(contenido = {
+                com.avoqado.pos.settings.ajustes.PaginaDeInterruptor(
+                    titulo = com.avoqado.pos.settings.ajustes.TextosDelAparato.ESCANER,
+                    descripcion = com.avoqado.pos.settings.ajustes.TextosDelAparato.ESCANER_DESCRIPCION,
+                    prendido = delAparato.escanerConCamara,
+                    noSeGuardo = delAparatoNoSeGuardo && !contexto.esEscritorio,
+                ) { _ -> cambiarDelAparato { it.copy(escanerConCamara = !it.escanerConCamara) } }
+            }),
+            actualizarApp = DestinoDeAjuste.Pagina(contenido = {
+                com.avoqado.pos.settings.ajustes.PaginaDeActualizar(
+                    version = com.avoqado.pos.BuildConfig.VERSION_NAME,
+                    esEscritorio = contexto.esEscritorio,
+                    esSunmi = contexto.esSunmi,
+                ) { url -> runCatching { context.startActivity(com.avoqado.pos.settings.ajustes.intentDeLaTienda(url)) }.isSuccess }
+            }),
+        )
+        VentanaDeAjustes(
+            entradas = combinar(catalogoDelPos(contexto, contenidos), entradasDe(FUENTES_DE_AJUSTES)),
+            ancha = anchaPara(configuration.screenWidthDp),
+            alCerrar = {
+                ajustesAbiertos = false
+                ajustesEn = null
             },
+            abrirEnlace = { url -> runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) } },
+            idInicial = ajustesEn,
         )
     }
 
     if (showAreaTicketDelivery) {
         AreaTicketDeliveryScreen(onDismiss = { showAreaTicketDelivery = false })
+    }
+
+    if (cajaSinPermiso) {
+        com.avoqado.pos.designsystem.components.AvoqadoDialog(
+            title = "Caja",
+            description = "Tu puesto ya no puede usar la Caja en este punto de venta. Si la necesitas, pídesela a tu gerente.",
+            onDismiss = { cajaSinPermiso = false },
+            actionButton = {
+                com.avoqado.pos.designsystem.components.PrimaryButton(
+                    text = "Entendido",
+                    onClick = { cajaSinPermiso = false },
+                    fullWidth = true,
+                )
+            },
+        ) {}
     }
 
     sessionGuardMessage?.let { message ->
@@ -1243,86 +1427,35 @@ fun MoreMenuScreen(
         )
     }
 
-    // Printer Settings Sheet
-    if (showPrinter) {
-        val printConfig by viewModel.printConfigRepository.config.collectAsState()
-        val nombreDelAparato by viewModel.nombreDeEsteAparato.collectAsState()
-        PrinterSettingsSheet(
-            printerService = viewModel.printerService,
-            onDismiss = { showPrinter = false },
-            printConfig = printConfig,
-            nombreDelAparato = nombreDelAparato,
-            ligaDelPanel = viewModel.ligaDeImpresorasDelPanel,
-        )
+    // hz:e218a244:D1: con un cobro parcial en «Cobrar» no se cambia de persona: quien entrara no tendría de dónde cobrar el saldo.
+    avisoAntesDeCambiarUsuario?.let { aviso ->
+        com.avoqado.pos.designsystem.components.AvoqadoDialog(
+            title = "Venta a medias",
+            description = aviso,
+            onDismiss = { avisoAntesDeCambiarUsuario = null },
+            actionButton = {
+                com.avoqado.pos.designsystem.components.PrimaryButton(
+                    text = "Entendido",
+                    onClick = { avisoAntesDeCambiarUsuario = null },
+                    fullWidth = true,
+                )
+            },
+        ) {}
     }
 
     // Cambiar de usuario con PIN
     if (showSwitchUser) {
         SwitchUserSheet(
-            onSubmit = { pin -> viewModel.switchUser(pin) },
+            venueId = viewModel.currentVenueId,
+            onSubmit = { pin, dedo -> viewModel.switchUser(pin, dedo) },
             onSuccess = { result ->
                 showSwitchUser = false
-                // Reiniciar la navegación es lo que hace que la UI se repinte con los permisos de
-                // quien entró: el menú, los botones y lo que se ve dependen del rol, y quedarse en
-                // la pantalla actual dejaría lo del anterior a la vista.
-                // El MISMO callback que usa el cambio de sucursal: hace que las pestañas
-                // visibles se recomputen contra el rol nuevo. No hace falta uno propio — el
-                // problema es idéntico (cambió el rol, la UI tiene que repintarse).
+                // Si entró OTRA persona, reiniciar la navegación repinta la UI con sus permisos: quedarse en la pantalla actual
+                // dejaría lo del anterior a la vista. Con tu PROPIO PIN no se reinicia (hz:83064746:D6): borraba la venta a medias.
+                // Lo decide `AppState.refreshTabsSiCambio`, el MISMO callback del cambio de sucursal.
                 onTabsShouldRefresh()
             },
             onDismiss = { showSwitchUser = false },
-        )
-    }
-
-    // Máquina de efectivo (sólo WINDOWS; la fila ya pidió el permiso de la sesión)
-    if (showCashMachine) {
-        com.avoqado.pos.maquina.ui.MaquinaDeEfectivoSheet(onDismiss = { showCashMachine = false })
-    }
-
-    // Esconder barras de Android (fijar la app + salida explícita)
-    if (showScreenPinning) {
-        ScreenPinningSheet(
-            screenPinning = viewModel.screenPinningManager,
-            onDismiss = { showScreenPinning = false },
-        )
-    }
-
-    // Customer Display Sheet (POS de doble pantalla)
-    if (showCustomerDisplay) {
-        val carritoConItems by viewModel.activeCartState.itemCount.collectAsState()
-        CustomerDisplaySheet(
-            prefs = viewModel.customerDisplayPrefs,
-            displayState = viewModel.customerDisplayState,
-            displayModePrefs = viewModel.displayModePrefs,
-            kioskPrefs = viewModel.kioskPrefs,
-            ventaEnCurso = carritoConItems > 0,
-            onInvertedChange = { nuevo ->
-                viewModel.cashierDisplayGuard.resetAttempts()
-                viewModel.displayModePrefs.setInverted(nuevo)
-                // findActivity() y no `context as? Activity`: el Context de
-                // Compose viene envuelto, así que el cast daba null y el
-                // interruptor se quedaba sin mover la caja — en silencio.
-                val activity = context.findActivity()
-                if (activity != null) {
-                    viewModel.cashierDisplayGuard.enforce(activity)
-                } else {
-                    // No puede pasar (esta pantalla vive dentro de MainActivity),
-                    // pero si pasara, el ajuste ya quedó guardado y la caja se
-                    // colocaría sola en el próximo arranque: se deja rastro en
-                    // vez de fallar mudo.
-                    Log.w(
-                        "🖥️CashierDisplay",
-                        "Sin Activity detrás del Context: el modo se guardó pero la caja no se movió ahora",
-                    )
-                }
-                showCustomerDisplay = false
-                // Sin toast de éxito a propósito: enforce() relanza MainActivity
-                // en la misma vuelta, así que la composición que lo mostraría
-                // muere antes de pintarlo. La confirmación real es que TODO el
-                // POS aparece en la otra pantalla — no hace falta adorno, y menos
-                // uno que nunca se ve.
-            },
-            onDismiss = { showCustomerDisplay = false },
         )
     }
 
@@ -1330,6 +1463,7 @@ fun MoreMenuScreen(
     if (showChangeMode) {
         ChangeModeSheet(
             posModeManager = viewModel.posModeManager,
+            cambiarModo = viewModel::cambiarModo,
             onDismiss = { showChangeMode = false },
             reservationsAvailable = viewModel.reservationsEnabled,
         )
@@ -1740,6 +1874,15 @@ private fun HeaderCard(
     }
 }
 
+/** Un renglón del grupo de cierre de «Más» que sólo pone el POS de Windows; se pinta igual que los demás. */
+data class RenglonDeEscritorio(val icono: ImageVector, val titulo: String, val valor: String?, val alTocar: () -> Unit)
+
+/**
+ * Los renglones que el POS de Windows agrega al final de «Más» (hz:a5fa2439:D2), y lo que abren. Los provee la raíz del
+ * escritorio; en ANDROID nadie los provee (null) y «Más» se pinta como siempre.
+ */
+val LocalRenglonesDeEscritorio = staticCompositionLocalOf<(@Composable () -> List<RenglonDeEscritorio>)?> { null }
+
 /// Una entrada del menú. Se modela como dato para poder filtrar por rol/plan
 /// ANTES de pintar: el grupo conoce su membresía final y por tanto sabe cuál es
 /// su última fila (sin divisor) y si quedó vacío (no se pinta).
@@ -1749,6 +1892,8 @@ private data class MenuEntry(
     val onClick: () -> Unit,
     val subtitle: String? = null,
     val tierBadgeLabel: String? = null,
+    /** El tier de [tierBadgeLabel]: decide el color aunque el plan tenga otro nombre. */
+    val tierBadgeTier: PlanTier? = null,
     /** Apagada se VE y se explica en el subtítulo: nunca desaparece en silencio. */
     val enabled: Boolean = true,
     /** Número de pendientes junto al título (0 = sin insignia). Ej.: «Pedidos en línea» por aceptar. */
@@ -1856,7 +2001,7 @@ private fun MenuRow(
                 )
                 if (entry.tierBadgeLabel != null) {
                     Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.sm))
-                    TierBadge(tierLabel = entry.tierBadgeLabel)
+                    TierBadge(tierLabel = entry.tierBadgeLabel, tier = entry.tierBadgeTier)
                 }
                 if (entry.badgeCount > 0) {
                     Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.sm))
@@ -1880,161 +2025,5 @@ private fun MenuRow(
     }
     if (showDivider) {
         HorizontalDivider(modifier = Modifier.padding(start = dividerInset))
-    }
-}
-
-// MARK: - Ajustes
-//
-// La puerta única a lo que NO es trabajo diario. Nació el 2026-09-18 para vaciar el cajón de
-// sastre en que se había convertido la sección «Ajustes» del menú: ahí convivían Propinas con
-// Permisos, Complementos y Atención al cliente.
-//
-// 🔴 Cada renglón abre una pantalla que YA existe. Esta hoja agrupa; no configura nada por su
-// cuenta, y no debe crecer con interruptores propios: un ajuste vive donde vive su pantalla.
-// Cuando se construyan Seguridad (PIN, permisos) y Plan y funciones, entran aquí como grupos.
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun SettingsHubSheet(
-    dense: Boolean,
-    customerDisplayDetected: Boolean,
-    screenPinned: Boolean,
-    onOpenTips: () -> Unit,
-    onOpenPrinter: () -> Unit,
-    onOpenCustomerDisplay: () -> Unit,
-    onOpenScreenPinning: () -> Unit,
-    onOpenCustomizeMenu: () -> Unit,
-    puedeConfigurarMaquina: Boolean,
-    onOpenCashMachine: () -> Unit,
-    enlacesDe: (GrupoDelPanel) -> List<MenuEntry>,
-    onDismiss: () -> Unit,
-) {
-    val esEscritorio = com.avoqado.pos.designsystem.components.LocalEsEscritorio.current
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-    ) {
-        com.avoqado.pos.designsystem.components.ImmersiveWindow()
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(
-                    start = AvoqadoTheme.spacing.lg,
-                    end = AvoqadoTheme.spacing.lg,
-                    bottom = AvoqadoTheme.spacing.xxl,
-                ),
-        ) {
-            Text(
-                text = "Ajustes",
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                text = "Lo que se configura una vez y no se toca durante el turno.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
-
-            // 🔴 Lo del aparato y lo del panel web van MEZCLADOS, bajo el mismo tema.
-            //
-            // La primera versión apartaba los enlaces en una pantalla «Configurar en el panel
-            // web» con los 22 juntos: otro cajón de sastre, justo lo que se le había criticado a
-            // «Complementos» esa mañana. Quien buscaba la impresora veía «Impresora» y no se
-            // enteraba de que las estaciones de impresión vivían en otra pantalla.
-            //
-            // Las filas con `abreElNavegador = true` llevan la flecha ↗ y avisan a dónde van,
-            // porque el navegador puede pedir sesión.
-            MenuSection(
-                title = GrupoDelPanel.COBRO.titulo,
-                dense = dense,
-                entries = listOf(
-                    MenuEntry(
-                        icon = Icons.Outlined.Payments,
-                        label = "Propinas",
-                        subtitle = "Sobre qué base se calcula el porcentaje",
-                        onClick = onOpenTips,
-                    ),
-                ) + enlacesDe(GrupoDelPanel.COBRO),
-            )
-
-            MenuSection(
-                title = GrupoDelPanel.CATALOGO.titulo,
-                dense = dense,
-                entries = enlacesDe(GrupoDelPanel.CATALOGO),
-            )
-
-            MenuSection(
-                title = GrupoDelPanel.PERSONAL.titulo,
-                dense = dense,
-                entries = enlacesDe(GrupoDelPanel.PERSONAL),
-            )
-
-            MenuSection(
-                title = GrupoDelPanel.OPERACION.titulo,
-                dense = dense,
-                entries = listOf(
-                    MenuEntry(
-                        icon = Icons.Outlined.Print,
-                        // El cajón abre por la impresora de recibos: quien busca «cajón» lo encuentra aquí (La Galeterie, 8-oct).
-                        label = "Impresoras y cajón",
-                        subtitle = "Tickets, comandas y cajón de dinero",
-                        onClick = onOpenPrinter,
-                    ),
-                    MenuEntry(
-                        icon = Icons.Outlined.Monitor,
-                        label = "Pantalla del cliente",
-                        subtitle = if (customerDisplayDetected) "Detectada" else "No detectada",
-                        onClick = onOpenCustomerDisplay,
-                    ),
-                ) + enlacesDe(GrupoDelPanel.OPERACION),
-            )
-
-            MenuSection(
-                title = GrupoDelPanel.NEGOCIO.titulo,
-                dense = dense,
-                entries = enlacesDe(GrupoDelPanel.NEGOCIO),
-            )
-
-            MenuSection(
-                title = "Este aparato",
-                dense = dense,
-                entries = listOf(
-                    MenuEntry(
-                        icon = Icons.Outlined.GridView,
-                        label = "Personalizar menú",
-                        subtitle = "Qué opciones aparecen en Más",
-                        onClick = onOpenCustomizeMenu,
-                    ),
-                    MenuEntry(
-                        icon = Icons.Outlined.Lock,
-                        label = "Esconder barras de Android",
-                        subtitle = if (screenPinned) {
-                            "Activado - no se puede salir de la app"
-                        } else {
-                            "Salir de la app"
-                        },
-                        onClick = onOpenScreenPinning,
-                    ),
-                ) + listOfNotNull(
-                    // C6: la QuickPay sólo se conecta a la PC (WINDOWS). Sin `cash-machine:configure` en la sesión se ve en gris y dice
-                    // cómo entrar; no se ofrece el PIN de gerente aquí (R5#10). Las dudas se resuelven en el panel (recorte R2).
-                    MenuEntry(
-                        icon = Icons.Outlined.LocalAtm,
-                        label = "Máquina de efectivo",
-                        subtitle = if (puedeConfigurarMaquina) "QuickPay Mini: IP y emparejar esta PC" else com.avoqado.pos.maquina.TEXTO_SIN_PERMISO,
-                        enabled = puedeConfigurarMaquina,
-                        onClick = onOpenCashMachine,
-                    ).takeIf { esEscritorio },
-                ),
-            )
-
-            MenuSection(
-                title = GrupoDelPanel.PLAN.titulo,
-                dense = dense,
-                entries = enlacesDe(GrupoDelPanel.PLAN),
-            )
-        }
     }
 }

@@ -13,7 +13,6 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
-import io.mockk.verify
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
@@ -61,6 +60,9 @@ class ModificadoresFalloParcialTest {
     private val peticiones = mutableListOf<String>()
     private val avisosALaHoja = mutableListOf<Pair<Int, String>>()
     private var siguienteId = 1
+    /** Las filas que la hoja debe regresar porque el SERVIDOR las dejó activas (D10). */
+    private val siguenEnLaHoja = mutableListOf<String>()
+    private var recargas = 0
     private var falla: (String) -> Boolean = { false }
     private var seCortaLaRespuesta: (String) -> Boolean = { false }
     private var motivoDelRechazo: String? = motivo
@@ -106,6 +108,11 @@ class ModificadoresFalloParcialTest {
         every { repository.clearError() } answers { repositoryError.value = null }
 
         coEvery { repository.updateModifierGroup("g", any()) } answers { responde("PATCH grupo") { true } }
+        coEvery { repository.fetchModifierGroups() } answers {
+            recargas++
+            listaViva.value = loQueDevuelveLaLista()
+            Result.success(Unit)
+        }
         coEvery { repository.updateModifier("g", any(), any()) } answers {
             val id = secondArg<String>()
             val payload = thirdArg<String>()
@@ -136,7 +143,7 @@ class ModificadoresFalloParcialTest {
         val refreshGateFactory = mockk<com.avoqado.pos.core.domain.refresh.RefreshGateFactory>()
         every { refreshGateFactory.create(any(), any()) } returns
             com.avoqado.pos.core.domain.refresh.RefreshGate(clock = { kotlin.time.Duration.ZERO })
-        return ArticlesViewModel(repository, PlanManager(storage), refreshGateFactory)
+        return ArticlesViewModel(repository, PlanManager(storage), refreshGateFactory, mockk<com.avoqado.pos.core.domain.RoleManager> { every { puedeEnArticulos(any()) } returns true })
     }
 
     /** La persona abre la hoja con lo que hoy hay en el servidor. */
@@ -192,7 +199,7 @@ class ModificadoresFalloParcialTest {
         val resultado = guardar(viewModel(), originales, hoja)
 
         assertEquals(true, resultado)
-        assertEquals(listOf("PATCH grupo", "PATCH m-uno", "POST Nuevo", "ARCHIVA m-viejo"), peticiones)
+        assertEquals(listOf("PATCH m-uno", "POST Nuevo", "PATCH grupo", "ARCHIVA m-viejo"), peticiones)
         assertEquals(listOf("Uno" to 2.0, "Nuevo" to 3.0), activos().map { it.name to it.price })
     }
 
@@ -205,9 +212,9 @@ class ModificadoresFalloParcialTest {
         val resultado = guardar(viewModel(), originales, hoja)
 
         assertEquals(false, resultado)
-        assertEquals(motivo, repositoryError.value)
-        assertEquals(listOf("PATCH grupo", "PATCH m-uno", "POST Nuevo", "ARCHIVA m-viejo"), peticiones)
-        verify(exactly = 0) { repository.setError(any()) }
+        // hz:5fad4f26:D10 (Codex r1 #3): lo demás ya se guardó; el motivo del SERVIDOR llega entero, con qué opción sigue activa.
+        assertEquals("Se guardaron los demás cambios. «Viejo» sigue activa: $motivo", repositoryError.value)
+        assertEquals(listOf("PATCH m-uno", "POST Nuevo", "PATCH grupo", "ARCHIVA m-viejo"), peticiones)
     }
 
     @Test
@@ -220,7 +227,8 @@ class ModificadoresFalloParcialTest {
 
         assertEquals(false, resultado)
         assertEquals(motivo, repositoryError.value)
-        assertEquals(listOf("PATCH grupo", "PATCH m-uno"), peticiones)
+        // Codex r3 de D4: las opciones van antes que el grupo; si una se rechaza, el grupo no se toca.
+        assertEquals(listOf("PATCH m-uno"), peticiones)
     }
 
     @Test
@@ -237,7 +245,7 @@ class ModificadoresFalloParcialTest {
 
         assertEquals(false, resultado)
         assertEquals(motivo, repositoryError.value)
-        assertEquals(listOf("PATCH grupo", "POST Uno", "POST Dos"), peticiones)
+        assertEquals(listOf("POST Uno", "POST Dos"), peticiones)
         assertEquals(listOf(0 to "creado-1"), avisosALaHoja)
     }
 
@@ -262,7 +270,7 @@ class ModificadoresFalloParcialTest {
         val resultado = guardar(viewModel(), originales, hoja)
 
         assertEquals(true, resultado)
-        assertEquals(listOf("PATCH grupo", "POST Queso"), peticiones)
+        assertEquals(listOf("POST Queso", "PATCH grupo"), peticiones)
         assertEquals(listOf("m-ajeno" to 9.0, "creado-1" to 2.0), enServidor.map { it.id to it.price })
     }
 
@@ -280,7 +288,7 @@ class ModificadoresFalloParcialTest {
         val resultado = guardar(vm, originales, hoja)
 
         assertEquals(true, resultado)
-        assertEquals(listOf("PATCH grupo", "PATCH creado-1", "POST Queso"), peticiones)
+        assertEquals(listOf("PATCH creado-1", "POST Queso", "PATCH grupo"), peticiones)
         assertEquals(
             setOf("creado-1" to 1.0, "m-ajeno-uno" to 8.0, "m-ajeno-queso" to 9.0, "creado-2" to 2.0),
             enServidor.map { it.id to it.price }.toSet(),
@@ -299,7 +307,7 @@ class ModificadoresFalloParcialTest {
         val resultado = guardar(vm, originales, hoja)
 
         assertEquals(true, resultado)
-        assertEquals(listOf("PATCH grupo", "PATCH creado-1", "POST Dos"), peticiones)
+        assertEquals(listOf("PATCH creado-1", "POST Dos", "PATCH grupo"), peticiones)
         assertEquals(listOf("Uno", "Dos"), enServidor.map { it.name })
     }
 
@@ -327,7 +335,7 @@ class ModificadoresFalloParcialTest {
         val resultado = guardar(viewModel(), originales, hoja)
 
         assertEquals(true, resultado)
-        assertEquals(listOf("PATCH grupo", "POST Queso", "POST Queso"), peticiones)
+        assertEquals(listOf("POST Queso", "POST Queso", "PATCH grupo"), peticiones)
         assertEquals(listOf(0 to "creado-1", 1 to "creado-2"), avisosALaHoja)
     }
 
@@ -344,7 +352,7 @@ class ModificadoresFalloParcialTest {
         val resultado = guardar(vm, originales, hoja)
 
         assertEquals(true, resultado)
-        assertEquals(listOf("PATCH grupo", "PATCH creado-1", "POST Queso"), peticiones)
+        assertEquals(listOf("PATCH creado-1", "POST Queso", "PATCH grupo"), peticiones)
         assertEquals(listOf("Queso", "Queso"), enServidor.map { it.name })
     }
 
@@ -380,20 +388,54 @@ class ModificadoresFalloParcialTest {
         assertTrue(activos().isEmpty())
     }
 
+    // hz:5fad4f26:D10 (Codex r2 #6): antes decía «No se pudo guardar» y había que reintentar; la relectura ya sabía que sí quedó.
     @Test
-    fun `si archivar llego pero se perdio la respuesta el reintento no lo repite`() = runTest {
+    fun `si archivar llego pero se perdio la respuesta, la relectura lo confirma y se cierra como guardado`() = runTest {
         val originales = abreLaHojaCon(viejo, uno)
-        val hoja = mutableListOf(InlineModifier(id = "m-uno", name = "Uno", price = 2.0))
-        val vm = viewModel()
+        val hoja = listOf(InlineModifier(id = "m-uno", name = "Uno", price = 2.0))
         seCortaLaRespuesta = { it == "ARCHIVA m-viejo" }
-        assertEquals(false, guardar(vm, originales, hoja))
 
-        // La lista todavía no sabe que se archivó: se entera con el PATCH del grupo con el que empieza el reintento.
-        reintentoSinFallas()
-        val resultado = guardar(vm, originales, hoja)
+        val resultado = guardarGrupoRequerido(viewModel(), originales, hoja, minimo = 1, multiple = false)
 
         assertEquals(true, resultado)
-        assertEquals(listOf("PATCH grupo", "PATCH m-uno"), peticiones)
+        assertEquals(listOf("PATCH m-uno", "PATCH grupo", "ARCHIVA m-viejo"), peticiones)
+        assertEquals(1, recargas)
+        assertNull(repositoryError.value)
+        assertTrue(siguenEnLaHoja.isEmpty())
+    }
+
+    @Test
+    fun `se pierde la respuesta y la relectura tampoco llega, sigue diciendo que no se guardo`() = runTest {
+        val originales = abreLaHojaCon(viejo, uno)
+        val hoja = listOf(InlineModifier(id = "m-uno", name = "Uno", price = 2.0))
+        seCortaLaRespuesta = { it == "ARCHIVA m-viejo" }
+        val vm = viewModel()
+        coEvery { repository.fetchModifierGroups() } answers {
+            recargas++
+            Result.failure(Exception("sin red"))
+        }
+
+        assertEquals(false, guardarGrupoRequerido(vm, originales, hoja, minimo = 1, multiple = false))
+        assertEquals(listOf("m-viejo"), siguenEnLaHoja)
+    }
+
+    // hz:5fad4f26:D10 (Codex r3 #6): una consulta que ya iba en camino alcanzó a verlo archivado (y otro GERENTE pudo reactivarlo
+    // después), pero la ÚLTIMA relectura falló: la copia en memoria no confirma nada, sigue «No se pudo guardar».
+    @Test
+    fun `la lista en memoria lo ve archivado pero la ultima relectura fallo, no se da por guardado`() = runTest {
+        val originales = abreLaHojaCon(viejo, uno)
+        val hoja = listOf(InlineModifier(id = "m-uno", name = "Uno", price = 2.0))
+        seCortaLaRespuesta = { it == "ARCHIVA m-viejo" }
+        val vm = viewModel()
+        coEvery { repository.fetchModifierGroups() } answers {
+            recargas++
+            listaViva.value = loQueDevuelveLaLista() // la consulta en vuelo: ya lo ve archivado
+            Result.failure(Exception("sin red"))
+        }
+
+        assertEquals(false, guardarGrupoRequerido(vm, originales, hoja, minimo = 1, multiple = false))
+        assertTrue(listaViva.value.first().modifiers.orEmpty().none { it.id == "m-viejo" && it.active != false })
+        assertEquals(listOf("m-viejo"), siguenEnLaHoja)
     }
 
     @Test
@@ -404,7 +446,7 @@ class ModificadoresFalloParcialTest {
         val resultado = guardar(viewModel(), originales, mutableListOf(InlineModifier(id = "m-uno", name = "Uno", price = 2.0)))
 
         assertEquals(true, resultado)
-        assertEquals(listOf("PATCH grupo", "PATCH m-uno"), peticiones)
+        assertEquals(listOf("PATCH m-uno", "PATCH grupo"), peticiones)
         assertEquals(listOf("m-uno", "m-ajeno"), enServidor.map { it.id })
     }
 
@@ -430,7 +472,7 @@ class ModificadoresFalloParcialTest {
         val resultado = guardar(viewModel(), originales, hoja)
 
         assertEquals(true, resultado)
-        assertEquals(listOf("PATCH grupo", "PATCH m-uno", "ARCHIVA m-viejo"), peticiones)
+        assertEquals(listOf("PATCH m-uno", "PATCH grupo", "ARCHIVA m-viejo"), peticiones)
         assertEquals(listOf("m-viejo" to false, "m-uno" to null), enServidor.map { it.id to it.active })
     }
 
@@ -459,7 +501,7 @@ class ModificadoresFalloParcialTest {
         val resultado = guardar(vm, originales, hoja)
 
         assertEquals(true, resultado)
-        assertEquals(listOf("PATCH grupo", "POST Dos", "ARCHIVA creado-1"), peticiones)
+        assertEquals(listOf("POST Dos", "PATCH grupo", "ARCHIVA creado-1"), peticiones)
         assertEquals(listOf("Dos"), activos().map { it.name })
     }
 
@@ -474,7 +516,7 @@ class ModificadoresFalloParcialTest {
         val resultado = guardar(viewModel(), originales, mutableListOf(InlineModifier(id = "m-uno", name = "Uno", price = 2.0)))
 
         assertEquals(true, resultado)
-        assertEquals(listOf("PATCH grupo", "PATCH m-uno"), peticiones)
+        assertEquals(listOf("PATCH m-uno", "PATCH grupo"), peticiones)
     }
 
     private fun TestScope.guardarGrupoRequerido(
@@ -493,34 +535,74 @@ class ModificadoresFalloParcialTest {
             minSelections = minimo,
             originalModifiers = originales,
             currentModifiers = hoja,
+            onSiguenActivas = { siguenEnLaHoja += it },
             onResult = { resultado = it },
         )
         advanceUntilIdle()
         return resultado
     }
 
+    // hz:5fad4f26:D10: si quitar deja el grupo sin vender lo decide el SERVIDOR (`minimoDelGrupo.ts`): cuenta las opciones que se
+    // repiten, que la hoja no ve. La hoja ya no cuenta filas; si el SERVIDOR dice que no, su motivo llega a la hoja y la opción sigue.
+    private val noAlcanza = "La caja no podría vender los productos con este grupo: pide elegir 2 y con estas opciones sólo se pueden elegir 1. Agrega opciones o baja el mínimo."
+
     @Test
-    fun `D8, quitar dejando menos opciones que el minimo de un grupo requerido se rechaza sin tocar nada`() = runTest {
+    fun `D8, quitar de mas lo rechaza el SERVIDOR con su motivo y la opcion sigue activa`() = runTest {
         val originales = abreLaHojaCon(viejo, uno)
         val hoja = listOf(
             InlineModifier(id = "m-viejo", name = "Viejo", price = 1.0, isDeleted = true),
             InlineModifier(id = "m-uno", name = "Uno", price = 1.0),
         )
+        falla = { it == "ARCHIVA m-viejo" }
+        motivoDelRechazo = noAlcanza
 
         val resultado = guardarGrupoRequerido(viewModel(), originales, hoja, minimo = 2, multiple = true)
 
         assertEquals(false, resultado)
-        assertTrue(repositoryError.value.orEmpty().contains("al menos 2"))
-        assertTrue(peticiones.isEmpty())
+        assertEquals("Se guardaron los demás cambios. «Viejo» sigue activa: $noAlcanza", repositoryError.value)
+        assertEquals(listOf("m-viejo", "m-uno"), activos().map { it.id })
+    }
+
+    // Codex r1 #3 de D10: el nombre y el precio ya se guardaron cuando el SERVIDOR rechaza quitar «Roja». La hoja no puede decir sólo
+    // «No se pudo guardar» ni esconder «Roja» como si se hubiera quitado: recarga el grupo, la regresa y dice qué sí se guardó.
+    @Test
+    fun `D10, rechazado tras guardar un precio, la hoja recarga, regresa Roja y dice que se guardo y por que sigue`() = runTest {
+        val originales = abreLaHojaCon(
+            ArticleModifier(id = "m-verde", name = "Verde", price = 1.0),
+            ArticleModifier(id = "m-roja", name = "Roja", price = 0.0),
+        )
+        val hoja = listOf(
+            InlineModifier(id = "m-verde", name = "Verde", price = 2.0),
+            InlineModifier(id = "m-roja", name = "Roja", price = 0.0, isDeleted = true),
+        )
+        falla = { it == "ARCHIVA m-roja" }
+        motivoDelRechazo = noAlcanza
+        val vm = viewModel()
+        recargas = 0
+
+        val resultado = guardarGrupoRequerido(vm, originales, hoja, minimo = 2, multiple = true)
+
+        assertEquals(false, resultado)
+        assertEquals("Se guardaron los demás cambios. «Roja» sigue activa: $noAlcanza", repositoryError.value)
+        assertEquals(listOf("m-roja"), siguenEnLaHoja)
+        assertEquals(1, recargas)
+        assertEquals(2.0, enServidor.first { it.id == "m-verde" }.price)
+        assertEquals(listOf("m-verde", "m-roja"), activos().map { it.id })
     }
 
     @Test
-    fun `D8, un grupo requerido sin minimo no se puede quedar sin opciones`() = runTest {
-        val originales = abreLaHojaCon(uno)
-        val hoja = listOf(InlineModifier(id = "m-uno", name = "Uno", price = 1.0, isDeleted = true))
+    fun `D10, con Verde repetible el SERVIDOR deja quitar Roja de un grupo que pide 2 y se archiva`() = runTest {
+        val originales = abreLaHojaCon(
+            ArticleModifier(id = "m-verde", name = "Verde", price = 0.0),
+            ArticleModifier(id = "m-roja", name = "Roja", price = 0.0),
+        )
+        val hoja = listOf(
+            InlineModifier(id = "m-verde", name = "Verde", price = 0.0),
+            InlineModifier(id = "m-roja", name = "Roja", price = 0.0, isDeleted = true),
+        )
 
-        assertEquals(false, guardarGrupoRequerido(viewModel(), originales, hoja, minimo = null, multiple = false))
-        assertTrue(peticiones.isEmpty())
+        assertEquals(true, guardarGrupoRequerido(viewModel(), originales, hoja, minimo = 2, multiple = true))
+        assertEquals(listOf("m-verde"), activos().map { it.id })
     }
 
     @Test
@@ -555,45 +637,14 @@ class ModificadoresFalloParcialTest {
         val originales = abreLaHojaCon(uno)
         val hoja = mutableListOf(
             InlineModifier(id = "m-uno", name = "Uno", price = 1.0, isDeleted = true),
-            InlineModifier(name = "", price = 2.0),
+            InlineModifier(name = "Nueva", price = 2.0),
         )
-        falla = { it == "POST " }
+        falla = { it == "POST Nueva" }
 
         assertEquals(false, guardar(viewModel(), originales, hoja))
 
-        assertEquals(listOf("PATCH grupo", "POST "), peticiones)
+        assertEquals(listOf("POST Nueva"), peticiones)
         assertEquals(listOf("m-uno"), activos().map { it.id })
-    }
-
-    @Test
-    fun `D8, si otro aparato apago una opcion con la hoja abierta no se archiva la ultima`() = runTest {
-        val originales = abreLaHojaCon(viejo, uno)
-        val hoja = listOf(
-            InlineModifier(id = "m-viejo", name = "Viejo", price = 1.0, isDeleted = true),
-            InlineModifier(id = "m-uno", name = "Uno", price = 1.0),
-        )
-        enServidor[1] = enServidor[1].copy(active = false)
-        listaViva.value = loQueDevuelveLaLista()
-
-        val resultado = guardarGrupoRequerido(viewModel(), originales, hoja, minimo = 1, multiple = true)
-
-        assertEquals(false, resultado)
-        assertTrue(repositoryError.value.orEmpty().contains("al menos 1"))
-        assertEquals(listOf("m-viejo"), activos().map { it.id })
-    }
-
-    @Test
-    fun `D8, vaciar el minimo no se salta el que tiene guardado el grupo`() = runTest {
-        val originales = abreLaHojaCon(viejo, uno)
-        loQueDevuelveLaLista = { listOf(ModifierGroup(id = "g", minSelections = 2, modifiers = enServidor.toList())) }
-        listaViva.value = loQueDevuelveLaLista()
-        val hoja = listOf(
-            InlineModifier(id = "m-viejo", name = "Viejo", price = 1.0, isDeleted = true),
-            InlineModifier(id = "m-uno", name = "Uno", price = 1.0),
-        )
-
-        assertEquals(false, guardarGrupoRequerido(viewModel(), originales, hoja, minimo = null, multiple = true))
-        assertTrue(peticiones.isEmpty())
     }
 
     @Test
@@ -605,7 +656,7 @@ class ModificadoresFalloParcialTest {
         val resultado = guardar(viewModel(), originales, mutableListOf(InlineModifier(id = "m-uno", name = "Uno", price = 2.0)))
 
         assertEquals(true, resultado)
-        assertEquals(listOf("PATCH grupo", "PATCH m-uno", "ARCHIVA m-viejo"), peticiones)
+        assertEquals(listOf("PATCH m-uno", "PATCH grupo", "ARCHIVA m-viejo"), peticiones)
     }
 
     @Test
@@ -617,14 +668,14 @@ class ModificadoresFalloParcialTest {
         val resultado = guardar(viewModel(), originales, mutableListOf(InlineModifier(id = "m-uno", name = "Uno", price = 2.0)))
 
         assertEquals(true, resultado)
-        assertEquals(listOf("PATCH grupo", "PATCH m-uno", "ARCHIVA m-viejo"), peticiones)
+        assertEquals(listOf("PATCH m-uno", "PATCH grupo", "ARCHIVA m-viejo"), peticiones)
     }
 }
 
 /** D4: el alta devuelve el id que creó el servidor, y un 2xx sin id no pasa por alta confirmada. */
 class AltaDeModificadorRepositorioTest {
     private fun repositorio(cuerpoDelAlta: String) = ArticlesRepository(
-        mockk<SecureStorage> { every { venueId } returns "venue-1" },
+        mockk<SecureStorage> { every { venueId } returns "venue-1"; every { generacion } returns 0L },
         mockk<OkHttpClient> {
             every { newCall(any()) } answers {
                 val request = firstArg<Request>()

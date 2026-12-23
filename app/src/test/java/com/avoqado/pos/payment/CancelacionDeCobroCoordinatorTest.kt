@@ -19,6 +19,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -95,7 +96,7 @@ class CancelacionDeCobroCoordinatorTest {
             transporte.llamadas,
         )
         assertTrue("la intención se cierra al terminar", store.todas().isEmpty())
-        assertEquals(EstadoDeCancelacion.Cerrada, c.estadoActual("req-1"))
+        assertEquals(EstadoDeCancelacion.Cerrada(ordenAnulada = "order-1"), c.estadoActual("req-1"))
         assertNull("consta que no se cobró: se suelta la llave del cobro", transporte.llave)
         assertEquals(DesenlaceDeCancelacion.NoSeCobro, c.desenlaceConocido("req-1"))
     }
@@ -301,7 +302,7 @@ class CancelacionDeCobroCoordinatorTest {
 
         assertEquals(1, transporte.llamadasBorrar.size)
         assertTrue(store.todas().isEmpty())
-        assertEquals(EstadoDeCancelacion.Cerrada, c.estadoActual("req-1"))
+        assertEquals(EstadoDeCancelacion.Cerrada(), c.estadoActual("req-1"))
     }
 
     // MARK: - Se cobró al final
@@ -433,7 +434,7 @@ class CancelacionDeCobroCoordinatorTest {
         c.procesar("req-1")
 
         assertTrue(transporte.llamadasBorrar.isEmpty())
-        assertEquals(EstadoDeCancelacion.Cerrada, c.estadoActual("req-1"))
+        assertEquals(EstadoDeCancelacion.Cerrada(), c.estadoActual("req-1"))
         assertTrue(store.todas().isEmpty())
     }
 
@@ -446,7 +447,20 @@ class CancelacionDeCobroCoordinatorTest {
         c.procesar("orden:o1")
 
         assertEquals(listOf("DELETE:o1"), transporte.llamadas)
-        assertEquals(EstadoDeCancelacion.Cerrada, c.estadoActual("orden:o1"))
+        assertEquals(EstadoDeCancelacion.Cerrada(ordenAnulada = "o1"), c.estadoActual("orden:o1"))
+    }
+
+    @Test
+    fun `D9 r3 1 - un 404 de ya no existe cierra la intencion pero no dice que esa orden se anulo`() = runTest {
+        val transporte = CancelacionTransportFalso()
+        transporte.programarBorrados(com.avoqado.pos.payment.domain.ResultadoDeCancelarOrden.NoExiste)
+        val c = coordinador(transporte)
+        c.registrar(intencion(id = "orden:o1", requestId = null, orderId = "o1", terminalId = null, fase = FaseDeCancelacion.BORRAR_ORDEN))
+
+        c.procesar("orden:o1")
+
+        assertEquals(listOf("DELETE:o1"), transporte.llamadas)
+        assertEquals(EstadoDeCancelacion.Cerrada(ordenAnulada = null), c.estadoActual("orden:o1"))
     }
 
     @Test
@@ -617,5 +631,210 @@ class CancelacionDeCobroCoordinatorTest {
         c.cobroAplicado("req-1")
 
         assertTrue(store.todas().isEmpty())
+    }
+
+    // MARK: - hz:ca384958:D3: la llave del alta en duda (efectivo con premio combo, sin folio)
+
+    private fun porLlave(llave: String = "alta-1") = intencion(id = "alta:$llave", requestId = null, orderId = null, terminalId = null,
+        fase = FaseDeCancelacion.BUSCAR_POR_LLAVE).copy(externalId = llave)
+
+    @Test
+    fun `D3 la venta no nacio - el SERVIDOR cierra la llave y no se borra nada`() = runTest {
+        val transporte = CancelacionTransportFalso()
+        val c = coordinador(transporte)
+        assertFalse(c.hayAltaConComboPendiente())
+        assertTrue(c.registrar(porLlave()))
+        assertTrue("Codex r10 #1: mientras se cancela, el escaneo avisa que el premio puede tardar", c.hayAltaConComboPendiente())
+
+        c.procesar("alta:alta-1")
+
+        assertFalse(c.hayAltaConComboPendiente())
+        assertEquals(listOf("RELEASE:alta-1"), transporte.llamadas)
+        assertEquals(listOf("venue-1"), transporte.venues)
+        assertTrue(store.todas().isEmpty())
+        assertEquals(EstadoDeCancelacion.Cerrada(ordenAnulada = null), c.estadoActual("alta:alta-1"))
+    }
+
+    @Test
+    fun `D3 la venta si nacio - se cancela ESA venta, con el folio que devolvio el SERVIDOR`() = runTest {
+        val transporte = CancelacionTransportFalso().apply {
+            respuestasLlave = ArrayDeque(listOf(com.avoqado.pos.payment.data.CierreDeLlave.Existe("o-9", 5000)))
+        }
+        val c = coordinador(transporte)
+        assertTrue(c.registrar(porLlave()))
+
+        c.procesar("alta:alta-1")
+
+        assertEquals(listOf("RELEASE:alta-1", "DELETE:o-9"), transporte.llamadas)
+        assertTrue(store.todas().isEmpty())
+        assertEquals(EstadoDeCancelacion.Cerrada(ordenAnulada = "o-9"), c.estadoActual("alta:alta-1"))
+    }
+
+    @Test
+    fun `D3 sin respuesta - la intencion se queda y la siguiente vuelta termina el trabajo`() = runTest {
+        conectado.value = false
+        val transporte = CancelacionTransportFalso().apply {
+            respuestasLlave = ArrayDeque(
+                listOf(com.avoqado.pos.payment.data.CierreDeLlave.NoSeSabe, com.avoqado.pos.payment.data.CierreDeLlave.Existe("o-9", 5000)),
+            )
+        }
+        val c = coordinador(transporte)
+        assertTrue(c.registrar(porLlave()))
+
+        c.procesar("alta:alta-1")
+
+        assertEquals(EstadoDeCancelacion.Pendiente(sinRed = true), c.estadoActual("alta:alta-1"))
+        val guardada = store.leer("alta:alta-1")!!
+        assertEquals(FaseDeCancelacion.BUSCAR_POR_LLAVE, guardada.faseActual)
+        assertEquals("alta-1", guardada.externalId)
+        assertEquals(listOf("RELEASE:alta-1"), transporte.llamadas)
+
+        conectado.value = true
+        c.procesar("alta:alta-1")
+
+        assertEquals(listOf("RELEASE:alta-1", "RELEASE:alta-1", "DELETE:o-9"), transporte.llamadas)
+        assertTrue(store.todas().isEmpty())
+    }
+
+    @Test
+    fun `D3 la venta ya tiene dinero - no se cancela`() = runTest {
+        val transporte = CancelacionTransportFalso().apply {
+            respuestasLlave = ArrayDeque(listOf(com.avoqado.pos.payment.data.CierreDeLlave.Existe("o-9", 5000)))
+            programarBorrados(ResultadoDeCancelarOrden.RechazoDeNegocio(400, null, "La cuenta ya tiene pagos"))
+        }
+        val c = coordinador(transporte)
+        assertTrue(c.registrar(porLlave()))
+
+        c.procesar("alta:alta-1")
+
+        assertEquals(listOf("RELEASE:alta-1", "DELETE:o-9"), transporte.llamadas)
+        assertTrue(store.todas().isEmpty())
+        assertEquals(EstadoDeCancelacion.Cerrada(ordenAnulada = null), c.estadoActual("alta:alta-1"))
+    }
+
+    // MARK: - D1 (hz:34b8fc6d:D1): la terminal aceptó el cancel y la venta se conserva para reintentar
+
+    private val cerradoPorSilencio = ChargeStatusProbe.Known(
+        "FAILED", inProgress = false, outcome = "NOT_CHARGED", outcomeEvidence = "NO_EVIDENCE_AFTER_WINDOW",
+    )
+
+    @Test
+    fun `D1 - cancel aceptado con la marca cierra sin borrar`() = runTest {
+        val transporte = CancelacionTransportFalso().apply {
+            llave = "req-1"
+            programarEstados(cancelado)
+        }
+        val c = coordinador(transporte)
+        assertTrue(c.registrar(intencion().copy(conservarSiCancelAceptado = true)))
+
+        c.procesar("req-1")
+
+        assertEquals(EstadoDeCancelacion.Cerrada(ordenAnulada = null, ventaConservada = true), c.estadoActual("req-1"))
+        assertTrue("la orden no se borra", transporte.llamadasBorrar.isEmpty())
+        assertNull("consta que no se cobró: se suelta la llave", transporte.llave)
+        assertTrue("la intención sale del disco", store.todas().isEmpty())
+    }
+
+    @Test
+    fun `D1 - cierre por silencio con la marca borra como hoy`() = runTest {
+        val transporte = CancelacionTransportFalso().apply { programarEstados(cerradoPorSilencio) }
+        val c = coordinador(transporte)
+        c.registrar(intencion().copy(conservarSiCancelAceptado = true))
+
+        c.procesar("req-1")
+
+        assertEquals(listOf("DELETE:order-1"), transporte.llamadasBorrar)
+        assertEquals(EstadoDeCancelacion.Cerrada(ordenAnulada = "order-1"), c.estadoActual("req-1"))
+    }
+
+    @Test
+    fun `D1 - sin la marca el cancel aceptado borra como hoy`() = runTest {
+        val transporte = CancelacionTransportFalso().apply { programarEstados(cancelado) }
+        val c = coordinador(transporte)
+        c.registrar(intencion())
+
+        c.procesar("req-1")
+
+        assertEquals(listOf("DELETE:order-1"), transporte.llamadasBorrar)
+        assertEquals(EstadoDeCancelacion.Cerrada(ordenAnulada = "order-1"), c.estadoActual("req-1"))
+    }
+
+    @Test
+    fun `D1 - olvidarConservar hace que el cancel aceptado borre`() = runTest {
+        val transporte = CancelacionTransportFalso().apply { programarEstados(cancelado) }
+        val c = coordinador(transporte)
+        c.registrar(intencion().copy(conservarSiCancelAceptado = true))
+
+        assertTrue(c.olvidarConservar("req-1"))
+        assertEquals(false, store.leer("req-1")!!.conservarSiCancelAceptado)
+        assertEquals(false, c.olvidarConservar("no-existe"))
+        c.procesar("req-1")
+
+        assertEquals(listOf("DELETE:order-1"), transporte.llamadasBorrar)
+        assertEquals(EstadoDeCancelacion.Cerrada(ordenAnulada = "order-1"), c.estadoActual("req-1"))
+    }
+
+    @Test
+    fun `D1 - olvidarConservar con una corrida en vuelo tambien borra`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val transporte = CancelacionTransportFalso().apply {
+            antesDeContestarEstado = { gate.await() }
+            programarEstados(cancelado)
+        }
+        val c = coordinador(transporte)
+        c.registrar(intencion().copy(conservarSiCancelAceptado = true))
+
+        val corrida = launch { c.procesar("req-1") }
+        runCurrent()
+        // La corrida ya leyó la intención con la marca; la pantalla se va antes de que conste.
+        assertTrue(c.olvidarConservar("req-1"))
+        gate.complete(Unit)
+        corrida.join()
+
+        assertEquals(listOf("DELETE:order-1"), transporte.llamadasBorrar)
+        assertEquals(EstadoDeCancelacion.Cerrada(ordenAnulada = "order-1"), c.estadoActual("req-1"))
+    }
+
+    @Test
+    fun `D1 - al arrancar, una intencion guardada con la marca se reescribe sin ella y borra`() = runTest {
+        store.registrar(intencion().copy(conservarSiCancelAceptado = true))
+        val transporte = CancelacionTransportFalso().apply { programarEstados(cancelado) }
+
+        // Proceso nuevo: un coordinador nuevo sobre el MISMO disco.
+        val c = coordinador(transporte)
+
+        assertEquals(false, store.leer("req-1")!!.conservarSiCancelAceptado)
+        c.procesar("req-1")
+        assertEquals(listOf("DELETE:order-1"), transporte.llamadasBorrar)
+        assertEquals(EstadoDeCancelacion.Cerrada(ordenAnulada = "order-1"), c.estadoActual("req-1"))
+    }
+
+    @Test
+    fun `D1 - al arrancar, si el disco rechaza la reescritura, el cancel aceptado igual borra`() = runTest {
+        store.registrar(intencion().copy(conservarSiCancelAceptado = true))
+        val transporte = CancelacionTransportFalso().apply { programarEstados(cancelado) }
+
+        almacen.fallarAlEscribir = true
+        val c = coordinador(transporte)
+        almacen.fallarAlEscribir = false
+
+        assertEquals("el disco no aceptó: la marca sigue guardada", true, store.leer("req-1")!!.conservarSiCancelAceptado)
+        c.procesar("req-1")
+        assertEquals(listOf("DELETE:order-1"), transporte.llamadasBorrar)
+        assertEquals(EstadoDeCancelacion.Cerrada(ordenAnulada = "order-1"), c.estadoActual("req-1"))
+    }
+
+    @Test
+    fun `D1 - registrar una intencion nueva con el mismo id limpia el estado publicado`() = runTest {
+        val transporte = CancelacionTransportFalso().apply { programarEstados(cancelado) }
+        val c = coordinador(transporte)
+        c.registrar(intencion().copy(conservarSiCancelAceptado = true))
+        c.procesar("req-1")
+        val viejo = EstadoDeCancelacion.Cerrada(ordenAnulada = null, ventaConservada = true)
+        assertEquals(viejo, c.estadoActual("req-1"))
+
+        assertTrue(c.registrar(intencion()))
+
+        assertNull("el desenlace viejo no se lee como el de la intención nueva", c.estadoActual("req-1"))
     }
 }

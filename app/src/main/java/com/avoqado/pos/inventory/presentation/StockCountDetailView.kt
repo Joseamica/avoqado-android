@@ -172,7 +172,7 @@ fun StockCountDetailView(
             horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.xl),
         ) {
             Text(
-                text = Plurales.articulos(count.items.size),
+                text = if (count.items.size == 1) "1 renglón" else "${count.items.size} renglones",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -219,7 +219,7 @@ fun StockCountDetailView(
                     .padding(horizontal = AvoqadoTheme.spacing.lg, vertical = AvoqadoTheme.spacing.sm),
             ) {
                 Text(
-                    text = "Artículo",
+                    text = "Producto o insumo",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(2f),

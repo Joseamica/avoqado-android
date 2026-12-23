@@ -4,6 +4,7 @@ import com.avoqado.pos.BuildConfig
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
+import com.avoqado.pos.core.data.network.conSello
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -46,8 +47,8 @@ class GiftCardsRepository @Inject constructor(private val client: OkHttpClient, 
     }
 
     private fun baseSinLogs() = client.newBuilder().apply {
-        interceptors().removeAll { it is HttpLoggingInterceptor }
-        networkInterceptors().removeAll { it is HttpLoggingInterceptor }
+        interceptors().removeAll { com.avoqado.pos.core.di.esRegistroDeRed(it) }
+        networkInterceptors().removeAll { com.avoqado.pos.core.di.esRegistroDeRed(it) }
     }
     private val clienteDeCaja by lazy {
         baseSinLogs().connectTimeout(5, TimeUnit.SECONDS).readTimeout(10, TimeUnit.SECONDS).callTimeout(15, TimeUnit.SECONDS).build()
@@ -109,12 +110,22 @@ class GiftCardsRepository @Inject constructor(private val client: OkHttpClient, 
         return result
     }
 
-    suspend fun vender(venueId: String, cuerpo: String): Respuesta<VentaDeTarjetas> = pedir(venueId, cuerpo, listOf("gift-cards", "orders"), parsear = GiftCardsApi::parsearVenta)
+    suspend fun vender(venueId: String, cuerpo: String, sello: Long? = null): Respuesta<VentaDeTarjetas> = pedir(venueId, cuerpo, listOf("gift-cards", "orders"), sello = sello, parsear = GiftCardsApi::parsearVenta)
     suspend fun consultar(venueId: String, prueba: PruebaDeTarjeta): Respuesta<ConsultaDeSaldo> = pedir(venueId, GiftCardsApi.cuerpoDeConsulta(prueba), listOf("gift-cards", "lookup"), parsear = GiftCardsApi::parsearConsulta)
     suspend fun cobrar(venueId: String, orderId: String, cuerpo: String): Respuesta<CobroConSaldo> = pedir(venueId, cuerpo, listOf("orders", orderId, "pay-gift-card"), parsear = GiftCardsApi::parsearCobro)
     suspend fun cobrarNuevaCuenta(venueId: String, cuerpo: String): Respuesta<CobroConSaldo> = pedir(venueId, cuerpo, listOf("gift-cards", "pay-new-order"), parsear = GiftCardsApi::parsearCobro)
     suspend fun recuperarCobro(venueId: String, llave: String): Respuesta<CobroConSaldo?> = pedir(venueId, null, listOf("gift-cards", "payments", llave), parsear = GiftCardsApi::parsearRecuperacion)
-    suspend fun regresarSaldoYCancelar(venueId: String, orderId: String, operationKey: String): Respuesta<Unit> = pedir(venueId, operacion(operationKey), listOf("orders", orderId, "gift-balance-return-and-cancel")) { confirmar(it, "cancelled") }
+    /** 🔴 hz:a029cb6b:D26: pregunta por el cobro Y, si no existe, cierra su llave: después de un `Ok(null)` ya no se puede cobrar con ella. */
+    suspend fun cerrarCobro(venueId: String, llave: String): Respuesta<CobroConSaldo?> = pedir(venueId, "{}", listOf("gift-cards", "payments", llave, "close"), parsear = GiftCardsApi::parsearCierre)
+    /**
+     * Permisos 4e-2 (hz:1c2e2347:D7): con el PIN del gerente van su token ([autorizacion]) y el tope que leyó ([hastaCentavos]), y la
+     * petición sale sellada con la sesión que pidió el PIN ([sello]). Sin token, el cuerpo es el de siempre.
+     */
+    suspend fun regresarSaldoYCancelar(venueId: String, orderId: String, operationKey: String, autorizacion: String? = null,
+        hastaCentavos: Long? = null, sello: Long? = null): Respuesta<Unit> = pedir(venueId, buildJsonObject {
+        put("operationKey", operationKey)
+        if (autorizacion != null) { put("autorizacion", autorizacion); put("hastaCentavos", hastaCentavos) }
+    }.toString(), listOf("orders", orderId, "gift-balance-return-and-cancel"), sello = sello) { confirmar(it, "cancelled") }
     suspend fun cuenta(venueId: String, orderId: String): Respuesta<CuentaDeTarjetas> = pedir(venueId, null, listOf("gift-cards", "orders", orderId), parsear = GiftCardsApi::parsearCuenta)
     suspend fun reenviar(venueId: String, giftCardId: String, operationKey: String): Respuesta<ResultadoDeReenvio> = pedir(venueId, operacion(operationKey), listOf("gift-cards", giftCardId, "resend"), parsear = GiftCardsApi::parsearReenvio)
     suspend fun cambiarDestino(venueId: String, giftCardId: String, operationKey: String, canal: String, telefonoE164: String?, correo: String?): Respuesta<ResultadoDeReenvio> = pedir(venueId, buildJsonObject {
@@ -124,31 +135,41 @@ class GiftCardsRepository @Inject constructor(private val client: OkHttpClient, 
     suspend fun revelar(venueId: String, giftCardId: String, operationKey: String, motivo: String, deGerente: Boolean): Respuesta<CodigoRevelado> = pedir(venueId, buildJsonObject {
         put("operationKey", operationKey); put("motivo", motivo)
     }.toString(), listOf("gift-cards", giftCardId, if (deGerente) "reveal-manager" else "reveal"), gerente = deGerente, parsear = GiftCardsApi::parsearRevelado)
-    suspend fun revelarCuenta(venueId: String, orderId: String, operationKey: String): Respuesta<List<CodigoRevelado>> = pedir(venueId, operacion(operationKey), listOf("gift-cards", "orders", orderId, "reveal")) {
+    suspend fun revelarCuenta(venueId: String, orderId: String, operationKey: String, autorizacion: String? = null): Respuesta<List<CodigoRevelado>> = pedir(venueId, operacion(operationKey, autorizacion), listOf("gift-cards", "orders", orderId, "reveal")) {
         GiftCardsApi.json.parseToJsonElement(it).jsonObject.getValue("tarjetas").jsonArray.map { card -> GiftCardsApi.parsearRevelado(card.toString()) }
     }
     suspend fun pedirCodigo(venueId: String, telefonoE164: String): Respuesta<Unit> = pedir(venueId, buildJsonObject { put("phone", telefonoE164) }.toString(), listOf("gift-cards", "phone", "request")) { confirmar(it, "enviado") }
     suspend fun verificarCodigo(venueId: String, telefonoE164: String, codigo: String): Respuesta<VerificacionPorTelefono> = pedir(venueId, buildJsonObject {
         put("phone", telefonoE164); put("code", codigo)
     }.toString(), listOf("gift-cards", "phone", "verify"), parsear = GiftCardsApi::parsearTelefono)
-    suspend fun cancelarVenta(venueId: String, orderId: String, operationKey: String): Respuesta<List<String>> = pedir(venueId, operacion(operationKey), listOf("gift-cards", "orders", orderId, "cancel-sale"), gerente = true) {
+    // Permisos 4e-3 (hz:1c2e2347:D7): sin token, idénticas a hoy (el 403 abre el teclado de `ForbiddenInterceptor`). Con él, el error
+    // se queda en la pantalla y la petición va sellada, por el mismo cliente de gerente.
+    suspend fun cancelarVenta(venueId: String, orderId: String, operationKey: String, autorizacion: String? = null,
+        sello: Long? = null): Respuesta<List<String>> = pedir(venueId, operacion(operationKey, autorizacion),
+        listOf("gift-cards", "orders", orderId, "cancel-sale"), gerente = true, sello = sello, errorLocal = autorizacion != null) {
         GiftCardsApi.json.parseToJsonElement(it).jsonObject.getValue("giftCardIds").jsonArray.map { id -> id.jsonPrimitive.content }
     }
-    suspend fun liberarCancelacion(venueId: String, orderId: String, operationKey: String): Respuesta<Unit> = pedir(venueId, buildJsonObject {
+    suspend fun liberarCancelacion(venueId: String, orderId: String, operationKey: String, cancelacionDesde: String? = null,
+        autorizacion: String? = null, sello: Long? = null): Respuesta<Unit> = pedir(venueId, buildJsonObject {
         put("operationKey", operationKey); put("confirmacionNoDevuelto", true)
-    }.toString(), listOf("gift-cards", "orders", orderId, "release-cancel"), gerente = true) { confirmar(it, "released") }
+        cancelacionDesde?.let { put("cancelacionDesde", it) }; autorizacion?.let { put("autorizacion", it) }
+    }.toString(), listOf("gift-cards", "orders", orderId, "release-cancel"), gerente = true, sello = sello,
+        errorLocal = autorizacion != null) { confirmar(it, "released") }
 
-    private fun operacion(llave: String) = buildJsonObject { put("operationKey", llave) }.toString()
+    private fun operacion(llave: String, autorizacion: String? = null) = buildJsonObject {
+        put("operationKey", llave); autorizacion?.let { put("autorizacion", it) }
+    }.toString()
     private fun confirmar(body: String, campo: String) { check(GiftCardsApi.json.parseToJsonElement(body).jsonObject.getValue(campo).jsonPrimitive.boolean) }
     private fun url(venueId: String, ruta: List<String>): HttpUrl {
         val base = if (BuildConfig.DEBUG) System.getProperty("avoqado.test.baseUrl") ?: ApiConstants.BASE_URL else ApiConstants.BASE_URL
         return base.trimEnd('/').toHttpUrl().newBuilder().addPathSegment("mobile").addPathSegment("venues").addPathSegment(venueId).apply { ruta.forEach { segmento -> addPathSegment(segmento) } }.build()
     }
-    private suspend fun <T> pedir(venueId: String, cuerpo: String?, ruta: List<String>, gerente: Boolean = false, parsear: (String) -> T): Respuesta<T> {
+    private suspend fun <T> pedir(venueId: String, cuerpo: String?, ruta: List<String>, gerente: Boolean = false, sello: Long? = null,
+        errorLocal: Boolean = !gerente, parsear: (String) -> T): Respuesta<T> {
         val request = Request.Builder().url(url(venueId, ruta)).apply {
-            if (!gerente) header(ForbiddenInterceptor.LOCAL_ERROR_HEADER, "1")
+            if (errorLocal) header(ForbiddenInterceptor.LOCAL_ERROR_HEADER, "1")
             if (cuerpo != null) post(cuerpo.toRequestBody(tipoJson))
-        }.build()
+        }.conSello(sello).build()
         val result = try { (if (gerente) clienteDeGerente else clienteDeCaja).newCall(request).respuesta() }
         catch (_: IOException) { return Respuesta.SinRespuesta }
         return when (result) {
