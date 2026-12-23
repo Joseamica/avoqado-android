@@ -157,18 +157,45 @@ class AvanceDeProductoNoCargadoRoomTest {
     }
 
     // hz:fb02e3e1:D8 (auditoría r2 #1): MESERO libera en la caja y la cocina lee el SERVIDOR antes de que le llegue el aviso por el WiFi. Ya
-    // tiene lo más nuevo: lo da por recibido, sin «Un avance de otro aparato no coincide», pero no dice que lo enseña hasta que venga confirmado.
+    // tiene lo más nuevo: lo da por recibido, sin «Un avance de otro aparato no coincide», y contesta «ya lo enseño» si es justo lo que ese
+    // avance deja (r3: si no, la caja sacaba una hoja «LIBERAR» de algo que ya está en la pantalla). Si no lo es, no: la hoja sale como siempre.
     @Test fun `P1 un avance sin confirmar que el SERVIDOR ya paso se da por recibido y no cambia nada`() = runBlocking {
         prende()
         repositorio.merge(VENUE, listOf(linea(PreparationCounts(PENDING = 1), revision = 1)), acceptBaseline = true)
         assertEquals(0, persistencia.receive(libera))
-        assertEquals("ACTION", faseGuardada("a")); assertFalse(persistencia.aplicado(libera))
+        assertEquals("ACTION", faseGuardada("a")); assertTrue(persistencia.aplicado(libera), "la cocina ve justo lo que dejó «Liberar»")
         // Al final se confirma, o el SERVIDOR lo rechaza porque otro ganó: en los dos casos se queda lo del SERVIDOR.
         assertEquals(0, persistencia.receive(libera.copy(phase = "ACKED"))); assertTrue(persistencia.aplicado(libera.copy(phase = "ACKED")))
         val otra = avance("c", PreparationAction.RELEASE, 0, PreparationCounts(HELD = 1))
         assertEquals(0, persistencia.receive(otra)); assertEquals(0, persistencia.receive(otra.copy(phase = "REJECTED")))
         val vista = repositorio.merge(VENUE, listOf(linea(PreparationCounts(PENDING = 1), revision = 1))).single()
         assertEquals(PreparationCounts(PENDING = 1), vista.preparation); assertEquals(1, vista.preparationRevision)
+    }
+
+    @Test fun `P1 si el SERVIDOR trae otra cosa que lo que deja el avance no se contesta que ya se ensena`() = runBlocking {
+        prende(); val dosRetenidas = PreparationCounts(HELD = 2)
+        fun libera(cuantos: Int) = avance("l$cuantos", PreparationAction.RELEASE, 0, dosRetenidas).copy(quantity = cuantos,
+            items = listOf(PreparationPeerItem("round:r:s", "sync:r:0", "s", 2, 0, dosRetenidas)))
+        suspend fun trae(estado: PreparationCounts, revision: Int) =
+            repositorio.merge(VENUE, listOf(linea(estado, revision).copy(quantity = 2)), acceptBaseline = true)
+        trae(PreparationCounts(HELD = 1, PENDING = 1), revision = 1)
+        assertEquals(0, persistencia.receive(libera(2))); assertEquals(0, persistencia.receive(libera(1)))
+        assertFalse(persistencia.aplicado(libera(2)), "otra caja liberó sólo una"); assertTrue(persistencia.aplicado(libera(1)))
+        // La cocina ya siguió: puede ser éste o puede ser otro. Sólo confirmado se sabe.
+        trae(PreparationCounts(HELD = 1, PREPARING = 1), revision = 2)
+        assertFalse(persistencia.aplicado(libera(1))); assertTrue(persistencia.aplicado(libera(1).copy(phase = "ACKED")))
+    }
+
+    // Un aviso con dos productos: uno ya venía del SERVIDOR y el otro no. Antes se rechazaba entero.
+    @Test fun `de un avance con varios productos se aplica el que falta y se respeta el que ya venia del SERVIDOR`() = runBlocking {
+        prende()
+        fun otro(estado: PreparationCounts, revision: Int = 0) = linea(estado, revision).copy(externalId = "sync:r:1")
+        repositorio.merge(VENUE, listOf(linea(PreparationCounts(PENDING = 1), revision = 1), otro(PreparationCounts(HELD = 1))), acceptBaseline = true)
+        val juntos = libera.copy(items = libera.items + PreparationPeerItem("round:r:s", "sync:r:1", "s", 1, 0, PreparationCounts(HELD = 1)))
+        assertEquals(1, persistencia.receive(juntos)); assertTrue(persistencia.aplicado(juntos))
+        val vistas = repositorio.merge(VENUE, listOf(linea(PreparationCounts(PENDING = 1), revision = 1), otro(PreparationCounts(HELD = 1))))
+        assertEquals(listOf(PreparationCounts(PENDING = 1), PreparationCounts(PENDING = 1)), vistas.map { it.preparation })
+        assertEquals(listOf(1, 1), vistas.map { it.preparationRevision })
     }
 
     @Test fun `un avance que choca con lo cargado sigue siendo un error y no deja recibo`() = runBlocking {
