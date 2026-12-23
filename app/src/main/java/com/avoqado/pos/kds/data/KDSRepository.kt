@@ -12,6 +12,7 @@ import com.avoqado.pos.kds.domain.KDSOrderItem
 import com.avoqado.pos.kds.domain.KDSOrderStatus
 import com.avoqado.pos.kds.domain.PreparationLineaDelServidor
 import com.avoqado.pos.tables.domain.etiquetaDeMesa
+import com.avoqado.pos.tables.presentation.EN_EL_LOCAL
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -348,7 +349,7 @@ class KDSRepository @Inject constructor(
             val startedAt = json.optString("startedAt", "").takeIf { it.isNotEmpty() && it != "null" }?.let { parseIsoDate(it) }
             val completedAt = json.optString("completedAt", "").takeIf { it.isNotEmpty() && it != "null" }?.let { parseIsoDate(it) }
 
-            // KDS 3.6: la comanda de una mesa dice cuál («Mesa 8»), no «En tienda». Servidor viejo = sin el campo.
+            // KDS 3.6: la comanda de una mesa dice cuál («Mesa 8»), no «En el local». Servidor viejo = sin el campo.
             val mesa = json.optString("tableNumber", "").takeIf { it.isNotBlank() && it != "null" }
             // Cuenta con nombre: el SERVIDOR manda la etiqueta aditiva («Juan» en una ficha); uno viejo, sólo el número.
             val etiqueta = json.optString("etiqueta", "").takeIf { it.isNotBlank() && it != "null" }
@@ -715,7 +716,7 @@ internal fun tipoDeLaComanda(etiqueta: String?, mesa: String?, orderType: String
     mesa != null -> etiquetaDeMesa(mesa)
     etiqueta != null -> etiqueta
     else -> when (orderType) {
-        "DINE_IN" -> "En tienda"
+        "DINE_IN" -> EN_EL_LOCAL
         "TAKEOUT" -> "Para llevar"
         "DELIVERY" -> "A domicilio"
         // Pedido de la tienda web (1c): el cliente lo recoge, no es de una app de delivery.

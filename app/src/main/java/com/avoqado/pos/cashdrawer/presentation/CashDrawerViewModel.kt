@@ -4,6 +4,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.delay
+import android.os.SystemClock
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -65,6 +66,17 @@ import javax.inject.Inject
 import com.avoqado.pos.cashdrawer.data.CorteTicketBuilder
 
 private const val TAG = "💰 CashDrawerVM"
+
+private const val LO_QUE_TARDA_UN_GIRO_MS = 10_000L
+
+/** El corte en pantalla: el de la caja recién cerrada o el que se tocó en Historial. Se lee de UNA fuente ([CashDrawerViewModel.corte]). */
+data class CorteALaVista(
+    val sessionId: String,
+    /** Cierre con fondo (D6): la cuenta que confirmó la hoja, sólo mientras sale el corte recién cerrado (nunca del historial). */
+    val cuenta: CuentaDelCierre? = null,
+    /** Si QUIEN CERRÓ podía sacar el retiro: se captura al cerrar, no se vuelve a preguntar por quien esté dentro ahora. */
+    val puedeRetirar: Boolean = true,
+)
 
 /** Lo que ve el cajero cuando el servidor dice que la caja que contó ya la había cerrado otro aparato (hz:de3ca3e4:D1). */
 internal const val MENSAJE_CAJA_YA_CERRADA = "Esta caja ya la había cerrado otro aparato. Tu conteo no se guardó."
@@ -1009,11 +1021,67 @@ class CashDrawerViewModel @Inject constructor(
     /** Se llama al abrir la hoja de cierre, ANTES de recargar: fija el id de la caja que se va a contar (hz:de3ca3e4:D1). */
     fun abrirHojaDeCierre() {
         cajaContada = _currentSession.value?.id
+        _corteALaVista.value = null
+        _hojaDeCierre.value = ++aperturas
     }
 
     /** El cierre va en camino: la hoja apaga su botón. Al terminar sin cerrar, se prende otra vez con el importe capturado. */
     private val _cerrandoCaja = MutableStateFlow(false)
     val cerrandoCaja: StateFlow<Boolean> = _cerrandoCaja.asStateFlow()
+
+    /**
+     * La ventana «Cerrar caja» y el corte a la vista. 🔴 Son de aquí y la pantalla sólo los pinta: cuando ella los pasaba de mano en
+     * mano, un Atrás o un giro en el instante justo dejaba un cierre hecho sin su corte (hz:d07a9dd4:D2, Codex r1 a r3).
+     */
+    private val _hojaDeCierre = MutableStateFlow<Int?>(null)
+
+    /** El número de esta apertura (`null` = cerrada): lo tecleado en una que terminó a medio giro no sale en la siguiente (Opus r4 #2). */
+    val hojaDeCierre: StateFlow<Int?> = _hojaDeCierre.asStateFlow()
+    private var aperturas = 0
+    private val _corteALaVista = MutableStateFlow<CorteALaVista?>(null)
+    val corteALaVista: StateFlow<CorteALaVista?> = _corteALaVista.asStateFlow()
+
+    /** `null` = regresar del corte. */
+    fun verCorte(corte: CorteALaVista?) { _corteALaVista.value = corte }
+
+    /** Arrastrar, tocar fuera, Atrás, Esc y la X. Mientras guarda no la quita: si falla, lo contado sigue ahí. */
+    fun quitarHojaDeCierre() { if (!_cerrandoCaja.value) _hojaDeCierre.value = null }
+
+    /** Quien salió de «Caja» no encuentra al volver ni la ventana ni «Retira $…» de una caja ya cerrada. El cierre en camino sigue. */
+    private fun olvidarElCierre() {
+        _hojaDeCierre.value = null
+        _corteALaVista.value = null
+    }
+
+    private var seGiroA = 0L
+
+    /** La pantalla se va: al [gira]r, la que nace enseguida encuentra todo; si no, se olvida. */
+    fun cajaSeVa(gira: Boolean) { if (gira) seGiroA = SystemClock.elapsedRealtime() else olvidarElCierre() }
+
+    /**
+     * La pantalla nace; [restaurada] = con lo que otra guardó. 🔴 Un teléfono acostado no enseña «Caja» y al enderezarlo, quizá horas
+     * después, la restaura: para entonces el corte ya no se enseña (Opus r4 #1).
+     */
+    fun cajaALaVista(restaurada: Boolean) {
+        if (!restaurada) olvidarElCierre() else if (SystemClock.elapsedRealtime() - seGiroA > LO_QUE_TARDA_UN_GIRO_MS) _corteALaVista.value = null
+    }
+
+    /**
+     * Lo que llama la hoja. 🔴 Corre aquí y no en la pantalla: girar la destruye, cortaba la espera y salía «No se pudo cerrar la caja»
+     * de un cierre que ya iba en camino. Sin la ventana no hace nada: quien ya la quitó no confirmó.
+     */
+    fun cerrarCaja(actualAmountCents: Int, note: String?, fondoCents: Int?) {
+        if (_hojaDeCierre.value == null) return
+        viewModelScope.launch {
+            // 🔴 Sólo hay corte si el cierre se registró, y se arma con lo que quedó DESPUÉS de que el servidor contestó.
+            val cerrada = closeSession(actualAmountCents, note, fondoCents) ?: return@launch
+            // Si otro aparato ya la había cerrado no hay corte que enseñar: el aviso lo dice (errorMessage).
+            if (_hojaDeCierre.value != null && !cerrada.yaLaHabiaCerradoOtroAparato) {
+                _corteALaVista.value = CorteALaVista(cerrada.sessionId, cerrada.cuenta, puedeRetirar = puedeRetirarAhora())
+            }
+            _hojaDeCierre.value = null
+        }
+    }
 
     /** `null` = no se pudo cerrar; el motivo queda en [errorMessage]. Un segundo toque con el cierre en vuelo no hace nada. */
     suspend fun closeSession(actualAmountCents: Int, note: String?, fondoCents: Int? = null): CorteCerrado? {
