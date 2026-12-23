@@ -269,6 +269,59 @@ class PagoMixtoViewModelTest {
         assertEquals(PaymentFlowState.CollectingRating(100_000), vm.state.value)
     }
 
+    // Auditoría r2 #1: tras las estrellas, «Dividir cuenta» (u otra caja) cobró una parte; el resto repetía las de la primera persona.
+    @Test fun `D4 las estrellas recordadas no van en el resto de una cuenta que ya tiene un pago`() = runTest {
+        simularDiscoDePreparacion()
+        val vm = modelo(pideRevision = true)
+        abrir(vm, prepararMedios = true)
+        runCurrent()
+        vm.submitRating(4)
+        vm.alSalirSinCobrar()
+
+        abrir(vm, prepararMedios = true, semilla = 70_000,
+            detalle = cuenta(pagado = 30_000, falta = 70_000, pagos = listOf(abono("p-dividido", 30_000))))
+        runCurrent()
+
+        assertEquals(PaymentFlowState.SelectingPaymentMethod(70_000), vm.state.value)
+        assertNull(vm.buildPaymentContext().rating)
+    }
+
+    @Test fun `D4 las estrellas de este cobro siguen aunque otra caja abone en medio`() = runTest {
+        simularDiscoDePreparacion()
+        val vm = modelo(pideRevision = true)
+        abrir(vm, prepararMedios = true)
+        runCurrent()
+        vm.submitRating(4)
+        vm.prepararPagoDeMesa(100_000, FormaPreparadaDeMesa.Efectivo(150_000))
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any(), rating = any()) } coAnswers {
+            publicarSaldoTrasCobro(20_000, 80_000, listOf(abono("p-otra-caja", 20_000)))
+            Result.failure(OrderRepository.ServerException(409, "La cuenta M-1 cambió mientras se cobraba.", codigo = "ORDER_BALANCE_CHANGED"))
+        }
+        vm.registrarPreparadosDeMesa(vm.preparacionDeMesa.value)
+        runCurrent()
+
+        assertEquals(80_000, vm.estadoDeLaCuenta.value?.faltaCents)
+        assertEquals(4, vm.buildPaymentContext().rating)
+    }
+
+    // Auditoría r2: la app murió con el pago en vuelo; al volver se confirma que sí entró y la siguiente parte no repite sus estrellas.
+    @Test fun `D4 al recuperar un pago que quedo en vuelo la siguiente parte no repite sus estrellas`() = runTest {
+        simularDiscoDePreparacion()
+        assertTrue(storage.guardarPreparacionDeMesa("venue-1", "orden-1", null,
+            preparacionConIntento("k-previa").copy(calificacionPendiente = 4), 0L))
+        reservas["k-previa"] = PendingPaymentEntity(id = "k-previa", venueId = "venue-1", staffId = "staff-1", amountCents = 100_000,
+            tipCents = 0, method = "CASH", paymentType = "ORDER", orderId = "orden-1", syncStatus = "SYNCED",
+            q15ResultJson = """{"paymentId":"p-previo","orderId":"orden-1","amountCents":100000}""")
+        val vm = modelo(pideRevision = true)
+        abrir(vm, prepararMedios = true, detalle = cuenta(total = 200_000, pagado = 100_000, falta = 100_000,
+            pagos = listOf(abono("p-previo", 100_000))))
+        runCurrent()
+
+        assertNull(vm.preparacionDeMesa.value.intento)
+        assertEquals(PaymentFlowState.SelectingPaymentMethod(100_000), vm.state.value)
+        assertNull(vm.buildPaymentContext().rating)
+    }
+
     // Opción B (founder, 29-nov): al finalizar dos efectivos juntos, un cambio por pago («$100 a quien pagó $400 con $500»).
     @Test fun `PREPARAR Finalizar con dos efectivos ensena el cambio de cada uno`() = runTest {
         simularDiscoDePreparacion()

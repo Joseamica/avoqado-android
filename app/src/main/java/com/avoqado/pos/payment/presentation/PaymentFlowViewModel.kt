@@ -3089,6 +3089,8 @@ class PaymentFlowViewModel @Inject constructor(
     private var registroEnEstaMesa = false
     private var selloDelRegistro = -1L
     private var recuperarPreparacionDeMesa = false
+    /** hz:e37ffebf:D4: las estrellas vienen de una entrada anterior a este cobro, no de un toque en éste. */
+    private var estrellasRecordadas = false
 
     private fun cargarPreparacionDeMesa(apertura: AperturaMixta) {
         val registro = runCatching { secureStorage.leerPreparacionDeMesa(apertura.venueId, apertura.orderId) }
@@ -3096,6 +3098,7 @@ class PaymentFlowViewModel @Inject constructor(
         _preparacionDeMesa.value = registro.getOrNull() ?: PreparacionDeMesa()
         currentTipCents = _preparacionDeMesa.value.propinaPendienteCents
         currentRating = _preparacionDeMesa.value.calificacionPendiente
+        estrellasRecordadas = currentRating != null
         if (!preparacionLegible) _avisoPagoMixto.value = "No se pudo leer la preparación de esta mesa."
     }
 
@@ -3515,7 +3518,6 @@ class PaymentFlowViewModel @Inject constructor(
         if (id != null && asentarPreparado(intento, cuenta, id)) {
             recuperarPreparacionDeMesa = false
             currentTipCents = preparacionDeMesa.value.propinaPendienteCents
-            currentRating = preparacionDeMesa.value.calificacionPendiente
             if (forma is FormaPreparadaDeMesa.Tarjeta) terminalPaymentService.reconocerCobro(intento.llave)
             _avisoPagoMixto.value = "El pago anterior ya está registrado."
             if (cuenta.pagada && !sinConexionDePagoMixto()) {
@@ -3847,6 +3849,8 @@ class PaymentFlowViewModel @Inject constructor(
             _estadoDeLaCuenta.value = cuentaConDatosLocales
             apertura.saldoLocal = false
             if (recuperarPreparacionDeMesa && resolverPreparadoAnterior(apertura, cuentaConDatosLocales, leyendo)) return@launch
+            // Un pago hecho después de esas estrellas («Dividir cuenta», otra caja) ya tuvo las suyas: el resto no las repite.
+            if (estrellasRecordadas && cuenta.pagos.isNotEmpty()) currentRating = null
             lecturaMixtaPendiente = null
             cuenta.motivoParaNoCobrar()?.let { mensaje ->
                 // D6 (CPad, WARN 1): la relectura tras un rechazo de otra caja (trae [aviso]) dice la cuenta cerrada con el texto largo y
@@ -5663,6 +5667,7 @@ class PaymentFlowViewModel @Inject constructor(
         // esto reescribía el paso ya cerrado. Solo se acepta si seguimos en él.
         if (_state.value !is PaymentFlowState.CollectingRating || aplazarCobroHastaLeerLaMesa()) return
         currentRating = rating
+        estrellasRecordadas = false
         // hz:e37ffebf:D4: se guardan con la mesa, como la propina: salir del cobro y volver no las pierde.
         preparacionDeMesa.value.takeIf { usaPreparacionDeMesa && preparacionLegible && it.calificacionPendiente != rating }
             ?.let { guardarPreparacion(it.copy(calificacionPendiente = rating)) }
