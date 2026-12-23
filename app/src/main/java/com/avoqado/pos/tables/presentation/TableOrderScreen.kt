@@ -496,11 +496,12 @@ fun TableOrderScreen(
         viewModel.sendRound()
     }
 
-    fun prepararPago(onReady: () -> Unit) {
+    fun prepararPago(dividir: Boolean = false, onReady: () -> Unit) {
         if (preparandoPago) return
         preparandoPago = true
         pagarScope.launch {
-            try { prepararPagoDeMesa(viewModel, onReady) }
+            // hz:fa553db3:D1: con algo sin liberar, primero sale el aviso; lo que elija la cajera vuelve a pasar por aquí.
+            try { if (!viewModel.avisarSinLiberar(dividir)) prepararPagoDeMesa(viewModel, onReady) }
             finally { preparandoPago = false }
         }
     }
@@ -541,6 +542,27 @@ fun TableOrderScreen(
         // casos. Sigue siendo un aviso PERSISTENTE y no un Toast: en la Sunmi
         // los Toast quedan detrás de la pantalla del cliente y el toque parecía
         // no hacer nada.
+    }
+
+    fun firePartesIguales() {
+        if (viewModel.puedeDividirEnPartes()) prepararPago(dividir = true) {
+            paymentSeedCents = viewModel.tableSession.current()?.totalCents ?: 0
+            if (paymentSeedCents <= 0) paymentSeedCents = viewModel.payableTotalCents
+            showBarcodeScanner = false
+            showSplitImporte = true
+        }
+    }
+
+    cobroDeLaMesa.avisoSinLiberar?.let { aviso ->
+        fun seguir(decidido: AvisoSinLiberar?) {
+            if (decidido == null) return
+            if (decidido.paraDividir) firePartesIguales() else firePagar()
+        }
+        AvisoSinLiberarDialog(aviso,
+            onCerrar = { cobroDeLaMesa.avisoSinLiberar = null },
+            onLiberarYCobrar = { pagarScope.launch { seguir(viewModel.liberarYCobrar()) } },
+            onCobrarSinLiberar = { seguir(viewModel.cobrarSinLiberar()) },
+        )
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -1481,12 +1503,7 @@ fun TableOrderScreen(
             onPorArticulo = { showSplitModes = false; showSplitCheckDialog = true },
             onPartesIguales = {
                 showSplitModes = false
-                if (viewModel.puedeDividirEnPartes()) prepararPago {
-                    paymentSeedCents = viewModel.tableSession.current()?.totalCents ?: 0
-                    if (paymentSeedCents <= 0) paymentSeedCents = viewModel.payableTotalCents
-                    showBarcodeScanner = false
-                    showSplitImporte = true
-                }
+                firePartesIguales()
             },
         )
     }
