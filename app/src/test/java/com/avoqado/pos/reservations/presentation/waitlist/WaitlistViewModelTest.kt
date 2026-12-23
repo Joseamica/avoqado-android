@@ -24,6 +24,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.serialization.SerializationException
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -192,21 +193,25 @@ class WaitlistViewModelTest {
             SocketTimeoutException("timeout"),
             IOException("unexpected end of stream on http://10.0.0.1/..."),
             SocketException("Connection reset"),
+            // Contestó un intermediario, o un 2xx que no se entiende: el SERVIDOR pudo anotarlo (`ReservationRepository.esDudosa`).
+            IllegalStateException(apiErrorMessage(502, "<html><h1>Bad Gateway</h1></html>")),
+            SerializationException("Field 'id' is required"),
         )
         for (fallo in sinRespuesta) {
             assertEquals(
                 "$fallo",
-                "No se pudo confirmar" to "No hubo respuesta. Puede que sí haya quedado: revisa la lista antes de agregarlo otra vez.",
+                "No se pudo confirmar" to "No hubo respuesta, pero puede que sí haya quedado. Cuando vuelva la conexión, abre otra vez la lista de " +
+                    "espera y revisa si ya está antes de agregarlo de nuevo.",
                 avisoTras(fallo, recargas = 1),
             )
         }
     }
 
     @Test
-    fun `D5 - un 502 sin JSON no ensena su jerga`() = runTest(dispatcher) {
+    fun `D5 - un rechazo sin JSON no ensena su jerga`() = runTest(dispatcher) {
         assertEquals(
             "No se pudo agregar" to "No se pudo agregar a la lista de espera. Inténtalo de nuevo.",
-            avisoTras(IllegalStateException(apiErrorMessage(502, "<html><h1>Bad Gateway</h1></html>")), recargas = 0),
+            avisoTras(IllegalStateException(apiErrorMessage(413, "<html><h1>Request Entity Too Large</h1></html>")), recargas = 0),
         )
     }
 

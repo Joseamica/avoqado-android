@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.serialization.SerializationException
 import java.io.IOException
 import java.time.ZoneId
 import javax.inject.Inject
@@ -105,13 +106,16 @@ class WaitlistViewModel @Inject constructor(
     }
 
     private fun avisarQueNoSeAgrego(e: Throwable) {
-        // Se mandó y no hubo respuesta: el SERVIDOR pudo anotarlo, y un «inténtalo de nuevo» lo repetiría.
-        val enDuda = e is IOException && e !is SesionSinRenovar && e !is SesionCambiada && !nuncaSalio(e)
+        // El SERVIDOR pudo anotarlo, y un «inténtalo de nuevo» lo repetiría: se mandó y no hubo respuesta, o contestó un 5xx de un
+        // intermediario («HTTP 502: <html>…», `apiErrorMessage`) o un 2xx ilegible. Como `ReservationRepository.esDudosa`.
+        val sinRespuesta = e is IOException && e !is SesionSinRenovar && e !is SesionCambiada && !nuncaSalio(e)
+        val enDuda = sinRespuesta || e is SerializationException || e.message.orEmpty().startsWith("HTTP 5")
         val aviso = if (enDuda) {
-            "No se pudo confirmar" to "No hubo respuesta. Puede que sí haya quedado: revisa la lista antes de agregarlo otra vez."
+            "No se pudo confirmar" to "No hubo respuesta, pero puede que sí haya quedado. Cuando vuelva la conexión, abre otra vez la " +
+                "lista de espera y revisa si ya está antes de agregarlo de nuevo."
         } else {
             val respaldo = "No se pudo agregar a la lista de espera. Inténtalo de nuevo."
-            // Un 502 sin JSON llega como «HTTP 502: <html>…» (`apiErrorMessage`): eso no se le enseña a nadie.
+            // Un «no» sin JSON llega como «HTTP 413: <html>…»: eso no se le enseña a nadie.
             "No se pudo agregar" to ServerErrorText.humanize(e, respaldo).let { if (it.startsWith("HTTP ")) respaldo else it }
         }
         _state.update { it.copy(avisoAlAgregar = aviso) }
