@@ -6,6 +6,10 @@
 - **La barra de abajo marca «Calendario» al volver a una cita (ANDROID y WINDOWS, hz:08b281ad:D3).** Si desde una cita se iba a «Ventas» y se tocaba «Calendario», se veía la cita pero la barra seguía marcando «Ventas».
 
 ### Changed
+- **Al cobrar una mesa, avisa si falta liberar un tiempo (ANDROID y WINDOWS, hz:fa553db3:D1).** Si algo sigue «En espera de liberar»,
+  «Pagar» lo enseña antes de abrir el cobro: «Liberar y cobrar» lo manda a preparar y sigue; «Cobrar sin liberar» cobra y lo deja en espera.
+  Antes se cobraba sin decir nada y la cocina no lo preparaba. Sale una vez por cobro, no en cada parte, y también sin internet. Quien no
+  puede liberar sólo ve «Cobrar sin liberar». iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **«En el local» en lugar de «En tienda» y «Para comer aquí» (ANDROID y WINDOWS, hz:7192648a:D2 y D3).** El carrito, «Cumplimiento», Cuentas,
   el ticket y la comanda dicen lo mismo, y le queda igual a una estética, un consultorio, una tienda o un restaurante. «Pickup» ahora dice
   «Recoger». Las mesas siguen diciendo «Mesa N». Sólo cambia el texto. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
