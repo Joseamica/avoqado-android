@@ -49,6 +49,14 @@ class TelefonoCompletoTest {
         assertEquals(10..10, digitosNacionalesValidos("1"))
     }
 
+    @Test fun `P1 Cuba lleva 8 y el kiosco conserva su regla`() {
+        assertTrue(telefonoCompleto("53123456", "53"))
+        assertNull(avisoDelTelefono("53123456", "53", "Cuba"))
+        assertEquals("Falta 1 dígito: un número de Cuba lleva 8", avisoDelTelefono("5312345", "53", "Cuba"))
+        assertEquals("Sobra 1 dígito: un número de Cuba lleva 8", avisoDelTelefono("531234567", "53", "Cuba"))
+        assertEquals(9..13, digitosNacionalesValidos("53"))
+    }
+
     @Test fun `P1 otra lada escrita con mas queda marcada y no se vuelve de este pais`() {
         assertEquals("+34612345678", digitosDelCampo("+34 612 345 678", "52"))
         assertEquals("+79123456789", digitosDelCampo("+7 912 345 67 89", "34"))   // en ES el rango la dejaba pasar
