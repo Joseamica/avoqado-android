@@ -207,6 +207,7 @@ fun MoreMenuScreen(
     val screenPinned by viewModel.screenPinningManager.enabled.collectAsState()
     val customerDisplayDetected by viewModel.customerDisplayState.isPresenting.collectAsState()
     val mermaBloqueada by viewModel.mermaBloqueada.collectAsState()
+    val pinDeGerentePrendido by viewModel.pinDeGerentePrendido.collectAsState()
     // Spec §5: el bloqueo de plan de la merma se le vuelve a preguntar al servidor al abrir «Más».
     LaunchedEffect(Unit) { viewModel.revalidarMerma() }
     val mermasPorSubir by viewModel.mermasPorSubir.collectAsState()
@@ -802,8 +803,9 @@ fun MoreMenuScreen(
             )
             // Spec §5: por PERMISO. Sin él se ve apagada y dice a quién pedírselo; con el plan
             // bloqueado sigue encendida y dice qué plan la incluye. Mismo lugar y textos en iOS.
+            // Permisos 4e-4 (hz:1c2e2347:D7): o con el PIN de un gerente, si lo tienen prendido.
             val merma = entradaDeMerma(
-                puedeRegistrar = viewModel.canLogWaste,
+                puedeRegistrar = viewModel.muestraRegistrarMerma(pinDeGerentePrendido),
                 bloqueadaPorPlan = viewModel.currentVenueId?.let { it in mermaBloqueada } == true,
                 plan = viewModel.mermaTierLabel,
             )

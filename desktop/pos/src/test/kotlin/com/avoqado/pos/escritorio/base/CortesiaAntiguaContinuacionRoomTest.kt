@@ -241,7 +241,7 @@ class CortesiaAntiguaContinuacionRoomTest {
             pagos.insertRaw(original)
             assertEquals(original, fuente())
             BundledSQLiteDriver().open(carpeta.resolve("databases/avoqado_db").toString()).use {
-                assertEquals(27L, it.leerLargo("PRAGMA user_version"))   // v20–v24: la tabla de la máquina de efectivo; v25: el redondeo de efectivo; v26: los fallos del servidor; v27: la caja de cada sesión
+                assertEquals(28L, it.leerLargo("PRAGMA user_version"))   // v20–v24: la tabla de la máquina de efectivo; v25: el redondeo de efectivo; v26: los fallos del servidor; v27: la caja de cada sesión; v28: el PIN de cada merma
             }
             return original
         }

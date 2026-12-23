@@ -93,6 +93,9 @@ class ForbiddenInterceptor(
         /** Token de un solo uso del PIN de autorización de gerente. */
         const val PERMISSION_OVERRIDE_HEADER = "X-Permission-Override"
 
+        /** Permisos 4e-4 (hz:1c2e2347:D7): en una LECTURA, el PIN del gerente atado a una operación. En un registro va en el cuerpo. */
+        const val AUTORIZACION_ATADA_HEADER = "X-Autorizacion-Atada"
+
         /**
          * D24: las consultas que salieron JUNTAS (Informes pone la misma en sus 4). Si el servidor las rechaza por el mismo
          * permiso, comparten UN PIN de gerente en vez de abrir un teclado cada una. Sin ella, un PIN por petición.

@@ -46,6 +46,10 @@ object TextosMerma {
     const val SIN_CATALOGO = "Sin catálogo guardado. Conéctate a internet para descargarlo."
     const val SIN_RED = "Sin conexión: la merma se guarda en este aparato y se sube sola."
     const val SIN_SESION = "Inicia sesión para registrar mermas."
+    const val NO_SE_GUARDO = "No se pudo guardar la merma. Vuelve a intentarlo."
+
+    /** Permisos 4e-4 (hz:1c2e2347:D7): lo que dice el teclado del PIN del gerente al abrir el formulario. */
+    const val PIN_AL_ABRIR = "Registrar una merma"
 
     const val AVISO_DE_PLAN =
         "Registrar merma está incluido en el Plan {plan}. Lo que registres se guarda y se sube cuando tu negocio lo active."
@@ -81,6 +85,7 @@ object TextosMerma {
     const val REVISION_FOLIO = "El servidor ya tiene otra merma con este folio. Descártala y captúrala de nuevo."
     const val REVISION_CANTIDAD = "La cantidad es demasiado grande. Descártala y captúrala de nuevo."
     const val REVISION_PERMISO = "Ya no tienes permiso para registrar mermas. Pídeselo a tu gerente."
+    const val REVISION_AUTORIZACION = "La autorización del gerente ya no sirve. Descártala y regístrala de nuevo con su PIN."
     const val REVISION_OTRA = "El servidor no la aceptó. Descártala y captúrala de nuevo."
 
     const val DESCARTAR = "Descartar"

@@ -2,6 +2,7 @@ package com.avoqado.pos.inventory.waste
 
 import com.avoqado.pos.inventory.waste.data.CatalogoDeMerma
 import com.avoqado.pos.inventory.waste.data.WasteCatalogEntity
+import com.avoqado.pos.inventory.waste.domain.PinDeMerma
 
 /**
  * El catálogo sin red: lo guardado por venue, y lo que contesta el servidor cuando se le pregunta
@@ -22,18 +23,23 @@ class CatalogoDeMermaFalso : CatalogoDeMerma {
     var consultasDePlan = 0
     var refrescos = 0
 
+    /** El PIN del gerente con que se pidió cada lectura, en orden; `null` = sin él. */
+    val pines = mutableListOf<PinDeMerma?>()
+
     override suspend fun catalogo(venueId: String) = porVenue[venueId].orEmpty()
 
     override suspend fun catalogoActualizadoEn(venueId: String) = porVenue[venueId]?.maxOfOrNull { it.actualizadoEn }
 
-    override suspend fun refrescarCatalogo(venueId: String, ahora: Long): Boolean {
+    override suspend fun refrescarCatalogo(venueId: String, ahora: Long, pin: PinDeMerma?): Boolean {
         refrescos++
+        pines += pin
         if (refrescoExitoso) alRefrescar(venueId, ahora)
         return refrescoExitoso
     }
 
-    override suspend fun consultarPlan(venueId: String): Boolean? {
+    override suspend fun consultarPlan(venueId: String, pin: PinDeMerma?): Boolean? {
         consultasDePlan++
+        pines += pin
         return plan
     }
 }

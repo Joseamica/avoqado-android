@@ -230,12 +230,12 @@ object AvoqadoDatabaseMigrations {
      * (`todo-funciona-sin-red.md`, pregunta 2), así que un proceso que muere entre el toque y el
      * POST no pierde nada. NO usa `sync_intents`: ese outbox es FIFO de órdenes (spec §5).
      *
-     * 🔴 El `CREATE TABLE` sale de [PendingWasteSql], la MISMA constante que ejecuta
-     * `PendingWasteSqlTest`, y `WasteMigracionTest` la compara contra el esquema que Room exporta.
+     * 🔴 El `CREATE TABLE` es el de la v12, CONGELADO en [PendingWasteSql]: con la tabla de hoy, un aparato que viene de la v11 o
+     * antes tronaría en [MIGRATION_27_28] por columna repetida. `WasteMigracionTest` lo compara contra el esquema que Room exportó.
      */
     val MIGRATION_11_12 = object : Migration(11, 12) {
         override fun migrate(database: SupportSQLiteDatabase) {
-            database.execSQL(PendingWasteSql.CREAR_TABLA)
+            database.execSQL(PendingWasteSql.CREAR_TABLA_V12)
         }
     }
 
@@ -393,6 +393,16 @@ object AvoqadoDatabaseMigrations {
             db.execSQL("ALTER TABLE cash_drawer_sessions ADD COLUMN cajaId TEXT")
             // Task 15: la caja del aparato con la que empezó cada cobro de la cola (NULL = cobro de antes: sube sin el campo).
             db.execSQL("ALTER TABLE pending_payments ADD COLUMN cajaDelCobro TEXT")
+        }
+    }
+
+    /**
+     * v28 — permisos 4e-4 (hz:1c2e2347:D7): el PIN del gerente atado al folio de una merma, guardado con su fila. Aditiva: una fila
+     * vieja queda con `autorizacion` NULL y se manda sin el campo, como siempre. `MigracionPinDeLaMermaTest` la corre sobre SQLite.
+     */
+    val MIGRATION_27_28 = object : Migration(27, 28) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE pending_waste ADD COLUMN autorizacion TEXT")
         }
     }
 
