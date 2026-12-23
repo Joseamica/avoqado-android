@@ -82,6 +82,9 @@ class CobroDeFolioTest {
     private var respuesta: Result<ListaPorPagar> = Result.failure(IOException("sin red"))
     private var guardada: ListaPorPagar? = null
 
+    /** Las veces que se le pidió al vigilante releer su lista ya. */
+    private var sondeos = 0
+
     /** Una red que no contesta («conectado sin datos»): la bandeja y «Por pagar» se quedan esperando mientras exista. */
     private var compuerta: CompletableDeferred<Unit>? = null
 
@@ -134,6 +137,7 @@ class CobroDeFolioTest {
         foliosGuardados = { guardada },
         ahoraMs = { reloj },
         efectivoEnCola = { cola.efectivoEnColaPorPedido() },
+        sondearFoliosDelVigilante = { sondeos++ },
     )
 
     // MARK: - Con red se relee el folio antes de abrir el cobro
@@ -465,10 +469,12 @@ class CobroDeFolioTest {
         // El cobro guardó el efectivo en la cola; la red está «conectada sin datos»: nada contesta.
         filas = listOf(fila("f1", "PENDING"))
         compuerta = CompletableDeferred()
+        assertEquals(0, sondeos)
         vm.cobroTerminado()
         runCurrent()
 
         assertEquals("ya está en «Por entregar» aunque la bandeja no haya contestado", mapOf("f1" to 13400L), vm.cobradosEnElAparato.value)
+        assertEquals("el vigilante relee ya, sin esperar a la bandeja: si la red se cae, su última lista lo trae pagado", 1, sondeos)
         compuerta!!.complete(Unit)
         advanceUntilIdle()
     }

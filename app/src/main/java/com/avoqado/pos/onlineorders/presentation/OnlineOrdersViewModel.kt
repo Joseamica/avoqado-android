@@ -1870,10 +1870,12 @@ class OnlineOrdersViewModel internal constructor(
     /**
      * El cobro se cerró (cobrado, encolado sin red o cancelado): se suelta y se relee la bandeja. 🔴 Nunca `delivered`: pagado
      * y «Listo» lo entrega el servidor en la siguiente lectura; pagado y en preparación, a su hora o con el botón «Entregado».
+     * hz:a5bfc2b4:D1: el vigilante también relee ya: si la red se cae enseguida, su última lista ya lo trae pagado y avisa a su hora.
      */
     fun cobroTerminado() {
         if (_cobroAbierto.value == null) return
         _cobroAbierto.value = null
+        sondearFoliosDelVigilante()
         viewModelScope.launch {
             // A3: lo cobrado sin red se mueve a «Por entregar» YA, sin esperar a que la bandeja conteste (o se rinda).
             releerCobradosEnElAparato()
