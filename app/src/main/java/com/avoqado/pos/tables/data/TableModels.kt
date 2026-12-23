@@ -434,8 +434,14 @@ enum class DesenlaceDelManual { APLICADO, GUARDADO_SIN_RED }
 data class CompItemRequest(val reason: String)
 
 /** POST .../orders/:orderId/items/:itemId/void — «Anular producto» (Flautas, 20-nov). La respuesta trae la versión nueva. */
+@OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
 @Serializable
-data class VoidItemRequest(val reason: String)
+data class VoidItemRequest(
+    val reason: String,
+    /** hz:97e5caff:D4: la cuenta de una cita sólo lo acepta si sigue en la versión que vio la CAJERA. Null = no viaja (Mesas, como hoy). */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val expectedVersion: Int? = null,
+)
 
 @Serializable
 data class VoidItemResponse(val success: Boolean = true, val data: UpdatedOrder? = null)

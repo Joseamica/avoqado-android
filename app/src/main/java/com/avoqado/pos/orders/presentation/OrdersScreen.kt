@@ -719,8 +719,10 @@ fun OrderDetailView(
 
             // Items section
             if (!order.items.isNullOrEmpty()) {
-                OrderItemsSection(items = order.items)
+                OrderItemsSection(order)
             }
+            // hz:97e5caff:D4: la cuenta de una cita (lo dice el SERVIDOR). Sigue montada aunque otra caja la cobre con la ventana abierta.
+            if (order.aceptaProductos != null) com.avoqado.pos.payment.presentation.CancelarProductoEncima(order, alCerrar = onSalioSinCobrar)
 
             // Totals section
             OrderTotalsSection(order = order)
@@ -807,7 +809,12 @@ private fun OrderStatusSection(order: OrderDetail) {
 // MARK: - Items Section
 
 @Composable
-private fun OrderItemsSection(items: List<OrderDetailItem>) {
+internal fun OrderItemsSection(
+    order: OrderDetail,
+    /** null = el de la pantalla; sólo se pide si hay algo que se pueda cancelar. */
+    cancelar: com.avoqado.pos.payment.presentation.CancelarProductoViewModel? = null,
+) {
+    val items = order.items.orEmpty()
     Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
         DetailSectionHeader(title = "PRODUCTOS")
 
@@ -896,6 +903,8 @@ private fun OrderItemsSection(items: List<OrderDetailItem>) {
                                 )
                             }
                         }
+                        if (item.sePuedeCancelar == true) com.avoqado.pos.payment.presentation.BotonCancelarProducto(
+                            order, item, cancelar ?: hiltViewModel())
                     }
 
                     if (index < items.lastIndex) {
