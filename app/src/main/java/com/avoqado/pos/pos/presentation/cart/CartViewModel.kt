@@ -2086,6 +2086,16 @@ class CartViewModel @Inject constructor(
         .map { it.resultados }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    /**
+     * hz:23ae0a89:D3: el nombre de la sucursal donde se está vendiendo, sólo para quien tiene varias (con una no hay nada que distinguir).
+     * Se vuelve a leer al cambiar de persona o de sucursal: un nombre viejo aquí sería peor que ninguno.
+     */
+    val sucursal: kotlinx.coroutines.flow.Flow<String?> by lazy {
+        secureStorage.generacionDeSesion.map {
+            secureStorage.venuesList.takeIf { it.size > 1 }?.firstOrNull { it.id == secureStorage.venueId }?.name
+        }
+    }
+
     init {
         loadData()
     }
