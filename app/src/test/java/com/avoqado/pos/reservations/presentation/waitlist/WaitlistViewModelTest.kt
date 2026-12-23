@@ -4,6 +4,7 @@ import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.SesionCambiada
 import com.avoqado.pos.core.data.network.SesionSinRenovar
 import com.avoqado.pos.customers.data.CustomersRepository
+import com.avoqado.pos.reservations.data.WaitlistApi
 import com.avoqado.pos.reservations.data.WaitlistRepository
 import com.avoqado.pos.reservations.data.apiErrorMessage
 import com.avoqado.pos.reservations.data.model.AddToWaitlistRequest
@@ -147,6 +148,22 @@ class WaitlistViewModelTest {
         coVerify(exactly = 1) { repository.addEntry(match { it.guestName == "Ana" }) }
         coVerify(exactly = 1) { repository.addEntry(match { it.guestName == "Beto" }) }
         assertNull(vm.state.value.avisoAlAgregar)
+    }
+
+    @Test
+    fun `D5 - tras agregar o quitar, la lista se pide una sola vez`() = runTest(dispatcher) {
+        // Con el repositorio de verdad, que ya avisa del cambio. Pedirla dos veces le sacaba dos PIN seguidos a la CAJERA sin permiso.
+        val api: WaitlistApi = mockk {
+            coEvery { list(any()) } returns Result.success(emptyList())
+            coEvery { add(any()) } returns Result.success(anotada)
+            coEvery { remove(any()) } returns Result.success(Unit)
+        }
+        val vm = abierta(WaitlistRepository(api))
+
+        vm.addEntry(ana) { _, _ -> }; advanceUntilIdle()
+        coVerify(exactly = 2) { api.list(any()) } // al abrir y tras agregar
+        vm.removeEntry("w9"); advanceUntilIdle()
+        coVerify(exactly = 3) { api.list(any()) }
     }
 
     @Test

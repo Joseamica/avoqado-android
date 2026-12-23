@@ -97,10 +97,7 @@ class WaitlistViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 repository.addEntry(request)
-                    .onSuccess {
-                        load()
-                        onResult(true, null)
-                    }
+                    .onSuccess { onResult(true, null) } // la lista se recarga sola: `repository.changes`
                     .onFailure { e ->
                         avisarQueNoSeAgrego(e)
                         onResult(false, e.message)
@@ -141,8 +138,7 @@ class WaitlistViewModel @Inject constructor(
         if (!quitando.add(id)) return
         viewModelScope.launch {
             repository.removeEntry(id)
-                // Quitada, se queda apartada: la fila sale al recargar y otro toque antes de eso no se manda.
-                .onSuccess { load() }
+                // Quitada, se queda apartada: la fila sale al recargar (`repository.changes`) y otro toque antes de eso no se manda.
                 .onFailure { e ->
                     quitando.remove(id)
                     _state.update {
