@@ -121,6 +121,8 @@ class VigilanteDePedidosEnLinea internal constructor(
     private val descansarComanda: (orderId: String) -> Unit = {},
     /** hz:d97109a2:D7: al cambiar de sucursal, los avisos de comandas incompletas de las demás se van. */
     private val retirarAvisosDeOtrasSucursales: (venueId: String?) -> Unit = {},
+    /** hz:a5bfc2b4:D1: con cada lectura fresca, qué comandas siguen sin salir: de ahí sale el aviso de lo adelantado en esta caja. */
+    private val revisarAdelantados: (pendientes: Set<String>) -> Unit = {},
     /**
      * D661 · Ruling 48: ¿una ventana de la caja es la ACTIVA del sistema? WINDOWS lo publica desde `Main.kt`; ANDROID nunca lo cambia (true).
      * Sólo decide el encabezado que ofrece la tarjeta: el sondeo, el timbre y la banda no cambian.
@@ -171,6 +173,7 @@ class VigilanteDePedidosEnLinea internal constructor(
         puedeImprimirComanda = impresion::puedeIntentar,
         descansarComanda = impresion::descansar,
         retirarAvisosDeOtrasSucursales = impresion::retirarAvisosDeOtrasSucursales,
+        revisarAdelantados = impresion::revisarAdelantados,
         hayCocina = impresion::hayCocinaConfirmada,
     )
 
@@ -551,6 +554,7 @@ class VigilanteDePedidosEnLinea internal constructor(
                 aplicarFolios(lista, venue)
                 // D661: sólo una lectura EN VIVO hace sonar y saca comandas.
                 tarjetasVigentes.value = true
+                if (lista.disponible) revisarAdelantados(lista.comandasPorImprimir.map { it.orderId }.toSet())
                 imprimirComandasPendientes(lista, venue)
             }
             return (lista.pollSeconds.coerceIn(10, 600) * 1000L)

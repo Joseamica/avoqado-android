@@ -6,7 +6,9 @@ import com.avoqado.pos.core.data.network.ForbiddenInterceptor
 import com.avoqado.pos.core.data.network.sello
 import com.avoqado.pos.core.domain.PlanManager
 import com.avoqado.pos.core.domain.PlanTier
+import com.avoqado.pos.onlineorders.data.ImpresionDePedidoEnLinea
 import com.avoqado.pos.onlineorders.data.OnlineOrdersRepository
+import com.avoqado.pos.onlineorders.data.ResultadoImpresion
 import com.avoqado.pos.onlineorders.domain.AccionResultado
 import com.avoqado.pos.onlineorders.domain.ConfirmacionDeComanda
 import com.avoqado.pos.onlineorders.domain.OnlineOrderStatus
@@ -75,6 +77,23 @@ class OnlineOrdersRepositoryTest {
     private fun bandeja(orders: String = pedido(), store: String = """{"status":"OPEN"}""", extra: String = "") =
         """{"success":true,"data":{"serverTime":"2026-10-21T12:00:30.000Z","counts":{"pending":3,"active":2,"done":7,"accepted":1,"ready":1},
         "orders":[$orders],"truncated":false,"nextCursor":null$extra,"store":$store}}"""
+
+    /** hz:a5bfc2b4:D1: con la sesión de recepción el SERVIDOR niega el reclamo. No lo sacó otra caja: su papel no sale y hay que decirlo. */
+    @Test
+    fun `P1 un 403 al reclamar la comanda de uno adelantado aqui termina en el aviso de que no salio`() = runTest {
+        var ahora = 0L
+        val impresion = ImpresionDePedidoEnLinea(repo, { true }, { "v1" }, { _, _, _, _, _, _ -> error("sin reclamo no hay papel") }, relojMonotono = { ahora })
+        server.enqueue(MockResponse().setBody(bandeja(pedido(status = "ACCEPTED", remaining = "0"))))
+        val adelantado = repo.inbox("all", comoBandeja = true).getOrThrow().orders.single()
+        impresion.adelantadoAqui(adelantado)
+        impresion.revisarAdelantados(setOf("o1"))
+
+        server.enqueue(MockResponse().setResponseCode(403).setBody("""{"error":"Forbidden","message":"Permission 'orders:update' required"}"""))
+        assertEquals("para la app es lo mismo que si lo hubiera ganado otra", ResultadoImpresion.OtroAparato, impresion.imprimirSiToca(adelantado, "dev-9"))
+        ahora += 45_000
+        impresion.revisarAdelantados(setOf("o1")) // el SERVIDOR la sigue pidiendo: nadie la sacó
+        assertEquals(listOf("W-101" to emptyList<String>()), impresion.incompletas.value.map { it.pedido.orderNumber to it.faltan })
+    }
 
     private fun conflicto(status: String) =
         MockResponse().setResponseCode(409).setBody("""{"success":false,"code":"ORDER_STATE_CHANGED","status":"$status","error":"cambió"}""")

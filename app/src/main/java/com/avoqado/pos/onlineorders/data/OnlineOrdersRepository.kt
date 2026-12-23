@@ -814,7 +814,7 @@ class OnlineOrdersRepository @Inject constructor(
             json.put(
                 id,
                 JSONObject().put("seccion", h.seccion).put("status", h.status.name).put("remainingCents", h.remainingCents)
-                    .put("conSalida", h.conSalida),
+                    .put("quedo", h.quedo?.name),
             )
         }
         return JSONObject(cuerpo).put(OCULTOS, json).put(GUARDADA_EN, guardadaEn).toString()
@@ -825,7 +825,8 @@ class OnlineOrdersRepository @Inject constructor(
         return json.keys().asSequence().mapNotNull { id ->
             val h = json.optJSONObject(id) ?: return@mapNotNull null
             id to HuellaDeFolio(
-                h.optString("seccion"), OnlineOrderStatus.from(h.optString("status")), h.optLong("remainingCents"), h.optBoolean("conSalida", false),
+                h.optString("seccion"), OnlineOrderStatus.from(h.optString("status")), h.optLong("remainingCents"),
+                quedo = h.textoONulo("quedo")?.let { OnlineOrderStatus.from(it) },
             )
         }.toMap()
     }

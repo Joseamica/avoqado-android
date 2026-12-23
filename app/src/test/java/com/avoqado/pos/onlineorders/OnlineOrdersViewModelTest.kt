@@ -1841,6 +1841,7 @@ class OnlineOrdersViewModelTest {
             generacion = { generacionActual },
             recordarAutorizacionDeComanda = { o, p, t -> recordadas += Triple(o, p, t); orden += "recordar" },
             sondearFoliosDelVigilante = { sondeosDeFolios++ },
+            adelantadoAqui = { orden += "apuntar ${it.orderId}" },
         )
     }
 
@@ -2310,23 +2311,58 @@ class OnlineOrdersViewModelTest {
         assertTrue("con su permiso no pide PIN", teclado.pedidos.isEmpty())
     }
 
+    /** Así, si su papel no sale en esta caja, se avisa aunque la respuesta se haya perdido. */
     @Test
-    fun `P1 el adelantado se esconde mientras la lista lo traiga esperando y vuelve para entregarlo en cuanto llega suelto`() = runTest(dispatcher) {
+    fun `P1 lo adelantado aqui se apunta antes de mandarlo y no si el gerente cierra el teclado`() = runTest(dispatcher) {
+        val vm = armarConPin()
+        laListaTrae(deSalida())
+        vm.refrescar()
+        coEvery { repo.prepararYa("e1", any(), any()) } coAnswers { orden += "mandar"; AccionResultado.SinConexion }
+        teclado.respuestas += null
+        vm.prepararYa(deSalida()); advanceUntilIdleAL()
+        assertTrue("no se mandó nada", orden.isEmpty())
+
+        vm.prepararYa(deSalida()); advanceUntilIdleAL()
+        assertEquals(listOf("apuntar e1", "mandar"), orden)
+    }
+
+    @Test
+    fun `P1 el adelantado se ve ya suelto aunque la lista lo traiga esperando y una sola vez cuando llega la buena`() = runTest(dispatcher) {
         val vm = armarConPin(actualizar = true)
         laListaTrae(deSalida())
         vm.refrescar()
         coEvery { repo.prepararYa("e1", any(), any()) } returns AccionResultado.Hecho
         vm.prepararYa(deSalida()); advanceUntilIdleAL()
-        assertEquals("ni el renglón ni su botón", emptyList<Pair<String, Boolean>>(), aLaVista(vm))
+        assertEquals("a la vista y ya sin su botón", listOf("e1" to false), aLaVista(vm))
 
         laListaTrae(deSalida(espera = false))
         vm.refrescar()
         assertEquals(listOf("e1" to false), aLaVista(vm))
-        assertTrue(vm.ocultos.value.isEmpty())
+        assertTrue("la lista ya lo dice sola", vm.ocultos.value.isEmpty())
 
         // Otro aparato lo adelantó un segundo antes: esta caja ya leyó la lista nueva cuando el SERVIDOR contesta que ya estaba.
         vm.prepararYa(deSalida()); advanceUntilIdleAL()
         assertEquals("nunca se esconde uno que toca entregar", listOf("e1" to false), aLaVista(vm))
+    }
+
+    @Test
+    fun `P1 Listo o Entregado de uno adelantado lo quitan aunque una lista atrasada lo traiga esperando o suelto`() = runTest(dispatcher) {
+        coEvery { repo.prepararYa("e1", any(), any()) } returns AccionResultado.Hecho
+        coEvery { repo.ready("e1", any(), any()) } returns AccionResultado.Hecho
+        coEvery { repo.delivered("e1", any(), any()) } returns AccionResultado.Hecho
+        for (accion in listOf<(OnlineOrdersViewModel) -> Unit>({ it.marcarListo("e1") }, { it.entregarFolio(deSalida(espera = false)) })) {
+            val vm = armarConPin(actualizar = true)
+            laListaTrae(deSalida())
+            vm.refrescar()
+            vm.prepararYa(deSalida()); advanceUntilIdleAL()
+            assertEquals(listOf("e1" to false), aLaVista(vm))
+
+            accion(vm); advanceUntilIdleAL()
+            assertTrue("con la lista de antes de adelantarlo", aLaVista(vm).isEmpty())
+            laListaTrae(deSalida(espera = false))
+            vm.refrescar()
+            assertTrue("con la de antes de «Listo»", aLaVista(vm).isEmpty())
+        }
     }
 
     @Test
@@ -2340,14 +2376,18 @@ class OnlineOrdersViewModelTest {
         assertEquals("Devuelto: este pedido ya no se prepara.", vm.aviso.value)
         assertTrue("se queda a la vista diciéndolo", vm.ocultos.value.isEmpty())
 
-        for ((estado, texto) in listOf(
-            OnlineOrderStatus.READY to "El pedido e1 ya está en «Por entregar».",
-            OnlineOrderStatus.COMPLETED to "Este pedido ya se entregó",
-            OnlineOrderStatus.CANCELLED_BY_STAFF to "Ese pedido ya no está disponible",
+        laListaTrae(deSalida())
+        for ((estado, texto, seVe) in listOf(
+            Triple(OnlineOrderStatus.READY, "El pedido e1 ya está en «Por entregar».", true),
+            Triple(OnlineOrderStatus.COMPLETED, "Este pedido ya se entregó", false),
+            Triple(OnlineOrderStatus.CANCELLED_BY_STAFF, "Ese pedido ya no está disponible", false),
         )) {
             coEvery { repo.prepararYa("e1", any(), any()) } returns AccionResultado.YaNoDisponible(estado)
             vm.prepararYa(deSalida()); advanceUntilIdleAL()
             assertEquals(texto, vm.aviso.value)
+            // La lista todavía lo trae esperando: el que falta entregar se ve como quedó; el que ya se fue, no.
+            val vista = sinLosYaAtendidos(vm.porPagar.value!!, vm.ocultos.value).porEntregar
+            assertEquals(if (seVe) listOf(estado to null) else emptyList(), vista.map { it.status to it.salida })
         }
     }
 

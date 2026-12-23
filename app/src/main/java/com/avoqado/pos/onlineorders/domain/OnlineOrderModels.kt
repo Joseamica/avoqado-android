@@ -317,10 +317,10 @@ enum class ConfirmacionDeComanda { CONFIRMADA, SIN_CONFIRMAR, PIN_NO_SIRVE }
 
 /**
  * R100/R101 (Codex r2 #3): cómo se veía un folio ANTES de una acción: su sección (`toPay`/`toDeliver`), su estado y lo que falta.
- * hz:a5bfc2b4:D1: [conSalida] = esperaba la hora de su salida. El que se adelanta vuelve con el MISMO estado y lo mismo por cobrar, pero ya
- * sin su salida: sin este dato se quedaría escondido y nadie lo entregaría.
+ * hz:a5bfc2b4:D1: [quedo] = el estado en que quedó uno que se adelantó con «Preparar ya». Ése no se esconde: mientras la lista lo siga
+ * trayendo esperando su hora se ve así, ya suelto (escondido, sin red no lo vería nadie). null = se esconde.
  */
-data class HuellaDeFolio(val seccion: String, val status: OnlineOrderStatus, val remainingCents: Long, val conSalida: Boolean = false)
+data class HuellaDeFolio(val seccion: String, val status: OnlineOrderStatus, val remainingCents: Long, val quedo: OnlineOrderStatus? = null)
 
 sealed interface AccionResultado {
     data object Hecho : AccionResultado

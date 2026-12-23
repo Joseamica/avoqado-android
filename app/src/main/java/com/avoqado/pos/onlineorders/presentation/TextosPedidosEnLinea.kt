@@ -81,6 +81,8 @@ object TextosPedidosEnLinea {
     const val REIMPRESION_FALLO = "No se pudo imprimir la comanda"
     /** hz:d97109a2:D7: salió en una impresora de cocina y en otra no (iOS debe copiarlo igual). */
     fun noSalioEn(folio: String, faltan: List<String>) = "El pedido #$folio no salió en ${faltan.joinToString(" ni en ")}. Revisa la impresora."
+    /** hz:a5bfc2b4:D1: se adelantó en esta caja con «Preparar ya» y su comanda no ha salido (la TPV dice «en esta terminal»). */
+    fun comandaNoSalio(folio: String) = "La comanda del pedido $folio no salió en esta caja: avísale a cocina"
     // Task A5 — textos nuevos fuera del Anexo A: iOS debe copiarlos igual.
     const val COBRO_EN_EFECTIVO_GUARDADO = "Cobro en efectivo guardado: se sube al volver la conexión"
     const val COBRO_EN_EFECTIVO_POR_REVISAR =
@@ -247,8 +249,11 @@ object TextosPedidosEnLinea {
     fun prepararCuerpo(dia: String, hora: String) = "Es para la salida $dia, $hora. Si lo mandas ahora, sale su comanda en este momento."
     const val SI_PREPARAR = "Sí, preparar"
     fun sePrepara(folio: String) = "$folio se está preparando"
-    /** Pasó su hora y esta caja no puede leer la lista: nadie más lo va a decir. */
-    const val ES_SU_HORA_SIN_RED = "Ya es su hora y no hay conexión: prepáralo. Su comanda sale cuando vuelva."
+    /**
+     * Pasó su hora y esta caja no puede leer la lista. No da por hecho que falte: otra caja con conexión pudo sacar su comanda. El porqué lo dice
+     * la franja de arriba de la lista ([SIN_CONEXION_FOLIOS] o [NO_SE_PUDO_LEER]). Igual en la TPV.
+     */
+    const val ES_SU_HORA_SIN_RED = "Ya es su hora. Si su comanda no ha salido en otra caja, prepáralo: aquí puede salir después."
     /** En el renglón que espera: [SIN_CONEXION_FOLIOS] no nombra este botón y es igual para todos los negocios. */
     const val PREPARAR_SIN_RED = "«Preparar ya» vuelve con la conexión"
     const val DEVUELTO_NO_SE_PREPARA = "Devuelto: este pedido ya no se prepara."

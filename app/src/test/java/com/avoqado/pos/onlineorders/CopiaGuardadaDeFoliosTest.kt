@@ -207,9 +207,11 @@ class CopiaGuardadaDeFoliosTest {
         assertEquals(70 to 61, lista.counts.toDeliver to lista.counts.enEspera)
     }
 
-    /** El adelantado vuelve con el MISMO estado y nada por cobrar: lo único que cambia es que ya no espera. Escondido de más, nadie lo entrega. */
+    /** La copia guardada lo sigue trayendo esperando: sin su marca, tras reiniciar sin red se volvería a ofrecer «Preparar ya». */
     @Test
-    fun `P1 Preparar ya sin poder releer sigue escondido al reiniciar y vuelve en cuanto la lista lo trae suelto`() = runBlocking {
+    fun `P1 el adelantado sin poder releer se ve ya suelto, tambien al reiniciar, y una sola vez cuando la lista lo trae suelto`() = runBlocking {
+        fun aLaVista(vm: OnlineOrdersViewModel) = sinLosYaAtendidos(vm.porPagar.value!!, vm.ocultos.value).porEntregar.map { it.orderId to it.salida }
+        val yaSuelto = listOf("e1" to null)
         toPay = cuerpo(porEntregar = pagadoDeSalida("e1", espera = true))
         val antes = pantalla()
         antes.descubrirPorPagar()
@@ -217,17 +219,16 @@ class CopiaGuardadaDeFoliosTest {
         toPay = MockResponse().setResponseCode(500)
         antes.prepararYa(antes.porPagar.value!!.porEntregar.single())
         esperarQueTermine(antes, "e1")
-        assertTrue("en este proceso, escondido", sinLosYaAtendidos(antes.porPagar.value!!, antes.ocultos.value).porEntregar.isEmpty())
+        assertEquals("en este proceso", yaSuelto, aLaVista(antes))
 
         val tras = pantalla()
         tras.descubrirPorPagar()
-        assertTrue("no se vuelve a ofrecer «Preparar ya»", sinLosYaAtendidos(tras.porPagar.value!!, tras.ocultos.value).porEntregar.isEmpty())
+        assertEquals("y al reiniciar", yaSuelto, aLaVista(tras))
 
         toPay = cuerpo(porEntregar = pagadoDeSalida("e1", espera = false))
         tras.refrescar()
-        val vuelve = sinLosYaAtendidos(tras.porPagar.value!!, tras.ocultos.value).porEntregar.single()
-        assertEquals("e1" to null, vuelve.orderId to vuelve.salida)
-        assertTrue(tras.ocultos.value.isEmpty())
+        assertEquals(yaSuelto, aLaVista(tras))
+        assertTrue("la lista ya lo dice sola", tras.ocultos.value.isEmpty())
         assertTrue(repo.porPagarGuardado()!!.ocultos.isEmpty())
     }
 

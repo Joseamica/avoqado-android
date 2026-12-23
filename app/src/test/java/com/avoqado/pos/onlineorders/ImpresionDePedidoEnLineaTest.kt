@@ -6,6 +6,7 @@ import com.avoqado.pos.onlineorders.data.ResultadoImpresion
 import com.avoqado.pos.onlineorders.data.encabezadoDeComanda
 import com.avoqado.pos.onlineorders.data.hayImpresoraDeCocina
 import com.avoqado.pos.onlineorders.data.lineasDeComanda
+import com.avoqado.pos.onlineorders.data.saleEnPantalla
 import com.avoqado.pos.printing.data.model.MARCA_NEGRITA_ENCABEZADO
 import com.avoqado.pos.printing.routing.PrinterInfo
 import com.avoqado.pos.onlineorders.domain.OnlineOrder
@@ -15,6 +16,7 @@ import com.avoqado.pos.onlineorders.domain.OnlineOrderStatus
 import com.avoqado.pos.onlineorders.domain.ConfirmacionDeComanda
 import com.avoqado.pos.onlineorders.domain.ReclamoDeImpresion
 import com.avoqado.pos.printing.data.EstadoDeComanda
+import com.avoqado.pos.printing.data.TrabajoPendiente
 import com.avoqado.pos.printing.routing.CategoryRoute
 import com.avoqado.pos.printing.routing.PrintConfig
 import com.avoqado.pos.printing.routing.PrintRoutingMapper
@@ -100,7 +102,7 @@ class ImpresionDePedidoEnLineaTest {
 
     private var ahora = 1_000_000L
 
-    private fun armar(despacho: Despacho = Despacho(), hayImpresora: Boolean = true) = ImpresionDePedidoEnLinea(
+    private fun armar(despacho: Despacho = Despacho(), hayImpresora: Boolean = true, enPantalla: Boolean = false) = ImpresionDePedidoEnLinea(
         repositorio = repo,
         hayImpresoraDeCocina = { hayImpresora },
         venueId = { "v1" },
@@ -111,6 +113,8 @@ class ImpresionDePedidoEnLineaTest {
             despacho.estado
         },
         reloj = { ahora },
+        relojMonotono = { ahora },
+        enPantalla = { enPantalla },
     )
 
     private fun pedido(items: List<OnlineOrderItem> = listOf(renglon("Taco", 2))) = OnlineOrder(
@@ -747,6 +751,121 @@ class ImpresionDePedidoEnLineaTest {
         sut.imprimirSiToca(pedido(), "dev-1")
         coVerify(exactly = 1) { repo.reclamarComanda("p1", "dev-1", "tok") }
         coVerify(exactly = 1) { repo.reclamarComanda("p1", "dev-1", null) }
+    }
+
+    // MARK: - Se adelantó aquí con «Preparar ya» y su comanda no sale (hz:a5bfc2b4:D1)
+
+    /** Lo que dice la franja: folio -> impresoras que faltaron. Sin impresoras = no salió nada. */
+    private fun ImpresionDePedidoEnLinea.avisos() = incompletas.value.map { it.pedido.orderNumber to it.faltan }
+
+    private val noSalio = listOf("W-17" to emptyList<String>())
+
+    /** El vigilante lee la lista [segundos] después de la vez anterior; el SERVIDOR pide la comanda de [ids]. Devuelve lo que dice la franja. */
+    private fun ImpresionDePedidoEnLinea.lee(segundos: Int, vararg ids: String): List<Pair<String, List<String>>> {
+        ahora += segundos * 1_000L
+        revisarAdelantados(ids.toSet())
+        return avisos()
+    }
+
+    @Test
+    fun `P1 la de uno adelantado aqui que falla en esta caja avisa en ese momento y hasta que salga en otra`() = runTest {
+        coEvery { repo.reclamarComanda("p1", "dev-1") } returns ReclamoDeImpresion(true)
+        val sut = armar(Despacho(EstadoDeComanda.NoSalio(listOf("Cocina"), "sin papel", "W-17")))
+        sut.adelantadoAqui(pedido())
+        assertTrue("todavía no se intenta", sut.lee(0, "p1").isEmpty())
+        assertEquals(ResultadoImpresion.NoSalio, sut.imprimirSiToca(pedido(), "dev-1"))
+        assertEquals(noSalio, sut.avisos())
+        assertEquals("sólo se ve en su sucursal", "v1", sut.incompletas.value.single().sucursal)
+
+        // El SERVIDOR no la pide mientras vive el reclamo de ESTA caja (90 s): eso no es que haya salido en otra.
+        assertEquals(noSalio, sut.lee(30))
+        assertEquals(noSalio, sut.lee(59))
+        assertEquals("venció y la vuelve a pedir", noSalio, sut.lee(31, "p1"))
+        assertTrue("otra caja la sacó", sut.lee(30).isEmpty())
+    }
+
+    /** Sin impresora de cocina, o el reclamo no se concedió: lo ganó otra caja, el SERVIDOR lo negó (403) o se perdió la respuesta. */
+    @Test
+    fun `P1 la que esta caja no puede sacar avisa solo si nadie la saca en 45 segundos`() = runTest {
+        coEvery { repo.reclamarComanda("p1", "dev-1") } returns ReclamoDeImpresion(false)
+        for (hayImpresora in listOf(false, true)) {
+            val sut = armar(hayImpresora = hayImpresora)
+            sut.adelantadoAqui(pedido())
+            assertTrue("se tocó sin señal: cuenta desde que el SERVIDOR la pide", sut.lee(300, "p1").isEmpty())
+            sut.imprimirSiToca(pedido(), "dev-1")
+            assertTrue("las demás cajas leen cada 30 s", sut.lee(44, "p1").isEmpty())
+            assertEquals(noSalio, sut.lee(1, "p1"))
+            assertEquals("uno por pedido", noSalio, sut.lee(30, "p1"))
+            assertTrue("otra caja la sacó", sut.lee(30).isEmpty())
+            assertEquals("esa caja tampoco pudo: ya no se espera otra vez", noSalio, sut.lee(90, "p1"))
+        }
+    }
+
+    @Test
+    fun `P1 ni la que salio aqui, ni la de otro pedido, ni la que ya se ve en la pantalla de cocina avisan`() = runTest {
+        coEvery { repo.reclamarComanda("p1", "dev-1") } returns ReclamoDeImpresion(true)
+        coEvery { repo.confirmPrint("p1", "dev-1") } returns false // salió y se perdió la confirmación: el SERVIDOR la vuelve a pedir
+        val salio = armar()
+        salio.adelantadoAqui(pedido())
+        salio.lee(0, "p1")
+        assertEquals(ResultadoImpresion.Impresa, salio.imprimirSiToca(pedido(), "dev-1"))
+        assertTrue(salio.lee(120, "p1").isEmpty())
+
+        val noSeAdelantoAqui = armar(Despacho(EstadoDeComanda.NoSalio(listOf("Cocina"), "sin papel", "W-17")))
+        noSeAdelantoAqui.lee(0, "p1")
+        assertEquals(ResultadoImpresion.NoSalio, noSeAdelantoAqui.imprimirSiToca(pedido(), "dev-1"))
+        assertTrue("como siempre", noSeAdelantoAqui.lee(120, "p1").isEmpty())
+
+        val conPantalla = armar(Despacho(EstadoDeComanda.NoSalio(listOf("Cocina"), "sin papel", "W-17")), enPantalla = true)
+        conPantalla.adelantadoAqui(pedido())
+        conPantalla.lee(0, "p1")
+        assertEquals(ResultadoImpresion.NoSalio, conPantalla.imprimirSiToca(pedido(), "dev-1"))
+        assertTrue("la cocina ya la tiene enfrente", conPantalla.lee(120, "p1").isEmpty())
+    }
+
+    /** hz:d97109a2:D7: ese aviso lo quita el papel o una persona, nunca la lista: ya está confirmada y el SERVIDOR no la vuelve a pedir. */
+    @Test
+    fun `P1 la de uno adelantado aqui que falto en una impresora conserva su aviso de siempre`() = runTest {
+        coEvery { repo.reclamarComanda("p1", "dev-1") } returns ReclamoDeImpresion(true)
+        coEvery { repo.confirmPrint("p1", "dev-1") } returns true
+        val loQueFalta = TrabajoPendiente(
+            planes = emptyList(), config = PrintConfig(), orderNumber = "W-17", orderType = "", serverName = null, comboNames = emptyMap(), venueId = "v1", orderId = "p1",
+        )
+        val sut = armar(Despacho(EstadoDeComanda.NoSalio(listOf("Barra"), "no contesta", "W-17", loQueFalta, algoSalio = true)))
+        sut.adelantadoAqui(pedido())
+        sut.lee(0, "p1")
+        assertEquals(ResultadoImpresion.Parcial(listOf("Barra")), sut.imprimirSiToca(pedido(), "dev-1"))
+        assertEquals(listOf("W-17" to listOf("Barra")), sut.lee(120))
+    }
+
+    @Test
+    fun `P1 tras Entendido no se vuelve a decir aunque la comanda siga sin salir`() = runTest {
+        val sut = armar(hayImpresora = false)
+        sut.adelantadoAqui(pedido())
+        sut.lee(0, "p1")
+        assertEquals(noSalio, sut.lee(45, "p1"))
+        sut.entendido("p1")
+        assertTrue(sut.lee(300, "p1").isEmpty())
+    }
+
+    @Test
+    fun `P1 se ve en la pantalla de cocina solo si la tienen todas sus estaciones`() {
+        val config = PrintConfig(
+            stations = listOf(
+                StationInfo("cocina", "Cocina", hasKitchenDisplay = true), StationInfo("barra", "Barra", printerId = "p"), StationInfo("tienda", "Tienda", sendsComanda = false),
+            ),
+            categoryRouting = listOf(CategoryRoute("cat-1", "cocina"), CategoryRoute("cat-2", "barra"), CategoryRoute("cat-3", "tienda")),
+        )
+        val taco = renglon("Taco", 1)
+        val botella = renglon("Agua", 1, productId = "prod-3", categoryId = "cat-3")
+        val jugo = renglon("Jugo", 1, productId = "prod-2", categoryId = "cat-2")
+        val sinEstacion = renglon("Shake", 1, productId = null, categoryId = null)
+        assertTrue(saleEnPantalla(pedido(listOf(taco)), config))
+        assertFalse("la barra la recibe en papel", saleEnPantalla(pedido(listOf(taco, jugo)), config))
+        assertTrue("lo que no lleva comanda no va a cocina", saleEnPantalla(pedido(listOf(taco, botella)), config))
+        assertTrue("sin estación, el SERVIDOR lo pone en todas las pantallas", saleEnPantalla(pedido(listOf(sinEstacion)), config))
+        assertFalse("ninguna pantalla", saleEnPantalla(pedido(listOf(sinEstacion)), PrintConfig()))
+        assertFalse("la estación está apagada", saleEnPantalla(pedido(listOf(taco)), config.copy(stations = config.stations.map { it.copy(active = false) })))
     }
 
     @Test

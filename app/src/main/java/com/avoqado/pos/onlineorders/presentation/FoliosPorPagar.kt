@@ -205,21 +205,33 @@ fun cobradosConTarjetaEnLaLista(
 fun huellaDe(lista: ListaPorPagar?, orderId: String): HuellaDeFolio? {
     lista ?: return null
     lista.porPagar.firstOrNull { it.orderId == orderId }?.let { return HuellaDeFolio("toPay", it.status, it.remainingCents) }
-    lista.porEntregar.firstOrNull { it.orderId == orderId }
-        ?.let { return HuellaDeFolio("toDeliver", it.status, it.remainingCents, conSalida = esperaSuHora(it)) }
+    lista.porEntregar.firstOrNull { it.orderId == orderId }?.let { return HuellaDeFolio("toDeliver", it.status, it.remainingCents) }
     return null
 }
 
 /**
+ * ¿La [lista] trae [orderId] igual que ANTES de la acción? El que se adelantó ([HuellaDeFolio.quedo], hz:a5bfc2b4:D1) además tiene que seguir
+ * esperando: ya suelto vuelve con el MISMO estado y lo mismo por cobrar.
+ */
+private fun sigueComoAntes(huella: HuellaDeFolio, lista: ListaPorPagar, orderId: String): Boolean =
+    huellaDe(lista, orderId) == huella.copy(quedo = null) &&
+        (huella.quedo == null || lista.porEntregar.any { it.orderId == orderId && esperaSuHora(it) })
+
+/**
  * R100 (Codex r2 #3), la regla de la TPV y del DASHBOARD: tras una acción confirmada («Listo», «Entregado», «Cancelar folio») el
  * folio se esconde mientras la lista lo siga trayendo con la huella de ANTES de la acción; así una relectura que falló nunca devuelve
- * un «Listo» o un «Cancelar» vivos. En cuanto el SERVIDOR lo trae distinto, vuelve a salir. PURA.
+ * un «Listo» o un «Cancelar» vivos. En cuanto el SERVIDOR lo trae distinto, vuelve a salir.
+ * hz:a5bfc2b4:D1: el que se adelantó con «Preparar ya» no se esconde: se ve y se cuenta con los que toca entregar. PURA.
  */
 fun sinLosYaAtendidos(lista: ListaPorPagar, ocultos: Map<String, HuellaDeFolio>): ListaPorPagar {
     if (ocultos.isEmpty()) return lista
-    val porPagar = lista.porPagar.filterNot { ocultos[it.orderId] == huellaDe(lista, it.orderId) }
-    val porEntregar = lista.porEntregar.filterNot { ocultos[it.orderId] == huellaDe(lista, it.orderId) }
-    if (porPagar.size == lista.porPagar.size && porEntregar.size == lista.porEntregar.size) return lista
+    fun huellaVigente(orderId: String) = ocultos[orderId]?.takeIf { sigueComoAntes(it, lista, orderId) }
+    val porPagar = lista.porPagar.filter { huellaVigente(it.orderId) == null }
+    val porEntregar = lista.porEntregar.mapNotNull { pedido ->
+        val huella = huellaVigente(pedido.orderId) ?: return@mapNotNull pedido
+        huella.quedo?.let { pedido.copy(status = it, salida = null) }
+    }
+    if (porPagar == lista.porPagar && porEntregar == lista.porEntregar) return lista
     return lista.copy(
         porPagar = porPagar,
         porEntregar = porEntregar,
@@ -238,9 +250,8 @@ fun sinLosYaAtendidos(lista: ListaPorPagar, ocultos: Map<String, HuellaDeFolio>)
  */
 fun ocultosQueSiguen(ocultos: Map<String, HuellaDeFolio>, lista: ListaPorPagar): Map<String, HuellaDeFolio> =
     ocultos.filter { (id, huella) ->
-        val ahora = huellaDe(lista, id)
-        if (ahora != null) {
-            ahora == huella
+        if (huellaDe(lista, id) != null) {
+            sigueComoAntes(huella, lista, id)
         } else {
             (if (huella.seccion == OnlineOrdersViewModel.SECCION_POR_PAGAR) lista.nextCursors.toPay else lista.nextCursors.toDeliver) != null
         }

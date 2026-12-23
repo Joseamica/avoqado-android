@@ -49,6 +49,17 @@ class FranjaDeComandaIncompletaTest {
         rule.onNodeWithText("El pedido #W-18 no salió en Cocina ni en Barra. Revisa la impresora.").assertExists()
     }
 
+    /** hz:a5bfc2b4:D1: sin «Reimprimir»: el SERVIDOR la sigue pidiendo y sale sola en cuanto una caja pueda; reimprimirla sacaría dos. */
+    @Test
+    fun `P1 si no salio ningun papel dice que avise a cocina y solo trae Entendido`() {
+        var cerrado: String? = null
+        rule.setContent { FranjaDeComandaIncompleta(listOf(aviso("p1", "W-17"), aviso("p2", "W-18", "Barra")), true, {}, { cerrado = it }) }
+        rule.onNodeWithText("La comanda del pedido W-17 no salió en esta caja: avísale a cocina (1 de 2)").assertExists()
+        rule.onNodeWithText("Reimprimir").assertDoesNotExist()
+        rule.onNodeWithText("Entendido").performClick()
+        assertEquals("p1", cerrado)
+    }
+
     @Test
     fun `sin permiso se ve el aviso pero no Reimprimir`() {
         rule.setContent { FranjaDeComandaIncompleta(listOf(aviso("p1", "W-17", "Barra")), false, {}, {}) }

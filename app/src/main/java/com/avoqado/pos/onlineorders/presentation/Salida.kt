@@ -24,7 +24,7 @@ private fun diaDeLaSalida(hora: Instant, ahora: Instant): String = when (diasHas
 
 /**
  * Llegó la hora de mandarlo a preparar ([sale]) y esta caja no puede leer la lista ([sinPoderLeer]: sin conexión, o el SERVIDOR no contesta):
- * su papel no va a salir hasta que vuelva, así que se dice «prepáralo». Con la lista al día no: el SERVIDOR lo suelta en segundos.
+ * aquí su papel no sale hasta que vuelva, y no se sabe si ya salió en otra; se dice. Con la lista al día no: el SERVIDOR lo suelta en segundos.
  */
 fun yaEsSuHoraSinRed(sale: Instant, sinPoderLeer: Boolean, ahora: Instant): Boolean = sinPoderLeer && !sale.isAfter(ahora)
 

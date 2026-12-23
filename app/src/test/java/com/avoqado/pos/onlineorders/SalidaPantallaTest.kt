@@ -9,6 +9,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -38,6 +39,7 @@ import java.time.Instant
 import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -290,9 +292,11 @@ class SalidaPantallaTest {
         rule.onNodeWithText("Pagado · sale sola a las 08:45").assertExists()
     }
 
+    /** No da por hecho que falte: otra caja con conexión pudo sacar su comanda. */
+    private val yaEs = "Ya es su hora. Si su comanda no ha salido en otra caja, prepáralo: aquí puede salir después."
+
     @Test
     fun `P1 sin poder leer la lista avisa que ya es su hora solo cuando ya paso`() {
-        val yaEs = "Ya es su hora y no hay conexión: prepáralo. Su comanda sale cuando vuelva."
         val siempre = "Pagado · sale sola a las 08:45"
         pintar(Vista(lista(porEntregar = listOf(folio("e1", aLas(sale), pagado = true))), ahora = sale.minusSeconds(60), sinConexion = true))
         rule.onNodeWithText(siempre).assertExists()
@@ -333,7 +337,7 @@ class SalidaPantallaTest {
     }
 
     @Test
-    fun `P1 Preparar ya pregunta antes, con el si lo manda una vez y el renglon se va`() {
+    fun `P1 Preparar ya pregunta antes, con el si lo manda una vez y el pedido pasa a Por entregar aunque se vaya la red`() {
         coEvery { repo.prepararYa(any(), any(), any()) } returns AccionResultado.Hecho
         ver(porEntregar = listOf(folio("e1", deManana.copy(sale = Instant.parse("2026-12-06T14:45:00Z")), pagado = true)))
         rule.onNodeWithText("Pagado · sale sola mañana a las 08:45").assertExists()
@@ -353,12 +357,24 @@ class SalidaPantallaTest {
         coVerify(exactly = 1) { repo.prepararYa("e1", null, null) }
         rule.onNodeWithTag("preparar-si").assertDoesNotExist()
         rule.onNodeWithText("W7K3P se está preparando").assertExists()
-        rule.onNodeWithTag("folio-e1").assertDoesNotExist()
 
-        // La siguiente lectura ya lo trae suelto: aparece donde se entrega.
+        // La última lista todavía lo trae esperando: se ve y se cuenta donde se entrega, una sola vez y sin su botón.
+        fun dondeSeEntrega() {
+            rule.onNodeWithTag("seccion-por-entregar").assertTextEquals("Por entregar (1)")
+            rule.onAllNodesWithTag("folio-e1").assertCountEquals(1)
+            rule.onNodeWithTag("seccion-salen-solos").assertDoesNotExist()
+            rule.onNodeWithTag("folio-preparar-e1").assertDoesNotExist()
+        }
+        dondeSeEntrega()
+        seCaeLaRed()
+        dondeSeEntrega()
+        rule.onNodeWithTag("folio-entregado-e1").assertIsNotEnabled()
+
+        // Vuelve la red y la lista ya lo trae suelto.
+        elServidorDice(Instant.parse("2026-12-05T18:10:00Z"))
         leida = Result.success(lista(porEntregar = listOf(folio("e1", null, pagado = true).copy(esDeSalida = true))))
         releer()
-        rule.onNodeWithTag("seccion-por-entregar").assertTextEquals("Por entregar (1)")
+        dondeSeEntrega()
         rule.onNodeWithTag("folio-entregado-e1").assertIsEnabled()
     }
 
@@ -397,7 +413,7 @@ class SalidaPantallaTest {
     fun `P1 sin red un minuto despues de su hora se avisa aunque el reloj de la caja vaya 20 minutos atras, y al volver manda la lista`() {
         verConElRelojCorrido(atras = -20, saleEn = -60)
         seCaeLaRed()
-        rule.onNodeWithText("Ya es su hora y no hay conexión: prepáralo. Su comanda sale cuando vuelva.").assertExists()
+        rule.onNodeWithText(yaEs).assertExists()
         rule.onNodeWithText("Pagado · sale sola", substring = true).assertDoesNotExist()
 
         elServidorDice(Instant.now().plusSeconds(20 * 60))
@@ -406,5 +422,25 @@ class SalidaPantallaTest {
         rule.onNodeWithText("prepáralo", substring = true).assertDoesNotExist()
         rule.onNodeWithTag("seccion-salen-solos").assertDoesNotExist()
         rule.onNodeWithTag("folio-entregado-e1").assertIsEnabled()
+    }
+
+    /** El renglón ya no dice «no hay conexión»: lo dice la franja de arriba, y con un 4xx no es la conexión. */
+    @Test
+    fun `P1 cuando avisa que ya es su hora, arriba de la lista se ve por que esta caja no lo sabe`() {
+        verConElRelojCorrido(atras = 0, saleEn = -60)
+        fun arribaDelAviso(porque: String) {
+            fun y(texto: String) = rule.onNodeWithText(texto).fetchSemanticsNode().positionInRoot.y
+            assertTrue(porque, y(porque) < y(yaEs))
+        }
+        val negado = IllegalStateException("403")
+        coEvery { repo.inbox(any(), any(), any()) } returns Result.failure(negado)
+        leida = Result.failure(negado)
+        releer()
+        arribaDelAviso("No se pudo leer la bandeja. Reintentando…")
+        rule.onNodeWithText("conexión", substring = true).assertDoesNotExist()
+
+        seCaeLaRed()
+        arribaDelAviso(TextosPedidosEnLinea.SIN_CONEXION_FOLIOS)
+        assertTrue(TextosPedidosEnLinea.SIN_CONEXION_FOLIOS.startsWith("Sin conexión"))
     }
 }

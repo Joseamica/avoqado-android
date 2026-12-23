@@ -18,7 +18,9 @@ import com.avoqado.pos.onlineorders.presentation.conLoCobradoEnElAparato
 import com.avoqado.pos.onlineorders.presentation.filtrarFolios
 import com.avoqado.pos.onlineorders.presentation.formatoPesos
 import com.avoqado.pos.onlineorders.presentation.hayAbono
+import com.avoqado.pos.onlineorders.presentation.esperaSuHora
 import com.avoqado.pos.onlineorders.presentation.huellaDe
+import com.avoqado.pos.onlineorders.presentation.ocultosQueSiguen
 import com.avoqado.pos.onlineorders.presentation.numeroDeSeccion
 import com.avoqado.pos.onlineorders.presentation.numeroDelMenu
 import com.avoqado.pos.onlineorders.presentation.sinLosYaAtendidos
@@ -583,13 +585,25 @@ class PorPagarBandejaTest {
     }
 
     @Test
-    fun `P1 el que se adelanto vuelve a verse en cuanto deja de esperar aunque su estado sea el mismo`() {
-        val espera = lista(porEntregar = listOf(deSalida("e1")))
-        val ocultos = mapOf("e1" to huellaDe(espera, "e1")!!)
-        assertEquals(HuellaDeFolio("toDeliver", OnlineOrderStatus.ACCEPTED, 0, conSalida = true), ocultos["e1"])
-        assertTrue("sigue esperando: escondido", sinLosYaAtendidos(espera, ocultos).porEntregar.isEmpty())
-        assertEquals("ya suelto: a la vista", 1, sinLosYaAtendidos(lista(porEntregar = listOf(deSalida("e1", espera = false))), ocultos).porEntregar.size)
-        // Uno por pagar también trae su salida, y ahí no espera nada: su huella es la de siempre.
+    fun `P1 el que se adelanto se ve y se cuenta con los que toca entregar mientras la lista lo traiga esperando`() {
+        val espera = lista(porEntregar = listOf(deSalida("e1"), deSalida("e3")), toDeliver = 80).conEspera(61)
+        val suelto = lista(porEntregar = listOf(deSalida("e1", espera = false), deSalida("e3")), toDeliver = 80).conEspera(60)
+        // «Se está preparando», o en otra caja ya le dieron «Listo».
+        for (estado in listOf(OnlineOrderStatus.ACCEPTED, OnlineOrderStatus.READY)) {
+            val ocultos = mapOf("e1" to HuellaDeFolio("toDeliver", OnlineOrderStatus.ACCEPTED, 0, quedo = estado))
+            val vista = sinLosYaAtendidos(espera, ocultos)
+            assertEquals(
+                listOf(Triple("e1", estado, false), Triple("e3", OnlineOrderStatus.ACCEPTED, true)),
+                vista.porEntregar.map { Triple(it.orderId, it.status, esperaSuHora(it)) },
+            )
+            assertEquals("uno menos espera, y el total es el mismo", espera.counts.copy(enEspera = 60), vista.counts)
+            assertEquals("la marca dura mientras lo traiga así", ocultos, ocultosQueSiguen(ocultos, espera))
+
+            assertEquals("ya suelto: tal cual lo dice el SERVIDOR", suelto, sinLosYaAtendidos(suelto, ocultos))
+            assertTrue("y la marca se suelta", ocultosQueSiguen(ocultos, suelto).isEmpty())
+        }
+        // La huella dice cómo venía, espere o no.
+        assertEquals(HuellaDeFolio("toDeliver", OnlineOrderStatus.ACCEPTED, 0), huellaDe(espera, "e1"))
         val porPagar = lista(porPagar = listOf(folio("p1").copy(salida = SalidaDeClase(Instant.parse("2026-11-06T19:00:00Z")))))
         assertEquals(HuellaDeFolio("toPay", OnlineOrderStatus.PENDING_ACCEPTANCE, 13400), huellaDe(porPagar, "p1"))
     }

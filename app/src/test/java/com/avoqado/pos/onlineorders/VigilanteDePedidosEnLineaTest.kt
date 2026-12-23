@@ -729,6 +729,7 @@ class VigilanteDePedidosEnLineaTest {
         inbox: Inbox = inbox(),
         puedeImprimir: suspend (String) -> Boolean = { true },
         descansar: (String) -> Unit = {},
+        revisarAdelantados: (Set<String>) -> Unit = {},
     ): Fixture {
         val f = Fixture(Falso(Result.success(inbox)))
         f.vigilante = VigilanteDePedidosEnLinea(
@@ -736,7 +737,7 @@ class VigilanteDePedidosEnLineaTest {
             scope = backgroundScope, venueActual = { f.venue },
             consultarPorPagar = folios::leer, puedeCobrar = { true }, foliosGuardados = { folios.guardada },
             leerPedido = comandas::leer, imprimirComanda = comandas::imprimir, puedeImprimirComanda = puedeImprimir,
-            descansarComanda = descansar, seVe = { f.seVe }, ventanaActiva = { f.activa },
+            descansarComanda = descansar, seVe = { f.seVe }, ventanaActiva = { f.activa }, revisarAdelantados = revisarAdelantados,
         )
         return f
     }
@@ -942,6 +943,41 @@ class VigilanteDePedidosEnLineaTest {
         assertEquals(listOf("e1"), comandas.impresas.map { it.orderId })
         assertTrue("no hace falta leerlo aparte", comandas.leidos.isEmpty())
         f.vigilante.onStop(owner)
+    }
+
+    /** De ahí sale el aviso de «no salió en esta caja» de lo adelantado aquí: una lista que no es de este momento lo pondría o lo quitaría de más. */
+    @Test
+    fun `P1 solo una lectura fresca dice que comandas siguen sin salir`() = runTest {
+        val papel = listOf(ComandaPorImprimir("c1", "W-1"), ComandaPorImprimir("c2", "W-2"))
+        val dichas = mutableListOf<Set<String>>()
+        val folios = Folios(Result.success(listaD661(comandas = papel)))
+        val f = armarD661(folios, revisarAdelantados = { dichas += it })
+        f.vigilante.onStart(owner); runCurrent()
+        assertEquals(listOf(setOf("c1", "c2")), dichas)
+
+        for (otra in listOf(
+            Result.failure(IOException("sin red")),
+            Result.success(listaD661().copy(masViejaQueLaCopia = true, copiaGuardada = false)),
+            Result.success(listaD661().copy(disponible = false)),
+        )) {
+            folios.respuesta = otra
+            f.vigilante.sondearFoliosYa(); runCurrent()
+        }
+        assertEquals("ninguna de ésas lo sabe", 1, dichas.size)
+
+        folios.respuesta = Result.success(listaD661())
+        f.vigilante.sondearFoliosYa(); runCurrent()
+        assertEquals("ya no falta ninguna", listOf(setOf("c1", "c2"), emptySet()), dichas)
+        f.vigilante.onStop(owner)
+    }
+
+    /** Sin uno de estos cables el aviso no sale nunca, y nada truena. */
+    @Test
+    fun `P1 el aviso de lo adelantado aqui esta conectado de la pantalla y del vigilante a la impresion`() {
+        val carpeta = "src/main/java/com/avoqado/pos/onlineorders"
+        assertTrue("adelantadoAqui = impresion::adelantadoAqui" in fuente("$carpeta/presentation/OnlineOrdersViewModel.kt"))
+        assertTrue("revisarAdelantados = impresion::revisarAdelantados" in fuente("$carpeta/data/VigilanteDePedidosEnLinea.kt"))
+        assertTrue("enPantalla = { saleEnPantalla(it, printConfigRepository.getCurrentConfig()) }" in fuente("$carpeta/data/ImpresionDePedidoEnLinea.kt"))
     }
 
     // MARK: - Revisión del PR #308, Important #1 (Ruling 19): la banda propia del timbre de los pagados en línea
