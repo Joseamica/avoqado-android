@@ -360,6 +360,8 @@ object CorteTicketBuilder {
         firmado: Boolean = false,
         /** Lo que llegó después de la firma; sale debajo del corte sólo si hay algo (plan v12 §5). */
         llegoDespues: LoQueLlegoDespues? = null,
+        /** «Ventas por categoría» (hz:310453f8:D3). `null` = la sección no sale. */
+        ventasPorCategoria: VentasPorCategoria? = null,
     ): ByteArray {
         val fecha = java.time.format.DateTimeFormatter.ofPattern("dd MMM yyyy", java.util.Locale("es", "MX"))
         val hora = java.time.format.DateTimeFormatter.ofPattern("HH:mm", java.util.Locale("es", "MX"))
@@ -562,6 +564,11 @@ object CorteTicketBuilder {
         if (!isPartial && llegoDespues?.hayAlgo == true) {
             p.printDivider()
             imprimirLlegoDespues(p, llegoDespues, session.closedAt, paperWidth.charsPerLine)
+        }
+        // Después del efectivo, que es lo primero que busca quien cuenta.
+        CategoriasDelCorte.aLaVista(ventasPorCategoria, events, isPartial, ciego)?.let {
+            p.printDivider()
+            CategoriasDelCorte.imprimir(p, it, totalSales.takeIf { hasServerBreakdown }, paperWidth.charsPerLine)
         }
         if (valesSinCobrar != null) {
             p.printDivider()

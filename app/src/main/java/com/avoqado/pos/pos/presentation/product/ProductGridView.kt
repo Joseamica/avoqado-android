@@ -362,7 +362,7 @@ private fun CategoriesGrid(
 // MARK: - Products Grid
 
 @Composable
-private fun ProductsGrid(
+internal fun ProductsGrid(
     entradas: List<EntradaDeCatalogo>,
     onProductTap: (Product) -> Unit,
     onFamiliaTap: (Familia) -> Unit,
