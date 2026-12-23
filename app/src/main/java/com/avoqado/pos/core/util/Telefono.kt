@@ -117,7 +117,9 @@ fun masBienPuesto(escrito: String): Boolean = !masFueraDeLugar(sinAdornos(escrit
 fun avisoDelTelefono(digitos: String, lada: String, pais: String): String? {
     if (digitos.isEmpty()) return null
     if (digitos.any { it !in '0'..'9' }) return "Revisa el número"   // el campo lo dice con más detalle
-    val rango = digitosNacionalesValidos(lada)
+    // Cuba lleva 8. [digitosNacionalesValidos] le pide 9 para que «+53» y 8 dígitos no caiga en la ficha de un celular mexicano, y eso
+    // se queda en el kiosco; aquí decía «Falta 1 dígito» de un número completo y no dejaba mandar el recibo.
+    val rango = if (lada == LADA_CUBA) 8..8 else digitosNacionalesValidos(lada)
     val lleva = if (rango.first == rango.last) "${rango.first}" else "de ${rango.first} a ${rango.last}"
     return when {
         // Ni en México ni en Norteamérica un número empieza con 0 o 1 (el «1» de México es el prefijo viejo del celular). Va
@@ -180,4 +182,5 @@ private fun sinAdornos(texto: String): String = normalizar(texto).filterNot { it
 
 private const val LADA_MEXICO = "52"
 private const val LADA_NORTEAMERICA = "1"
+private const val LADA_CUBA = "53"
 private val CARACTERES_DE_TELEFONO = Regex("^[0-9+().]+$")
