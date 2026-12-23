@@ -3,7 +3,8 @@ package com.avoqado.pos.reservations.presentation.detail
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -27,6 +28,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -44,6 +46,7 @@ import com.avoqado.pos.designsystem.components.AvoqadoFullscreenHeader
 import com.avoqado.pos.designsystem.components.AvoqadoBrandLoader
 import com.avoqado.pos.designsystem.components.AvoqadoSuccessToast
 import com.avoqado.pos.designsystem.components.PrimaryButton
+import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Warning
 import com.avoqado.pos.reservations.data.ReservationRepository
 import com.avoqado.pos.giftcards.domain.TextosDeTarjetas
@@ -61,6 +64,7 @@ import com.avoqado.pos.reservations.presentation.undo.SiLlegoButton
 import com.avoqado.pos.reservations.presentation.undo.UndoNoShowOverlays
 import com.avoqado.pos.reservations.presentation.components.ReservationStatusBadge
 import com.avoqado.pos.tables.domain.etiquetaDeMesa
+import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -287,6 +291,11 @@ private const val DESHACER_LLEGADA = "Deshacer llegada"
 private fun cuentaCancelada(folio: String) = "Se canceló su cuenta $folio."
 internal fun faltaCobrar(cuenta: CuentaSinCobrar) = "Falta cobrar ${formatMoneyFromCents(cuenta.amountDueCents)} de su cuenta ${cuenta.orderNumber}."
 
+/**
+ * Sólo lo que aplica a como va la cita, y cada botón del ancho de su texto: los que no caben bajan de renglón. Los siete en una sola fila
+ * salían en blanco en un teléfono o una terminal (hz:b7281909:D1).
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ActionBar(
     state: ReservationDetailUiState,
@@ -298,50 +307,44 @@ private fun ActionBar(
     onEdit: () -> Unit,
     onCancel: () -> Unit,
 ) {
-    Surface(tonalElevation = 4.dp) {
-        Row(
-            Modifier.fillMaxWidth().padding(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            // D6 · A: mientras una acción espera al SERVIDOR, su botón dice «Guardando…» y TODOS quedan en gris.
-            val pending = state.pendingAction
-            val libre = pending == null
-            ActionPill("Confirmar", libre && state.isAllowed(ReservationAction.CONFIRM), pending == ReservationAction.CONFIRM, onConfirm, Modifier.weight(1f))
-            ActionPill("Check-in", libre && state.isAllowed(ReservationAction.CHECK_IN), pending == ReservationAction.CHECK_IN, onCheckIn, Modifier.weight(1f))
-            ActionPill("Completar", libre && state.isAllowed(ReservationAction.COMPLETE), pending == ReservationAction.COMPLETE, onComplete, Modifier.weight(1f))
-            ActionPill("No se presentó", libre && state.isAllowed(ReservationAction.NO_SHOW), pending == ReservationAction.NO_SHOW, onNoShow, Modifier.weight(1f))
-            ActionPill("Reagendar", libre && state.isAllowed(ReservationAction.RESCHEDULE), false, onReschedule, Modifier.weight(1f))
-            ActionPill("Editar", libre && state.isAllowed(ReservationAction.UPDATE), false, onEdit, Modifier.weight(1f))
-            ActionPill("Cancelar", libre && state.isAllowed(ReservationAction.CANCEL), false, onCancel, Modifier.weight(1f), destructive = true)
-        }
+    val acciones = listOf(
+        Triple(ReservationAction.CONFIRM, "Confirmar", onConfirm),
+        Triple(ReservationAction.CHECK_IN, "Check-in", onCheckIn),
+        Triple(ReservationAction.COMPLETE, "Completar", onComplete),
+        Triple(ReservationAction.NO_SHOW, "No se presentó", onNoShow),
+        Triple(ReservationAction.RESCHEDULE, "Reagendar", onReschedule),
+        Triple(ReservationAction.UPDATE, "Editar", onEdit),
+        Triple(ReservationAction.CANCEL, "Cancelar", onCancel),
+    ).filter { (accion) -> state.isAllowed(accion) || accion == state.pendingAction } // el tocado se queda, aunque otro aparato mueva la cita
+    // Los botones cambian de lugar si cambia la cita y también al quitarse «Guardando…», que mide distinto (aunque haya fallado): un
+    // segundo en gris, para que un segundo toque no caiga en otro.
+    val visibles = acciones.map { it.first }
+    var asentados by remember { mutableStateOf<List<ReservationAction>?>(visibles) }
+    LaunchedEffect(visibles, state.pendingAction) {
+        asentados = if (state.pendingAction != null) null else { delay(1_000); visibles }
     }
-}
-
-@Composable
-private fun ActionPill(
-    label: String,
-    enabled: Boolean,
-    loading: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier,
-    destructive: Boolean = false,
-) {
-    Button(
-        onClick = onClick,
-        enabled = enabled && !loading,
-        modifier = modifier,
-        colors = if (destructive) {
-            ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
-        } else {
-            ButtonDefaults.buttonColors()
-        },
-        shape = RoundedCornerShape(50),
-    ) {
-        Text(
-            if (loading) GUARDANDO else label,
-            maxLines = 1,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-        )
+    val libre = state.pendingAction == null && visibles == asentados // D6 · A: también en gris mientras espera al SERVIDOR
+    if (acciones.isEmpty()) return
+    Surface(tonalElevation = 4.dp) {
+        FlowRow(
+            Modifier.fillMaxWidth().padding(AvoqadoTheme.spacing.md),
+            horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm, Alignment.CenterHorizontally),
+        ) {
+            acciones.forEach { (accion, texto, alTocar) ->
+                key(accion) {
+                    Button(
+                        onClick = alTocar,
+                        enabled = libre,
+                        colors = if (accion == ReservationAction.CANCEL) {
+                            ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                        } else {
+                            ButtonDefaults.buttonColors()
+                        },
+                        shape = RoundedCornerShape(50),
+                    ) { Text(if (accion == state.pendingAction) GUARDANDO else texto) }
+                }
+            }
+        }
     }
 }
 

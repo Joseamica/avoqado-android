@@ -401,12 +401,16 @@ class CashPaymentRepository @Inject constructor(
             ConciliacionDelCobro.leerCaptura(fila.q15CaptureJson, venueId, fila.id)?.daPorCobradaAlAbandonar == true
 
     /**
-     * D53: los apartados `EN_VUELO` del local actual que se resuelven SOLOS: los de un flujo vivo de este proceso (su cobro va en camino
-     * y la venta en pantalla decide) y los que el barrido da por cobrados ([seDaPorCobrada]). Éstos sí frenan «Cambiar usuario» (D28).
+     * D53: ¿este apartado `EN_VUELO` se resuelve SOLO? Sí el de un flujo vivo de este proceso (su cobro va en camino y la venta en pantalla
+     * decide) y el que el barrido da por cobrado ([seDaPorCobrada]). El resto espera a una persona: no frena «Cambiar usuario» (D28) ni
+     * detiene el cierre de su caja (hz:310453f8:D7, `PendingCashSales.cobrosQueEsperaElCierre`).
      */
+    fun seResuelveSolo(fila: PendingPaymentEntity, venueId: String): Boolean = fila.id in reservasDeEsteProceso || seDaPorCobrada(fila, venueId)
+
+    /** D53: cuántos apartados del local actual se resuelven solos ([seResuelveSolo]). Éstos sí frenan «Cambiar usuario» (D28). */
     suspend fun enVueloQueSeResuelveSolo(): Int {
         val venueId = secureStorage.venueId?.takeIf { it.isNotBlank() } ?: return 0
-        return pendingPaymentDao.enVueloDelVenue(venueId).count { it.id in reservasDeEsteProceso || seDaPorCobrada(it, venueId) }
+        return pendingPaymentDao.enVueloDelVenue(venueId).count { seResuelveSolo(it, venueId) }
     }
 
     /**
@@ -739,6 +743,7 @@ class CashPaymentRepository @Inject constructor(
                     // «La venta ya ocurrió»: el servidor nunca la rechaza por precio (contrato del precio que vio el cliente).
                     isOfflineReplay = true,
                     createdAtLocal = capturadaEn,
+                    preciosDeExtras = true,
                 )
             } else {
                 null

@@ -95,7 +95,7 @@ class CounterUpsellAcceptor(
             if (card.modifiers.isNotEmpty() || descuento != null) {
                 cartViewModel.addProductWithModifiers(
                     product = product,
-                    modifiers = card.modifiers.map { it.toSelectedModifier() },
+                    modifiers = card.modifiers.conPrecioVivo(product).map { it.toSelectedModifier() },
                     discount = descuento,
                     // f998c8: el descuento lo trae la sugerencia que configuró el negocio, no una persona: no pide motivo.
                     descuentoSugerido = true,
@@ -153,8 +153,8 @@ private fun LinkedDiscount.toDiscount() = Discount(
 )
 
 /**
- * El server ya resolvió nombre y precio — mapa directo, sin tocar el catálogo
- * (los ids ya vienen resueltos).
+ * El server ya resolvió la opción — mapa directo (los ids ya vienen resueltos). El
+ * precio llega aquí ya puesto al del catálogo vivo ([conPrecioVivo]).
  *
  * `groupName` queda vacío: el DTO no lo trae (sólo `groupId`/`modifierId`/`name`/
  * `price` del MODIFICADOR) y no se usa en cobro, comanda ni recibo — sólo

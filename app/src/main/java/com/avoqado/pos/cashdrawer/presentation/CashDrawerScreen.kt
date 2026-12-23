@@ -9,6 +9,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.DisposableEffect
 import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
 import com.avoqado.pos.cashdrawer.data.ConteoSospechoso
+import com.avoqado.pos.cashdrawer.data.CorteTicketBuilder
 import com.avoqado.pos.cashdrawer.data.EstadoDeLaApertura
 import com.avoqado.pos.cashdrawer.data.TOPE_ANTES_DE_ABRIR_S
 import com.avoqado.pos.cashdrawer.data.textoDeAdopcion
@@ -449,7 +450,7 @@ private fun RetiroDeCaja(viewModel: CashDrawerViewModel) {
             onSubmit = { pin, dedo -> viewModel.teclearPinDelRetiro(pin, dedo) },
             onDismiss = { viewModel.cancelarPin() },
             title = "Autorizar retiro",
-            description = "${p.etiqueta}. Pide a un encargado su código.",
+            description = "${p.etiqueta}. Pide a un gerente su PIN.",
         )
     }
 
@@ -1246,6 +1247,13 @@ private fun SummaryCard(
 
 // MARK: - Event Row
 
+/**
+ * hz:a41e2e94:D38: en los movimientos, lo que la cajera saca con el botón es un «Retiro»; lo que escribe el SERVIDOR al reembolsar en
+ * efectivo llega también como salida, con la nota «Reembolso: …» ([CorteTicketBuilder.PREFIJO_REEMBOLSO]), y no es un retiro.
+ */
+internal fun nombreDeLaSalida(note: String?): String =
+    if (note?.startsWith(CorteTicketBuilder.PREFIJO_REEMBOLSO) == true) "Reembolso en efectivo" else "Retiro de efectivo"
+
 @Composable
 private fun EventRow(event: CashDrawerEventEntity, onReimprimir: (() -> Unit)? = null, reimprimiendo: Boolean = false) {
     val timeText = remember(event.createdAt) {
@@ -1257,7 +1265,7 @@ private fun EventRow(event: CashDrawerEventEntity, onReimprimir: (() -> Unit)? =
     val (label, color, sign) = when (event.type) {
         CashDrawerEventType.CASH_SALE.name -> Triple("Venta en efectivo", Success, "+")
         CashDrawerEventType.PAY_IN.name -> Triple("Entrada de efectivo", Success, "+")
-        CashDrawerEventType.PAY_OUT.name -> Triple("Retiro de efectivo", Error, "-")
+        CashDrawerEventType.PAY_OUT.name -> Triple(nombreDeLaSalida(event.note), Error, "-")
         CashDrawerEventType.CLOSE.name -> Triple("Cierre de caja", MaterialTheme.colorScheme.onSurface, "")
         CashDrawerEventType.PAY_IN_NO_REGISTRADA.name -> Triple("Entrada no registrada", MaterialTheme.colorScheme.onSurfaceVariant, "")
         CashDrawerEventType.PAY_OUT_NO_REGISTRADO.name -> Triple("Retiro no registrado", MaterialTheme.colorScheme.onSurfaceVariant, "")

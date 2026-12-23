@@ -176,24 +176,22 @@ class EntregaPorWifi @Inject constructor(
      * Ronda 1 (I2): el papel de respaldo que sale DESPUÉS del despacho («Volver a imprimir», el reloj de la libreta, el
      * replay) cierra SU fila ([papelDecidido]). El trabajo no lleva el folio, así que se reconoce por venue + orden + plan EXACTO: dos
      * rondas de la misma mesa comparten orden y estación pero no renglones, y no se confunden.
+     *
+     * @return las filas de ese papel, como estaban. También la que la base no dejó cerrar: su hoja ya salió (hz:nube0000:na45839e).
      */
-    /**
-     * @return `true` si la base TROPEZÓ (no dejó leer o borrar): nab17320, «Ya la canté» reintenta y sigue cubriendo esas filas
-     *   en memoria. Al revés de lo natural a propósito: los dobles relajados de las pruebas devuelven `false` = «cerró».
-     */
-    suspend fun cerrarPorPapel(venueId: String, orderNumber: String, planes: List<TicketPlan>): Boolean {
-        if (planes.isEmpty()) return false
-        var cerrado = false
+    suspend fun cerrarPorPapel(venueId: String, orderNumber: String, planes: List<TicketPlan>): List<EntregaKdsPendienteEntity> {
+        val suyas = mutableListOf<EntregaKdsPendienteEntity>()
+        if (planes.isEmpty()) return suyas
         sinTumbar("No se pudieron cerrar las entregas del papel de $orderNumber") {
             for (fila in dao.delVenue(venueId)) {
                 val trabajo = fila.trabajo() ?: continue
                 if (trabajo.orderNumber == orderNumber && trabajo.planes.isNotEmpty() && trabajo.planes.all { it in planes }) {
+                    suyas += fila
                     dao.papelDecidido(fila, trabajo, salio = true)
                 }
             }
-            cerrado = true
         }
-        return !cerrado
+        return suyas
     }
 
     /**
@@ -207,7 +205,8 @@ class EntregaPorWifi @Inject constructor(
      * una escritura que falla. Sólo las últimas [TOPE_DE_PAPELES] (sale la más vieja); si la app muere sin que la base se
      * escribiera, al abrir sale UNA vez más (duplicado, nunca pérdida).
      *
-     * @return `true` si la base tropezó, como [cerrarPorPapel].
+     * @return `true` si la base TROPEZÓ (no dejó leer o escribir): nab17320, «Ya la canté» reintenta y sigue cubriendo esas filas
+     *   en memoria. Al revés de lo natural a propósito: los dobles relajados de las pruebas devuelven `false` = «cerró».
      */
     suspend fun quitarPapel(venueId: String, orderNumber: String, salieron: List<TicketPlan>): Boolean {
         val papel = PapelQueSalio(

@@ -525,7 +525,7 @@ class LogWasteViewModel @Inject constructor(
         var falta = queFalta()
         var recibido: PinDeMerma? = null
         if (falta == Falta.PIN) {
-            // Sin el punto: el teclado le agrega «. Pide a un encargado su código.»
+            // Sin el punto: el teclado le agrega «. Pide a un gerente su PIN.»
             val contexto = textoDeConfirmacion(cantidad, articulo.unit, articulo.name).removeSuffix(".")
             recibido = pedirPin(contexto, deLaApertura) { noSeGuarda(deLaApertura, it) } ?: return null
             falta = queFalta(recibido) // con el teclado abierto le pudieron dar el permiso, o apagar el PIN

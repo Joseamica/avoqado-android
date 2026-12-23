@@ -84,6 +84,7 @@ object NetworkModule {
             .addInterceptor(ConnectivityInterceptor(connectivityMonitor))
             .addInterceptor(logging)
             .addNetworkInterceptor(com.avoqado.pos.core.data.sync.InterceptorDePrecioQ16)
+            .addNetworkInterceptor(com.avoqado.pos.core.data.network.InterceptorDeHoraDelAparato())
             .authenticator(tokenRefreshAuthenticator)
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)

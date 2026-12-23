@@ -1807,10 +1807,10 @@ class ComandaDispatcherTest {
          * Una ronda de Mesas, el camino del ensayo: los tiempos en fondo, uno tras otro. Como `avisarComandaDeRonda`, el `NoSalio`
          * con trabajo va a la libreta ANTES de que el despacho regrese.
          */
-        fun despacharRonda(pedidos: List<ComandaDispatcher.Pedido>) = runBlocking {
+        fun despacharRonda(pedidos: List<ComandaDispatcher.Pedido>, folio: String = "round:rk") = runBlocking {
             withTimeout(5_000) {
                 despachador.despacharEnFondo(
-                    venueId = "venue-1", orderNumber = "1234", pedidos = pedidos, servidorLaTiene = true, origenDelFolio = "round:rk",
+                    venueId = "venue-1", orderNumber = "1234", pedidos = pedidos, servidorLaTiene = true, origenDelFolio = folio,
                     alCambiarEstado = { e -> if (e is EstadoDeComanda.NoSalio && e.trabajo != null) libreta.guardar(e) },
                 ).join()
             }
@@ -2706,6 +2706,176 @@ class ComandaDispatcherTest {
         assertEquals(listOf("SIN ESTACIÓN"), estado.estaciones)
         assertEquals("no salió ninguna hoja", emptyList<Pair<String?, Boolean>>(), cocina.hojas)
         assertEquals("la fila de Barra conserva su papel", listOf(true), cocina.filasConPapel())
+    }
+
+    // MARK: - hz:nube0000:na45839e: con tiempos (v1) la marca no esconde nada, sólo le da la hora al historial: toda hoja de RESPALDO avisa
+
+    /** Lo que la caja le avisa al SERVIDOR, en orden: folio, estación, acción y orden. */
+    private fun escucharAvisos(): List<List<String>> {
+        val avisos = java.util.concurrent.CopyOnWriteArrayList<List<String>>()
+        coEvery { cola.enqueue(any(), any(), any(), any(), any()) } answers {
+            val marca = thirdArg<JsonObject>()
+            avisos += listOf("sourceKey", "stationId", "action", "label").map { marca[it]!!.jsonPrimitive.content }
+            "m-1"
+        }
+        return avisos
+    }
+    private fun enPapel(folio: String) = listOf("$folio:st_barra", "st_barra", "FALLBACK_PRINTED", "1234")
+    private val nadie = emptyList<List<String>>()
+
+    private val limonadaPorProducto = limonada.copy(serviceCourse = cafePorProducto.serviceCourse)
+
+    /** Un envío de dos tiempos con UN folio: «Inmediato» lleva papel y «Principales» espera en la pantalla. */
+    private val dosTiempos = enMesa(cafePorProducto) + ComandaDispatcher.Pedido(
+        listOf(limonada.copy(serviceCourse = retenido)), "Mesa 5 · Principales", curso = "Principales", etiquetaPantalla = "Mesa 5", omitirSinComanda = true,
+    )
+
+    /** Al momento: su pantalla no contesta y la hoja sale. Sin tiempos, dos en el mismo folio siguen callando (arriba, Codex 3.6 #1). */
+    @Test
+    fun `P1 un envio por producto avisa por cada hoja que sale en papel, de uno o dos tiempos, en mesa y en mostrador`() {
+        for ((pedidos, folio, hojas) in listOf(
+            Triple(dosTiempos, "round:rk", 1), Triple(dosTiempos, "sale:ext-1", 1), Triple(enMesa(cafePorProducto), "round:rk", 1),
+            // Un renglón de un «Listo» (de antes de prender los tiempos) en el mismo envío: para el SERVIDOR el folio entero los lleva.
+            Triple(enMesa(cafePorProducto) + enMesa(limonada), "round:rk", 2),
+        )) {
+            val avisos = escucharAvisos()
+            val cocina = CocinaDelEnsayo(conBarraSoloPantalla)
+            cocina.impresoraPrendida = true
+            cocina.despacharRonda(pedidos, folio)
+
+            assertEquals("Principales no lleva papel", List(hojas) { "st_barra" to true }, cocina.hojas)
+            assertEquals(List(hojas) { enPapel(folio) }, avisos)
+        }
+    }
+
+    /** Sin guardado previo no se sabe qué folios comparten los tiempos: con un solo renglón de un «Listo» en la ronda, nadie avisa. */
+    @Test
+    fun `P1 sin guardado previo dos tiempos avisan solo si todo es por producto`() {
+        every { printConfigRepository.getCurrentConfig() } returns conBarraSoloPantalla
+        imprimeTodo(mutableListOf(), mutableListOf())
+        val sinWifi = ComandaDispatcher(
+            printConfigRepository,
+            ReintentoDeComanda(comandaPrinter, reporteDeComandas = mockk<ReporteDeComandas>(relaxed = true)),
+            printerService,
+            cola,
+        )
+        for ((pedidos, esperados) in listOf(dosTiempos to listOf(enPapel("round:rk")), enMesa(cafePorProducto) + enMesa(limonada) to nadie)) {
+            val avisos = escucharAvisos()
+            val ronda = sinWifi.despacharEnFondo("venue-1", "1234", pedidos, servidorLaTiene = false, origenDelFolio = "round:rk")
+            runBlocking { withTimeout(5_000) { ronda.join() } }
+            assertEquals(esperados, avisos)
+        }
+    }
+
+    /** La impresora estaba apagada y la hoja sale después: «Volver a imprimir» y el reloj de la libreta son el mismo camino. */
+    @Test
+    fun `P1 la hoja que saca la libreta avisa cuando sale y no antes, y sin tiempos sigue sin avisar`() = runBlocking {
+        for ((pedidos, folio, avisa) in listOf(
+            Triple(dosTiempos, "round:rk", true), Triple(dosTiempos, "sale:ext-1", true),
+            Triple(enMesa(cafe), "round:rk", false), Triple(enMesa(cafe), "sale:ext-1", false),
+        )) {
+            val avisos = escucharAvisos()
+            val cocina = CocinaDelEnsayo(conBarraSoloPantalla)
+            cocina.despacharRonda(pedidos, folio)
+            assertTrue(cocina.laLibretaImprime() is EstadoDeComanda.NoSalio)
+            assertEquals("la impresora sigue apagada", nadie, avisos)
+
+            cocina.impresoraPrendida = true
+            assertEquals(EstadoDeComanda.Salio, cocina.laLibretaImprime())
+            repeat(2) { cocina.tic() }
+            assertEquals(listOf("st_barra" to true), cocina.hojas)
+            assertEquals(if (avisa) listOf(enPapel(folio)) else nadie, avisos)
+        }
+    }
+
+    /** Dos rondas de la misma mesa comparten orden y estación: cada hoja avisa sólo el folio de SU fila. */
+    @Test
+    fun `P1 dos rondas en la libreta avisan cada una con su folio`() = runBlocking {
+        val avisos = escucharAvisos()
+        val cocina = CocinaDelEnsayo(conBarraSoloPantalla)
+        cocina.despacharRonda(enMesa(cafePorProducto), "round:r1")
+        cocina.despacharRonda(enMesa(limonadaPorProducto), "round:r2")
+        cocina.impresoraPrendida = true
+        for ((producto, avisados) in listOf("Limonada" to listOf("round:r2"), "Café" to listOf("round:r2", "round:r1"))) {
+            val debe = cocina.libreta.pendientes.value.mapNotNull { it.trabajo }.single { it.planes.single().lines.single().productName == producto }
+            assertEquals(EstadoDeComanda.Salio, cocina.despachador.reintentar(debe, refrescar = false, seDebia = true))
+            assertEquals(avisados.map(::enPapel), avisos)
+        }
+    }
+
+    /** La app murió con la hoja sin salir y la libreta vacía: la saca el replay, que por dentro reintenta por el mismo camino. */
+    @Test
+    fun `P1 la hoja que saca el replay tras reiniciar avisa una sola vez, tambien la de una ronda, y sin tiempos como siempre`() = runBlocking {
+        for ((pedidos, folio, avisa) in listOf(
+            Triple(dosTiempos, "round:rk", true), Triple(dosTiempos, "sale:ext-1", true),
+            Triple(enMesa(cafe), "round:rk", false), Triple(enMesa(cafe), "sale:ext-1", true),
+        )) {
+            val antes = CocinaDelEnsayo(conBarraSoloPantalla)
+            antes.despacharRonda(pedidos, folio)
+            val avisos = escucharAvisos()
+            val despues = CocinaDelEnsayo(conBarraSoloPantalla, tabla = antes.tabla)
+            despues.impresoraPrendida = true
+            repeat(2) { despues.ticAlReabrir() }
+
+            assertEquals(listOf("st_barra" to true), despues.hojas)
+            assertEquals("$folio por producto=${pedidos === dosTiempos}", if (avisa) listOf(enPapel(folio)) else nadie, avisos)
+        }
+    }
+
+    @Test
+    fun `P1 lo que se canto, lo que ya tiene su pantalla y lo que se cancelo completo no avisan`() = runBlocking {
+        val avisos = escucharAvisos()
+        val conLlave = cafePorProducto.copy(externalId = "sync:rk:0")
+        suspend fun sinHoja(que: String, resolver: suspend CocinaDelEnsayo.() -> Unit) {
+            val cocina = CocinaDelEnsayo(conBarraSoloPantalla)
+            cocina.despacharRonda(enMesa(conLlave))
+            cocina.resolver()
+            repeat(2) { cocina.tic() }
+            assertEquals(que, emptyList<Pair<String?, Boolean>>(), cocina.hojas)
+            assertEquals(que, nadie, avisos)
+        }
+        sinHoja("«Ya la canté»") { cantar(); impresoraPrendida = true }
+        sinHoja("su pantalla") { pantallaContesta = true; tic(); impresoraPrendida = true; assertEquals(EstadoDeComanda.Salio, laLibretaImprime()) }
+        sinHoja("cancelada") {
+            impresoraPrendida = true
+            val debe = libreta.pendientes.value.single().trabajo!!
+            assertEquals(EstadoDeComanda.Salio, despachador.reintentar(debe, refrescar = false, seDebia = true, canceladas = setOf("sync:rk:0")))
+            libreta.limpiar()
+        }
+    }
+
+    /** Su hoja sale siempre, conteste o no la pantalla: no es de RESPALDO. */
+    @Test
+    fun `P1 la hoja que sale en la impresora de su estacion no avisa, la saque la libreta o el replay`() = runBlocking {
+        val avisos = escucharAvisos()
+        for (folio in listOf("round:rk", "sale:ext-1")) for (reinicia in listOf(false, true)) for (enSuPantalla in listOf(false, true)) {
+            val caso = "$folio reinicia=$reinicia enSuPantalla=$enSuPantalla"
+            val antes = CocinaDelEnsayo(barraConImpresoraYPantalla)
+            antes.despacharRonda(dosTiempos, folio)
+            antes.pantallaContesta = enSuPantalla
+            antes.tic() // la libreta la tiene: el replay espera
+            val cocina = if (reinicia) CocinaDelEnsayo(barraConImpresoraYPantalla, tabla = antes.tabla) else antes
+            cocina.impresoraPrendida = true
+            cocina.laLibretaImprime()
+            repeat(2) { cocina.ticAlReabrir() }
+
+            assertEquals(caso, listOf("st_barra" to false), cocina.hojas)
+            assertEquals(caso, nadie, avisos)
+        }
+    }
+
+    /** El aviso nunca estorba al papel: si la cola no lo guarda, la hoja cuenta como salida y nadie la repite. */
+    @Test
+    fun `P1 si el aviso no se puede guardar la hoja no se repite`() = runBlocking {
+        var intentos = 0
+        coEvery { cola.enqueue(any(), any(), any(), any(), any()) } answers { intentos++; throw IllegalStateException("disco lleno") }
+        val cocina = CocinaDelEnsayo(conBarraSoloPantalla)
+        cocina.despacharRonda(dosTiempos)
+        cocina.impresoraPrendida = true
+        assertEquals(EstadoDeComanda.Salio, cocina.laLibretaImprime())
+        repeat(2) { cocina.tic() }
+        assertEquals("se intentó avisar", 1, intentos)
+        assertEquals(listOf("st_barra" to true), cocina.hojas)
     }
 
     // MARK: - «No lleva comanda» (10-nov-2026): las ventas del POS no mandan ni avisan lo de una estación sin comanda

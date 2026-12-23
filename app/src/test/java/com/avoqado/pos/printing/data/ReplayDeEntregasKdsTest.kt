@@ -183,16 +183,18 @@ class ReplayDeEntregasKdsTest {
         for (folio in listOf("sale:vieja:st_barra|", "sale:producto:st_barra|")) coVerify(exactly = 1) { dao.soltarConTrabajo(folio, match(::sinPlanes), any()) }
     }
 
-    /** Su papel salió: la de por producto se queda para su pantalla, sin papel. */
+    /** Su papel salió: la de por producto se queda para su pantalla, sin papel. hz:nube0000:na45839e: su aviso ya lo dio `reintentar`. */
     @Test
     fun `P1 la hoja de una comanda por producto salio y su copia sigue, sin papel, para su pantalla`() = runTest {
-        coEvery { dao.delVenue("venue-1") } returns listOf(fila("round:rk:st_barra", 0).porProducto())
+        val folios = listOf("round:rk:st_barra", "sale:ext-1:st_barra")
+        coEvery { dao.delVenue("venue-1") } returns folios.map { fila(it, 0).porProducto() }
         coEvery { despachador.reintentar(any(), any(), false, canceladas = any()) } returns EstadoDeComanda.Salio
 
         replay.reproducirAlAbrir("venue-1", ahora = 20 * 60_000)
 
         coVerify(exactly = 0) { dao.borrar(any()) }
-        coVerify(exactly = 1) { dao.soltarConTrabajo("round:rk:st_barra|", match(::sinPlanes), any()) }
+        for (folio in folios) coVerify(exactly = 1) { dao.soltarConTrabajo("$folio|", match(::sinPlanes), any()) }
+        coVerify(exactly = 0) { cola.enqueue(any(), any(), any(), any(), any()) }
     }
 
     /** Salió pero la base no dejó anotarlo: el siguiente tic sólo reintenta anotarlo, como con la que se borra. */

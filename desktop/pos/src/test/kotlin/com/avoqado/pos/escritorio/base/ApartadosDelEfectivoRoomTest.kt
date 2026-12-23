@@ -1,6 +1,7 @@
 package com.avoqado.pos.escritorio.base
 
 import com.avoqado.escritorio.ActividadDeEscritorio
+import com.avoqado.pos.cashdrawer.data.PendingCashSales
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.local.database.AvoqadoDatabase
 import com.avoqado.pos.core.data.local.database.PendingPaymentDao
@@ -49,8 +50,9 @@ class ApartadosDelEfectivoRoomTest {
         manual: ManualPaymentMethod? = null,
         tender: TenderTypeOption? = null,
         enLugarDe: List<String> = emptyList(),
+        enLaCaja: String? = null,
     ) = caja.reservarCobro(venta, "staff-1", 10_000, 0, null, idempotencyKey = llave, manualMethod = manual, tenderType = tender,
-        venueId = venue, enLugarDe = enLugarDe)
+        venueId = venue, enLugarDe = enLugarDe, cajaDelCobro = enLaCaja)
 
     /** Una fila de antes de Q15: `EN_VUELO` sin captura. */
     private fun heredada(id: String) = PendingPaymentEntity(id = id, venueId = VENUE, staffId = "staff-1", amountCents = 10_000, tipCents = 0,
@@ -100,6 +102,22 @@ class ApartadosDelEfectivoRoomTest {
         apartar("efectivo", enLugarDe = listOf("transferencia", "del-catalogo"))
         assertEquals("EN_VUELO", estado("transferencia"), "volver a cobrar con otra llave tampoco lo borra")
         assertEquals("EN_VUELO", estado("del-catalogo"))
+    }
+
+    /**
+     * hz:310453f8:D7: el cierre de la caja no espera a lo que resuelve una persona, y sí a lo que sube solo. Con el inyector de la app: el
+     * parámetro es opcional, y sin él contaría los dos y el cierre volvería a esperar una hora sin que nada fallara.
+     */
+    @Test fun `el cierre espera al efectivo a medias y no a un Ya pago de otra forma que nadie tiene en pantalla`() = runBlocking {
+        val porSubir = inyector.getInstance(PendingCashSales::class.java)
+        apartar("transferencia", manual = ManualPaymentMethod.TRANSFER, enLaCaja = "caja-1")
+        assertEquals(listOf("caja-1"), porSubir.cajasDeCobrosPorSubir(VENUE), "su envío va en camino")
+        caja.olvidarReservaEnMemoria("transferencia")
+        assertEquals(emptyList(), porSubir.cajasDeCobrosPorSubir(VENUE), "rechazado: lo resuelve una persona")
+
+        apartar("efectivo", enLaCaja = "caja-2")
+        caja.olvidarReservaEnMemoria("efectivo")
+        assertEquals(listOf("caja-2"), porSubir.cajasDeCobrosPorSubir(VENUE), "el barrido lo da por cobrado")
     }
 
     @Test fun `el apartado del nuevo intento borra el viejo en la misma escritura, y si falla el viejo se queda`() = runBlocking {

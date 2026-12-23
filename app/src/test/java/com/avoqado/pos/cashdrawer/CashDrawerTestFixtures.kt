@@ -311,6 +311,8 @@ internal fun cobrosEnCola(vararg cobros: CobroSinReproducir): PendingCashSales =
 internal fun colaDeCobros(
     cobros: List<PendingPaymentEntity> = emptyList(),
     intents: List<SyncIntentPayload> = emptyList(),
+    /** Quién dice si un cobro a medias se resuelve solo; null = la prueba no lo mira. */
+    repositorio: com.avoqado.pos.payment.data.CashPaymentRepository? = null,
 ): PendingCashSales = PendingCashSales(
     intentDao = mockk { coEvery { pendingPayloads(any(), any()) } returns intents },
     pendingPaymentDao = mockk {
@@ -318,6 +320,7 @@ internal fun colaDeCobros(
         // Agregado 5: la pareja exacta lee sólo los vivos (el SQL acota; aquí, el mismo criterio).
         coEvery { cobrosDeEfectivoVivos(any(), any(), any(), any(), any()) } answers { cobros.tandaDeVivos(arg(0), arg(1), arg(2), arg(3), arg(4)) }
     },
+    cobros = repositorio,
 )
 
 /**

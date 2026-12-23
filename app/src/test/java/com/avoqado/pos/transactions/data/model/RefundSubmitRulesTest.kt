@@ -303,7 +303,7 @@ class RefundSubmitRulesTest {
     @Test
     fun `escoger efectivo sin el permiso y con el codigo del encargado activo avisa que el encargado lo autoriza`() {
         assertEquals(
-            "Necesitarás que un encargado lo autorice con su código.",
+            "Necesitarás que un gerente lo autorice con su PIN.",
             textoDeAutorizacionParaEfectivo(refundMethod = "CASH", puede = false, codigoDeEncargadoActivo = true),
         )
     }
@@ -311,7 +311,7 @@ class RefundSubmitRulesTest {
     @Test
     fun `escoger efectivo sin el permiso y con el codigo del encargado apagado no promete un teclado que no existe`() {
         assertEquals(
-            "Sólo un encargado puede reembolsar en efectivo: pídele que lo haga desde su usuario.",
+            "Sólo un gerente puede reembolsar en efectivo: pídele que lo haga desde su usuario.",
             textoDeAutorizacionParaEfectivo(refundMethod = "CASH", puede = false, codigoDeEncargadoActivo = false),
         )
     }
@@ -332,7 +332,7 @@ class RefundSubmitRulesTest {
     @Test
     fun `el 403 de efectivo dice que lo que falta es devolver en efectivo y ofrece la salida`() {
         assertEquals(
-            "No tienes permiso para reembolsar en efectivo. Reembólsalo por el mismo medio o pídele a un encargado que lo haga.",
+            "No tienes permiso para reembolsar en efectivo. Reembólsalo por el mismo medio o pídele a un gerente que lo haga.",
             textoDeSinPermisoParaReembolsar(refundMethod = "CASH"),
         )
     }
