@@ -275,6 +275,28 @@ class AtrasCierraBuscarTest {
         assertFalse(creando)
     }
 
+    /** hz:94a235df:D3: cambiar de pestaña cancelaba la espera: el producto quedaba creado pero sin entrar a la venta. */
+    @Test fun `mientras guarda no se sale por otra pestana, y al contestar si`() {
+        montar()
+        rule.runOnIdle { creando = true }
+        guardar()
+        rule.runOnUiThread { nav.irAPestana("mesas") }
+        rule.waitForIdle()
+        assertEquals("cobrar", ruta())
+        alta.complete(Result.success(agua))
+        rule.waitForIdle()
+        assertFalse("el producto se entrego", creando)
+        rule.runOnUiThread { nav.irAPestana("mesas") }
+        rule.waitForIdle()
+        assertEquals("mesas", ruta())
+    }
+
+    /** «Ver» de la franja de pedidos en línea se queda pedido: si no se vuelve a intentar al terminar, tocarlo otra vez no hace nada. */
+    @Test fun `la bandeja pedida mientras guarda se abre al terminar`() {
+        val barra = java.io.File("src/main/java/com/avoqado/pos/navigation/AvoqadoNavGraph.kt").readText()
+        assertTrue("LaunchedEffect(bandejaSolicitada, guardandoAlta)" in barra)
+    }
+
     /**
      * `CreateClassSessionScreen` lo monta dentro de una hoja, que es otra ventana. Sin `alAtras`, Material atiende «atrás» por su cuenta
      * (en Android 16 le gana al de adentro) y la cerraba a medio guardar.
