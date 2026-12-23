@@ -3,6 +3,18 @@
 ## [Unreleased]
 
 ### Changed
+- **«Agregar productos» a la cuenta de una cita (ANDROID y WINDOWS, hz:nube0000:na59c6c6).** En Más › Cuentas, la cuenta que se abrió al
+  llegar una clienta trae «Agregar productos» junto a «Cobrar»: se buscan o se escanean, con sus opciones, cantidad y nota, y todo se cobra
+  junto. Antes había que cobrarlos en otra venta. Sólo con internet; si alguien cambió la cuenta mientras se elegía, no entra y enseña cómo
+  quedó. Lo que se vende por peso y los combos se cobran aparte, y lo dice. Esa cuenta también deja cobrar el resto si ya trae un abono.
+  Necesita el SERVIDOR que dice a qué cuentas se les puede agregar. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **«Deshacer llegada» en la ficha de una reserva (ANDROID y WINDOWS, hz:nube0000:na59c6c6).** Una llegada marcada por error se deshace con
+  un botón y una pregunta que dice de quién es y a qué hora se marcó; la reserva regresa a como estaba y su cuenta sin cobrar se cancela. Si
+  la marcó otra persona, pide el código de un gerente. Si ya se cobró, trae otros productos o se separó, dice por qué no se puede. Sólo con
+  internet. Necesita el SERVIDOR que cancela la cuenta. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Los botones de una cuenta por cobrar (ANDROID y WINDOWS, hz:nube0000:na59c6c6).** En Más › Cuentas, «Cobrar» es el único botón fuerte
+  y abre de una vez las formas de pago; lo demás va parejo, con contorno. «Cuenta abierta» es una ventana chica y sólo sale si la cuenta
+  cambió o no se pudo consultar. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **«Buscar» de Cobrar abre vacío (ANDROID y WINDOWS, tarjeta hz:310453f8:D1).** Con F3 o tocando la barra, el campo ya no trae lo que
   se buscó antes: se escribe de una vez, sin borrar. En Mesas no cambia. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Pedidos en línea · «Entregado» apagado mientras falte cobrar (ANDROID y WINDOWS, tarjeta hz:a79a8778:D1).** En un pedido «pagar al
@@ -35,6 +47,11 @@
   cambian. iOS: va en la misma ficha de las estrellas.
 
 ### Added
+- **Ventas por categoría en el corte de caja, en pantalla y en papel (ANDROID y WINDOWS, tarjeta hz:310453f8:D3).** El corte dice cuánto
+  se cobró de cada categoría y cuántas unidades, ya con descuentos y sin propina, y su total es el de «Ventas netas». Lo ve quien hace
+  el corte, sin «Ver reportes»; con conteo a ciegas, hasta cerrar la caja. Sin internet el corte se cierra e imprime igual y dice que
+  esa parte aparece al volver a imprimirlo. Necesita el SERVIDOR con `cash-drawer/category-breakdown`; con uno viejo la
+  sección no sale. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Mesas · la pistola de códigos agrega en la cuenta (ANDROID y WINDOWS, tarjeta hz:01dc5c72:D1).** Con la cuenta de una mesa abierta,
   disparar la pistola (o el lector de la Sunmi) agrega el producto a lo que falta por mandar, igual que tocarlo: con opciones, abre su
   ficha; con un código que no existe, dice «Producto no encontrado». Antes no pasaba nada, salvo en Acciones › Escanear. Con el cobro o

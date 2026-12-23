@@ -4,6 +4,7 @@ import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import okhttp3.Interceptor
@@ -234,12 +235,14 @@ class ForbiddenInterceptor(
             // puede tardar lo que tarde el gerente).
             val sello = request.sello
             if (sello != null && !sigueLaSesion(sello)) return response
-            val token = overrideCoordinator.awaitToken(
-                parsed.required,
-                rafaga = request.header(RAFAGA_HEADER),
-                // D24: si la llamada ya se cortó (la pantalla dejó de verse, o venció su plazo), no se le gasta un token.
-                vivo = { !chain.call().isCanceled() },
-            )
+            // D24: si la llamada ya se cortó (la pantalla dejó de verse, o venció su plazo), no se le gasta un token.
+            val vivo = { !chain.call().isCanceled() }
+            val contexto = request.tag(ContextoDelGerente::class.java)?.texto
+            val token = if (contexto != null && sello != null) {
+                runBlocking { overrideCoordinator.autorizarApertura(parsed.required, contexto, sello, vivo) }
+            } else {
+                overrideCoordinator.awaitToken(parsed.required, rafaga = request.header(RAFAGA_HEADER), vivo = vivo)
+            }
             if (token != null && sello != null && !sigueLaSesion(sello)) return response
             if (token != null) {
                 response.close()
@@ -294,6 +297,12 @@ class ForbiddenInterceptor(
         return response
     }
 }
+
+/**
+ * Qué se autoriza y de quién es, para el renglón del teclado. Lo pone la petición que sigue aunque su pantalla se cierre: su PIN puede
+ * salir sobre la ficha de otra persona (hz:nube0000:na59c6c6). Va en un tag: no viaja.
+ */
+data class ContextoDelGerente(val texto: String)
 
 /**
  * hz:a3cf9914:D28: la marca de «esto se reenvió con el PIN del gerente y no sabemos si el SERVIDOR lo aplicó». Viaja en `suppressed` de

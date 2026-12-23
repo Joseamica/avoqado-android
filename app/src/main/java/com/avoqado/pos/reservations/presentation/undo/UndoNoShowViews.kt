@@ -14,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
@@ -26,7 +27,8 @@ import com.avoqado.pos.designsystem.theme.Warning
 import com.avoqado.pos.reservations.domain.UndoNoShowTexts
 
 /**
- * El botón «Sí llegó». Sin red queda en gris y dice por qué (nunca en rojo: sin red es un estado, no un error).
+ * El botón «Sí llegó» (o [texto]: «Deshacer llegada»). Sin red queda en gris y dice por qué (nunca en rojo: sin red es un estado, no
+ * un error).
  */
 @Composable
 fun SiLlegoButton(
@@ -34,25 +36,35 @@ fun SiLlegoButton(
     busy: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    texto: String = UndoNoShowTexts.BUTTON,
+    ocupado: String = "…",
+    sinRed: String = UndoNoShowTexts.OFFLINE,
+    enabled: Boolean = true,
 ) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.xs)) {
         OutlinedButton(
             onClick = onClick,
-            enabled = online && !busy,
+            enabled = enabled && online && !busy,
             shape = RoundedCornerShape(50),
             modifier = Modifier.heightIn(min = 48.dp),
-        ) { Text(if (busy) "…" else "↩︎ ${UndoNoShowTexts.BUTTON}", fontWeight = FontWeight.SemiBold) }
+        ) { Text(if (busy) ocupado else "↩︎ $texto", fontWeight = FontWeight.SemiBold) }
         if (!online) {
-            Text(UndoNoShowTexts.OFFLINE, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(sinRed, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
 
 /** Caja ámbar con un título y renglones: el pendiente (franja del detalle) y lo que quedará pendiente (confirmación). */
 @Composable
-fun PendingPanel(title: String, lines: List<String>, modifier: Modifier = Modifier, action: (@Composable () -> Unit)? = null) {
+fun PendingPanel(
+    title: String,
+    lines: List<String>,
+    modifier: Modifier = Modifier,
+    color: Color = Warning.copy(alpha = 0.15f),
+    action: (@Composable () -> Unit)? = null,
+) {
     Surface(
-        color = Warning.copy(alpha = 0.15f),
+        color = color,
         shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.md),
         modifier = modifier.fillMaxWidth(),
     ) {
