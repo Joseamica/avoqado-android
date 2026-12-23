@@ -3,6 +3,7 @@ package com.avoqado.pos.tables.presentation
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -13,7 +14,11 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import com.avoqado.pos.payment.presentation.SplitPaymentSheet
+import com.avoqado.pos.pos.data.model.CartItem
+import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.tables.data.OrderDetailItem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -155,5 +160,37 @@ class SplitCheckDialogTest {
     @Test fun `sin asientos «Por puesto» pide asignarlos`() {
         dividir("Esta cuenta ya tiene un cobro registrado: ya no se puede separar.", asientos = 0)
         seLee("Asigna asientos a los productos para usar esta opción")
+    }
+
+    // MARK: - «Dividir cuenta», dentro del cobro (H46)
+
+    private fun dividirEnElCobro(motivo: String? = null, alSeparar: (() -> Unit)?) = compose.setContent {
+        AvoqadoTheme { SplitPaymentSheet(totalCents = 24750, items = listOf(CartItem(type = CartItemType.CustomAmount, name = "Cuenta Mesa 4", unitPrice = 24750)),
+            porProductoApagado = motivo, onPorProducto = alSeparar, onDismiss = {}, onConfirm = { tocados += "cobrar" }) }
+    }
+    private fun elegirPorProducto() {
+        compose.onNodeWithText("Por producto").assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+    }
+
+    @Test fun `en una mesa, «Por producto» del cobro lleva a separar la cuenta`() {
+        dividirEnElCobro { tocados += "separar" }
+        elegirPorProducto()
+        assertEquals(listOf("separar"), tocados)
+        noSeLee("Cuenta Mesa 4")
+    }
+
+    @Test fun `en una mesa que ya no se puede separar va en gris y dice por qué`() {
+        dividirEnElCobro("Esta cuenta ya tiene un cobro registrado: ya no se puede separar.") { tocados += "separar" }
+        seLee("Esta cuenta ya tiene un cobro registrado: ya no se puede separar.")
+        compose.onNodeWithText("Por producto").assertIsNotEnabled()
+        compose.onNodeWithText("Partes iguales").assertIsEnabled()
+    }
+
+    @Test fun `en Cobrar, «Por producto» sigue eligiendo de su lista`() {
+        dividirEnElCobro(alSeparar = null)
+        elegirPorProducto()
+        seLee("Selecciona productos")
+        seLee("Cuenta Mesa 4 x1")
     }
 }

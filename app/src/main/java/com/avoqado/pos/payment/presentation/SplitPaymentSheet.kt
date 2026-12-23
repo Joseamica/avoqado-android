@@ -83,6 +83,8 @@ fun SplitPaymentSheet(
     allowByProduct: Boolean = true,
     /** D10: «Por producto» se ve pero en gris, con esta razón (null = se puede). Apagado se ve y se explica. */
     porProductoApagado: String? = null,
+    /** hz:14c40593:D4 (H46): en Mesas «Por producto» es separar la cuenta, y eso es de su hoja. null = se elige aquí, de [items] (Cobrar). */
+    onPorProducto: (() -> Unit)? = null,
     /** hz:08ce1314:D1: ya se cobró una de «Partes iguales» y faltan estas personas: la hoja abre ahí. null = cuenta sin empezar a dividir. */
     personasQueFaltan: Int? = null,
     onDismiss: () -> Unit,
@@ -141,7 +143,7 @@ fun SplitPaymentSheet(
                         title = "Por producto",
                         description = porProductoApagado ?: "Selecciona los productos para este pago",
                         enabled = porProductoApagado == null,
-                        onClick = { selectedOption = SplitType.BY_PRODUCT },
+                        onClick = onPorProducto ?: { selectedOption = SplitType.BY_PRODUCT },
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 }

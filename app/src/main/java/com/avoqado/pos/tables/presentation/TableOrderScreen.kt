@@ -1290,13 +1290,15 @@ fun TableOrderScreen(
     if (showSplitImporte) {
         com.avoqado.pos.payment.presentation.SplitPaymentSheet(
             totalCents = paymentSeedCents,
-            items = listOf(
-                com.avoqado.pos.pos.data.model.CartItem(
-                    type = com.avoqado.pos.pos.data.model.CartItemType.CustomAmount,
-                    name = "Cuenta $nombreDeLaCuenta",
-                    unitPrice = paymentSeedCents,
-                ),
-            ),
+            // hz:14c40593:D4 (H46): en Mesas hay un solo «Por producto»: separar la cuenta, que se cobra aparte.
+            items = emptyList(),
+            porProductoApagado = YA_TIENE_UN_COBRO.takeIf {
+                cobroDeLaMesa.yaCobroUnaParte(viewModel.tableSession.current()?.idsDeLaOrden.orEmpty(), paymentSeedCents)
+            } ?: separarEnGris,
+            onPorProducto = {
+                cerrarCobro()
+                showSplitCheckDialog = true
+            },
             // La sesión VIVA: `session` es la foto de cuando se abrió la pantalla, aún con el id local de una cuenta recién abierta.
             personasQueFaltan = cobroDeLaMesa.personasQueFaltan(viewModel.tableSession.current()?.idsDeLaOrden.orEmpty(), paymentSeedCents),
             // D61: cerrar «Dividir importe» sin elegir es salir del cobro: la mesa regresa a ORDERING (antes se quedaba en PAYING).
