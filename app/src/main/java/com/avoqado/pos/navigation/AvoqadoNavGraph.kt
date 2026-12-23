@@ -421,7 +421,13 @@ private fun MainScaffold(
     // Los avisos con dinero que se abren solos esperan con la caja tapada y mientras el arranque decide (hz:5e806e4b, hz:d1835da2:D1).
     val avisosEsperan by com.avoqado.pos.bloqueo.PantallaDelPos.avisosEsperan.collectAsState()
 
-    fun navigateToTab(tab: MainTab) = navController.irAPestana(tab.route)
+    var ultimaPestana by remember { mutableStateOf(startTab) }
+    // Se anota al IR, no sólo al llegar: volver a una pestaña puede restaurar encima una pantalla que no es pestaña (la cita que
+    // se abrió desde «Calendario») y la barra se quedaba marcando la anterior.
+    fun navigateToTab(tab: MainTab) {
+        ultimaPestana = tab
+        navController.irAPestana(tab.route)
+    }
 
     // D3 (Codex final #2): tras guardar el papel del aparato se va a SU pestaña de inicio, también si la llave no cambió
     // (sólo otra área, o el mismo papel). Se consume una vez: girar la pantalla no vuelve a moverla.
@@ -570,7 +576,6 @@ private fun MainScaffold(
     val pestanaDeLaRuta = graphVisibleTabs.firstOrNull { tab ->
         currentDestination?.hierarchy?.any { it.route == tab.route } == true
     }
-    var ultimaPestana by remember { mutableStateOf(startTab) }
     LaunchedEffect(pestanaDeLaRuta) { if (pestanaDeLaRuta != null) ultimaPestana = pestanaDeLaRuta }
     val pestanaMarcada = PestanaDeLaBarra.marcada(pestanaDeLaRuta, ultimaPestana, graphVisibleTabs, startTab)
     // «Ver» del banner de «Pedidos en línea»: debe abrir la bandeja desde CUALQUIER pantalla. Aquí (siempre compuesto) se lleva
