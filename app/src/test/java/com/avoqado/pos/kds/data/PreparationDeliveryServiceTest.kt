@@ -799,6 +799,27 @@ class PreparationDeliveryServiceTest {
             assertEquals("DONE", f.job().paperState); assertNull(f.service.notice.value)
         } finally { f.service.stop() }
     }
+    // hz:fb02e3e1:D8 (auditoría r2 #1): el «sí» del SERVIDOR cae mientras la caja le avisa a los demás aparatos (uno apagado tarda 1 s). La
+    // cocina todavía no sabe que se confirmó: se le dice antes de decidir la hoja, o salía un «LIBERAR» de algo que ya está en su pantalla.
+    @Test fun `P1 un ACK que cae durante los envios por WiFi se le dice a la pantalla antes de decidir la hoja`() = runTest {
+        suspend fun hojas(laPantallaContesta: Boolean): Int {
+            val f = fixture(backgroundScope, screensFromServer = setOf("s"))
+            var hojas = 0; val fases = mutableListOf<String>()
+            coEvery { f.printer.reintentar(any(), any(), any()) } coAnswers { hojas++; EstadoDeComanda.Salio }
+            f.contesta { aviso ->
+                fases += aviso.phase; acked(f)
+                if (laPantallaContesta) aviso.recibido(ensena = if (aviso.phase == "ACKED") listOf("s") else emptyList()) else null
+            }
+            try {
+                f.service.start("v1"); runCurrent()
+                assertEquals(listOf("ACTION", "ACKED"), fases.distinct())
+                assertEquals("DONE", f.job().paperState); assertNull(f.service.notice.value)
+                return hojas
+            } finally { f.service.stop() }
+        }
+        assertEquals("ya la enseña", 0, hojas(laPantallaContesta = true))
+        assertEquals("nadie la enseña: la hoja de respaldo sale, una vez", 1, hojas(laPantallaContesta = false))
+    }
     @Test fun `D16 un REJECT que cae durante los envios por WiFi se cancela en la siguiente pasada sin esperar al reloj`() = runTest {
         val f = fixture(backgroundScope, screensFromServer = setOf("s")); withoutPrinter(f)
         // Tras la lectura de la pasada (todavía PENDING) llega el REJECT, antes de que la tarea se inscriba.

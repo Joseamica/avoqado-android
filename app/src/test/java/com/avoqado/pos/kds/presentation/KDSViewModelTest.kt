@@ -2281,6 +2281,15 @@ class KDSViewModelTest {
             // Ya no hay nada pendiente a la vista: un avance más no cuesta otra lectura.
             porWifi.emit("v1"); advanceTimeBy(1_500)
             assertEquals(1, lecturas)
+            // Una lectura lenta en curso no detiene a quien avisa: los avisos son también los del repintado y «Servicio y entregas».
+            pendientes = true; porWifi.emit("v1"); advanceTimeBy(300)
+            val lenta = CompletableDeferred<Unit>()
+            coEvery { repo.fetchBoardPage(any(), any(), any(), any()) } coAnswers { lenta.await(); Result.success(KDSRepository.BoardPage(emptyList())) }
+            var avisados = 0
+            launch { repeat(10) { porWifi.emit("v1"); avisados++; delay(1_200) } }
+            advanceTimeBy(15_000)
+            assertEquals(10, avisados)
+            lenta.complete(Unit); runCurrent()
         }
     }
 

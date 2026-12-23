@@ -156,6 +156,21 @@ class AvanceDeProductoNoCargadoRoomTest {
         assertEquals(PreparationCounts(PENDING = 1), vista.preparation); assertEquals(1, vista.preparationRevision)
     }
 
+    // hz:fb02e3e1:D8 (auditoría r2 #1): MESERO libera en la caja y la cocina lee el SERVIDOR antes de que le llegue el aviso por el WiFi. Ya
+    // tiene lo más nuevo: lo da por recibido, sin «Un avance de otro aparato no coincide», pero no dice que lo enseña hasta que venga confirmado.
+    @Test fun `P1 un avance sin confirmar que el SERVIDOR ya paso se da por recibido y no cambia nada`() = runBlocking {
+        prende()
+        repositorio.merge(VENUE, listOf(linea(PreparationCounts(PENDING = 1), revision = 1)), acceptBaseline = true)
+        assertEquals(0, persistencia.receive(libera))
+        assertEquals("ACTION", faseGuardada("a")); assertFalse(persistencia.aplicado(libera))
+        // Al final se confirma, o el SERVIDOR lo rechaza porque otro ganó: en los dos casos se queda lo del SERVIDOR.
+        assertEquals(0, persistencia.receive(libera.copy(phase = "ACKED"))); assertTrue(persistencia.aplicado(libera.copy(phase = "ACKED")))
+        val otra = avance("c", PreparationAction.RELEASE, 0, PreparationCounts(HELD = 1))
+        assertEquals(0, persistencia.receive(otra)); assertEquals(0, persistencia.receive(otra.copy(phase = "REJECTED")))
+        val vista = repositorio.merge(VENUE, listOf(linea(PreparationCounts(PENDING = 1), revision = 1))).single()
+        assertEquals(PreparationCounts(PENDING = 1), vista.preparation); assertEquals(1, vista.preparationRevision)
+    }
+
     @Test fun `un avance que choca con lo cargado sigue siendo un error y no deja recibo`() = runBlocking {
         prende()
         // Aquí el producto sigue RETENIDO y quien avisa lo creía pendiente en esa misma revisión: eso sí es un desacuerdo.
