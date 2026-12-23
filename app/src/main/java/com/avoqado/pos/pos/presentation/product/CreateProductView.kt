@@ -43,6 +43,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -56,6 +57,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.avoqado.pos.articles.presentation.products.avisoDeImporte
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.pos.data.ProductsRepository
 import com.avoqado.pos.pos.data.model.CreateProductRequest
@@ -118,6 +120,11 @@ fun CreateProductView(
 
     // Guardando no sale: el alta llegaría sin pantalla que la agregue a la venta (hz:310453f8:D5).
     BackHandler { if (!isSaving) onDismiss() }
+    // Y tampoco por las pestañas ni las franjas de arriba (hz:94a235df:D3).
+    DisposableEffect(isSaving) {
+        com.avoqado.pos.bloqueo.PantallaDelPos.guardandoAlta.value = isSaving
+        onDispose { com.avoqado.pos.bloqueo.PantallaDelPos.guardandoAlta.value = false }
+    }
 
     // Fetch menu categories on appear
     LaunchedEffect(Unit) {
@@ -154,12 +161,13 @@ fun CreateProductView(
                         .size(36.dp)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.surfaceVariant)
-                        .clickable(onClick = onDismiss),
+                        .clickable(enabled = !isSaving, onClick = onDismiss),   // como «Atrás» (hz:310453f8:D11)
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         Icons.Filled.Close,
                         contentDescription = "Cerrar",
+                        tint = LocalContentColor.current.copy(alpha = if (isSaving) 0.3f else 1f),
                         modifier = Modifier.size(18.dp),
                     )
                 }
@@ -170,6 +178,10 @@ fun CreateProductView(
                     onClick = {
                         if (!puedeCrear()) {
                             createError = AccionDeArticulos.CREAR_PRODUCTO.motivo
+                            return@Button
+                        }
+                        avisoDeImporte("precio", price)?.let {
+                            createError = it
                             return@Button
                         }
                         val priceDouble = price.toDoubleOrNull() ?: return@Button

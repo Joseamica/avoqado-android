@@ -141,7 +141,6 @@ import com.avoqado.pos.settings.presentation.CustomerDisplayContent
 import com.avoqado.pos.settings.presentation.ScreenPinningContent
 import com.avoqado.pos.settings.presentation.SetupWizardScreen
 import com.avoqado.pos.settings.presentation.SupportScreen
-import com.avoqado.pos.designsystem.components.SwitchUserSheet
 import com.avoqado.pos.timeclock.presentation.TimeClockSheet
 import com.avoqado.pos.areatickets.presentation.LocalPapelDelAparato
 import com.avoqado.pos.areatickets.presentation.valorDelRecuadro
@@ -174,7 +173,6 @@ fun MoreMenuScreen(
     var showVenueSwitcher by remember { mutableStateOf(false) }
     var showTimeClock by remember { mutableStateOf(false) }
     var showSwitchUser by remember { mutableStateOf(false) }
-    var avisoAntesDeCambiarUsuario by remember { mutableStateOf<String?>(null) }
     var showArticles by remember { mutableStateOf(false) }
     // Vive en el VM de Clientes: en un teléfono girar cambia de rama tablet/teléfono y lo guardado por posición se pierde (D10).
     val clientesVm: com.avoqado.pos.customers.presentation.CustomersViewModel = hiltViewModel()
@@ -386,7 +384,7 @@ fun MoreMenuScreen(
             email = viewModel.userEmail,
             roleLabel = roleLabel,
             dense = denseMenu,
-            onSwitchUser = { avisoAntesDeCambiarUsuario = antesDeCambiarUsuario(); if (avisoAntesDeCambiarUsuario == null) showSwitchUser = true },
+            onSwitchUser = { showSwitchUser = true },
             onLogout = onLogout,
         )
 
@@ -1427,35 +1425,13 @@ fun MoreMenuScreen(
         )
     }
 
-    // hz:e218a244:D1: con un cobro parcial en «Cobrar» no se cambia de persona: quien entrara no tendría de dónde cobrar el saldo.
-    avisoAntesDeCambiarUsuario?.let { aviso ->
-        com.avoqado.pos.designsystem.components.AvoqadoDialog(
-            title = "Venta a medias",
-            description = aviso,
-            onDismiss = { avisoAntesDeCambiarUsuario = null },
-            actionButton = {
-                com.avoqado.pos.designsystem.components.PrimaryButton(
-                    text = "Entendido",
-                    onClick = { avisoAntesDeCambiarUsuario = null },
-                    fullWidth = true,
-                )
-            },
-        ) {}
-    }
-
-    // Cambiar de usuario con PIN
+    // Cambiar de usuario con PIN: los mismos frenos que en la barra de abajo.
     if (showSwitchUser) {
-        SwitchUserSheet(
-            venueId = viewModel.currentVenueId,
-            onSubmit = { pin, dedo -> viewModel.switchUser(pin, dedo) },
-            onSuccess = { result ->
-                showSwitchUser = false
-                // Si entró OTRA persona, reiniciar la navegación repinta la UI con sus permisos: quedarse en la pantalla actual
-                // dejaría lo del anterior a la vista. Con tu PROPIO PIN no se reinicia (hz:83064746:D6): borraba la venta a medias.
-                // Lo decide `AppState.refreshTabsSiCambio`, el MISMO callback del cambio de sucursal.
-                onTabsShouldRefresh()
-            },
-            onDismiss = { showSwitchUser = false },
+        CambiarUsuario(
+            motivoParaNoCambiar = antesDeCambiarUsuario,
+            onEntro = onTabsShouldRefresh,
+            onCerrar = { showSwitchUser = false },
+            viewModel = viewModel,
         )
     }
 
