@@ -575,7 +575,8 @@ private fun MainScaffold(
     val cobrandoEnCobrar = cobrandoEn(currentDestination?.route)
     // Toda pestaña se registra con ésta y no con `composable` a secas: ver `AtrasEnLasPestanas.kt`.
     fun NavGraphBuilder.pestana(tab: MainTab, contenido: @Composable () -> Unit) {
-        pestana(navController, tab.route, cobrando = { cobrandoEn(tab.route) }, contenido = contenido)
+        // «Atrás» va a la de inicio anotándola, como tocarla: si encima hay una mesa, la barra ya no se queda en «Cobrar» (hz:94a235df:D6).
+        pestana(navController, tab.route, cobrando = { cobrandoEn(tab.route) }, volver = { navigateToTab(startTab) }, contenido = contenido)
     }
     var carritoVivo by remember { mutableStateOf<com.avoqado.pos.pos.presentation.cart.CartViewModel?>(null) }
     // hz:e218a244:D1 (Codex r2 #1): esta pantalla se va (otro modo, otra terminal, otra persona): su carrito ya no es el de «Cobrar».
