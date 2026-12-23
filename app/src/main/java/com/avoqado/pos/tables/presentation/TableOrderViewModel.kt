@@ -1013,7 +1013,8 @@ class TableOrderViewModel @Inject constructor(
             mensaje.length > AVISO_LARGO_LETRAS -> AVISO_DE_DESCUENTOS_QUITADOS_MS
             else -> 2_200L
         }
-        const val AVISO_LARGO_LETRAS = 80
+        /** 70: «La cuenta cambió mientras se autorizaba. Revísala y pide el PIN otra vez.» tiene 73 y en 2.2 s no se leía (hz:1c2e2347:D7). */
+        const val AVISO_LARGO_LETRAS = 70
         const val AVISO_DE_COMANDA_MS = 60_000L
 
         /**
