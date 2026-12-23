@@ -359,7 +359,7 @@ class CobrarMesaAjenaConPinEnPantallaTest {
         val alcance = rememberCoroutineScope()
         fun abrirElCobro() { alcance.launch { if (!vm.avisarSinLiberar()) entro += "pantalla $esta" } }
         Button(onClick = { cobrarLaMesa(vm) { abrirElCobro() } }) { Text("Cobrar") }
-        Button(onClick = { alcance.launch { vm.avisarSinLiberar(paraDividir = true) } }) { Text("Partes iguales") }
+        Button(onClick = { cobrarLaMesa(vm) { alcance.launch { if (!vm.avisarSinLiberar(paraDividir = true)) entro += "partes iguales" } } }) { Text("Partes iguales") }
         SigueElCobro(vm, abrirElCobro = { abrirElCobro() }, partesIguales = { entro += "partes iguales" })
     }
 
@@ -416,6 +416,27 @@ class CobrarMesaAjenaConPinEnPantallaTest {
         rule.runOnIdle { gerente.complete(true) }
         rule.waitForIdle()
         assertEquals("con el PIN entra, sin repetir la ventana", listOf("pantalla 1"), entro)
+    }
+
+    @Test fun `«Partes iguales» de la ventana de dividir en la mesa propia - divide como siempre, sin teclado`() {
+        mesa.propiedad.value = AJENA.copy(staffId = "ana")
+        abrir()
+        toca("Partes iguales")
+        assertEquals(0 to listOf("partes iguales"), mesa.teclados.size to entro.toList())
+    }
+
+    /** Se abre «Dividir» en la mesa propia y, con esa ventana (o «Acciones») abierta, la cuenta pasa a otro mesero. */
+    @Test fun `«Partes iguales» de la ventana de dividir cuando la mesa ya es de otro - pide PIN, no divide`() {
+        mesa.propiedad.value = AJENA.copy(staffId = "ana")
+        abrir()
+        rule.runOnIdle { mesa.propiedad.value = AJENA }
+        val gerente = CompletableDeferred<Boolean>()
+        mesa.gerente = { gerente.await() }
+        toca("Partes iguales")
+        assertEquals("el teclado, no la división", 1 to emptyList<String>(), mesa.teclados.size to entro.toList())
+        rule.runOnIdle { gerente.complete(true) }
+        rule.waitForIdle()
+        assertEquals("con el PIN se abre el cobro normal: desde ahí se divide", listOf("pantalla 1"), entro)
     }
 
     @Test fun `la ventana de lo retenido abierta desde «Partes iguales» - en la mesa propia divide como siempre, sin teclado`() {

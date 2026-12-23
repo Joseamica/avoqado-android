@@ -1512,7 +1512,7 @@ fun TableOrderScreen(
             onPorArticulo = { showSplitModes = false; showSplitCheckDialog = true },
             onPartesIguales = {
                 showSplitModes = false
-                firePartesIguales()
+                cobrarLaMesa(viewModel) { firePartesIguales() } // con esta ventana abierta la mesa pudo pasar a otro mesero
             },
         )
     }
@@ -1535,7 +1535,7 @@ fun TableOrderScreen(
         val cargoEnCurso by viewModel.botonEnCurso.collectAsState()
         val cargosQuitados by viewModel.botonesQuitados.collectAsState()
         ServiceChargesDialog(
-            enCurso = cargoEnCurso?.removeSuffix(":${active.orderId}"), // el de otra cuenta que se relee no es «Aplicando…» aquí
+            enCurso = cargoEnCurso?.removeSuffix(":${active.alDia(activa).orderId}"), // el de otra cuenta que se relee no es «Aplicando…» aquí
             quitados = cargosQuitados,
             options = serviceChargeOptions,
             applied = check?.serviceCharges ?: emptyList(),

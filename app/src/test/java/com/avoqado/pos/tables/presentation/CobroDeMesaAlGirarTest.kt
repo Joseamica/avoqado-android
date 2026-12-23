@@ -222,6 +222,10 @@ class CobroDeMesaAlGirarTest {
         assertTrue("«Cobrar» se salta el PIN de la mesa de otro mesero",
             codigo.contains("fun firePagar() = cobrarLaMesa(viewModel) { abrirElCobro() }"))
         assertEquals("teléfono y tableta", 2, Regex.fromLiteral("onPagar = { firePagar() }").findAll(codigo).count())
+        assertTrue("«Partes iguales» de la ventana de dividir se salta el PIN de la mesa de otro mesero",
+            codigo.contains("onPartesIguales = { showSplitModes = false cobrarLaMesa(viewModel) { firePartesIguales() } }"))
+        assertEquals("su definición, su botón y `SigueElCobro`: otra puerta tiene que revisar de quién es la mesa", 3,
+            Regex.fromLiteral("firePartesIguales()").findAll(codigo).count())
         assertEquals("sin ella el PIN no abre el cobro; dos lo abrirían dos veces", 1,
             Regex("""(?<!fun )SigueElCobro\(""").findAll(codigo).count())
     }
@@ -231,7 +235,8 @@ class CobroDeMesaAlGirarTest {
         val codigo = sinComentarios(leerFuente(PANTALLA)).replace(Regex("""\s+"""), " ")
         for ((llamada, veces) in listOf("onCompWhole = { showWholeCortesia = viewModel.renglonesALaVista() }" to 2, "viewModel.compWholeCheck(reason, vistos)" to 1,
             "onCobrosServicio = { viewModel.loadServiceCharges(); showServiceCharges = true }" to 2, "onApply = { id -> viewModel.applyServiceCharge(id);" to 1,
-            "enCurso = cargoEnCurso?.removeSuffix(\":\${active.orderId}\")" to 1)) {
+            // La cuenta de AHORA: abierta sin internet cambia de id con la pantalla abierta, y la marca lleva el nuevo.
+            "enCurso = cargoEnCurso?.removeSuffix(\":\${active.alDia(activa).orderId}\")" to 1)) {
             assertEquals(llamada, veces, Regex.fromLiteral(llamada).findAll(codigo).count())
         }
     }
