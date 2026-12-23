@@ -194,6 +194,8 @@ data class PaymentCompletion(
     val saldoConfirmado: Boolean? = null,
     /** hz:08ce1314:D1: cuántas personas faltan tras cobrar una de «Partes iguales»; null = se cobró de otra forma o ya no se debe nada. */
     val personasQueFaltan: Int? = null,
+    /** hz:fb02e3e1:D6: este cobro mandó a cocina todo lo del carrito, no sólo lo pagado: lo que quede no se manda otra vez. */
+    val comandaMandada: Boolean = false,
 )
 
 const val LOCAL_PRINTER_UNAVAILABLE = "__LOCAL_PRINTER_UNAVAILABLE__"
@@ -2372,6 +2374,9 @@ class PaymentFlowViewModel @Inject constructor(
      * SERVIDOR manda también en el pago completo del resto: otra caja o la terminal pudieron cambiar la venta entre partes.
      */
     private var continuaVentaPartida = false
+
+    /** hz:fb02e3e1:D6: este cobro ya mandó su comanda, con todo el carrito. Ver [PaymentCompletion.comandaMandada]. */
+    private var comandaMandada = false
 
     /**
      * 🔴 hz:bdd815fd:D5: la orden y lo que le faltaba según la pantalla que abrió ESTE cobro ([startPaymentFlow], `saldoLeidoDeLaCuenta`).
@@ -5255,6 +5260,7 @@ class PaymentFlowViewModel @Inject constructor(
         createdOrderId = null
         createdOrderNumber = null
         externalIdDeLaVenta = null
+        comandaMandada = false
         // Una venta nueva no hereda la cancelación de la anterior: ni su observación, ni su aviso,
         // ni su salida. El aviso de «no se pudo guardar» describía la venta pasada y reaparecía
         // encima de ésta.
@@ -9984,7 +9990,10 @@ class PaymentFlowViewModel @Inject constructor(
         val papelDelCliente = kotlinx.coroutines.Job()
         if (maquinaDelTicket == null) {
             if (cuentaQueSeLiquida != null) despacharComandaDeLaCuenta(cuentaQueSeLiquida, servidorLaTiene, negocioDeLaComanda, venta, papelDelCliente)
-            else if (conComanda) despacharComanda(cart, servidorLaTiene, origenDelFolio, ordenDeLaComanda, folioDeLaComanda, negocioDeLaComanda, venta, esAbono, papelDelCliente)
+            else if (conComanda) {
+                comandaMandada = true
+                despacharComanda(cart, servidorLaTiene, origenDelFolio, ordenDeLaComanda, folioDeLaComanda, negocioDeLaComanda, venta, esAbono, papelDelCliente)
+            }
         }
 
         viewModelScope.launch {
@@ -10099,7 +10108,10 @@ class PaymentFlowViewModel @Inject constructor(
         )
     }
 
-    /** Arma las líneas de la comanda automática post-cobro y la manda ([mandarACocina]). Sólo productos: un importe libre no va a cocina. */
+    /**
+     * Arma las líneas de la comanda automática post-cobro y la manda ([mandarACocina]). Sólo productos: un importe libre no va a cocina. Ni lo
+     * que ya se mandó con una parte anterior de esta venta (hz:fb02e3e1:D6).
+     */
     private fun despacharComanda(
         cart: CartState,
         servidorLaTiene: Boolean,
@@ -10115,8 +10127,8 @@ class PaymentFlowViewModel @Inject constructor(
         despuesDe: kotlinx.coroutines.Job,
     ) {
         val realItems = cart.items.filter {
-            it.type is CartItemType.ProductItem && !it.locked
-        }
+            it.type is CartItemType.ProductItem && !it.locked && it.quantity > it.piezasEnCocina
+        }.map { it.copy(quantity = it.quantity - it.piezasEnCocina) }
         if (realItems.isEmpty()) return
         val pedidos = com.avoqado.pos.payment.domain.buildCounterCoursePedidos(realItems) ?: pedidoSinTiempos(
             realItems.map { item ->
@@ -10604,6 +10616,7 @@ class PaymentFlowViewModel @Inject constructor(
             saldoDelServidor = serverRemainingBalanceCents != null,
             cambiosDePrecio = cambiosDeEstaVenta,
             descuentoDeCuentaCongelado = cart.descuentoDeCuentaCongelado,
+            comandaMandada = comandaMandada,
         )
     }
 

@@ -3,6 +3,11 @@
 ## [Unreleased]
 
 ### Fixed
+- **Dividir una venta «Por producto» ya no manda dos veces lo mismo a la cocina (ANDROID y WINDOWS, hz:fb02e3e1:D6).** La comanda sale completa
+  con el primer cobro; el siguiente la repetía con lo que quedaba. Una venta nueva con el mismo producto sí saca la suya. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
+- **Al liberar un tiempo, «Reimprimir» ya no repite la hoja que sí salió (ANDROID y WINDOWS, hz:fb02e3e1:D5).** Si a otra estación le faltó la suya,
+  sólo se vuelve a mandar esa, y el aviso dice cuál falta. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Pantalla de cocina sin internet: se quita la barra de abajo que tapaba botones (ANDROID y WINDOWS, hz:f9598584:D4).** La franja de arriba ya dice
   «Sin conexión»; los demás avisos siguen. En la caja el texto queda «Sin conexión: se usa lo último que se guardó en este aparato.». iOS: ficha en
   `docs/proyectos/ios-por-hacer.md`.

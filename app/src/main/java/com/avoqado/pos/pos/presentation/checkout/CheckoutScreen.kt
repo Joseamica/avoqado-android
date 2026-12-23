@@ -2559,6 +2559,7 @@ fun CheckoutScreen(
                         descuentoDeCuentaCongelado = completion.descuentoDeCuentaCongelado,
                         saldoDelServidor = completion.saldoDelServidor,
                         personasQueFaltan = completion.personasQueFaltan,
+                        comandaMandada = completion.comandaMandada,
                     )
                     if (!cobro.aplicadoAlCarritoActual) return@PaymentFlowScreen
                     when (cobro.rama) {

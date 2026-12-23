@@ -123,6 +123,11 @@ data class CartItem(
      * más nueva (ajuste del controlador, 17-oct).
      */
     val catalogAt: String? = null,
+    /**
+     * hz:fb02e3e1:D6: cuántas de estas piezas ya se mandaron a cocina con una parte anterior de la venta («Por producto»: el primer cobro
+     * manda la comanda completa). Vive en el renglón y no en la venta: así no puede callar la comanda de la siguiente.
+     */
+    val piezasEnCocina: Int = 0,
 ) {
     val modifiersPrice: Int
         get() = selectedModifiers.sumOf { it.priceInCents } * quantity
