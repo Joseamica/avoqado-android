@@ -210,9 +210,9 @@ fun TablesScreen(
         layout.cuentasSinMesa.map { it.first }.filter { it.claveDeSeleccion() in selectedIds }
     // Arreglo #8: el contador «N/M ocupadas» es de las mesas del plano; las fichas no cuentan.
     val mesasDelPlano = tables.filterNot { it.isTabSlot }
-    var showAbrirCuenta by remember { mutableStateOf(false) }
-    // Codex r5 #4: «+ Abrir cuenta» sólo con el permiso de abrir mesa (`tables:update`); sin él, no se ofrece.
-    val abrirCuenta: (() -> Unit)? = if (viewModel.puedeAbrirCuenta) ({ viewModel.selectTable(null); showAbrirCuenta = true }) else null
+    // Codex r5 #4 y permisos 4e-5: «+ Abrir cuenta» con el permiso de abrir mesa (`tables:update`) o con «PIN de gerente»; si no, no se ofrece.
+    val muestraAbrirCuenta by viewModel.muestraAbrirCuenta.collectAsState()
+    val abrirCuenta: (() -> Unit)? = if (muestraAbrirCuenta) viewModel::empezarAbrirCuenta else null
     // Codex r5 (antes de unir): lo que el diálogo de Unir o Anular muestra y confirma se guarda al abrirlo; un acuse que cambia el id de
     // una cuenta mientras tanto ya no la saca del diálogo (el ViewModel actúa con su id de ahora).
     // r7: TODO lo seleccionado (mesas del plano y fichas) con la cuenta que se eligió; el ViewModel revisa, justo antes de cada petición, que
@@ -583,19 +583,7 @@ fun TablesScreen(
         }
     }
 
-    if (showAbrirCuenta) {
-        AvoqadoModalBottomSheet(
-            // Como la hoja de una mesa libre: cerrarla abandona la apertura que todavía no se comprometió.
-            onDismissRequest = { showAbrirCuenta = false; viewModel.selectTable(null) },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        ) {
-            com.avoqado.pos.designsystem.components.ImmersiveWindow()
-            val actionState by viewModel.actionState.collectAsState()
-            AbrirCuentaSheet(actionState = actionState, onAbrir = { nombre, comensales ->
-                viewModel.abrirCuenta(nombre, comensales) { showAbrirCuenta = false; onOpenTableOrder() }
-            })
-        }
-    }
+    VentanaAbrirCuenta(viewModel, onAbierta = onOpenTableOrder)
 
     if (showUnplaced && hayQueAcomodar) {
         UnplacedTablesSheet(
@@ -743,7 +731,7 @@ private fun TablesHeader(
     onAcciones: () -> Unit,
     onListo: () -> Unit,
     onRefresh: () -> Unit,
-    /** Null: sin `tables:update` no se ofrece (Codex r5 #4). */
+    /** Null: no se ofrece ([TablesViewModel.muestraAbrirCuenta]). */
     onAbrirCuenta: (() -> Unit)?,
 ) {
     Row(

@@ -2,10 +2,15 @@ package com.avoqado.pos.tables.presentation
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.avoqado.pos.cashdrawer.data.codigoDeNegocio
 import com.avoqado.pos.core.data.lan.Apertura
 import com.avoqado.pos.core.data.lan.LeaseOutcome
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.network.ManagerOverrideCoordinator
 import com.avoqado.pos.core.data.network.sinConfirmarTrasAutorizar
+import com.avoqado.pos.core.domain.PinAtado
+import com.avoqado.pos.core.domain.pinAtado
+import com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea
 import com.avoqado.pos.printing.data.PrinterService
 import com.avoqado.pos.printing.data.model.PrinterRole
 import com.avoqado.pos.printing.data.model.ReceiptData
@@ -17,9 +22,12 @@ import com.avoqado.pos.tables.data.TableSession
 import com.avoqado.pos.tables.data.TablesVersionPoller
 import com.avoqado.pos.tables.domain.FloorLayout
 import com.avoqado.pos.tables.domain.FloorLayoutBuilder
+import com.avoqado.pos.tables.domain.LlavesDeMesa
+import com.avoqado.pos.tables.domain.TextosDeMesaConPin
 import com.avoqado.pos.tables.domain.etiqueta
 import com.avoqado.pos.tables.domain.mesaSeleccionada
 import com.avoqado.pos.tables.domain.etiquetaDeMesa
+import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -31,9 +39,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.UUID
 import javax.inject.Inject
 import kotlin.math.round
 
@@ -50,6 +60,13 @@ sealed interface TableActionState {
         val message: String get() = "$quien está atendiendo esta mesa en otro dispositivo"
     }
 }
+
+/**
+ * Permisos 4e-5 (hz:1c2e2347:D7): la cuenta con nombre que se está abriendo. Su [localOrderId] nace con la hoja: lo comparten el PIN del
+ * gerente, las fichas que se prueben y el `OPEN_TABLE`. [autorizacion] es el token de ese PIN (`null` = quien opera tiene el permiso) y
+ * [sello], la sesión que lo pidió.
+ */
+class CuentaConNombre(val nombre: String, val localOrderId: String, val autorizacion: String?, val sello: Long)
 
 /**
  * TABLE_SERVICE (PRO) — floor plan + table lifecycle. Opening a table (or
@@ -85,6 +102,9 @@ class TablesViewModel @Inject constructor(
     private val efectivoEnColaDeCobros: com.avoqado.pos.payment.data.CashPaymentRepository? = null,
     /** D62: los borradores, para reconocer el id local con que nació una cuenta (su abono pudo guardarse con él). */
     private val draftStore: com.avoqado.pos.tables.data.TableRoundDraftStore? = null,
+    /** Los dos, el PIN de gerente en «+ Abrir cuenta» (permisos 4e-5): sin ellos (pruebas viejas) está apagado. */
+    ajustes: TpvSettingsRepository? = null,
+    coordinador: ManagerOverrideCoordinator? = null,
 ) : ViewModel() {
 
     /** D62: dónde se lee el borrador al revisar las cuentas que se unen (las pruebas lo corren en su propio hilo). */
@@ -435,7 +455,7 @@ class TablesViewModel @Inject constructor(
      */
     fun openTableAndStartOrdering(table: DiningTable, covers: Int,
         /** Cuenta con nombre: la ficha se abre SIEMPRE por la cola (Arreglo #1), con este nombre y como visita nueva. */
-        nombreDeCuenta: String? = null,
+        cuentaNueva: CuentaConNombre? = null,
         /** Cuenta con nombre (Arreglo #2): si el Hub dice que otra caja tiene la ficha, en vez del aviso se prueba la siguiente. */
         siOcupada: (() -> Unit)? = null,
         onReady: () -> Unit,
@@ -448,7 +468,7 @@ class TablesViewModel @Inject constructor(
         // Codex código r2 H3: el valor solo no basta (null → otra cuenta → null vuelve a ser «igual»); también cuántas veces se entró.
         val entradas = tableSession.entradasActuales()
         val apertura = ++aperturaGeneration
-        fun vigente(expected: TableSession.Active?) = apertura == aperturaGeneration && venueId == vId &&
+        fun vigente(expected: TableSession.Active?) = apertura == aperturaGeneration && venueId == vId && !entroOtraSesion(cuentaNueva) &&
             tableSession.contextoActual() == sessionEpoch && tableSession.entradasActuales() == entradas && tableSession.current() == expected
         fun vigenteAbierta(expected: TableSession.Active): Boolean {
             val current = tableSession.current() ?: return false
@@ -507,7 +527,7 @@ class TablesViewModel @Inject constructor(
                 // detrás de él (en línea, el SERVIDOR la metería en la cuenta anterior mientras ésta no suba), como visita nueva.
                 // Cuenta con nombre (Arreglo #1): una ficha va SIEMPRE por la cola como visita nueva —una sola identidad por toque; con red la
                 // cola manda al instante y su huella cubre la respuesta perdida—; si otra caja ya la ocupó, el SERVIDOR la abre junto a la otra.
-                val visitaNueva = nombreDeCuenta != null || repository.abrirComoVisitaNueva(vId, table.id)
+                val visitaNueva = cuentaNueva != null || repository.abrirComoVisitaNueva(vId, table.id)
                 (if (visitaNueva) Result.failure(DetrasDeLaCuentaSoltada())
                 else mutar { repository.openTable(vId, table.id, covers) }).fold(
                     onSuccess = { order ->
@@ -541,7 +561,7 @@ class TablesViewModel @Inject constructor(
                         if (isNetworkError(e) && !e.sinConfirmarTrasAutorizar()) {
                             var aperturaLocal: TableSession.Active? = null
                             try {
-                                val opened = openTableOffline(vId, table, covers, original, sessionEpoch, entradas, visitaNueva, nombreDeCuenta,
+                                val opened = openTableOffline(vId, table, covers, original, sessionEpoch, entradas, visitaNueva, cuentaNueva,
                                     onActivated = { aperturaLocal = it; soltarTicket() }, sigueOriginal = { vigente(original) },
                                     alComprometer = { enCurso.comprometida = true })
                                 if (opened == null || !vigenteAbierta(opened)) { desistir(); return@launch }
@@ -570,9 +590,10 @@ class TablesViewModel @Inject constructor(
 
     /** Apertura provisional sin red (el server la confirma en el replay). */
     private suspend fun openTableOffline(vId: String, table: DiningTable, covers: Int,
-        original: TableSession.Active?, sessionEpoch: Long, entradas: Long, visitaNueva: Boolean, nombreDeCuenta: String?,
+        original: TableSession.Active?, sessionEpoch: Long, entradas: Long, visitaNueva: Boolean, cuentaNueva: CuentaConNombre?,
         onActivated: (TableSession.Active) -> Unit, sigueOriginal: () -> Boolean, alComprometer: () -> Unit): TableSession.Active? {
-        val localOrderId = java.util.UUID.randomUUID().toString()
+        val localOrderId = cuentaNueva?.localOrderId ?: UUID.randomUUID().toString()
+        val nombreDeCuenta = cuentaNueva?.nombre
         // 🔴 La caja abierta AHORA va en el `OPEN_TABLE` (efectivo sin red en el turno correcto, Codex r4 #1): la cuenta nace en
         // el turno de esa caja aunque suba tarde. Leerla no puede impedir abrir la mesa: si falla, sale sin caja, como hoy.
         val caja = try {
@@ -618,16 +639,21 @@ class TablesViewModel @Inject constructor(
                     put("folioLocal", kotlinx.serialization.json.JsonPrimitive(folio))
                     mesero?.let { put("meseroNombre", kotlinx.serialization.json.JsonPrimitive(it)) }
                 }
+                // Permisos 4e-5: el PIN del gerente viaja dentro; el SERVIDOR lo gasta al abrir la cuenta, aunque suba horas después.
+                cuentaNueva?.autorizacion?.let { put("autorizacion", kotlinx.serialization.json.JsonPrimitive(it)) }
             }
         // D16 (hz:0c7658c1:D16): la fila `OPEN_TABLE` y la tarjeta del plano en UNA transacción: si la app muere a la mitad, no queda
         // ninguna (la mesa sigue libre y no hay nada en la cola) o quedan las dos. Antes eran dos escrituras y entre ellas la mesa salía
         // libre con su apertura en la cola. Si falla, no quedó nada: el `catch` de quien llama lo dice.
         mutar {
             repository.markTableOccupiedLocally(table.id, covers, vId, opened, abiertaEn) { tarjeta ->
+                // La cola sólo compara la persona: si entró otra sesión mientras se esperaba el plano, este PIN no se encola.
+                check(!entroOtraSesion(cuentaNueva)) { "Cambió la sesión. Vuelve a abrir la cuenta." }
                 syncOutbox.enqueue(vId, com.avoqado.pos.core.data.sync.SyncIntentTypes.OPEN_TABLE, payload, createdAtLocal = abiertaEn,
                     expectedActorStaffId = autor, tarjetaDelPlano = tarjeta)
             }
         }
+        cuentaNueva?.let(::quedoEnLaCola)
         // D16 r6 #1: la escritura termina aunque se cierre la pantalla (NonCancellable); si se cerró, no se activa ni se navega y quien
         // llama suelta el ticket del Hub (`desistir`): queda como r2-H3 (ocupada por esta caja; el `OPEN_TABLE` la abrirá al reproducirse).
         if (kotlinx.coroutines.currentCoroutineContext()[Job]?.isActive == false) return null
@@ -648,28 +674,91 @@ class TablesViewModel @Inject constructor(
      */
     private var abrirCuentaGen = 0L
 
-    /** «+ Abrir cuenta» sólo con `tables:update` (Codex r5 #4); sin él, el botón no sale. */
+    /** Con `tables:update` (Codex r5 #4) nunca se pide PIN; sin él, cada cuenta lleva el suyo. */
     val puedeAbrirCuenta: Boolean get() = roleManager.canUpdateTables
+
+    private val pin = pinAtado(coordinador, ajustes, secureStorage, connectivityMonitor)
+
+    /**
+     * Permisos 4e-5 (hz:1c2e2347:D7): «+ Abrir cuenta» se ofrece con el permiso o con «PIN de gerente» prendido, y aparece o se va solo
+     * cuando el dueño lo cambia. (Un cambio de permisos rehace la pantalla entera: `AppState.refreshTabs`.) Perezoso, como [layout].
+     */
+    val muestraAbrirCuenta: StateFlow<Boolean> by lazy {
+        (ajustes?.managerPinOverrideEnabled ?: MutableStateFlow(false))
+            .map { puedeAbrirCuenta || pin.prendido() }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), puedeAbrirCuenta || pin.prendido())
+    }
+
+    /** La hoja de «+ Abrir cuenta»: vive aquí para que girar la tableta con el teclado del gerente abierto no pierda lo escrito. */
+    internal val hojaDeCuenta = HojaDeCuenta()
+
+    /** El `localOrderId` de la cuenta de la hoja. Cambia al abrir la hoja otra vez y al quedar abierta la cuenta. */
+    private var idDeLaCuenta = UUID.randomUUID().toString()
+
+    /** Toca «+ Abrir cuenta»: la hoja sale en blanco y es otra cuenta, sin el PIN de la anterior. */
+    fun empezarAbrirCuenta() {
+        selectTable(null)
+        idDeLaCuenta = UUID.randomUUID().toString()
+        pin.olvidarTodo()
+        hojaDeCuenta.empezar()
+    }
+
+    /** Como la hoja de una mesa libre: cerrarla abandona la apertura que todavía no se comprometió. */
+    fun cerrarAbrirCuenta() {
+        hojaDeCuenta.abierta = false
+        selectTable(null)
+    }
+
+    /** ¿La sesión ya no es la que pidió el PIN de [cuenta]? Entonces no se encola ni se toca la pantalla. Sin PIN, como siempre: `false`. */
+    private fun entroOtraSesion(cuenta: CuentaConNombre?): Boolean = cuenta?.autorizacion != null && pin.sello() != cuenta.sello
+
+    /** Su `OPEN_TABLE` ya está en la cola: aquí, y sólo aquí, su PIN se da por usado y la hoja pasa a otra cuenta. */
+    private fun quedoEnLaCola(cuenta: CuentaConNombre) {
+        pin.olvidar(LlavesDeMesa.abrirCuenta(cuenta.localOrderId))
+        if (idDeLaCuenta == cuenta.localOrderId) idDeLaCuenta = UUID.randomUUID().toString()
+    }
 
     /**
      * «+ Abrir cuenta»: elige la ficha libre de menor número —sin cuenta viva, sin una apertura propia pendiente en la cola y que el Hub
      * no niegue (máx. [MAX_FICHAS_NEGADAS])— y la abre por el camino de abrir mesa de hoy, SIEMPRE por la cola (Arreglo #1), con el nombre.
      * Sin fichas libres: con red le pide más al SERVIDOR una vez; sin red, [SIN_FICHAS_SIN_RED] y no se encola nada (Arreglo #2). Desde
-     * el toque la hoja dice «Abriendo...» (`Working`), también mientras se espera al SERVIDOR.
+     * el toque la hoja dice «Abriendo...» (`Working`), también mientras se espera al SERVIDOR o al gerente.
+     *
+     * Permisos 4e-5 (hz:1c2e2347:D7): sin `tables:update`, antes de elegir ficha un gerente pone su PIN, atado a la cuenta de esta hoja.
+     * Si cancela, la hoja sigue con lo escrito.
      */
     fun abrirCuenta(nombre: String, comensales: Int, onReady: () -> Unit = {}) {
         val limpio = nombre.trim().take(MAX_NOMBRE_DE_CUENTA)
         val vId = venueId ?: return
         if (limpio.isEmpty() || _actionState.value is TableActionState.Working) return
-        // Codex r5 #4: el mismo permiso que abrir una mesa (`tables:update`); sin él la pantalla ni ofrece el botón.
-        if (!puedeAbrirCuenta) { _actionState.value = TableActionState.Error(SIN_PERMISO_PARA_ABRIR_CUENTA); return }
-        intentarFicha(++abrirCuentaGen, vId, limpio, comensales, onReady, negadas = emptySet())
+        // Codex r5 #4: el mismo permiso que abrir una mesa (`tables:update`). Se mira antes: `autorizar` contesta igual si el gerente canceló
+        // que si el PIN está apagado.
+        if (!puedeAbrirCuenta && !pin.prendido()) { _actionState.value = TableActionState.Error(SIN_PERMISO_PARA_ABRIR_CUENTA); return }
+        val gen = ++abrirCuentaGen
+        val id = idDeLaCuenta
+        _actionState.value = TableActionState.Working
+        viewModelScope.launch {
+            val sello = pin.sello()
+            val envio = pin.autorizar(LlavesDeMesa.abrirCuenta(id), "tables:update", puedeAbrirCuenta, TextosDeMesaConPin.abrirCuenta(limpio))
+            // Cerraron la hoja con el teclado abierto: aunque el gerente haya puesto su PIN, nadie está mirando esa cuenta.
+            if (gen != abrirCuentaGen) return@launch
+            val token = when (envio) {
+                PinAtado.Envio.SinPin -> null
+                is PinAtado.Envio.ConPin -> envio.token
+                PinAtado.Envio.SinRed -> { _actionState.value = TableActionState.Error(TextosPedidosEnLinea.PIN_SIN_RED); return@launch }
+                PinAtado.Envio.NoMandar -> { _actionState.value = TableActionState.Idle; return@launch }
+            }
+            intentarFicha(gen, vId, CuentaConNombre(limpio, id, token, sello), comensales, negadas = emptySet(), onReady = {
+                hojaDeCuenta.entregar()
+                onReady()
+            })
+        }
     }
 
-    private fun intentarFicha(gen: Long, vId: String, nombre: String, comensales: Int, onReady: () -> Unit, negadas: Set<String>) {
+    private fun intentarFicha(gen: Long, vId: String, cuenta: CuentaConNombre, comensales: Int, negadas: Set<String>, onReady: () -> Unit) {
         if (gen != abrirCuentaGen) return
         _actionState.value = TableActionState.Working
-        fun vigente() = gen == abrirCuentaGen && venueId == vId
+        fun vigente() = gen == abrirCuentaGen && venueId == vId && !entroOtraSesion(cuenta)
         viewModelScope.launch {
             var entregado = false
             try {
@@ -684,17 +773,20 @@ class TablesViewModel @Inject constructor(
                 var ficha = elegir()
                 var sinRed = connectivityMonitor?.let { !(it.isConnected.value && it.isServerReachable.value) } == true
                 if (ficha == null && !sinRed && vigente()) {
-                    val pedido = repository.ensureTabSlots(vId)
+                    val pedido = if (cuenta.autorizacion == null) repository.ensureTabSlots(vId)
+                        else repository.ensureTabSlots(vId, cuenta.autorizacion, cuenta.localOrderId, cuenta.sello)
                     if (pedido.isSuccess) { repository.refresh(vId); ficha = elegir() }
                     else if (pedido.exceptionOrNull()?.let(::isNetworkError) == true) sinRed = true
                     else if (vigente()) {
                         entregado = true
+                        val error = pedido.exceptionOrNull()!!
+                        if (elPinNoSirve(error)) pin.olvidar(LlavesDeMesa.abrirCuenta(cuenta.localOrderId)) // el siguiente toque pide otro
                         _actionState.value = TableActionState.Error(
-                            com.avoqado.pos.core.data.network.ServerErrorText.humanize(pedido.exceptionOrNull()!!, "No se pudo abrir la cuenta"))
+                            com.avoqado.pos.core.data.network.ServerErrorText.humanize(error, "No se pudo abrir la cuenta"))
                         return@launch
                     }
                 }
-                // Se cerró la hoja (o se eligió otra mesa) mientras se leía la cola o se esperaba al SERVIDOR: no se abre nada.
+                // Se cerró la hoja, se eligió otra mesa o entró otra persona mientras se leía la cola o se esperaba al SERVIDOR: no se abre nada.
                 if (!vigente()) return@launch
                 entregado = true
                 if (ficha == null) {
@@ -703,11 +795,11 @@ class TablesViewModel @Inject constructor(
                 }
                 val elegida = ficha
                 _actionState.value = TableActionState.Idle // la apertura de hoy pone su propio `Working` en el mismo instante
-                openTableAndStartOrdering(elegida, comensales, nombreDeCuenta = nombre, onReady = onReady, siOcupada = {
+                openTableAndStartOrdering(elegida, comensales, cuentaNueva = cuenta, onReady = onReady, siOcupada = {
                     when {
                         gen != abrirCuentaGen -> {}
                         negadas.size + 1 >= MAX_FICHAS_NEGADAS -> _actionState.value = TableActionState.Error(FICHAS_EN_OTRAS_CAJAS)
-                        else -> intentarFicha(gen, vId, nombre, comensales, onReady, negadas + elegida.id)
+                        else -> intentarFicha(gen, vId, cuenta, comensales, negadas + elegida.id, onReady)
                     }
                 })
             } finally {
@@ -715,6 +807,10 @@ class TablesViewModel @Inject constructor(
             }
         }
     }
+
+    /** El SERVIDOR dijo que ese PIN ya no sirve. Con `peek`, el cuerpo queda sin leer para sacar de él su texto. */
+    private fun elPinNoSirve(e: Throwable): Boolean = (e as? retrofit2.HttpException)?.response()?.errorBody()?.source()?.peek()?.readUtf8()
+        ?.let(::codigoDeNegocio) == "AUTORIZACION_NO_SIRVE"
 
     /** D8: la apertura va por la cola aunque haya red (la cuenta anterior de la mesa sigue en ella). Cuenta como fallo de red. */
     private class DetrasDeLaCuentaSoltada : java.io.IOException("La cuenta anterior de la mesa sigue en la cola")
