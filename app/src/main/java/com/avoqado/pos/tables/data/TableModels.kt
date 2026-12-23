@@ -400,12 +400,16 @@ data class SplitOrderRequest(val itemIds: List<String>)
 data class ApplyOrderCouponRequest(val couponCode: String)
 
 /** POST .../orders/:orderId/discounts body. */
+@OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
 @Serializable
 data class ApplyOrderDiscountRequest(
     val discountId: String,
     /** f998c8: el motivo (y comentario) que eligió la caja con «Pedir motivo» prendido. Opcionales: el SERVIDOR nunca rechaza sin él. */
     val reason: String? = null,
     val reasonComment: String? = null,
+    /** hz:a3cf9914:D23: la llave del toque, la misma con que la cola lo reenvía. Null (aparato sin UUID) = no viaja. */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val httpOperation: HttpOperationToken? = null,
 )
 
 /**
