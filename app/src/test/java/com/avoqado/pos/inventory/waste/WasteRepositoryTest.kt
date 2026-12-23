@@ -1,11 +1,17 @@
 package com.avoqado.pos.inventory.waste
 
+import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.network.AuthInterceptor
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
+import com.avoqado.pos.core.data.network.SelloDePeticion
 import com.avoqado.pos.inventory.waste.data.EstadoMerma
 import com.avoqado.pos.inventory.waste.data.PendingWasteEntity
 import com.avoqado.pos.inventory.waste.data.WasteCatalogDao
 import com.avoqado.pos.inventory.waste.data.WasteCatalogEntity
 import com.avoqado.pos.inventory.waste.data.WasteRepository
+import com.avoqado.pos.inventory.waste.domain.PinDeMerma
+import io.mockk.every
+import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
@@ -340,6 +346,70 @@ class WasteRepositoryTest {
 
         assertFalse(repo.refrescarCatalogo("venue-centro", ahora = 2_000L))
 
+        assertEquals(listOf("viejo"), catalogo.catalogoDelVenue("venue-centro").map { it.itemId })
+    }
+
+    // MARK: - Leer con el PIN del gerente (permisos 4e-4, hz:1c2e2347:D7)
+
+    private val pin = PinDeMerma(folio = "3f9c2c1e-5b7a-4c1d-9e8f-0a1b2c3d4e5f", token = "tok-1", sello = 7)
+
+    /** Una página de un catálogo de dos artículos, de a uno por página. */
+    private fun pagina(n: Int) = MockResponse().setBody(
+        """{"items":[{"itemType":"PRODUCT","itemId":"p$n","name":"Pan $n","sku":"","unit":"UNIT"}],"total":2,"page":$n,"pageSize":1}""",
+    )
+
+    /**
+     * 🔴 Quien no tiene el permiso lee el catálogo con el PIN del gerente, y el servidor lo revisa en CADA petición: si sólo la primera
+     * página lo llevara, un catálogo de más de 200 artículos nunca terminaría de bajar. Sin PIN sale la petición de siempre.
+     */
+    @Test
+    fun `el catalogo con PIN manda encabezado, folio y sello en todas las paginas, sin PIN, la peticion es la de hoy`() = runTest {
+        val sellos = mutableListOf<SelloDePeticion?>()
+        val cliente = OkHttpClient.Builder().addInterceptor { chain ->
+            sellos += chain.request().tag(SelloDePeticion::class.java)
+            chain.proceed(chain.request())
+        }.build()
+        repo = WasteRepository(cliente, catalogo)
+
+        /** Todo lo que lee el formulario: las dos páginas y la pregunta por el plan. */
+        suspend fun leer(con: PinDeMerma?): List<List<String?>> {
+            listOf(1, 2, 1).forEach { server.enqueue(pagina(it)) }
+            assertTrue(repo.refrescarCatalogo("venue-centro", ahora = 1_000L, pin = con))
+            assertEquals(true, repo.consultarPlan("venue-centro", pin = con))
+            return List(3) { server.takeRequest() }
+                .map { listOf(it.path, it.getHeader("X-Autorizacion-Atada"), it.getHeader(ForbiddenInterceptor.BACKGROUND_HEADER)) }
+        }
+        val rutas = listOf("page=1&pageSize=200", "page=2&pageSize=200", "page=1&pageSize=1")
+            .map { "/api/v1/mobile/venues/venue-centro/inventory/waste-items?$it" }
+
+        assertEquals(rutas.map { listOf(it, null, "1") }, leer(con = null))
+        assertEquals(List(3) { null }, sellos)
+
+        sellos.clear()
+        assertEquals(rutas.map { listOf("$it&folio=${pin.folio}", "tok-1", "1") }, leer(con = pin))
+        assertEquals(List(3) { SelloDePeticion(7) }, sellos)
+    }
+
+    /**
+     * 🔴 Codex r3 #3: el sello es el de quien pidió el PIN. Si a media descarga entra otra persona, la página siguiente no sale con su
+     * credencial y el catálogo de antes se queda entero. Con el `AuthInterceptor` de la app, que es quien compara el sello.
+     */
+    @Test
+    fun `si entra otra persona a media descarga con PIN, la pagina siguiente no sale y el catalogo anterior sigue`() = runTest {
+        var generacion = 7L
+        val almacen = mockk<SecureStorage> { every { selloYAccess() } answers { generacion to "access-$generacion" } }
+        val cliente = OkHttpClient.Builder()
+            .addInterceptor(AuthInterceptor(almacen))
+            .addInterceptor { chain -> chain.proceed(chain.request()).also { generacion = 8L } }
+            .build()
+        catalogo.porVenue["venue-centro"] = listOf(
+            WasteCatalogEntity("venue-centro", "RAW_MATERIAL", "viejo", "Viejo", "", "kg", 1L),
+        )
+        repeat(2) { server.enqueue(pagina(it + 1)) }
+
+        assertFalse(WasteRepository(cliente, catalogo).refrescarCatalogo("venue-centro", ahora = 2_000L, pin = pin))
+
+        assertEquals(1, server.requestCount)
         assertEquals(listOf("viejo"), catalogo.catalogoDelVenue("venue-centro").map { it.itemId })
     }
 }

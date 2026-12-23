@@ -64,7 +64,7 @@ class PaymentLegacyCourtesyContinuationTest {
             // Q16's small table/decoder omits persisted fields. Use the REAL
             // schema19 export for this full-source contract, keeping its owned
             // connection, server, service and production Q15 result SQL.
-            val entities = JSONObject(File("schemas/com.avoqado.pos.core.data.local.database.AvoqadoDatabase/27.json").readText())
+            val entities = JSONObject(File("schemas/com.avoqado.pos.core.data.local.database.AvoqadoDatabase/28.json").readText())
                 .getJSONObject("database").getJSONArray("entities")
             for (name in listOf("pending_payments", "sales_notice_acknowledgements")) {
                 val entity = (0 until entities.length()).map { entities.getJSONObject(it) }.single { it.getString("tableName") == name }
