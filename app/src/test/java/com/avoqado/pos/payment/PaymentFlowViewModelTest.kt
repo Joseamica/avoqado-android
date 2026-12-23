@@ -2715,6 +2715,25 @@ class PaymentFlowViewModelTest {
         assertNull("la pantalla la toma del servidor, también con el abono", avisoEnPantalla())
     }
 
+    /** hz:fb02e3e1:D7 (auditoría r1 #3): con vales por área el SERVIDOR espera a que se liquide; ahí el abono SÍ avisa. */
+    @Test
+    fun `D7 un abono de una venta con vales y su cocina solo pantalla SI avisa No salio`() = runTest {
+        cocinaSoloPantallaSinImpresoras(saldo = 200, estado = "PARTIAL")
+        val sesion = sesionDeVales("0.00", valeDeArea("a", "1.00"))
+        every { areaTicketRepository.session.current() } returns sesion
+        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns sesion
+
+        viewModel.startPaymentFlow(CartState(items = listOf(
+            lineaDeVale("a", 100),
+            CartItem(id = "line-1", type = CartItemType.ProductItem("prod-1"), name = "Flautas Papa", unitPrice = 200),
+        )))
+        viewModel.confirmCashCustom(300)
+        advanceUntilIdle()
+
+        coVerify(atLeast = 1) { comandaPrinter.printComandas(any(), any(), any(), any(), any()) }
+        assertTrue("el servidor aún no arma la de los sueltos", avisoEnPantalla() is EstadoDeComanda.NoSalio)
+    }
+
     /**
      * D6 de Flautas (Codex r2 #3): los tiempos de Mostrador comparten folio. El «salió» del segundo tiempo no borra el aviso
      * final del primero, que no salió (sin trabajo: sólo se ve); antes la cocina se quedaba sin ese tiempo y sin aviso.
