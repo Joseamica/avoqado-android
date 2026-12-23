@@ -1,24 +1,40 @@
 package com.avoqado.pos.reservations.presentation.waitlist
 
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.network.SesionCambiada
+import com.avoqado.pos.core.data.network.SesionSinRenovar
 import com.avoqado.pos.customers.data.CustomersRepository
 import com.avoqado.pos.reservations.data.WaitlistRepository
+import com.avoqado.pos.reservations.data.apiErrorMessage
+import com.avoqado.pos.reservations.data.model.AddToWaitlistRequest
+import com.avoqado.pos.reservations.data.model.WaitlistEntry
+import com.avoqado.pos.reservations.data.model.WaitlistStatus
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.io.IOException
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class WaitlistViewModelTest {
@@ -63,5 +79,146 @@ class WaitlistViewModelTest {
 
         io.mockk.coVerify(exactly = 1) { repository.removeEntry("w1") }
         assertNull(vm.state.value.avisoAlQuitar)
+    }
+
+    // hz:446f6f48:D5 · «Agregar»: con la red lenta, tres toques dejaban tres filas iguales; y un fallo no se decía.
+
+    private val ana = AddToWaitlistRequest(guestName = "Ana", desiredStartAt = "2026-12-23T18:00:00Z")
+    private val anotada = WaitlistEntry(
+        id = "w9", venueId = "v", guestName = "Ana", desiredStartAt = ana.desiredStartAt,
+        status = WaitlistStatus.WAITING, position = 1, createdAt = "...", updatedAt = "...",
+    )
+
+    private fun repositorio(): WaitlistRepository = mockk(relaxed = true) {
+        every { changes } returns MutableSharedFlow()
+        coEvery { fetchEntries(any()) } returns Result.success(emptyList())
+    }
+
+    /** La pantalla ya abierta: pidió su lista una vez. */
+    private fun TestScope.abierta(repository: WaitlistRepository): WaitlistViewModel {
+        val customers: CustomersRepository = mockk(relaxed = true)
+        coEvery { customers.fetchCustomers() } returns Result.success(emptyList())
+        return WaitlistViewModel(repository, customers, mockk<SecureStorage>(relaxed = true)).also { advanceUntilIdle() }
+    }
+
+    /** El aviso que deja un alta que termina en [fallo]. [recargas]: cuántas veces más se pide la lista. */
+    private fun TestScope.avisoTras(fallo: Throwable, recargas: Int): Pair<String, String>? {
+        val repository = repositorio()
+        coEvery { repository.addEntry(any()) } returns Result.failure(fallo)
+        val vm = abierta(repository)
+
+        vm.addEntry(ana) { _, _ -> }; advanceUntilIdle()
+
+        assertFalse("$fallo", vm.state.value.agregando)
+        coVerify(exactly = 1 + recargas) { repository.fetchEntries(any()) }
+        return vm.state.value.avisoAlAgregar
+    }
+
+    @Test
+    fun `D5 - dos y tres toques de Agregar mientras va el primero mandan uno`() = runTest(dispatcher) {
+        val respuesta = CompletableDeferred<Result<WaitlistEntry>>()
+        val repository = repositorio()
+        coEvery { repository.addEntry(any()) } coAnswers { respuesta.await() }
+        val vm = abierta(repository)
+        val desenlaces = mutableListOf<Boolean>()
+        fun tocar() = vm.addEntry(ana) { ok, _ -> desenlaces += ok }
+
+        tocar(); tocar(); advanceUntilIdle() // el segundo cae antes de que el botón se apague
+        coVerify(exactly = 1) { repository.addEntry(any()) }
+        tocar(); advanceUntilIdle() // el tercero, con el primero todavía sin respuesta
+        coVerify(exactly = 1) { repository.addEntry(any()) }
+        assertTrue(vm.state.value.agregando)
+
+        respuesta.complete(Result.success(anotada)); advanceUntilIdle()
+        assertEquals(listOf(true), desenlaces)
+        assertFalse(vm.state.value.agregando)
+    }
+
+    @Test
+    fun `D5 - tras agregar a una persona se puede agregar a otra`() = runTest(dispatcher) {
+        val repository = repositorio()
+        coEvery { repository.addEntry(any()) } returns Result.success(anotada)
+        val vm = abierta(repository)
+
+        vm.addEntry(ana) { _, _ -> }; advanceUntilIdle()
+        vm.addEntry(ana.copy(guestName = "Beto")) { _, _ -> }; advanceUntilIdle()
+
+        coVerify(exactly = 1) { repository.addEntry(match { it.guestName == "Ana" }) }
+        coVerify(exactly = 1) { repository.addEntry(match { it.guestName == "Beto" }) }
+        assertNull(vm.state.value.avisoAlAgregar)
+    }
+
+    @Test
+    fun `D5 - un rechazo del SERVIDOR se dice con su texto, se cierra y se puede volver a intentar`() = runTest(dispatcher) {
+        val llena = "La lista de espera esta llena"
+        val repository = repositorio()
+        coEvery { repository.addEntry(any()) } returnsMany listOf(Result.failure(IllegalStateException(llena)), Result.success(anotada))
+        val vm = abierta(repository)
+        val desenlaces = mutableListOf<Pair<Boolean, String?>>()
+
+        vm.addEntry(ana) { ok, motivo -> desenlaces += ok to motivo }; advanceUntilIdle()
+        assertEquals("No se pudo agregar" to llena, vm.state.value.avisoAlAgregar)
+        vm.descartarAvisoAlAgregar()
+        assertNull(vm.state.value.avisoAlAgregar)
+
+        vm.addEntry(ana) { ok, motivo -> desenlaces += ok to motivo }; advanceUntilIdle()
+        assertEquals(listOf(false to llena, true to null), desenlaces)
+        assertNull(vm.state.value.avisoAlAgregar)
+    }
+
+    @Test
+    fun `D5 - sin red de verdad dice que no se pudo agregar`() = runTest(dispatcher) {
+        assertEquals(
+            "No se pudo agregar" to "Sin conexión. Revisa la red e inténtalo de nuevo.",
+            avisoTras(UnknownHostException("Unable to resolve host"), recargas = 0),
+        )
+    }
+
+    @Test
+    fun `D5 - lo que la app no dejo salir por la sesion trae su texto y no es una duda`() = runTest(dispatcher) {
+        assertEquals(
+            "No se pudo agregar" to "Sin conexión: no se pudo renovar la sesión.",
+            avisoTras(SesionSinRenovar("red:UnknownHostException"), recargas = 0),
+        )
+        assertEquals(
+            "No se pudo agregar" to "La sesión cambió: no sale con la de otra persona",
+            avisoTras(SesionCambiada(), recargas = 0),
+        )
+    }
+
+    @Test
+    fun `D5 - si se mando y no hubo respuesta no dice que fallo, y vuelve a pedir la lista`() = runTest(dispatcher) {
+        val sinRespuesta = listOf(
+            SocketTimeoutException("timeout"),
+            IOException("unexpected end of stream on http://10.0.0.1/..."),
+            SocketException("Connection reset"),
+        )
+        for (fallo in sinRespuesta) {
+            assertEquals(
+                "$fallo",
+                "No se pudo confirmar" to "No hubo respuesta. Puede que sí haya quedado: revisa la lista antes de agregarlo otra vez.",
+                avisoTras(fallo, recargas = 1),
+            )
+        }
+    }
+
+    @Test
+    fun `D5 - un 502 sin JSON no ensena su jerga`() = runTest(dispatcher) {
+        assertEquals(
+            "No se pudo agregar" to "No se pudo agregar a la lista de espera. Inténtalo de nuevo.",
+            avisoTras(IllegalStateException(apiErrorMessage(502, "<html><h1>Bad Gateway</h1></html>")), recargas = 0),
+        )
+    }
+
+    @Test
+    fun `D5 - si algo lanza a media alta, se puede volver a agregar`() = runTest(dispatcher) {
+        val repository = repositorio()
+        coEvery { repository.addEntry(any()) } throws CancellationException("se cortó")
+        val vm = abierta(repository)
+
+        repeat(2) { vm.addEntry(ana) { _, _ -> }; advanceUntilIdle() }
+
+        coVerify(exactly = 2) { repository.addEntry(any()) }
+        assertFalse(vm.state.value.agregando)
     }
 }

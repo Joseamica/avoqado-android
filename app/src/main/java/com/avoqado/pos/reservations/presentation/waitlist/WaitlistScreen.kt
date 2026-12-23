@@ -152,12 +152,24 @@ fun WaitlistScreen(
         AddWaitlistSheet(
             customers = customers,
             zone = viewModel.zone,
+            agregando = state.agregando,
             onDismiss = { showAdd = false },
             onSubmit = { req ->
                 viewModel.addEntry(req) { success, _ ->
                     if (success) showAdd = false
                 }
             },
+        )
+    }
+
+    // hz:446f6f48:D5: después de la hoja, para que quede encima de ella también en WINDOWS.
+    state.avisoAlAgregar?.let { (titulo, texto) ->
+        com.avoqado.pos.designsystem.components.AvoqadoDialog(
+            title = titulo,
+            description = texto,
+            onDismiss = viewModel::descartarAvisoAlAgregar,
+            actionButton = { PrimaryButton(text = "Entendido", onClick = viewModel::descartarAvisoAlAgregar, fullWidth = true) },
+            content = {},
         )
     }
 }

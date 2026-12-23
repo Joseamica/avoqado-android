@@ -68,6 +68,7 @@ import java.util.Locale
 fun AddWaitlistSheet(
     customers: List<Customer>,
     zone: ZoneId,
+    agregando: Boolean,
     onDismiss: () -> Unit,
     onSubmit: (AddToWaitlistRequest) -> Unit,
 ) {
@@ -128,6 +129,7 @@ fun AddWaitlistSheet(
                         onSubmit(req)
                     },
                     enabled = canSubmit,
+                    isLoading = agregando,
                     fullWidth = true,
                 )
             }

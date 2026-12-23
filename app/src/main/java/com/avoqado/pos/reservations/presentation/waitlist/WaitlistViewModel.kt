@@ -3,6 +3,10 @@ package com.avoqado.pos.reservations.presentation.waitlist
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.network.ServerErrorText
+import com.avoqado.pos.core.data.network.SesionCambiada
+import com.avoqado.pos.core.data.network.SesionSinRenovar
+import com.avoqado.pos.core.data.network.nuncaSalio
 import com.avoqado.pos.customers.data.CustomersRepository
 import com.avoqado.pos.customers.data.model.Customer
 import com.avoqado.pos.reservations.data.WaitlistRepository
@@ -15,6 +19,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.io.IOException
 import java.time.ZoneId
 import javax.inject.Inject
 
@@ -25,6 +30,10 @@ data class WaitlistUiState(
     val error: String? = null,
     /** hz:fa9494ad:D9 (Codex r4 #4): «Quitar» que el SERVIDOR rechazó (sin permiso, sin red); antes no decía nada. */
     val avisoAlQuitar: String? = null,
+    /** hz:446f6f48:D5: un «Agregar» va en camino; otro toque no manda nada (tres toques dejaban tres filas iguales). */
+    val agregando: Boolean = false,
+    /** hz:446f6f48:D5: título y texto del aviso cuando «Agregar» falla o se queda sin respuesta; antes no decía nada. */
+    val avisoAlAgregar: Pair<String, String>? = null,
 )
 
 @HiltViewModel
@@ -75,14 +84,42 @@ class WaitlistViewModel @Inject constructor(
     }
 
     fun addEntry(request: AddToWaitlistRequest, onResult: (Boolean, String?) -> Unit) {
+        if (_state.value.agregando) return
+        _state.update { it.copy(agregando = true) }
         viewModelScope.launch {
-            repository.addEntry(request)
-                .onSuccess {
-                    load()
-                    onResult(true, null)
-                }
-                .onFailure { onResult(false, it.message) }
+            try {
+                repository.addEntry(request)
+                    .onSuccess {
+                        load()
+                        onResult(true, null)
+                    }
+                    .onFailure { e ->
+                        avisarQueNoSeAgrego(e)
+                        onResult(false, e.message)
+                    }
+            } finally {
+                // Siempre, también si algo lanza: con la bandera puesta, RECEPCIÓN ya no podría agregar a nadie.
+                _state.update { it.copy(agregando = false) }
+            }
         }
+    }
+
+    private fun avisarQueNoSeAgrego(e: Throwable) {
+        // Se mandó y no hubo respuesta: el SERVIDOR pudo anotarlo, y un «inténtalo de nuevo» lo repetiría.
+        val enDuda = e is IOException && e !is SesionSinRenovar && e !is SesionCambiada && !nuncaSalio(e)
+        val aviso = if (enDuda) {
+            "No se pudo confirmar" to "No hubo respuesta. Puede que sí haya quedado: revisa la lista antes de agregarlo otra vez."
+        } else {
+            val respaldo = "No se pudo agregar a la lista de espera. Inténtalo de nuevo."
+            // Un 502 sin JSON llega como «HTTP 502: <html>…» (`apiErrorMessage`): eso no se le enseña a nadie.
+            "No se pudo agregar" to ServerErrorText.humanize(e, respaldo).let { if (it.startsWith("HTTP ")) respaldo else it }
+        }
+        _state.update { it.copy(avisoAlAgregar = aviso) }
+        if (enDuda) load()
+    }
+
+    fun descartarAvisoAlAgregar() {
+        _state.update { it.copy(avisoAlAgregar = null) }
     }
 
     /** Codex r5 #2: un segundo toque de «Quitar» sobre la misma fila mientras va el primero no se manda. */
