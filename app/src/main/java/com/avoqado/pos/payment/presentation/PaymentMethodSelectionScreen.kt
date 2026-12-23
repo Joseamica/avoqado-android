@@ -532,7 +532,7 @@ fun PaymentMethodSelectionScreen(
                                 }
                             },
                             recibido = if (preparando && puedeCobrarMonto()) {
-                                {
+                                { enUnRenglon ->
                                     CasillaRecibido(
                                         efectivoCents = efectivoNecesario(),
                                         recibidoCents = billeteEnRevision,
@@ -542,6 +542,7 @@ fun PaymentMethodSelectionScreen(
                                             escribiendoRecibido = !escribiendoRecibido
                                             runCatching { foco.requestFocus() }
                                         },
+                                        enUnRenglon = enUnRenglon,
                                     )
                                 }
                             } else null,

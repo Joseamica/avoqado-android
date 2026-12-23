@@ -15,6 +15,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
@@ -30,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.payment.data.model.PaymentContext
 import com.avoqado.pos.payment.domain.EstadoDeLaCuenta
+import com.avoqado.pos.payment.domain.PreparacionDeMesa
 import com.avoqado.pos.payment.presentation.PagoMixtoVisible
 import com.avoqado.pos.payment.presentation.PaymentMethodSelectionScreen
 import com.avoqado.pos.pos.data.model.ServiceCourseSnapshot
@@ -143,19 +145,23 @@ class MesasEnPantallaAngostaTest {
     }
 
     /** N86, 23-dic: al cobrar, «Mesa M10 · Cuenta» salía en tres renglones y sin su flecha; con la letra grande, una letra por renglón. */
-    private fun alCobrar(letra: Float) = compose.setContent {
+    private fun alCobrar(letra: Float = 1f) = compose.setContent {
         CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, letra)) {
             AvoqadoTheme {
-                PaymentMethodSelectionScreen(
-                    paymentContext = PaymentContext(subtotalCents = 94_000),
-                    onMethodSelected = {},
-                    onCancel = {},
-                    onSplitImporte = {},
-                    pagoMixto = PagoMixtoVisible(
-                        EstadoDeLaCuenta(94_000, 0, 94_000, 0, false, emptyList()), "mesa", "Mesa M10 · Cuenta", null, emptyMap(), {},
-                        {}, { _, _ -> }, { _, _ -> }, {}, false, null,
-                    ),
-                )
+                Box(Modifier.padding(top = 42.dp)) { // el aviso de arriba, en dos renglones: lo más apretado que se vio
+                    PaymentMethodSelectionScreen(
+                        paymentContext = PaymentContext(subtotalCents = 94_000),
+                        onMethodSelected = {},
+                        onCancel = {},
+                        onSplitImporte = {},
+                        terminalsUnavailable = true,
+                        pagoMixto = PagoMixtoVisible(
+                            EstadoDeLaCuenta(94_000, 0, 94_000, 0, false, emptyList()), "mesa", "Mesa M10 · Cuenta", null, emptyMap(), {},
+                            {}, { _, _ -> }, { _, _ -> }, {}, false, null,
+                            preparacion = PreparacionDeMesa(),
+                        ),
+                    )
+                }
             }
         }
     }
@@ -173,6 +179,46 @@ class MesasEnPantallaAngostaTest {
         alCobrar(letra = 1.3f)
         assertTrue(renglonesDe("Mesa M10 · Cuenta") <= 2)
         compose.onNodeWithContentDescription("Ver cuenta", useUnmergedTree = true).assertIsDisplayed()
+        medidaDe("Todo lo que falta").let { assertTrue("«Todo lo que falta» sale cortado", it.size.height >= it.multiParagraph.height.toInt()) }
+    }
+
+    /** N86, 23-dic: al tocar el 5 salía «Recibí en efectivo», bajaba las teclas y el 0 de «50» caía en el 8: quedaba $0.58. */
+    private fun lasTeclasNoSeMuevenAlCobrar(letra: Float = 1f) {
+        alCobrar(letra)
+        val teclas = listOf("1", "5", "9", "0")
+        fun lugares() = teclas.map { compose.onNodeWithText(it).getUnclippedBoundsInRoot() }
+        val antes = lugares()
+        compose.onNodeWithText("5").performClick()
+        enUnRenglonCompleto("Recibí en efectivo")
+        assertEquals(antes, lugares())
+        compose.onNodeWithText("0").performClick()
+        compose.onNodeWithText("\$0.50").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Recibí \$20").performClick()
+        compose.onNodeWithText("Devuelve", useUnmergedTree = true).assertIsDisplayed()
+        assertEquals(antes, lugares())
+    }
+
+    private fun laUltimaFilaSeVeEntera() {
+        val entera = compose.onNodeWithText("0").getUnclippedBoundsInRoot()
+        val visible = compose.onNodeWithText("0").getBoundsInRoot()
+        assertEquals((entera.bottom - entera.top).value, (visible.bottom - visible.top).value, 0.5f)
+    }
+
+    @Test
+    fun `al cobrar en un telefono, la primera cifra no mueve las teclas y caben las cuatro filas`() {
+        lasTeclasNoSeMuevenAlCobrar()
+        laUltimaFilaSeVeEntera()
+    }
+
+    @Test
+    fun `al cobrar en un telefono con la letra grande, la primera cifra no mueve las teclas`() = lasTeclasNoSeMuevenAlCobrar(letra = 1.3f)
+
+    /** En la tableta bajaban menos y se cortaba la última fila. */
+    @Test
+    @Config(qualifiers = "w1007dp-h601dp-land-tvdpi")
+    fun `al cobrar en la tableta, la primera cifra no mueve las teclas y caben las cuatro filas`() {
+        lasTeclasNoSeMuevenAlCobrar()
+        laUltimaFilaSeVeEntera()
     }
 
     /** N86, 23-dic: son seis motivos y el último salía aplastado contra el botón, sin su texto. */

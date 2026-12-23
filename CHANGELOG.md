@@ -11,7 +11,9 @@
   Ahora, ahí, el conteo va debajo del título, van tres por renglón y «Pagar» toma el espacio que sobra; con la letra más grande del teléfono,
   «+ Abrir cuenta» y «Acciones» bajan a otro renglón para que «Mesas» no salga cortado, y «Acciones» ya no dice «Accione». Al cobrar, la mesa
   («Mesa M10 · Cuenta») se lee en un renglón con su flecha: salía en tres, y con la letra grande, una letra por renglón; ahí «Volver a Mesas»
-  es sólo la flecha. Dentro de la mesa, «Productos», «Combos y paquetes»
+  es sólo la flecha. Al teclear cuánto paga cada quien, las teclas ya no se mueven: con la primera cifra salía «Recibí en efectivo», las
+  bajaba, y en un teléfono la segunda cifra caía en otra tecla ($0.58 en vez de $0.50); en la tableta cortaba la última fila. Dentro de la
+  mesa, «Productos», «Combos y paquetes»
   y la lupa van en un renglón, y el tiempo se elige abajo del menú sin abrir la cuenta, siempre con el elegido a la vista; un toque en un
   hueco de la cuenta ya no llega al menú que está debajo; y en «Acciones» los botones largos («Volver a imprimir comanda») se leen completos,
   en dos renglones y del mismo alto que los demás. Las listas de «Dar de cortesía», «Cortesía en la cuenta» y «Unir cuentas» se deslizan: el
