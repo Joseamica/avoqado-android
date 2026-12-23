@@ -1,5 +1,6 @@
 package com.avoqado.pos.articles
 
+import com.avoqado.pos.pos.data.ProductoSinConfirmar
 import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.articles.data.ArticlesRepository
 import com.avoqado.pos.articles.data.model.ArticleModifier
@@ -79,7 +80,9 @@ class ArticulosMotivoDelRechazoRepositorioTest {
             val repository = repositorio(clientQueResponde(502, "<html>Bad Gateway</html>"))
 
             assertFalse(respaldo, guardar(repository))
-            assertEquals(respaldo, respaldo, repository.errorMessage.value)
+            // hz:310453f8:D14: el alta de producto no puede decir «error» si el SERVIDOR pudo haberla guardado.
+            val esperado = if (respaldo == "Error al crear producto") ProductoSinConfirmar.message else respaldo
+            assertEquals(respaldo, esperado, repository.errorMessage.value)
         }
     }
 
@@ -91,6 +94,8 @@ class ArticulosMotivoDelRechazoRepositorioTest {
 
     private fun clientQueResponde(status: Int, body: String): OkHttpClient {
         val call = mockk<Call>()
+        // hz:310453f8:D14: la repetición sola del alta de producto le pone su propio tope a la llamada.
+        every { call.timeout() } returns okio.Timeout()
         every { call.execute() } returns Response.Builder()
             .request(Request.Builder().url("https://api.avoqado.io/test").build())
             .protocol(Protocol.HTTP_1_1)

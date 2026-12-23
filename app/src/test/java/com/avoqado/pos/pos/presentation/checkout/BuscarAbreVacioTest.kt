@@ -38,7 +38,10 @@ class BuscarAbreVacioTest {
     }
 
     @Test fun `Mesas y el buscador compartido siguen conservando el texto al abrir`() {
-        assertEquals(2, fuente("tables/presentation/TableOrderScreen.kt").veces("TableSearchBar(onSearchTap = { showSearch = true })"))
+        val mesas = fuente("tables/presentation/TableOrderScreen.kt")
+        assertEquals("la barra de la tableta", 1, mesas.veces("TableSearchBar(onSearchTap = { showSearch = true })"))
+        assertEquals("la lupa del teléfono", 1, mesas.veces("onBuscar = { showSearch = true }"))
+        assertEquals("ningún otro lugar lo abre", 2, mesas.veces("showSearch = true"))
         // Sólo la flecha «←» y «Crear producto» lo vacían desde el buscador compartido.
         assertEquals(2, fuente("pos/presentation/search/SearchOverlayView.kt").veces("updateSearchQuery(\"\")"))
     }
