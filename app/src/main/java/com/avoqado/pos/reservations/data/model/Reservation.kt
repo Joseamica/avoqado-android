@@ -62,6 +62,8 @@ data class Reservation(
      * (`ORDER_CREATION_FAILED`). Null si se abrió, si no lleva cuenta o en un SERVIDOR viejo.
      */
     val orderError: String? = null,
+    /** hz:97e5caff:D1: su cuenta, si sigue sin cobrar. Null si no debe nada o en un SERVIDOR viejo (no se sabe): entonces no se dice nada. */
+    val unpaidOrder: CuentaSinCobrar? = null,
     /** Cómo se marcó la llegada: STAFF · QR · PHONE · KIOSK_LIST · KIOSK_CODE · PASS. Texto suelto: un valor nuevo no rompe la lectura. */
     val checkInMethod: String? = null,
     /** Sólo tras «Deshacer llegada»: el folio de la cuenta que se canceló con ella. La pone [com.avoqado.pos.reservations.data.ReservationApi]. */
@@ -201,3 +203,7 @@ data class LayoutSpot(
     val label: String = "",
     val enabled: Boolean = true,
 )
+
+/** La cuenta de una reserva que todavía debe. [isTableOrder]: está en una mesa y se cobra en «Mesas». */
+@Serializable
+data class CuentaSinCobrar(val id: String, val orderNumber: String, val amountDueCents: Int, val isTableOrder: Boolean = false)
