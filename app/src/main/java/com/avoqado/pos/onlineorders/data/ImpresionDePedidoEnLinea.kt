@@ -16,9 +16,11 @@ import java.time.format.DateTimeFormatter
 import com.avoqado.pos.printing.data.EstadoDeComanda
 import com.avoqado.pos.printing.data.GuardaDelPrimerByte
 import com.avoqado.pos.printing.data.PrinterService
+import com.avoqado.pos.printing.data.UNROUTED_STATION_LABEL
 import com.avoqado.pos.printing.data.esImpresoraDeLaCaja
 import com.avoqado.pos.printing.data.model.MARCA_NEGRITA_ENCABEZADO
 import com.avoqado.pos.printing.data.model.PrinterRole
+import com.avoqado.pos.printing.routing.PrintConfig
 import com.avoqado.pos.printing.routing.PrintConfigRepository
 import com.avoqado.pos.printing.routing.PrintRoutingMapper
 import com.avoqado.pos.printing.routing.RoutableItem
@@ -41,8 +43,11 @@ sealed interface ResultadoImpresion {
     /** Salió el papel (y se avisó al servidor). */
     data object Impresa : ResultadoImpresion
 
-    /** hz:d97109a2:D7: salió en una impresora de cocina de esta caja y no en [faltan]. */
-    data class Parcial(val faltan: List<String>) : ResultadoImpresion
+    /**
+     * hz:d97109a2:D7: salió en una impresora de cocina de esta caja y no en [faltan].
+     * hz:a5bfc2b4:D1: con [enOtraCaja], esas estaciones no tienen impresora aquí: no se confirma, que otra caja la puede tener.
+     */
+    data class Parcial(val faltan: List<String>, val enOtraCaja: Boolean = false) : ResultadoImpresion
 
     /**
      * Otro aparato ganó el reclamo, o no se pudo reclamar (sin red, un error, o quien tiene la sesión no puede: 403): este aparato NO imprime.
@@ -69,7 +74,7 @@ sealed interface ResultadoImpresion {
  * negocio que esté ligada a una estación ACTIVA (así se marca una impresora de cocina en la configuración; una impresora sin
  * estación es la de recibos y NO cuenta). PURA.
  */
-fun hayImpresoraDeCocina(localDeCocina: Boolean, config: com.avoqado.pos.printing.routing.PrintConfig): Boolean {
+fun hayImpresoraDeCocina(localDeCocina: Boolean, config: PrintConfig): Boolean {
     if (localDeCocina) return true
     val ligadas = config.stations.filter { it.active }.mapNotNull { it.printerId }.toSet()
     return config.printers.any { it.active && it.id in ligadas }
@@ -79,11 +84,17 @@ fun hayImpresoraDeCocina(localDeCocina: Boolean, config: com.avoqado.pos.printin
  * hz:a5bfc2b4:D1: ¿la cocina ve TODO [pedido] en sus pantallas aunque no salga ningún papel? Lo que no tiene estación el SERVIDOR lo pone en
  * todas, y lo de una estación «No lleva comanda» no se prepara. PURA.
  */
-fun saleEnPantalla(pedido: OnlineOrder, config: com.avoqado.pos.printing.routing.PrintConfig): Boolean {
+fun saleEnPantalla(pedido: OnlineOrder, config: PrintConfig): Boolean {
     val pantallas = config.stations.filter { it.active && it.hasKitchenDisplay }.map { it.id }.toSet()
     return pantallas.isNotEmpty() && PrintRoutingMapper.buildComandas(lineasDeComanda(pedido), config)
         .all { it.stationId == null || it.stationId in pantallas || PrintRoutingMapper.esSinComanda(it.stationId, config) }
 }
+
+/**
+ * hz:a5bfc2b4:D1: ¿lo de esa estación se espera en papel? No, si «No lleva comanda» o si tiene pantalla de cocina. Lo que no tiene estación, sí. PURA.
+ */
+fun llevaPapel(stationId: String?, config: PrintConfig): Boolean =
+    !PrintRoutingMapper.esSinComanda(stationId, config) && config.stations.none { it.id == stationId && it.active && it.hasKitchenDisplay }
 
 /**
  * hz:d97109a2:D7: [pedido] salió en una impresora de cocina de esta caja y no en [faltan]. Lo enseña `BannerDeComandaIncompleta`.
@@ -138,6 +149,8 @@ private const val TOPE_DE_LAS_QUE_SALIERON = 200
  *   servidor decide quién la saca.
  * - `confirmPrint` SÓLO si la comanda salió de verdad ([laComandaSalio]); si no, no se confirma y a los 90 s otro aparato la
  *   saca. Límite aceptado (R20): si una estación imprimió y otra falló, a los 90 s se reimprime el pedido completo.
+ * - hz:a5bfc2b4:D1: una estación sin impresora en esta caja no es una falla. Si no lleva papel ([llevaPapel]), la comanda salió completa. Si sí lleva y
+ *   lo demás salió, no se confirma (otra caja la puede tener), pero ESTA ya no la vuelve a sacar sola: su hoja sale una vez. En memoria.
  * - hz:a5bfc2b4:D1: lo que ya salió completo aquí no se vuelve a imprimir solo. Si su confirmación se quedó sin respuesta se repite en cada
  *   vuelta del vigilante ([confirmarLoQueYaSalio]), y si el SERVIDOR la vuelve a pedir se reclama y se confirma sin papel. En memoria: si la
  *   app se reinicia entre el papel y la confirmación, u otra caja la reclama antes, sale otra con «POSIBLE REPETIDA» (límite aceptado).
@@ -169,6 +182,8 @@ class ImpresionDePedidoEnLinea internal constructor(
     private val personaEnSesion: () -> String? = { null },
     /** hz:a5bfc2b4:D1: la cocina ya lo tiene enfrente ([saleEnPantalla]): no hace falta decir que no salió su papel. */
     private val enPantalla: (OnlineOrder) -> Boolean = { false },
+    /** hz:a5bfc2b4:D1: las estaciones de ahora: qué lleva papel ([llevaPapel]) y cómo se llama la que faltó. */
+    private val config: () -> PrintConfig = { PrintConfig() },
 ) {
     @Inject
     constructor(
@@ -189,6 +204,7 @@ class ImpresionDePedidoEnLinea internal constructor(
         venueId = { secureStorage.venueId },
         personaEnSesion = { secureStorage.userId },
         enPantalla = { saleEnPantalla(it, printConfigRepository.getCurrentConfig()) },
+        config = { printConfigRepository.getCurrentConfig() },
         configSinDescargar = { secureStorage.venueId?.let { !printConfigRepository.descargadaDelServidor(it) } ?: false },
         refrescarConfig = { secureStorage.venueId?.let { printConfigRepository.refreshConTope(it) } },
         despachar = { venue, lineas, folio, tipo, orderId, encabezado ->
@@ -253,6 +269,9 @@ class ImpresionDePedidoEnLinea internal constructor(
 
         /** Ya no hay nada que decir: «Entendido», su papel salió aquí o alguien la marcó «Listo». */
         var entendida = false
+
+        /** Su hoja ya salió aquí y falta la de una estación sin impresora en esta caja: con qué se avisa. Esta caja ya no la saca sola. */
+        var aMedias: ComandaIncompleta? = null
     }
 
     private val vigiladas = object : LinkedHashMap<String, Vigilada>() {
@@ -320,8 +339,10 @@ class ImpresionDePedidoEnLinea internal constructor(
             if (orderId in pendientes) {
                 val desde = vigilada.pedidaDesde ?: ahora.also { vigilada.pedidaDesde = it }
                 val yaEsHora = vigilada.adelantadaAqui || vigilada.debioSalir.let { it != null && ahora - it >= ESPERA_TRAS_SU_HORA_MS }
+                // La reclamó otra caja, tampoco le salió, y el SERVIDOR la vuelve a pedir: su aviso regresa.
+                if (vigilada.aMedias != null) avisar(vigilada)
                 // Con red la pantalla de cocina ya la recibió: el aviso que salió sin red también se va.
-                if (enPantalla(vigilada.aviso.pedido)) esconder(orderId)
+                else if (enPantalla(vigilada.aviso.pedido)) esconder(orderId)
                 else if (yaEsHora && ahora - desde >= ESPERA_A_OTRA_CAJA_MS) avisar(vigilada)
             } else if (vigilada.reclamadaEn.let { it == null || ahora - it >= VIDA_DEL_RECLAMO_MS }) {
                 esconder(orderId)
@@ -362,11 +383,24 @@ class ImpresionDePedidoEnLinea internal constructor(
 
     private fun avisar(vigilada: Vigilada) {
         if (vigilada.entendida) return
-        val aviso = vigilada.aviso
+        val aviso = vigilada.aMedias ?: vigilada.aviso
         _incompletas.update { lista -> if (lista.any { it.pedido.orderId == aviso.pedido.orderId }) lista else lista + aviso }
     }
 
-    private fun esconder(orderId: String) = _incompletas.update { lista -> lista.filterNot { it.pedido.orderId == orderId && it.faltan.isEmpty() } }
+    /** El de una impresora de la caja se queda (D7). El de una [Vigilada.aMedias] se va si es de las que el SERVIDOR pide solo: de las demás nunca se sabe. */
+    private fun esconder(orderId: String) {
+        val aMedias = vigiladas[orderId]?.aMedias?.let { laPideElServidor(it.pedido) } == true
+        _incompletas.update { lista -> lista.filterNot { it.pedido.orderId == orderId && (aMedias || it.faltan.isEmpty()) } }
+    }
+
+    /** hz:a5bfc2b4:D1: su hoja salió aquí sin la de [falta]. */
+    @Synchronized
+    private fun anotarAMedias(falta: ComandaIncompleta) {
+        vigilar(falta.pedido, falta.sucursal).aMedias = falta
+    }
+
+    @Synchronized
+    private fun salioAMedias(orderId: String) = vigiladas[orderId]?.aMedias != null
 
     /** hz:a5bfc2b4:D1: su papel salió completo aquí, en esa [sucursal]. [contestada] = el SERVIDOR ya contestó la confirmación, diga sí o no. */
     private class YaSalio(val sucursal: String) { var contestada = false }
@@ -425,6 +459,8 @@ class ImpresionDePedidoEnLinea internal constructor(
             return ResultadoImpresion.NoSalio
         }
         val sucursal = venueId() ?: return ResultadoImpresion.NoSalio
+        // Su hoja ya salió aquí: reclamarla otra vez se la quitaría a la caja que tiene la impresora que falta.
+        if (salioAMedias(order.orderId)) return ResultadoImpresion.OtroAparato
         if (enDescanso(order.orderId)) return ResultadoImpresion.NoSalio
         if (!enCurso.add(order.orderId)) return ResultadoImpresion.YaEnCurso
         return try {
@@ -449,7 +485,7 @@ class ImpresionDePedidoEnLinea internal constructor(
                     // Ruling 50 enmendado (el 66 de la TPV): el tope es SÓLO de la comanda que el vigilante vuelve a pedir solo: la de tarjeta
                     // de «Nadie» y la de un pedido de salida (hz:a5bfc2b4:D1). Las demás salen aunque tarden, como antes de la ronda 3: sólo
                     // las vuelve a reclamar la bandeja a la vista, y negarlas las volvería «nunca».
-                    val conTope = esComandaDeTarjetaEnNadie(order) || order.esDeSalida
+                    val conTope = laPideElServidor(order)
                     val guarda = if (conTope) GuardaDelPrimerByte(permiso::puedeEscribir) else EmptyCoroutineContext
                     // Ruling 9: el reclamo se concedió sobre otro que venció sin confirmarse; el papel pudo haber salido ya.
                     val papel = withContext(guarda) {
@@ -460,6 +496,11 @@ class ImpresionDePedidoEnLinea internal constructor(
                     if (papel == ResultadoImpresion.NoSalio) {
                         // hz:a5bfc2b4:D1: con el reclamo de esta caja nadie más la saca en 90 s: la de uno de salida se dice ya.
                         avisarQueFalloAqui(order.orderId)
+                        return@run papel
+                    }
+                    // Sin confirmar: el SERVIDOR la sigue pidiendo para la caja que tenga esa impresora.
+                    if (papel is ResultadoImpresion.Parcial && papel.enOtraCaja) {
+                        anotarAMedias(ComandaIncompleta(order, sucursal, papel.faltan))
                         return@run papel
                     }
                     // Se anota ANTES de confirmar: si la respuesta se pierde (o cambiaron de sucursal), se vuelve a confirmar, no a imprimir. Una a
@@ -503,7 +544,7 @@ class ImpresionDePedidoEnLinea internal constructor(
      * y no se está imprimiendo aquí—, sin tocar la red. El vigilante lo pregunta antes de cada lectura.
      */
     suspend fun puedeIntentar(orderId: String): Boolean {
-        if (enDescanso(orderId) || orderId in enCurso) return false
+        if (enDescanso(orderId) || orderId in enCurso || salioAMedias(orderId)) return false
         return hayCocinaConfirmada()
     }
 
@@ -573,15 +614,18 @@ class ImpresionDePedidoEnLinea internal constructor(
             withContext(NonCancellable) {
                 if (!hayCocinaConfirmada() || venueId() != sucursal) return@withContext ResultadoImpresion.NoSalio
                 // Sin reclamo: la pidió una persona, no tiene edad que cuidar (Ruling 50).
-                sacarComanda(order, sucursal, marca = TextosPedidosEnLinea.REIMPRESION)
+                sacarComanda(order, sucursal, marca = TextosPedidosEnLinea.REIMPRESION, aMano = true)
             }
         } finally {
             enCurso.remove(order.orderId)
         }
     }
 
-    /** `dispatch` nunca lanza ante una impresora caída: devuelve el estado. «No lanzó» NO es «salió». */
-    private suspend fun sacarComanda(order: OnlineOrder, sucursal: String, marca: String?): ResultadoImpresion {
+    /**
+     * `dispatch` nunca lanza ante una impresora caída: devuelve el estado. «No lanzó» NO es «salió». [aMano]: sin una sola hoja, a quien tocó
+     * «Reimprimir» no se le dice que salió, aunque nada llevara papel.
+     */
+    private suspend fun sacarComanda(order: OnlineOrder, sucursal: String, marca: String?, aMano: Boolean = false): ResultadoImpresion {
         val encabezado = listOfNotNull(marca?.let { MARCA_NEGRITA_ENCABEZADO + it }) + encabezadoDeComanda(order)
         val estado = try {
             despachar(sucursal, lineasDeComanda(order), order.orderNumber, TextosPedidosEnLinea.PARA_RECOGER, order.orderId, encabezado)
@@ -590,17 +634,27 @@ class ImpresionDePedidoEnLinea internal constructor(
         } catch (e: Exception) {
             null
         }
-        if (laComandaSalio(estado)) {
+        val noSalio = estado as? EstadoDeComanda.NoSalio
+        val config = config()
+        // hz:a5bfc2b4:D1: ninguna impresora falló y lo que falta son estaciones sin impresora en esta caja: de ésas, las que sí llevan papel.
+        val sinImpresora = noSalio?.takeIf { it.trabajo == null && it.saltados.isNotEmpty() }
+            ?.saltados?.map { it.stationId }?.filter { llevaPapel(it, config) }
+        if (laComandaSalio(estado) || (sinImpresora?.isEmpty() == true && (noSalio?.algoSalio == true || !aMano))) {
             entendido(order.orderId)
             return ResultadoImpresion.Impresa
         }
-        // Con estaciones, lo parcial sigue sin contar como salida (R20).
-        val falto = (estado as? EstadoDeComanda.NoSalio)
-            ?.takeIf { it.algoSalio && it.trabajo?.planes?.all { plan -> esImpresoraDeLaCaja(plan.stationId) } == true }
-            ?: return ResultadoImpresion.NoSalio
+        val parcial = when {
+            noSalio == null || !noSalio.algoSalio -> return ResultadoImpresion.NoSalio
+            sinImpresora != null -> ResultadoImpresion.Parcial(
+                sinImpresora.map { PrintRoutingMapper.stationName(it, config) ?: UNROUTED_STATION_LABEL }.distinct(), enOtraCaja = true,
+            )
+            // Con estaciones, lo parcial sigue sin contar como salida (R20).
+            noSalio.trabajo?.planes?.all { plan -> esImpresoraDeLaCaja(plan.stationId) } == true -> ResultadoImpresion.Parcial(noSalio.estaciones)
+            else -> return ResultadoImpresion.NoSalio
+        }
         // Un aviso por pedido, con lo que dijo la ÚLTIMA impresión (la bandeja dice lo mismo).
-        _incompletas.update { lista -> lista.filterNot { it.pedido.orderId == order.orderId } + ComandaIncompleta(order, sucursal, falto.estaciones) }
-        return ResultadoImpresion.Parcial(falto.estaciones)
+        _incompletas.update { lista -> lista.filterNot { it.pedido.orderId == order.orderId } + ComandaIncompleta(order, sucursal, parcial.faltan) }
+        return parcial
     }
 }
 
@@ -611,6 +665,9 @@ class ImpresionDePedidoEnLinea internal constructor(
  * no lo llevan, salvo el de salida (hz:a5bfc2b4:D1), que también sale por `comandasPorImprimir`.
  */
 private fun esComandaDeTarjetaEnNadie(order: OnlineOrder) = order.paymentMode == "CARD_ONLINE" && order.requiresAcceptance == false
+
+/** hz:a5bfc2b4:D1: las que el SERVIDOR lista en `comandasPorImprimir` hasta que alguien las confirma: la de tarjeta de «Nadie» y la de salida. */
+private fun laPideElServidor(order: OnlineOrder) = esComandaDeTarjetaEnNadie(order) || order.esDeSalida
 
 /**
  * Ruling 50: el permiso de mandar el primer byte de UNA comanda reclamada con tope. Se pregunta justo antes del primer byte de
