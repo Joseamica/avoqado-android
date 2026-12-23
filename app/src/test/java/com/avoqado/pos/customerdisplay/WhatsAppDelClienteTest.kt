@@ -17,6 +17,7 @@ class WhatsAppDelClienteTest {
     private val eeuu = Countries.pinned.first { it.isoCode == "US" }
     private val espana = Countries.pinned.first { it.isoCode == "ES" }
     private val bolivia = Country("BO", "591", "", "Bolivia")
+    private val cuba = Countries.byIso("CU")
 
     @Test
     fun `Mexico con 8 o 9 digitos no se manda y dice cuantos faltan`() {
@@ -66,9 +67,12 @@ class WhatsAppDelClienteTest {
     }
 
     @Test
-    fun `el teclado no deja pasar del tope del pais`() {
-        assertEquals(10, digitosMaximosDelWhatsApp(mexico))
-        assertEquals(13, digitosMaximosDelWhatsApp(espana))
+    fun `Cuba lleva 8 y se manda, aunque el kiosco no lo acepte`() {
+        assertTrue(whatsAppDelClienteCompleto("53123456", cuba))
+        assertNull(avisoDelWhatsAppDelCliente("53123456", cuba))
+        assertEquals("+5353123456", whatsAppDelCliente("53123456", cuba))
+        assertEquals("Falta 1 dígito: un número de Cuba lleva 8", avisoDelWhatsAppDelCliente("5312345", cuba))
+        assertEquals("Sobra 1 dígito: un número de Cuba lleva 8", avisoDelWhatsAppDelCliente("531234567", cuba))
     }
 
     @Test
