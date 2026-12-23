@@ -271,7 +271,7 @@ internal fun PagosDelCobro(
     if (acotada) BoxWithConstraints(modifier.fillMaxWidth()) {
         // Codex v5 #9: abajo de 360 dp no caben Orden y Pagos con su propio desliz: se desliza todo junto.
         // hz:c17d3715:D2: lo que ocupan los renglones de más lo cede Pagos, que se desliza; si no, se comían la lista y «Total».
-        if (maxHeight >= 360.dp) contenido(maxOf(maxHeight * 0.45f - 26.dp * cuenta.ajustes.size, 140.dp))
+        if (maxHeight >= 360.dp) contenido(maxOf(maxHeight * 0.45f, 140.dp) - 26.dp * cuenta.ajustes.size)
         else Box(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) { contenido(null) }
     }
     else Box(modifier.fillMaxWidth()) { contenido(null) }
