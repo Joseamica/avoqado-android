@@ -211,8 +211,11 @@ fun CreditPackFormSheet(
         primaryActionText = if (isEditing) "Guardar" else "Crear",
         onPrimaryAction = {
             // hz:00e03653:D1: «1,250» viajaba como 0 y el SERVIDOR decía «debe ser mayor a 0», que no era la causa.
-            avisoDeImporte("precio", price)?.let {
-                saveError = it
+            // La cantidad vacía se guardaba como 1: un paquete de 10 quedaba de 1.
+            val sinCantidad = items.firstOrNull { it.productId.isNotBlank() && !it.unlimited && (it.quantity.toIntOrNull() ?: 0) < 1 }
+            val aviso = avisoDeImporte("precio", price) ?: sinCantidad?.let { "Escribe la cantidad de «${it.nombre}»." }
+            if (aviso != null) {
+                saveError = aviso
                 return@AvoqadoFullScreenModal
             }
             val handle: (Boolean) -> Unit = { ok ->
@@ -346,7 +349,7 @@ fun CreditPackFormSheet(
                                 )
                             },
                             onQuantityChanged = { qty ->
-                                items[index] = items[index].copy(quantity = qty)
+                                items[index] = items[index].copy(quantity = soloDigitosDeLimite(qty, items[index].quantity))
                             },
                             onRemove = { items.removeAt(index) },
                         )

@@ -17,6 +17,8 @@ import com.avoqado.pos.articles.data.model.AdminDiscount
 import com.avoqado.pos.articles.data.model.ArticleModifier
 import com.avoqado.pos.articles.data.model.ArticleProduct
 import com.avoqado.pos.articles.data.model.CreditPack
+import com.avoqado.pos.articles.data.model.CreditPackItem
+import com.avoqado.pos.articles.data.model.CreditPackItemProduct
 import com.avoqado.pos.articles.data.model.ModifierGroup
 import com.avoqado.pos.articles.data.model.RawMaterial
 import com.avoqado.pos.articles.presentation.creditpacks.CreditPackFormSheet
@@ -29,6 +31,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -256,6 +259,31 @@ class ImporteIlegibleTest {
         campo("Precio").performTextReplacement("1250")
         toca("Guardar")
         guardado(1, 1250.0)
+    }
+
+    @Test fun `la cantidad del paquete no se vuelve 1 sin avisar`() {
+        val pack = CreditPack(id = "c1", name = "Paquete", price = 900.0, items = listOf(
+            CreditPackItem(id = "i1", productId = "p1", quantity = 8, product = CreditPackItemProduct(id = "p1", name = "Clase")),
+        ))
+        val renglones = mutableListOf<List<ArticlesViewModel.CreditPackItemInput>?>()
+        every { vm.updateCreditPack(any(), any(), any(), any(), any(), any(), any(), captureNullable(renglones), any()) } returns Unit
+        abrir { CreditPackFormSheet(pack = pack, viewModel = vm, onDismiss = {}) }
+
+        // Como «Máx» y los límites del cupón: con algo que no es dígito, el campo se queda como estaba.
+        campo("8").performTextReplacement("10,")
+        campo("8").performTextReplacement("0")
+        toca("Guardar")
+        avisaYConserva("Escribe la cantidad de «Clase».", "0")
+        assertEquals(0, renglones.size)
+
+        campo("0").performTextReplacement("10")
+        toca("Guardar")
+        assertEquals(10, renglones.single()!!.single().quantity)
+
+        campo("10").performTextClearance()
+        toca("Guardar")
+        rule.onNodeWithText("Escribe la cantidad de «Clase».").assertIsDisplayed()
+        assertEquals(1, renglones.size)
     }
 
     // MARK: - Producto con el precio vacío

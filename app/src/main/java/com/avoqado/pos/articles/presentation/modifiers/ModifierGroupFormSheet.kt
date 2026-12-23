@@ -236,7 +236,7 @@ fun ModifierGroupFormSheet(
                 ) {
                     OutlinedTextField(
                         value = minSelections,
-                        onValueChange = { minSelections = it },
+                        onValueChange = { minSelections = soloDigitosDeLimite(it, minSelections) },
                         label = { Text("Mín") },
                         modifier = Modifier.weight(1f),
                         singleLine = true,
