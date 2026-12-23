@@ -1,0 +1,102 @@
+package com.avoqado.pos.pos.presentation.product
+
+import android.app.Application
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import com.avoqado.pos.pos.data.model.Product
+import com.avoqado.pos.pos.presentation.scanner.BarcodeScannerView
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/** hz:310453f8:D12: con la ficha del producto (tableta) o el escáner abiertos, «atrás» minimizaba el POS en vez de cerrarlos. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [30, 34], application = Application::class, qualifiers = "w900dp-h540dp-land")
+class AtrasCierraFichaYEscanerTest {
+    @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+
+    private var abierto by mutableStateOf(true)
+    private var alFondo = 0
+
+    private fun montar(pantalla: @androidx.compose.runtime.Composable () -> Unit) {
+        rule.activity.runOnUiThread {
+            rule.activity.onBackPressedDispatcher.addCallback(object : androidx.activity.OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() { alFondo++ }   // en el aparato lo hace `atrasNoCierraLaCaja`
+            })
+        }
+        rule.setContent { AvoqadoTheme { if (abierto) pantalla() } }
+        rule.waitForIdle()
+    }
+
+    private fun ficha() = montar {
+        ProductDetailPanel(
+            product = Product(id = "p1", name = "Agua", priceValue = 20.0),
+            onAddToCart = { _, _, _, _, _, _, _, _ -> },
+            onDismiss = { abierto = false },
+        )
+    }
+
+    private fun atras() {
+        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        rule.waitForIdle()
+    }
+
+    @Test fun `atras cierra la ficha sin mandar la app al fondo`() {
+        ficha()
+        atras()
+        assertFalse(abierto)
+        assertEquals(0, alFondo)
+    }
+
+    @Test fun `en Cortesia atras regresa a la ficha, como su flecha`() {
+        ficha()
+        rule.onNodeWithText("Cortesía").performClick()
+        atras()
+        assertTrue("sigue la ficha", abierto)
+        rule.onNodeWithText("Nota del producto").assertExists()
+        atras()
+        assertFalse(abierto)
+        assertEquals(0, alFondo)
+    }
+
+    /** Como Esc en WINDOWS (D10/D20): la nota sin guardar no se pierde por un «atrás». */
+    @Test fun `con una nota a medio escribir atras no la borra ni saca a la cajera`() {
+        ficha()
+        rule.onNodeWithText("Nota del producto").performClick()
+        rule.onNode(hasSetTextAction()).performTextInput("sin hielo")
+        atras()
+        assertTrue(abierto)
+        rule.onNodeWithText("sin hielo").assertExists()
+        assertEquals(0, alFondo)
+    }
+
+    @Test fun `en la nota sin cambios atras regresa a la ficha`() {
+        ficha()
+        rule.onNodeWithText("Nota del producto").performClick()
+        atras()
+        assertTrue(abierto)
+        rule.onNodeWithText("Cortesía").assertExists()
+    }
+
+    @Test fun `atras cierra el escaner sin mandar la app al fondo`() {
+        montar { BarcodeScannerView(onBarcodeScanned = {}, onDismiss = { abierto = false }, lectorIntegrado = true) }
+        rule.onNodeWithContentDescription("Cerrar escaner").assertExists()
+        atras()
+        assertFalse(abierto)
+        assertEquals(0, alFondo)
+    }
+}

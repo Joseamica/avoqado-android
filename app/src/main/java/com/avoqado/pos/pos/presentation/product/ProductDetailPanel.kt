@@ -3,6 +3,7 @@ package com.avoqado.pos.pos.presentation.product
 import com.avoqado.pos.pos.domain.notaDelExtra
 import com.avoqado.pos.pos.domain.ponerNotaAlExtra
 import android.os.SystemClock
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInHorizontally
@@ -141,6 +142,9 @@ fun ProductDetailPanel(
     soloOpciones: Boolean = false,
 ) {
     if (isTablet) {
+        // En tablet es un panel, no una hoja modal: sin esto, «Atrás» con la ficha abierta mandaba el POS al fondo, y en Mesas
+        // intentaba salir de la mesa (hz:310453f8:D12).
+        BackHandler(onBack = onDismiss)
         // iPad-style: side panel overlay from right
         Box(
             modifier = Modifier
@@ -269,6 +273,8 @@ private fun ProductDetailContent(
             if (currentSubView == DetailSubView.MAIN) onDismiss() else currentSubView = DetailSubView.MAIN
         }
     }
+    // «Atrás» regresa a la ficha, como la flecha de cada sub-vista. Va antes del contenido: la nota registra el suyo después y gana.
+    BackHandler(enabled = currentSubView != DetailSubView.MAIN) { currentSubView = DetailSubView.MAIN }
     // Nota, cortesía o motivo a medio escribir: cuentan como otra ventana, para que un disparo en la cuenta de la mesa no cierre la ficha y
     // los borre (hz:01dc5c72:D1, Codex r1 #2). No es `BarreraDeAtajos`: con dos barreras, Esc dejaría de atender a la nota.
     if (currentSubView != DetailSubView.MAIN) {
@@ -913,6 +919,8 @@ internal fun NoteSubView(
     // D20 (WINDOWS): Esc = la flecha de regresar, salvo con texto SIN GUARDAR: ahí no cierra ni lo borra (D10: la nota no se
     // pierde por accidente). Es la barrera del panel mientras la nota está abierta.
     HojaConAtajo(Key.Escape, activo = text == currentNote, accion = onBack)
+    // «Atrás» igual: con texto sin guardar no cierra ni lo borra; sin cambios, sigue a quien abrió la nota.
+    BackHandler(enabled = text != currentNote) {}
     val quickNotes = listOf(
         "Sin hielo", "Extra caliente", "Sin azúcar",
         "Para llevar", "Sin cebolla", "Extra picante",
