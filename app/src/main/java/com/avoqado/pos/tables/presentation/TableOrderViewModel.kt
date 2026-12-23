@@ -564,10 +564,12 @@ class TableOrderViewModel @Inject constructor(
     /**
      * hz:b7db38c8:D2: los ids con que la COLA nombra lo de esta cuenta: los suyos y los de las cuentas que se juntaron en ella, las haya
      * unido esta tablet u otra caja. Una ronda que el SERVIDOR rechazó de la cuenta unida falta en ésta: sin ellos, «Pagar» la cobraba sin
-     * esos productos y sin avisar. Sólo para PREGUNTARLE a la cola, nunca para cerrar ni promover la sesión.
+     * esos productos y sin avisar. Y, hz:14c40593:D4, la llave con que nació la que se separó: leída con su folio antes de que suba su
+     * separación, lo que ya se cobró aquí sigue en la cola con esa llave. Sólo para PREGUNTARLE a la cola, nunca para cerrar ni promover
+     * la sesión.
      */
     private fun idsEnLaCola(s: TableSession.Active, detalle: OrderDetail? = _check.value): Set<String> =
-        s.idsDeLaOrden + detalle?.takeIf { it.id == s.orderId }?.cuentasUnidas.orEmpty()
+        s.idsDeLaOrden + detalle?.takeIf { it.id == s.orderId }?.otrasLlaves.orEmpty()
 
     /** D62: dónde se lee el borrador al revisar la cuenta que se fusiona (las pruebas lo corren en su propio hilo). */
     internal var discoParaFusionar: kotlin.coroutines.CoroutineContext = kotlinx.coroutines.Dispatchers.IO
@@ -735,10 +737,11 @@ class TableOrderViewModel @Inject constructor(
     private class PedidoDeFoto(val lectura: com.avoqado.pos.core.data.sync.FotosDeMesas.Lectura, val seq: Long, val limpiaAlPedir: Boolean)
 
     /** (a) nada de la orden pendiente en ninguna cola ni en recuperación; (b) nada escribiéndose desde esta pantalla. */
-    private suspend fun nadaPendiente(vId: String, s: TableSession.Active): Boolean {
+    private suspend fun nadaPendiente(vId: String, s: TableSession.Active, detalle: OrderDetail? = _check.value): Boolean {
         val cobros = cobrosLocales ?: return false
+        val ids = idsEnLaCola(s, detalle)
         return recuperandoBorrador == 0 && !hayMutacionEnVuelo &&
-            syncOutbox.trabajoSinResolverDeLaOrden(vId, s.idsDeLaOrden).intents == 0 && s.idsDeLaOrden.none { cobros.hayPendiente(vId, it) }
+            syncOutbox.trabajoSinResolverDeLaOrden(vId, ids).intents == 0 && ids.none { cobros.hayPendiente(vId, it) }
     }
 
     private suspend fun pedirFoto(vId: String, s: TableSession.Active): PedidoDeFoto? {
@@ -754,7 +757,7 @@ class TableOrderViewModel @Inject constructor(
         val fotos = fotos ?: return
         try {
             if (motivoCuentaNoSimple(detail) != null) { fotos.invalidar(vId, s.orderId); return }
-            if (!pedido.limpiaAlPedir || !nadaPendiente(vId, s) || !sigueVigente()) return
+            if (!pedido.limpiaAlPedir || !nadaPendiente(vId, s, detail) || !sigueVigente()) return
             val snapshot = draftStore?.loadResolved(vId, s.orderId)?.takeIf { it.first == s.orderId }?.second ?: return
             if (!snapshot.tomadaAqui || tableSession.current()?.mode != TableSession.Mode.ORDERING) return
             val llaves = snapshot.rounds.keys + detail.items.mapNotNull { it.externalId?.split(":")?.takeIf { p -> p.size >= 3 && p[0] == "sync" }?.get(1) }
@@ -1310,10 +1313,12 @@ class TableOrderViewModel @Inject constructor(
         }
     }
 
-    /** hz:14c40593:D4: las cuentas nuevas cuya separación sigue en la cola (un rechazo no cuenta); null = no se pudo leer. */
+    /** hz:14c40593:D4: las cuentas que salieron de ésta y cuya separación sigue en la cola (un rechazo no cuenta); null = no se pudo leer. */
     private suspend fun separacionesEnCamino(vId: String, s: TableSession.Active): Set<String>? = try {
-        syncOutbox.filasSinResolverDeLaOrden(vId, idsEnLaCola(s))
-            .filter { it.estado != com.avoqado.pos.core.data.local.database.SyncIntentEntity.STATUS_REJECTED }.mapNotNull { it.cuentaSeparada }.toSet()
+        val ids = idsEnLaCola(s)
+        // La separación con la que nació ESTA cuenta no se llevó nada de ella.
+        syncOutbox.filasSinResolverDeLaOrden(vId, ids)
+            .filter { it.estado != com.avoqado.pos.core.data.local.database.SyncIntentEntity.STATUS_REJECTED }.mapNotNull { it.cuentaSeparada }.toSet() - ids
     } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
 
     /** La cuenta recién leída manda: sólo sigue fuera lo de las separaciones [enCamino]. Así regresa lo de una que se rechazó. */
@@ -3823,7 +3828,7 @@ class TableOrderViewModel @Inject constructor(
         if (workBefore.intents > 0) return reject(avisoDePreCuentaConCambios(workBefore))
         val detail = repository.getOrderDetail(vId, session.orderId).getOrNull()
         if (detail == null || detail.id != session.orderId) return reject("La cuenta no se pudo leer del servidor: la precuenta sale cuando vuelva la conexión.")
-        val work = try { syncOutbox.trabajoSinResolverDeLaOrden(vId, ids + detail.cuentasUnidas.orEmpty()) } // hz:b7db38c8:D2
+        val work = try { syncOutbox.trabajoSinResolverDeLaOrden(vId, ids + detail.otrasLlaves) } // hz:b7db38c8:D2
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (_: Exception) { null }
         if (!vigente()) return reject("La cuenta se está actualizando. Intenta en un momento.")

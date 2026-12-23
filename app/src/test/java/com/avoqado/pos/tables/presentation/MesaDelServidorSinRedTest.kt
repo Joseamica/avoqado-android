@@ -831,6 +831,17 @@ class MesaDelServidorSinRedTest {
         subject.viewModelScope.cancel()
     }
 
+    /** hz:14c40593:D4: leída con su folio, lo que esta tablet le cobró sigue en la cola con la llave con que la separó: la foto no lo restaría. */
+    @Test fun `no se toma foto de una cuenta separada con algo pendiente bajo la llave con que nacio`() = runTest {
+        cuenta = cuenta.copy(separadaDe = com.avoqado.pos.tables.data.CuentaDeOrigen("order-O", newLocalOrderId = "local-K"))
+        abrir()
+        val subject = vm()
+        coEvery { cobros.hayPendiente(any(), "local-K", any(), any()) } returns true
+        ronda(subject, 2500)
+        assertNull(fotoEnDisco())
+        subject.viewModelScope.cancel()
+    }
+
     @Test fun `no se toma foto si otra pantalla escribe sobre la mesa entre pedir y recibir`() = runTest {
         abrir()
         val subject = vm()

@@ -316,6 +316,7 @@ internal class TabletaDePrueba {
             enLinea { SyncIntentsResponse(data = filas.map { (contesta(it.type, it.payload) ?: SyncAck("", "RETRY")).copy(id = it.id) }) }
         }
         conRed.value = true
+        cola.stop() // ya andando, `start` no vuelve a mandar lo que quedó esperando (la app espera 15 s)
         cola.start(SUCURSAL)
     }
 

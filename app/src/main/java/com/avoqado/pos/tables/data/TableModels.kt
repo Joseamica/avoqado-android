@@ -576,10 +576,17 @@ data class OrderDetail(
     val importePorConfirmar: Boolean = false,
     /** hz:14c40593:D4, sólo de este aparato: las partes de sus renglones ya traen su descuento, su servicio y su IVA (`soloEstos`). */
     val conAjustes: Boolean = false,
-)
+) {
+    /**
+     * Las otras llaves con que la cola de un aparato puede nombrar esta cuenta: las de las que se juntaron en ella (hz:b7db38c8:D2) y la
+     * que nació con ella si se separó de otra (hz:14c40593:D4).
+     */
+    val otrasLlaves: List<String> get() = cuentasUnidas.orEmpty() + listOfNotNull(separadaDe?.newLocalOrderId)
+}
 
+/** [newLocalOrderId]: la llave con la que nació la cuenta separada (null = el SERVIDOR no la sabe). */
 @Serializable
-data class CuentaDeOrigen(val orderId: String, val orderNumber: String = "")
+data class CuentaDeOrigen(val orderId: String, val orderNumber: String = "", val newLocalOrderId: String? = null)
 
 @Serializable
 data class PreBillBalance(

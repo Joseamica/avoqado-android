@@ -5,8 +5,11 @@ import com.avoqado.pos.core.data.local.database.SyncIntentEntity.Companion.STATU
 import com.avoqado.pos.core.data.sync.SyncAck
 import com.avoqado.pos.core.domain.printing.ComandaDispatcher
 import com.avoqado.pos.tables.data.Aplicado
+import com.avoqado.pos.tables.data.CuentaDeOrigen
+import com.avoqado.pos.tables.data.OpenCheckSummary
 import com.avoqado.pos.tables.data.OrderDetail
 import com.avoqado.pos.tables.data.OrderDetailItem
+import com.avoqado.pos.tables.data.PreBillBalance
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -50,12 +53,17 @@ class SaldoDeCuentaSeparadaTest : ConTabletaDePrueba() {
         assertEquals(texto, pantalla.boton())
     }
 
-    /** Toca «Pagar» y cobra en efectivo lo que abre. null = no abrió; la razón queda en el aviso. */
-    private suspend fun TestScope.cobrar(pantalla: TableOrderViewModel): Int? {
+    /** Toca «Pagar»: ¿abrió el cobro? */
+    private fun TestScope.abreElCobro(pantalla: TableOrderViewModel): Boolean {
         var abrio: Boolean? = null
         pantalla.viewModelScope.launch { abrio = pantalla.preparePagar() }
         esperarHasta("tocar Pagar") { abrio != null }
-        if (abrio == false) return null
+        return abrio!!
+    }
+
+    /** Toca «Pagar» y cobra en efectivo lo que abre. null = no abrió; la razón queda en el aviso. */
+    private suspend fun TestScope.cobrar(pantalla: TableOrderViewModel): Int? {
+        if (!abreElCobro(pantalla)) return null
         val mesa = tablet.sesion.current()!!
         assertTrue("su efectivo va por la cola de Mesas", mesa.cobroSinRed)
         tablet.encolar("PAY_CASH", """{"${if (mesa.isProvisional) "localOrderId" else "orderId"}":"${mesa.orderId}","amountCents":${mesa.totalCents},"tipCents":0,"method":"CASH"}""")
@@ -407,16 +415,78 @@ class SaldoDeCuentaSeparadaTest : ConTabletaDePrueba() {
     @Test fun `si la separación sí llegó y se perdió la respuesta, el importe es el mismo`() =
         conLaRespuestaPerdida(mesa4(TACOS, REFRESCO, total = 158.4, version = 4).copy(discountAmount = 16.0, serviceChargeAmount = 14.4))
 
+    // MARK: - La cuenta nueva leída con su folio antes de que se confirme su separación
+
+    /**
+     * Se separó el Pozole, el SERVIDOR lo hizo y se perdió la respuesta: el plano trae la cuenta nueva con su folio mientras su fila sigue
+     * en la cola. La pantalla se queda en ella. [llave]: lo que el SERVIDOR dice de con qué llave nació, sabiendo la de verdad.
+     */
+    private suspend fun TestScope.leidaConSuFolio(llave: (String) -> String?, cobradaAqui: Boolean = false): Pair<TableOrderViewModel, String> {
+        val pantalla = mesa4EnPantalla(sinRed = false)
+        coEvery { tablet.api.splitOrder(SUCURSAL, "o1", any()) } answers {
+            tablet.cuentas["o1"] = mesa4(TACOS, REFRESCO, total = 158.4, version = 4)
+            throw SocketTimeoutException()
+        }
+        val k = separada(pantalla, "i3")
+        if (cobradaAqui) tablet.encolar("PAY_CASH", """{"localOrderId":"$k","amountCents":8910,"tipCents":0,"method":"CASH"}""")
+        tablet.cuentas["o2"] = mesa4(POZOLE, total = 89.1, version = 1).copy(id = "o2", orderNumber = "1002",
+            separadaDe = CuentaDeOrigen("o1", "1001", llave(k)))
+        tablet.plano = planoConMesa4(OpenCheckSummary("o1", "1001", total = 158.4, version = 4), OpenCheckSummary("o2", "1002", total = 89.1))
+        tablet.repo.refresh(SUCURSAL).getOrThrow()
+        ver(pantalla, "o2")
+        return pantalla to k
+    }
+
+    @Test fun `la cuenta nueva ya cobrada aquí no se cobra otra vez al leerla con su folio`() = runTest {
+        val (pantalla, _) = leidaConSuFolio({ it }, cobradaAqui = true)
+        assertFalse(abreElCobro(pantalla))
+        assertEquals("Esperando que suba el pago anterior", pantalla.blockedNotice.value)
+        tablet.conRed.value = false // la red regresó sólo un momento
+        assertFalse(abreElCobro(pantalla))
+        assertEquals(hayCambios, pantalla.blockedNotice.value)
+    }
+
+    /** Cobrada por su folio, la misma cuenta seguiría en la mesa como «Por sincronizar» y se cobraría otra vez. */
+    @Test fun `la cuenta nueva leída con su folio espera a que suba su separación`() = runTest {
+        val (pantalla, _) = leidaConSuFolio({ it })
+        assertFalse(abreElCobro(pantalla))
+        assertEquals(hayCambios, pantalla.blockedNotice.value)
+        tablet.conRed.value = false
+        assertFalse(abreElCobro(pantalla))
+        assertEquals(hayCambios, pantalla.blockedNotice.value)
+    }
+
+    @Test fun `al confirmarse la separación, su efectivo cuenta una sola vez`() = runTest {
+        val (pantalla, _) = leidaConSuFolio({ it }, cobradaAqui = true)
+        sube(pantalla, "SPLIT_ORDER ACKED", "PAY_CASH PENDING") { tipo, payload -> separacionSubida(payload).takeIf { tipo == "SPLIT_ORDER" } }
+        assertFalse(abreElCobro(pantalla))
+        assertEquals(8910, tablet.cola.trabajoSinResolverDeLaOrden(SUCURSAL, setOf("o2")).cobradoEnColaCents)
+        tablet.sincronizar { _, _ -> SyncAck("", "ACKED", result = json("""{"orderId":"o2","remainingBalanceCents":0}""")) }
+        esperarHasta("cerrar la cuenta ya cobrada") { tablet.sesion.current() == null }
+        assertEquals(listOf("SPLIT_ORDER ACKED", "PAY_CASH ACKED"), tablet.enLaCola())
+        assertEquals(0, tablet.cola.trabajoSinResolverDeLaOrden(SUCURSAL, setOf("o2")).cobradoEnColaCents)
+        assertFalse(abreElCobro(pantalla))
+    }
+
+    @Test fun `la cuenta que separó otra tablet se cobra como cualquiera`() = runTest {
+        val (pantalla, _) = leidaConSuFolio({ "la-llave-de-otra-tablet" })
+        assertTrue(abreElCobro(pantalla))
+        assertEquals(8910, tablet.sesion.current()?.totalCents)
+    }
+
+    @Test fun `si el SERVIDOR no dice con qué llave nació, se cobra como hoy`() = runTest {
+        val (pantalla, _) = leidaConSuFolio({ null })
+        assertTrue(abreElCobro(pantalla))
+        assertEquals(8910, tablet.sesion.current()?.totalCents)
+    }
+
     /** Los $14.40 de servicio de esa cuenta ya van dentro de cada producto: «Cargo por servicio $22.50» era el de la mesa completa. */
     @Test fun `el ticket de la original no repite el cargo por servicio de la mesa completa`() = runTest {
         val pantalla = mesa4EnPantalla(sinRed = false)
         coEvery { tablet.api.splitOrder(SUCURSAL, "o1", any()) } throws SocketTimeoutException()
         separada(pantalla, "i3")
         dice(pantalla, "Pagar $158.40")
-        var abrio: Boolean? = null
-        pantalla.viewModelScope.launch { abrio = pantalla.preparePagar() }
-        esperarHasta("tocar Pagar") { abrio != null }
-        assertEquals(listOf(true, 15840, 0), listOf(abrio, tablet.sesion.current()?.totalCents, tablet.sesion.current()?.serviceChargeCents))
+        assertEquals(listOf(true, 15840, 0), listOf(abreElCobro(pantalla), tablet.sesion.current()?.totalCents, tablet.sesion.current()?.serviceChargeCents))
     }
 
     @Test fun `Repetir y Marchar en la original no traen lo que ya se fue`() = runTest {
