@@ -13,22 +13,31 @@ class TextoDelTecladoTest {
 
     @Test
     fun `sin el permiso dice que accion no autoriza ese codigo`() {
-        assertEquals("Ese código no autoriza «dar de alta un cliente»", textoDelRechazo(OverrideResult.Insufficient, "customers:create"))
+        assertEquals("Ese PIN no autoriza «dar de alta un cliente»", textoDelRechazo(OverrideResult.Insufficient, "customers:create"))
         assertEquals(
-            "Ese código no autoriza «retirar efectivo de la caja»",
+            "Ese PIN no autoriza «retirar efectivo de la caja»",
             textoDelRechazo(OverrideResult.Insufficient, "cash-drawer:pay-out"),
         )
-        assertEquals("Ese código no autoriza «editar a alguien del equipo»", textoDelRechazo(OverrideResult.Insufficient, "teams:update"))
+        assertEquals("Ese PIN no autoriza «editar a alguien del equipo»", textoDelRechazo(OverrideResult.Insufficient, "teams:update"))
     }
 
     @Test
     fun `los demas rechazos dicen lo de hoy y autorizado no dice nada`() {
-        assertEquals("Código incorrecto", textoDelRechazo(OverrideResult.WrongPin, "customers:create"))
+        assertEquals("PIN incorrecto", textoDelRechazo(OverrideResult.WrongPin, "customers:create"))
         assertEquals("Demasiados intentos. Espera 15 minutos.", textoDelRechazo(OverrideResult.TooManyAttempts, "customers:create"))
         assertEquals(
             "Necesitas conexión para pedir autorización",
             textoDelRechazo(OverrideResult.Failed("Necesitas conexión para pedir autorización"), "customers:create"),
         )
         assertNull(textoDelRechazo(OverrideResult.Granted(token = "t", authorizedByName = "Encargado"), "customers:create"))
+    }
+
+    /** hz:nube0000:nb1b7f75: de fábrica el gerente no trae estos dos; decirle «pide a un gerente» mandaba con quien no puede. */
+    @Test
+    fun `lo que un gerente no trae de fabrica se le pide a alguien con permiso`() {
+        assertEquals("Pide a un gerente su PIN.", aQuienPedirElPin("cash-drawer:pay-out"))
+        assertEquals("Pide a un gerente su PIN.", aQuienPedirElPin("un:permiso-nuevo"))
+        assertEquals("Pide su PIN a alguien con permiso.", aQuienPedirElPin("tpv-terminal:settings"))
+        assertEquals("Pide su PIN a alguien con permiso.", aQuienPedirElPin("giftCards:enable"))
     }
 }
