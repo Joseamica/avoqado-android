@@ -37,6 +37,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.avoqado.pos.articles.presentation.coupons.soloDigitosDeLimite
+import com.avoqado.pos.articles.presentation.products.avisoDeImporte
 import com.avoqado.pos.designsystem.components.AvoqadoFullScreenModal
 import com.avoqado.pos.designsystem.theme.AvoqadoAdaptiveSizeClass
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
@@ -75,15 +77,27 @@ fun CreateEstimateSheet(
     val itemGap = if (compactForm) AvoqadoTheme.spacing.xs else AvoqadoTheme.spacing.sm
 
     fun createEstimate() {
-        val estimateItems = items
-            .filter { it.productName.isNotBlank() }
-            .map { item ->
-                EstimatesViewModel.EstimateItemInput(
-                    productName = item.productName,
-                    quantity = item.quantity.toIntOrNull() ?: 1,
-                    unitPrice = item.unitPrice.toDoubleOrNull() ?: 0.0,
-                )
+        val conProducto = items.filter { it.productName.isNotBlank() }
+        // hz:00e03653:D4: «1,250» se mandaba como 0 y una cantidad ilegible como 1. Un renglón sin costo se dice con un 0 escrito.
+        val aviso = conProducto.firstNotNullOfOrNull { item ->
+            val nombre = item.productName.trim()
+            when {
+                item.unitPrice.isBlank() -> "Escribe el precio de «$nombre». Si no se cobra, escribe 0."
+                (item.quantity.toIntOrNull() ?: 0) < 1 -> "Escribe la cantidad de «$nombre»."
+                else -> avisoDeImporte("precio de «$nombre»", item.unitPrice)
             }
+        }
+        if (aviso != null) {
+            createError = aviso
+            return
+        }
+        val estimateItems = conProducto.map { item ->
+            EstimatesViewModel.EstimateItemInput(
+                productName = item.productName,
+                quantity = item.quantity.toInt(),
+                unitPrice = item.unitPrice.toDouble(),
+            )
+        }
 
         viewModel.createEstimate(
             customerName = customerName.ifBlank { null },
@@ -214,7 +228,7 @@ fun CreateEstimateSheet(
                             ) {
                                 OutlinedTextField(
                                     value = item.quantity,
-                                    onValueChange = { items[index] = item.copy(quantity = it) },
+                                    onValueChange = { items[index] = item.copy(quantity = soloDigitosDeLimite(it, item.quantity)) },
                                     label = { Text("Cant.") },
                                     modifier = Modifier.weight(1f),
                                     singleLine = true,
