@@ -227,14 +227,23 @@ fun ProductListView(viewModel: ArticlesViewModel) {
                         onPriceChange = { quickAddPrice = it },
                         onSubmit = {
                             if (quickAddName.isNotBlank()) {
+                                val nombre = quickAddName
+                                val precio = quickAddPrice
                                 viewModel.createProduct(
-                                    name = quickAddName.trim(),
+                                    name = nombre.trim(),
                                     type = ProductType.REGULAR,
                                     priceType = PriceType.FIXED,
-                                    price = quickAddPrice.toDoubleOrNull(),
+                                    price = precio.toDoubleOrNull(),
                                     isActive = true,
                                     trackInventory = false,
-                                )
+                                ) { guardado ->
+                                    // hz:310453f8:D14: si no quedó, vuelve lo tecleado (salvo que ya vaya el siguiente): repetirlo
+                                    // IGUAL no duplica, y recapturarlo de memoria con una letra distinta sí.
+                                    if (!guardado && quickAddName.isEmpty() && quickAddPrice.isEmpty()) {
+                                        quickAddName = nombre
+                                        quickAddPrice = precio
+                                    }
+                                }
                                 quickAddName = ""
                                 quickAddPrice = ""
                             }

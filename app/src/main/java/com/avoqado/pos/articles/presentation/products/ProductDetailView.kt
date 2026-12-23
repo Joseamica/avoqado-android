@@ -1,5 +1,6 @@
 package com.avoqado.pos.articles.presentation.products
 
+import com.avoqado.pos.pos.data.ProductoSinConfirmar
 import com.avoqado.pos.designsystem.components.AvoqadoExposedDropdownMenu
 import androidx.compose.foundation.background
 import com.avoqado.pos.designsystem.components.PrimaryButton
@@ -162,7 +163,7 @@ fun ProductDetailView(
 
     if (saveError != null) {
         AvoqadoDialog(
-            title = "No se pudo guardar",
+            title = if (saveError == ProductoSinConfirmar.message) "No se pudo confirmar" else "No se pudo guardar",
             description = saveError ?: "",
             onDismiss = { saveError = null },
             actionButton = {

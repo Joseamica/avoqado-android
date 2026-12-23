@@ -1,7 +1,5 @@
 package com.avoqado.pos.escritorio.base
 
-import androidx.sqlite.driver.bundled.BundledSQLiteDriver
-import androidx.sqlite.execSQL
 import com.avoqado.escritorio.ContextoDeEscritorio
 import com.avoqado.pos.core.data.local.database.CachedPayloadEntity
 import com.avoqado.pos.core.data.local.database.SyncIntentEntity
@@ -30,7 +28,7 @@ class AperturaEnUnaEscrituraRoomTest {
         payloadJson = """{"tableId":"m1","covers":2,"localOrderId":"l-$id"}""")
     private fun tarjeta(json: String) = CachedPayloadEntity("tables:FULLTEST-v", "FULLTEST-v", json, 1L)
 
-    private fun sql(orden: String) = BundledSQLiteDriver().open(carpeta.resolve("databases/avoqado_db").toString()).use { it.execSQL(orden) }
+    private fun sql(orden: String) = porFuera(carpeta, orden)
 
     @Test fun lasDosEntranJuntas() = runBlocking {
         db.syncIntentDao().insertWithNextSeqYTarjeta(intent("i1"), tarjeta("""{"ocupada":"m1"}"""))

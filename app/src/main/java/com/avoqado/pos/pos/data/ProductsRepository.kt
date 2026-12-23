@@ -1,5 +1,7 @@
 package com.avoqado.pos.pos.data
 
+import com.avoqado.pos.core.data.network.EnvioConLlave
+import kotlin.coroutines.cancellation.CancellationException
 import android.util.Log
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
@@ -26,6 +28,11 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import javax.inject.Inject
 import javax.inject.Singleton
 
+/** hz:310453f8:D14: el alta se mandó y no sabemos si quedó. Nunca es «falló»: repetirla igual no crea otra. */
+data object ProductoSinConfirmar : Exception(
+    "No se pudo confirmar si el producto se guardó. Inténtalo otra vez con los mismos datos: no se duplica.",
+)
+
 @Singleton
 class ProductsRepository @Inject constructor(
     private val secureStorage: SecureStorage,
@@ -33,6 +40,7 @@ class ProductsRepository @Inject constructor(
     private val payloadCache: com.avoqado.pos.core.data.local.PayloadCache,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
+    private val envio = EnvioConLlave(client)
 
     private val _products = MutableStateFlow<List<Product>>(emptyList())
     val products: StateFlow<List<Product>> = _products.asStateFlow()
@@ -357,43 +365,41 @@ class ProductsRepository @Inject constructor(
         val venue = secureStorage.venueId ?: return Result.failure(Exception("No venue selected"))
 
         return try {
-            val requestBody = json.encodeToString(CreateProductRequest.serializer(), request)
-                .toRequestBody("application/json".toMediaType())
-
-            val httpRequest = Request.Builder()
-                .url("${ApiConstants.BASE_URL}/mobile/venues/$venue/products")
-                .post(requestBody)
-                .build()
-
-            val (code, body) = withContext(Dispatchers.IO) {
-                val response = client.newCall(httpRequest).execute()
-                response.code to (response.body?.string() ?: "")
+            val cuerpo = json.encodeToString(CreateProductRequest.serializer(), request)
+            // hz:310453f8:D14: con llave; si la respuesta se pierde, la repetición contesta lo que el SERVIDOR ya hizo.
+            val desenlace = envio.post("${ApiConstants.BASE_URL}/mobile/venues/$venue/products", cuerpo, confirma = { productoCreado(it) != null }) {
+                conSello(secureStorage.generacion)
             }
-
-            if (code in 200..299) {
-                val result = json.decodeFromString<CreateProductResponse>(body)
-                val product = result.data
-                if (product != null) {
-                    // Add to local products list (sólo si seguimos en el negocio donde se creó)
-                    if (sigueSiendo(venue)) _products.value = _products.value + product
-                    Log.d("📦", "Product created: ${product.name}")
-                    Result.success(product)
-                } else {
-                    Result.failure(Exception("Respuesta invalida del servidor"))
+            when (desenlace) {
+                EnvioConLlave.Desenlace.SinConfirmar -> Result.failure(ProductoSinConfirmar)
+                EnvioConLlave.Desenlace.NuncaSalio -> Result.failure(Exception("Sin conexión. Revisa la red e inténtalo de nuevo."))
+                is EnvioConLlave.Desenlace.Respondio -> {
+                    val (code, body) = desenlace.codigo to desenlace.cuerpo
+                    val product = if (code in 200..299) productoCreado(body) else null
+                    if (product != null) {
+                        // Sólo si seguimos en el negocio donde se creó. Por id: una repetición contesta un producto que el
+                        // refresco del catálogo ya pudo haber traído, y dos con el mismo id cierran la cuadrícula.
+                        if (sigueSiendo(venue)) _products.value = _products.value.filterNot { it.id == product.id } + product
+                        Log.d("📦", "Product created: ${product.name}")
+                        Result.success(product)
+                    } else {
+                        Log.e("📦", "Create product failed: $code - $body")
+                        // «Ya lo tiene…, búscalo»: que la lista lo traiga.
+                        if (code == 409) fetchProducts(venue, enSegundoPlano = true)
+                        Result.failure(Exception(ServerErrorText.fromResponseBody(body, "Error al crear producto ($code)")))
+                    }
                 }
-            } else {
-                Log.e("📦", "Create product failed: $code - $body")
-                Result.failure(
-                    Exception(
-                        ServerErrorText.fromResponseBody(body, "Error al crear producto ($code)"),
-                    ),
-                )
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e("📦", "Create product error: ${e.message}")
             Result.failure(e)
         }
     }
+
+    private fun productoCreado(body: String): Product? =
+        runCatching { json.decodeFromString<CreateProductResponse>(body).data }.getOrNull()
 
     fun clearCache() {
         _products.value = emptyList()

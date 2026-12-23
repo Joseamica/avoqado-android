@@ -1,5 +1,8 @@
 package com.avoqado.pos.articles.data
 
+import java.util.UUID
+import kotlin.coroutines.cancellation.CancellationException
+import com.avoqado.pos.pos.data.ProductoSinConfirmar
 import com.avoqado.pos.core.data.network.RespuestaProhibida
 import com.avoqado.pos.core.domain.RoleManager
 import android.util.Log
@@ -107,6 +110,7 @@ class ArticlesRepository @Inject constructor(
     private val payloadCache: PayloadCache,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
+    private val envio = EnvioConLlave(client)
 
     /**
      * Decode a response that may be either a bare array `[...]` or the
@@ -380,25 +384,49 @@ class ArticlesRepository @Inject constructor(
         return true
     }
 
+    /**
+     * hz:310453f8:D14: el SKU inventado de cada alta sin confirmar, por sucursal y contenido. Vive aquí (uno por app) porque la
+     * pantalla se rehace al entrar otra persona: con un SKU nuevo, repetir el alta dejaba dos productos.
+     */
+    private val skusSinConfirmar = mutableMapOf<String, String>()
+
     suspend fun createProduct(productJson: String): Boolean {
         val url = baseUrl() ?: return false
         return try {
-            val body = productJson.toRequestBody(JSON_MEDIA)
-            val request = Request.Builder()
-                .url("$url/products")
-                .post(body)
-                .build()
-
-            val (code, responseBody) = executeRequest(request)
-            if (code in 200..299) {
-                Log.d(TAG, "✅ Product created")
-                fetchProducts()
-                true
-            } else {
-                Log.e(TAG, "❌ createProduct error: HTTP $code")
-                _errorMessage.value = ServerErrorText.fromResponseBody(responseBody, "Error al crear producto")
-                false
+            var datos = json.parseToJsonElement(productJson) as JsonObject
+            val alta = "$url|$datos"
+            if ("sku" !in datos) {
+                val sku = skusSinConfirmar.getOrPut(alta) { UUID.randomUUID().toString().take(8).uppercase() }
+                datos = JsonObject(datos + ("sku" to JsonPrimitive(sku)))
             }
+            // hz:310453f8:D14: con llave; si la respuesta se pierde, la repetición contesta lo que el SERVIDOR ya hizo.
+            val desenlace = envio.post("$url/products", datos.toString(), confirma = { cuerpo ->
+                runCatching { (json.parseToJsonElement(cuerpo) as JsonObject)["data"] is JsonObject }.getOrDefault(false)
+            }) { conSello(secureStorage.generacion) }
+            when (desenlace) {
+                EnvioConLlave.Desenlace.SinConfirmar -> {
+                    _errorMessage.value = ProductoSinConfirmar.message
+                    false
+                }
+                EnvioConLlave.Desenlace.NuncaSalio -> {
+                    _errorMessage.value = "Sin conexión. Revisa la red e inténtalo de nuevo."
+                    false
+                }
+                is EnvioConLlave.Desenlace.Respondio -> if (desenlace.codigo in 200..299) {
+                    Log.d(TAG, "✅ Product created")
+                    skusSinConfirmar.remove(alta)
+                    fetchProducts()
+                    true
+                } else {
+                    Log.e(TAG, "❌ createProduct error: HTTP ${desenlace.codigo}")
+                    // «Ya lo tiene…, búscalo»: que la lista lo traiga. El motivo se escribe después.
+                    if (desenlace.codigo == 409) fetchProducts()
+                    _errorMessage.value = ServerErrorText.fromResponseBody(desenlace.cuerpo, "Error al crear producto")
+                    false
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "❌ createProduct exception: ${e.message}", e)
             _errorMessage.value = motivoDelFallo(e, "Error al crear producto")
