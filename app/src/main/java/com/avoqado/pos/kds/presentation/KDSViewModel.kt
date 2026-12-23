@@ -54,7 +54,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -599,6 +601,13 @@ class KDSViewModel @Inject constructor(
             viewModelScope.launch { service.changes.debounce(150).collect { venueId ->
                 if (pantallaVisible && kdsRepository.venueIdActual() == venueId) publicar(desdeServidor = false, sonar = false)
             } }
+            // hz:fb02e3e1:D8: el SERVIDOR ya contestó la marca: se relee en ese momento (como «Servicio y entregas»), o «Pendiente de
+            // sincronizar» y el gris de «Terminar comanda» seguían hasta el sondeo de 10 s.
+            viewModelScope.launch {
+                // `conflate`: con una lectura lenta en curso, la cola no se detiene a esperar a esta pantalla.
+                syncOutbox.get().acks.filter { it.tipo == SyncIntentTypes.KDS_ITEM_PROGRESS && !it.isRetry }
+                    .debounce(150).conflate().collect { if (pantallaVisible) refrescarTablero() }
+            }
             viewModelScope.launch { service.notice.collect { message ->
                 if (pantallaVisible && message != null) _aviso.value = AvisoDeCocina(message, esError = false)
             } }
