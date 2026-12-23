@@ -215,17 +215,30 @@ class SaldoDeCuentaSeparadaTest : ConTabletaDePrueba() {
         val pantalla = mesa4EnPantalla()
         separada(pantalla, "i2", "i3")
         verLaNueva(pantalla)
-        fun dicen(falta: String) {
-            assertEquals(listOf("$118.80", falta), importes())
+        fun dicen(falta: String, conAbono: Boolean = true) {
+            dicenLasTarjetas("$118.80", if (conAbono) "Por pagar $falta" else falta)
             assertEquals("Cobrar cuenta • $falta", textoCobrarCuenta(cuentas().last(), null))
         }
-        dicen("$128.70")
+        dicen("$128.70", conAbono = false)
         abonar(pantalla, 6435)
         dice(pantalla, "Pagar $64.35")
         dicen("$64.35")
+        abonar(pantalla, 2435) // un segundo abono parte de lo que falta: no se resta dos veces
+        dice(pantalla, "Pagar $40.00")
+        dicen("$40.00")
         tablet.encender()
         tablet.repo.hydrate(SUCURSAL)
-        dicen("$64.35")
+        dicen("$40.00")
+    }
+
+    @Test fun `con un abono y otra ronda después, la separada vuelve a quedar por sincronizar`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        separada(pantalla, "i2", "i3")
+        val k = verLaNueva(pantalla)
+        abonar(pantalla, 6435)
+        dicenLasTarjetas("$118.80", "Por pagar $64.35")
+        tablet.repo.importePorSincronizar(SUCURSAL, k) // lo que hace mandarle otra ronda
+        dicenLasTarjetas("$118.80", "Por sincronizar")
     }
 
     private fun TestScope.dicenLasTarjetas(vararg textos: String) {

@@ -1263,7 +1263,8 @@ class TableServiceRepository @Inject constructor(
             mesa.copy(openOrders = mesa.openOrders.map { when {
                 !cambia(it) -> it
                 trasAbono == null -> it.copy(importeSabido = false)
-                it.isProvisional -> it.copy(total = trasAbono.restante)
+                // Su `total` es lo que se cobra ([switchToCheck]); el `saldo` sólo dice que ya tiene un abono. Nadie resta uno del otro.
+                it.isProvisional -> it.copy(total = trasAbono.restante, saldo = trasAbono)
                 else -> it.copy(saldo = trasAbono)
             } })
         }, encolarCon = null)

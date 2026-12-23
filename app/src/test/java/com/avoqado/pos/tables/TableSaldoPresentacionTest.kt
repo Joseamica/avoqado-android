@@ -1,14 +1,17 @@
 package com.avoqado.pos.tables
 
 import com.avoqado.pos.core.data.sync.TrabajoSinResolver
+import com.avoqado.pos.tables.data.DiningTable
 import com.avoqado.pos.tables.data.OpenCheckSummary
 import com.avoqado.pos.tables.data.SaldoDeLaCuenta
 import com.avoqado.pos.tables.data.OrderDetail
 import com.avoqado.pos.tables.presentation.SaldoDeLaHoja
+import com.avoqado.pos.tables.presentation.etiquetaDeTarjetaDeMesa
 import com.avoqado.pos.tables.presentation.motivoParaNoImprimirPreCuenta
 import com.avoqado.pos.tables.presentation.motivoPreCuentaEnPanel
 import com.avoqado.pos.tables.presentation.textoCobrarCuenta
 import com.avoqado.pos.tables.presentation.textoCuentaEnPlano
+import com.avoqado.pos.tables.presentation.textoDeTarjetaDeMesa
 import com.avoqado.pos.tables.presentation.textoSubtotalDeMesa
 import com.avoqado.pos.tables.presentation.textoTotalDeCuenta
 import kotlinx.serialization.json.Json
@@ -29,6 +32,15 @@ class TableSaldoPresentacionTest {
             assertEquals(texto,textoCuentaEnPlano(separada))
             assertEquals("Cobrar cuenta • $texto",textoCobrarCuenta(separada,null))
         }
+    }
+    /** hz:14c40593:D4 (H50): con un abono sin red, su [OpenCheckSummary.total] ya es lo que falta y lo dice como las del SERVIDOR, sin restar otra vez. */
+    @Test fun cuenta_separada_sin_red_con_un_abono_dice_por_pagar() {
+        val conAbono=OpenCheckSummary("local_K",total=64.35,isProvisional=true,importeSabido=true,saldo=SaldoDeLaCuenta(128.7,64.35,64.35))
+        assertEquals("Por pagar $64.35",textoCuentaEnPlano(conAbono))
+        assertEquals("Cobrar cuenta • $64.35",textoCobrarCuenta(conAbono,null))
+        val mesa=DiningTable("t4","4",status="OCCUPIED",openOrders=listOf(conAbono))
+        assertEquals("Por pagar $64.35",textoDeTarjetaDeMesa(mesa,0L))
+        assertTrue(etiquetaDeTarjetaDeMesa(mesa,0L,null).endsWith(", Por pagar $64.35"))
     }
     @Test fun cuenta_del_servidor_conserva_cero_conocido_y_total() {
         assertEquals("$0.00",textoCuentaEnPlano(OpenCheckSummary("R",total=0.0)))
