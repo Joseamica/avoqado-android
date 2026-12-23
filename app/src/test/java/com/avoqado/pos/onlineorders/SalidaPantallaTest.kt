@@ -323,17 +323,17 @@ class SalidaPantallaTest {
 
     @Test
     fun `P1 el que se devolvio mientras esperaba dice Devuelto y nadie lo prepara ni sin red`() {
-        val devuelto = folio("e1", aLas(null), pagado = true).copy(refundedAt = Instant.parse("2026-12-05T13:00:00Z"))
+        val pedida = Instant.parse("2026-12-05T13:00:00Z")
+        val devuelto = folio("e1", aLas(null), pagado = true).copy(refundedAt = pedida)
+        // Mientras se devuelve, igual, aunque todavía traiga su hora.
+        val devolviendose = folio("e1", aLas(sale), pagado = true).copy(refundRequestedAt = pedida)
         pintar(Vista(lista(porEntregar = listOf(devuelto)), ahora = sale.plusSeconds(3600)))
-        for (sinRed in listOf(false, true)) {
-            cambiar { copy(sinConexion = sinRed) }
+        for ((pedido, dice) in listOf(devuelto to "Devuelto", devolviendose to TextosPedidosEnLinea.DEVOLVIENDO)) for (sinRed in listOf(false, true)) {
+            cambiar { copy(lista = lista(porEntregar = listOf(pedido)), sinConexion = sinRed) }
             rule.onNodeWithTag("seccion-salen-solos").assertTextEquals("Salen solos a su hora (1)")
-            rule.onNodeWithText("Devuelto").assertExists()
+            rule.onNodeWithText(dice).assertExists()
             for (texto in listOf("prepáralo", "Preparar ya", "sale sola", "Entregado")) rule.onNodeWithText(texto, substring = true).assertDoesNotExist()
         }
-        // Mientras se devuelve, igual, aunque todavía traiga su hora.
-        cambiar { copy(lista = lista(porEntregar = listOf(folio("e1", aLas(sale), pagado = true).copy(refundRequestedAt = Instant.parse("2026-12-05T13:00:00Z"))))) }
-        for (texto in listOf("prepáralo", "Preparar ya", "sale sola", "Entregado")) rule.onNodeWithText(texto, substring = true).assertDoesNotExist()
     }
 
     @Test

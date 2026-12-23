@@ -105,11 +105,16 @@ class ComandaQueSaleSolaTest {
         noDice(saleSola)
         noDice(boton)
 
+        val noSalio = "No salió la comanda de: Barra · sin conexion"
+        resultado = noSalio
+        rule.waitForIdle()
+        dice(noSalio)
+        noDice(saleSola)
+
         conCocina = true
-        resultado = "No salió la comanda de: Barra · sin conexion"
         rule.waitForIdle()
         dice(saleSola)
-        dice("No salió la comanda de: Barra · sin conexion")
+        dice(noSalio)
     }
 
     @Test
