@@ -258,6 +258,9 @@ class ImpresionDePedidoEnLinea internal constructor(
         /** Cuándo debió salir: su hora (la del SERVIDOR) o, si esta caja no la vio esperando, la primera vez que la vio por imprimir. */
         var debioSalir: Long? = null
 
+        /** Está por pagar: cuándo saldría su comanda. Sólo cuenta si esta caja ya la cobró y el SERVIDOR no lo sabe ([revisarSinLista]). */
+        var siSeCobraAqui: Long? = null
+
         /** La primera vez que el SERVIDOR pidió su comanda. */
         var pedidaDesde: Long? = null
 
@@ -293,9 +296,15 @@ class ImpresionDePedidoEnLinea internal constructor(
         vigilar(pedido, venueId() ?: return).apply { adelantadaAqui = true; entendida = false }
     }
 
+    /** hz:a5bfc2b4:D1: el SERVIDOR contestó que no lo adelantó: sigue esperando su hora, como cualquiera. */
+    @Synchronized
+    fun noSeAdelanto(orderId: String) {
+        vigiladas[orderId]?.adelantadaAqui = false
+    }
+
     /**
      * hz:a5bfc2b4:D1: el vigilante, con cada lista buena y con la guardada de un arranque sin red: a qué hora debió salir la comanda de cada pedido de
-     * salida.
+     * salida; también la de uno por pagar, por si se cobra aquí sin red ([revisarSinLista]).
      * ponytail: uno que no cabe en la primera página de «Por entregar» (100) y que esta caja nunca vio esperando no se vigila: el SERVIDOR no dice en
      * `comandasPorImprimir` cuáles son de salida.
      */
@@ -306,7 +315,10 @@ class ImpresionDePedidoEnLinea internal constructor(
         // Cuándo contestó el SERVIDOR, en el reloj de esta caja: el de la copia guardada fue hace rato.
         val leida = relojMonotono() - (lista.guardadoHaceMin ?: 0L) * 60_000L
         val porImprimir = lista.comandasPorImprimir.map { it.orderId }.toSet()
-        vigiladas.values.forEach { it.falta = false }
+        vigiladas.values.forEach { it.falta = false; it.siSeCobraAqui = null }
+        if (lista.horaDelServidor != null) for (pedido in lista.porPagar) pedido.salida?.prepararA?.let {
+            vigilar(pedido, sucursal).siSeCobraAqui = leida + Duration.between(lista.horaDelServidor, it).toMillis()
+        }
         for (pedido in lista.porEntregar) {
             val sale = pedido.salida?.sale
             // Sin hora y sin que la pidan: ya salió, la está sacando otra caja o es una devuelta completa.
@@ -352,16 +364,17 @@ class ImpresionDePedidoEnLinea internal constructor(
 
     /**
      * hz:a5bfc2b4:D1: no se pudo leer la lista (sin internet, el SERVIDOR caído o un 4xx): se avisan las que ya debieron salir y no consta que hayan
-     * salido. Aquí no calla la pantalla de cocina: sin red tampoco la recibió. Devuelve en cuántos ms le toca a la siguiente (null = a ninguna).
+     * salido. Aquí no calla la pantalla de cocina: sin red tampoco la recibió. [cobradasAqui] = las que esa lista trae por pagar y esta caja ya cobró: el
+     * SERVIDOR todavía no lo sabe y también esperan. Devuelve en cuántos ms le toca a la siguiente (null = a ninguna).
      */
     @Synchronized
-    fun revisarSinLista(): Long? {
+    fun revisarSinLista(cobradasAqui: Set<String> = emptySet()): Long? {
         val ahora = relojMonotono()
         val desde = sinListaDesde ?: ahora.also { sinListaDesde = it }
         var siguiente: Long? = null
-        for (vigilada in vigiladas.values) {
-            val debioSalir = vigilada.debioSalir ?: continue
-            if (!vigilada.falta || vigilada.entendida || ahora - debioSalir >= LA_PIDE_DURANTE_MS) continue
+        for ((orderId, vigilada) in vigiladas) {
+            val debioSalir = (if (vigilada.falta) vigilada.debioSalir else vigilada.siSeCobraAqui.takeIf { orderId in cobradasAqui }) ?: continue
+            if (vigilada.entendida || ahora - debioSalir >= LA_PIDE_DURANTE_MS) continue
             val resta = maxOf(debioSalir + ESPERA_TRAS_SU_HORA_MS, desde + ESPERA_A_OTRA_CAJA_MS) - ahora
             if (resta <= 0) avisar(vigilada) else siguiente = minOf(siguiente ?: resta, resta)
         }

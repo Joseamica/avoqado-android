@@ -1842,6 +1842,7 @@ class OnlineOrdersViewModelTest {
             recordarAutorizacionDeComanda = { o, p, t -> recordadas += Triple(o, p, t); orden += "recordar" },
             sondearFoliosDelVigilante = { sondeosDeFolios++ },
             adelantadoAqui = { orden += "apuntar ${it.orderId}" },
+            noSeAdelanto = { orden += "desapuntar $it" },
         )
     }
 
@@ -2324,6 +2325,26 @@ class OnlineOrdersViewModelTest {
 
         vm.prepararYa(deSalida()); advanceUntilIdleAL()
         assertEquals(listOf("apuntar e1", "mandar"), orden)
+    }
+
+    /** Si no, esa caja diría a los 45 s que «no salió» uno que sigue esperando su hora. Sin respuesta pudo haberse hecho: se queda apuntado. */
+    @Test
+    fun `P1 si el SERVIDOR contesta que no, ya no se cuenta como adelantado aqui`() = runTest(dispatcher) {
+        val vm = armarConPin(actualizar = true)
+        laListaTrae(deSalida())
+        vm.refrescar()
+        for ((resultado, seDesapunta) in listOf(
+            AccionResultado.Error("Devuelto: este pedido ya no se prepara.") to true,
+            AccionResultado.YaNoDisponible(OnlineOrderStatus.CANCELLED_BY_STAFF) to true,
+            AccionResultado.SinConexion to false,
+            AccionResultado.Error("Internal").apply { sinSaber = true } to false,
+            AccionResultado.Hecho to false,
+        )) {
+            orden.clear()
+            coEvery { repo.prepararYa("e1", any(), any()) } returns resultado
+            vm.prepararYa(deSalida()); advanceUntilIdleAL()
+            assertEquals("$resultado", listOfNotNull("apuntar e1", "desapuntar e1".takeIf { seDesapunta }), orden)
+        }
     }
 
     @Test

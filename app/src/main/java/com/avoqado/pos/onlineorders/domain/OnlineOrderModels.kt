@@ -75,9 +75,10 @@ data class OnlineOrder(
 
 /**
  * hz:a5bfc2b4:D1: la salida de una clase, para la que se aparta un pedido. [hora] = cuándo termina la clase; [sale] = a qué hora se manda
- * a preparar solo: viene únicamente mientras espera, ya pagado (y no si se devolvió completa: ésa ya no se prepara).
+ * a preparar solo: viene únicamente mientras espera, ya pagado (y no si se devolvió completa: ésa ya no se prepara). [prepararA] = a qué hora se
+ * prepararía uno que está por pagar: con el SERVIDOR al día no espera nada; sirve si se cobra aquí sin red. null con un SERVIDOR viejo.
  */
-data class SalidaDeClase(val hora: Instant, val clase: String? = null, val sale: Instant? = null)
+data class SalidaDeClase(val hora: Instant, val clase: String? = null, val sale: Instant? = null, val prepararA: Instant? = null)
 
 /** Parte 2 (S14): la clienta de la cuenta, con su nombre corto del SERVIDOR («Ana L.»). */
 data class ClienteDelFolio(val id: String, val nombre: String)
@@ -334,7 +335,18 @@ sealed interface AccionResultado {
     data object SinConexion : AccionResultado
     /** `409 ONLINE_ORDER_CONFIRMING_PAYMENT`: el banco aún confirma el pago; no es error rojo. */
     data class ConfirmandoPago(val mensaje: String) : AccionResultado
-    data class Error(val mensaje: String) : AccionResultado
+    data class Error(val mensaje: String) : AccionResultado {
+        /** hz:a5bfc2b4:D1: falló sin decir si se aplicó (408, 429, 5xx). Va en el cuerpo: no cuenta para `equals`. */
+        var sinSaber: Boolean = false
+            internal set
+    }
     /** Permisos 4e-1 (hz:1c2e2347:D7): `403 AUTORIZACION_NO_SIRVE`, con el texto del SERVIDOR: hay que pedir el PIN otra vez. */
     data class PinNoSirve(val texto: String) : AccionResultado
+}
+
+/** hz:a5bfc2b4:D1: el SERVIDOR contestó que no se hizo. Sin respuesta, o con una que no lo dice, pudo haberse hecho. PURA. */
+fun dijoQueNo(resultado: AccionResultado): Boolean = when (resultado) {
+    AccionResultado.Hecho, AccionResultado.SinConexion -> false
+    is AccionResultado.Error -> !resultado.sinSaber
+    else -> true
 }

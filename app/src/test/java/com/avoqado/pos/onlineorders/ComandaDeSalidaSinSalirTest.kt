@@ -47,11 +47,18 @@ class ComandaDeSalidaSinSalirTest {
     private class Pedido(val id: String, val sale: Long? = SU_HORA, val esDeSalida: Boolean = true) {
         /** Cuándo lo suelta el SERVIDOR: en los segundos 10 y 40 de cada minuto. El que no es de salida pide su comanda desde el principio. */
         var suelto: Long? = if (esDeSalida) sale?.let { it + Math.floorMod(10_000L - it, 30_000L) } else 0L
+        var pagado = true
         var reclamadaEn: Long? = null
         var reclamadaPor: Caja? = null
         var reclamos = 0
         var impresa = false
         var listo = false
+
+        /** Todavía nadie lo paga: el SERVIDOR no lo suelta y dice a qué hora se prepararía. */
+        fun porPagar() = apply { pagado = false; suelto = null }
+
+        /** El SERVIDOR ya sabe que se pagó: lo suelta a su hora o, si ya pasó, en su siguiente vuelta. */
+        fun sePaga(t: Long) { pagado = true; suelto = maxOf(t, sale!!).let { it + Math.floorMod(10_000L - it, 30_000L) } }
 
         /** La pide 2 h, si no ha salido y nadie la tiene apartada (90 s). */
         fun laPide(t: Long) = !impresa && suelto.let { it != null && t in it until it + 7_200_000L } && reclamadaEn.let { it == null || t - it >= 90_000L }
@@ -63,16 +70,19 @@ class ComandaDeSalidaSinSalirTest {
 
         fun fila(p: Pedido) = OnlineOrder(
             orderId = p.id, onlineOrderId = "o-${p.id}", orderNumber = p.id.uppercase(),
-            status = if (p.listo) OnlineOrderStatus.READY else OnlineOrderStatus.ACCEPTED, paymentMode = "PAY_AT_PICKUP", paymentStatus = "PAID",
+            status = if (p.listo) OnlineOrderStatus.READY else OnlineOrderStatus.ACCEPTED, paymentMode = "PAY_AT_PICKUP",
+            paymentStatus = if (p.pagado) "PAID" else "PENDING",
             customerName = "Ana", customerPhone = null, note = null, createdAt = INICIO, acceptDeadlineAt = null, estimatedReadyAt = null,
-            totalCents = 9_000, remainingCents = 0, needsPrint = p.laPide(ahora),
+            totalCents = 9_000, remainingCents = if (p.pagado) 0 else 9_000, needsPrint = p.laPide(ahora),
             items = listOf(OnlineOrderItem("prod-1", "cat-1", "Shake", 1, null, emptyList())), esDeSalida = p.esDeSalida,
-            salida = if (p.esDeSalida && p.suelto.let { it == null || ahora < it }) SalidaDeClase(INICIO.plusMillis(SU_HORA), "Yoga", p.sale?.let(INICIO::plusMillis)) else null,
+            salida = if (p.esDeSalida && p.suelto.let { it == null || ahora < it }) p.sale?.let(INICIO::plusMillis).let {
+                SalidaDeClase(INICIO.plusMillis(SU_HORA), "Yoga", sale = it.takeIf { p.pagado }, prepararA = it.takeUnless { p.pagado })
+            } else null,
         )
 
         fun lista() = ListaPorPagar(
-            disponible = true, showTile = true, pollSeconds = 30, counts = ConteosPorPagar(0, pedidos.size), porPagar = emptyList(),
-            porEntregar = pedidos.map(::fila), nextCursors = CursoresPorPagar(null, null),
+            disponible = true, showTile = true, pollSeconds = 30, counts = ConteosPorPagar(pedidos.count { !it.pagado }, pedidos.count { it.pagado }),
+            porPagar = pedidos.filter { !it.pagado }.map(::fila), porEntregar = pedidos.filter { it.pagado }.map(::fila), nextCursors = CursoresPorPagar(null, null),
             comandasPorImprimir = pedidos.filter { it.laPide(ahora) }.map { ComandaPorImprimir(it.id, it.id.uppercase()) },
             horaDelServidor = INICIO.plusMillis(ahora),
         )
@@ -107,6 +117,10 @@ class ComandaDeSalidaSinSalirTest {
         var venue = "v1"
         var sesion = true
         var guardada: ListaPorPagar? = null
+
+        /** Lo cobrado en ESTA caja que el SERVIDOR no sabe: el efectivo en su cola y la tarjeta. */
+        var efectivo = emptyMap<String, Long>()
+        var tarjeta = emptyMap<String, Long>()
         var lecturas = 0
         var intentos = 0
 
@@ -147,10 +161,11 @@ class ComandaDeSalidaSinSalirTest {
             consultarPorPagar = { _, _ ->
                 lecturas++
                 pasos += LEE
-                val lista = servidor.lista().let { if (venue == "v1") it else it.copy(porEntregar = emptyList(), comandasPorImprimir = emptyList()) }
+                val lista = servidor.lista().let { if (venue == "v1") it else it.copy(porPagar = emptyList(), porEntregar = emptyList(), comandasPorImprimir = emptyList()) }
                 if (red == Red.NO_DISPONIBLE) Result.success(SIN_LISTA) else contesta(lista)
             },
-            puedeCobrar = { true }, foliosGuardados = { guardada }, seVe = { true }, imprimirComanda = { impresion.imprimirSiToca(it, "dev") },
+            puedeCobrar = { true }, efectivoEnCola = { efectivo }, positivosConTarjeta = { tarjeta }, foliosGuardados = { guardada }, seVe = { true },
+            imprimirComanda = { impresion.imprimirSiToca(it, "dev") },
             puedeImprimirComanda = impresion::puedeIntentar, descansarComanda = impresion::descansar,
             retirarAvisosDeOtrasSucursales = impresion::retirarAvisosDeOtrasSucursales, revisarAdelantados = impresion::revisarAdelantados,
             anotarSalidas = impresion::anotarSalidas, revisarSinLista = impresion::revisarSinLista, ventanaActiva = { true }, hayCocina = { impresora },
@@ -479,6 +494,80 @@ class ComandaDeSalidaSinSalirTest {
             hasta(1500)
             assertEquals(listOf("Barra"), caja.impresion.incompletas.value.single().faltan)
         }
+    }
+
+    // MARK: - Cobrado en esta caja y el SERVIDOR no lo sabe
+
+    /** Se cobra en el 300, ya sin red: el efectivo se queda en la cola y su comanda no sale hasta que vuelva. */
+    @Test
+    fun `P1 lo cobrado aqui sin red se dice a su hora solo en esta caja, y al volver la red sale y se quita`() {
+        for (conTarjeta in listOf(false, true)) for (falla in listOf(Red.SIN_INTERNET, Red.ERROR_5XX, Red.RECHAZO_4XX)) prueba(Pedido("p1").porPagar(), Pedido("p2").porPagar()) { servidor ->
+            val caso = "$falla tarjeta=$conTarjeta"
+            val caja = Caja(this, servidor).apply { prende() }
+            val otra = Caja(this, servidor).apply { prende() }
+            hasta(200)
+            caja.red = falla
+            otra.red = falla
+            hasta(300)
+            if (conTarjeta) caja.tarjeta = mapOf("p1" to 9_000L) else caja.efectivo = mapOf("p1" to 9_000L)
+            hasta(749)
+            assertEquals(caso, NADA, caja.dicho)
+            hasta(750)
+            assertEquals("$caso: la que nadie ha pagado no", listOf("p1"), caja.franja)
+            hasta(765)
+            caja.red = Red.BUENA
+            caja.efectivo = emptyMap()
+            caja.tarjeta = emptyMap()
+            servidor.pedidos[0].sePaga(765_000)
+            hasta(815)
+            assertTrue(caso, servidor.pedidos[0].impresa)
+            assertEquals(caso, NADA, caja.franja)
+            hasta(1500)
+            assertEquals(caso, NADA, otra.dicho)
+            assertEquals(caso, 1, caja.intentos)
+        }
+    }
+
+    @Test
+    fun `P1 cobrado sin red cuando ya habia pasado su hora se dice en la siguiente vuelta, y Entendido lo calla`() = prueba(Pedido("p1").porPagar()) { servidor ->
+        val caja = Caja(this, servidor).apply { prende() }
+        hasta(305)
+        caja.red = Red.SIN_INTERNET
+        hasta(900)
+        assertEquals("nadie la ha pagado", NADA, caja.dicho)
+        caja.efectivo = mapOf("p1" to 9_000L)
+        hasta(910)
+        assertEquals(listOf("p1"), caja.franja)
+        caja.impresion.entendido("p1")
+        runCurrent()
+        caja.dicho.clear()
+        hasta(1500)
+        assertEquals(NADA, caja.dicho)
+    }
+
+    /** «Reiniciar» sin red: la lista guardada dice a qué hora se prepararía y la cola sigue en el aparato. */
+    @Test
+    fun `P1 al arrancar sin red lo cobrado aqui tambien cuenta`() = prueba(Pedido("p1").porPagar()) { servidor ->
+        hasta(280)
+        val copia = servidor.lista().copy(guardadoHaceMin = 2)
+        hasta(400)
+        val caja = Caja(this, servidor).apply { red = Red.SIN_INTERNET; guardada = copia; efectivo = mapOf("p1" to 9_000L); prende() }
+        hasta(749)
+        assertEquals(NADA, caja.dicho)
+        hasta(750)
+        assertEquals(listOf("p1"), caja.franja)
+    }
+
+    /** Se pagó en otra caja, con red, cuando ya había pasado su hora: se espera desde que se soltó, no desde la hora en que se habría preparado. */
+    @Test
+    fun `P1 la que se paga tarde con red espera sus 2 min 30 s como cualquiera`() = prueba(Pedido("p1").porPagar()) { servidor ->
+        val caja = Caja(this, servidor, impresora = false).apply { prende() }
+        hasta(905)
+        servidor.pedidos.single().sePaga(905_000) // la suelta en el 910 y esta caja la ve en el 930
+        hasta(1079)
+        assertEquals(NADA, caja.dicho)
+        hasta(1080)
+        assertEquals(listOf("p1"), caja.franja)
     }
 
     // MARK: - Lo que ya salió aquí se confirma, no se imprime otra vez

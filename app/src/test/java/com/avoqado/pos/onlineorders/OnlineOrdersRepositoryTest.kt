@@ -14,6 +14,7 @@ import com.avoqado.pos.onlineorders.domain.ConfirmacionDeComanda
 import com.avoqado.pos.onlineorders.domain.OnlineOrderStatus
 import com.avoqado.pos.onlineorders.domain.ReclamoDeImpresion
 import com.avoqado.pos.onlineorders.domain.SalidaDeClase
+import com.avoqado.pos.onlineorders.domain.dijoQueNo
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -991,6 +992,30 @@ class OnlineOrdersRepositoryTest {
         val o = repo.pedidoEnLinea("o1").getOrThrow()
         assertTrue(o.esDeSalida)
         assertEquals(SalidaDeClase(Instant.parse("2026-12-24T15:00:00Z"), "Yoga", sale = Instant.parse("2026-12-24T14:45:00Z")), o.salida)
+    }
+
+    /** Sin red, con esta hora se sabe cuándo tocaba prepararlo si se cobra aquí. No es `sale`: uno por pagar no espera nada. */
+    @Test
+    fun `P1 uno por pagar trae a que hora se prepararia, y sin ella es como hoy`() = runTest {
+        for ((valor, hora) in listOf("\"2026-12-24T14:45:00.000Z\"" to Instant.parse("2026-12-24T14:45:00Z"), "\"pronto\"" to null, "null" to null)) {
+            server.enqueue(conFolios(porPagar = folioCon(yoga.dropLast(1) + ",\"prepararA\":$valor}")))
+            val salida = repo.porPagar(conLatido = false).getOrThrow().porPagar.single().salida
+            assertEquals(valor, SalidaDeClase(Instant.parse("2026-12-24T15:00:00Z"), "Yoga", prepararA = hora), salida)
+        }
+    }
+
+    @Test
+    fun `P1 Preparar ya distingue un no del SERVIDOR de no saber si se hizo`() = runTest {
+        fun codigo(c: Int) = MockResponse().setResponseCode(c).setBody("{}")
+        val dicenQueNo = listOf(
+            conflicto("READY"), conflicto("CANCELLED_BY_STAFF"), codigo(400), codigo(403), codigo(404),
+            ok("{\"status\":\"COMPLETED\",\"refundedAt\":\"2026-12-24T14:00:00.000Z\"}"),
+        )
+        for ((i, r) in dicenQueNo.withIndex()) { server.enqueue(r); assertTrue("no #$i", dijoQueNo(repo.prepararYa("o1"))) }
+        val noSeSabe = listOf(500, 408, 429, 502, 503, 504).map(::codigo) +
+            MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST) + ok() + conflicto("ACCEPTED")
+        for ((i, r) in noSeSabe.withIndex()) { server.enqueue(r); assertFalse("no se sabe #$i", dijoQueNo(repo.prepararYa("o1"))) }
+        assertTrue(dijoQueNo(AccionResultado.PinNoSirve("x")) && dijoQueNo(AccionResultado.ConfirmandoPago("x")))
     }
 
     @Test

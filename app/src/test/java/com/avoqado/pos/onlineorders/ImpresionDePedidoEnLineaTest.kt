@@ -787,6 +787,17 @@ class ImpresionDePedidoEnLineaTest {
         assertTrue("otra caja la sacó", sut.lee(30).isEmpty())
     }
 
+    @Test
+    fun `P1 si el SERVIDOR contesto que no lo adelanto, no avisa como adelantado`() = runTest {
+        val sut = armar(hayImpresora = false)
+        sut.adelantadoAqui(pedido())
+        sut.noSeAdelanto("p1")
+        sut.lee(0, "p1")
+        assertTrue(sut.lee(60, "p1").isEmpty())
+        sut.adelantadoAqui(pedido())
+        assertEquals("otro toque, éste sin respuesta", noSalio, sut.lee(1, "p1"))
+    }
+
     /** Sin impresora de cocina, o el reclamo no se concedió: lo ganó otra caja, el SERVIDOR lo negó (403) o se perdió la respuesta. */
     @Test
     fun `P1 la que esta caja no puede sacar avisa solo si nadie la saca en 45 segundos`() = runTest {

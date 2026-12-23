@@ -976,6 +976,7 @@ class VigilanteDePedidosEnLineaTest {
     fun `P1 el aviso de lo adelantado aqui esta conectado de la pantalla y del vigilante a la impresion`() {
         val carpeta = "src/main/java/com/avoqado/pos/onlineorders"
         assertTrue("adelantadoAqui = impresion::adelantadoAqui" in fuente("$carpeta/presentation/OnlineOrdersViewModel.kt"))
+        assertTrue("noSeAdelanto = impresion::noSeAdelanto" in fuente("$carpeta/presentation/OnlineOrdersViewModel.kt"))
         assertTrue("revisarAdelantados = impresion::revisarAdelantados" in fuente("$carpeta/data/VigilanteDePedidosEnLinea.kt"))
         assertTrue("enPantalla = { saleEnPantalla(it, printConfigRepository.getCurrentConfig()) }" in fuente("$carpeta/data/ImpresionDePedidoEnLinea.kt"))
     }

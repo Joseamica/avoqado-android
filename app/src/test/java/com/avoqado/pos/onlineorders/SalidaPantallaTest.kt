@@ -163,6 +163,39 @@ class SalidaPantallaTest {
         for (boton in listOf("folio-listo-f1", "folio-entregado-f1", "folio-preparar-f1")) rule.onNodeWithTag(boton).assertDoesNotExist()
     }
 
+    /** Su papel no sale hasta que suba el cobro: a su hora, sin red, hay que prepararlo a mano. */
+    @Test
+    fun `P1 lo cobrado aqui en efectivo que aun no sube avisa que ya es su hora si no se puede leer la lista`() {
+        val las8y45 = Instant.parse("2026-12-05T14:45:00Z")
+        fun deLas9(prepararA: Instant?) = SalidaDeClase(Instant.parse("2026-12-05T15:00:00Z"), "Yoga", prepararA = prepararA)
+        ver(
+            porPagar = listOf(folio("f1", deLas9(las8y45)), folio("f2", deLas9(las8y45.plusSeconds(600))), folio("f3", deLas9(null)), folio("f4", deLas9(las8y45))),
+            efectivoSinSubir = mapOf("f1" to 8400L, "f2" to 8400L, "f3" to 8400L), servidor = las8y45.plusSeconds(60),
+        )
+        rule.onAllNodesWithText("Pagado en efectivo $84.00").assertCountEquals(3)
+        rule.onNodeWithText(yaEs).assertDoesNotExist()
+
+        seCaeLaRed()
+        rule.onAllNodesWithText(yaEs).assertCountEquals(1)
+        rule.onAllNodesWithText("Pagado en efectivo $84.00").assertCountEquals(2) // la que aún no llega a su hora y la de un SERVIDOR viejo
+        for (id in listOf("f1", "f2", "f3")) rule.onNodeWithTag("folio-guardado-$id").assertExists()
+        rule.onNodeWithText("Preparar ya", substring = true).assertDoesNotExist()
+        rule.onNodeWithTag("folio-cobrar-f4").assertExists() // la que nadie ha pagado, como siempre
+    }
+
+    @Test
+    fun `P1 lo cobrado aqui con tarjeta que el SERVIDOR aun no cuenta avisa igual`() {
+        val f1 = folio("f1", SalidaDeClase(Instant.parse("2026-12-05T15:00:00Z"), "Yoga", prepararA = sale))
+        pintar(Vista(lista(porEntregar = listOf(f1)), ahora = sale.plusSeconds(60), conTarjeta = mapOf("f1" to 8400L)))
+        rule.onNodeWithText("Pagado con tarjeta $84.00").assertExists()
+        cambiar { copy(noSePudoLeer = true) }
+        rule.onNodeWithText(yaEs).assertExists()
+        rule.onNodeWithText("Pagado con tarjeta $84.00").assertDoesNotExist()
+        rule.onNodeWithText("Se cobró con tarjeta en esta caja: se actualiza al volver la conexión").assertExists()
+        cambiar { copy(ahora = sale.minusSeconds(60)) }
+        rule.onNodeWithText("Pagado con tarjeta $84.00").assertExists()
+    }
+
     // MARK: - Ya pagados: los que toca entregar y los que salen solos a su hora
 
     /** La clase termina a las 09:00 del negocio y el SERVIDOR lo suelta a las 08:45. */
@@ -172,7 +205,7 @@ class SalidaPantallaTest {
     /** Lo que se está viendo; cambiarlo repinta la misma lista. */
     private data class Vista(
         val lista: ListaPorPagar, val ahora: Instant, val sinConexion: Boolean = false, val noSePudoLeer: Boolean = false,
-        val busqueda: String = "", val muestraAcciones: Boolean = true, val ocupados: Set<String> = emptySet(),
+        val busqueda: String = "", val muestraAcciones: Boolean = true, val ocupados: Set<String> = emptySet(), val conTarjeta: Map<String, Long> = emptyMap(),
     )
 
     private var vista by mutableStateOf<Vista?>(null)
@@ -186,7 +219,7 @@ class SalidaPantallaTest {
                 seccionesDeFolios(
                     lista = v.lista, error = false, leyendo = false, busqueda = v.busqueda, ahora = v.ahora, ahoraDelServidor = v.ahora,
                     sinConexion = v.sinConexion, puedeActualizar = v.muestraAcciones, ocupados = v.ocupados, cargandoMas = false, onBuscar = {},
-                    onListo = {}, onEntregado = {}, onCargarMas = {}, onReintentar = {}, noSePudoLeer = v.noSePudoLeer,
+                    onListo = {}, onEntregado = {}, onCargarMas = {}, onReintentar = {}, noSePudoLeer = v.noSePudoLeer, cobradosConTarjeta = v.conTarjeta,
                 )
             }
         }

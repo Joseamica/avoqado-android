@@ -303,7 +303,7 @@ class OnlineOrdersRepository @Inject constructor(
     private fun salidaDe(o: JSONObject): SalidaDeClase? {
         val s = o.optJSONObject("salida") ?: return null
         fun instante(k: String) = s.textoONulo(k)?.let { runCatching { Instant.parse(it) }.getOrNull() }
-        return instante("hora")?.let { SalidaDeClase(it, s.textoONulo("clase"), instante("sale")) }
+        return instante("hora")?.let { SalidaDeClase(it, s.textoONulo("clase"), instante("sale"), instante("prepararA")) }
     }
 
     private fun parseItem(i: JSONObject): OnlineOrderItem {
@@ -433,13 +433,13 @@ class OnlineOrdersRepository @Inject constructor(
                 // D661 · R2-2 (Ruling 36) y Ruling 71 (`ORDER_CLOSED_NOT_DELIVERED`): devuelto, devolviéndose o «No lo recogió»: nunca es
                 // «hecho» aunque diga COMPLETED (no se entrega). Se dice lo del SERVIDOR, la tarjeta se queda y la pantalla relee.
                 e.rechazo.marcado -> AccionResultado.Error(e.rechazo.mensaje)
-                estado == null -> AccionResultado.Error(e.rechazo.mensaje)
+                estado == null -> AccionResultado.Error(e.rechazo.mensaje).apply { sinSaber = e.rechazo.desconocido() }
                 estado == quiso -> AccionResultado.Hecho
                 else -> AccionResultado.YaNoDisponible(estado)
             }
         }
         // Sin red (IOException) o cualquier fallo de transporte: texto neutro en la pantalla, nunca error rojo.
-        return if (e is IOException) AccionResultado.SinConexion else AccionResultado.Error(e?.message ?: "Error")
+        return if (e is IOException) AccionResultado.SinConexion else AccionResultado.Error(e?.message ?: "Error").apply { sinSaber = true }
     }
 
     // MARK: - «Se prepara al llegar»: Ya llegó y cancelar (nunca se encolan; el cliente es el del cobro, 5 s / 8 s)

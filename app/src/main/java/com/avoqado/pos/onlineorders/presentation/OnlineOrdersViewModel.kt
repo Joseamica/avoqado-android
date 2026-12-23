@@ -30,6 +30,7 @@ import com.avoqado.pos.onlineorders.domain.PedidoPorCobrar
 import com.avoqado.pos.onlineorders.domain.PrecioDeRenglon
 import com.avoqado.pos.onlineorders.domain.ResultadoCancelarGuardado
 import com.avoqado.pos.onlineorders.domain.ResultadoYaLlego
+import com.avoqado.pos.onlineorders.domain.dijoQueNo
 import com.avoqado.pos.payment.data.model.PaymentItem
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
@@ -176,6 +177,8 @@ class OnlineOrdersViewModel internal constructor(
     private val recordarAutorizacionDeComanda: (orderId: String, persona: String, token: String) -> Unit = { _, _, _ -> },
     /** hz:a5bfc2b4:D1: «Preparar ya» se tocó en ESTA caja: si su comanda no sale, aquí se avisa (`ImpresionDePedidoEnLinea.adelantadoAqui`). */
     private val adelantadoAqui: (OnlineOrder) -> Unit = {},
+    /** hz:a5bfc2b4:D1: el SERVIDOR contestó que no: ya no se cuenta como adelantado aquí (`ImpresionDePedidoEnLinea.noSeAdelanto`). */
+    private val noSeAdelanto: (orderId: String) -> Unit = {},
 ) : ViewModel() {
 
     @Inject
@@ -235,6 +238,7 @@ class OnlineOrdersViewModel internal constructor(
         generacion = { secureStorage.generacion },
         recordarAutorizacionDeComanda = impresion::recordarAutorizacionDeComanda,
         adelantadoAqui = impresion::adelantadoAqui,
+        noSeAdelanto = impresion::noSeAdelanto,
     )
 
     private val _secciones = MutableStateFlow(SeccionesBandeja())
@@ -1159,7 +1163,7 @@ class OnlineOrdersViewModel internal constructor(
      * hz:a5bfc2b4:D1: «Preparar ya» uno pagado que espera la hora de su salida: el SERVIDOR lo suelta y su comanda la saca el vigilante de una
      * lectura fresca (`comandasPorImprimir`), por eso se le despierta. Con el PIN de un gerente, ese PIN no se guarda para la comanda: sólo vale
      * para adelantarlo. No se esconde: se ve ya suelto, con los que toca entregar, aunque la lista lo siga trayendo esperando. Se apunta ANTES de
-     * mandarlo: si su comanda no sale, esta caja lo dice aunque la respuesta se haya perdido.
+     * mandarlo: si su comanda no sale, esta caja lo dice aunque la respuesta se haya perdido. Si contesta que no, se desapunta.
      */
     fun prepararYa(pedido: OnlineOrder) = ejecutar(
         pedido.orderId, muestraAccionesDePedido, textoExito = TextosPedidosEnLinea.sePrepara(pedido.orderNumber),
@@ -1182,7 +1186,7 @@ class OnlineOrdersViewModel internal constructor(
         pin = pinDeActualizar(AccionDeFolio.PREPARAR, pedido.orderNumber),
     ) { token, sello ->
         adelantadoAqui(pedido)
-        repositorio.prepararYa(pedido.orderId, token, sello)
+        repositorio.prepararYa(pedido.orderId, token, sello).also { if (dijoQueNo(it)) noSeAdelanto(pedido.orderId) }
     }
 
     private val _ocultos = MutableStateFlow<Map<String, HuellaDeFolio>>(emptyMap())

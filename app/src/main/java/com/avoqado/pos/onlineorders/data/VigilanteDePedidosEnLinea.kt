@@ -132,10 +132,10 @@ class VigilanteDePedidosEnLinea internal constructor(
     /** hz:a5bfc2b4:D1: con cada lista buena (y con la guardada de un arranque sin red), a qué hora debió salir la comanda de cada pedido de salida. */
     private val anotarSalidas: (lista: ListaPorPagar, venueId: String?) -> Unit = { _, _ -> },
     /**
-     * hz:a5bfc2b4:D1: no se pudo leer la lista: avisa de las que ya debieron salir y no consta que hayan salido. Devuelve en cuántos ms le toca a la
-     * siguiente (null = a ninguna).
+     * hz:a5bfc2b4:D1: no se pudo leer la lista: avisa de las que ya debieron salir y no consta que hayan salido, también de las que se cobraron aquí y el
+     * SERVIDOR no sabe ([cobradasAqui]). Devuelve en cuántos ms le toca a la siguiente (null = a ninguna).
      */
-    private val revisarSinLista: () -> Long? = { null },
+    private val revisarSinLista: (cobradasAqui: Set<String>) -> Long? = { null },
     /**
      * D661 · Ruling 48: ¿una ventana de la caja es la ACTIVA del sistema? WINDOWS lo publica desde `Main.kt`; ANDROID nunca lo cambia (true).
      * Sólo decide el encabezado que ofrece la tarjeta: el sondeo, el timbre y la banda no cambian.
@@ -330,6 +330,9 @@ class VigilanteDePedidosEnLinea internal constructor(
 
     /** La última lista de folios aplicada: sin red se vuelve a contar con la cola del aparato (lo cobrado aquí ya no cuenta). */
     @Volatile private var ultimaListaDeFolios: ListaPorPagar? = null
+
+    /** hz:a5bfc2b4:D1: lo cobrado en ESTA caja que esa lista todavía trae por pagar (efectivo sin subir, tarjeta sin contar): también espera su hora. */
+    @Volatile private var cobradasAqui = emptySet<String>()
 
     /** Hay folios por pagar o por entregar (conteos del último sondeo bueno): el menú se atiende aunque el plan haya vencido. */
     @Volatile private var hayFolios = false
@@ -582,7 +585,7 @@ class VigilanteDePedidosEnLinea internal constructor(
             }
             val espera = lista.pollSeconds.coerceIn(10, 600) * 1000L
             // hz:a5bfc2b4:D1: un 403 o un 404 tampoco deja leer la lista, y la siguiente lectura es en 10 min: se vuelve cuando toque avisar.
-            return if (lista.disponible) espera else revisarSinLista()?.coerceIn(INTERVALO_MS, espera) ?: espera
+            return if (lista.disponible) espera else revisarSinLista(cobradasAqui)?.coerceIn(INTERVALO_MS, espera) ?: espera
         }
         // D661: sin respuesta, lo último leído se sigue viendo pero ya no suena (pudo abrirse en otra caja mientras tanto).
         tarjetasVigentes.value = false
@@ -599,7 +602,7 @@ class VigilanteDePedidosEnLinea internal constructor(
             // Sin red, la última lista se vuelve a contar: lo cobrado aquí desde entonces ya está en la cola y no se cobra otra vez.
             ultimaListaDeFolios?.let { aplicarFolios(it, venue) }
         }
-        revisarSinLista()
+        revisarSinLista(cobradasAqui)
         return INTERVALO_MS
     }
 
@@ -689,6 +692,15 @@ class VigilanteDePedidosEnLinea internal constructor(
         // D661: la lista de pagados por abrir va con su sucursal; un «no disponible» la vacía.
         _tarjetasPorAbrir.value = if (lista.disponible) lista.tarjetasPorAbrir else emptyList()
         venueDeLasTarjetas = venue
+        // A3 (m2): el mismo número que la pantalla: lo cobrado en efectivo en este aparato que aún no sube ya no está «por pagar».
+        val enCola = try { efectivoEnCola().keys } catch (e: CancellationException) { throw e } catch (e: Exception) { emptySet() }
+        // R100: lo cobrado aquí con tarjeta que esta lista todavía no cuenta, igual que en la pantalla.
+        val conTarjeta = try {
+            cobradosConTarjetaEnLaLista(foliosConTarjeta(venue), positivosConTarjeta(venue), lista).keys
+        } catch (e: Exception) {
+            emptySet()
+        }
+        cobradasAqui = enCola + conTarjeta
         if (!lista.disponible) {
             _foliosPorPagar.value = 0
             hayFolios = false
@@ -696,15 +708,7 @@ class VigilanteDePedidosEnLinea internal constructor(
         } else {
             _alLlegar.value = lista.counts.alLlegar
             _hayAlLlegar.value = seccionAlLlegarVisible(lista)
-            // A3 (m2): el mismo número que la pantalla: lo cobrado en efectivo en este aparato que aún no sube ya no está «por pagar».
-            val enCola = try { efectivoEnCola().keys } catch (e: CancellationException) { throw e } catch (e: Exception) { emptySet() }
-            // R100: lo cobrado aquí con tarjeta que esta lista todavía no cuenta, igual que en la pantalla.
-            val conTarjeta = try {
-                cobradosConTarjetaEnLaLista(foliosConTarjeta(venue), positivosConTarjeta(venue), lista).keys
-            } catch (e: Exception) {
-                emptySet()
-            }
-            val vista = conLoCobradoEnElAparato(lista, enCola + conTarjeta)
+            val vista = conLoCobradoEnElAparato(lista, cobradasAqui)
             _foliosPorPagar.value = numeroDeSeccion(vista.counts.toPay, vista.porPagar.size, vista.nextCursors.toPay != null)
             hayFolios = lista.counts.toPay + lista.counts.toDeliver > 0 || lista.porPagar.isNotEmpty() || lista.porEntregar.isNotEmpty() ||
                 // D661: un pagado en línea por abrir también abre el menú, aunque el plan haya vencido.

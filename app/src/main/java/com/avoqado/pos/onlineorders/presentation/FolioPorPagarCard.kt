@@ -159,14 +159,16 @@ fun FolioPorPagarCard(
                 val espera = esperaSuHora(pedido)
                 // Sólo con `sale` se dice la hora y se puede adelantar: sin ella es uno devuelto o uno cobrado aquí que el SERVIDOR aún no cuenta.
                 val sale = pedido.salida?.sale?.takeIf { marcaDelPedido(pedido) == null }
-                val yaEsSuHora = sale != null && yaEsSuHoraSinRed(sale, sinConexion || noSePudoLeer, ahoraDelServidor)
+                // Lo cobrado aquí que el SERVIDOR aún no cuenta tampoco sale hasta que vuelva la red: su hora es la que traía por pagar.
+                val suHora = sale ?: pedido.salida?.prepararA?.takeIf { cobradoEnElAparatoCents != null || cobradoConTarjetaCents != null }
+                val yaEsSuHora = suHora != null && yaEsSuHoraSinRed(suHora, sinConexion || noSePudoLeer, ahoraDelServidor)
                 Text(
                     // Lo cobrado aquí sin red: lo que guardó la cola (no el total ni el saldo de la lista); con tarjeta, lo que cobró la terminal.
                     // R2-2: devuelto, devolviéndose o no recogido lo dice en vez de «Pagado».
                     marcaDelPedido(pedido) ?: when {
+                        yaEsSuHora -> TextosPedidosEnLinea.ES_SU_HORA_SIN_RED
                         cobradoEnElAparatoCents != null -> TextosPedidosEnLinea.pagadoEnEfectivo(formatoPesos(cobradoEnElAparatoCents))
                         cobradoConTarjetaCents != null -> TextosPedidosEnLinea.pagadoConTarjeta(formatoPesos(cobradoConTarjetaCents))
-                        yaEsSuHora -> TextosPedidosEnLinea.ES_SU_HORA_SIN_RED
                         espera -> TextosPedidosEnLinea.pagadoSaleSola(sale?.let { cuandoSale(it, ahoraDelServidor) })
                         else -> TextosPedidosEnLinea.pagado(formatoPesos(pedido.totalCents))
                     },
