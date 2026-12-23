@@ -65,6 +65,21 @@ import com.avoqado.pos.designsystem.components.AvoqadoFullScreenModal
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Success
 
+/**
+ * hz:8241b8ca:D2 y D4: por qué no se puede mandar el importe tecleado, o `null` si se puede (vacío también: es «sin precio» o «sin
+ * costo»). Sin este aviso, «1,250» no se mandaba, el producto quedaba en $0 y decía «¡Producto creado!». Las comas no se quitan
+ * solas: «12,50» se volvería 1250. PURA.
+ */
+internal fun avisoDeImporte(campo: String, texto: String): String? {
+    if (texto.isBlank()) return null
+    val importe = texto.toDoubleOrNull()?.takeIf { it.isFinite() }
+    return when {
+        importe == null -> "El $campo no es válido: escríbelo sin comas, por ejemplo 1250.50"
+        importe < 0 -> "El $campo no puede ser negativo."
+        else -> null
+    }
+}
+
 // MARK: - ProductDetailView
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -119,6 +134,13 @@ fun ProductDetailView(
     fun onSave() {
         val handle: (Boolean) -> Unit = { ok ->
             if (ok) onDismiss() else saveError = viewModel.errorMessage.value ?: "No se pudo guardar. Intenta de nuevo."
+        }
+        // Con «Precio variable» el campo está apagado, pero lo escrito se manda igual (y el SERVIDOR lo guarda como fijo): también se revisa.
+        val avisoDePrecio = avisoDeImporte("precio", price)
+            ?.let { if (priceType == PriceType.FIXED) it else "$it\nRegresa a «Precio fijo» para corregirlo." }
+        (avisoDePrecio ?: avisoDeImporte("costo", cost))?.let {
+            saveError = it
+            return
         }
         if (product == null) {
             viewModel.createProduct(

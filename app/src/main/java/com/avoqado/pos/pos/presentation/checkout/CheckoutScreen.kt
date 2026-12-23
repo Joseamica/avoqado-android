@@ -209,10 +209,14 @@ fun CheckoutScreen(
     val scaleCaptureViewModel: ScaleCaptureViewModel = hiltViewModel()
     val scaleState by scaleCaptureViewModel.state.collectAsState()
 
+    // Al llegar y otra vez al entrar alguien: con tu PROPIO PIN desde las iniciales de la barra esta pantalla ni se deja ni se rehace, y
+    // «Vendiendo» se quedaba en quien estaba elegido.
+    val sesion by cartViewModel.generacionDeSesion.collectAsState()
+    LaunchedEffect(sesion) { cartViewModel.venderComoLaSesion() }
+
     // Walk-in class flow: if a class was just reserved on the class screen,
     // drop it into the cart on arrival (Square-style: service enters the sale).
     LaunchedEffect(Unit) {
-        cartViewModel.venderComoLaSesion()
         cartViewModel.consumePendingClassSeed()
         cartViewModel.restoreAreaTicketSession()
     }
