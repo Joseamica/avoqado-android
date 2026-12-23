@@ -116,6 +116,10 @@ class AppState @Inject constructor(
     @Inject
     lateinit var replayDeEntregasKds: com.avoqado.pos.printing.data.ReplayDeEntregasKds
 
+    /** hz:ffa5d034:D3: el gerente ve en el panel que una impresora de cocina no imprime. Por miembro, como [transporteLan]. */
+    @Inject
+    lateinit var reporteDePendientes: com.avoqado.pos.printing.data.ReporteDePendientes
+
     @Inject
     lateinit var preparationDelivery: com.avoqado.pos.kds.data.PreparationDeliveryService
 
@@ -225,6 +229,7 @@ class AppState @Inject constructor(
             // que nadie tenga que tocar un botón. Ver [ReplayDeComandasPendientes].
             comandasPendientesStore.cargar(venueId)
             replayDeComandas.iniciar(viewModelScope)
+            if (::reporteDePendientes.isInitialized) reporteDePendientes.iniciar(viewModelScope + Dispatchers.Default)
             // Etapa 3 del KDS (3.4): la config de impresión entra YA (la guardada si no hay red): la banda de «Sin
             // conexión» tiene que poder decir qué estaciones salen en papel desde el primer minuto, no desde la primera
             // comanda. `topeMs = 0` = no espera a la red; la descarga sigue sola.

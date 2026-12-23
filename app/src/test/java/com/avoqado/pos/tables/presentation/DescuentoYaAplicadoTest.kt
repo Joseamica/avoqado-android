@@ -60,6 +60,7 @@ class DescuentoYaAplicadoTest {
         val dialogo = pantalla.substring(desde, pantalla.indexOf("// MARK: - Fusionar cuentas", desde))
         assertTrue(dialogo.contains("descuentosSinAplicar(available, applied, quitados)"))
         assertTrue(dialogo.contains("Todos los descuentos ya están en la cuenta."))
-        assertTrue(dialogo.contains("Aplicando…"))
+        assertTrue(dialogo.contains("botonDelDescuento(d.id, enLaCola, enCurso, aplicandoCupon)"))
+        assertEquals("Aplicando…", com.avoqado.pos.tables.domain.botonDelDescuento("d-diez", emptySet(), enCurso = "d-diez", aplicandoCupon = false).first)
     }
 }
