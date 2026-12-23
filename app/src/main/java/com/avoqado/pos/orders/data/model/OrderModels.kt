@@ -2,6 +2,7 @@ package com.avoqado.pos.orders.data.model
 
 import com.avoqado.pos.core.util.VenueDateTimeFormatter
 import com.avoqado.pos.core.util.VenueTimeZone
+import com.avoqado.pos.tables.presentation.EN_EL_LOCAL
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
@@ -48,7 +49,7 @@ enum class PaymentStatus(val label: String) {
 }
 
 enum class OrderType(val label: String) {
-    DINE_IN("Para comer aquí"),
+    DINE_IN(EN_EL_LOCAL),
     TAKEOUT("Para llevar"),
     DELIVERY("Entrega"),
     PICKUP("Recoger");

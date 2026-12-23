@@ -109,7 +109,7 @@ data class KdsComanda(
     val sourceKey: String,
     val stationId: String,
     val orderNumber: String,
-    /** Texto para mostrar arriba: «En tienda», «Mesa 8». El tiempo va en cada renglón ([KdsComandaItem.course]). */
+    /** Texto para mostrar arriba: «En el local», «Mesa 8». El tiempo va en cada renglón ([KdsComandaItem.course]). */
     val orderType: String,
     val orderId: String? = null,
     val createdAtMillis: Long,

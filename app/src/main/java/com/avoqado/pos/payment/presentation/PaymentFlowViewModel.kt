@@ -4,6 +4,7 @@ import com.avoqado.pos.pos.domain.notasPorExtra
 import com.avoqado.pos.pos.domain.etiquetasEnCocina
 import com.avoqado.pos.giftcards.data.*
 import com.avoqado.pos.giftcards.domain.*
+import com.avoqado.pos.tables.presentation.EN_EL_LOCAL
 import kotlinx.serialization.json.*
 import com.avoqado.pos.payment.data.model.ObjetivoDeLaDeclaracion
 import com.avoqado.pos.payment.data.model.OrigenDeLaDeclaracion
@@ -10047,7 +10048,7 @@ class PaymentFlowViewModel @Inject constructor(
     /** Sin tiempos: una comanda. Sin estaciones, el ticket completo a TODAS las impresoras de cocina, con sus copias (Codex r5 #5). */
     private fun pedidoSinTiempos(lineas: List<RoutableItem>) = listOf(
         ComandaDispatcher.Pedido(
-            lines = lineas, orderType = "En tienda",
+            lines = lineas, orderType = EN_EL_LOCAL,
             sinEstaciones = NoStationsFallback.CadaImpresoraDeCocina,
             omitirSinComanda = true, // «No lleva comanda»: es una venta del POS.
         ),
