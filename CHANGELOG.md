@@ -54,6 +54,11 @@
   cambian. iOS: va en la misma ficha de las estrellas.
 
 ### Added
+- **El gerente ve en el panel que una impresora de cocina no imprime (ANDROID y WINDOWS, tarjeta hz:ffa5d034:D3).** Cuando una comanda no
+  sale, la caja le manda al SERVIDOR la lista de lo que falta y el panel dice «Cocina · no imprime desde las 2:32 p.m.: faltan 2
+  comandas», aunque la segunda sea de la misma cuenta. Se quita solo cuando salen o alguien toca «Ya la canté». En la caja no cambia nada.
+  Va en segundo plano y nunca detiene una venta; sin internet, o si cierran la app, llega al volver la red con la hora en que falló.
+  Necesita el SERVIDOR que recibe la lista; con uno anterior no pasa nada. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Ventas por categoría en el corte de caja, en pantalla y en papel (ANDROID y WINDOWS, tarjeta hz:310453f8:D3).** El corte dice cuánto
   se cobró de cada categoría y cuántas unidades, ya con descuentos y sin propina, y su total es el de «Ventas netas». Lo ve quien hace
   el corte, sin «Ver reportes»; con conteo a ciegas, hasta cerrar la caja. Sin internet el corte se cierra e imprime igual y dice que
