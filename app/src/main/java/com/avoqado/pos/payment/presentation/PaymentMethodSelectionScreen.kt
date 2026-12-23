@@ -112,6 +112,8 @@ fun PaymentMethodSelectionScreen(
     textoSoloEfectivo: String = com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea.SOLO_EFECTIVO_SIN_SALDO,
     /** D5 · B2b (B3): la mesa del servidor cobrada sin internet: sólo efectivo, y el subtítulo lo dice (no «envía a una terminal»). */
     soloEfectivoSinRed: Boolean = false,
+    /** hz:14c40593:D4 (A12): «Cobrar con terminal» en gris con este motivo; lo demás sigue. null = como siempre. */
+    motivoSinTarjeta: String? = null,
     /** na8a23ce (0199df): el aparato está sin red; el subtítulo lo dice en vez de mandar a una terminal. */
     sinRed: Boolean = false,
     onRetryTerminals: () -> Unit = {},
@@ -312,7 +314,7 @@ fun PaymentMethodSelectionScreen(
         }
     }
     // R2#1: con un intento de ESTA venta en la máquina, la tarjeta tampoco sale (el ViewModel lo vuelve a revisar en disco).
-    val tarjetaBloqueada = conMaquina && maquina?.ventaEnDuda == true
+    val tarjetaBloqueada = motivoSinTarjeta != null || conMaquina && maquina?.ventaEnDuda == true
     val tarjetaDisponible = !terminalsUnavailable && !saldoSinActualizar && !tarjetaBloqueada && (pagoMixto == null || !sinRed)
     fun elegirTarjeta() {
         if (!metodosVigentes || !tarjetaDisponible || enVentanaDeEfectivo) return
@@ -688,7 +690,7 @@ fun PaymentMethodSelectionScreen(
 
         avisosDeMesa?.invoke()
         Text(
-            text = subtituloDelCobro(terminalsUnavailable, metodosHabilitados, soloEfectivoSinRed, sinRed),
+            text = subtituloDelCobro(terminalsUnavailable, metodosHabilitados, soloEfectivoSinRed || motivoSinTarjeta != null, sinRed),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -836,11 +838,11 @@ fun PaymentMethodSelectionScreen(
                         text = "Cobrar con terminal",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Medium,
-                        color = if (!metodosHabilitados) gris else if (terminalsUnavailable || saldoSinActualizar) MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (!metodosHabilitados) gris else if (terminalsUnavailable || saldoSinActualizar || motivoSinTarjeta != null) MaterialTheme.colorScheme.onSurfaceVariant
                         else MaterialTheme.colorScheme.onSurface,
                     )
                     if (tarjetaBloqueada && metodosHabilitados) {
-                        Text(com.avoqado.pos.maquina.TEXTO_VENTA_EN_DUDA,
+                        Text(motivoSinTarjeta ?: com.avoqado.pos.maquina.TEXTO_VENTA_EN_DUDA,
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     } else if (saldoSinActualizar && metodosHabilitados) {
                         Text(textoSoloEfectivo,
@@ -866,7 +868,7 @@ fun PaymentMethodSelectionScreen(
                 TeclaDeAtajo(
                     "F4",
                     Modifier.padding(end = AvoqadoTheme.spacing.sm),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (!metodosHabilitados || terminalsUnavailable || saldoSinActualizar) 0.4f else 1f),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (!metodosHabilitados || terminalsUnavailable || saldoSinActualizar || motivoSinTarjeta != null) 0.4f else 1f),
                 )
                 Icon(
                     Icons.Filled.ChevronRight,

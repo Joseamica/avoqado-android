@@ -18,6 +18,7 @@ import com.avoqado.pos.tables.data.SplitOrderData
 import com.avoqado.pos.tables.data.SplitOrderResponse
 import com.avoqado.pos.tables.data.TableOrder
 import com.avoqado.pos.tables.data.TableOrderItem
+import com.avoqado.pos.tables.data.TableSession
 import com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR
 import io.mockk.coEvery
 import io.mockk.every
@@ -156,6 +157,30 @@ class SaldoDeCuentaSeparadaTest : ConTabletaDePrueba() {
         dice(pantalla, "Pagar $100.00")
         assertEquals(10000, cobrar(pantalla))
         dice(pantalla, "Ya pagada")
+    }
+
+    /** A12: con esto la CAJERA ya la puede cobrar con tarjeta: la terminal sólo cobra una cuenta que el SERVIDOR conoce. */
+    @Test fun `la mesa abierta sin internet que sube con el cobro abierto se vuelve a cobrar con el id del SERVIDOR`() = runTest {
+        abrirSinRed()
+        val pantalla = tablet.pantalla()
+        pantalla.loadCheck()
+        val ronda = mandarRonda(pantalla, "Café" to 3500)
+        assertTrue(pantalla.blockedNotice.value, abreElCobro(pantalla))
+        assertEquals("local-1" to true, tablet.sesion.current()!!.let { it.orderId to it.isProvisional })
+
+        tablet.cuentas["o9"] = mesa4(REFRESCO.copy(productName = "Café", externalId = "sync:$ronda:0"), total = 35.0).copy(id = "o9", orderNumber = "1009")
+        tablet.plano = planoConMesa4(OpenCheckSummary("o9", "1009", total = 35.0, itemCount = 1, version = 3))
+        val planos = tablet.planos.get()
+        tablet.sincronizar { _, _ -> SyncAck("", "ACKED", result = json("""{"localOrderId":"local-1","orderId":"o9","orderNumber":"1009","version":3}""")) }
+        esperarHasta("subir la mesa y su ronda") { tablet.enLaCola().all { it.endsWith("ACKED") } && tablet.planos.get() >= planos + 2 }
+        pantalla.cerrarCobroDeMesa()
+        esperarHasta("leer la cuenta del SERVIDOR") { pantalla.check.value?.id == "o9" && !pantalla.isLoadingCheck.value }
+
+        assertTrue(pantalla.blockedNotice.value, abreElCobro(pantalla))
+        val cobro = tablet.sesion.current()!!
+        assertEquals(TableSession.Mode.PAYING to "o9", cobro.mode to cobro.orderId)
+        assertFalse("ya no es de este aparato", cobro.isProvisional || cobro.cobroSinRed)
+        assertEquals(3500, cobro.totalCents)
     }
 
     // MARK: - Lo que dicen de cada una el plano y «Cuentas de la mesa»

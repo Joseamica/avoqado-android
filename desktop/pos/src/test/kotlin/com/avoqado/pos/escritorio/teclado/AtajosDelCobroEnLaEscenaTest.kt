@@ -108,13 +108,14 @@ class AtajosDelCobroEnLaEscenaTest {
     }
 
     @Composable
-    private fun Selector(cobro: Cobro, sinTerminales: Boolean = false) = PaymentMethodSelectionScreen(
+    private fun Selector(cobro: Cobro, sinTerminales: Boolean = false, sinTarjeta: String? = null) = PaymentMethodSelectionScreen(
         paymentContext = PaymentContext(subtotalCents = 13_700),
         onMethodSelected = { cobro.metodo = it },
         onCashPresetSelected = { cobro.efectivo = it },
         onCashCustomSelected = { cobro.efectivo = it },
         onCancel = { cobro.cancelado++ },
         terminalsUnavailable = sinTerminales,
+        motivoSinTarjeta = sinTarjeta,
         onManualMethodSelected = { cobro.manual = it },
     )
 
@@ -467,6 +468,19 @@ class AtajosDelCobroEnLaEscenaTest {
         setContent { EnWindows { Selector(sinTerminal, sinTerminales = true) } }
         runOnIdle { assertFalse(AtajosDeTeclado.atender(Key.F4)) }
         assertNull(sinTerminal.metodo)
+    }
+
+    // hz:14c40593:D4 (A12): la mesa se abrió sin internet y la red volvió con el cobro abierto.
+    @Test fun `con la terminal apagada por la cuenta ni el toque ni F4 cobran, y dice por qué`() = runComposeUiTest {
+        val cobro = Cobro()
+        setContent { EnWindows { Selector(cobro, sinTarjeta = PaymentFlowViewModel.TEXTO_ABIERTA_SIN_RED) } }
+        onNodeWithText(PaymentFlowViewModel.TEXTO_ABIERTA_SIN_RED, useUnmergedTree = true).assertExists()
+        onNodeWithText("Cobra en efectivo").assertExists()
+        onNodeWithText("Cobrar con terminal").performClick()
+        runOnIdle { assertFalse(AtajosDeTeclado.atender(Key.F4)) }
+        assertNull(cobro.metodo)
+        // Lo demás sigue: con esta mesa «Ya pagó de otra forma» se guarda y se sube solo.
+        onNodeWithText("Ya pagó de otra forma").assertExists()
     }
 
     @Test fun `Esc es la X del cobro`() = runComposeUiTest {

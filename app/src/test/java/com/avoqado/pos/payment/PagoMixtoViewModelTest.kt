@@ -4193,6 +4193,53 @@ class PagoMixtoViewModelTest {
         coVerify(exactly = 0) { mesas.getOrderDetail(any(), any()) }
     }
 
+    /** La CAJERA toca «Cobrar con terminal» y sigue hasta donde la pantalla la deje. */
+    private fun TestScope.pagarConTarjeta(vm: PaymentFlowViewModel) {
+        coEvery { terminal.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns
+            TerminalPaymentResult.Error("La tarjeta fue rechazada")
+        vm.selectPaymentMethod(PaymentMethod.CARD)
+        runCurrent()
+        if (vm.state.value is PaymentFlowState.SelectingTerminal) vm.selectTerminalAndPay("terminal-1")
+        vm.ultimoPagoDeMesa?.let { vm.finalizarUltimoPago(it) }
+        runCurrent()
+    }
+
+    // hz:14c40593:D4 (A12): la mesa abierta sin red y la cuenta separada sólo existen aquí. Con la red de vuelta la terminal se prendía, y al
+    // SERVIDOR le llegaba la llave de este aparato, que no conoce.
+    @Test fun `vuelve la red con el cobro abierto de una cuenta que sólo existe aquí, y la tarjeta no sale`() = runTest {
+        for (separada in listOf(false, true)) {
+            val vm = modelo()
+            conectado.value = false
+            abrir(vm, apertura = "separada-$separada", orderId = "llave-de-aqui", provisional = true, cobroSinRed = separada)
+            runCurrent()
+            conectado.value = true
+            runCurrent()
+
+            pagarConTarjeta(vm)
+
+            coVerify(exactly = 0) { terminal.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+            assertEquals("separada: $separada", PaymentFlowState.SelectingPaymentMethod(100_000), vm.state.value)
+            assertEquals("separada: $separada", PaymentFlowViewModel.TEXTO_ABIERTA_SIN_RED.takeUnless { separada }, vm.motivoSinTarjeta())
+        }
+    }
+
+    @Test fun `al salir del cobro y volver a entrar, la mesa que ya subió cobra con tarjeta y con el id del SERVIDOR`() = runTest {
+        val vm = modelo()
+        conectado.value = false
+        abrir(vm, apertura = "abierta-sin-red", orderId = "llave-de-aqui", provisional = true)
+        runCurrent()
+        conectado.value = true
+        runCurrent()
+        vm.alSalirSinCobrar()
+
+        abrir(vm, apertura = "ya-subio")
+        runCurrent()
+        assertNull(vm.motivoSinTarjeta())
+        pagarConTarjeta(vm)
+
+        coVerify(exactly = 1) { terminal.sendPaymentToTerminal("terminal-1", 100_000, 0, any(), "orden-1", any(), any(), any(), any(), any(), any()) }
+    }
+
     /** hz:14c40593:D4: «Pagar $158.40» abierto sin red con la separación en la cola. Hasta que sube, el SERVIDOR sigue contando los $247.50. */
     private fun TestScope.cobroDeCuentaSeparadaSinRed(): PaymentFlowViewModel {
         simularDiscoDePreparacion()

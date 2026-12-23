@@ -5915,8 +5915,8 @@ class PaymentFlowViewModel @Inject constructor(
 
     private fun elegirMetodo(method: PaymentMethod, montoMixtoCents: Int?, montoEfectivoTecleado: Boolean) {
         if (bloquearCobroMixto() || (aperturaMixta != null && isProcessingPayment)) return
-        // D5 · B1: la mesa cobrada por la cola de mesas es sólo efectivo, aunque vuelva la red.
-        if (method == PaymentMethod.CARD && (!origenDelCobro.permiteTarjeta || ventaRapidaEnCero() || cobroDeMesaSinRed())) return
+        // D5 · B1: la mesa cobrada por la cola de mesas nunca va a la terminal, aunque vuelva la red ([motivoSinTarjeta]).
+        if (method == PaymentMethod.CARD && (!origenDelCobro.permiteTarjeta || ventaRapidaEnCero() || vaPorLaColaDeMesas(mesaDelCobro?.orderId))) return
         if (bloquearCuentaSinRed() || aplazarCobroHastaLeerLaMesa()) return
         val cuenta = estadoDeLaCuenta.value?.takeIf { it.esRepartible() }
         val totalSinRed = totalDelSelectorSinRed()?.takeIf {
@@ -10925,6 +10925,12 @@ class PaymentFlowViewModel @Inject constructor(
     fun cobroDeMesaSinRed(): Boolean = mesaDelCobro?.cobroSinRed == true
 
     /**
+     * hz:14c40593:D4 (A12): por qué la mesa ABIERTA sin red no ofrece la terminal, aunque vuelva la red con el cobro abierto: a la terminal le
+     * llegaría la llave de aquí y en el SERVIDOR esa orden no existe. Al volver a entrar ya trae su id. null = [cobroDeMesaSinRed] ya lo dice.
+     */
+    fun motivoSinTarjeta(): String? = TEXTO_ABIERTA_SIN_RED.takeIf { vaPorLaColaDeMesas(mesaDelCobro?.orderId) && !cobroDeMesaSinRed() }
+
+    /**
      * D15 (28-oct): venta rápida NUEVA (importe sin productos, sin orden creada todavía, sin mesa, sin dividir) que un descuento
      * deja en $0. No hay nada que mandarle a la terminal (el SERVIDOR rechaza un cobro de terminal ≤ 0): sólo efectivo de $0, sin
      * «Ya pagó de otra forma» ni «Dividir importe». Mira la BASE, no base + propina (Codex plan r1 #4). Con orden (un premio que la
@@ -11304,6 +11310,7 @@ class PaymentFlowViewModel @Inject constructor(
         const val TEXTO_VENTA_EN_CERO = "Venta en \$0: no hay nada que cobrar con tarjeta."
         /** D5 · B1: por qué la mesa cobrada por la cola de mesas es sólo efectivo (la prende B2b). */
         const val TEXTO_MESA_SIN_RED = "Sin internet: se cobra con lo que sabe esta tablet y se sube solo. Sólo efectivo."
+        const val TEXTO_ABIERTA_SIN_RED = "La cuenta se abrió sin internet. Para cobrar con tarjeta, sal del cobro y vuelve a entrar."
 
         /** Sobrevive a la muerte del proceso junto con el resto del SavedStateHandle. */
         private const val KEY_UNDETERMINED_REQUEST = "undeterminedChargeRequestId"

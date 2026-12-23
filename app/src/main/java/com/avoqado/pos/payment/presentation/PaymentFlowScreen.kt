@@ -725,6 +725,7 @@ fun PaymentFlowScreen(
                         saldoSinActualizar = !origen.permiteTarjeta || viewModel.ventaRapidaEnCero() || viewModel.cobroDeMesaSinRed(),
                         textoSoloEfectivo = textoSoloEfectivoDe(origen, viewModel.ventaRapidaEnCero(), viewModel.cobroDeMesaSinRed()),
                         soloEfectivoSinRed = viewModel.cobroDeMesaSinRed(),
+                        motivoSinTarjeta = viewModel.motivoSinTarjeta().takeUnless { terminalesNoConectadas },
                         sinRed = sinRedEnElCobro,
                         // Toque explícito del cajero: si el server dice que no, tiene que verse.
                         onRetryTerminals = { viewModel.probeTerminalAvailability(background = false) },
@@ -793,6 +794,7 @@ fun PaymentFlowScreen(
                     saldoSinActualizar = !origen.permiteTarjeta || viewModel.ventaRapidaEnCero() || viewModel.cobroDeMesaSinRed(),
                     textoSoloEfectivo = textoSoloEfectivoDe(origen, viewModel.ventaRapidaEnCero(), viewModel.cobroDeMesaSinRed()),
                     soloEfectivoSinRed = viewModel.cobroDeMesaSinRed(),
+                    motivoSinTarjeta = viewModel.motivoSinTarjeta().takeUnless { terminalesNoConectadas },
                     sinRed = sinRedEnElCobro,
                     // Toque explícito del cajero: si el server dice que no, tiene que verse.
                     onRetryTerminals = { viewModel.probeTerminalAvailability(background = false) },
