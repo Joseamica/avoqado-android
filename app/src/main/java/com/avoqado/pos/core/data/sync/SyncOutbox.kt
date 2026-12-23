@@ -543,8 +543,8 @@ class SyncOutbox @Inject constructor(
                 !raw.containsKey("localRef") || raw["localRef"] != (local ?: kotlinx.serialization.json.JsonNull) ||
                 prefs.getString(KEY_DEVICE_ID, null) != savedDevice) return false
             // hz:d4a69b04:D1 (auditoría r3): el SERVIDOR la tiene y no la aceptó (rechazada con la respuesta perdida, o a medio procesar).
-            // Preguntar nunca la suelta y no hay botón. Reenviarla con su misma llave no la aplica otra vez: contesta lo que ya guardó, y el
-            // rechazo sale en «Operaciones por revisar».
+            // Preguntar nunca la suelta y no hay botón. Reenviarla con su misma llave no la aplica dos veces: el rechazo guardado se repite (y sale
+            // en «Operaciones por revisar») y la que quedó a medias se confirma, o se aplica por primera vez si no había entrado.
             if (string("status") == "REJECTED" || string("status") == "PROCESSING") return soltarEsperaDePrecio(row, venueId)
             if (string("status") != "ACKED" || raw["errorCode"] != kotlinx.serialization.json.JsonNull) return false
             val result = raw["result"] as? JsonObject ?: return false

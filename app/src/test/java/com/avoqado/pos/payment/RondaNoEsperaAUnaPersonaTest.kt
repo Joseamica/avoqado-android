@@ -38,13 +38,9 @@ class RondaNoEsperaAUnaPersonaTest {
     private fun parteDeLaMesa() = cobro("PENDING", "CASH", ConciliacionDelCobro.PRICE_PROOF_PENDING)
         .copy(splitType = "CUSTOMAMOUNT", orderRequestJson = """{"externalId":"offline-order:cobro"}""")
 
-    /** Una venta de mostrador cuya orden sí se creó con esa llave: el SERVIDOR la encuentra y se suelta sola. */
-    private fun ventaDeMostrador() = cobro("PENDING", "CASH", ConciliacionDelCobro.PRICE_PROOF_PENDING).copy(orderRequestJson = """{"externalId":"cobro"}""")
-
-    /** …y la que se vendió sin red: su orden la crea la cola. */
-    private fun ventaSinRed() = ventaDeMostrador().copy(
-        orderId = null, capturedOrderRef = "offline-order:cobro", orderRequestJson = """{"externalId":"offline-order:cobro"}""",
-    )
+    /** Una venta de mostrador sin red: todavía no tiene cuenta y su pedido lleva la llave con que nace. Preguntar por él la suelta sola. */
+    private fun ventaDeMostrador(llave: String) = cobro("PENDING", "CASH", ConciliacionDelCobro.PRICE_PROOF_PENDING)
+        .copy(orderId = null, capturedOrderRef = llave, orderRequestJson = """{"externalId":"$llave"}""")
 
     private fun Q16OutboxPrecioTest.Fixture.dosRondas(en: Long = 2) {
         add("ronda-1", 1, ref = "mesa-1", llave = "orderId", en = en)
@@ -158,9 +154,8 @@ class RondaNoEsperaAUnaPersonaTest {
             cobro("PENDING", "CASH", ConciliacionDelCobro.CAPTURA_SIN_EVIDENCIA) to 0,
             cobro("PENDING", "CASH", ConciliacionDelCobro.PRICE_PROOF_PENDING) to 0,
             parteDeLaMesa() to 0,
-            ventaDeMostrador() to 1,
-            ventaSinRed() to 1,
-            ventaSinRed().copy(orderId = "orden-creada") to 1, // la cola ya le creó su orden
+            ventaDeMostrador("cobro") to 1, // la llave de la venta
+            ventaDeMostrador("offline-order:cobro") to 1, // la que inventa la cola
             cobro("PENDING", "CASH") to 1,
         )) Q16PrecioCapturadoTest.Fixture().use { f ->
             coEvery { f.dao.getUnsyncedPayments() } returns listOf(cobro)

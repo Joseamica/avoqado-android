@@ -173,21 +173,22 @@ class Q16OutboxPrecioTest {
     /**
      * hz:d4a69b04:D1 (auditoría r3): el SERVIDOR ya tiene la ronda y no la aceptó (la rechazó y la respuesta se perdió, o quedó a medio
      * procesar). Preguntar por ella nunca la suelta y no hay botón: se detenían las rondas de todas las mesas. Se reenvía con su misma llave:
-     * el SERVIDOR contesta lo que ya guardó, no la aplica otra vez, y el rechazo sale en «Operaciones por revisar».
+     * el SERVIDOR repite el rechazo que guardó, que sale en «Operaciones por revisar», o confirma la que quedó a medias, sin aplicarla dos veces.
      */
     @Test fun `P1 una ronda que el SERVIDOR ya rechazo o dejo a medias no detiene la fila para siempre`()=runTest {
         for((estado,error) in listOf("REJECTED" to "TABLE_OWNED_BY_OTHER","REJECTED" to "OUTCOME_UNKNOWN","PROCESSING" to JSONObject.NULL)) Fixture().use { f ->
+            val queda=if(estado=="REJECTED") "REJECTED" else "ACKED"
             f.add("held",1);f.add("next",2,ref="otra");f.hold()
             f.disk.server.dispatcher=object:okhttp3.mockwebserver.Dispatcher() {
                 override fun dispatch(request:okhttp3.mockwebserver.RecordedRequest):okhttp3.mockwebserver.MockResponse {
                     val datos=if(request.path!!.endsWith("/sync/recovery")) JSONObject().put("intents",org.json.JSONArray().put(recovered(status=estado,error=error).put("result",JSONObject.NULL))).put("orders",org.json.JSONArray())
                         else JSONObject(request.body.readUtf8()).getJSONArray("intents").let { mandados -> org.json.JSONArray((0 until mandados.length()).map { mandados.getJSONObject(it).getString("id") }
-                            .map { if(it=="held") JSONObject().put("id",it).put("status","REJECTED").put("errorCode","YA_GUARDADO") else JSONObject().put("id",it).put("status","ACKED") }) }
+                            .map { if(it=="held"&&estado=="REJECTED") JSONObject().put("id",it).put("status",estado).put("errorCode",error) else JSONObject().put("id",it).put("status","ACKED") }) }
                     return okhttp3.mockwebserver.MockResponse().setResponseCode(200).setBody(JSONObject().put("success",true).put("data",datos).toString())
                 }
             }
             f.drain()
-            assertEquals("$estado $error","REJECTED",f.row("held")["status"]);assertEquals("$estado $error","ACKED",f.row("next")["status"])
+            assertEquals("$estado $error",queda,f.row("held")["status"]);assertEquals("$estado $error","ACKED",f.row("next")["status"])
         }
     }
     /** …pero si el cobro de su mesa que va antes sigue sin subir, se vuelve a detener y no sale nada. */
