@@ -37,6 +37,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.graphics.Color
@@ -358,21 +360,25 @@ private fun QuickAddRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(if (denseMode) AvoqadoTheme.spacing.sm else AvoqadoTheme.spacing.md),
     ) {
-        // Plus icon in a gray rounded square
+        // El «+» guarda igual que «Listo» del teclado; sin nombre está apagado (hz:8241b8ca:D3).
+        val puedeGuardar = name.isNotBlank()
         Box(
             modifier = Modifier
                 .size(leadingVisualSize)
+                .clip(RoundedCornerShape(AvoqadoTheme.cornerRadius.sm))
                 .background(
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.sm),
-                ),
+                    if (puedeGuardar) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.surfaceContainerHigh,
+                )
+                .clickable(enabled = puedeGuardar, role = Role.Button, onClick = onSubmit),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 imageVector = Icons.Filled.Add,
                 contentDescription = "Agregar",
                 modifier = Modifier.size(leadingIconSize),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = if (puedeGuardar) MaterialTheme.colorScheme.onPrimary
+                else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
 
