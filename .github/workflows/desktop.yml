@@ -33,9 +33,9 @@ permissions:
 jobs:
   verificar:
     name: Compilación + pruebas de escritorio
-    # macOS ARM64 a propósito: el Skia de las pruebas está fijado a `desktop-jvm-macos-arm64`
-    # (desktop/plataforma y desktop/pos). El paquete de Windows lleva el suyo (tarea empaquetarWindows).
-    runs-on: macos-15
+    # Linux basta: las pruebas cargan el Skia de la máquina donde corren (`skiaDeEstaMaquina`, desktop/build.gradle.kts).
+    # Con `macos-15` el PR salía rojo sin correr ni un paso cuando GitHub no tenía Macs libres (hz:310453f8:D9).
+    runs-on: ubuntu-latest
     timeout-minutes: 45
 
     steps:
@@ -47,8 +47,8 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      # El runner tiene 7 GB; desktop/gradle.properties pide 4 GB para Gradle y 4 GB para Kotlin (pensado para la
-      # Mac). Se acota desde GRADLE_USER_HOME, que gana sobre el del proyecto, igual que en ci.yml.
+      # desktop/gradle.properties pide 4 GB para Gradle y 4 GB para Kotlin (pensado para la Mac). Se acota desde
+      # GRADLE_USER_HOME, que gana sobre el del proyecto, igual que en ci.yml.
       # Kotlin compila DENTRO de Gradle (un solo tope): con el daemon aparte de 2 GB, `:pos:compileKotlin` se quedaba sin
       # memoria («GC overhead limit exceeded»: 2.25.6 1 de 2 y 2.25.7 3 de 3 en «Escritorio», 1 de 2 en la Tienda).
       - name: Acotar memoria al tamaño del runner

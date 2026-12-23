@@ -50,4 +50,26 @@ class CargoPorServicioEnPedidosTest {
             onNodeWithText("Propina").assertDoesNotExist()
         }
     }
+
+    // hz:c17d3715:D7: un pedido de Uber decía Subtotal $200 y Total $240 sin decir los $40 de bolsa y envío.
+    @Test fun `un pedido de app dice sus cargos antes del Total, y no los confunde con la propina`() = runComposeUiTest {
+        val cargos = "Cargos del pedido a domicilio"
+        val order = mutableStateOf(orden(""","deliveryFee":35.5,"tipAmount":20,"total":245.5"""))
+        setContent { MaterialTheme { OrderTotalsSection(order.value) } }
+        onNodeWithText("$35.50").assertExists()
+        val (descuento, cargo, total) = listOf("Descuento", cargos, "Total").map { onNodeWithText(it).getUnclippedBoundsInRoot() }
+        assertTrue(descuento.bottom <= cargo.top && cargo.bottom <= total.top)
+        onNodeWithText("Propina").assertDoesNotExist()
+        // La propina va aparte y vale lo mismo que los cargos: el renglón son los cargos.
+        order.value = orden(""","deliveryFee":30,"tipAmount":30,"total":240""")
+        waitForIdle()
+        onNodeWithText(cargos).assertExists()
+        onNodeWithText("Propina").assertDoesNotExist()
+        // En $0, o de un SERVIDOR que no lo manda: como antes.
+        for (sinCargos in listOf(""","deliveryFee":0,"total":210""", ""","total":210""")) {
+            order.value = orden(sinCargos)
+            waitForIdle()
+            onNodeWithText(cargos).assertDoesNotExist()
+        }
+    }
 }
