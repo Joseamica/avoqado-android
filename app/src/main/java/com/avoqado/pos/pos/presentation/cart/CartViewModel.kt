@@ -3019,7 +3019,11 @@ class CartViewModel @Inject constructor(
         _cartState.update { state ->
             state.copy(
                 items = state.items.map {
-                    if (it.id == itemId) it.copy(itemNote = note) else it
+                    // D6: una nota nueva (p. ej. una alergia) en algo que la cocina ya tiene lo vuelve a mandar, con la nota.
+                    if (it.id == itemId) it.copy(
+                        itemNote = note,
+                        piezasEnCocina = if (note.orEmpty().trim() == it.itemNote.orEmpty().trim()) it.piezasEnCocina else 0,
+                    ) else it
                 },
             )
         }

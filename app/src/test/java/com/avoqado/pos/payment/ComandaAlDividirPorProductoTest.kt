@@ -66,6 +66,7 @@ class ComandaAlDividirPorProductoTest {
 
     /** Cada comanda que salió: producto → piezas. */
     private val aCocina = mutableListOf<Map<String, Int>>()
+    private val notas = mutableListOf<List<String?>>()
 
     private lateinit var cobro: PaymentFlowViewModel
     private lateinit var carrito: CartViewModel
@@ -81,7 +82,9 @@ class ComandaAlDividirPorProductoTest {
         every { secureStorage.venuePermissions } returns listOf("discounts:apply")
         every { areaTicketRepository.session.current() } returns null
         every { comandas.despacharEnFondo(any(), any(), any(), any(), any(), any(), any(), any()) } answers {
-            aCocina += thirdArg<List<ComandaDispatcher.Pedido>>().flatMap { it.lines }.associate { it.productName to it.quantity }
+            val lineas = thirdArg<List<ComandaDispatcher.Pedido>>().flatMap { it.lines }
+            aCocina += lineas.associate { it.productName to it.quantity }
+            notas += lineas.map { it.notes }
             Job()
         }
         every { cashPaymentRepository.processCashPayment(any(), any()) } returns CashPaymentResult.Success(changeCents = 0)
@@ -213,5 +216,24 @@ class ComandaAlDividirPorProductoTest {
         cobrar()
         assertEquals(mapOf("Flan" to 1), aCocina.last())
         assertEquals(2, aCocina.size)
+    }
+
+    @Test
+    fun `una nota nueva en lo que falta vuelve a mandar ese producto con su nota`() = runTest {
+        carrito.addProduct(pizza); carrito.addProduct(flan)
+        cobrar(pizza)
+        carrito.updateItemNote(renglon(flan), "Sin nuez")
+        cobrar()
+        assertEquals(mapOf("Flan" to 1), aCocina.last())
+        assertEquals(listOf<String?>("Sin nuez"), notas.last())
+    }
+
+    @Test
+    fun `abrir la nota y dejarla igual no repite la comanda`() = runTest {
+        carrito.addProduct(pizza); carrito.addProduct(flan)
+        cobrar(pizza)
+        carrito.updateItemNote(renglon(flan), "")
+        cobrar()
+        assertEquals(1, aCocina.size)
     }
 }
