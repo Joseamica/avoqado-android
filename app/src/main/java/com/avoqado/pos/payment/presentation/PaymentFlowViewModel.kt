@@ -9520,11 +9520,13 @@ class PaymentFlowViewModel @Inject constructor(
      * venta nueva: `clearTable` sólo pasa si el servidor la tiene PAGADA (un abono no la libera) y `finalizar` sólo toca la sesión
      * de ESA orden. Antes la mesa vieja se quedaba sin liberar (la liberación la hacía la pantalla, que ya es de otra venta).
      * Permisos 4e-5 (hz:1c2e2347:D7, Codex r2 #5): si [cobro] dice que la cuenta todavía debe, fue un abono: ni se pide liberar ni se
-     * cierra la sesión, con permiso o sin él (sin red, `clearTable` da éxito sin que el servidor opine).
+     * cierra la sesión, con permiso o sin él (sin red, `clearTable` da éxito sin que el servidor opine). `PARTIAL` es un abono aunque
+     * la respuesta no traiga cuánto falta.
      */
     private fun liberarLaMesaDeOtraVenta(mesa: MesaCapturada?, orderId: String, cobro: OrderRepository.CashPayResult) {
         if (mesa == null || orderId !in mesa.mesa.idsDeLaOrden) return
-        if ((saldoSegunElServer(cobro.remainingBalanceCents, cobro.orderPaymentStatus) ?: 0) > 0) return
+        if (cobro.orderPaymentStatus?.uppercase() == "PARTIAL" ||
+            (saldoSegunElServer(cobro.remainingBalanceCents, cobro.orderPaymentStatus) ?: 0) > 0) return
         val repo = tableServiceRepository ?: return
         fun vigente() = secureStorage.venueId == mesa.venueId && tableSession.contextoActual() == mesa.contexto
         if (!vigente()) return

@@ -990,9 +990,10 @@ class TablesViewModel @Inject constructor(
     }
 
     /**
-     * Permisos 4e-5 (hz:1c2e2347:D7, Codex r1 #8): sin permiso para liberar, `clearTable` pregunta si la cuenta ya se cobró. Si se abrió
-     * sin red y su efectivo sigue en la cola de mesas, el SERVIDOR (la red ya volvió) contesta que debe y la sesión se quedaba en PAYING:
-     * se cierra sin preguntar y él suelta la mesa al recibir el pago. Sin poder leer la cola, se pregunta.
+     * Permisos 4e-5 (hz:1c2e2347:D7, Codex r1 #8): sin permiso para liberar, `clearTable` pregunta si la cuenta ya se cobró. Si algo de
+     * esta cuenta sigue en la cola de mesas (lo normal: se abrió sin red y falta subir su efectivo; `trabajoEnCamino` cuenta cualquier
+     * trabajo suyo, no sólo el cobro), el SERVIDOR (la red ya volvió) contesta que debe y la sesión se quedaba en PAYING: se cierra sin
+     * preguntar y él suelta la mesa al recibir el pago. Aquí sólo se llega con la cuenta cobrada completa. Sin poder leer la cola, se pregunta.
      */
     private suspend fun pagoEnCaminoSinPermiso(vId: String, ids: Set<String>): Boolean = !roleManager.canUpdateTables &&
         try { syncOutbox.trabajoEnCamino(vId, ids) }

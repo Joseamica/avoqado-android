@@ -324,7 +324,7 @@ class ImporteYMesaDeLaVentaViejaTest {
 
     /** El cobro de la mesa 5 contestado con OTRA venta en pantalla: ¿sigue su sesión?, y lo que se pidió para liberarla (red y cola). */
     private suspend fun TestScope.cobroDeLaMesa5(
-        permiso: Boolean, conRed: Boolean, porConfirmar: Boolean, debeCents: Int, estado: String,
+        permiso: Boolean, conRed: Boolean, porConfirmar: Boolean, debeCents: Int?, estado: String,
     ): Pair<Boolean, List<String>> {
         val pedido = mutableListOf<String>()
         val api = mockk<ApiService>()
@@ -375,7 +375,8 @@ class ImporteYMesaDeLaVentaViejaTest {
     fun `un abono de $200 sobre $500 cuya respuesta llega con otra venta en pantalla - la sesión sigue y no se pide liberar`() = runTest {
         for (permiso in listOf(true, false)) for (conRed in listOf(true, false)) for (porConfirmar in listOf(true, false)) {
             // También con un solo centavo: si el SERVIDOR dice PARTIAL, es deuda (`adoptarSaldoDelServer`).
-            for (debe in listOf(30_000, 1)) assertEquals("permiso=$permiso conRed=$conRed porConfirmar=$porConfirmar debe=$debe",
+            // Y sin el importe (hz:1c2e2347:D7, revisión de llaves y peticiones): PARTIAL basta para saber que debe.
+            for (debe in listOf(30_000, 1, null)) assertEquals("permiso=$permiso conRed=$conRed porConfirmar=$porConfirmar debe=$debe",
                 true to emptyList<String>(), cobroDeLaMesa5(permiso, conRed, porConfirmar, debe, "PARTIAL"))
         }
     }

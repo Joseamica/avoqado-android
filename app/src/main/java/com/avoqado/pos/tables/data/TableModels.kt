@@ -909,6 +909,7 @@ data class AppliedServiceCharge(
 )
 
 /** POST .../orders/:orderId/service-charges body. */
+@OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
 @Serializable
 data class ApplyServiceChargeRequest(
     val serviceChargeId: String,
