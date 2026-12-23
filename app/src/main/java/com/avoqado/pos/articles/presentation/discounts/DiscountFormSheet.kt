@@ -36,6 +36,7 @@ import com.avoqado.pos.articles.data.model.ArticleSection
 import com.avoqado.pos.articles.data.model.DiscountScope
 import com.avoqado.pos.articles.data.model.DiscountType
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
+import com.avoqado.pos.articles.presentation.products.avisoDeImporte
 import com.avoqado.pos.articles.presentation.selectorDisponible
 import com.avoqado.pos.designsystem.components.AvoqadoFullScreenModal
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
@@ -118,6 +119,12 @@ fun DiscountFormSheet(
         onDismiss = onDismiss,
         primaryActionText = if (isEditing) "Guardar" else "Crear",
         onPrimaryAction = {
+            // hz:00e03653:D1: «12,5» se guardaba como 0 y el descuento no descontaba. Una cortesía no lleva valor (queda vacío).
+            val aviso = if (type == DiscountType.PERCENTAGE) avisoDeImporte("porcentaje", value, ejemplo = "12.5") else avisoDeImporte("monto", value)
+            if (aviso != null) {
+                saveError = aviso
+                return@AvoqadoFullScreenModal
+            }
             val handle: (Boolean) -> Unit = { ok ->
                 if (ok) onDismiss() else saveError = viewModel.errorMessage.value ?: "No se pudo guardar. Intenta de nuevo."
             }

@@ -48,6 +48,7 @@ import com.avoqado.pos.articles.data.model.ArticleSection
 import com.avoqado.pos.articles.data.model.CreditPack
 import com.avoqado.pos.articles.data.model.CreditPackItem
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
+import com.avoqado.pos.articles.presentation.products.avisoDeImporte
 import com.avoqado.pos.articles.presentation.renglonesSiCambiaron
 import com.avoqado.pos.articles.presentation.selectorDisponible
 import com.avoqado.pos.articles.presentation.coupons.soloDigitosDeLimite
@@ -209,6 +210,11 @@ fun CreditPackFormSheet(
         onDismiss = onDismiss,
         primaryActionText = if (isEditing) "Guardar" else "Crear",
         onPrimaryAction = {
+            // hz:00e03653:D1: «1,250» viajaba como 0 y el SERVIDOR decía «debe ser mayor a 0», que no era la causa.
+            avisoDeImporte("precio", price)?.let {
+                saveError = it
+                return@AvoqadoFullScreenModal
+            }
             val handle: (Boolean) -> Unit = { ok ->
                 if (ok) onDismiss() else saveError = viewModel.errorMessage.value ?: "No se pudo guardar. Intenta de nuevo."
             }
