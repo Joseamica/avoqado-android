@@ -37,6 +37,8 @@ import com.avoqado.escritorio.configuracionDeAndroid
 import com.avoqado.pos.designsystem.components.LocalEsEscritorio
 import com.avoqado.pos.designsystem.theme.AvoqadoTypography
 import com.avoqado.pos.payment.data.model.PaymentContext
+import com.avoqado.pos.payment.data.model.PaymentItem
+import com.avoqado.pos.payment.domain.AjusteDeLaCuenta
 import com.avoqado.pos.payment.domain.EstadoDeLaCuenta
 import com.avoqado.pos.payment.domain.PagoDeLaCuenta
 import com.avoqado.pos.payment.domain.UltimoPagoDeMesa
@@ -109,6 +111,33 @@ class PagoMixtoDisposicionTest {
         onNodeWithText("Total").assertExists()
         onNodeWithText("Efectivo").assertExists()
         onNodeWithContentDescription("Pago registrado").assertExists()
+    }
+
+    // hz:c17d3715:D2
+    @Test fun `la tarjeta de la orden dice el descuento y el cargo entre los productos y Consumo`() = runComposeUiTest {
+        val items = listOf(PaymentItem("Agua", 1, 4_000, 4_000), PaymentItem("Tacos", 1, 21_000, 21_000))
+        val ajustes = mutableStateOf(listOf(AjusteDeLaCuenta("Descuentos", -4_000), AjusteDeLaCuenta("Cobros por servicio", 2_100)))
+        setContent {
+            MaterialTheme {
+                Box(Modifier.width(840.dp)) {
+                    PagosDelCobro(
+                        EstadoDeLaCuenta(23_100, 0, 23_100, 0, false, emptyList(), renglones = items, ajustes = ajustes.value),
+                        onPropina = {}, items = items,
+                    )
+                }
+            }
+        }
+        onNodeWithText("-$40.00").assertExists()
+        onNodeWithText("+$21.00").assertExists()
+        val tacos = onNodeWithText("1 × Tacos").getUnclippedBoundsInRoot()
+        val descuento = onNodeWithText("Descuentos").getUnclippedBoundsInRoot()
+        val cargo = onNodeWithText("Cobros por servicio").getUnclippedBoundsInRoot()
+        val consumo = onNodeWithText("Consumo").getUnclippedBoundsInRoot()
+        assertTrue(tacos.bottom <= descuento.top && descuento.bottom <= cargo.top && cargo.bottom <= consumo.top)
+        ajustes.value = emptyList()
+        waitForIdle()
+        onAllNodesWithText("Descuentos").assertCountEquals(0)
+        onAllNodesWithText("Cobros por servicio").assertCountEquals(0)
     }
 
     @Test fun `B dos efectivos enseñan un cambio por pago con a quién le toca`() = runComposeUiTest {
