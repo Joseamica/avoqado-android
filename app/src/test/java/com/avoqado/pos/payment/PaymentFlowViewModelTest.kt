@@ -8208,6 +8208,62 @@ class PaymentFlowViewModelTest {
     }
 
     /**
+     * hz:97e5caff:D5: la cuenta que abre el SERVIDOR al llegar una cita, como la enseña la lista de «Cuentas»: sin mesa y con origen `TPV`.
+     * Ninguna caja la abrió, así que ninguna es su dueña.
+     */
+    private suspend fun cuentaDeUnaCitaEnLaCopia(id: String) =
+        copiaDeCuentas.alLeer("venue-1", listOf(cuentaGuardada(id).copy(source = "TPV")), com.avoqado.pos.orders.data.Lectura.SUELTA)
+
+    /**
+     * hz:97e5caff:D5, el caso gemelo de «Codex r3 #1» con la cuenta de una cita: la caja abre «Cobrar» con internet, lo pierde con el cobro
+     * abierto y otra caja la cobra. Aquí no se recibe el efectivo: guardado en la cola subiría sobre una cuenta ya pagada (dos cobros).
+     */
+    @Test
+    fun `hz97e5caff D5 - la cuenta de una cita abierta con internet que se va - no se recibe efectivo ni se encola`() = runTest {
+        val cajas = DosCajas()
+        try {
+            viewModel = nuevoViewModel(cajas.b)
+            cuentaDeUnaCitaEnLaCopia("cita-1")
+            conLaCajaDeLaCopia()
+            alCobrarEnEfectivo(Result.failure(java.io.IOException("sin internet")))
+            cajas.b.servidorContesta = { true }
+            viewModel.startPaymentFlow(carritoDeLaCopia(), resumeOrderId = "cita-1") // el cobro normal, con internet
+            cajas.b.servidorContesta = { false } // se va internet con el cobro ya abierto
+            viewModel.confirmCashPreset(tenderedCents = 10000)
+            hastaQue { viewModel.avisoDeLaPuerta.value != null || viewModel.state.value is PaymentFlowState.Success }
+
+            nadaSeEncola()
+            nadaSeReservaNiSeCobra()
+        } finally {
+            cajas.b.apagar()
+        }
+    }
+
+    /** hz:97e5caff:D5, lo que NO se pierde: si internet se va ya recibido el efectivo (el envío falla), se guarda en la caja como siempre. */
+    @Test
+    fun `hz97e5caff D5 - la cuenta de una cita - si internet se cae al mandar el efectivo ya recibido si se guarda`() = runTest {
+        val cajas = DosCajas()
+        try {
+            viewModel = nuevoViewModel(cajas.b)
+            cuentaDeUnaCitaEnLaCopia("cita-1")
+            conLaCajaDeLaCopia()
+            alCobrarEnEfectivo(Result.failure(java.io.IOException("se cayó a media petición")))
+            cajas.b.servidorContesta = { true }
+            viewModel.startPaymentFlow(carritoDeLaCopia(), resumeOrderId = "cita-1")
+            viewModel.confirmCashPreset(tenderedCents = 10000)
+            hastaQue { viewModel.state.value is PaymentFlowState.Success }
+
+            coVerify(exactly = 1) {
+                cashPaymentRepository.queueCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
+                    any(), any(), any(), any(), any(), any())
+            }
+            assertTrue((viewModel.state.value as PaymentFlowState.Success).isQueued)
+        } finally {
+            cajas.b.apagar()
+        }
+    }
+
+    /**
      * Codex r3 #2 (R1): la autorización se comprobaba en la puerta, ANTES de las esperas de disco de la reserva. A compromete para B; B se
      * detiene en el disco antes del INSERT; pasan 2 min; en A declaran (con razón) «No se cobró» y A la cobra; B se reanuda. Ahora la
      * vigencia se comprueba justo antes del INSERT: vencida, se vuelve a comprometer con el MISMO intento, que A ya canceló.
