@@ -28,9 +28,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.avoqado.pos.cashdrawer.data.CategoriasDelCorte
 import com.avoqado.pos.cashdrawer.data.CierreConFondo
 import com.avoqado.pos.cashdrawer.data.CorteTicketBuilder
 import com.avoqado.pos.cashdrawer.data.CuentaDelCierre
+import com.avoqado.pos.cashdrawer.data.VentasPorCategoria
 import com.avoqado.pos.cashdrawer.data.model.CashDrawerEventEntity
 import com.avoqado.pos.cashdrawer.data.model.CashDrawerEventType
 import com.avoqado.pos.cashdrawer.data.model.CashDrawerSessionEntity
@@ -112,6 +114,9 @@ fun DailyReportView(
     onVerMasLlegoDespues: () -> Unit = {},
     /** «Ver más» ya pidió la página: apagado hasta que conteste (un segundo toque no repite la petición). */
     cargandoLlegoDespues: Boolean = false,
+    /** «Ventas por categoría» de este corte (hz:310453f8:D3). `null` = la sección no sale. */
+    ventasPorCategoria: VentasPorCategoria? = null,
+    onRetryCategorias: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -562,6 +567,11 @@ fun DailyReportView(
                 LlegoDespuesDelCorte(llegoDespues, session.closedAt, onVerMasLlegoDespues, cargandoLlegoDespues)
             }
 
+            CategoriasDelCorte.aLaVista(ventasPorCategoria, events, isPartial, ciego)?.let {
+                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
+                VentasPorCategoriaDelCorte(it, totalSalesCents.takeIf { hasServerBreakdown }, cargandoDesglose, onRetryCategorias)
+            }
+
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxxl))
 
             // Print button. Antes era un stub que sólo lanzaba un Toast de "no
@@ -650,6 +660,39 @@ private fun LlegoDespuesDelCorte(
     }
 }
 
+/** «Ventas por categoría» (hz:310453f8:D3), con los mismos textos y reglas que el papel ([CategoriasDelCorte]). Informativa: sin colores de alarma. */
+@Composable
+private fun VentasPorCategoriaDelCorte(
+    ventas: VentasPorCategoria,
+    ventasNetasCents: Int?,
+    cargandoDesglose: Boolean,
+    onReintentar: () -> Unit,
+) {
+    @Composable
+    fun Nota(texto: String) = Text(
+        text = texto,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    ReportSectionTitle(text = CategoriasDelCorte.TITULO)
+    when (ventas) {
+        is VentasPorCategoria.Lista -> if (ventas.renglones.isEmpty()) Nota(CategoriasDelCorte.SIN_COBROS) else {
+            Nota(CategoriasDelCorte.SUBTITULO)
+            Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+            ventas.renglones.forEach { ReportRow(label = CategoriasDelCorte.etiqueta(it), value = formatCurrency(it.totalCents)) }
+            ReportRow(label = "Total", value = formatCurrency(ventas.totalCents), isBold = true)
+            if (!cargandoDesglose) CategoriasDelCorte.aclaracion(ventas, ventasNetasCents)?.let { Nota(it) }
+        }
+        VentasPorCategoria.Ocultas -> Nota(CorteTicketBuilder.OCULTO_CIEGO)
+        VentasPorCategoria.Consultando -> Nota(CategoriasDelCorte.CONSULTANDO)
+        else -> {
+            Nota(CategoriasDelCorte.NO_DISPONIBLE)
+            Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+            BotonReintentarDesglose(onReintentar)
+        }
+    }
+}
+
 @Composable
 internal fun ReportSectionTitle(text: String) {
     Text(
@@ -679,6 +722,8 @@ internal fun ReportRow(
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             fontWeight = if (isBold) FontWeight.SemiBold else FontWeight.Normal,
+            // El importe se mide primero: un nombre largo se parte, nunca lo saca de la pantalla.
+            modifier = Modifier.weight(1f, fill = false).padding(end = AvoqadoTheme.spacing.sm),
         )
         Text(
             text = value,
