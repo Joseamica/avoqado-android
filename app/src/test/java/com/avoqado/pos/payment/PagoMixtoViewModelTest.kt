@@ -4274,27 +4274,34 @@ class PagoMixtoViewModelTest {
         coVerify(exactly = 1) { terminal.sendPaymentToTerminal("terminal-1", 100_000, 0, any(), "orden-1", any(), any(), any(), any(), any(), any()) }
     }
 
-    /** hz:14c40593:D4: «Pagar $158.40» abierto sin red con la separación en la cola. Hasta que sube, el SERVIDOR sigue contando los $247.50. */
-    private fun TestScope.cobroDeCuentaSeparadaSinRed(): PaymentFlowViewModel {
+    /** Lo que la cola trae de la cuenta del cobro: [enCamino] por subir y [rechazados] que el SERVIDOR no aceptó. */
+    private fun enLaCola(tipo: String, enCamino: Int, rechazados: Int = 0) =
+        com.avoqado.pos.core.data.sync.TrabajoSinResolver(enCamino + rechazados, rechazados, setOf(tipo), 0)
+
+    /** «Pagar» abierto sin red con [local] en la tablet; hasta que sube lo de la cola, el SERVIDOR contesta [delServidor]. */
+    private fun TestScope.cobroAbiertoSinRed(local: Int, delServidor: Int): PaymentFlowViewModel {
         simularDiscoDePreparacion()
         conectado.value = false
         val vm = modelo()
-        abrir(vm, semilla = 15_840, detalle = cuenta(total = 24_750, falta = 24_750), cobroSinRed = true, prepararMedios = true)
+        abrir(vm, semilla = local, detalle = cuenta(total = delServidor, falta = delServidor), cobroSinRed = true, prepararMedios = true)
         runCurrent()
-        assertEquals(15_840, vm.estadoDeLaCuenta.value?.faltaCents)
+        assertEquals(local, vm.estadoDeLaCuenta.value?.faltaCents)
         return vm
     }
 
+    private fun PaymentFlowViewModel.lectura() = state.value as? PaymentFlowState.LeyendoLaCuenta
+
+    // hz:14c40593:D4: hasta que sube su separación, el SERVIDOR sigue contando los $247.50 completos.
     @Test fun `al volver la red, la cuenta separada espera a que suba su separación antes de leerse`() = runTest {
-        var enLaCola = true
-        coEvery { colaDeMesas.separacionEnCamino("venue-1", "orden-1") } answers { enLaCola }
-        val vm = cobroDeCuentaSeparadaSinRed()
+        var porSubir = 1
+        coEvery { colaDeMesas.trabajoSinResolverDeLaOrden("venue-1", setOf("orden-1")) } answers { enLaCola("SPLIT_ORDER", porSubir) }
+        val vm = cobroAbiertoSinRed(local = 15_840, delServidor = 24_750)
 
         conectado.value = true
         runCurrent()
         coVerify(exactly = 0) { mesas.getOrderDetail(any(), any()) }
 
-        enLaCola = false
+        porSubir = 0
         coEvery { mesas.getOrderDetail("venue-1", "orden-1") } returns Result.success(cuenta(total = 15_840, falta = 15_840))
         advanceTimeBy(300)
         runCurrent()
@@ -4302,22 +4309,53 @@ class PagoMixtoViewModelTest {
         assertEquals(15_840, vm.estadoDeLaCuenta.value?.faltaCents)
     }
 
-    @Test fun `si la separación no sube o no se puede leer la cola, el cobro ofrece Reintentar y nunca la cuenta completa`() = runTest {
-        coEvery { colaDeMesas.separacionEnCamino("venue-1", "orden-1") } returns true
-        val vm = cobroDeCuentaSeparadaSinRed()
-        fun paso() = (vm.state.value as? PaymentFlowState.LeyendoLaCuenta)?.paso
+    // hz:14c40593:D11: la última ronda ($100) todavía no sube y el SERVIDOR sólo conoce $200: la mesa se cobraba sin ella.
+    @Test fun `D11 al volver la red, el cobro abierto espera a que suba la última ronda antes de leer la cuenta`() = runTest {
+        var porSubir = 1
+        coEvery { colaDeMesas.trabajoSinResolverDeLaOrden("venue-1", setOf("orden-1")) } answers { enLaCola("ADD_ITEMS", porSubir) }
+        val vm = cobroAbiertoSinRed(local = 30_000, delServidor = 20_000)
+
+        conectado.value = true
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertNull(vm.estadoDeLaCuenta.value)
+        coVerify(exactly = 0) { mesas.getOrderDetail(any(), any()) }
+
+        porSubir = 0
+        coEvery { mesas.getOrderDetail("venue-1", "orden-1") } returns Result.success(cuenta(total = 30_000, falta = 30_000))
+        advanceTimeBy(300)
+        runCurrent()
+        assertEquals(PaymentFlowState.SelectingPaymentMethod(30_000), vm.state.value)
+    }
+
+    @Test fun `D11 si la ronda no sube, el cobro dice por qué, ofrece Reintentar y nunca enseña la cuenta sin ella`() = runTest {
+        coEvery { colaDeMesas.trabajoSinResolverDeLaOrden("venue-1", setOf("orden-1")) } returns enLaCola("ADD_ITEMS", 1)
+        val vm = cobroAbiertoSinRed(local = 30_000, delServidor = 20_000)
 
         conectado.value = true
         advanceTimeBy(5_001)
         runCurrent()
-        assertEquals(PaymentFlowState.LeyendoLaCuenta.Paso.REINTENTAR, paso())
+        assertEquals(PaymentFlowState.LeyendoLaCuenta.Paso.REINTENTAR, vm.lectura()?.paso)
+        assertEquals(com.avoqado.pos.tables.presentation.CAMBIOS_SIN_SINCRONIZAR, vm.lectura()?.aviso)
 
-        coEvery { colaDeMesas.separacionEnCamino("venue-1", "orden-1") } throws IOException("disco")
+        coEvery { colaDeMesas.trabajoSinResolverDeLaOrden("venue-1", setOf("orden-1")) } throws IOException("disco")
         vm.retry()
         runCurrent()
-        assertEquals(PaymentFlowState.LeyendoLaCuenta.Paso.REINTENTAR, paso())
+        assertEquals(PaymentFlowState.LeyendoLaCuenta.Paso.REINTENTAR, vm.lectura()?.paso)
+        assertNull(vm.lectura()?.aviso)
         assertNull(vm.estadoDeLaCuenta.value)
         coVerify(exactly = 0) { mesas.getOrderDetail(any(), any()) }
+    }
+
+    // El SERVIDOR no aceptó la ronda: lo que falta no la trae. El mismo freno y el mismo texto que «Pagar» de la mesa.
+    @Test fun `D11 si el SERVIDOR rechazó la ronda, el cobro abierto se cierra y lo dice`() = runTest {
+        val vm = cobroAbiertoSinRed(local = 30_000, delServidor = 20_000)
+        coEvery { colaDeMesas.trabajoSinResolverDeLaOrden("venue-1", setOf("orden-1")) } returns enLaCola("ADD_ITEMS", 0, rechazados = 1)
+
+        conectado.value = true
+        runCurrent()
+        assertEquals(PaymentFlowState.LeyendoLaCuenta.Paso.CERRADA, vm.lectura()?.paso)
+        assertEquals(com.avoqado.pos.tables.presentation.MESA_CAMBIO_RECHAZADO, vm.lectura()?.aviso)
     }
 
     @Test fun `P1 aviso de red aparece y se retira sin tocar dinero en el selector de mesa`() = runTest {

@@ -3457,7 +3457,7 @@ class PaymentFlowViewModel @Inject constructor(
         _avisoPagoMixto.value = aviso.takeUnless { fijo }
         _state.value = if (cuenta?.esRepartible() == true) {
             PaymentFlowState.SelectingPaymentMethod(cuenta.faltaCents + currentTipCents, rechazoDefinitivoUltimoPago = aviso.takeIf { fijo })
-        } else LeyendoLaCuenta(Paso.CERRADA, aviso = cuenta?.rechazoDeUnida ?: aviso)
+        } else LeyendoLaCuenta(Paso.CERRADA, aviso = cuenta?.rechazoEnLaCola ?: aviso)
     }
 
     private suspend fun resolverPreparadoAnterior(
@@ -3714,7 +3714,7 @@ class PaymentFlowViewModel @Inject constructor(
         cierre == CierreDeLaCuenta.JUNTADA -> CancelacionDeCobro.CUENTA_JUNTADA
         cierre == CierreDeLaCuenta.CERRADA -> "Esta cuenta está cerrada."
         pagada -> "Esta cuenta ya está pagada."
-        else -> rechazoDeUnida
+        else -> rechazoEnLaCola
     }
 
     /**
@@ -3729,24 +3729,30 @@ class PaymentFlowViewModel @Inject constructor(
         catch (e: kotlinx.coroutines.CancellationException) { throw e }
         catch (e: Exception) { Log.w("💳", "No se pudo revisar la cola de las cuentas unidas: ${e.message}"); return this }
         return if (trabajo.rechazados == 0) this
-        else copy(rechazoDeUnida = com.avoqado.pos.tables.presentation.motivoDeRechazo(trabajo.cobroRechazado))
+        else copy(rechazoEnLaCola = com.avoqado.pos.tables.presentation.motivoDeRechazo(trabajo.cobroRechazado))
     }
 
     /** La cuenta como se va a cobrar: TODA relectura de esta pantalla pasa por aquí (Codex r5 #1 y #2). */
-    private suspend fun leerCuentaACobrar(apertura: AperturaMixta): EstadoDeLaCuenta? =
-        if (!subioSuSeparacion(apertura)) null
-        else tableServiceRepository?.leerCuenta(apertura.venueId, apertura.orderId)?.conLoRechazado(apertura.venueId)
+    private suspend fun leerCuentaACobrar(apertura: AperturaMixta): EstadoDeLaCuenta? {
+        val trabajo = kotlinx.coroutines.withTimeoutOrNull(5_000) {
+            var enLaCola = loDeLaCola(apertura)
+            while (enLaCola != null && enLaCola.enCamino > 0) { delay(250); enLaCola = loDeLaCola(apertura) }
+            enLaCola
+        } ?: return null
+        val cuenta = tableServiceRepository?.leerCuenta(apertura.venueId, apertura.orderId) ?: return null
+        return if (trabajo.rechazados == 0) cuenta.conLoRechazado(apertura.venueId)
+        else cuenta.copy(rechazoEnLaCola = com.avoqado.pos.tables.presentation.motivoDeRechazo(trabajo.cobroRechazado))
+    }
 
     /**
-     * hz:14c40593:D4: hasta que sube su separación, el SERVIDOR sigue contando lo que ya se fue a la otra cuenta. Al volver la red la cola la
-     * sube sola: se le dan 5 s. Si no subió, o no se pudo leer la cola, no hay lectura y la pantalla ofrece «Reintentar».
+     * Lo que este aparato trae en la cola de la cuenta que se cobra (null = no se pudo leer). Hasta que sube, el SERVIDOR no lo sabe: le falta
+     * la última ronda (hz:14c40593:D11) o sigue contando lo que ya se separó (hz:14c40593:D4). Al volver la red la cola sube sola:
+     * [leerCuentaACobrar] le da 5 s y, si no, no hay lectura y la pantalla ofrece «Reintentar».
      */
-    private suspend fun subioSuSeparacion(apertura: AperturaMixta): Boolean = try {
-        kotlinx.coroutines.withTimeoutOrNull(5_000) {
-            while (syncOutbox.separacionEnCamino(apertura.venueId, apertura.orderId)) delay(250)
-            true
-        } == true
-    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { false }
+    private suspend fun loDeLaCola(apertura: AperturaMixta): com.avoqado.pos.core.data.sync.TrabajoSinResolver? = try {
+        kotlinx.coroutines.withTimeoutOrNull(2_000) { syncOutbox.trabajoSinResolverDeLaOrden(apertura.venueId, setOf(apertura.orderId)) }
+    } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+    catch (e: Exception) { Log.w("💳", "No se pudo revisar la cola de la cuenta: ${e.message}"); null }
 
     val pagoMixtoDisponible: StateFlow<Boolean> by lazy {
         combine(estadoDeLaCuenta, sinRedEnElCobro) { cuenta, sinRed ->
@@ -3861,7 +3867,10 @@ class PaymentFlowViewModel @Inject constructor(
                 _avisoPagoMixto.value = "El cobro anterior sí se había realizado"
             }
             if (cuenta == null) {
-                _state.value = leyendo.copy(paso = Paso.REINTENTAR)
+                val porSubir = (loDeLaCola(apertura)?.enCamino ?: 0) > 0
+                if (!sigueLaAperturaMixta(apertura, generacion, contexto)) return@launch
+                _state.value = leyendo.copy(paso = Paso.REINTENTAR,
+                    aviso = if (porSubir) com.avoqado.pos.tables.presentation.CAMBIOS_SIN_SINCRONIZAR else leyendo.aviso)
                 return@launch
             }
             val cuentaConDatosLocales = cuenta.conDatosLocales(apertura)
@@ -3874,7 +3883,7 @@ class PaymentFlowViewModel @Inject constructor(
                 // D6 (CPad, WARN 1): la relectura tras un rechazo de otra caja (trae [aviso]) dice la cuenta cerrada con el texto largo y
                 // su salida («Volver a la cuenta»); el error rojo dejaba un «Reintentar» que no hacía nada. Ese cobro no se registró.
                 // hz:b7db38c8:D2 (Codex r4 #1): igual con lo rechazado de una cuenta unida: del error se podía volver a las formas de pago.
-                _state.value = if (motivo == LecturaMixta.RECONEXION || motivo == LecturaMixta.CUENTA_NO_COBRABLE || aviso != null || cuenta.rechazoDeUnida != null)
+                _state.value = if (motivo == LecturaMixta.RECONEXION || motivo == LecturaMixta.CUENTA_NO_COBRABLE || aviso != null || cuenta.rechazoEnLaCola != null)
                     leyendo.copy(paso = Paso.CERRADA, aviso = if (aviso != null && cuenta.pagada) ServerErrorText.CUENTA_YA_PAGADA else mensaje)
                 else PaymentFlowState.Error(mensaje, PaymentErrorSource.SERVER)
                 return@launch
