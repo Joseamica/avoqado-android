@@ -71,7 +71,8 @@ data class LinkedDiscount(
 /**
  * Una opción de modificador obligatorio YA resuelta por la regla. Nombre y
  * precio vienen calculados del server (spec 2026-08-16, B3) — NUNCA se
- * recalculan a mano en el POS.
+ * recalculan a mano en el POS. Para enseñar y cobrar manda el precio del
+ * catálogo, si la trae: `conPrecioVivo` (`UpsellResolver.kt`).
  */
 @Serializable
 data class ResolvedModifier(

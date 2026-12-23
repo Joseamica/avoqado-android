@@ -3,6 +3,9 @@
 ## [Unreleased]
 
 ### Fixed
+- **Pantalla de cocina sin internet: se quita la barra de abajo que tapaba botones (ANDROID y WINDOWS, hz:f9598584:D4).** La franja de arriba ya dice
+  «Sin conexión»; los demás avisos siguen. En la caja el texto queda «Sin conexión: se usa lo último que se guardó en este aparato.». iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
 - **Los botones de una cita ya no salen en blanco en un teléfono o una terminal (ANDROID y WINDOWS, tarjeta hz:b7281909:D1).** Abajo de la
   ficha había siete botones apretados en una sola fila: en una pantalla angosta quedaban como círculos sin texto. Ahora cada uno mide lo que
   su texto y, si no caben, bajan de renglón; y salen sólo los que se pueden usar en ese momento (una cita ya confirmada no enseña «Confirmar»
@@ -15,6 +18,11 @@
   experiencia?», la quinta quedaba en un puntito en aparatos de 360 dp de ancho y parecía que el máximo eran 4. Ahora las 5 se encogen
   parejo hasta caber; en tableta, WINDOWS y la pantalla del cliente quedan igual que antes.
 - **La barra de abajo marca «Calendario» al volver a una cita (ANDROID y WINDOWS, hz:08b281ad:D3).** Si desde una cita se iba a «Ventas» y se tocaba «Calendario», se veía la cita pero la barra seguía marcando «Ventas».
+- **Un cobro que tiene que revisar un gerente ya no detiene el cierre de la caja ni deja fuera al gerente (ANDROID y WINDOWS,
+  hz:310453f8:D7).** Si un «Ya pagó de otra forma» se rechazaba o quedaba a medias y se cerraba la caja, la app decía «El cierre de caja
+  espera a que suba 1 venta» hasta una hora, y mientras tanto «Cambiar usuario» no dejaba entrar a nadie, tampoco al gerente que tenía que
+  resolverlo. Ahora el cierre sólo espera a las ventas que suben solas. Si después se confirma que sí se cobró, esa venta queda registrada
+  aparte de ese corte, como ya pasaba. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 
 ### Changed
 - **Al cobrar una mesa, avisa si falta liberar un tiempo (ANDROID y WINDOWS, hz:fa553db3:D1).** Si algo sigue «En espera de liberar»,

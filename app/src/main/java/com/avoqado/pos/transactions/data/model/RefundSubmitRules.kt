@@ -271,14 +271,14 @@ fun importeParaDevolver(escrito: Double, disponible: Double, soloCompleto: Boole
  */
 fun textoDeAutorizacionParaEfectivo(refundMethod: String?, puede: Boolean, codigoDeEncargadoActivo: Boolean): String? = when {
     refundMethod != "CASH" || puede -> null
-    codigoDeEncargadoActivo -> "Necesitarás que un encargado lo autorice con su código."
-    else -> "Sólo un encargado puede reembolsar en efectivo: pídele que lo haga desde su usuario."
+    codigoDeEncargadoActivo -> "Necesitarás que un gerente lo autorice con su PIN."
+    else -> "Sólo un gerente puede reembolsar en efectivo: pídele que lo haga desde su usuario."
 }
 
 /** El 403 al reembolsar: si se pidió efectivo, lo que falta es ESE permiso, no el de reembolsar. */
 fun textoDeSinPermisoParaReembolsar(refundMethod: String?): String =
     if (refundMethod == "CASH") {
-        "No tienes permiso para reembolsar en efectivo. Reembólsalo por el mismo medio o pídele a un encargado que lo haga."
+        "No tienes permiso para reembolsar en efectivo. Reembólsalo por el mismo medio o pídele a un gerente que lo haga."
     } else {
         "No tienes permiso para emitir reembolsos"
     }

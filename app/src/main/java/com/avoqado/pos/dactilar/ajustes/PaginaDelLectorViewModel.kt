@@ -92,7 +92,7 @@ object TextosDelLector {
      * final 10-dic). Un solo texto, cierto para quien sea el dedo (Codex r6–r7: adivinar «tu huella» fallaba en casos raros).
      */
     const val AUTORIZACION_APAGADA =
-        "Este negocio no usa la autorización de un encargado: un gerente tiene que entrar con su usuario («Cambiar usuario») " +
+        "Este negocio no usa el PIN de gerente: un gerente tiene que entrar con su usuario («Cambiar usuario») " +
             "y hacerlo aquí. Nadie registra su propia huella."
 
     fun pila(nombre: String) = nombre.trim().substringBefore(' ')

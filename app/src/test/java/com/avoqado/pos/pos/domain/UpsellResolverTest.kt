@@ -1,6 +1,7 @@
 package com.avoqado.pos.pos.domain
 
 import com.avoqado.pos.pos.data.model.LinkedDiscount
+import com.avoqado.pos.pos.data.model.Modifier
 import com.avoqado.pos.pos.data.model.ModifierGroupData
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.ProductModifierGroupEntry
@@ -53,9 +54,14 @@ class UpsellResolverTest {
     )
 
     /** Un grupo de modificadores mínimo — sólo lo que `requiredModifierGroupIds` necesita. */
-    private fun modifierGroup(required: Boolean, id: String = "g_tam", name: String = "Tamaño") = ProductModifierGroupEntry(
+    private fun modifierGroup(
+        required: Boolean,
+        id: String = "g_tam",
+        name: String = "Tamaño",
+        modifiers: List<Modifier> = emptyList(),
+    ) = ProductModifierGroupEntry(
         groupId = id,
-        group = ModifierGroupData(id = id, name = name, required = required),
+        group = ModifierGroupData(id = id, name = name, required = required, modifiers = modifiers),
     )
 
     /** El producto del founder: "Agua Mineral 1L" con el grupo "Tamaño" obligatorio. */
@@ -401,6 +407,23 @@ class UpsellResolverTest {
         // 🔴 Si esto falla, el cliente ve un precio y se le cobra otro.
         assertEquals(50.0, cards.first().priceWithModifiers, 0.001)
         assertEquals(5000, cards.first().displayPriceCents)
+    }
+
+    @Test
+    fun `P1 la tarjeta enseña el precio VIVO de la opción, no el de la lista de sugerencias (hz-nube0000-nba5c5af)`() {
+        // El dueño subió «Grande» de $15 a $20 con la caja ya en Cobrar: el catálogo ya lo trae, la lista de sugerencias todavía no.
+        val agua = product(
+            id = "prod_agua",
+            price = 35.0,
+            modifierGroups = listOf(modifierGroup(required = true, modifiers = listOf(Modifier("m_gr", "Grande", 20.0)))),
+        )
+        val tarjeta = resolve(
+            listOf(rule(suggested = "prod_agua", suggestedModifiers = listOf(ResolvedModifier("g_tam", "m_gr", "Grande", 15.0)))),
+            listOf(agua),
+        ).single()
+
+        assertEquals(5500, tarjeta.displayPriceCents)
+        assertEquals(2000, tarjeta.modifiers.single().priceInCents)
     }
 
     @Test

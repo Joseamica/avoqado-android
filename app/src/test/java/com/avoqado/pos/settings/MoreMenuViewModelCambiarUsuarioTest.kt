@@ -5,6 +5,16 @@ import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.auth.data.AuthRepository
 import com.avoqado.pos.auth.data.SwitchUserResult
+import com.avoqado.pos.cashdrawer.AlmacenDelCierre
+import com.avoqado.pos.cashdrawer.FakeCashDrawerDao
+import com.avoqado.pos.cashdrawer.LlamadaCapturada
+import com.avoqado.pos.cashdrawer.cashDrawerClient
+import com.avoqado.pos.cashdrawer.cashDrawerRepo
+import com.avoqado.pos.cashdrawer.cobroEncolado
+import com.avoqado.pos.cashdrawer.colaDeCobros
+import com.avoqado.pos.cashdrawer.conectividadDePrueba
+import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
+import com.avoqado.pos.cashdrawer.sesionJson
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.local.StoredVenue
 import com.avoqado.pos.core.data.local.database.PendingPaymentEntity
@@ -14,6 +24,7 @@ import com.avoqado.pos.dactilar.DedoAPin
 import com.avoqado.pos.dactilar.DedoDePrueba
 import com.avoqado.pos.dactilar.DelDedo
 import com.avoqado.pos.payment.Q16PrecioCapturadoTest
+import com.avoqado.pos.payment.data.CashPaymentRepository
 import com.avoqado.pos.payment.data.PaymentSyncService
 import com.avoqado.pos.tpvsettings.data.TerminalNavigationSettings
 import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
@@ -304,12 +315,74 @@ class MoreMenuViewModelCambiarUsuarioTest {
         }
     }
 
+    // MARK: - hz:310453f8:D7: el cierre de caja no espera a un cobro que sólo resuelve una persona
+
+    /** La caja de verdad con su cierre en la cola y [cobro], de esa misma caja. */
+    private fun cajonQueCierraCon(cobro: PendingPaymentEntity, llamadas: MutableList<LlamadaCapturada>): CashDrawerRepository {
+        val almacen = AlmacenDelCierre().apply {
+            cola = """[{"kind":"CLOSE","sessionId":"srv-1","amountCents":25000,"localId":"cerrar-1","at":2}]"""
+        }
+        return cashDrawerRepo(
+            dao = FakeCashDrawerDao(),
+            client = cashDrawerClient("/cash-drawer/close" to sesionJson("srv-1"), capturadas = llamadas),
+            pendingCashSales = colaDeCobros(
+                cobros = listOf(cobro.copy(cashDrawerSessionId = "srv-1")),
+                repositorio = CashPaymentRepository(almacen.st, mockk(relaxed = true)),
+            ),
+            conectividad = conectividadDePrueba(hayRed = true),
+            secureStorage = almacen.st,
+        )
+    }
+
+    /**
+     * **CAJERA** cobra con «Ya pagó de otra forma», el SERVIDOR lo rechaza → cierra la caja → **GERENTE** toca «Cambiar usuario» y pone su
+     * PIN. Antes: «Hay 1 operación sin enviar. Espera a que se sincronice antes de cambiar de usuario.» durante 60 min (el cierre esperaba a
+     * ese cobro, y ese cobro sólo lo resuelve el gerente).
+     */
+    @Test
+    fun `P1 D7 el gerente entra aunque la caja recien cerrada tenga un cobro que solo el resuelve`() = runTest {
+        Q16PrecioCapturadoTest.Fixture().use { f ->
+            cobrosSinNada(f)
+            coEvery { f.dao.enVueloCount() } returns 1
+            coEvery { f.cash.enVueloQueSeResuelveSolo() } returns 0 // D53: espera a una persona
+            val llamadas = mutableListOf<LlamadaCapturada>()
+            val cajon = cajonQueCierraCon(cobroEncolado("transferencia-1", 10_000, method = "BANK_TRANSFER", syncStatus = "EN_VUELO"), llamadas)
+
+            cajon.reproducirPendientes() // la cajera toca «Cerrar caja»: la caja lo intenta en el acto
+            assertEquals("el cierre sale con la sesión de quien cerró", 1, llamadas.count { it.path.endsWith("/close") })
+
+            construir(cola(), f.service, cajon = cajon).switchUser("1234") // el PIN del gerente
+            coVerify(exactly = 1) { auth.switchUser("1234") }
+        }
+    }
+
+    /** Lo que NO se afloja: una venta que sí sube sola detiene su cierre, y ese cierre sin subir no puede salir a nombre de quien entra. */
+    @Test
+    fun `P1 D7 con una venta que sube sola el cierre la espera y sigue frenando`() = runTest {
+        Q16PrecioCapturadoTest.Fixture().use { f ->
+            cobrosSinNada(f)
+            val llamadas = mutableListOf<LlamadaCapturada>()
+            val cajon = cajonQueCierraCon(cobroEncolado("efectivo-1", 10_000), llamadas)
+
+            cajon.reproducirPendientes()
+            assertEquals("el cierre salió antes que su venta", 0, llamadas.count { it.path.endsWith("/close") })
+
+            val resultado = construir(cola(), f.service, cajon = cajon).switchUser("1234")
+            coVerify(exactly = 0) { auth.switchUser(any()) }
+            assertEquals(
+                "Hay 1 operación sin enviar. Espera a que se sincronice antes de cambiar de usuario.",
+                (resultado as? SwitchUserResult.Error)?.message,
+            )
+        }
+    }
+
     private fun construir(
         syncOutbox: SyncOutbox,
         pagos: PaymentSyncService,
         puedeResolver: Boolean = false,
         avisos: com.avoqado.pos.payment.presentation.AvisosDeCambioDeMesa? = null,
         dedoAPin: DedoAPin? = null,
+        cajon: CashDrawerRepository? = null,
     ): MoreMenuViewModel {
         val tpv = mockk<TpvSettingsRepository>(relaxed = true) {
             every { terminalNavigation } returns MutableStateFlow(TerminalNavigationSettings.DEFAULT)
@@ -340,7 +413,7 @@ class MoreMenuViewModelCambiarUsuarioTest {
             tpvSettingsRepository = tpv,
             vigilanteDePedidos = mockk(relaxed = true),
             pedidosEnLineaRepository = mockk(relaxed = true) { coEvery { porCobrarGuardado() } returns null },
-            cashDrawerRepository = null,
+            cashDrawerRepository = cajon,
             avisosDeCambioDeMesa = avisos,
             dedoAPin = dedoAPin,
         )

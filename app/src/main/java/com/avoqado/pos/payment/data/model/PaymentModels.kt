@@ -307,6 +307,7 @@ data class CreateOrderRequest(
      * D7 (r13 #1): la venta de mostrador con premio cobrada en la caja (no «Ya pagó de otra forma» ni un tipo sin cajón) manda el
      * precio de cada extra que vio el cliente (`displayedModifierPrices`), con o sin el total. No viaja ni se guarda: sólo lo lee
      * `createOrder` al armar el cuerpo. Cobrado por fuera, el dinero ya entró: un extra corregido cambiaría lo que se registra.
+     * Sin premio no se mira: los extras viajan siempre, junto al precio del producto (hz:nube0000:nba5c5af).
      */
     @kotlinx.serialization.Transient val preciosDeExtras: Boolean = false,
     val rating: Int? = null,
