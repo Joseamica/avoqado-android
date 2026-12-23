@@ -1,7 +1,5 @@
 package com.avoqado.pos.escritorio.base
 
-import androidx.sqlite.driver.bundled.BundledSQLiteDriver
-import androidx.sqlite.execSQL
 import com.avoqado.escritorio.ActividadDeEscritorio
 import com.avoqado.pos.core.data.lan.KdsComanda
 import com.avoqado.pos.core.data.local.database.AvoqadoDatabase
@@ -103,7 +101,7 @@ class ComandaSigueEnPieRoomTest {
     @Test fun `si la base no deja leer se da por en pie`() = runBlocking {
         ronda(SyncIntentEntity.STATUS_REJECTED)
         assertFalse(enPie())
-        BundledSQLiteDriver().open(carpeta.resolve("databases/avoqado_db").toString()).use { it.execSQL("ALTER TABLE pos_sync_intents RENAME TO rota") }
+        porFuera(carpeta, "ALTER TABLE pos_sync_intents RENAME TO rota")
         assertTrue(enPie())
     }
 

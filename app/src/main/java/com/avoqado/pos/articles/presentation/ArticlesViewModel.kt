@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.articles.data.ArticlesRepository
 import com.avoqado.pos.articles.data.model.ArticleModifier
+import com.avoqado.pos.articles.data.model.ArticleProduct
 import com.avoqado.pos.articles.data.model.ArticleSection
 import com.avoqado.pos.articles.data.model.CreditPackItem
 import com.avoqado.pos.articles.data.model.DiscountScope
@@ -30,7 +31,6 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
-import java.util.UUID
 import javax.inject.Inject
 
 private const val TAG = "🗂️ ArticlesVM"
@@ -297,15 +297,13 @@ class ArticlesViewModel @Inject constructor(
             _isSaving.value = true
             try {
                 repository.clearError()
-                // Generate SKU if not provided (mobile route may require it)
-                val resolvedSku = sku ?: UUID.randomUUID().toString().take(8).uppercase()
                 // IVA por producto, plan 7 (D2): la app nunca manda IVA. Se cambia en el dashboard; un alta nace al 16 % (default del servidor).
-                val payload = buildJsonObject {
-                    put("name", name)
+                val datos = buildJsonObject {
+                    put("name", name.trim())
                     if (description != null) put("description", description)
                     put("type", type.name)
                     if (categoryId != null) put("categoryId", categoryId)
-                    put("sku", resolvedSku)
+                    if (sku != null) put("sku", sku)
                     if (gtin != null) put("gtin", gtin)
                     put("priceType", priceType.name)
                     if (price != null) put("price", price)
@@ -315,8 +313,8 @@ class ArticlesViewModel @Inject constructor(
                     if (inventoryMethod != null) put("inventoryMethod", inventoryMethod)
                     if (unit != null) put("unit", unit)
                     if (type == ProductType.APPOINTMENTS_SERVICE && durationMinutes != null) put("durationMinutes", durationMinutes)
-                }.toString()
-                val success = repository.createProduct(payload)
+                }
+                val success = repository.createProduct(datos.toString())
                 Log.d(TAG, if (success) "✅ Product created" else "❌ Product creation failed")
                 if (success) _lastSaveSuccess.value = "¡Producto creado!"
                 onResult(success)
@@ -348,6 +346,8 @@ class ArticlesViewModel @Inject constructor(
         durationMinutes: Int? = null,
         /** La ficha se abrió desde el catálogo guardado (sin red): trae datos viejos y no se guarda (r2 R2-14). */
         abiertaSinConexion: Boolean = false,
+        /** hz:8241b8ca:D6: el producto con el que se abrió la ficha; vaciar un dato que traía lo borra. */
+        abiertaCon: ArticleProduct? = null,
         onResult: (Boolean) -> Unit = {},
     ) {
         if (sinPermiso(AccionDeArticulos.EDITAR_PRODUCTO, onResult)) return
@@ -359,14 +359,15 @@ class ArticlesViewModel @Inject constructor(
                 // IVA por producto, plan 7 (D2): la app nunca manda IVA. Se cambia en el dashboard; un alta nace al 16 % (default del servidor).
                 val payload = buildJsonObject {
                     put("name", name)
-                    if (description != null) put("description", description)
+                    // hz:8241b8ca:D6: borrar es `null` explícito; ausente = no se toca. Lo que la ficha no traía no se manda.
+                    if (description != null) put("description", description) else if (!abiertaCon?.description.isNullOrBlank()) put("description", JsonNull)
                     put("type", type.name)
                     if (categoryId != null) put("categoryId", categoryId)
                     if (sku != null) put("sku", sku)
-                    if (gtin != null) put("gtin", gtin)
+                    if (gtin != null) put("gtin", gtin) else if (!abiertaCon?.gtin.isNullOrBlank()) put("gtin", JsonNull)
                     put("priceType", priceType.name)
                     if (price != null) put("price", price)
-                    if (cost != null) put("cost", cost)
+                    if (cost != null) put("cost", cost) else if (abiertaCon?.cost != null) put("cost", JsonNull)
                     put("active", isActive)
                     put("trackInventory", trackInventory)
                     if (inventoryMethod != null) put("inventoryMethod", inventoryMethod)

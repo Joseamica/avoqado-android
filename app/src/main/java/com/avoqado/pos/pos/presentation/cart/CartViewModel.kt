@@ -4565,6 +4565,9 @@ class CartViewModel @Inject constructor(
         _cartState.update { it.copy(selectedStaffId = id, selectedStaffName = nombre) }
     }
 
+    /** Sube cada vez que alguien entra (también con su propio PIN): «Cobrar» vuelve a poner quién vende. */
+    val generacionDeSesion: StateFlow<Long> get() = secureStorage.generacionDeSesion
+
     /** hz:83064746:D5: la tarjeta de esta venta sigue sin respuesta: antes de abrir otro cobro se pregunta ([revisarCobroEnDuda]). */
     fun tieneCobroEnDuda(): Boolean = terminalPaymentService?.hayDudaDe(_cartState.value.llaveParaLaMaquina) == true
 

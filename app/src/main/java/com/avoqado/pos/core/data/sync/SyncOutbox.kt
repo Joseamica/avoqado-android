@@ -74,7 +74,7 @@ data class FilaDeLaOrden(
  *
  * Triggers de replay (lección de la auditoría de la TPV — la cola LIGADA a la
  * reconexión, no a un worker de 15 min):
- * 1. Inmediato al encolar (si hay red, el intent ni se nota).
+ * 1. Inmediato al encolar (si hay red, el intent ni se nota). Quien encola dentro de una transacción suya lo dispara al cerrarla ([despertar]).
  * 2. Al evento de reconexión de ConnectivityMonitor.
  * 3. Timer de seguridad (5 min) por si ambos fallan.
  *
@@ -330,7 +330,7 @@ class SyncOutbox @Inject constructor(
     // MARK: - Enqueue (write-ahead)
 
     /**
-     * Escribe el intent ANTES de cualquier efecto y, si no va retenido, dispara el replay.
+     * Escribe el intent ANTES de cualquier efecto y, si no va retenido, dispara el replay (con [preparationSnapshots], quien llama: [despertar]).
      *
      * @param id el id del intent (= idempotencyKey). Un llamador write-ahead pasa el suyo para poner la MISMA llave en
      *   el payload antes de escribirlo (patrón PAX `TablesRepository.addItems`).
@@ -428,8 +428,17 @@ class SyncOutbox @Inject constructor(
         if (tarjetaDelPlano != null) runCatching { refreshCounts(venueId) }.onFailure { Log.w(TAG, "No se pudo releer el contador de la cola", it) }
         else refreshCounts(venueId)
         Log.d(TAG, "📥 Encolado $type seq=$seq id=$id${if (retenido) " (retenido)" else ""}")
-        if (!retenido) scope.launch { replayNow(venueId) }
+        // La marca de cocina se escribe dentro de la transacción de `KitchenPreparationRepository.act`, que la despierta al cerrarla.
+        if (!retenido && preparationSnapshots == null) despertar(venueId)
         return id
+    }
+
+    /**
+     * Manda lo pendiente sin esperarlo. Quien encola dentro de una transacción suya la llama DESPUÉS de cerrarla: una corrida que lee
+     * antes no ve la fila, termina callada y nadie la repite hasta la siguiente acción o el reloj de 5 min (hz:fb02e3e1:D8).
+     */
+    fun despertar(venueId: String) {
+        scope.launch { replayNow(venueId) }
     }
 
     /** La ronda en vuelo falló por red: su red de seguridad vuelve a la cola y el replay la manda (y lo de detrás). */
