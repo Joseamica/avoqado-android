@@ -7,7 +7,7 @@
 # reemplazo (o anota lo que escritorio todavía no tiene) y SÓLO DESPUÉS corre `./gradlew -p desktop :pos:actualizarHuellas`.
 # Un renglón sin huella también truena. Prueba de las alarmas: desktop/herramientas/probar-huellas.sh.
 com/avoqado/pos/AvoqadoApp.kt                                   # sin reemplazo: Application de Android; su onCreate se replica en escritorio/Arranque.kt | huella: 3d78ab473cfce579fff844cad959082037fdd134dee46df33993eaebdbba1b4a
-com/avoqado/pos/MainActivity.kt                                 # sin reemplazo: su setContent se replica en escritorio/AppEscritorio.kt | huella: 4b8edfe44b918201b1ad2899d3ed6abf8745cf8061a33cf496582bc8f8fbd4f3
+com/avoqado/pos/MainActivity.kt                                 # sin reemplazo: su setContent se replica en escritorio/AppEscritorio.kt | huella: d7e0f99a60acd9fd3d9d7f0ca22bf49a7f978925f2ccd945f21dc2ae2608d365
 com/avoqado/pos/customerdisplay/CustomerDisplayActivity.kt      # sin reemplazo: Activity de la segunda pantalla | huella: 7cf62beb1eaef41494852d6aedef11276dfbcb54da81910ffd44ea32be011df5
 com/avoqado/pos/kiosk/system/KioskBootReceiver.kt               # sin reemplazo: arranque al encender la tablet | huella: f92c93d636048e972628ef4629f97bf3c1d8cc2c769ee095d8dd2f2232f715d8
 com/avoqado/pos/core/data/local/database/AvoqadoDatabaseMigrations.kt   # reemplazo: copia generada con los imports cambiados (build/generated/migraciones) | huella: c461f56a482fd01926b84b48407c674dfec59f68c7f5af571095906b81fc4447
@@ -24,7 +24,7 @@ com/avoqado/pos/printing/data/SunmiInnerPrinter.kt              # reemplazo: imp
 com/avoqado/pos/printing/data/UsbPrinterManager.kt              # reemplazo: USB host de Android | huella: 940752b42e8fc20a9363fe4c04c6b8ee2e6f8605e66edc1f2cf8ae95a3e99730
 com/avoqado/pos/printing/data/AreaTicketPdfGenerator.kt         # reemplazo: android.graphics.pdf | huella: 568ac1dc894b10ba5ff166b9fee1561f2f53c1474bc41c6218d168c23793900d
 com/avoqado/pos/scale/UsbSerialScaleManager.kt                  # reemplazo: báscula por un puerto COM de Windows (escritorio/bascula/), misma lógica de tramas | huella: 71997fa94f2cfa6a6d94f3b90298c8cd20aa8924f416407d79d5c6c7f27ed315
-com/avoqado/pos/pos/presentation/scanner/BarcodeScannerView.kt  # reemplazo: CameraX + ML Kit | huella: a437ed18065301c31513391febb24abce239abde809c0dac65e42ab546903e22
+com/avoqado/pos/pos/presentation/scanner/BarcodeScannerView.kt  # reemplazo: CameraX + ML Kit | huella: bba5b5d7d6108610d8f1c5873e021dd7fc3828236836182f29ce328350c75530
 com/avoqado/pos/settings/domain/ScreenPinningManager.kt         # reemplazo: fijar pantalla (modo kiosco) de Android | huella: d23efb3da30e0a9846ac6f9183d9b6504d24ed380120d25a604d577a8e240228
 com/avoqado/pos/timeclock/presentation/SelfieDeEntrada.kt      # reemplazo: CameraX (selfie de entrada); en la PC la entrada queda «Sin foto» | huella: 100b7b87012b167df527ac2fd0b293a347cf3590e7ee9c6eb0bb28eb5494969d
 #
