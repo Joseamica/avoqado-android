@@ -7,6 +7,7 @@
 // enruta aquí directo desde CheckoutScreen.handleProductTap.
 package com.avoqado.pos.pos.presentation.product
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -77,6 +78,7 @@ fun WeightCapturePanel(
     onAdd: (weightKg: Double) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    BackHandler(onBack = onDismiss)   // como su ✕: en Cobrar «Atrás» mandaba el POS al fondo (hz:94a235df:D2)
     if (isTablet) {
         // Side panel overlay from the right (mismo blueprint que ProductDetailPanel/CartItemDetailPanel).
         Box(

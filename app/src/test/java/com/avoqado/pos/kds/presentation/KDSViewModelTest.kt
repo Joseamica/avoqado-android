@@ -7,6 +7,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import com.avoqado.pos.MainDispatcherRule
+import com.avoqado.pos.core.data.sync.SyncAck
+import com.avoqado.pos.core.data.sync.SyncIntentTypes
 import com.avoqado.pos.core.data.sync.SyncOutbox
 import com.avoqado.pos.core.domain.PlanManager
 import com.avoqado.pos.core.domain.RoleManager
@@ -97,7 +99,8 @@ class KDSViewModelTest {
             locales.value = locales.value.map { if (it.sourceKey == folio) it.copy(listaEnMillis = null) else it }
         }
     }
-    private val cola = mockk<SyncOutbox>(relaxed = true)
+    private val acuses = MutableSharedFlow<SyncAck>()
+    private val cola = mockk<SyncOutbox>(relaxed = true) { every { acks } returns acuses }
 
     private fun local(folio: String, recibida: Long, lista: Long? = null) = KdsTicketLocal(
         sourceKey = folio, venueId = "v1", stationId = "st-barra", orderNumber = "77", orderType = "Mesa 8",
@@ -2220,6 +2223,73 @@ class KDSViewModelTest {
             assertTrue(ensena.toString(), ensena.all { it.isEmpty() })
             lee.complete(Unit); runCurrent()
             assertEquals(1, ensena.last().size)
+        }
+    }
+
+    /** hz:fb02e3e1:D8: «Pendiente de sincronizar» se quita al contestar el SERVIDOR la marca, no hasta el sondeo de 10 s. */
+    @Test fun `D8 al confirmarse una marca el tablero se relee en ese momento`() = runTest {
+        val entrega = mockk<com.avoqado.pos.kds.data.PreparationDeliveryService>(relaxed = true) {
+            every { changes } returns MutableSharedFlow(); every { notice } returns MutableStateFlow(null)
+        }
+        val vm = armar(entrega = entrega)
+        conLaPantallaAbierta(vm) {
+            suspend fun lecturasTras(vararg contesta: SyncAck): Int {
+                var lecturas = 0
+                coEvery { repo.fetchBoardPage(any(), any(), any(), any()) } coAnswers { lecturas++; Result.success(KDSRepository.BoardPage(emptyList())) }
+                contesta.forEach { acuses.emit(it) }
+                advanceTimeBy(200)
+                return lecturas
+            }
+            fun marca(status: String) = SyncAck("m1", status, tipo = SyncIntentTypes.KDS_ITEM_PROGRESS)
+            assertEquals("dos marcas seguidas, una lectura", 1, lecturasTras(marca("ACKED"), marca("ACKED")))
+            assertEquals("rechazada: el tablero dice lo que hay", 1, lecturasTras(marca("REJECTED")))
+            assertEquals("sigue en la cola", 0, lecturasTras(marca("RETRY")))
+            // Una lectura lenta en curso no detiene a quien confirma: la cola sigue mandando.
+            val lenta = CompletableDeferred<Unit>()
+            coEvery { repo.fetchBoardPage(any(), any(), any(), any()) } coAnswers { lenta.await(); Result.success(KDSRepository.BoardPage(emptyList())) }
+            var confirmadas = 0
+            launch { repeat(100) { acuses.emit(marca("ACKED")); confirmadas++; delay(200) } }
+            advanceTimeBy(25_000)
+            assertEquals(100, confirmadas)
+            lenta.complete(Unit); runCurrent()
+            assertEquals("no es de la cocina", 0, lecturasTras(SyncAck("v1", "ACKED", tipo = SyncIntentTypes.PAY_CASH)))
+        }
+        clearMocks(repo, answers = false, recordedCalls = true)
+        acuses.emit(SyncAck("m2", "ACKED", tipo = SyncIntentTypes.KDS_ITEM_PROGRESS))
+        advanceTimeBy(200)
+        coVerify(exactly = 0) { repo.fetchBoardPage(any(), any(), any(), any()) } // con la pantalla cerrada no lee
+    }
+
+    /** hz:fb02e3e1:D8 (auditoría r1 H1): MESERO toca «Liberar» en la caja; la confirmación le llega a ella, no a esta pantalla. */
+    @Test fun `D8 la marca de otro aparato que llega por el WiFi tambien se relee si sigue pendiente`() = runTest {
+        val porWifi = MutableSharedFlow<String>(extraBufferCapacity = 1)
+        val entrega = mockk<com.avoqado.pos.kds.data.PreparationDeliveryService>(relaxed = true) {
+            every { changes } returns porWifi; every { notice } returns MutableStateFlow(null)
+        }
+        val vm = conUnaTardia(Conteos(PENDING = 1), entrega = entrega)
+        conLaPantallaAbierta(vm) {
+            var lecturas = 0
+            coEvery { repo.fetchBoardPage(any(), any(), any(), any()) } coAnswers { lecturas++; Result.success(KDSRepository.BoardPage(emptyList())) }
+            var pendientes = true
+            coEvery { preparacion.pendingKeys(any(), any()) } answers { if (pendientes) secondArg<List<PreparationLine>>().map { it.stableKey }.toSet() else emptySet() }
+            porWifi.emit("v1"); advanceTimeBy(900)
+            assertTrue(vm.comandas.value.single().items.single().pendingPreparation)
+            assertEquals("el SERVIDOR todavía puede no tenerla", 0, lecturas)
+            pendientes = false; advanceTimeBy(300)
+            assertEquals(1, lecturas)
+            assertFalse(vm.comandas.value.single().items.single().pendingPreparation)
+            // Ya no hay nada pendiente a la vista: un avance más no cuesta otra lectura.
+            porWifi.emit("v1"); advanceTimeBy(1_500)
+            assertEquals(1, lecturas)
+            // Una lectura lenta en curso no detiene a quien avisa: los avisos son también los del repintado y «Servicio y entregas».
+            pendientes = true; porWifi.emit("v1"); advanceTimeBy(300)
+            val lenta = CompletableDeferred<Unit>()
+            coEvery { repo.fetchBoardPage(any(), any(), any(), any()) } coAnswers { lenta.await(); Result.success(KDSRepository.BoardPage(emptyList())) }
+            var avisados = 0
+            launch { repeat(10) { porWifi.emit("v1"); avisados++; delay(1_200) } }
+            advanceTimeBy(15_000)
+            assertEquals(10, avisados)
+            lenta.complete(Unit); runCurrent()
         }
     }
 

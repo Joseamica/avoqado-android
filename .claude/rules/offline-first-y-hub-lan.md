@@ -278,6 +278,10 @@ No depende del hub Premium: viaja por el MISMO transporte. Espejo en iOS con los
     anterior. Si el producto va también a una impresora, sólo
     cuenta la estación que no tuvo en qué (`esperaPantalla`). De vuelta el internet, el
     aviso se quita cuando el SERVIDOR ya la tiene y esa estación es pantalla (la regla de D16).
+  - Un avance por WiFi de una revisión que el SERVIDOR ya pasó en ese aparato (lo leyó antes de que le llegara) se da por recibido, sin «no
+    coincide» (hz:fb02e3e1:D8). Si además lo confirmado ahí es justo lo que ese avance deja, contesta que ya lo enseña y no sale hoja. Si la cocina
+    ya lo movió otra vez, o era «Liberar» sólo una parte (dos cajas pudieron liberar la suya), no se sabe si es ése: la hoja de respaldo sale
+    (duplicado, nunca pérdida).
   - 🔴 Un avance RECHAZADO se le dice a todo aparato que lo pudo guardar. Al que se le mandó y no contestó (`ENVIADO`, anotado ANTES de
     mandárselo: pudo guardarlo y perderse la respuesta) se le espera; si se confirmó, no: lo que guardó está bien. Por eso «Marcar resuelta» no
     borra el intent de un avance: lo ESCONDE (`STATUS_DISMISSED`: no se ve ni cuenta, y para la cocina sigue rechazado) hasta que se limpia con

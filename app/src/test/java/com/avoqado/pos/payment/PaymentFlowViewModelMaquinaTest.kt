@@ -137,10 +137,10 @@ class PaymentFlowViewModelMaquinaTest {
 
     @After fun cerrar() = dao.close()
 
-    private fun TestScope.vm(activa: Boolean = true, red: com.avoqado.pos.core.util.ConnectivityMonitor? = null): PaymentFlowViewModel {
+    private fun TestScope.vm(activa: Boolean = true, red: com.avoqado.pos.core.util.ConnectivityMonitor? = null, pideCalificacion: Boolean = false): PaymentFlowViewModel {
         prefs.guardar("192.168.1.50", activa, venueId = "venue-1")
         prefs.recordarDispositivo(estaPc)
-        every { tpvSettingsRepository.getCurrentSettings() } returns TpvSettings(showReviewScreen = false, showTipScreen = false)
+        every { tpvSettingsRepository.getCurrentSettings() } returns TpvSettings(showReviewScreen = pideCalificacion, showTipScreen = false)
         coEvery { terminalPaymentService.fetchOnlineTerminals(any()) } returns TerminalListResult.Success(emptyList())
         every { secureStorage.venueName } returns "La Galeterie"
         every { secureStorage.userId } returns "user-1"
@@ -411,6 +411,20 @@ class PaymentFlowViewModelMaquinaTest {
         assertEquals(18_000, fila.dueCents)
         coVerify(exactly = 0) { orderRepository.createOrder(any(), any(), any(), any(), any(), capturedVenueId = any()) }
         verify(exactly = 0) { cashPaymentRepository.processCashPayment(any(), any()) }
+    }
+
+    /** hz:e37ffebf:D4: las estrellas van en el carrito congelado: suben con el cierre aunque la PC se apague a medio cobro. */
+    @Test
+    fun `D4 las estrellas del cliente quedan en el carrito que congela la maquina`() = runTest {
+        val vm = vm(pideCalificacion = true)
+        vm.startPaymentFlow(CartState(nacioEnEstaCaja = true, items = listOf(cafe)))
+        runCurrent()
+        vm.submitRating(4)
+        vm.cobrarConMaquina()
+        runCurrent()
+
+        val ref = requireNotNull(canal.paycash()) { "no salió el paycash" }.getString("referenceCC")
+        assertEquals("4", JSONObject(dao.fila(ref)!!.pedidoJson).getString("reviewRating"))
     }
 
     @Test
