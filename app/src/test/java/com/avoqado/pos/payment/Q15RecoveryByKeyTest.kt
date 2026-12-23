@@ -278,6 +278,17 @@ class Q15RecoveryByKeyTest {
         }
     }
 
+    /** hz:d4a69b04:D1: la ronda que se mandó DESPUÉS del cobro lo espera a él; si la consulta también la esperara, no se movería ninguno. */
+    @Test fun a_round_sent_after_the_payment_does_not_delay_its_lookup() = runBlocking {
+        for ((ronda, consulta) in listOf(99L to false, 100L to true, 101L to true)) Harness().use { h ->
+            val original=source() // createdAt = 100
+            coEvery { h.f.outbox.trabajoSinResolverDeLaOrden(any(),any()) } returns TrabajoSinResolver(1,0,setOf("ADD_ITEMS"),0,primeroEnCamino=ronda)
+            h.save(original); h.first()
+            assertEquals("ronda $ronda",if(consulta) "SYNCED" else original.syncStatus,h.read()!!.syncStatus)
+            assertEquals("ronda $ronda",if(consulta) 1 else 0,h.sent.size)
+        }
+    }
+
     @Test fun HTTP_failure_retains_dependents_but_not_independent_orders_and_queries_once_per_cycle() = runBlocking {
         for (code in listOf(404,503,401)) Harness().use { h ->
             h.code=code; val original=source(); h.save(original)

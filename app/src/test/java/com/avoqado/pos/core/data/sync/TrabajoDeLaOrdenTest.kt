@@ -154,9 +154,12 @@ class TrabajoDeLaOrdenTest {
             db.prepareStatement(INTENTS_SIN_RESOLVER_SQL.replace(":venueId", "?")).use { query ->
                 query.setString(1, "v1")
                 query.executeQuery().use { rows ->
+                    val horas = mutableListOf<Long>()
                     val projected = buildList {
-                        while (rows.next()) add(fila(rows.getString("type"), rows.getString("status"), rows.getString("payload_json")))
+                        while (rows.next()) { horas += rows.getLong("created_at"); add(fila(rows.getString("type"), rows.getString("status"), rows.getString("payload_json"))) }
                     }
+                    // hz:d4a69b04:D1: en el orden de la FILA, no el del reloj ni el de llegada a la tabla: de ahí sale la hora que no retrocede.
+                    assertEquals(horas.sortedDescending(), horas)
                     val t = SyncOutbox.resumirTrabajo(projected, ids)
                     assertEquals(1001, t.intents); assertEquals(333, t.rechazados); assertEquals(668, t.enCamino)
                 }

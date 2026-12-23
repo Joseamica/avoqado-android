@@ -34,6 +34,18 @@ class RondaNoEsperaAUnaPersonaTest {
             ),
         )
 
+    /** Una parte de la mesa dividida: lleva pedido, pero nadie lo mandó nunca (la cuenta ya existía), así que preguntar por él no la suelta. */
+    private fun parteDeLaMesa() = cobro("PENDING", "CASH", ConciliacionDelCobro.PRICE_PROOF_PENDING)
+        .copy(splitType = "CUSTOMAMOUNT", orderRequestJson = """{"externalId":"offline-order:cobro"}""")
+
+    /** Una venta de mostrador cuya orden sí se creó con esa llave: el SERVIDOR la encuentra y se suelta sola. */
+    private fun ventaDeMostrador() = cobro("PENDING", "CASH", ConciliacionDelCobro.PRICE_PROOF_PENDING).copy(orderRequestJson = """{"externalId":"cobro"}""")
+
+    /** …y la que se vendió sin red: su orden la crea la cola. */
+    private fun ventaSinRed() = ventaDeMostrador().copy(
+        orderId = null, capturedOrderRef = "offline-order:cobro", orderRequestJson = """{"externalId":"offline-order:cobro"}""",
+    )
+
     private fun Q16OutboxPrecioTest.Fixture.dosRondas(en: Long = 2) {
         add("ronda-1", 1, ref = "mesa-1", llave = "orderId", en = en)
         add("ronda-2", 2, ref = "mesa-2", llave = "orderId", en = en)
@@ -68,6 +80,7 @@ class RondaNoEsperaAUnaPersonaTest {
         revisa("retenido con motivo en la cola de cobros", cobro("PENDING", "CASH", ConciliacionDelCobro.CAPTURA_SIN_EVIDENCIA), todas)
         // La espera de precio sólo se suelta sola en una venta de mostrador, que no tiene rondas.
         revisa("cobro de mesa en espera de precio", cobro("PENDING", "CASH", ConciliacionDelCobro.PRICE_PROOF_PENDING), todas)
+        revisa("una parte de la mesa dividida, en espera de precio", parteDeLaMesa(), todas)
     }
 
     @Test fun `P1 las rondas de la mesa siguen esperando al cobro que sube solo`() = runTest {
@@ -144,11 +157,14 @@ class RondaNoEsperaAUnaPersonaTest {
         for ((cobro, frena) in listOf(
             cobro("PENDING", "CASH", ConciliacionDelCobro.CAPTURA_SIN_EVIDENCIA) to 0,
             cobro("PENDING", "CASH", ConciliacionDelCobro.PRICE_PROOF_PENDING) to 0,
-            cobro("PENDING", "CASH", ConciliacionDelCobro.PRICE_PROOF_PENDING).copy(orderRequestJson = "{}") to 1, // venta de mostrador: se suelta sola
+            parteDeLaMesa() to 0,
+            ventaDeMostrador() to 1,
+            ventaSinRed() to 1,
+            ventaSinRed().copy(orderId = "orden-creada") to 1, // la cola ya le creó su orden
             cobro("PENDING", "CASH") to 1,
         )) Q16PrecioCapturadoTest.Fixture().use { f ->
             coEvery { f.dao.getUnsyncedPayments() } returns listOf(cobro)
-            assertEquals("${cobro.q15Reason}", frena, f.service.sinEnviarParaElRelevo())
+            assertEquals("${cobro.q15Reason} ${cobro.orderId} ${cobro.orderRequestJson}", frena, f.service.sinEnviarParaElRelevo())
         }
     }
 }

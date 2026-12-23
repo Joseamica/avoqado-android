@@ -170,8 +170,40 @@ class Q16OutboxPrecioTest {
             }
         }
     }
-    @Test fun `PROCESSING REJECTED OUTCOME_UNKNOWN y resultado incompleto permanecen en FIFO`()=runTest {
-        val cases=listOf(recovered(status="PROCESSING"),recovered(status="REJECTED",error="OUTCOME_UNKNOWN"),recovered(status="REJECTED",error="BUSINESS_RULE"),recovered().put("result",JSONObject.NULL),recovered().removeAndReturn("localRef"))
+    /**
+     * hz:d4a69b04:D1 (auditoría r3): el SERVIDOR ya tiene la ronda y no la aceptó (la rechazó y la respuesta se perdió, o quedó a medio
+     * procesar). Preguntar por ella nunca la suelta y no hay botón: se detenían las rondas de todas las mesas. Se reenvía con su misma llave:
+     * el SERVIDOR contesta lo que ya guardó, no la aplica otra vez, y el rechazo sale en «Operaciones por revisar».
+     */
+    @Test fun `P1 una ronda que el SERVIDOR ya rechazo o dejo a medias no detiene la fila para siempre`()=runTest {
+        for((estado,error) in listOf("REJECTED" to "TABLE_OWNED_BY_OTHER","REJECTED" to "OUTCOME_UNKNOWN","PROCESSING" to JSONObject.NULL)) Fixture().use { f ->
+            f.add("held",1);f.add("next",2,ref="otra");f.hold()
+            f.disk.server.dispatcher=object:okhttp3.mockwebserver.Dispatcher() {
+                override fun dispatch(request:okhttp3.mockwebserver.RecordedRequest):okhttp3.mockwebserver.MockResponse {
+                    val datos=if(request.path!!.endsWith("/sync/recovery")) JSONObject().put("intents",org.json.JSONArray().put(recovered(status=estado,error=error).put("result",JSONObject.NULL))).put("orders",org.json.JSONArray())
+                        else JSONObject(request.body.readUtf8()).getJSONArray("intents").let { mandados -> org.json.JSONArray((0 until mandados.length()).map { mandados.getJSONObject(it).getString("id") }
+                            .map { if(it=="held") JSONObject().put("id",it).put("status","REJECTED").put("errorCode","YA_GUARDADO") else JSONObject().put("id",it).put("status","ACKED") }) }
+                    return okhttp3.mockwebserver.MockResponse().setResponseCode(200).setBody(JSONObject().put("success",true).put("data",datos).toString())
+                }
+            }
+            f.drain()
+            assertEquals("$estado $error","REJECTED",f.row("held")["status"]);assertEquals("$estado $error","ACKED",f.row("next")["status"])
+        }
+    }
+    /** …pero si el cobro de su mesa que va antes sigue sin subir, se vuelve a detener y no sale nada. */
+    @Test fun `P1 la ronda rechazada que todavia espera al cobro de su mesa se vuelve a detener`()=runTest {
+        Fixture().use { f ->
+            f.disk.seed(order="L");f.add("held",1);f.hold();f.response(recovered(status="REJECTED",error="TABLE_OWNED_BY_OTHER"));f.drain()
+            assertEquals(1,f.disk.server.requestCount);assertTrue(f.disk.server.takeRequest().path!!.endsWith("/sync/recovery"))
+            assertEquals(ConciliacionDelCobro.PRICE_PROOF_PENDING,f.row("held")["q15Reason"]);assertEquals("PENDING",f.row("held")["status"])
+        }
+    }
+    @Test fun `un cobro no aceptado y una respuesta incompleta permanecen en FIFO`()=runTest {
+        Fixture().use { f ->
+            f.add("held",1,type=SyncIntentTypes.PAY_CASH);f.add("next",2);f.hold();f.response(recovered(type=SyncIntentTypes.PAY_CASH,status="REJECTED",error="BUSINESS_RULE"));f.drain()
+            assertEquals("PENDING",f.row("held")["status"]);assertEquals("PENDING",f.row("next")["status"]);assertEquals(1,f.disk.server.requestCount)
+        }
+        val cases=listOf(recovered(status="OTRO"),recovered(error="RARO"),recovered().put("result",JSONObject.NULL),recovered().removeAndReturn("localRef"),recovered(status="REJECTED",error="BUSINESS_RULE").removeAndReturn("localRef"))
         for(raw in cases) Fixture().use { f ->f.add("held",1);f.add("next",2);f.hold();f.response(raw);f.drain()
             assertEquals("PENDING",f.row("held")["status"]);assertEquals("PENDING",f.row("next")["status"]);assertEquals(1,f.disk.server.requestCount)
         }
