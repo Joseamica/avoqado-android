@@ -512,7 +512,10 @@ class SyncOutbox @Inject constructor(
     private fun PendingPaymentEntity.detieneA(ronda: SyncIntentEntity) =
         createdAt <= ronda.createdAt && !com.avoqado.pos.payment.data.ConciliacionDelCobro.esperaPrecioParaSiempre(this)
 
-    /** Recover only an already stored ACK. Missing/ambiguous/processing/rejected stay held. */
+    /**
+     * Pregunta al SERVIDOR por la primera fila retenida: si la aceptó, conserva ese ACK; si no la tiene o la tiene sin aceptar, suelta la espera
+     * de precio de una apertura o ronda y la admisión vuelve a decidir (`true`). Lo ambiguo y un cobro sin aceptar siguen retenidos.
+     */
     private suspend fun recuperarRetenidoQ16(row: SyncIntentEntity, venueId: String, epoch: Long, sello: Long): Boolean {
         if (row.venueId != venueId || row.type !in setOf(SyncIntentTypes.OPEN_TABLE, SyncIntentTypes.ADD_ITEMS, SyncIntentTypes.PAY_CASH)) return false
         val savedDevice = prefs.getString(KEY_DEVICE_ID, null)?.takeIf { it.isNotBlank() } ?: return false
@@ -530,8 +533,7 @@ class SyncOutbox @Inject constructor(
             // 19-oct (mesa sin red retenida, como mostrador en 2.25.0): vacío ESTRICTO = el servidor no tiene este intent (reserva
             // antes del efecto, así que mandarlo es idempotente). Se quita SÓLO la espera de precio de una apertura/ronda y la
             // admisión vuelve a decidir con la regla vigente; si todavía la retiene, la vuelve a marcar antes de mandar nada.
-            if (records.isEmpty()) return orders?.isEmpty() == true && row.q15Reason == com.avoqado.pos.payment.data.ConciliacionDelCobro.PRICE_PROOF_PENDING &&
-                row.type in setOf(SyncIntentTypes.OPEN_TABLE, SyncIntentTypes.ADD_ITEMS) && dao.soltarRetenidoQ16(venueId, row.id) == 1
+            if (records.isEmpty()) return orders?.isEmpty() == true && soltarEsperaDePrecio(row, venueId)
             if (records.size != 1 || orders?.isEmpty() != true) return false
             val raw = records.single() as? JsonObject ?: return false
             fun string(key: String) = (raw[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
@@ -539,8 +541,12 @@ class SyncOutbox @Inject constructor(
             if (seq.isString || seq.content.toLongOrNull() != row.seq || string("id") != row.id ||
                 string("type") != row.type || string("deviceId") != savedDevice ||
                 !raw.containsKey("localRef") || raw["localRef"] != (local ?: kotlinx.serialization.json.JsonNull) ||
-                string("status") != "ACKED" || raw["errorCode"] != kotlinx.serialization.json.JsonNull ||
                 prefs.getString(KEY_DEVICE_ID, null) != savedDevice) return false
+            // hz:d4a69b04:D1 (auditoría r3): el SERVIDOR la tiene y no la aceptó (rechazada con la respuesta perdida, o a medio procesar).
+            // Preguntar nunca la suelta y no hay botón. Reenviarla con su misma llave no la aplica otra vez: contesta lo que ya guardó, y el
+            // rechazo sale en «Operaciones por revisar».
+            if (string("status") == "REJECTED" || string("status") == "PROCESSING") return soltarEsperaDePrecio(row, venueId)
+            if (string("status") != "ACKED" || raw["errorCode"] != kotlinx.serialization.json.JsonNull) return false
             val result = raw["result"] as? JsonObject ?: return false
             val ack = SyncAck(id = row.id, status = "ACKED", result = result)
             if (row.type == SyncIntentTypes.OPEN_TABLE && local != null) {
@@ -554,6 +560,10 @@ class SyncOutbox @Inject constructor(
         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
         catch (error: Exception) { Log.w(TAG, "La recuperación sigue esperando: ${error.message}"); return false }
     }
+
+    private suspend fun soltarEsperaDePrecio(row: SyncIntentEntity, venueId: String): Boolean =
+        row.q15Reason == com.avoqado.pos.payment.data.ConciliacionDelCobro.PRICE_PROOF_PENDING &&
+            row.type in setOf(SyncIntentTypes.OPEN_TABLE, SyncIntentTypes.ADD_ITEMS) && dao.soltarRetenidoQ16(venueId, row.id) == 1
 
     /**
      * Codex r2/r3 (19-oct): tolerancia de redondeo de las rondas sin red de ESTA mesa: 1¢ por componente de COMBO (el carrito

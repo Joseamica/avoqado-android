@@ -57,11 +57,18 @@ object ConciliacionDelCobro {
     const val PRICE_PROOF_PENDING = "PRICE_PROOF_PENDING"
 
     /**
-     * hz:d4a69b04:D1: la espera de precio se suelta sola preguntando por el PEDIDO de una venta de mostrador (`recuperarOrdenRetenidaQ16`).
-     * El cobro de una cuenta de mesa no lleva pedido, así que nunca se suelta: no detiene a sus rondas ni frena «Cambiar usuario».
+     * hz:d4a69b04:D1: la espera de precio se suelta sola preguntando al SERVIDOR por el PEDIDO de la venta (`recuperarOrdenRetenidaQ16`). El
+     * cobro de una cuenta que ya existía no lleva pedido, o (una parte de la mesa dividida) lleva uno que nadie mandó, así que nunca se
+     * suelta: no detiene a sus rondas ni frena «Cambiar usuario».
      */
-    fun esperaPrecioParaSiempre(fila: com.avoqado.pos.core.data.local.database.PendingPaymentEntity): Boolean =
-        fila.q15Reason == PRICE_PROOF_PENDING && fila.orderRequestJson == null
+    fun esperaPrecioParaSiempre(fila: com.avoqado.pos.core.data.local.database.PendingPaymentEntity): Boolean {
+        if (fila.q15Reason != PRICE_PROOF_PENDING) return false
+        val pedido = fila.orderRequestJson ?: return true
+        // La llave que la cola inventa al guardar el cobro. Con ella se crea la orden de una venta sin red, que nace con esa referencia; si la
+        // referencia es otra, la cuenta ya existía y ese pedido no se mandó.
+        val sinMandar = "offline-order:${fila.id}"
+        return fila.capturedOrderRef != sinMandar && runCatching { text(Json.parseToJsonElement(pedido).jsonObject["externalId"]) }.getOrNull() == sinMandar
+    }
 
     /**
      * hz:52819893:D6 #3: el SERVIDOR contestó «Order is already paid» a un pago de «otra forma» (método manual o del catálogo): no lo
