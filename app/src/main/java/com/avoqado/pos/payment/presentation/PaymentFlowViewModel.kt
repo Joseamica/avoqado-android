@@ -5011,7 +5011,7 @@ class PaymentFlowViewModel @Inject constructor(
         _state.value = PaymentFlowState.Success(totalAmount = (r.amount + r.tipAmount).toString().moneyToCents(),
             method = PaymentMethod.CARD, paymentId = r.paymentId, receiptAccessKey = r.receiptAccessKey, receiptUrl = r.receiptUrl)
         // hz:a5bfa5e4:D6 (plan B, founder 14-dic): un ABONO con saldo no cierra la venta: ni ticket ni comanda; los dos salen una vez, al
-        // quedar pagada (como el SERVIDOR, que arma la comanda de pantalla al liquidar). Un cobro que la PAGA, como cualquier tarjeta: su
+        // quedar pagada (el SERVIDOR también arma ésas al liquidar). Un cobro que la PAGA, como cualquier tarjeta: su
         // ticket y, si es la primera parte de la venta (Codex r1 #1), su comanda con el folio del SERVIDOR (#2). Una mesa va por la mesa.
         if (mesaDelCobro == null && !parcial) autoPrintAfterPayment(PaymentMethod.CARD, conComanda = !continuaVentaPartida,
             externalIdDeLaCuenta = r.externalIdDeLaCuenta)
