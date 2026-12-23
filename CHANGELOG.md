@@ -8,8 +8,10 @@
   `docs/proyectos/ios-por-hacer.md`.
 - **Mesas se lee completo en un aparato angosto (ANDROID, hz:9a3fa1e1:D4).** En un teléfono o una terminal (360 dp de ancho), «Mesas» salía
   una letra por renglón, las mesas iban de cuatro en cuatro con el número y el importe partidos, y «Pagar $65.00» ocupaba dos renglones.
-  Ahora, ahí, el conteo va debajo del título, van tres por renglón y «Pagar» toma el espacio que sobra; con la letra grande del aparato,
-  «+ Abrir cuenta» y «Acciones» bajan a otro renglón para que «Mesas» no salga cortado. Dentro de la mesa, «Productos», «Combos y paquetes»
+  Ahora, ahí, el conteo va debajo del título, van tres por renglón y «Pagar» toma el espacio que sobra; con la letra más grande del teléfono,
+  «+ Abrir cuenta» y «Acciones» bajan a otro renglón para que «Mesas» no salga cortado, y «Acciones» ya no dice «Accione». Al cobrar, la mesa
+  («Mesa M10 · Cuenta») se lee en un renglón con su flecha: salía en tres, y con la letra grande, una letra por renglón; ahí «Volver a Mesas»
+  es sólo la flecha. Dentro de la mesa, «Productos», «Combos y paquetes»
   y la lupa van en un renglón, y el tiempo se elige abajo del menú sin abrir la cuenta, siempre con el elegido a la vista; un toque en un
   hueco de la cuenta ya no llega al menú que está debajo; y en «Acciones» los botones largos («Volver a imprimir comanda») se leen completos,
   en dos renglones y del mismo alto que los demás. Las listas de «Dar de cortesía», «Cortesía en la cuenta» y «Unir cuentas» se deslizan: el

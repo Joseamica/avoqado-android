@@ -922,7 +922,8 @@ internal fun TableCard(table: DiningTable, onTap: () -> Unit, onLongPress: () ->
             .combinedClickable(onClick = onTap, onLongClick = onLongPress)
             // En angosto lo ocupado lleva tres renglones (mesa, importe, tiempo): las libres miden lo mismo.
             .then(if (angosta) Modifier.heightIn(min = 74.dp) else Modifier)
-            .padding(AvoqadoTheme.spacing.md),
+            // A los lados, menos: con la letra grande «Mesa M11» se partía en dos renglones y las tarjetas salían disparejas.
+            .padding(horizontal = if (angosta) AvoqadoTheme.spacing.xs else AvoqadoTheme.spacing.md, vertical = AvoqadoTheme.spacing.md),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {

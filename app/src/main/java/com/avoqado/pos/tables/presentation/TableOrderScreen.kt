@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -2703,7 +2704,7 @@ internal fun PanelTabsRow(selected: PanelTab, onSelect: (PanelTab) -> Unit) {
 
                 Box(
                     modifier = Modifier
-                        .width(AvoqadoTheme.dimensions.touchTarget * 2)
+                        .widthIn(min = AvoqadoTheme.dimensions.touchTarget * 2) // con la letra grande crece: decía «Accione» (hz:9a3fa1e1:D4)
                         .fillMaxHeight()
                         .clip(RoundedCornerShape(50))
                         .clickable { onSelect(tab) },

@@ -28,6 +28,10 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import com.avoqado.pos.payment.data.model.PaymentContext
+import com.avoqado.pos.payment.domain.EstadoDeLaCuenta
+import com.avoqado.pos.payment.presentation.PagoMixtoVisible
+import com.avoqado.pos.payment.presentation.PaymentMethodSelectionScreen
 import com.avoqado.pos.pos.data.model.ServiceCourseSnapshot
 import com.avoqado.pos.tables.data.DiningTable
 import com.avoqado.pos.tables.data.OpenCheckSummary
@@ -100,8 +104,15 @@ class MesasEnPantallaAngostaTest {
 
     /** Auditoría r1 #6: con la letra grande del aparato, «Mesas» volvía a salir «Mesa/s»; en un renglón pero cortado, tampoco vale. */
     @Test
-    fun `con la letra grande del aparato el titulo se lee completo y los botones bajan`() {
+    fun `con la letra grande del aparato el titulo y los botones se leen completos`() {
         encabezado(seleccionando = false, letra = 1.3f)
+        listOf("Mesas", TEXTO_ABRIR_CUENTA, "Acciones").forEach(::enUnRenglonCompleto)
+    }
+
+    /** Un teléfono con Android 14 llega más lejos: ahí ya no caben juntos y los botones bajan a su fila. */
+    @Test
+    fun `con una letra todavia mas grande los botones bajan y todo se lee completo`() {
+        encabezado(seleccionando = false, letra = 1.6f)
         listOf("Mesas", "102/130 ocupadas", TEXTO_ABRIR_CUENTA, "Acciones").forEach(::enUnRenglonCompleto)
         compose.onNodeWithContentDescription("Actualizar").assertIsDisplayed()
     }
@@ -118,6 +129,50 @@ class MesasEnPantallaAngostaTest {
         textos.forEach { assertTrue("«$it» sale cortado", !medidaDe(it).multiParagraph.didExceedMaxLines) }
         val altos = textos.map { t -> compose.onNodeWithText(t).getUnclippedBoundsInRoot().let { (it.bottom - it.top).value } }
         altos.forEach { assertEquals(altos.first(), it, 0.5f) }
+    }
+
+    /** N86 con la letra grande, 23-dic: decía «Accione». */
+    @Test
+    fun `con la letra grande las pestanas de la cuenta se leen completas`() {
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 1.3f)) {
+                AvoqadoTheme { PanelTabsRow(PanelTab.CUENTA) {} }
+            }
+        }
+        PanelTab.entries.forEach { enUnRenglonCompleto(it.label) }
+    }
+
+    /** N86, 23-dic: al cobrar, «Mesa M10 · Cuenta» salía en tres renglones y sin su flecha; con la letra grande, una letra por renglón. */
+    private fun alCobrar(letra: Float) = compose.setContent {
+        CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, letra)) {
+            AvoqadoTheme {
+                PaymentMethodSelectionScreen(
+                    paymentContext = PaymentContext(subtotalCents = 94_000),
+                    onMethodSelected = {},
+                    onCancel = {},
+                    onSplitImporte = {},
+                    pagoMixto = PagoMixtoVisible(
+                        EstadoDeLaCuenta(94_000, 0, 94_000, 0, false, emptyList()), "mesa", "Mesa M10 · Cuenta", null, emptyMap(), {},
+                        {}, { _, _ -> }, { _, _ -> }, {}, false, null,
+                    ),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `al cobrar, la mesa se lee en un renglon con su flecha`() {
+        alCobrar(letra = 1f)
+        enUnRenglonCompleto("Mesa M10 · Cuenta")
+        compose.onNodeWithContentDescription("Ver cuenta", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithContentDescription("Volver a Mesas").assertIsDisplayed()
+    }
+
+    @Test
+    fun `al cobrar con la letra grande, la mesa ocupa dos renglones a lo mas`() {
+        alCobrar(letra = 1.3f)
+        assertTrue(renglonesDe("Mesa M10 · Cuenta") <= 2)
+        compose.onNodeWithContentDescription("Ver cuenta", useUnmergedTree = true).assertIsDisplayed()
     }
 
     /** N86, 23-dic: son seis motivos y el último salía aplastado contra el botón, sin su texto. */
