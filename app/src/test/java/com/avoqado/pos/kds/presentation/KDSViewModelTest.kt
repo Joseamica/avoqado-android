@@ -383,6 +383,21 @@ class KDSViewModelTest {
 
         assertNull(vm.aviso.value) // la lectura del tablero fue buena: el «Sin conexión» viejo del repositorio no se pinta
         coVerify { preparacion.refreshCapabilities("v1") }
+
+        // hz:f9598584:D4: sin red ya lo dice la franja de arriba; abajo no sale otra barra que tapa «Terminar comanda».
+        coEvery { repo.fetchOrders(any()) } returns Result.failure(IOException("sin red"))
+        avisoDelRepositorio.value = "Sin conexión: se usa lo último que se guardó en este aparato."
+        vm.refrescar()
+        advanceUntilIdle()
+        assertTrue(vm.sinConexion.value)
+        assertNull(vm.aviso.value)
+
+        // Lo demás que dice el repositorio sí se sigue leyendo sin red.
+        val rechazo = "Una acción no fue aceptada. Actualiza y revisa el producto."
+        avisoDelRepositorio.value = rechazo
+        vm.refrescar()
+        advanceUntilIdle()
+        assertEquals(rechazo, vm.aviso.value?.texto)
     }
 
     @Test

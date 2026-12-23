@@ -542,8 +542,9 @@ class KDSViewModel @Inject constructor(
             proyeccionLeida = true
             aparecen(visibles)
             seEnsenan()
-            // QA del conjunto (20-nov): con el tablero leyéndose bien, un «Sin conexión» viejo del repositorio no se vuelve a pintar.
-            repository.notice.value?.takeUnless { it.esSinConexion() && !_sinConexion.value }
+            // hz:f9598584:D4: el «Sin conexión» del repositorio nunca se pinta aquí. Sin red ya lo dice la franja de arriba, y con
+            // red es un aviso viejo (20-nov); abajo tapaba «Terminar comanda».
+            repository.notice.value?.takeUnless { it.esSinConexion() }
                 ?.let { _aviso.value = AvisoDeCocina(it, esError = false) }
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: Exception) {
