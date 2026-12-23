@@ -56,18 +56,21 @@ class WaitlistPantallaTest {
 
     /** Lo que contesta el SERVIDOR cada vez que se pide la lista. */
     private var lista: Result<List<WaitlistEntry>> = Result.success(emptyList())
+    private var clientes = Result.success(listOf(Customer("c1", "Beto"), Customer("c2", "Caro")))
 
     /** Una por cada alta que salió; la prueba la contesta cuando quiere. */
     private val altas = mutableListOf<CompletableDeferred<Result<WaitlistEntry>>>()
-    private val vm = WaitlistViewModel(
-        repository = mockk(relaxed = true) {
-            every { changes } returns MutableSharedFlow()
-            coEvery { fetchEntries(any()) } coAnswers { lista }
-            coEvery { addEntry(any()) } coAnswers { CompletableDeferred<Result<WaitlistEntry>>().also { altas += it }.await() }
-        },
-        customersRepository = mockk(relaxed = true) { coEvery { fetchCustomers() } returns Result.success(listOf(Customer("c1", "Beto"), Customer("c2", "Caro"))) },
-        secureStorage = mockk(relaxed = true) { every { venueTimezone } returns "America/Mexico_City" },
-    )
+    private val vm by lazy {
+        WaitlistViewModel(
+            repository = mockk(relaxed = true) {
+                every { changes } returns MutableSharedFlow()
+                coEvery { fetchEntries(any()) } coAnswers { lista }
+                coEvery { addEntry(any()) } coAnswers { CompletableDeferred<Result<WaitlistEntry>>().also { altas += it }.await() }
+            },
+            customersRepository = mockk(relaxed = true) { coEvery { fetchCustomers() } coAnswers { clientes } },
+            secureStorage = mockk(relaxed = true) { every { venueTimezone } returns "America/Mexico_City" },
+        )
+    }
 
     /** El botón de la hoja: mientras manda, la ruedita ocupa el lugar de su texto. */
     private fun agregar() = rule.onNode(
@@ -189,13 +192,28 @@ class WaitlistPantallaTest {
         mandarYVerElFormularioApagado()
     }
 
+    private fun buscarClienteGuardado() {
+        rule.onNode(hasText("Agregar a la lista de espera") and hasClickAction()).performClick()
+        rule.onNode(isToggleable()).performClick()
+    }
+
     @Test
     fun `D5 - mientras manda a un cliente guardado, no se puede elegir a otro`() {
         abrirLaPantalla()
-        rule.onNode(hasText("Agregar a la lista de espera") and hasClickAction()).performClick()
-        rule.onNode(isToggleable()).performClick()
+        buscarClienteGuardado()
         rule.onNodeWithText("Beto").performClick()
         mandarYVerElFormularioApagado()
+    }
+
+    @Test
+    fun `D5 - abierta sin internet, Reintentar tambien trae a los clientes guardados`() {
+        lista = Result.failure(UnknownHostException()); clientes = Result.failure(UnknownHostException())
+        abrirLaPantalla()
+        lista = Result.success(emptyList()); clientes = Result.success(listOf(Customer("c1", "Beto")))
+        rule.onNodeWithText("Reintentar").performClick()
+
+        buscarClienteGuardado()
+        rule.onNodeWithText("Beto").assertExists()
     }
 
     @Test

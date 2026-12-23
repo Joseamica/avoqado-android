@@ -123,7 +123,7 @@ fun WaitlistScreen(
             when {
                 state.isLoading && state.entries.isEmpty() -> CenteredLoading()
                 state.entries.isEmpty() && fallo != null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    AvisoDeLecturaFallida(fallo = fallo, textos = textosSinCargar(fallo), onReintentar = viewModel::load)
+                    AvisoDeLecturaFallida(fallo = fallo, textos = textosSinCargar(fallo), onReintentar = viewModel::cargarTodo)
                 }
                 state.entries.isEmpty() -> EmptyState(onAdd = { showAdd = true })
                 else -> {

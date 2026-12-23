@@ -55,10 +55,7 @@ class WaitlistViewModel @Inject constructor(
     val customers: StateFlow<List<Customer>> = _customers.asStateFlow()
 
     init {
-        load()
-        viewModelScope.launch {
-            customersRepository.fetchCustomers().onSuccess { _customers.value = it }
-        }
+        cargarTodo()
         // Reload whenever a waitlist mutation happens elsewhere — e.g. a promote that finishes
         // through the create-reservation flow — so the row leaves the "Esperando" filter
         // without requiring a manual filter toggle.
@@ -70,6 +67,14 @@ class WaitlistViewModel @Inject constructor(
     fun setFilter(status: WaitlistStatus?) {
         _state.update { it.copy(statusFilter = status) }
         load()
+    }
+
+    /** Al abrir y en «Reintentar»: abierta sin internet, sin esto volvía la lista y «Buscar cliente» seguía vacío. */
+    fun cargarTodo() {
+        load()
+        viewModelScope.launch {
+            customersRepository.fetchCustomers().onSuccess { _customers.value = it }
+        }
     }
 
     fun load() {
