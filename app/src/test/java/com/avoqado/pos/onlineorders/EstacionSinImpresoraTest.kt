@@ -147,11 +147,28 @@ class EstacionSinImpresoraTest {
     @Test
     fun `P1 shake y otra estacion que solo tiene pantalla se confirma y no se avisa`() = runTest {
         conEstaciones(shakes, pantalla)
-        assertEquals(ResultadoImpresion.Impresa, enLinea.imprimirSiToca(pedido(shakes, pantalla), "dev-1"))
-        assertEquals(listOf("Shakes: de Shakes"), papel)
+        for (deSalida in listOf(true, false)) {
+            assertEquals(ResultadoImpresion.Impresa, enLinea.imprimirSiToca(pedido(shakes, pantalla, id = "p-$deSalida", deSalida = deSalida), "dev-1"))
+        }
+        assertEquals(List(2) { "Shakes: de Shakes" }, papel)
         assertTrue(avisos().isEmpty())
-        confirmadas(1)
+        confirmadas(2)
         assertEquals(ResultadoImpresion.Impresa, enLinea.reimprimir(pedido(shakes, pantalla)))
+    }
+
+    /** Confirmado sin papel, el SERVIDOR lo entregaría solo a su hora si ya está pagado; hoy espera «Listo» o «Entregado». */
+    @Test
+    fun `P1 uno de Mi equipo sin ni una hoja no se confirma, y el que el SERVIDOR pide solo si`() = runTest {
+        conEstaciones(shakes, pantalla, vitrina)
+        for (estacion in listOf(pantalla, vitrina)) {
+            val normal = pedido(estacion, id = "n-${estacion.id}", deSalida = false)
+            assertEquals(ResultadoImpresion.NoSalio, enLinea.imprimirSiToca(normal, "dev-1"))
+            assertFalse("en su descanso, como hoy", enLinea.puedeIntentar(normal.orderId))
+        }
+        confirmadas(0)
+        assertEquals(ResultadoImpresion.Impresa, enLinea.imprimirSiToca(pedido(pantalla), "dev-1"))
+        assertTrue(papel.isEmpty() && avisos().isEmpty())
+        confirmadas(1)
     }
 
     // MARK: - Con pantalla y con impresora: su hoja se debe

@@ -162,8 +162,9 @@ private const val TOPE_DE_LAS_QUE_SALIERON = 200
  *   servidor decide quién la saca.
  * - `confirmPrint` SÓLO si la comanda salió de verdad ([laComandaSalio]); si no, no se confirma y a los 90 s otro aparato la
  *   saca. Límite aceptado (R20): si una estación imprimió y otra falló, a los 90 s se reimprime el pedido completo.
- * - hz:a5bfc2b4:D1: una estación sin impresora en esta caja no es una falla. Si no lleva papel ([llevaPapel]), la comanda salió completa. Si sí lleva y
- *   lo demás salió, no se confirma (otra caja la puede tener), pero ESTA ya no la vuelve a sacar sola: su hoja sale una vez. En memoria.
+ * - hz:a5bfc2b4:D1: una estación sin impresora en esta caja no es una falla. Si no lleva papel ([llevaPapel]), la comanda salió completa; pero sin UNA
+ *   hoja sólo se confirma la que el SERVIDOR pide solo ([laPideElServidor]): a uno de «Mi equipo» ya pagado, `printedAt` lo entregaría solo a su hora.
+ *   Si sí lleva y lo demás salió, no se confirma (otra caja la puede tener), pero ESTA ya no la vuelve a sacar sola: su hoja sale una vez. En memoria.
  * - hz:a5bfc2b4:D1: lo que ya salió completo aquí no se vuelve a imprimir solo. Si su confirmación se quedó sin respuesta se repite en cada
  *   vuelta del vigilante ([confirmarLoQueYaSalio]), y si el SERVIDOR la vuelve a pedir se reclama y se confirma sin papel. En memoria: si la
  *   app se reinicia entre el papel y la confirmación, u otra caja la reclama antes, sale otra con «POSIBLE REPETIDA» (límite aceptado).
@@ -662,8 +663,8 @@ class ImpresionDePedidoEnLinea internal constructor(
     }
 
     /**
-     * `dispatch` nunca lanza ante una impresora caída: devuelve el estado. «No lanzó» NO es «salió». [aMano]: sin una sola hoja, a quien tocó
-     * «Reimprimir» no se le dice que salió, aunque nada llevara papel.
+     * `dispatch` nunca lanza ante una impresora caída: devuelve el estado. «No lanzó» NO es «salió». Sin una sola hoja, aunque nada llevara papel, sólo
+     * cuenta la que el SERVIDOR pide solo; y [aMano], ni ésa: a quien tocó «Reimprimir» no se le dice que salió.
      */
     private suspend fun sacarComanda(order: OnlineOrder, sucursal: String, marca: String?, aMano: Boolean = false): ResultadoImpresion {
         val encabezado = listOfNotNull(marca?.let { MARCA_NEGRITA_ENCABEZADO + it }) + encabezadoDeComanda(order)
@@ -679,7 +680,8 @@ class ImpresionDePedidoEnLinea internal constructor(
         // hz:a5bfc2b4:D1: ninguna impresora falló y lo que falta son estaciones sin impresora en esta caja: de ésas, las que sí llevan papel.
         val sinImpresora = noSalio?.takeIf { it.trabajo == null && it.saltados.isNotEmpty() }
             ?.saltados?.map { it.stationId }?.filter { llevaPapel(it, config) }
-        if (laComandaSalio(estado) || (sinImpresora?.isEmpty() == true && (noSalio?.algoSalio == true || !aMano))) {
+        val bastaSinHoja = !aMano && laPideElServidor(order)
+        if (laComandaSalio(estado) || (sinImpresora?.isEmpty() == true && (noSalio?.algoSalio == true || bastaSinHoja))) {
             entendido(order.orderId)
             return ResultadoImpresion.Impresa
         }
