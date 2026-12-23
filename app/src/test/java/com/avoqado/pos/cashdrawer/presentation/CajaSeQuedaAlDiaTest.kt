@@ -1,9 +1,10 @@
 package com.avoqado.pos.cashdrawer.presentation
 
+import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -37,7 +38,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34], application = android.app.Application::class, qualifiers = "w1280dp-h900dp")
 class CajaSeQuedaAlDiaTest {
 
-    @get:Rule val rule = createComposeRule()
+    @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
     private val preguntas = AtomicInteger()
     private val hayRed = MutableStateFlow(true)
@@ -144,8 +145,7 @@ class CajaSeQuedaAlDiaTest {
         val dao = FakeCashDrawerDao()
         kotlinx.coroutines.runBlocking { dao.insertSession(sesionLocal("srv-1", System.currentTimeMillis())) }
         val vm = pantalla(dao)
-        val tablet = StateRestorationTester(rule)
-        tablet.setContent { AvoqadoTheme { CashDrawerScreen(isTablet = true, onDismiss = {}, viewModel = vm) } }
+        rule.caja(vm)
         rule.waitUntil(5_000) { rule.onAllNodes(hasText("Cerrar caja") and hasClickAction()).fetchSemanticsNodes().isNotEmpty() }
         rule.waitUntil(5_000) { preguntas.get() >= 1 }
         rule.onAllNodes(hasText("Cerrar caja") and hasClickAction()).onLast().performClick()
@@ -153,7 +153,7 @@ class CajaSeQuedaAlDiaTest {
         rule.waitForIdle()
         Thread.sleep(1_000) // las lecturas corren en otro hilo: se dejan terminar antes de contar
         val antes = preguntas.get()
-        tablet.emulateSavedInstanceStateRestore()
+        rule.girar(vm)
         rule.onNodeWithText("faltan monedas").assertExists()
         Thread.sleep(1_000)
         // Una sola: la hoja de cierre vuelve a leer la actividad de las otras cajas (sólo lectura). La sincronización, no.

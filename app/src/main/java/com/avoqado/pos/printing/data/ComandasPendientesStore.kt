@@ -132,6 +132,18 @@ class ComandasPendientesStore @Inject constructor(
      */
     val pendiente: StateFlow<EstadoDeComanda.NoSalio?> = _pendiente.asStateFlow()
 
+    /**
+     * hz:ffa5d034:D3: lo que debe [venueId] AHORA y desde cuándo, armado bajo [cerrojo]: la sucursal va con su lista y nunca se cruza con la
+     * de otra a medio cambio. Sólo lo que tiene qué reimprimir: a una estación sin impresora no se le apagó nada.
+     */
+    data class Foto(val venueId: String, val pendientes: List<Debida>)
+    data class Debida(val trabajo: TrabajoPendiente, val causa: String?, val desde: Long)
+
+    private val _foto = MutableStateFlow<Foto?>(null)
+
+    /** `null` = todavía no se carga ninguna sucursal. Cambia con cada comanda que entra, se reduce, sale o vence. */
+    val foto: StateFlow<Foto?> = _foto.asStateFlow()
+
     /** El venue del último [cargar]; `null` = nunca se cargó (sin venue conocido). Lo usa la guarda de [guardar]. */
     @Volatile private var venueCargado: String? = null
 
@@ -186,6 +198,11 @@ class ComandasPendientesStore @Inject constructor(
         val visibles = entradas.filter(::visible).map { it.estado }
         _pendientes.value = visibles
         _pendiente.value = visibles.lastOrNull()
+        _foto.value = venueCargado?.let { venue ->
+            Foto(venue, entradas.filter(::visible).mapNotNull { e ->
+                e.estado.trabajo?.let { Debida(it, e.estado.causa, e.desde ?: System.currentTimeMillis()) }
+            })
+        }
     }
 
     /** Se llama al abrir sesión en un venue (y al cambiar de sucursal) — ver `AppState.startOfflineOutbox`. */

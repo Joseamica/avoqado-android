@@ -1282,6 +1282,8 @@ internal fun motivoParaNoAnular(item: com.avoqado.pos.tables.data.OrderDetailIte
  * «Anular producto» lo quita de la cuenta; «Dar de cortesía» lo deja en la cuenta en $0. Las dos piden motivo.
  * POS de Windows (mouse y teclado): todo con un clic, Esc cierra sin hacer nada (lo atiende el diálogo, como «Atrás») y Enter o
  * Espacio NO confirman (la regla del cobro: «sólo F y mouse cobran»). [sinAnular] ≠ null pone «Anular producto» en gris con esa razón.
+ * hz:97e5caff:D4: la cuenta de una cita la usa sin cortesía ([onCortesia] null) y la deja abierta mientras viaja ([anulando]) y con lo que
+ * pasó ([aviso]).
  */
 @Composable
 internal fun RenglonEnviadoDialog(
@@ -1289,7 +1291,9 @@ internal fun RenglonEnviadoDialog(
     sinAnular: String?,
     onDismiss: () -> Unit,
     onAnular: (String) -> Unit,
-    onCortesia: (String) -> Unit,
+    onCortesia: ((String) -> Unit)?,
+    anulando: Boolean = false,
+    aviso: String? = null,
 ) {
     var selected by remember { mutableStateOf<String?>(null) }
     val enWindows = com.avoqado.pos.designsystem.components.LocalEsEscritorio.current
@@ -1297,14 +1301,16 @@ internal fun RenglonEnviadoDialog(
     AvoqadoDialog(
         title = productName,
         // Codex r2 #2: no dice «ya se mandó a cocina»: la TPV puede guardar en la cuenta algo que todavía no manda.
-        description = "Elige el motivo: «Cancelar producto» lo quita de la cuenta; «Dar de cortesía» lo deja sin cobrar.",
+        description = if (onCortesia == null) "Elige el motivo: «Cancelar producto» lo quita de la cuenta."
+        else "Elige el motivo: «Cancelar producto» lo quita de la cuenta; «Dar de cortesía» lo deja sin cobrar.",
         onDismiss = onDismiss,
         actionButton = {
             Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
+                aviso?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                 PrimaryButton(
-                    text = "Cancelar producto",
+                    text = if (anulando) "Cancelando…" else "Cancelar producto",
                     onClick = { selected?.let(onAnular) },
-                    enabled = selected != null && sinAnular == null,
+                    enabled = selected != null && sinAnular == null && !anulando,
                     fullWidth = true,
                     destructive = true,
                     modifier = Modifier.sinTeclasDeClic(enWindows),
@@ -1312,7 +1318,7 @@ internal fun RenglonEnviadoDialog(
                 if (sinAnular != null) {
                     Text(sinAnular, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                androidx.compose.material3.OutlinedButton(
+                if (onCortesia != null) androidx.compose.material3.OutlinedButton(
                     onClick = { selected?.let(onCortesia) },
                     enabled = selected != null,
                     modifier = Modifier.fillMaxWidth().height(AvoqadoTheme.dimensions.buttonLarge).sinTeclasDeClic(enWindows),

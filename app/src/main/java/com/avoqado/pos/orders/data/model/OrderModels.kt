@@ -2,6 +2,7 @@ package com.avoqado.pos.orders.data.model
 
 import com.avoqado.pos.core.util.VenueDateTimeFormatter
 import com.avoqado.pos.core.util.VenueTimeZone
+import com.avoqado.pos.tables.presentation.EN_EL_LOCAL
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
@@ -48,7 +49,7 @@ enum class PaymentStatus(val label: String) {
 }
 
 enum class OrderType(val label: String) {
-    DINE_IN("Para comer aquí"),
+    DINE_IN(EN_EL_LOCAL),
     TAKEOUT("Para llevar"),
     DELIVERY("Entrega"),
     PICKUP("Recoger");
@@ -252,6 +253,8 @@ data class OrderDetail(
     val pagadoEnLineaCents: Int? = null,
     /** hz:nube0000:na59c6c6: es la cuenta que nació al llegar una cita, y sigue abierta. null = SERVIDOR anterior. */
     val aceptaProductos: Boolean? = null,
+    /** hz:97e5caff:D4: la versión de la cuenta que se tiene a la vista; viaja al cancelar un producto. */
+    val version: Int? = null,
     val esDeMesa: Boolean? = null,
     val cobrosConSaldo: Int? = null,
     val orderNumber: String = "",
@@ -278,6 +281,9 @@ data class OrderDetail(
     val refundedAmount: Double = 0.0,
     /** IVA que la orden SUMA aparte (servidor, aditivo, plan 7, r2 R2-13). Null = servidor anterior. */
     val addedTaxAmount: Double? = null,
+    /** hz:c17d3715:D5: el cargo por servicio, que ya va dentro de [total]. 0 = no lleva, o es la copia sin red (la lista no lo trae). */
+    val serviceChargeAmount: Double = 0.0,
+    val tipAmount: Double = 0.0,
     /** D12: el saldo que el servidor ya manda en este detalle (el mismo que lee Mesas). Null = no vino o vino raro. */
     @Serializable(with = SaldoTolerante::class) val preBillBalance: PreBillBalance? = null,
     /** Permisos 4e-2 (hz:1c2e2347:D7), aditivo: lo cobrado con tarjetas de regalo vivas (importe + propina, centavos). Es el tope del PIN de
@@ -351,6 +357,8 @@ data class OrderDetailItem(
     val total: Double = 0.0,
     val notes: String? = null,
     val modifiers: List<OrderItemModifier>? = null,
+    /** hz:97e5caff:D4: se agregó desde el POS a la cuenta de una cita y se puede cancelar. null = SERVIDOR anterior. */
+    val sePuedeCancelar: Boolean? = null,
 )
 
 @Serializable

@@ -35,11 +35,11 @@ class TransactionReprintReceiptTest {
 
     /** D4 (mesas40): la reimpresión dice el mismo tipo de orden que el ticket del cobro, cuando el servidor lo manda. */
     @Test
-    fun `D4 la reimpresion dice Mesa N o el cumplimiento, y En tienda si el servidor no lo manda`() {
+    fun `D4 la reimpresion dice Mesa N o el cumplimiento, y En el local si el servidor no lo manda`() {
         fun tipo(tx: Transaction) = tx.toReceiptData(venueName = "T", reprintedAt = cuando).orderType
         assertEquals("Mesa 5", tipo(Transaction(id = "p1", method = "CASH", amount = 10.0, orderType = "DINE_IN", tableNumber = "5")))
         assertEquals("Para llevar", tipo(Transaction(id = "p2", method = "CASH", amount = 10.0, orderType = "TAKEOUT")))
-        assertEquals("En tienda", tipo(Transaction(id = "p3", method = "CASH", amount = 10.0)))
+        assertEquals("En el local", tipo(Transaction(id = "p3", method = "CASH", amount = 10.0)))
     }
 
     /** Cuenta con nombre (Codex r5 #8): la reimpresión dice el nombre de la cuenta, como el ticket del cobro. */

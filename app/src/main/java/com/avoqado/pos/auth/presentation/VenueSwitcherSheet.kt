@@ -15,6 +15,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Store
 import com.avoqado.pos.designsystem.components.AvoqadoAlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -29,6 +30,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import com.avoqado.pos.core.data.local.StoredVenue
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
@@ -132,16 +134,19 @@ fun VenueSwitcherSheet(
     }
 }
 
+/** [entrando]: la que se tocó y espera al SERVIDOR (hz:23ae0a89:D3); mientras, ningún renglón responde ([enabled] = false). */
 @Composable
-private fun VenueRow(
+internal fun VenueRow(
     venue: StoredVenue,
     isSelected: Boolean,
+    enabled: Boolean = true,
+    entrando: Boolean = false,
     onClick: () -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(vertical = AvoqadoTheme.spacing.md),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -160,12 +165,13 @@ private fun VenueRow(
                 style = MaterialTheme.typography.bodyLarge,
             )
             Text(
-                text = venue.displayRole,
+                text = if (entrando) "Entrando…" else venue.displayRole,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
 
+        if (entrando) CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
         if (isSelected) {
             Icon(
                 Icons.Filled.Check,

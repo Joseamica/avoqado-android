@@ -216,6 +216,29 @@ class KitchenPreparationRepositoryTest {
         } finally { root.deleteRecursively() }
     }
 
+    /** hz:fa553db3:D1: al cobrar lo recién mandado. El SERVIDOR ya confirmó la ronda (salió del borrador) y su preparación no ha bajado. */
+    @Test fun `lo recien confirmado se libera por su llave aunque su ronda ya no este en el borrador`() = runTest {
+        val repo = repository()
+        val sembrada = line.copy(id = "local:round:linea:cocina", sourceKey = "round:round:cocina", externalId = "sync:round:0", stationId = "cocina",
+            preparation = PreparationCounts(HELD = 1))
+        // Lo que dejó guardado la hoja o la ventana mientras la ronda se confirmaba: atado a ella y sin poderse liberar.
+        val deLaRonda = sembrada.copy(draftRoundKey = "round", unavailableReason = "Ronda guardada.")
+        val llave = "preparation:v1:${sembrada.stableKey}"
+        coEvery { cache.preparationSnapshots("v1", listOf(llave)) } returns listOf(CachedPayloadEntity(llave, "v1",
+            com.avoqado.pos.kds.domain.PreparationPeerProtocol.json.encodeToString(com.avoqado.pos.kds.domain.PreparationLocalLine.serializer(),
+                com.avoqado.pos.kds.domain.PreparationLocalLine(deLaRonda)), 100))
+
+        val leida = repo.merge("v1", listOf(sembrada), acceptBaseline = false).single()
+
+        assertEquals(sembrada, leida)
+        assertEquals(PreparationCounts(PENDING = 1), repo.act("v1", listOf(leida), PreparationAction.RELEASE, 1).single().preparation)
+        coVerify(exactly = 1) { outbox.enqueue("v1", "KDS_ITEM_PROGRESS", match { envio ->
+            val producto = envio.getValue("items").jsonArray.single().jsonObject
+            envio.getValue("orderId").jsonPrimitive.content == "order" && "id" !in producto &&
+                producto.getValue("externalId").jsonPrimitive.content == "sync:round:0" &&
+                producto.getValue("sourceKey").jsonPrimitive.content == "round:round:cocina" }, any(), false, null, any(), "staff-a") }
+    }
+
     @Test fun `promoted local round preserves reducer reference while uncommitted or foreign proof stays blocked`() = runTest {
         val root = java.nio.file.Files.createTempDirectory("preparation-round-proof").toFile()
         try {

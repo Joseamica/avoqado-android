@@ -17,9 +17,11 @@ import com.avoqado.pos.reservations.data.ReservationRepository
 import com.avoqado.pos.reservations.data.ReservationApiException
 import com.avoqado.pos.reservations.data.model.NoShowCorrection
 import com.avoqado.pos.reservations.data.model.Reservation
+import com.avoqado.pos.reservations.data.model.ReservationStatus
 import com.avoqado.pos.reservations.domain.ReservationAction
 import com.avoqado.pos.reservations.domain.ReservationsCapability
 import com.avoqado.pos.reservations.domain.UndoNoShowTexts
+import com.avoqado.pos.reservations.presentation.components.displayLabel
 import com.avoqado.pos.reservations.presentation.undo.UndoNoShowFlow
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -124,6 +126,17 @@ class ReservationDetailViewModel @Inject constructor(
         }
     }
 
+    /** Se cerró el cobro de su cuenta. */
+    fun salioDelCobro(pagada: Boolean) {
+        if (pagada) _state.update { it.copy(cobradaAqui = it.cuentaSinCobrar) }
+        refrescar()
+    }
+
+    /** La ficha vuelve a verse (su cuenta pudo cobrarse en otra pantalla): trae cómo quedó, sin quitar lo que se ve. */
+    fun refrescar() {
+        if (!_state.value.isLoading && _state.value.pendingAction == null) silentRefresh()
+    }
+
     private fun silentRefresh() {
         viewModelScope.launch {
             // D6 · B (Codex A2 #3): el aviso que dejó una hoja que se cerró a media escritura.
@@ -200,7 +213,8 @@ class ReservationDetailViewModel @Inject constructor(
                         error = if (action == ReservationAction.UNDO_CHECK_IN && apiError?.status == 403 && "orders:cancel-unpaid" in apiError.message) {
                             DESHACER_PIDE_GERENTE
                         } else {
-                            ServerErrorText.humanize(r.exceptionOrNull(), "No se pudo completar la acción. Inténtalo de nuevo.")
+                            yaLaMovieron(apiError?.message)
+                                ?: ServerErrorText.humanize(r.exceptionOrNull(), "No se pudo completar la acción. Inténtalo de nuevo.")
                         },
                     )
                 }
@@ -211,6 +225,8 @@ class ReservationDetailViewModel @Inject constructor(
                     repository.dejarAviso(reservationId, ReservationRepository.Aviso(it, _state.value.errorSinRed, releida))
                 }
             }
+            // hz:97e5caff:D1: la cuenta que abrió la llegada no viene en esta respuesta; se relee para decir cuánto falta cobrar.
+            if (action == ReservationAction.CHECK_IN && r.isSuccess && !sinCuenta && !cerrado) silentRefresh()
             // La comanda de la llegada sale UNA vez, como en producción (hz:ea4f509b:D6, opción A del 8-dic: sin «Reimprimir
             // comanda», que duplicaba la estación que sí salió). Sólo con un `applied` real (o un SERVIDOR viejo sin `outcome`):
             // «Ya estaba así» y la respuesta repetida de una llave que ya imprimió en este aparato (Codex A3 #2) no sacan otra.
@@ -352,6 +368,15 @@ class ReservationDetailViewModel @Inject constructor(
         /** Nadie puso el PIN: por qué hacía falta, sin el nombre del permiso. */
         const val DESHACER_PIDE_GERENTE =
             "Esta llegada la marcó otra persona y su cuenta sigue sin cobrar: para deshacerla hace falta un gerente."
+
+        /**
+         * Otra persona ya la confirmó, completó o canceló: el SERVIDOR lo rechaza con sus nombres internos («No se puede cambiar de
+         * COMPLETED a CHECKED_IN») y ese texto no se cambia allá, porque lo leen las apps instaladas. Aquí se dice como en el panel.
+         */
+        private fun yaLaMovieron(mensaje: String?): String? {
+            val estado = Regex("^No se puede cambiar de (\\w+) a ").find(mensaje.orEmpty())?.groupValues?.get(1)
+            return ReservationStatus.entries.find { it.name == estado }?.let { "La reserva ya está en «${it.displayLabel}». Te la enseñamos actualizada." }
+        }
     }
 }
 

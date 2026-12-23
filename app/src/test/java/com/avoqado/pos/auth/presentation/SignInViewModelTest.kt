@@ -150,4 +150,127 @@ class SignInViewModelTest {
         assertNull("sin red no se dice que llegará un correo", estado.avisoContrasena)
         assertEquals(SignInViewModel.SIN_RED_PARA_EL_ENLACE, estado.errorMessage)
     }
+
+    // ─── hz:23ae0a89:D3 · «¿A qué sucursal vas a entrar?» ───────────────────────────────────────────────────────────
+
+    private fun sucursal(id: String) = com.avoqado.pos.auth.data.model.VenueData(id = id, name = "Sucursal $id")
+    private val aMedias = com.avoqado.pos.auth.data.EntradaPendiente(
+        com.avoqado.pos.auth.data.model.LoginResponse(success = true, refreshToken = "llave-0"), 7L, listOf(sucursal("centro"), sucursal("norte")),
+    )
+    private val exito = LoginResult.Success("u1", "cajera@avoqado.io", "Ana", null, emptyList())
+
+    private fun conLaPregunta(): SignInViewModel {
+        coEvery { authRepository.loginWithEmail(any(), any(), any()) } returns LoginResult.EligeSucursal(aMedias)
+        coEvery { authRepository.avisarCierreAlServidor(any()) } returns Unit
+        return SignInViewModel(authRepository, biometricAuthManager, secureStorage, entrarConGoogle, connectivityMonitor).apply {
+            onEmailChange("cajera@avoqado.io")
+            goToPassword()
+            onPasswordChange("contraseña-1")
+            loginWithPassword { throw AssertionError("todavía no entra") }
+        }
+    }
+
+    @Test
+    fun `falta elegir - sale la pregunta y al tocar una entra`() {
+        val vm = conLaPregunta()
+        assertEquals(SignInStep.SUCURSAL, vm.uiState.value.step)
+        assertEquals(listOf("centro", "norte"), vm.uiState.value.sucursales.map { it.id })
+        assertEquals("la contraseña no se queda en memoria", "", vm.uiState.value.password)
+        assertFalse(vm.uiState.value.isLoading)
+
+        coEvery { authRepository.entrarALaSucursal(aMedias, "norte") } returns exito
+        var entro = 0
+        vm.elegirSucursal("norte") { entro++ }
+        assertEquals(1, entro)
+        assertEquals(SignInStep.EMAIL, vm.uiState.value.step)
+        coVerify(exactly = 0) { authRepository.avisarCierreAlServidor(any()) }
+    }
+
+    @Test
+    fun `dos toques seguidos mandan una sola, y sin conexion la pregunta sigue para reintentar`() {
+        val vm = conLaPregunta()
+        val respuesta = kotlinx.coroutines.CompletableDeferred<LoginResult>()
+        coEvery { authRepository.entrarALaSucursal(any(), any()) } coAnswers { respuesta.await() }
+        vm.elegirSucursal("norte") {}
+        vm.elegirSucursal("centro") {}
+        assertEquals("norte", vm.uiState.value.entrandoA)
+        coVerify(exactly = 1) { authRepository.entrarALaSucursal(any(), any()) }
+
+        respuesta.complete(LoginResult.Error(AuthRepository.SIN_CONEXION_PARA_LA_SUCURSAL))
+        val s = vm.uiState.value
+        assertEquals(SignInStep.SUCURSAL, s.step)
+        assertEquals(AuthRepository.SIN_CONEXION_PARA_LA_SUCURSAL, s.errorMessage)
+        assertNull(s.entrandoA)
+        assertFalse(s.isLoading)
+    }
+
+    @Test
+    fun `Atras en la pregunta la descarta, avisa al SERVIDOR y la siguiente persona empieza de cero`() {
+        val vm = conLaPregunta()
+        vm.atras { throw AssertionError("primero vuelve al correo") }
+        assertEquals(SignInStep.EMAIL, vm.uiState.value.step)
+        assertEquals("cajera@avoqado.io", vm.uiState.value.email)
+        assertTrue(vm.uiState.value.sucursales.isEmpty())
+        coVerify(exactly = 1) { authRepository.avisarCierreAlServidor("llave-0") }
+
+        vm.elegirSucursal("norte") { throw AssertionError("ya no hay a dónde entrar") }
+        coVerify(exactly = 0) { authRepository.entrarALaSucursal(any(), any()) }
+    }
+
+    @Test
+    fun `Atras con la eleccion en camino la corta y regresa a la pregunta, para tocar la buena`() {
+        val vm = conLaPregunta()
+        val respuesta = kotlinx.coroutines.CompletableDeferred<LoginResult>()
+        coEvery { authRepository.entrarALaSucursal(any(), "centro") } coAnswers { respuesta.await() }
+        coEvery { authRepository.entrarALaSucursal(aMedias, "norte") } returns exito
+        vm.elegirSucursal("centro") { throw AssertionError("la tocó por error y se arrepintió") }
+
+        vm.atras { throw AssertionError("primero vuelve a la pregunta") }
+        respuesta.complete(exito)
+        assertEquals("el SERVIDOR ya pudo anotar «centro»: volver al correo entraría directo ahí", SignInStep.SUCURSAL, vm.uiState.value.step)
+        assertNull(vm.uiState.value.entrandoA)
+        assertFalse("los renglones responden otra vez", vm.uiState.value.isLoading)
+
+        var entro = 0
+        vm.elegirSucursal("norte") { entro++ }
+        assertEquals(1, entro)
+    }
+
+    @Test
+    fun `dos Atras con la eleccion en camino salen al correo, sin ruedita`() {
+        val vm = conLaPregunta()
+        coEvery { authRepository.entrarALaSucursal(any(), any()) } coAnswers { kotlinx.coroutines.awaitCancellation() }
+        vm.elegirSucursal("norte") {}
+        repeat(2) { vm.atras { throw AssertionError("primero vuelve al correo") } }
+        assertEquals(SignInStep.EMAIL, vm.uiState.value.step)
+        assertFalse("«Siguiente» no se queda con la ruedita", vm.uiState.value.isLoading)
+        coVerify(exactly = 1) { authRepository.avisarCierreAlServidor("llave-0") }
+    }
+
+    @Test
+    fun `Cambiar con la contraseña en camino la corta - su pregunta no le sale a la siguiente persona`() {
+        val respuesta = kotlinx.coroutines.CompletableDeferred<LoginResult>()
+        coEvery { authRepository.loginWithEmail(any(), any(), any()) } coAnswers { respuesta.await() }
+        val vm = SignInViewModel(authRepository, biometricAuthManager, secureStorage, entrarConGoogle, connectivityMonitor)
+        vm.onEmailChange("cajera@avoqado.io")
+        vm.goToPassword()
+        vm.onPasswordChange("contraseña-1")
+        vm.loginWithPassword { throw AssertionError("ya se había salido") }
+
+        vm.goBackToEmail()
+        respuesta.complete(LoginResult.EligeSucursal(aMedias))
+
+        assertEquals(SignInStep.EMAIL, vm.uiState.value.step)
+        assertFalse(vm.uiState.value.isLoading)
+        assertNull(vm.uiState.value.errorMessage)
+    }
+
+    @Test
+    fun `si la entrada vencio vuelve al correo con el porque`() {
+        val vm = conLaPregunta()
+        coEvery { authRepository.entrarALaSucursal(any(), any()) } returns LoginResult.Error(AuthRepository.ENTRADA_VENCIDA, volverAEntrar = true)
+        vm.elegirSucursal("norte") {}
+        assertEquals(SignInStep.EMAIL, vm.uiState.value.step)
+        assertEquals(AuthRepository.ENTRADA_VENCIDA, vm.uiState.value.errorMessage)
+    }
 }

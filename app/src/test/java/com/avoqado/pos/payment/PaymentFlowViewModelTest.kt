@@ -1058,7 +1058,7 @@ class PaymentFlowViewModelTest {
         )
         every { areaTicketRepository.session.current() } returns openCheckout
         coEvery {
-            areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any())
+            areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any())
         } returns materializedCheckout
         coEvery {
             orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
@@ -1158,7 +1158,7 @@ class PaymentFlowViewModelTest {
     fun `P1 D53 el cobro con tarjeta de vales manda el saldo que dio el SERVIDOR al armar la venta`() = runTest {
         val sesion = sesionDeVales("0.00", valeDeArea("a", "3.00"))
         every { areaTicketRepository.session.current() } returns sesion
-        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) } returns sesion
+        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns sesion
         tarjetaQueFalla()
 
         viewModel.startPaymentFlow(CartState(items = listOf(lineaDeVale("a", 300))))
@@ -1181,7 +1181,7 @@ class PaymentFlowViewModelTest {
         // tomara de ahí, el SERVIDOR aceptaría $3.00 sobre $2.50; con el primero, contesta «la cuenta cambió».
         val sesion = sesionDeVales("0.00", valeDeArea("a", "3.00"))
         every { areaTicketRepository.session.current() } returns sesion
-        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) } returnsMany
+        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returnsMany
             listOf(sesion, conAbono(sesion, pagado = "0.50", saldo = "2.50"))
         tarjetaQueFalla()
 
@@ -1193,7 +1193,7 @@ class PaymentFlowViewModelTest {
         viewModel.selectTerminalAndPay("t1")
         advanceUntilIdle()
 
-        coVerify(exactly = 2) { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 2) { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
         coVerify(exactly = 2) {
             terminalPaymentService.sendPaymentToTerminal(
                 terminalId = "t1", amountCents = 300, tipCents = any(), rating = any(), orderId = "order-vales",
@@ -1207,7 +1207,7 @@ class PaymentFlowViewModelTest {
         // Codex r5: con un abono de $35 sobre $80 la parte de $40 dejaba $5 sin pedir. Aquí se distingue «saldo» de «importe».
         val sesion = sesionDeVales("0.00", valeDeArea("a", "3.00"))
         every { areaTicketRepository.session.current() } returns sesion
-        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) } returns sesion
+        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns sesion
         tarjetaQueFalla()
 
         viewModel.setSplitConfig(type = "EQUALPARTS", numberOfParts = 2)
@@ -1230,7 +1230,7 @@ class PaymentFlowViewModelTest {
         // el saldo del SERVIDOR. Si un abono entró en medio, el 412 ya tiene salida (la caja relee y deja el saldo nuevo en el carrito).
         val sesion = conAbono(sesionDeVales("0.00", valeDeArea("a", "3.00")), pagado = "1.50", saldo = "1.50")
         every { areaTicketRepository.session.current() } returns sesion
-        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) } returns sesion
+        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns sesion
         tarjetaQueFalla()
         val saldoPendiente = CartItem(id = "saldo", type = CartItemType.CustomAmount, name = "Saldo pendiente", unitPrice = 150)
 
@@ -1284,7 +1284,7 @@ class PaymentFlowViewModelTest {
     fun `P1 D4 el 412 de la cuenta que cambio relee los vales y sale al carrito con el saldo nuevo, sin pantalla de error`() = runTest {
         val sesion = sesionDeVales("0.00", valeDeArea("a", "3.00"))
         every { areaTicketRepository.session.current() } returns sesion
-        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) } returns sesion
+        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns sesion
         coEvery { areaTicketRepository.refresh(any(), any()) } returns conAbono(sesion, pagado = "0.40", saldo = "2.60")
         tarjetaQueChocaConLaCuentaCambiada()
         val cart = CartState(items = listOf(lineaDeVale("a", 300)))
@@ -1309,7 +1309,7 @@ class PaymentFlowViewModelTest {
     fun `P1 D4 si la relectura falla sale igual pero no se toca el carrito (sin saldo confirmado)`() = runTest {
         val sesion = sesionDeVales("0.00", valeDeArea("a", "3.00"))
         every { areaTicketRepository.session.current() } returns sesion
-        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) } returns sesion
+        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns sesion
         coEvery { areaTicketRepository.refresh(any(), any()) } throws java.io.IOException("sin red")
         tarjetaQueChocaConLaCuentaCambiada()
 
@@ -1330,7 +1330,7 @@ class PaymentFlowViewModelTest {
         // Codex D53 r3 #1: tras un corte largo la consulta volvía al selector con el importe viejo y sin el texto.
         val sesion = sesionDeVales("0.00", valeDeArea("a", "3.00"))
         every { areaTicketRepository.session.current() } returns sesion
-        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) } returns sesion
+        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns sesion
         coEvery { areaTicketRepository.refresh(any(), any()) } returns conAbono(sesion, pagado = "0.50", saldo = "2.50")
         coEvery {
             terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any())
@@ -1376,7 +1376,7 @@ class PaymentFlowViewModelTest {
     fun `D4 un rechazo de saldo que no es la cuenta que cambio sigue en su pantalla de error de siempre`() = runTest {
         val sesion = sesionDeVales("0.00", valeDeArea("a", "3.00"))
         every { areaTicketRepository.session.current() } returns sesion
-        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) } returns sesion
+        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns sesion
         coEvery {
             terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any())
         } returns TerminalPaymentResult.Error("La cuenta ya tiene un abono: falta \$2.50.", requestId = "req-1")
@@ -1395,7 +1395,7 @@ class PaymentFlowViewModelTest {
     fun `P1 D4 si otro cobro ya liquido la cuenta, el aviso lo dice y no hay saldo que poner`() = runTest {
         val sesion = sesionDeVales("0.00", valeDeArea("a", "3.00"))
         every { areaTicketRepository.session.current() } returns sesion
-        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) } returns sesion
+        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns sesion
         coEvery { areaTicketRepository.refresh(any(), any()) } returns
             conAbono(sesion, pagado = "3.00", saldo = "0.00").let { it.copy(status = "PAID", order = it.order!!.copy(paymentStatus = "PAID")) }
         tarjetaQueChocaConLaCuentaCambiada()
@@ -1419,7 +1419,7 @@ class PaymentFlowViewModelTest {
         val sesion = sesionDeVales("0.00", valeDeArea("a", "3.00"))
         var vigente: AreaTicketCheckout? = sesion
         every { areaTicketRepository.session.current() } answers { vigente }
-        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) } returns sesion
+        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns sesion
         coEvery { areaTicketRepository.refresh(any(), any()) } returns
             conAbono(sesion, pagado = "3.00", saldo = "0.00").let { it.copy(status = "PAID", order = it.order!!.copy(paymentStatus = "PAID")) }
         coEvery {
@@ -1444,7 +1444,7 @@ class PaymentFlowViewModelTest {
     fun `D4 un cambio sin pagos (un cargo agregado) no toca el carrito`() = runTest {
         val sesion = sesionDeVales("0.00", valeDeArea("a", "3.00"))
         every { areaTicketRepository.session.current() } returns sesion
-        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) } returns sesion
+        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns sesion
         coEvery { areaTicketRepository.refresh(any(), any()) } returns sesion.copy(order = sesion.order!!.copy(remainingBalance = "3.30", total = "3.30"))
         tarjetaQueChocaConLaCuentaCambiada()
 
@@ -1464,7 +1464,7 @@ class PaymentFlowViewModelTest {
         // `handleStaleCardResult` lo registra y el siguiente «Cobrar» lleva a la salida de siempre.
         val sesion = sesionDeVales("0.00", valeDeArea("a", "3.00"))
         every { areaTicketRepository.session.current() } returns sesion
-        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) } returns sesion
+        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns sesion
         coEvery { areaTicketRepository.refresh(any(), any()) } returns conAbono(sesion, pagado = "0.50", saldo = "2.50")
         val respuesta = CompletableDeferred<TerminalPaymentResult>()
         coEvery {
@@ -1556,7 +1556,7 @@ class PaymentFlowViewModelTest {
         advanceUntilIdle()
 
         coVerify(exactly = 0) { orderRepository.createOrder(any(), any(), any(), any(), any(), capturedVenueId = any()) }
-        coVerify(exactly = 0) { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
         val estado = viewModel.state.value
         assertTrue("$estado", estado is PaymentFlowState.Error && "vuelve a escanear" in estado.message)
     }
@@ -1568,7 +1568,7 @@ class PaymentFlowViewModelTest {
     fun `cancelar un cobro de vales que fallo suelta su apartado`() = runTest {
         val sesion = sesionDeVales("0.00", valeDeArea("a", "1.00"))
         every { areaTicketRepository.session.current() } returns sesion
-        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) } throws
+        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } throws
             com.avoqado.pos.areatickets.data.AreaTicketException("AREA_TICKETS_REQUIRE_CONNECTION", "Sin conexión", true)
 
         viewModel.startPaymentFlow(CartState(items = listOf(lineaDeVale("a", 100))))
@@ -1589,7 +1589,7 @@ class PaymentFlowViewModelTest {
     fun `una sesion de vales que solo cambio no se olvida`() = runTest {
         val sesion = sesionDeVales("0.00", valeDeArea("a", "1.00"))
         every { areaTicketRepository.session.current() } returns sesion
-        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) } throws
+        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } throws
             com.avoqado.pos.areatickets.data.AreaTicketException("CHECKOUT_SESSION_STALE", "La sesión cambió o venció.", false)
         coEvery { areaTicketRepository.refresh(any(), any()) } returns sesion.copy(status = "OPEN", order = null, expiresAt = "2099-01-01T00:00:00.000Z")
 
@@ -1606,7 +1606,7 @@ class PaymentFlowViewModelTest {
     fun `una sesion de vales que de verdad vencio si se olvida`() = runTest {
         val sesion = sesionDeVales("0.00", valeDeArea("a", "1.00"))
         every { areaTicketRepository.session.current() } returns sesion
-        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) } throws
+        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } throws
             com.avoqado.pos.areatickets.data.AreaTicketException("CHECKOUT_SESSION_STALE", "La sesión cambió o venció.", false)
         coEvery { areaTicketRepository.refresh(any(), any()) } returns sesion.copy(status = "OPEN", order = null, expiresAt = "2020-01-01T00:00:00.000Z")
 
@@ -1627,7 +1627,7 @@ class PaymentFlowViewModelTest {
         val sesion = sesionDeVales("0.00", valeDeArea("a", "1.00"))
         every { areaTicketRepository.session.current() } returns sesion
         val enviados = slot<List<com.avoqado.pos.areatickets.data.NormalCheckoutItem>>()
-        coEvery { areaTicketRepository.materialize(capture(enviados), any(), any(), any(), any(), any(), any(), any()) } returns sesion
+        coEvery { areaTicketRepository.materialize(capture(enviados), any(), any(), any(), any(), any(), any(), any(), any()) } returns sesion
         cobroDeEfectivoRegistrado()
         val bolsa = CartItem(id = "bolsa", type = CartItemType.CustomAmount, name = "Bolsa", unitPrice = 2000)
 
@@ -1646,7 +1646,7 @@ class PaymentFlowViewModelTest {
         val sesion = sesionDeVales("0.00", valeDeArea("a", "1.00"))
         every { areaTicketRepository.session.current() } returns sesion
         val enviados = slot<List<com.avoqado.pos.areatickets.data.NormalCheckoutItem>>()
-        coEvery { areaTicketRepository.materialize(capture(enviados), any(), any(), any(), any(), any(), any(), any()) } returns sesion
+        coEvery { areaTicketRepository.materialize(capture(enviados), any(), any(), any(), any(), any(), any(), any(), any()) } returns sesion
         cobroDeEfectivoRegistrado()
         val regalo = CartItem(id = "regalo", type = CartItemType.CustomAmount, name = "Regalo", unitPrice = 2000, isCortesia = true)
 
@@ -1665,7 +1665,7 @@ class PaymentFlowViewModelTest {
         val sesion = sesionDeVales("0.00", valeDeArea("a", "1.00"))
         val armando = CompletableDeferred<Unit>()
         every { areaTicketRepository.session.current() } returns sesion
-        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers { armando.await(); sesion }
+        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers { armando.await(); sesion }
         cobroDeEfectivoRegistrado()
 
         viewModel.startPaymentFlow(CartState(items = listOf(lineaDeVale("a", 100))))
@@ -1702,7 +1702,7 @@ class PaymentFlowViewModelTest {
     fun `r7 un abono de vales se marca en el apartado desde el cobro con el saldo del servidor`() = runTest {
         val sesion = sesionDeVales("0.00", valeDeArea("a", "1.00"), valeDeArea("b", "2.00"))
         every { areaTicketRepository.session.current() } returns sesion
-        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) } returns sesion
+        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns sesion
         coEvery {
             orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
         } returns Result.success(
@@ -1724,7 +1724,7 @@ class PaymentFlowViewModelTest {
         val sesion = sesionDeVales("0.00", valeDeArea("a", "1.00"))
         val armando = CompletableDeferred<Unit>()
         every { areaTicketRepository.session.current() } returns sesion
-        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
             armando.await()
             throw com.avoqado.pos.areatickets.data.AreaTicketException("AREA_TICKETS_REQUIRE_CONNECTION", "Sin conexión", true)
         }
@@ -1748,7 +1748,7 @@ class PaymentFlowViewModelTest {
         var sesionActual: AreaTicketCheckout? = sesionA
         val armandoA = CompletableDeferred<Unit>()
         every { areaTicketRepository.session.current() } answers { sesionActual }
-        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
             armandoA.await()
             // El repositorio real rechaza A si el apartado vigente ya es B.
             throw com.avoqado.pos.areatickets.data.AreaTicketException("CHECKOUT_SESSION_STALE", "Cambió el apartado", false)
@@ -1788,7 +1788,7 @@ class PaymentFlowViewModelTest {
         var sesionActual = sesionA
         val refrescandoA = CompletableDeferred<Unit>()
         every { areaTicketRepository.session.current() } answers { sesionActual }
-        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) } returns sesionA
+        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns sesionA
         coEvery { areaTicketRepository.refresh(any(), any()) } coAnswers {
             refrescandoA.await()
             sesionActual
@@ -1822,7 +1822,7 @@ class PaymentFlowViewModelTest {
     fun `P1 si el carrito no trae los vales del servidor el cobro se detiene sin cobrar`() = runTest {
         val sesion = sesionDeVales("0.00", valeDeArea("a", "1.00"), valeDeArea("b", "2.00"))
         every { areaTicketRepository.session.current() } returns sesion
-        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) } returns sesion
+        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns sesion
         coEvery { areaTicketRepository.refresh(any(), any()) } returns sesion
         cobroDeEfectivoRegistrado()
 
@@ -1843,7 +1843,7 @@ class PaymentFlowViewModelTest {
     fun `con los mismos vales que el servidor el cobro sigue`() = runTest {
         val sesion = sesionDeVales("0.00", valeDeArea("a", "1.00"), valeDeArea("b", "2.00"))
         every { areaTicketRepository.session.current() } returns sesion
-        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) } returns sesion
+        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns sesion
         cobroDeEfectivoRegistrado()
 
         viewModel.startPaymentFlow(CartState(items = listOf(lineaDeVale("a", 100), lineaDeVale("b", 200))))
@@ -1869,7 +1869,7 @@ class PaymentFlowViewModelTest {
         val base = sesionDeVales("0.00", vale)
         val sesion = base.copy(order = base.order?.copy(total = "27.00", remainingBalance = "27.00"))
         every { areaTicketRepository.session.current() } returns sesion
-        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) } returns sesion
+        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns sesion
         every { terminalPaymentService.pendienteDeLaVenta(any()) } returns null
 
         viewModel.startPaymentFlow(CartState(items = listOf(com.avoqado.pos.pos.presentation.cart.renglonDelVale(vale, linea))))
@@ -1905,7 +1905,7 @@ class PaymentFlowViewModelTest {
         val enElServidor = vale.copy(discountAmount = "6.00", total = "24.00", lines = listOf(linea.copy(discountAmount = "6.00")))
         val sesion = sesionDeVales("0.00", enElServidor)
         every { areaTicketRepository.session.current() } returns sesion
-        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) } returns sesion
+        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns sesion
         coEvery { areaTicketRepository.refresh(any(), any()) } returns sesion
         cobroDeEfectivoRegistrado()
 
@@ -1919,6 +1919,69 @@ class PaymentFlowViewModelTest {
         assertTrue(viewModel.valesNoCoincidian.value)
     }
 
+    // 🔴 hz:310453f8:D2: se bajaron piezas y la respuesta se perdió. El cobro manda lo que la caja tiene en pantalla y el SERVIDOR no arma
+    // la venta con otros renglones: se relee y se vuelve a la cuenta sin cobrar.
+    @Test
+    fun `P1 el servidor no arma la venta con otros renglones de vale y la caja vuelve a la cuenta sin cobrar`() = runTest {
+        val sesion = sesionDeVales("0.00", valeDeArea("a", "1.00"))
+        val enPantalla = mutableListOf<List<com.avoqado.pos.areatickets.data.RenglonEnPantalla>?>()
+        every { areaTicketRepository.session.current() } returns sesion
+        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), captureNullable(enPantalla)) } throws
+            com.avoqado.pos.areatickets.data.AreaTicketException("CHECKOUT_TICKETS_CHANGED", "Los vales de esta venta cambiaron.", false)
+        coEvery { areaTicketRepository.refresh(any(), any()) } returns sesion
+        cobroDeEfectivoRegistrado()
+
+        viewModel.startPaymentFlow(CartState(items = listOf(lineaDeVale("a", 100), lineaDeVale("b", 200))))
+        viewModel.confirmCashCustom(300)
+        advanceUntilIdle()
+
+        assertEquals(listOf("a" to 100, "b" to 200), enPantalla.single()!!.map { it.lineId to it.totalCents })
+        assertTrue(viewModel.valesNoCoincidian.value)
+        assertFalse(viewModel.state.value is PaymentFlowState.Error)
+        coVerify(exactly = 0) {
+            orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
+        }
+    }
+
+    // Y si tampoco se pueden releer, se queda en el cobro y lo dice: «ya se actualizó» sería mentira.
+    @Test
+    fun `P1 si los vales cambiaron y no se pueden releer, dice que no se cobro nada`() = runTest {
+        val sesion = sesionDeVales("0.00", valeDeArea("a", "1.00"))
+        every { areaTicketRepository.session.current() } returns sesion
+        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } throws
+            com.avoqado.pos.areatickets.data.AreaTicketException("CHECKOUT_TICKETS_CHANGED", "Los vales de esta venta cambiaron.", false)
+        coEvery { areaTicketRepository.refresh(any(), any()) } throws java.io.IOException("sin red")
+        cobroDeEfectivoRegistrado()
+
+        viewModel.startPaymentFlow(CartState(items = listOf(lineaDeVale("a", 100), lineaDeVale("b", 200))))
+        viewModel.confirmCashCustom(300)
+        advanceUntilIdle()
+
+        assertFalse(viewModel.valesNoCoincidian.value)
+        assertEquals(com.avoqado.pos.payment.presentation.VALES_CAMBIARON_SIN_RELEER, (viewModel.state.value as PaymentFlowState.Error).message)
+        coVerify(exactly = 0) {
+            orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
+        }
+    }
+
+    // «Saldo pendiente» de una venta con abono: el carrito no trae vales y no hay renglones que comparar.
+    @Test
+    fun `sin vales en el carrito no se mandan renglones al armar la venta`() = runTest {
+        val sesion = sesionDeVales("1.00", valeDeArea("a", "1.00"), valeDeArea("b", "2.00"))
+        every { areaTicketRepository.session.current() } returns sesion
+        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns sesion
+        cobroDeEfectivoRegistrado()
+
+        viewModel.startPaymentFlow(
+            CartState(items = listOf(CartItem(id = "saldo", type = CartItemType.CustomAmount, name = "Saldo pendiente", unitPrice = 200))),
+            resumeOrderId = "order-vales",
+        )
+        viewModel.confirmCashCustom(200)
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), isNull()) }
+    }
+
     // Codex r1 #3 y r4 #1: el carrito trae el vale A, el SERVIDOR también tiene el B (la respuesta del escaneo se perdió) y entre armar
     // la venta y releerla alguien registró un abono. El importe salió de los vales del carrito, no del saldo: no se cobra.
     @Test
@@ -1930,7 +1993,7 @@ class PaymentFlowViewModelTest {
         val valeA = valeDeArea("a", "100.00").copy(discountAmount = "20.00", total = "80.00", lines = listOf(linea))
         val armada = sesionDeVales("0.00", valeA, valeDeArea("b", "30.00"))
         every { areaTicketRepository.session.current() } returns armada
-        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) } returns armada
+        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns armada
         coEvery { areaTicketRepository.refresh(any(), any()) } returns sesionDeVales("20.00", valeA, valeDeArea("b", "30.00"))
         cobroDeEfectivoRegistrado()
 
@@ -1950,7 +2013,7 @@ class PaymentFlowViewModelTest {
     fun `un split de vales que continua no se compara y sigue como siempre`() = runTest {
         val sesion = sesionDeVales("1.00", valeDeArea("a", "1.00"), valeDeArea("b", "2.00"))
         every { areaTicketRepository.session.current() } returns sesion
-        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) } returns sesion
+        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns sesion
         cobroDeEfectivoRegistrado()
         val saldo = CartItem(id = "saldo", type = CartItemType.CustomAmount, name = "Saldo pendiente", unitPrice = 200)
 
@@ -1972,7 +2035,7 @@ class PaymentFlowViewModelTest {
     fun `P1 continuar una orden normal con una sesion de vales ajena cobra contra su orden y no arma vales`() = runTest {
         val sesion = sesionDeVales("0.00", valeDeArea("a", "0.50"))
         every { areaTicketRepository.session.current() } returns sesion
-        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) } returns sesion
+        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns sesion
         coEvery { areaTicketRepository.refresh(any(), any()) } returns sesion
         cobroDeEfectivoRegistrado()
         val pendiente = CartItem(id = "taco-2", type = CartItemType.ProductItem("taco"), name = "Taco", unitPrice = 100)
@@ -1981,7 +2044,7 @@ class PaymentFlowViewModelTest {
         viewModel.confirmCashCustom(100)
         advanceUntilIdle()
 
-        coVerify(exactly = 0) { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
         coVerify(exactly = 0) {
             orderRepository.recordCashPayment("order-vales", any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
         }
@@ -1995,7 +2058,7 @@ class PaymentFlowViewModelTest {
     fun `con un abono que la copia del aparato no tenia el cobro sigue como siempre`() = runTest {
         val vieja = sesionDeVales("0.00", valeDeArea("a", "1.00"), valeDeArea("b", "2.00"))
         every { areaTicketRepository.session.current() } returns vieja
-        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) } returns vieja
+        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns vieja
         coEvery { areaTicketRepository.refresh(any(), any()) } returns sesionDeVales("1.00", valeDeArea("a", "1.00"), valeDeArea("b", "2.00"))
         cobroDeEfectivoRegistrado()
         val saldo = CartItem(id = "saldo", type = CartItemType.CustomAmount, name = "Saldo pendiente", unitPrice = 200)
@@ -2058,7 +2121,7 @@ class PaymentFlowViewModelTest {
             tickets = listOf(valeDeArea("ticket-line-b3", "1.00")),
         )
         every { areaTicketRepository.session.current() } returns openCheckout
-        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) } returns materializedCheckout
+        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns materializedCheckout
         coEvery {
             orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
         } returns Result.failure(OrderRepository.ServerException(400, textoDeCuentaCancelada))
@@ -2108,7 +2171,7 @@ class PaymentFlowViewModelTest {
     fun `P1 D1 el pago de vales sin respuesta se reintenta con la misma llave aunque el latido ya olvido el apartado`() = runTest {
         var sesionActual: AreaTicketCheckout? = sesionDeVales("0.00", valeDeArea("a", "1.00"))
         every { areaTicketRepository.session.current() } answers { sesionActual }
-        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) } answers { sesionActual!! }
+        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } answers { sesionActual!! }
         val llaves = mutableListOf<String>()
         pagoDeValesSinRespuestaYLuegoRegistrado(llaves) { sesionActual = null }
 
@@ -2128,7 +2191,7 @@ class PaymentFlowViewModelTest {
         assertEquals("con la misma llave", llaves[0], llaves[1])
         val estado = viewModel.state.value
         assertTrue("$estado", estado is PaymentFlowState.Success)
-        coVerify(exactly = 1) { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 1) { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -2136,7 +2199,7 @@ class PaymentFlowViewModelTest {
         // Codex r4 #1: un 429 de un intermediario gastaba el reenvío y el siguiente toque decía «ya no están apartados».
         var sesionActual: AreaTicketCheckout? = sesionDeVales("0.00", valeDeArea("a", "1.00"))
         every { areaTicketRepository.session.current() } answers { sesionActual }
-        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) } answers { sesionActual!! }
+        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } answers { sesionActual!! }
         val llaves = mutableListOf<String>()
         coEvery {
             orderRepository.recordCashPayment(any(), any(), any(), any(), any(), capture(llaves), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
@@ -2167,7 +2230,7 @@ class PaymentFlowViewModelTest {
     private fun reenvioDeValesRechazado(llaves: MutableList<String>, rechazo: Throwable): () -> Unit {
         var sesionActual: AreaTicketCheckout? = sesionDeVales("0.00", valeDeArea("a", "1.00"))
         every { areaTicketRepository.session.current() } answers { sesionActual }
-        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) } answers { sesionActual!! }
+        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } answers { sesionActual!! }
         coEvery {
             orderRepository.recordCashPayment(any(), any(), any(), any(), any(), capture(llaves), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
         } answers {
@@ -2235,7 +2298,7 @@ class PaymentFlowViewModelTest {
         // Sólo el REENVÍO pregunta: un rechazo al primer envío se decide como siempre.
         val sesion = sesionDeVales("0.00", valeDeArea("a", "1.00"))
         every { areaTicketRepository.session.current() } returns sesion
-        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) } returns sesion
+        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns sesion
         coEvery {
             orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
         } returns Result.failure(OrderRepository.ServerException(409, "La sesión está en estado CANCELLED.", codigo = "CHECKOUT_PAYMENT_NOT_ALLOWED"))
@@ -2252,7 +2315,7 @@ class PaymentFlowViewModelTest {
     fun `D1 el reenvio del pago de vales no sobrevive a cancelar la venta`() = runTest {
         var sesionActual: AreaTicketCheckout? = sesionDeVales("0.00", valeDeArea("a", "1.00"))
         every { areaTicketRepository.session.current() } answers { sesionActual }
-        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) } answers { sesionActual!! }
+        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } answers { sesionActual!! }
         val llaves = mutableListOf<String>()
         pagoDeValesSinRespuestaYLuegoRegistrado(llaves) { }
 
@@ -2298,7 +2361,7 @@ class PaymentFlowViewModelTest {
 
     /**
      * 🔴 NO REGRESIÓN del ticket legado, renglón por renglón. El de arriba prueba QUE se imprime;
-     * este prueba QUÉ se imprime — encabezado "En tienda", número de orden, y cada [KitchenItem]
+     * este prueba QUÉ se imprime — encabezado "En el local", número de orden, y cada [KitchenItem]
      * con su cantidad, sus modificadores, su nota y su `category` (que sale del `subtitle` del
      * carrito y el ruteo por estaciones NO lleva). Es el renglón que se pierde primero si alguien
      * "simplifica" la extracción.
@@ -2314,7 +2377,7 @@ class PaymentFlowViewModelTest {
 
         conImpresoraDeCocina()
         val planes = slot<List<TicketPlan>>()
-        coEvery { comandaPrinter.printComandas(capture(planes), any(), "1234", "En tienda", any(), any(), any(), any(), any()) } returns
+        coEvery { comandaPrinter.printComandas(capture(planes), any(), "1234", "En el local", any(), any(), any(), any(), any()) } returns
             ComandaPrinter.Result(attempted = 1, printed = 1, skippedNoPrinter = 0, lastError = null)
 
         val cart = CartState(
@@ -4870,7 +4933,7 @@ class PaymentFlowViewModelTest {
     fun `a half-scanned vales session does not capture the web order charge`() = runTest {
         val vales = sesionDeVales("1.00", valeDeArea("a", "1.00"), valeDeArea("b", "2.00"))
         every { areaTicketRepository.session.current() } returns vales
-        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) } returns vales
+        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns vales
         coEvery { areaTicketRepository.refresh(any(), any()) } returns vales
         val cobradas = mutableListOf<String>()
         coEvery {
@@ -4902,7 +4965,7 @@ class PaymentFlowViewModelTest {
         advanceUntilIdle()
 
         // La venta de vales sigue viva: ni se materializó, ni se terminó, ni se borró, ni se canceló.
-        coVerify(exactly = 0) { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
         coVerify(exactly = 0) { areaTicketRepository.refresh(any(), any()) }
         coVerify(exactly = 0) { areaTicketRepository.cancel(any()) }
         // La sesión se toma fuera del `verify`: dentro, MockK cuenta el `getSession()` de la cadena como llamada prohibida.
