@@ -4414,7 +4414,11 @@ class PaymentFlowViewModel @Inject constructor(
             }
             _estadoDeLaCuenta.value = cuenta
             if (cuenta.cierre != null || !cuenta.admitePagoMixto) {
-                _state.value = leyendo.copy(paso = Paso.CERRADA, aviso = parte.enOtraCuenta ?: cuenta.motivoParaNoCobrar(), ultimoPagoDeMesa = null)
+                // hz:14c40593:D4 (A12): esta parte ya se registró. Si subió por la cola no trae [enOtraCuenta], pero si la cuenta se juntó entró a
+                // donde quedaron sus productos, y la lectura ya dice cuál es.
+                val dondeQuedo = parte.enOtraCuenta ?: detalle.juntadaCon
+                    ?.takeIf { cuenta.cierre == CierreDeLaCuenta.JUNTADA }?.let { com.avoqado.pos.tables.domain.cobroQuedoEn(it.orderNumber) }
+                _state.value = leyendo.copy(paso = Paso.CERRADA, aviso = dondeQuedo ?: cuenta.motivoParaNoCobrar(), ultimoPagoDeMesa = null)
                 return@launch
             }
             val intentoPreparado = parte.intento.preparado

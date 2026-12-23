@@ -5923,4 +5923,45 @@ class PagoMixtoViewModelTest {
         assertEquals(PaymentFlowState.LeyendoLaCuenta.Paso.CERRADA to texto, lectura.paso to lectura.aviso)
         io.mockk.verify(exactly = 1) { mesas.avisarAlPlano(texto) }
     }
+
+    // hz:14c40593:D4 (A12, H41, visto en la D3): cobró sin red y, mientras, otra tablet deshizo la separación. El pago guardado subió bien a
+    // la cuenta con la que se juntó, pero la pantalla sólo decía «Esta cuenta ya se juntó con otra…»: nada de que el cobro quedó.
+    @Test fun `el efectivo guardado que sube a la cuenta con la que se junto dice donde quedo el cobro`() = runTest {
+        simularDiscoDePreparacion()
+        val estadoCola = MutableStateFlow<String?>("PENDING")
+        every { dao.observarEstado(any()) } returns estadoCola
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
+            servidor.value = false
+            Result.failure(IOException("sin conexión"))
+        }
+        val vm = modelo()
+        abrir(vm, semilla = 12_870, detalle = cuenta(total = 12_870, falta = 12_870), prepararMedios = true)
+        runCurrent()
+        vm.prepararPagoDeMesa(12_870, FormaPreparadaDeMesa.Efectivo(12_870))
+        vm.registrarPreparadosDeMesa(vm.preparacionDeMesa.value)
+        runCurrent()
+        assertEquals(PaymentFlowState.LeyendoLaCuenta.Paso.EN_COLA, (vm.state.value as PaymentFlowState.LeyendoLaCuenta).paso)
+
+        val fila = reservas.values.single()
+        reservas[fila.id] = fila.copy(syncStatus = "SYNCED", q15ResultJson = """{"paymentId":"p-cola","orderId":"orden-1","amountCents":12870}""")
+        coEvery { mesas.getOrderDetail("venue-1", "orden-1") } returns Result.success(cuenta(total = 0, falta = 0)
+            .copy(status = "CANCELLED", juntadaCon = com.avoqado.pos.tables.data.CuentaDeOrigen("orden-0", "1001")))
+        servidor.value = true
+        estadoCola.value = "SYNCED"
+        runCurrent()
+
+        val lectura = vm.state.value as PaymentFlowState.LeyendoLaCuenta
+        assertEquals(PaymentFlowState.LeyendoLaCuenta.Paso.CERRADA to "El cobro quedó en la cuenta #1001. Ábrela desde el plano.",
+            lectura.paso to lectura.aviso)
+    }
+
+    @Test fun `sin ningun cobro registrado, la cuenta juntada dice que ya se junto`() = runTest {
+        simularDiscoDePreparacion()
+        val vm = modelo()
+        abrir(vm, semilla = 12_870, detalle = cuenta(total = 0, falta = 0)
+            .copy(status = "CANCELLED", juntadaCon = com.avoqado.pos.tables.data.CuentaDeOrigen("orden-0", "1001")), prepararMedios = true)
+        runCurrent()
+        val dice = vm.state.value.let { (it as? PaymentFlowState.LeyendoLaCuenta)?.aviso ?: (it as? PaymentFlowState.Error)?.message }
+        assertEquals(com.avoqado.pos.payment.domain.CancelacionDeCobro.CUENTA_JUNTADA, dice)
+    }
 }

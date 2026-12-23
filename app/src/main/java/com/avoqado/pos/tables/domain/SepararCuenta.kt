@@ -21,9 +21,11 @@ const val LA_CUENTA_CAMBIO_DESPUES =
  */
 internal fun cobroEnOtraCuenta(cobro: JsonObject?): String? {
     val aparte = cobro?.get("cuentaAparte") as? JsonObject ?: return null
-    val folio = (aparte["orderNumber"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
-    return "El cobro quedó en ${if (folio != null) "la cuenta #$folio" else "otra cuenta"}. Ábrela desde el plano."
+    return cobroQuedoEn((aparte["orderNumber"] as? JsonPrimitive)?.contentOrNull)
 }
+
+internal fun cobroQuedoEn(folio: String?): String =
+    "El cobro quedó en ${if (!folio.isNullOrBlank()) "la cuenta #$folio" else "otra cuenta"}. Ábrela desde el plano."
 
 /** Lo mismo, del cuerpo de `/pay`. */
 internal fun cobroEnOtraCuenta(cuerpo: String): String? =
