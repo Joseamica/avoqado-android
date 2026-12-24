@@ -225,6 +225,9 @@ private enum class DetailSubView {
 
 // MARK: - Main content (shared between side panel and bottom sheet)
 
+/** Un grupo sin opciones (todas archivadas) no se puede contestar: ni se enseña ni frena la venta, igual que cuando es el único. */
+private val Product.gruposConOpciones get() = sortedModifierGroups.filter { it.modifiers.isNotEmpty() }
+
 // Todo lo elegido aquí es DE ESTE producto: si la pistola trae otro con la ficha abierta, la ficha empieza de cero. Sin la
 // llave, el té heredaba la cantidad y los extras del café (con sus ids y su precio) y así llegaban al carrito (pizarrón D3, 17-nov).
 @Composable
@@ -264,9 +267,9 @@ private fun ProductDetailContent(
     }
 
     // Validate: can add to cart? (required modifier groups must be satisfied)
-    val missingRequiredGroups = product.sortedModifierGroups.filter { group ->
-        group.required && selectedModifiers.count { it.groupId == group.id } < (group.minSelections ?: 1)
-    }.map { it.name }
+    val missingRequiredGroups = product.gruposConOpciones
+        .filter { com.avoqado.pos.pos.domain.faltaElegir(selectedModifiers, it) }
+        .map { it.name }
     val canAddToCart = missingRequiredGroups.isEmpty()
 
     // D20 (WINDOWS): Esc cierra la ficha; en Cortesía, Precio, Descuentos o Motivo regresa a la ficha, como su flecha. Con una
@@ -602,7 +605,7 @@ private fun MainDetailView(
             HorizontalDivider()
 
             // Modifier groups
-            product.sortedModifierGroups.forEach { group ->
+            product.gruposConOpciones.forEach { group ->
                 ModifierGroupSection(
                     group = group,
                     selectedModifiers = selectedModifiers,

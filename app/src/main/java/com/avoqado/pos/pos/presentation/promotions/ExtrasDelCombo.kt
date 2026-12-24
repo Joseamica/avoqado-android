@@ -6,6 +6,7 @@ import com.avoqado.pos.pos.data.model.ProductModifierGroup
 import com.avoqado.pos.pos.data.model.Promotion
 import com.avoqado.pos.pos.data.model.PromotionOption
 import com.avoqado.pos.pos.data.model.SelectedModifier
+import com.avoqado.pos.pos.domain.faltaElegir
 
 /*
  * Reglas puras de los extras (modificadores) de cada pieza de un combo. Sin Compose: las usa la hoja del combo.
@@ -74,11 +75,8 @@ fun faltantesDelCombo(
         val opcion = opcionElegida(grupoDelCombo.options, selecciones[grupoDelCombo.id]) ?: return@forEach
         val gruposDeExtras = grupos(opcion) ?: return@forEach
         val elegidos = extras[grupoDelCombo.id].orEmpty()
-        gruposDeExtras.filter { it.required }.forEach { g ->
-            val minimo = maxOf(1, g.minSelections ?: 0)
-            if (elegidos.count { it.groupId == g.id } < minimo) {
-                faltantes += "Falta elegir «${g.name}» de ${opcion.productName}."
-            }
+        gruposDeExtras.filter { faltaElegir(elegidos, it) }.forEach { g ->
+            faltantes += "Falta elegir «${g.name}» de ${opcion.productName}."
         }
     }
     return faltantes
