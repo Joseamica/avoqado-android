@@ -579,6 +579,18 @@ class SecureStorage @Inject constructor(
         return false
     }
 
+    /**
+     * El nombre vigente del puesto ([nombreDelPuesto]) en la copia de la sucursal, con las mismas guardas que [guardarPermisosDeLaSesionSi] y
+     * sólo si el puesto sigue siendo [role]. Es un texto: si el disco no lo guarda, se queda el anterior.
+     */
+    @Synchronized
+    fun guardarNombreDelPuestoSi(sello: Long, venueId: String, role: String, nombre: String) {
+        if (generacion != sello || this.venueId != venueId || nombre.isBlank()) return
+        val sucursales = venuesList
+        if (sucursales.none { it.id == venueId && it.role == role && it.roleDisplayName != nombre }) return   // ya está: el sondeo no toca el disco
+        venuesList = sucursales.map { if (it.id == venueId) it.copy(roleDisplayName = nombre) else it }
+    }
+
     /** Ajustes sin secretos por negocio; "null" distingue un 404 de una caché que nunca existió. */
     fun leerAjustesDeTarjetas(venueId: String): String? = plainPrefs.getString("giftCardSettings.$venueId", null)
 

@@ -209,6 +209,7 @@ fun MoreMenuScreen(
     val pinDeGerentePrendido by viewModel.pinDeGerentePrendido.collectAsState()
     // Spec §5: el bloqueo de plan de la merma se le vuelve a preguntar al servidor al abrir «Más».
     LaunchedEffect(Unit) { viewModel.revalidarMerma() }
+    LaunchedEffect(Unit) { viewModel.actualizarPuesto() }
     val mermasPorSubir by viewModel.mermasPorSubir.collectAsState()
     LaunchedEffect(venueName) { viewModel.seguirMermasPorSubir() }
     // Varias cajas (Task 17): «Caja» se vuelve a decidir al cambiar la caja del aparato y al salir de «Caja» (pudo cerrarse ahí la
@@ -1698,6 +1699,9 @@ private fun RolePill(roleLabel: String?) {
     ) {
         Text(
             text = roleLabel ?: "Rol no disponible",
+            // El dueño le pone hasta 50 letras al puesto: con más de las que caben, «…» y el nombre de la persona se sigue viendo.
+            modifier = Modifier.widthIn(max = 160.dp),
+            overflow = TextOverflow.Ellipsis,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.SemiBold,
             color = if (roleLabel != null) {

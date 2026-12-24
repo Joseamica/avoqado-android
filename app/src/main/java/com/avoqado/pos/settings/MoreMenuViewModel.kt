@@ -194,6 +194,11 @@ class MoreMenuViewModel @Inject constructor(
     private val _roleLabel = MutableStateFlow(puestoDeLaSesion())
     val roleLabel: StateFlow<String?> = _roleLabel.asStateFlow()
 
+    /** Al volver a «Más»: el nombre pudo ponerse al día con los ajustes, o entrar otra persona desde la barra (hz:2d212ea6:D3). */
+    fun actualizarPuesto() {
+        _roleLabel.value = puestoDeLaSesion()
+    }
+
     private val _isSwitching = MutableStateFlow(false)
     val isSwitching: StateFlow<Boolean> = _isSwitching.asStateFlow()
 

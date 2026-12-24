@@ -54,6 +54,19 @@ class NombreDelPuestoTest {
         assertNull(s.nombreDelPuesto)
     }
 
+    @Test fun `una caja que no cierra sesion pone al dia el nombre, sin tocar otra sesion, otra sucursal ni otro puesto`() {
+        val s = entrar(listOf(delServidor("centro", "CASHIER", null), delServidor("norte", "CASHIER", "Taquillero")))
+        s.guardarNombreDelPuestoSi(s.generacion - 1, "centro", "CASHIER", "De otra sesion")
+        s.guardarNombreDelPuestoSi(s.generacion, "norte", "CASHIER", "De otra sucursal")
+        s.guardarNombreDelPuestoSi(s.generacion, "centro", "MANAGER", "Coordinadora")
+        s.guardarNombreDelPuestoSi(s.generacion, "centro", "CASHIER", " ")
+        assertNull(s.nombreDelPuesto)
+
+        s.guardarNombreDelPuestoSi(s.generacion, "centro", "CASHIER", "Recepcionista")
+        assertEquals("Recepcionista", s.nombreDelPuesto)
+        assertEquals("Taquillero", s.venuesList.first { it.id == "norte" }.roleDisplayName)
+    }
+
     @Test fun `el checador recibe el nombre del puesto`() {
         fun persona(extra: String) = json.decodeFromString<StaffIdentifyResponse>(
             """{"success":true,"staff":{"id":"s","firstName":"Ana","lastName":"Ruiz","role":"CASHIER"$extra}}""",
