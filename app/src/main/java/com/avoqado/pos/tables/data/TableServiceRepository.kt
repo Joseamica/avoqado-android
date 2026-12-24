@@ -1105,14 +1105,15 @@ class TableServiceRepository @Inject constructor(
         aunqueSalgaDeLaMesa(venueId, orderId, serviceChargeId, com.avoqado.pos.tables.domain.CARGO_EN_CAMINO) { mandarCargo(venueId, orderId, serviceChargeId, visto) }
 
     private suspend fun mandarCargo(venueId: String, orderId: String, serviceChargeId: String, visto: ServiceChargeOption?): Result<Aplicado> {
+        // Antes de leer la cola: mientras se lee, la apertura puede subir y el id dejar de verse local.
+        val eraLocal = esIdLocal(orderId)
+        val quien = tableSession.contextoActual()
         // Como [mandarDescuento]: si ya espera en la cola de esta cuenta, otro toque no crea otro; sin poder leerla no se manda (podría ser el segundo).
         try {
             if (syncOutbox.filasSinResolverDeLaOrden(venueId, setOf(orderId)).any { it.tipo == "APPLY_SERVICE_CHARGE" && it.estado != "REJECTED" && it.cobro?.id == serviceChargeId })
                 return Result.success(Aplicado.AL_SINCRONIZAR)
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { return Result.failure(e) }
         val toque = java.util.UUID.randomUUID().toString()
-        val eraLocal = esIdLocal(orderId)
-        val quien = tableSession.contextoActual()
         val enLinea: Result<Aplicado> = runCatching {
             if (eraLocal) throw PorLaCola()
             detrasDeSuSeparacion(venueId, orderId)
