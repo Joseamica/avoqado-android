@@ -7,10 +7,17 @@
   la ventana mientras guardaba: el cliente se creaba igual y, si fallaba, el motivo no se veía. Mientras guarda ya no se cierra; al terminar se
   cierra como siempre con el cliente elegido, y si falla el motivo sale junto a «Crear» (en una tableta acostada quedaba fuera de la ventana).
   iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Al cobrar una clase desde el Calendario, la venta ya sale a nombre de la clienta (ANDROID y WINDOWS, hz:2c557f40:D1).** Con «Inscribir y cobrar»
+  (o «Cobrar» en «<nombre> ya tiene su lugar») la clase llegaba a la caja con «Agregar cliente» vacío: si nadie la buscaba otra vez, se perdían sus
+  sellos, sus puntos y su descuento. Ahora llega puesta, con su descuento si el puesto puede aplicarlo; si no, sale el aviso de siempre para pedir
+  autorización. También en «Clase pendiente de cobrar» y sin internet. No cambia a la clienta que la venta ya traía, y si se quita la clase, ella
+  también se va, aunque quede otra cosa en el carrito. Si el carrito ya traía una membresía sin cliente, no se pone sola y
+  «Cobrar» sigue preguntando de quién es. Una invitada sin
+  ficha sigue igual. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Al inscribir a mano a alguien en una clase se usa su paquete, y si no tiene se dice (ANDROID y WINDOWS, hz:99e19f75:D3).** Antes se apartaba el
   lugar sin descontar nada y sin avisar. Ahora dice «Se usó 1 clase de «8 clases»: le quedan 4.» o, si su paquete no la cubre, por qué, con «Cobrar» a
   la mano. Pregunta antes de contar dos veces la misma clase, no deja salir mientras inscribe y, si no llega la respuesta, «Intentar otra vez» no
-  repite el lugar ni el descuento. «Usar su paquete» se puede apagar. Necesita el SERVIDOR con hz:99e19f75:D3. iOS: ficha en
+  repite el lugar ni el descuento; si todavía no hay internet, la ventana se queda y lo dice. «Usar su paquete» se puede apagar. Necesita el SERVIDOR con hz:99e19f75:D3. iOS: ficha en
   `docs/proyectos/ios-por-hacer.md`.
 - **Si el servidor falla a medias, la caja ya no pide todo una y otra vez ni parpadea «Sin conexión» (ANDROID y WINDOWS, hz:2ff61ccf:D4).** Con unas
   consultas fallando y otras contestando bien, la conexión se daba por caída y por recuperada varias veces por segundo, y en cada vuelta las

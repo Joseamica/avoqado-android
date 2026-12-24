@@ -1,6 +1,7 @@
 package com.avoqado.pos.reservations.data
 
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.network.EnvioConLlave
 import com.avoqado.pos.reservations.data.model.AddAttendeeRequest
 import io.mockk.every
 import io.mockk.mockk
@@ -73,6 +74,17 @@ class InscribirConLlaveTest {
     @Test fun `sigue sin confirmar - volver a tocar manda la misma llave`() {
         repeat(2) { server.enqueue(corte) }
         assertTrue(inscribir().exceptionOrNull() is InscripcionSinConfirmar)
+        server.enqueue(inscrita)
+        assertTrue(inscribir().isSuccess)
+        assertEquals(1, List(3) { recibida().llave }.toSet().size)
+    }
+
+    /** La ventana «No se pudo confirmar» puede esperar abierta a que vuelva el internet. */
+    @Test fun `sigue sin confirmar - media hora despues sigue siendo la misma inscripcion`() {
+        val altas = ClassSessionApi::class.java.getDeclaredField("altas").apply { isAccessible = true }.get(api) as EnvioConLlave
+        repeat(2) { server.enqueue(corte) }
+        assertTrue(inscribir().exceptionOrNull() is InscripcionSinConfirmar)
+        altas.reloj = { System.nanoTime() + TimeUnit.MINUTES.toNanos(30) }
         server.enqueue(inscrita)
         assertTrue(inscribir().isSuccess)
         assertEquals(1, List(3) { recibida().llave }.toSet().size)
