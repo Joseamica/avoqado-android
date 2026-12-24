@@ -906,6 +906,29 @@ class ReservationDetailViewModelTest {
         coVerify(exactly = 0) { repo.undoNoShow(any(), any()) }
     }
 
+    /** hz:05efe1a4:D3: una reserva sin clase habla de su cita y de créditos; la de una clase, como siempre (las pruebas de alrededor). */
+    @Test
+    fun `una cita pagada con paquete no dice clase, ni en la confirmacion ni en el pendiente`() = runTest(dispatcher) {
+        val cita = karla().copy(classSession = null, product = com.avoqado.pos.reservations.data.model.ProductLite(id = "f", name = "Facial"))
+        val repo = repoCon(cita)
+        coEvery { repo.previewUndoNoShow("r1") } returns Result.success(
+            UndoNoShowPlan(creditToReconsume = 1, pending = listOf("CREDIT_NOT_RECONSUMED")),
+        )
+        coEvery { repo.undoNoShow("r1", null) } returns Result.success(
+            resultado(pending = listOf("CREDIT_NOT_RECONSUMED")).let { it.copy(reservation = it.reservation.copy(classSession = null)) },
+        )
+        val vm = buildVm(repo)
+        advanceUntilIdle()
+        vm.undoNoShow(); advanceUntilIdle()
+
+        val pendiente = listOf("No había crédito que descontar: cóbrala o regálala")
+        assertEquals("Cita: se le vuelve a descontar 1 crédito de su paquete.", vm.undo.ui.value.prompt!!.rows.first())
+        assertEquals(pendiente, vm.undo.ui.value.prompt!!.pending)
+        vm.undo.confirm(); advanceUntilIdle()
+        assertEquals(pendiente, vm.undo.ui.value.done!!.pending)
+        assertEquals(pendiente, vm.state.value.openPendingTexts)
+    }
+
     @Test
     fun `reserva de un pase - el mensaje del pase en vez de la confirmacion`() = runTest(dispatcher) {
         val repo = repoCon(karla())

@@ -151,11 +151,13 @@ class PedidoEnDosImpresorasTest {
 
     @Test
     fun `P1 D7 si la confirmacion se pierde y el pedido se repite hay UN aviso, y se quita al salir completo`() = runTest {
-        coEvery { repo.confirmPrint(any(), any()) } returns false
+        coEvery { repo.confirmPrint(any(), any()) } returns null
         faltaBarra()
         coEvery { repo.reclamarComanda(any(), any()) } returns ReclamoDeImpresion(true, posibleRepetida = true)
         enLinea.imprimirSiToca(pedido(), "dev-1")
         assertEquals(listOf("W-17" to listOf("Barra")), avisos())
+        enLinea.confirmarLoQueYaSalio("dev-1")
+        coVerify(exactly = 2) { repo.confirmPrint(any(), any()) } // las dos de arriba: a medias no cuenta como que ya salió
         apagadas.clear()
         enLinea.imprimirSiToca(pedido(), "dev-1")
         assertTrue(avisos().isEmpty())
@@ -221,6 +223,22 @@ class PedidoEnDosImpresorasTest {
         assertEquals(ResultadoImpresion.NoSalio, enLinea.imprimirSiToca(pedido(), "dev-1"))
         assertTrue(avisos().isEmpty())
         coVerify(exactly = 0) { repo.confirmPrint(any(), any()) }
+    }
+
+    /** hz:a5bfc2b4:D1: salió a medias: el aviso de la impresora que faltó es el de siempre, y lo quita el papel o una persona, no la lista. */
+    @Test
+    fun `P1 el que se adelanto aqui y salio solo en Cocina conserva el aviso de Barra`() = runTest {
+        enLinea.adelantadoAqui(pedido())
+        faltaBarra()
+        enLinea.revisarAdelantados(setOf("p1"))
+        enLinea.revisarAdelantados(emptySet())
+        assertEquals(listOf("W-17" to listOf("Barra")), avisos())
+
+        // No salió en ninguna: el aviso de que no salió nada, que hasta ahora no existía.
+        apagadas += "Cocina"
+        enLinea.adelantadoAqui(pedido("p2", "W-18"))
+        assertEquals(ResultadoImpresion.NoSalio, enLinea.imprimirSiToca(pedido("p2", "W-18"), "dev-1"))
+        assertEquals(listOf("W-17" to listOf("Barra"), "W-18" to emptyList()), avisos())
     }
 
     @Test

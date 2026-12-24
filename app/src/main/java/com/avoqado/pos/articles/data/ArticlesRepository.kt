@@ -1420,39 +1420,50 @@ class ArticlesRepository @Inject constructor(
         }
     }
 
-    // MARK: - Raw Materials Search
+    // MARK: - Insumos
 
-    suspend fun searchRawMaterials(query: String): List<RawMaterial> {
-        val url = baseUrl() ?: return emptyList()
+    /**
+     * Todos los insumos activos del negocio, por nombre: el mismo endpoint del conteo de inventario, que no filtra ni pagina (la
+     * búsqueda la hace la app). Si falla, el `message` ya es lo que se le dice a la persona.
+     */
+    suspend fun fetchRawMaterials(): Result<List<RawMaterial>> {
+        val respaldo = "No se pudieron cargar los insumos. Inténtalo de nuevo."
+        val sello = selloDeEstaCarga()
+        val url = baseUrl() ?: return Result.failure(IllegalStateException(respaldo))
         return try {
-            val encodedQuery = java.net.URLEncoder.encode(query, "UTF-8")
             val request = Request.Builder()
-                .url("$url/inventory/raw-materials?active=true&search=$encodedQuery")
+                .url("$url/inventory/raw-materials")
                 .get()
                 // En primer plano a propósito (Codex r1 de D7): la búsqueda la inicia la persona y, sin `inventory:read`, el
                 // 403 puede abrir el PIN de un gerente que la autorice.
                 .build()
 
             val (code, body) = executeRequest(request)
-            if (code in 200..299 && body.isNotEmpty()) {
-                val list = decodeListEnvelope(body, RawMaterial.serializer())
-                Log.d(TAG, "✅ Found ${list.size} raw materials for query '$query'")
-                list
-            } else {
-                Log.e(TAG, "❌ searchRawMaterials error: HTTP $code")
-                emptyList()
+            when {
+                !sigue(sello) -> Result.failure(IllegalStateException(respaldo))
+                code in 200..299 -> Result.success(json.decodeFromString(InsumosDelNegocio.serializer(), body).rawMaterials)
+                else -> {
+                    Log.e(TAG, "❌ fetchRawMaterials error: HTTP $code")
+                    Result.failure(IllegalStateException(ServerErrorText.fromResponseBody(body, respaldo)))
+                }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            Log.e(TAG, "❌ searchRawMaterials exception: ${e.message}", e)
-            emptyList()
+            Log.e(TAG, "❌ fetchRawMaterials exception: ${e.message}", e)
+            Result.failure(IllegalStateException(motivoDelFallo(e, respaldo), e))
         }
     }
 }
 
+/** Sin valor por defecto a propósito: una respuesta sin la lista es un fallo, no «no hay insumos». */
+@Serializable
+private data class InsumosDelNegocio(val rawMaterials: List<RawMaterial>)
+
 /** El producto del catálogo guardado, en la forma de Artículos (sólo lectura, IVA por producto plan 7). */
 internal fun Product.aArticuloDeLectura() = ArticleProduct(
     id = id, name = name, description = description, type = type, sku = sku, gtin = gtin, price = priceValue,
-    priceType = priceType, active = active, trackInventory = trackInventory, inventoryMethod = inventoryMethod, unit = unit,
+    active = active, trackInventory = trackInventory, inventoryMethod = inventoryMethod, unit = unit,
     categoryId = categoryId, category = category?.let { ArticleCategory(id = it.id, name = it.name, color = it.color) },
     durationMinutes = duration, ivaTratamiento = ivaTratamiento,
     desdeCatalogoGuardado = true, // r2 R2-14: la ficha que se abra de aquí es de sólo lectura

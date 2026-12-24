@@ -56,7 +56,6 @@ import com.avoqado.pos.articles.data.model.ArticleProduct
 import com.avoqado.pos.articles.data.model.IvaEnLectura
 import com.avoqado.pos.articles.data.model.InventoryMethod
 import com.avoqado.pos.articles.data.model.MeasurementUnit
-import com.avoqado.pos.articles.data.model.PriceType
 import com.avoqado.pos.articles.data.model.ProductType
 import com.avoqado.pos.articles.presentation.AccionDeArticulos
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
@@ -80,6 +79,13 @@ internal fun avisoDeImporte(campo: String, texto: String, ejemplo: String = "125
     }
 }
 
+/**
+ * El precio de un producto siempre se pide. Vacío, al crear quedaba en $0 (hz:00e03653:D5) y al editar conservaba el viejo y decía
+ * «¡Producto actualizado!» (hz:00e03653:D1). Un 0 escrito sí pasa.
+ */
+internal fun avisoDePrecio(precio: String): String? =
+    if (precio.isBlank()) "Escribe el precio del producto." else avisoDeImporte("precio", precio)
+
 // MARK: - ProductDetailView
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -100,9 +106,6 @@ fun ProductDetailView(
     var categoryId by remember { mutableStateOf(product?.categoryId) }
     var sku by remember { mutableStateOf(product?.sku ?: "") }
     var gtin by remember { mutableStateOf(product?.gtin ?: "") }
-    var priceType by remember {
-        mutableStateOf(if (product?.priceType == "VARIABLE") PriceType.VARIABLE else PriceType.FIXED)
-    }
     var price by remember { mutableStateOf(product?.price?.toString() ?: "") }
     var cost by remember { mutableStateOf(product?.cost?.toString() ?: "") }
     // r2 R2-14: una ficha abierta desde el catálogo guardado (sin red) queda en lectura toda su vida; se fija al ABRIR.
@@ -141,12 +144,7 @@ fun ProductDetailView(
         val handle: (Boolean) -> Unit = { ok ->
             if (ok) onDismiss() else saveError = viewModel.errorMessage.value ?: "No se pudo guardar. Intenta de nuevo."
         }
-        // Con «Precio variable» el campo está apagado, pero lo escrito se manda igual (y el SERVIDOR lo guarda como fijo): también se revisa.
-        val fijo = priceType == PriceType.FIXED
-        // hz:00e03653:D1: al editar, sin precio no se mandaba nada: conservaba el viejo y decía «¡Producto actualizado!».
-        val avisoDePrecio = if (product != null && fijo && price.isBlank()) "Escribe el precio del producto."
-            else avisoDeImporte("precio", price)?.let { if (fijo) it else "$it\nRegresa a «Precio fijo» para corregirlo." }
-        (avisoDePrecio ?: avisoDeImporte("costo", cost))?.let {
+        (avisoDePrecio(price) ?: avisoDeImporte("costo", cost))?.let {
             saveError = it
             return
         }
@@ -158,7 +156,6 @@ fun ProductDetailView(
                 categoryId = categoryId,
                 sku = sku.ifBlank { null },
                 gtin = gtin.ifBlank { null },
-                priceType = priceType,
                 price = price.toDoubleOrNull(),
                 cost = cost.toDoubleOrNull(),
                 isActive = isActive,
@@ -177,7 +174,6 @@ fun ProductDetailView(
                 categoryId = categoryId,
                 sku = sku.ifBlank { null },
                 gtin = gtin.ifBlank { null },
-                priceType = priceType,
                 price = price.toDoubleOrNull(),
                 cost = cost.toDoubleOrNull(),
                 isActive = isActive,
@@ -290,10 +286,12 @@ fun ProductDetailView(
                         onSelected = { type = it },
                     )
                     Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
-                    // Category dropdown — includes a "Sin categoría" null option
                     CategoryDropdownSelector(
-                        categories = categories,
+                        // Una categoría apagada no viene en la lista: sin la del producto, no habría cómo volver a ella.
+                        categories = (categories + listOfNotNull(product?.category)).distinctBy { it.id },
                         selectedId = categoryId,
+                        // hz:8241b8ca:D10: la categoría es obligatoria en la base; «Sin categoría» sólo vale al crear (el SERVIDOR pone una).
+                        ofrecerSinCategoria = product == null,
                         onSelected = { categoryId = it },
                     )
                 }
@@ -353,20 +351,11 @@ fun ProductDetailView(
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     )
                     Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
-                    DropdownSelector(
-                        label = "Tipo de precio",
-                        options = PriceType.entries,
-                        selected = priceType,
-                        display = { if (it == PriceType.FIXED) "Precio fijo" else "Precio variable" },
-                        onSelected = { priceType = it },
-                    )
-                    Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
                     OutlinedTextField(
                         value = price,
                         onValueChange = { price = it },
                         label = { Text("Precio") },
                         prefix = { Text("$") },
-                        enabled = priceType == PriceType.FIXED,
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -696,6 +685,7 @@ private fun <T> DropdownSelector(
 private fun CategoryDropdownSelector(
     categories: List<com.avoqado.pos.articles.data.model.ArticleCategory>,
     selectedId: String?,
+    ofrecerSinCategoria: Boolean,
     onSelected: (String?) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -720,20 +710,21 @@ private fun CategoryDropdownSelector(
             expanded = expanded,
             onDismissRequest = { expanded = false },
         ) {
-            // "Sin categoría" option (null)
-            DropdownMenuItem(
-                text = {
-                    Text(
-                        text = "Sin categoría",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                },
-                onClick = {
-                    onSelected(null)
-                    expanded = false
-                },
-                contentPadding = ExposedDropdownMenuDefaults.ItemContentPadding,
-            )
+            if (ofrecerSinCategoria) {
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = "Sin categoría",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    },
+                    onClick = {
+                        onSelected(null)
+                        expanded = false
+                    },
+                    contentPadding = ExposedDropdownMenuDefaults.ItemContentPadding,
+                )
+            }
             categories.forEach { category ->
                 DropdownMenuItem(
                     text = {

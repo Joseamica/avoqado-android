@@ -158,4 +158,12 @@ class AtrasCierraPanelesDeCobrarTest {
         assertTrue("BackHandler" in panel)
         assertTrue("if (showCreateCustomer) showCreateCustomer = false else cerrarClientes()" in panel)
     }
+
+    /** hz:94a235df:D8: el carrito de teléfono es opaco; el detalle de un renglón se tiene que componer después para verse. */
+    @Test fun `el detalle de un renglon se dibuja encima del carrito del telefono`() {
+        val pantalla = File("src/main/java/com/avoqado/pos/pos/presentation/checkout/CheckoutScreen.kt").readText()
+        val carrito = pantalla.indexOf("        IPhoneCartSheet(\n")
+        val detalle = pantalla.indexOf("        CartItemDetailPanel(\n")
+        assertTrue(carrito > 0 && detalle > carrito)
+    }
 }
