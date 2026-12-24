@@ -3,6 +3,8 @@
 ## [Unreleased]
 
 ### Fixed
+- **En Gratis y Pro, «Inventario › Traslados» ya sólo enseña el aviso del plan (ANDROID y WINDOWS, hz:1e91f553:D5).** Encima se abría «No se
+  pudo completar» con un texto en inglés. Sin el plan, la pantalla ya no pide la lista al SERVIDOR; con el plan sigue igual.
 - **Al cobrar una clase desde el Calendario, la venta ya sale a nombre de la clienta (ANDROID y WINDOWS, hz:2c557f40:D1).** Con «Inscribir y cobrar»
   (o «Cobrar» en «<nombre> ya tiene su lugar») la clase llegaba a la caja con «Agregar cliente» vacío: si nadie la buscaba otra vez, se perdían sus
   sellos, sus puntos y su descuento. Ahora llega puesta, con su descuento si el puesto puede aplicarlo; si no, sale el aviso de siempre para pedir
