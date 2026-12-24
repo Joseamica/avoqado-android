@@ -6569,6 +6569,7 @@ class PagoMixtoViewModelTest {
             apertura = "persona-2")
         runCurrent()
         vm.abrirPropinaDesdeElCobro()
+        runCurrent()
         assertEquals(70_000, vm.currentTipPercentageBaseCents())
         val cliente = pantallaDelCliente.content.value as CustomerContent.Tip
         assertEquals(cliente.options.map { tipCentsForPercent(70_000, it.percent) }, cliente.options.map { it.tipCents })
