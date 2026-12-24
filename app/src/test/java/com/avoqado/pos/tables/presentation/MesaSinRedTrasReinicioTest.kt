@@ -616,6 +616,7 @@ class MesaSinRedTrasReinicioTest {
     }
 
     @Test fun `D2 el MESERO pone el 10 por ciento sin red y Pagar cobra la cuenta con su servicio`() = runTest {
+        every { storage.venuePermissions } returns listOf("orders:update")
         val subject = vm()
         try {
             ronda(subject, 10000)
@@ -631,6 +632,7 @@ class MesaSinRedTrasReinicioTest {
     }
 
     @Test fun `D2 la ronda que se manda despues tambien paga servicio, y se ve sin tocar nada`() = runTest {
+        every { storage.venuePermissions } returns listOf("orders:update")
         val subject = vm()
         try {
             ronda(subject, 10000); conCobros(subject, "diez"); ronda(subject, 5000)
@@ -641,6 +643,7 @@ class MesaSinRedTrasReinicioTest {
     }
 
     @Test fun `D2 tras reiniciar la app la mesa sigue con su cobro, aunque el catalogo ya no se pueda leer`() = runTest {
+        every { storage.venuePermissions } returns listOf("orders:update")
         val a = vm()
         ronda(a, 10000); conCobros(a, "descorche")
         val b = reiniciar(a)
@@ -652,21 +655,23 @@ class MesaSinRedTrasReinicioTest {
         } finally { b.viewModelScope.cancel() }
     }
 
-    @Test fun `D2 con un abono el resto cobra lo que falta y su ticket no enseña los productos, aunque el abono valga lo que el cobro`() = runTest {
-        for (abono in listOf(4000, 1000)) {
-            cola.clear()
-            val subject = vm()
-            try {
-                ronda(subject, 10000); conCobros(subject, "diez")
-                val enCola = subject.queued.value.map { it.item }
-                cola += FilaDeLaOrden("abono", "PAY_CASH", "PENDING", abono, seq = 9)
-                assertTrue(subject.preparePagar())
-                val viva = session.current()!!
-                assertEquals(11000 - abono, viva.totalCents)
-                assertEquals(10000, enCola.sumOf { it.grossPrice })
-                assertEquals(emptyList<Any>(), renglonesDelPapelSinRed(viva, enCola, viva.totalCents))
-            } finally { subject.viewModelScope.cancel() }
-        }
+    @Test fun `D2 con un abono el resto cobra lo que falta y su ticket no enseña los productos`() = runTest { cobraElRestoTrasUnAbono(4000) }
+
+    @Test fun `D2 un abono que vale lo mismo que el cobro tampoco enseña los productos sin su servicio`() = runTest { cobraElRestoTrasUnAbono(1000) }
+
+    private suspend fun TestScope.cobraElRestoTrasUnAbono(abono: Int) {
+        every { storage.venuePermissions } returns listOf("orders:update")
+        val subject = vm()
+        try {
+            ronda(subject, 10000); conCobros(subject, "diez")
+            val enCola = subject.queued.value.map { it.item }
+            cola += FilaDeLaOrden("abono", "PAY_CASH", "PENDING", abono, seq = 9)
+            assertTrue(subject.preparePagar())
+            val viva = session.current()!!
+            assertEquals(11000 - abono, viva.totalCents)
+            assertEquals(10000, enCola.sumOf { it.grossPrice })
+            assertEquals(emptyList<Any>(), renglonesDelPapelSinRed(viva, enCola, viva.totalCents))
+        } finally { subject.viewModelScope.cancel() }
     }
 
     @Test fun `D2 sin permiso y con el PIN de gerente apagado no lo pone, porque se cobraria antes de que el SERVIDOR lo rechace`() = runTest {
@@ -699,8 +704,13 @@ class MesaSinRedTrasReinicioTest {
         try {
             ronda(subject, 10000); conCobros(subject, "diez", "descorche")
             assertEquals(26000, subject.saldoDeMesa.totalCents)
-            coEvery { outbox.quitarCargoSinMandar(any(), any()) } answers { cola.removeAll { it.id == secondArg<String>() } }
+            var marca: String? = null
+            coEvery { outbox.quitarCargoSinMandar(any(), any()) } answers {
+                marca = subject.botonEnCurso.value
+                cola.removeAll { it.id == secondArg<String>() }
+            }
             subject.quitarCobroPorSincronizar("descorche"); advanceUntilIdle()
+            assertEquals("con ella la ventana dice «Quitando…»", "${QUITAR_POR_SINCRONIZAR}descorche:local-1", marca)
             assertEquals(11000, subject.saldoDeMesa.totalCents)
             assertEquals(listOf(servicio), subject.cobrosPorSincronizar)
 
@@ -715,7 +725,8 @@ class MesaSinRedTrasReinicioTest {
         every { storage.venuePermissions } returns listOf("orders:update")
         val subject = vm()
         try {
-            ronda(subject, 10000); conCobros(subject, "diez"); cobrado(4000)
+            ronda(subject, 10000); conCobros(subject, "diez")
+            cola += FilaDeLaOrden("abono", "PAY_CASH", "PENDING", 4000, seq = 9)
             subject.quitarCobroPorSincronizar("diez"); advanceUntilIdle()
             coVerify(exactly = 0) { outbox.quitarCargoSinMandar(any(), any()) }
             assertEquals("No se pudo quitar el cobro", subject.actionMessage.value)
