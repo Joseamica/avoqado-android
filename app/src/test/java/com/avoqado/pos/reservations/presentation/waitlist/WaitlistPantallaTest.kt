@@ -219,6 +219,7 @@ class WaitlistPantallaTest {
     private fun buscarClienteGuardado() {
         rule.onNode(hasText("Agregar a la lista de espera") and hasClickAction()).performClick()
         rule.onNode(isToggleable()).performClick()
+        rule.mainClock.advanceTimeBy(600) // el primer medio segundo no elige a nadie (hz:99e19f75:D12)
     }
 
     @Test

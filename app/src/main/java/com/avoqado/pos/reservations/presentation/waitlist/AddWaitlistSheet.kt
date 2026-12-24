@@ -188,7 +188,13 @@ fun AddWaitlistSheet(
             } else {
                 SearchPillField(
                     query = query,
-                    onQueryChange = { query = it; buscador.buscarEnSelector(it) },
+                    onQueryChange = {
+                        // Quien busca a otra persona ya no quiere a la de antes: esta hoja no dice a quién tiene elegida (hz:99e19f75:D12, r2 #2).
+                        customerId = null
+                        customerName = null
+                        query = it
+                        buscador.buscarEnSelector(it)
+                    },
                     placeholder = "Buscar cliente",
                     enabled = !agregando,
                 )
@@ -196,7 +202,7 @@ fun AddWaitlistSheet(
                 // hz:99e19f75:D12: lo escrito lo busca el SERVIDOR en todo el negocio; `customers` son sólo los 50 más nuevos.
                 val encontrados by buscador.customers.collectAsStateWithLifecycle()
                 val filtered = if (query.isBlank()) customers.take(20) else encontrados
-                val sePuedeElegir = sePuedeElegir(buscador, query, filtered)
+                val sePuedeElegir = sePuedeElegir(buscador, filtered)
                 Column(
                     modifier = Modifier
                         .heightIn(max = 180.dp)

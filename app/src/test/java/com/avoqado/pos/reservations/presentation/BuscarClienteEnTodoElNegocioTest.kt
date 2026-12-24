@@ -9,6 +9,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -200,6 +202,23 @@ class BuscarClienteEnTodoElNegocioTest {
         return vm
     }
 
+    private val altas = mutableListOf<AddToWaitlistRequest>()
+
+    private fun abrirListaDeEspera() {
+        val vm = WaitlistViewModel(
+            repository = mockk(relaxed = true) {
+                every { changes } returns MutableSharedFlow()
+                coEvery { fetchEntries(any()) } returns Result.success(emptyList())
+                coEvery { addEntry(capture(altas)) } returns Result.failure(IllegalStateException("aqui acaba la prueba"))
+            },
+            customersRepository = clientes,
+            secureStorage = zona,
+        )
+        pintar { WaitlistScreen(onClose = {}, onPromote = {}, viewModel = vm) }
+        compose.onNode(hasText("Agregar a la lista de espera") and hasClickAction()).tocar()
+        compose.onNode(isToggleable()).tocar() // «Invitado» apagado = cliente registrado
+    }
+
     @Test
     fun `clase - escribir el nombre de alguien fuera de los 50 mas nuevos lo encuentra y lo inscribe`() {
         abrirAgregarAsistente()
@@ -228,19 +247,7 @@ class BuscarClienteEnTodoElNegocioTest {
 
     @Test
     fun `lista de espera - escribir el nombre de alguien fuera de los 50 mas nuevos lo encuentra y lo agrega`() {
-        val altas = mutableListOf<AddToWaitlistRequest>()
-        val vm = WaitlistViewModel(
-            repository = mockk(relaxed = true) {
-                every { changes } returns MutableSharedFlow()
-                coEvery { fetchEntries(any()) } returns Result.success(emptyList())
-                coEvery { addEntry(capture(altas)) } returns Result.failure(IllegalStateException("aqui acaba la prueba"))
-            },
-            customersRepository = clientes,
-            secureStorage = zona,
-        )
-        pintar { WaitlistScreen(onClose = {}, onPromote = {}, viewModel = vm) }
-        compose.onNode(hasText("Agregar a la lista de espera") and hasClickAction()).tocar()
-        compose.onNode(isToggleable()).tocar() // «Invitado» apagado = cliente registrado
+        abrirListaDeEspera()
         compose.onAllNodes(hasSetTextAction())[0].performTextReplacement("Zulema")
         pasar(300)
         assertEquals(listOf("Zulema"), busquedas.map { it.first })
@@ -276,7 +283,7 @@ class BuscarClienteEnTodoElNegocioTest {
 
     /** Los renglones solos, sin la hoja: a una ventana encima no le llega aquí un toque de verdad (con [tocar] se salta el dedo). */
     @Test
-    fun `clase - con el dedo ya puesto, soltar no inscribe a quien se metio en ese renglon`() {
+    fun `clase - con el dedo ya puesto, soltar es de la persona que se toco, no de quien se metio en su renglon`() {
         var visibles by mutableStateOf(listOf(zulema))
         val tocados = mutableListOf<String>()
         pintar { Column { RenglonesParaInscribir(visibles, onInscribir = { tocados += it.id }, onInscribirYCobrar = null) } }
@@ -294,7 +301,24 @@ class BuscarClienteEnTodoElNegocioTest {
         compose.waitForIdle()
         raiz.performTouchInput { up() }
         compose.waitForIdle()
-        assertEquals("ese lugar ya es de Zulma", listOf("c55"), tocados)
+        assertEquals("se toco a Zulema; ese lugar ya es de Zulma (c62)", listOf("c55", "c55"), tocados)
+    }
+
+    /** r2 #1: la hoja crece al vaciarse el texto y el segundo toque cae en el botón de un renglón. */
+    @Test
+    fun `clase - borrar con doble toque en la X no inscribe a nadie`() {
+        abrirAgregarAsistente()
+        escribir("Zulema")
+        pasar(300)
+        contestar(0, encontro())
+        dejarLeer()
+        buscador().performTextClearance()
+        compose.waitForIdle()
+        compose.onAllNodesWithContentDescription("Solo inscribir").onFirst().tocar()
+        assertEquals(emptyList<String>(), inscritos.map { it.customerId })
+        dejarLeer()
+        compose.onAllNodesWithContentDescription("Solo inscribir").onFirst().tocar()
+        assertEquals("ya se pudo leer", listOf("c1"), inscritos.map { it.customerId })
     }
 
     @Test
@@ -308,6 +332,26 @@ class BuscarClienteEnTodoElNegocioTest {
         dejarLeer()
         compose.onNode(hasText("Zulma") and hasClickAction() and !hasSetTextAction()).tocar()
         assertEquals("c62", vm.draft.value.customerId)
+    }
+
+    /** r2 #2: esa hoja no dice a quién tiene elegida, así que buscar a otra persona suelta a la de antes. */
+    @Test
+    fun `lista de espera - buscar a otra persona suelta a la elegida, y un toque ignorado no agrega a la de antes`() {
+        abrirListaDeEspera()
+        dejarLeer()
+        compose.onNode(hasText("Nombre1") and hasClickAction()).tocar()
+        val agregar = compose.onNode(hasText("Agregar") and hasClickAction())
+        agregar.assertIsEnabled()
+        buscarAZulemaConZulmaEnCamino()
+        agregar.assertIsNotEnabled()
+        dejarLeer()
+        contestar(0, encontro(zulma, zulema))
+        compose.onNode(hasText("Zulma") and hasClickAction() and !hasSetTextAction()).tocar()
+        agregar.assertIsNotEnabled()
+        dejarLeer()
+        compose.onNode(hasText("Zulma") and hasClickAction() and !hasSetTextAction()).tocar()
+        agregar.tocar()
+        assertEquals(listOf("c62"), altas.map { it.customerId })
     }
 
     @Test

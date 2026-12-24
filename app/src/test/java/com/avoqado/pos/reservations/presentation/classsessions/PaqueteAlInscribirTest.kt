@@ -112,7 +112,11 @@ class PaqueteAlInscribirTest {
 
     @After fun soltar() { PantallaDelPos.guardandoAlta.value = false }
 
-    private fun abrirHoja() = compose.onNodeWithText("Agregar asistente").tocar()
+    private fun abrirHoja() {
+        compose.onNodeWithText("Agregar asistente").tocar()
+        compose.mainClock.advanceTimeBy(600) // el primer medio segundo no elige a nadie (hz:99e19f75:D12)
+        compose.waitForIdle()
+    }
     private fun soloInscribir() = compose.onNodeWithContentDescription("Solo inscribir").tocar()
     private fun inscribirYCobrar() = compose.onNodeWithContentDescription("Inscribir y cobrar").tocar()
     private fun seLee(texto: String) = compose.onNodeWithText(texto).assertExists()

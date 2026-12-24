@@ -57,15 +57,15 @@ internal fun BarraDeCargaDeClientes(cargando: Boolean, modifier: Modifier = Modi
 
 /**
  * hz:99e19f75:D12 (auditoría r1 #1): lo buscado se acomoda solo cuando contesta el SERVIDOR (entra arriba alguien más nuevo, sale o se quita un
- * aviso) y el toque que ya iba en camino caía en otra persona: en una clase la inscribía sin preguntar. Falso el primer medio segundo desde que
- * cambian los [visibles] o sus avisos. Sin [texto] la lista no se mueve sola: siempre se puede.
+ * aviso) y el toque que ya iba en camino caía en otra persona: en una clase la inscribía sin preguntar y descontaba su paquete. Falso el primer
+ * medio segundo desde que cambian los [visibles] o sus avisos. También sin texto (r2 #1): al borrarlo con la ✕ salen los de siempre bajo el
+ * segundo toque de un doble toque.
  */
 @Composable
-internal fun sePuedeElegir(buscador: CustomersViewModel, texto: String, visibles: List<Customer>): Boolean {
+internal fun sePuedeElegir(buscador: CustomersViewModel, visibles: List<Customer>): Boolean {
     val avisoDeGuardados by buscador.avisoDeGuardados.collectAsState()
     val avisoDeMas by buscador.avisoDeMasResultados.collectAsState()
-    val quieta = yaSePudoLeer(Triple(visibles.map { it.id }, avisoDeGuardados, avisoDeMas))
-    return texto.isBlank() || quieta
+    return yaSePudoLeer(Triple(visibles.map { it.id }, avisoDeGuardados, avisoDeMas))
 }
 
 /**

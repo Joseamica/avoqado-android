@@ -485,7 +485,7 @@ private fun AddAttendeeSheet(
     if (partySize > available) partySize = available
     // hz:99e19f75:D12: lo escrito lo busca el SERVIDOR en todo el negocio; `customers` son sólo los 50 más nuevos.
     val filtered = if (query.isBlank()) customers.take(8) else encontrados
-    val sePuedeElegir = sePuedeElegir(buscador, query, filtered)
+    val sePuedeElegir = sePuedeElegir(buscador, filtered)
 
     // El teclado no tapa esta hoja: Material3 le fija ADJUST_NOTHING
     // a su ventana, asi que el ajuste va en el contenido. Se desliza: con el teclado abierto en una tablet acostada, el buscador quedaba atrás.

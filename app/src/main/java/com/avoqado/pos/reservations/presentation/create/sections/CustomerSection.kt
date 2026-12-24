@@ -83,7 +83,7 @@ fun CustomerSection(
     val filtered = if (query.isBlank()) customers else encontrados
     // «Crear cliente» con el texto escrito: quien se acaba de crear entra a `customers` y tiene que salir también en lo buscado.
     LaunchedEffect(customers) { buscador.buscarEnSelector(query) }
-    val sePuedeElegir = sePuedeElegir(buscador, query, filtered)
+    val sePuedeElegir = sePuedeElegir(buscador, filtered)
 
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         item("search") {
