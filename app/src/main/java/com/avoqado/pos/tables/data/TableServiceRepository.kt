@@ -1423,11 +1423,11 @@ class TableServiceRepository @Inject constructor(
      * La barra de abajo cierra la mesa con el SERVIDOR colgado («atrás» no deja): el envío termina igual y, si falla, queda en la cola; al
      * volver, otro toque no manda otro mientras el primero siga en el aire. Descuentos y, desde hz:dcc82294:D4, cobros por servicio.
      */
-    private suspend fun aunqueSalgaDeLaMesa(venueId: String, orderId: String, id: String, enCamino: String, mandar: suspend () -> Result<Aplicado>): Result<Aplicado> {
+    private suspend fun aunqueSalgaDeLaMesa(venueId: String, orderId: String, id: String, enCamino: String, envio: suspend () -> Result<Aplicado>): Result<Aplicado> {
         val gesto = Triple(venueId, orderId, id)
         if (!enElAire.add(gesto)) return Result.failure(IllegalStateException(enCamino))
         return try {
-            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { mandar() }
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { envio() }
         } finally { enElAire.remove(gesto) }
     }
 
