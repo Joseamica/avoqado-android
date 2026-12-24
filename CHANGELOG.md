@@ -13,6 +13,10 @@
   pantallas y las colas pedían lo suyo otra vez (medido: 70 peticiones en unos 7 segundos). Ahora, recién vuelta la conexión, un error del
   servidor no la da por caída hasta que pasan 10 segundos; ahí se comprueba y lo guardado se vuelve a mandar. Si nadie contesta, «Sin conexión»
   sale al momento, como antes. iOS: le toca lo mismo, va después.
+- **Dejar de esperar una consulta ya no pone a la caja en «Sin conexión» (ANDROID y WINDOWS, hz:2ff61ccf:D6).** Al volver a teclear en «Buscar
+  folio o nombre» de Por pagar, cambiar o quitar un premio mientras decía «Calculando el premio…» o salir de tarjetas de regalo a media consulta,
+  la app cancelaba lo que ya no necesitaba y lo tomaba como que el servidor no contestaba: salía «Sin conexión» un momento y las pantallas pedían
+  todo otra vez. No movía dinero. Si de verdad nadie contesta, el aviso sale al momento, como antes. iOS: no aplica (ya distingue las dos cosas).
 - **Mesas: al dividir la cuenta, el porcentaje de propina de cada persona sale de lo que ella paga (ANDROID y WINDOWS, hz:2ff61ccf:D3).** En una
   mesa de $115 en «Partes iguales» entre 2, a la segunda persona el 10 % le salía $11.50, el de toda la mesa; ahora son $5.75, y la hoja dice
   «Porcentajes sobre $57.50». Una sola persona que paga en dos formas sigue viendo el de toda la cuenta. iOS: ficha en
