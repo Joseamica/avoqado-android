@@ -3,6 +3,9 @@
 ## [Unreleased]
 
 ### Fixed
+- **Más › Caja ya no se congela con miles de movimientos ni dice «Efectivo esperado $0.00» mientras carga (ANDROID y WINDOWS, hz:14c40593:D16).** Se
+  dibujaban todos los movimientos de golpe, y la caja salía antes de saber cuánto debía haber. Ahora sólo se dibujan los que caben en la pantalla, y
+  hasta tener la caja completa dice «Cargando la caja…». Los importes y el orden son los mismos. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Mesas: si el internet vuelve con el cobro abierto, primero sube la última ronda y luego se cobra (ANDROID y WINDOWS, hz:14c40593:D11).** La
   caja le preguntaba al servidor cuánto falta antes de mandarle la ronda guardada, y cobraba la cuenta sin ella. Ahora espera hasta 5 segundos; si
   no sube, dice «Esta mesa tiene cambios sin sincronizar: cóbrala cuando se sincronicen.» con «Reintentar», y si el servidor no la aceptó, manda con
