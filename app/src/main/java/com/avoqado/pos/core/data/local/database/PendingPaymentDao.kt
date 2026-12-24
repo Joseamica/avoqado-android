@@ -21,6 +21,9 @@ interface PendingPaymentDao {
     suspend fun soltarVentaSinRedSqlQ16(venueId: String, id: String): Int
     suspend fun soltarVentaSinRedQ16(venueId: String, id: String): Int =
         com.avoqado.pos.core.data.sync.AdmisionDePrecioQ16.write(venueId) { soltarVentaSinRedSqlQ16(venueId,id) }
+    /** hz:2218efb2:D3: los cobros de una cuenta que siguen aquí (por subir o rechazados), de todas las sucursales. */
+    @Query(COBROS_DE_CUENTA_SIN_SUBIR_SQL)
+    suspend fun cobrosDeCuentaSinSubir(): List<PendingPaymentEntity>
     @Query(COBRO_A_LA_CUENTA_DEL_SERVIDOR_SQL)
     suspend fun pasarALaCuentaDelServidorSql(venueId: String, id: String, deAqui: String, delServidor: String): Int
     /** hz:2218efb2:D3. 0 = la fila ya cambió (o va en vuelo): no se toca. */
@@ -455,6 +458,10 @@ const val Q16_RECOVER_ORDER_SQL = """UPDATE pending_payments SET orderId=:recove
 const val Q16_RELEASE_SALE_SQL = """UPDATE pending_payments SET q15Reason=NULL,q15DetectedAt=NULL
  WHERE id=:id AND venueId=:venueId AND orderId IS NULL
  AND syncStatus='PENDING' AND q15Reason='PRICE_PROOF_PENDING' AND q15CaptureJson IS NOT NULL"""
+
+/** Ver [PendingPaymentDao.cobrosDeCuentaSinSubir]. */
+const val COBROS_DE_CUENTA_SIN_SUBIR_SQL = "SELECT * FROM pending_payments WHERE paymentType='ORDER' AND syncStatus IN ('PENDING','FAILED') " +
+    "AND orderId IS NOT NULL AND q15CaptureJson IS NOT NULL"
 
 /**
  * hz:2218efb2:D3: el cobro de una mesa abierta sin internet cambia el id de este aparato por el que el SERVIDOR le dio a su cuenta, y pierde la

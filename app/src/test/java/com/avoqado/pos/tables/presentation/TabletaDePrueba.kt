@@ -330,7 +330,8 @@ internal class TabletaDePrueba {
         every { impresion.getCurrentConfig() } returns PrintConfig()
         return TableOrderViewModel(repo, sesion, impresion, mockk(relaxed = true), mockk(relaxed = true), storage, cola, catalogo,
             red, mockk(relaxed = true), cocina, mockk(relaxed = true), draftStore = borradores, cobrosLocales = cobrosLocales,
-            efectivoEnColaDeCobros = colaDeCobros, avisosDeCambio = cambios, preparacion = tiempos).also { pantallas += it }
+            efectivoEnColaDeCobros = colaDeCobros, avisosDeCambio = cambios, preparacion = tiempos)
+            .also { it.discoParaFusionar = kotlin.coroutines.EmptyCoroutineContext; pantallas += it }
     }
 
     /** El plano de las mesas, sobre la misma sesión, cola y repositorio. */

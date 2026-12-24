@@ -186,6 +186,7 @@ class ApartadosDelEfectivoRoomTest {
             assertEquals(0, pasar(fila.id), fila.id)
             assertEquals(fila, dao.findForVenue(VENUE, fila.id))
         }
+        assertEquals(suelta.map { it.id }.toSet() + otro.id, dao.cobrosDeCuentaSinSubir().map { it.id }.toSet(), "los que la cola revisa")
         dao.insert(cobro("ajeno"))
         assertEquals(0, pasar("ajeno", venue = "otra-sucursal")); assertEquals(0, pasar("ajeno", deAqui = "otra-cuenta"))
         assertEquals("local", dao.findForVenue(VENUE, "ajeno")?.orderId)

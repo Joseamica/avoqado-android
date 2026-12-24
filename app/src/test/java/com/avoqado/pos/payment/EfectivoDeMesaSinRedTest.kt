@@ -192,7 +192,6 @@ class EfectivoDeMesaSinRedTest {
 
     @Test fun `P1 Reintentar manda el efectivo rechazado en vez de volver a retenerlo`() = con { servidor ->
         val rechazado = efectivo(estado = "FAILED", motivo = null).copy(lastError = "Error 404"); disk.insertCaptured(rechazado)
-        coEvery { disk.dao.getFailedPayments() } answers { disk.query("SELECT * FROM pending_payments WHERE syncStatus='FAILED'").map(disk::decode) }
         coEvery { disk.dao.syncStatusOf(any()) } answers { disk.row(firstArg())["syncStatus"] as String }
         coEvery { disk.dao.retryFailed(any()) } answers {
             disk.sql("UPDATE pending_payments SET syncStatus='PENDING',lastError=NULL WHERE id=:id AND syncStatus='FAILED' AND q15Reason IS NULL",

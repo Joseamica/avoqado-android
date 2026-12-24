@@ -1016,9 +1016,9 @@ class PaymentSyncService @Inject constructor(
      */
     private suspend fun pasarCobrosDeMesaASuCuenta() {
         try {
-            for (cobro in dao.getPendingPayments(Int.MAX_VALUE) + dao.getFailedPayments()) {
+            for (cobro in dao.cobrosDeCuentaSinSubir()) {
                 val deAqui = cobro.orderId?.takeIf { it.isNotBlank() } ?: continue
-                if (cobro.paymentType != "ORDER" || !ConciliacionDelCobro.esDeCuentaQueYaExistia(cobro) ||
+                if (!ConciliacionDelCobro.esDeCuentaQueYaExistia(cobro) ||
                     ConciliacionDelCobro.leerCaptura(cobro.q15CaptureJson, cobro.venueId, cobro.id)?.orderId != deAqui) continue
                 try {
                     val delServidor = syncOutbox.aliasDurableQ16(cobro.venueId, deAqui) ?: continue

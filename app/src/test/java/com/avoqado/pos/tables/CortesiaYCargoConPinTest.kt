@@ -276,7 +276,7 @@ private class CuentaDelMesero {
             productsRepository = mockk(relaxed = true), connectivityMonitor = red, timeEntryRepository = mockk(relaxed = true),
             comandaDispatcher = mockk(relaxed = true), comandasPendientesStore = mockk(relaxed = true),
             efectivoEnColaDeCobros = cobros, ajustes = ajustes, coordinador = coordinador,
-        ).also { it.loadCheck(); it.loadServiceCharges() }
+        ).also { it.discoParaFusionar = kotlin.coroutines.EmptyCoroutineContext; it.loadCheck(); it.loadServiceCharges() }
     }
 }
 

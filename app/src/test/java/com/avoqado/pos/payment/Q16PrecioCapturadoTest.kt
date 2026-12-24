@@ -70,6 +70,9 @@ class Q16PrecioCapturadoTest {
                 sql(Q16_RECOVER_ORDER_SQL,mapOf("venueId" to firstArg<String>(),"id" to secondArg<String>(),"originalOrderId" to arg<String?>(2),"recoveredOrderId" to arg<String>(3)))
             }
             coEvery { dao.soltarVentaSinRedQ16(any(),any()) } answers { sql(Q16_RELEASE_SALE_SQL,mapOf("venueId" to firstArg<String>(),"id" to secondArg<String>())) }
+            coEvery { dao.cobrosDeCuentaSinSubir() } answers {
+                query(com.avoqado.pos.core.data.local.database.COBROS_DE_CUENTA_SIN_SUBIR_SQL).map(::decode)
+            }
             coEvery { dao.pasarALaCuentaDelServidor(any(),any(),any(),any()) } answers {
                 sql(com.avoqado.pos.core.data.local.database.COBRO_A_LA_CUENTA_DEL_SERVIDOR_SQL,mapOf("venueId" to firstArg<String>(),"id" to secondArg<String>(),
                     "deAqui" to arg<String>(2),"delServidor" to arg<String>(3)))

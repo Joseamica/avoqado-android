@@ -817,7 +817,8 @@ class TableOrderViewModel @Inject constructor(
             val ids = idsEnLaCola(s, foto?.detalle)
             val filas = syncOutbox.filasDeLaOrdenDesde(vId, ids, foto?.seq ?: Long.MAX_VALUE)
             // Sólo aquí se excluye la cola de mesas: su efectivo ya lo cuenta la fórmula (acuerdo (b): el saldo de regalo no).
-            val fueraDeLaCola = cobroEnOtraCola(vId, ids)
+            // hz:2218efb2:D3: también con el id con que esta tablet abrió la mesa, que tras reiniciar sólo está en disco.
+            val fueraDeLaCola = cobroEnOtraCola(vId, ids + snapshot.originalOrderIdsQ16.orEmpty())
             saldoDeMesaDelServidor(foto, snapshot.rounds.mapValues { (_, lines) -> lines.map { it.item } }, filas, recuperandoBorrador > 0,
                 snapshot.tomadaAqui, snapshot.cachedCheck, fueraDeLaCola)
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { SaldoSinRed.EnGris(SALDO_NO_RECUPERADO) }
