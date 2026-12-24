@@ -4435,6 +4435,7 @@ class PagoMixtoViewModelTest {
 
     // Auditoría r2 #5: ese camino terminaba antes de esperar a la cola y se quedaba en «Reintentar».
     @Test fun `D11 con una tarjeta aprobada sin confirmar, el cobro también sigue solo en cuanto sube la ronda`() = runTest {
+        simularDiscoDePreparacion()
         var porSubir = 1
         coEvery { colaDeMesas.trabajoSinResolverDeLaOrden("venue-1", setOf("orden-1")) } answers { enLaCola("ADD_ITEMS", porSubir) }
         val solicitud = "solicitud-aprobada"
