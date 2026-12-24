@@ -607,6 +607,20 @@ class TableOrderViewModel @Inject constructor(
     }
 
     /**
+     * hz:14c40593:D14: con dinero de la cuenta sin subir, lo que el SERVIDOR rechaza en una cuenta con un pago no se manda ni se encola:
+     * todavía no lo conoce y lo aceptaría encima de lo ya cobrado. `true` = se frenó y ya se dijo: [siNo] (quien eligió el motivo no debe creer
+     * que se hizo) y por qué, que se queda en la cuenta hasta que suba. Sólo mira dinero: ni estar sin internet ni una ronda por subir lo frenan.
+     */
+    private suspend fun frenaElDineroSinSubir(vId: String, s: TableSession.Active, siNo: String): Boolean {
+        val aviso = avisoDeDineroSinSubir(vId, s) ?: return false
+        if (bloqueoDeSaldo(vId, s, revisarSaldo = false) == null) { // en otra cuenta no se dice nada
+            showError(siNo, hint = aviso)
+            mostrarAvisoDeColas(vId, s, aviso)
+        }
+        return true
+    }
+
+    /**
      * hz:b7db38c8:D2: los ids con que la COLA nombra lo de esta cuenta: los suyos y los de las cuentas que se juntaron en ella, las haya
      * unido esta tablet u otra caja. Una ronda que el SERVIDOR rechazó de la cuenta unida falta en ésta: sin ellos, «Pagar» la cobraba sin
      * esos productos y sin avisar. Sólo para PREGUNTARLE a la cola, nunca para cerrar ni promover la sesión.
@@ -2378,6 +2392,7 @@ class TableOrderViewModel @Inject constructor(
         bloqueoDeSaldo(vId, session)?.let { showBlockedReason(it); return }
         if (!requireOnline("la cortesía de un producto enviado")) return
         viewModelScope.launch {
+            if (frenaElDineroSinSubir(vId, session, "No se pudo dar de cortesía")) return@launch
             mutarCuenta(vId, session) { mutar { repository.compItem(vId, session.orderId, itemId, reason)  }}.fold(
                 onSuccess = {
                     showMessage("Producto de cortesía — $reason")
@@ -2400,6 +2415,7 @@ class TableOrderViewModel @Inject constructor(
         bloqueoDeSaldo(vId, session)?.let { showBlockedReason(it); return }
         if (!requireOnline("cancelar un producto enviado")) return
         viewModelScope.launch {
+            if (frenaElDineroSinSubir(vId, session, "No se pudo cancelar el producto")) return@launch
             mutarCuenta(vId, session) { mutar { repository.voidItem(vId, session.orderId, itemId, reason) } }.fold(
                 onSuccess = { version ->
                     // La versión que devolvió el SERVIDOR: sin ella, el siguiente Enviar daría 409 hasta releer la cuenta.
@@ -2536,12 +2552,7 @@ class TableOrderViewModel @Inject constructor(
             return cuentaSinPendientes(vId, session, AvisosDePendientes(sinRed, TextosDeMesaConPin.CAMBIOS_SIN_SUBIR,
                 conCobro = CUENTA_SE_ACTUALIZA, TextosDeMesaConPin.EFECTIVO_POR_REVISAR))
         }
-        // hz:14c40593:D14: con un efectivo de la cuenta sin subir no sale ni se encola: el SERVIDOR todavía no lo sabe y la aceptaría encima
-        // de lo ya cobrado. Sólo mira dinero: ni estar sin internet ni una ronda por subir la frenan. Se quita solo cuando sube.
-        suspend fun mandarSinPin() {
-            val aviso = avisoDeDineroSinSubir(vId, session) ?: return sinPin()
-            if (sigueAqui()) mostrarAvisoDeColas(vId, session, aviso)
-        }
+        suspend fun mandarSinPin() { if (!frenaElDineroSinSubir(vId, session, siNo)) sinPin() }
 
         if (!libre) {
             if (!nadaPendiente()) return

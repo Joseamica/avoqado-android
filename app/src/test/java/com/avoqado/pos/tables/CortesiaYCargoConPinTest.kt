@@ -32,6 +32,8 @@ import com.avoqado.pos.tables.data.ServiceChargesResponse
 import com.avoqado.pos.tables.data.SimpleSuccessResponse
 import com.avoqado.pos.tables.data.TableServiceRepository
 import com.avoqado.pos.tables.data.TableSession
+import com.avoqado.pos.tables.data.VoidItemRequest
+import com.avoqado.pos.tables.data.VoidItemResponse
 import com.avoqado.pos.tables.data.coloresDeMesaEnMemoria
 import com.avoqado.pos.tables.domain.NO_SE_PUDO_CONFIRMAR
 import com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR
@@ -84,11 +86,19 @@ private val DESCORCHE = ServiceChargeOption("descorche", "Descorche", "FIXED_AMO
 
 /** Los dos botones de la cuenta que piden un gerente, con lo que él lee y lo que sale, sobre [LEIDA]. */
 private enum class Boton(val tocar: TableOrderViewModel.() -> Unit, val permiso: String, val llave: String, val contexto: String,
-    val conPin: String, val sinPin: String, val hecho: String, val enCola: String) {
+    val conPin: String, val sinPin: String, val hecho: String, val siNo: String, val enCola: String) {
     CORTESIA({ compWholeCheck("Queja") }, "orders:comp", "cuenta:cortesia:$CUENTA:3:45000", "Dar de cortesía la cuenta: $450.00",
-        "cortesía «Queja» v3 45000", "cortesía «Queja»", "Cuenta de cortesía — Queja", "COMP_ORDER"),
+        "cortesía «Queja» v3 45000", "cortesía «Queja»", "Cuenta de cortesía — Queja",
+        "No se pudo dar la cortesía", "COMP_ORDER"),
     COBRO({ applyServiceCharge("servicio") }, "orders:update", "cuenta:cargo:$CUENTA:servicio:5625",
-        "Poner «Servicio» de 12.5 % a la cuenta: $56.25", "cobro servicio 5625", "cobro servicio", "Cobro por servicio aplicado", "APPLY_SERVICE_CHARGE"),
+        "Poner «Servicio» de 12.5 % a la cuenta: $56.25", "cobro servicio 5625", "cobro servicio", "Cobro por servicio aplicado",
+        "No se pudo aplicar el cobro", "APPLY_SERVICE_CHARGE"),
+}
+
+/** Los dos de UN producto ya enviado: sólo en línea, y su PIN lo pide el SERVIDOR. */
+private enum class BotonDeProducto(val tocar: TableOrderViewModel.() -> Unit, val sale: String, val hecho: String, val siNo: String) {
+    CORTESIA({ compSentItem("r1", "Queja") }, "cortesía de r1 «Queja»", "Producto de cortesía — Queja", "No se pudo dar de cortesía"),
+    CANCELAR({ voidSentItem("r1", "Queja") }, "cancelar r1 «Queja»", "Producto cancelado — Queja", "No se pudo cancelar el producto"),
 }
 
 private data class Teclado(val permiso: String, val llave: String?, val contexto: String?)
@@ -151,6 +161,10 @@ private class CuentaDelMesero {
             if (c.autorizacion == null) sinPin += "cobro ${c.serviceChargeId}${en(secondArg())}"
             else conPin += "cobro ${c.serviceChargeId} ${c.hastaCentavos} ${c.autorizacion}${en(secondArg())}"
             contesta()
+        }
+        coEvery { compOrderItem(VENUE, CUENTA, any(), any()) } coAnswers { sinPin += "cortesía de ${thirdArg<String>()} «${arg<CompItemRequest>(3).reason}»"; contesta() }
+        coEvery { voidOrderItem(VENUE, CUENTA, any(), any()) } coAnswers {
+            sinPin += "cancelar ${thirdArg<String>()} «${arg<VoidItemRequest>(3).reason}»"; contesta(); VoidItemResponse()
         }
         coEvery { applyOrderCoupon(VENUE, CUENTA, any()) } coAnswers { cupones += "cupón"; SimpleSuccessResponse() }
     }
@@ -613,7 +627,9 @@ class CortesiaYCargoConPinTest {
                 toca(boton)
                 assertEquals(donde, emptyList<Any>(), m.sinPin + m.enCola + m.conPin + m.teclados)
                 assertEquals(donde, texto, vm.blockedNotice.value)
-                assertNull("$donde: no dice que quedó", vm.actionMessage.value)
+                assertEquals("$donde: el motivo ya elegido no quedó", boton.siNo, vm.actionMessage.value)
+                assertTrue(donde, vm.actionIsError.value)
+                assertEquals("$donde: el porqué también sale sobre la hoja abierta", texto, vm.actionHint.value)
                 assertNull("$donde: el botón queda libre", vm.botonEnCurso.value)
             }
     }
@@ -666,6 +682,50 @@ class CortesiaYCargoConPinTest {
             toca(boton)
             assertEquals("$boton, $quien, $cual, sin internet", listOf(boton.enCola), m.enCola)
             assertEquals("$boton, $quien, $cual, sin internet", SE_APLICARA_AL_SINCRONIZAR, vm.actionMessage.value)
+        }
+    }
+
+    /** No pasan por el PIN de esta pantalla: si hace falta, lo pide el SERVIDOR cuando ya salieron. */
+    @Test fun `cortesía o cancelar UN producto con dinero de la cuenta sin subir - no sale, y dice por qué`() {
+        val conDinero = listOf(
+            MESA_COBRO_SIN_SINCRONIZAR to caso("en la cola de mesas") { filas = listOf(fila("PAY_CASH")) },
+            MESA_COBRO_SIN_SINCRONIZAR to caso("en la de cobros") { efectivo = EfectivoDelPedido.EN_COLA },
+            MESA_COBRO_SIN_SINCRONIZAR to caso("con la llave de cuando se abrió") { guardadoCon = "cuenta-local"; filas = listOf(fila("PAY_CASH")) },
+            MESA_COBRO_POR_REVISAR to caso("por revisar") { filas = listOf(fila("PAY_CASH", STATUS_REJECTED)) },
+            MESA_COBROS_SIN_LEER to caso("cola ilegible") { filas = null })
+        for (boton in BotonDeProducto.entries) for ((texto, caso) in conDinero) for (yaPintado in listOf(false, true))
+            conLaCuenta(antes = { if (!yaPintado) caso.second(this) }) {
+                val donde = "$boton, ${caso.first}, ya pintado $yaPintado"
+                if (yaPintado) caso.second(m)
+                boton.tocar(vm)
+                advanceUntilIdle()
+                assertEquals(donde, emptyList<Any>(), m.sinPin + m.enCola)
+                assertEquals(donde, texto, vm.blockedNotice.value)
+                assertEquals(donde, boton.siNo, vm.actionMessage.value)
+                assertTrue(donde, vm.actionIsError.value)
+                assertEquals("$donde: el porqué también sale sobre la hoja abierta", texto, vm.actionHint.value)
+                // Ya subió (o ya se pudo leer): el mismo toque sale.
+                m.filas = emptyList()
+                m.efectivo = EfectivoDelPedido.NINGUNO
+                boton.tocar(vm)
+                advanceUntilIdle()
+                assertEquals(donde, listOf(boton.sale), m.sinPin)
+                assertEquals(donde, boton.hecho, vm.actionMessage.value)
+            }
+    }
+
+    @Test fun `cortesía o cancelar UN producto con una ronda por subir, o sin internet - como siempre`() {
+        for (boton in BotonDeProducto.entries) conLaCuenta(antes = { filas = listOf(fila("ADD_ITEMS")) }) {
+            boton.tocar(vm)
+            advanceUntilIdle()
+            assertEquals(listOf(boton.sale), m.sinPin)
+            assertEquals(boton.hecho, vm.actionMessage.value)
+            m.conRed.value = false
+            m.filas = listOf(fila("PAY_CASH"))
+            boton.tocar(vm)
+            advanceUntilIdle()
+            assertEquals("sin internet no sale ni se encola", listOf(boton.sale), m.sinPin + m.enCola)
+            assertTrue("$boton", vm.mensajeSinRed.value.orEmpty().startsWith("Sin conexión — "))
         }
     }
 
