@@ -1200,7 +1200,8 @@ internal fun Transaction.toReceiptData(
         com.avoqado.pos.printing.data.model.ComboPrintLines.receipt(items.map { item ->
             val combo = item.orderPromotionId?.let { id -> item.promotionName?.let { com.avoqado.pos.printing.data.model.ComboPrintLines.Tag(id, it) } }
             combo to ReceiptItem(
-                name = item.productName.ifEmpty { "Producto" },
+                // hz:14c40593:D19: con su importe, porque el cobro lo incluye (la app lo devuelve aparte), pero dicho.
+                name = item.productName.ifEmpty { "Producto" } + if (item.retirado == true) " ($RETIRADO_POR_LA_APP)" else "",
                 quantity = item.quantity,
                 unitPrice = cents(item.unitPrice),
                 // D41 «C»: con la cortesía sumada, lo que el SERVIDOR dice que pinta el renglón (la de Mesas a su bruto); si no, su total.
@@ -1296,13 +1297,28 @@ internal fun Transaction.renglonesDelTotal(): List<Pair<String, String>> {
 internal fun Transaction.precioEnElDetalle(item: TransactionItem): String =
     if (cortesiaDelTicket != null && papelDelDetalle() != null) formatMoney(item.totalEnElTicket ?: item.amount) else item.formattedTotal
 
-/** Cobrada en $0 con productos que sí valen: se regaló completa. Devolver sólo la propina también viene en $0, y eso no regaló nada. */
-internal val Transaction.regaladaCompleta: Boolean get() = amount == 0.0 && tipAmount >= 0 && items.any { it.amount > 0 }
+/** Como lo dice el DASHBOARD en el detalle del mismo pedido (hz:fe3173c2:D4). */
+internal const val RETIRADO_POR_LA_APP = "Retirado por la app"
 
-/** ¿Se regaló? En Mostrador, la venta entera quedó en $0. En Mesas el producto se guarda en $0 y el SERVIDOR dice aparte cuánto valía. */
+/**
+ * Cobrada en $0 porque se regaló completa. Devolver sólo la propina también viene en $0, y eso no regaló nada. Con [TransactionItem.regalado]
+ * (hz:14c40593:D21) manda el SERVIDOR: una venta en $0 por puntos o por un descuento del 100 % no es cortesía. Sin él, como antes.
+ */
+internal val Transaction.regaladaCompleta: Boolean
+    get() = amount == 0.0 && tipAmount >= 0 &&
+        if (items.any { it.regalado != null }) {
+            items.any { it.regalado == true } && items.all { it.regalado == true || it.amount == 0.0 }
+        } else {
+            items.any { it.amount > 0 }
+        }
+
+/**
+ * ¿Se regaló? Lo dice el SERVIDOR ([TransactionItem.regalado]). Con uno viejo se deduce: en Mostrador, la venta entera quedó en $0; en Mesas
+ * el producto se guarda en $0 y aparte viene cuánto valía.
+ */
 internal fun Transaction.esCortesia(item: TransactionItem): Boolean =
-    (regaladaCompleta && item.amount > 0) ||
-        (cortesiaDelTicket != null && (item.totalEnElTicket ?: 0.0) > item.amount && papelDelDetalle() != null)
+    item.regalado ?: ((regaladaCompleta && item.amount > 0) ||
+        (cortesiaDelTicket != null && (item.totalEnElTicket ?: 0.0) > item.amount && papelDelDetalle() != null))
 
 private const val CUSTOMER_ASSIGNMENT_OFFLINE = "Necesitas conexión para asignar un cliente a esta venta"
 private const val CUSTOMER_ASSIGNMENT_PENDING = "No se pudo confirmar la asignación. Revisa la conexión y reintenta."

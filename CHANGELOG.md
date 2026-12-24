@@ -3,6 +3,10 @@
 ## [Unreleased]
 
 ### Fixed
+- **Ventas: el producto que la app de reparto retiró y el que se regaló ya se distinguen (ANDROID y WINDOWS, hz:14c40593:D19, D21).** Lo retirado de
+  un pedido de app sale tachado con «Retirado por la app», también en el ticket reimpreso. Lo regalado en Mostrador, en la terminal o dentro de un
+  combo dice «Cortesía», como lo de Mesas; una venta en $0 por puntos o por un descuento del 100 % ya no lo dice. Los importes no cambian. Necesita
+  el SERVIDOR nuevo; con uno viejo se ve como antes. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Ventas: el detalle de una venta enseña su descuento y su cargo por servicio (ANDROID y WINDOWS, hz:14c40593:D15).** Decía «Subtotal» y
   «Total» con lo cobrado, y los productos no sumaban. Ahora salen «Subtotal», cada descuento con su nombre, «Cargo por servicio», «IVA agregado» y
   «Propina», como en el ticket. Una parte de una cuenta, una devolución o un desglose que no sume el «Total» se ven como antes. iOS: ficha en

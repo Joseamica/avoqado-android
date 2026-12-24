@@ -394,6 +394,10 @@ data class TransactionItem(
     val isCortesia: Boolean? = null,
     /** Kilos de lo vendido por peso (SERVIDOR aditivo). */
     val weightQuantity: Double? = null,
+    /** hz:14c40593:D21 (SERVIDOR aditivo): ¿se regaló? Sólo para la pantalla. Ausente = SERVIDOR viejo: se deduce como antes. */
+    val regalado: Boolean? = null,
+    /** hz:14c40593:D19 (SERVIDOR aditivo): la app de reparto lo retiró de un pedido ya pagado. Ausente en lo demás. */
+    val retirado: Boolean? = null,
     val notExchangeableReason: String? = null,
     val restockable: Boolean? = null,
     val currentListPriceCents: Long? = null,

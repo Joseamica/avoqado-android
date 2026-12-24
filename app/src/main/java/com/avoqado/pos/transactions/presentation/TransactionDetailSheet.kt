@@ -32,6 +32,7 @@ import com.avoqado.pos.designsystem.components.AvoqadoPhoneInput
 import com.avoqado.pos.designsystem.components.AvoqadoPillTextField
 import com.avoqado.pos.designsystem.components.AvoqadoSuccessToast
 import com.avoqado.pos.designsystem.theme.Warning
+import com.avoqado.pos.core.util.formatMoney
 import com.avoqado.pos.transactions.data.model.TonoDelAviso
 import com.avoqado.pos.designsystem.components.CircleBackButton
 import com.avoqado.pos.designsystem.components.Countries
@@ -812,7 +813,9 @@ private fun ItemsSection(transaction: Transaction) {
                 )
             }
             suyos.forEach { item ->
-                val isItemComped = transaction.esCortesia(item)
+                // Lo que la app de reparto retiró (hz:14c40593:D19) se ve tachado y dicho, como en el DASHBOARD.
+                val retirado = item.retirado == true
+                val isItemComped = !retirado && transaction.esCortesia(item)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -843,6 +846,8 @@ private fun ItemsSection(transaction: Transaction) {
                                 text = item.productName,
                                 fontSize = metrics.bodySize,
                                 color = MaterialTheme.colorScheme.onSurface,
+                                // Un nombre largo no saca «Cortesía» del renglón.
+                                modifier = Modifier.weight(1f, fill = false),
                             )
                             if (isItemComped) {
                                 Text(
@@ -856,6 +861,13 @@ private fun ItemsSection(transaction: Transaction) {
                                 )
                             }
                         }
+                        if (retirado) {
+                            Text(
+                                text = RETIRADO_POR_LA_APP,
+                                fontSize = metrics.smallSize,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                         if (item.modifiers.isNotEmpty()) {
                             Text(
                                 text = juntarExtrasRepetidos(item.modifiers.mapNotNull { it.name }.filter { it.isNotBlank() }).joinToString(", "),
@@ -866,14 +878,18 @@ private fun ItemsSection(transaction: Transaction) {
                     }
 
                     // Price
+                    val precio = transaction.precioEnElDetalle(item)
                     if (isItemComped) {
                         Column(horizontalAlignment = Alignment.End) {
-                            Text(
-                                text = transaction.precioEnElDetalle(item),
-                                fontSize = metrics.smallSize,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textDecoration = TextDecoration.LineThrough,
-                            )
+                            // La pieza de combo regalada, o una mesa sin desglose, llega en $0.00: no hay precio que tachar.
+                            if (precio != formatMoney(0.0)) {
+                                Text(
+                                    text = precio,
+                                    fontSize = metrics.smallSize,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textDecoration = TextDecoration.LineThrough,
+                                )
+                            }
                             Text(
                                 text = "$0.00",
                                 fontSize = metrics.bodySize,
@@ -883,9 +899,10 @@ private fun ItemsSection(transaction: Transaction) {
                         }
                     } else {
                         Text(
-                            text = transaction.precioEnElDetalle(item),
+                            text = precio,
                             fontSize = metrics.bodySize,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            color = if (retirado) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                            textDecoration = TextDecoration.LineThrough.takeIf { retirado },
                         )
                     }
                 }
