@@ -283,6 +283,16 @@ class CobroDeMesaAlGirarTest {
         }
     }
 
+    /** hz:14c40593:D14: con el id de cuando se abrió la pantalla el SERVIDOR contestaba 404, y la mesa no se habría cerrado. */
+    @Test
+    fun `«Regresar el saldo y cancelar» usa la cuenta de AHORA, no la de cuando se abrió la pantalla`() {
+        val codigo = sinComentarios(leerFuente(PANTALLA)).replace(Regex("""\s+"""), " ")
+        for (llamada in listOf("DialogoDeRegresoDeSaldo(active.alDia(activa).orderId, ", "viewModel.regresoDeSaldoConfirmado(active.alDia(activa).orderId)"))
+            assertEquals(llamada, 1, Regex.fromLiteral(llamada).findAll(codigo).count())
+        assertFalse("la foto conserva el id local de una cuenta que ya subió: que nada lo mande",
+            Regex("""\(active\.orderId\b""").containsMatchIn(codigo))
+    }
+
     private companion object {
         const val PANTALLA = "app/src/main/java/com/avoqado/pos/tables/presentation/TableOrderScreen.kt"
         const val FLUJO = "app/src/main/java/com/avoqado/pos/payment/presentation/PaymentFlowScreen.kt"

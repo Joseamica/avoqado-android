@@ -711,6 +711,19 @@ class MesaSinRedTrasReinicioTest {
         } finally { subject.viewModelScope.cancel() }
     }
 
+    @Test fun `D2 con un efectivo sin subir ya no se quita (hz 14c40593 D14) - el cliente ya pago con el servicio puesto`() = runTest {
+        every { storage.venuePermissions } returns listOf("orders:update")
+        val subject = vm()
+        try {
+            ronda(subject, 10000); conCobros(subject, "diez"); cobrado(4000)
+            subject.quitarCobroPorSincronizar("diez"); advanceUntilIdle()
+            coVerify(exactly = 0) { outbox.quitarCargoSinMandar(any(), any()) }
+            assertEquals("No se pudo quitar el cobro", subject.actionMessage.value)
+            assertEquals(MESA_COBRO_SIN_SINCRONIZAR, subject.actionHint.value)
+            assertTrue(subject.preparePagar()); assertEquals(7000, session.current()!!.totalCents)
+        } finally { subject.viewModelScope.cancel() }
+    }
+
     @Test fun `D2 la lista guardada sale mientras el SERVIDOR no contesta, y sin ella no dice que no hay cobros`() = runTest {
         val subject = vm()
         try {

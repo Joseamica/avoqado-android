@@ -27,12 +27,14 @@ import com.avoqado.pos.core.domain.textoDePlan
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.core.util.formatMoneyFromCents
 import com.avoqado.pos.designsystem.components.AvoqadoSuccessToast
+import com.avoqado.pos.giftcards.data.CobrosLocalesDeLaCuenta
 import com.avoqado.pos.orders.data.model.OrderDetail
 import com.avoqado.pos.orders.data.model.OrderDetailItem
 import com.avoqado.pos.tables.data.TableServiceRepository
 import com.avoqado.pos.tables.data.restanteCents
 import com.avoqado.pos.tables.presentation.RenglonEnviadoDialog
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -59,6 +61,8 @@ internal object TextosDeCancelarProducto {
     const val LISTO = "Producto cancelado"
     const val SIN_RED = "Sin conexión: para cancelar un producto necesitas internet"
     const val CON_ABONO = "Esta cuenta ya tiene un pago hecho en caja: para cancelar un producto, primero devuelve ese pago."
+    /** hz:14c40593:D14: en efectivo sin internet, o con la terminal sin contestar. */
+    const val COBRO_SIN_SUBIR = "Esta cuenta tiene un cobro de esta caja sin subir o por revisar: cancela el producto cuando se resuelva."
     /** No «se canceló»: lo pudo quitar otra caja, o este mismo toque (Codex r1 #5). */
     const val YA_NO_ESTA = "Ese producto ya no está en la cuenta."
     const val YA_SE_COBRO = "Esta cuenta ya se cobró. El producto no se canceló."
@@ -93,6 +97,7 @@ class CancelarProductoViewModel @Inject constructor(
     private val storage: SecureStorage,
     private val planes: PlanManager,
     private val red: ConnectivityMonitor,
+    private val cobrosLocales: CobrosLocalesDeLaCuenta,
 ) : ViewModel() {
     /**
      * La ventana abierta. [version]: la de la cuenta que se tenía a la vista. [terminado]: ya no hay nada que repetir, sólo cerrar y ver la cuenta.
@@ -147,6 +152,9 @@ class CancelarProductoViewModel @Inject constructor(
         val enviando = antes.copy(enviando = true, aviso = null)
         _estado.value = enviando
         viewModelScope.launch {
+            // hz:14c40593:D14: ese cobro el SERVIDOR todavía no lo conoce, y quitaría el producto de una cuenta ya cobrada. Sin poder leerlo, tampoco.
+            val sinSubir = try { cobrosLocales.hayPendiente(venue, antes.orderId) } catch (e: CancellationException) { throw e } catch (_: Exception) { true }
+            if (sinSubir) { _estado.compareAndSet(enviando, antes.copy(aviso = TextosDeCancelarProducto.COBRO_SIN_SUBIR)); return@launch }
             val respuesta = conTope { repository.voidItem(venue, antes.orderId, antes.itemId, motivo, antes.version) }
             val error = respuesta.exceptionOrNull()
             val leida = if (error == null) null else withTimeoutOrNull(TOPE_DE_LA_RELECTURA_MS) { repository.cuentaEnSegundoPlano(venue, antes.orderId) }

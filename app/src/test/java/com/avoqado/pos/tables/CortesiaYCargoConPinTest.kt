@@ -21,17 +21,32 @@ import com.avoqado.pos.payment.data.EfectivoDelPedido
 import com.avoqado.pos.pos.data.CUPON_SIN_RED_AL_VALIDAR
 import com.avoqado.pos.printing.routing.PrintConfig
 import com.avoqado.pos.printing.routing.PrintConfigRepository
+import com.avoqado.pos.tables.data.AddItemsResponse
+import com.avoqado.pos.tables.data.AppliedOrderDiscount
+import com.avoqado.pos.tables.data.AppliedServiceCharge
+import com.avoqado.pos.tables.data.ApplyManualOrderDiscountRequest
+import com.avoqado.pos.tables.data.ApplyOrderDiscountRequest
 import com.avoqado.pos.tables.data.ApplyServiceChargeRequest
+import com.avoqado.pos.tables.data.AssignOrderRequest
 import com.avoqado.pos.tables.data.CompItemRequest
+import com.avoqado.pos.tables.data.MoveOrderRequest
 import com.avoqado.pos.tables.data.OpenCheckSummary
 import com.avoqado.pos.tables.data.OrderDetail
 import com.avoqado.pos.tables.data.OrderDetailItem
 import com.avoqado.pos.tables.data.OrderDetailResponse
+import com.avoqado.pos.tables.data.OrderDetailsRequest
+import com.avoqado.pos.tables.data.OrderDetailsResponse
+import com.avoqado.pos.tables.data.RedeemPointsData
+import com.avoqado.pos.tables.data.RedeemPointsRequest
+import com.avoqado.pos.tables.data.RedeemPointsResponse
 import com.avoqado.pos.tables.data.ServiceChargeOption
 import com.avoqado.pos.tables.data.ServiceChargesResponse
 import com.avoqado.pos.tables.data.SimpleSuccessResponse
 import com.avoqado.pos.tables.data.TableServiceRepository
 import com.avoqado.pos.tables.data.TableSession
+import com.avoqado.pos.tables.data.UpdatedOrder
+import com.avoqado.pos.tables.data.VoidItemRequest
+import com.avoqado.pos.tables.data.VoidItemResponse
 import com.avoqado.pos.tables.data.coloresDeMesaEnMemoria
 import com.avoqado.pos.tables.domain.NO_SE_PUDO_CONFIRMAR
 import com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR
@@ -42,6 +57,9 @@ import com.avoqado.pos.tables.presentation.CUENTA_SE_ACTUALIZA
 import com.avoqado.pos.tables.presentation.CUPON_CON_CAMBIOS_POR_SUBIR
 import com.avoqado.pos.tables.presentation.CUPON_CON_COBRO_ABIERTO
 import com.avoqado.pos.tables.presentation.CUPON_CON_EFECTIVO_POR_REVISAR
+import com.avoqado.pos.tables.presentation.MESA_COBROS_SIN_LEER
+import com.avoqado.pos.tables.presentation.MESA_COBRO_POR_REVISAR
+import com.avoqado.pos.tables.presentation.MESA_COBRO_SIN_SINCRONIZAR
 import com.avoqado.pos.tables.presentation.TableOrderViewModel
 import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
 import io.mockk.coEvery
@@ -81,11 +99,44 @@ private val DESCORCHE = ServiceChargeOption("descorche", "Descorche", "FIXED_AMO
 
 /** Los dos botones de la cuenta que piden un gerente, con lo que él lee y lo que sale, sobre [LEIDA]. */
 private enum class Boton(val tocar: TableOrderViewModel.() -> Unit, val permiso: String, val llave: String, val contexto: String,
-    val conPin: String, val sinPin: String, val hecho: String, val enCola: String) {
+    val conPin: String, val sinPin: String, val hecho: String, val siNo: String, val enCola: String) {
     CORTESIA({ compWholeCheck("Queja") }, "orders:comp", "cuenta:cortesia:$CUENTA:3:45000", "Dar de cortesía la cuenta: $450.00",
-        "cortesía «Queja» v3 45000", "cortesía «Queja»", "Cuenta de cortesía — Queja", "COMP_ORDER"),
+        "cortesía «Queja» v3 45000", "cortesía «Queja»", "Cuenta de cortesía — Queja",
+        "No se pudo dar la cortesía", "COMP_ORDER"),
     COBRO({ applyServiceCharge("servicio") }, "orders:update", "cuenta:cargo:$CUENTA:servicio:5625",
-        "Poner «Servicio» de 12.5 % a la cuenta: $56.25", "cobro servicio 5625", "cobro servicio", "Cobro por servicio aplicado", "APPLY_SERVICE_CHARGE"),
+        "Poner «Servicio» de 12.5 % a la cuenta: $56.25", "cobro servicio 5625", "cobro servicio", "Cobro por servicio aplicado",
+        "No se pudo aplicar el cobro", "APPLY_SERVICE_CHARGE"),
+}
+
+/** [LEIDA] con lo que hace falta para tocar [Cambio] y [ConPago]. */
+private val CON_TODO = LEIDA.copy(customerId = "clienta", covers = 2, serviceChargeAmount = 56.25,
+    serviceCharges = listOf(AppliedServiceCharge("cargo-1", "servicio", "Servicio", 56.25, isAutomatic = true)),
+    discounts = listOf(AppliedOrderDiscount("rebaja-1", "Vecinos", 10.0)))
+
+/**
+ * Lo demás que mueve el dinero de la cuenta y el SERVIDOR rechaza si ya tiene un pago; al cambiar los comensales, le pone o le quita el cobro
+ * por servicio que va solo si no lo conoce. Su PIN, si hace falta, lo pide él. [enCola]: con qué se guarda sin internet; null = sólo en línea.
+ */
+private enum class Cambio(val tocar: TableOrderViewModel.() -> Unit, val sale: String, val hecho: String, val siNo: String, val enCola: String? = null) {
+    CORTESIA_DE_UNO({ compSentItem("r1", "Queja") }, "cortesía de r1 «Queja»", "Producto de cortesía — Queja", "No se pudo dar de cortesía"),
+    CANCELAR_UNO({ voidSentItem("r1", "Queja") }, "cancelar r1 «Queja»", "Producto cancelado — Queja", "No se pudo cancelar el producto"),
+    QUITAR_COBRO({ removeServiceCharge("cargo-1") }, "quitar cobro cargo-1", "Cobro por servicio quitado", "No se pudo quitar el cobro"),
+    QUITAR_DESCUENTO({ removeDiscount("rebaja-1") }, "quitar descuento rebaja-1", "Descuento quitado", "No se pudo quitar el descuento"),
+    COMENSALES({ updateDetails(covers = 4) }, "comensales 4", "Cuenta actualizada", "No se pudo actualizar la cuenta", "UPDATE_DETAILS"),
+    DESCUENTO({ applyDiscount("diez") }, "descuento diez", "Descuento aplicado", "No se pudo aplicar el descuento", "APPLY_DISCOUNT"),
+    DESCUENTO_MANUAL({ applyManualDiscount("PERCENTAGE", 10.0, "") }, "descuento manual 10.0", "Descuento aplicado", "No se pudo aplicar el descuento",
+        "APPLY_DISCOUNT"),
+    PUNTOS({ redeemPoints(100, 10.0) }, "canje de 100 puntos", "Recompensa aplicada — 100 puntos por $10.00", "No se pudo canjear los puntos"),
+}
+
+/** Lo que el SERVIDOR sí acepta en una cuenta con un pago: pasa aunque ese pago siga en esta tablet. */
+private enum class ConPago(val tocar: TableOrderViewModel.() -> Unit, val sale: String) {
+    NOMBRE({ updateDetails(name = "Ana", covers = 2) }, "nombre Ana, comensales 2"),
+    NOTAS({ updateDetails(notes = "Sin prisa") }, "notas Sin prisa"),
+    TIPO({ updateDetails(orderType = "TAKEOUT") }, "tipo TAKEOUT"),
+    CLIENTA({ updateDetails(customerId = "otra") }, "clienta otra"),
+    MOVER({ moveTable("mesa-7") { _, _ -> } }, "mover a mesa-7"),
+    ASIGNAR({ assignWaiter("juan", "Juan") }, "asignar a juan"),
 }
 
 private data class Teclado(val permiso: String, val llave: String?, val contexto: String?)
@@ -111,6 +162,10 @@ private class CuentaDelMesero {
     /** Lo que esta tablet tiene por subir de la cuenta, en sus dos colas. `null` = no se pudo leer. */
     var filas: List<FilaDeLaOrden>? = emptyList()
     var efectivo: EfectivoDelPedido? = EfectivoDelPedido.NINGUNO
+    /** La llave con que esta tablet guardó las dos cosas: sólo aparecen si se pregunta por ella. */
+    var guardadoCon = CUENTA
+    /** Lo que tarda el disco en contestar por la cola de mesas. */
+    var alLeerLaCola: suspend () -> Unit = {}
 
     val teclados = mutableListOf<Teclado>()
     var gerente: suspend () -> Boolean = { true }
@@ -147,6 +202,29 @@ private class CuentaDelMesero {
             else conPin += "cobro ${c.serviceChargeId} ${c.hastaCentavos} ${c.autorizacion}${en(secondArg())}"
             contesta()
         }
+        coEvery { compOrderItem(VENUE, CUENTA, any(), any()) } coAnswers { sinPin += "cortesía de ${thirdArg<String>()} «${arg<CompItemRequest>(3).reason}»"; contesta() }
+        coEvery { voidOrderItem(VENUE, CUENTA, any(), any()) } coAnswers {
+            sinPin += "cancelar ${thirdArg<String>()} «${arg<VoidItemRequest>(3).reason}»"; contesta(); VoidItemResponse()
+        }
+        coEvery { removeServiceCharge(VENUE, CUENTA, any()) } coAnswers { sinPin += "quitar cobro ${thirdArg<String>()}"; contesta() }
+        coEvery { updateOrderDetails(VENUE, CUENTA, any()) } coAnswers {
+            val d = thirdArg<OrderDetailsRequest>()
+            sinPin += listOfNotNull(d.name?.let { "nombre $it" }, d.notes?.let { "notas $it" }, d.covers?.let { "comensales $it" },
+                d.orderType?.let { "tipo $it" }, d.customerId?.let { "clienta $it" }).joinToString()
+            contesta(); OrderDetailsResponse()
+        }
+        coEvery { applyOrderDiscount(VENUE, CUENTA, any()) } coAnswers { sinPin += "descuento ${thirdArg<ApplyOrderDiscountRequest>().discountId}"; contesta() }
+        coEvery { applyManualOrderDiscount(VENUE, CUENTA, any()) } coAnswers {
+            sinPin += "descuento manual ${thirdArg<ApplyManualOrderDiscountRequest>().value}"; contesta()
+        }
+        coEvery { removeOrderDiscount(VENUE, CUENTA, any()) } coAnswers { sinPin += "quitar descuento ${thirdArg<String>()}"; contesta() }
+        coEvery { redeemLoyaltyPoints(VENUE, CUENTA, any()) } coAnswers {
+            val puntos = thirdArg<RedeemPointsRequest>().points
+            sinPin += "canje de $puntos puntos"; contesta(); RedeemPointsResponse(data = RedeemPointsData(puntos, 10.0))
+        }
+        coEvery { addOrderItems(VENUE, CUENTA, any()) } coAnswers { sinPin += "ronda"; contesta(); AddItemsResponse(data = UpdatedOrder(CUENTA, 4)) }
+        coEvery { moveOrder(VENUE, CUENTA, any()) } coAnswers { sinPin += "mover a ${thirdArg<MoveOrderRequest>().targetTableId}"; contesta() }
+        coEvery { assignOrder(VENUE, CUENTA, any()) } coAnswers { sinPin += "asignar a ${thirdArg<AssignOrderRequest>().staffId}"; contesta() }
         coEvery { applyOrderCoupon(VENUE, CUENTA, any()) } coAnswers { cupones += "cupón"; SimpleSuccessResponse() }
     }
     private fun en(cuenta: String) = if (cuenta == CUENTA) "" else " en $cuenta"
@@ -154,12 +232,20 @@ private class CuentaDelMesero {
     private val cola = mockk<SyncOutbox>(relaxed = true) {
         every { acks } returns MutableSharedFlow()
         every { pendingCount } returns MutableStateFlow(0)
-        coEvery { trabajoSinResolverDeLaOrden(any(), any()) } returns TrabajoSinResolver(0, 0, emptySet(), 0)
-        coEvery { filasSinResolverDeLaOrden(any(), any()) } answers { filas ?: throw IOException("no se pudo leer la cola") }
+        coEvery { trabajoSinResolverDeLaOrden(any(), any()) } coAnswers {
+            alLeerLaCola()
+            val suyas = de(secondArg())
+            TrabajoSinResolver(suyas.size, suyas.count { it.estado == STATUS_REJECTED }, suyas.map { it.tipo }.toSet(), 0)
+        }
+        coEvery { filasSinResolverDeLaOrden(any(), any()) } answers { de(secondArg()) }
         coEvery { enqueue(any(), any(), any(), any()) } answers { enCola += secondArg<String>(); "intent" }
     }
+    private fun de(ids: Set<String>) = (filas ?: throw IOException("no se pudo leer la cola")).takeIf { guardadoCon in ids }.orEmpty()
     private val cobros = mockk<CashPaymentRepository> {
-        coEvery { efectivoDelPedido(any()) } answers { efectivo ?: throw IOException("no se pudo leer la cola") }
+        coEvery { efectivoDelPedido(any()) } answers {
+            val suyo = efectivo ?: throw IOException("no se pudo leer la cola")
+            if (firstArg<String>() == guardadoCon) suyo else EfectivoDelPedido.NINGUNO
+        }
         coEvery { cobrosDelPedido(any(), any()) } returns emptyList()
     }
     private val almacen = mockk<SecureStorage>(relaxed = true) {
@@ -580,6 +666,211 @@ class CortesiaYCargoConPinTest {
             toca(boton)
             avisoGris("$boton", CAMBIOS_SIN_SUBIR)
             assertEquals(emptyList<Any>(), m.teclados + m.conPin + m.sinPin + m.enCola)
+        }
+    }
+
+    // MARK: - Sin PIN (hz:14c40593:D14)
+
+    /** Quien no necesita al gerente: tiene el permiso, o el negocio no pide PIN. */
+    private val sinPedirPin = listOf(
+        caso("con permiso") { permisos = listOf("orders:comp", "orders:update") },
+        caso("PIN apagado") { pinDeGerente.value = false })
+
+    /** Guardado antes de abrir la cuenta y con el botón ya pintado, con internet y sin él. [leida]: la cuenta como se leyó al abrirla. */
+    private fun frenaSinPin(texto: String, vararg pendientes: Pair<String, CuentaDelMesero.() -> Unit>, leida: OrderDetail = LEIDA) {
+        for ((quien, libre) in sinPedirPin) for ((cual, pendiente) in pendientes) for (conRed in listOf(true, false)) for (yaPintado in listOf(false, true))
+            conLosDos({ cuenta = leida; libre(); if (!yaPintado) pendiente() }) { boton ->
+                val donde = "$boton, $quien, $cual, red $conRed, ya pintado $yaPintado"
+                m.conRed.value = conRed
+                if (!conRed) m.contesta = { throw IOException("sin red") }
+                if (yaPintado) m.pendiente()
+                toca(boton)
+                assertEquals(donde, emptyList<Any>(), m.sinPin + m.enCola + m.conPin + m.teclados)
+                assertEquals(donde, texto, vm.blockedNotice.value)
+                assertEquals("$donde: el motivo ya elegido no quedó", boton.siNo, vm.actionMessage.value)
+                assertTrue(donde, vm.actionIsError.value)
+                assertEquals("$donde: el porqué también sale sobre la hoja abierta", texto, vm.actionHint.value)
+                assertNull("$donde: el botón queda libre", vm.botonEnCurso.value)
+            }
+    }
+
+    @Test fun `sin PIN, con un efectivo de la cuenta sin subir - ni sale ni se encola, y dice que espera ese pago`() = frenaSinPin(MESA_COBRO_SIN_SINCRONIZAR,
+        caso("en la cola de mesas") { filas = listOf(fila("ADD_ITEMS"), fila("PAY_CASH")) },
+        caso("en la de cobros") { efectivo = EfectivoDelPedido.EN_COLA })
+
+    @Test fun `sin PIN, con el efectivo por revisar - lo ve un gerente`() = frenaSinPin(MESA_COBRO_POR_REVISAR,
+        caso("rechazado en la cola de mesas") { filas = listOf(fila("PAY_CASH", STATUS_REJECTED)) },
+        caso("en la de cobros") { efectivo = EfectivoDelPedido.POR_REVISAR })
+
+    /** La Mesa 5 se abrió sin internet y ya subió; o se le juntó otra cuenta. El efectivo sigue guardado con la llave de entonces. */
+    @Test fun `sin PIN, el efectivo guardado con otra llave de la cuenta también la frena`() {
+        for ((cual, llave) in listOf("la de cuando se abrió" to "cuenta-local", "la de la cuenta que se le juntó" to "cuenta-unida"))
+            frenaSinPin(MESA_COBRO_SIN_SINCRONIZAR,
+                caso("$cual, en la cola de mesas") { guardadoCon = llave; filas = listOf(fila("PAY_CASH")) },
+                caso("$cual, en la de cobros") { guardadoCon = llave; efectivo = EfectivoDelPedido.EN_COLA },
+                leida = LEIDA.copy(cuentasUnidas = listOf("cuenta-unida")))
+    }
+
+    /** Sin saber si hay dinero, no se regala: se vuelve a tocar y sale. */
+    @Test fun `sin PIN, si no se pudo leer una cola - lo dice, y al leerla sale`() {
+        frenaSinPin(MESA_COBROS_SIN_LEER,
+            caso("la de mesas") { filas = null },
+            caso("la de cobros") { efectivo = null })
+        for ((_, libre) in sinPedirPin) conLosDos(libre) { boton ->
+            m.filas = null
+            toca(boton)
+            m.filas = emptyList()
+            toca(boton)
+            assertEquals(listOf(boton.sinPin), m.sinPin)
+            assertEquals(boton.hecho, vm.actionMessage.value)
+        }
+    }
+
+    /** Sólo mira dinero: una ronda por subir o rechazada, o el efectivo de otra cuenta, no la frenan. */
+    @Test fun `sin PIN y sin dinero por subir - sale con internet y se encola sin él, como siempre`() {
+        val sinDinero = listOf(
+            caso("nada") {},
+            caso("una ronda por subir") { filas = listOf(fila("ADD_ITEMS")) },
+            caso("una ronda rechazada") { filas = listOf(fila("ADD_ITEMS", STATUS_REJECTED)) },
+            caso("el efectivo de otra cuenta") { guardadoCon = "otra"; filas = listOf(fila("PAY_CASH")); efectivo = EfectivoDelPedido.EN_COLA })
+        for ((quien, libre) in sinPedirPin) for ((cual, pendiente) in sinDinero) conLosDos({ libre(); pendiente() }) { boton ->
+            toca(boton)
+            assertEquals("$boton, $quien, $cual", listOf(boton.sinPin), m.sinPin)
+            assertEquals("$boton, $quien, $cual", boton.hecho, vm.actionMessage.value)
+            m.conRed.value = false
+            m.contesta = { throw IOException("sin red") }
+            toca(boton)
+            assertEquals("$boton, $quien, $cual, sin internet", listOf(boton.enCola), m.enCola)
+            assertEquals("$boton, $quien, $cual, sin internet", SE_APLICARA_AL_SINCRONIZAR, vm.actionMessage.value)
+        }
+    }
+
+    /** [antes] y la cuenta con todo; quien toca puede aplicar descuentos (sin ese permiso, sin internet pediría un gerente). */
+    private fun conTodo(antes: CuentaDelMesero.() -> Unit = {}, prueba: suspend TestScope.() -> Unit) =
+        conLaCuenta(antes = { cuenta = CON_TODO; permisos = listOf("orders:read", "discounts:apply"); antes() }, prueba = prueba)
+
+    private val conDinero = listOf(
+        MESA_COBRO_SIN_SINCRONIZAR to caso("en la cola de mesas") { filas = listOf(fila("PAY_CASH")) },
+        MESA_COBRO_SIN_SINCRONIZAR to caso("en la de cobros") { efectivo = EfectivoDelPedido.EN_COLA },
+        MESA_COBRO_SIN_SINCRONIZAR to caso("con la llave de cuando se abrió") { guardadoCon = "cuenta-local"; filas = listOf(fila("PAY_CASH")) },
+        MESA_COBRO_POR_REVISAR to caso("rechazado en la cola de mesas") { filas = listOf(fila("PAY_CASH", STATUS_REJECTED)) },
+        MESA_COBRO_POR_REVISAR to caso("por revisar en la de cobros") { efectivo = EfectivoDelPedido.POR_REVISAR },
+        MESA_COBROS_SIN_LEER to caso("cola ilegible") { filas = null })
+
+    /** Ninguno de [cambios] sale ni se encola, y dice por qué; al subir el dinero, el mismo toque sale. */
+    private fun frenaConDinero(vararg cambios: Cambio) {
+        for (cambio in cambios) for ((texto, caso) in conDinero) for (conRed in listOf(true, false)) for (yaPintado in listOf(false, true)) {
+            if (!conRed && cambio.enCola == null) continue // sin internet ya decía que lo necesita
+            conTodo({ if (!yaPintado) caso.second(this) }) {
+                val donde = "$cambio, ${caso.first}, red $conRed, ya pintado $yaPintado"
+                m.conRed.value = conRed
+                if (!conRed) m.contesta = { throw IOException("sin red") }
+                if (yaPintado) caso.second(m)
+                cambio.tocar(vm)
+                advanceUntilIdle()
+                assertEquals(donde, emptyList<Any>(), m.sinPin + m.enCola)
+                assertEquals(donde, texto, vm.blockedNotice.value)
+                assertEquals(donde, cambio.siNo, vm.actionMessage.value)
+                assertTrue(donde, vm.actionIsError.value)
+                assertEquals("$donde: el porqué también sale sobre la hoja abierta", texto, vm.actionHint.value)
+                assertNull("$donde: el botón queda libre", vm.botonEnCurso.value)
+                // Ya subió (o ya se pudo leer), con internet: el mismo toque sale.
+                m.filas = emptyList()
+                m.efectivo = EfectivoDelPedido.NINGUNO
+                m.conRed.value = true
+                m.contesta = { SimpleSuccessResponse() }
+                cambio.tocar(vm)
+                advanceUntilIdle()
+                assertEquals(donde, listOf(cambio.sale), m.sinPin)
+                assertEquals(donde, cambio.hecho, vm.actionMessage.value)
+            }
+        }
+    }
+
+    @Test fun `con dinero sin subir no se regala ni se cancela UN producto`() = frenaConDinero(Cambio.CORTESIA_DE_UNO, Cambio.CANCELAR_UNO)
+
+    @Test fun `con dinero sin subir no se quita el cobro por servicio`() = frenaConDinero(Cambio.QUITAR_COBRO)
+
+    /** El SERVIDOR lo acepta con un abono, pero no en una cuenta ya pagada: cobrada completa aquí, quedaba un resto que el cliente no debe. */
+    @Test fun `con dinero sin subir no se quita un descuento`() = frenaConDinero(Cambio.QUITAR_DESCUENTO)
+
+    @Test fun `con dinero sin subir no se cambian los comensales`() = frenaConDinero(Cambio.COMENSALES)
+
+    @Test fun `con dinero sin subir no se aplica un descuento del catálogo`() = frenaConDinero(Cambio.DESCUENTO)
+
+    @Test fun `con dinero sin subir no se aplica un descuento manual`() = frenaConDinero(Cambio.DESCUENTO_MANUAL)
+
+    @Test fun `con dinero sin subir no se canjean puntos`() = frenaConDinero(Cambio.PUNTOS)
+
+    @Test fun `con una ronda por subir, o sin internet y sin dinero, los cambios siguen como siempre`() {
+        for (cambio in Cambio.entries) conTodo({ filas = listOf(fila("ADD_ITEMS")) }) {
+            cambio.tocar(vm)
+            advanceUntilIdle()
+            assertEquals("$cambio", listOf(cambio.sale), m.sinPin)
+            assertEquals("$cambio", cambio.hecho, vm.actionMessage.value)
+        }
+        for (cambio in Cambio.entries) conTodo({ filas = listOf(fila("ADD_ITEMS")) }) {
+            m.conRed.value = false
+            m.contesta = { throw IOException("sin red") }
+            cambio.tocar(vm)
+            advanceUntilIdle()
+            assertEquals("$cambio sin internet", listOfNotNull(cambio.enCola), m.enCola)
+            if (cambio.enCola == null) {
+                assertEquals("$cambio sin internet no sale", emptyList<Any>(), m.sinPin)
+                assertTrue("$cambio", vm.mensajeSinRed.value.orEmpty().startsWith("Sin conexión — "))
+            }
+        }
+    }
+
+    /** Con un pago, el SERVIDOR deja cambiar el nombre, mover o asignar. */
+    @Test fun `con dinero de la cuenta sin subir, lo que el SERVIDOR acepta con un pago sí sale`() {
+        for (accion in ConPago.entries) for ((_, caso) in conDinero) conTodo(caso.second) {
+            val donde = "$accion, ${caso.first}"
+            accion.tocar(vm)
+            advanceUntilIdle()
+            assertEquals(donde, listOf(accion.sale), m.sinPin)
+            assertNull(donde, vm.actionHint.value)
+        }
+    }
+
+    /** Subirlos puede agregar un cobro por servicio encima de lo ya cobrado, y con el pago registrado el SERVIDOR ya no deja quitarlo. */
+    @Test fun `con dinero sin subir, subir de 4 a 6 comensales no sale aunque la cuenta no traiga cobro por servicio - los mismos con otro nombre sí`() {
+        for (conRed in listOf(true, false))
+            conTodo({ cuenta = CON_TODO.copy(covers = 4, serviceCharges = emptyList(), serviceChargeAmount = 0.0); filas = listOf(fila("PAY_CASH")) }) {
+                m.conRed.value = conRed
+                if (!conRed) m.contesta = { throw IOException("sin red") }
+                vm.updateDetails(covers = 6)
+                advanceUntilIdle()
+                assertEquals("red $conRed", emptyList<Any>(), m.sinPin + m.enCola)
+                assertEquals("red $conRed", MESA_COBRO_SIN_SINCRONIZAR, vm.actionHint.value)
+
+                vm.updateDetails(name = "Ana", covers = 4)
+                advanceUntilIdle()
+                assertEquals("red $conRed", listOf("nombre Ana, comensales 4"), m.sinPin)
+                assertEquals("red $conRed", if (conRed) emptyList() else listOf("UPDATE_DETAILS"), m.enCola)
+            }
+    }
+
+    /** Agregar no se frena: con un pago la cuenta sólo sube y se cobra lo que falte. */
+    @Test fun `con dinero sin subir, los productos nuevos sí se envían`() = conTodo({ filas = listOf(fila("PAY_CASH")) }) {
+        vm.addCustomAmount("Postre", 5_000)
+        vm.sendRound()
+        advanceUntilIdle()
+        assertEquals(listOf("ronda"), m.sinPin)
+    }
+
+    /** La cola se lee antes de mandar: si mientras tanto se abrió «Pagar», su importe ya está fijo. */
+    @Test fun `con el cobro abierto mientras se leía la cola, el cambio no sale`() {
+        for (cambio in Cambio.entries) conTodo {
+            val disco = CompletableDeferred<Unit>()
+            m.alLeerLaCola = { disco.await() }
+            cambio.tocar(vm)
+            advanceUntilIdle()
+            m.sesion.start(m.sesion.current()!!.copy(mode = TableSession.Mode.PAYING), VENUE)
+            disco.complete(Unit)
+            advanceUntilIdle()
+            assertEquals("$cambio", emptyList<Any>(), m.sinPin + m.enCola)
+            assertEquals("$cambio", CUENTA_SE_ACTUALIZA, vm.actionMessage.value)
         }
     }
 
