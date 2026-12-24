@@ -452,8 +452,8 @@ private fun AddAttendeeSheet(
     }
 
     // El teclado no tapa esta hoja: Material3 le fija ADJUST_NOTHING
-    // a su ventana, asi que el ajuste va en el contenido.
-    Column(Modifier.fillMaxWidth().imePadding().padding(bottom = AvoqadoTheme.spacing.xxl)) {
+    // a su ventana, asi que el ajuste va en el contenido. Se desliza: con el teclado abierto en una tablet acostada, el buscador quedaba atrás.
+    Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(bottom = AvoqadoTheme.spacing.xxl)) {
         Text(
             "Agregar asistente",
             style = MaterialTheme.typography.titleLarge,
