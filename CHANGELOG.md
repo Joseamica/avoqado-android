@@ -3,6 +3,15 @@
 ## [Unreleased]
 
 ### Fixed
+- **Si el servidor falla a medias, la caja ya no pide todo una y otra vez ni parpadea «Sin conexión» (ANDROID y WINDOWS, hz:2ff61ccf:D4).** Con unas
+  consultas fallando y otras contestando bien, la conexión se daba por caída y por recuperada varias veces por segundo, y en cada vuelta las
+  pantallas y las colas pedían lo suyo otra vez (medido: 70 peticiones en unos 7 segundos). Ahora, recién vuelta la conexión, un error del
+  servidor no la da por caída hasta que pasan 10 segundos; ahí se comprueba y lo guardado se vuelve a mandar. Si nadie contesta, «Sin conexión»
+  sale al momento, como antes. iOS: le toca lo mismo, va después.
+- **Mesas: al dividir la cuenta, el porcentaje de propina de cada persona sale de lo que ella paga (ANDROID y WINDOWS, hz:2ff61ccf:D3).** En una
+  mesa de $115 en «Partes iguales» entre 2, a la segunda persona el 10 % le salía $11.50, el de toda la mesa; ahora son $5.75, y la hoja dice
+  «Porcentajes sobre $57.50». Una sola persona que paga en dos formas sigue viendo el de toda la cuenta. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
 - **«Crear cliente» en una venta ya cobrada ya no se cierra a medio guardar (ANDROID y WINDOWS, hz:94a235df:D11).** En el detalle, el reembolso y
   el cambio, arrastrar la hoja hacia abajo o tocar fuera la cerraba: el cliente se creaba y no quedaba en la venta. Mientras guarda ya no se cierra;
   al terminar se cierra como siempre, y si falla se ve el motivo. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.

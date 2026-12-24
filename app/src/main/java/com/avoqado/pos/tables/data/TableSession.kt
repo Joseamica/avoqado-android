@@ -39,6 +39,12 @@ class TableSession @Inject constructor() {
      */
     var rondasYaLeidas = emptySet<String>()
 
+    /**
+     * hz:2ff61ccf:D3: los pagos que este aparato cobró en «Pagar», donde una persona puede pagar en dos formas. La cuenta no lo dice: el
+     * SERVIDOR los guarda igual que los de «Dividir importe», que son de otra persona. Aquí por lo mismo de arriba.
+     */
+    var pagosDeLaMismaPersona = emptySet<String>()
+
     enum class Mode { ORDERING, PAYING }
 
     data class Active(
