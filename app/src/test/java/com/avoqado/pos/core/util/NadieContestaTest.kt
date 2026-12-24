@@ -13,27 +13,28 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+/** Un [ConnectivityMonitor] de verdad, con red, que le pregunta a [server]. */
+internal fun monitor(server: MockWebServer): ConnectivityMonitor {
+    // `NetworkRequest.Builder` es un stub del SDK en la JVM (devuelve null): se simula para que el `init` del monitor arme.
+    io.mockk.mockkConstructor(android.net.NetworkRequest.Builder::class)
+    every { anyConstructed<android.net.NetworkRequest.Builder>().addCapability(any()) } answers { self as android.net.NetworkRequest.Builder }
+    every { anyConstructed<android.net.NetworkRequest.Builder>().build() } returns mockk()
+    val red = mockk<Network>()
+    val capacidades = mockk<NetworkCapabilities> { every { hasCapability(any()) } returns true }
+    val cm = mockk<ConnectivityManager>(relaxed = true) {
+        every { activeNetwork } returns red
+        every { getNetworkCapabilities(red) } returns capacidades
+    }
+    val contexto = mockk<Context> { every { getSystemService(Context.CONNECTIVITY_SERVICE) } returns cm }
+    return ConnectivityMonitor(contexto).also { it.urlBase = server.url("/api/v1").toString() }
+}
+
 /**
  * D12, final fix ronda 2 (R2-2): «nadie contesta» es un ESTADO del monitor que cada ping (y cada consulta de la salud) pone al día:
  * cualquier respuesta HTTP (también un 5xx) = alguien contestó; una IOException (conexión rechazada, tiempo agotado, DNS) = nadie.
  * Con el aparato con red: el WiFi conectado y el módem sin internet sólo se distinguen así.
  */
 class NadieContestaTest {
-    private fun monitor(server: MockWebServer): ConnectivityMonitor {
-        // `NetworkRequest.Builder` es un stub del SDK en la JVM (devuelve null): se simula para que el `init` del monitor arme.
-        io.mockk.mockkConstructor(android.net.NetworkRequest.Builder::class)
-        every { anyConstructed<android.net.NetworkRequest.Builder>().addCapability(any()) } answers { self as android.net.NetworkRequest.Builder }
-        every { anyConstructed<android.net.NetworkRequest.Builder>().build() } returns mockk()
-        val red = mockk<Network>()
-        val capacidades = mockk<NetworkCapabilities> { every { hasCapability(any()) } returns true }
-        val cm = mockk<ConnectivityManager>(relaxed = true) {
-            every { activeNetwork } returns red
-            every { getNetworkCapabilities(red) } returns capacidades
-        }
-        val contexto = mockk<Context> { every { getSystemService(Context.CONNECTIVITY_SERVICE) } returns cm }
-        return ConnectivityMonitor(contexto).also { it.urlBase = server.url("/api/v1").toString() }
-    }
-
     @Test fun `cada ping pone al dia si nadie contesta`() {
         val server = MockWebServer().also { it.start() }
         val m = monitor(server)

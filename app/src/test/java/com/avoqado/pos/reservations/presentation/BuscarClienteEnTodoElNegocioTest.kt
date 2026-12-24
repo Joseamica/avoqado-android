@@ -211,7 +211,7 @@ class BuscarClienteEnTodoElNegocioTest {
         dejarLeer()
         compose.onAllNodesWithContentDescription("Solo inscribir").onFirst().tocar()
         assertEquals(listOf("c55"), inscritos.map { it.customerId })
-        seVe("Zulema ya está en la clase")
+        assertEquals("a quien se encontró buscando también se le usa su paquete (D3)", true, inscritos.single().usePackage)
     }
 
     @Test

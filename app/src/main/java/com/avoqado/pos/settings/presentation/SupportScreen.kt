@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.core.content.pm.PackageInfoCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -84,6 +85,7 @@ fun SupportScreen(
 @Composable
 private fun TabletSupportLayout(onDismiss: () -> Unit) {
     var selectedSection by remember { mutableStateOf(SupportSection.HELP) }
+    BackHandler(onBack = onDismiss)   // como su flecha: sin esto «Atrás» se iba a otra pestaña (hz:94a235df:D10)
 
     Row(modifier = Modifier.fillMaxSize()) {
         // Sidebar (280dp)
@@ -147,6 +149,8 @@ private fun TabletSupportLayout(onDismiss: () -> Unit) {
 @Composable
 private fun PhoneSupportLayout(onDismiss: () -> Unit) {
     var showingSection by remember { mutableStateOf<SupportSection?>(null) }
+    // Como la flecha de lo que se ve: de una sección a la lista, y de la lista a «Más» (hz:94a235df:D10).
+    BackHandler { if (showingSection != null) showingSection = null else onDismiss() }
 
     if (showingSection != null) {
         val section = showingSection!!
