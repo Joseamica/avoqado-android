@@ -90,6 +90,20 @@ class VentaDelApartadoRoomTest {
         assertEquals(12_500, venta.amountCents)
     }
 
+    /** hz:77a30fe8:D8: suspendieron la sucursal del cobro y se entró en otra: su venta va a SU caja, no a la de la sucursal abierta. */
+    @Test fun `el barrido desde otra sucursal anota la venta en la caja de la sucursal del cobro`() = runBlocking {
+        abrir("caja-1")
+        abandonado("k1", enLaCaja = "caja-1", importe = 12_500)
+        storage.venueId = "OTRO-VENUE"
+        cajon.insertSession(cajon.getSession("caja-1")!!.copy(id = "caja-de-la-otra", venueId = "OTRO-VENUE"))
+
+        assertEquals(1, caja.darPorCobradasLasAbandonadas())
+
+        assertEquals("PENDING", estado("k1"))
+        assertEquals(listOf(det("k1")), ventasEn("caja-1").map { it.id })
+        assertTrue(ventasEn("caja-de-la-otra").isEmpty())
+    }
+
     /** Prueba 3: la caja capturada ya se cerró. La fila pasa a la cola, pero su venta no se anota en NINGUNA caja (queda en el log). */
     @Test fun `con la caja capturada cerrada la fila pasa a la cola sin anotarse en otra caja`() = runBlocking {
         abrir("caja-vieja", status = "CLOSED", haceMin = 300)

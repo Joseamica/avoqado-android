@@ -24,4 +24,10 @@ object PaymentOverlayState {
     fun setPaying(value: Boolean) {
         _isPaying.value = value
     }
+
+    /**
+     * hz:77a30fe8:D8: lo que se le dice a la persona si la sesión se cierra sola en este momento; null = no se está registrando nada. Lo
+     * pone el cobro al abrirse y lo lee `AppState.avisarDelCierre`, igual que `carritoDeCobrar` con la venta de «Cobrar».
+     */
+    @Volatile var avisoSiSeCierraLaSesion: (() -> String?)? = null
 }

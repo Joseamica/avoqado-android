@@ -152,7 +152,8 @@ class SolicitudesDeTarjetaTest {
             val s = unsafeClass.getMethod("allocateInstance", Class::class.java).invoke(unsafe, SecureStorage::class.java) as SecureStorage
             fun field(name: String, value: Any) { SecureStorage::class.java.getDeclaredField(name).apply { isAccessible = true }.set(s, value) }
             field("prefs", prefs); field("plainPrefs", mockk<SharedPreferences>(relaxed = true))
-            field("_sessionInvalidated", kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1))
+            val cierres = kotlinx.coroutines.flow.MutableSharedFlow<Long>(extraBufferCapacity = 1)
+            field("_sessionInvalidated", cierres); field("sessionInvalidated", cierres)
             return s
         }
     }

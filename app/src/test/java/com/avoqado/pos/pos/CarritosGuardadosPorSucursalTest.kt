@@ -286,4 +286,96 @@ class CarritosGuardadosPorSucursalTest {
         assertTrue("con su sucursal sí", carritos.saveCart(carrito("con-duena", "venue-A")))
         assertEquals(listOf("con-duena"), carritos.savedCarts.value.map { it.id })
     }
+
+    // ── hz:77a30fe8:D8: el SERVIDOR cerró la sesión (sucursal suspendida, llave vencida). Para cuando se guarda, la sesión ya no
+    //    tiene sucursal: lo que se compara con ella usa la última conocida. ──
+
+    /** La caja de «Centro» con una venta de $115 en «Cobrar»; [cerrar] es el cierre forzado de su sesión. */
+    private inner class CajaDeCentro {
+        private var venueId: String? = "venue-1"
+        private val base = CartPromotionTest().apply { setup() }
+        val storage = base.secureStorage.also { s ->
+            every { s.venueId } answers { this@CajaDeCentro.venueId }
+            every { s.venuesList } returns listOf(StoredVenue(id = "venue-1", name = "Centro"), StoredVenue(id = "venue-2", name = "Norte"))
+            every { s.giftCardRequestsJson } returns null
+        }
+        val carritos = SavedCartsRepository(disco.context, storage)
+        val cart = base.createViewModel(carritos).apply { addCustomAmount(name = "A", amountCents = 11500) }
+
+        fun cerrar(): String? { venueId = null; return cart.guardarAlEntrarOtraPersona() }
+    }
+
+    @Test
+    fun `P1 D8 al cerrarse la sesion la venta queda guardada en SU sucursal y el aviso la nombra`() = runTest {
+        val caja = CajaDeCentro()
+
+        val aviso = caja.cerrar()
+
+        assertEquals(
+            "La venta de $115.00 que estaba en «Cobrar» quedó en «Carritos guardados» de Centro. La verás cuando entres a esa sucursal y pueda vender.",
+            aviso,
+        )
+        assertEquals(listOf("venue-1"), caja.carritos.savedCarts.value.map { it.venueId })
+    }
+
+    @Test
+    fun `P1 D8 al cerrarse la sesion con un cobro abierto no se guarda y dice en las Ventas de que sucursal revisar`() = runTest {
+        val caja = CajaDeCentro()
+        caja.cart.abrirCobro()
+
+        assertEquals(
+            "La venta de $115.00 que estaba en «Cobrar» no se pudo guardar. " +
+                "Tenía un cobro en curso: revisa en «Ventas» de Centro si se cobró antes de volver a capturarla.",
+            caja.cerrar(),
+        )
+        assertTrue("cobrarla otra vez desde «Carritos guardados» sería doble cobro", caja.carritos.savedCarts.value.isEmpty())
+    }
+
+    @Test
+    fun `P1 D8 al cerrarse la sesion una venta con abono no se guarda`() = runTest {
+        val caja = CajaDeCentro()
+        caja.cart.markPendingSplitOrder("orden-con-abono")
+
+        assertTrue(caja.cerrar().orEmpty().endsWith(com.avoqado.pos.pos.presentation.cart.VENTA_A_MEDIAS_NO_SE_GUARDA))
+        assertTrue(caja.carritos.savedCarts.value.isEmpty())
+    }
+
+    @Test
+    fun `P1 D8 al cerrarse la sesion una venta ya cobrada no deja copia ni aviso`() = runTest {
+        val caja = CajaDeCentro()
+        caja.cart.finalizarVenta() // lo que hace el cobro confirmado
+
+        assertEquals(null, caja.cerrar())
+        assertTrue(caja.carritos.savedCarts.value.isEmpty())
+    }
+
+    @Test
+    fun `P1 D8 al cerrarse la sesion una venta con su pago con saldo por recuperar no se guarda`() = runTest {
+        val caja = CajaDeCentro()
+        every { caja.storage.giftCardRequestsJson } returns pagoConSaldoPorRecuperar("venue-1")
+
+        assertTrue(caja.cerrar().orEmpty().endsWith(com.avoqado.pos.giftcards.domain.TextosDeTarjetas.NO_SE_PUDO_RECUPERAR))
+        assertTrue(caja.carritos.savedCarts.value.isEmpty())
+    }
+
+    @Test
+    fun `P1 D8 el pago con saldo por recuperar de OTRA sucursal no impide guardar esta venta`() = runTest {
+        val caja = CajaDeCentro()
+        every { caja.storage.giftCardRequestsJson } returns pagoConSaldoPorRecuperar("venue-2")
+
+        caja.cerrar()
+
+        assertEquals(1, caja.carritos.savedCarts.value.size)
+    }
+
+    private fun pagoConSaldoPorRecuperar(venueId: String): String {
+        val solicitud = com.avoqado.pos.giftcards.domain.SolicitudDeTarjeta(
+            tipo = "GIFT_CARD_REDEEM", llave = "k", venueId = venueId, creadaEn = 1, cuerpo = "{}", mandado = true, nuevaCuenta = true,
+            foto = "{}",
+        )
+        val crudo = com.avoqado.pos.giftcards.domain.SolicitudesDeTarjeta.run { reservarEntrega(agregar(null, solicitud), "k") }
+        assertEquals("la fila de la prueba debe ser una entrega por recuperar", 1,
+            com.avoqado.pos.giftcards.domain.SolicitudesDeTarjeta.reservas(crudo).size)
+        return crudo!!
+    }
 }
