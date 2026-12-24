@@ -12,6 +12,8 @@ import com.avoqado.pos.pos.data.ClassCheckoutSeed
 import com.avoqado.pos.pos.data.StaffMember
 import com.avoqado.pos.pos.data.StaffRepository
 import com.avoqado.pos.reservations.data.ClassSessionRepository
+import com.avoqado.pos.reservations.data.InscripcionSinConfirmar
+import com.avoqado.pos.reservations.data.YaSeConto
 import com.avoqado.pos.reservations.data.ReservationRepository
 import com.avoqado.pos.reservations.data.model.AddAttendeeRequest
 import com.avoqado.pos.reservations.data.model.ClassSessionStatus
@@ -206,63 +208,67 @@ class ClassSessionDetailViewModel @Inject constructor(
         )
     }
 
-    fun addCustomer(customer: Customer, partySize: Int) {
-        addAttendee(
-            AddAttendeeRequest(
-                customerId = customer.id,
-                guestName = customer.fullName,
-                guestPhone = customer.phone,
-                guestEmail = customer.email,
-                partySize = partySize,
-            ),
-            "¡Asistente agregado!",
-        )
+    fun addCustomer(customer: Customer, partySize: Int, usarPaquete: Boolean = true) =
+        inscribir(peticion(customer, partySize, usarPaquete), yCobrar = false)
+
+    fun addGuest(name: String, phone: String?, email: String?, partySize: Int) = inscribir(peticion(name, phone, email, partySize), yCobrar = false)
+
+    /** «Inscribir y cobrar»: aparta el lugar, pone la clase en el carrito y va a «Cobrar». */
+    fun addCustomerAndCharge(customer: Customer, partySize: Int, usarPaquete: Boolean = true) =
+        inscribir(peticion(customer, partySize, usarPaquete), yCobrar = true)
+
+    fun addGuestAndCharge(name: String, phone: String?, email: String?, partySize: Int) = inscribir(peticion(name, phone, email, partySize), yCobrar = true)
+
+    private fun peticion(customer: Customer, partySize: Int, usarPaquete: Boolean) = AddAttendeeRequest(
+        customerId = customer.id,
+        guestName = customer.fullName,
+        guestPhone = customer.phone,
+        guestEmail = customer.email,
+        partySize = partySize,
+        usePackage = usarPaquete.takeIf { it },
+    )
+
+    private fun peticion(name: String, phone: String?, email: String?, partySize: Int) = AddAttendeeRequest(
+        guestName = name,
+        guestPhone = phone?.takeIf { it.isNotBlank() },
+        guestEmail = email?.takeIf { it.isNotBlank() },
+        partySize = partySize,
+    )
+
+    /** hz:99e19f75:D3: lo que se dice después de inscribir. */
+    sealed interface AlInscribir {
+        val titulo: String
+        val texto: String
+
+        /** Se usó su paquete: un aviso que se va solo. */
+        data class ConSuPaquete(override val titulo: String, override val texto: String) : AlInscribir
+
+        /** Una ventana que alguien cierra. [otro] va debajo, sin fuerza. */
+        data class Pregunta(override val titulo: String, override val texto: String, val principal: Boton, val otro: Boton? = null) : AlInscribir
     }
 
-    fun addGuest(name: String, phone: String?, email: String?, partySize: Int) {
-        addAttendee(
-            AddAttendeeRequest(
-                guestName = name,
-                guestPhone = phone?.takeIf { it.isNotBlank() },
-                guestEmail = email?.takeIf { it.isNotBlank() },
-                partySize = partySize,
-            ),
-            "¡Asistente agregado!",
-        )
+    /** [cobra]: lleva a «Cobrar», así que no sale a quien no tiene esa pestaña. */
+    data class Boton(val texto: String, val cobra: Boolean = false, val accion: () -> Unit = {})
+
+    private val _alInscribir = MutableStateFlow<AlInscribir?>(null)
+    val alInscribir: StateFlow<AlInscribir?> = _alInscribir.asStateFlow()
+
+    fun cerrarAlInscribir() {
+        _alInscribir.value = null
     }
 
-    // ── Walk-in "Inscribir y cobrar" (Square-style: reserve seat → seed cart → go to register) ──
-
-    fun addCustomerAndCharge(customer: Customer, partySize: Int) {
-        addAttendeeAndCharge(
-            AddAttendeeRequest(
-                customerId = customer.id,
-                guestName = customer.fullName,
-                guestPhone = customer.phone,
-                guestEmail = customer.email,
-                partySize = partySize,
-            ),
-        )
+    fun tocar(boton: Boton) {
+        cerrarAlInscribir()
+        boton.accion()
     }
 
-    fun addGuestAndCharge(name: String, phone: String?, email: String?, partySize: Int) {
-        addAttendeeAndCharge(
-            AddAttendeeRequest(
-                guestName = name,
-                guestPhone = phone?.takeIf { it.isNotBlank() },
-                guestEmail = email?.takeIf { it.isNotBlank() },
-                partySize = partySize,
-            ),
-        )
+    private fun llevarACobrar(clase: ClassCheckoutSeed.Seed) {
+        classCheckoutSeed.put(clase)
+        _navigateToCheckout.tryEmit(Unit)
     }
 
-    /**
-     * Reserves the seat(s) (server re-checks capacity atomically via FOR UPDATE
-     * — this is the no-oversell guarantee), then drops the class product into
-     * the cross-screen seed and signals the screen to jump to the Checkout tab.
-     * The actual charge happens in the normal register flow.
-     */
-    private fun addAttendeeAndCharge(request: AddAttendeeRequest) {
+    /** Aparta los lugares (el SERVIDOR vuelve a contar el cupo con candado) y usa su paquete si tiene uno que sirva. */
+    private fun inscribir(request: AddAttendeeRequest, yCobrar: Boolean) {
         val s = _session.value
         if (s == null) {
             _message.value = Result.failure(Exception("Clase no disponible"))
@@ -279,23 +285,56 @@ class ClassSessionDetailViewModel @Inject constructor(
         val sucursalAlInscribir = secureStorage.venueId
         viewModelScope.launch {
             _isSubmitting.value = true
+            val quien = UndoNoShowTexts.shortNameFromFull(request.guestName)
+            _message.value = null // el mismo texto dos veces seguidas (otra alumna, otro intento) también se enseña
             repository.addAttendee(sessionId, request).fold(
                 onSuccess = { attendee ->
-                    classCheckoutSeed.put(
-                        ClassCheckoutSeed.Seed(
-                            productId = s.productId,
-                            quantity = request.partySize,
-                            reservationId = attendee.id,
-                            // D13: para el aviso «Clase pendiente» y para que no entre en otra sucursal.
-                            persona = request.guestName,
-                            venueId = sucursalAlInscribir,
-                        ),
+                    val clase = ClassCheckoutSeed.Seed(
+                        productId = s.productId,
+                        quantity = request.partySize,
+                        reservationId = attendee.id,
+                        // D13: para el aviso «Clase pendiente» y para que no entre en otra sucursal.
+                        persona = request.guestName,
+                        venueId = sucursalAlInscribir,
                     )
+                    val paquete = attendee.packageUse
+                    when {
+                        paquete?.used == true -> _alInscribir.value = AlInscribir.ConSuPaquete(
+                            titulo = INSCRITA,
+                            texto = if (yCobrar) "${paquete.message} No hay nada que cobrar." else paquete.message,
+                        )
+                        yCobrar -> llevarACobrar(clase)
+                        paquete != null -> _alInscribir.value = AlInscribir.Pregunta(
+                            titulo = "$quien ya tiene su lugar",
+                            texto = paquete.message,
+                            principal = Boton("Cobrar", cobra = true) { llevarACobrar(clase) },
+                            otro = Boton("Ahora no"),
+                        )
+                        else -> _message.value = Result.success(INSCRITA)
+                    }
                     refresh()
-                    _navigateToCheckout.tryEmit(Unit)
                 },
                 onFailure = { error ->
-                    _message.value = Result.failure(error)
+                    when (error) {
+                        is InscripcionSinConfirmar -> _alInscribir.value =
+                            AlInscribir.Pregunta("No se pudo confirmar", error.message.orEmpty(), Boton(ENTENDIDO))
+                        is YaSeConto -> _alInscribir.value = if (error.aMano) {
+                            AlInscribir.Pregunta(
+                                titulo = "¿Ya se descontó esta clase?",
+                                texto = error.message,
+                                principal = Boton("Sí, sólo apartar su lugar") { inscribir(request.copy(usePackage = null), yCobrar = false) },
+                                otro = Boton("No, usar su paquete") { inscribir(request.copy(addAnother = true), yCobrar) },
+                            )
+                        } else {
+                            AlInscribir.Pregunta(
+                                titulo = "$quien ya estaba en esta clase",
+                                texto = error.message,
+                                principal = Boton(ENTENDIDO),
+                                otro = Boton("Agregar otro lugar") { inscribir(request.copy(addAnother = true), yCobrar) },
+                            )
+                        }
+                        else -> _message.value = Result.failure(error)
+                    }
                 },
             )
             _isSubmitting.value = false
@@ -321,15 +360,6 @@ class ClassSessionDetailViewModel @Inject constructor(
                 ),
             )
         }
-    }
-
-    private fun addAttendee(request: AddAttendeeRequest, success: String) {
-        val s = _session.value
-        if (s != null && s.enrolled + request.partySize > s.capacity) {
-            _message.value = Result.failure(Exception("Sesión llena (${s.enrolled}/${s.capacity})"))
-            return
-        }
-        submit(success) { repository.addAttendee(sessionId, request) }
     }
 
     /**
@@ -365,6 +395,8 @@ class ClassSessionDetailViewModel @Inject constructor(
 
     companion object {
         const val SIN_RED = "La clase se verá sola al volver la red."
+        private const val INSCRITA = "¡Asistente agregado!"
+        private const val ENTENDIDO = "Entendido"
     }
 
     private fun <T> submit(success: String, block: suspend () -> Result<T>) {

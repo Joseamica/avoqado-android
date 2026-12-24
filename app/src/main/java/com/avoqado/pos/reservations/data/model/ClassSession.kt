@@ -39,6 +39,8 @@ data class ClassSession(
     val noShows: List<ClassSessionAttendee> = emptyList(),
     /** Cuántas faltas hay en total (el SERVIDOR manda hasta 500 en `noShows`). */
     val noShowsTotal: Int? = null,
+    /** Se vende con paquetes: la tablet ofrece «Usar su paquete» (hz:99e19f75:D3). Un SERVIDOR anterior no lo manda. */
+    val acceptsPackages: Boolean = false,
 ) {
     /** Las faltas que no vinieron en `noShows`: la lista dice «y N más». */
     val moreNoShows: Int get() = ((noShowsTotal ?: 0) - noShows.size).coerceAtLeast(0)
@@ -75,6 +77,8 @@ data class ClassSessionAttendee(
     val customer: CustomerLite? = null,
     /** Sólo en `noShows`: la falta vino de un pase (TotalPass/Wellhub) y se corrige desde su app. */
     val aggregatorBooking: AggregatorBookingLite? = null,
+    /** Sólo al inscribir con [AddAttendeeRequest.usePackage]. `null`: clase que no se vende con paquetes, o SERVIDOR anterior. */
+    val packageUse: PackageUse? = null,
 ) {
     val displayName: String get() = nombreDeQuienReserva(customer, guestName) ?: "Invitado"
     val displayContact: String? get() = customer?.phone ?: guestPhone ?: guestEmail
@@ -82,6 +86,10 @@ data class ClassSessionAttendee(
     /** Lo que va bajo su nombre en la lista: «Invitado» sólo si no está ligada a un cliente (hz:d4b40380:D8). */
     val renglonDeContacto: String? get() = displayContact ?: "Invitado".takeIf { customer == null }
 }
+
+/** hz:99e19f75:D3: qué pasó con su paquete al inscribirla. Lo decide el SERVIDOR; [message] se pinta tal cual. */
+@Serializable
+data class PackageUse(val used: Boolean, val message: String)
 
 @Serializable
 data class CreateClassSessionRequest(
@@ -122,6 +130,10 @@ data class AddAttendeeRequest(
     val partySize: Int = 1,
     val specialRequests: String? = null,
     val customerId: String? = null,
+    /** Usar su paquete si tiene uno que sirva (hz:99e19f75:D3). Sólo con ficha de cliente. */
+    val usePackage: Boolean? = null,
+    /** Ya se le preguntó ([YaSeConto]) y es otra: otro lugar, u otra clase que la descontada a mano. */
+    val addAnother: Boolean? = null,
 )
 
 @Serializable

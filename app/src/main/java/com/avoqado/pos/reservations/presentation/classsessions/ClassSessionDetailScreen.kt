@@ -38,6 +38,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
@@ -74,6 +75,8 @@ import com.avoqado.pos.reservations.data.model.ClassSessionStatus
 import com.avoqado.pos.reservations.data.model.ReservationStatus
 import com.avoqado.pos.reservations.presentation.components.ReservationStatusBadge
 import com.avoqado.pos.reservations.domain.UndoNoShowTexts
+import com.avoqado.pos.reservations.presentation.classsessions.ClassSessionDetailViewModel.AlInscribir
+import com.avoqado.pos.reservations.presentation.classsessions.ClassSessionDetailViewModel.Boton
 import com.avoqado.pos.reservations.presentation.undo.UndoNoShowOverlays
 import kotlinx.coroutines.launch
 import java.time.ZonedDateTime
@@ -96,6 +99,7 @@ fun ClassSessionDetailScreen(
     val message by viewModel.message.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val undoUi by viewModel.undo.ui.collectAsStateWithLifecycle()
+    val alInscribir by viewModel.alInscribir.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var success by remember { mutableStateOf<String?>(null) }
@@ -234,7 +238,37 @@ fun ClassSessionDetailScreen(
     success?.let { label ->
         AvoqadoSuccessToast(message = label, onDismiss = { success = null })
     }
+    alInscribir?.let { aviso ->
+        LaunchedEffect(aviso) { showAdd = false }
+        when (aviso) {
+            // Más que el aviso de siempre (1.6 s): trae qué se usó y cuántas quedan, y se le dice a la clienta.
+            is AlInscribir.ConSuPaquete ->
+                AvoqadoSuccessToast(message = aviso.titulo, subtitle = aviso.texto, onDismiss = viewModel::cerrarAlInscribir, durationMs = 3_500L)
+            is AlInscribir.Pregunta ->
+                VentanaAlInscribir(aviso, puedeCobrar = onChargeSeeded != null, onBoton = viewModel::tocar, onCerrar = viewModel::cerrarAlInscribir)
+        }
+    }
     UndoNoShowOverlays(viewModel.undo)
+}
+
+/** hz:99e19f75:D3: su paquete no la cubrió, ya estaba en la clase o no se sabe si quedó. Sin la pestaña «Cobrar» (recepción), sólo «Entendido». */
+@Composable
+private fun VentanaAlInscribir(aviso: AlInscribir.Pregunta, puedeCobrar: Boolean, onBoton: (Boton) -> Unit, onCerrar: () -> Unit) {
+    val sinCaja = aviso.principal.cobra && !puedeCobrar
+    val principal = if (sinCaja) Boton("Entendido") else aviso.principal
+    AvoqadoDialog(
+        title = aviso.titulo,
+        description = aviso.texto,
+        onDismiss = onCerrar,
+        actionButton = {
+            Column(Modifier.fillMaxWidth()) {
+                PrimaryButton(text = principal.texto, onClick = { onBoton(principal) }, fullWidth = true)
+                aviso.otro?.takeUnless { sinCaja }?.let { otro ->
+                    TextButton(onClick = { onBoton(otro) }, modifier = Modifier.fillMaxWidth()) { Text(otro.texto) }
+                }
+            }
+        },
+    ) {}
 }
 
 @Composable
@@ -388,6 +422,7 @@ private fun AddAttendeeSheet(
     var guestPhone by remember { mutableStateOf("") }
     var guestEmail by remember { mutableStateOf("") }
     var partySize by remember { mutableIntStateOf(1) }
+    var usarPaquete by remember { mutableStateOf(true) }
     if (partySize > available) partySize = available
     val filtered = remember(customers, query) {
         if (query.isBlank()) customers else customers.filter {
@@ -430,6 +465,16 @@ private fun AddAttendeeSheet(
         }
 
         if (tab == 0) {
+            // hz:99e19f75:D3: prendido siempre al abrir; se apaga para una clase de cortesía o si prefiere pagar ésta y guardar su paquete.
+            if (session?.acceptsPackages == true) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = AvoqadoTheme.spacing.lg),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Usar su paquete", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                    Switch(checked = usarPaquete, onCheckedChange = { usarPaquete = it })
+                }
+            }
             Column(Modifier.padding(AvoqadoTheme.spacing.lg)) {
                 SearchPillField(query = query, onQueryChange = { query = it }, placeholder = "Buscar cliente", modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(AvoqadoTheme.spacing.md))
@@ -445,7 +490,7 @@ private fun AddAttendeeSheet(
                             Icons.Filled.Add,
                             contentDescription = "Solo inscribir",
                             modifier = Modifier.clickable {
-                                viewModel.addCustomer(customer, partySize)
+                                viewModel.addCustomer(customer, partySize, usarPaquete)
                                 onDone()
                             },
                         )
@@ -456,7 +501,7 @@ private fun AddAttendeeSheet(
                                 contentDescription = "Inscribir y cobrar",
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.clickable {
-                                    viewModel.addCustomerAndCharge(customer, partySize)
+                                    viewModel.addCustomerAndCharge(customer, partySize, usarPaquete)
                                 },
                             )
                         }
