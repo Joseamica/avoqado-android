@@ -100,6 +100,7 @@ fun ClassSessionDetailScreen(
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val undoUi by viewModel.undo.ui.collectAsStateWithLifecycle()
     val alInscribir by viewModel.alInscribir.collectAsStateWithLifecycle()
+    val isSubmitting by viewModel.isSubmitting.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var success by remember { mutableStateOf<String?>(null) }
@@ -179,6 +180,7 @@ fun ClassSessionDetailScreen(
                         onUndo = viewModel::undoNoShow,
                         online = isOnline,
                         undoBusyId = undoUi.busyId,
+                        ocupada = isSubmitting,
                     )
                 }
             }
@@ -303,6 +305,7 @@ private fun AttendeesTab(
     onUndo: (ClassSessionAttendee) -> Unit,
     online: Boolean,
     undoBusyId: String?,
+    ocupada: Boolean,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -317,6 +320,7 @@ private fun AttendeesTab(
                     text = if (full) "Sesión llena" else "Agregar asistente",
                     onClick = onAdd,
                     enabled = !full,
+                    isLoading = ocupada, // con la red lenta, un segundo toque se perdería callado
                     fullWidth = true,
                 )
             }
@@ -346,7 +350,7 @@ private fun AttendeesTab(
                         Icons.Filled.DeleteOutline,
                         contentDescription = "Eliminar",
                         tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.clickable { onRemove(attendee) },
+                        modifier = Modifier.clickable(enabled = !ocupada) { onRemove(attendee) },
                     )
                 }
             }
@@ -502,6 +506,7 @@ private fun AddAttendeeSheet(
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.clickable {
                                     viewModel.addCustomerAndCharge(customer, partySize, usarPaquete)
+                                    onDone()
                                 },
                             )
                         }
@@ -520,7 +525,10 @@ private fun AddAttendeeSheet(
                 if (puedeCobrar) {
                     PrimaryButton(
                         text = "Inscribir y cobrar",
-                        onClick = { viewModel.addGuestAndCharge(guestName, guestPhone, guestEmail, partySize) },
+                        onClick = {
+                            viewModel.addGuestAndCharge(guestName, guestPhone, guestEmail, partySize)
+                            onDone()
+                        },
                         enabled = guestName.isNotBlank(),
                         fullWidth = true,
                     )

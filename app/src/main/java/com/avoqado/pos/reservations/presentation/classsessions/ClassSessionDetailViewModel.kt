@@ -316,8 +316,10 @@ class ClassSessionDetailViewModel @Inject constructor(
                 },
                 onFailure = { error ->
                     when (error) {
-                        is InscripcionSinConfirmar -> _alInscribir.value =
-                            AlInscribir.Pregunta("No se pudo confirmar", error.message.orEmpty(), Boton(ENTENDIDO))
+                        is InscripcionSinConfirmar -> {
+                            _alInscribir.value = AlInscribir.Pregunta("No se pudo confirmar", error.message.orEmpty(), Boton(ENTENDIDO))
+                            refresh(background = true) // pudo quedar: que la lista lo diga
+                        }
                         is YaSeConto -> _alInscribir.value = if (error.aMano) {
                             AlInscribir.Pregunta(
                                 titulo = "¿Ya se descontó esta clase?",

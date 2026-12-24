@@ -2,6 +2,7 @@ package com.avoqado.pos.reservations.presentation.classsessions
 
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -27,6 +28,7 @@ import com.avoqado.pos.reservations.domain.ReservationsCapability
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.json.Json
@@ -48,7 +50,8 @@ class PaqueteAlInscribirTest {
     private val pedidas = mutableListOf<AddAttendeeRequest>()
     private val porCobrar = ClassCheckoutSeed()
     private var idasACobrar = 0
-    private lateinit var contesta: () -> Result<ClassSessionAttendee>
+    private lateinit var contesta: suspend () -> Result<ClassSessionAttendee>
+    private var lecturas = 0
 
     private val usado = PackageUse(used = true, message = "Se usó 1 clase de «8 clases»: le quedan 4.")
     private val sinPaquete = PackageUse(used = false, message = "No tiene un paquete vigente para esta clase.")
@@ -61,13 +64,13 @@ class PaqueteAlInscribirTest {
 
     private fun abrir(respuesta: PackageUse?, cobra: Boolean = true) = abrir(cobra) { Result.success(ClassSessionAttendee(id = "r1", packageUse = respuesta)) }
 
-    private fun abrir(cobra: Boolean = true, respuesta: () -> Result<ClassSessionAttendee>) {
+    private fun abrir(cobra: Boolean = true, respuesta: suspend () -> Result<ClassSessionAttendee>) {
         contesta = respuesta
         val vm = ClassSessionDetailViewModel(
             repository = mockk<ClassSessionRepository>().also {
                 every { it.changes } returns MutableSharedFlow()
-                coEvery { it.fetchOne("s1", any()) } answers { Result.success(clase) }
-                coEvery { it.addAttendee("s1", capture(pedidas)) } answers { contesta() }
+                coEvery { it.fetchOne("s1", any()) } answers { lecturas++; Result.success(clase) }
+                coEvery { it.addAttendee("s1", capture(pedidas)) } coAnswers { contesta() }
             },
             customersRepository = mockk<CustomersRepository>().also {
                 coEvery { it.fetchCustomers(any(), any()) } returns Result.success(listOf(Customer(id = "c1", firstName = "Ana", lastName = "Gómez")))
@@ -232,5 +235,28 @@ class PaqueteAlInscribirTest {
         noSeLee("Cobrar")
         compose.onNodeWithText("Entendido").tocar()
         noFueACobrar()
+    }
+
+    /** QA en la tablet (24-dic): con la red lenta, tras el toque la pantalla no decía nada y un segundo toque se perdía callado. */
+    @Test fun `mientras inscribe, la hoja se cierra y no se puede tocar otra vez`() {
+        for (toque in listOf(::soloInscribir, ::inscribirYCobrar)) {
+            val llega = CompletableDeferred<Unit>()
+            if (pedidas.isEmpty()) abrir { llega.await(); Result.success(ClassSessionAttendee(id = "r1", packageUse = usado)) }
+            else { contesta = { llega.await(); Result.success(ClassSessionAttendee(id = "r1", packageUse = usado)) }; abrirHoja() }
+            toque()
+            compose.onNodeWithContentDescription("Solo inscribir").assertDoesNotExist()
+            noSeLee("Agregar asistente") // gira, apagado
+            llega.complete(Unit)
+            compose.waitForIdle()
+            compose.onNodeWithText("Agregar asistente").assertIsEnabled()
+        }
+        assertEquals(2, pedidas.size)
+    }
+
+    @Test fun `sin confirmar, vuelve a leer la lista por si sí quedó`() {
+        abrir { Result.failure(InscripcionSinConfirmar()) }
+        val antes = lecturas
+        soloInscribir()
+        assertEquals(antes + 1, lecturas)
     }
 }
