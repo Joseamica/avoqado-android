@@ -51,6 +51,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.avoqado.pos.core.util.formatMoney
+import com.avoqado.pos.core.util.formatMoneyFromCents
 import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
@@ -87,6 +88,8 @@ fun SplitPaymentSheet(
     onPorProducto: (() -> Unit)? = null,
     /** hz:08ce1314:D1: ya se cobró una de «Partes iguales» y faltan estas personas: la hoja abre ahí. null = cuenta sin empezar a dividir. */
     personasQueFaltan: Int? = null,
+    /** hz:14c40593:D13: propina ya elegida para toda la cuenta y sin cobrar. Al dividir se quita (cada persona pone la suya), y aquí se dice. */
+    propinaQueSeQuitaCents: Int = 0,
     onDismiss: () -> Unit,
     onConfirm: (SplitConfig) -> Unit,
 ) {
@@ -132,6 +135,15 @@ fun SplitPaymentSheet(
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+            }
+
+            if (propinaQueSeQuitaCents > 0) {
+                Text(
+                    text = "Al dividir se quita la propina de ${formatMoneyFromCents(propinaQueSeQuitaCents)} que ya estaba elegida.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = AvoqadoTheme.spacing.sm),
+                )
             }
 
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))

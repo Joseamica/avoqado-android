@@ -253,6 +253,17 @@ class SplitCheckDialogTest {
         compose.onNodeWithText("Partes iguales").assertIsEnabled()
     }
 
+    // hz:14c40593:D13: la propina de toda la cuenta se quita al dividir; no en silencio.
+    @Test fun `con una propina ya elegida, «Dividir cuenta» dice que se quita`() {
+        compose.setContent { AvoqadoTheme { SplitPaymentSheet(totalCents = 7500, items = emptyList(), propinaQueSeQuitaCents = 750, onDismiss = {}, onConfirm = {}) } }
+        seLee("Al dividir se quita la propina de $7.50 que ya estaba elegida.")
+    }
+
+    @Test fun `sin propina elegida no dice nada de propina`() {
+        dividirEnElCobro(alSeparar = null)
+        assertEquals(0, compose.onAllNodesWithText("propina", substring = true).fetchSemanticsNodes().size)
+    }
+
     @Test fun `en Cobrar, «Por producto» sigue eligiendo de su lista`() {
         dividirEnElCobro(alSeparar = null)
         elegirPorProducto()

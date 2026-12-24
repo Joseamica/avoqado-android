@@ -42,6 +42,11 @@ data class PreparacionDeMesa(
      * lo trae y queda vacío: avisa una vez con los pagos que ya tenga la cuenta (Codex promesa r1 #1).
      */
     val pagosVistosIds: Set<String> = emptySet(),
+    /**
+     * hz:14c40593:D13: lo que faltaba al elegir la propina, menos lo que este mismo cobro ya abonó. Sin red no hay lista de pagos: si
+     * falta menos que eso, otra persona cobró (o la cuenta bajó). null = la guardó una versión anterior.
+     */
+    val propinaSobreCents: Int? = null,
 ) {
     private val sePuedeEditar: Boolean get() = intento == null && numerosAutorizados.isEmpty()
 

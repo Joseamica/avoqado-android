@@ -27,7 +27,7 @@ internal object PersistenciaPreparacionDeMesa {
     fun esValido(operador: String, plan: PreparacionDeMesa): Boolean {
         val numeros = plan.pagos.map { it.numero }
         if (operador.isBlank() || plan.revision < 0 || plan.siguienteNumero <= 0 ||
-            plan.propinaPendienteCents < 0 || (plan.saldoBaseEsperadoCents ?: 0) < 0 ||
+            plan.propinaPendienteCents < 0 || (plan.saldoBaseEsperadoCents ?: 0) < 0 || (plan.propinaSobreCents ?: 0) < 0 ||
             plan.pagos.any { !it.esValido() } || numeros.toSet().size != numeros.size ||
             plan.pagosAntesIds.any { it.isBlank() } || plan.pagosVistosIds.any { it.isBlank() } ||
             numeros.filter { it in plan.numerosAutorizados } != plan.numerosAutorizados
@@ -51,6 +51,7 @@ internal object PersistenciaPreparacionDeMesa {
         .put("previos", JSONArray(plan.pagosAntesIds.toList()))
         .put("autorizados", JSONArray(plan.numerosAutorizados))
         .put("vistos", JSONArray(plan.pagosVistosIds.toList()))
+        .put("propinaSobre", plan.propinaSobreCents)
 
     private fun leerPlan(o: JSONObject) = PreparacionDeMesa(
         pagos = o.getJSONArray("pagos").let { a -> List(a.length()) { leerPago(a.getJSONObject(it)) } },
@@ -63,6 +64,7 @@ internal object PersistenciaPreparacionDeMesa {
         numerosAutorizados = o.getJSONArray("autorizados").let { a -> List(a.length()) { a.getLong(it) } },
         // hz:0e17ea18:D2: un plan guardado por la versión anterior no lo trae: vacío, y avisa una vez.
         pagosVistosIds = if (o.isNull("vistos")) emptySet() else leerIds(o.getJSONArray("vistos")),
+        propinaSobreCents = if (o.isNull("propinaSobre")) null else o.getInt("propinaSobre"),
     )
 
     private fun guardarIntento(i: IntentoDePagoPreparado): JSONObject = JSONObject()

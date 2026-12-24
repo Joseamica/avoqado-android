@@ -101,7 +101,7 @@ fun PaymentFlowScreen(
      * «Dividir» recibe la falta confirmada de la mesa. Null conserva la semilla del anfitrión. D7 v22: true = el anfitrión sacó la venta del
      * cobro; false = se quedó (p. ej. sin conexión) y los toques pendientes siguen.
      */
-    onSplitImporte: ((saldoConfirmadoCents: Int?) -> Boolean)? = null,
+    onSplitImporte: ((saldoConfirmadoCents: Int?, propinaCents: Int) -> Boolean)? = null,
     /**
      * Cliente que el cajero ya eligió ANTES de cobrar (encabezado del carrito o
      * cliente del cheque). Se lo lleva la orden y se muestra ya puesto en la
@@ -819,7 +819,7 @@ fun PaymentFlowScreen(
                             if (saldoConfirmadoCents == 0) return@abrirDividir
                             viewModel.cerrarEntradaDePagoMixto(aperturaDelCobro, anular = false)
                             // D7 v22 (r23 #2): los toques pendientes se anulan sólo si la salida de verdad ocurre.
-                            if (dividir(saldoConfirmadoCents)) viewModel.anularToquesPendientes()
+                            if (dividir(saldoConfirmadoCents, paymentContext.tipCents)) viewModel.anularToquesPendientes()
                         }
                     },
                     // A1: el ViewModel decide (`conOrigen`): el cobro de siempre y un folio la ofrecen; plataforma y «Mi equipo», no.
