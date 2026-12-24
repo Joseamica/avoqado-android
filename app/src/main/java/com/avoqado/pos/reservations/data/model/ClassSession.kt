@@ -46,6 +46,7 @@ data class ClassSession(
     val moreNoShows: Int get() = ((noShowsTotal ?: 0) - noShows.size).coerceAtLeast(0)
     val title: String get() = product?.name ?: "Clase"
     val isFull: Boolean get() = enrolled >= capacity
+    val esGratis: Boolean get() = product?.price?.jsonPrimitive?.doubleOrNull == 0.0
 }
 
 @Serializable
@@ -89,7 +90,10 @@ data class ClassSessionAttendee(
 
 /** hz:99e19f75:D3: qué pasó con su paquete al inscribirla. Lo decide el SERVIDOR; [message] se pinta tal cual. */
 @Serializable
-data class PackageUse(val used: Boolean, val message: String)
+data class PackageUse(val used: Boolean, val message: String, val reason: String? = null) {
+    /** No tiene ninguno que sirva aquí. Cualquier otra razón es de un paquete que SÍ tiene y no alcanzó. */
+    val noTiene: Boolean get() = reason == "NO_PACKAGE"
+}
 
 @Serializable
 data class CreateClassSessionRequest(

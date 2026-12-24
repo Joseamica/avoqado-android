@@ -267,15 +267,19 @@ class ClassSessionDetailViewModel @Inject constructor(
         _navigateToCheckout.tryEmit(Unit)
     }
 
-    /** Aparta los lugares (el SERVIDOR vuelve a contar el cupo con candado) y usa su paquete si tiene uno que sirva. */
-    private fun inscribir(request: AddAttendeeRequest, yCobrar: Boolean) {
+    /**
+     * Aparta los lugares (el SERVIDOR vuelve a contar el cupo con candado) y usa su paquete si tiene uno que sirva.
+     * [pidioSuPaquete]: acaban de tocar «No, usar su paquete», así que si no hay cuál usar también se dice.
+     * [repite]: la misma petición que no se supo si quedó; si quedó con el último lugar, aquí la clase ya sale llena.
+     */
+    private fun inscribir(request: AddAttendeeRequest, yCobrar: Boolean, pidioSuPaquete: Boolean = false, repite: Boolean = false) {
         val s = _session.value
         if (s == null) {
             _message.value = Result.failure(Exception("Clase no disponible"))
             return
         }
         // Local fast-fail; the server still re-checks capacity under a row lock.
-        if (s.enrolled + request.partySize > s.capacity) {
+        if (!repite && s.enrolled + request.partySize > s.capacity) {
             _message.value = Result.failure(Exception("Sesión llena (${s.enrolled}/${s.capacity})"))
             return
         }
@@ -303,7 +307,8 @@ class ClassSessionDetailViewModel @Inject constructor(
                             titulo = INSCRITA,
                             texto = if (yCobrar) "${paquete.message} No hay nada que cobrar." else paquete.message,
                         )
-                        yCobrar -> llevarACobrar(clase)
+                        // Con «Inscribir y cobrar», quien no tiene paquete va directo a la caja; quien sí tiene y no alcanzó, se dice antes.
+                        yCobrar && (paquete == null || (paquete.noTiene && !pidioSuPaquete)) -> llevarACobrar(clase)
                         paquete != null -> _alInscribir.value = AlInscribir.Pregunta(
                             titulo = "$quien ya tiene su lugar",
                             texto = paquete.message,
@@ -317,7 +322,12 @@ class ClassSessionDetailViewModel @Inject constructor(
                 onFailure = { error ->
                     when (error) {
                         is InscripcionSinConfirmar -> {
-                            _alInscribir.value = AlInscribir.Pregunta("No se pudo confirmar", error.message.orEmpty(), Boton(ENTENDIDO))
+                            _alInscribir.value = AlInscribir.Pregunta(
+                                titulo = "No se pudo confirmar",
+                                texto = error.message.orEmpty(),
+                                principal = Boton("Intentar otra vez") { inscribir(request, yCobrar, pidioSuPaquete, repite = true) },
+                                otro = Boton("Ahora no"),
+                            )
                             refresh(background = true) // pudo quedar: que la lista lo diga
                         }
                         is YaSeConto -> _alInscribir.value = if (error.aMano) {
@@ -325,7 +335,7 @@ class ClassSessionDetailViewModel @Inject constructor(
                                 titulo = "¿Ya se descontó esta clase?",
                                 texto = error.message,
                                 principal = Boton("Sí, sólo apartar su lugar") { inscribir(request.copy(usePackage = null), yCobrar = false) },
-                                otro = Boton("No, usar su paquete") { inscribir(request.copy(addAnother = true), yCobrar) },
+                                otro = Boton("No, usar su paquete") { inscribir(request.copy(addAnother = true), yCobrar, pidioSuPaquete = true) },
                             )
                         } else {
                             AlInscribir.Pregunta(

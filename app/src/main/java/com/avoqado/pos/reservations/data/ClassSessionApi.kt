@@ -179,7 +179,7 @@ class ClassSessionApi @Inject constructor(
 }
 
 /** hz:99e19f75:D3: salió y no se sabe si quedó. Repetir es seguro (misma llave). */
-class InscripcionSinConfirmar : Exception("No se pudo confirmar si quedó inscrita. Inténtalo otra vez: no se inscribe ni se descuenta dos veces.")
+class InscripcionSinConfirmar : Exception("No se sabe si quedó en la clase. Inténtalo otra vez: no se inscribe ni se descuenta dos veces.")
 
 /**
  * El SERVIDOR no escribió nada: ya tiene lugar en esta clase o, si es [aMano], hace rato alguien le descontó una clase desde su ficha. La pantalla

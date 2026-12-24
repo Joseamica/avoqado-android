@@ -1,10 +1,12 @@
 package com.avoqado.pos.reservations.presentation.classsessions
 
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOn
-import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -32,8 +34,10 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -54,7 +58,9 @@ class PaqueteAlInscribirTest {
     private var lecturas = 0
 
     private val usado = PackageUse(used = true, message = "Se usó 1 clase de «8 clases»: le quedan 4.")
-    private val sinPaquete = PackageUse(used = false, message = "No tiene un paquete vigente para esta clase.")
+    private val sinPaquete = PackageUse(used = false, message = "No tiene un paquete vigente para esta clase.", reason = "NO_PACKAGE")
+    private val noAlcanza = PackageUse(used = false, message = "A su paquete «8 clases» le queda 1 clase y son 2 lugares.", reason = "NOT_ENOUGH")
+    private lateinit var atras: OnBackPressedDispatcher
 
     private var clase = Json { ignoreUnknownKeys = true }.decodeFromString(
         ClassSession.serializer(),
@@ -88,6 +94,7 @@ class PaqueteAlInscribirTest {
             },
         )
         compose.setContent {
+            atras = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
             AvoqadoTheme { ClassSessionDetailScreen({}, {}, onChargeSeeded = if (cobra) ({ idasACobrar++ }) else null, viewModel = vm) }
         }
         compose.onNodeWithText("Asistentes (0/10)").tocar()
@@ -164,6 +171,41 @@ class PaqueteAlInscribirTest {
         noSeLee("Ana G. ya tiene su lugar")
     }
 
+    @Test fun `su paquete no alcanza - Inscribir y cobrar lo dice antes de llevarla a la caja`() {
+        abrir(noAlcanza)
+        inscribirYCobrar()
+        seLee("Ana G. ya tiene su lugar")
+        seLee("A su paquete «8 clases» le queda 1 clase y son 2 lugares.")
+        noFueACobrar()
+        compose.onNodeWithText("Cobrar").tocar()
+        assertEquals("r1", porCobrar.consume()?.reservationId)
+        assertEquals(1, idasACobrar)
+    }
+
+    @Test fun `pidieron usar su paquete y no tiene - se dice antes de cobrar`() {
+        abrir {
+            if (pedidas.size == 1) Result.failure(YaSeConto("¿Fue por esta clase?", aMano = true))
+            else Result.success(ClassSessionAttendee(id = "r2", packageUse = sinPaquete))
+        }
+        inscribirYCobrar()
+        compose.onNodeWithText("No, usar su paquete").tocar()
+        seLee("No tiene un paquete vigente para esta clase.")
+        noFueACobrar()
+    }
+
+    @Test fun `mientras inscribe no se puede salir de la clase`() {
+        val llega = CompletableDeferred<Unit>()
+        abrir { llega.await(); Result.success(ClassSessionAttendee(id = "r1", packageUse = usado)) }
+        soloInscribir()
+        compose.onNodeWithContentDescription("Cerrar").assertIsNotEnabled()
+        assertTrue(atras.hasEnabledCallbacks())
+        llega.complete(Unit)
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Cerrar").assertIsEnabled()
+        assertFalse(atras.hasEnabledCallbacks())
+        seLee("Se usó 1 clase de «8 clases»: le quedan 4.")
+    }
+
     /** El primer intento contesta la pregunta; el que sigue, que se usó su paquete. */
     private fun abrirCon(pregunta: YaSeConto) = abrir {
         if (pedidas.size == 1) Result.failure(pregunta) else Result.success(ClassSessionAttendee(id = "r2", packageUse = usado))
@@ -207,9 +249,17 @@ class PaqueteAlInscribirTest {
     @Test fun `con Usar su paquete apagado se inscribe como antes`() {
         clase = clase.copy(acceptsPackages = true)
         abrir(null)
-        compose.onNode(isToggleable()).assertIsOn().tocar()
+        compose.onNodeWithText("Usar su paquete").assertIsOn().tocar() // tocar el texto también lo apaga
         soloInscribir()
         assertEquals(null, pedidas.single().usePackage)
+    }
+
+    @Test fun `una clase gratis no se manda a cobrar`() {
+        clase = clase.copy(product = clase.product!!.copy(price = JsonPrimitive("0")))
+        abrir(null)
+        compose.onNodeWithContentDescription("Inscribir y cobrar").assertDoesNotExist()
+        soloInscribir()
+        assertEquals(1, pedidas.size)
     }
 
     @Test fun `una clase sin paquetes no ofrece Usar su paquete`() {
@@ -233,7 +283,20 @@ class PaqueteAlInscribirTest {
         inscribirYCobrar()
         seLee("No se pudo confirmar")
         noSeLee("Cobrar")
-        compose.onNodeWithText("Entendido").tocar()
+        compose.onNodeWithText("Ahora no").tocar()
+        assertEquals(1, pedidas.size)
+        noFueACobrar()
+    }
+
+    @Test fun `sin confirmar, Intentar otra vez repite lo mismo aunque ese lugar fuera el último`() {
+        abrir {
+            if (pedidas.size > 1) Result.success(ClassSessionAttendee(id = "r1", packageUse = usado))
+            else { clase = clase.copy(enrolled = 10); Result.failure(InscripcionSinConfirmar()) }
+        }
+        inscribirYCobrar()
+        compose.onNodeWithText("Intentar otra vez").tocar()
+        assertEquals(pedidas[0], pedidas[1])
+        seLee("Se usó 1 clase de «8 clases»: le quedan 4. No hay nada que cobrar.")
         noFueACobrar()
     }
 

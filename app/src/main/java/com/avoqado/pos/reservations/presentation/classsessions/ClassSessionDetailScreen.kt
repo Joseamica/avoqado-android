@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -56,6 +57,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -101,6 +103,8 @@ fun ClassSessionDetailScreen(
     val undoUi by viewModel.undo.ui.collectAsStateWithLifecycle()
     val alInscribir by viewModel.alInscribir.collectAsStateWithLifecycle()
     val isSubmitting by viewModel.isSubmitting.collectAsStateWithLifecycle()
+    // Una clase en $0 no tiene nada que llevar a la caja.
+    val puedeCobrar = onChargeSeeded != null && session?.esGratis != true
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var success by remember { mutableStateOf<String?>(null) }
@@ -137,15 +141,19 @@ fun ClassSessionDetailScreen(
         }
     }
 
+    // Mientras inscribe no se sale: se descontaría su paquete y nadie lo sabría (como «Crear cita»). El envío tiene su tope.
+    androidx.activity.compose.BackHandler(enabled = isSubmitting) {}
+
     Scaffold(
         contentWindowInsets = WindowInsets(0),
         topBar = {
             AvoqadoFullscreenHeader(
                 title = session?.title ?: "Clase",
                 onNav = onClose,
+                navEnabled = !isSubmitting,
                 primaryActionText = if (session?.status == ClassSessionStatus.CANCELLED) null else "Editar",
                 onPrimaryAction = onEdit,
-                primaryActionEnabled = session != null,
+                primaryActionEnabled = session != null && !isSubmitting,
                 showDivider = true,
             )
         },
@@ -195,7 +203,7 @@ fun ClassSessionDetailScreen(
             com.avoqado.pos.designsystem.components.ImmersiveWindow()
             AddAttendeeSheet(
                 viewModel = viewModel,
-                puedeCobrar = onChargeSeeded != null,
+                puedeCobrar = puedeCobrar,
                 onDone = { showAdd = false },
             )
         }
@@ -247,7 +255,7 @@ fun ClassSessionDetailScreen(
             is AlInscribir.ConSuPaquete ->
                 AvoqadoSuccessToast(message = aviso.titulo, subtitle = aviso.texto, onDismiss = viewModel::cerrarAlInscribir, durationMs = 3_500L)
             is AlInscribir.Pregunta ->
-                VentanaAlInscribir(aviso, puedeCobrar = onChargeSeeded != null, onBoton = viewModel::tocar, onCerrar = viewModel::cerrarAlInscribir)
+                VentanaAlInscribir(aviso, puedeCobrar = puedeCobrar, onBoton = viewModel::tocar, onCerrar = viewModel::cerrarAlInscribir)
         }
     }
     UndoNoShowOverlays(viewModel.undo)
@@ -472,11 +480,14 @@ private fun AddAttendeeSheet(
             // hz:99e19f75:D3: prendido siempre al abrir; se apaga para una clase de cortesía o si prefiere pagar ésta y guardar su paquete.
             if (session?.acceptsPackages == true) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = AvoqadoTheme.spacing.lg),
+                    // El renglón entero: tocar el texto y que el interruptor no se mueva descontaría una clase que no querían usar.
+                    modifier = Modifier.fillMaxWidth()
+                        .toggleable(usarPaquete, role = Role.Switch) { usarPaquete = it }
+                        .padding(horizontal = AvoqadoTheme.spacing.lg),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text("Usar su paquete", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                    Switch(checked = usarPaquete, onCheckedChange = { usarPaquete = it })
+                    Switch(checked = usarPaquete, onCheckedChange = null)
                 }
             }
             Column(Modifier.padding(AvoqadoTheme.spacing.lg)) {
