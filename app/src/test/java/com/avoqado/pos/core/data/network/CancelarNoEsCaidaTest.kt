@@ -107,6 +107,7 @@ class CancelarNoEsCaidaTest {
     }
 
     @Test fun `D6 soltar la consulta del saldo tras la tarjeta no dice que el servidor se cayo`() {
+        ventas.plazoTotalDelSaldoMs = 20_000 // con sus 2 s, una máquina atorada lo dejaba vencer antes de soltarla
         cancelar { ventas.saldoDeLaOrden("o") }
         assertTrue(m.isServerReachable.value)
     }

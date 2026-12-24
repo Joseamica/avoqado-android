@@ -1999,11 +1999,15 @@ class OrderRepository @Inject constructor(
         }
     }
 
+    /** El plazo de [saldoClient]. Seam de pruebas: se cambia antes de la primera consulta. */
+    @androidx.annotation.VisibleForTesting
+    internal var plazoTotalDelSaldoMs: Long = 2_000L
+
     /** D7: 2 s por consulta como máximo — corre entre «la tarjeta cobró» y «Cobro exitoso» (Codex fase 1 código r1 #2). */
     // Sin renovación de sesión (r2): un 401 aquí es «no se pudo confirmar», nunca una espera más larga por el candado y
     // el cliente de renovación. La consulta es informativa; la siguiente petición normal renueva la sesión como siempre.
     private val saldoClient: OkHttpClient by lazy {
-        moneyClient.newBuilder().authenticator(okhttp3.Authenticator.NONE).callTimeout(2, TimeUnit.SECONDS).build()
+        moneyClient.newBuilder().authenticator(okhttp3.Authenticator.NONE).callTimeout(plazoTotalDelSaldoMs, TimeUnit.MILLISECONDS).build()
     }
 
     private suspend fun esperarSinBloquear(call: okhttp3.Call): Pair<Int, String> =
