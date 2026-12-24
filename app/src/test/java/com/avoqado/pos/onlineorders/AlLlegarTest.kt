@@ -202,22 +202,26 @@ class AlLlegarTest {
     @Test
     fun `P1 los textos de cada desenlace de un pagado`() {
         fun texto(r: ResultadoYaLlegoPagado, conPin: Boolean = false) = textoDelPagado(r, "W4K7", conPin)
-        assertEquals("Ya está pagado: entrégalo", texto(ResultadoYaLlegoPagado.Entregar))
-        assertEquals("Este pedido ya se entregó", texto(ResultadoYaLlegoPagado.YaEntregado))
-        assertEquals("Este pedido se canceló", texto(ResultadoYaLlegoPagado.SeCancelo))
-        assertEquals("Venció: el dueño lo devuelve o lo marca entregado desde el panel. No lo cobres.", texto(ResultadoYaLlegoPagado.Vencido))
-        assertEquals("Confirmando el pago", texto(ResultadoYaLlegoPagado.ConfirmandoPago))
-        assertEquals("el del SERVIDOR, tal cual", "Le falta un pago.", texto(ResultadoYaLlegoPagado.FaltaUnPago("Le falta un pago.")))
-        assertEquals("Este pedido ya no está en la lista", texto(ResultadoYaLlegoPagado.YaNoEsta))
-        assertEquals("No sé cómo quedó el pedido W4K7: no lo cobres y revisa con el gerente", texto(ResultadoYaLlegoPagado.Desconocido))
-        assertEquals("No se pudo confirmar si ya llegó: vuelve a tocar «Ya llegó» o búscalo en «Por entregar»", texto(ResultadoYaLlegoPagado.SinRespuesta))
-        assertEquals("No se pudo abrir el pedido W4K7: intenta de nuevo", texto(ResultadoYaLlegoPagado.Rechazo))
-        assertEquals("Ese PIN ya no autoriza esta acción", texto(ResultadoYaLlegoPagado.NoSirveElPin("Ese PIN ya no autoriza esta acción")))
+        assertEquals("Folio W4K7 · Ya está pagado: entrégalo", texto(ResultadoYaLlegoPagado.Entregar))
+        assertEquals("Folio W4K7 · Este pedido ya se entregó", texto(ResultadoYaLlegoPagado.YaEntregado))
+        assertEquals("Folio W4K7 · Este pedido se canceló", texto(ResultadoYaLlegoPagado.SeCancelo))
+        assertEquals("Folio W4K7 · Venció: el dueño lo devuelve o lo marca entregado desde el panel. No lo cobres.", texto(ResultadoYaLlegoPagado.Vencido))
         assertEquals(
-            "Tu puesto ya no puede recibir pedidos en línea: toca «Ya llegó» otra vez y un gerente pone su PIN",
+            "Folio W4K7 · Confirmando el pago: espera unos segundos y vuelve a tocar «Ya llegó». No lo cobres.",
+            texto(ResultadoYaLlegoPagado.ConfirmandoPago),
+        )
+        assertEquals("el del SERVIDOR, tal cual", "Folio W4K7 · Le falta un pago.", texto(ResultadoYaLlegoPagado.FaltaUnPago("Le falta un pago.")))
+        assertEquals("Folio W4K7 · Este pedido ya no está en la lista", texto(ResultadoYaLlegoPagado.YaNoEsta))
+        // Los que ya dicen cuál es no lo repiten.
+        assertEquals("No sé cómo quedó el pedido W4K7: no lo cobres y revisa con el gerente", texto(ResultadoYaLlegoPagado.Desconocido))
+        assertEquals("Folio W4K7 · No se pudo confirmar si ya llegó: vuelve a tocar «Ya llegó» o búscalo en «Por entregar»", texto(ResultadoYaLlegoPagado.SinRespuesta))
+        assertEquals("No se pudo abrir el pedido W4K7: intenta de nuevo", texto(ResultadoYaLlegoPagado.Rechazo))
+        assertEquals("Folio W4K7 · Ese PIN ya no autoriza esta acción", texto(ResultadoYaLlegoPagado.NoSirveElPin("Ese PIN ya no autoriza esta acción")))
+        assertEquals(
+            "Folio W4K7 · Tu puesto ya no puede recibir pedidos en línea: toca «Ya llegó» otra vez y un gerente pone su PIN",
             texto(ResultadoYaLlegoPagado.SinPermiso, conPin = true),
         )
-        assertEquals("sin el PIN de gerente el botón ya no está", "Tu puesto ya no puede recibir pedidos en línea", texto(ResultadoYaLlegoPagado.SinPermiso))
+        assertEquals("sin el PIN de gerente el botón ya no está", "Folio W4K7 · Tu puesto ya no puede recibir pedidos en línea", texto(ResultadoYaLlegoPagado.SinPermiso))
     }
 
     @Test

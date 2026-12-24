@@ -320,6 +320,7 @@ class SeccionAlLlegarPantallaTest {
         rule.onNodeWithText("Pagado").assertDoesNotExist()
         rule.onNodeWithText("Cancelar pedido").assertDoesNotExist()
         rule.onNodeWithText("Cobrar", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("Vale hasta", substring = true).assertExists()
         rule.onNodeWithText("Ya llegó").assertIsEnabled()
     }
 
@@ -337,6 +338,7 @@ class SeccionAlLlegarPantallaTest {
         tarjeta(pagado(pagado = false, desenlace = DesenlaceDeGuardado.VENCIDO))
         rule.onNodeWithText("Confirmando el pago").assertExists()
         rule.onNodeWithText("Venció", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("Vale hasta", substring = true).assertDoesNotExist()
         sinBotones()
     }
 
@@ -396,13 +398,14 @@ class SeccionAlLlegarPantallaTest {
                 ) {}
             }
         }
-        rule.onNodeWithTag("ya-llego-o1").assertIsNotEnabled().assertTextEquals("Abriendo…")
+        rule.onNodeWithTag("ya-llego-o1").assertIsNotEnabled().assertTextEquals("Avisando…")
         rule.onNodeWithTag("ya-llego-o2").assertIsEnabled()
         rule.onNodeWithTag("ya-llego-g1").assertIsEnabled()
         rule.runOnIdle { ocupados = setOf("ya-llego:g1") }
         rule.waitForIdle()
         for (id in listOf("o1", "o2", "g1")) rule.onNodeWithTag("ya-llego-$id").assertIsNotEnabled()
-        rule.onAllNodesWithText("Abriendo…").assertCountEquals(1)
+        rule.onNodeWithTag("ya-llego-g1").assertTextEquals("Abriendo…")
+        rule.onAllNodesWithText("Avisando…").assertCountEquals(0)
     }
 
     @Test

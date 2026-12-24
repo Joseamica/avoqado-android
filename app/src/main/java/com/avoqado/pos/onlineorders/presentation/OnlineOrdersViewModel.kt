@@ -178,6 +178,8 @@ class OnlineOrdersViewModel internal constructor(
     private val recordarAutorizacionDeComanda: (orderId: String, persona: String, token: String) -> Unit = { _, _, _ -> },
     /** hz:a5bfc2b4:D1: «Preparar ya» se tocó en ESTA caja: si su comanda no sale, aquí se avisa (`ImpresionDePedidoEnLinea.adelantadoAqui`). */
     private val adelantadoAqui: (OnlineOrder) -> Unit = {},
+    /** hz:be9ff982:D1: lo mismo con «Ya llegó» de uno ya pagado, del que sólo se tiene su cuenta (`ImpresionDePedidoEnLinea.llegoAqui`). */
+    private val llegoAqui: (orderId: String) -> Unit = {},
     /** hz:a5bfc2b4:D1: el SERVIDOR contestó que no: ya no se cuenta como adelantado aquí (`ImpresionDePedidoEnLinea.noSeAdelanto`). */
     private val noSeAdelanto: (orderId: String) -> Unit = {},
 ) : ViewModel() {
@@ -239,6 +241,7 @@ class OnlineOrdersViewModel internal constructor(
         generacion = { secureStorage.generacion },
         recordarAutorizacionDeComanda = impresion::recordarAutorizacionDeComanda,
         adelantadoAqui = impresion::adelantadoAqui,
+        llegoAqui = impresion::llegoAqui,
         noSeAdelanto = impresion::noSeAdelanto,
     )
 
@@ -747,6 +750,8 @@ class OnlineOrdersViewModel internal constructor(
                 val envio = autorizar(llave, PERMISO_ACTUALIZAR, puedeYaLlegoPagado, TextosPedidosEnLinea.motivoDeAccion(AccionDeFolio.YA_LLEGO, g.folio))
                 if (envio == Envio.NoMandar) return@launch
                 val token = envio.token
+                // Como «Preparar ya»: se apunta ANTES de mandarlo (la respuesta se puede perder). Si su comanda no sale, esta caja lo dice.
+                llegoAqui(orderId)
                 val r = try {
                     repositorio.yaLlegoPagado(orderId, token, sello.takeIf { token != null })
                 } catch (e: CancellationException) {
@@ -754,6 +759,9 @@ class OnlineOrdersViewModel internal constructor(
                 } catch (e: Exception) {
                     ResultadoYaLlegoPagado.SinRespuesta
                 }
+                // Sin saber cómo quedó, pudo haber entrado; cualquier otra respuesta que no lo mandó a preparar lo desapunta.
+                val sinSaber = r == ResultadoYaLlegoPagado.SinRespuesta || r == ResultadoYaLlegoPagado.Desconocido
+                if (!sinSaber && r != ResultadoYaLlegoPagado.Entregar) noSeAdelanto(orderId)
                 // Permisos 4e-1: entró o salió alguien con la petición en camino: su respuesta no se pinta y sus PIN se tiran.
                 if (token != null && generacion() != sello) {
                     olvidarPines()
@@ -761,8 +769,7 @@ class OnlineOrdersViewModel internal constructor(
                     return@launch
                 }
                 // Sin saber cómo quedó, o con el banco todavía confirmando, el siguiente toque reusa el PIN; lo demás es definitivo y lo olvida.
-                val porRepetir = r == ResultadoYaLlegoPagado.SinRespuesta || r == ResultadoYaLlegoPagado.Desconocido || r == ResultadoYaLlegoPagado.ConfirmandoPago
-                if (!porRepetir) pines.remove(llave)
+                if (!sinSaber && r != ResultadoYaLlegoPagado.ConfirmandoPago) pines.remove(llave)
                 if (r == ResultadoYaLlegoPagado.SinPermiso) negadoYaLlegoPagado = true
                 _aviso.value = textoDelPagado(r, g.folio, conPin = pinPrendido())
                 // El vigilante es el que saca su comanda: que no espere al siguiente compás.
@@ -1143,8 +1150,10 @@ class OnlineOrdersViewModel internal constructor(
         if (previa == null || !previa.disponible) return nueva
         if (seccion == SECCION_AL_LLEGAR) {
             val guardados = nueva.alLlegar.map { it.clave }.toSet()
+            // hz:be9ff982:D1: el pagado que mientras tanto llegó ya viene en «Por entregar»: no se queda también aquí.
+            val llegaron = nueva.porEntregar.map { it.orderId }.toSet()
             return nueva.copy(
-                alLlegar = nueva.alLlegar + previa.alLlegar.filter { it.clave !in guardados },
+                alLlegar = nueva.alLlegar + previa.alLlegar.filter { it.clave !in guardados && it.orderId !in llegaron },
                 nextCursors = nueva.nextCursors.copy(alLlegar = previa.nextCursors.alLlegar),
             )
         }

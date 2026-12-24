@@ -119,13 +119,16 @@ fun textoDeDesenlace(r: ResultadoYaLlego, folio: String, ahora: Instant = Instan
     is ResultadoYaLlego.NoSirveElPin -> r.texto
 }
 
-/** hz:be9ff982:D1: el aviso de cada desenlace de «Ya llegó» de uno ya pagado en línea. Ninguno invita a cobrar. [conPin]: el PIN de gerente está prendido. */
+/**
+ * hz:be9ff982:D1: el aviso de cada desenlace de «Ya llegó» de uno ya pagado en línea, siempre con su folio: pueden ir varios a la vez. Ninguno
+ * invita a cobrar. [conPin]: el PIN de gerente está prendido.
+ */
 fun textoDelPagado(r: ResultadoYaLlegoPagado, folio: String, conPin: Boolean): String = when (r) {
     ResultadoYaLlegoPagado.Entregar -> TextosPedidosEnLinea.YA_ESTA_PAGADO
     ResultadoYaLlegoPagado.YaEntregado -> TextosPedidosEnLinea.YA_SE_ENTREGO
     ResultadoYaLlegoPagado.SeCancelo -> TextosPedidosEnLinea.SE_CANCELO
     ResultadoYaLlegoPagado.Vencido -> TextosPedidosEnLinea.VENCIO_PAGADO
-    ResultadoYaLlegoPagado.ConfirmandoPago -> TextosPedidosEnLinea.CONFIRMANDO_PAGO_AL_LLEGAR
+    ResultadoYaLlegoPagado.ConfirmandoPago -> TextosPedidosEnLinea.CONFIRMANDO_PAGO_VUELVE_A_TOCAR
     is ResultadoYaLlegoPagado.FaltaUnPago -> r.mensaje
     ResultadoYaLlegoPagado.YaNoEsta -> TextosPedidosEnLinea.YA_NO_ESTA_EN_LA_LISTA
     ResultadoYaLlegoPagado.Desconocido -> TextosPedidosEnLinea.noSeComoQuedoPagado(folio)
@@ -134,7 +137,7 @@ fun textoDelPagado(r: ResultadoYaLlegoPagado, folio: String, conPin: Boolean): S
         if (conPin) TextosPedidosEnLinea.SIN_PERMISO_YA_LLEGO_PAGADO_CON_PIN else TextosPedidosEnLinea.SIN_PERMISO_YA_LLEGO_PAGADO
     ResultadoYaLlegoPagado.Rechazo -> TextosPedidosEnLinea.noSePudoAbrir(folio)
     is ResultadoYaLlegoPagado.NoSirveElPin -> r.texto
-}
+}.let { if (folio in it) it else "${TextosPedidosEnLinea.folio(folio)} · $it" }
 
 /** Permisos 4e-1 (hz:1c2e2347:D7): lo que lee el gerente en el teclado de «Ya llegó»: el total que se acepta y lo que se quita. */
 internal fun motivoDeYaLlego(g: GuardadoParaCaja, totalAceptado: String?, quitar: List<String>?): String = TextosPedidosEnLinea.motivoYaLlego(

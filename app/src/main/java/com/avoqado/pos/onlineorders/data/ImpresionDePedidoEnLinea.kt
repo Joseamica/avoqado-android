@@ -281,6 +281,7 @@ class ImpresionDePedidoEnLinea internal constructor(
     @Synchronized
     fun retirarAvisosDeOtrasSucursales(sucursal: String?) {
         vigiladas.values.removeAll { it.aviso.sucursal != sucursal }
+        llegaronAqui.values.removeAll { it != sucursal }
         _incompletas.update { lista -> lista.filter { it.sucursal == sucursal } }
     }
 
@@ -349,15 +350,35 @@ class ImpresionDePedidoEnLinea internal constructor(
         vigilar(pedido, venueId() ?: return).apply { adelantadaAqui = true; entendida = false }
     }
 
-    /** hz:a5bfc2b4:D1: el SERVIDOR contestó que no lo adelantó: sigue esperando su hora, como cualquiera. */
+    /**
+     * hz:be9ff982:D1: orderId -> su sucursal, de los pagados en línea que llegaron aquí y cuyo pedido esta caja todavía no tiene ([llegoAqui]).
+     * ponytail: el que otra caja imprime antes de que ésta lea la lista deja su id hasta cambiar de sucursal: son unos cuantos al día.
+     */
+    private val llegaronAqui = mutableMapOf<String, String>()
+
+    /**
+     * hz:be9ff982:D1: «Ya llegó» de uno ya pagado en línea: como [adelantadoAqui], ANTES de mandarlo. Su renglón no trae el pedido, que es lo que se
+     * vigila: se apunta su cuenta y se vigila en cuanto lo traen la lista ([anotarSalidas]) o su impresión ([anotarReclamo]).
+     */
+    @Synchronized
+    fun llegoAqui(orderId: String) {
+        llegaronAqui[orderId] = venueId() ?: return
+    }
+
+    private fun vigilarSiLlegoAqui(pedido: OnlineOrder, sucursal: String) {
+        if (llegaronAqui.remove(pedido.orderId, sucursal)) vigilar(pedido, sucursal).adelantadaAqui = true
+    }
+
+    /** hz:a5bfc2b4:D1: el SERVIDOR contestó que no lo adelantó: sigue esperando su hora (o a la clienta, hz:be9ff982:D1), como cualquiera. */
     @Synchronized
     fun noSeAdelanto(orderId: String) {
+        llegaronAqui.remove(orderId)
         vigiladas[orderId]?.adelantadaAqui = false
     }
 
     /**
      * hz:a5bfc2b4:D1: el vigilante, con cada lista buena y con la guardada de un arranque sin red: a qué hora debió salir la comanda de cada pedido de
-     * salida; también la de uno por pagar, por si se cobra aquí sin red ([revisarSinLista]).
+     * salida; también la de uno por pagar, por si se cobra aquí sin red ([revisarSinLista]), y la de uno pagado en línea que llegó aquí ([llegoAqui]).
      * ponytail: uno que no cabe en la primera página de «Por entregar» (100) y que esta caja nunca vio esperando no se vigila: el SERVIDOR no dice en
      * `comandasPorImprimir` cuáles son de salida.
      */
@@ -373,9 +394,11 @@ class ImpresionDePedidoEnLinea internal constructor(
             vigilar(pedido, sucursal).siSeCobraAqui = leida + Duration.between(lista.horaDelServidor, it).toMillis()
         }
         for (pedido in lista.porEntregar) {
+            if (pedido.orderId in porImprimir) vigilarSiLlegoAqui(pedido, sucursal)
+            val seVigila = pedido.esDeSalida || vigiladas[pedido.orderId]?.adelantadaAqui == true
             val sale = pedido.salida?.sale
             // Sin hora y sin que la pidan: ya salió, la está sacando otra caja o es una devuelta completa.
-            if (!pedido.esDeSalida || (sale == null && pedido.orderId !in porImprimir)) continue
+            if (!seVigila || (sale == null && pedido.orderId !in porImprimir)) continue
             val vigilada = vigilar(pedido, sucursal)
             if (yaEstaListo(pedido)) { vigilada.entendida = true; esconder(pedido.orderId) }
             val hora = lista.horaDelServidor ?: continue
@@ -437,6 +460,7 @@ class ImpresionDePedidoEnLinea internal constructor(
     /** Esta caja la reclamó. La de uno de salida se vigila desde aquí aunque su lista no la haya traído (otra página, o la abrió la bandeja). */
     @Synchronized
     private fun anotarReclamo(pedido: OnlineOrder, sucursal: String) {
+        vigilarSiLlegoAqui(pedido, sucursal)
         val vigilada = if (pedido.esDeSalida) vigilar(pedido, sucursal) else vigiladas[pedido.orderId]
         vigilada?.reclamadaEn = relojMonotono()
     }

@@ -105,9 +105,11 @@ fun GuardadoCard(
             }
             Text(formatoPesos(guardado.totalCents), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             // hz:a5bfc2b4:D1: uno de salida dice para cuándo es; «Vale hasta las…» de otro día confunde.
+            // hz:be9ff982:D1: uno que venció sin que el banco confirme sólo dice eso.
+            val vencioSinConfirmar = guardado.orderId != null && !guardado.pagado && guardado.desenlace == DesenlaceDeGuardado.VENCIDO
             val paraCuando = guardado.salida?.let { lineaDeSalida(it, ahoraDelServidor) }
                 ?: guardado.valeHasta?.let { TextosPedidosEnLinea.valeHastaLas(horaDelNegocio(it)) }
-            paraCuando?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            paraCuando?.takeUnless { vencioSinConfirmar }?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             // Sólo con el cargo ya cobrado: mientras el banco confirma no hay nada que el dueño pueda devolver.
             if (guardado.pagado && guardado.desenlace == DesenlaceDeGuardado.VENCIDO) {
                 Text(TextosPedidosEnLinea.VENCIO_PAGADO, style = MaterialTheme.typography.bodyMedium)
@@ -118,7 +120,7 @@ fun GuardadoCard(
                         onClick = onYaLlego,
                         enabled = yaLlegoHabilitado(guardado, puedeYaLlego, sinConexion, ocupado || otroEnCurso),
                         modifier = Modifier.heightIn(min = ALTO_MINIMO).testTag("ya-llego-$id"),
-                    ) { Text(textoDeYaLlego(ocupado, sinConexion)) }
+                    ) { Text(if (ocupado && guardado.orderId != null) TextosPedidosEnLinea.AVISANDO else textoDeYaLlego(ocupado, sinConexion)) }
                 }
                 if (puedeCancelar && guardado.orderId == null) {
                     // 16 dp de «Ya llegó» (8 del renglón + 8 de aquí). Sin red en gris y con su porqué: nunca se esconde.

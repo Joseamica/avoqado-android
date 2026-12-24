@@ -354,8 +354,12 @@ object TextosPedidosEnLinea {
     /** «Ya llegó» con otro cobro abierto: la cuenta ya existe y espera ahí. */
     fun folioYaEnPorPagar(folio: String) = "El folio $folio ya está en «Por pagar»: cóbralo desde ahí"
     // hz:be9ff982:D1: los ya pagados en línea que esperan a que la clienta llegue. Los mismos en la TPV. iOS los copia igual.
-    /** En el renglón y en el aviso de «Ya llegó»: el banco todavía no contesta. */
+    /** La marca del renglón: el banco todavía no contesta. */
     const val CONFIRMANDO_PAGO_AL_LLEGAR = "Confirmando el pago"
+    /** El aviso, si ya se tocó «Ya llegó». */
+    const val CONFIRMANDO_PAGO_VUELVE_A_TOCAR = "$CONFIRMANDO_PAGO_AL_LLEGAR: espera unos segundos y vuelve a tocar «Ya llegó». No lo cobres."
+    /** Su botón mientras se manda: el de un guardado dice [ABRIENDO] porque sí abre un cobro. */
+    const val AVISANDO = "Avisando…"
     const val YA_ESTA_PAGADO = "Ya está pagado: entrégalo"
     const val VENCIO_PAGADO = "Venció: el dueño lo devuelve o lo marca entregado desde el panel. No lo cobres."
     /** Como [NO_SE_PUDO_CONFIRMAR_LLEGADA]: otro toque es seguro (el SERVIDOR es idempotente por pedido). */

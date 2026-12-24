@@ -184,10 +184,10 @@
 ### Added
 - **Los pedidos en línea ya pagados con tarjeta que se preparan al llegar se ven y se entregan sin cobrarlos otra vez (ANDROID y WINDOWS,
   hz:be9ff982:D1).** En «Se prepara al llegar» salen con su monto y «Pagado» (o «Confirmando el pago» mientras el banco contesta). Al tocar «Ya
-  llegó» dice «Ya está pagado: entrégalo», el pedido pasa a «Por entregar» y su comanda sale; nunca abre el cobro ni ofrece «Cancelar pedido». Lo
-  puede tocar quien actualiza pedidos aunque no cobre. Uno que venció dice que lo resuelve el dueño desde el panel. En «Cuentas», la de uno que
-  todavía no llega no ofrece «Reimprimir comanda»; el ticket de la venta sí. Necesita el SERVIDOR nuevo; con el viejo todo queda igual. iOS: ficha
-  en `docs/proyectos/ios-por-hacer.md`.
+  llegó» dice «Folio W4K7 · Ya está pagado: entrégalo», el pedido pasa a «Por entregar» y su comanda sale; si no sale, esa caja lo avisa. Nunca abre
+  el cobro ni ofrece «Cancelar pedido». Lo puede tocar quien actualiza pedidos aunque no cobre. Uno que venció dice que lo resuelve el dueño desde
+  el panel. En «Cuentas», la de uno que todavía no llega no ofrece «Reimprimir comanda», tampoco sin red; el ticket de la venta sí. Necesita el
+  SERVIDOR nuevo; con el viejo todo queda igual. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **El gerente ve en el panel que una impresora de cocina no imprime (ANDROID y WINDOWS, tarjeta hz:ffa5d034:D3).** Cuando una comanda no
   sale, la caja le manda al SERVIDOR la lista de lo que falta y el panel dice «Cocina · no imprime desde las 2:32 p.m.: faltan 2
   comandas», aunque la segunda sea de la misma cuenta. Se quita solo cuando salen o alguien toca «Ya la canté». En la caja no cambia nada.

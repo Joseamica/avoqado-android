@@ -1843,6 +1843,7 @@ class OnlineOrdersViewModelTest {
             recordarAutorizacionDeComanda = { o, p, t -> recordadas += Triple(o, p, t); orden += "recordar" },
             sondearFoliosDelVigilante = { sondeosDeFolios++ },
             adelantadoAqui = { orden += "apuntar ${it.orderId}" },
+            llegoAqui = { orden += "apuntar $it" },
             noSeAdelanto = { orden += "desapuntar $it" },
         )
     }
@@ -2502,15 +2503,15 @@ class OnlineOrdersViewModelTest {
         coEvery { repo.yaLlegoPagado("o1", "tok1", 1L) } returns ResultadoYaLlegoPagado.Entregar
         val vm = armarConPin(actualizar = true)
         vm.yaLlego(pagado()); advanceUntilIdleAL()
-        assertEquals(TextosPedidosEnLinea.SIN_PERMISO_YA_LLEGO_PAGADO_CON_PIN, vm.aviso.value)
+        assertEquals("Folio W4K7 · " + TextosPedidosEnLinea.SIN_PERMISO_YA_LLEGO_PAGADO_CON_PIN, vm.aviso.value)
         assertTrue(vm.puedeYaLlego)
         vm.yaLlego(pagado()); advanceUntilIdleAL()
         assertEquals(1, teclado.pedidos.size)
-        assertEquals("Ya está pagado: entrégalo", vm.aviso.value)
+        assertEquals("Folio W4K7 · Ya está pagado: entrégalo", vm.aviso.value)
 
         val sinPin = armarConPin(actualizar = true, pin = false)
         sinPin.yaLlego(pagado()); advanceUntilIdleAL()
-        assertEquals("Tu puesto ya no puede recibir pedidos en línea", sinPin.aviso.value)
+        assertEquals("Folio W4K7 · Tu puesto ya no puede recibir pedidos en línea", sinPin.aviso.value)
         assertFalse(sinPin.muestraYaLlegoPagado)
         sinPin.descubrirPorPagar()
         assertTrue("al volver a abrir la pantalla el SERVIDOR vuelve a decidir", sinPin.muestraYaLlegoPagado)
@@ -2528,6 +2529,43 @@ class OnlineOrdersViewModelTest {
         assertTrue(vm.ocupados.value.isEmpty())
         vm.yaLlego(pagado()); advanceUntilIdleAL()
         assertEquals("el de antes no se reusa", 2, teclado.pedidos.size)
+    }
+
+    /** Así, si su comanda no sale, esta caja lo dice aunque la respuesta se haya perdido. */
+    @Test
+    fun `P1 el Ya llego de un pagado se apunta antes de mandarlo y no si el gerente cierra el teclado`() = runTest(dispatcher) {
+        coEvery { repo.yaLlegoPagado("o1", any(), any()) } coAnswers { orden += "mandar"; throw IOException("sin respuesta") }
+        val vm = armarConPin()
+        teclado.respuestas += null
+        vm.yaLlego(pagado()); advanceUntilIdleAL()
+        assertTrue("no se mandó nada", orden.isEmpty())
+
+        vm.yaLlego(pagado()); advanceUntilIdleAL()
+        assertEquals(listOf("apuntar o1", "mandar"), orden)
+    }
+
+    /** Sin respuesta, o con una que esta versión no conoce, pudo haber entrado: se queda apuntado. */
+    @Test
+    fun `P1 si el SERVIDOR contesta que no, la comanda de ese pagado no se vigila`() = runTest(dispatcher) {
+        val vm = armarConPin(actualizar = true)
+        for ((resultado, seDesapunta) in listOf(
+            ResultadoYaLlegoPagado.Entregar to false, ResultadoYaLlegoPagado.SinRespuesta to false, ResultadoYaLlegoPagado.Desconocido to false,
+            ResultadoYaLlegoPagado.ConfirmandoPago to true, ResultadoYaLlegoPagado.Vencido to true, ResultadoYaLlegoPagado.SeCancelo to true,
+            ResultadoYaLlegoPagado.YaEntregado to true, ResultadoYaLlegoPagado.YaNoEsta to true, ResultadoYaLlegoPagado.Rechazo to true,
+            ResultadoYaLlegoPagado.FaltaUnPago("Le falta un pago.") to true, ResultadoYaLlegoPagado.NoSirveElPin("Ese PIN ya no sirve") to true,
+            ResultadoYaLlegoPagado.SinPermiso to true,
+        )) {
+            orden.clear()
+            coEvery { repo.yaLlegoPagado("o1", any(), any()) } returns resultado
+            vm.yaLlego(pagado()); advanceUntilIdleAL()
+            assertEquals("$resultado", listOfNotNull("apuntar o1", "desapuntar o1".takeIf { seDesapunta }), orden)
+        }
+
+        // También si cambió la persona con la petición en camino: su respuesta no se pinta, pero sí cuenta.
+        orden.clear()
+        coEvery { repo.yaLlegoPagado("o1", any(), any()) } coAnswers { generacionActual++; ResultadoYaLlegoPagado.SeCancelo }
+        armarConPin().yaLlego(pagado()); advanceUntilIdleAL()
+        assertEquals(listOf("apuntar o1", "desapuntar o1"), orden)
     }
 
     @Test
@@ -2596,6 +2634,11 @@ class OnlineOrdersViewModelTest {
         segunda = Result.failure(IOException("500"))
         vm.reintentarFolios(); advanceUntilIdleAL()
         assertEquals(todos, vm.porPagar.value?.alLlegar?.map { it.clave })
+
+        // Y el de esa página que mientras tanto llegó ya está en «Por entregar»: no sale en las dos.
+        lecturaAL = lecturaAL.map { it.copy(porEntregar = listOf(folioO1.copy(orderId = "o2"))) }
+        vm.reintentarFolios(); advanceUntilIdleAL()
+        assertEquals(todos - "p:o2", vm.porPagar.value?.alLlegar?.map { it.clave })
     }
 
     /** `advanceUntilIdle` sin el compás infinito de la pantalla (aquí nadie llama `mientrasSeVe`). */
