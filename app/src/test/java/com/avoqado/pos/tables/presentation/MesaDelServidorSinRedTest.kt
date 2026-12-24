@@ -575,6 +575,33 @@ class MesaDelServidorSinRedTest {
         subject.viewModelScope.cancel()
     }
 
+    // MARK: - hz:14c40593:D14: la cuenta se cobró aquí sin internet, la mesa sigue abierta y se vuelve a entrar, todavía sin internet
+
+    private fun TestScope.reabiertaSinInternetCon(efectivo: EfectivoDelPedido): TableOrderViewModel {
+        val antes = mesaDeCien()
+        conInternet = false
+        efectivoGuardado = efectivo
+        cobrosGuardados = abono(subido = false)
+        return reiniciar(antes).also { leer(it) }
+    }
+
+    @Test fun `D14 sin internet, con el efectivo en la cola de cobros, Pagar dice que espera a que suba`() = runTest {
+        val subject = reabiertaSinInternetCon(EfectivoDelPedido.EN_COLA)
+        assertFalse(subject.preparePagar())
+        assertEquals(MESA_COBRO_SIN_SINCRONIZAR, subject.blockedNotice.value)
+        assertEquals(TableSession.Mode.ORDERING, session.current()!!.mode)
+        assertFalse("en la cola puede haber sólo un abono: no se dice «Ya pagada»", subject.cuentaCobradaAqui)
+        subject.viewModelScope.cancel()
+    }
+
+    @Test fun `D14 sin internet, con el efectivo por revisar, Pagar manda a revisarlo`() = runTest {
+        val subject = reabiertaSinInternetCon(EfectivoDelPedido.POR_REVISAR)
+        assertFalse(subject.preparePagar())
+        assertEquals(MESA_COBRO_POR_REVISAR, subject.blockedNotice.value)
+        assertEquals(TableSession.Mode.ORDERING, session.current()!!.mode)
+        subject.viewModelScope.cancel()
+    }
+
     // MARK: - D62: fusionar una cuenta cuyo abono espera en la cola de COBROS
 
     private fun TestScope.fusionar(subject: TableOrderViewModel, origen: String): Pair<Boolean, String>? {

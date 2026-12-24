@@ -4299,7 +4299,14 @@ class TableOrderViewModel @Inject constructor(
             // B3 C7: una cuenta en $0 (cortesía total) sin internet no se cierra aquí: dice su razón, como los demás grises.
             if (sinRed != null && sinRed.porPagarCents <= 0) { showBlockedReason(CUENTA_EN_CERO_SIN_RED); return false }
             if (sinRed == null) {
-                showBlockedReason(when {
+                // hz:14c40593:D14: sin internet la cola de COBROS también se leyó. Si ya guarda dinero de esta cuenta, se dice eso (como con
+                // internet, y se quita solo al subir) y no «no se pudo confirmar el saldo»: la CAJERA no sabía que ya se había cobrado.
+                val porLaCola = if (saldo != null || motivo == MESA_COBRO_POR_REVISAR) null else when (cobrosEnCola?.first) {
+                    EfectivoDelPedido.POR_REVISAR -> MESA_COBRO_POR_REVISAR
+                    EfectivoDelPedido.EN_COLA -> MESA_COBRO_SIN_SINCRONIZAR
+                    else -> null
+                }
+                if (porLaCola != null && vId != null) mostrarAvisoDeColas(vId, session, porLaCola) else showBlockedReason(when {
                     saldo == null -> motivo
                     saldo is SaldoSinRed.EnGris -> motivoGrisHonesto(session, saldo.motivo)
                     !vigente -> CUENTA_SE_ACTUALIZA
