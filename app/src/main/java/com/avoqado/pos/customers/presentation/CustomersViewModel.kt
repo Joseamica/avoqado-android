@@ -123,13 +123,15 @@ class CustomersViewModel @Inject constructor(
      * hz:99e19f75:D12: cada tecla de «Buscar cliente» en las hojas de Reservas (clase, cita y lista de espera), que filtraban sólo los
      * 50 más nuevos. Es la misma búsqueda, con dos diferencias: sin texto no pregunta (la hoja enseña su lista de siempre) y va en
      * segundo plano, como las otras consultas de clientes de esas hojas: un 403 no abre el PIN de gerente en cada pausa al teclear ni
-     * con la hoja ya cerrada; lo dice [avisoDeGuardados].
+     * con la hoja ya cerrada; lo dice [avisoDeGuardados]. Cada hoja la llama sin texto al abrir: el aviso de la vez anterior no se arrastra.
      */
     fun buscarEnSelector(texto: String) {
         _query.value = texto
         if (texto.isBlank()) {
             busqueda?.cancel()
             _isLoading.value = false
+            _offline.value = false
+            _avisoDeGuardados.value = null
         } else {
             lanzarBusqueda(texto, esperar = true, background = true)
         }

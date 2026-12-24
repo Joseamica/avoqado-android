@@ -1,8 +1,12 @@
 package com.avoqado.pos.reservations.presentation
 
 import android.os.Looper
+import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.hasClickAction
@@ -13,9 +17,11 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -39,6 +45,7 @@ import com.avoqado.pos.reservations.data.model.ClassSessionAttendee
 import com.avoqado.pos.reservations.domain.ReservationsCapability
 import com.avoqado.pos.reservations.presentation.classsessions.ClassSessionDetailScreen
 import com.avoqado.pos.reservations.presentation.classsessions.ClassSessionDetailViewModel
+import com.avoqado.pos.reservations.presentation.classsessions.RenglonesParaInscribir
 import com.avoqado.pos.reservations.presentation.create.CreateReservationViewModel
 import com.avoqado.pos.reservations.presentation.create.sections.CustomerSection
 import com.avoqado.pos.reservations.presentation.waitlist.WaitlistScreen
@@ -52,7 +59,9 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -101,6 +110,7 @@ class BuscarClienteEnTodoElNegocioTest {
                 CustomersViewModel(clientes, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true)) as T
         })[CustomersViewModel::class.java]
     }
+    private val buscadorDeClientes get() = ViewModelProvider(dueno)[CustomersViewModel::class.java]
 
     private fun pintar(contenido: @Composable () -> Unit) {
         compose.setContent { CompositionLocalProvider(LocalViewModelStoreOwner provides dueno) { AvoqadoTheme(content = contenido) } }
@@ -114,6 +124,12 @@ class BuscarClienteEnTodoElNegocioTest {
 
     private fun pasar(ms: Long) {
         shadowOf(Looper.getMainLooper()).idleFor(ms, TimeUnit.MILLISECONDS)
+        compose.waitForIdle()
+    }
+
+    /** Lo que tarda en aceptar un toque la lista que se acaba de acomodar. */
+    private fun dejarLeer() {
+        compose.mainClock.advanceTimeBy(600)
         compose.waitForIdle()
     }
 
@@ -192,8 +208,10 @@ class BuscarClienteEnTodoElNegocioTest {
         assertEquals(listOf("Zulema"), busquedas.map { it.first })
         contestar(0, encontro(zulema))
         compose.onNode(hasText("Zulema") and !hasSetTextAction()).assertExists()
+        dejarLeer()
         compose.onAllNodesWithContentDescription("Solo inscribir").onFirst().tocar()
         assertEquals(listOf("c55"), inscritos.map { it.customerId })
+        seVe("Zulema ya está en la clase")
     }
 
     @Test
@@ -203,6 +221,7 @@ class BuscarClienteEnTodoElNegocioTest {
         pasar(300)
         assertEquals(listOf("Zulema"), busquedas.map { it.first })
         contestar(0, encontro(zulema))
+        dejarLeer()
         compose.onNode(hasText("Zulema") and hasClickAction() and !hasSetTextAction()).tocar()
         assertEquals("c55", vm.draft.value.customerId)
     }
@@ -226,9 +245,92 @@ class BuscarClienteEnTodoElNegocioTest {
         pasar(300)
         assertEquals(listOf("Zulema"), busquedas.map { it.first })
         contestar(0, encontro(zulema))
+        dejarLeer()
         compose.onNode(hasText("Zulema") and hasClickAction() and !hasSetTextAction()).tocar()
         compose.onNode(hasText("Agregar") and hasClickAction()).tocar()
         assertEquals(listOf("c55"), altas.map { it.customerId })
+    }
+
+    // MARK: - La lista se acomoda sola al contestar el SERVIDOR (auditoría r1 #1)
+
+    /** Lo guardado enseña a Zulema en el primer renglón; el SERVIDOR manda arriba a Zulma, más nueva, y Zulema baja uno. */
+    private fun buscarAZulemaConZulmaEnCamino() {
+        guardados += zulema
+        escribir("Zul")
+        pasar(300)
+        seVe("Zulema")
+    }
+
+    @Test
+    fun `clase - un toque justo cuando la lista se acomoda no inscribe a otra persona`() {
+        abrirAgregarAsistente()
+        buscarAZulemaConZulmaEnCamino()
+        dejarLeer()
+        contestar(0, encontro(zulma, zulema))
+        compose.onAllNodesWithContentDescription("Solo inscribir").onFirst().tocar()
+        assertEquals("el toque iba para Zulema", emptyList<String>(), inscritos.map { it.customerId })
+        dejarLeer()
+        compose.onAllNodesWithContentDescription("Solo inscribir").onFirst().tocar()
+        assertEquals("ya se pudo leer", listOf("c62"), inscritos.map { it.customerId })
+    }
+
+    /** Los renglones solos, sin la hoja: a una ventana encima no le llega aquí un toque de verdad (con [tocar] se salta el dedo). */
+    @Test
+    fun `clase - con el dedo ya puesto, soltar no inscribe a quien se metio en ese renglon`() {
+        var visibles by mutableStateOf(listOf(zulema))
+        val tocados = mutableListOf<String>()
+        pintar { Column { RenglonesParaInscribir(visibles, onInscribir = { tocados += it.id }, onInscribirYCobrar = null) } }
+        fun mas() = compose.onAllNodesWithContentDescription("Solo inscribir").onFirst()
+
+        mas().performTouchInput { down(center) }
+        mas().performTouchInput { up() }
+        compose.waitForIdle()
+        assertEquals("con la lista quieta, el dedo si inscribe", listOf("c55"), tocados)
+
+        val raiz = compose.onRoot()
+        val punto = mas().fetchSemanticsNode().boundsInRoot.center
+        raiz.performTouchInput { down(punto) }
+        visibles = listOf(zulma, zulema)
+        compose.waitForIdle()
+        raiz.performTouchInput { up() }
+        compose.waitForIdle()
+        assertEquals("ese lugar ya es de Zulma", listOf("c55"), tocados)
+    }
+
+    @Test
+    fun `cita - un toque justo cuando la lista se acomoda no elige a otra persona`() {
+        val vm = abrirClienteDeLaCita()
+        buscarAZulemaConZulmaEnCamino()
+        dejarLeer()
+        contestar(0, encontro(zulma, zulema))
+        compose.onNode(hasText("Zulma") and hasClickAction() and !hasSetTextAction()).tocar()
+        assertEquals(null, vm.draft.value.customerId)
+        dejarLeer()
+        compose.onNode(hasText("Zulma") and hasClickAction() and !hasSetTextAction()).tocar()
+        assertEquals("c62", vm.draft.value.customerId)
+    }
+
+    @Test
+    fun `si el servidor manda la misma lista que ya se veia, el toque cuenta de inmediato`() {
+        abrirAgregarAsistente()
+        buscarAZulemaConZulmaEnCamino()
+        dejarLeer()
+        contestar(0, encontro(zulema))
+        compose.onAllNodesWithContentDescription("Solo inscribir").onFirst().tocar()
+        assertEquals(listOf("c55"), inscritos.map { it.customerId })
+    }
+
+    @Test
+    fun `el aviso de sin conexion de una busqueda no sigue ahi al empezar otra`() {
+        abrirAgregarAsistente()
+        escribir("Zulema")
+        pasar(300)
+        contestar(0, Result.failure(UnknownHostException()))
+        seVe(AVISO_SIN_RED_CLIENTES)
+        buscador().performTextClearance()
+        compose.waitForIdle()
+        escribir("Zulma")
+        noSeVe(AVISO_SIN_RED_CLIENTES)
     }
 
     // MARK: - Lo que se ve mientras tanto (las tres hojas pintan lo mismo)
@@ -276,10 +378,11 @@ class BuscarClienteEnTodoElNegocioTest {
         listOf(UnknownHostException(), SocketTimeoutException()).forEachIndexed { i, fallo ->
             escribir("Nombre4$i")
             pasar(300)
+            assertTrue("la barra de carga sigue mientras no contesta", buscadorDeClientes.isLoading.value)
             contestar(i, Result.failure(fallo))
             seVe(AVISO_SIN_RED_CLIENTES)
             compose.onNode(hasText("Nombre4$i") and !hasSetTextAction()).assertExists()
-            noSeVe("Buscando cliente…")
+            assertFalse("ya contestó: no se queda cargando", buscadorDeClientes.isLoading.value)
         }
     }
 
@@ -290,6 +393,17 @@ class BuscarClienteEnTodoElNegocioTest {
         pasar(300)
         contestar(0, Result.failure(IllegalStateException("Error 500")))
         seVe(AVISO_SERVIDOR_FALLO_CLIENTES)
+        noSeVe(AVISO_SIN_RED_CLIENTES)
+    }
+
+    @Test
+    fun `sin permiso de ver clientes (403) busca en lo guardado y dice que el servidor no contesto`() {
+        abrirAgregarAsistente()
+        escribir("Nombre44")
+        pasar(300)
+        contestar(0, Result.failure(retrofit2.HttpException(retrofit2.Response.error<Any>(403, "".toResponseBody(null)))))
+        seVe(AVISO_SERVIDOR_FALLO_CLIENTES)
+        compose.onNode(hasText("Nombre44") and !hasSetTextAction()).assertExists()
         noSeVe(AVISO_SIN_RED_CLIENTES)
     }
 
@@ -326,7 +440,7 @@ class BuscarClienteEnTodoElNegocioTest {
         pasar(300)
         contestar(0, encontro())
         seVe("Sin resultados para \"Zulema\"")
-        coEvery { clientes.createCustomer(any()) } answers { guardados.add(0, zulema); Result.success(zulema) }
+        coEvery { clientes.createCustomer(any()) } answers { guardados.add(zulema); Result.success(zulema) }
         vm.createCustomer(mockk())
         pasar(1)
         compose.onNode(hasText("Zulema") and hasClickAction() and !hasSetTextAction()).assertExists()

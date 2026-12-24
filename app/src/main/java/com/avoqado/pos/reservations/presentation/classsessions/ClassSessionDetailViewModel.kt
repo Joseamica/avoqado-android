@@ -215,7 +215,7 @@ class ClassSessionDetailViewModel @Inject constructor(
                 guestEmail = customer.email,
                 partySize = partySize,
             ),
-            "¡Asistente agregado!",
+            "${customer.fullName} ya está en la clase",
         )
     }
 
@@ -227,7 +227,7 @@ class ClassSessionDetailViewModel @Inject constructor(
                 guestEmail = email?.takeIf { it.isNotBlank() },
                 partySize = partySize,
             ),
-            "¡Asistente agregado!",
+            "$name ya está en la clase",
         )
     }
 

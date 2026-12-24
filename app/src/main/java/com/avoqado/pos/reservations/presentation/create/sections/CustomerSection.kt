@@ -44,6 +44,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.avoqado.pos.customers.data.model.Customer
 import com.avoqado.pos.customers.presentation.CustomersViewModel
 import com.avoqado.pos.customers.presentation.EstadoDeLaBusqueda
+import com.avoqado.pos.customers.presentation.sePuedeElegir
 import com.avoqado.pos.designsystem.components.AvoqadoPillTextField
 import com.avoqado.pos.designsystem.components.SearchPillField
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
@@ -81,7 +82,8 @@ fun CustomerSection(
     // hz:99e19f75:D12: lo escrito lo busca el SERVIDOR en todo el negocio; `customers` son sólo los 50 más nuevos.
     val filtered = if (query.isBlank()) customers else encontrados
     // «Crear cliente» con el texto escrito: quien se acaba de crear entra a `customers` y tiene que salir también en lo buscado.
-    LaunchedEffect(customers) { if (query.isNotBlank()) buscador.buscarEnSelector(query) }
+    LaunchedEffect(customers) { buscador.buscarEnSelector(query) }
+    val sePuedeElegir = sePuedeElegir(buscador, query, filtered)
 
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         item("search") {
@@ -142,7 +144,8 @@ fun CustomerSection(
                     CustomerRow(
                         customer = customer,
                         isSelected = !draft.isGuest && draft.customerId == customer.id,
-                        onClick = {
+                        onClick = elegir@{
+                            if (!sePuedeElegir) return@elegir
                             viewModel.update {
                                 it.copy(
                                     customerId = customer.id,

@@ -14,6 +14,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.avoqado.pos.customers.data.model.Customer
+import com.avoqado.pos.designsystem.components.yaSePudoLeer
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 
 /** Qué se pinta debajo del buscador de clientes. */
@@ -51,6 +53,19 @@ internal fun BarraDeCargaDeClientes(cargando: Boolean, modifier: Modifier = Modi
     Box(modifier = modifier.fillMaxWidth().height(2.dp)) {
         if (cargando) LinearProgressIndicator(modifier = Modifier.fillMaxSize())
     }
+}
+
+/**
+ * hz:99e19f75:D12 (auditoría r1 #1): lo buscado se acomoda solo cuando contesta el SERVIDOR (entra arriba alguien más nuevo, sale o se quita un
+ * aviso) y el toque que ya iba en camino caía en otra persona: en una clase la inscribía sin preguntar. Falso el primer medio segundo desde que
+ * cambian los [visibles] o sus avisos. Sin [texto] la lista no se mueve sola: siempre se puede.
+ */
+@Composable
+internal fun sePuedeElegir(buscador: CustomersViewModel, texto: String, visibles: List<Customer>): Boolean {
+    val avisoDeGuardados by buscador.avisoDeGuardados.collectAsState()
+    val avisoDeMas by buscador.avisoDeMasResultados.collectAsState()
+    val quieta = yaSePudoLeer(Triple(visibles.map { it.id }, avisoDeGuardados, avisoDeMas))
+    return texto.isBlank() || quieta
 }
 
 /**
