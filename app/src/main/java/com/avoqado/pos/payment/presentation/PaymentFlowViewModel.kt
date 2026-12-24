@@ -3197,7 +3197,10 @@ class PaymentFlowViewModel @Inject constructor(
         }
         // hz:0e17ea18:D2: la primera fila guarda los pagos que la cuenta ya trae; las siguientes conservan esa foto (lo que otro
         // registre entre una y otra se revisa antes de cobrar).
-        val base = foto.sinAutorizacion().let { if (it.pagos.isEmpty()) it.copy(pagosVistosIds = cuenta.pagos.idsDePagos()) else it }
+        // Sin red no hay lista de pagos: se queda la de cuando se eligió la propina, o un anticipo parecería de otra persona (auditoría r3 #4).
+        val base = foto.sinAutorizacion().let {
+            if (it.pagos.isEmpty() && aperturaMixta?.saldoLocal != true) it.copy(pagosVistosIds = cuenta.pagos.idsDePagos()) else it
+        }
         val preparado = base.agregar(montoCents, forma) ?: return
         if (guardarPreparacion(preparado)) {
             _avisoPagoMixto.value = null
@@ -3271,16 +3274,15 @@ class PaymentFlowViewModel @Inject constructor(
 
     /**
      * hz:2ff61ccf:D2: la propina que se eligió sin red, antes de leer la cuenta, sólo estaba en memoria, y lo que se cobra es la preparación.
-     * Vale la última que se eligió, aunque hubiera otra guardada; con pagos preparados manda lo guardado. Si falta menos que al elegirla, ningún pago se da por visto:
-     * [quitarPropinaSiOtroCobro] la quita y lo dice.
+     * Sólo se pregunta si la mesa no traía propina ni pagos preparados ([propinaYaVista]). Si falta menos que al elegirla, ningún pago se da
+     * por visto: [quitarPropinaSiOtroCobro] la quita y lo dice.
      */
     private fun guardarPropinaElegidaSinLeer(cuenta: EstadoDeLaCuenta) {
         val faltaba = faltabaAlElegirSinLeer ?: return
         if (!usaPreparacionDeMesa || !cuenta.esRepartible()) return
         faltabaAlElegirSinLeer = null
-        val plan = preparacionDeMesa.value
-        if (currentTipCents != plan.propinaPendienteCents && plan.pagos.isEmpty() && plan.intento == null) {
-            guardarPreparacion(plan.copy(propinaPendienteCents = currentTipCents, propinaSobreCents = cuenta.faltaCents,
+        if (currentTipCents > 0) {
+            guardarPreparacion(preparacionDeMesa.value.copy(propinaPendienteCents = currentTipCents, propinaSobreCents = cuenta.faltaCents,
                 pagosVistosIds = if (cuenta.faltaCents < faltaba) emptySet() else cuenta.pagos.idsDePagos()))
         }
         currentTipCents = preparacionDeMesa.value.propinaPendienteCents
@@ -3751,6 +3753,8 @@ class PaymentFlowViewModel @Inject constructor(
     private val _comprobantesDeTarjeta = MutableStateFlow<Map<String, ComprobanteDeTarjeta>>(emptyMap())
     val comprobantesDeTarjeta: StateFlow<Map<String, ComprobanteDeTarjeta>> = _comprobantesDeTarjeta.asStateFlow()
     private var lecturaMixtaPendiente: LecturaMixtaPendiente? = null
+    /** Lo que la caja veía por cobrar antes de releer la cuenta; un reintento de la misma lectura conserva el primero (auditoría r3 #2). */
+    private var faltabaEnPantalla: Int? = null
     private var montoDeParte: MontoDeParte? = null
     private val _estadoDeLaCuenta = MutableStateFlow<EstadoDeLaCuenta?>(null)
     val estadoDeLaCuenta: StateFlow<EstadoDeLaCuenta?> = _estadoDeLaCuenta.asStateFlow()
@@ -3897,6 +3901,7 @@ class PaymentFlowViewModel @Inject constructor(
         val generacion = paymentGeneration
         val contexto = contextoDeLaMesaDelCobro
         val aprobadaAntesDelGet = solicitudAprobada ?: solicitudAprobadaDeLaCuenta(apertura)
+        if (lecturaMixtaPendiente == null) faltabaEnPantalla = estadoDeLaCuenta.value?.faltaCents ?: cartState?.totalCents
         lecturaMixtaPendiente = LecturaMixtaPendiente(motivo, aprobadaAntesDelGet, faseAlReconectar, aviso)
         _estadoDeLaCuenta.value = null
         saldoQueVioLaPantalla = null
@@ -3983,7 +3988,11 @@ class PaymentFlowViewModel @Inject constructor(
             if (cuenta.esRepartible()) saldoQueVioLaPantalla = SaldoQueVioLaPantalla(apertura.orderId, cuenta.faltaCents)
             guardarPropinaElegidaSinLeer(cuenta)
             val propinaQuitada = quitarPropinaSiOtroCobro(cuenta)
-            val cambio = "La cuenta cambió: ahora faltan ${formatMoneyFromCents(cuenta.faltaCents)}".takeIf { motivo == LecturaMixta.SALDO_CAMBIO }
+            val cambio = "La cuenta cambió: ahora faltan ${formatMoneyFromCents(cuenta.faltaCents)}".takeIf {
+                motivo == LecturaMixta.SALDO_CAMBIO ||
+                    // Al volver la red el total cambiaba en silencio. Un aviso que ya está en pantalla (de su propio pago) no se tapa.
+                    motivo == LecturaMixta.RECONEXION && _avisoPagoMixto.value == null && cuenta.faltaCents != faltabaEnPantalla
+            }
             listOfNotNull(cambio, propinaQuitada).takeIf { it.isNotEmpty() }?.let { _avisoPagoMixto.value = it.joinToString(". ") }
             if (registroEnEstaMesa && preparacionDeMesa.value.numerosAutorizados.isNotEmpty()) {
                 registrarSiguientePreparado(cuentaConDatosLocales)
@@ -5602,14 +5611,11 @@ class PaymentFlowViewModel @Inject constructor(
                 val total = saldoLocal.totalCents
                 _estadoDeLaCuenta.value = EstadoDeLaCuenta(total, 0, total, 0, false, emptyList(), version = saldoLocal.versionVista)
                 aperturaMixta?.saldoLocal = true
-                preparacionDeMesa.value.takeIf { total < (it.propinaSobreCents ?: 0) }?.let { quitarPropina(it, "La cuenta bajó") }
-                    ?.let { _avisoPagoMixto.value = it }
-                if (faltanLasEstrellas) enterInitialState(total)
-                else _state.value = PaymentFlowState.SelectingPaymentMethod(total + currentTipCents)
+                abrirSinLeer(total)
             }
             continuacionDePagoMixto ->
                 _state.value = LeyendoLaCuenta(Paso.CERRADA, aviso = "La cuenta ya no está abierta.")
-            else -> enterInitialState(amount)
+            else -> abrirSinLeer(amount)
         }
         // 🔴 D2 (30-nov): un «Cobrar» nuevo repinta la pantalla del cliente aunque el estado no cambie. La X (`alSalirSinCobrar`)
         // deja el estado como estaba y el carrito pinta «Tu compra»; el siguiente cobro por el mismo importe escribía el MISMO
@@ -5691,16 +5697,35 @@ class PaymentFlowViewModel @Inject constructor(
     }
 
     /** Primer paso del cobro según la configuración de la TPV (calificación → propina → método). */
+    /**
+     * hz:14c40593:D13: sin red no hay lista de pagos. Si según la tablet falta menos que al elegir la propina de toda la cuenta, se quita y se
+     * dice; si no, sigue puesta. Los dos caminos sin red pasan por aquí (auditoría r3).
+     */
+    private fun abrirSinLeer(faltaCents: Int) {
+        preparacionDeMesa.value.takeIf { faltaCents < (it.propinaSobreCents ?: 0) }?.let { quitarPropina(it, "La cuenta bajó") }
+            ?.let { _avisoPagoMixto.value = it }
+        enterInitialState(faltaCents)
+    }
+
+    /**
+     * Al volver a una mesa, su propina y sus pagos preparados ya se eligieron, y con un abono la propina se agrega con su botón; con el saldo
+     * guardado en la tablet nunca se ofrece.
+     */
+    private fun propinaYaVista(): Boolean =
+        aperturaMixta?.saldoLocal == true || (aperturaMixta != null && (estadoDeLaCuenta.value?.pagadoCents ?: 0) > 0) ||
+            preparacionDeMesa.value.let { it.propinaPendienteCents > 0 || it.pagos.isNotEmpty() }
+
+    /** [amount] va sin propina: si la mesa ya traía una, se suma aquí. */
     private fun enterInitialState(amount: Int) {
         if (cuentaDeTarjetas.value || !origenDelCobro.pideCalificacionYPropina) {
             // La cuenta de tarjetas de regalo no pide calificación ni propina. Rappi 2b: la propina ya viene en el pedido; pedir otra sumaría una segunda. Directo al método (sólo efectivo).
-            _state.value = PaymentFlowState.SelectingPaymentMethod(amount)
+            _state.value = PaymentFlowState.SelectingPaymentMethod(amount + currentTipCents)
         } else if (settings.showReviewScreen) {
             _state.value = PaymentFlowState.CollectingRating(amount)
-        } else if (settings.showTipScreen) {
+        } else if (settings.showTipScreen && !propinaYaVista()) {
             _state.value = PaymentFlowState.CollectingTip(amount, null)
         } else {
-            _state.value = PaymentFlowState.SelectingPaymentMethod(amount)
+            _state.value = PaymentFlowState.SelectingPaymentMethod(amount + currentTipCents)
         }
     }
 
@@ -5813,12 +5838,7 @@ class PaymentFlowViewModel @Inject constructor(
         currentRating = rating
         faltanLasEstrellas = false
         val amount = currentBaseAmount()
-        // Al volver a una mesa, su propina y sus pagos preparados ya se eligieron, y con un abono la propina se agrega con su botón;
-        // sin internet la mesa nunca la ofrece.
-        val propinaYaVista = aperturaMixta?.saldoLocal == true || (aperturaMixta != null && (estadoDeLaCuenta.value?.pagadoCents ?: 0) > 0) ||
-            preparacionDeMesa.value.let { it.propinaPendienteCents > 0 || it.pagos.isNotEmpty() }
-
-        if (settings.showTipScreen && origenDelCobro.pideCalificacionYPropina && !propinaYaVista) {
+        if (settings.showTipScreen && origenDelCobro.pideCalificacionYPropina && !propinaYaVista()) {
             _state.value = PaymentFlowState.CollectingTip(amount, rating)
         } else {
             _state.value = PaymentFlowState.SelectingPaymentMethod(amount + currentTipCents)
@@ -9019,7 +9039,7 @@ class PaymentFlowViewModel @Inject constructor(
             // Sin solicitud no hay a quién preguntar: la automática no mueve la pantalla por su cuenta.
             if (automatica) return
             // Ya no hay nada pendiente que consultar: consta que no hay cargo vivo.
-            if (fromPreviousSale) enterInitialState(total) else ofrecerTerminales(total)
+            if (fromPreviousSale) enterInitialState(currentBaseAmount()) else ofrecerTerminales(total)
             return
         }
         // Una revisión conserva su encabezado. Un pendiente de esta orden que ninguna pantalla fijó (lo encontró la lista)
