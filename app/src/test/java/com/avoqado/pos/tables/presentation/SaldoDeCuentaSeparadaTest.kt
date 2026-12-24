@@ -973,6 +973,10 @@ class SaldoDeCuentaSeparadaTest : ConTabletaDePrueba() {
     @Test fun `«Ver productos» del cobro enseña los de la cuenta, también cuando ya subió`() =
         assertTrue(laPantalla.contains("renglonesDeLaMesaParaVer(check?.takeIf { it.id in idsDeLaCuenta }"))
 
+    /** H56: en «Mesa 4 - 2» el aviso decía «Cancelar cuenta — Mesa 4», y parecía que se cancelaba la mesa. */
+    @Test fun `«Cancelar cuenta» pregunta por la cuenta que se ve, con el nombre de la barra`() =
+        assertTrue(Regex("""AnularCuentaDialog\(\s*etiqueta = nombreDeLaCuenta,""").containsMatchIn(laPantalla))
+
     // MARK: - Con qué lectura se cobra (A10): el importe y la versión, siempre de la misma
 
     /** Con cuánto y con qué versión se abre el cobro. */
