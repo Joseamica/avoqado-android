@@ -310,6 +310,19 @@ class EstacionSinImpresoraTest {
         assertEquals(listOf("W7K3P" to emptyList<String>()), avisos())
     }
 
+    /** Uno que su paquete dejó en $0: nadie lo cobra, así que el SERVIDOR también se lo pide a todas las cajas. */
+    @Test
+    fun `P1 la de un pedido en cero que solo puede sacar otra caja tampoco se reclama aqui`() = runTest {
+        val integrada = StationInfo("st-int", "Barra", printerId = "pr-integrada")
+        conEstaciones(shakes, integrada)
+        val enCero = pedido(integrada, deSalida = false).copy(requiresAcceptance = false, totalCents = 0)
+        assertEquals(ResultadoImpresion.OtroAparato, enLinea.imprimirSiToca(enCero, "dev-1"))
+        coVerify(exactly = 0) { repo.reclamarComanda(any(), any()) }
+
+        assertEquals(ResultadoImpresion.Impresa, enLinea.imprimirSiToca(enCero.copy(orderId = "p2", items = pedido(shakes).items), "dev-1"))
+        assertEquals(listOf("Shakes: de Shakes"), papel)
+    }
+
     @Test
     fun `P1 con la impresora en esta caja si se reclama, sea la integrada o una de cocina guardada`() = runTest {
         val integrada = StationInfo("st-int", "Barra", printerId = "pr-integrada")
