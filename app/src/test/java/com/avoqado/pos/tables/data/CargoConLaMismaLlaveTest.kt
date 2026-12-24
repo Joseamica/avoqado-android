@@ -5,6 +5,9 @@ import com.avoqado.pos.core.data.local.database.CachedPayloadDao
 import com.avoqado.pos.core.data.network.ApiService
 import com.avoqado.pos.core.data.sync.SyncOutbox
 import io.mockk.*
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -18,11 +21,12 @@ import org.junit.Test
  * la red falla, la cola encola el intent con ESE MISMO id. Así, si el POST sí entró y se perdió la respuesta, el SERVIDOR encuentra su
  * recibo y el reenvío no vuelve a poner un cargo que la cajera ya quitó (como Square y Stripe: una llave por operación).
  */
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class CargoConLaMismaLlaveTest {
     private val venue = "venue-d4"
     private val aparato = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
 
-    private class Mundo(val repo: TableServiceRepository, val api: ApiService, val encolados: MutableList<Triple<String, JsonObject, String>>)
+    private class Mundo(val repo: TableServiceRepository, val api: ApiService, val encolados: MutableList<Triple<String, JsonObject, String>>, val sesion: TableSession)
 
     private fun mundo(deviceId: String = aparato, sesion: TableSession = TableSession()): Mundo {
         val api = mockk<ApiService>()
@@ -39,7 +43,7 @@ class CargoConLaMismaLlaveTest {
             api, PayloadCache(mockk<CachedPayloadDao>(relaxed = true)), outbox, sesion, mockk(relaxed = true),
             TableRoundDraftStore(kotlin.io.path.createTempDirectory("misma-llave").toFile()), coloresDeMesaEnMemoria(),
         )
-        return Mundo(repo, api, encolados)
+        return Mundo(repo, api, encolados, sesion)
     }
 
     @Test fun `en linea el POST lleva la llave del toque con la identidad del aparato y no encola nada`() = runTest {
@@ -92,6 +96,31 @@ class CargoConLaMismaLlaveTest {
             retrofit2.HttpException(retrofit2.Response.error<Any>(503, """{"success":false,"code":"OPERATION_OUTCOME_PENDING"}""".toResponseBody()))
         assertTrue(m.repo.applyServiceCharge(venue, "orden-1", "sc-1").isSuccess)
         assertEquals(cuerpo.captured.httpOperation!!.id, m.encolados.single().third)
+    }
+
+    @Test fun `P1 el mesero sale de la mesa con el SERVIDOR colgado - el cobro queda en la cola con el MISMO id que la llave`() = runTest {
+        val m = mundo()
+        val cuerpo = slot<ApplyServiceChargeRequest>()
+        val colgado = kotlinx.coroutines.CompletableDeferred<Unit>()
+        coEvery { m.api.applyServiceCharge(venue, "orden-1", capture(cuerpo)) } coAnswers { colgado.await(); throw java.net.SocketTimeoutException("sin respuesta") }
+        val pantalla = launch { m.repo.applyServiceCharge(venue, "orden-1", "sc-1") }
+        runCurrent()
+        pantalla.cancel() // «Mesas» en la barra de abajo
+        colgado.complete(Unit); advanceUntilIdle()
+        val (tipo, payload, id) = m.encolados.single()
+        assertEquals("APPLY_SERVICE_CHARGE", tipo)
+        assertEquals(cuerpo.captured.httpOperation!!.id, id)
+        assertEquals("orden-1", payload["orderId"]!!.jsonPrimitive.content)
+        assertEquals("sc-1", payload["serviceChargeId"]!!.jsonPrimitive.content)
+    }
+
+    @Test fun `entra otra persona con el POST en el aire - no se guarda a su nombre`() = runTest {
+        val m = mundo(sesion = TableSession().apply { sincronizarContexto("ana", venue) })
+        coEvery { m.api.applyServiceCharge(venue, "orden-1", any()) } coAnswers {
+            m.sesion.sincronizarContexto("beto", venue); throw java.net.SocketTimeoutException("sin respuesta")
+        }
+        assertTrue(m.repo.applyServiceCharge(venue, "orden-1", "sc-1").isFailure)
+        assertTrue(m.encolados.isEmpty())
     }
 
     @Test fun `dos toques son dos llaves distintas (un toque nuevo nunca se confunde con el reenvio del anterior)`() = runTest {
