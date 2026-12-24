@@ -17,6 +17,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.SesionCambiada
+import com.avoqado.pos.core.data.network.SesionSinRenovar
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.estimates.data.EstimatesRepository
 import com.avoqado.pos.estimates.data.PresupuestoSinConfirmar
@@ -284,6 +285,14 @@ class PresupuestosSinRedTest {
         hasta { hay("CLIENTE"); llaves.size == 2 }
         assertNotNull(llaves[0])
         assertEquals(llaves[0], llaves[1])
+    }
+
+    @Test fun `si el servidor tropieza al renovar la sesion no culpa a la conexion`() {
+        alCrear = { throw SesionSinRenovar("servidor:503") }
+        val motivo = runBlocking { repo.createEstimate("{}") }.exceptionOrNull()?.message
+        assertEquals("No se pudo crear el presupuesto. Inténtalo de nuevo.", motivo)
+        alCrear = { throw SesionSinRenovar("red:UnknownHost") }
+        assertTrue(runBlocking { repo.createEstimate("{}") }.exceptionOrNull()?.message.orEmpty().startsWith("Sin conexión"))
     }
 
     @Test fun `si cambio la sesion a medio envio no afirma que no se creo`() {

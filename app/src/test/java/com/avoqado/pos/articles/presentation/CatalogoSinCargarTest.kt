@@ -79,10 +79,11 @@ class CatalogoSinCargarTest {
         every { planTier } returns null
         every { planExempt } returns false
     }
+    private val sinPermiso = mutableSetOf<String>()
     private val repo = ArticlesRepository(storage, cliente, mockk(relaxed = true))
     private val vm by lazy {
         val gates = mockk<RefreshGateFactory> { every { create(any(), any()) } returns RefreshGate(clock = { kotlin.time.Duration.ZERO }) }
-        val puesto = mockk<RoleManager>(relaxed = true) { every { puedeEnArticulos(any()) } returns true; every { canReadMenu } returns true }
+        val puesto = mockk<RoleManager>(relaxed = true) { every { puedeEnArticulos(any()) } answers { firstArg<String>() !in sinPermiso }; every { canReadMenu } returns true }
         ArticlesViewModel(repo, PlanManager(storage), gates, puesto)
     }
 
@@ -242,6 +243,15 @@ class CatalogoSinCargarTest {
         runBlocking { repo.fetchProducts() }
         rule.setContent { AvoqadoTheme { CreditPackFormSheet(pack = null, viewModel = vm, onDismiss = {}) } }
         espera("No hay productos: primero crea uno.")
+    }
+
+    @Test fun `a quien no puede crear descuentos el cupon no le pide que cree uno`() {
+        sinPermiso += "discounts:create"
+        servidor = { 200 to "[]" }
+        runBlocking { repo.fetchDiscounts() }
+        rule.setContent { AvoqadoTheme { CouponFormSheet(coupon = null, viewModel = vm, onDismiss = {}) } }
+        espera("No hay descuentos. Pídele uno a quien administra el negocio.")
+        assertFalse(hay("primero crea uno"))
     }
 
     @Test fun `un producto nuevo de quien no puede ver el menu lo dice en la categoria`() {

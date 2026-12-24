@@ -144,8 +144,13 @@ class EstimatesRepository @Inject constructor(
             val desenlace = envio.post(url, payload, confirma = ::presupuestoCreado) { conSello(sello) }
             when (desenlace) {
                 EnvioConLlave.Desenlace.SinConfirmar -> Result.failure(PresupuestoSinConfirmar)
-                EnvioConLlave.Desenlace.NuncaSalio ->
-                    Result.failure(IllegalStateException(ServerErrorText.humanize(java.net.UnknownHostException())))
+                is EnvioConLlave.Desenlace.NuncaSalio ->
+                    Result.failure(
+                        IllegalStateException(
+                            if (FalloDeLectura.de(desenlace.porque) == FalloDeLectura.SERVIDOR) respaldo
+                            else ServerErrorText.humanize(java.net.UnknownHostException()),
+                        ),
+                    )
                 is EnvioConLlave.Desenlace.Respondio ->
                     if (desenlace.codigo in 200..299) {
                         Log.d(TAG, "✅ Estimate created")

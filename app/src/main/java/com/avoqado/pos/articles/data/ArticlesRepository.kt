@@ -443,7 +443,7 @@ class ArticlesRepository @Inject constructor(
                     _errorMessage.value = ProductoSinConfirmar.message
                     false
                 }
-                EnvioConLlave.Desenlace.NuncaSalio -> {
+                is EnvioConLlave.Desenlace.NuncaSalio -> {
                     _errorMessage.value = "Sin conexión. Revisa la red e inténtalo de nuevo."
                     false
                 }
@@ -1342,7 +1342,7 @@ class ArticlesRepository @Inject constructor(
         return try {
             when (val r = canje.post("$url/credit-balances/$balanceId/redeem", cuerpo, confirma = ::esCanje) { conSello(sello) }) {
                 EnvioConLlave.Desenlace.SinConfirmar -> ResultadoDeCanje.SinConfirmar
-                EnvioConLlave.Desenlace.NuncaSalio -> ResultadoDeCanje.SinRed
+                is EnvioConLlave.Desenlace.NuncaSalio -> ResultadoDeCanje.SinRed
                 is EnvioConLlave.Desenlace.Respondio -> {
                     val motivo = ServerErrorText.fromResponseBody(r.cuerpo, "No se pudo canjear el crédito")
                     if (r.codigo in 200..299) ResultadoDeCanje.Hecho

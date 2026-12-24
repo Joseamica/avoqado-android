@@ -35,6 +35,7 @@ import com.avoqado.pos.articles.data.model.AdminDiscount
 import com.avoqado.pos.articles.data.model.ArticleSection
 import com.avoqado.pos.articles.data.model.DiscountScope
 import com.avoqado.pos.articles.data.model.DiscountType
+import com.avoqado.pos.articles.presentation.AccionDeArticulos
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
 import com.avoqado.pos.articles.presentation.products.avisoDeImporte
 import com.avoqado.pos.articles.presentation.avisoDeSelectorVacio
@@ -279,7 +280,11 @@ fun DiscountFormSheet(
                     )
                     if (products.isEmpty()) {
                         Text(
-                            text = avisoDeSelectorVacio(ArticleSection.PRODUCTS, lecturas[ArticleSection.PRODUCTS]).orEmpty(),
+                            text = avisoDeSelectorVacio(
+                                ArticleSection.PRODUCTS,
+                                lecturas[ArticleSection.PRODUCTS],
+                                viewModel.puede(AccionDeArticulos.CREAR_PRODUCTO),
+                            ).orEmpty(),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

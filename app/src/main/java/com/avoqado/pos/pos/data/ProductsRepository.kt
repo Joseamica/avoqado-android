@@ -372,7 +372,7 @@ class ProductsRepository @Inject constructor(
             }
             when (desenlace) {
                 EnvioConLlave.Desenlace.SinConfirmar -> Result.failure(ProductoSinConfirmar)
-                EnvioConLlave.Desenlace.NuncaSalio -> Result.failure(Exception("Sin conexión. Revisa la red e inténtalo de nuevo."))
+                is EnvioConLlave.Desenlace.NuncaSalio -> Result.failure(Exception("Sin conexión. Revisa la red e inténtalo de nuevo."))
                 is EnvioConLlave.Desenlace.Respondio -> {
                     val (code, body) = desenlace.codigo to desenlace.cuerpo
                     val product = if (code in 200..299) productoCreado(body) else null
