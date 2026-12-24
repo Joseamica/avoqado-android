@@ -697,7 +697,6 @@ class MesaDelServidorSinRedTest {
         subject.viewModelScope.cancel()
     }
 
-    /** Ola 5 (Codex r9 #2): la cuenta elegida de la mesa 2 lleva su mesa real; con 409 `ORDER_MOVED`, el aviso y el plano refrescado. */
     /** hz:2218efb2:D3: sin internet el freno de «Pagar» es otro (la foto y las demás colas): también conoce el id con que se abrió la mesa. */
     @Test fun `P1 un cobro guardado con el id con que se abrio la mesa tampoco deja cobrarla sin internet tras reiniciar`() = runTest {
         drafts.promote(venue, "local-F", "order-F")
@@ -713,6 +712,7 @@ class MesaDelServidorSinRedTest {
         subject.viewModelScope.cancel()
     }
 
+    /** Ola 5 (Codex r9 #2): la cuenta elegida de la mesa 2 lleva su mesa real; con 409 `ORDER_MOVED`, el aviso y el plano refrescado. */
     @Test fun `r9-2 fusionar manda la mesa real del origen y con 409 avisa que cambio de lugar y refresca`() = runTest {
         val subject = mesaDeCien()
         val movida = retrofit2.HttpException(retrofit2.Response.error<Any>(409,
