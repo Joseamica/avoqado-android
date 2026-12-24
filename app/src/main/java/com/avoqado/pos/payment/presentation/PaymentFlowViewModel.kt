@@ -3225,11 +3225,11 @@ class PaymentFlowViewModel @Inject constructor(
     }
 
     fun quitarPagoDeMesa(numero: Long) {
-        cuentaParaEditarPreparacion() ?: return
+        val cuenta = cuentaParaEditarPreparacion() ?: return
         val foto = preparacionDeMesa.value
         if (foto.pagos.none { it.numero == numero }) return
         val preparado = foto.sinAutorizacion().quitar(numero) ?: return
-        guardarPreparacion(preparado)
+        if (guardarPreparacion(preparado)) quitarPropinaSiOtroCobro(cuenta)?.let(::seguirSinPropina)
     }
 
     /**
@@ -3241,22 +3241,32 @@ class PaymentFlowViewModel @Inject constructor(
         val foto = preparacionDeMesa.value
         val revisados = mostrados intersect cuenta.pagos.idsDePagos()
         if (foto.pagos.isEmpty() || foto.pagosVistosIds.containsAll(revisados)) return
-        if (guardarPreparacion(foto.copy(pagosVistosIds = foto.pagosVistosIds + revisados))) _avisoPagoMixto.value = null
+        val quitada = quitarPropina(foto) // antes que lo revisado: si la app se cierra en medio, se vuelve a preguntar
+        if (!guardarPreparacion(preparacionDeMesa.value.copy(pagosVistosIds = foto.pagosVistosIds + revisados))) return
+        _avisoPagoMixto.value = null
+        quitada?.let(::seguirSinPropina)
     }
 
     /**
      * hz:14c40593:D13: la propina pendiente era de toda la cuenta y otra caja u otra persona ya cobró una parte: si se quedara, la pagaría
-     * completa quien cubre lo que falta. Con pagos preparados no se toca: ahí se revisa con «Son otros pagos».
+     * completa quien cubre lo que falta. Con pagos preparados se quita al revisarlos: «Son otros pagos» o quitar el último.
      * @return lo que se le dice a la cajera si la quitó.
      */
-    private fun quitarPropinaSiOtroCobro(cuenta: EstadoDeLaCuenta): String? {
-        val foto = preparacionDeMesa.value
+    private fun quitarPropinaSiOtroCobro(cuenta: EstadoDeLaCuenta): String? = preparacionDeMesa.value
+        .takeIf { it.pagos.isEmpty() && it.intento == null && !it.pagosVistosIds.containsAll(cuenta.pagos.idsDePagos()) }
+        ?.let { quitarPropina(it) }
+
+    private fun quitarPropina(foto: PreparacionDeMesa, porque: String = "Ya se cobró una parte de esta cuenta"): String? {
         val propina = foto.propinaPendienteCents
-        if (propina == 0 || foto.pagos.isNotEmpty() || foto.intento != null || foto.pagosVistosIds.containsAll(cuenta.pagos.idsDePagos()) ||
-            !guardarPreparacion(foto.copy(propinaPendienteCents = 0))
-        ) return null
+        if (propina == 0 || !guardarPreparacion(foto.copy(propinaPendienteCents = 0))) return null
         currentTipCents = 0
-        return "Ya se cobró una parte de esta cuenta: se quitó la propina de ${formatMoneyFromCents(propina)}."
+        return "$porque: se quitó la propina de ${formatMoneyFromCents(propina)}."
+    }
+
+    private fun seguirSinPropina(aviso: String) {
+        limpiarMontoDeParte()
+        _avisoPagoMixto.value = aviso
+        _state.value = PaymentFlowState.SelectingPaymentMethod(currentBaseAmount())
     }
 
     private fun List<PagoDeLaCuenta>.idsDePagos(): Set<String> = mapTo(mutableSetOf()) { it.paymentId }
@@ -3584,6 +3594,7 @@ class PaymentFlowViewModel @Inject constructor(
         val guardada = guardarPreparacion(foto.copy(
             pagos = foto.pagos.filterNot { it.numero == intento.numero },
             propinaPendienteCents = (foto.propinaPendienteCents - pago.propinaCents).coerceAtLeast(0),
+            propinaSobreCents = foto.propinaSobreCents?.let { (it - baseRegistrada).coerceAtLeast(0) },
             saldoBaseEsperadoCents = cuenta.faltaCents.takeIf { conservarAutorizacion },
             pagosAntesIds = if (conservarAutorizacion) ids else emptySet(),
             numerosAutorizados = if (conservarAutorizacion) foto.numerosAutorizados - intento.numero else emptyList(),
@@ -3867,6 +3878,18 @@ class PaymentFlowViewModel @Inject constructor(
         val leyendo = LeyendoLaCuenta(cambioCents = cambioAnteriorCents, aviso = aviso)
         _state.value = leyendo
         viewModelScope.launch {
+            suspend fun ofrecerReintentar() {
+                val espera = leyendo.paraReintentar()
+                _state.value = espera
+                // En cuanto sube, sigue sola: la cajera no tiene cómo saber que ya puede cobrar.
+                while (porSubir.isNotEmpty() && _state.value === espera) {
+                    delay(1_000)
+                    if (loDeLaCola(apertura.venueId, porSubir)?.enCamino != 0) continue
+                    if (_state.value === espera && sigueLaAperturaMixta(apertura, generacion, contexto))
+                        pedirLecturaDelPagoMixto(motivo, cambioAnteriorCents, aprobadaAntesDelGet, faseAlReconectar, aviso)
+                    break
+                }
+            }
             var cuenta = leerCuentaACobrar(apertura)
             if (!sigueLaAperturaMixta(apertura, generacion, contexto)) return@launch
             val aprobada = (aprobadaAntesDelGet ?: solicitudAprobadaDeLaCuenta(apertura))
@@ -3899,23 +3922,14 @@ class PaymentFlowViewModel @Inject constructor(
                 if (cuenta?.pagos?.any { it.paymentId == idDelPago } != true ||
                     solicitudAprobadaDeLaCuenta(apertura)?.let { it != aprobada } == true
                 ) {
-                    _state.value = leyendo.paraReintentar()
+                    ofrecerReintentar()
                     return@launch
                 }
                 terminalPaymentService.reconocerCobro(aprobada)
                 _avisoPagoMixto.value = "El cobro anterior sí se había realizado"
             }
             if (cuenta == null) {
-                val espera = leyendo.paraReintentar()
-                _state.value = espera
-                // En cuanto sube, sigue sola: la cajera no tiene cómo saber que ya puede cobrar.
-                while (porSubir.isNotEmpty() && _state.value === espera) {
-                    delay(1_000)
-                    if (loDeLaCola(apertura.venueId, porSubir)?.enCamino != 0) continue
-                    if (_state.value === espera && sigueLaAperturaMixta(apertura, generacion, contexto))
-                        pedirLecturaDelPagoMixto(motivo, cambioAnteriorCents, aprobadaAntesDelGet, faseAlReconectar, aviso)
-                    break
-                }
+                ofrecerReintentar()
                 return@launch
             }
             val cuentaConDatosLocales = cuenta.conDatosLocales(apertura)
@@ -3923,7 +3937,6 @@ class PaymentFlowViewModel @Inject constructor(
             _estadoDeLaCuenta.value = cuentaConDatosLocales
             apertura.saldoLocal = false
             if (recuperarPreparacionDeMesa && resolverPreparadoAnterior(apertura, cuentaConDatosLocales, leyendo)) return@launch
-            val propinaQuitada = quitarPropinaSiOtroCobro(cuenta)
             lecturaMixtaPendiente = null
             cuenta.motivoParaNoCobrar()?.let { mensaje ->
                 // D6 (CPad, WARN 1): la relectura tras un rechazo de otra caja (trae [aviso]) dice la cuenta cerrada con el texto largo y
@@ -3935,6 +3948,7 @@ class PaymentFlowViewModel @Inject constructor(
                 return@launch
             }
             if (cuenta.esRepartible()) saldoQueVioLaPantalla = SaldoQueVioLaPantalla(apertura.orderId, cuenta.faltaCents)
+            val propinaQuitada = quitarPropinaSiOtroCobro(cuenta)
             val cambio = "La cuenta cambió: ahora faltan ${formatMoneyFromCents(cuenta.faltaCents)}".takeIf { motivo == LecturaMixta.SALDO_CAMBIO }
             listOfNotNull(cambio, propinaQuitada).takeIf { it.isNotEmpty() }?.let { _avisoPagoMixto.value = it.joinToString(". ") }
             if (registroEnEstaMesa && preparacionDeMesa.value.numerosAutorizados.isNotEmpty()) {
@@ -5075,6 +5089,12 @@ class PaymentFlowViewModel @Inject constructor(
         createdOrderId = r.orderId; createdOrderNumber = r.orderNumber; lastPaymentId = r.paymentId
         lastReceiptAccessKey = r.receiptAccessKey; lastReceiptUrl = r.receiptUrl
         currentTipCents = r.tipAmount.toString().moneyToCents()
+        // hz:14c40593:D13: en una mesa, este abono es del mismo cobro: no es de otra persona, y la propina que ya trae no se pide otra vez.
+        preparacionDeMesa.value.takeIf { usaPreparacionDeMesa && it.propinaPendienteCents > 0 }?.let {
+            guardarPreparacion(it.copy(propinaPendienteCents = (it.propinaPendienteCents - currentTipCents).coerceAtLeast(0),
+                propinaSobreCents = it.propinaSobreCents?.let { sobre -> (sobre - r.amount.toString().moneyToCents()).coerceAtLeast(0) },
+                pagosVistosIds = it.pagosVistosIds + r.paymentId))
+        }
         // Codex r3 #10: sólo en la venta que NACE de saldo (aquí, o al retomarla) el abono no termina la venta. En las demás cuentas (una de
         // «Pagar después», una venta ya partida) el abono con saldo conserva su comprobante y su ticket, como antes.
         val parcial = (r.externalIdDeLaCuenta != null || cuentaNacidaDeSaldo != null) &&
@@ -5543,6 +5563,8 @@ class PaymentFlowViewModel @Inject constructor(
                 val total = saldoLocal.totalCents
                 _estadoDeLaCuenta.value = EstadoDeLaCuenta(total, 0, total, 0, false, emptyList(), version = saldoLocal.versionVista)
                 aperturaMixta?.saldoLocal = true
+                preparacionDeMesa.value.takeIf { total < (it.propinaSobreCents ?: 0) }?.let { quitarPropina(it, "La cuenta bajó") }
+                    ?.let { _avisoPagoMixto.value = it }
                 _state.value = PaymentFlowState.SelectingPaymentMethod(total + currentTipCents)
             }
             continuacionDePagoMixto ->
@@ -5778,6 +5800,7 @@ class PaymentFlowViewModel @Inject constructor(
                 !guardarPreparacion(plan.copy(propinaPendienteCents = tipCents, numerosAutorizados = emptyList(),
                     saldoBaseEsperadoCents = null, pagosAntesIds = emptySet(),
                     // Los pagos que ya había al elegirla: uno que aparezca después la quita ([quitarPropinaSiOtroCobro]).
+                    propinaSobreCents = estadoDeLaCuenta.value?.faltaCents,
                     pagosVistosIds = if (plan.pagos.isEmpty()) estadoDeLaCuenta.value?.pagos.orEmpty().idsDePagos() else plan.pagosVistosIds))
             ) return
             limpiarMontoDeParte()

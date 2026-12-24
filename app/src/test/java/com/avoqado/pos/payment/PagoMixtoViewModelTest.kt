@@ -4431,6 +4431,31 @@ class PagoMixtoViewModelTest {
         coVerify(exactly = 1) { mesas.getOrderDetail(any(), any()) }
     }
 
+    // Auditoría r2 #5: ese camino terminaba antes de esperar a la cola y se quedaba en «Reintentar».
+    @Test fun `D11 con una tarjeta aprobada sin confirmar, el cobro también sigue solo en cuanto sube la ronda`() = runTest {
+        var porSubir = 1
+        coEvery { colaDeMesas.trabajoSinResolverDeLaOrden("venue-1", setOf("orden-1")) } answers { enLaCola("ADD_ITEMS", porSubir) }
+        val solicitud = "solicitud-aprobada"
+        every { terminal.pendienteDeLaVenta("orden-1") } returns solicitud
+        every { terminal.yaCobrado(solicitud) } returns true
+        every { terminal.contextoDe(solicitud) } returns ContextoDeCobro(solicitud, "venue-1", "terminal-1", "orden-1", 10_000, 0)
+        coEvery { terminal.consultarEstado(solicitud, "venue-1", any()) } returns ConsultaDeEstado(
+            ChargeStatusProbe.Known("COMPLETED", inProgress = false, paymentId = "p-tarjeta", orderId = "orden-1"), sinRespuesta = false,
+        )
+        val vm = modelo()
+        abrir(vm, semilla = 30_000, detalle = cuenta(total = 30_000, pagado = 10_000, falta = 20_000, pagos = listOf(abono("p-tarjeta", 10_000))),
+            prepararMedios = true)
+        advanceTimeBy(15_000)
+        runCurrent()
+        assertEquals(PaymentFlowState.LeyendoLaCuenta.Paso.REINTENTAR, vm.lectura()?.paso)
+        assertEquals(com.avoqado.pos.tables.presentation.CAMBIOS_SIN_SINCRONIZAR, vm.lectura()?.aviso)
+
+        porSubir = 0
+        advanceTimeBy(1_001)
+        runCurrent()
+        assertEquals(PaymentFlowState.SelectingPaymentMethod(20_000), vm.state.value)
+    }
+
     // El SERVIDOR no aceptó la ronda: lo que falta no la trae. El mismo freno y el mismo texto que «Pagar» de la mesa.
     @Test fun `D11 si el SERVIDOR rechazó la ronda, el cobro abierto se cierra y lo dice`() = runTest {
         val vm = cobroAbiertoSinRed(local = 30_000, delServidor = 20_000)
@@ -4488,6 +4513,124 @@ class PagoMixtoViewModelTest {
         assertEquals(PaymentFlowState.SelectingPaymentMethod(50_000), deOtro.state.value)
         assertEquals(0, deOtro.preparacionDeMesa.value.propinaPendienteCents)
         assertEquals("Ya se cobró una parte de esta cuenta: se quitó la propina de $90.00.", deOtro.avisoPagoMixto.value)
+    }
+
+    /** Una mesa de $300 con $30 de propina para toda la cuenta, elegida y sin cobrar. */
+    private fun TestScope.conPropinaDeTodaLaCuenta(vm: PaymentFlowViewModel = modelo()): PaymentFlowViewModel {
+        simularDiscoDePreparacion()
+        abrir(vm, semilla = 30_000, detalle = cuenta(total = 30_000, falta = 30_000), prepararMedios = true)
+        runCurrent()
+        vm.abrirPropinaDesdeElCobro()
+        vm.submitTip(3_000)
+        return vm
+    }
+
+    private fun PaymentFlowViewModel.propinaPendiente() = preparacionDeMesa.value.propinaPendienteCents
+
+    // Auditoría r2 #1: lo pagó el mismo cliente. Su pago no es de otro, y la propina que ya puso no se le vuelve a pedir.
+    @Test fun `D13 lo que el cliente pagó con su tarjeta de regalo no cuenta como cobrado por otra persona`() = runTest {
+        for ((propinaPagada, queda) in listOf(3_000 to 0, 0 to 3_000)) {
+            val saldo = prepararSaldoDeRegalo()
+            coEvery { saldo.cobrar(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns DesenlaceDeCobro.Cobrado(
+                com.avoqado.pos.giftcards.data.CobroConSaldo("p-regalo", "orden-1", "M-1", amount = 100.0, tipAmount = propinaPagada / 100.0,
+                    redeemed = emptyList(), orderRemaining = 200.0, orderPaymentStatus = "PARTIAL", receiptAccessKey = null, receiptUrl = null),
+            )
+            val vm = conPropinaDeTodaLaCuenta(modeloConSaldoDeRegalo(saldo, LecturaDeLaMaquina()))
+            assertTrue(vm.cobrarConSaldo(tarjetaDeRegalo(), 10_000) is DesenlaceDeCobro.Cobrado)
+
+            val loQueFalta = modelo()
+            abrir(loQueFalta, semilla = 20_000, detalle = cuenta(total = 30_000 + propinaPagada, pagado = 10_000 + propinaPagada, falta = 20_000,
+                propina = propinaPagada, pagos = listOf(abono("p-regalo", 10_000 + propinaPagada))), prepararMedios = true)
+            runCurrent()
+            assertEquals("ya pagada=$propinaPagada", queda, loQueFalta.propinaPendiente())
+            assertEquals(PaymentFlowState.SelectingPaymentMethod(20_000 + queda), loQueFalta.state.value)
+            assertNull(loQueFalta.avisoPagoMixto.value)
+        }
+    }
+
+    // Auditoría r2 #2: con pagos preparados se revisa ahí, y por ninguna de sus dos salidas la propina de todos la paga quien queda.
+    @Test fun `D13 con un pago preparado, revisar lo que cobró otra persona también quita la propina y lo dice`() = runTest {
+        for (quitandolo in listOf(false, true)) {
+            conPropinaDeTodaLaCuenta().prepararPagoDeMesa(33_000, FormaPreparadaDeMesa.Efectivo(null))
+            val vuelta = modelo()
+            abrir(vuelta, semilla = 15_000, detalle = cuenta(total = 30_000, pagado = 15_000, falta = 15_000, pagos = listOf(abono("p-de-b", 15_000))),
+                prepararMedios = true)
+            runCurrent()
+            assertEquals("sigue puesta hasta que lo revisa", 3_000, vuelta.propinaPendiente())
+
+            if (quitandolo) vuelta.quitarPagoDeMesa(vuelta.preparacionDeMesa.value.pagos.single().numero)
+            else vuelta.confirmarPagosDeOtros(setOf("p-de-b"))
+            runCurrent()
+
+            assertEquals("quitando el pago=$quitandolo", 0, vuelta.propinaPendiente())
+            assertEquals("Ya se cobró una parte de esta cuenta: se quitó la propina de $30.00.", vuelta.avisoPagoMixto.value)
+            assertEquals(PaymentFlowState.SelectingPaymentMethod(15_000), vuelta.state.value)
+        }
+    }
+
+    @Test fun `D13 quitar un pago preparado sin que nadie más haya cobrado conserva la propina`() = runTest {
+        val vm = conPropinaDeTodaLaCuenta()
+        vm.prepararPagoDeMesa(33_000, FormaPreparadaDeMesa.Efectivo(null))
+        vm.quitarPagoDeMesa(vm.preparacionDeMesa.value.pagos.single().numero)
+        runCurrent()
+        assertEquals(3_000, vm.propinaPendiente())
+        assertNull(vm.avisoPagoMixto.value)
+    }
+
+    // Auditoría r2 #3: sin red la mesa abre con lo que sabe la tablet, sin la lista de pagos: lo dice que falte menos que al elegirla.
+    @Test fun `D13 sin red, la propina de toda la cuenta se quita si ya falta menos que al elegirla`() = runTest {
+        conPropinaDeTodaLaCuenta()
+        conectado.value = false
+        fun abreSinRed(falta: Int) = modelo().also { abrir(it, semilla = falta, prepararMedios = true); runCurrent() }
+
+        assertEquals("nadie cobró", PaymentFlowState.SelectingPaymentMethod(33_000), abreSinRed(30_000).state.value)
+        assertEquals("se agregó una ronda", PaymentFlowState.SelectingPaymentMethod(38_000), abreSinRed(35_000).state.value)
+
+        val deOtro = abreSinRed(15_000)
+        assertEquals(PaymentFlowState.SelectingPaymentMethod(15_000), deOtro.state.value)
+        assertEquals(0, deOtro.propinaPendiente())
+        assertEquals("La cuenta bajó: se quitó la propina de $30.00.", deOtro.avisoPagoMixto.value)
+    }
+
+    @Test fun `D13 sin red, un abono de este mismo cobro no quita la propina que falta cobrar`() = runTest {
+        val vm = conPropinaDeTodaLaCuenta()
+        vm.prepararPagoDeMesa(10_000, FormaPreparadaDeMesa.Efectivo(null))
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
+            marcarConciliado(arg(5))
+            coEvery { mesas.getOrderDetail("venue-1", "orden-1") } returns
+                Result.success(cuenta(total = 30_000, pagado = 10_000, falta = 20_000, pagos = listOf(abono("p-propio", 10_000))))
+            Result.success(OrderRepository.CashPayResult("p-propio", null, remainingBalanceCents = 20_000, orderPaymentStatus = "PARTIAL"))
+        }
+        vm.registrarPreparadosDeMesa(vm.preparacionDeMesa.value)
+        runCurrent()
+        assertEquals("el abono no llevó la propina", 3_000, vm.propinaPendiente())
+        assertTrue(vm.preparacionDeMesa.value.pagos.isEmpty())
+
+        conectado.value = false
+        val sinRed = modelo()
+        abrir(sinRed, semilla = 20_000, prepararMedios = true)
+        runCurrent()
+        assertEquals(PaymentFlowState.SelectingPaymentMethod(23_000), sinRed.state.value)
+    }
+
+    // Auditoría r2 #4: ahí la pantalla se cierra con el rechazo; quitarla en ese momento era quitarla sin decirlo.
+    @Test fun `D13 si el SERVIDOR rechazó una ronda, la propina se quita hasta que se puede decir`() = runTest {
+        conPropinaDeTodaLaCuenta()
+        var rechazados = 1
+        coEvery { colaDeMesas.trabajoSinResolverDeLaOrden("venue-1", setOf("orden-1")) } answers { enLaCola("ADD_ITEMS", 0, rechazados) }
+        fun abre() = modelo().also {
+            abrir(it, semilla = 15_000, detalle = cuenta(total = 30_000, pagado = 15_000, falta = 15_000, pagos = listOf(abono("p-de-b", 15_000))),
+                prepararMedios = true)
+            runCurrent()
+        }
+        val conRechazo = abre()
+        assertEquals(com.avoqado.pos.tables.presentation.MESA_CAMBIO_RECHAZADO, conRechazo.lectura()?.aviso)
+        assertEquals(3_000, conRechazo.propinaPendiente())
+
+        rechazados = 0
+        val resuelta = abre()
+        assertEquals(PaymentFlowState.SelectingPaymentMethod(15_000), resuelta.state.value)
+        assertEquals("Ya se cobró una parte de esta cuenta: se quitó la propina de $30.00.", resuelta.avisoPagoMixto.value)
     }
 
     @Test fun `P1 aviso de red aparece y se retira sin tocar dinero en el selector de mesa`() = runTest {
