@@ -720,6 +720,7 @@ fun TableOrderScreen(
                                 separarBlockedReason = separarEnGris.orEmpty(),
                                 onDeshacer = if (viewModel.separadaDe == null) null else { { viewModel.deshacerSeparacion() } },
                                 motivoParaNoDeshacer = viewModel.motivoParaNoDeshacer,
+                                motivoParaNoCancelar = viewModel.motivoParaNoCancelar,
                                 isOffline = !isConnected,
                                 cambioPorEntregar = cambiosPorEntregar.isNotEmpty(),
                                 onBlocked = { motivo -> viewModel.showBlockedReason(motivo); if (cuentaSinLeer) viewModel.loadCheck() },
@@ -910,6 +911,7 @@ fun TableOrderScreen(
                                 separarBlockedReason = separarEnGris.orEmpty(),
                                 onDeshacer = if (viewModel.separadaDe == null) null else { { viewModel.deshacerSeparacion() } },
                                 motivoParaNoDeshacer = viewModel.motivoParaNoDeshacer,
+                                motivoParaNoCancelar = viewModel.motivoParaNoCancelar,
                                 isOffline = !isConnected,
                                 cambioPorEntregar = cambiosPorEntregar.isNotEmpty(),
                                 onBlocked = { motivo -> viewModel.showBlockedReason(motivo); if (cuentaSinLeer) viewModel.loadCheck() },
@@ -2780,6 +2782,7 @@ internal fun TableActionsPanel(
     /** hz:14c40593:D4: sólo en una cuenta que se separó de otra; null = no hay nada que deshacer. */
     onDeshacer: (() -> Unit)? = null,
     motivoParaNoDeshacer: String? = null,
+    motivoParaNoCancelar: String? = null,
     /** No se pudo leer la cuenta: «primero envía…» invitaría a recapturar lo que ya tiene (D3, 11-nov). */
     cuentaSinLeer: Boolean = false,
     /** Sin conexión: cambia el motivo del bloqueo y pinta el ícono de nube. */
@@ -2863,7 +2866,9 @@ internal fun TableActionsPanel(
             Row(horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
                 ActionPill(
                     label = "Cancelar cuenta",
-                    enabled = true,
+                    enabled = motivoParaNoCancelar == null,
+                    blockedReason = motivoParaNoCancelar,
+                    onBlocked = onBlocked,
                     destructive = true,
                     onClick = onAnular,
                     modifier = Modifier.weight(1f),

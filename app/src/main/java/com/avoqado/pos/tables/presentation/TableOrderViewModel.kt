@@ -828,7 +828,8 @@ class TableOrderViewModel @Inject constructor(
     private suspend fun leerLoQueFrenaSeparar(vId: String, s: TableSession.Active) {
         val filas = try { syncOutbox.filasSinResolverDeLaOrden(vId, idsEnLaCola(s)) }
         catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() } // el toque la vuelve a leer, y ahí sí lo dice
-        alLeerla = AlLeerla(s.orderId, EnLasColas(filas), hayPagosPreparados(vId, s.orderId), separadaDe?.let { enLasColas(vId, s, it) })
+        val efectivo = cobrosEnColaDeCobros(s)?.first ?: EfectivoDelPedido.NINGUNO
+        alLeerla = AlLeerla(s.orderId, EnLasColas(filas, efectivo), hayPagosPreparados(vId, s.orderId), separadaDe?.let { enLasColas(vId, s, it) })
     }
 
     /** Por qué «Separar en otra cuenta» y «Por producto» van en gris, con lo que ya se sabe. Al tocar se revisa otra vez, y todo. */
@@ -837,6 +838,10 @@ class TableOrderViewModel @Inject constructor(
         motivoParaNoSeparar(_pending.value.isNotEmpty() || _isSending.value, suyo?.preparados == true, cambiosPorEntregar.value.isNotEmpty(),
             _check.value, suyo?.colas ?: EnLasColas(emptyList()))
     }
+
+    /** H57: por qué «Cancelar cuenta» va en gris. Al subir la cuenta cambia de id: vale lo leído con cualquiera de los suyos. */
+    internal val motivoParaNoCancelar: String? get() =
+        motivoParaNoCancelar(alLeerla?.takeIf { it.orden in tableSession.current()?.idsDeLaOrden.orEmpty() }?.colas)
 
     /** Por qué «Deshacer separación» va en gris, igual que [motivoParaNoSeparar]. */
     internal val motivoParaNoDeshacer: String? get() {
@@ -1308,6 +1313,8 @@ class TableOrderViewModel @Inject constructor(
                         return@fold
                     }
                     ponerCheque(detail)
+                    // Sólo la cuenta leída dice con qué otras llaves están sus cosas en la cola.
+                    if (detail.otrasLlaves.isNotEmpty()) viewModelScope.launch { leerLoQueFrenaSeparar(vId, session) }
                     chequeLeidoEn = vId to detail.id
                     firmaDeCobrosDeLaLectura = firmaAlLeer ?: setOf(FIRMA_SIN_LEER)
                     _chequeAlDia.value = true

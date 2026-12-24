@@ -1,10 +1,14 @@
 package com.avoqado.pos.tables.presentation
 
 import androidx.lifecycle.viewModelScope
+import com.avoqado.pos.core.data.local.database.SyncIntentEntity.Companion.STATUS_PENDING
 import com.avoqado.pos.core.data.local.database.SyncIntentEntity.Companion.STATUS_REJECTED
+import com.avoqado.pos.core.data.sync.FilaDeLaOrden
 import com.avoqado.pos.core.data.sync.SyncAck
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.core.domain.printing.ComandaDispatcher
+import com.avoqado.pos.payment.data.CashPaymentRepository
+import com.avoqado.pos.payment.data.EfectivoDelPedido
 import com.avoqado.pos.payment.data.model.ColaDelCobro
 import com.avoqado.pos.payment.presentation.PaymentCompletion
 import com.avoqado.pos.sync.presentation.QuarantineViewModel
@@ -855,6 +859,65 @@ class SaldoDeCuentaSeparadaTest : ConTabletaDePrueba() {
         assertEquals(false to MESA_COBRO_POR_REVISAR, cancelarCuenta(pantalla))
         assertEquals(listOf("SPLIT_ORDER ACKED", "PAY_CASH REJECTED"), tablet.enLaCola())
     }
+
+    // H57: el efectivo de la cuenta todavía no sube: el SERVIDOR rechazaría la cancelación, y alguien tendría que revisarla.
+    private val yaTienePagos = "Esta cuenta ya tiene pagos registrados y ya no se puede cancelar. Si hay que devolver dinero, alguien con permiso lo hace con Reembolso en el POS o en el panel."
+
+    /** Lo que dice «Cancelar cuenta» en gris; null = se puede tocar. */
+    private fun TestScope.cancelarDice(pantalla: TableOrderViewModel, motivo: String?) {
+        runCatching { esperarHasta("leer la cola") { pantalla.motivoParaNoCancelar == motivo && !pantalla.isLoadingCheck.value } }
+        assertEquals(motivo, pantalla.motivoParaNoCancelar)
+    }
+
+    @Test fun `con la mitad en efectivo por subir, «Cancelar cuenta» sale en gris, también cuando la cuenta ya cambió de id`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        separada(pantalla, "i2", "i3")
+        verLaNueva(pantalla)
+        cancelarDice(pantalla, null)
+        abonar(pantalla, 6435)
+        cancelarDice(pantalla, yaTienePagos)
+        tablet.cuentas["o2"] = mesa4(REFRESCO, POZOLE, total = 128.7, version = 1).copy(id = "o2", orderNumber = "1002")
+        sube(pantalla, "SPLIT_ORDER ACKED", "PAY_CASH PENDING") { tipo, payload -> separacionSubida(payload).takeIf { tipo == "SPLIT_ORDER" } }
+        assertEquals("o2", tablet.sesion.current()?.orderId)
+        cancelarDice(pantalla, yaTienePagos)
+        sube(pantalla, "SPLIT_ORDER ACKED", "PAY_CASH ACKED") { _, _ -> SyncAck("", "ACKED", result = json("""{"orderId":"o2","remainingBalanceCents":6435}""")) }
+        cancelarDice(pantalla, null) // ya sin nada en la cola, decide el SERVIDOR
+    }
+
+    @Test fun `el efectivo de una cuenta no pone en gris «Cancelar cuenta» de la otra`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        separada(pantalla, "i2", "i3")
+        verLaNueva(pantalla)
+        abonar(pantalla, 6435)
+        tablet.encolar("COMP_ORDER", """{"orderId":"o1"}""")
+        ver(pantalla, "o1")
+        esperarHasta("leer la cola de la original") { pantalla.motivoParaNoSeparar?.startsWith("Esta mesa tiene cambios sin sincronizar") == true }
+        assertNull(pantalla.motivoParaNoCancelar)
+    }
+
+    @Test fun `leída con su folio antes de que suba, también sale en gris`() = runTest {
+        val (pantalla, _) = leidaConSuFolio({ it }, cobradaAqui = true)
+        cancelarDice(pantalla, yaTienePagos)
+    }
+
+    @Test fun `con el efectivo en la cola de cobros también`() = runTest {
+        tablet.colaDeCobros = mockk<CashPaymentRepository>(relaxed = true).also {
+            coEvery { it.efectivoDelPedido("o1") } returns EfectivoDelPedido.EN_COLA
+            coEvery { it.cobrosDelPedido(any(), any()) } returns emptyList()
+        }
+        cancelarDice(mesa4EnPantalla(sinRed = false), yaTienePagos)
+    }
+
+    @Test fun `sólo el efectivo que va a subir lo pone en gris`() {
+        fun conFila(tipo: String, estado: String) = motivoParaNoCancelar(EnLasColas(listOf(FilaDeLaOrden("f", tipo, estado, 6435))))
+        assertEquals(yaTienePagos, conFila("PAY_CASH", STATUS_PENDING))
+        assertNull(conFila("ADD_ITEMS", STATUS_PENDING))
+        assertNull("el rechazado lo dice el toque", conFila("PAY_CASH", STATUS_REJECTED))
+        assertNull("sin poder leer la cola, como siempre", motivoParaNoCancelar(null))
+    }
+
+    @Test fun `en la tableta y en el teléfono, el botón recibe ese motivo`() =
+        assertEquals(2, laPantalla.split("motivoParaNoCancelar = viewModel.motivoParaNoCancelar").size - 1)
 
     @Test fun `la cuenta que separó otra tablet se cobra como cualquiera`() = runTest {
         val (pantalla, _) = leidaConSuFolio({ "la-llave-de-otra-tablet" })
