@@ -90,7 +90,10 @@ class ClassSessionApi @Inject constructor(
     }.mapCatching { json.decodeFromString(ClassSession.serializer(), it) }
 
     /** Lo que se mandó y no contestó. Se cambia al quitar a alguien: volver a inscribirla ya es otra inscripción. */
-    @Volatile private var altas = EnvioConLlave(client)
+    @Volatile private var altas = altasDeCero()
+
+    /** Una hora y no 10 min: «No se pudo confirmar» puede esperar abierta a que vuelva el internet (el SERVIDOR guarda la llave 24 h). */
+    private fun altasDeCero() = EnvioConLlave(client, vigenciaNanos = java.util.concurrent.TimeUnit.HOURS.toNanos(1))
 
     /**
      * hz:99e19f75:D3: con llave, porque descuenta de su paquete: si la respuesta se pierde, repetir contesta lo que ya se hizo, sin otro lugar ni
@@ -120,7 +123,7 @@ class ClassSessionApi @Inject constructor(
 
     suspend fun removeAttendee(sessionId: String, reservationId: String): Result<Unit> = call {
         Request.Builder().url("${base() ?: error("No venue")}/$sessionId/attendees/$reservationId").delete().build()
-    }.map { altas = EnvioConLlave(client) }
+    }.map { altas = altasDeCero() }
 
     /**
      * @param background la petición corre SOLA (carga inicial, tick periódico,
@@ -178,8 +181,11 @@ class ClassSessionApi @Inject constructor(
         }
 }
 
-/** hz:99e19f75:D3: salió y no se sabe si quedó. Repetir es seguro (misma llave). */
-class InscripcionSinConfirmar : Exception("No se sabe si quedó en la clase. Inténtalo otra vez: no se inscribe ni se descuenta dos veces.")
+/** hz:99e19f75:D3: salió y no se sabe si quedó. Repetir es seguro (misma llave). [sinRed]: la repetición no pudo salir, y sigue sin saberse. */
+class InscripcionSinConfirmar(sinRed: Boolean = false) : Exception(
+    if (sinRed) "Sin conexión. No se sabe si quedó en la clase. Inténtalo otra vez cuando vuelva el internet: no se inscribe ni se descuenta dos veces."
+    else "No se sabe si quedó en la clase. Inténtalo otra vez: no se inscribe ni se descuenta dos veces.",
+)
 
 /**
  * El SERVIDOR no escribió nada: ya tiene lugar en esta clase o, si es [aMano], hace rato alguien le descontó una clase desde su ficha. La pantalla
