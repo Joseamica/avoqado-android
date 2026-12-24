@@ -4,7 +4,6 @@ import com.avoqado.pos.pos.data.ProductoSinConfirmar
 import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.articles.data.ArticlesRepository
 import com.avoqado.pos.articles.data.model.ArticleModifier
-import com.avoqado.pos.articles.data.model.PriceType
 import com.avoqado.pos.articles.data.model.ProductType
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
 import com.avoqado.pos.core.data.local.SecureStorage
@@ -157,8 +156,8 @@ class ArticulosMotivoAlGuardarViewModelTest {
     fun `guardar limpia el motivo anterior antes de llamar al servidor`() = runTest {
         val vm = viewModel()
 
-        vm.createProduct(name = "A", type = ProductType.FOOD_AND_BEV, priceType = PriceType.FIXED, price = 1.0, isActive = true, trackInventory = false)
-        vm.updateProduct(productId = "p", name = "A", type = ProductType.FOOD_AND_BEV, priceType = PriceType.FIXED, price = 1.0, isActive = true, trackInventory = false)
+        vm.createProduct(name = "A", type = ProductType.FOOD_AND_BEV, price = 1.0, isActive = true, trackInventory = false)
+        vm.updateProduct(productId = "p", name = "A", type = ProductType.FOOD_AND_BEV, price = 1.0, isActive = true, trackInventory = false)
         vm.createCategory(name = "C")
         vm.updateCategory(categoryId = "c", name = "C")
         vm.createModifierGroup(name = "G", required = false, allowMultiple = false, modifiers = emptyList())
@@ -196,7 +195,6 @@ class ArticulosMotivoAlGuardarViewModelTest {
             productId = "p",
             name = "A",
             type = ProductType.FOOD_AND_BEV,
-            priceType = PriceType.FIXED,
             price = 1.0,
             isActive = true,
             trackInventory = false,

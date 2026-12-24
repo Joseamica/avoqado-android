@@ -4,11 +4,13 @@ import android.content.Context
 import android.util.Log
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.local.database.IntentSinResolver
+import com.avoqado.pos.core.data.local.database.PendingPaymentEntity
 import com.avoqado.pos.core.data.local.database.SyncIntentDao
 import com.avoqado.pos.core.data.local.database.SyncIntentEntity
 import com.avoqado.pos.core.data.local.database.esMesaConSaldo
 import com.avoqado.pos.core.data.network.ApiService
 import com.avoqado.pos.core.util.ConnectivityMonitor
+import com.avoqado.pos.payment.data.losQueSubenSolos
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
@@ -43,8 +45,13 @@ private const val TAG = "🔁 SyncOutbox"
 
 data class TrabajoSinResolver(val intents: Int, val rechazados: Int, val tipos: Set<String>, val cobradoEnColaCents: Int,
     /** hz:d8f737a3:D1: entre los rechazados hay un cobro en efectivo (se revisa como cobro, no se «marca resuelto»). */
-    val cobroRechazado: Boolean = false) {
+    val cobroRechazado: Boolean = false,
+    /** La hora de lo primero de [enCamino], sin retroceder nunca en la fila: con el reloj atrasado, lo que va detrás no parece anterior. */
+    val primeroEnCamino: Long = 0) {
     val enCamino: Int get() = intents - rechazados
+
+    /** Un cobro espera sólo a lo de su cuenta que se guardó ANTES que él: lo de después lo espera a él (`SyncOutbox.detieneA`, hz:d4a69b04:D1). */
+    fun vaAntesDe(cobro: PendingPaymentEntity): Boolean = enCamino > 0 && primeroEnCamino < cobro.createdAt
 }
 
 /** D5 · B2a: una fila sin resolver de la cola que toca la orden. `importeCents` sólo en el efectivo. B2b: `seq` (0 = no se leyó). */
@@ -99,6 +106,8 @@ class SyncOutbox @Inject constructor(
     private val fotos: FotosDeMesas? = null,
     /** hz:74e85c6b:D2: las copias que una pantalla de cocina no ha recibido; las de una ronda descartada se van con ella. */
     private val entregasKds: com.avoqado.pos.kds.data.local.EntregasKdsPendientesDao? = null,
+    /** hz:d4a69b04:D1: qué cobro a medias se resuelve solo ([losQueSubenSolos]). null sólo en pruebas que no lo miran: cuentan todos. */
+    private val cobros: com.avoqado.pos.payment.data.CashPaymentRepository? = null,
 ) {
     private var scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     /** Se fija antes de start; producción conserva IO. Permite probar el drenaje real sin timers concurrentes. */
@@ -459,13 +468,20 @@ class SyncOutbox @Inject constructor(
         return capability.version == 1 && capability.enabled && capability.replayLaneVersion == 1
     }
 
-    /** Q16: ningún precio local/actual autoriza revalorar una venta ya capturada. */
+    /**
+     * Q16: ningún precio local/actual autoriza revalorar una venta ya capturada: la ronda espera al cobro de su mesa que sube solo y que se
+     * guardó ANTES que ella ([detieneA]). El cobro espera igual, sólo a lo de antes ([TrabajoSinResolver.vaAntesDe]): si uno esperara a lo de
+     * después, se esperarían los dos para siempre.
+     * hz:d4a69b04:D1: al que ya no sube solo no lo espera (con internet la ronda tampoco): la cola es una sola fila, así que detenía las
+     * rondas de todas las mesas, y con ellas al gerente que lo resuelve («Hay N operaciones sin enviar» en «Cambiar usuario»).
+     */
     private suspend fun antesDePrecioPendiente(venueId: String, rows: List<SyncIntentEntity>): List<SyncIntentEntity> {
         require(rows.size <= BATCH_SIZE)
         val available = rows.takeWhile { it.q15Reason != com.avoqado.pos.payment.data.ConciliacionDelCobro.PRICE_PROOF_PENDING }
         val aliases = linkedMapOf<Int, Set<String>>()
         val resolved = mutableMapOf<String, Set<String>>()
-        var venueHasCapture: Boolean? = null
+        var enLaSucursal: List<PendingPaymentEntity>? = null
+        var hayDeMesas: Boolean? = null
         for ((index, row) in available.withIndex()) {
             if (row.type !in setOf(SyncIntentTypes.OPEN_TABLE, SyncIntentTypes.ADD_ITEMS)) continue
             val payload = json.decodeFromString(JsonObject.serializer(), row.payloadJson)
@@ -473,12 +489,13 @@ class SyncOutbox @Inject constructor(
             require(original != null && original.isString && original.content.isNotBlank()) { "No se pudo identificar la orden original" }
             val ref = original.content
             aliases[index] = try {
-                resolved[ref] ?: try { tableDrafts.priceReferencesQ16(venueId, ref) }
+                resolved[ref] ?: try { tableDrafts.priceReferencesQ16(venueId, ref).also { resolved[ref] = it } }
                 catch (unknown: com.avoqado.pos.tables.data.TableRoundDraftStore.UnknownHistoryQ16) {
-                    val hasCapture = venueHasCapture ?: dao.hayCapturaSinResolverQ16(venueId).also { venueHasCapture = it }
-                    if (hasCapture) throw unknown
-                    setOf(ref) // Absence proved for this attempt only; do not rewrite the historical Snapshot.
-                }.also { resolved[ref] = it }
+                    val suben = enLaSucursal ?: cobros.losQueSubenSolos(venueId) { dao.cobrosSinSubirQ16(venueId) }.also { enLaSucursal = it }
+                    val deMesas = hayDeMesas ?: dao.hayCobroDeMesasQueRetieneQ16(venueId).also { hayDeMesas = it }
+                    if (deMesas || suben.any { it.detieneA(row) }) throw unknown
+                    setOf(ref) // Absence proved for THIS row only; do not rewrite the historical Snapshot.
+                }
             }
             catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
             catch (_: Exception) {
@@ -489,15 +506,25 @@ class SyncOutbox @Inject constructor(
         val refs = aliases.values.flatten().distinct()
         require(refs.size <= 100)
         if (refs.isEmpty()) return available
-        val captured = dao.referenciasSinResolverQ16(venueId, refs).toSet()
-        val index = aliases.entries.firstOrNull { (_, ids) -> ids.any { it in captured } }?.key ?: return available
+        val suben = cobros.losQueSubenSolos(venueId) { dao.cobrosSinSubirQ16(venueId, refs) }
+        val deMesas = dao.cobrosDeMesasQueRetienenQ16(venueId, refs).toSet()
+        val index = aliases.entries.firstOrNull { (i, ids) ->
+            ids.any { it in deMesas } || suben.any { it.capturedOrderRef in ids && it.detieneA(available[i]) }
+        }?.key ?: return available
         check(dao.retenerIntentQ15(venueId, rows[index].id, com.avoqado.pos.payment.data.ConciliacionDelCobro.PRICE_PROOF_PENDING, System.currentTimeMillis()) == 1) {
             "No se pudo conservar la espera de precio"
         }
         return rows.take(index)
     }
 
-    /** Recover only an already stored ACK. Missing/ambiguous/processing/rejected stay held. */
+    /** De los que suben solos: ¿se guardó antes que [ronda] (o a la misma hora)? */
+    private fun PendingPaymentEntity.detieneA(ronda: SyncIntentEntity) =
+        createdAt <= ronda.createdAt && !com.avoqado.pos.payment.data.ConciliacionDelCobro.esperaPrecioParaSiempre(this)
+
+    /**
+     * Pregunta al SERVIDOR por la primera fila retenida: si la aceptó, conserva ese ACK; si no la tiene o la tiene sin aceptar, suelta la espera
+     * de precio de una apertura o ronda y la admisión vuelve a decidir (`true`). Lo ambiguo y un cobro sin aceptar siguen retenidos.
+     */
     private suspend fun recuperarRetenidoQ16(row: SyncIntentEntity, venueId: String, epoch: Long, sello: Long): Boolean {
         if (row.venueId != venueId || row.type !in setOf(SyncIntentTypes.OPEN_TABLE, SyncIntentTypes.ADD_ITEMS, SyncIntentTypes.PAY_CASH)) return false
         val savedDevice = prefs.getString(KEY_DEVICE_ID, null)?.takeIf { it.isNotBlank() } ?: return false
@@ -515,8 +542,7 @@ class SyncOutbox @Inject constructor(
             // 19-oct (mesa sin red retenida, como mostrador en 2.25.0): vacío ESTRICTO = el servidor no tiene este intent (reserva
             // antes del efecto, así que mandarlo es idempotente). Se quita SÓLO la espera de precio de una apertura/ronda y la
             // admisión vuelve a decidir con la regla vigente; si todavía la retiene, la vuelve a marcar antes de mandar nada.
-            if (records.isEmpty()) return orders?.isEmpty() == true && row.q15Reason == com.avoqado.pos.payment.data.ConciliacionDelCobro.PRICE_PROOF_PENDING &&
-                row.type in setOf(SyncIntentTypes.OPEN_TABLE, SyncIntentTypes.ADD_ITEMS) && dao.soltarRetenidoQ16(venueId, row.id) == 1
+            if (records.isEmpty()) return orders?.isEmpty() == true && soltarEsperaDePrecio(row, venueId)
             if (records.size != 1 || orders?.isEmpty() != true) return false
             val raw = records.single() as? JsonObject ?: return false
             fun string(key: String) = (raw[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
@@ -524,8 +550,12 @@ class SyncOutbox @Inject constructor(
             if (seq.isString || seq.content.toLongOrNull() != row.seq || string("id") != row.id ||
                 string("type") != row.type || string("deviceId") != savedDevice ||
                 !raw.containsKey("localRef") || raw["localRef"] != (local ?: kotlinx.serialization.json.JsonNull) ||
-                string("status") != "ACKED" || raw["errorCode"] != kotlinx.serialization.json.JsonNull ||
                 prefs.getString(KEY_DEVICE_ID, null) != savedDevice) return false
+            // hz:d4a69b04:D1 (auditoría r3): el SERVIDOR la tiene y no la aceptó (rechazada con la respuesta perdida, o a medio procesar).
+            // Preguntar nunca la suelta y no hay botón. Reenviarla con su misma llave no la aplica dos veces: el rechazo guardado se repite (y sale
+            // en «Operaciones por revisar») y la que quedó a medias se confirma, o se aplica por primera vez si no había entrado.
+            if (string("status") == "REJECTED" || string("status") == "PROCESSING") return soltarEsperaDePrecio(row, venueId)
+            if (string("status") != "ACKED" || raw["errorCode"] != kotlinx.serialization.json.JsonNull) return false
             val result = raw["result"] as? JsonObject ?: return false
             val ack = SyncAck(id = row.id, status = "ACKED", result = result)
             if (row.type == SyncIntentTypes.OPEN_TABLE && local != null) {
@@ -539,6 +569,10 @@ class SyncOutbox @Inject constructor(
         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
         catch (error: Exception) { Log.w(TAG, "La recuperación sigue esperando: ${error.message}"); return false }
     }
+
+    private suspend fun soltarEsperaDePrecio(row: SyncIntentEntity, venueId: String): Boolean =
+        row.q15Reason == com.avoqado.pos.payment.data.ConciliacionDelCobro.PRICE_PROOF_PENDING &&
+            row.type in setOf(SyncIntentTypes.OPEN_TABLE, SyncIntentTypes.ADD_ITEMS) && dao.soltarRetenidoQ16(venueId, row.id) == 1
 
     /**
      * Codex r2/r3 (19-oct): tolerancia de redondeo de las rondas sin red de ESTA mesa: 1¢ por componente de COMBO (el carrito
@@ -1110,18 +1144,21 @@ class SyncOutbox @Inject constructor(
             var rechazados = 0
             var cobrado = 0
             var cobroRechazado = false
+            var hora = 0L // la más alta de la fila hasta aquí
+            var primero: Long? = null
             val tipos = mutableSetOf<String>()
             for (fila in filas) {
+                hora = maxOf(hora, fila.createdAt)
                 if ((if (conCocina) fila.type.liberaLaMesa() else fila.type.noPesaEnLaCuenta()) || !tocaLaOrden(fila.payloadJson, ids)) continue
                 intents++
                 if (fila.status == SyncIntentEntity.STATUS_REJECTED) {
                     rechazados++
                     if (fila.type == TIPO_PAGO_EN_EFECTIVO) cobroRechazado = true
-                }
+                } else if (primero == null) primero = hora
                 tipos += fila.type
                 if (fila.type == TIPO_PAGO_EN_EFECTIVO) cobrado = Math.addExact(cobrado, importeDelEfectivo(fila.payloadJson))
             }
-            return TrabajoSinResolver(intents, rechazados, tipos, cobrado, cobroRechazado)
+            return TrabajoSinResolver(intents, rechazados, tipos, cobrado, cobroRechazado, primero ?: 0)
         }
 
         internal fun importeDelEfectivo(payloadJson: String): Int {

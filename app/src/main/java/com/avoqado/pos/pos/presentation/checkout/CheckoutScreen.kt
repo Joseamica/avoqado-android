@@ -1597,42 +1597,6 @@ fun CheckoutScreen(
     if (cuentaDeTarjetasCancelada) com.avoqado.pos.designsystem.components.AvoqadoSuccessToast(
         message = "Cuenta cancelada", onDismiss = { cuentaDeTarjetasCancelada = false })
 
-    // Cart item detail overlay (matching iOS: side panel on tablet, sheet on phone)
-    selectedCartItem?.let { item ->
-        // La barrera la pone el propio panel (HojaConAtajo): Esc lo cierra (D20) y F12/F3 esperan.
-        CartItemDetailPanel(
-            item = item,
-            isTablet = isTablet,
-            onUpdateQuantity = { newQty ->
-                cartViewModel.updateQuantity(item.id, newQty)
-                // Refresh state
-                selectedCartItem = cartViewModel.cartState.value.items.find { it.id == item.id }
-            },
-            onUpdateNote = { note ->
-                cartViewModel.updateItemNote(item.id, note)
-                selectedCartItem = cartViewModel.cartState.value.items.find { it.id == item.id }
-            },
-            onToggleCortesia = { isCortesia, reason ->
-                cartViewModel.updateItemCortesia(item.id, isCortesia, reason)
-                selectedCartItem = cartViewModel.cartState.value.items.find { it.id == item.id }
-            },
-            onUpdatePriceAdjustment = { priceCents ->
-                // f998c8: un ajuste nuevo con «Pedir motivo» espera su motivo; quitarlo no pide nada.
-                if (priceCents != null && cartViewModel.motivosDeDescuento.sePide && !item.isCortesia) {
-                    ajusteEsperandoMotivo = item.id to priceCents
-                } else {
-                    cartViewModel.updateItemPriceAdjustment(item.id, priceCents)
-                }
-                selectedCartItem = cartViewModel.cartState.value.items.find { it.id == item.id }
-            },
-            onDelete = {
-                quitarLineaDelCarrito(item.id)
-                selectedCartItem = null
-            },
-            onDismiss = { selectedCartItem = null },
-        )
-    }
-
     // f998c8: la ventana del motivo (la última puerta antes de cobrar o de «Pagar después»).
     motivosPorPedir?.let { (faltan, siguiente) ->
         com.avoqado.pos.pos.presentation.components.DialogoMotivoDeDescuento(
@@ -1765,6 +1729,43 @@ fun CheckoutScreen(
             onDismiss = { showIPhoneCart = false },
             primaryActionLabel = if (cambiandoVales) "Actualizando vale…" else etiquetaDelVale,
             primaryActionEnabled = !areaOperationsState.issuing && !cambiandoVales,
+        )
+    }
+
+    // Cart item detail overlay (matching iOS: side panel on tablet, sheet on phone)
+    // 🔴 Va DESPUÉS del carrito de teléfono, que es opaco: antes del carrito se dibujaba debajo y tocar un renglón no hacía nada (hz:94a235df:D8).
+    selectedCartItem?.let { item ->
+        // La barrera la pone el propio panel (HojaConAtajo): Esc lo cierra (D20) y F12/F3 esperan.
+        CartItemDetailPanel(
+            item = item,
+            isTablet = isTablet,
+            onUpdateQuantity = { newQty ->
+                cartViewModel.updateQuantity(item.id, newQty)
+                // Refresh state
+                selectedCartItem = cartViewModel.cartState.value.items.find { it.id == item.id }
+            },
+            onUpdateNote = { note ->
+                cartViewModel.updateItemNote(item.id, note)
+                selectedCartItem = cartViewModel.cartState.value.items.find { it.id == item.id }
+            },
+            onToggleCortesia = { isCortesia, reason ->
+                cartViewModel.updateItemCortesia(item.id, isCortesia, reason)
+                selectedCartItem = cartViewModel.cartState.value.items.find { it.id == item.id }
+            },
+            onUpdatePriceAdjustment = { priceCents ->
+                // f998c8: un ajuste nuevo con «Pedir motivo» espera su motivo; quitarlo no pide nada.
+                if (priceCents != null && cartViewModel.motivosDeDescuento.sePide && !item.isCortesia) {
+                    ajusteEsperandoMotivo = item.id to priceCents
+                } else {
+                    cartViewModel.updateItemPriceAdjustment(item.id, priceCents)
+                }
+                selectedCartItem = cartViewModel.cartState.value.items.find { it.id == item.id }
+            },
+            onDelete = {
+                quitarLineaDelCarrito(item.id)
+                selectedCartItem = null
+            },
+            onDismiss = { selectedCartItem = null },
         )
     }
 

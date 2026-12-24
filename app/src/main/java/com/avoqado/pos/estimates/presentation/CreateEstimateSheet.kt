@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.avoqado.pos.articles.presentation.products.avisoDeImporte
 import com.avoqado.pos.designsystem.components.AvoqadoFullScreenModal
 import com.avoqado.pos.designsystem.theme.AvoqadoAdaptiveSizeClass
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
@@ -75,15 +76,30 @@ fun CreateEstimateSheet(
     val itemGap = if (compactForm) AvoqadoTheme.spacing.xs else AvoqadoTheme.spacing.sm
 
     fun createEstimate() {
-        val estimateItems = items
-            .filter { it.productName.isNotBlank() }
-            .map { item ->
-                EstimatesViewModel.EstimateItemInput(
-                    productName = item.productName,
-                    quantity = item.quantity.toIntOrNull() ?: 1,
-                    unitPrice = item.unitPrice.toDoubleOrNull() ?: 0.0,
-                )
+        val conProducto = items.filter { it.productName.isNotBlank() }
+        // hz:00e03653:D4: «1,250» se mandaba como 0 y una cantidad ilegible como 1. Un renglón sin costo se dice con un 0 escrito.
+        val sinNombre = items.firstOrNull { it.productName.isBlank() && it.unitPrice.isNotBlank() }
+        val aviso = conProducto.firstNotNullOfOrNull { item ->
+            val nombre = item.productName.trim()
+            val cantidad = item.quantity.trim()
+            when {
+                item.unitPrice.isBlank() -> "Escribe el precio de «$nombre». Si no se cobra, escribe 0."
+                cantidad.isEmpty() || cantidad.toIntOrNull() == 0 -> "Escribe la cantidad de «$nombre»."
+                (cantidad.toIntOrNull() ?: 0) < 1 -> "La cantidad de «$nombre» tiene que ser un número entero de 1 en adelante, sin puntos ni comas."
+                else -> avisoDeImporte("precio de «$nombre»", item.unitPrice)
             }
+        } ?: sinNombre?.let { "Escribe el producto del renglón con precio ${it.unitPrice.trim()}, o elimínalo." }
+        if (aviso != null) {
+            createError = aviso
+            return
+        }
+        val estimateItems = conProducto.map { item ->
+            EstimatesViewModel.EstimateItemInput(
+                productName = item.productName,
+                quantity = item.quantity.trim().toInt(),
+                unitPrice = item.unitPrice.toDouble(),
+            )
+        }
 
         viewModel.createEstimate(
             customerName = customerName.ifBlank { null },

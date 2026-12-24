@@ -553,6 +553,20 @@ class KioskCoachYCompraTest {
         assertEquals("Empieza en tu primera clase · 30 días", recibo!!.vigencia)
     }
 
+    /** hz:05efe1a4:D3 */
+    @Test
+    fun `un paquete de citas dice Empieza en tu primera cita y cuenta creditos, en la pantalla y en el papel`() = prueba {
+        var recibo: com.avoqado.pos.printing.data.ReciboDeCompraDelKiosco? = null
+        coEvery { printer.printKioskPurchaseReceipt(any(), any()) } coAnswers { recibo = firstArg(); PrintOutcome.Printed(1) }
+        arrancar()
+        pagar(compra.copy(expiresAt = null, daysFromFirstClass = 30, totalClasses = 5, productTypes = listOf("APPOINTMENTS_SERVICE")))
+
+        assertEquals("Empieza en tu primera cita · 30 días", (kiosk.content.value as KioskContent.Purchased).vigencia)
+        invocar(kiosk.onPrintReceipt)
+        assertEquals("Empieza en tu primera cita · 30 días", recibo!!.vigencia)
+        assertEquals("5 créditos", recibo!!.renglones.last())
+    }
+
     @Test
     fun `compra sin estrenar de 1 dia, ya estrenada o normal`() = prueba {
         arrancar()
@@ -576,6 +590,14 @@ class KioskCoachYCompraTest {
         pagar(null, KioskPack("p1", "Premium 20", 590_000, null, 30, startsOnFirstClass = true))
 
         assertEquals("30 días desde tu primera clase", (kiosk.content.value as KioskContent.Purchased).vigencia)
+    }
+
+    @Test
+    fun `PAID sin purchase de un paquete de citas dice primera cita`() = prueba {
+        arrancar()
+        pagar(null, KioskPack("p1", "Faciales", 590_000, null, 30, startsOnFirstClass = true, productTypes = listOf("APPOINTMENTS_SERVICE")))
+
+        assertEquals("30 días desde tu primera cita", (kiosk.content.value as KioskContent.Purchased).vigencia)
     }
 
     @Test

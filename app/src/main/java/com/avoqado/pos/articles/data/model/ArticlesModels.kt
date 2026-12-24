@@ -1,12 +1,16 @@
 package com.avoqado.pos.articles.data.model
 
 import com.avoqado.pos.core.util.Plurales
+import com.avoqado.pos.core.util.palabrasDelPaquete
+import com.avoqado.pos.core.util.tiposLeidos
 import com.avoqado.pos.core.util.VenueDateTimeFormatter
 import com.avoqado.pos.core.util.VenueTimeZone
 import com.avoqado.pos.pos.presentation.product.inicialesDeTile
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
+import kotlinx.serialization.json.JsonNames
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -28,11 +32,6 @@ enum class ProductType(val label: String) {
     FOOD_AND_BEV("Alimentos y bebidas"),
     APPOINTMENTS_SERVICE("Servicio de cita"),
     OTHER("Otro"),
-}
-
-enum class PriceType {
-    FIXED,
-    VARIABLE,
 }
 
 enum class InventoryMethod(val label: String, val description: String) {
@@ -118,7 +117,6 @@ data class ArticleProduct(
     val gtin: String? = null,
     val price: Double? = null,
     val cost: Double? = null,
-    val priceType: String? = null,
     val taxRate: Double? = null,
     /** IVA del producto (IVA por producto). Sólo se MUESTRA (plan 7, D2): se cambia en el dashboard. */
     val ivaTratamiento: String? = null,
@@ -139,7 +137,6 @@ data class ArticleProduct(
 
     val displayPrice: String
         get() = when {
-            priceType == "VARIABLE" -> "Variable"
             price != null -> "$${String.format(Locale.US, "%.2f", price)}"
             else -> "—"
         }
@@ -208,6 +205,8 @@ data class ArticleModifier(
     val inventoryMode: String? = null,
     val quantityPerUnit: Double? = null,
     val unit: String? = null,
+    /** El insumo ligado (nombre, unidad y existencia), como viene en `modifier-groups`. */
+    val rawMaterial: RawMaterial? = null,
 ) {
     val displayPrice: String
         get() = if (price != null && price != 0.0) {
@@ -340,10 +339,14 @@ data class CreditPack(
     val displayPrice: String
         get() = "$${String.format(Locale.US, "%.2f", price)}"
 
-    /** La vigencia en la lista del POS: «30 días», «∞ días» o, hz:79185340:D6, «30 días desde la primera clase». */
+    /** hz:05efe1a4:D3: los tipos de todo lo que trae (un renglón que sirve para varias los manda en `covers`); null = servidor viejo. */
+    private val productTypes: List<String?>?
+        get() = tiposLeidos(items.orEmpty().flatMap { i -> i.covers?.map { it.type } ?: listOf(i.product?.type) })
+
+    /** La vigencia en la lista del POS: «30 días», «∞ días» o, hz:79185340:D6, «30 días desde la primera clase» (o «cita»). */
     val validityLabel: String
         get() = if (validityStartsOnFirstClass && validityDays != null) {
-            "${Plurales.contar(validityDays, "día")} desde la primera clase"
+            "${Plurales.contar(validityDays, "día")} desde la primera ${palabrasDelPaquete(productTypes).reserva}"
         } else {
             "${validityDays ?: "∞"} días"
         }
@@ -373,12 +376,15 @@ data class CreditPackItem(
     val product: CreditPackItemProduct? = null,
     /** D679: renglón Ilimitado. Servidor viejo = sin la llave = normal. Se crea y se cambia en el DASHBOARD. */
     val unlimited: Boolean = false,
+    /** Sólo si el renglón sirve para varias con una cantidad: todas ellas. */
+    val covers: List<CreditPackItemProduct>? = null,
 )
 
 @Serializable
 data class CreditPackItemProduct(
     val id: String,
     val name: String = "",
+    val type: String? = null,
 )
 
 // MARK: - Customer credit balance (staff POS: sell in person / redeem)
@@ -389,6 +395,8 @@ data class CreditPurchaseBalance(
     val expiresAt: String? = null,
     /** hz:79185340:D6: con número y sin [expiresAt], la compra espera su primera clase (un Ilimitado sin estrenar). Null = compra normal o servidor viejo. */
     val daysFromFirstClass: Int? = null,
+    /** hz:05efe1a4:D3: los tipos de todo lo que trae la compra; sólo llega sin estrenar. Null = servidor viejo. */
+    val productTypes: List<String?>? = null,
     val creditPack: CreditPackName? = null,
     val itemBalances: List<CreditBalanceItem> = emptyList(),
 ) {
@@ -420,7 +428,7 @@ fun CreditPurchaseBalance.textoDelSaldo(item: CreditBalanceItem, conTotal: Boole
         return if (conTotal) "${item.remainingQuantity} de ${item.originalQuantity} disponibles" else "${item.remainingQuantity} disponibles"
     }
     val vence = VenueDateTimeFormatter.parseIso(expiresAt)
-        ?: return if (daysFromFirstClass != null) "Ilimitado · empieza en la primera clase" else "Ilimitado"
+        ?: return if (daysFromFirstClass != null) "Ilimitado · empieza en la primera ${palabrasDelPaquete(productTypes).reserva}" else "Ilimitado"
     val fecha = VenueTimeZone.at(vence, timezone).format(DateTimeFormatter.ofPattern("d 'de' MMMM", VenueDateTimeFormatter.SPANISH_MX))
     return "Ilimitado · vence el $fecha"
 }
@@ -435,13 +443,15 @@ data class CreditBalanceProduct(
 
 // MARK: - Raw Material & Recipe Models
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class RawMaterial(
     val id: String,
     val name: String = "",
     val sku: String? = null,
     val category: String? = null,
-    val currentStock: Double? = null,
+    /** `inventory/raw-materials` la manda como `onHand`; `modifier-groups`, como `currentStock`. */
+    @JsonNames("onHand") val currentStock: Double? = null,
     val unit: String? = null,
     val costPerUnit: Double? = null,
     val active: Boolean? = null,

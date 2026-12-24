@@ -34,6 +34,7 @@ object ExchangeEntry {
         "NOTHING_LEFT_TO_REFUND" -> TextosCambio.NOTHING_LEFT_TO_REFUND
         "SERIALIZED_ITEM" -> TextosCambio.SERIALIZED_ITEM
         "ONLINE_CARD" -> TextosCambio.ONLINE_CARD
+        "EN_ESPERA" -> TextosCambio.EN_ESPERA
         else -> TextosCambio.NOT_A_SALE
     }
 

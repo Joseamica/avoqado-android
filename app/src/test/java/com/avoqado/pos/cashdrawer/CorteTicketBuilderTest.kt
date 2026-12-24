@@ -180,16 +180,16 @@ class CorteTicketBuilderTest {
     /**
      * La cajera cerró sin internet contando el efectivo de TRES tablets; esta sólo conoce el suyo y decía «Sobrante $410.00»
      * (el servidor cerró en $0.00 al volver). Sin confirmar no se nombra sobrante ni faltante: es una diferencia por confirmar, y el
-     * aviso dice que falta el efectivo de las otras tablets.
+     * aviso dice que falta el efectivo de los otros aparatos.
      */
     @Test
-    fun `D2 sin conexion el papel no acusa sobrante ni faltante y nombra a las otras tablets`() {
+    fun `D2 sin conexion el papel no acusa sobrante ni faltante y nombra a los otros aparatos`() {
         for (contado in listOf(55_000 + 41_000, 55_000 - 4_500)) {
             val t = papel(session = cerrada.copy(actualAmountCents = contado), sinConfirmar = true)
             assertFalse(t, t.contains("Sobrante"))
             assertFalse(t, t.contains("Faltante"))
             assertTrue(t, t.contains("Dif. por confirmar"))
-            assertTrue(t, t.contains("otras tablets"))
+            assertTrue(t, t.contains("otros aparatos"))
         }
         val t = papel(session = cerrada.copy(actualAmountCents = 55_000 + 41_000), sinConfirmar = true)
         assertTrue("con su signo", t.contains("+\$410.00"))
@@ -209,7 +209,7 @@ class CorteTicketBuilderTest {
         assertEquals("Diferencia", CorteTicketBuilder.etiquetaDeDiferencia(0, sinConfirmar = true))
         assertEquals("Sobrante", CorteTicketBuilder.etiquetaDeDiferencia(41_000, sinConfirmar = false))
         assertEquals("Faltante", CorteTicketBuilder.etiquetaDeDiferencia(-4_500, sinConfirmar = false))
-        assertTrue(CorteTicketBuilder.AVISO_SIN_CONFIRMAR.contains("otras tablets"))
+        assertTrue(CorteTicketBuilder.AVISO_SIN_CONFIRMAR.contains("otros aparatos"))
         // El papel de 58 mm lleva 32 caracteres por renglón.
         CorteTicketBuilder.TICKET_SIN_CONFIRMAR.forEach { assertTrue(it, it.length <= 32) }
     }

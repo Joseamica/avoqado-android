@@ -43,6 +43,7 @@ class UndoNoShowFlow(
         val rows: List<String>,
         val pending: List<String>,
         val venueId: String? = null,
+        val cita: Boolean = false,
     )
 
     data class Done(val message: String, val pending: List<String>)
@@ -65,9 +66,9 @@ class UndoNoShowFlow(
 
     /**
      * [venueId]: la sucursal del aviso de la franja (su vista previa, su título, su POST y su relectura van contra ella,
-     * aunque la sesión ande en otra). El detalle y la lista de la clase no la pasan: la de la sesión.
+     * aunque la sesión ande en otra). El detalle y la lista de la clase no la pasan: la de la sesión. [cita]: no es de una clase.
      */
-    fun start(reservationId: String, title: String? = null, venueId: String? = null) {
+    fun start(reservationId: String, title: String? = null, venueId: String? = null, cita: Boolean = false) {
         val now = _ui.value
         if (now.busyId != null || now.prompt != null) return
         _ui.value = Ui(busyId = reservationId)
@@ -76,7 +77,7 @@ class UndoNoShowFlow(
             val plan = preview.getOrNull()
             if (plan == null) {
                 // Si ya se sabe que la clase se canceló, eso es lo que se dice (no «vuelve a tocar» un botón que ya no está).
-                _ui.value = if (classCancelled()) claseCancelada() else failed(reservationId, venueId, preview.exceptionOrNull())
+                _ui.value = if (classCancelled()) claseCancelada() else failed(reservationId, venueId, cita, preview.exceptionOrNull())
                 return@launch
             }
             val t = title ?: repository.fetchOne(reservationId, venueId).getOrNull()?.let { UndoNoShowTexts.title(it, timezone(venueId)) }
@@ -84,7 +85,7 @@ class UndoNoShowFlow(
             _ui.value = if (classCancelled()) {
                 claseCancelada()
             } else {
-                Ui(prompt = Prompt(reservationId, t, UndoNoShowTexts.rows(plan), plan.pending.map(UndoNoShowTexts::pending), venueId))
+                Ui(prompt = Prompt(reservationId, t, UndoNoShowTexts.rows(plan, cita), plan.pending.map { UndoNoShowTexts.pending(it, cita) }, venueId, cita))
             }
         }
     }
@@ -99,13 +100,13 @@ class UndoNoShowFlow(
         scope.launch {
             val r = repository.undoNoShow(prompt.reservationId, venueId = prompt.venueId)
             val result = r.getOrNull()
-            _ui.value = if (result == null) failed(prompt.reservationId, prompt.venueId, r.exceptionOrNull()) else done(result)
+            _ui.value = if (result == null) failed(prompt.reservationId, prompt.venueId, prompt.cita, r.exceptionOrNull()) else done(result, prompt.cita)
         }
     }
 
-    private suspend fun done(result: UndoNoShowResult): Ui {
+    private suspend fun done(result: UndoNoShowResult, cita: Boolean): Ui {
         onUndone(result)
-        val pending = if (result.correction.resolvedAt == null) result.correction.pending.map(UndoNoShowTexts::pending) else emptyList()
+        val pending = if (result.correction.resolvedAt == null) result.correction.pending.map { UndoNoShowTexts.pending(it, cita) } else emptyList()
         return Ui(done = Done(if (result.alreadyUndone) UndoNoShowTexts.ALREADY else UndoNoShowTexts.SUCCESS, pending))
     }
 
@@ -135,7 +136,7 @@ class UndoNoShowFlow(
         _ui.update { if (it.busyId != null) it else Ui() }
     }
 
-    private suspend fun failed(reservationId: String, venueId: String?, e: Throwable?): Ui {
+    private suspend fun failed(reservationId: String, venueId: String?, cita: Boolean, e: Throwable?): Ui {
         if (e is ReservationApiException && e.code == "NO_SHOW_UNDO_PASS_BOOKING") return Ui(blocked = UndoNoShowTexts.PASS_BOOKING)
         if (e is ReservationRepository.OfflineRequiredException) {
             return Ui(notice = Notice(UndoNoShowTexts.OFFLINE_TITLE, e.message, warning = true))
@@ -156,7 +157,7 @@ class UndoNoShowFlow(
             // Cambió en el SERVIDOR: el calendario y las listas se vuelven a leer, igual que tras un «Sí llegó» bueno.
             repository.notifyChanged()
             // ponytail: el id de la corrección no viene en el detalle; nadie lo usa en este camino (sólo la franja del kiosco).
-            return done(UndoNoShowResult("ALREADY_UNDONE", fresh, correction = NoShowCorrectionRef("", c.pending, c.resolvedAt)))
+            return done(UndoNoShowResult("ALREADY_UNDONE", fresh, correction = NoShowCorrectionRef("", c.pending, c.resolvedAt)), cita)
         }
         return when {
             e is IOException -> Ui(notice = Notice(UndoNoShowTexts.ERROR_TITLE, UndoNoShowTexts.CUT, warning = true))

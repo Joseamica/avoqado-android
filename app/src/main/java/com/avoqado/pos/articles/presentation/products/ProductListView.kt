@@ -52,7 +52,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.avoqado.pos.articles.data.model.ArticleCategory
 import com.avoqado.pos.articles.data.model.ArticleProduct
-import com.avoqado.pos.articles.data.model.PriceType
 import com.avoqado.pos.articles.data.model.ProductType
 import android.widget.Toast
 import androidx.compose.ui.platform.LocalContext
@@ -103,7 +102,7 @@ fun ProductListView(viewModel: ArticlesViewModel) {
     // Quick-add inline state
     var quickAddName by remember { mutableStateOf("") }
     var quickAddPrice by remember { mutableStateOf("") }
-    var avisoDePrecio by remember { mutableStateOf<String?>(null) }
+    var avisoDelAlta by remember { mutableStateOf<String?>(null) }
 
     val detailProduct = if (showCreateForm) null else editingProduct
 
@@ -232,8 +231,8 @@ fun ProductListView(viewModel: ArticlesViewModel) {
                         onPriceChange = { quickAddPrice = it },
                         onSubmit = {
                             if (quickAddName.isNotBlank()) {
-                                avisoDeImporte("precio", quickAddPrice)?.let {
-                                    avisoDePrecio = it
+                                avisoDePrecio(quickAddPrice)?.let {
+                                    avisoDelAlta = it
                                     return@QuickAddRow
                                 }
                                 val nombre = quickAddName
@@ -241,7 +240,6 @@ fun ProductListView(viewModel: ArticlesViewModel) {
                                 viewModel.createProduct(
                                     name = nombre.trim(),
                                     type = ProductType.REGULAR,
-                                    priceType = PriceType.FIXED,
                                     price = precio.toDoubleOrNull(),
                                     isActive = true,
                                     trackInventory = false,
@@ -300,12 +298,12 @@ fun ProductListView(viewModel: ArticlesViewModel) {
         }
     }
 
-    avisoDePrecio?.let { aviso ->
+    avisoDelAlta?.let { aviso ->
         AvoqadoDialog(
             title = "No se pudo guardar",
             description = aviso,
-            onDismiss = { avisoDePrecio = null },
-            actionButton = { PrimaryButton(text = "Entendido", onClick = { avisoDePrecio = null }) },
+            onDismiss = { avisoDelAlta = null },
+            actionButton = { PrimaryButton(text = "Entendido", onClick = { avisoDelAlta = null }) },
             content = {},
         )
     }
