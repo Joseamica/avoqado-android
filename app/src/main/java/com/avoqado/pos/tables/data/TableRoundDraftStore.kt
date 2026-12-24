@@ -32,6 +32,13 @@ class TableRoundDraftStore(private val directory: File) {
         val tomadaAqui: Boolean = false,
         /** D29: rondas rechazadas que el gerente marcó resueltas. Nunca se vuelven a escribir (tampoco desde una pantalla abierta). */
         val descartadas: Set<String> = emptySet(),
+        /** hz:14c40593:D4: la cuenta de la que se separó ésta. */
+        val separadaDe: String? = null,
+        /**
+         * hz:14c40593:D4: lo que se fue de esta cuenta a cada cuenta nueva (su llave → los ids y llaves de sus renglones). [cachedCheck] no se
+         * toca: quien la enseña le quita esto (`laCuentaALaVista`), y un rechazo lo devuelve con sólo soltarlo.
+         */
+        val separados: Map<String, Set<String>> = emptyMap(),
     )
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private fun file(venueId: String, orderId: String): File {
@@ -78,7 +85,8 @@ class TableRoundDraftStore(private val directory: File) {
         config
     }
     fun save(venueId: String, orderId: String, pending: List<PendingLine>, rounds: Map<String, List<PendingLine>>, cachedCheck: OrderDetail? = null,
-        preparationRouting: Map<String, com.avoqado.pos.printing.routing.PrintConfig> = emptyMap(), tomadaAqui: Boolean = false): Snapshot = synchronized(diskLock) {
+        preparationRouting: Map<String, com.avoqado.pos.printing.routing.PrintConfig> = emptyMap(), tomadaAqui: Boolean = false,
+        separadaDe: String? = null): Snapshot = synchronized(diskLock) {
         val (targetOrder, previous) = resolved(venueId, orderId)
         require(cachedCheck == null || cachedCheck.id == orderId || cachedCheck.id == targetOrder) { "La cuenta no coincide con la guardada en este aparato" }
         require(preparationRouting.keys.all { it in rounds }) { "Primero guarda la ronda en esta cuenta" }
@@ -89,7 +97,8 @@ class TableRoundDraftStore(private val directory: File) {
         val snapshot = Snapshot(pending.filterNot { it.item.id in stagedIds }, vivas,
             vivas.keys.associateWith { previous.createdAtLocal[it] ?: now }, cachedCheck?.copy(id = targetOrder) ?: previous.cachedCheck,
             preparationRouting = (preparationRouting + previous.preparationRouting).filterKeys { it in vivas },
-            originalOrderIdsQ16 = previous.originalOrderIdsQ16, tomadaAqui = previous.tomadaAqui || tomadaAqui, descartadas = previous.descartadas)
+            originalOrderIdsQ16 = previous.originalOrderIdsQ16, tomadaAqui = previous.tomadaAqui || tomadaAqui, descartadas = previous.descartadas,
+            separadaDe = separadaDe ?: previous.separadaDe, separados = previous.separados)
         write(venueId, targetOrder, snapshot)
         snapshot
     }
@@ -105,6 +114,13 @@ class TableRoundDraftStore(private val directory: File) {
         write(venueId, targetOrder, snapshot.copy(rounds = snapshot.rounds - roundKey, createdAtLocal = snapshot.createdAtLocal - roundKey,
             preparationRouting = snapshot.preparationRouting - roundKey, descartadas = snapshot.descartadas + roundKey))
     }
+
+    /** hz:14c40593:D4: cambia lo que se fue de la cuenta ([Snapshot.separados]) y devuelve cómo quedó. */
+    fun cambiarSeparados(venueId: String, orderId: String, cambio: (Map<String, Set<String>>) -> Map<String, Set<String>>): Map<String, Set<String>> =
+        synchronized(diskLock) {
+            val (targetOrder, snapshot) = resolved(venueId, orderId)
+            cambio(snapshot.separados).also { if (it != snapshot.separados) write(venueId, targetOrder, snapshot.copy(separados = it)) }
+        }
 
     /** Destination is durable BEFORE the alias and the terminal OPEN_TABLE acknowledgement. */
     fun promote(venueId: String, localOrderId: String, orderId: String) {
@@ -130,7 +146,7 @@ class TableRoundDraftStore(private val directory: File) {
         val routing = (source.preparationRouting + target.preparationRouting).filterKeys { it in rounds }
         write(venueId, targetOrder, Snapshot(pending, rounds, dates, target.cachedCheck ?: source.cachedCheck?.copy(id = targetOrder),
             preparationRouting = routing, originalOrderIdsQ16 = inverse, tomadaAqui = source.tomadaAqui || target.tomadaAqui,
-            descartadas = descartadas))
+            descartadas = descartadas, separadaDe = source.separadaDe ?: target.separadaDe, separados = source.separados + target.separados))
         write(venueId, localOrderId, Snapshot(redirectOrderId = targetOrder))
         } } finally { com.avoqado.pos.core.data.sync.AdmisionDePrecioQ16.end(venueId) }
     }

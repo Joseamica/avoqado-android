@@ -257,7 +257,7 @@ fun CouponFormSheet(
             // MARK: - LIMITES DE USO section
             Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
                 Text(
-                    text = "LIMITES DE USO",
+                    text = "LÍMITES DE USO",
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

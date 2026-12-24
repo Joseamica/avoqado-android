@@ -127,7 +127,26 @@ class CobroDeMesaAlGirarTest {
         // hz:08ce1314:D1 (visto en la tablet): con la foto `session`, una cuenta recién abierta no reconocía su propio cobro.
         assertTrue("las personas que faltan se buscan con la sesión viva, no con la foto de la pantalla",
             hoja.contains("personasQueFaltan(viewModel.tableSession.current()?.idsDeLaOrden"))
-        assertTrue(hoja.contains("unitPrice = paymentSeedCents"))
+    }
+
+    /** H46: el «Por producto» del cobro enseñaba un solo renglón, «Cuenta Mesa N», y no separaba nada. Que la hoja lo llame: `SplitCheckDialogTest`. */
+    @Test
+    fun `Por producto en el cobro de una mesa cierra el cobro y abre Separar en otra cuenta`() {
+        val hoja = sinComentarios(leerFuente(PANTALLA)).replace(Regex("""\s+"""), " ").substringAfter("if (showSplitImporte)").substringBefore("onConfirm =")
+        assertTrue("sin cerrar el cobro la mesa se queda en PAYING", hoja.contains("onPorProducto = { cerrarCobro() showSplitCheckDialog = true }"))
+        assertTrue("en gris con la misma razón que «Dividir la cuenta»", hoja.contains("?: separarEnGris,"))
+        assertTrue("un cobro hecho en esta misma pantalla todavía no está en la cuenta leída",
+            hoja.contains("porProductoApagado = YA_TIENE_UN_COBRO.takeIf { cobroDeLaMesa.yaCobroUnaParte("))
+    }
+
+    @Test
+    fun `tras cobrar una parte la mesa sabe que ya no se separa, y se le olvida si ese cobro se devuelve`() {
+        val cobro = CobroDeLaMesa()
+        assertFalse(cobro.yaCobroUnaParte(setOf("o1"), 24750))
+        cobro.anotarPago(PaymentCompletion(splitType = "FULLPAYMENT", remainingBalanceCents = 14750, orderId = "o1", saldoConfirmado = true))
+        assertTrue(cobro.yaCobroUnaParte(setOf("o1"), 14750))
+        assertFalse("otra cuenta de la mesa", cobro.yaCobroUnaParte(setOf("o2"), 14750))
+        assertFalse("se devolvió: vuelve a deber todo", cobro.yaCobroUnaParte(setOf("o1"), 24750))
     }
 
     @Test

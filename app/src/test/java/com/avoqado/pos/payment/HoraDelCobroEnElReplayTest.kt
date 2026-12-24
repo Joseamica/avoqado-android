@@ -119,4 +119,18 @@ class HoraDelCobroEnElReplayTest {
             assertTrue(pago.getBoolean("isOfflineReplay"))
         }
     }
+
+    /** hz:14c40593:D4 (A10): lo que la CAJERA vio, para que el SERVIDOR sepa si ya conocía lo que otra tablet separó. */
+    @Test fun `el reenvio del cobro de una mesa dice el saldo y la version que vio la caja, y una fila de antes sube como hoy`() {
+        fun cuerpo(fila: PendingPaymentEntity, orden: Boolean = true) =
+            Json.parseToJsonElement(PaymentSyncService.buildReplayBody(fila, "venue-1", esCobroDeOrden = orden)).jsonObject
+        val deAntes = fila("ORDER").copy(q15CaptureJson = ConciliacionDelCobro.guardarCaptura(
+            CapturaDelCobro(venueId = "venue-1", key = "llave-1", orderId = "folio-1", amountCents = 13400, tipCents = 0, primeraCapturaEn = cobradoA)))
+        val conLoQueVio = deAntes.copy(q15CaptureJson = deAntes.q15CaptureJson!!.replaceFirst("{", """{"expectedBalanceBeforeCents":24750,"versionVista":3,"""))
+
+        assertEquals(JsonPrimitive(24750), cuerpo(conLoQueVio)["expectedBalanceBeforeCents"])
+        assertEquals(JsonPrimitive(3), cuerpo(conLoQueVio)["versionVista"])
+        assertEquals("sin eso, el mismo cuerpo de hoy", cuerpo(deAntes), cuerpo(conLoQueVio) - "expectedBalanceBeforeCents" - "versionVista")
+        assertTrue(cuerpo(conLoQueVio.copy(paymentType = "FAST", orderId = null), orden = false).keys.none { it in setOf("expectedBalanceBeforeCents", "versionVista") })
+    }
 }

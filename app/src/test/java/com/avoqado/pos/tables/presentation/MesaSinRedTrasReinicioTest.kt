@@ -586,7 +586,7 @@ class MesaSinRedTrasReinicioTest {
         try {
             val primera = CompletableDeferred<Unit>()
             var lecturas = 0
-            coEvery { outbox.filasSinResolverDeLaOrden(any(), any()) } coAnswers { if (lecturas++ == 0) primera.await(); cola.toList() }
+            coEvery { outbox.filasSinResolverDeLaOrden(any(), any()) } coAnswers { if (lecturas++ < 2) primera.await(); cola.toList() } // el saldo y lo que frena «Separar»
             b.loadCheck(); runCurrent()
             assertFalse("La memoria todavía no sabe que está pagada", b.cuentaCobradaAqui)
             val rondasAntes = cola.count { it.tipo == "ADD_ITEMS" }

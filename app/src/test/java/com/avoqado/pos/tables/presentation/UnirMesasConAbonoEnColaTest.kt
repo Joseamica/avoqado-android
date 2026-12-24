@@ -3,6 +3,7 @@ package com.avoqado.pos.tables.presentation
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.sync.FilaDeLaOrden
 import com.avoqado.pos.core.data.sync.SyncOutbox
 import com.avoqado.pos.payment.data.CashPaymentRepository
 import com.avoqado.pos.payment.data.EfectivoDelPedido
@@ -29,6 +30,7 @@ class UnirMesasConAbonoEnColaTest {
     private val session = TableSession()
     private val drafts = TableRoundDraftStore(Files.createTempDirectory("unir-mesas").toFile())
     private val cola = mockk<CashPaymentRepository>()
+    private val colaDeMesas = mockk<SyncOutbox>(relaxed = true)
     private val efectivo = mutableMapOf<String, EfectivoDelPedido?>()
     private val destino = DiningTable("t-b", "2", openOrders = listOf(OpenCheckSummary("order-B", "B-1", total = 100.0)))
     private val origen = DiningTable("t-a", "1", openOrders = listOf(OpenCheckSummary("order-A", "A-1", total = 100.0),
@@ -44,7 +46,7 @@ class UnirMesasConAbonoEnColaTest {
         }
         val storage = mockk<SecureStorage>(relaxed = true)
         every { storage.venueId } returns venue
-        return TablesViewModel(repository, mockk(relaxed = true), session, mockk(relaxed = true), storage, mockk<SyncOutbox>(relaxed = true),
+        return TablesViewModel(repository, mockk(relaxed = true), session, mockk(relaxed = true), storage, colaDeMesas,
             mockk(relaxed = true), FloorPlanRepository(mockk(relaxed = true), mockk(relaxed = true)), mockk(relaxed = true),
             mockk<ApiFuenteDeVersiones>(relaxed = true), mockk(relaxed = true), efectivoEnColaDeCobros = cola, draftStore = drafts)
             .also { it.discoParaFusionar = kotlin.coroutines.EmptyCoroutineContext }
@@ -97,6 +99,37 @@ class UnirMesasConAbonoEnColaTest {
             efectivo["local-A"] = EfectivoDelPedido.EN_COLA
             assertEquals(FUSIONAR_COBRO_SIN_SINCRONIZAR, unir(subject)?.third)
             coVerify(exactly = 0) { repository.mergeOrders(any(), any(), any(), any()) }
+        } finally { subject.viewModelScope.cancel() }
+    }
+
+    /** H73: la cuenta que RECIBE tiene efectivo por subir, en cualquiera de las dos colas: no se le junta ninguna y se dice por qué. */
+    @Test fun `H73 unir mesas no junta nada en una cuenta con efectivo por subir`() = runTest {
+        val subject = vm()
+        coEvery { repository.llavesEnLaCola(venue, any()) } answers { setOf(secondArg()) }
+        var filas = emptyList<FilaDeLaOrden>()
+        coEvery { colaDeMesas.filasSinResolverDeLaOrden(venue, setOf("order-B")) } answers { filas }
+        try {
+            efectivo["order-B"] = EfectivoDelPedido.EN_COLA
+            assertEquals(Triple(0, 2, "Esperando que suba el pago anterior"), unir(subject))
+            efectivo.remove("order-B")
+            filas = listOf(FilaDeLaOrden("f", "PAY_CASH", "PENDING", 10_000))
+            assertEquals(Triple(0, 2, "Esperando que suba el pago anterior"), unir(subject))
+            coVerify(exactly = 0) { repository.mergeOrders(any(), any(), any(), any()) }
+
+            filas = emptyList() // ya subió: se unen las dos
+            assertEquals(Triple(2, 0, null), unir(subject))
+        } finally { subject.viewModelScope.cancel() }
+    }
+
+    @Test fun `H73 si la que recibe se cobra a media union, la que falta no entra`() = runTest {
+        val subject = vm()
+        try {
+            coEvery { repository.mergeOrders(any(), any(), "order-A", any()) } answers {
+                efectivo["order-B"] = EfectivoDelPedido.EN_COLA
+                Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
+            }
+            assertEquals(Triple(1, 1, "Esperando que suba el pago anterior"), unir(subject))
+            coVerify(exactly = 0) { repository.mergeOrders(any(), any(), "order-C", any()) }
         } finally { subject.viewModelScope.cancel() }
     }
 

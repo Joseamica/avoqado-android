@@ -54,7 +54,7 @@ data class TrabajoSinResolver(val intents: Int, val rechazados: Int, val tipos: 
     fun vaAntesDe(cobro: PendingPaymentEntity): Boolean = enCamino > 0 && primeroEnCamino < cobro.createdAt
 }
 
-/** D5 · B2a: una fila sin resolver de la cola que toca la orden. `importeCents` sólo en el efectivo. B2b: `seq` (0 = no se leyó). */
+/** D5 · B2a: una fila sin resolver de la cola que toca la orden. `importeCents`: en el efectivo y en una separación. B2b: `seq` (0 = no se leyó). */
 data class FilaDeLaOrden(
     val id: String,
     val tipo: String,
@@ -62,6 +62,14 @@ data class FilaDeLaOrden(
     val importeCents: Int?,
     val seq: Long = 0,
     val requiereRevision: Boolean = false,
+    /** hz:14c40593:D4: en un `SPLIT_ORDER`, la llave de la cuenta que se separó, que se llevó [importeCents]. */
+    val cuentaSeparada: String? = null,
+    /** Lo que dejó en la de origen. Sin los dos importes, al separar no se supo cuánto valía cada una. */
+    val restoCents: Int? = null,
+    /** Sin descuentos, servicio ni IVA aparte al separar: lo que se pida después vale su precio en las dos cuentas. */
+    val sinAjustes: Boolean = false,
+    /** En un «Deshacer» (`MERGE_ORDERS`), la llave de la cuenta que regresa. */
+    val deshace: String? = null,
 )
 
 /**
@@ -377,10 +385,10 @@ class SyncOutbox @Inject constructor(
         cashTenderedCents: Int? = null, changeCents: Int? = null, splitType: String? = null,
         /** Mesa cobrada sin red: el saldo que el aparato espera tras este cobro (`ConciliacionDelCobro`). */
         restanteEsperadoCents: Int? = null,
-        /** D16: la tarjeta del plano que se guarda en la MISMA transacción que este `OPEN_TABLE` (nunca una sin la otra). */
+        /** D16: la tarjeta del plano que se guarda en la MISMA transacción que este `OPEN_TABLE` o `SPLIT_ORDER` (nunca una sin la otra). */
         tarjetaDelPlano: com.avoqado.pos.core.data.local.database.CachedPayloadEntity? = null,
     ): String {
-        require(tarjetaDelPlano == null || (type == SyncIntentTypes.OPEN_TABLE && !retenido && tarjetaDelPlano.venueId == venueId))
+        require(tarjetaDelPlano == null || (type in CREAN_CUENTA && !retenido && tarjetaDelPlano.venueId == venueId))
         val actor = secureStorage.userId
         if (type == SyncIntentTypes.KDS_ITEM_PROGRESS) {
             check(!actor.isNullOrBlank() && actor == expectedActorStaffId && secureStorage.venueId == venueId) {
@@ -769,20 +777,20 @@ class SyncOutbox @Inject constructor(
                             if (activeVenueId == venueId) _acks.emit(ack.copy(contextoDeSesion = contextoDeSesion, tipo = row.type))
                             break
                         }
-                        if (ack.isAcked && row.type == SyncIntentTypes.OPEN_TABLE) {
+                        if (ack.isAcked && row.type in CREAN_CUENTA) {
+                            // La llave con que este aparato nombró a la cuenta que nace con esta fila.
+                            val llave = if (row.type == SyncIntentTypes.OPEN_TABLE) "localOrderId" else "newLocalOrderId"
                             try {
-                                val payload = json.decodeFromString(JsonObject.serializer(), row.payloadJson)
-                                if (payload["localOrderId"] != null || ack.result?.get("localOrderId") != null) {
-                                    val local = (ack.result?.get("localOrderId") as? kotlinx.serialization.json.JsonPrimitive)?.content
-                                    val order = (ack.result?.get("orderId") as? kotlinx.serialization.json.JsonPrimitive)?.content
-                                    require(!local.isNullOrBlank() && !order.isNullOrBlank() && payload["localOrderId"] == ack.result?.get("localOrderId"))
-                                    tableDrafts.promote(row.venueId, local, order)
-                                }
+                                val suya = json.decodeFromString(JsonObject.serializer(), row.payloadJson)[llave]
+                                val nacida = cuentaNacida(ack.result)?.takeIf { it.local == (suya as? JsonPrimitive)?.content }
+                                // Una apertura sin su liga no se da por hecha. Una separación sí: detenerla detendría la cola entera.
+                                require(nacida != null || row.type != SyncIntentTypes.OPEN_TABLE || (suya == null && ack.result?.get(llave) == null))
+                                nacida?.let { tableDrafts.promote(row.venueId, it.local, it.real) }
                             } catch (e: Exception) {
                                 val message = "No se pudo recuperar la cuenta guardada. No se borró; se intentará de nuevo."
                                 dao.resolve(ack.id, SyncIntentEntity.STATUS_PENDING, LOCAL_DRAFT_RECOVERY_FAILED, message, null)
-                                val localRef = runCatching { json.decodeFromString(JsonObject.serializer(), row.payloadJson)["localOrderId"] }.getOrNull()
-                                val recoveryResult = JsonObject((ack.result ?: JsonObject(emptyMap())) + listOfNotNull(localRef?.let { "localOrderId" to it }).toMap())
+                                val localRef = runCatching { json.decodeFromString(JsonObject.serializer(), row.payloadJson)[llave] }.getOrNull()
+                                val recoveryResult = JsonObject((ack.result ?: JsonObject(emptyMap())) + listOfNotNull(localRef?.let { llave to it }).toMap())
                                 if (activeVenueId == venueId) _acks.emit(ack.copy(status = "RETRY", errorCode = LOCAL_DRAFT_RECOVERY_FAILED, message = message, result = recoveryResult, contextoDeSesion = contextoDeSesion, tipo = row.type))
                                 Log.e(TAG, "No se pudo guardar el cambio de identidad de la mesa", e)
                                 sawRetry = true
@@ -1035,13 +1043,23 @@ class SyncOutbox @Inject constructor(
             resumirTrabajo(filas, conAlias(venueId, ids, filas.map { it.payloadJson }), conCocina = true).enCamino > 0
         }
 
+    /**
+     * hz:14c40593:D4: ¿hay EN CAMINO (pendiente o retenida; no rechazada) una separación de esta cuenta, o el «Deshacer» de una? Lo demás de
+     * la cuenta sale detrás de ella. Una fila ilegible cuenta: no permite afirmar que no lo es.
+     */
+    suspend fun separacionEnCamino(venueId: String, orderId: String): Boolean = withContext(Dispatchers.IO) {
+        val separaciones = dao.sinResolver(venueId).filter { it.status != SyncIntentEntity.STATUS_REJECTED && esSeparacion(it.type, it.payloadJson) }
+        val ids by lazy { conAlias(venueId, setOf(orderId, tableDrafts.loadResolved(venueId, orderId).first), separaciones.map { it.payloadJson }) }
+        separaciones.any { tocaLaOrden(it.payloadJson, ids) }
+    }
+
     /** D5 · B2a: las filas sin resolver de la orden con su id, y el importe de cada efectivo (ilegible ⇒ falla, nunca cero). */
     suspend fun filasSinResolverDeLaOrden(venueId: String, ids: Set<String>): List<FilaDeLaOrden> = withContext(Dispatchers.IO) {
         val filas = dao.filasSinResolver(venueId)
         val expanded = conAlias(venueId, ids, filas.map { it.payloadJson })
         filas.filter { !it.type.noPesaEnLaCuenta() && tocaLaOrden(it.payloadJson, expanded) }.map {
-            FilaDeLaOrden(it.id, it.type, it.status, if (it.type == TIPO_PAGO_EN_EFECTIVO) importeDelEfectivo(it.payloadJson) else null,
-                requiereRevision = it.q15Reason != null)
+            FilaDeLaOrden(it.id, it.type, it.status, if (it.type == TIPO_PAGO_EN_EFECTIVO) importeDelEfectivo(it.payloadJson) else null, it.seq,
+                requiereRevision = it.q15Reason != null).conLoSeparado(it.payloadJson)
         }
     }
 
@@ -1177,6 +1195,21 @@ class SyncOutbox @Inject constructor(
          */
         internal fun String.liberaLaMesa() = this == "CLEAR_TABLE"
 
+        /** «Separar en otra cuenta», o la unión que la deshace (`deshacerSeparacion`); una unión normal no lo es. */
+        private fun esSeparacion(tipo: String, payloadJson: String): Boolean = tipo == "SPLIT_ORDER" || tipo == "MERGE_ORDERS" &&
+            runCatching { (Json.parseToJsonElement(payloadJson) as JsonObject)["deshacerSeparacion"] == JsonPrimitive(true) }.getOrDefault(true)
+
+        /** hz:14c40593:D4: lo que una separación, o su «Deshacer», dice de la cuenta. Lo que falta o no se entiende es null, nunca cero. */
+        private fun FilaDeLaOrden.conLoSeparado(payloadJson: String): FilaDeLaOrden {
+            if (tipo != "SPLIT_ORDER" && tipo != "MERGE_ORDERS") return this
+            val datos = runCatching { Json.parseToJsonElement(payloadJson) as JsonObject }.getOrNull() ?: return this
+            fun texto(campo: String) = (datos[campo] as? JsonPrimitive)?.takeIf { it.isString }?.content
+            fun cents(campo: String) = (datos[campo] as? JsonPrimitive)?.takeUnless { it.isString }?.content?.toIntOrNull()?.takeIf { it >= 0 }
+            return copy(cuentaSeparada = texto("newLocalOrderId"), importeCents = cents("importeCents"), restoCents = cents("restoCents"),
+                sinAjustes = datos["sinAjustes"] == JsonPrimitive(true),
+                deshace = texto("sourceLocalOrderId").takeIf { datos["deshacerSeparacion"] == JsonPrimitive(true) })
+        }
+
         /**
          * hz:fa553db3:D1: las marcas de cocina («Liberar» un tiempo) nombran la cuenta pero no cambian lo que se debe. Contaban como
          * «cambios sin sincronizar»: liberar sin internet, o que el SERVIDOR rechazara la liberación, dejaba la mesa sin poder cobrarse.
@@ -1203,6 +1236,8 @@ class SyncOutbox @Inject constructor(
          */
         internal val TIPOS_QUE_NO_TOCAN_LA_FOTO = setOf(SyncIntentTypes.ADD_ITEMS, SyncIntentTypes.PAY_CASH,
             SyncIntentTypes.KDS_ITEM_PROGRESS, SyncIntentTypes.KDS_TICKET_MARK, "CLEAR_TABLE")
+        /** Lo que hace nacer una cuenta en este aparato: su fila y su tarjeta del plano se guardan juntas y su acuse le da su id del SERVIDOR. */
+        internal val CREAN_CUENTA = setOf(SyncIntentTypes.OPEN_TABLE, "SPLIT_ORDER")
         /** hz:ddfcd1d0:D5: lo que crea o cobra una venta. Una sucursal que no vende no lo encola. */
         internal val TIPOS_DE_VENTA = setOf(SyncIntentTypes.OPEN_TABLE, SyncIntentTypes.ADD_ITEMS, SyncIntentTypes.PAY_CASH)
         /** El tipo de intent que MUEVE DINERO EN EFECTIVO. Espejo exacto del `SyncIntentType` del server. */

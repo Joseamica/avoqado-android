@@ -268,6 +268,7 @@ class MesaDelServidorSinRedTest {
         assertEquals(TableSession.Mode.PAYING, pagando.mode)
         assertEquals(4500, pagando.totalCents)
         assertTrue("el efectivo irá por la cola de mesas con su orderId (B1)", pagando.cobroSinRed)
+        assertFalse("no trae una separación: su cobro es el de siempre", pagando.cobroPorSeparacion)
 
         cobrado(4500) // el flujo de pago lo guarda en la cola ANTES de «Cobrado» (B0/B1)
         subject = reiniciar(subject)
@@ -652,8 +653,6 @@ class MesaDelServidorSinRedTest {
             com.avoqado.pos.tables.data.EsperadoDeAnular("table-F"), listOf(com.avoqado.pos.tables.data.OrigenEsperado("order-A", "table-2")))) }
         assertEquals(false to com.avoqado.pos.tables.domain.CUENTA_CAMBIO_DE_LUGAR, resultado)
         coVerify { repo.refresh(venue) }
-        assertNull("nunca «reversa su pago»", pistaDeFusionar(com.avoqado.pos.tables.domain.CUENTA_CAMBIO_DE_LUGAR))
-        assertTrue(pistaDeFusionar("La cuenta origen ya tiene pagos")!!.contains("reversa"))
         subject.viewModelScope.cancel()
     }
 
@@ -669,11 +668,6 @@ class MesaDelServidorSinRedTest {
         assertFalse(subject.actionIsError.value)
         assertEquals(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR, subject.mensajeSinRed.value)
         subject.viewModelScope.cancel()
-    }
-
-    @Test fun `D62 la pista de reversar el pago no se pega a los motivos de la cola de cobros`() {
-        assertEquals(setOf(FUSIONAR_COBRO_SIN_SINCRONIZAR, FUSIONAR_COBRO_POR_REVISAR, FUSIONAR_COBROS_SIN_LEER), MOTIVOS_DE_FUSIONAR_POR_COBRO_EN_COLA)
-        assertEquals(null, motivoParaFusionar(EfectivoDelPedido.NINGUNO))
     }
 
     @Test fun `abono sin internet y luego el resto`() = runTest {
@@ -828,6 +822,17 @@ class MesaDelServidorSinRedTest {
         cobroEnOtraCola = false
         leer(subject)
         assertNotNull("en cuanto no hay nada pendiente, la siguiente lectura sí", fotoEnDisco())
+        subject.viewModelScope.cancel()
+    }
+
+    /** hz:14c40593:D4: leída con su folio, lo que esta tablet le cobró sigue en la cola con la llave con que la separó: la foto no lo restaría. */
+    @Test fun `no se toma foto de una cuenta separada con algo pendiente bajo la llave con que nacio`() = runTest {
+        cuenta = cuenta.copy(separadaDe = com.avoqado.pos.tables.data.CuentaDeOrigen("order-O", newLocalOrderId = "local-K"))
+        abrir()
+        val subject = vm()
+        coEvery { cobros.hayPendiente(any(), "local-K", any(), any()) } returns true
+        ronda(subject, 2500)
+        assertNull(fotoEnDisco())
         subject.viewModelScope.cancel()
     }
 

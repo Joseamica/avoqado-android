@@ -47,7 +47,7 @@ class CreadoresDeCuentaDeMostradorTest {
             "com/avoqado/pos/tables/data/TableServiceRepository.kt:splitOrder:splitOrder" to "T8",
             "com/avoqado/pos/tables/presentation/TableOrderViewModel.kt:mergeFrom:mergeOrders" to "T8",
             "com/avoqado/pos/tables/presentation/TableOrderViewModel.kt:splitBySeat:splitOrderBySeat" to "T8",
-            "com/avoqado/pos/tables/presentation/TableOrderViewModel.kt:splitItems:splitOrder" to "T8",
+            "com/avoqado/pos/tables/presentation/TableOrderViewModel.kt:separar:splitOrder" to "T8",
             "com/avoqado/pos/tables/presentation/TablesViewModel.kt:openTableAndStartOrdering:openTable" to "T8",
             "com/avoqado/pos/tables/presentation/TablesViewModel.kt:openTableAndStartOrdering:openTableOffline" to "T8",
             "com/avoqado/pos/tables/presentation/TablesViewModel.kt:bulkUnir:mergeOrders" to "T8"

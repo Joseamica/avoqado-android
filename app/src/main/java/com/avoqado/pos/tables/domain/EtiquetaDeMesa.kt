@@ -33,6 +33,9 @@ const val CUENTA_CAMBIO_DE_LUGAR = "Esa cuenta cambió de lugar; vuelve a elegir
 /** Ola 8: un Anular / Unir que quedó en la cola (no hecho todavía): aviso neutral, ni éxito ni error. */
 const val SE_APLICARA_AL_SINCRONIZAR = "Se aplicará al sincronizar"
 
+/** hz:14c40593:D4: lo que sólo va en línea espera a que la separación de su cuenta (o su «Deshacer») suba: no se le adelanta. */
+const val ESPERA_A_QUE_SE_SINCRONICE = "Esta mesa tiene cambios sin sincronizar: espera a que se sincronicen."
+
 /** hz:a3cf9914:D23: el mismo descuento sigue en el aire (el mesero salió de la mesa por la barra de abajo y volvió). */
 const val DESCUENTO_EN_CAMINO = "Ese descuento todavía se está aplicando. Espera un momento."
 
@@ -68,6 +71,12 @@ fun avisoDeAperturasRechazadas(nombres: List<String>): Pair<String, String>? = w
         "El servidor las rechazó al volver la conexión. Quedaron en «Operaciones por revisar»: avísale a un encargado."
 }
 
+/** hz:14c40593:D4 (A7): el SERVIDOR rechazó la separación sin red de [nombres] y su tarjeta salió del plano: lo suyo sigue en la original. */
+fun avisoDeSeparacionesRechazadas(nombres: List<String>): Pair<String, String> =
+    (if (nombres.size == 1) "No se pudo separar ${nombres.single()}"
+        else "No se pudieron separar ${nombres.dropLast(1).joinToString(", ")} y ${nombres.last()}") to
+        "Lo que agregaste y cobraste se quedó en la cuenta original. Está en «Operaciones por revisar»: avísale a un gerente."
+
 /** La etiqueta de la cuenta principal de la mesa; en una tarjeta de «Sin mesa» ([soloLaCuenta]), la de SU cuenta. */
 val DiningTable.etiqueta: String get() = etiquetaDeMesa(number, isTabSlot, primaryCheck?.name)
 
@@ -98,6 +107,15 @@ fun elegirFicha(tables: List<DiningTable>, apartadas: Set<String>): DiningTable?
         .minWithOrNull(compareBy<DiningTable> { Regex("\\d+").find(it.number)?.value?.toIntOrNull() ?: Int.MAX_VALUE }.thenBy { it.number }.thenBy { it.id })
 
 /**
+ * hz:14c40593:D4: el nombre de la cuenta [ids] en la barra y en su cobro. La primera de la mesa sigue siendo «Mesa 4»; las demás llevan su
+ * lugar, «Mesa 4 - 2», «Mesa 4 - 3» (nunca «Mesa 4 - 1»). La misma regla que la TPV.
+ */
+fun etiquetaDeCuenta(etiqueta: String, cuentas: List<OpenCheckSummary>, ids: Set<String>): String {
+    val lugar = cuentas.indexOfFirst { it.id in ids } + 1
+    return if (lugar < 2) etiqueta else "$etiqueta - $lugar"
+}
+
+/**
  * El folio que distingue a cada cuenta cuya etiqueta se repite («Juan» y «Juan»): los últimos 4 dígitos, o los que hagan falta si esos
  * también coinciden (Codex r6 #9: la secuencia de folios es global, «ORD-10007» y «ORD-20007»). Sin repetir, null. Tarjetas y Unir.
  */
@@ -120,3 +138,10 @@ fun foliosQueDistinguen(tables: List<DiningTable>): List<String?> {
 fun etiquetasParaElegir(tables: List<DiningTable>): List<String> = tables.zip(foliosQueDistinguen(tables)) { t, folio ->
     if (folio == null) t.etiqueta else listOfNotNull(t.etiqueta, t.number.takeIf { t.isTabSlot }, folio).joinToString(" · ")
 }
+
+/**
+ * H58: lo que dice «Cancelar cuenta» ya hecho. [cuentas] = las de su mesa ANTES de cancelar, como las ve este aparato (con lo de la cola). Si
+ * le queda otra, la mesa sigue ocupada: se nombra la cuenta, como en la barra, sin «liberada».
+ */
+fun avisoDeCuentaCancelada(etiqueta: String, cuentas: List<OpenCheckSummary>, ids: Set<String>): String =
+    if (cuentas.any { it.id !in ids }) "Cuenta cancelada — ${etiquetaDeCuenta(etiqueta, cuentas, ids)}" else "Cuenta cancelada — $etiqueta liberada"

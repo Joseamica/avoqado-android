@@ -49,6 +49,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -319,7 +320,7 @@ class FichasDeBarraTest {
         val subject = vm()
         try {
             subject.bulkAnular(listOf(f.soloLaCuenta(ana)), "Error de entrada") { _, _, _ -> }
-            subject.bulkAsignar(listOf(f.soloLaCuenta(ana)), "staff-2") { _, _ -> }
+            subject.bulkAsignar(listOf(f.soloLaCuenta(ana)), "staff-2") { _, _, _ -> }
             advanceUntilIdle()
             subject.bulkUnir(mesa.copy(openOrders = listOf(OpenCheckSummary("o-mesa", "ORD-9"))), listOf(f.soloLaCuenta(ana))) { _, _, _ -> }
             advanceUntilIdle()
@@ -959,7 +960,7 @@ class FichasDeBarraTest {
         try {
             subject.anularCuenta(foto, "Error")
             advanceUntilIdle()
-            assertTrue(subject.actionState.value is TableActionState.Success)
+            assertEquals("Cuenta cancelada — Mesa 3 liberada", subject.actionMessage.value)
         } finally { subject.viewModelScope.cancel() }
         coVerify(exactly = 0) { repo.clearTable(any(), any(), any()) }
         assertTrue(mesas.value.single().isAvailable)
@@ -990,12 +991,14 @@ class FichasDeBarraTest {
         } finally { subject.viewModelScope.cancel() }
         assertEquals(1, encoladas); assertEquals(Triple(0, 0, null), lote)
         assertEquals(1, uniones); assertEquals(Triple(0, 0, null), unidas)
-        assertEquals("1 se aplicarán al sincronizar", com.avoqado.pos.tables.presentation.textoDeAnularLote(0, 1, 0))
-        assertEquals("2 canceladas, 1 se aplicarán al sincronizar, 1 fallaron", com.avoqado.pos.tables.presentation.textoDeAnularLote(2, 1, 1))
-        assertEquals("3 canceladas", com.avoqado.pos.tables.presentation.textoDeAnularLote(3, 0, 0))
+        assertEquals("1 se aplicará al sincronizar", com.avoqado.pos.tables.presentation.textoDeAnularLote(0, 1, 0))
+        assertEquals("2 cuentas canceladas, 1 se aplicará al sincronizar, 1 falló", com.avoqado.pos.tables.presentation.textoDeAnularLote(2, 1, 1))
+        assertEquals("1 cuenta cancelada, 2 se aplicarán al sincronizar, 2 fallaron", com.avoqado.pos.tables.presentation.textoDeAnularLote(1, 2, 2))
         assertEquals(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR,
             com.avoqado.pos.tables.presentation.textoDeUnirLote("Mesa 7", 0, 1, 0, null))
         assertEquals("Cuentas unidas en Mesa 7", com.avoqado.pos.tables.presentation.textoDeUnirLote("Mesa 7", 2, 0, 0, null))
+        assertEquals("1 cuenta unida en Mesa 7, 1 se aplicará al sincronizar", com.avoqado.pos.tables.presentation.textoDeUnirLote("Mesa 7", 1, 1, 0, null))
+        assertEquals("2 cuentas unidas, 1 no: ya se cobró", com.avoqado.pos.tables.presentation.textoDeUnirLote("Mesa 7", 2, 0, 1, "ya se cobró"))
     }
 
     @Test fun `r12-3 el repositorio dice AHORA sólo con la respuesta del SERVIDOR y AL_SINCRONIZAR al encolar`() = runTest {
@@ -1061,10 +1064,10 @@ class FichasDeBarraTest {
 
     @Test fun `D24 el texto de asignar en lote no cuenta lo encolado como asignado`() {
         val t = { n: String, ok: Int, enCola: Int, fail: Int -> com.avoqado.pos.tables.presentation.textoDeAsignarLote(n, ok, enCola, fail) }
-        assertEquals("1 se aplicarán al sincronizar", t("Ana", 0, 1, 0))
-        assertEquals("2 asignadas a Ana, 1 se aplicarán al sincronizar, 1 fallaron", t("Ana", 2, 1, 1))
-        assertEquals("3 asignadas a Ana", t("Ana", 3, 0, 0))
-        assertEquals("0 asignadas a Ana, 1 fallaron", t("Ana", 0, 0, 1))
+        assertEquals("1 se aplicará al sincronizar", t("Ana", 0, 1, 0))
+        assertEquals("2 cuentas asignadas a Ana, 1 se aplicará al sincronizar, 1 falló", t("Ana", 2, 1, 1))
+        assertEquals("1 cuenta asignada a Ana", t("Ana", 1, 0, 0))
+        assertEquals("0 cuentas asignadas a Ana, 1 falló", t("Ana", 0, 0, 1))
     }
 
     // MARK: - Ola 9 (Codex r13)
@@ -1079,6 +1082,19 @@ class FichasDeBarraTest {
             assertEquals("No se pudo abrir «Mesa 5»", subject.actionMessage.value)
             assertTrue(subject.actionIsError.value)
             assertEquals(aviso!!.second, subject.actionHint.value)
+        } finally { subject.viewModelScope.cancel() }
+    }
+
+    /** hz:14c40593:D4 (A10): la CAJERA ya está en el plano cuando sube su efectivo; antes el aviso esperaba a que saliera y volviera a entrar. */
+    @Test fun `el aviso que llega con el plano a la vista se dice ahi mismo`() = runTest {
+        val texto = "El cobro quedó en la cuenta #1001. Ábrela desde el plano."
+        every { repo.tomarAvisoDelPlano() } returnsMany listOf(null, texto, null)
+        val subject = vm()
+        try {
+            subject.startPolling()
+            runCurrent()
+            assertEquals(texto, subject.actionMessage.value)
+            assertTrue(subject.actionEsAviso.value)
         } finally { subject.viewModelScope.cancel() }
     }
 
