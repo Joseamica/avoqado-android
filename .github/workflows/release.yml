@@ -100,6 +100,21 @@ jobs:
         with:
           cache-read-only: true
 
+      # Las piezas de Android de Robolectric que ya guardó ci.yml (los mismos dos pasos y la misma llave; allá está el porqué). Aquí sólo
+      # se leen. Sin ellas se bajan de Maven Central: el 23-dic no las entregó y la publicación se cayó dos veces con el CI en verde.
+      - name: Llave de las piezas de Robolectric
+        id: robolectric
+        run: |
+          echo "llave=$( { grep -ohE 'org\.robolectric:robolectric:[0-9.]+' */build.gradle.kts; git grep -hoE 'sdk *= *\[[^]]*\]' -- '*/src/test/*'; } | sort -u | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
+      - name: Piezas de Robolectric guardadas
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-ci-v1-${{ steps.robolectric.outputs.llave }}
+          restore-keys: |
+            robolectric-ci-v1-
+
       - name: Dependencias de los scripts de Play
         run: pip install --quiet PyJWT cryptography
 
