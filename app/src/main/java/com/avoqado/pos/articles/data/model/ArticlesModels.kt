@@ -1,6 +1,7 @@
 package com.avoqado.pos.articles.data.model
 
 import com.avoqado.pos.core.util.Plurales
+import com.avoqado.pos.core.util.formatMoney
 import com.avoqado.pos.core.util.palabrasDelPaquete
 import com.avoqado.pos.core.util.tiposLeidos
 import com.avoqado.pos.core.util.VenueDateTimeFormatter
@@ -137,7 +138,7 @@ data class ArticleProduct(
 
     val displayPrice: String
         get() = when {
-            price != null -> "$${String.format(Locale.US, "%.2f", price)}"
+            price != null -> formatMoney(price)
             else -> "—"
         }
 
@@ -210,7 +211,7 @@ data class ArticleModifier(
 ) {
     val displayPrice: String
         get() = if (price != null && price != 0.0) {
-            "+$${String.format(Locale.US, "%.2f", price)}"
+            "+${formatMoney(price)}"
         } else {
             ""
         }
@@ -255,7 +256,7 @@ data class AdminDiscount(
             // hz:9520ac8a:D4 · B (Codex B r4 #5): con sus decimales (12.5 %, no 13 %); un entero se ve igual que antes.
             DiscountType.PERCENTAGE ->
                 "${java.math.BigDecimal.valueOf(value).setScale(2, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()}%"
-            DiscountType.FIXED -> "$${String.format(Locale.US, "%.2f", value)}"
+            DiscountType.FIXED -> formatMoney(value)
             DiscountType.COMP -> "Cortesía"
         }
 
@@ -337,7 +338,7 @@ data class CreditPack(
     val clasesSinPaquetes: List<String>? = null,
 ) {
     val displayPrice: String
-        get() = "$${String.format(Locale.US, "%.2f", price)}"
+        get() = formatMoney(price)
 
     /** hz:05efe1a4:D3: los tipos de todo lo que trae (un renglón que sirve para varias los manda en `covers`); null = servidor viejo. */
     private val productTypes: List<String?>?

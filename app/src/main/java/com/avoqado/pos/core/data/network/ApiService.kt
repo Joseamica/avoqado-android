@@ -495,6 +495,8 @@ interface ApiService {
     @GET("mobile/venues/{venueId}/service-charges")
     suspend fun getServiceCharges(
         @Path("venueId") venueId: String,
+        // Como en [getMenus]: "1" = de fondo.
+        @retrofit2.http.Header(ForbiddenInterceptor.BACKGROUND_HEADER) enFondo: String? = null,
     ): com.avoqado.pos.tables.data.ServiceChargesResponse
 
     // Aplica un cobro por servicio a la cuenta (SUMA al total).

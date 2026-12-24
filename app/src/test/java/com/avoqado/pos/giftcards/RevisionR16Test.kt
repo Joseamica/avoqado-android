@@ -9,9 +9,11 @@ import com.avoqado.pos.tables.data.*
 import io.mockk.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.test.*
 import org.junit.Assert.*
 import org.junit.Test
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class RevisionR16Test {
     private val prefs = SolicitudesDeTarjetaTest.Preferencias().apply {
         values["venueId"] = "a"; values["userId"] = "staff"; values["accessToken"] = "fixture"
@@ -50,34 +52,27 @@ class RevisionR16Test {
         assertFalse(local.hayPendiente("a","o"))
         coVerify(exactly=1) { outbox.trabajoSinResolverDeLaOrden("a",setOf("o")) }
     }
-    @Test fun diarioVacioLuegoDudaConRedEstableDespiertaSolo() = runBlocking {
-        val vm = ResolutorDeSolicitudesDeTarjeta(repo,store,storage,red,cobro)
-        vm.start()
-        delay(250)
-        val consultada = CompletableDeferred<Unit>()
-        coEvery { repo.recuperarCobro("a","nueva") } coAnswers { consultada.complete(Unit); Respuesta.SinRespuesta }
+    @Test fun diarioVacioLuegoDudaConRedEstableDespiertaSolo() = runTest {
+        ResolutorDeSolicitudesDeTarjeta(repo,store,storage,red,cobro).enElReloj(this).start()
+        runCurrent() // con el diario vacío ya leído: la duda llega después
         assertTrue(store.guardar(duda("nueva")))
-        try {
-            assertEquals("La duda debe despertar sin cambiar la red", true,
-                withTimeoutOrNull(2000) { consultada.await(); true })
-        } finally { store.quitar("nueva"); vm.onSessionChanged(false) }
+        runCurrent()
+        // Sin avanzar el reloj: la despierta la duda, no el sondeo.
+        coVerify(exactly=1) { repo.recuperarCobro("a","nueva") }
     }
-    @Test fun sondeoDeDudaNoReleeLaCuentaPorTerminar() = runBlocking {
+    @Test fun sondeoDeDudaNoReleeLaCuentaPorTerminar() = runTest {
         val cuentas = mockk<TableServiceRepository>()
-        val leidas = java.util.concurrent.atomic.AtomicInteger()
+        var leidas = 0
         coEvery { cuentas.getOrderDetail("a","resto") } coAnswers {
-            leidas.incrementAndGet()
+            leidas++
             Result.success(OrderDetail("resto",status="CONFIRMED",paymentStatus="PARTIAL",
                 preBillBalance=PreBillBalance(10000,2000,8000,0)))
         }
         assertTrue(store.guardar(duda("resto").copy(porTerminar=true,cuerpo="")))
         assertTrue(store.guardar(duda("incierta")))
-        val vm = ResolutorDeSolicitudesDeTarjeta(repo,store,storage,red,cobro,cuentas)
-        vm.start()
-        try {
-            delay(5600)
-            assertEquals("porTerminar sólo se consulta en eventos, nunca en el sondeo",1,leidas.get())
-            coVerify(atLeast=2) { repo.recuperarCobro("a","incierta") }
-        } finally { store.quitar("incierta"); store.quitar("resto"); vm.onSessionChanged(false) }
+        ResolutorDeSolicitudesDeTarjeta(repo,store,storage,red,cobro,cuentas).enElReloj(this).start()
+        advanceTimeBy(5000); runCurrent()
+        coVerify(exactly=2) { repo.recuperarCobro("a","incierta") }
+        assertEquals("porTerminar sólo se consulta en eventos, nunca en el sondeo",1,leidas)
     }
 }

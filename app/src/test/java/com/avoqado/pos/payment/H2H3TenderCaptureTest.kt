@@ -1241,6 +1241,19 @@ class H2H3TenderCaptureTest {
         assertEquals(5000, payload.getValue("amountCents").jsonPrimitive.int)
     }
 
+    /** hz:28d26371:D2: con un 10 % puesto sin red ya no sumaban lo cobrado y el papel volvía a «Cuenta Cliente». */
+    @Test fun `D2 el papel de una cuenta sin red lleva sus productos y su cobro por servicio en su renglon`() = runTest {
+        tableSession.start(cuentaSinRed().copy(serviceChargeCents = 455))
+        val pan = CartItem(id = "pan", type = CartItemType.ProductItem("p-pan"), name = "Pan", unitPrice = 4545)
+        val papel = cobrarEnEfectivoSinRedEImprimir(cuentaDeMesa("Cliente", listOf(pan)))
+
+        assertEquals(listOf("Pan" to 4545), papel.items.map { it.name to it.totalPrice })
+        assertEquals(4545, papel.subtotal)
+        assertEquals(455, papel.serviceChargeAmount)
+        assertEquals(5000, papel.total)
+        assertNull("sin descuento inventado", papel.discountAmount)
+    }
+
     /** Codex r1 #3: un combo sale como en cualquier ticket (nombre del combo con su precio y las piezas debajo en $0). */
     @Test fun `D14 un combo de la cuenta sin red sale agrupado en el papel`() = runTest {
         tableSession.start(cuentaSinRed())

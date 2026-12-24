@@ -21,6 +21,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import com.avoqado.pos.core.util.formatMoney
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
@@ -111,4 +112,4 @@ internal fun RewardsDialog(
     }
 }
 
-private fun money(v: Double): String = "$" + String.format(java.util.Locale.US, "%.2f", v)
+private fun money(v: Double): String = formatMoney(v)

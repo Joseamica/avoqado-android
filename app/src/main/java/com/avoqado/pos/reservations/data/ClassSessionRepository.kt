@@ -60,7 +60,8 @@ class ClassSessionRepository @Inject constructor(
             return Result.failure(OfflineRequiredException())
         }
         val result = block()
-        if (result.isSuccess) _changes.tryEmit(Unit)
+        // Sin confirmar también se relee: pudo haber quedado.
+        if (result.isSuccess || result.exceptionOrNull() is InscripcionSinConfirmar) _changes.tryEmit(Unit)
         return result
     }
 

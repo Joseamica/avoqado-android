@@ -2,6 +2,7 @@ package com.avoqado.pos.orders.data.model
 
 import com.avoqado.pos.core.util.VenueDateTimeFormatter
 import com.avoqado.pos.core.util.VenueTimeZone
+import com.avoqado.pos.core.util.formatMoney
 import com.avoqado.pos.tables.presentation.EN_EL_LOCAL
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
@@ -90,7 +91,7 @@ enum class RefundState {
  */
 internal fun refundBadgeLabelFor(state: RefundState, refundedAmount: Double): String? = when (state) {
     RefundState.FULL -> "Reembolsada"
-    RefundState.PARTIAL -> "Reembolso parcial: $${String.format(Locale.US, "%.2f", refundedAmount)}"
+    RefundState.PARTIAL -> "Reembolso parcial: ${formatMoney(refundedAmount)}"
     RefundState.NONE -> null
 }
 
@@ -172,7 +173,7 @@ data class OrderSummary(
     val allowsCollection: Boolean = refund == RefundState.NONE
 
     @Transient
-    val formattedTotal: String = "$%,.2f".format(total)
+    val formattedTotal: String = formatMoney(total)
 
     @Transient
     val timeDisplay: String = parseTimeDisplay(createdAt)
@@ -340,7 +341,7 @@ data class OrderDetail(
     val allowsCollection: Boolean = refund == RefundState.NONE
 
     @Transient
-    val formattedTotal: String = "$%,.2f".format(total)
+    val formattedTotal: String = formatMoney(total)
 
     @Transient
     val timeDisplay: String = parseTimeDisplay(createdAt)
