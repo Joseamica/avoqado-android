@@ -52,13 +52,13 @@ data class EstadoDeLaCuenta(
     val baseDeLaCuentaCents: Int get() = totalCents - propinaPagadaCents
 
     /**
-     * hz:2ff61ccf:D3 (founder, 24-dic): el % de propina va sobre lo que paga ESTA persona: la cuenta menos lo que ya pagaron las otras. Es de
-     * otra quien ya dejó su propina o pagó en «Dividir importe» en este aparato ([alDividir]). Una sola persona que paga en dos formas sigue
-     * viendo el % de toda la cuenta (28-nov). Nunca menos de lo que falta: un pago devuelto sigue en la lista.
+     * hz:2ff61ccf:D3 (founder, 24-dic): el % de propina va sobre lo que paga ESTA persona: lo que falta, más lo que ella misma ya pagó de otra
+     * forma ([deEstaPersona]; una sola persona que paga en dos formas sigue viendo el % de toda la cuenta, 28-nov). Si ese pago ya llevaba
+     * propina, ya la dejó. Lo que no conste como suyo es de otra persona: ante la duda el % sale más chico, nunca sobre lo que pagó otro.
      */
-    fun baseDeLaPropinaCents(alDividir: Set<String>): Int = maxOf(
-        faltaCents,
-        baseDeLaCuentaCents - pagos.filter { it.propinaCents > 0 || it.paymentId in alDividir }.sumOf { it.montoCents - it.propinaCents },
+    fun baseDeLaPropinaCents(deEstaPersona: Set<String>): Int = minOf(
+        baseDeLaCuentaCents,
+        faltaCents + pagos.filter { it.propinaCents == 0 && it.paymentId in deEstaPersona }.sumOf { it.montoCents },
     )
 }
 

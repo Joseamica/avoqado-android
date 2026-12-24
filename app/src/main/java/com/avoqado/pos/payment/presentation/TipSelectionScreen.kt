@@ -81,6 +81,9 @@ fun TipSelectionScreen(
     )
 }
 
+/** hz:2ff61ccf:D3: lo dice la hoja de la propina y, cuando la elige el cliente en su pantalla, la espera de la caja. */
+internal fun porcentajesSobre(baseCents: Int) = "Porcentajes sobre ${formatMoney(baseCents / 100.0)}"
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TipSelectionSheet(
@@ -162,7 +165,7 @@ fun TipSelectionSheet(
 
             if (diceLaBase) {
                 Text(
-                    text = "Porcentajes sobre ${formatMoney(tipBaseCents / 100.0)}",
+                    text = porcentajesSobre(tipBaseCents),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

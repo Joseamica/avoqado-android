@@ -3824,11 +3824,13 @@ class PagoMixtoViewModelTest {
         coVerify(exactly = 1) { terminal.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
-    @Test fun `P1 el porcentaje toma la cuenta entera sin sumar otra vez propina ya pagada`() = runTest {
+    // hz:2ff61ccf:D3: quien pagó $400 + $100 ya dejó su propina: el % de lo que sigue es de los $600 que faltan.
+    @Test fun `P1 el porcentaje no suma otra vez la propina ya pagada`() = runTest {
         val vm = modelo(pideRevision = true, pidePropina = true)
-        abrir(vm, semilla = 60_000, detalle = cuenta(total = 110_000, pagado = 50_000, falta = 60_000, propina = 10_000))
+        abrir(vm, semilla = 60_000, detalle = cuenta(total = 110_000, pagado = 50_000, falta = 60_000, propina = 10_000,
+            pagos = listOf(abono("p-1", 40_000).copy(tipAmount = 100.0))))
         runCurrent()
-        assertEquals(100_000, vm.currentTipPercentageBaseCents())
+        assertEquals(60_000, vm.currentTipPercentageBaseCents())
         vm.submitRating(null)
         assertEquals(PaymentFlowState.SelectingPaymentMethod(60_000), vm.state.value)
     }
@@ -5053,6 +5055,8 @@ class PagoMixtoViewModelTest {
             assertEquals("ya pagada=$propinaPagada", queda, loQueFalta.propinaPendiente())
             assertEquals(PaymentFlowState.SelectingPaymentMethod(20_000 + queda), loQueFalta.state.value)
             assertNull(loQueFalta.avisoPagoMixto.value)
+            // hz:2ff61ccf:D3: es la misma persona: sin propina en lo primero, el % es de sus $300; con propina ya la dejó.
+            assertEquals(if (propinaPagada > 0) 20_000 else 30_000, loQueFalta.currentTipPercentageBaseCents())
         }
     }
 
@@ -6578,8 +6582,49 @@ class PagoMixtoViewModelTest {
     @Test fun `P1 la ultima persona que paga en dos formas conserva el porcentaje de toda su parte`() = runTest {
         cobrarUnaParteAlDividir(modelo())
         val vm = modelo()
-        abrir(vm, semilla = 20_000, detalle = cuenta(pagado = 80_000, falta = 20_000,
-            pagos = listOf(abono("p-2", 50_000), abono("p-1", 30_000))), apertura = "persona-2")
+        abrir(vm, semilla = 70_000, detalle = cuenta(pagado = 30_000, falta = 70_000, pagos = listOf(abono("p-1", 30_000))), apertura = "persona-2")
+        runCurrent()
+        val conSuPrimeraForma = cuenta(pagado = 80_000, falta = 20_000, pagos = listOf(abono("p-2", 50_000), abono("p-1", 30_000)))
+        coEvery { mesas.getOrderDetail("venue-1", "orden-1") } returns Result.success(conSuPrimeraForma)
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
+            marcarConciliado(arg(5))
+            Result.success(OrderRepository.CashPayResult("p-2", null, remainingBalanceCents = 20_000, orderPaymentStatus = "PARTIAL"))
+        }
+        vm.confirmCashPreset(50_000)
+        runCurrent()
+        requireNotNull(vm.consumeCompletion())
+        abrir(vm, semilla = 20_000, detalle = conSuPrimeraForma, apertura = "persona-2b", continuacion = true)
+        runCurrent()
+        assertEquals(70_000, vm.currentTipPercentageBaseCents())
+    }
+
+    // Auditoría r1: el efectivo de una parte que sube por la cola no trae el id del pago, y con tarjeta de regalo tampoco se anotaba.
+    @Test fun `P1 lo que este aparato no cobró desde Pagar es de otra persona, traiga el pago lo que traiga`() = runTest {
+        val casos = mapOf(
+            "subió por la cola, o lo cobró otra tableta" to cuenta(pagado = 30_000, falta = 70_000, pagos = listOf(abono("p-de-la-cola", 30_000))),
+            "un anticipo que el SERVIDOR no enlista" to cuenta(pagado = 30_000, falta = 70_000),
+        )
+        for ((caso, detalle) in casos) {
+            val vm = modelo()
+            abrir(vm, semilla = 70_000, detalle = detalle)
+            runCurrent()
+            assertEquals(caso, 70_000, vm.currentTipPercentageBaseCents())
+        }
+    }
+
+    @Test fun `P1 al dividir, la parte pagada con tarjeta de regalo es de otra persona`() = runTest {
+        val saldo = prepararSaldoDeRegalo()
+        coEvery { saldo.cobrar(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns DesenlaceDeCobro.Cobrado(
+            com.avoqado.pos.giftcards.data.CobroConSaldo("p-regalo", "orden-1", "M-1", amount = 300.0, tipAmount = 0.0,
+                redeemed = emptyList(), orderRemaining = 700.0, orderPaymentStatus = "PARTIAL", receiptAccessKey = null, receiptUrl = null),
+        )
+        val primera = modeloConSaldoDeRegalo(saldo, LecturaDeLaMaquina())
+        abrir(primera, split = "CUSTOMAMOUNT", apertura = "persona-1")
+        runCurrent()
+        assertTrue(primera.cobrarConSaldo(tarjetaDeRegalo(), 30_000) is DesenlaceDeCobro.Cobrado)
+
+        val vm = modelo()
+        abrir(vm, semilla = 70_000, detalle = cuenta(pagado = 30_000, falta = 70_000, pagos = listOf(abono("p-regalo", 30_000))), apertura = "persona-2")
         runCurrent()
         assertEquals(70_000, vm.currentTipPercentageBaseCents())
     }

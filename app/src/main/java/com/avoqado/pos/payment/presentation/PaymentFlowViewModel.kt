@@ -2395,6 +2395,11 @@ class PaymentFlowViewModel @Inject constructor(
         set(value) { savedStateHandle[KEY_UNDETERMINED_REQUEST] = value }
 
     private var lastPaymentId: String? = null
+        set(value) {
+            field = value
+            // hz:2ff61ccf:D3: por aquí pasa el id de todo cobro (también el que sube por la cola y el de tarjeta de regalo).
+            if (value != null && aperturaMixta != null) tableSession.pagosDeLaMismaPersona += value
+        }
     /** Marca y últimos 4 del cobro con tarjeta que devolvió la terminal. Van al ticket impreso. */
     private var lastCardBrand: String? = null
     private var lastCardLastFour: String? = null
@@ -5962,7 +5967,7 @@ class PaymentFlowViewModel @Inject constructor(
         }
 
     fun currentTipPercentageBaseCents(): Int {
-        return estadoDeLaCuenta.value?.takeIf { it.esRepartible() }?.baseDeLaPropinaCents(tableSession.pagosAlDividir)
+        return estadoDeLaCuenta.value?.takeIf { it.esRepartible() }?.baseDeLaPropinaCents(tableSession.pagosDeLaMismaPersona)
             ?: computeTipPercentageBaseAmount(currentBaseAmount())
     }
 
@@ -10871,12 +10876,7 @@ class PaymentFlowViewModel @Inject constructor(
         if (completionConsumed || estado !is PaymentFlowState.Success &&
             (estado as? LeyendoLaCuenta)?.paso != Paso.CONTINUAR) return null
         completionConsumed = true
-        return buildCompletion().also { cobro ->
-            // `saldoConfirmado` sólo lo declara el pago mixto: null con parte = «Dividir importe» (hz:2ff61ccf:D3).
-            if (mesaDelCobro != null && cobro.saldoConfirmado == null && cobro.splitType != "FULLPAYMENT") {
-                lastPaymentId?.let { tableSession.pagosAlDividir += it }
-            }
-        }
+        return buildCompletion()
     }
 
     fun buildPaymentContext(): PaymentContext {
