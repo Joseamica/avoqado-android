@@ -1843,7 +1843,8 @@ class OnlineOrdersViewModelTest {
             recordarAutorizacionDeComanda = { o, p, t -> recordadas += Triple(o, p, t); orden += "recordar" },
             sondearFoliosDelVigilante = { sondeosDeFolios++ },
             adelantadoAqui = { orden += "apuntar ${it.orderId}" },
-            llegoAqui = { orden += "apuntar $it" },
+            llegoAqui = { orden += "apuntar ${it.orderId}" },
+            quedoRegistrada = { orden += "registrar $it" },
             noSeAdelanto = { orden += "desapuntar $it" },
         )
     }
@@ -2560,7 +2561,8 @@ class OnlineOrdersViewModelTest {
             orden.clear()
             coEvery { repo.yaLlegoPagado("o1", any(), any()) } returns resultado
             vm.yaLlego(pagado()); advanceUntilIdleAL()
-            assertEquals("$resultado", listOfNotNull("apuntar o1", "desapuntar o1".takeIf { seDesapunta }), orden)
+            val seRegistra = resultado == ResultadoYaLlegoPagado.Entregar
+            assertEquals("$resultado", listOfNotNull("apuntar o1", "registrar o1".takeIf { seRegistra }, "desapuntar o1".takeIf { seDesapunta }), orden)
         }
 
         // También si cambió la persona con la petición en camino: su respuesta no se pinta, pero sí cuenta.

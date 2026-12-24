@@ -282,8 +282,8 @@
 ### Added
 - **Los pedidos en línea ya pagados con tarjeta que se preparan al llegar se ven y se entregan sin cobrarlos otra vez (ANDROID y WINDOWS,
   hz:be9ff982:D1).** En «Se prepara al llegar» salen con su monto y «Pagado» (o «Confirmando el pago» mientras el banco contesta). Al tocar «Ya
-  llegó» dice «Folio W4K7 · Ya está pagado: entrégalo», el pedido pasa a «Por entregar» y su comanda sale; si no sale, esa caja lo avisa. Nunca abre
-  el cobro ni ofrece «Cancelar pedido». Lo puede tocar quien actualiza pedidos aunque no cobre. Uno que venció dice que lo resuelve el dueño desde
+  llegó» dice «Folio W4K7 · Ya está pagado: entrégalo», el pedido pasa a «Por entregar» y su comanda sale; si no sale, esa caja lo avisa,
+  también si se corta el internet justo después del toque. Nunca abre el cobro ni ofrece «Cancelar pedido». Lo puede tocar quien actualiza pedidos aunque no cobre. Uno que venció dice que lo resuelve el dueño desde
   el panel. En «Cuentas», la de uno que todavía no llega no ofrece «Reimprimir comanda», tampoco sin red; el ticket de la venta sí. Necesita el
   SERVIDOR nuevo; con el viejo todo queda igual. Y un pedido que no se pidió hoy dice su día junto a la hora («21 dic, 22:40»), igual que «Vale hasta
   el 21 dic a las 14:00». «Ya llegó» y, en «Por entregar», «Listo» y «Entregado» contestan tras medio segundo sin toques desde que aparecen o

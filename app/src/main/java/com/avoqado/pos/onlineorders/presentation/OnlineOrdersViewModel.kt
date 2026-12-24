@@ -179,8 +179,10 @@ class OnlineOrdersViewModel internal constructor(
     private val recordarAutorizacionDeComanda: (orderId: String, persona: String, token: String) -> Unit = { _, _, _ -> },
     /** hz:a5bfc2b4:D1: «Preparar ya» se tocó en ESTA caja: si su comanda no sale, aquí se avisa (`ImpresionDePedidoEnLinea.adelantadoAqui`). */
     private val adelantadoAqui: (OnlineOrder) -> Unit = {},
-    /** hz:be9ff982:D1: lo mismo con «Ya llegó» de uno ya pagado, del que sólo se tiene su cuenta (`ImpresionDePedidoEnLinea.llegoAqui`). */
-    private val llegoAqui: (orderId: String) -> Unit = {},
+    /** hz:be9ff982:D1: lo mismo con «Ya llegó» de uno ya pagado, del que sólo se tiene su renglón (`ImpresionDePedidoEnLinea.llegoAqui`). */
+    private val llegoAqui: (GuardadoParaCaja) -> Unit = {},
+    /** hz:be9ff982:D1: el SERVIDOR contestó que sí llegó: su comanda debe salir ya (`ImpresionDePedidoEnLinea.quedoRegistrada`). */
+    private val quedoRegistrada: (orderId: String) -> Unit = {},
     /** hz:a5bfc2b4:D1: el SERVIDOR contestó que no: ya no se cuenta como adelantado aquí (`ImpresionDePedidoEnLinea.noSeAdelanto`). */
     private val noSeAdelanto: (orderId: String) -> Unit = {},
 ) : ViewModel() {
@@ -243,6 +245,7 @@ class OnlineOrdersViewModel internal constructor(
         recordarAutorizacionDeComanda = impresion::recordarAutorizacionDeComanda,
         adelantadoAqui = impresion::adelantadoAqui,
         llegoAqui = impresion::llegoAqui,
+        quedoRegistrada = impresion::quedoRegistrada,
         noSeAdelanto = impresion::noSeAdelanto,
     )
 
@@ -759,7 +762,7 @@ class OnlineOrdersViewModel internal constructor(
                 if (envio == Envio.NoMandar) return@launch
                 val token = envio.token
                 // Como «Preparar ya»: se apunta ANTES de mandarlo (la respuesta se puede perder). Si su comanda no sale, esta caja lo dice.
-                llegoAqui(orderId)
+                llegoAqui(g)
                 val r = try {
                     repositorio.yaLlegoPagado(orderId, token, sello.takeIf { token != null })
                 } catch (e: CancellationException) {
@@ -771,7 +774,7 @@ class OnlineOrdersViewModel internal constructor(
                 // entrar. Cualquier otra respuesta que no lo mandó a preparar lo desapunta.
                 sinSaber = r == ResultadoYaLlegoPagado.SinRespuesta || r == ResultadoYaLlegoPagado.Desconocido
                 val noALaPersona = r == ResultadoYaLlegoPagado.SinPermiso || r is ResultadoYaLlegoPagado.NoSirveElPin
-                if (!sinSaber && !noALaPersona && r != ResultadoYaLlegoPagado.Entregar) noSeAdelanto(orderId)
+                if (r == ResultadoYaLlegoPagado.Entregar) quedoRegistrada(orderId) else if (!sinSaber && !noALaPersona) noSeAdelanto(orderId)
                 // Permisos 4e-1: entró o salió alguien con la petición en camino: su respuesta no se pinta y sus PIN se tiran.
                 if (token != null && generacion() != sello) {
                     olvidarPines()

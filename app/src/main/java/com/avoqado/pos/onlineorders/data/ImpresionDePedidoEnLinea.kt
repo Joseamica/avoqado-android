@@ -4,14 +4,17 @@ import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.domain.printing.ComandaDispatcher
 import com.avoqado.pos.kds.presentation.laComandaSalio
 import com.avoqado.pos.onlineorders.domain.ConfirmacionDeComanda
+import com.avoqado.pos.onlineorders.domain.GuardadoParaCaja
 import com.avoqado.pos.onlineorders.domain.ListaPorPagar
 import com.avoqado.pos.onlineorders.domain.OnlineOrder
+import com.avoqado.pos.onlineorders.domain.OnlineOrderStatus
 import com.avoqado.pos.core.util.VenueTimeZone
 import com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea
 import com.avoqado.pos.onlineorders.presentation.estaPagado
 import com.avoqado.pos.onlineorders.presentation.formatoPesos
 import com.avoqado.pos.onlineorders.presentation.yaEstaListo
 import java.time.Duration
+import java.time.Instant
 import java.time.format.DateTimeFormatter
 import com.avoqado.pos.printing.data.ComandaPrinter
 import com.avoqado.pos.printing.data.EstadoDeComanda
@@ -115,6 +118,16 @@ fun llevaPapel(stationId: String?, config: PrintConfig): Boolean =
  * negocio no tiene dónde sacarla: no es una falla, es la hora de prepararlo.
  */
 data class ComandaIncompleta(val pedido: OnlineOrder, val sucursal: String, val faltan: List<String>, val sinCocina: Boolean = false)
+
+/**
+ * hz:be9ff982:D1: lo que esta caja sabe de uno pagado en línea que esperaba a la clienta: su folio y su nombre, sin productos. Sólo para el aviso:
+ * nunca se imprime ni se le pregunta a la pantalla de cocina.
+ */
+private fun soloSuRenglon(renglon: GuardadoParaCaja, orderId: String) = OnlineOrder(
+    orderId = orderId, onlineOrderId = "", orderNumber = renglon.folio, status = OnlineOrderStatus.ACCEPTED, paymentMode = "CARD_ONLINE",
+    paymentStatus = "PAID", customerName = renglon.nombre, customerPhone = null, note = null, createdAt = renglon.createdAt ?: Instant.EPOCH,
+    acceptDeadlineAt = null, estimatedReadyAt = null, totalCents = renglon.totalCents, remainingCents = 0, needsPrint = false, items = emptyList(),
+)
 
 /** Una impresora de cocina guardada en ESTE aparato (USB, Bluetooth o WiFi). */
 private fun PrinterService.hayDeCocina() = savedPrinters.value.any { it.isEnabled && it.hasRole(PrinterRole.KITCHEN) }
@@ -271,6 +284,7 @@ class ImpresionDePedidoEnLinea internal constructor(
     @Synchronized
     fun entendido(orderId: String) {
         vigiladas[orderId]?.entendida = true
+        llegaronAqui.remove(orderId)
         _incompletas.update { lista -> lista.filterNot { it.pedido.orderId == orderId } }
     }
 
@@ -281,7 +295,7 @@ class ImpresionDePedidoEnLinea internal constructor(
     @Synchronized
     fun retirarAvisosDeOtrasSucursales(sucursal: String?) {
         vigiladas.values.removeAll { it.aviso.sucursal != sucursal }
-        llegaronAqui.values.removeAll { it != sucursal }
+        llegaronAqui.values.removeAll { it.aviso.sucursal != sucursal }
         _incompletas.update { lista -> lista.filter { it.sucursal == sucursal } }
     }
 
@@ -351,29 +365,44 @@ class ImpresionDePedidoEnLinea internal constructor(
     }
 
     /**
-     * hz:be9ff982:D1: orderId -> su sucursal, de los pagados en línea que llegaron aquí y cuyo pedido esta caja todavía no tiene ([llegoAqui]).
+     * hz:be9ff982:D1: los pagados en línea que llegaron aquí y cuyo pedido esta caja todavía no tiene ([llegoAqui]), con lo que trae su renglón.
      * ponytail: vive sólo en memoria, como lo de «Preparar ya»: si la app se cierra antes de que salga la comanda, esta caja ya no la vigila (el
      * SERVIDOR la sigue pidiendo). Y el que otra caja imprime antes de que ésta lea la lista deja su id hasta cambiar de sucursal: son unos cuantos al día.
      */
-    private val llegaronAqui = mutableMapOf<String, String>()
+    private val llegaronAqui = mutableMapOf<String, Vigilada>()
 
     /**
      * hz:be9ff982:D1: «Ya llegó» de uno ya pagado en línea: como [adelantadoAqui], ANTES de mandarlo. Su renglón no trae el pedido, que es lo que se
      * vigila: se apunta su cuenta y se vigila en cuanto lo traen la lista ([anotarSalidas]) o su impresión ([anotarReclamo]).
      */
     @Synchronized
-    fun llegoAqui(orderId: String) {
-        llegaronAqui[orderId] = venueId() ?: return
+    fun llegoAqui(renglon: GuardadoParaCaja) {
+        val orderId = renglon.orderId ?: return
+        val sucursal = venueId() ?: return
+        // Repite el toque: ya salió aquí, o esta caja ya lo vigila con su pedido.
+        if (yaSalioAqui(orderId) || vigiladas[orderId]?.adelantadaAqui == true) return
+        llegaronAqui.getOrPut(orderId) { Vigilada(ComandaIncompleta(soloSuRenglon(renglon, orderId), sucursal, emptyList())) }.adelantadaAqui = true
+    }
+
+    /**
+     * hz:be9ff982:D1: el SERVIDOR contestó que sí: su comanda debe salir desde ahora. Si la red se corta antes de leer la lista que la pide, esta caja
+     * lo dice con su puro renglón ([revisarSinLista]). Sin respuesta no se marca: no se sabe si entró, y la pantalla ya pidió tocarlo otra vez.
+     */
+    @Synchronized
+    fun quedoRegistrada(orderId: String) {
+        llegaronAqui[orderId]?.run { debioSalir = relojMonotono(); falta = true }
     }
 
     private fun vigilarSiLlegoAqui(pedido: OnlineOrder, sucursal: String) {
-        if (llegaronAqui.remove(pedido.orderId, sucursal)) vigilar(pedido, sucursal).adelantadaAqui = true
+        if (llegaronAqui[pedido.orderId]?.aviso?.sucursal != sucursal) return
+        llegaronAqui.remove(pedido.orderId)
+        vigilar(pedido, sucursal).adelantadaAqui = true
     }
 
     /** hz:a5bfc2b4:D1: el SERVIDOR contestó que no lo adelantó: sigue esperando su hora (o a la clienta, hz:be9ff982:D1), como cualquiera. */
     @Synchronized
     fun noSeAdelanto(orderId: String) {
-        llegaronAqui.remove(orderId)
+        if (llegaronAqui.remove(orderId) != null) esconder(orderId)
         vigiladas[orderId]?.adelantadaAqui = false
     }
 
@@ -391,6 +420,9 @@ class ImpresionDePedidoEnLinea internal constructor(
         val leida = relojMonotono() - (lista.guardadoHaceMin ?: 0L) * 60_000L
         val porImprimir = lista.comandasPorImprimir.map { it.orderId }.toSet()
         vigiladas.values.forEach { it.falta = false; it.siSeCobraAqui = null }
+        // Ya no la pide: consta que salió. La que se pidió antes de «Ya llegó» lo trae esperando a la clienta: ésa no dice nada.
+        val esperan = lista.alLlegar.map { it.orderId }.toSet()
+        for ((id, llegada) in llegaronAqui) if (id !in porImprimir && id !in esperan) llegada.falta = false
         if (lista.horaDelServidor != null) for (pedido in lista.porPagar) pedido.salida?.prepararA?.let {
             vigilar(pedido, sucursal).siSeCobraAqui = leida + Duration.between(lista.horaDelServidor, it).toMillis()
         }
@@ -437,22 +469,26 @@ class ImpresionDePedidoEnLinea internal constructor(
                 esconder(orderId)
             }
         }
+        for (orderId in llegaronAqui.keys) if (orderId !in pendientes) esconder(orderId)
     }
 
     /**
      * hz:a5bfc2b4:D1: no se pudo leer la lista (sin internet, el SERVIDOR caído o un 4xx): se avisan las que ya debieron salir y no consta que hayan
      * salido. Aquí no calla la pantalla de cocina: sin red tampoco la recibió. [cobradasAqui] = las que esa lista trae por pagar y esta caja ya cobró: el
-     * SERVIDOR todavía no lo sabe y también esperan. Devuelve en cuántos ms le toca a la siguiente (null = a ninguna).
+     * SERVIDOR todavía no lo sabe y también esperan. hz:be9ff982:D1: la de uno pagado que llegó aquí no sale a una hora: se dice a los
+     * [ESPERA_A_OTRA_CAJA_MS], como con red. Devuelve en cuántos ms le toca a la siguiente (null = a ninguna).
      */
     @Synchronized
     fun revisarSinLista(cobradasAqui: Set<String> = emptySet()): Long? {
         val ahora = relojMonotono()
         val desde = sinListaDesde ?: ahora.also { sinListaDesde = it }
         var siguiente: Long? = null
-        for ((orderId, vigilada) in vigiladas) {
+        for ((orderId, vigilada) in llegaronAqui + vigiladas) {
             val debioSalir = (if (vigilada.falta) vigilada.debioSalir else vigilada.siSeCobraAqui.takeIf { orderId in cobradasAqui }) ?: continue
             if (vigilada.entendida || ahora - debioSalir >= LA_PIDE_DURANTE_MS) continue
-            val resta = maxOf(debioSalir + ESPERA_TRAS_SU_HORA_MS, desde + ESPERA_A_OTRA_CAJA_MS) - ahora
+            val sinHora = vigilada.adelantadaAqui && vigilada.aviso.pedido.salida == null
+            val espera = if (sinHora) ESPERA_A_OTRA_CAJA_MS else ESPERA_TRAS_SU_HORA_MS
+            val resta = maxOf(debioSalir + espera, desde + ESPERA_A_OTRA_CAJA_MS) - ahora
             if (resta <= 0) avisar(vigilada) else siguiente = minOf(siguiente ?: resta, resta)
         }
         return siguiente

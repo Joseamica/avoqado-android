@@ -7,6 +7,7 @@ import com.avoqado.pos.onlineorders.data.VigilanteDePedidosEnLinea
 import com.avoqado.pos.onlineorders.domain.ComandaPorImprimir
 import com.avoqado.pos.onlineorders.domain.ConteosPorPagar
 import com.avoqado.pos.onlineorders.domain.CursoresPorPagar
+import com.avoqado.pos.onlineorders.domain.GuardadoParaCaja
 import com.avoqado.pos.onlineorders.domain.Inbox
 import com.avoqado.pos.onlineorders.domain.ListaPorPagar
 import com.avoqado.pos.onlineorders.domain.OnlineOrder
@@ -94,7 +95,7 @@ class ComandaDeSalidaSinSalirTest {
             disponible = true, showTile = true, pollSeconds = 30, counts = ConteosPorPagar(pedidos.count { !it.pagado }, pedidos.count { it.pagado }),
             porPagar = pedidos.filter { !it.pagado }.map(::fila), porEntregar = pedidos.filter { it.pagado && (it.esDeSalida || it.suelto != null) }.map(::fila), nextCursors = CursoresPorPagar(null, null),
             comandasPorImprimir = pedidos.filter { it.laPide(ahora) }.map { ComandaPorImprimir(it.id, it.id.uppercase()) },
-            horaDelServidor = INICIO.plusMillis(ahora),
+            horaDelServidor = INICIO.plusMillis(ahora), alLlegar = if (pedidos.any { it.pagado && !it.esDeSalida && it.suelto == null }) listOf(RENGLON) else emptyList(),
             // Como el de verdad (PROXIMA_SALIDA_VENCIDA_MS): la primera de las pagadas, hasta 45 s después de su hora.
             proximaSalida = pedidos.filter { it.pagado && it.esDeSalida }.mapNotNull { it.sale }.filter { ahora < it + 45_000 }.minOrNull()?.let(INICIO::plusMillis),
         )
@@ -760,10 +761,12 @@ class ComandaDeSalidaSinSalirTest {
 
     private fun pagado() = Pedido("p1", esDeSalida = false).esperaALaClienta()
 
-    /** Se toca en [caja]: lo apunta, lo manda y relee. El SERVIDOR lo suelta en ese momento. */
-    private fun TestScope.yaLlegoEn(caja: Caja, servidor: Servidor) {
-        caja.impresion.llegoAqui("p1")
+    /** Se toca en [caja]: lo apunta, lo manda y relee. El SERVIDOR lo suelta en ese momento y, si había red, contesta; [corte] = cómo queda la red. */
+    private fun TestScope.yaLlegoEn(caja: Caja, servidor: Servidor, corte: Red = caja.red) {
+        caja.impresion.llegoAqui(RENGLON)
         servidor.pedidos.single().suelto = testScheduler.currentTime
+        if (caja.red == Red.BUENA) caja.impresion.quedoRegistrada("p1")
+        caja.red = corte
         caja.vigilante.sondearFoliosYa()
         runCurrent()
     }
@@ -827,7 +830,7 @@ class ComandaDeSalidaSinSalirTest {
     @Test
     fun `P1 la de un pagado que llego aqui tambien se dice si la imprime la bandeja antes de leer la lista`() = prueba(pagado()) { servidor ->
         val caja = Caja(this, servidor).apply { papel = SIN_PAPEL }
-        caja.impresion.llegoAqui("p1")
+        caja.impresion.llegoAqui(RENGLON)
         val p1 = servidor.pedidos.single().apply { suelto = 0 }
         backgroundScope.launch { caja.impresion.imprimirSiToca(servidor.fila(p1), "dev") }
         hasta(6)
@@ -851,7 +854,7 @@ class ComandaDeSalidaSinSalirTest {
     fun `P1 si el SERVIDOR contesto que no, la de un pagado no se vigila aunque despues llegue en otra caja`() = prueba(pagado()) { servidor ->
         val caja = Caja(this, servidor, impresora = false).apply { prende() }
         hasta(305)
-        caja.impresion.llegoAqui("p1")
+        caja.impresion.llegoAqui(RENGLON)
         caja.impresion.noSeAdelanto("p1")
         servidor.pedidos.single().suelto = 400_000
         hasta(1500)
@@ -873,7 +876,7 @@ class ComandaDeSalidaSinSalirTest {
         prueba(pagado()) { servidor ->
             val caja = Caja(this, servidor, impresora = false).apply { prende() }
             hasta(305)
-            caja.impresion.llegoAqui("p1")
+            caja.impresion.llegoAqui(RENGLON)
             caja.venue = "v2"
             hasta(400)
             caja.venue = "v1"
@@ -883,7 +886,163 @@ class ComandaDeSalidaSinSalirTest {
         }
     }
 
+    /** «Ya está pagado: entrégalo» y la red se corta ahí mismo: esta caja no llegó a leer la lista que pide su comanda. */
+    @Test
+    fun `P1 si la red se corta justo tras Ya llego se dice a los 45 s, y al volver sale una vez y se quita`() {
+        for (falla in listOf(Red.SIN_INTERNET, Red.ERROR_5XX, Red.COLGADO, Red.RECHAZO_4XX, Red.NO_DISPONIBLE)) prueba(pagado()) { servidor ->
+            val caja = Caja(this, servidor).apply { prende() }
+            hasta(305)
+            yaLlegoEn(caja, servidor, corte = falla)
+            hasta(349)
+            assertEquals("$falla", NADA, caja.dicho)
+            hasta(420)
+            assertEquals("$falla", listOf("p1"), caja.franja)
+            assertEquals(
+                "La comanda del pedido P1 no salió en esta caja: prepáralo o avísale a quien lo prepara",
+                textoDeLasComandasIncompletas(caja.impresion.incompletas.value),
+            )
+            assertEquals("no inventa productos", 0, caja.impresion.incompletas.value.single().pedido.items.size)
+            caja.red = Red.BUENA
+            caja.vigilante.sondearFoliosYa()
+            hasta(1500)
+            assertTrue("$falla", servidor.pedidos.single().impresa)
+            assertEquals("$falla", 1, caja.intentos)
+            assertEquals("$falla", NADA, caja.franja)
+            assertEquals("$falla: un solo aviso", listOf("p1"), caja.dicho)
+        }
+    }
+
+    /** Alcanzó a leer la lista que la pide, pero no a sacarla: tampoco espera los 2 min 30 s de las que salen a una hora. */
+    @Test
+    fun `P1 si la red se corta con la de un pagado ya por imprimir tambien se dice a los 45 s`() = prueba(pagado()) { servidor ->
+        val esta = Caja(this, servidor, impresora = false).apply { prende() }
+        val otra = Caja(this, servidor, impresora = false).apply { prende() }
+        hasta(305)
+        yaLlegoEn(esta, servidor)
+        hasta(310)
+        esta.red = Red.SIN_INTERNET
+        otra.red = Red.SIN_INTERNET
+        hasta(354)
+        assertEquals(NADA, esta.dicho)
+        hasta(400)
+        assertEquals(listOf("p1"), esta.franja)
+        hasta(1500)
+        assertEquals("sólo lo dice la caja donde se tocó", NADA, otra.dicho)
+    }
+
+    @Test
+    fun `P1 la de un pagado que ya salio, aqui o en otra caja, no se dice al cortarse la red`() {
+        prueba(pagado()) { servidor ->
+            val caja = Caja(this, servidor).apply { prende() }
+            hasta(305)
+            yaLlegoEn(caja, servidor)
+            hasta(320)
+            assertTrue(servidor.pedidos.single().impresa)
+            // Repite «Ya llegó» en un renglón que todavía no se quita.
+            yaLlegoEn(caja, servidor, corte = Red.SIN_INTERNET)
+            hasta(1500)
+            assertEquals("salió aquí", NADA, caja.dicho)
+        }
+        // La lista que lee después ya no la pide: la sacó otra caja, antes o después de que ésta la viera por imprimir.
+        for (laVioPorImprimir in listOf(true, false)) prueba(pagado()) { servidor ->
+            val esta = Caja(this, servidor, impresora = false).apply { prende() }
+            hasta(305)
+            if (!laVioPorImprimir) servidor.pedidos.single().impresa = true
+            yaLlegoEn(esta, servidor)
+            servidor.pedidos.single().impresa = true
+            hasta(345)
+            esta.red = Red.SIN_INTERNET
+            hasta(1500)
+            assertEquals("la vio por imprimir: $laVioPorImprimir", NADA, esta.dicho)
+        }
+    }
+
+    /** La del compás pudo salir antes del toque y llegar después: trae al pedido esperando a la clienta y no dice nada de su comanda. */
+    @Test
+    fun `P1 una lista pedida antes de Ya llego no cuenta como que su comanda salio`() = prueba(pagado()) { servidor ->
+        val caja = Caja(this, servidor).apply { prende() }
+        hasta(305)
+        caja.impresion.llegoAqui(RENGLON)
+        caja.impresion.quedoRegistrada("p1")
+        caja.vigilante.sondearFoliosYa()
+        runCurrent()
+        servidor.pedidos.single().suelto = testScheduler.currentTime
+        caja.red = Red.SIN_INTERNET
+        hasta(420)
+        assertEquals(listOf("p1"), caja.franja)
+    }
+
+    @Test
+    fun `P1 Entendido calla la de un pagado sin red y no regresa al volver`() = prueba(pagado()) { servidor ->
+        val caja = Caja(this, servidor).apply { puedeReclamar = false; prende() }
+        hasta(305)
+        yaLlegoEn(caja, servidor, corte = Red.SIN_INTERNET)
+        hasta(420)
+        assertEquals(listOf("p1"), caja.franja)
+        caja.impresion.entendido("p1")
+        hasta(600)
+        assertEquals("sin red", NADA, caja.franja)
+        caja.red = Red.BUENA
+        hasta(1500)
+        assertEquals("con red, y el SERVIDOR la sigue pidiendo", NADA, caja.franja)
+        assertEquals(listOf("p1"), caja.dicho)
+    }
+
+    /** Vuelve la red y, antes de leer la lista, tocan «Ya llegó» otra vez: ya se entregó o se canceló en otra caja. */
+    @Test
+    fun `P1 si al repetir Ya llego el SERVIDOR contesta que no, el aviso puesto sin red se quita`() = prueba(pagado()) { servidor ->
+        val caja = Caja(this, servidor).apply { prende() }
+        hasta(305)
+        yaLlegoEn(caja, servidor, corte = Red.SIN_INTERNET)
+        hasta(420)
+        assertEquals(listOf("p1"), caja.franja)
+        caja.impresion.llegoAqui(RENGLON)
+        caja.impresion.noSeAdelanto("p1")
+        assertEquals(NADA, caja.franja)
+    }
+
+    @Test
+    fun `P1 si la red vuelve antes de los 45 s, o se cambia de sucursal, la de un pagado no se dice`() {
+        prueba(pagado()) { servidor ->
+            val caja = Caja(this, servidor).apply { prende() }
+            hasta(305)
+            yaLlegoEn(caja, servidor, corte = Red.SIN_INTERNET)
+            hasta(335)
+            caja.red = Red.BUENA
+            hasta(1500)
+            assertTrue(servidor.pedidos.single().impresa)
+            assertEquals(1, caja.intentos)
+            assertEquals(NADA, caja.dicho)
+        }
+        prueba(pagado()) { servidor ->
+            val caja = Caja(this, servidor).apply { prende() }
+            hasta(305)
+            yaLlegoEn(caja, servidor, corte = Red.SIN_INTERNET)
+            hasta(310)
+            caja.venue = "v2"
+            hasta(500)
+            caja.venue = "v1"
+            hasta(1500)
+            assertEquals(NADA, caja.dicho)
+        }
+    }
+
+    /** Ahí el aviso no habla de una comanda: dice que ya es hora de prepararlo, igual que con red. */
+    @Test
+    fun `P1 en un negocio sin cocina la de un pagado trae su texto de siempre, con red y sin ella`() {
+        for (corte in listOf(Red.BUENA, Red.SIN_INTERNET)) prueba(pagado()) { servidor ->
+            val caja = Caja(this, servidor, impresora = false, sinCocina = true).apply { prende() }
+            hasta(305)
+            yaLlegoEn(caja, servidor, corte)
+            hasta(420)
+            assertEquals("$corte", "Ya es hora de preparar el pedido P1.", textoDeLasComandasIncompletas(caja.impresion.incompletas.value))
+        }
+    }
+
     private companion object {
+        /** Lo único que la caja sabe de un pagado que espera a la clienta: su renglón de «Se prepara al llegar». */
+        val RENGLON = GuardadoParaCaja(null, "P1", "Ana", 9_000, emptyList(), null, null, null, null, orderId = "p1", pagado = true)
+
         /** El segundo 0, en el reloj del SERVIDOR. */
         val INICIO: Instant = Instant.parse("2026-12-24T14:00:00Z")
         const val SU_HORA = 600_000L
