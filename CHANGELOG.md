@@ -3,6 +3,9 @@
 ## [Unreleased]
 
 ### Fixed
+- **«Crear cliente» en una venta ya cobrada ya no se cierra a medio guardar (ANDROID y WINDOWS, hz:94a235df:D11).** En el detalle, el reembolso y
+  el cambio, arrastrar la hoja hacia abajo o tocar fuera la cerraba: el cliente se creaba y no quedaba en la venta. Mientras guarda ya no se cierra;
+  al terminar se cierra como siempre, y si falla se ve el motivo. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Mesas: si el internet vuelve con el cobro abierto, primero sube la última ronda y luego se cobra (ANDROID y WINDOWS, hz:14c40593:D11).** La
   caja le preguntaba al servidor cuánto falta antes de mandarle la ronda guardada, y cobraba la cuenta sin ella. Ahora espera hasta 5 segundos; si
   no sube, dice «Esta mesa tiene cambios sin sincronizar: cóbrala cuando se sincronicen.» con «Reintentar», y si el servidor no la aceptó, manda con
