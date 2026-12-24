@@ -1,5 +1,6 @@
 package com.avoqado.pos.printing.data.model
 
+import com.avoqado.pos.core.util.formatMoneyFromCents
 import com.avoqado.pos.printing.data.ESCPOSPrinter
 import kotlinx.serialization.Serializable
 import java.util.Date
@@ -410,8 +411,7 @@ data class ReceiptData(
             )
 
     fun formattedAmount(cents: Int): String {
-        val amount = cents / 100.0
-        return String.format(Locale.US, "$%.2f", amount)
+        return formatMoneyFromCents(cents)
     }
 }
 
@@ -465,7 +465,7 @@ data class ReceiptItem(
             // ticket no cuadraría consigo mismo delante del cliente.
             isComboComponent -> ""
             isCortesia -> "CORTESIA"
-            else -> String.format(Locale.US, "$%.2f", totalPrice / 100.0)
+            else -> formatMoneyFromCents(totalPrice)
         }
 }
 
@@ -509,7 +509,7 @@ data class AreaTicketData(
     val isReprint: Boolean = false,
 ) {
     val formattedTotal: String
-        get() = String.format(Locale.US, "$%.2f", totalCents / 100.0)
+        get() = formatMoneyFromCents(totalCents)
 
     val formattedTime: String
         get() = timestamp.toInstant()

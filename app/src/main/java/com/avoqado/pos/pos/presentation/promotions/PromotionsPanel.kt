@@ -38,6 +38,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.avoqado.pos.core.domain.PlanTier
 import com.avoqado.pos.core.util.VenueTimeZone
+import com.avoqado.pos.core.util.formatMoneyFromCents
 import com.avoqado.pos.designsystem.components.SearchPillField
 import com.avoqado.pos.designsystem.components.TierBadge
 import com.avoqado.pos.designsystem.components.textoDelCandado
@@ -261,7 +262,7 @@ private fun faltanTexto(minutos: Int): String = when {
     }
 }
 
-private fun dinero(centavos: Int): String = String.format(Locale.US, "$%.2f", centavos / 100.0)
+private fun dinero(centavos: Int): String = formatMoneyFromCents(centavos)
 
 // ──────────────────────────────────────────────────────────────────────────
 // El panel

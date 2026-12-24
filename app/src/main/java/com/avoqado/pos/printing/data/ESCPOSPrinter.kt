@@ -670,7 +670,8 @@ class ESCPOSPrinter(
     fun printThreeColumns(qty: String, name: String, price: String) {
         val maxWidth = paperWidth.charsPerLine
         val qtyWidth = 4
-        val priceWidth = 10
+        // Un importe de 11 o más («$123,456.78») le quita el sitio al nombre, no parte el renglón.
+        val priceWidth = maxOf(10, price.length)
 
         val nameWidth = maxWidth - qtyWidth - priceWidth
         val truncatedName = name.take(nameWidth - 1)

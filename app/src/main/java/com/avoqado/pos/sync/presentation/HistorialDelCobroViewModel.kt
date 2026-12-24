@@ -165,7 +165,7 @@ class HistorialDelCobroViewModel @Inject constructor(
     }
     fun detalle(row:RevisionDelCobroRecord):List<String> {
         val capture=ConciliacionDelCobro.leerCaptura(row.q15CaptureJson,row.venueId,row.id)
-        fun money(value:Int?)=value?.let {java.lang.String.format(java.util.Locale.US,"$%.2f",it/100.0)} ?: "Sin confirmar"
+        fun money(value:Int?)=value?.let {com.avoqado.pos.core.util.formatMoneyFromCents(it)} ?: "Sin confirmar"
         val lines=mutableListOf(if(capture==null) "Captura original: sin evidencia" else
             "Captura original: importe ${money(capture.amountCents)} · propina ${money(capture.tipCents)}")
         capture?.let { c -> lines.add("Forma de pago original: ${metodoLegible(c.method,c.splitType,c.tenderTypeId)}") }
