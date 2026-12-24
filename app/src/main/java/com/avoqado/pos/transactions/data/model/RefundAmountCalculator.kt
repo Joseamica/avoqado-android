@@ -37,6 +37,15 @@ object RefundAmountCalculator {
         return totalCents / 100.0
     }
 
+    /** Cuánto de lo que se devuelve por [qty] piezas es servicio (espejo de `devueltoDeLasPiezas` del servidor). */
+    fun serviceChargeIn(item: TransactionItem, qty: Int): Double {
+        val servicio = item.chargedServiceCharge ?: return 0.0
+        val cobrado = item.chargedTotal ?: return 0.0
+        val id = item.id ?: return 0.0
+        fun devuelve(base: Double) = calculateSelectedAmount(listOf(item.copy(chargedTotal = base)), setOf(id), mapOf(id to qty))
+        return ((devuelve(cobrado) - devuelve(cobrado - servicio)) * 100).roundToInt() / 100.0
+    }
+
     internal fun unitRefundCents(
         totalCents: Int,
         quantity: Int,
