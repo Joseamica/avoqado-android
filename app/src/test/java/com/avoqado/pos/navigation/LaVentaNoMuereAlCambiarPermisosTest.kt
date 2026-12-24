@@ -87,6 +87,25 @@ class LaVentaNoMuereAlCambiarPermisosTest {
     }
 
     @Test
+    fun `P1 si al girar ya no hay venta la siguiente tampoco se pierde al ir a otra pestana y volver`() {
+        montar()
+        rule.runOnIdle { carrito!!.piezas = 3 }
+        rule.runOnIdle { inicio = MainTab.CALENDAR }
+        rule.waitForIdle()
+        rule.runOnIdle { carrito!!.piezas = 0 } // se vació a mano; nada repinta la navegación hasta el giro
+
+        giro.emulateSavedInstanceStateRestore()
+        rule.runOnIdle { nav.irAPestana(MainTab.CHECKOUT.route) }
+        rule.waitForIdle()
+        rule.runOnIdle { carrito!!.piezas = 5 }
+        rule.runOnIdle { nav.irAPestana(MainTab.CALENDAR.route) }
+        rule.onNodeWithText("Agenda").assertExists()
+        rule.runOnIdle { nav.irAPestana(MainTab.CHECKOUT.route) }
+
+        rule.onNodeWithText("Piezas: 5").assertExists()
+    }
+
+    @Test
     fun `sin venta la pestana de inicio cambia como siempre`() {
         montar()
 

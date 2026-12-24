@@ -2,6 +2,8 @@ package com.avoqado.pos.navigation
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.navigation.NavController
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -46,7 +48,8 @@ internal fun NavGraphBuilder.pestana(
  */
 @Composable
 internal fun inicioSinBorrarLaVenta(inicio: MainTab, hayVenta: () -> Boolean): MainTab {
-    val vigente = rememberSaveable { arrayOf(inicio) }
-    if (vigente[0] != inicio && !hayVenta()) vigente[0] = inicio
-    return vigente[0]
+    val vigente = rememberSaveable { mutableStateOf(inicio) }
+    // Después de pintar, no antes: al volver a armarse, Navigation restaura su pila guardada y tiene que recibir el inicio de esa pila.
+    SideEffect { if (vigente.value != inicio && !hayVenta()) vigente.value = inicio }
+    return vigente.value
 }
