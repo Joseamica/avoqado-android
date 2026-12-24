@@ -434,6 +434,8 @@ private fun MainScaffold(
     // Se anota al IR, no sólo al llegar: volver a una pestaña puede restaurar encima una pantalla que no es pestaña (la cita que
     // se abrió desde «Calendario») y la barra se quedaba marcando la anterior.
     fun navigateToTab(tab: MainTab) {
+        // Guardando un alta no se navega, y tampoco se anota: la barra marcaría una pestaña a la que no se fue (hz:94a235df:D4).
+        if (com.avoqado.pos.bloqueo.PantallaDelPos.guardandoAlta.value) return
         // Con el cobro de una mesa a la vista no se navega, y tampoco se anota: la barra marcaría una pestaña a la que no se fue (hz:d4b40380:D3).
         if (com.avoqado.pos.payment.domain.PaymentOverlayState.isPaying.value) return
         ultimaPestana = tab
@@ -590,6 +592,8 @@ private fun MainScaffold(
     val enPestanaSinPermiso = MainTab.entries.any { it.route == currentDestination?.route && it !in allowedTabs }
     LaunchedEffect(enPestanaSinPermiso, guardandoAlta) { if (enPestanaSinPermiso) navigateToTab(graphVisibleTabs.first()) }
     fun tocarPestana(tab: MainTab) {
+        // Antes que nada: tocar «Más» otra vez cierra lo de encima, también el formulario que está guardando (hz:94a235df:D4).
+        if (com.avoqado.pos.bloqueo.PantallaDelPos.guardandoAlta.value) return
         if (tab == MainTab.MORE && tab == pestanaMarcada) moreTabReselectionTick++
         when (PestanaDeLaBarra.alTocar(tab, pestanaMarcada, enUnaPestana = pestanaDeLaRuta != null)) {
             PestanaDeLaBarra.AlTocar.VOLVER_A_SU_RAIZ ->
@@ -605,7 +609,8 @@ private fun MainScaffold(
     val cobrandoEnCobrar = cobrandoEn(currentDestination?.route)
     // Toda pestaña se registra con ésta y no con `composable` a secas: ver `AtrasEnLasPestanas.kt`.
     fun NavGraphBuilder.pestana(tab: MainTab, contenido: @Composable () -> Unit) {
-        pestana(navController, tab.route, cobrando = { cobrandoEn(tab.route) }, contenido = contenido)
+        // «Atrás» va a la de inicio anotándola, como tocarla: si encima hay una mesa, la barra ya no se queda en «Cobrar» (hz:94a235df:D6).
+        pestana(navController, tab.route, cobrando = { cobrandoEn(tab.route) }, volver = { navigateToTab(startTab) }, contenido = contenido)
     }
     // hz:e218a244:D1 (Codex r2 #1): esta pantalla se va (otro modo, otra terminal, otra persona): su carrito ya no es el de «Cobrar».
     // La marca de ESTA pantalla: sobrevive al giro (el carrito también) y cambia con otro modo, terminal o persona (Codex r3 #1, r4 #1).

@@ -43,6 +43,7 @@ class AtrasEnLasPestanasTest {
     private lateinit var carrito: Carrito
     private var cobrando by mutableStateOf(false)
     private var ventanaAbierta by mutableStateOf(false)
+    private val vueltas = mutableListOf<String>()
 
     private fun montar(inicio: String = "mesas") {
         rule.activity.runOnUiThread { rule.activity.atrasNoCierraLaCaja() }
@@ -50,7 +51,7 @@ class AtrasEnLasPestanasTest {
             nav = rememberNavController()
             NavHostDelPos(navController = nav, startDestination = inicio, modifier = Modifier) {
                 pestana(nav, "mesas") { Text("Plano") }
-                pestana(nav, "cobrar", cobrando = { cobrando }) {
+                pestana(nav, "cobrar", cobrando = { cobrando }, volver = { vueltas += it; nav.irAPestana(it) }) {
                     carrito = viewModel()
                     Text("Piezas: ${carrito.piezas}")
                     if (ventanaAbierta) BackHandler { ventanaAbierta = false }
@@ -200,6 +201,38 @@ class AtrasEnLasPestanasTest {
         val cuerpo = File("src/main/java/com/avoqado/pos/navigation/AvoqadoNavGraph.kt").readText()
             .substringAfter("fun navigateToTab(tab: MainTab) {").substringBefore("navController.irAPestana(")
         assertTrue("PaymentOverlayState.isPaying.value) return" in cuerpo.substringBefore("ultimaPestana = tab"))
+    }
+
+    /** hz:94a235df:D6: la mesa no es pestaña; al volver a ella desde Cobrar hay que avisar a la barra que se fue a la de inicio. */
+    @Test
+    fun `atras desde Cobrar regresa a la mesa y avisa que fue a la de inicio`() {
+        montar()
+        rule.runOnUiThread { nav.navigate("detalle") }
+        rule.waitForIdle()
+        ir("cobrar")
+
+        atras()
+
+        assertEquals("detalle", ruta())
+        assertEquals(listOf("mesas"), vueltas)
+    }
+
+    @Test
+    fun `con el cobro abierto atras no anota otra pestana`() {
+        montar()
+        ventaAMedias()
+        rule.runOnIdle { cobrando = true }
+        rule.waitForIdle()
+
+        atras()
+
+        assertEquals(emptyList<String>(), vueltas)
+    }
+
+    @Test
+    fun `el grafo anota la pestana de inicio al volver con atras`() {
+        val fuente = File("src/main/java/com/avoqado/pos/navigation/AvoqadoNavGraph.kt").readText()
+        assertTrue("sin esto la barra se queda en «Cobrar» sobre la mesa", "volver = { navigateToTab(startTab) }" in fuente)
     }
 
     @Test
