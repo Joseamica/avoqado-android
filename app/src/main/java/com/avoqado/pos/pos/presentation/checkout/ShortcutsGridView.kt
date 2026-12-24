@@ -1,6 +1,7 @@
 package com.avoqado.pos.pos.presentation.checkout
 
 import android.content.Context
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -158,6 +159,9 @@ fun ShortcutsGridView(
             showPayLaterModal = true
         }
     }
+
+    // «Atrás» hace lo que la flecha: vuelve a los atajos (hz:94a235df:D9). Lo que se abra encima se registra después y gana.
+    BackHandler(enabled = currentScreen != ShortcutsScreen.MAIN) { currentScreen = ShortcutsScreen.MAIN }
 
     when (currentScreen) {
         ShortcutsScreen.MAIN -> {
@@ -1314,7 +1318,7 @@ private fun CortesiaSubView(
             )
 
             Text(
-                text = "Aplicar cortesia",
+                text = "Aplicar cortesía",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
             )
@@ -1352,7 +1356,7 @@ private fun CortesiaSubView(
             OutlinedTextField(
                 value = cortesiaReason,
                 onValueChange = { cortesiaReason = it },
-                label = { Text("Razón de cortesia (opcional)") },
+                label = { Text("Razón de cortesía (opcional)") },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
             )
@@ -1361,7 +1365,7 @@ private fun CortesiaSubView(
 
             // Apply button (green)
             PrimaryButton(
-                text = "Aplicar cortesia",
+                text = "Aplicar cortesía",
                 onClick = { showConfirmation = true },
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -1802,7 +1806,7 @@ private fun SavedCartCard(
         }
         if (cart.items.size > 3) {
             Text(
-                text = "+${cart.items.size - 3} mas...",
+                text = "+${cart.items.size - 3} más...",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
