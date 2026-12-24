@@ -35,6 +35,7 @@ fun CalendarDayView(
     onClassSessionClick: (ClassSession) -> Unit = {},
     onSlotTap: (LocalDate, LocalTime) -> Unit,
     onReservationReschedule: ((Reservation, ZonedDateTime, ZonedDateTime) -> Unit)? = null,
+    onReintentar: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Column(modifier.fillMaxSize().widthIn(max = 880.dp)) {
@@ -46,6 +47,12 @@ fun CalendarDayView(
             onSwipeWeek = { dir -> onSelectDate(state.selectedDate.plusWeeks(dir.toLong())) },
             modifier = Modifier.padding(horizontal = 4.dp),
         )
+
+        val sinLeer = state.sinLeer
+        if (sinLeer != null) {
+            CalendarioSinLeer(sinLeer, cargando = state.isLoading, onReintentar = onReintentar)
+            return@Column
+        }
 
         // Slide the entire grid horizontally when the selected day changes —
         // forward (left swipe / next day) slides new content in from the right,

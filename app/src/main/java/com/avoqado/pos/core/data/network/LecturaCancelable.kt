@@ -4,7 +4,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.launch
+import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
@@ -33,4 +35,14 @@ suspend fun OkHttpClient.leerCancelable(request: Request): Pair<Int, String> {
         throw cancelada
     }
     return r.getOrThrow()
+}
+
+/**
+ * hz:2ff61ccf:D6: corta la llamada porque la app ya no la quiere; [causa] es la de `invokeOnCancellation`. Con plazo total (`callTimeout`),
+ * [ConnectivityInterceptor] no distingue una cancelada de una vencida y daba por caído al SERVIDOR: antes de cancelarla se le quita el plazo.
+ * Un plazo vencido sí cuenta como falla: el de la corrutina (`withTimeout`) o el de la propia llamada.
+ */
+internal fun Call.cancelarPorAbandono(causa: Throwable?) {
+    if (causa !is TimeoutCancellationException && !isCanceled()) timeout().clearTimeout()
+    cancel()
 }

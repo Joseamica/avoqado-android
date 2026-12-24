@@ -14,12 +14,14 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.SavedStateHandle
 import com.avoqado.pos.bloqueo.PantallaDelPos
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.customers.data.CustomersRepository
 import com.avoqado.pos.customers.data.model.Customer
+import com.avoqado.pos.customers.data.model.DescuentoDelCliente
 import com.avoqado.pos.customers.presentation.CustomersViewModel
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.pos.data.ClassCheckoutSeed
@@ -43,6 +45,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -63,11 +66,15 @@ class PaqueteAlInscribirTest {
     private var pestanasTrabadasAlIrACobrar = false
     private lateinit var contesta: suspend () -> Result<ClassSessionAttendee>
     private var lecturas = 0
-    private var clientas = listOf(Customer(id = "c1", firstName = "Ana", lastName = "Gómez"))
 
     private val usado = PackageUse(used = true, message = "Se usó 1 clase de «8 clases»: le quedan 4.")
     private val sinPaquete = PackageUse(used = false, message = "No tiene un paquete vigente para esta clase.", reason = "NO_PACKAGE")
     private val noAlcanza = PackageUse(used = false, message = "A su paquete «8 clases» le queda 1 clase y son 2 lugares.", reason = "NOT_ENOUGH")
+    private val ana = Customer(
+        id = "c1", firstName = "Ana", lastName = "Gómez",
+        descuentoDelCliente = DescuentoDelCliente("d-10", "Cliente frecuente", "PERCENTAGE", 10.0),
+    )
+    private var clientas = listOf(ana)
     private lateinit var atras: OnBackPressedDispatcher
 
     private var clase = Json { ignoreUnknownKeys = true }.decodeFromString(
@@ -337,6 +344,30 @@ class PaqueteAlInscribirTest {
         noFueACobrar()
     }
 
+    /** Opus, 24-dic: repetir sin red cerraba la ventana con «Sin conexión, intenta de nuevo», como si la primera tampoco hubiera salido. */
+    @Test fun `sin confirmar, repetir sin red deja la misma ventana, y al volver se sabe`() {
+        abrir { Result.failure(if (pedidas.size == 1) InscripcionSinConfirmar() else ClassSessionRepository.OfflineRequiredException()) }
+        inscribirYCobrar()
+        repeat(2) {
+            compose.onNodeWithText("Intentar otra vez").tocar()
+            seLee("No se pudo confirmar")
+            seLee("Sin conexión. No se sabe si quedó en la clase. Inténtalo otra vez cuando vuelva el internet: no se inscribe ni se descuenta dos veces.")
+            noSeLee("Sin conexión, intenta de nuevo")
+        }
+        contesta = { Result.success(ClassSessionAttendee(id = "r1", packageUse = usado)) }
+        compose.onNodeWithText("Intentar otra vez").tocar()
+        assertEquals(1, pedidas.toSet().size)
+        seLee("Se usó 1 clase de «8 clases»: le quedan 4. No hay nada que cobrar.")
+        noFueACobrar()
+    }
+
+    @Test fun `sin red desde el principio no salió nada y se dice como siempre`() {
+        abrir { Result.failure(ClassSessionRepository.OfflineRequiredException()) }
+        soloInscribir()
+        noSeLee("No se pudo confirmar")
+        seLee("Sin conexión, intenta de nuevo")
+    }
+
     /** QA en la tablet (24-dic): con la red lenta, tras el toque la pantalla no decía nada y un segundo toque se perdía callado. */
     @Test fun `mientras inscribe, la hoja se cierra y no se puede tocar otra vez`() {
         for (toque in listOf(::soloInscribir, ::inscribirYCobrar)) {
@@ -351,6 +382,48 @@ class PaqueteAlInscribirTest {
             compose.onNodeWithText("Agregar asistente").assertIsEnabled()
         }
         assertEquals(2, pedidas.size)
+    }
+
+    // hz:2c557f40:D1: la venta de la clase salía sin ella: sin sus sellos, sus puntos ni su descuento.
+
+    @Test fun `Inscribir y cobrar lleva a la caja la clase con su clienta y su descuento`() {
+        abrir(sinPaquete)
+        inscribirYCobrar()
+        assertEquals(ana, porCobrar.consume()?.clienta)
+    }
+
+    @Test fun `Cobrar de la ventana tambien la lleva`() {
+        abrir(sinPaquete)
+        soloInscribir()
+        compose.onNodeWithText("Cobrar").tocar()
+        assertEquals(ana, porCobrar.consume()?.clienta)
+    }
+
+    @Test fun `repetir la peticion o agregar otro lugar no la pierde`() {
+        for ((falla, boton) in listOf(
+            InscripcionSinConfirmar() to "Intentar otra vez",
+            YaSeConto("Ya tiene lugar en esta clase.", aMano = false) to "Agregar otro lugar",
+        )) {
+            val antes = pedidas.size
+            val respuesta: suspend () -> Result<ClassSessionAttendee> = {
+                if (pedidas.size == antes + 1) Result.failure(falla) else Result.success(ClassSessionAttendee(id = "r1"))
+            }
+            if (antes == 0) abrir(respuesta = respuesta) else { contesta = respuesta; abrirHoja() }
+            inscribirYCobrar()
+            compose.onNodeWithText(boton).tocar()
+            assertEquals(boton, ana, porCobrar.consume()?.clienta)
+        }
+    }
+
+    @Test fun `una invitada sin ficha llega a la caja sin clienta, como siempre`() {
+        abrir(null)
+        compose.onNodeWithText("Invitado").tocar()
+        compose.onNodeWithText("Nombre*").performTextInput("Ana Gómez")
+        compose.waitForIdle()
+        compose.onNodeWithText("Inscribir y cobrar").tocar()
+        val clase = porCobrar.consume()!!
+        assertEquals("Ana Gómez", clase.persona)
+        assertNull(clase.clienta)
     }
 
     @Test fun `sin confirmar, vuelve a leer la lista por si sí quedó`() {
