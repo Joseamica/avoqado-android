@@ -3,6 +3,11 @@
 ## [Unreleased]
 
 ### Fixed
+- **Tocar «Ver» de un pedido en línea mientras se cobra una mesa ya no te saca del cobro (ANDROID y WINDOWS, hz:d4b40380:D3).** La app se iba a
+  «Más» con la mesa todavía «cobrando»; al entrar a «Cobrar», la venta a medias que hubiera ahí se borraba sin aviso y salía «Cuenta Mesa 5», y
+  una venta de mostrador podía quedar registrada en la cuenta de esa mesa. Ahora la franja dice «Se abre al terminar el cobro» y los pedidos se
+  abren solos al cobrar o cancelar. Mientras tanto, la franja de ventas por revisar abre su lista ahí mismo en vez de irse a «Ventas». iOS:
+  ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Pantalla de cocina: «Marcar todas listas» con una sola comanda (ANDROID y WINDOWS, hz:f9598584:D9).** La confirmación decía «Las 1 comandas…» y
   «Marcar 1 listas»; ahora dice «La comanda de Cocina sale de la pantalla» y «Marcar 1 lista». Sólo cambia el texto. iOS: ficha en
   `docs/proyectos/ios-por-hacer.md`.

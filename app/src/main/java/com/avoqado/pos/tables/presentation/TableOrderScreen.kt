@@ -1285,6 +1285,13 @@ fun TableOrderScreen(
         }
     }
 
+    // «Dividir importe» también es el cobro: la mesa sigue en PAYING. Una sola señal para los dos, sin hueco al pasar de uno a otro, o un «Ver»
+    // en espera saltaría justo ahí (hz:d4b40380:D3).
+    if (showPayment || showSplitImporte) DisposableEffect(Unit) {
+        com.avoqado.pos.payment.domain.PaymentOverlayState.setPaying(true)
+        onDispose { com.avoqado.pos.payment.domain.PaymentOverlayState.setPaying(false) }
+    }
+
     if (showSplitImporte) {
         com.avoqado.pos.payment.presentation.SplitPaymentSheet(
             totalCents = paymentSeedCents,
@@ -1357,10 +1364,6 @@ fun TableOrderScreen(
             )
         }
         // El cobro ocupa el mismo destino y hereda la ventana inmersiva del POS.
-        DisposableEffect(Unit) {
-            com.avoqado.pos.payment.domain.PaymentOverlayState.setPaying(true)
-            onDispose { com.avoqado.pos.payment.domain.PaymentOverlayState.setPaying(false) }
-        }
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
             com.avoqado.pos.payment.presentation.PaymentFlowScreen(
                 cartState = paymentCart,

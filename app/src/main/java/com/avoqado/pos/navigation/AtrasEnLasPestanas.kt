@@ -11,6 +11,9 @@ import androidx.navigation.compose.composable
 internal fun NavController.irAPestana(ruta: String) {
     // Un alta a medio guardar se cancelaría al salir (hz:94a235df:D3). Todo cambio de pestaña pasa por aquí.
     if (com.avoqado.pos.bloqueo.PantallaDelPos.guardandoAlta.value) return
+    // Con el cobro de una mesa a la vista, irse lo desmontaba con la mesa todavía «cobrando», y «Cobrar» vaciaba su venta para poner la de
+    // la mesa (hz:d4b40380:D3). Se sale con la ✕ o «Cancelar».
+    if (com.avoqado.pos.payment.domain.PaymentOverlayState.isPaying.value) return
     navigate(ruta) {
         popUpTo(graph.findStartDestination().id) { saveState = true }
         launchSingleTop = true

@@ -294,7 +294,7 @@ class AtrasCierraBuscarTest {
     /** «Ver» de la franja de pedidos en línea se queda pedido: si no se vuelve a intentar al terminar, tocarlo otra vez no hace nada. */
     @Test fun `la bandeja pedida mientras guarda se abre al terminar`() {
         val barra = java.io.File("src/main/java/com/avoqado/pos/navigation/AvoqadoNavGraph.kt").readText()
-        assertTrue("LaunchedEffect(bandejaSolicitada, guardandoAlta)" in barra)
+        assertTrue("LaunchedEffect(bandejaSolicitada, guardandoAlta, isPaying)" in barra)
     }
 
     /**

@@ -17,6 +17,7 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.avoqado.pos.atrasNoCierraLaCaja
+import com.avoqado.pos.payment.domain.PaymentOverlayState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -168,6 +169,29 @@ class AtrasEnLasPestanasTest {
         atras()
         assertFalse(rule.activity.isFinishing)
         assertEquals(3, rule.runOnIdle { carrito.piezas })
+    }
+
+    /** hz:d4b40380:D3: irse desmontaba el cobro con la mesa todavía «cobrando», y «Cobrar» vaciaba su venta para poner la de la mesa. */
+    @Test
+    fun `P1 con el cobro de una mesa a la vista nada cambia de pestana, y al terminar si`() {
+        montar()
+        ventaAMedias()
+        ir("mesas")
+        rule.runOnUiThread { nav.navigate("detalle") }
+        rule.waitForIdle()
+
+        try {
+            PaymentOverlayState.setPaying(true)
+            ir("cobrar")
+            assertEquals("detalle", ruta())
+            ir("mesas")
+            assertEquals("detalle", ruta())
+        } finally {
+            PaymentOverlayState.setPaying(false)
+        }
+
+        ir("cobrar")
+        rule.onNodeWithText("Piezas: 3").assertExists()
     }
 
     @Test

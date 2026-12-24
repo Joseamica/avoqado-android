@@ -412,6 +412,8 @@ private fun MainScaffold(
     // Se anota al IR, no sólo al llegar: volver a una pestaña puede restaurar encima una pantalla que no es pestaña (la cita que
     // se abrió desde «Calendario») y la barra se quedaba marcando la anterior.
     fun navigateToTab(tab: MainTab) {
+        // Con el cobro de una mesa a la vista no se navega, y tampoco se anota: la barra marcaría una pestaña a la que no se fue (hz:d4b40380:D3).
+        if (com.avoqado.pos.payment.domain.PaymentOverlayState.isPaying.value) return
         ultimaPestana = tab
         navController.irAPestana(tab.route)
     }
@@ -441,12 +443,14 @@ private fun MainScaffold(
     val salesBannerCount=com.avoqado.pos.sync.presentation.salesNoticeBannerCount(
         salesSummary,reservationIssueCount,syncIssueCount,payLaterReviewCount)
     val salesBannerApplied=com.avoqado.pos.sync.presentation.salesNoticeBannerApplied(salesSummary,reservationIssueCount)
+    // Durante un cobro no se va a «Ventas» ([irAPestana]): la franja abre la hoja ahí mismo, como a quien no entra a «Ventas» (hz:d4b40380:D3).
+    val abreVentas=salesNotices.opensPendingSales && !isPaying
     val salesBannerActionLabel=com.avoqado.pos.sync.presentation.salesNoticeBannerActionLabel(
-        salesNotices.opensPendingSales,payLaterReviewCount)
+        abreVentas,payLaterReviewCount)
     if (showQuarantineSheet) {
         com.avoqado.pos.sync.presentation.QuarantineSheet(
             onDismissSheet={ showQuarantineSheet=false },courtesyReviewOnline=courtesyOnline,courtesyCanPreview=salesNotices.canPreviewCourtesy,
-            onReviewCourtesy=if(salesNotices.opensPendingSales && MainTab.TRANSACTIONS in registeredTabs) ({ id:String ->
+            onReviewCourtesy=if(abreVentas && MainTab.TRANSACTIONS in registeredTabs) ({ id:String ->
                 showQuarantineSheet=false;pendingCourtesyId=id;pendingSalesRequest++;navigateToTab(MainTab.TRANSACTIONS)
             }) else null,
         )
@@ -554,9 +558,9 @@ private fun MainScaffold(
     // a la pestaña «Más»; allí `MoreMenuScreen` abre la superposición y llama `bandejaAtendida()`. Es un StateFlow, no un evento,
     // para que el toque no se pierda si «Más» todavía no está compuesta.
     val bandejaSolicitada by vigilanteDePedidos.bandejaSolicitada.collectAsState()
-    // Mientras se guarda un alta no se cambia de pestaña: al terminar se vuelve a intentar.
+    // Mientras se guarda un alta o se cobra una mesa no se cambia de pestaña: al terminar se vuelve a intentar.
     val guardandoAlta by com.avoqado.pos.bloqueo.PantallaDelPos.guardandoAlta.collectAsState()
-    LaunchedEffect(bandejaSolicitada, guardandoAlta) {
+    LaunchedEffect(bandejaSolicitada, guardandoAlta, isPaying) {
         if (bandejaSolicitada && pestanaDeLaRuta != MainTab.MORE) navigateToTab(MainTab.MORE)
     }
     fun tocarPestana(tab: MainTab) {
@@ -643,7 +647,7 @@ private fun MainScaffold(
                         historyAvailable=salesSummary==null && roleManager.canResolveQuarantine,historyUnavailable=q15HistoryUnavailable,
                         actionLabel=salesBannerActionLabel,applied=salesBannerApplied) {
                         com.avoqado.pos.sync.presentation.openSalesNoticeBanner(
-                            salesNotices.opensPendingSales, MainTab.TRANSACTIONS in registeredTabs, payLaterReviewCount,
+                            abreVentas, MainTab.TRANSACTIONS in registeredTabs, payLaterReviewCount,
                             onPendingSales={ pendingCourtesyId=null;pendingSalesRequest++;navigateToTab(MainTab.TRANSACTIONS) },
                             onQuarantine={ showQuarantineSheet=true },
                         )
@@ -979,7 +983,7 @@ private fun MainScaffold(
                         historyAvailable=salesSummary==null && roleManager.canResolveQuarantine,historyUnavailable=q15HistoryUnavailable,
                         actionLabel=salesBannerActionLabel,applied=salesBannerApplied) {
                         com.avoqado.pos.sync.presentation.openSalesNoticeBanner(
-                            salesNotices.opensPendingSales, MainTab.TRANSACTIONS in registeredTabs, payLaterReviewCount,
+                            abreVentas, MainTab.TRANSACTIONS in registeredTabs, payLaterReviewCount,
                             onPendingSales={ pendingCourtesyId=null;pendingSalesRequest++;navigateToTab(MainTab.TRANSACTIONS) },
                             onQuarantine={ showQuarantineSheet=true },
                         )
