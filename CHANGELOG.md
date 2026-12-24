@@ -3,6 +3,15 @@
 ## [Unreleased]
 
 ### Fixed
+- **Con tu propio PIN, la venta empezada ya no se pierde (ANDROID y WINDOWS, hz:d4b40380:D1).** Si te acababan de cambiar los permisos, el plan
+  o las reservas, al poner tu PIN en «Cambiar usuario» la pantalla se rehacía y la venta sin cobrar de «Cobrar» se borraba sin aviso. Ahora
+  queda en «Carritos guardados» y sale el mismo aviso que cuando entra otra persona; también si los ajustes llegan justo al abrir la app. Sin
+  ningún cambio, la venta se queda en pantalla como antes. Y si los permisos o el plan cambian solos a media venta (al volver a la app o la
+  red), la pestaña aparece o desaparece y la venta sigue en pantalla, aunque giren la tablet: antes «Cobrar» se vaciaba sin aviso. La cuenta de
+  una mesa que se está cobrando, o su saldo tras un abono, ya no se copia a «Carritos guardados». iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Quien no puede entrar a «Cobrar» ya no ve «Inscribir y cobrar» en una clase (ANDROID y WINDOWS, hz:d4b40380:D4).** Recepción inscribía a la
+  persona y la app se iba a una pestaña que ese puesto no tiene. Ahora sólo le sale «Solo inscribir», con clientes y con invitados; quien sí puede
+  cobrar lo ve igual. Y «Solo inscribir» ya aparta los «Lugares» elegidos: apartaba uno. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **El aviso de que un ticket no salió dura lo que tarda en leerse (ANDROID y WINDOWS, hz:16b4e757:D8).** Al terminar un cobro, los avisos de
   error (impresora, terminal, correo, WhatsApp) se quitaban a los 2.2 s; ahora duran 6 s o hasta tocar fuera. La terminal puede contestar «El
   ticket no salió: la terminal está cobrando con tarjeta. Inténtalo otra vez cuando termine.», que no se alcanzaba a leer.
