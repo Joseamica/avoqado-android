@@ -128,6 +128,16 @@ class KdsReglasTest {
     }
 
     @Test
+    fun `marcar todas habla en singular cuando solo hay una comanda`() {
+        assertEquals("Marcar 1 lista", TextosDeCocina.marcarN(1))
+        assertEquals("Marcar 2 listas", TextosDeCocina.marcarN(2))
+        assertEquals("La comanda de Cocina sale de la pantalla. Si te equivocas, la regresas desde «Recientes».",
+            TextosDeCocina.marcarTodasDetalle(1, "Cocina"))
+        assertEquals("Las 2 comandas de Cocina salen de la pantalla. Si te equivocas, las regresas desde «Recientes».",
+            TextosDeCocina.marcarTodasDetalle(2, "Cocina"))
+    }
+
+    @Test
     fun `pendientes en palabras, con el tope del servidor dicho`() {
         assertEquals("1 pendiente", TextosDeCocina.pendientes(1))
         assertEquals("7 pendientes", TextosDeCocina.pendientes(7))

@@ -3,6 +3,9 @@
 ## [Unreleased]
 
 ### Fixed
+- **Pantalla de cocina: «Marcar todas listas» con una sola comanda (ANDROID y WINDOWS, hz:f9598584:D9).** La confirmación decía «Las 1 comandas…» y
+  «Marcar 1 listas»; ahora dice «La comanda de Cocina sale de la pantalla» y «Marcar 1 lista». Sólo cambia el texto. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
 - **La calificación del cliente ya se guarda al cobrar en efectivo (ANDROID y WINDOWS, hz:e37ffebf:D4).** Las estrellas de «¿Cómo fue tu
   experiencia?» sólo llegaban al dueño con tarjeta. Ahora también en efectivo, con «Ya pagó de otra forma», con saldo de tarjeta de regalo y con
   la máquina de efectivo; sin internet suben junto con la venta. En una mesa se le preguntan a quien paga cada vez que se toca «Pagar», también
