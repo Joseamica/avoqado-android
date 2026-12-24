@@ -127,7 +127,8 @@ class CatalogoSinCargarTest {
         for (cual in listOf(ArticleSection.PRODUCTS) + vacios.keys) {
             vm.selectSection(cual)
             rule.runOnIdle { seccion = cual }
-            rule.waitUntil(5_000) { repo.lecturas.value[cual] == Lectura.Fallida(FalloDeLectura.SIN_RED) }
+            // `hay` primero: es lo que deja correr la pantalla; mirar sólo el dato no la avanza.
+            rule.waitUntil(5_000) { hay("Sin conexión") && repo.lecturas.value[cual] == Lectura.Fallida(FalloDeLectura.SIN_RED) }
             rule.waitForIdle()
             assertTrue("$cual dice que no hay conexión", hay("Sin conexión"))
             assertTrue("$cual ofrece «Reintentar»", hay("Reintentar"))
@@ -205,6 +206,19 @@ class CatalogoSinCargarTest {
         espera("Sin conexión")
         servidor = { ruta -> if (ruta.endsWith("/products")) seCuelga() else 200 to """[{"id":"g1","name":"Extras de queso","modifiers":[]}]""" }
         rule.onNodeWithText("Reintentar").performClick()
+        espera("Extras de queso")
+    }
+
+    @Test fun `si se vacio al entrar otra persona se vuelve a pedir y no se queda cargando`() {
+        servidor = { 200 to """[{"id":"g1","name":"Extras de queso","modifiers":[]}]""" }
+        abrir(ArticleSection.MODIFIERS)
+        espera("Extras de queso")
+        vm.autoRefresh()
+        rule.waitForIdle()
+        sesion++
+        repo.vaciarSiCambioLaSesion() // la vacía otra pantalla: este ViewModel ya no se entera del cambio
+        espera("Cargando")
+        vm.autoRefresh()
         espera("Extras de queso")
     }
 

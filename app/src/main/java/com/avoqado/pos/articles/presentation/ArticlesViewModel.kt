@@ -262,11 +262,11 @@ class ArticlesViewModel @Inject constructor(
         val visibles = seccionesVisibles()
         // Sin nada que administrar no se pide nada: la pantalla lo dice (Codex r2 de D4).
         if (visibles.isEmpty()) return
-        val otraSeccion = _selectedSection.value !in visibles
-        if (otraSeccion) _selectedSection.value = visibles.first()
+        if (_selectedSection.value !in visibles) _selectedSection.value = visibles.first()
         viewModelScope.launch {
-            // Una sección que nadie ha pedido no se queda sin pedir porque otra esté fresca.
-            gate.run(workInProgress = ::workInProgress, manual = cambioLaSesion || otraSeccion, block = ::refreshNow)
+            // Sin lectura (nadie la ha pedido, o se vació al entrar otra persona) dice «Cargando»: se pide aunque [gate] la dé por fresca.
+            val sinLeer = _selectedSection.value !in repository.lecturas.value
+            gate.run(workInProgress = ::workInProgress, manual = cambioLaSesion || sinLeer, block = ::refreshNow)
         }
     }
 

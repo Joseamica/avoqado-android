@@ -13,6 +13,8 @@ import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import com.avoqado.pos.articles.data.ArticlesRepository
+import com.avoqado.pos.articles.data.model.ArticleSection
 import com.avoqado.pos.articles.data.model.ArticleProduct
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
@@ -49,7 +51,7 @@ class PrecioIlegibleTest {
         every { isSaving } returns MutableStateFlow(false)
         every { vistaSinConexion } returns MutableStateFlow(false)
         every { listasNegadas } returns MutableStateFlow(emptySet())
-        every { lecturas } returns MutableStateFlow(emptyMap())
+        every { lecturas } returns MutableStateFlow(mapOf(ArticleSection.PRODUCTS to ArticlesRepository.Lectura.Hecha))
         every { lastSaveSuccess } returns MutableStateFlow(null)
         every { errorMessage } returns MutableStateFlow(null)
         every { puede(any()) } returns true

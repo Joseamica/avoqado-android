@@ -54,6 +54,7 @@ class BorrarAlEditarTest {
         val repository = mockk<ArticlesRepository>(relaxed = true) {
             every { categories } returns MutableStateFlow(emptyList())
             every { errorMessage } returns MutableStateFlow(null)
+            every { lecturas } returns MutableStateFlow(emptyMap())
             coEvery { updateProduct("p1", capture(enviado)) } returns true
         }
         val vm = ArticlesViewModel(
