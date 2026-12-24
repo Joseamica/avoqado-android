@@ -36,6 +36,15 @@ class BorradorTrasCorteDeLuzTest {
         assertTrue("vuelve a «Sin mandar»: ${frio.pending}", frio.pending.isEmpty())
     }
 
+    /** El SERVIDOR la rechazó y sus productos volvieron a «Sin mandar»: si eso no queda firme, al reabrir la mesa se reenvía sola. */
+    @Test fun `la ronda que se deshizo sigue por enviar`() {
+        borradores.save("v", "o", emptyList(), mapOf("ronda" to listOf(linea("a"))))
+        borradores.save("v", "o", listOf(linea("a")), emptyMap())
+        val frio = trasElCorte().load("v", "o")
+        assertTrue(frio.rounds.isEmpty())
+        assertEquals(listOf("a"), frio.pending.map { it.item.id })
+    }
+
     @Test fun `la mesa abierta sin internet sigue ligada a su cuenta del servidor`() {
         borradores.save("v", "local", emptyList(), mapOf("ronda" to listOf(linea("a")))); llegaAlDisco()
         borradores.promote("v", "local", "real")

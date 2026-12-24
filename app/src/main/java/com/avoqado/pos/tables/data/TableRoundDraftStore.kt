@@ -1,5 +1,6 @@
 package com.avoqado.pos.tables.data
 
+import android.util.Log
 import android.content.Context
 import com.avoqado.pos.tables.presentation.TableOrderViewModel.PendingLine
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -101,8 +102,8 @@ class TableRoundDraftStore(private val directory: File, private val alDisco: (Fi
             preparationRouting = (preparationRouting + previous.preparationRouting).filterKeys { it in vivas },
             originalOrderIdsQ16 = previous.originalOrderIdsQ16, tomadaAqui = previous.tomadaAqui || tomadaAqui, descartadas = previous.descartadas,
             separadaDe = separadaDe ?: previous.separadaDe, separados = previous.separados)
-        // Agregar un producto no paga la espera del disco; una ronda nueva o una cuenta separada sí (hz:f04f51bf:D3).
-        write(venueId, targetOrder, snapshot, firme = separadaDe != null || vivas.keys.any { it !in previous.rounds })
+        // Agregar un producto no paga la espera del disco; que entre o salga una ronda, o nazca una cuenta separada, sí (hz:f04f51bf:D3).
+        write(venueId, targetOrder, snapshot, firme = separadaDe != null || vivas.keys != previous.rounds.keys)
         snapshot
     }
 
@@ -176,4 +177,5 @@ class TableRoundDraftStore(private val directory: File, private val alDisco: (Fi
 private fun nombreAlDisco(archivo: File) {
     runCatching { FileChannel.open(archivo.parentFile!!.toPath(), StandardOpenOption.READ).use { it.force(true) } }
         .recoverCatching { FileChannel.open(archivo.toPath(), StandardOpenOption.WRITE).use { it.force(true) } }
+        .onFailure { Log.w("TableRoundDraft", "Lo guardado de la mesa no se pudo mandar al disco", it) }
 }
