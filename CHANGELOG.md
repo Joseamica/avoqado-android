@@ -16,6 +16,9 @@
   cambio» no hay teclas: regresan al tocar «Listo» (antes el aviso tapaba las últimas filas). «Sin terminal conectada» espera a que dejes de
   teclear para entrar. Y en una tableta con la letra grande, el importe se lee en un renglón aunque falte dinero por recibir. iOS: ficha en
   `docs/proyectos/ios-por-hacer.md`.
+- **El teclado ya no tapa el botón de las ventanas (ANDROID, hz:d5513640:D3).** En un teléfono o una terminal, al escribir en una ventana como
+  «Importe personalizado», el teclado tapaba «Agregar» y había que cerrarlo para poder tocarlo. Ahora la ventana se acomoda arriba del teclado:
+  el botón siempre se ve y, si no cabe todo, lo demás se desliza. WINDOWS se queda como estaba. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **La llegada de una cita se llama igual que en el panel (ANDROID y WINDOWS, hz:c9c10e68:D1).** El botón «Check-in» ahora dice «Marcar llegada»,
   el estado «En curso» dice «Llegó» y el aviso «¡Cliente registrado!» dice «Llegada registrada». El «Kiosco de check-in» de la pantalla del
   cliente se llama «Kiosco de llegadas» (en Ajustes se sigue encontrando con «check-in»). Sólo cambian textos. iOS: ficha en
