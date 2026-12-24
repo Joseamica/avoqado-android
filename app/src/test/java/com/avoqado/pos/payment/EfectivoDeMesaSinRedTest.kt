@@ -205,6 +205,21 @@ class EfectivoDeMesaSinRedTest {
         assertEquals(listOf("cobro"), servidor.llego)
     }
 
+    /** Auditoría r1 #1: ya con la cuenta del SERVIDOR, un tropiezo al mandarlo lo volvía a retener y nada lo soltaba. */
+    @Test fun `P1 el efectivo que se vuelve a retener ya con la cuenta del servidor sale en la siguiente pasada`() = con { servidor ->
+        val antes = efectivo().copy(orderId = delServidor); disk.insertCaptured(antes)
+        abrirLaApp()
+        comprobarQueEsElMismoCobro(antes, fila())
+        assertEquals(listOf("cobro"), servidor.llego)
+    }
+
+    /** Retenido y con una cuenta que no es ni la de aquí ni la que dice el acuse: no se toca. */
+    @Test fun `el efectivo retenido con otra cuenta que la del acuse se queda como estaba`() = con { servidor ->
+        val antes = efectivo().copy(orderId = "orden-ajena"); disk.insertCaptured(antes)
+        abrirLaApp(veces = 2)
+        assertEquals(antes, fila()); assertTrue(servidor.llego.isEmpty())
+    }
+
     /** Lo que la espera protege no se afloja: sin el acuse de la apertura, o con un pedido que sí pudo crear una cuenta, nada sale. */
     @Test fun `sin el acuse de la mesa, o con un pedido propio, el efectivo se queda como estaba`() {
         con(subioLaMesa = false) { servidor ->

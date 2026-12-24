@@ -1017,12 +1017,15 @@ class PaymentSyncService @Inject constructor(
     private suspend fun pasarCobrosDeMesaASuCuenta() {
         try {
             for (cobro in dao.cobrosDeCuentaSinSubir()) {
-                val deAqui = cobro.orderId?.takeIf { it.isNotBlank() } ?: continue
-                if (!ConciliacionDelCobro.esDeCuentaQueYaExistia(cobro) ||
-                    ConciliacionDelCobro.leerCaptura(cobro.q15CaptureJson, cobro.venueId, cobro.id)?.orderId != deAqui) continue
+                val enLaFila = cobro.orderId?.takeIf { it.isNotBlank() } ?: continue
+                if (!ConciliacionDelCobro.esDeCuentaQueYaExistia(cobro)) continue
+                val deAqui = ConciliacionDelCobro.leerCaptura(cobro.q15CaptureJson, cobro.venueId, cobro.id)?.orderId ?: continue
+                // La que ya trae el id del SERVIDOR sólo entra si se volvió a retener (falló leer el enlace al mandarla, o un «Reintentar» a la vez).
+                if (enLaFila != deAqui && cobro.q15Reason != ConciliacionDelCobro.PRICE_PROOF_PENDING) continue
                 try {
                     val delServidor = syncOutbox.aliasDurableQ16(cobro.venueId, deAqui) ?: continue
-                    if (dao.pasarALaCuentaDelServidor(cobro.venueId, cobro.id, deAqui, delServidor) > 0) {
+                    if (enLaFila != deAqui && enLaFila != delServidor) continue
+                    if (dao.pasarALaCuentaDelServidor(cobro.venueId, cobro.id, enLaFila, delServidor) > 0) {
                         Log.d(TAG, "🔗 El cobro ${cobro.id} ya tiene la cuenta que le dio el servidor a su mesa")
                     }
                 } catch (cancelled: CancellationException) { throw cancelled }
