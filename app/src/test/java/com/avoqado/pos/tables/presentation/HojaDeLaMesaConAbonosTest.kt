@@ -177,12 +177,25 @@ class HojaDeLaMesaConAbonosTest {
         assertEquals(emptyList<String>(), avisosDeUnaSolaCuenta(listOf(mesa), "se cancela"))
     }
 
-    @Test fun `la hoja, Cancelar, Cortesia y Mover lo dicen`() {
+    @Test fun `al asignar, el resultado dice que cuenta se asigno, y con una cuenta por mesa no cambia`() {
+        fun texto(ok: Int, enCola: Int, fail: Int, vararg mesas: DiningTable) = textoDeAsignarLote("Ana", ok, enCola, fail, mesas.toList())
+        assertEquals("1 asignadas a Ana", texto(1, 0, 0, mesa))
+        assertEquals("1 asignadas a Ana. Sólo se asignó la cuenta 1 de 2 (\$60.00). Las demás siguen abiertas.", texto(1, 0, 0, dos))
+        assertEquals("2 asignadas a Ana. Mesa 4: sólo se asignó la cuenta 1 de 2 (\$60.00). Las demás siguen abiertas.",
+            texto(2, 0, 0, dos, mesa.copy(id = "t2", number = "5")))
+        assertEquals("sin internet todavía no se asignó", "1 se aplicarán al sincronizar. Sólo se asigna la cuenta 1 de 2 (\$60.00). Las demás siguen abiertas.",
+            texto(0, 1, 0, dos))
+        assertEquals("no se sabe cuál falló", "1 asignadas a Ana, 1 fallaron", texto(1, 0, 1, dos, mesa.copy(id = "t2", number = "5")))
+        assertEquals("sin confirmar", "0 asignadas a Ana", texto(0, 0, 0, dos))
+    }
+
+    @Test fun `la hoja, Cancelar, Cortesia, Mover y Asignar lo dicen`() {
         val path = "src/main/java/com/avoqado/pos/tables/presentation/TablesScreen.kt"
         val source = listOf(File(path), File("app/$path")).first { it.exists() }.readText()
         listOf("cuentaQueSeUsa(table)?.let", "avisos = avisosDeUnaSolaCuenta(listOf(foto), \"se cancela\")",
             "avisos = avisosDeUnaSolaCuenta(seleccionDelDialogo, \"se cancela\")", "avisos = avisosDeUnaSolaCuenta(selectedOccupied, \"se da de cortesía\")",
-            "description = avisosDeUnaSolaCuenta(listOf(source), \"se mueve\")").forEach { assertTrue(it, source.contains(it)) }
+            "description = avisosDeUnaSolaCuenta(listOf(source), \"se mueve\")", "textoDeAsignarLote(staff.fullName, ok, enCola, fail, mesas)",
+            "durationMs = if (mensaje.length > 60) 6000L else 1600L").forEach { assertTrue(it, source.contains(it)) }
     }
 
     // H59: con la respuesta del pago perdida, el efectivo espera en la cola de cobros y con red la cancelación saldría antes que él.

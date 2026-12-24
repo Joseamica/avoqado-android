@@ -450,6 +450,8 @@ fun TablesScreen(
                 AvoqadoSuccessToast(
                     message = mensaje,
                     onDismiss = { viewModel.consumeActionMessage() },
+                    // H64: al asignar puede llevar los renglones de las mesas con varias cuentas; 1.6 s no alcanzan para leerlos.
+                    durationMs = if (mensaje.length > 60) 6000L else 1600L,
                 )
             }
         }
@@ -540,8 +542,9 @@ fun TablesScreen(
                 showBulkAsignar = false
                 var enCola = 0
                 var sinConfirmar: Throwable? = null
-                viewModel.bulkAsignar(selectedOccupied, staff.id, alEncolar = { enCola = it }, alNoConfirmar = { sinConfirmar = it }) { ok, fail ->
-                    val msg = textoDeAsignarLote(staff.fullName, ok, enCola, fail)
+                val mesas = selectedOccupied // como se eligieron: abajo se vacía la selección
+                viewModel.bulkAsignar(mesas, staff.id, alEncolar = { enCola = it }, alNoConfirmar = { sinConfirmar = it }) { ok, fail ->
+                    val msg = textoDeAsignarLote(staff.fullName, ok, enCola, fail, mesas)
                     // D24: lo encolado (sin red) es aviso neutral, no «asignadas»; un rechazo, fallo.
                     viewModel.avisoDeLote(msg, fail, enCola, sinConfirmar)
                 }
@@ -657,10 +660,16 @@ fun TablesScreen(
     }
 }
 
-/** D24: «2 asignadas a Ana, 1 se aplicará al sincronizar»; sin respuesta del SERVIDOR no se dice «asignadas». */
-internal fun textoDeAsignarLote(nombre: String, ok: Int, enCola: Int, fail: Int): String =
-    listOfNotNull("$ok asignadas a $nombre".takeIf { ok > 0 || enCola == 0 }, "$enCola se aplicarán al sincronizar".takeIf { enCola > 0 })
+/**
+ * D24: «2 asignadas a Ana, 1 se aplicará al sincronizar»; sin respuesta del SERVIDOR no se dice «asignadas». H64: al final, los
+ * [avisosDeUnaSolaCuenta] de [mesas], si todas pasaron (con un fallo no se sabe cuál fue).
+ */
+internal fun textoDeAsignarLote(nombre: String, ok: Int, enCola: Int, fail: Int, mesas: List<DiningTable> = emptyList()): String {
+    val resultado = listOfNotNull("$ok asignadas a $nombre".takeIf { ok > 0 || enCola == 0 }, "$enCola se aplicarán al sincronizar".takeIf { enCola > 0 })
         .joinToString(", ") + (if (fail > 0) ", $fail fallaron" else "")
+    val avisos = if (ok + enCola < mesas.size) emptyList() else avisosDeUnaSolaCuenta(mesas, if (enCola > 0) "se asigna" else "se asignó")
+    return if (avisos.isEmpty()) resultado else "$resultado. ${avisos.joinToString(" ")}"
+}
 
 /** hz:95925cb6:D2: el resultado de «Cortesía» en lote; lo encolado sin red se cuenta aparte, nunca como cortesía ya dada. */
 internal fun textoDeCortesiaLote(ok: Int, enCola: Int, fail: Int): String =

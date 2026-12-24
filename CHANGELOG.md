@@ -3,7 +3,7 @@
 ## [Unreleased]
 
 ### Fixed
-- **Desde el plano ya se sabe qué cuenta de la mesa se cancela, se regala o se mueve (ANDROID y WINDOWS, hz:14c40593:D4).** Con dos cuentas
+- **Desde el plano ya se sabe qué cuenta de la mesa se cancela, se regala, se mueve o se asigna (ANDROID y WINDOWS, hz:14c40593:D4).** Con dos cuentas
   abiertas, esas acciones usan una sola y no lo decían. Ahora dicen «Sólo se cancela la cuenta 1 de 2 ($118.80). Las demás siguen abiertas.», y
   la hoja de la mesa, «Cuenta 1 de 2». Además, al cancelar desde la hoja ya se ve «Cuenta cancelada». iOS: ficha en
   `docs/proyectos/ios-por-hacer.md`.
