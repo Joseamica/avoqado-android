@@ -3,6 +3,8 @@
 ## [Unreleased]
 
 ### Fixed
+- **Reembolso por importe: «1,500» ya son mil quinientos pesos (ANDROID y WINDOWS, hz:bbceb700:D14).** Con la coma de miles se leía $1.50: el botón lo
+  decía, pero quien tocaba sin leerlo devolvía de menos. «12,50» sigue siendo $12.50. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Ventas: el producto que la app de reparto retiró y el que se regaló ya se distinguen (ANDROID y WINDOWS, hz:14c40593:D19, D21).** Lo retirado de
   un pedido de app sale tachado con «Retirado por la app», también en el ticket reimpreso. Lo regalado en Mostrador, en la terminal o dentro de un
   combo dice «Cortesía», como lo de Mesas; una venta en $0 por puntos o por un descuento del 100 % ya no lo dice. Los importes no cambian. Necesita
