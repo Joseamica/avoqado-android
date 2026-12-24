@@ -1396,8 +1396,8 @@ fun TableOrderScreen(
                     true
                 },
                 onPaymentCommitted = alConfirmar@{ completion ->
-                    if (completion.saldoConfirmado != null && (cobroDeLaMesa.apertura != aperturaActiva ||
-                            completion.orderId != viewModel.tableSession.current()?.orderId)
+                    if (completion.saldoConfirmado != null && cobroDeLaMesa.apertura != aperturaActiva ||
+                        completion.esDeOtraCuenta(viewModel.tableSession.current()?.orderId)
                     ) return@alConfirmar
                     cobroDeLaMesa.anotarPago(completion)
                     when {

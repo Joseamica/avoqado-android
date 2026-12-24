@@ -73,6 +73,16 @@ class CobroDeMesaAlGirarTest {
         assertEquals(PasoTrasCobrar.Salir, siguientePasoTrasCobrar(parcial.copy(remainingBalanceCents = 0)))
     }
 
+    // hz:14c40593:D11: la cola confirmó el pago completo y ya cerró la mesa. Sin esto no se anotaba el cobro: la mesa seguía en pantalla con «Pagar».
+    @Test
+    fun `el cobro completo de una mesa que ya se dio por terminada sigue siendo de esta pantalla`() {
+        val completo = PaymentCompletion(splitType = "FULLPAYMENT", remainingBalanceCents = 0, orderId = "o1", saldoConfirmado = true)
+        assertFalse(completo.esDeOtraCuenta(null))
+        assertFalse(completo.esDeOtraCuenta("o1"))
+        assertTrue("ya se abrió otra cuenta", completo.esDeOtraCuenta("o2"))
+        assertTrue("con saldo, la mesa tiene que seguir activa", completo.copy(remainingBalanceCents = 100).esDeOtraCuenta(null))
+    }
+
     @Test
     fun `el cobro completo anterior conserva su liberacion en cola y el mixto espera confirmacion`() {
         val pago = PaymentCompletion(splitType = "FULLPAYMENT", remainingBalanceCents = 0, colaDelCobro = ColaDelCobro.Outbox("pago"))
