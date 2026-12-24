@@ -16,6 +16,10 @@
   el estado «En curso» dice «Llegó» y el aviso «¡Cliente registrado!» dice «Llegada registrada». El «Kiosco de check-in» de la pantalla del
   cliente se llama «Kiosco de llegadas» (en Ajustes se sigue encontrando con «check-in»). Sólo cambian textos. iOS: ficha en
   `docs/proyectos/ios-por-hacer.md`.
+- **Al cobrar una parte de una venta ya no sale un aviso falso de «No salió la comanda» (ANDROID y WINDOWS, hz:fb02e3e1:D7).** Si la cocina
+  sólo tiene pantalla y no contesta por el WiFi, la comanda le llega del SERVIDOR desde el primer cobro. En una venta con vales por área se
+  sigue avisando hasta que queda pagada. Necesita el SERVIDOR nuevo: esta versión se publica después de él. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
 - **Pantalla de cocina sin internet: se quita la barra de abajo que tapaba botones (ANDROID y WINDOWS, hz:f9598584:D4).** La franja de arriba ya dice
   «Sin conexión»; los demás avisos siguen. En la caja el texto queda «Sin conexión: se usa lo último que se guardó en este aparato.». iOS: ficha en
   `docs/proyectos/ios-por-hacer.md`.
