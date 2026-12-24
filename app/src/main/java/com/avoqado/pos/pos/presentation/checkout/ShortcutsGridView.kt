@@ -1806,7 +1806,7 @@ private fun SavedCartCard(
         }
         if (cart.items.size > 3) {
             Text(
-                text = "+${cart.items.size - 3} mas...",
+                text = "+${cart.items.size - 3} más...",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
