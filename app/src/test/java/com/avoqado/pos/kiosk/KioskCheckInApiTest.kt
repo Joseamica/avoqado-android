@@ -289,6 +289,21 @@ class KioskCheckInApiTest {
         assertNull(l[2].startsOnFirstClass)
     }
 
+    /** hz:05efe1a4:D3: los tipos deciden «clase» o «cita»; un SERVIDOR viejo o un tipo raro nunca tumban la lista. */
+    @Test
+    fun `packs lee los tipos de lo que trae cada paquete, con y sin covers`() = runTest {
+        server.enqueue(
+            MockResponse().setBody(
+                """{"packs":[{"id":"p1","items":[{"product":{"type":"APPOINTMENTS_SERVICE"}}]},
+                {"id":"p2","items":[{"product":{"type":"CLASS"},"covers":[{"id":"a","type":"CLASS"},{"id":"b","type":"ALGO_NUEVO"}]}]},
+                {"id":"p3","items":[{"product":{"name":"Yoga"}}]},{"id":"p4","items":null},{"id":"p5"}]}""",
+            ),
+        )
+
+        val l = api().packs().getOrThrow()
+        assertEquals(listOf(listOf("APPOINTMENTS_SERVICE"), listOf("CLASS", "ALGO_NUEVO"), null, null, null), l.map { it.productTypes })
+    }
+
     @Test
     fun `requestCode manda la clase visible y parsea los tres desenlaces y el retryInSeconds del reusado`() = runTest {
         server.enqueue(
@@ -516,6 +531,22 @@ class KioskCheckInApiTest {
         assertEquals(30, api().packCheckoutStatus("cs_1").getOrThrow().purchase!!.daysFromFirstClass)
         assertNull(api().packCheckoutStatus("cs_1").getOrThrow().purchase!!.daysFromFirstClass)
         assertNull(api().packCheckoutStatus("cs_1").getOrThrow().purchase!!.daysFromFirstClass)
+    }
+
+    /** hz:05efe1a4:D3: pantalla y papel cuentan «créditos» si algo no es clase; sin `productTypes` (SERVIDOR viejo), «clases». */
+    @Test
+    fun `packCheckoutStatus lee productTypes y el resumen usa su palabra`() = runTest {
+        fun compra(extra: String) = server.enqueue(
+            MockResponse().setBody("""{"status":"PAID","purchase":{"ref":"B","packName":"Todo","items":[],"amountPaidCents":100,"currency":"MXN",$extra}}"""),
+        )
+        compra(""""totalClasses":5,"productTypes":["APPOINTMENTS_SERVICE"]""")
+        compra(""""totalClasses":1,"productTypes":["CLASS",null]""")
+        compra(""""totalClasses":51,"unlimited":true,"productTypes":["APPOINTMENTS_SERVICE"]""")
+        compra(""""totalClasses":5,"productTypes":["CLASS"]""")
+        compra(""""totalClasses":1""")
+
+        val resumenes = List(5) { com.avoqado.pos.kiosk.domain.resumenDeClases(api().packCheckoutStatus("cs_1").getOrThrow().purchase!!) }
+        assertEquals(listOf("5 créditos", "1 crédito", "Créditos: Ilimitado", "5 clases", "1 clase"), resumenes)
     }
 
     @Test

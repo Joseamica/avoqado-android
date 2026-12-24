@@ -30,6 +30,7 @@ import com.avoqado.pos.onlineorders.domain.PedidoPorCobrar
 import com.avoqado.pos.onlineorders.domain.PrecioDeRenglon
 import com.avoqado.pos.onlineorders.domain.ResultadoCancelarGuardado
 import com.avoqado.pos.onlineorders.domain.ResultadoYaLlego
+import com.avoqado.pos.onlineorders.domain.dijoQueNo
 import com.avoqado.pos.payment.data.model.PaymentItem
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
@@ -174,6 +175,10 @@ class OnlineOrdersViewModel internal constructor(
     private val generacion: () -> Long = { 0L },
     /** «Aceptar» con PIN: la comanda de ese pedido se reclama con el mismo token (`ImpresionDePedidoEnLinea`). */
     private val recordarAutorizacionDeComanda: (orderId: String, persona: String, token: String) -> Unit = { _, _, _ -> },
+    /** hz:a5bfc2b4:D1: «Preparar ya» se tocó en ESTA caja: si su comanda no sale, aquí se avisa (`ImpresionDePedidoEnLinea.adelantadoAqui`). */
+    private val adelantadoAqui: (OnlineOrder) -> Unit = {},
+    /** hz:a5bfc2b4:D1: el SERVIDOR contestó que no: ya no se cuenta como adelantado aquí (`ImpresionDePedidoEnLinea.noSeAdelanto`). */
+    private val noSeAdelanto: (orderId: String) -> Unit = {},
 ) : ViewModel() {
 
     @Inject
@@ -232,6 +237,8 @@ class OnlineOrdersViewModel internal constructor(
         persona = { secureStorage.userId },
         generacion = { secureStorage.generacion },
         recordarAutorizacionDeComanda = impresion::recordarAutorizacionDeComanda,
+        adelantadoAqui = impresion::adelantadoAqui,
+        noSeAdelanto = impresion::noSeAdelanto,
     )
 
     private val _secciones = MutableStateFlow(SeccionesBandeja())
@@ -295,6 +302,14 @@ class OnlineOrdersViewModel internal constructor(
 
     /** La última lectura falló por algo que NO es falta de red (403, 5xx, JSON roto): aviso neutro. */
     val noSePudoLeer: StateFlow<Boolean> = _noSePudoLeer.asStateFlow()
+
+    private val _desfaseDelServidorMs = MutableStateFlow(0L)
+
+    /** hz:a5bfc2b4:D1: lo que se le suma al reloj de este aparato para dar la hora del SERVIDOR, según la última bandeja leída. */
+    val desfaseDelServidorMs: StateFlow<Long> = _desfaseDelServidorMs.asStateFlow()
+
+    /** La hora del SERVIDOR: con ella se decide «hoy» y «mañana» de una salida. Sin ninguna lectura todavía, la del aparato. */
+    fun horaDelServidor(): java.time.Instant = java.time.Instant.ofEpochMilli(ahoraMs() + _desfaseDelServidorMs.value)
 
     val puedeActualizar: Boolean get() = permisoActualizar()
     val puedeCobrar: Boolean get() = permisoCobrar()
@@ -700,7 +715,7 @@ class OnlineOrdersViewModel internal constructor(
             }
             else -> {
                 if (r == ResultadoYaLlego.SinPermiso) negadoYaLlego = true
-                if (r == ResultadoYaLlego.SinRespuesta) avisarLlegadaSinConfirmar() else _aviso.value = textoDeDesenlace(r, g.folio)
+                if (r == ResultadoYaLlego.SinRespuesta) avisarLlegadaSinConfirmar() else _aviso.value = textoDeDesenlace(r, g.folio, horaDelServidor())
                 releerAlLlegar()
                 return false
             }
@@ -1107,7 +1122,7 @@ class OnlineOrdersViewModel internal constructor(
             actual.copy(
                 porEntregar = (actual.porEntregar + pagina.porEntregar).distinctBy { it.orderId },
                 nextCursors = actual.nextCursors.copy(toDeliver = pagina.nextCursors.toDeliver),
-                counts = actual.counts.copy(toDeliver = pagina.counts.toDeliver),
+                counts = actual.counts.copy(toDeliver = pagina.counts.toDeliver, enEspera = pagina.counts.enEspera),
             )
         }
 
@@ -1144,11 +1159,42 @@ class OnlineOrdersViewModel internal constructor(
         pin = pinDeActualizar(AccionDeFolio.ENTREGADO, pedido.orderNumber),
     ) { token, sello -> repositorio.delivered(pedido.orderId, token, sello) }
 
+    /**
+     * hz:a5bfc2b4:D1: «Preparar ya» uno pagado que espera la hora de su salida: el SERVIDOR lo suelta y su comanda la saca el vigilante de una
+     * lectura fresca (`comandasPorImprimir`), por eso se le despierta. Con el PIN de un gerente, ese PIN no se guarda para la comanda: sólo vale
+     * para adelantarlo. No se esconde: se ve ya suelto, con los que toca entregar, aunque la lista lo siga trayendo esperando. Se apunta ANTES de
+     * mandarlo: si su comanda no sale, esta caja lo dice aunque la respuesta se haya perdido. Si contesta que no, se desapunta.
+     */
+    fun prepararYa(pedido: OnlineOrder) = ejecutar(
+        pedido.orderId, muestraAccionesDePedido, textoExito = TextosPedidosEnLinea.sePrepara(pedido.orderNumber),
+        huella = huellaDe(_porPagar.value, pedido.orderId),
+        quedo = { resultado ->
+            when (resultado) {
+                AccionResultado.Hecho -> OnlineOrderStatus.ACCEPTED
+                is AccionResultado.YaNoDisponible -> resultado.status.takeIf { it == OnlineOrderStatus.READY }
+                else -> null
+            }
+        },
+        textoYaNoDisponible = { estado ->
+            when (estado) {
+                OnlineOrderStatus.READY -> TextosPedidosEnLinea.abiertoEnPorEntregar(pedido.orderNumber)
+                OnlineOrderStatus.COMPLETED -> TextosPedidosEnLinea.YA_SE_ENTREGO
+                else -> TextosPedidosEnLinea.YA_NO_DISPONIBLE
+            }
+        },
+        alResponder = sondearFoliosDelVigilante,
+        pin = pinDeActualizar(AccionDeFolio.PREPARAR, pedido.orderNumber),
+    ) { token, sello ->
+        adelantadoAqui(pedido)
+        repositorio.prepararYa(pedido.orderId, token, sello).also { if (dijoQueNo(it)) noSeAdelanto(pedido.orderId) }
+    }
+
     private val _ocultos = MutableStateFlow<Map<String, HuellaDeFolio>>(emptyMap())
 
     /**
      * R100 (Codex r2 #3): folios con una acción ya confirmada («Listo», «Entregado», «Cancelar folio») -> su huella de ANTES. La pantalla
-     * los esconde mientras la lista los traiga igual ([sinLosYaAtendidos]); una lectura buena que los trae distintos los suelta.
+     * los esconde mientras la lista los traiga igual ([sinLosYaAtendidos]); una lectura buena que los trae distintos los suelta. El que se
+     * adelantó con «Preparar ya» va aquí mismo, pero se ve ([HuellaDeFolio.quedo]).
      */
     val ocultos: StateFlow<Map<String, HuellaDeFolio>> = _ocultos.asStateFlow()
 
@@ -1213,6 +1259,7 @@ class OnlineOrdersViewModel internal constructor(
             Result.failure(e)
         }
         primera.onSuccess { inbox ->
+            _desfaseDelServidorMs.value = inbox.serverTime.toEpochMilli() - ahoraMs()
             var ordenes = inbox.orders
             var cursor = inbox.nextCursor
             var pagina = 0
@@ -1686,7 +1733,9 @@ class OnlineOrdersViewModel internal constructor(
                     val pagada = releido.saldoCents <= 0L && (!cerrada || releido.pagadoA != null)
                     val aviso = when {
                         // Si el cobro salió de ESTE aparato (su fila ya subió), no se culpa a «otra caja».
-                        pagada -> TextosPedidosEnLinea.folioYaPagado(releido.pagadoA?.let(::horaDelNegocio), enEstaCaja = cobradoAqui(orderId))
+                        pagada -> TextosPedidosEnLinea.folioYaPagado(
+                            releido.pagadoA?.let(::horaDelNegocio), enEstaCaja = cobradoAqui(orderId), donde = dondeQuedo(folio),
+                        )
                         cerrada -> textoDeFolioCerrado(folio.acceptDeadlineAt, java.time.Instant.ofEpochMilli(ahoraMs()))
                         else -> null
                     }
@@ -1804,12 +1853,29 @@ class OnlineOrdersViewModel internal constructor(
     }
 
     /**
+     * hz:a5bfc2b4:D1: dónde está un folio ya pagado. Uno de salida que espera su hora no se entrega todavía: se lee por id y se dice a qué hora
+     * sale. null = esa lectura falló: se dice que ya se pagó, sin decir dónde está.
+     */
+    private suspend fun dondeQuedo(folio: OnlineOrder): String? = try {
+        if (!folio.esDeSalida) TextosPedidosEnLinea.YA_ESTA_EN_POR_ENTREGAR
+        else repositorio.pedidoEnLinea(folio.orderId).getOrNull()?.let { leido ->
+            leido.salida?.sale?.let { TextosPedidosEnLinea.saleSola(cuandoSale(it, horaDelServidor())) } ?: TextosPedidosEnLinea.YA_ESTA_EN_POR_ENTREGAR
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
+    }
+
+    /**
      * El cobro se cerró (cobrado, encolado sin red o cancelado): se suelta y se relee la bandeja. 🔴 Nunca `delivered`: pagado
      * y «Listo» lo entrega el servidor en la siguiente lectura; pagado y en preparación, a su hora o con el botón «Entregado».
+     * hz:a5bfc2b4:D1: el vigilante también relee ya: si la red se cae enseguida, su última lista ya lo trae pagado y avisa a su hora.
      */
     fun cobroTerminado() {
         if (_cobroAbierto.value == null) return
         _cobroAbierto.value = null
+        sondearFoliosDelVigilante()
         viewModelScope.launch {
             // A3: lo cobrado sin red se mueve a «Por entregar» YA, sin esperar a que la bandeja conteste (o se rinda).
             releerCobradosEnElAparato()
@@ -1825,6 +1891,8 @@ class OnlineOrdersViewModel internal constructor(
         alHechoYReleido: () -> Unit = {},
         /** R100: la huella del folio tomada ANTES de la petición; con la acción confirmada se esconde hasta que el SERVIDOR cambie. */
         huella: HuellaDeFolio? = null,
+        /** hz:a5bfc2b4:D1: en qué estado se le sigue viendo tras la acción ([HuellaDeFolio.quedo]); null = se esconde. */
+        quedo: (AccionResultado) -> OnlineOrderStatus? = { null },
         /** El texto neutro de «sin red» de esta acción. */
         textoSinConexion: String = TextosPedidosEnLinea.REINTENTA,
         /** El texto de un pedido que ya está en otro estado (409 STALE), según dónde quedó. */
@@ -1869,7 +1937,7 @@ class OnlineOrdersViewModel internal constructor(
                 if (resultado is AccionResultado.ConfirmandoPago) marcarConfirmando(clave)
                 // Hecha (o ya no aplica): la tarjeta de antes no vuelve con sus botones aunque la relectura falle.
                 if (huella != null && (resultado is AccionResultado.Hecho || resultado is AccionResultado.YaNoDisponible)) {
-                    _ocultos.value = _ocultos.value + (clave to huella)
+                    _ocultos.value = _ocultos.value + (clave to huella.copy(quedo = quedo(resultado)))
                     // R101: en la MISMA copia que la lista guardada, para que un reinicio no devuelva el botón viejo.
                     try {
                         guardarOcultos(_ocultos.value)

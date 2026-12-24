@@ -29,6 +29,8 @@ class Q16OutboxPrecioTest {
         val drafts=TableRoundDraftStore(File(disk.directory,"table-round-drafts"))
         val outbox:SyncOutbox
         val prefs=mockk<SharedPreferences>(relaxed=true)
+        /** La regla de verdad de qué cobro sube solo (hz:d4a69b04:D1), sobre la misma base. */
+        val cobros=com.avoqado.pos.payment.data.CashPaymentRepository(disk.storage,disk.dao)
         val booted=CompletableDeferred<Unit>()
         init {
             every { prefs.getString(any(),any()) } returns "original-device"
@@ -38,24 +40,17 @@ class Q16OutboxPrecioTest {
             val cache=mockk<CachedPayloadDao>(relaxed=true)
             coEvery { dao.soltarRetenidos() } answers { booted.complete(Unit); 0 }
             coEvery { dao.pendingFifo(any(),any()) } answers { pending(firstArg(),secondArg()) }
-            coEvery { dao.hayCapturaSinResolverQ16(any()) } coAnswers { callOriginal() }
-            coEvery { dao.referenciasSinResolverQ16(any(),any()) } coAnswers { callOriginal() }
-            coEvery { dao.hayCapturaSinResolverSqlQ16(any()) } answers {
-                (disk.query(Q16_VENUE_CAPTURE_UNRESOLVED_SQL,mapOf("venueId" to firstArg<String>())).single().values.single() as Number).toInt() != 0
+            coEvery { dao.sinResolver(any()) } answers {
+                disk.query(INTENTS_SIN_RESOLVER_SQL,mapOf("venueId" to firstArg<String>())).map {
+                    IntentSinResolver(it["type"] as String,it["status"] as String,it["payload_json"] as String,(it["created_at"] as Number).toLong())
+                }
             }
-            coEvery { dao.referenciasSinResolverSqlQ16(any(),any()) } answers {
-                val refs=secondArg<List<String>>()
-                disk.query(Q16_CAPTURED_UNRESOLVED_REFS_SQL.replace(":refs",refs.indices.joinToString(",") { ":r$it" }),
-                    mapOf("venueId" to firstArg<String>()) + refs.mapIndexed { i,s -> "r$i" to s }).map { it["capturedOrderRef"] as String }
+            coEvery { dao.cobrosSinSubirQ16(any()) } answers { disk.query(Q16_COBROS_SIN_SUBIR_SQL,mapOf("venueId" to firstArg<String>())).map(disk::decode) }
+            coEvery { dao.cobrosSinSubirQ16(any(),any()) } answers {
+                conRefs("$Q16_COBROS_SIN_SUBIR_SQL AND capturedOrderRef IN (:refs)",firstArg(),secondArg()).map(disk::decode)
             }
-            coEvery { dao.canceladosCandidatosQ16(any(),any()) } answers {
-                disk.query(Q15_CANCELLED_PAGE_SQL,mapOf("venueId" to firstArg<String>(),"cursor" to secondArg<String>())).map(disk::decode)
-            }
-            coEvery { dao.canceladosPorReferenciaQ16(any(),any(),any()) } answers {
-                val refs=secondArg<List<String>>()
-                disk.query("SELECT * FROM pending_payments WHERE venueId=:venueId AND capturedOrderRef IN (${refs.indices.joinToString(",") { ":r$it" }}) AND $Q15_CANCELLED_CANDIDATE_SQL AND id>:cursor ORDER BY id LIMIT 50",
-                    mapOf("venueId" to firstArg<String>(),"cursor" to arg<String>(2)) + refs.mapIndexed { i,s -> "r$i" to s }).map(disk::decode)
-            }
+            coEvery { dao.cobrosDeMesasQueRetienenQ16(any(),any()) } answers { deMesas(firstArg(),secondArg()) }
+            coEvery { dao.hayCobroDeMesasQueRetieneQ16(any()) } answers { hayDeMesas(firstArg()) }
             coEvery { dao.resolve(any(),any(),any(),any(),any()) } answers {
                 disk.sql("UPDATE pos_sync_intents SET status=:s WHERE id=:id",mapOf("s" to secondArg<String>(),"id" to firstArg<String>()));Unit
             }
@@ -80,19 +75,24 @@ class Q16OutboxPrecioTest {
             val api=Retrofit.Builder().baseUrl(disk.server.url("/"))
                 .client(okhttp3.OkHttpClient.Builder().addNetworkInterceptor(InterceptorDePrecioQ16).build())
                 .addConverterFactory(Json { ignoreUnknownKeys=true }.asConverterFactory("application/json".toMediaType())).build().create(ApiService::class.java)
-            outbox=SyncOutbox(dao,api,disk.network,disk.storage,disk.drawer,context,cache)
+            outbox=SyncOutbox(dao,api,disk.network,disk.storage,disk.drawer,context,cache,cobros=cobros)
             // Arranca sin red; la colección observa esta instancia false. El test activa sólo
             // la lectura posterior para drenar explícitamente y esperar el método real.
             every { disk.network.isConnected } returns MutableStateFlow(false)
             outbox.usarContextoDeSincronizacion(Dispatchers.Unconfined)
             outbox.start(VENUE)
         }
-        fun add(id:String,seq:Int,ref:String="L",type:String=SyncIntentTypes.ADD_ITEMS,llave:String="localOrderId") {
+        private fun conRefs(sql:String,venue:String,refs:List<String>)=disk.query(sql.replace(":refs",refs.indices.joinToString(",") { ":r$it" }),
+            mapOf("venueId" to venue)+refs.mapIndexed { i,v -> "r$i" to v })
+        /** Los SQL de producción de los cobros de Mesas que detienen a su ronda. */
+        fun deMesas(venue:String,refs:List<String>)=conRefs(Q16_COBROS_DE_MESAS_SQL,venue,refs).map { it["capturedOrderRef"] as String }
+        fun hayDeMesas(venue:String)=(disk.query(Q16_HAY_COBRO_DE_MESAS_SQL,mapOf("venueId" to venue)).single().values.single() as Number).toInt()!=0
+        fun add(id:String,seq:Int,ref:String="L",type:String=SyncIntentTypes.ADD_ITEMS,llave:String="localOrderId",en:Long=1) {
             val payload=JSONObject().put(llave,ref).put("items",org.json.JSONArray("""[{"productId":"original-product","quantity":1}]""")).toString()
-            disk.sql("INSERT INTO pos_sync_intents(id,venue_id,status,created_at,type,seq,payload_json) VALUES(:id,:v,'PENDING',1,:t,:s,:p)",mapOf("id" to id,"v" to VENUE,"t" to type,"s" to seq,"p" to payload))
+            disk.sql("INSERT INTO pos_sync_intents(id,venue_id,status,created_at,type,seq,payload_json) VALUES(:id,:v,'PENDING',:en,:t,:s,:p)",mapOf("id" to id,"v" to VENUE,"en" to en,"t" to type,"s" to seq,"p" to payload))
         }
         fun pending(venue:String,limit:Int)=disk.query("SELECT * FROM pos_sync_intents WHERE venue_id=:v AND status IN ('PENDING','HELD') ORDER BY seq LIMIT :n",mapOf("v" to venue,"n" to limit)).map {
-            SyncIntentEntity(it["id"] as String,it["venue_id"] as String,seq=(it["seq"] as Number).toLong(),type=it["type"] as String,payloadJson=it["payload_json"] as String,status=it["status"] as String,q15CaptureJson=it["q15CaptureJson"] as String?,q15Reason=it["q15Reason"] as String?,capturedOrderRef=it["capturedOrderRef"] as String?)
+            SyncIntentEntity(it["id"] as String,it["venue_id"] as String,seq=(it["seq"] as Number).toLong(),type=it["type"] as String,payloadJson=it["payload_json"] as String,status=it["status"] as String,q15CaptureJson=it["q15CaptureJson"] as String?,q15Reason=it["q15Reason"] as String?,capturedOrderRef=it["capturedOrderRef"] as String?,createdAt=(it["created_at"] as Number).toLong())
         }
         suspend fun drain() {
             check(booted.isCompleted)
@@ -100,6 +100,15 @@ class Q16OutboxPrecioTest {
             outbox.replayNow(VENUE)
         }
         fun row(id:String)=disk.query("SELECT * FROM pos_sync_intents WHERE id=:id",mapOf("id" to id)).single()
+        fun hold(id:String="held") { disk.sql("UPDATE pos_sync_intents SET q15Reason='PRICE_PROOF_PENDING' WHERE id=:id",mapOf("id" to id)) }
+        /** El SERVIDOR contesta que no tiene ese intent. */
+        fun vacio() { disk.code=200;disk.response="""{"data":{"intents":[],"orders":[]}}""" }
+        /** Un borrador de antes: no guarda los otros folios de su mesa. */
+        fun historical(ref:String="R") {
+            drafts.save(VENUE,ref,emptyList(),emptyMap())
+            val file=File(disk.directory,"table-round-drafts").listFiles()!!.single()
+            val raw=JSONObject(file.readText());raw.remove("originalOrderIdsQ16");file.writeText(raw.toString())
+        }
         override fun close() { every { disk.network.isConnected } returns MutableStateFlow(false);outbox.stop();disk.close() }
     }
     @Test fun `OPEN y ADD anteriores a captura durable no salen ni adelantan FIFO`() = runTest {
@@ -144,7 +153,6 @@ class Q16OutboxPrecioTest {
     private fun recovered(id:String="held",type:String=SyncIntentTypes.ADD_ITEMS,status:String="ACKED",error:Any=JSONObject.NULL):JSONObject = JSONObject()
         .put("id",id).put("type",type).put("deviceId","original-device").put("seq",1).put("localRef","L")
         .put("status",status).put("errorCode",error).put("result",JSONObject().put("orderId","R").put("localOrderId","L").put("paymentId","paid-original").put("amount",10005).put("tipAmount",500).put("status","COMPLETED"))
-    private fun Fixture.hold(id:String="held") { disk.sql("UPDATE pos_sync_intents SET q15Reason='PRICE_PROOF_PENDING' WHERE id=:id",mapOf("id" to id)) }
     private fun Fixture.response(raw:JSONObject) { disk.code=200;disk.response=JSONObject().put("data",JSONObject().put("intents",org.json.JSONArray().put(raw)).put("orders",org.json.JSONArray())).toString() }
     @Test fun `ACK recuperado promueve OPEN sin ejecutar reducer ni siguiente ADD`()=runTest {
         Fixture().use { f ->f.add("held",1,type=SyncIntentTypes.OPEN_TABLE);f.add("next",2);f.hold();f.response(recovered(type=SyncIntentTypes.OPEN_TABLE));f.drain()
@@ -162,8 +170,41 @@ class Q16OutboxPrecioTest {
             }
         }
     }
-    @Test fun `PROCESSING REJECTED OUTCOME_UNKNOWN y resultado incompleto permanecen en FIFO`()=runTest {
-        val cases=listOf(recovered(status="PROCESSING"),recovered(status="REJECTED",error="OUTCOME_UNKNOWN"),recovered(status="REJECTED",error="BUSINESS_RULE"),recovered().put("result",JSONObject.NULL),recovered().removeAndReturn("localRef"))
+    /**
+     * hz:d4a69b04:D1 (auditoría r3): el SERVIDOR ya tiene la ronda y no la aceptó (la rechazó y la respuesta se perdió, o quedó a medio
+     * procesar). Preguntar por ella nunca la suelta y no hay botón: se detenían las rondas de todas las mesas. Se reenvía con su misma llave:
+     * el SERVIDOR repite el rechazo que guardó, que sale en «Operaciones por revisar», o confirma la que quedó a medias, sin aplicarla dos veces.
+     */
+    @Test fun `P1 una ronda que el SERVIDOR ya rechazo o dejo a medias no detiene la fila para siempre`()=runTest {
+        for((estado,error) in listOf("REJECTED" to "TABLE_OWNED_BY_OTHER","REJECTED" to "OUTCOME_UNKNOWN","PROCESSING" to JSONObject.NULL)) Fixture().use { f ->
+            val queda=if(estado=="REJECTED") "REJECTED" else "ACKED"
+            f.add("held",1);f.add("next",2,ref="otra");f.hold()
+            f.disk.server.dispatcher=object:okhttp3.mockwebserver.Dispatcher() {
+                override fun dispatch(request:okhttp3.mockwebserver.RecordedRequest):okhttp3.mockwebserver.MockResponse {
+                    val datos=if(request.path!!.endsWith("/sync/recovery")) JSONObject().put("intents",org.json.JSONArray().put(recovered(status=estado,error=error).put("result",JSONObject.NULL))).put("orders",org.json.JSONArray())
+                        else JSONObject(request.body.readUtf8()).getJSONArray("intents").let { mandados -> org.json.JSONArray((0 until mandados.length()).map { mandados.getJSONObject(it).getString("id") }
+                            .map { if(it=="held"&&estado=="REJECTED") JSONObject().put("id",it).put("status",estado).put("errorCode",error) else JSONObject().put("id",it).put("status","ACKED") }) }
+                    return okhttp3.mockwebserver.MockResponse().setResponseCode(200).setBody(JSONObject().put("success",true).put("data",datos).toString())
+                }
+            }
+            f.drain()
+            assertEquals("$estado $error",queda,f.row("held")["status"]);assertEquals("$estado $error","ACKED",f.row("next")["status"])
+        }
+    }
+    /** …pero si el cobro de su mesa que va antes sigue sin subir, se vuelve a detener y no sale nada. */
+    @Test fun `P1 la ronda rechazada que todavia espera al cobro de su mesa se vuelve a detener`()=runTest {
+        Fixture().use { f ->
+            f.disk.seed(order="L");f.add("held",1);f.hold();f.response(recovered(status="REJECTED",error="TABLE_OWNED_BY_OTHER"));f.drain()
+            assertEquals(1,f.disk.server.requestCount);assertTrue(f.disk.server.takeRequest().path!!.endsWith("/sync/recovery"))
+            assertEquals(ConciliacionDelCobro.PRICE_PROOF_PENDING,f.row("held")["q15Reason"]);assertEquals("PENDING",f.row("held")["status"])
+        }
+    }
+    @Test fun `un cobro no aceptado y una respuesta incompleta permanecen en FIFO`()=runTest {
+        Fixture().use { f ->
+            f.add("held",1,type=SyncIntentTypes.PAY_CASH);f.add("next",2);f.hold();f.response(recovered(type=SyncIntentTypes.PAY_CASH,status="REJECTED",error="BUSINESS_RULE"));f.drain()
+            assertEquals("PENDING",f.row("held")["status"]);assertEquals("PENDING",f.row("next")["status"]);assertEquals(1,f.disk.server.requestCount)
+        }
+        val cases=listOf(recovered(status="OTRO"),recovered(error="RARO"),recovered().put("result",JSONObject.NULL),recovered().removeAndReturn("localRef"),recovered(status="REJECTED",error="BUSINESS_RULE").removeAndReturn("localRef"))
         for(raw in cases) Fixture().use { f ->f.add("held",1);f.add("next",2);f.hold();f.response(raw);f.drain()
             assertEquals("PENDING",f.row("held")["status"]);assertEquals("PENDING",f.row("next")["status"]);assertEquals(1,f.disk.server.requestCount)
         }
@@ -186,10 +227,8 @@ class Q16OutboxPrecioTest {
         Fixture().use { f ->
             f.add("add",1)
             val read=CompletableDeferred<Unit>();val release=CompletableDeferred<Unit>()
-            coEvery { f.dao.referenciasSinResolverQ16(any(),any()) } coAnswers {
-                val refs=secondArg<List<String>>()
-                val original=f.disk.query(Q16_CAPTURED_UNRESOLVED_REFS_SQL.replace(":refs",refs.indices.joinToString(",") { ":r$it" }),
-                    mapOf("venueId" to firstArg<String>())+refs.mapIndexed { i,v -> "r$i" to v }).map { it["capturedOrderRef"] as String }
+            coEvery { f.dao.cobrosDeMesasQueRetienenQ16(any(),any()) } coAnswers {
+                val original=f.deMesas(firstArg(),secondArg())
                 read.complete(Unit);release.await();original
             }
             val drain=async(Dispatchers.Unconfined) { f.drain() }
@@ -205,10 +244,8 @@ class Q16OutboxPrecioTest {
     @Test fun `captura de otra sucursal durante consulta no bloquea admision propia`()=runTest {
         Fixture().use { f ->
             f.add("add",1);val read=CompletableDeferred<Unit>();val release=CompletableDeferred<Unit>()
-            coEvery { f.dao.referenciasSinResolverQ16(any(),any()) } coAnswers {
-                val refs=secondArg<List<String>>()
-                val original=f.disk.query(Q16_CAPTURED_UNRESOLVED_REFS_SQL.replace(":refs",refs.indices.joinToString(",") { ":r$it" }),
-                    mapOf("venueId" to firstArg<String>())+refs.mapIndexed { i,v -> "r$i" to v }).map { it["capturedOrderRef"] as String }
+            coEvery { f.dao.cobrosDeMesasQueRetienenQ16(any(),any()) } coAnswers {
+                val original=f.deMesas(firstArg(),secondArg())
                 read.complete(Unit);release.await();original
             }
             val drain=async(Dispatchers.Unconfined) { f.drain() }
@@ -241,10 +278,8 @@ class Q16OutboxPrecioTest {
         Fixture().use { f ->
             f.disk.seed(order="R");f.add("add",1)
             val read=CompletableDeferred<Unit>();val release=CompletableDeferred<Unit>()
-            coEvery { f.dao.referenciasSinResolverQ16(any(),any()) } coAnswers {
-                val refs=secondArg<List<String>>()
-                val original=f.disk.query(Q16_CAPTURED_UNRESOLVED_REFS_SQL.replace(":refs",refs.indices.joinToString(",") { ":r$it" }),
-                    mapOf("venueId" to firstArg<String>())+refs.mapIndexed { i,v -> "r$i" to v }).map { it["capturedOrderRef"] as String }
+            coEvery { f.dao.cobrosDeMesasQueRetienenQ16(any(),any()) } coAnswers {
+                val original=f.deMesas(firstArg(),secondArg())
                 assertTrue(original.isEmpty());read.complete(Unit);release.await();original
             }
             val drain=async(Dispatchers.Unconfined) { f.drain() }
@@ -302,11 +337,7 @@ class Q16OutboxPrecioTest {
             assertTrue(runCatching { f.drafts.priceReferencesQ16(VENUE,"R") }.isFailure)
         }
     }
-    private fun historical(f:Fixture,ref:String="R") {
-        f.drafts.save(VENUE,ref,emptyList(),emptyMap())
-        val file=java.io.File(f.disk.directory,"table-round-drafts").listFiles()!!.single()
-        val raw=org.json.JSONObject(file.readText());raw.remove("originalOrderIdsQ16");file.writeText(raw.toString())
-    }
+    private fun historical(f:Fixture,ref:String="R") = f.historical(ref)
     @Test fun `historico impago conserva flujo con historia terminal pero sin captura unresolved`()=runTest {
         Fixture().use { f ->
             historical(f);f.disk.seed(order="old-order");f.disk.sql("UPDATE pending_payments SET syncStatus='SYNCED'")
@@ -328,8 +359,8 @@ class Q16OutboxPrecioTest {
         Fixture().use { f ->
             historical(f);f.add("unpaid",1,ref="R")
             val read=CompletableDeferred<Unit>();val release=CompletableDeferred<Unit>()
-            coEvery { f.dao.hayCapturaSinResolverQ16(any()) } coAnswers {
-                val answer=(f.disk.query(Q16_VENUE_CAPTURE_UNRESOLVED_SQL,mapOf("venueId" to firstArg<String>())).single().values.single() as Number).toInt()!=0
+            coEvery { f.dao.hayCobroDeMesasQueRetieneQ16(any()) } coAnswers {
+                val answer=f.hayDeMesas(firstArg())
                 assertFalse(answer);read.complete(Unit);release.await();answer
             }
             val drain=async(Dispatchers.Unconfined) { f.drain() }
@@ -345,7 +376,7 @@ class Q16OutboxPrecioTest {
         Fixture().use { f ->
             historical(f);f.disk.seed(order="L");f.disk.sql("UPDATE pending_payments SET venueId='OTHER'")
             f.add("unpaid",1,ref="R");f.drain();assertEquals(1,f.disk.server.requestCount)
-            coEvery { f.dao.hayCapturaSinResolverQ16(any()) } throws java.io.IOException("owned read failure")
+            coEvery { f.dao.hayCobroDeMesasQueRetieneQ16(any()) } throws java.io.IOException("owned read failure")
             f.drain();assertEquals(1,f.disk.server.requestCount)
             assertEquals(ConciliacionDelCobro.PRICE_PROOF_PENDING,f.row("unpaid")["q15Reason"])
         }
@@ -377,16 +408,9 @@ class Q16OutboxPrecioTest {
             assertEquals(0,f.disk.server.requestCount);assertEquals(ConciliacionDelCobro.PRICE_PROOF_PENDING,f.row("open")["q15Reason"])
         }
     }
-    @Test fun `cobro rechazado de la misma mesa sigue reteniendo`() = runTest {
-        Fixture().use { f -> f.add("open",1,type=SyncIntentTypes.OPEN_TABLE);f.pagarSinRed()
-            f.disk.sql("UPDATE pos_sync_intents SET status='REJECTED' WHERE id='pay'");f.drain()
-            assertEquals(0,f.disk.server.requestCount);assertEquals(ConciliacionDelCobro.PRICE_PROOF_PENDING,f.row("open")["q15Reason"])
-        }
-    }
     // Los aparatos que YA tienen la mesa atorada (2.25.3/2.25.4): sin esto, A no suelta nada (la marca ya está puesta). Como
     // mostrador en 2.25.0: si el servidor dice que no tiene ese intent (vacío estricto), se quita la marca y la admisión de
     // precio vuelve a decidir con la regla nueva.
-    private fun Fixture.vacio() { disk.code=200;disk.response="""{"data":{"intents":[],"orders":[]}}""" }
     @Test fun `mesa ya atorada se suelta sola si el servidor no tiene la ronda y sale en su turno`() = runTest {
         Fixture().use { f -> f.add("open",1,type=SyncIntentTypes.OPEN_TABLE);f.add("add",2);f.pagarSinRed();f.hold("open");f.vacio();f.drain()
             assertNull(f.row("open")["q15Reason"])

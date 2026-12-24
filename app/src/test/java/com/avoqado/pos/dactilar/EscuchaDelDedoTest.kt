@@ -306,6 +306,9 @@ class EscuchaDelDedoTest {
         val teclado = oir(e)
         assertEquals(PON_TU_DEDO, teclado.avisos.siguiente())
 
+        // El aviso sale ANTES de abrir la toma: sin esperarla, «capturando == 0» se cumplía porque aún no empezaba; después se abría y
+        // el lector de prueba (que no mira su estado) entregaba el dedo ya desconectado (CI 23-dic).
+        lectorQuieto()
         lector.estado.value = EstadoDelLector.SinLector
         withTimeout(5_000) { disponible.first { !it } }
         withTimeout(5_000) { lector.capturando.first { it == 0 } }   // sin lector no se espera ningún dedo

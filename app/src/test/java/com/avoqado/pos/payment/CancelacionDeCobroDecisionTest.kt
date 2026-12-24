@@ -301,7 +301,7 @@ class CancelacionDeCobroDecisionTest {
         assertEquals("Salir (queda pendiente)", CancelacionDeCobro.BOTON_SALIR_PENDIENTE)
         assertEquals("Cancelar la venta", CancelacionDeCobro.BOTON_CANCELAR_VENTA)
         assertEquals(
-            "Sin conexión en esta tablet: la cancelación se enviará en cuanto vuelva la red. La terminal podría seguir mostrando el cobro.",
+            "Sin conexión en este aparato: la cancelación se enviará en cuanto vuelva la red. La terminal podría seguir mostrando el cobro.",
             CancelacionDeCobro.CUERPO_SIN_RED,
         )
         assertEquals("No se pudo guardar la cancelación en este equipo. Inténtalo de nuevo.", CancelacionDeCobro.NO_SE_PUDO_GUARDAR)

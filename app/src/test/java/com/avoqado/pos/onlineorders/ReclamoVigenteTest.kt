@@ -161,6 +161,28 @@ class ReclamoVigenteTest {
     }
 
     /**
+     * hz:a5bfc2b4:D1: la comanda de un pedido de salida se cobra en caja, pero el SERVIDOR la lista en `comandasPorImprimir` y el vigilante
+     * la vuelve a pedir solo: lleva el tope. Con la impresora detenida 100 s, el reclamo (90 s) ya es de otra caja: un solo papel.
+     */
+    @Test
+    fun `P1 un pedido de salida con la impresora detenida 100 s sale en un solo papel`() = runTest {
+        var reclamadaA = 0L
+        coEvery { repo.reclamarComanda("s1", "dev-1") } answers { reclamadaA = monotono; ReclamoDeImpresion(true) }
+        coEvery { repo.reclamarComanda("s1", "dev-2") } answers { ReclamoDeImpresion(monotono - reclamadaA >= 90_000) }
+        coEvery { repo.confirmPrint("s1", any()) } returns true
+        val deSalida = pedido("s1", "PAY_AT_PICKUP").copy(esDeSalida = true)
+        val detenida = Papel(esperas = listOf(100_000L))
+        val laOtra = Papel()
+
+        assertEquals(ResultadoImpresion.ReclamoVencido, armar(detenida).imprimirSiToca(deSalida, "dev-1"))
+        assertEquals(ResultadoImpresion.Impresa, armar(laOtra).imprimirSiToca(deSalida, "dev-2"))
+
+        assertEquals("un solo papel entre las dos cajas", listOf(0, 1), listOf(detenida.pedazos, laOtra.pedazos))
+        coVerify(exactly = 0) { repo.confirmPrint("s1", "dev-1") }
+        coVerify(exactly = 1) { repo.confirmPrint("s1", "dev-2") }
+    }
+
+    /**
      * Ronda 4 · menor 4: la guarda viaja por la cadena REAL (`ImpresionDePedidoEnLinea` → `ComandaDispatcher.dispatch` →
      * `ReintentoDeComanda.insistir` → `ComandaPrinter.printComandas` → `PrinterService.sendData`) hasta una ticketera de red falsa. Si una
      * capa saltara a otro ámbito (un `launch` en un scope suyo, otro hilo), la guarda se perdería y aquí llegarían bytes de una comanda
