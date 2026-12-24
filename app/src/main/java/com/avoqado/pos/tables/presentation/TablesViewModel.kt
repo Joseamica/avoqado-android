@@ -904,6 +904,7 @@ class TablesViewModel @Inject constructor(
                 _actionState.value = TableActionState.Error(CUENTA_CAMBIO_DE_LUGAR)
                 return@launch
             }
+            val cuentas = repository.tables.value.firstOrNull { it.id == table.id }?.openOrders.orEmpty()
             // Ola 4: el SERVIDOR anula sólo si la cuenta sigue en esta mesa o ficha (si no, 409 `ORDER_MOVED`).
             // Ola 8 (r12 #1): ya no se libera la mesa aparte: el SERVIDOR la libera en la misma transacción de la anulación (con sólo la
             // mesa, una liberación suelta podía pasar a libre una mesa que otra caja reservó). El plano se refresca y la muestra libre.
@@ -916,7 +917,8 @@ class TablesViewModel @Inject constructor(
                     _selectedTableId.value = null
                     // Ola 8 (r12 #3): sólo un 2xx es «anulada»; lo encolado se aplicará al sincronizar (si se rechaza, a la cuarentena).
                     if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) {
-                        _actionState.value = TableActionState.Success("Cuenta cancelada — ${table.etiqueta} liberada")
+                        _actionState.value = TableActionState.Success(
+                            com.avoqado.pos.tables.domain.avisoDeCuentaCancelada(table.etiqueta, cuentas, setOf(order.id, elegida.id)))
                     } else {
                         _actionState.value = TableActionState.Idle
                         showAviso(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)

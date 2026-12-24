@@ -41,7 +41,7 @@ class HojaDeLaMesaConAbonosTest {
     private fun detalle(pagado: Int, falta: Int) = OrderDetail(id = "o1", orderNumber = "ORD-1", total = 60.0,
         preBillBalance = PreBillBalance(orderTotalCents = 6000, totalPaidCents = pagado, remainingBalanceCents = falta))
 
-    private fun vm(): TablesViewModel {
+    private fun vm(mesa: DiningTable = this.mesa): TablesViewModel {
         every { repository.tables } returns MutableStateFlow(listOf(mesa))
         every { repository.isLoading } returns MutableStateFlow(false)
         coEvery { outbox.trabajoSinResolverDeLaOrden(any(), any()) } returns TrabajoSinResolver(0, 0, emptySet(), 0)
@@ -136,5 +136,22 @@ class HojaDeLaMesaConAbonosTest {
         val boton = source.substringAfter("text = textoCobrarCuenta(").substringBefore("fullWidth")
         assertTrue(boton.contains("viewModel.startOrdering(table, onReady = onOpenTableOrder)"))
         assertFalse(source.contains("startCobrar("))
+    }
+
+    /** «Cancelar cuenta» de la hoja de [cual], confirmada por el SERVIDOR; contesta lo que leyó el MESERO. */
+    private fun TestScope.cancelar(cuentas: List<OpenCheckSummary>, cual: OpenCheckSummary): TableActionState {
+        coEvery { repository.cancelOrder(any(), any(), any(), any()) } returns Result.success(Aplicado.AHORA)
+        val subject = vm(mesa.copy(openOrders = cuentas))
+        try {
+            subject.anularCuenta(mesa.copy(openOrders = listOf(cual)), "Error"); advanceUntilIdle()
+            return subject.actionState.value
+        } finally { subject.viewModelScope.cancel() }
+    }
+
+    // hz:14c40593:D4 (H58)
+    @Test fun `desde el plano, cancelar una de las dos cuentas no anuncia la mesa liberada`() = runTest {
+        val segunda = OpenCheckSummary("o2", "ORD-2", total = 40.0)
+        assertEquals(TableActionState.Success("Cuenta cancelada — Mesa 4 - 2"), cancelar(listOf(cuenta, segunda), segunda))
+        assertEquals(TableActionState.Success("Cuenta cancelada — Mesa 4 liberada"), cancelar(listOf(cuenta), cuenta))
     }
 }

@@ -22,6 +22,7 @@ import com.avoqado.pos.tables.data.PreBillBalance
 import com.avoqado.pos.tables.data.SaldoDeLaCuenta
 import com.avoqado.pos.tables.data.SplitOrderData
 import com.avoqado.pos.tables.data.SplitOrderResponse
+import com.avoqado.pos.tables.data.SimpleSuccessResponse
 import com.avoqado.pos.tables.data.TableOrder
 import com.avoqado.pos.tables.data.TableOrderItem
 import com.avoqado.pos.tables.data.TableSession
@@ -858,6 +859,24 @@ class SaldoDeCuentaSeparadaTest : ConTabletaDePrueba() {
         assertEquals(MESA_COBRO_POR_REVISAR, pantalla.blockedNotice.value)
         assertEquals(false to MESA_COBRO_POR_REVISAR, cancelarCuenta(pantalla))
         assertEquals(listOf("SPLIT_ORDER ACKED", "PAY_CASH REJECTED"), tablet.enLaCola())
+    }
+
+    // H58: con la otra cuenta abierta, la mesa sigue ocupada.
+    @Test fun `al cancelar una de las dos cuentas no se anuncia la mesa liberada, y con la última sí`() = runTest {
+        val pantalla = mesa4EnPantalla(sinRed = false)
+        val quedan = mutableListOf(OpenCheckSummary("o1", "1001", total = 158.4), OpenCheckSummary("o2", "1002", total = 89.1))
+        tablet.cuentas["o2"] = mesa4(POZOLE, total = 89.1, version = 1).copy(id = "o2", orderNumber = "1002")
+        tablet.plano = planoConMesa4(*quedan.toTypedArray())
+        tablet.repo.refresh(SUCURSAL).getOrThrow()
+        coEvery { tablet.api.cancelOrder(SUCURSAL, any(), any()) } answers {
+            quedan.removeAll { it.id == secondArg<String>() }
+            tablet.plano = planoConMesa4(*quedan.toTypedArray())
+            SimpleSuccessResponse()
+        }
+        ver(pantalla, "o2")
+        assertEquals(true to "Cuenta cancelada — Mesa 4 - 2", cancelarCuenta(pantalla))
+        ver(pantalla, "o1")
+        assertEquals(true to "Cuenta cancelada — Mesa 4 liberada", cancelarCuenta(pantalla))
     }
 
     // H57: el efectivo de la cuenta todavía no sube: el SERVIDOR rechazaría la cancelación, y alguien tendría que revisarla.

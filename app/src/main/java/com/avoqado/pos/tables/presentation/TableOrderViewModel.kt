@@ -3597,6 +3597,7 @@ class TableOrderViewModel @Inject constructor(
         val session = tableSession.current() ?: return
         val vId = venueId ?: return
         bloqueoDeSaldo(vId, session)?.let { onDone(false, it); return }
+        val cuentas = repository.tables.value.firstOrNull { it.id == session.tableId }?.openOrders.orEmpty()
         viewModelScope.launch {
             // Ola 4: el SERVIDOR anula sólo si la cuenta sigue en esta mesa o ficha (si no, 409 `ORDER_MOVED`).
             // Ola 8 (r12 #1): ya no se libera la mesa aparte: el SERVIDOR la libera dentro de la anulación.
@@ -3610,7 +3611,8 @@ class TableOrderViewModel @Inject constructor(
                     if (aplicado != com.avoqado.pos.tables.data.Aplicado.AHORA) {
                         repository.avisarAlPlano(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
                     }
-                    onDone(true, if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) "Cuenta cancelada — ${session.etiqueta} liberada"
+                    onDone(true, if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA)
+                        com.avoqado.pos.tables.domain.avisoDeCuentaCancelada(session.etiqueta, cuentas, session.idsDeLaOrden)
                         else com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
                 },
                 onFailure = { e ->
