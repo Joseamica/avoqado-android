@@ -3,6 +3,10 @@
 ## [Unreleased]
 
 ### Fixed
+- **El Calendario dice por qué está vacío (ANDROID y WINDOWS, hz:d4b40380:D7).** A quien no tiene permiso de ver las reservas (el Cajero de
+  fábrica) le salía la semana en blanco, como si no hubiera citas. Ahora lee «No tienes permiso para ver el calendario» y, si el negocio usa el
+  PIN de gerente, un botón para pedirlo. Sin conexión o con el servidor fallando también lo dice, con «Reintentar». Si en una recarga fallan sólo
+  las clases, las que ya se veían se quedan. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Mesas: si el internet vuelve con el cobro abierto, primero sube la última ronda y luego se cobra (ANDROID y WINDOWS, hz:14c40593:D11).** La
   caja le preguntaba al servidor cuánto falta antes de mandarle la ronda guardada, y cobraba la cuenta sin ella. Ahora espera hasta 5 segundos; si
   no sube, dice «Esta mesa tiene cambios sin sincronizar: cóbrala cuando se sincronicen.» con «Reintentar», y si el servidor no la aceptó, manda con

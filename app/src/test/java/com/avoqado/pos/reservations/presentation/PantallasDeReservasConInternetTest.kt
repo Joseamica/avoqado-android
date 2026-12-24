@@ -92,4 +92,25 @@ class PantallasDeReservasConInternetTest {
         assertFalse(ficha.contains("reimprimirComanda"))
         assertFalse(ficha.contains("Reimprimir comanda"))
     }
+
+    /** hz:d4b40380:D7: el motivo se guardaba y nadie lo pintaba. Las dos vistas ponen el aviso en lugar de la cuadrícula. */
+    @Test
+    fun `el calendario pinta por que esta vacio, en Dia y en Semana`() {
+        listOf("CalendarDayView", "CalendarWeekView").forEach { vista ->
+            val fuente = fuente("reservations/presentation/calendar/$vista.kt")
+            assertTrue(vista, fuente.contains("if (sinLeer != null && !state.faltanSoloClases) {"))
+            assertTrue(vista, fuente.contains("CalendarioSinLeer(sinLeer, cargando = state.isLoading, onReintentar = onReintentar)"))
+        }
+        val pantalla = fuente("reservations/presentation/calendar/CalendarTabHost.kt")
+        assertTrue("el botón es un toque: su PIN de gerente sí sale", pantalla.split("onReintentar = { viewModel.refresh() }").size == 4)
+        assertTrue(pantalla.contains("if (state.sinLeer != null && state.faltanSoloClases) {"))
+    }
+
+    @Test
+    fun `los textos del calendario sin leer nunca dicen que no hay citas`() {
+        com.avoqado.pos.reservations.presentation.calendar.FalloDelCalendario.entries.forEach {
+            val t = com.avoqado.pos.reservations.presentation.calendar.textosDelCalendarioSinLeer(it)
+            assertFalse(t.titulo, "${t.titulo} ${t.texto}".contains(Regex("no hay|sin citas|vac[ií]o", RegexOption.IGNORE_CASE)))
+        }
+    }
 }

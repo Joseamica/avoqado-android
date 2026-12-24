@@ -5,6 +5,7 @@ import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.reservations.data.ClassSessionRepository
 import com.avoqado.pos.reservations.data.ReservationRepository
 import com.avoqado.pos.reservations.data.ReservationApiException
+import com.avoqado.pos.reservations.data.model.ClassSession
 import com.avoqado.pos.reservations.data.model.Reservation
 import com.avoqado.pos.reservations.data.model.ReservationChannel
 import com.avoqado.pos.reservations.data.model.ReservationStatus
@@ -216,5 +217,227 @@ class CalendarViewModelTest {
                 it is ReservationRepository.ActionPayload.Reschedule && it.allowOverCapacity == true
             })
         }
+    }
+
+    // MARK: - hz:d4b40380:D7: el calendario dice por qué está vacío
+
+    private val lasReservas: ReservationRepository = mockk()
+    private val lasClases: ClassSessionRepository = mockk()
+    private val hayServidor = MutableStateFlow(true)
+
+    private fun calendario(): CalendarViewModel {
+        every { lasReservas.changes } returns kotlinx.coroutines.flow.MutableSharedFlow<Unit>()
+        every { lasClases.changes } returns kotlinx.coroutines.flow.MutableSharedFlow()
+        val storage: SecureStorage = mockk(relaxed = true)
+        every { storage.venueTimezone } returns "America/Mexico_City"
+        every { storage.calendarViewForCurrentVenue } returns null
+        every { storage.showClassSessionsForCurrentVenue } returns true
+        val connectivity: ConnectivityMonitor = mockk(relaxed = true)
+        every { connectivity.isConnected } returns MutableStateFlow(true)
+        every { connectivity.isServerReachable } returns hayServidor
+        return CalendarViewModel(lasReservas, lasClases, storage, connectivity)
+    }
+
+    private fun contestan(reservas: Result<List<Reservation>>, clases: Result<List<ClassSession>> = Result.success(emptyList())) {
+        coEvery { lasReservas.fetchCalendar(any(), any(), any(), any()) } returns reservas
+        coEvery { lasClases.fetchList(any(), any(), any(), any()) } returns clases
+    }
+
+    private fun sinPermiso(conPin: Boolean) =
+        ReservationApiException(403, "Permission 'reservations:read' required", required = "reservations:read", overridable = conPin)
+
+    /** Una cita de hoy a mediodía, en la zona del negocio (la cuadrícula la busca por día). */
+    private fun citaDeHoy(id: String = "r1"): Reservation {
+        val zona = ZoneId.of("America/Mexico_City")
+        val inicio = com.avoqado.pos.core.util.VenueTimeZone.now(zona.id).toLocalDate().atTime(12, 0).atZone(zona).toInstant()
+        return stub(id, ReservationStatus.CONFIRMED).copy(startsAt = inicio.toString(), endsAt = inicio.plusSeconds(3600).toString())
+    }
+
+    private fun clase(id: String): ClassSession = mockk { every { this@mockk.id } returns id }
+
+    @Test
+    fun `sin permiso lo dice, y ofrece el PIN del gerente solo si el negocio lo tiene`() = runTest(dispatcher) {
+        contestan(Result.failure(sinPermiso(conPin = true)), Result.failure(IllegalStateException("No tienes permiso para esta acción")))
+        val conPin = calendario()
+        advanceUntilIdle()
+        assertEquals(FalloDelCalendario.SIN_PERMISO_CON_PIN, conPin.state.value.sinLeer)
+        assertFalse(conPin.state.value.isLoading)
+
+        contestan(Result.failure(sinPermiso(conPin = false)))
+        val sinPin = calendario()
+        advanceUntilIdle()
+        assertEquals(FalloDelCalendario.SIN_PERMISO, sinPin.state.value.sinLeer)
+    }
+
+    @Test
+    fun `sin red y un tropiezo del servidor se dicen distinto, y otro 403 no culpa al puesto`() = runTest(dispatcher) {
+        contestan(Result.failure(java.net.SocketTimeoutException("timeout")))
+        val sinRed = calendario()
+        advanceUntilIdle()
+        assertEquals(FalloDelCalendario.SIN_RED, sinRed.state.value.sinLeer)
+
+        contestan(Result.failure(ReservationApiException(500, "x")))
+        val tropiezo = calendario()
+        advanceUntilIdle()
+        assertEquals(FalloDelCalendario.SERVIDOR, tropiezo.state.value.sinLeer)
+
+        contestan(Result.failure(ReservationApiException(403, "HTTP 403: <html>")))
+        val intermediario = calendario()
+        advanceUntilIdle()
+        assertEquals(FalloDelCalendario.SERVIDOR, intermediario.state.value.sinLeer)
+    }
+
+    @Test
+    fun `un dia leido y sin citas se ve vacio, sin aviso`() = runTest(dispatcher) {
+        contestan(Result.success(emptyList()))
+        val vm = calendario()
+        advanceUntilIdle()
+        assertNull(vm.state.value.sinLeer)
+    }
+
+    /** El gerente ya puso su PIN y ese día no hay citas: el tic de 30 s (otro 403) no vuelve a tapar lo que ya se leyó. */
+    @Test
+    fun `lo ya leido no se tapa ni se borra si falla la recarga automatica`() = runTest(dispatcher) {
+        contestan(Result.success(listOf(citaDeHoy())), Result.success(listOf(clase("c1"))))
+        val vm = calendario()
+        advanceUntilIdle()
+
+        contestan(Result.failure(sinPermiso(conPin = true)))
+        vm.refresh(showLoading = false, background = true)
+        advanceUntilIdle()
+
+        assertNull(vm.state.value.sinLeer)
+        assertEquals(1, vm.state.value.reservations.size)
+        assertEquals(1, vm.state.value.classSessions.size)
+    }
+
+    @Test
+    fun `otro dia que no se pudo leer avisa, y al volver al dia leido el aviso se va`() = runTest(dispatcher) {
+        contestan(Result.success(listOf(citaDeHoy())))
+        val vm = calendario()
+        advanceUntilIdle()
+        val hoy = vm.state.value.selectedDate
+
+        contestan(Result.failure(java.net.SocketTimeoutException("timeout")))
+        vm.setDate(hoy.plusDays(1))
+        advanceUntilIdle()
+        assertEquals(FalloDelCalendario.SIN_RED, vm.state.value.sinLeer)
+
+        vm.setDate(hoy)
+        advanceUntilIdle()
+        assertNull("lo de hoy sigue leído", vm.state.value.sinLeer)
+        assertEquals(1, vm.state.value.reservations.size)
+    }
+
+    /** De Semana a Día dentro de lo leído no hay nada que avisar; de Día a Semana sí: los otros seis días no se han leído. */
+    @Test
+    fun `un dia de la semana leida cuenta como leido, y la semana de un dia leido no`() = runTest(dispatcher) {
+        contestan(Result.success(emptyList()))
+        val vm = calendario()
+        vm.setView(CalendarView.WEEK)
+        advanceUntilIdle()
+
+        contestan(Result.failure(java.net.SocketTimeoutException("timeout")))
+        vm.setView(CalendarView.DAY)
+        advanceUntilIdle()
+        assertNull(vm.state.value.sinLeer)
+
+        contestan(Result.success(emptyList()))
+        vm.refresh()
+        advanceUntilIdle()
+        contestan(Result.failure(java.net.SocketTimeoutException("timeout")))
+        vm.setView(CalendarView.WEEK)
+        advanceUntilIdle()
+        assertEquals(FalloDelCalendario.SIN_RED, vm.state.value.sinLeer)
+    }
+
+    /** Con la red lenta, quitar el aviso mientras se vuelve a pedir enseñaba otra vez la cuadrícula vacía cada 30 s. */
+    @Test
+    fun `el aviso no parpadea mientras se vuelve a pedir`() = runTest(dispatcher) {
+        contestan(Result.failure(sinPermiso(conPin = true)))
+        val vm = calendario()
+        advanceUntilIdle()
+
+        val enCamino = kotlinx.coroutines.CompletableDeferred<Result<List<Reservation>>>()
+        coEvery { lasReservas.fetchCalendar(any(), any(), any(), any()) } coAnswers { enCamino.await() }
+        vm.refresh(showLoading = false, background = true)
+        advanceUntilIdle()
+        assertEquals(FalloDelCalendario.SIN_PERMISO_CON_PIN, vm.state.value.sinLeer)
+
+        enCamino.complete(Result.success(emptyList()))
+        advanceUntilIdle()
+        assertNull(vm.state.value.sinLeer)
+    }
+
+    @Test
+    fun `con las citas leidas y las clases no, se ven las citas y se avisa que faltan las clases`() = runTest(dispatcher) {
+        contestan(Result.success(listOf(citaDeHoy())), Result.failure(IllegalStateException("HTTP 500")))
+        val vm = calendario()
+        advanceUntilIdle()
+        assertEquals(FalloDelCalendario.SERVIDOR, vm.state.value.sinLeer)
+        assertTrue("hay citas que enseñar: el aviso no las tapa", vm.state.value.faltanSoloClases)
+
+        contestan(Result.success(emptyList()), Result.failure(IllegalStateException("HTTP 500")))
+        val sinCitas = calendario()
+        advanceUntilIdle()
+        assertEquals(FalloDelCalendario.SERVIDOR, sinCitas.state.value.sinLeer)
+        assertFalse("sin nada que enseñar, el aviso va en lugar de la cuadrícula", sinCitas.state.value.faltanSoloClases)
+    }
+
+    /** Antes, un tropiezo de las clases en el tic de 30 s las borraba de la pantalla. */
+    @Test
+    fun `si en la recarga fallan solo las clases, las que ya se veian se quedan`() = runTest(dispatcher) {
+        contestan(Result.success(emptyList()), Result.success(listOf(clase("c1"))))
+        val vm = calendario()
+        advanceUntilIdle()
+
+        contestan(Result.success(listOf(citaDeHoy())), Result.failure(java.net.SocketTimeoutException("timeout")))
+        vm.refresh(showLoading = false, background = true)
+        advanceUntilIdle()
+
+        assertNull(vm.state.value.sinLeer)
+        assertEquals("la cita nueva sí entra", 1, vm.state.value.reservations.size)
+        assertEquals("la clase no se borra", 1, vm.state.value.classSessions.size)
+    }
+
+    /** Las citas de otro día ya no están en memoria: ese día vuelve a contar como no leído. */
+    @Test
+    fun `si otro dia trae solo sus citas, el dia anterior ya no cuenta como leido`() = runTest(dispatcher) {
+        contestan(Result.success(listOf(citaDeHoy())))
+        val vm = calendario()
+        advanceUntilIdle()
+        val hoy = vm.state.value.selectedDate
+
+        contestan(Result.success(emptyList()), Result.failure(java.net.SocketTimeoutException("timeout")))
+        vm.setDate(hoy.plusDays(1))
+        advanceUntilIdle()
+        contestan(Result.failure(java.net.SocketTimeoutException("timeout")))
+        vm.setDate(hoy)
+        advanceUntilIdle()
+        assertEquals(FalloDelCalendario.SIN_RED, vm.state.value.sinLeer)
+    }
+
+    @Test
+    fun `al volver la red con el aviso puesto, se pide solo`() = runTest(dispatcher) {
+        hayServidor.value = false
+        contestan(Result.failure(java.net.UnknownHostException("x")))
+        val vm = calendario()
+        advanceUntilIdle()
+        assertEquals(FalloDelCalendario.SIN_RED, vm.state.value.sinLeer)
+
+        contestan(Result.success(listOf(citaDeHoy())))
+        hayServidor.value = true
+        advanceUntilIdle()
+        assertNull(vm.state.value.sinLeer)
+        assertEquals(1, vm.state.value.reservations.size)
+    }
+
+    /** Con la red puesta y el SERVIDOR sin contestar, no se queda pidiendo sin parar: una vez, y luego el tic de 30 s. */
+    @Test
+    fun `sin respuesta del servidor no se vuelve a pedir en bucle`() = runTest(dispatcher) {
+        contestan(Result.failure(java.net.SocketTimeoutException("timeout")))
+        calendario()
+        advanceUntilIdle()
+        coVerify(atMost = 2) { lasReservas.fetchCalendar(any(), any(), any(), any()) }
     }
 }

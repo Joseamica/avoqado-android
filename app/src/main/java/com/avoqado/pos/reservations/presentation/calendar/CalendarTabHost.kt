@@ -170,6 +170,9 @@ fun CalendarTabHost(
             val openReschedule: (Reservation, ZonedDateTime, ZonedDateTime) -> Unit = { r, s, e ->
                 pendingReschedule = Triple(r, s, e)
             }
+            if (state.sinLeer != null && state.faltanSoloClases) {
+                FaltanLasClases(cargando = state.isLoading, onReintentar = { viewModel.refresh() })
+            }
             when (state.view) {
                 CalendarView.DAY -> CalendarDayView(
                     state = state,
@@ -179,6 +182,7 @@ fun CalendarTabHost(
                     onClassSessionClick = { onOpenClassSession(it.id) },
                     onSlotTap = ::openSheetAtSlot,
                     onReservationReschedule = openReschedule,
+                    onReintentar = { viewModel.refresh() },
                 )
                 CalendarView.WEEK -> CalendarWeekView(
                     state = state,
@@ -188,6 +192,7 @@ fun CalendarTabHost(
                     onClassSessionClick = { onOpenClassSession(it.id) },
                     onSlotTap = ::openSheetAtSlot,
                     onReservationReschedule = openReschedule,
+                    onReintentar = { viewModel.refresh() },
                 )
             }
         }

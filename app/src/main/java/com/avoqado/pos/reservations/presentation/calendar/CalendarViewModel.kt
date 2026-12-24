@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -72,8 +73,8 @@ class CalendarViewModel @Inject constructor(
     private var cargaPedida = false
 
     init {
-        // Nadie pidió esta carga: la pantalla se abrió sola. Su 403 se cuenta en
-        // línea (`state.error`), nunca como modal encima de otra pantalla.
+        // Nadie pidió esta carga: la pantalla se abrió sola. Su 403 se dice en
+        // el calendario (`state.sinLeer`), nunca como modal encima de otra pantalla.
         fetch(background = true)
         // Refetch whenever a reservation mutation happens elsewhere (cancel, reschedule, edit,
         // create, state transition) so the calendar stays in sync without depending on
@@ -81,6 +82,12 @@ class CalendarViewModel @Inject constructor(
         viewModelScope.launch {
             merge(repository.changes, classSessionRepository.changes)
                 .collect { fetch(showLoading = false, background = true) }
+        }
+        // Volvió la red con el aviso «Sin conexión» puesto: se pide sola, una vez, sin esperar el tic de 30 s (como el detalle de una clase).
+        viewModelScope.launch {
+            combine(isOnline, _state) { online, s -> online && s.sinLeer == FalloDelCalendario.SIN_RED }
+                .distinctUntilChanged()
+                .collect { pedirla -> if (pedirla) fetch(background = true) }
         }
     }
 
@@ -202,22 +209,14 @@ class CalendarViewModel @Inject constructor(
         // una carga que pidió la persona y sigue en camino: puede estar esperando el PIN del gerente, y cancelarla dejaba el
         // teclado para una carga que ya nadie iba a mostrar. Al terminar esa carga, el siguiente tic vuelve a recargar.
         if (background && cargaPedida && fetchJob?.isActive == true) return
-        val s = _state.value
-        val (from, to) = when (s.view) {
-            CalendarView.DAY -> s.selectedDate to s.selectedDate
-            CalendarView.WEEK -> {
-                val sunday = s.selectedDate.minusDays((s.selectedDate.dayOfWeek.value % 7).toLong())
-                sunday to sunday.plusDays(6)
-            }
-        }
-        _state.update {
-            if (showLoading) it.copy(isLoading = true, error = null) else it.copy(error = null)
-        }
+        val dias = _state.value.diasEnPantalla
+        // El aviso de la carga anterior se queda hasta saber cómo salió ésta: quitarlo antes enseñaba la cuadrícula vacía cada 30 s.
+        if (showLoading) _state.update { it.copy(isLoading = true) }
         fetchJob?.cancel()
         cargaPedida = !background
         fetchJob = viewModelScope.launch {
-            val fromString = from.format(DateTimeFormatter.ISO_LOCAL_DATE)
-            val toString = to.format(DateTimeFormatter.ISO_LOCAL_DATE)
+            val fromString = dias.desde.format(DateTimeFormatter.ISO_LOCAL_DATE)
+            val toString = dias.hasta.format(DateTimeFormatter.ISO_LOCAL_DATE)
             // D26: reservas y clases piden «ver reservas»; con la misma marca, sin el permiso sale UN PIN de gerente.
             val rafaga = java.util.UUID.randomUUID().toString()
             val reservationsDeferred = async {
@@ -234,17 +233,22 @@ class CalendarViewModel @Inject constructor(
                         isLoading = false,
                         reservations = r.getOrNull().orEmpty(),
                         classSessions = classResult.getOrNull().orEmpty(),
-                        error = null,
+                        fallo = null,
+                        leido = dias,
+                        citasSinClases = false,
                     )
+                    // Las clases que ya se veían se quedan. Si las de estos días nunca llegaron, no hay ningún día completo.
                     r.isSuccess -> it.copy(
                         isLoading = false,
                         reservations = r.getOrNull().orEmpty(),
-                        classSessions = emptyList(),
-                        error = classResult.exceptionOrNull()?.message ?: "Error cargando clases",
+                        fallo = FalloDelCalendario.de(classResult.exceptionOrNull()),
+                        leido = dias.takeIf { d -> it.leido?.contains(d) == true },
+                        citasSinClases = true,
                     )
                     else -> it.copy(
                         isLoading = false,
-                        error = r.exceptionOrNull()?.message ?: "Error cargando calendario",
+                        fallo = FalloDelCalendario.de(r.exceptionOrNull()),
+                        citasSinClases = false,
                     )
                 }
             }
