@@ -51,6 +51,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.avoqado.pos.core.util.formatMoney
+import com.avoqado.pos.core.util.formatMoneyFromCents
 import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
@@ -83,8 +84,12 @@ fun SplitPaymentSheet(
     allowByProduct: Boolean = true,
     /** D10: «Por producto» se ve pero en gris, con esta razón (null = se puede). Apagado se ve y se explica. */
     porProductoApagado: String? = null,
+    /** hz:14c40593:D4 (H46): en Mesas «Por producto» es separar la cuenta, y eso es de su hoja. null = se elige aquí, de [items] (Cobrar). */
+    onPorProducto: (() -> Unit)? = null,
     /** hz:08ce1314:D1: ya se cobró una de «Partes iguales» y faltan estas personas: la hoja abre ahí. null = cuenta sin empezar a dividir. */
     personasQueFaltan: Int? = null,
+    /** hz:14c40593:D13: propina ya elegida para toda la cuenta y sin cobrar. Al dividir se quita (cada persona pone la suya), y aquí se dice. */
+    propinaQueSeQuitaCents: Int = 0,
     onDismiss: () -> Unit,
     onConfirm: (SplitConfig) -> Unit,
 ) {
@@ -132,6 +137,15 @@ fun SplitPaymentSheet(
                 }
             }
 
+            if (propinaQueSeQuitaCents > 0) {
+                Text(
+                    text = "Al dividir se quita la propina de ${formatMoneyFromCents(propinaQueSeQuitaCents)} que ya estaba elegida.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = AvoqadoTheme.spacing.sm),
+                )
+            }
+
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
 
             if (selectedOption == null) {
@@ -141,7 +155,7 @@ fun SplitPaymentSheet(
                         title = "Por producto",
                         description = porProductoApagado ?: "Selecciona los productos para este pago",
                         enabled = porProductoApagado == null,
-                        onClick = { selectedOption = SplitType.BY_PRODUCT },
+                        onClick = onPorProducto ?: { selectedOption = SplitType.BY_PRODUCT },
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 }

@@ -16,6 +16,83 @@
   con un pago no las admite; sin internet quedaba guardada y se rechazaba al subir. Ahora no sale ni se guarda: dice «No se pudo dar la cortesía» y
   la cuenta explica «Esperando que suba el pago anterior», aviso que se quita solo. Igual con un cobro por servicio y con la cortesía o la
   cancelación de un solo producto. Sin un pago por subir nada cambia, tampoco sin internet. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Mesas: si el internet vuelve con el cobro abierto, primero sube la última ronda y luego se cobra (ANDROID y WINDOWS, hz:14c40593:D11).** La
+  caja le preguntaba al servidor cuánto falta antes de mandarle la ronda guardada, y cobraba la cuenta sin ella. Ahora espera hasta 5 segundos; si
+  no sube, dice «Esta mesa tiene cambios sin sincronizar: cóbrala cuando se sincronicen.» con «Reintentar», y si el servidor no la aceptó, manda con
+  el gerente, igual que «Pagar» en la mesa. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **«Partes iguales» y «Monto personalizado» en Mesas ya no le cobran a la última persona la propina de todos (ANDROID y WINDOWS,
+  hz:14c40593:D13).** La propina elegida para toda la cuenta se quita al dividir, la hoja lo dice antes («Al dividir se quita la propina de $7.50 que
+  ya estaba elegida.») y cada persona elige la suya. Cerrar la hoja sin dividir la conserva.
+  Tampoco la paga quien cubre lo que falta si otra persona ya cobró una parte: se quita y la caja lo dice, con o sin internet. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Mesas: la propina elegida sin internet ya no se pierde cuando vuelve la red (ANDROID y WINDOWS, hz:2ff61ccf:D2).** La caja pedía $330 y, al
+  volver el internet, pasaba a $300 sin decirlo. Ahora la propina sigue puesta, y si la cuenta cambió mientras tanto dice «La cuenta cambió: ahora
+  faltan $350.00». iOS: no aplica (sus mesas no guardan la propina).
+- **Mesas: el efectivo cobrado sin internet ya termina en su pantalla cuando vuelve la red (ANDROID y WINDOWS, hz:14c40593:D11).** El pago subía
+  bien, pero la caja se quedaba en «Cobro guardado sin conexión», sin ticket. Ahora enseña el pago con lo recibido y el cambio, imprime el ticket y
+  regresa a las mesas. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Al dividir por puesto o juntar cuentas, la propina elegida para el total de antes ya no se queda puesta (ANDROID y WINDOWS, hz:14c40593:D4).**
+  Si el MESERO la elegía en «Pagar», salía sin cobrar y después dividía o juntaba, el cobro ya no la volvía a preguntar. Ahora sí, también con
+  «Unir» del plano y sin internet. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **La tarjeta de regalo sigue sirviendo si la cuenta cambia de nombre con el cobro abierto (ANDROID y WINDOWS, hz:14c40593:D4).** Si otro aparato
+  cobraba la primera cuenta mientras se cobraba «Mesa 4 - 2», ésta pasaba a llamarse «Mesa 4» y la tarjeta contestaba «No se pudo preparar el
+  cobro». Ahora el cobro abierto conserva el nombre con que se abrió. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Cortesía, Mover y Asignar desde el plano cambian la cuenta que decía la ventana, o ninguna (ANDROID y WINDOWS, hz:14c40593:D4 y D14).** Con dos
+  cuentas en la mesa, si otro aparato cobraba la primera con la ventana abierta, al confirmar se regalaba o se movía la otra. Ahora no se toca
+  nada y dice «Esa cuenta cambió de lugar; vuelve a elegirla.». Además, una cuenta con efectivo por subir ya no se regala desde el plano, ni
+  completa ni por producto: dice «Esperando que suba el pago anterior». iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Una cuenta ya cobrada en efectivo que todavía no sube ya no acepta que le junten otra (ANDROID y WINDOWS, hz:14c40593:D4).** Al fusionarla o
+  unirla desde el plano, «Ya pagada» volvía a «Pagar» y al regresar la red quedaba una operación por revisar. Ahora dice «Esperando que suba el
+  pago anterior» y no cambia nada; en la cuenta, «Fusionar cuentas» sale en gris con ese motivo. El dinero siempre estuvo bien. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
+- **Al asignar, cancelar, dar cortesía o unir desde el plano, el resultado ya dice bien cuántas cuentas (ANDROID y WINDOWS, hz:14c40593:D4).**
+  Decía «1 asignadas a …», «1 cuentas de cortesía» y «1 se aplicarán». Ahora: «1 cuenta asignada a …», «2 cuentas canceladas», «1 se
+  aplicará al sincronizar» y «1 falló». iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **«Deshacer separación» dice «Deshaciendo…» mientras trabaja (ANDROID y WINDOWS, hz:14c40593:D4).** Con la red lenta pasaban unos 8 segundos
+  sin nada en pantalla. Ahora el botón cambia de texto y no acepta otro toque hasta que termina. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
+- **Sin internet, cobrar lo que queda de una cuenta separada ya termina en «Pago exitoso» (ANDROID y WINDOWS, hz:14c40593:D4).** La original se
+  quedaba en «Cobro guardado sin conexión» con un círculo, sin ticket y con su importe en el plano, hasta que volvía la red. Ahora termina
+  como la cuenta nueva: dice el cambio, imprime el ticket de lo que quedó y suelta la mesa si nadie más debe. Es un solo pago, como antes.
+  iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Desde el plano ya se sabe qué cuenta de la mesa se cancela, se regala, se mueve o se asigna (ANDROID y WINDOWS, hz:14c40593:D4).** Con dos cuentas
+  abiertas, esas acciones usan una sola y no lo decían. Ahora dicen «Sólo se cancela la cuenta 1 de 2 ($118.80). Las demás siguen abiertas.», y
+  la hoja de la mesa, «Cuenta 1 de 2». Además, al cancelar desde la hoja ya se ve «Cuenta cancelada». iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
+- **Una mesa abierta sin internet ya no ofrece una terminal que no la puede cobrar (ANDROID y WINDOWS, hz:14c40593:D4).** Si la red volvía con
+  el cobro abierto, «Cobrar con terminal» se prendía y la tarjeta no salía: daba error. Ahora sigue en gris y dice qué hacer: salir del cobro y
+  volver a entrar. Mientras no haya internet, dice que la tarjeta lo necesita. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **«Pagar» → «Dividir cuenta» → «Por producto» ya separa la cuenta de la mesa (ANDROID y WINDOWS, hz:14c40593:D4).** Enseñaba un solo renglón
+  con toda la cuenta. Ahora abre «Separar en otra cuenta», igual que desde el menú de la mesa, y si no se puede sale en gris con su razón.
+  iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Al separar una cuenta, la propina que se había elegido ya no se queda en la original (ANDROID y WINDOWS, hz:14c40593:D4).** Era de la cuenta
+  completa y volvía a salir puesta al cobrar lo que quedó. Ahora cada cobro pregunta la suya, también al deshacer la separación y sin
+  internet. Si no se separa, la propina elegida sigue ahí. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Una cuenta separada sin internet que ya tiene un abono dice «Por pagar $64.35» (ANDROID y WINDOWS, hz:14c40593:D4).** Decía sólo «$64.35», como si
+  fuera su total. Ahora se lee igual que la original. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Una cuenta separada sin internet sigue bien al volver la red, sin salir de ella (ANDROID y WINDOWS, hz:14c40593:D4).** Su reloj saltaba al de
+  la cuenta original, «Cuentas de la mesa» ya no la marcaba «Actual» y el aviso «falta confirmar su importe» se quedaba junto a «Pagar
+  $118.80». iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **«Separar en otra cuenta» ya no promete un cobro que no se puede hacer (ANDROID y WINDOWS, hz:14c40593:D4).** Sin internet y con el
+  importe sin confirmar, el botón decía «Separar y cobrar $118.80» y la cuenta nueva no se podía cobrar. Ahora dice «Separar» y avisa que se
+  cobra cuando vuelva la conexión. La hoja también avisa «Sin internet» cuando hay WiFi pero nadie contesta. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
+- **Sin internet y con un solo efectivo por el total, el cobro de una mesa ya dice qué falta (ANDROID y WINDOWS, hz:14c40593:D4).** Pedía «cobra el
+  total con una sola forma de pago» y ya lo era. Ahora dice «toca «Finalizar cobro» y se guarda en este aparato.». No cambia cómo se
+  registra el pago. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **En el plano, una mesa chica con varias cuentas ya dice «6 cuentas» completo (ANDROID y WINDOWS, hz:14c40593:D4).** Se leía sólo «6», pegado a
+  la orilla. La letra se achica nada más donde no cabe. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **En la lista de mesas, una mesa con varias cuentas dice cuántas tiene (ANDROID y WINDOWS, hz:14c40593:D4).** Decía el importe de una sola,
+  como si fuera lo que debe la mesa. Ahora dice «2 cuentas · 0:17», como el plano. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Un cobro en efectivo que empezó sin internet ya no truena si la red vuelve con él abierto (ANDROID y WINDOWS, hz:14c40593:D4).** En una
+  mesa abierta sin internet, al tocar el billete salía «Error en el pago · Order not found» y no quedaba cobrado. Ahora termina por donde
+  empezó: se guarda y se sube solo. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Tocar «Ver» de un pedido en línea mientras se cobra una mesa ya no te saca del cobro (ANDROID y WINDOWS, hz:d4b40380:D3).** La app se iba a
+  «Más» con la mesa todavía «cobrando»; al entrar a «Cobrar», la venta a medias que hubiera ahí se borraba sin aviso y salía «Cuenta Mesa 5», y
+  una venta de mostrador podía quedar registrada en la cuenta de esa mesa. Ahora la franja dice «Se abre al terminar el cobro» y los pedidos se
+  abren solos al cobrar o cancelar. Mientras tanto, la franja de ventas por revisar abre su lista ahí mismo en vez de irse a «Ventas». iOS:
+  ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Una clienta registrada sin teléfono ya no sale como «Invitado» en la lista de su clase (ANDROID y WINDOWS, hz:d4b40380:D8).** «Invitado» queda
+  sólo para quien no tiene ficha. Sólo cambia el texto. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Con tu propio PIN, la venta empezada ya no se pierde (ANDROID y WINDOWS, hz:d4b40380:D1).** Si te acababan de cambiar los permisos, el plan
   o las reservas, al poner tu PIN en «Cambiar usuario» la pantalla se rehacía y la venta sin cobrar de «Cobrar» se borraba sin aviso. Ahora
   queda en «Carritos guardados» y sale el mismo aviso que cuando entra otra persona; también si los ajustes llegan justo al abrir la app. Sin
@@ -113,6 +190,13 @@
   (la errata es de esta pantalla).
 
 ### Changed
+- **En Mesas, cobrar «Por producto» es separar la cuenta, también sin internet (ANDROID y WINDOWS, hz:14c40593:D4).** Se eligen los
+  productos de un comensal y «Separar y cobrar $89.10» abre el cobro de su propia cuenta, «Mesa 4 - 2», con su parte del descuento y del
+  servicio. Sin internet, las dos cuentas siguen en el aparato con lo que debe cada una y suben en orden al volver. «Deshacer separación»
+  regresa los productos mientras ninguna de las dos se haya cobrado ni cambiado; si no se pudo, te quedas en la cuenta que falta por cobrar.
+  Lo que no se puede sale en gris y dice por qué. Si otra tablet separó o juntó la cuenta mientras tanto, el cobro lo dice y nunca se
+  registra por un importe que ya no es. Necesita el SERVIDOR que manda la parte de cada producto; con uno anterior, lo separado sin internet
+  se cobra cuando sube. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Al cobrar una mesa, avisa si falta liberar un tiempo (ANDROID y WINDOWS, hz:fa553db3:D1).** Si algo sigue «En espera de liberar»,
   «Pagar» lo enseña antes de abrir el cobro: «Liberar y cobrar» lo manda a preparar y sigue; «Cobrar sin liberar» cobra y lo deja en espera.
   Antes se cobraba sin decir nada y la cocina no lo preparaba. Sale una vez por cobro, no en cada parte, y también sin internet. Quien no

@@ -149,8 +149,11 @@ data class OpenCheckSummary(
      * cuenta su tiempo antes de que el servidor mande `createdAt` (colores de mesa por tiempo).
      */
     val abiertaLocalEn: String? = null,
-    /** hz:403fe421:D3: lo que falta según el SERVIDOR. null = servidor viejo, cuenta de otro sistema o abierta aquí sin red. */
+    /** hz:403fe421:D3: lo que falta según el SERVIDOR; tras un abono sin red, según este aparato hasta que suba (hz:14c40593:D4). null = servidor
+     *  viejo, cuenta de otro sistema o abierta aquí sin red. En una [isProvisional], [total] ya es lo que falta: no se le resta. */
     val saldo: SaldoDeLaCuenta? = null,
+    /** hz:14c40593:D4: sólo la pone este aparato: el [total] de una cuenta [isProvisional] es exacto (se separó aquí y nada lo ha cambiado). */
+    val importeSabido: Boolean = false,
 ) {
     val totalDisplay: String get() = "$${String.format(java.util.Locale.US, "%.2f", total)}"
 
@@ -391,11 +394,27 @@ data class MergeOrdersRequest(
     /** hz:b7db38c8:D1: la llave del toque, la misma con que la cola lo reenvía. Null (aparato sin UUID) = no viaja. */
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val httpOperation: HttpOperationToken? = null,
+    /** hz:14c40593:D4: esta unión DESHACE una separación (el SERVIDOR regresa los productos, no junta dos cuentas). Null = no viaja. */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val deshacerSeparacion: Boolean? = null,
 )
 
-/** POST .../orders/:orderId/split body — separar artículos en cuenta nueva. */
+/**
+ * POST .../orders/:orderId/split body — separar artículos en cuenta nueva. hz:14c40593:D4: [newLocalOrderId] es la llave de la cuenta
+ * nueva, la misma con que la cola la reenvía si se pierde la respuesta (un SERVIDOR viejo la ignora).
+ */
 @Serializable
-data class SplitOrderRequest(val itemIds: List<String>)
+data class SplitOrderRequest(val itemIds: List<String>, val newLocalOrderId: String)
+
+/** hz:14c40593:D4: la cuenta que nació al separar, como la contesta el SERVIDOR. */
+@Serializable
+data class CuentaSeparada(val id: String, val orderNumber: String = "", val total: Double = 0.0, val version: Int = 0)
+
+@Serializable
+data class SplitOrderData(val created: CuentaSeparada? = null)
+
+@Serializable
+data class SplitOrderResponse(val success: Boolean = true, val data: SplitOrderData? = null)
 
 /** hz:9520ac8a:D2: POST .../orders/:orderId/discounts/coupon — el código del cupón que dio la clienta (sólo en línea). */
 @Serializable
@@ -571,7 +590,31 @@ data class OrderDetail(
     /** Permisos 4e-2 (hz:1c2e2347:D7), aditivo: lo cobrado con tarjetas de regalo vivas (importe + propina, centavos). Es el tope del PIN de
      *  «Regresar el saldo y cancelar». null = SERVIDOR viejo: sin tope no se ofrece con el PIN. */
     val saldoConTarjetasCents: Long? = null,
-)
+    /** hz:14c40593:D4, aditivo: la cuenta de la que se separó ésta. null = de ninguna, o un SERVIDOR que no lo dice. */
+    val separadaDe: CuentaDeOrigen? = null,
+    /** hz:14c40593:D4, aditivo: la cuenta con la que se juntó ésta, ya cancelada. null = con ninguna, o un SERVIDOR que no lo dice. */
+    val juntadaCon: CuentaDeOrigen? = null,
+    /** hz:14c40593:D4, aditivo: por qué el SERVIDOR no la separa (premio, puntos, vales, abono…), con su texto. null = se puede, o uno viejo. */
+    val noSePuedeSeparar: String? = null,
+    /** hz:14c40593:D4, sólo de este aparato: de la cuenta se fueron productos y falta la parte de alguno: su importe no se enseña. */
+    val importePorConfirmar: Boolean = false,
+    /** hz:14c40593:D4, sólo de este aparato: las partes de sus renglones ya traen su descuento, su servicio y su IVA (`soloEstos`). */
+    val conAjustes: Boolean = false,
+) {
+    /**
+     * Las otras llaves con que la cola de un aparato puede nombrar esta cuenta: las de las que se juntaron en ella (hz:b7db38c8:D2) y la
+     * que nació con ella si se separó de otra (hz:14c40593:D4).
+     */
+    val otrasLlaves: List<String> get() = cuentasUnidas.orEmpty() + listOfNotNull(separadaDe?.newLocalOrderId)
+}
+
+/**
+ * [newLocalOrderId]: la llave con la que nació la cuenta separada (null = el SERVIDOR no la sabe). [noSePuedeDeshacer]: por qué ya no se puede
+ * regresar a ésta, en palabras del SERVIDOR (p. ej. ya se cobró); null = se puede, o el SERVIDOR no lo dice.
+ */
+@Serializable
+data class CuentaDeOrigen(val orderId: String, val orderNumber: String = "", val newLocalOrderId: String? = null,
+    val noSePuedeDeshacer: String? = null)
 
 @Serializable
 data class PreBillBalance(
@@ -652,6 +695,11 @@ data class OrderDetailItem(
     val sentToKitchenAt: String? = null,
     val isCortesia: Boolean = false,
     val cortesiaReason: String? = null,
+    /**
+     * hz:14c40593:D4: lo que paga esta línea si se va a otra cuenta, con su parte del descuento, el cargo por servicio y el IVA aparte. Lo
+     * calcula el SERVIDOR: null (SERVIDOR viejo, o una cuenta que no se puede repartir) = no se sabe, nunca se estima aquí.
+     */
+    val parteCents: Int? = null,
 )
 
 @Serializable

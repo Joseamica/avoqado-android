@@ -216,4 +216,35 @@ class RefundAmountCalculatorTest {
         assertNull(item.chargedTotal)
         assertEquals(100.0, monto(item), 0.001)
     }
+
+    // hz:28d26371:D3: `chargedTotal` ya trae la parte del servicio en %; `chargedServiceCharge` dice cuánto. Mismos casos que el panel.
+    @Test
+    fun `a dish of 300 with 10 percent service refunds 330 and says 30 is service`() {
+        val item = TransactionItem(id = "oi_s", productName = "Arrachera", quantity = 1, amount = 300.0, chargedTotal = 330.0, chargedServiceCharge = 30.0)
+
+        assertEquals(330.0, monto(item), 0.001)
+        assertEquals(30.0, RefundAmountCalculator.serviceChargeIn(item, 1), 0.0)
+    }
+
+    @Test
+    fun `service of three units returned one by one is what the server stores`() {
+        fun pieza(yaDevueltas: Int) = RefundAmountCalculator.serviceChargeIn(
+            TransactionItem(id = "oi_t", quantity = 3, amount = 9.99, chargedTotal = 10.99, chargedServiceCharge = 1.0, refundedQty = yaDevueltas),
+            1,
+        )
+
+        assertEquals(listOf(0.34, 0.33, 0.33), listOf(pieza(0), pieza(1), pieza(2)))
+    }
+
+    @Test
+    fun `without service or with an older server there is nothing to explain`() {
+        assertEquals(0.0, RefundAmountCalculator.serviceChargeIn(detalleConItem("90.5"), 1), 0.0)
+        assertEquals(0.0, RefundAmountCalculator.serviceChargeIn(detalleConItem(null), 1), 0.0)
+        assertEquals(null, detalleConItem("null").chargedServiceCharge)
+    }
+
+    @Test
+    fun `chargedServiceCharge is decoded from the transaction detail`() {
+        assertEquals(30.0, detalleConItem("330, \"chargedServiceCharge\": 30").chargedServiceCharge!!, 0.0)
+    }
 }

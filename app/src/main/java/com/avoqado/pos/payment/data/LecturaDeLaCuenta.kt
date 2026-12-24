@@ -40,7 +40,7 @@ internal fun OrderDetail.comoEstadoDeLaCuenta(): EstadoDeLaCuenta? {
         saldo.tipAmountCents !in 0..saldo.orderTotalCents || saldo.totalPaidCents < 0
     ) return null
     val cierre = when {
-        status == "CANCELLED" -> CierreDeLaCuenta.CANCELADA
+        status == "CANCELLED" -> if (juntadaCon != null) CierreDeLaCuenta.JUNTADA else CierreDeLaCuenta.CANCELADA
         status == "DELETED" || paymentStatus == "REFUNDED" -> CierreDeLaCuenta.CERRADA
         else -> null
     }
@@ -66,7 +66,8 @@ internal fun OrderDetail.comoEstadoDeLaCuenta(): EstadoDeLaCuenta? {
         },
         admitePagoMixto = !esCuentaDeTarjetas && source !in fuentesDePlataforma,
         cierre = cierre,
-        cuentasUnidas = cuentasUnidas.orEmpty(),
+        version = version,
+        otrasLlaves = otrasLlaves,
         renglones = renglonesDePreCuenta(items).map { renglon ->
             PaymentItem(
                 name = renglon.name,

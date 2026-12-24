@@ -37,6 +37,12 @@ class SecureStorage @Inject constructor(
     val sessionInvalidated: kotlinx.coroutines.flow.SharedFlow<Long> = _sessionInvalidated
 
     /**
+     * hz:77a30fe8:D8: por qué el SERVIDOR cerró la sesión («Esta sucursal está suspendida…»), para decirlo en «Iniciar sesión». Lo pone
+     * quien renovaba, ANTES de cerrarla, y lo consume el aviso. En memoria: si la app muere en medio, sólo se pierde el texto.
+     */
+    @Volatile var motivoDelCierre: String? = null
+
+    /**
      * El sello de sesión (D4, 29-oct): sube cada vez que cambia quién está adentro, al instalar una sesión (contraseña,
      * PIN, huella) y al cerrarla, y también al cambiar de sucursal (retiro con gerente, H5: una respuesta que salió en la
      * sucursal A no instala sus permisos en B, ni en A después de A → B → A). No sube al renovar las llaves. Una petición,

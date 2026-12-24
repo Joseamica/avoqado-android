@@ -281,6 +281,36 @@ class TokenRefreshSingleFlightTest {
         assertEquals(1, server.requestCount)
     }
 
+    /** hz:77a30fe8:D8: lo que se le puede enseñar a la persona de un rechazo que cierra su sesión. */
+    private fun motivoDe(codigo: Int, cuerpo: String): String? {
+        val motivos = mutableListOf<String?>()
+        every { secureStorage.motivoDelCierre = captureNullable(motivos) } returns Unit
+        server.enqueue(MockResponse().setResponseCode(codigo).setBody(cuerpo))
+        authenticator.authenticate(null, original401())
+        verify(exactly = 1) { secureStorage.clearSessionSiSigue("refresh-viejo") }
+        return motivos.last()
+    }
+
+    @Test
+    fun `D8 con la sucursal suspendida la sesion se cierra con el motivo del SERVIDOR`() {
+        assertEquals("Esta sucursal está suspendida.", motivoDe(401, """{"message":"Esta sucursal está suspendida.","code":"VENUE_NOT_OPERATIONAL"}"""))
+    }
+
+    @Test
+    fun `D8 un 403 del SERVIDOR tambien trae su motivo`() {
+        assertEquals("Ninguna de tus sucursales está operativa", motivoDe(403, """{"message":"Ninguna de tus sucursales está operativa"}"""))
+    }
+
+    @Test
+    fun `D8 el texto tecnico de una llave vencida no se le ensena a nadie`() {
+        assertNull(motivoDe(401, """{"message":"Token de refresco inválido o expirado"}"""))
+    }
+
+    @Test
+    fun `D8 un 403 que no es del SERVIDOR no trae motivo`() {
+        assertNull(motivoDe(403, "<html>blocked</html>"))
+    }
+
     @Test
     fun `si otra persona entro mientras se renovaba, no se pisan sus llaves ni se reenvia (Codex D9)`() {
         // A pidió algo con la llave vencida; mientras su renovación viajaba, B entró con su PIN y guardó su sesión.

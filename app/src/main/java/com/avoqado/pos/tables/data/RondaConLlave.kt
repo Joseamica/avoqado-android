@@ -17,6 +17,9 @@ object RondaConLlave {
     /** Espejo EXACTO de la llave que inyecta el reducer del servidor (`sync:<intentId>:<idx>`). */
     fun llave(roundKey: String, idx: Int): String = "sync:$roundKey:$idx"
 
+    /** ¿[id] es la llave de un producto de una ronda y no su id del SERVIDOR? El SERVIDOR lo conoce por ella como `externalId`. */
+    fun esLlave(id: String): Boolean = id.startsWith("sync:")
+
     fun conLlaves(items: List<AddOrderItemRequest>, roundKey: String): List<AddOrderItemRequest> =
         items.mapIndexed { idx, item -> item.copy(externalId = llave(roundKey, idx)) }
 

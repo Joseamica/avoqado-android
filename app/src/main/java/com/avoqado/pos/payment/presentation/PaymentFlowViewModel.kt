@@ -117,6 +117,7 @@ import com.avoqado.pos.payment.domain.FormaPreparadaDeMesa
 import com.avoqado.pos.payment.domain.IntentoDePagoPreparado
 import com.avoqado.pos.payment.domain.ManualPaymentChoice
 import com.avoqado.pos.payment.domain.PartePreparadaDeMesa
+import com.avoqado.pos.payment.domain.PaymentOverlayState
 import com.avoqado.pos.payment.domain.PagoDeLaCuenta
 import com.avoqado.pos.payment.domain.PreparacionDeMesa
 import com.avoqado.pos.payment.domain.dejaUnEfectivoCorto
@@ -124,9 +125,11 @@ import com.avoqado.pos.payment.domain.ResultadoPreparacionDeMesa
 import com.avoqado.pos.payment.domain.repartirPreparacion
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -558,12 +561,23 @@ class PaymentFlowViewModel @Inject constructor(
 
     private fun mesaCapturada(venueId: String): MesaCapturada? =
         mesaDelCobro?.let { MesaCapturada(it, venueId, contextoDeLaMesaDelCobro) }
+
+    /**
+     * D5 · B1: ¿el efectivo de [orderId] va por la cola de mesas? La abierta sin red y la que se cobra con `cobroSinRed`. hz:14c40593:D4 (A12):
+     * lo dice la foto del cobro, no la sesión viva: si la cuenta sube con el cobro abierto, la sesión ya trae el id del SERVIDOR, pero este
+     * cobro sigue con la llave de aquí, que sólo la cola traduce (un `/pay` contesta 404 y no se encola).
+     */
+    private fun vaPorLaColaDeMesas(orderId: String?): Boolean =
+        mesaDelCobro?.let { (it.isProvisional || it.cobroSinRed) && it.orderId == orderId } == true
+
     private var nombreDelNegocioDelCobro: String = "Avoqado"
     /** D4 (mesas40): quien tiene la sesión al abrir el cobro — «Atendió» sin mesero ni vendedor elegido. Nunca «Staff». */
     private var nombreDeLaSesionDelCobro: String? = null
     private var selectedMethod: PaymentMethod? = null
     private var currentRating: Int? = null
     private var currentTipCents: Int = 0
+    /** hz:2ff61ccf:D2: lo que faltaba según la tablet al elegir la propina sin haber leído la cuenta. null = no hay ninguna por guardar. */
+    private var faltabaAlElegirSinLeer: Int? = null
     private var createdOrderId: String? = null
     private var createdOrderNumber: String? = null  // folio real del backend
     /**
@@ -872,6 +886,7 @@ class PaymentFlowViewModel @Inject constructor(
         cambioEnsenadoCents: Int? = null,
         /** M1: la caja del aparato con que EMPEZÓ esta venta (`cajaDelCobro`), capturada por quien llama. */
         cajaDelAparato: String?,
+        loQueVio: com.avoqado.pos.payment.data.LoQueVio? = null,
     ): Apartado {
         if (cart == null || pedido == null) return Apartado.NINGUNO
         if (!permiteColaCapturada) return Apartado.NINGUNO
@@ -918,6 +933,7 @@ class PaymentFlowViewModel @Inject constructor(
                 cashRoundingCents = redondeoCents,
                 cashRoundingMode = modoDeRedondeo,
                 cambioEnsenadoCents = cambioEnsenadoCents,
+                loQueVio = loQueVio,
             )
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -2162,6 +2178,14 @@ class PaymentFlowViewModel @Inject constructor(
         return completionAlSalirMixto.also { completionAlSalirMixto = null }
     }
 
+    private val PaymentFlowState.esperaRespuesta get() = this is PaymentFlowState.Processing || this is PaymentFlowState.SentToTerminal
+
+    /** hz:77a30fe8:D8: para «Se cerró la sesión», si este cobro iba a medio registrar. La sucursal, sólo si la persona tiene varias. */
+    private val avisoDeCobroAMedias: () -> String? = {
+        val sucursal = nombreDelNegocioDelCobro.takeIf { secureStorage.venuesList.size > 1 }?.let { " de $it" }.orEmpty()
+        "Estabas cobrando una cuenta$sucursal: revisa si quedó pagada antes de volver a cobrarla.".takeIf { _state.value.esperaRespuesta }
+    }
+
     /** hz:7fab3d27:D1: lo último de ESTE cobro que se pintó en la pantalla del cliente. Va ANTES del init, que ya pinta (Main.immediate). */
     private var ultimoPintado: PaymentFlowState? = null
 
@@ -2170,6 +2194,17 @@ class PaymentFlowViewModel @Inject constructor(
         // cache-first: si falla, conserva la última lista buena — nunca deja al
         // cajero sin poder registrar la venta que acaba de entregar.
         viewModelScope.launch { tenderTypeRepository.refresh() }
+        // 🔴 hz:77a30fe8:D8: al cerrarse la sesión se va la pantalla, pero Navigation no destruye este ViewModel y su efectivo quedaba
+        // apartado hasta reiniciar la app. Se suelta como en [onCleared], y sólo cuando su petición ya contestó. Si la venta se cobró,
+        // [alCobrarLaVenta] ya decide por sus intentos.
+        viewModelScope.launch {
+            secureStorage.sessionInvalidated.collectLatest { generacionDelCierre ->
+                // Como en AppState: si ya entró otra persona, ese cierre no es de quien está y la venta sigue en pantalla.
+                if (!secureStorage.siSigueLaGeneracion(generacionDelCierre)) return@collectLatest
+                val fin = _state.first { !it.esperaRespuesta }
+                if (fin !is PaymentFlowState.Success) soltarLosApartadosDeEstaVenta()
+            }
+        }
         // OJO: el espejo del estado de envío (enviando/enviado/error) vive en un
         // init MÁS ABAJO, después de declarar los StateFlow que colecta. Aquí
         // arriba crashea: viewModelScope usa Main.immediate y correría el collect
@@ -2209,6 +2244,7 @@ class PaymentFlowViewModel @Inject constructor(
         desvincularRecuperacionDeFoto?.invoke()
         desvincularRecuperacionDeFoto = null
         destruido = true
+        if (PaymentOverlayState.avisoSiSeCierraLaSesion === avisoDeCobroAMedias) PaymentOverlayState.avisoSiSeCierraLaSesion = null
         // CPAD (hz:ca384958:D3): la pantalla se fue con un alta en efectivo con combo en duda: nadie la va a cobrar.
         entregarLaLlaveDelAltaEnDudaAlSalir()
         // 🔴 D2 v7: la pantalla se fue sin que la cajera decidiera (con o sin el POST en vuelo): los apartados se quedan
@@ -3184,7 +3220,10 @@ class PaymentFlowViewModel @Inject constructor(
         }
         // hz:0e17ea18:D2: la primera fila guarda los pagos que la cuenta ya trae; las siguientes conservan esa foto (lo que otro
         // registre entre una y otra se revisa antes de cobrar).
-        val base = foto.sinAutorizacion().let { if (it.pagos.isEmpty()) it.copy(pagosVistosIds = cuenta.pagos.idsDePagos()) else it }
+        // Sin red no hay lista de pagos: se queda la de cuando se eligió la propina, o un anticipo parecería de otra persona (auditoría r3 #4).
+        val base = foto.sinAutorizacion().let {
+            if (it.pagos.isEmpty() && aperturaMixta?.saldoLocal != true) it.copy(pagosVistosIds = cuenta.pagos.idsDePagos()) else it
+        }
         val preparado = base.agregar(montoCents, forma) ?: return
         if (guardarPreparacion(preparado)) {
             _avisoPagoMixto.value = null
@@ -3225,11 +3264,11 @@ class PaymentFlowViewModel @Inject constructor(
     }
 
     fun quitarPagoDeMesa(numero: Long) {
-        cuentaParaEditarPreparacion() ?: return
+        val cuenta = cuentaParaEditarPreparacion() ?: return
         val foto = preparacionDeMesa.value
         if (foto.pagos.none { it.numero == numero }) return
         val preparado = foto.sinAutorizacion().quitar(numero) ?: return
-        guardarPreparacion(preparado)
+        if (guardarPreparacion(preparado)) quitarPropinaSiOtroCobro(cuenta)?.let(::seguirSinPropina)
     }
 
     /**
@@ -3241,7 +3280,48 @@ class PaymentFlowViewModel @Inject constructor(
         val foto = preparacionDeMesa.value
         val revisados = mostrados intersect cuenta.pagos.idsDePagos()
         if (foto.pagos.isEmpty() || foto.pagosVistosIds.containsAll(revisados)) return
-        if (guardarPreparacion(foto.copy(pagosVistosIds = foto.pagosVistosIds + revisados))) _avisoPagoMixto.value = null
+        val quitada = quitarPropina(foto) // antes que lo revisado: si la app se cierra en medio, se vuelve a preguntar
+        if (!guardarPreparacion(preparacionDeMesa.value.copy(pagosVistosIds = foto.pagosVistosIds + revisados))) return
+        _avisoPagoMixto.value = null
+        quitada?.let(::seguirSinPropina)
+    }
+
+    /**
+     * hz:14c40593:D13: la propina pendiente era de toda la cuenta y otra caja u otra persona ya cobró una parte: si se quedara, la pagaría
+     * completa quien cubre lo que falta. Con pagos preparados se quita al revisarlos: «Son otros pagos» o quitar el último.
+     * @return lo que se le dice a la cajera si la quitó.
+     */
+    private fun quitarPropinaSiOtroCobro(cuenta: EstadoDeLaCuenta): String? = preparacionDeMesa.value
+        .takeIf { it.pagos.isEmpty() && it.intento == null && !it.pagosVistosIds.containsAll(cuenta.pagos.idsDePagos()) }
+        ?.let { quitarPropina(it) }
+
+    /**
+     * hz:2ff61ccf:D2: la propina que se eligió sin red, antes de leer la cuenta, sólo estaba en memoria, y lo que se cobra es la preparación.
+     * Sólo se pregunta si la mesa no traía propina ni pagos preparados ([propinaYaVista]). Si falta menos que al elegirla, ningún pago se da
+     * por visto: [quitarPropinaSiOtroCobro] la quita y lo dice.
+     */
+    private fun guardarPropinaElegidaSinLeer(cuenta: EstadoDeLaCuenta) {
+        val faltaba = faltabaAlElegirSinLeer ?: return
+        if (!usaPreparacionDeMesa || !cuenta.esRepartible()) return
+        faltabaAlElegirSinLeer = null
+        if (currentTipCents > 0) {
+            guardarPreparacion(preparacionDeMesa.value.copy(propinaPendienteCents = currentTipCents, propinaSobreCents = cuenta.faltaCents,
+                pagosVistosIds = if (cuenta.faltaCents < faltaba) emptySet() else cuenta.pagos.idsDePagos()))
+        }
+        currentTipCents = preparacionDeMesa.value.propinaPendienteCents
+    }
+
+    private fun quitarPropina(foto: PreparacionDeMesa, porque: String = "Ya se cobró una parte de esta cuenta"): String? {
+        val propina = foto.propinaPendienteCents
+        if (propina == 0 || !guardarPreparacion(foto.copy(propinaPendienteCents = 0))) return null
+        currentTipCents = 0
+        return "$porque: se quitó la propina anterior de ${formatMoneyFromCents(propina)}."
+    }
+
+    private fun seguirSinPropina(aviso: String) {
+        limpiarMontoDeParte()
+        _avisoPagoMixto.value = aviso
+        _state.value = PaymentFlowState.SelectingPaymentMethod(currentBaseAmount())
     }
 
     private fun List<PagoDeLaCuenta>.idsDePagos(): Set<String> = mapTo(mutableSetOf()) { it.paymentId }
@@ -3307,14 +3387,16 @@ class PaymentFlowViewModel @Inject constructor(
             } else "Revisa los importes, la propina y el efectivo recibido de los pagos preparados."
             return null
         }
-        if ((sinConexionDePagoMixto() || cobroDeMesaSinRed()) && (!reparto.alcanzaParaFinalizar || reparto.partes.size != 1 ||
-                reparto.partes.single().forma !is FormaPreparadaDeMesa.Efectivo || soloConConexion)
-        ) {
+        if ((sinConexionDePagoMixto() || cobroDeMesaSinRed()) && !reparto.seGuardaSinRed()) {
             _avisoPagoMixto.value = "Se necesita conexión para registrar estos pagos. La preparación quedó guardada."
             return null
         }
         return reparto
     }
+
+    /** Sin red sólo se registra un efectivo que cubre todo. */
+    private fun ResultadoPreparacionDeMesa.Valida.seGuardaSinRed(): Boolean =
+        alcanzaParaFinalizar && partes.singleOrNull()?.forma is FormaPreparadaDeMesa.Efectivo && !soloConConexion
 
     private fun registrarSiguientePreparado(cuenta: EstadoDeLaCuenta) {
         val apertura = aperturaMixta ?: return
@@ -3457,7 +3539,7 @@ class PaymentFlowViewModel @Inject constructor(
         _avisoPagoMixto.value = aviso.takeUnless { fijo }
         _state.value = if (cuenta?.esRepartible() == true) {
             PaymentFlowState.SelectingPaymentMethod(cuenta.faltaCents + currentTipCents, rechazoDefinitivoUltimoPago = aviso.takeIf { fijo })
-        } else LeyendoLaCuenta(Paso.CERRADA, aviso = cuenta?.rechazoDeUnida ?: aviso)
+        } else LeyendoLaCuenta(Paso.CERRADA, aviso = cuenta?.rechazoEnLaCola ?: aviso)
     }
 
     private suspend fun resolverPreparadoAnterior(
@@ -3570,6 +3652,7 @@ class PaymentFlowViewModel @Inject constructor(
         val guardada = guardarPreparacion(foto.copy(
             pagos = foto.pagos.filterNot { it.numero == intento.numero },
             propinaPendienteCents = (foto.propinaPendienteCents - pago.propinaCents).coerceAtLeast(0),
+            propinaSobreCents = foto.propinaSobreCents?.let { (it - baseRegistrada).coerceAtLeast(0) },
             saldoBaseEsperadoCents = cuenta.faltaCents.takeIf { conservarAutorizacion },
             pagosAntesIds = if (conservarAutorizacion) ids else emptySet(),
             numerosAutorizados = if (conservarAutorizacion) foto.numerosAutorizados - intento.numero else emptyList(),
@@ -3651,6 +3734,10 @@ class PaymentFlowViewModel @Inject constructor(
         val respaldo: PaymentCompletion,
         val cierreDeReserva: kotlinx.coroutines.Job?,
         val ultimoPagoRegistrado: UltimoPagoDeMesa?,
+        /** hz:14c40593:D4 (A10): el dinero entró a otra cuenta; al releer ésta ya no hay nada que cobrar y se dice dónde quedó. */
+        val enOtraCuenta: String? = null,
+        /** Lo recibido por esta parte: en la cola todavía no tiene el id de su pago; se anota con él al subir. */
+        val efectivo: EfectivoDeAbonoConfirmado? = null,
     )
 
     private var aperturaMixta: AperturaMixta? = null
@@ -3691,16 +3778,23 @@ class PaymentFlowViewModel @Inject constructor(
     private val _comprobantesDeTarjeta = MutableStateFlow<Map<String, ComprobanteDeTarjeta>>(emptyMap())
     val comprobantesDeTarjeta: StateFlow<Map<String, ComprobanteDeTarjeta>> = _comprobantesDeTarjeta.asStateFlow()
     private var lecturaMixtaPendiente: LecturaMixtaPendiente? = null
+    /** Lo que la caja veía por cobrar antes de releer la cuenta; un reintento de la misma lectura conserva el primero (auditoría r3 #2). */
+    private var faltabaEnPantalla: Int? = null
     private var montoDeParte: MontoDeParte? = null
     private val _estadoDeLaCuenta = MutableStateFlow<EstadoDeLaCuenta?>(null)
     val estadoDeLaCuenta: StateFlow<EstadoDeLaCuenta?> = _estadoDeLaCuenta.asStateFlow()
     private val _avisoPagoMixto = MutableStateFlow<String?>(null)
     private val _ofreceTotalSinRed = MutableStateFlow(false)
     val avisoPagoMixto: StateFlow<String?> = combine(
-        _avisoPagoMixto, _ofreceTotalSinRed, sinRedEnElCobro, state, estadoDeLaCuenta,
-    ) { aviso, ofreceTotal, sinRed, fase, cuenta ->
-        aviso ?: PAGO_MIXTO_SIN_CONEXION.takeIf {
-            ofreceTotal && sinRed && fase is PaymentFlowState.SelectingPaymentMethod && cuenta?.admitePagoMixto != false
+        _avisoPagoMixto, _ofreceTotalSinRed, sinRedEnElCobro, state, estadoDeLaCuenta.combine(preparacionDeMesa) { cuenta, foto -> cuenta to foto },
+    ) { aviso, ofreceTotal, sinRed, fase, (cuenta, foto) ->
+        when {
+            aviso != null -> aviso
+            !ofreceTotal || !sinRed || fase !is PaymentFlowState.SelectingPaymentMethod || cuenta?.admitePagoMixto == false -> null
+            // H52: ya es una sola forma de pago; lo que falta es el toque.
+            cuenta != null && foto.intento == null && (repartirPreparacion(foto, cuenta.faltaCents, modoDeRedondeoDelCobro ?: ModoDeRedondeo.OFF)
+                as? ResultadoPreparacionDeMesa.Valida)?.seGuardaSinRed() == true -> PAGO_LISTO_SIN_CONEXION
+            else -> PAGO_MIXTO_SIN_CONEXION
         }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
@@ -3712,9 +3806,10 @@ class PaymentFlowViewModel @Inject constructor(
 
     private fun EstadoDeLaCuenta.motivoParaNoCobrar(): String? = when {
         cierre == CierreDeLaCuenta.CANCELADA -> "Esta cuenta está cancelada, abre una nueva."
+        cierre == CierreDeLaCuenta.JUNTADA -> CancelacionDeCobro.CUENTA_JUNTADA
         cierre == CierreDeLaCuenta.CERRADA -> "Esta cuenta está cerrada."
         pagada -> "Esta cuenta ya está pagada."
-        else -> rechazoDeUnida
+        else -> rechazoEnLaCola
     }
 
     /**
@@ -3723,18 +3818,53 @@ class PaymentFlowViewModel @Inject constructor(
      * «Pagar» ya la leyó al abrir.
      */
     private suspend fun EstadoDeLaCuenta.conLoRechazado(venueId: String): EstadoDeLaCuenta {
-        if (cuentasUnidas.isEmpty()) return this
+        if (otrasLlaves.isEmpty()) return this
         // Codex r7 #2: con tope propio; si el disco no contesta, sigue como si no se pudiera leer.
-        val trabajo = try { kotlinx.coroutines.withTimeoutOrNull(2_000) { syncOutbox.trabajoSinResolverDeLaOrden(venueId, cuentasUnidas.toSet()) } ?: return this }
+        val trabajo = try { kotlinx.coroutines.withTimeoutOrNull(2_000) { syncOutbox.trabajoSinResolverDeLaOrden(venueId, otrasLlaves.toSet()) } ?: return this }
         catch (e: kotlinx.coroutines.CancellationException) { throw e }
         catch (e: Exception) { Log.w("💳", "No se pudo revisar la cola de las cuentas unidas: ${e.message}"); return this }
         return if (trabajo.rechazados == 0) this
-        else copy(rechazoDeUnida = com.avoqado.pos.tables.presentation.motivoDeRechazo(trabajo.cobroRechazado))
+        else copy(rechazoEnLaCola = com.avoqado.pos.tables.presentation.motivoDeRechazo(trabajo.cobroRechazado))
     }
 
-    /** La cuenta como se va a cobrar: TODA relectura de esta pantalla pasa por aquí (Codex r5 #1 y #2). */
-    private suspend fun leerCuentaACobrar(apertura: AperturaMixta): EstadoDeLaCuenta? =
-        tableServiceRepository?.leerCuenta(apertura.venueId, apertura.orderId)?.conLoRechazado(apertura.venueId)
+    /** Las cuentas que en la última lectura todavía traían algo por subir: por eso no se leyó, y es lo que dice «Reintentar». */
+    private var porSubir = emptySet<String>()
+
+    private fun LeyendoLaCuenta.paraReintentar() = copy(paso = Paso.REINTENTAR,
+        aviso = if (porSubir.isNotEmpty()) com.avoqado.pos.tables.presentation.CAMBIOS_SIN_SINCRONIZAR else aviso)
+
+    /**
+     * La cuenta como se va a cobrar: TODA relectura de esta pantalla pasa por aquí (Codex r5 #1 y #2). Hasta que sube lo que este aparato trae
+     * en la cola, el SERVIDOR no lo sabe: le falta la última ronda (hz:14c40593:D11) o sigue contando lo que ya se separó (hz:14c40593:D4). Al
+     * volver la red la cola sube sola: se le dan 5 s y, si no, no hay lectura (null) y la pantalla ofrece «Reintentar».
+     */
+    private suspend fun leerCuentaACobrar(apertura: AperturaMixta): EstadoDeLaCuenta? {
+        porSubir = emptySet()
+        suspend fun leer() = tableServiceRepository?.leerCuenta(apertura.venueId, apertura.orderId)
+        val trabajo = esperarALaCola(apertura.venueId, setOf(apertura.orderId)) ?: return null
+        if (trabajo.enCamino > 0) { porSubir = setOf(apertura.orderId); return null }
+        val cuenta = leer() ?: return null
+        if (trabajo.rechazados > 0) return cuenta.copy(rechazoEnLaCola = com.avoqado.pos.tables.presentation.motivoDeRechazo(trabajo.cobroRechazado))
+        // Algo por subir con otra llave (la cuenta que otra caja juntó en ésta, o con la que nació al separarse): esta lectura no lo trae.
+        val otras = cuenta.otrasLlaves.toSet()
+        if (otras.isEmpty() || (loDeLaCola(apertura.venueId, otras)?.enCamino ?: 0) == 0) return cuenta.conLoRechazado(apertura.venueId)
+        if ((esperarALaCola(apertura.venueId, otras)?.enCamino ?: 1) > 0) { porSubir = otras; return null }
+        return leer()?.conLoRechazado(apertura.venueId)
+    }
+
+    /** Lo que queda en la cola de [ids] cuando termina de subir, o a los 5 s; null = no se pudo leer. */
+    private suspend fun esperarALaCola(venueId: String, ids: Set<String>): com.avoqado.pos.core.data.sync.TrabajoSinResolver? {
+        var trabajo = loDeLaCola(venueId, ids)
+        kotlinx.coroutines.withTimeoutOrNull(5_000) {
+            while ((trabajo?.enCamino ?: 0) > 0) { delay(250); trabajo = loDeLaCola(venueId, ids) }
+        }
+        return trabajo
+    }
+
+    private suspend fun loDeLaCola(venueId: String, ids: Set<String>): com.avoqado.pos.core.data.sync.TrabajoSinResolver? = try {
+        kotlinx.coroutines.withTimeoutOrNull(2_000) { syncOutbox.trabajoSinResolverDeLaOrden(venueId, ids) }
+    } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+    catch (e: Exception) { Log.w("💳", "No se pudo revisar la cola de la cuenta: ${e.message}"); null }
 
     val pagoMixtoDisponible: StateFlow<Boolean> by lazy {
         combine(estadoDeLaCuenta, sinRedEnElCobro) { cuenta, sinRed ->
@@ -3754,10 +3884,10 @@ class PaymentFlowViewModel @Inject constructor(
         setSplitType("FULLPAYMENT")
     }
 
-    private fun sigueLaAperturaMixta(apertura: AperturaMixta, generacion: Int, contexto: Long): Boolean =
+    private fun sigueLaAperturaMixta(apertura: AperturaMixta, generacion: Int, contexto: Long, yaCobrada: Boolean = false): Boolean =
         aperturaMixta === apertura && generacion == paymentGeneration &&
             secureStorage.venueId == apertura.venueId && tableSession.contextoActual() == contexto &&
-            tableSession.current()?.orderId == apertura.orderId
+            tableSession.current().let { it?.orderId == apertura.orderId || (yaCobrada && it == null) }
 
     private suspend fun EstadoDeLaCuenta.conDatosLocales(apertura: AperturaMixta): EstadoDeLaCuenta {
         if (!admitePagoMixto || cierre != null) return this
@@ -3796,6 +3926,7 @@ class PaymentFlowViewModel @Inject constructor(
         val generacion = paymentGeneration
         val contexto = contextoDeLaMesaDelCobro
         val aprobadaAntesDelGet = solicitudAprobada ?: solicitudAprobadaDeLaCuenta(apertura)
+        if (lecturaMixtaPendiente == null) faltabaEnPantalla = estadoDeLaCuenta.value?.faltaCents ?: cartState?.totalCents
         lecturaMixtaPendiente = LecturaMixtaPendiente(motivo, aprobadaAntesDelGet, faseAlReconectar, aviso)
         _estadoDeLaCuenta.value = null
         saldoQueVioLaPantalla = null
@@ -3810,6 +3941,18 @@ class PaymentFlowViewModel @Inject constructor(
         val leyendo = LeyendoLaCuenta(cambioCents = cambioAnteriorCents, aviso = aviso)
         _state.value = leyendo
         viewModelScope.launch {
+            suspend fun ofrecerReintentar() {
+                val espera = leyendo.paraReintentar()
+                _state.value = espera
+                // En cuanto sube, sigue sola: la cajera no tiene cómo saber que ya puede cobrar.
+                while (porSubir.isNotEmpty() && _state.value === espera) {
+                    delay(1_000)
+                    if (loDeLaCola(apertura.venueId, porSubir)?.enCamino != 0) continue
+                    if (_state.value === espera && sigueLaAperturaMixta(apertura, generacion, contexto))
+                        pedirLecturaDelPagoMixto(motivo, cambioAnteriorCents, aprobadaAntesDelGet, faseAlReconectar, aviso)
+                    break
+                }
+            }
             var cuenta = leerCuentaACobrar(apertura)
             if (!sigueLaAperturaMixta(apertura, generacion, contexto)) return@launch
             val aprobada = (aprobadaAntesDelGet ?: solicitudAprobadaDeLaCuenta(apertura))
@@ -3842,14 +3985,14 @@ class PaymentFlowViewModel @Inject constructor(
                 if (cuenta?.pagos?.any { it.paymentId == idDelPago } != true ||
                     solicitudAprobadaDeLaCuenta(apertura)?.let { it != aprobada } == true
                 ) {
-                    _state.value = leyendo.copy(paso = Paso.REINTENTAR)
+                    ofrecerReintentar()
                     return@launch
                 }
                 terminalPaymentService.reconocerCobro(aprobada)
                 _avisoPagoMixto.value = "El cobro anterior sí se había realizado"
             }
             if (cuenta == null) {
-                _state.value = leyendo.copy(paso = Paso.REINTENTAR)
+                ofrecerReintentar()
                 return@launch
             }
             val cuentaConDatosLocales = cuenta.conDatosLocales(apertura)
@@ -3862,15 +4005,20 @@ class PaymentFlowViewModel @Inject constructor(
                 // D6 (CPad, WARN 1): la relectura tras un rechazo de otra caja (trae [aviso]) dice la cuenta cerrada con el texto largo y
                 // su salida («Volver a la cuenta»); el error rojo dejaba un «Reintentar» que no hacía nada. Ese cobro no se registró.
                 // hz:b7db38c8:D2 (Codex r4 #1): igual con lo rechazado de una cuenta unida: del error se podía volver a las formas de pago.
-                _state.value = if (motivo == LecturaMixta.RECONEXION || motivo == LecturaMixta.CUENTA_NO_COBRABLE || aviso != null || cuenta.rechazoDeUnida != null)
+                _state.value = if (motivo == LecturaMixta.RECONEXION || motivo == LecturaMixta.CUENTA_NO_COBRABLE || aviso != null || cuenta.rechazoEnLaCola != null)
                     leyendo.copy(paso = Paso.CERRADA, aviso = if (aviso != null && cuenta.pagada) ServerErrorText.CUENTA_YA_PAGADA else mensaje)
                 else PaymentFlowState.Error(mensaje, PaymentErrorSource.SERVER)
                 return@launch
             }
             if (cuenta.esRepartible()) saldoQueVioLaPantalla = SaldoQueVioLaPantalla(apertura.orderId, cuenta.faltaCents)
-            if (motivo == LecturaMixta.SALDO_CAMBIO) {
-                _avisoPagoMixto.value = "La cuenta cambió: ahora faltan ${formatMoneyFromCents(cuenta.faltaCents)}"
+            guardarPropinaElegidaSinLeer(cuenta)
+            val propinaQuitada = quitarPropinaSiOtroCobro(cuenta)
+            val cambio = "La cuenta cambió: ahora faltan ${formatMoneyFromCents(cuenta.faltaCents)}".takeIf {
+                motivo == LecturaMixta.SALDO_CAMBIO ||
+                    // Al volver la red el total cambiaba en silencio. Un aviso que ya está en pantalla (de su propio pago) no se tapa.
+                    motivo == LecturaMixta.RECONEXION && _avisoPagoMixto.value == null && cuenta.faltaCents != faltabaEnPantalla
             }
+            listOfNotNull(cambio, propinaQuitada).takeIf { it.isNotEmpty() }?.let { _avisoPagoMixto.value = it.joinToString(". ") }
             if (registroEnEstaMesa && preparacionDeMesa.value.numerosAutorizados.isNotEmpty()) {
                 registrarSiguientePreparado(cuentaConDatosLocales)
                 if (_state.value !== leyendo) return@launch
@@ -4231,7 +4379,18 @@ class PaymentFlowViewModel @Inject constructor(
         return IntentoDeParteMixta(apertura, paymentGeneration, contextoDeLaMesaDelCobro, cuenta, ultimo, preparado)
     }
 
+    /** hz:14c40593:D4 (A10): lo que debía la cuenta y su versión, de la misma lectura: la que hizo «Cobrar» o, sin ella, la de la mesa. */
+    private fun loQueVio(intento: IntentoDeParteMixta?, mesa: com.avoqado.pos.tables.data.TableSession.Active?, orderId: String?) =
+        intento?.cuenta?.let { com.avoqado.pos.payment.data.LoQueVio(it.faltaCents, it.version) }
+            ?: mesa?.takeIf { it.orderId == orderId && it.totalCents >= 0 }?.let { com.avoqado.pos.payment.data.LoQueVio(it.totalCents, it.versionVista) }
+
     private fun IntentoDeParteMixta.sigueVigente() = sigueLaAperturaMixta(apertura, generacion, contexto)
+
+    /**
+     * hz:14c40593:D11 (visto en la D3): ya cobrada, la mesa puede ya no estar activa: con la cuenta pagada, `TableSyncCoordinator` la da por terminada
+     * con la misma confirmación de la cola que esta pantalla espera. Otra mesa abierta sí la detiene.
+     */
+    private fun IntentoDeParteMixta.sigueTrasCobrar() = sigueLaAperturaMixta(apertura, generacion, contexto, yaCobrada = true)
 
     private fun publicarParteMixta(
         exito: PaymentFlowState.Success,
@@ -4242,8 +4401,15 @@ class PaymentFlowViewModel @Inject constructor(
         tarjeta: TerminalPaymentResult.Success? = null,
         saldoDelPost: Int? = null,
         propinaRegistradaCents: Int? = null,
+        enOtraCuenta: String? = null,
     ): Boolean {
-        if (intento == null) return false
+        if (intento == null) {
+            // Auditoría r4 #2 (hz:14c40593:D13): sin la cuenta leída, el cobro no pasa por la preparación, y la propina que llevaba seguía guardada
+            // para el siguiente. No usa [quitarPropina]: el ticket de este cobro todavía la lee de [currentTipCents].
+            preparacionDeMesa.value.takeIf { propinaCents > 0 && it.propinaPendienteCents > 0 }
+                ?.let { guardarPreparacion(it.copy(propinaPendienteCents = 0)) }
+            return false
+        }
         if (intento.generacion != paymentGeneration || aperturaMixta !== intento.apertura || parteCobradaMixta != null) {
             return true
         }
@@ -4257,7 +4423,7 @@ class PaymentFlowViewModel @Inject constructor(
             saldoConfirmado = false,
         )
         val cierre = cerrarParteCobrada(exito, respaldo)
-        if (!intento.sigueVigente()) return true
+        if (!intento.sigueTrasCobrar()) return true
 
         // Conservar la forma de esta parte antes de que la nueva apertura limpie el tender.
         abrirCajonSiCorresponde(exito.method, exito.totalAmount)
@@ -4268,13 +4434,12 @@ class PaymentFlowViewModel @Inject constructor(
             val clave = exito.paymentId?.takeIf { it.isNotBlank() } ?: "cajon-${java.util.UUID.randomUUID()}"
             anotarCambioDeMesa(intento.apertura, clave, exito.changeAmount, efectivoRecibidoCents)
         }
+        val efectivo = efectivoRecibidoCents?.let { EfectivoDeAbonoConfirmado(it, exito.roundingCents) }
         val ultimos4 = tarjeta?.cardLastFour?.takeIf { it.length == 4 && it.all { digito -> digito in '0'..'9' } }
         exito.paymentId?.takeIf { it.isNotBlank() }?.let { pago ->
             val etiquetaDelPago = etiqueta ?: ultimos4?.let { "Tarjeta ····$it" }
             if (etiquetaDelPago != null) etiquetasDeAbonosLocales[pago] = etiquetaDelPago
-            if (efectivoRecibidoCents != null) {
-                efectivoDePartes[pago] = EfectivoDeAbonoConfirmado(efectivoRecibidoCents, exito.roundingCents)
-            }
+            if (efectivo != null) efectivoDePartes[pago] = efectivo
             if (tarjeta != null) guardarComprobanteDeTarjeta(pago, tarjeta, ultimos4, exito, intento)
         }
         val ultimoPagoRegistrado = intento.ultimoPagoDeMesa?.takeUnless { exito.isQueued }?.let { preparado ->
@@ -4289,7 +4454,7 @@ class PaymentFlowViewModel @Inject constructor(
                 urlDelReciboDelPago = com.avoqado.pos.core.data.network.resolveReceiptUrl(exito.receiptUrl, exito.receiptAccessKey),
             )
         }
-        parteCobradaMixta = ParteCobradaMixta(intento, exito, respaldo, cierre, ultimoPagoRegistrado)
+        parteCobradaMixta = ParteCobradaMixta(intento, exito, respaldo, cierre, ultimoPagoRegistrado, enOtraCuenta, efectivo)
         if (exito.isQueued) {
             if (intento.preparado != null) registroEnEstaMesa = false
             val espera = LeyendoLaCuenta(Paso.EN_COLA, exito.changeAmount)
@@ -4306,7 +4471,7 @@ class PaymentFlowViewModel @Inject constructor(
         val cola = parte.exito.colaDelCobro ?: return
         val sesion = secureStorage.generacion
         fun sigueEnCola(): Boolean = _state.value === espera && parteCobradaMixta === parte &&
-            parte.intento.sigueVigente() && secureStorage.generacion == sesion
+            parte.intento.sigueTrasCobrar() && secureStorage.generacion == sesion
 
         viewModelScope.launch {
             val desenlace = merge(
@@ -4332,6 +4497,8 @@ class PaymentFlowViewModel @Inject constructor(
                     }
                     if (!sigueEnCola()) return@launch
                     lastPaymentId = pago
+                    // El efectivo de una mesa sube por la cola de mesas, donde [conDatosLocales] no busca: sin esto el recibo no traía el cambio.
+                    if (pago != null && parte.efectivo != null) efectivoDePartes[pago] = parte.efectivo
                     parteCobradaMixta = parte.copy(
                         exito = parte.exito.copy(
                             paymentId = pago,
@@ -4380,7 +4547,7 @@ class PaymentFlowViewModel @Inject constructor(
         )
         val sesion = secureStorage.generacion
         fun sigueLaLectura(): Boolean = _state.value === leyendo && parteCobradaMixta === parte &&
-            parte.intento.sigueVigente() && secureStorage.generacion == sesion
+            parte.intento.sigueTrasCobrar() && secureStorage.generacion == sesion
         _state.value = leyendo
         viewModelScope.launch {
             parte.cierreDeReserva?.join()
@@ -4397,7 +4564,11 @@ class PaymentFlowViewModel @Inject constructor(
             }
             _estadoDeLaCuenta.value = cuenta
             if (cuenta.cierre != null || !cuenta.admitePagoMixto) {
-                _state.value = leyendo.copy(paso = Paso.CERRADA, aviso = cuenta.motivoParaNoCobrar(), ultimoPagoDeMesa = null)
+                // hz:14c40593:D4 (A12): esta parte ya se registró. Si subió por la cola no trae [enOtraCuenta], pero si la cuenta se juntó entró a
+                // donde quedaron sus productos, y la lectura ya dice cuál es.
+                val dondeQuedo = parte.enOtraCuenta ?: detalle.juntadaCon
+                    ?.takeIf { cuenta.cierre == CierreDeLaCuenta.JUNTADA }?.let { com.avoqado.pos.tables.domain.cobroQuedoEn(it.orderNumber) }
+                _state.value = leyendo.copy(paso = Paso.CERRADA, aviso = dondeQuedo ?: cuenta.motivoParaNoCobrar(), ultimoPagoDeMesa = null)
                 return@launch
             }
             val intentoPreparado = parte.intento.preparado
@@ -5000,6 +5171,12 @@ class PaymentFlowViewModel @Inject constructor(
         createdOrderId = r.orderId; createdOrderNumber = r.orderNumber; lastPaymentId = r.paymentId
         lastReceiptAccessKey = r.receiptAccessKey; lastReceiptUrl = r.receiptUrl
         currentTipCents = r.tipAmount.toString().moneyToCents()
+        // hz:14c40593:D13: en una mesa, este abono es del mismo cobro: no es de otra persona, y la propina que ya trae no se pide otra vez.
+        preparacionDeMesa.value.takeIf { usaPreparacionDeMesa && it.propinaPendienteCents > 0 }?.let {
+            guardarPreparacion(it.copy(propinaPendienteCents = (it.propinaPendienteCents - currentTipCents).coerceAtLeast(0),
+                propinaSobreCents = it.propinaSobreCents?.let { sobre -> (sobre - r.amount.toString().moneyToCents()).coerceAtLeast(0) },
+                pagosVistosIds = it.pagosVistosIds + r.paymentId))
+        }
         // Codex r3 #10: sólo en la venta que NACE de saldo (aquí, o al retomarla) el abono no termina la venta. En las demás cuentas (una de
         // «Pagar después», una venta ya partida) el abono con saldo conserva su comprobante y su ticket, como antes.
         val parcial = (r.externalIdDeLaCuenta != null || cuentaNacidaDeSaldo != null) &&
@@ -5135,6 +5312,7 @@ class PaymentFlowViewModel @Inject constructor(
         prepararMediosDeMesa: Boolean = false,
     ) {
         if (bloquearSinVentas()) return
+        PaymentOverlayState.avisoSiSeCierraLaSesion = avisoDeCobroAMedias
         // 🔴 La MISMA apertura (un toque de «Cobrar») no reinicia el cobro. La pantalla vuelve a
         // componerse al cambiar de pestaña o girar la tablet y relanza este arranque con lo que
         // haya en el carrito: tras cobrar, vacío. En la D3 (29-sep) eso volvía a pedir la
@@ -5267,6 +5445,7 @@ class PaymentFlowViewModel @Inject constructor(
         selectedMethod = null
         currentRating = null
         currentTipCents = 0
+        faltabaAlElegirSinLeer = null
         createdOrderId = null
         createdOrderNumber = null
         externalIdDeLaVenta = null
@@ -5421,8 +5600,10 @@ class PaymentFlowViewModel @Inject constructor(
         if (habilitarPagoMixtoDeMesa && !cuentaDeTarjetas && esPagoCompleto() &&
             !esCobroDeVales() && cart.items.none { it.type is CartItemType.CreditPack || it.areaTicketLineId != null }
         ) {
+            // hz:14c40593:D4 (H71): con una separación suya en la cola, la original se cobra como la cuenta nueva: «Pago exitoso», ticket y mesa
+            // libre. En tres columnas, el SERVIDOR no puede confirmar nada hasta que suba y la cajera se quedaba viendo un círculo.
             val mesa = mesaDelCobro?.takeUnless { it.isProvisional ||
-                it.cobroSinRed && (!prepararMediosDeMesa || !sinConexionDePagoMixto()) }
+                it.cobroSinRed && (it.cobroPorSeparacion || !prepararMediosDeMesa || !sinConexionDePagoMixto()) }
             val venue = secureStorage.venueId?.takeIf { it.isNotBlank() }
             if (mesa != null && venue != null) aperturaMixta = AperturaMixta(venue, mesa.orderId, continuacionDePagoMixto)
         }
@@ -5469,14 +5650,13 @@ class PaymentFlowViewModel @Inject constructor(
                 pedirLecturaDelPagoMixto(LecturaMixta.ENTRADA, cambioAnterior.takeIf { continuaMismaMesa } ?: 0, aprobadaPendiente)
             saldoLocal != null -> {
                 val total = saldoLocal.totalCents
-                _estadoDeLaCuenta.value = EstadoDeLaCuenta(total, 0, total, 0, false, emptyList())
+                _estadoDeLaCuenta.value = EstadoDeLaCuenta(total, 0, total, 0, false, emptyList(), version = saldoLocal.versionVista)
                 aperturaMixta?.saldoLocal = true
-                if (faltanLasEstrellas) enterInitialState(total)
-                else _state.value = PaymentFlowState.SelectingPaymentMethod(total + currentTipCents)
+                abrirSinLeer(total)
             }
             continuacionDePagoMixto ->
                 _state.value = LeyendoLaCuenta(Paso.CERRADA, aviso = "La cuenta ya no está abierta.")
-            else -> enterInitialState(amount)
+            else -> abrirSinLeer(amount)
         }
         // 🔴 D2 (30-nov): un «Cobrar» nuevo repinta la pantalla del cliente aunque el estado no cambie. La X (`alSalirSinCobrar`)
         // deja el estado como estaba y el carrito pinta «Tu compra»; el siguiente cobro por el mismo importe escribía el MISMO
@@ -5558,16 +5738,35 @@ class PaymentFlowViewModel @Inject constructor(
     }
 
     /** Primer paso del cobro según la configuración de la TPV (calificación → propina → método). */
+    /**
+     * hz:14c40593:D13: sin red no hay lista de pagos. Si según la tablet falta menos que al elegir la propina de toda la cuenta, se quita y se
+     * dice; si no, sigue puesta. Los dos caminos sin red pasan por aquí (auditoría r3).
+     */
+    private fun abrirSinLeer(faltaCents: Int) {
+        preparacionDeMesa.value.takeIf { faltaCents < (it.propinaSobreCents ?: 0) }?.let { quitarPropina(it, "La cuenta bajó") }
+            ?.let { _avisoPagoMixto.value = it }
+        enterInitialState(faltaCents)
+    }
+
+    /**
+     * Al volver a una mesa, su propina y sus pagos preparados ya se eligieron, y con un abono la propina se agrega con su botón; con el saldo
+     * guardado en la tablet nunca se ofrece.
+     */
+    private fun propinaYaVista(): Boolean =
+        aperturaMixta?.saldoLocal == true || (aperturaMixta != null && (estadoDeLaCuenta.value?.pagadoCents ?: 0) > 0) ||
+            preparacionDeMesa.value.let { it.propinaPendienteCents > 0 || it.pagos.isNotEmpty() }
+
+    /** [amount] va sin propina: si la mesa ya traía una, se suma aquí. */
     private fun enterInitialState(amount: Int) {
         if (cuentaDeTarjetas.value || !origenDelCobro.pideCalificacionYPropina) {
             // La cuenta de tarjetas de regalo no pide calificación ni propina. Rappi 2b: la propina ya viene en el pedido; pedir otra sumaría una segunda. Directo al método (sólo efectivo).
-            _state.value = PaymentFlowState.SelectingPaymentMethod(amount)
+            _state.value = PaymentFlowState.SelectingPaymentMethod(amount + currentTipCents)
         } else if (settings.showReviewScreen) {
             _state.value = PaymentFlowState.CollectingRating(amount)
-        } else if (settings.showTipScreen) {
+        } else if (settings.showTipScreen && !propinaYaVista()) {
             _state.value = PaymentFlowState.CollectingTip(amount, null)
         } else {
-            _state.value = PaymentFlowState.SelectingPaymentMethod(amount)
+            _state.value = PaymentFlowState.SelectingPaymentMethod(amount + currentTipCents)
         }
     }
 
@@ -5680,12 +5879,7 @@ class PaymentFlowViewModel @Inject constructor(
         currentRating = rating
         faltanLasEstrellas = false
         val amount = currentBaseAmount()
-        // Al volver a una mesa, su propina y sus pagos preparados ya se eligieron, y con un abono la propina se agrega con su botón;
-        // sin internet la mesa nunca la ofrece.
-        val propinaYaVista = aperturaMixta?.saldoLocal == true || (aperturaMixta != null && (estadoDeLaCuenta.value?.pagadoCents ?: 0) > 0) ||
-            preparacionDeMesa.value.let { it.propinaPendienteCents > 0 || it.pagos.isNotEmpty() }
-
-        if (settings.showTipScreen && origenDelCobro.pideCalificacionYPropina && !propinaYaVista) {
+        if (settings.showTipScreen && origenDelCobro.pideCalificacionYPropina && !propinaYaVista()) {
             _state.value = PaymentFlowState.CollectingTip(amount, rating)
         } else {
             _state.value = PaymentFlowState.SelectingPaymentMethod(amount + currentTipCents)
@@ -5711,12 +5905,16 @@ class PaymentFlowViewModel @Inject constructor(
             val plan = preparacionDeMesa.value
             if (preparacionLegible && plan.propinaPendienteCents != tipCents &&
                 !guardarPreparacion(plan.copy(propinaPendienteCents = tipCents, numerosAutorizados = emptyList(),
-                    saldoBaseEsperadoCents = null, pagosAntesIds = emptySet()))
+                    saldoBaseEsperadoCents = null, pagosAntesIds = emptySet(),
+                    // Los pagos que ya había al elegirla: uno que aparezca después la quita ([quitarPropinaSiOtroCobro]).
+                    propinaSobreCents = estadoDeLaCuenta.value?.faltaCents,
+                    pagosVistosIds = if (plan.pagos.isEmpty()) estadoDeLaCuenta.value?.pagos.orEmpty().idsDePagos() else plan.pagosVistosIds))
             ) return
             limpiarMontoDeParte()
         }
         currentTipCents = tipCents
         val amount = currentBaseAmount()
+        faltabaAlElegirSinLeer = amount.takeIf { estadoDeLaCuenta.value == null }
 
         _state.value = PaymentFlowState.SelectingPaymentMethod(amount + tipCents)
     }
@@ -5904,8 +6102,8 @@ class PaymentFlowViewModel @Inject constructor(
 
     private fun elegirMetodo(method: PaymentMethod, montoMixtoCents: Int?, montoEfectivoTecleado: Boolean) {
         if (bloquearCobroMixto() || (aperturaMixta != null && isProcessingPayment)) return
-        // D5 · B1: la mesa cobrada por la cola de mesas es sólo efectivo, aunque vuelva la red.
-        if (method == PaymentMethod.CARD && (!origenDelCobro.permiteTarjeta || ventaRapidaEnCero() || cobroDeMesaSinRed())) return
+        // D5 · B1: la mesa cobrada por la cola de mesas nunca va a la terminal, aunque vuelva la red ([motivoSinTarjeta]).
+        if (method == PaymentMethod.CARD && (!origenDelCobro.permiteTarjeta || ventaRapidaEnCero() || vaPorLaColaDeMesas(mesaDelCobro?.orderId))) return
         if (bloquearCuentaSinRed() || aplazarCobroHastaLeerLaMesa()) return
         val cuenta = estadoDeLaCuenta.value?.takeIf { it.esRepartible() }
         val totalSinRed = totalDelSelectorSinRed()?.takeIf {
@@ -6441,10 +6639,7 @@ class PaymentFlowViewModel @Inject constructor(
         // D1: el papel de esta parte, con lo demás capturado (null si no es parte de una venta dividida).
         val papelCapturado = papelDeLaParte()
         val ordenCapturada = createdOrderId
-        // D5 · B1: «por la cola de mesas» = la provisional de hoy o la mesa del servidor con `cobroSinRed` (B2b; en B1 nadie la prende).
-        val provisionalCapturada = tableSession.current()?.let {
-            (it.isProvisional || it.cobroSinRed) && it.orderId == ordenCapturada
-        } == true
+        val provisionalCapturada = vaPorLaColaDeMesas(ordenCapturada)
         val valesCapturados = valesDelCobro()
         val permiteColaCapturada = valesCapturados == null && !soloConConexion
         val empleadoCapturado = selectedStaffId()
@@ -7008,6 +7203,7 @@ class PaymentFlowViewModel @Inject constructor(
                     )
                     payResult.fold(
                         onSuccess = { result ->
+                            result.enOtraCuenta?.let { tableServiceRepository?.avisarAlPlano(it) }
                             // 🔴 Ronda 1b (como I2): otra venta ya está en pantalla. El cobro de ésta SÍ ocurrió: su cajón se registra,
                             // pero su saldo, su recibo y su éxito no se escriben sobre la venta nueva.
                             if (generacion != paymentGeneration) {
@@ -7300,10 +7496,7 @@ class PaymentFlowViewModel @Inject constructor(
         }
         // D1: el papel de esta parte, con lo demás capturado y ANTES de la reserva (null si no es parte de una venta dividida).
         val papelCapturado = papelDeLaParte()
-        // D5 · B1: «por la cola de mesas» = la provisional de hoy o la mesa del servidor con `cobroSinRed` (B2b; en B1 nadie la prende).
-        val provisionalCapturada = tableSession.current()?.let {
-            (it.isProvisional || it.cobroSinRed) && it.orderId == ordenCapturada
-        } == true
+        val provisionalCapturada = vaPorLaColaDeMesas(ordenCapturada)
         val valesCapturados = valesDelCobro()
         val permiteColaCapturada = valesCapturados == null && !soloConConexion
         val empleadoCapturado = selectedStaffId()
@@ -7456,7 +7649,7 @@ class PaymentFlowViewModel @Inject constructor(
                                     }
                                     comprobarConexion
                                 } else vigencia
-                                reservarEfectivo(generacion, anterioresDeEstaVenta, cart, total, cashReceivedCents, result.changeCents, tipCapturado, splitCapturado, llaveCapturada, manualCapturado, tenderCapturado, pedidoCapturado, ordenCapturada, empleadoCapturado, clienteCapturado, ratingCapturado, venueCapturado, provisionalCapturada, permiteColaCapturada, cajaCapturada, actorCapturado, nombreActorCapturado, papelCapturado, restanteEsperadoCents = restanteEsperadoCapturado, antesDeGuardar = validarAntesDeGuardar, redondeoCents = redondeoCapturado, modoDeRedondeo = modoCapturado, cajaDelAparato = cajaDelAparatoCapturada)
+                                reservarEfectivo(generacion, anterioresDeEstaVenta, cart, total, cashReceivedCents, result.changeCents, tipCapturado, splitCapturado, llaveCapturada, manualCapturado, tenderCapturado, pedidoCapturado, ordenCapturada, empleadoCapturado, clienteCapturado, ratingCapturado, venueCapturado, provisionalCapturada, permiteColaCapturada, cajaCapturada, actorCapturado, nombreActorCapturado, papelCapturado, restanteEsperadoCents = restanteEsperadoCapturado, antesDeGuardar = validarAntesDeGuardar, redondeoCents = redondeoCapturado, modoDeRedondeo = modoCapturado, cajaDelAparato = cajaDelAparatoCapturada, loQueVio = loQueVio(intentoMixto, mesaCapturada?.mesa, ordenCapturada))
                             }
                         } catch (e: kotlinx.coroutines.CancellationException) {
                             throw e
@@ -8103,8 +8296,8 @@ class PaymentFlowViewModel @Inject constructor(
                     com.avoqado.pos.core.data.sync.SyncIntentTypes.PAY_CASH,
                     kotlinx.serialization.json.buildJsonObject {
                         // D5 · B1: la mesa del servidor cobrada por la cola de mesas lleva su id real; la provisional, su UUID local.
-                        val conIdDelServidor = mesaCapturada?.mesa?.let { it.cobroSinRed && !it.isProvisional } == true
-                        put(if (conIdDelServidor) "orderId" else "localOrderId", kotlinx.serialization.json.JsonPrimitive(orderId))
+                        val porLaCola = mesaCapturada?.mesa?.takeIf { it.cobroSinRed }
+                        put(if (porLaCola?.isProvisional == false) "orderId" else "localOrderId", kotlinx.serialization.json.JsonPrimitive(orderId))
                         put("amountCents", kotlinx.serialization.json.JsonPrimitive(subtotal))
                         put("tipCents", kotlinx.serialization.json.JsonPrimitive(tipCapturado))
                         // Sin esto, un cobro con terminal ajena hecho sin red
@@ -8121,9 +8314,12 @@ class PaymentFlowViewModel @Inject constructor(
                         // Varias cajas (hz:de3ca3e4:D1, vc-r1 #8): la caja del APARATO con la que empezó este cobro, en SU intento.
                         cajaDelAparato?.let { put("cajaDelCobro", kotlinx.serialization.json.JsonPrimitive(it)) }
                         // D5 · B2b (piloto): lo que la tablet creía que debía la cuenta ANTES de este cobro. Si el SERVIDOR tiene otro
-                        // saldo deja `COBRO_SIN_RED_CON_DIFERENCIA` en la bitácora (no cambia ni rechaza el cobro). La provisional no lo manda.
-                        if (conIdDelServidor) mesaCapturada?.mesa?.takeIf { it.orderId == orderId && it.totalCents >= 0 }
-                            ?.let { put("expectedBalanceBeforeCents", kotlinx.serialization.json.JsonPrimitive(it.totalCents)) }
+                        // saldo deja `COBRO_SIN_RED_CON_DIFERENCIA` en la bitácora (no cambia ni rechaza el cobro). La provisional no lo manda,
+                        // salvo la que se separó sin red (hz:14c40593:D4): su importe es la parte que se calculó al separarla.
+                        porLaCola?.let { loQueVio(intentoMixto, it, orderId) }?.let { vio ->
+                            put("expectedBalanceBeforeCents", kotlinx.serialization.json.JsonPrimitive(vio.saldoCents))
+                            vio.version?.let { put("versionVista", kotlinx.serialization.json.JsonPrimitive(it)) }
+                        }
                         // hz:e37ffebf:D4: las estrellas del cliente viajan con el cobro, como en `/pay`.
                         OrderRepository.calificacionParaElServidor(ratingCapturado)
                             ?.let { put("reviewRating", kotlinx.serialization.json.JsonPrimitive(it)) }
@@ -8136,7 +8332,7 @@ class PaymentFlowViewModel @Inject constructor(
                     cashTenderedCents = cashReceivedCents, changeCents = changeCents, splitType = splitCapturado,
                     // 19-oct (mesa sin red retenida): lo que la mesa debía al empezar el cobro, menos lo cobrado. Al confirmarse, si
                     // el servidor (que valora con el precio de HOY) deja otro saldo, el gerente ve DIFERENCIA.
-                    restanteEsperadoCents = mesaDelCobro?.takeIf { it.orderId == orderId }?.let { (it.totalCents - subtotal).coerceAtLeast(0) },
+                    restanteEsperadoCents = mesaCapturada?.mesa?.takeIf { it.orderId == orderId }?.let { (it.totalCents - subtotal).coerceAtLeast(0) },
                     // D5 · B0: el id es la llave del cobro. Si el INSERT entró y algo después falló, «Reintentar» reusa la fila (la
                     // cola ignora un id repetido) en vez de encolar un segundo cobro; el servidor deduplica por este id.
                     id = llaveCapturada,
@@ -8199,6 +8395,7 @@ class PaymentFlowViewModel @Inject constructor(
             ?: payResultDelEnvio
         payResult.fold(
             onSuccess = { result ->
+                result.enOtraCuenta?.let { tableServiceRepository?.avisarAlPlano(it) }
                 // Una segunda caja pudo mover la orden mientras cobrábamos. En
                 // ese caso el server recorta SÓLO efectivo de cajón al saldo
                 // fresco y devuelve el importe/cambio que de verdad registró.
@@ -8267,6 +8464,7 @@ class PaymentFlowViewModel @Inject constructor(
                 if (!publicarParteMixta(exito, result.recordedTipCents ?: tipCapturado, intentoMixto, etiqueta, recibido,
                         saldoDelPost = saldoDelPost,
                         propinaRegistradaCents = result.recordedTipCents,
+                        enOtraCuenta = result.enOtraCuenta,
                     )) {
                     _state.value = exito
                     autoPrintAfterPayment(PaymentMethod.CASH, finalChange)
@@ -8350,6 +8548,12 @@ class PaymentFlowViewModel @Inject constructor(
                     if (intentoMixto?.preparado != null && error is OrderRepository.ServerException &&
                         error.code in 400..499 && !OrderRepository.isQueueableHttpCode(error.code)
                     ) {
+                        // hz:77a30fe8:D8: suspendieron la sucursal y la sesión ya se cerró con este efectivo en camino. No se registró y nadie
+                        // puede volver a cobrarlo desde aquí: en vez de borrarse, se suelta y sube desde la otra sucursal con su misma llave.
+                        if (error.code == 401 && !intentoMixto.sigueVigente()) {
+                            soltarLosApartadosDeEstaVenta()
+                            return@fold
+                        }
                         val llave = intentoMixto.preparado.llave
                         val otraCaja = otraCajaMovioLaCuenta(error)
                         val yaPagada = otraCaja && error.codigo == null
@@ -8499,6 +8703,8 @@ class PaymentFlowViewModel @Inject constructor(
             if (lectura.paso == Paso.REINTENTAR) {
                 if (parteCobradaMixta != null) leerSaldoDeLaParteCobrada(lectura.aviso)
                 else lecturaMixtaPendiente?.let {
+                    // Sin este empujón la cola espera su propio reloj (hasta 60 s) y el toque sólo vuelve a esperar.
+                    aperturaMixta?.venueId?.let { venue -> viewModelScope.launch { runCatching { syncOutbox.replayNow(venue) } } }
                     pedirLecturaDelPagoMixto(it.motivo, lectura.cambioCents, it.solicitudAprobada, it.faseAlReconectar, it.aviso)
                 }
             }
@@ -8880,7 +9086,7 @@ class PaymentFlowViewModel @Inject constructor(
             // Sin solicitud no hay a quién preguntar: la automática no mueve la pantalla por su cuenta.
             if (automatica) return
             // Ya no hay nada pendiente que consultar: consta que no hay cargo vivo.
-            if (fromPreviousSale) enterInitialState(total) else ofrecerTerminales(total)
+            if (fromPreviousSale) enterInitialState(currentBaseAmount()) else ofrecerTerminales(total)
             return
         }
         // Una revisión conserva su encabezado. Un pendiente de esta orden que ninguna pantalla fijó (lo encontró la lista)
@@ -10937,6 +11143,14 @@ class PaymentFlowViewModel @Inject constructor(
     fun cobroDeMesaSinRed(): Boolean = mesaDelCobro?.cobroSinRed == true
 
     /**
+     * hz:14c40593:D4 (A12): por qué la mesa ABIERTA sin red no ofrece la terminal, aunque vuelva la red con el cobro abierto: a la terminal le
+     * llegaría la llave de aquí y en el SERVIDOR esa orden no existe. Al volver a entrar ya trae su id; mientras siga sin red no, y dice lo de
+     * siempre. null = [cobroDeMesaSinRed] ya lo dice.
+     */
+    fun motivoSinTarjeta(): String? = (if (sinRedEnElCobro.value) TARJETA_SIN_RED else TEXTO_ABIERTA_SIN_RED)
+        .takeIf { vaPorLaColaDeMesas(mesaDelCobro?.orderId) && !cobroDeMesaSinRed() }
+
+    /**
      * D15 (28-oct): venta rápida NUEVA (importe sin productos, sin orden creada todavía, sin mesa, sin dividir) que un descuento
      * deja en $0. No hay nada que mandarle a la terminal (el SERVIDOR rechaza un cobro de terminal ≤ 0): sólo efectivo de $0, sin
      * «Ya pagó de otra forma» ni «Dividir importe». Mira la BASE, no base + propina (Codex plan r1 #4). Con orden (un premio que la
@@ -11316,6 +11530,7 @@ class PaymentFlowViewModel @Inject constructor(
         const val TEXTO_VENTA_EN_CERO = "Venta en \$0: no hay nada que cobrar con tarjeta."
         /** D5 · B1: por qué la mesa cobrada por la cola de mesas es sólo efectivo (la prende B2b). */
         const val TEXTO_MESA_SIN_RED = "Sin internet: se cobra con lo que sabe este aparato y se sube solo. Sólo efectivo."
+        const val TEXTO_ABIERTA_SIN_RED = "La cuenta se abrió sin internet. Para cobrar con tarjeta, sal del cobro y vuelve a entrar."
 
         /** Sobrevive a la muerte del proceso junto con el resto del SavedStateHandle. */
         private const val KEY_UNDETERMINED_REQUEST = "undeterminedChargeRequestId"
@@ -11339,6 +11554,7 @@ class PaymentFlowViewModel @Inject constructor(
         internal fun textoDePagosDeOtros(cents: Int): String =
             "Mientras tanto se cobraron ${formatMoneyFromCents(cents)} de esta cuenta. Revisa que no sea uno de estos pagos."
         internal const val PAGO_MIXTO_SIN_CONEXION = "Sin conexión: cobra el total con una sola forma de pago"
+        internal const val PAGO_LISTO_SIN_CONEXION = "Sin conexión: toca «Finalizar cobro» y se guarda en este aparato."
         internal const val ABONO_SIN_CONEXION = "Se perdió la conexión. El abono no se registró."
 
         /** Sellos tardíos: si la lealtad de la venta aún se procesa (PENDING), se vuelve a preguntar UNA vez, a los 2 s. */

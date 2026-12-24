@@ -1248,6 +1248,7 @@ class TableOrderCuentaGarantizadaTest {
 
     @Test fun `D19 mover desde el plano encolado sin red no se anuncia como movida`() = runTest {
         val f = floor()
+        every { repository.tables } returns MutableStateFlow(listOf(table(provisional = false))) // H74: la cuenta sigue en su mesa
         try {
             coEvery { repository.moveOrder(any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AL_SINCRONIZAR)
             var texto: Pair<Boolean, String>? = null
@@ -1285,14 +1286,15 @@ class TableOrderCuentaGarantizadaTest {
 
     @Test fun `D24 asignar desde el plano encolado sin red no se cuenta como asignada`() = runTest {
         val f = floor()
+        every { repository.tables } returns MutableStateFlow(listOf(table(provisional = false))) // H74: la cuenta sigue en su mesa
         try {
             coEvery { repository.assignOrder(any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AL_SINCRONIZAR)
             var enCola = -1; var lote: Pair<Int, Int>? = null
-            f.bulkAsignar(listOf(table(provisional = false)), "staff-2", alEncolar = { enCola = it }) { ok, fail -> lote = ok to fail }
+            f.bulkAsignar(listOf(table(provisional = false)), "staff-2", alEncolar = { enCola = it }) { ok, fail, _ -> lote = ok to fail }
             advanceUntilIdle()
             assertEquals(1, enCola); assertEquals(0 to 0, lote)
             coEvery { repository.assignOrder(any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
-            f.bulkAsignar(listOf(table(provisional = false)), "staff-2", alEncolar = { enCola = it }) { ok, fail -> lote = ok to fail }
+            f.bulkAsignar(listOf(table(provisional = false)), "staff-2", alEncolar = { enCola = it }) { ok, fail, _ -> lote = ok to fail }
             advanceUntilIdle()
             assertEquals(0, enCola); assertEquals(1 to 0, lote)
         } finally { f.viewModelScope.cancel() }
@@ -1348,6 +1350,7 @@ class TableOrderCuentaGarantizadaTest {
         try {
             a.addCustomAmount("Ronda A", 11000); a.sendRound(); advanceUntilIdle(); assertTrue(a.exitToFloor())
             coEvery { repository.moveOrder(any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
+            every { repository.tables } returns MutableStateFlow(listOf(table())) // H74: la cuenta sigue en su mesa
             var finished = false; f.bulkMover(table(), "t2") { ok, _ -> assertTrue(ok); finished = true }
             advanceUntilIdle(); assertTrue(finished); assertNull(session.current())
             f.startOrdering(table()) {}; assertFalse(session.current()!!.saldoSinRedConocido)

@@ -22,7 +22,7 @@ data class IntentSinResolver(
 internal const val CANCELADAS_Y_SEPARADAS_SQL = "SELECT type, status, payload_json, created_at FROM pos_sync_intents WHERE venue_id = :venueId AND status != 'REJECTED' AND type IN ('CANCEL_ORDER','SPLIT_ORDER','SPLIT_BY_SEAT')"
 
 /** D5 · B2a: las mismas filas, con su id (la llave de la ronda o del cobro). */
-internal const val FILAS_SIN_RESOLVER_SQL = "SELECT id, type, status, payload_json, q15Reason FROM pos_sync_intents WHERE venue_id = :venueId AND status IN ('PENDING','HELD','REJECTED')"
+internal const val FILAS_SIN_RESOLVER_SQL = "SELECT id, type, status, payload_json, q15Reason, seq FROM pos_sync_intents WHERE venue_id = :venueId AND status IN ('PENDING','HELD','REJECTED')"
 
 data class FilaSinResolver(
     @ColumnInfo(name = "id") val id: String,
@@ -30,6 +30,7 @@ data class FilaSinResolver(
     @ColumnInfo(name = "status") val status: String,
     @ColumnInfo(name = "payload_json") val payloadJson: String,
     val q15Reason: String? = null,
+    val seq: Long = 0,
 )
 
 /** D5 · B2b: lo que la foto de una mesa necesita de la cola: lo posterior a ella (cualquier estado) y lo que sigue sin resolver. */
@@ -276,11 +277,11 @@ interface SyncIntentDao {
     /**
      * D16 (hz:0c7658c1:D16): abrir una mesa sin red es UNA escritura. La fila `OPEN_TABLE` y la tarjeta del plano guardado
      * ([tarjeta], `cached_payloads`) entran juntas o ninguna: si la app muere a la mitad, no queda una apertura en la cola con la
-     * mesa libre en el plano.
+     * mesa libre en el plano. Separar sin red (`SPLIT_ORDER`, hz:14c40593:D4) también crea una cuenta: igual.
      */
     @androidx.room.Transaction
     suspend fun insertWithNextSeqYTarjeta(entity: SyncIntentEntity, tarjeta: CachedPayloadEntity): Long {
-        require(entity.type == "OPEN_TABLE")
+        require(entity.type in com.avoqado.pos.core.data.sync.SyncOutbox.CREAN_CUENTA)
         val seq = insertWithNextSeqTransactionQ16(entity)
         savePreparationSnapshots(listOf(tarjeta))
         return seq

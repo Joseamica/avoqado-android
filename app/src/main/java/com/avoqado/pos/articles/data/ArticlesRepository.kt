@@ -21,6 +21,7 @@ import com.avoqado.pos.core.data.local.PayloadCache
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
 import com.avoqado.pos.core.data.network.EnvioConLlave
+import com.avoqado.pos.core.data.network.FalloDeLectura
 import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.core.data.network.SesionCambiada
 import com.avoqado.pos.core.data.network.conSello
@@ -192,10 +193,41 @@ class ArticlesRepository @Inject constructor(
         }
         if (code != 403 || !RespuestaProhibida.esFaltaDePermiso(body, permiso) || !sigue(sello)) return false
         _listasNegadas.update { it + lista }
+        _lecturas.update { it + (lista to Lectura.Hecha) } // contestó: el «no» lo dice [listasNegadas]
         return true
     }
 
-    private fun leida(lista: ArticleSection) = _listasNegadas.update { it - lista }
+    private fun leida(lista: ArticleSection) {
+        _listasNegadas.update { it - lista }
+        _lecturas.update { it + (lista to Lectura.Hecha) }
+    }
+
+    // MARK: - Cómo va la lectura de cada lista (hz:00e03653:D16)
+
+    /** Cómo acabó la última lectura de una lista. Sin ninguna (`null` en [lecturas]) es que todavía no contesta. */
+    sealed interface Lectura {
+        data object Hecha : Lectura
+        data class Fallida(val fallo: FalloDeLectura) : Lectura
+    }
+
+    /**
+     * Por qué está vacía una lista: porque se leyó y no hay nada, porque falló o porque aún no contesta. Sin internet,
+     * «Modificadores» decía «No hay modificadores» a un negocio con cinco. Una por lista: [isLoading] es de todas, y al fallar una
+     * apagaba el «cargando» de la que se estaba viendo. La sección lo dice en su lugar, sin otro aviso encima.
+     */
+    private val _lecturas = MutableStateFlow<Map<ArticleSection, Lectura>>(emptyMap())
+    val lecturas: StateFlow<Map<ArticleSection, Lectura>> = _lecturas.asStateFlow()
+
+    private fun empiezaLectura(lista: ArticleSection, vacia: Boolean) {
+        _isLoading.value = vacia
+        _lecturas.update { if (it[lista] is Lectura.Fallida) it - lista else it }
+    }
+
+    /** [error] `null` = el SERVIDOR contestó, pero mal. */
+    private fun sinCargar(lista: ArticleSection, sello: Long, vacia: Boolean, error: Exception? = null) {
+        if (!vacia || !sigue(sello) || error is CancellationException || lista in _listasNegadas.value) return
+        _lecturas.update { it + (lista to Lectura.Fallida(error?.let(FalloDeLectura::de) ?: FalloDeLectura.SERVIDOR)) }
+    }
 
     // MARK: - Listas de quien salió (hz:5fad4f26:D4)
 
@@ -244,6 +276,7 @@ class ArticlesRepository @Inject constructor(
         _errorMessage.value = null
         _isLoading.value = false
         _listasNegadas.value = emptySet()
+        _lecturas.value = emptyMap()
         productosNegados = false
         turnoNegado = -1L
         Log.d(TAG, "🧹 Cambió la sesión: se vacían las listas de Artículos")
@@ -312,7 +345,7 @@ class ArticlesRepository @Inject constructor(
         val turno = turnoDeProductos.incrementAndGet()
         val url = baseUrl() ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
-        _isLoading.value = _products.value.isEmpty()
+        empiezaLectura(ArticleSection.PRODUCTS, _products.value.isEmpty())
 
         return try {
             val request = Request.Builder()
@@ -352,7 +385,7 @@ class ArticlesRepository @Inject constructor(
                 if (!negado && _products.value.isEmpty() && hidratarDelCatalogoGuardado(sello)) return Result.failure(e)
                 // D7: si el «no» es del puesto, la sección lo dice en su lugar; sin el aviso rojo encima.
                 val delPuesto = negadaAlPuesto(ArticleSection.PRODUCTS, code, body, sello)
-                if (!delPuesto && sigue(sello) && _products.value.isEmpty()) _errorMessage.value = "Error al cargar productos"
+                if (!delPuesto) sinCargar(ArticleSection.PRODUCTS, sello, _products.value.isEmpty())
                 Result.failure(e)
             }
         } catch (e: Exception) {
@@ -360,7 +393,7 @@ class ArticlesRepository @Inject constructor(
             // Sin red (IVA por producto, plan 7, spec §10): sin lista, se enseña el catálogo que ya guardó el cobro, con su IVA.
             // Es lectura: crear o editar sigue necesitando red. Nunca pisa una lista buena.
             if (_products.value.isEmpty() && hidratarDelCatalogoGuardado(sello)) return Result.failure(e)
-            if (sigue(sello) && _products.value.isEmpty()) _errorMessage.value = "Error al cargar productos"
+            sinCargar(ArticleSection.PRODUCTS, sello, _products.value.isEmpty(), e)
             Result.failure(e)
         } finally {
             if (sigue(sello)) _isLoading.value = false
@@ -380,6 +413,8 @@ class ArticlesRepository @Inject constructor(
         if (productosNegados || !sigue(sello) || !puedeLeerElMenu()) return false
         _products.value = productos.map { it.aArticuloDeLectura() }
         _vistaSinConexion.value = true
+        // Falló aunque haya qué enseñar: sin esto contaría como «sin leer» y cada refresco la pediría sin la pausa entre intentos.
+        _lecturas.update { it + (ArticleSection.PRODUCTS to Lectura.Fallida(FalloDeLectura.SIN_RED)) }
         Log.w(TAG, "📴 Sin red: Artículos enseña el catálogo guardado (${productos.size} productos, hace ${guardado.ageMinutes} min)")
         return true
     }
@@ -491,7 +526,7 @@ class ArticlesRepository @Inject constructor(
         val sello = selloDeEstaCarga()
         val url = baseUrl() ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
-        _isLoading.value = _categories.value.isEmpty()
+        empiezaLectura(ArticleSection.CATEGORIES, _categories.value.isEmpty())
 
         return try {
             val request = Request.Builder()
@@ -513,13 +548,12 @@ class ArticlesRepository @Inject constructor(
                 Log.e(TAG, "❌ fetchCategories error: HTTP $code")
                 if (negadaAlPuesto(ArticleSection.CATEGORIES, code, body, sello)) {
                     _categories.value = emptyList()
-                } else if (sigue(sello) && _categories.value.isEmpty() && !_vistaSinConexion.value) _errorMessage.value = "Error al cargar categorías"
+                } else sinCargar(ArticleSection.CATEGORIES, sello, _categories.value.isEmpty())
                 Result.failure(Exception("Categories HTTP $code"))
             }
         } catch (e: Exception) {
             Log.e(TAG, "❌ fetchCategories exception: ${e.message}", e)
-            // Sin red con el catálogo guardado la banda ámbar ya lo dice (como iOS): sin un segundo aviso rojo encima.
-            if (sigue(sello) && _categories.value.isEmpty() && !_vistaSinConexion.value) _errorMessage.value = "Error al cargar categorías"
+            sinCargar(ArticleSection.CATEGORIES, sello, _categories.value.isEmpty(), e)
             Result.failure(e)
         } finally {
             if (sigue(sello)) _isLoading.value = false
@@ -613,7 +647,7 @@ class ArticlesRepository @Inject constructor(
         val sello = selloDeEstaCarga()
         val url = modifierBaseUrl() ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
-        _isLoading.value = _modifierGroups.value.isEmpty()
+        empiezaLectura(ArticleSection.MODIFIERS, _modifierGroups.value.isEmpty())
 
         return try {
             val request = Request.Builder()
@@ -635,12 +669,12 @@ class ArticlesRepository @Inject constructor(
                 Log.e(TAG, "❌ fetchModifierGroups error: HTTP $code")
                 if (negadaAlPuesto(ArticleSection.MODIFIERS, code, body, sello)) {
                     _modifierGroups.value = emptyList()
-                } else if (sigue(sello) && _modifierGroups.value.isEmpty()) _errorMessage.value = "Error al cargar grupos de modificadores"
+                } else sinCargar(ArticleSection.MODIFIERS, sello, _modifierGroups.value.isEmpty())
                 Result.failure(Exception("ModifierGroups HTTP $code"))
             }
         } catch (e: Exception) {
             Log.e(TAG, "❌ fetchModifierGroups exception: ${e.message}", e)
-            if (sigue(sello) && _modifierGroups.value.isEmpty()) _errorMessage.value = "Error al cargar grupos de modificadores"
+            sinCargar(ArticleSection.MODIFIERS, sello, _modifierGroups.value.isEmpty(), e)
             Result.failure(e)
         } finally {
             if (sigue(sello)) _isLoading.value = false
@@ -801,7 +835,7 @@ class ArticlesRepository @Inject constructor(
         val sello = selloDeEstaCarga()
         val url = baseUrl() ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
-        _isLoading.value = _discounts.value.isEmpty()
+        empiezaLectura(ArticleSection.DISCOUNTS, _discounts.value.isEmpty())
 
         return try {
             val request = Request.Builder()
@@ -823,12 +857,12 @@ class ArticlesRepository @Inject constructor(
                 Log.e(TAG, "❌ fetchDiscounts error: HTTP $code")
                 if (negadaAlPuesto(ArticleSection.DISCOUNTS, code, body, sello)) {
                     _discounts.value = emptyList()
-                } else if (sigue(sello) && _discounts.value.isEmpty()) _errorMessage.value = "Error al cargar descuentos"
+                } else sinCargar(ArticleSection.DISCOUNTS, sello, _discounts.value.isEmpty())
                 Result.failure(Exception("Discounts HTTP $code"))
             }
         } catch (e: Exception) {
             Log.e(TAG, "❌ fetchDiscounts exception: ${e.message}", e)
-            if (sigue(sello) && _discounts.value.isEmpty()) _errorMessage.value = "Error al cargar descuentos"
+            sinCargar(ArticleSection.DISCOUNTS, sello, _discounts.value.isEmpty(), e)
             Result.failure(e)
         } finally {
             if (sigue(sello)) _isLoading.value = false
@@ -918,7 +952,7 @@ class ArticlesRepository @Inject constructor(
         val sello = selloDeEstaCarga()
         val url = baseUrl() ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
-        _isLoading.value = _coupons.value.isEmpty()
+        empiezaLectura(ArticleSection.COUPONS, _coupons.value.isEmpty())
 
         return try {
             val request = Request.Builder()
@@ -940,12 +974,12 @@ class ArticlesRepository @Inject constructor(
                 Log.e(TAG, "❌ fetchCoupons error: HTTP $code")
                 if (negadaAlPuesto(ArticleSection.COUPONS, code, body, sello)) {
                     _coupons.value = emptyList()
-                } else if (sigue(sello) && _coupons.value.isEmpty()) _errorMessage.value = "Error al cargar cupones"
+                } else sinCargar(ArticleSection.COUPONS, sello, _coupons.value.isEmpty())
                 Result.failure(Exception("Coupons HTTP $code"))
             }
         } catch (e: Exception) {
             Log.e(TAG, "❌ fetchCoupons exception: ${e.message}", e)
-            if (sigue(sello) && _coupons.value.isEmpty()) _errorMessage.value = "Error al cargar cupones"
+            sinCargar(ArticleSection.COUPONS, sello, _coupons.value.isEmpty(), e)
             Result.failure(e)
         } finally {
             if (sigue(sello)) _isLoading.value = false
@@ -1041,7 +1075,7 @@ class ArticlesRepository @Inject constructor(
         val sello = selloDeEstaCarga()
         val url = creditPackBaseUrl() ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
-        _isLoading.value = _creditPacks.value.isEmpty()
+        empiezaLectura(ArticleSection.CREDIT_PACKS, _creditPacks.value.isEmpty())
 
         return try {
             val request = Request.Builder()
@@ -1063,14 +1097,14 @@ class ArticlesRepository @Inject constructor(
                 Log.e(TAG, "❌ fetchCreditPacks error: HTTP $code")
                 if (negadaAlPuesto(ArticleSection.CREDIT_PACKS, code, body, sello)) {
                     _creditPacks.value = emptyList()
-                } else if (sigue(sello) && _creditPacks.value.isEmpty()) _errorMessage.value = "Error al cargar paquetes de crédito"
+                } else sinCargar(ArticleSection.CREDIT_PACKS, sello, _creditPacks.value.isEmpty())
                 Result.failure(Exception("CreditPacks HTTP $code"))
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e   // la releva una lectura más nueva: no es un fallo
         } catch (e: Exception) {
             Log.e(TAG, "❌ fetchCreditPacks exception: ${e.message}", e)
-            if (sigue(sello) && _creditPacks.value.isEmpty()) _errorMessage.value = "Error al cargar paquetes de crédito"
+            sinCargar(ArticleSection.CREDIT_PACKS, sello, _creditPacks.value.isEmpty(), e)
             Result.failure(e)
         } finally {
             if (sigue(sello)) _isLoading.value = false
@@ -1341,7 +1375,7 @@ class ArticlesRepository @Inject constructor(
         val sello = selloDeEstaCarga()
         val venueId = secureStorage.venueId ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
         val url = "${ApiConstants.BASE_URL}/mobile/venues/$venueId/product-options"
-        _isLoading.value = _productOptions.value.isEmpty()
+        empiezaLectura(ArticleSection.OPTIONS, _productOptions.value.isEmpty())
 
         return try {
             val request = Request.Builder()
@@ -1355,16 +1389,17 @@ class ArticlesRepository @Inject constructor(
                 val list = wrapper.data
                 if (!sigue(sello)) return Result.failure(IllegalStateException("Cambió la sesión"))
                 _productOptions.value = list
+                leida(ArticleSection.OPTIONS)
                 Log.d(TAG, "✅ Loaded ${list.size} product options")
                 Result.success(Unit)
             } else {
                 Log.e(TAG, "❌ fetchProductOptions error: HTTP $code")
-                if (sigue(sello) && _productOptions.value.isEmpty()) _errorMessage.value = "Error al cargar opciones de producto"
+                sinCargar(ArticleSection.OPTIONS, sello, _productOptions.value.isEmpty())
                 Result.failure(Exception("ProductOptions HTTP $code"))
             }
         } catch (e: Exception) {
             Log.e(TAG, "❌ fetchProductOptions exception: ${e.message}", e)
-            if (sigue(sello) && _productOptions.value.isEmpty()) _errorMessage.value = "Error al cargar opciones de producto"
+            sinCargar(ArticleSection.OPTIONS, sello, _productOptions.value.isEmpty(), e)
             Result.failure(e)
         } finally {
             if (sigue(sello)) _isLoading.value = false

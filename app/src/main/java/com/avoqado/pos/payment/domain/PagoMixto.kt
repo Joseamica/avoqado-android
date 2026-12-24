@@ -14,7 +14,7 @@ data class PagoDeLaCuenta(
     val esEfectivo: Boolean = false,
 )
 
-enum class CierreDeLaCuenta { CANCELADA, CERRADA }
+enum class CierreDeLaCuenta { CANCELADA, JUNTADA, CERRADA }
 
 /** Cada instancia distingue un último pago preparado, incluso si otro tiene los mismos importes. */
 class UltimoPagoDeMesa(
@@ -39,14 +39,16 @@ data class EstadoDeLaCuenta(
     val cierre: CierreDeLaCuenta? = null,
     /** Productos de la cuenta completa obtenidos del mismo GET del saldo, sólo para mostrarlos. */
     val renglones: List<PaymentItem> = emptyList(),
-    /** hz:b7db38c8:D2: las cuentas que se juntaron en ésta, según ese mismo GET. */
-    val cuentasUnidas: List<String> = emptyList(),
-    /** hz:b7db38c8:D2: el SERVIDOR le rechazó a este aparato algo de una cuenta unida y nadie lo ha revisado: no se cobra (el aviso). */
-    val rechazoDeUnida: String? = null,
+    /** Las otras llaves con que la cola puede nombrar esta cuenta, según ese mismo GET ([com.avoqado.pos.tables.data.OrderDetail.otrasLlaves]). */
+    val otrasLlaves: List<String> = emptyList(),
+    /** El SERVIDOR le rechazó a este aparato algo de esta cuenta (hz:14c40593:D11) o de una unida (hz:b7db38c8:D2) y nadie lo ha revisado: no se cobra (el aviso). */
+    val rechazoEnLaCola: String? = null,
     /** hz:c17d3715:D2: lo que lleva de [renglones] a [baseDeLaCuentaCents] (descuentos, cargo por servicio, IVA aparte), sólo para mostrarlo. */
     val ajustes: List<AjusteDeLaCuenta> = emptyList(),
+    /** hz:14c40593:D4 (A10): la versión de la cuenta en ese mismo GET. null = no la dijo. */
+    val version: Int? = null,
 ) {
-    val permiteCobrar: Boolean get() = !pagada && cierre == null && rechazoDeUnida == null
+    val permiteCobrar: Boolean get() = !pagada && cierre == null && rechazoEnLaCola == null
     val baseDeLaCuentaCents: Int get() = totalCents - propinaPagadaCents
 }
 

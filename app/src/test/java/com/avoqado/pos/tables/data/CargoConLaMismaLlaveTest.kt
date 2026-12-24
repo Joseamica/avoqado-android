@@ -30,13 +30,14 @@ class CargoConLaMismaLlaveTest {
         val outbox = mockk<SyncOutbox>()
         every { outbox.deviceId } returns deviceId
         coEvery { outbox.trabajoEnCamino(any(), any()) } returns false
+        coEvery { outbox.separacionEnCamino(any(), any()) } returns false
         coEvery { outbox.enqueue(venue, any(), any(), any()) } answers {
             encolados += Triple(secondArg(), thirdArg(), arg(3))
             arg(3)
         }
         val repo = TableServiceRepository(
-            api, PayloadCache(mockk<CachedPayloadDao>(relaxed = true)), outbox, TableSession(), mockk(relaxed = true), mockk(relaxed = true),
-            coloresDeMesaEnMemoria(),
+            api, PayloadCache(mockk<CachedPayloadDao>(relaxed = true)), outbox, TableSession(), mockk(relaxed = true),
+            TableRoundDraftStore(kotlin.io.path.createTempDirectory("misma-llave").toFile()), coloresDeMesaEnMemoria(),
         )
         return Mundo(repo, api, encolados)
     }
