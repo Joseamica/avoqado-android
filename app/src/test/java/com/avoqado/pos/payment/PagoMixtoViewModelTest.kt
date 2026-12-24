@@ -47,6 +47,7 @@ import com.avoqado.pos.payment.domain.RepartoDeParte
 import com.avoqado.pos.payment.domain.TenderTypeOption
 import com.avoqado.pos.payment.presentation.PaymentFlowViewModel
 import com.avoqado.pos.payment.presentation.AvisosDeCambioDeMesa
+import com.avoqado.pos.payment.presentation.tipCentsForPercent
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.pos.presentation.cart.CartState
@@ -432,6 +433,8 @@ class PagoMixtoViewModelTest {
         assertNull(vm.preparacionDeMesa.value.intento)
         assertEquals(PaymentFlowState.CollectingRating(100_000), vm.state.value)
         assertNull(vm.buildPaymentContext().rating)
+        // Auditoría r2 (hz:2ff61ccf:D3): subió con la pantalla cerrada, pero es de esta misma persona: su % sigue siendo de los $2,000.
+        assertEquals(200_000, vm.currentTipPercentageBaseCents())
     }
 
     // Mientras no se sabe si ese pago entró, no se le pregunta nada al cliente: primero se resuelve el cobro.
@@ -3823,11 +3826,14 @@ class PagoMixtoViewModelTest {
         coVerify(exactly = 1) { terminal.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
-    @Test fun `P1 el porcentaje toma la cuenta entera sin sumar otra vez propina ya pagada`() = runTest {
+    // hz:2ff61ccf:D3: quien pagó $400 + $100 ya dejó su propina: el % de lo que sigue es de los $600 que faltan.
+    @Test fun `P1 el porcentaje no suma otra vez la propina ya pagada`() = runTest {
+        sesion.pagosDeLaMismaPersona = setOf("p-1")
         val vm = modelo(pideRevision = true, pidePropina = true)
-        abrir(vm, semilla = 60_000, detalle = cuenta(total = 110_000, pagado = 50_000, falta = 60_000, propina = 10_000))
+        abrir(vm, semilla = 60_000, detalle = cuenta(total = 110_000, pagado = 50_000, falta = 60_000, propina = 10_000,
+            pagos = listOf(abono("p-1", 40_000).copy(tipAmount = 100.0))))
         runCurrent()
-        assertEquals(100_000, vm.currentTipPercentageBaseCents())
+        assertEquals(60_000, vm.currentTipPercentageBaseCents())
         vm.submitRating(null)
         assertEquals(PaymentFlowState.SelectingPaymentMethod(60_000), vm.state.value)
     }
@@ -5047,11 +5053,13 @@ class PagoMixtoViewModelTest {
 
             val loQueFalta = modelo()
             abrir(loQueFalta, semilla = 20_000, detalle = cuenta(total = 30_000 + propinaPagada, pagado = 10_000 + propinaPagada, falta = 20_000,
-                propina = propinaPagada, pagos = listOf(abono("p-regalo", 10_000 + propinaPagada))), prepararMedios = true)
+                propina = propinaPagada, pagos = listOf(abono("p-regalo", 10_000).copy(tipAmount = propinaPagada / 100.0))), prepararMedios = true)
             runCurrent()
             assertEquals("ya pagada=$propinaPagada", queda, loQueFalta.propinaPendiente())
             assertEquals(PaymentFlowState.SelectingPaymentMethod(20_000 + queda), loQueFalta.state.value)
             assertNull(loQueFalta.avisoPagoMixto.value)
+            // hz:2ff61ccf:D3: es la misma persona: sin propina en lo primero, el % es de sus $300; con propina ya la dejó.
+            assertEquals(if (propinaPagada > 0) 20_000 else 30_000, loQueFalta.currentTipPercentageBaseCents())
         }
     }
 
@@ -6541,10 +6549,96 @@ class PagoMixtoViewModelTest {
         assertEquals(PaymentFlowState.SelectingPaymentMethod(60_000), vm.state.value)
         vm.abrirPropinaDesdeElCobro()
         assertEquals(60_000, (vm.state.value as? PaymentFlowState.CollectingTip)?.amount)
-        assertEquals(100_000, vm.currentTipPercentageBaseCents())
+        // hz:2ff61ccf:D3: quien pagó $400 ya dejó SU propina; el % de quien sigue es de sus $600.
+        assertEquals(60_000, vm.currentTipPercentageBaseCents())
         vm.submitTip(5_000)
         assertEquals(PaymentFlowState.SelectingPaymentMethod(65_000), vm.state.value)
         assertEquals(5_000, vm.buildPaymentContext().tipCents)
+    }
+
+    // hz:2ff61ccf:D3: mesa de $1,000; la primera persona paga $300 en «Dividir importe» y no deja propina.
+    private fun TestScope.cobrarUnaParteAlDividir(vm: PaymentFlowViewModel) {
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
+            marcarConciliado(arg(5))
+            Result.success(OrderRepository.CashPayResult("p-1", null, remainingBalanceCents = 70_000, orderPaymentStatus = "PARTIAL"))
+        }
+        abrir(vm, split = "CUSTOMAMOUNT", desdeMesa = false, apertura = "persona-1")
+        runCurrent()
+        vm.confirmCashPreset(30_000)
+        runCurrent()
+        assertEquals(70_000, requireNotNull(vm.consumeCompletion()).remainingBalanceCents)
+    }
+
+    @Test fun `P1 al dividir el porcentaje de la siguiente persona es de su parte, en la caja y en la pantalla del cliente`() = runTest {
+        cobrarUnaParteAlDividir(modelo())
+        val vm = modelo() // Salió de la mesa y volvió: la pantalla del cobro es otra.
+        abrir(vm, semilla = 70_000, detalle = cuenta(pagado = 30_000, falta = 70_000, pagos = listOf(abono("p-1", 30_000))),
+            apertura = "persona-2")
+        runCurrent()
+        vm.abrirPropinaDesdeElCobro()
+        runCurrent()
+        assertEquals(70_000, vm.currentTipPercentageBaseCents())
+        val cliente = pantallaDelCliente.content.value as CustomerContent.Tip
+        assertEquals(cliente.options.map { tipCentsForPercent(70_000, it.percent) }, cliente.options.map { it.tipCents })
+    }
+
+    @Test fun `P1 la ultima persona que paga en dos formas conserva el porcentaje de toda su parte`() = runTest {
+        cobrarUnaParteAlDividir(modelo())
+        val vm = modelo()
+        abrir(vm, semilla = 70_000, detalle = cuenta(pagado = 30_000, falta = 70_000, pagos = listOf(abono("p-1", 30_000))), apertura = "persona-2")
+        runCurrent()
+        val conSuPrimeraForma = cuenta(pagado = 80_000, falta = 20_000, pagos = listOf(abono("p-2", 50_000), abono("p-1", 30_000)))
+        coEvery { mesas.getOrderDetail("venue-1", "orden-1") } returns Result.success(conSuPrimeraForma)
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
+            marcarConciliado(arg(5))
+            Result.success(OrderRepository.CashPayResult("p-2", null, remainingBalanceCents = 20_000, orderPaymentStatus = "PARTIAL"))
+        }
+        vm.confirmCashPreset(50_000)
+        runCurrent()
+        requireNotNull(vm.consumeCompletion())
+        abrir(vm, semilla = 20_000, detalle = conSuPrimeraForma, apertura = "persona-2b", continuacion = true)
+        runCurrent()
+        assertEquals(70_000, vm.currentTipPercentageBaseCents())
+    }
+
+    // Auditoría r1: así llega el efectivo de una parte de «Dividir importe» que subió por la cola, y lo que cobró otra tableta.
+    @Test fun `P1 lo que este aparato no cobró desde Pagar es de otra persona, traiga el pago lo que traiga`() = runTest {
+        val casos = mapOf(
+            "un pago con un id que aquí nadie anotó" to cuenta(pagado = 30_000, falta = 70_000, pagos = listOf(abono("p-sin-anotar", 30_000))),
+            "un anticipo que el SERVIDOR no enlista" to cuenta(pagado = 30_000, falta = 70_000),
+        )
+        for ((caso, detalle) in casos) {
+            val vm = modelo()
+            abrir(vm, semilla = 70_000, detalle = detalle)
+            runCurrent()
+            assertEquals(caso, 70_000, vm.currentTipPercentageBaseCents())
+        }
+    }
+
+    @Test fun `P1 al dividir, la parte pagada con tarjeta de regalo es de otra persona`() = runTest {
+        val saldo = prepararSaldoDeRegalo()
+        coEvery { saldo.cobrar(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns DesenlaceDeCobro.Cobrado(
+            com.avoqado.pos.giftcards.data.CobroConSaldo("p-regalo", "orden-1", "M-1", amount = 300.0, tipAmount = 0.0,
+                redeemed = emptyList(), orderRemaining = 700.0, orderPaymentStatus = "PARTIAL", receiptAccessKey = null, receiptUrl = null),
+        )
+        val primera = modeloConSaldoDeRegalo(saldo, LecturaDeLaMaquina())
+        abrir(primera, split = "CUSTOMAMOUNT", apertura = "persona-1")
+        runCurrent()
+        assertTrue(primera.cobrarConSaldo(tarjetaDeRegalo(), 30_000) is DesenlaceDeCobro.Cobrado)
+
+        val vm = modelo()
+        abrir(vm, semilla = 70_000, detalle = cuenta(pagado = 30_000, falta = 70_000, pagos = listOf(abono("p-regalo", 30_000))), apertura = "persona-2")
+        runCurrent()
+        assertEquals(70_000, vm.currentTipPercentageBaseCents())
+    }
+
+    // Auditoría r1 #6: $300 devueltos a la primera persona; otra paga la cuenta entera en dos formas y ya dio $500.
+    @Test fun `P1 lo que se le devolvio a otra persona no le quita al porcentaje de quien paga la cuenta entera`() = runTest {
+        sesion.pagosDeLaMismaPersona = setOf("p-2")
+        val vm = modelo()
+        abrir(vm, semilla = 50_000, detalle = cuenta(pagado = 50_000, falta = 50_000, pagos = listOf(abono("p-2", 50_000), abono("p-1", 30_000))))
+        runCurrent()
+        assertEquals(100_000, vm.currentTipPercentageBaseCents())
     }
 
     @Test fun `P1 vales con propina puesta avisan y no cobran`() = runTest {

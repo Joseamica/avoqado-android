@@ -10,6 +10,14 @@ import kotlinx.coroutines.test.*
 import org.junit.Test
 import org.junit.Assert.*
 
+/**
+ * hz:nube0000:nae4bd87 y hz:41f156cf:D2: `start()` trabaja en `Dispatchers.IO` y la prueba le ganaba o no según los hilos. Con su ámbito en el
+ * reloj de la prueba, `runCurrent()` termina lo que ya está en camino y el sondeo de 5 s no espera de verdad.
+ */
+internal fun ResolutorDeSolicitudesDeTarjeta.enElReloj(prueba: TestScope) = apply {
+    ResolutorDeSolicitudesDeTarjeta::class.java.getDeclaredField("scope").apply { isAccessible = true }.set(this, prueba.backgroundScope)
+}
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class ResolutorDeSolicitudesDeTarjetaTest {
     private val fake = SolicitudesDeTarjetaTest.Preferencias().apply {
@@ -31,14 +39,8 @@ class ResolutorDeSolicitudesDeTarjetaTest {
         sobres = listOf(SobreDeLaCuenta("g", "1234", 500.0, 500.0, status, deliveryChannel = "PRINTED",
             usada = false, puedeReenviar = false, puedeCambiarDestino = false, puedeRevelar = false)), cancel = Cancelacion(true))
     private fun vm() = ResolutorDeSolicitudesDeTarjeta(repo, store, storage, red)
-    /**
-     * hz:nube0000:nae4bd87: `start()` trabaja en `Dispatchers.IO` y la prueba le ganaba o no según los hilos: si la red volvía con la pasada
-     * «sin red» todavía en camino, ésa también consultaba. En el reloj de la prueba, `runCurrent()` la termina antes de seguir.
-     */
     private fun TestScope.vmEnElReloj(coordinador: CobroConSaldoCoordinator? = null) =
-        ResolutorDeSolicitudesDeTarjeta(repo, store, storage, red, coordinador).also {
-            ResolutorDeSolicitudesDeTarjeta::class.java.getDeclaredField("scope").apply { isAccessible = true }.set(it, backgroundScope)
-        }
+        ResolutorDeSolicitudesDeTarjeta(repo, store, storage, red, coordinador).enElReloj(this)
     @Test fun `P1 orden anotada consulta S4 nunca reenvia venta y ACTIVE publica`() = runBlocking {
         assertTrue(store.guardar(fila()))
         coEvery { repo.cuenta("a", "o") } returns Respuesta.Ok(cuenta("ACTIVE"))
