@@ -38,6 +38,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,6 +56,25 @@ import com.avoqado.pos.designsystem.components.TextosDeLecturaFallida
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.reservations.data.model.WaitlistEntry
 import com.avoqado.pos.reservations.data.model.WaitlistStatus
+import kotlinx.coroutines.delay
+
+/** Lo que tarda el segundo toque de un doble toque. */
+private const val DOBLE_TOQUE_MS = 500L
+
+/**
+ * hz:446f6f48:D9: false el primer medio segundo desde que la ventana SE VE. La que acaba de salir queda bajo el segundo toque de un doble toque,
+ * que la contestaba sin leer: la pregunta en un teléfono, y sin internet el aviso, con «Entendido» donde estaba «Quitar» (visto en una tableta).
+ */
+@Composable
+private fun yaSePudoLeer(ventana: Any): Boolean {
+    var ya by remember(ventana) { mutableStateOf(false) }
+    LaunchedEffect(ventana) {
+        withFrameNanos { }
+        delay(DOBLE_TOQUE_MS)
+        ya = true
+    }
+    return ya
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -66,6 +86,7 @@ fun WaitlistScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val customers by viewModel.customers.collectAsStateWithLifecycle()
     var showAdd by remember { mutableStateOf(false) }
+    var porQuitar by remember { mutableStateOf<WaitlistEntry?>(null) }
 
     Scaffold(
         contentWindowInsets = WindowInsets(0),
@@ -132,8 +153,9 @@ fun WaitlistScreen(
                         items(state.entries, key = { it.id }) { entry ->
                             WaitlistRow(
                                 entry = entry,
+                                quitando = entry.id in state.quitando,
                                 onPromote = { onPromote(entry) },
-                                onRemove = { viewModel.removeEntry(entry.id) },
+                                onRemove = { porQuitar = entry },
                             )
                             HorizontalDivider(
                                 modifier = Modifier.padding(start = 72.dp),
@@ -146,12 +168,41 @@ fun WaitlistScreen(
         }
     }
 
+    // hz:446f6f48:D9: se cierra al confirmar, para que ni el PIN de gerente ni un aviso queden detrás; la espera se ve en el renglón.
+    porQuitar?.let { entry ->
+        // Con el aviso: si la baja de otra persona falla, sale encima, y al cerrarlo el segundo toque caía aquí.
+        val contestable = yaSePudoLeer(entry.id to state.avisoAlQuitar)
+        com.avoqado.pos.designsystem.components.AvoqadoDialog(
+            title = "¿Quitar a ${entry.displayName} de la lista de espera?",
+            description = "Perderá su lugar en la lista.",
+            onDismiss = { if (contestable) porQuitar = null },
+            dismissOnClickOutside = false,
+            actionButton = {
+                PrimaryButton(
+                    text = "Quitar",
+                    onClick = {
+                        if (contestable) {
+                            porQuitar = null
+                            viewModel.removeEntry(entry.id)
+                        }
+                    },
+                    fullWidth = true,
+                    destructive = true,
+                )
+            },
+            content = {},
+        )
+    }
+
     state.avisoAlQuitar?.let { aviso ->
+        val contestable = yaSePudoLeer(aviso)
+        val cerrar = { if (contestable) viewModel.descartarAvisoAlQuitar() }
         com.avoqado.pos.designsystem.components.AvoqadoDialog(
             title = "No se pudo quitar",
             description = aviso,
-            onDismiss = viewModel::descartarAvisoAlQuitar,
-            actionButton = { PrimaryButton(text = "Entendido", onClick = viewModel::descartarAvisoAlQuitar, fullWidth = true) },
+            onDismiss = cerrar,
+            dismissOnClickOutside = false,
+            actionButton = { PrimaryButton(text = "Entendido", onClick = cerrar, fullWidth = true) },
             content = {},
         )
     }
@@ -189,6 +240,7 @@ fun WaitlistScreen(
 @Composable
 private fun WaitlistRow(
     entry: WaitlistEntry,
+    quitando: Boolean,
     onPromote: () -> Unit,
     onRemove: () -> Unit,
 ) {
@@ -233,7 +285,9 @@ private fun WaitlistRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        if (entry.status == WaitlistStatus.WAITING) {
+        if (quitando) {
+            TextButton(onClick = {}, enabled = false) { Text("Quitando…") }
+        } else if (entry.status == WaitlistStatus.WAITING) {
             TextButton(onClick = onPromote) { Text("Promover") }
             TextButton(
                 onClick = onRemove,

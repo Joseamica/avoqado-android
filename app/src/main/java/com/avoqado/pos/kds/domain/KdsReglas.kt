@@ -368,6 +368,20 @@ object TextosDeCocina {
     fun marcarTodasDetalle(n: Int, estacion: String) =
         if (n == 1) "La comanda de $estacion sale de la pantalla. Si te equivocas, la regresas desde «Recientes»."
         else "Las $n comandas de $estacion salen de la pantalla. Si te equivocas, las regresas desde «Recientes»."
+    /**
+     * Título y detalle de «Marcar todas listas». Si alguna comanda se queda en la pantalla, dice cuántas entran y cuáles son
+     * (hz:f9598584:D11). Sin «2 de 5»: el tablero viene por páginas de hasta 100 y ese total mentiría.
+     */
+    fun preguntaMarcarTodas(comandas: List<KDSOrder>, estacion: String): Pair<String, String> {
+        val n = idsParaMarcarTodas(comandas).size
+        return when {
+            n == comandas.size -> MARCAR_TODAS_TITULO to marcarTodasDetalle(n, estacion)
+            n == 1 -> "¿Marcar 1 comanda como lista?" to
+                "Es la que trae el botón «$LISTO». El resto se queda en la pantalla. Si te equivocas, la regresas desde «$RECIENTES»."
+            else -> "¿Marcar $n comandas como listas?" to
+                "Son las que traen el botón «$LISTO». El resto se queda en la pantalla. Si te equivocas, las regresas desde «$RECIENTES»."
+        }
+    }
     fun marcarN(n: Int) = if (n == 1) "Marcar 1 lista" else "Marcar $n listas"
 
     /**
