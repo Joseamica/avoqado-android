@@ -4699,16 +4699,25 @@ class PagoMixtoViewModelTest {
         assertEquals("Ya se cobró una parte de esta cuenta: se quitó la propina de $30.00.", vm.avisoPagoMixto.value)
     }
 
-    @Test fun `D2 si la mesa ya traía una propina o pagos preparados, manda lo guardado`() = runTest {
-        for (conPago in listOf(false, true)) {
-            val antes = conPropinaDeTodaLaCuenta()
-            if (conPago) antes.prepararPagoDeMesa(33_000, FormaPreparadaDeMesa.Efectivo(null))
-            val guardada = antes.preparacionDeMesa.value
-
-            val vm = eligePropinaSinLeerYVuelveLaRed(propina = 5_000)
-            assertEquals("con pago=$conPago", guardada, vm.preparacionDeMesa.value)
-            assertEquals("con pago=$conPago", PaymentFlowState.SelectingPaymentMethod(33_000), vm.state.value)
+    // Sin red la vuelve a preguntar: vale lo último que contestó el cliente, que es lo que la pantalla ya le pedía.
+    @Test fun `D2 si la mesa ya traía otra propina, vale la última que se eligió`() = runTest {
+        for (ultima in listOf(5_000, 0)) {
+            conPropinaDeTodaLaCuenta()
+            val vm = eligePropinaSinLeerYVuelveLaRed(propina = ultima)
+            assertEquals(ultima, vm.propinaPendiente())
+            assertEquals(PaymentFlowState.SelectingPaymentMethod(30_000 + ultima), vm.state.value)
+            assertNull(vm.avisoPagoMixto.value)
         }
+    }
+
+    @Test fun `D2 si la mesa ya traía pagos preparados, manda lo guardado`() = runTest {
+        val antes = conPropinaDeTodaLaCuenta()
+        antes.prepararPagoDeMesa(33_000, FormaPreparadaDeMesa.Efectivo(null))
+        val guardada = antes.preparacionDeMesa.value
+
+        val vm = eligePropinaSinLeerYVuelveLaRed(propina = 5_000)
+        assertEquals(guardada, vm.preparacionDeMesa.value)
+        assertEquals(PaymentFlowState.SelectingPaymentMethod(33_000), vm.state.value)
     }
 
     @Test fun `D2 la propina elegida sin red que ya se pagó no revive si queda algo por cobrar`() = runTest {

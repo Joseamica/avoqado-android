@@ -3260,7 +3260,7 @@ class PaymentFlowViewModel @Inject constructor(
 
     /**
      * hz:2ff61ccf:D2: la propina que se eligió sin red, antes de leer la cuenta, sólo estaba en memoria, y lo que se cobra es la preparación.
-     * Si ya había una propina o pagos preparados, manda lo guardado. Si falta menos que al elegirla, ningún pago se da por visto:
+     * Vale la última que se eligió, aunque hubiera otra guardada; con pagos preparados manda lo guardado. Si falta menos que al elegirla, ningún pago se da por visto:
      * [quitarPropinaSiOtroCobro] la quita y lo dice.
      */
     private fun guardarPropinaElegidaSinLeer(cuenta: EstadoDeLaCuenta) {
@@ -3268,7 +3268,7 @@ class PaymentFlowViewModel @Inject constructor(
         if (!usaPreparacionDeMesa || !cuenta.esRepartible()) return
         faltabaAlElegirSinLeer = null
         val plan = preparacionDeMesa.value
-        if (currentTipCents > 0 && plan.propinaPendienteCents == 0 && plan.pagos.isEmpty() && plan.intento == null) {
+        if (currentTipCents != plan.propinaPendienteCents && plan.pagos.isEmpty() && plan.intento == null) {
             guardarPreparacion(plan.copy(propinaPendienteCents = currentTipCents, propinaSobreCents = cuenta.faltaCents,
                 pagosVistosIds = if (cuenta.faltaCents < faltaba) emptySet() else cuenta.pagos.idsDePagos()))
         }
