@@ -130,6 +130,19 @@ class InscribirSinCobrarTest {
         assertFalse(porCobrar.hasPending())
     }
 
+    @Test fun `Solo inscribir aparta los Lugares elegidos con cliente y con invitado`() {
+        abrirAgregarAsistente("HOST")
+        repeat(2) { compose.onNodeWithText("+").tocar() }
+        compose.onNodeWithContentDescription("Solo inscribir").tocar()
+        assertEquals(listOf(3), inscritos.map { it.partySize })
+
+        compose.onNodeWithText("Agregar asistente").tocar()
+        irAInvitado()
+        compose.onNodeWithText("+").tocar()
+        compose.onNodeWithText("Solo inscribir").tocar()
+        assertEquals(listOf(3, 2), inscritos.map { it.partySize })
+    }
+
     @Test fun `quien cobra ve los dos con un cliente y Inscribir y cobrar lo lleva a Cobrar`() {
         abrirAgregarAsistente("CASHIER")
         compose.onNodeWithContentDescription("Solo inscribir").assertExists()

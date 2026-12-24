@@ -443,7 +443,7 @@ private fun AddAttendeeSheet(
                             Icons.Filled.Add,
                             contentDescription = "Solo inscribir",
                             modifier = Modifier.clickable {
-                                viewModel.addCustomer(customer)
+                                viewModel.addCustomer(customer, partySize)
                                 onDone()
                             },
                         )
@@ -480,7 +480,7 @@ private fun AddAttendeeSheet(
                 }
                 TextButton(
                     onClick = {
-                        viewModel.addGuest(guestName, guestPhone, guestEmail)
+                        viewModel.addGuest(guestName, guestPhone, guestEmail, partySize)
                         onDone()
                     },
                     enabled = guestName.isNotBlank(),
