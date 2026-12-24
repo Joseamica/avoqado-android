@@ -1102,8 +1102,7 @@ class TableServiceRepository @Inject constructor(
      * (`saldoDeMesaProvisional`); el SERVIDOR lee `serviceChargeId` y lo valora él. Una cuenta abierta sin red va directo a la cola.
      */
     suspend fun applyServiceCharge(venueId: String, orderId: String, serviceChargeId: String, visto: ServiceChargeOption? = null): Result<Aplicado> =
-        // hz:dcc82294:D4: la barra de abajo cierra la mesa con el SERVIDOR colgado. El envío termina igual y, si falla, queda en la cola.
-        kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { mandarCargo(venueId, orderId, serviceChargeId, visto) }
+        aunqueSalgaDeLaMesa(venueId, orderId, serviceChargeId, com.avoqado.pos.tables.domain.CARGO_EN_CAMINO) { mandarCargo(venueId, orderId, serviceChargeId, visto) }
 
     private suspend fun mandarCargo(venueId: String, orderId: String, serviceChargeId: String, visto: ServiceChargeOption?): Result<Aplicado> {
         val toque = java.util.UUID.randomUUID().toString()
@@ -1410,19 +1409,23 @@ class TableServiceRepository @Inject constructor(
          * la cola: una cortesía que sube después cubre ésos y no lo que otra caja agregó. En línea no hace falta: se aplica en el momento.
          */
         baseItemIds: List<String> = emptyList(),
-    ): Result<Aplicado> {
-        // La barra de abajo cierra la mesa con el SERVIDOR colgado («atrás» no deja): el envío termina igual y, si falla, queda en la cola; al
-        // volver, otro toque no manda otro mientras el primero siga en el aire.
-        val gesto = Triple(venueId, orderId, discountId)
-        if (!descuentosEnElAire.add(gesto)) return Result.failure(IllegalStateException(com.avoqado.pos.tables.domain.DESCUENTO_EN_CAMINO))
-        return try {
-            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
-                mandarDescuento(venueId, orderId, discountId, pideAprobacion, motivo, baseItemIds)
-            }
-        } finally { descuentosEnElAire.remove(gesto) }
+    ): Result<Aplicado> = aunqueSalgaDeLaMesa(venueId, orderId, discountId, com.avoqado.pos.tables.domain.DESCUENTO_EN_CAMINO) {
+        mandarDescuento(venueId, orderId, discountId, pideAprobacion, motivo, baseItemIds)
     }
 
-    private val descuentosEnElAire = java.util.concurrent.ConcurrentHashMap.newKeySet<Triple<String, String, String>>()
+    /**
+     * La barra de abajo cierra la mesa con el SERVIDOR colgado («atrás» no deja): el envío termina igual y, si falla, queda en la cola; al
+     * volver, otro toque no manda otro mientras el primero siga en el aire. Descuentos y, desde hz:dcc82294:D4, cobros por servicio.
+     */
+    private suspend fun aunqueSalgaDeLaMesa(venueId: String, orderId: String, id: String, enCamino: String, mandar: suspend () -> Result<Aplicado>): Result<Aplicado> {
+        val gesto = Triple(venueId, orderId, id)
+        if (!enElAire.add(gesto)) return Result.failure(IllegalStateException(enCamino))
+        return try {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { mandar() }
+        } finally { enElAire.remove(gesto) }
+    }
+
+    private val enElAire = java.util.concurrent.ConcurrentHashMap.newKeySet<Triple<String, String, String>>()
 
     private suspend fun mandarDescuento(venueId: String, orderId: String, discountId: String, pideAprobacion: Boolean,
         motivo: com.avoqado.pos.pos.domain.MotivoElegido?, baseItemIds: List<String>): Result<Aplicado> {

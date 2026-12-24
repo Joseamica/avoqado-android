@@ -98,7 +98,7 @@ class CargoConLaMismaLlaveTest {
         assertEquals(cuerpo.captured.httpOperation!!.id, m.encolados.single().third)
     }
 
-    @Test fun `P1 el mesero sale de la mesa con el SERVIDOR colgado - el cobro queda en la cola con el MISMO id que la llave`() = runTest {
+    @Test fun `P1 el mesero sale de la mesa con el SERVIDOR colgado - queda en la cola con el MISMO id, y al volver otro toque no manda otro`() = runTest {
         val m = mundo()
         val cuerpo = slot<ApplyServiceChargeRequest>()
         val colgado = kotlinx.coroutines.CompletableDeferred<Unit>()
@@ -106,6 +106,9 @@ class CargoConLaMismaLlaveTest {
         val pantalla = launch { m.repo.applyServiceCharge(venue, "orden-1", "sc-1") }
         runCurrent()
         pantalla.cancel() // «Mesas» en la barra de abajo
+        val otro = m.repo.applyServiceCharge(venue, "orden-1", "sc-1")
+        assertEquals("Ese cobro todavía se está aplicando. Espera un momento.", otro.exceptionOrNull()?.message)
+        coVerify(exactly = 1) { m.api.applyServiceCharge(any(), any(), any()) }
         colgado.complete(Unit); advanceUntilIdle()
         val (tipo, payload, id) = m.encolados.single()
         assertEquals("APPLY_SERVICE_CHARGE", tipo)
