@@ -291,4 +291,51 @@ class WaitlistViewModelTest {
         coVerify(exactly = 2) { repository.removeEntry("w9") }
         assertEquals(listOf(beto), vm.state.value.entries)
     }
+
+    /** Con la pantalla ya abierta en [primera]; las lecturas que siguen las contesta la prueba, en el orden que quiera. */
+    private fun TestScope.abiertaConLecturas(
+        primera: List<WaitlistEntry>,
+        lecturas: MutableList<CompletableDeferred<Result<List<WaitlistEntry>>>>,
+    ): WaitlistViewModel {
+        val api: WaitlistApi = mockk {
+            coEvery { list(any()) } coAnswers { CompletableDeferred<Result<List<WaitlistEntry>>>().also { lecturas += it }.await() }
+            coEvery { remove(any()) } returns Result.success(Unit)
+        }
+        val vm = abierta(WaitlistRepository(api))
+        lecturas.last().complete(Result.success(primera)); advanceUntilIdle()
+        return vm
+    }
+
+    /** Visto en una tableta con 3 s de demora: Elsa salió, regresó 2 s con sus botones y volvió a salir. */
+    @Test
+    fun `D9 (hz446f6f48) - una lista pedida antes de la baja que llega tarde no regresa a la persona`() = runTest(dispatcher) {
+        val caro = beto.copy(id = "w11", guestName = "Caro", position = 3)
+        val lecturas = mutableListOf<CompletableDeferred<Result<List<WaitlistEntry>>>>()
+        val vm = abiertaConLecturas(listOf(anotada, beto, caro), lecturas)
+
+        vm.removeEntry("w10"); advanceUntilIdle()
+        vm.removeEntry("w9"); advanceUntilIdle()
+        assertEquals(3, lecturas.size) // la de abrir y una por cada baja
+        lecturas[1].complete(Result.success(listOf(anotada, caro))); advanceUntilIdle()
+        assertEquals(listOf(caro), vm.state.value.entries)
+
+        lecturas[2].complete(Result.success(listOf(caro))); advanceUntilIdle()
+        assertEquals(listOf(caro), vm.state.value.entries)
+        assertFalse(vm.state.value.isLoading)
+    }
+
+    @Test
+    fun `D9 (hz446f6f48) - la respuesta tardia de otro filtro no pinta sus renglones`() = runTest(dispatcher) {
+        val promovida = beto.copy(status = WaitlistStatus.PROMOTED)
+        val lecturas = mutableListOf<CompletableDeferred<Result<List<WaitlistEntry>>>>()
+        val vm = abiertaConLecturas(listOf(anotada), lecturas)
+
+        vm.setFilter(WaitlistStatus.PROMOTED); advanceUntilIdle()
+        vm.setFilter(WaitlistStatus.WAITING); advanceUntilIdle()
+        lecturas[2].complete(Result.success(listOf(anotada))); advanceUntilIdle()
+        lecturas[1].complete(Result.success(listOf(promovida))); advanceUntilIdle()
+
+        assertEquals(listOf(anotada), vm.state.value.entries)
+        assertFalse(vm.state.value.isLoading)
+    }
 }

@@ -92,10 +92,16 @@ class WaitlistViewModel @Inject constructor(
         }
     }
 
+    /** Cuántas veces se ha pedido la lista: sólo la última la pinta. */
+    private var lecturas = 0
+
     fun load() {
+        val esta = ++lecturas
         _state.update { it.copy(isLoading = true, falloAlCargar = null) }
         viewModelScope.launch {
             val r = repository.fetchEntries(_state.value.statusFilter)
+            // hz:446f6f48:D9: con la red lenta, una pedida antes de la baja llegaba después y regresaba a la persona con sus botones.
+            if (esta != lecturas) return@launch
             _state.update { ui ->
                 if (r.isSuccess) {
                     ui.copy(isLoading = false, entries = r.getOrNull().orEmpty(), falloAlCargar = null)

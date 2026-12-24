@@ -61,6 +61,21 @@ import kotlinx.coroutines.delay
 /** Lo que tarda el segundo toque de un doble toque. */
 private const val DOBLE_TOQUE_MS = 500L
 
+/**
+ * hz:446f6f48:D9: false el primer medio segundo desde que la ventana SE VE. La que acaba de salir queda bajo el segundo toque de un doble toque,
+ * que la contestaba sin leer: la pregunta en un teléfono, y sin internet el aviso, con «Entendido» donde estaba «Quitar» (visto en una tableta).
+ */
+@Composable
+private fun yaSePudoLeer(ventana: Any): Boolean {
+    var ya by remember(ventana) { mutableStateOf(false) }
+    LaunchedEffect(ventana) {
+        withFrameNanos { }
+        delay(DOBLE_TOQUE_MS)
+        ya = true
+    }
+    return ya
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WaitlistScreen(
@@ -155,17 +170,11 @@ fun WaitlistScreen(
 
     // hz:446f6f48:D9: se cierra al confirmar, para que ni el PIN de gerente ni un aviso queden detrás; la espera se ve en el renglón.
     porQuitar?.let { entry ->
-        // En un teléfono su «Quitar» cae sobre un renglón: el segundo toque de un doble toque no la contesta. Corre desde que SE VE.
-        var contestable by remember(entry.id) { mutableStateOf(false) }
-        LaunchedEffect(entry.id) {
-            withFrameNanos { }
-            delay(DOBLE_TOQUE_MS)
-            contestable = true
-        }
+        val contestable = yaSePudoLeer(entry.id)
         com.avoqado.pos.designsystem.components.AvoqadoDialog(
             title = "¿Quitar a ${entry.displayName} de la lista de espera?",
             description = "Perderá su lugar en la lista.",
-            onDismiss = { porQuitar = null },
+            onDismiss = { if (contestable) porQuitar = null },
             dismissOnClickOutside = false,
             actionButton = {
                 PrimaryButton(
@@ -185,11 +194,14 @@ fun WaitlistScreen(
     }
 
     state.avisoAlQuitar?.let { aviso ->
+        val contestable = yaSePudoLeer(aviso)
+        val cerrar = { if (contestable) viewModel.descartarAvisoAlQuitar() }
         com.avoqado.pos.designsystem.components.AvoqadoDialog(
             title = "No se pudo quitar",
             description = aviso,
-            onDismiss = viewModel::descartarAvisoAlQuitar,
-            actionButton = { PrimaryButton(text = "Entendido", onClick = viewModel::descartarAvisoAlQuitar, fullWidth = true) },
+            onDismiss = cerrar,
+            dismissOnClickOutside = false,
+            actionButton = { PrimaryButton(text = "Entendido", onClick = cerrar, fullWidth = true) },
             content = {},
         )
     }

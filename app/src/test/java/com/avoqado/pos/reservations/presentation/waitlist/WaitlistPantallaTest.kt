@@ -364,6 +364,7 @@ class WaitlistPantallaTest {
         contestarLaBaja(0, Result.failure(IllegalStateException("No tienes permiso para cancelar reservaciones")))
         rule.onNodeWithText("No se pudo quitar").assertExists()
         rule.onNodeWithText("No tienes permiso para cancelar reservaciones").assertExists()
+        leerla()
         rule.onNodeWithText("Entendido").performClick()
         rule.onNodeWithText("Quitando…").assertDoesNotExist()
         rule.onAllNodesWithText("Promover").assertCountEquals(2)
@@ -374,15 +375,16 @@ class WaitlistPantallaTest {
         assertEquals(listOf("w9", "w9"), quienesSalieron())
     }
 
-    /** En un teléfono el quinto renglón queda debajo de ese botón: el segundo toque de un doble toque la contestaba sin leer. */
+    /** En un teléfono, un renglón queda debajo de ese botón y otro debajo de la X: el segundo toque de un doble toque la contestaba sin leer. */
     @Test
-    fun `D9 (hz446f6f48) - el segundo toque de un doble toque no confirma, y pasado el medio segundo si`() {
+    fun `D9 (hz446f6f48) - el segundo toque de un doble toque ni confirma ni la cierra, y pasado el medio segundo confirma`() {
         abrirConAnaYBeto()
         rule.mainClock.autoAdvance = false
         quitarDelRenglon(0)
         rule.mainClock.advanceTimeBy(440)
         preguntaPor("Ana").assertExists()
         confirmar().performClick()
+        cerrarLaHoja()
         assertEquals(emptyList<String>(), quienesSalieron())
 
         rule.mainClock.autoAdvance = true
@@ -393,19 +395,44 @@ class WaitlistPantallaTest {
         assertEquals(listOf("w9"), quienesSalieron())
     }
 
+    /** Sin internet falla al instante y «Entendido» sale donde estaba «Quitar»: tocar de prisa se llevaba el aviso (visto en una tableta). */
     @Test
-    fun `D9 (hz446f6f48) - un toque fuera de la pregunta no la cierra`() {
+    fun `D9 (hz446f6f48) - el segundo toque de un doble toque no se lleva el aviso de que fallo`() {
         abrirConAnaYBeto()
-        quitarDelRenglon(0)
+        quitarDelRenglon(0); leerla()
+        rule.mainClock.autoAdvance = false
+        confirmar().performClick()
+        rule.waitForIdle()
+        bajas[0].second.complete(Result.failure(UnknownHostException()))
+        rule.mainClock.advanceTimeBy(440)
+        rule.onNodeWithText("Entendido").performClick()
+        cerrarLaHoja()
+
+        rule.mainClock.autoAdvance = true
         leerla()
+        rule.onNodeWithText("No se pudo quitar").assertExists()
+        rule.onNodeWithText("Entendido").performClick()
+        rule.onNode(isDialog()).assertDoesNotExist()
+    }
+
+    @Test
+    fun `D9 (hz446f6f48) - un toque fuera no cierra ni la pregunta ni el aviso de que fallo`() {
+        abrirConAnaYBeto()
+        quitarDelRenglon(0); leerla()
         tocarFuera()
         preguntaPor("Ana").assertExists()
 
-        // El mismo toque sí cierra el aviso de que falló: cae fuera de verdad.
         confirmar().performClick()
         rule.waitForIdle()
         contestarLaBaja(0, Result.failure(UnknownHostException()))
+        leerla()
+        tocarFuera()
         rule.onNodeWithText("No se pudo quitar").assertExists()
+        rule.onNodeWithText("Entendido").performClick()
+
+        // El mismo toque sí cierra la hoja de «Agregar»: cae fuera de verdad.
+        rule.onNode(hasContentDescription("Acción")).performClick()
+        rule.onNode(isDialog()).assertExists()
         tocarFuera()
         rule.onNode(isDialog()).assertDoesNotExist()
     }
