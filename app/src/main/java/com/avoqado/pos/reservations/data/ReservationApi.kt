@@ -23,6 +23,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
@@ -291,6 +292,10 @@ class ReservationApiException(
     val preview: String? = null,
     /** hz:fa9494ad:D9: la cita que ya existe, en el 409 POSSIBLE_DUPLICATE_RESERVATION. */
     val existing: CitaQueYaExiste? = null,
+    /** hz:d4b40380:D7: el permiso que faltó, si el «no» es de `checkPermission` (sólo ése lo trae). */
+    val required: String? = null,
+    /** ¿El SERVIDOR ofrece el PIN de gerente para ese permiso? Lo mismo que lee `ForbiddenInterceptor`. */
+    val overridable: Boolean = false,
 ) : Exception(message)
 
 /** hz:fa9494ad:D9: la cita activa de la misma persona, a la misma hora y con el mismo servicio. */
@@ -326,5 +331,7 @@ private fun reservationApiException(status: Int, body: String): ReservationApiEx
                 null
             }
         },
+        required = (payload?.get("required") as? JsonPrimitive)?.contentOrNull,
+        overridable = (payload?.get("overridable") as? JsonPrimitive)?.booleanOrNull == true,
     )
 }
