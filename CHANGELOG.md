@@ -3,6 +3,9 @@
 ## [Unreleased]
 
 ### Fixed
+- **Calendario: arrastrar dos veces la misma cita ya parte de su hora de ahora (ANDROID y WINDOWS, hz:d4b40380:D11).** Al moverla de 12:00 a 13:00 y
+  arrastrarla otra hora, la confirmación decía «12:00 → 13:00» en vez de «13:00 → 14:00», y así quedaba si se confirmaba sin leer. También si
+  alguien la había movido en el panel. En Semana pasaba al moverla dentro de la misma hora. iOS: no le pasa.
 - **Mesas: «Regresar el saldo y cancelar» ya funciona en una cuenta recién abierta (ANDROID y WINDOWS, hz:14c40593:D14).** Si la cuenta se abrió
   sin internet y subió con la pantalla abierta, cancelarla con un pago de tarjeta de regalo fallaba hasta salir de la mesa y volver a entrar: se
   pedía con el número provisional del aparato. No se perdía dinero. Ahora usa el de la cuenta ya subida. iOS: ficha en
