@@ -172,7 +172,7 @@ class CortesiaDeLaCuentaSinRedTest {
             FloorPlanRepository(mockk(relaxed = true), mockk(relaxed = true)), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true))
         try {
             val mesa = DiningTable("mesa", "5", status = "OCCUPIED", openOrders = listOf(OpenCheckSummary(CUENTA, "1", total = 100.0)))
-            plano.bulkCortesia(listOf(mesa), "Queja") { _, _ -> }
+            plano.bulkCortesia(listOf(mesa), "Queja") { _, _, _ -> }
             advanceUntilIdle()
             assertEquals(listOf(intento()), enCola("COMP_ORDER"))
         } finally { plano.viewModelScope.cancel() }
