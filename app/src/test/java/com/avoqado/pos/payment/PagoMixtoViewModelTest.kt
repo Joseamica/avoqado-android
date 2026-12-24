@@ -433,6 +433,8 @@ class PagoMixtoViewModelTest {
         assertNull(vm.preparacionDeMesa.value.intento)
         assertEquals(PaymentFlowState.CollectingRating(100_000), vm.state.value)
         assertNull(vm.buildPaymentContext().rating)
+        // Auditoría r2 (hz:2ff61ccf:D3): subió con la pantalla cerrada, pero es de esta misma persona: su % sigue siendo de los $2,000.
+        assertEquals(200_000, vm.currentTipPercentageBaseCents())
     }
 
     // Mientras no se sabe si ese pago entró, no se le pregunta nada al cliente: primero se resuelve el cobro.
@@ -3826,6 +3828,7 @@ class PagoMixtoViewModelTest {
 
     // hz:2ff61ccf:D3: quien pagó $400 + $100 ya dejó su propina: el % de lo que sigue es de los $600 que faltan.
     @Test fun `P1 el porcentaje no suma otra vez la propina ya pagada`() = runTest {
+        sesion.pagosDeLaMismaPersona = setOf("p-1")
         val vm = modelo(pideRevision = true, pidePropina = true)
         abrir(vm, semilla = 60_000, detalle = cuenta(total = 110_000, pagado = 50_000, falta = 60_000, propina = 10_000,
             pagos = listOf(abono("p-1", 40_000).copy(tipAmount = 100.0))))
@@ -6598,10 +6601,10 @@ class PagoMixtoViewModelTest {
         assertEquals(70_000, vm.currentTipPercentageBaseCents())
     }
 
-    // Auditoría r1: el efectivo de una parte que sube por la cola no trae el id del pago, y con tarjeta de regalo tampoco se anotaba.
+    // Auditoría r1: así llega el efectivo de una parte de «Dividir importe» que subió por la cola, y lo que cobró otra tableta.
     @Test fun `P1 lo que este aparato no cobró desde Pagar es de otra persona, traiga el pago lo que traiga`() = runTest {
         val casos = mapOf(
-            "subió por la cola, o lo cobró otra tableta" to cuenta(pagado = 30_000, falta = 70_000, pagos = listOf(abono("p-de-la-cola", 30_000))),
+            "un pago con un id que aquí nadie anotó" to cuenta(pagado = 30_000, falta = 70_000, pagos = listOf(abono("p-sin-anotar", 30_000))),
             "un anticipo que el SERVIDOR no enlista" to cuenta(pagado = 30_000, falta = 70_000),
         )
         for ((caso, detalle) in casos) {
@@ -6629,10 +6632,11 @@ class PagoMixtoViewModelTest {
         assertEquals(70_000, vm.currentTipPercentageBaseCents())
     }
 
-    @Test fun `P1 si a la primera persona se le devolvio lo suyo el porcentaje vuelve a ser de todo lo que falta`() = runTest {
-        cobrarUnaParteAlDividir(modelo())
+    // Auditoría r1 #6: $300 devueltos a la primera persona; otra paga la cuenta entera en dos formas y ya dio $500.
+    @Test fun `P1 lo que se le devolvio a otra persona no le quita al porcentaje de quien paga la cuenta entera`() = runTest {
+        sesion.pagosDeLaMismaPersona = setOf("p-2")
         val vm = modelo()
-        abrir(vm, detalle = cuenta(pagos = listOf(abono("p-1", 30_000))), apertura = "persona-2")
+        abrir(vm, semilla = 50_000, detalle = cuenta(pagado = 50_000, falta = 50_000, pagos = listOf(abono("p-2", 50_000), abono("p-1", 30_000))))
         runCurrent()
         assertEquals(100_000, vm.currentTipPercentageBaseCents())
     }

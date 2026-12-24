@@ -3766,8 +3766,12 @@ class TableOrderViewModel @Inject constructor(
         return runCatching { secureStorage.leerPreparacionDeMesa(vId, orden)?.takeIf { it.pagos.isEmpty() }?.propinaPendienteCents }.getOrNull() ?: 0
     }
 
-    /** hz:14c40593:D13: al dividir el cobro cada persona pone la suya. Antes la pagaba completa la última. */
+    /**
+     * hz:14c40593:D13: al dividir el cobro cada persona pone la suya. Antes la pagaba completa la última. Y quien ya pagó en «Pagar» es otra
+     * persona (hz:2ff61ccf:D3). ponytail: olvida los de todas las mesas; a quien esté a media cuenta en otra, el % le sale de lo que falta.
+     */
     internal fun olvidarPropinaAlDividir() {
+        tableSession.pagosDeLaMismaPersona = emptySet()
         olvidarPropinaSinCobrar(venueId ?: return, tableSession.current()?.orderId ?: return)
     }
 
