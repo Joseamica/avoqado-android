@@ -493,4 +493,21 @@ class ReservationApiTest {
         assertEquals("Ana López", api.cliente("c1").getOrThrow().fullName)
         assertTrue(server.takeRequest().path!!.endsWith("/dashboard/venues/v1/customers/c1"))
     }
+
+    /** hz:d4b40380:D7: el «no» de `checkPermission` dice qué permiso falta y si el negocio usa el PIN de gerente. */
+    @Test
+    fun `el calendario sin permiso dice cual falta y si hay PIN de gerente`() = runTest {
+        val no = """"error":"Forbidden","message":"Permission 'reservations:read' required","required":"reservations:read","userRole":"CASHIER""""
+        server.enqueue(MockResponse().setResponseCode(403).setBody("""{$no,"overridable":true}"""))
+        server.enqueue(MockResponse().setResponseCode(403).setBody("""{$no}"""))
+        server.enqueue(MockResponse().setResponseCode(403).setBody("<html>Forbidden</html>"))
+
+        val (conPin, sinPin, intermediario) = (1..3).map {
+            api.calendar("2026-12-24", "2026-12-24").exceptionOrNull() as ReservationApiException
+        }
+
+        assertEquals("reservations:read" to true, conPin.required to conPin.overridable)
+        assertEquals("reservations:read" to false, sinPin.required to sinPin.overridable)
+        assertEquals(null to false, intermediario.required to intermediario.overridable)
+    }
 }

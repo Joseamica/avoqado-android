@@ -2276,6 +2276,7 @@ class CartViewModel @Inject constructor(
         // ("Saldo pendiente") — never wipe it and re-seed the original total.
         if (items.any { it.name == "Saldo pendiente" }) return
         clearCart()
+        soltarClientaDeLaClase()
         // session.totalCents tracks the REMAINING balance after partial
         // payments (updateRemaining), so an empty-cart re-seed charges exactly
         // what's still owed.
@@ -2338,6 +2339,7 @@ class CartViewModel @Inject constructor(
                 addProductWithModifiers(product, quantity = seed.quantity, modifiers = emptyList())
                 seed.reservationId?.let { resId -> _cartState.update { it.conLaCita(resId, seed) } }
                 colocada = true
+                ponerClientaDeLaClase(seed)
                 Log.d("🛒", "Seeded class ${product.name} x${seed.quantity} from walk-in flow")
             } finally {
                 if (!colocada) classCheckoutSeed.esperar(seed)
@@ -2378,7 +2380,32 @@ class CartViewModel @Inject constructor(
         classCheckoutSeed.quitarDeEspera(seed)
         addProductWithModifiers(product, quantity = seed.quantity, modifiers = emptyList())
         seed.reservationId?.let { resId -> _cartState.update { it.conLaCita(resId, seed) } }
+        ponerClientaDeLaClase(seed)
         return null
+    }
+
+    /** hz:2c557f40:D1: la clienta que puso su clase. Se olvida en cuanto la cajera elige (o quita) a alguien: ésa ya la decidió ella. */
+    private var clientaDeLaClase: String? = null
+
+    /**
+     * hz:2c557f40:D1: la venta de la clase sale a nombre de quien se inscribió, por el mismo camino que «Agregar cliente» (su descuento
+     * pide el mismo permiso o PIN). No pisa a quien ya trae la venta, ni pone a nadie en la cuenta de una mesa. Con una membresía en
+     * el carrito tampoco: se entrega a quien quede en la venta, y ese nombre lo pregunta «Cobrar» (Opus r1 #3).
+     */
+    private fun ponerClientaDeLaClase(seed: com.avoqado.pos.pos.data.ClassCheckoutSeed.Seed) {
+        val clienta = seed.clienta ?: return
+        if (_selectedCustomer.value != null || cobrandoUnaMesa() || hasCreditPack) return
+        setSelectedCustomer(clienta)
+        clientaDeLaClase = clienta.id
+    }
+
+    /**
+     * Se fue la clase: su clienta se va con ella, aunque quede otra cosa en el carrito (Opus r1 #1). Si no, lo de otra persona se
+     * cobraría a su nombre, o la siguiente venta nacería suya, sin que nadie la eligiera.
+     */
+    private fun soltarClientaDeLaClase() {
+        val ella = clientaDeLaClase ?: return
+        if (_selectedCustomer.value?.id == ella && _cartState.value.reservationId == null && !hayVentaAMedias()) setSelectedCustomer(null)
     }
 
     /** D13: «Ya no la cobro aquí» (recepción ya la cobró o la canceló): sale de pendientes; la reserva no se toca. */
@@ -2649,6 +2676,7 @@ class CartViewModel @Inject constructor(
     fun quitarPromocion(instanceId: String) {
         if (cobroLoImpide()) return
         quitarLineasDePromocion(instanceId)
+        soltarClientaDeLaClase() // el combo pudo traer su clase
         // D2: sin el combo, el descuento del cliente que bloqueaba vuelve a ponerse solo (si no se quitó). Sólo aquí, en lo que
         // quita el cajero: el cobro por producto quita renglones pagados con [removeItem] y su orden ya decidió su descuento.
         ponerDescuentoDelClienteSiToca()
@@ -2837,6 +2865,7 @@ class CartViewModel @Inject constructor(
             return false
         }
         removeItem(itemId)
+        soltarClientaDeLaClase()
         // D2: lo que quitó el cajero (un combo, un vale sin apartado) pudo ser lo que bloqueaba el descuento del cliente.
         ponerDescuentoDelClienteSiToca()
         return true
@@ -4034,6 +4063,7 @@ class CartViewModel @Inject constructor(
     ) {
         if (cobroLoImpide()) return
         revisionDeCliente++
+        clientaDeLaClase = null
         val anterior = _selectedCustomer.value
         val previous = anterior?.id
         val id = customerId?.trim()?.takeIf { it.isNotEmpty() }
@@ -4757,6 +4787,7 @@ class CartViewModel @Inject constructor(
         // su PIN (son «del cliente anterior» para él). El referido ya se limpió arriba y lo restaurado no trae premio. Después se
         // revisa con ESTA sesión: lo que quedó sin poner se pone si ahora se puede; lo puesto sin permiso ni PIN lo frena el cobro.
         _eventosDelAviso.update { it.copy(sinRedAlPedir = false) }
+        clientaDeLaClase = null // la de la venta guardada no la puso la clase que había aquí
         _selectedCustomer.value = savedCart.attachedCustomerId?.trim()?.takeIf { it.isNotEmpty() }?.let {
             SelectedCustomer(it, savedCart.attachedCustomerName?.trim()?.takeIf { n -> n.isNotEmpty() } ?: "Cliente", savedCart.attachedCustomerDescuento)
         }

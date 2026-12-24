@@ -813,10 +813,10 @@ private fun TransactionFilterBar(
                 onClear = { onFilterClear(TransactionActiveFilter.METHOD) },
             )
         }
-        // Mesero
+        // Quién atendió: la palabra del ticket, que sirve en cualquier giro («Mesero» no, en una tienda o un consultorio)
         item {
             FilterPill(
-                label = "Mesero",
+                label = "Atendió",
                 dense = dense,
                 isActive = filters.staffNames.isNotEmpty(),
                 activeValue = if (filters.staffNames.isNotEmpty()) "${filters.staffNames.size}" else null,
@@ -1007,7 +1007,7 @@ private fun FilterSheets(
             ) {
                 com.avoqado.pos.designsystem.components.ImmersiveWindow()
                 FilterCheckboxContent(
-                    title = "Mesero",
+                    title = "Atendió",
                     options = viewModel.staffOptions(),
                     selection = filters.staffNames,
                     onSelectionChange = { viewModel.updateFilters(filters.copy(staffNames = it)) },

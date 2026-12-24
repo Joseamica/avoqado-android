@@ -273,7 +273,8 @@ class AtajosDelCobroEnLaEscenaTest {
         onNodeWithText("Ya pagó de otra forma").performClick()
         onNodeWithText("Tarjeta de crédito").performClick()
         onNodeWithText(aviso.TITULO).assertExists()
-        onNodeWithText(aviso.CONSEJO).assertExists()
+        onNodeWithText(aviso.consejo(deMesa = false)).assertExists()
+        onNodeWithText(aviso.CONSEJO).assertDoesNotExist()
         runOnIdle { assertNull(cobro.manual) }
         // «No registrar» no registra nada y deja el cobro como estaba.
         onNodeWithText(aviso.NO_REGISTRAR).performClick()

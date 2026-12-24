@@ -18,6 +18,10 @@ object AvisoDeTerminalDeAvoqado {
     const val TEXTO = "Si lo cobraste con «Pago rápido» en una terminal de Avoqado, ese cobro ya quedó registrado: " +
         "si también lo registras aquí, la venta se cuenta dos veces. No lo registres y avísale a tu gerente."
     const val CONSEJO = "Para cobrar una mesa con la terminal, entra a «Mesas» en la terminal: así queda un solo cobro."
+    private const val CONSEJO_SIN_MESA = "Para cobrar con la terminal, toca «Cobrar con terminal»: así queda un solo cobro."
+
+    /** Un salón o una tienda no tienen mesas: el consejo es el botón que la cajera tiene enfrente (hz:a71fa74a:D11). */
+    fun consejo(deMesa: Boolean) = if (deMesa) CONSEJO else CONSEJO_SIN_MESA
     const val NO_REGISTRAR = "No registrar"
     fun registrar(montoConFormato: String) = "Fue otra terminal: registrar $montoConFormato"
 
