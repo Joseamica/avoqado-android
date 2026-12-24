@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import com.avoqado.pos.articles.data.model.ModifierGroup
 import com.avoqado.pos.articles.presentation.AccionDeArticulos
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
+import com.avoqado.pos.articles.presentation.products.avisoDeImporte
 import com.avoqado.pos.articles.presentation.coupons.soloDigitosDeLimite
 import com.avoqado.pos.designsystem.components.AvoqadoFullScreenModal
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
@@ -134,6 +135,11 @@ fun ModifierGroupFormSheet(
         onDismiss = onDismiss,
         primaryActionText = if (isEditing) "Guardar" else "Crear",
         onPrimaryAction = {
+            // hz:00e03653:D1: «12,50» se guardaba como 0 (el extra salía gratis). Vacío sí es gratis.
+            modifiers.filterNot { it.isDeleted }.firstNotNullOfOrNull { avisoDeImporte("precio de «${it.name.trim()}»", it.price) }?.let {
+                saveError = it
+                return@AvoqadoFullScreenModal
+            }
             val handle: (Boolean) -> Unit = { ok ->
                 if (ok) onDismiss() else saveError = viewModel.errorMessage.value ?: "No se pudo guardar. Intenta de nuevo."
             }
@@ -230,7 +236,7 @@ fun ModifierGroupFormSheet(
                 ) {
                     OutlinedTextField(
                         value = minSelections,
-                        onValueChange = { minSelections = it },
+                        onValueChange = { minSelections = soloDigitosDeLimite(it, minSelections) },
                         label = { Text("Mín") },
                         modifier = Modifier.weight(1f),
                         singleLine = true,

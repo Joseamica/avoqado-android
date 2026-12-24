@@ -201,6 +201,14 @@ class KitchenDeliveryPolicyTest {
         assertEquals("Barra nueva", heredada.stations[1].name)
     }
 
+    /** hz:fb02e3e1:D5: iba de respaldo porque no tenía impresora; ya se la pusieron, y con la marca salía en la de la default. */
+    @Test
+    fun `la estacion que ya tiene impresora deja de ir de respaldo`() {
+        val congelada = KitchenDeliveryPolicy.conRespaldo(config(cocina, barraSoloPantalla), listOf("st_barra"))
+        val heredada = KitchenDeliveryPolicy.heredarRespaldo(de = congelada, en = config(cocina, barraSoloPantalla.copy(printerId = "p_barra")))
+        assertEquals(listOf(false, false), heredada.stations.map { it.respaldoLocal })
+    }
+
     @Test
     fun `sin respaldo la config es la misma`() {
         val c = config(cocina)
