@@ -39,7 +39,7 @@ fun ClassSessionBlock(
 ) {
     val bg = if (LocalEsOscuro.current) ClassSessionContainerDark else ClassSessionContainerLight
     val fg = ClassSessionContent
-    val remaining = (session.capacity - session.enrolled).coerceAtLeast(0)
+    val remaining = (session.capacity - session.asistentes).coerceAtLeast(0)
     // Una clase cancelada se ve atenuada y tachada, como en el DASHBOARD, y sin el cupo: el título tachado se queda con todo
     // el renglón. «Cancelada» va en el segundo renglón y se ve donde la tarjeta tiene lugar para él,
     // igual que hoy «Lleno», los cupos o la duración; en una tarjeta corta o angosta lo dicen la atenuación y el título
@@ -81,7 +81,7 @@ fun ClassSessionBlock(
                         modifier = Modifier.size(12.dp),
                     )
                     Text(
-                        text = "${session.enrolled}/${session.capacity}",
+                        text = "${session.asistentes}/${session.capacity}",
                         style = MaterialTheme.typography.labelSmall,
                         color = fg,
                         maxLines = 1,
@@ -92,6 +92,7 @@ fun ClassSessionBlock(
         val hint = when {
             cancelled -> "Cancelada"
             session.isFull -> "Lleno"
+            remaining == 1 -> "1 cupo"
             remaining <= 3 -> "$remaining cupos"
             else -> "${session.duration} min"
         }

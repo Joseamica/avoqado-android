@@ -34,8 +34,10 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.time.Instant
 import java.time.ZoneId
 import javax.inject.Inject
 import javax.inject.Provider
@@ -67,6 +69,9 @@ class ClassSessionDetailViewModel @Inject constructor(
 
     private val _aviso = MutableStateFlow<Aviso?>(null)
     val aviso: StateFlow<Aviso?> = _aviso.asStateFlow()
+
+    private val _leida = MutableStateFlow<Instant?>(null)
+    private val _sinActualizar = MutableStateFlow(false)
 
     /**
      * Una lectura de la clase a la vez ([refresh]) y una consulta de clientes a la vez ([cargarClientesSiFaltan]). Sólo se
@@ -101,6 +106,14 @@ class ClassSessionDetailViewModel @Inject constructor(
 
     val isOnline: StateFlow<Boolean> = combine(connectivity.isConnected, connectivity.isServerReachable) { red, servidor -> red && servidor }
         .stateIn(viewModelScope, SharingStarted.Eagerly, connectivity.isFullyConnected)
+
+    /** hz:2d212ea6:D7: la lista en pantalla puede ser vieja (sin red, o la última lectura falló): se dice de qué hora es. `null` = al día. */
+    val listaVieja: StateFlow<String?> = combine(isOnline, _sinActualizar, _leida) { online, sinActualizar, leida ->
+        when {
+            leida == null || (online && !sinActualizar) -> null
+            else -> "${if (online) "No se pudo actualizar" else "Sin conexión"}. Esta lista es de las ${UndoNoShowTexts.hhmm(leida.toString(), secureStorage.venueTimezone)}."
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     /** El SERVIDOR ya dijo (por el 409 de «Sí llegó» o en una lectura) que esta clase se canceló; una clase cancelada no se reactiva, así que una lectura que salió antes y llega tarde no la deshace. */
     private var claseCancelada = false
@@ -144,6 +157,8 @@ class ClassSessionDetailViewModel @Inject constructor(
                 .distinctUntilChanged()
                 .collect { pedirla -> if (pedirla) refresh(background = true) }
         }
+        // hz:2d212ea6:D7: con la clase ya en pantalla, al VOLVER la red se pide otra vez: si no, el aviso de lista vieja se quitaría sin ponerla al día.
+        viewModelScope.launch { isOnline.drop(1).collect { if (it && _session.value != null) refresh(background = true) } }
     }
 
     /**
@@ -189,12 +204,17 @@ class ClassSessionDetailViewModel @Inject constructor(
         if (clase.status == ClassSessionStatus.CANCELLED) claseCancelada = true
         _session.value = if (claseCancelada) clase.copy(status = ClassSessionStatus.CANCELLED) else clase
         _aviso.value = null
+        _leida.value = Instant.now()
+        _sinActualizar.value = false
         if (claseCancelada) undo.closePrompt()
     }
 
     private fun avisar(error: Throwable) {
-        // Con una clase ya en pantalla, una lectura que falla no cambia nada (como antes).
-        if (_session.value != null) return
+        // Con una clase ya en pantalla, una lectura que falla la deja como estaba y dice de qué hora es ([listaVieja]).
+        if (_session.value != null) {
+            _sinActualizar.value = true
+            return
+        }
         // «Sin conexión» lo decide ESTA petición, no la bandera del aparato (memoria bandera-de-conexion-vieja-no-decide-el-texto).
         val fallo = FalloDeLectura.de(error)
         _aviso.value = Aviso(
