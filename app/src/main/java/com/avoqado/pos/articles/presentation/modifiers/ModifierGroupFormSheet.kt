@@ -173,6 +173,7 @@ fun ModifierGroupFormSheet(
                             if (fila >= 0) modifiers[fila] = modifiers[fila].copy(isDeleted = false)
                         }
                     },
+                    abiertoCon = group,
                     onResult = handle,
                 )
             } else {

@@ -12,6 +12,9 @@
 - **Quien no puede entrar a «Cobrar» ya no ve «Inscribir y cobrar» en una clase (ANDROID y WINDOWS, hz:d4b40380:D4).** Recepción inscribía a la
   persona y la app se iba a una pestaña que ese puesto no tiene. Ahora sólo le sale «Solo inscribir», con clientes y con invitados; quien sí puede
   cobrar lo ve igual. Y «Solo inscribir» ya aparta los «Lugares» elegidos: apartaba uno. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **El aviso de que un ticket no salió dura lo que tarda en leerse (ANDROID y WINDOWS, hz:16b4e757:D8).** Al terminar un cobro, los avisos de
+  error (impresora, terminal, correo, WhatsApp) se quitaban a los 2.2 s; ahora duran 6 s o hasta tocar fuera. La terminal puede contestar «El
+  ticket no salió: la terminal está cobrando con tarjeta. Inténtalo otra vez cuando termine.», que no se alcanzaba a leer.
 - **Pantalla de cocina: «Marcar todas listas» dice a cuáles aplica (ANDROID y WINDOWS, hz:f9598584:D11).** Sólo termina las comandas que traen el
   botón «Listo»; las que avanzan por producto se quedan. Preguntaba «¿Marcar todas como listas?» aunque saliera una de cuatro. Ahora, si alguna
   se queda, dice «¿Marcar 1 comanda como lista?», cuál es y que el resto sigue en la pantalla. Si entran todas, la ventana no cambia. Sólo

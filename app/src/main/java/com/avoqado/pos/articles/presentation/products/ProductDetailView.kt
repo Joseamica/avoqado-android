@@ -56,11 +56,11 @@ import com.avoqado.pos.articles.data.model.ArticleProduct
 import com.avoqado.pos.articles.data.model.IvaEnLectura
 import com.avoqado.pos.articles.data.model.InventoryMethod
 import com.avoqado.pos.articles.data.model.MeasurementUnit
-import com.avoqado.pos.articles.data.model.PriceType
 import com.avoqado.pos.articles.data.model.ProductType
 import com.avoqado.pos.articles.presentation.AccionDeArticulos
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
 import com.avoqado.pos.inventory.presentation.BandaDeAvisoDeConteo
+import com.avoqado.pos.inventory.waste.domain.etiquetaDeUnidad
 import com.avoqado.pos.designsystem.components.AvoqadoFullScreenModal
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Success
@@ -79,6 +79,13 @@ internal fun avisoDeImporte(campo: String, texto: String, ejemplo: String = "125
         else -> null
     }
 }
+
+/**
+ * El precio de un producto siempre se pide. Vacío, al crear quedaba en $0 (hz:00e03653:D5) y al editar conservaba el viejo y decía
+ * «¡Producto actualizado!» (hz:00e03653:D1). Un 0 escrito sí pasa.
+ */
+internal fun avisoDePrecio(precio: String): String? =
+    if (precio.isBlank()) "Escribe el precio del producto." else avisoDeImporte("precio", precio)
 
 // MARK: - ProductDetailView
 
@@ -100,9 +107,6 @@ fun ProductDetailView(
     var categoryId by remember { mutableStateOf(product?.categoryId) }
     var sku by remember { mutableStateOf(product?.sku ?: "") }
     var gtin by remember { mutableStateOf(product?.gtin ?: "") }
-    var priceType by remember {
-        mutableStateOf(if (product?.priceType == "VARIABLE") PriceType.VARIABLE else PriceType.FIXED)
-    }
     var price by remember { mutableStateOf(product?.price?.toString() ?: "") }
     var cost by remember { mutableStateOf(product?.cost?.toString() ?: "") }
     // r2 R2-14: una ficha abierta desde el catálogo guardado (sin red) queda en lectura toda su vida; se fija al ABRIR.
@@ -120,13 +124,9 @@ fun ProductDetailView(
             } ?: InventoryMethod.QUANTITY
         )
     }
-    var unit by remember {
-        mutableStateOf(
-            product?.unit?.let {
-                try { MeasurementUnit.valueOf(it) } catch (_: Exception) { null }
-            } ?: MeasurementUnit.UNIT
-        )
-    }
+    // hz:8241b8ca:D11: la unidad se queda como llegó; una que la lista no ofrece (BOTTLE, CASE) no se vuelve «Unidad» al guardar.
+    val unidadGuardada = product?.unit?.takeIf { it.isNotBlank() }
+    var unit by remember { mutableStateOf(unidadGuardada ?: MeasurementUnit.UNIT.name) }
     var durationMinutes by remember { mutableStateOf(product?.durationMinutes?.toString() ?: "") }
     var showDeleteDialog by remember { mutableStateOf(false) }
 
@@ -141,12 +141,7 @@ fun ProductDetailView(
         val handle: (Boolean) -> Unit = { ok ->
             if (ok) onDismiss() else saveError = viewModel.errorMessage.value ?: "No se pudo guardar. Intenta de nuevo."
         }
-        // Con «Precio variable» el campo está apagado, pero lo escrito se manda igual (y el SERVIDOR lo guarda como fijo): también se revisa.
-        val fijo = priceType == PriceType.FIXED
-        // hz:00e03653:D1: al editar, sin precio no se mandaba nada: conservaba el viejo y decía «¡Producto actualizado!».
-        val avisoDePrecio = if (product != null && fijo && price.isBlank()) "Escribe el precio del producto."
-            else avisoDeImporte("precio", price)?.let { if (fijo) it else "$it\nRegresa a «Precio fijo» para corregirlo." }
-        (avisoDePrecio ?: avisoDeImporte("costo", cost))?.let {
+        (avisoDePrecio(price) ?: avisoDeImporte("costo", cost))?.let {
             saveError = it
             return
         }
@@ -158,13 +153,12 @@ fun ProductDetailView(
                 categoryId = categoryId,
                 sku = sku.ifBlank { null },
                 gtin = gtin.ifBlank { null },
-                priceType = priceType,
                 price = price.toDoubleOrNull(),
                 cost = cost.toDoubleOrNull(),
                 isActive = isActive,
                 trackInventory = trackInventory,
                 inventoryMethod = if (trackInventory) inventoryMethod.name else null,
-                unit = if (trackInventory) unit.name else null,
+                unit = if (trackInventory) unit else null,
                 durationMinutes = durationMinutes.toIntOrNull(),
                 onResult = handle,
             )
@@ -177,13 +171,12 @@ fun ProductDetailView(
                 categoryId = categoryId,
                 sku = sku.ifBlank { null },
                 gtin = gtin.ifBlank { null },
-                priceType = priceType,
                 price = price.toDoubleOrNull(),
                 cost = cost.toDoubleOrNull(),
                 isActive = isActive,
                 trackInventory = trackInventory,
                 inventoryMethod = if (trackInventory) inventoryMethod.name else null,
-                unit = if (trackInventory) unit.name else null,
+                unit = if (trackInventory) unit else null,
                 durationMinutes = durationMinutes.toIntOrNull(),
                 abiertaSinConexion = abiertaSinConexion,
                 abiertaCon = product,
@@ -355,20 +348,11 @@ fun ProductDetailView(
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     )
                     Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
-                    DropdownSelector(
-                        label = "Tipo de precio",
-                        options = PriceType.entries,
-                        selected = priceType,
-                        display = { if (it == PriceType.FIXED) "Precio fijo" else "Precio variable" },
-                        onSelected = { priceType = it },
-                    )
-                    Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
                     OutlinedTextField(
                         value = price,
                         onValueChange = { price = it },
                         label = { Text("Precio") },
                         prefix = { Text("$") },
-                        enabled = priceType == PriceType.FIXED,
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -433,9 +417,13 @@ fun ProductDetailView(
                             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
                             DropdownSelector(
                                 label = "Unidad de medida",
-                                options = MeasurementUnit.entries,
+                                options = (MeasurementUnit.entries.map { it.name } + listOfNotNull(unidadGuardada)).distinct(),
                                 selected = unit,
-                                display = { "${it.label} (${it.abbreviation})" },
+                                display = { nombre ->
+                                    MeasurementUnit.entries.firstOrNull { it.name == nombre }
+                                        ?.let { "${it.label} (${it.abbreviation})" }
+                                        ?: etiquetaDeUnidad(nombre)
+                                },
                                 onSelected = { unit = it },
                             )
                         }

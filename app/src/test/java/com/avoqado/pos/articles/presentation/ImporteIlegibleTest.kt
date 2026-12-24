@@ -3,17 +3,22 @@ package com.avoqado.pos.articles.presentation
 import android.app.Application
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import com.avoqado.pos.articles.data.model.AdminDiscount
+import com.avoqado.pos.articles.data.model.ArticleCategory
 import com.avoqado.pos.articles.data.model.ArticleModifier
 import com.avoqado.pos.articles.data.model.ArticleProduct
 import com.avoqado.pos.articles.data.model.CreditPack
@@ -21,6 +26,7 @@ import com.avoqado.pos.articles.data.model.CreditPackItem
 import com.avoqado.pos.articles.data.model.CreditPackItemProduct
 import com.avoqado.pos.articles.data.model.ModifierGroup
 import com.avoqado.pos.articles.data.model.RawMaterial
+import com.avoqado.pos.articles.presentation.categories.CategoryFormSheet
 import com.avoqado.pos.articles.presentation.creditpacks.CreditPackFormSheet
 import com.avoqado.pos.articles.presentation.discounts.DiscountFormSheet
 import com.avoqado.pos.articles.presentation.modifiers.ModifierDetailSheet
@@ -135,7 +141,7 @@ class ImporteIlegibleTest {
         vm.updateModifierGroup(
             any(), any(), any(), any(), any(), any(), any(),
             match { filas -> precios.isEmpty() || filas.filterNot { it.isDeleted }.map { it.price } == precios.toList() },
-            any(), any(), any(),
+            any(), any(), any(), any(),
         )
     }
 
@@ -249,7 +255,7 @@ class ImporteIlegibleTest {
     @Test fun `paquete con coma dice la causa real, y corregido se manda`() {
         val pack = CreditPack(id = "c1", name = "Paquete", price = 900.0)
         fun guardado(veces: Int, precio: Double? = null) = verify(exactly = veces) {
-            vm.updateCreditPack(any(), any(), any(), if (precio == null) any() else precio, any(), any(), any(), any(), any())
+            vm.updateCreditPack(any(), any(), any(), if (precio == null) any() else precio, any(), any(), any(), any(), any(), any())
         }
         abrir { CreditPackFormSheet(pack = pack, viewModel = vm, onDismiss = {}) }
         campo("Precio").performTextReplacement("1,250")
@@ -267,7 +273,7 @@ class ImporteIlegibleTest {
             CreditPackItem(id = "i1", productId = "p1", quantity = 8, product = CreditPackItemProduct(id = "p1", name = "Clase")),
         ))
         val renglones = mutableListOf<List<ArticlesViewModel.CreditPackItemInput>?>()
-        every { vm.updateCreditPack(any(), any(), any(), any(), any(), any(), any(), captureNullable(renglones), any()) } returns Unit
+        every { vm.updateCreditPack(any(), any(), any(), any(), any(), any(), any(), captureNullable(renglones), any(), any()) } returns Unit
         abrir { CreditPackFormSheet(pack = pack, viewModel = vm, onDismiss = {}) }
 
         // Como «Máx» y los límites del cupón: con algo que no es dígito, el campo se queda como estaba.
@@ -287,13 +293,57 @@ class ImporteIlegibleTest {
         assertEquals(1, renglones.size)
     }
 
+    /** hz:00e03653:D13: el renglón agregado sin producto se tiraba y el paquete se guardaba sin él. */
+    @Test fun `un renglon del paquete sin producto avisa, y al quitarlo se guarda`() {
+        val pack = CreditPack(id = "c1", name = "Paquete", price = 900.0)
+        fun guardado(veces: Int) = verify(exactly = veces) { vm.updateCreditPack(any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+        abrir { CreditPackFormSheet(pack = pack, viewModel = vm, onDismiss = {}) }
+        toca("Agregar")
+        toca("Guardar")
+        rule.onNodeWithText("Elige el producto de cada renglón o quítalo.").assertIsDisplayed()
+        guardado(0)
+
+        toca("Entendido")
+        rule.onAllNodesWithContentDescription("Eliminar")[0].performClick()
+        toca("Guardar")
+        guardado(1)
+    }
+
+    // MARK: - hz:00e03653:D13: la hoja dice con qué se abrió, para que vaciar un dato lo borre
+
+    @Test fun `las tres hojas mandan con que se abrieron`() {
+        val bebidas = ArticleCategory(id = "k1", name = "Bebidas", description = "Frías", color = "#EF4444")
+        val pack = CreditPack(id = "c1", name = "Paquete", description = "Sólo mañanas", price = 900.0)
+        var hoja by mutableStateOf(0)
+        abrir {
+            when (hoja) {
+                0 -> CategoryFormSheet(category = bebidas, viewModel = vm, onDismiss = {})
+                1 -> CreditPackFormSheet(pack = pack, viewModel = vm, onDismiss = {})
+                else -> ModifierGroupFormSheet(group = grupo, viewModel = vm, onDismiss = {})
+            }
+        }
+        campo("Descripción (opcional)").performTextClearance()
+        rule.onNodeWithContentDescription("Seleccionado").performClick() // el color puesto se quita al tocarlo
+        toca("Guardar")
+        verify(exactly = 1) { vm.updateCategory("k1", "Bebidas", null, null, bebidas, any()) }
+
+        hoja = 1
+        campo("Descripción (opcional)").performTextClearance()
+        toca("Guardar")
+        verify(exactly = 1) { vm.updateCreditPack("c1", any(), null, any(), any(), any(), any(), any(), pack, any()) }
+
+        hoja = 2
+        toca("Guardar")
+        verify(exactly = 1) { vm.updateModifierGroup("g1", any(), any(), any(), any(), any(), any(), any(), any(), any(), grupo, any()) }
+    }
+
     // MARK: - Producto con el precio vacío
 
     private val silla = ArticleProduct(id = "p1", name = "Silla", price = 900.0)
 
     private fun productoGuardado(veces: Int) = verify(exactly = veces) {
         vm.updateProduct(
-            any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
+            any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
         )
     }
 
@@ -303,22 +353,5 @@ class ImporteIlegibleTest {
         toca("Guardar")
         rule.onNodeWithText("Escribe el precio del producto.").assertIsDisplayed()
         productoGuardado(0)
-    }
-
-    @Test fun `producto editado sin precio pero con precio variable se manda`() {
-        abrir { ProductDetailView(product = silla.copy(priceType = "VARIABLE", price = null), viewModel = vm, onDismiss = {}) }
-        toca("Guardar")
-        productoGuardado(1)
-    }
-
-    @Test fun `producto nuevo sin precio se crea como hoy`() {
-        abrir { ProductDetailView(product = null, viewModel = vm, onDismiss = {}) }
-        campo("Nombre").performTextInput("Silla")
-        toca("Crear")
-        verify(exactly = 1) {
-            vm.createProduct(
-                any(), any(), any(), any(), any(), any(), any(), null, any(), any(), any(), any(), any(), any(), any(),
-            )
-        }
     }
 }
