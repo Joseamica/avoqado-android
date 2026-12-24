@@ -5,7 +5,8 @@
 ### Fixed
 - **Un cobro guardado sin internet llega al disco antes de que la caja diga que quedó guardado (ANDROID y WINDOWS, hz:f04f51bf:D3).** Si se iba
   la luz o apagaban la tableta a la fuerza en los segundos siguientes, ese cobro se podía borrar. Ahora la base espera al disco en cada guardado
-  (cobros, movimientos de caja y lo pendiente de subir). Cerrar la app o reiniciar normal nunca perdió nada. iOS: ficha en
+  (cobros, movimientos de caja y lo pendiente de subir). Lo guardado de la mesa también: una ronda ya mandada a cocina no vuelve a salir «Sin
+  mandar» tras el corte, así que no se manda dos veces. Cerrar la app o reiniciar normal nunca perdió nada. iOS: ficha en
   `docs/proyectos/ios-por-hacer.md`.
 - **Ventas: el producto que la app de reparto retiró y el que se regaló ya se distinguen (ANDROID y WINDOWS, hz:14c40593:D19, D21).** Lo retirado de
   un pedido de app sale tachado con «Retirado por la app», también en el ticket reimpreso. Lo regalado en Mostrador, en la terminal o dentro de un

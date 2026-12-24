@@ -17,6 +17,7 @@ import com.avoqado.pos.printing.routing.PrintConfig
 import com.avoqado.pos.printing.routing.PrintConfigRepository
 import com.avoqado.pos.tables.data.*
 import io.mockk.*
+import java.io.File
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
@@ -55,7 +56,7 @@ class MesaSinRedTrasReinicioTest {
     private val seActualiza = "La cuenta se está actualizando. Intenta en un momento."
     private val noRecuperado = "No se pudo recuperar el saldo completo de esta cuenta. Conéctate y reabre la cuenta antes de cobrar; tus productos siguen guardados."
 
-    private fun vm(keepSession: Boolean = false): TableOrderViewModel {
+    private fun vm(keepSession: Boolean = false, borradores: TableRoundDraftStore = drafts): TableOrderViewModel {
         every { repository.tables } returns MutableStateFlow(emptyList())
         every { repository.ownership } returns MutableStateFlow(TableServiceRepository.TableOwnership())
         every { outbox.acks } returns acks
@@ -75,7 +76,7 @@ class MesaSinRedTrasReinicioTest {
         if (!keepSession) session.start(TableSession.Active("t1", "5", "Patio", "local-1", "LOCAL", 1, 0, TableSession.Mode.ORDERING,
             isProvisional = true, localOrderId = "local-1"))
         return TableOrderViewModel(repository, session, config, mockk(relaxed = true), mockk<PrinterService>(relaxed = true), storage,
-            outbox, productos, connectivity, mockk(relaxed = true), despachador, mockk(relaxed = true), draftStore = drafts)
+            outbox, productos, connectivity, mockk(relaxed = true), despachador, mockk(relaxed = true), draftStore = borradores)
     }
 
     /** El cobro en efectivo lo guarda el flujo de pago (B0): aquí sólo su fila en la cola. */
@@ -91,6 +92,30 @@ class MesaSinRedTrasReinicioTest {
     }
 
     private fun TestScope.ronda(vm: TableOrderViewModel, cents: Int) { vm.addCustomAmount("Ronda", cents); vm.sendRound(); advanceUntilIdle() }
+
+    /**
+     * hz:f04f51bf:D3 (auditoría r1): un corte de luz justo después de «Enviar». La cola ya está firme en el disco; el borrador regresa a lo
+     * último que se mandó al disco. La mesa no puede volver a ofrecer la misma ronda: saldría doble en la cocina y en la cuenta.
+     */
+    @Test fun `tras un corte de luz la ronda mandada no vuelve a por enviar`() = runTest {
+        val disco = File(root.parentFile, "${root.name}-disco").apply { mkdirs() }
+        val subject = vm(borradores = TableRoundDraftStore(root) { disco.deleteRecursively(); root.copyRecursively(disco) })
+        try {
+            subject.addCustomAmount("Ronda", 3000)
+            root.copyRecursively(disco) // lo capturado hace un minuto ya estaba en el disco, como «Sin mandar»
+            subject.sendRound(); advanceUntilIdle()
+            assertEquals(1, cola.count { it.tipo == "ADD_ITEMS" })
+            root.deleteRecursively(); disco.copyRecursively(root)
+            val tras = reiniciar(subject)
+            try {
+                advanceUntilIdle()
+                assertTrue("vuelve a ofrecerla: ${tras.pending.value}", tras.pending.value.isEmpty())
+                assertEquals(1, tras.queued.value.size)
+                tras.sendRound(); advanceUntilIdle()
+                assertEquals(1, cola.count { it.tipo == "ADD_ITEMS" })
+            } finally { tras.viewModelScope.cancel() }
+        } finally { subject.viewModelScope.cancel(); disco.deleteRecursively() }
+    }
 
     // MARK: - El camino de hoy (sin reiniciar) sigue igual
 
