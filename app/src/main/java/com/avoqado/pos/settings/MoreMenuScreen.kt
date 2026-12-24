@@ -209,7 +209,8 @@ fun MoreMenuScreen(
     val pinDeGerentePrendido by viewModel.pinDeGerentePrendido.collectAsState()
     // Spec §5: el bloqueo de plan de la merma se le vuelve a preguntar al servidor al abrir «Más».
     LaunchedEffect(Unit) { viewModel.revalidarMerma() }
-    LaunchedEffect(Unit) { viewModel.actualizarPuesto() }
+    val ajustesGuardados by viewModel.ajustesGuardados.collectAsState()
+    LaunchedEffect(ajustesGuardados) { viewModel.actualizarPuesto() }
     val mermasPorSubir by viewModel.mermasPorSubir.collectAsState()
     LaunchedEffect(venueName) { viewModel.seguirMermasPorSubir() }
     // Varias cajas (Task 17): «Caja» se vuelve a decidir al cambiar la caja del aparato y al salir de «Caja» (pudo cerrarse ahí la

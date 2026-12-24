@@ -194,7 +194,10 @@ class MoreMenuViewModel @Inject constructor(
     private val _roleLabel = MutableStateFlow(puestoDeLaSesion())
     val roleLabel: StateFlow<String?> = _roleLabel.asStateFlow()
 
-    /** Al volver a «Más»: el nombre pudo ponerse al día con los ajustes, o entrar otra persona desde la barra (hz:2d212ea6:D3). */
+    /** Sube cada vez que se guardan los ajustes del aparato, con el nombre del puesto adentro. */
+    val ajustesGuardados: StateFlow<Long> = tpvSettingsRepository.generacionDelFiltro
+
+    /** Al volver a «Más» o al llegar los ajustes: el nombre pudo cambiar, o entrar otra persona desde la barra (hz:2d212ea6:D3). */
     fun actualizarPuesto() {
         _roleLabel.value = puestoDeLaSesion()
     }
