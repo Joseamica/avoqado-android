@@ -3859,10 +3859,10 @@ class PaymentFlowViewModel @Inject constructor(
         setSplitType("FULLPAYMENT")
     }
 
-    private fun sigueLaAperturaMixta(apertura: AperturaMixta, generacion: Int, contexto: Long): Boolean =
+    private fun sigueLaAperturaMixta(apertura: AperturaMixta, generacion: Int, contexto: Long, yaCobrada: Boolean = false): Boolean =
         aperturaMixta === apertura && generacion == paymentGeneration &&
             secureStorage.venueId == apertura.venueId && tableSession.contextoActual() == contexto &&
-            tableSession.current()?.orderId == apertura.orderId
+            tableSession.current().let { it?.orderId == apertura.orderId || (yaCobrada && it == null) }
 
     private suspend fun EstadoDeLaCuenta.conDatosLocales(apertura: AperturaMixta): EstadoDeLaCuenta {
         if (!admitePagoMixto || cierre != null) return this
@@ -4361,6 +4361,12 @@ class PaymentFlowViewModel @Inject constructor(
 
     private fun IntentoDeParteMixta.sigueVigente() = sigueLaAperturaMixta(apertura, generacion, contexto)
 
+    /**
+     * hz:14c40593:D11 (visto en la D3): ya cobrada, la mesa puede ya no estar activa: con la cuenta pagada, `TableSyncCoordinator` la da por terminada
+     * con la misma confirmación de la cola que esta pantalla espera. Otra mesa abierta sí la detiene.
+     */
+    private fun IntentoDeParteMixta.sigueTrasCobrar() = sigueLaAperturaMixta(apertura, generacion, contexto, yaCobrada = true)
+
     private fun publicarParteMixta(
         exito: PaymentFlowState.Success,
         propinaCents: Int,
@@ -4392,7 +4398,7 @@ class PaymentFlowViewModel @Inject constructor(
             saldoConfirmado = false,
         )
         val cierre = cerrarParteCobrada(exito, respaldo)
-        if (!intento.sigueVigente()) return true
+        if (!intento.sigueTrasCobrar()) return true
 
         // Conservar la forma de esta parte antes de que la nueva apertura limpie el tender.
         abrirCajonSiCorresponde(exito.method, exito.totalAmount)
@@ -4441,7 +4447,7 @@ class PaymentFlowViewModel @Inject constructor(
         val cola = parte.exito.colaDelCobro ?: return
         val sesion = secureStorage.generacion
         fun sigueEnCola(): Boolean = _state.value === espera && parteCobradaMixta === parte &&
-            parte.intento.sigueVigente() && secureStorage.generacion == sesion
+            parte.intento.sigueTrasCobrar() && secureStorage.generacion == sesion
 
         viewModelScope.launch {
             val desenlace = merge(
@@ -4515,7 +4521,7 @@ class PaymentFlowViewModel @Inject constructor(
         )
         val sesion = secureStorage.generacion
         fun sigueLaLectura(): Boolean = _state.value === leyendo && parteCobradaMixta === parte &&
-            parte.intento.sigueVigente() && secureStorage.generacion == sesion
+            parte.intento.sigueTrasCobrar() && secureStorage.generacion == sesion
         _state.value = leyendo
         viewModelScope.launch {
             parte.cierreDeReserva?.join()
