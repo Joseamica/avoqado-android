@@ -126,12 +126,7 @@ private fun TabletEstimatesLayout(
         if (searchText.isEmpty()) {
             estimates
         } else {
-            val query = searchText.lowercase()
-            estimates.filter { estimate ->
-                (estimate.customerName?.lowercase()?.contains(query) == true) ||
-                    (estimate.number?.contains(query) == true) ||
-                    estimate.displayTotal.contains(query)
-            }
+            estimates.filter { it.coincideConBusqueda(searchText) }
         }
     }
 
@@ -352,12 +347,7 @@ private fun PhoneEstimatesLayout(
         if (searchText.isEmpty()) {
             estimates
         } else {
-            val query = searchText.lowercase()
-            estimates.filter { estimate ->
-                (estimate.customerName?.lowercase()?.contains(query) == true) ||
-                    (estimate.number?.contains(query) == true) ||
-                    estimate.displayTotal.contains(query)
-            }
+            estimates.filter { it.coincideConBusqueda(searchText) }
         }
     }
 
