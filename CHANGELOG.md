@@ -3,6 +3,10 @@
 ## [Unreleased]
 
 ### Fixed
+- **La lista de una clase ya dice quién llegó, a qué hora y con qué entró (ANDROID y WINDOWS, hz:2d212ea6:D7).** Antes sólo traía nombre y teléfono. Ahora
+  cada persona lleva su estado, su hora de llegada y «8 clases», «Wellhub», «Clase pagada», «Sin pago registrado»…, con las palabras del panel. Las
+  «Completada» ya salen en la lista y cuentan arriba: una clase terminada decía «0/40». Sin internet dice de qué hora es la lista, y al volver se pide
+  sola. Necesita el SERVIDOR con hz:99e19f75:D14; con uno anterior se ve como antes. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Al inscribir a mano a alguien en una clase se usa su paquete, y si no tiene se dice (ANDROID y WINDOWS, hz:99e19f75:D3).** Antes se apartaba el
   lugar sin descontar nada y sin avisar. Ahora dice «Se usó 1 clase de «8 clases»: le quedan 4.» o, si su paquete no la cubre, por qué, con «Cobrar» a
   la mano. Pregunta antes de contar dos veces la misma clase, no deja salir mientras inscribe y, si no llega la respuesta, «Intentar otra vez» no

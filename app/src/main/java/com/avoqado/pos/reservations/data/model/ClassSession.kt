@@ -39,11 +39,17 @@ data class ClassSession(
     val noShows: List<ClassSessionAttendee> = emptyList(),
     /** Cuántas faltas hay en total (el SERVIDOR manda hasta 500 en `noShows`). */
     val noShowsTotal: Int? = null,
+    /** hz:2d212ea6:D7: quienes ya quedaron «Completada», también APARTE. Un SERVIDOR anterior no las manda. */
+    val completed: List<ClassSessionAttendee> = emptyList(),
+    val completedTotal: Int? = null,
     /** Se vende con paquetes: la tablet ofrece «Usar su paquete» (hz:99e19f75:D3). Un SERVIDOR anterior no lo manda. */
     val acceptsPackages: Boolean = false,
 ) {
     /** Las faltas que no vinieron en `noShows`: la lista dice «y N más». */
     val moreNoShows: Int get() = ((noShowsTotal ?: 0) - noShows.size).coerceAtLeast(0)
+    val moreCompleted: Int get() = ((completedTotal ?: 0) - completed.size).coerceAtLeast(0)
+    /** Los que se enseñan arriba, con las «Completada», como en el panel. El cupo sigue siendo [enrolled]. */
+    val asistentes: Int get() = enrolled + completed.sumOf { it.partySize }
     val title: String get() = product?.name ?: "Clase"
     val isFull: Boolean get() = enrolled >= capacity
     val esGratis: Boolean get() = product?.price?.jsonPrimitive?.doubleOrNull == 0.0
@@ -80,12 +86,46 @@ data class ClassSessionAttendee(
     val aggregatorBooking: AggregatorBookingLite? = null,
     /** Sólo al inscribir con [AddAttendeeRequest.usePackage]. `null`: clase que no se vende con paquetes, o SERVIDOR anterior. */
     val packageUse: PackageUse? = null,
+    /** `null`: no ha llegado, llegó y no se sabe a qué hora, o SERVIDOR anterior. */
+    val arrivedAt: String? = null,
+    val access: ClassAccess? = null,
 ) {
     val displayName: String get() = nombreDeQuienReserva(customer, guestName) ?: "Invitado"
     val displayContact: String? get() = customer?.phone ?: guestPhone ?: guestEmail
 
     /** Lo que va bajo su nombre en la lista: «Invitado» sólo si no está ligada a un cliente (hz:d4b40380:D8). */
     val renglonDeContacto: String? get() = displayContact ?: "Invitado".takeIf { customer == null }
+}
+
+/**
+ * Con qué entró a su clase (hz:2d212ea6:D7), con las palabras del panel. `NONE` = no hay pago ligado a su reserva; NO quiere decir que
+ * deba: un descuento hecho a mano en su paquete no se liga a la clase.
+ */
+@Serializable
+data class ClassAccess(
+    val kind: String? = null,
+    val provider: String? = null,
+    val packName: String? = null,
+    val coveredSeats: Int? = null,
+    val amount: Double? = null,
+) {
+    /** `null` = un tipo que esta versión no conoce: no se pinta nada. */
+    fun texto(partySize: Int): String? = when (kind) {
+        "PASS" -> when (provider) {
+            "WELLHUB" -> "Wellhub"
+            "TOTALPASS" -> "TotalPass"
+            else -> null
+        }
+        "CREDIT_PACK" -> packName?.let { if (coveredSeats != null && coveredSeats < partySize) "$it · cubre $coveredSeats de $partySize lugares" else it }
+        "PAID_ORDER" -> "Clase pagada"
+        "PARTIAL_ORDER" -> "Con abono, falta el resto"
+        "ONLINE_PAYMENT" -> amount?.let { "Pagó ${formatMoney(it)} en línea" }
+        "NO_CHARGE" -> "Cortesía o descuento: $0"
+        "FREE" -> "Clase gratis"
+        "REFUNDED" -> "Pago devuelto"
+        "NONE" -> "Sin pago registrado"
+        else -> null
+    }
 }
 
 /** hz:99e19f75:D3: qué pasó con su paquete al inscribirla. Lo decide el SERVIDOR; [message] se pinta tal cual. */
