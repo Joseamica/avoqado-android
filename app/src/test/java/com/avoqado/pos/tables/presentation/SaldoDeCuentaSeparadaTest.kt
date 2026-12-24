@@ -879,8 +879,8 @@ class SaldoDeCuentaSeparadaTest : ConTabletaDePrueba() {
         }
         ver(pantalla, "o2")
         assertEquals(true to "Cuenta cancelada — Mesa 4 - 2", cancelarCuenta(pantalla))
-        ver(pantalla, "o1")
-        assertEquals(true to "Cuenta cancelada — Mesa 4 liberada", cancelarCuenta(pantalla))
+        // Al cancelar, la pantalla se cierra: la otra cuenta se abre otra vez desde el plano.
+        assertEquals(true to "Cuenta cancelada — Mesa 4 liberada", cancelarCuenta(mesa4EnPantalla(sinRed = false)))
     }
 
     // H57: el efectivo de la cuenta todavía no sube: el SERVIDOR rechazaría la cancelación, y alguien tendría que revisarla.
