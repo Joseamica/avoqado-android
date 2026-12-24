@@ -600,6 +600,12 @@ class TableOrderViewModel @Inject constructor(
         }
     }
 
+    /** ¿Este aparato tiene dinero de la cuenta sin subir, en cualquiera de sus dos colas? `null` = no, y se pudo leer. */
+    private suspend fun avisoDeDineroSinSubir(vId: String, s: TableSession.Active): String? {
+        val trabajo = leerTrabajo(s) ?: return MESA_COBROS_SIN_LEER
+        return avisoDeColasDeLaMesa(vId, s, trabajo, cobrosEnColaDeCobros(s)?.first)
+    }
+
     /**
      * hz:b7db38c8:D2: los ids con que la COLA nombra lo de esta cuenta: los suyos y los de las cuentas que se juntaron en ella, las haya
      * unido esta tablet u otra caja. Una ronda que el SERVIDOR rechazó de la cuenta unida falta en ésta: sin ellos, «Pagar» la cobraba sin
@@ -2171,9 +2177,7 @@ class TableOrderViewModel @Inject constructor(
                     invalidateBlockedNotice()
                     return@collectLatest
                 }
-                val trabajo = leerTrabajo(actual)
-                val efectivo = cobrosEnColaDeCobros(actual)?.first
-                val aviso = if (trabajo == null) MESA_COBROS_SIN_LEER else avisoDeColasDeLaMesa(vId, actual, trabajo, efectivo)
+                val aviso = avisoDeDineroSinSubir(vId, actual)
                 if (!currentCoroutineContext().isActive || tableSession.current() != actual || venueId != vId ||
                     tableSession.contextoActual() != contextoDeSesion) return@collectLatest
                 if (aviso == null) releerTrasSubirElPago(vId, actual) else _blockedNotice.value = aviso
@@ -2532,6 +2536,12 @@ class TableOrderViewModel @Inject constructor(
             return cuentaSinPendientes(vId, session, AvisosDePendientes(sinRed, TextosDeMesaConPin.CAMBIOS_SIN_SUBIR,
                 conCobro = CUENTA_SE_ACTUALIZA, TextosDeMesaConPin.EFECTIVO_POR_REVISAR))
         }
+        // hz:14c40593:D14: con un efectivo de la cuenta sin subir no sale ni se encola: el SERVIDOR todavía no lo sabe y la aceptaría encima
+        // de lo ya cobrado. Sólo mira dinero: ni estar sin internet ni una ronda por subir la frenan. Se quita solo cuando sube.
+        suspend fun mandarSinPin() {
+            val aviso = avisoDeDineroSinSubir(vId, session) ?: return sinPin()
+            if (sigueAqui()) mostrarAvisoDeColas(vId, session, aviso)
+        }
 
         if (!libre) {
             if (!nadaPendiente()) return
@@ -2540,13 +2550,13 @@ class TableOrderViewModel @Inject constructor(
         val visto = leido()
         if (visto == null) {
             // Si la relectura falló, [loadCheck] ya dijo por qué.
-            if (libre) sinPin() else if (_actionMessage.value == null) showError(CUENTA_SE_ACTUALIZA)
+            if (libre) mandarSinPin() else if (_actionMessage.value == null) showError(CUENTA_SE_ACTUALIZA)
             return
         }
         if (!libre && visto.yaNoHaceFalta != null) { showError(visto.yaNoHaceFalta); return }
         val token = when (val envio = pin.autorizar(visto.llave, permiso, libre, visto.contexto)) {
             is PinAtado.Envio.ConPin -> envio.token
-            PinAtado.Envio.SinPin -> { sinPin(); return }
+            PinAtado.Envio.SinPin -> { mandarSinPin(); return }
             PinAtado.Envio.SinRed -> { showSinRed(TextosPedidosEnLinea.PIN_SIN_RED); return }
             PinAtado.Envio.NoMandar -> return
         }

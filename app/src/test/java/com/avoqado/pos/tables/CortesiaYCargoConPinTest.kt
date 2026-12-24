@@ -42,6 +42,9 @@ import com.avoqado.pos.tables.presentation.CUENTA_SE_ACTUALIZA
 import com.avoqado.pos.tables.presentation.CUPON_CON_CAMBIOS_POR_SUBIR
 import com.avoqado.pos.tables.presentation.CUPON_CON_COBRO_ABIERTO
 import com.avoqado.pos.tables.presentation.CUPON_CON_EFECTIVO_POR_REVISAR
+import com.avoqado.pos.tables.presentation.MESA_COBROS_SIN_LEER
+import com.avoqado.pos.tables.presentation.MESA_COBRO_POR_REVISAR
+import com.avoqado.pos.tables.presentation.MESA_COBRO_SIN_SINCRONIZAR
 import com.avoqado.pos.tables.presentation.TableOrderViewModel
 import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
 import io.mockk.coEvery
@@ -111,6 +114,8 @@ private class CuentaDelMesero {
     /** Lo que esta tablet tiene por subir de la cuenta, en sus dos colas. `null` = no se pudo leer. */
     var filas: List<FilaDeLaOrden>? = emptyList()
     var efectivo: EfectivoDelPedido? = EfectivoDelPedido.NINGUNO
+    /** La llave con que esta tablet guardó las dos cosas: sólo aparecen si se pregunta por ella. */
+    var guardadoCon = CUENTA
 
     val teclados = mutableListOf<Teclado>()
     var gerente: suspend () -> Boolean = { true }
@@ -154,12 +159,19 @@ private class CuentaDelMesero {
     private val cola = mockk<SyncOutbox>(relaxed = true) {
         every { acks } returns MutableSharedFlow()
         every { pendingCount } returns MutableStateFlow(0)
-        coEvery { trabajoSinResolverDeLaOrden(any(), any()) } returns TrabajoSinResolver(0, 0, emptySet(), 0)
-        coEvery { filasSinResolverDeLaOrden(any(), any()) } answers { filas ?: throw IOException("no se pudo leer la cola") }
+        coEvery { trabajoSinResolverDeLaOrden(any(), any()) } answers {
+            val suyas = de(secondArg())
+            TrabajoSinResolver(suyas.size, suyas.count { it.estado == STATUS_REJECTED }, suyas.map { it.tipo }.toSet(), 0)
+        }
+        coEvery { filasSinResolverDeLaOrden(any(), any()) } answers { de(secondArg()) }
         coEvery { enqueue(any(), any(), any(), any()) } answers { enCola += secondArg<String>(); "intent" }
     }
+    private fun de(ids: Set<String>) = (filas ?: throw IOException("no se pudo leer la cola")).takeIf { guardadoCon in ids }.orEmpty()
     private val cobros = mockk<CashPaymentRepository> {
-        coEvery { efectivoDelPedido(any()) } answers { efectivo ?: throw IOException("no se pudo leer la cola") }
+        coEvery { efectivoDelPedido(any()) } answers {
+            val suyo = efectivo ?: throw IOException("no se pudo leer la cola")
+            if (firstArg<String>() == guardadoCon) suyo else EfectivoDelPedido.NINGUNO
+        }
         coEvery { cobrosDelPedido(any(), any()) } returns emptyList()
     }
     private val almacen = mockk<SecureStorage>(relaxed = true) {
@@ -580,6 +592,80 @@ class CortesiaYCargoConPinTest {
             toca(boton)
             avisoGris("$boton", CAMBIOS_SIN_SUBIR)
             assertEquals(emptyList<Any>(), m.teclados + m.conPin + m.sinPin + m.enCola)
+        }
+    }
+
+    // MARK: - Sin PIN (hz:14c40593:D14)
+
+    /** Quien no necesita al gerente: tiene el permiso, o el negocio no pide PIN. */
+    private val sinPedirPin = listOf(
+        caso("con permiso") { permisos = listOf("orders:comp", "orders:update") },
+        caso("PIN apagado") { pinDeGerente.value = false })
+
+    /** Guardado antes de abrir la cuenta y con el botón ya pintado, con internet y sin él. */
+    private fun frenaSinPin(texto: String, vararg pendientes: Pair<String, CuentaDelMesero.() -> Unit>) {
+        for ((quien, libre) in sinPedirPin) for ((cual, pendiente) in pendientes) for (conRed in listOf(true, false)) for (yaPintado in listOf(false, true))
+            conLosDos({ libre(); if (!yaPintado) pendiente() }) { boton ->
+                val donde = "$boton, $quien, $cual, red $conRed, ya pintado $yaPintado"
+                m.conRed.value = conRed
+                if (!conRed) m.contesta = { throw IOException("sin red") }
+                if (yaPintado) m.pendiente()
+                toca(boton)
+                assertEquals(donde, emptyList<Any>(), m.sinPin + m.enCola + m.conPin + m.teclados)
+                assertEquals(donde, texto, vm.blockedNotice.value)
+                assertNull("$donde: no dice que quedó", vm.actionMessage.value)
+                assertNull("$donde: el botón queda libre", vm.botonEnCurso.value)
+            }
+    }
+
+    @Test fun `sin PIN, con un efectivo de la cuenta sin subir - ni sale ni se encola, y dice que espera ese pago`() = frenaSinPin(MESA_COBRO_SIN_SINCRONIZAR,
+        caso("en la cola de mesas") { filas = listOf(fila("ADD_ITEMS"), fila("PAY_CASH")) },
+        caso("en la de cobros") { efectivo = EfectivoDelPedido.EN_COLA })
+
+    @Test fun `sin PIN, con el efectivo por revisar - lo ve un gerente`() = frenaSinPin(MESA_COBRO_POR_REVISAR,
+        caso("rechazado en la cola de mesas") { filas = listOf(fila("PAY_CASH", STATUS_REJECTED)) },
+        caso("en la de cobros") { efectivo = EfectivoDelPedido.POR_REVISAR })
+
+    /** La Mesa 5 se abrió sin internet y ya subió; o se le juntó otra cuenta. El efectivo sigue guardado con la llave de entonces. */
+    @Test fun `sin PIN, el efectivo guardado con otra llave de la cuenta también la frena`() {
+        for ((cual, llave) in listOf("la de cuando se abrió" to "cuenta-local", "la de la cuenta que se le juntó" to "cuenta-unida"))
+            frenaSinPin(MESA_COBRO_SIN_SINCRONIZAR,
+                caso("$cual, en la cola de mesas") { cuenta = conOtraUnida; guardadoCon = llave; filas = listOf(fila("PAY_CASH")) },
+                caso("$cual, en la de cobros") { cuenta = conOtraUnida; guardadoCon = llave; efectivo = EfectivoDelPedido.EN_COLA })
+    }
+    private val conOtraUnida = LEIDA.copy(cuentasUnidas = listOf("cuenta-unida"))
+
+    /** Sin saber si hay dinero, no se regala: se vuelve a tocar y sale. */
+    @Test fun `sin PIN, si no se pudo leer una cola - lo dice, y al leerla sale`() {
+        frenaSinPin(MESA_COBROS_SIN_LEER,
+            caso("la de mesas") { filas = null },
+            caso("la de cobros") { efectivo = null })
+        for ((_, libre) in sinPedirPin) conLosDos(libre) { boton ->
+            m.filas = null
+            toca(boton)
+            m.filas = emptyList()
+            toca(boton)
+            assertEquals(listOf(boton.sinPin), m.sinPin)
+            assertEquals(boton.hecho, vm.actionMessage.value)
+        }
+    }
+
+    /** Sólo mira dinero: una ronda por subir o rechazada, o el efectivo de otra cuenta, no la frenan. */
+    @Test fun `sin PIN y sin dinero por subir - sale con internet y se encola sin él, como siempre`() {
+        val sinDinero = listOf(
+            caso("nada") {},
+            caso("una ronda por subir") { filas = listOf(fila("ADD_ITEMS")) },
+            caso("una ronda rechazada") { filas = listOf(fila("ADD_ITEMS", STATUS_REJECTED)) },
+            caso("el efectivo de otra cuenta") { guardadoCon = "otra"; filas = listOf(fila("PAY_CASH")); efectivo = EfectivoDelPedido.EN_COLA })
+        for ((quien, libre) in sinPedirPin) for ((cual, pendiente) in sinDinero) conLosDos({ libre(); pendiente() }) { boton ->
+            toca(boton)
+            assertEquals("$boton, $quien, $cual", listOf(boton.sinPin), m.sinPin)
+            assertEquals("$boton, $quien, $cual", boton.hecho, vm.actionMessage.value)
+            m.conRed.value = false
+            m.contesta = { throw IOException("sin red") }
+            toca(boton)
+            assertEquals("$boton, $quien, $cual, sin internet", listOf(boton.enCola), m.enCola)
+            assertEquals("$boton, $quien, $cual, sin internet", SE_APLICARA_AL_SINCRONIZAR, vm.actionMessage.value)
         }
     }
 

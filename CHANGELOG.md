@@ -3,6 +3,11 @@
 ## [Unreleased]
 
 ### Fixed
+- **Mesas: una cortesía ya no se adelanta a un efectivo que falta por subir (ANDROID y WINDOWS, hz:14c40593:D14).** Si la cuenta traía un pago en
+  efectivo guardado en el aparato, «Cortesía en la cuenta» de quien tiene el permiso llegaba antes que ese pago y se aceptaba, aunque una cuenta
+  con un pago no las admite; sin internet quedaba guardada y se rechazaba al subir. Ahora, igual que un cobro por servicio, no sale ni se guarda:
+  dice «Esperando que suba el pago anterior» y el aviso se quita solo. Sin un pago por subir nada cambia, tampoco sin internet. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
 - **Pantalla de cocina: «Marcar todas listas» con una sola comanda (ANDROID y WINDOWS, hz:f9598584:D9).** La confirmación decía «Las 1 comandas…» y
   «Marcar 1 listas»; ahora dice «La comanda de Cocina sale de la pantalla» y «Marcar 1 lista». Sólo cambia el texto. iOS: ficha en
   `docs/proyectos/ios-por-hacer.md`.
