@@ -23,6 +23,12 @@ class EstimatesViewModel @Inject constructor(
     private val secureStorage: SecureStorage,
 ) : ViewModel() {
 
+    // hz:40b5938b:D2: antes de pintar nada se tira la lista de quien salió.
+    init { repository.vaciarSiCambioLaSesion() }
+
+    /** Quién está adentro: si cambia con la pantalla abierta (tu propio PIN no la rehace), se vuelve a pedir la lista. */
+    val generacionDeSesion: StateFlow<Long> get() = secureStorage.generacionDeSesion
+
     // MARK: - Expose repository flows
 
     val estimates = repository.estimates

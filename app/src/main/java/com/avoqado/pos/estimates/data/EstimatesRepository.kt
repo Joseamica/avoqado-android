@@ -3,10 +3,10 @@ package com.avoqado.pos.estimates.data
 import android.util.Log
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
+import com.avoqado.pos.core.data.network.EnvioConLlave
 import com.avoqado.pos.core.data.network.FalloDeLectura
 import com.avoqado.pos.core.data.network.ServerErrorText
-import com.avoqado.pos.core.data.network.SesionSinRenovar
-import com.avoqado.pos.core.data.network.nuncaSalio
+import com.avoqado.pos.core.data.network.conSello
 import com.avoqado.pos.estimates.data.model.Estimate
 import com.avoqado.pos.estimates.data.model.EstimatesListResponse
 import kotlinx.coroutines.CancellationException
@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -37,6 +38,7 @@ class EstimatesRepository @Inject constructor(
     private val client: OkHttpClient,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
+    private val envio = EnvioConLlave(client)
 
     // MARK: - State Flows
 
@@ -54,6 +56,33 @@ class EstimatesRepository @Inject constructor(
     private val _falloDeCarga = MutableStateFlow<FalloDeLectura?>(null)
     val falloDeCarga: StateFlow<FalloDeLectura?> = _falloDeCarga.asStateFlow()
 
+    // MARK: - Presupuestos de quien salió (hz:40b5938b:D2)
+
+    private var generacionDeLaLista: Long? = null
+
+    /**
+     * Este repositorio vive lo que vive la app: sin esto, quien entraba (o la otra sucursal) veía los presupuestos, con los nombres
+     * de los clientes, de quien salió. Mismo patrón que `ArticlesRepository.vaciarSiCambioLaSesion`. Devuelve el sello de esta sesión.
+     */
+    @Synchronized
+    fun vaciarSiCambioLaSesion(): Long {
+        val actual = secureStorage.generacion
+        if (generacionDeLaLista != null && generacionDeLaLista != actual) {
+            _estimates.value = emptyList()
+            _falloDeCarga.value = null
+            _errorMessage.value = null
+            _isLoading.value = true
+        }
+        generacionDeLaLista = actual
+        return actual
+    }
+
+    /** Publica sólo si sigue adentro quien pidió la lista. */
+    @Synchronized
+    private fun siSigue(sello: Long, publicar: () -> Unit) {
+        if (secureStorage.generacion == sello) publicar()
+    }
+
     // MARK: - Helpers
 
     private fun baseUrl(): String? {
@@ -70,6 +99,7 @@ class EstimatesRepository @Inject constructor(
     // MARK: - Fetch
 
     suspend fun fetchEstimates() {
+        val sello = vaciarSiCambioLaSesion()
         val url = baseUrl() ?: run { _isLoading.value = false; return }
         _isLoading.value = true
 
@@ -83,20 +113,22 @@ class EstimatesRepository @Inject constructor(
             if (code in 200..299 && body.isNotEmpty()) {
                 val wrapper = json.decodeFromString<EstimatesListResponse>(body)
                 val list = wrapper.resolved
-                _estimates.value = list
-                _falloDeCarga.value = null
+                siSigue(sello) {
+                    _estimates.value = list
+                    _falloDeCarga.value = null
+                }
                 Log.d(TAG, "✅ Loaded ${list.size} estimates")
             } else {
                 Log.e(TAG, "❌ fetchEstimates error: HTTP $code")
-                _falloDeCarga.value = FalloDeLectura.SERVIDOR
+                siSigue(sello) { _falloDeCarga.value = FalloDeLectura.SERVIDOR }
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "❌ fetchEstimates exception: ${e.message}", e)
-            _falloDeCarga.value = FalloDeLectura.de(e)
+            siSigue(sello) { _falloDeCarga.value = FalloDeLectura.de(e) }
         } finally {
-            _isLoading.value = false
+            siSigue(sello) { _isLoading.value = false }
         }
     }
 
@@ -105,38 +137,35 @@ class EstimatesRepository @Inject constructor(
     /** Si falla, el `message` ya es lo que se le dice a la persona; [PresupuestoSinConfirmar] = se mandó y no se supo. */
     suspend fun createEstimate(payload: String): Result<Unit> {
         val respaldo = "No se pudo crear el presupuesto. Inténtalo de nuevo."
+        val sello = secureStorage.generacion
         val url = baseUrl() ?: return Result.failure(IllegalStateException(respaldo))
         return try {
-            val body = payload.toRequestBody(JSON_MEDIA)
-            val request = Request.Builder()
-                .url(url)
-                .post(body)
-                .build()
-
-            val (code, respuesta) = executeRequest(request)
-            if (code in 200..299) {
-                Log.d(TAG, "✅ Estimate created")
-                Result.success(Unit)
-            } else {
-                Log.e(TAG, "❌ createEstimate error: HTTP $code")
-                // Un 5xx o un 408 pueden llegar después de que sí se creó (mismo criterio que `EnvioConLlave`).
-                val enDuda = code == 408 || code >= 500
-                Result.failure(if (enDuda) PresupuestoSinConfirmar else IllegalStateException(ServerErrorText.fromResponseBody(respuesta, respaldo)))
+            // hz:40b5938b:D4: con llave; OkHttp reenvía solo un POST cuya respuesta se perdió, y sin ella un toque dejaba dos iguales.
+            val desenlace = envio.post(url, payload, confirma = ::presupuestoCreado) { conSello(sello) }
+            when (desenlace) {
+                EnvioConLlave.Desenlace.SinConfirmar -> Result.failure(PresupuestoSinConfirmar)
+                EnvioConLlave.Desenlace.NuncaSalio ->
+                    Result.failure(IllegalStateException(ServerErrorText.humanize(java.net.UnknownHostException())))
+                is EnvioConLlave.Desenlace.Respondio ->
+                    if (desenlace.codigo in 200..299) {
+                        Log.d(TAG, "✅ Estimate created")
+                        Result.success(Unit)
+                    } else {
+                        Log.e(TAG, "❌ createEstimate error: HTTP ${desenlace.codigo}")
+                        Result.failure(IllegalStateException(ServerErrorText.fromResponseBody(desenlace.cuerpo, respaldo)))
+                    }
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            // `SesionCambiada`: el primer envío pudo llegar antes de que entrara otra persona.
             Log.e(TAG, "❌ createEstimate exception: ${e.message}", e)
-            // ponytail: esta ruta no tiene llave contra repetidos; si se mandó y no se supo, la lista dice la verdad.
-            Result.failure(
-                when {
-                    e is SesionSinRenovar && FalloDeLectura.de(e) == FalloDeLectura.SERVIDOR -> IllegalStateException(respaldo, e)
-                    e is SesionSinRenovar || nuncaSalio(e) -> IllegalStateException(ServerErrorText.humanize(java.net.UnknownHostException()), e)
-                    else -> PresupuestoSinConfirmar
-                },
-            )
+            Result.failure(PresupuestoSinConfirmar)
         }
     }
+
+    private fun presupuestoCreado(cuerpo: String): Boolean =
+        runCatching { (json.parseToJsonElement(cuerpo) as JsonObject)["data"] is JsonObject }.getOrDefault(false)
 
     // MARK: - Update
 

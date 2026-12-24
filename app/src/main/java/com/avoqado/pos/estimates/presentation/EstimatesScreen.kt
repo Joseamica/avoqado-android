@@ -73,7 +73,8 @@ fun EstimatesScreen(
     viewModel: EstimatesViewModel = hiltViewModel(),
 ) {
     // Cada vez que se abre: sólo se pedía la primera, y «Sin conexión» o una lista vieja se quedaban al volver la red.
-    LaunchedEffect(Unit) { viewModel.refresh() }
+    val sesion by viewModel.generacionDeSesion.collectAsState()
+    LaunchedEffect(sesion) { viewModel.refresh() }
 
     val falloAlCrear by viewModel.falloAlCrear.collectAsState()
     falloAlCrear?.let { fallo ->
