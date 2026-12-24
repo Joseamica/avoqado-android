@@ -616,10 +616,10 @@ class CortesiaYCargoConPinTest {
         caso("con permiso") { permisos = listOf("orders:comp", "orders:update") },
         caso("PIN apagado") { pinDeGerente.value = false })
 
-    /** Guardado antes de abrir la cuenta y con el botón ya pintado, con internet y sin él. */
-    private fun frenaSinPin(texto: String, vararg pendientes: Pair<String, CuentaDelMesero.() -> Unit>) {
+    /** Guardado antes de abrir la cuenta y con el botón ya pintado, con internet y sin él. [leida]: la cuenta como se leyó al abrirla. */
+    private fun frenaSinPin(texto: String, vararg pendientes: Pair<String, CuentaDelMesero.() -> Unit>, leida: OrderDetail = LEIDA) {
         for ((quien, libre) in sinPedirPin) for ((cual, pendiente) in pendientes) for (conRed in listOf(true, false)) for (yaPintado in listOf(false, true))
-            conLosDos({ libre(); if (!yaPintado) pendiente() }) { boton ->
+            conLosDos({ cuenta = leida; libre(); if (!yaPintado) pendiente() }) { boton ->
                 val donde = "$boton, $quien, $cual, red $conRed, ya pintado $yaPintado"
                 m.conRed.value = conRed
                 if (!conRed) m.contesta = { throw IOException("sin red") }
@@ -646,10 +646,10 @@ class CortesiaYCargoConPinTest {
     @Test fun `sin PIN, el efectivo guardado con otra llave de la cuenta también la frena`() {
         for ((cual, llave) in listOf("la de cuando se abrió" to "cuenta-local", "la de la cuenta que se le juntó" to "cuenta-unida"))
             frenaSinPin(MESA_COBRO_SIN_SINCRONIZAR,
-                caso("$cual, en la cola de mesas") { cuenta = conOtraUnida; guardadoCon = llave; filas = listOf(fila("PAY_CASH")) },
-                caso("$cual, en la de cobros") { cuenta = conOtraUnida; guardadoCon = llave; efectivo = EfectivoDelPedido.EN_COLA })
+                caso("$cual, en la cola de mesas") { guardadoCon = llave; filas = listOf(fila("PAY_CASH")) },
+                caso("$cual, en la de cobros") { guardadoCon = llave; efectivo = EfectivoDelPedido.EN_COLA },
+                leida = LEIDA.copy(cuentasUnidas = listOf("cuenta-unida")))
     }
-    private val conOtraUnida = LEIDA.copy(cuentasUnidas = listOf("cuenta-unida"))
 
     /** Sin saber si hay dinero, no se regala: se vuelve a tocar y sale. */
     @Test fun `sin PIN, si no se pudo leer una cola - lo dice, y al leerla sale`() {
