@@ -431,6 +431,7 @@ fun TableOrderScreen(
     // igual en claro y oscuro, y —esto importa para no volver a discutirlo— sí
     // aparece en el árbol de accesibilidad, así que se puede verificar que salió.
     val isReprinting by viewModel.isReprinting.collectAsState()
+    val deshaciendo by viewModel.deshaciendo.collectAsState()
     val actionIsError by viewModel.actionIsError.collectAsState()
     val mensajeSinRed by viewModel.mensajeSinRed.collectAsState()
     val actionHint by viewModel.actionHint.collectAsState()
@@ -458,6 +459,10 @@ fun TableOrderScreen(
     }
     val active = session ?: return
     val floorTable = floorTables.firstOrNull { it.id == active.tableId }
+    val activa by viewModel.tableSession.active.collectAsState()
+    // Con la sesión VIVA: a una cuenta que nació sin red, su acuse le cambia el id mientras se está viendo.
+    val idsDeLaCuenta = active.idsDeLaOrden + activa?.idsDeLaOrden.orEmpty()
+    val nombreDeLaCuenta = com.avoqado.pos.tables.domain.etiquetaDeCuenta(active.etiqueta, floorTable?.openOrders.orEmpty(), idsDeLaCuenta)
 
     fun requestExit() {
         if (pendingLines.isNotEmpty()) showDiscardDialog = true
@@ -467,7 +472,6 @@ fun TableOrderScreen(
     }
     BackHandler { if (!showPayment) requestExit() }
     // B3 (visto 1): su cobro y su liberación subieron con la pantalla abierta (fuera del cobro): se dice y «atrás» regresa al plano.
-    val activa by viewModel.tableSession.active.collectAsState()
     LaunchedEffect(activa == null, showPayment) { if (activa == null && !showPayment) viewModel.showBlockedReason(CUENTA_CERRADA) }
 
     /** Read-only por propiedad de mesa: avisa y bloquea la acción de EDITAR. */
@@ -555,6 +559,9 @@ fun TableOrderScreen(
         // no hacer nada.
     }
 
+    AlCambiarDeCuenta(viewModel) { session = it.sesion; if (it.cobrar) firePagar() }
+    val separarEnGris = motivoDeSepararEnGris(splittableItems.size, cuentaSinLeer, viewModel.motivoParaNoSeparar)
+
     fun firePartesIguales() {
         if (viewModel.puedeDividirEnPartes()) prepararPago(dividir = true) {
             paymentSeedCents = viewModel.tableSession.current()?.totalCents ?: 0
@@ -583,16 +590,17 @@ fun TableOrderScreen(
         val contextBar: @Composable (onBack: () -> Unit) -> Unit = { onBack ->
             Column {
                 TableContextBar(
-                    label = active.label,
+                    label = nombreDeLaCuenta + active.areaName?.let { " · $it" }.orEmpty(),
                     covers = floorTable?.currentOrder?.covers,
                     // La hora de ESTA cuenta (la del servidor o, abierta sin red, la del aparato); si no está en la lista, como antes.
-                    openedAt = floorTable?.openOrders?.firstOrNull { it.id in active.idsDeLaOrden }
+                    openedAt = floorTable?.openOrders?.firstOrNull { it.id in idsDeLaCuenta }
                         ?.let(::horaDeApertura) ?: floorTable?.currentOrder?.createdAt,
                     onBack = onBack,
                     // Multi-cheque: cuál de las cuentas de la mesa estamos viendo.
-                    checkIndex = floorTable?.openOrders?.indexOfFirst { it.id == active.orderId }?.takeIf { it >= 0 },
+                    checkIndex = floorTable?.openOrders?.indexOfFirst { it.id in idsDeLaCuenta }?.takeIf { it >= 0 },
                     checkCount = floorTable?.openOrders?.size ?: 0,
                     onSwitchCheck = { showCheckSwitcher = true },
+                    porSincronizar = viewModel.separacionPorSincronizar,
                 )
                 if (readOnlyCheck) {
                     ReadOnlyOwnershipBanner(ownerName = lockOwnerName, puedeCobrar = !readOnlyForPayment)
@@ -708,13 +716,14 @@ fun TableOrderScreen(
                                 // offline se referencian por su externalId. Sin esto
                                 // el botón quedaba gris justo cuando más se necesita.
                                 // Hacen falta 2: uno se va y otro se queda.
-                                canSeparar = splittableItems.size >= 2,
+                                canSeparar = separarEnGris == null,
                                 cuentaSinLeer = cuentaSinLeer,
-                                separarBlockedReason = if (splittableItems.isEmpty()) {
-                                    if (cuentaSinLeer) CUENTA_SIN_LEER_ESPERA else "Primero envía a cocina lo que quieras separar."
-                                } else {
-                                    "Necesitas al menos 2 productos: uno se va a la cuenta nueva y otro se queda en esta."
-                                },
+                                separarBlockedReason = separarEnGris.orEmpty(),
+                                onDeshacer = if (viewModel.separadaDe == null && !deshaciendo) null else { { viewModel.deshacerSeparacion() } },
+                                deshaciendo = deshaciendo,
+                                motivoParaNoDeshacer = viewModel.motivoParaNoDeshacer,
+                                motivoParaNoCancelar = viewModel.motivoParaNoCancelar,
+                                motivoParaNoFusionar = viewModel.motivoParaNoFusionar,
                                 isOffline = !isConnected,
                                 cambioPorEntregar = cambiosPorEntregar.isNotEmpty(),
                                 onBlocked = { motivo -> viewModel.showBlockedReason(motivo); if (cuentaSinLeer) viewModel.loadCheck() },
@@ -729,7 +738,7 @@ fun TableOrderScreen(
                                 onCustomAmount = { showCustomAmount = true },
                                 onMover = {
                                     if (pendingLines.isNotEmpty()) {
-                                        viewModel.showError("Envía o borra los productos pendientes antes de mover")
+                                        viewModel.showError(ENVIA_ANTES_DE_MOVER)
                                     } else {
                                         showMoveDialog = true
                                     }
@@ -743,7 +752,7 @@ fun TableOrderScreen(
                                     if (viewModel.cambiosPorEntregar.value.isNotEmpty()) {
                                         viewModel.showBlockedReason(PRIMERO_ENTREGA_EL_CAMBIO)
                                     } else if (pendingLines.isNotEmpty()) {
-                                        viewModel.showError("Envía o borra los productos pendientes antes de dividir")
+                                        viewModel.showError(ENVIA_ANTES_DE_DIVIDIR)
                                     } else {
                                         showSplitModes = true
                                     }
@@ -902,13 +911,14 @@ fun TableOrderScreen(
                                 // offline se referencian por su externalId. Sin esto
                                 // el botón quedaba gris justo cuando más se necesita.
                                 // Hacen falta 2: uno se va y otro se queda.
-                                canSeparar = splittableItems.size >= 2,
+                                canSeparar = separarEnGris == null,
                                 cuentaSinLeer = cuentaSinLeer,
-                                separarBlockedReason = if (splittableItems.isEmpty()) {
-                                    if (cuentaSinLeer) CUENTA_SIN_LEER_ESPERA else "Primero envía a cocina lo que quieras separar."
-                                } else {
-                                    "Necesitas al menos 2 productos: uno se va a la cuenta nueva y otro se queda en esta."
-                                },
+                                separarBlockedReason = separarEnGris.orEmpty(),
+                                onDeshacer = if (viewModel.separadaDe == null && !deshaciendo) null else { { viewModel.deshacerSeparacion() } },
+                                deshaciendo = deshaciendo,
+                                motivoParaNoDeshacer = viewModel.motivoParaNoDeshacer,
+                                motivoParaNoCancelar = viewModel.motivoParaNoCancelar,
+                                motivoParaNoFusionar = viewModel.motivoParaNoFusionar,
                                 isOffline = !isConnected,
                                 cambioPorEntregar = cambiosPorEntregar.isNotEmpty(),
                                 onBlocked = { motivo -> viewModel.showBlockedReason(motivo); if (cuentaSinLeer) viewModel.loadCheck() },
@@ -923,7 +933,7 @@ fun TableOrderScreen(
                                 onCustomAmount = { showCustomAmount = true },
                                 onMover = {
                                     if (pendingLines.isNotEmpty()) {
-                                        viewModel.showError("Envía o borra los productos pendientes antes de mover")
+                                        viewModel.showError(ENVIA_ANTES_DE_MOVER)
                                     } else {
                                         showMoveDialog = true
                                     }
@@ -937,7 +947,7 @@ fun TableOrderScreen(
                                     if (viewModel.cambiosPorEntregar.value.isNotEmpty()) {
                                         viewModel.showBlockedReason(PRIMERO_ENTREGA_EL_CAMBIO)
                                     } else if (pendingLines.isNotEmpty()) {
-                                        viewModel.showError("Envía o borra los productos pendientes antes de dividir")
+                                        viewModel.showError(ENVIA_ANTES_DE_DIVIDIR)
                                     } else {
                                         showSplitModes = true
                                     }
@@ -1252,7 +1262,7 @@ fun TableOrderScreen(
         ) {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                     cuentas.forEachIndexed { index, cuenta ->
-                        val esActual = cuenta.id == session?.orderId
+                        val esActual = cuenta.id in idsDeLaCuenta
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1299,13 +1309,15 @@ fun TableOrderScreen(
     if (showSplitImporte) {
         com.avoqado.pos.payment.presentation.SplitPaymentSheet(
             totalCents = paymentSeedCents,
-            items = listOf(
-                com.avoqado.pos.pos.data.model.CartItem(
-                    type = com.avoqado.pos.pos.data.model.CartItemType.CustomAmount,
-                    name = "Cuenta ${session?.etiqueta ?: "Mesa"}",
-                    unitPrice = paymentSeedCents,
-                ),
-            ),
+            // hz:14c40593:D4 (H46): en Mesas hay un solo «Por producto»: separar la cuenta, que se cobra aparte.
+            items = emptyList(),
+            porProductoApagado = YA_TIENE_UN_COBRO.takeIf {
+                cobroDeLaMesa.yaCobroUnaParte(viewModel.tableSession.current()?.idsDeLaOrden.orEmpty(), paymentSeedCents)
+            } ?: separarEnGris,
+            onPorProducto = {
+                cerrarCobro()
+                showSplitCheckDialog = true
+            },
             // La sesión VIVA: `session` es la foto de cuando se abrió la pantalla, aún con el id local de una cuenta recién abierta.
             personasQueFaltan = cobroDeLaMesa.personasQueFaltan(viewModel.tableSession.current()?.idsDeLaOrden.orEmpty(), paymentSeedCents),
             // D61: cerrar «Dividir importe» sin elegir es salir del cobro: la mesa regresa a ORDERING (antes se quedaba en PAYING).
@@ -1335,7 +1347,7 @@ fun TableOrderScreen(
         val descuentoCents = remember(check?.discountAmount) {
             check?.discountAmount?.let { kotlin.math.round(it * 100).toInt() } ?: 0
         }
-        val paymentCart = remember(paymentSeedCents, session?.orderId, descuentoCents) {
+        val paymentCart = carritoDelCobro(paymentSeedCents, session?.orderId, descuentoCents, nombreDeLaCuenta) { nombre ->
             val cobrable = paymentSeedCents
             // Sólo se desglosa cuando el descuento CABE en lo que se va a
             // cobrar. En un pago parcial/split la semilla es menor que el
@@ -1346,11 +1358,11 @@ fun TableOrderScreen(
                 items = listOf(
                     com.avoqado.pos.pos.data.model.CartItem(
                         type = com.avoqado.pos.pos.data.model.CartItemType.CustomAmount,
-                        name = "Cuenta ${session?.etiqueta ?: "Mesa"}",
+                        name = "Cuenta $nombre",
                         unitPrice = subtotal,
                     ),
                 ),
-                renglonesParaVer = renglonesDeLaMesaParaVer(check?.takeIf { it.id == session?.orderId }?.items.orEmpty(),
+                renglonesParaVer = renglonesDeLaMesaParaVer(check?.takeIf { it.id in idsDeLaCuenta }?.items.orEmpty(),
                     queuedLines.map { it.item }, subtotal),
                 renglonesDelPapel = renglonesDelPapelSinRed(session?.isProvisional == true, queuedLines.map { it.item }, subtotal),
                 descuentosDelPapel = check?.let { com.avoqado.pos.printing.data.model.descuentosDelTicket(it) }.orEmpty(),
@@ -1480,18 +1492,8 @@ fun TableOrderScreen(
             onDismiss = { showMerge = false },
             onPick = { sourceId, sourceTableId ->
                 showMerge = false
-                viewModel.mergeFrom(sourceId, sourceTableId) { ok, msg ->
-                    if (ok) {
-                        viewModel.mostrarResultado(true, msg) // Ola 8: lo encolado sale gris, no con la palomita
-                    } else {
-                        // El motivo lo da el server; el QUÉ HACER lo ponemos
-                        // nosotros — un mesero con fila necesita su siguiente
-                        // movimiento, no un diagnóstico. Con un cobro de tarjeta vivo el mensaje
-                        // YA dice qué hacer (cancélalo o espera), así que no se le pega otra pista
-                        // que apunta a lo contrario.
-                        viewModel.showError(msg, pistaDeFusionar(msg))
-                    }
-                }
+                // Ola 8: lo encolado sale gris, no con la palomita. El SERVIDOR ya dice el motivo y qué hacer.
+                viewModel.mergeFrom(sourceId, sourceTableId, onDone = viewModel::mostrarResultado)
                 panelTab = PanelTab.CUENTA
             },
         )
@@ -1500,6 +1502,7 @@ fun TableOrderScreen(
     if (showSplitModes) {
         SplitModesDialog(
             seatsWithItems = viewModel.seatsWithItems,
+            motivoParaNoSeparar = separarEnGris,
             onDismiss = { showSplitModes = false },
             onPorPuesto = {
                 showSplitModes = false
@@ -1582,16 +1585,9 @@ fun TableOrderScreen(
         )
     }
 
-    if (showSplitCheckDialog) {
-        SplitCheckDialog(
-            items = splittableItems,
-            onDismiss = { showSplitCheckDialog = false },
-            onConfirm = { ids ->
-                showSplitCheckDialog = false
-                viewModel.splitItems(ids)
-                panelTab = PanelTab.CUENTA
-            },
-        )
+    if (showSplitCheckDialog) SepararEnOtraCuenta(viewModel, splittableItems, sinRed = !recompensasEnLinea) { separada ->
+        showSplitCheckDialog = false
+        if (separada) panelTab = PanelTab.CUENTA
     }
 
     if (showFulfillmentDialog) {
@@ -1726,7 +1722,7 @@ fun TableOrderScreen(
                     exitOnce()
                 })
         } else AnularCuentaDialog(
-            etiqueta = active.etiqueta,
+            etiqueta = nombreDeLaCuenta,
             onDismiss = { showAnularDialog = false },
             onConfirm = { reason ->
                 showAnularDialog = false
@@ -1742,7 +1738,7 @@ fun TableOrderScreen(
 // MARK: - Context bar
 
 @Composable
-private fun TableContextBar(
+internal fun TableContextBar(
     label: String,
     covers: Int?,
     openedAt: String?,
@@ -1750,6 +1746,7 @@ private fun TableContextBar(
     checkIndex: Int? = null,
     checkCount: Int = 0,
     onSwitchCheck: () -> Unit = {},
+    porSincronizar: Boolean = false,
 ) {
     val nowMs by produceState(initialValue = System.currentTimeMillis()) {
         while (true) {
@@ -1779,6 +1776,7 @@ private fun TableContextBar(
             val parts = buildList {
                 covers?.let { add("$it persona${if (it == 1) "" else "s"}") }
                 elapsedSince(openedAt, nowMs)?.let { add(it) }
+                if (porSincronizar) add("Por sincronizar")
             }
             if (parts.isNotEmpty()) {
                 Text(
@@ -2084,12 +2082,8 @@ internal fun TableCheckPanel(
                     modifier = Modifier.weight(if (angosta) 1f else 0.5f),
                 ) {
                     PrimaryButton(
-                        text = when {
-                            motivoCobradaAqui != null -> "Ya pagada"
-                            saldoDeMesaConocido && !cuentaSinNadaALaVista(cuentaCompletaAqui, sentItems.size, cargandoCuenta) ->
-                                "Pagar ${centsDisplay(subtotalCents)}"
-                            else -> "Pagar"
-                        },
+                        text = textoDePagar(motivoCobradaAqui,
+                            conImporte = saldoDeMesaConocido && !cuentaSinNadaALaVista(cuentaCompletaAqui, sentItems.size, cargandoCuenta), subtotalCents),
                         onClick = onPagar,
                         enabled = motivoParaNoPagar == null,
                         modifier = Modifier.fillMaxWidth(),
@@ -2105,6 +2099,13 @@ internal fun TableCheckPanel(
             }
         }
     }
+}
+
+/** Lo que dice el botón de cobrar de la cuenta. Sin un importe seguro, nunca enseña uno. PURA. */
+internal fun textoDePagar(motivoCobradaAqui: String?, conImporte: Boolean, porPagarCents: Int): String = when {
+    motivoCobradaAqui != null -> "Ya pagada"
+    conImporte -> "Pagar ${centsDisplay(porPagarCents)}"
+    else -> "Pagar"
 }
 
 /** D3 (11-nov) y A2 (16-nov): la cuenta no se pudo leer y aquí no se ve nada de ella: ni su total ni lo que ya tiene. PURA. */
@@ -2790,6 +2791,13 @@ internal fun TableActionsPanel(
     canSeparar: Boolean = hasSent,
     /** Por qué no se puede separar: distingue "nada enviado" de "un solo artículo". */
     separarBlockedReason: String = "Primero envía a cocina lo que quieras separar.",
+    /** hz:14c40593:D4: sólo en una cuenta que se separó de otra; null = no hay nada que deshacer. */
+    onDeshacer: (() -> Unit)? = null,
+    /** Deshaciendo AHORA, como [isReprinting]: sigue a la vista aunque la pantalla ya haya pasado a la original. */
+    deshaciendo: Boolean = false,
+    motivoParaNoDeshacer: String? = null,
+    motivoParaNoCancelar: String? = null,
+    motivoParaNoFusionar: String? = null,
     /** No se pudo leer la cuenta: «primero envía…» invitaría a recapturar lo que ya tiene (D3, 11-nov). */
     cuentaSinLeer: Boolean = false,
     /** Sin conexión: cambia el motivo del bloqueo y pinta el ícono de nube. */
@@ -2873,7 +2881,9 @@ internal fun TableActionsPanel(
             Row(horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
                 ActionPill(
                     label = "Cancelar cuenta",
-                    enabled = true,
+                    enabled = motivoParaNoCancelar == null,
+                    blockedReason = motivoParaNoCancelar,
+                    onBlocked = onBlocked,
                     destructive = true,
                     onClick = onAnular,
                     modifier = Modifier.weight(1f),
@@ -2930,7 +2940,9 @@ internal fun TableActionsPanel(
                 )
                 ActionPill(
                     label = "Fusionar cuentas",
-                    enabled = true,
+                    enabled = motivoParaNoFusionar == null,
+                    blockedReason = motivoParaNoFusionar,
+                    onBlocked = onBlocked,
                     onClick = onFusionar,
                     modifier = Modifier.weight(1f),
                 )
@@ -2944,7 +2956,14 @@ internal fun TableActionsPanel(
                     onClick = onOrdenarCarrito,
                     modifier = Modifier.weight(1f),
                 )
-                Spacer(modifier = Modifier.weight(1f))
+                if (onDeshacer == null) Spacer(modifier = Modifier.weight(1f)) else ActionPill(
+                    label = if (deshaciendo) "Deshaciendo…" else "Deshacer separación",
+                    enabled = motivoParaNoDeshacer == null && !deshaciendo,
+                    blockedReason = motivoParaNoDeshacer.takeUnless { deshaciendo },
+                    onBlocked = onBlocked,
+                    onClick = onDeshacer,
+                    modifier = Modifier.weight(1f),
+                )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
                 ActionPill(
@@ -3750,19 +3769,6 @@ private fun OrderDiscountsDialog(
 
 // MARK: - Fusionar cuentas (el inverso de dividir)
 
-/**
- * Qué hacer cuando el SERVIDOR no fusiona. Con un cobro de tarjeta vivo, un abono en la cola o la cuenta que cambió de lugar (Ola 5,
- * r9 #2) el mensaje ya dice qué hacer: no se le pega «reversa su pago», que apunta a lo contrario.
- */
-internal fun pistaDeFusionar(msg: String): String? =
-    "Cobra el resto de esa cuenta por separado, o reversa su pago antes de fusionarla."
-        .takeIf { msg != com.avoqado.pos.payment.domain.CancelacionDeCobro.COBRO_EN_CURSO_BLOQUEA_CUENTA &&
-            msg !in MOTIVOS_DE_FUSIONAR_POR_COBRO_EN_COLA && msg != com.avoqado.pos.tables.domain.CUENTA_CAMBIO_DE_LUGAR &&
-            msg != FUSIONAR_CONSIGO_MISMA }
-
-/** El rechazo del SERVIDOR al elegir la misma cuenta (`targetOrderId === sourceOrderId`): no hay pago que cobrar ni reversar. */
-internal const val FUSIONAR_CONSIGO_MISMA = "No se puede fusionar una cuenta consigo misma"
-
 @Composable
 private fun MergeOrdersDialog(
     otras: List<Pair<com.avoqado.pos.tables.data.DiningTable, com.avoqado.pos.tables.data.OpenCheckSummary>>,
@@ -3812,8 +3818,10 @@ private fun MergeOrdersDialog(
 // MARK: - Dividir la cuenta (los 3 modos de Square)
 
 @Composable
-private fun SplitModesDialog(
+internal fun SplitModesDialog(
     seatsWithItems: Int,
+    /** hz:14c40593:D4: por qué no se puede repartir en cuentas nuevas (por puesto o por producto); null = se puede. */
+    motivoParaNoSeparar: String?,
     onDismiss: () -> Unit,
     onPorPuesto: () -> Unit,
     onPorArticulo: () -> Unit,
@@ -3825,7 +3833,7 @@ private fun SplitModesDialog(
     ) {
             Column {
                 // Por puesto: usa los asientos ya asignados a cada línea.
-                val puedePorPuesto = seatsWithItems >= 2
+                val puedePorPuesto = seatsWithItems >= 2 && motivoParaNoSeparar == null
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -3838,8 +3846,8 @@ private fun SplitModesDialog(
                         color = if (puedePorPuesto) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        text = if (puedePorPuesto) "Una cuenta por asiento ($seatsWithItems asientos con productos)"
-                        else "Asigna asientos a los productos para usar esta opción",
+                        text = if (seatsWithItems < 2) "Asigna asientos a los productos para usar esta opción"
+                        else motivoParaNoSeparar ?: "Una cuenta por asiento ($seatsWithItems asientos con productos)",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -3847,12 +3855,16 @@ private fun SplitModesDialog(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable(onClick = onPorArticulo)
+                        .clickable(enabled = motivoParaNoSeparar == null, onClick = onPorArticulo)
                         .padding(vertical = AvoqadoTheme.spacing.sm),
                 ) {
-                    Text("Por producto", style = MaterialTheme.typography.bodyLarge)
                     Text(
-                        "Eliges qué productos se van a una cuenta nueva",
+                        "Por producto",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = if (motivoParaNoSeparar == null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        motivoParaNoSeparar ?: "Eliges qué productos se van a una cuenta nueva",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -4221,24 +4233,120 @@ private fun ResumenDePeso(resumen: String?) {
 private val OrderDetailItem.resumenDePeso: String?
     get() = weightQuantity?.let { com.avoqado.pos.pos.data.model.resumenDelPeso(it, unitPrice) }
 
+/** hz:14c40593:D4: el ViewModel pasó a otra cuenta de la mesa. Se recoge una vez, también si pasó mientras la pantalla se volvía a armar. */
+@Composable
+private fun AlCambiarDeCuenta(viewModel: TableOrderViewModel, alCambiar: (CambioDeCuenta) -> Unit) {
+    val cambio by viewModel.cambioDeCuenta.collectAsState()
+    LaunchedEffect(cambio) { cambio?.let { if (viewModel.cambioDeCuenta.compareAndSet(it, null)) alCambiar(it) } }
+    val laQueCambio by viewModel.noSePuedeDeshacer.collectAsState()
+    if (laQueCambio != null) NoSePuedeDeshacerDialog(onCerrar = { viewModel.noSePuedeDeshacer.value = null }, onFusionar = viewModel::fusionarLaQueCambio)
+}
+
+@Composable
+private fun NoSePuedeDeshacerDialog(onCerrar: () -> Unit, onFusionar: () -> Unit) = AvoqadoDialog(
+    title = "No se puede deshacer",
+    onDismiss = onCerrar,
+    actionButton = {
+        Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
+            PrimaryButton(text = "Fusionar cuentas", onClick = onFusionar, fullWidth = true)
+            TextButton(onClick = onCerrar, modifier = Modifier.fillMaxWidth()) { Text("Cerrar") }
+        }
+    },
+) { Text(com.avoqado.pos.tables.domain.LA_CUENTA_CAMBIO_DESPUES, style = MaterialTheme.typography.bodyLarge) }
+
+/**
+ * H75: el carrito del cobro de la mesa, el MISMO mientras el cobro siga abierto. Su [nombre] («Mesa 4 - 2») es el de cuando se abrió: si otro
+ * aparato cobra la primera cuenta, ésta pasa a llamarse «Mesa 4», y con otro carrito el cobro niega la tarjeta de regalo.
+ */
+@Composable
+internal fun carritoDelCobro(semillaCents: Int, orderId: String?, descuentoCents: Int, nombre: String,
+    armar: (String) -> com.avoqado.pos.pos.presentation.cart.CartState): com.avoqado.pos.pos.presentation.cart.CartState =
+    remember(semillaCents, orderId, descuentoCents) { armar(nombre) }
+
+/** «Separar en otra cuenta» con su espera: la hoja sigue abierta hasta que se abre el cobro y, si no se pudo, ahí mismo dice por qué. */
+@Composable
+private fun SepararEnOtraCuenta(viewModel: TableOrderViewModel, items: List<OrderDetailItem>, sinRed: Boolean, onCerrar: (separada: Boolean) -> Unit) {
+    var separando by remember { mutableStateOf(false) }
+    var motivo by remember { mutableStateOf<String?>(null) }
+    // Mientras separa, detrás de la hoja ya se cambió a la cuenta nueva: la lista se queda en lo que se eligió.
+    val alTocar = remember(separando) { items }
+    val cargando by viewModel.isLoadingCheck.collectAsState()
+    val enCola by viewModel.outboxPending.collectAsState()
+    // H53: sin internet, el botón sólo promete cobrar si la cuenta nueva va a salir con su importe. Con internet se lee y se cobra.
+    val seCobraAqui by produceState(true, items, sinRed, cargando, enCola, separando) { value = !sinRed || viewModel.loSeparadoSeCobraAqui() }
+    SplitCheckDialog(
+        items = if (separando) alTocar else items,
+        onDismiss = { onCerrar(false) },
+        onConfirm = { ids ->
+            separando = true
+            motivo = null
+            viewModel.separarYCobrar(ids) { fallo ->
+                separando = false
+                motivo = fallo
+                if (fallo == null) onCerrar(true)
+            }
+        },
+        separando = separando,
+        sinRed = sinRed,
+        seCobraAqui = seCobraAqui,
+        motivo = motivo,
+    )
+}
+
+/** Lo elegido se recuerda por esta llave: lo «Por sincronizar» cambia de id al subir y no debe desmarcarse solo. */
+private val OrderDetailItem.llaveDelRenglon: String
+    get() = externalId?.takeIf(com.avoqado.pos.tables.data.RondaConLlave::esLlave) ?: id
+
 @Composable
 internal fun SplitCheckDialog(
     items: List<OrderDetailItem>,
     onDismiss: () -> Unit,
     onConfirm: (List<String>) -> Unit,
+    separando: Boolean = false,
+    sinRed: Boolean = false,
+    seCobraAqui: Boolean = true,
+    motivo: String? = null,
 ) {
-    var selected by remember { mutableStateOf(setOf<String>()) }
+    var marcados by remember { mutableStateOf(setOf<String>()) }
+    // Sólo cuenta lo que sigue en la cuenta: otro aparato pudo llevarse o anular lo marcado.
+    val elegidos = items.filter { it.llaveDelRenglon in marcados }
+    // Lo que se va a cobrar sale de lo que mandó el SERVIDOR (ya con descuentos y servicio); si falta una parte, no se promete ninguno.
+    val importe = elegidos.sumOf { it.parteCents ?: 0 }.takeIf { elegidos.isNotEmpty() && elegidos.all { it.parteCents != null } }
+    val falta = when (elegidos.size) {
+        0 -> "Elige los productos que quieres separar."
+        items.size -> "Deja al menos un producto en la cuenta original."
+        else -> null
+    }
+    // Un combo se va completo (el SERVIDOR no acepta medio): tocar una pieza marca o quita todas.
+    fun alternar(item: OrderDetailItem) {
+        val juntos = items.filter { it.id == item.id || it.orderPromotionId != null && it.orderPromotionId == item.orderPromotionId }
+            .map { it.llaveDelRenglon }.toSet()
+        marcados = if (item.llaveDelRenglon in marcados) marcados - juntos else marcados + juntos
+    }
     AvoqadoDialog(
         title = "Separar en otra cuenta",
-        description = "Los productos elegidos se mueven a una cuenta NUEVA de esta mesa (debe quedar al menos uno).",
-        onDismiss = onDismiss,
+        description = "Elige lo que se va a una cuenta nueva de esta mesa. Debe quedar al menos un producto.".takeIf { !separando },
+        onDismiss = { if (!separando) onDismiss() },
         actionButton = {
-            PrimaryButton(
-                text = "Separar (${selected.size})",
-                onClick = { onConfirm(selected.toList()) },
-                enabled = selected.isNotEmpty() && selected.size < items.size,
-                fullWidth = true,
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
+                motivo?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+                if (!separando) listOfNotNull(
+                    falta ?: "Con descuentos y servicio incluidos.".takeIf { importe != null && seCobraAqui },
+                    if (!seCobraAqui) "Falta confirmar el importe: se separa ahora y se cobra cuando vuelva la conexión."
+                    else "Sin internet: se cobra en efectivo y se sube sola al volver la conexión.".takeIf { sinRed },
+                ).forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                PrimaryButton(
+                    text = when {
+                        separando -> "Separando…"
+                        !seCobraAqui -> "Separar"
+                        falta == null && importe != null -> "Separar y cobrar ${centsDisplay(importe)}"
+                        else -> "Separar y cobrar"
+                    },
+                    onClick = { onConfirm(elegidos.map { it.id }) },
+                    enabled = falta == null && !separando,
+                    fullWidth = true,
+                )
+            }
         },
     ) {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
@@ -4246,24 +4354,21 @@ internal fun SplitCheckDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable {
-                                selected = if (item.id in selected) selected - item.id else selected + item.id
-                            }
+                            .clickable(enabled = !separando) { alternar(item) }
                             .padding(vertical = AvoqadoTheme.spacing.xs),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         androidx.compose.material3.Checkbox(
-                            checked = item.id in selected,
-                            onCheckedChange = { checked ->
-                                selected = if (checked) selected + item.id else selected - item.id
-                            },
+                            checked = item.llaveDelRenglon in marcados,
+                            onCheckedChange = { alternar(item) },
+                            enabled = !separando,
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text("${item.quantity}× ${item.productName ?: "Producto"}", style = MaterialTheme.typography.bodyMedium)
                             ResumenDePeso(item.resumenDePeso)
                             item.seat?.let { Text("Asiento $it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                         }
-                        Text("$${String.format(java.util.Locale.US, "%.2f", item.total)}")
+                        Text(centsDisplay(item.parteCents ?: kotlin.math.round(item.total * 100).toInt()))
                     }
                 }
             }
@@ -4275,7 +4380,7 @@ internal fun SplitCheckDialog(
 internal fun articulosEnElSubtotal(check: OrderDetail?): Int = check?.items.orEmpty().sumOf { it.quantity }
 
 internal fun textoSubtotalDeMesa(check:OrderDetail?):String {
-    if(check==null) return "Por confirmar"
+    if(check==null || check.importePorConfirmar) return "Por confirmar"
     val cents=check.let {
         val sub=kotlin.math.round(it.subtotal*100).toInt()
         if(sub>0) sub else kotlin.math.round(it.total*100).toInt()

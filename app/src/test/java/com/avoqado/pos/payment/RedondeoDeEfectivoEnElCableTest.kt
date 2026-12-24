@@ -265,4 +265,27 @@ class RedondeoDeEfectivoEnElCableTest {
         assertEquals("Devuelve \$0.01 más de cambio.", avisoDeCambioDePrecio(emptyList(), cambioDeMasCents = 1))
         assertEquals("El cambio correcto es \$9.99: diste \$0.51 de más.", avisoDeCambioDePrecio(emptyList(), cambioDeMasCents = -51, cambioCorrectoCents = 999))
     }
+
+    /** hz:14c40593:D4 (A10, H24): una transferencia EN VIVO sobre una cuenta que otra tablet acaba de juntar. */
+    @Test
+    fun `el pay en vivo que entro a otra cuenta no trae el saldo de la otra y dice donde quedo`() = runBlocking {
+        fun cobrar(aparte: String) = MockWebServer().run {
+            enqueue(MockResponse().setResponseCode(200).setBody(pago(retained = null, rounding = null)
+                .replace(""""status":"COMPLETED"""", """"status":"COMPLETED","remainingBalanceCents":11880,"orderPaymentStatus":"PARTIAL"$aparte""")))
+            start()
+            try {
+                val client = OkHttpClient.Builder().addInterceptor { c ->
+                    c.proceed(c.request().newBuilder().url(url(c.request().url.encodedPath)).build())
+                }.build()
+                val storage = mockk<SecureStorage>(relaxed = true) { every { accessToken } returns "token-de-prueba" }
+                runBlocking { OrderRepository(storage, client).recordCashPayment("o1", 3992, "s1", idempotencyKey = "k1", capturedVenueId = "v1") }.getOrThrow()
+            } finally { shutdown() }
+        }
+        val aqui = cobrar("")
+        assertEquals(Triple(11880, "PARTIAL", null), Triple(aqui.remainingBalanceCents, aqui.orderPaymentStatus, aqui.enOtraCuenta))
+        val enOtra = cobrar(""","cuentaAparte":{"orderId":"o9","orderNumber":"1001"}""")
+        assertEquals("pay-1", enOtra.paymentId)
+        assertEquals(Triple(null, null, "El cobro quedó en la cuenta #1001. Ábrela desde el plano."),
+            Triple(enOtra.remainingBalanceCents, enOtra.orderPaymentStatus, enOtra.enOtraCuenta))
+    }
 }

@@ -44,6 +44,7 @@ class CortesiaEncoladaConSusRenglonesTest {
         val encolados = mutableListOf<Triple<String, JsonObject, String>>()
         val outbox = mockk<SyncOutbox>()
         every { outbox.deviceId } returns deviceId
+        coEvery { outbox.separacionEnCamino(any(), any()) } returns false
         coEvery { outbox.descuentosEnLaCola(venue, any()) } answers {
             encolados.filter { (it.second["orderId"] ?: it.second["localOrderId"])!!.jsonPrimitive.content in secondArg<Set<String>>() }
                 .associate { it.third to it.second["discountId"]!!.jsonPrimitive.content }

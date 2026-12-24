@@ -343,5 +343,6 @@ class AperturaRechazadaTest {
             avisoDeAperturasRechazadas(listOf("«Mesa 5»", "la cuenta «Juan»")))
         assertEquals("No se pudieron abrir «Mesa 1», «Mesa 2» y «Mesa 3»", avisoDeAperturasRechazadas(listOf("«Mesa 1»", "«Mesa 2»", "«Mesa 3»"))?.first)
         assertNull(avisoDeAperturasRechazadas(emptyList()))
+        assertEquals("No se pudieron separar «Mesa 4 - 2» y «Mesa 4 - 3»", com.avoqado.pos.tables.domain.avisoDeSeparacionesRechazadas(listOf("«Mesa 4 - 2»", "«Mesa 4 - 3»")).first)
     }
 }

@@ -237,6 +237,22 @@ class TerminalPaymentCancelacionHttpTest {
     }
 
     @Test
+    fun `una cuenta que ya se junto con otra lo dice al mandarla a la terminal`() = runBlocking {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.method == "GET") return MockResponse().setResponseCode(404)
+                val id = JSONObject(request.body.readUtf8()).getString("requestId")
+                return MockResponse().setResponseCode(400).setBody(rechazoDeAdmision("ORDER_CANCELLED_NO_NEW_CHARGE", id)
+                    .replace("\"requestId\"", "\"juntada\":true,\"requestId\""))
+            }
+        }
+
+        val error = cobrar() as TerminalPaymentResult.Error
+        assertEquals("Esta cuenta ya se juntó con otra. Búscala en el plano de mesas y sigue ahí.", error.message)
+        assertTrue(error.noSeCreo && error.cuentaNoCobrable)
+    }
+
+    @Test
     fun `P1 la terminal desconectada, la cuenta pagada y la inexistente dicen que el cobro NO se envio`() = runBlocking {
         val casos = listOf(
             "TERMINAL_NOT_CONNECTED" to CancelacionDeCobro.RECHAZO_TERMINAL_NO_CONECTADA,

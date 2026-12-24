@@ -57,8 +57,13 @@ internal class CobroDeLaMesa {
     }
 
     /** Sólo de la cuenta abierta ([idsDeLaOrden]) y si se debe exactamente lo que quedó: si cambió, se vuelve a preguntar (founder, 16-dic). */
-    fun personasQueFaltan(idsDeLaOrden: Set<String>, saldoCents: Int): Int? = ultimoCobrado
-        ?.takeIf { it.orderId in idsDeLaOrden && saldoCents == it.remainingBalanceCents }?.personasQueFaltan
+    fun personasQueFaltan(idsDeLaOrden: Set<String>, saldoCents: Int): Int? = elQueLaDejoAsi(idsDeLaOrden, saldoCents)?.personasQueFaltan
+
+    /** hz:14c40593:D4 (H46): lo que se debe es lo que dejó un cobro hecho aquí. La cuenta leída lo sabe hasta salir del cobro y releerla. */
+    fun yaCobroUnaParte(idsDeLaOrden: Set<String>, saldoCents: Int): Boolean = elQueLaDejoAsi(idsDeLaOrden, saldoCents) != null
+
+    private fun elQueLaDejoAsi(idsDeLaOrden: Set<String>, saldoCents: Int) =
+        ultimoCobrado?.takeIf { it.orderId in idsDeLaOrden && saldoCents == it.remainingBalanceCents }
 
     /** hz:fa553db3:D1: el aviso de lo que falta liberar, abierto antes de cobrar. Vive aquí para sobrevivir a girar el aparato. */
     var avisoSinLiberar by mutableStateOf<AvisoSinLiberar?>(null)

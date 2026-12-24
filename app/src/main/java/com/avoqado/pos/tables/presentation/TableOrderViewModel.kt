@@ -44,6 +44,8 @@ import com.avoqado.pos.tables.domain.etiqueta
 import com.avoqado.pos.tables.domain.soloLaCuenta
 import com.avoqado.pos.tables.data.paraLaCuenta
 import com.avoqado.pos.tables.domain.etiquetaDeMesa
+import com.avoqado.pos.tables.domain.parteDe
+import com.avoqado.pos.tables.domain.sinAjustes
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.first
@@ -65,6 +67,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
@@ -143,7 +147,7 @@ internal fun saldoDelCheque(check: OrderDetail): TableOrderViewModel.SaldoDeMesa
     check.preBillBalance?.let { TableOrderViewModel.SaldoDeMesa(it.orderTotalCents, it.totalPaidCents, it.remainingBalanceCents) } ?: run {
         val paid = check.payments.filter { it.status == "COMPLETED" }.sumOf { it.amount + it.tipAmount }
         TableOrderViewModel.SaldoDeMesa(round(check.total * 100).toInt(), round(paid * 100).toInt(), round((check.total - paid) * 100).toInt(),
-            confirmado = check.payments.none { it.status == "COMPLETED" })
+            confirmado = !check.importePorConfirmar && check.payments.none { it.status == "COMPLETED" })
     }
 
 /**
@@ -165,7 +169,8 @@ internal fun motivoParaNoCobrarLaMesa(provisional: Boolean, cheque: OrderDetail?
     // También la provisional espera una mutación en vuelo: el ajuste aún podría no estar persistido en el outbox.
     enVuelo -> "La cuenta se está actualizando. Intenta en un momento."
     trabajo.rechazados > 0 -> motivoDeRechazo(trabajo.cobroRechazado)
-    provisional -> if (trabajo.tipos.all { it in setOf("OPEN_TABLE", "ADD_ITEMS", "PAY_CASH") }) null else CAMBIOS_SIN_SINCRONIZAR
+    // hz:14c40593:D4: separar y deshacer no la detienen aquí: `saldoDeMesaProvisional` ya dijo cuánto debe, y es más estricto.
+    provisional -> if (trabajo.tipos.all { it in setOf("OPEN_TABLE", "ADD_ITEMS", "PAY_CASH", "SPLIT_ORDER", "MERGE_ORDERS") }) null else CAMBIOS_SIN_SINCRONIZAR
     trabajo.intents > 0 -> CAMBIOS_SIN_SINCRONIZAR
     // D59: el SERVIDOR ya la marcó pagada (la cobraron en la terminal con esta pantalla abierta): «Pagar $0.00» no se ofrece.
     cheque?.id == orderId && cheque.paymentStatus.equals("PAID", ignoreCase = true) -> MESA_YA_PAGADA
@@ -373,8 +378,37 @@ class TableOrderViewModel @Inject constructor(
     /** Floor snapshot — the header reads covers/openedAt for the active table. */
     val floorTables: StateFlow<List<com.avoqado.pos.tables.data.DiningTable>> = repository.tables
 
+    /** hz:14c40593:D4: la cuenta a la vista = [chequeLeido] sin lo que ya se separó. Todo lo que se enseña y se cobra sale de aquí. */
     private val _check = MutableStateFlow<OrderDetail?>(null)
     val check: StateFlow<OrderDetail?> = _check.asStateFlow()
+    /** La cuenta como se leyó: la única que se guarda en disco (sin lo separado, un rechazo perdería esos productos). */
+    private var chequeLeido: OrderDetail? = null
+    /** Lo que se fue de esta cuenta y de cuál la separó ESTE aparato (`TableRoundDraftStore.Snapshot`). La barra se entera sola. */
+    private var separados by mutableStateOf<Map<String, Set<String>>>(emptyMap())
+    private var separadaAqui by mutableStateOf<String?>(null)
+    /** De qué cuenta salió ésta. Recién leída manda el SERVIDOR (null = ya no se puede deshacer); si no, lo que guardó este aparato. */
+    internal val separadaDe: String? get() = _check.value.let { leida ->
+        leida?.separadaDe?.orderId ?: separadaAqui.takeIf { leida == null || chequeLeidoEn?.second != leida.id }
+    }
+    private val idos: Set<String> get() = separados.values.flatten().toSet()
+    /** ESTE aparato separó algo de esta cuenta, o la separó de otra. */
+    private val tieneSeparacion: Boolean get() = separadaAqui != null || separados.isNotEmpty()
+    private fun ponerCheque(leido: OrderDetail?) {
+        chequeLeido = leido
+        _check.value = leido?.let { com.avoqado.pos.tables.domain.laCuentaALaVista(it, idos) }
+    }
+    private fun ponerSeparados(nuevos: Map<String, Set<String>>) {
+        if (nuevos == separados) return
+        separados = nuevos
+        ponerCheque(chequeLeido)
+        _queued.value = rondasALaVista()
+    }
+    /** Las rondas «Por sincronizar» de esta cuenta, en su orden y sin lo que ya se separó. La que «Enviar» está guardando es SUYA (D16). */
+    private fun rondasALaVista(): List<PendingLine> {
+        val separadas = idos
+        return draftRounds.entries.filter { it.key != rondaEnVuelo }.sortedBy { draftDates[it.key] ?: 0L }
+            .flatMap { com.avoqado.pos.tables.data.stampTableRoundLines(it.value, it.key) }.filterNot { it.externalId in separadas }
+    }
 
     /**
      * Propiedad de mesa ("Solo el propietario puede modificar sus mesas"):
@@ -470,7 +504,7 @@ class TableOrderViewModel @Inject constructor(
     }
 
     private fun bloqueoDeSaldo(vId: String, session: TableSession.Active, source: String? = null, revisarSaldo: Boolean = true): String? {
-        if (vId != venueId || tableSession.contextoActual() != contextoDeSesion || tableSession.current()?.orderId != session.orderId)
+        if (vId != venueId || vId != venueDeSesion || tableSession.contextoActual() != contextoDeSesion || tableSession.current()?.orderId != session.orderId)
             return "La cuenta cambió. Vuelve a abrirla."
         return if (revisarSaldo && (session.idsDeLaOrden + listOfNotNull(source)).any {
             com.avoqado.pos.giftcards.domain.SolicitudesDeTarjeta.cuentaTrabada(secureStorage.giftCardRequestsJson, vId, it)
@@ -494,10 +528,9 @@ class TableOrderViewModel @Inject constructor(
      * (cada llave y si ya subió). Primero el estado y DESPUÉS la firma: uno que sube entre las dos lecturas cambia la firma (se relee),
      * nunca la deja igual. null = no se pudo leer.
      */
-    private suspend fun cobrosEnColaDeCobros(s: TableSession.Active): Pair<com.avoqado.pos.payment.data.EfectivoDelPedido, Set<String>>? {
+    private suspend fun cobrosEnColaDeCobros(s: TableSession.Active, ids: Set<String> = idsEnLaCola(s)): Pair<EfectivoDelPedido, Set<String>>? {
         val cola = efectivoEnColaDeCobros ?: return com.avoqado.pos.payment.data.EfectivoDelPedido.NINGUNO to emptySet()
         return try {
-            val ids = idsEnLaCola(s)
             val estados = ids.map { cola.efectivoDelPedido(it) }
             val cobros = ids.flatMap { cola.cobrosDelPedido(it, venueId) }
             when {
@@ -532,10 +565,12 @@ class TableOrderViewModel @Inject constructor(
     /**
      * hz:b7db38c8:D2: los ids con que la COLA nombra lo de esta cuenta: los suyos y los de las cuentas que se juntaron en ella, las haya
      * unido esta tablet u otra caja. Una ronda que el SERVIDOR rechazó de la cuenta unida falta en ésta: sin ellos, «Pagar» la cobraba sin
-     * esos productos y sin avisar. Sólo para PREGUNTARLE a la cola, nunca para cerrar ni promover la sesión.
+     * esos productos y sin avisar. Y, hz:14c40593:D4, la llave con que nació la que se separó: leída con su folio antes de que suba su
+     * separación, lo que ya se cobró aquí sigue en la cola con esa llave. Sólo para PREGUNTARLE a la cola, nunca para cerrar ni promover
+     * la sesión.
      */
     private fun idsEnLaCola(s: TableSession.Active, detalle: OrderDetail? = _check.value): Set<String> =
-        s.idsDeLaOrden + detalle?.takeIf { it.id == s.orderId }?.cuentasUnidas.orEmpty()
+        s.idsDeLaOrden + detalle?.takeIf { it.id == s.orderId }?.otrasLlaves.orEmpty()
 
     /** D62: dónde se lee el borrador al revisar la cuenta que se fusiona (las pruebas lo corren en su propio hilo). */
     internal var discoParaFusionar: kotlin.coroutines.CoroutineContext = kotlinx.coroutines.Dispatchers.IO
@@ -558,7 +593,7 @@ class TableOrderViewModel @Inject constructor(
      * asegurar y nada cambió mientras se leía (misma cuenta, misma revisión, ninguna ronda mandándose), también queda en la
      * sesión para que la pantalla diga lo mismo que se va a cobrar.
      */
-    private suspend fun saldoSinRedDeDisco(): SaldoSinRed {
+    private suspend fun asegurarSaldoSinRed(): SaldoSinRed {
         val s = tableSession.current()?.takeIf { it.isProvisional } ?: return SaldoSinRed.EnGris(CUENTA_SE_ACTUALIZA)
         val vId = venueId ?: return SaldoSinRed.EnGris(SALDO_NO_RECUPERADO)
         // Una ronda que se está mandando todavía no cuadra entre borrador, cola y memoria.
@@ -566,24 +601,55 @@ class TableOrderViewModel @Inject constructor(
         val revision = tableSession.revisionActual()
         val epoch = generacion
         val saldo = leerSaldoDeDisco(vId, s)
-        if (saldo !is SaldoSinRed.Conocido) return saldo
+        if (saldo !is SaldoSinRed.Conocido) {
+            // hz:14c40593:D4: con 10 % de descuento, «Mesa 4 - 2» + Cerveza decía «Pagar $228.70» (lo sumado en memoria); el SERVIDOR cobra $227.70.
+            if (tieneSeparacion && !hayMutacionEnVuelo && generacion == epoch && venueId == vId && tableSession.current() == s)
+                tableSession.marcarSaldoDesconocido(vId, s.idsDeLaOrden, contextoDeSesion)
+            return saldo
+        }
         if (hayMutacionEnVuelo || generacion != epoch || venueId != vId || tableSession.contextoActual() != contextoDeSesion ||
             !tableSession.rehidratarSaldoSinRed(vId, s, revision, saldo.rondasCents)) return SaldoSinRed.EnGris(CUENTA_SE_ACTUALIZA)
         trabajoParaSaldo = null // la pantalla se entera sola cuando se vuelva a leer la cola
         return saldo
     }
 
-    /** Sólo lee (no guarda): borrador ↔ cola de una mesa provisional. Promovida al id del servidor (B2b) ⇒ gris. */
+    private val asegurandoSaldo = Mutex()
+
+    /**
+     * [asegurarSaldoSinRed], de una en una (hz:14c40593:D4): la pantalla lo lee al abrir la cuenta y, si «Pagar» o «Separar» se tocaban en
+     * ese instante, la que terminaba primero invalidaba la otra: «se está actualizando», o una separación sin importes.
+     */
+    private suspend fun saldoSinRedDeDisco(): SaldoSinRed = asegurandoSaldo.withLock { asegurarSaldoSinRed() }
+
+    /**
+     * Sólo lee (no guarda): borrador ↔ cola de una mesa provisional o, hz:14c40593:D4, de una cuenta del SERVIDOR con una separación en la
+     * cola. Promovida al id del servidor (B2b) ⇒ gris.
+     */
     private suspend fun leerSaldoDeDisco(vId: String, s: TableSession.Active): SaldoSinRed {
         val store = draftStore ?: return SaldoSinRed.EnGris(SALDO_NO_RECUPERADO)
         return try {
             val (canonical, snapshot) = store.loadResolved(vId, s.orderId)
             if (canonical != s.orderId) return SaldoSinRed.EnGris(SALDO_NO_RECUPERADO)
-            val filas = syncOutbox.filasSinResolverDeLaOrden(vId, s.idsDeLaOrden)
+            val ids = idsEnLaCola(s)
+            val filas = syncOutbox.filasSinResolverDeLaOrden(vId, ids)
+            // Con un pago del que esa cola no sabe, lo que decía la separación ya no es lo que falta.
+            val otroPago = if (filas.none { it.tipo == "SPLIT_ORDER" }) null
+                else if (cobroEnOtraCola(vId, ids)) CAMBIOS_SIN_SINCRONIZAR else snapshot.cachedCheck?.let(::motivoCerradaOConAbonos)
             // Codex b2a-r1 #1: el acuse de la apertura guarda la promoción en disco ANTES de avisar; si llegó mientras se leía, ya es B2b.
             if (!sinPromoverEnDisco(vId, s)) return SaldoSinRed.EnGris(SALDO_NO_RECUPERADO)
-            saldoDeMesaProvisional(snapshot.rounds.mapValues { (_, lines) -> lines.map { it.item } }, filas)
+            otroPago?.let { SaldoSinRed.EnGris(it) } ?: saldoDeMesaProvisional(snapshot.rounds.mapValues { (_, lines) -> lines.map { it.item } },
+                filas, s.idsDeLaOrden, loQueSuman(renglonesDeLaCuenta()))
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { SaldoSinRed.EnGris(SALDO_NO_RECUPERADO) }
+    }
+
+    /** ¿Un cobro de la cuenta espera en otra cola que no sea la de Mesas (cobros, tarjeta, tarjeta de regalo)? Sin poder saberlo, sí. */
+    private suspend fun cobroEnOtraCola(vId: String, ids: Set<String>): Boolean =
+        cobrosLocales?.let { c -> ids.any { c.hayPendiente(vId, it, incluirColaDeMesas = false) } } ?: true
+
+    /** Lo que [renglones] de esta cuenta suman si se cobran aparte (su parte); null si de alguno no se sabe. */
+    private fun loQueSuman(renglones: List<OrderDetailItem>): Int? {
+        val cuenta = _check.value ?: OrderDetail("")
+        return renglones.sumOf { cuenta.parteDe(it) ?: return null }
     }
 
     /** La cuenta sigue con su id local en disco (el acuse de su apertura no la ha promovido). Síncrono: sin suspensión. */
@@ -598,16 +664,46 @@ class TableOrderViewModel @Inject constructor(
     /** `restoreDraft` re-encolando rondas del borrador: el saldo sin red espera (gris) y no se toma foto. */
     private var recuperandoBorrador = 0
 
-    /** El último saldo sin red de la mesa del servidor, para que la pantalla diga lo mismo que se va a cobrar. */
-    private var saldoSinRedDelServidor by mutableStateOf<Pair<Pair<String, String>, SaldoSinRed>?>(null)
+    /** El saldo sin red de una [cuenta] del SERVIDOR. hz:14c40593:D4: [porSeparacion] = lo dice su separación en la cola, no el piloto. */
+    private class SaldoLeido(val cuenta: Pair<String, String>, val saldo: SaldoSinRed, val porSeparacion: Boolean)
 
-    /** El saldo sin red que manda en la pantalla: sólo con el piloto, en una mesa del servidor que no se pudo leer al día. */
+    /** El último saldo sin red de la mesa del servidor, para que la pantalla diga lo mismo que se va a cobrar. */
+    private var saldoSinRedDelServidor by mutableStateOf<SaldoLeido?>(null)
+
+    /** El saldo sin red que manda en la pantalla (ver [leidoVigente]). */
     private fun saldoSinRedVigente(s: TableSession.Active): SaldoSinRed.Conocido? = estadoSinRedVigente(s) as? SaldoSinRed.Conocido
 
     /** El último saldo sin red calculado (conocido o gris), si manda en la pantalla. */
-    private fun estadoSinRedVigente(s: TableSession.Active): SaldoSinRed? =
+    private fun estadoSinRedVigente(s: TableSession.Active): SaldoSinRed? = leidoVigente(s)?.saldo
+
+    /**
+     * Con el piloto, sólo en una mesa del servidor que no se pudo leer al día. Con algo separado que todavía no sube, también al día
+     * (hz:14c40593:D4): el SERVIDOR aún no lo sabe, y al volver la red el botón diría $247.50 y cobraría $158.40.
+     */
+    private fun leidoVigente(s: TableSession.Active): SaldoLeido? =
         // Codex b2b-r3 (F2): con el piloto apagado, la pantalla vuelve a decir lo de hoy aunque ya hubiera un saldo calculado.
-        saldoSinRedDelServidor?.takeIf { !s.isProvisional && !cuentaAlDiaAqui && it.first == (venueId to s.orderId) && pilotoSinRed }?.second
+        saldoSinRedDelServidor?.takeIf { !s.isProvisional && it.cuenta == (venueId to s.orderId) &&
+            (if (it.porSeparacion) separados.isNotEmpty() || !cuentaAlDiaAqui else !cuentaAlDiaAqui && pilotoSinRed) }
+
+    /** El saldo sin red de una cuenta del SERVIDOR: el de su separación o, con el piloto, el de su foto. null = manda lo de siempre. */
+    private suspend fun leerSaldoSinRed(vId: String, s: TableSession.Active): SaldoLeido? {
+        val porSeparacion = saldoPorSeparacion(vId, s)
+        // Codex b2b-r3 (F2): si el piloto se apagó mientras se leía, el camino de hoy (el motivo de siempre, sin `cobroSinRed`).
+        val saldo = porSeparacion ?: (if (pilotoSinRed) leerSaldoDelServidorSinRed(vId, s) else null)?.takeIf { pilotoSinRed } ?: return null
+        return SaldoLeido(vId to s.orderId, saldo, porSeparacion != null)
+    }
+
+    /** hz:14c40593:D4: lo que debe una cuenta del SERVIDOR con una separación suya en la cola; null = no la tiene. */
+    private suspend fun saldoPorSeparacion(vId: String, s: TableSession.Active): SaldoSinRed? {
+        val enCamino = separacionesEnCamino(vId, s)
+        return when {
+            enCamino.isNullOrEmpty() && separados.isEmpty() -> null
+            enCamino == null -> SaldoSinRed.EnGris(SALDO_NO_RECUPERADO)
+            // Ya subió y la cuenta no se ha vuelto a leer: lo que enseña es de antes.
+            enCamino.isEmpty() -> SaldoSinRed.EnGris(MESA_SALDO_SIN_CONFIRMAR)
+            else -> leerSaldoDeDisco(vId, s)
+        }
+    }
 
     /** Foto + rondas posteriores − efectivo posterior, leído de disco (foto, borrador y colas). Lo que no se asegura, en gris. */
     private suspend fun leerSaldoDelServidorSinRed(vId: String, s: TableSession.Active): SaldoSinRed {
@@ -623,30 +719,30 @@ class TableOrderViewModel @Inject constructor(
             val ids = idsEnLaCola(s, foto?.detalle)
             val filas = syncOutbox.filasDeLaOrdenDesde(vId, ids, foto?.seq ?: Long.MAX_VALUE)
             // Sólo aquí se excluye la cola de mesas: su efectivo ya lo cuenta la fórmula (acuerdo (b): el saldo de regalo no).
-            val fueraDeLaCola = cobrosLocales?.let { c -> ids.any { c.hayPendiente(vId, it, incluirColaDeMesas = false) } } ?: true
+            val fueraDeLaCola = cobroEnOtraCola(vId, ids)
             saldoDeMesaDelServidor(foto, snapshot.rounds.mapValues { (_, lines) -> lines.map { it.item } }, filas, recuperandoBorrador > 0,
                 snapshot.tomadaAqui, snapshot.cachedCheck, fueraDeLaCola)
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { SaldoSinRed.EnGris(SALDO_NO_RECUPERADO) }
     }
 
-    /** Recalcula el saldo sin red para la pantalla (sólo con el piloto y en una mesa del servidor). */
+    /** Recalcula el saldo sin red para la pantalla (en una mesa del servidor con el piloto o con algo separado sin subir). */
     private suspend fun refrescarSaldoSinRed() {
-        if (!pilotoSinRed) return
         val s = tableSession.current()?.takeIf { !it.isProvisional } ?: return
         val vId = venueId ?: return
         val epoch = generacion
-        val saldo = leerSaldoDelServidorSinRed(vId, s)
-        if (generacion == epoch && venueId == vId && tableSession.current()?.orderId == s.orderId) saldoSinRedDelServidor = (vId to s.orderId) to saldo
+        val leido = leerSaldoSinRed(vId, s)
+        if (generacion == epoch && venueId == vId && tableSession.current()?.orderId == s.orderId) saldoSinRedDelServidor = leido
     }
 
     /** La lectura de la cuenta que puede volverse foto: se registra ANTES del GET (r4 #1) con la secuencia de la cola. */
     private class PedidoDeFoto(val lectura: com.avoqado.pos.core.data.sync.FotosDeMesas.Lectura, val seq: Long, val limpiaAlPedir: Boolean)
 
     /** (a) nada de la orden pendiente en ninguna cola ni en recuperación; (b) nada escribiéndose desde esta pantalla. */
-    private suspend fun nadaPendiente(vId: String, s: TableSession.Active): Boolean {
+    private suspend fun nadaPendiente(vId: String, s: TableSession.Active, detalle: OrderDetail? = _check.value): Boolean {
         val cobros = cobrosLocales ?: return false
+        val ids = idsEnLaCola(s, detalle)
         return recuperandoBorrador == 0 && !hayMutacionEnVuelo &&
-            syncOutbox.trabajoSinResolverDeLaOrden(vId, s.idsDeLaOrden).intents == 0 && s.idsDeLaOrden.none { cobros.hayPendiente(vId, it) }
+            syncOutbox.trabajoSinResolverDeLaOrden(vId, ids).intents == 0 && ids.none { cobros.hayPendiente(vId, it) }
     }
 
     private suspend fun pedirFoto(vId: String, s: TableSession.Active): PedidoDeFoto? {
@@ -662,7 +758,7 @@ class TableOrderViewModel @Inject constructor(
         val fotos = fotos ?: return
         try {
             if (motivoCuentaNoSimple(detail) != null) { fotos.invalidar(vId, s.orderId); return }
-            if (!pedido.limpiaAlPedir || !nadaPendiente(vId, s) || !sigueVigente()) return
+            if (!pedido.limpiaAlPedir || !nadaPendiente(vId, s, detail) || !sigueVigente()) return
             val snapshot = draftStore?.loadResolved(vId, s.orderId)?.takeIf { it.first == s.orderId }?.second ?: return
             if (!snapshot.tomadaAqui || tableSession.current()?.mode != TableSession.Mode.ORDERING) return
             val llaves = snapshot.rounds.keys + detail.items.mapNotNull { it.externalId?.split(":")?.takeIf { p -> p.size >= 3 && p[0] == "sync" }?.get(1) }
@@ -722,6 +818,54 @@ class TableOrderViewModel @Inject constructor(
             _descuentosEnLaCola.value = _descuentosEnLaCola.value.orEmpty() + (enLaCola - descuentosSueltos)
     }
 
+    /**
+     * hz:14c40593:D4: lo de [orden] en la cola y si tiene pagos preparados, leídos con ella: con esto se pinta «Separar» en gris. [deLasDos]:
+     * también lo de la cuenta de la que salió, para «Deshacer separación» (null = no salió de ninguna, o no se pudo leer).
+     */
+    private class AlLeerla(val orden: String, val colas: EnLasColas, val preparados: Boolean, val deLasDos: EnLasColas?)
+    private var alLeerla by mutableStateOf<AlLeerla?>(null)
+
+    private var lecturasDeLoQueFrena = 0
+
+    /** Se lanza varias veces seguidas: vale la última que EMPEZÓ, y sólo si es de la cuenta a la vista. */
+    private suspend fun leerLoQueFrenaSeparar(vId: String, alPedirla: TableSession.Active) {
+        val s = tableSession.current()?.takeIf { alPedirla.orderId in it.idsDeLaOrden } ?: return
+        val esta = ++lecturasDeLoQueFrena
+        val leido = AlLeerla(s.orderId, loSuyoEnLasColas(vId, s), hayPagosPreparados(vId, s.orderId), separadaDe?.let { enLasColas(vId, s, it) })
+        if (esta == lecturasDeLoQueFrena) alLeerla = leido
+    }
+
+    /** Las filas y el efectivo de la cuenta, con todas sus llaves. La cola que no se puede leer no frena: al separar, el toque lo dice; al cancelar, decide el SERVIDOR. */
+    private suspend fun loSuyoEnLasColas(vId: String, s: TableSession.Active): EnLasColas {
+        val filas = try { syncOutbox.filasSinResolverDeLaOrden(vId, idsEnLaCola(s)) }
+        catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() }
+        return EnLasColas(filas, cobrosEnColaDeCobros(s)?.first ?: EfectivoDelPedido.NINGUNO)
+    }
+
+    /** Por qué «Separar en otra cuenta» y «Por producto» van en gris, con lo que ya se sabe. Al tocar se revisa otra vez, y todo. */
+    internal val motivoParaNoSeparar: String? get() = alLeerla.let { leido ->
+        val suyo = leido?.takeIf { it.orden == tableSession.current()?.orderId }
+        motivoParaNoSeparar(_pending.value.isNotEmpty() || _isSending.value, suyo?.preparados == true, cambiosPorEntregar.value.isNotEmpty(),
+            _check.value, suyo?.colas ?: EnLasColas(emptyList()))
+    }
+
+    /** H57: por qué «Cancelar cuenta» va en gris (al confirmar se lee otra vez). Al subir la cuenta cambia de id: vale lo leído con cualquiera. */
+    internal val motivoParaNoCancelar: String? get() = motivoParaNoCancelar(loLeidoDeLasColas)
+    /** H73: lo mismo para «Fusionar cuentas», que junta la otra en ésta. */
+    internal val motivoParaNoFusionar: String? get() = motivoParaNoRecibirOtra(loLeidoDeLasColas)
+    private val loLeidoDeLasColas: EnLasColas? get() = alLeerla?.takeIf { it.orden in tableSession.current()?.idsDeLaOrden.orEmpty() }?.colas
+
+    /** Por qué «Deshacer separación» va en gris, igual que [motivoParaNoSeparar]. */
+    internal val motivoParaNoDeshacer: String? get() {
+        val s = tableSession.current() ?: return null
+        val suyo = alLeerla?.takeIf { it.orden == s.orderId }
+        return frenoParaDeshacer(s, suyo?.preparados == true, suyo?.deLasDos ?: EnLasColas(emptyList()), sinLeer = suyo?.deLasDos == null)
+    }
+
+    private fun frenoParaDeshacer(s: TableSession.Active, pagosPreparados: Boolean, colas: EnLasColas?, sinLeer: Boolean = false): String? =
+        motivoParaNoDeshacer(_pending.value.isNotEmpty() || _isSending.value, pagosPreparados, cambiosPorEntregar.value.isNotEmpty(),
+            _check.value?.separadaDe?.noSePuedeDeshacer, idsEnLaCola(s), colas, hayRed = hayConexionParaPagar || sinLeer)
+
     private fun soltarDescuentos(filas: Set<String>) {
         descuentosSueltos += filas
         _descuentosEnLaCola.value = _descuentosEnLaCola.value?.minus(filas)
@@ -744,7 +888,12 @@ class TableOrderViewModel @Inject constructor(
                 val vId = venueId ?: return@collect
                 val session = tableSession.current() ?: return@collect
                 ponerAlDiaElAvisoDeLaCola() // hz:d8f737a3:D1: un rechazo puede llegar sin resultado
-                if (ack.status == "REJECTED") soltarDescuentos(setOf(ack.id)) // se puede volver a dar
+                if (ack.status == "REJECTED") {
+                    soltarDescuentos(setOf(ack.id)) // se puede volver a dar
+                    // hz:14c40593:D4: llega sin resultado. Si fue la separación de esta cuenta, lo que se había ido regresa a la vista.
+                    if (ack.tipo == "MERGE_ORDERS" || ack.tipo == "SPLIT_ORDER" && (separados.isNotEmpty() || separadaAqui != null)) loadCheck()
+                    else viewModelScope.launch { leerLoQueFrenaSeparar(vId, session) } // lo rechazado ya no se espera para separar
+                }
                 // hz:fa553db3:D1: lo de cocina es del producto, no de la cuenta (como en TableSyncCoordinator): releerla por eso tumbaba el
                 // cobro que «Liberar y cobrar» estaba abriendo.
                 if (ack.tipo == com.avoqado.pos.core.data.sync.SyncIntentTypes.KDS_ITEM_PROGRESS ||
@@ -752,7 +901,9 @@ class TableOrderViewModel @Inject constructor(
                 val result = ack.result ?: return@collect
                 val ackOrder = result["orderId"]?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
                 val localRef = result["localOrderId"]?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
-                if (ackOrder in session.idsDeLaOrden || localRef in session.idsDeLaOrden) {
+                val nacida = com.avoqado.pos.core.data.sync.cuentaNacida(result)
+                val nacioEsta = nacida != null && (nacida.local in session.idsDeLaOrden || nacida.real in session.idsDeLaOrden)
+                if (nacioEsta || ackOrder in session.idsDeLaOrden || localRef in session.idsDeLaOrden) {
                     marcarCambio()
                     if (ack.errorCode == com.avoqado.pos.core.data.sync.SyncOutbox.LOCAL_DRAFT_RECOVERY_FAILED) {
                         draftRecoveryFailed = true
@@ -761,13 +912,11 @@ class TableOrderViewModel @Inject constructor(
                     }
                     if (!ack.isAcked) return@collect
                     rondasConfirmadas += ack.id
-                    cuentaAparteDelAcuse(ack.id, result, session)
-                    if (localRef != null && ackOrder != null) {
-                        tableSession.promoteProvisional(vId, localRef, ackOrder,
-                            (result["orderNumber"] as? kotlinx.serialization.json.JsonPrimitive)?.content,
-                            (result["version"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.toIntOrNull() ?: 1, ackEpoch)
+                    if (ack.tipo != com.avoqado.pos.core.data.sync.SyncIntentTypes.PAY_CASH) cuentaAparteDelAcuse(ack.id, result, session)
+                    if (nacida != null) {
+                        tableSession.promoteProvisional(vId, nacida.local, nacida.real, nacida.folio, nacida.version, ackEpoch)
                         if (tableSession.contextoActual() != contextoDeSesion || venueId != vId) return@collect
-                        restoreDraft(vId, tableSession.current() ?: session, force = true)
+                        if (nacioEsta) restoreDraft(vId, tableSession.current() ?: session, force = true)
                     }
                     aplicarPreciosCobrados(ack.id, cambiosDePrecioDelAcuse(result))
                     // The ack triggers a refresh; only matching lines in the full check retire the local amount.
@@ -870,11 +1019,17 @@ class TableOrderViewModel @Inject constructor(
         /** D19 (Codex r4): lo más que «Pagar» espera a una relectura en vuelo antes de cobrar con lo que sabe la tablet. */
         internal const val ESPERA_DE_LA_RELECTURA_MS = 15_000L
 
+        /** hz:14c40593:D4: lo más que «Separar y cobrar» espera a que suba lo que la cuenta ya tenía en la cola. */
+        internal const val ESPERA_PARA_SUBIR_MS = 10_000L
+
         /** Base slots, always visible in the pending card (Square-style). */
         val BASE_COURSES: List<String?> = listOf(null, "Aperitivos", "Principales", "Postres")
 
         /** La ronda se guardó, pero el aparato no tiene red; la impresión se confirma aparte. */
         const val MENSAJE_RONDA_SIN_CONEXION = "Sin conexión — ronda guardada; se sincronizará sola"
+
+        /** hz:14c40593:D4: hay red, pero la separación de esta cuenta todavía no sube y la ronda va detrás de ella. El mismo texto que la TPV. */
+        const val MENSAJE_RONDA_TRAS_SEPARAR = "Ronda guardada: sale en cuanto suba la separación."
 
         /**
          * El aparato SÍ tiene red, pero el server respondió algo que no confirma ni descarta la ronda
@@ -958,7 +1113,8 @@ class TableOrderViewModel @Inject constructor(
          * cuenta. Los demás (la comanda que no salió, un rechazo) se leen antes de seguir, como siempre (Codex r10).
          */
         fun dejaSeguirLaPistola(mensaje: String): Boolean = mensaje.startsWith("⚠️ \"") && mensaje.endsWith(AVISO_DE_AGOTADO) ||
-            mensaje.startsWith(RONDA_ENVIADA) || mensaje.startsWith(COMANDA_REGISTRADA) || mensaje == MENSAJE_RONDA_SIN_CONEXION
+            mensaje.startsWith(RONDA_ENVIADA) || mensaje.startsWith(COMANDA_REGISTRADA) || mensaje == MENSAJE_RONDA_SIN_CONEXION ||
+            mensaje == MENSAJE_RONDA_TRAS_SEPARAR
         const val AVISO_DE_AGOTADO = "marcaba 0 — se agregó, revisa tus existencias"
         const val RONDA_ENVIADA = "Ronda enviada a cocina — "
         const val COMANDA_REGISTRADA = "Comanda registrada — "
@@ -972,7 +1128,7 @@ class TableOrderViewModel @Inject constructor(
         check(!draftRecoveryFailed) { "No se pudo recuperar la cuenta guardada" }
         val scope = draftScope ?: return
         val snapshot = draftStore?.save(scope.first, scope.second, lines, rounds,
-            detail ?: _check.value?.takeIf { it.id == scope.second }, preparationRouting = routing, tomadaAqui = tomadaAqui)
+            detail ?: chequeLeido?.takeIf { it.id == scope.second }, preparationRouting = routing, tomadaAqui = tomadaAqui)
         draftDates = snapshot?.createdAtLocal ?: emptyMap()
         draftRouting = snapshot?.preparationRouting ?: emptyMap()
     }
@@ -982,6 +1138,7 @@ class TableOrderViewModel @Inject constructor(
      */
     private fun reconcileDraftRounds(detail: OrderDetail, confirmadasAntesDeLeer: Set<String> = emptySet()) {
         val acknowledged = detail.items.mapNotNull { it.externalId }.toSet()
+        val separadas = idos // hz:14c40593:D4: se fueron a la cuenta que este aparato separó: no las movió otra caja
         var avisarOtraCuenta = false
         var fallaDelDisco = false
         draftRounds.toMap().forEach { (key, lines) ->
@@ -995,7 +1152,7 @@ class TableOrderViewModel @Inject constructor(
                 val quitada = finishDraftRound(key)
                 _queued.value = _queued.value.filterNot { it.externalId?.startsWith("sync:$key:") == true }
                 if (!quitada) fallaDelDisco = true
-                else if (enOtraCuenta && llaves.none { it in acknowledged }) avisarOtraCuenta = true
+                else if (enOtraCuenta && llaves.none { it in acknowledged || it in separadas }) avisarOtraCuenta = true
             }
         }
         // Codex r1 #2 y r2 #1: si el disco no dejó quitar alguna ronda, se queda el aviso de ese fallo.
@@ -1056,7 +1213,9 @@ class TableOrderViewModel @Inject constructor(
         }
     private fun restoreDraft(vId: String, session: TableSession.Active, force: Boolean = false) {
         var scope = vId to session.orderId
-        if (draftStore == null || (!force && draftScope == scope)) return
+        if (draftStore == null) return
+        // hz:14c40593:D4: lo separado lo guarda el repositorio (junto con la cuenta nueva); la pantalla lo recoge al volver a leer.
+        if (!force && draftScope == scope) return ponerSeparados(runCatching { draftStore?.load(vId, session.orderId)?.separados }.getOrNull() ?: separados)
         try {
             val (canonicalId, snapshot) = draftStore.loadResolved(vId, session.orderId)
             if (canonicalId != session.orderId) {
@@ -1067,15 +1226,16 @@ class TableOrderViewModel @Inject constructor(
             draftRecoveryFailed = false
             draftScope = scope; draftRounds = snapshot.rounds; draftDates = snapshot.createdAtLocal
             draftRouting = snapshot.preparationRouting
-            _check.value = snapshot.cachedCheck?.takeIf { it.id == canonicalId }
+            separados = snapshot.separados; separadaAqui = snapshot.separadaDe
+            ponerCheque(snapshot.cachedCheck?.takeIf { it.id == canonicalId })
             // D16: la ronda que «Enviar» está guardando es SUYA (ver [rondaEnVuelo]): sus productos siguen en pantalla hasta su desenlace,
             // ni se pinta «Por sincronizar» ni se recupera aquí. Su desenlace la encola o la deshace.
             val enVuelo = rondaEnVuelo?.takeIf { it in snapshot.rounds }
             val idsEnVuelo = enVuelo?.let { k -> snapshot.rounds.getValue(k).map { it.item.id }.toSet() }.orEmpty()
             _pending.value = _pending.value.filter { it.item.id in idsEnVuelo } + snapshot.pending
-            _check.value?.let { reconcileDraftRounds(it) }
+            chequeLeido?.let { reconcileDraftRounds(it) }
             val ordered = draftRounds.entries.filter { it.key != enVuelo }.sortedBy { snapshot.createdAtLocal[it.key] ?: 0L }
-            _queued.value = ordered.flatMap { com.avoqado.pos.tables.data.stampTableRoundLines(it.value, it.key) }
+            _queued.value = rondasALaVista()
             // D5 · B2b (r4 #3): mientras se re-encola el borrador, el saldo sin red queda en gris y no se toma foto.
             recuperandoBorrador++
             viewModelScope.launch {
@@ -1108,6 +1268,14 @@ class TableOrderViewModel @Inject constructor(
         } catch (_: Exception) { draftRecoveryFailed = true; showError("No se pudo recuperar la cuenta guardada", "No se borró. Reabre la cuenta para intentarlo de nuevo.") }
     }
 
+    /** hz:14c40593:D4: la última lectura de la cuenta que pidió [loadCheck], también la del disco: quien va a cobrar la espera. */
+    private var leyendoLaCuenta: Job? = null
+
+    /** Espera la lectura en camino, y la que la reemplace. A lo más [ESPERA_DE_LA_RELECTURA_MS]. */
+    private suspend fun esperarLaLectura() = withTimeoutOrNull(ESPERA_DE_LA_RELECTURA_MS) {
+        do { val esta = leyendoLaCuenta; esta?.join() } while (esta !== leyendoLaCuenta)
+    }
+
     fun loadCheck() {
         if (tableSession.contextoActual() != contextoDeSesion || venueId != venueDeSesion) return
         var session = tableSession.current() ?: return
@@ -1122,7 +1290,7 @@ class TableOrderViewModel @Inject constructor(
         venueId?.let { restoreDraft(it, session) }
         if (cuentaDeLosDescuentos !in session.idsDeLaOrden) _descuentosEnLaCola.value = null // los de otra cuenta no dicen nada de ésta
         cuentaDeLosDescuentos = session.orderId
-        venueId?.let { v -> val s = session; viewModelScope.launch { leerDescuentosEnLaCola(v, s) } } // en paralelo: la cuenta no espera al disco
+        venueId?.let { v -> val s = session; viewModelScope.launch { leerDescuentosEnLaCola(v, s); leerLoQueFrenaSeparar(v, s) } } // en paralelo: la cuenta no espera al disco
         if (draftRecoveryFailed) { _chequeAlDia.value = false; _isLoadingCheck.value = false; return }
         session = tableSession.current() ?: return
         // Sesión provisional (mesa abierta offline): la orden aún no existe en
@@ -1130,13 +1298,14 @@ class TableOrderViewModel @Inject constructor(
         // vive de pending + queued hasta que el ack promueva la sesión.
         if (session.isProvisional) {
             _chequeAlDia.value = false
-            viewModelScope.launch { saldoSinRedDeDisco(); leerTrabajo(session) }
-            _check.value = null
+            // hz:14c40593:D4: la que se separó sin red trae sus productos guardados; los de otra cuenta no se quedan a la vista.
+            if (chequeLeido?.id != session.orderId) ponerCheque(null)
+            leyendoLaCuenta = viewModelScope.launch { saldoSinRedDeDisco(); leerTrabajo(session) }
             _isLoadingCheck.value = false
             return
         }
         val vId = venueId ?: return
-        viewModelScope.launch {
+        leyendoLaCuenta = viewModelScope.launch {
             // Codex r5: lecturas encimadas (una conexión que va y viene) no renuevan la espera: cuenta desde que empezó a cargar.
             if (!_isLoadingCheck.value) lecturaEnVueloDesdeMs = relojMs()
             _isLoadingCheck.value = true
@@ -1145,6 +1314,7 @@ class TableOrderViewModel @Inject constructor(
             // D5 · B2b: con el piloto, la lectura se registra antes del GET (sin cobro abierto) y puede volverse foto limpia.
             val pedido = if (pilotoSinRed && session.mode == TableSession.Mode.ORDERING) pedirFoto(vId, session) else null
             val confirmadasAlPedir = rondasConfirmadas // las que se confirmen con esta lectura en camino no las acredita ella
+            val separandose = if (separados.isEmpty()) null else separacionesEnCamino(vId, session)
             try { repository.getOrderDetail(vId, session.orderId).fold(
                 onSuccess = { detail ->
                     if (tableSession.contextoActual() != contextoDeSesion || generation != checkLoadGeneration || generacionAlSalir != generacion || hayMutacionEnVuelo || venueId != vId || tableSession.current()?.orderId != session.orderId || detail.id != session.orderId) return@fold
@@ -1154,7 +1324,9 @@ class TableOrderViewModel @Inject constructor(
                         showError("No se pudo guardar la cuenta en este aparato", "Libera espacio y reabre la cuenta antes de cobrar.")
                         return@fold
                     }
-                    _check.value = detail
+                    ponerCheque(detail)
+                    // Sólo la cuenta leída dice con qué otras llaves están sus cosas en la cola.
+                    if (detail.otrasLlaves.isNotEmpty()) viewModelScope.launch { leerLoQueFrenaSeparar(vId, session) }
                     chequeLeidoEn = vId to detail.id
                     firmaDeCobrosDeLaLectura = firmaAlLeer ?: setOf(FIRMA_SIN_LEER)
                     _chequeAlDia.value = true
@@ -1162,7 +1334,10 @@ class TableOrderViewModel @Inject constructor(
                     tableSession.rondasYaLeidas += confirmadasAlPedir.filter { it in draftRounds }
                     // Ya se leyó: «no se puede leer la cuenta» dejó de ser cierto (Codex r2 #3).
                     if (_blockedNotice.value?.startsWith(CUENTA_SIN_LEER) == true) invalidateBlockedNotice()
+                    // hz:14c40593:D4: otra tablet la deshizo o la juntó: vacía y en $0.00, la pantalla dice por qué y a dónde ir.
+                    if (detail.juntadaCon != null) showBlockedReason(com.avoqado.pos.payment.domain.CancelacionDeCobro.CUENTA_JUNTADA)
                     reconcileDraftRounds(detail, confirmadasAlPedir)
+                    separandose?.let { soltarSeparados(vId, detail.id, it) }
                     // Toda acción del panel incrementa Order.version en el server;
                     // sin refrescarla, el siguiente Enviar da 409 (auditoría).
                     detail.version?.let { tableSession.updateVersion(it) }
@@ -1190,15 +1365,35 @@ class TableOrderViewModel @Inject constructor(
                     }
                 },
             ) } finally { pedido?.let { fotos?.terminarLectura(it.lectura) } }
-            // D5 · B2b: sin la cuenta al día, la pantalla dice el saldo con el que se cobraría sin internet.
-            if (generation == checkLoadGeneration && !_chequeAlDia.value) refrescarSaldoSinRed()
+            // D5 · B2b: sin la cuenta al día, la pantalla dice el saldo con el que se cobraría sin internet. hz:14c40593:D4: también con algo
+            // separado sin subir, y una vez más cuando ya subió: si la red se va otra vez, el importe de antes no regresa al botón.
+            if (generation == checkLoadGeneration && (!_chequeAlDia.value || separados.isNotEmpty() || saldoSinRedDelServidor?.porSeparacion == true))
+                refrescarSaldoSinRed()
             if (generation != checkLoadGeneration) return@launch
+            // hz:14c40593:D4 (H51): ya subió y «Pagar» dice cuánto es: «falta confirmar su importe» dejó de ser cierto (sólo ESE aviso).
+            if (_blockedNotice.value == SEPARADA_POR_CONFIRMAR && saldoDeMesaConocido) invalidateBlockedNotice()
             _isLoadingCheck.value = false
             if (tableSession.contextoActual() != contextoDeSesion) return@launch
             // El saldo de puntos depende de la clienta de la cuenta: sólo se lee con la cuenta al día. Con la cuenta vieja (la lectura
             // falló) se leería el saldo de una clienta que otra caja pudo quitar (Codex android r6 #2).
             if (cuentaAlDiaAqui) loadLoyalty()
         }
+    }
+
+    /** hz:14c40593:D4: las cuentas que salieron de ésta y cuya separación sigue en la cola (un rechazo no cuenta); null = no se pudo leer. */
+    private suspend fun separacionesEnCamino(vId: String, s: TableSession.Active): Set<String>? = try {
+        val ids = idsEnLaCola(s)
+        // La separación con la que nació ESTA cuenta no se llevó nada de ella.
+        syncOutbox.filasSinResolverDeLaOrden(vId, ids)
+            .filter { it.estado != com.avoqado.pos.core.data.local.database.SyncIntentEntity.STATUS_REJECTED }.mapNotNull { it.cuentaSeparada }.toSet() - ids
+    } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+
+    /** La cuenta recién leída manda: sólo sigue fuera lo de las separaciones [enCamino]. Así regresa lo de una que se rechazó. */
+    private fun soltarSeparados(vId: String, orderId: String, enCamino: Set<String>) {
+        fun quedan(todos: Map<String, Set<String>>) = todos.filterKeys { it in enCamino }
+        if (quedan(separados) == separados) return
+        runCatching { draftStore?.cambiarSeparados(vId, orderId, ::quedan) } // si el disco no deja, la siguiente lectura lo repite
+        ponerSeparados(quedan(separados))
     }
 
     /** La cuenta y sus productos por tiempo cuya preparación ya se pidió guardar. */
@@ -1274,14 +1469,14 @@ class TableOrderViewModel @Inject constructor(
         val s = tableSession.current()
         if (!puedeReleerSola(s)) return
         val vId = venueId ?: return
-        val vista = _check.value
+        val vista = chequeLeido
         val alDia = _chequeAlDia.value
         val fresca = repository.cuentaEnSegundoPlano(vId, s!!.orderId) ?: return
         // Revisión r1 #1: también si la cuenta no está al día (se abrió sin red o con la copia del aparato) y el SERVIDOR ya contesta:
         // sin esto, al volver la red «Pagar» decía «La cuenta se actualiza…» hasta el segundo toque.
         val releer = !alDia || vista == null || cuentaCambioEnOtroAparato(vista, fresca)
         // Lo de la pantalla pudo cambiar mientras se preguntaba (una ronda propia, otra lectura): sólo se relee si nada se movió.
-        if (releer && fresca.id == s.orderId && _check.value === vista && tableSession.current()?.orderId == s.orderId &&
+        if (releer && fresca.id == s.orderId && chequeLeido === vista && tableSession.current()?.orderId == s.orderId &&
             puedeReleerSola(tableSession.current())) loadCheck()
     }
 
@@ -1300,10 +1495,13 @@ class TableOrderViewModel @Inject constructor(
         showMessage("Configura los tiempos de esta sucursal en el dashboard, en Configuración › Tiempos de servicio.")
     }
 
-    /** B3 (visto 1): la cuenta de esta pantalla ya se cerró (su cobro subió y se liberó): no acepta productos y lo dice. */
+    /** B3 (visto 1): la cuenta de esta pantalla ya se cerró (su cobro subió y se liberó) o se juntó con otra: no acepta productos y lo dice. */
     private fun cuentaCerrada(): Boolean {
-        if (tableSession.current() != null) return false
-        showBlockedReason(CUENTA_CERRADA)
+        showBlockedReason(when {
+            tableSession.current() == null -> CUENTA_CERRADA
+            _check.value?.juntadaCon != null -> com.avoqado.pos.payment.domain.CancelacionDeCobro.CUENTA_JUNTADA
+            else -> return false
+        })
         return true
     }
 
@@ -1669,7 +1867,10 @@ class TableOrderViewModel @Inject constructor(
     /** El cuerpo de [sendRound] desde que la ronda se guarda en el borrador; [rondaEnVuelo] es suya mientras corre. */
     private suspend fun enviarRondaGuardada(vId: String, session: TableSession.Active, lines: List<PendingLine>,
         requests: List<AddOrderItemRequest>, roundKey: String, onDone: (Boolean, String) -> Unit) {
-        try { stageDraftRound(vId, session.orderId, roundKey, lines) }
+        try {
+            if (session.isProvisional && tieneSeparacion) repository.importePorSincronizar(vId, session.orderId)
+            stageDraftRound(vId, session.orderId, roundKey, lines)
+        }
         catch (_: Exception) { _isSending.value = false; onDone(false, "No se pudo guardar la ronda — intenta de nuevo"); return }
         // Offline-first Corte B: una sesión PROVISIONAL (mesa abierta sin
         // red) nunca toca el server directo — su orden aún no existe allá.
@@ -1741,8 +1942,11 @@ class TableOrderViewModel @Inject constructor(
                 // La MISMA red de seguridad quedó suelta en la cola (misma llave); el replay la reproduce y el
                 // reducer deduplica por (orderId, externalId). El mensaje SÍ importa: "Sin conexión" sólo si de
                 // verdad no hay red — un 409/5xx con red viva es un caso distinto (ver constantes arriba).
-                val motivo = ultimoErrorEnLinea?.let { if (isNetworkError(it)) MENSAJE_RONDA_SIN_CONEXION else MENSAJE_RONDA_INCIERTA }
-                    ?: MENSAJE_RONDA_SIN_CONEXION
+                val motivo = ultimoErrorEnLinea.let { e -> when {
+                    e is TableServiceRepository.PorLaCola -> MENSAJE_RONDA_TRAS_SEPARAR
+                    e == null || isNetworkError(e) -> MENSAJE_RONDA_SIN_CONEXION
+                    else -> MENSAJE_RONDA_INCIERTA
+                } }
                 marcarRondaEncolada(vId, session, lines, roundKey, onDone, motivo)
             }
             is RondaConLlave.Desenlace.Rechazada -> {
@@ -1830,7 +2034,7 @@ class TableOrderViewModel @Inject constructor(
      * solas: el check es al tocar.
      *
      * Dividir y fusionar NO están en esta lista: sí funcionan sin red (ver el
-     * comentario de [splitItems] / [mergeFrom] más abajo y los intents
+     * comentario de [separar] / [mergeFrom] más abajo y los intents
      * SPLIT_ORDER / MERGE_ORDERS). No les agregues un requireOnline.
      */
     /** Conectividad, para que la UI distinga "espera" de "te falta un paso". */
@@ -2127,7 +2331,7 @@ class TableOrderViewModel @Inject constructor(
     // Separar y fusionar YA no exigen que el cheque exista en el server: las
     // líneas enviadas sin red se referencian por su externalId y el cheque
     // provisional por su localOrderId, así que el reducer resuelve ambos. Por
-    // eso aquí no hay guard: ver splitItems / mergeFrom.
+    // eso aquí no hay guard: ver separar / mergeFrom.
 
     /** El payload del intent ADD_ITEMS (mismas opciones de JSON que la red). */
     private fun payloadDeRonda(session: TableSession.Active, requests: List<AddOrderItemRequest>) =
@@ -2173,14 +2377,16 @@ class TableOrderViewModel @Inject constructor(
         marcarCambio()
         // Enqueue suspended: never add money to a session that changed meanwhile.
         var mesaCambio = tableSession.current() != session
-        if (!mesaCambio && session.isProvisional) {
+        // hz:14c40593:D4: en una cuenta separada la ronda no siempre vale su precio (descuento, servicio): cuánto debe lo dice el disco, abajo.
+        val porDisco = session.isProvisional && tieneSeparacion
+        if (!mesaCambio && session.isProvisional && !porDisco) {
             tableSession.sumarRondaSinRed(valorRondaSinRedComprobado(lines.map { it.item }))
             // Sumar reemplaza Active: la cerca después de Room compara el estado POST-suma.
             val sessionDespuesDeSumar = tableSession.current() ?: session
             leerTrabajo(sessionDespuesDeSumar)
             mesaCambio = tableSession.contextoActual() != contextoDeSesion || venueId != vId || tableSession.current() != sessionDespuesDeSumar
         }
-        if (mesaCambio) tableSession.marcarSaldoDesconocido(vId, session.idsDeLaOrden, contextoDeSesion)
+        if (mesaCambio || porDisco) tableSession.marcarSaldoDesconocido(vId, session.idsDeLaOrden, contextoDeSesion)
         // Espejo EXACTO de la llave de cada renglón: es lo que deja separar el cheque antes de que sincronice. Sólo en ESTA cuenta
         // y sin repetir lo que una recarga del borrador ya pintó.
         if (tableSession.current()?.idsDeLaOrden?.any { it in session.idsDeLaOrden } == true && !rondasEnCuentaAparte.containsKey(intentId)) {
@@ -2198,6 +2404,8 @@ class TableOrderViewModel @Inject constructor(
         else onDone(true, mensaje)
         // D5 · B2b: la ronda quedó en la cola; con el piloto, «Pagar $X» ya la cuenta (foto + esta ronda).
         if (!session.isProvisional) refrescarSaldoSinRed()
+        else if (porDisco) { saldoSinRedDeDisco(); tableSession.current()?.let { leerTrabajo(it) } }
+        tableSession.current()?.let { leerLoQueFrenaSeparar(vId, it) } // la ronda ya cuenta para «Deshacer separación»
         // Corte E: la venta offline descuenta el stock local aproximado. Si falla, la ronda sigue guardada (D16).
         try {
             productsRepository.applyLocalSale(
@@ -2659,10 +2867,13 @@ class TableOrderViewModel @Inject constructor(
     internal fun puedeDividirEnPartes(): Boolean {
         val vId = venueId ?: return true
         val orden = tableSession.current()?.orderId ?: return true
-        val preparados = runCatching { secureStorage.leerPreparacionDeMesa(vId, orden)?.pagos?.isNotEmpty() == true }.getOrDefault(false)
+        val preparados = hayPagosPreparados(vId, orden)
         if (preparados) showBlockedReason(MESA_CON_PAGOS_PREPARADOS)
         return !preparados
     }
+
+    private fun hayPagosPreparados(vId: String, orden: String): Boolean =
+        runCatching { secureStorage.leerPreparacionDeMesa(vId, orden)?.pagos?.isNotEmpty() == true }.getOrDefault(false)
 
     suspend fun preparePagar(openSplit: Boolean): Boolean {
         val ok = preparePagar()
@@ -3021,7 +3232,7 @@ class TableOrderViewModel @Inject constructor(
         clearPending()
         _porPesar.value = emptyList()
         // Los productos de la otra cuenta no se quedan en pantalla mientras carga ésta: «¡MARCHAR!» los mandaba con el folio de ésta.
-        if (!mismaCuenta) _check.value = null
+        if (!mismaCuenta) ponerCheque(null)
         _actionMessage.value = null
         _avisoDePrecio.value = null
         invalidateBlockedNotice()
@@ -3054,25 +3265,30 @@ class TableOrderViewModel @Inject constructor(
     fun mergeFrom(sourceOrderId: String,
         /** Ola 5 (r9 #2): la mesa o ficha donde el selector mostró esa cuenta (p. ej. la mesa 2); sin ella, la de esta cuenta. */
         sourceTableId: String? = null,
-        onDone: (Boolean, String) -> Unit) {
-        val session = tableSession.current() ?: return
-        val vId = venueId ?: return
-        bloqueoDeSaldo(vId, session, sourceOrderId)?.let { onDone(false, it); return }
-        viewModelScope.launch {
+        /** hz:14c40593:D4: no junta dos cuentas: regresa lo que se separó de ésta ([deshacerSeparacion]). */
+        deshacer: Boolean = false,
+        onDone: (Boolean, String) -> Unit): Job? {
+        val session = tableSession.current() ?: return null
+        val vId = venueId ?: return null
+        bloqueoDeSaldo(vId, session, sourceOrderId)?.let { onDone(false, it); return null }
+        return viewModelScope.launch {
             // D62: un cobro del ORIGEN en la cola de COBROS se queda con la llave del origen; fusionado, «Pagar» del destino no lo ve.
             motivoParaFusionar(efectivoDeLaCuentaEnColaDeCobros(efectivoEnColaDeCobros, draftStore, tableSession, vId, sourceOrderId,
                 discoParaFusionar))?.let { onDone(false, it); return@launch }
+            // H73: ni a ésta con su efectivo por subir. «Deshacer separación» ya revisó las dos cuentas ([frenoParaDeshacer]).
+            if (!deshacer) motivoParaNoRecibirOtra(loSuyoEnLasColas(vId, session))?.let { onDone(false, it); return@launch }
             // Ola 4: el SERVIDOR une sólo si esta cuenta y la elegida siguen donde estaban (si no, 409 `ORDER_MOVED`).
             val esperado = com.avoqado.pos.tables.data.EsperadoDeUnir(com.avoqado.pos.tables.data.EsperadoDeAnular(session.tableId),
                 listOf(com.avoqado.pos.tables.data.OrigenEsperado(sourceOrderId, sourceTableId ?: session.tableId)))
-            mutarCuenta(vId, session, sourceOrderId) { mutar { repository.mergeOrders(vId, session.orderId, sourceOrderId, esperado)  }}.fold(
+            mutarCuenta(vId, session, sourceOrderId) { mutar { repository.mergeOrders(vId, session.orderId, sourceOrderId, esperado, deshacer)  }}.fold(
                 onSuccess = { aplicado ->
+                    olvidarPropinaSinCobrar(vId, session.orderId)
                     tableSession.finalizar(vId, setOf(sourceOrderId), contextoDeSesion)
-                    tableSession.marcarSaldoDesconocido(vId, session.idsDeLaOrden, contextoDeSesion)
+                    if (!deshacer) tableSession.marcarSaldoDesconocido(vId, session.idsDeLaOrden, contextoDeSesion) // deshecha, lo dice el disco
                     repository.refresh(vId)
                     // Ola 8 (r12 #3): sólo un 2xx es «fusionadas»; lo encolado (con o sin red) se aplicará al sincronizar.
-                    onDone(true, if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) "Cuentas fusionadas"
-                        else com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
+                    onDone(true, if (aplicado != com.avoqado.pos.tables.data.Aplicado.AHORA) com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR
+                        else if (deshacer) "Separación deshecha" else "Cuentas fusionadas")
                 },
                 // El MOTIVO lo pone el server ("La cuenta origen ya tiene pagos;
                 // no se puede fusionar"): sin humanize, Retrofit entregaba
@@ -3080,11 +3296,76 @@ class TableOrderViewModel @Inject constructor(
                 onFailure = { e ->
                     // Ola 5 (r9 #2): el plano también se refresca en el fallo (con 409 `ORDER_MOVED` la cuenta ya está en otro lado).
                     repository.refresh(vId)
-                    val texto = com.avoqado.pos.core.data.network.ServerErrorText.humanizeCancelacionDeCuenta(e, "No se pudo fusionar")
+                    val texto = com.avoqado.pos.core.data.network.ServerErrorText.humanizeCancelacionDeCuenta(e,
+                        if (deshacer) "No se pudo deshacer la separación" else "No se pudo fusionar")
                     // D28: lo que se mandó con el PIN y perdió la respuesta lo dice la hoja en gris (no «no se pudo»).
                     if (e.sinConfirmarTrasAutorizar()) showError(texto, causa = e) else onDone(false, texto)
                 },
             )
+        }
+    }
+
+    /**
+     * «Deshacer separación» (hz:14c40593:D4): pasa a la cuenta de la que salió ésta y ahí regresa lo suyo. Todo se revisa al tocar, ANTES de
+     * cambiar de cuenta: un freno no deja nada en la cola ni borra lo que no se ha enviado.
+     */
+    fun deshacerSeparacion(): Job = viewModelScope.launch {
+        if (separando) return@launch // dos toques son un deshacer
+        separando = true
+        _deshaciendo.value = true
+        try {
+            val vId = venueId ?: return@launch
+            val s = tableSession.current() ?: return@launch
+            val de = separadaDe ?: return@launch
+            val colas = enLasColas(vId, s, de)
+            val original = tarjetaEnElPlano(vId, s, de)
+            // Desde aquí sin esperas: nadie agrega nada entre la revisión y el cambio de cuenta.
+            val motivo = bloqueoDeSaldo(vId, s, de) ?: frenoParaDeshacer(s, hayPagosPreparados(vId, s.orderId), colas)
+                ?: CUENTA_SE_ACTUALIZA.takeIf { algoEmpezado }
+            if (motivo != null || original == null) return@launch showBlockedReason(motivo ?: YA_NO_ESTA_EN_LA_MESA)
+            juntarConLaOriginal(vId, s, original, deshacer = true)
+        } finally { separando = false; _deshaciendo.value = false }
+    }
+
+    /** Deshaciendo AHORA, como [isReprinting]: con la red lenta pasan segundos y la pantalla no decía nada (visto en la tableta). */
+    private val _deshaciendo = MutableStateFlow(false)
+    val deshaciendo: StateFlow<Boolean> = _deshaciendo.asStateFlow()
+
+    /** Hay algo a medias en la cuenta a la vista: cambiar de cuenta lo borraría o lo dejaría atrás. */
+    private val algoEmpezado: Boolean get() =
+        _pending.value.isNotEmpty() || _isSending.value || hayMutacionEnVuelo || cobroDeLaMesa.abierto || preparandoCobro > 0
+
+    /**
+     * Pasa a la [original] y ahí junta la separada [s]. Si no se pudo, por lo que sea, regresa a la separada (la que todavía debe) y el motivo
+     * se lee ahí. Sólo se queda en la original si la separada ya no está (otra tablet la deshizo) o si aquí ya se empezó otra cosa.
+     */
+    private suspend fun juntarConLaOriginal(vId: String, s: TableSession.Active, original: com.avoqado.pos.tables.data.OpenCheckSummary, deshacer: Boolean) {
+        cambioDeCuenta.value = CambioDeCuenta(switchToCheck(original) ?: return, cobrar = false)
+        var fallo: String? = null
+        mergeFrom(s.orderId, s.tableId, deshacer) { ok, msg ->
+            if (ok) mostrarResultado(true, msg) else fallo = msg
+        }?.join()
+        val motivo = fallo ?: return
+        val regreso = tarjetaEnElPlano(vId, s, s.orderId)
+            ?.takeIf { !algoEmpezado && original.id in tableSession.current()?.idsDeLaOrden.orEmpty() }?.let(::switchToCheck)
+        regreso?.let { cambioDeCuenta.value = CambioDeCuenta(it, cobrar = false) }
+        // Después de regresar: [switchToCheck] borra el aviso.
+        if (regreso != null && motivo == com.avoqado.pos.tables.domain.LA_CUENTA_CAMBIO_DESPUES) noSePuedeDeshacer.value = original.id
+        else showError(motivo)
+    }
+
+    /** La cuenta a la que ya no regresa la separada, porque algo cambió después: la pantalla lo dice y ofrece «Fusionar cuentas». */
+    internal val noSePuedeDeshacer = MutableStateFlow<String?>(null)
+
+    fun fusionarLaQueCambio() {
+        val laOriginal = noSePuedeDeshacer.value ?: return
+        noSePuedeDeshacer.value = null
+        viewModelScope.launch {
+            val vId = venueId ?: return@launch
+            val s = tableSession.current() ?: return@launch
+            val original = tarjetaEnElPlano(vId, s, laOriginal)
+            if (original == null || algoEmpezado) return@launch showBlockedReason(if (original == null) YA_NO_ESTA_EN_LA_MESA else CUENTA_SE_ACTUALIZA)
+            juntarConLaOriginal(vId, s, original, deshacer = false)
         }
     }
 
@@ -3104,16 +3385,20 @@ class TableOrderViewModel @Inject constructor(
         // Un id local por asiento con artículos: sin red, cada cheque creado
         // necesita el suyo para que un cobro posterior aterrice en el correcto.
         val seats = (_check.value?.items ?: emptyList()).mapNotNull { it.seat }.distinct().sorted()
-        val offline = !connectivityMonitor.isConnected.value
         viewModelScope.launch {
+            frenoParaSeparar(enLasColas(vId, session))?.let { onDone(false, it); return@launch }
             mutarCuenta(vId, session) { mutar { repository.splitOrderBySeat(vId, session.orderId, seats)  }}.fold(
-                onSuccess = {
+                onSuccess = { aplicado ->
+                    olvidarPropinaSinCobrar(vId, session.orderId)
                     repository.refresh(vId)
                     tableSession.finalizar(vId, session.idsDeLaOrden, contextoDeSesion)
-                    onDone(true, if (offline) "Cuenta dividida por puesto — se sincroniza al volver la señal" else "Cuenta dividida por puesto")
+                    onDone(true, if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) "Cuenta dividida por puesto"
+                        else com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
                 },
-                onFailure = { e -> if (e.sinConfirmarTrasAutorizar()) showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo dividir por puesto"), causa = e)
-                    else onDone(false, com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo dividir por puesto")) },
+                onFailure = { e ->
+                    val motivo = com.avoqado.pos.core.data.network.ServerErrorText.humanizeCancelacionDeCuenta(e, "No se pudo dividir por puesto")
+                    if (e.sinConfirmarTrasAutorizar()) showError(motivo, causa = e) else onDone(false, motivo)
+                },
             )
         }
     }
@@ -3127,55 +3412,190 @@ class TableOrderViewModel @Inject constructor(
      * no existe.
      */
     val splittableItems: StateFlow<List<OrderDetailItem>> =
-        combine(_check, _queued) { check, queued ->
-            val fromServer = check?.items ?: emptyList()
-            val fromOutbox = queued.mapNotNull { line ->
-                val ext = line.externalId ?: return@mapNotNull null
-                OrderDetailItem(
-                    id = ext,
-                    productId = (line.item.type as? CartItemType.ProductItem)?.productId,
-                    productName = line.item.name,
-                    quantity = line.item.quantity,
-                    unitPrice = line.item.unitPrice / 100.0,
-                    total = line.item.totalPrice / 100.0,
-                    weightQuantity = line.item.weightKg,
-                    notes = line.item.itemNote,
-                    course = line.course,
-                    seat = line.seat,
-                )
-            }
-            fromServer + fromOutbox
-        }.stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Eagerly, emptyList())
+        combine(_check, _queued) { check, queued -> check?.items.orEmpty() + queued.mapNotNull(::comoRenglon) }
+            .stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Eagerly, emptyList())
 
-    fun splitItems(itemIds: List<String>) {
-        val session = tableSession.current() ?: return
-        val vId = venueId ?: return
-        bloqueoDeSaldo(vId, session)?.let { showBlockedReason(it); return }
-        if (itemIds.isEmpty()) return
-        // Una línea seleccionada es "del outbox" si su id es un externalId que
-        // pusimos al encolarla; si no, es un id real del server.
-        val offlineIds = _queued.value.mapNotNull { it.externalId }.toSet()
-        val refs = itemIds.map { id ->
-            if (id in offlineIds) {
-                TableServiceRepository.SplitItemRef(serverId = null, externalId = id)
-            } else {
-                TableServiceRepository.SplitItemRef(serverId = id, externalId = null)
+    private fun comoRenglon(line: PendingLine): OrderDetailItem? = line.externalId?.let { llave ->
+        OrderDetailItem(
+            id = llave,
+            productId = (line.item.type as? CartItemType.ProductItem)?.productId,
+            productName = line.item.name,
+            quantity = line.item.quantity,
+            unitPrice = line.item.unitPrice / 100.0,
+            total = line.item.totalPrice / 100.0,
+            weightQuantity = line.item.weightKg,
+            notes = line.item.itemNote,
+            course = line.course,
+            seat = line.seat,
+            orderPromotionId = line.item.promotionInstanceId, // un combo se separa completo
+        )
+    }
+
+    /** Lo mismo que [splittableItems], leído en este instante: el flujo se entera un paso después. */
+    private fun renglonesDeLaCuenta(): List<OrderDetailItem> = _check.value?.items.orEmpty() + _queued.value.mapNotNull(::comoRenglon)
+
+    /**
+     * hz:14c40593:D4: cuánto se lleva la cuenta nueva y cuánto deja, según lo que se ve ANTES de tocar la red. Sólo si en este momento la
+     * cuenta se podía cobrar aquí, no tiene ningún pago y sus productos suman su saldo. Si no, null: se separa igual y las dos esperan
+     * la conexión. No calcula descuentos: suma las partes que mandó el SERVIDOR.
+     */
+    private suspend fun importesAlSeparar(vId: String, s: TableSession.Active, seVan: List<OrderDetailItem>): com.avoqado.pos.tables.data.ImportesAlSeparar? {
+        if (hayMutacionEnVuelo) return null
+        val saldo = (if (s.isProvisional) saldoSinRedDeDisco() else saldoPorSeparacion(vId, s) ?: saldoAlDia(vId, s) ?: leerSaldoSinRed(vId, s)?.saldo)
+            as? SaldoSinRed.Conocido
+        val importe = loQueSuman(seVan) ?: return null
+        val resto = loQueSuman(renglonesDeLaCuenta().filterNot { r -> seVan.any { it.id == r.id } }) ?: return null
+        if (saldo == null || saldo.hayCobro || saldo.rondasCents != importe + resto) return null
+        return com.avoqado.pos.tables.data.ImportesAlSeparar(importe, resto, (_check.value ?: OrderDetail(s.orderId)).sinAjustes())
+    }
+
+    /** H53: ¿lo que se separe ahora saldrá con su importe? Lo decide [importesAlSeparar], y no depende de qué productos se elijan. */
+    internal suspend fun loSeparadoSeCobraAqui(): Boolean {
+        val vId = venueId ?: return false
+        return importesAlSeparar(vId, tableSession.current() ?: return false, emptyList()) != null
+    }
+
+    /** Lo que «Pagar» cobraría en línea: la cuenta recién leída, sin pagos y sin nada suyo esperando en ninguna cola. Si no, null. */
+    private suspend fun saldoAlDia(vId: String, s: TableSession.Active): SaldoSinRed? = try {
+        val cobros = cobrosEnColaDeCobros(s)
+        if (leerTrabajo(s)?.intents != 0 || cobroEnOtraCola(vId, idsEnLaCola(s)) ||
+            motivoPorCobroEnColaDeCobros(cobros?.first, cobros?.second, firmaDeCobrosDeLaLectura) != null) null
+        else _check.value?.takeIf { cuentaAlDiaAqui && motivoCerradaOConAbonos(it) == null }?.let(::saldoDelCheque)
+            ?.let { SaldoSinRed.Conocido(it.porPagarCents, 0, hayCobro = false) }
+    } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+
+    /** Todo lo que espera en las colas a nombre de la cuenta y, si se pide, de la [original] de la que salió; null = alguna no se pudo leer. */
+    private suspend fun enLasColas(vId: String, s: TableSession.Active, original: String? = null): EnLasColas? = try {
+        val ids = idsEnLaCola(s) + original?.let { llavesDeLaCuenta(draftStore, tableSession, vId, it, discoParaFusionar) }.orEmpty()
+        cobrosEnColaDeCobros(s, ids)?.let { (efectivo, _) ->
+            EnLasColas(syncOutbox.filasSinResolverDeLaOrden(vId, ids), efectivo,
+                conTarjeta = ids.any { cobrosLocales?.hayPendiente(vId, it, incluirColaDeMesas = false) == true })
+        }
+    } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+
+    /** Lo que frena separar o dividir en este instante. Se pregunta al tocar, ANTES de tocar la red o la cola. */
+    private fun frenoParaSeparar(colas: EnLasColas?): String? {
+        val s = tableSession.current() ?: return CUENTA_CERRADA
+        return motivoParaNoSeparar(_pending.value.isNotEmpty() || _isSending.value, hayPagosPreparados(venueId.orEmpty(), s.orderId),
+            cambiosPorEntregar.value.isNotEmpty(), _check.value, colas)
+            // Un cobro abierto o preparándose, u otro cambio en camino, ya cuentan con la cuenta como está.
+            ?: CUENTA_SE_ACTUALIZA.takeIf { hayMutacionEnVuelo || cobroDeLaMesa.abierto || preparandoCobro > 0 }
+    }
+
+    /**
+     * hz:14c40593:D4: con red, lo que la cuenta tiene en la cola sube antes de separarla: así la separación sale directa. Pasado
+     * [ESPERA_PARA_SUBIR_MS] sigue subiendo solo y la separación se forma detrás.
+     * @return el motivo si la terminal está cobrando la cuenta: por la cola el SERVIDOR sólo contesta «espera», y aquí nadie lo vería.
+     */
+    private suspend fun subirAntesDeSeparar(vId: String, filas: Set<String>): String? {
+        var cobrandose = false
+        val oyendo = viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            syncOutbox.acks.collect {
+                if (it.id in filas && it.errorCode == com.avoqado.pos.payment.domain.CancelacionDeCobro.ORDER_CANCEL_BLOCKED_BY_TERMINAL_CHARGE) cobrandose = true
             }
         }
-        val offline = !connectivityMonitor.isConnected.value
-        viewModelScope.launch {
-            mutarCuenta(vId, session) { mutar { repository.splitOrder(vId, session.orderId, refs)  }}.fold(
-                onSuccess = {
-                    showMessage(if (offline) {
-                        "Cuenta separada — ${com.avoqado.pos.core.util.Plurales.articulos(itemIds.size)}; se sincroniza al volver la señal"
-                    } else {
-                        "Cuenta separada — ${com.avoqado.pos.core.util.Plurales.articulos(itemIds.size)} a la cuenta nueva"
-                    })
-                    repository.refresh(vId)
-                },
-                onFailure = { e -> showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo separar la cuenta"), causa = e) },
-            )
+        val subiendo = viewModelScope.launch { runCatching { syncOutbox.replayNow(vId) } }
+        try {
+            withTimeoutOrNull(ESPERA_PARA_SUBIR_MS) { subiendo.join() }
+            kotlinx.coroutines.yield() // que [oyendo] y la pantalla atiendan lo último que contestó
+        } finally { oyendo.cancel() }
+        return com.avoqado.pos.payment.domain.CancelacionDeCobro.COBRO_EN_CURSO_BLOQUEA_CUENTA.takeIf { cobrandose }
+    }
+
+    /**
+     * hz:14c40593:D4: separa [itemIds] en una cuenta nueva de la misma mesa y se queda en ésta. Si falla, el error dice por qué y no quedó
+     * nada separado ni en la cola.
+     */
+    internal suspend fun separar(itemIds: List<String>): Result<CuentaRecienSeparada> {
+        fun no(motivo: String) = Result.failure<CuentaRecienSeparada>(IllegalStateException(motivo))
+        val vId = venueId ?: return no(CUENTA_CERRADA)
+        var session = tableSession.current() ?: return no(CUENTA_CERRADA)
+        bloqueoDeSaldo(vId, session)?.let { return no(it) }
+        val colas = enLasColas(vId, session)
+        frenoParaSeparar(colas)?.let { return no(it) }
+        if (hayConexionParaPagar && colas?.enCamino?.isNotEmpty() == true) {
+            subirAntesDeSeparar(vId, colas.enCamino.map { it.id }.toSet())?.let { return no(it) }
+            // Si subió su apertura, es la misma cuenta con el id del SERVIDOR.
+            session = tableSession.current()?.takeIf { s -> s.idsDeLaOrden.any { it in session.idsDeLaOrden } } ?: return no("La cuenta cambió. Vuelve a abrirla.")
+            var quedan = enLasColas(vId, session)
+            if (quedan?.enCamino?.isEmpty() == true) {
+                loadCheck() // lo elegido con la llave de su ronda ya tiene su id del SERVIDOR
+                esperarLaLectura()
+                quedan = enLasColas(vId, session)
+            }
+            frenoParaSeparar(quedan)?.let { return no(it) }
         }
+        val renglones = renglonesDeLaCuenta().filter { it.id in itemIds || it.externalId in itemIds }
+        // Otro aparato se llevó o anuló algo de lo elegido: nunca se separa menos de lo que decía el botón.
+        if (renglones.size != itemIds.toSet().size) return no(CUENTA_SE_ACTUALIZA)
+        // La llave de la cuenta nueva nace aquí: es la misma si sale directa o si la reenvía la cola.
+        val nueva = java.util.UUID.randomUUID().toString()
+        val importes = importesAlSeparar(vId, session, renglones)
+        return mutarCuenta(vId, session) { mutar { repository.splitOrder(vId, session.orderId, renglones, nueva, importes)  }}
+            .onSuccess { olvidarPropinaSinCobrar(vId, session.orderId) }
+            .map { CuentaRecienSeparada(it, nueva, renglones.size) }
+    }
+
+    /** hz:14c40593:D4 (H47, H76): [orden] ya es de otro tamaño. */
+    private fun olvidarPropinaSinCobrar(vId: String, orden: String) {
+        secureStorage.olvidarPropinaSinCobrar(vId, orden)
+    }
+
+    internal class CuentaRecienSeparada(val separada: com.avoqado.pos.tables.data.Separada, val llave: String, val productos: Int)
+
+    /** hz:14c40593:D4: a qué cuenta pasó la pantalla y si abre su cobro. Lo recoge la pantalla viva y lo quita. */
+    internal val cambioDeCuenta = MutableStateFlow<CambioDeCuenta?>(null)
+    private var separando = false
+
+    /**
+     * «Separar y cobrar» (hz:14c40593:D4): separa, pasa a la cuenta nueva y, ya leída, le pide a la pantalla abrir su cobro. [alTerminar]: la
+     * hoja espera abierta y se cierra con null; con un motivo, no se separó nada y ahí se lee.
+     */
+    fun separarYCobrar(itemIds: List<String>, alTerminar: (motivo: String?) -> Unit) {
+        // Dos toques son una separación, también si al girar el aparato se abrió otra hoja.
+        if (separando) return alTerminar(CUENTA_SE_ACTUALIZA)
+        separando = true
+        viewModelScope.launch {
+            try {
+                separar(itemIds).onSuccess { cobrarLaNueva(it); alTerminar(null) }.onFailure { e ->
+                    val motivo = com.avoqado.pos.core.data.network.ServerErrorText.humanizeCancelacionDeCuenta(e, "No se pudo separar la cuenta")
+                    // Autorizado con el PIN y sin respuesta: no se sabe si se separó. La hoja se cierra y la cuenta se relee.
+                    if (e.sinConfirmarTrasAutorizar()) { showError(motivo, causa = e); alTerminar(null) } else alTerminar(motivo)
+                }
+            } finally { separando = false }
+        }
+    }
+
+    private suspend fun cobrarLaNueva(hecha: CuentaRecienSeparada) {
+        val vId = venueId ?: return
+        val directa = hecha.separada.aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA
+        // La que nació en la cola ya está en el plano; a la directa la trae el SERVIDOR, y con ella su nombre («Mesa 4 - 2»).
+        val plano = if (directa) viewModelScope.launch { repository.refresh(vId) } else null
+        // Lo que se agregó mientras tanto (la pistola) se borraría al cambiar de cuenta: entonces se queda en ésta.
+        val sesion = if (_pending.value.isEmpty()) tarjetaDeLaNueva(vId, hecha)?.let(::switchToCheck) else null
+        if (sesion == null) return avisarAplicado(hecha.separada.aplicado,
+            "Cuenta separada — ${com.avoqado.pos.core.util.Plurales.articulos(hecha.productos)} a la cuenta nueva")
+        cambioDeCuenta.value = CambioDeCuenta(sesion, cobrar = false)
+        withTimeoutOrNull(ESPERA_DE_LA_RELECTURA_MS) { plano?.join() }
+        esperarLaLectura()
+        // Si no se pudo leer, el cobro mismo dice por qué y la cuenta nueva se queda abierta.
+        val sigue = tableSession.current()?.takeIf { s -> s.idsDeLaOrden.any { it in sesion.idsDeLaOrden } } ?: return
+        if (!cobroDeLaMesa.abierto && preparandoCobro == 0) cambioDeCuenta.value = CambioDeCuenta(sigue, cobrar = true)
+    }
+
+    private suspend fun tarjetaDeLaNueva(vId: String, hecha: CuentaRecienSeparada): com.avoqado.pos.tables.data.OpenCheckSummary? {
+        val actual = tableSession.current() ?: return null
+        hecha.separada.creada?.let {
+            return com.avoqado.pos.tables.data.OpenCheckSummary(it.id, it.orderNumber, total = it.total, version = it.version,
+                waiterName = actual.meseroNombre, name = actual.nombreDeCuenta.takeIf { actual.esFicha })
+        }
+        return tarjetaEnElPlano(vId, actual, hecha.llave)
+    }
+
+    /** Otra cuenta de la mesa de [s], como está en el plano. Si volvió la red en este instante, ya subió y viene con su id del SERVIDOR. */
+    private suspend fun tarjetaEnElPlano(vId: String, s: TableSession.Active, id: String): com.avoqado.pos.tables.data.OpenCheckSummary? {
+        val vigente = withContext(discoParaFusionar) { repository.idVigente(vId, id) }
+        return floorTables.value.firstOrNull { it.id == s.tableId }?.openOrders?.firstOrNull { it.id == vigente || it.id == id }
     }
 
     /** "Anular cuenta" — cancels the check; success means the table is free. */
@@ -3191,7 +3611,10 @@ class TableOrderViewModel @Inject constructor(
         val session = tableSession.current() ?: return
         val vId = venueId ?: return
         bloqueoDeSaldo(vId, session)?.let { onDone(false, it); return }
+        val cuentas = repository.tables.value.firstOrNull { it.id == session.tableId }?.openOrders.orEmpty()
         viewModelScope.launch {
+            // H57: el efectivo pudo entrar a la cola después de pintar el botón: se lee otra vez, como desde el plano (H59).
+            motivoParaNoCancelar(loSuyoEnLasColas(vId, session))?.let { onDone(false, it); return@launch }
             // Ola 4: el SERVIDOR anula sólo si la cuenta sigue en esta mesa o ficha (si no, 409 `ORDER_MOVED`).
             // Ola 8 (r12 #1): ya no se libera la mesa aparte: el SERVIDOR la libera dentro de la anulación.
             mutarCuenta(vId, session) { mutar { repository.cancelOrder(vId, session.orderId, reason,
@@ -3204,7 +3627,8 @@ class TableOrderViewModel @Inject constructor(
                     if (aplicado != com.avoqado.pos.tables.data.Aplicado.AHORA) {
                         repository.avisarAlPlano(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
                     }
-                    onDone(true, if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) "Cuenta cancelada — ${session.etiqueta} liberada"
+                    onDone(true, if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA)
+                        com.avoqado.pos.tables.domain.avisoDeCuentaCancelada(session.etiqueta, cuentas, session.idsDeLaOrden)
                         else com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
                 },
                 onFailure = { e ->
@@ -3670,7 +4094,7 @@ class TableOrderViewModel @Inject constructor(
         if (workBefore.intents > 0) return reject(avisoDePreCuentaConCambios(workBefore))
         val detail = repository.getOrderDetail(vId, session.orderId).getOrNull()
         if (detail == null || detail.id != session.orderId) return reject("La cuenta no se pudo leer del servidor: la precuenta sale cuando vuelva la conexión.")
-        val work = try { syncOutbox.trabajoSinResolverDeLaOrden(vId, ids + detail.cuentasUnidas.orEmpty()) } // hz:b7db38c8:D2
+        val work = try { syncOutbox.trabajoSinResolverDeLaOrden(vId, ids + detail.otrasLlaves) } // hz:b7db38c8:D2
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (_: Exception) { null }
         if (!vigente()) return reject("La cuenta se está actualizando. Intenta en un momento.")
@@ -3739,7 +4163,10 @@ class TableOrderViewModel @Inject constructor(
     // Una ronda guardada sin red en una mesa del servidor todavía no está en su saldo: «Pagar $0.00» mentía (QA 2.24, 14-oct).
     // Cuenta que el servidor la haya CONFIRMADO, no que siga pintada: un renglón separado a otra cuenta deja la tarjeta
     // (la ronda sólo se retira cuando todos sus renglones están en ESTA cuenta) sin ocultar el saldo (auditoría Codex).
-    internal val saldoDeMesaConocido: Boolean get() = tableSession.contextoActual() == contextoDeSesion && venueId == venueDeSesion && tableSession.current()?.let { if (it.isProvisional) it.saldoSinRedConocido else saldoSinRedVigente(it) != null || (!it.requiereLecturaServidor || cuentaAlDiaAqui) && !hayRondaSinConfirmar() && (_queued.value.isEmpty() || cuentaAlDiaAqui) } == true
+    internal val saldoDeMesaConocido: Boolean get() = tableSession.contextoActual() == contextoDeSesion && venueId == venueDeSesion && tableSession.current()?.let { if (it.isProvisional) it.saldoSinRedConocido else saldoSinRedVigente(it) != null ||
+        // hz:14c40593:D4: con algo separado que no ha subido, lo leído del servidor no es lo que debe: o lo dice el disco, o no se enseña.
+        separados.isEmpty() && leidoVigente(it)?.porSeparacion != true &&
+        (!it.requiereLecturaServidor || cuentaAlDiaAqui) && !hayRondaSinConfirmar() && (_queued.value.isEmpty() || cuentaAlDiaAqui) } == true
 
     /** Llaves de ronda (ADD_ITEMS) que el servidor ya confirmó en esta vida del VM o al reabrir. Estado observable (como
      *  trabajoParaSaldo): la confirmación al reabrir llega DESPUÉS de pintar y la pantalla tiene que enterarse sola. */
@@ -3801,6 +4228,10 @@ class TableOrderViewModel @Inject constructor(
         }
     }
 
+    /** hz:14c40593:D4: una separación de esta cuenta, o la que la creó, todavía no sube: la barra de la mesa lo dice. */
+    internal val separacionPorSincronizar: Boolean get() =
+        tableSession.current()?.let { if (it.isProvisional) tieneSeparacion else leidoVigente(it)?.porSeparacion == true } == true
+
     /**
      * A3 (ensayo del 16-nov, `hz:033d44ca:D9`): por qué «Pagar» sigue en gris cuando aquí no se ve ningún cargo. Con el piloto, si la
      * cuenta no se pudo leer y la tomó otra tablet (su saldo sin red está en gris por eso), se dice: esa tablet SÍ la puede cobrar sin
@@ -3837,6 +4268,13 @@ class TableOrderViewModel @Inject constructor(
         val releer = !s.isProvisional && completion.parteEnCola == null && completion.colaDelCobro == null
         if (!tableSession.startIfCurrent(s.copy(totalCents = completion.remainingBalanceCents, serviceChargeCents = 0,
                 requiereLecturaServidor = releer || s.requiereLecturaServidor), s, vId, contextoDeSesion, entradas)) return
+        // hz:14c40593:D4 (A12): su tarjeta en el plano, si el cobro fue por la cola de mesas (con red manda el saldo del SERVIDOR). El cobro ya
+        // está guardado: si el disco no deja, al volver la red lo corrige el SERVIDOR.
+        if (s.isProvisional || s.cobroSinRed) viewModelScope.launch {
+            val falta = completion.remainingBalanceCents
+            val saldo = com.avoqado.pos.tables.data.SaldoDeLaCuenta(s.totalCents / 100.0, (s.totalCents - falta) / 100.0, falta / 100.0)
+            runCatching { repository.importePorSincronizar(vId, completion.orderId.orEmpty(), saldo) }
+        }
         if (releer) {
             fotos?.invalidar(vId, s.orderId)
             marcarCambio()
@@ -4067,25 +4505,24 @@ class TableOrderViewModel @Inject constructor(
         // antes de que conteste esa lectura (si contesta bien, el cobro de siempre; si no, éste). Sólo si esta pantalla ya la había leído:
         // al entrar sin red (nunca leída) el piloto cobra como siempre, sin esperar a que venza la petición. Y a lo más
         // [ESPERA_DE_LA_RELECTURA_MS] (Codex r4): la petición no tiene plazo total, y un cuerpo que gotea no puede trabar el efectivo.
-        if (motivo != null && pilotoSinRed && !session.isProvisional && _isLoadingCheck.value &&
+        if (motivo != null && (pilotoSinRed || "SPLIT_ORDER" in trabajo?.tipos.orEmpty()) && !session.isProvisional && _isLoadingCheck.value &&
             chequeLeidoEn == venueId?.let { it to session.orderId } && relojMs() - lecturaEnVueloDesdeMs < ESPERA_DE_LA_RELECTURA_MS) {
             showBlockedReason(CUENTA_SE_ACTUALIZA)
             return false
         }
         if (motivo != null) {
-            // Codex b2b-r3 (F2): si el piloto se apagó mientras se leía, el camino de hoy (el motivo de siempre, sin `cobroSinRed`).
-            val saldo = (if (!session.isProvisional && trabajo != null && !hayMutacionEnVuelo && vId != null && pilotoSinRed)
-                leerSaldoDelServidorSinRed(vId, session) else null)?.takeIf { pilotoSinRed }
+            val leido = if (!session.isProvisional && trabajo != null && !hayMutacionEnVuelo && vId != null) leerSaldoSinRed(vId, session) else null
+            val saldo = leido?.saldo
             // La decisión pegada a la acción: de aquí a `tableSession.start(PAYING)` ya no hay suspensión.
             val vigente = tableSession.contextoActual() == contextoDeSesion && venueId == vId && tableSession.current() == session &&
                 generacion == epoch && checkLoadGeneration == read && !hayMutacionEnVuelo
-            if (saldo != null && vigente && vId != null) saldoSinRedDelServidor = (vId to session.orderId) to saldo
+            if (leido != null && vigente) saldoSinRedDelServidor = leido
             sinRed = (saldo as? SaldoSinRed.Conocido)?.takeIf { vigente && !(it.hayCobro && it.porPagarCents <= 0) }
             // B3 C7: una cuenta en $0 (cortesía total) sin internet no se cierra aquí: dice su razón, como los demás grises.
             if (sinRed != null && sinRed.porPagarCents <= 0) { showBlockedReason(CUENTA_EN_CERO_SIN_RED); return false }
             if (sinRed == null) {
                 showBlockedReason(when {
-                    saldo == null -> motivo
+                    saldo == null || trabajo?.rechazados != 0 -> motivo
                     saldo is SaldoSinRed.EnGris -> motivoGrisHonesto(session, saldo.motivo)
                     !vigente -> CUENTA_SE_ACTUALIZA
                     else -> CUENTA_COBRADA_AQUI
@@ -4130,6 +4567,12 @@ class TableOrderViewModel @Inject constructor(
         // D4 (mesas40): «Atendió» del ticket = el mesero dueño de la cuenta. Ronda 2 de Codex: si hay detalle de ESTA cuenta,
         // manda él, también cuando dice que no tiene mesero (asignación quitada); el nombre guardado sólo si falta el detalle.
         val meseroDeLaCuenta = if (checkDeLaSesion != null) checkDeLaSesion.waiter?.name?.takeIf { it.isNotBlank() } else session.meseroNombre
+        // hz:14c40593:D4 (A10): la de la lectura de la que sale [totalCents]. El saldo que dijo la respuesta de un pago no viene de ella.
+        val versionVista = checkDeLaSesion?.version.takeIf { saldoConfirmadoCents == null }
+        // hz:14c40593:D4: una cuenta separada sin red también es sólo efectivo y manda cuánto creía este aparato que debía.
+        val porLaCola = sinRed != null || session.isProvisional && tieneSeparacion
+        // H71: de dónde salió [sinRed] (se guardó arriba, sin suspensión en medio).
+        val porSeparacion = sinRed != null && saldoSinRedDelServidor?.porSeparacion == true
 
         if (totalCents <= 0) {
             val articulos = (checkDeLaSesion?.items?.sumOf { it.quantity } ?: 0) +
@@ -4152,7 +4595,7 @@ class TableOrderViewModel @Inject constructor(
                     // es equivalente: el producto salió del almacén y la
                     // cortesía tiene que quedar registrada como venta en $0.
                     tableSession.start(session.copy(mode = TableSession.Mode.PAYING, totalCents = 0, serviceChargeCents = 0,
-                        meseroNombre = meseroDeLaCuenta, cobroSinRed = sinRed != null))
+                        meseroNombre = meseroDeLaCuenta, cobroSinRed = porLaCola, versionVista = versionVista))
                     return true
                 }
             }
@@ -4161,7 +4604,7 @@ class TableOrderViewModel @Inject constructor(
 
         // D5 · B1/B2b: `cobroSinRed` se prende AQUÍ, antes de abrir el cobro: su efectivo va por la cola de mesas con `orderId`.
         tableSession.start(session.copy(mode = TableSession.Mode.PAYING, totalCents = totalCents, serviceChargeCents = cargoDeLaCuenta,
-            meseroNombre = meseroDeLaCuenta, cobroSinRed = sinRed != null))
+            meseroNombre = meseroDeLaCuenta, cobroSinRed = porLaCola, versionVista = versionVista, cobroPorSeparacion = porSeparacion))
         return true
     }
 
