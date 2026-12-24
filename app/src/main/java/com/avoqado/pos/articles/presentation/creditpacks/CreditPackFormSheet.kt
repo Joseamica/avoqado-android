@@ -48,6 +48,7 @@ import com.avoqado.pos.articles.data.model.ArticleSection
 import com.avoqado.pos.articles.data.model.CreditPack
 import com.avoqado.pos.articles.data.model.CreditPackItem
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
+import com.avoqado.pos.articles.presentation.products.avisoDeImporte
 import com.avoqado.pos.articles.presentation.renglonesSiCambiaron
 import com.avoqado.pos.articles.presentation.selectorDisponible
 import com.avoqado.pos.articles.presentation.coupons.soloDigitosDeLimite
@@ -209,6 +210,14 @@ fun CreditPackFormSheet(
         onDismiss = onDismiss,
         primaryActionText = if (isEditing) "Guardar" else "Crear",
         onPrimaryAction = {
+            // hz:00e03653:D1: «1,250» viajaba como 0 y el SERVIDOR decía «debe ser mayor a 0», que no era la causa.
+            // La cantidad vacía se guardaba como 1: un paquete de 10 quedaba de 1.
+            val sinCantidad = items.firstOrNull { it.productId.isNotBlank() && !it.unlimited && (it.quantity.toIntOrNull() ?: 0) < 1 }
+            val aviso = avisoDeImporte("precio", price) ?: sinCantidad?.let { "Escribe la cantidad de «${it.nombre}»." }
+            if (aviso != null) {
+                saveError = aviso
+                return@AvoqadoFullScreenModal
+            }
             val handle: (Boolean) -> Unit = { ok ->
                 if (ok) onDismiss() else saveError = viewModel.errorMessage.value ?: "No se pudo guardar. Intenta de nuevo."
             }
@@ -340,7 +349,7 @@ fun CreditPackFormSheet(
                                 )
                             },
                             onQuantityChanged = { qty ->
-                                items[index] = items[index].copy(quantity = qty)
+                                items[index] = items[index].copy(quantity = soloDigitosDeLimite(qty, items[index].quantity))
                             },
                             onRemove = { items.removeAt(index) },
                         )
