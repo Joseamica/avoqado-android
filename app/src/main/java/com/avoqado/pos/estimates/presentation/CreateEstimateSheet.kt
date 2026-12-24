@@ -37,7 +37,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import com.avoqado.pos.articles.presentation.coupons.soloDigitosDeLimite
 import com.avoqado.pos.articles.presentation.products.avisoDeImporte
 import com.avoqado.pos.designsystem.components.AvoqadoFullScreenModal
 import com.avoqado.pos.designsystem.theme.AvoqadoAdaptiveSizeClass
@@ -84,7 +83,8 @@ fun CreateEstimateSheet(
             val nombre = item.productName.trim()
             when {
                 item.unitPrice.isBlank() -> "Escribe el precio de «$nombre». Si no se cobra, escribe 0."
-                (item.quantity.toIntOrNull() ?: 0) < 1 -> "Escribe la cantidad de «$nombre»."
+                item.quantity.isBlank() || item.quantity.toIntOrNull() == 0 -> "Escribe la cantidad de «$nombre»."
+                (item.quantity.toIntOrNull() ?: 0) < 1 -> "La cantidad de «$nombre» tiene que ser un número entero, sin puntos ni comas."
                 else -> avisoDeImporte("precio de «$nombre»", item.unitPrice)
             }
         } ?: sinNombre?.let { "Escribe el producto del renglón con precio ${it.unitPrice.trim()}, o elimínalo." }
@@ -229,7 +229,7 @@ fun CreateEstimateSheet(
                             ) {
                                 OutlinedTextField(
                                     value = item.quantity,
-                                    onValueChange = { items[index] = item.copy(quantity = soloDigitosDeLimite(it, item.quantity)) },
+                                    onValueChange = { items[index] = item.copy(quantity = it) },
                                     label = { Text("Cant.") },
                                     modifier = Modifier.weight(1f),
                                     singleLine = true,

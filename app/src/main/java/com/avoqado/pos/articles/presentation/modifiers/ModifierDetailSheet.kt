@@ -91,7 +91,8 @@ fun ModifierDetailSheet(
     val cantidadGuardada = modifier.quantityPerUnit?.toBigDecimal()?.toPlainString() ?: ""
     var quantityPerUnit by remember { mutableStateOf(cantidadGuardada) }
     // Con el nombre del SERVIDOR, que tiene más unidades que [MeasurementUnit]. Sin unidad propia, el extra descuenta en la del insumo.
-    val unidadGuardada = modifier.unit ?: modifier.rawMaterial?.unit
+    // En caja o bolsa el SERVIDOR cuenta «Unidad» como la caja entera: se enseña lo que de verdad descuenta.
+    val unidadGuardada = modifier.unit.takeUnless { it == "UNIT" && modifier.rawMaterial?.unit in SIN_PIEZA_SUELTA } ?: modifier.rawMaterial?.unit
     var unidad by remember { mutableStateOf(unidadGuardada) }
     var materialSearchQuery by remember { mutableStateOf("") }
     var saveError by remember { mutableStateOf<String?>(null) }
@@ -119,13 +120,14 @@ fun ModifierDetailSheet(
                 ?: avisoDeImporte("valor de «Cantidad por uso»", quantityPerUnit, ejemplo = "1.5")
                     .takeIf { trackInventory && selectedMaterial != null }
                 // hz:00e03653:D6: sin cantidad el extra queda ligado y nunca descuenta.
-                ?: selectedMaterial?.takeIf { trackInventory && (quantityPerUnit.toDoubleOrNull() ?: 0.0) <= 0.0 }
+                ?: selectedMaterial?.takeIf { trackInventory && tocaInventario && (quantityPerUnit.toDoubleOrNull() ?: 0.0) <= 0.0 }
                     ?.let { "Escribe la cantidad por uso de «${it.name}»: tiene que ser mayor a 0." }
                 // El SERVIDOR la guarda sin compararla y luego no descuenta nunca (una onza de un jarabe en ml).
                 ?: selectedMaterial?.takeIf { trackInventory && tocaInventario && unidad != null && unidad !in unidadesPara(it.unit) }
                     ?.let { "La unidad no sirve para «${it.name}»: elige otra de la lista." }
-                ?: "Toca en la lista el insumo que buscaste. Si el extra no lleva, apaga «Rastrear inventario»."
-                    .takeIf { trackInventory && insumo == null && materialSearchQuery.isNotBlank() }
+                // Quitar con la X el que tenía sí lo desliga.
+                ?: "Elige de la lista el insumo de este extra. Si no lleva, apaga «Rastrear inventario»."
+                    .takeIf { trackInventory && insumo == null && (modifier.rawMaterialId == null || materialSearchQuery.isNotBlank()) }
             if (aviso != null) {
                 saveError = aviso
                 return@AvoqadoFullScreenModal
@@ -493,7 +495,10 @@ private fun UnitDropdownSelector(
 
 private val PESO = listOf("KILOGRAM", "GRAM", "OUNCE", "POUND")
 private val VOLUMEN = listOf("LITER", "MILLILITER", "CUP", "TABLESPOON", "TEASPOON")
-private val POR_PIEZA = listOf("PIECE", "DOZEN", "BOX", "CASE", "BAG", "BOTTLE", "CAN", "JAR")
+private val POR_PIEZA = listOf("PIECE", "DOZEN", "CASE", "BOTTLE", "CAN", "JAR")
+
+/** El SERVIDOR no sabe cuántas piezas trae: 1 «Unidad» de estas descuenta la caja entera (`unitConversion.ts`). Sólo su propia unidad. */
+private val SIN_PIEZA_SUELTA = setOf("BOX", "BAG")
 
 /** Las que el SERVIDOR acepta al guardar un extra (`CreateModifierSchema`); con otra contesta 400. */
 private val UNIDADES_QUE_ACEPTA_UN_EXTRA = PESO + VOLUMEN + "UNIT"
