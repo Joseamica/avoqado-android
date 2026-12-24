@@ -30,6 +30,7 @@ import com.avoqado.pos.onlineorders.domain.PedidoPorCobrar
 import com.avoqado.pos.onlineorders.domain.PrecioDeRenglon
 import com.avoqado.pos.onlineorders.domain.ResultadoCancelarGuardado
 import com.avoqado.pos.onlineorders.domain.ResultadoYaLlego
+import com.avoqado.pos.onlineorders.domain.ResultadoYaLlegoPagado
 import com.avoqado.pos.onlineorders.domain.dijoQueNo
 import com.avoqado.pos.payment.data.model.PaymentItem
 import com.avoqado.pos.pos.data.model.CartItem
@@ -99,9 +100,10 @@ fun formatoPesos(centavos: Long): String = formatMoney(BigDecimal.valueOf(centav
 
 private val FORMATO_HORA = DateTimeFormatter.ofPattern("HH:mm")
 
-/** La hora en la zona del NEGOCIO, no la del reloj del aparato. */
-fun horaDelPedido(pedido: OnlineOrder): String = horaDelNegocio(pedido.createdAt)
+/** Cuándo se pidió, con su día si no fue hoy (hz:be9ff982:D1). [ahora]: la hora del SERVIDOR. */
+fun horaDelPedido(pedido: OnlineOrder, ahora: java.time.Instant): String = horaConDia(pedido.createdAt, ahora)
 
+/** La hora en la zona del NEGOCIO, no la del reloj del aparato. */
 fun horaDelNegocio(instante: java.time.Instant): String = VenueTimeZone.at(instante).format(FORMATO_HORA)
 
 /** Rappi 2b: «Venta $175 · Propina $20 · Rappi $10»; la propina y la parte de la plataforma salen sólo si no son 0. PURA. */
@@ -177,6 +179,10 @@ class OnlineOrdersViewModel internal constructor(
     private val recordarAutorizacionDeComanda: (orderId: String, persona: String, token: String) -> Unit = { _, _, _ -> },
     /** hz:a5bfc2b4:D1: «Preparar ya» se tocó en ESTA caja: si su comanda no sale, aquí se avisa (`ImpresionDePedidoEnLinea.adelantadoAqui`). */
     private val adelantadoAqui: (OnlineOrder) -> Unit = {},
+    /** hz:be9ff982:D1: lo mismo con «Ya llegó» de uno ya pagado, del que sólo se tiene su renglón (`ImpresionDePedidoEnLinea.llegoAqui`). */
+    private val llegoAqui: (GuardadoParaCaja) -> Unit = {},
+    /** hz:be9ff982:D1: el SERVIDOR contestó que sí llegó: su comanda debe salir ya (`ImpresionDePedidoEnLinea.quedoRegistrada`). */
+    private val quedoRegistrada: (orderId: String) -> Unit = {},
     /** hz:a5bfc2b4:D1: el SERVIDOR contestó que no: ya no se cuenta como adelantado aquí (`ImpresionDePedidoEnLinea.noSeAdelanto`). */
     private val noSeAdelanto: (orderId: String) -> Unit = {},
 ) : ViewModel() {
@@ -238,6 +244,8 @@ class OnlineOrdersViewModel internal constructor(
         generacion = { secureStorage.generacion },
         recordarAutorizacionDeComanda = impresion::recordarAutorizacionDeComanda,
         adelantadoAqui = impresion::adelantadoAqui,
+        llegoAqui = impresion::llegoAqui,
+        quedoRegistrada = impresion::quedoRegistrada,
         noSeAdelanto = impresion::noSeAdelanto,
     )
 
@@ -439,10 +447,14 @@ class OnlineOrdersViewModel internal constructor(
 
     /** Un `SinPermiso` del SERVIDOR esconde el botón aunque el rol del aparato diga otra cosa; vuelve al abrir otra vez la pantalla. */
     private var negadoYaLlego = false
+    private var negadoYaLlegoPagado = false
     private var negadoCancelar = false
 
     /** «Ya llegó» = `orders:update` y `payments:create` (como «Cobrar» de un folio). */
     val puedeYaLlego: Boolean get() = permisoActualizar() && permisoCobrar() && !negadoYaLlego
+
+    /** hz:be9ff982:D1: el de uno ya pagado en línea no cobra nada: sólo `orders:update`. */
+    val puedeYaLlegoPagado: Boolean get() = permisoActualizar() && !negadoYaLlegoPagado
 
     /** «Cancelar pedido» = `orders:cancel-unpaid`. */
     val puedeCancelarGuardado: Boolean get() = permisoCancelar() && !negadoCancelar
@@ -450,6 +462,7 @@ class OnlineOrdersViewModel internal constructor(
     /** Permisos 4e-1: «Ya llegó» y «Cancelar pedido» también se ven con el PIN de gerente prendido (lo pide al tocar). */
     val muestraYaLlego: Boolean get() = puedeYaLlego || pinPrendido()
     val muestraCancelarGuardado: Boolean get() = puedeCancelarGuardado || pinPrendido()
+    val muestraYaLlegoPagado: Boolean get() = puedeYaLlegoPagado || pinPrendido()
 
     // MARK: - Permisos 4e-1 (hz:1c2e2347:D7): el PIN del gerente atado al pedido (portado de la TPV, `PorPagarViewModel`, Permisos 4d-2)
 
@@ -533,7 +546,7 @@ class OnlineOrdersViewModel internal constructor(
     /** «Cambió desde la noche: ahora $90.00…»: espera «Cobrar $90.00» o «No cobrar». Nunca se cobra sin que la caja lo confirme. */
     val cambioDeTotal: StateFlow<CambioPendiente?> = _cambioDeTotal.asStateFlow()
 
-    private fun claveDe(g: GuardadoParaCaja) = "guardado:${g.guardadoId}"
+    private fun claveDe(g: GuardadoParaCaja) = "guardado:${g.clave}"
 
     /**
      * Toda salida de «Ya llegó» que no sabe cómo quedó (sin respuesta, la cuenta nació pero no se pudo leer, el cobro no abrió, el
@@ -545,7 +558,11 @@ class OnlineOrdersViewModel internal constructor(
         _aviso.value = if (muestraYaLlego) TextosPedidosEnLinea.NO_SE_PUDO_CONFIRMAR_LLEGADA else TextosPedidosEnLinea.SIN_PERMISO_YA_LLEGO
     }
 
-    /** Tras «Ya llegó» o cancelar: la página 1 y, si hay búsqueda, otra vez el SERVIDOR (un guardado hallado sólo así no se queda vivo). */
+    /**
+     * Tras «Ya llegó» o cancelar: la página 1 y, si hay búsqueda, otra vez el SERVIDOR (un guardado hallado sólo así no se queda vivo).
+     * hz:be9ff982:D1: sin saber cómo quedó, se relee ya con la llave suelta: el aviso pide otro toque, y con el SERVIDOR colgado la relectura tampoco
+     * termina. Con cualquier otra respuesta se relee antes de soltarla: el botón no vuelve en uno que ya llegó.
+     */
     private suspend fun releerAlLlegar() {
         mutex.withLock { refrescarPorPagar(comoBandeja = false) }
     }
@@ -553,10 +570,12 @@ class OnlineOrdersViewModel internal constructor(
     /**
      * «Ya llegó» de la tarjeta: sin cuerpo. Si el total cambió, el SERVIDOR contesta `CAMBIO_DE_TOTAL` y la caja confirma. Permisos 4e-1:
      * la única excepción es un «Cobrar $X» con PIN que se quedó sin respuesta ([totalesConfirmados]): se vuelve a enseñar ese diálogo.
+     * hz:be9ff982:D1: uno ya pagado en línea va por [mandarYaLlegoPagado], que no sabe cobrar.
      */
     fun yaLlego(g: GuardadoParaCaja) {
+        g.orderId?.let { return mandarYaLlegoPagado(g, it) }
         // Permisos 4e-1: su «Cobrar $X» con PIN se quedó sin respuesta: ESE diálogo otra vez (lo que la caja ve es lo que se manda).
-        totalesConfirmados[g.guardadoId]?.takeIf { it.persona == persona() }?.let {
+        totalesConfirmados[g.guardadoId ?: return]?.takeIf { it.persona == persona() }?.let {
             _cambioDeTotal.value = CambioPendiente(g, it.cambio)
             return
         }
@@ -584,9 +603,10 @@ class OnlineOrdersViewModel internal constructor(
 
     fun noCobrarElTotalNuevo() {
         _cambioDeTotal.value?.let {
-            totalesConfirmados.remove(it.guardado.guardadoId)
+            val id = it.guardado.guardadoId ?: return@let
+            totalesConfirmados.remove(id)
             // Permisos 4e-1 (hz:1c2e2347:D7): «No cobrar» olvida también el PIN atado a ESE total (la llave que arma `mandarYaLlego`) (Codex código r1 #2).
-            runCatching { LlavesDeAutorizacion.deYaLlego(it.guardado.guardadoId, it.cambio.ahora, it.cambio.quitar) }.getOrNull()?.let { llave -> pines.remove(llave) }
+            runCatching { LlavesDeAutorizacion.deYaLlego(id, it.cambio.ahora, it.cambio.quitar) }.getOrNull()?.let { llave -> pines.remove(llave) }
         }
         _cambioDeTotal.value = null
     }
@@ -597,11 +617,13 @@ class OnlineOrdersViewModel internal constructor(
      * `true` = el toque se atiende (con el PIN de un gerente, la petición sale cuando lo autoriza).
      */
     private fun mandarYaLlego(g: GuardadoParaCaja, cambio: ResultadoYaLlego.CambioDeTotal?): Boolean {
-        val clave = llaveDeYaLlego(g.guardadoId)
+        val id = g.guardadoId ?: return false
+        val clave = llaveDeYaLlego(id)
         if (!muestraYaLlego || _sinConexion.value || hayYaLlegoEnCurso(_ocupados.value) || claveDe(g) in _ocupados.value) return false
         _ocupados.value = _ocupados.value + clave
         viewModelScope.launch {
             var entregada = false
+            var sinSaber = false
             try {
                 val totalAceptado = cambio?.ahora
                 val quitar = cambio?.quitar
@@ -611,7 +633,7 @@ class OnlineOrdersViewModel internal constructor(
                 var token: String? = null
                 val r = try {
                     // Permisos 4e-1: la llave dentro del mismo try: un total ilegible (no se puede atar el PIN) es «sin respuesta».
-                    val deEste = LlavesDeAutorizacion.deYaLlego(g.guardadoId, totalAceptado, quitar)
+                    val deEste = LlavesDeAutorizacion.deYaLlego(id, totalAceptado, quitar)
                     llave = deEste
                     // Sin `orders:update` o `payments:create`: un PIN pedido por el primero que falta sirve para los dos.
                     val permiso = if (!permisoActualizar() || negadoYaLlego) PERMISO_ACTUALIZAR else PERMISO_COBRAR
@@ -619,8 +641,8 @@ class OnlineOrdersViewModel internal constructor(
                     if (envio == Envio.NoMandar) return@launch
                     token = envio.token
                     // Ya sale: el diálogo de cambio de total de ESTE guardado ya no aplica (si vuelve a cambiar, vuelve).
-                    _cambioDeTotal.value = _cambioDeTotal.value?.takeIf { it.guardado.guardadoId != g.guardadoId }
-                    repositorio.yaLlego(g.guardadoId, totalAceptado, quitar, token, sello.takeIf { token != null })
+                    _cambioDeTotal.value = _cambioDeTotal.value?.takeIf { it.guardado.guardadoId != id }
+                    repositorio.yaLlego(id, totalAceptado, quitar, token, sello.takeIf { token != null })
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -635,17 +657,18 @@ class OnlineOrdersViewModel internal constructor(
                 // Sin respuesta, el PIN se queda para el siguiente toque; cualquier otra respuesta es definitiva y lo olvida.
                 // Permisos 4e-1 (hz:1c2e2347:D7): `Desconocido` se trata EXACTAMENTE como `SinRespuesta`: conserva el PIN y también el total confirmado,
                 // para que el siguiente «Ya llegó» reabra ESE diálogo y reuse el token (Codex código r2 #2).
-                val sinSaber = r == ResultadoYaLlego.SinRespuesta || r == ResultadoYaLlego.Desconocido
+                sinSaber = r == ResultadoYaLlego.SinRespuesta || r == ResultadoYaLlego.Desconocido
                 if (!sinSaber) llave?.let { pines.remove(it) }
                 if (sinSaber && cambio != null && token != null) {
-                    totalesConfirmados[g.guardadoId] = TotalConfirmado(persona(), cambio)
+                    totalesConfirmados[id] = TotalConfirmado(persona(), cambio)
                 } else if (!sinSaber) {
-                    totalesConfirmados.remove(g.guardadoId)
+                    totalesConfirmados.remove(id)
                 }
                 entregada = atenderYaLlego(g, r, clave, conPin = token != null)
             } finally {
                 if (!entregada) _ocupados.value = _ocupados.value - clave
             }
+            if (sinSaber) releerAlLlegar()
         }
         return true
     }
@@ -716,28 +739,80 @@ class OnlineOrdersViewModel internal constructor(
             else -> {
                 if (r == ResultadoYaLlego.SinPermiso) negadoYaLlego = true
                 if (r == ResultadoYaLlego.SinRespuesta) avisarLlegadaSinConfirmar() else _aviso.value = textoDeDesenlace(r, g.folio, horaDelServidor())
-                releerAlLlegar()
+                if (r != ResultadoYaLlego.SinRespuesta && r != ResultadoYaLlego.Desconocido) releerAlLlegar()
                 return false
             }
         }
     }
 
+    /**
+     * hz:be9ff982:D1: «Ya llegó» de uno ya pagado en línea: sólo lo manda a prepararse. Su respuesta no tiene un caso «cobrar»
+     * ([ResultadoYaLlegoPagado]) y aquí nada abre el cobro. Nunca se encola. Ocupa sólo su renglón: los demás y el «Cobrar» de los folios siguen.
+     */
+    private fun mandarYaLlegoPagado(g: GuardadoParaCaja, orderId: String) {
+        val clave = claveDe(g)
+        if (!muestraYaLlegoPagado || _sinConexion.value || hayYaLlegoEnCurso(_ocupados.value) || clave in _ocupados.value) return
+        _ocupados.value = _ocupados.value + clave
+        viewModelScope.launch {
+            var sinSaber = false
+            try {
+                val sello = generacion()
+                val llave = LlavesDeAutorizacion.deFolio(AccionDeFolio.YA_LLEGO, orderId)
+                val envio = autorizar(llave, PERMISO_ACTUALIZAR, puedeYaLlegoPagado, TextosPedidosEnLinea.motivoDeAccion(AccionDeFolio.YA_LLEGO, g.folio))
+                if (envio == Envio.NoMandar) return@launch
+                val token = envio.token
+                // Como «Preparar ya»: se apunta ANTES de mandarlo (la respuesta se puede perder). Si su comanda no sale, esta caja lo dice.
+                llegoAqui(g)
+                val r = try {
+                    repositorio.yaLlegoPagado(orderId, token, sello.takeIf { token != null })
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    ResultadoYaLlegoPagado.SinRespuesta
+                }
+                // Sin saber cómo quedó, pudo haber entrado. Un «no» a la persona tampoco dice nada del pedido: el toque de antes, sin respuesta, pudo
+                // entrar. Cualquier otra respuesta que no lo mandó a preparar lo desapunta.
+                sinSaber = r == ResultadoYaLlegoPagado.SinRespuesta || r == ResultadoYaLlegoPagado.Desconocido
+                val noALaPersona = r == ResultadoYaLlegoPagado.SinPermiso || r is ResultadoYaLlegoPagado.NoSirveElPin
+                if (r == ResultadoYaLlegoPagado.Entregar) quedoRegistrada(orderId) else if (!sinSaber && !noALaPersona) noSeAdelanto(orderId)
+                // Permisos 4e-1: entró o salió alguien con la petición en camino: su respuesta no se pinta y sus PIN se tiran.
+                if (token != null && generacion() != sello) {
+                    olvidarPines()
+                    releerAlLlegar()
+                    return@launch
+                }
+                // Sin saber cómo quedó, o con el banco todavía confirmando, el siguiente toque reusa el PIN; lo demás es definitivo y lo olvida.
+                if (!sinSaber && r != ResultadoYaLlegoPagado.ConfirmandoPago) pines.remove(llave)
+                if (r == ResultadoYaLlegoPagado.SinPermiso) negadoYaLlegoPagado = true
+                _aviso.value = textoDelPagado(r, g.folio, conPin = pinPrendido())
+                // El vigilante es el que saca su comanda: que no espere al siguiente compás.
+                sondearFoliosDelVigilante()
+                if (!sinSaber) releerAlLlegar()
+            } finally {
+                _ocupados.value = _ocupados.value - clave
+            }
+            if (sinSaber) releerAlLlegar()
+        }
+    }
+
     /** «Cancelar pedido» (sin dinero: el guardado no tiene cuenta). Sólo el SERVIDOR sabe si la clienta ya había llegado. */
     fun cancelarGuardado(g: GuardadoParaCaja) {
+        val id = g.guardadoId ?: return
         val clave = claveDe(g)
         if (!muestraCancelarGuardado || _sinConexion.value || clave in _ocupados.value || hayYaLlegoEnCurso(_ocupados.value)) return
         _ocupados.value = _ocupados.value + clave
         viewModelScope.launch {
             var yaLlegoACaja = false
+            var sinSaber = false
             try {
                 // Permisos 4e-1: sin `orders:cancel-unpaid`, el PIN de un gerente atado a ESTE guardado.
                 val sello = generacion()
-                val llave = LlavesDeAutorizacion.deGuardado(g.guardadoId)
+                val llave = LlavesDeAutorizacion.deGuardado(id)
                 val envio = autorizar(llave, PERMISO_CANCELAR, puedeCancelarGuardado, TextosPedidosEnLinea.motivoDeCancelarPedido(g.folio))
                 if (envio == Envio.NoMandar) return@launch
                 val token = envio.token
                 val r = try {
-                    repositorio.cancelarGuardado(g.guardadoId, token, sello.takeIf { token != null })
+                    repositorio.cancelarGuardado(id, token, sello.takeIf { token != null })
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -748,13 +823,15 @@ class OnlineOrdersViewModel internal constructor(
                     releerAlLlegar()
                     return@launch
                 }
-                if (r != ResultadoCancelarGuardado.SIN_RESPUESTA) pines.remove(llave)
+                sinSaber = r == ResultadoCancelarGuardado.SIN_RESPUESTA
+                if (!sinSaber) pines.remove(llave)
                 // Con permisos de cobro se sigue tras soltar la llave: «Ya llegó» usa la misma.
                 yaLlegoACaja = r == ResultadoCancelarGuardado.YA_LLEGO && puedeYaLlego
                 if (!yaLlegoACaja) atenderCancelar(r, g)
             } finally {
                 _ocupados.value = _ocupados.value - clave
             }
+            if (sinSaber) releerAlLlegar()
             // Ya había llegado a caja: el «Ya llegó» del MISMO guardado (sin cuerpo) dice dónde quedó (sigue su fila). Si no sale (se fue
             // la red), el aviso de sin confirmar, como un «Ya llegó» sin respuesta.
             if (yaLlegoACaja && !mandarYaLlego(g, cambio = null)) avisarLlegadaSinConfirmar()
@@ -774,7 +851,7 @@ class OnlineOrdersViewModel internal constructor(
             ResultadoCancelarGuardado.NO_SIRVE_EL_PIN -> TextosPedidosEnLinea.PIN_YA_NO_SIRVE
             else -> TextosPedidosEnLinea.NO_SE_PUDO_CANCELAR
         }
-        releerAlLlegar()
+        if (r != ResultadoCancelarGuardado.SIN_RESPUESTA) releerAlLlegar()
     }
 
     private val _cobradosEnElAparato = MutableStateFlow<Map<String, Long>>(emptyMap())
@@ -838,6 +915,7 @@ class OnlineOrdersViewModel internal constructor(
     suspend fun descubrirPorPagar() {
         // Al volver a abrir la pantalla, el SERVIDOR vuelve a decidir si este puesto puede «Ya llegó» y «Cancelar pedido».
         negadoYaLlego = false
+        negadoYaLlegoPagado = false
         negadoCancelar = false
         if (_porPagar.value == null) {
             val guardada = try {
@@ -1088,9 +1166,11 @@ class OnlineOrdersViewModel internal constructor(
     private fun conservarLoQueSeVeia(nueva: ListaPorPagar, previa: ListaPorPagar?, seccion: String): ListaPorPagar {
         if (previa == null || !previa.disponible) return nueva
         if (seccion == SECCION_AL_LLEGAR) {
-            val guardados = nueva.alLlegar.map { it.guardadoId }.toSet()
+            val guardados = nueva.alLlegar.map { it.clave }.toSet()
+            // hz:be9ff982:D1: el pagado que mientras tanto llegó ya viene en «Por entregar»: no se queda también aquí.
+            val llegaron = nueva.porEntregar.map { it.orderId }.toSet()
             return nueva.copy(
-                alLlegar = nueva.alLlegar + previa.alLlegar.filter { it.guardadoId !in guardados },
+                alLlegar = nueva.alLlegar + previa.alLlegar.filter { it.clave !in guardados && it.orderId !in llegaron },
                 nextCursors = nueva.nextCursors.copy(alLlegar = previa.nextCursors.alLlegar),
             )
         }
@@ -1126,9 +1206,9 @@ class OnlineOrdersViewModel internal constructor(
             )
         }
 
-    /** Una página más de guardados: sin repetir `guardadoId`, con el cursor y los conteos de esa página. */
+    /** Una página más de guardados: sin repetir renglón (`clave`), con el cursor y los conteos de esa página. */
     private fun sumarGuardados(actual: ListaPorPagar, pagina: ListaPorPagar) = actual.copy(
-        alLlegar = (actual.alLlegar + pagina.alLlegar).distinctBy { it.guardadoId },
+        alLlegar = (actual.alLlegar + pagina.alLlegar).distinctBy { it.clave },
         nextCursors = actual.nextCursors.copy(alLlegar = pagina.nextCursors.alLlegar),
         counts = actual.counts.copy(alLlegar = pagina.counts.alLlegar, alLlegarCoincidencias = pagina.counts.alLlegarCoincidencias),
     )

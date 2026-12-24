@@ -5,6 +5,7 @@ import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
 import com.avoqado.pos.core.data.network.cancelarPorAbandono
+import com.avoqado.pos.core.data.network.conPagadosAlLlegar
 import com.avoqado.pos.loyalty.data.SaleStampOutcome
 import com.avoqado.pos.payment.data.model.CreateOrderRequest
 import com.avoqado.pos.payment.data.model.CreateOrderResponse
@@ -2046,6 +2047,7 @@ class OrderRepository @Inject constructor(
                 .url("$baseUrl/mobile/venues/$venueId/orders/$orderId")
                 .header("Authorization", "Bearer $token")
                 .header(ForbiddenInterceptor.BACKGROUND_HEADER, "1")
+                .conPagadosAlLlegar()
                 .get()
                 .build()
             // Asíncrona y cancelable (Codex fase 1 r3): al vencerse el presupuesto del cobro se suelta YA, aunque el DNS del

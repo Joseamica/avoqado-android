@@ -8,6 +8,10 @@
   (cobros, movimientos de caja y lo pendiente de subir). Lo guardado de la mesa también: una ronda ya mandada a cocina no vuelve a salir «Sin
   mandar» tras el corte, así que no se manda dos veces. Cerrar la app o reiniciar normal nunca perdió nada. iOS: ficha en
   `docs/proyectos/ios-por-hacer.md`.
+- **En Gratis y Pro, «Inventario › Traslados» ya sólo enseña el aviso del plan (ANDROID y WINDOWS, hz:1e91f553:D5).** Encima se abría «No se
+  pudo completar» con un texto en inglés. Sin el plan, la pantalla ya no pide la lista al SERVIDOR; con el plan sigue igual.
+- **Reembolso por importe: «1,500» ya son mil quinientos pesos (ANDROID y WINDOWS, hz:bbceb700:D14).** Con la coma de miles se leía $1.50: el botón lo
+  decía, pero quien tocaba sin leerlo devolvía de menos. «12,50» sigue siendo $12.50. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Ventas: el producto que la app de reparto retiró y el que se regaló ya se distinguen (ANDROID y WINDOWS, hz:14c40593:D19, D21).** Lo retirado de
   un pedido de app sale tachado con «Retirado por la app», también en el ticket reimpreso. Lo regalado en Mostrador, en la terminal o dentro de un
   combo dice «Cortesía», como lo de Mesas; una venta en $0 por puntos o por un descuento del 100 % ya no lo dice. Los importes no cambian. Necesita
@@ -40,10 +44,18 @@
   folio o nombre» de Por pagar, cambiar o quitar un premio mientras decía «Calculando el premio…» o salir de tarjetas de regalo a media consulta,
   la app cancelaba lo que ya no necesitaba y lo tomaba como que el servidor no contestaba: salía «Sin conexión» un momento y las pantallas pedían
   todo otra vez. No movía dinero. Si de verdad nadie contesta, el aviso sale al momento, como antes. iOS: no aplica (ya distingue las dos cosas).
+- **La lista de una clase ya dice quién llegó, a qué hora y con qué entró (ANDROID y WINDOWS, hz:2d212ea6:D7).** Antes sólo traía nombre y teléfono. Ahora
+  cada persona lleva su estado, su hora de llegada y «8 clases», «Wellhub», «Clase pagada», «Sin pago registrado»…, con las palabras del panel. Las
+  «Completada» ya salen en la lista y cuentan arriba: una clase terminada decía «0/40». El calendario las cuenta igual (hz:2d212ea6:D4). Sin internet dice de qué hora es la lista, y al volver se pide
+  sola. Necesita el SERVIDOR con hz:99e19f75:D14; con uno anterior se ve como antes. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Mesas: al dividir la cuenta, el porcentaje de propina de cada persona sale de lo que ella paga (ANDROID y WINDOWS, hz:2ff61ccf:D3).** En una
   mesa de $115 en «Partes iguales» entre 2, a la segunda persona el 10 % le salía $11.50, el de toda la mesa; ahora son $5.75, y la hoja dice
   «Porcentajes sobre $57.50». Una sola persona que paga en dos formas sigue viendo el de toda la cuenta. iOS: ficha en
   `docs/proyectos/ios-por-hacer.md`.
+- **«Crear cliente» al hacer una cita ya no se cierra a medio guardar (ANDROID y WINDOWS, hz:94a235df:D13).** La ✕, tocar fuera o «Atrás» cerraban
+  la ventana mientras guardaba: el cliente se creaba igual y, si fallaba, el motivo no se veía. Mientras guarda ya no se cierra; al terminar se
+  cierra como siempre con el cliente elegido, y si falla el motivo sale junto a «Crear» (en una tableta acostada quedaba fuera de la ventana).
+  iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **«Crear cliente» en una venta ya cobrada ya no se cierra a medio guardar (ANDROID y WINDOWS, hz:94a235df:D11).** En el detalle, el reembolso y
   el cambio, arrastrar la hoja hacia abajo o tocar fuera la cerraba: el cliente se creaba y no quedaba en la venta. Mientras guarda ya no se cierra;
   al terminar se cierra como siempre, y si falla se ve el motivo. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
@@ -349,6 +361,19 @@
   ve «Sucursal: …» bajo «Vendiendo». Con un SERVIDOR anterior entra como hoy. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 
 ### Added
+- **Los pedidos en línea ya pagados con tarjeta que se preparan al llegar se ven y se entregan sin cobrarlos otra vez (ANDROID y WINDOWS,
+  hz:be9ff982:D1).** En «Se prepara al llegar» salen con su monto y «Pagado» (o «Confirmando el pago» mientras el banco contesta). Al tocar «Ya
+  llegó» dice «Folio W4K7 · Ya está pagado: entrégalo», el pedido pasa a «Por entregar» y su comanda sale; si no sale, esa caja lo avisa,
+  también si se corta el internet justo después del toque. Nunca abre el cobro ni ofrece «Cancelar pedido». Lo puede tocar quien actualiza pedidos aunque no cobre. Uno que venció dice que lo resuelve el dueño desde
+  el panel. En «Cuentas», la de uno que todavía no llega no ofrece «Reimprimir comanda», tampoco sin red; el ticket de la venta sí. Necesita el
+  SERVIDOR nuevo; con el viejo todo queda igual. Y un pedido que no se pidió hoy dice su día junto a la hora («21 dic, 22:40»), igual que «Vale hasta
+  el 21 dic a las 14:00». «Ya llegó» y, en «Por entregar», «Listo» y «Entregado» contestan tras medio segundo sin toques desde que aparecen o
+  se mueven: repetir el toque de «Ya llegó» ya no marca un pedido como listo ni manda a cocina el de otra persona. Y
+  si no se pudo confirmar, el botón vuelve en cuanto sale el aviso que pide tocarlo otra vez. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Repetir el toque en un pedido en línea ya no marca el de otro cliente (ANDROID y WINDOWS, hz:24d26862:D4).** Dos toques seguidos en «Listo» o
+  «Entregado» marcaban también el pedido que subía a ese lugar, y «Entregado» no se deshace; el segundo toque de «Ya llegó» también podía caer en uno
+  de ellos. Ahora «Listo», «Cobrar», «Reimprimir» y «Entregado» contestan tras medio segundo sin toques desde que aparecen o se mueven. Los botones se
+  ven igual. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **El gerente ve en el panel que una impresora de cocina no imprime (ANDROID y WINDOWS, tarjeta hz:ffa5d034:D3).** Cuando una comanda no
   sale, la caja le manda al SERVIDOR la lista de lo que falta y el panel dice «Cocina · no imprime desde las 2:32 p.m.: faltan 2
   comandas», aunque la segunda sea de la misma cuenta. Se quita solo cuando salen o alguien toca «Ya la canté». En la caja no cambia nada.

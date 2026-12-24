@@ -1,5 +1,6 @@
 package com.avoqado.pos.onlineorders
 
+import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsEnabled
@@ -12,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.dp
 import com.avoqado.pos.onlineorders.data.OnlineOrdersRepository
 import com.avoqado.pos.onlineorders.domain.ConteosPorPagar
 import com.avoqado.pos.onlineorders.domain.CursoresPorPagar
@@ -26,7 +28,9 @@ import com.avoqado.pos.onlineorders.presentation.DialogoDeCambioDeTotal
 import com.avoqado.pos.onlineorders.presentation.GuardadoCard
 import com.avoqado.pos.onlineorders.presentation.OnlineOrdersScreen
 import com.avoqado.pos.onlineorders.presentation.OnlineOrdersViewModel
+import com.avoqado.pos.onlineorders.presentation.seccionAlLlegar
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.mockk
 import java.time.Instant
 import org.junit.Assert.assertEquals
@@ -62,7 +66,7 @@ class SeccionAlLlegarPantallaTest {
         tienePlan: Boolean = true,
         vigilanteVio: Boolean = true,
         repo: OnlineOrdersRepository = mockk(),
-        leer: () -> ListaPorPagar = { lista },
+        leer: suspend () -> ListaPorPagar = { lista },
     ): OnlineOrdersViewModel {
         coEvery { repo.inbox(any(), any(), any()) } returns Result.success(
             Inbox(Instant.parse("2026-12-05T10:00:00Z"), 0, 0, 0, emptyList(), false, false, null),
@@ -235,7 +239,29 @@ class SeccionAlLlegarPantallaTest {
         tarjeta(guardado("g1", "W4K7"), onYaLlego = { toques++ })
         rule.onNodeWithText("2 × Café").assertExists()
         rule.onNodeWithText("Producto ya no disponible", substring = true).assertExists()
-        rule.onNodeWithText("Ya llegó").assertIsEnabled().performClick()
+        rule.onNodeWithText("Ya llegó").assertIsEnabled()
+        rule.mainClock.advanceTimeBy(600) // «Ya llegó» contesta medio segundo después de verse
+        rule.onNodeWithText("Ya llegó").performClick()
+        assertEquals(1, toques)
+    }
+
+    /** Termina el «Ya llegó» de otro y el botón se vuelve a habilitar: el dedo que venía repitiendo el toque no cuenta. */
+    @Test
+    fun `P1 Ya llego contesta medio segundo despues de volver a habilitarse`() {
+        var otroEnCurso by androidx.compose.runtime.mutableStateOf(true)
+        var toques = 0
+        rule.setContent {
+            GuardadoCard(guardado("g1", "W4K7"), puedeYaLlego = true, puedeCancelar = true, sinConexion = false, ocupado = false,
+                onYaLlego = { toques++ }, onCancelar = {}, otroEnCurso = otroEnCurso)
+        }
+        rule.onNodeWithTag("ya-llego-g1").assertIsNotEnabled()
+        rule.mainClock.advanceTimeBy(600)
+        otroEnCurso = false
+        rule.waitForIdle()
+        rule.onNodeWithTag("ya-llego-g1").assertIsEnabled().performClick()
+        assertEquals(0, toques)
+        rule.mainClock.advanceTimeBy(600)
+        rule.onNodeWithTag("ya-llego-g1").performClick()
         assertEquals(1, toques)
     }
 
@@ -283,5 +309,162 @@ class SeccionAlLlegarPantallaTest {
         sinRed = true
         rule.waitForIdle()
         rule.onNodeWithTag("cambio-de-total-cobrar").assertIsNotEnabled()
+    }
+
+    // MARK: - hz:be9ff982:D1: los ya pagados en línea
+
+    private fun pagado(orderId: String = "o1", folio: String = "W4K7", pagado: Boolean = true, desenlace: DesenlaceDeGuardado? = null) =
+        guardado("x", folio, desenlace = desenlace).copy(guardadoId = null, orderId = orderId, pagado = pagado)
+
+    private val vencio = "Venció: el dueño lo devuelve o lo marca entregado desde el panel. No lo cobres."
+
+    private fun sinBotones() {
+        rule.onNodeWithText("Ya llegó").assertDoesNotExist()
+        rule.onNodeWithText("Cancelar pedido").assertDoesNotExist()
+        rule.onNodeWithText("Cobrar", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun `P1 un pagado dice Pagado con su monto y solo ofrece Ya llego`() {
+        var toques = 0
+        tarjeta(pagado(), onYaLlego = { toques++ })
+        rule.onNodeWithText("Pagado").assertExists()
+        rule.onNodeWithText("\$84.00").assertExists()
+        rule.onNodeWithText("Cancelar pedido").assertDoesNotExist()
+        rule.onNodeWithText("Cobrar", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("Ya llegó").assertIsEnabled()
+        rule.mainClock.advanceTimeBy(600) // «Ya llegó» contesta medio segundo después de verse
+        rule.onNodeWithText("Ya llegó").performClick()
+        assertEquals(1, toques)
+    }
+
+    /** Con el SERVIDOR colgado la relectura no termina: el botón que el aviso pide tocar ya sirve. */
+    @Test
+    fun `P1 un pagado sin respuesta deja Ya llego habilitado con su aviso a la vista aunque la lista siga leyendose`() {
+        val repo = mockk<OnlineOrdersRepository>()
+        coEvery { repo.yaLlegoPagado("o1", any(), any()) } returns com.avoqado.pos.onlineorders.domain.ResultadoYaLlegoPagado.SinRespuesta
+        var colgada: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+        val l = lista(pagado())
+        val vm = armar(l, repo = repo, leer = { colgada?.await(); l })
+        rule.setContent { OnlineOrdersScreen(onDismiss = {}, viewModel = vm) }
+        rule.waitForIdle()
+        colgada = kotlinx.coroutines.CompletableDeferred()
+
+        rule.runOnIdle { vm.yaLlego(pagado()) }
+        rule.waitForIdle()
+        rule.onNodeWithText("No se pudo confirmar si ya llegó: vuelve a tocar «Ya llegó»", substring = true).assertExists()
+        rule.onNodeWithTag("ya-llego-o1").assertIsEnabled().assertTextEquals("Ya llegó")
+        rule.runOnIdle { vm.yaLlego(pagado()) }
+        rule.waitForIdle()
+        coVerify(exactly = 2) { repo.yaLlegoPagado("o1", any(), any()) }
+    }
+
+    @Test
+    fun `P1 con cuenta y sin pago confirmado dice Confirmando el pago y se puede volver a tocar`() {
+        tarjeta(pagado(pagado = false))
+        rule.onNodeWithText("Confirmando el pago").assertExists()
+        rule.onNodeWithText("Pagado").assertDoesNotExist()
+        rule.onNodeWithText("Cancelar pedido").assertDoesNotExist()
+        rule.onNodeWithText("Cobrar", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("Vale hasta", substring = true).assertExists()
+        rule.onNodeWithText("Ya llegó").assertIsEnabled()
+    }
+
+    @Test
+    fun `P1 un pagado vencido dice que lo resuelve el dueño y no trae botones`() {
+        tarjeta(pagado(desenlace = DesenlaceDeGuardado.VENCIDO))
+        rule.onNodeWithText("Pagado").assertExists()
+        rule.onNodeWithText(vencio).assertExists()
+        rule.onNodeWithText("Venció").assertDoesNotExist()
+        sinBotones()
+    }
+
+    @Test
+    fun `P1 uno vencido que el banco todavia confirma solo dice Confirmando el pago`() {
+        tarjeta(pagado(pagado = false, desenlace = DesenlaceDeGuardado.VENCIDO))
+        rule.onNodeWithText("Confirmando el pago").assertExists()
+        rule.onNodeWithText("Venció", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("Vale hasta", substring = true).assertDoesNotExist()
+        sinBotones()
+    }
+
+    @Test
+    fun `P1 un pagado cancelado solo dice Cancelado`() {
+        tarjeta(pagado(desenlace = DesenlaceDeGuardado.CANCELADO))
+        rule.onNodeWithText("Cancelado").assertExists()
+        rule.onNodeWithText("Pagado").assertDoesNotExist()
+        sinBotones()
+    }
+
+    @Test
+    fun `P1 sin red el pagado se ve y su boton lo dice`() {
+        tarjeta(pagado(), sinConexion = true)
+        rule.onNodeWithText("Pagado").assertExists()
+        rule.onNodeWithText("Necesita conexión").assertIsNotEnabled()
+    }
+
+    /** La sección entera, alta de sobra para que Robolectric componga todas sus tarjetas. */
+    private fun seccion(vararg g: GuardadoParaCaja, ocupados: Set<String> = emptySet(), puedeYaLlego: Boolean = true) {
+        rule.setContent {
+            androidx.compose.foundation.lazy.LazyColumn(androidx.compose.ui.Modifier.requiredHeight(4000.dp)) {
+                seccionAlLlegar(
+                    guardados = g.toList(), numero = g.size, guardadoHaceMin = null, hayMas = false, totalDelServidor = g.size, sinConexion = false,
+                    cargandoMas = false, ocupados = ocupados, puedeYaLlego = puedeYaLlego, puedeYaLlegoPagado = true, puedeCancelar = true,
+                    onYaLlego = {}, onCancelar = {}, ahoraDelServidor = Instant.parse("2026-12-05T10:00:00Z"),
+                ) {}
+            }
+        }
+    }
+
+    @Test
+    fun `P1 un guardado y dos pagados con el mismo folio salen los tres, con la nota que no manda cobrar`() {
+        seccion(guardado("g1", "W4K7"), pagado("o1"), pagado("o2"))
+        rule.onAllNodesWithText("Ya llegó").assertCountEquals(3)
+        rule.onAllNodesWithText("Pagado").assertCountEquals(2)
+        rule.onAllNodesWithText("Cancelar pedido").assertCountEquals(1)
+        rule.onNodeWithText("Los pidieron antes de que abrieras caja. No van a cocina hasta que la clienta llegue.").assertExists()
+    }
+
+    @Test
+    fun `P1 sin permiso de cobrar el pagado conserva su Ya llego y el guardado no`() {
+        seccion(guardado("g1", "W4K7"), pagado("o1"), puedeYaLlego = false)
+        rule.onNodeWithTag("ya-llego-g1").assertDoesNotExist()
+        rule.onNodeWithTag("ya-llego-o1").assertIsEnabled()
+    }
+
+    @Test
+    fun `P1 el Ya llego de un pagado solo apaga su tarjeta y el de un guardado las apaga todas`() {
+        var ocupados by androidx.compose.runtime.mutableStateOf(setOf("guardado:p:o1"))
+        rule.setContent {
+            androidx.compose.foundation.lazy.LazyColumn(androidx.compose.ui.Modifier.requiredHeight(4000.dp)) {
+                seccionAlLlegar(
+                    guardados = listOf(guardado("g1", "W9P2"), pagado("o1"), pagado("o2")), numero = 3, guardadoHaceMin = null, hayMas = false,
+                    totalDelServidor = 3, sinConexion = false, cargandoMas = false, ocupados = ocupados, puedeYaLlego = true,
+                    puedeYaLlegoPagado = true, puedeCancelar = true, onYaLlego = {}, onCancelar = {}, ahoraDelServidor = Instant.EPOCH,
+                ) {}
+            }
+        }
+        rule.onNodeWithTag("ya-llego-o1").assertIsNotEnabled().assertTextEquals("Avisando…")
+        rule.onNodeWithTag("ya-llego-o2").assertIsEnabled()
+        rule.onNodeWithTag("ya-llego-g1").assertIsEnabled()
+        rule.runOnIdle { ocupados = setOf("ya-llego:g1") }
+        rule.waitForIdle()
+        for (id in listOf("o1", "o2", "g1")) rule.onNodeWithTag("ya-llego-$id").assertIsNotEnabled()
+        rule.onNodeWithTag("ya-llego-g1").assertTextEquals("Abriendo…")
+        rule.onAllNodesWithText("Avisando…").assertCountEquals(0)
+    }
+
+    @Test
+    fun `P1 en la pantalla un puesto que actualiza y no cobra ve activo el Ya llego del pagado`() {
+        val repo = mockk<OnlineOrdersRepository>()
+        coEvery { repo.inbox(any(), any(), any()) } returns Result.success(Inbox(Instant.parse("2026-12-05T10:00:00Z"), 0, 0, 0, emptyList(), false, false, null))
+        val l = lista(pagado("o1"))
+        val vm = OnlineOrdersViewModel(
+            repositorio = repo, permisoActualizar = { true }, permisoCancelar = { false }, tienePlan = { true }, hayPedidosAbiertos = { true },
+            permisoCobrar = { false }, leerPorPagar = { _, _, _ -> Result.success(l) }, foliosGuardados = { l },
+        )
+        rule.setContent { OnlineOrdersScreen(onDismiss = {}, viewModel = vm) }
+        rule.waitForIdle()
+        rule.onNodeWithTag("ya-llego-o1").assertIsEnabled()
     }
 }

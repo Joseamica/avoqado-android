@@ -108,6 +108,7 @@ fun ClassSessionDetailScreen(
     val aviso by viewModel.aviso.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
+    val listaVieja by viewModel.listaVieja.collectAsStateWithLifecycle()
     val undoUi by viewModel.undo.ui.collectAsStateWithLifecycle()
     val alInscribir by viewModel.alInscribir.collectAsStateWithLifecycle()
     val isSubmitting by viewModel.isSubmitting.collectAsStateWithLifecycle()
@@ -184,17 +185,19 @@ fun ClassSessionDetailScreen(
                         ReservationStatusBadge(ReservationStatus.CANCELLED, Modifier.padding(bottom = AvoqadoTheme.spacing.xs))
                     }
                     Text(formatRange(s, viewModel.zone), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("${s.enrolled}/${s.capacity} asistentes", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text("${s.asistentes}/${s.capacity} asistentes", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 }
                 TabRow(selectedTabIndex = selectedTab) {
                     Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Detalles") })
-                    Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Asistentes (${s.enrolled}/${s.capacity})") })
+                    Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Asistentes (${s.asistentes}/${s.capacity})") })
                 }
                 if (selectedTab == 0) {
                     DetailsTab(s, viewModel.zone, onCancel = { showCancelConfirm = true })
                 } else {
                     AttendeesTab(
                         s,
+                        zone = viewModel.zone,
+                        listaVieja = listaVieja,
                         onAdd = { showAdd = true },
                         onRemove = { attendeeToRemove = it },
                         canUndo = viewModel::canUndo,
@@ -321,6 +324,8 @@ private fun DetailsTab(session: ClassSession, zone: ZoneId, onCancel: () -> Unit
 @Composable
 private fun AttendeesTab(
     session: ClassSession,
+    zone: ZoneId,
+    listaVieja: String?,
     onAdd: () -> Unit,
     onRemove: (ClassSessionAttendee) -> Unit,
     canUndo: (ClassSessionAttendee) -> Boolean,
@@ -347,7 +352,10 @@ private fun AttendeesTab(
                 )
             }
         }
-        items(session.reservations, key = { it.id }) { attendee ->
+        listaVieja?.let { item { Nota(it) } }
+        // Las «Completada» llegan aparte porque ya no ocupan cupo, pero también son de la clase (hz:2d212ea6:D7).
+        val personas = session.reservations + session.completed
+        items(personas, key = { it.id }) { attendee ->
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -363,11 +371,16 @@ private fun AttendeesTab(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(attendee.displayName, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                    ConQueEntro(attendee)
                     attendee.renglonDeContacto?.let {
                         Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                if (!cancelled) {
+                Column(horizontalAlignment = Alignment.End) {
+                    attendee.status?.let { ReservationStatusBadge(it) }
+                    UndoNoShowTexts.hhmm(attendee.arrivedAt, zone.id)?.let { Nota(it) }
+                }
+                if (!cancelled && attendee.status != ReservationStatus.COMPLETED) {
                     Icon(
                         Icons.Filled.DeleteOutline,
                         contentDescription = "Eliminar",
@@ -377,6 +390,15 @@ private fun AttendeesTab(
                 }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        }
+        if (session.moreCompleted > 0) item { Nota(UndoNoShowTexts.more(session.moreCompleted)) }
+        if (personas.any { it.access?.kind == "NONE" }) {
+            item {
+                Nota(
+                    "«Sin pago registrado»: su reserva no tiene un paquete ni un cobro ligado. Si le descontaste la clase a mano desde " +
+                        "su paquete, aquí no se ve.",
+                )
+            }
         }
         // D4: quienes quedaron como «No se presentó», debajo de los asistentes y sin contar en el cupo. «Sí llegó» se
         // ofrece aunque la clase ya haya pasado; la falta de un pase sólo se etiqueta (se corrige desde su app).
@@ -397,6 +419,7 @@ private fun AttendeesTab(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(UndoNoShowTexts.shortName(noShow.customer, noShow.guestName), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                        if (noShow.access?.kind != "NONE") ConQueEntro(noShow)
                         Text(UndoNoShowTexts.NO_SHOW, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     if (noShow.aggregatorBooking != null) {
@@ -457,6 +480,15 @@ internal fun RenglonesParaInscribir(clientes: List<Customer>, onInscribir: (Cust
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         }
     }
+}
+
+@Composable
+private fun Nota(texto: String) = Text(texto, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+/** Nada si el SERVIDOR es anterior y no lo manda. */
+@Composable
+private fun ConQueEntro(persona: ClassSessionAttendee) {
+    persona.access?.texto(persona.partySize)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
 }
 
 @Composable
