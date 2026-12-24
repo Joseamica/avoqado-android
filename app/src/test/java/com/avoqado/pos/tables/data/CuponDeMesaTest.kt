@@ -148,7 +148,7 @@ class CuponDeMesaTest {
         val vm = fuente("TableOrderViewModel.kt")
         val puerta = vm.substringAfter("private suspend fun <T> mutarCuenta(").substringBefore("\n    }\n")
         assertTrue(puerta.contains("if (_aplicandoCupon.value && !pasaConCupon) return Result.failure(IllegalStateException(CUPON_VALIDANDOSE))"))
-        assertTrue(vm.contains("mutarCuenta(vId, session, pasaConCupon = true) {\n                    mutar { repository.applyOrderCoupon("))
+        assertTrue(vm.contains("mutarCuenta(vId, session, pasaConCupon = true, pasaConDinero = true) {\n                    mutar { repository.applyOrderCoupon("))
         // Codex r6 #1: sólo pasan el cupón y la ronda (ya guardada en la cola; sube la cuenta). Nada más se salta el freno.
         assertEquals(3, Regex("pasaConCupon = true").findAll(vm).count())
         assertEquals(2, Regex("""mutarCuenta\(vId, session, revisarSaldo = false, pasaConCupon = true\) \{ mutar \{ repository\.addRound\(""").findAll(vm).count())
