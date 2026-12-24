@@ -73,6 +73,8 @@ data class Reservation(
     val displayName: String get() = nombreDeQuienReserva(customer, guestName) ?: "Sin nombre"
     val displayPhone: String? get() = customer?.phone ?: guestPhone
     val displayServiceName: String? get() = product?.name ?: classSession?.productName
+    /** Una cita (o una mesa), no el lugar de una clase. */
+    val noEsDeClase: Boolean get() = classSessionId == null && classSession == null
 }
 
 @Serializable

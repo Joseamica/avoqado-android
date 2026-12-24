@@ -7,6 +7,8 @@ import com.avoqado.pos.onlineorders.domain.AccionResultado
 import com.avoqado.pos.onlineorders.domain.Inbox
 import com.avoqado.pos.onlineorders.domain.OnlineOrder
 import com.avoqado.pos.onlineorders.domain.OnlineOrderStatus
+import com.avoqado.pos.onlineorders.domain.ResultadoYaLlego
+import com.avoqado.pos.onlineorders.domain.SalidaDeClase
 import com.avoqado.pos.onlineorders.domain.TarjetaPorAbrir
 import com.avoqado.pos.onlineorders.domain.ListaPorPagar
 import com.avoqado.pos.onlineorders.domain.ConteosPorPagar
@@ -14,6 +16,7 @@ import com.avoqado.pos.onlineorders.domain.CursoresPorPagar
 import com.avoqado.pos.onlineorders.presentation.textoDeAbrir
 import com.avoqado.pos.onlineorders.presentation.conCobrandoEnOtraCaja
 import com.avoqado.pos.onlineorders.presentation.sePuedeAbrir
+import com.avoqado.pos.onlineorders.presentation.sinLosYaAtendidos
 import com.avoqado.pos.onlineorders.presentation.EntradaPedidosEnLinea
 import com.avoqado.pos.onlineorders.presentation.OnlineOrdersViewModel
 import com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea
@@ -1837,6 +1840,9 @@ class OnlineOrdersViewModelTest {
             persona = { personaActual },
             generacion = { generacionActual },
             recordarAutorizacionDeComanda = { o, p, t -> recordadas += Triple(o, p, t); orden += "recordar" },
+            sondearFoliosDelVigilante = { sondeosDeFolios++ },
+            adelantadoAqui = { orden += "apuntar ${it.orderId}" },
+            noSeAdelanto = { orden += "desapuntar $it" },
         )
     }
 
@@ -2210,6 +2216,210 @@ class OnlineOrdersViewModelTest {
         assertEquals("payments:create", teclado.pedidos.last().first)
         assertNull(vm2.cobroAbierto.value)
         assertEquals("El folio W4K7 ya está en «Por pagar»: lo cobra alguien con permiso de cobrar", vm2.aviso.value)
+    }
+
+    // MARK: - «Ya llegó» de uno que se queda esperando la salida de su clase (hz:a5bfc2b4:D1)
+
+    /** Se prepara solo el 22 de octubre a las 08:45 del negocio; la bandeja dice que en el SERVIDOR son las 04:00 de ese día. */
+    private val enEspera = ResultadoYaLlego.EnEspera(Instant.parse("2026-10-22T14:45:00Z"))
+
+    @Test
+    fun `P1 Ya llego de uno pagado que espera dice cuando sale y ni cobra ni manda a entregarlo`() = runTest(dispatcher) {
+        val vm = armarAlLlegar()
+        vm.refrescar()
+        val lecturas = lecturasAL.size
+        coEvery { repo.yaLlego("g1", null, null) } coAnswers {
+            lecturaAL = Result.success(listaD661(porEntregar = listOf(deSalida()))) // ya pagado, espera su hora en «Por entregar»
+            enEspera
+        }
+        vm.yaLlego(guardado()); advanceUntilIdleAL()
+        assertEquals("Pagado · sale sola a las 08:45", vm.aviso.value)
+        assertNull(vm.cobroAbierto.value)
+        assertTrue("relee la lista", lecturasAL.size > lecturas)
+        assertTrue(vm.porPagar.value!!.alLlegar.isEmpty())
+        assertTrue(vm.ocupados.value.isEmpty())
+    }
+
+    @Test
+    fun `P1 con el PIN de un gerente dice lo mismo y ese PIN ya no se reusa`() = runTest(dispatcher) {
+        val vm = armarConPin()
+        vm.refrescar()
+        coEvery { repo.yaLlego("g1", null, null, any(), any()) } returns enEspera
+        vm.yaLlego(guardado()); advanceUntilIdleAL()
+        assertEquals("Pagado · sale sola a las 08:45", vm.aviso.value)
+        vm.yaLlego(guardado()); advanceUntilIdleAL()
+        assertEquals("ya se supo cómo quedó: otro toque pide otro PIN", 2, teclado.pedidos.size)
+    }
+
+    // MARK: - «Preparar ya» uno pagado que espera la hora de su salida (hz:a5bfc2b4:D1)
+
+    /** Con [espera], como lo trae «Por entregar» antes de su hora; sin ella, ya suelto: el mismo estado y sin su salida. */
+    private fun deSalida(espera: Boolean = true) = pedido("e1", OnlineOrderStatus.ACCEPTED, restante = 0, pago = "PAID").copy(
+        requiresAcceptance = false, esDeSalida = true,
+        salida = SalidaDeClase(Instant.parse("2026-10-22T15:00:00Z"), "Yoga", sale = Instant.parse("2026-10-22T14:45:00Z")).takeIf { espera },
+    )
+
+    private fun laListaTrae(vararg porEntregar: OnlineOrder) { lecturaAL = Result.success(listaD661(porEntregar = porEntregar.toList())) }
+
+    /** Lo que se pinta en «Por entregar»: cada folio y si todavía espera. */
+    private fun aLaVista(vm: OnlineOrdersViewModel) =
+        sinLosYaAtendidos(vm.porPagar.value!!, vm.ocultos.value).porEntregar.map { it.orderId to (it.salida != null) }
+
+    @Test
+    fun `P1 Preparar ya pide su propio PIN, despierta al vigilante y ese PIN no se guarda para la comanda`() = runTest(dispatcher) {
+        val vm = armarConPin()
+        laListaTrae(deSalida())
+        vm.refrescar()
+        coEvery { repo.prepararYa("e1", any(), any()) } returns AccionResultado.Hecho
+
+        vm.prepararYa(deSalida()); advanceUntilIdleAL()
+
+        assertEquals(listOf(Triple("orders:update", "pedido-en-linea:preparar:e1", "Preparar ya el pedido e1")), teclado.pedidos)
+        coVerify(exactly = 1) { repo.prepararYa("e1", "tok1", 1L) }
+        assertEquals("e1 se está preparando", vm.aviso.value)
+        assertEquals("el vigilante relee y saca el papel", 1, sondeosDeFolios)
+        assertTrue("el SERVIDOR no lo acepta para imprimir", recordadas.isEmpty())
+        assertTrue(vm.ocupados.value.isEmpty())
+    }
+
+    @Test
+    fun `P1 Preparar ya con la respuesta perdida no se da por hecho y al repetir manda el mismo PIN`() = runTest(dispatcher) {
+        val vm = armarConPin()
+        laListaTrae(deSalida())
+        vm.refrescar()
+        coEvery { repo.prepararYa("e1", any(), any()) } returnsMany listOf(AccionResultado.SinConexion, AccionResultado.Hecho)
+
+        vm.prepararYa(deSalida()); advanceUntilIdleAL()
+        assertEquals("Reintenta cuando vuelva la conexión", vm.aviso.value)
+        assertEquals("sigue a la vista, con su botón", listOf("e1" to true), aLaVista(vm))
+
+        vm.prepararYa(deSalida()); advanceUntilIdleAL()
+        assertEquals(1, teclado.pedidos.size)
+        coVerify(exactly = 2) { repo.prepararYa("e1", "tok1", 1L) }
+        assertEquals("e1 se está preparando", vm.aviso.value)
+    }
+
+    @Test
+    fun `P1 dos toques seguidos de Preparar ya mandan una sola peticion`() = runTest(dispatcher) {
+        val vm = armarConPin(actualizar = true)
+        val respuesta = CompletableDeferred<AccionResultado>()
+        coEvery { repo.prepararYa("e1", any(), any()) } coAnswers { respuesta.await() }
+        vm.prepararYa(deSalida()); runCurrent()
+        vm.prepararYa(deSalida()); runCurrent()
+        assertTrue("e1" in vm.ocupados.value)
+        respuesta.complete(AccionResultado.Hecho); advanceUntilIdleAL()
+        coVerify(exactly = 1) { repo.prepararYa("e1", null, null) }
+        assertTrue("con su permiso no pide PIN", teclado.pedidos.isEmpty())
+    }
+
+    /** Así, si su papel no sale en esta caja, se avisa aunque la respuesta se haya perdido. */
+    @Test
+    fun `P1 lo adelantado aqui se apunta antes de mandarlo y no si el gerente cierra el teclado`() = runTest(dispatcher) {
+        val vm = armarConPin()
+        laListaTrae(deSalida())
+        vm.refrescar()
+        coEvery { repo.prepararYa("e1", any(), any()) } coAnswers { orden += "mandar"; AccionResultado.SinConexion }
+        teclado.respuestas += null
+        vm.prepararYa(deSalida()); advanceUntilIdleAL()
+        assertTrue("no se mandó nada", orden.isEmpty())
+
+        vm.prepararYa(deSalida()); advanceUntilIdleAL()
+        assertEquals(listOf("apuntar e1", "mandar"), orden)
+    }
+
+    /** Si no, esa caja diría a los 45 s que «no salió» uno que sigue esperando su hora. Sin respuesta pudo haberse hecho: se queda apuntado. */
+    @Test
+    fun `P1 si el SERVIDOR contesta que no, ya no se cuenta como adelantado aqui`() = runTest(dispatcher) {
+        val vm = armarConPin(actualizar = true)
+        laListaTrae(deSalida())
+        vm.refrescar()
+        for ((resultado, seDesapunta) in listOf(
+            AccionResultado.Error("Devuelto: este pedido ya no se prepara.") to true,
+            AccionResultado.YaNoDisponible(OnlineOrderStatus.CANCELLED_BY_STAFF) to true,
+            AccionResultado.SinConexion to false,
+            AccionResultado.Error("Internal").apply { sinSaber = true } to false,
+            AccionResultado.Hecho to false,
+        )) {
+            orden.clear()
+            coEvery { repo.prepararYa("e1", any(), any()) } returns resultado
+            vm.prepararYa(deSalida()); advanceUntilIdleAL()
+            assertEquals("$resultado", listOfNotNull("apuntar e1", "desapuntar e1".takeIf { seDesapunta }), orden)
+        }
+    }
+
+    @Test
+    fun `P1 el adelantado se ve ya suelto aunque la lista lo traiga esperando y una sola vez cuando llega la buena`() = runTest(dispatcher) {
+        val vm = armarConPin(actualizar = true)
+        laListaTrae(deSalida())
+        vm.refrescar()
+        coEvery { repo.prepararYa("e1", any(), any()) } returns AccionResultado.Hecho
+        vm.prepararYa(deSalida()); advanceUntilIdleAL()
+        assertEquals("a la vista y ya sin su botón", listOf("e1" to false), aLaVista(vm))
+
+        laListaTrae(deSalida(espera = false))
+        vm.refrescar()
+        assertEquals(listOf("e1" to false), aLaVista(vm))
+        assertTrue("la lista ya lo dice sola", vm.ocultos.value.isEmpty())
+
+        // Otro aparato lo adelantó un segundo antes: esta caja ya leyó la lista nueva cuando el SERVIDOR contesta que ya estaba.
+        vm.prepararYa(deSalida()); advanceUntilIdleAL()
+        assertEquals("nunca se esconde uno que toca entregar", listOf("e1" to false), aLaVista(vm))
+    }
+
+    @Test
+    fun `P1 Listo o Entregado de uno adelantado lo quitan aunque una lista atrasada lo traiga esperando o suelto`() = runTest(dispatcher) {
+        coEvery { repo.prepararYa("e1", any(), any()) } returns AccionResultado.Hecho
+        coEvery { repo.ready("e1", any(), any()) } returns AccionResultado.Hecho
+        coEvery { repo.delivered("e1", any(), any()) } returns AccionResultado.Hecho
+        for (accion in listOf<(OnlineOrdersViewModel) -> Unit>({ it.marcarListo("e1") }, { it.entregarFolio(deSalida(espera = false)) })) {
+            val vm = armarConPin(actualizar = true)
+            laListaTrae(deSalida())
+            vm.refrescar()
+            vm.prepararYa(deSalida()); advanceUntilIdleAL()
+            assertEquals(listOf("e1" to false), aLaVista(vm))
+
+            accion(vm); advanceUntilIdleAL()
+            assertTrue("con la lista de antes de adelantarlo", aLaVista(vm).isEmpty())
+            laListaTrae(deSalida(espera = false))
+            vm.refrescar()
+            assertTrue("con la de antes de «Listo»", aLaVista(vm).isEmpty())
+        }
+    }
+
+    @Test
+    fun `P1 Preparar ya de uno devuelto o que ya siguio su camino dice donde quedo`() = runTest(dispatcher) {
+        val vm = armarConPin(actualizar = true)
+        val devuelto = deSalida().copy(refundedAt = Instant.parse("2026-10-22T10:00:00Z"))
+        laListaTrae(devuelto)
+        vm.refrescar()
+        coEvery { repo.prepararYa("e1", any(), any()) } returns AccionResultado.Error("Devuelto: este pedido ya no se prepara.")
+        vm.prepararYa(deSalida()); advanceUntilIdleAL()
+        assertEquals("Devuelto: este pedido ya no se prepara.", vm.aviso.value)
+        assertTrue("se queda a la vista diciéndolo", vm.ocultos.value.isEmpty())
+
+        laListaTrae(deSalida())
+        for ((estado, texto, seVe) in listOf(
+            Triple(OnlineOrderStatus.READY, "El pedido e1 ya está en «Por entregar».", true),
+            Triple(OnlineOrderStatus.COMPLETED, "Este pedido ya se entregó", false),
+            Triple(OnlineOrderStatus.CANCELLED_BY_STAFF, "Ese pedido ya no está disponible", false),
+        )) {
+            coEvery { repo.prepararYa("e1", any(), any()) } returns AccionResultado.YaNoDisponible(estado)
+            vm.prepararYa(deSalida()); advanceUntilIdleAL()
+            assertEquals(texto, vm.aviso.value)
+            // La lista todavía lo trae esperando: el que falta entregar se ve como quedó; el que ya se fue, no.
+            val vista = sinLosYaAtendidos(vm.porPagar.value!!, vm.ocultos.value).porEntregar
+            assertEquals(if (seVe) listOf(estado to null) else emptyList(), vista.map { it.status to it.salida })
+        }
+    }
+
+    /** La pregunta sólo vive mientras el pedido espere y se pueda adelantar. */
+    @Test
+    fun `P1 la pregunta de Preparar ya solo vale para uno que espera y trae su hora`() {
+        fun abierta(p: OnlineOrder) = pedidoDelDialogo("e1", TipoDeDialogo.PREPARAR_YA, com.avoqado.pos.onlineorders.presentation.SeccionesBandeja(), porEntregar = listOf(p))
+        assertEquals(deSalida(), abierta(deSalida()))
+        assertNull("ya suelto", abierta(deSalida(espera = false)))
+        assertNull("sin hora", abierta(deSalida().let { it.copy(salida = it.salida!!.copy(sale = null)) }))
+        assertNull("devolviéndose", abierta(deSalida().copy(refundRequestedAt = Instant.parse("2026-10-22T10:00:00Z"))))
     }
 
     /** `advanceUntilIdle` sin el compás infinito de la pantalla (aquí nadie llama `mientrasSeVe`). */
