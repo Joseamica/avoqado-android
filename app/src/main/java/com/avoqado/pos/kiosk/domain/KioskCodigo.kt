@@ -1,6 +1,7 @@
 package com.avoqado.pos.kiosk.domain
 
 import com.avoqado.pos.core.util.Plurales
+import com.avoqado.pos.core.util.palabrasDelPaquete
 
 /**
  * El panel del código de llegada: la persona toca su nombre, le mandamos un código y lo teclea.
@@ -67,17 +68,19 @@ fun textoDelPanel(p: KioskCodePanel): String = when (p.note) {
 
 /**
  * Lo que dice el paquete que se ofrece o se acaba de comprar. [desdePrimeraClase] (hz:79185340:D6): los días no corren hasta la
- * primera clase reservada. Sin días no hay nada que contar, así que se queda «Sin vencimiento».
+ * primera clase reservada. Sin días no hay nada que contar, así que se queda «Sin vencimiento». [tipos] (hz:05efe1a4:D3): los del
+ * paquete, para decir «clase» o «cita».
  */
-fun vigenciaTexto(days: Int?, desdePrimeraClase: Boolean = false): String = when {
+fun vigenciaTexto(days: Int?, desdePrimeraClase: Boolean = false, tipos: List<String?>? = null): String = when {
     days == null -> "Sin vencimiento"
-    desdePrimeraClase -> "${Plurales.contar(days, "día")} desde tu primera clase"
+    desdePrimeraClase -> "${Plurales.contar(days, "día")} desde tu primera ${palabrasDelPaquete(tipos).reserva}"
     days == 1 -> "Vigencia: 1 día"
     else -> "Vigencia: $days días"
 }
 
 /** Una compra con días y sin fecha todavía (hz:79185340:D6): su primera clase reservada la estrena. Nunca «Sin vencimiento». */
-fun vigenciaSinEstrenarTexto(days: Int): String = "Empieza en tu primera clase · ${Plurales.contar(days, "día")}"
+fun vigenciaSinEstrenarTexto(days: Int, tipos: List<String?>? = null): String =
+    "Empieza en tu primera ${palabrasDelPaquete(tipos).reserva} · ${Plurales.contar(days, "día")}"
 
 fun primerNombre(displayName: String): String = displayName.trim().substringBefore(' ')
 
