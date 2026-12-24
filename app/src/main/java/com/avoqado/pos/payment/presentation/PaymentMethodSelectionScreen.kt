@@ -1852,7 +1852,7 @@ private fun calculateCashSuggestions(totalCents: Int): List<Int> {
 internal fun formatCompactAmount(cents: Int): String {
     val pesos = cents / 100.0
     return if (cents % 100 == 0) {
-        "$${(cents / 100)}"
+        formatMoney(pesos).removeSuffix(".00")
     } else {
         formatMoney(pesos)
     }

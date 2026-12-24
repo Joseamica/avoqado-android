@@ -1,5 +1,7 @@
 package com.avoqado.pos.tables.presentation
 
+import com.avoqado.pos.core.util.formatMoney
+import com.avoqado.pos.core.util.formatMoneyFromCents
 import com.avoqado.pos.tables.domain.horaDeApertura
 import com.avoqado.pos.pos.domain.enUnRenglon
 import com.avoqado.pos.pos.domain.etiquetaEnCocina
@@ -2243,7 +2245,7 @@ private fun SentCard(
                             }
                         }
                         Text(
-                            text = "$${String.format(Locale.US, "%.2f", item.total)}",
+                            text = formatMoney(item.total),
                             color = if (item.isCortesia) Success else MaterialTheme.colorScheme.onSurface,
                             textDecoration = if (item.isCortesia) TextDecoration.LineThrough else null,
                         )
@@ -2541,7 +2543,7 @@ private fun BlockedTapOverlay(
 private fun checkTotalCents(check: OrderDetail?): Int =
     check?.let { kotlin.math.round(it.total * 100).toInt() } ?: 0
 
-private fun centsDisplay(cents: Int): String = "$${String.format(Locale.US, "%.2f", cents / 100.0)}"
+private fun centsDisplay(cents: Int): String = formatMoneyFromCents(cents)
 
 private fun parseIsoMs(iso: String?): Long? {
     if (iso.isNullOrBlank()) return null
@@ -4094,7 +4096,7 @@ internal fun textoSinCobrosPorServicio(hayLista: Boolean, leidos: Boolean?): Str
     else -> "No se pudieron cargar los cobros por servicio. Vuelve a abrir esta ventana cuando haya conexión."
 }
 
-private fun money(v: Double): String = "$" + String.format(java.util.Locale.US, "%.2f", v)
+private fun money(v: Double): String = formatMoney(v)
 
 // MARK: - Ordenar carrito (Square's sort cart)
 

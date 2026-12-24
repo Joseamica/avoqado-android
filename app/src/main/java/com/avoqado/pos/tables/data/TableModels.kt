@@ -1,5 +1,6 @@
 package com.avoqado.pos.tables.data
 
+import com.avoqado.pos.core.util.formatMoney
 import kotlinx.serialization.Serializable
 import com.avoqado.pos.core.util.aCentavos
 import java.math.BigDecimal
@@ -155,7 +156,7 @@ data class OpenCheckSummary(
     /** hz:14c40593:D4: sólo la pone este aparato: el [total] de una cuenta [isProvisional] es exacto (se separó aquí y nada lo ha cambiado). */
     val importeSabido: Boolean = false,
 ) {
-    val totalDisplay: String get() = "$${String.format(java.util.Locale.US, "%.2f", total)}"
+    val totalDisplay: String get() = formatMoney(total)
 
     /** Lo que falta, sólo si ya hay algo PAGADO (el criterio de la cuenta: un pago en curso baja `restante` sin ser abono).
      *  Informativo: cobrar relee la cuenta. */
@@ -183,7 +184,7 @@ data class TableOrder(
     val waiter: TableWaiter? = null,
     val createdAt: String? = null,
 ) {
-    val totalDisplay: String get() = "$${String.format(java.util.Locale.US, "%.2f", total)}"
+    val totalDisplay: String get() = formatMoney(total)
 }
 
 @Serializable
@@ -915,7 +916,7 @@ data class ServiceChargeOption(
     /** Lo que se cobra, con los decimales que tenga: «10 %», «12.5 %» (salía «12%»), «$150.00». Es lo que lee el gerente. */
     val valorExacto: String
         get() = if (type == "PERCENTAGE") "${BigDecimal.valueOf(value).stripTrailingZeros().toPlainString()} %"
-        else "$" + String.format(java.util.Locale.US, "%.2f", value)
+        else formatMoney(value)
 
     /**
      * Permisos 4e-5 (hz:1c2e2347:D7): los centavos que pondría este cobro en [cuenta], con la cuenta del SERVIDOR (`serviceCharges.ts`:
