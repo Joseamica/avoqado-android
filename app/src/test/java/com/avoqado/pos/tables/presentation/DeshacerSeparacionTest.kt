@@ -17,8 +17,10 @@ import io.mockk.coEvery
 import io.mockk.mockk
 import java.io.File
 import java.net.SocketTimeoutException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonPrimitive
@@ -437,6 +439,26 @@ class DeshacerSeparacionTest : ConTabletaDePrueba() {
 
     @Test fun `con pagos preparados no deshace`() = frena(MESA_CON_PAGOS_PREPARADOS) { _, _ ->
         tablet.pagosPreparados = PreparacionDeMesa(listOf(PagoPreparadoDeMesa(1, 5000, FormaPreparadaDeMesa.Efectivo())))
+    }
+
+    /** La cuenta se lee varias veces seguidas: la lectura que empezó antes y termina al último traía lo de antes. */
+    @Test fun `una lectura vieja que termina al último no prende el botón`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        pozoleAparte(pantalla)
+        fun unRato() = repeat(50) { runCurrent(); Thread.sleep(2) }
+        unRato()
+        val vieja = CompletableDeferred<Unit>()
+        repeat(20) { tablet.puertas += vieja }
+        pantalla.loadCheck()
+        esperarHasta("empezar la lectura vieja") { tablet.puertas.size < 20 }
+        unRato()
+        tablet.puertas.clear()
+        tablet.pagosPreparados = PreparacionDeMesa(listOf(PagoPreparadoDeMesa(1, 5000, FormaPreparadaDeMesa.Efectivo())))
+        pantalla.loadCheck()
+        esperarHasta("pintarse en gris") { pantalla.motivoParaNoDeshacer == MESA_CON_PAGOS_PREPARADOS }
+        vieja.complete(Unit)
+        unRato()
+        assertEquals(MESA_CON_PAGOS_PREPARADOS, pantalla.motivoParaNoDeshacer)
     }
 
     @Test fun `con lo que diga el SERVIDOR no deshace, y se lee sin tocarlo`() = frena(yaSeCobroLaOtra, sinRed = false) { _, _ ->

@@ -28,7 +28,6 @@ import com.avoqado.pos.tables.data.SimpleSuccessResponse
 import com.avoqado.pos.tables.data.TableOrder
 import com.avoqado.pos.tables.data.TableOrderItem
 import com.avoqado.pos.tables.data.TableSession
-import com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR
 import com.avoqado.pos.tables.domain.soloLaCuenta
 import io.mockk.coEvery
 import io.mockk.every
@@ -839,19 +838,19 @@ class SaldoDeCuentaSeparadaTest : ConTabletaDePrueba() {
     }
 
     /** Directa, el SERVIDOR la cancelaba y el efectivo llegaba después a una cuenta que ya no existe. */
-    @Test fun `cancelar la cuenta nueva leída con su folio sale detrás de su efectivo`() = runTest {
+    @Test fun `la cuenta nueva leída con su folio no se cancela con su efectivo por subir, guardado con la llave de aquí`() = runTest {
         val (pantalla, _) = leidaConSuFolio({ it }, cobradaAqui = true)
-        assertEquals(true to SE_APLICARA_AL_SINCRONIZAR, cancelarCuenta(pantalla))
-        assertEquals(listOf("SPLIT_ORDER PENDING", "PAY_CASH PENDING", "CANCEL_ORDER PENDING"), tablet.enLaCola())
-        assertEquals("o2", tablet.payload("CANCEL_ORDER").getValue("orderId").jsonPrimitive.content)
+        assertEquals(false to yaTienePagos, cancelarCuenta(pantalla))
+        assertEquals(listOf("SPLIT_ORDER PENDING", "PAY_CASH PENDING"), tablet.enLaCola())
     }
 
-    @Test fun `tras reiniciar la app, también`() = runTest {
+    @Test fun `si aun así se pide, sale detrás de su efectivo, también tras reiniciar la app`() = runTest {
         leidaConSuFolio({ it }, cobradaAqui = true)
         tablet.encender()
         tablet.repo.hydrate(SUCURSAL)
         assertEquals(Aplicado.AL_SINCRONIZAR, tablet.repo.cancelOrder(SUCURSAL, "o2", "Error").getOrThrow())
-        assertEquals("CANCEL_ORDER PENDING", tablet.enLaCola().last())
+        assertEquals(listOf("SPLIT_ORDER PENDING", "PAY_CASH PENDING", "CANCEL_ORDER PENDING"), tablet.enLaCola())
+        assertEquals("o2", tablet.payload("CANCEL_ORDER").getValue("orderId").jsonPrimitive.content)
     }
 
     /** Ese dinero ya está en la caja y su fila se queda horas esperando a un gerente: la cuenta no se cancela por debajo. */
@@ -929,6 +928,16 @@ class SaldoDeCuentaSeparadaTest : ConTabletaDePrueba() {
             coEvery { it.cobrosDelPedido(any(), any()) } returns emptyList()
         }
         cancelarDice(mesa4EnPantalla(sinRed = false), yaTienePagos)
+    }
+
+    @Test fun `el efectivo que entró a la cola con el botón ya pintado también frena la cancelación`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        cancelarDice(pantalla, null)
+        tablet.encolar("PAY_CASH", """{"orderId":"o1","amountCents":12375,"tipCents":0,"method":"CASH"}""")
+        assertNull("el botón sigue prendido", pantalla.motivoParaNoCancelar)
+        assertEquals(false to yaTienePagos, cancelarCuenta(pantalla))
+        assertEquals(listOf("PAY_CASH PENDING"), tablet.enLaCola())
+        assertEquals("la cuenta sigue a la vista", "o1", tablet.sesion.current()?.orderId)
     }
 
     // H59: el mismo motivo desde la hoja de la mesa y en «Cancelar» varias, también con la app recién abierta.

@@ -825,11 +825,21 @@ class TableOrderViewModel @Inject constructor(
     private class AlLeerla(val orden: String, val colas: EnLasColas, val preparados: Boolean, val deLasDos: EnLasColas?)
     private var alLeerla by mutableStateOf<AlLeerla?>(null)
 
-    private suspend fun leerLoQueFrenaSeparar(vId: String, s: TableSession.Active) {
+    private var lecturasDeLoQueFrena = 0
+
+    /** Se lanza varias veces seguidas: vale la última que EMPEZÓ, y sólo si es de la cuenta a la vista. */
+    private suspend fun leerLoQueFrenaSeparar(vId: String, alPedirla: TableSession.Active) {
+        val s = tableSession.current()?.takeIf { alPedirla.orderId in it.idsDeLaOrden } ?: return
+        val esta = ++lecturasDeLoQueFrena
+        val leido = AlLeerla(s.orderId, loSuyoEnLasColas(vId, s), hayPagosPreparados(vId, s.orderId), separadaDe?.let { enLasColas(vId, s, it) })
+        if (esta == lecturasDeLoQueFrena) alLeerla = leido
+    }
+
+    /** Las filas y el efectivo de la cuenta, con todas sus llaves. La cola que no se puede leer no frena: al separar, el toque lo dice; al cancelar, decide el SERVIDOR. */
+    private suspend fun loSuyoEnLasColas(vId: String, s: TableSession.Active): EnLasColas {
         val filas = try { syncOutbox.filasSinResolverDeLaOrden(vId, idsEnLaCola(s)) }
-        catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() } // el toque la vuelve a leer, y ahí sí lo dice
-        val efectivo = cobrosEnColaDeCobros(s)?.first ?: EfectivoDelPedido.NINGUNO
-        alLeerla = AlLeerla(s.orderId, EnLasColas(filas, efectivo), hayPagosPreparados(vId, s.orderId), separadaDe?.let { enLasColas(vId, s, it) })
+        catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() }
+        return EnLasColas(filas, cobrosEnColaDeCobros(s)?.first ?: EfectivoDelPedido.NINGUNO)
     }
 
     /** Por qué «Separar en otra cuenta» y «Por producto» van en gris, con lo que ya se sabe. Al tocar se revisa otra vez, y todo. */
@@ -839,7 +849,7 @@ class TableOrderViewModel @Inject constructor(
             _check.value, suyo?.colas ?: EnLasColas(emptyList()))
     }
 
-    /** H57: por qué «Cancelar cuenta» va en gris. Al subir la cuenta cambia de id: vale lo leído con cualquiera de los suyos. */
+    /** H57: por qué «Cancelar cuenta» va en gris (al confirmar se lee otra vez). Al subir la cuenta cambia de id: vale lo leído con cualquiera. */
     internal val motivoParaNoCancelar: String? get() =
         motivoParaNoCancelar(alLeerla?.takeIf { it.orden in tableSession.current()?.idsDeLaOrden.orEmpty() }?.colas)
 
@@ -3599,6 +3609,8 @@ class TableOrderViewModel @Inject constructor(
         bloqueoDeSaldo(vId, session)?.let { onDone(false, it); return }
         val cuentas = repository.tables.value.firstOrNull { it.id == session.tableId }?.openOrders.orEmpty()
         viewModelScope.launch {
+            // H57: el efectivo pudo entrar a la cola después de pintar el botón: se lee otra vez, como desde el plano (H59).
+            motivoParaNoCancelar(loSuyoEnLasColas(vId, session))?.let { onDone(false, it); return@launch }
             // Ola 4: el SERVIDOR anula sólo si la cuenta sigue en esta mesa o ficha (si no, 409 `ORDER_MOVED`).
             // Ola 8 (r12 #1): ya no se libera la mesa aparte: el SERVIDOR la libera dentro de la anulación.
             mutarCuenta(vId, session) { mutar { repository.cancelOrder(vId, session.orderId, reason,
