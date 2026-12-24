@@ -26,11 +26,32 @@ import kotlinx.coroutines.launch
 /**
  * hz:d97109a2:D7: «El pedido #17 no salió en Barra. Revisa la impresora.», en CUALQUIER pantalla, con «Reimprimir» (el pedido completo) y
  * «Entendido». Uno a la vez, el más viejo: cada texto y cada botón son del MISMO pedido.
+ * hz:a5bfc2b4:D1: los de salida que no salieron en ninguna impresora van juntos en UNA franja que sólo trae «Entendido» (para todos los que cuenta):
+ * el SERVIDOR sigue pidiendo sus comandas y salen solas en cuanto una caja puede; reimprimirlas sacaría dos.
  */
 @Composable
 fun BannerDeComandaIncompleta(impresion: ImpresionDePedidoEnLinea, puedeReimprimir: Boolean, modifier: Modifier = Modifier) {
     val avisos by impresion.incompletas.collectAsState()
     FranjaDeComandaIncompleta(avisos.filter(impresion::esDeAqui), puedeReimprimir, { impresion.reimprimir(it) }, impresion::entendido, modifier)
+}
+
+/** Las que se dicen con la primera: una clase entera sale a la misma hora, y de una en una serían ocho franjas y ocho toques. */
+private fun juntas(avisos: List<ComandaIncompleta>): List<ComandaIncompleta> =
+    if (avisos.firstOrNull()?.faltan?.isEmpty() == true) avisos.filter { it.faltan.isEmpty() } else avisos.take(1)
+
+/** Lo que dice la franja, aquí y en la caja bloqueada (`PantallaDelCandado`, hz:a5bfc2b4:D1); null = nada que decir. PURA. */
+fun textoDeLasComandasIncompletas(avisos: List<ComandaIncompleta>): String? {
+    val aviso = avisos.firstOrNull() ?: return null
+    val juntas = juntas(avisos)
+    val folios = juntas.map { it.pedido.orderNumber }
+    val franjas = avisos.distinctBy { if (it.faltan.isEmpty()) "" else it.pedido.orderId }.size
+    return when {
+        aviso.faltan.isNotEmpty() -> TextosPedidosEnLinea.noSalioEn(folios.single(), aviso.faltan)
+        juntas.all { it.sinCocina } && folios.size > 1 -> TextosPedidosEnLinea.yaEsHoraDePrepararVarios(folios)
+        juntas.all { it.sinCocina } -> TextosPedidosEnLinea.yaEsHoraDePreparar(folios.single(), aviso.pedido.salida?.let { horaDelNegocio(it.hora) })
+        folios.size > 1 -> TextosPedidosEnLinea.comandasNoSalieron(folios)
+        else -> TextosPedidosEnLinea.comandaNoSalio(folios.single())
+    } + if (franjas > 1) " (1 de $franjas)" else ""
 }
 
 @Composable
@@ -44,6 +65,7 @@ internal fun FranjaDeComandaIncompleta(
     val aviso = avisos.firstOrNull() ?: return
     val alcance = rememberCoroutineScope()
     var enviando by remember { mutableStateOf(false) }
+    val nadaSalio = aviso.faltan.isEmpty()
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -52,15 +74,16 @@ internal fun FranjaDeComandaIncompleta(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = TextosPedidosEnLinea.noSalioEn(aviso.pedido.orderNumber, aviso.faltan) + if (avisos.size > 1) " (1 de ${avisos.size})" else "",
+            text = textoDeLasComandasIncompletas(avisos).orEmpty(),
             color = MaterialTheme.colorScheme.onPrimaryContainer,
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.SemiBold,
-            maxLines = 4, // en un teléfono caben folio e impresora; un nombre larguísimo no empuja a «Cobrar»
+            // Los folios nunca se cortan. Con impresora, 4: en un teléfono caben, y un nombre larguísimo no empuja a «Cobrar».
+            maxLines = if (nadaSalio) Int.MAX_VALUE else 4,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        if (puedeReimprimir) {
+        if (puedeReimprimir && !nadaSalio) {
             TextButton(
                 enabled = !enviando,
                 onClick = {
@@ -71,6 +94,6 @@ internal fun FranjaDeComandaIncompleta(
                 },
             ) { Text(if (enviando) TextosPedidosEnLinea.REIMPRIMIENDO else TextosPedidosEnLinea.REIMPRIMIR) }
         }
-        TextButton(enabled = !enviando, onClick = { entendido(aviso.pedido.orderId) }) { Text("Entendido") }
+        TextButton(enabled = !enviando, onClick = { juntas(avisos).forEach { entendido(it.pedido.orderId) } }) { Text("Entendido") }
     }
 }

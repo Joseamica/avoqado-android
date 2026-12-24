@@ -64,6 +64,7 @@ private val ALTO_MINIMO = 48.dp
  * lo cobrado en efectivo en ESTE aparato que aún no sube ([cobradoEnElAparatoCents]) dice «Cobro en efectivo guardado…», y lo cobrado
  * aquí con tarjeta que la lista aún no cuenta ([cobradoConTarjetaCents], A5) «Pagado con tarjeta $X». R98: ya «Listo» (READY), la
  * etiqueta «Listo» y sólo «Entregado».
+ * hz:a5bfc2b4:D1: en «Por entregar», el que espera la hora de su salida ([esperaSuHora]) dice a qué hora sale solo y sólo trae «Preparar ya».
  */
 @Composable
 fun FolioPorPagarCard(
@@ -88,6 +89,11 @@ fun FolioPorPagarCard(
     cobradoConTarjetaCents: Long? = null,
     /** hz:23731050:D2: ESTE folio se está abriendo para cobrar ([llaveDeAbriendo] en `ocupados`): su «Cobrar» dice «Abriendo…». */
     abriendo: Boolean = false,
+    /** hz:a5bfc2b4:D1: la hora del SERVIDOR, para «hoy», «mañana» y «ya es su hora» de su salida ([ahora] es la del aparato). */
+    ahoraDelServidor: Instant = ahora,
+    /** hz:a5bfc2b4:D1: hay conexión, pero la última lectura falló: tampoco se sabe si el SERVIDOR ya lo soltó. */
+    noSePudoLeer: Boolean = false,
+    onPrepararYa: () -> Unit = {},
 ) {
     val espacio = AvoqadoTheme.spacing
     Card(
@@ -134,6 +140,11 @@ fun FolioPorPagarCard(
                 Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.testTag("folio-cuenta-${pedido.orderId}"))
             }
+            // hz:a5bfc2b4:D1: para cuándo es, también ya cobrado en «Por entregar»: nadie lo prepara antes de la salida de su clase.
+            pedido.salida?.let {
+                Text(lineaDeSalida(it, ahoraDelServidor), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("folio-salida-${pedido.orderId}"))
+            }
             if (pedido.items.isNotEmpty()) {
                 Text(
                     pedido.items.joinToString(" · ") { "${it.quantity} × ${it.name}" },
@@ -145,12 +156,20 @@ fun FolioPorPagarCard(
             BeneficiosDelFolio(pedido)
 
             if (porEntregar) {
+                val espera = esperaSuHora(pedido)
+                // Sólo con `sale` se dice la hora y se puede adelantar: sin ella es uno devuelto o uno cobrado aquí que el SERVIDOR aún no cuenta.
+                val sale = pedido.salida?.sale?.takeIf { marcaDelPedido(pedido) == null }
+                // Lo cobrado aquí que el SERVIDOR aún no cuenta tampoco sale hasta que vuelva la red: su hora es la que traía por pagar.
+                val suHora = sale ?: pedido.salida?.prepararA?.takeIf { cobradoEnElAparatoCents != null || cobradoConTarjetaCents != null }
+                val yaEsSuHora = suHora != null && yaEsSuHoraSinRed(suHora, sinConexion || noSePudoLeer, ahoraDelServidor)
                 Text(
                     // Lo cobrado aquí sin red: lo que guardó la cola (no el total ni el saldo de la lista); con tarjeta, lo que cobró la terminal.
                     // R2-2: devuelto, devolviéndose o no recogido lo dice en vez de «Pagado».
                     marcaDelPedido(pedido) ?: when {
+                        yaEsSuHora -> TextosPedidosEnLinea.ES_SU_HORA_SIN_RED
                         cobradoEnElAparatoCents != null -> TextosPedidosEnLinea.pagadoEnEfectivo(formatoPesos(cobradoEnElAparatoCents))
                         cobradoConTarjetaCents != null -> TextosPedidosEnLinea.pagadoConTarjeta(formatoPesos(cobradoConTarjetaCents))
+                        espera -> TextosPedidosEnLinea.pagadoSaleSola(sale?.let { cuandoSale(it, ahoraDelServidor) })
                         else -> TextosPedidosEnLinea.pagado(formatoPesos(pedido.totalCents))
                     },
                     style = MaterialTheme.typography.titleMedium,
@@ -169,12 +188,23 @@ fun FolioPorPagarCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.testTag("folio-tarjeta-${pedido.orderId}"),
                     )
-                    else -> textoDePago(pedido)?.let {
-                        Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    // El que espera no dice «Pagado $X» arriba: su total va aquí.
+                    else -> listOfNotNull(TextosPedidosEnLinea.totalPagadoEnLinea(formatoPesos(pedido.totalCents)).takeIf { espera }, textoDePago(pedido))
+                        .takeIf { it.isNotEmpty() }?.let {
+                            Text(it.joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                }
+                if (muestraAcciones && sale != null) {
+                    if (!sinConexion) {
+                        OutlinedButton(onClick = onPrepararYa, enabled = !ocupado, modifier = Modifier.heightIn(min = ALTO_MINIMO).testTag("folio-preparar-${pedido.orderId}")) {
+                            Text(TextosPedidosEnLinea.PREPARAR_YA)
+                        }
+                    } else if (!yaEsSuHora) {
+                        Text(TextosPedidosEnLinea.PREPARAR_SIN_RED, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                // R2-2: sin «Listo» ni «Entregado» en un pedido devuelto, devolviéndose o no recogido.
-                if (muestraAcciones && sePuedeEntregar(pedido)) {
+                // R2-2: sin «Listo» ni «Entregado» en un pedido devuelto, devolviéndose o no recogido; tampoco en el que espera su hora.
+                if (muestraAcciones && sePuedeEntregar(pedido) && !espera) {
                     // Los dos pesan igual en la TPV y en el panel: «Listo» con borde y «Entregado» relleno, en ese orden.
                     // Lo cobrado aquí que el servidor todavía no cuenta (efectivo sin subir, tarjeta sin releer): esperan a que lo cuente.
                     val enLinea = !sinConexion && !ocupado && cobradoEnElAparatoCents == null && cobradoConTarjetaCents == null
@@ -268,6 +298,8 @@ internal fun LazyListScope.seccionesDeFolios(
     leyendo: Boolean,
     busqueda: String,
     ahora: Instant,
+    /** hz:a5bfc2b4:D1: la hora del SERVIDOR, sólo para «hoy», «mañana» y «ya es su hora» de una salida. */
+    ahoraDelServidor: Instant,
     sinConexion: Boolean,
     puedeActualizar: Boolean,
     /** Permisos 4e-1: «Listo»/«Entregado» de «Por entregar» (el permiso o el PIN de gerente); «Abrir y cobrar» sigue con [puedeActualizar]. */
@@ -295,6 +327,9 @@ internal fun LazyListScope.seccionesDeFolios(
     puedeCancelarGuardado: Boolean = false,
     onYaLlego: (GuardadoParaCaja) -> Unit = {},
     onCancelarGuardado: (GuardadoParaCaja) -> Unit = {},
+    // hz:a5bfc2b4:D1: los ya pagados que esperan la hora de su salida.
+    noSePudoLeer: Boolean = false,
+    onPrepararYa: (orderId: String) -> Unit = {},
 ) {
     if (lista == null) {
         if (!error && leyendo) {
@@ -378,6 +413,7 @@ internal fun LazyListScope.seccionesDeFolios(
                 puedeCobrar = puedeCobrar, puedeCancelar = puedeCancelar,
                 onCobrar = { onCobrar(pedido) }, onCancelar = { onCancelar(pedido.orderId) },
                 abriendo = llaveDeAbriendo(pedido.orderId) in ocupados,
+                ahoraDelServidor = ahoraDelServidor,
             )
         }
         if (hayMasPorPagar) {
@@ -387,18 +423,36 @@ internal fun LazyListScope.seccionesDeFolios(
         }
     }
     if (porEntregar.isNotEmpty() || (busca && hayMasPorEntregar)) {
-        item(key = "h-folios-por-entregar") {
-            val n = if (busca) porEntregar.size else numeroDeSeccion(lista.counts.toDeliver, porEntregar.size, hayMasPorEntregar)
-            CabeceraDeFolios(TextosPedidosEnLinea.SECCION_POR_ENTREGAR, n, if (porPagar.isEmpty()) lista.guardadoHaceMin else null, "seccion-por-entregar")
-        }
-        items(porEntregar, key = { "folio-entregar-${it.orderId}" }) { pedido ->
+        // hz:a5bfc2b4:D1: arriba lo que toca entregar, como siempre; abajo, con su propio encabezado, lo que sale solo a su hora.
+        val (esperan, tocaEntregar) = porEntregar.partition(::esperaSuHora)
+        val salenSolos = esperan.sortedBy { it.salida?.run { sale ?: hora } }
+        val nEsperan = if (busca) salenSolos.size else numeroDeSeccion(lista.counts.enEspera, salenSolos.size, hayMasPorEntregar)
+        val nTocan = if (busca) tocaEntregar.size else numeroDeSeccion(lista.counts.toDeliver - lista.counts.enEspera, tocaEntregar.size, hayMasPorEntregar)
+        val deHace = if (porPagar.isEmpty()) lista.guardadoHaceMin else null
+        val conTocan = nTocan > 0 || nEsperan == 0
+        fun tarjetas(pedidos: List<OnlineOrder>) = items(pedidos, key = { "folio-entregar-${it.orderId}" }) { pedido ->
             FolioPorPagarCard(
                 pedido, true, ahora, sinConexion, puedeActualizar, pedido.orderId in ocupados,
                 onListo = { onListo(pedido.orderId) }, onEntregado = { onEntregado(pedido) },
                 muestraAcciones = muestraAcciones,
                 cobradoEnElAparatoCents = cobradosEnElAparato[pedido.orderId],
                 cobradoConTarjetaCents = cobradosConTarjeta[pedido.orderId],
+                ahoraDelServidor = ahoraDelServidor,
+                noSePudoLeer = noSePudoLeer,
+                onPrepararYa = { onPrepararYa(pedido.orderId) },
             )
+        }
+        if (conTocan) {
+            item(key = "h-folios-por-entregar") {
+                CabeceraDeFolios(TextosPedidosEnLinea.SECCION_POR_ENTREGAR, nTocan, deHace, "seccion-por-entregar")
+            }
+            tarjetas(tocaEntregar)
+        }
+        if (nEsperan > 0) {
+            item(key = "h-folios-salen-solos") {
+                CabeceraDeFolios(TextosPedidosEnLinea.SALEN_SOLOS, nEsperan, deHace.takeIf { !conTocan }, "seccion-salen-solos")
+            }
+            tarjetas(salenSolos)
         }
         if (hayMasPorEntregar) {
             item(key = "folios-entregar-mas") {
@@ -421,6 +475,7 @@ internal fun LazyListScope.seccionesDeFolios(
             puedeCancelar = puedeCancelarGuardado,
             onYaLlego = onYaLlego,
             onCancelar = onCancelarGuardado,
+            ahoraDelServidor = ahoraDelServidor,
         ) { onCargarMas(OnlineOrdersViewModel.SECCION_AL_LLEGAR) }
     }
 }

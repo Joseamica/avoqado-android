@@ -6,15 +6,21 @@ import com.avoqado.pos.onlineorders.data.OnlineOrdersRepository
 import com.avoqado.pos.onlineorders.domain.AccionResultado
 import com.avoqado.pos.onlineorders.domain.ConteosPorPagar
 import com.avoqado.pos.onlineorders.domain.CursoresPorPagar
+import com.avoqado.pos.onlineorders.domain.HuellaDeFolio
 import com.avoqado.pos.onlineorders.domain.Inbox
 import com.avoqado.pos.onlineorders.domain.ListaPorPagar
 import com.avoqado.pos.onlineorders.domain.OnlineOrder
 import com.avoqado.pos.onlineorders.domain.OnlineOrderStatus
+import com.avoqado.pos.onlineorders.domain.SalidaDeClase
 import com.avoqado.pos.onlineorders.presentation.OnlineOrdersViewModel
 import com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea
+import com.avoqado.pos.onlineorders.presentation.conLoCobradoEnElAparato
 import com.avoqado.pos.onlineorders.presentation.filtrarFolios
 import com.avoqado.pos.onlineorders.presentation.formatoPesos
 import com.avoqado.pos.onlineorders.presentation.hayAbono
+import com.avoqado.pos.onlineorders.presentation.esperaSuHora
+import com.avoqado.pos.onlineorders.presentation.huellaDe
+import com.avoqado.pos.onlineorders.presentation.ocultosQueSiguen
 import com.avoqado.pos.onlineorders.presentation.numeroDeSeccion
 import com.avoqado.pos.onlineorders.presentation.numeroDelMenu
 import com.avoqado.pos.onlineorders.presentation.sinLosYaAtendidos
@@ -87,6 +93,15 @@ class PorPagarTest {
         "pollSeconds":30,"counts":{"toPay":2,"toDeliver":1},"toPay":[$porPagar],"toDeliver":[$porEntregar],
         "nextCursors":{"toPay":${cursorPagar?.let { "\"$it\"" } ?: "null"},"toDeliver":${cursorEntregar?.let { "\"$it\"" } ?: "null"}},
         "store":{"status":"OPEN","reason":null,"pausedUntil":null,"manualPause":false}}}"""
+
+    /** hz:a5bfc2b4:D1: con ella se sabe a qué hora debió salir cada comanda, aunque el reloj de la caja esté mal. */
+    @Test
+    fun `P1 la lista trae la hora del SERVIDOR, y sin ella se lee igual`() = runTest {
+        server.enqueue(MockResponse().setBody(cuerpo()))
+        assertEquals(Instant.parse("2026-11-06T18:10:00Z"), repo.porPagar(conLatido = false).getOrThrow().horaDelServidor)
+        server.enqueue(MockResponse().setBody(cuerpo().replace(""""serverTime":"2026-11-06T18:10:00.000Z",""", "")))
+        assertNull(repo.porPagar(conLatido = false).getOrThrow().horaDelServidor)
+    }
 
     @Test
     fun `porPagar parsea folios con saldo en centavos exactos`() = runTest {
@@ -536,6 +551,72 @@ class PorPagarBandejaTest {
         assertEquals(101, vm.porPagar.value!!.porEntregar.size)
     }
 
+    // MARK: - Los que esperan la hora de su salida (hz:a5bfc2b4:D1)
+
+    /** Pagado y de salida; con [espera], todavía sin soltar. */
+    private fun deSalida(id: String, espera: Boolean = true) = folio(id, status = OnlineOrderStatus.ACCEPTED, pago = "PAID", falta = 0).copy(
+        esDeSalida = true,
+        salida = SalidaDeClase(Instant.parse("2026-11-06T19:00:00Z"), "Yoga", sale = Instant.parse("2026-11-06T18:45:00Z")).takeIf { espera },
+    )
+
+    private fun ListaPorPagar.conEspera(n: Int) = copy(counts = counts.copy(enEspera = n))
+
+    @Test
+    fun `P1 Cargar mas trae los que esperan de la pagina siguiente y cuantos son`() = runTest(dispatcher) {
+        respuesta = Result.success(lista(porEntregar = listOf(deSalida("e1"), folio("e2", pago = "PAID", falta = 0)), toDeliver = 3, cursorEntregar = "c1").conEspera(1))
+        respuestasPorCursor["c1"] = Result.success(lista(porEntregar = listOf(deSalida("e3")), toDeliver = 4).conEspera(2))
+        val vm = armar()
+        vm.refrescar()
+        vm.cargarMasFolios(OnlineOrdersViewModel.SECCION_POR_ENTREGAR)
+        advanceUntilIdle()
+
+        val leida = vm.porPagar.value!!
+        assertEquals(listOf("e1", "e2", "e3"), leida.porEntregar.map { it.orderId })
+        assertEquals("los dos números, de la misma lectura", 4 to 2, leida.counts.toDeliver to leida.counts.enEspera)
+    }
+
+    @Test
+    fun `P1 lo escondido y lo cobrado aqui mueven cada conteo y no pierden los demas`() {
+        val porCobrar = folio("p1").copy(esDeSalida = true, salida = SalidaDeClase(Instant.parse("2026-11-06T19:00:00Z")))
+        val base = lista(porPagar = listOf(porCobrar, folio("p2")), porEntregar = listOf(deSalida("e1"), folio("e2", pago = "PAID", falta = 0)), toPay = 9, toDeliver = 80)
+            .let { it.copy(counts = it.counts.copy(enEspera = 61, alLlegar = 5)) }
+
+        // Efectivo cobrado aquí que aún no sube: el de salida se va con los que esperan; el otro, con los que toca entregar.
+        val cobrados = conLoCobradoEnElAparato(base, setOf("p1", "p2"))
+        assertEquals(listOf("p1", "p2", "e1", "e2"), cobrados.porEntregar.map { it.orderId })
+        assertEquals(base.counts.copy(toPay = 7, toDeliver = 82, enEspera = 62), cobrados.counts)
+
+        // Escondido tras su acción, cada uno se resta sólo de su grupo.
+        fun sin(id: String) = sinLosYaAtendidos(base, mapOf(id to huellaDe(base, id)!!)).counts
+        assertEquals(base.counts.copy(toDeliver = 79, enEspera = 60), sin("e1"))
+        assertEquals(base.counts.copy(toDeliver = 79), sin("e2"))
+        assertEquals(base.counts.copy(toPay = 8), sin("p1"))
+    }
+
+    @Test
+    fun `P1 el que se adelanto se ve y se cuenta con los que toca entregar mientras la lista lo traiga esperando`() {
+        val espera = lista(porEntregar = listOf(deSalida("e1"), deSalida("e3")), toDeliver = 80).conEspera(61)
+        val suelto = lista(porEntregar = listOf(deSalida("e1", espera = false), deSalida("e3")), toDeliver = 80).conEspera(60)
+        // «Se está preparando», o en otra caja ya le dieron «Listo».
+        for (estado in listOf(OnlineOrderStatus.ACCEPTED, OnlineOrderStatus.READY)) {
+            val ocultos = mapOf("e1" to HuellaDeFolio("toDeliver", OnlineOrderStatus.ACCEPTED, 0, quedo = estado))
+            val vista = sinLosYaAtendidos(espera, ocultos)
+            assertEquals(
+                listOf(Triple("e1", estado, false), Triple("e3", OnlineOrderStatus.ACCEPTED, true)),
+                vista.porEntregar.map { Triple(it.orderId, it.status, esperaSuHora(it)) },
+            )
+            assertEquals("uno menos espera, y el total es el mismo", espera.counts.copy(enEspera = 60), vista.counts)
+            assertEquals("la marca dura mientras lo traiga así", ocultos, ocultosQueSiguen(ocultos, espera))
+
+            assertEquals("ya suelto: tal cual lo dice el SERVIDOR", suelto, sinLosYaAtendidos(suelto, ocultos))
+            assertTrue("y la marca se suelta", ocultosQueSiguen(ocultos, suelto).isEmpty())
+        }
+        // La huella dice cómo venía, espere o no.
+        assertEquals(HuellaDeFolio("toDeliver", OnlineOrderStatus.ACCEPTED, 0), huellaDe(espera, "e1"))
+        val porPagar = lista(porPagar = listOf(folio("p1").copy(salida = SalidaDeClase(Instant.parse("2026-11-06T19:00:00Z")))))
+        assertEquals(HuellaDeFolio("toPay", OnlineOrderStatus.PENDING_ACCEPTANCE, 13400), huellaDe(porPagar, "p1"))
+    }
+
     /** A5 (Codex fase 3-4 r1 #4, regla A2): una relectura a la que le falla una página extra nunca recorta lo que ya se veía. */
     @Test
     fun `P2 an incomplete re-read never truncates - the 101st stays visible with an error flag`() = runTest(dispatcher) {
@@ -731,6 +812,34 @@ class PorPagarBandejaTest {
         assertNull("pasada la hora", textoDeVencimiento(abono, Instant.parse("2026-11-06T18:40:00Z"), sinConexion = false))
         // Sin abono, como siempre.
         assertNotNull(textoDeVencimiento(folio("b", vence = "2026-11-06T18:30:00Z"), Instant.parse("2026-11-06T18:10:00Z"), false))
+    }
+
+    /** hz:a5bfc2b4:D1: su salida ya dice para cuándo es, y pueden faltar horas: «Vence en N min» sólo entra en la última media hora. */
+    @Test
+    fun `P2 un folio con su salida a la vista no dice Vence en N min si faltan mas de 30`() {
+        val ahora = Instant.parse("2026-11-06T18:00:00Z")
+        val salida = SalidaDeClase(Instant.parse("2026-11-06T18:01:00Z"), "Yoga")
+        fun deSalida(vence: String) = folio("s", vence = vence).copy(esDeSalida = true, salida = salida)
+        assertNull(textoDeVencimiento(deSalida("2026-11-06T18:30:01Z"), ahora, sinConexion = false))
+        assertTrue("sin red, la hora fija de hoy", textoDeVencimiento(deSalida("2026-11-06T18:30:01Z"), ahora, sinConexion = true)?.texto.orEmpty().startsWith("Vence a las "))
+        assertEquals("Vence en 30 min", textoDeVencimiento(deSalida("2026-11-06T18:30:00Z"), ahora, sinConexion = false)!!.texto)
+        assertTrue(textoDeVencimiento(deSalida("2026-11-06T17:59:00Z"), ahora, sinConexion = false)!!.texto.startsWith("Venció a las "))
+        // Con la clase cancelada (es de salida, pero no dice de cuál) y en uno de siempre, como hoy.
+        assertEquals("Vence en 31 min", textoDeVencimiento(folio("c", vence = "2026-11-06T18:31:00Z").copy(esDeSalida = true), ahora, false)!!.texto)
+        assertEquals("Vence en 31 min", textoDeVencimiento(folio("d", vence = "2026-11-06T18:31:00Z"), ahora, false)!!.texto)
+    }
+
+    /** hz:a5bfc2b4:D1: «hoy» y «mañana» de una salida se deciden con la hora del SERVIDOR: el reloj de la caja puede ir corrido. */
+    @Test
+    fun `P2 la hora del SERVIDOR sale de la ultima bandeja leida y avanza con el reloj de la caja`() = runTest(dispatcher) {
+        val vm = armar()
+        assertEquals("sin haber leído nada, la de la caja", Instant.ofEpochMilli(reloj), vm.horaDelServidor())
+        vm.refrescar()
+        assertEquals(Instant.parse("2026-11-06T18:00:00Z"), vm.horaDelServidor())
+        reloj += 60_000
+        coEvery { repo.inbox(any(), any(), any()) } returns Result.failure(IOException("sin red"))
+        vm.refrescar()
+        assertEquals("sin red sigue con lo último que supo", Instant.parse("2026-11-06T18:01:00Z"), vm.horaDelServidor())
     }
 
     @Test
