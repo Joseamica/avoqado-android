@@ -3,12 +3,14 @@ package com.avoqado.pos.articles.presentation.products
 import android.app.Application
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import com.avoqado.pos.articles.data.model.ArticleProduct
@@ -56,7 +58,7 @@ class PrecioIlegibleTest {
 
     private fun altas(veces: Int, precio: Double? = null) = verify(exactly = veces) {
         vm.createProduct(
-            any(), any(), any(), any(), any(), any(), any(), if (precio == null) any() else precio,
+            any(), any(), any(), any(), any(), any(), if (precio == null) any() else precio,
             any(), any(), any(), any(), any(), any(), any(),
         )
     }
@@ -75,25 +77,12 @@ class PrecioIlegibleTest {
         altas(1, 1250.0)
     }
 
-    /** El campo queda apagado, pero su texto SÍ se manda: sin aviso, el producto quedaba en $0 (auditoría r1 #1). */
-    @Test fun `con precio variable lo que quedo escrito tambien se revisa y dice como corregirlo`() {
+    /** hz:00e03653:D5: «Precio variable» apagaba el precio y el SERVIDOR, que no tiene dónde guardarlo, dejaba el producto en $0. */
+    @Test fun `la ficha no ofrece precio variable y el precio siempre se puede escribir`() {
         rule.setContent { AvoqadoTheme { ProductDetailView(product = null, viewModel = vm, onDismiss = {}) } }
-        campo("Nombre").performTextInput("Silla")
-        campo("Precio").performTextInput("1,250")
-        rule.onNodeWithText("Precio fijo").performClick()
-        rule.onNodeWithText("Precio variable").performClick()
-        rule.onNodeWithText("Crear").performClick()
-        rule.onNodeWithText("$AVISO\nRegresa a «Precio fijo» para corregirlo.").assertIsDisplayed()
-        altas(0)
-
-        rule.onNodeWithText("Entendido").performClick()
-        rule.onNodeWithText("Precio variable").performClick()
-        rule.onNodeWithText("Precio fijo").performClick()
-        campo("Precio").performTextReplacement("1250")
-        rule.onNodeWithText("Precio fijo").performClick()
-        rule.onNodeWithText("Precio variable").performClick()
-        rule.onNodeWithText("Crear").performClick()
-        altas(1, 1250.0)
+        campo("Precio").performScrollTo().assertIsEnabled()
+        rule.onNodeWithText("Tipo de precio").assertDoesNotExist()
+        rule.onNodeWithText("Precio fijo").assertDoesNotExist()
     }
 
     @Test fun `al editar con coma no se manda y se explica`() {
@@ -104,7 +93,7 @@ class PrecioIlegibleTest {
         rule.onNodeWithText(AVISO).assertIsDisplayed()
         verify(exactly = 0) {
             vm.updateProduct(
-                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
             )
         }
     }

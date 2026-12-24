@@ -40,14 +40,8 @@ class ArticlesModelsTest {
     }
 
     @Test
-    fun `product displayPrice shows Variable for VARIABLE priceType`() {
-        val product = ArticleProduct(id = "1", name = "item", priceType = "VARIABLE", price = 10.0)
-        assertEquals("Variable", product.displayPrice)
-    }
-
-    @Test
     fun `product displayPrice formats fixed price with dollar sign`() {
-        val product = ArticleProduct(id = "1", name = "item", priceType = "FIXED", price = 12.5)
+        val product = ArticleProduct(id = "1", name = "item", price = 12.5)
         assertEquals("$12.50", product.displayPrice)
     }
 

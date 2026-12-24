@@ -52,7 +52,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.avoqado.pos.articles.data.model.ArticleCategory
 import com.avoqado.pos.articles.data.model.ArticleProduct
-import com.avoqado.pos.articles.data.model.PriceType
 import com.avoqado.pos.articles.data.model.ProductType
 import android.widget.Toast
 import androidx.compose.ui.platform.LocalContext
@@ -241,7 +240,6 @@ fun ProductListView(viewModel: ArticlesViewModel) {
                                 viewModel.createProduct(
                                     name = nombre.trim(),
                                     type = ProductType.REGULAR,
-                                    priceType = PriceType.FIXED,
                                     price = precio.toDoubleOrNull(),
                                     isActive = true,
                                     trackInventory = false,

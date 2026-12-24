@@ -1452,7 +1452,7 @@ class ArticlesRepository @Inject constructor(
 /** El producto del catálogo guardado, en la forma de Artículos (sólo lectura, IVA por producto plan 7). */
 internal fun Product.aArticuloDeLectura() = ArticleProduct(
     id = id, name = name, description = description, type = type, sku = sku, gtin = gtin, price = priceValue,
-    priceType = priceType, active = active, trackInventory = trackInventory, inventoryMethod = inventoryMethod, unit = unit,
+    active = active, trackInventory = trackInventory, inventoryMethod = inventoryMethod, unit = unit,
     categoryId = categoryId, category = category?.let { ArticleCategory(id = it.id, name = it.name, color = it.color) },
     durationMinutes = duration, ivaTratamiento = ivaTratamiento,
     desdeCatalogoGuardado = true, // r2 R2-14: la ficha que se abra de aquí es de sólo lectura

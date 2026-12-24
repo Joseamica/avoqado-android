@@ -30,11 +30,6 @@ enum class ProductType(val label: String) {
     OTHER("Otro"),
 }
 
-enum class PriceType {
-    FIXED,
-    VARIABLE,
-}
-
 enum class InventoryMethod(val label: String, val description: String) {
     QUANTITY("Por cantidad", "Controla el inventario por unidades disponibles"),
     RECIPE("Por receta", "Descuenta ingredientes según la receta del producto"),
@@ -118,7 +113,6 @@ data class ArticleProduct(
     val gtin: String? = null,
     val price: Double? = null,
     val cost: Double? = null,
-    val priceType: String? = null,
     val taxRate: Double? = null,
     /** IVA del producto (IVA por producto). Sólo se MUESTRA (plan 7, D2): se cambia en el dashboard. */
     val ivaTratamiento: String? = null,
@@ -139,7 +133,6 @@ data class ArticleProduct(
 
     val displayPrice: String
         get() = when {
-            priceType == "VARIABLE" -> "Variable"
             price != null -> "$${String.format(Locale.US, "%.2f", price)}"
             else -> "—"
         }

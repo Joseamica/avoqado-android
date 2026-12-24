@@ -10,7 +10,6 @@ import com.avoqado.pos.articles.data.model.ArticleSection
 import com.avoqado.pos.articles.data.model.CreditPackItem
 import com.avoqado.pos.articles.data.model.DiscountScope
 import com.avoqado.pos.articles.data.model.DiscountType
-import com.avoqado.pos.articles.data.model.PriceType
 import com.avoqado.pos.articles.data.model.ProductOption
 import com.avoqado.pos.articles.data.model.ProductType
 import com.avoqado.pos.articles.data.model.RawMaterial
@@ -281,7 +280,6 @@ class ArticlesViewModel @Inject constructor(
         categoryId: String? = null,
         sku: String? = null,
         gtin: String? = null,
-        priceType: PriceType,
         price: Double? = null,
         cost: Double? = null,
         isActive: Boolean,
@@ -305,7 +303,6 @@ class ArticlesViewModel @Inject constructor(
                     if (categoryId != null) put("categoryId", categoryId)
                     if (sku != null) put("sku", sku)
                     if (gtin != null) put("gtin", gtin)
-                    put("priceType", priceType.name)
                     if (price != null) put("price", price)
                     if (cost != null) put("cost", cost)
                     put("active", isActive)
@@ -335,7 +332,6 @@ class ArticlesViewModel @Inject constructor(
         categoryId: String? = null,
         sku: String? = null,
         gtin: String? = null,
-        priceType: PriceType,
         price: Double? = null,
         cost: Double? = null,
         isActive: Boolean,
@@ -365,7 +361,6 @@ class ArticlesViewModel @Inject constructor(
                     if (categoryId != null) put("categoryId", categoryId)
                     if (sku != null) put("sku", sku)
                     if (gtin != null) put("gtin", gtin) else if (!abiertaCon?.gtin.isNullOrBlank()) put("gtin", JsonNull)
-                    put("priceType", priceType.name)
                     if (price != null) put("price", price)
                     if (cost != null) put("cost", cost) else if (abiertaCon?.cost != null) put("cost", JsonNull)
                     put("active", isActive)
