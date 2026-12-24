@@ -34,9 +34,11 @@ import com.avoqado.pos.pos.data.model.DescuentoCongelado
 import com.avoqado.pos.pos.data.model.Discount
 import com.avoqado.pos.pos.data.model.aplicarCambiosDePrecio
 import com.avoqado.pos.pos.data.model.avisoDeCambioDePrecio
+import com.avoqado.pos.pos.data.model.avisoDeCategoriaDesactivada
 import com.avoqado.pos.pos.data.model.parecidoACodigo
 import com.avoqado.pos.pos.data.model.coincidenciasDeLaLectura
 import com.avoqado.pos.pos.data.model.Product
+import com.avoqado.pos.pos.data.model.ProductCategory
 import com.avoqado.pos.pos.data.model.Promotion
 import com.avoqado.pos.pos.data.model.SavedCart
 import com.avoqado.pos.pos.data.model.SavedCartItem
@@ -114,7 +116,12 @@ sealed interface ScannedBarcodeResult {
  * lo primero salía un destello de «Sin resultados» en la primera tecla (ronda de arreglo 1 de T4, #2); sin lo segundo quedaban
  * visibles y TOCABLES los de la consulta anterior (Codex P2-3: se vendía «Gorra» con «AG-1» escrito).
  */
-data class Busqueda(val texto: String = "", val resultados: List<ResultadoDeBusqueda> = emptyList()) {
+data class Busqueda(
+    val texto: String = "",
+    val resultados: List<ResultadoDeBusqueda> = emptyList(),
+    /** hz:d5513640:D1: sin resultados, lo que sí existe pero su categoría está desactivada. Sin decirlo, la CAJERA creaba el producto otra vez. */
+    val apagado: Product? = null,
+) {
     fun resultadosPara(query: String): List<ResultadoDeBusqueda> = if (query.isBlank() || texto != query) emptyList() else resultados
     fun sinResultadosPara(query: String): Boolean = query.isNotBlank() && texto == query && resultados.isEmpty()
 }
@@ -1149,12 +1156,6 @@ class CartViewModel @Inject constructor(
     }
 
     /**
-     * hz:e218a244:D1: entra OTRA persona con su PIN y la pantalla se rehace para sus permisos, lo que destruye este carrito. La venta
-     * a medias se guarda antes en «Carritos guardados» (como Shopify POS Pro; Odoo la conserva), con la misma copia y las mismas
-     * protecciones que el botón «Guardar carrito» (la tarjeta en duda de hz:83064746:D5 incluida). Lo que ese botón no deja guardar
-     * (cobro parcial, vales con abono…) se dice; antes se perdía sin aviso.
-     */
-    /**
      * hz:e218a244:D1 (full-testing en la SAMSUNG): lo que impide soltar esta venta ANTES de que alguien teclee su PIN en «Cambiar
      * usuario». Un cobro parcial no se puede guardar y, tras el relevo, quien entra no tiene de dónde cobrar su saldo: se frena aquí
      * con el mismo texto del botón «Guardar carrito». null = se puede cambiar (lo demás se guarda solo al entrar otra persona).
@@ -1168,9 +1169,22 @@ class CartViewModel @Inject constructor(
             ?: PAGAR_DESPUES_EN_CURSO.takeIf { _pagarDespuesEnCurso.value != null }
     }
 
+    /** ¿Se perdería algo si se va la pantalla de «Cobrar»? (hz:d4b40380:D1) */
+    fun hayVentaEnCobrar(): Boolean = !cerrado && (cobroAbierto || !_cartState.value.isEmpty)
+
+    /**
+     * hz:e218a244:D1: la pantalla se rehace para los permisos de quien entra con su PIN, lo que destruye este carrito; también con la
+     * MISMA persona si cambiaron sus permisos, el plan o las reservas (hz:d4b40380:D1). La venta a medias se guarda antes en «Carritos
+     * guardados» (como Shopify POS Pro; Odoo la conserva), con la misma copia y las mismas protecciones que el botón «Guardar carrito»
+     * (la tarjeta en duda de hz:83064746:D5 incluida). Lo que ese botón no deja guardar (cobro parcial, vales con abono…) se dice.
+     */
     fun guardarAlEntrarOtraPersona(): String? {
         val venta = _cartState.value
         if (venta.isEmpty) return null
+        // La cuenta de una mesa sigue en su mesa, que la vuelve a poner en «Cobrar»: con una copia se podría cobrar dos veces (hz:d4b40380:D1).
+        // Tras un abono su renglón dice «Saldo pendiente»; el de una venta de mostrador a medias va ligado a su orden (hayVentaAMedias).
+        if (cobrandoUnaMesa() && !hayVentaAMedias() &&
+            venta.items.all { it.name == "Cuenta ${tableSession.current()?.etiqueta}" || it.name == "Saldo pendiente" }) return null
         val total = venta.totalDisplay
         // hz:77a30fe8:D8: sin sucursal, la sesión se cerró sola: quien tiene varias puede volver a entrar a otra, así que se dice cuál es.
         val sucursal = if (secureStorage.venueId != null) null
@@ -2026,8 +2040,16 @@ class CartViewModel @Inject constructor(
         customerDisplay.showCart(_cartState.value)
     }
 
+    /** El catálogo completo, para buscar por id o por código. Lo que se OFRECE es [enVenta]. */
     val products = productsRepository.products
-    val categories = productsRepository.categories
+
+    /** Lo que se ofrece en la cuadrícula, el buscador y los atajos: sin lo de una categoría desactivada (hz:d5513640:D1). */
+    val enVenta: StateFlow<List<Product>> = productsRepository.products
+        .map { todos -> todos.filter { it.categoriaEncendida } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), productsRepository.products.value.filter { it.categoriaEncendida })
+    val categories: StateFlow<List<ProductCategory>> = productsRepository.categories
+        .map { todas -> todas.filter { it.active != false } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), productsRepository.categories.value.filter { it.active != false })
     val isLoading = productsRepository.isLoading
     val savedCarts = savedCartsRepository.deLaSucursal
 
@@ -2054,10 +2076,10 @@ class CartViewModel @Inject constructor(
      * principal (Codex 6, meta 5,000 variantes). La cuadrícula y la búsqueda las colocan en O(n); el catálogo sigue PLANO (el
      * escáner, promociones y merma buscan por id ahí).
      */
-    val familias: StateFlow<Map<String, Familia>> = productsRepository.products
+    val familias: StateFlow<Map<String, Familia>> = enVenta
         .map { withContext(calculoDeCatalogo) { familiasDe(it) } }
         // Valor inicial = lo ya cargado: cada mesa y el cobro crean un ViewModel nuevo y el primer cuadro no puede pintar las variantes sueltas.
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), familiasDe(productsRepository.products.value))
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), familiasDe(enVenta.value))
 
     /**
      * Q6: por nombre sale la familia (una vez); sólo por código (SKU, barcode, GTIN), la variante. La lógica vive en `Familias.kt`.
@@ -2065,10 +2087,16 @@ class CartViewModel @Inject constructor(
      * «Sin resultados» sólo con los resultados de lo que está escrito AHORA (ver [Busqueda]).
      */
     val busqueda: StateFlow<Busqueda> = combine(
-        productsRepository.products,
+        enVenta,
         familias,
         _searchQuery,
-    ) { ps, fs, q -> Busqueda(q, withContext(calculoDeCatalogo) { buscarEnCatalogo(ps, fs, q) }) }
+    ) { ps, fs, q ->
+        withContext(calculoDeCatalogo) {
+            val resultados = buscarEnCatalogo(ps, fs, q)
+            val apagado = if (resultados.isEmpty()) buscarEnCatalogo(products.value.filterNot { it.categoriaEncendida }, emptyMap(), q).firstOrNull() else null
+            Busqueda(q, resultados, (apagado as? ResultadoDeBusqueda.DeProducto)?.producto)
+        }
+    }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), Busqueda())
 
     val searchResults: StateFlow<List<ResultadoDeBusqueda>> = busqueda
@@ -3342,6 +3370,8 @@ class CartViewModel @Inject constructor(
         personasQueFaltan: Int? = null,
         /** hz:83064746:D5 (Codex r4 #4): los cobros con tarjeta de este pago; su venta se suelta al retirar la copia. */
         cobrosConTarjeta: List<String> = emptyList(),
+        /** hz:fb02e3e1:D6: el cobro ya mandó a cocina todo el carrito (`PaymentCompletion.comandaMandada`). */
+        comandaMandada: Boolean = false,
     ): CobroAplicado = delCobro {
         // 🔴 Se fotografía ANTES de tocar nada: cerrar la venta borra la validación,
         // el código y el staff, y la captura corre después. Ver [ReferralPendiente].
@@ -3401,6 +3431,7 @@ class CartViewModel @Inject constructor(
                 // orden PAGADA (pasa con un premio mayor que la parte cobrada). Dejarlo permitía cobrarlo
                 // otra vez en una orden nueva (hallazgo P1 de Codex, ronda 2).
                 if (remainingBalanceCents <= 0 && !_cartState.value.isEmpty) clearCart()
+                if (comandaMandada) _cartState.update { it.copy(items = it.items.map { linea -> linea.copy(piezasEnCocina = linea.quantity, notaEnCocina = linea.itemNote) }) }
                 // D7 (27-oct): el SERVIDOR confirmó un saldo que no es lo que valen los renglones que quedan (otra caja
                 // abonó, la terminal quitó un descuento) o ya no queda renglón: el carrito enseña ESE saldo, en la misma
                 // venta, para que se pueda cobrar. Sin confirmación (resta local) no se toca: es la de siempre.
@@ -3525,6 +3556,9 @@ class CartViewModel @Inject constructor(
         consultasDeCodigo.update { it + 1 }
         try {
             val resultado = conLasDosLecturas(rawCode, lecturaUs)
+            // hz:d5513640:D1: se dice por qué; «Producto no encontrado · Crear nuevo» haría un duplicado.
+            val leido = (resultado as? ScannedBarcodeResult.ProductFound)?.product ?: (resultado as? ScannedBarcodeResult.WeightedProductFound)?.product
+            if (leido?.categoriaEncendida == false) return ScannedBarcodeResult.Error(avisoDeCategoriaDesactivada(leido))
             // D56: la tarjeta pegada al FINAL de lo que ya había en el campo manual de «Escanear» (WINDOWS: la pistola teclea en
             // el campo) nunca ofrece «Crear nuevo». No se lee: se pide volver a escanearla (leerla abría la respuesta tardía que se
             // liga a otra venta y los choques con el catálogo, Codex D56 r2–r3). Al último: lo que el catálogo reconoce gana.
@@ -3942,7 +3976,7 @@ class CartViewModel @Inject constructor(
     fun productoParaAgregar(parte: com.avoqado.pos.loyalty.data.ParteDelPremio, menu: Set<String>?): Product? {
         if (parte.tipo != "PRODUCTO") return null
         val producto = products.value.firstOrNull { it.id == parte.productId } ?: return null
-        if (producto.soldByWeight || producto.active == false) return null
+        if (producto.soldByWeight || producto.active == false || !producto.categoriaEncendida) return null
         val categoria = producto.categoryId ?: producto.category?.id // fix round 1 #10: como la cuadrícula
         if (menu != null && (categoria == null || categoria !in menu)) return null
         return producto
@@ -5118,7 +5152,9 @@ class CartViewModel @Inject constructor(
         val suyas = venta.items.associateBy { it.id }
         val quedan = actual.items.mapNotNull { linea ->
             val suya = suyas[linea.id] ?: return@mapNotNull linea
-            (linea.quantity - suya.quantity).takeIf { it > 0 }?.let { linea.copy(id = UUID.randomUUID().toString(), quantity = it) }
+            // Lo que se queda entró después: ninguna de esas piezas fue todavía a la cocina.
+            (linea.quantity - suya.quantity).takeIf { it > 0 }
+                ?.let { linea.copy(id = UUID.randomUUID().toString(), quantity = it, piezasEnCocina = 0, notaEnCocina = null) }
         }
         finalizarVenta()
         if (quedan.isNotEmpty()) _cartState.update { it.copy(items = quedan) }

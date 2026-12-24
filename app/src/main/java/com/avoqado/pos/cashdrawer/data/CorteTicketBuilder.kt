@@ -38,7 +38,7 @@ object CorteTicketBuilder {
      * este aparato no lo conoce y el corte decía «Sobrante $410.00» (el servidor cerró en $0.00). El aviso lo nombra primero.
      */
     const val AVISO_SIN_CONFIRMAR =
-        "Sin conexión: este corte sólo cuenta lo cobrado en este aparato. Falta el efectivo que cobraron otras tablets, " +
+        "Sin conexión: este corte sólo cuenta lo cobrado en este aparato. Falta el efectivo que cobraron otros aparatos, " +
             "la terminal o el dashboard, así que la diferencia todavía no es real. Al volver la conexión se calcula sola: " +
             "vuelve a abrirlo entonces."
 
@@ -46,7 +46,7 @@ object CorteTicketBuilder {
     val TICKET_SIN_CONFIRMAR = listOf(
         "SIN CONEXIÓN: sólo cuenta lo",
         "cobrado en este aparato. Falta",
-        "lo de otras tablets, la",
+        "lo de otros aparatos, la",
         "terminal o el dashboard: la",
         "diferencia todavía no es real.",
         "Reimprímelo con conexión.",

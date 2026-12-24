@@ -140,12 +140,13 @@ class TrabajoDeLaOrdenTest {
 
     @Test fun `SQL real incluye toda la cola pendiente sin mezclar sucursales ni ACKED`() {
         DriverManager.getConnection("jdbc:sqlite::memory:").use { db ->
-            db.createStatement().use { it.execute("CREATE TABLE pos_sync_intents (venue_id TEXT, type TEXT, status TEXT, payload_json TEXT)") }
-            db.prepareStatement("INSERT INTO pos_sync_intents VALUES (?, 'ADD_ITEMS', ?, ?)").use { insert ->
+            db.createStatement().use { it.execute("CREATE TABLE pos_sync_intents (venue_id TEXT, type TEXT, status TEXT, payload_json TEXT, created_at INTEGER, seq INTEGER)") }
+            db.prepareStatement("INSERT INTO pos_sync_intents VALUES (?, 'ADD_ITEMS', ?, ?, ?, ?)").use { insert ->
                 for (index in 0..1002) {
                     insert.setString(1, if (index == 1002) "otra" else "v1")
                     insert.setString(2, if (index == 1001) "ACKED" else listOf("PENDING", "HELD", "REJECTED")[index % 3])
                     insert.setString(3, """{"orderId":"o1"}""")
+                    insert.setLong(4, index.toLong()); insert.setInt(5, 2000 - index)
                     insert.addBatch()
                 }
                 insert.executeBatch()
@@ -153,9 +154,12 @@ class TrabajoDeLaOrdenTest {
             db.prepareStatement(INTENTS_SIN_RESOLVER_SQL.replace(":venueId", "?")).use { query ->
                 query.setString(1, "v1")
                 query.executeQuery().use { rows ->
+                    val horas = mutableListOf<Long>()
                     val projected = buildList {
-                        while (rows.next()) add(fila(rows.getString("type"), rows.getString("status"), rows.getString("payload_json")))
+                        while (rows.next()) { horas += rows.getLong("created_at"); add(fila(rows.getString("type"), rows.getString("status"), rows.getString("payload_json"))) }
                     }
+                    // hz:d4a69b04:D1: en el orden de la FILA, no el del reloj ni el de llegada a la tabla: de ahí sale la hora que no retrocede.
+                    assertEquals(horas.sortedDescending(), horas)
                     val t = SyncOutbox.resumirTrabajo(projected, ids)
                     assertEquals(1001, t.intents); assertEquals(333, t.rechazados); assertEquals(668, t.enCamino)
                 }

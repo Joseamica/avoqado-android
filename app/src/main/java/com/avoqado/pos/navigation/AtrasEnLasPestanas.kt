@@ -2,6 +2,9 @@ package com.avoqado.pos.navigation
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.navigation.NavController
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavGraphBuilder
@@ -9,6 +12,8 @@ import androidx.navigation.compose.composable
 
 /** Ir a una pestaña: la que se deja guarda su estado y la que se abre recupera el suyo. */
 internal fun NavController.irAPestana(ruta: String) {
+    // Un alta a medio guardar se cancelaría al salir (hz:94a235df:D3). Todo cambio de pestaña pasa por aquí.
+    if (com.avoqado.pos.bloqueo.PantallaDelPos.guardandoAlta.value) return
     navigate(ruta) {
         popUpTo(graph.findStartDestination().id) { saveState = true }
         launchSingleTop = true
@@ -26,12 +31,27 @@ internal fun NavGraphBuilder.pestana(
     navController: NavController,
     ruta: String,
     cobrando: () -> Boolean = { false },
+    /** Cómo se vuelve a la de inicio. El grafo pasa la que además la marca en la barra (hz:94a235df:D6). */
+    volver: (String) -> Unit = navController::irAPestana,
     contenido: @Composable () -> Unit,
 ) = composable(ruta) {
     val inicio = navController.graph.findStartDestination().route
     BackHandler(enabled = cobrando() || ruta != inicio) {
         // Se vuelve a preguntar al tocar: entre abrir el cobro y repintar, lo de arriba todavía es lo viejo (Codex r1 #1).
-        if (!cobrando() && inicio != null) navController.irAPestana(inicio)
+        if (!cobrando() && inicio != null) volver(inicio)
     }
     contenido()
+}
+
+/**
+ * La pestaña de inicio que recibe Navigation. Si cambia (el plan ganó Reservas, llegó otro permiso), la librería vacía la pila: con una
+ * venta en «Cobrar» se conserva la que había y la nueva entra cuando ya no hay venta (hz:d4b40380:D1). También al girar la tablet, que
+ * vuelve a armar la pantalla con la venta viva (auditoría r2 #1).
+ */
+@Composable
+internal fun inicioSinBorrarLaVenta(inicio: MainTab, hayVenta: () -> Boolean): MainTab {
+    val vigente = rememberSaveable { mutableStateOf(inicio) }
+    // Después de pintar, no antes: al volver a armarse, Navigation restaura su pila guardada y tiene que recibir el inicio de esa pila.
+    SideEffect { if (vigente.value != inicio && !hayVenta()) vigente.value = inicio }
+    return vigente.value
 }

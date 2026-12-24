@@ -128,6 +128,9 @@ object PantallaDelPos {
 
     private fun recalcularAvisos() { _avisosEsperan.value = _tapada.value || !arranqueDecidido }
 
+    /** «Crear producto» o «Crear cliente» está guardando: no se cambia de pestaña ni de persona, o lo creado no entra a la venta (hz:94a235df:D3, D4, D7). */
+    val guardandoAlta = MutableStateFlow(false)
+
     /** La ruta actual es la raíz de una pestaña visible. */
     val enRaiz = MutableStateFlow(false)
 

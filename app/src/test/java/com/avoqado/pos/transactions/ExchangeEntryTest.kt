@@ -40,6 +40,13 @@ class ExchangeEntryTest {
         assertTrue(decide(sale.copy(exchangeable = false, notExchangeableReason = "ONLINE_CARD")).visible)
     }
 
+    // hz:a5bfc2b4:D1: el pedido pagado que espera la hora de su clase todavía no se prepara. El mismo texto del SERVIDOR.
+    @Test fun `EN_ESPERA says the order is not prepared yet and to refund it and charge it again`() {
+        val waiting = decide(sale.copy(exchangeable = false, notExchangeableReason = "EN_ESPERA"))
+        assertEquals("Este pedido todavía no se prepara. Reembólsalo y cóbralo de nuevo con lo que quiere.", waiting.blockedReason)
+        assertTrue(waiting.visible)
+    }
+
     @Test fun `entry asks for manager PIN only when override is available`() {
         assertTrue(decide(refund = false, overrideEnabled = true).requiresPin)
         assertFalse(decide(refund = false, overrideEnabled = false).visible)

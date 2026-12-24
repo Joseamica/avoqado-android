@@ -1,7 +1,6 @@
 package com.avoqado.pos.onlineorders.presentation
 
 import com.avoqado.pos.onlineorders.data.FolioCobradoConTarjeta
-import com.avoqado.pos.onlineorders.domain.ConteosPorPagar
 import com.avoqado.pos.onlineorders.domain.HuellaDeFolio
 import com.avoqado.pos.onlineorders.domain.ListaPorPagar
 import com.avoqado.pos.onlineorders.domain.OnlineOrder
@@ -118,9 +117,19 @@ fun conLoCobradoEnElAparato(lista: ListaPorPagar, enCola: Set<String>): ListaPor
     return lista.copy(
         porPagar = quedan,
         porEntregar = movidos + lista.porEntregar.filter { it.orderId !in ids },
-        counts = ConteosPorPagar((lista.counts.toPay - movidos.size).coerceAtLeast(0), lista.counts.toDeliver + movidos.size),
+        counts = lista.counts.copy(
+            toPay = (lista.counts.toPay - movidos.size).coerceAtLeast(0),
+            toDeliver = lista.counts.toDeliver + movidos.size,
+            enEspera = lista.counts.enEspera + movidos.count(::esperaSuHora),
+        ),
     )
 }
+
+/**
+ * hz:a5bfc2b4:D1: en «Por entregar», el que trae `salida` ya está pagado y espera la hora de su salida: el SERVIDOR se la quita cuando lo
+ * suelta. No se entrega, no cuenta como pendiente y no suena. Sólo vale para un renglón de esa lista: uno por pagar también la trae. PURA.
+ */
+fun esperaSuHora(pedido: OnlineOrder): Boolean = pedido.salida != null
 
 /**
  * R100: las marcas de tarjeta que una lectura 2xx y COMPLETA del negocio [venueId] ya cuenta (quien llama garantiza las dos cosas:
@@ -201,21 +210,35 @@ fun huellaDe(lista: ListaPorPagar?, orderId: String): HuellaDeFolio? {
 }
 
 /**
+ * ¿La [lista] trae [orderId] igual que ANTES de la acción? El que se adelantó ([HuellaDeFolio.quedo], hz:a5bfc2b4:D1) además tiene que seguir
+ * esperando: ya suelto vuelve con el MISMO estado y lo mismo por cobrar.
+ */
+private fun sigueComoAntes(huella: HuellaDeFolio, lista: ListaPorPagar, orderId: String): Boolean =
+    huellaDe(lista, orderId) == huella.copy(quedo = null) &&
+        (huella.quedo == null || lista.porEntregar.any { it.orderId == orderId && esperaSuHora(it) })
+
+/**
  * R100 (Codex r2 #3), la regla de la TPV y del DASHBOARD: tras una acción confirmada («Listo», «Entregado», «Cancelar folio») el
  * folio se esconde mientras la lista lo siga trayendo con la huella de ANTES de la acción; así una relectura que falló nunca devuelve
- * un «Listo» o un «Cancelar» vivos. En cuanto el SERVIDOR lo trae distinto, vuelve a salir. PURA.
+ * un «Listo» o un «Cancelar» vivos. En cuanto el SERVIDOR lo trae distinto, vuelve a salir.
+ * hz:a5bfc2b4:D1: el que se adelantó con «Preparar ya» no se esconde: se ve y se cuenta con los que toca entregar. PURA.
  */
 fun sinLosYaAtendidos(lista: ListaPorPagar, ocultos: Map<String, HuellaDeFolio>): ListaPorPagar {
     if (ocultos.isEmpty()) return lista
-    val porPagar = lista.porPagar.filterNot { ocultos[it.orderId] == huellaDe(lista, it.orderId) }
-    val porEntregar = lista.porEntregar.filterNot { ocultos[it.orderId] == huellaDe(lista, it.orderId) }
-    if (porPagar.size == lista.porPagar.size && porEntregar.size == lista.porEntregar.size) return lista
+    fun huellaVigente(orderId: String) = ocultos[orderId]?.takeIf { sigueComoAntes(it, lista, orderId) }
+    val porPagar = lista.porPagar.filter { huellaVigente(it.orderId) == null }
+    val porEntregar = lista.porEntregar.mapNotNull { pedido ->
+        val huella = huellaVigente(pedido.orderId) ?: return@mapNotNull pedido
+        huella.quedo?.let { pedido.copy(status = it, salida = null) }
+    }
+    if (porPagar == lista.porPagar && porEntregar == lista.porEntregar) return lista
     return lista.copy(
         porPagar = porPagar,
         porEntregar = porEntregar,
-        counts = ConteosPorPagar(
-            (lista.counts.toPay - (lista.porPagar.size - porPagar.size)).coerceAtLeast(0),
-            (lista.counts.toDeliver - (lista.porEntregar.size - porEntregar.size)).coerceAtLeast(0),
+        counts = lista.counts.copy(
+            toPay = (lista.counts.toPay - (lista.porPagar.size - porPagar.size)).coerceAtLeast(0),
+            toDeliver = (lista.counts.toDeliver - (lista.porEntregar.size - porEntregar.size)).coerceAtLeast(0),
+            enEspera = (lista.counts.enEspera - (lista.porEntregar.count(::esperaSuHora) - porEntregar.count(::esperaSuHora))).coerceAtLeast(0),
         ),
     )
 }
@@ -227,9 +250,8 @@ fun sinLosYaAtendidos(lista: ListaPorPagar, ocultos: Map<String, HuellaDeFolio>)
  */
 fun ocultosQueSiguen(ocultos: Map<String, HuellaDeFolio>, lista: ListaPorPagar): Map<String, HuellaDeFolio> =
     ocultos.filter { (id, huella) ->
-        val ahora = huellaDe(lista, id)
-        if (ahora != null) {
-            ahora == huella
+        if (huellaDe(lista, id) != null) {
+            sigueComoAntes(huella, lista, id)
         } else {
             (if (huella.seccion == OnlineOrdersViewModel.SECCION_POR_PAGAR) lista.nextCursors.toPay else lista.nextCursors.toDeliver) != null
         }
@@ -245,6 +267,7 @@ data class VencimientoFolio(val texto: String, val pronto: Boolean)
  * Con red «Vence en N min» (N redondeado hacia arriba: nunca promete de más); sin red la hora fija «Vence a las HH:MM», porque un
  * contador sin conexión miente. Ya vencido: «Venció a las HH:MM», sin cuenta ni color. `null` si el folio no trae vencimiento, o si
  * tiene abono (A5, Codex r1 #5): el SERVIDOR conserva vivo un folio con dinero; la tarjeta dice «Ya pagó $X de $Y» y «Falta $Z».
+ * hz:a5bfc2b4:D1: con su salida a la vista pueden faltar horas, y la tarjeta ya dice para cuándo es: los minutos salen en la última media hora.
  */
 fun textoDeVencimiento(pedido: OnlineOrder, ahora: Instant, sinConexion: Boolean): VencimientoFolio? {
     if (hayAbono(pedido)) return null
@@ -252,6 +275,7 @@ fun textoDeVencimiento(pedido: OnlineOrder, ahora: Instant, sinConexion: Boolean
     if (!vence.isAfter(ahora)) return VencimientoFolio(TextosPedidosEnLinea.yaVencio(horaDelNegocio(vence)), pronto = false)
     if (sinConexion) return VencimientoFolio(TextosPedidosEnLinea.venceALas(horaDelNegocio(vence)), pronto = false)
     val restante = Duration.between(ahora, vence)
+    if (pedido.salida != null && restante > Duration.ofMinutes(30)) return null
     val minutos = restante.toMinutes() + if (restante.toMillis() % 60_000 > 0) 1 else 0
     return VencimientoFolio(TextosPedidosEnLinea.venceEn(minutos.toInt()), pronto = minutos <= 5)
 }

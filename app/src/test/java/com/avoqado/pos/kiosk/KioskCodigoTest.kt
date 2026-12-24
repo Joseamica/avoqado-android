@@ -5,6 +5,7 @@ import com.avoqado.pos.kiosk.domain.KioskCodePanel.Note
 import com.avoqado.pos.kiosk.domain.KioskCodePanel.Stage
 import com.avoqado.pos.kiosk.domain.primerNombre
 import com.avoqado.pos.kiosk.domain.textoDelPanel
+import com.avoqado.pos.kiosk.domain.vigenciaSinEstrenarTexto
 import com.avoqado.pos.kiosk.domain.vigenciaTexto
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -47,5 +48,16 @@ class KioskCodigoTest {
         assertEquals("Sin vencimiento", vigenciaTexto(null, false))
         // Sin días no hay nada que contar: el interruptor sólo existe con días (SERVIDOR), así que se queda lo de hoy.
         assertEquals("Sin vencimiento", vigenciaTexto(null, true))
+    }
+
+    /** hz:05efe1a4:D3: la palabra sale de lo que trae el paquete. */
+    @Test fun vigenciaDesdeLaPrimeraCita() {
+        val citas = listOf("APPOINTMENTS_SERVICE")
+        assertEquals("30 días desde tu primera cita", vigenciaTexto(30, true, citas))
+        assertEquals("30 días desde tu primera clase", vigenciaTexto(30, true, listOf("CLASS")))
+        assertEquals("30 días desde tu primera clase o cita", vigenciaTexto(30, true, citas + "CLASS"))
+        assertEquals("Vigencia: 30 días", vigenciaTexto(30, false, citas))
+        assertEquals("Empieza en tu primera cita · 1 día", vigenciaSinEstrenarTexto(1, citas))
+        assertEquals("Empieza en tu primera clase · 30 días", vigenciaSinEstrenarTexto(30))
     }
 }

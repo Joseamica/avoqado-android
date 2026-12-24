@@ -9,6 +9,7 @@ import com.avoqado.pos.core.data.local.database.PendingPaymentEntity
 import com.avoqado.pos.core.data.local.database.SyncIntentDao
 import com.avoqado.pos.core.data.sync.SyncIntentTypes
 import com.avoqado.pos.payment.data.CashPaymentRepository
+import com.avoqado.pos.payment.data.losQueSubenSolos
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -328,17 +329,9 @@ class PendingCashSales @Inject constructor(
      * hz:310453f8:D7: el cierre espera a lo que sube solo, no al apartado que sólo resuelve una persona («Ya pagó de otra forma» rechazado o
      * a medias). Esperándolo, el cierre seguía sin subir, «Cambiar usuario» se negaba y el gerente que lo resuelve no podía entrar. Si al
      * final sí se cobró, el SERVIDOR lo registra aparte del corte de su caja ya cerrada; el cobrado sin caja va al turno abierto, como siempre.
-     *
-     * Los cobros en pantalla se leen ANTES que la tabla: si el envío falla entre las dos lecturas, pasa a la cola y la pantalla lo suelta; al
-     * revés, la tabla vieja diría «a medias», ya nadie lo tendría y el cierre saldría antes que su venta.
      */
-    private suspend fun cobrosQueEsperaElCierre(venueId: String): List<PendingPaymentEntity> {
-        val enPantalla = cobros?.salesNoticeReservedIds().orEmpty()
-        return pendingPaymentDao.forVenue(venueId).filter {
-            todaviaPuedeSubir(it) &&
-                (it.syncStatus != PaymentSyncStatus.EN_VUELO.name || it.id in enPantalla || cobros?.seResuelveSolo(it, venueId) != false)
-        }
-    }
+    private suspend fun cobrosQueEsperaElCierre(venueId: String): List<PendingPaymentEntity> =
+        cobros.losQueSubenSolos(venueId) { pendingPaymentDao.forVenue(venueId) }
 
     /**
      * La poda del alias (`CashDrawerRepository.aliasTrasPodar`): toda caja que nombra algo que todavía se puede mandar — los

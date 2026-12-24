@@ -3,6 +3,7 @@ package com.avoqado.pos.pos.presentation.product
 import com.avoqado.pos.pos.domain.notaDelExtra
 import com.avoqado.pos.pos.domain.ponerNotaAlExtra
 import android.os.SystemClock
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInHorizontally
@@ -89,6 +90,7 @@ import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.pos.data.model.Discount
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.SelectedModifier
+import com.avoqado.pos.pos.domain.gruposConOpciones
 import com.avoqado.pos.pos.domain.restarExtra
 import com.avoqado.pos.pos.domain.sumarExtra
 import com.avoqado.pos.pos.domain.MENSAJE_SUBIR_PRECIO
@@ -141,6 +143,9 @@ fun ProductDetailPanel(
     soloOpciones: Boolean = false,
 ) {
     if (isTablet) {
+        // En tablet es un panel, no una hoja modal: sin esto, «Atrás» con la ficha abierta mandaba el POS al fondo, y en Mesas
+        // intentaba salir de la mesa (hz:310453f8:D12).
+        BackHandler(onBack = onDismiss)
         // iPad-style: side panel overlay from right
         Box(
             modifier = Modifier
@@ -186,6 +191,9 @@ fun ProductDetailPanel(
         AvoqadoModalBottomSheet(
             onDismissRequest = onDismiss,
             sheetState = sheetState,
+            // Sin esto Material atiende «Atrás» por su cuenta (en Android 16 le gana al de adentro) y cerraba la ficha entera desde
+            // una sub-vista (hz:310453f8:D12). En WINDOWS no hay «Atrás» y su Esc se queda como estaba.
+            alAtras = if (com.avoqado.pos.designsystem.components.LocalEsEscritorio.current) null else onDismiss,
         ) {
             com.avoqado.pos.designsystem.components.ImmersiveWindow()
             // La hoja es otra ventana: sus teclas no pasan por MainActivity. Con la casilla de cantidad activa, una tecla
@@ -257,9 +265,9 @@ private fun ProductDetailContent(
     }
 
     // Validate: can add to cart? (required modifier groups must be satisfied)
-    val missingRequiredGroups = product.sortedModifierGroups.filter { group ->
-        group.required && selectedModifiers.count { it.groupId == group.id } < (group.minSelections ?: 1)
-    }.map { it.name }
+    val missingRequiredGroups = product.gruposConOpciones
+        .filter { com.avoqado.pos.pos.domain.faltaElegir(selectedModifiers, it) }
+        .map { it.name }
     val canAddToCart = missingRequiredGroups.isEmpty()
 
     // D20 (WINDOWS): Esc cierra la ficha; en Cortesía, Precio, Descuentos o Motivo regresa a la ficha, como su flecha. Con una
@@ -269,6 +277,8 @@ private fun ProductDetailContent(
             if (currentSubView == DetailSubView.MAIN) onDismiss() else currentSubView = DetailSubView.MAIN
         }
     }
+    // «Atrás» regresa a la ficha, como la flecha de cada sub-vista. Va antes del contenido: la nota registra el suyo después y gana.
+    BackHandler(enabled = currentSubView != DetailSubView.MAIN) { currentSubView = DetailSubView.MAIN }
     // Nota, cortesía o motivo a medio escribir: cuentan como otra ventana, para que un disparo en la cuenta de la mesa no cierre la ficha y
     // los borre (hz:01dc5c72:D1, Codex r1 #2). No es `BarreraDeAtajos`: con dos barreras, Esc dejaría de atender a la nota.
     if (currentSubView != DetailSubView.MAIN) {
@@ -593,7 +603,7 @@ private fun MainDetailView(
             HorizontalDivider()
 
             // Modifier groups
-            product.sortedModifierGroups.forEach { group ->
+            product.gruposConOpciones.forEach { group ->
                 ModifierGroupSection(
                     group = group,
                     selectedModifiers = selectedModifiers,
@@ -913,6 +923,8 @@ internal fun NoteSubView(
     // D20 (WINDOWS): Esc = la flecha de regresar, salvo con texto SIN GUARDAR: ahí no cierra ni lo borra (D10: la nota no se
     // pierde por accidente). Es la barrera del panel mientras la nota está abierta.
     HojaConAtajo(Key.Escape, activo = text == currentNote, accion = onBack)
+    // «Atrás» igual: con texto sin guardar no cierra ni lo borra; sin cambios, sigue a quien abrió la nota.
+    BackHandler(enabled = text != currentNote) {}
     val quickNotes = listOf(
         "Sin hielo", "Extra caliente", "Sin azúcar",
         "Para llevar", "Sin cebolla", "Extra picante",

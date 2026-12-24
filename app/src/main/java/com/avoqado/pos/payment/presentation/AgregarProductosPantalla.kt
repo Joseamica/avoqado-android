@@ -140,7 +140,7 @@ private fun SelectorDeProductos(estado: AgregarProductosViewModel.Estado, enLine
     val categorias by viewModel.categorias.collectAsState()
     val cargando by viewModel.cargando.collectAsState()
     // Por peso no: su renglón pide la pesada. Se cobra aparte, y se dice cuando alguien lo busca.
-    val vendibles = remember(productos) { productos.filter { it.active != false && !it.soldByWeight } }
+    val vendibles = remember(productos) { productos.filter { it.active != false && it.categoriaEncendida && !it.soldByWeight } }
     val familias = remember(vendibles) { familiasDe(vendibles) }
     val conProductos = remember(vendibles, categorias) { vendibles.mapNotNull(::categoriaDelCatalogo).toSet().let { ids -> categorias.filter { it.id in ids } } }
 

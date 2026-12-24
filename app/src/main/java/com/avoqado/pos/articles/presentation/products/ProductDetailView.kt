@@ -56,11 +56,11 @@ import com.avoqado.pos.articles.data.model.ArticleProduct
 import com.avoqado.pos.articles.data.model.IvaEnLectura
 import com.avoqado.pos.articles.data.model.InventoryMethod
 import com.avoqado.pos.articles.data.model.MeasurementUnit
-import com.avoqado.pos.articles.data.model.PriceType
 import com.avoqado.pos.articles.data.model.ProductType
 import com.avoqado.pos.articles.presentation.AccionDeArticulos
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
 import com.avoqado.pos.inventory.presentation.BandaDeAvisoDeConteo
+import com.avoqado.pos.inventory.waste.domain.etiquetaDeUnidad
 import com.avoqado.pos.designsystem.components.AvoqadoFullScreenModal
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Success
@@ -68,17 +68,24 @@ import com.avoqado.pos.designsystem.theme.Success
 /**
  * hz:8241b8ca:D2 y D4: por qué no se puede mandar el importe tecleado, o `null` si se puede (vacío también: es «sin precio» o «sin
  * costo»). Sin este aviso, «1,250» no se mandaba, el producto quedaba en $0 y decía «¡Producto creado!». Las comas no se quitan
- * solas: «12,50» se volvería 1250. PURA.
+ * solas: «12,50» se volvería 1250. [ejemplo] es un valor que tenga sentido en ese campo (un porcentaje no es 1250.50). PURA.
  */
-internal fun avisoDeImporte(campo: String, texto: String): String? {
+internal fun avisoDeImporte(campo: String, texto: String, ejemplo: String = "1250.50"): String? {
     if (texto.isBlank()) return null
     val importe = texto.toDoubleOrNull()?.takeIf { it.isFinite() }
     return when {
-        importe == null -> "El $campo no es válido: escríbelo sin comas, por ejemplo 1250.50"
+        importe == null -> "El $campo no es válido: escríbelo sin comas, por ejemplo $ejemplo"
         importe < 0 -> "El $campo no puede ser negativo."
         else -> null
     }
 }
+
+/**
+ * El precio de un producto siempre se pide. Vacío, al crear quedaba en $0 (hz:00e03653:D5) y al editar conservaba el viejo y decía
+ * «¡Producto actualizado!» (hz:00e03653:D1). Un 0 escrito sí pasa.
+ */
+internal fun avisoDePrecio(precio: String): String? =
+    if (precio.isBlank()) "Escribe el precio del producto." else avisoDeImporte("precio", precio)
 
 // MARK: - ProductDetailView
 
@@ -100,9 +107,6 @@ fun ProductDetailView(
     var categoryId by remember { mutableStateOf(product?.categoryId) }
     var sku by remember { mutableStateOf(product?.sku ?: "") }
     var gtin by remember { mutableStateOf(product?.gtin ?: "") }
-    var priceType by remember {
-        mutableStateOf(if (product?.priceType == "VARIABLE") PriceType.VARIABLE else PriceType.FIXED)
-    }
     var price by remember { mutableStateOf(product?.price?.toString() ?: "") }
     var cost by remember { mutableStateOf(product?.cost?.toString() ?: "") }
     // r2 R2-14: una ficha abierta desde el catálogo guardado (sin red) queda en lectura toda su vida; se fija al ABRIR.
@@ -120,25 +124,24 @@ fun ProductDetailView(
             } ?: InventoryMethod.QUANTITY
         )
     }
-    var unit by remember {
-        mutableStateOf(
-            product?.unit?.let {
-                try { MeasurementUnit.valueOf(it) } catch (_: Exception) { null }
-            } ?: MeasurementUnit.UNIT
-        )
-    }
+    // hz:8241b8ca:D11: la unidad se queda como llegó; una que la lista no ofrece (BOTTLE, CASE) no se vuelve «Unidad» al guardar.
+    val unidadGuardada = product?.unit?.takeIf { it.isNotBlank() }
+    var unit by remember { mutableStateOf(unidadGuardada ?: MeasurementUnit.UNIT.name) }
     var durationMinutes by remember { mutableStateOf(product?.durationMinutes?.toString() ?: "") }
     var showDeleteDialog by remember { mutableStateOf(false) }
 
     // MARK: - Save action
     fun onSave() {
+        // hz:8241b8ca:D7: «1.5» o «90 min» se mandaban como «sin duración» y borraban la que tenía; con 0 o negativa el SERVIDOR
+        // rechaza después toda cita del servicio. Vacío sigue siendo quitarla.
+        if (type == ProductType.APPOINTMENTS_SERVICE && durationMinutes.isNotBlank() && (durationMinutes.toIntOrNull() ?: 0) <= 0) {
+            saveError = "La duración no es válida: escribe los minutos en número entero, por ejemplo 90"
+            return
+        }
         val handle: (Boolean) -> Unit = { ok ->
             if (ok) onDismiss() else saveError = viewModel.errorMessage.value ?: "No se pudo guardar. Intenta de nuevo."
         }
-        // Con «Precio variable» el campo está apagado, pero lo escrito se manda igual (y el SERVIDOR lo guarda como fijo): también se revisa.
-        val avisoDePrecio = avisoDeImporte("precio", price)
-            ?.let { if (priceType == PriceType.FIXED) it else "$it\nRegresa a «Precio fijo» para corregirlo." }
-        (avisoDePrecio ?: avisoDeImporte("costo", cost))?.let {
+        (avisoDePrecio(price) ?: avisoDeImporte("costo", cost))?.let {
             saveError = it
             return
         }
@@ -150,13 +153,12 @@ fun ProductDetailView(
                 categoryId = categoryId,
                 sku = sku.ifBlank { null },
                 gtin = gtin.ifBlank { null },
-                priceType = priceType,
                 price = price.toDoubleOrNull(),
                 cost = cost.toDoubleOrNull(),
                 isActive = isActive,
                 trackInventory = trackInventory,
                 inventoryMethod = if (trackInventory) inventoryMethod.name else null,
-                unit = if (trackInventory) unit.name else null,
+                unit = if (trackInventory) unit else null,
                 durationMinutes = durationMinutes.toIntOrNull(),
                 onResult = handle,
             )
@@ -169,15 +171,15 @@ fun ProductDetailView(
                 categoryId = categoryId,
                 sku = sku.ifBlank { null },
                 gtin = gtin.ifBlank { null },
-                priceType = priceType,
                 price = price.toDoubleOrNull(),
                 cost = cost.toDoubleOrNull(),
                 isActive = isActive,
                 trackInventory = trackInventory,
                 inventoryMethod = if (trackInventory) inventoryMethod.name else null,
-                unit = if (trackInventory) unit.name else null,
+                unit = if (trackInventory) unit else null,
                 durationMinutes = durationMinutes.toIntOrNull(),
                 abiertaSinConexion = abiertaSinConexion,
+                abiertaCon = product,
                 onResult = handle,
             )
         }
@@ -281,10 +283,12 @@ fun ProductDetailView(
                         onSelected = { type = it },
                     )
                     Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
-                    // Category dropdown — includes a "Sin categoría" null option
                     CategoryDropdownSelector(
-                        categories = categories,
+                        // Una categoría apagada no viene en la lista: sin la del producto, no habría cómo volver a ella.
+                        categories = (categories + listOfNotNull(product?.category)).distinctBy { it.id },
                         selectedId = categoryId,
+                        // hz:8241b8ca:D10: la categoría es obligatoria en la base; «Sin categoría» sólo vale al crear (el SERVIDOR pone una).
+                        ofrecerSinCategoria = product == null,
                         onSelected = { categoryId = it },
                     )
                 }
@@ -344,20 +348,11 @@ fun ProductDetailView(
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     )
                     Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
-                    DropdownSelector(
-                        label = "Tipo de precio",
-                        options = PriceType.entries,
-                        selected = priceType,
-                        display = { if (it == PriceType.FIXED) "Precio fijo" else "Precio variable" },
-                        onSelected = { priceType = it },
-                    )
-                    Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
                     OutlinedTextField(
                         value = price,
                         onValueChange = { price = it },
                         label = { Text("Precio") },
                         prefix = { Text("$") },
-                        enabled = priceType == PriceType.FIXED,
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -422,9 +417,13 @@ fun ProductDetailView(
                             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
                             DropdownSelector(
                                 label = "Unidad de medida",
-                                options = MeasurementUnit.entries,
+                                options = (MeasurementUnit.entries.map { it.name } + listOfNotNull(unidadGuardada)).distinct(),
                                 selected = unit,
-                                display = { "${it.label} (${it.abbreviation})" },
+                                display = { nombre ->
+                                    MeasurementUnit.entries.firstOrNull { it.name == nombre }
+                                        ?.let { "${it.label} (${it.abbreviation})" }
+                                        ?: etiquetaDeUnidad(nombre)
+                                },
                                 onSelected = { unit = it },
                             )
                         }
@@ -687,6 +686,7 @@ private fun <T> DropdownSelector(
 private fun CategoryDropdownSelector(
     categories: List<com.avoqado.pos.articles.data.model.ArticleCategory>,
     selectedId: String?,
+    ofrecerSinCategoria: Boolean,
     onSelected: (String?) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -711,20 +711,21 @@ private fun CategoryDropdownSelector(
             expanded = expanded,
             onDismissRequest = { expanded = false },
         ) {
-            // "Sin categoría" option (null)
-            DropdownMenuItem(
-                text = {
-                    Text(
-                        text = "Sin categoría",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                },
-                onClick = {
-                    onSelected(null)
-                    expanded = false
-                },
-                contentPadding = ExposedDropdownMenuDefaults.ItemContentPadding,
-            )
+            if (ofrecerSinCategoria) {
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = "Sin categoría",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    },
+                    onClick = {
+                        onSelected(null)
+                        expanded = false
+                    },
+                    contentPadding = ExposedDropdownMenuDefaults.ItemContentPadding,
+                )
+            }
             categories.forEach { category ->
                 DropdownMenuItem(
                     text = {

@@ -95,6 +95,9 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.utf16CodePoint
 
+/** Lo que se espera sin una tecla nueva antes de mover algo que cambia el alto de las teclas. */
+internal const val PAUSA_SIN_TECLEAR_MS = 1_500L
+
 /**
  * Combined payment method selection screen (matching iOS).
  * Shows big amount at center, bottom rows for Efectivo (with presets) and Cobrar con terminal.
@@ -142,6 +145,8 @@ fun PaymentMethodSelectionScreen(
     onAbrirPropina: (() -> Unit)? = null,
     pagoMixto: PagoMixtoVisible? = null,
     avisosDeMesa: (@Composable () -> Unit)? = null,
+    /** [avisosDeMesa] trae «Entrega el cambio»: el editor quita las teclas hasta «Listo» (hz:d5513640:D6). */
+    cambioPorEntregar: Boolean = false,
     textoDelRegistro: String? = null,
     accionDelRegistro: (@Composable () -> Unit)? = null,
     saldoPorConfirmar: Boolean = false,
@@ -265,6 +270,14 @@ fun PaymentMethodSelectionScreen(
             montoDeOtraForma = null
         }
     }
+    // «Sin terminal conectada» entra o se va según conteste la red, y con él cambia el alto de las teclas: a medio teclear, la siguiente cifra
+    // caía en otra. Espera a que dejes de teclear (hz:d5513640:D6).
+    val sinTerminal = terminalsUnavailable && !sinRed
+    var sinTerminalALaVista by remember { mutableStateOf(sinTerminal) }
+    LaunchedEffect(sinTerminal, montoTecleado, billeteEnRevision) {
+        if (montoTecleado != null || escribiendoRecibido) kotlinx.coroutines.delay(PAUSA_SIN_TECLEAR_MS)
+        sinTerminalALaVista = sinTerminal
+    }
     val enVentanaDeEfectivo = pagoMixto?.montoRecibido != null
     // El billete elegido ya no es una hoja (v5): los métodos siguen a la vista y Efectivo lo usa.
     val hayHojaMixta = enVentanaDeEfectivo || showManualMethodSheet || showItemsSheet ||
@@ -387,14 +400,14 @@ fun PaymentMethodSelectionScreen(
                 }
             }
         }
-        LaunchedEffect(hayHojaMixta, ultimoPago) {
+        LaunchedEffect(hayHojaMixta, ultimoPago, cambioPorEntregar) { // «Listo» se lleva el foco y desaparece: el teclado de la PC sigue aquí
             if (!hayHojaMixta) runCatching { foco.requestFocus() }
         }
         Box(
             Modifier.fillMaxSize()
                 .focusRequester(foco)
                 .onPreviewKeyEvent { e ->
-                    enWindows && !hayHojaMixta && ultimoPago == null &&
+                    enWindows && !hayHojaMixta && ultimoPago == null && !cambioPorEntregar &&
                         e.type == KeyEventType.KeyDown && !e.isCtrlPressed && !e.isAltPressed &&
                         !e.isMetaPressed && !e.isShiftPressed &&
                         if (e.key == Key.C) limpiarMonto()
@@ -533,6 +546,7 @@ fun PaymentMethodSelectionScreen(
                                     runCatching { foco.requestFocus() }
                                 }
                             },
+                            cambioPorEntregar = cambioPorEntregar,
                             recibido = if (preparando && puedeCobrarMonto()) {
                                 { enUnRenglon ->
                                     CasillaRecibido(
@@ -558,7 +572,7 @@ fun PaymentMethodSelectionScreen(
                 pie = { metodosAlLado ->
                     accionDelRegistro?.invoke()
                     if (ultimoPago == null) {
-                        if (terminalsUnavailable && !sinRed) {
+                        if (sinTerminalALaVista) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
                                     "Sin terminal conectada",

@@ -1181,8 +1181,11 @@ private fun CustomerAssignmentSection(transaction: Transaction, viewModel: Trans
 
     if (picker && viewModel.canAssignCustomer) {
         val customers: CustomersViewModel = hiltViewModel()
+        val cerrarHoja: () -> Unit = { createSearch = null; viewModel.cancelCustomerAssignment() }
         AvoqadoModalBottomSheet(
-            onDismissRequest = { createSearch = null; viewModel.cancelCustomerAssignment() },
+            onDismissRequest = cerrarHoja,
+            // En Android 16 Material le gana al «atrás» del formulario y cerraba la hoja a medio guardar (hz:94a235df:D4).
+            alAtras = if (com.avoqado.pos.designsystem.components.LocalEsEscritorio.current) null else cerrarHoja,
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             conXPropia = true,
             dragHandle = null,

@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -39,6 +41,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -53,12 +56,13 @@ import androidx.compose.ui.unit.sp
 import com.avoqado.pos.articles.data.model.ArticleModifier
 import com.avoqado.pos.articles.data.model.MeasurementUnit
 import com.avoqado.pos.articles.data.model.ModifierInventoryMode
-import com.avoqado.pos.articles.data.model.RawMaterial
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
+import com.avoqado.pos.articles.presentation.products.avisoDeImporte
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.AvoqadoFullScreenModal
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import com.avoqado.pos.inventory.waste.domain.TextosMerma
 
 // MARK: - ModifierDetailSheet
 
@@ -72,29 +76,24 @@ fun ModifierDetailSheet(
 ) {
     val isSaving by viewModel.isSaving.collectAsState()
     val rawMaterialResults by viewModel.rawMaterialResults.collectAsState()
+    val avisoDeInsumos by viewModel.avisoDeInsumos.collectAsState()
+    LaunchedEffect(Unit) { viewModel.clearRawMaterialResults() } // lo que se buscó en el extra anterior
 
     // MARK: - Form state
     var name by remember { mutableStateOf(modifier.name) }
     var price by remember { mutableStateOf(modifier.price?.toString() ?: "0") }
     var active by remember { mutableStateOf(modifier.active ?: true) }
     var trackInventory by remember { mutableStateOf(modifier.rawMaterialId != null) }
-    var inventoryMode by remember {
-        mutableStateOf(
-            modifier.inventoryMode?.let {
-                try { ModifierInventoryMode.valueOf(it) } catch (_: Exception) { null }
-            } ?: ModifierInventoryMode.ADDITION,
-        )
-    }
-    var selectedMaterial by remember { mutableStateOf<RawMaterial?>(null) }
+    val modoGuardado = ModifierInventoryMode.entries.firstOrNull { it.name == modifier.inventoryMode } ?: ModifierInventoryMode.ADDITION
+    var inventoryMode by remember { mutableStateOf(modoGuardado) }
+    var selectedMaterial by remember { mutableStateOf(modifier.rawMaterial) }
     var cambioElInsumo by remember { mutableStateOf(false) }
-    var quantityPerUnit by remember { mutableStateOf(modifier.quantityPerUnit?.toString() ?: "") }
-    var selectedUnit by remember {
-        mutableStateOf<MeasurementUnit?>(
-            modifier.unit?.let {
-                try { MeasurementUnit.valueOf(it) } catch (_: Exception) { null }
-            },
-        )
-    }
+    val cantidadGuardada = modifier.quantityPerUnit?.toBigDecimal()?.toPlainString() ?: ""
+    var quantityPerUnit by remember { mutableStateOf(cantidadGuardada) }
+    // Con el nombre del SERVIDOR, que tiene más unidades que [MeasurementUnit]. Sin unidad propia, el extra descuenta en la del insumo.
+    // En caja, frasco… el SERVIDOR cuenta «Unidad» como el envase entero: se enseña lo que de verdad descuenta.
+    val unidadGuardada = modifier.unit.takeUnless { it == "UNIT" && modifier.rawMaterial?.unit in ENVASES } ?: modifier.rawMaterial?.unit
+    var unidad by remember { mutableStateOf(unidadGuardada) }
     var materialSearchQuery by remember { mutableStateOf("") }
     var saveError by remember { mutableStateOf<String?>(null) }
 
@@ -113,16 +112,40 @@ fun ModifierDetailSheet(
         onDismiss = onDismiss,
         primaryActionText = "Guardar",
         onPrimaryAction = {
+            val insumo = insumoAlGuardar(trackInventory, selectedMaterial?.id, modifier.rawMaterialId, cambioElInsumo)
+            val tocaInventario = cambioElInsumo || trackInventory != (modifier.rawMaterialId != null) ||
+                (trackInventory && (inventoryMode != modoGuardado || quantityPerUnit != cantidadGuardada || unidad != unidadGuardada))
+            // hz:00e03653:D1: «12,50» se guardaba como 0 (el extra salía gratis). Vacío sí es gratis. La cantidad sólo cuenta si se ve.
+            val aviso = avisoDeImporte("precio", price)
+                ?: avisoDeImporte("valor de «Cantidad por uso»", quantityPerUnit, ejemplo = "1.5")
+                    .takeIf { trackInventory && selectedMaterial != null }
+                // hz:00e03653:D6: sin cantidad el extra queda ligado y nunca descuenta.
+                ?: selectedMaterial?.takeIf { trackInventory && tocaInventario && (quantityPerUnit.toDoubleOrNull() ?: 0.0) <= 0.0 }
+                    ?.let { "Escribe la cantidad por uso de «${it.name}»: tiene que ser mayor a 0." }
+                // El SERVIDOR la guarda sin compararla y luego no descuenta nunca (una onza de un jarabe en ml).
+                ?: selectedMaterial?.takeIf { trackInventory && tocaInventario && unidad != null && unidad !in unidadesPara(it.unit) }
+                    ?.let { "La unidad no sirve para «${it.name}»: elige otra de la lista." }
+                // Quitar con la X el que tenía sí lo desliga.
+                ?: "Elige de la lista el insumo de este extra. Si no lleva, apaga «Rastrear inventario»."
+                    .takeIf { trackInventory && insumo == null && (modifier.rawMaterialId == null || materialSearchQuery.isNotBlank()) }
+            if (aviso != null) {
+                saveError = aviso
+                return@AvoqadoFullScreenModal
+            }
+            // Lo que no se ve no viaja; la cantidad y su unidad van siempre juntas.
+            val seVe = trackInventory && selectedMaterial != null
             viewModel.updateModifier(
                 groupId = groupId,
                 modifierId = modifier.id,
                 name = name,
                 price = price.toDoubleOrNull() ?: 0.0,
                 active = active,
-                rawMaterialId = insumoAlGuardar(trackInventory, selectedMaterial?.id, modifier.rawMaterialId, cambioElInsumo),
+                rawMaterialId = insumo,
                 inventoryMode = if (trackInventory) inventoryMode.name else null,
-                quantityPerUnit = if (trackInventory) quantityPerUnit.toDoubleOrNull() else null,
-                unit = if (trackInventory) selectedUnit?.name else null,
+                quantityPerUnit = if (seVe) quantityPerUnit.toDoubleOrNull() else null,
+                unit = if (seVe) unidad else null,
+                enLaUnidadDelInsumo = seVe && unidad !in UNIDADES_QUE_ACEPTA_UN_EXTRA,
+                tocaInventario = tocaInventario,
                 // Sólo se cierra si quedó guardado; si no, dice por qué y conserva lo escrito (Codex r2 de D4).
                 onResult = { ok -> if (ok) onDismiss() else saveError = viewModel.errorMessage.value ?: "No se pudo guardar. Intenta de nuevo." },
             )
@@ -235,26 +258,36 @@ fun ModifierDetailSheet(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    OutlinedTextField(
-                        value = materialSearchQuery,
-                        onValueChange = { query ->
-                            materialSearchQuery = query
-                            viewModel.searchRawMaterials(query)
-                        },
-                        label = { Text("Buscar insumo...") },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Filled.Search,
-                                contentDescription = "Buscar",
+                    // Con uno elegido no se busca: primero se quita con la X.
+                    if (selectedMaterial == null) {
+                        OutlinedTextField(
+                            value = materialSearchQuery,
+                            onValueChange = { query ->
+                                materialSearchQuery = query
+                                viewModel.searchRawMaterials(query)
+                            },
+                            label = { Text("Buscar insumo...") },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.Search,
+                                    contentDescription = "Buscar",
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                        )
+                        avisoDeInsumos?.let {
+                            Text(
+                                text = it,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                    )
+                        }
+                    }
 
                     // MARK: - Search results
                     if (rawMaterialResults.isNotEmpty() && selectedMaterial == null) {
-                        Column(
+                        LazyColumn(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(max = 180.dp)
@@ -264,17 +297,17 @@ fun ModifierDetailSheet(
                                     shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.md),
                                 ),
                         ) {
-                            rawMaterialResults.forEach { material ->
+                            items(rawMaterialResults, key = { it.id }) { material ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clickable {
+                                            // La cantidad estaba en la unidad del insumo anterior: 30 g no son 30 kg.
+                                            if (material.unit != unidad) quantityPerUnit = ""
                                             selectedMaterial = material
                                             cambioElInsumo = true
-                                            materialSearchQuery = material.name
-                                            selectedUnit = material.unit?.let {
-                                                try { MeasurementUnit.valueOf(it) } catch (_: Exception) { null }
-                                            }
+                                            materialSearchQuery = ""
+                                            unidad = material.unit
                                             viewModel.clearRawMaterialResults()
                                         }
                                         .padding(
@@ -332,7 +365,7 @@ fun ModifierDetailSheet(
                                     }
                                     selectedMaterial!!.currentStock?.let {
                                         Text(
-                                            text = "Stock: $it",
+                                            text = "Stock: $it ${TextosMerma.UNIDADES[selectedMaterial!!.unit].orEmpty()}".trimEnd(),
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
@@ -341,6 +374,7 @@ fun ModifierDetailSheet(
                                 IconButton(
                                     onClick = {
                                         selectedMaterial = null
+                                        cambioElInsumo = true
                                         materialSearchQuery = ""
                                     },
                                 ) {
@@ -364,8 +398,9 @@ fun ModifierDetailSheet(
 
                         // MARK: - Unit dropdown (auto-populated from material)
                         UnitDropdownSelector(
-                            selectedUnit = selectedUnit,
-                            onSelected = { selectedUnit = it },
+                            unidad = unidad,
+                            opciones = unidadesPara(selectedMaterial?.unit),
+                            onSelected = { unidad = it },
                         )
                     }
                 }
@@ -415,8 +450,9 @@ private fun SwitchRowWithSubtitle(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun UnitDropdownSelector(
-    selectedUnit: MeasurementUnit?,
-    onSelected: (MeasurementUnit) -> Unit,
+    unidad: String?,
+    opciones: List<String>,
+    onSelected: (String) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
 
@@ -426,7 +462,7 @@ private fun UnitDropdownSelector(
         modifier = Modifier.fillMaxWidth(),
     ) {
         OutlinedTextField(
-            value = selectedUnit?.let { "${it.label} (${it.abbreviation})" } ?: "",
+            value = nombreDeUnidad(unidad),
             onValueChange = {},
             readOnly = true,
             label = { Text("Unidad de medida") },
@@ -439,16 +475,16 @@ private fun UnitDropdownSelector(
             expanded = expanded,
             onDismissRequest = { expanded = false },
         ) {
-            MeasurementUnit.entries.forEach { unit ->
+            opciones.forEach { opcion ->
                 DropdownMenuItem(
                     text = {
                         Text(
-                            text = "${unit.label} (${unit.abbreviation})",
+                            text = nombreDeUnidad(opcion),
                             style = MaterialTheme.typography.bodyMedium,
                         )
                     },
                     onClick = {
-                        onSelected(unit)
+                        onSelected(opcion)
                         expanded = false
                     },
                 )
@@ -457,9 +493,37 @@ private fun UnitDropdownSelector(
     }
 }
 
+private val PESO = listOf("KILOGRAM", "GRAM", "OUNCE", "POUND")
+private val VOLUMEN = listOf("LITER", "MILLILITER", "CUP", "TABLESPOON", "TEASPOON")
+
+/** El SERVIDOR sabe cuántas piezas trae: 1, 12 y 24 (`unitConversion.ts`). */
+private val CON_PIEZAS = setOf("PIECE", "DOZEN", "CASE")
+
+/** De éstos no: 1 «Unidad» descuenta el envase entero, así que sólo se ofrece el envase (auditorías r2 y r3). */
+private val ENVASES = setOf("BOX", "BAG", "BOTTLE", "CAN", "JAR")
+
+/** Las que el SERVIDOR acepta al guardar un extra (`CreateModifierSchema`); con otra contesta 400. */
+private val UNIDADES_QUE_ACEPTA_UN_EXTRA = PESO + VOLUMEN + "UNIT"
+
+/**
+ * La unidad del insumo y las de su mismo tipo, como `areUnitsCompatible` del SERVIDOR. Con otra se guarda y no descuenta nunca
+ * (auditoría r1 de hz:00e03653:D6). Sin saber la del insumo se ofrecen todas.
+ */
+internal fun unidadesPara(delInsumo: String?): List<String> = when (delInsumo) {
+    null -> UNIDADES_QUE_ACEPTA_UN_EXTRA
+    in PESO, "MILLIGRAM", "TON" -> listOf(delInsumo) + PESO
+    in VOLUMEN, "FLUID_OUNCE", "PINT", "QUART", "GALLON" -> listOf(delInsumo) + VOLUMEN
+    in CON_PIEZAS -> listOf(delInsumo, "UNIT")
+    else -> listOf(delInsumo)
+}.distinct()
+
+private fun nombreDeUnidad(unidad: String?): String =
+    MeasurementUnit.entries.firstOrNull { it.name == unidad }?.let { "${it.label} (${it.abbreviation})" }
+        ?: TextosMerma.UNIDADES[unidad] ?: unidad.orEmpty()
+
 /**
  * Si no se tocó el insumo se conserva el que ya tenía: reactivar o renombrar un extra no debe romper su inventario.
- * Si se eligió otro y luego se quitó, la unidad ya es la de ese otro: no se regresa al original.
+ * Si se quitó el que tenía, o se eligió otro y luego se quitó, el extra se queda sin insumo: no se regresa al original.
  */
 internal fun insumoAlGuardar(rastrea: Boolean, elegido: String?, actual: String?, cambioElInsumo: Boolean): String? = when {
     !rastrea -> null
