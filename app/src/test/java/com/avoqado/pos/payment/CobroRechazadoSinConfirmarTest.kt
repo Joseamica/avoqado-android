@@ -122,6 +122,7 @@ class CobroRechazadoSinConfirmarTest {
                 filas[f.id] = f.copy(amountCents = secondArg(), orderId = thirdArg()); 1
             }
             coEvery { dao.enVueloDelVenue(any()) } coAnswers { filas.values.filter { it.venueId == firstArg<String>() && it.syncStatus == "EN_VUELO" } }
+            coEvery { dao.enVueloDeTodas() } coAnswers { filas.values.filter { it.syncStatus == "EN_VUELO" } }
             every { dao.observarEstado(any()) } answers { flowOf(filas[firstArg<String>()]?.syncStatus) }
             every { dao.getPendingCount() } returns flowOf(0)
             every { dao.getFailedCount() } returns flowOf(0)
@@ -137,6 +138,7 @@ class CobroRechazadoSinConfirmarTest {
     private val cashDrawerRepository = mockk<CashDrawerRepository>(relaxed = true)
     private val areaTicketRepository = mockk<AreaTicketRepository>(relaxed = true)
     private val sincronizacion = mockk<PaymentSyncService>(relaxed = true)
+    private val cierreDeSesion = kotlinx.coroutines.flow.MutableSharedFlow<Long>(extraBufferCapacity = 1)
     private lateinit var vm: PaymentFlowViewModel
 
     private fun nuevoVm(cola: PaymentSyncService = sincronizacion) = PaymentFlowViewModel(
@@ -173,6 +175,8 @@ class CobroRechazadoSinConfirmarTest {
         coEvery { cashDrawerRepository.getOpenSession() } returns null
         coEvery { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any()) } returns null
         every { secureStorage.venueId } returns VENUE
+        every { secureStorage.sessionInvalidated } returns cierreDeSesion
+        every { secureStorage.siSigueLaGeneracion(any(), any()) } returns true
         every { secureStorage.userId } returns "user-1"
         every { secureStorage.selectedStaffIdForCurrentVenue } returns "staff-1"
         every { areaTicketRepository.session.current() } returns null
@@ -461,6 +465,83 @@ class CobroRechazadoSinConfirmarTest {
         assertEquals(1, caja.darPorCobradasLasAbandonadas())
         assertEquals("PENDING", disco.filas[llave]?.syncStatus)
         assertEquals(0, disco.borrados)
+    }
+
+    // MARK: - hz:77a30fe8:D8: el SERVIDOR cierra la sesión de A (sucursal suspendida) con el efectivo en camino y se entra en B
+
+    /** El cierre real: la sesión queda sin sucursal y se avisa. La pantalla se va, pero Navigation NO destruye el ViewModel. */
+    private fun seCierraLaSesion() {
+        every { secureStorage.venueId } returns null
+        cierreDeSesion.tryEmit(1L)
+    }
+    private fun entraEnB() { every { secureStorage.venueId } returns "venue-b" }
+
+    @Test
+    fun `D8 el 401 del corte cierra la sesion - el efectivo de A sube desde B con su misma llave`() = runTest {
+        val respuesta = CompletableDeferred<Result<OrderRepository.CashPayResult>>()
+        val llaves = mutableListOf<String>()
+        coEvery { orderRepository.recordFastCashPayment(any(), any(), any(), any(), capture(llaves), any(), any(), any(), capturedVenueId = any()) } coAnswers { respuesta.await() }
+        vm.startPaymentFlow(otroImporte())
+        vm.confirmCashCustom(10_000)
+        advanceUntilIdle()
+        val apartada = disco.filas.values.single()
+
+        // Quien renueva la llave cierra la sesión ANTES de que el cobro reciba su 401.
+        seCierraLaSesion()
+        entraEnB()
+        advanceUntilIdle()
+        assertEquals("la petición de A sigue viva: el barrido la espera", 0, caja.darPorCobradasLasAbandonadas())
+        assertEquals(listOf(apartada.id), enVuelo())
+        verify(exactly = 0) { sincronizacion.syncNow() }
+
+        respuesta.complete(Result.failure(OrderRepository.ServerException(401, "Esta sucursal está suspendida.")))
+        advanceUntilIdle()
+
+        verify { sincronizacion.darPorCobradasLasAbandonadasYa() }
+        assertEquals("ya contestó y nadie decide: se da por cobrado", 1, caja.darPorCobradasLasAbandonadas())
+        assertEquals("la MISMA fila (llave, sucursal, caja e importe), sólo cambia su estado", apartada.copy(syncStatus = "PENDING"), disco.filas.values.single())
+        assertEquals("se mandó una vez y la cola usa esa llave", listOf(apartada.id), llaves)
+    }
+
+    @Test
+    fun `D8 el cobro de A que si entro mientras se cerraba la sesion no se da por cobrado otra vez`() = runTest {
+        val respuesta = CompletableDeferred<Result<OrderRepository.CashPayResult>>()
+        coEvery { orderRepository.recordFastCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any()) } coAnswers {
+            respuesta.await().also { disco.filas.replaceAll { _, f -> f.copy(syncStatus = "SYNCED") } } // lo que hace el repositorio real con el 2xx
+        }
+        vm.startPaymentFlow(otroImporte())
+        vm.confirmCashCustom(10_000)
+        advanceUntilIdle()
+        seCierraLaSesion()
+        entraEnB()
+
+        respuesta.complete(pagado())
+        advanceUntilIdle()
+
+        assertTrue(vm.state.value is PaymentFlowState.Success)
+        assertEquals(0, caja.darPorCobradasLasAbandonadas())
+        assertEquals("SYNCED", disco.filas.values.single().syncStatus)
+    }
+
+    @Test
+    fun `D8 efectivo rechazado y luego tarjeta - si la sesion se cierra con la tarjeta en camino y se aprueba, el efectivo no se da por cobrado`() = runTest {
+        fastResponde(listOf(rechazo400()))
+        vm.startPaymentFlow(otroImporte())
+        cobrarEnEfectivo()
+        val efectivo = enVuelo().single()
+        val estado = PaymentFlowViewModel::class.java.getDeclaredField("_state").apply { isAccessible = true }
+            .get(vm) as kotlinx.coroutines.flow.MutableStateFlow<PaymentFlowState>
+        estado.value = PaymentFlowState.Processing(10_000)
+        advanceUntilIdle()
+
+        seCierraLaSesion()
+        advanceUntilIdle()
+        estado.value = PaymentFlowState.Success(totalAmount = 10_000, method = PaymentMethod.CARD)
+        advanceUntilIdle()
+        entraEnB()
+
+        assertEquals("la venta se pagó con tarjeta: sus intentos de efectivo sobran", 0, caja.darPorCobradasLasAbandonadas())
+        assertNull(disco.filas[efectivo])
     }
 
     // MARK: - Encargo 1afe04 (Codex r2 #2 y r3): con aprobación el apartado se guarda, pero no se da por cobrado solo

@@ -48,6 +48,7 @@ import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import java.nio.file.Files
@@ -131,6 +132,7 @@ class EfectivoSinRedTurnoCorrectoTest {
         coEvery { dao.forVenue(any()) } answers { filas.values.filter { it.venueId == firstArg<String>() } }
         coEvery { dao.findForVenue(any(), any()) } answers { filas[secondArg()]?.takeIf { it.venueId == firstArg<String>() } }
         coEvery { dao.enVueloDelVenue(any()) } answers { filas.values.filter { it.venueId == firstArg<String>() && it.syncStatus == "EN_VUELO" } }
+        coEvery { dao.enVueloDeTodas() } answers { filas.values.filter { it.syncStatus == "EN_VUELO" } }
         coEvery { dao.enVueloAPendiente(any()) } answers { // EN_VUELO_A_PENDIENTE_SQL
             val sale = filas[firstArg<String>()]?.let { it.syncStatus == "EN_VUELO" && it.q15CaptureJson != null && it.q15Reason == null } == true
             if (sale) { cambiar(firstArg()) { it.copy(syncStatus = "PENDING") }; 1 } else 0
@@ -324,6 +326,35 @@ class EfectivoSinRedTurnoCorrectoTest {
 
             assertEquals(listOf("OPEN srv-A", "FAST efectivo-A srv-A", "CLOSE srv-A", "OPEN srv-B"), bitacora.toList())
             assertEquals("sigue esperando al gerente", PaymentSyncStatus.EN_VUELO.name, filas.getValue("transferencia-A").syncStatus)
+        } finally { server.shutdown() }
+    }
+
+    /**
+     * hz:77a30fe8:D8: suspendieron A con un efectivo suyo a medias y la cajera entró en B. La pasada de B lo sube a A, con su llave y en la
+     * caja de A, y no manda el que todavía espera respuesta.
+     */
+    @Test fun `P1 el efectivo a medias de una sucursal suspendida sube desde otra, a la suya y en su caja`() = runTest {
+        try {
+            val a = "FULLTEST-turno-suspendida"
+            fun aMedias(id: String) = PendingPaymentEntity(id = id, venueId = a, staffId = "staff-1", amountCents = 10_000, tipCents = 0,
+                method = "CASH", paymentType = "FAST", syncStatus = "EN_VUELO", createdAt = 2, cashDrawerSessionId = "srv-A",
+                q15CaptureJson = ConciliacionDelCobro.guardarCaptura(
+                    CapturaDelCobro(a, id, null, 10_000, 0, "FULLPAYMENT", "CASH", daPorCobradaAlAbandonar = true)))
+            filas["efectivo-A"] = aMedias("efectivo-A")
+            cobros.reservarCobro(com.avoqado.pos.payment.data.model.CreateOrderRequest(items = emptyList(), subtotal = 5_000, total = 5_000,
+                paymentMethod = "CASH"), "staff-1", 5_000, 0, null, idempotencyKey = "sigue-viva", venueId = a, cajaDelCobro = "srv-A")
+            filas["sigue-viva"] = aMedias("sigue-viva")
+            val outbox = mockk<SyncOutbox>(relaxed = true)
+            coEvery { outbox.trabajoSinResolverDeLaOrden(any(), any()) } returns TrabajoSinResolver(0, 0, emptySet(), 0)
+
+            unaSolaSincronizacion(outbox)
+            unaSolaSincronizacion(outbox)
+
+            assertEquals("una sola vez, con su llave y la caja de A", listOf("FAST efectivo-A srv-A"), bitacora.toList())
+            assertEquals(PaymentSyncStatus.SYNCED.name, filas.getValue("efectivo-A").syncStatus)
+            assertEquals("EN_VUELO", filas.getValue("sigue-viva").syncStatus)
+            val rutas = generateSequence { server.takeRequest(0, java.util.concurrent.TimeUnit.SECONDS) }.map { it.path!! }.filter { it.endsWith("/fast") }
+            assertTrue("a la sucursal de la fila", rutas.toList().single().contains("/venues/$a/"))
         } finally { server.shutdown() }
     }
 }

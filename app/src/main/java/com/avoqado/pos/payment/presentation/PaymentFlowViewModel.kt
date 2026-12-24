@@ -124,9 +124,11 @@ import com.avoqado.pos.payment.domain.ResultadoPreparacionDeMesa
 import com.avoqado.pos.payment.domain.repartirPreparacion
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -2168,6 +2170,17 @@ class PaymentFlowViewModel @Inject constructor(
         // cache-first: si falla, conserva la última lista buena — nunca deja al
         // cajero sin poder registrar la venta que acaba de entregar.
         viewModelScope.launch { tenderTypeRepository.refresh() }
+        // 🔴 hz:77a30fe8:D8: al cerrarse la sesión se va la pantalla, pero Navigation no destruye este ViewModel y su efectivo quedaba
+        // apartado hasta reiniciar la app. Se suelta como en [onCleared], y sólo cuando su petición ya contestó. Si la venta se cobró,
+        // [alCobrarLaVenta] ya decide por sus intentos.
+        viewModelScope.launch {
+            secureStorage.sessionInvalidated.collectLatest { generacionDelCierre ->
+                // Como en AppState: si ya entró otra persona, ese cierre no es de quien está y la venta sigue en pantalla.
+                if (!secureStorage.siSigueLaGeneracion(generacionDelCierre)) return@collectLatest
+                val fin = _state.first { it !is PaymentFlowState.Processing && it !is PaymentFlowState.SentToTerminal }
+                if (fin !is PaymentFlowState.Success) soltarLosApartadosDeEstaVenta()
+            }
+        }
         // OJO: el espejo del estado de envío (enviando/enviado/error) vive en un
         // init MÁS ABAJO, después de declarar los StateFlow que colecta. Aquí
         // arriba crashea: viewModelScope usa Main.immediate y correría el collect
