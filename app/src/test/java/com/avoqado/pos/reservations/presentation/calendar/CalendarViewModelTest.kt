@@ -2,6 +2,7 @@ package com.avoqado.pos.reservations.presentation.calendar
 
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.util.ConnectivityMonitor
+import com.avoqado.pos.core.util.VenueTimeZone
 import com.avoqado.pos.reservations.data.ClassSessionRepository
 import com.avoqado.pos.reservations.data.ReservationRepository
 import com.avoqado.pos.reservations.data.ReservationApiException
@@ -12,6 +13,8 @@ import com.avoqado.pos.reservations.data.model.ReservationStatus
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkObject
+import io.mockk.unmockkObject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
@@ -633,5 +636,150 @@ class CalendarViewModelTest {
             advanceUntilIdle()
             assertEquals("con la señal en $hay", FalloDelCalendario.SERVIDOR, vm.state.value.sinLeer)
         }
+    }
+
+    // MARK: - hz:d4b40380:D12: la tableta amanece con el calendario de ayer
+
+    private val anoche = ZonedDateTime.of(2026, 12, 23, 20, 0, 0, 0, ZoneId.of("America/Mexico_City"))
+    private var ahora = anoche
+
+    /** Corre [prueba] con el reloj del negocio en [ahora]. */
+    private fun conReloj(prueba: suspend kotlinx.coroutines.test.TestScope.() -> Unit) {
+        mockkObject(VenueTimeZone)
+        try {
+            every { VenueTimeZone.now(any()) } answers { ahora }
+            runTest(dispatcher) { prueba() }
+        } finally {
+            unmockkObject(VenueTimeZone)
+        }
+    }
+
+    @Test
+    fun `quien veia hoy amanece en el dia nuevo, y se leen sus citas`() = conReloj {
+        contestan(Result.success(listOf(stub("ayer", ReservationStatus.CONFIRMED))))
+        val vm = calendario()
+        advanceUntilIdle()
+        assertEquals("2026-12-23", vm.state.value.selectedDate.toString())
+
+        ahora = anoche.plusHours(12)
+        contestan(Result.success(listOf(stub("hoy", ReservationStatus.CONFIRMED))))
+        vm.refresh(background = true) // volver a la pestaña
+        advanceUntilIdle()
+
+        assertEquals("2026-12-24", vm.state.value.today.toString())
+        assertEquals("2026-12-24", vm.state.value.selectedDate.toString())
+        assertEquals(listOf("hoy"), vm.state.value.reservations.map { it.id })
+        coVerify(exactly = 1) { lasReservas.fetchCalendar("2026-12-24", "2026-12-24", any(), any()) }
+    }
+
+    /** En Semana no se ve qué día está elegido: cuenta que la semana a la vista sea la de hoy. */
+    @Test
+    fun `en Semana pasa a la semana nueva aunque antes hubiera tocado otro dia`() = conReloj {
+        contestan(Result.success(emptyList()))
+        val vm = calendario()
+        advanceUntilIdle()
+        vm.setDate(LocalDate.of(2026, 12, 22))
+        vm.setView(CalendarView.WEEK)
+        advanceUntilIdle()
+
+        ahora = anoche.plusDays(5)
+        vm.refresh(showLoading = false, background = true)
+        advanceUntilIdle()
+
+        assertEquals("2026-12-28", vm.state.value.selectedDate.toString())
+        coVerify(exactly = 1) { lasReservas.fetchCalendar("2026-12-27", "2027-01-02", any(), any()) }
+    }
+
+    @Test
+    fun `quien veia otro dia y pasa a Semana al cambiar el dia ve la semana de ese dia`() = conReloj {
+        contestan(Result.success(emptyList()))
+        val vm = calendario()
+        advanceUntilIdle()
+        vm.setDate(LocalDate.of(2026, 12, 22))
+
+        ahora = anoche.plusDays(5)
+        vm.setView(CalendarView.WEEK)
+        vm.refresh(showLoading = false, background = true)
+        advanceUntilIdle()
+
+        assertEquals("2026-12-28", vm.state.value.today.toString())
+        assertEquals("2026-12-22", vm.state.value.selectedDate.toString())
+    }
+
+    @Test
+    fun `quien veia otro dia se queda ahi, y solo cambia cual es hoy`() = conReloj {
+        contestan(Result.success(emptyList()))
+        val vm = calendario()
+        advanceUntilIdle()
+        vm.setDate(java.time.LocalDate.of(2026, 12, 28))
+        advanceUntilIdle()
+
+        ahora = anoche.plusHours(12)
+        vm.refresh(showLoading = false, background = true)
+        advanceUntilIdle()
+
+        assertEquals("2026-12-24", vm.state.value.today.toString())
+        assertEquals("2026-12-28", vm.state.value.selectedDate.toString())
+    }
+
+    /** Sin red no hay recargas: el día también tiene que cambiar, y el de hoy no se leyó, así que no parece un día sin citas. */
+    @Test
+    fun `sin internet tambien cambia el dia, y dice que no se pudo leer`() = conReloj {
+        contestan(Result.success(listOf(stub("ayer", ReservationStatus.CONFIRMED))))
+        val vm = calendario()
+        aLaVista(vm)
+        runCurrent()
+        hayServidor.value = false
+        contestan(Result.failure(java.net.SocketTimeoutException("timeout")))
+        runCurrent() // la red se fue antes de medianoche
+
+        ahora = anoche.plusHours(12)
+        advanceTimeBy(31_000)
+        runCurrent()
+
+        assertEquals("2026-12-24", vm.state.value.selectedDate.toString())
+        assertEquals(FalloDelCalendario.SIN_RED, vm.state.value.sinLeer)
+    }
+
+    /** La lectura en camino es de ayer: al terminar se pide la de hoy, y mientras tanto no se ve un día vacío sin más. */
+    @Test
+    fun `si el dia cambia con una lectura en camino, al terminar se lee el dia nuevo`() = conReloj {
+        val deAyer = kotlinx.coroutines.CompletableDeferred<Result<List<Reservation>>>()
+        contestan(Result.success(emptyList()))
+        coEvery { lasReservas.fetchCalendar(any(), any(), any(), any()) } coAnswers { deAyer.await() }
+        val vm = calendario()
+        advanceUntilIdle()
+
+        ahora = anoche.plusHours(12)
+        vm.refresh(showLoading = false, background = true)
+        advanceUntilIdle()
+        assertTrue(vm.state.value.isLoading)
+        coVerify(exactly = 1) { lasReservas.fetchCalendar(any(), any(), any(), any()) }
+
+        val deHoy = kotlinx.coroutines.CompletableDeferred<Result<List<Reservation>>>()
+        coEvery { lasReservas.fetchCalendar(any(), any(), any(), any()) } coAnswers { deHoy.await() }
+        deAyer.complete(Result.success(listOf(stub("ayer", ReservationStatus.CONFIRMED))))
+        advanceUntilIdle()
+        assertTrue("todavía no se sabe qué hay hoy", vm.state.value.isLoading)
+
+        deHoy.complete(Result.success(listOf(stub("hoy", ReservationStatus.CONFIRMED))))
+        advanceUntilIdle()
+        assertFalse(vm.state.value.isLoading)
+        assertEquals(listOf("hoy"), vm.state.value.reservations.map { it.id })
+    }
+
+    @Test
+    fun `quien toca ayer antes de que la pantalla se entere del dia nuevo se queda en ayer`() = conReloj {
+        contestan(Result.success(emptyList()))
+        val vm = calendario()
+        advanceUntilIdle()
+
+        ahora = anoche.plusHours(12)
+        vm.setDate(anoche.toLocalDate())
+        vm.refresh(showLoading = false, background = true)
+        advanceUntilIdle()
+
+        assertEquals("2026-12-24", vm.state.value.today.toString())
+        assertEquals("2026-12-23", vm.state.value.selectedDate.toString())
     }
 }
