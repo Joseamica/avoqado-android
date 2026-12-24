@@ -3292,7 +3292,7 @@ class PaymentFlowViewModel @Inject constructor(
         val propina = foto.propinaPendienteCents
         if (propina == 0 || !guardarPreparacion(foto.copy(propinaPendienteCents = 0))) return null
         currentTipCents = 0
-        return "$porque: se quitó la propina de ${formatMoneyFromCents(propina)}."
+        return "$porque: se quitó la propina anterior de ${formatMoneyFromCents(propina)}."
     }
 
     private fun seguirSinPropina(aviso: String) {

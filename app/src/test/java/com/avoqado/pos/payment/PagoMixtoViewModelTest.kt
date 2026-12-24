@@ -4868,7 +4868,7 @@ class PagoMixtoViewModelTest {
         runCurrent()
         assertEquals(PaymentFlowState.SelectingPaymentMethod(50_000), deOtro.state.value)
         assertEquals(0, deOtro.preparacionDeMesa.value.propinaPendienteCents)
-        assertEquals("Ya se cobró una parte de esta cuenta: se quitó la propina de $90.00.", deOtro.avisoPagoMixto.value)
+        assertEquals("Ya se cobró una parte de esta cuenta: se quitó la propina anterior de $90.00.", deOtro.avisoPagoMixto.value)
     }
 
     /** Una mesa de $300 con $30 de propina para toda la cuenta, elegida y sin cobrar. */
@@ -4919,7 +4919,7 @@ class PagoMixtoViewModelTest {
             runCurrent()
 
             assertEquals("quitando el pago=$quitandolo", 0, vuelta.propinaPendiente())
-            assertEquals("Ya se cobró una parte de esta cuenta: se quitó la propina de $30.00.", vuelta.avisoPagoMixto.value)
+            assertEquals("Ya se cobró una parte de esta cuenta: se quitó la propina anterior de $30.00.", vuelta.avisoPagoMixto.value)
             assertEquals(PaymentFlowState.SelectingPaymentMethod(15_000), vuelta.state.value)
         }
     }
@@ -4945,7 +4945,7 @@ class PagoMixtoViewModelTest {
         val deOtro = abreSinRed(15_000)
         assertEquals(PaymentFlowState.SelectingPaymentMethod(15_000), deOtro.state.value)
         assertEquals(0, deOtro.propinaPendiente())
-        assertEquals("La cuenta bajó: se quitó la propina de $30.00.", deOtro.avisoPagoMixto.value)
+        assertEquals("La cuenta bajó: se quitó la propina anterior de $30.00.", deOtro.avisoPagoMixto.value)
     }
 
     // Unión con D4: sin red ahora salen primero las estrellas. La propina ya se quitó y el aviso espera a las formas de pago.
@@ -4961,7 +4961,7 @@ class PagoMixtoViewModelTest {
         runCurrent()
         assertEquals(PaymentFlowState.SelectingPaymentMethod(15_000), vm.state.value)
         assertEquals(0, vm.propinaPendiente())
-        assertEquals("La cuenta bajó: se quitó la propina de $30.00.", vm.avisoPagoMixto.value)
+        assertEquals("La cuenta bajó: se quitó la propina anterior de $30.00.", vm.avisoPagoMixto.value)
     }
 
     @Test fun `D13 sin red, un abono de este mismo cobro no quita la propina que falta cobrar`() = runTest {
@@ -5002,7 +5002,7 @@ class PagoMixtoViewModelTest {
         rechazados = 0
         val resuelta = abre()
         assertEquals(PaymentFlowState.SelectingPaymentMethod(15_000), resuelta.state.value)
-        assertEquals("Ya se cobró una parte de esta cuenta: se quitó la propina de $30.00.", resuelta.avisoPagoMixto.value)
+        assertEquals("Ya se cobró una parte de esta cuenta: se quitó la propina anterior de $30.00.", resuelta.avisoPagoMixto.value)
     }
 
     /**
@@ -5066,7 +5066,7 @@ class PagoMixtoViewModelTest {
         }
         assertEquals(PaymentFlowState.SelectingPaymentMethod(15_000), vm.state.value)
         assertEquals(0, vm.propinaPendiente())
-        assertEquals("La cuenta cambió: ahora faltan $150.00. Ya se cobró una parte de esta cuenta: se quitó la propina de $30.00.", vm.avisoPagoMixto.value)
+        assertEquals("La cuenta cambió: ahora faltan $150.00. Ya se cobró una parte de esta cuenta: se quitó la propina anterior de $30.00.", vm.avisoPagoMixto.value)
     }
 
     /** «Pagar» sin red en una mesa de la que la tablet ya había salido al plano: abre sin leer la cuenta, con [falta] según la tablet. */
@@ -5110,7 +5110,7 @@ class PagoMixtoViewModelTest {
                 vm.cerrarPropina()
             }
             assertEquals(PaymentFlowState.SelectingPaymentMethod(15_000), vm.state.value)
-            assertEquals("La cuenta bajó: se quitó la propina de $30.00.", vm.avisoPagoMixto.value)
+            assertEquals("La cuenta bajó: se quitó la propina anterior de $30.00.", vm.avisoPagoMixto.value)
         }
     }
 
