@@ -6,6 +6,7 @@ import com.avoqado.pos.core.data.local.PayloadCache
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
+import com.avoqado.pos.core.data.network.conPagadosAlLlegar
 import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.core.data.network.conSello
 import com.avoqado.pos.onlineorders.domain.AccionResultado
@@ -20,6 +21,7 @@ import com.avoqado.pos.onlineorders.domain.GuardadoParaCaja
 import com.avoqado.pos.onlineorders.domain.RenglonDeGuardado
 import com.avoqado.pos.onlineorders.domain.ResultadoCancelarGuardado
 import com.avoqado.pos.onlineorders.domain.ResultadoYaLlego
+import com.avoqado.pos.onlineorders.domain.ResultadoYaLlegoPagado
 import com.avoqado.pos.onlineorders.domain.HuellaDeFolio
 import com.avoqado.pos.onlineorders.domain.Inbox
 import com.avoqado.pos.onlineorders.domain.ListaPorPagar
@@ -177,7 +179,7 @@ class OnlineOrdersRepository @Inject constructor(
     ): Request =
         Request.Builder().url(url).header("Authorization", "Bearer $token").apply {
             if (alLlegar) {
-                header(AL_LLEGAR_HEADER, "1")
+                conPagadosAlLlegar()
                 header(SALIDA_HEADER, "1")
             }
             if (fondo) header(ForbiddenInterceptor.BACKGROUND_HEADER, "1")
@@ -518,6 +520,40 @@ class OnlineOrdersRepository @Inject constructor(
     private fun textos(d: JSONObject, clave: String): List<String> {
         val a = d.optJSONArray(clave) ?: return emptyList()
         return (0 until a.length()).mapNotNull { i -> a.optString(i).takeIf { !a.isNull(i) && it.isNotBlank() } }
+    }
+
+    /**
+     * hz:be9ff982:D1: «Ya llegó» de uno ya pagado en línea. Igual que [yaLlego], idempotente por su `orderId`: lo que no diga claro cómo quedó es
+     * [ResultadoYaLlegoPagado.SinRespuesta] y otro toque es seguro.
+     */
+    suspend fun yaLlegoPagado(orderId: String, autorizacion: String? = null, sello: Long? = null): ResultadoYaLlegoPagado {
+        val (venueId, token) = sesion() ?: return ResultadoYaLlegoPagado.SinRespuesta
+        val cuerpo = autorizacion?.let { JSONObject().put("autorizacion", it) }
+        val r = ejecutar(post(ruta(venueId, "online-orders/$orderId/ya-llego"), token, cuerpo, sello = sello), clienteDelCobro)
+        r.onSuccess { return runCatching { leerYaLlegoPagado(JSONObject(it).getJSONObject("data")) }.getOrDefault(ResultadoYaLlegoPagado.SinRespuesta) }
+        val rechazo = (r.exceptionOrNull() as? RechazoException)?.rechazo ?: return ResultadoYaLlegoPagado.SinRespuesta
+        return when {
+            rechazo.status == 403 && rechazo.codigo == AUTORIZACION_NO_SIRVE -> ResultadoYaLlegoPagado.NoSirveElPin(rechazo.mensaje)
+            rechazo.status == 403 -> ResultadoYaLlegoPagado.SinPermiso
+            rechazo.status == 404 && rechazo.codigo == ORDER_NOT_FOUND -> ResultadoYaLlegoPagado.YaNoEsta
+            rechazo.codigo == PAYMENT_REQUIRED -> rechazo.mensajeDelServidor?.let(ResultadoYaLlegoPagado::FaltaUnPago) ?: ResultadoYaLlegoPagado.Desconocido
+            rechazo.desconocido() -> ResultadoYaLlegoPagado.SinRespuesta
+            else -> ResultadoYaLlegoPagado.Rechazo
+        }
+    }
+
+    private fun leerYaLlegoPagado(d: JSONObject): ResultadoYaLlegoPagado = when (d.textoONulo("outcome")) {
+        // `YA_LLEGO` y el reenvío con el mismo PIN (`OK` con `aplicadoAqui`) dicen dónde quedó HOY; el primer `OK`, que está por entregar.
+        "OK", "YA_LLEGO" -> when (d.textoONulo("estadoFolio")) {
+            "POR_ENTREGAR" -> if (d.optBoolean("pagado", false)) ResultadoYaLlegoPagado.Entregar else ResultadoYaLlegoPagado.Desconocido
+            "ENTREGADO" -> ResultadoYaLlegoPagado.YaEntregado
+            "CANCELADO" -> ResultadoYaLlegoPagado.SeCancelo
+            else -> ResultadoYaLlegoPagado.Desconocido
+        }
+        "VENCIDO_PAGADO" -> ResultadoYaLlegoPagado.Vencido
+        "CONFIRMANDO_PAGO" -> ResultadoYaLlegoPagado.ConfirmandoPago
+        "CANCELADO" -> ResultadoYaLlegoPagado.SeCancelo
+        else -> ResultadoYaLlegoPagado.Desconocido
     }
 
     /** Cancela un guardado: sólo el SERVIDOR sabe si la clienta ya había llegado (`YA_LLEGO`) o venció. Sin red: [ResultadoCancelarGuardado.SIN_RESPUESTA]. */
@@ -890,13 +926,15 @@ class OnlineOrdersRepository @Inject constructor(
         )
     }
 
-    /** Un guardado sin `guardadoId`/`folio` o con un `desenlace` que no conocemos lanza: [renglones] lo salta, nunca la lista. */
+    /** Uno sin `orderId` ni `guardadoId`, sin `folio` o con un `desenlace` que no conocemos lanza: [renglones] lo salta, nunca la lista. */
     private fun parseGuardado(g: JSONObject): GuardadoParaCaja {
         val lineas = g.optJSONArray("lines")
         fun instante(k: String) = g.textoONulo(k)?.let { runCatching { Instant.parse(it) }.getOrNull() }
+        // hz:be9ff982:D1: con cuenta es uno ya pagado en línea (o que el banco confirma) y no se queda con `guardadoId`: por él se cobra y se cancela.
+        val orderId = g.textoONulo("orderId")
         return GuardadoParaCaja(
             // `getString` de un `null` explícito da el texto "null": se descarta igual que una llave ausente.
-            guardadoId = g.textoONulo("guardadoId") ?: error("guardado sin guardadoId"),
+            guardadoId = if (orderId != null) null else g.textoONulo("guardadoId") ?: error("guardado sin guardadoId"),
             folio = g.textoONulo("folio") ?: error("guardado sin folio"),
             nombre = g.textoONulo("customerName"),
             totalCents = pesosACentavos(g, "total"),
@@ -918,6 +956,8 @@ class OnlineOrdersRepository @Inject constructor(
             createdAt = instante("createdAt"),
             desenlace = g.textoONulo("desenlace")?.let { DesenlaceDeGuardado.valueOf(it) },
             salida = salidaDe(g),
+            orderId = orderId,
+            pagado = orderId != null && g.optBoolean("pagado", false),
         )
     }
 
@@ -939,7 +979,7 @@ class OnlineOrdersRepository @Inject constructor(
      */
     suspend fun saldoDelPedido(orderId: String): Result<SaldoDelPedido> {
         val (venueId, token) = sesion() ?: return sinSesion()
-        return ejecutar(get(ruta(venueId, "orders/$orderId"), token, rapida = true), clienteDelCobro).mapCatching {
+        return ejecutar(get(ruta(venueId, "orders/$orderId"), token, rapida = true).newBuilder().conPagadosAlLlegar().build(), clienteDelCobro).mapCatching {
             val orden = JSONObject(it).getJSONObject("order")
             val balance = orden.getJSONObject("preBillBalance")
             val saldo = balance.getLong("remainingBalanceCents")
@@ -994,14 +1034,14 @@ class OnlineOrdersRepository @Inject constructor(
         const val TRAY_HEADER = "x-online-orders-tray"
         const val DEVICE_HEADER = "x-device-id"
         const val TO_PAY_HEADER = "x-online-orders-to-pay"
-        /** Toda lectura de `to-pay` la manda, con o sin permiso de cobro: el SERVIDOR anota si esta caja puede o no (spec §3.9). */
-        const val AL_LLEGAR_HEADER = "x-online-orders-al-llegar"
         /**
          * hz:a5bfc2b4:D1: esta caja sabe enseñar lo ya pagado que espera la hora de su salida. Va junto con la de arriba en TODA lectura de
          * `to-pay`: sin ella el SERVIDOR no manda esos pedidos y la tienda no los ofrece. Un SERVIDOR viejo no la mira.
          */
         const val SALIDA_HEADER = "x-online-orders-salida"
         const val GUARDADO_NOT_FOUND = "GUARDADO_NOT_FOUND"
+        const val ORDER_NOT_FOUND = "ORDER_NOT_FOUND"
+        const val PAYMENT_REQUIRED = "PAYMENT_REQUIRED"
         /** Permisos 4e-1 (hz:1c2e2347:D7): el `code` del 403 cuando el PIN del gerente ya no sirve para esa acción. */
         const val AUTORIZACION_NO_SIRVE = "AUTORIZACION_NO_SIRVE"
         /** Permisos 4e-1: un reenvío de «Aceptar» con el mismo PIN es hecho si el pedido sigue aceptado o ya avanzó (como el SERVIDOR). */

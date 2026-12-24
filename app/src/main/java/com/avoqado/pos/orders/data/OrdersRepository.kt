@@ -6,6 +6,7 @@ import com.avoqado.pos.core.data.network.ApiConstants
 import com.avoqado.pos.core.data.network.ClaseDeFallo
 import com.avoqado.pos.core.data.network.FalloDeLectura
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
+import com.avoqado.pos.core.data.network.conPagadosAlLlegar
 import com.avoqado.pos.core.data.network.LecturaFallida
 import com.avoqado.pos.orders.data.model.OrderDetail
 import com.avoqado.pos.orders.data.model.OrderPage
@@ -200,6 +201,7 @@ class OrdersRepository(
         return try {
             val request = Request.Builder()
                 .url(urlBuilder.toString())
+                .conPagadosAlLlegar()
                 .get()
                 .apply { if (enFondo) header(ForbiddenInterceptor.BACKGROUND_HEADER, "1") }
                 .build()
@@ -255,6 +257,7 @@ class OrdersRepository(
         val base = baseUrl() ?: return null
         val request = Request.Builder()
             .url("$base/orders/$orderId")
+            .conPagadosAlLlegar()
             .get()
             .build()
 

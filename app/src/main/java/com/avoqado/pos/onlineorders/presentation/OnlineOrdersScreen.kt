@@ -147,6 +147,7 @@ fun OnlineOrdersScreen(
     val muestraAcciones = viewModel.muestraAccionesDePedido
     val muestraCancelar = viewModel.muestraCancelar
     val muestraYaLlego = viewModel.muestraYaLlego
+    val muestraYaLlegoPagado = viewModel.muestraYaLlegoPagado
     val muestraCancelarGuardado = viewModel.muestraCancelarGuardado
     val coincidenciasAlLlegar by viewModel.coincidenciasAlLlegar.collectAsState()
     val cambioDeTotal by viewModel.cambioDeTotal.collectAsState()
@@ -276,9 +277,10 @@ fun OnlineOrdersScreen(
                                         onAbrirYCobrar = viewModel::abrirYCobrar,
                                         coincidenciasAlLlegar = coincidenciasAlLlegar,
                                         puedeYaLlego = muestraYaLlego,
+                                        puedeYaLlegoPagado = muestraYaLlegoPagado,
                                         puedeCancelarGuardado = muestraCancelarGuardado,
                                         onYaLlego = viewModel::yaLlego,
-                                        onCancelarGuardado = { dialogo.abrir(it.guardadoId, TipoDeDialogo.CANCELAR_GUARDADO) },
+                                        onCancelarGuardado = { g -> g.guardadoId?.let { dialogo.abrir(it, TipoDeDialogo.CANCELAR_GUARDADO) } },
                                         noSePudoLeer = noSePudoLeer,
                                         onPrepararYa = { dialogo.abrir(it, TipoDeDialogo.PREPARAR_YA) },
                                     )
@@ -337,7 +339,7 @@ fun OnlineOrdersScreen(
         onRechazar = viewModel::rechazar,
         onCancelar = viewModel::cancelar,
         folios = foliosEnPantalla?.porPagar.orEmpty(),
-        guardados = (foliosEnPantalla?.alLlegar.orEmpty() + coincidenciasAlLlegar?.alLlegar.orEmpty()).distinctBy { it.guardadoId },
+        guardados = (foliosEnPantalla?.alLlegar.orEmpty() + coincidenciasAlLlegar?.alLlegar.orEmpty()).distinctBy { it.clave },
         sinConexion = sinConexion,
         onCancelarGuardado = viewModel::cancelarGuardado,
         porEntregar = foliosEnPantalla?.porEntregar.orEmpty(),

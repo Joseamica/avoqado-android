@@ -29,7 +29,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** hz:a5bfc2b4:D1: en «Cuentas», la de un pedido pagado que espera a que termine su clase no ofrece imprimir su comanda: lo explica. */
+/**
+ * En «Cuentas», la de un pedido ya pagado que todavía no se prepara no ofrece imprimir su comanda: lo explica. Es el que espera a que termine su
+ * clase (hz:a5bfc2b4:D1) o el que espera a que la clienta llegue (hz:be9ff982:D1); el SERVIDOR los manda con la misma marca.
+ */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], application = android.app.Application::class, qualifiers = "w900dp-h540dp-land")
@@ -82,17 +85,17 @@ class ComandaQueSaleSolaTest {
     private fun dice(texto: String) = rule.onNodeWithText(texto).performScrollTo().assertExists()
     private fun noDice(texto: String) = rule.onNodeWithText(texto).assertDoesNotExist()
 
-    private val saleSola = "Su comanda sale sola a su hora"
+    private val retenida = "Su comanda no se imprime aquí. Si espera su hora, sale sola; si espera a que la clienta llegue, se prepara al tocar «Ya llegó» en «Pedidos en línea»."
     private val boton = "Reimprimir comanda"
 
     @Test
-    fun `P1 mientras espera su hora dice que sale sola en lugar del boton`() {
+    fun `P1 mientras espera dice cuando se prepara en lugar del boton`() {
         pintar()
         for (ticket in listOf(false, true)) {
             conTicket = ticket
             pedido = esperando
             rule.waitForIdle()
-            dice(saleSola)
+            dice(retenida)
             noDice(boton)
 
             // Ya salió (o el SERVIDOR es viejo y no lo dice): el botón de siempre.
@@ -100,7 +103,7 @@ class ComandaQueSaleSolaTest {
                 pedido = c
                 rule.waitForIdle()
                 dice(boton)
-                noDice(saleSola)
+                noDice(retenida)
             }
         }
     }
@@ -109,18 +112,18 @@ class ComandaQueSaleSolaTest {
     fun `sin cocina no dice nada y el resultado de una comanda anterior se sigue diciendo`() {
         conCocina = false
         pintar()
-        noDice(saleSola)
+        noDice(retenida)
         noDice(boton)
 
         val noSalio = "No salió la comanda de: Barra · sin conexion"
         resultado = noSalio
         rule.waitForIdle()
         dice(noSalio)
-        noDice(saleSola)
+        noDice(retenida)
 
         conCocina = true
         rule.waitForIdle()
-        dice(saleSola)
+        dice(retenida)
         dice(noSalio)
     }
 
@@ -129,5 +132,18 @@ class ComandaQueSaleSolaTest {
         assertEquals(true, esperando.retenidaHastaLlegada)
         assertNull(cuenta().retenidaHastaLlegada)
         assertNull(cuenta(""","retenidaHastaLlegada":null""").retenidaHastaLlegada)
+    }
+
+    /** hz:be9ff982:D1: la que nunca llegó tampoco la ofrece después: ni devuelta ni con «Ya se entregó». El ticket de la venta, siempre. */
+    @Test
+    fun `P1 devuelta o entregada sin llegar no ofrece la comanda y el ticket si`() {
+        conTicket = true
+        pintar()
+        for (marca in listOf("", ""","refundState":"FULL","refundedAmount":84.0""")) {
+            pedido = cuenta(""","retenidaHastaLlegada":true$marca""").copy(status = "COMPLETED")
+            rule.waitForIdle()
+            noDice(boton)
+            dice("Imprimir ticket de la venta")
+        }
     }
 }

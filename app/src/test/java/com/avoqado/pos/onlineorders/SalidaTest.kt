@@ -100,7 +100,6 @@ class SalidaTest {
         assertEquals("No" to "Sí, preparar", TextosPedidosEnLinea.NO to TextosPedidosEnLinea.SI_PREPARAR)
         assertEquals("W7K3P se está preparando", TextosPedidosEnLinea.sePrepara("W7K3P"))
         assertEquals("Ya es su hora. Si su comanda no ha salido en otra caja, prepáralo: aquí puede salir después.", TextosPedidosEnLinea.ES_SU_HORA_SIN_RED)
-        assertEquals("Su comanda sale sola a su hora", TextosPedidosEnLinea.COMANDA_SALE_SOLA)
     }
 
     @Test

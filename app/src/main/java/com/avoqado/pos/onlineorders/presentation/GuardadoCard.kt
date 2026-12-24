@@ -42,6 +42,7 @@ private val ALTO_MINIMO = 48.dp
  * (o, si lo pidió para cuando termine su clase, para qué salida es: hz:a5bfc2b4:D1).
  * «Ya llegó» abre su cobro (sin red, en gris con «Necesita conexión»; sin permiso de cobro, no se pinta) y «Cancelar pedido» va a
  * 16 dp debajo, igual que «Cancelar folio». Con desenlace (`Venció`/`Cancelado`) sólo se ve la etiqueta, sin botones.
+ * hz:be9ff982:D1: uno ya pagado en línea dice «Pagado» (o «Confirmando el pago») y sólo trae «Ya llegó»: ni se cobra ni se cancela desde la caja.
  */
 @Composable
 fun GuardadoCard(
@@ -59,8 +60,9 @@ fun GuardadoCard(
     ahoraDelServidor: Instant = Instant.now(),
 ) {
     val espacio = AvoqadoTheme.spacing
+    val id = guardado.guardadoId ?: guardado.orderId
     Card(
-        modifier = modifier.fillMaxWidth().testTag("guardado-${guardado.guardadoId}"),
+        modifier = modifier.fillMaxWidth().testTag("guardado-$id"),
         shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.lg),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
@@ -74,11 +76,11 @@ fun GuardadoCard(
                     },
                     style = MaterialTheme.typography.titleMedium,
                 )
-                guardado.desenlace?.let { d ->
-                    // Etiqueta neutra del tema (nunca rojo): ya no hay nada que hacer con él.
-                    Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.testTag("guardado-desenlace-${guardado.guardadoId}")) {
+                etiquetaDe(guardado)?.let { etiqueta ->
+                    // Etiqueta neutra del tema (nunca rojo): dice cómo va; no pide nada.
+                    Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.testTag("guardado-desenlace-$id")) {
                         Text(
-                            if (d == DesenlaceDeGuardado.VENCIDO) TextosPedidosEnLinea.VENCIO else TextosPedidosEnLinea.CANCELADO,
+                            etiqueta,
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                             modifier = Modifier.padding(horizontal = espacio.sm, vertical = espacio.xxs),
@@ -106,20 +108,24 @@ fun GuardadoCard(
             val paraCuando = guardado.salida?.let { lineaDeSalida(it, ahoraDelServidor) }
                 ?: guardado.valeHasta?.let { TextosPedidosEnLinea.valeHastaLas(horaDelNegocio(it)) }
             paraCuando?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            // Sólo con el cargo ya cobrado: mientras el banco confirma no hay nada que el dueño pueda devolver.
+            if (guardado.pagado && guardado.desenlace == DesenlaceDeGuardado.VENCIDO) {
+                Text(TextosPedidosEnLinea.VENCIO_PAGADO, style = MaterialTheme.typography.bodyMedium)
+            }
             if (guardado.desenlace == null) {
                 if (puedeYaLlego) {
                     Button(
                         onClick = onYaLlego,
                         enabled = yaLlegoHabilitado(guardado, puedeYaLlego, sinConexion, ocupado || otroEnCurso),
-                        modifier = Modifier.heightIn(min = ALTO_MINIMO).testTag("ya-llego-${guardado.guardadoId}"),
+                        modifier = Modifier.heightIn(min = ALTO_MINIMO).testTag("ya-llego-$id"),
                     ) { Text(textoDeYaLlego(ocupado, sinConexion)) }
                 }
-                if (puedeCancelar) {
+                if (puedeCancelar && guardado.orderId == null) {
                     // 16 dp de «Ya llegó» (8 del renglón + 8 de aquí). Sin red en gris y con su porqué: nunca se esconde.
                     TextButton(
                         onClick = onCancelar,
                         enabled = !sinConexion && !ocupado && !otroEnCurso,
-                        modifier = Modifier.padding(top = espacio.sm).heightIn(min = ALTO_MINIMO).testTag("cancelar-guardado-${guardado.guardadoId}"),
+                        modifier = Modifier.padding(top = espacio.sm).heightIn(min = ALTO_MINIMO).testTag("cancelar-guardado-$id"),
                     ) {
                         Text(
                             if (sinConexion) TextosPedidosEnLinea.NECESITA_CONEXION else TextosPedidosEnLinea.CANCELAR_CONFIRMA,
@@ -143,6 +149,7 @@ internal fun LazyListScope.seccionAlLlegar(
     cargandoMas: Boolean,
     ocupados: Set<String>,
     puedeYaLlego: Boolean,
+    puedeYaLlegoPagado: Boolean,
     puedeCancelar: Boolean,
     onYaLlego: (GuardadoParaCaja) -> Unit,
     onCancelar: (GuardadoParaCaja) -> Unit,
@@ -167,13 +174,13 @@ internal fun LazyListScope.seccionAlLlegar(
             }
         }
     }
-    items(guardados, key = { "guardado-${it.guardadoId}" }) { g ->
+    items(guardados, key = { "guardado-${it.clave}" }) { g ->
         GuardadoCard(
             guardado = g,
-            puedeYaLlego = puedeYaLlego,
+            puedeYaLlego = if (g.orderId != null) puedeYaLlegoPagado else puedeYaLlego,
             puedeCancelar = puedeCancelar,
             sinConexion = sinConexion,
-            ocupado = llaveDeYaLlego(g.guardadoId) in ocupados || "guardado:${g.guardadoId}" in ocupados,
+            ocupado = g.guardadoId?.let(::llaveDeYaLlego) in ocupados || "guardado:${g.clave}" in ocupados,
             otroEnCurso = hayYaLlegoEnCurso(ocupados),
             onYaLlego = { onYaLlego(g) },
             onCancelar = { onCancelar(g) },

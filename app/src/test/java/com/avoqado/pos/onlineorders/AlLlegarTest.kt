@@ -7,6 +7,7 @@ import com.avoqado.pos.onlineorders.domain.GuardadoParaCaja
 import com.avoqado.pos.onlineorders.domain.ListaPorPagar
 import com.avoqado.pos.onlineorders.domain.RenglonDeGuardado
 import com.avoqado.pos.onlineorders.domain.ResultadoYaLlego
+import com.avoqado.pos.onlineorders.domain.ResultadoYaLlegoPagado
 import com.avoqado.pos.onlineorders.domain.SalidaDeClase
 import com.avoqado.pos.onlineorders.presentation.EntradaPedidosEnLinea
 import com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea
@@ -20,6 +21,8 @@ import com.avoqado.pos.onlineorders.presentation.seccionAlLlegarVisible
 import com.avoqado.pos.onlineorders.presentation.textoDeCambioDeTotal
 import com.avoqado.pos.onlineorders.presentation.textoDeDesenlace
 import com.avoqado.pos.onlineorders.presentation.textoDeYaLlego
+import com.avoqado.pos.onlineorders.presentation.textoDelPagado
+import com.avoqado.pos.onlineorders.presentation.guardadosAVer
 import com.avoqado.pos.onlineorders.presentation.yaLlegoHabilitado
 import java.time.Instant
 import org.junit.Assert.assertEquals
@@ -178,5 +181,49 @@ class AlLlegarTest {
         // ningún texto de «No encontramos» invita a cobrarlo como venta normal.
         assertFalse(TextosPedidosEnLinea.SIN_RESULTADOS_AYUDA.contains("venta normal"))
         assertFalse(TextosPedidosEnLinea.SIN_RESULTADOS_AYUDA.contains("Cobrar"))
+    }
+
+    // MARK: - hz:be9ff982:D1: los ya pagados en línea
+
+    private fun pagado(orderId: String = "o1", folio: String = "W4K7") = guardado(folio = folio).copy(guardadoId = null, orderId = orderId, pagado = true)
+
+    @Test
+    fun `P1 con alguno pagado la nota ya no dice que se les cobre`() {
+        val conPagados = "Los pidieron antes de que abrieras caja. No van a cocina hasta que la clienta llegue."
+        val deSalida = "Los pidieron para cuando termine su clase: cóbralos cuando pasen y salen solos a su hora."
+        val conSalida = guardado("g2").copy(salida = SalidaDeClase(Instant.parse("2026-12-24T15:00:00Z"), "Yoga"))
+        assertEquals(listOf(conPagados), notasDeAlLlegar(listOf(pagado())))
+        assertEquals("también mientras el banco confirma", listOf(conPagados), notasDeAlLlegar(listOf(pagado().copy(pagado = false))))
+        assertEquals(listOf(conPagados), notasDeAlLlegar(listOf(guardado(), pagado())))
+        assertEquals(listOf(conPagados, deSalida), notasDeAlLlegar(listOf(conSalida, pagado())))
+    }
+
+    /** Los mismos en la TPV. Ninguno invita a cobrar. */
+    @Test
+    fun `P1 los textos de cada desenlace de un pagado`() {
+        fun texto(r: ResultadoYaLlegoPagado, conPin: Boolean = false) = textoDelPagado(r, "W4K7", conPin)
+        assertEquals("Ya está pagado: entrégalo", texto(ResultadoYaLlegoPagado.Entregar))
+        assertEquals("Este pedido ya se entregó", texto(ResultadoYaLlegoPagado.YaEntregado))
+        assertEquals("Este pedido se canceló", texto(ResultadoYaLlegoPagado.SeCancelo))
+        assertEquals("Venció: el dueño lo devuelve o lo marca entregado desde el panel. No lo cobres.", texto(ResultadoYaLlegoPagado.Vencido))
+        assertEquals("Confirmando el pago", texto(ResultadoYaLlegoPagado.ConfirmandoPago))
+        assertEquals("el del SERVIDOR, tal cual", "Le falta un pago.", texto(ResultadoYaLlegoPagado.FaltaUnPago("Le falta un pago.")))
+        assertEquals("Este pedido ya no está en la lista", texto(ResultadoYaLlegoPagado.YaNoEsta))
+        assertEquals("No sé cómo quedó el pedido W4K7: no lo cobres y revisa con el gerente", texto(ResultadoYaLlegoPagado.Desconocido))
+        assertEquals("No se pudo confirmar si ya llegó: vuelve a tocar «Ya llegó» o búscalo en «Por entregar»", texto(ResultadoYaLlegoPagado.SinRespuesta))
+        assertEquals("No se pudo abrir el pedido W4K7: intenta de nuevo", texto(ResultadoYaLlegoPagado.Rechazo))
+        assertEquals("Ese PIN ya no autoriza esta acción", texto(ResultadoYaLlegoPagado.NoSirveElPin("Ese PIN ya no autoriza esta acción")))
+        assertEquals(
+            "Tu puesto ya no puede recibir pedidos en línea: toca «Ya llegó» otra vez y un gerente pone su PIN",
+            texto(ResultadoYaLlegoPagado.SinPermiso, conPin = true),
+        )
+        assertEquals("sin el PIN de gerente el botón ya no está", "Tu puesto ya no puede recibir pedidos en línea", texto(ResultadoYaLlegoPagado.SinPermiso))
+    }
+
+    @Test
+    fun `P1 dos renglones con el mismo folio no se confunden al buscar`() {
+        val cargados = lista(listOf(guardado("g1"), pagado("o1")))
+        val delServidor = lista(listOf(pagado("o1"), pagado("o2"), guardado("g1"), guardado("g2")))
+        assertEquals(listOf("g:g1", "p:o1", "p:o2", "g:g2"), guardadosAVer(cargados, delServidor, "w4k7").map { it.clave })
     }
 }

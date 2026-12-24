@@ -1,10 +1,12 @@
 package com.avoqado.pos.onlineorders.presentation
 
 import com.avoqado.pos.core.util.formatMoney
+import com.avoqado.pos.onlineorders.domain.DesenlaceDeGuardado
 import com.avoqado.pos.onlineorders.domain.GuardadoParaCaja
 import com.avoqado.pos.onlineorders.domain.ListaPorPagar
 import com.avoqado.pos.onlineorders.domain.RenglonDeGuardado
 import com.avoqado.pos.onlineorders.domain.ResultadoYaLlego
+import com.avoqado.pos.onlineorders.domain.ResultadoYaLlegoPagado
 import java.math.BigDecimal
 import java.time.Instant
 
@@ -19,10 +21,11 @@ fun seccionAlLlegarVisible(lista: ListaPorPagar?): Boolean =
 
 /**
  * Las notas de la sección. hz:a5bfc2b4:D1: los que se pidieron para la salida de una clase llevan la suya, y la de siempre sale si alguno
- * no es de salida (o si todavía no hay ninguno cargado).
+ * no es de salida (o si todavía no hay ninguno cargado). hz:be9ff982:D1: con alguno ya pagado en línea, ésa no manda cobrarlos.
  */
 fun notasDeAlLlegar(guardados: List<GuardadoParaCaja>): List<String> = listOfNotNull(
-    TextosPedidosEnLinea.NOTA_AL_LLEGAR.takeIf { guardados.isEmpty() || guardados.any { it.salida == null } },
+    (if (guardados.any { it.orderId != null }) TextosPedidosEnLinea.NOTA_AL_LLEGAR_CON_PAGADOS else TextosPedidosEnLinea.NOTA_AL_LLEGAR)
+        .takeIf { guardados.isEmpty() || guardados.any { it.salida == null } },
     TextosPedidosEnLinea.NOTA_DE_SALIDA.takeIf { guardados.any { it.salida != null } },
 )
 
@@ -36,14 +39,14 @@ fun filtrarGuardados(lista: List<GuardadoParaCaja>, texto: String): List<Guardad
 
 /**
  * Lo que se ve con una búsqueda: lo cargado que coincide (nunca se pierde una coincidencia local) más lo que encontró el SERVIDOR,
- * sin repetir `guardadoId`. Sin búsqueda (menos de 3 letras), la lista cargada tal cual.
+ * sin repetir renglón (`clave`). Sin búsqueda (menos de 3 letras), la lista cargada tal cual.
  */
 fun guardadosAVer(lista: ListaPorPagar?, coincidencias: ListaPorPagar?, texto: String): List<GuardadoParaCaja> {
     val cargados = lista?.alLlegar.orEmpty()
     val locales = filtrarGuardados(cargados, texto)
     if (locales === cargados || coincidencias == null) return locales
-    val vistos = locales.mapTo(HashSet()) { it.guardadoId }
-    return locales + coincidencias.alLlegar.filter { vistos.add(it.guardadoId) }
+    val vistos = locales.mapTo(HashSet()) { it.clave }
+    return locales + coincidencias.alLlegar.filter { vistos.add(it.clave) }
 }
 
 /** Codex r2: UN «Ya llegó» a la vez por pantalla. Su llave lleva el guardado (sólo su botón dice «Abriendo…»). */
@@ -67,6 +70,17 @@ fun textoDeYaLlego(ocupado: Boolean, sinConexion: Boolean): String = when {
 /** «Ya llegó» sólo con red, con permiso, sin otro toque en curso y en un guardado que sigue vivo (sin desenlace). */
 fun yaLlegoHabilitado(g: GuardadoParaCaja, puede: Boolean, sinConexion: Boolean, ocupado: Boolean): Boolean =
     puede && !sinConexion && !ocupado && g.desenlace == null
+
+/**
+ * La etiqueta de la tarjeta; null = ninguna. hz:be9ff982:D1: uno ya pagado en línea dice cómo va su pago, también vencido (lo demás lo dice
+ * [TextosPedidosEnLinea.VENCIO_PAGADO]); cancelado, sólo eso.
+ */
+fun etiquetaDe(g: GuardadoParaCaja): String? = when {
+    g.desenlace == DesenlaceDeGuardado.CANCELADO -> TextosPedidosEnLinea.CANCELADO
+    g.orderId != null -> if (g.pagado) TextosPedidosEnLinea.PAGADO else TextosPedidosEnLinea.CONFIRMANDO_PAGO_AL_LLEGAR
+    g.desenlace == DesenlaceDeGuardado.VENCIDO -> TextosPedidosEnLinea.VENCIO
+    else -> null
+}
 
 fun nombreDelRenglon(r: RenglonDeGuardado): String = r.nombre ?: TextosPedidosEnLinea.PRODUCTO_YA_NO_DISPONIBLE
 
@@ -103,6 +117,23 @@ fun textoDeDesenlace(r: ResultadoYaLlego, folio: String, ahora: Instant = Instan
     is ResultadoYaLlego.Rechazo -> TextosPedidosEnLinea.noSePudoAbrir(folio)
     // Permisos 4e-1 (hz:1c2e2347:D7): el texto del SERVIDOR; pedir el PIN otra vez es de la pantalla.
     is ResultadoYaLlego.NoSirveElPin -> r.texto
+}
+
+/** hz:be9ff982:D1: el aviso de cada desenlace de «Ya llegó» de uno ya pagado en línea. Ninguno invita a cobrar. [conPin]: el PIN de gerente está prendido. */
+fun textoDelPagado(r: ResultadoYaLlegoPagado, folio: String, conPin: Boolean): String = when (r) {
+    ResultadoYaLlegoPagado.Entregar -> TextosPedidosEnLinea.YA_ESTA_PAGADO
+    ResultadoYaLlegoPagado.YaEntregado -> TextosPedidosEnLinea.YA_SE_ENTREGO
+    ResultadoYaLlegoPagado.SeCancelo -> TextosPedidosEnLinea.SE_CANCELO
+    ResultadoYaLlegoPagado.Vencido -> TextosPedidosEnLinea.VENCIO_PAGADO
+    ResultadoYaLlegoPagado.ConfirmandoPago -> TextosPedidosEnLinea.CONFIRMANDO_PAGO_AL_LLEGAR
+    is ResultadoYaLlegoPagado.FaltaUnPago -> r.mensaje
+    ResultadoYaLlegoPagado.YaNoEsta -> TextosPedidosEnLinea.YA_NO_ESTA_EN_LA_LISTA
+    ResultadoYaLlegoPagado.Desconocido -> TextosPedidosEnLinea.noSeComoQuedoPagado(folio)
+    ResultadoYaLlegoPagado.SinRespuesta -> TextosPedidosEnLinea.NO_SE_PUDO_CONFIRMAR_LLEGADA_DE_PAGADO
+    ResultadoYaLlegoPagado.SinPermiso ->
+        if (conPin) TextosPedidosEnLinea.SIN_PERMISO_YA_LLEGO_PAGADO_CON_PIN else TextosPedidosEnLinea.SIN_PERMISO_YA_LLEGO_PAGADO
+    ResultadoYaLlegoPagado.Rechazo -> TextosPedidosEnLinea.noSePudoAbrir(folio)
+    is ResultadoYaLlegoPagado.NoSirveElPin -> r.texto
 }
 
 /** Permisos 4e-1 (hz:1c2e2347:D7): lo que lee el gerente en el teclado de «Ya llegó»: el total que se acepta y lo que se quita. */

@@ -729,7 +729,7 @@ fun OrderDetailView(
             OrderTotalsSection(order = order)
             // Codex código r2 #2: el resultado de una comanda se dice aunque el botón ya no se ofrezca.
             val reimprimir: (@Composable (Modifier) -> Unit)? = if (onReimprimirComanda == null && mensajeDeReimpresion == null) null else { celda ->
-                ReprintComandaSection(isReimprimiendoComanda, mensajeDeReimpresion, onReimprimirComanda, celda, saleSola = order.retenidaHastaLlegada == true)
+                ReprintComandaSection(isReimprimiendoComanda, mensajeDeReimpresion, onReimprimirComanda, celda, retenida = order.retenidaHastaLlegada == true)
             }
             // En la cuenta por cobrar, «Cobrar» es la única acción principal y la comanda va con las demás; en la que ya no, va sola abajo.
             val porCobrar = com.avoqado.pos.payment.presentation.loQueSePinta(order, abierta = false, cobroSinRed = null).acciones
@@ -1044,14 +1044,14 @@ internal fun ReprintComandaSection(
     onReimprimirComanda: (() -> Unit)?,
     modifier: Modifier = Modifier,
     /**
-     * hz:a5bfc2b4:D1: ya se pagó y espera a que termine su clase. El papel se arma en este aparato, sin preguntarle al SERVIDOR: aquí la
-     * barra lo prepararía antes de tiempo. En lugar del botón se dice; se adelanta con «Preparar ya», en «Pedidos en línea».
+     * Ya se pagó y espera a que termine su clase (hz:a5bfc2b4:D1) o a que la clienta llegue (hz:be9ff982:D1). El papel se arma en este aparato, sin
+     * preguntarle al SERVIDOR: aquí se prepararía antes de tiempo. En lugar del botón se dice; se prepara desde «Pedidos en línea».
      */
-    saleSola: Boolean = false,
+    retenida: Boolean = false,
 ) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.xs)) {
-        if (onReimprimirComanda != null && saleSola) Text(
-            text = TextosPedidosEnLinea.COMANDA_SALE_SOLA,
+        if (onReimprimirComanda != null && retenida) Text(
+            text = TextosPedidosEnLinea.COMANDA_RETENIDA,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

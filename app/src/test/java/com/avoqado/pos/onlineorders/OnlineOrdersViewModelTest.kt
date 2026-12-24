@@ -46,6 +46,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import com.avoqado.pos.onlineorders.domain.ResultadoYaLlegoPagado
 import com.avoqado.pos.onlineorders.presentation.sePuedeAceptar
 import com.avoqado.pos.onlineorders.presentation.textoDeDinero
 import com.avoqado.pos.onlineorders.presentation.pedidoDelDialogo
@@ -2420,6 +2421,181 @@ class OnlineOrdersViewModelTest {
         assertNull("ya suelto", abierta(deSalida(espera = false)))
         assertNull("sin hora", abierta(deSalida().let { it.copy(salida = it.salida!!.copy(sale = null)) }))
         assertNull("devolviéndose", abierta(deSalida().copy(refundRequestedAt = Instant.parse("2026-10-22T10:00:00Z"))))
+    }
+
+    // MARK: - hz:be9ff982:D1: los ya pagados en línea que esperan a que la clienta llegue
+
+    private fun pagado(orderId: String = "o1", folio: String = "W4K7") =
+        guardado(folio = folio).copy(guardadoId = null, orderId = orderId, pagado = true)
+
+    /** La lista vuelve con el folio en «Por pagar» y el SERVIDOR ofrece su saldo: si algo intentara cobrar, el cobro se abriría. */
+    @Test
+    fun `P1 Ya llego de un pagado nunca abre el cobro, conteste lo que conteste`() = runTest(dispatcher) {
+        val vm = armarConPin(actualizar = true)
+        lecturaAL = Result.success(listaAL(listOf(pagado()), porPagar = listOf(folioO1)))
+        vm.descubrirPorPagar()
+        coEvery { repo.saldoDelPedido(any()) } returns Result.success(com.avoqado.pos.onlineorders.domain.SaldoDelPedido(8400))
+        coEvery { repo.pedidoEnLinea(any()) } returns Result.success(folioO1)
+        for (r in listOf(
+            ResultadoYaLlegoPagado.Entregar, ResultadoYaLlegoPagado.YaEntregado, ResultadoYaLlegoPagado.SeCancelo, ResultadoYaLlegoPagado.Vencido,
+            ResultadoYaLlegoPagado.ConfirmandoPago, ResultadoYaLlegoPagado.FaltaUnPago("Le falta un pago."), ResultadoYaLlegoPagado.YaNoEsta,
+            ResultadoYaLlegoPagado.Desconocido, ResultadoYaLlegoPagado.SinRespuesta, ResultadoYaLlegoPagado.Rechazo,
+            ResultadoYaLlegoPagado.NoSirveElPin("Ese PIN ya no sirve"), ResultadoYaLlegoPagado.SinPermiso,
+        )) {
+            coEvery { repo.yaLlegoPagado("o1", any(), any()) } returns r
+            val lecturas = lecturasAL.size
+            val sondeos = sondeosDeFolios
+            // Aunque el renglón todavía diga que el banco confirma: lo que es lo dice su cuenta.
+            vm.yaLlego(pagado().copy(pagado = r != ResultadoYaLlegoPagado.ConfirmandoPago)); advanceUntilIdleAL()
+            assertEquals("$r", com.avoqado.pos.onlineorders.presentation.textoDelPagado(r, "W4K7", conPin = true), vm.aviso.value)
+            assertNull("$r", vm.cobroAbierto.value)
+            assertNull("$r", vm.cambioDeTotal.value)
+            assertTrue("$r: se suelta", vm.ocupados.value.isEmpty())
+            assertEquals("$r: la lista se relee", lecturas + 1, lecturasAL.size)
+            assertEquals("$r: y el vigilante, que saca la comanda", sondeos + 1, sondeosDeFolios)
+        }
+        coVerify(exactly = 0) { repo.saldoDelPedido(any()) }
+        coVerify(exactly = 0) { repo.yaLlego(any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `P1 quien actualiza y no cobra marca un pagado sin PIN, y un guardado lo sigue pidiendo`() = runTest(dispatcher) {
+        coEvery { repo.yaLlegoPagado("o1", null, null) } returns ResultadoYaLlegoPagado.Entregar
+        coEvery { repo.yaLlego("g1", null, null, any(), any()) } returns com.avoqado.pos.onlineorders.domain.ResultadoYaLlego.SeCancelo
+        val vm = armarConPin(actualizar = true, cobrar = false)
+        vm.yaLlego(pagado()); advanceUntilIdleAL()
+        assertTrue(teclado.pedidos.isEmpty())
+        coVerify(exactly = 1) { repo.yaLlegoPagado("o1", null, null) }
+        vm.yaLlego(guardado()); advanceUntilIdleAL()
+        assertEquals(listOf("payments:create" to "pedido-guardado:ya-llego:g1:t-:q-"), teclado.pedidos.map { it.first to it.second })
+
+        val sinPin = armarConPin(actualizar = true, cobrar = false, pin = false)
+        assertFalse(sinPin.muestraYaLlego)
+        assertTrue(sinPin.muestraYaLlegoPagado)
+        val nadie = armarConPin(actualizar = false, cobrar = true, pin = false)
+        assertFalse(nadie.muestraYaLlegoPagado)
+        nadie.yaLlego(pagado()); advanceUntilIdleAL()
+        coVerify(exactly = 1) { repo.yaLlegoPagado(any(), any(), any()) }
+    }
+
+    @Test
+    fun `P1 sin permiso el gerente autoriza un pagado con su PIN y sin respuesta o confirmando el pago no se vuelve a pedir`() = runTest(dispatcher) {
+        coEvery { repo.yaLlegoPagado("o1", any(), any()) } returnsMany listOf(
+            ResultadoYaLlegoPagado.ConfirmandoPago, ResultadoYaLlegoPagado.SinRespuesta, ResultadoYaLlegoPagado.Desconocido,
+            ResultadoYaLlegoPagado.Entregar, ResultadoYaLlegoPagado.NoSirveElPin("Ese PIN ya no sirve"), ResultadoYaLlegoPagado.Entregar,
+        )
+        val vm = armarConPin()
+        assertTrue(vm.muestraYaLlegoPagado)
+        repeat(4) { vm.yaLlego(pagado()); advanceUntilIdleAL() }
+        assertEquals(listOf(Triple("orders:update", "pedido-en-linea:ya-llego:o1", "Ya llegó el pedido W4K7")), teclado.pedidos)
+        coVerify(exactly = 4) { repo.yaLlegoPagado("o1", "tok1", 1L) }
+
+        repeat(2) { vm.yaLlego(pagado()); advanceUntilIdleAL() }
+        assertEquals("una respuesta definitiva lo olvida, y uno que no sirve también", 3, teclado.pedidos.size)
+        coVerify(exactly = 1) { repo.yaLlegoPagado("o1", "tok2", 1L) }
+        coVerify(exactly = 1) { repo.yaLlegoPagado("o1", "tok3", 1L) }
+    }
+
+    @Test
+    fun `P1 si el SERVIDOR niega el permiso el siguiente toque de un pagado pide el PIN, sin quitarle el suyo al guardado`() = runTest(dispatcher) {
+        coEvery { repo.yaLlegoPagado("o1", null, null) } returns ResultadoYaLlegoPagado.SinPermiso
+        coEvery { repo.yaLlegoPagado("o1", "tok1", 1L) } returns ResultadoYaLlegoPagado.Entregar
+        val vm = armarConPin(actualizar = true)
+        vm.yaLlego(pagado()); advanceUntilIdleAL()
+        assertEquals(TextosPedidosEnLinea.SIN_PERMISO_YA_LLEGO_PAGADO_CON_PIN, vm.aviso.value)
+        assertTrue(vm.puedeYaLlego)
+        vm.yaLlego(pagado()); advanceUntilIdleAL()
+        assertEquals(1, teclado.pedidos.size)
+        assertEquals("Ya está pagado: entrégalo", vm.aviso.value)
+
+        val sinPin = armarConPin(actualizar = true, pin = false)
+        sinPin.yaLlego(pagado()); advanceUntilIdleAL()
+        assertEquals("Tu puesto ya no puede recibir pedidos en línea", sinPin.aviso.value)
+        assertFalse(sinPin.muestraYaLlegoPagado)
+        sinPin.descubrirPorPagar()
+        assertTrue("al volver a abrir la pantalla el SERVIDOR vuelve a decidir", sinPin.muestraYaLlegoPagado)
+    }
+
+    @Test
+    fun `P1 si cambia la persona con un pagado en camino no se pinta su respuesta y el PIN se olvida`() = runTest(dispatcher) {
+        val respuesta = CompletableDeferred<ResultadoYaLlegoPagado>()
+        coEvery { repo.yaLlegoPagado("o1", any(), any()) } coAnswers { respuesta.await() }
+        val vm = armarConPin()
+        vm.yaLlego(pagado()); runCurrent()
+        generacionActual = 2L
+        respuesta.complete(ResultadoYaLlegoPagado.SinRespuesta); advanceUntilIdleAL()
+        assertNull(vm.aviso.value)
+        assertTrue(vm.ocupados.value.isEmpty())
+        vm.yaLlego(pagado()); advanceUntilIdleAL()
+        assertEquals("el de antes no se reusa", 2, teclado.pedidos.size)
+    }
+
+    @Test
+    fun `P1 un pagado en camino ocupa solo su renglon y un doble toque es una peticion`() = runTest(dispatcher) {
+        val respuesta = CompletableDeferred<ResultadoYaLlegoPagado>()
+        coEvery { repo.yaLlegoPagado("o1", any(), any()) } coAnswers { respuesta.await() }
+        coEvery { repo.yaLlegoPagado("o2", any(), any()) } returns ResultadoYaLlegoPagado.Entregar
+        coEvery { repo.saldoDelPedido("o9") } returns Result.success(com.avoqado.pos.onlineorders.domain.SaldoDelPedido(8400))
+        val vm = armarConPin(actualizar = true)
+        lecturaAL = Result.success(listaAL(listOf(pagado(), pagado("o2"), guardado()), porPagar = listOf(folioO1.copy(orderId = "o9"))))
+        vm.descubrirPorPagar()
+        vm.yaLlego(pagado()); runCurrent()
+        vm.yaLlego(pagado()); runCurrent()
+        coVerify(exactly = 1) { repo.yaLlegoPagado("o1", any(), any()) }
+        assertEquals(setOf("guardado:p:o1"), vm.ocupados.value)
+        assertFalse("lo de los guardados no espera", com.avoqado.pos.onlineorders.presentation.hayYaLlegoEnCurso(vm.ocupados.value))
+
+        vm.yaLlego(pagado("o2")); runCurrent()
+        coVerify(exactly = 1) { repo.yaLlegoPagado("o2", any(), any()) }
+        vm.cobrarFolio(folioO1.copy(orderId = "o9")); runCurrent()
+        assertEquals("el «Cobrar» de los folios sigue", "o9", vm.cobroAbierto.value?.orderId)
+        respuesta.complete(ResultadoYaLlegoPagado.Entregar); advanceUntilIdleAL()
+        assertEquals("o9", vm.cobroAbierto.value?.orderId)
+    }
+
+    @Test
+    fun `P1 con un guardado en camino el pagado espera, y sin red no se manda`() = runTest(dispatcher) {
+        val respuesta = CompletableDeferred<com.avoqado.pos.onlineorders.domain.ResultadoYaLlego>()
+        coEvery { repo.yaLlego("g1", null, null, any(), any()) } coAnswers { respuesta.await() }
+        val vm = armarConPin(actualizar = true)
+        vm.yaLlego(guardado()); runCurrent()
+        vm.yaLlego(pagado()); runCurrent()
+        respuesta.complete(com.avoqado.pos.onlineorders.domain.ResultadoYaLlego.SeCancelo); advanceUntilIdleAL()
+
+        coEvery { repo.inbox(any(), any(), any()) } returns Result.failure(IOException("sin red"))
+        vm.refrescar(); advanceUntilIdleAL()
+        assertTrue(vm.sinConexion.value)
+        vm.yaLlego(pagado()); advanceUntilIdleAL()
+        coVerify(exactly = 0) { repo.yaLlegoPagado(any(), any(), any()) }
+        assertTrue(vm.ocupados.value.isEmpty())
+    }
+
+    @Test
+    fun `P1 un pagado no se cancela desde la caja`() = runTest(dispatcher) {
+        val vm = armarConPin(actualizar = true, cancelar = true)
+        vm.cancelarGuardado(pagado()); advanceUntilIdleAL()
+        coVerify(exactly = 0) { repo.cancelarGuardado(any(), any(), any()) }
+        assertTrue(vm.ocupados.value.isEmpty())
+    }
+
+    @Test
+    fun `P1 al cargar mas dos renglones con el mismo folio no se pisan`() = runTest(dispatcher) {
+        lecturaAL = Result.success(listaAL(listOf(pagado("o1"), guardado("g1")), cursor = "c2"))
+        var segunda: Result<ListaPorPagar> = Result.success(listaAL(listOf(guardado("g1"), pagado("o1"), pagado("o2"), guardado("g2"))))
+        coEvery { repo.inbox(any(), any(), any()) } returns Result.success(bandeja())
+        val vm = OnlineOrdersViewModel(
+            repositorio = repo, permisoActualizar = { true }, permisoCancelar = { true }, tienePlan = { true }, hayPedidosAbiertos = { true },
+            leerPorPagar = { _, seccion, cursor -> if (seccion == "alLlegar" && cursor == "c2") segunda else lecturaAL },
+        )
+        vm.descubrirPorPagar()
+        val todos = listOf("p:o1", "g:g1", "p:o2", "g:g2")
+        vm.cargarMasFolios("alLlegar"); advanceUntilIdleAL()
+        assertEquals(todos, vm.porPagar.value?.alLlegar?.map { it.clave })
+
+        // La siguiente lectura no alcanza a traer esa página: lo que ya se veía se queda.
+        segunda = Result.failure(IOException("500"))
+        vm.reintentarFolios(); advanceUntilIdleAL()
+        assertEquals(todos, vm.porPagar.value?.alLlegar?.map { it.clave })
     }
 
     /** `advanceUntilIdle` sin el compás infinito de la pantalla (aquí nadie llama `mientrasSeVe`). */

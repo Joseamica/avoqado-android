@@ -324,6 +324,8 @@ internal fun LazyListScope.seccionesDeFolios(
     // «Se prepara al llegar»: lo que encontró el SERVIDOR con la búsqueda, los permisos y las dos acciones de cada guardado.
     coincidenciasAlLlegar: ListaPorPagar? = null,
     puedeYaLlego: Boolean = false,
+    /** hz:be9ff982:D1: «Ya llegó» de uno ya pagado en línea; no pide el permiso de cobrar. */
+    puedeYaLlegoPagado: Boolean = false,
     puedeCancelarGuardado: Boolean = false,
     onYaLlego: (GuardadoParaCaja) -> Unit = {},
     onCancelarGuardado: (GuardadoParaCaja) -> Unit = {},
@@ -472,6 +474,7 @@ internal fun LazyListScope.seccionesDeFolios(
             cargandoMas = cargandoMas,
             ocupados = ocupados,
             puedeYaLlego = puedeYaLlego,
+            puedeYaLlegoPagado = puedeYaLlegoPagado,
             puedeCancelar = puedeCancelarGuardado,
             onYaLlego = onYaLlego,
             onCancelar = onCancelarGuardado,
