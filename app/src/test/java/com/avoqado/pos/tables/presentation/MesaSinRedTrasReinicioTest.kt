@@ -101,14 +101,16 @@ class MesaSinRedTrasReinicioTest {
         val disco = File(root.parentFile, "${root.name}-disco").apply { mkdirs() }
         val subject = vm(borradores = TableRoundDraftStore(root) { disco.deleteRecursively(); root.copyRecursively(disco) })
         try {
+            subject.loadCheck(); advanceUntilIdle()
             subject.addCustomAmount("Ronda", 3000)
-            root.copyRecursively(disco) // lo capturado hace un minuto ya estaba en el disco, como «Sin mandar»
+            root.copyRecursively(disco, overwrite = true) // lo capturado hace un minuto ya estaba en el disco, como «Sin mandar»
+            assertEquals(1, TableRoundDraftStore(disco).load("v-b2a", "local-1").pending.size)
             subject.sendRound(); advanceUntilIdle()
             assertEquals(1, cola.count { it.tipo == "ADD_ITEMS" })
             root.deleteRecursively(); disco.copyRecursively(root)
             val tras = reiniciar(subject)
             try {
-                advanceUntilIdle()
+                tras.loadCheck(); advanceUntilIdle()
                 assertTrue("vuelve a ofrecerla: ${tras.pending.value}", tras.pending.value.isEmpty())
                 assertEquals(1, tras.queued.value.size)
                 tras.sendRound(); advanceUntilIdle()
