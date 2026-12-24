@@ -207,8 +207,8 @@ class PlanoSinConfirmarTest {
 
     @Test fun `el texto de la cortesia en lote no cuenta lo encolado como cortesia dada`() {
         assertEquals("3 cuentas de cortesía", textoDeCortesiaLote(3, 0, 0))
-        assertEquals("1 cuentas de cortesía, 1 se aplicarán al sincronizar, 1 fallaron", textoDeCortesiaLote(1, 1, 1))
-        assertEquals("0 cuentas de cortesía, 1 fallaron", textoDeCortesiaLote(0, 0, 1))
+        assertEquals("1 cuenta de cortesía, 1 se aplicará al sincronizar, 1 falló", textoDeCortesiaLote(1, 1, 1))
+        assertEquals("0 cuentas de cortesía, 1 falló", textoDeCortesiaLote(0, 0, 1))
     }
 
     @Test fun `anular en lote - un rechazo y una sin confirmar - gana el rechazo en rojo con su motivo`() = runTest {

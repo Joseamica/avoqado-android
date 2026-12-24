@@ -3,6 +3,9 @@
 ## [Unreleased]
 
 ### Fixed
+- **Al asignar, cancelar, dar cortesía o unir desde el plano, el resultado ya dice bien cuántas cuentas (ANDROID y WINDOWS, hz:14c40593:D4).**
+  Decía «1 asignadas a …», «1 cuentas de cortesía» y «1 se aplicarán». Ahora: «1 cuenta asignada a …», «2 cuentas canceladas», «1 se
+  aplicará al sincronizar» y «1 falló». iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **«Deshacer separación» dice «Deshaciendo…» mientras trabaja (ANDROID y WINDOWS, hz:14c40593:D4).** Con la red lenta pasaban unos 8 segundos
   sin nada en pantalla. Ahora el botón cambia de texto y no acepta otro toque hasta que termina. iOS: ficha en
   `docs/proyectos/ios-por-hacer.md`.

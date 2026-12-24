@@ -179,14 +179,14 @@ class HojaDeLaMesaConAbonosTest {
 
     @Test fun `al asignar, el resultado dice que cuenta se asigno, y con una cuenta por mesa no cambia`() {
         fun texto(ok: Int, enCola: Int, fail: Int, vararg mesas: DiningTable) = textoDeAsignarLote("Ana", ok, enCola, fail, mesas.toList())
-        assertEquals("1 asignadas a Ana", texto(1, 0, 0, mesa))
-        assertEquals("1 asignadas a Ana. Sólo se asignó la cuenta 1 de 2 (\$60.00). Las demás siguen abiertas.", texto(1, 0, 0, dos))
-        assertEquals("2 asignadas a Ana. Mesa 4: sólo se asignó la cuenta 1 de 2 (\$60.00). Las demás siguen abiertas.",
+        assertEquals("1 cuenta asignada a Ana", texto(1, 0, 0, mesa))
+        assertEquals("1 cuenta asignada a Ana. Sólo se asignó la cuenta 1 de 2 (\$60.00). Las demás siguen abiertas.", texto(1, 0, 0, dos))
+        assertEquals("2 cuentas asignadas a Ana. Mesa 4: sólo se asignó la cuenta 1 de 2 (\$60.00). Las demás siguen abiertas.",
             texto(2, 0, 0, dos, mesa.copy(id = "t2", number = "5")))
-        assertEquals("sin internet todavía no se asignó", "1 se aplicarán al sincronizar. Sólo se asigna la cuenta 1 de 2 (\$60.00). Las demás siguen abiertas.",
+        assertEquals("sin internet todavía no se asignó", "1 se aplicará al sincronizar. Sólo se asigna la cuenta 1 de 2 (\$60.00). Las demás siguen abiertas.",
             texto(0, 1, 0, dos))
-        assertEquals("no se sabe cuál falló", "1 asignadas a Ana, 1 fallaron", texto(1, 0, 1, dos, mesa.copy(id = "t2", number = "5")))
-        assertEquals("sin confirmar", "0 asignadas a Ana", texto(0, 0, 0, dos))
+        assertEquals("no se sabe cuál falló", "1 cuenta asignada a Ana, 1 falló", texto(1, 0, 1, dos, mesa.copy(id = "t2", number = "5")))
+        assertEquals("sin confirmar", "0 cuentas asignadas a Ana", texto(0, 0, 0, dos))
     }
 
     @Test fun `la hoja, Cancelar, Cortesia, Mover y Asignar lo dicen`() {

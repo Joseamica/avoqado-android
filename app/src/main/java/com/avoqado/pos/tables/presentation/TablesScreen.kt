@@ -60,6 +60,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.avoqado.pos.core.util.Plurales
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.AvoqadoSuccessToast
 import com.avoqado.pos.designsystem.components.AvoqadoErrorToast
@@ -660,26 +661,30 @@ fun TablesScreen(
     }
 }
 
+private fun seAplicaran(enCola: Int) = Plurales.contar(enCola, "se aplicará al sincronizar", "se aplicarán al sincronizar")
+
+/** El resultado de un lote: «2 cuentas canceladas, 1 se aplicará al sincronizar, 1 falló». Lo encolado se cuenta aparte, nunca como hecho. */
+private fun textoDeLote(una: String, varias: String, ok: Int, enCola: Int, fail: Int): String = listOfNotNull(
+    Plurales.contar(ok, "cuenta $una", "cuentas $varias").takeIf { ok > 0 || enCola == 0 },
+    seAplicaran(enCola).takeIf { enCola > 0 },
+    Plurales.contar(fail, "falló", "fallaron").takeIf { fail > 0 },
+).joinToString(", ")
+
 /**
- * D24: «2 asignadas a Ana, 1 se aplicará al sincronizar»; sin respuesta del SERVIDOR no se dice «asignadas». H64: al final, los
+ * D24: «2 cuentas asignadas a Ana, 1 se aplicará al sincronizar»; sin respuesta del SERVIDOR no se dice «asignadas». H64: al final, los
  * [avisosDeUnaSolaCuenta] de [mesas], si todas pasaron (con un fallo no se sabe cuál fue).
  */
 internal fun textoDeAsignarLote(nombre: String, ok: Int, enCola: Int, fail: Int, mesas: List<DiningTable> = emptyList()): String {
-    val resultado = listOfNotNull("$ok asignadas a $nombre".takeIf { ok > 0 || enCola == 0 }, "$enCola se aplicarán al sincronizar".takeIf { enCola > 0 })
-        .joinToString(", ") + (if (fail > 0) ", $fail fallaron" else "")
+    val resultado = textoDeLote("asignada a $nombre", "asignadas a $nombre", ok, enCola, fail)
     val avisos = if (ok + enCola < mesas.size) emptyList() else avisosDeUnaSolaCuenta(mesas, if (enCola > 0) "se asigna" else "se asignó")
     return if (avisos.isEmpty()) resultado else "$resultado. ${avisos.joinToString(" ")}"
 }
 
 /** hz:95925cb6:D2: el resultado de «Cortesía» en lote; lo encolado sin red se cuenta aparte, nunca como cortesía ya dada. */
-internal fun textoDeCortesiaLote(ok: Int, enCola: Int, fail: Int): String =
-    listOfNotNull("$ok cuentas de cortesía".takeIf { ok > 0 || enCola == 0 }, "$enCola se aplicarán al sincronizar".takeIf { enCola > 0 })
-        .joinToString(", ") + (if (fail > 0) ", $fail fallaron" else "")
+internal fun textoDeCortesiaLote(ok: Int, enCola: Int, fail: Int): String = textoDeLote("de cortesía", "de cortesía", ok, enCola, fail)
 
 /** Ola 8: el resultado de «Anular» en lote; lo encolado se cuenta aparte (se aplicará al sincronizar), nunca como anulado. */
-internal fun textoDeAnularLote(ok: Int, enCola: Int, fail: Int): String =
-    listOfNotNull("$ok canceladas".takeIf { ok > 0 || enCola == 0 }, "$enCola se aplicarán al sincronizar".takeIf { enCola > 0 })
-        .joinToString(", ") + (if (fail > 0) ", $fail fallaron" else "")
+internal fun textoDeAnularLote(ok: Int, enCola: Int, fail: Int): String = textoDeLote("cancelada", "canceladas", ok, enCola, fail)
 
 /**
  * El aviso de un lote del plano (Unir, Anular, Cortesía, Asignar). hz:a3cf9914:D28: gana el fallo real (Dudas #8); si sólo quedó alguna
@@ -696,9 +701,9 @@ internal fun TablesViewModel.avisoDeLote(msg: String, fail: Int, enCola: Int, si
 internal fun textoDeUnirLote(destino: String, ok: Int, enCola: Int, fail: Int, err: String?): String = when {
     fail == 0 && enCola == 0 -> "Cuentas unidas en $destino"
     fail == 0 && ok == 0 -> com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR
-    fail == 0 -> "$ok unidas en $destino, $enCola se aplicarán al sincronizar"
+    fail == 0 -> "${Plurales.contar(ok, "cuenta unida", "cuentas unidas")} en $destino, ${seAplicaran(enCola)}"
     ok == 0 && enCola == 0 -> err ?: "No se pudieron unir"
-    else -> "$ok unidas" + (if (enCola > 0) ", $enCola se aplicarán al sincronizar" else "") + ", $fail no: ${err ?: "error"}"
+    else -> Plurales.contar(ok, "cuenta unida", "cuentas unidas") + (if (enCola > 0) ", ${seAplicaran(enCola)}" else "") + ", $fail no: ${err ?: "error"}"
 }
 
 /**
