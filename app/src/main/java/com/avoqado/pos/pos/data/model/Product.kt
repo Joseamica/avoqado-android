@@ -22,7 +22,6 @@ data class Product(
     val name: String,
     val description: String? = null,
     @SerialName("price") val priceValue: Double = 0.0,
-    val priceType: String? = null,
     val imageUrl: String? = null,
     val color: String? = null,
     val categoryId: String? = null,

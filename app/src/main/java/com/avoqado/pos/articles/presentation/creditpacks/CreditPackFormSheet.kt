@@ -213,7 +213,11 @@ fun CreditPackFormSheet(
             // hz:00e03653:D1: «1,250» viajaba como 0 y el SERVIDOR decía «debe ser mayor a 0», que no era la causa.
             // La cantidad vacía se guardaba como 1: un paquete de 10 quedaba de 1.
             val sinCantidad = items.firstOrNull { it.productId.isNotBlank() && !it.unlimited && (it.quantity.toIntOrNull() ?: 0) < 1 }
-            val aviso = avisoDeImporte("precio", price) ?: sinCantidad?.let { "Escribe la cantidad de «${it.nombre}»." }
+            // hz:00e03653:D13: el renglón agregado sin elegir producto se tiraba y la hoja decía que se guardó.
+            val sinProducto = items.any { it.productId.isBlank() }
+            val aviso = avisoDeImporte("precio", price)
+                ?: sinCantidad?.let { "Escribe la cantidad de «${it.nombre}»." }
+                ?: if (sinProducto) "Elige el producto de cada renglón o quítalo." else null
             if (aviso != null) {
                 saveError = aviso
                 return@AvoqadoFullScreenModal
@@ -232,6 +236,7 @@ fun CreditPackFormSheet(
                     maxPerCustomer = maxPerCustomer.toIntOrNull(),
                     active = active,
                     items = renglonesDelPaquete(puedeLeerElMenu, pack.items, packItems),
+                    abiertoCon = pack,
                     onResult = handle,
                 )
             } else {

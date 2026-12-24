@@ -99,27 +99,17 @@ class ExtrasDelComboTest {
         assertEquals(emptyList<ProductModifierGroup>(), gruposDeLaPieza(oRefresco, listOf(refresco), capacidad = true))
     }
 
+    /** hz:00e03653:D12: con todas sus opciones archivadas pedía «Falta elegir» sin nada que tocar, y el combo no se podía vender. */
     @Test
-    fun `un grupo obligatorio sin opciones se conserva y bloquea el combo`() {
-        val terminoVacio = termino.copy(modifiers = emptyList())
-        val extrasVacio = extras.copy(modifiers = emptyList())
-        val vacia = producto("p-vacia", datos(terminoVacio), datos(extrasVacio))
+    fun `un grupo sin opciones no se pide ni traba el combo, aunque sea obligatorio`() {
+        val vacia = producto("p-vacia", datos(termino.copy(modifiers = emptyList())), datos(extras.copy(modifiers = emptyList())))
         val o = opcion("o-vacia", "p-vacia", "Vacia")
         val grupos = gruposDeLaPieza(o, listOf(vacia), capacidad = true)
-        assertEquals(listOf("g-termino"), grupos!!.map { it.id })
-        val c = combo(PromotionGroup("g-plato", "Plato", listOf(o)))
+        assertEquals(emptyList<ProductModifierGroup>(), grupos)
         assertEquals(
-            listOf("Falta elegir «Término» de Vacia."),
-            faltantesDelCombo(c, emptyMap(), emptyMap()) { grupos },
+            emptyList<String>(),
+            faltantesDelCombo(combo(PromotionGroup("g-plato", "Plato", listOf(o))), emptyMap(), emptyMap()) { grupos },
         )
-        assertTrue(comboPideExtras(c) { grupos })
-    }
-
-    @Test
-    fun `un grupo opcional sin opciones se sigue descartando`() {
-        val vacia = producto("p-vacia", datos(extras.copy(modifiers = emptyList())))
-        val o = opcion("o-vacia", "p-vacia", "Vacia")
-        assertEquals(emptyList<ProductModifierGroup>(), gruposDeLaPieza(o, listOf(vacia), capacidad = true))
     }
 
     // ── topeDelGrupo ─────────────────────────────────────────────────────────

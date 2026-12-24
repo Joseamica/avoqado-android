@@ -113,13 +113,13 @@ class TerminalStartDestinationTest {
             access = permisosDespuesDeClearSession,
         )
 
-        assertFalse("no puede registrar Checkout sin permiso", MainTab.CHECKOUT in snapshot.registeredTabs)
-        assertTrue("necesita un startDestination registrado", snapshot.startTab in snapshot.registeredTabs)
+        assertFalse("no puede abrir Checkout sin permiso", MainTab.CHECKOUT in snapshot.allowedTabs)
+        assertTrue("necesita un inicio permitido", snapshot.startTab in snapshot.allowedTabs)
         assertEquals(listOf(MainTab.NOTIFICATIONS, MainTab.MORE), snapshot.visibleTabs)
     }
 
     @Test
-    fun `si initialTab desaparece el inicio cae en una ruta registrada`() {
+    fun `si initialTab desaparece el inicio cae en una pestana permitida`() {
         val snapshot = resolveMainGraphSnapshot(
             visibleTabs = listOf(MainTab.INVENTORY, MainTab.NOTIFICATIONS, MainTab.MORE),
             initialTab = MainTab.CHECKOUT,
@@ -131,11 +131,11 @@ class TerminalStartDestinationTest {
         )
 
         assertEquals(MainTab.INVENTORY, snapshot.startTab)
-        assertTrue(snapshot.startTab in snapshot.registeredTabs)
+        assertTrue(snapshot.startTab in snapshot.allowedTabs)
     }
 
     @Test
-    fun `sin tabs emitidas conserva una salida registrada`() {
+    fun `sin tabs emitidas conserva una salida permitida`() {
         val snapshot = resolveMainGraphSnapshot(
             visibleTabs = emptyList(),
             initialTab = MainTab.CHECKOUT,
@@ -144,7 +144,7 @@ class TerminalStartDestinationTest {
 
         assertEquals(listOf(MainTab.NOTIFICATIONS, MainTab.MORE), snapshot.visibleTabs)
         assertEquals(MainTab.NOTIFICATIONS, snapshot.startTab)
-        assertTrue(snapshot.startTab in snapshot.registeredTabs)
+        assertTrue(snapshot.startTab in snapshot.allowedTabs)
     }
 
     @Test
@@ -159,8 +159,8 @@ class TerminalStartDestinationTest {
             ),
         )
 
-        assertTrue("Mesas y table-order dependen del mismo acceso POS", MainTab.TABLES in snapshot.registeredTabs)
-        assertTrue("Calendario conserva links desde Más y notificaciones", MainTab.CALENDAR in snapshot.registeredTabs)
+        assertTrue("Mesas y table-order dependen del mismo acceso POS", MainTab.TABLES in snapshot.allowedTabs)
+        assertTrue("Calendario conserva links desde Más y notificaciones", MainTab.CALENDAR in snapshot.allowedTabs)
         assertEquals(MainTab.CHECKOUT, snapshot.startTab)
     }
 }

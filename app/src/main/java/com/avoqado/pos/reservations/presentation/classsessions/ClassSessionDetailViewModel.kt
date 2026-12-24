@@ -206,24 +206,26 @@ class ClassSessionDetailViewModel @Inject constructor(
         )
     }
 
-    fun addCustomer(customer: Customer) {
+    fun addCustomer(customer: Customer, partySize: Int) {
         addAttendee(
             AddAttendeeRequest(
                 customerId = customer.id,
                 guestName = customer.fullName,
                 guestPhone = customer.phone,
                 guestEmail = customer.email,
+                partySize = partySize,
             ),
             "¡Asistente agregado!",
         )
     }
 
-    fun addGuest(name: String, phone: String?, email: String?) {
+    fun addGuest(name: String, phone: String?, email: String?, partySize: Int) {
         addAttendee(
             AddAttendeeRequest(
                 guestName = name,
                 guestPhone = phone?.takeIf { it.isNotBlank() },
                 guestEmail = email?.takeIf { it.isNotBlank() },
+                partySize = partySize,
             ),
             "¡Asistente agregado!",
         )
@@ -323,7 +325,7 @@ class ClassSessionDetailViewModel @Inject constructor(
 
     private fun addAttendee(request: AddAttendeeRequest, success: String) {
         val s = _session.value
-        if (s != null && s.enrolled >= s.capacity) {
+        if (s != null && s.enrolled + request.partySize > s.capacity) {
             _message.value = Result.failure(Exception("Sesión llena (${s.enrolled}/${s.capacity})"))
             return
         }
