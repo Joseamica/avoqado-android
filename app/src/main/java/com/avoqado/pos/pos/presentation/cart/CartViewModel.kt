@@ -1169,6 +1169,8 @@ class CartViewModel @Inject constructor(
     fun guardarAlEntrarOtraPersona(): String? {
         val venta = _cartState.value
         if (venta.isEmpty) return null
+        // La cuenta de una mesa sigue en su mesa, que la vuelve a poner en «Cobrar»: con una copia se podría cobrar dos veces (hz:d4b40380:D1).
+        if (cobrandoUnaMesa() && venta.items.all { it.name == "Cuenta ${tableSession.current()?.etiqueta}" }) return null
         val total = venta.totalDisplay
         if (saveCurrentCart()) return ventaGuardadaAlCambiarDePersona(total)
         return ventaNoGuardadaAlCambiarDePersona(

@@ -191,6 +191,37 @@ class CarritosGuardadosPorSucursalTest {
     }
 
     @Test
+    fun `P1 la cuenta de una mesa que se esta cobrando no se copia, sigue en su mesa`() = runTest {
+        val carritos = SavedCartsRepository(disco.context, storage)
+        val cart = CartPromotionTest().apply { setup() }.createViewModel(carritos, tableSession = mesaCobrandose())
+        cart.consumePendingTableCobrar()
+        assertEquals(listOf("Cuenta Mesa 5"), cart.cartState.value.items.map { it.name })
+
+        assertEquals(null, cart.guardarAlEntrarOtraPersona())
+
+        assertTrue("la copia se cobraría aparte y la mesa seguiría debiendo", carritos.savedCarts.value.isEmpty())
+    }
+
+    @Test
+    fun `P2 con la mesa cobrandose una venta de mostrador si se guarda`() = runTest {
+        val carritos = SavedCartsRepository(disco.context, storage)
+        val cart = CartPromotionTest().apply { setup() }.createViewModel(carritos, tableSession = mesaCobrandose())
+        cart.addCustomAmount(name = "A", amountCents = 11500)
+
+        assertEquals(com.avoqado.pos.pos.presentation.cart.ventaGuardadaAlCambiarDePersona("$115.00"), cart.guardarAlEntrarOtraPersona())
+        assertEquals(1, carritos.savedCarts.value.size)
+    }
+
+    private fun mesaCobrandose() = com.avoqado.pos.tables.data.TableSession().apply {
+        start(
+            com.avoqado.pos.tables.data.TableSession.Active(
+                tableId = "t5", tableNumber = "5", areaName = null, orderId = "o5", orderNumber = "ORD-5", version = 1, totalCents = 45000,
+                mode = com.avoqado.pos.tables.data.TableSession.Mode.PAYING,
+            ),
+        )
+    }
+
+    @Test
     fun `P1 un carrito de la version anterior queda anotado al abrir la app, aunque el cambio de sucursal se corte a medias`() {
         assertTrue(SavedCartsRepository(disco.context).saveCart(carrito("viejo")))
         SavedCartsRepository(disco.context, storage) // la versión nueva abre en A

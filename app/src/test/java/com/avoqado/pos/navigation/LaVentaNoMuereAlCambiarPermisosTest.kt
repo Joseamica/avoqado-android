@@ -1,0 +1,89 @@
+package com.avoqado.pos.navigation
+
+import androidx.activity.ComponentActivity
+import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.rememberNavController
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+
+/**
+ * hz:d4b40380:D1 (auditoría r1 #1): los permisos y el plan llegan solos (al volver a la app, al volver la red, con el sondeo). Navigation
+ * vacía la pila si cambia cuántas pantallas tiene o cuál es la de inicio, y con ella moría la venta a medias de «Cobrar», sin copia ni aviso.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = android.app.Application::class)
+class LaVentaNoMuereAlCambiarPermisosTest {
+
+    class Carrito : ViewModel() {
+        var piezas by mutableIntStateOf(0)
+    }
+
+    @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+
+    private lateinit var nav: NavHostController
+    private var carrito: Carrito? = null
+    private var inicio by mutableStateOf(MainTab.CHECKOUT)
+
+    private fun montar() {
+        rule.setContent {
+            nav = rememberNavController()
+            val fijo = inicioSinBorrarLaVenta(inicio) { (carrito?.piezas ?: 0) > 0 }
+            NavHostDelPos(navController = nav, startDestination = fijo.route, modifier = Modifier) {
+                pestana(nav, MainTab.CALENDAR.route) { Text("Agenda") }
+                pestana(nav, MainTab.CHECKOUT.route) {
+                    val este: Carrito = viewModel()
+                    carrito = este
+                    Text("Piezas: ${este.piezas}")
+                }
+            }
+        }
+        rule.waitForIdle()
+    }
+
+    @Test
+    fun `P1 si cambia la pestana de inicio con una venta a medias la venta se queda`() {
+        montar()
+        rule.runOnIdle { carrito!!.piezas = 3 }
+
+        rule.runOnIdle { inicio = MainTab.CALENDAR }
+        rule.waitForIdle()
+
+        rule.onNodeWithText("Piezas: 3").assertExists()
+    }
+
+    @Test
+    fun `sin venta la pestana de inicio cambia como siempre`() {
+        montar()
+
+        rule.runOnIdle { inicio = MainTab.CALENDAR }
+        rule.waitForIdle()
+
+        rule.onNodeWithText("Agenda").assertExists()
+        assertEquals(MainTab.CALENDAR.route, rule.runOnIdle { nav.graph.startDestinationRoute })
+    }
+
+    @Test
+    fun `P1 ninguna pantalla se registra segun el permiso`() {
+        val fuente = File("src/main/java/com/avoqado/pos/navigation/AvoqadoNavGraph.kt").readText()
+        assertFalse(
+            "el permiso decide qué pestañas se VEN, no cuáles existen: registrarlas o quitarlas en vivo borra la venta de «Cobrar»",
+            Regex("""if \(MainTab\.\w+ in \w+\) \{\s*(pestana|composable)\(""").containsMatchIn(fuente),
+        )
+    }
+}
