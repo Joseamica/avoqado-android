@@ -25,6 +25,8 @@ internal class EnLasColas(val filas: List<FilaDeLaOrden>, val efectivo: Efectivo
     val enCamino: List<FilaDeLaOrden> get() = filas.filter { it.estado != SyncIntentEntity.STATUS_REJECTED }
     /** Cuenta también el efectivo rechazado: ya se recibió. */
     val yaCobrada: Boolean get() = efectivo != EfectivoDelPedido.NINGUNO || filas.any { it.tipo == SyncIntentTypes.PAY_CASH }
+    /** El efectivo que todavía va a subir, en cualquiera de las dos colas; el que ya se rechazó no cuenta. */
+    val efectivoPorSubir: Boolean get() = efectivo == EfectivoDelPedido.EN_COLA || enCamino.any { it.tipo == SyncIntentTypes.PAY_CASH }
 }
 
 /**
@@ -92,9 +94,13 @@ internal const val CUENTA_CON_PAGOS_SIN_CANCELAR =
  * H57: por qué «Cancelar cuenta» sale en gris; null = lo decide el SERVIDOR. Con efectivo de la cuenta por subir, la cancelación llegaría
  * detrás de él, el SERVIDOR la rechazaría siempre y alguien tendría que revisarla. El que ya se rechazó lo dice el toque. PURA.
  */
-internal fun motivoParaNoCancelar(colas: EnLasColas?): String? = CUENTA_CON_PAGOS_SIN_CANCELAR.takeIf {
-    colas != null && (colas.efectivo == EfectivoDelPedido.EN_COLA || colas.enCamino.any { it.tipo == SyncIntentTypes.PAY_CASH })
-}
+internal fun motivoParaNoCancelar(colas: EnLasColas?): String? = CUENTA_CON_PAGOS_SIN_CANCELAR.takeIf { colas?.efectivoPorSubir == true }
+
+/**
+ * H73: por qué a la cuenta que RECIBE no se le junta otra, con «Fusionar cuentas» o con «Unir» del plano; null = se puede. La unión llegaría
+ * detrás de su efectivo: el SERVIDOR la rechazaría y «Ya pagada» volvería a «Pagar» mientras tanto. PURA.
+ */
+internal fun motivoParaNoRecibirOtra(colas: EnLasColas?): String? = MESA_COBRO_SIN_SINCRONIZAR.takeIf { colas?.efectivoPorSubir == true }
 
 /**
  * La pantalla guarda una copia de la sesión: cuando el ViewModel la cambia de cuenta se lo dice con esto y, con [cobrar], le pide abrir su

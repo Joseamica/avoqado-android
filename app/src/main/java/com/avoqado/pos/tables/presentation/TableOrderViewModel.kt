@@ -850,8 +850,10 @@ class TableOrderViewModel @Inject constructor(
     }
 
     /** H57: por qué «Cancelar cuenta» va en gris (al confirmar se lee otra vez). Al subir la cuenta cambia de id: vale lo leído con cualquiera. */
-    internal val motivoParaNoCancelar: String? get() =
-        motivoParaNoCancelar(alLeerla?.takeIf { it.orden in tableSession.current()?.idsDeLaOrden.orEmpty() }?.colas)
+    internal val motivoParaNoCancelar: String? get() = motivoParaNoCancelar(loLeidoDeLasColas)
+    /** H73: lo mismo para «Fusionar cuentas», que junta la otra en ésta. */
+    internal val motivoParaNoFusionar: String? get() = motivoParaNoRecibirOtra(loLeidoDeLasColas)
+    private val loLeidoDeLasColas: EnLasColas? get() = alLeerla?.takeIf { it.orden in tableSession.current()?.idsDeLaOrden.orEmpty() }?.colas
 
     /** Por qué «Deshacer separación» va en gris, igual que [motivoParaNoSeparar]. */
     internal val motivoParaNoDeshacer: String? get() {
@@ -3273,6 +3275,8 @@ class TableOrderViewModel @Inject constructor(
             // D62: un cobro del ORIGEN en la cola de COBROS se queda con la llave del origen; fusionado, «Pagar» del destino no lo ve.
             motivoParaFusionar(efectivoDeLaCuentaEnColaDeCobros(efectivoEnColaDeCobros, draftStore, tableSession, vId, sourceOrderId,
                 discoParaFusionar))?.let { onDone(false, it); return@launch }
+            // H73: ni a ésta con su efectivo por subir. «Deshacer separación» ya revisó las dos cuentas ([frenoParaDeshacer]).
+            if (!deshacer) motivoParaNoRecibirOtra(loSuyoEnLasColas(vId, session))?.let { onDone(false, it); return@launch }
             // Ola 4: el SERVIDOR une sólo si esta cuenta y la elegida siguen donde estaban (si no, 409 `ORDER_MOVED`).
             val esperado = com.avoqado.pos.tables.data.EsperadoDeUnir(com.avoqado.pos.tables.data.EsperadoDeAnular(session.tableId),
                 listOf(com.avoqado.pos.tables.data.OrigenEsperado(sourceOrderId, sourceTableId ?: session.tableId)))

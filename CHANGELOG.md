@@ -3,6 +3,10 @@
 ## [Unreleased]
 
 ### Fixed
+- **Una cuenta ya cobrada en efectivo que todavía no sube ya no acepta que le junten otra (ANDROID y WINDOWS, hz:14c40593:D4).** Al fusionarla o
+  unirla desde el plano, «Ya pagada» volvía a «Pagar» y al regresar la red quedaba una operación por revisar. Ahora dice «Esperando que suba el
+  pago anterior» y no cambia nada; en la cuenta, «Fusionar cuentas» sale en gris con ese motivo. El dinero siempre estuvo bien. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
 - **Al asignar, cancelar, dar cortesía o unir desde el plano, el resultado ya dice bien cuántas cuentas (ANDROID y WINDOWS, hz:14c40593:D4).**
   Decía «1 asignadas a …», «1 cuentas de cortesía» y «1 se aplicarán». Ahora: «1 cuenta asignada a …», «2 cuentas canceladas», «1 se
   aplicará al sincronizar» y «1 falló». iOS: ficha en `docs/proyectos/ios-por-hacer.md`.

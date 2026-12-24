@@ -723,6 +723,7 @@ fun TableOrderScreen(
                                 deshaciendo = deshaciendo,
                                 motivoParaNoDeshacer = viewModel.motivoParaNoDeshacer,
                                 motivoParaNoCancelar = viewModel.motivoParaNoCancelar,
+                                motivoParaNoFusionar = viewModel.motivoParaNoFusionar,
                                 isOffline = !isConnected,
                                 cambioPorEntregar = cambiosPorEntregar.isNotEmpty(),
                                 onBlocked = { motivo -> viewModel.showBlockedReason(motivo); if (cuentaSinLeer) viewModel.loadCheck() },
@@ -915,6 +916,7 @@ fun TableOrderScreen(
                                 deshaciendo = deshaciendo,
                                 motivoParaNoDeshacer = viewModel.motivoParaNoDeshacer,
                                 motivoParaNoCancelar = viewModel.motivoParaNoCancelar,
+                                motivoParaNoFusionar = viewModel.motivoParaNoFusionar,
                                 isOffline = !isConnected,
                                 cambioPorEntregar = cambiosPorEntregar.isNotEmpty(),
                                 onBlocked = { motivo -> viewModel.showBlockedReason(motivo); if (cuentaSinLeer) viewModel.loadCheck() },
@@ -2788,6 +2790,7 @@ internal fun TableActionsPanel(
     deshaciendo: Boolean = false,
     motivoParaNoDeshacer: String? = null,
     motivoParaNoCancelar: String? = null,
+    motivoParaNoFusionar: String? = null,
     /** No se pudo leer la cuenta: «primero envía…» invitaría a recapturar lo que ya tiene (D3, 11-nov). */
     cuentaSinLeer: Boolean = false,
     /** Sin conexión: cambia el motivo del bloqueo y pinta el ícono de nube. */
@@ -2930,7 +2933,9 @@ internal fun TableActionsPanel(
                 )
                 ActionPill(
                     label = "Fusionar cuentas",
-                    enabled = true,
+                    enabled = motivoParaNoFusionar == null,
+                    blockedReason = motivoParaNoFusionar,
+                    onBlocked = onBlocked,
                     onClick = onFusionar,
                     modifier = Modifier.weight(1f),
                 )

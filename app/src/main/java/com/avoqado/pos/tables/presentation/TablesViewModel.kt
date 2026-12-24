@@ -1054,11 +1054,14 @@ class TablesViewModel @Inject constructor(
     /** Todas las cuentas de la mesa, como las ve este aparato: [table] puede ser una foto con una sola. */
     private fun cuentasDeLaMesa(table: DiningTable) = repository.tables.value.firstOrNull { it.id == table.id }?.openOrders.orEmpty()
 
-    /** H59: lo mismo que pone en gris «Cancelar cuenta» dentro de la cuenta (H57). Si una cola no se puede leer, decide el SERVIDOR. */
-    private suspend fun motivoParaNoCancelar(vId: String, orderId: String): String? = try {
-        motivoParaNoCancelar(EnLasColas(syncOutbox.filasSinResolverDeLaOrden(vId, repository.llavesEnLaCola(vId, orderId)),
+    /** H59: lo mismo que pone en gris «Cancelar cuenta» dentro de la cuenta (H57). */
+    private suspend fun motivoParaNoCancelar(vId: String, orderId: String): String? = motivoParaNoCancelar(loSuyoEnLasColas(vId, orderId))
+
+    /** Lo que las dos colas guardan de la cuenta, como lo lee ella por dentro. Si una no se puede leer, no frena: decide el SERVIDOR. */
+    private suspend fun loSuyoEnLasColas(vId: String, orderId: String): EnLasColas? = try {
+        EnLasColas(syncOutbox.filasSinResolverDeLaOrden(vId, repository.llavesEnLaCola(vId, orderId)),
             efectivoDeLaCuentaEnColaDeCobros(efectivoEnColaDeCobros, draftStore, tableSession, vId, orderId, discoParaFusionar)
-                ?: com.avoqado.pos.payment.data.EfectivoDelPedido.NINGUNO))
+                ?: com.avoqado.pos.payment.data.EfectivoDelPedido.NINGUNO)
     } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
 
     /** Anula la cuenta de CADA mesa seleccionada (ocupadas) con una razón: la de la foto del diálogo, nunca otra (r7). */
@@ -1250,11 +1253,11 @@ class TablesViewModel @Inject constructor(
             if (movidas.isNotEmpty()) firstError = CUENTA_CAMBIO_DE_LUGAR
             // D62: antes de unir NADA, ninguna cuenta que se junta puede tener efectivo en la cola de COBROS (en cola, por revisar o sin
             // poder leerla): su fila se queda con la llave de esa cuenta y la mesa destino ofrecería su total. Si una ya tiene abono, no
-            // se une ninguna (no queda una unión a medias por algo que ya se sabía).
-            for (sourceOrderId in orderIds) {
+            // se une ninguna (no queda una unión a medias por algo que ya se sabía). H73: tampoco con efectivo por subir en la que recibe.
+            suspend fun motivoParaNoUnir(sourceOrderId: String) =
                 motivoParaFusionar(efectivoDeLaCuentaEnColaDeCobros(efectivoEnColaDeCobros, draftStore, tableSession, vId, sourceOrderId,
-                    discoParaFusionar))?.let { onDone(0, todas.size, it); return@correrLote }
-            }
+                    discoParaFusionar)) ?: motivoParaNoRecibirOtra(loSuyoEnLasColas(vId, targetOrder.id))
+            for (sourceOrderId in orderIds) motivoParaNoUnir(sourceOrderId)?.let { onDone(0, todas.size, it); return@correrLote }
             for ((i, sourceOrderId) in orderIds.withIndex()) {
                 paso(i + 1, orderIds.size)
                 // r7 (Codex r6 R4): el destino y esta cuenta siguen vivos donde estaban en la foto; si no, ésta no se une.
@@ -1266,8 +1269,7 @@ class TablesViewModel @Inject constructor(
                 // D62 (Codex r3 #1): las fusiones van una por una y pueden tardar; mientras, la cajera puede abrir otra cuenta de la lista
                 // y abonarle. Cada cuenta se vuelve a revisar justo antes de SU fusión; si ya tiene un abono, se para ahí y se dice
                 // cuántas sí entraron (nunca se junta una cuenta con efectivo sin subir).
-                motivoParaFusionar(efectivoDeLaCuentaEnColaDeCobros(efectivoEnColaDeCobros, draftStore, tableSession, vId, sourceOrderId,
-                    discoParaFusionar))?.let { motivo ->
+                motivoParaNoUnir(sourceOrderId)?.let { motivo ->
                     fail = todas.size - ok - enCola - sinConfirmar
                     if (firstError == null) firstError = motivo
                     refrescarTrasLote(vId, enCola)

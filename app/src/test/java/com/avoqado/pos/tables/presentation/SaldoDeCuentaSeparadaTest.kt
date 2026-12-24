@@ -17,6 +17,7 @@ import com.avoqado.pos.tables.data.Aplicado
 import com.avoqado.pos.tables.data.CuentaDeOrigen
 import com.avoqado.pos.tables.data.CuentaSeparada
 import com.avoqado.pos.tables.data.FloorPlanRepository
+import com.avoqado.pos.tables.data.DiningTable
 import com.avoqado.pos.tables.data.OpenCheckSummary
 import com.avoqado.pos.tables.data.OrderDetail
 import com.avoqado.pos.tables.data.OrderDetailItem
@@ -32,6 +33,7 @@ import com.avoqado.pos.tables.data.TablesCapabilities
 import com.avoqado.pos.tables.data.TablesResponse
 import com.avoqado.pos.tables.domain.soloLaCuenta
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
@@ -1019,6 +1021,70 @@ class SaldoDeCuentaSeparadaTest : ConTabletaDePrueba() {
 
     @Test fun `en la tableta y en el teléfono, el botón recibe ese motivo`() =
         assertEquals(2, laPantalla.split("motivoParaNoCancelar = viewModel.motivoParaNoCancelar").size - 1)
+
+    // H73: la que RECIBE tiene efectivo por subir. Se juntaba: «Ya pagada» volvía a «Pagar» y la unión subía para que el SERVIDOR la rechazara.
+    private val esperaElPago = "Esperando que suba el pago anterior"
+    /** La «Mesa 4» y, en la 5, la cuenta «o9» que se le quiere juntar. */
+    private fun conOtraMesa() {
+        tablet.plano = planoConMesa4() + DiningTable("m5", "5", status = "OCCUPIED", openOrders = listOf(OpenCheckSummary("o9", "1009", total = 50.0)))
+    }
+    private fun TestScope.juntarLaDeLaMesa5(pantalla: TableOrderViewModel): Pair<Boolean, String> {
+        var dijo: Pair<Boolean, String>? = null
+        pantalla.mergeFrom("o9", "m5") { ok, msg -> dijo = ok to msg }
+        esperarHasta("contestar al juntar") { dijo != null && !pantalla.isLoadingCheck.value }
+        return dijo!!
+    }
+    private fun TestScope.fusionarSaleEnGris(pantalla: TableOrderViewModel) {
+        pantalla.loadCheck()
+        runCatching { esperarHasta("pintarse en gris") { pantalla.motivoParaNoFusionar == esperaElPago && !pantalla.isLoadingCheck.value } }
+        assertEquals(esperaElPago, pantalla.motivoParaNoFusionar)
+    }
+
+    @Test fun `a la cuenta ya pagada sin internet no se le junta otra y sigue «Ya pagada»`() = runTest {
+        conOtraMesa()
+        val pantalla = mesa4EnPantalla()
+        separada(pantalla, "i2")
+        assertNull(pantalla.motivoParaNoFusionar)
+        assertEquals(20790, cobrar(pantalla))
+        dice(pantalla, "Ya pagada")
+        val antes = tablet.enLaCola()
+        assertEquals(false to esperaElPago, juntarLaDeLaMesa5(pantalla))
+        assertEquals("ninguna unión en la cola", antes, tablet.enLaCola())
+        dice(pantalla, "Ya pagada")
+        fusionarSaleEnGris(pantalla)
+    }
+
+    @Test fun `con el efectivo de ésta en la cola de cobros tampoco se le junta otra`() = runTest {
+        tablet.colaDeCobros = mockk<CashPaymentRepository>(relaxed = true).also {
+            coEvery { it.efectivoDelPedido(any()) } answers { if (firstArg<String>() == "o1") EfectivoDelPedido.EN_COLA else EfectivoDelPedido.NINGUNO }
+            coEvery { it.cobrosDelPedido(any(), any()) } returns emptyList()
+        }
+        conOtraMesa()
+        val pantalla = mesa4EnPantalla(sinRed = false)
+        assertEquals(false to esperaElPago, juntarLaDeLaMesa5(pantalla))
+        coVerify(exactly = 0) { tablet.api.mergeOrders(any(), any(), any()) }
+        fusionarSaleEnGris(pantalla)
+    }
+
+    @Test fun `el efectivo de la que se junta en la cola de mesas no cambia nada, sale detrás de él`() = runTest {
+        conOtraMesa()
+        val pantalla = mesa4EnPantalla()
+        tablet.encolar("PAY_CASH", """{"orderId":"o9","amountCents":5000,"tipCents":0,"method":"CASH"}""")
+        assertEquals(true to "Se aplicará al sincronizar", juntarLaDeLaMesa5(pantalla))
+        assertEquals(listOf("PAY_CASH PENDING", "MERGE_ORDERS PENDING"), tablet.enLaCola())
+        assertNull(pantalla.motivoParaNoFusionar)
+    }
+
+    @Test fun `sólo el efectivo que va a subir frena juntar otra`() {
+        fun conFila(tipo: String, estado: String) = motivoParaNoRecibirOtra(EnLasColas(listOf(FilaDeLaOrden("f", tipo, estado, 6435))))
+        assertEquals(esperaElPago, conFila("PAY_CASH", STATUS_PENDING))
+        assertNull(conFila("ADD_ITEMS", STATUS_PENDING))
+        assertNull(conFila("PAY_CASH", STATUS_REJECTED))
+        assertNull("sin poder leer la cola, como siempre", motivoParaNoRecibirOtra(null))
+    }
+
+    @Test fun `en la tableta y en el teléfono, «Fusionar cuentas» recibe su motivo`() =
+        assertEquals(2, laPantalla.split("motivoParaNoFusionar = viewModel.motivoParaNoFusionar").size - 1)
 
     @Test fun `la cuenta que separó otra tablet se cobra como cualquiera`() = runTest {
         val (pantalla, _) = leidaConSuFolio({ "la-llave-de-otra-tablet" })
