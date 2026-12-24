@@ -1,5 +1,6 @@
 package com.avoqado.pos.cashdrawer.presentation
 
+import androidx.activity.compose.BackHandler
 import kotlinx.coroutines.flow.collectLatest
 import com.avoqado.pos.onlineorders.data.VentanaALaVista
 import androidx.lifecycle.repeatOnLifecycle
@@ -317,6 +318,7 @@ private fun CorteDeCajaEnPantalla(
     val masLlegoDespues by viewModel.masLlegoDespues.collectAsState()
     val llegoDespues = corte.llegoDespues?.let { LlegoDespues.enPantalla(it, masLlegoDespues, caja.id) }
     val isPrintingCorte by viewModel.isPrintingCorte.collectAsState()
+    BackHandler(onBack = onDismiss)   // el corte: «Atrás» regresa a la caja, como su flecha (hz:94a235df:D12)
     DailyReportView(
         session = caja,
         textoSinConteo = corte.estado.textoSinConteo,
@@ -540,6 +542,7 @@ private fun PhoneCashDrawerLayout(
     onCerrarCaja: () -> Unit,
 ) {
     var showingSection by remember { mutableStateOf<CashDrawerSection?>(null) }
+    BackHandler(enabled = showingSection != null) { showingSection = null }   // como su flecha (hz:94a235df:D12)
     var showOpenSheet by rememberSaveable { mutableStateOf(false) }
     var showPayInSheet by rememberSaveable { mutableStateOf(false) }
 

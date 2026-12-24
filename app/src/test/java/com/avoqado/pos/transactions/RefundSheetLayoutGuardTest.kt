@@ -259,7 +259,8 @@ class RefundSheetLayoutGuardTest {
     fun `la hoja de escoger cliente sigue siendo hoja`() {
         val cliente = leerCodigoSinComentarios(hoja).substringAfter("if (escogiendoCliente)").substringBefore("private fun ItemsBody(")
         assertTrue("No se pudo recortar el bloque de escoger cliente.", cliente.contains("CustomersView("))
-        assertTrue("La hoja de escoger cliente dejó de ser `AvoqadoModalBottomSheet`.", cliente.contains("AvoqadoModalBottomSheet("))
+        // `HojaDeClientes` es la `AvoqadoModalBottomSheet` de las tres pantallas (hz:94a235df:D11; probada en CrearClienteGuardandoTest).
+        assertTrue("La hoja de escoger cliente dejó de ser `HojaDeClientes`.", cliente.contains("HojaDeClientes("))
     }
 
     /**
