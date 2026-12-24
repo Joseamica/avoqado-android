@@ -1,5 +1,6 @@
 package com.avoqado.pos.articles.presentation
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -195,6 +196,8 @@ private fun PhoneArticlesLayout(
     }
 
     var showingSection by remember { mutableStateOf<ArticleSection?>(null) }
+    // Como la flecha de la sección: de vuelta a la lista (hz:94a235df:D12). La lista la cierra «Más».
+    BackHandler(enabled = showingSection != null) { showingSection = null }
     // Si el permiso cambió con la pantalla abierta, no se queda dentro de una sección que ya no se lista (Codex r1 de D4).
     LaunchedEffect(visibleSections) { if (showingSection != null && showingSection !in visibleSections) showingSection = null }
 

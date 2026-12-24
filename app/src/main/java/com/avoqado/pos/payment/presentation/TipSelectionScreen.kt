@@ -37,7 +37,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import com.avoqado.pos.core.util.formatAmountNoSymbol
 import com.avoqado.pos.core.util.formatMoney
+import com.avoqado.pos.core.util.formatMoneyFromCents
 import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
@@ -258,7 +260,7 @@ fun TipSelectionSheet(
                                 if (isPercentageMode) "0" else "0.00"
                             } else {
                                 if (isPercentageMode) "$customTipCents"
-                                else String.format("%.2f", customTipCents / 100.0)
+                                else formatAmountNoSymbol(customTipCents / 100.0)
                             },
                             style = MaterialTheme.typography.titleLarge,
                             color = if (customTipCents == 0) MaterialTheme.colorScheme.outlineVariant
@@ -390,7 +392,7 @@ fun TipSelectionSheet(
                 ),
             ) {
                 Text(
-                    text = "Continuar (${String.format("$%.2f", (amountCents + tipCents) / 100.0)})",
+                    text = "Continuar (${formatMoneyFromCents(amountCents + tipCents)})",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
