@@ -90,6 +90,8 @@ fun TipSelectionSheet(
     onTipSelected: (Int) -> Unit,
     onSkip: () -> Unit,
     onDismiss: () -> Unit,
+    /** En una mesa, donde otra persona pudo pagar ya su parte: dice de qué importe salen los porcentajes. */
+    diceLaBase: Boolean = false,
 ) {
     // Swipe-to-dismiss used to silently commit tip=0 (and lose a partially
     // entered custom tip). Require an explicit "Sin propina" / tip choice.
@@ -156,6 +158,14 @@ fun TipSelectionSheet(
                         modifier = Modifier.size(16.dp),
                     )
                 }
+            }
+
+            if (diceLaBase) {
+                Text(
+                    text = "Porcentajes sobre ${formatMoney(tipBaseCents / 100.0)}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
 
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
