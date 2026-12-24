@@ -1216,6 +1216,19 @@ class CartViewModelDescuentoDelClienteTest {
     }
 
     @Test
+    fun `D1 su clase ya se cobro y falta lo demas - quitar algo agregado no le quita la venta (Opus r2)`() {
+        val vm = mostradorCon(claseDe(cecilia)) { addProduct(playera) }
+        vm.removeItem(vm.cartState.value.items.single { it.name == "Yoga" }.id) // así quita el cobro lo ya pagado
+        vm.markPendingSplitOrder("orden-1")
+        assertNull(vm.cartState.value.reservationId)
+
+        vm.addProduct(gorra)
+        vm.quitarPorElCajero(vm.cartState.value.items.single { it.name == "Gorra" }.id)
+
+        assertEquals("c-cecilia", vm.selectedCustomer.value?.id)
+    }
+
+    @Test
     fun `D1 si la clase quedo dentro de un combo, su clienta se va al quitar el combo (Opus r1 #1)`() {
         val clases = dosPorUno.copy(groups = dosPorUno.groups.map { g -> g.copy(options = g.options.map { it.copy(productId = "yoga", productName = "Yoga") }) })
         val vm = mostradorCon(claseDe(cecilia)).apply { aplicarPromocion(clases, emptyMap()) }
