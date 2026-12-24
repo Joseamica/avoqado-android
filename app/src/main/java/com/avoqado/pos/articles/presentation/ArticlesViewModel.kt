@@ -684,6 +684,11 @@ class ArticlesViewModel @Inject constructor(
         unit: String? = null,
         /** Descuenta en la unidad del propio insumo: va `null` explícito, porque sin el campo el SERVIDOR deja la del insumo anterior. */
         enLaUnidadDelInsumo: Boolean = false,
+        /**
+         * `false` = la persona no tocó nada del inventario: no viaja ningún campo y el SERVIDOR conserva lo suyo, que puede ser más
+         * nuevo que lo que esta hoja abrió (el panel lo pasó de 30 g a 0.03 kg, o ligó un insumo).
+         */
+        tocaInventario: Boolean = true,
         onResult: (Boolean) -> Unit = {},
     ) {
         if (sinPermiso(AccionDeArticulos.EDITAR_MODIFICADORES, onResult)) return
@@ -694,6 +699,7 @@ class ArticlesViewModel @Inject constructor(
                     put("name", name)
                     put("price", price)
                     put("active", active)
+                    if (!tocaInventario) return@buildJsonObject
                     if (rawMaterialId != null) {
                         put("rawMaterialId", rawMaterialId)
                         if (inventoryMode != null) put("inventoryMode", inventoryMode)

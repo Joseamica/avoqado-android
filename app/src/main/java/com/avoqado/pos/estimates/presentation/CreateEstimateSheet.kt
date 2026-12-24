@@ -79,6 +79,7 @@ fun CreateEstimateSheet(
     fun createEstimate() {
         val conProducto = items.filter { it.productName.isNotBlank() }
         // hz:00e03653:D4: «1,250» se mandaba como 0 y una cantidad ilegible como 1. Un renglón sin costo se dice con un 0 escrito.
+        val sinNombre = items.firstOrNull { it.productName.isBlank() && it.unitPrice.isNotBlank() }
         val aviso = conProducto.firstNotNullOfOrNull { item ->
             val nombre = item.productName.trim()
             when {
@@ -86,7 +87,7 @@ fun CreateEstimateSheet(
                 (item.quantity.toIntOrNull() ?: 0) < 1 -> "Escribe la cantidad de «$nombre»."
                 else -> avisoDeImporte("precio de «$nombre»", item.unitPrice)
             }
-        }
+        } ?: sinNombre?.let { "Escribe el producto del renglón con precio ${it.unitPrice.trim()}, o elimínalo." }
         if (aviso != null) {
             createError = aviso
             return

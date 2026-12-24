@@ -144,6 +144,13 @@ class InsumoDelExtraTest {
     private fun JsonObject.texto(campo: String) = (this[campo] as? JsonPrimitive)?.content
     private fun JsonObject.numero(campo: String) = texto(campo)?.toDouble()
 
+    /**
+     * Auditoría r1 (H2): lo que la hoja trae puede ser viejo. Si el panel cambió 30 g por 0.03 kg, mandar el 30 al cambiar sólo el
+     * precio dejaba 30 kg por venta; y si ligó un insumo mientras tanto, mandar `null` lo borraba.
+     */
+    private fun sinTocarElInventario(guardado: JsonObject) =
+        assertEquals(emptySet<String>(), guardado.keys intersect setOf("rawMaterialId", "inventoryMode", "quantityPerUnit", "unit"))
+
     // MARK: - Buscar
 
     @Test fun `se busca, se elige y el extra queda ligado con su cantidad`() {
@@ -153,7 +160,7 @@ class InsumoDelExtraTest {
         espera("Queso rallado")
         assertFalse(hay("Pan"))
         toca("Queso rallado")
-        rule.onNodeWithText("Stock: 1250.5").assertIsDisplayed()
+        rule.onNodeWithText("Stock: 1250.5 g").assertIsDisplayed()
         campo("Cantidad por uso").performTextReplacement("30")
 
         val guardado = guarda()
@@ -310,9 +317,7 @@ class InsumoDelExtraTest {
         rule.onNodeWithText("taza").assertIsDisplayed()
         campo("10.0").performTextReplacement("12")
         val guardado = guarda()
-        assertEquals("rm-queso", guardado.texto("rawMaterialId"))
-        assertEquals(0.5, guardado.numero("quantityPerUnit")!!, 0.0)
-        assertTrue("sin mandarla, el SERVIDOR deja la que tenía", guardado["unit"].let { it == null || it.toString() == "\"CUP\"" })
+        sinTocarElInventario(guardado)
     }
 
     @Test fun `cambiar solo el precio conserva la liga aunque no haya red`() {
@@ -322,10 +327,7 @@ class InsumoDelExtraTest {
 
         val guardado = guarda()
         assertEquals(12.5, guardado.numero("price")!!, 0.0)
-        assertEquals("rm-queso", guardado.texto("rawMaterialId"))
-        assertEquals(30.0, guardado.numero("quantityPerUnit")!!, 0.0)
-        assertEquals("ADDITION", guardado.texto("inventoryMode"))
-        assertTrue(guardado["unit"].let { it == null || it.toString() == "\"GRAM\"" })
+        sinTocarElInventario(guardado)
     }
 
     /** Buscar sin elegir tampoco cambia la liga, ni con la lista cargada y el insumo fuera de ella. */
@@ -337,9 +339,7 @@ class InsumoDelExtraTest {
 
         val guardado = guarda()
         assertEquals(12.5, guardado.numero("price")!!, 0.0)
-        assertEquals("rm-borrado", guardado.texto("rawMaterialId"))
-        assertFalse("la cantidad que no se ve no se toca", "quantityPerUnit" in guardado)
-        assertTrue(guardado["unit"].let { it == null || it.toString() == "\"GRAM\"" })
+        sinTocarElInventario(guardado)
     }
 
     @Test fun `quitar el insumo de un extra ligado si lo desliga`() {
@@ -358,5 +358,60 @@ class InsumoDelExtraTest {
         toca("Entendido")
         campo("Cantidad por uso").performTextReplacement("30")
         assertEquals(30.0, guarda().numero("quantityPerUnit")!!, 0.0)
+    }
+
+    // MARK: - Auditoría r1
+
+    @Test fun `un extra sin insumo guarda el precio sin borrar la liga que hizo el panel`() {
+        abrir(extra())
+        campo("10.0").performTextReplacement("12.5")
+        sinTocarElInventario(guarda())
+    }
+
+    @Test fun `al cambiar la cantidad viajan juntas la cantidad y la unidad que se ven`() {
+        abrir(ligado())
+        campo("30.0").performTextReplacement("40")
+        val guardado = guarda()
+        assertEquals("rm-queso", guardado.texto("rawMaterialId"))
+        assertEquals(40.0, guardado.numero("quantityPerUnit")!!, 0.0)
+        assertEquals("GRAM", guardado.texto("unit"))
+        assertEquals("ADDITION", guardado.texto("inventoryMode"))
+    }
+
+    /** H1: una onza (peso) de un jarabe en ml se guardaba y no descontaba nunca. */
+    @Test fun `solo ofrece las unidades que sirven para el insumo`() {
+        abrir(ligado(cantidad = "\"10\"", unidad = "\"MILLILITER\"", unidadDelInsumo = "MILLILITER"))
+        toca("Mililitro (ml)")
+        espera("Litro (L)")
+        listOf("Unidad (u)", "Pieza (pza)", "Kilogramo (kg)", "Gramo (g)", "Onza (oz)", "Libra (lb)", "Docena (doc)")
+            .forEach { assertFalse(it, hay(it)) }
+        toca("Litro (L)")
+        assertEquals("LITER", guarda().texto("unit"))
+    }
+
+    @Test fun `un insumo por kilo no ofrece Unidad ni litros`() {
+        abrir(ligado(unidadDelInsumo = "KILOGRAM"))
+        toca("Gramo (g)")
+        espera("Kilogramo (kg)")
+        assertTrue(hay("Onza (oz)"))
+        listOf("Unidad (u)", "Litro (L)", "Docena (doc)").forEach { assertFalse(it, hay(it)) }
+    }
+
+    @Test fun `una unidad guardada que no sirve se dice al cambiar la cantidad`() {
+        abrir(ligado(unidad = "\"OUNCE\"", unidadDelInsumo = "MILLILITER"))
+        campo("30.0").performTextReplacement("40")
+        toca("Guardar")
+        rule.onNodeWithText("La unidad no sirve para «Queso rallado»: elige otra de la lista.").assertIsDisplayed()
+        assertTrue(guardados.isEmpty())
+    }
+
+    @Test fun `buscar sin elegir no se guarda como si rastreara`() {
+        abrir(extra())
+        rastrear()
+        busca("queso")
+        espera("Queso rallado")
+        toca("Guardar")
+        rule.onNodeWithText("Toca en la lista el insumo que buscaste. Si el extra no lleva, apaga «Rastrear inventario».").assertIsDisplayed()
+        assertTrue(guardados.isEmpty())
     }
 }

@@ -114,4 +114,12 @@ class PresupuestoIlegibleTest {
         toca("Crear")
         assertEquals(listOf(listOf(item("Silla", 1, 900.0), item("Mesa", 2, 1250.5))), enviados)
     }
+
+    @Test fun `un renglon con precio y sin nombre no se pierde callado`() {
+        campo("Producto").performTextInput("Silla")
+        campo("Precio").performTextInput("900")
+        toca("Agregar")
+        campos("Precio")[1].performTextInput("1250")
+        creaYAvisa("Escribe el producto del renglón con precio 1250, o elimínalo.", "1250")
+    }
 }

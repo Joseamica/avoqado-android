@@ -77,7 +77,7 @@ class ImporteIlegibleTest {
     private fun extraGuardado(veces: Int, precio: Double? = null, cantidad: Double? = null) = verify(exactly = veces) {
         vm.updateModifier(
             any(), any(), any(), if (precio == null) any() else precio, any(), any(), any(),
-            if (cantidad == null) any() else cantidad, any(), any(), any(),
+            if (cantidad == null) any() else cantidad, any(), any(), any(), any(),
         )
     }
 
