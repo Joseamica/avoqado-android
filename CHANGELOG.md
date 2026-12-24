@@ -194,6 +194,7 @@
   `docs/proyectos/ios-por-hacer.md`.
 - **Enviar el ticket por correo: «correo electrónico» ya lleva acento (ANDROID y WINDOWS, hz:2218efb2:D4).** Sólo cambia el texto. iOS: no aplica
   (la errata es de esta pantalla).
+- Los importes que se enseñan en pantalla y en el papel salen siempre con coma de miles y dos decimales («$1,250.00», antes «$1250.00»), también en un aparato configurado en otro idioma: cuenta de la mesa, artículos, presupuestos, clientes, promociones, propina, teclado de Cobrar, pantalla del cliente y vales. El importe no cambia (hz:2218efb2:D5).
 - **El efectivo de una mesa abierta sin internet ya no se queda sin registrar (ANDROID y WINDOWS, hz:2218efb2:D3).** Si la red volvía unos segundos
   con el cobro abierto y se iba otra vez, la caja decía «Se sincronizará cuando haya conexión», pero ese pago no subía nunca: la mesa seguía
   debiendo todo y, al reabrirla, se podía cobrar otra vez sin aviso. Los que quedaron atorados suben solos al actualizar, una sola vez y a nombre

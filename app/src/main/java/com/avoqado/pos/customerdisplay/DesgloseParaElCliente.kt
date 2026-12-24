@@ -1,5 +1,6 @@
 package com.avoqado.pos.customerdisplay
 
+import com.avoqado.pos.core.util.formatMoneyFromCents
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.presentation.cart.CartState
 import com.avoqado.pos.printing.data.model.ComboPrintLines
@@ -116,4 +117,4 @@ fun desgloseDelCobro(
     )
 }
 
-internal fun money(cents: Int): String = "$%,.2f".format(cents / 100.0)
+internal fun money(cents: Int): String = formatMoneyFromCents(cents)
