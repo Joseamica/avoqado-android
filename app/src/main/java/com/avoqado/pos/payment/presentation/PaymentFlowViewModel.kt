@@ -571,6 +571,8 @@ class PaymentFlowViewModel @Inject constructor(
     private var selectedMethod: PaymentMethod? = null
     private var currentRating: Int? = null
     private var currentTipCents: Int = 0
+    /** hz:2ff61ccf:D2: lo que faltaba según la tablet al elegir la propina sin haber leído la cuenta. null = no hay ninguna por guardar. */
+    private var faltabaAlElegirSinLeer: Int? = null
     private var createdOrderId: String? = null
     private var createdOrderNumber: String? = null  // folio real del backend
     /**
@@ -3256,6 +3258,23 @@ class PaymentFlowViewModel @Inject constructor(
         .takeIf { it.pagos.isEmpty() && it.intento == null && !it.pagosVistosIds.containsAll(cuenta.pagos.idsDePagos()) }
         ?.let { quitarPropina(it) }
 
+    /**
+     * hz:2ff61ccf:D2: la propina que se eligió sin red, antes de leer la cuenta, sólo estaba en memoria, y lo que se cobra es la preparación.
+     * Si ya había una propina o pagos preparados, manda lo guardado. Si falta menos que al elegirla, ningún pago se da por visto:
+     * [quitarPropinaSiOtroCobro] la quita y lo dice.
+     */
+    private fun guardarPropinaElegidaSinLeer(cuenta: EstadoDeLaCuenta) {
+        val faltaba = faltabaAlElegirSinLeer ?: return
+        if (!usaPreparacionDeMesa || !cuenta.esRepartible()) return
+        faltabaAlElegirSinLeer = null
+        val plan = preparacionDeMesa.value
+        if (currentTipCents > 0 && plan.propinaPendienteCents == 0 && plan.pagos.isEmpty() && plan.intento == null) {
+            guardarPreparacion(plan.copy(propinaPendienteCents = currentTipCents, propinaSobreCents = cuenta.faltaCents,
+                pagosVistosIds = if (cuenta.faltaCents < faltaba) emptySet() else cuenta.pagos.idsDePagos()))
+        }
+        currentTipCents = preparacionDeMesa.value.propinaPendienteCents
+    }
+
     private fun quitarPropina(foto: PreparacionDeMesa, porque: String = "Ya se cobró una parte de esta cuenta"): String? {
         val propina = foto.propinaPendienteCents
         if (propina == 0 || !guardarPreparacion(foto.copy(propinaPendienteCents = 0))) return null
@@ -3948,6 +3967,7 @@ class PaymentFlowViewModel @Inject constructor(
                 return@launch
             }
             if (cuenta.esRepartible()) saldoQueVioLaPantalla = SaldoQueVioLaPantalla(apertura.orderId, cuenta.faltaCents)
+            guardarPropinaElegidaSinLeer(cuenta)
             val propinaQuitada = quitarPropinaSiOtroCobro(cuenta)
             val cambio = "La cuenta cambió: ahora faltan ${formatMoneyFromCents(cuenta.faltaCents)}".takeIf { motivo == LecturaMixta.SALDO_CAMBIO }
             listOfNotNull(cambio, propinaQuitada).takeIf { it.isNotEmpty() }?.let { _avisoPagoMixto.value = it.joinToString(". ") }
@@ -5362,6 +5382,7 @@ class PaymentFlowViewModel @Inject constructor(
         selectedMethod = null
         currentRating = null
         currentTipCents = 0
+        faltabaAlElegirSinLeer = null
         createdOrderId = null
         createdOrderNumber = null
         externalIdDeLaVenta = null
@@ -5807,6 +5828,7 @@ class PaymentFlowViewModel @Inject constructor(
         }
         currentTipCents = tipCents
         val amount = currentBaseAmount()
+        faltabaAlElegirSinLeer = amount.takeIf { estadoDeLaCuenta.value == null }
 
         _state.value = PaymentFlowState.SelectingPaymentMethod(amount + tipCents)
     }
