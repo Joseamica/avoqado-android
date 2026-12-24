@@ -687,6 +687,7 @@ class MesaSinRedTrasReinicioTest {
 
     @Test fun `D2 en una mesa del SERVIDOR no se quita uno en camino, ni se intenta - el toque mismo pudo llevarlo`() = runTest {
         every { storage.venuePermissions } returns listOf("orders:update")
+        coEvery { repository.getOrderDetail(any(), any()) } returns Result.failure(java.io.IOException("sin red"))
         val subject = vm()
         try {
             ronda(subject, 10000); conCobros(subject, "diez")
