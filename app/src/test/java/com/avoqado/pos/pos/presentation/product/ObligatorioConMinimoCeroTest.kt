@@ -30,7 +30,7 @@ class ObligatorioConMinimoCeroTest {
     private val agregados = mutableListOf<List<SelectedModifier>>()
 
     private fun ficha(requerido: Boolean, conOtroSinOpciones: Boolean = false) {
-        // El reloj de Robolectric arranca casi en 0 y la ficha toma el primer toque como doble (< 500 ms desde 0).
+        // El reloj de Robolectric arranca casi en 0 y la ficha toma el primer toque como doble (< 800 ms desde 0).
         org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(1))
         val termino = ModifierGroupData(
             id = "g1", name = "Término", required = requerido, minSelections = 0, maxSelections = 1,
