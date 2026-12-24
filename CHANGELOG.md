@@ -7,16 +7,27 @@
   cada persona lleva su estado, su hora de llegada y «8 clases», «Wellhub», «Clase pagada», «Sin pago registrado»…, con las palabras del panel. Las
   «Completada» ya salen en la lista y cuentan arriba: una clase terminada decía «0/40». El calendario las cuenta igual (hz:2d212ea6:D4). Sin internet dice de qué hora es la lista, y al volver se pide
   sola. Necesita el SERVIDOR con hz:99e19f75:D14; con uno anterior se ve como antes. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Al cobrar una clase desde el Calendario, la venta ya sale a nombre de la clienta (ANDROID y WINDOWS, hz:2c557f40:D1).** Con «Inscribir y cobrar»
+  (o «Cobrar» en «<nombre> ya tiene su lugar») la clase llegaba a la caja con «Agregar cliente» vacío: si nadie la buscaba otra vez, se perdían sus
+  sellos, sus puntos y su descuento. Ahora llega puesta, con su descuento si el puesto puede aplicarlo; si no, sale el aviso de siempre para pedir
+  autorización. También en «Clase pendiente de cobrar» y sin internet. No cambia a la clienta que la venta ya traía, y si se quita la clase, ella
+  también se va, aunque quede otra cosa en el carrito. Si el carrito ya traía una membresía sin cliente, no se pone sola y
+  «Cobrar» sigue preguntando de quién es. Una invitada sin
+  ficha sigue igual. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Al inscribir a mano a alguien en una clase se usa su paquete, y si no tiene se dice (ANDROID y WINDOWS, hz:99e19f75:D3).** Antes se apartaba el
   lugar sin descontar nada y sin avisar. Ahora dice «Se usó 1 clase de «8 clases»: le quedan 4.» o, si su paquete no la cubre, por qué, con «Cobrar» a
   la mano. Pregunta antes de contar dos veces la misma clase, no deja salir mientras inscribe y, si no llega la respuesta, «Intentar otra vez» no
-  repite el lugar ni el descuento. «Usar su paquete» se puede apagar. Necesita el SERVIDOR con hz:99e19f75:D3. iOS: ficha en
+  repite el lugar ni el descuento; si todavía no hay internet, la ventana se queda y lo dice. «Usar su paquete» se puede apagar. Necesita el SERVIDOR con hz:99e19f75:D3. iOS: ficha en
   `docs/proyectos/ios-por-hacer.md`.
 - **Si el servidor falla a medias, la caja ya no pide todo una y otra vez ni parpadea «Sin conexión» (ANDROID y WINDOWS, hz:2ff61ccf:D4).** Con unas
   consultas fallando y otras contestando bien, la conexión se daba por caída y por recuperada varias veces por segundo, y en cada vuelta las
   pantallas y las colas pedían lo suyo otra vez (medido: 70 peticiones en unos 7 segundos). Ahora, recién vuelta la conexión, un error del
   servidor no la da por caída hasta que pasan 10 segundos; ahí se comprueba y lo guardado se vuelve a mandar. Si nadie contesta, «Sin conexión»
   sale al momento, como antes. iOS: le toca lo mismo, va después.
+- **Dejar de esperar una consulta ya no pone a la caja en «Sin conexión» (ANDROID y WINDOWS, hz:2ff61ccf:D6).** Al volver a teclear en «Buscar
+  folio o nombre» de Por pagar, cambiar o quitar un premio mientras decía «Calculando el premio…» o salir de tarjetas de regalo a media consulta,
+  la app cancelaba lo que ya no necesitaba y lo tomaba como que el servidor no contestaba: salía «Sin conexión» un momento y las pantallas pedían
+  todo otra vez. No movía dinero. Si de verdad nadie contesta, el aviso sale al momento, como antes. iOS: no aplica (ya distingue las dos cosas).
 - **Mesas: al dividir la cuenta, el porcentaje de propina de cada persona sale de lo que ella paga (ANDROID y WINDOWS, hz:2ff61ccf:D3).** En una
   mesa de $115 en «Partes iguales» entre 2, a la segunda persona el 10 % le salía $11.50, el de toda la mesa; ahora son $5.75, y la hoja dice
   «Porcentajes sobre $57.50». Una sola persona que paga en dos formas sigue viendo el de toda la cuenta. iOS: ficha en
@@ -35,6 +46,9 @@
 - **Mesas: un cobro por servicio ya no se pierde si sales de la mesa mientras se aplica (ANDROID y WINDOWS, hz:dcc82294:D4).** Con el servidor sin
   contestar, si tocabas «Aplicar» y luego «Mesas» en la barra de abajo, el cobro se perdía sin aviso y la cuenta podía cobrarse sin el servicio. Ahora
   se guarda en la caja y sube solo, una sola vez. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Calendario: arrastrar dos veces la misma cita ya parte de su hora de ahora (ANDROID y WINDOWS, hz:d4b40380:D11).** Al moverla de 12:00 a 13:00 y
+  arrastrarla otra hora, la confirmación decía «12:00 → 13:00» en vez de «13:00 → 14:00», y así quedaba si se confirmaba sin leer. También si
+  alguien la había movido en el panel. En Semana pasaba al moverla dentro de la misma hora. iOS: no le pasa.
 - **Mesas sin internet: un cobro por servicio puesto a mano ya se suma y la mesa se cobra (ANDROID y WINDOWS, hz:28d26371:D2).** En una mesa abierta
   sin internet, al aplicar «Servicio 10 %» o «Descorche» la cuenta seguía igual y «Pagar» contestaba «Esta mesa tiene cambios sin sincronizar: cóbrala
   cuando se sincronicen.». Ahora entra al total, el porcentaje sube con cada ronda, se cobra en efectivo y el ticket lo trae en su renglón. En la
@@ -221,6 +235,13 @@
 - **Enviar el ticket por correo: «correo electrónico» ya lleva acento (ANDROID y WINDOWS, hz:2218efb2:D4).** Sólo cambia el texto. iOS: no aplica
   (la errata es de esta pantalla).
 - Los importes que se enseñan en pantalla y en el papel salen siempre con coma de miles y dos decimales («$1,250.00», antes «$1250.00»), también en un aparato configurado en otro idioma: cuenta de la mesa, artículos, presupuestos, clientes, promociones, propina, teclado de Cobrar, pantalla del cliente y vales. El importe no cambia (hz:2218efb2:D5).
+- **El Calendario dice por qué está vacío (ANDROID y WINDOWS, hz:d4b40380:D7).** A quien no tiene permiso de ver las reservas (el Cajero de
+  fábrica) le salía la semana en blanco, como si no hubiera citas. Ahora lee «No tienes permiso para ver el calendario» y, si el negocio usa el
+  PIN de gerente, un botón para pedirlo. Sin conexión o con el servidor fallando también lo dice, con «Reintentar». Si en una recarga fallan sólo
+  las clases, las que ya se veían se quedan. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **El Calendario dice desde cuándo no se pone al día (ANDROID y WINDOWS, hz:d4b40380:D10).** El PIN del gerente vale una lectura: después,
+  una cita nueva ya no aparecía y nada lo decía. Ahora sale «Sin actualizar desde las 09:02» con «Actualizar», también si falla la recarga;
+  sin internet, la hora va en la franja «Sin conexión». iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 
 ### Changed
 - **En Mesas, cobrar «Por producto» es separar la cuenta, también sin internet (ANDROID y WINDOWS, hz:14c40593:D4).** Se eligen los

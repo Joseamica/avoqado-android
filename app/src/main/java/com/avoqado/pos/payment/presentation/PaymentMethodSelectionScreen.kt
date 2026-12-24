@@ -146,6 +146,8 @@ fun PaymentMethodSelectionScreen(
     onImprimirTicketsDeLaMaquina: () -> Unit = {},
     onAbrirPropina: (() -> Unit)? = null,
     pagoMixto: PagoMixtoVisible? = null,
+    /** La cuenta es de una mesa: sólo cambia el consejo de «¿Lo cobraste en una terminal de Avoqado?». */
+    cobroDeMesa: Boolean = false,
     avisosDeMesa: (@Composable () -> Unit)? = null,
     /** [avisosDeMesa] trae «Entrega el cambio»: el editor quita las teclas hasta «Listo» (hz:d5513640:D6). */
     cambioPorEntregar: Boolean = false,
@@ -1040,6 +1042,7 @@ fun PaymentMethodSelectionScreen(
                 if (metodosVigentes) registrarOtroMetodo(tarjeta)
             },
             onNoRegistrar = { tarjetaPorConfirmar = null },
+            consejo = com.avoqado.pos.payment.domain.AvisoDeTerminalDeAvoqado.consejo(deMesa = cobroDeMesa),
         )
     }
 

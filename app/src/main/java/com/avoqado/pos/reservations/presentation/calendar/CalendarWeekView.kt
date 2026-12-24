@@ -20,8 +20,14 @@ fun CalendarWeekView(
     onClassSessionClick: (ClassSession) -> Unit = {},
     onSlotTap: (LocalDate, LocalTime) -> Unit,
     onReservationReschedule: ((Reservation, ZonedDateTime, ZonedDateTime) -> Unit)? = null,
+    onReintentar: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val sinLeer = state.sinLeer
+    if (sinLeer != null) {
+        CalendarioSinLeer(sinLeer, cargando = state.isLoading, onReintentar = onReintentar)
+        return
+    }
     val weekStart = state.selectedDate.minusDays((state.selectedDate.dayOfWeek.value % 7).toLong())
     CalendarWeekGrid(
         weekStart = weekStart,
