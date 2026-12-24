@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
@@ -40,6 +41,9 @@ fun ReservationBlock(
     var isDragging by remember(reservation.id) { mutableStateOf(false) }
     val scale by animateFloatAsState(if (isDragging) 1.04f else 1f, label = "drag-scale")
 
+    // `pointerInput` sólo se rearma si cambia el id: sin esto, el segundo arrastre usaba la hora que la cita tenía en el primero.
+    val alSoltar by rememberUpdatedState(onDragRescheduleRequested)
+
     val dragModifier = if (onDragRescheduleRequested != null) {
         Modifier.pointerInput(reservation.id) {
             detectDragGesturesAfterLongPress(
@@ -59,7 +63,7 @@ fun ReservationBlock(
                     val released = dragOffset
                     isDragging = false
                     dragOffset = Offset.Zero
-                    onDragRescheduleRequested(released.x, released.y)
+                    alSoltar?.invoke(released.x, released.y)
                 },
             )
         }
