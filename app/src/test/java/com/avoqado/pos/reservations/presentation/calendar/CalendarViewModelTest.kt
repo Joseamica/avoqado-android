@@ -224,14 +224,15 @@ class CalendarViewModelTest {
     private val lasReservas: ReservationRepository = mockk()
     private val lasClases: ClassSessionRepository = mockk()
     private val hayServidor = MutableStateFlow(true)
+    private val cambios = kotlinx.coroutines.flow.MutableSharedFlow<Unit>()
 
-    private fun calendario(): CalendarViewModel {
-        every { lasReservas.changes } returns kotlinx.coroutines.flow.MutableSharedFlow<Unit>()
+    private fun calendario(conClases: Boolean = true): CalendarViewModel {
+        every { lasReservas.changes } returns cambios
         every { lasClases.changes } returns kotlinx.coroutines.flow.MutableSharedFlow()
         val storage: SecureStorage = mockk(relaxed = true)
         every { storage.venueTimezone } returns "America/Mexico_City"
         every { storage.calendarViewForCurrentVenue } returns null
-        every { storage.showClassSessionsForCurrentVenue } returns true
+        every { storage.showClassSessionsForCurrentVenue } returns conClases
         val connectivity: ConnectivityMonitor = mockk(relaxed = true)
         every { connectivity.isConnected } returns MutableStateFlow(true)
         every { connectivity.isServerReachable } returns hayServidor
@@ -439,5 +440,72 @@ class CalendarViewModelTest {
         calendario()
         advanceUntilIdle()
         coVerify(atMost = 2) { lasReservas.fetchCalendar(any(), any(), any(), any()) }
+    }
+
+    /** El PIN del gerente trajo las citas y las clases no; el tic de 30 s vuelve a dar 403 y no las puede tapar. */
+    @Test
+    fun `las citas que llegaron sin sus clases no se tapan si luego falla todo`() = runTest(dispatcher) {
+        contestan(Result.success(listOf(citaDeHoy())), Result.failure(IllegalStateException("HTTP 500")))
+        val vm = calendario()
+        advanceUntilIdle()
+
+        contestan(Result.failure(sinPermiso(conPin = true)), Result.failure(IllegalStateException("HTTP 403")))
+        vm.refresh(showLoading = false, background = true)
+        advanceUntilIdle()
+
+        assertNull(vm.state.value.sinLeer)
+        assertTrue("siguen faltando las clases", vm.state.value.faltanSoloClases)
+        assertEquals(1, vm.state.value.reservations.size)
+    }
+
+    /** Con el SERVIDOR colgado, el tic de 30 s cortaba la primera lectura justo antes de su plazo: nunca fallaba y nunca avisaba. */
+    @Test
+    fun `una recarga automatica no corta la lectura en camino, tampoco la de abrir la pantalla`() = runTest(dispatcher) {
+        val enCamino = kotlinx.coroutines.CompletableDeferred<Result<List<Reservation>>>()
+        contestan(Result.success(emptyList()))
+        coEvery { lasReservas.fetchCalendar(any(), any(), any(), any()) } coAnswers { enCamino.await() }
+        val vm = calendario()
+        advanceUntilIdle()
+        vm.refresh(background = true)
+        vm.refresh(showLoading = false, background = true)
+        advanceUntilIdle()
+        coVerify(exactly = 1) { lasReservas.fetchCalendar(any(), any(), any(), any()) }
+
+        hayServidor.value = false
+        enCamino.complete(Result.failure(java.net.SocketTimeoutException("timeout")))
+        advanceUntilIdle()
+        assertEquals(FalloDelCalendario.SIN_RED, vm.state.value.sinLeer)
+        assertFalse(vm.state.value.isLoading)
+    }
+
+    /** La respuesta en camino puede ser de antes del cambio (una cita movida): se pide otra al terminar, no 30 s después. */
+    @Test
+    fun `un cambio con una lectura en camino se vuelve a leer al terminar`() = runTest(dispatcher) {
+        val enCamino = kotlinx.coroutines.CompletableDeferred<Result<List<Reservation>>>()
+        contestan(Result.success(emptyList()))
+        coEvery { lasReservas.fetchCalendar(any(), any(), any(), any()) } coAnswers { enCamino.await() }
+        val vm = calendario()
+        advanceUntilIdle()
+        cambios.emit(Unit)
+        advanceUntilIdle()
+
+        contestan(Result.success(listOf(citaDeHoy("movida"))))
+        enCamino.complete(Result.success(listOf(citaDeHoy("vieja"))))
+        advanceUntilIdle()
+        assertEquals(listOf("movida"), vm.state.value.reservations.map { it.id })
+    }
+
+    /** Quien apagó «Mostrar clases» no tiene por qué enterarse de que las clases fallaron. */
+    @Test
+    fun `con las clases apagadas, su fallo no se avisa`() = runTest(dispatcher) {
+        contestan(Result.success(emptyList()), Result.failure(IllegalStateException("HTTP 500")))
+        val vacio = calendario(conClases = false)
+        advanceUntilIdle()
+        assertNull(vacio.state.value.sinLeer)
+
+        contestan(Result.success(listOf(citaDeHoy())), Result.failure(IllegalStateException("HTTP 500")))
+        val conCitas = calendario(conClases = false)
+        advanceUntilIdle()
+        assertFalse(conCitas.state.value.faltanSoloClases)
     }
 }
