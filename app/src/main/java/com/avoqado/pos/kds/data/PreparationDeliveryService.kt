@@ -135,6 +135,8 @@ class PreparationDeliveryService @Inject constructor(
     suspend fun resolvePaper(v: String, intentId: String, reprint: Boolean) {
         val actor = storage.userId ?: error("Inicia sesión antes de continuar")
         check(current(v) && PreparationAction.RELEASE.permissions.all { roles.hasVenuePermission(it) }) { "Tu rol no permite resolver la liberación" }
+        // hz:fb02e3e1:D5: la persona pudo corregir la impresora en el panel antes de tocar «Reimprimir». Con tope; sin red queda la guardada.
+        if (reprint) configRepository.refreshConTope(v)
         mutex.lock()
         try {
             check(current(v) && storage.userId == actor && PreparationAction.RELEASE.permissions.all { roles.hasVenuePermission(it) }) { "Cambió la sesión o tu acceso a la liberación" }
@@ -371,8 +373,12 @@ class PreparationDeliveryService @Inject constructor(
                 } } && System.currentTimeMillis() - job.createdAtMillis in 0..120_000
                 if (!safe && !job.manualPaper) { job = job.copy(paperState = "REVIEW", message = "Revisa la liberación antes de imprimir: el producto cambió o el envío quedó pendiente."); save(row, job) }
                 else {
+                    val congelada = KitchenDeliveryPolicy.conRespaldo(work.config, decision.respaldo)
+                    // hz:fb02e3e1:D5: «Reimprimir» sale con las impresoras de AHORA, como «Volver a imprimir» de la comanda
+                    // (`ComandaDispatcher.reintentar`): con las de cuando se liberó, ponerle una a la estación no servía nunca.
+                    val vigente = if (job.manualPaper) configRepository.savedConfig(job.venueId).takeIf { it.stations.isNotEmpty() } else null
                     val pending = work.copy(planes = decision.aImprimir,
-                        config = KitchenDeliveryPolicy.conRespaldo(work.config, decision.respaldo))
+                        config = vigente?.let { KitchenDeliveryPolicy.heredarRespaldo(de = congelada, en = it) } ?: congelada)
                     job = job.copy(paper = pending, paperState = "PRINTING"); save(row, job)
                     if (!current(job.venueId)) { save(row, job.copy(paperState = "QUEUED")); return }
                     val result = printer.reintentar(pending, maxIntentos = 1)
@@ -392,11 +398,17 @@ class PreparationDeliveryService @Inject constructor(
                                     waitingNow = true
                                     job.copy(paper = pending.copy(planes = result.saltados), paperState = "QUEUED")
                                 }
-                                else -> job.copy(paper = result.trabajo ?: pending.copy(planes = result.saltados.ifEmpty { pending.planes }),
-                                    paperState = "FAILED", esperaPantalla = faltaSuPantalla,
-                                    // Esta tarea se la sigue mandando a su pantalla hasta que la enseñe.
-                                    message = if (faltaSuPantalla) ReintentoDeComanda.CAUSA_SU_PANTALLA
-                                        else result.causa ?: "No salió el ticket de liberación. Avisa a cocina.")
+                                else -> {
+                                    // hz:fb02e3e1:D5: se guarda lo que FALTA, por plan: lo que tronó y lo que no tuvo en qué imprimirse. Con lo
+                                    // saltado sólo por nombre, al salir lo demás se volvía a guardar todo y «Reimprimir» repetía la hoja que ya salió.
+                                    val falta = (result.trabajo?.planes.orEmpty() + result.saltados).distinct().ifEmpty { pending.planes }
+                                    val causa = result.causa ?: "No salió el ticket de liberación. Avisa a cocina."
+                                    job.copy(paper = (result.trabajo ?: pending).copy(planes = falta, saltadas = pending.saltadas),
+                                        paperState = "FAILED", esperaPantalla = faltaSuPantalla,
+                                        // Esta tarea se la sigue mandando a su pantalla hasta que la enseñe.
+                                        message = if (faltaSuPantalla) ReintentoDeComanda.CAUSA_SU_PANTALLA
+                                            else if (result.estaciones.isEmpty()) causa else "Falta en ${result.estaciones.joinToString()}. $causa")
+                                }
                             }
                         }
                         else -> job.copy(paperState = "UNCERTAIN", message = "Revisa si salió el ticket de liberación.")
