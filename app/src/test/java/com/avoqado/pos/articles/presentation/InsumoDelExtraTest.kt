@@ -350,8 +350,13 @@ class InsumoDelExtraTest {
         assertEquals(JsonNull, guardado["quantityPerUnit"])
     }
 
-    @Test fun `un extra ligado que se quedo sin cantidad la pide al guardar`() {
+    @Test fun `un extra ligado sin cantidad guarda el precio, y la pide si se toca su inventario`() {
         abrir(ligado(cantidad = null))
+        campo("10.0").performTextReplacement("12.5")
+        sinTocarElInventario(guarda())
+        cerrada = false
+        guardados.clear()
+        toca("Sustitución")
         toca("Guardar")
         rule.onNodeWithText("Escribe la cantidad por uso de «Queso rallado»: tiene que ser mayor a 0.").assertIsDisplayed()
         assertTrue(guardados.isEmpty())
@@ -411,7 +416,7 @@ class InsumoDelExtraTest {
         busca("queso")
         espera("Queso rallado")
         toca("Guardar")
-        rule.onNodeWithText("Toca en la lista el insumo que buscaste. Si el extra no lleva, apaga «Rastrear inventario».").assertIsDisplayed()
+        rule.onNodeWithText("Elige de la lista el insumo de este extra. Si no lleva, apaga «Rastrear inventario».").assertIsDisplayed()
         assertTrue(guardados.isEmpty())
     }
 
@@ -422,5 +427,24 @@ class InsumoDelExtraTest {
         val guardado = guarda()
         assertEquals(2.0, guardado.numero("quantityPerUnit")!!, 0.0)
         assertEquals("UNIT", guardado.texto("unit"))
+    }
+
+    @Test fun `rastrear prendido sin elegir insumo no se guarda apagado`() {
+        abrir(extra())
+        rastrear()
+        toca("Guardar")
+        rule.onNodeWithText("Elige de la lista el insumo de este extra. Si no lleva, apaga «Rastrear inventario».").assertIsDisplayed()
+        assertTrue(guardados.isEmpty())
+    }
+
+    /** Auditoría r2: para el SERVIDOR una caja vale 1 unidad: «1 Unidad» de «Vasos» por caja descontaba la caja entera. */
+    @Test fun `un insumo por caja no ofrece Unidad, y la que puso el panel se ve como caja`() {
+        abrir(ligado(cantidad = "\"1\"", unidad = "\"UNIT\"", unidadDelInsumo = "BOX"))
+        assertFalse(hay("Unidad (u)"))
+        toca("caja")
+        rule.waitForIdle()
+        assertFalse(hay("Unidad (u)"))
+        campo("1.0").performTextReplacement("2")
+        assertEquals("descuenta en la del insumo", JsonNull, guarda()["unit"])
     }
 }

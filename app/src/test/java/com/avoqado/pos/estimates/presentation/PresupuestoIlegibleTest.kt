@@ -89,9 +89,14 @@ class PresupuestoIlegibleTest {
         campo("Producto").performTextInput("Silla")
         campo("Precio").performTextInput("900")
         campo("Cant.").performTextReplacement("8")
-        // Con algo que no es dígito el campo se queda como estaba: «1.5» no puede volverse 15 ni 1.
-        for (malo in listOf("1.5", "-2", "2,000", "dos")) campo("Cant.").performTextReplacement(malo)
-        campo("8").assertIsDisplayed()
+        // Tecleado letra por letra: el «2.5» que ignoraba el punto acababa en 25 (auditoría r2).
+        campo("Cant.").performTextClearance()
+        for (tecla in listOf("2", ".", "5")) campo("Cant.").performTextInput(tecla)
+        creaYAvisa("La cantidad de «Silla» tiene que ser un número entero, sin puntos ni comas.", "2.5")
+        for (malo in listOf("-2", "2,000", "dos")) {
+            campo("Cant.").performTextReplacement(malo)
+            creaYAvisa("La cantidad de «Silla» tiene que ser un número entero, sin puntos ni comas.", malo)
+        }
 
         campo("Cant.").performTextReplacement("0")
         creaYAvisa("Escribe la cantidad de «Silla».", "0")
