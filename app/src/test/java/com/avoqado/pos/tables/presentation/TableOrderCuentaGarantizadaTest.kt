@@ -720,6 +720,21 @@ class TableOrderCuentaGarantizadaTest {
         } finally { read.complete(empty); subject.viewModelScope.cancel() }
     }
 
+    /** hz:14c40593:D14: lo que la ventana de regresar el saldo le dice a la mesa al terminar. */
+    @Test fun `regresado el saldo, una cuenta que subio con la pantalla abierta se cierra con su id de ahora`() = runTest {
+        val alAbrir = TableSession.Active("t1", "5", "Patio", "local-1", "", 0, 10000, TableSession.Mode.ORDERING, isProvisional = true)
+        session.start(alAbrir)
+        val subject = vm(keepSession = true)
+        coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detail())
+        try {
+            session.promoteProvisional("local-1", "o1", "ORD-1", 3)
+            subject.regresoDeSaldoConfirmado(alAbrir.orderId)
+            assertNotNull("con el id de cuando se abrió, la mesa se quedaba abierta", session.current())
+            subject.regresoDeSaldoConfirmado(alAbrir.alDia(session.current()).orderId)
+            assertNull(session.current())
+        } finally { subject.viewModelScope.cancel() }
+    }
+
     @Test fun `cambiar cuenta no hereda alias contador ni apertura de split y ACK viejo no afecta B`() = runTest {
         val subject = vm()
         session.start(session.current()!!.copy(localOrderId = "local-a", valorRondasSinRedCents = 7000, openSplitOnArrival = true))

@@ -3,6 +3,10 @@
 ## [Unreleased]
 
 ### Fixed
+- **Mesas: «Regresar el saldo y cancelar» ya funciona en una cuenta recién abierta (ANDROID y WINDOWS, hz:14c40593:D14).** Si la cuenta se abrió
+  sin internet y subió con la pantalla abierta, cancelarla con un pago de tarjeta de regalo fallaba hasta salir de la mesa y volver a entrar: se
+  pedía con el número provisional del aparato. No se perdía dinero. Ahora usa el de la cuenta ya subida. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
 - **Mesas: sin internet, «Pagar» ya dice que esa cuenta tiene un pago por subir (ANDROID y WINDOWS, hz:14c40593:D14).** Si se cobraba en efectivo
   sin conexión y la mesa seguía abierta por otra cuenta, al volver a entrar «Pagar» decía «No se pudo confirmar el saldo de esta cuenta con el
   servidor»: no cobraba dos veces, pero la caja no sabía que ya se había pagado. Ahora dice «Esperando que suba el pago anterior», como con

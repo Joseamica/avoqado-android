@@ -1724,11 +1724,11 @@ fun TableOrderScreen(
         if ((check?.cobrosConSaldo ?: 0) > 0 && check?.paymentStatus != "PAID") {
             // Permisos 4e-2 (hz:1c2e2347:D7): el tope del PIN es lo que dice la cuenta leída; mientras se vuelve a leer («ya no sirve»
             // la autorización), «Regresar» no se toca.
-            com.avoqado.pos.payment.presentation.DialogoDeRegresoDeSaldo(active.orderId, check?.cobrosConSaldo ?: 0,
+            com.avoqado.pos.payment.presentation.DialogoDeRegresoDeSaldo(cuentaAlDia.orderId, check?.cobrosConSaldo ?: 0,
                 check?.saldoConTarjetasCents, false, lecturaAlDia = chequeAlDia, onReleer = { viewModel.loadCheck() },
                 onDismiss = { showAnularDialog = false }, onCancelada = {
                     showAnularDialog = false
-                    viewModel.regresoDeSaldoConfirmado(active.orderId)
+                    viewModel.regresoDeSaldoConfirmado(cuentaAlDia.orderId)
                     exitOnce()
                 })
         } else AnularCuentaDialog(
