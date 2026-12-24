@@ -43,8 +43,8 @@ import java.io.IOException
 import java.time.Instant
 
 /**
- * hz:d4b40380:D3: «Ver» de un pedido en línea con el cobro de una mesa a la vista, y girar la tablet mientras espera (la app entera, sin giro,
- * está en `VerPedidoEnCobroDeMesaEnLaEscenaTest`). La franja, la puerta y la navegación son las de la app; la mesa, una de mentiras.
+ * hz:d4b40380:D3: «Ver» de un pedido en línea con el cobro de una mesa a la vista, y girar la tablet mientras espera.
+ * La franja, la puerta y la navegación son las de la app; la mesa, una de mentiras.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [30, 34], application = android.app.Application::class)
