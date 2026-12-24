@@ -335,7 +335,7 @@ internal class TabletaDePrueba {
 
     /** El plano de las mesas, sobre la misma sesión, cola y repositorio. */
     fun planoDeMesas() = TablesViewModel(repo, mockk(relaxed = true), sesion, mockk(relaxed = true), storage, cola, mockk(relaxed = true),
-        FloorPlanRepository(mockk(relaxed = true), mockk(relaxed = true)), mockk(relaxed = true), mockk<ApiFuenteDeVersiones>(relaxed = true),
+        FloorPlanRepository(mockk(relaxed = true), mockk(relaxed = true)), RoleManager(storage), mockk<ApiFuenteDeVersiones>(relaxed = true),
         mockk(relaxed = true), efectivoEnColaDeCobros = colaDeCobros, draftStore = borradores).also { pantallas += it }
 
     /** El cobro que abre «Pagar», sin estrellas ni propina: la misma sesión, la misma red y la misma cola de Mesas. La de COBROS, vacía. */

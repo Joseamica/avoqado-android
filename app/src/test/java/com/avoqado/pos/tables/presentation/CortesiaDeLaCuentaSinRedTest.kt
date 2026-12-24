@@ -30,6 +30,7 @@ import com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.spyk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
@@ -170,10 +171,11 @@ class CortesiaDeLaCuentaSinRedTest {
 
     /** El plano no tiene los renglones a la vista. */
     @Test fun `el lote del plano encola lo mismo que en develop`() = runTest {
-        val plano = TablesViewModel(repo, mockk(relaxed = true), sesion, mockk(relaxed = true), almacen, outbox, mockk(relaxed = true),
+        val mesa = DiningTable("mesa", "5", status = "OCCUPIED", openOrders = listOf(OpenCheckSummary(CUENTA, "1", total = 100.0)))
+        val conLaMesa = spyk(repo) { every { tables } returns MutableStateFlow(listOf(mesa)) } // sólo se regala si sigue en su mesa
+        val plano = TablesViewModel(conLaMesa, mockk(relaxed = true), sesion, mockk(relaxed = true), almacen, outbox, mockk(relaxed = true),
             FloorPlanRepository(mockk(relaxed = true), mockk(relaxed = true)), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true))
         try {
-            val mesa = DiningTable("mesa", "5", status = "OCCUPIED", openOrders = listOf(OpenCheckSummary(CUENTA, "1", total = 100.0)))
             plano.bulkCortesia(listOf(mesa), "Queja") { _, _, _ -> }
             esperarHasta("encolar la cortesía") { enCola("COMP_ORDER").isNotEmpty() } // antes lee del disco qué hay en la cola
             assertEquals(listOf(intento()), enCola("COMP_ORDER"))
