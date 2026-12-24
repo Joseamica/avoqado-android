@@ -194,6 +194,14 @@ class AtrasEnLasPestanasTest {
         rule.onNodeWithText("Piezas: 3").assertExists()
     }
 
+    /** hz:d4b40380:D3: anotada antes de saber si se puede ir, la barra marcaba una pestaña a la que no se fue. */
+    @Test
+    fun `navigateToTab no anota la pestana con un cobro a la vista`() {
+        val cuerpo = File("src/main/java/com/avoqado/pos/navigation/AvoqadoNavGraph.kt").readText()
+            .substringAfter("fun navigateToTab(tab: MainTab) {").substringBefore("navController.irAPestana(")
+        assertTrue("PaymentOverlayState.isPaying.value) return" in cuerpo.substringBefore("ultimaPestana = tab"))
+    }
+
     @Test
     fun `todas las pestanas del grafo se registran con pestana`() {
         val fuente = File("src/main/java/com/avoqado/pos/navigation/AvoqadoNavGraph.kt").readText()
