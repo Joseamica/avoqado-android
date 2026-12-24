@@ -33,7 +33,8 @@ class PresupuestoIlegibleTest {
     private val enviados = mutableListOf<List<EstimateItemInput>>()
     private val vm = mockk<EstimatesViewModel>(relaxed = true) {
         every { isSaving } returns MutableStateFlow(false)
-        every { createEstimate(any(), any(), any(), any(), any(), capture(enviados), any(), any()) } returns Unit
+        every { borrador } returns BorradorDePresupuesto()
+        every { createEstimate(any(), any(), any(), any(), any(), capture(enviados), any()) } returns Unit
     }
 
     @Before fun abrir() = rule.setContent { AvoqadoTheme { CreateEstimateSheet(viewModel = vm, onDismiss = {}) } }

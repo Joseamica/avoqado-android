@@ -43,9 +43,11 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.avoqado.pos.articles.data.ArticlesRepository.Lectura
 import com.avoqado.pos.articles.data.model.AdminCoupon
 import com.avoqado.pos.articles.presentation.AccionDeArticulos
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
+import com.avoqado.pos.articles.presentation.CatalogoSinCargar
 import com.avoqado.pos.articles.presentation.avisoDeListaNegada
 import com.avoqado.pos.articles.data.model.ArticleSection
 import com.avoqado.pos.designsystem.components.AvoqadoLoadingState
@@ -66,9 +68,9 @@ fun CouponListView(viewModel: ArticlesViewModel) {
     val puedeEditar = viewModel.puede(AccionDeArticulos.EDITAR_CUPON)
     val puedeEliminar = viewModel.puede(AccionDeArticulos.ELIMINAR_CUPON)
     val coupons by viewModel.coupons.collectAsState()
-    val isLoading by viewModel.isLoading.collectAsState()
     // hz:5fad4f26:D7: si el servidor le negó la lista al puesto, «No hay cupones» sería mentira: se dice por qué.
     val negada = ArticleSection.COUPONS in viewModel.listasNegadas.collectAsState().value
+    val lectura = viewModel.lecturas.collectAsState().value[ArticleSection.COUPONS]
 
     var editingCoupon by remember { mutableStateOf<AdminCoupon?>(null) }
     var showCreateForm by remember { mutableStateOf(false) }
@@ -137,11 +139,13 @@ fun CouponListView(viewModel: ArticlesViewModel) {
         }
 
         // MARK: - Content
-        if (isLoading && coupons.isEmpty()) {
+        if (coupons.isEmpty() && lectura == null) {
             AvoqadoLoadingState(
                 message = "Cargando cupones...",
                 compact = denseListMode,
             )
+        } else if (coupons.isEmpty() && lectura is Lectura.Fallida) {
+            CatalogoSinCargar(ArticleSection.COUPONS, lectura.fallo, onReintentar = viewModel::reintentar)
         } else if (coupons.isEmpty()) {
             Box(
                 modifier = Modifier

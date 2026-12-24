@@ -1,10 +1,13 @@
 package com.avoqado.pos.articles
 
 import com.avoqado.pos.articles.data.ArticlesRepository
+import com.avoqado.pos.articles.data.ArticlesRepository.Lectura
+import com.avoqado.pos.articles.data.model.ArticleSection
 import com.avoqado.pos.core.data.local.PayloadCache
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.local.database.CachedPayloadDao
 import com.avoqado.pos.core.data.local.database.CachedPayloadEntity
+import com.avoqado.pos.core.data.network.FalloDeLectura
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.ProductCategory
 import io.mockk.coEvery
@@ -70,6 +73,7 @@ class CatalogoGuardadoEnArticulosTest {
         repo.fetchProducts()
 
         assertEquals("sin red, Artículos enseña el catálogo guardado", 1, repo.products.value.size)
+        assertEquals("la lectura falló: no se vuelve a pedir en cada refresco", Lectura.Fallida(FalloDeLectura.SIN_RED), repo.lecturas.value[ArticleSection.PRODUCTS])
         val producto = repo.products.value.single()
         assertEquals("GRN TURISMO 2 KG", producto.name)
         assertEquals(520.0, producto.price)
@@ -221,12 +225,12 @@ class CatalogoGuardadoEnArticulosTest {
     }
 
     @Test
-    fun `sin red y sin catalogo guardado - el error de siempre`() = runTest {
+    fun `sin red y sin catalogo guardado - la seccion dice que no hay conexion`() = runTest {
         val repo = ArticlesRepository(secureStorage, sinRed, PayloadCache(disco()))
         repo.fetchProducts()
         assertTrue(repo.products.value.isEmpty())
         assertFalse(repo.vistaSinConexion.value)
-        assertEquals("Error al cargar productos", repo.errorMessage.value)
+        assertEquals(Lectura.Fallida(FalloDeLectura.SIN_RED), repo.lecturas.value[ArticleSection.PRODUCTS])
     }
 
     @Test

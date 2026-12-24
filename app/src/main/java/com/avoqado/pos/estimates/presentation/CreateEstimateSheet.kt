@@ -42,6 +42,24 @@ import com.avoqado.pos.designsystem.components.AvoqadoFullScreenModal
 import com.avoqado.pos.designsystem.theme.AvoqadoAdaptiveSizeClass
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 
+/**
+ * Lo escrito en «Nuevo presupuesto». Lo guarda el ViewModel: si no se supo si se creó, hay que cerrar la hoja para buscarlo en la
+ * lista, y al volver no se captura todo otra vez (hz:00e03653:D16).
+ */
+class BorradorDePresupuesto {
+    data class ItemRow(
+        val productName: String = "",
+        val quantity: String = "1",
+        val unitPrice: String = "",
+    )
+
+    var customerName by mutableStateOf("")
+    var customerEmail by mutableStateOf("")
+    var customerPhone by mutableStateOf("")
+    var notes by mutableStateOf("")
+    val items = mutableStateListOf(ItemRow())
+}
+
 // MARK: - Create Estimate Fullscreen Modal
 
 @Composable
@@ -51,19 +69,13 @@ fun CreateEstimateSheet(
 ) {
     val isSaving by viewModel.isSaving.collectAsState()
 
-    var customerName by remember { mutableStateOf("") }
+    val borrador = viewModel.borrador
+    var customerName by borrador::customerName
+    var customerEmail by borrador::customerEmail
+    var customerPhone by borrador::customerPhone
+    var notes by borrador::notes
+    val items = borrador.items
     var createError by remember { mutableStateOf<String?>(null) }
-    var customerEmail by remember { mutableStateOf("") }
-    var customerPhone by remember { mutableStateOf("") }
-    var notes by remember { mutableStateOf("") }
-
-    data class ItemRow(
-        val productName: String = "",
-        val quantity: String = "1",
-        val unitPrice: String = "",
-    )
-
-    val items = remember { mutableStateListOf(ItemRow()) }
 
     val adaptive = AvoqadoTheme.adaptive
     val configuration = LocalConfiguration.current
@@ -108,7 +120,6 @@ fun CreateEstimateSheet(
             notes = notes.ifBlank { null },
             items = estimateItems,
             onSuccess = { onDismiss() },
-            onError = { createError = it },
         )
     }
 
@@ -126,7 +137,10 @@ fun CreateEstimateSheet(
 
     AvoqadoFullScreenModal(
         title = "Nuevo presupuesto",
-        onDismiss = onDismiss,
+        onDismiss = {
+            viewModel.alCerrarLaHoja()
+            onDismiss()
+        },
         primaryActionText = if (isSaving) "Creando..." else "Crear",
         onPrimaryAction = { createEstimate() },
         primaryActionEnabled = items.any { it.productName.isNotBlank() } && !isSaving,
@@ -188,7 +202,7 @@ fun CreateEstimateSheet(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    TextButton(onClick = { items.add(ItemRow()) }) {
+                    TextButton(onClick = { items.add(BorradorDePresupuesto.ItemRow()) }) {
                         Icon(
                             Icons.Filled.Add,
                             contentDescription = null,

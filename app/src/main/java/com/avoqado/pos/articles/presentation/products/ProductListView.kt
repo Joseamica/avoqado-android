@@ -50,6 +50,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.avoqado.pos.articles.data.ArticlesRepository.Lectura
 import com.avoqado.pos.articles.data.model.ArticleCategory
 import com.avoqado.pos.articles.data.model.ArticleProduct
 import com.avoqado.pos.articles.data.model.ProductType
@@ -58,6 +59,7 @@ import androidx.compose.ui.platform.LocalContext
 import com.avoqado.pos.articles.data.AVISO_CATALOGO_GUARDADO
 import com.avoqado.pos.articles.presentation.AccionDeArticulos
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
+import com.avoqado.pos.articles.presentation.CatalogoSinCargar
 import com.avoqado.pos.articles.presentation.avisoDeListaNegada
 import com.avoqado.pos.articles.data.model.ArticleSection
 import com.avoqado.pos.designsystem.components.BotonDeMasAcciones
@@ -79,10 +81,10 @@ fun ProductListView(viewModel: ArticlesViewModel) {
     val products by viewModel.products.collectAsState()
     val categories by viewModel.categories.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
-    val isLoading by viewModel.isLoading.collectAsState()
     val vistaSinConexion by viewModel.vistaSinConexion.collectAsState()
     // hz:5fad4f26:D7: si el servidor le negó la lista al puesto, se dice por qué en vez de una lista vacía.
     val negada = ArticleSection.PRODUCTS in viewModel.listasNegadas.collectAsState().value
+    val lectura = viewModel.lecturas.collectAsState().value[ArticleSection.PRODUCTS]
     val lastSaveSuccess by viewModel.lastSaveSuccess.collectAsState()
     val context = LocalContext.current
 
@@ -176,11 +178,13 @@ fun ProductListView(viewModel: ArticlesViewModel) {
         )
 
         // MARK: - Content
-        if (isLoading && products.isEmpty()) {
+        if (products.isEmpty() && lectura == null) {
             AvoqadoLoadingState(
                 message = "Cargando productos...",
                 compact = denseListMode,
             )
+        } else if (products.isEmpty() && lectura is Lectura.Fallida) {
+            CatalogoSinCargar(ArticleSection.PRODUCTS, lectura.fallo, onReintentar = viewModel::reintentar)
         } else if (filteredProducts.isEmpty() && searchQuery.isNotBlank() && !negada) {
             // Con la lista negada manda el aviso de abajo, no «No hay artículos» (Codex r1 de D7).
             // Empty state
@@ -201,15 +205,9 @@ fun ProductListView(viewModel: ArticlesViewModel) {
                         modifier = Modifier.size(48.dp),
                     )
                     Text(
-                        text = "No hay productos",
+                        text = "No se encontraron productos",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
-                        textAlign = TextAlign.Center,
-                    )
-                    if (puedeCrear) Text(
-                        text = "Crea tu primer producto para empezar",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
                     )
                 }

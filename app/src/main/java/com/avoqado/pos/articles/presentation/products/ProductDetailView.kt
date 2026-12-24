@@ -51,6 +51,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.avoqado.pos.articles.presentation.avisoDeSelectorVacio
+import com.avoqado.pos.articles.data.model.ArticleSection
 import com.avoqado.pos.articles.data.AVISO_FICHA_SIN_CONEXION
 import com.avoqado.pos.articles.data.model.ArticleProduct
 import com.avoqado.pos.articles.data.model.IvaEnLectura
@@ -97,6 +99,7 @@ fun ProductDetailView(
     onDismiss: () -> Unit,
 ) {
     val categories by viewModel.categories.collectAsState()
+    val lecturas by viewModel.lecturas.collectAsState()
     val isSaving by viewModel.isSaving.collectAsState()
 
     // MARK: - Form State
@@ -291,6 +294,14 @@ fun ProductDetailView(
                         ofrecerSinCategoria = product == null,
                         onSelected = { categoryId = it },
                     )
+                    // hz:00e03653:D16: sin las categorías sólo se ofrecía «Sin categoría», como si no hubiera otras.
+                    if (categories.isEmpty()) avisoDeSelectorVacio(ArticleSection.CATEGORIES, lecturas[ArticleSection.CATEGORIES])?.let {
+                        Text(
+                            text = it,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
 
