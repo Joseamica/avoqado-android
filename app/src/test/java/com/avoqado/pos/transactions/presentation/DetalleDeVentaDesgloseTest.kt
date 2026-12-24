@@ -105,6 +105,57 @@ class DetalleDeVentaDesgloseTest {
         assertEquals(false, propinaDevuelta.regaladaCompleta)
     }
 
+    /** hz:14c40593:D21: Mostrador y la terminal guardan lo regalado a precio lleno; cuál fue lo dice el SERVIDOR (`regalado`). */
+    @Test
+    fun `un producto regalado en Mostrador o en la terminal sale como cortesía, y los números no cambian`() {
+        val totales = comprobante(subtotal = 75.0, total = 55.0, discount = 20.0, discounts = listOf(DescuentoConNombre("Cortesía", 20.0)))
+        val v = venta(55.0, totales = totales).copy(items = listOf(25.0 to false, 20.0 to true, 30.0 to false).map { (precio, regalado) ->
+            TransactionItem(productName = "P$precio", unitPrice = precio, amount = precio, regalado = regalado)
+        })
+        assertEquals(listOf(false, true, false), v.items.map { v.esCortesia(it) })
+        assertEquals(listOf("$25.00", "$20.00", "$30.00"), v.items.map { v.precioEnElDetalle(it) })
+        assertEquals(listOf("Subtotal" to "$75.00", "Cortesía" to "−$20.00"), v.renglonesDelTotal())
+        assertEquals(false, v.regaladaCompleta)
+        // El papel no cambia: su renglón sigue con su precio y la cortesía se resta abajo.
+        assertEquals(false, v.toReceiptData(venueName = "").items.any { it.isCortesia })
+    }
+
+    @Test
+    fun `una venta en cero por puntos no es cortesía, y una regalada completa sí`() {
+        fun enCero(vararg regalados: Boolean) = venta(0.0).copy(
+            items = regalados.map { TransactionItem(productName = "Coca", unitPrice = 25.0, amount = 25.0, regalado = it) },
+        )
+        val conPuntos = enCero(false)
+        assertEquals(false, conPuntos.regaladaCompleta)
+        assertEquals(false, conPuntos.esCortesia(conPuntos.items.single()))
+        assertEquals(true, enCero(true, true).regaladaCompleta)
+        // Puntos y un producto regalado: la marca va en ese producto, no en toda la venta.
+        assertEquals(false, enCero(true, false).regaladaCompleta)
+    }
+
+    /** hz:14c40593:D19: el cobro sí lo incluye (la app lo devuelve aparte), así que conserva su importe. */
+    @Test
+    fun `el producto que la app retiró lo dice en el papel y conserva su importe`() {
+        val v = venta(200.0).copy(
+            items = listOf(
+                TransactionItem(productName = "Platillo", unitPrice = 150.0, amount = 150.0),
+                TransactionItem(productName = "Bebida", unitPrice = 50.0, amount = 50.0, retirado = true),
+            ),
+        )
+        val papel = v.toReceiptData(venueName = "").items
+        assertEquals(listOf("Platillo", "Bebida (Retirado por la app)"), papel.map { it.name })
+        assertEquals(listOf(15_000, 5_000), papel.map { it.totalPrice })
+    }
+
+    @Test
+    fun `las marcas llegan del SERVIDOR, y uno viejo no las manda`() {
+        val items = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }.decodeFromString<List<TransactionItem>>(
+            """[{"productName":"A","regalado":true},{"productName":"B","regalado":false,"retirado":true},{"productName":"C"}]""",
+        )
+        assertEquals(listOf(true, false, null), items.map { it.regalado })
+        assertEquals(listOf(null, true, null), items.map { it.retirado })
+    }
+
     /** «Por producto» con todo marcado guarda la copia de su papel, que sólo dice «Descuento»: aquí es la venta entera y su nombre sí llegó. */
     @Test
     fun `un cobro por producto que pagó toda la venta dice el nombre del descuento`() {
