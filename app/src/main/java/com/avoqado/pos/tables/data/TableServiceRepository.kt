@@ -2,6 +2,7 @@ package com.avoqado.pos.tables.data
 
 import android.util.Log
 import com.avoqado.pos.core.data.network.ApiService
+import com.avoqado.pos.core.data.network.SelloDePeticion
 import com.avoqado.pos.core.data.network.sinConfirmarTrasAutorizar
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -65,7 +66,7 @@ class TableServiceRepository @Inject constructor(
     private val payloadCache: com.avoqado.pos.core.data.local.PayloadCache,
     private val syncOutbox: com.avoqado.pos.core.data.sync.SyncOutbox,
     private val tableSession: TableSession,
-    /** Sólo para `tables:pay-any`: quién puede liquidar un cheque ajeno. */
+    /** Quién puede liquidar un cheque ajeno (`tables:pay-any`) y quién puede liberar la mesa (`tables:update`, [clearTable]). */
     private val roleManager: com.avoqado.pos.core.domain.RoleManager,
     private val draftStore: TableRoundDraftStore,
     /** Colores de mesa por tiempo: el ajuste de la sucursal, guardado aparte del plano ([RegistroDeColores]). */
@@ -94,12 +95,12 @@ class TableServiceRepository @Inject constructor(
         id: String = java.util.UUID.randomUUID().toString(),
         /** hz:14c40593:D4: separar guarda la cuenta nueva junto con su fila ([guardarSeparacion]). */
         encolar: suspend (kotlinx.serialization.json.JsonObject) -> Unit = { syncOutbox.enqueue(venueId, type, it, id = id) },
-        payload: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit,
+        payload: suspend kotlinx.serialization.json.JsonObjectBuilder.() -> Unit,
     ): Result<T> = recoverCatching { e ->
         // hz:a3cf9914:D28: lo que se reenvió con el PIN del gerente y perdió la respuesta no se encola: la cola lo subiría sin el PIN, y
         // el SERVIDOR quizá ya lo hizo. Sube tal cual y la pantalla dice «No se pudo confirmar».
         if (!isNetworkError(e) || e.sinConfirmarTrasAutorizar()) throw e
-        val intent = kotlinx.serialization.json.buildJsonObject(payload)
+        val intent = kotlinx.serialization.json.buildJsonObject { payload() }
         if (type !in NO_CAMBIAN_EL_IMPORTE && "deshacerSeparacion" !in intent)
             (intent["localOrderId"] as? kotlinx.serialization.json.JsonPrimitive)?.let { importePorSincronizar(venueId, it.content) }
         encolar(intent)
@@ -966,8 +967,22 @@ class TableServiceRepository @Inject constructor(
         reponerAperturas(venueId)
     }
 
-    /** Cuenta con nombre: pide al SERVIDOR más fichas de barra libres (sólo cuando no queda ninguna; él también reabastece al abrir). */
-    suspend fun ensureTabSlots(venueId: String): Result<Unit> = runCatching { apiService.ensureTabSlots(venueId); Unit }
+    /**
+     * Cuenta con nombre: pide al SERVIDOR más fichas de barra libres (sólo cuando no queda ninguna; él también reabastece al abrir).
+     * Permisos 4e-5 (hz:1c2e2347:D7): con [autorizacion], el PIN del gerente atado a la cuenta que se va a abrir ([localOrderId]) y a la
+     * sesión que lo pidió ([sello]): los dos son obligatorios con él. Sin [autorizacion], la petición de siempre.
+     */
+    suspend fun ensureTabSlots(
+        venueId: String, autorizacion: String? = null, localOrderId: String? = null, sello: Long? = null,
+    ): Result<Unit> = runCatching {
+        if (autorizacion == null) apiService.ensureTabSlots(venueId)
+        else {
+            val cuerpo = EnsureTabSlotsRequest(autorizacion, checkNotNull(localOrderId))
+            val r = apiService.ensureTabSlotsEsperando(venueId, cuerpo, SelloDePeticion(checkNotNull(sello)))
+            check(r.success) { "El SERVIDOR no confirmó las fichas" }
+        }
+        Unit
+    }
 
     /** Opens a table (reuses its active order or creates an empty one). Returns the order. */
     suspend fun openTable(venueId: String, tableId: String, covers: Int): Result<OpenedOrder> = runCatching {
@@ -1094,6 +1109,16 @@ class TableServiceRepository @Inject constructor(
             putOrderRef(orderId)
             put("serviceChargeId", kotlinx.serialization.json.JsonPrimitive(serviceChargeId))
         }.onFailure { Log.e(TAG, "❌ applyServiceCharge failed: ${it.message}") }
+    }
+
+    /** Permisos 4e-5 (hz:1c2e2347:D7): el mismo cobro con el PIN de un gerente, hasta [hastaCentavos]. Nunca se encola ([cortesiaEnLinea]). */
+    suspend fun cargoEnLinea(
+        venueId: String, orderId: String, serviceChargeId: String, hastaCentavos: Int, autorizacion: String, sello: Long,
+    ): Result<Unit> = runCatching {
+        val r = apiService.applyServiceCharge(venueId, orderId,
+            ApplyServiceChargeRequest(serviceChargeId, autorizacion = autorizacion, hastaCentavos = hastaCentavos),
+            errorLocal = "1", sello = SelloDePeticion(sello))
+        check(r.success) { "El SERVIDOR no confirmó el cobro por servicio" }
     }
 
     /** Quita un cobro por servicio aplicado. */
@@ -1490,15 +1515,43 @@ class TableServiceRepository @Inject constructor(
         Unit
     }.onFailure { Log.e(TAG, "❌ removeOrderDiscount failed: ${it.message}") }
 
-    /** "Cortesía en la cuenta": comps EVERY line of the open order with one reason. hz:95925cb6:D2: dice si se aplicó ya o quedó en la cola. */
-    suspend fun compWholeOrder(venueId: String, orderId: String, reason: String): Result<Aplicado> = runCatching {
-        detrasDeSuSeparacion(venueId, orderId)
-        apiService.compWholeOrder(venueId, orderId, CompItemRequest(reason))
-        Aplicado.AHORA
-    }.orQueueOffline(venueId, "COMP_ORDER", Aplicado.AL_SINCRONIZAR) {
-        putOrderRef(orderId)
-        put("reason", kotlinx.serialization.json.JsonPrimitive(reason))
-    }.onFailure { Log.e(TAG, "❌ compWholeOrder failed: ${it.message}") }
+    /**
+     * "Cortesía en la cuenta": comps EVERY line of the open order with one reason. hz:95925cb6:D2: dice si se aplicó ya o quedó en la cola.
+     *
+     * [baseItemIds] (hz:1c2e2347:D7): los renglones que la caja VEÍA, con la forma de [applyOrderDiscount]. Sólo viaja en la cola: al subir,
+     * el SERVIDOR regala ésos y no lo que otra caja agregó mientras tanto. `null` (el lote del plano, que no los tiene a la vista): como antes.
+     */
+    suspend fun compWholeOrder(venueId: String, orderId: String, reason: String, baseItemIds: List<String>? = null): Result<Aplicado> {
+        val eraLocal = esIdLocal(orderId)
+        return runCatching {
+            detrasDeSuSeparacion(venueId, orderId)
+            apiService.compWholeOrder(venueId, orderId, CompItemRequest(reason))
+            Aplicado.AHORA
+        }.orQueueOffline(venueId, "COMP_ORDER", Aplicado.AL_SINCRONIZAR) {
+            putOrderRef(orderId, eraLocal)
+            put("reason", kotlinx.serialization.json.JsonPrimitive(reason))
+            val base = baseItemIds?.filter { it.isNotBlank() }?.distinct()
+            // hz:1c2e2347:D7: lo que esta tablet separó y no ha subido sigue a la vista. Con la lista, el SERVIDOR lo hallaría en otra cuenta y
+            // rechazaría toda la cortesía: va sin ella, como antes. Una separación rechazada no movió nada.
+            if (base != null && base.size <= TOPE_BASE_DE_LA_COLA && syncOutbox.filasSinResolverDeLaOrden(venueId, setOf(orderId)).none {
+                    (it.tipo == "SPLIT_ORDER" || it.tipo == "SPLIT_BY_SEAT") &&
+                        it.estado != com.avoqado.pos.core.data.local.database.SyncIntentEntity.STATUS_REJECTED })
+                put("baseItemIds", kotlinx.serialization.json.JsonArray(base.map { kotlinx.serialization.json.JsonPrimitive(it) }))
+        }.onFailure { Log.e(TAG, "❌ compWholeOrder failed: ${it.message}") }
+    }
+
+    /**
+     * Permisos 4e-5 (hz:1c2e2347:D7): "Cortesía en la cuenta" con el PIN de un gerente, que vio esta [version] y hasta [hastaCentavos].
+     * 🔴 NUNCA se encola (la cola la subiría sin el PIN): sin respuesta, falla y quien llama relee la cuenta. Con otra sesión que [sello] no
+     * sale.
+     */
+    suspend fun cortesiaEnLinea(
+        venueId: String, orderId: String, reason: String, version: Int, hastaCentavos: Int, autorizacion: String, sello: Long,
+    ): Result<Unit> = runCatching {
+        val cuerpo = CompItemRequest(reason, autorizacion, version, hastaCentavos)
+        val r = apiService.compWholeOrderEsperando(venueId, orderId, cuerpo, SelloDePeticion(sello))
+        check(r.success) { "El SERVIDOR no confirmó la cortesía" }
+    }
 
     /**
      * Detalles del cheque: nombre/notas/comensales/cliente (null = sin cambio). hz:d8f737a3:D3: dice si el SERVIDOR lo aplicó ya
@@ -1570,10 +1623,16 @@ class TableServiceRepository @Inject constructor(
      * D75 (hz:8024bc1c:D75): sin red, el intent lleva también la cuenta que este aparato quiso soltar ([orderId]). Así, si la mesa
      * abierta sin red terminó en cuenta aparte (D51/D71) y la que debe es OTRA, el SERVIDOR lo da por hecho sin tocar la mesa en vez
      * de dejar una «operación por revisar». La cuenta no vuelve el intent trabajo de esa cuenta ([SyncOutbox.tocaLaOrden]).
+     *
+     * Permisos 4e-5 (hz:1c2e2347:D7): sin `tables:update` no se pide ni se encola: la mesa la suelta el SERVIDOR al saldarse la cuenta, y
+     * quien la abrió con el PIN de un gerente termina sin otro PIN. Sólo se le pregunta si la cuenta ya se cobró; sin respuesta, éxito,
+     * como al encolar.
      */
     suspend fun clearTable(venueId: String, tableId: String, orderId: String): Result<Unit> = runCatching {
         clearEncolado.remove(llaveDelLiberar(venueId, tableId, orderId))
-        apiService.clearTable(venueId, tableId)
+        if (roleManager.canUpdateTables) apiService.clearTable(venueId, tableId)
+        else cuentaEnSegundoPlano(venueId, idAlEnviar(venueId, orderId))
+            ?.let { check(it.status == CUENTA_COBRADA) { "La cuenta todavía debe" } }
         Unit
     }.recoverCatching { e ->
         if (!isNetworkError(e)) throw e

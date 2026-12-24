@@ -164,7 +164,7 @@ internal fun FloorTopBar(
     onRefresh: () -> Unit,
     onAcciones: () -> Unit,
     onListo: () -> Unit,
-    /** Null: sin `tables:update` no se ofrece (Codex r5 #4). */
+    /** Null: no se ofrece ([TablesViewModel.muestraAbrirCuenta]). */
     onAbrirCuenta: (() -> Unit)? = null,
 ) {
     Row(

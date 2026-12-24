@@ -5,6 +5,7 @@ import com.avoqado.pos.core.data.network.ApiService
 import com.avoqado.pos.core.data.sync.SyncOutbox
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import kotlinx.coroutines.test.runTest
@@ -30,7 +31,8 @@ class LiberarMesaConSuCuentaTest {
     private val payload = slot<JsonObject>()
 
     // Constructor de hoy: apiService, payloadCache, syncOutbox, tableSession, roleManager, draftStore.
-    private fun repo() = TableServiceRepository(api, mockk<PayloadCache>(relaxed = true), outbox, session, mockk(relaxed = true), mockk(relaxed = true), coloresDeMesa)
+    private fun repo() = TableServiceRepository(api, mockk<PayloadCache>(relaxed = true), outbox, session,
+        mockk(relaxed = true) { every { canUpdateTables } returns true }, mockk(relaxed = true), coloresDeMesa)
 
     private suspend fun liberarSinRed(tableId: String, orderId: String): JsonObject {
         coEvery { api.clearTable(any(), any()) } throws IOException("sin red")

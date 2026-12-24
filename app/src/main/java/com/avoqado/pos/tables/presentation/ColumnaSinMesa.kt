@@ -65,7 +65,7 @@ internal fun ColumnaSinMesa(
     selectedKeys: Set<String>,
     onTap: (DiningTable) -> Unit,
     onLongPress: (DiningTable) -> Unit,
-    /** Null: sin `tables:update` no se ofrece (Codex r5 #4). */
+    /** Null: no se ofrece ([TablesViewModel.muestraAbrirCuenta]). */
     onAbrirCuenta: (() -> Unit)?,
     ajuste: TableTimeColors? = null,
     modifier: Modifier = Modifier,
@@ -112,7 +112,7 @@ internal fun PestanaSinMesa(
     selectedKeys: Set<String>,
     onTap: (DiningTable) -> Unit,
     onLongPress: (DiningTable) -> Unit,
-    /** Null: sin `tables:update` no se ofrece (Codex r5 #4). */
+    /** Null: no se ofrece ([TablesViewModel.muestraAbrirCuenta]). */
     onAbrirCuenta: (() -> Unit)?,
     ajuste: TableTimeColors? = null,
     modifier: Modifier = Modifier,

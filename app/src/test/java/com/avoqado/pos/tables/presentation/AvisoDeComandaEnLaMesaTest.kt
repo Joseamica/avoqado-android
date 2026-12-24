@@ -4,6 +4,7 @@ import com.avoqado.pos.printing.data.EstadoDeComanda
 import com.avoqado.pos.printing.data.ReintentoDeComanda
 import com.avoqado.pos.printing.data.TrabajoPendiente
 import com.avoqado.pos.printing.routing.PrintConfig
+import com.avoqado.pos.tables.domain.TextosDeMesaConPin
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -18,6 +19,13 @@ class AvisoDeComandaEnLaMesaTest {
         val largo = "Esta cuenta ya recibió un pago y lleva un descuento o un canje que sólo es de la clienta actual, así que no se puede cambiar de clienta. Cóbrala a su nombre: el saldo lo puede pagar cualquiera."
         assertEquals(5_000L, TableOrderViewModel.duracionDelAvisoDeError(null, largo))
         assertEquals(2_200L, TableOrderViewModel.duracionDelAvisoDeError(null, "No se pudo actualizar la cuenta"))
+    }
+
+    /** hz:1c2e2347:D7 (visto en WINDOWS): si la cuenta cambia con el teclado del gerente abierto, el mesero tiene que alcanzar a leer que no se hizo. */
+    @Test fun `los avisos del PIN que piden hacer algo se quedan 5 s`() {
+        listOf(TextosDeMesaConPin.CUENTA_CAMBIO, TextosDeMesaConPin.EFECTIVO_POR_REVISAR, TextosDeMesaConPin.CAMBIOS_SIN_SUBIR).forEach {
+            assertEquals(it, 5_000L, TableOrderViewModel.duracionDelAvisoDeError(null, it))
+        }
     }
 
     /** hz:74e85c6b:D2: sin impresora y con la pantalla apagada, el mesero lee que la comanda llega sola, no que revise las impresoras. */
