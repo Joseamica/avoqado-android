@@ -85,6 +85,19 @@ class TableSessionAuthBoundaryTest {
             assertFalse(restore().saldoSinRedConocido)
         } finally { app.viewModelScope.cancel() }
     }
+    /** hz:dcc82294:D4: sin SERVIDOR, renovar el token tarda; la mesa abierta en ese rato se cerraba y su envío no se guardaba. */
+    @Test fun `la mesa abierta mientras se renueva el token al abrir la app sigue abierta y es de la misma persona`() = runTest {
+        var alTocar = -1L
+        val app = createAppState(storage, tableCoordinator, true, onRepair = {
+            session.start(TableSession.Active("t", "5", null, "o", "ORD-1", 1, 0, TableSession.Mode.ORDERING), venue)
+            alTocar = session.contextoActual()
+        }, onPaymentStart = {}, onInventoryStart = {}, onOutboxStart = {})
+        try {
+            advanceUntilIdle()
+            assertEquals("o", session.current()?.orderId)
+            assertEquals(alTocar, session.contextoActual())
+        } finally { app.viewModelScope.cancel() }
+    }
     @Test fun `logout real y invalidacion reactiva limpian parking aun con preferencias viejas`() = runTest {
         val app = createAppState(storage, tableCoordinator, true, {}, {}, {}, onOutboxStart = {})
         try {

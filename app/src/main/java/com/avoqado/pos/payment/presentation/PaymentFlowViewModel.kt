@@ -2395,6 +2395,11 @@ class PaymentFlowViewModel @Inject constructor(
         set(value) { savedStateHandle[KEY_UNDETERMINED_REQUEST] = value }
 
     private var lastPaymentId: String? = null
+        set(value) {
+            field = value
+            // hz:2ff61ccf:D3: por aquí pasa el id de todo cobro hecho con la pantalla abierta. El que se supo al volver: [resolverPreparadoAnterior].
+            if (value != null && aperturaMixta != null) tableSession.pagosDeLaMismaPersona += value
+        }
     /** Marca y últimos 4 del cobro con tarjeta que devolvió la terminal. Van al ticket impreso. */
     private var lastCardBrand: String? = null
     private var lastCardLastFour: String? = null
@@ -3608,6 +3613,7 @@ class PaymentFlowViewModel @Inject constructor(
             return true
         }
         if (id != null && asentarPreparado(intento, cuenta, id)) {
+            tableSession.pagosDeLaMismaPersona += id
             recuperarPreparacionDeMesa = false
             currentTipCents = preparacionDeMesa.value.propinaPendienteCents
             if (forma is FormaPreparadaDeMesa.Tarjeta) terminalPaymentService.reconocerCobro(intento.llave)
@@ -5962,7 +5968,7 @@ class PaymentFlowViewModel @Inject constructor(
         }
 
     fun currentTipPercentageBaseCents(): Int {
-        return estadoDeLaCuenta.value?.takeIf { it.esRepartible() }?.baseDeLaCuentaCents
+        return estadoDeLaCuenta.value?.takeIf { it.esRepartible() }?.baseDeLaPropinaCents(tableSession.pagosDeLaMismaPersona)
             ?: computeTipPercentageBaseAmount(currentBaseAmount())
     }
 
@@ -10485,6 +10491,15 @@ class PaymentFlowViewModel @Inject constructor(
             )
 
         val splitTypeValue = _splitType.value
+        // hz:b0c28cec:D14: una cuenta abierta SIN red en esta caja (provisional) sólo existe aquí: sus rondas en cola son la
+        // cuenta entera, así que el papel lleva sus productos ([CartState.renglonesDelPapel], vacío si no suman al centavo), con
+        // combos y modificadores como cualquier venta. Sólo si este cobro se lleva la cuenta completa. Una cuenta del SERVIDOR
+        // sigue en «Cuenta Mesa N» (D4 de abajo); con red, el papel sale de la relectura (`conDatosDeLaMesa`).
+        // hz:28d26371:D2: lo que falta para lo cobrado son sus cobros por servicio, que van en su renglón.
+        val cargoSinRed = mesaDelCobro?.serviceChargeCents ?: 0
+        val conSusProductos = cuentaSoloDeEstaCaja() && splitTypeValue == "FULLPAYMENT" && splitBaseAmountOverride == null && cart != null &&
+            cart.taxCents == 0 && cart.renglonesDelPapel.isNotEmpty() &&
+            cart.renglonesDelPapel.sumOf { it.grossPrice } + cargoSinRed == cart.subtotalCents && cobrado == cart.subtotalCents
         val receiptItems = when {
             cart == null || cart.items.isEmpty() -> listOf(
                 ReceiptItem(
@@ -10506,14 +10521,7 @@ class PaymentFlowViewModel @Inject constructor(
                     totalPrice = baseAmount,
                 ),
             )
-            // hz:b0c28cec:D14: una cuenta abierta SIN red en esta caja (provisional) sólo existe aquí: sus rondas en cola son la
-            // cuenta entera, así que el papel lleva sus productos ([CartState.renglonesDelPapel], vacío si no suman al centavo), con
-            // combos y modificadores como cualquier venta. Sólo si este cobro se lleva la cuenta completa. Una cuenta del SERVIDOR
-            // sigue en «Cuenta Mesa N» (D4 de abajo); con red, el papel sale de la relectura (`conDatosDeLaMesa`).
-            cuentaSoloDeEstaCaja() && splitTypeValue == "FULLPAYMENT" && splitBaseAmountOverride == null &&
-                cart.taxCents == 0 && cart.renglonesDelPapel.isNotEmpty() &&
-                cart.renglonesDelPapel.sumOf { it.grossPrice } == cart.subtotalCents && cobrado == cart.subtotalCents ->
-                cart.renglonesDelPapel.toReceiptItemsConCombos()
+            conSusProductos -> cart.renglonesDelPapel.toReceiptItemsConCombos()
             else -> cart.items.toReceiptItemsConCombos()
         }
 
@@ -10528,7 +10536,7 @@ class PaymentFlowViewModel @Inject constructor(
         // D4 (mesas40, ronda 2 de Codex): los PLATILLOS de la cuenta no se imprimen aquí. Otra caja pudo cambiar la cuenta
         // con el mismo importe (cortesía de un platillo + otro nuevo) y el cobro no devuelve la versión de la cuenta: nada en
         // el aparato prueba que una foto tomada al tocar «Pagar» siga vigente. Sin esa evidencia, «Cuenta Mesa N».
-        val cargoDeLaMesa = mesaDelCobro
+        val cargoDeLaMesa = if (conSusProductos) cargoSinRed else mesaDelCobro
             ?.takeIf { !it.isProvisional && it.orderId == createdOrderId && isFullPayment && splitBaseAmountOverride == null && cart != null &&
                 cart.items.singleOrNull()?.let { item -> item.type == com.avoqado.pos.pos.data.model.CartItemType.CustomAmount && item.quantity == 1 } == true &&
                 cart.taxCents == 0 && cart.subtotalCents == it.totalCents }
@@ -10541,7 +10549,7 @@ class PaymentFlowViewModel @Inject constructor(
             return PapelDelCobro(receiptItems.map { it.copy(unitPrice = cobrado, totalPrice = cobrado) }, subtotalBruto = cobrado, cargo = 0, impuestoAgregado = 0)
         }
         return PapelDelCobro(
-            renglones = if (cargoDeLaMesa > 0) receiptItems.map {
+            renglones = if (cargoDeLaMesa > 0 && !conSusProductos) receiptItems.map {
                 it.copy(unitPrice = it.unitPrice - cargoDeLaMesa, totalPrice = it.totalPrice - cargoDeLaMesa)
             } else receiptItems,
             subtotalBruto = when {

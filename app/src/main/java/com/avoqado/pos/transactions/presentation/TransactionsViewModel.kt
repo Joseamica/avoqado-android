@@ -1314,10 +1314,10 @@ internal val Transaction.regaladaCompleta: Boolean
 
 /**
  * ¿Se regaló? Lo dice el SERVIDOR ([TransactionItem.regalado]). Con uno viejo se deduce: en Mostrador, la venta entera quedó en $0; en Mesas
- * el producto se guarda en $0 y aparte viene cuánto valía.
+ * el producto se guarda en $0 y aparte viene cuánto valía; de la pieza de un combo sólo se sabe que se regaló, sin importe.
  */
 internal fun Transaction.esCortesia(item: TransactionItem): Boolean =
-    item.regalado ?: ((regaladaCompleta && item.amount > 0) ||
+    item.regalado ?: ((regaladaCompleta && item.amount > 0) || (item.isCortesia == true && item.amount == 0.0) ||
         (cortesiaDelTicket != null && (item.totalEnElTicket ?: 0.0) > item.amount && papelDelDetalle() != null))
 
 private const val CUSTOMER_ASSIGNMENT_OFFLINE = "Necesitas conexión para asignar un cliente a esta venta"

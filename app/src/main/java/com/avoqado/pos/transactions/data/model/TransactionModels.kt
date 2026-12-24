@@ -515,10 +515,10 @@ enum class AmountOperator(val label: String, val symbol: String) {
     }
 
     fun summary(v1: Double, v2: Double?): String = when (this) {
-        GREATER_THAN -> "> $${String.format("%.0f", v1)}"
-        LESS_THAN -> "< $${String.format("%.0f", v1)}"
-        EQUAL_TO -> "= $${String.format("%.0f", v1)}"
-        BETWEEN -> "$${String.format("%.0f", v1)} – $${v2?.let { String.format("%.0f", it) } ?: "?"}"
+        GREATER_THAN -> "> ${formatMoney(v1)}"
+        LESS_THAN -> "< ${formatMoney(v1)}"
+        EQUAL_TO -> "= ${formatMoney(v1)}"
+        BETWEEN -> "${formatMoney(v1)} – ${v2?.let(::formatMoney) ?: "$?"}"
     }
 }
 

@@ -32,7 +32,6 @@ import com.avoqado.pos.designsystem.components.AvoqadoPhoneInput
 import com.avoqado.pos.designsystem.components.AvoqadoPillTextField
 import com.avoqado.pos.designsystem.components.AvoqadoSuccessToast
 import com.avoqado.pos.designsystem.theme.Warning
-import com.avoqado.pos.core.util.formatMoney
 import com.avoqado.pos.transactions.data.model.TonoDelAviso
 import com.avoqado.pos.designsystem.components.CircleBackButton
 import com.avoqado.pos.designsystem.components.Countries
@@ -882,7 +881,7 @@ private fun ItemsSection(transaction: Transaction) {
                     if (isItemComped) {
                         Column(horizontalAlignment = Alignment.End) {
                             // La pieza de combo regalada, o una mesa sin desglose, llega en $0.00: no hay precio que tachar.
-                            if (precio != formatMoney(0.0)) {
+                            if (precio != "$0.00") {
                                 Text(
                                     text = precio,
                                     fontSize = metrics.smallSize,

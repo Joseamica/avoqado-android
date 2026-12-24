@@ -1,5 +1,6 @@
 package com.avoqado.pos.tables.data
 
+import com.avoqado.pos.core.util.formatMoney
 import kotlinx.serialization.Serializable
 import com.avoqado.pos.core.util.aCentavos
 import java.math.BigDecimal
@@ -155,7 +156,7 @@ data class OpenCheckSummary(
     /** hz:14c40593:D4: sólo la pone este aparato: el [total] de una cuenta [isProvisional] es exacto (se separó aquí y nada lo ha cambiado). */
     val importeSabido: Boolean = false,
 ) {
-    val totalDisplay: String get() = "$${String.format(java.util.Locale.US, "%.2f", total)}"
+    val totalDisplay: String get() = formatMoney(total)
 
     /** Lo que falta, sólo si ya hay algo PAGADO (el criterio de la cuenta: un pago en curso baja `restante` sin ser abono).
      *  Informativo: cobrar relee la cuenta. */
@@ -183,7 +184,7 @@ data class TableOrder(
     val waiter: TableWaiter? = null,
     val createdAt: String? = null,
 ) {
-    val totalDisplay: String get() = "$${String.format(java.util.Locale.US, "%.2f", total)}"
+    val totalDisplay: String get() = formatMoney(total)
 }
 
 @Serializable
@@ -915,18 +916,22 @@ data class ServiceChargeOption(
     /** Lo que se cobra, con los decimales que tenga: «10 %», «12.5 %» (salía «12%»), «$150.00». Es lo que lee el gerente. */
     val valorExacto: String
         get() = if (type == "PERCENTAGE") "${BigDecimal.valueOf(value).stripTrailingZeros().toPlainString()} %"
-        else "$" + String.format(java.util.Locale.US, "%.2f", value)
+        else formatMoney(value)
 
     /**
      * Permisos 4e-5 (hz:1c2e2347:D7): los centavos que pondría este cobro en [cuenta], con la cuenta del SERVIDOR (`serviceCharges.ts`:
      * `baseDeCargos` e `importeDeCargo`). En `BigDecimal`: con `Double`, el 10 % de 100 − 89.95 da 100 y el SERVIDOR cobra 101.
      */
-    fun importeSobre(cuenta: OrderDetail): Int {
-        fun centavos(pesos: Double) = BigDecimal.valueOf(pesos).movePointRight(2).setScale(0, RoundingMode.HALF_UP)
-        if (type != "PERCENTAGE") return centavos(value).toInt()
-        val base = (centavos(cuenta.subtotal) - centavos(cuenta.discountAmount)).max(BigDecimal.ZERO)
-        return (base * BigDecimal.valueOf(value)).movePointLeft(2).setScale(0, RoundingMode.HALF_UP).toInt()
-    }
+    fun importeSobre(cuenta: OrderDetail): Int =
+        importeSobre((enCentavos(cuenta.subtotal) - enCentavos(cuenta.discountAmount)).max(BigDecimal.ZERO)).toInt()
+
+    /** Lo mismo sobre [baseCents] ya sumados (hz:28d26371:D2, una mesa abierta sin internet). Truena si no cabe. */
+    fun importeSobre(baseCents: Int): Int = importeSobre(BigDecimal.valueOf(baseCents.toLong())).intValueExact()
+
+    private fun importeSobre(base: BigDecimal): BigDecimal = if (type != "PERCENTAGE") enCentavos(value)
+        else (base * BigDecimal.valueOf(value)).movePointLeft(2).setScale(0, RoundingMode.HALF_UP)
+
+    private fun enCentavos(pesos: Double) = BigDecimal.valueOf(pesos).movePointRight(2).setScale(0, RoundingMode.HALF_UP)
 }
 
 @Serializable
