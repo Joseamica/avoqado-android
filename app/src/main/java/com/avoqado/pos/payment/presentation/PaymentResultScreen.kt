@@ -570,6 +570,7 @@ fun PaymentResultScreen(
     if (resultMessage != null && !isResultSuccess && !esAvisoSinRed) {
         AvoqadoErrorToast(
             message = resultMessage,
+            durationMs = 6_000L, // «El ticket no salió: la terminal está cobrando con tarjeta. Inténtalo otra vez…» no se lee en 2.2 s (hz:16b4e757:D8)
             onDismiss = {
                 onClearCustomerResult?.invoke()
                 onClearPrintResult?.invoke()

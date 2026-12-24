@@ -722,12 +722,16 @@ internal fun EditorDeMontoMixto(
     sobreasignado: Boolean = false,
     /** Codex v5 r2: por qué todavía no se puede finalizar aunque ya esté todo repartido (p. ej. sin red). */
     motivoSinFinalizar: String? = null,
+    /** Con un cambio por entregar no hay teclas hasta «Listo»: su aviso las empujaba y tapaba las últimas filas (hz:d5513640:D6). */
+    cambioPorEntregar: Boolean = false,
 ) {
     val espacio = AvoqadoTheme.spacing
+    val anchoMinimo = 390.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
     BoxWithConstraints(modifier.fillMaxWidth()) {
         // En un teléfono también por ancho: junto al importe, «Recibí en efectivo» le dejaba 136 dp y «$1,240.00» se partía (hz:9a3fa1e1:D4).
-        // El editor mide 328 dp ahí y 398 o más en cualquier tableta.
-        val compacto = maxHeight < (if (prepararEnLista) 360.dp else 340.dp) || (prepararEnLista && maxWidth < 390.dp)
+        // El editor mide 328 dp ahí y 398 o más en cualquier tableta. Con la letra grande también se partía en una tableta de ~1,000 dp: el
+        // ancho que se pide crece con la letra (hz:d5513640:D6).
+        val compacto = maxHeight < (if (prepararEnLista) 360.dp else 340.dp) || (prepararEnLista && maxWidth < anchoMinimo)
         // El hueco de «Recibí en efectivo» se aparta desde antes de que salga. Si entrara al poner la primera cifra, bajaría las teclas y la
         // segunda caería en otra: en un teléfono, teclear 50 escribía 58 (hz:9a3fa1e1:D4).
         val huecoDeRecibido = when {
@@ -761,7 +765,7 @@ internal fun EditorDeMontoMixto(
             }
         }
         val usarSaldo: @Composable () -> Unit = {
-            if (montoCents != porPagarCents && onUsarSaldo != null) {
+            if (montoCents != porPagarCents && onUsarSaldo != null && !cambioPorEntregar) {
                 TextButton(
                     onClick = onUsarSaldo,
                     enabled = editable,
@@ -809,7 +813,7 @@ internal fun EditorDeMontoMixto(
                 else -> "Quedarán ${formatMoneyFromCents(porPagarCents - montoCents)} por pagar"
             }
             val renglonDeInstruccion: @Composable () -> Unit = {
-                if (billeteElegido == null || recibido != null) {
+                if (!cambioPorEntregar && (billeteElegido == null || recibido != null)) {
                     Text(
                         instruccion, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis,
                         maxLines = if (compacto && prepararEnLista) 2 else 1, style = MaterialTheme.typography.bodySmall,
@@ -832,7 +836,7 @@ internal fun EditorDeMontoMixto(
             }
             if (!compacto) renglonDeInstruccion()
             aviso?.invoke()
-            TecladoDePago(
+            if (!cambioPorEntregar) TecladoDePago(
                 editable, onDigitos, onBorrar, altoTecla,
                 onLimpiarMonto = onLimpiarMonto, montoEditableParaLimpiar = montoCents != 0,
                 billetes = billetes, billeteElegido = billeteElegido, onBillete = onBillete,
