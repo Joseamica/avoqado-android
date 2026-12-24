@@ -155,6 +155,15 @@ class RefundSubmitRulesTest {
     }
 
     @Test
+    fun `un espacio o un salto de linea en las orillas no cambia el importe`() {
+        // El teclado numérico trae la tecla de espacio; un importe pegado puede traer un salto de línea.
+        for (texto in listOf("1,500 ", " 1,500", "1,500\n", "1,500\u00A0")) assertEquals(texto, 1500.0, importeTecleado(texto)!!, 0.0)
+        assertEquals(12.5, importeTecleado("12,50 ")!!, 0.0)
+        assertEquals("200.00", importeAjustadoAlTope(amountStr = "1,500 ", tope = 200.0))
+        assertNull(importeTecleado("1 500"))
+    }
+
+    @Test
     fun `al bajar el tope, mil quinientos con coma se recorta y no se confunde con uno cincuenta`() {
         assertEquals("200.00", importeAjustadoAlTope(amountStr = "1,500", tope = 200.0))
         assertEquals("1,500", importeAjustadoAlTope(amountStr = "1,500", tope = 1500.0))
