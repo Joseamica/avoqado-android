@@ -433,13 +433,13 @@ private fun MainScaffold(
     var ultimaPestana by remember { mutableStateOf(startTab) }
     // Se anota al IR, no sólo al llegar: volver a una pestaña puede restaurar encima una pantalla que no es pestaña (la cita que
     // se abrió desde «Calendario») y la barra se quedaba marcando la anterior.
-    fun navigateToTab(tab: MainTab) {
+    fun navigateToTab(tab: MainTab, aSuRaiz: Boolean = false) {
         // Guardando un alta no se navega, y tampoco se anota: la barra marcaría una pestaña a la que no se fue (hz:94a235df:D4).
         if (com.avoqado.pos.bloqueo.PantallaDelPos.guardandoAlta.value) return
         // Con el cobro de una mesa a la vista no se navega, y tampoco se anota: la barra marcaría una pestaña a la que no se fue (hz:d4b40380:D3).
         if (com.avoqado.pos.payment.domain.PaymentOverlayState.isPaying.value) return
         ultimaPestana = tab
-        navController.irAPestana(tab.route)
+        navController.irAPestana(tab.route, aSuRaiz)
     }
 
     // D3 (Codex final #2): tras guardar el papel del aparato se va a SU pestaña de inicio, también si la llave no cambió
@@ -586,7 +586,7 @@ private fun MainScaffold(
     val guardandoAlta by com.avoqado.pos.bloqueo.PantallaDelPos.guardandoAlta.collectAsState()
     // Y no antes de saber en qué pantalla está: al girar con un «Ver» en espera, navegar sin el grafo puesto truena la app (hz:d4b40380:D3).
     LaunchedEffect(bandejaSolicitada, guardandoAlta, isPaying, rutaConocida) {
-        if (bandejaSolicitada && rutaConocida && pestanaDeLaRuta != MainTab.MORE) navigateToTab(MainTab.MORE)
+        if (bandejaSolicitada && rutaConocida && pestanaDeLaRuta != MainTab.MORE) navigateToTab(MainTab.MORE, aSuRaiz = true)
     }
     // Le quitaron la sección con su pestaña abierta: se sale de ella.
     val enPestanaSinPermiso = MainTab.entries.any { it.route == currentDestination?.route && it !in allowedTabs }
@@ -636,7 +636,8 @@ private fun MainScaffold(
                 is AvisoDeSaldo.Cuenta -> aviso.cuenta.orderId?.let(resolutorDeTarjetas::ofrecido)
             }
         }, onAbrirCuenta = { cuentaConSaldoDeArranque = it },
-        otraPantallaAbierta = avisosEsperan || resultadosDeTarjetas.isNotEmpty() || cuentaConSaldoDeArranque != null)
+        // Con otro cobro a la vista espera: su «Continuar» abría un cobro encima del de la mesa (hz:d4b40380:D3).
+        otraPantallaAbierta = avisosEsperan || resultadosDeTarjetas.isNotEmpty() || cuentaConSaldoDeArranque != null || isPaying)
     cuentaConSaldoDeArranque?.let { id -> com.avoqado.pos.payment.presentation.CobroDeCuentaScreen(id,
         onSalir = { cuentaConSaldoDeArranque = null }) }
 

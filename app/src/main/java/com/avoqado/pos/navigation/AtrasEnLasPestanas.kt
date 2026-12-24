@@ -10,8 +10,14 @@ import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.composable
 
-/** Ir a una pestaña: la que se deja guarda su estado y la que se abre recupera el suyo. */
-internal fun NavController.irAPestana(ruta: String) {
+/** Lo que se quita de encima de «Más» para abrir la bandeja de pedidos. Una cita a medio capturar NO: la bandeja se abre al volver a «Más». */
+private val SOLO_CONSULTA = setOf("waitlist", "my-class-now", "activate-reservations")
+
+/**
+ * Ir a una pestaña: la que se deja guarda su estado y la que se abre recupera el suyo. Con [aSuRaiz] se quita la pantalla de consulta que
+ * tuviera encima: la bandeja de pedidos la abre la pestaña, no lo de encima (hz:d4b40380:D3).
+ */
+internal fun NavController.irAPestana(ruta: String, aSuRaiz: Boolean = false) {
     // Un alta a medio guardar se cancelaría al salir (hz:94a235df:D3). Todo cambio de pestaña pasa por aquí.
     if (com.avoqado.pos.bloqueo.PantallaDelPos.guardandoAlta.value) return
     // Con el cobro de una mesa a la vista, irse lo desmontaba con la mesa todavía «cobrando», y «Cobrar» vaciaba su venta para poner la de
@@ -22,6 +28,7 @@ internal fun NavController.irAPestana(ruta: String) {
         launchSingleTop = true
         restoreState = true
     }
+    if (aSuRaiz && currentDestination?.route in SOLO_CONSULTA) popBackStack(ruta, inclusive = false)
 }
 
 /**

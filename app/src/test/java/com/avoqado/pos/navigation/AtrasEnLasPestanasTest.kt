@@ -199,7 +199,7 @@ class AtrasEnLasPestanasTest {
     @Test
     fun `navigateToTab no anota la pestana con un cobro a la vista`() {
         val cuerpo = File("src/main/java/com/avoqado/pos/navigation/AvoqadoNavGraph.kt").readText()
-            .substringAfter("fun navigateToTab(tab: MainTab) {").substringBefore("navController.irAPestana(")
+            .substringAfter("fun navigateToTab(tab: MainTab, aSuRaiz: Boolean = false) {").substringBefore("navController.irAPestana(")
         assertTrue("PaymentOverlayState.isPaying.value) return" in cuerpo.substringBefore("ultimaPestana = tab"))
     }
 

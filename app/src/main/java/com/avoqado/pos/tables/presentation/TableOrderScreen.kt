@@ -1289,9 +1289,9 @@ fun TableOrderScreen(
         }
     }
 
-    // «Dividir importe» también es el cobro: la mesa sigue en PAYING. Una sola señal para los dos, sin hueco al pasar de uno a otro, o un «Ver»
-    // en espera saltaría justo ahí (hz:d4b40380:D3).
-    if (showPayment || showSplitImporte) DisposableEffect(Unit) {
+    // Del toque en «Pagar» a su último aviso todo es el cobro, también «Dividir importe». Una sola señal, sin hueco al pasar de uno a otro, o un
+    // «Ver» en espera saltaría justo ahí (hz:d4b40380:D3).
+    if (preparandoPago || showPayment || showSplitImporte || previousChargeNotice != null) DisposableEffect(Unit) {
         com.avoqado.pos.payment.domain.PaymentOverlayState.setPaying(true)
         onDispose { com.avoqado.pos.payment.domain.PaymentOverlayState.setPaying(false) }
     }

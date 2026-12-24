@@ -34,11 +34,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 import java.io.IOException
 import java.time.Instant
 
@@ -79,7 +81,7 @@ class VerPedidoConUnCobroDeMesaTest {
                 val entrada by nav.currentBackStackEntryAsState()
                 val rutaConocida = entrada != null
                 // Como en `AvoqadoNavGraph`: sin `rutaConocida`, girar con un «Ver» en espera tronaba («You must call setGraph()…»).
-                LaunchedEffect(solicitada, cobrando, rutaConocida) { if (solicitada && rutaConocida) nav.irAPestana("more") }
+                LaunchedEffect(solicitada, cobrando, rutaConocida) { if (solicitada && rutaConocida) nav.irAPestana("more", aSuRaiz = true) }
                 AvoqadoTheme {
                     Scaffold(topBar = { BannerDePedidoEnLinea(vigilante) }) { margen ->
                         NavHostDelPos(navController = nav, startDestination = "mesas", modifier = Modifier.padding(margen)) {
@@ -98,6 +100,8 @@ class VerPedidoConUnCobroDeMesaTest {
                                 LaunchedEffect(Unit) { vigilante.bandejaAtendida() }
                                 Text("Bandeja")
                             }
+                            composable("waitlist") { Text("Lista de espera") }
+                            composable("reservations/create") { Text("Crear cita") }
                         }
                     }
                 }
@@ -166,5 +170,58 @@ class VerPedidoConUnCobroDeMesaTest {
         rule.onNodeWithText("Ver").performClick()
 
         rule.onNodeWithText("Bandeja").assertExists()
+    }
+
+    /** Antes de cobrar, la mesera dejó esa pantalla abierta en «Más» y volvió a su mesa por la barra. */
+    private fun cobrarConOtraPantallaEnMas(ruta: String, titulo: String) {
+        cobrarLaMesaConUnPedidoNuevo()
+        rule.runOnIdle { mesa.cobrando = false }
+        rule.waitForIdle() // hasta que el cobro se va, la puerta no deja cambiar de pestaña
+        rule.runOnUiThread { nav.irAPestana("more"); nav.navigate(ruta) }
+        rule.onNodeWithText(titulo).assertExists()
+        rule.runOnUiThread { nav.irAPestana("mesas") }
+        rule.waitForIdle()
+        rule.runOnUiThread { nav.navigate("table-order") }
+        rule.waitForIdle()
+        rule.runOnIdle { mesa.cobrando = true }
+
+        rule.onNodeWithText("Ver").performClick()
+        sigueElCobroYLaFranjaLoDice()
+        rule.runOnIdle { mesa.cobrando = false }
+        rule.waitForIdle()
+    }
+
+    @Test
+    fun `P1 la bandeja se abre aunque en Mas hubiera quedado Lista de espera encima`() {
+        cobrarConOtraPantallaEnMas("waitlist", "Lista de espera")
+
+        rule.onNodeWithText("Bandeja").assertExists()
+        assertFalse(vigilante.bandejaSolicitada.value)
+    }
+
+    @Test
+    fun `P1 una cita a medio capturar no se cierra, y la bandeja se abre al terminarla`() {
+        cobrarConOtraPantallaEnMas("reservations/create", "Crear cita")
+        rule.onNodeWithText("Crear cita").assertExists()
+
+        rule.runOnUiThread { nav.popBackStack() }
+
+        rule.onNodeWithText("Bandeja").assertExists()
+        assertFalse(vigilante.bandejaSolicitada.value)
+    }
+
+    /** Lo que esta prueba pinta con piezas de mentiras, tal como está en la app. */
+    @Test
+    fun `la app usa las mismas guardas que estas pruebas`() {
+        fun fuente(ruta: String) = File("src/main/java/com/avoqado/pos/$ruta").readText()
+        val grafo = fuente("navigation/AvoqadoNavGraph.kt")
+        assertTrue("bandejaSolicitada && rutaConocida && pestanaDeLaRuta != MainTab.MORE) navigateToTab(MainTab.MORE, aSuRaiz = true)" in grafo)
+        assertTrue("navController.irAPestana(tab.route, aSuRaiz)" in grafo)
+        assertTrue("salesNotices.opensPendingSales && !isPaying" in grafo)
+        // Otra ventana de cobro encima apagaría la señal al cerrarse, con el cobro de la mesa todavía a la vista.
+        assertTrue("cuentaConSaldoDeArranque != null || isPaying)" in grafo)
+        // Desde que toca «Pagar» hasta que cierra el último aviso del cobro.
+        assertTrue("if (preparandoPago || showPayment || showSplitImporte || previousChargeNotice != null) DisposableEffect(Unit) {"
+            in fuente("tables/presentation/TableOrderScreen.kt"))
     }
 }
