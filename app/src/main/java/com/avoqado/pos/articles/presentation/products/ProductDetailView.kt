@@ -79,6 +79,13 @@ internal fun avisoDeImporte(campo: String, texto: String, ejemplo: String = "125
     }
 }
 
+/**
+ * El precio de un producto siempre se pide. Vacío, al crear quedaba en $0 (hz:00e03653:D5) y al editar conservaba el viejo y decía
+ * «¡Producto actualizado!» (hz:00e03653:D1). Un 0 escrito sí pasa.
+ */
+internal fun avisoDePrecio(precio: String): String? =
+    if (precio.isBlank()) "Escribe el precio del producto." else avisoDeImporte("precio", precio)
+
 // MARK: - ProductDetailView
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -137,9 +144,7 @@ fun ProductDetailView(
         val handle: (Boolean) -> Unit = { ok ->
             if (ok) onDismiss() else saveError = viewModel.errorMessage.value ?: "No se pudo guardar. Intenta de nuevo."
         }
-        // hz:00e03653:D1: al editar, sin precio no se mandaba nada: conservaba el viejo y decía «¡Producto actualizado!».
-        val avisoDePrecio = if (product != null && price.isBlank()) "Escribe el precio del producto." else avisoDeImporte("precio", price)
-        (avisoDePrecio ?: avisoDeImporte("costo", cost))?.let {
+        (avisoDePrecio(price) ?: avisoDeImporte("costo", cost))?.let {
             saveError = it
             return
         }
