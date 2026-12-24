@@ -111,10 +111,10 @@ fun ModifierDetailSheet(
         onDismiss = onDismiss,
         primaryActionText = "Guardar",
         onPrimaryAction = {
-            // hz:00e03653:D1: «12,50» se guardaba como 0 (el extra salía gratis). Vacío sí es gratis. La cantidad sólo cuenta si se ve.
             val insumo = insumoAlGuardar(trackInventory, selectedMaterial?.id, modifier.rawMaterialId, cambioElInsumo)
             val tocaInventario = cambioElInsumo || trackInventory != (modifier.rawMaterialId != null) ||
                 (trackInventory && (inventoryMode != modoGuardado || quantityPerUnit != cantidadGuardada || unidad != unidadGuardada))
+            // hz:00e03653:D1: «12,50» se guardaba como 0 (el extra salía gratis). Vacío sí es gratis. La cantidad sólo cuenta si se ve.
             val aviso = avisoDeImporte("precio", price)
                 ?: avisoDeImporte("valor de «Cantidad por uso»", quantityPerUnit, ejemplo = "1.5")
                     .takeIf { trackInventory && selectedMaterial != null }
@@ -491,9 +491,11 @@ private fun UnitDropdownSelector(
     }
 }
 
-/** Las unidades que el SERVIDOR acepta al guardar un extra (`CreateModifierSchema`); con otra contesta 400. */
 private val PESO = listOf("KILOGRAM", "GRAM", "OUNCE", "POUND")
 private val VOLUMEN = listOf("LITER", "MILLILITER", "CUP", "TABLESPOON", "TEASPOON")
+private val POR_PIEZA = listOf("PIECE", "DOZEN", "BOX", "CASE", "BAG", "BOTTLE", "CAN", "JAR")
+
+/** Las que el SERVIDOR acepta al guardar un extra (`CreateModifierSchema`); con otra contesta 400. */
 private val UNIDADES_QUE_ACEPTA_UN_EXTRA = PESO + VOLUMEN + "UNIT"
 
 /**
@@ -504,7 +506,7 @@ private fun unidadesPara(delInsumo: String?): List<String> = when (delInsumo) {
     null -> UNIDADES_QUE_ACEPTA_UN_EXTRA
     in PESO, "MILLIGRAM", "TON" -> listOf(delInsumo) + PESO
     in VOLUMEN, "FLUID_OUNCE", "PINT", "QUART", "GALLON" -> listOf(delInsumo) + VOLUMEN
-    "DOZEN" -> listOf(delInsumo, "UNIT")
+    in POR_PIEZA -> listOf(delInsumo, "UNIT")
     else -> listOf(delInsumo)
 }.distinct()
 

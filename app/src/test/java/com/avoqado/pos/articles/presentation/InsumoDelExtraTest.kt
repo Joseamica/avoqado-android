@@ -414,4 +414,13 @@ class InsumoDelExtraTest {
         rule.onNodeWithText("Toca en la lista el insumo que buscaste. Si el extra no lleva, apaga «Rastrear inventario».").assertIsDisplayed()
         assertTrue(guardados.isEmpty())
     }
+
+    /** El panel no puede guardar «Pieza» ni «Botella» en un extra: les pone «Unidad», y el SERVIDOR sí las convierte. */
+    @Test fun `un insumo por botella que el panel ligo en Unidad se puede cambiar`() {
+        abrir(ligado(cantidad = "\"1\"", unidad = "\"UNIT\"", unidadDelInsumo = "BOTTLE"))
+        campo("1.0").performTextReplacement("2")
+        val guardado = guarda()
+        assertEquals(2.0, guardado.numero("quantityPerUnit")!!, 0.0)
+        assertEquals("UNIT", guardado.texto("unit"))
+    }
 }
