@@ -21,7 +21,6 @@ import com.avoqado.pos.designsystem.components.FullscreenHeaderNav
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.components.AvoqadoSuccessToast
-import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 import com.avoqado.pos.designsystem.components.AvoqadoPillTextField
 import androidx.compose.ui.text.input.KeyboardType
 import com.avoqado.pos.customers.presentation.CreateCustomerView
@@ -176,23 +175,17 @@ fun ExchangeScreen(viewModel: ExchangeViewModel, onClose: () -> Unit,
         // «Cambiar» reusa la búsqueda y el alta de clientes de siempre; al volver, el diálogo sigue con lo capturado.
         val customers: com.avoqado.pos.customers.presentation.CustomersViewModel = androidx.hilt.navigation.compose.hiltViewModel()
         val cerrarHoja: () -> Unit = { createSearch = null; pickingCustomer = false }
-        AvoqadoModalBottomSheet(onDismissRequest = cerrarHoja,
-            // En Android 16 Material le gana al «atrás» del formulario y cerraba la hoja a medio guardar (hz:94a235df:D4).
-            alAtras = if (com.avoqado.pos.designsystem.components.LocalEsEscritorio.current) null else cerrarHoja,
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), conXPropia = true, dragHandle = null,
-            containerColor = MaterialTheme.colorScheme.surface) {
-            Box(Modifier.fillMaxSize()) {
-                val search = createSearch
-                if (search != null) CreateCustomerView(viewModel = customers,
-                    initialPhone = search.takeIf { it.any(Char::isDigit) }, initialName = search.takeUnless { it.any(Char::isDigit) },
-                    onCustomerCreated = { payments.chooseCustomer(it); createSearch = null; pickingCustomer = false },
-                    onBack = { createSearch = null }, alta = altaDelFormulario, onAlta = { altaDelFormulario = it },
-                    requirePhone = true)
-                else CustomersView(viewModel = customers,
-                    onCustomerSelected = { payments.chooseCustomer(it); pickingCustomer = false },
-                    onDismiss = { pickingCustomer = false }, onCreateCustomer = { altaDelFormulario = null; createSearch = it },
-                    crearCliente = payments.crearCliente)
-            }
+        com.avoqado.pos.customers.presentation.HojaDeClientes(onCerrar = cerrarHoja) {
+            val search = createSearch
+            if (search != null) CreateCustomerView(viewModel = customers,
+                initialPhone = search.takeIf { it.any(Char::isDigit) }, initialName = search.takeUnless { it.any(Char::isDigit) },
+                onCustomerCreated = { payments.chooseCustomer(it); createSearch = null; pickingCustomer = false },
+                onBack = { createSearch = null }, alta = altaDelFormulario, onAlta = { altaDelFormulario = it },
+                requirePhone = true)
+            else CustomersView(viewModel = customers,
+                onCustomerSelected = { payments.chooseCustomer(it); pickingCustomer = false },
+                onDismiss = { pickingCustomer = false }, onCreateCustomer = { altaDelFormulario = null; createSearch = it },
+                crearCliente = payments.crearCliente)
         }
     }
     successMessage?.let { AvoqadoSuccessToast(it, onDismiss = { successMessage = null }) }
