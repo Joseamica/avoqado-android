@@ -330,7 +330,13 @@ internal class TabletaDePrueba {
         every { impresion.getCurrentConfig() } returns PrintConfig()
         return TableOrderViewModel(repo, sesion, impresion, mockk(relaxed = true), mockk(relaxed = true), storage, cola, catalogo,
             red, mockk(relaxed = true), cocina, mockk(relaxed = true), draftStore = borradores, cobrosLocales = cobrosLocales,
-            efectivoEnColaDeCobros = colaDeCobros, avisosDeCambio = cambios, preparacion = tiempos).also { pantallas += it }
+            efectivoEnColaDeCobros = colaDeCobros, avisosDeCambio = cambios, preparacion = tiempos).also {
+            // Con `Dispatchers.IO` este disco en memoria a veces contesta antes de que la pantalla alcance a suspenderse: se salta la fila y pasa
+            // a la cuenta nueva con la relectura de la anterior sin empezar, que luego deja «cargando» prendido para siempre. En la app no
+            // pasa (`Main.immediate` la empieza en el acto); aquí la lectura se forma detrás de ella.
+            it.discoParaFusionar = hilo
+            pantallas += it
+        }
     }
 
     /** El plano de las mesas, sobre la misma sesión, cola y repositorio. */

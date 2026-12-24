@@ -115,7 +115,7 @@ private fun EnReposo(e: EstadoDeLaPaginaDelLector, paso: PasoDelLector, vm: Pagi
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(h.nombre, style = MaterialTheme.typography.bodyLarge)
-                        Secundario(RoleDisplay.label(null, h.rol).orEmpty())
+                        Secundario(RoleDisplay.label(h.rolNombre, h.rol).orEmpty())
                     }
                     TextButton(onClick = { vm.pedirQuitar(h) }, enabled = !e.ocupado) { Text(T.QUITAR) }
                 }
@@ -172,7 +172,7 @@ private fun EligiendoPersona(e: EstadoDeLaPaginaDelLector, paso: PasoDelLector.E
         items(paso.personas, key = { it.staffVenueId }) { p ->
             Column(Modifier.fillMaxWidth().clickable(enabled = !e.ocupado) { vm.elegir(p) }.padding(vertical = AvoqadoTheme.spacing.sm)) {
                 Text(p.nombre, style = MaterialTheme.typography.bodyLarge)
-                Secundario(T.detalle(RoleDisplay.label(null, p.rol).orEmpty(), p.tieneHuella, esTu = p.staffVenueId == paso.tu))
+                Secundario(T.detalle(RoleDisplay.label(p.rolNombre, p.rol).orEmpty(), p.tieneHuella, esTu = p.staffVenueId == paso.tu))
             }
         }
         if (paso.hayMas) item { TextButton(onClick = vm::verMas, enabled = !e.ocupado) { Text(T.VER_MAS) } }

@@ -22,6 +22,7 @@ import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.customers.data.CustomersRepository
 import com.avoqado.pos.customers.data.model.Customer
 import com.avoqado.pos.customers.data.model.DescuentoDelCliente
+import com.avoqado.pos.customers.presentation.CustomersViewModel
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.pos.data.ClassCheckoutSeed
 import com.avoqado.pos.pos.data.StaffRepository
@@ -107,9 +108,10 @@ class PaqueteAlInscribirTest {
                 every { it.isFullyConnected } returns true
             },
         )
+        val buscador = CustomersViewModel(mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true))
         compose.setContent {
             atras = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
-            AvoqadoTheme { ClassSessionDetailScreen({}, {}, onChargeSeeded = if (cobra) ({ idasACobrar++; pestanasTrabadasAlIrACobrar = PantallaDelPos.guardandoAlta.value }) else null, viewModel = vm) }
+            AvoqadoTheme { ClassSessionDetailScreen({}, {}, onChargeSeeded = if (cobra) ({ idasACobrar++; pestanasTrabadasAlIrACobrar = PantallaDelPos.guardandoAlta.value }) else null, viewModel = vm, buscador = buscador) }
         }
         compose.onNodeWithText("Asistentes (0/10)").tocar()
         abrirHoja()
@@ -117,7 +119,11 @@ class PaqueteAlInscribirTest {
 
     @After fun soltar() { PantallaDelPos.guardandoAlta.value = false }
 
-    private fun abrirHoja() = compose.onNodeWithText("Agregar asistente").tocar()
+    private fun abrirHoja() {
+        compose.onNodeWithText("Agregar asistente").tocar()
+        compose.mainClock.advanceTimeBy(600) // el primer medio segundo no elige a nadie (hz:99e19f75:D12)
+        compose.waitForIdle()
+    }
     private fun soloInscribir() = compose.onNodeWithContentDescription("Solo inscribir").tocar()
     private fun inscribirYCobrar() = compose.onNodeWithContentDescription("Inscribir y cobrar").tocar()
     private fun seLee(texto: String) = compose.onNodeWithText(texto).assertExists()

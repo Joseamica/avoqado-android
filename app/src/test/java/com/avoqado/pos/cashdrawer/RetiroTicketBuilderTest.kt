@@ -65,6 +65,13 @@ class RetiroTicketBuilderTest {
     }
 
     @Test
+    fun `el puesto sale como lo llama el negocio`() {
+        assertTrue(papel(base.copy(nombreDelPuesto = "Recepcionista")).contains("Ana (Recepcionista)"))
+        assertTrue("SERVIDOR viejo o papel guardado antes", papel(base.copy(nombreDelPuesto = null)).contains("Ana (Cajero)"))
+        assertTrue(papel(base.copy(nombreDelPuesto = " ")).contains("Ana (Cajero)"))
+    }
+
+    @Test
     fun `acentos y enie en windows 1252`() {
         val t = papel(base.copy(venueName = "Café Ñandú", concepto = "Depósito"))
         assertTrue(t.contains("Café Ñandú"))

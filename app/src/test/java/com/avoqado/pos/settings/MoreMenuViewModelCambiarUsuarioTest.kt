@@ -299,6 +299,31 @@ class MoreMenuViewModelCambiarUsuarioTest {
         }
     }
 
+    /** hz:2d212ea6:D3: «Más» dice el puesto como lo llama el negocio, también si quien entra tiene la misma clave en otra sucursal. */
+    @Test
+    fun `D3 el puesto de Mas es el del negocio y cambia con la persona y la sucursal`() = runTest {
+        Q16PrecioCapturadoTest.Fixture().use { f ->
+            cobrosSinNada(f)
+            every { storage.userRole } returns "CASHIER"
+            every { storage.nombreDelPuesto } returns "Recepcionista"
+            val vm = construir(cola(), f.service)
+            assertEquals("Recepcionista", vm.roleLabel.value)
+
+            coEvery { auth.switchVenue(any()) } answers { every { storage.nombreDelPuesto } returns "Taquillero"; true }
+            vm.switchVenue(StoredVenue(id = "otra-sucursal", name = "Sucursal Centro", role = "CASHIER"))
+            assertEquals("Taquillero", vm.roleLabel.value)
+
+            // Un SERVIDOR viejo no manda el nombre: la lista de siempre.
+            coEvery { auth.switchUser("1234") } answers {
+                every { storage.userRole } returns "WAITER"
+                every { storage.nombreDelPuesto } returns null
+                SwitchUserResult.Success("mesero-b", "B", "WAITER")
+            }
+            vm.switchUser("1234")
+            assertEquals("Mesero", vm.roleLabel.value)
+        }
+    }
+
     /** Sin nada rechazado, el texto de siempre. */
     @Test
     fun `cambiar de sucursal con solo una ronda sin enviar conserva su aviso`() = runTest {
