@@ -5053,7 +5053,7 @@ class PagoMixtoViewModelTest {
 
             val loQueFalta = modelo()
             abrir(loQueFalta, semilla = 20_000, detalle = cuenta(total = 30_000 + propinaPagada, pagado = 10_000 + propinaPagada, falta = 20_000,
-                propina = propinaPagada, pagos = listOf(abono("p-regalo", 10_000 + propinaPagada))), prepararMedios = true)
+                propina = propinaPagada, pagos = listOf(abono("p-regalo", 10_000).copy(tipAmount = propinaPagada / 100.0))), prepararMedios = true)
             runCurrent()
             assertEquals("ya pagada=$propinaPagada", queda, loQueFalta.propinaPendiente())
             assertEquals(PaymentFlowState.SelectingPaymentMethod(20_000 + queda), loQueFalta.state.value)
