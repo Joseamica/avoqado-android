@@ -268,6 +268,7 @@ class MesaDelServidorSinRedTest {
         assertEquals(TableSession.Mode.PAYING, pagando.mode)
         assertEquals(4500, pagando.totalCents)
         assertTrue("el efectivo irá por la cola de mesas con su orderId (B1)", pagando.cobroSinRed)
+        assertFalse("no trae una separación: su cobro es el de siempre", pagando.cobroPorSeparacion)
 
         cobrado(4500) // el flujo de pago lo guarda en la cola ANTES de «Cobrado» (B0/B1)
         subject = reiniciar(subject)

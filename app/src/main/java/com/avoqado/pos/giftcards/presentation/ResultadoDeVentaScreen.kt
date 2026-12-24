@@ -77,7 +77,7 @@ fun ResultadoDeVentaScreen(llave: String?, orderId: String, onSalir: () -> Unit,
                     else->viewModel.cambiarDestino(id,canal,telefono,correo)
                 }}})
         }) {
-            Column(Modifier.verticalScroll(rememberScrollState()).imePadding(),verticalArrangement=Arrangement.spacedBy(AvoqadoTheme.spacing.md)) {
+            Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(AvoqadoTheme.spacing.md)) {
                 if (!conectado || !servidor) Text(TextosDeTarjetas.SIN_RED) else aviso?.let {Text(it)}
                 if(ocupado) AvoqadoBrandLoader()
                 if(accion=="SHOW_QR" && qr!=null) {

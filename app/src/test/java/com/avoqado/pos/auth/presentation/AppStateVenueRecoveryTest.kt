@@ -373,6 +373,128 @@ class AppStateVenueRecoveryTest {
         assertEquals(1, guardadas.size)
     }
 
+    // ── hz:d4b40380:D1: con tu PROPIO PIN la pantalla también se rehace si cambiaron tus permisos, el plan o las reservas, y ahí la venta
+    //    a medias se borraba sin aviso y sin copia. Se guarda siempre que la pantalla se rehace en la misma sucursal. ──
+
+    @Test
+    fun `P1 la venta se guarda antes de soltar la mesa que se estaba cobrando`() = runTest {
+        var persona = "ana"
+        val pasos = mutableListOf<String>()
+        val appState = createAppState(
+            true, {}, {}, {}, onOutboxStart = {}, onTableStart = { pasos += "mesas al día" },
+            configurarSesion = { every { userId } answers { persona } },
+        )
+        advanceUntilIdle()
+        appState.anotarCarritoDeCobrar(Any(), guardar = { pasos += "venta guardada"; null })
+        pasos.clear()
+
+        persona = "luis"
+        appState.refreshTabsSiCambio()
+
+        assertEquals(listOf("venta guardada", "mesas al día"), pasos)
+    }
+
+    @Test
+    fun `P1 AppState dice si hay venta en Cobrar solo mientras ese carrito es el de la pantalla`() = runTest {
+        val appState = createAppState(true, {}, {}, {}, onOutboxStart = {})
+        advanceUntilIdle()
+        assertEquals(false, appState.hayVentaEnCobrar())
+        var conVenta = true
+        appState.anotarCarritoDeCobrar("pantalla", guardar = { null }, hayVenta = { conVenta })
+        assertEquals(true, appState.hayVentaEnCobrar())
+        conVenta = false
+        assertEquals(false, appState.hayVentaEnCobrar())
+        conVenta = true
+        appState.soltarCarritoDeCobrar("pantalla")
+        assertEquals(false, appState.hayVentaEnCobrar())
+    }
+
+    @Test
+    fun `P1 con tu propio PIN y algo cambiado la venta se guarda antes de rehacer y avisa`() = runTest {
+        var permisos = listOf("orders:create")
+        var conTarjetasDeRegalo = false
+        var reservas = false
+        val guardadas = mutableListOf<String>()
+        val plan = mockk<PlanManager>(relaxed = true) { every { hasFeature(any()) } answers { conTarjetasDeRegalo && firstArg<String>() == "GIFT_CARDS" } }
+        val appState = createAppState(
+            true, {}, {}, {}, onOutboxStart = {}, planManager = plan,
+            configurarSesion = {
+                every { userId } returns "ana"
+                every { venuePermissions } answers { permisos }
+                every { reservationsEnabled } answers { reservas }
+            },
+        )
+        advanceUntilIdle()
+        fun llave() = appState.mainNavigation.value.contentKey
+        fun conSuPropioPin(que: String, cambio: () -> Unit) {
+            guardadas.clear()
+            appState.cerrarAvisoAlCambiarDePersona()
+            appState.anotarCarritoDeCobrar(Any(), guardar = { guardadas += llave(); "quedó guardada: $que" })
+            val antes = llave()
+            appState.refreshTabsSiCambio() // sin ningún cambio: la venta se queda en pantalla (hz:83064746:D6)
+            advanceUntilIdle()
+            assertEquals(antes, llave())
+            assertEquals(emptyList<String>(), guardadas)
+
+            cambio()
+            appState.refreshTabsSiCambio()
+            advanceUntilIdle()
+            org.junit.Assert.assertNotEquals("$que: se rehace", antes, llave())
+            assertEquals("$que: se guarda una vez y con su pantalla todavía viva", listOf(antes), guardadas)
+            assertEquals("quedó guardada: $que", appState.avisoAlCambiarDePersona.value)
+        }
+
+        conSuPropioPin("permisos") { permisos = listOf("orders:create", "payments:create") }
+        conSuPropioPin("plan") { conTarjetasDeRegalo = true }
+        conSuPropioPin("reservas") { reservas = true }
+    }
+
+    @Test
+    fun `P1 con la misma persona un carrito vacio no borra el aviso ni lo repite y otra sucursal ni guarda ni avisa`() = runTest {
+        var persona = "ana"
+        var sucursal = "venue-1"
+        var permisos = listOf("orders:create")
+        val appState = createAppState(
+            true, {}, {}, {}, onOutboxStart = {},
+            configurarSesion = {
+                every { userId } answers { persona }
+                every { venueId } answers { sucursal }
+                every { venuePermissions } answers { permisos }
+            },
+        )
+        advanceUntilIdle()
+        appState.anotarCarritoDeCobrar(Any(), guardar = { "la venta de Ana quedó guardada" })
+        persona = "luis"
+        appState.refreshTabsSiCambio()
+        advanceUntilIdle()
+        assertEquals("la venta de Ana quedó guardada", appState.avisoAlCambiarDePersona.value)
+
+        // El segundo refresco del candado llega con la pantalla nueva ya pintada: su carrito está vacío (guardar = null).
+        appState.anotarCarritoDeCobrar(Any(), guardar = { null })
+        appState.refreshTabs()
+        advanceUntilIdle()
+        assertEquals("Luis todavía no lo lee", "la venta de Ana quedó guardada", appState.avisoAlCambiarDePersona.value)
+        appState.anotarCarritoDeCobrar(Any(), guardar = { null })
+        permisos = listOf("orders:create", "payments:create")
+        appState.refreshTabsSiCambio()
+        advanceUntilIdle()
+        assertEquals("la venta de Ana quedó guardada", appState.avisoAlCambiarDePersona.value)
+
+        appState.cerrarAvisoAlCambiarDePersona() // «Entendido»
+        appState.anotarCarritoDeCobrar(Any(), guardar = { null })
+        appState.refreshTabs()
+        advanceUntilIdle()
+        assertEquals("no se repite", null, appState.avisoAlCambiarDePersona.value)
+
+        val guardadas = mutableListOf<String>()
+        appState.anotarCarritoDeCobrar(Any(), guardar = { guardadas += "de venue-1"; "no debe salir" })
+        sucursal = "venue-2" // Luis cambia de sucursal: la venta se termina a propósito
+        appState.refreshTabsSiCambio()
+        advanceUntilIdle()
+        assertEquals(emptyList<String>(), guardadas)
+        assertEquals(null, appState.avisoAlCambiarDePersona.value)
+    }
+
     @Test
     fun `D1 un inicio de sesion olvida el carrito y el aviso de la sesion anterior`() = runTest {
         var persona = "ana"
@@ -562,6 +684,35 @@ class AppStateVenueRecoveryTest {
         advanceUntilIdle()
 
         assertTrue("un permiso nuevo repinta la pantalla", antes != appState.mainNavigation.value.contentKey)
+    }
+
+    @Test
+    fun `P1 si los ajustes del arranque o del login rehacen la pantalla la venta empezada queda guardada y se avisa`() = runTest {
+        // hz:d4b40380:D1: es la misma persona; antes la venta de esos segundos se borraba sin aviso.
+        fun revisa(donde: String, ajustes: AjustesQueTardan, appState: AppState) {
+            val antes = appState.mainNavigation.value.contentKey
+            val guardadas = mutableListOf<String>()
+            appState.anotarCarritoDeCobrar(Any(), guardar = { guardadas += donde; "quedó guardada" })
+
+            ajustes.alContestar = { ajustes.permisos = ajustes.permisos + "inventory:read" }
+            ajustes.contesta()
+            advanceUntilIdle()
+
+            org.junit.Assert.assertNotEquals(donde, antes, appState.mainNavigation.value.contentKey)
+            assertEquals(listOf(donde), guardadas)
+            assertEquals(donde, "quedó guardada", appState.avisoAlCambiarDePersona.value)
+        }
+
+        val delLogin = AjustesQueTardan()
+        revisa("login", delLogin, recienIniciada(delLogin))
+
+        val delArranque = AjustesQueTardan()
+        val reabierta = createAppState(
+            true, {}, {}, {}, onOutboxStart = {}, tpvSettingsRepository = delArranque.repo, configurarSesion = delArranque.sesion,
+            planManager = delArranque.planManager,
+        )
+        runCurrent()
+        revisa("arranque", delArranque, reabierta)
     }
 
     @Test

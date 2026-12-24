@@ -135,7 +135,7 @@ class PlanoSinConfirmarTest {
         try {
             var sinConfirmar: Throwable? = null
             var resultado: Pair<Int, Int>? = null
-            subject.bulkCortesia(listOf(mesa1, mesa2), "cumpleaños", alNoConfirmar = { sinConfirmar = it }) { ok, fail -> resultado = ok to fail }
+            subject.bulkCortesia(listOf(mesa1, mesa2), "cumpleaños", alNoConfirmar = { sinConfirmar = it }) { ok, fail, _ -> resultado = ok to fail }
             advanceUntilIdle()
             assertEquals(1 to 0, resultado)
             subject.avisoDeLote("1 cuenta de cortesía", resultado!!.second, 0, sinConfirmar)
@@ -152,7 +152,7 @@ class PlanoSinConfirmarTest {
         try {
             var enCola = -1
             var resultado: Pair<Int, Int>? = null
-            subject.bulkCortesia(listOf(mesa1, mesa2), "cumpleaños", alEncolar = { enCola = it }) { ok, fail -> resultado = ok to fail }
+            subject.bulkCortesia(listOf(mesa1, mesa2), "cumpleaños", alEncolar = { enCola = it }) { ok, fail, _ -> resultado = ok to fail }
             advanceUntilIdle()
             assertEquals(2, enCola)
             assertEquals(0 to 0, resultado)
@@ -175,11 +175,11 @@ class PlanoSinConfirmarTest {
             var enCola = -1
             var resultado: Pair<Int, Int>? = null
             assertNull(subject.loteEnCurso.value)
-            subject.bulkCortesia(listOf(mesa1, mesa2), "cumpleaños", alEncolar = { enCola = it }) { ok, fail -> resultado = ok to fail }
+            subject.bulkCortesia(listOf(mesa1, mesa2), "cumpleaños", alEncolar = { enCola = it }) { ok, fail, _ -> resultado = ok to fail }
             runCurrent()
             assertEquals("Procesando 1 de 2…", subject.loteEnCurso.value)
-            subject.bulkCortesia(listOf(mesa1), "otra vez") { _, _ -> error("no corre un segundo lote") }
-            subject.bulkAsignar(listOf(mesa1), "s-2") { _, _ -> error("no corre un segundo lote") }
+            subject.bulkCortesia(listOf(mesa1), "otra vez") { _, _, _ -> error("no corre un segundo lote") }
+            subject.bulkAsignar(listOf(mesa1), "s-2") { _, _, _ -> error("no corre un segundo lote") }
             runCurrent()
             coVerify(exactly = 1) { repository.compWholeOrder(venue, "o1", any()) }
             coVerify(exactly = 0) { repository.assignOrder(any(), any(), any()) }
@@ -207,8 +207,8 @@ class PlanoSinConfirmarTest {
 
     @Test fun `el texto de la cortesia en lote no cuenta lo encolado como cortesia dada`() {
         assertEquals("3 cuentas de cortesía", textoDeCortesiaLote(3, 0, 0))
-        assertEquals("1 cuentas de cortesía, 1 se aplicarán al sincronizar, 1 fallaron", textoDeCortesiaLote(1, 1, 1))
-        assertEquals("0 cuentas de cortesía, 1 fallaron", textoDeCortesiaLote(0, 0, 1))
+        assertEquals("1 cuenta de cortesía, 1 se aplicará al sincronizar, 1 falló", textoDeCortesiaLote(1, 1, 1))
+        assertEquals("0 cuentas de cortesía, 1 falló", textoDeCortesiaLote(0, 0, 1))
     }
 
     @Test fun `anular en lote - un rechazo y una sin confirmar - gana el rechazo en rojo con su motivo`() = runTest {
@@ -295,7 +295,7 @@ class PlanoSinConfirmarTest {
             coEvery { repository.compWholeOrder(any(), any(), any()) } answers { Result.failure(rechazo()) }
             var cortesia: Pair<Int, Int>? = null
             var sinConfirmarCortesia: Throwable? = null
-            subject.bulkCortesia(listOf(mesa1), "x", alNoConfirmar = { sinConfirmarCortesia = it }) { ok, fail -> cortesia = ok to fail }
+            subject.bulkCortesia(listOf(mesa1), "x", alNoConfirmar = { sinConfirmarCortesia = it }) { ok, fail, _ -> cortesia = ok to fail }
             runCurrent()
             assertEquals(0 to 1, cortesia)
             subject.avisoDeLote("No se dio de cortesía", cortesia!!.second, 0, sinConfirmarCortesia)

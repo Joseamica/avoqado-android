@@ -63,7 +63,7 @@ class CounterUpsellAcceptor(
             // agotarse o desactivarse. Se agrega lo que siga siendo válido y lo
             // demás se reporta — nunca se agrega a ciegas.
             val product = catalog[card.productId]
-            if (product == null || product.isOutOfStock || product.active == false) {
+            if (product == null || product.isOutOfStock || product.active == false || !product.categoriaEncendida) {
                 unavailable += card
                 return@forEach
             }

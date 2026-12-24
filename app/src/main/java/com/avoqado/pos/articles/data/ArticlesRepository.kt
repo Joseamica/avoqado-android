@@ -578,27 +578,31 @@ class ArticlesRepository @Inject constructor(
         }
     }
 
+    /**
+     * hz:d5513640:D1: con `explain`, el SERVIDOR la rechaza con su porqué si todavía tiene productos, también los pausados, que esta lista no trae. Sin
+     * él (apps viejas) sólo la apaga, y sus productos dejaban de venderse en la caja sin que nadie lo pidiera.
+     */
     suspend fun deleteCategory(categoryId: String): Boolean {
         val url = baseUrl() ?: return false
         return try {
             val request = Request.Builder()
-                .url("$url/categories/$categoryId")
+                .url("$url/categories/$categoryId?explain=true")
                 .delete()
                 .build()
 
-            val (code, _) = executeRequest(request)
+            val (code, responseBody) = executeRequest(request)
             if (code in 200..299) {
                 Log.d(TAG, "✅ Category $categoryId deleted")
                 fetchCategories()
                 true
             } else {
                 Log.e(TAG, "❌ deleteCategory error: HTTP $code")
-                _errorMessage.value = "Error al eliminar categoría"
+                _errorMessage.value = ServerErrorText.fromResponseBody(responseBody, "Error al eliminar categoría")
                 false
             }
         } catch (e: Exception) {
             Log.e(TAG, "❌ deleteCategory exception: ${e.message}", e)
-            _errorMessage.value = "Error al eliminar categoría"
+            _errorMessage.value = motivoDelFallo(e, "Error al eliminar categoría")
             false
         }
     }
@@ -1463,7 +1467,7 @@ private data class InsumosDelNegocio(val rawMaterials: List<RawMaterial>)
 /** El producto del catálogo guardado, en la forma de Artículos (sólo lectura, IVA por producto plan 7). */
 internal fun Product.aArticuloDeLectura() = ArticleProduct(
     id = id, name = name, description = description, type = type, sku = sku, gtin = gtin, price = priceValue,
-    priceType = priceType, active = active, trackInventory = trackInventory, inventoryMethod = inventoryMethod, unit = unit,
+    active = active, trackInventory = trackInventory, inventoryMethod = inventoryMethod, unit = unit,
     categoryId = categoryId, category = category?.let { ArticleCategory(id = it.id, name = it.name, color = it.color) },
     durationMinutes = duration, ivaTratamiento = ivaTratamiento,
     desdeCatalogoGuardado = true, // r2 R2-14: la ficha que se abra de aquí es de sólo lectura

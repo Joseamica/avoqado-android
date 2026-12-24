@@ -10,13 +10,16 @@ import com.avoqado.pos.core.domain.printing.ComandaDispatcher
 import com.avoqado.pos.payment.data.CashPaymentRepository
 import com.avoqado.pos.payment.data.EfectivoDelPedido
 import com.avoqado.pos.payment.data.model.ColaDelCobro
+import com.avoqado.pos.payment.data.model.PaymentFlowState
 import com.avoqado.pos.payment.presentation.PaymentCompletion
+import com.avoqado.pos.pos.data.model.CartItem
+import com.avoqado.pos.pos.data.model.CartItemType
+import com.avoqado.pos.pos.presentation.cart.CartState
 import com.avoqado.pos.sync.presentation.QuarantineViewModel
-import com.avoqado.pos.tables.data.ApiFuenteDeVersiones
 import com.avoqado.pos.tables.data.Aplicado
 import com.avoqado.pos.tables.data.CuentaDeOrigen
 import com.avoqado.pos.tables.data.CuentaSeparada
-import com.avoqado.pos.tables.data.FloorPlanRepository
+import com.avoqado.pos.tables.data.DiningTable
 import com.avoqado.pos.tables.data.OpenCheckSummary
 import com.avoqado.pos.tables.data.OrderDetail
 import com.avoqado.pos.tables.data.OrderDetailItem
@@ -28,9 +31,11 @@ import com.avoqado.pos.tables.data.SimpleSuccessResponse
 import com.avoqado.pos.tables.data.TableOrder
 import com.avoqado.pos.tables.data.TableOrderItem
 import com.avoqado.pos.tables.data.TableSession
-import com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR
+import com.avoqado.pos.tables.data.TablesCapabilities
+import com.avoqado.pos.tables.data.TablesResponse
 import com.avoqado.pos.tables.domain.soloLaCuenta
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
@@ -152,6 +157,65 @@ class SaldoDeCuentaSeparadaTest : ConTabletaDePrueba() {
         val otraVez = tablet.pantalla()
         otraVez.loadCheck()
         dice(otraVez, "Ya pagada")
+    }
+
+    // H71: la original abre el cobro de la cuenta nueva («Pago exitoso» y la mesa se suelta), también para lo que falte tras un abono.
+    @Test fun `la original se cobra en la misma pantalla que la nueva mientras su separación no sube`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        fun abre() = tablet.sesion.current()!!.let { listOf(it.totalCents, it.cobroSinRed, it.cobroPorSeparacion) }
+        separada(pantalla, "i3")
+        abonar(pantalla, 5840)
+        assertTrue(pantalla.blockedNotice.value, abreElCobro(pantalla))
+        assertEquals(listOf(10000, true, true), abre())
+        pantalla.cerrarCobroDeMesa()
+        esperarHasta("cerrar el cobro") { !pantalla.isLoadingCheck.value }
+
+        tablet.cuentas["o1"] = mesa4(TACOS, REFRESCO, total = 158.4, version = 4).copy(paymentStatus = "PARTIAL", preBillBalance = PreBillBalance(15840, 5840, 10000))
+        tablet.plano = planoConMesa4(OpenCheckSummary("o1", total = 158.4, saldo = SaldoDeLaCuenta(158.4, 58.4, 100.0)), OpenCheckSummary("o2", total = 89.1))
+        sube(pantalla, "SPLIT_ORDER ACKED", "PAY_CASH ACKED") { tipo, payload -> if (tipo == "SPLIT_ORDER") separacionSubida(payload) else SyncAck("", "ACKED") }
+        assertTrue(pantalla.blockedNotice.value, abreElCobro(pantalla))
+        assertEquals("ya subió: la pantalla de siempre", listOf(10000, false, false), abre())
+    }
+
+    /** Lo que conecta `TableOrderScreen`: «Pagar», todo en efectivo, «Pago exitoso» y la mesa se suelta. */
+    private fun TestScope.pagarYSoltar(pantalla: TableOrderViewModel, plano: TablesViewModel, cents: Int) {
+        assertTrue(pantalla.blockedNotice.value, abreElCobro(pantalla))
+        val cuenta = CartItem(type = CartItemType.CustomAmount, name = "Cuenta Mesa 4", unitPrice = tablet.sesion.current()!!.totalCents)
+        val cobro = tablet.cobro()
+        cobro.setSplitConfig("FULLPAYMENT")
+        cobro.startPaymentFlow(CartState(items = listOf(cuenta)), apertura = "cobro de $cents", habilitarPagoMixtoDeMesa = true, prepararMediosDeMesa = true)
+        esperarHasta("elegir cómo paga") { cobro.state.value == PaymentFlowState.SelectingPaymentMethod(cents) }
+        cobro.confirmCashPreset(cents)
+        esperarHasta("«Pago exitoso»") { cobro.state.value is PaymentFlowState.Success }
+        val pago = cobro.consumeCompletion()!!
+        assertTrue("suelta la mesa", pago.liquidaLaMesa())
+        plano.finishTableAfterPayment(cobroEnCola = pago.parteEnCola != null)
+        esperarHasta("soltar la mesa") { tablet.sesion.current() == null }
+        pantalla.viewModelScope.cancel() // la app sale de la cuenta al plano
+    }
+
+    @Test fun `de «Pagar» a soltar la mesa, la original pagada sin internet deja a la que todavía debe`() = runTest {
+        coEvery { tablet.api.clearTable(SUCURSAL, "m4") } answers { tablet.enLinea { SimpleSuccessResponse(true) } }
+        coEvery { tablet.api.getTables(SUCURSAL) } answers {
+            tablet.enLinea { TablesResponse(data = tablet.plano, capabilities = TablesCapabilities(openTableNewVisit = true)) }
+        }
+        val pantalla = mesa4EnPantalla()
+        val k = separada(pantalla, "i3")
+        val plano = tablet.planoDeMesas()
+        fun mesa() = tablet.repo.tables.value.single { it.id == "m4" }
+        pagarYSoltar(pantalla, plano, 15840)
+        assertEquals(listOf(k), cuentas().map { it.id })
+        assertTrue("la otra todavía debe", mesa().isOccupied)
+
+        plano.startOrderingCheck(mesa(), cuentas().single()) {}
+        val otra = tablet.pantalla()
+        otra.loadCheck()
+        dice(otra, "Pagar $89.10")
+        pagarYSoltar(otra, plano, 8910)
+        assertTrue("ya nadie debe", mesa().isAvailable)
+        assertEquals(listOf("SPLIT_ORDER", "PAY_CASH", "CLEAR_TABLE", "PAY_CASH", "CLEAR_TABLE").map { "$it PENDING" }, tablet.enLaCola())
+        val cobros = tablet.disco.filas.filter { it.type == "PAY_CASH" }
+        assertEquals(listOf("15840", "8910"), cobros.map { json(it.payloadJson).getValue("amountCents").jsonPrimitive.content })
     }
 
     @Test fun `una mesa abierta sin internet se separa y cada cuenta se cobra por lo suyo`() = runTest {
@@ -839,19 +903,19 @@ class SaldoDeCuentaSeparadaTest : ConTabletaDePrueba() {
     }
 
     /** Directa, el SERVIDOR la cancelaba y el efectivo llegaba después a una cuenta que ya no existe. */
-    @Test fun `cancelar la cuenta nueva leída con su folio sale detrás de su efectivo`() = runTest {
+    @Test fun `la cuenta nueva leída con su folio no se cancela con su efectivo por subir, guardado con la llave de aquí`() = runTest {
         val (pantalla, _) = leidaConSuFolio({ it }, cobradaAqui = true)
-        assertEquals(true to SE_APLICARA_AL_SINCRONIZAR, cancelarCuenta(pantalla))
-        assertEquals(listOf("SPLIT_ORDER PENDING", "PAY_CASH PENDING", "CANCEL_ORDER PENDING"), tablet.enLaCola())
-        assertEquals("o2", tablet.payload("CANCEL_ORDER").getValue("orderId").jsonPrimitive.content)
+        assertEquals(false to yaTienePagos, cancelarCuenta(pantalla))
+        assertEquals(listOf("SPLIT_ORDER PENDING", "PAY_CASH PENDING"), tablet.enLaCola())
     }
 
-    @Test fun `tras reiniciar la app, también`() = runTest {
+    @Test fun `si aun así se pide, sale detrás de su efectivo, también tras reiniciar la app`() = runTest {
         leidaConSuFolio({ it }, cobradaAqui = true)
         tablet.encender()
         tablet.repo.hydrate(SUCURSAL)
         assertEquals(Aplicado.AL_SINCRONIZAR, tablet.repo.cancelOrder(SUCURSAL, "o2", "Error").getOrThrow())
-        assertEquals("CANCEL_ORDER PENDING", tablet.enLaCola().last())
+        assertEquals(listOf("SPLIT_ORDER PENDING", "PAY_CASH PENDING", "CANCEL_ORDER PENDING"), tablet.enLaCola())
+        assertEquals("o2", tablet.payload("CANCEL_ORDER").getValue("orderId").jsonPrimitive.content)
     }
 
     /** Ese dinero ya está en la caja y su fila se queda horas esperando a un gerente: la cuenta no se cancela por debajo. */
@@ -931,14 +995,22 @@ class SaldoDeCuentaSeparadaTest : ConTabletaDePrueba() {
         cancelarDice(mesa4EnPantalla(sinRed = false), yaTienePagos)
     }
 
+    @Test fun `el efectivo que entró a la cola con el botón ya pintado también frena la cancelación`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        cancelarDice(pantalla, null)
+        tablet.encolar("PAY_CASH", """{"orderId":"o1","amountCents":12375,"tipCents":0,"method":"CASH"}""")
+        assertNull("el botón sigue prendido", pantalla.motivoParaNoCancelar)
+        assertEquals(false to yaTienePagos, cancelarCuenta(pantalla))
+        assertEquals(listOf("PAY_CASH PENDING"), tablet.enLaCola())
+        assertEquals("la cuenta sigue a la vista", "o1", tablet.sesion.current()?.orderId)
+    }
+
     // H59: el mismo motivo desde la hoja de la mesa y en «Cancelar» varias, también con la app recién abierta.
     @Test fun `desde el plano no se cancela la que tiene efectivo por subir, y las demás sí`() = runTest {
         leidaConSuFolio({ it }, cobradaAqui = true)
         tablet.encender()
         tablet.repo.hydrate(SUCURSAL)
-        val plano = TablesViewModel(tablet.repo, mockk(relaxed = true), tablet.sesion, mockk(relaxed = true), tablet.storage, tablet.cola,
-            mockk(relaxed = true), FloorPlanRepository(mockk(relaxed = true), mockk(relaxed = true)), mockk(relaxed = true),
-            mockk<ApiFuenteDeVersiones>(relaxed = true), mockk(relaxed = true), draftStore = tablet.borradores)
+        val plano = tablet.planoDeMesas()
         try {
             fun hoja(id: String) = tablet.repo.tables.value.single().let { m -> m.soloLaCuenta(m.openOrders.single { it.id == id }) }
             plano.anularCuenta(hoja("o2"), "Error")
@@ -965,6 +1037,70 @@ class SaldoDeCuentaSeparadaTest : ConTabletaDePrueba() {
 
     @Test fun `en la tableta y en el teléfono, el botón recibe ese motivo`() =
         assertEquals(2, laPantalla.split("motivoParaNoCancelar = viewModel.motivoParaNoCancelar").size - 1)
+
+    // H73: la que RECIBE tiene efectivo por subir. Se juntaba: «Ya pagada» volvía a «Pagar» y la unión subía para que el SERVIDOR la rechazara.
+    private val esperaElPago = "Esperando que suba el pago anterior"
+    /** La «Mesa 4» y, en la 5, la cuenta «o9» que se le quiere juntar. */
+    private fun conOtraMesa() {
+        tablet.plano = planoConMesa4() + DiningTable("m5", "5", status = "OCCUPIED", openOrders = listOf(OpenCheckSummary("o9", "1009", total = 50.0)))
+    }
+    private fun TestScope.juntarLaDeLaMesa5(pantalla: TableOrderViewModel): Pair<Boolean, String> {
+        var dijo: Pair<Boolean, String>? = null
+        pantalla.mergeFrom("o9", "m5") { ok, msg -> dijo = ok to msg }
+        esperarHasta("contestar al juntar") { dijo != null && !pantalla.isLoadingCheck.value }
+        return dijo!!
+    }
+    private fun TestScope.fusionarSaleEnGris(pantalla: TableOrderViewModel) {
+        pantalla.loadCheck()
+        runCatching { esperarHasta("pintarse en gris") { pantalla.motivoParaNoFusionar == esperaElPago && !pantalla.isLoadingCheck.value } }
+        assertEquals(esperaElPago, pantalla.motivoParaNoFusionar)
+    }
+
+    @Test fun `a la cuenta ya pagada sin internet no se le junta otra y sigue «Ya pagada»`() = runTest {
+        conOtraMesa()
+        val pantalla = mesa4EnPantalla()
+        separada(pantalla, "i2")
+        assertNull(pantalla.motivoParaNoFusionar)
+        assertEquals(20790, cobrar(pantalla))
+        dice(pantalla, "Ya pagada")
+        val antes = tablet.enLaCola()
+        assertEquals(false to esperaElPago, juntarLaDeLaMesa5(pantalla))
+        assertEquals("ninguna unión en la cola", antes, tablet.enLaCola())
+        dice(pantalla, "Ya pagada")
+        fusionarSaleEnGris(pantalla)
+    }
+
+    @Test fun `con el efectivo de ésta en la cola de cobros tampoco se le junta otra`() = runTest {
+        tablet.colaDeCobros = mockk<CashPaymentRepository>(relaxed = true).also {
+            coEvery { it.efectivoDelPedido(any()) } answers { if (firstArg<String>() == "o1") EfectivoDelPedido.EN_COLA else EfectivoDelPedido.NINGUNO }
+            coEvery { it.cobrosDelPedido(any(), any()) } returns emptyList()
+        }
+        conOtraMesa()
+        val pantalla = mesa4EnPantalla(sinRed = false)
+        assertEquals(false to esperaElPago, juntarLaDeLaMesa5(pantalla))
+        coVerify(exactly = 0) { tablet.api.mergeOrders(any(), any(), any()) }
+        fusionarSaleEnGris(pantalla)
+    }
+
+    @Test fun `el efectivo de la que se junta en la cola de mesas no cambia nada, sale detrás de él`() = runTest {
+        conOtraMesa()
+        val pantalla = mesa4EnPantalla()
+        tablet.encolar("PAY_CASH", """{"orderId":"o9","amountCents":5000,"tipCents":0,"method":"CASH"}""")
+        assertEquals(true to "Se aplicará al sincronizar", juntarLaDeLaMesa5(pantalla))
+        assertEquals(listOf("PAY_CASH PENDING", "MERGE_ORDERS PENDING"), tablet.enLaCola())
+        assertNull(pantalla.motivoParaNoFusionar)
+    }
+
+    @Test fun `sólo el efectivo que va a subir frena juntar otra`() {
+        fun conFila(tipo: String, estado: String) = motivoParaNoRecibirOtra(EnLasColas(listOf(FilaDeLaOrden("f", tipo, estado, 6435))))
+        assertEquals(esperaElPago, conFila("PAY_CASH", STATUS_PENDING))
+        assertNull(conFila("ADD_ITEMS", STATUS_PENDING))
+        assertNull(conFila("PAY_CASH", STATUS_REJECTED))
+        assertNull("sin poder leer la cola, como siempre", motivoParaNoRecibirOtra(null))
+    }
+
+    @Test fun `en la tableta y en el teléfono, «Fusionar cuentas» recibe su motivo`() =
+        assertEquals(2, laPantalla.split("motivoParaNoFusionar = viewModel.motivoParaNoFusionar").size - 1)
 
     @Test fun `la cuenta que separó otra tablet se cobra como cualquiera`() = runTest {
         val (pantalla, _) = leidaConSuFolio({ "la-llave-de-otra-tablet" })

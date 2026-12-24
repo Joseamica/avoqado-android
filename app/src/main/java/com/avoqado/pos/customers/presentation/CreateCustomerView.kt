@@ -3,6 +3,7 @@ package com.avoqado.pos.customers.presentation
 import android.app.Activity
 import android.content.Intent
 import android.provider.ContactsContract
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -47,6 +48,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.avoqado.pos.bloqueo.PantallaDelPos
 import com.avoqado.pos.customers.data.model.Customer
 import com.avoqado.pos.customers.domain.telefonoValido
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
@@ -117,6 +119,14 @@ fun CreateCustomerView(
     }
     // hz:a3cf9914:D28: el formulario se va (X, atrás, guardado, la hoja): suelta la autorización de su PIN y retira su teclado.
     DisposableEffect(Unit) { onDispose { viewModel.cerrarAlta() } }
+    // Mientras guarda ESTE formulario no se sale, como «Crear producto» (hz:94a235df:D4): ni con la X, ni con «atrás» (se registra
+    // después del de quien lo abre y gana), ni por las pestañas: la persona se crearía y no llegaría a la venta.
+    val guardandoEsta = isSaving && alta != null
+    BackHandler(enabled = guardandoEsta) {}
+    DisposableEffect(guardandoEsta) {
+        PantallaDelPos.guardandoAlta.value = guardandoEsta
+        onDispose { PantallaDelPos.guardandoAlta.value = false }
+    }
 
     // W-2 (A5): lo tecleado sobrevive a girar (el formulario restaurado no se ve vacío ni pierde lo escrito si el alta se rechaza).
     // Lo que se trajo de la búsqueda sólo siembra el formulario la primera vez.
@@ -229,7 +239,7 @@ fun CreateCustomerView(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                CloseButton(onClick = onBack)
+                CloseButton(onClick = onBack, enabled = !guardandoEsta)
                 Spacer(modifier = Modifier.weight(1f))
 
                 Box(

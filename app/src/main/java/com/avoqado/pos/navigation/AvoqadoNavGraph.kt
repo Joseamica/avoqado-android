@@ -227,6 +227,7 @@ fun AvoqadoNavGraph(
                         anotarCarritoDeCobrar = appState::anotarCarritoDeCobrar,
                         soltarCarritoDeCobrar = appState::soltarCarritoDeCobrar,
                         motivoParaNoCambiarUsuario = appState::motivoParaNoCambiarUsuario,
+                        hayVentaEnCobrar = appState::hayVentaEnCobrar,
                     )
                 }
             }
@@ -376,7 +377,8 @@ private fun MainScaffold(
     q15HistoryUnavailable:Boolean=false,
     onTabsShouldRefresh: () -> Unit = {},
     /** hz:e218a244:D1: la pestaña «Cobrar» anota su carrito para que se guarde si entra otra persona; al desmontarse lo suelta. */
-    anotarCarritoDeCobrar: (Any, () -> String?, () -> String?) -> Unit = { _, _, _ -> },
+    anotarCarritoDeCobrar: (Any, () -> String?, () -> String?, () -> Boolean) -> Unit = { _, _, _, _ -> },
+    hayVentaEnCobrar: () -> Boolean, // sin valor por defecto a propósito: olvidarlo borraría la venta (hz:d4b40380:D1)
     soltarCarritoDeCobrar: (Any?) -> Unit = {},
     motivoParaNoCambiarUsuario: () -> String? = { null },
 ) {
@@ -396,8 +398,8 @@ private fun MainScaffold(
     val isPaying by com.avoqado.pos.payment.domain.PaymentOverlayState.isPaying.collectAsState()
     val cobroDeCobrarAbierto by com.avoqado.pos.bloqueo.PantallaDelPos.cobroAbierto.collectAsState()
     // Session invalidation clears RoleManager's storage before AppState can
-    // remove this scaffold. Capture permissions once so tabs, start route and
-    // registered destinations cannot describe different instants mid-frame.
+    // remove this scaffold. Capture permissions once so visible tabs, start
+    // route and allowed tabs cannot describe different instants mid-frame.
     val graphSnapshot = resolveMainGraphSnapshot(
         visibleTabs = visibleTabs,
         initialTab = initialTab,
@@ -408,8 +410,11 @@ private fun MainScaffold(
         ),
     )
     val graphVisibleTabs = graphSnapshot.visibleTabs
-    val startTab = graphSnapshot.startTab
-    val registeredTabs = graphSnapshot.registeredTabs
+    val allowedTabs = graphSnapshot.allowedTabs
+    var carritoVivo by remember { mutableStateOf<com.avoqado.pos.pos.presentation.cart.CartViewModel?>(null) }
+    // hz:d4b40380:D1: los permisos y el plan llegan solos, a media venta. El permiso decide qué pestañas se ven, nunca qué rutas existen, y
+    // el inicio espera a que «Cobrar» quede sin venta: con otro número de rutas u otro inicio, Navigation vacía la pila y borra el carrito.
+    val startTab = inicioSinBorrarLaVenta(graphSnapshot.startTab, hayVentaEnCobrar)
 
     // Bloqueo de pantalla (hz:5e806e4b): reposo empieza en la raíz de cualquier pestaña que `MainTabsPolicy` muestra para este aparato.
     val enRaizDePestana = graphVisibleTabs.any { it.route == currentDestination?.route }
@@ -429,6 +434,8 @@ private fun MainScaffold(
     // Se anota al IR, no sólo al llegar: volver a una pestaña puede restaurar encima una pantalla que no es pestaña (la cita que
     // se abrió desde «Calendario») y la barra se quedaba marcando la anterior.
     fun navigateToTab(tab: MainTab) {
+        // Guardando un alta no se navega, y tampoco se anota: la barra marcaría una pestaña a la que no se fue (hz:94a235df:D4).
+        if (com.avoqado.pos.bloqueo.PantallaDelPos.guardandoAlta.value) return
         ultimaPestana = tab
         navController.irAPestana(tab.route)
     }
@@ -463,7 +470,7 @@ private fun MainScaffold(
     if (showQuarantineSheet) {
         com.avoqado.pos.sync.presentation.QuarantineSheet(
             onDismissSheet={ showQuarantineSheet=false },courtesyReviewOnline=courtesyOnline,courtesyCanPreview=salesNotices.canPreviewCourtesy,
-            onReviewCourtesy=if(salesNotices.opensPendingSales && MainTab.TRANSACTIONS in registeredTabs) ({ id:String ->
+            onReviewCourtesy=if(salesNotices.opensPendingSales && MainTab.TRANSACTIONS in allowedTabs) ({ id:String ->
                 showQuarantineSheet=false;pendingCourtesyId=id;pendingSalesRequest++;navigateToTab(MainTab.TRANSACTIONS)
             }) else null,
         )
@@ -576,7 +583,12 @@ private fun MainScaffold(
     LaunchedEffect(bandejaSolicitada, guardandoAlta) {
         if (bandejaSolicitada && pestanaDeLaRuta != MainTab.MORE) navigateToTab(MainTab.MORE)
     }
+    // Le quitaron la sección con su pestaña abierta: se sale de ella.
+    val enPestanaSinPermiso = MainTab.entries.any { it.route == currentDestination?.route && it !in allowedTabs }
+    LaunchedEffect(enPestanaSinPermiso, guardandoAlta) { if (enPestanaSinPermiso) navigateToTab(graphVisibleTabs.first()) }
     fun tocarPestana(tab: MainTab) {
+        // Antes que nada: tocar «Más» otra vez cierra lo de encima, también el formulario que está guardando (hz:94a235df:D4).
+        if (com.avoqado.pos.bloqueo.PantallaDelPos.guardandoAlta.value) return
         if (tab == MainTab.MORE && tab == pestanaMarcada) moreTabReselectionTick++
         when (PestanaDeLaBarra.alTocar(tab, pestanaMarcada, enUnaPestana = pestanaDeLaRuta != null)) {
             PestanaDeLaBarra.AlTocar.VOLVER_A_SU_RAIZ ->
@@ -592,9 +604,9 @@ private fun MainScaffold(
     val cobrandoEnCobrar = cobrandoEn(currentDestination?.route)
     // Toda pestaña se registra con ésta y no con `composable` a secas: ver `AtrasEnLasPestanas.kt`.
     fun NavGraphBuilder.pestana(tab: MainTab, contenido: @Composable () -> Unit) {
-        pestana(navController, tab.route, cobrando = { cobrandoEn(tab.route) }, contenido = contenido)
+        // «Atrás» va a la de inicio anotándola, como tocarla: si encima hay una mesa, la barra ya no se queda en «Cobrar» (hz:94a235df:D6).
+        pestana(navController, tab.route, cobrando = { cobrandoEn(tab.route) }, volver = { navigateToTab(startTab) }, contenido = contenido)
     }
-    var carritoVivo by remember { mutableStateOf<com.avoqado.pos.pos.presentation.cart.CartViewModel?>(null) }
     // hz:e218a244:D1 (Codex r2 #1): esta pantalla se va (otro modo, otra terminal, otra persona): su carrito ya no es el de «Cobrar».
     // La marca de ESTA pantalla: sobrevive al giro (el carrito también) y cambia con otro modo, terminal o persona (Codex r3 #1, r4 #1).
     // Girar la tablet recrea la Activity pero el carrito sigue vivo: ahí no se suelta (igual que CheckoutScreen).
@@ -660,7 +672,7 @@ private fun MainScaffold(
                         historyAvailable=salesSummary==null && roleManager.canResolveQuarantine,historyUnavailable=q15HistoryUnavailable,
                         actionLabel=salesBannerActionLabel,applied=salesBannerApplied) {
                         com.avoqado.pos.sync.presentation.openSalesNoticeBanner(
-                            salesNotices.opensPendingSales, MainTab.TRANSACTIONS in registeredTabs, payLaterReviewCount,
+                            salesNotices.opensPendingSales, MainTab.TRANSACTIONS in allowedTabs, payLaterReviewCount,
                             onPendingSales={ pendingCourtesyId=null;pendingSalesRequest++;navigateToTab(MainTab.TRANSACTIONS) },
                             onQuarantine={ showQuarantineSheet=true },
                         )
@@ -690,55 +702,49 @@ private fun MainScaffold(
                 startDestination = startTab.route,
                 modifier = Modifier.padding(innerPadding),
             ) {
-                if (MainTab.CHECKOUT in registeredTabs) {
-                    pestana(MainTab.CHECKOUT) {
-                        // hz:ddfcd1d0:D5: en una sucursal que no vende, el aviso en lugar de la caja (también sin red: dato guardado).
-                        val sinVentas = almacenDeTarjetas.avisoSinVentas
-                        if (!sinVentas.isNullOrBlank()) return@pestana SucursalSinVentas(sinVentas)
-                        val carrito: com.avoqado.pos.pos.presentation.cart.CartViewModel = hiltViewModel()
-                        SideEffect { carritoVivo = carrito; anotarCarritoDeCobrar(pantallaDelCarrito, carrito::guardarAlEntrarOtraPersona, carrito::motivoParaNoCambiarDePersona) } // hz:e218a244:D1
-                        CheckoutScreen(isTablet = true, cartViewModel = carrito, roleManager = roleManager, onResultadoDeTarjetas = ::abrirResultadoDeTarjetas)
-                    }
-                    pestana(MainTab.TABLES) {
-                        val sinVentas = almacenDeTarjetas.avisoSinVentas
-                        if (!sinVentas.isNullOrBlank()) return@pestana SucursalSinVentas(sinVentas)
-                        com.avoqado.pos.tables.presentation.TablesScreen(
-                            // Same save/restore discipline the bottom bar uses —
-                            // a plain navigate() here corrupts the per-tab stacks.
-                            onGoToCheckout = { navigateToTab(MainTab.CHECKOUT) },
-                            onOpenTableOrder = { navController.navigate("table-order") },
-                            isTablet = true,
-                        )
-                    }
-                    composable("table-order") {
-                        com.avoqado.pos.tables.presentation.TableOrderScreen(
-                            isTablet = true,
-                            onExit = { navController.popBackStack() },
-                            onRevisarCobro = { showQuarantineSheet = true },
-                            onPagar = {
-                                navController.popBackStack()
-                                navigateToTab(MainTab.CHECKOUT)
-                            },
-                        )
-                    }
+                pestana(MainTab.CHECKOUT) {
+                    // hz:ddfcd1d0:D5: en una sucursal que no vende, el aviso en lugar de la caja (también sin red: dato guardado).
+                    val sinVentas = almacenDeTarjetas.avisoSinVentas
+                    if (!sinVentas.isNullOrBlank()) return@pestana SucursalSinVentas(sinVentas)
+                    val carrito: com.avoqado.pos.pos.presentation.cart.CartViewModel = hiltViewModel()
+                    SideEffect { carritoVivo = carrito; anotarCarritoDeCobrar(pantallaDelCarrito, carrito::guardarAlEntrarOtraPersona, carrito::motivoParaNoCambiarDePersona, carrito::hayVentaEnCobrar) } // hz:e218a244:D1
+                    CheckoutScreen(isTablet = true, cartViewModel = carrito, roleManager = roleManager, onResultadoDeTarjetas = ::abrirResultadoDeTarjetas)
                 }
-                if (MainTab.INVENTORY in registeredTabs) {
-                    pestana(MainTab.INVENTORY) { InventoryScreen(isTablet = true) }
+                pestana(MainTab.TABLES) {
+                    val sinVentas = almacenDeTarjetas.avisoSinVentas
+                    if (!sinVentas.isNullOrBlank()) return@pestana SucursalSinVentas(sinVentas)
+                    com.avoqado.pos.tables.presentation.TablesScreen(
+                        // Same save/restore discipline the bottom bar uses —
+                        // a plain navigate() here corrupts the per-tab stacks.
+                        onGoToCheckout = { navigateToTab(MainTab.CHECKOUT) },
+                        onOpenTableOrder = { navController.navigate("table-order") },
+                        isTablet = true,
+                    )
                 }
-                if (MainTab.TRANSACTIONS in registeredTabs) {
-                    pestana(MainTab.TRANSACTIONS) {
-                        TransactionsScreen(isTablet = true, openPendingsRequest = pendingSalesRequest, reviewCourtesyPaymentId = pendingCourtesyId, onCourtesyNavigationConsumed = { pendingCourtesyId=null }, onOpenExchange = { navController.navigate(EXCHANGE_ROUTE) { launchSingleTop = true } })
-                    }
-                    composable(EXCHANGE_ROUTE) { ExchangeDestination(navController, it) }
+                composable("table-order") {
+                    com.avoqado.pos.tables.presentation.TableOrderScreen(
+                        isTablet = true,
+                        onExit = { navController.popBackStack() },
+                        onRevisarCobro = { showQuarantineSheet = true },
+                        onPagar = {
+                            navController.popBackStack()
+                            navigateToTab(MainTab.CHECKOUT)
+                        },
+                    )
                 }
+                pestana(MainTab.INVENTORY) { InventoryScreen(isTablet = true) }
+                pestana(MainTab.TRANSACTIONS) {
+                    TransactionsScreen(isTablet = true, openPendingsRequest = pendingSalesRequest, reviewCourtesyPaymentId = pendingCourtesyId, onCourtesyNavigationConsumed = { pendingCourtesyId=null }, onOpenExchange = { navController.navigate(EXCHANGE_ROUTE) { launchSingleTop = true } })
+                }
+                composable(EXCHANGE_ROUTE) { ExchangeDestination(navController, it) }
                 pestana(MainTab.NOTIFICATIONS) {
                     NotificationsScreen(
                         // El aviso lleva a su pestaña: antes tocarlo sólo lo
                         // marcaba como leído y la acción no iba a ninguna parte.
                         onOpenTab = { tab ->
-                            // hz:a3cf9914:D28 (4c): sin la casilla de esa sección su ruta no está registrada y navegar ahí
-                            // tronaba la app; el aviso queda sólo como leído (como uno sin destino).
-                            if (tab in registeredTabs) navigateToTab(tab)
+                            // hz:a3cf9914:D28 (4c): sin la casilla de esa sección no se entra; el aviso queda sólo como leído (como
+                            // uno sin destino).
+                            if (tab in allowedTabs) navigateToTab(tab)
                         },
                         // «Ver reserva»: la misma ruta del detalle que abre el calendario.
                         onOpenReservation = { id -> navController.navigate("reservations/$id") },
@@ -912,7 +918,7 @@ private fun MainScaffold(
                     com.avoqado.pos.reservations.presentation.classsessions.ClassSessionDetailScreen(
                         onClose = { navController.popBackStack() },
                         onEdit = { navController.navigate("class-sessions/$id/edit") },
-                        onChargeSeeded = { navigateToTab(MainTab.CHECKOUT) },
+                        onChargeSeeded = if (MainTab.CHECKOUT in graphVisibleTabs) ({ navigateToTab(MainTab.CHECKOUT) }) else null,
                     )
                 }
                 composable(
@@ -996,7 +1002,7 @@ private fun MainScaffold(
                         historyAvailable=salesSummary==null && roleManager.canResolveQuarantine,historyUnavailable=q15HistoryUnavailable,
                         actionLabel=salesBannerActionLabel,applied=salesBannerApplied) {
                         com.avoqado.pos.sync.presentation.openSalesNoticeBanner(
-                            salesNotices.opensPendingSales, MainTab.TRANSACTIONS in registeredTabs, payLaterReviewCount,
+                            salesNotices.opensPendingSales, MainTab.TRANSACTIONS in allowedTabs, payLaterReviewCount,
                             onPendingSales={ pendingCourtesyId=null;pendingSalesRequest++;navigateToTab(MainTab.TRANSACTIONS) },
                             onQuarantine={ showQuarantineSheet=true },
                         )
@@ -1049,55 +1055,49 @@ private fun MainScaffold(
                 startDestination = startTab.route,
                 modifier = Modifier.padding(innerPadding),
             ) {
-                if (MainTab.CHECKOUT in registeredTabs) {
-                    pestana(MainTab.CHECKOUT) {
-                        // hz:ddfcd1d0:D5: en una sucursal que no vende, el aviso en lugar de la caja (también sin red: dato guardado).
-                        val sinVentas = almacenDeTarjetas.avisoSinVentas
-                        if (!sinVentas.isNullOrBlank()) return@pestana SucursalSinVentas(sinVentas)
-                        val carrito: com.avoqado.pos.pos.presentation.cart.CartViewModel = hiltViewModel()
-                        SideEffect { carritoVivo = carrito; anotarCarritoDeCobrar(pantallaDelCarrito, carrito::guardarAlEntrarOtraPersona, carrito::motivoParaNoCambiarDePersona) } // hz:e218a244:D1
-                        CheckoutScreen(isTablet = false, cartViewModel = carrito, roleManager = roleManager, onResultadoDeTarjetas = ::abrirResultadoDeTarjetas)
-                    }
-                    pestana(MainTab.TABLES) {
-                        val sinVentas = almacenDeTarjetas.avisoSinVentas
-                        if (!sinVentas.isNullOrBlank()) return@pestana SucursalSinVentas(sinVentas)
-                        com.avoqado.pos.tables.presentation.TablesScreen(
-                            // Same save/restore discipline the bottom bar uses —
-                            // a plain navigate() here corrupts the per-tab stacks.
-                            onGoToCheckout = { navigateToTab(MainTab.CHECKOUT) },
-                            onOpenTableOrder = { navController.navigate("table-order") },
-                            isTablet = false,
-                        )
-                    }
-                    composable("table-order") {
-                        com.avoqado.pos.tables.presentation.TableOrderScreen(
-                            isTablet = false,
-                            onExit = { navController.popBackStack() },
-                            onRevisarCobro = { showQuarantineSheet = true },
-                            onPagar = {
-                                navController.popBackStack()
-                                navigateToTab(MainTab.CHECKOUT)
-                            },
-                        )
-                    }
+                pestana(MainTab.CHECKOUT) {
+                    // hz:ddfcd1d0:D5: en una sucursal que no vende, el aviso en lugar de la caja (también sin red: dato guardado).
+                    val sinVentas = almacenDeTarjetas.avisoSinVentas
+                    if (!sinVentas.isNullOrBlank()) return@pestana SucursalSinVentas(sinVentas)
+                    val carrito: com.avoqado.pos.pos.presentation.cart.CartViewModel = hiltViewModel()
+                    SideEffect { carritoVivo = carrito; anotarCarritoDeCobrar(pantallaDelCarrito, carrito::guardarAlEntrarOtraPersona, carrito::motivoParaNoCambiarDePersona, carrito::hayVentaEnCobrar) } // hz:e218a244:D1
+                    CheckoutScreen(isTablet = false, cartViewModel = carrito, roleManager = roleManager, onResultadoDeTarjetas = ::abrirResultadoDeTarjetas)
                 }
-                if (MainTab.INVENTORY in registeredTabs) {
-                    pestana(MainTab.INVENTORY) { InventoryScreen(isTablet = false) }
+                pestana(MainTab.TABLES) {
+                    val sinVentas = almacenDeTarjetas.avisoSinVentas
+                    if (!sinVentas.isNullOrBlank()) return@pestana SucursalSinVentas(sinVentas)
+                    com.avoqado.pos.tables.presentation.TablesScreen(
+                        // Same save/restore discipline the bottom bar uses —
+                        // a plain navigate() here corrupts the per-tab stacks.
+                        onGoToCheckout = { navigateToTab(MainTab.CHECKOUT) },
+                        onOpenTableOrder = { navController.navigate("table-order") },
+                        isTablet = false,
+                    )
                 }
-                if (MainTab.TRANSACTIONS in registeredTabs) {
-                    pestana(MainTab.TRANSACTIONS) {
-                        TransactionsScreen(openPendingsRequest = pendingSalesRequest, reviewCourtesyPaymentId = pendingCourtesyId, onCourtesyNavigationConsumed = { pendingCourtesyId=null }, onOpenExchange = { navController.navigate(EXCHANGE_ROUTE) { launchSingleTop = true } })
-                    }
-                    composable(EXCHANGE_ROUTE) { ExchangeDestination(navController, it) }
+                composable("table-order") {
+                    com.avoqado.pos.tables.presentation.TableOrderScreen(
+                        isTablet = false,
+                        onExit = { navController.popBackStack() },
+                        onRevisarCobro = { showQuarantineSheet = true },
+                        onPagar = {
+                            navController.popBackStack()
+                            navigateToTab(MainTab.CHECKOUT)
+                        },
+                    )
                 }
+                pestana(MainTab.INVENTORY) { InventoryScreen(isTablet = false) }
+                pestana(MainTab.TRANSACTIONS) {
+                    TransactionsScreen(openPendingsRequest = pendingSalesRequest, reviewCourtesyPaymentId = pendingCourtesyId, onCourtesyNavigationConsumed = { pendingCourtesyId=null }, onOpenExchange = { navController.navigate(EXCHANGE_ROUTE) { launchSingleTop = true } })
+                }
+                composable(EXCHANGE_ROUTE) { ExchangeDestination(navController, it) }
                 pestana(MainTab.NOTIFICATIONS) {
                     NotificationsScreen(
                         // El aviso lleva a su pestaña: antes tocarlo sólo lo
                         // marcaba como leído y la acción no iba a ninguna parte.
                         onOpenTab = { tab ->
-                            // hz:a3cf9914:D28 (4c): sin la casilla de esa sección su ruta no está registrada y navegar ahí
-                            // tronaba la app; el aviso queda sólo como leído (como uno sin destino).
-                            if (tab in registeredTabs) navigateToTab(tab)
+                            // hz:a3cf9914:D28 (4c): sin la casilla de esa sección no se entra; el aviso queda sólo como leído (como
+                            // uno sin destino).
+                            if (tab in allowedTabs) navigateToTab(tab)
                         },
                         // «Ver reserva»: la misma ruta del detalle que abre el calendario.
                         onOpenReservation = { id -> navController.navigate("reservations/$id") },
@@ -1271,7 +1271,7 @@ private fun MainScaffold(
                     com.avoqado.pos.reservations.presentation.classsessions.ClassSessionDetailScreen(
                         onClose = { navController.popBackStack() },
                         onEdit = { navController.navigate("class-sessions/$id/edit") },
-                        onChargeSeeded = { navigateToTab(MainTab.CHECKOUT) },
+                        onChargeSeeded = if (MainTab.CHECKOUT in graphVisibleTabs) ({ navigateToTab(MainTab.CHECKOUT) }) else null,
                     )
                 }
                 composable(

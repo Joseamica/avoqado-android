@@ -2,6 +2,8 @@ package com.avoqado.pos.tables.presentation
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
 import com.avoqado.pos.core.data.local.PayloadCache
@@ -25,17 +27,24 @@ import com.avoqado.pos.core.data.sync.SyncOutbox
 import com.avoqado.pos.core.data.sync.vincularCallFixtureQ16
 import com.avoqado.pos.core.domain.printing.ComandaDispatcher
 import com.avoqado.pos.core.util.ConnectivityMonitor
+import com.avoqado.pos.customerdisplay.CustomerDisplayState
 import com.avoqado.pos.giftcards.data.CobrosLocalesDeLaCuenta
 import com.avoqado.pos.kds.data.KitchenPreparationRepository
+import com.avoqado.pos.payment.AlmacenEnMemoria
 import com.avoqado.pos.payment.data.CashPaymentRepository
+import com.avoqado.pos.payment.data.TerminalListResult
 import com.avoqado.pos.payment.domain.PreparacionDeMesa
 import com.avoqado.pos.payment.presentation.AvisosDeCambioDeMesa
+import com.avoqado.pos.payment.presentation.PaymentFlowViewModel
 import com.avoqado.pos.pos.data.ProductsRepository
+import com.avoqado.pos.printing.data.ComandasPendientesStore
 import com.avoqado.pos.printing.routing.PrintConfig
 import com.avoqado.pos.printing.routing.PrintConfigRepository
+import com.avoqado.pos.tables.data.ApiFuenteDeVersiones
 import com.avoqado.pos.tables.data.AppliedOrderDiscount
 import com.avoqado.pos.tables.data.AppliedServiceCharge
 import com.avoqado.pos.tables.data.DiningTable
+import com.avoqado.pos.tables.data.FloorPlanRepository
 import com.avoqado.pos.tables.data.OpenCheckSummary
 import com.avoqado.pos.tables.data.OrderDetail
 import com.avoqado.pos.tables.data.OrderDetailItem
@@ -48,6 +57,8 @@ import com.avoqado.pos.tables.data.TableSyncCoordinator
 import com.avoqado.pos.tables.data.TableWaiter
 import com.avoqado.pos.tables.data.TablesResponse
 import com.avoqado.pos.tables.data.coloresDeMesaEnMemoria
+import com.avoqado.pos.tpvsettings.data.TpvSettings
+import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -248,7 +259,8 @@ internal class TabletaDePrueba {
     var tiempos: KitchenPreparationRepository? = null
     private val trabajos = mutableListOf<Job>()
     private val colas = mutableListOf<SyncOutbox>()
-    private val pantallas = mutableListOf<TableOrderViewModel>()
+    private val pantallas = mutableListOf<ViewModel>()
+    private val pantallaDelCliente = lazy { CustomerDisplayState() } // vive en el hilo principal, que aquí todavía no existe
 
     lateinit var sesion: TableSession private set
     lateinit var cola: SyncOutbox private set
@@ -318,6 +330,35 @@ internal class TabletaDePrueba {
             efectivoEnColaDeCobros = colaDeCobros, avisosDeCambio = cambios, preparacion = tiempos).also { pantallas += it }
     }
 
+    /** El plano de las mesas, sobre la misma sesión, cola y repositorio. */
+    fun planoDeMesas() = TablesViewModel(repo, mockk(relaxed = true), sesion, mockk(relaxed = true), storage, cola, mockk(relaxed = true),
+        FloorPlanRepository(mockk(relaxed = true), mockk(relaxed = true)), mockk(relaxed = true), mockk<ApiFuenteDeVersiones>(relaxed = true),
+        mockk(relaxed = true), efectivoEnColaDeCobros = colaDeCobros, draftStore = borradores).also { pantallas += it }
+
+    /** El cobro que abre «Pagar», sin estrellas ni propina: la misma sesión, la misma red y la misma cola de Mesas. La de COBROS, vacía. */
+    fun cobro(): PaymentFlowViewModel {
+        val ajustes = mockk<TpvSettingsRepository> {
+            every { cashRoundingMode } returns MutableStateFlow(null)
+            every { getCurrentSettings() } returns TpvSettings(showReviewScreen = false, showTipScreen = false)
+        }
+        return PaymentFlowViewModel(
+            tableSession = sesion, syncOutbox = cola, orderRepository = mockk(relaxed = true),
+            cashPaymentRepository = CashPaymentRepository(storage, mockk(relaxed = true) { coEvery { findForVenue(any(), any()) } returns null }),
+            tenderTypeRepository = mockk(relaxed = true) { every { tenderTypes } returns MutableStateFlow(emptyList()) },
+            terminalPaymentService = mockk(relaxed = true) {
+                every { pendienteDeLaVenta(any()) } returns null
+                coEvery { fetchOnlineTerminals(any()) } returns TerminalListResult.Success(emptyList())
+            },
+            tpvSettingsRepository = ajustes, paymentSyncService = mockk(relaxed = true), cashDrawerRepository = cajon,
+            kdsRepository = mockk(relaxed = true), kdsOrderBus = mockk(relaxed = true), printerService = mockk(relaxed = true),
+            secureStorage = storage, comandaDispatcher = cocina, comandasPendientesStore = ComandasPendientesStore(AlmacenEnMemoria()),
+            replayDeComandas = mockk(relaxed = true), customerDisplay = pantallaDelCliente.value,
+            areaTicketRepository = mockk(relaxed = true) { every { session.current() } returns null },
+            cancelacionDeCobro = mockk(relaxed = true), savedStateHandle = SavedStateHandle(), connectivityMonitor = red,
+            tableServiceRepository = repo, avisosDeCambio = cambios,
+        ).also { pantallas += it }
+    }
+
     // MARK: La cola
 
     suspend fun encolar(tipo: String, payload: String, id: String = "$tipo-${disco.filas.size}", retenido: Boolean = false): String {
@@ -355,7 +396,7 @@ internal class TabletaDePrueba {
         trabajos.clear()
     }
 
-    fun apagar() { apagarProcesos(); carpeta.deleteRecursively() }
+    fun apagar() { if (pantallaDelCliente.isInitialized()) pantallaDelCliente.value.idle(); apagarProcesos(); carpeta.deleteRecursively() }
 }
 
 /**

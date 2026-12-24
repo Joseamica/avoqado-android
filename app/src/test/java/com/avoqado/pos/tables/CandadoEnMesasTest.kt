@@ -106,10 +106,10 @@ class CandadoEnMesasTest(private val action:String,private val mode:String) {
                 "floor.anularCuenta"->floor.anularCuenta(table,"reason")
                 "finishTableAfterPayment"->floor.finishTableAfterPayment()
                 "bulkAnular"->floor.bulkAnular(listOf(table),"reason"){_,_,_->}
-                "bulkCortesia"->floor.bulkCortesia(listOf(table),"reason"){_,_->}
+                "bulkCortesia"->floor.bulkCortesia(listOf(table),"reason"){_,_,_->}
                 "bulkUnir"->floor.bulkUnir(table,listOf(source)){_,_,_->}
                 "bulkMover"->floor.bulkMover(table,"target"){_,_->}
-                "bulkAsignar"->floor.bulkAsignar(listOf(table),"staff"){_,_->}
+                "bulkAsignar"->floor.bulkAsignar(listOf(table),"staff"){_,_,_->}
             }
             if(mode=="posterior") pending()
             if(mode=="cambioSucursal") venue="b"

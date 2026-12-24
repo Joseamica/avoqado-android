@@ -50,6 +50,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -86,7 +87,8 @@ import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 fun ClassSessionDetailScreen(
     onClose: () -> Unit,
     onEdit: () -> Unit,
-    onChargeSeeded: () -> Unit = {},
+    /** Lleva a «Cobrar» con la clase ya puesta. `null` = quien está en la caja no tiene esa pestaña: sólo «Solo inscribir» (hz:d4b40380:D4). */
+    onChargeSeeded: (() -> Unit)?,
     viewModel: ClassSessionDetailViewModel = hiltViewModel(),
 ) {
     val session by viewModel.session.collectAsStateWithLifecycle()
@@ -122,10 +124,11 @@ fun ClassSessionDetailScreen(
     }
 
     // Walk-in "Inscribir y cobrar": seat reserved + cart seeded → jump to register.
+    val irACobrar by rememberUpdatedState(onChargeSeeded)
     LaunchedEffect(Unit) {
         viewModel.navigateToCheckout.collect {
             showAdd = false
-            onChargeSeeded()
+            irACobrar?.invoke()
         }
     }
 
@@ -186,6 +189,7 @@ fun ClassSessionDetailScreen(
             com.avoqado.pos.designsystem.components.ImmersiveWindow()
             AddAttendeeSheet(
                 viewModel = viewModel,
+                puedeCobrar = onChargeSeeded != null,
                 onDone = { showAdd = false },
             )
         }
@@ -368,6 +372,7 @@ private fun AttendeesTab(
 @Composable
 private fun AddAttendeeSheet(
     viewModel: ClassSessionDetailViewModel,
+    puedeCobrar: Boolean,
     onDone: () -> Unit,
 ) {
     val customers by viewModel.customers.collectAsStateWithLifecycle()
@@ -438,19 +443,21 @@ private fun AddAttendeeSheet(
                             Icons.Filled.Add,
                             contentDescription = "Solo inscribir",
                             modifier = Modifier.clickable {
-                                viewModel.addCustomer(customer)
+                                viewModel.addCustomer(customer, partySize)
                                 onDone()
                             },
                         )
                         // Inscribir y cobrar (reserva + siembra carrito + va a la caja; el VM dispara la navegación)
-                        Icon(
-                            Icons.Filled.Payments,
-                            contentDescription = "Inscribir y cobrar",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.clickable {
-                                viewModel.addCustomerAndCharge(customer, partySize)
-                            },
-                        )
+                        if (puedeCobrar) {
+                            Icon(
+                                Icons.Filled.Payments,
+                                contentDescription = "Inscribir y cobrar",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.clickable {
+                                    viewModel.addCustomerAndCharge(customer, partySize)
+                                },
+                            )
+                        }
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 }
@@ -463,15 +470,17 @@ private fun AddAttendeeSheet(
                 OutlinedTextField(guestName, { guestName = it }, label = { Text("Nombre*") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                 OutlinedTextField(guestPhone, { guestPhone = it }, label = { Text("Teléfono") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                 OutlinedTextField(guestEmail, { guestEmail = it }, label = { Text("Email") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                PrimaryButton(
-                    text = "Inscribir y cobrar",
-                    onClick = { viewModel.addGuestAndCharge(guestName, guestPhone, guestEmail, partySize) },
-                    enabled = guestName.isNotBlank(),
-                    fullWidth = true,
-                )
+                if (puedeCobrar) {
+                    PrimaryButton(
+                        text = "Inscribir y cobrar",
+                        onClick = { viewModel.addGuestAndCharge(guestName, guestPhone, guestEmail, partySize) },
+                        enabled = guestName.isNotBlank(),
+                        fullWidth = true,
+                    )
+                }
                 TextButton(
                     onClick = {
-                        viewModel.addGuest(guestName, guestPhone, guestEmail)
+                        viewModel.addGuest(guestName, guestPhone, guestEmail, partySize)
                         onDone()
                     },
                     enabled = guestName.isNotBlank(),

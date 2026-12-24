@@ -1,5 +1,6 @@
 package com.avoqado.pos.tables.presentation
 
+import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.local.database.SyncIntentEntity
 import com.avoqado.pos.core.data.sync.FilaDeLaOrden
 import com.avoqado.pos.core.data.sync.SyncIntentTypes
@@ -25,6 +26,8 @@ internal class EnLasColas(val filas: List<FilaDeLaOrden>, val efectivo: Efectivo
     val enCamino: List<FilaDeLaOrden> get() = filas.filter { it.estado != SyncIntentEntity.STATUS_REJECTED }
     /** Cuenta también el efectivo rechazado: ya se recibió. */
     val yaCobrada: Boolean get() = efectivo != EfectivoDelPedido.NINGUNO || filas.any { it.tipo == SyncIntentTypes.PAY_CASH }
+    /** El efectivo que todavía va a subir, en cualquiera de las dos colas; el que ya se rechazó no cuenta. */
+    val efectivoPorSubir: Boolean get() = efectivo == EfectivoDelPedido.EN_COLA || enCamino.any { it.tipo == SyncIntentTypes.PAY_CASH }
 }
 
 /**
@@ -92,8 +95,35 @@ internal const val CUENTA_CON_PAGOS_SIN_CANCELAR =
  * H57: por qué «Cancelar cuenta» sale en gris; null = lo decide el SERVIDOR. Con efectivo de la cuenta por subir, la cancelación llegaría
  * detrás de él, el SERVIDOR la rechazaría siempre y alguien tendría que revisarla. El que ya se rechazó lo dice el toque. PURA.
  */
-internal fun motivoParaNoCancelar(colas: EnLasColas?): String? = CUENTA_CON_PAGOS_SIN_CANCELAR.takeIf {
-    colas != null && (colas.efectivo == EfectivoDelPedido.EN_COLA || colas.enCamino.any { it.tipo == SyncIntentTypes.PAY_CASH })
+internal fun motivoParaNoCancelar(colas: EnLasColas?): String? = CUENTA_CON_PAGOS_SIN_CANCELAR.takeIf { colas?.efectivoPorSubir == true }
+
+/**
+ * H73: por qué a la cuenta que RECIBE no se le junta otra, con «Fusionar cuentas» o con «Unir» del plano; null = se puede. La unión llegaría
+ * detrás de su efectivo: el SERVIDOR la rechazaría y «Ya pagada» volvería a «Pagar» mientras tanto. PURA.
+ */
+internal fun motivoParaNoRecibirOtra(colas: EnLasColas?): String? = MESA_COBRO_SIN_SINCRONIZAR.takeIf { colas?.efectivoPorSubir == true }
+
+/**
+ * hz:14c40593:D14: por qué desde el plano no se regala la cuenta ni un producto suyo; null = se manda. Lo mismo que frena la cortesía dentro de
+ * la cuenta: con efectivo sin subir el SERVIDOR todavía no lo conoce y regalaría lo ya cobrado. [colas] null = no se pudo leer: tampoco sale. PURA.
+ */
+internal fun motivoParaNoRegalar(colas: EnLasColas?): String? = when {
+    colas == null -> MESA_COBROS_SIN_LEER
+    colas.efectivoPorSubir -> MESA_COBRO_SIN_SINCRONIZAR
+    colas.yaCobrada -> MESA_COBRO_POR_REVISAR
+    else -> null
+}
+
+/**
+ * H47 y H76: la cuenta [orden] ya es de otro tamaño (se separó, se dividió por puesto o se juntó con otra, también desde el plano). La propina
+ * elegida en «Pagar» y sin cobrar era del total de antes: se borra y su cobro la vuelve a preguntar. Con pagos preparados no se toca nada: ya
+ * cuentan con ella.
+ */
+internal fun SecureStorage.olvidarPropinaSinCobrar(vId: String, orden: String) {
+    runCatching {
+        val plan = leerPreparacionDeMesa(vId, orden)?.takeIf { it.propinaPendienteCents > 0 && it.pagos.isEmpty() } ?: return
+        guardarPreparacionDeMesa(vId, orden, plan.revision, plan.copy(propinaPendienteCents = 0))
+    }
 }
 
 /**

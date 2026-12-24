@@ -2,6 +2,9 @@ package com.avoqado.pos.articles
 
 import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.articles.data.ArticlesRepository
+import com.avoqado.pos.articles.data.model.ArticleCategory
+import com.avoqado.pos.articles.data.model.CreditPack
+import com.avoqado.pos.articles.data.model.ModifierGroup
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
 import com.avoqado.pos.articles.presentation.renglonesSiCambiaron
 import com.avoqado.pos.core.data.local.SecureStorage
@@ -243,5 +246,80 @@ class ArticlesLimitesAlEditarTest {
         advanceUntilIdle()
 
         assertFalse("maxSelections" in Json.parseToJsonElement(payload.captured).jsonObject)
+    }
+
+    // MARK: - hz:00e03653:D13: vaciar un dato que la hoja traía
+
+    private fun TestScope.categoriaAlEditar(abiertaCon: ArticleCategory?, description: String?, color: String?): JsonObject {
+        val payload = slot<String>()
+        coEvery { repository.updateCategory("c1", capture(payload)) } returns true
+        createViewModel().updateCategory(categoryId = "c1", name = "Bebidas", description = description, color = color, abiertaCon = abiertaCon)
+        advanceUntilIdle()
+        return Json.parseToJsonElement(payload.captured).jsonObject
+    }
+
+    @Test
+    fun `vaciar la descripcion y el color de una categoria los borra`() = runTest {
+        val json = categoriaAlEditar(ArticleCategory("c1", "Bebidas", color = "#EF4444", description = "Frías"), description = null, color = null)
+
+        assertEquals("null", json["description"]?.toString())
+        assertEquals("null", json["color"]?.toString())
+    }
+
+    @Test
+    fun `una categoria que no traia descripcion ni color no los manda`() = runTest {
+        val json = categoriaAlEditar(ArticleCategory("c1", "Bebidas", description = ""), description = null, color = null)
+
+        assertFalse("description" in json)
+        assertFalse("color" in json)
+    }
+
+    @Test
+    fun `la descripcion y el color que se quedan se mandan como estan`() = runTest {
+        val json = categoriaAlEditar(ArticleCategory("c1", "Bebidas", color = "#EF4444", description = "Frías"), "Calientes", "#22C55E")
+
+        assertEquals("\"Calientes\"", json["description"]?.toString())
+        assertEquals("\"#22C55E\"", json["color"]?.toString())
+    }
+
+    private fun TestScope.descripcionDelPaquete(abiertoCon: CreditPack?, description: String?): JsonObject {
+        val payload = slot<String>()
+        coEvery { repository.updateCreditPack("pack-1", capture(payload)) } returns true
+        createViewModel().updateCreditPack(
+            packId = "pack-1", name = "10 clases", description = description, price = 500.0, active = true, items = null, abiertoCon = abiertoCon,
+        )
+        advanceUntilIdle()
+        return Json.parseToJsonElement(payload.captured).jsonObject
+    }
+
+    @Test
+    fun `vaciar la descripcion de un paquete la borra, y si no traia no se manda`() = runTest {
+        assertEquals("null", descripcionDelPaquete(CreditPack("pack-1", description = "Sólo mañanas"), null)["description"]?.toString())
+        assertFalse("description" in descripcionDelPaquete(CreditPack("pack-1"), null))
+    }
+
+    private fun TestScope.minimoAlEditar(traia: Int?, escrito: Int?, required: Boolean, multiple: Boolean = true): String? {
+        val payload = slot<String>()
+        coEvery { repository.updateModifierGroup("group-1", capture(payload)) } returns true
+        createViewModel().updateModifierGroup(
+            groupId = "group-1", name = "Salsas", required = required, allowMultiple = multiple, minSelections = escrito,
+            originalModifiers = emptyList(), currentModifiers = emptyList(),
+            abiertoCon = ModifierGroup("group-1", required = required, allowMultiple = true, minSelections = traia),
+        )
+        advanceUntilIdle()
+        return Json.parseToJsonElement(payload.captured).jsonObject["minSelections"]?.toString()
+    }
+
+    @Test
+    fun `vaciar el minimo de un grupo lo deja en 0, o en 1 si es obligatorio`() = runTest {
+        assertEquals("0", minimoAlEditar(traia = 2, escrito = null, required = false))
+        assertEquals("1", minimoAlEditar(traia = 2, escrito = null, required = true))
+    }
+
+    @Test
+    fun `el minimo que nadie vacio no se manda`() = runTest {
+        assertEquals("no traía", null, minimoAlEditar(traia = null, escrito = null, required = false))
+        assertEquals("sin «Permitir múltiples» el campo ni se ve", null, minimoAlEditar(traia = 2, escrito = null, required = true, multiple = false))
+        assertEquals("3", minimoAlEditar(traia = 2, escrito = 3, required = true))
     }
 }

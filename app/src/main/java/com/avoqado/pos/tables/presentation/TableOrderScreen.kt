@@ -105,6 +105,7 @@ import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.theme.AvoqadoAdaptiveSizeClass
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Success
+import com.avoqado.pos.pos.data.model.avisoDeCategoriaDesactivada
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.parecidoACodigo
 import com.avoqado.pos.pos.data.model.coincidenciasDeLaLectura
@@ -313,7 +314,7 @@ fun TableOrderScreen(
     val filtroDelAparato: com.avoqado.pos.pos.presentation.product.FiltroDelAparatoViewModel = hiltViewModel()
     val visiblesDelAparato by filtroDelAparato.visibleCategoryIds.collectAsState()
     val menusDelAparatoIds by filtroDelAparato.visibleMenuIds.collectAsState()
-    val productosDelCatalogo by catalogViewModel.products.collectAsState()
+    val productosDelCatalogo by catalogViewModel.enVenta.collectAsState()
     val categoriasConProductos = remember(productosDelCatalogo) {
         productosDelCatalogo.mapNotNullTo(HashSet()) { it.categoryId ?: it.category?.id }
     }
@@ -430,6 +431,7 @@ fun TableOrderScreen(
     // igual en claro y oscuro, y —esto importa para no volver a discutirlo— sí
     // aparece en el árbol de accesibilidad, así que se puede verificar que salió.
     val isReprinting by viewModel.isReprinting.collectAsState()
+    val deshaciendo by viewModel.deshaciendo.collectAsState()
     val actionIsError by viewModel.actionIsError.collectAsState()
     val mensajeSinRed by viewModel.mensajeSinRed.collectAsState()
     val actionHint by viewModel.actionHint.collectAsState()
@@ -469,7 +471,6 @@ fun TableOrderScreen(
         }
     }
     BackHandler { if (!showPayment) requestExit() }
-    BackHandler(enabled = showPhoneCheck && !isTablet && !showPayment) { showPhoneCheck = false }
     // B3 (visto 1): su cobro y su liberación subieron con la pantalla abierta (fuera del cobro): se dice y «atrás» regresa al plano.
     LaunchedEffect(activa == null, showPayment) { if (activa == null && !showPayment) viewModel.showBlockedReason(CUENTA_CERRADA) }
 
@@ -719,9 +720,11 @@ fun TableOrderScreen(
                                 canSeparar = separarEnGris == null,
                                 cuentaSinLeer = cuentaSinLeer,
                                 separarBlockedReason = separarEnGris.orEmpty(),
-                                onDeshacer = if (viewModel.separadaDe == null) null else { { viewModel.deshacerSeparacion() } },
+                                onDeshacer = if (viewModel.separadaDe == null && !deshaciendo) null else { { viewModel.deshacerSeparacion() } },
+                                deshaciendo = deshaciendo,
                                 motivoParaNoDeshacer = viewModel.motivoParaNoDeshacer,
                                 motivoParaNoCancelar = viewModel.motivoParaNoCancelar,
+                                motivoParaNoFusionar = viewModel.motivoParaNoFusionar,
                                 isOffline = !isConnected,
                                 cambioPorEntregar = cambiosPorEntregar.isNotEmpty(),
                                 onBlocked = { motivo -> viewModel.showBlockedReason(motivo); if (cuentaSinLeer) viewModel.loadCheck() },
@@ -848,6 +851,8 @@ fun TableOrderScreen(
                 }
             }
             if (showPhoneCheck) {
+                // Aquí y no arriba: registrado al abrir la cuenta, le gana al «atrás» de la categoría que queda debajo (hz:94a235df:D5).
+                BackHandler(enabled = !showPayment) { showPhoneCheck = false }
                 // Sin detener el toque, uno en un hueco de la cuenta llegaba al menú de abajo: cambiaba el tiempo o agregaba un producto.
                 Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).pointerInput(Unit) { detectTapGestures { } }) {
                     Column(modifier = Modifier.fillMaxSize()) {
@@ -910,9 +915,11 @@ fun TableOrderScreen(
                                 canSeparar = separarEnGris == null,
                                 cuentaSinLeer = cuentaSinLeer,
                                 separarBlockedReason = separarEnGris.orEmpty(),
-                                onDeshacer = if (viewModel.separadaDe == null) null else { { viewModel.deshacerSeparacion() } },
+                                onDeshacer = if (viewModel.separadaDe == null && !deshaciendo) null else { { viewModel.deshacerSeparacion() } },
+                                deshaciendo = deshaciendo,
                                 motivoParaNoDeshacer = viewModel.motivoParaNoDeshacer,
                                 motivoParaNoCancelar = viewModel.motivoParaNoCancelar,
+                                motivoParaNoFusionar = viewModel.motivoParaNoFusionar,
                                 isOffline = !isConnected,
                                 cambioPorEntregar = cambiosPorEntregar.isNotEmpty(),
                                 onBlocked = { motivo -> viewModel.showBlockedReason(motivo); if (cuentaSinLeer) viewModel.loadCheck() },
@@ -1173,6 +1180,8 @@ fun TableOrderScreen(
         val doble = if (delAparato != null) enIngles.any { it.id != delAparato.id } else !empateDelAparato && enIngles.size > 1
         if (lecturaUs != null && doble) {
             codigoDoble = com.avoqado.pos.pos.presentation.cart.avisoDeCodigoDoble(barcode.trim(), lecturaUs.trim())
+        } else if (matched?.categoriaEncendida == false) {
+            viewModel.showError(avisoDeCategoriaDesactivada(matched))
         } else if (matched != null) {
             // Como en Cobrar: en el teléfono la ficha tapa la cuenta, y lo que entró sin opciones quedaría detrás.
             if (!isTablet && (matched.soldByWeight || !matched.hasModifiers)) selectedProduct = null
@@ -1334,7 +1343,7 @@ fun TableOrderScreen(
         val descuentoCents = remember(check?.discountAmount) {
             check?.discountAmount?.let { kotlin.math.round(it * 100).toInt() } ?: 0
         }
-        val paymentCart = remember(paymentSeedCents, session?.orderId, descuentoCents, nombreDeLaCuenta) {
+        val paymentCart = carritoDelCobro(paymentSeedCents, session?.orderId, descuentoCents, nombreDeLaCuenta) { nombre ->
             val cobrable = paymentSeedCents
             // Sólo se desglosa cuando el descuento CABE en lo que se va a
             // cobrar. En un pago parcial/split la semilla es menor que el
@@ -1345,7 +1354,7 @@ fun TableOrderScreen(
                 items = listOf(
                     com.avoqado.pos.pos.data.model.CartItem(
                         type = com.avoqado.pos.pos.data.model.CartItemType.CustomAmount,
-                        name = "Cuenta $nombreDeLaCuenta",
+                        name = "Cuenta $nombre",
                         unitPrice = subtotal,
                     ),
                 ),
@@ -2785,8 +2794,11 @@ internal fun TableActionsPanel(
     separarBlockedReason: String = "Primero envía a cocina lo que quieras separar.",
     /** hz:14c40593:D4: sólo en una cuenta que se separó de otra; null = no hay nada que deshacer. */
     onDeshacer: (() -> Unit)? = null,
+    /** Deshaciendo AHORA, como [isReprinting]: sigue a la vista aunque la pantalla ya haya pasado a la original. */
+    deshaciendo: Boolean = false,
     motivoParaNoDeshacer: String? = null,
     motivoParaNoCancelar: String? = null,
+    motivoParaNoFusionar: String? = null,
     /** No se pudo leer la cuenta: «primero envía…» invitaría a recapturar lo que ya tiene (D3, 11-nov). */
     cuentaSinLeer: Boolean = false,
     /** Sin conexión: cambia el motivo del bloqueo y pinta el ícono de nube. */
@@ -2929,7 +2941,9 @@ internal fun TableActionsPanel(
                 )
                 ActionPill(
                     label = "Fusionar cuentas",
-                    enabled = true,
+                    enabled = motivoParaNoFusionar == null,
+                    blockedReason = motivoParaNoFusionar,
+                    onBlocked = onBlocked,
                     onClick = onFusionar,
                     modifier = Modifier.weight(1f),
                 )
@@ -2944,9 +2958,9 @@ internal fun TableActionsPanel(
                     modifier = Modifier.weight(1f),
                 )
                 if (onDeshacer == null) Spacer(modifier = Modifier.weight(1f)) else ActionPill(
-                    label = "Deshacer separación",
-                    enabled = motivoParaNoDeshacer == null,
-                    blockedReason = motivoParaNoDeshacer,
+                    label = if (deshaciendo) "Deshaciendo…" else "Deshacer separación",
+                    enabled = motivoParaNoDeshacer == null && !deshaciendo,
+                    blockedReason = motivoParaNoDeshacer.takeUnless { deshaciendo },
                     onBlocked = onBlocked,
                     onClick = onDeshacer,
                     modifier = Modifier.weight(1f),
@@ -4240,6 +4254,15 @@ private fun NoSePuedeDeshacerDialog(onCerrar: () -> Unit, onFusionar: () -> Unit
         }
     },
 ) { Text(com.avoqado.pos.tables.domain.LA_CUENTA_CAMBIO_DESPUES, style = MaterialTheme.typography.bodyLarge) }
+
+/**
+ * H75: el carrito del cobro de la mesa, el MISMO mientras el cobro siga abierto. Su [nombre] («Mesa 4 - 2») es el de cuando se abrió: si otro
+ * aparato cobra la primera cuenta, ésta pasa a llamarse «Mesa 4», y con otro carrito el cobro niega la tarjeta de regalo.
+ */
+@Composable
+internal fun carritoDelCobro(semillaCents: Int, orderId: String?, descuentoCents: Int, nombre: String,
+    armar: (String) -> com.avoqado.pos.pos.presentation.cart.CartState): com.avoqado.pos.pos.presentation.cart.CartState =
+    remember(semillaCents, orderId, descuentoCents) { armar(nombre) }
 
 /** «Separar en otra cuenta» con su espera: la hoja sigue abierta hasta que se abre el cobro y, si no se pudo, ahí mismo dice por qué. */
 @Composable

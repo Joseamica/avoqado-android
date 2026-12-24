@@ -19,9 +19,11 @@ import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.payment.presentation.SplitPaymentSheet
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
+import com.avoqado.pos.pos.presentation.cart.CartState
 import com.avoqado.pos.tables.data.OrderDetailItem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -62,6 +64,28 @@ class SplitCheckDialogTest {
         seLee("3 personas · Por sincronizar")
         espera = false
         seLee("3 personas")
+    }
+
+    // H75: con otro carrito, el cobro abierto niega la tarjeta de regalo (compara el suyo con el de la pantalla).
+    @Test fun `si la cuenta cambia de nombre con el cobro abierto, el carrito es el mismo, y al abrirlo otra vez dice el de ahora`() {
+        var abierto by mutableStateOf(true)
+        var orden by mutableStateOf("o2")
+        var nombre by mutableStateOf("Mesa 4 - 2")
+        val vistos = mutableListOf<CartState>()
+        compose.setContent {
+            if (abierto) vistos += carritoDelCobro(11880, orden, 0, nombre) {
+                CartState(items = listOf(CartItem(type = CartItemType.CustomAmount, name = "Cuenta $it", unitPrice = 11880)))
+            }
+        }
+        fun cambia(que: () -> Unit) = compose.runOnIdle(que).also { compose.waitForIdle() }
+        cambia { nombre = "Mesa 4" }
+        assertEquals("se volvió a pintar con el nombre nuevo", 2, vistos.size)
+        assertSame(vistos.first(), vistos.last())
+        assertEquals("Cuenta Mesa 4 - 2", vistos.last().items.single().name)
+        cambia { abierto = false }; cambia { abierto = true }
+        assertEquals("al volver a abrirlo", "Cuenta Mesa 4", vistos.last().items.single().name)
+        cambia { orden = "o3"; nombre = "Mesa 4 - 2" }
+        assertEquals("el de otra cuenta", "Cuenta Mesa 4 - 2", vistos.last().items.single().name)
     }
 
     @Test fun `el botón apagado dice por qué`() {
@@ -187,6 +211,21 @@ class SplitCheckDialogTest {
         motivo = null
         tocar("Cancelar cuenta")
         assertEquals("cancelar", tocados.last())
+    }
+
+    @Test fun `mientras deshace, el botón lo dice y no acepta otro toque`() {
+        var deshaciendo by mutableStateOf(false)
+        compose.setContent {
+            AvoqadoTheme { TableActionsPanel(hasPending = false, hasSent = true, onDeshacer = { tocados += "deshacer" }, deshaciendo = deshaciendo,
+                onBlocked = { tocados += it }, onClearPending = {}, onAnular = {}, onPrintPreBill = {}, onReprintComandas = {}, onCustomAmount = {}) }
+        }
+        tocar("Deshacer separación")
+        assertEquals(listOf("deshacer"), tocados)
+        deshaciendo = true
+        compose.waitForIdle()
+        noSeLee("Deshacer separación")
+        compose.onNodeWithText("Deshaciendo…").assertIsNotEnabled().performClick()
+        assertEquals(listOf("deshacer"), tocados)
     }
 
     // MARK: - «Dividir cuenta», dentro del cobro (H46)

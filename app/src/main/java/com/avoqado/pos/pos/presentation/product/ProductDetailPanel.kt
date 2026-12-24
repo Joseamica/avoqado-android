@@ -90,6 +90,7 @@ import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.pos.data.model.Discount
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.SelectedModifier
+import com.avoqado.pos.pos.domain.gruposConOpciones
 import com.avoqado.pos.pos.domain.restarExtra
 import com.avoqado.pos.pos.domain.sumarExtra
 import com.avoqado.pos.pos.domain.MENSAJE_SUBIR_PRECIO
@@ -264,9 +265,9 @@ private fun ProductDetailContent(
     }
 
     // Validate: can add to cart? (required modifier groups must be satisfied)
-    val missingRequiredGroups = product.sortedModifierGroups.filter { group ->
-        group.required && selectedModifiers.count { it.groupId == group.id } < (group.minSelections ?: 1)
-    }.map { it.name }
+    val missingRequiredGroups = product.gruposConOpciones
+        .filter { com.avoqado.pos.pos.domain.faltaElegir(selectedModifiers, it) }
+        .map { it.name }
     val canAddToCart = missingRequiredGroups.isEmpty()
 
     // D20 (WINDOWS): Esc cierra la ficha; en Cortesía, Precio, Descuentos o Motivo regresa a la ficha, como su flecha. Con una
@@ -602,7 +603,7 @@ private fun MainDetailView(
             HorizontalDivider()
 
             // Modifier groups
-            product.sortedModifierGroups.forEach { group ->
+            product.gruposConOpciones.forEach { group ->
                 ModifierGroupSection(
                     group = group,
                     selectedModifiers = selectedModifiers,

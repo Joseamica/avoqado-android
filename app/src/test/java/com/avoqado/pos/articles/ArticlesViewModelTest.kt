@@ -202,7 +202,6 @@ class ArticlesViewModelTest {
         createViewModel().createProduct(
             name = "Agua",
             type = com.avoqado.pos.articles.data.model.ProductType.FOOD_AND_BEV,
-            priceType = com.avoqado.pos.articles.data.model.PriceType.FIXED,
             price = 25.0,
             isActive = true,
             trackInventory = false,
@@ -211,6 +210,7 @@ class ArticlesViewModelTest {
         val json = Json.parseToJsonElement(payload.captured).jsonObject
         assertEquals("Agua", json["name"]?.toString()?.trim('"'))
         assertFalse(json.containsKey("taxRate"))
+        assertFalse(json.containsKey("priceType")) // hz:00e03653:D5: el SERVIDOR sólo guarda un precio fijo
         assertFalse(json.containsKey("ivaTratamiento"))
     }
 
@@ -222,7 +222,6 @@ class ArticlesViewModelTest {
             productId = "p1",
             name = "GRN TURISMO 2 KG",
             type = com.avoqado.pos.articles.data.model.ProductType.FOOD_AND_BEV,
-            priceType = com.avoqado.pos.articles.data.model.PriceType.FIXED,
             price = 520.0,
             isActive = true,
             trackInventory = false,
@@ -231,6 +230,7 @@ class ArticlesViewModelTest {
         val json = Json.parseToJsonElement(payload.captured).jsonObject
         assertEquals("GRN TURISMO 2 KG", json["name"]?.toString()?.trim('"'))
         assertFalse(json.containsKey("taxRate"))
+        assertFalse(json.containsKey("priceType")) // hz:00e03653:D5: el SERVIDOR sólo guarda un precio fijo
         assertFalse(json.containsKey("ivaTratamiento"))
     }
 
@@ -243,7 +243,6 @@ class ArticlesViewModelTest {
         createViewModel().createProduct(
             name = "Corte de cabello",
             type = com.avoqado.pos.articles.data.model.ProductType.APPOINTMENTS_SERVICE,
-            priceType = com.avoqado.pos.articles.data.model.PriceType.FIXED,
             price = 250.0,
             isActive = true,
             trackInventory = false,
@@ -263,7 +262,6 @@ class ArticlesViewModelTest {
             productId = "p1",
             name = "Corte de cabello",
             type = com.avoqado.pos.articles.data.model.ProductType.APPOINTMENTS_SERVICE,
-            priceType = com.avoqado.pos.articles.data.model.PriceType.FIXED,
             price = 250.0,
             isActive = true,
             trackInventory = false,
@@ -274,15 +272,62 @@ class ArticlesViewModelTest {
             productId = "p1",
             name = "Corte de cabello",
             type = com.avoqado.pos.articles.data.model.ProductType.APPOINTMENTS_SERVICE,
-            priceType = com.avoqado.pos.articles.data.model.PriceType.FIXED,
             price = 250.0,
             isActive = true,
             trackInventory = false,
             durationMinutes = null,
+            abiertaCon = com.avoqado.pos.articles.data.model.ArticleProduct(id = "p1", durationMinutes = 30),
         )
         advanceUntilIdle()
         assertEquals("30", Json.parseToJsonElement(payloads[0]).jsonObject["durationMinutes"]?.toString())
         assertEquals("null", Json.parseToJsonElement(payloads[1]).jsonObject["durationMinutes"]?.toString())
+    }
+
+    // hz:8241b8ca:D11/D12: una ficha abierta hace rato pisaba lo que alguien cambió en el panel (y la duración llega a la agenda).
+    @Test
+    fun `lo que no se toco en la ficha no se manda`() = runTest {
+        val payload = slot<String>()
+        coEvery { repository.updateProduct("p1", capture(payload)) } returns true
+        createViewModel().updateProduct(
+            productId = "p1",
+            name = "Masaje",
+            type = com.avoqado.pos.articles.data.model.ProductType.APPOINTMENTS_SERVICE,
+            categoryId = "c1",
+            price = 500.0,
+            isActive = true,
+            trackInventory = false,
+            unit = "UNIT",
+            durationMinutes = 60,
+            abiertaCon = com.avoqado.pos.articles.data.model.ArticleProduct(id = "p1", categoryId = "c1", unit = "UNIT", durationMinutes = 60),
+        )
+        advanceUntilIdle()
+        val json = Json.parseToJsonElement(payload.captured).jsonObject
+        assertFalse(json.containsKey("durationMinutes"))
+        assertFalse(json.containsKey("unit"))
+        assertFalse(json.containsKey("categoryId"))
+    }
+
+    @Test
+    fun `lo que si se cambio en la ficha se manda`() = runTest {
+        val payload = slot<String>()
+        coEvery { repository.updateProduct("p1", capture(payload)) } returns true
+        createViewModel().updateProduct(
+            productId = "p1",
+            name = "Masaje",
+            type = com.avoqado.pos.articles.data.model.ProductType.APPOINTMENTS_SERVICE,
+            categoryId = "c2",
+            price = 500.0,
+            isActive = true,
+            trackInventory = false,
+            unit = "HOUR",
+            durationMinutes = 90,
+            abiertaCon = com.avoqado.pos.articles.data.model.ArticleProduct(id = "p1", categoryId = "c1", unit = "UNIT", durationMinutes = 60),
+        )
+        advanceUntilIdle()
+        val json = Json.parseToJsonElement(payload.captured).jsonObject
+        assertEquals("90", json["durationMinutes"]?.toString())
+        assertEquals("\"HOUR\"", json["unit"]?.toString())
+        assertEquals("\"c2\"", json["categoryId"]?.toString())
     }
 
     @Test
@@ -293,7 +338,6 @@ class ArticlesViewModelTest {
             productId = "p1",
             name = "Agua",
             type = com.avoqado.pos.articles.data.model.ProductType.FOOD_AND_BEV,
-            priceType = com.avoqado.pos.articles.data.model.PriceType.FIXED,
             price = 25.0,
             isActive = true,
             trackInventory = false,
@@ -311,7 +355,6 @@ class ArticlesViewModelTest {
             productId = "p1",
             name = "GRN TURISMO 2 KG",
             type = com.avoqado.pos.articles.data.model.ProductType.FOOD_AND_BEV,
-            priceType = com.avoqado.pos.articles.data.model.PriceType.FIXED,
             price = 480.0,
             isActive = true,
             trackInventory = false,
@@ -332,7 +375,6 @@ class ArticlesViewModelTest {
         viewModel.createProduct(
             name = "Agua",
             type = com.avoqado.pos.articles.data.model.ProductType.FOOD_AND_BEV,
-            priceType = com.avoqado.pos.articles.data.model.PriceType.FIXED,
             price = 25.0,
             isActive = true,
             trackInventory = false,

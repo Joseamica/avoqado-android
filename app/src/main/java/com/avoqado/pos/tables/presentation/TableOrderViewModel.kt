@@ -825,11 +825,21 @@ class TableOrderViewModel @Inject constructor(
     private class AlLeerla(val orden: String, val colas: EnLasColas, val preparados: Boolean, val deLasDos: EnLasColas?)
     private var alLeerla by mutableStateOf<AlLeerla?>(null)
 
-    private suspend fun leerLoQueFrenaSeparar(vId: String, s: TableSession.Active) {
+    private var lecturasDeLoQueFrena = 0
+
+    /** Se lanza varias veces seguidas: vale la última que EMPEZÓ, y sólo si es de la cuenta a la vista. */
+    private suspend fun leerLoQueFrenaSeparar(vId: String, alPedirla: TableSession.Active) {
+        val s = tableSession.current()?.takeIf { alPedirla.orderId in it.idsDeLaOrden } ?: return
+        val esta = ++lecturasDeLoQueFrena
+        val leido = AlLeerla(s.orderId, loSuyoEnLasColas(vId, s), hayPagosPreparados(vId, s.orderId), separadaDe?.let { enLasColas(vId, s, it) })
+        if (esta == lecturasDeLoQueFrena) alLeerla = leido
+    }
+
+    /** Las filas y el efectivo de la cuenta, con todas sus llaves. La cola que no se puede leer no frena: al separar, el toque lo dice; al cancelar, decide el SERVIDOR. */
+    private suspend fun loSuyoEnLasColas(vId: String, s: TableSession.Active): EnLasColas {
         val filas = try { syncOutbox.filasSinResolverDeLaOrden(vId, idsEnLaCola(s)) }
-        catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() } // el toque la vuelve a leer, y ahí sí lo dice
-        val efectivo = cobrosEnColaDeCobros(s)?.first ?: EfectivoDelPedido.NINGUNO
-        alLeerla = AlLeerla(s.orderId, EnLasColas(filas, efectivo), hayPagosPreparados(vId, s.orderId), separadaDe?.let { enLasColas(vId, s, it) })
+        catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() }
+        return EnLasColas(filas, cobrosEnColaDeCobros(s)?.first ?: EfectivoDelPedido.NINGUNO)
     }
 
     /** Por qué «Separar en otra cuenta» y «Por producto» van en gris, con lo que ya se sabe. Al tocar se revisa otra vez, y todo. */
@@ -839,9 +849,11 @@ class TableOrderViewModel @Inject constructor(
             _check.value, suyo?.colas ?: EnLasColas(emptyList()))
     }
 
-    /** H57: por qué «Cancelar cuenta» va en gris. Al subir la cuenta cambia de id: vale lo leído con cualquiera de los suyos. */
-    internal val motivoParaNoCancelar: String? get() =
-        motivoParaNoCancelar(alLeerla?.takeIf { it.orden in tableSession.current()?.idsDeLaOrden.orEmpty() }?.colas)
+    /** H57: por qué «Cancelar cuenta» va en gris (al confirmar se lee otra vez). Al subir la cuenta cambia de id: vale lo leído con cualquiera. */
+    internal val motivoParaNoCancelar: String? get() = motivoParaNoCancelar(loLeidoDeLasColas)
+    /** H73: lo mismo para «Fusionar cuentas», que junta la otra en ésta. */
+    internal val motivoParaNoFusionar: String? get() = motivoParaNoRecibirOtra(loLeidoDeLasColas)
+    private val loLeidoDeLasColas: EnLasColas? get() = alLeerla?.takeIf { it.orden in tableSession.current()?.idsDeLaOrden.orEmpty() }?.colas
 
     /** Por qué «Deshacer separación» va en gris, igual que [motivoParaNoSeparar]. */
     internal val motivoParaNoDeshacer: String? get() {
@@ -3263,11 +3275,14 @@ class TableOrderViewModel @Inject constructor(
             // D62: un cobro del ORIGEN en la cola de COBROS se queda con la llave del origen; fusionado, «Pagar» del destino no lo ve.
             motivoParaFusionar(efectivoDeLaCuentaEnColaDeCobros(efectivoEnColaDeCobros, draftStore, tableSession, vId, sourceOrderId,
                 discoParaFusionar))?.let { onDone(false, it); return@launch }
+            // H73: ni a ésta con su efectivo por subir. «Deshacer separación» ya revisó las dos cuentas ([frenoParaDeshacer]).
+            if (!deshacer) motivoParaNoRecibirOtra(loSuyoEnLasColas(vId, session))?.let { onDone(false, it); return@launch }
             // Ola 4: el SERVIDOR une sólo si esta cuenta y la elegida siguen donde estaban (si no, 409 `ORDER_MOVED`).
             val esperado = com.avoqado.pos.tables.data.EsperadoDeUnir(com.avoqado.pos.tables.data.EsperadoDeAnular(session.tableId),
                 listOf(com.avoqado.pos.tables.data.OrigenEsperado(sourceOrderId, sourceTableId ?: session.tableId)))
             mutarCuenta(vId, session, sourceOrderId) { mutar { repository.mergeOrders(vId, session.orderId, sourceOrderId, esperado, deshacer)  }}.fold(
                 onSuccess = { aplicado ->
+                    olvidarPropinaSinCobrar(vId, session.orderId)
                     tableSession.finalizar(vId, setOf(sourceOrderId), contextoDeSesion)
                     if (!deshacer) tableSession.marcarSaldoDesconocido(vId, session.idsDeLaOrden, contextoDeSesion) // deshecha, lo dice el disco
                     repository.refresh(vId)
@@ -3297,6 +3312,7 @@ class TableOrderViewModel @Inject constructor(
     fun deshacerSeparacion(): Job = viewModelScope.launch {
         if (separando) return@launch // dos toques son un deshacer
         separando = true
+        _deshaciendo.value = true
         try {
             val vId = venueId ?: return@launch
             val s = tableSession.current() ?: return@launch
@@ -3308,8 +3324,12 @@ class TableOrderViewModel @Inject constructor(
                 ?: CUENTA_SE_ACTUALIZA.takeIf { algoEmpezado }
             if (motivo != null || original == null) return@launch showBlockedReason(motivo ?: YA_NO_ESTA_EN_LA_MESA)
             juntarConLaOriginal(vId, s, original, deshacer = true)
-        } finally { separando = false }
+        } finally { separando = false; _deshaciendo.value = false }
     }
+
+    /** Deshaciendo AHORA, como [isReprinting]: con la red lenta pasan segundos y la pantalla no decía nada (visto en la tableta). */
+    private val _deshaciendo = MutableStateFlow(false)
+    val deshaciendo: StateFlow<Boolean> = _deshaciendo.asStateFlow()
 
     /** Hay algo a medias en la cuenta a la vista: cambiar de cuenta lo borraría o lo dejaría atrás. */
     private val algoEmpezado: Boolean get() =
@@ -3323,7 +3343,6 @@ class TableOrderViewModel @Inject constructor(
         cambioDeCuenta.value = CambioDeCuenta(switchToCheck(original) ?: return, cobrar = false)
         var fallo: String? = null
         mergeFrom(s.orderId, s.tableId, deshacer) { ok, msg ->
-            if (ok && deshacer) olvidarPropinaSinCobrar(vId, original.id)
             if (ok) mostrarResultado(true, msg) else fallo = msg
         }?.join()
         val motivo = fallo ?: return
@@ -3370,6 +3389,7 @@ class TableOrderViewModel @Inject constructor(
             frenoParaSeparar(enLasColas(vId, session))?.let { onDone(false, it); return@launch }
             mutarCuenta(vId, session) { mutar { repository.splitOrderBySeat(vId, session.orderId, seats)  }}.fold(
                 onSuccess = { aplicado ->
+                    olvidarPropinaSinCobrar(vId, session.orderId)
                     repository.refresh(vId)
                     tableSession.finalizar(vId, session.idsDeLaOrden, contextoDeSesion)
                     onDone(true, if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) "Cuenta dividida por puesto"
@@ -3516,15 +3536,9 @@ class TableOrderViewModel @Inject constructor(
             .map { CuentaRecienSeparada(it, nueva, renglones.size) }
     }
 
-    /**
-     * hz:14c40593:D4 (H47): [orden] ya es de otro tamaño. La propina elegida en «Pagar» y sin cobrar era de la cuenta de antes: se borra y su
-     * cobro la vuelve a preguntar. Con pagos preparados no se toca nada: ya cuentan con ella.
-     */
+    /** hz:14c40593:D4 (H47, H76): [orden] ya es de otro tamaño. */
     private fun olvidarPropinaSinCobrar(vId: String, orden: String) {
-        runCatching {
-            val plan = secureStorage.leerPreparacionDeMesa(vId, orden)?.takeIf { it.propinaPendienteCents > 0 && it.pagos.isEmpty() } ?: return
-            secureStorage.guardarPreparacionDeMesa(vId, orden, plan.revision, plan.copy(propinaPendienteCents = 0))
-        }
+        secureStorage.olvidarPropinaSinCobrar(vId, orden)
     }
 
     /** hz:14c40593:D13: la propina que se eligió en «Pagar» para toda la cuenta y todavía no se cobra; 0 si hay pagos preparados (cuentan con ella). */
@@ -3611,6 +3625,8 @@ class TableOrderViewModel @Inject constructor(
         bloqueoDeSaldo(vId, session)?.let { onDone(false, it); return }
         val cuentas = repository.tables.value.firstOrNull { it.id == session.tableId }?.openOrders.orEmpty()
         viewModelScope.launch {
+            // H57: el efectivo pudo entrar a la cola después de pintar el botón: se lee otra vez, como desde el plano (H59).
+            motivoParaNoCancelar(loSuyoEnLasColas(vId, session))?.let { onDone(false, it); return@launch }
             // Ola 4: el SERVIDOR anula sólo si la cuenta sigue en esta mesa o ficha (si no, 409 `ORDER_MOVED`).
             // Ola 8 (r12 #1): ya no se libera la mesa aparte: el SERVIDOR la libera dentro de la anulación.
             mutarCuenta(vId, session) { mutar { repository.cancelOrder(vId, session.orderId, reason,
@@ -4567,6 +4583,8 @@ class TableOrderViewModel @Inject constructor(
         val versionVista = checkDeLaSesion?.version.takeIf { saldoConfirmadoCents == null }
         // hz:14c40593:D4: una cuenta separada sin red también es sólo efectivo y manda cuánto creía este aparato que debía.
         val porLaCola = sinRed != null || session.isProvisional && tieneSeparacion
+        // H71: de dónde salió [sinRed] (se guardó arriba, sin suspensión en medio).
+        val porSeparacion = sinRed != null && saldoSinRedDelServidor?.porSeparacion == true
 
         if (totalCents <= 0) {
             val articulos = (checkDeLaSesion?.items?.sumOf { it.quantity } ?: 0) +
@@ -4598,7 +4616,7 @@ class TableOrderViewModel @Inject constructor(
 
         // D5 · B1/B2b: `cobroSinRed` se prende AQUÍ, antes de abrir el cobro: su efectivo va por la cola de mesas con `orderId`.
         tableSession.start(session.copy(mode = TableSession.Mode.PAYING, totalCents = totalCents, serviceChargeCents = cargoDeLaCuenta,
-            meseroNombre = meseroDeLaCuenta, cobroSinRed = porLaCola, versionVista = versionVista))
+            meseroNombre = meseroDeLaCuenta, cobroSinRed = porLaCola, versionVista = versionVista, cobroPorSeparacion = porSeparacion))
         return true
     }
 
