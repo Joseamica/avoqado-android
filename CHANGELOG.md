@@ -238,6 +238,9 @@
 - **El Calendario dice desde cuándo no se pone al día (ANDROID y WINDOWS, hz:d4b40380:D10).** El PIN del gerente vale una lectura: después,
   una cita nueva ya no aparecía y nada lo decía. Ahora sale «Sin actualizar desde las 09:02» con «Actualizar», también si falla la recarga;
   sin internet, la hora va en la franja «Sin conexión». iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **El Calendario amanece en el día de hoy (ANDROID y WINDOWS, hz:d4b40380:D12).** Si la app se quedaba abierta de un día para otro, el Calendario
+  seguía en la fecha de ayer y enseñaba esas citas como las de hoy, hasta tocar otro día. Ahora pasa solo al día nuevo, también sin internet
+  (ahí dice que falta la conexión). Quien estaba viendo otra fecha se queda en ella. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 
 ### Changed
 - **En Mesas, cobrar «Por producto» es separar la cuenta, también sin internet (ANDROID y WINDOWS, hz:14c40593:D4).** Se eligen los
