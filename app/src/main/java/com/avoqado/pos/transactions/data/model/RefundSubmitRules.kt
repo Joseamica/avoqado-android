@@ -114,8 +114,9 @@ private val CON_COMA_DE_MILES = Regex("""[1-9]\d{0,2}(,\d{3})+(\.\d*)?""")
  * Lo tecleado en el campo de importe; null = no es un número. En México la coma es de miles: «1,500» se leía $1.50 y eso se devolvía
  * (hz:bbceb700:D14). Cualquier otra coma sigue siendo la de los centavos («12,50»): hay teclados que no traen el punto.
  */
-fun importeTecleado(texto: String): Double? =
-    (if (CON_COMA_DE_MILES.matches(texto)) texto.replace(",", "") else texto.replace(',', '.')).toDoubleOrNull()
+fun importeTecleado(texto: String): Double? = texto.trim().let { limpio -> // el teclado numérico trae la tecla de espacio
+    (if (CON_COMA_DE_MILES.matches(limpio)) limpio.replace(",", "") else limpio.replace(',', '.')).toDoubleOrNull()
+}
 
 /**
  * El importe en pesos, ya en los centavos que se mandan. El campo acepta más de dos decimales: con «1.005» la pantalla decía
