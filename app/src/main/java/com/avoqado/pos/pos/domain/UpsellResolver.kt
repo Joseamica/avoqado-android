@@ -57,7 +57,7 @@ fun resolveUpsellSuggestions(
             // POS lo respete.
             product.upsellEnabled != true -> false
 
-            product.active == false -> false
+            product.active == false || !product.categoriaEncendida -> false
 
             // Vender lo que no hay.
             product.isOutOfStock -> false
