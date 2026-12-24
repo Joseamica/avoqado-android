@@ -11,11 +11,13 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.SavedStateHandle
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.customers.data.CustomersRepository
 import com.avoqado.pos.customers.data.model.Customer
+import com.avoqado.pos.customers.data.model.DescuentoDelCliente
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.pos.data.ClassCheckoutSeed
 import com.avoqado.pos.pos.data.StaffRepository
@@ -37,6 +39,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -60,6 +63,10 @@ class PaqueteAlInscribirTest {
     private val usado = PackageUse(used = true, message = "Se usó 1 clase de «8 clases»: le quedan 4.")
     private val sinPaquete = PackageUse(used = false, message = "No tiene un paquete vigente para esta clase.", reason = "NO_PACKAGE")
     private val noAlcanza = PackageUse(used = false, message = "A su paquete «8 clases» le queda 1 clase y son 2 lugares.", reason = "NOT_ENOUGH")
+    private val ana = Customer(
+        id = "c1", firstName = "Ana", lastName = "Gómez",
+        descuentoDelCliente = DescuentoDelCliente("d-10", "Cliente frecuente", "PERCENTAGE", 10.0),
+    )
     private lateinit var atras: OnBackPressedDispatcher
 
     private var clase = Json { ignoreUnknownKeys = true }.decodeFromString(
@@ -79,7 +86,7 @@ class PaqueteAlInscribirTest {
                 coEvery { it.addAttendee("s1", capture(pedidas)) } coAnswers { contesta() }
             },
             customersRepository = mockk<CustomersRepository>().also {
-                coEvery { it.fetchCustomers(any(), any()) } returns Result.success(listOf(Customer(id = "c1", firstName = "Ana", lastName = "Gómez")))
+                coEvery { it.fetchCustomers(any(), any()) } returns Result.success(listOf(ana))
             },
             staffRepository = mockk<StaffRepository>().also { coEvery { it.getActiveStaff(any()) } returns Result.success(emptyList()) },
             secureStorage = mockk<SecureStorage>(relaxed = true).also { every { it.venueTimezone } returns "America/Mexico_City" },
@@ -314,6 +321,48 @@ class PaqueteAlInscribirTest {
             compose.onNodeWithText("Agregar asistente").assertIsEnabled()
         }
         assertEquals(2, pedidas.size)
+    }
+
+    // hz:2c557f40:D1: la venta de la clase salía sin ella: sin sus sellos, sus puntos ni su descuento.
+
+    @Test fun `Inscribir y cobrar lleva a la caja la clase con su clienta y su descuento`() {
+        abrir(sinPaquete)
+        inscribirYCobrar()
+        assertEquals(ana, porCobrar.consume()?.clienta)
+    }
+
+    @Test fun `Cobrar de la ventana tambien la lleva`() {
+        abrir(sinPaquete)
+        soloInscribir()
+        compose.onNodeWithText("Cobrar").tocar()
+        assertEquals(ana, porCobrar.consume()?.clienta)
+    }
+
+    @Test fun `repetir la peticion o agregar otro lugar no la pierde`() {
+        for ((falla, boton) in listOf(
+            InscripcionSinConfirmar() to "Intentar otra vez",
+            YaSeConto("Ya tiene lugar en esta clase.", aMano = false) to "Agregar otro lugar",
+        )) {
+            val antes = pedidas.size
+            val respuesta: suspend () -> Result<ClassSessionAttendee> = {
+                if (pedidas.size == antes + 1) Result.failure(falla) else Result.success(ClassSessionAttendee(id = "r1"))
+            }
+            if (antes == 0) abrir(respuesta = respuesta) else { contesta = respuesta; abrirHoja() }
+            inscribirYCobrar()
+            compose.onNodeWithText(boton).tocar()
+            assertEquals(boton, ana, porCobrar.consume()?.clienta)
+        }
+    }
+
+    @Test fun `una invitada sin ficha llega a la caja sin clienta, como siempre`() {
+        abrir(null)
+        compose.onNodeWithText("Invitado").tocar()
+        compose.onNodeWithText("Nombre*").performTextInput("Ana Gómez")
+        compose.waitForIdle()
+        compose.onNodeWithText("Inscribir y cobrar").tocar()
+        val clase = porCobrar.consume()!!
+        assertEquals("Ana Gómez", clase.persona)
+        assertNull(clase.clienta)
     }
 
     @Test fun `sin confirmar, vuelve a leer la lista por si sí quedó`() {

@@ -209,15 +209,15 @@ class ClassSessionDetailViewModel @Inject constructor(
     }
 
     fun addCustomer(customer: Customer, partySize: Int, usarPaquete: Boolean = true) =
-        inscribir(peticion(customer, partySize, usarPaquete), yCobrar = false)
+        inscribir(peticion(customer, partySize, usarPaquete), customer, yCobrar = false)
 
-    fun addGuest(name: String, phone: String?, email: String?, partySize: Int) = inscribir(peticion(name, phone, email, partySize), yCobrar = false)
+    fun addGuest(name: String, phone: String?, email: String?, partySize: Int) = inscribir(peticion(name, phone, email, partySize), clienta = null, yCobrar = false)
 
     /** «Inscribir y cobrar»: aparta el lugar, pone la clase en el carrito y va a «Cobrar». */
     fun addCustomerAndCharge(customer: Customer, partySize: Int, usarPaquete: Boolean = true) =
-        inscribir(peticion(customer, partySize, usarPaquete), yCobrar = true)
+        inscribir(peticion(customer, partySize, usarPaquete), customer, yCobrar = true)
 
-    fun addGuestAndCharge(name: String, phone: String?, email: String?, partySize: Int) = inscribir(peticion(name, phone, email, partySize), yCobrar = true)
+    fun addGuestAndCharge(name: String, phone: String?, email: String?, partySize: Int) = inscribir(peticion(name, phone, email, partySize), clienta = null, yCobrar = true)
 
     private fun peticion(customer: Customer, partySize: Int, usarPaquete: Boolean) = AddAttendeeRequest(
         customerId = customer.id,
@@ -270,9 +270,12 @@ class ClassSessionDetailViewModel @Inject constructor(
     /**
      * Aparta los lugares (el SERVIDOR vuelve a contar el cupo con candado) y usa su paquete si tiene uno que sirva.
      * [pidioSuPaquete]: acaban de tocar «No, usar su paquete», así que si no hay cuál usar también se dice.
+     * [clienta]: la ficha que se tocó, para que su venta salga a su nombre (hz:2c557f40:D1); null si es una invitada.
      * [repite]: la misma petición que no se supo si quedó; si quedó con el último lugar, aquí la clase ya sale llena.
      */
-    private fun inscribir(request: AddAttendeeRequest, yCobrar: Boolean, pidioSuPaquete: Boolean = false, repite: Boolean = false) {
+    private fun inscribir(
+        request: AddAttendeeRequest, clienta: Customer?, yCobrar: Boolean, pidioSuPaquete: Boolean = false, repite: Boolean = false,
+    ) {
         val s = _session.value
         if (s == null) {
             _message.value = Result.failure(Exception("Clase no disponible"))
@@ -300,6 +303,7 @@ class ClassSessionDetailViewModel @Inject constructor(
                         // D13: para el aviso «Clase pendiente» y para que no entre en otra sucursal.
                         persona = request.guestName,
                         venueId = sucursalAlInscribir,
+                        clienta = clienta,
                     )
                     val paquete = attendee.packageUse
                     when {
@@ -325,7 +329,7 @@ class ClassSessionDetailViewModel @Inject constructor(
                             _alInscribir.value = AlInscribir.Pregunta(
                                 titulo = "No se pudo confirmar",
                                 texto = error.message.orEmpty(),
-                                principal = Boton("Intentar otra vez") { inscribir(request, yCobrar, pidioSuPaquete, repite = true) },
+                                principal = Boton("Intentar otra vez") { inscribir(request, clienta, yCobrar, pidioSuPaquete, repite = true) },
                                 otro = Boton("Ahora no"),
                             )
                             refresh(background = true) // pudo quedar: que la lista lo diga
@@ -334,15 +338,15 @@ class ClassSessionDetailViewModel @Inject constructor(
                             AlInscribir.Pregunta(
                                 titulo = "¿Ya se descontó esta clase?",
                                 texto = error.message,
-                                principal = Boton("Sí, sólo apartar su lugar") { inscribir(request.copy(usePackage = null), yCobrar = false) },
-                                otro = Boton("No, usar su paquete") { inscribir(request.copy(addAnother = true), yCobrar, pidioSuPaquete = true) },
+                                principal = Boton("Sí, sólo apartar su lugar") { inscribir(request.copy(usePackage = null), clienta, yCobrar = false) },
+                                otro = Boton("No, usar su paquete") { inscribir(request.copy(addAnother = true), clienta, yCobrar, pidioSuPaquete = true) },
                             )
                         } else {
                             AlInscribir.Pregunta(
                                 titulo = "$quien ya estaba en esta clase",
                                 texto = error.message,
                                 principal = Boton(ENTENDIDO),
-                                otro = Boton("Agregar otro lugar") { inscribir(request.copy(addAnother = true), yCobrar) },
+                                otro = Boton("Agregar otro lugar") { inscribir(request.copy(addAnother = true), clienta, yCobrar) },
                             )
                         }
                         else -> _message.value = Result.failure(error)
