@@ -2489,6 +2489,8 @@ fun CheckoutScreen(
         // irrecuperable y un cobro cobrable encima de una venta ya pagada. Se descubre
         // en el mostrador, con un cliente enfrente.
         val clienteDelCobro = remember(showPaymentFlow) { cartViewModel.selectedCustomer.value }
+        // Con el cobro abierto «Atrás» no hace nada: sin esto cerraba la categoría escondida debajo (hz:94a235df:D5).
+        BackHandler {}
         Box(
             modifier = Modifier
                 .fillMaxSize()

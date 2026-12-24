@@ -466,7 +466,6 @@ fun TableOrderScreen(
         }
     }
     BackHandler { if (!showPayment) requestExit() }
-    BackHandler(enabled = showPhoneCheck && !isTablet && !showPayment) { showPhoneCheck = false }
     // B3 (visto 1): su cobro y su liberación subieron con la pantalla abierta (fuera del cobro): se dice y «atrás» regresa al plano.
     val activa by viewModel.tableSession.active.collectAsState()
     LaunchedEffect(activa == null, showPayment) { if (activa == null && !showPayment) viewModel.showBlockedReason(CUENTA_CERRADA) }
@@ -842,6 +841,8 @@ fun TableOrderScreen(
                 }
             }
             if (showPhoneCheck) {
+                // Aquí y no arriba: registrado al abrir la cuenta, le gana al «atrás» de la categoría que queda debajo (hz:94a235df:D5).
+                BackHandler(enabled = !showPayment) { showPhoneCheck = false }
                 // Sin detener el toque, uno en un hueco de la cuenta llegaba al menú de abajo: cambiaba el tiempo o agregaba un producto.
                 Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).pointerInput(Unit) { detectTapGestures { } }) {
                     Column(modifier = Modifier.fillMaxSize()) {

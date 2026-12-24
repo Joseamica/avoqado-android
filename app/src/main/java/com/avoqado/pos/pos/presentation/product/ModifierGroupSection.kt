@@ -37,6 +37,7 @@ import com.avoqado.pos.pos.data.model.ProductModifierGroup
 import com.avoqado.pos.pos.data.model.SelectedModifier
 import com.avoqado.pos.pos.domain.dejaRepetir
 import com.avoqado.pos.pos.domain.notaDelExtra
+import com.avoqado.pos.pos.domain.minimoExigido
 import com.avoqado.pos.pos.domain.puedeSumar
 import com.avoqado.pos.pos.domain.vecesElegida
 import com.avoqado.pos.pos.data.model.Modifier as ProductModifier
@@ -59,11 +60,6 @@ fun ModifierGroupSection(
     onNota: ((ProductModifier) -> Unit)? = null,
 ) {
     val conContador = group.dejaRepetir && onSumar != null && onRestar != null
-    val requiredCount = if (group.required) {
-        (group.minSelections ?: 0).coerceAtLeast(1)
-    } else {
-        0
-    }
     val selectedCount = selectedModifiers.count { it.groupId == group.id }
 
     Column(
@@ -86,7 +82,7 @@ fun ModifierGroupSection(
             )
             if (group.required) {
                 Text(
-                    text = "Requerido $selectedCount/$requiredCount",
+                    text = "Requerido $selectedCount/${group.minimoExigido}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.error,
                 )

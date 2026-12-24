@@ -1,5 +1,6 @@
 package com.avoqado.pos.pos.presentation.product
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -161,6 +162,8 @@ internal fun CuadriculaDeProductos(
     androidx.compose.runtime.LaunchedEffect(menuCategoryIds, selectedCategory?.id) {
         if (!MenuDelAparato.categoriaAbiertaSigue(selectedCategory?.id, menuCategoryIds)) selectedCategory = null
     }
+    // «Atrás» hace lo que la flecha de la categoría (hz:94a235df:D5). Lo que se abra encima se registra después y gana.
+    BackHandler(enabled = selectedCategory != null) { selectedCategory = null }
 
     Column(modifier = Modifier.fillMaxSize()) {
         // Breadcrumb navigation (only when viewing a category)
