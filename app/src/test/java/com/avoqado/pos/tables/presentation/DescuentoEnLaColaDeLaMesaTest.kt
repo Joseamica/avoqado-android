@@ -271,18 +271,25 @@ class DescuentoEnLaColaDeLaMesaTest {
     }
 
     // Auditoría r2 #3: el envío sobrevive a la pantalla (barra de abajo), pero la pantalla cerrada ya no toca la cuenta abierta.
-    @Test fun `una pantalla cerrada no relee la cuenta cuando termina su envio`() = prueba(::vm) { s ->
-        coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detalle("agua"))
-        s.loadCheck(); advanceUntilIdle()
-        val colgado = CompletableDeferred<Unit>()
-        coEvery { repository.applyOrderDiscount(any(), any(), any(), any(), any(), any()) } coAnswers {
-            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { colgado.await() }; Result.success(Aplicado.AHORA)
+    // hz:dcc82294:D4: también con «Aplicar» un cobro por servicio.
+    @Test fun `una pantalla cerrada no relee la cuenta cuando termina su envio`() {
+        val envios = listOf<Pair<String, (TableOrderViewModel) -> Unit>>("casa" to { it.applyDiscount("casa") }, "servicio:o1" to { it.applyServiceCharge("servicio") })
+        for ((boton, tocar) in envios) prueba(::vm) { s ->
+            coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detalle("agua"))
+            s.loadCheck(); advanceUntilIdle()
+            val colgado = CompletableDeferred<Unit>()
+            val envio: suspend () -> Result<Aplicado> = {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { colgado.await() }; Result.success(Aplicado.AHORA)
+            }
+            coEvery { repository.applyOrderDiscount(any(), any(), any(), any(), any(), any()) } coAnswers { envio() }
+            coEvery { repository.applyServiceCharge(any(), any(), any(), any()) } coAnswers { envio() }
+            tocar(s); runCurrent()
+            assertEquals(boton, s.botonEnCurso.value)
+            s.viewModelScope.cancel()
+            session.start(session.current()!!.copy(serviceChargeCents = 700)) // la pantalla nueva ya leyó su cargo por servicio
+            colgado.complete(Unit); advanceUntilIdle()
+            assertEquals(boton, 700, session.current()!!.serviceChargeCents)
         }
-        s.applyDiscount("casa"); runCurrent()
-        s.viewModelScope.cancel()
-        session.start(session.current()!!.copy(serviceChargeCents = 700)) // la pantalla nueva ya leyó su cargo por servicio
-        colgado.complete(Unit); advanceUntilIdle()
-        assertEquals(700, session.current()!!.serviceChargeCents)
     }
 
     @Test fun `el boton dice que espera y no deja tocarlo, los demas si`() {

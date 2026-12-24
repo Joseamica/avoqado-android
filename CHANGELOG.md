@@ -3,6 +3,9 @@
 ## [Unreleased]
 
 ### Fixed
+- **Mesas: un cobro por servicio ya no se pierde si sales de la mesa mientras se aplica (ANDROID y WINDOWS, hz:dcc82294:D4).** Con el servidor sin
+  contestar, si tocabas «Aplicar» y te ibas por la barra de abajo, el cobro se perdía sin aviso y la cuenta podía cobrarse sin el servicio. Ahora se
+  guarda en la caja y sube solo, una sola vez. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Mesas sin internet: un cobro por servicio puesto a mano ya se suma y la mesa se cobra (ANDROID y WINDOWS, hz:28d26371:D2).** En una mesa abierta
   sin internet, al aplicar «Servicio 10 %» o «Descorche» la cuenta seguía igual y «Pagar» contestaba «Esta mesa tiene cambios sin sincronizar: cóbrala
   cuando se sincronicen.». Ahora entra al total, el porcentaje sube con cada ronda, se cobra en efectivo y el ticket lo trae en su renglón. En la

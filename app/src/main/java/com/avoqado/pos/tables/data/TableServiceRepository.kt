@@ -1101,15 +1101,23 @@ class TableServiceRepository @Inject constructor(
      * hz:28d26371:D2: la fila lleva también [visto], lo que valía al tocarlo. Sólo lo lee este aparato, para decir cuánto debe la mesa
      * (`saldoDeMesaProvisional`); el SERVIDOR lee `serviceChargeId` y lo valora él. Una cuenta abierta sin red va directo a la cola.
      */
-    suspend fun applyServiceCharge(venueId: String, orderId: String, serviceChargeId: String, visto: ServiceChargeOption? = null): Result<Aplicado> {
+    suspend fun applyServiceCharge(venueId: String, orderId: String, serviceChargeId: String, visto: ServiceChargeOption? = null): Result<Aplicado> =
+        // hz:dcc82294:D4: la barra de abajo cierra la mesa con el SERVIDOR colgado. El envío termina igual y, si falla, queda en la cola.
+        kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { mandarCargo(venueId, orderId, serviceChargeId, visto) }
+
+    private suspend fun mandarCargo(venueId: String, orderId: String, serviceChargeId: String, visto: ServiceChargeOption?): Result<Aplicado> {
         val toque = java.util.UUID.randomUUID().toString()
         val eraLocal = esIdLocal(orderId)
-        return runCatching {
+        val quien = tableSession.contextoActual()
+        val enLinea: Result<Aplicado> = runCatching {
             if (eraLocal) throw PorLaCola()
             detrasDeSuSeparacion(venueId, orderId)
             apiService.applyServiceCharge(venueId, orderId, ApplyServiceChargeRequest(serviceChargeId, llaveDelCanje(toque, syncOutbox.deviceId)))
             Aplicado.AHORA
-        }.orQueueOffline(venueId, "APPLY_SERVICE_CHARGE", Aplicado.AL_SINCRONIZAR, id = toque) {
+        }
+        // Si mientras tanto entró otra persona o cambió la sucursal, no se guarda: subiría a su nombre (como [mandarDescuento]).
+        val sinCola = tableSession.contextoActual() != quien
+        val resultado = if (sinCola) enLinea else enLinea.orQueueOffline(venueId, "APPLY_SERVICE_CHARGE", Aplicado.AL_SINCRONIZAR, id = toque) {
             putOrderRef(orderId, eraLocal)
             put("serviceChargeId", kotlinx.serialization.json.JsonPrimitive(serviceChargeId))
             visto?.let { cobro ->
@@ -1119,7 +1127,8 @@ class TableServiceRepository @Inject constructor(
                     put("value", kotlinx.serialization.json.JsonPrimitive(cobro.value))
                 })
             }
-        }.onFailure { Log.e(TAG, "❌ applyServiceCharge failed: ${it.message}") }
+        }
+        return resultado.onFailure { Log.e(TAG, "❌ applyServiceCharge failed: ${it.message}") }
     }
 
     /** Permisos 4e-5 (hz:1c2e2347:D7): el mismo cobro con el PIN de un gerente, hasta [hastaCentavos]. Nunca se encola ([cortesiaEnLinea]). */
