@@ -1531,11 +1531,11 @@ class TableServiceRepository @Inject constructor(
             putOrderRef(orderId, eraLocal)
             put("reason", kotlinx.serialization.json.JsonPrimitive(reason))
             val base = baseItemIds?.filter { it.isNotBlank() }?.distinct()
-            // hz:1c2e2347:D7: lo que esta tablet separó y no ha subido sigue a la vista. Con la lista, el SERVIDOR lo hallaría en otra cuenta y
-            // rechazaría toda la cortesía: va sin ella, como antes. Una separación rechazada no movió nada.
+            // hz:1c2e2347:D7: lo dividido por puesto y sin subir sigue a la vista. Con la lista, el SERVIDOR lo hallaría en otra cuenta y
+            // rechazaría toda la cortesía: va sin ella, como antes. Una división rechazada no movió nada. Lo que se fue con «Separar» ya no
+            // está a la vista (hz:14c40593:D4): con la lista, lo que agregó otra caja se cobra.
             if (base != null && base.size <= TOPE_BASE_DE_LA_COLA && syncOutbox.filasSinResolverDeLaOrden(venueId, setOf(orderId)).none {
-                    (it.tipo == "SPLIT_ORDER" || it.tipo == "SPLIT_BY_SEAT") &&
-                        it.estado != com.avoqado.pos.core.data.local.database.SyncIntentEntity.STATUS_REJECTED })
+                    it.tipo == "SPLIT_BY_SEAT" && it.estado != com.avoqado.pos.core.data.local.database.SyncIntentEntity.STATUS_REJECTED })
                 put("baseItemIds", kotlinx.serialization.json.JsonArray(base.map { kotlinx.serialization.json.JsonPrimitive(it) }))
         }.onFailure { Log.e(TAG, "❌ compWholeOrder failed: ${it.message}") }
     }
