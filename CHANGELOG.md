@@ -3,6 +3,9 @@
 ## [Unreleased]
 
 ### Fixed
+- **Al dividir por puesto o juntar cuentas, la propina elegida para el total de antes ya no se queda puesta (ANDROID y WINDOWS, hz:14c40593:D4).**
+  Si el MESERO la elegía en «Pagar», salía sin cobrar y después dividía o juntaba, el cobro ya no la volvía a preguntar. Ahora sí, también con
+  «Unir» del plano y sin internet. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **La tarjeta de regalo sigue sirviendo si la cuenta cambia de nombre con el cobro abierto (ANDROID y WINDOWS, hz:14c40593:D4).** Si otro aparato
   cobraba la primera cuenta mientras se cobraba «Mesa 4 - 2», ésta pasaba a llamarse «Mesa 4» y la tarjeta contestaba «No se pudo preparar el
   cobro». Ahora el cobro abierto conserva el nombre con que se abrió. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.

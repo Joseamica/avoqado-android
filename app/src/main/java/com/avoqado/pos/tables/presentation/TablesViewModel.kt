@@ -1308,6 +1308,7 @@ class TablesViewModel @Inject constructor(
                     onSuccess = { aplicado ->
                         tableSession.finalizar(vId, setOf(sourceOrderId), sessionEpoch)
                         tableSession.marcarSaldoDesconocido(vId, setOf(targetOrder.id), sessionEpoch)
+                        secureStorage.olvidarPropinaSinCobrar(vId, targetOrder.id)
                         if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) ok++ else enCola++
                     },
                     onFailure = { e ->

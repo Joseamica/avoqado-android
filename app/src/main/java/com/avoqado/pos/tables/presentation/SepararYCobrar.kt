@@ -1,5 +1,6 @@
 package com.avoqado.pos.tables.presentation
 
+import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.local.database.SyncIntentEntity
 import com.avoqado.pos.core.data.sync.FilaDeLaOrden
 import com.avoqado.pos.core.data.sync.SyncIntentTypes
@@ -111,6 +112,18 @@ internal fun motivoParaNoRegalar(colas: EnLasColas?): String? = when {
     colas.efectivoPorSubir -> MESA_COBRO_SIN_SINCRONIZAR
     colas.yaCobrada -> MESA_COBRO_POR_REVISAR
     else -> null
+}
+
+/**
+ * H47 y H76: la cuenta [orden] ya es de otro tamaño (se separó, se dividió por puesto o se juntó con otra, también desde el plano). La propina
+ * elegida en «Pagar» y sin cobrar era del total de antes: se borra y su cobro la vuelve a preguntar. Con pagos preparados no se toca nada: ya
+ * cuentan con ella.
+ */
+internal fun SecureStorage.olvidarPropinaSinCobrar(vId: String, orden: String) {
+    runCatching {
+        val plan = leerPreparacionDeMesa(vId, orden)?.takeIf { it.propinaPendienteCents > 0 && it.pagos.isEmpty() } ?: return
+        guardarPreparacionDeMesa(vId, orden, plan.revision, plan.copy(propinaPendienteCents = 0))
+    }
 }
 
 /**

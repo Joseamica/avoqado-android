@@ -33,9 +33,11 @@ import com.avoqado.pos.payment.presentation.AvisosDeCambioDeMesa
 import com.avoqado.pos.pos.data.ProductsRepository
 import com.avoqado.pos.printing.routing.PrintConfig
 import com.avoqado.pos.printing.routing.PrintConfigRepository
+import com.avoqado.pos.tables.data.ApiFuenteDeVersiones
 import com.avoqado.pos.tables.data.AppliedOrderDiscount
 import com.avoqado.pos.tables.data.AppliedServiceCharge
 import com.avoqado.pos.tables.data.DiningTable
+import com.avoqado.pos.tables.data.FloorPlanRepository
 import com.avoqado.pos.tables.data.OpenCheckSummary
 import com.avoqado.pos.tables.data.OrderDetail
 import com.avoqado.pos.tables.data.OrderDetailItem
@@ -317,6 +319,11 @@ internal class TabletaDePrueba {
             red, mockk(relaxed = true), cocina, mockk(relaxed = true), draftStore = borradores, cobrosLocales = cobrosLocales,
             efectivoEnColaDeCobros = colaDeCobros, avisosDeCambio = cambios, preparacion = tiempos).also { pantallas += it }
     }
+
+    /** El plano de las mesas, sobre la misma sesión, cola y repositorio. */
+    fun planoDeMesas() = TablesViewModel(repo, mockk(relaxed = true), sesion, mockk(relaxed = true), storage, cola, mockk(relaxed = true),
+        FloorPlanRepository(mockk(relaxed = true), mockk(relaxed = true)), mockk(relaxed = true), mockk<ApiFuenteDeVersiones>(relaxed = true),
+        mockk(relaxed = true), draftStore = borradores)
 
     // MARK: La cola
 

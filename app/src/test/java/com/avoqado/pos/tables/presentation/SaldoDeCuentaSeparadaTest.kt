@@ -12,11 +12,9 @@ import com.avoqado.pos.payment.data.EfectivoDelPedido
 import com.avoqado.pos.payment.data.model.ColaDelCobro
 import com.avoqado.pos.payment.presentation.PaymentCompletion
 import com.avoqado.pos.sync.presentation.QuarantineViewModel
-import com.avoqado.pos.tables.data.ApiFuenteDeVersiones
 import com.avoqado.pos.tables.data.Aplicado
 import com.avoqado.pos.tables.data.CuentaDeOrigen
 import com.avoqado.pos.tables.data.CuentaSeparada
-import com.avoqado.pos.tables.data.FloorPlanRepository
 import com.avoqado.pos.tables.data.DiningTable
 import com.avoqado.pos.tables.data.OpenCheckSummary
 import com.avoqado.pos.tables.data.OrderDetail
@@ -992,9 +990,7 @@ class SaldoDeCuentaSeparadaTest : ConTabletaDePrueba() {
         leidaConSuFolio({ it }, cobradaAqui = true)
         tablet.encender()
         tablet.repo.hydrate(SUCURSAL)
-        val plano = TablesViewModel(tablet.repo, mockk(relaxed = true), tablet.sesion, mockk(relaxed = true), tablet.storage, tablet.cola,
-            mockk(relaxed = true), FloorPlanRepository(mockk(relaxed = true), mockk(relaxed = true)), mockk(relaxed = true),
-            mockk<ApiFuenteDeVersiones>(relaxed = true), mockk(relaxed = true), draftStore = tablet.borradores)
+        val plano = tablet.planoDeMesas()
         try {
             fun hoja(id: String) = tablet.repo.tables.value.single().let { m -> m.soloLaCuenta(m.openOrders.single { it.id == id }) }
             plano.anularCuenta(hoja("o2"), "Error")

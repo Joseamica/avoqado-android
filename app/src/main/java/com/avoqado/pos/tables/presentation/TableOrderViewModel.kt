@@ -3282,6 +3282,7 @@ class TableOrderViewModel @Inject constructor(
                 listOf(com.avoqado.pos.tables.data.OrigenEsperado(sourceOrderId, sourceTableId ?: session.tableId)))
             mutarCuenta(vId, session, sourceOrderId) { mutar { repository.mergeOrders(vId, session.orderId, sourceOrderId, esperado, deshacer)  }}.fold(
                 onSuccess = { aplicado ->
+                    olvidarPropinaSinCobrar(vId, session.orderId)
                     tableSession.finalizar(vId, setOf(sourceOrderId), contextoDeSesion)
                     if (!deshacer) tableSession.marcarSaldoDesconocido(vId, session.idsDeLaOrden, contextoDeSesion) // deshecha, lo dice el disco
                     repository.refresh(vId)
@@ -3342,7 +3343,6 @@ class TableOrderViewModel @Inject constructor(
         cambioDeCuenta.value = CambioDeCuenta(switchToCheck(original) ?: return, cobrar = false)
         var fallo: String? = null
         mergeFrom(s.orderId, s.tableId, deshacer) { ok, msg ->
-            if (ok && deshacer) olvidarPropinaSinCobrar(vId, original.id)
             if (ok) mostrarResultado(true, msg) else fallo = msg
         }?.join()
         val motivo = fallo ?: return
@@ -3389,6 +3389,7 @@ class TableOrderViewModel @Inject constructor(
             frenoParaSeparar(enLasColas(vId, session))?.let { onDone(false, it); return@launch }
             mutarCuenta(vId, session) { mutar { repository.splitOrderBySeat(vId, session.orderId, seats)  }}.fold(
                 onSuccess = { aplicado ->
+                    olvidarPropinaSinCobrar(vId, session.orderId)
                     repository.refresh(vId)
                     tableSession.finalizar(vId, session.idsDeLaOrden, contextoDeSesion)
                     onDone(true, if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) "Cuenta dividida por puesto"
@@ -3535,15 +3536,9 @@ class TableOrderViewModel @Inject constructor(
             .map { CuentaRecienSeparada(it, nueva, renglones.size) }
     }
 
-    /**
-     * hz:14c40593:D4 (H47): [orden] ya es de otro tamaño. La propina elegida en «Pagar» y sin cobrar era de la cuenta de antes: se borra y su
-     * cobro la vuelve a preguntar. Con pagos preparados no se toca nada: ya cuentan con ella.
-     */
+    /** hz:14c40593:D4 (H47, H76): [orden] ya es de otro tamaño. */
     private fun olvidarPropinaSinCobrar(vId: String, orden: String) {
-        runCatching {
-            val plan = secureStorage.leerPreparacionDeMesa(vId, orden)?.takeIf { it.propinaPendienteCents > 0 && it.pagos.isEmpty() } ?: return
-            secureStorage.guardarPreparacionDeMesa(vId, orden, plan.revision, plan.copy(propinaPendienteCents = 0))
-        }
+        secureStorage.olvidarPropinaSinCobrar(vId, orden)
     }
 
     internal class CuentaRecienSeparada(val separada: com.avoqado.pos.tables.data.Separada, val llave: String, val productos: Int)

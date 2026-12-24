@@ -16,6 +16,7 @@ import com.avoqado.pos.payment.domain.PreparacionDeMesa
 import com.avoqado.pos.payment.presentation.PaymentFlowViewModel.CambioDeMesa
 import com.avoqado.pos.pos.data.model.ServiceCourseSnapshot
 import com.avoqado.pos.tables.data.CuentaSeparada
+import com.avoqado.pos.tables.data.DiningTable
 import com.avoqado.pos.tables.data.OpenCheckSummary
 import com.avoqado.pos.tables.data.OrderDetail
 import com.avoqado.pos.tables.data.OrderDetailItem
@@ -33,6 +34,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -309,6 +311,55 @@ class SepararYCobrarTest : ConTabletaDePrueba() {
         assertEquals(terminal, separarYCobrar(pantalla, "i3"))
         assertEquals("no se pudo separar", 3700, propina("o1"))
     }
+
+    // H76: dividir por puesto y juntar también le cambian el tamaño.
+    @Test fun `al dividir por puesto, la propina del total de antes ya no está puesta`() = runTest {
+        val pantalla = mesa4EnPantalla(sinRed = false, cuenta = porPuestos)
+        eligePropinaYSale(pantalla)
+        coEvery { tablet.api.splitOrderBySeat(SUCURSAL, "o1") } throws rechazo()
+        assertEquals(false, porPuesto(pantalla).first)
+        assertEquals("no se dividió", 3700, propina("o1"))
+        tablet.conRed.value = false
+        assertEquals(true to SE_APLICARA_AL_SINCRONIZAR, porPuesto(pantalla))
+        assertEquals(0, propina("o1"))
+    }
+
+    @Test fun `al juntarle otra cuenta, tampoco`() = runTest {
+        tablet.plano = planoConMesa4() + mesa5
+        val pantalla = mesa4EnPantalla(sinRed = false)
+        eligePropinaYSale(pantalla)
+        fun juntar(): Boolean {
+            var salio: Boolean? = null
+            pantalla.mergeFrom("o9", "m5") { ok, _ -> salio = ok }
+            esperarHasta("juntar") { salio != null && !pantalla.isLoadingCheck.value }
+            return salio!!
+        }
+        coEvery { tablet.api.mergeOrders(SUCURSAL, "o1", any()) } throws rechazo()
+        assertEquals(false, juntar())
+        assertEquals("no se juntó", 3700, propina("o1"))
+        tablet.conRed.value = false
+        assertEquals(true, juntar())
+        assertEquals(0, propina("o1"))
+    }
+
+    @Test fun `ni con «Unir» del plano`() = runTest {
+        tablet.plano = planoConMesa4() + mesa5
+        tablet.repo.refresh(SUCURSAL).getOrThrow()
+        tablet.preparaciones["o1"] = PreparacionDeMesa(propinaPendienteCents = 3700, revision = 1)
+        tablet.conRed.value = false
+        val plano = tablet.planoDeMesas()
+        try {
+            var lote: Triple<Int, Int, String?>? = null
+            val (recibe, otra) = tablet.repo.tables.value
+            plano.bulkUnir(recibe, listOf(otra)) { ok, fail, motivo -> lote = Triple(ok, fail, motivo) }
+            esperarHasta("unir") { lote != null }
+            assertEquals("quedó en la cola", Triple(0, 0, null), lote)
+        } finally { plano.viewModelScope.cancel() }
+        assertEquals(listOf("MERGE_ORDERS PENDING"), tablet.enLaCola())
+        assertEquals(0, propina("o1"))
+    }
+    private val mesa5 = DiningTable("m5", "5", status = "OCCUPIED", openOrders = listOf(OpenCheckSummary("o9", "1009", total = 50.0)))
+    private fun rechazo() = HttpException(Response.error<Any>(400, "{\"message\":\"No se puede\"}".toResponseBody("application/json".toMediaType())))
 
     private val conPagos = PreparacionDeMesa(listOf(PagoPreparadoDeMesa(1, 5000, FormaPreparadaDeMesa.Efectivo())), propinaPendienteCents = 3700, revision = 4)
     @Test fun `con pagos preparados no separa ni toca su propina`() = frena(MESA_CON_PAGOS_PREPARADOS,
