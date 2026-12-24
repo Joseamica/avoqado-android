@@ -3167,6 +3167,11 @@ class TableOrderViewModel @Inject constructor(
         val session = tableSession.current() ?: return
         val vId = venueId ?: return
         bloqueoDeSaldo(vId, session)?.let { showBlockedReason(it); return }
+        // hz:28d26371:D2: en una mesa abierta sin internet nadie más lo revisa antes de cobrarlo; el SERVIDOR lo rechazaría ya pagado.
+        if (session.isProvisional && !pin.prendido() && !com.avoqado.pos.core.domain.RoleManager(secureStorage).canApplyServiceCharge) {
+            showError("No tienes permiso para aplicar cobros por servicio.")
+            return
+        }
         val marca = "$serviceChargeId:${session.orderId}" // con su cuenta, como la cortesía
         if (_botonEnCurso.value.let { it != null && it != marca }) { showBlockedReason(CUENTA_SE_ACTUALIZA); return }
         val visto = _serviceCharges.value.firstOrNull { it.id == serviceChargeId }
@@ -3220,15 +3225,17 @@ class TableOrderViewModel @Inject constructor(
             showError("No tienes permiso para quitar cobros por servicio.")
             return
         }
-        unSoloEnvio(serviceChargeId) {
+        unSoloEnvio("$QUITAR_POR_SINCRONIZAR$serviceChargeId:${session.orderId}") {
             mutarCuenta(vId, session) { mutar { runCatching {
                 val suyas = syncOutbox.filasSinResolverDeLaOrden(vId, session.idsDeLaOrden)
                     .filter { it.tipo == SyncIntentTypes.APPLY_SERVICE_CHARGE && it.cobro?.id == serviceChargeId }
-                check(tableSession.current()?.isProvisional == true && suyas.isNotEmpty() &&
-                    suyas.all { syncOutbox.quitarCargoSinMandar(vId, it.id) }) { "Se está sincronizando: quítalo cuando vuelva la conexión." }
+                tableSession.current()?.isProvisional == true && suyas.isNotEmpty() && suyas.all { syncOutbox.quitarCargoSinMandar(vId, it.id) }
             } } }.fold(
-                onSuccess = { showMessage("Cobro por servicio quitado") },
-                onFailure = { e -> showSinRed(e.message ?: "No se pudo quitar el cobro") }, // el aviso fijo queda detrás de la ventana
+                // Los dos salen encima de la ventana de cobros; el aviso fijo de la cuenta queda detrás.
+                onSuccess = { quitado ->
+                    if (quitado) showMessage("Cobro por servicio quitado") else showSinRed("Se está sincronizando: quítalo cuando vuelva la conexión.")
+                },
+                onFailure = { e -> showError("No se pudo quitar el cobro", causa = e) },
             )
         }
     }
@@ -4814,7 +4821,8 @@ class TableOrderViewModel @Inject constructor(
             ?.let { round(it.serviceChargeAmount * 100) }
             ?.takeIf { it.isFinite() && it >= 0 && it <= totalCents.toDouble() }?.toInt()
             // hz:28d26371:D2: una mesa sin red no tiene cheque; sus cobros por servicio los dice el disco.
-            ?: deDisco?.takeUnless { it.hayCobro }?.cargosCents ?: 0
+            // Con un abono también: así el ticket del resto no se confunde con la cuenta entera (abono = cobro).
+            ?: deDisco?.cargosCents ?: 0
         // D4 (mesas40): «Atendió» del ticket = el mesero dueño de la cuenta. Ronda 2 de Codex: si hay detalle de ESTA cuenta,
         // manda él, también cuando dice que no tiene mesero (asignación quitada); el nombre guardado sólo si falta el detalle.
         val meseroDeLaCuenta = if (checkDeLaSesion != null) checkDeLaSesion.waiter?.name?.takeIf { it.isNotBlank() } else session.meseroNombre

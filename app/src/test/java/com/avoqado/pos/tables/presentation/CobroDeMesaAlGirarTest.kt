@@ -276,7 +276,9 @@ class CobroDeMesaAlGirarTest {
         for ((llamada, veces) in listOf("onCompWhole = { showWholeCortesia = viewModel.renglonesALaVista() }" to 2, "viewModel.compWholeCheck(reason, vistos)" to 1,
             "onCobrosServicio = { viewModel.loadServiceCharges(); showServiceCharges = true }" to 2, "onApply = { id -> viewModel.applyServiceCharge(id);" to 1,
             // La cuenta de AHORA: abierta sin internet cambia de id con la pantalla abierta, y la marca lleva el nuevo.
-            "enCurso = cargoEnCurso?.removeSuffix(\":\${active.alDia(activa).orderId}\")" to 1)) {
+            "enCurso = cargoEnCurso?.removeSuffix(\":\${active.alDia(activa).orderId}\")" to 1,
+            // hz:28d26371:D2: el ticket resta el cobro de la sesión VIVA (la foto de la pantalla lo trae en 0), y «Quitando…» no es «Aplicando…».
+            "renglonesDelPapelSinRed(viewModel.tableSession.current()," to 1, "if (enCurso == QUITAR_POR_SINCRONIZAR + cobro.id) \"Quitando…\"" to 1)) {
             assertEquals(llamada, veces, Regex.fromLiteral(llamada).findAll(codigo).count())
         }
     }

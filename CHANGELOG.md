@@ -3,6 +3,11 @@
 ## [Unreleased]
 
 ### Fixed
+- **Mesas sin internet: un cobro por servicio puesto a mano ya se suma y la mesa se cobra (ANDROID y WINDOWS, hz:28d26371:D2).** En una mesa abierta
+  sin internet, al aplicar «Servicio 10 %» o «Descorche» la cuenta seguía igual y «Pagar» contestaba «Esta mesa tiene cambios sin sincronizar: cóbrala
+  cuando se sincronicen.». Ahora entra al total, el porcentaje sube con cada ronda, se cobra en efectivo y el ticket lo trae en su renglón. En la
+  ventana sale «Por sincronizar» y se puede *Quitar* mientras no haya salido del aparato. Al volver el internet queda una sola vez. También: «Subtotal (0)»
+  ya no enseña lo del servicio, y sin internet la lista de cobros no dice que no hay cuando no se pudo leer. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Mesas: si el internet vuelve con el cobro abierto, primero sube la última ronda y luego se cobra (ANDROID y WINDOWS, hz:14c40593:D11).** La
   caja le preguntaba al servidor cuánto falta antes de mandarle la ronda guardada, y cobraba la cuenta sin ella. Ahora espera hasta 5 segundos; si
   no sube, dice «Esta mesa tiene cambios sin sincronizar: cóbrala cuando se sincronicen.» con «Reintentar», y si el servidor no la aceptó, manda con

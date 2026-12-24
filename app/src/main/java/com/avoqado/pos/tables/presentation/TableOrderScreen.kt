@@ -4047,7 +4047,8 @@ private fun ServiceChargesDialog(
                                 )
                             }
                             TextButton(onClick = { onQuitarPorSincronizar(cobro.id) }, enabled = enCurso == null) {
-                                Text(if (enCurso == cobro.id) "Quitando…" else "Quitar",
+                                // Su propia marca: con la de «Aplicar» decía «Quitando…» lo que se acababa de poner.
+                                Text(if (enCurso == QUITAR_POR_SINCRONIZAR + cobro.id) "Quitando…" else "Quitar",
                                     color = if (enCurso == null) MaterialTheme.colorScheme.error else Color.Unspecified)
                             }
                         }

@@ -652,14 +652,44 @@ class MesaSinRedTrasReinicioTest {
         } finally { b.viewModelScope.cancel() }
     }
 
-    @Test fun `D2 con un abono el resto cobra lo que falta y el ticket ya no separa el servicio`() = runTest {
+    @Test fun `D2 con un abono el resto cobra lo que falta y su ticket no enseña los productos, aunque el abono valga lo que el cobro`() = runTest {
+        for (abono in listOf(4000, 1000)) {
+            cola.clear()
+            val subject = vm()
+            try {
+                ronda(subject, 10000); conCobros(subject, "diez")
+                val enCola = subject.queued.value.map { it.item }
+                cola += FilaDeLaOrden("abono", "PAY_CASH", "PENDING", abono, seq = 9)
+                assertTrue(subject.preparePagar())
+                val viva = session.current()!!
+                assertEquals(11000 - abono, viva.totalCents)
+                assertEquals(10000, enCola.sumOf { it.grossPrice })
+                assertEquals(emptyList<Any>(), renglonesDelPapelSinRed(viva, enCola, viva.totalCents))
+            } finally { subject.viewModelScope.cancel() }
+        }
+    }
+
+    @Test fun `D2 sin permiso y con el PIN de gerente apagado no lo pone, porque se cobraria antes de que el SERVIDOR lo rechace`() = runTest {
+        every { storage.venuePermissions } returns listOf("orders:read")
         val subject = vm()
         try {
             ronda(subject, 10000); conCobros(subject, "diez")
-            cola += FilaDeLaOrden("abono", "PAY_CASH", "PENDING", 4000, seq = 9)
-            assertTrue(subject.preparePagar())
-            assertEquals(7000, session.current()!!.totalCents)
-            assertEquals(0, session.current()!!.serviceChargeCents)
+            assertEquals(0, cola.count { it.tipo == "APPLY_SERVICE_CHARGE" })
+            assertEquals("No tienes permiso para aplicar cobros por servicio.", subject.actionMessage.value)
+            assertEquals(10000, subject.saldoDeMesa.totalCents)
+        } finally { subject.viewModelScope.cancel() }
+    }
+
+    @Test fun `D2 en una mesa del SERVIDOR no se quita uno en camino, ni se intenta - el toque mismo pudo llevarlo`() = runTest {
+        every { storage.venuePermissions } returns listOf("orders:update")
+        val subject = vm()
+        try {
+            ronda(subject, 10000); conCobros(subject, "diez")
+            session.start(session.current()!!.copy(orderId = "real-1", isProvisional = false))
+            subject.quitarCobroPorSincronizar("diez"); advanceUntilIdle()
+            coVerify(exactly = 0) { outbox.quitarCargoSinMandar(any(), any()) }
+            assertEquals(1, cola.count { it.tipo == "APPLY_SERVICE_CHARGE" })
+            assertEquals("Se está sincronizando: quítalo cuando vuelva la conexión.", subject.mensajeSinRed.value)
         } finally { subject.viewModelScope.cancel() }
     }
 

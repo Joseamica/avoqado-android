@@ -19,6 +19,8 @@ internal const val MESA_CAMBIO_RECHAZADO =
 /** hz:14c40593:D4: se separó sin poder asegurar cuánto valía cada cuenta (el SERVIDOR no mandó sus partes, o ya tenía algo por subir). */
 internal const val SEPARADA_POR_CONFIRMAR =
     "Esta cuenta se separó sin internet y falta confirmar su importe: cóbrala cuando vuelva la conexión."
+/** hz:28d26371:D2: la marca de «Quitar» un cobro que sigue en la cola; la de «Aplicar» el mismo es su id a secas. */
+internal const val QUITAR_POR_SINCRONIZAR = "quitar:"
 internal const val PRE_CUENTA_CON_RECHAZO =
     "Esta mesa tiene un cambio que el servidor rechazó: un gerente lo resuelve en Operaciones por revisar antes de imprimir la precuenta."
 internal const val PRE_CUENTA_CON_PENDIENTES = "Esta mesa tiene cambios sin sincronizar: la precuenta sale cuando se sincronicen."

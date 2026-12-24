@@ -24,7 +24,7 @@ class CargoConLaMismaLlaveTest {
 
     private class Mundo(val repo: TableServiceRepository, val api: ApiService, val encolados: MutableList<Triple<String, JsonObject, String>>)
 
-    private fun mundo(deviceId: String = aparato): Mundo {
+    private fun mundo(deviceId: String = aparato, sesion: TableSession = TableSession()): Mundo {
         val api = mockk<ApiService>()
         val encolados = mutableListOf<Triple<String, JsonObject, String>>()
         val outbox = mockk<SyncOutbox>()
@@ -36,7 +36,7 @@ class CargoConLaMismaLlaveTest {
             arg(3)
         }
         val repo = TableServiceRepository(
-            api, PayloadCache(mockk<CachedPayloadDao>(relaxed = true)), outbox, TableSession(), mockk(relaxed = true),
+            api, PayloadCache(mockk<CachedPayloadDao>(relaxed = true)), outbox, sesion, mockk(relaxed = true),
             TableRoundDraftStore(kotlin.io.path.createTempDirectory("misma-llave").toFile()), coloresDeMesaEnMemoria(),
         )
         return Mundo(repo, api, encolados)
@@ -74,6 +74,15 @@ class CargoConLaMismaLlaveTest {
         m.repo.applyServiceCharge(venue, "orden-1", "sc-2", ServiceChargeOption("sc-2", "Descorche", value = 0.0)).getOrThrow()
         assertEquals(listOf("""{"id":"sc-1","name":"Servicio","type":"PERCENTAGE","value":12.5}""", """{"id":"sc-2","name":"Descorche","type":"FIXED_AMOUNT","value":0.0}"""),
             m.encolados.map { it.second["cobro"].toString() })
+    }
+
+    @Test fun `D2 una cuenta abierta sin red va directo a la cola, nunca al SERVIDOR`() = runTest {
+        val local = "4d58d6f7-02aa-448b-aeeb-d521fc907f07"
+        val m = mundo(sesion = TableSession().apply { start(TableSession.Active("t1", "5", null, local, "LOCAL", 1, 0, TableSession.Mode.ORDERING,
+            isProvisional = true, localOrderId = local)) })
+        assertEquals(Aplicado.AL_SINCRONIZAR, m.repo.applyServiceCharge(venue, local, "sc-1").getOrThrow())
+        coVerify(exactly = 0) { m.api.applyServiceCharge(any(), any(), any()) }
+        assertEquals(local, m.encolados.single().second["localOrderId"]!!.jsonPrimitive.content)
     }
 
     @Test fun `el SERVIDOR contesta 503 «desenlace pendiente» - se encola con la misma llave`() = runTest {
