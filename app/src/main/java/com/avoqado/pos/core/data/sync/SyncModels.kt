@@ -19,6 +19,7 @@ object SyncIntentTypes {
     const val OPEN_TABLE = "OPEN_TABLE"
     const val ADD_ITEMS = "ADD_ITEMS"
     const val PAY_CASH = "PAY_CASH"
+    const val APPLY_SERVICE_CHARGE = "APPLY_SERVICE_CHARGE"
     /** Etapa 3 del KDS (3.4): la caja imprimió la comanda en papel de respaldo (`action = FALLBACK_PRINTED`). */
     const val KDS_TICKET_MARK = "KDS_TICKET_MARK"
     const val KDS_ITEM_PROGRESS = "KDS_ITEM_PROGRESS"
