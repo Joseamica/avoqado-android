@@ -576,6 +576,64 @@ class MesaDelServidorSinRedTest {
         subject.viewModelScope.cancel()
     }
 
+    // MARK: - hz:14c40593:D14: la cuenta se cobró aquí sin internet, la mesa sigue abierta y se vuelve a entrar, todavía sin internet
+
+    private fun TestScope.reabiertaSinInternetCon(efectivo: EfectivoDelPedido): TableOrderViewModel {
+        val antes = mesaDeCien()
+        conInternet = false
+        efectivoGuardado = efectivo
+        cobrosGuardados = abono(subido = false)
+        return reiniciar(antes).also { leer(it) }
+    }
+
+    @Test fun `D14 sin internet, con el efectivo en la cola de cobros, Pagar dice que espera a que suba`() = runTest {
+        val subject = reabiertaSinInternetCon(EfectivoDelPedido.EN_COLA)
+        assertFalse(subject.preparePagar())
+        assertEquals(MESA_COBRO_SIN_SINCRONIZAR, subject.blockedNotice.value)
+        assertEquals(TableSession.Mode.ORDERING, session.current()!!.mode)
+        assertFalse("en la cola puede haber sólo un abono: no se dice «Ya pagada»", subject.cuentaCobradaAqui)
+        subject.viewModelScope.cancel()
+    }
+
+    @Test fun `D14 sin internet, con el efectivo por revisar, Pagar manda a revisarlo`() = runTest {
+        val subject = reabiertaSinInternetCon(EfectivoDelPedido.POR_REVISAR)
+        assertFalse(subject.preparePagar())
+        assertEquals(MESA_COBRO_POR_REVISAR, subject.blockedNotice.value)
+        assertEquals(TableSession.Mode.ORDERING, session.current()!!.mode)
+        subject.viewModelScope.cancel()
+    }
+
+    /** Con el piloto el saldo sin red sale en gris por ese mismo cobro: manda lo que dice la cola de COBROS, no «no alcanzó a ver la cuenta». */
+    @Test fun `D14 con el piloto, sin internet, Pagar dice lo mismo de ese efectivo`() = runTest {
+        for ((efectivo, texto) in listOf(EfectivoDelPedido.EN_COLA to MESA_COBRO_SIN_SINCRONIZAR, EfectivoDelPedido.POR_REVISAR to MESA_COBRO_POR_REVISAR)) {
+            conInternet = true; cobroEnOtraCola = false; efectivoGuardado = EfectivoDelPedido.NINGUNO; session.clear()
+            cuenta = OrderDetail("order-F", status = "PENDING", total = 0.0, version = 3)
+            val antes = mesaConFoto()
+            conInternet = false; cobroEnOtraCola = true; efectivoGuardado = efectivo
+            val subject = reiniciar(antes).also { leer(it) }
+            assertFalse(subject.preparePagar())
+            assertEquals(texto, subject.blockedNotice.value)
+            assertEquals(TableSession.Mode.ORDERING, session.current()!!.mode)
+            subject.viewModelScope.cancel()
+        }
+    }
+
+    @Test fun `D14 con el saldo conocido o con un cambio rechazado, la cola de cobros no manda`() = runTest {
+        val subject = mesaConFoto()
+        conInternet = false; efectivoGuardado = EfectivoDelPedido.EN_COLA
+        cola += FilaDeLaOrden("ronda-rechazada", "ADD_ITEMS", "REJECTED", null, ++seq)
+        assertFalse(subject.preparePagar())
+        val rechazo = motivoParaNoCobrarLaMesa(false, null, "order-F", chequeAlDia = false, enVuelo = false, vioCambios = false,
+            trabajo = TrabajoSinResolver(1, 1, setOf("ADD_ITEMS"), 0))
+        assertEquals(rechazo, subject.blockedNotice.value)
+
+        cola.clear()
+        cobrado(2500)
+        assertFalse(subject.preparePagar())
+        assertEquals(CUENTA_COBRADA_AQUI, subject.blockedNotice.value)
+        subject.viewModelScope.cancel()
+    }
+
     // MARK: - D62: fusionar una cuenta cuyo abono espera en la cola de COBROS
 
     private fun TestScope.fusionar(subject: TableOrderViewModel, origen: String): Pair<Boolean, String>? {
