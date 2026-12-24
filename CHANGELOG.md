@@ -3,6 +3,8 @@
 ## [Unreleased]
 
 ### Fixed
+- **Reembolso por importe: «1,500» ya son mil quinientos pesos (ANDROID y WINDOWS, hz:bbceb700:D14).** Con la coma de miles se leía $1.50: el botón lo
+  decía, pero quien tocaba sin leerlo devolvía de menos. «12,50» sigue siendo $12.50. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Si el servidor falla a medias, la caja ya no pide todo una y otra vez ni parpadea «Sin conexión» (ANDROID y WINDOWS, hz:2ff61ccf:D4).** Con unas
   consultas fallando y otras contestando bien, la conexión se daba por caída y por recuperada varias veces por segundo, y en cada vuelta las
   pantallas y las colas pedían lo suyo otra vez (medido: 70 peticiones en unos 7 segundos). Ahora, recién vuelta la conexión, un error del

@@ -96,6 +96,7 @@ import com.avoqado.pos.transactions.data.model.centavosDelImporte
 import com.avoqado.pos.transactions.data.model.importeEnCentavosExactos
 import com.avoqado.pos.transactions.data.model.importeAjustadoAlTope
 import com.avoqado.pos.transactions.data.model.importeParaDevolver
+import com.avoqado.pos.transactions.data.model.importeTecleado
 import com.avoqado.pos.transactions.data.model.puedeEnviarDevolucion
 import com.avoqado.pos.transactions.data.model.leyendaDeDevolucion
 import com.avoqado.pos.transactions.data.model.opcionesParaDevolver
@@ -353,7 +354,7 @@ fun IssueRefundSheet(
     val paymentTipAmount = transaction.tipAmount
     var includeTip by remember(transaction.id) { elegido("propinaImporte") { true } }
 
-    val parsedAmount = importeEnCentavosExactos(importeParaDevolver(amountStr.replace(',', '.').toDoubleOrNull() ?: 0.0, maxRefundable, soloCompleto))
+    val parsedAmount = importeEnCentavosExactos(importeParaDevolver(importeTecleado(amountStr) ?: 0.0, maxRefundable, soloCompleto))
     val selectedItems = transaction.items.filter { item ->
         item.id != null && selectedItemIds.contains(item.id)
     }
