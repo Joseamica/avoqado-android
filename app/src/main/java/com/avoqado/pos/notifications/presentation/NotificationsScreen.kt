@@ -109,7 +109,9 @@ private fun NotificationsContent(
     // el aviso llega sin destino propio y su detalle vive DENTRO de la app.
     var anuncioAbierto by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(Unit) { viewModel.refresh() }
+    // Al llegar y otra vez al entrar alguien: entrar vacía la lista, y con tu PROPIO PIN desde la barra esta pantalla no se rehace.
+    val sesion by viewModel.generacionDeSesion.collectAsState()
+    LaunchedEffect(sesion) { viewModel.refresh() }
 
     val filteredNotifications = when (NotificationTab.entries[selectedTabIndex]) {
         NotificationTab.ALL -> notifications

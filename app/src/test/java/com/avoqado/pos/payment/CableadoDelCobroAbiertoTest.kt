@@ -120,4 +120,10 @@ class CableadoDelCobroAbiertoTest {
         assertEquals(0, pedidos.veces("copia=detalleDeLaCopia,"))
         assertEquals(2, pedidos.veces("valdetalleSinRedbyviewModel.detalleSinRed.collectAsState()"))
     }
+
+    /** hz:fb02e3e1:D6: sin este cable el carrito no sabe que la cocina ya tiene todo, y la segunda parte vuelve a mandar la comanda. */
+    @Test fun `el cobro le dice al carrito que la comanda ya salio`() {
+        val pantalla = fuente("app/src/main/java/com/avoqado/pos/pos/presentation/checkout/CheckoutScreen.kt")
+        assertTrue(pantalla.contains("comandaMandada=completion.comandaMandada,"))
+    }
 }
