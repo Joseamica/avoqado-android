@@ -6,9 +6,11 @@ import com.avoqado.pos.giftcards.domain.SolicitudDeTarjeta
 import io.mockk.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.test.*
 import org.junit.Test
 import org.junit.Assert.*
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class ResolutorDeSolicitudesDeTarjetaTest {
     private val fake = SolicitudesDeTarjetaTest.Preferencias().apply {
         values["venueId"] = "a"; values["accessToken"] = "fixture-con-sesion"
@@ -29,6 +31,14 @@ class ResolutorDeSolicitudesDeTarjetaTest {
         sobres = listOf(SobreDeLaCuenta("g", "1234", 500.0, 500.0, status, deliveryChannel = "PRINTED",
             usada = false, puedeReenviar = false, puedeCambiarDestino = false, puedeRevelar = false)), cancel = Cancelacion(true))
     private fun vm() = ResolutorDeSolicitudesDeTarjeta(repo, store, storage, red)
+    /**
+     * hz:nube0000:nae4bd87: `start()` trabaja en `Dispatchers.IO` y la prueba le ganaba o no según los hilos: si la red volvía con la pasada
+     * «sin red» todavía en camino, ésa también consultaba. En el reloj de la prueba, `runCurrent()` la termina antes de seguir.
+     */
+    private fun TestScope.vmEnElReloj(coordinador: CobroConSaldoCoordinator? = null) =
+        ResolutorDeSolicitudesDeTarjeta(repo, store, storage, red, coordinador).also {
+            ResolutorDeSolicitudesDeTarjeta::class.java.getDeclaredField("scope").apply { isAccessible = true }.set(it, backgroundScope)
+        }
     @Test fun `P1 orden anotada consulta S4 nunca reenvia venta y ACTIVE publica`() = runBlocking {
         assertTrue(store.guardar(fila()))
         coEvery { repo.cuenta("a", "o") } returns Respuesta.Ok(cuenta("ACTIVE"))
@@ -78,15 +88,15 @@ class ResolutorDeSolicitudesDeTarjetaTest {
         assertEquals(1, maximo)
         assertEquals(1, store.delNegocio("a").size)
     }
-    @Test fun `start al recuperar ambas banderas publica venta y es idempotente`() = runBlocking {
+    @Test fun `start al recuperar ambas banderas publica venta y es idempotente`() = runTest {
         assertTrue(store.guardar(fila())); conectado.value = false; servidor.value = false
         coEvery { repo.cuenta("a", "o") } returns Respuesta.Ok(cuenta("ACTIVE"))
-        val vm = vm(); vm.start(); vm.start()
-        conectado.value = true
+        val vm = vmEnElReloj(); vm.start(); vm.start(); runCurrent()
+        assertEquals("El segundo start() no abre otro oyente", 1, conectado.subscriptionCount.value)
+        conectado.value = true; runCurrent()
         assertTrue(vm.ventasListas.value.isEmpty())
-        servidor.value = true
-        val resultado = withTimeoutOrNull(2000) { vm.ventasListas.first { it.isNotEmpty() } }
-        assertEquals(listOf("k"), resultado)
+        servidor.value = true; runCurrent()
+        assertEquals(listOf("k"), vm.ventasListas.value)
         coVerify(exactly = 1) { repo.cuenta("a", "o") }
     }
 
@@ -180,25 +190,21 @@ class ResolutorDeSolicitudesDeTarjetaTest {
         coVerify(exactly = 1) { repo.recuperarCobro("a", "red") }
     }
 
-    @Test fun vuelveCadaCincoSegundosSoloMientrasHayDuda() = runBlocking {
+    @Test fun vuelveCadaCincoSegundosSoloMientrasHayDuda() = runTest {
         assertTrue(store.guardar(redeem("o", true)))
         val dao = mockk<com.avoqado.pos.core.data.local.database.PendingPaymentDao>()
         coEvery { dao.forVenue(any()) } returns emptyList()
         val coordinador = CobroConSaldoCoordinator(repo, store, storage, CobrosLocalesDeLaCuenta(dao, storage, store))
-        val vm = ResolutorDeSolicitudesDeTarjeta(repo, store, storage, red, coordinador)
-        val llamadas = java.util.concurrent.atomic.AtomicInteger()
-        val segunda = CompletableDeferred<Unit>()
-        coEvery { repo.recuperarCobro("a", "red") } coAnswers {
-            if (llamadas.incrementAndGet() >= 2) segunda.complete(Unit)
-            Respuesta.SinRespuesta
-        }
-        vm.start()
-        val volvio = withTimeoutOrNull(6500) { segunda.await(); true } ?: false
-        assertTrue("Debe volver a consultar tras cinco segundos", volvio)
+        val vm = vmEnElReloj(coordinador)
+        var llamadas = 0
+        coEvery { repo.recuperarCobro("a", "red") } coAnswers { llamadas++; Respuesta.SinRespuesta }
+        vm.start(); advanceTimeBy(5000)
+        assertEquals("Antes de cinco segundos no vuelve", 1, llamadas)
+        runCurrent()
+        assertEquals("Debe volver a consultar tras cinco segundos", 2, llamadas)
         store.dejarPorTerminar("red", "o", "n", 50000)
-        val antes = llamadas.get()
-        delay(5500)
-        assertEquals("porTerminar no sostiene sondeo de cobro", antes, llamadas.get())
+        advanceTimeBy(5500)
+        assertEquals("porTerminar no sostiene sondeo de cobro", 2, llamadas)
     }
 
     @Test fun cambiarSucursalLimpiaLasPublicacionesDeCobroAnterior() = runBlocking {
@@ -214,21 +220,20 @@ class ResolutorDeSolicitudesDeTarjetaTest {
         assertTrue(vm.porRecuperar.value.isEmpty()); assertTrue(vm.porOfrecerAlArrancar.value.isEmpty())
     }
 
-    @Test fun limpiaInerteSinRedYReconectarDespiertaLoMandado() = runBlocking {
+    @Test fun limpiaInerteSinRedYReconectarDespiertaLoMandado() = runTest {
         assertTrue(store.guardar(redeem().copy(llave = "inerte")))
         assertTrue(store.guardar(redeem("o", true)))
         conectado.value = false
         val dao = mockk<com.avoqado.pos.core.data.local.database.PendingPaymentDao>()
         coEvery { dao.forVenue(any()) } returns emptyList()
         val coordinador = CobroConSaldoCoordinator(repo, store, storage, CobrosLocalesDeLaCuenta(dao, storage, store))
-        val vm = ResolutorDeSolicitudesDeTarjeta(repo, store, storage, red, coordinador)
+        val vm = vmEnElReloj(coordinador)
         coEvery { repo.recuperarCobro("a", "red") } returns Respuesta.Ok(CobroConSaldo("p", "o", "n", 80.0, 0.0, emptyList(), 0.0, "PAID", null, null))
-        vm.start()
-        withTimeout(2000) { store.solicitudes.first { rows -> rows.none { it.llave == "inerte" } } }
+        vm.start(); runCurrent()
+        assertTrue(store.solicitudes.value.none { it.llave == "inerte" })
         coVerify(exactly = 0) { repo.recuperarCobro(any(), any()) }
-        conectado.value = true
-        val resuelto = withTimeoutOrNull(2500) { vm.recuperados.first { it.isNotEmpty() } }
-        assertNotNull("Reconectar debe despertar la misma llave", resuelto)
+        conectado.value = true; runCurrent()
+        assertTrue("Reconectar debe despertar la misma llave", vm.recuperados.value.isNotEmpty())
     }
 
     @Test fun porTerminarReleeRestoYSoloSaleAlTerminarLaCuenta() = runBlocking {
