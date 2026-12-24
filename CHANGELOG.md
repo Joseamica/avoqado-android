@@ -12,6 +12,9 @@
   mesa de $115 en «Partes iguales» entre 2, a la segunda persona el 10 % le salía $11.50, el de toda la mesa; ahora son $5.75, y la hoja dice
   «Porcentajes sobre $57.50». Una sola persona que paga en dos formas sigue viendo el de toda la cuenta. iOS: ficha en
   `docs/proyectos/ios-por-hacer.md`.
+- **«Crear cliente» en una venta ya cobrada ya no se cierra a medio guardar (ANDROID y WINDOWS, hz:94a235df:D11).** En el detalle, el reembolso y
+  el cambio, arrastrar la hoja hacia abajo o tocar fuera la cerraba: el cliente se creaba y no quedaba en la venta. Mientras guarda ya no se cierra;
+  al terminar se cierra como siempre, y si falla se ve el motivo. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Mesas: «Regresar el saldo y cancelar» ya funciona en una cuenta recién abierta (ANDROID y WINDOWS, hz:14c40593:D14).** Si la cuenta se abrió
   sin internet y subió con la pantalla abierta, cancelarla con un pago de tarjeta de regalo fallaba hasta salir de la mesa y volver a entrar: se
   pedía con el número provisional del aparato. No se perdía dinero. Ahora usa el de la cuenta ya subida. iOS: ficha en

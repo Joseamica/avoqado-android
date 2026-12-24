@@ -1213,23 +1213,17 @@ fun IssueRefundSheet(
         // «Cambiar» reusa la búsqueda y el alta de clientes de siempre (alta con teléfono obligatorio), como el Cambio.
         val clientes: com.avoqado.pos.customers.presentation.CustomersViewModel = androidx.hilt.navigation.compose.hiltViewModel()
         val cerrarHoja: () -> Unit = { altaDesde = null; escogiendoCliente = false }
-        AvoqadoModalBottomSheet(onDismissRequest = cerrarHoja,
-            // En Android 16 Material le gana al «atrás» del formulario y cerraba la hoja a medio guardar (hz:94a235df:D4).
-            alAtras = if (com.avoqado.pos.designsystem.components.LocalEsEscritorio.current) null else cerrarHoja,
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), conXPropia = true, dragHandle = null,
-            containerColor = MaterialTheme.colorScheme.surface) {
-            Box(Modifier.fillMaxSize()) {
-                val busqueda = altaDesde
-                if (busqueda != null) com.avoqado.pos.customers.presentation.CreateCustomerView(viewModel = clientes,
-                    initialPhone = busqueda.takeIf { it.any(Char::isDigit) }, initialName = busqueda.takeUnless { it.any(Char::isDigit) },
-                    onCustomerCreated = { saldo.escoger(it); altaDesde = null; escogiendoCliente = false },
-                    onBack = { altaDesde = null }, alta = altaDelFormulario, onAlta = { altaDelFormulario = it },
-                    requirePhone = true)
-                else com.avoqado.pos.customers.presentation.CustomersView(viewModel = clientes,
-                    onCustomerSelected = { saldo.escoger(it); escogiendoCliente = false },
-                    onDismiss = { escogiendoCliente = false }, onCreateCustomer = { altaDelFormulario = null; altaDesde = it },
-                    crearCliente = saldo.crearCliente)
-            }
+        com.avoqado.pos.customers.presentation.HojaDeClientes(onCerrar = cerrarHoja) {
+            val busqueda = altaDesde
+            if (busqueda != null) com.avoqado.pos.customers.presentation.CreateCustomerView(viewModel = clientes,
+                initialPhone = busqueda.takeIf { it.any(Char::isDigit) }, initialName = busqueda.takeUnless { it.any(Char::isDigit) },
+                onCustomerCreated = { saldo.escoger(it); altaDesde = null; escogiendoCliente = false },
+                onBack = { altaDesde = null }, alta = altaDelFormulario, onAlta = { altaDelFormulario = it },
+                requirePhone = true)
+            else com.avoqado.pos.customers.presentation.CustomersView(viewModel = clientes,
+                onCustomerSelected = { saldo.escoger(it); escogiendoCliente = false },
+                onDismiss = { escogiendoCliente = false }, onCreateCustomer = { altaDelFormulario = null; altaDesde = it },
+                crearCliente = saldo.crearCliente)
         }
     }
 }

@@ -1,5 +1,6 @@
 package com.avoqado.pos.customers.presentation
 
+import androidx.activity.compose.BackHandler
 import com.avoqado.pos.designsystem.components.AvoqadoDropdownMenu
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -150,6 +151,9 @@ private fun TabletCustomersLayout(
     var altaDelFormulario by viewModel::altaDelFormulario
     val clienteEnEdicion by viewModel.clienteEnEdicion.collectAsState()
     var clienteActualizado by viewModel::clienteActualizado
+
+    // «Atrás» del aparato hace lo que la flecha (o la X) de lo que se ve (hz:94a235df:D10). Va antes de los formularios: el suyo gana.
+    BackHandler { if (showCreateCustomer) viewModel.cerrarFormulario() else onDismiss() }
 
     // Edit Customer overlay
     clienteEnEdicion?.let { cliente ->
@@ -411,6 +415,15 @@ private fun PhoneCustomersLayout(
     var altaDelFormulario by viewModel::altaDelFormulario
     val clienteEnEdicion by viewModel.clienteEnEdicion.collectAsState()
     var clienteActualizado by viewModel::clienteActualizado
+
+    // «Atrás» del aparato hace lo que la flecha (o la X) de lo que se ve (hz:94a235df:D10). Va antes de los formularios: el suyo gana.
+    BackHandler {
+        when {
+            showCreateCustomer -> viewModel.cerrarFormulario()
+            selectedCustomer != null -> selectedCustomer = null
+            else -> onDismiss()
+        }
+    }
 
     // Edit Customer overlay
     clienteEnEdicion?.let { cliente ->
