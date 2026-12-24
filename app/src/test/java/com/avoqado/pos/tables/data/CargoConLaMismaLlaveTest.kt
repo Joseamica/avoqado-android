@@ -28,6 +28,9 @@ class CargoConLaMismaLlaveTest {
 
     private class Mundo(val repo: TableServiceRepository, val api: ApiService, val encolados: MutableList<Triple<String, JsonObject, String>>, val sesion: TableSession)
 
+    /** Lo que la cola de esta caja tiene por subir de la cuenta. */
+    private val enCola = mutableListOf<com.avoqado.pos.core.data.sync.FilaDeLaOrden>()
+
     private fun mundo(deviceId: String = aparato, sesion: TableSession = TableSession()): Mundo {
         val api = mockk<ApiService>()
         val encolados = mutableListOf<Triple<String, JsonObject, String>>()
@@ -35,6 +38,7 @@ class CargoConLaMismaLlaveTest {
         every { outbox.deviceId } returns deviceId
         coEvery { outbox.trabajoEnCamino(any(), any()) } returns false
         coEvery { outbox.separacionEnCamino(any(), any()) } returns false
+        coEvery { outbox.filasSinResolverDeLaOrden(any(), any()) } answers { enCola.toList() }
         coEvery { outbox.enqueue(venue, any(), any(), any()) } answers {
             encolados += Triple(secondArg(), thirdArg(), arg(3))
             arg(3)
@@ -115,6 +119,20 @@ class CargoConLaMismaLlaveTest {
         assertEquals(cuerpo.captured.httpOperation!!.id, id)
         assertEquals("orden-1", payload["orderId"]!!.jsonPrimitive.content)
         assertEquals("sc-1", payload["serviceChargeId"]!!.jsonPrimitive.content)
+    }
+
+    @Test fun `con el primero ya en la cola otro toque no manda otro, y uno rechazado si se puede volver a poner`() = runTest {
+        val m = mundo()
+        val sc1 = ServiceChargeOption("sc-1", "Servicio", "PERCENTAGE", 10.0)
+        fun fila(estado: String) = com.avoqado.pos.core.data.sync.FilaDeLaOrden("toque-1", "APPLY_SERVICE_CHARGE", estado, null, cobro = sc1)
+        coEvery { m.api.applyServiceCharge(venue, "orden-1", any()) } returns SimpleSuccessResponse(success = true)
+        enCola += fila("PENDING")
+        assertEquals(Aplicado.AL_SINCRONIZAR, m.repo.applyServiceCharge(venue, "orden-1", "sc-1", sc1).getOrThrow())
+        coVerify(exactly = 0) { m.api.applyServiceCharge(any(), any(), any()) }
+        assertTrue(m.encolados.isEmpty())
+        assertEquals("otro cobro sí sale", Aplicado.AHORA, m.repo.applyServiceCharge(venue, "orden-1", "sc-2").getOrThrow())
+        enCola[0] = fila("REJECTED")
+        assertEquals(Aplicado.AHORA, m.repo.applyServiceCharge(venue, "orden-1", "sc-1", sc1).getOrThrow())
     }
 
     @Test fun `entra otra persona con el POST en el aire - no se guarda a su nombre`() = runTest {
