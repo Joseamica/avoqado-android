@@ -960,7 +960,7 @@ class FichasDeBarraTest {
         try {
             subject.anularCuenta(foto, "Error")
             advanceUntilIdle()
-            assertTrue(subject.actionState.value is TableActionState.Success)
+            assertEquals("Cuenta cancelada — Mesa 3 liberada", subject.actionMessage.value)
         } finally { subject.viewModelScope.cancel() }
         coVerify(exactly = 0) { repo.clearTable(any(), any(), any()) }
         assertTrue(mesas.value.single().isAvailable)

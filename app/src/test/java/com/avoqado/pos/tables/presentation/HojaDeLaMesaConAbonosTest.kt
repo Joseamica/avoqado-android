@@ -138,21 +138,64 @@ class HojaDeLaMesaConAbonosTest {
         assertFalse(source.contains("startCobrar("))
     }
 
-    /** «Cancelar cuenta» de la hoja de [cual], confirmada por el SERVIDOR; contesta lo que leyó el MESERO. */
-    private fun TestScope.cancelar(cuentas: List<OpenCheckSummary>, cual: OpenCheckSummary): TableActionState {
+    /** «Cancelar cuenta» de la hoja de [cual], confirmada por el SERVIDOR; contesta lo que leyó el MESERO en el plano (H65: la hoja se cierra). */
+    private fun TestScope.cancelar(cuentas: List<OpenCheckSummary>, cual: OpenCheckSummary): String? {
         coEvery { repository.cancelOrder(any(), any(), any(), any()) } returns Result.success(Aplicado.AHORA)
         val subject = vm(mesa.copy(openOrders = cuentas))
         try {
             subject.anularCuenta(mesa.copy(openOrders = listOf(cual)), "Error"); advanceUntilIdle()
-            return subject.actionState.value
+            assertEquals(TableActionState.Idle, subject.actionState.value)
+            assertFalse("salió bien: ni fallo ni «sin conexión»", subject.actionIsError.value || subject.actionEsAviso.value)
+            return subject.actionMessage.value
         } finally { subject.viewModelScope.cancel() }
     }
 
     // hz:14c40593:D4 (H58)
     @Test fun `desde el plano, cancelar una de las dos cuentas no anuncia la mesa liberada`() = runTest {
         val segunda = OpenCheckSummary("o2", "ORD-2", total = 40.0)
-        assertEquals(TableActionState.Success("Cuenta cancelada — Mesa 4 - 2"), cancelar(listOf(cuenta, segunda), segunda))
-        assertEquals(TableActionState.Success("Cuenta cancelada — Mesa 4 liberada"), cancelar(listOf(cuenta), cuenta))
+        assertEquals("Cuenta cancelada — Mesa 4 - 2", cancelar(listOf(cuenta, segunda), segunda))
+        assertEquals("Cuenta cancelada — Mesa 4 liberada", cancelar(listOf(cuenta), cuenta))
+    }
+
+    // H64: la hoja y las acciones del plano usan una sola cuenta; el número es el lugar que lleva en «Cuentas de la mesa».
+    private val dos = mesa.copy(openOrders = listOf(cuenta, OpenCheckSummary("o2", "ORD-2", total = 40.0)))
+
+    @Test fun `con varias cuentas dice cual se usa, con el lugar que lleva en «Cuentas de la mesa»`() {
+        assertEquals("cuenta 1 de 2", cuentaQueSeUsa(dos))
+        assertEquals("la mesa apunta a la segunda", "cuenta 2 de 2", cuentaQueSeUsa(dos.copy(currentOrder = TableOrder("o2", "ORD-2"))))
+        assertEquals("apunta a una que ya se cobró", "cuenta 1 de 2", cuentaQueSeUsa(dos.copy(currentOrder = TableOrder("o9", "ORD-9"))))
+        assertNull("una sola", cuentaQueSeUsa(mesa))
+        assertNull("libre", cuentaQueSeUsa(DiningTable("t2", "5")))
+    }
+
+    @Test fun `el aviso nombra la mesa solo si hay varias elegidas, y se salta las de una cuenta`() {
+        assertEquals(listOf("Sólo se cancela la cuenta 1 de 2 (\$60.00). Las demás siguen abiertas."), avisosDeUnaSolaCuenta(listOf(dos), "se cancela"))
+        val otra = dos.copy(id = "t3", number = "7", currentOrder = TableOrder("o2", "ORD-2"))
+        assertEquals(listOf("Mesa 4: sólo se cancela la cuenta 1 de 2 (\$60.00). Las demás siguen abiertas.",
+            "Mesa 7: sólo se cancela la cuenta 2 de 2 (\$40.00). Las demás siguen abiertas."),
+            avisosDeUnaSolaCuenta(listOf(dos, mesa.copy(id = "t2", number = "5"), otra), "se cancela"))
+        assertEquals(emptyList<String>(), avisosDeUnaSolaCuenta(listOf(mesa), "se cancela"))
+    }
+
+    @Test fun `al asignar, el resultado dice que cuenta se asigno, y con una cuenta por mesa no cambia`() {
+        fun texto(ok: Int, enCola: Int, fail: Int, vararg mesas: DiningTable) = textoDeAsignarLote("Ana", ok, enCola, fail, mesas.toList())
+        assertEquals("1 asignadas a Ana", texto(1, 0, 0, mesa))
+        assertEquals("1 asignadas a Ana. Sólo se asignó la cuenta 1 de 2 (\$60.00). Las demás siguen abiertas.", texto(1, 0, 0, dos))
+        assertEquals("2 asignadas a Ana. Mesa 4: sólo se asignó la cuenta 1 de 2 (\$60.00). Las demás siguen abiertas.",
+            texto(2, 0, 0, dos, mesa.copy(id = "t2", number = "5")))
+        assertEquals("sin internet todavía no se asignó", "1 se aplicarán al sincronizar. Sólo se asigna la cuenta 1 de 2 (\$60.00). Las demás siguen abiertas.",
+            texto(0, 1, 0, dos))
+        assertEquals("no se sabe cuál falló", "1 asignadas a Ana, 1 fallaron", texto(1, 0, 1, dos, mesa.copy(id = "t2", number = "5")))
+        assertEquals("sin confirmar", "0 asignadas a Ana", texto(0, 0, 0, dos))
+    }
+
+    @Test fun `la hoja, Cancelar, Cortesia, Mover y Asignar lo dicen`() {
+        val path = "src/main/java/com/avoqado/pos/tables/presentation/TablesScreen.kt"
+        val source = listOf(File(path), File("app/$path")).first { it.exists() }.readText()
+        listOf("cuentaQueSeUsa(table)?.let", "avisos = avisosDeUnaSolaCuenta(listOf(foto), \"se cancela\")",
+            "avisos = avisosDeUnaSolaCuenta(seleccionDelDialogo, \"se cancela\")", "avisos = avisosDeUnaSolaCuenta(selectedOccupied, \"se da de cortesía\")",
+            "description = avisosDeUnaSolaCuenta(listOf(source), \"se mueve\")", "textoDeAsignarLote(staff.fullName, ok, enCola, fail, mesas)",
+            "durationMs = if (mensaje.length > 60) 6000L else 1600L").forEach { assertTrue(it, source.contains(it)) }
     }
 
     // H59: con la respuesta del pago perdida, el efectivo espera en la cola de cobros y con red la cancelación saldría antes que él.

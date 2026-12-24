@@ -918,11 +918,11 @@ class TablesViewModel @Inject constructor(
                     lanHub.release(table.id)
                     _selectedTableId.value = null
                     // Ola 8 (r12 #3): sólo un 2xx es «anulada»; lo encolado se aplicará al sincronizar (si se rechaza, a la cuarentena).
+                    // H65: la hoja ya se cerró: el resultado lo dice el plano.
+                    _actionState.value = TableActionState.Idle
                     if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) {
-                        _actionState.value = TableActionState.Success(
-                            com.avoqado.pos.tables.domain.avisoDeCuentaCancelada(table.etiqueta, cuentas, setOf(order.id, elegida.id)))
+                        showMessage(com.avoqado.pos.tables.domain.avisoDeCuentaCancelada(table.etiqueta, cuentas, setOf(order.id, elegida.id)))
                     } else {
-                        _actionState.value = TableActionState.Idle
                         showAviso(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
                     }
                 },

@@ -14,6 +14,10 @@
 - **Mesas: la propina elegida sin internet ya no se pierde cuando vuelve la red (ANDROID y WINDOWS, hz:2ff61ccf:D2).** La caja pedía $330 y, al
   volver el internet, pasaba a $300 sin decirlo. Ahora la propina sigue puesta, y si la cuenta cambió mientras tanto dice «La cuenta cambió: ahora
   faltan $350.00». iOS: no aplica (sus mesas no guardan la propina).
+- **Desde el plano ya se sabe qué cuenta de la mesa se cancela, se regala, se mueve o se asigna (ANDROID y WINDOWS, hz:14c40593:D4).** Con dos cuentas
+  abiertas, esas acciones usan una sola y no lo decían. Ahora dicen «Sólo se cancela la cuenta 1 de 2 ($118.80). Las demás siguen abiertas.», y
+  la hoja de la mesa, «Cuenta 1 de 2». Además, al cancelar desde la hoja ya se ve «Cuenta cancelada». iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
 - **Una mesa abierta sin internet ya no ofrece una terminal que no la puede cobrar (ANDROID y WINDOWS, hz:14c40593:D4).** Si la red volvía con
   el cobro abierto, «Cobrar con terminal» se prendía y la tarjeta no salía: daba error. Ahora sigue en gris y dice qué hacer: salir del cobro y
   volver a entrar. Mientras no haya internet, dice que la tarjeta lo necesita. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
