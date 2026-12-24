@@ -56,6 +56,7 @@ class CashDrawerVentaDadaPorCobradaTest {
         val filas = iniciales.associateBy { it.id }.toMutableMap()
         val dao = mockk<PendingPaymentDao>(relaxed = true).also { dao ->
             coEvery { dao.enVueloDelVenue(any()) } answers { filas.values.filter { it.venueId == firstArg<String>() && it.syncStatus == "EN_VUELO" } }
+            coEvery { dao.enVueloDeTodas() } answers { filas.values.filter { it.syncStatus == "EN_VUELO" } }
             coEvery { dao.enVueloAPendiente(any()) } answers {
                 val fila = filas[firstArg()]
                 if (fila?.syncStatus == "EN_VUELO" && fila.q15CaptureJson != null && fila.q15Reason == null) {

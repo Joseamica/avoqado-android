@@ -113,7 +113,7 @@ class CrearClienteGuardandoTest {
     /** Las funciones viven dentro del grafo, que no se monta aquí: se vigila que el candado vaya antes que todo. */
     @Test fun `tocar una pestana o Ver no cierra el formulario que esta guardando`() {
         val grafo = fuente("navigation/AvoqadoNavGraph.kt")
-        listOf("fun navigateToTab(tab: MainTab) {", "fun tocarPestana(tab: MainTab) {").forEach {
+        listOf("fun navigateToTab(tab: MainTab, aSuRaiz: Boolean = false) {", "fun tocarPestana(tab: MainTab) {").forEach {
             assertTrue(it, "guardandoAlta.value) return" in grafo.substringAfter(it).substringBefore("ultimaPestana = tab").substringBefore("moreTabReselectionTick++"))
         }
         assertTrue("bandejaSolicitada && !guardandoAlta" in fuente("settings/MoreMenuScreen.kt"))

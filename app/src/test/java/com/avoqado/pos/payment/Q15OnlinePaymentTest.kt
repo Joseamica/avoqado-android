@@ -90,6 +90,7 @@ class Q15OnlinePaymentTest {
             coEvery { dao.descartarReservaRechazada(any()) } answers { sql(DESCARTAR_RESERVA_RECHAZADA_SQL,mapOf("id" to firstArg<String>())) }
             coEvery { dao.enVueloAPendiente(any()) } answers { sql(EN_VUELO_A_PENDIENTE_SQL,mapOf("id" to firstArg<String>())) }
             coEvery { dao.enVueloDelVenue(any()) } answers { rows().filter { it.venueId==firstArg<String>() && it.syncStatus=="EN_VUELO" } }
+            coEvery { dao.enVueloDeTodas() } answers { rows().filter { it.syncStatus=="EN_VUELO" } }
             coEvery { dao.getPendingPayments(any()) } answers { rows().filter { it.syncStatus=="PENDING" }.take(firstArg()) }
             coEvery { dao.deleteSynced(any()) } answers { sql(Q15_PAYMENT_TTL_SQL,mapOf("olderThan" to firstArg<Long>()));Unit }
             every { dao.getPendingCount() } returns flowOf(0);every { dao.getFailedCount() } returns flowOf(0)

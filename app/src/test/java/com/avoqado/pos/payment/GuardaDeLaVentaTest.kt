@@ -104,6 +104,7 @@ class GuardaDeLaVentaTest {
                 filas[f.id] = f.copy(amountCents = secondArg(), orderId = thirdArg()); 1
             }
             coEvery { dao.enVueloDelVenue(any()) } coAnswers { filas.values.filter { it.venueId == firstArg<String>() && it.syncStatus == "EN_VUELO" } }
+            coEvery { dao.enVueloDeTodas() } coAnswers { filas.values.filter { it.syncStatus == "EN_VUELO" } }
             every { dao.observarEstado(any()) } answers { flowOf(filas[firstArg<String>()]?.syncStatus) }
             every { dao.getPendingCount() } returns flowOf(0)
             every { dao.getFailedCount() } returns flowOf(0)

@@ -11,6 +11,7 @@ import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.inventory.data.InventoryCountSyncCoordinator
 import com.avoqado.pos.payment.data.PaymentSyncService
+import com.avoqado.pos.payment.domain.PaymentOverlayState
 import com.avoqado.pos.printing.routing.StationInfo
 import com.avoqado.pos.reservations.data.ReservationRepository
 import com.avoqado.pos.settings.domain.PosMode
@@ -37,6 +38,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.After
 import org.junit.Rule
 import org.junit.Test
 
@@ -45,6 +47,12 @@ class AppStateVenueRecoveryTest {
 
     @get:Rule
     val mainDispatcherRule = MainDispatcherRule()
+
+    @After
+    fun soltarElCobroAbierto() {
+        PaymentOverlayState.setPaying(false)
+        PaymentOverlayState.avisoSiSeCierraLaSesion = null
+    }
 
     @Test
     fun `repairs the persisted venue token before starting offline replay`() {
@@ -535,6 +543,111 @@ class AppStateVenueRecoveryTest {
         assertEquals("cobro parcial", appState.motivoParaNoCambiarUsuario())
         appState.soltarCarritoDeCobrar(nueva)
         assertEquals(null, appState.motivoParaNoCambiarUsuario())
+    }
+
+    // ── hz:77a30fe8:D8: el SERVIDOR cierra la sesión (sucursal suspendida, llave vencida) con una venta a medias en «Cobrar». ──
+
+    @Test
+    fun `P1 D8 al cerrarse la sesion guarda la venta antes de soltar la sucursal y dice el motivo y donde quedo`() = runTest {
+        val cierre = MutableSharedFlow<Long>()
+        var motivo: String? = "Esta sucursal está suspendida temporalmente."
+        val pasos = mutableListOf<String>()
+        val carritos = mockk<com.avoqado.pos.pos.data.SavedCartsRepository>(relaxed = true)
+        val appState = createAppState(
+            true, {}, {}, {}, onOutboxStart = {}, sessionInvalidated = cierre, savedCartsRepository = carritos,
+            configurarSesion = {
+                every { motivoDelCierre } answers { motivo }
+                every { motivoDelCierre = any() } answers { motivo = firstArg() }
+            },
+        )
+        advanceUntilIdle()
+        every { carritos.alCambiarLaSesion() } answers { pasos += "los carritos sueltan la sucursal" }
+        appState.anotarCarritoDeCobrar(Any(), guardar = { pasos += "guardar"; "La venta quedó en Centro." })
+
+        cierre.emit(2L)
+        advanceUntilIdle()
+
+        assertEquals(listOf("guardar", "los carritos sueltan la sucursal"), pasos)
+        val aviso = appState.sessionGuardMessage.value
+        assertEquals("Esta sucursal está suspendida temporalmente.\n\nLa venta quedó en Centro.", aviso)
+        assertEquals("Se cerró la sesión", appState.tituloDelAviso(aviso!!))
+        assertEquals("el motivo es de este cierre, no del siguiente", null, motivo)
+        assertEquals(null, appState.carritoDeCobrar)
+        assertEquals(false, appState.isLoggedIn.value)
+    }
+
+    @Test
+    fun `P2 D8 sin motivo ni venta a medias el cierre no abre ningun aviso`() = runTest {
+        val cierre = MutableSharedFlow<Long>()
+        val appState = createAppState(
+            true, {}, {}, {}, onOutboxStart = {}, sessionInvalidated = cierre,
+            configurarSesion = { every { motivoDelCierre } returns null },
+        )
+        advanceUntilIdle()
+
+        cierre.emit(2L)
+        advanceUntilIdle()
+
+        assertEquals(null, appState.sessionGuardMessage.value)
+        assertEquals(false, appState.isLoggedIn.value)
+        assertEquals("Sincronización pendiente", appState.tituloDelAviso("Hay 1 operación offline pendiente."))
+    }
+
+    @Test
+    fun `P2 D8 cerrar sesion a mano no guarda la venta ni abre el aviso`() = runTest {
+        val cierre = MutableSharedFlow<Long>(extraBufferCapacity = 1)
+        var guardo = false
+        val appState = createAppState(
+            true, {}, {}, {}, onOutboxStart = {}, sessionInvalidated = cierre,
+            configurarSesion = {
+                every { motivoDelCierre } returns null
+                every { clearSession() } answers { cierre.tryEmit(2L) }
+            },
+        )
+        advanceUntilIdle()
+        appState.anotarCarritoDeCobrar(Any(), guardar = { guardo = true; "La venta quedó en Centro." })
+
+        appState.onLogout()
+        advanceUntilIdle()
+
+        assertEquals(false, guardo)
+        assertEquals(null, appState.sessionGuardMessage.value)
+        assertEquals(false, appState.isLoggedIn.value)
+    }
+
+    /** Un cierre de sesión con la pantalla de cobro de una mesa o cuenta abierta (o cerrada: [abierta]). Devuelve el aviso que ve la CAJERA. */
+    private fun kotlinx.coroutines.test.TestScope.avisoAlCerrarse(abierta: Boolean, cobro: String?, aMano: Boolean = false): String? {
+        val cierre = MutableSharedFlow<Long>(extraBufferCapacity = 1)
+        val appState = createAppState(
+            true, {}, {}, {}, onOutboxStart = {}, sessionInvalidated = cierre,
+            configurarSesion = {
+                every { motivoDelCierre } returns if (aMano) null else "Esta sucursal está suspendida temporalmente."
+                every { clearSession() } answers { cierre.tryEmit(2L) }
+            },
+        )
+        advanceUntilIdle()
+        PaymentOverlayState.setPaying(abierta)
+        PaymentOverlayState.avisoSiSeCierraLaSesion = { cobro }
+        if (aMano) appState.onLogout() else cierre.tryEmit(2L)
+        advanceUntilIdle()
+        assertEquals("es de este cierre, no del siguiente", null, PaymentOverlayState.avisoSiSeCierraLaSesion)
+        return appState.sessionGuardMessage.value
+    }
+
+    @Test
+    fun `P1 D8 con una cuenta a medio registrar el aviso pide revisarla antes de volver a cobrarla`() = runTest {
+        assertEquals(
+            "Esta sucursal está suspendida temporalmente.\n\nEstabas cobrando una cuenta de Centro: revisa.",
+            avisoAlCerrarse(abierta = true, cobro = "Estabas cobrando una cuenta de Centro: revisa."),
+        )
+    }
+
+    @Test
+    fun `P2 D8 el aviso de la cuenta no sale con la pantalla quieta - ni para la venta de Cobrar - ni al cerrar a mano`() = runTest {
+        val soloElMotivo = "Esta sucursal está suspendida temporalmente."
+        assertEquals("pantalla quieta", soloElMotivo, avisoAlCerrarse(abierta = true, cobro = null))
+        assertEquals("«Cobrar» trae su propio aviso", soloElMotivo, avisoAlCerrarse(abierta = false, cobro = "Estabas cobrando"))
+        assertEquals("a mano", null, avisoAlCerrarse(abierta = true, cobro = "Estabas cobrando", aMano = true))
     }
 
     @Test

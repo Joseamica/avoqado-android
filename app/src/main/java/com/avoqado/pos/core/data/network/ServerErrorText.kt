@@ -87,6 +87,16 @@ object ServerErrorText {
             error.cause is java.io.EOFException ||
             error.message?.startsWith("unexpected end of stream", ignoreCase = true) == true
 
+    /** `message` y `code` de un cuerpo de error del SERVIDOR (`{ message, code? }`); lo que no se pueda leer, `null`. */
+    fun mensajeYCodigo(cuerpo: String?): Pair<String?, String?> = try {
+        val raiz = JSON.parseToJsonElement(cuerpo.orEmpty()) as? kotlinx.serialization.json.JsonObject
+        fun texto(llave: String) =
+            (raiz?.get(llave) as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+        texto("message") to texto("code")
+    } catch (_: Exception) {
+        null to null
+    }
+
     /**
      * El `message` que el server puso en el cuerpo del error, o null si no vino.
      *
