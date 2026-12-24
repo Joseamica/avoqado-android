@@ -676,7 +676,7 @@ class MesaSinRedTrasReinicioTest {
 
             coEvery { outbox.quitarCargoSinMandar(any(), any()) } returns false
             subject.quitarCobroPorSincronizar("diez"); advanceUntilIdle()
-            assertEquals("Se está sincronizando: quítalo cuando vuelva la conexión.", subject.blockedNotice.value)
+            assertEquals("Se está sincronizando: quítalo cuando vuelva la conexión.", subject.mensajeSinRed.value)
             assertEquals(11000, subject.saldoDeMesa.totalCents)
         } finally { subject.viewModelScope.cancel() }
     }

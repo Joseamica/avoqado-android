@@ -3217,7 +3217,7 @@ class TableOrderViewModel @Inject constructor(
         val session = tableSession.current() ?: return
         val vId = venueId ?: return
         if (!com.avoqado.pos.core.domain.RoleManager(secureStorage).canApplyServiceCharge) {
-            showBlockedReason("No tienes permiso para quitar cobros por servicio.")
+            showError("No tienes permiso para quitar cobros por servicio.")
             return
         }
         unSoloEnvio(serviceChargeId) {
@@ -3228,7 +3228,7 @@ class TableOrderViewModel @Inject constructor(
                     suyas.all { syncOutbox.quitarCargoSinMandar(vId, it.id) }) { "Se está sincronizando: quítalo cuando vuelva la conexión." }
             } } }.fold(
                 onSuccess = { showMessage("Cobro por servicio quitado") },
-                onFailure = { e -> showBlockedReason(e.message ?: "No se pudo quitar el cobro") },
+                onFailure = { e -> showSinRed(e.message ?: "No se pudo quitar el cobro") }, // el aviso fijo queda detrás de la ventana
             )
         }
     }
