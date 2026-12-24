@@ -57,6 +57,16 @@ class SinCategoriaAlEditarTest {
         rule.onAllNodesWithText("Sin categoría").assertCountEquals(0)
     }
 
+    // Una categoría apagada no viene en la lista: sin la del propio producto, el campo diría «Sin categoría» y no habría cómo volver.
+    @Test fun `la categoria apagada del producto sigue en su selector`() {
+        abrirSelector(
+            ArticleProduct(id = "p1", name = "Huevos", categoryId = "c2", category = ArticleCategory(id = "c2", name = "Desayunos")),
+            seVe = "Desayunos",
+        )
+
+        rule.onAllNodesWithText("Desayunos").assertCountEquals(2) // el campo y la opción
+    }
+
     @Test fun `al crear se sigue ofreciendo`() {
         abrirSelector(producto = null, seVe = "Sin categoría")
 
