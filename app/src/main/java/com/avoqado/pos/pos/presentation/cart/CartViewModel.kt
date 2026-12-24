@@ -3357,6 +3357,8 @@ class CartViewModel @Inject constructor(
         personasQueFaltan: Int? = null,
         /** hz:83064746:D5 (Codex r4 #4): los cobros con tarjeta de este pago; su venta se suelta al retirar la copia. */
         cobrosConTarjeta: List<String> = emptyList(),
+        /** hz:fb02e3e1:D6: el cobro ya mandó a cocina todo el carrito (`PaymentCompletion.comandaMandada`). */
+        comandaMandada: Boolean = false,
     ): CobroAplicado = delCobro {
         // 🔴 Se fotografía ANTES de tocar nada: cerrar la venta borra la validación,
         // el código y el staff, y la captura corre después. Ver [ReferralPendiente].
@@ -3416,6 +3418,7 @@ class CartViewModel @Inject constructor(
                 // orden PAGADA (pasa con un premio mayor que la parte cobrada). Dejarlo permitía cobrarlo
                 // otra vez en una orden nueva (hallazgo P1 de Codex, ronda 2).
                 if (remainingBalanceCents <= 0 && !_cartState.value.isEmpty) clearCart()
+                if (comandaMandada) _cartState.update { it.copy(items = it.items.map { linea -> linea.copy(piezasEnCocina = linea.quantity, notaEnCocina = linea.itemNote) }) }
                 // D7 (27-oct): el SERVIDOR confirmó un saldo que no es lo que valen los renglones que quedan (otra caja
                 // abonó, la terminal quitó un descuento) o ya no queda renglón: el carrito enseña ESE saldo, en la misma
                 // venta, para que se pueda cobrar. Sin confirmación (resta local) no se toca: es la de siempre.
@@ -5136,7 +5139,9 @@ class CartViewModel @Inject constructor(
         val suyas = venta.items.associateBy { it.id }
         val quedan = actual.items.mapNotNull { linea ->
             val suya = suyas[linea.id] ?: return@mapNotNull linea
-            (linea.quantity - suya.quantity).takeIf { it > 0 }?.let { linea.copy(id = UUID.randomUUID().toString(), quantity = it) }
+            // Lo que se queda entró después: ninguna de esas piezas fue todavía a la cocina.
+            (linea.quantity - suya.quantity).takeIf { it > 0 }
+                ?.let { linea.copy(id = UUID.randomUUID().toString(), quantity = it, piezasEnCocina = 0, notaEnCocina = null) }
         }
         finalizarVenta()
         if (quedan.isNotEmpty()) _cartState.update { it.copy(items = quedan) }
