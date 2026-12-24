@@ -62,6 +62,15 @@ data class Estimate(
 
     val itemCount: Int
         get() = items?.size ?: 0
+
+    /** «Buscar»: por cliente, número o importe. El importe se encuentra con o sin su coma: «1500», «1,500» o «$1,500.00» (hz:2218efb2:D5). */
+    fun coincideConBusqueda(texto: String): Boolean {
+        val query = texto.lowercase()
+        val importe = query.replace(",", "")
+        return customerName?.lowercase()?.contains(query) == true ||
+            number?.contains(query) == true ||
+            (importe.isNotEmpty() && displayTotal.replace(",", "").contains(importe))
+    }
 }
 
 @Serializable

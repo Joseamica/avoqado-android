@@ -1151,15 +1151,20 @@ class SaldoDeCuentaSeparadaTest : ConTabletaDePrueba() {
 
     // MARK: - Tocar en cuanto se ve la cuenta
 
-    /** Abre la cuenta nueva y da [toque] mientras la tablet todavía lee cuánto debe; esa lectura termina primero. */
-    private fun TestScope.alAbrirLaNueva(pantalla: TableOrderViewModel, toque: () -> Unit) {
+    /**
+     * Abre la cuenta nueva y da [toque] mientras la tablet todavía lee cuánto debe; esa lectura termina primero. [antesDeSuSaldo]: las
+     * lecturas que el toque hace antes de la del saldo; no esperan, o las dos del saldo nunca se cruzarían.
+     */
+    private fun TestScope.alAbrirLaNueva(pantalla: TableOrderViewModel, antesDeSuSaldo: Int = 0, toque: () -> Unit) {
         val (alAbrir, alTocar) = List(2) { CompletableDeferred<Unit>() }
-        tablet.puertas += alAbrir
-        repeat(20) { tablet.puertas += alTocar } // abrir la cuenta hace otra lectura en paralelo: también espera, y no le quita la puerta al toque
+        repeat(2) { tablet.puertas += alAbrir } // abrir la cuenta hace dos lecturas a la vez y cualquiera llega primero: cuánto debe y qué frena separarla
+        repeat(antesDeSuSaldo) { tablet.puertas += CompletableDeferred(Unit) }
+        repeat(20) { tablet.puertas += alTocar }
         verLaNueva(pantalla)
-        esperarHasta("empezar a leer cuánto debe") { tablet.puertas.size <= 20 }
+        esperarHasta("empezar a leer cuánto debe") { tablet.puertas.size <= 20 + antesDeSuSaldo }
         toque()
-        runCurrent()
+        esperarHasta("leer lo de antes del saldo") { tablet.puertas.size <= 20 }
+        repeat(50) { runCurrent(); Thread.sleep(2) } // el toque llega a pedir su saldo: espera su turno, no hay nada que mirar
         alAbrir.complete(Unit)
         esperarHasta("saber cuánto debe") { pantalla.saldoDeMesaConocido }
         alTocar.complete(Unit)
@@ -1179,7 +1184,7 @@ class SaldoDeCuentaSeparadaTest : ConTabletaDePrueba() {
         val pantalla = mesa4EnPantalla()
         val k = separada(pantalla, "i2", "i3")
         var hecha = false
-        alAbrirLaNueva(pantalla) { pantalla.viewModelScope.launch { pantalla.separar(listOf("i3")); hecha = true } }
+        alAbrirLaNueva(pantalla, antesDeSuSaldo = 1) { pantalla.viewModelScope.launch { pantalla.separar(listOf("i3")); hecha = true } }
         esperarHasta("separar") { hecha }
         assertEquals(json("""{"localOrderId":"$k","itemRefs":[{"id":"i3"}],"newLocalOrderId":"${nueva()}","importeCents":8910,"restoCents":3960,"sinAjustes":false}"""),
             tablet.payload("SPLIT_ORDER"))

@@ -83,6 +83,9 @@ fun TipSelectionScreen(
     )
 }
 
+/** hz:2ff61ccf:D3: lo dice la hoja de la propina y, cuando la elige el cliente en su pantalla, la espera de la caja. */
+internal fun porcentajesSobre(baseCents: Int) = "Porcentajes sobre ${formatMoney(baseCents / 100.0)}"
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TipSelectionSheet(
@@ -92,6 +95,8 @@ fun TipSelectionSheet(
     onTipSelected: (Int) -> Unit,
     onSkip: () -> Unit,
     onDismiss: () -> Unit,
+    /** En una mesa, donde otra persona pudo pagar ya su parte: dice de qué importe salen los porcentajes. */
+    diceLaBase: Boolean = false,
 ) {
     // Swipe-to-dismiss used to silently commit tip=0 (and lose a partially
     // entered custom tip). Require an explicit "Sin propina" / tip choice.
@@ -158,6 +163,14 @@ fun TipSelectionSheet(
                         modifier = Modifier.size(16.dp),
                     )
                 }
+            }
+
+            if (diceLaBase) {
+                Text(
+                    text = porcentajesSobre(tipBaseCents),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
 
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))

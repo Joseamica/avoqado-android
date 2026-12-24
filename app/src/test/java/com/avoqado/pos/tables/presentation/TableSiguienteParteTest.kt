@@ -15,6 +15,7 @@ import com.avoqado.pos.core.data.sync.SyncOutbox
 import com.avoqado.pos.core.data.sync.TrabajoSinResolver
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.payment.data.CashPaymentRepository
+import com.avoqado.pos.payment.data.ConciliacionDelCobro
 import com.avoqado.pos.payment.data.PaymentSyncService
 import com.avoqado.pos.payment.data.model.ColaDelCobro
 import com.avoqado.pos.payment.presentation.PaymentCompletion
@@ -89,7 +90,7 @@ class TableSiguienteParteTest {
             listOf(OrderDetailPayment("abono", pagadoCents / 100.0, 0.0, "COMPLETED")),
     )
 
-    private fun mesa(provisional: Boolean = false, localOrderId: String? = null): TableOrderViewModel {
+    private fun mesa(provisional: Boolean = false, localOrderId: String? = null, borradores: TableRoundDraftStore? = null): TableOrderViewModel {
         every { repository.tables } returns MutableStateFlow(emptyList())
         every { repository.ownership } returns MutableStateFlow(TableServiceRepository.TableOwnership())
         coEvery { repository.getOrderDetail(venue, idCuenta) } returns Result.success(cuenta())
@@ -97,8 +98,7 @@ class TableSiguienteParteTest {
         every { outbox.pendingCount } returns MutableStateFlow(0)
         coEvery { outbox.trabajoSinResolverDeLaOrden(any(), any()) } returns TrabajoSinResolver(0, 0, emptySet(), 0)
         coEvery { pagosLocales.forVenue(venue) } returns emptyList()
-        val drafts = if (provisional) TableRoundDraftStore(temporal.newFolder()) else null
-        if (drafts != null) guardarRondaYAbono(drafts)
+        val drafts = if (provisional) TableRoundDraftStore(temporal.newFolder()).also(::guardarRondaYAbono) else borradores
         session.start(TableSession.Active(
             tableId = "mesa", tableNumber = "5", areaName = null, orderId = idCuenta, orderNumber = "1",
             version = 1, totalCents = 100_000, mode = TableSession.Mode.ORDERING,
@@ -126,7 +126,7 @@ class TableSiguienteParteTest {
             efectivoEnColaDeCobros = CashPaymentRepository(storage, pagosLocales),
             paymentSyncService = sincronizador,
             database = database,
-        )
+        ).also { it.discoParaFusionar = kotlin.coroutines.EmptyCoroutineContext }
     }
 
     private fun guardarRondaYAbono(drafts: TableRoundDraftStore) {
@@ -228,6 +228,56 @@ class TableSiguienteParteTest {
             cambiosEnCola.emit(setOf("pos_sync_intents"))
             advanceUntilIdle()
             assertEquals("Otro aviso de la mesa", mesa.blockedNotice.value)
+        } finally { mesa.viewModelScope.cancel() }
+    }
+
+    // MARK: - hz:2218efb2:D3: el efectivo se guardó con el id con que esta tablet abrió la mesa sin internet
+
+    /** La mesa ya subió: el acuse de su apertura quedó en disco y desde el plano se abre con su id del SERVIDOR. */
+    private fun discoDeLaMesaQueYaSubio(): File =
+        temporal.newFolder().also { TableRoundDraftStore(it).promote(venue, "apertura-local", idCuenta) }
+
+    private suspend fun noSeVuelveACobrar(mesa: TableOrderViewModel) {
+        for ((fila, aviso) in listOf(
+            pagoLocal(PaymentSyncStatus.PENDING) to MESA_COBRO_SIN_SINCRONIZAR,
+            pagoLocal(PaymentSyncStatus.PENDING, ConciliacionDelCobro.PRICE_PROOF_PENDING) to MESA_COBRO_POR_REVISAR,
+            pagoLocal(PaymentSyncStatus.EN_VUELO) to MESA_COBRO_POR_REVISAR,
+            pagoLocal(PaymentSyncStatus.FAILED) to MESA_COBRO_POR_REVISAR,
+        )) {
+            coEvery { pagosLocales.forVenue(venue) } returns listOf(fila.copy(orderId = "apertura-local"))
+            assertFalse("${fila.syncStatus} ${fila.q15Reason}", mesa.preparePagar())
+            assertEquals(aviso, mesa.blockedNotice.value)
+            assertEquals(TableSession.Mode.ORDERING, session.current()?.mode)
+        }
+    }
+
+    @Test fun `P1 al reabrir la mesa desde el plano se encuentra el efectivo guardado con su id de aqui`() = runTest {
+        val disco = TableRoundDraftStore(discoDeLaMesaQueYaSubio())
+        // Se cobró con la cuenta recién subida y la tablet volvió al plano: la sesión ya no recuerda el id de aquí.
+        session.start(TableSession.Active(tableId = "mesa", tableNumber = "5", areaName = null, orderId = idCuenta, orderNumber = "1", version = 1,
+            totalCents = 100_000, mode = TableSession.Mode.PAYING, localOrderId = "apertura-local"), venue)
+        session.finalizar(venue, setOf(idCuenta))
+        val mesa = mesa(borradores = disco)
+        try {
+            mesa.loadCheck(); advanceUntilIdle()
+            noSeVuelveACobrar(mesa)
+        } finally { mesa.viewModelScope.cancel() }
+    }
+
+    @Test fun `P1 con la app recien abierta se encuentra el efectivo guardado con su id de aqui`() = runTest {
+        val mesa = mesa(borradores = TableRoundDraftStore(discoDeLaMesaQueYaSubio()))
+        try {
+            mesa.loadCheck(); advanceUntilIdle()
+            noSeVuelveACobrar(mesa)
+        } finally { mesa.viewModelScope.cancel() }
+    }
+
+    @Test fun `el efectivo de otra mesa abierta sin internet no detiene a esta`() = runTest {
+        val mesa = mesa(borradores = TableRoundDraftStore(discoDeLaMesaQueYaSubio()))
+        try {
+            mesa.loadCheck(); advanceUntilIdle()
+            coEvery { pagosLocales.forVenue(venue) } returns listOf(pagoLocal(PaymentSyncStatus.PENDING).copy(orderId = "otra-local"))
+            assertTrue(mesa.preparePagar())
         } finally { mesa.viewModelScope.cancel() }
     }
 

@@ -63,9 +63,14 @@ class RenglonesDeLaMesaParaVerTest {
     @Test
     fun `D14 el papel de una cuenta abierta sin red lleva sus rondas solo si cuadran y solo si es de esta caja`() {
         val rondas = listOf(enCola("Agua", 2000), enCola("Cafe", 3000))
-        assertEquals(rondas, renglonesDelPapelSinRed(provisional = true, rondas, subtotalCents = 5000))
-        assertTrue("cuenta del SERVIDOR: «Cuenta Mesa N» (D4)", renglonesDelPapelSinRed(provisional = false, rondas, 5000).isEmpty())
-        assertTrue("no cuadran con lo cobrado", renglonesDelPapelSinRed(provisional = true, rondas, 4500).isEmpty())
-        assertTrue("sin rondas", renglonesDelPapelSinRed(provisional = true, emptyList(), 0).isEmpty())
+        val sinRed = com.avoqado.pos.tables.data.TableSession.Active("t", "5", null, "local-1", "86-001", 0, 0,
+            com.avoqado.pos.tables.data.TableSession.Mode.PAYING, isProvisional = true)
+        assertEquals(rondas, renglonesDelPapelSinRed(sinRed, rondas, subtotalCents = 5000))
+        assertTrue("cuenta del SERVIDOR: «Cuenta Mesa N» (D4)", renglonesDelPapelSinRed(sinRed.copy(isProvisional = false), rondas, 5000).isEmpty())
+        assertTrue("no cuadran con lo cobrado", renglonesDelPapelSinRed(sinRed, rondas, 4500).isEmpty())
+        assertTrue("sin rondas", renglonesDelPapelSinRed(sinRed, emptyList(), 0).isEmpty())
+        // hz:28d26371:D2: $50 de productos y $5 de servicio son los $55 que se cobran.
+        assertEquals(rondas, renglonesDelPapelSinRed(sinRed.copy(serviceChargeCents = 500), rondas, 5500))
+        assertTrue("sin el cobro de la sesión viva no cuadra", renglonesDelPapelSinRed(sinRed, rondas, 5500).isEmpty())
     }
 }

@@ -13,6 +13,7 @@ import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.customers.data.CustomersRepository
 import com.avoqado.pos.customers.data.model.Customer
+import com.avoqado.pos.customers.presentation.CustomersViewModel
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.navigation.MainGraphAccess
 import com.avoqado.pos.navigation.MainTab
@@ -92,14 +93,21 @@ class InscribirSinCobrarTest {
 
     private fun abrirAgregarAsistente(puesto: String) {
         val vm = vm()
+        val buscador = CustomersViewModel(mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true))
         compose.setContent {
             AvoqadoTheme {
-                ClassSessionDetailScreen({}, {}, onChargeSeeded = if (veCobrar(puesto)) ({ idasACobrar++ }) else null, viewModel = vm)
+                ClassSessionDetailScreen({}, {}, onChargeSeeded = if (veCobrar(puesto)) ({ idasACobrar++ }) else null, viewModel = vm, buscador = buscador)
             }
         }
         compose.onNodeWithText("Asistentes (0/10)").tocar()
-        compose.onNodeWithText("Agregar asistente").tocar()
+        abrirHoja()
         compose.onNodeWithText("Cliente existente").assertExists()
+    }
+
+    private fun abrirHoja() {
+        compose.onNodeWithText("Agregar asistente").tocar()
+        compose.mainClock.advanceTimeBy(600) // el primer medio segundo no elige a nadie (hz:99e19f75:D12)
+        compose.waitForIdle()
     }
 
     private fun SemanticsNodeInteraction.tocar() {
@@ -136,7 +144,7 @@ class InscribirSinCobrarTest {
         compose.onNodeWithContentDescription("Solo inscribir").tocar()
         assertEquals(listOf(3), inscritos.map { it.partySize })
 
-        compose.onNodeWithText("Agregar asistente").tocar()
+        abrirHoja()
         irAInvitado()
         compose.onNodeWithText("+").tocar()
         compose.onNodeWithText("Solo inscribir").tocar()

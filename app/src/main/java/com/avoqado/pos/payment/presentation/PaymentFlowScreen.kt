@@ -697,7 +697,8 @@ fun PaymentFlowScreen(
                 if (customerDisplayActive) {
                     WaitingForCustomerScreen(
                         title = "El cliente está eligiendo propina",
-                        subtitle = "Pídele que use la pantalla frente a él",
+                        subtitle = "Pídele que use la pantalla frente a él" +
+                            if (cobroDesdeMesa) "\n${porcentajesSobre(viewModel.currentTipPercentageBaseCents())}" else "",
                         skipLabel = "Continuar sin propina",
                         onSkip = { viewModel.submitTip(0) },
                         onCancel = cancelarElCobro,
@@ -733,6 +734,7 @@ fun PaymentFlowScreen(
                         onCobrarConMaquina = viewModel::cobrarConMaquina,
                         onImprimirTicketsDeLaMaquina = { viewModel.maquina?.imprimirTicketsPendientes() },
                         pagoMixto = pagoMixtoVisible(currentState),
+                        cobroDeMesa = viewModel.cobroDeMesa,
                     )
                     TipSelectionSheet(
                         amountCents = currentState.amount,
@@ -741,6 +743,7 @@ fun PaymentFlowScreen(
                         onTipSelected = { viewModel.submitTip(it) },
                         onSkip = { viewModel.submitTip(0) },
                         onDismiss = viewModel::cerrarPropina,
+                        diceLaBase = cobroDesdeMesa,
                     )
                 }
             }
@@ -838,6 +841,7 @@ fun PaymentFlowScreen(
                         { if (toqueDeLaFaseVigente(currentState)) viewModel.abrirPropinaDesdeElCobro() }
                     } else null,
                     pagoMixto = pagoMixto,
+                    cobroDeMesa = viewModel.cobroDeMesa,
                     avisosDeMesa = {
                         if (eligiendo != null && rechazo != null) {
                             AvisoDeRechazoDelUltimoPago(rechazo) {

@@ -315,8 +315,7 @@ private fun LoadedDetailView(
                 .padding(top = if (showBackButton) 0.dp else 20.dp, bottom = 10.dp),
         )
 
-        // Cortesía badge: $0 payment with items that have value = fully comped order
-        if (transaction.amount == 0.0 && transaction.items.any { it.amount > 0 }) {
+        if (transaction.regaladaCompleta) {
             Text(
                 text = "• Cortesía •",
                 fontSize = metrics.smallSize,
@@ -788,8 +787,6 @@ private fun PaymentSection(transaction: Transaction) {
 @Composable
 private fun ItemsSection(transaction: Transaction) {
     val metrics = LocalDetailMetrics.current
-    // Courtesy heuristic: $0 payment with items that had value = fully comped.
-    val isCourtesyTransaction = transaction.amount == 0.0 && transaction.items.any { it.amount > 0 }
     Column(modifier = Modifier.padding(bottom = metrics.sectionBottomSpacing)) {
         Text(
             text = "Productos",
@@ -815,7 +812,9 @@ private fun ItemsSection(transaction: Transaction) {
                 )
             }
             suyos.forEach { item ->
-                val isItemComped = isCourtesyTransaction && item.amount > 0
+                // Lo que la app de reparto retiró (hz:14c40593:D19) se ve tachado y dicho, como en el DASHBOARD.
+                val retirado = item.retirado == true
+                val isItemComped = !retirado && transaction.esCortesia(item)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -846,6 +845,8 @@ private fun ItemsSection(transaction: Transaction) {
                                 text = item.productName,
                                 fontSize = metrics.bodySize,
                                 color = MaterialTheme.colorScheme.onSurface,
+                                // Un nombre largo no saca «Cortesía» del renglón.
+                                modifier = Modifier.weight(1f, fill = false),
                             )
                             if (isItemComped) {
                                 Text(
@@ -859,6 +860,13 @@ private fun ItemsSection(transaction: Transaction) {
                                 )
                             }
                         }
+                        if (retirado) {
+                            Text(
+                                text = RETIRADO_POR_LA_APP,
+                                fontSize = metrics.smallSize,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                         if (item.modifiers.isNotEmpty()) {
                             Text(
                                 text = juntarExtrasRepetidos(item.modifiers.mapNotNull { it.name }.filter { it.isNotBlank() }).joinToString(", "),
@@ -869,14 +877,18 @@ private fun ItemsSection(transaction: Transaction) {
                     }
 
                     // Price
+                    val precio = transaction.precioEnElDetalle(item)
                     if (isItemComped) {
                         Column(horizontalAlignment = Alignment.End) {
-                            Text(
-                                text = item.formattedTotal,
-                                fontSize = metrics.smallSize,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textDecoration = TextDecoration.LineThrough,
-                            )
+                            // La pieza de combo regalada, o una mesa sin desglose, llega en $0.00: no hay precio que tachar.
+                            if (precio != "$0.00") {
+                                Text(
+                                    text = precio,
+                                    fontSize = metrics.smallSize,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textDecoration = TextDecoration.LineThrough,
+                                )
+                            }
                             Text(
                                 text = "$0.00",
                                 fontSize = metrics.bodySize,
@@ -886,9 +898,10 @@ private fun ItemsSection(transaction: Transaction) {
                         }
                     } else {
                         Text(
-                            text = item.formattedTotal,
+                            text = precio,
                             fontSize = metrics.bodySize,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            color = if (retirado) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                            textDecoration = TextDecoration.LineThrough.takeIf { retirado },
                         )
                     }
                 }
@@ -915,11 +928,9 @@ private fun TotalSection(transaction: Transaction) {
         Spacer(modifier = Modifier.height(20.dp))
         ThinDivider()
 
-        TotalRow(label = "Subtotal", value = transaction.formattedAmount)
-        ThinDivider()
-
-        if (transaction.tipAmount > 0) {
-            TotalRow(label = "Propina", value = transaction.formattedTip)
+        // hz:14c40593:D15: con descuento o cargo por servicio, los renglones del ticket; si no suman el Total, lo cobrado y la propina.
+        transaction.renglonesDelTotal().forEach { (label, value) ->
+            TotalRow(label = label, value = value)
             ThinDivider()
         }
 

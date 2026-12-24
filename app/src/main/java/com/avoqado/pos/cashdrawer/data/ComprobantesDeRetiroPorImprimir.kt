@@ -34,6 +34,8 @@ data class ComprobanteDeRetiro(
     val amountCents: Int,
     val hizo: String,
     val rolDeQuienHizo: String?,
+    /** [rolDeQuienHizo] como lo llama el negocio (hz:2d212ea6:D3); null en los guardados antes de esta versión o con un SERVIDOR viejo. */
+    val nombreDelPuesto: String? = null,
     /** `null` sólo en la reimpresión armada con el movimiento (sin papel guardado en este aparato): no se sabe y no se inventa. */
     val autorizadoPor: String?,
     /** El id que le dio el SERVIDOR al confirmar el retiro: la fila de Caja cambia a ése y la reimpresión lo busca por los dos. */

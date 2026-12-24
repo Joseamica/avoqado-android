@@ -137,6 +137,14 @@ class CashDrawerViewModel @Inject constructor(
     private val _expectedAmountCents = MutableStateFlow(0)
     val expectedAmountCents: StateFlow<Int> = _expectedAmountCents.asStateFlow()
 
+    /** Ya se leyó lo guardado en el aparato: antes no se sabe si hay caja ni cuánto debe haber, y la pantalla no lo afirma. */
+    private val _cajaLeida = MutableStateFlow(false)
+    val cajaLeida: StateFlow<Boolean> = _cajaLeida.asStateFlow()
+
+    /** hz:bac4f430:D9: mientras la caja nueva no queda guardada en el aparato, la pantalla dice «Abriendo caja…» y no se abre otra. */
+    private val _abriendoCaja = MutableStateFlow(false)
+    val abriendoCaja: StateFlow<Boolean> = _abriendoCaja.asStateFlow()
+
     private val _selectedSection = MutableStateFlow(CashDrawerSection.CURRENT)
     val selectedSection: StateFlow<CashDrawerSection> = _selectedSection.asStateFlow()
 
@@ -624,10 +632,19 @@ class CashDrawerViewModel @Inject constructor(
     private suspend fun cajaGuardada(): CashDrawerSessionEntity? = repository.getOpenSession()
         ?: if (repository.aparatoEnNinguna()) runCatching { repository.sesionQueQuedoAbierta() }.getOrNull() else null
 
+    /**
+     * hz:14c40593:D16: primero se lee todo y luego se publica junto. Publicando la caja antes que sus movimientos y su esperado, con
+     * miles de ventas la pantalla decía «Efectivo esperado $0.00» y el retiro se comparaba contra ese cero.
+     * Si la caja apareció después (se abrió desde un cobro), mientras se lee se dice «Cargando…» y no «No hay caja abierta».
+     */
     private suspend fun pintarLaCaja(session: CashDrawerSessionEntity?) {
+        if (session != null && _currentSession.value == null && !_abriendoCaja.value) _cajaLeida.value = false
+        val eventos = session?.let { repository.getEvents(it.id) }.orEmpty()
+        val esperado = session?.let { repository.computeExpectedAmount(it.id, it.startingAmountCents) } ?: 0
         _currentSession.value = session
-        _events.value = session?.let { repository.getEvents(it.id) }.orEmpty()
-        _expectedAmountCents.value = session?.let { repository.computeExpectedAmount(it.id, it.startingAmountCents) } ?: 0
+        _events.value = eventos
+        _expectedAmountCents.value = esperado
+        _cajaLeida.value = true
     }
 
     private fun loadHistory() {
@@ -645,10 +662,6 @@ class CashDrawerViewModel @Inject constructor(
     }
 
     // MARK: - Actions
-
-    /** hz:bac4f430:D9: mientras la caja nueva no queda guardada en el aparato, la pantalla dice «Abriendo caja…» y no se abre otra. */
-    private val _abriendoCaja = MutableStateFlow(false)
-    val abriendoCaja: StateFlow<Boolean> = _abriendoCaja.asStateFlow()
 
     /** Lo ya cobrado en efectivo con la caja cerrada, para «Abrir caja» (hz:nube0000:nadb8e1e). null = sin respuesta del SERVIDOR. */
     suspend fun efectivoAntesDeAbrir(): EfectivoAntesDeAbrir? = repository.efectivoAntesDeAbrir(guardarFoto = false)
@@ -845,6 +858,7 @@ class CashDrawerViewModel @Inject constructor(
             amountCents = amountCents,
             hizo = hizo,
             rolDeQuienHizo = secureStorage.userRole?.uppercase(),
+            nombreDelPuesto = secureStorage.nombreDelPuesto,
             autorizadoPor = autorizadoPor ?: hizo, // sin PIN lo autorizó quien lo hizo
         )
     }
@@ -1125,11 +1139,14 @@ class CashDrawerViewModel @Inject constructor(
             val yaCerrada = resultado.laCerroOtroAparato
             // Se marca vista ESTA caja cuando el cajero cierre el aviso ([cerrarAviso]), no antes.
             if (yaCerrada) mostrarAvisoDeCajaYaCerrada(fila.id)
-            // Sólo se quita de la pantalla si es la que se ve: si el sondeo trajo otra a media hoja, ésa sigue.
-            if (_currentSession.value?.id == caja || _currentSession.value?.id == fila.id) {
-                _currentSession.value = null
-                _events.value = emptyList()
-                _expectedAmountCents.value = 0
+            // Sólo se quita de la pantalla si es la que se ve: si el sondeo trajo otra a media hoja, ésa sigue. Con el candado: una
+            // relectura que ya iba a la mitad termina antes y no vuelve a enseñar abierta la caja recién cerrada.
+            candadoDeLaRelectura.withLock {
+                if (_currentSession.value?.id == caja || _currentSession.value?.id == fila.id) {
+                    _currentSession.value = null
+                    _events.value = emptyList()
+                    _expectedAmountCents.value = 0
+                }
             }
             cajaContada = null
             Log.d(TAG, if (yaCerrada) "🔒 La caja ${fila.id} ya la había cerrado otro aparato" else "✅ Session closed")
