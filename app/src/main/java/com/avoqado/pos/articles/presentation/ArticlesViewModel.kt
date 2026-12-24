@@ -371,7 +371,8 @@ class ArticlesViewModel @Inject constructor(
                     // hz:8241b8ca:D6: borrar es `null` explícito; ausente = no se toca. Lo que la ficha no traía no se manda.
                     if (description != null) put("description", description) else if (!abiertaCon?.description.isNullOrBlank()) put("description", JsonNull)
                     put("type", type.name)
-                    if (categoryId != null) put("categoryId", categoryId)
+                    // hz:8241b8ca:D11/D12: categoría, unidad y duración sólo si se tocaron; una ficha vieja pisaba lo cambiado en el panel.
+                    if (categoryId != null && categoryId != abiertaCon?.categoryId) put("categoryId", categoryId)
                     if (sku != null) put("sku", sku)
                     if (gtin != null) put("gtin", gtin) else if (!abiertaCon?.gtin.isNullOrBlank()) put("gtin", JsonNull)
                     if (price != null) put("price", price)
@@ -379,8 +380,8 @@ class ArticlesViewModel @Inject constructor(
                     put("active", isActive)
                     put("trackInventory", trackInventory)
                     if (inventoryMethod != null) put("inventoryMethod", inventoryMethod)
-                    if (unit != null) put("unit", unit)
-                    if (type == ProductType.APPOINTMENTS_SERVICE) put("durationMinutes", durationMinutes?.let { JsonPrimitive(it) } ?: JsonNull)
+                    if (unit != null && unit != abiertaCon?.unit) put("unit", unit)
+                    if (type == ProductType.APPOINTMENTS_SERVICE && durationMinutes != abiertaCon?.durationMinutes) put("durationMinutes", durationMinutes?.let { JsonPrimitive(it) } ?: JsonNull)
                 }.toString()
                 val success = repository.updateProduct(productId, payload)
                 Log.d(TAG, if (success) "✅ Product $productId updated" else "❌ Product update failed")
