@@ -133,6 +133,42 @@ class RefundSubmitRulesTest {
         assertEquals("abc", importeAjustadoAlTope(amountStr = "abc", tope = 200.0))
     }
 
+    // ── La coma del importe: de miles o decimal (hz:bbceb700:D14) ─────────────────────
+
+    @Test
+    fun `la coma seguida de tres cifras es de miles`() {
+        assertEquals(1500.0, importeTecleado("1,500")!!, 0.0)
+        assertEquals(1500.0, importeTecleado("1,500.")!!, 0.0)
+        assertEquals(1500.5, importeTecleado("1,500.50")!!, 0.0)
+        assertEquals(12345.0, importeTecleado("12,345")!!, 0.0)
+        assertEquals(1234567.89, importeTecleado("1,234,567.89")!!, 0.0)
+    }
+
+    @Test
+    fun `la coma de los centavos y lo demas se leen como siempre`() {
+        assertEquals(12.5, importeTecleado("12,5")!!, 0.0)
+        assertEquals(12.5, importeTecleado("12,50")!!, 0.0)
+        assertEquals(1500.0, importeTecleado("1500,00")!!, 0.0)
+        assertEquals(1500.0, importeTecleado("1500")!!, 0.0)
+        assertEquals(0.5, importeTecleado("0,500")!!, 0.0)
+        for (texto in listOf("", "abc", "1,500,00", "1.500,00", "1,,500")) assertNull(texto, importeTecleado(texto))
+    }
+
+    @Test
+    fun `un espacio o un salto de linea en las orillas no cambia el importe`() {
+        // El teclado numérico trae la tecla de espacio; un importe pegado puede traer un salto de línea.
+        for (texto in listOf("1,500 ", " 1,500", "1,500\n", "1,500\u00A0")) assertEquals(texto, 1500.0, importeTecleado(texto)!!, 0.0)
+        assertEquals(12.5, importeTecleado("12,50 ")!!, 0.0)
+        assertEquals("200.00", importeAjustadoAlTope(amountStr = "1,500 ", tope = 200.0))
+        assertNull(importeTecleado("1 500"))
+    }
+
+    @Test
+    fun `al bajar el tope, mil quinientos con coma se recorta y no se confunde con uno cincuenta`() {
+        assertEquals("200.00", importeAjustadoAlTope(amountStr = "1,500", tope = 200.0))
+        assertEquals("1,500", importeAjustadoAlTope(amountStr = "1,500", tope = 1500.0))
+    }
+
     // ── Reembolso por artículos: la casilla «Incluir propina» ─────────────────────────
 
     @Test
