@@ -503,6 +503,53 @@ class CobroRechazadoSinConfirmarTest {
         assertEquals("se mandó una vez y la cola usa esa llave", listOf(apartada.id), llaves)
     }
 
+    /** Codex r2: los demás caminos del efectivo. El de una mesa con sus pagos preparados está en `PagoMixtoViewModelTest`. */
+    @Test
+    fun `D8 Cobrar, mesa completa y Dividir - el 401 del corte no borra nada y sube desde B con su misma llave`() = runTest {
+        data class Camino(val nombre: String, val alCrearLaOrden: Boolean = false, val mesa: String? = null, val split: String = "FULLPAYMENT", val cents: Int = 10_000)
+        listOf(
+            Camino("Cobrar, al crear la orden", alCrearLaOrden = true),
+            Camino("Cobrar, al pagarla"),
+            Camino("mesa completa", mesa = "mesa-1"),
+            Camino("Dividir, otro importe", split = "CUSTOMAMOUNT", cents = 5_000),
+            Camino("Dividir, partes iguales", split = "EQUALPARTS", cents = 5_000),
+            Camino("Dividir, por producto", split = "BYPRODUCT", cents = 5_000),
+        ).forEach { camino ->
+            disco.filas.clear()
+            every { secureStorage.venueId } returns VENUE
+            val corte = CompletableDeferred<Unit>()
+            val suspendida = OrderRepository.ServerException(401, "Esta sucursal está suspendida.")
+            coEvery { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any()) } coAnswers {
+                if (camino.alCrearLaOrden) { corte.await(); Result.failure(suspendida) }
+                else Result.success(CreateOrderResponse(success = true, data = OrderData(id = "order-1", total = 100.0)))
+            }
+            coEvery { orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), importeAceptadoCents = any(), lineasDelTicket = any()) } coAnswers {
+                corte.await(); Result.failure(suspendida)
+            }
+            vm = nuevoVm()
+            vm.setSplitConfig(camino.split, selectedItemIds = if (camino.split == "BYPRODUCT") listOf("e1") else emptyList(),
+                numberOfParts = 2.takeIf { camino.split == "EQUALPARTS" }, customAmountCents = 5_000.takeIf { camino.split == "CUSTOMAMOUNT" })
+            vm.startPaymentFlow(dosCafes, apertura = camino.nombre, resumeOrderId = camino.mesa)
+            vm.selectPaymentMethod(PaymentMethod.CASH)
+            vm.processCashPayment(10_000)
+            advanceUntilIdle()
+            val apartada = disco.filas.values.single()
+            assertEquals(camino.nombre, listOf("EN_VUELO", VENUE, camino.split, camino.cents),
+                listOf(apartada.syncStatus, apartada.venueId, apartada.splitType, apartada.amountCents))
+
+            seCierraLaSesion()
+            entraEnB()
+            advanceUntilIdle()
+            assertEquals("${camino.nombre}: su petición sigue viva", 0, caja.darPorCobradasLasAbandonadas())
+            corte.complete(Unit)
+            advanceUntilIdle()
+
+            assertEquals("${camino.nombre}: ya contestó y nadie decide", 1, caja.darPorCobradasLasAbandonadas())
+            assertEquals("${camino.nombre}: la MISMA fila", apartada.copy(syncStatus = "PENDING"), disco.filas.values.single())
+        }
+        assertEquals("nadie borró nada", 0, disco.borrados)
+    }
+
     @Test
     fun `D8 el cobro de A que si entro mientras se cerraba la sesion no se da por cobrado otra vez`() = runTest {
         val respuesta = CompletableDeferred<Result<OrderRepository.CashPayResult>>()

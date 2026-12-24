@@ -7594,6 +7594,29 @@ class PaymentFlowViewModelTest {
         )
     }
 
+    // hz:77a30fe8:D8 (R2): ese efectivo no se guarda en el aparato; si la sesión se cierra con él en camino, se lo dice a la CAJERA.
+    @Test
+    fun `D8 cuenta con canje - si la sesion se cierra con el efectivo en camino el aviso pide revisarla`() = runTest {
+        conLaCajaDeLaCopia()
+        val respuesta = kotlinx.coroutines.CompletableDeferred<Result<OrderRepository.CashPayResult>>()
+        coEvery {
+            orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(),
+                importeAceptadoCents = any(), capturaPrevia = any(), lineasDelTicket = any(), cashDrawerSessionId = any())
+        } coAnswers { respuesta.await() }
+        viewModel.startPaymentFlow(carritoDeLaCopia(), resumeOrderId = "o1", soloConConexion = true)
+        val alCerrarse = requireNotNull(com.avoqado.pos.payment.domain.PaymentOverlayState.avisoSiSeCierraLaSesion)
+        assertEquals("pantalla quieta", null, alCerrarse())
+
+        viewModel.confirmCashPreset(tenderedCents = 10000)
+        advanceUntilIdle()
+        assertEquals("Estabas cobrando una cuenta: revisa si quedó pagada antes de volver a cobrarla.", alCerrarse())
+
+        respuesta.complete(cobroRegistrado(amount = 6000, retenido = 6000))
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value is PaymentFlowState.Success)
+        assertEquals("ya se cobró", null, alCerrarse())
+    }
+
     @Test
     fun `D39 r10 sin canje la misma cuenta sí guarda el efectivo en el aparato (control)`() = runTest {
         conLaCajaDeLaCopia()

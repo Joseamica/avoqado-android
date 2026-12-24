@@ -15,6 +15,7 @@ import com.avoqado.pos.navigation.MainTabsPolicy
 import com.avoqado.pos.navigation.mainContentKey
 import com.avoqado.pos.navigation.resolveTerminalStartTab
 import com.avoqado.pos.payment.data.PaymentSyncService
+import com.avoqado.pos.payment.domain.PaymentOverlayState
 import com.avoqado.pos.settings.domain.PosMode
 import com.avoqado.pos.settings.domain.PosModeManager
 import com.avoqado.pos.timeclock.data.TimeEntryRepository
@@ -583,7 +584,10 @@ class AppState @Inject constructor(
         secureStorage.motivoDelCierre = null
         val venta = carritoDeCobrar?.second?.invoke()
         carritoDeCobrar = null
-        val aviso = listOfNotNull(motivo, venta).joinToString("\n\n").ifEmpty { return }
+        // La mesa o cuenta abierta que se estaba cobrando (la venta de «Cobrar» ya lo dice en su propio aviso).
+        val cuenta = PaymentOverlayState.avisoSiSeCierraLaSesion?.takeIf { PaymentOverlayState.isPaying.value }?.invoke()
+        PaymentOverlayState.avisoSiSeCierraLaSesion = null
+        val aviso = listOfNotNull(motivo, cuenta, venta).joinToString("\n\n").ifEmpty { return }
         avisoDelCierre = aviso
         _sessionGuardMessage.value = aviso
     }
@@ -847,6 +851,7 @@ class AppState @Inject constructor(
             // hz:4e87da3e:D7: la llave se toma ANTES de borrarla, para avisarle al SERVIDOR que cierre la sesión de su lado.
             val llave = secureStorage.refreshToken
             carritoDeCobrar = null // hz:77a30fe8:D8: sólo el cierre que nadie pidió guarda la venta ([avisarDelCierre])
+            PaymentOverlayState.avisoSiSeCierraLaSesion = null
             if (secureStorage.clearSessionSiSigueLaGeneracion(sello)) {
                 loQueQueda?.let { _sessionGuardMessage.value = it }
                 launch { authRepository.avisarCierreAlServidor(llave) }

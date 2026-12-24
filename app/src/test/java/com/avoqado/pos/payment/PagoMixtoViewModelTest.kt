@@ -6,6 +6,7 @@ import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.areatickets.data.AreaTicketRepository
 import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.local.StoredVenue
 import com.avoqado.pos.core.data.local.database.PendingPaymentDao
 import com.avoqado.pos.core.data.local.database.PendingPaymentEntity
 import com.avoqado.pos.core.domain.RoleManager
@@ -35,6 +36,7 @@ import com.avoqado.pos.payment.data.TerminalPaymentService
 import com.avoqado.pos.payment.data.model.PaymentFlowState
 import com.avoqado.pos.payment.data.model.PaymentMethod
 import com.avoqado.pos.payment.domain.FormaPreparadaDeMesa
+import com.avoqado.pos.payment.domain.PaymentOverlayState
 import com.avoqado.pos.payment.domain.PreparacionDeMesa
 import com.avoqado.pos.payment.domain.ManualPaymentChoice
 import com.avoqado.pos.payment.domain.ManualPaymentMethod
@@ -902,6 +904,84 @@ class PagoMixtoViewModelTest {
         assertEquals(PaymentFlowState.LeyendoLaCuenta.Paso.CERRADA, cerrada.paso)
         assertEquals(com.avoqado.pos.core.data.network.ServerErrorText.CUENTA_YA_PAGADA, cerrada.aviso)
         assertNull(vm.preparacionDeMesa.value.intento)
+    }
+
+    /** hz:77a30fe8:D8: el SERVIDOR contesta 401 al efectivo de la mesa. [sesionCerrada]: la sucursal se suspendió y quien la renueva ya cerró la sesión. */
+    private fun TestScope.mesaCuyoEfectivoRecibe401(sesionCerrada: Boolean): PaymentFlowViewModel {
+        simularDiscoDePreparacion()
+        coEvery { dao.enVueloDeTodas() } answers { reservas.values.filter { it.syncStatus == "EN_VUELO" } }
+        coEvery { dao.descartarReservaRechazada(any()) } answers { if (reservas.remove(firstArg<String>()) == null) 0 else 1 }
+        coEvery { dao.enVueloAPendiente(any()) } answers {
+            reservas.computeIfPresent(firstArg()) { _, f -> f.copy(syncStatus = "PENDING") }; 1
+        }
+        var sucursal: String? = "venue-1"
+        every { storage.venueId } answers { sucursal }
+        val vm = modelo()
+        abrir(vm, prepararMedios = true)
+        runCurrent()
+        vm.prepararPagoDeMesa(100_000, FormaPreparadaDeMesa.Efectivo(150_000))
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
+            assertEquals("apartado antes de salir", "EN_VUELO", reservas.getValue(arg(5)).syncStatus)
+            if (sesionCerrada) sucursal = null
+            Result.failure(OrderRepository.ServerException(401, "Esta sucursal está suspendida."))
+        }
+        vm.registrarPreparadosDeMesa(vm.preparacionDeMesa.value)
+        runCurrent()
+        if (sesionCerrada) sucursal = "venue-b" // la cajera entra en otra sucursal de su cuenta
+        return vm
+    }
+
+    // Codex r2 #1: un 4xx borra el apartado de la mesa. Con la sesión ya cerrada nadie puede volver a cobrarla: el billete ya se recibió.
+    @Test fun `D8 el 401 del corte no borra el efectivo de la mesa - sube desde B con su misma llave`() = runTest {
+        mesaCuyoEfectivoRecibe401(sesionCerrada = true)
+
+        val apartada = reservas.values.single()
+        assertEquals("EN_VUELO", apartada.syncStatus)
+        assertEquals("soltada: el barrido de B la da por cobrada", 1, efectivo.darPorCobradasLasAbandonadas())
+        assertEquals("la misma fila (llave, sucursal, cuenta e importe)", apartada.copy(syncStatus = "PENDING"), reservas.values.single())
+        assertEquals(listOf("venue-1", "orden-1", 100_000), listOf(apartada.venueId, apartada.orderId, apartada.amountCents))
+        coVerify(exactly = 1) {
+            ordenes.recordCashPayment("orden-1", 100_000, any(), 0, any(), apartada.id, any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
+        }
+    }
+
+    // Control: con la sesión viva la CAJERA sigue en la mesa y decide ella; el 401 se trata como hoy.
+    @Test fun `D8 el mismo 401 con la sesion viva borra el apartado y vuelve a las formas de pago como hoy`() = runTest {
+        val vm = mesaCuyoEfectivoRecibe401(sesionCerrada = false)
+
+        assertTrue(reservas.isEmpty())
+        assertEquals(0, efectivo.darPorCobradasLasAbandonadas())
+        assertTrue(vm.state.value.toString(), vm.state.value is PaymentFlowState.SelectingPaymentMethod)
+        assertEquals(listOf(100_000), vm.preparacionDeMesa.value.pagos.map { it.montoCents })
+        assertNull(vm.preparacionDeMesa.value.intento)
+        assertTrue(requireNotNull(vm.avisoPagoMixto.value).isNotBlank())
+    }
+
+    // R1: la suspensión contesta la CONSULTA de la cuenta, antes de que haya efectivo apartado. Nada lo guarda: se lo dice a la CAJERA.
+    @Test fun `D8 si la sesion se cierra mientras se consulta la cuenta el aviso pide revisarla`() = runTest {
+        simularDiscoDePreparacion()
+        val sucursales = mutableListOf(StoredVenue(id = "venue-1", name = "Centro"), StoredVenue(id = "venue-b", name = "Norte"))
+        every { storage.venuesList } answers { sucursales }
+        every { storage.venueName } returns "Centro"
+        val vm = modelo()
+        abrir(vm, prepararMedios = true)
+        runCurrent()
+        val alCerrarse = requireNotNull(PaymentOverlayState.avisoSiSeCierraLaSesion)
+        vm.prepararPagoDeMesa(100_000, FormaPreparadaDeMesa.Efectivo(150_000))
+        assertNull("preparar no es registrar", alCerrarse())
+
+        val lectura = CompletableDeferred<Result<OrderDetail>>()
+        coEvery { mesas.getOrderDetail("venue-1", "orden-1") } coAnswers { lectura.await() }
+        vm.registrarPreparadosDeMesa(vm.preparacionDeMesa.value)
+        runCurrent()
+        assertTrue("todavía sin apartado", reservas.isEmpty())
+        assertEquals("Estabas cobrando una cuenta de Centro: revisa si quedó pagada antes de volver a cobrarla.", alCerrarse())
+        sucursales.removeAt(1)
+        assertEquals("Estabas cobrando una cuenta: revisa si quedó pagada antes de volver a cobrarla.", alCerrarse())
+
+        lectura.complete(Result.failure(IOException("401")))
+        runCurrent()
+        assertNull("ya contestó", alCerrarse())
     }
 
     // hz:52819893:D6 #1 (Codex D3 r2 #3): B liquidó la mesa, a A le llega el 400 «ya está pagada» y la red se cae antes de releer. Antes la
