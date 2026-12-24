@@ -10,6 +10,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -141,6 +142,39 @@ class PresupuestosSinRedTest {
         rule.waitUntil(5_000) { !hay("Creando...") }
         contesta.countDown()
         espera("No se pudo confirmar")
+    }
+
+    // Codex r2
+    @Test fun `buscarlo en la lista no borra lo escrito`() {
+        alCrear = { throw SocketTimeoutException("timeout") }
+        vacio()
+        crear(titulo = "No se pudo confirmar")
+        rule.onNodeWithText("Entendido").performClick()
+        cierraYReabre()
+        assertTrue("sigue lo que escribió", hay("Silla") && hay("900"))
+        cierraYReabre() // la segunda vez la cerró sin mandar nada: ya no lo quiere
+        assertFalse(hay("Silla"))
+    }
+
+    @Test fun `el que se crea tarde no se lleva otro presupuesto`() {
+        val contesta = CountDownLatch(1)
+        alCrear = { contesta.await(10, TimeUnit.SECONDS); 201 to """{"success":true}""" }
+        vacio()
+        crear(titulo = null)
+        espera("Creando...")
+        cierraYReabre()
+        assertTrue("reabre el mismo, todavía creándose", hay("Silla") && hay("Creando..."))
+        contesta.countDown()
+        rule.waitUntil(5_000) { !hay("Creando...") && !hay("Silla") }
+        rule.onNodeWithText("Nuevo presupuesto").performClick()
+        assertFalse("el siguiente empieza limpio", hay("Silla"))
+    }
+
+    private fun cierraYReabre() {
+        rule.onNodeWithContentDescription("Cerrar").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Cerrar").fetchSemanticsNodes().isEmpty() }
+        rule.onNodeWithText("Nuevo presupuesto").performClick()
+        espera("CLIENTE")
     }
 
     @Test fun `una lista vieja lo dice y se puede volver a pedir`() {

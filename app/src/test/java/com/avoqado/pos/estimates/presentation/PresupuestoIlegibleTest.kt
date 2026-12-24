@@ -33,6 +33,7 @@ class PresupuestoIlegibleTest {
     private val enviados = mutableListOf<List<EstimateItemInput>>()
     private val vm = mockk<EstimatesViewModel>(relaxed = true) {
         every { isSaving } returns MutableStateFlow(false)
+        every { borrador } returns BorradorDePresupuesto()
         every { createEstimate(any(), any(), any(), any(), any(), capture(enviados), any()) } returns Unit
     }
 

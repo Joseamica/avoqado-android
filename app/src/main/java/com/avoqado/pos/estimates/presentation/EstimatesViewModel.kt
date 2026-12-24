@@ -43,6 +43,16 @@ class EstimatesViewModel @Inject constructor(
     val falloAlCrear: StateFlow<Throwable?> = _falloAlCrear.asStateFlow()
     fun cerrarFalloAlCrear() { _falloAlCrear.value = null }
 
+    var borrador = BorradorDePresupuesto()
+        private set
+    private var seMando = false
+
+    /** Lo que ya se mandó y no quedó se conserva una vez, para volver a la hoja tras buscarlo en la lista. Lo demás se tira, como siempre. */
+    fun alCerrarLaHoja() {
+        if (!seMando && !_isSaving.value) borrador = BorradorDePresupuesto()
+        seMando = false
+    }
+
     // MARK: - Inner data classes
 
     data class EstimateItemInput(
@@ -78,6 +88,7 @@ class EstimatesViewModel @Inject constructor(
     ) {
         viewModelScope.launch {
             _isSaving.value = true
+            seMando = true
             try {
                 val staffName = listOfNotNull(
                     secureStorage.userFirstName,
@@ -106,8 +117,15 @@ class EstimatesViewModel @Inject constructor(
                     }
                 }.toString()
                 repository.createEstimate(payload)
-                    .onSuccess { onSuccess() }
-                    .onFailure { _falloAlCrear.value = it }
+                    .onSuccess {
+                        borrador = BorradorDePresupuesto()
+                        seMando = false
+                        onSuccess()
+                    }
+                    .onFailure {
+                        _falloAlCrear.value = it
+                        seMando = true // aunque ya la hubiera cerrado y reabierto mientras se creaba
+                    }
                 refresh() // aparte: con la red lenta la hoja no espera a la lista. Y si no se supo, es la que va a revisar.
             } finally {
                 _isSaving.value = false
