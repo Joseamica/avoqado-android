@@ -1241,6 +1241,15 @@ class CartViewModelDescuentoDelClienteTest {
     }
 
     @Test
+    fun `D1 con una membresia sin dueno en el carrito no se pone sola - Cobrar pregunta de quien es (Opus r1 #3)`() {
+        val membresia = com.avoqado.pos.articles.data.model.CreditPack(id = "pack-10", name = "Membresía 10 clases", price = 500.0)
+        val vm = mostradorCon(claseDe(cecilia)) { addCreditPack(membresia) }
+
+        assertEquals(listOf("Membresía 10 clases", "Yoga"), vm.renglones())
+        assertNull(vm.selectedCustomer.value)
+    }
+
+    @Test
     fun `D1 a la clienta que eligio la cajera no la quita nadie, como siempre`() {
         val vm = mostradorCon(claseDe(cecilia))
         vm.setSelectedCustomer(cecilia) // la vuelve a elegir desde «Agregar cliente»

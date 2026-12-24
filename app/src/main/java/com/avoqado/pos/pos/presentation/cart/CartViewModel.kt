@@ -2389,11 +2389,12 @@ class CartViewModel @Inject constructor(
 
     /**
      * hz:2c557f40:D1: la venta de la clase sale a nombre de quien se inscribió, por el mismo camino que «Agregar cliente» (su descuento
-     * pide el mismo permiso o PIN). No pisa a quien ya trae la venta, ni pone a nadie en la cuenta de una mesa.
+     * pide el mismo permiso o PIN). No pisa a quien ya trae la venta, ni pone a nadie en la cuenta de una mesa. Con una membresía en
+     * el carrito tampoco: se entrega a quien quede en la venta, y ese nombre lo pregunta «Cobrar» (Opus r1 #3).
      */
     private fun ponerClientaDeLaClase(seed: com.avoqado.pos.pos.data.ClassCheckoutSeed.Seed) {
         val clienta = seed.clienta ?: return
-        if (_selectedCustomer.value != null || cobrandoUnaMesa()) return
+        if (_selectedCustomer.value != null || cobrandoUnaMesa() || hasCreditPack) return
         setSelectedCustomer(clienta)
         clientaDeLaClase = clienta.id
     }
