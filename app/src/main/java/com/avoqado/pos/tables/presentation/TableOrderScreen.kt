@@ -4192,7 +4192,6 @@ internal fun VentanaDePeso(
     val bascula = plato.filtra(scaleState)
     val faltaCambiarla = bascula != scaleState
     val cerrar = { if (atiende) onDismiss(apertura) }
-    BackHandler { cerrar() }
     com.avoqado.pos.pos.presentation.product.WeightCapturePanel(
         product = pieza.captura.product,
         isTablet = isTablet,

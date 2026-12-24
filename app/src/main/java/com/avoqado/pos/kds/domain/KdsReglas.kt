@@ -366,8 +366,9 @@ object TextosDeCocina {
     fun apagada(estacion: String) = "Pantalla de $estacion apagada"
     fun vacioDe(estacion: String) = "Las comandas nuevas de $estacion aparecen aquí"
     fun marcarTodasDetalle(n: Int, estacion: String) =
-        "Las $n comandas de $estacion salen de la pantalla. Si te equivocas, las regresas desde «Recientes»."
-    fun marcarN(n: Int) = "Marcar $n listas"
+        if (n == 1) "La comanda de $estacion sale de la pantalla. Si te equivocas, la regresas desde «Recientes»."
+        else "Las $n comandas de $estacion salen de la pantalla. Si te equivocas, las regresas desde «Recientes»."
+    fun marcarN(n: Int) = if (n == 1) "Marcar 1 lista" else "Marcar $n listas"
 
     /**
      * «100+» al llegar al tope del servidor: sin `X-Total-Count` la tablet no distingue 100 exactas de más de 100, y

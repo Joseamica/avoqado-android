@@ -55,6 +55,7 @@ import com.avoqado.pos.articles.data.model.MeasurementUnit
 import com.avoqado.pos.articles.data.model.ModifierInventoryMode
 import com.avoqado.pos.articles.data.model.RawMaterial
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
+import com.avoqado.pos.articles.presentation.products.avisoDeImporte
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.AvoqadoFullScreenModal
 import com.avoqado.pos.designsystem.components.PrimaryButton
@@ -113,6 +114,14 @@ fun ModifierDetailSheet(
         onDismiss = onDismiss,
         primaryActionText = "Guardar",
         onPrimaryAction = {
+            // hz:00e03653:D1: «12,50» se guardaba como 0 (el extra salía gratis). Vacío sí es gratis. La cantidad sólo cuenta si se ve.
+            val aviso = avisoDeImporte("precio", price)
+                ?: avisoDeImporte("valor de «Cantidad por uso»", quantityPerUnit, ejemplo = "1.5")
+                    .takeIf { trackInventory && selectedMaterial != null }
+            if (aviso != null) {
+                saveError = aviso
+                return@AvoqadoFullScreenModal
+            }
             viewModel.updateModifier(
                 groupId = groupId,
                 modifierId = modifier.id,
