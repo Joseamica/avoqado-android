@@ -4,6 +4,7 @@ import android.util.Log
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
+import com.avoqado.pos.core.data.network.cancelarPorAbandono
 import com.avoqado.pos.loyalty.data.SaleStampOutcome
 import com.avoqado.pos.payment.data.model.CreateOrderRequest
 import com.avoqado.pos.payment.data.model.CreateOrderResponse
@@ -187,7 +188,7 @@ class OrderRepository @Inject constructor(
     /** Código, tipo y cuerpo de la respuesta. Cancelar la corrutina cancela la llamada HTTP ([okhttp3.Call.cancel]). */
     private suspend fun okhttp3.Call.respuestaCancelable(): RespuestaCruda =
         kotlinx.coroutines.suspendCancellableCoroutine { espera ->
-            espera.invokeOnCancellation { cancel() }
+            espera.invokeOnCancellation { cancelarPorAbandono(it) }
             enqueue(object : okhttp3.Callback {
                 override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {
                     if (espera.isActive) espera.resumeWith(Result.failure(e))
@@ -2007,7 +2008,7 @@ class OrderRepository @Inject constructor(
 
     private suspend fun esperarSinBloquear(call: okhttp3.Call): Pair<Int, String> =
         kotlinx.coroutines.suspendCancellableCoroutine { cont ->
-            cont.invokeOnCancellation { call.cancel() }
+            cont.invokeOnCancellation { call.cancelarPorAbandono(it) }
             call.enqueue(object : okhttp3.Callback {
                 override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {
                     if (cont.isActive) cont.resumeWith(Result.failure(e))
