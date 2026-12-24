@@ -68,13 +68,17 @@ import androidx.compose.ui.text.input.KeyboardType
 
 // MARK: - Root
 
+/** [bloqueado]: su plan no la trae y se dibuja borrosa detrás del aviso del plan; no pide la lista ni abre ventanas encima. */
 @Composable
-fun InterVenueTransfersView(viewModel: InterVenueTransfersViewModel = hiltViewModel()) {
+fun InterVenueTransfersView(
+    bloqueado: Boolean,
+    viewModel: InterVenueTransfersViewModel = hiltViewModel(),
+) {
     val screen by viewModel.screen.collectAsState()
     val error by viewModel.error.collectAsState()
     val success by viewModel.successMessage.collectAsState()
 
-    LaunchedEffect(Unit) { viewModel.refresh() }
+    LaunchedEffect(Unit) { if (bloqueado) viewModel.consumeError() else viewModel.refresh() }
 
     Box(modifier = Modifier.fillMaxSize()) {
         when (val s = screen) {
@@ -84,7 +88,7 @@ fun InterVenueTransfersView(viewModel: InterVenueTransfersViewModel = hiltViewMo
             is TrasladosScreen.Receive -> ReceiveTrasladoContent(viewModel, s.transferId)
         }
 
-        error?.let { message ->
+        error?.takeUnless { bloqueado }?.let { message ->
             AvoqadoDialog(
                 title = "No se pudo completar",
                 description = message,

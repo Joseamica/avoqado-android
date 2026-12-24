@@ -579,6 +579,18 @@ class SecureStorage @Inject constructor(
         return false
     }
 
+    /**
+     * El nombre vigente del puesto ([nombreDelPuesto]) en la copia de la sucursal, con las mismas guardas que [guardarPermisosDeLaSesionSi] y
+     * sólo si el puesto sigue siendo [role]. Es un texto: si el disco no lo guarda, se queda el anterior.
+     */
+    @Synchronized
+    fun guardarNombreDelPuestoSi(sello: Long, venueId: String, role: String, nombre: String) {
+        if (generacion != sello || this.venueId != venueId || nombre.isBlank()) return
+        val sucursales = venuesList
+        if (sucursales.none { it.id == venueId && it.role == role && it.roleDisplayName != nombre }) return   // ya está: el sondeo no toca el disco
+        venuesList = sucursales.map { if (it.id == venueId) it.copy(roleDisplayName = nombre) else it }
+    }
+
     /** Ajustes sin secretos por negocio; "null" distingue un 404 de una caché que nunca existió. */
     fun leerAjustesDeTarjetas(venueId: String): String? = plainPrefs.getString("giftCardSettings.$venueId", null)
 
@@ -996,6 +1008,13 @@ class SecureStorage @Inject constructor(
      *  la pantalla del cliente: el campo suelto `venueName` a veces viene vacío. */
     private val currentVenue: StoredVenue?
         get() = venueId?.let { id -> venuesList.firstOrNull { it.id == id } }
+
+    /**
+     * [userRole] como lo llama el negocio («Recepcionista»), hz:2d212ea6:D3. Sólo para PINTAR: lo que la app decide sale de [userRole].
+     * Null con un servidor viejo o una sesión de antes de esta versión: quien pinta cae a su traducción.
+     */
+    val nombreDelPuesto: String?
+        get() = userRole?.let { puesto -> currentVenue?.takeIf { it.role == puesto }?.roleDisplayName }
 
     /** Logo del venue ACTUAL (para la pantalla del cliente en reposo). Null si no tiene. */
     val venueLogo: String?
@@ -1686,13 +1705,15 @@ data class StoredVenue(
     // hz:a3cf9914:D28 (4c): la guardó una app que ya decide las secciones por casilla ([SecureStorage.listaConSecciones]).
     // Default false: la sucursal guardada por la app de antes decide por puesto hasta el siguiente login.
     val listaConSecciones: Boolean = false,
+    // [role] como lo llama el negocio (hz:2d212ea6:D3). Default null: el JSON ya persistido y un servidor viejo no lo traen.
+    val roleDisplayName: String? = null,
 ) {
     val displayRole: String
-        get() = roleDisplayName(role) ?: "Staff"
+        get() = roleDisplayName?.takeIf { it.isNotBlank() } ?: roleDisplayName(role) ?: "Staff"
 }
 
 /**
- * Rol del server → etiqueta en español. Única fuente: la usan el switcher de
+ * Rol del server → etiqueta en español, para cuando no se sabe cómo lo llama el negocio ([StoredVenue.roleDisplayName]). La usan el switcher de
  * sucursal y el bloque de identidad de "Más", para que el mismo rol no se llame
  * distinto según la pantalla.
  *

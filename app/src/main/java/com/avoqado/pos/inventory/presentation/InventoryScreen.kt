@@ -631,8 +631,9 @@ private fun SectionContent(
     // Blur-preview paywall: gated sections stay discoverable and PREVIEW the
     // real advanced-inventory UI (blurred + inert) behind the Premium upsell
     // card; the entitlement decision (PlanManager, fail-open) is unchanged.
+    val bloqueado = section in inventoryGatedSections && !viewModel.hasInventoryTracking
     PlanGate(
-        locked = section in inventoryGatedSections && !viewModel.hasInventoryTracking,
+        locked = bloqueado,
         featureName = section.label,
         requiredTierLabel = viewModel.inventoryTierLabel,
         tier = viewModel.inventoryTier,
@@ -671,7 +672,7 @@ private fun SectionContent(
                 TransfersView(viewModel = viewModel)
             }
             InventorySection.INTER_VENUE -> {
-                InterVenueTransfersView()
+                InterVenueTransfersView(bloqueado = bloqueado)
             }
             InventorySection.METRICS -> {
                 InventoryMetricsView(viewModel = viewModel)

@@ -59,6 +59,25 @@ class HojasDelCobroConAtrasTest {
         assertEquals(0, elegidas)
     }
 
+    /** hz:2ff61ccf:D3: la segunda persona de una mesa de $115 en partes iguales. */
+    @Test
+    fun `en una mesa la propina dice de que importe salen los porcentajes`() {
+        rule.setContent {
+            AvoqadoTheme {
+                TipSelectionSheet(
+                    amountCents = 5750,
+                    tipSuggestions = listOf(10, 15, 20),
+                    onTipSelected = {},
+                    onSkip = {},
+                    onDismiss = {},
+                    diceLaBase = true,
+                )
+            }
+        }
+        rule.onNodeWithText("Porcentajes sobre $57.50").assertIsDisplayed()
+        rule.onNodeWithText("$5.75").assertIsDisplayed()
+    }
+
     @Test
     fun `atras mientras se abre la caja no esconde su error y sin abrir si la cierra`() {
         var estado by mutableStateOf<HojaDeAbrirCaja.Estado?>(HojaDeAbrirCaja.Estado.Pidiendo("venta", "Caja 1", revisando = false, abriendo = true))

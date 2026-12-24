@@ -187,6 +187,22 @@ class CopiaGuardadaDeFoliosTest {
         assertEquals("una copia sin ese conteo es como siempre", 0, lista.counts.enEspera)
     }
 
+    /** hz:be9ff982:D1: la que guardó la versión anterior no trae `clave`, `orderId` ni `pagado`; la de ésta sí, y al reiniciar sin red se ve. */
+    @Test
+    fun `P1 al reiniciar sin red se lee la copia de antes y la que ya trae pagados`() = runBlocking {
+        val deAntes = """{"guardadoId":"g1","folio":"W4K7","customerName":"Ana","total":84,"lines":[],"desenlace":null}"""
+        val pagado = """{"clave":"p:o1","guardadoId":null,"orderId":"o1","pagado":true,"folio":"W4K7","customerName":"Ana","total":84,"lines":[],"desenlace":null}"""
+        for ((renglones, claves) in listOf(deAntes to listOf("g:g1"), "$deAntes,$pagado" to listOf("g:g1", "p:o1"))) {
+            toPay = MockResponse().setBody(cuerpo().getBody()!!.readUtf8().replace(""""store":null""", """"alLlegar":[$renglones]"""))
+            repo.porPagar(conLatido = false).getOrThrow()
+            assertEquals(claves, repo.porPagarGuardado()!!.alLlegar.map { it.clave })
+        }
+        server.shutdown()
+        val vm = pantalla()
+        vm.descubrirPorPagar()
+        assertEquals(listOf(false, true), vm.porPagar.value!!.alLlegar.map { it.pagado })
+    }
+
     private val sale = java.time.Instant.parse("2026-12-24T14:45:00Z")
 
     /** Ya pagado y de salida: esperando a que llegue su hora ([espera]) o ya suelto, que es igual pero sin `salida`. */

@@ -38,6 +38,13 @@ fun cuandoSale(sale: Instant, ahora: Instant): String {
     }
 }
 
+/** hz:be9ff982:D1: «22:40» si fue hoy; de otro día, «21 dic, 22:40». */
+fun horaConDia(instante: Instant, ahora: Instant): String =
+    horaDelNegocio(instante).let { if (diasHasta(instante, ahora) == 0L) it else "${fechaCorta(instante)}, $it" }
+
+/** hz:be9ff982:D1: «Vale hasta las 14:00» si es hoy, «… hasta mañana a las 14:00» o «… hasta el 21 dic a las 14:00». */
+fun lineaDeVigencia(valeHasta: Instant, ahora: Instant): String = TextosPedidosEnLinea.valeHasta(cuandoSale(valeHasta, ahora).removePrefix("a "))
+
 /** Por fecha en la zona del negocio: 0 = hoy, aunque su hora ya haya pasado; negativo = ayer o antes. */
 internal fun diasHasta(instante: Instant, ahora: Instant): Long =
     ChronoUnit.DAYS.between(VenueTimeZone.at(ahora).toLocalDate(), VenueTimeZone.at(instante).toLocalDate())

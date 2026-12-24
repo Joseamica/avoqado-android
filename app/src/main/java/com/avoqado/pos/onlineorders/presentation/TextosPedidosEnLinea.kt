@@ -259,6 +259,8 @@ object TextosPedidosEnLinea {
     // «Se prepara al llegar» (pedir sin caja prendida): la tabla «Textos fijos», igual en ANDROID y TPV. iOS los copia igual.
     fun seccionAlLlegar(n: Int) = "Se prepara al llegar · $n"
     const val NOTA_AL_LLEGAR = "Los pidieron antes de que abrieras caja. No van a cocina hasta que la clienta llegue y los cobres."
+    /** hz:be9ff982:D1: la misma con alguno ya pagado en línea a la vista: a ésos no se les cobra. */
+    const val NOTA_AL_LLEGAR_CON_PAGADOS = "Los pidieron antes de que abrieras caja. No van a cocina hasta que la clienta llegue."
     /** hz:a5bfc2b4:D1: la nota de los que se pidieron para la salida de una clase ([notasDeAlLlegar]). */
     const val NOTA_DE_SALIDA = "Los pidieron para cuando termine su clase: cóbralos cuando pasen y salen solos a su hora."
     /** hz:a5bfc2b4:D1: «Ya llegó» de uno ya pagado que espera su hora: ni se cobra ni se entrega. [cuando]: [cuandoSale]; null = no se sabe. */
@@ -280,10 +282,14 @@ object TextosPedidosEnLinea {
     /** En el renglón que espera: [SIN_CONEXION_FOLIOS] no nombra este botón y es igual para todos los negocios. */
     const val PREPARAR_SIN_RED = "«Preparar ya» vuelve con la conexión"
     const val DEVUELTO_NO_SE_PREPARA = "Devuelto: este pedido ya no se prepara."
-    /** En «Cuentas», en lugar de «Reimprimir comanda». */
-    const val COMANDA_SALE_SOLA = "Su comanda sale sola a su hora"
+    /**
+     * En «Cuentas», en lugar de «Reimprimir comanda». El SERVIDOR manda la misma marca para el que espera su hora (hz:a5bfc2b4:D1) y para el que espera a
+     * que la clienta llegue (hz:be9ff982:D1), y sigue en el que se devolvió o se entregó sin llegar: el texto es cierto para todos.
+     */
+    const val COMANDA_RETENIDA =
+        "Su comanda no se imprime aquí. Si espera su hora, sale sola; si espera a que la clienta llegue, se prepara al tocar «Ya llegó» en «Pedidos en línea»."
     const val YA_LLEGO = "Ya llegó"
-    fun valeHastaLas(hora: String) = "Vale hasta las $hora"
+    fun valeHasta(cuando: String) = "Vale hasta $cuando"
     const val NECESITA_CONEXION = "Necesita conexión"
     const val VENCIO = "Venció"
     const val CANCELADO = "Cancelado"
@@ -336,6 +342,7 @@ object TextosPedidosEnLinea {
         com.avoqado.pos.onlineorders.data.AccionDeFolio.ENTREGADO -> "Marcar entregado el pedido $folio"
         com.avoqado.pos.onlineorders.data.AccionDeFolio.CANCELAR -> motivoDeCancelarPedido(folio)
         com.avoqado.pos.onlineorders.data.AccionDeFolio.PREPARAR -> "Preparar ya el pedido $folio"
+        com.avoqado.pos.onlineorders.data.AccionDeFolio.YA_LLEGO -> "Ya llegó el pedido $folio"
     }
     fun motivoDeCancelarPedido(folio: String) = "Cancelar el pedido $folio"
     fun motivoYaLlego(folio: String, hasta: String, sin: List<String>) =
@@ -346,6 +353,21 @@ object TextosPedidosEnLinea {
     const val NO_SE_PUDO_CONFIRMAR_CANCELACION = "No se pudo confirmar si se canceló"
     /** «Ya llegó» con otro cobro abierto: la cuenta ya existe y espera ahí. */
     fun folioYaEnPorPagar(folio: String) = "El folio $folio ya está en «Por pagar»: cóbralo desde ahí"
+    // hz:be9ff982:D1: los ya pagados en línea que esperan a que la clienta llegue. Los mismos en la TPV. iOS los copia igual.
+    /** La marca del renglón: el banco todavía no contesta. */
+    const val CONFIRMANDO_PAGO_AL_LLEGAR = "Confirmando el pago"
+    /** El aviso, si ya se tocó «Ya llegó». */
+    const val CONFIRMANDO_PAGO_VUELVE_A_TOCAR = "$CONFIRMANDO_PAGO_AL_LLEGAR: espera unos segundos y vuelve a tocar «Ya llegó». No lo cobres."
+    /** Su botón mientras se manda: el de un guardado dice [ABRIENDO] porque sí abre un cobro. */
+    const val AVISANDO = "Avisando…"
+    const val YA_ESTA_PAGADO = "Ya está pagado: entrégalo"
+    const val VENCIO_PAGADO = "Venció: el dueño lo devuelve o lo marca entregado desde el panel. No lo cobres."
+    /** Como [NO_SE_PUDO_CONFIRMAR_LLEGADA]: otro toque es seguro (el SERVIDOR es idempotente por pedido). */
+    const val NO_SE_PUDO_CONFIRMAR_LLEGADA_DE_PAGADO = "No se pudo confirmar si ya llegó: vuelve a tocar «Ya llegó» o búscalo en «Por entregar»"
+    fun noSeComoQuedoPagado(folio: String) = "No sé cómo quedó el pedido $folio: no lo cobres y revisa con el gerente"
+    /** El 403 de un pagado. Sin el PIN de gerente prendido el botón ya no está: no se invita a tocarlo otra vez. */
+    const val SIN_PERMISO_YA_LLEGO_PAGADO = "Tu puesto ya no puede recibir pedidos en línea"
+    const val SIN_PERMISO_YA_LLEGO_PAGADO_CON_PIN = "$SIN_PERMISO_YA_LLEGO_PAGADO: toca «Ya llegó» otra vez y un gerente pone su PIN"
     /** Un rechazo del SERVIDOR: nunca su texto crudo ni «cóbralo como venta nueva» (la cuenta pudo nacer). */
     fun noSePudoAbrir(folio: String) = "No se pudo abrir el pedido $folio: intenta de nuevo"
 }

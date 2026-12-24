@@ -269,6 +269,53 @@ class HojaConXEnLaEscenaTest {
         assertEquals(1, salidas, "sin guardar, tocar fuera la cierra")
     }
 
+    /**
+     * hz:94a235df:D11: mientras «Crear cliente» guarda, la hoja del detalle, el reembolso y el cambio no se descarta: ni
+     * arrastrando, ni con la rueda, ni tocando fuera, ni con Esc.
+     */
+    private fun clientesMientrasGuarda(enWindows: Boolean) = runDesktopComposeUiTest(1280, 800) {
+        var salidas = 0
+        val guardando = com.avoqado.pos.bloqueo.PantallaDelPos.guardandoAlta
+        guardando.value = true
+        try {
+            setContent {
+                CompositionLocalProvider(LocalEsEscritorio provides enWindows) {
+                    MaterialTheme {
+                        com.avoqado.pos.customers.presentation.HojaDeClientes(onCerrar = { salidas++ }) {
+                            Column(Modifier.verticalScroll(rememberScrollState())) { Text("Crear cliente") }
+                        }
+                    }
+                }
+            }
+            waitForIdle()
+            val titulo = onNodeWithText("Crear cliente")
+            val arriba = titulo.getUnclippedBoundsInRoot().top
+            titulo.performMouseInput { moveTo(center); scroll(-30f) }
+            waitForIdle()
+            assertEquals(arriba, titulo.getUnclippedBoundsInRoot().top, "la rueda corrió la hoja")
+            titulo.performTouchInput { swipeDown(startY = 0f, endY = 700f) }
+            waitForIdle()
+            titulo.performTouchInput { click(androidx.compose.ui.geometry.Offset(-250f, 10f)) } // fuera de la hoja
+            waitForIdle()
+            titulo.performKeyInput { pressKey(Key.Escape) }
+            waitForIdle()
+            assertEquals(0, salidas, "la hoja se descartó mientras guardaba")
+            assertEquals(arriba, titulo.getUnclippedBoundsInRoot().top, "la hoja quedó corrida")
+
+            guardando.value = false
+            waitForIdle()
+            // En la escena de escritorio el Esc sólo existe con `enWindows`; el «atrás» de Android lo prueba la app (Robolectric).
+            if (enWindows) titulo.performKeyInput { pressKey(Key.Escape) }
+            else titulo.performTouchInput { click(androidx.compose.ui.geometry.Offset(-250f, 10f)) }
+            waitForIdle()
+            assertEquals(1, salidas, "sin guardar se cierra")
+        } finally {
+            guardando.value = false
+        }
+    }
+    @Test fun `la hoja de clientes no se descarta mientras guarda en Windows`() = clientesMientrasGuarda(enWindows = true)
+    @Test fun `la hoja de clientes no se descarta mientras guarda en Android`() = clientesMientrasGuarda(enWindows = false)
+
     /** En una ventana baja, lo que la rueda del mouse ya no puede subir del formulario no baja la hoja (Codex r3 #2). */
     private fun laRuedaNoCorreLaHoja(enWindows: Boolean) = runDesktopComposeUiTest(1280, 400) {
         setContent {

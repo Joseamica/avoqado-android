@@ -394,6 +394,10 @@ data class TransactionItem(
     val isCortesia: Boolean? = null,
     /** Kilos de lo vendido por peso (SERVIDOR aditivo). */
     val weightQuantity: Double? = null,
+    /** hz:14c40593:D21 (SERVIDOR aditivo): ¿se regaló? Sólo para la pantalla. Ausente = SERVIDOR viejo: se deduce como antes. */
+    val regalado: Boolean? = null,
+    /** hz:14c40593:D19 (SERVIDOR aditivo): la app de reparto lo retiró de un pedido ya pagado. Ausente en lo demás. */
+    val retirado: Boolean? = null,
     val notExchangeableReason: String? = null,
     val restockable: Boolean? = null,
     val currentListPriceCents: Long? = null,
@@ -511,10 +515,10 @@ enum class AmountOperator(val label: String, val symbol: String) {
     }
 
     fun summary(v1: Double, v2: Double?): String = when (this) {
-        GREATER_THAN -> "> $${String.format("%.0f", v1)}"
-        LESS_THAN -> "< $${String.format("%.0f", v1)}"
-        EQUAL_TO -> "= $${String.format("%.0f", v1)}"
-        BETWEEN -> "$${String.format("%.0f", v1)} – $${v2?.let { String.format("%.0f", it) } ?: "?"}"
+        GREATER_THAN -> "> ${formatMoney(v1)}"
+        LESS_THAN -> "< ${formatMoney(v1)}"
+        EQUAL_TO -> "= ${formatMoney(v1)}"
+        BETWEEN -> "${formatMoney(v1)} – ${v2?.let(::formatMoney) ?: "$?"}"
     }
 }
 

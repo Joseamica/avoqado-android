@@ -186,7 +186,7 @@ private class CuentaDelMesero {
             alLeer()
             OrderDetailResponse(order = if (secondArg<String>() == CUENTA) cuenta else OrderDetail(id = secondArg(), total = 80.0, version = 1))
         }
-        coEvery { getServiceCharges(VENUE) } answers { ServiceChargesResponse(data = catalogo) }
+        coEvery { getServiceCharges(VENUE, any()) } answers { ServiceChargesResponse(data = catalogo) }
         // El plano no es de esta prueba. Se queda esperando: con cualquier respuesta, o con su copia en disco ilegible ([disco]), el repositorio
         // sigue en un hilo de fondo, que volvía con la prueba ya terminada y tumbaba a la que siguiera.
         coEvery { getTables(any()) } coAnswers { planos++; awaitCancellation() }
@@ -276,7 +276,7 @@ private class CuentaDelMesero {
             productsRepository = mockk(relaxed = true), connectivityMonitor = red, timeEntryRepository = mockk(relaxed = true),
             comandaDispatcher = mockk(relaxed = true), comandasPendientesStore = mockk(relaxed = true),
             efectivoEnColaDeCobros = cobros, ajustes = ajustes, coordinador = coordinador,
-        ).also { it.loadCheck(); it.loadServiceCharges() }
+        ).also { it.discoParaFusionar = kotlin.coroutines.EmptyCoroutineContext; it.loadCheck(); it.loadServiceCharges() }
     }
 }
 

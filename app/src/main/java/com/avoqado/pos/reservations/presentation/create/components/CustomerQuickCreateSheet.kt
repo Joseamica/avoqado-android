@@ -66,12 +66,24 @@ fun CustomerQuickCreateSheet(
 
     AvoqadoDialog(
         title = "Crear cliente",
+        // hz:94a235df:D13: mientras guarda no se cierra (la ✕, tocar fuera y «Atrás» pasan por aquí): el alta seguía y un fallo no se veía.
         onDismiss = {
-            viewModel.clearCustomerError()
-            onDismiss()
+            if (!viewModel.isCreatingCustomer.value) {
+                viewModel.clearCustomerError()
+                onDismiss()
+            }
         },
         actionButton = {
           Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            // Junto al botón, que siempre se ve: al final de los campos, en una tableta acostada quedaba fuera de la ventana.
+            if (!errorMessage.isNullOrBlank()) {
+                Text(
+                    text = errorMessage ?: "",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+            }
             // La regla no es adivinable (nombre Y ademas telefono O correo), asi que
             // el boton gris solo se veia roto. Decir que falta cuesta una linea.
             if (!canSubmit && !isCreating) {
@@ -150,14 +162,6 @@ fun CustomerQuickCreateSheet(
                     placeholder = "correo@ejemplo.com",
                     keyboardType = KeyboardType.Email,
                     enabled = !isCreating,
-                )
-            }
-
-            if (!errorMessage.isNullOrBlank()) {
-                Text(
-                    text = errorMessage ?: "",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
                 )
             }
 

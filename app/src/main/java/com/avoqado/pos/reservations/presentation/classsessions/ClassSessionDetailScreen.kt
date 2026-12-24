@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -38,14 +39,17 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,11 +59,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.avoqado.pos.bloqueo.PantallaDelPos
 import com.avoqado.pos.core.data.network.FalloDeLectura
+import com.avoqado.pos.customers.data.model.Customer
+import com.avoqado.pos.customers.presentation.CustomersViewModel
+import com.avoqado.pos.customers.presentation.EstadoDeLaBusqueda
+import com.avoqado.pos.customers.presentation.sePuedeElegir
 import com.avoqado.pos.designsystem.components.AvisoDeLecturaFallida
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.TextosDeLecturaFallida
@@ -74,6 +84,8 @@ import com.avoqado.pos.reservations.data.model.ClassSessionStatus
 import com.avoqado.pos.reservations.data.model.ReservationStatus
 import com.avoqado.pos.reservations.presentation.components.ReservationStatusBadge
 import com.avoqado.pos.reservations.domain.UndoNoShowTexts
+import com.avoqado.pos.reservations.presentation.classsessions.ClassSessionDetailViewModel.AlInscribir
+import com.avoqado.pos.reservations.presentation.classsessions.ClassSessionDetailViewModel.Boton
 import com.avoqado.pos.reservations.presentation.undo.UndoNoShowOverlays
 import kotlinx.coroutines.launch
 import java.time.ZonedDateTime
@@ -90,12 +102,18 @@ fun ClassSessionDetailScreen(
     /** Lleva a «Cobrar» con la clase ya puesta. `null` = quien está en la caja no tiene esa pestaña: sólo «Solo inscribir» (hz:d4b40380:D4). */
     onChargeSeeded: (() -> Unit)?,
     viewModel: ClassSessionDetailViewModel = hiltViewModel(),
+    buscador: CustomersViewModel = hiltViewModel(),
 ) {
     val session by viewModel.session.collectAsStateWithLifecycle()
     val aviso by viewModel.aviso.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
+    val listaVieja by viewModel.listaVieja.collectAsStateWithLifecycle()
     val undoUi by viewModel.undo.ui.collectAsStateWithLifecycle()
+    val alInscribir by viewModel.alInscribir.collectAsStateWithLifecycle()
+    val isSubmitting by viewModel.isSubmitting.collectAsStateWithLifecycle()
+    // Una clase en $0 no tiene nada que llevar a la caja.
+    val puedeCobrar = onChargeSeeded != null && session?.esGratis != true
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var success by remember { mutableStateOf<String?>(null) }
@@ -128,8 +146,16 @@ fun ClassSessionDetailScreen(
     LaunchedEffect(Unit) {
         viewModel.navigateToCheckout.collect {
             showAdd = false
+            PantallaDelPos.guardandoAlta.value = false // ya quedó: con la marca puesta, «Cobrar» no se abriría
             irACobrar?.invoke()
         }
+    }
+
+    // Mientras inscribe no se sale, ni por las pestañas: se descontaría su paquete y nadie lo sabría (como «Crear cliente»). El envío tiene su tope.
+    androidx.activity.compose.BackHandler(enabled = isSubmitting) {}
+    DisposableEffect(isSubmitting) {
+        PantallaDelPos.guardandoAlta.value = isSubmitting
+        onDispose { PantallaDelPos.guardandoAlta.value = false }
     }
 
     Scaffold(
@@ -138,9 +164,10 @@ fun ClassSessionDetailScreen(
             AvoqadoFullscreenHeader(
                 title = session?.title ?: "Clase",
                 onNav = onClose,
+                navEnabled = !isSubmitting,
                 primaryActionText = if (session?.status == ClassSessionStatus.CANCELLED) null else "Editar",
                 onPrimaryAction = onEdit,
-                primaryActionEnabled = session != null,
+                primaryActionEnabled = session != null && !isSubmitting,
                 showDivider = true,
             )
         },
@@ -158,23 +185,26 @@ fun ClassSessionDetailScreen(
                         ReservationStatusBadge(ReservationStatus.CANCELLED, Modifier.padding(bottom = AvoqadoTheme.spacing.xs))
                     }
                     Text(formatRange(s, viewModel.zone), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("${s.enrolled}/${s.capacity} asistentes", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text("${s.asistentes}/${s.capacity} asistentes", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 }
                 TabRow(selectedTabIndex = selectedTab) {
                     Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Detalles") })
-                    Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Asistentes (${s.enrolled}/${s.capacity})") })
+                    Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Asistentes (${s.asistentes}/${s.capacity})") })
                 }
                 if (selectedTab == 0) {
                     DetailsTab(s, viewModel.zone, onCancel = { showCancelConfirm = true })
                 } else {
                     AttendeesTab(
                         s,
+                        zone = viewModel.zone,
+                        listaVieja = listaVieja,
                         onAdd = { showAdd = true },
                         onRemove = { attendeeToRemove = it },
                         canUndo = viewModel::canUndo,
                         onUndo = viewModel::undoNoShow,
                         online = isOnline,
                         undoBusyId = undoUi.busyId,
+                        ocupada = isSubmitting,
                     )
                 }
             }
@@ -189,7 +219,8 @@ fun ClassSessionDetailScreen(
             com.avoqado.pos.designsystem.components.ImmersiveWindow()
             AddAttendeeSheet(
                 viewModel = viewModel,
-                puedeCobrar = onChargeSeeded != null,
+                buscador = buscador,
+                puedeCobrar = puedeCobrar,
                 onDone = { showAdd = false },
             )
         }
@@ -234,7 +265,37 @@ fun ClassSessionDetailScreen(
     success?.let { label ->
         AvoqadoSuccessToast(message = label, onDismiss = { success = null })
     }
+    alInscribir?.let { aviso ->
+        LaunchedEffect(aviso) { showAdd = false }
+        when (aviso) {
+            // Más que el aviso de siempre (1.6 s): trae qué se usó y cuántas quedan, y se le dice a la clienta.
+            is AlInscribir.ConSuPaquete ->
+                AvoqadoSuccessToast(message = aviso.titulo, subtitle = aviso.texto, onDismiss = viewModel::cerrarAlInscribir, durationMs = 3_500L)
+            is AlInscribir.Pregunta ->
+                VentanaAlInscribir(aviso, puedeCobrar = puedeCobrar, onBoton = viewModel::tocar, onCerrar = viewModel::cerrarAlInscribir)
+        }
+    }
     UndoNoShowOverlays(viewModel.undo)
+}
+
+/** hz:99e19f75:D3: su paquete no la cubrió, ya estaba en la clase o no se sabe si quedó. Sin la pestaña «Cobrar» (recepción), sólo «Entendido». */
+@Composable
+private fun VentanaAlInscribir(aviso: AlInscribir.Pregunta, puedeCobrar: Boolean, onBoton: (Boton) -> Unit, onCerrar: () -> Unit) {
+    val sinCaja = aviso.principal.cobra && !puedeCobrar
+    val principal = if (sinCaja) Boton("Entendido") else aviso.principal
+    AvoqadoDialog(
+        title = aviso.titulo,
+        description = aviso.texto,
+        onDismiss = onCerrar,
+        actionButton = {
+            Column(Modifier.fillMaxWidth()) {
+                PrimaryButton(text = principal.texto, onClick = { onBoton(principal) }, fullWidth = true)
+                aviso.otro?.takeUnless { sinCaja }?.let { otro ->
+                    TextButton(onClick = { onBoton(otro) }, modifier = Modifier.fillMaxWidth()) { Text(otro.texto) }
+                }
+            }
+        },
+    ) {}
 }
 
 @Composable
@@ -263,12 +324,15 @@ private fun DetailsTab(session: ClassSession, zone: ZoneId, onCancel: () -> Unit
 @Composable
 private fun AttendeesTab(
     session: ClassSession,
+    zone: ZoneId,
+    listaVieja: String?,
     onAdd: () -> Unit,
     onRemove: (ClassSessionAttendee) -> Unit,
     canUndo: (ClassSessionAttendee) -> Boolean,
     onUndo: (ClassSessionAttendee) -> Unit,
     online: Boolean,
     undoBusyId: String?,
+    ocupada: Boolean,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -283,11 +347,15 @@ private fun AttendeesTab(
                     text = if (full) "Sesión llena" else "Agregar asistente",
                     onClick = onAdd,
                     enabled = !full,
+                    isLoading = ocupada, // con la red lenta, un segundo toque se perdería callado
                     fullWidth = true,
                 )
             }
         }
-        items(session.reservations, key = { it.id }) { attendee ->
+        listaVieja?.let { item { Nota(it) } }
+        // Las «Completada» llegan aparte porque ya no ocupan cupo, pero también son de la clase (hz:2d212ea6:D7).
+        val personas = session.reservations + session.completed
+        items(personas, key = { it.id }) { attendee ->
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -303,20 +371,34 @@ private fun AttendeesTab(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(attendee.displayName, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                    ConQueEntro(attendee)
                     attendee.renglonDeContacto?.let {
                         Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                if (!cancelled) {
+                Column(horizontalAlignment = Alignment.End) {
+                    attendee.status?.let { ReservationStatusBadge(it) }
+                    UndoNoShowTexts.hhmm(attendee.arrivedAt, zone.id)?.let { Nota(it) }
+                }
+                if (!cancelled && attendee.status != ReservationStatus.COMPLETED) {
                     Icon(
                         Icons.Filled.DeleteOutline,
                         contentDescription = "Eliminar",
                         tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.clickable { onRemove(attendee) },
+                        modifier = Modifier.clickable(enabled = !ocupada) { onRemove(attendee) },
                     )
                 }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        }
+        if (session.moreCompleted > 0) item { Nota(UndoNoShowTexts.more(session.moreCompleted)) }
+        if (personas.any { it.access?.kind == "NONE" }) {
+            item {
+                Nota(
+                    "«Sin pago registrado»: su reserva no tiene un paquete ni un cobro ligado. Si le descontaste la clase a mano desde " +
+                        "su paquete, aquí no se ve.",
+                )
+            }
         }
         // D4: quienes quedaron como «No se presentó», debajo de los asistentes y sin contar en el cupo. «Sí llegó» se
         // ofrece aunque la clase ya haya pasado; la falta de un pase sólo se etiqueta (se corrige desde su app).
@@ -337,6 +419,7 @@ private fun AttendeesTab(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(UndoNoShowTexts.shortName(noShow.customer, noShow.guestName), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                        if (noShow.access?.kind != "NONE") ConQueEntro(noShow)
                         Text(UndoNoShowTexts.NO_SHOW, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     if (noShow.aggregatorBooking != null) {
@@ -371,15 +454,57 @@ private fun AttendeesTab(
     }
 }
 
+/** Con [key]: si la lista se acomoda con el dedo ya puesto, el renglón sigue siendo de la misma persona (hz:99e19f75:D12). */
+@Composable
+internal fun RenglonesParaInscribir(clientes: List<Customer>, onInscribir: (Customer) -> Unit, onInscribirYCobrar: ((Customer) -> Unit)?) {
+    clientes.forEach { customer ->
+        key(customer.id) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = AvoqadoTheme.spacing.md),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.md),
+            ) {
+                Text(customer.fullName, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                // Solo inscribir (reserva el lugar, no cobra)
+                Icon(Icons.Filled.Add, contentDescription = "Solo inscribir", modifier = Modifier.clickable { onInscribir(customer) })
+                // Inscribir y cobrar (reserva + siembra carrito + va a la caja)
+                if (onInscribirYCobrar != null) {
+                    Icon(
+                        Icons.Filled.Payments,
+                        contentDescription = "Inscribir y cobrar",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.clickable { onInscribirYCobrar(customer) },
+                    )
+                }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        }
+    }
+}
+
+@Composable
+private fun Nota(texto: String) = Text(texto, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+/** Nada si el SERVIDOR es anterior y no lo manda. */
+@Composable
+private fun ConQueEntro(persona: ClassSessionAttendee) {
+    persona.access?.texto(persona.partySize)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+}
+
 @Composable
 private fun AddAttendeeSheet(
     viewModel: ClassSessionDetailViewModel,
+    buscador: CustomersViewModel,
     puedeCobrar: Boolean,
     onDone: () -> Unit,
 ) {
     val customers by viewModel.customers.collectAsStateWithLifecycle()
+    val encontrados by buscador.customers.collectAsStateWithLifecycle()
     val session by viewModel.session.collectAsStateWithLifecycle()
-    LaunchedEffect(Unit) { viewModel.cargarClientesSiFaltan() }
+    LaunchedEffect(Unit) {
+        viewModel.cargarClientesSiFaltan()
+        buscador.buscarEnSelector("")
+    }
     // Cap "Lugares" at the seats actually left; the server still re-checks.
     val available = session?.let { (it.capacity - it.enrolled).coerceAtLeast(1) } ?: 1
     var tab by remember { mutableIntStateOf(0) }
@@ -388,18 +513,15 @@ private fun AddAttendeeSheet(
     var guestPhone by remember { mutableStateOf("") }
     var guestEmail by remember { mutableStateOf("") }
     var partySize by remember { mutableIntStateOf(1) }
+    var usarPaquete by remember { mutableStateOf(true) }
     if (partySize > available) partySize = available
-    val filtered = remember(customers, query) {
-        if (query.isBlank()) customers else customers.filter {
-            it.fullName.contains(query, ignoreCase = true) ||
-                (it.phone?.contains(query, ignoreCase = true) == true) ||
-                (it.email?.contains(query, ignoreCase = true) == true)
-        }
-    }
+    // hz:99e19f75:D12: lo escrito lo busca el SERVIDOR en todo el negocio; `customers` son sólo los 50 más nuevos.
+    val filtered = if (query.isBlank()) customers.take(8) else encontrados
+    val sePuedeElegir = sePuedeElegir(buscador, filtered)
 
     // El teclado no tapa esta hoja: Material3 le fija ADJUST_NOTHING
-    // a su ventana, asi que el ajuste va en el contenido.
-    Column(Modifier.fillMaxWidth().imePadding().padding(bottom = AvoqadoTheme.spacing.xxl)) {
+    // a su ventana, asi que el ajuste va en el contenido. Se desliza: con el teclado abierto en una tablet acostada, el buscador quedaba atrás.
+    Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(bottom = AvoqadoTheme.spacing.xxl)) {
         Text(
             "Agregar asistente",
             style = MaterialTheme.typography.titleLarge,
@@ -430,39 +552,43 @@ private fun AddAttendeeSheet(
         }
 
         if (tab == 0) {
-            Column(Modifier.padding(AvoqadoTheme.spacing.lg)) {
-                SearchPillField(query = query, onQueryChange = { query = it }, placeholder = "Buscar cliente", modifier = Modifier.fillMaxWidth())
-                Spacer(Modifier.height(AvoqadoTheme.spacing.md))
-                filtered.take(8).forEach { customer ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = AvoqadoTheme.spacing.md),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.md),
-                    ) {
-                        Text(customer.fullName, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                        // Solo inscribir (reserva el lugar, no cobra)
-                        Icon(
-                            Icons.Filled.Add,
-                            contentDescription = "Solo inscribir",
-                            modifier = Modifier.clickable {
-                                viewModel.addCustomer(customer, partySize)
-                                onDone()
-                            },
-                        )
-                        // Inscribir y cobrar (reserva + siembra carrito + va a la caja; el VM dispara la navegación)
-                        if (puedeCobrar) {
-                            Icon(
-                                Icons.Filled.Payments,
-                                contentDescription = "Inscribir y cobrar",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.clickable {
-                                    viewModel.addCustomerAndCharge(customer, partySize)
-                                },
-                            )
-                        }
-                    }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            // hz:99e19f75:D3: prendido siempre al abrir; se apaga para una clase de cortesía o si prefiere pagar ésta y guardar su paquete.
+            if (session?.acceptsPackages == true) {
+                Row(
+                    // El renglón entero: tocar el texto y que el interruptor no se mueva descontaría una clase que no querían usar.
+                    modifier = Modifier.fillMaxWidth()
+                        .toggleable(usarPaquete, role = Role.Switch) { usarPaquete = it }
+                        .padding(horizontal = AvoqadoTheme.spacing.lg),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Usar su paquete", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                    Switch(checked = usarPaquete, onCheckedChange = null)
                 }
+            }
+            Column(Modifier.padding(AvoqadoTheme.spacing.lg)) {
+                SearchPillField(query = query, onQueryChange = { query = it; buscador.buscarEnSelector(it) }, placeholder = "Buscar cliente", modifier = Modifier.fillMaxWidth())
+                EstadoDeLaBusqueda(buscador, query, Modifier.padding(top = AvoqadoTheme.spacing.xs))
+                Spacer(Modifier.height(AvoqadoTheme.spacing.md))
+                RenglonesParaInscribir(
+                    clientes = filtered,
+                    onInscribir = { customer ->
+                        if (sePuedeElegir) {
+                            viewModel.addCustomer(customer, partySize, usarPaquete)
+                            onDone()
+                        }
+                    },
+                    // El VM dispara la navegación a la caja.
+                    onInscribirYCobrar = if (puedeCobrar) {
+                        { customer ->
+                            if (sePuedeElegir) {
+                                viewModel.addCustomerAndCharge(customer, partySize, usarPaquete)
+                                onDone()
+                            }
+                        }
+                    } else {
+                        null
+                    },
+                )
             }
         } else {
             Column(
@@ -475,7 +601,10 @@ private fun AddAttendeeSheet(
                 if (puedeCobrar) {
                     PrimaryButton(
                         text = "Inscribir y cobrar",
-                        onClick = { viewModel.addGuestAndCharge(guestName, guestPhone, guestEmail, partySize) },
+                        onClick = {
+                            viewModel.addGuestAndCharge(guestName, guestPhone, guestEmail, partySize)
+                            onDone()
+                        },
                         enabled = guestName.isNotBlank(),
                         fullWidth = true,
                     )

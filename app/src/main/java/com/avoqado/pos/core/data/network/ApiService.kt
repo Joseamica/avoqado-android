@@ -437,7 +437,8 @@ interface ApiService {
     ): com.avoqado.pos.tables.data.SimpleSuccessResponse
 
     // Full check for the table panel: items with modifiers, course and
-    // createdAt (== send time), ordered by createdAt.
+    // createdAt (== send time), ordered by createdAt. Headers: `conPagadosAlLlegar`.
+    @Headers("x-online-orders-al-llegar: 1", "x-online-orders-pagados-al-llegar: 1")
     @GET("mobile/venues/{venueId}/orders/{orderId}")
     suspend fun getOrderDetail(
         @Path("venueId") venueId: String,
@@ -445,7 +446,7 @@ interface ApiService {
     ): com.avoqado.pos.tables.data.OrderDetailResponse
 
     // La misma cuenta, pedida sola por el plano (¿ya se cobró?): nadie la pidió, así que un 403 no abre el PIN de gerente.
-    @Headers("X-Avoqado-Background: 1")
+    @Headers("X-Avoqado-Background: 1", "x-online-orders-al-llegar: 1", "x-online-orders-pagados-al-llegar: 1")
     @GET("mobile/venues/{venueId}/orders/{orderId}")
     suspend fun getOrderDetailEnSegundoPlano(
         @Path("venueId") venueId: String,
@@ -495,6 +496,8 @@ interface ApiService {
     @GET("mobile/venues/{venueId}/service-charges")
     suspend fun getServiceCharges(
         @Path("venueId") venueId: String,
+        // Como en [getMenus]: "1" = de fondo.
+        @retrofit2.http.Header(ForbiddenInterceptor.BACKGROUND_HEADER) enFondo: String? = null,
     ): com.avoqado.pos.tables.data.ServiceChargesResponse
 
     // Aplica un cobro por servicio a la cuenta (SUMA al total).

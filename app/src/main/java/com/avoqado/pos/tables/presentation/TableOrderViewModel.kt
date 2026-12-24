@@ -178,8 +178,8 @@ internal fun motivoParaNoCobrarLaMesa(provisional: Boolean, cheque: OrderDetail?
     // También la provisional espera una mutación en vuelo: el ajuste aún podría no estar persistido en el outbox.
     enVuelo -> "La cuenta se está actualizando. Intenta en un momento."
     trabajo.rechazados > 0 -> motivoDeRechazo(trabajo.cobroRechazado)
-    // hz:14c40593:D4: separar y deshacer no la detienen aquí: `saldoDeMesaProvisional` ya dijo cuánto debe, y es más estricto.
-    provisional -> if (trabajo.tipos.all { it in setOf("OPEN_TABLE", "ADD_ITEMS", "PAY_CASH", "SPLIT_ORDER", "MERGE_ORDERS") }) null else CAMBIOS_SIN_SINCRONIZAR
+    // hz:14c40593:D4 y hz:28d26371:D2: separar, deshacer y un cobro por servicio no la detienen aquí: `saldoDeMesaProvisional` ya dijo cuánto debe, y es más estricto.
+    provisional -> if (trabajo.tipos.all { it in setOf("OPEN_TABLE", "ADD_ITEMS", "PAY_CASH", "SPLIT_ORDER", "MERGE_ORDERS", "APPLY_SERVICE_CHARGE") }) null else CAMBIOS_SIN_SINCRONIZAR
     trabajo.intents > 0 -> CAMBIOS_SIN_SINCRONIZAR
     // D59: el SERVIDOR ya la marcó pagada (la cobraron en la terminal con esta pantalla abierta): «Pagar $0.00» no se ofrece.
     cheque?.id == orderId && cheque.paymentStatus.equals("PAID", ignoreCase = true) -> MESA_YA_PAGADA
@@ -611,12 +611,16 @@ class TableOrderViewModel @Inject constructor(
      * D45: los cobros de la cuenta (todas sus llaves) en la cola de COBROS de ESTE aparato: su estado con la regla de la bandeja y su firma
      * (cada llave y si ya subió). Primero el estado y DESPUÉS la firma: uno que sube entre las dos lecturas cambia la firma (se relee),
      * nunca la deja igual. null = no se pudo leer.
+     *
+     * hz:2218efb2:D3: también con el id con que ESTE aparato abrió la mesa sin internet ([llavesDeLaCuenta], de disco): al reabrirla desde el
+     * plano, o con la app recién abierta, la sesión ya no lo recuerda y «Pagar» la cobraba otra vez sin decirlo.
      */
     private suspend fun cobrosEnColaDeCobros(s: TableSession.Active, ids: Set<String> = idsEnLaCola(s)): Pair<EfectivoDelPedido, Set<String>>? {
         val cola = efectivoEnColaDeCobros ?: return com.avoqado.pos.payment.data.EfectivoDelPedido.NINGUNO to emptySet()
         return try {
-            val estados = ids.map { cola.efectivoDelPedido(it) }
-            val cobros = ids.flatMap { cola.cobrosDelPedido(it, venueId) }
+            val todos = venueId?.let { ids + llavesDeLaCuenta(draftStore, tableSession, it, s.orderId, discoParaFusionar) } ?: ids
+            val estados = todos.map { cola.efectivoDelPedido(it) }
+            val cobros = todos.flatMap { cola.cobrosDelPedido(it, venueId) }
             when {
                 EfectivoDelPedido.POR_REVISAR in estados -> EfectivoDelPedido.POR_REVISAR
                 EfectivoDelPedido.EN_COLA in estados || cobros.any { !it.confirmado } -> EfectivoDelPedido.EN_COLA
@@ -702,7 +706,7 @@ class TableOrderViewModel @Inject constructor(
             return saldo
         }
         if (hayMutacionEnVuelo || generacion != epoch || venueId != vId || tableSession.contextoActual() != contextoDeSesion ||
-            !tableSession.rehidratarSaldoSinRed(vId, s, revision, saldo.rondasCents)) return SaldoSinRed.EnGris(CUENTA_SE_ACTUALIZA)
+            !tableSession.rehidratarSaldoSinRed(vId, s, revision, saldo.rondasCents, saldo.cargosCents)) return SaldoSinRed.EnGris(CUENTA_SE_ACTUALIZA)
         trabajoParaSaldo = null // la pantalla se entera sola cuando se vuelva a leer la cola
         return saldo
     }
@@ -813,7 +817,8 @@ class TableOrderViewModel @Inject constructor(
             val ids = idsEnLaCola(s, foto?.detalle)
             val filas = syncOutbox.filasDeLaOrdenDesde(vId, ids, foto?.seq ?: Long.MAX_VALUE)
             // Sólo aquí se excluye la cola de mesas: su efectivo ya lo cuenta la fórmula (acuerdo (b): el saldo de regalo no).
-            val fueraDeLaCola = cobroEnOtraCola(vId, ids)
+            // hz:2218efb2:D3: también con el id con que esta tablet abrió la mesa, que tras reiniciar sólo está en disco.
+            val fueraDeLaCola = cobroEnOtraCola(vId, ids + snapshot.originalOrderIdsQ16.orEmpty())
             saldoDeMesaDelServidor(foto, snapshot.rounds.mapValues { (_, lines) -> lines.map { it.item } }, filas, recuperandoBorrador > 0,
                 snapshot.tomadaAqui, snapshot.cachedCheck, fueraDeLaCola)
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { SaldoSinRed.EnGris(SALDO_NO_RECUPERADO) }
@@ -2497,7 +2502,8 @@ class TableOrderViewModel @Inject constructor(
         else onDone(true, mensaje)
         // D5 · B2b: la ronda quedó en la cola; con el piloto, «Pagar $X» ya la cuenta (foto + esta ronda).
         if (!session.isProvisional) refrescarSaldoSinRed()
-        else if (porDisco) { saldoSinRedDeDisco(); tableSession.current()?.let { leerTrabajo(it) } }
+        // hz:28d26371:D2: también sin nada separado. Con un 10 % en la cola, la ronda sube el cobro y lo sumado en memoria se queda corto.
+        else if (porDisco || !mesaCambio) { saldoSinRedDeDisco(); tableSession.current()?.let { leerTrabajo(it) } }
         tableSession.current()?.let { leerLoQueFrenaSeparar(vId, it) } // la ronda ya cuenta para «Deshacer separación»
         // Corte E: la venta offline descuenta el stock local aproximado. Si falla, la ronda sigue guardada (D16).
         try {
@@ -3133,12 +3139,27 @@ class TableOrderViewModel @Inject constructor(
     private val _serviceCharges = MutableStateFlow<List<com.avoqado.pos.tables.data.ServiceChargeOption>>(emptyList())
     val serviceCharges: StateFlow<List<com.avoqado.pos.tables.data.ServiceChargeOption>> = _serviceCharges.asStateFlow()
 
-    fun loadServiceCharges(): Job? {
+    /** hz:28d26371:D2: ¿ya se sabe qué cobros hay? null = se está leyendo; false = no se pudo y aquí no hay lista guardada. */
+    private val _cobrosLeidos = MutableStateFlow<Boolean?>(null)
+    val cobrosLeidos: StateFlow<Boolean?> = _cobrosLeidos.asStateFlow()
+
+    /** [enFondo]: al abrir la mesa, para que la lista ya esté en el aparato si luego se cae la red. */
+    fun loadServiceCharges(enFondo: Boolean = false): Job? {
         val vId = venueId ?: return null
         return viewModelScope.launch {
-            repository.getServiceCharges(vId).onSuccess { _serviceCharges.value = it }
+            // Primero la guardada: con el SERVIDOR colgado, la ventana decía «No hay más cobros» hasta que vencía la espera.
+            if (_serviceCharges.value.isEmpty()) {
+                _cobrosLeidos.value = null
+                repository.cobrosGuardados(vId)?.takeIf { it.isNotEmpty() }?.let { _serviceCharges.value = it }
+            }
+            repository.getServiceCharges(vId, enFondo).onSuccess { _serviceCharges.value = it; _cobrosLeidos.value = true }
+                .onFailure { _cobrosLeidos.value = _serviceCharges.value.isNotEmpty() }
         }
     }
+
+    /** hz:28d26371:D2: los que se pusieron sin internet y todavía no suben: la cuenta ya los suma, y no se ofrecen otra vez. */
+    internal val cobrosPorSincronizar: List<com.avoqado.pos.tables.data.ServiceChargeOption> get() =
+        loLeidoDeLasColas?.enCamino.orEmpty().filter { it.tipo == SyncIntentTypes.APPLY_SERVICE_CHARGE }.mapNotNull { it.cobro }.distinctBy { it.id }
 
     /** hz:26a49023:D2 y D5: el botón de una hoja (cargo que se pone o se quita, descuento que se quita) que sigue en camino; mientras, no sale otro. */
     private val _botonEnCurso = MutableStateFlow<String?>(null)
@@ -3175,8 +3196,14 @@ class TableOrderViewModel @Inject constructor(
         val session = tableSession.current() ?: return
         val vId = venueId ?: return
         bloqueoDeSaldo(vId, session)?.let { showBlockedReason(it); return }
+        // hz:28d26371:D2: en una mesa abierta sin internet nadie más lo revisa antes de cobrarlo; el SERVIDOR lo rechazaría ya pagado.
+        if (session.isProvisional && !pin.prendido() && !com.avoqado.pos.core.domain.RoleManager(secureStorage).canApplyServiceCharge) {
+            showError("No tienes permiso para aplicar cobros por servicio.")
+            return
+        }
         val marca = "$serviceChargeId:${session.orderId}" // con su cuenta, como la cortesía
         if (_botonEnCurso.value.let { it != null && it != marca }) { showBlockedReason(CUENTA_SE_ACTUALIZA); return }
+        val visto = _serviceCharges.value.firstOrNull { it.id == serviceChargeId }
         unSoloEnvio(marca) {
             conPermisoOPin(vId, session, "orders:update", com.avoqado.pos.core.domain.RoleManager(secureStorage).canApplyServiceCharge,
                 hecho = "Cobro por servicio aplicado", siNo = "No se pudo aplicar el cobro",
@@ -3187,7 +3214,7 @@ class TableOrderViewModel @Inject constructor(
                     }
                 } },
             ) {
-                mutarCuenta(vId, session) { mutar { repository.applyServiceCharge(vId, session.orderId, serviceChargeId)  }}.fold(
+                mutarCuenta(vId, session) { mutar { repository.applyServiceCharge(vId, session.orderId, serviceChargeId, visto) }}.fold(
                     onSuccess = { aplicado ->
                         avisarAplicado(aplicado, "Cobro por servicio aplicado")
                         viewModelScope.launch { repository.refresh(vId) } // el plano no detiene la hoja
@@ -3212,6 +3239,32 @@ class TableOrderViewModel @Inject constructor(
                     viewModelScope.launch { repository.refresh(vId) }
                 },
                 onFailure = { e -> showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo quitar el cobro"), hint = e.dineroSinSubir) },
+            )
+        }
+    }
+
+    /**
+     * hz:28d26371:D2: quita uno que sigue «Por sincronizar», si no ha salido de aquí ([SyncOutbox.quitarCargoSinMandar]). El permiso se mira
+     * en el aparato porque el SERVIDOR nunca se entera.
+     */
+    fun quitarCobroPorSincronizar(serviceChargeId: String) {
+        val session = tableSession.current() ?: return
+        val vId = venueId ?: return
+        if (!com.avoqado.pos.core.domain.RoleManager(secureStorage).canApplyServiceCharge) {
+            showError("No tienes permiso para quitar cobros por servicio.")
+            return
+        }
+        unSoloEnvio("$QUITAR_POR_SINCRONIZAR$serviceChargeId:${session.orderId}") {
+            mutarCuenta(vId, session) { mutar { runCatching {
+                val suyas = syncOutbox.filasSinResolverDeLaOrden(vId, session.idsDeLaOrden)
+                    .filter { it.tipo == SyncIntentTypes.APPLY_SERVICE_CHARGE && it.cobro?.id == serviceChargeId }
+                tableSession.current()?.isProvisional == true && suyas.isNotEmpty() && suyas.all { syncOutbox.quitarCargoSinMandar(vId, it.id) }
+            } } }.fold(
+                // Los dos salen encima de la ventana de cobros; el aviso fijo de la cuenta queda detrás.
+                onSuccess = { quitado ->
+                    if (quitado) showMessage("Cobro por servicio quitado") else showSinRed("Se está sincronizando: quítalo cuando vuelva la conexión.")
+                },
+                onFailure = { e -> showError("No se pudo quitar el cobro", causa = e) },
             )
         }
     }
@@ -3766,8 +3819,12 @@ class TableOrderViewModel @Inject constructor(
         return runCatching { secureStorage.leerPreparacionDeMesa(vId, orden)?.takeIf { it.pagos.isEmpty() }?.propinaPendienteCents }.getOrNull() ?: 0
     }
 
-    /** hz:14c40593:D13: al dividir el cobro cada persona pone la suya. Antes la pagaba completa la última. */
+    /**
+     * hz:14c40593:D13: al dividir el cobro cada persona pone la suya. Antes la pagaba completa la última. Y quien ya pagó en «Pagar» es otra
+     * persona (hz:2ff61ccf:D3). ponytail: olvida los de todas las mesas; a quien esté a media cuenta en otra, el % le sale de lo que falta.
+     */
     internal fun olvidarPropinaAlDividir() {
+        tableSession.pagosDeLaMismaPersona = emptySet()
         olvidarPropinaSinCobrar(venueId ?: return, tableSession.current()?.orderId ?: return)
     }
 
@@ -4406,7 +4463,9 @@ class TableOrderViewModel @Inject constructor(
 
     /** Lo que la pantalla dibuja: la cuenta, lo ya pagado y lo que falta (founder, 19-oct: como «Ya pagado»/«Por pagar» de la
      *  precuenta en papel). `porPagarCents` ES el saldo que se cobra: `payableTotalCents` lo lee de aquí, por las mismas ramas. */
-    data class SaldoDeMesa(val totalCents: Int, val pagadoCents: Int, val porPagarCents: Int, val confirmado: Boolean = true) {
+    data class SaldoDeMesa(val totalCents: Int, val pagadoCents: Int, val porPagarCents: Int, val confirmado: Boolean = true,
+        /** hz:28d26371:D2: de [totalCents], los cobros por servicio de una mesa sin red, que todavía no tiene cheque que los diga. */
+        val cargosCents: Int = 0) {
         /** Lo que se dibuja con lo sin mandar encima. Un sobrepago cubre primero lo sin mandar: el servidor deja el restante en 0
          *  y sumarle lo sin mandar haría que Total − Ya pagado ≠ Por pagar (Codex r1, 19-oct). */
         fun conSinMandar(sinMandarCents: Int) = copy(
@@ -4429,7 +4488,7 @@ class TableOrderViewModel @Inject constructor(
                 // Antes de leer disco se conserva el último saldo conocido; el toque siempre vuelve a consultar.
                 return work?.let {
                     SaldoDeMesa(session.valorRondasSinRedCents, it.cobradoEnColaCents,
-                        Math.subtractExact(session.valorRondasSinRedCents, it.cobradoEnColaCents).coerceAtLeast(0))
+                        Math.subtractExact(session.valorRondasSinRedCents, it.cobradoEnColaCents).coerceAtLeast(0), cargosCents = session.cargosSinRedCents)
                 } ?: SaldoDeMesa.soloSaldo(session.totalCents)
             }
             return if (_check.value?.id == session?.orderId) fromCheck else SaldoDeMesa.soloSaldo(if (!vioCambios) session?.totalCents ?: 0 else 0)
@@ -4801,7 +4860,10 @@ class TableOrderViewModel @Inject constructor(
         val cargoDeLaCuenta = checkDeLaSesion
             ?.takeIf { saldoConfirmadoCents == null && !session.isProvisional && cuentaAlDiaAqui && it.payments.none { p -> p.status == "COMPLETED" } }
             ?.let { round(it.serviceChargeAmount * 100) }
-            ?.takeIf { it.isFinite() && it >= 0 && it <= totalCents.toDouble() }?.toInt() ?: 0
+            ?.takeIf { it.isFinite() && it >= 0 && it <= totalCents.toDouble() }?.toInt()
+            // hz:28d26371:D2: una mesa sin red no tiene cheque; sus cobros por servicio los dice el disco.
+            // Con un abono también: así el ticket del resto no se confunde con la cuenta entera (abono = cobro).
+            ?: deDisco?.cargosCents ?: 0
         // D4 (mesas40): «Atendió» del ticket = el mesero dueño de la cuenta. Ronda 2 de Codex: si hay detalle de ESTA cuenta,
         // manda él, también cuando dice que no tiene mesero (asignación quitada); el nombre guardado sólo si falta el detalle.
         val meseroDeLaCuenta = if (checkDeLaSesion != null) checkDeLaSesion.waiter?.name?.takeIf { it.isNotBlank() } else session.meseroNombre

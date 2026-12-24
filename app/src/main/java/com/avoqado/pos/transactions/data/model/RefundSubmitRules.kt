@@ -107,6 +107,17 @@ fun faltaParaSaldo(online: Boolean, cliente: com.avoqado.pos.transactions.presen
  */
 fun centavosDelImporte(pesos: Double): Int = pesos.aCentavos()
 
+/** «1,500» o «12,345.50»: comas de miles bien puestas. */
+private val CON_COMA_DE_MILES = Regex("""[1-9]\d{0,2}(,\d{3})+(\.\d*)?""")
+
+/**
+ * Lo tecleado en el campo de importe; null = no es un número. En México la coma es de miles: «1,500» se leía $1.50 y eso se devolvía
+ * (hz:bbceb700:D14). Cualquier otra coma sigue siendo la de los centavos («12,50»): hay teclados que no traen el punto.
+ */
+fun importeTecleado(texto: String): Double? = texto.trim().let { limpio -> // el teclado numérico trae la tecla de espacio
+    (if (CON_COMA_DE_MILES.matches(limpio)) limpio.replace(",", "") else limpio.replace(',', '.')).toDoubleOrNull()
+}
+
 /**
  * El importe en pesos, ya en los centavos que se mandan. El campo acepta más de dos decimales: con «1.005» la pantalla decía
  * $1.01 y se mandaban 100 centavos (Codex, 3-nov). Resumen, botón y envío salen de esta misma cantidad.
@@ -162,7 +173,7 @@ fun topeReembolsable(
  * quiere devolver $50, no $30. Un texto que no es un número se deja tal cual.
  */
 fun importeAjustadoAlTope(amountStr: String, tope: Double): String {
-    val escrito = amountStr.replace(',', '.').toDoubleOrNull() ?: return amountStr
+    val escrito = importeTecleado(amountStr) ?: return amountStr
     return if (escrito > tope + 0.001) "%.2f".format(java.util.Locale.US, tope) else amountStr
 }
 

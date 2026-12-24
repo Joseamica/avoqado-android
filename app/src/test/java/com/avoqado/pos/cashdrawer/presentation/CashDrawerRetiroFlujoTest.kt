@@ -75,6 +75,7 @@ class CashDrawerRetiroFlujoTest {
         every { it.userFirstName } answers { nombre }
         every { it.userLastName } returns "Ruiz"
         every { it.userRole } answers { rol }
+        every { it.nombreDelPuesto } returns "Encargado"
         every { it.listaDePermisosVigente } returns true
     }
     private val roles = mockk<RoleManager>(relaxed = true).also {
@@ -177,7 +178,7 @@ class CashDrawerRetiroFlujoTest {
             assertEquals("Caja 1", c.nombreDelAparato)
             assertEquals(RetiroUi.Cerrado, vm.retiro.value)
             assertEquals(1, papeles.size)
-            assertTrue(papeles[0].contains("Daniel Ruiz"))
+            assertTrue("el puesto como lo llama el negocio (hz:2d212ea6:D3)", papeles[0].contains("Daniel Ruiz (Encargado)"))
             assertEquals(
                 if (conRed) null else "Retiro registrado. Se subirá al servidor cuando vuelva la conexión.",
                 vm.avisoDelRetiro.value,

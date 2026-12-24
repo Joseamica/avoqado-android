@@ -45,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.avoqado.pos.core.util.formatMoneyFromCents
 import com.avoqado.pos.designsystem.theme.AvoqadoAdaptiveSizeClass
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.pos.data.model.UpsellCard
@@ -341,4 +342,4 @@ private fun UpsellRow(
     }
 }
 
-private fun money(cents: Int): String = "$" + String.format("%.2f", cents / 100.0)
+private fun money(cents: Int): String = formatMoneyFromCents(cents)

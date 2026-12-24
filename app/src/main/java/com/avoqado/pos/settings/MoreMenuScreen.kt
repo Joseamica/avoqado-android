@@ -1,5 +1,6 @@
 package com.avoqado.pos.settings
 
+import com.avoqado.pos.navigation.AtrasCierraLoDeEncima
 import android.content.pm.PackageManager
 import android.util.Log
 import androidx.core.content.pm.PackageInfoCompat
@@ -208,6 +209,8 @@ fun MoreMenuScreen(
     val pinDeGerentePrendido by viewModel.pinDeGerentePrendido.collectAsState()
     // Spec §5: el bloqueo de plan de la merma se le vuelve a preguntar al servidor al abrir «Más».
     LaunchedEffect(Unit) { viewModel.revalidarMerma() }
+    val ajustesGuardados by viewModel.ajustesGuardados.collectAsState()
+    LaunchedEffect(ajustesGuardados) { viewModel.actualizarPuesto() }
     val mermasPorSubir by viewModel.mermasPorSubir.collectAsState()
     LaunchedEffect(venueName) { viewModel.seguirMermasPorSubir() }
     // Varias cajas (Task 17): «Caja» se vuelve a decidir al cambiar la caja del aparato y al salir de «Caja» (pudo cerrarse ahí la
@@ -339,6 +342,16 @@ fun MoreMenuScreen(
         showArticles || showLogWaste || showPendingWaste || showCustomers || showReports || showOrders || showOnlineOrders ||
             showCashDrawer || showEndOfDay || showEstimates || showSupport || showPreparationService || showKDS ||
             showAreaTicketDelivery || ajustesAbiertos
+    }
+
+    // hz:94a235df:D12: sin esto «Atrás» brincaba a la pestaña de inicio. Una pantalla nueva que «Más» ponga encima va en las dos listas.
+    AtrasCierraLoDeEncima(
+        hayAlgo = showArticles || showCustomers || showReports || showOrders || showOnlineOrders || showCashDrawer || showEndOfDay ||
+            showEstimates || showSupport || showPreparationService || showKDS || showAreaTicketDelivery,
+    ) {
+        showArticles = false; showCustomers = false; showReports = false; showOrders = false; showOnlineOrders = false
+        showCashDrawer = false; showEndOfDay = false; showEstimates = false; showSupport = false; showPreparationService = false
+        showKDS = false; showAreaTicketDelivery = false
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -1687,6 +1700,9 @@ private fun RolePill(roleLabel: String?) {
     ) {
         Text(
             text = roleLabel ?: "Rol no disponible",
+            // El dueño le pone hasta 50 letras al puesto: con más de las que caben, «…» y el nombre de la persona se sigue viendo.
+            modifier = Modifier.widthIn(max = 160.dp),
+            overflow = TextOverflow.Ellipsis,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.SemiBold,
             color = if (roleLabel != null) {
