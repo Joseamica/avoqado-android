@@ -2,7 +2,7 @@ package com.avoqado.pos.navigation
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.navigation.NavController
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavGraphBuilder
@@ -41,11 +41,12 @@ internal fun NavGraphBuilder.pestana(
 
 /**
  * La pestaña de inicio que recibe Navigation. Si cambia (el plan ganó Reservas, llegó otro permiso), la librería vacía la pila: con una
- * venta en «Cobrar» se conserva la que había y la nueva entra cuando ya no hay venta (hz:d4b40380:D1).
+ * venta en «Cobrar» se conserva la que había y la nueva entra cuando ya no hay venta (hz:d4b40380:D1). También al girar la tablet, que
+ * vuelve a armar la pantalla con la venta viva (auditoría r2 #1).
  */
 @Composable
 internal fun inicioSinBorrarLaVenta(inicio: MainTab, hayVenta: () -> Boolean): MainTab {
-    val vigente = remember { arrayOf(inicio) }
+    val vigente = rememberSaveable { arrayOf(inicio) }
     if (vigente[0] != inicio && !hayVenta()) vigente[0] = inicio
     return vigente[0]
 }

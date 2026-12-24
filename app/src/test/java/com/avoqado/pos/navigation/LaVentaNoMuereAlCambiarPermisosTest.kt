@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.lifecycle.ViewModel
@@ -40,8 +41,10 @@ class LaVentaNoMuereAlCambiarPermisosTest {
     private var carrito: Carrito? = null
     private var inicio by mutableStateOf(MainTab.CHECKOUT)
 
+    private val giro = StateRestorationTester(rule)
+
     private fun montar() {
-        rule.setContent {
+        giro.setContent {
             nav = rememberNavController()
             val fijo = inicioSinBorrarLaVenta(inicio) { (carrito?.piezas ?: 0) > 0 }
             NavHostDelPos(navController = nav, startDestination = fijo.route, modifier = Modifier) {
@@ -63,6 +66,22 @@ class LaVentaNoMuereAlCambiarPermisosTest {
 
         rule.runOnIdle { inicio = MainTab.CALENDAR }
         rule.waitForIdle()
+
+        rule.onNodeWithText("Piezas: 3").assertExists()
+    }
+
+    @Test
+    fun `P1 al girar la tablet con el inicio esperando la venta sigue al ir a otra pestana y volver`() {
+        montar()
+        rule.runOnIdle { carrito!!.piezas = 3 }
+        rule.runOnIdle { inicio = MainTab.CALENDAR }
+        rule.waitForIdle()
+
+        giro.emulateSavedInstanceStateRestore()
+        assertEquals("el inicio dejó de esperar a la venta", MainTab.CHECKOUT.route, rule.runOnIdle { nav.graph.startDestinationRoute })
+        rule.runOnIdle { nav.irAPestana(MainTab.CALENDAR.route) }
+        rule.onNodeWithText("Agenda").assertExists()
+        rule.runOnIdle { nav.irAPestana(MainTab.CHECKOUT.route) }
 
         rule.onNodeWithText("Piezas: 3").assertExists()
     }

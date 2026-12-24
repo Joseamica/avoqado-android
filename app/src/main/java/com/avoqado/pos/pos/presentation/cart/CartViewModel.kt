@@ -1160,6 +1160,9 @@ class CartViewModel @Inject constructor(
             ?: PAGAR_DESPUES_EN_CURSO.takeIf { _pagarDespuesEnCurso.value != null }
     }
 
+    /** ¿Se perdería algo si se va la pantalla de «Cobrar»? (hz:d4b40380:D1) */
+    fun hayVentaEnCobrar(): Boolean = !cerrado && (cobroAbierto || !_cartState.value.isEmpty)
+
     /**
      * hz:e218a244:D1: la pantalla se rehace para los permisos de quien entra con su PIN, lo que destruye este carrito; también con la
      * MISMA persona si cambiaron sus permisos, el plan o las reservas (hz:d4b40380:D1). La venta a medias se guarda antes en «Carritos
@@ -1170,7 +1173,9 @@ class CartViewModel @Inject constructor(
         val venta = _cartState.value
         if (venta.isEmpty) return null
         // La cuenta de una mesa sigue en su mesa, que la vuelve a poner en «Cobrar»: con una copia se podría cobrar dos veces (hz:d4b40380:D1).
-        if (cobrandoUnaMesa() && venta.items.all { it.name == "Cuenta ${tableSession.current()?.etiqueta}" }) return null
+        // Tras un abono su renglón dice «Saldo pendiente»; el de una venta de mostrador a medias va ligado a su orden (hayVentaAMedias).
+        if (cobrandoUnaMesa() && !hayVentaAMedias() &&
+            venta.items.all { it.name == "Cuenta ${tableSession.current()?.etiqueta}" || it.name == "Saldo pendiente" }) return null
         val total = venta.totalDisplay
         if (saveCurrentCart()) return ventaGuardadaAlCambiarDePersona(total)
         return ventaNoGuardadaAlCambiarDePersona(

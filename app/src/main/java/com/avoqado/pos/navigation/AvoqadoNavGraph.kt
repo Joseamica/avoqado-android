@@ -215,6 +215,7 @@ fun AvoqadoNavGraph(
                         anotarCarritoDeCobrar = appState::anotarCarritoDeCobrar,
                         soltarCarritoDeCobrar = appState::soltarCarritoDeCobrar,
                         motivoParaNoCambiarUsuario = appState::motivoParaNoCambiarUsuario,
+                        hayVentaEnCobrar = appState::hayVentaEnCobrar,
                     )
                 }
             }
@@ -359,7 +360,8 @@ private fun MainScaffold(
     q15HistoryUnavailable:Boolean=false,
     onTabsShouldRefresh: () -> Unit = {},
     /** hz:e218a244:D1: la pestaña «Cobrar» anota su carrito para que se guarde si entra otra persona; al desmontarse lo suelta. */
-    anotarCarritoDeCobrar: (Any, () -> String?, () -> String?) -> Unit = { _, _, _ -> },
+    anotarCarritoDeCobrar: (Any, () -> String?, () -> String?, () -> Boolean) -> Unit = { _, _, _, _ -> },
+    hayVentaEnCobrar: () -> Boolean, // sin valor por defecto a propósito: olvidarlo borraría la venta (hz:d4b40380:D1)
     soltarCarritoDeCobrar: (Any?) -> Unit = {},
     motivoParaNoCambiarUsuario: () -> String? = { null },
 ) {
@@ -395,9 +397,7 @@ private fun MainScaffold(
     var carritoVivo by remember { mutableStateOf<com.avoqado.pos.pos.presentation.cart.CartViewModel?>(null) }
     // hz:d4b40380:D1: los permisos y el plan llegan solos, a media venta. El permiso decide qué pestañas se ven, nunca qué rutas existen, y
     // el inicio espera a que «Cobrar» quede sin venta: con otro número de rutas u otro inicio, Navigation vacía la pila y borra el carrito.
-    val startTab = inicioSinBorrarLaVenta(graphSnapshot.startTab) {
-        carritoVivo?.let { it.cobroAbierto || !it.cartState.value.isEmpty } == true
-    }
+    val startTab = inicioSinBorrarLaVenta(graphSnapshot.startTab, hayVentaEnCobrar)
 
     // Bloqueo de pantalla (hz:5e806e4b): reposo empieza en la raíz de cualquier pestaña que `MainTabsPolicy` muestra para este aparato.
     val enRaizDePestana = graphVisibleTabs.any { it.route == currentDestination?.route }
@@ -685,7 +685,7 @@ private fun MainScaffold(
                     val sinVentas = almacenDeTarjetas.avisoSinVentas
                     if (!sinVentas.isNullOrBlank()) return@pestana SucursalSinVentas(sinVentas)
                     val carrito: com.avoqado.pos.pos.presentation.cart.CartViewModel = hiltViewModel()
-                    SideEffect { carritoVivo = carrito; anotarCarritoDeCobrar(pantallaDelCarrito, carrito::guardarAlEntrarOtraPersona, carrito::motivoParaNoCambiarDePersona) } // hz:e218a244:D1
+                    SideEffect { carritoVivo = carrito; anotarCarritoDeCobrar(pantallaDelCarrito, carrito::guardarAlEntrarOtraPersona, carrito::motivoParaNoCambiarDePersona, carrito::hayVentaEnCobrar) } // hz:e218a244:D1
                     CheckoutScreen(isTablet = true, cartViewModel = carrito, roleManager = roleManager, onResultadoDeTarjetas = ::abrirResultadoDeTarjetas)
                 }
                 pestana(MainTab.TABLES) {
@@ -1038,7 +1038,7 @@ private fun MainScaffold(
                     val sinVentas = almacenDeTarjetas.avisoSinVentas
                     if (!sinVentas.isNullOrBlank()) return@pestana SucursalSinVentas(sinVentas)
                     val carrito: com.avoqado.pos.pos.presentation.cart.CartViewModel = hiltViewModel()
-                    SideEffect { carritoVivo = carrito; anotarCarritoDeCobrar(pantallaDelCarrito, carrito::guardarAlEntrarOtraPersona, carrito::motivoParaNoCambiarDePersona) } // hz:e218a244:D1
+                    SideEffect { carritoVivo = carrito; anotarCarritoDeCobrar(pantallaDelCarrito, carrito::guardarAlEntrarOtraPersona, carrito::motivoParaNoCambiarDePersona, carrito::hayVentaEnCobrar) } // hz:e218a244:D1
                     CheckoutScreen(isTablet = false, cartViewModel = carrito, roleManager = roleManager, onResultadoDeTarjetas = ::abrirResultadoDeTarjetas)
                 }
                 pestana(MainTab.TABLES) {

@@ -203,6 +203,17 @@ class CarritosGuardadosPorSucursalTest {
     }
 
     @Test
+    fun `P1 el saldo de una mesa tras un abono tampoco se copia`() = runTest {
+        val carritos = SavedCartsRepository(disco.context, storage)
+        val cart = CartPromotionTest().apply { setup() }.createViewModel(carritos, tableSession = mesaCobrandose())
+        cart.addCustomAmount(name = "Saldo pendiente", amountCents = 25000)
+
+        assertEquals(null, cart.guardarAlEntrarOtraPersona())
+
+        assertTrue("la copia se cobraría aparte y la mesa seguiría debiendo", carritos.savedCarts.value.isEmpty())
+    }
+
+    @Test
     fun `P2 con la mesa cobrandose una venta de mostrador si se guarda`() = runTest {
         val carritos = SavedCartsRepository(disco.context, storage)
         val cart = CartPromotionTest().apply { setup() }.createViewModel(carritos, tableSession = mesaCobrandose())

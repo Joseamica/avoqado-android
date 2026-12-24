@@ -377,6 +377,39 @@ class AppStateVenueRecoveryTest {
     //    a medias se borraba sin aviso y sin copia. Se guarda siempre que la pantalla se rehace en la misma sucursal. ──
 
     @Test
+    fun `P1 la venta se guarda antes de soltar la mesa que se estaba cobrando`() = runTest {
+        var persona = "ana"
+        val pasos = mutableListOf<String>()
+        val appState = createAppState(
+            true, {}, {}, {}, onOutboxStart = {}, onTableStart = { pasos += "mesas al día" },
+            configurarSesion = { every { userId } answers { persona } },
+        )
+        advanceUntilIdle()
+        appState.anotarCarritoDeCobrar(Any(), guardar = { pasos += "venta guardada"; null })
+        pasos.clear()
+
+        persona = "luis"
+        appState.refreshTabsSiCambio()
+
+        assertEquals(listOf("venta guardada", "mesas al día"), pasos)
+    }
+
+    @Test
+    fun `P1 AppState dice si hay venta en Cobrar solo mientras ese carrito es el de la pantalla`() = runTest {
+        val appState = createAppState(true, {}, {}, {}, onOutboxStart = {})
+        advanceUntilIdle()
+        assertEquals(false, appState.hayVentaEnCobrar())
+        var conVenta = true
+        appState.anotarCarritoDeCobrar("pantalla", guardar = { null }, hayVenta = { conVenta })
+        assertEquals(true, appState.hayVentaEnCobrar())
+        conVenta = false
+        assertEquals(false, appState.hayVentaEnCobrar())
+        conVenta = true
+        appState.soltarCarritoDeCobrar("pantalla")
+        assertEquals(false, appState.hayVentaEnCobrar())
+    }
+
+    @Test
     fun `P1 con tu propio PIN y algo cambiado la venta se guarda antes de rehacer y avisa`() = runTest {
         var permisos = listOf("orders:create")
         var conTarjetasDeRegalo = false
