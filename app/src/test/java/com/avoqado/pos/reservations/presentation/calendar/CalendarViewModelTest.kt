@@ -258,6 +258,10 @@ class CalendarViewModelTest {
         return stub(id, ReservationStatus.CONFIRMED).copy(startsAt = inicio.toString(), endsAt = inicio.plusSeconds(3600).toString())
     }
 
+    /** Lo que hace la pantalla mientras está a la vista. */
+    private fun kotlinx.coroutines.test.TestScope.aLaVista(vm: CalendarViewModel) =
+        backgroundScope.launch { vm.isOnline.collectLatest { if (it) vm.mantenerAlDia() } }
+
     private fun clase(id: String): ClassSession = mockk { every { this@mockk.id } returns id }
 
     @Test
@@ -430,8 +434,7 @@ class CalendarViewModelTest {
         advanceUntilIdle()
         assertEquals(FalloDelCalendario.SIN_RED, vm.state.value.sinLeer)
 
-        // Lo que hace la pantalla mientras está a la vista.
-        backgroundScope.launch { vm.isOnline.collectLatest { if (it) vm.mantenerAlDia() } }
+        aLaVista(vm)
         runCurrent()
         contestan(Result.success(listOf(citaDeHoy())))
         hayServidor.value = true
@@ -600,5 +603,36 @@ class CalendarViewModelTest {
 
         assertEquals("Sin actualizar desde las 09:02", textoSinActualizar(nueve, hoy))
         assertEquals("Sin actualizar desde el 24 de dic, 09:02", textoSinActualizar(nueve, hoy.plusDays(1)))
+    }
+
+    /**
+     * Cualquier 500 apaga la conexión de todo el POS y el ping la prende a los 10 s. Si eso contara como «volvió la red», unas clases que
+     * siempre dan 500 se pedirían sin fin y la caja se quedaría en «Sin conexión».
+     */
+    @Test
+    fun `un 500 que se repite espera el tic, no se vuelve a pedir en cuanto regresa la senal`() = runTest(dispatcher) {
+        coEvery { lasReservas.fetchCalendar(any(), any(), any(), any()) } returns Result.success(listOf(citaDeHoy()))
+        coEvery { lasClases.fetchList(any(), any(), any(), any()) } coAnswers {
+            hayServidor.value = false
+            backgroundScope.launch { kotlinx.coroutines.delay(10_000); hayServidor.value = true }
+            Result.failure(IllegalStateException("HTTP 500"))
+        }
+        aLaVista(calendario())
+        advanceTimeBy(41_000)
+        runCurrent()
+        coVerify(exactly = 2) { lasClases.fetchList(any(), any(), any(), any()) }
+    }
+
+    /** Un día que sólo tiene clases y dan 500: la señal que baja y sube no cambia el motivo por «Sin conexión». */
+    @Test
+    fun `el corte no le gana al motivo de las clases`() = runTest(dispatcher) {
+        contestan(Result.success(emptyList()), Result.failure(IllegalStateException("HTTP 500")))
+        val vm = calendario()
+        advanceUntilIdle()
+        listOf(false, true).forEach { hay ->
+            hayServidor.value = hay
+            advanceUntilIdle()
+            assertEquals("con la señal en $hay", FalloDelCalendario.SERVIDOR, vm.state.value.sinLeer)
+        }
     }
 }
