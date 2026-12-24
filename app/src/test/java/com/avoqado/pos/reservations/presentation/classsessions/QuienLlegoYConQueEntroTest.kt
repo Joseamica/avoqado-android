@@ -14,6 +14,7 @@ import androidx.lifecycle.SavedStateHandle
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.customers.data.CustomersRepository
+import com.avoqado.pos.customers.presentation.CustomersViewModel
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.pos.data.ClassCheckoutSeed
 import com.avoqado.pos.pos.data.StaffRepository
@@ -77,7 +78,8 @@ class QuienLlegoYConQueEntroTest {
                 every { it.isFullyConnected } returns true
             },
         )
-        compose.setContent { AvoqadoTheme { ClassSessionDetailScreen({}, {}, onChargeSeeded = null, viewModel = vm) } }
+        val buscador = CustomersViewModel(mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true))
+        compose.setContent { AvoqadoTheme { ClassSessionDetailScreen({}, {}, onChargeSeeded = null, viewModel = vm, buscador = buscador) } }
         compose.onNodeWithText("Asistentes (", substring = true).performSemanticsAction(SemanticsActions.OnClick)
         compose.waitForIdle()
     }
