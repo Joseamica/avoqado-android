@@ -6,6 +6,9 @@
 - **Calendario: arrastrar dos veces la misma cita ya parte de su hora de ahora (ANDROID y WINDOWS, hz:d4b40380:D11).** Al moverla de 12:00 a 13:00 y
   arrastrarla otra hora, la confirmación decía «12:00 → 13:00» en vez de «13:00 → 14:00», y así quedaba si se confirmaba sin leer. También si
   alguien la había movido en el panel. En Semana pasaba al moverla dentro de la misma hora. iOS: no le pasa.
+- **«Crear cliente» en una venta ya cobrada ya no se cierra a medio guardar (ANDROID y WINDOWS, hz:94a235df:D11).** En el detalle, el reembolso y
+  el cambio, arrastrar la hoja hacia abajo o tocar fuera la cerraba: el cliente se creaba y no quedaba en la venta. Mientras guarda ya no se cierra;
+  al terminar se cierra como siempre, y si falla se ve el motivo. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Mesas: «Regresar el saldo y cancelar» ya funciona en una cuenta recién abierta (ANDROID y WINDOWS, hz:14c40593:D14).** Si la cuenta se abrió
   sin internet y subió con la pantalla abierta, cancelarla con un pago de tarjeta de regalo fallaba hasta salir de la mesa y volver a entrar: se
   pedía con el número provisional del aparato. No se perdía dinero. Ahora usa el de la cuenta ya subida. iOS: ficha en
@@ -194,6 +197,7 @@
   `docs/proyectos/ios-por-hacer.md`.
 - **Enviar el ticket por correo: «correo electrónico» ya lleva acento (ANDROID y WINDOWS, hz:2218efb2:D4).** Sólo cambia el texto. iOS: no aplica
   (la errata es de esta pantalla).
+- Los importes que se enseñan en pantalla y en el papel salen siempre con coma de miles y dos decimales («$1,250.00», antes «$1250.00»), también en un aparato configurado en otro idioma: cuenta de la mesa, artículos, presupuestos, clientes, promociones, propina, teclado de Cobrar, pantalla del cliente y vales. El importe no cambia (hz:2218efb2:D5).
 
 ### Changed
 - **En Mesas, cobrar «Por producto» es separar la cuenta, también sin internet (ANDROID y WINDOWS, hz:14c40593:D4).** Se eligen los

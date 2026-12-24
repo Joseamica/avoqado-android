@@ -1,5 +1,6 @@
 package com.avoqado.pos.areatickets.data
 
+import com.avoqado.pos.core.util.formatMoney
 import com.avoqado.pos.printing.data.model.AreaTicketData
 import com.avoqado.pos.printing.data.model.ReceiptItem
 import java.time.Instant
@@ -20,7 +21,7 @@ fun AreaTicket.toAreaTicketData(venueName: String?, isReprint: Boolean = false):
                 totalPrice = line.total.moneyToCents(),
                 note = line.notes,
                 weightSummary = line.weightKg?.let {
-                    "$it kg × $${String.format(Locale.US, "%.2f", line.unitPrice.toDoubleOrNull() ?: 0.0)}/kg"
+                    "$it kg × ${formatMoney(line.unitPrice.toDoubleOrNull() ?: 0.0)}/kg"
                 },
                 modifiers = if (external) line.modifiersSnapshot.map { it.printLabel() }.takeIf { it.isNotEmpty() } else null,
                 externalCodes = if (external) line.externalCodes() else emptyList(),

@@ -1,5 +1,6 @@
 package com.avoqado.pos.pos.presentation.promotions
 
+import com.avoqado.pos.core.util.formatMoneyFromCents
 import com.avoqado.pos.designsystem.components.AvoqadoDropdownMenu
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -195,7 +196,7 @@ fun repartirPorPesos(total: Long, pesos: List<Long>): List<Long> {
     return partes
 }
 
-private fun pesos(centavos: Int): String = String.format(Locale.US, "$%.2f", centavos / 100.0)
+private fun pesos(centavos: Int): String = formatMoneyFromCents(centavos)
 
 // ──────────────────────────────────────────────────────────────────────────
 // La hoja
