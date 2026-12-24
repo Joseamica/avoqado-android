@@ -3,6 +3,8 @@
 ## [Unreleased]
 
 ### Fixed
+- **Enviar el ticket por correo: «correo electrónico» ya lleva acento (ANDROID y WINDOWS, hz:2218efb2:D4).** Sólo cambia el texto. iOS: no aplica
+  (la errata es de esta pantalla).
 - **Pantalla de cocina: «Marcar todas listas» dice a cuáles aplica (ANDROID y WINDOWS, hz:f9598584:D11).** Sólo termina las comandas que traen el
   botón «Listo»; las que avanzan por producto se quedan. Preguntaba «¿Marcar todas como listas?» aunque saliera una de cuatro. Ahora, si alguna
   se queda, dice «¿Marcar 1 comanda como lista?», cuál es y que el resto sigue en la pantalla. Si entran todas, la ventana no cambia. Sólo

@@ -536,7 +536,7 @@ fun PaymentResultScreen(
     if (showEmailInput) {
         ReceiptInputDialog(
             title = if (cuentaMixta == null) "Enviar ticket por correo" else "Enviar ticket del último pago",
-            description = if (!accionesDeRedHabilitadas) com.avoqado.pos.giftcards.domain.TextosDeTarjetas.SIN_RED else "Ingresa el correo electronico del cliente",
+            description = if (!accionesDeRedHabilitadas) com.avoqado.pos.giftcards.domain.TextosDeTarjetas.SIN_RED else "Ingresa el correo electrónico del cliente",
             placeholder = "cliente@ejemplo.com",
             value = emailAddress,
             onValueChange = { emailAddress = it },
