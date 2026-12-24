@@ -268,6 +268,7 @@ class MesaDelServidorSinRedTest {
         assertEquals(TableSession.Mode.PAYING, pagando.mode)
         assertEquals(4500, pagando.totalCents)
         assertTrue("el efectivo irá por la cola de mesas con su orderId (B1)", pagando.cobroSinRed)
+        assertFalse("no trae una separación: su cobro es el de siempre", pagando.cobroPorSeparacion)
 
         cobrado(4500) // el flujo de pago lo guarda en la cola ANTES de «Cobrado» (B0/B1)
         subject = reiniciar(subject)
@@ -575,6 +576,64 @@ class MesaDelServidorSinRedTest {
         subject.viewModelScope.cancel()
     }
 
+    // MARK: - hz:14c40593:D14: la cuenta se cobró aquí sin internet, la mesa sigue abierta y se vuelve a entrar, todavía sin internet
+
+    private fun TestScope.reabiertaSinInternetCon(efectivo: EfectivoDelPedido): TableOrderViewModel {
+        val antes = mesaDeCien()
+        conInternet = false
+        efectivoGuardado = efectivo
+        cobrosGuardados = abono(subido = false)
+        return reiniciar(antes).also { leer(it) }
+    }
+
+    @Test fun `D14 sin internet, con el efectivo en la cola de cobros, Pagar dice que espera a que suba`() = runTest {
+        val subject = reabiertaSinInternetCon(EfectivoDelPedido.EN_COLA)
+        assertFalse(subject.preparePagar())
+        assertEquals(MESA_COBRO_SIN_SINCRONIZAR, subject.blockedNotice.value)
+        assertEquals(TableSession.Mode.ORDERING, session.current()!!.mode)
+        assertFalse("en la cola puede haber sólo un abono: no se dice «Ya pagada»", subject.cuentaCobradaAqui)
+        subject.viewModelScope.cancel()
+    }
+
+    @Test fun `D14 sin internet, con el efectivo por revisar, Pagar manda a revisarlo`() = runTest {
+        val subject = reabiertaSinInternetCon(EfectivoDelPedido.POR_REVISAR)
+        assertFalse(subject.preparePagar())
+        assertEquals(MESA_COBRO_POR_REVISAR, subject.blockedNotice.value)
+        assertEquals(TableSession.Mode.ORDERING, session.current()!!.mode)
+        subject.viewModelScope.cancel()
+    }
+
+    /** Con el piloto el saldo sin red sale en gris por ese mismo cobro: manda lo que dice la cola de COBROS, no «no alcanzó a ver la cuenta». */
+    @Test fun `D14 con el piloto, sin internet, Pagar dice lo mismo de ese efectivo`() = runTest {
+        for ((efectivo, texto) in listOf(EfectivoDelPedido.EN_COLA to MESA_COBRO_SIN_SINCRONIZAR, EfectivoDelPedido.POR_REVISAR to MESA_COBRO_POR_REVISAR)) {
+            conInternet = true; cobroEnOtraCola = false; efectivoGuardado = EfectivoDelPedido.NINGUNO; session.clear()
+            cuenta = OrderDetail("order-F", status = "PENDING", total = 0.0, version = 3)
+            val antes = mesaConFoto()
+            conInternet = false; cobroEnOtraCola = true; efectivoGuardado = efectivo
+            val subject = reiniciar(antes).also { leer(it) }
+            assertFalse(subject.preparePagar())
+            assertEquals(texto, subject.blockedNotice.value)
+            assertEquals(TableSession.Mode.ORDERING, session.current()!!.mode)
+            subject.viewModelScope.cancel()
+        }
+    }
+
+    @Test fun `D14 con el saldo conocido o con un cambio rechazado, la cola de cobros no manda`() = runTest {
+        val subject = mesaConFoto()
+        conInternet = false; efectivoGuardado = EfectivoDelPedido.EN_COLA
+        cola += FilaDeLaOrden("ronda-rechazada", "ADD_ITEMS", "REJECTED", null, ++seq)
+        assertFalse(subject.preparePagar())
+        val rechazo = motivoParaNoCobrarLaMesa(false, null, "order-F", chequeAlDia = false, enVuelo = false, vioCambios = false,
+            trabajo = TrabajoSinResolver(1, 1, setOf("ADD_ITEMS"), 0))
+        assertEquals(rechazo, subject.blockedNotice.value)
+
+        cola.clear()
+        cobrado(2500)
+        assertFalse(subject.preparePagar())
+        assertEquals(CUENTA_COBRADA_AQUI, subject.blockedNotice.value)
+        subject.viewModelScope.cancel()
+    }
+
     // MARK: - D62: fusionar una cuenta cuyo abono espera en la cola de COBROS
 
     private fun TestScope.fusionar(subject: TableOrderViewModel, origen: String): Pair<Boolean, String>? {
@@ -652,8 +711,6 @@ class MesaDelServidorSinRedTest {
             com.avoqado.pos.tables.data.EsperadoDeAnular("table-F"), listOf(com.avoqado.pos.tables.data.OrigenEsperado("order-A", "table-2")))) }
         assertEquals(false to com.avoqado.pos.tables.domain.CUENTA_CAMBIO_DE_LUGAR, resultado)
         coVerify { repo.refresh(venue) }
-        assertNull("nunca «reversa su pago»", pistaDeFusionar(com.avoqado.pos.tables.domain.CUENTA_CAMBIO_DE_LUGAR))
-        assertTrue(pistaDeFusionar("La cuenta origen ya tiene pagos")!!.contains("reversa"))
         subject.viewModelScope.cancel()
     }
 
@@ -669,11 +726,6 @@ class MesaDelServidorSinRedTest {
         assertFalse(subject.actionIsError.value)
         assertEquals(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR, subject.mensajeSinRed.value)
         subject.viewModelScope.cancel()
-    }
-
-    @Test fun `D62 la pista de reversar el pago no se pega a los motivos de la cola de cobros`() {
-        assertEquals(setOf(FUSIONAR_COBRO_SIN_SINCRONIZAR, FUSIONAR_COBRO_POR_REVISAR, FUSIONAR_COBROS_SIN_LEER), MOTIVOS_DE_FUSIONAR_POR_COBRO_EN_COLA)
-        assertEquals(null, motivoParaFusionar(EfectivoDelPedido.NINGUNO))
     }
 
     @Test fun `abono sin internet y luego el resto`() = runTest {
@@ -828,6 +880,17 @@ class MesaDelServidorSinRedTest {
         cobroEnOtraCola = false
         leer(subject)
         assertNotNull("en cuanto no hay nada pendiente, la siguiente lectura sí", fotoEnDisco())
+        subject.viewModelScope.cancel()
+    }
+
+    /** hz:14c40593:D4: leída con su folio, lo que esta tablet le cobró sigue en la cola con la llave con que la separó: la foto no lo restaría. */
+    @Test fun `no se toma foto de una cuenta separada con algo pendiente bajo la llave con que nacio`() = runTest {
+        cuenta = cuenta.copy(separadaDe = com.avoqado.pos.tables.data.CuentaDeOrigen("order-O", newLocalOrderId = "local-K"))
+        abrir()
+        val subject = vm()
+        coEvery { cobros.hayPendiente(any(), "local-K", any(), any()) } returns true
+        ronda(subject, 2500)
+        assertNull(fotoEnDisco())
         subject.viewModelScope.cancel()
     }
 

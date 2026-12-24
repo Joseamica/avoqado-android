@@ -10,13 +10,16 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -35,9 +38,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.tooling.preview.Preview
 import com.avoqado.pos.designsystem.components.LocalEsEscritorio
+import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 import com.avoqado.pos.designsystem.components.AvoqadoPillTextField
+import com.avoqado.pos.designsystem.components.ImmersiveWindow
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea
 
 /** El largo máximo del nombre de la cuenta (el SERVIDOR acepta de 1 a 30). */
 internal const val MAX_NOMBRE_DE_CUENTA = 30
@@ -46,7 +52,42 @@ internal const val MAX_NOMBRE_DE_CUENTA = 30
 internal const val SIN_FICHAS_SIN_RED = "No hay lugares de barra libres sin internet: usa una mesa o espera la conexión"
 
 /** El aviso sin red se pinta gris, no rojo. */
-internal fun esAvisoSinRed(estado: TableActionState): Boolean = (estado as? TableActionState.Error)?.message == SIN_FICHAS_SIN_RED
+internal fun esAvisoSinRed(estado: TableActionState): Boolean =
+    (estado as? TableActionState.Error)?.message.let { it == SIN_FICHAS_SIN_RED || it == TextosPedidosEnLinea.PIN_SIN_RED }
+
+/**
+ * Lo que lleva la hoja de «+ Abrir cuenta». Vive en [TablesViewModel] y no en un `remember` (permisos 4e-5, hz:1c2e2347:D7): el teclado del
+ * gerente sobrevive a girar la tableta y, al volver el PIN, el nombre, los comensales y la hoja tienen que seguir ahí (molde: `CobroDeLaMesa`).
+ */
+internal class HojaDeCuenta {
+    var abierta by mutableStateOf(false)
+    var nombre by mutableStateOf("")
+    var comensales by mutableIntStateOf(2)
+
+    /** La cuenta ya se abrió y falta entrar a ella: lo hace la pantalla que esté viva, no la que estaba al tocar «Abrir». */
+    var porEntrar by mutableStateOf(false)
+
+    fun empezar() { nombre = ""; comensales = 2; abierta = true }
+
+    fun entregar() { abierta = false; porEntrar = true }
+}
+
+/** La ventana de «+ Abrir cuenta» en el plano. [onAbierta] entra a la cuenta recién abierta. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun VentanaAbrirCuenta(viewModel: TablesViewModel, onAbierta: () -> Unit) {
+    val hoja = viewModel.hojaDeCuenta
+    LaunchedEffect(hoja.porEntrar) { if (hoja.porEntrar) { hoja.porEntrar = false; onAbierta() } }
+    if (!hoja.abierta) return
+    AvoqadoModalBottomSheet(
+        onDismissRequest = viewModel::cerrarAbrirCuenta,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+        ImmersiveWindow()
+        val actionState by viewModel.actionState.collectAsState()
+        AbrirCuentaSheet(actionState, onAbrir = { nombre, comensales -> viewModel.abrirCuenta(nombre, comensales) }, hoja = hoja)
+    }
+}
 
 /**
  * «+ Abrir cuenta» (cuenta con nombre, 27-nov): nombre y comensales, como la hoja de una mesa libre ([TableCheckSheet]). «Abrir» sigue
@@ -57,9 +98,10 @@ internal fun esAvisoSinRed(estado: TableActionState): Boolean = (estado as? Tabl
 internal fun AbrirCuentaSheet(
     actionState: TableActionState,
     onAbrir: (nombre: String, comensales: Int) -> Unit,
+    hoja: HojaDeCuenta = remember { HojaDeCuenta() },
 ) {
-    var nombre by remember { mutableStateOf("") }
-    var covers by remember { mutableIntStateOf(2) }
+    var nombre by hoja::nombre
+    var covers by hoja::comensales
     val foco = remember { FocusRequester() }
     val enWindows = LocalEsEscritorio.current
     LaunchedEffect(Unit) { runCatching { foco.requestFocus() } }

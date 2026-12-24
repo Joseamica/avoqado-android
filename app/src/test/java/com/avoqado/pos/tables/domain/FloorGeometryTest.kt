@@ -182,6 +182,30 @@ class FloorGeometryTest {
         assertEquals(0.416129, FloorGeometry.tableNumberFontCells("FULLTEST-1", "RECTANGLE", CellSize(3.0, 3.0), 0), 1e-9)
     }
 
+    // hz:14c40593:D4 (H49), sólo Android: «6 cuentas» se partía en una mesa de 2 y nada más se leía «6».
+    @Test
+    fun `el renglon de abajo se achica hasta caber en una mesa chica`() {
+        fun letra(texto: String, forma: String, w: Double, h: Double, giro: Int = 0) =
+            FloorGeometry.tableSubtitleFontCells(texto, forma, CellSize(w, h), giro)
+        assertEquals(0.573333, letra("6 cuentas", "SQUARE", 3.0, 3.0), 1e-9)
+        assertEquals(0.52, letra("6 cuentas", "ROUND", 3.0, 3.0), 1e-9)
+        assertEquals(0.668571, letra("25d 18h", "ROUND", 3.0, 3.0), 1e-9)
+        assertEquals(0.43, letra("Por pagar $59.40", "SQUARE", 4.0, 4.0), 1e-9)
+        // Girada: se ve de 3 (6×3), o mide 3 antes de girar (3×6).
+        assertEquals(0.573333, letra("6 cuentas", "RECTANGLE", 6.0, 3.0, 90), 1e-9)
+        assertEquals(0.573333, letra("6 cuentas", "RECTANGLE", 3.0, 6.0, 90), 1e-9)
+    }
+
+    @Test
+    fun `donde el renglon de abajo ya cabia no cambia de tamano`() {
+        for ((texto, forma, w, h) in listOf(
+            Mesa("25d 18h", "SQUARE", 4.0, 4.0), Mesa("25d 18h", "ROUND", 4.0, 4.0), Mesa("25d 18h", "SQUARE", 3.0, 3.0),
+            Mesa("4 cuentas", "SQUARE", 4.0, 4.0), Mesa("4 cuentas", "ROUND", 4.0, 4.0), Mesa("4 cuentas", "RECTANGLE", 10.0, 4.0),
+            Mesa("0:17", "ROUND", 3.0, 3.0), Mesa("8p", "RECTANGLE", 4.0, 8.0), Mesa("", "SQUARE", 2.0, 2.0),
+        )) assertEquals("$texto en $forma de $w × $h", 0.75, FloorGeometry.tableSubtitleFontCells(texto, forma, CellSize(w, h), 0), 1e-9)
+    }
+    private data class Mesa(val texto: String, val forma: String, val w: Double, val h: Double)
+
     @Test
     fun `se dibuja por capas como el editor`() {
         fun e(id: String, type: String) = CellElement(id = id, type = type, x = 0.0, y = 0.0)

@@ -64,4 +64,26 @@ class TableSyncCoordinatorTest {
         listo.await(); Thread.sleep(300)
         coVerify(exactly = 0) { repository.refresh(any()) }
     }
+
+    /** hz:14c40593:D4 (A10): el saldo del acuse es el de la cuenta donde entró el dinero, no el de la que se pidió. */
+    @Test fun `a cash payment that landed in another account says where and never touches the requested balance`() = runTest {
+        val storage = mockk<SecureStorage>(); every { storage.venueId } returns "v"
+        val repository = mockk<TableServiceRepository>(relaxed = true)
+        val session = TableSession().also { it.start(TableSession.Active("t", "4", null, "order", "1002", 7, 12870, TableSession.Mode.ORDERING)) }
+        val intents = mockk<SyncIntentDao>()
+        coEvery { intents.preparationStatuses("v", any()) } returns listOf(SyncIntentEntity("a", "v", seq = 1, type = "PAY_CASH", payloadJson = "{}"))
+        val coordinator = TableSyncCoordinator(mockk<SyncOutbox>(), session, repository, storage, intents)
+        fun cobro(aparte: JsonObject?) = SyncAck("a", "ACKED", result = buildJsonObject {
+            put("orderId", "order"); put("remainingBalanceCents", 11880); aparte?.let { put("cuentaAparte", it) }
+        })
+        coordinator.handle(cobro(buildJsonObject { put("orderId", "o1"); put("orderNumber", "1001") }))
+        assertEquals(12870, session.current()!!.totalCents)
+        verify(exactly = 1) { repository.avisarAlPlano("El cobro quedó en la cuenta #1001. Ábrela desde el plano.") }
+        coordinator.handle(cobro(buildJsonObject { put("orderId", "o1") }))
+        verify(exactly = 1) { repository.avisarAlPlano("El cobro quedó en otra cuenta. Ábrela desde el plano.") }
+
+        coordinator.handle(cobro(null)) // el de siempre
+        assertEquals(11880, session.current()!!.totalCents)
+        verify(exactly = 2) { repository.avisarAlPlano(any()) }
+    }
 }

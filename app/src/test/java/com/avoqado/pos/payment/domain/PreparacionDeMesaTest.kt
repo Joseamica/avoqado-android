@@ -103,7 +103,7 @@ class PreparacionDeMesaTest {
     }
 
     @Test fun `el disco conserva medio revision centavos y correlacion exacta sin mezclar operadores`() {
-        val elegido = PreparacionDeMesa(propinaPendienteCents = 875, saldoBaseEsperadoCents = 3_200)
+        val elegido = PreparacionDeMesa(propinaPendienteCents = 875, saldoBaseEsperadoCents = 3_200, propinaSobreCents = 3_300)
             .agregar(1_100, sinPropina)!!.agregar(1_100, tarjeta)!!.copy(
                 numerosAutorizados = listOf(1L, 2L),
                 intento = IntentoDePagoPreparado(1L, "llave-qa", 1_100, 0, 3_200, setOf("pago-previo"), "staff-qa", "turno-qa"),

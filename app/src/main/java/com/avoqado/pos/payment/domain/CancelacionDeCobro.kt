@@ -238,6 +238,8 @@ object CancelacionDeCobro {
     const val SE_COBRO_AL_FINAL = "La terminal sí cobró este pago: la venta queda pagada."
     const val RECHAZO_TERMINAL_NO_CONECTADA = "La terminal no está conectada. Este cobro NO se envió; no se cobró nada."
     const val RECHAZO_CUENTA_CANCELADA = "La cuenta está cancelada: este cobro NO se envió, no se cobró nada."
+    /** hz:14c40593:D4 (H15): la cerró «Fusionar cuentas» o «Deshacer separación»: sigue viva en la otra; «abre una nueva» la dejaría sin cobrar. */
+    const val CUENTA_JUNTADA = "Esta cuenta ya se juntó con otra. Búscala en el plano de mesas y sigue ahí."
     const val RECHAZO_CUENTA_PAGADA = "La cuenta ya está pagada. Este cobro NO se envió."
     const val RECHAZO_CUENTA_INEXISTENTE = "La cuenta ya no existe. Este cobro NO se envió."
     const val COBRO_EN_CURSO_BLOQUEA_CUENTA =
@@ -330,10 +332,10 @@ object CancelacionDeCobro {
      *
      * @return el texto que ve el cajero, o `null` si el rechazo no prueba nada.
      */
-    fun rechazoQueProbaNoSeCreo(code: String?, detailsRequestId: String?, miRequestId: String): String? {
+    fun rechazoQueProbaNoSeCreo(code: String?, detailsRequestId: String?, miRequestId: String, juntada: Boolean = false): String? {
         val texto = RECHAZOS_QUE_PRUEBAN_QUE_NO_SE_CREO[code?.trim()] ?: return null
         val nombrada = detailsRequestId?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-        return texto.takeIf { nombrada == miRequestId }
+        return (if (juntada) CUENTA_JUNTADA else texto).takeIf { nombrada == miRequestId }
     }
 
     /** Qué sigue después del DELETE de la orden. */

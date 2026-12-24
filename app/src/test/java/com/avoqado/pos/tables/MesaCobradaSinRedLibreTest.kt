@@ -72,7 +72,8 @@ class MesaCobradaSinRedLibreTest {
         every { drafts.loadResolved(venue, any()) } answers {
             (promovidas[secondArg<String>()] ?: secondArg<String>()) to TableRoundDraftStore.Snapshot()
         }
-        val repo = TableServiceRepository(api, PayloadCache(dao), outbox, sesion, mockk(relaxed = true), drafts, coloresDeMesa)
+        val repo = TableServiceRepository(api, PayloadCache(dao), outbox, sesion,
+            mockk(relaxed = true) { every { canUpdateTables } returns true }, drafts, coloresDeMesa)
         return Mundo(repo, api, outbox, filas, estados, trabajo, encolados, promovidas)
     }
 

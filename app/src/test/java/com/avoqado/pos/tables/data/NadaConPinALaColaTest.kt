@@ -76,7 +76,8 @@ class NadaConPinALaColaTest {
     private val prohibido = """{"error":"Forbidden","message":"Permission 'discounts:apply' required","required":"discounts:apply","userRole":"WAITER","overridable":true}"""
 
     private fun repo(disco: Disco, api: ApiService): TableServiceRepository =
-        TableServiceRepository(api, PayloadCache(disco.cache), disco.cola(), TableSession(), mockk(relaxed = true),
+        TableServiceRepository(api, PayloadCache(disco.cache), disco.cola(), TableSession(),
+            mockk(relaxed = true) { every { canUpdateTables } returns true },
             TableRoundDraftStore(File(System.getProperty("java.io.tmpdir"), "nada-con-pin-${System.nanoTime()}")), coloresDeMesaEnMemoria())
 
     /** El ApiService de verdad (Retrofit + OkHttp) contra un servidor en 127.0.0.1, con el teclado del PIN en el camino. */
@@ -179,7 +180,7 @@ class NadaConPinALaColaTest {
             "APPLY_SERVICE_CHARGE" to { r -> r.applyServiceCharge("v", "o1", "sc1") },
             "MERGE_ORDERS" to { r -> r.mergeOrders("v", "o1", "o2") },
             "SPLIT_BY_SEAT" to { r -> r.splitOrderBySeat("v", "o1", listOf(1, 2)) },
-            "SPLIT_ORDER" to { r -> r.splitOrder("v", "o1", listOf(TableServiceRepository.SplitItemRef("i1", null))) },
+            "SPLIT_ORDER" to { r -> r.splitOrder("v", "o1", listOf(OrderDetailItem("i1")), "k1") },
             "APPLY_DISCOUNT" to { r -> r.applyOrderDiscount("v", "o1", "d1") },
             "APPLY_DISCOUNT manual" to { r -> r.applyManualOrderDiscount("v", "o1", manual, null, encolarSinRed = true, provisional = false) },
             "COMP_ORDER" to { r -> r.compWholeOrder("v", "o1", "cortesía") },

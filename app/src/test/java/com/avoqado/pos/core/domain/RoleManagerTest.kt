@@ -764,6 +764,19 @@ class RoleManagerTest {
         }
     }
 
+    /** Permisos 4e-5 (hz:1c2e2347:D7): quien no trae `orders:update` pone el cobro por servicio con el PIN de un gerente. */
+    @Test
+    fun `canApplyServiceCharge espeja orders update en cada rol, con la lista REAL y con el respaldo`() {
+        PermisosRealesDelServer.PorRol.forEach { (rol, permisos) ->
+            every { secureStorage.userRole } returns rol
+            val concedido = permisos.any { it == "orders:update" || it == "orders:*" || it == "*:*" }
+            every { secureStorage.venuePermissions } returns permisos
+            assertEquals("lista de $rol", concedido, roleManager.canApplyServiceCharge)
+            every { secureStorage.venuePermissions } returns emptyList()
+            assertEquals("respaldo de $rol", concedido, roleManager.canApplyServiceCharge)
+        }
+    }
+
     // MARK: - Pedidos en línea (A3): nombres EXACTOS del server
 
     @Test

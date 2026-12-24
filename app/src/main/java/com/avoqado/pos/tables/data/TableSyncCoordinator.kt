@@ -6,6 +6,8 @@ import com.avoqado.pos.core.data.local.database.SyncIntentDao
 import com.avoqado.pos.core.data.local.database.SyncIntentEntity
 import com.avoqado.pos.core.data.sync.SyncIntentTypes
 import com.avoqado.pos.core.data.sync.SyncOutbox
+import com.avoqado.pos.core.data.sync.cuentaNacida
+import com.avoqado.pos.tables.domain.cobroEnOtraCuenta
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -22,8 +24,8 @@ private const val TAG = "🔁 TableSync"
  * Offline-first Corte B — escucha los acks del [SyncOutbox] y reconcilia el
  * estado de mesas del POS:
  *
- * - Ack de OPEN_TABLE: promueve la sesión provisional (UUID local → orderId
- *   real del server) y refresca el plano.
+ * - Ack de OPEN_TABLE (o de SPLIT_ORDER, la cuenta que se separó): promueve la
+ *   sesión provisional (UUID local → orderId real del server) y refresca el plano.
  * - Ack de cualquier intent de mesa: refresca el plano para que el POS pinte
  *   la verdad del server (server reconciliation — lo local se rebasea).
  *
@@ -86,15 +88,19 @@ class TableSyncCoordinator @Inject constructor(
         if (secureStorage.venueId != venueId || tableSession.contextoActual() != sessionEpoch) return
         val localOrderId = result["localOrderId"]?.jsonPrimitive?.contentOrNull
         val orderId = result["orderId"]?.jsonPrimitive?.contentOrNull
-        val orderNumber = result["orderNumber"]?.jsonPrimitive?.contentOrNull
         val version = result["version"]?.jsonPrimitive?.intOrNull
 
-        if (localOrderId != null && orderId != null) {
-            Log.d(TAG, "⬆️ Promoviendo sesión provisional $localOrderId → $orderId")
-            tableSession.promoteProvisional(venueId, localOrderId, orderId, orderNumber, version ?: 1, sessionEpoch)
+        cuentaNacida(result)?.let {
+            Log.d(TAG, "⬆️ Promoviendo sesión provisional ${it.local} → ${it.real}")
+            tableSession.promoteProvisional(venueId, it.local, it.real, it.folio, it.version, sessionEpoch)
         }
         val ids = setOfNotNull(orderId, localOrderId)
-        if (ids.isNotEmpty()) {
+        // hz:14c40593:D4 (A10): su saldo y su versión son los de la cuenta donde entró, no los de la que se cobró.
+        val enOtraCuenta = if (type == SyncIntentTypes.PAY_CASH) cobroEnOtraCuenta(result) else null
+        if (enOtraCuenta != null) {
+            repository.avisarAlPlano(enOtraCuenta)
+            tableSession.confirmarCambio(venueId, ids, null, null, sessionEpoch)
+        } else if (ids.isNotEmpty()) {
             val remaining = if (type == SyncIntentTypes.PAY_CASH) result["remainingBalanceCents"]?.jsonPrimitive?.intOrNull else null
             if (remaining == 0) tableSession.finalizar(venueId, ids, sessionEpoch)
             else tableSession.confirmarCambio(venueId, ids, version, remaining, sessionEpoch)

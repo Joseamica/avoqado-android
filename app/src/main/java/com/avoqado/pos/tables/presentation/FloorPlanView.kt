@@ -164,7 +164,7 @@ internal fun FloorTopBar(
     onRefresh: () -> Unit,
     onAcciones: () -> Unit,
     onListo: () -> Unit,
-    /** Null: sin `tables:update` no se ofrece (Codex r5 #4). */
+    /** Null: no se ofrece ([TablesViewModel.muestraAbrirCuenta]). */
     onAbrirCuenta: (() -> Unit)? = null,
 ) {
     Row(
@@ -321,8 +321,9 @@ private fun FloorTableNode(
     val top = ((p.cy - p.h / 2) * cellPx).roundToInt()
     val numberCells = FloorGeometry.tableNumberFontCells(table.number, table.shape, FloorGeometry.CellSize(p.w, p.h), p.rotation)
     val numberSp = with(density) { (numberCells * cellPx).toFloat().toDp().toSp() }
-    val subSp = with(density) { (0.75f * cellPx).toDp().toSp() }
     val sub = nodeSubtitle(p, nowMs)
+    val subCells = FloorGeometry.tableSubtitleFontCells(sub.orEmpty(), table.shape, FloorGeometry.CellSize(p.w, p.h), p.rotation)
+    val subSp = with(density) { (subCells * cellPx).toFloat().toDp().toSp() }
     val label = FloorLayoutBuilder.tableAccessibilityLabel(table, nowMs, ajuste)
     Box(
         modifier = Modifier

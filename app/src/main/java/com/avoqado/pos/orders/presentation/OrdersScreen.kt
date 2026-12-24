@@ -1,5 +1,6 @@
 package com.avoqado.pos.orders.presentation
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.runtime.saveable.rememberSaveable
 import com.avoqado.pos.core.util.Plurales
@@ -367,6 +368,13 @@ internal fun DetalleDeUnaCuenta(
     val isReimprimiendoComanda by viewModel.isReimprimiendoComanda.collectAsState()
     val mensajeDeReimpresion by viewModel.mensajeDeReimpresion.collectAsState()
     val ofreceComanda by viewModel.ofreceComanda.collectAsState()
+
+    // Como la flecha del detalle: de vuelta a la lista (hz:94a235df:D12). A media cobranza no: se desmontaría el cobro.
+    BackHandler(enabled = selectedOrderId != null && !cobrando) {
+        val eraDeTarjetas = selectedOrder?.let { vaACuentaDeTarjetas(it, false) } == true
+        onBack()
+        if (eraDeTarjetas) viewModel.invalidateAndRefresh()
+    }
 
     when (val estado = estadoDelDetalle(HostDelDetalle.TELEFONO, selectedOrderId, isLoadingDetail, selectedOrder, errorMessage, cobrando, ultimo)) {
         is EstadoDelDetalle.Detalle -> {

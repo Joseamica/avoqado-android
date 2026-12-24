@@ -73,6 +73,16 @@ class CobroDeMesaAlGirarTest {
         assertEquals(PasoTrasCobrar.Salir, siguientePasoTrasCobrar(parcial.copy(remainingBalanceCents = 0)))
     }
 
+    // hz:14c40593:D11: la cola confirmó el pago completo y ya cerró la mesa. Sin esto no se anotaba el cobro: la mesa seguía en pantalla con «Pagar».
+    @Test
+    fun `el cobro completo de una mesa que ya se dio por terminada sigue siendo de esta pantalla`() {
+        val completo = PaymentCompletion(splitType = "FULLPAYMENT", remainingBalanceCents = 0, orderId = "o1", saldoConfirmado = true)
+        assertFalse(completo.esDeOtraCuenta(null))
+        assertFalse(completo.esDeOtraCuenta("o1"))
+        assertTrue("ya se abrió otra cuenta", completo.esDeOtraCuenta("o2"))
+        assertTrue("con saldo, la mesa tiene que seguir activa", completo.copy(remainingBalanceCents = 100).esDeOtraCuenta(null))
+    }
+
     @Test
     fun `el cobro completo anterior conserva su liberacion en cola y el mixto espera confirmacion`() {
         val pago = PaymentCompletion(splitType = "FULLPAYMENT", remainingBalanceCents = 0, colaDelCobro = ColaDelCobro.Outbox("pago"))
@@ -114,7 +124,7 @@ class CobroDeMesaAlGirarTest {
             "Dividir recibe lo que falta segun el servidor, sin la propina por cobrar del selector",
             Regex("""estadoDeLaCuenta\.value\s*\?\.takeIf\s*\{\s*it\.admitePagoMixto\s*\}\s*\?\.faltaCents""").containsMatchIn(flujo),
         )
-        assertTrue("El saldo confirmado debe viajar al anfitrion", flujo.contains("dividir(saldoConfirmadoCents)"))
+        assertTrue("El saldo confirmado debe viajar al anfitrion", flujo.contains("dividir(saldoConfirmadoCents, paymentContext.tipCents)"))
 
         val mesa = sinComentarios(leerFuente(PANTALLA))
         val abrir = mesa.substringAfter("onSplitImporte =").substringBefore("showSplitImporte = true")
@@ -127,7 +137,37 @@ class CobroDeMesaAlGirarTest {
         // hz:08ce1314:D1 (visto en la tablet): con la foto `session`, una cuenta recién abierta no reconocía su propio cobro.
         assertTrue("las personas que faltan se buscan con la sesión viva, no con la foto de la pantalla",
             hoja.contains("personasQueFaltan(viewModel.tableSession.current()?.idsDeLaOrden"))
-        assertTrue(hoja.contains("unitPrice = paymentSeedCents"))
+    }
+
+    /** hz:14c40593:D13. Sin red la propina del cobro abierto no está en el disco: la hoja la recibe de él. */
+    @Test
+    fun `Dividir dice la propina que quita y la quita al confirmar`() {
+        val mesa = sinComentarios(leerFuente(PANTALLA)).replace(Regex("""\s+"""), " ")
+        assertTrue("la del cobro abierto llega a la hoja", mesa.contains("cobroDeLaMesa.propinaDelCobro = propinaCents"))
+        assertTrue("sin cobro abierto no se queda la del anterior", mesa.contains("cobroDeLaMesa.propinaDelCobro = 0"))
+        val hoja = mesa.substringAfter("if (showSplitImporte)").substringBefore("if (showPayment)")
+        assertTrue(hoja.contains("propinaQueSeQuitaCents = remember { maxOf(viewModel.propinaSinCobrar(), cobroDeLaMesa.propinaDelCobro) }"))
+        assertTrue(hoja.contains("onConfirm = { config -> viewModel.olvidarPropinaAlDividir()"))
+    }
+
+    /** H46: el «Por producto» del cobro enseñaba un solo renglón, «Cuenta Mesa N», y no separaba nada. Que la hoja lo llame: `SplitCheckDialogTest`. */
+    @Test
+    fun `Por producto en el cobro de una mesa cierra el cobro y abre Separar en otra cuenta`() {
+        val hoja = sinComentarios(leerFuente(PANTALLA)).replace(Regex("""\s+"""), " ").substringAfter("if (showSplitImporte)").substringBefore("onConfirm =")
+        assertTrue("sin cerrar el cobro la mesa se queda en PAYING", hoja.contains("onPorProducto = { cerrarCobro() showSplitCheckDialog = true }"))
+        assertTrue("en gris con la misma razón que «Dividir la cuenta»", hoja.contains("?: separarEnGris,"))
+        assertTrue("un cobro hecho en esta misma pantalla todavía no está en la cuenta leída",
+            hoja.contains("porProductoApagado = YA_TIENE_UN_COBRO.takeIf { cobroDeLaMesa.yaCobroUnaParte("))
+    }
+
+    @Test
+    fun `tras cobrar una parte la mesa sabe que ya no se separa, y se le olvida si ese cobro se devuelve`() {
+        val cobro = CobroDeLaMesa()
+        assertFalse(cobro.yaCobroUnaParte(setOf("o1"), 24750))
+        cobro.anotarPago(PaymentCompletion(splitType = "FULLPAYMENT", remainingBalanceCents = 14750, orderId = "o1", saldoConfirmado = true))
+        assertTrue(cobro.yaCobroUnaParte(setOf("o1"), 14750))
+        assertFalse("otra cuenta de la mesa", cobro.yaCobroUnaParte(setOf("o2"), 14750))
+        assertFalse("se devolvió: vuelve a deber todo", cobro.yaCobroUnaParte(setOf("o1"), 24750))
     }
 
     @Test
@@ -135,7 +175,7 @@ class CobroDeMesaAlGirarTest {
         val plano = { ruta: String -> sinComentarios(leerFuente(ruta)).replace(Regex("""\s+"""), " ") }
         val flujo = plano(FLUJO)
         assertTrue(flujo.contains("viewModel.cerrarEntradaDePagoMixto(aperturaDelCobro, anular = false)"))
-        assertTrue(flujo.contains("if (dividir(saldoConfirmadoCents)) viewModel.anularToquesPendientes()"))
+        assertTrue(flujo.contains("if (dividir(saldoConfirmadoCents, paymentContext.tipCents)) viewModel.anularToquesPendientes()"))
         assertTrue("sin conexión, el mostrador no sale", plano(CHECKOUT).contains("cartViewModel.detenerDividirSinConexion()) return@onSplitImporte false"))
         assertTrue("la mesa dice que salió", plano(PANTALLA).contains("showSplitImporte = true true }"))
     }
@@ -143,7 +183,7 @@ class CobroDeMesaAlGirarTest {
     @Test
     fun `un Dividir de antes del giro no cierra la apertura restaurada`() {
         val flujo = sinComentarios(leerFuente(FLUJO))
-        val dividir = flujo.substringAfter("abrirDividir@{").substringBefore("dividir(saldoConfirmadoCents)")
+        val dividir = flujo.substringAfter("abrirDividir@{").substringBefore("if (dividir(")
         // 175d80ef: el guardia también exige la misma fase del cobro (`toqueDeLaFaseVigente` incluye `toqueDelCobroVigente`).
         val guarda = listOf("if (!toqueDelCobroVigente()) return@abrirDividir", "if (!toqueDeLaFaseVigente(currentState)) return@abrirDividir")
             .map { dividir.indexOf(it) }.filter { it >= 0 }.minOrNull() ?: -1
@@ -213,6 +253,42 @@ class CobroDeMesaAlGirarTest {
         assertTrue("el cobro no usa siguientePasoTrasCobrar", codigo.contains("siguientePasoTrasCobrar("))
         assertTrue("cerrarCobro() de la composición que se fue al girar regresaría la sesión a ORDERING bajo el cobro restaurado",
             codigo.contains("fun cerrarCobro() { if (!pantallaViva.get()) return viewModel.cerrarCobroDeMesa()"))
+    }
+
+    /** Permisos 4e-5 (hz:1c2e2347:D7): las pruebas de `SigueElCobro` y `cobrarLaMesa` usan su propia pantalla; aquí, que la de verdad los llame. */
+    @Test
+    fun `los dos botones de cobrar pasan por la mesa ajena y la pantalla sigue el cobro en un solo lugar`() {
+        val codigo = sinComentarios(leerFuente(PANTALLA)).replace(Regex("""\s+"""), " ")
+        assertTrue("«Cobrar» se salta el PIN de la mesa de otro mesero",
+            codigo.contains("fun firePagar() = cobrarLaMesa(viewModel) { abrirElCobro() }"))
+        assertEquals("teléfono y tableta", 2, Regex.fromLiteral("onPagar = { firePagar() }").findAll(codigo).count())
+        assertTrue("«Partes iguales» de la ventana de dividir se salta el PIN de la mesa de otro mesero",
+            codigo.contains("onPartesIguales = { showSplitModes = false cobrarLaMesa(viewModel) { firePartesIguales() } }"))
+        assertEquals("su definición, su botón y `SigueElCobro`: otra puerta tiene que revisar de quién es la mesa", 3,
+            Regex.fromLiteral("firePartesIguales()").findAll(codigo).count())
+        assertEquals("sin ella el PIN no abre el cobro; dos lo abrirían dos veces", 1,
+            Regex("""(?<!fun )SigueElCobro\(""").findAll(codigo).count())
+    }
+
+    @Test
+    fun `la cortesía y los cobros por servicio de la pantalla llegan al ViewModel, que es quien pide el PIN`() {
+        val codigo = sinComentarios(leerFuente(PANTALLA)).replace(Regex("""\s+"""), " ")
+        for ((llamada, veces) in listOf("onCompWhole = { showWholeCortesia = viewModel.renglonesALaVista() }" to 2, "viewModel.compWholeCheck(reason, vistos)" to 1,
+            "onCobrosServicio = { viewModel.loadServiceCharges(); showServiceCharges = true }" to 2, "onApply = { id -> viewModel.applyServiceCharge(id);" to 1,
+            // La cuenta de AHORA: abierta sin internet cambia de id con la pantalla abierta, y la marca lleva el nuevo.
+            "enCurso = cargoEnCurso?.removeSuffix(\":\${active.alDia(activa).orderId}\")" to 1)) {
+            assertEquals(llamada, veces, Regex.fromLiteral(llamada).findAll(codigo).count())
+        }
+    }
+
+    /** hz:14c40593:D14: con el id de cuando se abrió la pantalla el SERVIDOR contestaba 404, y la mesa no se habría cerrado. */
+    @Test
+    fun `«Regresar el saldo y cancelar» usa la cuenta de AHORA, no la de cuando se abrió la pantalla`() {
+        val codigo = sinComentarios(leerFuente(PANTALLA)).replace(Regex("""\s+"""), " ")
+        for (llamada in listOf("DialogoDeRegresoDeSaldo(active.alDia(activa).orderId, ", "viewModel.regresoDeSaldoConfirmado(active.alDia(activa).orderId)"))
+            assertEquals(llamada, 1, Regex.fromLiteral(llamada).findAll(codigo).count())
+        assertFalse("la foto conserva el id local de una cuenta que ya subió: que nada lo mande",
+            Regex("""\(active\.orderId\b""").containsMatchIn(codigo))
     }
 
     private companion object {

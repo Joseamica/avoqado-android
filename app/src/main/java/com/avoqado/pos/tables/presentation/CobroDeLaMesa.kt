@@ -41,6 +41,9 @@ internal class CobroDeLaMesa {
     /** La hoja «Dividir importe» está abierta. */
     var dividiendo by mutableStateOf(false)
 
+    /** hz:14c40593:D13: la propina elegida en el cobro del que se salió a «Dividir importe». Sin red sólo él la sabe. */
+    var propinaDelCobro by mutableStateOf(0)
+
     /** El resultado de esta apertura, conservado hasta salir del recibo aunque se recree la pantalla. */
     var ultimoPago by mutableStateOf<PaymentCompletion?>(null)
 
@@ -57,8 +60,13 @@ internal class CobroDeLaMesa {
     }
 
     /** Sólo de la cuenta abierta ([idsDeLaOrden]) y si se debe exactamente lo que quedó: si cambió, se vuelve a preguntar (founder, 16-dic). */
-    fun personasQueFaltan(idsDeLaOrden: Set<String>, saldoCents: Int): Int? = ultimoCobrado
-        ?.takeIf { it.orderId in idsDeLaOrden && saldoCents == it.remainingBalanceCents }?.personasQueFaltan
+    fun personasQueFaltan(idsDeLaOrden: Set<String>, saldoCents: Int): Int? = elQueLaDejoAsi(idsDeLaOrden, saldoCents)?.personasQueFaltan
+
+    /** hz:14c40593:D4 (H46): lo que se debe es lo que dejó un cobro hecho aquí. La cuenta leída lo sabe hasta salir del cobro y releerla. */
+    fun yaCobroUnaParte(idsDeLaOrden: Set<String>, saldoCents: Int): Boolean = elQueLaDejoAsi(idsDeLaOrden, saldoCents) != null
+
+    private fun elQueLaDejoAsi(idsDeLaOrden: Set<String>, saldoCents: Int) =
+        ultimoCobrado?.takeIf { it.orderId in idsDeLaOrden && saldoCents == it.remainingBalanceCents }
 
     /** hz:fa553db3:D1: el aviso de lo que falta liberar, abierto antes de cobrar. Vive aquí para sobrevivir a girar el aparato. */
     var avisoSinLiberar by mutableStateOf<AvisoSinLiberar?>(null)
@@ -82,6 +90,18 @@ internal class CobroDeLaMesa {
         if (!cobradoTrasDecidir) decididos = emptySet()
     }
 
+    /**
+     * Permisos 4e-5 (hz:1c2e2347:D7): un gerente ya puso su PIN para cobrar esta cuenta. Como Square, vale para todos sus cobros mientras
+     * siga en la mesa; irse lo olvida y no se guarda en disco. Si todavía vale lo dice [TableOrderViewModel.cobroAjenoAutorizado].
+     */
+    var ajenaAutorizada: CobroAutorizado? = null
+
+    /**
+     * Ese PIN acaba de regresar: falta abrir el cobro. Lo consume UNA vez la pantalla que esté viva ([SigueElCobro]): la que recibió el
+     * toque pudo irse al girar con el teclado abierto. Volver a la cuenta tras cobrar una parte ya no lo abre solo.
+     */
+    var abrirConElPin by mutableStateOf(false)
+
     /** «Cobro anterior resuelto»: el dinero de un cobro que el cajero creía sin confirmar, hasta que lo reconoce. */
     var avisoCobroAnterior by mutableStateOf<String?>(null)
 
@@ -96,6 +116,9 @@ internal class CobroDeLaMesa {
         abierto = true
     }
 }
+
+/** La cuenta ([orderId], el del SERVIDOR) que un gerente dejó cobrar, y el [sello] de la sesión que lo pidió. */
+internal class CobroAutorizado(val orderId: String, val sello: Long)
 
 internal sealed interface PasoTrasCobrar {
     data object Cerrar : PasoTrasCobrar
@@ -113,6 +136,13 @@ internal fun siguientePasoTrasCobrar(completion: PaymentCompletion?): PasoTrasCo
 }
 
 private fun PaymentCompletion.quedoEnCola() = parteEnCola != null || colaDelCobro != null
+
+/**
+ * ¿El cobro que termina es de otra cuenta que la [activa] en la pantalla? Sin ninguna activa y ya sin saldo, no: la cola confirmó el pago
+ * completo y dio la mesa por terminada antes que esta pantalla (hz:14c40593:D11).
+ */
+internal fun PaymentCompletion.esDeOtraCuenta(activa: String?): Boolean =
+    saldoConfirmado != null && orderId != activa && !(activa == null && remainingBalanceCents <= 0)
 
 /** Mantener la liberación del cobro completo legado, incluida su cola. */
 internal fun PaymentCompletion.liquidaLaMesa(): Boolean = remainingBalanceCents <= 0 &&

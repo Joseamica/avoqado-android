@@ -720,6 +720,21 @@ class TableOrderCuentaGarantizadaTest {
         } finally { read.complete(empty); subject.viewModelScope.cancel() }
     }
 
+    /** hz:14c40593:D14: lo que la ventana de regresar el saldo le dice a la mesa al terminar. */
+    @Test fun `regresado el saldo, una cuenta que subio con la pantalla abierta se cierra con su id de ahora`() = runTest {
+        val alAbrir = TableSession.Active("t1", "5", "Patio", "local-1", "", 0, 10000, TableSession.Mode.ORDERING, isProvisional = true)
+        session.start(alAbrir)
+        val subject = vm(keepSession = true)
+        coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detail())
+        try {
+            session.promoteProvisional("local-1", "o1", "ORD-1", 3)
+            subject.regresoDeSaldoConfirmado(alAbrir.orderId)
+            assertNotNull("con el id de cuando se abrió, la mesa se quedaba abierta", session.current())
+            subject.regresoDeSaldoConfirmado(alAbrir.alDia(session.current()).orderId)
+            assertNull(session.current())
+        } finally { subject.viewModelScope.cancel() }
+    }
+
     @Test fun `cambiar cuenta no hereda alias contador ni apertura de split y ACK viejo no afecta B`() = runTest {
         val subject = vm()
         session.start(session.current()!!.copy(localOrderId = "local-a", valorRondasSinRedCents = 7000, openSplitOnArrival = true))
@@ -805,12 +820,15 @@ class TableOrderCuentaGarantizadaTest {
 
     private fun String.componentsCount(value: String): Int = split(value).size - 1
 
-    /** Ola 8 (Codex r12 #1): «Anular» ya no libera la mesa aparte, así que esta pantalla ya no llama `clearTable` (eran diecisiete). */
-    @Test fun `las dieciseis llamadas de escritura reales llevan la barrera de generacion`() {
+    /**
+     * Ola 8 (Codex r12 #1): «Anular» ya no libera la mesa aparte, así que esta pantalla ya no llama `clearTable`. Permisos 4e-5
+     * (hz:1c2e2347:D7): entran `cargoEnLinea` y `cortesiaEnLinea`, las dos con el PIN de un gerente.
+     */
+    @Test fun `las dieciocho llamadas de escritura reales llevan la barrera de generacion`() {
         val path = "src/main/java/com/avoqado/pos/tables/presentation/TableOrderViewModel.kt"
         val source = listOf(File(path), File("app/$path")).first { it.exists() }.readText()
         assertEquals("anular ya no libera la mesa aparte", 0, Regex("repository\\.clearTable\\(").findAll(source).count())
-        val names = listOf("addRound", "applyManualOrderDiscount", "applyOrderDiscount", "applyServiceCharge", "assignOrder", "cancelOrder", "compItem", "compWholeOrder", "mergeOrders", "moveOrder", "redeemLoyaltyPoints", "removeOrderDiscount", "removeServiceCharge", "splitOrder", "splitOrderBySeat", "updateOrderDetails")
+        val names = listOf("addRound", "applyManualOrderDiscount", "applyOrderDiscount", "applyServiceCharge", "assignOrder", "cancelOrder", "cargoEnLinea", "compItem", "compWholeOrder", "cortesiaEnLinea", "mergeOrders", "moveOrder", "redeemLoyaltyPoints", "removeOrderDiscount", "removeServiceCharge", "splitOrder", "splitOrderBySeat", "updateOrderDetails")
         for (name in names) {
             val real = Regex("repository\\.$name\\(").findAll(source).count()
             val wrapped = Regex("mutar\\s*\\{\\s*repository\\.$name\\(").findAll(source).count()
@@ -819,9 +837,10 @@ class TableOrderCuentaGarantizadaTest {
     }
 
     private val ownedVenue = "v-cuenta-garantizada"
-    private fun floor(): TablesViewModel {
+    private fun floor(puedeMesas: Boolean = false): TablesViewModel {
         every { repository.isLoading } returns MutableStateFlow(false)
-        return TablesViewModel(repository, mockk(relaxed = true), session, mockk(relaxed = true), storage, outbox, mockk(relaxed = true), com.avoqado.pos.tables.data.FloorPlanRepository(io.mockk.mockk(relaxed = true), io.mockk.mockk(relaxed = true)), io.mockk.mockk(relaxed = true), io.mockk.mockk<com.avoqado.pos.tables.data.ApiFuenteDeVersiones>(relaxed = true), io.mockk.mockk(relaxed = true))
+        return TablesViewModel(repository, mockk(relaxed = true), session, mockk(relaxed = true), storage, outbox, mockk(relaxed = true), com.avoqado.pos.tables.data.FloorPlanRepository(io.mockk.mockk(relaxed = true), io.mockk.mockk(relaxed = true)),
+            mockk(relaxed = true) { every { canUpdateTables } returns puedeMesas }, io.mockk.mockk<com.avoqado.pos.tables.data.ApiFuenteDeVersiones>(relaxed = true), io.mockk.mockk(relaxed = true))
             .also { it.discoParaFusionar = kotlin.coroutines.EmptyCoroutineContext }
     }
     private fun table(id: String = "o1", tableId: String = "t1", provisional: Boolean = true) =
@@ -1035,6 +1054,48 @@ class TableOrderCuentaGarantizadaTest {
         } finally { a.viewModelScope.cancel(); f.viewModelScope.cancel() }
     }
 
+    /**
+     * Permisos 4e-5 (hz:1c2e2347:D7, Codex r1 #8): la cuenta se abrió sin red, se pagó en efectivo y la red ya volvió. Ese efectivo va en la
+     * cola de mesas detrás de su apertura: el SERVIDOR todavía contesta que debe, y sin permiso para liberar la sesión se quedaba en PAYING.
+     */
+    private fun pagadaConElEfectivoEnLaCola() {
+        session.start(session.current()!!.copy(mode = TableSession.Mode.PAYING))
+        coEvery { outbox.trabajoEnCamino("v-cuenta-garantizada", setOf("o1", "local-origin")) } returns true
+        coEvery { repository.clearTable(any(), any(), any()) } returns Result.failure(IllegalStateException("La cuenta todavía debe"))
+        coEvery { repository.cuentaCobradaEnServidor(any(), any()) } returns false
+    }
+
+    @Test fun `liberar sin permiso - abierta sin red y pagada en efectivo con la red ya de vuelta, la sesión se cierra`() = runTest {
+        val a = vm(provisional = true); val f = floor(puedeMesas = false)
+        try {
+            pagadaConElEfectivoEnLaCola()
+            f.finishTableAfterPayment(); advanceUntilIdle()
+            assertNull(session.current())
+            coVerify(exactly = 0) { repository.clearTable(any(), any(), any()) }
+        } finally { a.viewModelScope.cancel(); f.viewModelScope.cancel() }
+    }
+
+    @Test fun `liberar con permiso - con el efectivo en la cola de mesas, se pide como hoy`() = runTest {
+        val a = vm(provisional = true); val f = floor(puedeMesas = true)
+        try {
+            pagadaConElEfectivoEnLaCola()
+            f.finishTableAfterPayment(); advanceUntilIdle()
+            coVerify(exactly = 1) { repository.clearTable("v-cuenta-garantizada", "t1", "o1") }
+            assertEquals("el SERVIDOR dijo que no", TableSession.Mode.PAYING, session.current()?.mode)
+        } finally { a.viewModelScope.cancel(); f.viewModelScope.cancel() }
+    }
+
+    @Test fun `liberar sin permiso - si la cola no se puede leer, se pregunta por la cuenta`() = runTest {
+        val a = vm(); val f = floor(puedeMesas = false)
+        try {
+            pagadaConElEfectivoEnLaCola()
+            coEvery { outbox.trabajoEnCamino(any(), any()) } throws IllegalStateException("base ocupada")
+            f.finishTableAfterPayment(); advanceUntilIdle()
+            coVerify(exactly = 1) { repository.clearTable("v-cuenta-garantizada", "t1", "o1") }
+            assertEquals(TableSession.Mode.PAYING, session.current()?.mode)
+        } finally { a.viewModelScope.cancel(); f.viewModelScope.cancel() }
+    }
+
     @Test fun `D24 los dos llamadores reales avisan si el cobro quedo en la cola de cobros`() {
         for (path in listOf("src/main/java/com/avoqado/pos/tables/presentation/TableOrderScreen.kt",
             "src/main/java/com/avoqado/pos/pos/presentation/checkout/CheckoutScreen.kt")) {
@@ -1187,6 +1248,7 @@ class TableOrderCuentaGarantizadaTest {
 
     @Test fun `D19 mover desde el plano encolado sin red no se anuncia como movida`() = runTest {
         val f = floor()
+        every { repository.tables } returns MutableStateFlow(listOf(table(provisional = false))) // H74: la cuenta sigue en su mesa
         try {
             coEvery { repository.moveOrder(any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AL_SINCRONIZAR)
             var texto: Pair<Boolean, String>? = null
@@ -1224,14 +1286,15 @@ class TableOrderCuentaGarantizadaTest {
 
     @Test fun `D24 asignar desde el plano encolado sin red no se cuenta como asignada`() = runTest {
         val f = floor()
+        every { repository.tables } returns MutableStateFlow(listOf(table(provisional = false))) // H74: la cuenta sigue en su mesa
         try {
             coEvery { repository.assignOrder(any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AL_SINCRONIZAR)
             var enCola = -1; var lote: Pair<Int, Int>? = null
-            f.bulkAsignar(listOf(table(provisional = false)), "staff-2", alEncolar = { enCola = it }) { ok, fail -> lote = ok to fail }
+            f.bulkAsignar(listOf(table(provisional = false)), "staff-2", alEncolar = { enCola = it }) { ok, fail, _ -> lote = ok to fail }
             advanceUntilIdle()
             assertEquals(1, enCola); assertEquals(0 to 0, lote)
             coEvery { repository.assignOrder(any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
-            f.bulkAsignar(listOf(table(provisional = false)), "staff-2", alEncolar = { enCola = it }) { ok, fail -> lote = ok to fail }
+            f.bulkAsignar(listOf(table(provisional = false)), "staff-2", alEncolar = { enCola = it }) { ok, fail, _ -> lote = ok to fail }
             advanceUntilIdle()
             assertEquals(0, enCola); assertEquals(1 to 0, lote)
         } finally { f.viewModelScope.cancel() }
@@ -1287,6 +1350,7 @@ class TableOrderCuentaGarantizadaTest {
         try {
             a.addCustomAmount("Ronda A", 11000); a.sendRound(); advanceUntilIdle(); assertTrue(a.exitToFloor())
             coEvery { repository.moveOrder(any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
+            every { repository.tables } returns MutableStateFlow(listOf(table())) // H74: la cuenta sigue en su mesa
             var finished = false; f.bulkMover(table(), "t2") { ok, _ -> assertTrue(ok); finished = true }
             advanceUntilIdle(); assertTrue(finished); assertNull(session.current())
             f.startOrdering(table()) {}; assertFalse(session.current()!!.saldoSinRedConocido)

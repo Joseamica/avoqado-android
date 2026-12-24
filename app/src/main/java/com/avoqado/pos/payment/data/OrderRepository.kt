@@ -1672,6 +1672,8 @@ class OrderRepository @Inject constructor(
         val cashRetainedCents: Int? = null,
         /** Redondeo de efectivo que el SERVIDOR registró (centavos con signo, `payment.cashRoundingCents`); null = no vino. */
         val cashRoundingCents: Int? = null,
+        /** hz:14c40593:D4 (A10): el aviso de que el dinero entró a otra cuenta, donde están sus productos; el saldo de arriba no es suyo. */
+        val enOtraCuenta: String? = null,
     )
 
     /**
@@ -1822,8 +1824,9 @@ class OrderRepository @Inject constructor(
                     val accessKey = extractReceiptAccessKeyFromResponse(body)
                     val receiptUrl = extractReceiptUrlFromResponse(body)
                     val inventoryWarning = extractInventoryWarningMessageFromResponse(body)
-                    val remainingBalance = extractRemainingBalanceCentsFromResponse(body)
-                    val orderPaymentStatus = extractOrderPaymentStatusFromResponse(body)
+                    val enOtraCuenta = com.avoqado.pos.tables.domain.cobroEnOtraCuenta(body)
+                    val remainingBalance = if (enOtraCuenta == null) extractRemainingBalanceCentsFromResponse(body) else null
+                    val orderPaymentStatus = if (enOtraCuenta == null) extractOrderPaymentStatusFromResponse(body) else null
                     val recordedAmount = extractRecordedAmountCentsFromResponse(body)
                     val recordedTip = extractRecordedTipCentsFromResponse(body)
                     val authoritativeChange = extractChangeCentsFromResponse(body)
@@ -1841,6 +1844,7 @@ class OrderRepository @Inject constructor(
                             authoritativeChangeCents = authoritativeChange,
                             cashRetainedCents = cashRetained,
                             cashRoundingCents = extractCashRoundingCentsFromResponse(body),
+                            enOtraCuenta = enOtraCuenta,
                         ),
                     )
                 } catch (e: kotlinx.coroutines.CancellationException) {
