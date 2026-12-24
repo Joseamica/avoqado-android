@@ -564,6 +564,25 @@ class PagarDespuesCarritoTest {
         assertEquals(1, JSONObject(enviados.single()).getJSONArray("items").getJSONObject(0).getInt("quantity"))
     }
 
+    /** hz:fb02e3e1:D6 (auditoría r2 #1): el café ya había ido a la cocina con la parte cobrada; el que entra después, no. */
+    @Test
+    fun `lo que entra mientras la venta se va a Pagar despues no hereda la marca de la cocina`() = runTest {
+        val vm = createViewModel()
+        vm.addProduct(pan)
+        vm.addProduct(cafe)
+        val elPan = vm.cartState.value.items.first { it.name == "Pan" }.id
+        vm.aplicarCobroConfirmado(splitType = "BYPRODUCT", paidItemIds = setOf(elPan), remainingBalanceCents = 100_00, comandaMandada = true)
+        assertEquals("el café ya fue con la primera parte", 0, vm.cartState.value.items.single().piezasPorMandar)
+        vm.setSelectedCustomer("cli-1", "Ana")
+        responde(201, creada(100.0))
+        var yaEntro = false
+        disco.alEscribir = { if (!yaEntro) { yaEntro = true; vm.addProduct(cafe) } }
+
+        assertEquals(ResultadoPagarDespues.Creada, vm.createPayLaterOrder("cli-1"))
+
+        assertEquals(listOf("Café" to 1), vm.cartState.value.items.map { it.name to it.piezasPorMandar })
+    }
+
     @Test
     fun `A-2 si la cuenta no se puede escribir, la venta se queda y nada se manda`() = runTest {
         val vm = createViewModel()
