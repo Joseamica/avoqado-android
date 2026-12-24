@@ -45,7 +45,7 @@ fun weightTotalCents(weightKg: Double, unitPriceCents: Int): Int =
 
 /** «0.435 kg × $420.00/kg», bajo el nombre en el papel. [precioPorKg] en pesos. */
 fun resumenDelPeso(kg: Double, precioPorKg: Double): String =
-    "${formatWeightKg(kg)} kg × $${String.format(java.util.Locale.US, "%.2f", precioPorKg)}/kg"
+    "${formatWeightKg(kg)} kg × ${com.avoqado.pos.core.util.formatMoney(precioPorKg)}/kg"
 
 /** «Arrachera (0.850 kg)»: cómo se nombra una pieza por kilo en cocina. Sin kilos, el nombre tal cual. Igual que `nombreEnCocina` del SERVIDOR. */
 fun nombreConPeso(nombre: String, kg: Double?): String = if (kg == null) nombre else "$nombre (${formatWeightKg(kg)} kg)"

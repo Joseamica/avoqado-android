@@ -464,7 +464,7 @@ class MesasEnPantallaAngostaTest {
     @Test
     fun `Pagar con su importe y Guardar caben en un renglon`() {
         pieDeLaCuenta(12540.0)
-        listOf("Pagar \$12540.00", "Guardar").forEach { assertEquals(it, 1, renglonesDe(it)) }
+        listOf("Pagar \$12,540.00", "Guardar").forEach { assertEquals(it, 1, renglonesDe(it)) }
     }
 
     /** Auditoría r1 #7: con muchos tiempos, el elegido quedaba fuera de la fila y parecía que lo tocado iba a «Inmediato». */

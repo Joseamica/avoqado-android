@@ -33,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.repeatOnLifecycle
 import com.avoqado.pos.areatickets.data.AreaTicketLine
+import com.avoqado.pos.core.util.formatMoney
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.AvoqadoSuccessToast
 import com.avoqado.pos.designsystem.components.CircleBackButton
@@ -153,7 +154,7 @@ fun AreaTicketDeliveryScreen(
                                             )
                                         }
                                         Text(
-                                            "$${ticket.total}",
+                                            ticket.total.toBigDecimalOrNull()?.let { formatMoney(it.toDouble()) } ?: "$${ticket.total}",
                                             style = MaterialTheme.typography.titleMedium,
                                         )
                                     }

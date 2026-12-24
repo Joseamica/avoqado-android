@@ -218,7 +218,7 @@ data class CartItem(
     /** "0.435 kg × $420.00/kg" — subtítulo de la línea pesada en carrito/recibo. Null si no hay peso. */
     val weightSummary: String?
         get() = weightKg?.let {
-            "${formatWeightKg(it)} kg × $${String.format(java.util.Locale.US, "%.2f", effectiveUnitPrice / 100.0)}/kg"
+            "${formatWeightKg(it)} kg × ${com.avoqado.pos.core.util.formatMoneyFromCents(effectiveUnitPrice)}/kg"
         }
 
     /**

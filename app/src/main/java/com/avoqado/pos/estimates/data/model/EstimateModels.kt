@@ -1,5 +1,6 @@
 package com.avoqado.pos.estimates.data.model
 
+import com.avoqado.pos.core.util.formatMoney
 import kotlinx.serialization.Serializable
 import java.util.Locale
 
@@ -46,7 +47,7 @@ data class Estimate(
         }
 
     val displayTotal: String
-        get() = "$${String.format(Locale.US, "%.2f", total)}"
+        get() = formatMoney(total)
 
     val displayNumber: String
         get() = number ?: "—"
@@ -86,8 +87,8 @@ data class EstimateItem(
     val total: Double = 0.0,
 ) {
     val displayUnitPrice: String
-        get() = "$${String.format(Locale.US, "%.2f", unitPrice)}"
+        get() = formatMoney(unitPrice)
 
     val displayTotal: String
-        get() = "$${String.format(Locale.US, "%.2f", total)}"
+        get() = formatMoney(total)
 }
