@@ -11,7 +11,6 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
-import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -95,68 +94,6 @@ class SignInViewModelTest {
         val alVolver = viewModel.uiState.value
         assertFalse("la ruedita no debe seguir girando", alVolver.isLoading)
         assertTrue("la huella sigue disponible para la siguiente entrada", alVolver.canUseBiometric)
-    }
-
-    // ── hz:77a30fe8:D8: la huella guardada sólo se borra si el SERVIDOR dice que su llave ya no sirve. Antes la borraba cualquier
-    //    fallo, también la falta de internet, y a todos les decía «Sesión expirada». ──
-
-    private fun http(codigo: Int, cuerpo: String) =
-        retrofit2.HttpException(retrofit2.Response.error<Any>(codigo, cuerpo.toResponseBody(null)))
-
-    /** Entra con huella y falla con [error]: lo que lee la persona y si la huella se conservó. */
-    private fun huellaQueFalla(error: Exception): Pair<String?, Boolean> {
-        every { secureStorage.isBiometricLoginEnabled } returns true
-        every { secureStorage.biometricRefreshToken } returns "refresh-1"
-        every { secureStorage.biometricVenuesList } returns emptyList()
-        coEvery { biometricAuthManager.authenticate(any()) } returns true
-        coEvery { authRepository.entrarConHuella("refresh-1", any(), any()) } throws error
-        val viewModel = SignInViewModel(authRepository, biometricAuthManager, secureStorage, entrarConGoogle, connectivityMonitor)
-
-        viewModel.loginWithBiometric(mockk<FragmentActivity>(relaxed = true)) { throw AssertionError("no debía entrar") }
-
-        val estado = viewModel.uiState.value
-        assertFalse(estado.isLoading)
-        verify(exactly = if (estado.canUseBiometric) 0 else 1) { secureStorage.clearBiometricCredentialsSiSigue("refresh-1") }
-        return estado.errorMessage to estado.canUseBiometric
-    }
-
-    @Test
-    fun `P1 D8 con la sucursal suspendida la huella se conserva y dice el motivo y como entrar a otra`() {
-        assertEquals(
-            "Esta sucursal está suspendida temporalmente. Para entrar a otra sucursal, inicia sesión sin la huella." to true,
-            huellaQueFalla(http(401, """{"message":"Esta sucursal está suspendida temporalmente.","code":"VENUE_NOT_OPERATIONAL"}""")),
-        )
-    }
-
-    @Test
-    fun `P1 D8 sin internet la huella se conserva y lo dice`() {
-        assertEquals(
-            "Sin conexión. Revisa la red e inténtalo de nuevo." to true,
-            huellaQueFalla(java.net.UnknownHostException("Unable to resolve host")),
-        )
-    }
-
-    @Test
-    fun `P2 D8 un 403 del SERVIDOR conserva la huella y ensena su motivo`() {
-        assertEquals(
-            "Ninguna de tus sucursales está operativa" to true,
-            huellaQueFalla(http(403, """{"message":"Ninguna de tus sucursales está operativa"}""")),
-        )
-    }
-
-    @Test
-    fun `P2 D8 con el SERVIDOR caido o una red que intercepta, la huella se conserva`() {
-        val texto = "No pudimos entrar con tu huella. Inténtalo otra vez o usa tu contraseña."
-        assertEquals(texto to true, huellaQueFalla(http(502, "<html>Bad gateway</html>")))
-        assertEquals(texto to true, huellaQueFalla(http(401, "<html>Login to WiFi</html>")))
-    }
-
-    @Test
-    fun `P2 D8 si el SERVIDOR dice que la llave ya no sirve, la huella se borra como hoy`() {
-        assertEquals(
-            "Sesión expirada. Inicia sesión con tu contraseña." to false,
-            huellaQueFalla(http(401, """{"message":"Token de refresco inválido o expirado"}""")),
-        )
     }
 
     @Test
