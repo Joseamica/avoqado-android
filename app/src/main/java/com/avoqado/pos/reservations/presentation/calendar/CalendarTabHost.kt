@@ -51,7 +51,6 @@ import com.avoqado.pos.reservations.domain.ReservationStateMachine
 import com.avoqado.pos.reservations.presentation.components.ActionSheetCenter
 import com.avoqado.pos.reservations.presentation.components.ActionSheetItem
 import com.avoqado.pos.reservations.presentation.detail.RescheduleConfirmSheet
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalTime
@@ -99,12 +98,7 @@ fun CalendarTabHost(
     }
 
     LaunchedEffect(isOnline) {
-        while (isOnline) {
-            delay(30_000)
-            // Tick automático: si el server dice 403 se anota en la pantalla, pero
-            // jamás salta un modal sobre el mesero cada 30 segundos.
-            viewModel.refresh(showLoading = false, background = true)
-        }
+        if (isOnline) viewModel.mantenerAlDia()
     }
 
     fun openSheetAtSlot(date: LocalDate, time: LocalTime) {
@@ -172,18 +166,16 @@ fun CalendarTabHost(
             val openReschedule: (Reservation, ZonedDateTime, ZonedDateTime) -> Unit = { r, s, e ->
                 pendingReschedule = Triple(r, s, e)
             }
-            if (state.faltanSoloClases) {
+            val avisos = listOfNotNull(
+                "No se pudieron cargar las clases.".takeIf { state.faltanSoloClases },
+                state.sinActualizarDesde?.takeIf { isOnline }?.let {
+                    textoSinActualizar(it, VenueTimeZone.now(venueZone.id).toLocalDate())
+                },
+            )
+            if (avisos.isNotEmpty()) {
                 AvisoSobreElCalendario(
-                    texto = "No se pudieron cargar las clases.",
-                    boton = "Reintentar",
-                    cargando = state.isLoading,
-                    onReintentar = { viewModel.refresh() },
-                )
-            }
-            state.sinActualizarDesde?.takeIf { isOnline }?.let {
-                AvisoSobreElCalendario(
-                    texto = textoSinActualizar(it, VenueTimeZone.now(venueZone.id).toLocalDate()),
-                    boton = "Actualizar",
+                    texto = avisos.joinToString(" "),
+                    boton = if (state.faltanSoloClases) "Reintentar" else "Actualizar",
                     cargando = state.isLoading,
                     onReintentar = { viewModel.refresh() },
                 )

@@ -18,11 +18,12 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -83,13 +84,23 @@ class CalendarViewModel @Inject constructor(
             merge(repository.changes, classSessionRepository.changes)
                 .collect { if (fetchJob?.isActive == true) otraLectura = true else fetch(showLoading = false, background = true) }
         }
-        // Volvió la red con el aviso «Sin conexión» puesto: se pide sola, una vez, sin esperar el tic de 30 s (como el detalle de una clase).
+        // Sin red nadie recarga, así que nada falla. Se anota al irse y al volver: lo leído sigue siendo de antes del corte hasta que una
+        // lectura salga bien.
         viewModelScope.launch {
-            combine(isOnline, _state) { online, s ->
-                online && s.fallo == FalloDelCalendario.SIN_RED && (s.sinLeer != null || s.faltanSoloClases)
+            isOnline.drop(1).collect {
+                _state.update { it.copy(falloDeCitas = it.falloDeCitas ?: FalloDelCalendario.SIN_RED) }
             }
-                .distinctUntilChanged()
-                .collect { pedirla -> if (pedirla) fetch(background = true) }
+        }
+    }
+
+    /** Mientras la pantalla está a la vista y hay red: al volver la red pide ya, y luego cada 30 s. Al abrirla ya va una en camino. */
+    suspend fun mantenerAlDia() {
+        refresh(background = true)
+        while (true) {
+            delay(30_000)
+            // Tick automático: si el server dice 403 se anota en la pantalla, pero
+            // jamás salta un modal sobre el mesero cada 30 segundos.
+            refresh(showLoading = false, background = true)
         }
     }
 

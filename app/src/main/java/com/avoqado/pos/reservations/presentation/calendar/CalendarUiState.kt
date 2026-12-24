@@ -84,16 +84,17 @@ data class CalendarUiState(
     val faltanSoloClases: Boolean
         get() = fallo != null && sinLeer == null && faltanClases
 
-    /** Desde qué hora es lo que se ve (la de la lista más atrasada); `null` si falta algo por leer. */
+    /** Desde qué hora es lo que se ve (la de la lista más atrasada, sin contar unas clases que nunca llegaron); `null` si no se ve nada. */
     val leidoDesde: ZonedDateTime?
-        get() = if (faltanCitas || faltanClases) null else listOfNotNull(citasDe, clasesDe.takeIf { showClassSessions }).minOf { it.hora }
+        get() = if (faltanCitas || sinLeer != null) null
+        else listOfNotNull(citasDe, clasesDe.takeIf { showClassSessions && !faltanClases }).minOf { it.hora }
 
     /**
      * hz:d4b40380:D10: lo que se ve ya se leyó, pero la última recarga falló: puede faltarle una cita nueva. El PIN del gerente vale una
      * lectura, así que a quien lo usó se le queda puesto.
      */
     val sinActualizarDesde: ZonedDateTime?
-        get() = leidoDesde.takeIf { fallo != null }
+        get() = leidoDesde.takeIf { falloDeCitas != null || (fallo != null && !faltanClases) }
 
     val visibleReservations: List<Reservation>
         get() = reservations.filter {

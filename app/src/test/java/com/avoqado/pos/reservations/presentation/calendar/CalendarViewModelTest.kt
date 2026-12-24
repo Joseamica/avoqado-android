@@ -13,11 +13,15 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -426,20 +430,28 @@ class CalendarViewModelTest {
         advanceUntilIdle()
         assertEquals(FalloDelCalendario.SIN_RED, vm.state.value.sinLeer)
 
+        // Lo que hace la pantalla mientras está a la vista.
+        backgroundScope.launch { vm.isOnline.collectLatest { if (it) vm.mantenerAlDia() } }
+        runCurrent()
         contestan(Result.success(listOf(citaDeHoy())))
         hayServidor.value = true
-        advanceUntilIdle()
-        assertNull(vm.state.value.sinLeer)
+        runCurrent()
+        assertNull("sin esperar los 30 s", vm.state.value.sinLeer)
         assertEquals(1, vm.state.value.reservations.size)
+
+        contestan(Result.success(emptyList()))
+        advanceTimeBy(30_001)
+        runCurrent()
+        assertEquals("y luego cada 30 s", 0, vm.state.value.reservations.size)
     }
 
-    /** Con la red puesta y el SERVIDOR sin contestar, no se queda pidiendo sin parar: una vez, y luego el tic de 30 s. */
+    /** Con la red puesta y el SERVIDOR sin contestar, no se queda pidiendo sin parar: sólo el tic de 30 s vuelve a pedir. */
     @Test
     fun `sin respuesta del servidor no se vuelve a pedir en bucle`() = runTest(dispatcher) {
         contestan(Result.failure(java.net.SocketTimeoutException("timeout")))
         calendario()
         advanceUntilIdle()
-        coVerify(atMost = 2) { lasReservas.fetchCalendar(any(), any(), any(), any()) }
+        coVerify(exactly = 1) { lasReservas.fetchCalendar(any(), any(), any(), any()) }
     }
 
     /** El PIN del gerente trajo las citas y las clases no; el tic de 30 s vuelve a dar 403 y no las puede tapar. */
