@@ -13,13 +13,13 @@ import com.avoqado.pos.auth.data.model.LoginResult
 import com.avoqado.pos.auth.data.model.RefreshRequest
 import com.avoqado.pos.auth.data.model.RefreshResponse
 import com.avoqado.pos.auth.data.model.SwitchUserRequest
-import kotlinx.serialization.json.contentOrNull
 import com.avoqado.pos.auth.data.model.VenueData
 import com.avoqado.pos.core.data.local.MarcaDeSucursal
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.local.StoredVenue
 import com.avoqado.pos.core.data.network.ApiService
 import com.avoqado.pos.core.data.network.RefrescoExclusivo
+import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.inventory.data.InventoryRepository
 import com.avoqado.pos.notifications.data.NotificationsRepository
 import com.avoqado.pos.pos.data.DiscountsRepository
@@ -827,15 +827,8 @@ class AuthRepository @Inject constructor(
     }
 
     /** `message` y `code` del cuerpo de error global (`{ message, code? }`), leído UNA vez; lo que no se pueda leer, `null`. */
-    private fun mensajeYCodigoDelServidor(e: retrofit2.HttpException): Pair<String?, String?> = try {
-        val raiz = kotlinx.serialization.json.Json.parseToJsonElement(e.response()?.errorBody()?.string().orEmpty())
-            as? kotlinx.serialization.json.JsonObject
-        fun texto(llave: String) =
-            (raiz?.get(llave) as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
-        texto("message") to texto("code")
-    } catch (_: Exception) {
-        null to null
-    }
+    private fun mensajeYCodigoDelServidor(e: retrofit2.HttpException): Pair<String?, String?> =
+        ServerErrorText.mensajeYCodigo(runCatching { e.response()?.errorBody()?.string() }.getOrNull())
 
     /** El cuerpo de un error sólo se puede leer UNA vez: quien ya lo leyó le pasa el texto. */
     private fun mensajeDelCuerpo(body: String?): String? = try {

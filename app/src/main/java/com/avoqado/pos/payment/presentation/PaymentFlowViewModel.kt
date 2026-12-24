@@ -117,6 +117,7 @@ import com.avoqado.pos.payment.domain.FormaPreparadaDeMesa
 import com.avoqado.pos.payment.domain.IntentoDePagoPreparado
 import com.avoqado.pos.payment.domain.ManualPaymentChoice
 import com.avoqado.pos.payment.domain.PartePreparadaDeMesa
+import com.avoqado.pos.payment.domain.PaymentOverlayState
 import com.avoqado.pos.payment.domain.PagoDeLaCuenta
 import com.avoqado.pos.payment.domain.PreparacionDeMesa
 import com.avoqado.pos.payment.domain.dejaUnEfectivoCorto
@@ -124,9 +125,11 @@ import com.avoqado.pos.payment.domain.ResultadoPreparacionDeMesa
 import com.avoqado.pos.payment.domain.repartirPreparacion
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -2162,6 +2165,14 @@ class PaymentFlowViewModel @Inject constructor(
         return completionAlSalirMixto.also { completionAlSalirMixto = null }
     }
 
+    private val PaymentFlowState.esperaRespuesta get() = this is PaymentFlowState.Processing || this is PaymentFlowState.SentToTerminal
+
+    /** hz:77a30fe8:D8: para «Se cerró la sesión», si este cobro iba a medio registrar. La sucursal, sólo si la persona tiene varias. */
+    private val avisoDeCobroAMedias: () -> String? = {
+        val sucursal = nombreDelNegocioDelCobro.takeIf { secureStorage.venuesList.size > 1 }?.let { " de $it" }.orEmpty()
+        "Estabas cobrando una cuenta$sucursal: revisa si quedó pagada antes de volver a cobrarla.".takeIf { _state.value.esperaRespuesta }
+    }
+
     /** hz:7fab3d27:D1: lo último de ESTE cobro que se pintó en la pantalla del cliente. Va ANTES del init, que ya pinta (Main.immediate). */
     private var ultimoPintado: PaymentFlowState? = null
 
@@ -2170,6 +2181,17 @@ class PaymentFlowViewModel @Inject constructor(
         // cache-first: si falla, conserva la última lista buena — nunca deja al
         // cajero sin poder registrar la venta que acaba de entregar.
         viewModelScope.launch { tenderTypeRepository.refresh() }
+        // 🔴 hz:77a30fe8:D8: al cerrarse la sesión se va la pantalla, pero Navigation no destruye este ViewModel y su efectivo quedaba
+        // apartado hasta reiniciar la app. Se suelta como en [onCleared], y sólo cuando su petición ya contestó. Si la venta se cobró,
+        // [alCobrarLaVenta] ya decide por sus intentos.
+        viewModelScope.launch {
+            secureStorage.sessionInvalidated.collectLatest { generacionDelCierre ->
+                // Como en AppState: si ya entró otra persona, ese cierre no es de quien está y la venta sigue en pantalla.
+                if (!secureStorage.siSigueLaGeneracion(generacionDelCierre)) return@collectLatest
+                val fin = _state.first { !it.esperaRespuesta }
+                if (fin !is PaymentFlowState.Success) soltarLosApartadosDeEstaVenta()
+            }
+        }
         // OJO: el espejo del estado de envío (enviando/enviado/error) vive en un
         // init MÁS ABAJO, después de declarar los StateFlow que colecta. Aquí
         // arriba crashea: viewModelScope usa Main.immediate y correría el collect
@@ -2209,6 +2231,7 @@ class PaymentFlowViewModel @Inject constructor(
         desvincularRecuperacionDeFoto?.invoke()
         desvincularRecuperacionDeFoto = null
         destruido = true
+        if (PaymentOverlayState.avisoSiSeCierraLaSesion === avisoDeCobroAMedias) PaymentOverlayState.avisoSiSeCierraLaSesion = null
         // CPAD (hz:ca384958:D3): la pantalla se fue con un alta en efectivo con combo en duda: nadie la va a cobrar.
         entregarLaLlaveDelAltaEnDudaAlSalir()
         // 🔴 D2 v7: la pantalla se fue sin que la cajera decidiera (con o sin el POST en vuelo): los apartados se quedan
@@ -5135,6 +5158,7 @@ class PaymentFlowViewModel @Inject constructor(
         prepararMediosDeMesa: Boolean = false,
     ) {
         if (bloquearSinVentas()) return
+        PaymentOverlayState.avisoSiSeCierraLaSesion = avisoDeCobroAMedias
         // 🔴 La MISMA apertura (un toque de «Cobrar») no reinicia el cobro. La pantalla vuelve a
         // componerse al cambiar de pestaña o girar la tablet y relanza este arranque con lo que
         // haya en el carrito: tras cobrar, vacío. En la D3 (29-sep) eso volvía a pedir la
@@ -8350,6 +8374,12 @@ class PaymentFlowViewModel @Inject constructor(
                     if (intentoMixto?.preparado != null && error is OrderRepository.ServerException &&
                         error.code in 400..499 && !OrderRepository.isQueueableHttpCode(error.code)
                     ) {
+                        // hz:77a30fe8:D8: suspendieron la sucursal y la sesión ya se cerró con este efectivo en camino. No se registró y nadie
+                        // puede volver a cobrarlo desde aquí: en vez de borrarse, se suelta y sube desde la otra sucursal con su misma llave.
+                        if (error.code == 401 && !intentoMixto.sigueVigente()) {
+                            soltarLosApartadosDeEstaVenta()
+                            return@fold
+                        }
                         val llave = intentoMixto.preparado.llave
                         val otraCaja = otraCajaMovioLaCuenta(error)
                         val yaPagada = otraCaja && error.codigo == null

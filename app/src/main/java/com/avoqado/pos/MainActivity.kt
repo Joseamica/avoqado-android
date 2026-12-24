@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -36,12 +37,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.colorResource
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.fragment.app.FragmentActivity
 import com.avoqado.pos.designsystem.components.AvoqadoLaunchSplash
+import com.avoqado.pos.designsystem.components.LocalPantallaPrincipal
+import com.avoqado.pos.designsystem.components.PantallaPrincipal
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.giftcards.presentation.enterParaUnBoton
 import com.avoqado.pos.navigation.AvoqadoNavGraph
@@ -211,6 +215,7 @@ class MainActivity : FragmentActivity() {
                 darkTheme = ajustesDelAparato.aspecto.esOscuro(isSystemInDarkTheme()),
                 windowSizeClass = windowSizeClass,
             ) { CompositionLocalProvider(
+                LocalPantallaPrincipal provides PantallaPrincipal(WindowInsets.ime, LocalView.current),
                 LocalAjustesDelAparato provides ajustesDelAparato,
                 com.avoqado.pos.pos.presentation.scanner.LocalLectorHid provides lectorHid,
                 com.avoqado.pos.payment.presentation.LocalTonoDeNoCobro provides sonidoDeNoCobro::sonar,
@@ -232,8 +237,8 @@ class MainActivity : FragmentActivity() {
                 // no se suma dos veces.
                 //
                 // ⚠️ NO cubre las hojas ni los dialogos: cada uno abre su PROPIA
-                // ventana. Las hojas se arreglan en `ImmersiveWindow`; los
-                // dialogos ya suben solos (Compose les pone ADJUST_RESIZE).
+                // ventana. Las hojas llevan `imePadding()` en su contenido (ver
+                // `ImmersiveWindow`); los dialogos lo llevan en `AvoqadoDialog`.
                 // El fondo es para la franja de la cámara: el de la ventana sigue al sistema, no al Aspecto elegido.
                 Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                     Box(

@@ -3,6 +3,18 @@
 ## [Unreleased]
 
 ### Fixed
+- **Con tu propio PIN, la venta empezada ya no se pierde (ANDROID y WINDOWS, hz:d4b40380:D1).** Si te acababan de cambiar los permisos, el plan
+  o las reservas, al poner tu PIN en «Cambiar usuario» la pantalla se rehacía y la venta sin cobrar de «Cobrar» se borraba sin aviso. Ahora
+  queda en «Carritos guardados» y sale el mismo aviso que cuando entra otra persona; también si los ajustes llegan justo al abrir la app. Sin
+  ningún cambio, la venta se queda en pantalla como antes. Y si los permisos o el plan cambian solos a media venta (al volver a la app o la
+  red), la pestaña aparece o desaparece y la venta sigue en pantalla, aunque giren la tablet: antes «Cobrar» se vaciaba sin aviso. La cuenta de
+  una mesa que se está cobrando, o su saldo tras un abono, ya no se copia a «Carritos guardados». iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Quien no puede entrar a «Cobrar» ya no ve «Inscribir y cobrar» en una clase (ANDROID y WINDOWS, hz:d4b40380:D4).** Recepción inscribía a la
+  persona y la app se iba a una pestaña que ese puesto no tiene. Ahora sólo le sale «Solo inscribir», con clientes y con invitados; quien sí puede
+  cobrar lo ve igual. Y «Solo inscribir» ya aparta los «Lugares» elegidos: apartaba uno. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **El aviso de que un ticket no salió dura lo que tarda en leerse (ANDROID y WINDOWS, hz:16b4e757:D8).** Al terminar un cobro, los avisos de
+  error (impresora, terminal, correo, WhatsApp) se quitaban a los 2.2 s; ahora duran 6 s o hasta tocar fuera. La terminal puede contestar «El
+  ticket no salió: la terminal está cobrando con tarjeta. Inténtalo otra vez cuando termine.», que no se alcanzaba a leer.
 - **Pantalla de cocina: «Marcar todas listas» dice a cuáles aplica (ANDROID y WINDOWS, hz:f9598584:D11).** Sólo termina las comandas que traen el
   botón «Listo»; las que avanzan por producto se quedan. Preguntaba «¿Marcar todas como listas?» aunque saliera una de cuatro. Ahora, si alguna
   se queda, dice «¿Marcar 1 comanda como lista?», cuál es y que el resto sigue en la pantalla. Si entran todas, la ventana no cambia. Sólo
@@ -16,6 +28,13 @@
   si la cuenta ya trae un abono: antes, si el mesero salía sin cobrar o dividía la cuenta, se perdían. La propina ya elegida se recuerda, y
   mientras se cobra en partes sin salir se pregunta una sola vez. Necesita el SERVIDOR nuevo; con el viejo cobra igual, sin guardarlas. iOS:
   ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Al cobrar una mesa por partes, las teclas no se mueven ni quedan tapadas (ANDROID y WINDOWS, hz:d5513640:D6).** Mientras sale «Entrega el
+  cambio» no hay teclas: regresan al tocar «Listo» (antes el aviso tapaba las últimas filas). «Sin terminal conectada» espera a que dejes de
+  teclear para entrar. Y en una tableta con la letra grande, el importe se lee en un renglón aunque falte dinero por recibir. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
+- **El teclado ya no tapa el botón de las ventanas (ANDROID, hz:d5513640:D3).** En un teléfono o una terminal, al escribir en una ventana como
+  «Importe personalizado», el teclado tapaba «Agregar» y había que cerrarlo para poder tocarlo. Ahora la ventana se acomoda arriba del teclado:
+  el botón siempre se ve y, si no cabe todo, lo demás se desliza. WINDOWS se queda como estaba. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **La llegada de una cita se llama igual que en el panel (ANDROID y WINDOWS, hz:c9c10e68:D1).** El botón «Check-in» ahora dice «Marcar llegada»,
   el estado «En curso» dice «Llegó» y el aviso «¡Cliente registrado!» dice «Llegada registrada». El «Kiosco de check-in» de la pantalla del
   cliente se llama «Kiosco de llegadas» (en Ajustes se sigue encontrando con «check-in»). Sólo cambian textos. iOS: ficha en
@@ -71,6 +90,14 @@
 - **Al liberar un tiempo, «Reimprimir» ya no repite la hoja que sí salió (ANDROID y WINDOWS, hz:fb02e3e1:D5).** Si a otra estación le faltó la suya,
   sólo se vuelve a mandar esa, y el aviso dice cuál falta. Si no tenía impresora y se la acaban de poner en el panel, sale ahí. iOS: ficha en
   `docs/proyectos/ios-por-hacer.md`.
+- **Lo de una categoría desactivada en el panel ya no se vende (ANDROID y WINDOWS, hz:d5513640:D1).** Al apagar «Desayunos», la caja seguía
+  enseñando su botón y sus productos en Cobrar, en las mesas, en el buscador y en los atajos. Ahora no salen, con y sin internet, como en la
+  tienda en línea; al escanearlo o buscarlo dice «su categoría está desactivada» y no lo agrega (la ventana se llama «No se pudo agregar», ya no «…el vale»). Lo que ya estaba en una venta o en una cuenta se
+  queda y se cobra. En Artículos, «Eliminar» una categoría que todavía tiene productos ya no la apaga en silencio: el SERVIDOR dice por qué
+  no se puede, como en el panel, y cuenta también los pausados. Artículos, inventario, combos, reservas, reembolsos y «Cambio» siguen igual. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
+- **Enviar el ticket por correo: «correo electrónico» ya lleva acento (ANDROID y WINDOWS, hz:2218efb2:D4).** Sólo cambia el texto. iOS: no aplica
+  (la errata es de esta pantalla).
 
 ### Changed
 - **Al cobrar una mesa, avisa si falta liberar un tiempo (ANDROID y WINDOWS, hz:fa553db3:D1).** Si algo sigue «En espera de liberar»,

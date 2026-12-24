@@ -11,6 +11,7 @@ import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.inventory.data.InventoryCountSyncCoordinator
 import com.avoqado.pos.payment.data.PaymentSyncService
+import com.avoqado.pos.payment.domain.PaymentOverlayState
 import com.avoqado.pos.printing.routing.StationInfo
 import com.avoqado.pos.reservations.data.ReservationRepository
 import com.avoqado.pos.settings.domain.PosMode
@@ -37,6 +38,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.After
 import org.junit.Rule
 import org.junit.Test
 
@@ -45,6 +47,12 @@ class AppStateVenueRecoveryTest {
 
     @get:Rule
     val mainDispatcherRule = MainDispatcherRule()
+
+    @After
+    fun soltarElCobroAbierto() {
+        PaymentOverlayState.setPaying(false)
+        PaymentOverlayState.avisoSiSeCierraLaSesion = null
+    }
 
     @Test
     fun `repairs the persisted venue token before starting offline replay`() {
@@ -373,6 +381,128 @@ class AppStateVenueRecoveryTest {
         assertEquals(1, guardadas.size)
     }
 
+    // ── hz:d4b40380:D1: con tu PROPIO PIN la pantalla también se rehace si cambiaron tus permisos, el plan o las reservas, y ahí la venta
+    //    a medias se borraba sin aviso y sin copia. Se guarda siempre que la pantalla se rehace en la misma sucursal. ──
+
+    @Test
+    fun `P1 la venta se guarda antes de soltar la mesa que se estaba cobrando`() = runTest {
+        var persona = "ana"
+        val pasos = mutableListOf<String>()
+        val appState = createAppState(
+            true, {}, {}, {}, onOutboxStart = {}, onTableStart = { pasos += "mesas al día" },
+            configurarSesion = { every { userId } answers { persona } },
+        )
+        advanceUntilIdle()
+        appState.anotarCarritoDeCobrar(Any(), guardar = { pasos += "venta guardada"; null })
+        pasos.clear()
+
+        persona = "luis"
+        appState.refreshTabsSiCambio()
+
+        assertEquals(listOf("venta guardada", "mesas al día"), pasos)
+    }
+
+    @Test
+    fun `P1 AppState dice si hay venta en Cobrar solo mientras ese carrito es el de la pantalla`() = runTest {
+        val appState = createAppState(true, {}, {}, {}, onOutboxStart = {})
+        advanceUntilIdle()
+        assertEquals(false, appState.hayVentaEnCobrar())
+        var conVenta = true
+        appState.anotarCarritoDeCobrar("pantalla", guardar = { null }, hayVenta = { conVenta })
+        assertEquals(true, appState.hayVentaEnCobrar())
+        conVenta = false
+        assertEquals(false, appState.hayVentaEnCobrar())
+        conVenta = true
+        appState.soltarCarritoDeCobrar("pantalla")
+        assertEquals(false, appState.hayVentaEnCobrar())
+    }
+
+    @Test
+    fun `P1 con tu propio PIN y algo cambiado la venta se guarda antes de rehacer y avisa`() = runTest {
+        var permisos = listOf("orders:create")
+        var conTarjetasDeRegalo = false
+        var reservas = false
+        val guardadas = mutableListOf<String>()
+        val plan = mockk<PlanManager>(relaxed = true) { every { hasFeature(any()) } answers { conTarjetasDeRegalo && firstArg<String>() == "GIFT_CARDS" } }
+        val appState = createAppState(
+            true, {}, {}, {}, onOutboxStart = {}, planManager = plan,
+            configurarSesion = {
+                every { userId } returns "ana"
+                every { venuePermissions } answers { permisos }
+                every { reservationsEnabled } answers { reservas }
+            },
+        )
+        advanceUntilIdle()
+        fun llave() = appState.mainNavigation.value.contentKey
+        fun conSuPropioPin(que: String, cambio: () -> Unit) {
+            guardadas.clear()
+            appState.cerrarAvisoAlCambiarDePersona()
+            appState.anotarCarritoDeCobrar(Any(), guardar = { guardadas += llave(); "quedó guardada: $que" })
+            val antes = llave()
+            appState.refreshTabsSiCambio() // sin ningún cambio: la venta se queda en pantalla (hz:83064746:D6)
+            advanceUntilIdle()
+            assertEquals(antes, llave())
+            assertEquals(emptyList<String>(), guardadas)
+
+            cambio()
+            appState.refreshTabsSiCambio()
+            advanceUntilIdle()
+            org.junit.Assert.assertNotEquals("$que: se rehace", antes, llave())
+            assertEquals("$que: se guarda una vez y con su pantalla todavía viva", listOf(antes), guardadas)
+            assertEquals("quedó guardada: $que", appState.avisoAlCambiarDePersona.value)
+        }
+
+        conSuPropioPin("permisos") { permisos = listOf("orders:create", "payments:create") }
+        conSuPropioPin("plan") { conTarjetasDeRegalo = true }
+        conSuPropioPin("reservas") { reservas = true }
+    }
+
+    @Test
+    fun `P1 con la misma persona un carrito vacio no borra el aviso ni lo repite y otra sucursal ni guarda ni avisa`() = runTest {
+        var persona = "ana"
+        var sucursal = "venue-1"
+        var permisos = listOf("orders:create")
+        val appState = createAppState(
+            true, {}, {}, {}, onOutboxStart = {},
+            configurarSesion = {
+                every { userId } answers { persona }
+                every { venueId } answers { sucursal }
+                every { venuePermissions } answers { permisos }
+            },
+        )
+        advanceUntilIdle()
+        appState.anotarCarritoDeCobrar(Any(), guardar = { "la venta de Ana quedó guardada" })
+        persona = "luis"
+        appState.refreshTabsSiCambio()
+        advanceUntilIdle()
+        assertEquals("la venta de Ana quedó guardada", appState.avisoAlCambiarDePersona.value)
+
+        // El segundo refresco del candado llega con la pantalla nueva ya pintada: su carrito está vacío (guardar = null).
+        appState.anotarCarritoDeCobrar(Any(), guardar = { null })
+        appState.refreshTabs()
+        advanceUntilIdle()
+        assertEquals("Luis todavía no lo lee", "la venta de Ana quedó guardada", appState.avisoAlCambiarDePersona.value)
+        appState.anotarCarritoDeCobrar(Any(), guardar = { null })
+        permisos = listOf("orders:create", "payments:create")
+        appState.refreshTabsSiCambio()
+        advanceUntilIdle()
+        assertEquals("la venta de Ana quedó guardada", appState.avisoAlCambiarDePersona.value)
+
+        appState.cerrarAvisoAlCambiarDePersona() // «Entendido»
+        appState.anotarCarritoDeCobrar(Any(), guardar = { null })
+        appState.refreshTabs()
+        advanceUntilIdle()
+        assertEquals("no se repite", null, appState.avisoAlCambiarDePersona.value)
+
+        val guardadas = mutableListOf<String>()
+        appState.anotarCarritoDeCobrar(Any(), guardar = { guardadas += "de venue-1"; "no debe salir" })
+        sucursal = "venue-2" // Luis cambia de sucursal: la venta se termina a propósito
+        appState.refreshTabsSiCambio()
+        advanceUntilIdle()
+        assertEquals(emptyList<String>(), guardadas)
+        assertEquals(null, appState.avisoAlCambiarDePersona.value)
+    }
+
     @Test
     fun `D1 un inicio de sesion olvida el carrito y el aviso de la sesion anterior`() = runTest {
         var persona = "ana"
@@ -413,6 +543,111 @@ class AppStateVenueRecoveryTest {
         assertEquals("cobro parcial", appState.motivoParaNoCambiarUsuario())
         appState.soltarCarritoDeCobrar(nueva)
         assertEquals(null, appState.motivoParaNoCambiarUsuario())
+    }
+
+    // ── hz:77a30fe8:D8: el SERVIDOR cierra la sesión (sucursal suspendida, llave vencida) con una venta a medias en «Cobrar». ──
+
+    @Test
+    fun `P1 D8 al cerrarse la sesion guarda la venta antes de soltar la sucursal y dice el motivo y donde quedo`() = runTest {
+        val cierre = MutableSharedFlow<Long>()
+        var motivo: String? = "Esta sucursal está suspendida temporalmente."
+        val pasos = mutableListOf<String>()
+        val carritos = mockk<com.avoqado.pos.pos.data.SavedCartsRepository>(relaxed = true)
+        val appState = createAppState(
+            true, {}, {}, {}, onOutboxStart = {}, sessionInvalidated = cierre, savedCartsRepository = carritos,
+            configurarSesion = {
+                every { motivoDelCierre } answers { motivo }
+                every { motivoDelCierre = any() } answers { motivo = firstArg() }
+            },
+        )
+        advanceUntilIdle()
+        every { carritos.alCambiarLaSesion() } answers { pasos += "los carritos sueltan la sucursal" }
+        appState.anotarCarritoDeCobrar(Any(), guardar = { pasos += "guardar"; "La venta quedó en Centro." })
+
+        cierre.emit(2L)
+        advanceUntilIdle()
+
+        assertEquals(listOf("guardar", "los carritos sueltan la sucursal"), pasos)
+        val aviso = appState.sessionGuardMessage.value
+        assertEquals("Esta sucursal está suspendida temporalmente.\n\nLa venta quedó en Centro.", aviso)
+        assertEquals("Se cerró la sesión", appState.tituloDelAviso(aviso!!))
+        assertEquals("el motivo es de este cierre, no del siguiente", null, motivo)
+        assertEquals(null, appState.carritoDeCobrar)
+        assertEquals(false, appState.isLoggedIn.value)
+    }
+
+    @Test
+    fun `P2 D8 sin motivo ni venta a medias el cierre no abre ningun aviso`() = runTest {
+        val cierre = MutableSharedFlow<Long>()
+        val appState = createAppState(
+            true, {}, {}, {}, onOutboxStart = {}, sessionInvalidated = cierre,
+            configurarSesion = { every { motivoDelCierre } returns null },
+        )
+        advanceUntilIdle()
+
+        cierre.emit(2L)
+        advanceUntilIdle()
+
+        assertEquals(null, appState.sessionGuardMessage.value)
+        assertEquals(false, appState.isLoggedIn.value)
+        assertEquals("Sincronización pendiente", appState.tituloDelAviso("Hay 1 operación offline pendiente."))
+    }
+
+    @Test
+    fun `P2 D8 cerrar sesion a mano no guarda la venta ni abre el aviso`() = runTest {
+        val cierre = MutableSharedFlow<Long>(extraBufferCapacity = 1)
+        var guardo = false
+        val appState = createAppState(
+            true, {}, {}, {}, onOutboxStart = {}, sessionInvalidated = cierre,
+            configurarSesion = {
+                every { motivoDelCierre } returns null
+                every { clearSession() } answers { cierre.tryEmit(2L) }
+            },
+        )
+        advanceUntilIdle()
+        appState.anotarCarritoDeCobrar(Any(), guardar = { guardo = true; "La venta quedó en Centro." })
+
+        appState.onLogout()
+        advanceUntilIdle()
+
+        assertEquals(false, guardo)
+        assertEquals(null, appState.sessionGuardMessage.value)
+        assertEquals(false, appState.isLoggedIn.value)
+    }
+
+    /** Un cierre de sesión con la pantalla de cobro de una mesa o cuenta abierta (o cerrada: [abierta]). Devuelve el aviso que ve la CAJERA. */
+    private fun kotlinx.coroutines.test.TestScope.avisoAlCerrarse(abierta: Boolean, cobro: String?, aMano: Boolean = false): String? {
+        val cierre = MutableSharedFlow<Long>(extraBufferCapacity = 1)
+        val appState = createAppState(
+            true, {}, {}, {}, onOutboxStart = {}, sessionInvalidated = cierre,
+            configurarSesion = {
+                every { motivoDelCierre } returns if (aMano) null else "Esta sucursal está suspendida temporalmente."
+                every { clearSession() } answers { cierre.tryEmit(2L) }
+            },
+        )
+        advanceUntilIdle()
+        PaymentOverlayState.setPaying(abierta)
+        PaymentOverlayState.avisoSiSeCierraLaSesion = { cobro }
+        if (aMano) appState.onLogout() else cierre.tryEmit(2L)
+        advanceUntilIdle()
+        assertEquals("es de este cierre, no del siguiente", null, PaymentOverlayState.avisoSiSeCierraLaSesion)
+        return appState.sessionGuardMessage.value
+    }
+
+    @Test
+    fun `P1 D8 con una cuenta a medio registrar el aviso pide revisarla antes de volver a cobrarla`() = runTest {
+        assertEquals(
+            "Esta sucursal está suspendida temporalmente.\n\nEstabas cobrando una cuenta de Centro: revisa.",
+            avisoAlCerrarse(abierta = true, cobro = "Estabas cobrando una cuenta de Centro: revisa."),
+        )
+    }
+
+    @Test
+    fun `P2 D8 el aviso de la cuenta no sale con la pantalla quieta - ni para la venta de Cobrar - ni al cerrar a mano`() = runTest {
+        val soloElMotivo = "Esta sucursal está suspendida temporalmente."
+        assertEquals("pantalla quieta", soloElMotivo, avisoAlCerrarse(abierta = true, cobro = null))
+        assertEquals("«Cobrar» trae su propio aviso", soloElMotivo, avisoAlCerrarse(abierta = false, cobro = "Estabas cobrando"))
+        assertEquals("a mano", null, avisoAlCerrarse(abierta = true, cobro = "Estabas cobrando", aMano = true))
     }
 
     @Test
@@ -562,6 +797,35 @@ class AppStateVenueRecoveryTest {
         advanceUntilIdle()
 
         assertTrue("un permiso nuevo repinta la pantalla", antes != appState.mainNavigation.value.contentKey)
+    }
+
+    @Test
+    fun `P1 si los ajustes del arranque o del login rehacen la pantalla la venta empezada queda guardada y se avisa`() = runTest {
+        // hz:d4b40380:D1: es la misma persona; antes la venta de esos segundos se borraba sin aviso.
+        fun revisa(donde: String, ajustes: AjustesQueTardan, appState: AppState) {
+            val antes = appState.mainNavigation.value.contentKey
+            val guardadas = mutableListOf<String>()
+            appState.anotarCarritoDeCobrar(Any(), guardar = { guardadas += donde; "quedó guardada" })
+
+            ajustes.alContestar = { ajustes.permisos = ajustes.permisos + "inventory:read" }
+            ajustes.contesta()
+            advanceUntilIdle()
+
+            org.junit.Assert.assertNotEquals(donde, antes, appState.mainNavigation.value.contentKey)
+            assertEquals(listOf(donde), guardadas)
+            assertEquals(donde, "quedó guardada", appState.avisoAlCambiarDePersona.value)
+        }
+
+        val delLogin = AjustesQueTardan()
+        revisa("login", delLogin, recienIniciada(delLogin))
+
+        val delArranque = AjustesQueTardan()
+        val reabierta = createAppState(
+            true, {}, {}, {}, onOutboxStart = {}, tpvSettingsRepository = delArranque.repo, configurarSesion = delArranque.sesion,
+            planManager = delArranque.planManager,
+        )
+        runCurrent()
+        revisa("arranque", delArranque, reabierta)
     }
 
     @Test

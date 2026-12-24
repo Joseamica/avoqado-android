@@ -35,7 +35,10 @@ import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.payment.data.model.PaymentContext
 import com.avoqado.pos.payment.domain.EstadoDeLaCuenta
 import com.avoqado.pos.payment.domain.PreparacionDeMesa
+import com.avoqado.pos.payment.presentation.CambioConfirmadoDeMesa
+import com.avoqado.pos.payment.presentation.PAUSA_SIN_TECLEAR_MS
 import com.avoqado.pos.payment.presentation.PagoMixtoVisible
+import com.avoqado.pos.payment.presentation.PaymentFlowViewModel
 import com.avoqado.pos.payment.presentation.PaymentMethodSelectionScreen
 import com.avoqado.pos.pos.data.model.ServiceCourseSnapshot
 import com.avoqado.pos.tables.data.DiningTable
@@ -153,6 +156,9 @@ class MesasEnPantallaAngostaTest {
         totalCents: Int = 94_000,
         aviso: Dp = 42.dp, // el aviso de arriba, en dos renglones: lo más apretado que se vio
         conTerminal: Boolean = false,
+        terminalConectada: () -> Boolean = { conTerminal },
+        cambio: () -> List<PaymentFlowViewModel.CambioDeMesa> = { emptyList() },
+        onListo: () -> Unit = {},
     ) = compose.setContent {
         CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, letra)) {
             AvoqadoTheme {
@@ -162,7 +168,9 @@ class MesasEnPantallaAngostaTest {
                         onMethodSelected = {},
                         onCancel = {},
                         onSplitImporte = {},
-                        terminalsUnavailable = !conTerminal,
+                        terminalsUnavailable = !terminalConectada(),
+                        avisosDeMesa = { cambio().takeIf { it.isNotEmpty() }?.let { CambioConfirmadoDeMesa(it, onEntendido = onListo) } },
+                        cambioPorEntregar = cambio().isNotEmpty(),
                         pagoMixto = PagoMixtoVisible(
                             EstadoDeLaCuenta(totalCents, 0, totalCents, 0, false, emptyList()), "mesa", "Mesa M10 · Cuenta", null, emptyMap(), {},
                             {}, { _, _ -> }, { _, _ -> }, {}, false, null,
@@ -283,7 +291,76 @@ class MesasEnPantallaAngostaTest {
         laUltimaFilaSeVeEntera()
     }
 
-    /** N86, 23-dic: son seis motivos y el último salía aplastado contra el botón, sin su texto. */
+    /** hz:d5513640:D6 (1): tras un abono con cambio, el aviso salía entre el monto y las teclas y tapaba las últimas filas. */
+    private fun conCambioPorEntregarNoHayTeclas() {
+        var cambios by mutableStateOf(listOf(PaymentFlowViewModel.CambioDeMesa("p1", 10_000, 10_000, 20_000)))
+        alCobrar(cambio = { cambios }, onListo = { cambios = emptyList() })
+        compose.onNodeWithText("Entrega el cambio").assertIsDisplayed()
+        compose.onNodeWithText("Listo").assertIsDisplayed()
+        compose.onNodeWithText("5").assertDoesNotExist()
+        compose.onNodeWithText("Todo lo que falta").assertDoesNotExist()
+        compose.onNodeWithText("Listo").performClick()
+        compose.onNodeWithText("Entrega el cambio").assertDoesNotExist()
+        compose.onNodeWithText("Todo lo que falta").assertExists()
+        compose.onNodeWithText("5").performClick()
+        compose.onNodeWithText("0").performClick()
+        compose.onNodeWithText("\$0.50").assertIsDisplayed()
+        laUltimaFilaSeVeEntera()
+    }
+
+    @Test
+    fun `con un cambio por entregar no hay teclas hasta tocar Listo, en un telefono`() = conCambioPorEntregarNoHayTeclas()
+
+    @Test
+    @Config(qualifiers = "w962dp-h601dp-land-mdpi")
+    fun `con un cambio por entregar no hay teclas hasta tocar Listo, en la tableta`() = conCambioPorEntregarNoHayTeclas()
+
+    /** hz:d5513640:D6 (2): la lista de terminales contesta tarde y «Sin terminal conectada» encogía las teclas a medio teclear. */
+    @Test
+    fun `el aviso de terminal que entra tarde no mueve las teclas mientras se teclea`() {
+        var conectada by mutableStateOf(true)
+        alCobrar(aviso = 0.dp, terminalConectada = { conectada })
+        fun lugares() = listOf("1", "5", "9", "0").map { compose.onNodeWithText(it).getUnclippedBoundsInRoot() }
+        compose.onNodeWithText("5").performClick()
+        val antes = lugares()
+        compose.mainClock.autoAdvance = false
+        conectada = false
+        compose.mainClock.advanceTimeBy(PAUSA_SIN_TECLEAR_MS - 500)
+        assertEquals("las teclas se movieron", antes, lugares())
+        compose.onNodeWithText("0").performClick()
+        compose.mainClock.advanceTimeBy(PAUSA_SIN_TECLEAR_MS - 500)
+        assertEquals("la segunda cifra vuelve a esperar", antes, lugares())
+        compose.mainClock.autoAdvance = true
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.onNodeWithText("Sin terminal conectada").assertIsDisplayed()
+        compose.onNodeWithText("\$0.50").assertIsDisplayed()
+        laUltimaFilaSeVeEntera()
+    }
+
+    /** hz:d5513640:D6 (3): en una tableta de ~1,000 dp con la letra grande, «$1,240.00» se partía junto a «Falta $…». */
+    private fun enLaTabletaConLetraGrandeElImporteCabe(totalCents: Int, importe: String) {
+        alCobrar(1.3f, totalCents = totalCents, aviso = 0.dp, conTerminal = true)
+        compose.onNodeWithText("Todo lo que falta").performClick()
+        compose.onNodeWithTag("CasillaRecibi").performClick()
+        compose.onNodeWithText("1").performClick()
+        compose.onAllNodesWithText(importe, useUnmergedTree = true).fetchSemanticsNodes().also { assertTrue(it.isNotEmpty()) }.forEach { nodo ->
+            val medidas = mutableListOf<TextLayoutResult>()
+            nodo.config[SemanticsActions.GetTextLayoutResult].action!!(medidas)
+            assertEquals("el importe se parte", 1, medidas.single().lineCount)
+        }
+        laUltimaFilaSeVeEntera()
+    }
+
+    @Test
+    @Config(qualifiers = "w1000dp-h600dp-land-mdpi")
+    fun `en una tableta con la letra grande un importe de mil cabe junto a lo que falta`() =
+        enLaTabletaConLetraGrandeElImporteCabe(124_000, "\$1,240.00")
+
+    @Test
+    @Config(qualifiers = "w1000dp-h600dp-land-mdpi")
+    fun `en una tableta con la letra grande un importe de diez mil cabe junto a lo que falta`() =
+        enLaTabletaConLetraGrandeElImporteCabe(1_240_000, "\$12,400.00")
+
     private fun elUltimoMotivoSeAlcanza(ventana: @Composable (onConfirm: (String) -> Unit) -> Unit) {
         var motivo: String? = null
         compose.setContent { AvoqadoTheme { ventana { motivo = it } } }
@@ -292,6 +369,7 @@ class MesasEnPantallaAngostaTest {
         assertEquals("Especial del administrador", motivo)
     }
 
+    /** N86, 23-dic: son seis motivos y el último salía aplastado contra el botón, sin su texto. */
     @Test
     fun `al regalar un producto el ultimo motivo se alcanza`() = elUltimoMotivoSeAlcanza { CortesiaDialog("Arrachera", onDismiss = {}, onConfirm = it) }
 

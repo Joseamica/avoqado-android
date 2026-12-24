@@ -62,6 +62,7 @@ import com.avoqado.pos.articles.data.model.ProductType
 import com.avoqado.pos.articles.presentation.AccionDeArticulos
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
 import com.avoqado.pos.inventory.presentation.BandaDeAvisoDeConteo
+import com.avoqado.pos.inventory.waste.domain.etiquetaDeUnidad
 import com.avoqado.pos.designsystem.components.AvoqadoFullScreenModal
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Success
@@ -126,13 +127,9 @@ fun ProductDetailView(
             } ?: InventoryMethod.QUANTITY
         )
     }
-    var unit by remember {
-        mutableStateOf(
-            product?.unit?.let {
-                try { MeasurementUnit.valueOf(it) } catch (_: Exception) { null }
-            } ?: MeasurementUnit.UNIT
-        )
-    }
+    // hz:8241b8ca:D11: la unidad se queda como llegó; una que la lista no ofrece (BOTTLE, CASE) no se vuelve «Unidad» al guardar.
+    val unidadGuardada = product?.unit?.takeIf { it.isNotBlank() }
+    var unit by remember { mutableStateOf(unidadGuardada ?: MeasurementUnit.UNIT.name) }
     var durationMinutes by remember { mutableStateOf(product?.durationMinutes?.toString() ?: "") }
     var showDeleteDialog by remember { mutableStateOf(false) }
 
@@ -164,7 +161,7 @@ fun ProductDetailView(
                 isActive = isActive,
                 trackInventory = trackInventory,
                 inventoryMethod = if (trackInventory) inventoryMethod.name else null,
-                unit = if (trackInventory) unit.name else null,
+                unit = if (trackInventory) unit else null,
                 durationMinutes = durationMinutes.toIntOrNull(),
                 onResult = handle,
             )
@@ -182,7 +179,7 @@ fun ProductDetailView(
                 isActive = isActive,
                 trackInventory = trackInventory,
                 inventoryMethod = if (trackInventory) inventoryMethod.name else null,
-                unit = if (trackInventory) unit.name else null,
+                unit = if (trackInventory) unit else null,
                 durationMinutes = durationMinutes.toIntOrNull(),
                 abiertaSinConexion = abiertaSinConexion,
                 abiertaCon = product,
@@ -431,9 +428,13 @@ fun ProductDetailView(
                             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
                             DropdownSelector(
                                 label = "Unidad de medida",
-                                options = MeasurementUnit.entries,
+                                options = (MeasurementUnit.entries.map { it.name } + listOfNotNull(unidadGuardada)).distinct(),
                                 selected = unit,
-                                display = { "${it.label} (${it.abbreviation})" },
+                                display = { nombre ->
+                                    MeasurementUnit.entries.firstOrNull { it.name == nombre }
+                                        ?.let { "${it.label} (${it.abbreviation})" }
+                                        ?: etiquetaDeUnidad(nombre)
+                                },
                                 onSelected = { unit = it },
                             )
                         }

@@ -42,6 +42,7 @@ class ArticulosMotivoDelRechazoRepositorioTest {
         "Error al actualizar producto" to { it.updateProduct("producto-1", "{}") },
         "Error al crear categoría" to { it.createCategory("{}") },
         "Error al actualizar categoría" to { it.updateCategory("categoria-1", "{}") },
+        "Error al eliminar categoría" to { it.deleteCategory("categoria-1") },
         "Error al crear grupo de modificadores" to { it.createModifierGroup("{}") },
         "Error al actualizar grupo de modificadores" to { it.updateModifierGroup("grupo-1", "{}") },
         "Error al agregar modificador" to { it.addModifierToGroup("grupo-1", "{}") != null },
@@ -59,6 +60,15 @@ class ArticulosMotivoDelRechazoRepositorioTest {
             assertFalse(respaldo, guardar(repository))
             assertEquals(respaldo, motivo, repository.errorMessage.value)
         }
+    }
+
+    /** hz:d5513640:D1: sin `explain` el SERVIDOR apaga la categoría en silencio (contrato de las apps viejas) y sus productos dejan de venderse. */
+    @Test
+    fun `D1 eliminar una categoria pide el porque`() = runTest {
+        val client = clientQueResponde(400, """{"success":false,"message":"No se puede eliminar «Navidad»: todavía tiene 3 productos (todos pausados)."}""")
+
+        assertFalse(repositorio(client).deleteCategory("categoria-1"))
+        verify { client.newCall(match { it.method == "DELETE" && it.url.queryParameter("explain") == "true" }) }
     }
 
     @Test

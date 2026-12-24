@@ -75,9 +75,11 @@ import com.avoqado.pos.payment.domain.PagoPreparadoDeMesa
 import com.avoqado.pos.payment.domain.PreparacionDeMesa
 import com.avoqado.pos.payment.domain.TenderTypeOption
 import com.avoqado.pos.payment.domain.UltimoPagoDeMesa
+import com.avoqado.pos.payment.presentation.CambioConfirmadoDeMesa
 import com.avoqado.pos.payment.presentation.EditorDeMontoMixto
 import com.avoqado.pos.payment.presentation.HojaDeSaldo
 import com.avoqado.pos.payment.presentation.PagoMixtoVisible
+import com.avoqado.pos.payment.presentation.PaymentFlowViewModel
 import com.avoqado.pos.payment.presentation.PaymentMethodSelectionScreen
 import com.avoqado.pos.payment.presentation.TerminalSelectionScreen
 import java.nio.file.Files
@@ -202,6 +204,30 @@ class PagoMixtoAtajosTest {
         onNodeWithText("$0.04").assertExists()
         onNodeWithText("Tarjeta").performClick()
         runOnIdle { assertEquals(listOf(4), tarjetas) }
+    }
+
+    /** hz:d5513640:D6: sin las teclas en la pantalla, las de la PC seguían escribiendo el monto detrás de «Entrega el cambio». */
+    @Test fun `con un cambio por entregar el teclado de la PC tampoco escribe hasta tocar Listo`() = runComposeUiTest {
+        var cambios by mutableStateOf(listOf(PaymentFlowViewModel.CambioDeMesa("p1", 4_000, 4_000, 5_000)))
+        setContent {
+            CompositionLocalProvider(LocalEsEscritorio provides true) {
+                MaterialTheme {
+                    PaymentMethodSelectionScreen(
+                        paymentContext = PaymentContext(subtotalCents = 100_000),
+                        onMethodSelected = {}, onCancel = {},
+                        pagoMixto = selector(cuenta, null, {}) { _, _ -> },
+                        avisosDeMesa = { cambios.takeIf { it.isNotEmpty() }?.let { CambioConfirmadoDeMesa(it) { cambios = emptyList() } } },
+                        cambioPorEntregar = cambios.isNotEmpty(),
+                    )
+                }
+            }
+        }
+        onNode(isFocused()).performKeyInput { pressKey(Key.Four) }
+        onNodeWithText("$0.04").assertDoesNotExist()
+        runOnIdle { assertTrue(!AtajosDeTeclado.atender(Key.F4) && !AtajosDeTeclado.atender(Key.F5)) }
+        onNodeWithText("Listo").performClick() // el clic se lleva el foco, como el mouse en la PC
+        onNode(isFocused()).performKeyInput { pressKey(Key.Four) }
+        onNodeWithText("$0.04").assertExists()
     }
 
     @Test fun `BORRAR C y el control sólo limpian el importe de Mesas`() = runComposeUiTest {
