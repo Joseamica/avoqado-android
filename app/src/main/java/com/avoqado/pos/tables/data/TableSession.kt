@@ -85,6 +85,11 @@ class TableSession @Inject constructor() {
          * no hubo lectura (o el importe vino de otro lado): el cobro no la manda. Nunca el 1 por default de [version].
          */
         val versionVista: Int? = null,
+        /**
+         * hz:14c40593:D4 (H71): [cobroSinRed] lo prendió una separación de esta cuenta que sigue en la cola, no el piloto: se cobra en la
+         * pantalla de siempre, como la cuenta nueva. Sólo vale junto con [cobroSinRed]; los dos se ponen al tocar «Pagar».
+         */
+        val cobroPorSeparacion: Boolean = false,
     ) {
         /** «Juan» (ficha con nombre), «Barra 7» (ficha sin nombre) o «Mesa 5»: lo que dicen la comanda, los avisos y los impresos. */
         val etiqueta: String get() = etiquetaDeMesa(tableNumber, esFicha, nombreDeCuenta)

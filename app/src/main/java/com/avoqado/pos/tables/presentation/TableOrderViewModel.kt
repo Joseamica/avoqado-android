@@ -4567,6 +4567,8 @@ class TableOrderViewModel @Inject constructor(
         val versionVista = checkDeLaSesion?.version.takeIf { saldoConfirmadoCents == null }
         // hz:14c40593:D4: una cuenta separada sin red también es sólo efectivo y manda cuánto creía este aparato que debía.
         val porLaCola = sinRed != null || session.isProvisional && tieneSeparacion
+        // H71: de dónde salió [sinRed] (se guardó arriba, sin suspensión en medio).
+        val porSeparacion = sinRed != null && saldoSinRedDelServidor?.porSeparacion == true
 
         if (totalCents <= 0) {
             val articulos = (checkDeLaSesion?.items?.sumOf { it.quantity } ?: 0) +
@@ -4598,7 +4600,7 @@ class TableOrderViewModel @Inject constructor(
 
         // D5 · B1/B2b: `cobroSinRed` se prende AQUÍ, antes de abrir el cobro: su efectivo va por la cola de mesas con `orderId`.
         tableSession.start(session.copy(mode = TableSession.Mode.PAYING, totalCents = totalCents, serviceChargeCents = cargoDeLaCuenta,
-            meseroNombre = meseroDeLaCuenta, cobroSinRed = porLaCola, versionVista = versionVista))
+            meseroNombre = meseroDeLaCuenta, cobroSinRed = porLaCola, versionVista = versionVista, cobroPorSeparacion = porSeparacion))
         return true
     }
 

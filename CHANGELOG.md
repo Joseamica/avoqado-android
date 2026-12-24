@@ -3,6 +3,10 @@
 ## [Unreleased]
 
 ### Fixed
+- **Sin internet, cobrar lo que queda de una cuenta separada ya termina en «Pago exitoso» (ANDROID y WINDOWS, hz:14c40593:D4).** La original se
+  quedaba en «Cobro guardado sin conexión» con un círculo, sin ticket y con su importe en el plano, hasta que volvía la red. Ahora termina
+  como la cuenta nueva: dice el cambio, imprime el ticket de lo que quedó y suelta la mesa si nadie más debe. Es un solo pago, como antes.
+  iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Desde el plano ya se sabe qué cuenta de la mesa se cancela, se regala, se mueve o se asigna (ANDROID y WINDOWS, hz:14c40593:D4).** Con dos cuentas
   abiertas, esas acciones usan una sola y no lo decían. Ahora dicen «Sólo se cancela la cuenta 1 de 2 ($118.80). Las demás siguen abiertas.», y
   la hoja de la mesa, «Cuenta 1 de 2». Además, al cancelar desde la hoja ya se ve «Cuenta cancelada». iOS: ficha en

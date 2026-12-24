@@ -5464,8 +5464,10 @@ class PaymentFlowViewModel @Inject constructor(
         if (habilitarPagoMixtoDeMesa && !cuentaDeTarjetas && esPagoCompleto() &&
             !esCobroDeVales() && cart.items.none { it.type is CartItemType.CreditPack || it.areaTicketLineId != null }
         ) {
+            // hz:14c40593:D4 (H71): con una separación suya en la cola, la original se cobra como la cuenta nueva: «Pago exitoso», ticket y mesa
+            // libre. En tres columnas, el SERVIDOR no puede confirmar nada hasta que suba y la cajera se quedaba viendo un círculo.
             val mesa = mesaDelCobro?.takeUnless { it.isProvisional ||
-                it.cobroSinRed && (!prepararMediosDeMesa || !sinConexionDePagoMixto()) }
+                it.cobroSinRed && (it.cobroPorSeparacion || !prepararMediosDeMesa || !sinConexionDePagoMixto()) }
             val venue = secureStorage.venueId?.takeIf { it.isNotBlank() }
             if (mesa != null && venue != null) aperturaMixta = AperturaMixta(venue, mesa.orderId, continuacionDePagoMixto)
         }

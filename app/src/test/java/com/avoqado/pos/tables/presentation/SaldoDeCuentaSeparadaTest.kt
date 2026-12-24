@@ -28,6 +28,8 @@ import com.avoqado.pos.tables.data.SimpleSuccessResponse
 import com.avoqado.pos.tables.data.TableOrder
 import com.avoqado.pos.tables.data.TableOrderItem
 import com.avoqado.pos.tables.data.TableSession
+import com.avoqado.pos.tables.data.TablesCapabilities
+import com.avoqado.pos.tables.data.TablesResponse
 import com.avoqado.pos.tables.domain.soloLaCuenta
 import io.mockk.coEvery
 import io.mockk.every
@@ -151,6 +153,49 @@ class SaldoDeCuentaSeparadaTest : ConTabletaDePrueba() {
         val otraVez = tablet.pantalla()
         otraVez.loadCheck()
         dice(otraVez, "Ya pagada")
+    }
+
+    // H71: la original abre el cobro de la cuenta nueva («Pago exitoso» y la mesa se suelta), también para lo que falte tras un abono.
+    @Test fun `la original se cobra en la misma pantalla que la nueva mientras su separación no sube`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        fun abre() = tablet.sesion.current()!!.let { listOf(it.totalCents, it.cobroSinRed, it.cobroPorSeparacion) }
+        separada(pantalla, "i3")
+        abonar(pantalla, 5840)
+        assertTrue(pantalla.blockedNotice.value, abreElCobro(pantalla))
+        assertEquals(listOf(10000, true, true), abre())
+        pantalla.cerrarCobroDeMesa()
+        esperarHasta("cerrar el cobro") { !pantalla.isLoadingCheck.value }
+
+        tablet.cuentas["o1"] = mesa4(TACOS, REFRESCO, total = 158.4, version = 4).copy(paymentStatus = "PARTIAL", preBillBalance = PreBillBalance(15840, 5840, 10000))
+        tablet.plano = planoConMesa4(OpenCheckSummary("o1", total = 158.4, saldo = SaldoDeLaCuenta(158.4, 58.4, 100.0)), OpenCheckSummary("o2", total = 89.1))
+        sube(pantalla, "SPLIT_ORDER ACKED", "PAY_CASH ACKED") { tipo, payload -> if (tipo == "SPLIT_ORDER") separacionSubida(payload) else SyncAck("", "ACKED") }
+        assertTrue(pantalla.blockedNotice.value, abreElCobro(pantalla))
+        assertEquals("ya subió: la pantalla de siempre", listOf(10000, false, false), abre())
+    }
+
+    /** Lo que hace la app al decir «Pago exitoso»: libera la mesa y, sin red, suelta en el plano sólo la cuenta que se pagó. */
+    private suspend fun soltar(orden: String) {
+        tablet.repo.clearTable(SUCURSAL, "m4", orden).getOrThrow()
+        assertTrue(tablet.repo.soltarTrasCobroSinRed(SUCURSAL, "m4", orden, setOf(orden)) { true })
+    }
+
+    @Test fun `la original pagada sin internet deja en la mesa a la que todavía debe`() = runTest {
+        coEvery { tablet.api.clearTable(SUCURSAL, "m4") } answers { tablet.enLinea { SimpleSuccessResponse(true) } }
+        coEvery { tablet.api.getTables(SUCURSAL) } answers {
+            tablet.enLinea { TablesResponse(data = tablet.plano, capabilities = TablesCapabilities(openTableNewVisit = true)) }
+        }
+        val pantalla = mesa4EnPantalla()
+        val k = separada(pantalla, "i3")
+        assertEquals(15840, cobrar(pantalla))
+        soltar("o1")
+        assertEquals(listOf(k), cuentas().map { it.id })
+        assertTrue("la otra todavía debe", tablet.repo.tables.value.single { it.id == "m4" }.isOccupied)
+
+        ver(pantalla, k)
+        assertEquals(8910, cobrar(pantalla))
+        soltar(k)
+        assertTrue("ya nadie debe", tablet.repo.tables.value.single { it.id == "m4" }.isAvailable)
+        assertEquals(listOf("SPLIT_ORDER", "PAY_CASH", "CLEAR_TABLE", "PAY_CASH", "CLEAR_TABLE").map { "$it PENDING" }, tablet.enLaCola())
     }
 
     @Test fun `una mesa abierta sin internet se separa y cada cuenta se cobra por lo suyo`() = runTest {
