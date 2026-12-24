@@ -131,8 +131,8 @@ class CalendarViewModel @Inject constructor(
     }
 
     /**
-     * @param background la recarga corre SOLA (el tick de 30 s, el ON_RESUME al
-     * volver a la pestaña). El botón de recargar de la barra la deja en `false`:
+     * @param background la recarga corre SOLA ([mantenerAlDia]: al volver a la
+     * pestaña, al volver la red y cada 30 s). El botón de recargar de la barra la deja en `false`:
      * ése sí es un toque, y su "no" tiene que verse.
      */
     fun refresh(showLoading: Boolean = true, background: Boolean = false) =
