@@ -398,7 +398,7 @@ fun CheckoutScreen(
     val aparatoId by filtroDelAparato.terminalId.collectAsState()
     var verTodo by remember { mutableStateOf(false) }
     LaunchedEffect(aparatoId) { verTodo = false }
-    val productosDelCatalogo by cartViewModel.products.collectAsState()
+    val productosDelCatalogo by cartViewModel.enVenta.collectAsState()
     val categoriasConProductos = remember(productosDelCatalogo) {
         productosDelCatalogo.mapNotNullTo(HashSet()) { it.categoryId ?: it.category?.id }
     }
@@ -2175,7 +2175,8 @@ fun CheckoutScreen(
 
     barcodeError?.let { message ->
         AvoqadoDialog(
-            title = "No se pudo agregar el vale",
+            // Sale con un vale, con la etiqueta de la báscula y con lo de una categoría desactivada (hz:d5513640:D1).
+            title = "No se pudo agregar",
             description = message,
             onDismiss = { barcodeError = null },
             actionButton = {
