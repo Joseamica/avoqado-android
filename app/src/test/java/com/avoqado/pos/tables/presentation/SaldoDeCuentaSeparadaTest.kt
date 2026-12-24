@@ -12,9 +12,11 @@ import com.avoqado.pos.payment.data.EfectivoDelPedido
 import com.avoqado.pos.payment.data.model.ColaDelCobro
 import com.avoqado.pos.payment.presentation.PaymentCompletion
 import com.avoqado.pos.sync.presentation.QuarantineViewModel
+import com.avoqado.pos.tables.data.ApiFuenteDeVersiones
 import com.avoqado.pos.tables.data.Aplicado
 import com.avoqado.pos.tables.data.CuentaDeOrigen
 import com.avoqado.pos.tables.data.CuentaSeparada
+import com.avoqado.pos.tables.data.FloorPlanRepository
 import com.avoqado.pos.tables.data.OpenCheckSummary
 import com.avoqado.pos.tables.data.OrderDetail
 import com.avoqado.pos.tables.data.OrderDetailItem
@@ -27,6 +29,7 @@ import com.avoqado.pos.tables.data.TableOrder
 import com.avoqado.pos.tables.data.TableOrderItem
 import com.avoqado.pos.tables.data.TableSession
 import com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR
+import com.avoqado.pos.tables.domain.soloLaCuenta
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -35,6 +38,7 @@ import java.net.SocketTimeoutException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -842,7 +846,7 @@ class SaldoDeCuentaSeparadaTest : ConTabletaDePrueba() {
         assertEquals("o2", tablet.payload("CANCEL_ORDER").getValue("orderId").jsonPrimitive.content)
     }
 
-    @Test fun `desde el plano y tras reiniciar la app, también`() = runTest {
+    @Test fun `tras reiniciar la app, también`() = runTest {
         leidaConSuFolio({ it }, cobradaAqui = true)
         tablet.encender()
         tablet.repo.hydrate(SUCURSAL)
@@ -925,6 +929,30 @@ class SaldoDeCuentaSeparadaTest : ConTabletaDePrueba() {
             coEvery { it.cobrosDelPedido(any(), any()) } returns emptyList()
         }
         cancelarDice(mesa4EnPantalla(sinRed = false), yaTienePagos)
+    }
+
+    // H59: el mismo motivo desde la hoja de la mesa y en «Cancelar» varias, también con la app recién abierta.
+    @Test fun `desde el plano no se cancela la que tiene efectivo por subir, y las demás sí`() = runTest {
+        leidaConSuFolio({ it }, cobradaAqui = true)
+        tablet.encender()
+        tablet.repo.hydrate(SUCURSAL)
+        val plano = TablesViewModel(tablet.repo, mockk(relaxed = true), tablet.sesion, mockk(relaxed = true), tablet.storage, tablet.cola,
+            mockk(relaxed = true), FloorPlanRepository(mockk(relaxed = true), mockk(relaxed = true)), mockk(relaxed = true),
+            mockk<ApiFuenteDeVersiones>(relaxed = true), mockk(relaxed = true), draftStore = tablet.borradores)
+        try {
+            fun hoja(id: String) = tablet.repo.tables.value.single().let { m -> m.soloLaCuenta(m.openOrders.single { it.id == id }) }
+            plano.anularCuenta(hoja("o2"), "Error")
+            esperarHasta("contestar en la hoja") { plano.actionState.value.let { it != TableActionState.Idle && it != TableActionState.Working } }
+            assertEquals(TableActionState.Error(yaTienePagos), plano.actionState.value)
+            var enCola = 0
+            var lote: Triple<Int, Int, String?>? = null
+            plano.bulkAnular(listOf(hoja("o2"), hoja("o1")), "Error", alEncolar = { enCola = it }) { ok, fail, motivo -> lote = Triple(ok, fail, motivo) }
+            esperarHasta("terminar con las dos") { lote != null }
+            assertEquals(Triple(0, 1, "Mesa 4 - 2: $yaTienePagos"), lote)
+            assertEquals("la otra espera a que suba su separación", 1, enCola)
+        } finally { plano.viewModelScope.cancel() }
+        assertEquals(listOf("SPLIT_ORDER PENDING", "PAY_CASH PENDING", "CANCEL_ORDER PENDING"), tablet.enLaCola())
+        assertEquals("o1", tablet.payload("CANCEL_ORDER").getValue("orderId").jsonPrimitive.content)
     }
 
     @Test fun `sólo el efectivo que va a subir lo pone en gris`() {

@@ -132,7 +132,7 @@ class TableServiceRepository @Inject constructor(
      * ([OrderDetail.otrasLlaves], lo mismo que pregunta «Pagar»): la nueva, vista con su folio antes de que suba su separación, tiene su
      * efectivo con la llave con que nació aquí. Lee disco.
      */
-    private suspend fun llavesEnLaCola(venueId: String, orderId: String): Set<String> =
+    internal suspend fun llavesEnLaCola(venueId: String, orderId: String): Set<String> =
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             draftStore.loadResolved(venueId, orderId).second.cachedCheck?.otrasLlaves.orEmpty().toSet() + orderId
         }

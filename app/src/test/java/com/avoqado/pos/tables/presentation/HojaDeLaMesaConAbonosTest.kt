@@ -154,4 +154,19 @@ class HojaDeLaMesaConAbonosTest {
         assertEquals(TableActionState.Success("Cuenta cancelada — Mesa 4 - 2"), cancelar(listOf(cuenta, segunda), segunda))
         assertEquals(TableActionState.Success("Cuenta cancelada — Mesa 4 liberada"), cancelar(listOf(cuenta), cuenta))
     }
+
+    // H59: con la respuesta del pago perdida, el efectivo espera en la cola de cobros y con red la cancelación saldría antes que él.
+    @Test fun `desde el plano, con efectivo en la cola de cobros la cuenta no se cancela y se dice por que`() = runTest {
+        coEvery { repository.cancelOrder(any(), any(), any(), any()) } returns Result.success(Aplicado.AHORA)
+        val subject = vm()
+        coEvery { cola.efectivoDelPedido("o1") } returns EfectivoDelPedido.EN_COLA
+        var lote: Triple<Int, Int, String?>? = null
+        try {
+            subject.anularCuenta(mesa, "Error"); advanceUntilIdle()
+            assertEquals(TableActionState.Error(CUENTA_CON_PAGOS_SIN_CANCELAR), subject.actionState.value)
+            subject.bulkAnular(listOf(mesa), "Error") { ok, fail, motivo -> lote = Triple(ok, fail, motivo) }; advanceUntilIdle()
+        } finally { subject.viewModelScope.cancel() }
+        assertEquals(Triple(0, 1, "Mesa 4: $CUENTA_CON_PAGOS_SIN_CANCELAR"), lote)
+        coVerify(exactly = 0) { repository.cancelOrder(any(), any(), any(), any()) }
+    }
 }
