@@ -751,6 +751,7 @@ private fun CurrentDrawerContent(
     onCloseDrawer: () -> Unit,
 ) {
     val session by viewModel.currentSession.collectAsState()
+    val cajaLeida by viewModel.cajaLeida.collectAsState()
     val events by viewModel.events.collectAsState()
     val expectedCents by viewModel.expectedAmountCents.collectAsState()
     val isPrintingCorte by viewModel.isPrintingCorte.collectAsState()
@@ -836,7 +837,15 @@ private fun CurrentDrawerContent(
         AvisoDeCajaSinConexion()
     }
 
-    if (session == null) {
+    if (session == null && !cajaLeida) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(
+                text = "Cargando la caja…",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    } else if (session == null) {
         // Empty state
         // M2: con el aparato en «Ninguna» no se ofrece «Abrir caja» (abriría la principal en el servidor y aquí no se vería).
         EmptyDrawerState(onOpenDrawer = onOpenDrawer.takeUnless { viewModel.aparatoEnNinguna }, abriendo = abriendoCaja)
@@ -962,254 +971,259 @@ private fun OpenDrawerContent(
     onReimprimirRetiro: (CashDrawerEventEntity) -> Unit = {},
     reimprimiendoRetiro: Boolean = false,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(AvoqadoTheme.spacing.lg),
+    // En orden del más nuevo al más viejo, sin la apertura.
+    // Conteo ciego: sin las ventas en efectivo (cada una con su monto es el esperado en partes).
+    val displayEvents = remember(events, showExpected) {
+        com.avoqado.pos.cashdrawer.data.CorteTicketBuilder
+            .movimientosALaVista(events, puedeVerEsperado = showExpected)
+            .filter { it.type != CashDrawerEventType.OPEN.name }
+            .reversed()
+    }
+
+    // hz:14c40593:D16: sólo existen las filas que caben. Con todas en una columna, miles de ventas congelaban la tableta.
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(AvoqadoTheme.spacing.lg),
     ) {
-        // Expected amount header — sólo para quien tiene el permiso de back-office de turnos.
-        // Conteo CIEGO (P1 Codex 27-ago): un cajero que ve el esperado todo el día no cuenta a ciegas.
-        // Apagado se VE y se EXPLICA, nunca desaparece en silencio.
-        if (showExpected) {
-            Text(
-                text = "Efectivo esperado",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                text = formatCurrency(expectedCents),
-                style = MaterialTheme.typography.displayMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-        } else {
-            Text(
-                text = "Caja abierta",
-                style = MaterialTheme.typography.displayMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                text = "Conteo ciego: el efectivo esperado se revela al cerrar la caja.",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-
-        Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
-
-        // Opened info
-        val openedDisplay = remember(session.openedAt) {
-            com.avoqado.pos.core.util.VenueDateTimeFormatter.SPANISH_MX
-                .let { locale ->
-                    java.time.Instant.ofEpochMilli(session.openedAt)
-                        .let { com.avoqado.pos.core.util.VenueTimeZone.at(it) }
-                        .format(java.time.format.DateTimeFormatter.ofPattern("dd MMM, HH:mm", locale))
+        item {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // Expected amount header — sólo para quien tiene el permiso de back-office de turnos.
+                // Conteo CIEGO (P1 Codex 27-ago): un cajero que ve el esperado todo el día no cuenta a ciegas.
+                // Apagado se VE y se EXPLICA, nunca desaparece en silencio.
+                if (showExpected) {
+                    Text(
+                        text = "Efectivo esperado",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = formatCurrency(expectedCents),
+                        style = MaterialTheme.typography.displayMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                } else {
+                    Text(
+                        text = "Caja abierta",
+                        style = MaterialTheme.typography.displayMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = "Conteo ciego: el efectivo esperado se revela al cerrar la caja.",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
-        }
-        Text(
-            text = lineaDeApertura(openedDisplay, session.openedByName, session.deviceName),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
 
-        Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
+                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
 
-        // Summary cards row
-        FilaDeCuatro { _ ->
-            SummaryCard(
-                label = "Monto inicial",
-                amountCents = session.startingAmountCents,
-                modifier = Modifier.weight(1f),
-            )
-            // Conteo ciego: con las ventas a la vista se reconstruye el esperado (fondo + ventas + ingresos − egresos).
-            if (showExpected) {
-                SummaryCard(
-                    label = "Ventas",
-                    amountCents = cashSalesCents,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            SummaryCard(
-                label = "Entradas",
-                amountCents = payInsCents,
-                modifier = Modifier.weight(1f),
-            )
-            SummaryCard(
-                label = "Retiros",
-                amountCents = payOutsCents,
-                modifier = Modifier.weight(1f),
-            )
-        }
-
-        if (showExpected && redondeoCents != null) {
-            Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
-            Text(
-                text = "Redondeo de efectivo ${com.avoqado.pos.payment.domain.importeDeRedondeo(redondeoCents)}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-
-        Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
-
-        // Action buttons
-        FilaDeCuatro { enDosFilas ->
-            val rellenoDeBoton = PaddingValues(horizontal = AvoqadoTheme.spacing.md)
-            Button(
-                onClick = onPayIn,
-                shape = RoundedCornerShape(50),
-                contentPadding = rellenoDeBoton,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                ),
-                modifier = Modifier
-                    .weight(1f)
-                    .height(44.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Add,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.xxs))
+                // Opened info
+                val openedDisplay = remember(session.openedAt) {
+                    com.avoqado.pos.core.util.VenueDateTimeFormatter.SPANISH_MX
+                        .let { locale ->
+                            java.time.Instant.ofEpochMilli(session.openedAt)
+                                .let { com.avoqado.pos.core.util.VenueTimeZone.at(it) }
+                                .format(java.time.format.DateTimeFormatter.ofPattern("dd MMM, HH:mm", locale))
+                        }
+                }
                 Text(
-                    text = "Entrada",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-
-            Button(
-                onClick = onPayOut,
-                shape = RoundedCornerShape(50),
-                contentPadding = rellenoDeBoton,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                ),
-                modifier = Modifier
-                    .weight(1f)
-                    .height(44.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Remove,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.xxs))
-                Text(
-                    text = "Retiro",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-
-            // Corte PARCIAL: revisar el turno a media jornada sin cerrar la caja.
-            // Antes la única forma de ver un corte era CERRANDO, o sea que para
-            // saber cómo iba el turno había que terminarlo.
-            Button(
-                onClick = onPrintPartial,
-                enabled = !isPrintingCorte,
-                shape = RoundedCornerShape(50),
-                contentPadding = rellenoDeBoton,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                ),
-                modifier = Modifier
-                    .weight(if (enDosFilas) 1f else 1.4f)
-                    .height(44.dp),
-            ) {
-                Text(
-                    text = if (isPrintingCorte) "Imprimiendo…" else "Corte parcial",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-
-            Button(
-                onClick = onCloseDrawer,
-                shape = RoundedCornerShape(50),
-                contentPadding = rellenoDeBoton,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = Error.copy(alpha = 0.1f),
-                    contentColor = Error,
-                ),
-                modifier = Modifier
-                    .weight(1f)
-                    .height(44.dp),
-            ) {
-                Text(
-                    text = "Cerrar caja",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
-
-        // Events list
-        if (events.isNotEmpty()) {
-            Text(
-                text = "Movimientos",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
-
-            // Show events in reverse chronological order (excluding OPEN).
-            // Conteo ciego: sin las ventas en efectivo (cada una con su monto es el esperado en partes).
-            val displayEvents = com.avoqado.pos.cashdrawer.data.CorteTicketBuilder
-                .movimientosALaVista(events, puedeVerEsperado = showExpected)
-                .filter { it.type != CashDrawerEventType.OPEN.name }
-                .reversed()
-
-            if (!showExpected) {
-                Text(
-                    text = "Las ventas en efectivo se revelan al cerrar la caja.",
+                    text = lineaDeApertura(openedDisplay, session.openedByName, session.deviceName),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-            }
 
-            if (displayEvents.isEmpty()) {
-                // Sin esto quedaba el título "Movimientos" flotando sobre un hueco
-                // enorme, que se lee como si la pantalla estuviera a medio cargar.
-                Text(
-                    text = if (showExpected) {
-                        "Todavía no hay movimientos. Los cobros en efectivo, " +
-                            "entradas y retiros aparecerán aquí."
-                    } else {
-                        "Todavía no hay entradas ni retiros. Aparecerán aquí."
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = AvoqadoTheme.spacing.md),
-                )
-            }
+                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
 
-            displayEvents.forEach { event ->
-                EventRow(
-                    event = event,
-                    // Sólo los retiros llevan papel (para las firmas): se reimprime el mismo, sin registrar nada.
-                    onReimprimir = if (event.type == CashDrawerEventType.PAY_OUT.name) { { onReimprimirRetiro(event) } } else null,
-                    reimprimiendo = reimprimiendoRetiro,
-                )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                // Summary cards row
+                FilaDeCuatro { _ ->
+                    SummaryCard(
+                        label = "Monto inicial",
+                        amountCents = session.startingAmountCents,
+                        modifier = Modifier.weight(1f),
+                    )
+                    // Conteo ciego: con las ventas a la vista se reconstruye el esperado (fondo + ventas + ingresos − egresos).
+                    if (showExpected) {
+                        SummaryCard(
+                            label = "Ventas",
+                            amountCents = cashSalesCents,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    SummaryCard(
+                        label = "Entradas",
+                        amountCents = payInsCents,
+                        modifier = Modifier.weight(1f),
+                    )
+                    SummaryCard(
+                        label = "Retiros",
+                        amountCents = payOutsCents,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+
+                if (showExpected && redondeoCents != null) {
+                    Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+                    Text(
+                        text = "Redondeo de efectivo ${com.avoqado.pos.payment.domain.importeDeRedondeo(redondeoCents)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
+
+                // Action buttons
+                FilaDeCuatro { enDosFilas ->
+                    val rellenoDeBoton = PaddingValues(horizontal = AvoqadoTheme.spacing.md)
+                    Button(
+                        onClick = onPayIn,
+                        shape = RoundedCornerShape(50),
+                        contentPadding = rellenoDeBoton,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.xxs))
+                        Text(
+                            text = "Entrada",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+
+                    Button(
+                        onClick = onPayOut,
+                        shape = RoundedCornerShape(50),
+                        contentPadding = rellenoDeBoton,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Remove,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.xxs))
+                        Text(
+                            text = "Retiro",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+
+                    // Corte PARCIAL: revisar el turno a media jornada sin cerrar la caja.
+                    // Antes la única forma de ver un corte era CERRANDO, o sea que para
+                    // saber cómo iba el turno había que terminarlo.
+                    Button(
+                        onClick = onPrintPartial,
+                        enabled = !isPrintingCorte,
+                        shape = RoundedCornerShape(50),
+                        contentPadding = rellenoDeBoton,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                        ),
+                        modifier = Modifier
+                            .weight(if (enDosFilas) 1f else 1.4f)
+                            .height(44.dp),
+                    ) {
+                        Text(
+                            text = if (isPrintingCorte) "Imprimiendo…" else "Corte parcial",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+
+                    Button(
+                        onClick = onCloseDrawer,
+                        shape = RoundedCornerShape(50),
+                        contentPadding = rellenoDeBoton,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Error.copy(alpha = 0.1f),
+                            contentColor = Error,
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp),
+                    ) {
+                        Text(
+                            text = "Cerrar caja",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
+
+                // Events list
+                if (events.isNotEmpty()) {
+                    Text(
+                        text = "Movimientos",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+
+                    if (!showExpected) {
+                        Text(
+                            text = "Las ventas en efectivo se revelan al cerrar la caja.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+
+                    if (displayEvents.isEmpty()) {
+                        // Sin esto quedaba el título "Movimientos" flotando sobre un hueco
+                        // enorme, que se lee como si la pantalla estuviera a medio cargar.
+                        Text(
+                            text = if (showExpected) {
+                                "Todavía no hay movimientos. Los cobros en efectivo, " +
+                                    "entradas y retiros aparecerán aquí."
+                            } else {
+                                "Todavía no hay entradas ni retiros. Aparecerán aquí."
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = AvoqadoTheme.spacing.md),
+                        )
+                    }
+                }
             }
+        }
+
+        items(displayEvents, key = { it.id }) { event ->
+            EventRow(
+                event = event,
+                // Sólo los retiros llevan papel (para las firmas): se reimprime el mismo, sin registrar nada.
+                onReimprimir = if (event.type == CashDrawerEventType.PAY_OUT.name) { { onReimprimirRetiro(event) } } else null,
+                reimprimiendo = reimprimiendoRetiro,
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         }
     }
 }
