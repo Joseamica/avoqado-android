@@ -2398,10 +2398,13 @@ class CartViewModel @Inject constructor(
         clientaDeLaClase = clienta.id
     }
 
-    /** Se fue la clase y no quedó nada: su clienta se va con ella, o la siguiente venta nacería a su nombre sin que nadie la eligiera. */
+    /**
+     * Se fue la clase: su clienta se va con ella, aunque quede otra cosa en el carrito (Opus r1 #1). Si no, lo de otra persona se
+     * cobraría a su nombre, o la siguiente venta nacería suya, sin que nadie la eligiera.
+     */
     private fun soltarClientaDeLaClase() {
         val ella = clientaDeLaClase ?: return
-        if (_selectedCustomer.value?.id == ella && _cartState.value.isEmpty && !hayVentaAMedias()) setSelectedCustomer(null)
+        if (_selectedCustomer.value?.id == ella && _cartState.value.reservationId == null && !hayVentaAMedias()) setSelectedCustomer(null)
     }
 
     /** D13: «Ya no la cobro aquí» (recepción ya la cobró o la canceló): sale de pendientes; la reserva no se toca. */
@@ -2672,6 +2675,7 @@ class CartViewModel @Inject constructor(
     fun quitarPromocion(instanceId: String) {
         if (cobroLoImpide()) return
         quitarLineasDePromocion(instanceId)
+        soltarClientaDeLaClase() // el combo pudo traer su clase
         // D2: sin el combo, el descuento del cliente que bloqueaba vuelve a ponerse solo (si no se quitó). Sólo aquí, en lo que
         // quita el cajero: el cobro por producto quita renglones pagados con [removeItem] y su orden ya decidió su descuento.
         ponerDescuentoDelClienteSiToca()
@@ -4782,6 +4786,7 @@ class CartViewModel @Inject constructor(
         // su PIN (son «del cliente anterior» para él). El referido ya se limpió arriba y lo restaurado no trae premio. Después se
         // revisa con ESTA sesión: lo que quedó sin poner se pone si ahora se puede; lo puesto sin permiso ni PIN lo frena el cobro.
         _eventosDelAviso.update { it.copy(sinRedAlPedir = false) }
+        clientaDeLaClase = null // la de la venta guardada no la puso la clase que había aquí
         _selectedCustomer.value = savedCart.attachedCustomerId?.trim()?.takeIf { it.isNotEmpty() }?.let {
             SelectedCustomer(it, savedCart.attachedCustomerName?.trim()?.takeIf { n -> n.isNotEmpty() } ?: "Cliente", savedCart.attachedCustomerDescuento)
         }
