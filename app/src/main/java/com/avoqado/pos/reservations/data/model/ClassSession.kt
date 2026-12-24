@@ -78,6 +78,9 @@ data class ClassSessionAttendee(
 ) {
     val displayName: String get() = nombreDeQuienReserva(customer, guestName) ?: "Invitado"
     val displayContact: String? get() = customer?.phone ?: guestPhone ?: guestEmail
+
+    /** Lo que va bajo su nombre en la lista: «Invitado» sólo si no está ligada a un cliente (hz:d4b40380:D8). */
+    val renglonDeContacto: String? get() = displayContact ?: "Invitado".takeIf { customer == null }
 }
 
 @Serializable

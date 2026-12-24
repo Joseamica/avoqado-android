@@ -142,9 +142,12 @@ class ApartadosDelEfectivoRoomTest {
         dao.insert(heredada("sin-captura"))
         apartar("por-revisar"); caja.olvidarReservaEnMemoria("por-revisar")
         dao.retenerPagoQ15(VENUE, "por-revisar", "RESULTADO_NO_COMPROBADO", 1L)
-        apartar("otro-negocio", venue = "OTRO-VENUE"); caja.olvidarReservaEnMemoria("otro-negocio")
+        // hz:77a30fe8:D8: también lo de otra sucursal: si la suspendieron, ya no se puede entrar en ella para que suba.
+        apartar("otra-sucursal", venue = "OTRO-VENUE", enLaCaja = "caja-otra"); caja.olvidarReservaEnMemoria("otra-sucursal")
+        apartar("otra-sucursal-viva", venue = "OTRO-VENUE")
+        val deOtra = assertNotNull(dao.findForVenue("OTRO-VENUE", "otra-sucursal"))
 
-        assertEquals(1, caja.darPorCobradasLasAbandonadas())
+        assertEquals(2, caja.darPorCobradasLasAbandonadas())
 
         val subida = assertNotNull(dao.findForVenue(VENUE, "abandonada"))
         assertEquals("PENDING", subida.syncStatus, "se da por cobrada con su MISMA llave")
@@ -152,7 +155,8 @@ class ApartadosDelEfectivoRoomTest {
         for (sigue in listOf("flujo-vivo", "transferencia", "del-catalogo", "sin-captura", "por-revisar")) {
             assertEquals("EN_VUELO", estado(sigue), "$sigue no se toca")
         }
-        assertEquals("EN_VUELO", dao.findForVenue("OTRO-VENUE", "otro-negocio")?.syncStatus)
+        assertEquals(deOtra.copy(syncStatus = "PENDING"), dao.findForVenue("OTRO-VENUE", "otra-sucursal"), "misma llave, sucursal y caja")
+        assertEquals("EN_VUELO", dao.findForVenue("OTRO-VENUE", "otra-sucursal-viva")?.syncStatus, "su petición sigue viva")
         assertTrue(caja.cobrosSinConfirmar().none { it.id == "flujo-vivo" }, "el flujo vivo no es «sin confirmar»")
     }
 

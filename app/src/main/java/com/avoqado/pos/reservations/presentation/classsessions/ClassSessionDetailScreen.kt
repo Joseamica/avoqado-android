@@ -303,7 +303,9 @@ private fun AttendeesTab(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(attendee.displayName, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
-                    Text(attendee.displayContact ?: "Invitado", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    attendee.renglonDeContacto?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
                 if (!cancelled) {
                     Icon(

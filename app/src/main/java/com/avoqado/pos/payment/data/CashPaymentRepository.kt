@@ -375,16 +375,17 @@ class CashPaymentRepository @Inject constructor(
     }
 
     /**
-     * 🔴 D2 v7, punto 3 — «se da por cobrado», como Toast. Al arrancar y en cada vuelta de la cola: todo apartado `EN_VUELO` del
-     * local actual que ya no es de un flujo vivo, con su captura completa, sin marca Q15 y de efectivo PURO pasa a `PENDING` con
-     * su MISMA llave (lo mismo que «sí se cobró»); si el servidor ya lo tenía, deduplica. Sólo si su captura trae
+     * 🔴 D2 v7, punto 3 — «se da por cobrado», como Toast. Al arrancar y en cada vuelta de la cola: todo apartado `EN_VUELO`, de
+     * CUALQUIER sucursal (hz:77a30fe8:D8: a una suspendida ya no se entra), que ya no es de un flujo vivo, con su captura completa,
+     * sin marca Q15 y de efectivo PURO pasa a `PENDING` con su MISMA llave (lo mismo que «sí se cobró»); si el servidor ya lo tenía,
+     * deduplica. Sólo si su captura trae
      * `daPorCobradaAlAbandonar == true` (la apartó esta app): las «sin confirmar» que dejó la app de antes al soltar un rechazo, «Ya
      * pagó de otra forma» (método manual o tipo del catálogo) y las filas heredadas sin captura se quedan como hoy. Devuelve cuántas pasó.
      */
     suspend fun darPorCobradasLasAbandonadas(): Int {
-        val venueId = secureStorage.venueId?.takeIf { it.isNotBlank() } ?: return 0
-        return pendingPaymentDao.enVueloDelVenue(venueId).count { fila ->
-            fila.id !in reservasDeEsteProceso && seDaPorCobrada(fila, venueId) &&
+        if (secureStorage.venueId.isNullOrBlank()) return 0
+        return pendingPaymentDao.enVueloDeTodas().count { fila ->
+            fila.id !in reservasDeEsteProceso && seDaPorCobrada(fila, fila.venueId) &&
                 // Rediseño r9: pasar a la cola y anotar su venta en el cajón son UNA escritura ([SalidaDelApartado]).
                 pasarALaCola(fila.id, conDosXx = false, delFlujo = false)
         }
