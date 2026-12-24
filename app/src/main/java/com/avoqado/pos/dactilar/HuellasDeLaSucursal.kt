@@ -24,6 +24,8 @@ data class HuellaDeLaSucursal(
     val revision: String,
     val formato: String,
     val plantillas: List<String>,
+    /** [rol] como lo llama el negocio (hz:2d212ea6:D3). Un SERVIDOR viejo o la lista ya guardada no lo traen. */
+    val rolNombre: String? = null,
 ) {
     /** Ni las plantillas ni el nombre salen por un log o un mensaje de prueba: sólo con qué se reconoce y cuántas son. */
     override fun toString() = "HuellaDeLaSucursal(staffVenueId=$staffVenueId, revision=$revision, formato=$formato, plantillas=${plantillas.size})"

@@ -5,10 +5,28 @@
 ### Fixed
 - **Reembolso por importe: «1,500» ya son mil quinientos pesos (ANDROID y WINDOWS, hz:bbceb700:D14).** Con la coma de miles se leía $1.50: el botón lo
   decía, pero quien tocaba sin leerlo devolvía de menos. «12,50» sigue siendo $12.50. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Ventas: el producto que la app de reparto retiró y el que se regaló ya se distinguen (ANDROID y WINDOWS, hz:14c40593:D19, D21).** Lo retirado de
+  un pedido de app sale tachado con «Retirado por la app», también en el ticket reimpreso. Lo regalado en Mostrador, en la terminal o dentro de un
+  combo dice «Cortesía», como lo de Mesas; una venta en $0 por puntos o por un descuento del 100 % ya no lo dice. Los importes no cambian. Necesita
+  el SERVIDOR nuevo; con uno viejo se ve como antes. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Ventas: el detalle de una venta enseña su descuento y su cargo por servicio (ANDROID y WINDOWS, hz:14c40593:D15).** Decía «Subtotal» y
+  «Total» con lo cobrado, y los productos no sumaban. Ahora salen «Subtotal», cada descuento con su nombre, «Cargo por servicio», «IVA agregado» y
+  «Propina», como en el ticket. Una parte de una cuenta, una devolución o un desglose que no sume el «Total» se ven como antes. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
+- **Más › Caja ya no se congela con miles de movimientos ni dice «Efectivo esperado $0.00» mientras carga (ANDROID y WINDOWS, hz:14c40593:D16).** Se
+  dibujaban todos los movimientos de golpe, y la caja salía antes de saber cuánto debía haber. Ahora sólo se dibujan los que caben en la pantalla, y
+  hasta tener la caja completa dice «Cargando la caja…». Los importes y el orden son los mismos. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Al cobrar una clase desde el Calendario, la venta ya sale a nombre de la clienta (ANDROID y WINDOWS, hz:2c557f40:D1).** Con «Inscribir y cobrar»
+  (o «Cobrar» en «<nombre> ya tiene su lugar») la clase llegaba a la caja con «Agregar cliente» vacío: si nadie la buscaba otra vez, se perdían sus
+  sellos, sus puntos y su descuento. Ahora llega puesta, con su descuento si el puesto puede aplicarlo; si no, sale el aviso de siempre para pedir
+  autorización. También en «Clase pendiente de cobrar» y sin internet. No cambia a la clienta que la venta ya traía, y si se quita la clase, ella
+  también se va, aunque quede otra cosa en el carrito. Si el carrito ya traía una membresía sin cliente, no se pone sola y
+  «Cobrar» sigue preguntando de quién es. Una invitada sin
+  ficha sigue igual. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Al inscribir a mano a alguien en una clase se usa su paquete, y si no tiene se dice (ANDROID y WINDOWS, hz:99e19f75:D3).** Antes se apartaba el
   lugar sin descontar nada y sin avisar. Ahora dice «Se usó 1 clase de «8 clases»: le quedan 4.» o, si su paquete no la cubre, por qué, con «Cobrar» a
   la mano. Pregunta antes de contar dos veces la misma clase, no deja salir mientras inscribe y, si no llega la respuesta, «Intentar otra vez» no
-  repite el lugar ni el descuento. «Usar su paquete» se puede apagar. Necesita el SERVIDOR con hz:99e19f75:D3. iOS: ficha en
+  repite el lugar ni el descuento; si todavía no hay internet, la ventana se queda y lo dice. «Usar su paquete» se puede apagar. Necesita el SERVIDOR con hz:99e19f75:D3. iOS: ficha en
   `docs/proyectos/ios-por-hacer.md`.
 - **Si el servidor falla a medias, la caja ya no pide todo una y otra vez ni parpadea «Sin conexión» (ANDROID y WINDOWS, hz:2ff61ccf:D4).** Con unas
   consultas fallando y otras contestando bien, la conexión se daba por caída y por recuperada varias veces por segundo, y en cada vuelta las
@@ -233,6 +251,9 @@
 - **El Calendario dice desde cuándo no se pone al día (ANDROID y WINDOWS, hz:d4b40380:D10).** El PIN del gerente vale una lectura: después,
   una cita nueva ya no aparecía y nada lo decía. Ahora sale «Sin actualizar desde las 09:02» con «Actualizar», también si falla la recarga;
   sin internet, la hora va en la franja «Sin conexión». iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **El Calendario amanece en el día de hoy (ANDROID y WINDOWS, hz:d4b40380:D12).** Si la app se quedaba abierta de un día para otro, el Calendario
+  seguía en la fecha de ayer y enseñaba esas citas como las de hoy, hasta tocar otro día. Ahora pasa solo al día nuevo, también sin internet
+  (ahí dice que falta la conexión). Quien estaba viendo otra fecha se queda en ella. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 
 ### Changed
 - **En Mesas, cobrar «Por producto» es separar la cuenta, también sin internet (ANDROID y WINDOWS, hz:14c40593:D4).** Se eligen los

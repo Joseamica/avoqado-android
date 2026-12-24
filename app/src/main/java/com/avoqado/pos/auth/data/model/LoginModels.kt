@@ -45,6 +45,8 @@ data class VenueData(
     val slug: String? = null,
     val logo: String? = null,
     val role: String? = null,
+    // [role] como lo llama el negocio («Recepcionista»), hz:2d212ea6:D3. Sólo se pinta. Un servidor viejo no lo manda: null.
+    val roleDisplayName: String? = null,
     val timezone: String? = null,
     val permissions: List<String> = emptyList(),
     // Para agrupar venues por organización (picker de traslados CEDIS). Opcional:

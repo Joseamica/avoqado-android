@@ -864,6 +864,7 @@ internal fun VenueData.toStoredVenue() = StoredVenue(
     slug = slug,
     logo = logo,
     role = role,
+    roleDisplayName = roleDisplayName,
     timezone = timezone,
     permissions = permissions,
     organizationId = organizationId,

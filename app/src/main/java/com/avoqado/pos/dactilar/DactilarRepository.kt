@@ -81,6 +81,8 @@ data class PersonaParaRegistrar(
     val rol: String,
     val tieneHuella: Boolean,
     val revision: String? = null,
+    /** [rol] como lo llama el negocio (hz:2d212ea6:D3). Un SERVIDOR viejo no lo manda. */
+    val rolNombre: String? = null,
 )
 
 @Serializable

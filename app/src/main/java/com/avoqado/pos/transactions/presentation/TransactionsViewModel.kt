@@ -42,6 +42,7 @@ import com.avoqado.pos.transactions.data.model.AmountOperator
 import com.avoqado.pos.transactions.data.model.ResultadoDeReimpresion
 import com.avoqado.pos.transactions.data.model.PaymentMethodDisplay
 import com.avoqado.pos.transactions.data.model.Transaction
+import com.avoqado.pos.transactions.data.model.TransactionItem
 import com.avoqado.pos.transactions.data.model.TransactionActiveFilter
 import com.avoqado.pos.transactions.data.model.TransactionFilters
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -61,6 +62,8 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import javax.inject.Inject
 import com.avoqado.pos.core.util.aCentavos
+import com.avoqado.pos.core.util.formatMoney
+import com.avoqado.pos.core.util.formatMoneyFromCents
 import com.avoqado.pos.transactions.presentation.exchange.ExchangeEntry
 import com.avoqado.pos.transactions.presentation.exchange.TextosCambio
 import com.avoqado.pos.core.domain.ActionVisibility
@@ -1197,7 +1200,8 @@ internal fun Transaction.toReceiptData(
         com.avoqado.pos.printing.data.model.ComboPrintLines.receipt(items.map { item ->
             val combo = item.orderPromotionId?.let { id -> item.promotionName?.let { com.avoqado.pos.printing.data.model.ComboPrintLines.Tag(id, it) } }
             combo to ReceiptItem(
-                name = item.productName.ifEmpty { "Producto" },
+                // hz:14c40593:D19: con su importe, porque el cobro lo incluye (la app lo devuelve aparte), pero dicho.
+                name = item.productName.ifEmpty { "Producto" } + if (item.retirado == true) " ($RETIRADO_POR_LA_APP)" else "",
                 quantity = item.quantity,
                 unitPrice = cents(item.unitPrice),
                 // D41 «C»: con la cortesía sumada, lo que el SERVIDOR dice que pinta el renglón (la de Mesas a su bruto); si no, su total.
@@ -1253,6 +1257,68 @@ internal fun Transaction.toReceiptData(
         cashRoundingCents = if (esDevolucion) 0 else cents(cashRoundingAmount),
     )
 }
+
+// MARK: - Transaction → lo que enseña el detalle de la venta
+
+/**
+ * hz:14c40593:D15: las cifras del papel ([toReceiptData]), sólo cuando este cobro es la venta entera y suman el «Total» de la
+ * pantalla. Null = no se desglosa: una parte, una devolución, un SERVIDOR viejo o un recibo cuyo cobro se corrigió después.
+ * Sin la copia del papel de «Por producto»: aquí el cobro ya es la venta entera, y la copia no trae el nombre del descuento.
+ */
+private fun Transaction.papelDelDetalle(): ReceiptData? {
+    if (ticketTotals?.desglosado != true || ticketTotals.parcial == true) return null
+    return copy(lineasDelTicket = null).toReceiptData(venueName = "").takeIf {
+        !it.isRefund &&
+            it.total == kotlin.math.round(totalAmount * 100).toInt() &&
+            it.total == it.subtotal - (it.discountAmount ?: 0) + (it.serviceChargeAmount ?: 0) + it.taxAmount + (it.tipAmount ?: 0)
+    }
+}
+
+/** Los renglones arriba de «Total», en el orden y con las palabras del ticket. */
+internal fun Transaction.renglonesDelTotal(): List<Pair<String, String>> {
+    val papel = papelDelDetalle()
+        ?: return listOfNotNull("Subtotal" to formattedAmount, ("Propina" to formattedTip).takeIf { tipAmount > 0 })
+    val rebaja = papel.discountAmount ?: 0
+    // Con nombre sólo si los nombres suman exacto el descuento, como el papel; si no, un solo «Descuento».
+    val conNombre = papel.discounts?.takeIf { d ->
+        d.all { it.name.isNotBlank() && it.cents > 0 } && d.sumOf { it.cents } == rebaja.toLong()
+    }
+    val descuentos = conNombre?.map { it.name to it.cents.toInt() } ?: listOf("Descuento" to rebaja)
+    return buildList {
+        add("Subtotal" to formatMoneyFromCents(papel.subtotal))
+        if (rebaja > 0) descuentos.forEach { (nombre, cents) -> add(nombre to "−" + formatMoneyFromCents(cents)) }
+        papel.serviceChargeAmount?.let { add("Cargo por servicio" to formatMoneyFromCents(it)) }
+        if (papel.taxAmount > 0) add("IVA agregado" to formatMoneyFromCents(papel.taxAmount))
+        papel.tipAmount?.let { add("Propina" to formatMoneyFromCents(it)) }
+    }
+}
+
+/** El precio de un producto en el detalle. Si el subtotal suma la cortesía de Mesas, el producto regalado se ve como en el ticket. */
+internal fun Transaction.precioEnElDetalle(item: TransactionItem): String =
+    if (cortesiaDelTicket != null && papelDelDetalle() != null) formatMoney(item.totalEnElTicket ?: item.amount) else item.formattedTotal
+
+/** Como lo dice el DASHBOARD en el detalle del mismo pedido (hz:fe3173c2:D4). */
+internal const val RETIRADO_POR_LA_APP = "Retirado por la app"
+
+/**
+ * Cobrada en $0 porque se regaló completa. Devolver sólo la propina también viene en $0, y eso no regaló nada. Con [TransactionItem.regalado]
+ * (hz:14c40593:D21) manda el SERVIDOR: una venta en $0 por puntos o por un descuento del 100 % no es cortesía. Sin él, como antes.
+ */
+internal val Transaction.regaladaCompleta: Boolean
+    get() = amount == 0.0 && tipAmount >= 0 &&
+        if (items.any { it.regalado != null }) {
+            items.any { it.regalado == true } && items.all { it.regalado == true || it.amount == 0.0 }
+        } else {
+            items.any { it.amount > 0 }
+        }
+
+/**
+ * ¿Se regaló? Lo dice el SERVIDOR ([TransactionItem.regalado]). Con uno viejo se deduce: en Mostrador, la venta entera quedó en $0; en Mesas
+ * el producto se guarda en $0 y aparte viene cuánto valía; de la pieza de un combo sólo se sabe que se regaló, sin importe.
+ */
+internal fun Transaction.esCortesia(item: TransactionItem): Boolean =
+    item.regalado ?: ((regaladaCompleta && item.amount > 0) || (item.isCortesia == true && item.amount == 0.0) ||
+        (cortesiaDelTicket != null && (item.totalEnElTicket ?: 0.0) > item.amount && papelDelDetalle() != null))
 
 private const val CUSTOMER_ASSIGNMENT_OFFLINE = "Necesitas conexión para asignar un cliente a esta venta"
 private const val CUSTOMER_ASSIGNMENT_PENDING = "No se pudo confirmar la asignación. Revisa la conexión y reintenta."
