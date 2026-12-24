@@ -5,7 +5,7 @@
 ### Fixed
 - **Lo de una categoría desactivada en el panel ya no se vende (ANDROID y WINDOWS, hz:d5513640:D1).** Al apagar «Desayunos», la caja seguía
   enseñando su botón y sus productos en Cobrar, en las mesas, en el buscador y en los atajos. Ahora no salen, con y sin internet, como en la
-  tienda en línea; al escanearlo o buscarlo dice «su categoría está desactivada» y no lo agrega. Lo que ya estaba en una venta o en una cuenta se
+  tienda en línea; al escanearlo o buscarlo dice «su categoría está desactivada» y no lo agrega (la ventana se llama «No se pudo agregar», ya no «…el vale»). Lo que ya estaba en una venta o en una cuenta se
   queda y se cobra. En Artículos, «Eliminar» una categoría que todavía tiene productos ya no la apaga en silencio: el SERVIDOR dice por qué
   no se puede, como en el panel, y cuenta también los pausados. Artículos, inventario, combos, reservas, reembolsos y «Cambio» siguen igual. iOS: ficha en
   `docs/proyectos/ios-por-hacer.md`.
