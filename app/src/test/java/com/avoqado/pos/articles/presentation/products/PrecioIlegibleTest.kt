@@ -85,6 +85,31 @@ class PrecioIlegibleTest {
         rule.onNodeWithText("Precio fijo").assertDoesNotExist()
     }
 
+    /** hz:00e03653:D5: sin «Precio variable», quien no sabe el precio lo deja vacío: también nacía en $0 y decía «¡Producto creado!». */
+    @Test fun `ficha nueva sin precio lo pide, y un cero escrito si pasa`() {
+        rule.setContent { AvoqadoTheme { ProductDetailView(product = null, viewModel = vm, onDismiss = {}) } }
+        campo("Nombre").performTextInput("Silla")
+        rule.onNodeWithText("Crear").performClick()
+        rule.onNodeWithText("Escribe el precio del producto.").assertIsDisplayed()
+        altas(0)
+
+        rule.onNodeWithText("Entendido").performClick()
+        campo("Precio").performTextInput("0")
+        rule.onNodeWithText("Crear").performClick()
+        altas(1, 0.0)
+    }
+
+    @Test fun `la fila rapida sin precio lo pide y conserva el nombre`() {
+        rule.setContent { AvoqadoTheme { ProductListView(viewModel = vm) } }
+        rule.onAllNodes(hasSetTextAction())[1].performTextInput("Silla")
+        rule.onAllNodes(hasSetTextAction())[2].performImeAction()
+        rule.onNodeWithText("Escribe el precio del producto.").assertIsDisplayed()
+        altas(0)
+
+        rule.onNodeWithText("Entendido").performClick()
+        campo("Silla").assertIsDisplayed()
+    }
+
     @Test fun `al editar con coma no se manda y se explica`() {
         val silla = ArticleProduct(id = "p1", name = "Silla", price = 900.0)
         rule.setContent { AvoqadoTheme { ProductDetailView(product = silla, viewModel = vm, onDismiss = {}) } }

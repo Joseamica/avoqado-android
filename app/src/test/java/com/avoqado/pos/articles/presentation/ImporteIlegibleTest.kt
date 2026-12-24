@@ -303,15 +303,4 @@ class ImporteIlegibleTest {
         rule.onNodeWithText("Escribe el precio del producto.").assertIsDisplayed()
         productoGuardado(0)
     }
-
-    @Test fun `producto nuevo sin precio se crea como hoy`() {
-        abrir { ProductDetailView(product = null, viewModel = vm, onDismiss = {}) }
-        campo("Nombre").performTextInput("Silla")
-        toca("Crear")
-        verify(exactly = 1) {
-            vm.createProduct(
-                any(), any(), any(), any(), any(), any(), null, any(), any(), any(), any(), any(), any(), any(),
-            )
-        }
-    }
 }
