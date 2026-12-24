@@ -4,15 +4,19 @@ import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.SavedStateHandle
+import com.avoqado.pos.bloqueo.PantallaDelPos
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.customers.data.CustomersRepository
@@ -37,6 +41,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -57,8 +62,10 @@ class PaqueteAlInscribirTest {
     private val pedidas = mutableListOf<AddAttendeeRequest>()
     private val porCobrar = ClassCheckoutSeed()
     private var idasACobrar = 0
+    private var pestanasTrabadasAlIrACobrar = false
     private lateinit var contesta: suspend () -> Result<ClassSessionAttendee>
     private var lecturas = 0
+    private var clientas = listOf(Customer(id = "c1", firstName = "Ana", lastName = "Gómez"))
 
     private val usado = PackageUse(used = true, message = "Se usó 1 clase de «8 clases»: le quedan 4.")
     private val sinPaquete = PackageUse(used = false, message = "No tiene un paquete vigente para esta clase.", reason = "NO_PACKAGE")
@@ -86,7 +93,7 @@ class PaqueteAlInscribirTest {
                 coEvery { it.addAttendee("s1", capture(pedidas)) } coAnswers { contesta() }
             },
             customersRepository = mockk<CustomersRepository>().also {
-                coEvery { it.fetchCustomers(any(), any()) } returns Result.success(listOf(ana))
+                coEvery { it.fetchCustomers(any(), any()) } returns Result.success(clientas)
             },
             staffRepository = mockk<StaffRepository>().also { coEvery { it.getActiveStaff(any()) } returns Result.success(emptyList()) },
             secureStorage = mockk<SecureStorage>(relaxed = true).also { every { it.venueTimezone } returns "America/Mexico_City" },
@@ -102,11 +109,13 @@ class PaqueteAlInscribirTest {
         )
         compose.setContent {
             atras = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
-            AvoqadoTheme { ClassSessionDetailScreen({}, {}, onChargeSeeded = if (cobra) ({ idasACobrar++ }) else null, viewModel = vm) }
+            AvoqadoTheme { ClassSessionDetailScreen({}, {}, onChargeSeeded = if (cobra) ({ idasACobrar++; pestanasTrabadasAlIrACobrar = PantallaDelPos.guardandoAlta.value }) else null, viewModel = vm) }
         }
         compose.onNodeWithText("Asistentes (0/10)").tocar()
         abrirHoja()
     }
+
+    @After fun soltar() { PantallaDelPos.guardandoAlta.value = false }
 
     private fun abrirHoja() = compose.onNodeWithText("Agregar asistente").tocar()
     private fun soloInscribir() = compose.onNodeWithContentDescription("Solo inscribir").tocar()
@@ -206,11 +215,24 @@ class PaqueteAlInscribirTest {
         soloInscribir()
         compose.onNodeWithContentDescription("Cerrar").assertIsNotEnabled()
         assertTrue(atras.hasEnabledCallbacks())
+        assertTrue("ni por las pestañas, ni la misma de «Calendario»", PantallaDelPos.guardandoAlta.value)
         llega.complete(Unit)
         compose.waitForIdle()
         compose.onNodeWithContentDescription("Cerrar").assertIsEnabled()
         assertFalse(atras.hasEnabledCallbacks())
+        assertFalse(PantallaDelPos.guardandoAlta.value)
         seLee("Se usó 1 clase de «8 clases»: le quedan 4.")
+    }
+
+    /** `navigateToTab` no navega mientras algo se guarda: si «Cobrar» llega con la marca puesta, la clase se queda sin abrir la caja. */
+    @Test fun `al ir a cobrar las pestanas ya estan libres`() {
+        val llega = CompletableDeferred<Unit>()
+        abrir { llega.await(); Result.success(ClassSessionAttendee(id = "r1", packageUse = sinPaquete)) }
+        inscribirYCobrar()
+        llega.complete(Unit)
+        compose.waitForIdle()
+        assertEquals(1, idasACobrar)
+        assertFalse(pestanasTrabadasAlIrACobrar)
     }
 
     /** El primer intento contesta la pregunta; el que sigue, que se usó su paquete. */
@@ -272,6 +294,15 @@ class PaqueteAlInscribirTest {
     @Test fun `una clase sin paquetes no ofrece Usar su paquete`() {
         abrir(null)
         noSeLee("Usar su paquete")
+    }
+
+    /** SAMSUNG acostada, 24-dic: con el teclado abierto quedan ~320 dp y el buscador se escribía a ciegas. */
+    @Config(qualifiers = "w1280dp-h360dp")
+    @Test fun `con poca altura la hoja se desliza hasta el buscador y la ultima de la lista`() {
+        clientas = (1..8).map { Customer(id = "c$it", firstName = "Ana", lastName = "$it") }
+        abrir(usado)
+        compose.onNodeWithText("Buscar cliente").performScrollTo().assertIsDisplayed()
+        compose.onAllNodesWithContentDescription("Solo inscribir")[7].performScrollTo().assertIsDisplayed()
     }
 
     @Test fun `el mismo aviso se lee otra vez con la siguiente alumna`() {
