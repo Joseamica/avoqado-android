@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.merge
@@ -84,23 +85,24 @@ class CalendarViewModel @Inject constructor(
             merge(repository.changes, classSessionRepository.changes)
                 .collect { if (fetchJob?.isActive == true) otraLectura = true else fetch(showLoading = false, background = true) }
         }
-        // Sin red nadie recarga, así que nada falla. Se anota al irse y al volver: lo leído sigue siendo de antes del corte hasta que una
-        // lectura salga bien.
-        viewModelScope.launch {
-            isOnline.drop(1).collect {
-                _state.update { it.copy(falloDeCitas = it.falloDeCitas ?: FalloDelCalendario.SIN_RED) }
-            }
-        }
+        viewModelScope.launch { isOnline.drop(1).collect { _state.update { it.copy(huboCorte = true) } } }
     }
 
-    /** Mientras la pantalla está a la vista y hay red: al volver la red pide ya, y luego cada 30 s. Al abrirla ya va una en camino. */
+    /**
+     * Mientras la pantalla está a la vista: pide al abrirla o volver a ella, en cuanto vuelve la red y cada 30 s. Nadie lo tocó: si el
+     * server dice 403 se dice en la pantalla, pero jamás salta un modal sobre el mesero.
+     */
     suspend fun mantenerAlDia() {
         refresh(background = true)
-        while (true) {
-            delay(30_000)
-            // Tick automático: si el server dice 403 se anota en la pantalla, pero
-            // jamás salta un modal sobre el mesero cada 30 segundos.
-            refresh(showLoading = false, background = true)
+        isOnline.collectLatest { hayRed ->
+            if (!hayRed) return@collectLatest
+            // Un 500 también apaga y prende `isOnline` (como en «Pedidos»): pedir en el acto lo repetiría sin fin. Ése espera el tic.
+            val contestoMal = _state.value.run { FalloDelCalendario.SERVIDOR in listOf(falloDeCitas, falloDeClases) }
+            if (!contestoMal) refresh(background = true)
+            while (true) {
+                delay(30_000)
+                refresh(showLoading = false, background = true)
+            }
         }
     }
 
@@ -254,6 +256,7 @@ class CalendarViewModel @Inject constructor(
                     clasesDe = if (classResult.isSuccess) lectura else it.clasesDe,
                     falloDeCitas = r.exceptionOrNull()?.let(FalloDelCalendario::de),
                     falloDeClases = classResult.exceptionOrNull()?.let(FalloDelCalendario::de),
+                    huboCorte = false,
                 )
             }
             if (otraLectura) fetch(showLoading = false, background = true)

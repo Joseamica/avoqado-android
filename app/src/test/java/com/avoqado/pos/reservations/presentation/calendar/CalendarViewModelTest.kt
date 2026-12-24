@@ -13,7 +13,6 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -260,7 +259,7 @@ class CalendarViewModelTest {
 
     /** Lo que hace la pantalla mientras está a la vista. */
     private fun kotlinx.coroutines.test.TestScope.aLaVista(vm: CalendarViewModel) =
-        backgroundScope.launch { vm.isOnline.collectLatest { if (it) vm.mantenerAlDia() } }
+        backgroundScope.launch { vm.mantenerAlDia() }
 
     private fun clase(id: String): ClassSession = mockk { every { this@mockk.id } returns id }
 

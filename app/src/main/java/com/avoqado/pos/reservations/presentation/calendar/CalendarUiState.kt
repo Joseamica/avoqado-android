@@ -50,13 +50,15 @@ data class CalendarUiState(
     /** Cómo falló la última carga de cada lista; `null` = salió bien. */
     val falloDeCitas: FalloDelCalendario? = null,
     val falloDeClases: FalloDelCalendario? = null,
+    /** Se fue o volvió la red después de la última carga: sin red nadie recarga, así que nada falla y lo leído ya puede ser viejo. */
+    val huboCorte: Boolean = false,
     /** De cuándo son [reservations] y [classSessions]: una puede llegar sin la otra, y una recarga que falla no las toca. */
     val citasDe: LecturaDelCalendario? = null,
     val clasesDe: LecturaDelCalendario? = null,
 ) {
     /** El de lo que se ve: con las clases apagadas, su fallo no cuenta. Lo enseña [sinLeer], [faltanSoloClases] o [sinActualizarDesde]. */
     val fallo: FalloDelCalendario?
-        get() = falloDeCitas ?: falloDeClases.takeIf { showClassSessions }
+        get() = falloDeCitas ?: falloDeClases.takeIf { showClassSessions } ?: FalloDelCalendario.SIN_RED.takeIf { huboCorte }
 
     val diasEnPantalla: DiasDelCalendario
         get() = when (view) {
@@ -94,7 +96,7 @@ data class CalendarUiState(
      * lectura, así que a quien lo usó se le queda puesto.
      */
     val sinActualizarDesde: ZonedDateTime?
-        get() = leidoDesde.takeIf { falloDeCitas != null || (fallo != null && !faltanClases) }
+        get() = leidoDesde.takeIf { huboCorte || falloDeCitas != null || (fallo != null && !faltanClases) }
 
     val visibleReservations: List<Reservation>
         get() = reservations.filter {

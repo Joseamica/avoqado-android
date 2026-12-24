@@ -104,7 +104,8 @@ class PantallasDeReservasConInternetTest {
         val pantalla = fuente("reservations/presentation/calendar/CalendarTabHost.kt")
         assertTrue("el botón es un toque: su PIN de gerente sí sale", pantalla.split("onReintentar = { viewModel.refresh() }").size == 4)
         assertTrue(pantalla.contains("takeIf { state.faltanSoloClases }"))
-        assertTrue("con la pantalla a la vista y red, se pone al día sola", pantalla.contains("if (isOnline) viewModel.mantenerAlDia()"))
+        assertTrue("sólo con la pantalla a la vista", pantalla.contains("repeatOnLifecycle(Lifecycle.State.STARTED) { viewModel.mantenerAlDia() }"))
+        assertFalse("sin otro pedido al volver a la pestaña", pantalla.contains("ON_RESUME"))
         // hz:d4b40380:D10: con red, una línea con «Actualizar»; sin red, la hora va en la franja «Sin conexión» que ya estaba.
         assertTrue(pantalla.contains("state.sinActualizarDesde?.takeIf { isOnline }?.let {"))
         assertTrue(pantalla.contains("state.leidoDesde?.let {"))
