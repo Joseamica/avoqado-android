@@ -275,6 +275,7 @@ internal class TabletaDePrueba {
         every { contexto.getSharedPreferences(any(), any()) } returns prefs
         every { storage.venueId } returns SUCURSAL
         every { storage.userId } returns "mesero-1"
+        every { storage.userRole } returns "WAITER" // con sus permisos de fábrica: sin `tables:update` no se encola «liberar mesa»
         every { storage.isLoggedIn } returns true
         every { storage.avisoSinVentasDe(any()) } returns null
         every { storage.leerPreparacionDeMesa(any(), any()) } answers { preparaciones[secondArg<String>()] ?: pagosPreparados }

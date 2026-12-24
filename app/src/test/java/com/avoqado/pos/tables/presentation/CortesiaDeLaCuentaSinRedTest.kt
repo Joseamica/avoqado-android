@@ -10,6 +10,7 @@ import com.avoqado.pos.core.data.sync.FilaDeLaOrden
 import com.avoqado.pos.core.data.sync.SyncOutbox
 import com.avoqado.pos.core.data.sync.TrabajoSinResolver
 import com.avoqado.pos.core.util.ConnectivityMonitor
+import com.avoqado.pos.payment.data.EfectivoDelPedido
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.printing.routing.PrintConfig
 import com.avoqado.pos.printing.routing.PrintConfigRepository
@@ -169,7 +170,9 @@ class CortesiaDeLaCuentaSinRedTest {
     /** El plano no tiene los renglones a la vista. */
     @Test fun `el lote del plano encola lo mismo que en develop`() = runTest {
         val plano = TablesViewModel(repo, mockk(relaxed = true), sesion, mockk(relaxed = true), almacen, outbox, mockk(relaxed = true),
-            FloorPlanRepository(mockk(relaxed = true), mockk(relaxed = true)), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true))
+            FloorPlanRepository(mockk(relaxed = true), mockk(relaxed = true)), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true),
+            // sin poder leer la cola de cobros, el plano no regala (hz:14c40593:D14)
+            efectivoEnColaDeCobros = mockk { coEvery { efectivoDelPedido(any()) } returns EfectivoDelPedido.NINGUNO })
         try {
             val mesa = DiningTable("mesa", "5", status = "OCCUPIED", openOrders = listOf(OpenCheckSummary(CUENTA, "1", total = 100.0)))
             plano.bulkCortesia(listOf(mesa), "Queja") { _, _, _ -> }
