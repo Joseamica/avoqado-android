@@ -580,6 +580,18 @@ class PedidoSinRedTest {
 
     // MARK: - Final fix (F2, Codex #3): la compuerta EN LÍNEA nunca se juzga con el detalle armado con la copia
 
+    /** hz:be9ff982:D1: sin red tampoco se ofrece «Reimprimir comanda» de uno pagado que todavía no llega: sería mandarlo a la cocina. */
+    @Test fun `sin red el detalle de la copia sigue diciendo que su comanda esta retenida`() = runTest {
+        lista = { http(it, 200, pagina(fila("A", extra = ""","retenidaHastaLlegada":true"""), fila("B"))) }
+        val r = repoConRutas()
+        r.loadOrders(1, null, null)
+        for ((id, retenida) in listOf("A" to true, "B" to null)) {
+            r.loadOrderDetail(id)
+            assertEquals(id, r.selectedOrder.value?.id)
+            assertEquals(id, retenida, r.selectedOrder.value?.retenidaHastaLlegada)
+        }
+    }
+
     /** Sin red se ve el de la copia (`payments = null`); vuelve la red y, hasta que llega el detalle real, no se ofrece «Cobrar $60». */
     @Test fun `el detalle de la copia no es elegible en linea hasta que llega el real`() = runTest {
         lista = { http(it, 200, pagina(fila("A"))) }

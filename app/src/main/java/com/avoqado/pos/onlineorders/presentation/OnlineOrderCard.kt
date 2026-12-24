@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.onlineorders.domain.OnlineOrder
 import com.avoqado.pos.onlineorders.domain.OnlineOrderStatus
+import java.time.Instant
 
 /**
  * Los diálogos que una tarjeta pide a la bandeja (viven fuera de la lista). CANCELAR_FOLIO (A3): el de «Por pagar», con su texto.
@@ -125,6 +126,10 @@ fun OnlineOrderCard(
     /** Vuelve a sacar la comanda en este aparato, sin reclamar. */
     onReimprimir: () -> Unit = {},
     modifier: Modifier = Modifier,
+    /** hz:be9ff982:D1: la hora del SERVIDOR, para decir el día de uno que no se pidió hoy. */
+    ahoraDelServidor: Instant = Instant.now(),
+    /** hz:24d26862:D4: lo que mueve esta tarjeta en la lista: al cambiar, sus botones esperan su medio segundo ([sinToqueRepetido]). */
+    lugar: Any? = null,
 ) {
     val espacio = AvoqadoTheme.spacing
     Card(
@@ -140,7 +145,7 @@ fun OnlineOrderCard(
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
-                Text(horaDelPedido(pedido), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(horaDelPedido(pedido, ahoraDelServidor), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Text(TextosPedidosEnLinea.PARA_RECOGER, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             val cliente = listOfNotNull(pedido.customerName?.takeIf { it.isNotBlank() }, pedido.customerPhone?.takeIf { it.isNotBlank() })
@@ -204,19 +209,21 @@ fun OnlineOrderCard(
                             }
                         }
                         SeccionDePedido.EN_PREPARACION, SeccionDePedido.LISTOS -> {
+                            // Al irse «Cobrar», los de su derecha se recorren.
+                            val tocar = sinToqueRepetido(verCobrar to lugar)
                             if (verListo) {
-                                Button(onClick = onListo, enabled = enLinea, modifier = Modifier.testTag("listo-${pedido.orderId}")) {
+                                Button(onClick = { tocar(onListo) }, enabled = enLinea, modifier = Modifier.testTag("listo-${pedido.orderId}")) {
                                     Text(TextosPedidosEnLinea.LISTO)
                                 }
                             }
                             if (verCobrar) {
-                                Button(onClick = onCobrar, enabled = !ocupado, modifier = Modifier.testTag("cobrar-${pedido.orderId}")) {
+                                Button(onClick = { tocar(onCobrar) }, enabled = !ocupado, modifier = Modifier.testTag("cobrar-${pedido.orderId}")) {
                                     Text(TextosPedidosEnLinea.COBRAR)
                                 }
                             }
                             // La comanda sale en la impresora de ESTE aparato: no necesita red (el servidor no interviene).
                             if (puedeActualizar) {
-                                OutlinedButton(onClick = onReimprimir, enabled = !ocupado, modifier = Modifier.testTag("reimprimir-${pedido.orderId}")) {
+                                OutlinedButton(onClick = { tocar(onReimprimir) }, enabled = !ocupado, modifier = Modifier.testTag("reimprimir-${pedido.orderId}")) {
                                     Text(TextosPedidosEnLinea.REIMPRIMIR)
                                 }
                                 // Ronda 3: la comanda de un pedido marcado se puede reimprimir (lo pide una persona), pero junto al botón se dice qué es.
@@ -231,7 +238,7 @@ fun OnlineOrderCard(
                             }
                             // R2-2: un pedido devuelto, devolviéndose o no recogido no se entrega.
                             if (verEntregado) {
-                                OutlinedButton(onClick = onEntregado, enabled = enLinea && !debe, modifier = Modifier.testTag("entregado-${pedido.orderId}")) {
+                                OutlinedButton(onClick = { tocar(onEntregado) }, enabled = enLinea && !debe, modifier = Modifier.testTag("entregado-${pedido.orderId}")) {
                                     Text(TextosPedidosEnLinea.ENTREGADO)
                                 }
                             }

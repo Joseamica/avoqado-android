@@ -7,6 +7,8 @@ import java.math.RoundingMode
 enum class AccionDeFolio(val texto: String) {
     LISTO("listo"), ENTREGADO("entregado"), CANCELAR("cancelar"), ACEPTAR("aceptar"), RECHAZAR("rechazar"),
     PREPARAR("preparar"),
+    /** hz:be9ff982:D1: «Ya llegó» de uno ya pagado en línea (el de un guardado lleva su total: [LlavesDeAutorizacion.deYaLlego]). */
+    YA_LLEGO("ya-llego"),
 }
 
 /**

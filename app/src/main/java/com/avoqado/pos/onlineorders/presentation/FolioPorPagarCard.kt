@@ -94,6 +94,8 @@ fun FolioPorPagarCard(
     /** hz:a5bfc2b4:D1: hay conexión, pero la última lectura falló: tampoco se sabe si el SERVIDOR ya lo soltó. */
     noSePudoLeer: Boolean = false,
     onPrepararYa: () -> Unit = {},
+    /** hz:be9ff982:D1: lo que dice en qué lugar de la lista va; si cambia, la tarjeta se movió y «Listo» y «Entregado» esperan otra vez. */
+    lugar: Any? = null,
 ) {
     val espacio = AvoqadoTheme.spacing
     Card(
@@ -112,7 +114,7 @@ fun FolioPorPagarCard(
                     },
                     style = MaterialTheme.typography.titleMedium,
                 )
-                Text(horaDelPedido(pedido), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(horaDelPedido(pedido, ahoraDelServidor), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (porEntregar) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(espacio.sm)) {
@@ -208,15 +210,17 @@ fun FolioPorPagarCard(
                     // Los dos pesan igual en la TPV y en el panel: «Listo» con borde y «Entregado» relleno, en ese orden.
                     // Lo cobrado aquí que el servidor todavía no cuenta (efectivo sin subir, tarjeta sin releer): esperan a que lo cuente.
                     val enLinea = !sinConexion && !ocupado && cobradoEnElAparatoCents == null && cobradoConTarjetaCents == null
+                    val listo = yaEstaListo(pedido)
+                    val tocar = sinToqueRepetido(listo to lugar)
                     // «Entregado» no se deshace: más aire entre los dos para no tocar el equivocado.
                     Row(horizontalArrangement = Arrangement.spacedBy(espacio.md)) {
                         // R98: ya «Listo», sólo queda «Entregado» (la etiqueta de arriba lo dice).
-                        if (!yaEstaListo(pedido)) {
-                            OutlinedButton(onClick = onListo, enabled = enLinea, modifier = Modifier.heightIn(min = ALTO_MINIMO).testTag("folio-listo-${pedido.orderId}")) {
+                        if (!listo) {
+                            OutlinedButton(onClick = { tocar(onListo) }, enabled = enLinea, modifier = Modifier.heightIn(min = ALTO_MINIMO).testTag("folio-listo-${pedido.orderId}")) {
                                 Text(TextosPedidosEnLinea.LISTO)
                             }
                         }
-                        Button(onClick = onEntregado, enabled = enLinea, modifier = Modifier.heightIn(min = ALTO_MINIMO).testTag("folio-entregado-${pedido.orderId}")) {
+                        Button(onClick = { tocar(onEntregado) }, enabled = enLinea, modifier = Modifier.heightIn(min = ALTO_MINIMO).testTag("folio-entregado-${pedido.orderId}")) {
                             Text(TextosPedidosEnLinea.ENTREGADO)
                         }
                     }
@@ -288,6 +292,14 @@ private fun BeneficiosDelFolio(pedido: OnlineOrder) {
     }
 }
 
+/** hz:24d26862:D4: lo que [seccionesDeFolios] pone arriba de los pedidos normales: al cambiar, los mueve. */
+internal fun lugarDeLosFolios(lista: ListaPorPagar?, coincidencias: ListaPorPagar?, busqueda: String): Any? = lista?.let {
+    listOf(
+        busqueda, it.tarjetasPorAbrir.map { t -> t.orderId }, it.porPagar.map { p -> p.orderId }, it.porEntregar.map { p -> p.orderId },
+        guardadosAVer(it, coincidencias, busqueda).map { g -> g.clave to g.desenlace },
+    )
+}
+
 /**
  * Las filas de la pantalla para los folios: buscador, «Por pagar» y «Por entregar» (más sus estados: error con «Reintentar»,
  * vacío con su porqué, sin resultados, «de hace N min», «Cargar más»). El número de cada cabecera nunca contradice su lista.
@@ -324,6 +336,8 @@ internal fun LazyListScope.seccionesDeFolios(
     // «Se prepara al llegar»: lo que encontró el SERVIDOR con la búsqueda, los permisos y las dos acciones de cada guardado.
     coincidenciasAlLlegar: ListaPorPagar? = null,
     puedeYaLlego: Boolean = false,
+    /** hz:be9ff982:D1: «Ya llegó» de uno ya pagado en línea; no pide el permiso de cobrar. */
+    puedeYaLlegoPagado: Boolean = false,
     puedeCancelarGuardado: Boolean = false,
     onYaLlego: (GuardadoParaCaja) -> Unit = {},
     onCancelarGuardado: (GuardadoParaCaja) -> Unit = {},
@@ -430,6 +444,8 @@ internal fun LazyListScope.seccionesDeFolios(
         val nTocan = if (busca) tocaEntregar.size else numeroDeSeccion(lista.counts.toDeliver - lista.counts.enEspera, tocaEntregar.size, hayMasPorEntregar)
         val deHace = if (porPagar.isEmpty()) lista.guardadoHaceMin else null
         val conTocan = nTocan > 0 || nEsperan == 0
+        // Las tarjetas de aquí para arriba, como se pintan: uno que entra o sale mueve a los demás en ese mismo cuadro.
+        val lugar = lista.tarjetasPorAbrir.map { it.orderId } + (porPagar + tocaEntregar + salenSolos).map { it.orderId }
         fun tarjetas(pedidos: List<OnlineOrder>) = items(pedidos, key = { "folio-entregar-${it.orderId}" }) { pedido ->
             FolioPorPagarCard(
                 pedido, true, ahora, sinConexion, puedeActualizar, pedido.orderId in ocupados,
@@ -440,6 +456,7 @@ internal fun LazyListScope.seccionesDeFolios(
                 ahoraDelServidor = ahoraDelServidor,
                 noSePudoLeer = noSePudoLeer,
                 onPrepararYa = { onPrepararYa(pedido.orderId) },
+                lugar = lugar,
             )
         }
         if (conTocan) {
@@ -472,10 +489,13 @@ internal fun LazyListScope.seccionesDeFolios(
             cargandoMas = cargandoMas,
             ocupados = ocupados,
             puedeYaLlego = puedeYaLlego,
+            puedeYaLlegoPagado = puedeYaLlegoPagado,
             puedeCancelar = puedeCancelarGuardado,
             onYaLlego = onYaLlego,
             onCancelar = onCancelarGuardado,
             ahoraDelServidor = ahoraDelServidor,
+            // El folio del que acaba de llegar entra arriba, en «Por entregar», y baja a los que siguen esperando.
+            lugar = lista.tarjetasPorAbrir.map { it.orderId } + (porPagar + porEntregar).map { it.orderId },
         ) { onCargarMas(OnlineOrdersViewModel.SECCION_AL_LLEGAR) }
     }
 }

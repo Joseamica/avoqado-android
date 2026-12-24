@@ -131,6 +131,8 @@ data class OrderSummary(
     /** Permisos 4e-2 (hz:1c2e2347:D7), aditivo: lo cobrado con tarjetas de regalo vivas (importe + propina, centavos). Es el tope del PIN de
      *  «Regresar el saldo y cancelar». null = SERVIDOR viejo: sin tope no se ofrece con el PIN. */
     val saldoConTarjetasCents: Long? = null,
+    /** hz:be9ff982:D1, aditivo: como en [OrderDetail]; la copia sin red lo guarda para no ofrecer «Reimprimir comanda» de uno que no ha llegado. */
+    val retenidaHastaLlegada: Boolean? = null,
 ) {
     @Transient
     val orderStatus: OrderStatus = when (status.uppercase()) {
@@ -214,7 +216,7 @@ fun OrderSummary.comoDetalle(): OrderDetail = OrderDetail(
     subtotal = subtotal, taxAmount = taxAmount, discountAmount = discountAmount, total = total, itemCount = itemCount,
     staffName = staffName, customerName = customerName, createdAt = createdAt, items = null, payments = null,
     refundState = refundState, refundedAmount = refundedAmount, deLaCopia = true, payLater = payLater,
-    saldoConTarjetasCents = saldoConTarjetasCents,
+    saldoConTarjetasCents = saldoConTarjetasCents, retenidaHastaLlegada = retenidaHastaLlegada,
 )
 
 /** D12 (Codex r3 H1): lo que este detalle bueno sabe de la cuenta, para poner la copia al día. */
@@ -292,7 +294,7 @@ data class OrderDetail(
     /** Permisos 4e-2 (hz:1c2e2347:D7), aditivo: lo cobrado con tarjetas de regalo vivas (importe + propina, centavos). Es el tope del PIN de
      *  «Regresar el saldo y cancelar». null = SERVIDOR viejo: sin tope no se ofrece con el PIN. */
     val saldoConTarjetasCents: Long? = null,
-    /** hz:a5bfc2b4:D1, aditivo: ya se pagó y su comanda sale sola cuando termine su clase; mientras, `true`. Sin él, como siempre. */
+    /** Aditivo: ya se pagó y todavía no se prepara: espera a que termine su clase (hz:a5bfc2b4:D1) o a que la clienta llegue (hz:be9ff982:D1). Sin él, como siempre. */
     val retenidaHastaLlegada: Boolean? = null,
     /**
      * Final fix (F2, Codex #3): este detalle lo armó la copia sin red ([comoDetalle]), no el servidor. Nunca viaja en el JSON. Mientras

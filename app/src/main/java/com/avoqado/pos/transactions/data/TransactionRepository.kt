@@ -3,6 +3,7 @@ package com.avoqado.pos.transactions.data
 import android.util.Log
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
+import com.avoqado.pos.core.data.network.conPagadosAlLlegar
 import com.avoqado.pos.core.data.network.TokenRefreshAuthenticator
 import com.avoqado.pos.core.data.network.ApiConstants
 import com.avoqado.pos.transactions.data.model.ConsultaDeVentas
@@ -241,6 +242,7 @@ class TransactionRepository @Inject constructor(
         return try {
             val request = Request.Builder()
                 .url("$baseUrl/mobile/venues/$venueId/orders/${URLEncoder.encode(orderId, "UTF-8")}")
+                .conPagadosAlLlegar()
                 .header(ForbiddenInterceptor.LOCAL_ERROR_HEADER, "1")
                 .header(TokenRefreshAuthenticator.NO_AUTO_RETRY_HEADER, "1")
                 .build()

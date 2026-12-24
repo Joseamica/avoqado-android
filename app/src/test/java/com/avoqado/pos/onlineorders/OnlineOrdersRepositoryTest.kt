@@ -29,6 +29,9 @@ import okhttp3.mockwebserver.SocketPolicy
 import org.json.JSONObject
 import com.avoqado.pos.onlineorders.domain.ResultadoCancelarGuardado
 import com.avoqado.pos.onlineorders.domain.ResultadoYaLlego
+import com.avoqado.pos.onlineorders.domain.DesenlaceDeGuardado
+import com.avoqado.pos.onlineorders.domain.GuardadoParaCaja
+import com.avoqado.pos.onlineorders.domain.ResultadoYaLlegoPagado
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -898,9 +901,9 @@ class OnlineOrdersRepositoryTest {
     }
 
     /** Con esta cabecera la tienda empieza a ofrecer estos pedidos: va en TODA lectura de esa lista (la 1, «Cargar más», la búsqueda, con y sin
-     *  permiso de cobro) y en ninguna otra. La de los pagados al llegar (hz:be9ff982:D1) no: esta app todavía no sabe atenderlos. */
+     *  permiso de cobro) y en ninguna otra. Igual la de los ya pagados que se preparan al llegar (hz:be9ff982:D1), siempre junto a la suya. */
     @Test
-    fun `P1 cada lectura de Por pagar dice que esta caja sabe de los que esperan su salida`() = runTest {
+    fun `P1 cada lectura de Por pagar dice que esta caja sabe de los que esperan su salida y de los ya pagados`() = runTest {
         repeat(5) { server.enqueue(MockResponse().setBody(toPay())) }
         repo.porPagar(conLatido = true).getOrThrow()
         repo.porPagar(conLatido = false).getOrThrow()
@@ -911,11 +914,13 @@ class OnlineOrdersRepositoryTest {
             val r = server.takeRequest(1, TimeUnit.SECONDS)!!
             assertEquals("lectura $i", "1", r.getHeader("x-online-orders-salida"))
             assertEquals("lectura $i", "1", r.getHeader("x-online-orders-al-llegar"))
-            assertNull("lectura $i", r.getHeader("x-online-orders-pagados-al-llegar"))
+            assertEquals("lectura $i", "1", r.getHeader("x-online-orders-pagados-al-llegar"))
         }
         server.enqueue(MockResponse().setBody(bandeja()))
         repo.inbox("all", comoBandeja = true).getOrThrow()
-        assertNull("la bandeja no es esa lista", server.takeRequest(1, TimeUnit.SECONDS)!!.getHeader("x-online-orders-salida"))
+        val inbox = server.takeRequest(1, TimeUnit.SECONDS)!!
+        assertNull("la bandeja no es esa lista", inbox.getHeader("x-online-orders-salida"))
+        assertNull(inbox.getHeader("x-online-orders-pagados-al-llegar"))
     }
 
     private val espera = """"esDeSalida":true,"salida":{"hora":"2026-12-24T15:00:00.000Z","clase":"Yoga","sale":"2026-12-24T14:45:00.000Z"}"""
@@ -1008,14 +1013,16 @@ class OnlineOrdersRepositoryTest {
     fun `P1 Preparar ya distingue un no del SERVIDOR de no saber si se hizo`() = runTest {
         fun codigo(c: Int) = MockResponse().setResponseCode(c).setBody("{}")
         val dicenQueNo = listOf(
-            conflicto("READY"), conflicto("CANCELLED_BY_STAFF"), codigo(400), codigo(403), codigo(404),
+            conflicto("READY"), conflicto("CANCELLED_BY_STAFF"), codigo(400), codigo(404),
             ok("{\"status\":\"COMPLETED\",\"refundedAt\":\"2026-12-24T14:00:00.000Z\"}"),
         )
         for ((i, r) in dicenQueNo.withIndex()) { server.enqueue(r); assertTrue("no #$i", dijoQueNo(repo.prepararYa("o1"))) }
-        val noSeSabe = listOf(500, 408, 429, 502, 503, 504).map(::codigo) +
+        // hz:be9ff982:D1: un 403 habla del permiso, no del pedido: el toque de antes, sin respuesta, pudo entrar.
+        val noSeSabe = listOf(500, 408, 429, 502, 503, 504, 403).map(::codigo) +
             MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST) + ok() + conflicto("ACCEPTED")
         for ((i, r) in noSeSabe.withIndex()) { server.enqueue(r); assertFalse("no se sabe #$i", dijoQueNo(repo.prepararYa("o1"))) }
-        assertTrue(dijoQueNo(AccionResultado.PinNoSirve("x")) && dijoQueNo(AccionResultado.ConfirmandoPago("x")))
+        assertFalse("el PIN tampoco", dijoQueNo(AccionResultado.PinNoSirve("x")))
+        assertTrue(dijoQueNo(AccionResultado.ConfirmandoPago("x")))
     }
 
     @Test
@@ -1368,5 +1375,128 @@ class OnlineOrdersRepositoryTest {
         // El portal de un WiFi contesta 200 con su página: no la contestó el SERVIDOR.
         server.enqueue(MockResponse().setBody("<html>Acepta las condiciones</html>"))
         assertEquals(null, repo.confirmPrint("o1", "dev-9"))
+    }
+
+    // MARK: - hz:be9ff982:D1: los ya pagados en línea que esperan a que la clienta llegue
+
+    private fun pagadoAlLlegar(orderId: String = "o1", extra: String = ""","pagado":true""") =
+        """{"clave":"p:$orderId","guardadoId":null,"orderId":"$orderId","folio":"W4K7","customerName":"Ana","total":84.5,"lines":[],"desenlace":null$extra}"""
+
+    private suspend fun alLlegar(vararg renglones: String): List<GuardadoParaCaja> {
+        server.enqueue(MockResponse().setBody(toPay("[${renglones.joinToString(",")}]", """{"toPay":0,"toDeliver":0,"alLlegar":${renglones.size}}""")))
+        return repo.porPagar(conLatido = false).getOrThrow().alLlegar
+    }
+
+    @Test
+    fun `P1 que renglon es lo dice orderId y nunca pagado`() = runTest {
+        val l = alLlegar(
+            pagadoAlLlegar("o1"),
+            pagadoAlLlegar("o2", ""","pagado":false"""),
+            guardado(),
+            // Imposible hoy; si llega, sin cuenta no hay nada pagado que entregar.
+            guardado(""","orderId":null,"pagado":true""").replace("g1", "g2"),
+        )
+        assertEquals(listOf("p:o1", "p:o2", "g:g1", "g:g2"), l.map { it.clave })
+        assertEquals(listOf(null, null, "g1", "g2"), l.map { it.guardadoId })
+        assertEquals(listOf("o1", "o2", null, null), l.map { it.orderId })
+        assertEquals(listOf(true, false, false, false), l.map { it.pagado })
+        assertEquals("con cuenta no se queda con el id del guardado: por él se cobra y se cancela",
+            null, alLlegar(pagadoAlLlegar().replace(""""guardadoId":null""", """"guardadoId":"g9"""")).single().guardadoId)
+    }
+
+    @Test
+    fun `P1 con un SERVIDOR viejo el renglon es el guardado de siempre`() = runTest {
+        val g = alLlegar(guardado()).single()
+        assertEquals("g1", g.guardadoId)
+        assertEquals("g:g1", g.clave)
+        assertNull(g.orderId)
+        assertFalse(g.pagado)
+    }
+
+    @Test
+    fun `un pagado vencido o cancelado trae su desenlace y uno sin cuenta ni guardado se salta`() = runTest {
+        val l = alLlegar(
+            pagadoAlLlegar("o1", ""","pagado":true,"vencido":true""").replace(""""desenlace":null""", """"desenlace":"VENCIDO""""),
+            pagadoAlLlegar("o2").replace(""""desenlace":null""", """"desenlace":"CANCELADO""""),
+            """{"guardadoId":null,"orderId":null,"folio":"X1X1","total":1,"lines":[],"desenlace":null}""",
+        )
+        assertEquals(
+            listOf("o1" to DesenlaceDeGuardado.VENCIDO, "o2" to DesenlaceDeGuardado.CANCELADO),
+            l.map { it.orderId to it.desenlace },
+        )
+    }
+
+    private suspend fun yaLlegoPagado(data: String): ResultadoYaLlegoPagado {
+        server.enqueue(yaLlegoCon(data))
+        return repo.yaLlegoPagado("o1")
+    }
+
+    @Test
+    fun `P1 Ya llego de un pagado va a la ruta de su cuenta, sin cuerpo o con el PIN`() = runTest {
+        yaLlegoPagado("""{"outcome":"OK","orderId":"o1","folio":"W4K7","pagado":true,"estadoFolio":"POR_ENTREGAR"}""")
+        val r = server.takeRequest(1, TimeUnit.SECONDS)!!
+        assertEquals("POST", r.method)
+        assertTrue(r.path!!.endsWith("/mobile/venues/v1/online-orders/o1/ya-llego"))
+        assertEquals("{}", r.body.readUtf8())
+        assertNull("sólo la llevan las lecturas", r.getHeader("x-online-orders-pagados-al-llegar"))
+
+        server.enqueue(yaLlegoCon("""{"outcome":"CONFIRMANDO_PAGO","orderId":"o1","folio":"W4K7","pagado":false}"""))
+        repo.yaLlegoPagado("o1", "tok", 1L)
+        assertEquals("""{"autorizacion":"tok"}""", server.takeRequest(1, TimeUnit.SECONDS)!!.body.readUtf8())
+    }
+
+    @Test
+    fun `P1 cada respuesta de Ya llego de un pagado, y ninguna es cobrar`() = runTest {
+        fun y(outcome: String, estado: String?, pagado: Boolean? = true, extra: String = "") =
+            """{"outcome":"$outcome","orderId":"o1","folio":"W4K7"${pagado?.let { ""","pagado":$it""" }.orEmpty()}${estado?.let { ""","estadoFolio":"$it"""" }.orEmpty()}$extra}"""
+        val r = ResultadoYaLlegoPagado.Desconocido
+        for ((data, esperado) in listOf(
+            y("OK", "POR_ENTREGAR") to ResultadoYaLlegoPagado.Entregar,
+            // El reenvío con el mismo PIN, y otra caja que ya lo había marcado.
+            y("OK", "POR_ENTREGAR", extra = ""","aplicadoAqui":true""") to ResultadoYaLlegoPagado.Entregar,
+            y("OK", "ENTREGADO", extra = ""","aplicadoAqui":true""") to ResultadoYaLlegoPagado.YaEntregado,
+            y("YA_LLEGO", "POR_ENTREGAR") to ResultadoYaLlegoPagado.Entregar,
+            y("YA_LLEGO", "ENTREGADO") to ResultadoYaLlegoPagado.YaEntregado,
+            y("YA_LLEGO", "CANCELADO") to ResultadoYaLlegoPagado.SeCancelo,
+            y("CANCELADO", null, pagado = null) to ResultadoYaLlegoPagado.SeCancelo,
+            y("VENCIDO_PAGADO", null) to ResultadoYaLlegoPagado.Vencido,
+            y("CONFIRMANDO_PAGO", null, pagado = false) to ResultadoYaLlegoPagado.ConfirmandoPago,
+            // Lo que no puede ser no se adivina, y nunca invita a cobrar.
+            y("YA_LLEGO", "POR_PAGAR") to r,
+            y("OK", "POR_PAGAR", pagado = false, extra = ""","puedeCobrar":true""") to r,
+            y("OK", "POR_ENTREGAR", pagado = false) to r,
+            y("OK", "POR_ENTREGAR", pagado = null) to r,
+            y("OK", null) to r,
+            y("YA_LLEGO", "EN_ESPERA") to r,
+            y("CAMBIO_DE_TOTAL", null, extra = ""","antes":"84.00","ahora":"90.00"""") to r,
+            y("VENCIDO", null) to r,
+            y("OTRO", null) to r,
+        )) assertEquals(data, esperado, yaLlegoPagado(data))
+    }
+
+    @Test
+    fun `P1 los rechazos y la falta de respuesta de Ya llego de un pagado`() = runTest {
+        suspend fun con(codigo: Int, cuerpo: String): ResultadoYaLlegoPagado {
+            server.enqueue(MockResponse().setResponseCode(codigo).setBody(cuerpo))
+            return repo.yaLlegoPagado("o1", "tok", 1L)
+        }
+        val falta = "La cuenta de este pedido cambió y le falta un pago. Pídele al gerente que la revise en el panel."
+        assertEquals(ResultadoYaLlegoPagado.FaltaUnPago(falta),
+            con(409, """{"error":"Conflict","message":"$falta","code":"PAYMENT_REQUIRED"}"""))
+        assertEquals(ResultadoYaLlegoPagado.YaNoEsta, con(404, """{"message":"x","code":"ORDER_NOT_FOUND"}"""))
+        assertEquals(ResultadoYaLlegoPagado.SinPermiso, con(403, """{"error":"Forbidden","message":"Permission 'orders:update' required"}"""))
+        assertEquals(ResultadoYaLlegoPagado.NoSirveElPin("Ese PIN ya no autoriza esta acción"),
+            con(403, """{"error":"Ese PIN ya no autoriza esta acción","code":"AUTORIZACION_NO_SIRVE"}"""))
+        for (codigo in listOf(400, 404, 409)) {
+            assertEquals("$codigo", ResultadoYaLlegoPagado.Rechazo, con(codigo, """{"message":"otra cosa"}"""))
+        }
+        for (codigo in listOf(408, 429, 500, 503)) {
+            assertEquals("$codigo", ResultadoYaLlegoPagado.SinRespuesta, con(codigo, "{}"))
+        }
+        for (cuerpo in listOf("", "no es json", """{"success":true}""")) {
+            assertEquals("200 «$cuerpo»", ResultadoYaLlegoPagado.SinRespuesta, con(200, cuerpo))
+        }
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        assertEquals(ResultadoYaLlegoPagado.SinRespuesta, repo.yaLlegoPagado("o1"))
     }
 }

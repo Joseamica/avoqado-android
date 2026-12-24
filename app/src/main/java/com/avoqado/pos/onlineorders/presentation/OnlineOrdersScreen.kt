@@ -147,6 +147,7 @@ fun OnlineOrdersScreen(
     val muestraAcciones = viewModel.muestraAccionesDePedido
     val muestraCancelar = viewModel.muestraCancelar
     val muestraYaLlego = viewModel.muestraYaLlego
+    val muestraYaLlegoPagado = viewModel.muestraYaLlegoPagado
     val muestraCancelarGuardado = viewModel.muestraCancelarGuardado
     val coincidenciasAlLlegar by viewModel.coincidenciasAlLlegar.collectAsState()
     val cambioDeTotal by viewModel.cambioDeTotal.collectAsState()
@@ -243,11 +244,13 @@ fun OnlineOrdersScreen(
                             onCobrar = viewModel::cobrar,
                             onReimprimir = viewModel::reimprimir,
                             onCargarMas = viewModel::cargarMas,
+                            ahoraDelServidor = ahora.plusMillis(desfaseDelServidorMs),
                             claveAntes = when {
                                 seccionFolios != null -> CLAVE_BUSCADOR_FOLIOS
                                 mostrarFolios -> CLAVE_ERROR_FOLIOS // también la del «Leyendo folios…»
                                 else -> null
                             },
+                            lugarAntes = lugarDeLosFolios(foliosEnPantalla, coincidenciasAlLlegar, busqueda) to reparto?.pedidos?.map { it.orderId },
                             foliosAntes = if (!mostrarFolios) null else {
                                 {
                                     seccionesDeFolios(
@@ -276,9 +279,10 @@ fun OnlineOrdersScreen(
                                         onAbrirYCobrar = viewModel::abrirYCobrar,
                                         coincidenciasAlLlegar = coincidenciasAlLlegar,
                                         puedeYaLlego = muestraYaLlego,
+                                        puedeYaLlegoPagado = muestraYaLlegoPagado,
                                         puedeCancelarGuardado = muestraCancelarGuardado,
                                         onYaLlego = viewModel::yaLlego,
-                                        onCancelarGuardado = { dialogo.abrir(it.guardadoId, TipoDeDialogo.CANCELAR_GUARDADO) },
+                                        onCancelarGuardado = { g -> g.guardadoId?.let { dialogo.abrir(it, TipoDeDialogo.CANCELAR_GUARDADO) } },
                                         noSePudoLeer = noSePudoLeer,
                                         onPrepararYa = { dialogo.abrir(it, TipoDeDialogo.PREPARAR_YA) },
                                     )
@@ -337,7 +341,7 @@ fun OnlineOrdersScreen(
         onRechazar = viewModel::rechazar,
         onCancelar = viewModel::cancelar,
         folios = foliosEnPantalla?.porPagar.orEmpty(),
-        guardados = (foliosEnPantalla?.alLlegar.orEmpty() + coincidenciasAlLlegar?.alLlegar.orEmpty()).distinctBy { it.guardadoId },
+        guardados = (foliosEnPantalla?.alLlegar.orEmpty() + coincidenciasAlLlegar?.alLlegar.orEmpty()).distinctBy { it.clave },
         sinConexion = sinConexion,
         onCancelarGuardado = viewModel::cancelarGuardado,
         porEntregar = foliosEnPantalla?.porEntregar.orEmpty(),
@@ -561,9 +565,13 @@ internal fun ListaDeBandeja(
     claveTrasPorAceptar: String? = null,
     /** Rappi 2b: las filas de «Rappi · por cobrar», justo después de «Por aceptar» (lo único que suena y vence va primero). */
     trasPorAceptar: (LazyListScope.() -> Unit)? = null,
+    /** hz:be9ff982:D1: la hora del SERVIDOR, para decir el día de uno que no se pidió hoy. */
+    ahoraDelServidor: Instant = Instant.now(),
     /** Tienda híbrida: la clave de la primera fila de [foliosAntes] (buscador o error) y sus filas, ANTES de «Por aceptar». */
     claveAntes: String? = null,
     foliosAntes: (LazyListScope.() -> Unit)? = null,
+    /** hz:24d26862:D4: lo que pintan [foliosAntes] y [trasPorAceptar]: al cambiar, mueve los pedidos de abajo ([sinToqueRepetido]). */
+    lugarAntes: Any? = null,
 ) {
     val espacio = AvoqadoTheme.spacing
 
@@ -586,8 +594,12 @@ internal fun ListaDeBandeja(
         contentPadding = androidx.compose.foundation.layout.PaddingValues(espacio.lg),
         verticalArrangement = Arrangement.spacedBy(espacio.md),
     ) {
-        fun tarjetas(titulo: String, lista: List<OnlineOrder>, seccion: SeccionDePedido, pie: (@Composable () -> Unit)? = null) {
+        /** [arriba]: las secciones de pedidos que van antes que ésta. */
+        fun tarjetas(
+            titulo: String, lista: List<OnlineOrder>, seccion: SeccionDePedido, arriba: List<List<OnlineOrder>> = emptyList(), pie: (@Composable () -> Unit)? = null,
+        ) {
             if (lista.isEmpty()) return
+            val lugar = lugarAntes to arriba.plusElement(lista).map { pedidos -> pedidos.map { it.orderId } }
             item(key = "h-$titulo") {
                 Text(
                     "$titulo (${lista.size})",
@@ -612,6 +624,8 @@ internal fun ListaDeBandeja(
                     onEntregado = { onEntregado(pedido.orderId) },
                     onCobrar = { onCobrar(pedido) },
                     onReimprimir = { onReimprimir(pedido.orderId) },
+                    ahoraDelServidor = ahoraDelServidor,
+                    lugar = lugar,
                 )
             }
             if (pie != null) item(key = "pie-$titulo") { pie() }
@@ -629,8 +643,8 @@ internal fun ListaDeBandeja(
         foliosAntes?.invoke(this)
         tarjetas(TextosPedidosEnLinea.SECCION_POR_ACEPTAR, secciones.porAceptar, SeccionDePedido.POR_ACEPTAR)
         trasPorAceptar?.invoke(this)
-        tarjetas(TextosPedidosEnLinea.SECCION_EN_PREPARACION, secciones.enPreparacion, SeccionDePedido.EN_PREPARACION, cargarMas)
-        tarjetas(TextosPedidosEnLinea.SECCION_LISTOS, secciones.listos, SeccionDePedido.LISTOS, cargarMas)
+        tarjetas(TextosPedidosEnLinea.SECCION_EN_PREPARACION, secciones.enPreparacion, SeccionDePedido.EN_PREPARACION, listOf(secciones.porAceptar), cargarMas)
+        tarjetas(TextosPedidosEnLinea.SECCION_LISTOS, secciones.listos, SeccionDePedido.LISTOS, listOf(secciones.porAceptar, secciones.enPreparacion), cargarMas)
         tarjetas(
             TextosPedidosEnLinea.SECCION_HOY, secciones.hoy, SeccionDePedido.HOY,
             pie = if (hoyRecortado) {

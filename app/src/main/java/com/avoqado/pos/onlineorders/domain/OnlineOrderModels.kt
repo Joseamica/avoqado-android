@@ -174,9 +174,14 @@ data class ConteosPorPagar(
 /** Cursores de «Cargar más» por sección; null = no hay más. */
 data class CursoresPorPagar(val toPay: String?, val toDeliver: String?, val alLlegar: String? = null)
 
-/** Un pedido hecho antes de abrir caja («Se prepara al llegar»). Todavía no es cuenta: nace al tocar «Ya llegó». */
+/**
+ * Un renglón de «Se prepara al llegar». Qué es lo decide [orderId], nunca [pagado]:
+ * - sin él, un guardado ([guardadoId]): se pidió antes de abrir caja y todavía no es cuenta; nace al tocar «Ya llegó».
+ * - con él (hz:be9ff982:D1), uno que la clienta ya pagó con tarjeta en línea: ya es cuenta y no hay nada que cobrar. «Ya llegó» sólo lo
+ *   manda a prepararse. No tiene [guardadoId], así que ni el cobro ni «Cancelar pedido», que lo necesitan, lo alcanzan.
+ */
 data class GuardadoParaCaja(
-    val guardadoId: String,
+    val guardadoId: String?,
     val folio: String,
     val nombre: String?,
     val totalCents: Long,
@@ -187,7 +192,14 @@ data class GuardadoParaCaja(
     val desenlace: DesenlaceDeGuardado?,
     /** hz:a5bfc2b4:D1: para qué salida lo pidió; null en los de siempre (y con un SERVIDOR viejo). */
     val salida: SalidaDeClase? = null,
-)
+    /** hz:be9ff982:D1: la cuenta de uno ya pagado en línea; null en un guardado (y con un SERVIDOR viejo). */
+    val orderId: String? = null,
+    /** El cargo ya se cobró. `false` con [orderId] = el banco todavía lo está confirmando. */
+    val pagado: Boolean = false,
+) {
+    /** La llave del renglón, armada como la del SERVIDOR: dos con el mismo folio no se confunden. */
+    val clave: String get() = if (orderId != null) "p:$orderId" else "g:$guardadoId"
+}
 
 /** [nombre] nulo = el producto ya no está en el catálogo; los extras sin nombre se omiten al leer. */
 data class RenglonDeGuardado(val nombre: String?, val cantidad: Int, val nota: String?, val extras: List<Pair<String, Int>>)
@@ -224,6 +236,32 @@ sealed interface ResultadoYaLlego {
     data class Rechazo(val mensaje: String) : ResultadoYaLlego
     /** Permisos 4e-1 (hz:1c2e2347:D7): `403 AUTORIZACION_NO_SIRVE`, con el texto del SERVIDOR: hay que pedir el PIN otra vez. */
     data class NoSirveElPin(val texto: String) : ResultadoYaLlego
+}
+
+/**
+ * hz:be9ff982:D1: lo que contestó «Ya llegó» de uno ya pagado en línea. 🔴 A propósito es otro tipo y no tiene un caso «cobrar»: conteste
+ * lo que conteste el SERVIDOR, un pagado no puede terminar en la pantalla de cobro.
+ */
+sealed interface ResultadoYaLlegoPagado {
+    /** Está pagado y ya se mandó a preparar (ahora, o antes en otra caja). */
+    data object Entregar : ResultadoYaLlegoPagado
+    data object YaEntregado : ResultadoYaLlegoPagado
+    data object SeCancelo : ResultadoYaLlegoPagado
+    /** Pasó su hora: el dueño lo resuelve en el panel. */
+    data object Vencido : ResultadoYaLlegoPagado
+    /** El banco todavía no contesta: se puede volver a tocar. */
+    data object ConfirmandoPago : ResultadoYaLlegoPagado
+    /** `409 PAYMENT_REQUIRED`: a la cuenta le falta un pago. [mensaje] es el del SERVIDOR y se enseña tal cual. */
+    data class FaltaUnPago(val mensaje: String) : ResultadoYaLlegoPagado
+    data object YaNoEsta : ResultadoYaLlegoPagado
+    /** Algo que esta versión no conoce (también un `POR_PAGAR`, que no puede ser): nunca se invita a cobrarlo. */
+    data object Desconocido : ResultadoYaLlegoPagado
+    /** Sin red, tiempo agotado, 5xx o cuerpo ilegible: no se sabe si llegó; otro toque es seguro. */
+    data object SinRespuesta : ResultadoYaLlegoPagado
+    data object SinPermiso : ResultadoYaLlegoPagado
+    data object Rechazo : ResultadoYaLlegoPagado
+    /** `403 AUTORIZACION_NO_SIRVE`, con el texto del SERVIDOR: hay que pedir el PIN otra vez. */
+    data class NoSirveElPin(val texto: String) : ResultadoYaLlegoPagado
 }
 
 /** Permisos 4e-1 (hz:1c2e2347:D7): [NO_SIRVE_EL_PIN] = `403 AUTORIZACION_NO_SIRVE` (el texto lo pone la pantalla). */
@@ -336,7 +374,7 @@ sealed interface AccionResultado {
     /** `409 ONLINE_ORDER_CONFIRMING_PAYMENT`: el banco aún confirma el pago; no es error rojo. */
     data class ConfirmandoPago(val mensaje: String) : AccionResultado
     data class Error(val mensaje: String) : AccionResultado {
-        /** hz:a5bfc2b4:D1: falló sin decir si se aplicó (408, 429, 5xx). Va en el cuerpo: no cuenta para `equals`. */
+        /** hz:a5bfc2b4:D1: falló sin decir si se aplicó (408, 429, 5xx, o un 403: habla del permiso). Va en el cuerpo: no cuenta para `equals`. */
         var sinSaber: Boolean = false
             internal set
     }
@@ -344,9 +382,12 @@ sealed interface AccionResultado {
     data class PinNoSirve(val texto: String) : AccionResultado
 }
 
-/** hz:a5bfc2b4:D1: el SERVIDOR contestó que no se hizo. Sin respuesta, o con una que no lo dice, pudo haberse hecho. PURA. */
+/**
+ * hz:a5bfc2b4:D1: el SERVIDOR contestó que no se hizo. Sin respuesta, o con una que no lo dice, pudo haberse hecho; también con un «no» a la persona
+ * (403 o un PIN que no sirve, hz:be9ff982:D1): el toque de antes, sin respuesta, pudo entrar. PURA.
+ */
 fun dijoQueNo(resultado: AccionResultado): Boolean = when (resultado) {
-    AccionResultado.Hecho, AccionResultado.SinConexion -> false
+    AccionResultado.Hecho, AccionResultado.SinConexion, is AccionResultado.PinNoSirve -> false
     is AccionResultado.Error -> !resultado.sinSaber
     else -> true
 }
