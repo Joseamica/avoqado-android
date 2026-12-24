@@ -691,6 +691,22 @@ class CalendarViewModelTest {
     }
 
     @Test
+    fun `quien veia otro dia y pasa a Semana al cambiar el dia ve la semana de ese dia`() = conReloj {
+        contestan(Result.success(emptyList()))
+        val vm = calendario()
+        advanceUntilIdle()
+        vm.setDate(LocalDate.of(2026, 12, 22))
+
+        ahora = anoche.plusDays(5)
+        vm.setView(CalendarView.WEEK)
+        vm.refresh(showLoading = false, background = true)
+        advanceUntilIdle()
+
+        assertEquals("2026-12-28", vm.state.value.today.toString())
+        assertEquals("2026-12-22", vm.state.value.selectedDate.toString())
+    }
+
+    @Test
     fun `quien veia otro dia se queda ahi, y solo cambia cual es hoy`() = conReloj {
         contestan(Result.success(emptyList()))
         val vm = calendario()
@@ -715,6 +731,7 @@ class CalendarViewModelTest {
         runCurrent()
         hayServidor.value = false
         contestan(Result.failure(java.net.SocketTimeoutException("timeout")))
+        runCurrent() // la red se fue antes de medianoche
 
         ahora = anoche.plusHours(12)
         advanceTimeBy(31_000)

@@ -139,6 +139,7 @@ class CalendarViewModel @Inject constructor(
     }
 
     fun setView(view: CalendarView) {
+        pasarAlDiaNuevo() // antes de cambiar lo que se ve: decide con lo que la persona estaba viendo
         _state.update { it.copy(view = view) }
         secureStorage.calendarViewForCurrentVenue = view.name
         fetch()
