@@ -3,9 +3,15 @@
 ## [Unreleased]
 
 ### Fixed
-- **Calendario: arrastrar dos veces la misma cita ya parte de su hora de ahora (ANDROID y WINDOWS, hz:d4b40380:D11).** Al moverla de 12:00 a 13:00 y
-  arrastrarla otra hora, la confirmación decía «12:00 → 13:00» en vez de «13:00 → 14:00», y así quedaba si se confirmaba sin leer. También si
-  alguien la había movido en el panel. En Semana pasaba al moverla dentro de la misma hora. iOS: no le pasa.
+- **Si el servidor falla a medias, la caja ya no pide todo una y otra vez ni parpadea «Sin conexión» (ANDROID y WINDOWS, hz:2ff61ccf:D4).** Con unas
+  consultas fallando y otras contestando bien, la conexión se daba por caída y por recuperada varias veces por segundo, y en cada vuelta las
+  pantallas y las colas pedían lo suyo otra vez (medido: 70 peticiones en unos 7 segundos). Ahora, recién vuelta la conexión, un error del
+  servidor no la da por caída hasta que pasan 10 segundos; ahí se comprueba y lo guardado se vuelve a mandar. Si nadie contesta, «Sin conexión»
+  sale al momento, como antes. iOS: le toca lo mismo, va después.
+- **Mesas: al dividir la cuenta, el porcentaje de propina de cada persona sale de lo que ella paga (ANDROID y WINDOWS, hz:2ff61ccf:D3).** En una
+  mesa de $115 en «Partes iguales» entre 2, a la segunda persona el 10 % le salía $11.50, el de toda la mesa; ahora son $5.75, y la hoja dice
+  «Porcentajes sobre $57.50». Una sola persona que paga en dos formas sigue viendo el de toda la cuenta. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
 - **«Crear cliente» en una venta ya cobrada ya no se cierra a medio guardar (ANDROID y WINDOWS, hz:94a235df:D11).** En el detalle, el reembolso y
   el cambio, arrastrar la hoja hacia abajo o tocar fuera la cerraba: el cliente se creaba y no quedaba en la venta. Mientras guarda ya no se cierra;
   al terminar se cierra como siempre, y si falla se ve el motivo. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
@@ -17,6 +23,17 @@
   sin conexión y la mesa seguía abierta por otra cuenta, al volver a entrar «Pagar» decía «No se pudo confirmar el saldo de esta cuenta con el
   servidor»: no cobraba dos veces, pero la caja no sabía que ya se había pagado. Ahora dice «Esperando que suba el pago anterior», como con
   internet, y se quita solo al subir; si ese pago quedó por revisar, lo dice. Sólo cambia el texto. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Mesas: un cobro por servicio ya no se pierde si sales de la mesa mientras se aplica (ANDROID y WINDOWS, hz:dcc82294:D4).** Con el servidor sin
+  contestar, si tocabas «Aplicar» y luego «Mesas» en la barra de abajo, el cobro se perdía sin aviso y la cuenta podía cobrarse sin el servicio. Ahora
+  se guarda en la caja y sube solo, una sola vez. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Calendario: arrastrar dos veces la misma cita ya parte de su hora de ahora (ANDROID y WINDOWS, hz:d4b40380:D11).** Al moverla de 12:00 a 13:00 y
+  arrastrarla otra hora, la confirmación decía «12:00 → 13:00» en vez de «13:00 → 14:00», y así quedaba si se confirmaba sin leer. También si
+  alguien la había movido en el panel. En Semana pasaba al moverla dentro de la misma hora. iOS: no le pasa.
+- **Mesas sin internet: un cobro por servicio puesto a mano ya se suma y la mesa se cobra (ANDROID y WINDOWS, hz:28d26371:D2).** En una mesa abierta
+  sin internet, al aplicar «Servicio 10 %» o «Descorche» la cuenta seguía igual y «Pagar» contestaba «Esta mesa tiene cambios sin sincronizar: cóbrala
+  cuando se sincronicen.». Ahora entra al total, el porcentaje sube con cada ronda, se cobra en efectivo y el ticket lo trae en su renglón. En la
+  ventana sale «Por sincronizar» y se puede *Quitar* mientras no haya salido del aparato. Al volver el internet queda una sola vez. También: «Subtotal (0)»
+  ya no enseña lo del servicio, y sin internet la lista de cobros no dice que no hay cuando no se pudo leer. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Mesas: una cortesía ya no se adelanta a un efectivo que falta por subir (ANDROID y WINDOWS, hz:14c40593:D14).** Si la cuenta traía un pago en
   efectivo guardado en el aparato, «Cortesía en la cuenta» de quien tiene el permiso llegaba antes que ese pago y se aceptaba, aunque una cuenta
   con un pago no las admite; sin internet quedaba guardada y se rechazaba al subir. Ahora no sale ni se guarda: dice «No se pudo dar la cortesía» y

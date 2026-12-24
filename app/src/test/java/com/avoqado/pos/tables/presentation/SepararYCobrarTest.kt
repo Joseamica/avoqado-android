@@ -378,10 +378,12 @@ class SepararYCobrarTest : ConTabletaDePrueba() {
         eligePropinaYSale(pantalla)
         assertEquals("la hoja la dice antes de dividir", 3700, pantalla.propinaSinCobrar())
         assertEquals("abrir la hoja no la quita", 3700, propina("o1"))
+        pantalla.tableSession.pagosDeLaMismaPersona = setOf("p-de-pagar")
 
         pantalla.olvidarPropinaAlDividir()
         assertEquals(0, propina("o1"))
         assertEquals(0, pantalla.propinaSinCobrar())
+        assertEquals("quien ya pagó en «Pagar» es otra persona (hz:2ff61ccf:D3)", emptySet<String>(), pantalla.tableSession.pagosDeLaMismaPersona)
     }
 
     @Test fun `con pagos preparados, dividir no toca su propina`() = runTest {
