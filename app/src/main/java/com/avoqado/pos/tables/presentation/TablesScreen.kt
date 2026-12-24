@@ -219,10 +219,10 @@ fun TablesScreen(
     var showAbrirCuenta by remember { mutableStateOf(false) }
     // Codex r5 #4: «+ Abrir cuenta» sólo con el permiso de abrir mesa (`tables:update`); sin él, no se ofrece.
     val abrirCuenta: (() -> Unit)? = if (viewModel.puedeAbrirCuenta) ({ viewModel.selectTable(null); showAbrirCuenta = true }) else null
-    // Codex r5 (antes de unir): lo que el diálogo de una acción (H74: las cinco) muestra y confirma se guarda al abrirlo; un acuse que cambia el id de
+    // Codex r5 (antes de unir): lo que el diálogo de Unir o Anular muestra y confirma se guarda al abrirlo; un acuse que cambia el id de
     // una cuenta mientras tanto ya no la saca del diálogo (el ViewModel actúa con su id de ahora).
     // r7: TODO lo seleccionado (mesas del plano y fichas) con la cuenta que se eligió; el ViewModel revisa, justo antes de cada petición, que
-    // esa cuenta siga viva donde estaba (nunca toma «la que esté ahora en la mesa»).
+    // esa cuenta siga viva donde estaba (nunca toma «la que esté ahora en la mesa»). H74: también Mover, Asignar y Cortesía.
     var seleccionDelDialogo by remember { mutableStateOf<List<DiningTable>>(emptyList()) }
     val avisoDeIsla by viewModel.avisoDeIsla.collectAsState()
     val rememberedTab by viewModel.rememberedTab.collectAsState()

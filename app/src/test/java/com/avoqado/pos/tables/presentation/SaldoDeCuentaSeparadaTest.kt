@@ -10,7 +10,11 @@ import com.avoqado.pos.core.domain.printing.ComandaDispatcher
 import com.avoqado.pos.payment.data.CashPaymentRepository
 import com.avoqado.pos.payment.data.EfectivoDelPedido
 import com.avoqado.pos.payment.data.model.ColaDelCobro
+import com.avoqado.pos.payment.data.model.PaymentFlowState
 import com.avoqado.pos.payment.presentation.PaymentCompletion
+import com.avoqado.pos.pos.data.model.CartItem
+import com.avoqado.pos.pos.data.model.CartItemType
+import com.avoqado.pos.pos.presentation.cart.CartState
 import com.avoqado.pos.sync.presentation.QuarantineViewModel
 import com.avoqado.pos.tables.data.Aplicado
 import com.avoqado.pos.tables.data.CuentaDeOrigen
@@ -173,29 +177,45 @@ class SaldoDeCuentaSeparadaTest : ConTabletaDePrueba() {
         assertEquals("ya subió: la pantalla de siempre", listOf(10000, false, false), abre())
     }
 
-    /** Lo que hace la app al decir «Pago exitoso»: libera la mesa y, sin red, suelta en el plano sólo la cuenta que se pagó. */
-    private suspend fun soltar(orden: String) {
-        tablet.repo.clearTable(SUCURSAL, "m4", orden).getOrThrow()
-        assertTrue(tablet.repo.soltarTrasCobroSinRed(SUCURSAL, "m4", orden, setOf(orden)) { true })
+    /** Lo que conecta `TableOrderScreen`: «Pagar», todo en efectivo, «Pago exitoso» y la mesa se suelta. */
+    private fun TestScope.pagarYSoltar(pantalla: TableOrderViewModel, plano: TablesViewModel, cents: Int) {
+        assertTrue(pantalla.blockedNotice.value, abreElCobro(pantalla))
+        val cuenta = CartItem(type = CartItemType.CustomAmount, name = "Cuenta Mesa 4", unitPrice = tablet.sesion.current()!!.totalCents)
+        val cobro = tablet.cobro()
+        cobro.setSplitConfig("FULLPAYMENT")
+        cobro.startPaymentFlow(CartState(items = listOf(cuenta)), apertura = "cobro de $cents", habilitarPagoMixtoDeMesa = true, prepararMediosDeMesa = true)
+        esperarHasta("elegir cómo paga") { cobro.state.value == PaymentFlowState.SelectingPaymentMethod(cents) }
+        cobro.confirmCashPreset(cents)
+        esperarHasta("«Pago exitoso»") { cobro.state.value is PaymentFlowState.Success }
+        val pago = cobro.consumeCompletion()!!
+        assertTrue("suelta la mesa", pago.liquidaLaMesa())
+        plano.finishTableAfterPayment(cobroEnCola = pago.parteEnCola != null)
+        esperarHasta("soltar la mesa") { tablet.sesion.current() == null }
+        pantalla.viewModelScope.cancel() // la app sale de la cuenta al plano
     }
 
-    @Test fun `la original pagada sin internet deja en la mesa a la que todavía debe`() = runTest {
+    @Test fun `de «Pagar» a soltar la mesa, la original pagada sin internet deja a la que todavía debe`() = runTest {
         coEvery { tablet.api.clearTable(SUCURSAL, "m4") } answers { tablet.enLinea { SimpleSuccessResponse(true) } }
         coEvery { tablet.api.getTables(SUCURSAL) } answers {
             tablet.enLinea { TablesResponse(data = tablet.plano, capabilities = TablesCapabilities(openTableNewVisit = true)) }
         }
         val pantalla = mesa4EnPantalla()
         val k = separada(pantalla, "i3")
-        assertEquals(15840, cobrar(pantalla))
-        soltar("o1")
+        val plano = tablet.planoDeMesas()
+        fun mesa() = tablet.repo.tables.value.single { it.id == "m4" }
+        pagarYSoltar(pantalla, plano, 15840)
         assertEquals(listOf(k), cuentas().map { it.id })
-        assertTrue("la otra todavía debe", tablet.repo.tables.value.single { it.id == "m4" }.isOccupied)
+        assertTrue("la otra todavía debe", mesa().isOccupied)
 
-        ver(pantalla, k)
-        assertEquals(8910, cobrar(pantalla))
-        soltar(k)
-        assertTrue("ya nadie debe", tablet.repo.tables.value.single { it.id == "m4" }.isAvailable)
+        plano.startOrderingCheck(mesa(), cuentas().single()) {}
+        val otra = tablet.pantalla()
+        otra.loadCheck()
+        dice(otra, "Pagar $89.10")
+        pagarYSoltar(otra, plano, 8910)
+        assertTrue("ya nadie debe", mesa().isAvailable)
         assertEquals(listOf("SPLIT_ORDER", "PAY_CASH", "CLEAR_TABLE", "PAY_CASH", "CLEAR_TABLE").map { "$it PENDING" }, tablet.enLaCola())
+        val cobros = tablet.disco.filas.filter { it.type == "PAY_CASH" }
+        assertEquals(listOf("15840", "8910"), cobros.map { json(it.payloadJson).getValue("amountCents").jsonPrimitive.content })
     }
 
     @Test fun `una mesa abierta sin internet se separa y cada cuenta se cobra por lo suyo`() = runTest {

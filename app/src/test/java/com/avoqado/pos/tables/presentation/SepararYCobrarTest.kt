@@ -34,7 +34,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -342,21 +341,28 @@ class SepararYCobrarTest : ConTabletaDePrueba() {
         assertEquals(0, propina("o1"))
     }
 
-    @Test fun `ni con «Unir» del plano`() = runTest {
+    /** «Unir» del plano le junta la 5 a la 4, sin internet. */
+    private suspend fun TestScope.unirEnElPlano(preparado: PreparacionDeMesa) {
         tablet.plano = planoConMesa4() + mesa5
         tablet.repo.refresh(SUCURSAL).getOrThrow()
-        tablet.preparaciones["o1"] = PreparacionDeMesa(propinaPendienteCents = 3700, revision = 1)
+        tablet.preparaciones["o1"] = preparado
         tablet.conRed.value = false
-        val plano = tablet.planoDeMesas()
-        try {
-            var lote: Triple<Int, Int, String?>? = null
-            val (recibe, otra) = tablet.repo.tables.value
-            plano.bulkUnir(recibe, listOf(otra)) { ok, fail, motivo -> lote = Triple(ok, fail, motivo) }
-            esperarHasta("unir") { lote != null }
-            assertEquals("quedó en la cola", Triple(0, 0, null), lote)
-        } finally { plano.viewModelScope.cancel() }
+        var lote: Triple<Int, Int, String?>? = null
+        val (recibe, otra) = tablet.repo.tables.value
+        tablet.planoDeMesas().bulkUnir(recibe, listOf(otra)) { ok, fail, motivo -> lote = Triple(ok, fail, motivo) }
+        esperarHasta("unir") { lote != null }
+        assertEquals("quedó en la cola", Triple(0, 0, null), lote)
         assertEquals(listOf("MERGE_ORDERS PENDING"), tablet.enLaCola())
+    }
+
+    @Test fun `ni con «Unir» del plano`() = runTest {
+        unirEnElPlano(PreparacionDeMesa(propinaPendienteCents = 3700, revision = 1))
         assertEquals(0, propina("o1"))
+    }
+
+    @Test fun `con pagos preparados, juntar no toca su propina`() = runTest {
+        unirEnElPlano(conPagos)
+        assertEquals(conPagos, tablet.preparaciones["o1"])
     }
     private val mesa5 = DiningTable("m5", "5", status = "OCCUPIED", openOrders = listOf(OpenCheckSummary("o9", "1009", total = 50.0)))
     private fun rechazo() = HttpException(Response.error<Any>(400, "{\"message\":\"No se puede\"}".toResponseBody("application/json".toMediaType())))
