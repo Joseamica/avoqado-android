@@ -65,7 +65,6 @@ class PaqueteAlInscribirTest {
     private var pestanasTrabadasAlIrACobrar = false
     private lateinit var contesta: suspend () -> Result<ClassSessionAttendee>
     private var lecturas = 0
-    private var clientas = listOf(Customer(id = "c1", firstName = "Ana", lastName = "Gómez"))
 
     private val usado = PackageUse(used = true, message = "Se usó 1 clase de «8 clases»: le quedan 4.")
     private val sinPaquete = PackageUse(used = false, message = "No tiene un paquete vigente para esta clase.", reason = "NO_PACKAGE")
@@ -74,6 +73,7 @@ class PaqueteAlInscribirTest {
         id = "c1", firstName = "Ana", lastName = "Gómez",
         descuentoDelCliente = DescuentoDelCliente("d-10", "Cliente frecuente", "PERCENTAGE", 10.0),
     )
+    private var clientas = listOf(ana)
     private lateinit var atras: OnBackPressedDispatcher
 
     private var clase = Json { ignoreUnknownKeys = true }.decodeFromString(
