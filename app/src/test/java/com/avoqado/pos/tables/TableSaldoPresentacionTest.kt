@@ -83,6 +83,8 @@ class TableSaldoPresentacionTest {
         assertEquals("$0.00",textoSubtotalDeMesa(OrderDetail("R")))
         assertEquals("$100.00",textoSubtotalDeMesa(OrderDetail("R",subtotal=100.0,total=80.0)))
         assertEquals("$160.00",textoSubtotalDeMesa(OrderDetail("R",subtotal=0.0,total=160.0)))
+        // hz:28d26371:D2: sólo un descorche de $50.
+        assertEquals("$0.00",textoSubtotalDeMesa(OrderDetail("R",subtotal=0.0,total=50.0,serviceChargeAmount=50.0)))
     }
     @Test fun precuenta_provisional_usa_motivo_canonico_aunque_no_haya_items_servidor() {
         val canon=motivoParaNoImprimirPreCuenta(true,null,"local_L",false,false,

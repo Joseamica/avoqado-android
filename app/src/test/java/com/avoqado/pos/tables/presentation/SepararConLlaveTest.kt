@@ -182,7 +182,10 @@ class SepararConLlaveTest : ConTabletaDePrueba() {
         elServidorAceptaTodo()
         tablet.disco.ilegible = true
         assertTrue(tablet.repo.addRound(SUCURSAL, "o1", emptyList(), 3).exceptionOrNull() is TableServiceRepository.PorLaCola)
-        assertEquals(Aplicado.AL_SINCRONIZAR, tablet.repo.applyServiceCharge(SUCURSAL, "o1", "sc1").getOrNull())
+        assertEquals(Aplicado.AL_SINCRONIZAR, tablet.repo.moveOrder(SUCURSAL, "o1", "m5").getOrNull())
+        // hz:dcc82294:D4: un cobro por servicio ni se manda ni se guarda, como el descuento: podría ser el segundo toque.
+        assertTrue(tablet.repo.applyServiceCharge(SUCURSAL, "o1", "sc1").isFailure)
+        assertEquals(listOf("MOVE_ORDER PENDING"), tablet.enLaCola())
         nadaSalioEnDirecto()
     }
 

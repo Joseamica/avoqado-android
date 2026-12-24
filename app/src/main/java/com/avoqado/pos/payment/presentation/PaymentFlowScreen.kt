@@ -697,7 +697,8 @@ fun PaymentFlowScreen(
                 if (customerDisplayActive) {
                     WaitingForCustomerScreen(
                         title = "El cliente está eligiendo propina",
-                        subtitle = "Pídele que use la pantalla frente a él",
+                        subtitle = "Pídele que use la pantalla frente a él" +
+                            if (cobroDesdeMesa) "\n${porcentajesSobre(viewModel.currentTipPercentageBaseCents())}" else "",
                         skipLabel = "Continuar sin propina",
                         onSkip = { viewModel.submitTip(0) },
                         onCancel = cancelarElCobro,
@@ -741,6 +742,7 @@ fun PaymentFlowScreen(
                         onTipSelected = { viewModel.submitTip(it) },
                         onSkip = { viewModel.submitTip(0) },
                         onDismiss = viewModel::cerrarPropina,
+                        diceLaBase = cobroDesdeMesa,
                     )
                 }
             }
