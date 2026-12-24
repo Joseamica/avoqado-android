@@ -1340,7 +1340,7 @@ fun TableOrderScreen(
         val descuentoCents = remember(check?.discountAmount) {
             check?.discountAmount?.let { kotlin.math.round(it * 100).toInt() } ?: 0
         }
-        val paymentCart = remember(paymentSeedCents, session?.orderId, descuentoCents, nombreDeLaCuenta) {
+        val paymentCart = carritoDelCobro(paymentSeedCents, session?.orderId, descuentoCents, nombreDeLaCuenta) { nombre ->
             val cobrable = paymentSeedCents
             // Sólo se desglosa cuando el descuento CABE en lo que se va a
             // cobrar. En un pago parcial/split la semilla es menor que el
@@ -1351,7 +1351,7 @@ fun TableOrderScreen(
                 items = listOf(
                     com.avoqado.pos.pos.data.model.CartItem(
                         type = com.avoqado.pos.pos.data.model.CartItemType.CustomAmount,
-                        name = "Cuenta $nombreDeLaCuenta",
+                        name = "Cuenta $nombre",
                         unitPrice = subtotal,
                     ),
                 ),
@@ -4250,6 +4250,15 @@ private fun NoSePuedeDeshacerDialog(onCerrar: () -> Unit, onFusionar: () -> Unit
         }
     },
 ) { Text(com.avoqado.pos.tables.domain.LA_CUENTA_CAMBIO_DESPUES, style = MaterialTheme.typography.bodyLarge) }
+
+/**
+ * H75: el carrito del cobro de la mesa, el MISMO mientras el cobro siga abierto. Su [nombre] («Mesa 4 - 2») es el de cuando se abrió: si otro
+ * aparato cobra la primera cuenta, ésta pasa a llamarse «Mesa 4», y con otro carrito el cobro niega la tarjeta de regalo.
+ */
+@Composable
+internal fun carritoDelCobro(semillaCents: Int, orderId: String?, descuentoCents: Int, nombre: String,
+    armar: (String) -> com.avoqado.pos.pos.presentation.cart.CartState): com.avoqado.pos.pos.presentation.cart.CartState =
+    remember(semillaCents, orderId, descuentoCents) { armar(nombre) }
 
 /** «Separar en otra cuenta» con su espera: la hoja sigue abierta hasta que se abre el cobro y, si no se pudo, ahí mismo dice por qué. */
 @Composable

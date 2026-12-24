@@ -3,6 +3,9 @@
 ## [Unreleased]
 
 ### Fixed
+- **La tarjeta de regalo sigue sirviendo si la cuenta cambia de nombre con el cobro abierto (ANDROID y WINDOWS, hz:14c40593:D4).** Si otro aparato
+  cobraba la primera cuenta mientras se cobraba «Mesa 4 - 2», ésta pasaba a llamarse «Mesa 4» y la tarjeta contestaba «No se pudo preparar el
+  cobro». Ahora el cobro abierto conserva el nombre con que se abrió. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Cortesía, Mover y Asignar desde el plano cambian la cuenta que decía la ventana, o ninguna (ANDROID y WINDOWS, hz:14c40593:D4 y D14).** Con dos
   cuentas en la mesa, si otro aparato cobraba la primera con la ventana abierta, al confirmar se regalaba o se movía la otra. Ahora no se toca
   nada y dice «Esa cuenta cambió de lugar; vuelve a elegirla.». Además, una cuenta con efectivo por subir ya no se regala desde el plano, ni
