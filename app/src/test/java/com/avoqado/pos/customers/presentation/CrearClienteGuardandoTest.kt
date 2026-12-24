@@ -100,4 +100,22 @@ class CrearClienteGuardandoTest {
         rule.onNodeWithContentDescription("Cerrar").assertIsEnabled()
         assertFalse(PantallaDelPos.guardandoAlta.value)
     }
+
+    private fun fuente(ruta: String) = java.io.File("src/main/java/com/avoqado/pos/$ruta").readText()
+
+    /** Robolectric no reproduce que en Android 16 Material le gane al de adentro: se vigila que las tres hojas le quiten su «atrás». */
+    @Test fun `las hojas con Crear cliente atienden su propio atras`() {
+        listOf("IssueRefundSheet", "TransactionDetailSheet", "exchange/ExchangeScreen").forEach {
+            assertTrue(it, "else cerrarHoja" in fuente("transactions/presentation/$it.kt"))
+        }
+    }
+
+    /** Las funciones viven dentro del grafo, que no se monta aquí: se vigila que el candado vaya antes que todo. */
+    @Test fun `tocar una pestana o Ver no cierra el formulario que esta guardando`() {
+        val grafo = fuente("navigation/AvoqadoNavGraph.kt")
+        listOf("fun navigateToTab(tab: MainTab) {", "fun tocarPestana(tab: MainTab) {").forEach {
+            assertTrue(it, "guardandoAlta.value) return" in grafo.substringAfter(it).substringBefore("ultimaPestana = tab").substringBefore("moreTabReselectionTick++"))
+        }
+        assertTrue("bandejaSolicitada && !guardandoAlta" in fuente("settings/MoreMenuScreen.kt"))
+    }
 }

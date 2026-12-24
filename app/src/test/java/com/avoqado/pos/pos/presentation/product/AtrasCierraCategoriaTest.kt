@@ -87,4 +87,11 @@ class AtrasCierraCategoriaTest {
         val cuenta = fuente.substringAfter("            if (showPhoneCheck) {\n", "").substringBefore("Box(modifier")
         assertTrue("BackHandler(enabled = !showPayment) { showPhoneCheck = false }" in cuenta)
     }
+
+    /** El cobro vive dentro de `CheckoutScreen`, que no se monta aquí: se vigila que se trague el «atrás» antes de su pantalla. */
+    @Test fun `con el cobro abierto atras no cierra la categoria de abajo`() {
+        val cobro = java.io.File("src/main/java/com/avoqado/pos/pos/presentation/checkout/CheckoutScreen.kt").readText()
+            .substringAfter("// Payment flow overlay (full screen").substringBefore("PaymentFlowScreen(")
+        assertTrue("BackHandler {}" in cobro)
+    }
 }
