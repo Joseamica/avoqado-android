@@ -316,8 +316,7 @@ private fun LoadedDetailView(
                 .padding(top = if (showBackButton) 0.dp else 20.dp, bottom = 10.dp),
         )
 
-        // Cortesía badge: $0 payment with items that have value = fully comped order
-        if (transaction.amount == 0.0 && transaction.items.any { it.amount > 0 }) {
+        if (transaction.regaladaCompleta) {
             Text(
                 text = "• Cortesía •",
                 fontSize = metrics.smallSize,

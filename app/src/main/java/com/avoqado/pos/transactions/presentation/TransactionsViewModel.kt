@@ -1296,9 +1296,12 @@ internal fun Transaction.renglonesDelTotal(): List<Pair<String, String>> {
 internal fun Transaction.precioEnElDetalle(item: TransactionItem): String =
     if (cortesiaDelTicket != null && papelDelDetalle() != null) formatMoney(item.totalEnElTicket ?: item.amount) else item.formattedTotal
 
+/** Cobrada en $0 con productos que sí valen: se regaló completa. Devolver sólo la propina también viene en $0, y eso no regaló nada. */
+internal val Transaction.regaladaCompleta: Boolean get() = amount == 0.0 && tipAmount >= 0 && items.any { it.amount > 0 }
+
 /** ¿Se regaló? En Mostrador, la venta entera quedó en $0. En Mesas el producto se guarda en $0 y el SERVIDOR dice aparte cuánto valía. */
 internal fun Transaction.esCortesia(item: TransactionItem): Boolean =
-    (amount == 0.0 && item.amount > 0) ||
+    (regaladaCompleta && item.amount > 0) ||
         (cortesiaDelTicket != null && (item.totalEnElTicket ?: 0.0) > item.amount && papelDelDetalle() != null)
 
 private const val CUSTOMER_ASSIGNMENT_OFFLINE = "Necesitas conexión para asignar un cliente a esta venta"

@@ -89,6 +89,11 @@ class DetalleDeVentaDesgloseTest {
     fun `una venta de mostrador regalada completa sigue marcando sus productos`() {
         val v = venta(0.0).copy(items = listOf(TransactionItem(productName = "Coca", unitPrice = 25.0, amount = 25.0)))
         assertEquals(listOf(true), v.items.map { v.esCortesia(it) })
+        assertEquals(true, v.regaladaCompleta)
+        // Devolver sólo la propina también viene en $0: esos productos sí se cobraron.
+        val propinaDevuelta = v.copy(tipAmount = -5.0)
+        assertEquals(listOf(false), propinaDevuelta.items.map { propinaDevuelta.esCortesia(it) })
+        assertEquals(false, propinaDevuelta.regaladaCompleta)
     }
 
     /** «Por producto» con todo marcado guarda la copia de su papel, que sólo dice «Descuento»: aquí es la venta entera y su nombre sí llegó. */
