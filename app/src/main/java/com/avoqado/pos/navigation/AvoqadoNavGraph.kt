@@ -895,7 +895,7 @@ private fun MainScaffold(
                     com.avoqado.pos.reservations.presentation.classsessions.ClassSessionDetailScreen(
                         onClose = { navController.popBackStack() },
                         onEdit = { navController.navigate("class-sessions/$id/edit") },
-                        onChargeSeeded = { navigateToTab(MainTab.CHECKOUT) },
+                        onChargeSeeded = if (MainTab.CHECKOUT in graphVisibleTabs) ({ navigateToTab(MainTab.CHECKOUT) }) else null,
                     )
                 }
                 composable(
@@ -1254,7 +1254,7 @@ private fun MainScaffold(
                     com.avoqado.pos.reservations.presentation.classsessions.ClassSessionDetailScreen(
                         onClose = { navController.popBackStack() },
                         onEdit = { navController.navigate("class-sessions/$id/edit") },
-                        onChargeSeeded = { navigateToTab(MainTab.CHECKOUT) },
+                        onChargeSeeded = if (MainTab.CHECKOUT in graphVisibleTabs) ({ navigateToTab(MainTab.CHECKOUT) }) else null,
                     )
                 }
                 composable(
