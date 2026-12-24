@@ -295,6 +295,24 @@ class MesasEnPantallaAngostaTest {
     @Test
     fun `al regalar un producto el ultimo motivo se alcanza`() = elUltimoMotivoSeAlcanza { CortesiaDialog("Arrachera", onDismiss = {}, onConfirm = it) }
 
+    /** H64: con varias mesas elegidas salen varios avisos arriba de los motivos. */
+    @Test
+    fun `al cancelar varias mesas se leen los avisos y el ultimo motivo se alcanza`() {
+        val avisos = (1..8).map { "Mesa $it: sólo se cancela la cuenta 1 de 2 (\$60.00). Las demás siguen abiertas." }
+        var motivo: String? = null
+        compose.setContent { AvoqadoTheme { AnularCuentaDialog("Mesa 1", onDismiss = {}, onConfirm = { motivo = it }, avisos = avisos) } }
+        compose.onNodeWithText(avisos.first()).assertIsDisplayed()
+        compose.onNodeWithText("El cliente cambió de parecer").performScrollTo().performClick()
+        compose.onNodeWithText("Sí, cancelar cuenta").performClick()
+        assertEquals("El cliente cambió de parecer", motivo)
+    }
+
+    @Test
+    fun `al regalar desde el plano se lee el aviso`() {
+        compose.setContent { AvoqadoTheme { CortesiaDialog("lo de Mesa 4", onDismiss = {}, onConfirm = {}, avisos = listOf("Sólo una")) } }
+        compose.onNodeWithText("Sólo una").assertIsDisplayed()
+    }
+
     @Test
     fun `al regalar la cuenta el ultimo motivo se alcanza`() = elUltimoMotivoSeAlcanza { WholeCortesiaDialog(onDismiss = {}, onConfirm = it) }
 

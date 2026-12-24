@@ -491,6 +491,7 @@ fun TablesScreen(
     if (showBulkAnular) {
         AnularCuentaDialog(
             etiqueta = seleccionDelDialogo.joinToString(", ") { it.etiqueta },
+            avisos = avisosDeUnaSolaCuenta(seleccionDelDialogo, "se cancela"),
             onDismiss = { showBulkAnular = false },
             onConfirm = { reason ->
                 showBulkAnular = false
@@ -509,7 +510,8 @@ fun TablesScreen(
 
     if (showBulkCortesia) {
         CortesiaDialog(
-            productName = "las cuentas de ${selectedOccupied.size} mesa(s)",
+            productName = "lo de ${selectedOccupied.joinToString(", ") { it.etiqueta }}",
+            avisos = avisosDeUnaSolaCuenta(selectedOccupied, "se da de cortesía"),
             onDismiss = { showBulkCortesia = false },
             onConfirm = { reason ->
                 showBulkCortesia = false
@@ -556,6 +558,7 @@ fun TablesScreen(
         if (source != null) {
             AvoqadoDialog(
                 title = "Mover cuenta — ${source.etiqueta}",
+                description = avisosDeUnaSolaCuenta(listOf(source), "se mueve").firstOrNull(),
                 onDismiss = { showBulkMover = false },
             ) {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
@@ -1034,6 +1037,10 @@ private fun TableCheckSheet(
 
             // ── Occupied: check summary + the 3 Square actions ───────────
             table.isOccupied -> {
+                cuentaQueSeUsa(table)?.let {
+                    Text("${it.replaceFirstChar(Char::uppercase)}. Para ver las demás, abre la mesa.", style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(bottom = AvoqadoTheme.spacing.sm))
+                }
                 val order = table.currentOrder
                 // El dinero se lee del resumen, NO del puntero denormalizado: si
                 // `currentOrder` viene nulo (M9 con 2 cuentas), el sheet escondía
@@ -1172,6 +1179,7 @@ private fun TableCheckSheet(
                 fotoParaAnular?.let { foto ->
                     AnularCuentaDialog(
                         etiqueta = foto.etiqueta,
+                        avisos = avisosDeUnaSolaCuenta(listOf(foto), "se cancela"),
                         onDismiss = { fotoParaAnular = null },
                         onConfirm = { reason ->
                             fotoParaAnular = null
@@ -1201,6 +1209,7 @@ internal fun CortesiaDialog(
     productName: String,
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit,
+    avisos: List<String> = emptyList(),
 ) {
     val reasons = listOf(
         "Error de entrada",
@@ -1228,6 +1237,7 @@ internal fun CortesiaDialog(
     ) {
         // Se desliza: en un teléfono el último motivo quedaba aplastado y no se podía leer (hz:9a3fa1e1:D4).
         Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+            avisos.forEach { Text(it, modifier = Modifier.padding(bottom = AvoqadoTheme.spacing.sm)) }
             Text("Motivo", fontWeight = FontWeight.SemiBold)
             reasons.forEach { reason ->
                 Row(
@@ -1369,6 +1379,8 @@ internal fun AnularCuentaDialog(
     etiqueta: String,
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit,
+    /** H64: [avisosDeUnaSolaCuenta]. */
+    avisos: List<String> = emptyList(),
 ) {
     val reasons = listOf(
         "Error de entrada",
@@ -1394,7 +1406,9 @@ internal fun AnularCuentaDialog(
             )
         },
     ) {
-        Column {
+        // Con varias mesas pueden salir varios avisos: se desliza, y los motivos se alcanzan.
+        Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+            avisos.forEach { Text(it, modifier = Modifier.padding(bottom = AvoqadoTheme.spacing.sm)) }
             Text("Motivo de la cancelación", fontWeight = FontWeight.SemiBold)
             reasons.forEach { reason ->
                 Row(
@@ -1443,6 +1457,20 @@ internal fun etiquetaDeTarjetaDeMesa(table: DiningTable, nowMs: Long, ajuste: Ta
         FloorLayoutBuilder.tableAccessibilityLabel(table, nowMs, ajuste),
         table.primaryCheck?.takeIf { table.isOccupied && table.openOrders.size <= 1 }?.let(::textoCuentaEnPlano),
     ).joinToString(", ")
+
+/**
+ * hz:14c40593:D4 (H64): la hoja y las acciones del plano usan una sola cuenta de la mesa ([DiningTable.primaryCheck]). Con más de una
+ * abierta, cuál es: «cuenta 1 de 2», con el lugar que lleva en «Cuentas de la mesa». Con una, null.
+ */
+internal fun cuentaQueSeUsa(table: DiningTable): String? = table.openOrders.takeIf { it.size > 1 }
+    ?.let { "cuenta ${it.indexOf(table.primaryCheck) + 1} de ${it.size}" }
+
+/** H64: un renglón por cada mesa con más de una cuenta; [accion] es «se cancela», «se mueve»… Unir no lo lleva: junta todas. */
+internal fun avisosDeUnaSolaCuenta(mesas: List<DiningTable>, accion: String): List<String> = mesas.mapNotNull { mesa ->
+    val cuenta = cuentaQueSeUsa(mesa) ?: return@mapNotNull null
+    val inicio = if (mesas.size > 1) "${mesa.etiqueta}: sólo" else "Sólo"
+    "$inicio $accion la $cuenta${mesa.primaryCheck?.let { " (${textoCuentaEnPlano(it)})" }.orEmpty()}. Las demás siguen abiertas."
+}
 
 /** Lo que dice el plano (y las listas de cuentas) de una cuenta: con un abono, lo que falta; si no, su total (hz:403fe421:D3). Sin red, sólo si se sabe. */
 internal fun textoCuentaEnPlano(check: com.avoqado.pos.tables.data.OpenCheckSummary): String =
