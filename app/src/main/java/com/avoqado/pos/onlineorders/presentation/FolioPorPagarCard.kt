@@ -29,13 +29,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -56,7 +49,6 @@ import com.avoqado.pos.onlineorders.domain.ListaPorPagar
 import com.avoqado.pos.onlineorders.domain.OnlineOrder
 import com.avoqado.pos.onlineorders.domain.TarjetaPorAbrir
 import java.time.Instant
-import kotlinx.coroutines.delay
 
 /** Claves de las filas de los folios (la lista las usa para «si estabas hasta arriba, te quedas hasta arriba»). */
 internal const val CLAVE_BUSCADOR_FOLIOS = "folios-buscador"
@@ -64,9 +56,6 @@ internal const val CLAVE_ERROR_FOLIOS = "folios-error"
 
 /** Toque mínimo de 48 dp (los botones de Material miden 40). */
 private val ALTO_MINIMO = 48.dp
-
-/** Lo que tarda el segundo toque de un doble toque. */
-private const val DOBLE_TOQUE_MS = 500L
 
 /**
  * Un folio de «Pedir por QR y pagar en caja»: «Folio W7K3P» (letras separadas y más grande que el nombre), el nombre, qué pidió y
@@ -222,24 +211,16 @@ fun FolioPorPagarCard(
                     // Lo cobrado aquí que el servidor todavía no cuenta (efectivo sin subir, tarjeta sin releer): esperan a que lo cuente.
                     val enLinea = !sinConexion && !ocupado && cobradoEnElAparatoCents == null && cobradoConTarjetaCents == null
                     val listo = yaEstaListo(pedido)
-                    // hz:be9ff982:D1: quien repite el toque de «Ya llegó» o de «Listo» no marca lo que la lista le puso debajo del dedo. Contestan tras
-                    // medio segundo sin toques desde que SE VEN así (uno ignorado lo reinicia: hay quien toca en ráfaga), sin apagarse: parpadearían.
-                    var ignorados by remember { mutableIntStateOf(0) }
-                    var contesta by remember(listo, lugar, ignorados) { mutableStateOf(false) }
-                    LaunchedEffect(listo, lugar, ignorados) {
-                        withFrameNanos { }
-                        delay(DOBLE_TOQUE_MS)
-                        contesta = true
-                    }
+                    val tocar = sinToqueRepetido(listo to lugar)
                     // «Entregado» no se deshace: más aire entre los dos para no tocar el equivocado.
                     Row(horizontalArrangement = Arrangement.spacedBy(espacio.md)) {
                         // R98: ya «Listo», sólo queda «Entregado» (la etiqueta de arriba lo dice).
                         if (!listo) {
-                            OutlinedButton(onClick = { if (contesta) onListo() else ignorados++ }, enabled = enLinea, modifier = Modifier.heightIn(min = ALTO_MINIMO).testTag("folio-listo-${pedido.orderId}")) {
+                            OutlinedButton(onClick = { tocar(onListo) }, enabled = enLinea, modifier = Modifier.heightIn(min = ALTO_MINIMO).testTag("folio-listo-${pedido.orderId}")) {
                                 Text(TextosPedidosEnLinea.LISTO)
                             }
                         }
-                        Button(onClick = { if (contesta) onEntregado() else ignorados++ }, enabled = enLinea, modifier = Modifier.heightIn(min = ALTO_MINIMO).testTag("folio-entregado-${pedido.orderId}")) {
+                        Button(onClick = { tocar(onEntregado) }, enabled = enLinea, modifier = Modifier.heightIn(min = ALTO_MINIMO).testTag("folio-entregado-${pedido.orderId}")) {
                             Text(TextosPedidosEnLinea.ENTREGADO)
                         }
                     }
@@ -505,6 +486,8 @@ internal fun LazyListScope.seccionesDeFolios(
             onYaLlego = onYaLlego,
             onCancelar = onCancelarGuardado,
             ahoraDelServidor = ahoraDelServidor,
+            // El folio del que acaba de llegar entra arriba, en «Por entregar», y baja a los que siguen esperando.
+            lugar = lista.tarjetasPorAbrir.map { it.orderId } + (porPagar + porEntregar).map { it.orderId },
         ) { onCargarMas(OnlineOrdersViewModel.SECCION_AL_LLEGAR) }
     }
 }

@@ -58,6 +58,8 @@ fun GuardadoCard(
     otroEnCurso: Boolean = false,
     /** hz:a5bfc2b4:D1: la hora del SERVIDOR, para «hoy» y «mañana» de su salida y de hasta cuándo vale. */
     ahoraDelServidor: Instant = Instant.now(),
+    /** hz:be9ff982:D1: lo que mueve esta tarjeta en la lista: al cambiar, «Ya llegó» espera su medio segundo ([sinToqueRepetido]). */
+    lugar: Any? = null,
 ) {
     val espacio = AvoqadoTheme.spacing
     val id = guardado.guardadoId ?: guardado.orderId
@@ -116,9 +118,11 @@ fun GuardadoCard(
             }
             if (guardado.desenlace == null) {
                 if (puedeYaLlego) {
+                    val habilitado = yaLlegoHabilitado(guardado, puedeYaLlego, sinConexion, ocupado || otroEnCurso)
+                    val tocar = sinToqueRepetido(habilitado to lugar)
                     Button(
-                        onClick = onYaLlego,
-                        enabled = yaLlegoHabilitado(guardado, puedeYaLlego, sinConexion, ocupado || otroEnCurso),
+                        onClick = { tocar(onYaLlego) },
+                        enabled = habilitado,
                         modifier = Modifier.heightIn(min = ALTO_MINIMO).testTag("ya-llego-$id"),
                     ) { Text(if (ocupado && guardado.orderId != null) TextosPedidosEnLinea.AVISANDO else textoDeYaLlego(ocupado, sinConexion)) }
                 }
@@ -156,8 +160,12 @@ internal fun LazyListScope.seccionAlLlegar(
     onYaLlego: (GuardadoParaCaja) -> Unit,
     onCancelar: (GuardadoParaCaja) -> Unit,
     ahoraDelServidor: Instant,
+    /** Lo que se pinta arriba de esta sección. */
+    lugar: Any? = null,
     onCargarMas: () -> Unit,
 ) {
+    // Con desenlace la tarjeta pierde sus botones: también mueve a las de abajo.
+    val lugarDeTodas = lugar to guardados.map { it.clave to it.desenlace }
     item(key = "h-al-llegar") {
         Column(Modifier.padding(top = AvoqadoTheme.spacing.sm), verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.xxs)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
@@ -187,6 +195,7 @@ internal fun LazyListScope.seccionAlLlegar(
             onYaLlego = { onYaLlego(g) },
             onCancelar = { onCancelar(g) },
             ahoraDelServidor = ahoraDelServidor,
+            lugar = lugarDeTodas,
         )
     }
     if (hayMas) {

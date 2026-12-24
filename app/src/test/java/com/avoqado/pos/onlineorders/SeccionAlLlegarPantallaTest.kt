@@ -239,7 +239,29 @@ class SeccionAlLlegarPantallaTest {
         tarjeta(guardado("g1", "W4K7"), onYaLlego = { toques++ })
         rule.onNodeWithText("2 × Café").assertExists()
         rule.onNodeWithText("Producto ya no disponible", substring = true).assertExists()
-        rule.onNodeWithText("Ya llegó").assertIsEnabled().performClick()
+        rule.onNodeWithText("Ya llegó").assertIsEnabled()
+        rule.mainClock.advanceTimeBy(600) // «Ya llegó» contesta medio segundo después de verse
+        rule.onNodeWithText("Ya llegó").performClick()
+        assertEquals(1, toques)
+    }
+
+    /** Termina el «Ya llegó» de otro y el botón se vuelve a habilitar: el dedo que venía repitiendo el toque no cuenta. */
+    @Test
+    fun `P1 Ya llego contesta medio segundo despues de volver a habilitarse`() {
+        var otroEnCurso by androidx.compose.runtime.mutableStateOf(true)
+        var toques = 0
+        rule.setContent {
+            GuardadoCard(guardado("g1", "W4K7"), puedeYaLlego = true, puedeCancelar = true, sinConexion = false, ocupado = false,
+                onYaLlego = { toques++ }, onCancelar = {}, otroEnCurso = otroEnCurso)
+        }
+        rule.onNodeWithTag("ya-llego-g1").assertIsNotEnabled()
+        rule.mainClock.advanceTimeBy(600)
+        otroEnCurso = false
+        rule.waitForIdle()
+        rule.onNodeWithTag("ya-llego-g1").assertIsEnabled().performClick()
+        assertEquals(0, toques)
+        rule.mainClock.advanceTimeBy(600)
+        rule.onNodeWithTag("ya-llego-g1").performClick()
         assertEquals(1, toques)
     }
 
@@ -310,7 +332,9 @@ class SeccionAlLlegarPantallaTest {
         rule.onNodeWithText("\$84.00").assertExists()
         rule.onNodeWithText("Cancelar pedido").assertDoesNotExist()
         rule.onNodeWithText("Cobrar", substring = true).assertDoesNotExist()
-        rule.onNodeWithText("Ya llegó").assertIsEnabled().performClick()
+        rule.onNodeWithText("Ya llegó").assertIsEnabled()
+        rule.mainClock.advanceTimeBy(600) // «Ya llegó» contesta medio segundo después de verse
+        rule.onNodeWithText("Ya llegó").performClick()
         assertEquals(1, toques)
     }
 

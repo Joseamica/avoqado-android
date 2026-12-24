@@ -27,6 +27,7 @@ import com.avoqado.pos.onlineorders.domain.ListaPorPagar
 import com.avoqado.pos.onlineorders.domain.OnlineOrder
 import com.avoqado.pos.onlineorders.domain.OnlineOrderItem
 import com.avoqado.pos.onlineorders.domain.OnlineOrderStatus
+import com.avoqado.pos.onlineorders.domain.ResultadoYaLlego
 import com.avoqado.pos.onlineorders.domain.ResultadoYaLlegoPagado
 import com.avoqado.pos.onlineorders.domain.SalidaDeClase
 import com.avoqado.pos.onlineorders.presentation.OnlineOrdersScreen
@@ -313,7 +314,7 @@ class SalidaPantallaTest {
 
     private fun tocar(etiqueta: String) = rule.onNodeWithTag(etiqueta).performClick()
 
-    /** Más que el medio segundo en que «Listo» y «Entregado» no contestan. */
+    /** Más que el medio segundo en que «Listo», «Entregado» y «Ya llegó» no contestan. */
     private fun dejarPasar() {
         rule.mainClock.advanceTimeBy(600)
         rule.waitForIdle()
@@ -376,6 +377,7 @@ class SalidaPantallaTest {
     @Test
     fun `P1 repetir el toque de Ya llego no manda Listo, ni repetir el de Listo manda Entregado`() {
         verUnoPorLlegar()
+        dejarPasar()
 
         tocar("ya-llego-n1"); rule.waitForIdle()
         tocar("folio-listo-n1"); rule.waitForIdle()
@@ -400,6 +402,7 @@ class SalidaPantallaTest {
             rule.mainClock.advanceTimeBy(300)
         }
         verUnoPorLlegar()
+        dejarPasar()
         tocar("ya-llego-n1"); rule.waitForIdle()
 
         rafaga("folio-listo-n1"); rule.waitForIdle()
@@ -414,6 +417,61 @@ class SalidaPantallaTest {
         dejarPasar()
         tocar("folio-entregado-n1"); rule.waitForIdle()
         coVerify(exactly = 1) { repo.delivered("n1", any(), any()) }
+    }
+
+    /**
+     * Dos en espera y se repite el toque de uno: el otro queda debajo del dedo. El de abajo sube a llenar el hueco; el de arriba baja, porque el
+     * folio del que llegó entra arriba, en «Por entregar». El toque a propósito, después, sí cuenta.
+     */
+    private fun repetirYaLlego(toco: String, otro: String) {
+        val esperan = listOf("n1", "n2").map { guardado(null).copy(guardadoId = null, orderId = it, pagado = true) }
+        val llegaron = mutableListOf<String>()
+        coEvery { repo.yaLlegoPagado(any(), any(), any()) } coAnswers {
+            llegaron += firstArg<String>()
+            leida = Result.success(lista(porEntregar = llegaron.map { folio(it, null, pagado = true) }, alLlegar = esperan.filter { it.orderId !in llegaron }))
+            ResultadoYaLlegoPagado.Entregar
+        }
+        ver(alLlegar = esperan)
+        dejarPasar()
+
+        tocar("ya-llego-$toco"); rule.waitForIdle()
+        rule.onNodeWithTag("ya-llego-$toco").assertDoesNotExist()
+        rule.onNodeWithTag("folio-entregado-$toco").assertExists()
+        tocar("ya-llego-$otro"); rule.waitForIdle()
+        assertEquals(listOf(toco), llegaron)
+
+        dejarPasar()
+        tocar("ya-llego-$otro"); rule.waitForIdle()
+        assertEquals(listOf(toco, otro), llegaron)
+    }
+
+    @Test
+    fun `P1 repetir Ya llego del primero no manda el de abajo`() = repetirYaLlego(toco = "n1", otro = "n2")
+
+    @Test
+    fun `P1 repetir Ya llego del segundo no manda el de arriba`() = repetirYaLlego(toco = "n2", otro = "n1")
+
+    /** Sin pagar: el SERVIDOR contesta que la clienta lo canceló, su tarjeta pierde los botones y la de abajo sube. */
+    @Test
+    fun `P1 repetir Ya llego de uno sin pagar tampoco manda el de abajo`() {
+        val esperan = listOf("g1", "g2").map { guardado(null).copy(guardadoId = it) }
+        val mandados = mutableListOf<String>()
+        coEvery { repo.yaLlego(any(), any(), any(), any(), any()) } coAnswers {
+            mandados += firstArg<String>()
+            leida = Result.success(lista(alLlegar = esperan.map { if (it.guardadoId in mandados) it.copy(desenlace = DesenlaceDeGuardado.CANCELADO) else it }))
+            ResultadoYaLlego.SeCancelo
+        }
+        ver(alLlegar = esperan)
+        dejarPasar()
+
+        tocar("ya-llego-g1"); rule.waitForIdle()
+        rule.onNodeWithTag("ya-llego-g1").assertDoesNotExist()
+        tocar("ya-llego-g2"); rule.waitForIdle()
+        assertEquals(listOf("g1"), mandados)
+
+        dejarPasar()
+        tocar("ya-llego-g2"); rule.waitForIdle()
+        assertEquals(listOf("g1", "g2"), mandados)
     }
 
     /** Un SERVIDOR viejo no manda ni `salida` ni el conteo; uno nuevo sin nadie esperando, tampoco. */
