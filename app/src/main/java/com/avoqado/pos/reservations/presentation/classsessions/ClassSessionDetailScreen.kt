@@ -46,6 +46,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -62,6 +63,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.avoqado.pos.bloqueo.PantallaDelPos
 import com.avoqado.pos.core.data.network.FalloDeLectura
 import com.avoqado.pos.designsystem.components.AvisoDeLecturaFallida
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
@@ -137,12 +139,17 @@ fun ClassSessionDetailScreen(
     LaunchedEffect(Unit) {
         viewModel.navigateToCheckout.collect {
             showAdd = false
+            PantallaDelPos.guardandoAlta.value = false // ya quedó: con la marca puesta, «Cobrar» no se abriría
             irACobrar?.invoke()
         }
     }
 
-    // Mientras inscribe no se sale: se descontaría su paquete y nadie lo sabría (como «Crear cita»). El envío tiene su tope.
+    // Mientras inscribe no se sale, ni por las pestañas: se descontaría su paquete y nadie lo sabría (como «Crear cliente»). El envío tiene su tope.
     androidx.activity.compose.BackHandler(enabled = isSubmitting) {}
+    DisposableEffect(isSubmitting) {
+        PantallaDelPos.guardandoAlta.value = isSubmitting
+        onDispose { PantallaDelPos.guardandoAlta.value = false }
+    }
 
     Scaffold(
         contentWindowInsets = WindowInsets(0),
