@@ -33,6 +33,8 @@ data class WaitlistUiState(
     val falloAlCargar: FalloDeLectura? = null,
     /** hz:fa9494ad:D9 (Codex r4 #4): «Quitar» que el SERVIDOR rechazó (sin permiso, sin red); antes no decía nada. */
     val avisoAlQuitar: String? = null,
+    /** hz:446f6f48:D9: a quiénes se está quitando; su renglón dice «Quitando…» y otro toque no manda nada (Codex r5 #2). */
+    val quitando: Set<String> = emptySet(),
     /** hz:446f6f48:D5: un «Agregar» va en camino; otro toque no manda nada (tres toques dejaban tres filas iguales). */
     val agregando: Boolean = false,
     /** hz:446f6f48:D5: título y texto del aviso cuando «Agregar» falla o se queda sin respuesta; antes no decía nada. */
@@ -57,6 +59,9 @@ class WaitlistViewModel @Inject constructor(
     /** La última consulta de clientes falló por la RED. */
     private var faltanClientes = false
 
+    /** Sube con cada alta, baja, cita o cambio de filtro: una lista pedida antes ya no vale. Va antes del `init`, que pide la primera. */
+    private var cambios = 0
+
     init {
         load()
         pedirClientes()
@@ -64,11 +69,15 @@ class WaitlistViewModel @Inject constructor(
         // through the create-reservation flow — so the row leaves the "Esperando" filter
         // without requiring a manual filter toggle.
         viewModelScope.launch {
-            repository.changes.collect { load() }
+            repository.changes.collect {
+                cambios++
+                load()
+            }
         }
     }
 
     fun setFilter(status: WaitlistStatus?) {
+        if (status != _state.value.statusFilter) cambios++
         _state.update { it.copy(statusFilter = status) }
         load()
     }
@@ -91,9 +100,12 @@ class WaitlistViewModel @Inject constructor(
     }
 
     fun load() {
+        val alPedirla = cambios
         _state.update { it.copy(isLoading = true, falloAlCargar = null) }
         viewModelScope.launch {
             val r = repository.fetchEntries(_state.value.statusFilter)
+            // hz:446f6f48:D9: con la red lenta, una pedida antes de la baja llegaba después y regresaba a la persona con sus botones.
+            if (alPedirla != cambios) return@launch
             _state.update { ui ->
                 if (r.isSuccess) {
                     ui.copy(isLoading = false, entries = r.getOrNull().orEmpty(), falloAlCargar = null)
@@ -144,18 +156,19 @@ class WaitlistViewModel @Inject constructor(
         _state.update { it.copy(avisoAlAgregar = null) }
     }
 
-    /** Codex r5 #2: un segundo toque de «Quitar» sobre la misma fila mientras va el primero no se manda. */
-    private val quitando = mutableSetOf<String>()
-
     fun removeEntry(id: String) {
-        if (!quitando.add(id)) return
+        if (id in _state.value.quitando) return
+        _state.update { it.copy(quitando = it.quitando + id) }
         viewModelScope.launch {
             repository.removeEntry(id)
-                // Quitada, se queda apartada: la fila sale al recargar (`repository.changes`) y otro toque antes de eso no se manda.
+                // Sale ya, sin esperar la recarga (`repository.changes`): con la red lenta su renglón volvía a enseñar «Quitar».
+                .onSuccess {
+                    _state.update { ui -> ui.copy(entries = ui.entries.filterNot { it.id == id }, quitando = ui.quitando - id) }
+                }
                 .onFailure { e ->
-                    quitando.remove(id)
                     _state.update {
                         it.copy(
+                            quitando = it.quitando - id,
                             avisoAlQuitar = com.avoqado.pos.core.data.network.ServerErrorText.humanize(
                                 e,
                                 "No se pudo quitar de la lista de espera. Inténtalo de nuevo.",

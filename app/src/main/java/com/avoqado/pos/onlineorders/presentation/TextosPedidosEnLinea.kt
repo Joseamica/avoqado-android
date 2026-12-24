@@ -81,6 +81,29 @@ object TextosPedidosEnLinea {
     const val REIMPRESION_FALLO = "No se pudo imprimir la comanda"
     /** hz:d97109a2:D7: salió en una impresora de cocina y en otra no (iOS debe copiarlo igual). */
     fun noSalioEn(folio: String, faltan: List<String>) = "El pedido #$folio no salió en ${faltan.joinToString(" ni en ")}. Revisa la impresora."
+    /**
+     * hz:a5bfc2b4:D1: la de uno de salida no ha salido; lo dice toda caja prendida, no sólo la que tocó «Preparar ya». La tablet puede ser de un
+     * negocio sin impresora ni cocina, y ahí sale en cada pedido: por eso no es el texto de la TPV («…en esta terminal: avísale a cocina»).
+     */
+    fun comandaNoSalio(folio: String) = "La comanda del pedido $folio no salió en esta caja: prepáralo o avísale a quien lo prepara"
+
+    /** hz:a5bfc2b4:D1: varias a la vez (una clase entera). Dice cuáles; de más de seis, las primeras cinco y cuántas más. */
+    fun comandasNoSalieron(folios: List<String>) =
+        "Las comandas de los pedidos ${nombrados(folios)} no salieron en esta caja: prepáralas o avísale a quien las prepara"
+
+    /**
+     * hz:a5bfc2b4:D1: en un negocio sin impresora ni pantalla de cocina no hay comanda: sólo se dice que ya es hora. [hora]: la de su salida, si se
+     * sabe. iOS los copia igual.
+     */
+    fun yaEsHoraDePreparar(folio: String, hora: String?) =
+        "Ya es hora de preparar el pedido $folio." + hora?.let { " Es para la salida de las $it." }.orEmpty()
+    fun yaEsHoraDePrepararVarios(folios: List<String>) = "Ya es hora de preparar los pedidos ${nombrados(folios)}."
+
+    private fun nombrados(folios: List<String>): String {
+        val cuantos = if (folios.size > 6) 5 else folios.size - 1
+        val resto = if (folios.size > 6) "${folios.size - cuantos} más" else folios.last()
+        return "${folios.take(cuantos).joinToString(", ")} y $resto"
+    }
     // Task A5 — textos nuevos fuera del Anexo A: iOS debe copiarlos igual.
     const val COBRO_EN_EFECTIVO_GUARDADO = "Cobro en efectivo guardado: se sube al volver la conexión"
     const val COBRO_EN_EFECTIVO_POR_REVISAR =
@@ -166,11 +189,15 @@ object TextosPedidosEnLinea {
     const val FOLIO_CANCELADO = "Este folio ya se canceló: cóbralo como venta normal"
     /**
      * Ya lo cobraron: «Este folio ya se pagó» + «Lo cobró otra caja a las HH:MM. Ya está en «Por entregar».». Si el cobro salió de
-     * ESTE aparato ([enEstaCaja]), no se culpa a otra caja: «Se cobró en esta caja a las HH:MM».
+     * ESTE aparato ([enEstaCaja]), no se culpa a otra caja: «Se cobró en esta caja a las HH:MM». [donde]: dónde quedó (uno de salida
+     * puede estar esperando su hora, [saleSola]); null = no se sabe y no se dice (hz:a5bfc2b4:D1).
      */
-    fun folioYaPagado(hora: String?, enEstaCaja: Boolean = false) =
+    fun folioYaPagado(hora: String?, enEstaCaja: Boolean = false, donde: String? = YA_ESTA_EN_POR_ENTREGAR) =
         "Este folio ya se pagó. ${if (enEstaCaja) "Se cobró en esta caja" else "Lo cobró otra caja"}" +
-            "${hora?.let { " a las $it" }.orEmpty()}. Ya está en «Por entregar»."
+            "${hora?.let { " a las $it" }.orEmpty()}.${donde?.let { " $it" }.orEmpty()}"
+    const val YA_ESTA_EN_POR_ENTREGAR = "Ya está en «Por entregar»."
+    /** hz:a5bfc2b4:D1: uno de salida ya pagado que espera su hora todavía no se entrega. [cuando]: [cuandoSale]. */
+    fun saleSola(cuando: String) = "Sale sola $cuando."
     const val CANCELAR_FOLIO = "Cancelar folio"
     fun cancelarFolioTitulo(folio: String) = "¿Cancelar el folio $folio?"
     fun cancelarFolioCuerpo(nombre: String?) =
@@ -230,6 +257,29 @@ object TextosPedidosEnLinea {
     // «Se prepara al llegar» (pedir sin caja prendida): la tabla «Textos fijos», igual en ANDROID y TPV. iOS los copia igual.
     fun seccionAlLlegar(n: Int) = "Se prepara al llegar · $n"
     const val NOTA_AL_LLEGAR = "Los pidieron antes de que abrieras caja. No van a cocina hasta que la clienta llegue y los cobres."
+    /** hz:a5bfc2b4:D1: la nota de los que se pidieron para la salida de una clase ([notasDeAlLlegar]). */
+    const val NOTA_DE_SALIDA = "Los pidieron para cuando termine su clase: cóbralos cuando pasen y salen solos a su hora."
+    /** hz:a5bfc2b4:D1: «Ya llegó» de uno ya pagado que espera su hora: ni se cobra ni se entrega. [cuando]: [cuandoSale]; null = no se sabe. */
+    fun pagadoSaleSola(cuando: String?) = "Pagado · sale sola ${cuando ?: "a su hora"}"
+    fun paraLaSalida(dia: String, hora: String, clase: String?) = "Para la salida $dia, $hora${clase?.let { " · $it" }.orEmpty()}"
+    // hz:a5bfc2b4:D1: los ya pagados que esperan la hora de su salida, en «Por entregar». Los mismos en la TPV. iOS los copia igual.
+    const val SALEN_SOLOS = "Salen solos a su hora"
+    const val PREPARAR_YA = "Preparar ya"
+    fun prepararTitulo(folio: String) = "¿Preparar $folio ya?"
+    /** [dia]: «de hoy», «de mañana» o «del 24 dic» ([preguntaDePrepararYa]). */
+    fun prepararCuerpo(dia: String, hora: String) = "Es para la salida $dia, $hora. Si lo mandas ahora, sale su comanda en este momento."
+    const val SI_PREPARAR = "Sí, preparar"
+    fun sePrepara(folio: String) = "$folio se está preparando"
+    /**
+     * Pasó su hora y esta caja no puede leer la lista. No da por hecho que falte: otra caja con conexión pudo sacar su comanda. El porqué lo dice
+     * la franja de arriba de la lista ([SIN_CONEXION_FOLIOS] o [NO_SE_PUDO_LEER]). Igual en la TPV.
+     */
+    const val ES_SU_HORA_SIN_RED = "Ya es su hora. Si su comanda no ha salido en otra caja, prepáralo: aquí puede salir después."
+    /** En el renglón que espera: [SIN_CONEXION_FOLIOS] no nombra este botón y es igual para todos los negocios. */
+    const val PREPARAR_SIN_RED = "«Preparar ya» vuelve con la conexión"
+    const val DEVUELTO_NO_SE_PREPARA = "Devuelto: este pedido ya no se prepara."
+    /** En «Cuentas», en lugar de «Reimprimir comanda». */
+    const val COMANDA_SALE_SOLA = "Su comanda sale sola a su hora"
     const val YA_LLEGO = "Ya llegó"
     fun valeHastaLas(hora: String) = "Vale hasta las $hora"
     const val NECESITA_CONEXION = "Necesita conexión"
@@ -283,6 +333,7 @@ object TextosPedidosEnLinea {
         com.avoqado.pos.onlineorders.data.AccionDeFolio.LISTO -> "Marcar listo el pedido $folio"
         com.avoqado.pos.onlineorders.data.AccionDeFolio.ENTREGADO -> "Marcar entregado el pedido $folio"
         com.avoqado.pos.onlineorders.data.AccionDeFolio.CANCELAR -> motivoDeCancelarPedido(folio)
+        com.avoqado.pos.onlineorders.data.AccionDeFolio.PREPARAR -> "Preparar ya el pedido $folio"
     }
     fun motivoDeCancelarPedido(folio: String) = "Cancelar el pedido $folio"
     fun motivoYaLlego(folio: String, hasta: String, sin: List<String>) =

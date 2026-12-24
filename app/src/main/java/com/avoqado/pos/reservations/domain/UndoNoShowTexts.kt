@@ -1,5 +1,6 @@
 package com.avoqado.pos.reservations.domain
 
+import com.avoqado.pos.core.util.Plurales
 import com.avoqado.pos.core.util.VenueDateTimeFormatter
 import com.avoqado.pos.core.util.VenueTimeZone
 import com.avoqado.pos.core.util.formatMoney
@@ -73,14 +74,17 @@ object UndoNoShowTexts {
     fun title(r: Reservation, timezone: String?): String =
         title(name = shortName(r.customer, r.guestName), className = r.displayServiceName, time = hhmm(r.startsAt, timezone) ?: "--:--")
 
-    /** Sólo los renglones que aplican, más la bitácora. Con montos y paquete cuando el SERVIDOR los manda. */
-    fun rows(plan: UndoNoShowPlan): List<String> = buildList {
+    /**
+     * Sólo los renglones que aplican, más la bitácora. Con montos y paquete cuando el SERVIDOR los manda. [cita] (hz:05efe1a4:D3): la
+     * reserva no es de una clase; lo que se le vuelve a descontar es un crédito de una cita.
+     */
+    fun rows(plan: UndoNoShowPlan, cita: Boolean = false): List<String> = buildList {
         val n = plan.creditToReconsume
         if (n > 0) {
             val verbo = if (n == 1) "se le vuelve a descontar" else "se le vuelven a descontar"
             add(
-                plan.packName?.let { "Clase: $verbo $n de «$it»." }
-                    ?: "Clase: $verbo $n ${if (n == 1) "clase" else "clases"} de su paquete.",
+                plan.packName?.let { "${if (cita) "Cita" else "Clase"}: $verbo $n de «$it»." }
+                    ?: "${if (cita) "Cita" else "Clase"}: $verbo ${Plurales.contar(n, if (cita) "crédito" else "clase")} de su paquete.",
             )
         }
         if (plan.clearFee) {
@@ -94,9 +98,9 @@ object UndoNoShowTexts {
         add(LOG)
     }
 
-    fun pending(code: String): String = when (code) {
+    fun pending(code: String, cita: Boolean = false): String = when (code) {
         "CLASS_UNPAID" -> "Esta clase no estaba pagada: cóbrala en caja"
-        "CREDIT_NOT_RECONSUMED" -> "No había clase que descontar: cóbrala o regálala"
+        "CREDIT_NOT_RECONSUMED" -> "No había ${if (cita) "crédito" else "clase"} que descontar: cóbrala o regálala"
         "FEE_CAPTURED" -> "La multa ya se cobró a la tarjeta: si corresponde, reembólsala desde el pago"
         "KIOSK_TOO_OLD" -> "Llegada del kiosco de hace más de 3 días: revisa si sí llegó"
         "KIOSK_UNVERIFIED" -> "El kiosco mandó una llegada que no se pudo comprobar: revisa si sí llegó"

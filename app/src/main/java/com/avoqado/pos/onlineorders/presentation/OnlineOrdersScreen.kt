@@ -47,7 +47,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -58,6 +57,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
+import com.avoqado.pos.designsystem.components.PantallaPrendida
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.onlineorders.domain.ListaPorCobrar
 import com.avoqado.pos.onlineorders.domain.OnlineOrder
@@ -110,6 +110,8 @@ fun OnlineOrdersScreen(
     // «Vence en N min» se recalcula solo aunque la lista no cambie.
     var ahora by remember { mutableStateOf(Instant.now()) }
     LaunchedEffect(Unit) { while (true) { delay(15_000); ahora = Instant.now() } }
+    // hz:a5bfc2b4:D1: «hoy» y «mañana» de una salida van con la hora del SERVIDOR.
+    val desfaseDelServidorMs by viewModel.desfaseDelServidorMs.collectAsState()
     // Se relee en cada recomposición: deja de ser teaser en cuanto el descubrimiento encuentra pedidos por cobrar.
     @Suppress("UNUSED_EXPRESSION") porCobrar
     val teaser = viewModel.esTeaser
@@ -119,13 +121,8 @@ fun OnlineOrdersScreen(
         // 🔴 Sólo mientras se ve: cerrada la pantalla o con la app en segundo plano no se consulta (y no late la tienda).
         val owner = LocalLifecycleOwner.current
         LaunchedEffect(owner) { viewModel.mientrasEsteALaVista(owner) }
-        // Una caja que atiende pedidos no se apaga sola. `keepScreenOn` de la vista (nunca FLAG_KEEP_SCREEN_ON: no existe en el
-        // adaptador de escritorio); en WINDOWS sólo guarda el booleano y NO despierta la PC.
-        val view = LocalView.current
-        DisposableEffect(Unit) {
-            view.keepScreenOn = true
-            onDispose { view.keepScreenOn = false }
-        }
+        // Una caja que atiende pedidos no se apaga sola.
+        PantallaPrendida()
     }
 
     val secciones by viewModel.secciones.collectAsState()
@@ -259,6 +256,7 @@ fun OnlineOrdersScreen(
                                         leyendo = leyendoFolios,
                                         busqueda = busqueda,
                                         ahora = ahora,
+                                        ahoraDelServidor = ahora.plusMillis(desfaseDelServidorMs),
                                         sinConexion = sinConexion,
                                         puedeActualizar = puedeActualizar,
                                         muestraAcciones = muestraAcciones,
@@ -281,6 +279,8 @@ fun OnlineOrdersScreen(
                                         puedeCancelarGuardado = muestraCancelarGuardado,
                                         onYaLlego = viewModel::yaLlego,
                                         onCancelarGuardado = { dialogo.abrir(it.guardadoId, TipoDeDialogo.CANCELAR_GUARDADO) },
+                                        noSePudoLeer = noSePudoLeer,
+                                        onPrepararYa = { dialogo.abrir(it, TipoDeDialogo.PREPARAR_YA) },
                                     )
                                 }
                             },
@@ -340,6 +340,9 @@ fun OnlineOrdersScreen(
         guardados = (foliosEnPantalla?.alLlegar.orEmpty() + coincidenciasAlLlegar?.alLlegar.orEmpty()).distinctBy { it.guardadoId },
         sinConexion = sinConexion,
         onCancelarGuardado = viewModel::cancelarGuardado,
+        porEntregar = foliosEnPantalla?.porEntregar.orEmpty(),
+        ahoraDelServidor = ahora.plusMillis(desfaseDelServidorMs),
+        onPrepararYa = viewModel::prepararYa,
     )
 
     cambioDeTotal?.let {
@@ -480,19 +483,22 @@ internal fun debeQuedarseArriba(estabaArriba: Boolean, primeraClaveAntes: String
 
 /**
  * El pedido de un diálogo abierto, o `null` si ya no vale: ACEPTAR y RECHAZAR sólo mientras siga en «Por aceptar»; CANCELAR mientras
- * siga en «En preparación» o «Listos» y sin dinero; CANCELAR_FOLIO mientras el folio siga en «Por pagar» ([folios]) y sin dinero. PURA.
+ * siga en «En preparación» o «Listos» y sin dinero; CANCELAR_FOLIO mientras el folio siga en «Por pagar» ([folios]) y sin dinero;
+ * PREPARAR_YA mientras siga esperando su hora en «Por entregar» ([porEntregar]). PURA.
  */
 internal fun pedidoDelDialogo(
     orderId: String,
     tipo: TipoDeDialogo,
     secciones: SeccionesBandeja,
     folios: List<OnlineOrder> = emptyList(),
+    porEntregar: List<OnlineOrder> = emptyList(),
 ): OnlineOrder? = when (tipo) {
     TipoDeDialogo.ACEPTAR -> secciones.porAceptar.firstOrNull { it.orderId == orderId && sePuedeAceptar(it) }
     TipoDeDialogo.RECHAZAR -> secciones.porAceptar.firstOrNull { it.orderId == orderId }
     TipoDeDialogo.CANCELAR ->
         (secciones.enPreparacion + secciones.listos).firstOrNull { it.orderId == orderId && sinDinero(it) }
     TipoDeDialogo.CANCELAR_FOLIO -> folios.firstOrNull { it.orderId == orderId && sinDinero(it) }
+    TipoDeDialogo.PREPARAR_YA -> porEntregar.firstOrNull { it.orderId == orderId && it.salida?.sale != null && marcaDelPedido(it) == null }
     // Un guardado no es un pedido: su diálogo lo resuelve [DialogosDeLaBandeja] con la lista de guardados.
     TipoDeDialogo.CANCELAR_GUARDADO -> null
 }
@@ -642,7 +648,7 @@ internal fun ListaDeBandeja(
     }
 }
 
-/** Los tres diálogos de las tarjetas (aceptar, rechazar, cancelar), fuera de la lista. */
+/** Los diálogos de las tarjetas (aceptar, rechazar, cancelar, preparar ya), fuera de la lista. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun DialogosDeLaBandeja(
@@ -657,6 +663,10 @@ internal fun DialogosDeLaBandeja(
     guardados: List<com.avoqado.pos.onlineorders.domain.GuardadoParaCaja> = emptyList(),
     sinConexion: Boolean = false,
     onCancelarGuardado: (com.avoqado.pos.onlineorders.domain.GuardadoParaCaja) -> Unit = {},
+    /** hz:a5bfc2b4:D1: los de «Por entregar» (lo que se pinta), para «Preparar ya», y la hora del SERVIDOR para «hoy» y «mañana». */
+    porEntregar: List<OnlineOrder> = emptyList(),
+    ahoraDelServidor: Instant = Instant.now(),
+    onPrepararYa: (OnlineOrder) -> Unit = {},
 ) {
     val orderId = dialogo.orderId
     val tipo = dialogo.tipo
@@ -672,7 +682,7 @@ internal fun DialogosDeLaBandeja(
         return
     }
     // Si el pedido ya no está donde la acción vale (otro aparato lo atendió), el diálogo se cierra, igual que cuando vivía en la tarjeta.
-    val pedido = pedidoDelDialogo(orderId, tipo, secciones, folios)
+    val pedido = pedidoDelDialogo(orderId, tipo, secciones, folios, porEntregar)
     if (pedido == null) {
         SideEffect { dialogo.cerrar() }
         return
@@ -739,6 +749,22 @@ internal fun DialogosDeLaBandeja(
                         ),
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("cancelar-folio-si"),
                     ) { Text(TextosPedidosEnLinea.SI_CANCELAR) }
+                }
+            },
+        ) {}
+        // hz:a5bfc2b4:D1: siempre pregunta: su comanda sale en este momento y ya no se detiene.
+        TipoDeDialogo.PREPARAR_YA -> AvoqadoDialog(
+            title = TextosPedidosEnLinea.prepararTitulo(pedido.orderNumber),
+            description = pedido.salida?.let { preguntaDePrepararYa(it, ahoraDelServidor) },
+            onDismiss = cerrar,
+            actionButton = {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.md)) {
+                    OutlinedButton(onClick = cerrar, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("preparar-no")) {
+                        Text(TextosPedidosEnLinea.NO)
+                    }
+                    Button(onClick = { cerrar(); onPrepararYa(pedido) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("preparar-si")) {
+                        Text(TextosPedidosEnLinea.SI_PREPARAR)
+                    }
                 }
             },
         ) {}

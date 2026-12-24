@@ -1,5 +1,6 @@
 package com.avoqado.pos.bloqueo
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -64,6 +65,9 @@ import kotlinx.coroutines.launch
  *
  * hz:45c542ef:D1: con lector de huellas en [venueId], también escucha el dedo, por encima de cualquier otro teclado. El PIN que la caja
  * tiene de esa persona se manda solo; en su «Primera vez», [onEntrar] recibe ese dedo junto con lo que teclee.
+ *
+ * hz:a5bfc2b4:D1: [avisoDeComanda], lo que dice la franja de una comanda que no salió: con la caja tapada también hay que verlo. Sin botones, y
+ * toma el lugar del candadito y de la frase de abajo, para no empujar el teclado en un teléfono.
  */
 @Composable
 fun PantallaDelCandado(
@@ -74,10 +78,11 @@ fun PantallaDelCandado(
     onCerrarSesion: () -> Unit,
     onCerrarAviso: () -> Unit,
     venueId: String? = null,
+    avisoDeComanda: String? = null,
 ) {
     val dactilar = rememberDelDedo(venueId)
     PantallaDelCandado(
-        estado, encabezado, avisoDeSesion, onEntrar, onCerrarSesion, onCerrarAviso, venueId, dactilar?.first, dactilar?.second,
+        estado, encabezado, avisoDeSesion, onEntrar, onCerrarSesion, onCerrarAviso, venueId, dactilar?.first, dactilar?.second, avisoDeComanda,
     )
 }
 
@@ -93,6 +98,7 @@ internal fun PantallaDelCandado(
     venueId: String?,
     escucha: EscuchaDelDedo?,
     dedoAPin: DedoAPin?,
+    avisoDeComanda: String? = null,
 ) {
     var pin by remember { mutableStateOf("") }
     // La «Primera vez» de quien puso el dedo: viaja con lo que teclee después (se queda hasta otro dedo).
@@ -134,7 +140,7 @@ internal fun PantallaDelCandado(
         enviarPin(pin, primeraVez)
     }
     val loQueDice: @Composable () -> Unit = {
-        Icon(
+        if (avisoDeComanda == null) Icon(
             imageVector = Icons.Outlined.Lock,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -152,7 +158,7 @@ internal fun PantallaDelCandado(
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurface,
         )
-        Text(
+        if (avisoDeComanda == null) Text(
             text = "Entra quien lo escriba, con su nombre y sus permisos.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -225,6 +231,17 @@ internal fun PantallaDelCandado(
     }
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
         Column(modifier = Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+            avisoDeComanda?.let {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primaryContainer)
+                        .padding(horizontal = AvoqadoTheme.spacing.lg, vertical = AvoqadoTheme.spacing.sm),
+                )
+            }
             BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 // QA D3 (1-dic): en la HDMI de la D3 (1280×800 px ≈ 853×533 dp) una columna no cabía: «Entrar» salía cortado y «Ahora
                 // está a nombre de…» quedaba escondido. Apaisada y baja ⇒ dos columnas: lo que dice a la izquierda, el teclado a la derecha.

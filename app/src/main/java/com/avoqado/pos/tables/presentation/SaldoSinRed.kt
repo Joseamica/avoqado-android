@@ -131,9 +131,9 @@ internal fun saldoDeMesaProvisional(rondas: Map<String, List<CartItem>>, filas: 
 
 // MARK: - D5 · B2b (piloto `MESAS_SIN_RED`): mesa del SERVIDOR cobrada sin internet en la tablet que la tomó
 
-internal const val TOMADA_EN_OTRA_TABLET = "Esta mesa la tomó otra tablet: cóbrala ahí o cuando vuelva el internet."
+internal const val TOMADA_EN_OTRA_TABLET = "Esta mesa la tomó otro aparato: cóbrala ahí o cuando vuelva el internet."
 internal const val SIN_CUENTA_COMPLETA =
-    "Esta tablet no alcanzó a ver la cuenta completa antes de quedarse sin internet: cóbrala cuando vuelva la conexión."
+    "Este aparato no alcanzó a ver la cuenta completa antes de quedarse sin internet: cóbrala cuando vuelva la conexión."
 /** Sin foto, con efectivo de esta tablet en la cola: no se sabe si cubrió todo, así que no se ofrece cobrar otra vez. */
 internal const val COBRO_AQUI_SIN_SUBIR =
     "Ya se cobró aquí y falta subirlo. Se sube solo cuando vuelva la conexión; si falta algo, cóbralo entonces."

@@ -491,15 +491,16 @@ class ArticlesViewModelTest {
         val viewModel = createViewModel()
         viewModel.searchRawMaterials("a")
 
-        coVerify(exactly = 0) { repository.searchRawMaterials(any()) }
+        coVerify(exactly = 0) { repository.fetchRawMaterials() }
     }
 
     @Test
     fun `searchRawMaterials calls repository for 2+ char query`() = runTest {
+        coEvery { repository.fetchRawMaterials() } returns Result.success(emptyList())
         val viewModel = createViewModel()
         viewModel.searchRawMaterials("to")
 
-        coVerify { repository.searchRawMaterials("to") }
+        coVerify { repository.fetchRawMaterials() }
     }
 
     @Test
