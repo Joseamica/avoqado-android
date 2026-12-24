@@ -253,7 +253,7 @@ class ReservationDetailViewModel @Inject constructor(
     fun undoNoShow() {
         val r = _state.value.reservation ?: return
         if (!_state.value.canUndoNoShow) return
-        undo.start(r.id, UndoNoShowTexts.title(r, secureStorage.venueTimezone))
+        undo.start(r.id, UndoNoShowTexts.title(r, secureStorage.venueTimezone), cita = r.noEsDeClase)
     }
 
     /** «Marcar resuelto» del pendiente: mismo permiso que «Sí llegó», sólo en línea, un solo POST. */

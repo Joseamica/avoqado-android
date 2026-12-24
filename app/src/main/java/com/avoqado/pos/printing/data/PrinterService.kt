@@ -675,6 +675,13 @@ class PrinterService @Inject constructor(
         connectionEndpoints[printer.id] = printer.address
     }
 
+    /** hz:a5bfc2b4:D1: ¿la impresora Bluetooth de [address] está emparejada con ESTE aparato? En una PC con Windows, nunca. */
+    @SuppressLint("MissingPermission")
+    fun estaEmparejada(address: String): Boolean {
+        val adapter = (context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter ?: return false
+        return hasBluetoothConnectPermission() && adapter.bondedDevices.orEmpty().any { it.address.equals(address, ignoreCase = true) }
+    }
+
     @SuppressLint("MissingPermission")
     private suspend fun connectBluetooth(printer: SavedPrinter) = withContext(Dispatchers.IO) {
         val btManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager

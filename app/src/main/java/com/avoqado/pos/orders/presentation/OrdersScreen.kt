@@ -62,6 +62,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.avoqado.pos.onlineorders.data.VentanaALaVista
+import com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea
 import com.avoqado.pos.transactions.presentation.SubirAlInicioDeLaLista
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -728,7 +729,7 @@ fun OrderDetailView(
             OrderTotalsSection(order = order)
             // Codex código r2 #2: el resultado de una comanda se dice aunque el botón ya no se ofrezca.
             val reimprimir: (@Composable (Modifier) -> Unit)? = if (onReimprimirComanda == null && mensajeDeReimpresion == null) null else { celda ->
-                ReprintComandaSection(isReimprimiendoComanda, mensajeDeReimpresion, onReimprimirComanda, celda)
+                ReprintComandaSection(isReimprimiendoComanda, mensajeDeReimpresion, onReimprimirComanda, celda, saleSola = order.retenidaHastaLlegada == true)
             }
             // En la cuenta por cobrar, «Cobrar» es la única acción principal y la comanda va con las demás; en la que ya no, va sola abajo.
             val porCobrar = com.avoqado.pos.payment.presentation.loQueSePinta(order, abierta = false, cobroSinRed = null).acciones
@@ -929,7 +930,8 @@ internal fun ivaAgregadoDeLaOrden(order: OrderDetail): Double? = order.addedTaxA
  * enseñarla en esa suma mentiría. Se ve siempre junto a su pago, más abajo.
  */
 internal fun propinaDentroDelTotal(order: OrderDetail): Double? = order.tipAmount.takeIf { propina ->
-    val sinPropina = order.subtotal + (ivaAgregadoDeLaOrden(order) ?: 0.0) - order.discountAmount + order.serviceChargeAmount
+    val sinPropina = order.subtotal + (ivaAgregadoDeLaOrden(order) ?: 0.0) - order.discountAmount +
+        order.serviceChargeAmount + order.deliveryFee
     propina > 0 && kotlin.math.abs(sinPropina + propina - order.total) < 0.005
 }
 
@@ -971,6 +973,10 @@ internal fun OrderTotalsSection(order: OrderDetail) {
                 // hz:c17d3715:D5: con el nombre del ticket y del DASHBOARD; sin él, Subtotal y Total no sumaban.
                 if (order.serviceChargeAmount > 0) {
                     TotalRow(label = "Cargo por servicio", amount = "$%,.2f".format(order.serviceChargeAmount))
+                }
+                // hz:c17d3715:D7: bolsa y envío de Uber, con el nombre del DASHBOARD, del recibo y de la factura.
+                if (order.deliveryFee > 0) {
+                    TotalRow(label = "Cargos del pedido a domicilio", amount = "$%,.2f".format(order.deliveryFee))
                 }
                 propinaDentroDelTotal(order)?.let { TotalRow(label = "Propina", amount = "$%,.2f".format(it)) }
 
@@ -1031,15 +1037,25 @@ private fun TotalRow(label: String, amount: String) {
  * doble toque no dispare dos reimpresiones y duplique el ticket de cocina.
  */
 @Composable
-private fun ReprintComandaSection(
+internal fun ReprintComandaSection(
     isReimprimiendoComanda: Boolean,
     mensajeDeReimpresion: String?,
     /** null = el negocio no tiene cocina: sólo se dice el resultado de la última comanda, si lo hay. */
     onReimprimirComanda: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    /**
+     * hz:a5bfc2b4:D1: ya se pagó y espera a que termine su clase. El papel se arma en este aparato, sin preguntarle al SERVIDOR: aquí la
+     * barra lo prepararía antes de tiempo. En lugar del botón se dice; se adelanta con «Preparar ya», en «Pedidos en línea».
+     */
+    saleSola: Boolean = false,
 ) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.xs)) {
-        if (onReimprimirComanda != null) SecondaryButton(
+        if (onReimprimirComanda != null && saleSola) Text(
+            text = TextosPedidosEnLinea.COMANDA_SALE_SOLA,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        else if (onReimprimirComanda != null) SecondaryButton(
             text = if (isReimprimiendoComanda) "Reimprimiendo comanda…" else "Reimprimir comanda",
             onClick = onReimprimirComanda,
             enabled = !isReimprimiendoComanda,

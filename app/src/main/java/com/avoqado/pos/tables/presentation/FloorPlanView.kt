@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -41,8 +42,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -85,6 +88,7 @@ import com.avoqado.pos.tables.domain.FloorTab
 import com.avoqado.pos.tables.domain.MesaBorrada
 import com.avoqado.pos.tables.domain.PlacedTable
 import java.util.Locale
+import kotlinx.coroutines.flow.first
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -104,8 +108,20 @@ internal fun FloorAreaTabs(
     modifier: Modifier = Modifier,
 ) {
     if (soloSinArea(tabs)) return
+    val fila = rememberLazyListState()
+    // La elegida puede cambiar sin tocarla (un combo, «Repetir», otra pantalla) y quedar fuera de la vista. Si ya se ve completa, no se mueve nada.
+    LaunchedEffect(activeKey, tabs) {
+        val elegida = tabs.indexOfFirst { it.key == activeKey }
+        if (elegida < 0) return@LaunchedEffect
+        val pintada = snapshotFlow { fila.layoutInfo }.first { it.visibleItemsInfo.isNotEmpty() }
+        val aLaVista = pintada.visibleItemsInfo.any {
+            it.index == elegida && it.offset >= pintada.viewportStartOffset && it.offset + it.size <= pintada.viewportEndOffset
+        }
+        if (!aLaVista) fila.animateScrollToItem(elegida)
+    }
     LazyRow(
         modifier = modifier,
+        state = fila,
         horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.xs),
         verticalAlignment = Alignment.CenterVertically,
     ) {

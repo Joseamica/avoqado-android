@@ -13,12 +13,14 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -29,6 +31,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -48,6 +51,7 @@ import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -72,6 +76,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.tables.domain.FloorLayoutBuilder
+import com.avoqado.pos.tables.domain.FloorTab
 import com.avoqado.pos.tables.domain.etiquetaDeMesa
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -81,7 +86,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
@@ -93,6 +102,7 @@ import com.avoqado.pos.designsystem.components.AvoqadoPillTextField
 import com.avoqado.pos.designsystem.components.AvoqadoErrorToast
 import com.avoqado.pos.designsystem.components.AvoqadoSuccessToast
 import com.avoqado.pos.designsystem.components.PrimaryButton
+import com.avoqado.pos.designsystem.theme.AvoqadoAdaptiveSizeClass
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Success
 import com.avoqado.pos.pos.data.model.Product
@@ -459,6 +469,7 @@ fun TableOrderScreen(
         }
     }
     BackHandler { if (!showPayment) requestExit() }
+    BackHandler(enabled = showPhoneCheck && !isTablet && !showPayment) { showPhoneCheck = false }
     // B3 (visto 1): su cobro y su liberación subieron con la pantalla abierta (fuera del cobro): se dice y «atrás» regresa al plano.
     LaunchedEffect(activa == null, showPayment) { if (activa == null && !showPayment) viewModel.showBlockedReason(CUENTA_CERRADA) }
 
@@ -576,7 +587,7 @@ fun TableOrderScreen(
     if (!showPayment) Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
         // Square: el header (regresar + mesa + comensales) vive en la COLUMNA
         // IZQUIERDA — el panel del cheque gana toda la altura en tablet.
-        val contextBar: @Composable () -> Unit = {
+        val contextBar: @Composable (onBack: () -> Unit) -> Unit = { onBack ->
             Column {
                 TableContextBar(
                     label = nombreDeLaCuenta + active.areaName?.let { " · $it" }.orEmpty(),
@@ -584,7 +595,7 @@ fun TableOrderScreen(
                     // La hora de ESTA cuenta (la del servidor o, abierta sin red, la del aparato); si no está en la lista, como antes.
                     openedAt = floorTable?.openOrders?.firstOrNull { it.id in idsDeLaCuenta }
                         ?.let(::horaDeApertura) ?: floorTable?.currentOrder?.createdAt,
-                    onBack = { requestExit() },
+                    onBack = onBack,
                     // Multi-cheque: cuál de las cuentas de la mesa estamos viendo.
                     checkIndex = floorTable?.openOrders?.indexOfFirst { it.id in idsDeLaCuenta }?.takeIf { it >= 0 },
                     checkCount = floorTable?.openOrders?.size ?: 0,
@@ -610,7 +621,7 @@ fun TableOrderScreen(
                             onDismiss = { showSearch = false },
                         )
                     } else Column(modifier = Modifier.fillMaxSize()) {
-                        contextBar()
+                        contextBar { requestExit() }
                         HorizontalDivider()
                         Row(modifier = Modifier.fillMaxWidth()) {
                             TextButton(onClick = { showCombos = false }) { Text("Productos") }
@@ -710,6 +721,7 @@ fun TableOrderScreen(
                                 separarBlockedReason = separarEnGris.orEmpty(),
                                 onDeshacer = if (viewModel.separadaDe == null) null else { { viewModel.deshacerSeparacion() } },
                                 motivoParaNoDeshacer = viewModel.motivoParaNoDeshacer,
+                                motivoParaNoCancelar = viewModel.motivoParaNoCancelar,
                                 isOffline = !isConnected,
                                 cambioPorEntregar = cambiosPorEntregar.isNotEmpty(),
                                 onBlocked = { motivo -> viewModel.showBlockedReason(motivo); if (cuentaSinLeer) viewModel.loadCheck() },
@@ -786,14 +798,10 @@ fun TableOrderScreen(
             )
         } else {
             Column(modifier = Modifier.fillMaxSize()) {
-                contextBar()
+                contextBar { requestExit() }
                 avisoDelCambio()
                 HorizontalDivider()
-                Row(modifier = Modifier.fillMaxWidth()) {
-                    TextButton(onClick = { showCombos = false }) { Text("Productos") }
-                    TextButton(onClick = { showCombos = true }) { Text("Combos y paquetes") }
-                }
-                courseNotice?.let { Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(AvoqadoTheme.spacing.md)) }
+                PestanasDelMenuAngosto(enCombos = showCombos, onCombos = { showCombos = it }, onBuscar = { showSearch = true })
                 if (showCombos) {
                     Box(modifier = Modifier.weight(1f)) {
                         com.avoqado.pos.pos.presentation.promotions.PromotionsPanel(vigentes = promotionCatalog.active, proximas = promotionCatalog.upcoming,
@@ -801,7 +809,6 @@ fun TableOrderScreen(
                             onPromotionTap = { selectedCombo = it })
                     }
                 } else {
-                    TableSearchBar(onSearchTap = { showSearch = true })
                     Box(modifier = Modifier.weight(1f)) {
                         ProductGridView(
                             viewModel = catalogViewModel,
@@ -811,6 +818,7 @@ fun TableOrderScreen(
                         )
                     }
                 }
+                if (!readOnlyCheck) TiemposDelMenuAngosto(availableCourses, selectedCourse, courseNotice, onElegir = { viewModel.selectCourse(it) })
                 // Phone bottom bar → full-screen check
                 // 19-oct: sin lo sin mandar marcaba $0.00. Se lee `pendingLines` (estado observado), no un getter del VM, para que
                 // la barra se repinte al agregar un producto.
@@ -825,7 +833,7 @@ fun TableOrderScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "Ver cheque",
+                        text = "Ver cuenta",
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.inverseOnSurface,
                         modifier = Modifier.weight(1f),
@@ -840,18 +848,10 @@ fun TableOrderScreen(
                 }
             }
             if (showPhoneCheck) {
-                Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+                // Sin detener el toque, uno en un hueco de la cuenta llegaba al menú de abajo: cambiaba el tiempo o agregaba un producto.
+                Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).pointerInput(Unit) { detectTapGestures { } }) {
                     Column(modifier = Modifier.fillMaxSize()) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth()
-                                .padding(horizontal = AvoqadoTheme.spacing.lg, vertical = AvoqadoTheme.spacing.md),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            TextButton(onClick = { showPhoneCheck = false }) { Text("Cerrar") }
-                            Spacer(modifier = Modifier.weight(1f))
-                            Text(nombreDeLaCuenta, fontWeight = FontWeight.SemiBold)
-                            Spacer(modifier = Modifier.weight(1f))
-                        }
+                        contextBar { showPhoneCheck = false }
                         HorizontalDivider()
                         avisoDelCambio()
                         PanelTabsRow(selected = panelTab, onSelect = { if (it == PanelTab.CUENTA || !blockIfReadOnly()) panelTab = it })
@@ -912,6 +912,7 @@ fun TableOrderScreen(
                                 separarBlockedReason = separarEnGris.orEmpty(),
                                 onDeshacer = if (viewModel.separadaDe == null) null else { { viewModel.deshacerSeparacion() } },
                                 motivoParaNoDeshacer = viewModel.motivoParaNoDeshacer,
+                                motivoParaNoCancelar = viewModel.motivoParaNoCancelar,
                                 isOffline = !isConnected,
                                 cambioPorEntregar = cambiosPorEntregar.isNotEmpty(),
                                 onBlocked = { motivo -> viewModel.showBlockedReason(motivo); if (cuentaSinLeer) viewModel.loadCheck() },
@@ -1205,10 +1206,12 @@ fun TableOrderScreen(
 
     // "Escanear" (Acciones): mismo escáner que la venta rápida.
     if (showBarcodeScanner) {
+        BackHandler { showBarcodeScanner = false }
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black),
+                .background(Color.Black)
+                .pointerInput(Unit) { detectTapGestures { } }, // un toque en lo negro llegaba al producto o al botón de abajo
         ) {
             com.avoqado.pos.pos.presentation.scanner.BarcodeScannerView(
                 // Si la pistola ya cerró el recuadro, lo que la cámara traía en camino no agrega (Codex d2 #3).
@@ -1629,12 +1632,14 @@ fun TableOrderScreen(
     }
 
     if (showCustomerPicker) {
+        BackHandler { showCustomerPicker = false }
         val customersViewModel: com.avoqado.pos.customers.presentation.CustomersViewModel =
             androidx.hilt.navigation.compose.hiltViewModel()
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(MaterialTheme.colorScheme.surface),
+                .background(MaterialTheme.colorScheme.surface)
+                .pointerInput(Unit) { detectTapGestures { } },
         ) {
             com.avoqado.pos.customers.presentation.CustomersView(
                 viewModel = customersViewModel,
@@ -1709,7 +1714,7 @@ fun TableOrderScreen(
                     exitOnce()
                 })
         } else AnularCuentaDialog(
-            etiqueta = active.etiqueta,
+            etiqueta = nombreDeLaCuenta,
             onDismiss = { showAnularDialog = false },
             onConfirm = { reason ->
                 showAnularDialog = false
@@ -1755,7 +1760,7 @@ internal fun TableContextBar(
                 .clickable(onClick = onBack),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver al plano", modifier = Modifier.size(20.dp))
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver", modifier = Modifier.size(20.dp))
         }
         Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.md))
         Column(modifier = Modifier.weight(1f)) {
@@ -2026,6 +2031,7 @@ internal fun TableCheckPanel(
                     modifier = Modifier.weight(0.65f),
                 )
             } else {
+                val angosta = AvoqadoTheme.adaptive.sizeClass == AvoqadoAdaptiveSizeClass.Compact
                 // Square: ícono de impresora a la izquierda de los CTAs.
                 // Se ve deshabilitado, pero sigue siendo tappable para poder
                 // decir POR QUÉ. Sin impresora configurada el botón lucía
@@ -2064,7 +2070,8 @@ internal fun TableCheckPanel(
                 BlockedTapOverlay(
                     reason = motivoParaNoPagar,
                     onBlocked = onBlocked,
-                    modifier = Modifier.weight(0.5f),
+                    // En 360 dp, a la mitad, «Pagar $65.00» se partía en dos renglones: ahí toma todo lo que sobra (hz:9a3fa1e1:D4).
+                    modifier = Modifier.weight(if (angosta) 1f else 0.5f),
                 ) {
                     PrimaryButton(
                         text = textoDePagar(motivoCobradaAqui,
@@ -2072,12 +2079,14 @@ internal fun TableCheckPanel(
                         onClick = onPagar,
                         enabled = motivoParaNoPagar == null,
                         modifier = Modifier.fillMaxWidth(),
+                        horizontalPadding = if (angosta) AvoqadoTheme.spacing.md else AvoqadoTheme.adaptive.primaryButtonHorizontalPadding,
                     )
                 }
                 OutlinedButton(
                     onClick = onGuardar,
-                    modifier = Modifier.weight(0.5f).height(AvoqadoTheme.dimensions.buttonLarge),
+                    modifier = (if (angosta) Modifier else Modifier.weight(0.5f)).height(AvoqadoTheme.dimensions.buttonLarge),
                     shape = RoundedCornerShape(50),
+                    contentPadding = if (angosta) PaddingValues(horizontal = AvoqadoTheme.spacing.lg) else ButtonDefaults.ContentPadding,
                 ) { Text("Guardar") }
             }
         }
@@ -2353,6 +2362,54 @@ private fun PendingCard(
 }
 
 // MARK: - Search bar (simplified pill, table mode)
+
+/**
+ * Pantalla angosta (hz:9a3fa1e1:D4): «Productos», «Combos y paquetes» y la lupa en un solo renglón, como la Square Handheld. El campo «Buscar»
+ * de la tableta aquí se comía el alto de una fila de productos, y al tocarlo se abre de todos modos la pantalla del buscador.
+ */
+@Composable
+internal fun PestanasDelMenuAngosto(enCombos: Boolean, onCombos: (Boolean) -> Unit, onBuscar: () -> Unit) {
+    Row(modifier = Modifier.fillMaxWidth().padding(horizontal = AvoqadoTheme.spacing.xs), verticalAlignment = Alignment.CenterVertically) {
+        listOf("Productos" to false, "Combos y paquetes" to true).forEach { (texto, combos) ->
+            val elegida = enCombos == combos
+            TextButton(
+                onClick = { onCombos(combos) },
+                modifier = Modifier.semantics { selected = elegida },
+                colors = ButtonDefaults.textButtonColors(
+                    contentColor = if (elegida) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                ),
+            ) { Text(texto, fontWeight = if (elegida) FontWeight.Bold else FontWeight.Normal) }
+        }
+        Spacer(modifier = Modifier.weight(1f))
+        if (!enCombos) IconButton(onClick = onBuscar) { Icon(Icons.Filled.Search, contentDescription = "Buscar") }
+    }
+}
+
+/**
+ * Pantalla angosta (hz:9a3fa1e1:D4): a qué tiempo entra lo que se toca, a la mano abajo del menú, como la Square Handheld. Antes había que abrir
+ * la cuenta, tocar el tiempo y cerrarla. En tableta los tiempos ya están a la vista, en la cuenta.
+ */
+@Composable
+internal fun TiemposDelMenuAngosto(
+    disponibles: List<com.avoqado.pos.pos.data.model.ServiceCourseSnapshot>,
+    elegido: String?,
+    aviso: String?,
+    onElegir: (String?) -> Unit,
+) {
+    val inmediato = disponibles.firstOrNull { it.kind == "IMMEDIATE" }?.label ?: "Inmediato"
+    val tiempos = (disponibles.map { it.legacyCourse } + elegido).distinct()
+    if (tiempos.size < 2) return
+    aviso?.let {
+        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = AvoqadoTheme.spacing.lg))
+    }
+    FloorAreaTabs(
+        tabs = tiempos.map { FloorTab(key = it.orEmpty(), title = it ?: inmediato, floorShape = null) },
+        activeKey = elegido.orEmpty(),
+        onSelect = { onElegir(it.ifEmpty { null }) },
+        modifier = Modifier.padding(horizontal = AvoqadoTheme.spacing.lg, vertical = AvoqadoTheme.spacing.sm),
+    )
+}
 
 @Composable
 private fun TableSearchBar(onSearchTap: () -> Unit) {
@@ -2649,9 +2706,9 @@ internal fun PanelTabsRow(selected: PanelTab, onSelect: (PanelTab) -> Unit) {
 
                 Box(
                     modifier = Modifier
-                        .width(AvoqadoTheme.dimensions.touchTarget * 2)
+                        .widthIn(min = AvoqadoTheme.dimensions.touchTarget * 2) // con la letra grande crece: decía «Accione» (hz:9a3fa1e1:D4)
                         .fillMaxHeight()
-                        .clip(RoundedCornerShape(50))
+                        .clip(MaterialTheme.shapes.small) // en píldora, las orillas se comían las puntas de la rayita
                         .clickable { onSelect(tab) },
                     contentAlignment = Alignment.Center,
                 ) {
@@ -2729,6 +2786,7 @@ internal fun TableActionsPanel(
     /** hz:14c40593:D4: sólo en una cuenta que se separó de otra; null = no hay nada que deshacer. */
     onDeshacer: (() -> Unit)? = null,
     motivoParaNoDeshacer: String? = null,
+    motivoParaNoCancelar: String? = null,
     /** No se pudo leer la cuenta: «primero envía…» invitaría a recapturar lo que ya tiene (D3, 11-nov). */
     cuentaSinLeer: Boolean = false,
     /** Sin conexión: cambia el motivo del bloqueo y pinta el ícono de nube. */
@@ -2812,7 +2870,9 @@ internal fun TableActionsPanel(
             Row(horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
                 ActionPill(
                     label = "Cancelar cuenta",
-                    enabled = true,
+                    enabled = motivoParaNoCancelar == null,
+                    blockedReason = motivoParaNoCancelar,
+                    onBlocked = onBlocked,
                     destructive = true,
                     onClick = onAnular,
                     modifier = Modifier.weight(1f),
@@ -3039,7 +3099,7 @@ internal fun TableActionsPanel(
  *   - motivo de estado       = "te falta un paso"    → sin ícono
  */
 @Composable
-private fun ActionPill(
+internal fun ActionPill(
     label: String,
     enabled: Boolean,
     onClick: () -> Unit,
@@ -3065,7 +3125,9 @@ private fun ActionPill(
                 enabled = enabled || blockedReason != null,
                 onClick = { if (enabled) onClick() else blockedReason?.let(onBlocked) },
             )
-            .padding(horizontal = AvoqadoTheme.spacing.md, vertical = AvoqadoTheme.spacing.lg),
+            // Con uno o con dos renglones mide lo mismo: en un teléfono «Volver a imprimir comanda» salía cortado (hz:9a3fa1e1:D4).
+            .heightIn(min = with(LocalDensity.current) { MaterialTheme.typography.bodyMedium.lineHeight.toDp() } + AvoqadoTheme.spacing.lg * 2)
+            .padding(horizontal = AvoqadoTheme.spacing.md),
         contentAlignment = Alignment.Center,
     ) {
         Row(
@@ -3085,7 +3147,8 @@ private fun ActionPill(
             text = label,
             style = MaterialTheme.typography.bodyMedium,
             color = contentColor,
-            maxLines = 1,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
         }
@@ -3239,7 +3302,7 @@ internal fun TableClientePanel(
 // MARK: - Cortesía en la cuenta (toda)
 
 @Composable
-private fun WholeCortesiaDialog(
+internal fun WholeCortesiaDialog(
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit,
 ) {
@@ -3268,7 +3331,7 @@ private fun WholeCortesiaDialog(
             )
         },
     ) {
-        Column {
+        Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
             Text("Motivo", fontWeight = FontWeight.SemiBold)
             reasons.forEach { reason ->
                 Row(
@@ -3771,7 +3834,7 @@ internal fun SplitModesDialog(
                     )
                     Text(
                         text = if (seatsWithItems < 2) "Asigna asientos a los productos para usar esta opción"
-                        else motivoParaNoSeparar ?: "Un cheque por asiento ($seatsWithItems asientos con productos)",
+                        else motivoParaNoSeparar ?: "Una cuenta por asiento ($seatsWithItems asientos con productos)",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -4126,7 +4189,6 @@ internal fun VentanaDePeso(
     val bascula = plato.filtra(scaleState)
     val faltaCambiarla = bascula != scaleState
     val cerrar = { if (atiende) onDismiss(apertura) }
-    BackHandler { cerrar() }
     com.avoqado.pos.pos.presentation.product.WeightCapturePanel(
         product = pieza.captura.product,
         isTablet = isTablet,

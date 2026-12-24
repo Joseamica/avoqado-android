@@ -82,6 +82,20 @@ internal fun motivoParaNoDeshacer(porEnviar: Boolean, pagosPreparados: Boolean, 
     }
 }
 
+// MARK: - «Cancelar cuenta»: lo que la frena
+
+/** El texto del SERVIDOR (`MENSAJE_CUENTA_CON_PAGOS`), tal cual. */
+internal const val CUENTA_CON_PAGOS_SIN_CANCELAR =
+    "Esta cuenta ya tiene pagos registrados y ya no se puede cancelar. Si hay que devolver dinero, alguien con permiso lo hace con Reembolso en el POS o en el panel."
+
+/**
+ * H57: por qué «Cancelar cuenta» sale en gris; null = lo decide el SERVIDOR. Con efectivo de la cuenta por subir, la cancelación llegaría
+ * detrás de él, el SERVIDOR la rechazaría siempre y alguien tendría que revisarla. El que ya se rechazó lo dice el toque. PURA.
+ */
+internal fun motivoParaNoCancelar(colas: EnLasColas?): String? = CUENTA_CON_PAGOS_SIN_CANCELAR.takeIf {
+    colas != null && (colas.efectivo == EfectivoDelPedido.EN_COLA || colas.enCamino.any { it.tipo == SyncIntentTypes.PAY_CASH })
+}
+
 /**
  * La pantalla guarda una copia de la sesión: cuando el ViewModel la cambia de cuenta se lo dice con esto y, con [cobrar], le pide abrir su
  * cobro. Vive en el ViewModel: si se gira el aparato a media separación, lo recoge la pantalla nueva.

@@ -174,6 +174,21 @@ class SplitCheckDialogTest {
         seLee("Asigna asientos a los productos para usar esta opción")
     }
 
+    // MARK: - «Cancelar cuenta», en Acciones (H57)
+
+    @Test fun `con efectivo por subir, «Cancelar cuenta» en gris dice por qué y no pregunta nada`() {
+        var motivo by mutableStateOf<String?>("Esta cuenta ya tiene pagos registrados")
+        compose.setContent {
+            AvoqadoTheme { TableActionsPanel(hasPending = false, hasSent = true, motivoParaNoCancelar = motivo, onBlocked = { tocados += it },
+                onClearPending = {}, onAnular = { tocados += "cancelar" }, onPrintPreBill = {}, onReprintComandas = {}, onCustomAmount = {}) }
+        }
+        tocar("Cancelar cuenta")
+        assertEquals(listOf("Esta cuenta ya tiene pagos registrados"), tocados)
+        motivo = null
+        tocar("Cancelar cuenta")
+        assertEquals("cancelar", tocados.last())
+    }
+
     // MARK: - «Dividir cuenta», dentro del cobro (H46)
 
     private fun dividirEnElCobro(motivo: String? = null, alSeparar: (() -> Unit)?) = compose.setContent {

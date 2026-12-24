@@ -277,7 +277,7 @@ fun ReservationDetailScreen(
 
 private fun successCopy(action: ReservationAction): String = when (action) {
     ReservationAction.CONFIRM -> "¡Reserva confirmada!"
-    ReservationAction.CHECK_IN -> "¡Cliente registrado!"
+    ReservationAction.CHECK_IN -> "Llegada registrada"
     ReservationAction.UNDO_CHECK_IN -> "Llegada deshecha"
     ReservationAction.COMPLETE -> "¡Reserva completada!"
     ReservationAction.NO_SHOW -> "Marcada como «No se presentó»"
@@ -309,7 +309,7 @@ private fun ActionBar(
 ) {
     val acciones = listOf(
         Triple(ReservationAction.CONFIRM, "Confirmar", onConfirm),
-        Triple(ReservationAction.CHECK_IN, "Check-in", onCheckIn),
+        Triple(ReservationAction.CHECK_IN, "Marcar llegada", onCheckIn),
         Triple(ReservationAction.COMPLETE, "Completar", onComplete),
         Triple(ReservationAction.NO_SHOW, "No se presentó", onNoShow),
         Triple(ReservationAction.RESCHEDULE, "Reagendar", onReschedule),

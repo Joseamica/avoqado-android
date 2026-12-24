@@ -38,4 +38,13 @@ class EtiquetaDeMesaTest {
         assertEquals("la tercera acaba de subir y el plano todavía la trae con su id local", "Mesa 4 - 3", nombre(cuentas, "o3", "k3"))
         assertEquals("sin saber su lugar", "Mesa 4", nombre(cuentas, "otra"))
     }
+
+    /** hz:14c40593:D4 (H58) */
+    @Test
+    fun `al cancelar una cuenta la mesa solo se libera si no le queda otra`() {
+        val cuentas = listOf("o1", "k2").map { OpenCheckSummary(id = it) }
+        assertEquals("la segunda, que nació aquí sin internet", "Cuenta cancelada — Barra 3 - 2", avisoDeCuentaCancelada("Barra 3", cuentas, setOf("o2", "k2")))
+        assertEquals("la primera", "Cuenta cancelada — Barra 3", avisoDeCuentaCancelada("Barra 3", cuentas, setOf("o1")))
+        assertEquals("la única", "Cuenta cancelada — Barra 3 liberada", avisoDeCuentaCancelada("Barra 3", cuentas.take(1), setOf("o1")))
+    }
 }

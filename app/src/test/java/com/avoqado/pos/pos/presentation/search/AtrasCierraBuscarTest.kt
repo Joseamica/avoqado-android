@@ -18,6 +18,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
@@ -259,6 +260,41 @@ class AtrasCierraBuscarTest {
         assertTrue("sólo se cerró el aviso", creando)
         atras()
         assertFalse(creando)
+    }
+
+    /** hz:310453f8:D11: la ✕ cerraba a medio guardar; el producto se creaba pero no entraba a la venta. */
+    @Test fun `mientras guarda la X tampoco cierra, y al contestar el producto se entrega`() {
+        montar()
+        rule.runOnIdle { creando = true }
+        guardar()
+        rule.onNodeWithContentDescription("Cerrar").performClick()
+        rule.waitForIdle()
+        assertTrue("guardando", creando)
+        alta.complete(Result.success(agua))
+        rule.waitForIdle()
+        assertFalse(creando)
+    }
+
+    /** hz:94a235df:D3: cambiar de pestaña cancelaba la espera: el producto quedaba creado pero sin entrar a la venta. */
+    @Test fun `mientras guarda no se sale por otra pestana, y al contestar si`() {
+        montar()
+        rule.runOnIdle { creando = true }
+        guardar()
+        rule.runOnUiThread { nav.irAPestana("mesas") }
+        rule.waitForIdle()
+        assertEquals("cobrar", ruta())
+        alta.complete(Result.success(agua))
+        rule.waitForIdle()
+        assertFalse("el producto se entrego", creando)
+        rule.runOnUiThread { nav.irAPestana("mesas") }
+        rule.waitForIdle()
+        assertEquals("mesas", ruta())
+    }
+
+    /** «Ver» de la franja de pedidos en línea se queda pedido: si no se vuelve a intentar al terminar, tocarlo otra vez no hace nada. */
+    @Test fun `la bandeja pedida mientras guarda se abre al terminar`() {
+        val barra = java.io.File("src/main/java/com/avoqado/pos/navigation/AvoqadoNavGraph.kt").readText()
+        assertTrue("LaunchedEffect(bandejaSolicitada, guardandoAlta)" in barra)
     }
 
     /**

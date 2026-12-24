@@ -3,6 +3,7 @@ package com.avoqado.pos.payment.data
 import android.util.Log
 import com.avoqado.pos.cashdrawer.data.CODIGO_CIERRE_EN_PROCESO
 import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
+import com.avoqado.pos.cashdrawer.data.PendingCashSales
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.local.database.PendingPaymentDao
 import com.avoqado.pos.core.data.local.database.PendingPaymentEntity
@@ -270,6 +271,8 @@ class PaymentSyncService @Inject constructor(
             // Varias cajas (hz:de3ca3e4:D1): la caja del APARATO con la que empezó el cobro, guardada en la fila antes de la red. Una
             // fila de antes de v26 no la tiene y sube sin el campo (el SERVIDOR la da por la principal, como hoy).
             payment.cajaDelCobro?.takeIf { it.isNotBlank() }?.let { put("cajaDelCobro", it) }
+            // hz:e37ffebf:D4: las estrellas del cliente, guardadas en la fila antes de la red. Sin ellas, el cuerpo es el de antes.
+            OrderRepository.calificacionParaElServidor(payment.rating)?.let { put("reviewRating", it) }
             // D1 «fotocopia del ticket»: la copia del papel de esta parte, sólo en `/pay` (el contrato no la lleva a `/fast`). Una
             // columna ilegible no viaja: es texto del ticket y nunca puede frenar el cobro. Sin copia, el cuerpo es el de hoy.
             if (esCobroDeOrden) {
@@ -743,7 +746,7 @@ class PaymentSyncService @Inject constructor(
             connectivityMonitor.isConnected.value
         if (!vigente()) return Recuperacion.Pausa
         if (pausaRestante(payment) != null) return retenida
-        if (syncOutbox.trabajoSinResolverDeLaOrden(payment.venueId, identidades).enCamino > 0) return retenida
+        if (syncOutbox.trabajoSinResolverDeLaOrden(payment.venueId, identidades).vaAntesDe(payment)) return retenida
         if (!vigente() || dao.findForVenue(payment.venueId, payment.id) != payment) return retenida
         val (code, body) = try {
             withContext(despachadorDeRed) {
@@ -774,7 +777,7 @@ class PaymentSyncService @Inject constructor(
             if (order != proof.orderId && syncOutbox.aliasDurableQ16(payment.venueId, order) != proof.orderId) return retenida
         }
         if (!vigente()) return Recuperacion.Pausa
-        if (syncOutbox.trabajoSinResolverDeLaOrden(payment.venueId, identidades + proof.orderId).enCamino > 0) return retenida
+        if (syncOutbox.trabajoSinResolverDeLaOrden(payment.venueId, identidades + proof.orderId).vaAntesDe(payment)) return retenida
         val alias = capture.orderId?.takeIf { it != proof.orderId }?.let { it to proof.orderId }
         val evaluation = ConciliacionDelCobro.evaluar(payment.q15CaptureJson, payment.venueId, payment.id,
             if (payment.paymentType == "FAST") CanalDelCobro.FAST else CanalDelCobro.ORDER, proof.respuesta, alias,
@@ -1159,9 +1162,10 @@ class PaymentSyncService @Inject constructor(
                     val trabajo = syncOutbox.trabajoSinResolverDeLaOrden(
                         payment.venueId, setOf(payment.orderId),
                     )
-                    if (trabajo.enCamino > 0) {
+                    if (trabajo.vaAntesDe(payment)) {
+                        // La fila espera aquí (FIFO), pero no es un corte: si Mesas avanzó, la siguiente vuelta lo vuelve a evaluar.
                         Log.d(TAG, "Stopping drain at ${payment.id} — order changes still queued")
-                        return Drenado(resueltos, cortada = true)
+                        return Drenado(resueltos, cortada = false)
                     }
                 }
 
@@ -1640,14 +1644,16 @@ class PaymentSyncService @Inject constructor(
     suspend fun sinEnviarCount(): Int = dao.getUnsyncedPayments().size + dao.enVueloCount()
 
     /**
-     * D53: lo que frena el cambio de usuario por PIN: la cola ([sinEnviarCount] sin los `EN_VUELO`) y los apartados que se resuelven SOLOS
-     * ([CashPaymentRepository.enVueloQueSeResuelveSolo]). Un apartado que espera a una persona («Ya pagó de otra forma» a medias, uno de la
-     * app de antes) ya no lo frena: no sale solo y el gerente tiene que poder entrar a resolverlo; conserva su `staffId`. «Cerrar sesión» y
-     * cambiar de sucursal siguen contándolos todos ([blockingWorkCount]).
+     * D53: lo que frena el cambio de usuario por PIN: la cola ([sinEnviarCount] sin los `EN_VUELO` ni, hz:d4a69b04:D1, lo retenido que ya
+     * no sale de ella) y los apartados que se resuelven SOLOS ([CashPaymentRepository.enVueloQueSeResuelveSolo]). Un apartado que espera a
+     * una persona («Ya pagó de otra forma» a medias, uno de la app de antes) ya no lo frena: no sale solo y el gerente tiene que poder
+     * entrar a resolverlo; conserva su `staffId`. «Cerrar sesión» y cambiar de sucursal siguen contándolos todos ([blockingWorkCount]).
      */
     // ponytail (Codex D52 r1 #1): la cola de OTRA sucursal también frena el relevo. La cola la manda con la sesión vigente, y si quien
     // entra no tiene esa sucursal el servidor contesta 403 y el cobro queda FAILED (anotado como AJENO en la deuda).
-    suspend fun sinEnviarParaElRelevo(): Int = dao.getUnsyncedPayments().size + cashPaymentRepository.enVueloQueSeResuelveSolo()
+    suspend fun sinEnviarParaElRelevo(): Int =
+        dao.getUnsyncedPayments().count { PendingCashSales.todaviaPuedeSubir(it) && !ConciliacionDelCobro.esperaPrecioParaSiempre(it) } +
+            cashPaymentRepository.enVueloQueSeResuelveSolo()
 
     /** D53: los apartados del local que esperan a una persona ([CashPaymentRepository.enVueloPorRevisar]); el aviso los cuenta «por revisar». */
     suspend fun sinConfirmarPorRevisar(): Int = cashPaymentRepository.enVueloPorRevisar()

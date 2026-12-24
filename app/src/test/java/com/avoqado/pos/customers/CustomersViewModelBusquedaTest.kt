@@ -164,7 +164,7 @@ class CustomersViewModelBusquedaTest {
     @Test
     fun `el aviso de fallo del servidor dice exactamente lo que pasa`() {
         assertEquals(
-            "No se pudo buscar en el servidor: mostrando sólo los clientes guardados en la tablet",
+            "No se pudo buscar en el servidor: mostrando sólo los clientes guardados en este aparato",
             AVISO_SERVIDOR_FALLO_CLIENTES,
         )
     }

@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.hardware.camera2.CameraManager
 import android.util.Log
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
@@ -102,6 +103,7 @@ fun BarcodeScannerView(
      */
     lectorIntegrado: Boolean = false,
 ) {
+    BackHandler(onBack = onDismiss)   // sin esto «Atrás» mandaba el POS al fondo (hz:310453f8:D12)
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var camera by remember { mutableStateOf<androidx.camera.core.Camera?>(null) }
@@ -286,27 +288,24 @@ fun BarcodeScannerView(
                     )
                 }
 
-                // Scanning hint (bottom-center)
-                Text(
-                    text = cameraHint,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White,
+                // Abajo: a media pantalla, en un aparato angosto la tapaba la entrada del código.
+                Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(bottom = 188.dp)
-                        .background(Color.Black.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
-                        .padding(horizontal = AvoqadoTheme.spacing.lg, vertical = AvoqadoTheme.spacing.md),
-                )
-
-                // Con la cámara prendida el lector integrado no lee: se dice y se ofrece volver.
-                if (lectorIntegrado) {
-                    Column(
+                        .padding(bottom = AvoqadoTheme.spacing.xxxl),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
+                ) {
+                    Text(
+                        text = cameraHint,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White,
                         modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = AvoqadoTheme.spacing.xxxl),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
-                    ) {
+                            .background(Color.Black.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
+                            .padding(horizontal = AvoqadoTheme.spacing.lg, vertical = AvoqadoTheme.spacing.md),
+                    )
+                    // Con la cámara prendida el lector integrado no lee: se dice y se ofrece volver.
+                    if (lectorIntegrado) {
                         Text(
                             text = "Con la cámara prendida, el botón naranja no lee",
                             style = MaterialTheme.typography.bodySmall,

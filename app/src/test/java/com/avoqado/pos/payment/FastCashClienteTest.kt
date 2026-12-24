@@ -168,6 +168,19 @@ class FastCashClienteTest {
     }
 
     @Test
+    fun `D4 el cobro rapido en efectivo manda las estrellas del cliente`() = runTest {
+        every { tpvSettingsRepository.getCurrentSettings() } returns TpvSettings(showReviewScreen = true, showTipScreen = false)
+        viewModel.startPaymentFlow(otroImporte())
+        viewModel.submitRating(4)
+        viewModel.confirmCashCustom(10_000)
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) {
+            orderRepository.recordFastCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), rating = 4)
+        }
+    }
+
+    @Test
     fun `una venta anonima sigue viajando sin cliente`() = runTest {
         viewModel.startPaymentFlow(otroImporte())
         viewModel.confirmCashCustom(10_000)

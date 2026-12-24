@@ -828,7 +828,8 @@ class TableOrderViewModel @Inject constructor(
     private suspend fun leerLoQueFrenaSeparar(vId: String, s: TableSession.Active) {
         val filas = try { syncOutbox.filasSinResolverDeLaOrden(vId, idsEnLaCola(s)) }
         catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() } // el toque la vuelve a leer, y ahí sí lo dice
-        alLeerla = AlLeerla(s.orderId, EnLasColas(filas), hayPagosPreparados(vId, s.orderId), separadaDe?.let { enLasColas(vId, s, it) })
+        val efectivo = cobrosEnColaDeCobros(s)?.first ?: EfectivoDelPedido.NINGUNO
+        alLeerla = AlLeerla(s.orderId, EnLasColas(filas, efectivo), hayPagosPreparados(vId, s.orderId), separadaDe?.let { enLasColas(vId, s, it) })
     }
 
     /** Por qué «Separar en otra cuenta» y «Por producto» van en gris, con lo que ya se sabe. Al tocar se revisa otra vez, y todo. */
@@ -837,6 +838,10 @@ class TableOrderViewModel @Inject constructor(
         motivoParaNoSeparar(_pending.value.isNotEmpty() || _isSending.value, suyo?.preparados == true, cambiosPorEntregar.value.isNotEmpty(),
             _check.value, suyo?.colas ?: EnLasColas(emptyList()))
     }
+
+    /** H57: por qué «Cancelar cuenta» va en gris. Al subir la cuenta cambia de id: vale lo leído con cualquiera de los suyos. */
+    internal val motivoParaNoCancelar: String? get() =
+        motivoParaNoCancelar(alLeerla?.takeIf { it.orden in tableSession.current()?.idsDeLaOrden.orEmpty() }?.colas)
 
     /** Por qué «Deshacer separación» va en gris, igual que [motivoParaNoSeparar]. */
     internal val motivoParaNoDeshacer: String? get() {
@@ -1308,6 +1313,8 @@ class TableOrderViewModel @Inject constructor(
                         return@fold
                     }
                     ponerCheque(detail)
+                    // Sólo la cuenta leída dice con qué otras llaves están sus cosas en la cola.
+                    if (detail.otrasLlaves.isNotEmpty()) viewModelScope.launch { leerLoQueFrenaSeparar(vId, session) }
                     chequeLeidoEn = vId to detail.id
                     firmaDeCobrosDeLaLectura = firmaAlLeer ?: setOf(FIRMA_SIN_LEER)
                     _chequeAlDia.value = true
@@ -3602,6 +3609,7 @@ class TableOrderViewModel @Inject constructor(
         val session = tableSession.current() ?: return
         val vId = venueId ?: return
         bloqueoDeSaldo(vId, session)?.let { onDone(false, it); return }
+        val cuentas = repository.tables.value.firstOrNull { it.id == session.tableId }?.openOrders.orEmpty()
         viewModelScope.launch {
             // Ola 4: el SERVIDOR anula sólo si la cuenta sigue en esta mesa o ficha (si no, 409 `ORDER_MOVED`).
             // Ola 8 (r12 #1): ya no se libera la mesa aparte: el SERVIDOR la libera dentro de la anulación.
@@ -3615,7 +3623,8 @@ class TableOrderViewModel @Inject constructor(
                     if (aplicado != com.avoqado.pos.tables.data.Aplicado.AHORA) {
                         repository.avisarAlPlano(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
                     }
-                    onDone(true, if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) "Cuenta cancelada — ${session.etiqueta} liberada"
+                    onDone(true, if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA)
+                        com.avoqado.pos.tables.domain.avisoDeCuentaCancelada(session.etiqueta, cuentas, session.idsDeLaOrden)
                         else com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
                 },
                 onFailure = { e ->

@@ -283,12 +283,16 @@ data class OrderDetail(
     val addedTaxAmount: Double? = null,
     /** hz:c17d3715:D5: el cargo por servicio, que ya va dentro de [total]. 0 = no lleva, o es la copia sin red (la lista no lo trae). */
     val serviceChargeAmount: Double = 0.0,
+    /** hz:c17d3715:D7: bolsa y envío de un pedido de app, que ya van dentro de [total]. 0 = no lleva, SERVIDOR viejo o copia sin red. */
+    val deliveryFee: Double = 0.0,
     val tipAmount: Double = 0.0,
     /** D12: el saldo que el servidor ya manda en este detalle (el mismo que lee Mesas). Null = no vino o vino raro. */
     @Serializable(with = SaldoTolerante::class) val preBillBalance: PreBillBalance? = null,
     /** Permisos 4e-2 (hz:1c2e2347:D7), aditivo: lo cobrado con tarjetas de regalo vivas (importe + propina, centavos). Es el tope del PIN de
      *  «Regresar el saldo y cancelar». null = SERVIDOR viejo: sin tope no se ofrece con el PIN. */
     val saldoConTarjetasCents: Long? = null,
+    /** hz:a5bfc2b4:D1, aditivo: ya se pagó y su comanda sale sola cuando termine su clase; mientras, `true`. Sin él, como siempre. */
+    val retenidaHastaLlegada: Boolean? = null,
     /**
      * Final fix (F2, Codex #3): este detalle lo armó la copia sin red ([comoDetalle]), no el servidor. Nunca viaja en el JSON. Mientras
      * no llegue el detalle real, la compuerta EN LÍNEA ([puedeCobrarseDesdeLaLista]) no lo juzga: sus `payments` no son los de verdad.

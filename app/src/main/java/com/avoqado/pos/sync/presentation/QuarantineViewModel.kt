@@ -23,6 +23,8 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -317,6 +319,17 @@ class QuarantineViewModel @Inject constructor(
      */
     val canResolve: Boolean
         get() = roleManager.canResolveQuarantine
+
+    /**
+     * hz:d4a69b04:D3: [leer] corre al abrir la hoja y cada vez que cambia lo rechazado o lo que está por revisar. El SERVIDOR contesta después
+     * del toque: un «Sí, se cobró» rechazado (o un reintento que tardó de más) no estaba en ninguna lista, y la hoja decía «No hay
+     * operaciones pendientes de revisión» hasta cerrarla. Durante un «Reintentar» no se lee: ese cobro sale un momento de los rechazados y
+     * se iría su tarjeta; al terminar, el reintento ya lee.
+     */
+    suspend fun alCambiarLoPorRevisar(leer: () -> Unit) =
+        combine(paymentSyncService.failedCount, syncOutbox.rejectedCount, syncOutbox.q15ReviewCount) { cobros, mesas, porRevisar ->
+            Triple(cobros, mesas, porRevisar)
+        }.distinctUntilChanged().collect { if (_retryingPaymentId.value == null) leer() }
 
     fun load() {
         val venueId = secureStorage.venueId ?: return

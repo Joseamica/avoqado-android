@@ -18,6 +18,7 @@ import com.avoqado.pos.tables.data.TablesVersionPoller
 import com.avoqado.pos.tables.domain.FloorLayout
 import com.avoqado.pos.tables.domain.FloorLayoutBuilder
 import com.avoqado.pos.tables.domain.etiqueta
+import com.avoqado.pos.tables.domain.etiquetaDeCuenta
 import com.avoqado.pos.tables.domain.mesaSeleccionada
 import com.avoqado.pos.tables.domain.etiquetaDeMesa
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -904,6 +905,8 @@ class TablesViewModel @Inject constructor(
                 _actionState.value = TableActionState.Error(CUENTA_CAMBIO_DE_LUGAR)
                 return@launch
             }
+            motivoParaNoCancelar(vId, order.id)?.let { _actionState.value = TableActionState.Error(it); return@launch }
+            val cuentas = cuentasDeLaMesa(table)
             // Ola 4: el SERVIDOR anula sólo si la cuenta sigue en esta mesa o ficha (si no, 409 `ORDER_MOVED`).
             // Ola 8 (r12 #1): ya no se libera la mesa aparte: el SERVIDOR la libera en la misma transacción de la anulación (con sólo la
             // mesa, una liberación suelta podía pasar a libre una mesa que otra caja reservó). El plano se refresca y la muestra libre.
@@ -916,7 +919,8 @@ class TablesViewModel @Inject constructor(
                     _selectedTableId.value = null
                     // Ola 8 (r12 #3): sólo un 2xx es «anulada»; lo encolado se aplicará al sincronizar (si se rechaza, a la cuarentena).
                     if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) {
-                        _actionState.value = TableActionState.Success("Cuenta cancelada — ${table.etiqueta} liberada")
+                        _actionState.value = TableActionState.Success(
+                            com.avoqado.pos.tables.domain.avisoDeCuentaCancelada(table.etiqueta, cuentas, setOf(order.id, elegida.id)))
                     } else {
                         _actionState.value = TableActionState.Idle
                         showAviso(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
@@ -996,7 +1000,7 @@ class TablesViewModel @Inject constructor(
         efectivoDeLaCuentaEnColaDeCobros(efectivoEnColaDeCobros, draftStore, tableSession, vId, orderId, discoParaFusionar) ==
             com.avoqado.pos.payment.data.EfectivoDelPedido.NINGUNO
 
-    // MARK: - Acciones masivas del plano (Square: "Seleccionar cheques")
+    // MARK: - Acciones masivas del plano («Seleccionar cuentas»)
 
     /**
      * hz:95925cb6:D16: lo que dice el plano mientras corre un lote (null = ninguno). Con el SERVIDOR colgado la primera cuenta espera su
@@ -1047,6 +1051,16 @@ class TablesViewModel @Inject constructor(
         return mesa.openOrders.any { it.id in buscados } || mesa.currentOrder?.id in buscados
     }
 
+    /** Todas las cuentas de la mesa, como las ve este aparato: [table] puede ser una foto con una sola. */
+    private fun cuentasDeLaMesa(table: DiningTable) = repository.tables.value.firstOrNull { it.id == table.id }?.openOrders.orEmpty()
+
+    /** H59: lo mismo que pone en gris «Cancelar cuenta» dentro de la cuenta (H57). Si una cola no se puede leer, decide el SERVIDOR. */
+    private suspend fun motivoParaNoCancelar(vId: String, orderId: String): String? = try {
+        motivoParaNoCancelar(EnLasColas(syncOutbox.filasSinResolverDeLaOrden(vId, repository.llavesEnLaCola(vId, orderId)),
+            efectivoDeLaCuentaEnColaDeCobros(efectivoEnColaDeCobros, draftStore, tableSession, vId, orderId, discoParaFusionar)
+                ?: com.avoqado.pos.payment.data.EfectivoDelPedido.NINGUNO))
+    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
+
     /** Anula la cuenta de CADA mesa seleccionada (ocupadas) con una razón: la de la foto del diálogo, nunca otra (r7). */
     fun bulkAnular(seleccion: List<DiningTable>, reason: String,
         /** Ola 8: cuántas quedaron en la cola (se aplicarán al sincronizar); [onDone] cuenta en `ok` sólo las que el SERVIDOR ya hizo. */
@@ -1073,6 +1087,10 @@ class TablesViewModel @Inject constructor(
                     if (primerMotivo == null) primerMotivo = CUENTA_CAMBIO_DE_LUGAR; fail++; return@forEachIndexed
                 }
                 bloqueoDeSaldo(vId, setOf(order.id))?.let { if (primerMotivo == null) primerMotivo = it; fail++; return@forEachIndexed }
+                motivoParaNoCancelar(vId, order.id)?.let {
+                    if (primerMotivo == null) primerMotivo = "${etiquetaDeCuenta(table.etiqueta, cuentasDeLaMesa(table), setOf(order.id))}: $it"
+                    fail++; return@forEachIndexed
+                }
                 // Ola 4: el SERVIDOR anula sólo si la cuenta sigue en esa mesa o ficha (si no, 409 `ORDER_MOVED` y se sigue con las demás).
                 val esperado = com.avoqado.pos.tables.data.EsperadoDeAnular(foto.id)
                 // Ola 8 (r12 #1): sin liberar la mesa aparte (el SERVIDOR la libera al anular; ver [anularCuenta]).

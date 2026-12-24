@@ -138,3 +138,10 @@ fun foliosQueDistinguen(tables: List<DiningTable>): List<String?> {
 fun etiquetasParaElegir(tables: List<DiningTable>): List<String> = tables.zip(foliosQueDistinguen(tables)) { t, folio ->
     if (folio == null) t.etiqueta else listOfNotNull(t.etiqueta, t.number.takeIf { t.isTabSlot }, folio).joinToString(" · ")
 }
+
+/**
+ * H58: lo que dice «Cancelar cuenta» ya hecho. [cuentas] = las de su mesa ANTES de cancelar, como las ve este aparato (con lo de la cola). Si
+ * le queda otra, la mesa sigue ocupada: se nombra la cuenta, como en la barra, sin «liberada».
+ */
+fun avisoDeCuentaCancelada(etiqueta: String, cuentas: List<OpenCheckSummary>, ids: Set<String>): String =
+    if (cuentas.any { it.id !in ids }) "Cuenta cancelada — ${etiquetaDeCuenta(etiqueta, cuentas, ids)}" else "Cuenta cancelada — $etiqueta liberada"

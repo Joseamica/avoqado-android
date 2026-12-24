@@ -1,16 +1,22 @@
 package com.avoqado.pos.tables.presentation
 
 import androidx.lifecycle.viewModelScope
+import com.avoqado.pos.core.data.local.database.SyncIntentEntity.Companion.STATUS_PENDING
 import com.avoqado.pos.core.data.local.database.SyncIntentEntity.Companion.STATUS_REJECTED
+import com.avoqado.pos.core.data.sync.FilaDeLaOrden
 import com.avoqado.pos.core.data.sync.SyncAck
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.core.domain.printing.ComandaDispatcher
+import com.avoqado.pos.payment.data.CashPaymentRepository
+import com.avoqado.pos.payment.data.EfectivoDelPedido
 import com.avoqado.pos.payment.data.model.ColaDelCobro
 import com.avoqado.pos.payment.presentation.PaymentCompletion
 import com.avoqado.pos.sync.presentation.QuarantineViewModel
+import com.avoqado.pos.tables.data.ApiFuenteDeVersiones
 import com.avoqado.pos.tables.data.Aplicado
 import com.avoqado.pos.tables.data.CuentaDeOrigen
 import com.avoqado.pos.tables.data.CuentaSeparada
+import com.avoqado.pos.tables.data.FloorPlanRepository
 import com.avoqado.pos.tables.data.OpenCheckSummary
 import com.avoqado.pos.tables.data.OrderDetail
 import com.avoqado.pos.tables.data.OrderDetailItem
@@ -18,10 +24,12 @@ import com.avoqado.pos.tables.data.PreBillBalance
 import com.avoqado.pos.tables.data.SaldoDeLaCuenta
 import com.avoqado.pos.tables.data.SplitOrderData
 import com.avoqado.pos.tables.data.SplitOrderResponse
+import com.avoqado.pos.tables.data.SimpleSuccessResponse
 import com.avoqado.pos.tables.data.TableOrder
 import com.avoqado.pos.tables.data.TableOrderItem
 import com.avoqado.pos.tables.data.TableSession
 import com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR
+import com.avoqado.pos.tables.domain.soloLaCuenta
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -30,6 +38,7 @@ import java.net.SocketTimeoutException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -837,7 +846,7 @@ class SaldoDeCuentaSeparadaTest : ConTabletaDePrueba() {
         assertEquals("o2", tablet.payload("CANCEL_ORDER").getValue("orderId").jsonPrimitive.content)
     }
 
-    @Test fun `desde el plano y tras reiniciar la app, también`() = runTest {
+    @Test fun `tras reiniciar la app, también`() = runTest {
         leidaConSuFolio({ it }, cobradaAqui = true)
         tablet.encender()
         tablet.repo.hydrate(SUCURSAL)
@@ -855,6 +864,107 @@ class SaldoDeCuentaSeparadaTest : ConTabletaDePrueba() {
         assertEquals(false to MESA_COBRO_POR_REVISAR, cancelarCuenta(pantalla))
         assertEquals(listOf("SPLIT_ORDER ACKED", "PAY_CASH REJECTED"), tablet.enLaCola())
     }
+
+    // H58: con la otra cuenta abierta, la mesa sigue ocupada.
+    @Test fun `al cancelar una de las dos cuentas no se anuncia la mesa liberada, y con la última sí`() = runTest {
+        val pantalla = mesa4EnPantalla(sinRed = false)
+        val quedan = mutableListOf(OpenCheckSummary("o1", "1001", total = 158.4), OpenCheckSummary("o2", "1002", total = 89.1))
+        tablet.cuentas["o2"] = mesa4(POZOLE, total = 89.1, version = 1).copy(id = "o2", orderNumber = "1002")
+        tablet.plano = planoConMesa4(*quedan.toTypedArray())
+        tablet.repo.refresh(SUCURSAL).getOrThrow()
+        coEvery { tablet.api.cancelOrder(SUCURSAL, any(), any()) } answers {
+            quedan.removeAll { it.id == secondArg<String>() }
+            tablet.plano = planoConMesa4(*quedan.toTypedArray())
+            SimpleSuccessResponse()
+        }
+        ver(pantalla, "o2")
+        assertEquals(true to "Cuenta cancelada — Mesa 4 - 2", cancelarCuenta(pantalla))
+        // Al cancelar, la pantalla se cierra: la otra cuenta se abre otra vez desde el plano.
+        assertEquals(true to "Cuenta cancelada — Mesa 4 liberada", cancelarCuenta(mesa4EnPantalla(sinRed = false)))
+    }
+
+    // H57: el efectivo de la cuenta todavía no sube: el SERVIDOR rechazaría la cancelación, y alguien tendría que revisarla.
+    private val yaTienePagos = "Esta cuenta ya tiene pagos registrados y ya no se puede cancelar. Si hay que devolver dinero, alguien con permiso lo hace con Reembolso en el POS o en el panel."
+
+    /** Lo que dice «Cancelar cuenta» en gris; null = se puede tocar. */
+    private fun TestScope.cancelarDice(pantalla: TableOrderViewModel, motivo: String?) {
+        runCatching { esperarHasta("leer la cola") { pantalla.motivoParaNoCancelar == motivo && !pantalla.isLoadingCheck.value } }
+        assertEquals(motivo, pantalla.motivoParaNoCancelar)
+    }
+
+    @Test fun `con la mitad en efectivo por subir, «Cancelar cuenta» sale en gris, también cuando la cuenta ya cambió de id`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        separada(pantalla, "i2", "i3")
+        verLaNueva(pantalla)
+        cancelarDice(pantalla, null)
+        abonar(pantalla, 6435)
+        cancelarDice(pantalla, yaTienePagos)
+        tablet.cuentas["o2"] = mesa4(REFRESCO, POZOLE, total = 128.7, version = 1).copy(id = "o2", orderNumber = "1002")
+        sube(pantalla, "SPLIT_ORDER ACKED", "PAY_CASH PENDING") { tipo, payload -> separacionSubida(payload).takeIf { tipo == "SPLIT_ORDER" } }
+        assertEquals("o2", tablet.sesion.current()?.orderId)
+        cancelarDice(pantalla, yaTienePagos)
+        sube(pantalla, "SPLIT_ORDER ACKED", "PAY_CASH ACKED") { _, _ -> SyncAck("", "ACKED", result = json("""{"orderId":"o2","remainingBalanceCents":6435}""")) }
+        cancelarDice(pantalla, null) // ya sin nada en la cola, decide el SERVIDOR
+    }
+
+    @Test fun `el efectivo de una cuenta no pone en gris «Cancelar cuenta» de la otra`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        separada(pantalla, "i2", "i3")
+        verLaNueva(pantalla)
+        abonar(pantalla, 6435)
+        tablet.encolar("COMP_ORDER", """{"orderId":"o1"}""")
+        ver(pantalla, "o1")
+        esperarHasta("leer la cola de la original") { pantalla.motivoParaNoSeparar?.startsWith("Esta mesa tiene cambios sin sincronizar") == true }
+        assertNull(pantalla.motivoParaNoCancelar)
+    }
+
+    @Test fun `leída con su folio antes de que suba, también sale en gris`() = runTest {
+        val (pantalla, _) = leidaConSuFolio({ it }, cobradaAqui = true)
+        cancelarDice(pantalla, yaTienePagos)
+    }
+
+    @Test fun `con el efectivo en la cola de cobros también`() = runTest {
+        tablet.colaDeCobros = mockk<CashPaymentRepository>(relaxed = true).also {
+            coEvery { it.efectivoDelPedido("o1") } returns EfectivoDelPedido.EN_COLA
+            coEvery { it.cobrosDelPedido(any(), any()) } returns emptyList()
+        }
+        cancelarDice(mesa4EnPantalla(sinRed = false), yaTienePagos)
+    }
+
+    // H59: el mismo motivo desde la hoja de la mesa y en «Cancelar» varias, también con la app recién abierta.
+    @Test fun `desde el plano no se cancela la que tiene efectivo por subir, y las demás sí`() = runTest {
+        leidaConSuFolio({ it }, cobradaAqui = true)
+        tablet.encender()
+        tablet.repo.hydrate(SUCURSAL)
+        val plano = TablesViewModel(tablet.repo, mockk(relaxed = true), tablet.sesion, mockk(relaxed = true), tablet.storage, tablet.cola,
+            mockk(relaxed = true), FloorPlanRepository(mockk(relaxed = true), mockk(relaxed = true)), mockk(relaxed = true),
+            mockk<ApiFuenteDeVersiones>(relaxed = true), mockk(relaxed = true), draftStore = tablet.borradores)
+        try {
+            fun hoja(id: String) = tablet.repo.tables.value.single().let { m -> m.soloLaCuenta(m.openOrders.single { it.id == id }) }
+            plano.anularCuenta(hoja("o2"), "Error")
+            esperarHasta("contestar en la hoja") { plano.actionState.value.let { it != TableActionState.Idle && it != TableActionState.Working } }
+            assertEquals(TableActionState.Error(yaTienePagos), plano.actionState.value)
+            var enCola = 0
+            var lote: Triple<Int, Int, String?>? = null
+            plano.bulkAnular(listOf(hoja("o2"), hoja("o1")), "Error", alEncolar = { enCola = it }) { ok, fail, motivo -> lote = Triple(ok, fail, motivo) }
+            esperarHasta("terminar con las dos") { lote != null }
+            assertEquals(Triple(0, 1, "Mesa 4 - 2: $yaTienePagos"), lote)
+            assertEquals("la otra espera a que suba su separación", 1, enCola)
+        } finally { plano.viewModelScope.cancel() }
+        assertEquals(listOf("SPLIT_ORDER PENDING", "PAY_CASH PENDING", "CANCEL_ORDER PENDING"), tablet.enLaCola())
+        assertEquals("o1", tablet.payload("CANCEL_ORDER").getValue("orderId").jsonPrimitive.content)
+    }
+
+    @Test fun `sólo el efectivo que va a subir lo pone en gris`() {
+        fun conFila(tipo: String, estado: String) = motivoParaNoCancelar(EnLasColas(listOf(FilaDeLaOrden("f", tipo, estado, 6435))))
+        assertEquals(yaTienePagos, conFila("PAY_CASH", STATUS_PENDING))
+        assertNull(conFila("ADD_ITEMS", STATUS_PENDING))
+        assertNull("el rechazado lo dice el toque", conFila("PAY_CASH", STATUS_REJECTED))
+        assertNull("sin poder leer la cola, como siempre", motivoParaNoCancelar(null))
+    }
+
+    @Test fun `en la tableta y en el teléfono, el botón recibe ese motivo`() =
+        assertEquals(2, laPantalla.split("motivoParaNoCancelar = viewModel.motivoParaNoCancelar").size - 1)
 
     @Test fun `la cuenta que separó otra tablet se cobra como cualquiera`() = runTest {
         val (pantalla, _) = leidaConSuFolio({ "la-llave-de-otra-tablet" })
@@ -972,6 +1082,10 @@ class SaldoDeCuentaSeparadaTest : ConTabletaDePrueba() {
 
     @Test fun `«Ver productos» del cobro enseña los de la cuenta, también cuando ya subió`() =
         assertTrue(laPantalla.contains("renglonesDeLaMesaParaVer(check?.takeIf { it.id in idsDeLaCuenta }"))
+
+    /** H56: en «Mesa 4 - 2» el aviso decía «Cancelar cuenta — Mesa 4», y parecía que se cancelaba la mesa. */
+    @Test fun `«Cancelar cuenta» pregunta por la cuenta que se ve, con el nombre de la barra`() =
+        assertTrue(Regex("""AnularCuentaDialog\(\s*etiqueta = nombreDeLaCuenta,""").containsMatchIn(laPantalla))
 
     // MARK: - Con qué lectura se cobra (A10): el importe y la versión, siempre de la misma
 
