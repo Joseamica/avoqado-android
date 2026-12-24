@@ -42,6 +42,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,6 +52,7 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -63,6 +65,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import kotlin.math.roundToInt
+import kotlinx.coroutines.ensureActive
 
 /**
  * Standard Avoqado dialog:
@@ -87,8 +91,10 @@ fun AvoqadoDialog(
 ) {
     BarreraDeAtajos()
     // hz:d5513640:D3: Android 9 y 10 (N86 y PAX) no le avisan del teclado a una ventana flotante; a la pantalla de atrás, sí (visto en la N86).
-    val tecladoAtras = WindowInsets.ime.getBottom(LocalDensity.current)
-    val pantallaDeAtras = LocalView.current
+    // Y si ésta se abre desde otra ventana (el recibo de una cuenta), la de atrás tampoco se entera: se le pregunta a la principal.
+    val principal = LocalPantallaPrincipal.current
+    val tecladoAtras = (principal?.teclado ?: WindowInsets.ime).getBottom(LocalDensity.current)
+    val pantallaDeAtras = principal?.vista ?: LocalView.current
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
@@ -103,12 +109,14 @@ fun AvoqadoDialog(
         // En WINDOWS no hay teclado de Android: la ventana se queda como estaba.
         val aPantallaCompleta = !LocalEsEscritorio.current
         val ventana = LocalView.current
-        // La ventana no llega hasta abajo (deja libres las barras del sistema) y el teclado de atrás se mide desde la orilla de la pantalla.
+        // El teclado de atrás se mide desde la orilla de la pantalla y este contenido no siempre acaba ahí: puede quedar arriba (las barras del
+        // sistema) o pasarse (SAMSUNG con Android 16: 20 px, y la tarjeta quedaba esos 20 px debajo del teclado).
         var libreAbajo by remember { mutableIntStateOf(0) }
-        val tapado = maxOf(WindowInsets.ime.getBottom(LocalDensity.current), tecladoAtras - libreAbajo)
+        val tapado = maxOf(WindowInsets.ime.getBottom(LocalDensity.current), if (tecladoAtras > 0) tecladoAtras - libreAbajo else 0)
         Box(
             modifier = if (!aPantallaCompleta) Modifier else Modifier.fillMaxSize().onGloballyPositioned {
-                libreAbajo = (orillaDeAbajo(pantallaDeAtras.rootView) - orillaDeAbajo(ventana)).coerceAtLeast(0)
+                val atras = pantallaDeAtras.rootView
+                libreAbajo = arribaEnLaPantalla(atras) + atras.height - arribaEnLaPantalla(ventana) - (it.positionInRoot().y.roundToInt() + it.size.height)
             },
             contentAlignment = Alignment.Center,
         ) {
@@ -121,14 +129,23 @@ fun AvoqadoDialog(
                     },
                 )
             }
-            Box(Modifier.padding(bottom = with(LocalDensity.current) { tapado.toDp() }), contentAlignment = Alignment.Center) {
+            Box(
+                Modifier.padding(bottom = with(LocalDensity.current) { tapado.toDp() })
+                    .pointerInput(Unit) {}, // el margen junto a la tarjeta es suyo: tocarlo con el pulgar no cierra ni borra lo escrito
+                contentAlignment = Alignment.Center,
+            ) {
                 AvoqadoDialogCard(title, onDismiss, modifier, description, actionButton, centerTitle, conTeclado = tapado > 0, content = content)
             }
         }
     }
 }
 
-private fun orillaDeAbajo(vista: View): Int = IntArray(2).also(vista::getLocationOnScreen)[1] + vista.height
+/** La pantalla que está detrás de todas las ventanas, con su dato del teclado. La pone MainActivity; en WINDOWS no hay (null). */
+data class PantallaPrincipal(val teclado: WindowInsets, val vista: View)
+
+val LocalPantallaPrincipal = staticCompositionLocalOf<PantallaPrincipal?> { null }
+
+private fun arribaEnLaPantalla(vista: View): Int = IntArray(2).also(vista::getLocationOnScreen)[1]
 
 /** La tarjeta de [AvoqadoDialog] sin su ventana: para la pantalla que ya abrió la suya (el cobro de una cuenta). */
 @OptIn(ExperimentalFoundationApi::class)
@@ -171,9 +188,11 @@ fun AvoqadoDialogCard(
             var contenido by remember { mutableStateOf<LayoutCoordinates?>(null) }
             var campo by remember { mutableStateOf<LayoutCoordinates?>(null) }
             val orillaDelCampo = with(LocalDensity.current) { 14.dp.toPx() } // el campo mide sólo su texto; ésta es su píldora
-            LaunchedEffect(conTeclado, campo) {
+            var altoLibre by remember { mutableIntStateOf(0) }
+            LaunchedEffect(conTeclado, campo, altoLibre) { // el teclado sube en varios cuadros: se acomoda hasta el último
                 if (!conTeclado) return@LaunchedEffect
                 withFrameNanos {} // ya medido con el alto que dejó el teclado
+                ensureActive() // si en este mismo cuadro llegó otro alto, manda ése: Compose truena con una petición ya cancelada
                 val dentroDe = contenido?.takeIf { it.isAttached } ?: return@LaunchedEffect
                 val escribiendo = campo?.takeIf { it.isAttached } ?: return@LaunchedEffect
                 val lugar = dentroDe.localBoundingBoxOf(escribiendo, clipBounds = false)
@@ -182,7 +201,6 @@ fun AvoqadoDialogCard(
             // 🔴 El deslizamiento está SIEMPRE puesto y sólo se activa con el teclado. Ponerlo al salir el teclado metía un nodo de foco encima
             // del campo que ya lo tenía: lo tecleado se perdía y el siguiente toque cerraba la app («ActiveParent with no focused child»,
             // SAMSUNG, 23-dic). Por eso el contenido se mide con tope: sin teclado, el lugar que hay; con teclado, el de la tarjeta entera.
-            var altoLibre by remember { mutableIntStateOf(0) }
             val techoPx = with(LocalDensity.current) { techo.roundToPx() }
             Column(
                 Modifier

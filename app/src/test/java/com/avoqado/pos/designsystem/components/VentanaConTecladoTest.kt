@@ -3,16 +3,20 @@ package com.avoqado.pos.designsystem.components
 import android.app.Application
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextContains
@@ -29,6 +33,8 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -55,19 +61,18 @@ class VentanaConTecladoTest {
     private var cerrada = 0
 
     private fun abrir(contenido: @Composable () -> Unit = { DosCampos() }) {
-        rule.setContent {
-            AvoqadoTheme {
-                AvoqadoDialog(
-                    title = "Importe personalizado",
-                    description = "Se agrega al tiempo seleccionado y se envía a la cuenta con la ronda.",
-                    onDismiss = { cerrada++ },
-                    actionButton = { PrimaryButton(text = "Agregar", onClick = {}, fullWidth = true, modifier = Modifier.testTag("accion")) },
-                    content = contenido,
-                )
-            }
-        }
+        rule.setContent { AvoqadoTheme { Ventana(contenido) } }
         rule.waitForIdle()
     }
+
+    @Composable
+    private fun Ventana(contenido: @Composable () -> Unit) = AvoqadoDialog(
+        title = "Importe personalizado",
+        description = "Se agrega al tiempo seleccionado y se envía a la cuenta con la ronda.",
+        onDismiss = { cerrada++ },
+        actionButton = { PrimaryButton(text = "Agregar", onClick = {}, fullWidth = true, modifier = Modifier.testTag("accion")) },
+        content = contenido,
+    )
 
     @Composable
     private fun DosCampos() {
@@ -116,6 +121,23 @@ class VentanaConTecladoTest {
         enteroArribaDe("accion", 640.dp)
     }
 
+    /** El recibo de una cuenta abierta: una ventana dentro de otra. En la N86 ninguna de las dos se entera del teclado. */
+    @Test
+    fun `una ventana dentro de otra tambien se acomoda en la N86`() {
+        rule.runOnUiThread { WindowCompat.setDecorFitsSystemWindows(rule.activity.window, false) }
+        rule.setContent {
+            val teclado = WindowInsets.ime
+            val vista = LocalView.current
+            CompositionLocalProvider(LocalPantallaPrincipal provides PantallaPrincipal(teclado, vista)) {
+                AvoqadoTheme { Dialog(onDismissRequest = {}, DialogProperties(usePlatformDefaultWidth = false)) { Ventana { DosCampos() } } }
+            }
+        }
+        rule.onNodeWithTag("monto").performClick()
+        teclado(223.dp, atras = true)
+        enteroArribaDe("monto", 640.dp - 223.dp)
+        enteroArribaDe("accion", 640.dp - 223.dp)
+    }
+
     @Test fun `en un telefono el teclado no tapa el boton ni el campo`() {
         abrir()
         rule.onNodeWithTag("monto").performClick()
@@ -140,7 +162,7 @@ class VentanaConTecladoTest {
     fun `en la caja acostada se ven el campo que se escribe y el boton`() {
         abrir()
         rule.onNodeWithTag("monto").performClick()
-        teclado(290.dp)
+        listOf(40, 120, 210, 290).forEach { teclado(it.dp) } // Android 11 en adelante lo sube en varios cuadros (SAMSUNG, 23-dic)
         enteroArribaDe("accion", 243.dp)
         enteroArribaDe("monto", 243.dp)
     }
@@ -183,6 +205,11 @@ class VentanaConTecladoTest {
     @Test fun `tocar fuera cierra y tocar la tarjeta no`() {
         abrir()
         rule.onNodeWithText("Importe personalizado").performClick()
+        assertEquals(0, cerrada)
+        // El margen de 20 dp junto a la tarjeta: ahí cae el pulgar en un teléfono, y se perdía lo escrito.
+        val margen = rule.onNodeWithTag("accion").getUnclippedBoundsInRoot()
+        rule.onNode(androidx.compose.ui.test.isRoot() and androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasTestTag("accion")))
+            .performTouchInput { click(Offset(8.dp.toPx(), margen.top.toPx())) }
         assertEquals(0, cerrada)
         rule.onNode(androidx.compose.ui.test.isRoot() and androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasTestTag("accion")))
             .performTouchInput { click(Offset(centerX, 10f)) }
