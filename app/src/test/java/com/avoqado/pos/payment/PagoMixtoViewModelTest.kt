@@ -2913,6 +2913,7 @@ class PagoMixtoViewModelTest {
         cobroSinRed: Boolean = false,
         prepararMedios: Boolean = false,
         versionVista: Int? = null,
+        requiereLectura: Boolean = false,
         obtenerDetalle: suspend () -> Result<OrderDetail> = { Result.success(detalle.copy(id = orderId)) },
     ) {
         coEvery { mesas.getOrderDetail("venue-1", orderId) } coAnswers { obtenerDetalle() }
@@ -2928,6 +2929,7 @@ class PagoMixtoViewModelTest {
             isProvisional = provisional,
             cobroSinRed = cobroSinRed,
             versionVista = versionVista,
+            requiereLecturaServidor = requiereLectura,
         ))
         modelo.setSplitConfig(split, customAmountCents = if (split == "CUSTOMAMOUNT") 30_000 else null)
         modelo.startPaymentFlow(
@@ -4631,6 +4633,126 @@ class PagoMixtoViewModelTest {
         val resuelta = abre()
         assertEquals(PaymentFlowState.SelectingPaymentMethod(15_000), resuelta.state.value)
         assertEquals("Ya se cobró una parte de esta cuenta: se quitó la propina de $30.00.", resuelta.avisoPagoMixto.value)
+    }
+
+    /**
+     * «Pagar» sin red en una mesa de $300 que la tablet no puede dar por buena sola: la propina se elige antes de leer la cuenta. Luego
+     * vuelve la red y el SERVIDOR contesta [leer].
+     */
+    private fun TestScope.eligePropinaSinLeerYVuelveLaRed(
+        propina: Int = 3_000,
+        leer: () -> Result<OrderDetail> = { Result.success(cuenta(total = 30_000, falta = 30_000)) },
+    ): PaymentFlowViewModel {
+        conectado.value = false
+        val vm = modelo(pidePropina = true)
+        abrir(vm, semilla = 30_000, prepararMedios = true, requiereLectura = true, obtenerDetalle = { leer() })
+        runCurrent()
+        assertEquals(PaymentFlowState.CollectingTip(30_000, null), vm.state.value)
+        vm.submitTip(propina)
+        assertEquals(PaymentFlowState.SelectingPaymentMethod(30_000 + propina), vm.state.value)
+
+        conectado.value = true
+        runCurrent()
+        return vm
+    }
+
+    // hz:2ff61ccf:D2: «Pagar $330» sin red pasaba a pedir $300 al leer la cuenta, sin decir nada. Un anticipo de antes no es de otra persona.
+    @Test fun `D2 la propina elegida sin red sigue puesta al volver la red y al volver a abrir la mesa`() = runTest {
+        val conAnticipo = cuenta(total = 40_000, pagado = 10_000, falta = 30_000, pagos = listOf(abono("p-anticipo", 10_000)))
+        for (detalle in listOf(cuenta(total = 30_000, falta = 30_000), conAnticipo)) {
+            simularDiscoDePreparacion()
+            val vm = eligePropinaSinLeerYVuelveLaRed { Result.success(detalle) }
+            assertEquals("pagado antes=${detalle.payments.size}", 3_000, vm.propinaPendiente())
+            assertEquals(PaymentFlowState.SelectingPaymentMethod(33_000), vm.state.value)
+            assertNull(vm.avisoPagoMixto.value)
+
+            val otraVez = modelo(pidePropina = true)
+            abrir(otraVez, semilla = 30_000, detalle = detalle, prepararMedios = true)
+            runCurrent()
+            assertEquals(3_000, otraVez.propinaPendiente())
+            assertEquals(PaymentFlowState.SelectingPaymentMethod(33_000), otraVez.state.value)
+        }
+    }
+
+    @Test fun `D2 si la primera lectura falla, reintentar conserva la propina elegida sin red`() = runTest {
+        simularDiscoDePreparacion()
+        var contesta = false
+        val vm = eligePropinaSinLeerYVuelveLaRed {
+            if (contesta) Result.success(cuenta(total = 30_000, falta = 30_000)) else Result.failure(IOException("sin respuesta"))
+        }
+        assertEquals(PaymentFlowState.LeyendoLaCuenta.Paso.REINTENTAR, vm.lectura()?.paso)
+
+        contesta = true
+        vm.retry()
+        runCurrent()
+        assertEquals(3_000, vm.propinaPendiente())
+        assertEquals(PaymentFlowState.SelectingPaymentMethod(33_000), vm.state.value)
+    }
+
+    @Test fun `D2 si otro cobró una parte mientras no había red, la propina elegida sin leer la cuenta se quita y lo dice`() = runTest {
+        simularDiscoDePreparacion()
+        val vm = eligePropinaSinLeerYVuelveLaRed {
+            Result.success(cuenta(total = 30_000, pagado = 15_000, falta = 15_000, pagos = listOf(abono("p-de-b", 15_000))))
+        }
+        assertEquals(PaymentFlowState.SelectingPaymentMethod(15_000), vm.state.value)
+        assertEquals(0, vm.propinaPendiente())
+        assertEquals("Ya se cobró una parte de esta cuenta: se quitó la propina de $30.00.", vm.avisoPagoMixto.value)
+    }
+
+    @Test fun `D2 si la mesa ya traía una propina o pagos preparados, manda lo guardado`() = runTest {
+        for (conPago in listOf(false, true)) {
+            val antes = conPropinaDeTodaLaCuenta()
+            if (conPago) antes.prepararPagoDeMesa(33_000, FormaPreparadaDeMesa.Efectivo(null))
+            val guardada = antes.preparacionDeMesa.value
+
+            val vm = eligePropinaSinLeerYVuelveLaRed(propina = 5_000)
+            assertEquals("con pago=$conPago", guardada, vm.preparacionDeMesa.value)
+            assertEquals("con pago=$conPago", PaymentFlowState.SelectingPaymentMethod(33_000), vm.state.value)
+        }
+    }
+
+    @Test fun `D2 la propina elegida sin red que ya se pagó no revive si queda algo por cobrar`() = runTest {
+        simularDiscoDePreparacion()
+        val vm = eligePropinaSinLeerYVuelveLaRed()
+        vm.prepararPagoDeMesa(33_000, FormaPreparadaDeMesa.Efectivo(null))
+        assertEquals(listOf(33_000), vm.preparacionDeMesa.value.pagos.map { it.montoCents })
+        // Mientras se registra, en otra tablet agregan $100.
+        val queda = cuenta(total = 43_000, pagado = 33_000, falta = 10_000, propina = 3_000,
+            pagos = listOf(abono("p-propio", 30_000).copy(tipAmount = 30.0)))
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
+            marcarConciliado(arg(5))
+            coEvery { mesas.getOrderDetail("venue-1", "orden-1") } returns Result.success(queda)
+            Result.success(OrderRepository.CashPayResult("p-propio", null, remainingBalanceCents = 10_000, orderPaymentStatus = "PARTIAL"))
+        }
+        vm.registrarPreparadosDeMesa(vm.preparacionDeMesa.value)
+        runCurrent()
+        assertEquals(0, vm.propinaPendiente())
+        assertEquals(10_000, vm.consumeCompletion()?.remainingBalanceCents)
+
+        abrir(vm, semilla = 10_000, detalle = queda, continuacion = true, prepararMedios = true)
+        runCurrent()
+        assertEquals(0, vm.propinaPendiente())
+        assertEquals(PaymentFlowState.SelectingPaymentMethod(10_000), vm.state.value)
+    }
+
+    @Test fun `D2 sin propina, al volver la red no se guarda ni se avisa nada`() = runTest {
+        simularDiscoDePreparacion()
+        val vm = eligePropinaSinLeerYVuelveLaRed(propina = 0) {
+            Result.success(cuenta(total = 30_000, pagado = 15_000, falta = 15_000, pagos = listOf(abono("p-de-b", 15_000))))
+        }
+        assertEquals(PaymentFlowState.SelectingPaymentMethod(15_000), vm.state.value)
+        assertNull(vm.avisoPagoMixto.value)
+        verify(exactly = 0) { storage.guardarPreparacionDeMesa(any(), any(), any(), any(), any()) }
+    }
+
+    // Con una ronda rechazada no se cobra: guardar o quitar la propina ahí sería hacerlo sin decirlo.
+    @Test fun `D2 si la cuenta leída no se puede cobrar, la propina elegida sin red no se guarda ni se quita`() = runTest {
+        simularDiscoDePreparacion()
+        coEvery { colaDeMesas.trabajoSinResolverDeLaOrden("venue-1", setOf("orden-1")) } returns enLaCola("ADD_ITEMS", 0, 1)
+        val vm = eligePropinaSinLeerYVuelveLaRed()
+        assertEquals(com.avoqado.pos.tables.presentation.MESA_CAMBIO_RECHAZADO, vm.lectura()?.aviso)
+        assertNull(vm.avisoPagoMixto.value)
+        verify(exactly = 0) { storage.guardarPreparacionDeMesa(any(), any(), any(), any(), any()) }
     }
 
     @Test fun `P1 aviso de red aparece y se retira sin tocar dinero en el selector de mesa`() = runTest {
