@@ -997,6 +997,13 @@ class SecureStorage @Inject constructor(
     private val currentVenue: StoredVenue?
         get() = venueId?.let { id -> venuesList.firstOrNull { it.id == id } }
 
+    /**
+     * [userRole] como lo llama el negocio («Recepcionista»), hz:2d212ea6:D3. Sólo para PINTAR: lo que la app decide sale de [userRole].
+     * Null con un servidor viejo o una sesión de antes de esta versión: quien pinta cae a su traducción.
+     */
+    val nombreDelPuesto: String?
+        get() = userRole?.let { puesto -> currentVenue?.takeIf { it.role == puesto }?.roleDisplayName }
+
     /** Logo del venue ACTUAL (para la pantalla del cliente en reposo). Null si no tiene. */
     val venueLogo: String?
         get() = currentVenue?.logo
@@ -1686,13 +1693,15 @@ data class StoredVenue(
     // hz:a3cf9914:D28 (4c): la guardó una app que ya decide las secciones por casilla ([SecureStorage.listaConSecciones]).
     // Default false: la sucursal guardada por la app de antes decide por puesto hasta el siguiente login.
     val listaConSecciones: Boolean = false,
+    // [role] como lo llama el negocio (hz:2d212ea6:D3). Default null: el JSON ya persistido y un servidor viejo no lo traen.
+    val roleDisplayName: String? = null,
 ) {
     val displayRole: String
-        get() = roleDisplayName(role) ?: "Staff"
+        get() = roleDisplayName?.takeIf { it.isNotBlank() } ?: roleDisplayName(role) ?: "Staff"
 }
 
 /**
- * Rol del server → etiqueta en español. Única fuente: la usan el switcher de
+ * Rol del server → etiqueta en español, para cuando no se sabe cómo lo llama el negocio ([StoredVenue.roleDisplayName]). La usan el switcher de
  * sucursal y el bloque de identidad de "Más", para que el mismo rol no se llame
  * distinto según la pantalla.
  *

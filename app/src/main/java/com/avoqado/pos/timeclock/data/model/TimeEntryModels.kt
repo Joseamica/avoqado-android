@@ -44,6 +44,8 @@ data class IdentifiedStaffPayload(
     val firstName: String,
     val lastName: String,
     val role: String? = null,
+    /** [role] como lo llama el negocio (hz:2d212ea6:D3). Un SERVIDOR viejo no lo manda. */
+    val roleDisplayName: String? = null,
 )
 
 @Serializable
@@ -62,6 +64,8 @@ data class StaffData(
     val id: String,
     val name: String,
     val role: String? = null,
+    /** Ver [IdentifiedStaffPayload.roleDisplayName]. */
+    val roleDisplayName: String? = null,
     val clockedIn: Boolean = false,
     val onBreak: Boolean = false,
     /** ISO del inicio del turno activo. null cuando no ha marcado entrada. */
@@ -103,6 +107,7 @@ fun StaffIdentifyResponse.toStaffDataOrNull(): StaffData? {
         id = staffPayload.id,
         name = fullName.ifBlank { staffPayload.firstName },
         role = staffPayload.role,
+        roleDisplayName = staffPayload.roleDisplayName,
         clockedIn = currentEntryPayload != null,
         onBreak = currentEntryPayload?.isOnBreak == true || currentEntryPayload?.status == "ON_BREAK",
         clockInTime = currentEntryPayload?.clockInTime,

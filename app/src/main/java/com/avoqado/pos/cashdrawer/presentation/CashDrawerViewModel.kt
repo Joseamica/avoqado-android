@@ -845,6 +845,7 @@ class CashDrawerViewModel @Inject constructor(
             amountCents = amountCents,
             hizo = hizo,
             rolDeQuienHizo = secureStorage.userRole?.uppercase(),
+            nombreDelPuesto = secureStorage.nombreDelPuesto,
             autorizadoPor = autorizadoPor ?: hizo, // sin PIN lo autorizó quien lo hizo
         )
     }

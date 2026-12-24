@@ -169,9 +169,6 @@ class MoreMenuViewModel @Inject constructor(
     private val _venueName = MutableStateFlow(secureStorage.venueName ?: "Sin sucursal")
     val venueName: StateFlow<String> = _venueName.asStateFlow()
 
-    private val _venueRole = MutableStateFlow(secureStorage.userRole)
-    val venueRole: StateFlow<String?> = _venueRole.asStateFlow()
-
     // MARK: - Identidad de la sesión
     //
     // Quién inició sesión y con qué rol. El rol va como flujo y el resto como
@@ -190,14 +187,12 @@ class MoreMenuViewModel @Inject constructor(
     val userEmail: String?
         get() = secureStorage.userEmail?.takeIf { it.isNotBlank() }
 
-    /** Rol legible en español del establecimiento ACTIVO. Null = no consta. */
-    val roleLabel: StateFlow<String?> = _venueRole
-        .map { roleDisplayName(it) }
-        .stateIn(
-            viewModelScope,
-            SharingStarted.Eagerly,
-            roleDisplayName(secureStorage.userRole),
-        )
+    /** El puesto en el establecimiento ACTIVO: como lo llama el negocio o, si no se sabe, en español. Null = no consta. */
+    private fun puestoDeLaSesion(): String? =
+        secureStorage.nombreDelPuesto?.takeIf { it.isNotBlank() } ?: roleDisplayName(secureStorage.userRole)
+
+    private val _roleLabel = MutableStateFlow(puestoDeLaSesion())
+    val roleLabel: StateFlow<String?> = _roleLabel.asStateFlow()
 
     private val _isSwitching = MutableStateFlow(false)
     val isSwitching: StateFlow<Boolean> = _isSwitching.asStateFlow()
@@ -378,7 +373,7 @@ class MoreMenuViewModel @Inject constructor(
                 }
 
                 _venueName.value = venue.name
-                _venueRole.value = venue.role
+                _roleLabel.value = puestoDeLaSesion()
 
                 // Reload per-venue settings for the new venue
                 posModeManager.reloadForCurrentVenue()
@@ -435,7 +430,7 @@ class MoreMenuViewModel @Inject constructor(
         val venueId = secureStorage.venueId.orEmpty()   // la de antes del relevo: la del dedo
         val result = authRepository.switchUser(pin, dedo.huellaDelPin())
         if (result is SwitchUserResult.Success) {
-            _venueRole.value = result.role ?: _venueRole.value
+            _roleLabel.value = puestoDeLaSesion()
             alEntrarConPin(posModeManager, addonsManager, avisosDeCambioDeMesa)
             Log.d("🔐", "✅ Cambio de usuario completo: ${result.firstName} (${result.role})")
         }
