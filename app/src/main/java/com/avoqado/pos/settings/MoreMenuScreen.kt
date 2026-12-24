@@ -1,5 +1,6 @@
 package com.avoqado.pos.settings
 
+import com.avoqado.pos.navigation.AtrasCierraLoDeEncima
 import android.content.pm.PackageManager
 import android.util.Log
 import androidx.core.content.pm.PackageInfoCompat
@@ -339,6 +340,16 @@ fun MoreMenuScreen(
         showArticles || showLogWaste || showPendingWaste || showCustomers || showReports || showOrders || showOnlineOrders ||
             showCashDrawer || showEndOfDay || showEstimates || showSupport || showPreparationService || showKDS ||
             showAreaTicketDelivery || ajustesAbiertos
+    }
+
+    // hz:94a235df:D12: sin esto «Atrás» brincaba a la pestaña de inicio. Una pantalla nueva que «Más» ponga encima va en las dos listas.
+    AtrasCierraLoDeEncima(
+        hayAlgo = showArticles || showCustomers || showReports || showOrders || showOnlineOrders || showCashDrawer || showEndOfDay ||
+            showEstimates || showSupport || showPreparationService || showKDS || showAreaTicketDelivery,
+    ) {
+        showArticles = false; showCustomers = false; showReports = false; showOrders = false; showOnlineOrders = false
+        showCashDrawer = false; showEndOfDay = false; showEstimates = false; showSupport = false; showPreparationService = false
+        showKDS = false; showAreaTicketDelivery = false
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
