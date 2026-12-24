@@ -38,6 +38,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,6 +56,10 @@ import com.avoqado.pos.designsystem.components.TextosDeLecturaFallida
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.reservations.data.model.WaitlistEntry
 import com.avoqado.pos.reservations.data.model.WaitlistStatus
+import kotlinx.coroutines.delay
+
+/** Lo que tarda el segundo toque de un doble toque. */
+private const val DOBLE_TOQUE_MS = 500L
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -66,6 +71,7 @@ fun WaitlistScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val customers by viewModel.customers.collectAsStateWithLifecycle()
     var showAdd by remember { mutableStateOf(false) }
+    var porQuitar by remember { mutableStateOf<WaitlistEntry?>(null) }
 
     Scaffold(
         contentWindowInsets = WindowInsets(0),
@@ -132,8 +138,9 @@ fun WaitlistScreen(
                         items(state.entries, key = { it.id }) { entry ->
                             WaitlistRow(
                                 entry = entry,
+                                quitando = entry.id in state.quitando,
                                 onPromote = { onPromote(entry) },
-                                onRemove = { viewModel.removeEntry(entry.id) },
+                                onRemove = { porQuitar = entry },
                             )
                             HorizontalDivider(
                                 modifier = Modifier.padding(start = 72.dp),
@@ -144,6 +151,37 @@ fun WaitlistScreen(
                 }
             }
         }
+    }
+
+    // hz:446f6f48:D9: se cierra al confirmar, para que ni el PIN de gerente ni un aviso queden detrás; la espera se ve en el renglón.
+    porQuitar?.let { entry ->
+        // En un teléfono su «Quitar» cae sobre un renglón: el segundo toque de un doble toque no la contesta. Corre desde que SE VE.
+        var contestable by remember(entry.id) { mutableStateOf(false) }
+        LaunchedEffect(entry.id) {
+            withFrameNanos { }
+            delay(DOBLE_TOQUE_MS)
+            contestable = true
+        }
+        com.avoqado.pos.designsystem.components.AvoqadoDialog(
+            title = "¿Quitar a ${entry.displayName} de la lista de espera?",
+            description = "Perderá su lugar en la lista.",
+            onDismiss = { porQuitar = null },
+            dismissOnClickOutside = false,
+            actionButton = {
+                PrimaryButton(
+                    text = "Quitar",
+                    onClick = {
+                        if (contestable) {
+                            porQuitar = null
+                            viewModel.removeEntry(entry.id)
+                        }
+                    },
+                    fullWidth = true,
+                    destructive = true,
+                )
+            },
+            content = {},
+        )
     }
 
     state.avisoAlQuitar?.let { aviso ->
@@ -189,6 +227,7 @@ fun WaitlistScreen(
 @Composable
 private fun WaitlistRow(
     entry: WaitlistEntry,
+    quitando: Boolean,
     onPromote: () -> Unit,
     onRemove: () -> Unit,
 ) {
@@ -233,7 +272,9 @@ private fun WaitlistRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        if (entry.status == WaitlistStatus.WAITING) {
+        if (quitando) {
+            TextButton(onClick = {}, enabled = false) { Text("Quitando…") }
+        } else if (entry.status == WaitlistStatus.WAITING) {
             TextButton(onClick = onPromote) { Text("Promover") }
             TextButton(
                 onClick = onRemove,

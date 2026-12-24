@@ -2,6 +2,7 @@ package com.avoqado.pos.reservations.presentation.waitlist
 
 import android.os.SystemClock
 import android.view.MotionEvent
+import androidx.activity.ComponentDialog
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -22,6 +23,7 @@ import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -62,12 +64,17 @@ class WaitlistPantallaTest {
 
     /** Una por cada alta que salió; la prueba la contesta cuando quiere. */
     private val altas = mutableListOf<CompletableDeferred<Result<WaitlistEntry>>>()
+    /** Las bajas que salieron, por id; igual, la prueba las contesta cuando quiere. */
+    private val bajas = mutableListOf<Pair<String, CompletableDeferred<Result<Unit>>>>()
     private val vm by lazy {
         WaitlistViewModel(
             repository = mockk(relaxed = true) {
                 every { changes } returns MutableSharedFlow()
                 coEvery { fetchEntries(any()) } coAnswers { lista }
                 coEvery { addEntry(any()) } coAnswers { CompletableDeferred<Result<WaitlistEntry>>().also { altas += it }.await() }
+                coEvery { removeEntry(any()) } coAnswers {
+                    CompletableDeferred<Result<Unit>>().also { bajas += firstArg<String>() to it }.await()
+                }
             },
             customersRepository = mockk(relaxed = true) {
                 coEvery { fetchCustomers(any(), any()) } coAnswers { consultasDeClientes += secondArg<Boolean>(); clientes }
@@ -258,5 +265,148 @@ class WaitlistPantallaTest {
         lista = Result.failure(UnknownHostException("Unable to resolve host"))
         vm.load(); rule.waitForIdle()
         rule.onNodeWithText("Ana").assertExists()
+    }
+
+    // hz:446f6f48:D9 · «Quitar» pregunta antes: un toque sin querer sacaba a la persona y perdía su lugar.
+
+    private val beto = ana.copy(id = "w10", guestName = "Beto", position = 2)
+
+    private fun abrirConAnaYBeto() {
+        lista = Result.success(listOf(ana, beto))
+        abrirLaPantalla()
+    }
+
+    private fun preguntaPor(nombre: String) = rule.onNodeWithText("¿Quitar a $nombre de la lista de espera?")
+    private fun confirmar() = rule.onNode(hasTextExactly("Quitar") and hasClickAction() and hasAnyAncestor(isDialog()))
+    private fun quienesSalieron() = bajas.map { it.first }
+
+    /** Una persona tarda más que el segundo toque de un doble toque en leer la pregunta. */
+    private fun leerla() {
+        rule.waitForIdle()
+        rule.mainClock.advanceTimeBy(600)
+    }
+
+    /** Los renglones con botones, de arriba abajo. */
+    private fun quitarDelRenglon(cual: Int) = rule.onAllNodesWithText("Quitar")[cual].performClick()
+
+    private fun contestarLaBaja(cual: Int, respuesta: Result<Unit>) {
+        bajas[cual].second.complete(respuesta)
+        rule.waitForIdle()
+    }
+
+    @Test
+    fun `D9 (hz446f6f48) - Quitar pregunta por la persona que se toco, y confirmar manda una sola baja, la suya`() {
+        abrirConAnaYBeto()
+
+        quitarDelRenglon(1)
+        rule.waitForIdle()
+        assertEquals(emptyList<String>(), quienesSalieron())
+        preguntaPor("Beto").assertExists()
+        rule.onNodeWithText("Perderá su lugar en la lista.").assertExists()
+
+        leerla()
+        confirmar().performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("w10"), quienesSalieron())
+        rule.onNode(isDialog()).assertDoesNotExist()
+    }
+
+    @Test
+    fun `D9 (hz446f6f48) - cerrar la pregunta con la X o con Atras no quita a nadie`() {
+        abrirConAnaYBeto()
+        val salidas = listOf<() -> Unit>(
+            { cerrarLaHoja() },
+            { rule.runOnIdle { (ShadowDialog.getShownDialogs().last { it.isShowing } as ComponentDialog).onBackPressedDispatcher.onBackPressed() } },
+        )
+        for (salir in salidas) {
+            quitarDelRenglon(0)
+            preguntaPor("Ana").assertExists()
+            leerla()
+            salir()
+            rule.onNode(isDialog()).assertDoesNotExist()
+        }
+        assertEquals(emptyList<String>(), quienesSalieron())
+        rule.onAllNodesWithText("Quitar").assertCountEquals(2)
+    }
+
+    @Test
+    fun `D9 (hz446f6f48) - mientras contesta su renglon dice Quitando, los demas siguen vivos, y al quedar sale sin esperar la lista`() {
+        abrirConAnaYBeto()
+        quitarDelRenglon(0); leerla(); confirmar().performClick()
+        rule.waitForIdle()
+
+        rule.onNodeWithText("Ana").assertExists()
+        rule.onAllNodesWithText("Quitando…").assertCountEquals(1)
+        rule.onAllNodesWithText("Promover").assertCountEquals(1)
+        rule.onAllNodesWithText("Quitar").assertCountEquals(1)
+
+        // El botón que queda es el de Beto, y sirve.
+        quitarDelRenglon(0)
+        preguntaPor("Beto").assertExists()
+        leerla(); confirmar().performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("w9", "w10"), quienesSalieron())
+        rule.onAllNodesWithText("Quitando…").assertCountEquals(2)
+
+        // `changes` aquí nunca avisa: el renglón no sale por una recarga.
+        contestarLaBaja(0, Result.success(Unit))
+        rule.onNodeWithText("Ana").assertDoesNotExist()
+        rule.onNodeWithText("Beto").assertExists()
+        rule.onAllNodesWithText("Quitando…").assertCountEquals(1)
+    }
+
+    @Test
+    fun `D9 (hz446f6f48) - si falla lo dice, el renglon recupera sus botones y se puede volver a intentar`() {
+        abrirConAnaYBeto()
+        quitarDelRenglon(0); leerla(); confirmar().performClick()
+        rule.waitForIdle()
+
+        contestarLaBaja(0, Result.failure(IllegalStateException("No tienes permiso para cancelar reservaciones")))
+        rule.onNodeWithText("No se pudo quitar").assertExists()
+        rule.onNodeWithText("No tienes permiso para cancelar reservaciones").assertExists()
+        rule.onNodeWithText("Entendido").performClick()
+        rule.onNodeWithText("Quitando…").assertDoesNotExist()
+        rule.onAllNodesWithText("Promover").assertCountEquals(2)
+        rule.onAllNodesWithText("Quitar").assertCountEquals(2)
+
+        quitarDelRenglon(0); leerla(); confirmar().performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("w9", "w9"), quienesSalieron())
+    }
+
+    /** En un teléfono el quinto renglón queda debajo de ese botón: el segundo toque de un doble toque la contestaba sin leer. */
+    @Test
+    fun `D9 (hz446f6f48) - el segundo toque de un doble toque no confirma, y pasado el medio segundo si`() {
+        abrirConAnaYBeto()
+        rule.mainClock.autoAdvance = false
+        quitarDelRenglon(0)
+        rule.mainClock.advanceTimeBy(440)
+        preguntaPor("Ana").assertExists()
+        confirmar().performClick()
+        assertEquals(emptyList<String>(), quienesSalieron())
+
+        rule.mainClock.autoAdvance = true
+        leerla()
+        preguntaPor("Ana").assertExists()
+        confirmar().performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("w9"), quienesSalieron())
+    }
+
+    @Test
+    fun `D9 (hz446f6f48) - un toque fuera de la pregunta no la cierra`() {
+        abrirConAnaYBeto()
+        quitarDelRenglon(0)
+        leerla()
+        tocarFuera()
+        preguntaPor("Ana").assertExists()
+
+        // El mismo toque sí cierra el aviso de que falló: cae fuera de verdad.
+        confirmar().performClick()
+        rule.waitForIdle()
+        contestarLaBaja(0, Result.failure(UnknownHostException()))
+        rule.onNodeWithText("No se pudo quitar").assertExists()
+        tocarFuera()
+        rule.onNode(isDialog()).assertDoesNotExist()
     }
 }
