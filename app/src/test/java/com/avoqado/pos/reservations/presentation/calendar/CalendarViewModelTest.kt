@@ -672,6 +672,24 @@ class CalendarViewModelTest {
         coVerify(exactly = 1) { lasReservas.fetchCalendar("2026-12-24", "2026-12-24", any(), any()) }
     }
 
+    /** En Semana no se ve qué día está elegido: cuenta que la semana a la vista sea la de hoy. */
+    @Test
+    fun `en Semana pasa a la semana nueva aunque antes hubiera tocado otro dia`() = conReloj {
+        contestan(Result.success(emptyList()))
+        val vm = calendario()
+        advanceUntilIdle()
+        vm.setDate(LocalDate.of(2026, 12, 22))
+        vm.setView(CalendarView.WEEK)
+        advanceUntilIdle()
+
+        ahora = anoche.plusDays(5)
+        vm.refresh(showLoading = false, background = true)
+        advanceUntilIdle()
+
+        assertEquals("2026-12-28", vm.state.value.selectedDate.toString())
+        coVerify(exactly = 1) { lasReservas.fetchCalendar("2026-12-27", "2027-01-02", any(), any()) }
+    }
+
     @Test
     fun `quien veia otro dia se queda ahi, y solo cambia cual es hoy`() = conReloj {
         contestan(Result.success(emptyList()))

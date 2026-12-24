@@ -96,8 +96,8 @@ class CalendarViewModel @Inject constructor(
         refresh(background = true)
         isOnline.collectLatest { hayRed ->
             while (!hayRed) { // sin red no hay recargas, pero el día sí cambia
-                delay(30_000)
                 revisarElDia()
+                delay(30_000)
             }
             // Un 500 también apaga y prende `isOnline` (como en «Pedidos»): pedir en el acto lo repetiría sin fin. Ése espera el tic.
             val contestoMal = _state.value.run { FalloDelCalendario.SERVIDOR in listOf(falloDeCitas, falloDeClases) }
@@ -115,14 +115,14 @@ class CalendarViewModel @Inject constructor(
 
     /**
      * hz:d4b40380:D12: el calendario sigue vivo al cambiar de pestaña y toda la noche, y «hoy» se calculaba una sola vez: en la mañana
-     * enseñaba las citas de ayer como las de hoy. Quien veía hoy pasa al día nuevo; quien eligió otra fecha se queda en ella.
+     * enseñaba las citas de ayer como las de hoy. Quien veía hoy (en Semana, la semana de hoy) pasa al día nuevo; quien veía otra fecha se queda en ella.
      * Contesta si cambió el día que se ve.
      */
     private fun pasarAlDiaNuevo(): Boolean {
         val hoy = VenueTimeZone.now(zone.id).toLocalDate()
         val s = _state.value
         if (hoy == s.today) return false
-        if (s.selectedDate != s.today) {
+        if (DiasDelCalendario(s.today, s.today) !in s.diasEnPantalla) {
             _state.update { it.copy(today = hoy) }
             return false
         }
