@@ -535,6 +535,42 @@ class CalendarViewModelTest {
         assertNull(vm.state.value.sinActualizarDesde)
     }
 
+    /** El tic se detiene sin red, así que nada falla: al volver, la hora se iba con la franja y la agenda vieja parecía al día. */
+    @Test
+    fun `al volver la red, la hora se queda hasta que una lectura sale bien`() = runTest(dispatcher) {
+        contestan(Result.success(listOf(citaDeHoy())))
+        val vm = calendario()
+        advanceUntilIdle()
+        val leido = vm.state.value.leidoDesde
+
+        hayServidor.value = false
+        advanceUntilIdle()
+        assertEquals("sin red se sigue viendo, con su hora", leido, vm.state.value.leidoDesde)
+        hayServidor.value = true
+        advanceUntilIdle()
+        assertEquals(leido, vm.state.value.sinActualizarDesde)
+
+        vm.refresh(background = true)
+        advanceUntilIdle()
+        assertNull(vm.state.value.sinActualizarDesde)
+    }
+
+    /** Llegaron las citas y no sus clases, y luego falla todo: «faltan las clases» no dice que las citas ya son viejas. */
+    @Test
+    fun `las citas viejas dicen su hora aunque falten las clases`() = runTest(dispatcher) {
+        contestan(Result.success(listOf(citaDeHoy())), Result.failure(IllegalStateException("HTTP 500")))
+        val vm = calendario()
+        advanceUntilIdle()
+        assertNull("las citas acaban de llegar", vm.state.value.sinActualizarDesde)
+        val deLasCitas = vm.state.value.citasDe?.hora
+
+        contestan(Result.failure(sinPermiso(conPin = true)), Result.failure(IllegalStateException("HTTP 403")))
+        vm.refresh(showLoading = false, background = true)
+        advanceUntilIdle()
+        assertTrue(vm.state.value.faltanSoloClases)
+        assertEquals(deLasCitas, vm.state.value.sinActualizarDesde)
+    }
+
     @Test
     fun `la hora es la de la lista mas atrasada, y con las clases apagadas solo cuentan las citas`() {
         val nueve = java.time.ZonedDateTime.of(2026, 12, 24, 9, 2, 0, 0, ZoneId.of("America/Mexico_City"))
