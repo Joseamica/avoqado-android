@@ -1,8 +1,10 @@
 package com.avoqado.pos.settings
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.avoqado.pos.bloqueo.PantallaDelPos
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.components.SwitchUserSheet
@@ -24,6 +26,12 @@ fun CambiarUsuario(
     onCerrar: () -> Unit,
     viewModel: MoreMenuViewModel = hiltViewModel(),
 ) {
+    // Con un alta guardándose no pasa nada, como con las pestañas: entrar otra persona reinicia la pantalla y lo creado no llega a
+    // la venta (hz:94a235df:D7).
+    if (remember { PantallaDelPos.guardandoAlta.value }) {
+        LaunchedEffect(Unit) { onCerrar() }
+        return
+    }
     val motivo = remember { motivoParaNoCambiar() }
     if (motivo != null) {
         AvoqadoDialog(

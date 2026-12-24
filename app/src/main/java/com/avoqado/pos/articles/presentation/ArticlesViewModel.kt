@@ -4,13 +4,15 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.articles.data.ArticlesRepository
+import com.avoqado.pos.articles.data.model.ArticleCategory
 import com.avoqado.pos.articles.data.model.ArticleModifier
 import com.avoqado.pos.articles.data.model.ArticleProduct
 import com.avoqado.pos.articles.data.model.ArticleSection
+import com.avoqado.pos.articles.data.model.CreditPack
 import com.avoqado.pos.articles.data.model.CreditPackItem
 import com.avoqado.pos.articles.data.model.DiscountScope
 import com.avoqado.pos.articles.data.model.DiscountType
-import com.avoqado.pos.articles.data.model.PriceType
+import com.avoqado.pos.articles.data.model.ModifierGroup
 import com.avoqado.pos.articles.data.model.ProductOption
 import com.avoqado.pos.articles.data.model.ProductType
 import com.avoqado.pos.articles.data.model.RawMaterial
@@ -18,7 +20,9 @@ import com.avoqado.pos.core.domain.PlanManager
 import com.avoqado.pos.core.domain.PlanTier
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.core.domain.refresh.RefreshGateFactory
+import com.avoqado.pos.customers.domain.sinAcentos
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -126,6 +130,14 @@ class ArticlesViewModel @Inject constructor(
 
     private val _rawMaterialResults = MutableStateFlow<List<RawMaterial>>(emptyList())
     val rawMaterialResults: StateFlow<List<RawMaterial>> = _rawMaterialResults.asStateFlow()
+
+    /** Por qué «Buscar insumo» no enseña una lista: buscando, sin coincidencias, sin red o falló. */
+    private val _avisoDeInsumos = MutableStateFlow<String?>(null)
+    val avisoDeInsumos: StateFlow<String?> = _avisoDeInsumos.asStateFlow()
+
+    private var insumos: List<RawMaterial>? = null
+    private var cargaDeInsumos: Job? = null
+    private var insumoBuscado = ""
 
     private val _customUnits = MutableStateFlow<List<Pair<String, String>>>(emptyList())
     val customUnits: StateFlow<List<Pair<String, String>>> = _customUnits.asStateFlow()
@@ -281,7 +293,6 @@ class ArticlesViewModel @Inject constructor(
         categoryId: String? = null,
         sku: String? = null,
         gtin: String? = null,
-        priceType: PriceType,
         price: Double? = null,
         cost: Double? = null,
         isActive: Boolean,
@@ -305,7 +316,6 @@ class ArticlesViewModel @Inject constructor(
                     if (categoryId != null) put("categoryId", categoryId)
                     if (sku != null) put("sku", sku)
                     if (gtin != null) put("gtin", gtin)
-                    put("priceType", priceType.name)
                     if (price != null) put("price", price)
                     if (cost != null) put("cost", cost)
                     put("active", isActive)
@@ -335,7 +345,6 @@ class ArticlesViewModel @Inject constructor(
         categoryId: String? = null,
         sku: String? = null,
         gtin: String? = null,
-        priceType: PriceType,
         price: Double? = null,
         cost: Double? = null,
         isActive: Boolean,
@@ -362,17 +371,17 @@ class ArticlesViewModel @Inject constructor(
                     // hz:8241b8ca:D6: borrar es `null` explícito; ausente = no se toca. Lo que la ficha no traía no se manda.
                     if (description != null) put("description", description) else if (!abiertaCon?.description.isNullOrBlank()) put("description", JsonNull)
                     put("type", type.name)
-                    if (categoryId != null) put("categoryId", categoryId)
+                    // hz:8241b8ca:D11/D12: categoría, unidad y duración sólo si se tocaron; una ficha vieja pisaba lo cambiado en el panel.
+                    if (categoryId != null && categoryId != abiertaCon?.categoryId) put("categoryId", categoryId)
                     if (sku != null) put("sku", sku)
                     if (gtin != null) put("gtin", gtin) else if (!abiertaCon?.gtin.isNullOrBlank()) put("gtin", JsonNull)
-                    put("priceType", priceType.name)
                     if (price != null) put("price", price)
                     if (cost != null) put("cost", cost) else if (abiertaCon?.cost != null) put("cost", JsonNull)
                     put("active", isActive)
                     put("trackInventory", trackInventory)
                     if (inventoryMethod != null) put("inventoryMethod", inventoryMethod)
-                    if (unit != null) put("unit", unit)
-                    if (type == ProductType.APPOINTMENTS_SERVICE) put("durationMinutes", durationMinutes?.let { JsonPrimitive(it) } ?: JsonNull)
+                    if (unit != null && unit != abiertaCon?.unit) put("unit", unit)
+                    if (type == ProductType.APPOINTMENTS_SERVICE && durationMinutes != abiertaCon?.durationMinutes) put("durationMinutes", durationMinutes?.let { JsonPrimitive(it) } ?: JsonNull)
                 }.toString()
                 val success = repository.updateProduct(productId, payload)
                 Log.d(TAG, if (success) "✅ Product $productId updated" else "❌ Product update failed")
@@ -427,6 +436,8 @@ class ArticlesViewModel @Inject constructor(
         name: String,
         description: String? = null,
         color: String? = null,
+        /** hz:00e03653:D13: la categoría con la que se abrió la hoja; vaciar un dato que traía lo borra (como en [updateProduct]). */
+        abiertaCon: ArticleCategory? = null,
         onResult: (Boolean) -> Unit = {},
     ) {
         if (sinPermiso(AccionDeArticulos.EDITAR_CATEGORIA, onResult)) return
@@ -435,8 +446,8 @@ class ArticlesViewModel @Inject constructor(
             try {
                 val payload = buildJsonObject {
                     put("name", name)
-                    if (description != null) put("description", description)
-                    if (color != null) put("color", color)
+                    if (description != null) put("description", description) else if (!abiertaCon?.description.isNullOrBlank()) put("description", JsonNull)
+                    if (color != null) put("color", color) else if (!abiertaCon?.color.isNullOrBlank()) put("color", JsonNull)
                 }.toString()
                 repository.clearError()
                 val success = repository.updateCategory(categoryId, payload)
@@ -509,6 +520,8 @@ class ArticlesViewModel @Inject constructor(
         onModificadorCreado: (indice: Int, id: String) -> Unit = { _, _ -> },
         /** hz:5fad4f26:D10: las opciones que el SERVIDOR no dejó quitar; la hoja las vuelve a enseñar. */
         onSiguenActivas: (ids: List<String>) -> Unit = {},
+        /** hz:00e03653:D13: el grupo con el que se abrió la hoja; vaciar el «Mín» que traía lo quita. */
+        abiertoCon: ModifierGroup? = null,
         onResult: (Boolean) -> Unit = {},
     ) {
         if (sinPermiso(AccionDeArticulos.EDITAR_MODIFICADORES, onResult)) return
@@ -526,13 +539,18 @@ class ArticlesViewModel @Inject constructor(
                 repository.clearError()
                 // hz:5fad4f26:D10: si quitar opciones deja el grupo sin vender lo decide el SERVIDOR al archivar (`minimoDelGrupo.ts`, que
                 // cuenta las que se repiten y la hoja no ve); su motivo se queda en la hoja. Contar filas aquí bloqueaba de más.
-                // Vacío no borra el mínimo: el PATCH omite el campo y el servidor conserva el que tenía.
                 // PATCH group metadata
                 val groupPayload = buildJsonObject {
                     put("name", name)
                     put("required", required)
                     put("allowMultiple", allowMultiple)
-                    if (minSelections != null) put("minSelections", minSelections)
+                    // Vaciar el «Mín» que traía = sin mínimo (hz:00e03653:D13). El servidor no acepta `null` ahí: es 0, o 1 si es
+                    // obligatorio. Sin selección múltiple el campo ni se ve y el servidor lo ajusta solo.
+                    if (minSelections != null) {
+                        put("minSelections", minSelections)
+                    } else if (allowMultiple && (abiertoCon?.minSelections ?: 0) > 0) {
+                        put("minSelections", if (required) 1 else 0)
+                    }
                     // Con selección múltiple, vacío = sin máximo: va `null` explícito porque, sin el campo, el servidor deja
                     // el máximo que tenía. Sin selección múltiple el campo ni se ve: ahí `null` no es «lo vació alguien».
                     if (allowMultiple) put("maxSelections", maxSelections)
@@ -672,6 +690,13 @@ class ArticlesViewModel @Inject constructor(
         inventoryMode: String? = null,
         quantityPerUnit: Double? = null,
         unit: String? = null,
+        /** Descuenta en la unidad del propio insumo: va `null` explícito, porque sin el campo el SERVIDOR deja la del insumo anterior. */
+        enLaUnidadDelInsumo: Boolean = false,
+        /**
+         * `false` = la persona no tocó nada del inventario: no viaja ningún campo y el SERVIDOR conserva lo suyo, que puede ser más
+         * nuevo que lo que esta hoja abrió (el panel lo pasó de 30 g a 0.03 kg, o ligó un insumo).
+         */
+        tocaInventario: Boolean = true,
         onResult: (Boolean) -> Unit = {},
     ) {
         if (sinPermiso(AccionDeArticulos.EDITAR_MODIFICADORES, onResult)) return
@@ -682,11 +707,12 @@ class ArticlesViewModel @Inject constructor(
                     put("name", name)
                     put("price", price)
                     put("active", active)
+                    if (!tocaInventario) return@buildJsonObject
                     if (rawMaterialId != null) {
                         put("rawMaterialId", rawMaterialId)
                         if (inventoryMode != null) put("inventoryMode", inventoryMode)
                         if (quantityPerUnit != null) put("quantityPerUnit", quantityPerUnit)
-                        if (unit != null) put("unit", unit)
+                        if (enLaUnidadDelInsumo) put("unit", JsonNull) else if (unit != null) put("unit", unit)
                     } else {
                         put("rawMaterialId", JsonNull)
                         put("inventoryMode", JsonNull)
@@ -708,16 +734,42 @@ class ArticlesViewModel @Inject constructor(
 
     // MARK: - Raw Material Search
 
+    /**
+     * hz:00e03653:D6: la lista se pide una vez y se filtra aquí con lo ÚLTIMO que se escribió, así que una respuesta que tarda no
+     * pisa a la búsqueda nueva. Si falló, la siguiente letra la vuelve a pedir.
+     */
     fun searchRawMaterials(query: String) {
-        if (query.length < 2) return
-        viewModelScope.launch {
-            val results = repository.searchRawMaterials(query)
-            _rawMaterialResults.value = results
+        insumoBuscado = query.trim()
+        pintarInsumos()
+        if (insumoBuscado.length < 2 || insumos != null || cargaDeInsumos?.isActive == true) return
+        cargaDeInsumos = viewModelScope.launch {
+            repository.fetchRawMaterials()
+                .onSuccess { insumos = it; pintarInsumos() }
+                .onFailure { if (insumoBuscado.length >= 2) _avisoDeInsumos.value = it.message }
         }
     }
 
+    private fun pintarInsumos() {
+        val lista = insumos
+        val texto = sinAcentos(insumoBuscado)
+        val hallados = if (texto.length < 2) emptyList() else lista.orEmpty().filter {
+            texto in sinAcentos(it.name) || texto in sinAcentos(it.sku.orEmpty())
+        }
+        _rawMaterialResults.value = hallados
+        _avisoDeInsumos.value = when {
+            texto.length < 2 || hallados.isNotEmpty() -> null
+            lista == null -> "Buscando…"
+            else -> "No hay insumos con «$insumoBuscado»."
+        }
+    }
+
+    /** Al abrir la hoja y al elegir: la siguiente búsqueda empieza limpia y con la lista al día. */
     fun clearRawMaterialResults() {
-        _rawMaterialResults.value = emptyList()
+        cargaDeInsumos?.cancel()
+        cargaDeInsumos = null
+        insumos = null
+        insumoBuscado = ""
+        pintarInsumos()
     }
 
     // MARK: - Discounts CRUD
@@ -948,6 +1000,8 @@ class ArticlesViewModel @Inject constructor(
         active: Boolean,
         /** Null = la persona no tocó los renglones: no se mandan y el SERVIDOR conserva los suyos ([renglonesSiCambiaron]). */
         items: List<CreditPackItemInput>?,
+        /** hz:00e03653:D13: el paquete con el que se abrió la hoja; vaciar la descripción que traía la borra. */
+        abiertoCon: CreditPack? = null,
         onResult: (Boolean) -> Unit = {},
     ) {
         if (sinPermiso(AccionDeArticulos.EDITAR_PAQUETE, onResult)) return
@@ -956,7 +1010,7 @@ class ArticlesViewModel @Inject constructor(
             try {
                 val payload = buildJsonObject {
                     put("name", name)
-                    if (description != null) put("description", description)
+                    if (description != null) put("description", description) else if (!abiertoCon?.description.isNullOrBlank()) put("description", JsonNull)
                     put("price", price)
                     // Vacío = sin vigencia: va `null` explícito; sin el campo, el servidor deja la que tenía. Lo ya vendido conserva su fecha.
                     put("validityDays", validityDays)

@@ -198,7 +198,7 @@ class DescuentoSinLeerElMenuTest {
     @Test
     fun `buscar materia prima la inicia la persona - va en primer plano y conserva el PIN de gerente`() = runTest {
         sesion("MANAGER", PermisosRealesDelServer.MANAGER)
-        repositorio().searchRawMaterials("le")
+        repositorio().fetchRawMaterials()
         assertNull(enviadas.single().header(ForbiddenInterceptor.BACKGROUND_HEADER))
     }
 

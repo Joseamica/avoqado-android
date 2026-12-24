@@ -275,8 +275,9 @@ class AppState @Inject constructor(
             if (_isLoggedIn.value) {
                 // D17: rehacer la navegación borra el carrito. Tras `/settings` del arranque o del login se hace todo lo de
                 // refreshTabs(), pero la pantalla sólo se rehace si lo que no escucha cambió desde que se montó; iguales, sin red
-                // o con error, la venta empezada en esos segundos se queda. Si cambió, como siempre (con venta a medias también:
-                // no rehacer ahí no basta, ver docs/audit/2026-11-21-venta-borrada-al-iniciar-sesion/promesa.md).
+                // o con error, la venta empezada en esos segundos se queda. Si cambió se rehace también con venta a medias, que queda
+                // en «Carritos guardados» (hz:d4b40380:D1); no rehacer ahí no basta, ver
+                // docs/audit/2026-11-21-venta-borrada-al-iniciar-sesion/promesa.md.
                 if (rebuildNavigation) refreshTabs(rehacerLaPantalla = loQueLaPantallaNoEscucha() != fotoDeLaPantalla) else {
                     _reservationsEnabled.value = secureStorage.reservationsEnabled
                     _accessVersion.value += 1
@@ -545,7 +546,7 @@ class AppState @Inject constructor(
     @Inject
     lateinit var cashPaymentRepositoryParaAvisos: com.avoqado.pos.payment.data.CashPaymentRepository
 
-    /** hz:e218a244:D1: «La venta de $X que estaba en «Cobrar» quedó en «Carritos guardados»», para quien acaba de entrar. */
+    /** hz:e218a244:D1: «La venta de $X que estaba en «Cobrar» quedó en «Carritos guardados»», para quien está en la pantalla nueva. */
     private val _avisoAlCambiarDePersona = MutableStateFlow<String?>(null)
     val avisoAlCambiarDePersona: StateFlow<String?> = _avisoAlCambiarDePersona.asStateFlow()
     fun cerrarAvisoAlCambiarDePersona() { _avisoAlCambiarDePersona.value = null }
@@ -557,11 +558,18 @@ class AppState @Inject constructor(
     @Volatile var carritoDeCobrar: Pair<Any, () -> String?>? = null
         private set
     @Volatile private var motivoDelCarrito: (() -> String?)? = null
+    @Volatile private var ventaDelCarrito: (() -> Boolean)? = null
 
-    fun anotarCarritoDeCobrar(duenio: Any, guardar: () -> String?, motivoParaNoSalir: () -> String? = { null }) {
+    fun anotarCarritoDeCobrar(
+        duenio: Any, guardar: () -> String?, motivoParaNoSalir: () -> String? = { null }, hayVenta: () -> Boolean = { false },
+    ) {
         carritoDeCobrar = duenio to guardar
         motivoDelCarrito = motivoParaNoSalir
+        ventaDelCarrito = hayVenta
     }
+
+    /** ¿«Cobrar» tiene una venta viva? Se pregunta aquí y no en la pantalla: al girar la tablet ella se arma de nuevo y la venta sigue. */
+    fun hayVentaEnCobrar(): Boolean = carritoDeCobrar != null && ventaDelCarrito?.invoke() == true
 
     /** Lo que frena «Cambiar usuario» antes del PIN (un cobro parcial, vales con abono…), o null. */
     fun motivoParaNoCambiarUsuario(): String? = if (carritoDeCobrar == null) null else motivoDelCarrito?.invoke()
@@ -711,6 +719,23 @@ class AppState @Inject constructor(
         /** D17: `false` = todo lo demás igual, pero la llave se queda (la pantalla no se rehace y la venta tampoco se borra). */
         rehacerLaPantalla: Boolean = true,
     ) {
+        if (rehacerLaPantalla) {
+            // hz:e218a244:D1: rehacer destruye el carrito, así que antes se guarda su venta a medias en «Carritos guardados», entre
+            // OTRA persona o la misma con otros permisos, plan o reservas (hz:d4b40380:D1). En otra sucursal la venta se termina a
+            // propósito: su cliente es de la anterior.
+            // El carrito anotado es el de ESTA pantalla (lo anota la pestaña «Cobrar» al pintarse) y se borra aquí: la pantalla nueva
+            // anota el suyo. El aviso también es sólo de este relevo (Codex r1 #1 y #2).
+            // Con la misma persona y sin venta que guardar no se toca el aviso: es el segundo refresco del candado (Codex r2 #2).
+            // Va antes que todo lo demás: poner al día las mesas (abajo) suelta la que se cobraba, y el carrito ya no sabría que esa
+            // cuenta es de ella (hz:d4b40380:D1, auditoría r2 #2).
+            val persona = secureStorage.userId
+            val guardar = carritoDeCobrar?.second
+            carritoDeCobrar = null
+            if (persona != null && personaDeLaPantalla != null) {
+                val aviso = if (secureStorage.venueId == fotoDeLaPantalla.firstOrNull()) guardar?.invoke() else null
+                if (aviso != null || persona != personaDeLaPantalla) _avisoAlCambiarDePersona.value = aviso
+            }
+        }
         _reservationsEnabled.value = secureStorage.reservationsEnabled
         posModeManager.reloadForCurrentVenue()
         // Un cambio de venue debe rearmar los listeners/timer del outbox con
@@ -720,17 +745,6 @@ class AppState @Inject constructor(
         // C4: sube lo de la máquina de la sucursal que quedó activa.
         subidaDeLaMaquina?.disparar()
         if (rehacerLaPantalla) {
-            // hz:e218a244:D1: entró OTRA persona en la misma sucursal: rehacer destruye el carrito, así que antes se guarda su venta
-            // a medias en «Carritos guardados» (en otra sucursal la venta se termina a propósito: su cliente es de la anterior).
-            // El carrito anotado es el de ESTA pantalla (lo anota la pestaña «Cobrar» al pintarse) y se borra aquí: la pantalla nueva
-            // anota el suyo. El aviso también es sólo de este relevo (Codex r1 #1 y #2).
-            // El aviso sólo cambia en un relevo de verdad: el segundo refresco del candado (huella) no lo borra (Codex r2 #2).
-            val otraPersona = secureStorage.userId
-            val guardar = carritoDeCobrar?.second
-            carritoDeCobrar = null
-            if (otraPersona != null && personaDeLaPantalla != null && otraPersona != personaDeLaPantalla) {
-                _avisoAlCambiarDePersona.value = if (secureStorage.venueId == fotoDeLaPantalla.firstOrNull()) guardar?.invoke() else null
-            }
             fotoDeLaPantalla = loQueLaPantallaNoEscucha()
             personaDeLaPantalla = secureStorage.userId
             _roleVersion.value += 1
@@ -743,8 +757,9 @@ class AppState @Inject constructor(
     }
 
     /**
-     * hz:83064746:D6: lo que pide una pantalla al terminar algo («Cambiar usuario», cambiar de sucursal, activar reservas). Rehacerla borra
-     * la venta a medias, así que sólo se rehace si entró otra persona o cambió algo que la pantalla no escucha. Con tu PROPIO PIN no.
+     * hz:83064746:D6: lo que pide una pantalla al terminar algo («Cambiar usuario», cambiar de sucursal, activar reservas). Rehacerla quita
+     * la venta a medias de «Cobrar», así que sólo se rehace si entró otra persona o cambió algo que la pantalla no escucha. Con tu PROPIO
+     * PIN y sin cambios, no.
      */
     fun refreshTabsSiCambio() = refreshTabs(
         rehacerLaPantalla = secureStorage.userId != personaDeLaPantalla || loQueLaPantallaNoEscucha() != fotoDeLaPantalla,

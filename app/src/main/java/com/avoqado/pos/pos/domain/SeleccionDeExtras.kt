@@ -1,6 +1,7 @@
 package com.avoqado.pos.pos.domain
 
 import com.avoqado.pos.pos.data.model.Modifier
+import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.ProductModifierGroup
 import com.avoqado.pos.pos.data.model.SelectedModifier
 
@@ -17,6 +18,19 @@ import com.avoqado.pos.pos.data.model.SelectedModifier
 
 /** ¿Este grupo enseña contador (− 2 +) en cada opción? Sólo si deja elegir varias y el negocio prendió «repetir». */
 val ProductModifierGroup.dejaRepetir: Boolean get() = multipleSelect && allowRepeat
+
+/**
+ * Cuántas hay que elegir para poder agregar. Uno obligatorio pide al menos 1 aunque su mínimo diga 0 (hz:00e03653:D12), como el
+ * SERVIDOR (`minimoExigido`), la TPV y el letrero «Requerido 0/1»; uno opcional no pide nada.
+ */
+val ProductModifierGroup.minimoExigido: Int get() = if (required) maxOf(1, minSelections ?: 0) else 0
+
+/** Un grupo sin opciones (todas archivadas) no se puede contestar: ni se enseña ni frena la venta, suelto o dentro de un combo. */
+val Product.gruposConOpciones: List<ProductModifierGroup> get() = sortedModifierGroups.filter { it.modifiers.isNotEmpty() }
+
+/** ¿A este grupo le falta elegir para poder agregar el producto? */
+fun faltaElegir(actuales: List<SelectedModifier>, grupo: ProductModifierGroup): Boolean =
+    actuales.count { it.groupId == grupo.id } < grupo.minimoExigido
 
 /** Cuántas veces está elegida esta opción en ESTE grupo. */
 fun vecesElegida(actuales: List<SelectedModifier>, grupo: ProductModifierGroup, extra: Modifier): Int =

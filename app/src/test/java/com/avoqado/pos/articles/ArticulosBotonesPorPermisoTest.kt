@@ -2,7 +2,6 @@ package com.avoqado.pos.articles
 
 import kotlinx.serialization.json.jsonPrimitive
 import io.mockk.slot
-import com.avoqado.pos.articles.data.model.PriceType
 import com.avoqado.pos.articles.data.model.ProductType
 import io.mockk.coEvery
 import kotlinx.serialization.json.Json
@@ -188,7 +187,7 @@ class ArticulosBotonesPorPermisoTest {
         val alta = slot<String>()
         coEvery { repository.createProduct(capture(alta)) } returns true
 
-        modelo().createProduct(name = "Café ", type = ProductType.REGULAR, priceType = PriceType.FIXED, isActive = true, trackInventory = false)
+        modelo().createProduct(name = "Café ", type = ProductType.REGULAR, isActive = true, trackInventory = false)
 
         val datos = Json.parseToJsonElement(alta.captured).jsonObject
         assertEquals("Café", datos.getValue("name").jsonPrimitive.content)

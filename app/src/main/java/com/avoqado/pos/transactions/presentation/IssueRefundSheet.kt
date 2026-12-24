@@ -1212,7 +1212,10 @@ fun IssueRefundSheet(
     if (escogiendoCliente) {
         // «Cambiar» reusa la búsqueda y el alta de clientes de siempre (alta con teléfono obligatorio), como el Cambio.
         val clientes: com.avoqado.pos.customers.presentation.CustomersViewModel = androidx.hilt.navigation.compose.hiltViewModel()
-        AvoqadoModalBottomSheet(onDismissRequest = { altaDesde = null; escogiendoCliente = false },
+        val cerrarHoja: () -> Unit = { altaDesde = null; escogiendoCliente = false }
+        AvoqadoModalBottomSheet(onDismissRequest = cerrarHoja,
+            // En Android 16 Material le gana al «atrás» del formulario y cerraba la hoja a medio guardar (hz:94a235df:D4).
+            alAtras = if (com.avoqado.pos.designsystem.components.LocalEsEscritorio.current) null else cerrarHoja,
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), conXPropia = true, dragHandle = null,
             containerColor = MaterialTheme.colorScheme.surface) {
             Box(Modifier.fillMaxSize()) {
