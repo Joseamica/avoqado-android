@@ -28,6 +28,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import com.avoqado.pos.designsystem.components.AvoqadoBrandLoader
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,8 +39,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.avoqado.pos.customers.data.model.Customer
+import com.avoqado.pos.customers.presentation.CustomersViewModel
+import com.avoqado.pos.customers.presentation.EstadoDeLaBusqueda
 import com.avoqado.pos.designsystem.components.AvoqadoPillTextField
 import com.avoqado.pos.designsystem.components.SearchPillField
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
@@ -64,26 +68,20 @@ import com.avoqado.pos.reservations.presentation.create.components.CustomerQuick
 fun CustomerSection(
     viewModel: CreateReservationViewModel,
     onCustomerPicked: (() -> Unit)? = null,
+    buscador: CustomersViewModel = hiltViewModel(),
 ) {
     val draft by viewModel.draft.collectAsStateWithLifecycle()
     val customers by viewModel.customers.collectAsStateWithLifecycle()
+    val encontrados by buscador.customers.collectAsStateWithLifecycle()
     val isLoading by viewModel.isLoadingCustomers.collectAsStateWithLifecycle()
 
     var query by remember { mutableStateOf("") }
     var showQuickCreate by remember { mutableStateOf(false) }
 
-    val filtered = remember(customers, query) {
-        if (query.isBlank()) {
-            customers
-        } else {
-            val q = query.trim()
-            customers.filter { c ->
-                c.fullName.contains(q, ignoreCase = true) ||
-                    (c.phone?.contains(q, ignoreCase = true) == true) ||
-                    (c.email?.contains(q, ignoreCase = true) == true)
-            }
-        }
-    }
+    // hz:99e19f75:D12: lo escrito lo busca el SERVIDOR en todo el negocio; `customers` son sólo los 50 más nuevos.
+    val filtered = if (query.isBlank()) customers else encontrados
+    // «Crear cliente» con el texto escrito: quien se acaba de crear entra a `customers` y tiene que salir también en lo buscado.
+    LaunchedEffect(customers) { if (query.isNotBlank()) buscador.buscarEnSelector(query) }
 
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         item("search") {
@@ -98,15 +96,20 @@ fun CustomerSection(
             ) {
                 SearchPillField(
                     query = query,
-                    onQueryChange = { query = it },
+                    onQueryChange = { query = it; buscador.buscarEnSelector(it) },
                     placeholder = "Buscar cliente",
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
         }
 
+        item("estado-de-la-busqueda") {
+            EstadoDeLaBusqueda(buscador, query, Modifier.padding(horizontal = AvoqadoTheme.spacing.lg))
+        }
+
         when {
-            isLoading && customers.isEmpty() -> {
+            // Con texto, «Buscando cliente…» y «Sin resultados» los dice el renglón de arriba.
+            query.isBlank() && isLoading && customers.isEmpty() -> {
                 item("loading") {
                     Box(
                         modifier = Modifier
@@ -118,7 +121,7 @@ fun CustomerSection(
                     }
                 }
             }
-            filtered.isEmpty() -> {
+            query.isBlank() && filtered.isEmpty() -> {
                 item("empty") {
                     Box(
                         modifier = Modifier
@@ -127,11 +130,7 @@ fun CustomerSection(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = if (query.isNotBlank()) {
-                                "Sin resultados para \"$query\""
-                            } else {
-                                "No hay clientes registrados"
-                            },
+                            text = "No hay clientes registrados",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

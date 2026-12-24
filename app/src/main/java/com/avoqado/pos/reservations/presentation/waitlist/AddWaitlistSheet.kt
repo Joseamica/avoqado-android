@@ -55,6 +55,9 @@ import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.components.SearchPillField
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.customers.data.model.Customer
+import com.avoqado.pos.customers.presentation.CustomersViewModel
+import com.avoqado.pos.customers.presentation.EstadoDeLaBusqueda
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.avoqado.pos.reservations.data.model.AddToWaitlistRequest
 import java.time.LocalDate
 import java.time.LocalTime
@@ -67,6 +70,7 @@ import java.util.Locale
 @Composable
 fun AddWaitlistSheet(
     customers: List<Customer>,
+    buscador: CustomersViewModel,
     zone: ZoneId,
     agregando: Boolean,
     onDismiss: () -> Unit,
@@ -179,15 +183,14 @@ fun AddWaitlistSheet(
             } else {
                 SearchPillField(
                     query = query,
-                    onQueryChange = { query = it },
+                    onQueryChange = { query = it; buscador.buscarEnSelector(it) },
                     placeholder = "Buscar cliente",
                     enabled = !agregando,
                 )
-                val filtered = customers.filter {
-                    query.isBlank() ||
-                        it.fullName.contains(query, ignoreCase = true) ||
-                        (it.phone?.contains(query) == true)
-                }.take(20)
+                EstadoDeLaBusqueda(buscador, query)
+                // hz:99e19f75:D12: lo escrito lo busca el SERVIDOR en todo el negocio; `customers` son sólo los 50 más nuevos.
+                val encontrados by buscador.customers.collectAsStateWithLifecycle()
+                val filtered = if (query.isBlank()) customers.take(20) else encontrados
                 Column(
                     modifier = Modifier
                         .heightIn(max = 180.dp)

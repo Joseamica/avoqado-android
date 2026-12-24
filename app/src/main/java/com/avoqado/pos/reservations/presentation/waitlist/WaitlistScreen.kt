@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.avoqado.pos.core.data.network.FalloDeLectura
+import com.avoqado.pos.customers.presentation.CustomersViewModel
 import com.avoqado.pos.designsystem.components.AvisoDeLecturaFallida
 import com.avoqado.pos.designsystem.components.AvoqadoFullscreenHeader
 import com.avoqado.pos.designsystem.components.AvoqadoBrandLoader
@@ -82,6 +83,7 @@ fun WaitlistScreen(
     onClose: () -> Unit,
     onPromote: (WaitlistEntry) -> Unit,
     viewModel: WaitlistViewModel = hiltViewModel(),
+    buscador: CustomersViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val customers by viewModel.customers.collectAsStateWithLifecycle()
@@ -212,6 +214,7 @@ fun WaitlistScreen(
         LaunchedEffect(Unit) { viewModel.cargarClientesSiFaltan() }
         AddWaitlistSheet(
             customers = customers,
+            buscador = buscador,
             zone = viewModel.zone,
             agregando = state.agregando,
             // Mientras manda no se cierra: su respuesta cerraba la hoja de la persona siguiente, y si fallaba nadie se enteraba.

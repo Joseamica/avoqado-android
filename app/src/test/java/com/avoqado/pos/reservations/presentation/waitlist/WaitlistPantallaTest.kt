@@ -28,6 +28,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import com.avoqado.pos.customers.data.model.Customer
+import com.avoqado.pos.customers.presentation.CustomersViewModel
 import com.avoqado.pos.reservations.data.model.WaitlistEntry
 import com.avoqado.pos.reservations.data.model.WaitlistStatus
 import io.mockk.coEvery
@@ -104,7 +105,11 @@ class WaitlistPantallaTest {
     /** Girar la tableta recrea la pantalla; el ViewModel sigue. */
     private var vuelta by mutableStateOf(0)
 
-    private fun abrirLaPantalla() = rule.setContent { key(vuelta) { WaitlistScreen(onClose = {}, onPromote = {}, viewModel = vm) } }
+    private val buscador = CustomersViewModel(mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true))
+
+    private fun abrirLaPantalla() = rule.setContent {
+        key(vuelta) { WaitlistScreen(onClose = {}, onPromote = {}, viewModel = vm, buscador = buscador) }
+    }
 
     private fun abrirLaHojaYEscribir(nombre: String) {
         abrirLaPantalla()

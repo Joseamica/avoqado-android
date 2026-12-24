@@ -60,6 +60,8 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.avoqado.pos.core.data.network.FalloDeLectura
+import com.avoqado.pos.customers.presentation.CustomersViewModel
+import com.avoqado.pos.customers.presentation.EstadoDeLaBusqueda
 import com.avoqado.pos.designsystem.components.AvisoDeLecturaFallida
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.TextosDeLecturaFallida
@@ -90,6 +92,7 @@ fun ClassSessionDetailScreen(
     /** Lleva a «Cobrar» con la clase ya puesta. `null` = quien está en la caja no tiene esa pestaña: sólo «Solo inscribir» (hz:d4b40380:D4). */
     onChargeSeeded: (() -> Unit)?,
     viewModel: ClassSessionDetailViewModel = hiltViewModel(),
+    buscador: CustomersViewModel = hiltViewModel(),
 ) {
     val session by viewModel.session.collectAsStateWithLifecycle()
     val aviso by viewModel.aviso.collectAsStateWithLifecycle()
@@ -189,6 +192,7 @@ fun ClassSessionDetailScreen(
             com.avoqado.pos.designsystem.components.ImmersiveWindow()
             AddAttendeeSheet(
                 viewModel = viewModel,
+                buscador = buscador,
                 puedeCobrar = onChargeSeeded != null,
                 onDone = { showAdd = false },
             )
@@ -374,10 +378,12 @@ private fun AttendeesTab(
 @Composable
 private fun AddAttendeeSheet(
     viewModel: ClassSessionDetailViewModel,
+    buscador: CustomersViewModel,
     puedeCobrar: Boolean,
     onDone: () -> Unit,
 ) {
     val customers by viewModel.customers.collectAsStateWithLifecycle()
+    val encontrados by buscador.customers.collectAsStateWithLifecycle()
     val session by viewModel.session.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { viewModel.cargarClientesSiFaltan() }
     // Cap "Lugares" at the seats actually left; the server still re-checks.
@@ -389,13 +395,8 @@ private fun AddAttendeeSheet(
     var guestEmail by remember { mutableStateOf("") }
     var partySize by remember { mutableIntStateOf(1) }
     if (partySize > available) partySize = available
-    val filtered = remember(customers, query) {
-        if (query.isBlank()) customers else customers.filter {
-            it.fullName.contains(query, ignoreCase = true) ||
-                (it.phone?.contains(query, ignoreCase = true) == true) ||
-                (it.email?.contains(query, ignoreCase = true) == true)
-        }
-    }
+    // hz:99e19f75:D12: lo escrito lo busca el SERVIDOR en todo el negocio; `customers` son sólo los 50 más nuevos.
+    val filtered = if (query.isBlank()) customers.take(8) else encontrados
 
     // El teclado no tapa esta hoja: Material3 le fija ADJUST_NOTHING
     // a su ventana, asi que el ajuste va en el contenido.
@@ -430,10 +431,11 @@ private fun AddAttendeeSheet(
         }
 
         if (tab == 0) {
-            Column(Modifier.padding(AvoqadoTheme.spacing.lg)) {
-                SearchPillField(query = query, onQueryChange = { query = it }, placeholder = "Buscar cliente", modifier = Modifier.fillMaxWidth())
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(AvoqadoTheme.spacing.lg)) {
+                SearchPillField(query = query, onQueryChange = { query = it; buscador.buscarEnSelector(it) }, placeholder = "Buscar cliente", modifier = Modifier.fillMaxWidth())
+                EstadoDeLaBusqueda(buscador, query, Modifier.padding(top = AvoqadoTheme.spacing.xs))
                 Spacer(Modifier.height(AvoqadoTheme.spacing.md))
-                filtered.take(8).forEach { customer ->
+                filtered.forEach { customer ->
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(vertical = AvoqadoTheme.spacing.md),
                         verticalAlignment = Alignment.CenterVertically,

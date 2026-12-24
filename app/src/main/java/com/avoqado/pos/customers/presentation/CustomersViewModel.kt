@@ -119,10 +119,26 @@ class CustomersViewModel @Inject constructor(
         lanzarBusqueda(texto, esperar = texto.isNotBlank())
     }
 
+    /**
+     * hz:99e19f75:D12: cada tecla de «Buscar cliente» en las hojas de Reservas (clase, cita y lista de espera), que filtraban sólo los
+     * 50 más nuevos. Es la misma búsqueda, con dos diferencias: sin texto no pregunta (la hoja enseña su lista de siempre) y va en
+     * segundo plano, como las otras consultas de clientes de esas hojas: un 403 no abre el PIN de gerente en cada pausa al teclear ni
+     * con la hoja ya cerrada; lo dice [avisoDeGuardados].
+     */
+    fun buscarEnSelector(texto: String) {
+        _query.value = texto
+        if (texto.isBlank()) {
+            busqueda?.cancel()
+            _isLoading.value = false
+        } else {
+            lanzarBusqueda(texto, esperar = true, background = true)
+        }
+    }
+
     /** «Actualizar»: vuelve a pedir el texto vigente, sin esperar. */
     fun fetchCustomers() = lanzarBusqueda(_query.value, esperar = false)
 
-    private fun lanzarBusqueda(texto: String, esperar: Boolean) {
+    private fun lanzarBusqueda(texto: String, esperar: Boolean, background: Boolean = false) {
         busqueda?.cancel()
         _isLoading.value = true
         // Revisión final #1: en WiFi malo el servidor tarda (hasta el plazo del cliente compartido, 30 s) y la lista del
@@ -136,7 +152,7 @@ class CustomersViewModel @Inject constructor(
         }
         busqueda = viewModelScope.launch {
             if (esperar) delay(DEBOUNCE_BUSQUEDA_MS)
-            val result = repository.buscarClientes(search = texto.trim().ifEmpty { null })
+            val result = repository.buscarClientes(search = texto.trim().ifEmpty { null }, background = background)
             // 🔴 Una respuesta VIEJA no pinta. Si el cajero siguió tecleando, esta corrutina ya se canceló, pero la
             // llamada HTTP no se interrumpe y regresa igual: se revisa aquí, antes de tocar la lista. «Dan» llegando
             // después de «Dany» le enseñaría al cajero a otra gente.

@@ -1,0 +1,335 @@
+package com.avoqado.pos.reservations.presentation
+
+import android.os.Looper
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isToggleable
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextReplacement
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
+import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.customers.data.CustomersRepository
+import com.avoqado.pos.customers.data.model.Customer
+import com.avoqado.pos.customers.data.model.PaginaDeClientes
+import com.avoqado.pos.customers.domain.AVISO_SERVIDOR_FALLO_CLIENTES
+import com.avoqado.pos.customers.domain.AVISO_SIN_RED_CLIENTES
+import com.avoqado.pos.customers.presentation.CustomersViewModel
+import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import com.avoqado.pos.reservations.data.ClassSessionRepository
+import com.avoqado.pos.reservations.data.ReservationRepository
+import com.avoqado.pos.reservations.data.model.AddAttendeeRequest
+import com.avoqado.pos.reservations.data.model.AddToWaitlistRequest
+import com.avoqado.pos.reservations.data.model.ClassSession
+import com.avoqado.pos.reservations.data.model.ClassSessionAttendee
+import com.avoqado.pos.reservations.domain.ReservationsCapability
+import com.avoqado.pos.reservations.presentation.classsessions.ClassSessionDetailScreen
+import com.avoqado.pos.reservations.presentation.classsessions.ClassSessionDetailViewModel
+import com.avoqado.pos.reservations.presentation.create.CreateReservationViewModel
+import com.avoqado.pos.reservations.presentation.create.sections.CustomerSection
+import com.avoqado.pos.reservations.presentation.waitlist.WaitlistScreen
+import com.avoqado.pos.reservations.presentation.waitlist.WaitlistViewModel
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import java.util.concurrent.TimeUnit
+
+/**
+ * hz:99e19f75:D12: con más de 50 clientes, «Buscar cliente» de una clase, de una cita y de la lista de espera filtraba sólo los 50 más
+ * nuevos, y quien se dio de alta antes no salía. Ahora lo busca el SERVIDOR, con la misma búsqueda de «Clientes».
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = android.app.Application::class, qualifiers = "w1280dp-h800dp")
+class BuscarClienteEnTodoElNegocioTest {
+
+    @get:Rule val compose = createComposeRule()
+
+    /** Lo que trae la primera página y tiene guardado el aparato. «Zulema» es la 55: sólo la conoce el SERVIDOR. */
+    private val primeros = (1..50).map { Customer(id = "c$it", firstName = "Nombre$it") }
+    private val zulema = Customer(id = "c55", firstName = "Zulema")
+    private val zulma = Customer(id = "c62", firstName = "Zulma")
+
+    /** Una por cada búsqueda que salió, en orden; la prueba la contesta cuando quiere. La llamada HTTP no se interrumpe al cancelar. */
+    private val busquedas = mutableListOf<Triple<String?, Boolean, CompletableDeferred<Result<PaginaDeClientes>>>>()
+    private val guardados = primeros.toMutableList()
+    private val clientes = mockk<CustomersRepository>(relaxed = true) {
+        coEvery { fetchCustomers(any(), any()) } returns Result.success(primeros)
+        every { clientesGuardados() } answers { guardados.toList() }
+        coEvery { buscarClientes(any(), any()) } coAnswers {
+            val respuesta = CompletableDeferred<Result<PaginaDeClientes>>()
+            busquedas += Triple(firstArg(), secondArg(), respuesta)
+            withContext(NonCancellable) { respuesta.await() }
+        }
+    }
+    private val zona = mockk<SecureStorage>(relaxed = true) { every { venueTimezone } returns "America/Mexico_City" }
+
+    /** Las pantallas piden el buscador con hiltViewModel(): aquí ya está puesto, sin Hilt. */
+    private val dueno = object : ViewModelStoreOwner { override val viewModelStore = ViewModelStore() }.also {
+        ViewModelProvider(it, object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                CustomersViewModel(clientes, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true)) as T
+        })[CustomersViewModel::class.java]
+    }
+
+    private fun pintar(contenido: @Composable () -> Unit) {
+        compose.setContent { CompositionLocalProvider(LocalViewModelStoreOwner provides dueno) { AvoqadoTheme(content = contenido) } }
+        compose.waitForIdle()
+    }
+
+    private fun SemanticsNodeInteraction.tocar() {
+        performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+    }
+
+    private fun pasar(ms: Long) {
+        shadowOf(Looper.getMainLooper()).idleFor(ms, TimeUnit.MILLISECONDS)
+        compose.waitForIdle()
+    }
+
+    private fun buscador() = compose.onAllNodes(hasSetTextAction())[0]
+    private fun escribir(texto: String) {
+        buscador().performTextReplacement(texto)
+        compose.waitForIdle()
+    }
+
+    private fun contestar(i: Int, respuesta: Result<PaginaDeClientes>) {
+        busquedas[i].third.complete(respuesta)
+        pasar(1)
+    }
+
+    private fun encontro(vararg c: Customer, total: Int = c.size) = Result.success(PaginaDeClientes(c.toList(), total, false))
+    private fun seVe(texto: String) = compose.onNodeWithText(texto).assertExists()
+    private fun noSeVe(texto: String) = compose.onNodeWithText(texto).assertDoesNotExist()
+
+    // MARK: - Las tres hojas
+
+    private val inscritos = mutableListOf<AddAttendeeRequest>()
+
+    private fun abrirAgregarAsistente() {
+        val clase = Json { ignoreUnknownKeys = true }.decodeFromString(
+            ClassSession.serializer(),
+            """{"id":"s1","venueId":"v1","productId":"p1","product":{"id":"p1","name":"Clase"},"startsAt":"2026-10-28T14:51:00.000Z",
+                "endsAt":"2026-10-28T15:51:00.000Z","duration":60,"capacity":10,"reservations":[],"enrolled":0}""",
+        )
+        val vm = ClassSessionDetailViewModel(
+            repository = mockk<ClassSessionRepository> {
+                every { changes } returns MutableSharedFlow()
+                coEvery { fetchOne("s1", any()) } returns Result.success(clase)
+                coEvery { addAttendee("s1", capture(inscritos)) } returns Result.success(ClassSessionAttendee(id = "r1"))
+            },
+            customersRepository = clientes,
+            staffRepository = mockk { coEvery { getActiveStaff(any()) } returns Result.success(emptyList()) },
+            secureStorage = zona,
+            classCheckoutSeed = mockk(relaxed = true),
+            savedStateHandle = SavedStateHandle(mapOf("sessionId" to "s1")),
+            reservationRepository = mockk(),
+            capabilityProvider = { ReservationsCapability(true, true, true, true) },
+            connectivity = mockk(relaxed = true) {
+                every { isConnected } returns MutableStateFlow(true)
+                every { isServerReachable } returns MutableStateFlow(true)
+                every { isFullyConnected } returns true
+            },
+        )
+        pintar { ClassSessionDetailScreen({}, {}, onChargeSeeded = null, viewModel = vm) }
+        compose.onNodeWithText("Asistentes (0/10)").tocar()
+        compose.onNodeWithText("Agregar asistente").tocar()
+    }
+
+    private fun abrirClienteDeLaCita(): CreateReservationViewModel {
+        val vm = CreateReservationViewModel(
+            mockk<ReservationRepository>(relaxed = true) {
+                coEvery { reservationSettings() } returns Result.failure(IllegalStateException("sin ajustes en la prueba"))
+                coEvery { availableSlots(any(), any(), any(), any(), any(), any(), any()) } returns Result.success(emptyList())
+            },
+            clientes,
+            mockk(relaxed = true) { every { products } returns MutableStateFlow(emptyList()) },
+            mockk(relaxed = true) { coEvery { fetchTables() } returns Result.success(emptyList()) },
+            mockk(relaxed = true) { coEvery { getActiveStaff() } returns Result.success(emptyList()) },
+            mockk(relaxed = true),
+            zona,
+            SavedStateHandle(),
+        )
+        pintar { CustomerSection(vm) }
+        return vm
+    }
+
+    @Test
+    fun `clase - escribir el nombre de alguien fuera de los 50 mas nuevos lo encuentra y lo inscribe`() {
+        abrirAgregarAsistente()
+        escribir("Zulema")
+        pasar(300)
+        assertEquals(listOf("Zulema"), busquedas.map { it.first })
+        contestar(0, encontro(zulema))
+        compose.onNode(hasText("Zulema") and !hasSetTextAction()).assertExists()
+        compose.onAllNodesWithContentDescription("Solo inscribir").onFirst().tocar()
+        assertEquals(listOf("c55"), inscritos.map { it.customerId })
+    }
+
+    @Test
+    fun `cita - escribir el nombre de alguien fuera de los 50 mas nuevos lo encuentra y lo elige`() {
+        val vm = abrirClienteDeLaCita()
+        escribir("Zulema")
+        pasar(300)
+        assertEquals(listOf("Zulema"), busquedas.map { it.first })
+        contestar(0, encontro(zulema))
+        compose.onNode(hasText("Zulema") and hasClickAction() and !hasSetTextAction()).tocar()
+        assertEquals("c55", vm.draft.value.customerId)
+    }
+
+    @Test
+    fun `lista de espera - escribir el nombre de alguien fuera de los 50 mas nuevos lo encuentra y lo agrega`() {
+        val altas = mutableListOf<AddToWaitlistRequest>()
+        val vm = WaitlistViewModel(
+            repository = mockk(relaxed = true) {
+                every { changes } returns MutableSharedFlow()
+                coEvery { fetchEntries(any()) } returns Result.success(emptyList())
+                coEvery { addEntry(capture(altas)) } returns Result.failure(IllegalStateException("aqui acaba la prueba"))
+            },
+            customersRepository = clientes,
+            secureStorage = zona,
+        )
+        pintar { WaitlistScreen(onClose = {}, onPromote = {}, viewModel = vm) }
+        compose.onNode(hasText("Agregar a la lista de espera") and hasClickAction()).tocar()
+        compose.onNode(isToggleable()).tocar() // «Invitado» apagado = cliente registrado
+        compose.onAllNodes(hasSetTextAction())[0].performTextReplacement("Zulema")
+        pasar(300)
+        assertEquals(listOf("Zulema"), busquedas.map { it.first })
+        contestar(0, encontro(zulema))
+        compose.onNode(hasText("Zulema") and hasClickAction() and !hasSetTextAction()).tocar()
+        compose.onNode(hasText("Agregar") and hasClickAction()).tocar()
+        assertEquals(listOf("c55"), altas.map { it.customerId })
+    }
+
+    // MARK: - Lo que se ve mientras tanto (las tres hojas pintan lo mismo)
+
+    @Test
+    fun `mientras busca dice Buscando cliente y nunca Sin resultados, y no abre el PIN de gerente`() {
+        abrirAgregarAsistente()
+        escribir("Zulema")
+        seVe("Buscando cliente…")
+        pasar(300)
+        seVe("Buscando cliente…") // red lenta: la respuesta todavia no llega
+        noSeVe("Sin resultados para \"Zulema\"")
+        assertEquals("en segundo plano: un 403 no abre el PIN", listOf(true), busquedas.map { it.second })
+        contestar(0, encontro())
+        noSeVe("Buscando cliente…")
+        seVe("Sin resultados para \"Zulema\"")
+    }
+
+    @Test
+    fun `una respuesta vieja que llega tarde no pisa a la nueva, y dos busquedas seguidas acaban en la segunda`() {
+        abrirAgregarAsistente()
+        escribir("Zulem")
+        pasar(300)
+        escribir("Zulm")
+        pasar(300)
+        assertEquals(listOf("Zulem", "Zulm"), busquedas.map { it.first })
+        contestar(1, encontro(zulma))
+        contestar(0, encontro(zulema))
+        seVe("Zulma")
+        noSeVe("Zulema")
+    }
+
+    @Test
+    fun `teclear rapido pregunta una sola vez`() {
+        abrirAgregarAsistente()
+        listOf("Z", "Zu", "Zul").forEach { escribir(it); pasar(100) }
+        assertTrue(busquedas.isEmpty())
+        pasar(300)
+        assertEquals(listOf("Zul"), busquedas.map { it.first })
+    }
+
+    @Test
+    fun `sin red busca entre lo guardado en el aparato y lo dice, tambien si el servidor se queda colgado`() {
+        abrirAgregarAsistente()
+        listOf(UnknownHostException(), SocketTimeoutException()).forEachIndexed { i, fallo ->
+            escribir("Nombre4$i")
+            pasar(300)
+            contestar(i, Result.failure(fallo))
+            seVe(AVISO_SIN_RED_CLIENTES)
+            compose.onNode(hasText("Nombre4$i") and !hasSetTextAction()).assertExists()
+            noSeVe("Buscando cliente…")
+        }
+    }
+
+    @Test
+    fun `si el servidor falla dice que no pudo buscar ahi, no que no hay red`() {
+        abrirAgregarAsistente()
+        escribir("Zulema")
+        pasar(300)
+        contestar(0, Result.failure(IllegalStateException("Error 500")))
+        seVe(AVISO_SERVIDOR_FALLO_CLIENTES)
+        noSeVe(AVISO_SIN_RED_CLIENTES)
+    }
+
+    @Test
+    fun `borrar lo escrito regresa la lista de siempre, aunque la respuesta llegue despues`() {
+        abrirAgregarAsistente()
+        seVe("Nombre1")
+        escribir("Zulema")
+        pasar(300)
+        noSeVe("Nombre1")
+        buscador().performTextClearance()
+        compose.waitForIdle()
+        contestar(0, encontro(zulema))
+        seVe("Nombre1")
+        noSeVe("Zulema")
+        noSeVe("Buscando cliente…")
+        pasar(1_000)
+        assertEquals("sin texto no se pregunta nada", 1, busquedas.size)
+    }
+
+    @Test
+    fun `cuando hay mas de los que caben dice cuantos y pide escribir mas`() {
+        abrirAgregarAsistente()
+        escribir("Zul")
+        pasar(300)
+        contestar(0, encontro(zulema, zulma, total = 120))
+        seVe("2 de 120: escribe más para afinar")
+    }
+
+    @Test
+    fun `cita - quien se acaba de crear sale con el texto que se habia buscado`() {
+        val vm = abrirClienteDeLaCita()
+        escribir("Zulema")
+        pasar(300)
+        contestar(0, encontro())
+        seVe("Sin resultados para \"Zulema\"")
+        coEvery { clientes.createCustomer(any()) } answers { guardados.add(0, zulema); Result.success(zulema) }
+        vm.createCustomer(mockk())
+        pasar(1)
+        compose.onNode(hasText("Zulema") and hasClickAction() and !hasSetTextAction()).assertExists()
+        noSeVe("Sin resultados para \"Zulema\"")
+    }
+}
