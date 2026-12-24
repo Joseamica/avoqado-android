@@ -191,7 +191,7 @@ class ConnectivityMonitor @Inject constructor(
             delay(faltaMs)
             reportServerError()
             // Con plazo propio: que la salud tarde (una base saturada) no dice que nadie contesta (`sinRespuesta`); eso lo dice el ping.
-            scope.launch { elServidorContestaEn(PLAZO_DE_LA_SALUD_DE_FONDO_MS) }
+            scope.launch { elServidorContestaEn(PLAZO_DE_LA_SALUD_DE_FONDO_MS, aunqueNadieContestara = true) }
         }
         return true
     }

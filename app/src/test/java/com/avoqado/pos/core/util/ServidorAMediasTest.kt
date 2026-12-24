@@ -133,6 +133,22 @@ class ServidorAMediasTest {
         withTimeout(5_000) { m.isServerReachable.first { !it } }
         delay(1_000)
         assertFalse(m.sinRespuesta.value)
+        assertTrue("premisa: sí se preguntó", generateSequence { server.takeRequest(0, TimeUnit.SECONDS) }.any { it.path == "/api/public/healthcheck" })
+    }
+
+    /** Auditoría r2 #1: una consulta anterior se quedó sin respuesta. Sin preguntar, la caja seguía «Sin conexión» hasta el ping (10 s). */
+    @Test fun `D4 al vencer la espera se pregunta la salud aunque la anterior se quedara sin respuesta`() = runBlocking {
+        rutas["/cuenta"] = MockResponse().setBody("{}")
+        rutas["/api/public/healthcheck"] = MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)
+        pedir("/saldo")
+        pedir("/cuenta")
+        m.elServidorContesta()
+        assertTrue("premisa", m.sinRespuesta.value && m.isServerReachable.value)
+        rutas["/api/public/healthcheck"] = saludSana
+        reloj += 8_000
+        pedir("/saldo")
+        withTimeout(7_000) { m.isServerReachable.first { !it }; m.isServerReachable.first { it } }
+        Unit
     }
 
     @Test fun `D4 un 5xx suelto la apaga y el siguiente 200 la prende al instante como antes`() {
