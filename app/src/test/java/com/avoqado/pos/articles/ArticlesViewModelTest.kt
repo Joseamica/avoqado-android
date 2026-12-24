@@ -202,7 +202,6 @@ class ArticlesViewModelTest {
         createViewModel().createProduct(
             name = "Agua",
             type = com.avoqado.pos.articles.data.model.ProductType.FOOD_AND_BEV,
-            priceType = com.avoqado.pos.articles.data.model.PriceType.FIXED,
             price = 25.0,
             isActive = true,
             trackInventory = false,
@@ -211,6 +210,7 @@ class ArticlesViewModelTest {
         val json = Json.parseToJsonElement(payload.captured).jsonObject
         assertEquals("Agua", json["name"]?.toString()?.trim('"'))
         assertFalse(json.containsKey("taxRate"))
+        assertFalse(json.containsKey("priceType")) // hz:00e03653:D5: el SERVIDOR sólo guarda un precio fijo
         assertFalse(json.containsKey("ivaTratamiento"))
     }
 
@@ -222,7 +222,6 @@ class ArticlesViewModelTest {
             productId = "p1",
             name = "GRN TURISMO 2 KG",
             type = com.avoqado.pos.articles.data.model.ProductType.FOOD_AND_BEV,
-            priceType = com.avoqado.pos.articles.data.model.PriceType.FIXED,
             price = 520.0,
             isActive = true,
             trackInventory = false,
@@ -231,6 +230,7 @@ class ArticlesViewModelTest {
         val json = Json.parseToJsonElement(payload.captured).jsonObject
         assertEquals("GRN TURISMO 2 KG", json["name"]?.toString()?.trim('"'))
         assertFalse(json.containsKey("taxRate"))
+        assertFalse(json.containsKey("priceType")) // hz:00e03653:D5: el SERVIDOR sólo guarda un precio fijo
         assertFalse(json.containsKey("ivaTratamiento"))
     }
 
@@ -243,7 +243,6 @@ class ArticlesViewModelTest {
         createViewModel().createProduct(
             name = "Corte de cabello",
             type = com.avoqado.pos.articles.data.model.ProductType.APPOINTMENTS_SERVICE,
-            priceType = com.avoqado.pos.articles.data.model.PriceType.FIXED,
             price = 250.0,
             isActive = true,
             trackInventory = false,
@@ -263,7 +262,6 @@ class ArticlesViewModelTest {
             productId = "p1",
             name = "Corte de cabello",
             type = com.avoqado.pos.articles.data.model.ProductType.APPOINTMENTS_SERVICE,
-            priceType = com.avoqado.pos.articles.data.model.PriceType.FIXED,
             price = 250.0,
             isActive = true,
             trackInventory = false,
@@ -274,7 +272,6 @@ class ArticlesViewModelTest {
             productId = "p1",
             name = "Corte de cabello",
             type = com.avoqado.pos.articles.data.model.ProductType.APPOINTMENTS_SERVICE,
-            priceType = com.avoqado.pos.articles.data.model.PriceType.FIXED,
             price = 250.0,
             isActive = true,
             trackInventory = false,
@@ -293,7 +290,6 @@ class ArticlesViewModelTest {
             productId = "p1",
             name = "Agua",
             type = com.avoqado.pos.articles.data.model.ProductType.FOOD_AND_BEV,
-            priceType = com.avoqado.pos.articles.data.model.PriceType.FIXED,
             price = 25.0,
             isActive = true,
             trackInventory = false,
@@ -311,7 +307,6 @@ class ArticlesViewModelTest {
             productId = "p1",
             name = "GRN TURISMO 2 KG",
             type = com.avoqado.pos.articles.data.model.ProductType.FOOD_AND_BEV,
-            priceType = com.avoqado.pos.articles.data.model.PriceType.FIXED,
             price = 480.0,
             isActive = true,
             trackInventory = false,
@@ -332,7 +327,6 @@ class ArticlesViewModelTest {
         viewModel.createProduct(
             name = "Agua",
             type = com.avoqado.pos.articles.data.model.ProductType.FOOD_AND_BEV,
-            priceType = com.avoqado.pos.articles.data.model.PriceType.FIXED,
             price = 25.0,
             isActive = true,
             trackInventory = false,
@@ -491,15 +485,16 @@ class ArticlesViewModelTest {
         val viewModel = createViewModel()
         viewModel.searchRawMaterials("a")
 
-        coVerify(exactly = 0) { repository.searchRawMaterials(any()) }
+        coVerify(exactly = 0) { repository.fetchRawMaterials() }
     }
 
     @Test
     fun `searchRawMaterials calls repository for 2+ char query`() = runTest {
+        coEvery { repository.fetchRawMaterials() } returns Result.success(emptyList())
         val viewModel = createViewModel()
         viewModel.searchRawMaterials("to")
 
-        coVerify { repository.searchRawMaterials("to") }
+        coVerify { repository.fetchRawMaterials() }
     }
 
     @Test
