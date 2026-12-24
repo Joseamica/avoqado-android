@@ -1,5 +1,7 @@
 package com.avoqado.pos.payment.domain
 
+import com.avoqado.pos.core.util.formatMoneyFromCents
+
 /**
  * Lo que el server sabe de una solicitud de cobro cuando le preguntamos por su `requestId`.
  *
@@ -251,8 +253,8 @@ object CardChargeDecision {
             val minutes = (rejection.ageSeconds ?: 0) / 60
             val since = if (minutes < 1) "hace un momento" else "hace $minutes min"
             val device = rejection.senderDevice?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""
-            val amount = java.math.BigDecimal(amountCents).movePointLeft(2).setScale(2).toPlainString()
-            "Terminal ocupada: otro cobro de $$amount $since$device."
+            val amount = formatMoneyFromCents(amountCents)
+            "Terminal ocupada: otro cobro de $amount $since$device."
         } else {
             serverMessage?.takeIf { it.isNotBlank() }?.trimEnd('.')?.plus(".") ?: "Terminal ocupada por otro cobro."
         }

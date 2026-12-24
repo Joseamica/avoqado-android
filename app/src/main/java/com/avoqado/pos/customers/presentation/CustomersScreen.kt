@@ -1,5 +1,6 @@
 package com.avoqado.pos.customers.presentation
 
+import com.avoqado.pos.core.util.formatMoney
 import com.avoqado.pos.designsystem.components.AvoqadoDropdownMenu
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -836,7 +837,7 @@ private fun CustomerDetailPanel(
             DetailRow(
                 icon = Icons.Filled.Payments,
                 label = "Total gastado",
-                value = "$${String.format(Locale.US, "%.2f", customer.totalSpent ?: 0.0)}",
+                value = formatMoney(customer.totalSpent ?: 0.0),
             )
             HorizontalDivider(
                 color = MaterialTheme.colorScheme.outlineVariant,
@@ -845,7 +846,7 @@ private fun CustomerDetailPanel(
             DetailRow(
                 icon = Icons.Filled.TrendingUp,
                 label = "Gasto promedio",
-                value = "$${String.format(Locale.US, "%.2f", customer.averageOrderValue ?: 0.0)}",
+                value = formatMoney(customer.averageOrderValue ?: 0.0),
             )
             if (customer.lastVisit != null) {
                 HorizontalDivider(
