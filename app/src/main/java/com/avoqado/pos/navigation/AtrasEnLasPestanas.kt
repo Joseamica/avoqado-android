@@ -31,12 +31,14 @@ internal fun NavGraphBuilder.pestana(
     navController: NavController,
     ruta: String,
     cobrando: () -> Boolean = { false },
+    /** Cómo se vuelve a la de inicio. El grafo pasa la que además la marca en la barra (hz:94a235df:D6). */
+    volver: (String) -> Unit = navController::irAPestana,
     contenido: @Composable () -> Unit,
 ) = composable(ruta) {
     val inicio = navController.graph.findStartDestination().route
     BackHandler(enabled = cobrando() || ruta != inicio) {
         // Se vuelve a preguntar al tocar: entre abrir el cobro y repintar, lo de arriba todavía es lo viejo (Codex r1 #1).
-        if (!cobrando() && inicio != null) navController.irAPestana(inicio)
+        if (!cobrando() && inicio != null) volver(inicio)
     }
     contenido()
 }
