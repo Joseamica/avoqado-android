@@ -33,6 +33,13 @@
   si la cuenta ya trae un abono: antes, si el mesero salía sin cobrar o dividía la cuenta, se perdían. La propina ya elegida se recuerda, y
   mientras se cobra en partes sin salir se pregunta una sola vez. Necesita el SERVIDOR nuevo; con el viejo cobra igual, sin guardarlas. iOS:
   ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Al cobrar una mesa por partes, las teclas no se mueven ni quedan tapadas (ANDROID y WINDOWS, hz:d5513640:D6).** Mientras sale «Entrega el
+  cambio» no hay teclas: regresan al tocar «Listo» (antes el aviso tapaba las últimas filas). «Sin terminal conectada» espera a que dejes de
+  teclear para entrar. Y en una tableta con la letra grande, el importe se lee en un renglón aunque falte dinero por recibir. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
+- **El teclado ya no tapa el botón de las ventanas (ANDROID, hz:d5513640:D3).** En un teléfono o una terminal, al escribir en una ventana como
+  «Importe personalizado», el teclado tapaba «Agregar» y había que cerrarlo para poder tocarlo. Ahora la ventana se acomoda arriba del teclado:
+  el botón siempre se ve y, si no cabe todo, lo demás se desliza. WINDOWS se queda como estaba. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **La llegada de una cita se llama igual que en el panel (ANDROID y WINDOWS, hz:c9c10e68:D1).** El botón «Check-in» ahora dice «Marcar llegada»,
   el estado «En curso» dice «Llegó» y el aviso «¡Cliente registrado!» dice «Llegada registrada». El «Kiosco de check-in» de la pantalla del
   cliente se llama «Kiosco de llegadas» (en Ajustes se sigue encontrando con «check-in»). Sólo cambian textos. iOS: ficha en
@@ -87,6 +94,12 @@
   `docs/proyectos/ios-por-hacer.md`.
 - **Al liberar un tiempo, «Reimprimir» ya no repite la hoja que sí salió (ANDROID y WINDOWS, hz:fb02e3e1:D5).** Si a otra estación le faltó la suya,
   sólo se vuelve a mandar esa, y el aviso dice cuál falta. Si no tenía impresora y se la acaban de poner en el panel, sale ahí. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
+- **Lo de una categoría desactivada en el panel ya no se vende (ANDROID y WINDOWS, hz:d5513640:D1).** Al apagar «Desayunos», la caja seguía
+  enseñando su botón y sus productos en Cobrar, en las mesas, en el buscador y en los atajos. Ahora no salen, con y sin internet, como en la
+  tienda en línea; al escanearlo o buscarlo dice «su categoría está desactivada» y no lo agrega (la ventana se llama «No se pudo agregar», ya no «…el vale»). Lo que ya estaba en una venta o en una cuenta se
+  queda y se cobra. En Artículos, «Eliminar» una categoría que todavía tiene productos ya no la apaga en silencio: el SERVIDOR dice por qué
+  no se puede, como en el panel, y cuenta también los pausados. Artículos, inventario, combos, reservas, reembolsos y «Cambio» siguen igual. iOS: ficha en
   `docs/proyectos/ios-por-hacer.md`.
 
 ### Changed
