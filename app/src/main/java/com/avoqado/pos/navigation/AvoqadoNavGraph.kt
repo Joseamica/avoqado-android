@@ -421,10 +421,6 @@ private fun MainScaffold(
         navController.irAPestana(tab.route)
     }
 
-    // Le quitaron la sección con su pestaña abierta: se sale de ella.
-    val enPestanaSinPermiso = MainTab.entries.any { it.route == currentDestination?.route && it !in allowedTabs }
-    LaunchedEffect(enPestanaSinPermiso) { if (enPestanaSinPermiso) navigateToTab(graphVisibleTabs.first()) }
-
     // D3 (Codex final #2): tras guardar el papel del aparato se va a SU pestaña de inicio, también si la llave no cambió
     // (sólo otra área, o el mismo papel). Se consume una vez: girar la pantalla no vuelve a moverla.
     val papelDelAparato = LocalPapelDelAparato.current
@@ -568,6 +564,9 @@ private fun MainScaffold(
     LaunchedEffect(bandejaSolicitada, guardandoAlta) {
         if (bandejaSolicitada && pestanaDeLaRuta != MainTab.MORE) navigateToTab(MainTab.MORE)
     }
+    // Le quitaron la sección con su pestaña abierta: se sale de ella.
+    val enPestanaSinPermiso = MainTab.entries.any { it.route == currentDestination?.route && it !in allowedTabs }
+    LaunchedEffect(enPestanaSinPermiso, guardandoAlta) { if (enPestanaSinPermiso) navigateToTab(graphVisibleTabs.first()) }
     fun tocarPestana(tab: MainTab) {
         if (tab == MainTab.MORE && tab == pestanaMarcada) moreTabReselectionTick++
         when (PestanaDeLaBarra.alTocar(tab, pestanaMarcada, enUnaPestana = pestanaDeLaRuta != null)) {
