@@ -430,6 +430,7 @@ class SyncOutbox @Inject constructor(
                 status = if (retenido) SyncIntentEntity.STATUS_HELD else SyncIntentEntity.STATUS_PENDING,
                 createdAt = createdAtLocal ?: System.currentTimeMillis(),
             )
+        if (type == SyncIntentTypes.APPLY_SERVICE_CHARGE) cargosSinMandar += id // antes de escribirla: el envío la puede leer en cuanto exista
         val seq = when {
             preparationSnapshots != null -> dao.insertPreparationWithNextSeq(entity, preparationSnapshots)
             tarjetaDelPlano != null -> dao.insertWithNextSeqYTarjeta(entity, tarjetaDelPlano)
@@ -465,6 +466,21 @@ class SyncOutbox @Inject constructor(
         withContext(NonCancellable) { dao.descartar(id) }
         refreshCounts(venueId)
         scope.launch { replayNow(venueId) }
+    }
+
+    /** hz:28d26371:D2: los cobros por servicio que escribió esta corrida de la app y que ningún envío de la cola ha llevado. */
+    private val cargosSinMandar = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /**
+     * hz:28d26371:D2: quita de la cola un cobro por servicio que no ha salido de este aparato, como Square sin internet (visto, 24-dic).
+     * false = quizá ya salió (se está mandando, un envío lo llevó y nadie contestó, o la app se reinició): el SERVIDOR pudo ponerlo y la
+     * cuenta lo volvería a traer. Sólo para una cuenta abierta sin red: en una del SERVIDOR lo pudo llevar el toque mismo.
+     */
+    suspend fun quitarCargoSinMandar(venueId: String, id: String): Boolean {
+        if (!replayMutex.tryLock()) return false
+        try { if (!cargosSinMandar.remove(id) || dao.descartar(id) != 1) return false } finally { replayMutex.unlock() }
+        refreshCounts(venueId)
+        return true
     }
 
     // MARK: - Replay
@@ -743,6 +759,7 @@ class SyncOutbox @Inject constructor(
                         },
                     )
 
+                    batch.forEach { cargosSinMandar -= it.id }
                     // Context captured before reading this batch also fences the Q16 query await.
                     val response = try {
                         if (batch.any { it.type == SyncIntentTypes.OPEN_TABLE || it.type == SyncIntentTypes.ADD_ITEMS })

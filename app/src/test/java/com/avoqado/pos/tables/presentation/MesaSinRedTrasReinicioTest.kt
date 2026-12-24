@@ -663,6 +663,24 @@ class MesaSinRedTrasReinicioTest {
         } finally { subject.viewModelScope.cancel() }
     }
 
+    @Test fun `D2 Quitar lo que no ha salido baja el total, y lo que quiza ya salio se queda y lo dice`() = runTest {
+        every { storage.venuePermissions } returns listOf("orders:update")
+        val subject = vm()
+        try {
+            ronda(subject, 10000); conCobros(subject, "diez", "descorche")
+            assertEquals(26000, subject.saldoDeMesa.totalCents)
+            coEvery { outbox.quitarCargoSinMandar(any(), any()) } answers { cola.removeAll { it.id == secondArg<String>() } }
+            subject.quitarCobroPorSincronizar("descorche"); advanceUntilIdle()
+            assertEquals(11000, subject.saldoDeMesa.totalCents)
+            assertEquals(listOf(servicio), subject.cobrosPorSincronizar)
+
+            coEvery { outbox.quitarCargoSinMandar(any(), any()) } returns false
+            subject.quitarCobroPorSincronizar("diez"); advanceUntilIdle()
+            assertEquals("Se está sincronizando: quítalo cuando vuelva la conexión.", subject.blockedNotice.value)
+            assertEquals(11000, subject.saldoDeMesa.totalCents)
+        } finally { subject.viewModelScope.cancel() }
+    }
+
     @Test fun `D2 la lista guardada sale mientras el SERVIDOR no contesta, y sin ella no dice que no hay cobros`() = runTest {
         val subject = vm()
         try {

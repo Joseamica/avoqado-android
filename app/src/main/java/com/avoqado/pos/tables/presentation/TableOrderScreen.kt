@@ -219,15 +219,16 @@ internal fun renglonesDeLaMesaParaVer(cuenta: List<OrderDetailItem>, enCola: Lis
 }
 
 /**
- * hz:b0c28cec:D14: lo que imprime el ticket de una cuenta abierta SIN red en esta caja ([provisional]): sus rondas en cola, que son la
- * cuenta entera (el SERVIDOR todavía no la conoce y ninguna otra caja pudo cambiarla), sólo si suman al centavo lo que se cobra sin sus
- * cobros por servicio, que salen en su propio renglón (hz:28d26371:D2). Una
- * cuenta del SERVIDOR queda vacía: su ticket sigue en «Cuenta Mesa N» sin red (D4 de mesas40). Van los `CartItem` y no los renglones
+ * hz:b0c28cec:D14: lo que imprime el ticket de una cuenta abierta SIN red en esta caja: sus rondas en cola, que son la cuenta entera (el
+ * SERVIDOR todavía no la conoce y ninguna otra caja pudo cambiarla), sólo si suman al centavo lo que se cobra sin sus cobros por servicio,
+ * que salen en su propio renglón (hz:28d26371:D2). [viva] es la sesión al abrir el cobro: ahí se escribió ese importe, no en la foto que
+ * guarda la pantalla. Una cuenta del SERVIDOR queda vacía: su ticket sigue en «Cuenta Mesa N» sin red (D4 de mesas40). Van los `CartItem` y no los renglones
  * de pantalla para que el ticket agrupe combos y modificadores como en cualquier venta. PURA.
  */
-internal fun renglonesDelPapelSinRed(provisional: Boolean, enCola: List<com.avoqado.pos.pos.data.model.CartItem>,
-    subtotalCents: Int): List<com.avoqado.pos.pos.data.model.CartItem> =
-    if (provisional && enCola.isNotEmpty() && enCola.sumOf { it.grossPrice } == subtotalCents) enCola else emptyList()
+internal fun renglonesDelPapelSinRed(viva: com.avoqado.pos.tables.data.TableSession.Active?,
+    enCola: List<com.avoqado.pos.pos.data.model.CartItem>, subtotalCents: Int): List<com.avoqado.pos.pos.data.model.CartItem> =
+    if (viva?.isProvisional == true && enCola.isNotEmpty() && enCola.sumOf { it.grossPrice } == subtotalCents - viva.serviceChargeCents) enCola
+    else emptyList()
 
 /**
  * hz:01dc5c72:D1: si un disparo de la pistola entra a la cuenta de la mesa. Con el cobro preparándose o abierto, no (el importe ya se
@@ -1378,8 +1379,7 @@ fun TableOrderScreen(
                 ),
                 renglonesParaVer = renglonesDeLaMesaParaVer(check?.takeIf { it.id in idsDeLaCuenta }?.items.orEmpty(),
                     queuedLines.map { it.item }, subtotal),
-                renglonesDelPapel = renglonesDelPapelSinRed(session?.isProvisional == true, queuedLines.map { it.item },
-                    subtotal - (session?.serviceChargeCents ?: 0)),
+                renglonesDelPapel = renglonesDelPapelSinRed(viewModel.tableSession.current(), queuedLines.map { it.item }, subtotal),
                 descuentosDelPapel = check?.let { com.avoqado.pos.printing.data.model.descuentosDelTicket(it) }.orEmpty(),
                 orderDiscount = if (desglosable) {
                     com.avoqado.pos.pos.data.model.Discount(
@@ -1563,6 +1563,7 @@ fun TableOrderScreen(
             onDismiss = { showServiceCharges = false },
             onApply = { id -> viewModel.applyServiceCharge(id); panelTab = PanelTab.CUENTA },
             onRemove = { id -> viewModel.removeServiceCharge(id) },
+            onQuitarPorSincronizar = { id -> viewModel.quitarCobroPorSincronizar(id) },
         )
     }
 
@@ -3987,6 +3988,7 @@ private fun ServiceChargesDialog(
     onDismiss: () -> Unit,
     onApply: (String) -> Unit,
     onRemove: (String) -> Unit,
+    onQuitarPorSincronizar: (String) -> Unit,
 ) {
     AvoqadoDialog(
         title = "Cobros por servicio",
@@ -4032,13 +4034,22 @@ private fun ServiceChargesDialog(
                         }
                     }
                     esperando.forEach { cobro ->
-                        Column(modifier = Modifier.fillMaxWidth().padding(vertical = AvoqadoTheme.spacing.sm)) {
-                            Text(cobro.name)
-                            Text(
-                                text = cobro.valueDisplay + " · Por sincronizar",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = AvoqadoTheme.spacing.sm),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(cobro.name)
+                                Text(
+                                    text = cobro.valueDisplay + " · Por sincronizar",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            TextButton(onClick = { onQuitarPorSincronizar(cobro.id) }, enabled = enCurso == null) {
+                                Text(if (enCurso == cobro.id) "Quitando…" else "Quitar",
+                                    color = if (enCurso == null) MaterialTheme.colorScheme.error else Color.Unspecified)
+                            }
                         }
                     }
                     Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))

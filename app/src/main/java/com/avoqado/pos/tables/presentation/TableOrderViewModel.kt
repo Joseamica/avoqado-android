@@ -3209,6 +3209,30 @@ class TableOrderViewModel @Inject constructor(
         }
     }
 
+    /**
+     * hz:28d26371:D2: quita uno que sigue «Por sincronizar», si no ha salido de aquí ([SyncOutbox.quitarCargoSinMandar]). El permiso se mira
+     * en el aparato porque el SERVIDOR nunca se entera.
+     */
+    fun quitarCobroPorSincronizar(serviceChargeId: String) {
+        val session = tableSession.current() ?: return
+        val vId = venueId ?: return
+        if (!com.avoqado.pos.core.domain.RoleManager(secureStorage).canApplyServiceCharge) {
+            showBlockedReason("No tienes permiso para quitar cobros por servicio.")
+            return
+        }
+        unSoloEnvio(serviceChargeId) {
+            mutarCuenta(vId, session) { mutar { runCatching {
+                val suyas = syncOutbox.filasSinResolverDeLaOrden(vId, session.idsDeLaOrden)
+                    .filter { it.tipo == SyncIntentTypes.APPLY_SERVICE_CHARGE && it.cobro?.id == serviceChargeId }
+                check(tableSession.current()?.isProvisional == true && suyas.isNotEmpty() &&
+                    suyas.all { syncOutbox.quitarCargoSinMandar(vId, it.id) }) { "Se está sincronizando: quítalo cuando vuelva la conexión." }
+            } } }.fold(
+                onSuccess = { showMessage("Cobro por servicio quitado") },
+                onFailure = { e -> showBlockedReason(e.message ?: "No se pudo quitar el cobro") },
+            )
+        }
+    }
+
     // MARK: - Recompensas (lealtad)
 
     private val _lectura = MutableStateFlow<com.avoqado.pos.tables.data.LealtadLeida?>(null)
