@@ -32,7 +32,7 @@ class ConnectivityInterceptor(
         // D12 · RendirseRapido: alguien contestó, con el código que sea (un 5xx también).
         connectivityMonitor.anotarRespuesta()
         if (isServerDown(response)) {
-            connectivityMonitor.reportServerError()
+            if (!connectivityMonitor.aplazarLaCaida()) connectivityMonitor.reportServerError()
         } else if (response.isSuccessful) {
             connectivityMonitor.reportServerSuccess()
         }

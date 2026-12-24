@@ -156,6 +156,16 @@ class ConnectivityMonitor @Inject constructor(
         })
     }
 
+    /** Hasta cuándo un 5xx no apaga la bandera (ver [aplazarLaCaida]), en el reloj de [ahoraMs]. */
+    private var firmeHastaMs = Long.MIN_VALUE
+
+    /** Seam de pruebas: el reloj de [firmeHastaMs]. */
+    @androidx.annotation.VisibleForTesting
+    internal var ahoraMs: () -> Long = { System.nanoTime() / 1_000_000 }
+
+    // `@Synchronized` (aquí, en [aplazarLaCaida] y en [prender]): la bandera y su reloj cambian juntos. Sueltos, un 5xx y un 200 a la vez
+    // podían dejarla apagada sin el ping que la vuelve a prender.
+    @Synchronized
     fun reportServerError() {
         if (_isServerReachable.value) {
             _isServerReachable.value = false
@@ -164,14 +174,41 @@ class ConnectivityMonitor @Inject constructor(
         }
     }
 
+    /**
+     * hz:2ff61ccf:D4: llegó un 5xx y el SERVIDOR acaba de contestar bien otra cosa: falla A MEDIAS. Apagar la bandera aquí hacía un ciclo:
+     * el siguiente 200 la prendía, todas las pantallas y colas volvían a pedir lo suyo, y entre eso venía otro 5xx (medido: 70 peticiones en
+     * unos 7 s). Ahora aguanta [RETRY_INTERVAL_MS] desde que volvió. Al cumplirse se apaga y se le pregunta a la salud: la cola que recibió
+     * ese 5xx espera el «volvió» para reenviar, así que la vuelta se aplaza, no se pierde. Sólo para respuestas: si nadie contesta,
+     * [reportServerError] la apaga al instante.
+     * @return `false` si no hay nada que aplazar: se apaga ya.
+     */
+    @Synchronized
+    fun aplazarLaCaida(): Boolean {
+        val ahora = ahoraMs()
+        if (!_isServerReachable.value || ahora >= firmeHastaMs) return false
+        val faltaMs = firmeHastaMs - ahora
+        if (retryJob?.isActive != true) retryJob = scope.launch {
+            delay(faltaMs)
+            reportServerError()
+            scope.launch { elServidorContesta() }
+        }
+        return true
+    }
+
     fun reportServerSuccess() {
         anotarRespuesta()
         _sinRespuesta.value = false
-        if (!_isServerReachable.value) {
-            _isServerReachable.value = true
-            Log.d("📡", "Server marked reachable")
-            stopRetryTimer()
-        }
+        prender(firme = true)
+    }
+
+    /** [firme] = la prendió una petición o la salud. El ping no: contesta aunque la base del SERVIDOR esté caída. */
+    @Synchronized
+    private fun prender(firme: Boolean) {
+        if (_isServerReachable.value) return
+        firmeHastaMs = if (firme) ahoraMs() + RETRY_INTERVAL_MS else Long.MIN_VALUE
+        _isServerReachable.value = true
+        Log.d("📡", "Server marked reachable")
+        stopRetryTimer()
     }
 
     private fun startRetryTimer() {
@@ -313,7 +350,7 @@ class ConnectivityMonitor @Inject constructor(
             // Matches iOS: any 200–499 means the server (or its proxy) is answering.
             // 5xx and ngrok edge errors (tunnel offline) are still treated as down.
             if (code in 200..499 && ngrokError == null) {
-                reportServerSuccess()
+                prender(firme = false)
             } else {
                 Log.d("📡", "Ping got $code (ngrok=$ngrokError) — server still down")
             }
