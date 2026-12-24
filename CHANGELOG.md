@@ -6,6 +6,22 @@
 - **«Crear cliente» en una venta ya cobrada ya no se cierra a medio guardar (ANDROID y WINDOWS, hz:94a235df:D11).** En el detalle, el reembolso y
   el cambio, arrastrar la hoja hacia abajo o tocar fuera la cerraba: el cliente se creaba y no quedaba en la venta. Mientras guarda ya no se cierra;
   al terminar se cierra como siempre, y si falla se ve el motivo. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Mesas: «Regresar el saldo y cancelar» ya funciona en una cuenta recién abierta (ANDROID y WINDOWS, hz:14c40593:D14).** Si la cuenta se abrió
+  sin internet y subió con la pantalla abierta, cancelarla con un pago de tarjeta de regalo fallaba hasta salir de la mesa y volver a entrar: se
+  pedía con el número provisional del aparato. No se perdía dinero. Ahora usa el de la cuenta ya subida. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
+- **Mesas: sin internet, «Pagar» ya dice que esa cuenta tiene un pago por subir (ANDROID y WINDOWS, hz:14c40593:D14).** Si se cobraba en efectivo
+  sin conexión y la mesa seguía abierta por otra cuenta, al volver a entrar «Pagar» decía «No se pudo confirmar el saldo de esta cuenta con el
+  servidor»: no cobraba dos veces, pero la caja no sabía que ya se había pagado. Ahora dice «Esperando que suba el pago anterior», como con
+  internet, y se quita solo al subir; si ese pago quedó por revisar, lo dice. Sólo cambia el texto. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Mesas: una cortesía ya no se adelanta a un efectivo que falta por subir (ANDROID y WINDOWS, hz:14c40593:D14).** Si la cuenta traía un pago en
+  efectivo guardado en el aparato, «Cortesía en la cuenta» de quien tiene el permiso llegaba antes que ese pago y se aceptaba, aunque una cuenta
+  con un pago no las admite; sin internet quedaba guardada y se rechazaba al subir. Ahora no sale ni se guarda: dice «No se pudo dar la cortesía» y
+  la cuenta explica «Esperando que suba el pago anterior», aviso que se quita solo. Igual con todo lo que una cuenta con un pago no admite: poner o
+  quitar un cobro por servicio o un descuento (del catálogo o a mano), canjear puntos, la cortesía o la cancelación de un solo producto, y cambiar los
+  comensales (pueden poner o quitar un cobro por servicio). Enviar productos, el nombre, las notas, mover y asignar
+  siguen igual. En Más › Cuentas, «Cancelar producto» también espera. Sin un pago por subir nada cambia, tampoco sin internet. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
 - **Mesas: si el internet vuelve con el cobro abierto, primero sube la última ronda y luego se cobra (ANDROID y WINDOWS, hz:14c40593:D11).** La
   caja le preguntaba al servidor cuánto falta antes de mandarle la ronda guardada, y cobraba la cuenta sin ella. Ahora espera hasta 5 segundos; si
   no sube, dice «Esta mesa tiene cambios sin sincronizar: cóbrala cuando se sincronicen.» con «Reintentar», y si el servidor no la aceptó, manda con
