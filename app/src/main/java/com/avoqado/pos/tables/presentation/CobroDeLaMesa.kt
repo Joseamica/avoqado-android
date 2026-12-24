@@ -122,8 +122,12 @@ internal fun siguientePasoTrasCobrar(completion: PaymentCompletion?): PasoTrasCo
 
 private fun PaymentCompletion.quedoEnCola() = parteEnCola != null || colaDelCobro != null
 
-/** ¿El cobro que termina es de otra cuenta que la [activa] en la pantalla? */
-internal fun PaymentCompletion.esDeOtraCuenta(activa: String?): Boolean = saldoConfirmado != null && orderId != activa
+/**
+ * ¿El cobro que termina es de otra cuenta que la [activa] en la pantalla? Sin ninguna activa y ya sin saldo, no: la cola confirmó el pago
+ * completo y dio la mesa por terminada antes que esta pantalla (hz:14c40593:D11).
+ */
+internal fun PaymentCompletion.esDeOtraCuenta(activa: String?): Boolean =
+    saldoConfirmado != null && orderId != activa && !(activa == null && remainingBalanceCents <= 0)
 
 /** Mantener la liberación del cobro completo legado, incluida su cola. */
 internal fun PaymentCompletion.liquidaLaMesa(): Boolean = remainingBalanceCents <= 0 &&
