@@ -508,4 +508,49 @@ class CalendarViewModelTest {
         advanceUntilIdle()
         assertFalse(conCitas.state.value.faltanSoloClases)
     }
+
+    /** hz:d4b40380:D10: tras el PIN del gerente cada tic vuelve a dar 403. Lo leído se queda, y dice desde cuándo no se pone al día. */
+    @Test
+    fun `lo ya leido que deja de ponerse al dia dice desde cuando, y al ponerse al dia se quita`() = runTest(dispatcher) {
+        contestan(Result.success(listOf(citaDeHoy())))
+        val vm = calendario()
+        advanceUntilIdle()
+        assertNull("recién leído", vm.state.value.sinActualizarDesde)
+        val leido = vm.state.value.leidoDesde
+        assertTrue(leido != null)
+
+        contestan(Result.failure(sinPermiso(conPin = true)), Result.failure(IllegalStateException("HTTP 403")))
+        repeat(2) { vm.refresh(showLoading = false, background = true); advanceUntilIdle() }
+        assertEquals("la hora de la última lectura buena, no la del último intento", leido, vm.state.value.sinActualizarDesde)
+        assertNull(vm.state.value.sinLeer)
+
+        vm.setDate(vm.state.value.today.plusDays(20))
+        advanceUntilIdle()
+        assertNull("ese día nunca se leyó: ahí va el letrero completo", vm.state.value.sinActualizarDesde)
+        assertEquals(FalloDelCalendario.SIN_PERMISO_CON_PIN, vm.state.value.sinLeer)
+
+        contestan(Result.success(emptyList()))
+        vm.refresh()
+        advanceUntilIdle()
+        assertNull(vm.state.value.sinActualizarDesde)
+    }
+
+    @Test
+    fun `la hora es la de la lista mas atrasada, y con las clases apagadas solo cuentan las citas`() {
+        val nueve = java.time.ZonedDateTime.of(2026, 12, 24, 9, 2, 0, 0, ZoneId.of("America/Mexico_City"))
+        val hoy = nueve.toLocalDate()
+        val dias = DiasDelCalendario(hoy, hoy)
+        val fallanLasClases = CalendarUiState(
+            selectedDate = hoy,
+            citasDe = LecturaDelCalendario(dias, nueve.plusHours(2)),
+            clasesDe = LecturaDelCalendario(dias, nueve),
+            falloDeClases = FalloDelCalendario.SERVIDOR,
+        )
+        assertEquals(nueve, fallanLasClases.sinActualizarDesde)
+        assertNull(fallanLasClases.copy(showClassSessions = false).sinActualizarDesde)
+        assertNull("esas clases nunca llegaron: ya lo dice su propio aviso", fallanLasClases.copy(clasesDe = null).sinActualizarDesde)
+
+        assertEquals("Sin actualizar desde las 09:02", textoSinActualizar(nueve, hoy))
+        assertEquals("Sin actualizar desde el 24 de dic, 09:02", textoSinActualizar(nueve, hoy.plusDays(1)))
+    }
 }

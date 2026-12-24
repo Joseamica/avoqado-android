@@ -157,7 +157,9 @@ fun CalendarTabHost(
                 // D6 · A: sin red es un estado normal, no un error: gris, y sin «acciones pendientes» (ya no hay cola).
                 Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
                     Text(
-                        text = "Sin conexión",
+                        text = "Sin conexión" + state.leidoDesde?.let {
+                            " · " + textoSinActualizar(it, VenueTimeZone.now(venueZone.id).toLocalDate()).replaceFirstChar(Char::lowercase)
+                        }.orEmpty(),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(8.dp),
@@ -171,7 +173,20 @@ fun CalendarTabHost(
                 pendingReschedule = Triple(r, s, e)
             }
             if (state.faltanSoloClases) {
-                FaltanLasClases(cargando = state.isLoading, onReintentar = { viewModel.refresh() })
+                AvisoSobreElCalendario(
+                    texto = "No se pudieron cargar las clases.",
+                    boton = "Reintentar",
+                    cargando = state.isLoading,
+                    onReintentar = { viewModel.refresh() },
+                )
+            }
+            state.sinActualizarDesde?.takeIf { isOnline }?.let {
+                AvisoSobreElCalendario(
+                    texto = textoSinActualizar(it, VenueTimeZone.now(venueZone.id).toLocalDate()),
+                    boton = "Actualizar",
+                    cargando = state.isLoading,
+                    onReintentar = { viewModel.refresh() },
+                )
             }
             when (state.view) {
                 CalendarView.DAY -> CalendarDayView(

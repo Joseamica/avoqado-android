@@ -7,6 +7,7 @@ import com.avoqado.pos.reservations.data.model.ReservationStatus
 import com.avoqado.pos.reservations.data.model.ClassSession
 import com.avoqado.pos.core.util.VenueTimeZone
 import java.time.LocalDate
+import java.time.ZonedDateTime
 
 enum class CalendarView { DAY, WEEK }
 
@@ -14,6 +15,9 @@ enum class CalendarView { DAY, WEEK }
 data class DiasDelCalendario(val desde: LocalDate, val hasta: LocalDate) {
     operator fun contains(otros: DiasDelCalendario) = !otros.desde.isBefore(desde) && !otros.hasta.isAfter(hasta)
 }
+
+/** De qué días es una lista y a qué hora llegó (en la zona del negocio). */
+data class LecturaDelCalendario(val dias: DiasDelCalendario, val hora: ZonedDateTime)
 
 /** hz:d4b40380:D7: por qué no se pudo leer. Antes el motivo se guardaba y nadie lo pintaba: se veía como un día sin citas. */
 enum class FalloDelCalendario {
@@ -43,12 +47,17 @@ data class CalendarUiState(
     val visibleStatuses: Set<ReservationStatus> = setOf(ReservationStatus.PENDING, ReservationStatus.CONFIRMED, ReservationStatus.CHECKED_IN),
     val showCancelled: Boolean = false,
     val showClassSessions: Boolean = true,
-    /** Cómo falló la última carga; `null` = salió bien. Lo que enseña la pantalla es [sinLeer] o [faltanSoloClases]. */
-    val fallo: FalloDelCalendario? = null,
-    /** De qué días son [reservations] y [classSessions]: una puede llegar sin la otra, y una recarga que falla no las toca. */
-    val citasDe: DiasDelCalendario? = null,
-    val clasesDe: DiasDelCalendario? = null,
+    /** Cómo falló la última carga de cada lista; `null` = salió bien. */
+    val falloDeCitas: FalloDelCalendario? = null,
+    val falloDeClases: FalloDelCalendario? = null,
+    /** De cuándo son [reservations] y [classSessions]: una puede llegar sin la otra, y una recarga que falla no las toca. */
+    val citasDe: LecturaDelCalendario? = null,
+    val clasesDe: LecturaDelCalendario? = null,
 ) {
+    /** El de lo que se ve: con las clases apagadas, su fallo no cuenta. Lo enseña [sinLeer], [faltanSoloClases] o [sinActualizarDesde]. */
+    val fallo: FalloDelCalendario?
+        get() = falloDeCitas ?: falloDeClases.takeIf { showClassSessions }
+
     val diasEnPantalla: DiasDelCalendario
         get() = when (view) {
             CalendarView.DAY -> DiasDelCalendario(selectedDate, selectedDate)
@@ -59,10 +68,10 @@ data class CalendarUiState(
         }
 
     private val faltanCitas: Boolean
-        get() = citasDe?.contains(diasEnPantalla) != true
+        get() = citasDe?.dias?.contains(diasEnPantalla) != true
 
     private val faltanClases: Boolean
-        get() = showClassSessions && clasesDe?.contains(diasEnPantalla) != true
+        get() = showClassSessions && clasesDe?.dias?.contains(diasEnPantalla) != true
 
     /**
      * Por qué no se sabe qué hay en los días que se ven; va en lugar de la cuadrícula. Con esos días ya leídos es `null` aunque falle
@@ -74,6 +83,17 @@ data class CalendarUiState(
     /** Las citas sí llegaron y hay alguna que enseñar: el aviso de las clases va arriba, no en lugar de la cuadrícula. */
     val faltanSoloClases: Boolean
         get() = fallo != null && sinLeer == null && faltanClases
+
+    /** Desde qué hora es lo que se ve (la de la lista más atrasada); `null` si falta algo por leer. */
+    val leidoDesde: ZonedDateTime?
+        get() = if (faltanCitas || faltanClases) null else listOfNotNull(citasDe, clasesDe.takeIf { showClassSessions }).minOf { it.hora }
+
+    /**
+     * hz:d4b40380:D10: lo que se ve ya se leyó, pero la última recarga falló: puede faltarle una cita nueva. El PIN del gerente vale una
+     * lectura, así que a quien lo usó se le queda puesto.
+     */
+    val sinActualizarDesde: ZonedDateTime?
+        get() = leidoDesde.takeIf { fallo != null }
 
     val visibleReservations: List<Reservation>
         get() = reservations.filter {

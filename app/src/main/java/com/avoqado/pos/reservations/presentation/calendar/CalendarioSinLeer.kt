@@ -19,6 +19,10 @@ import com.avoqado.pos.core.data.network.FalloDeLectura
 import com.avoqado.pos.designsystem.components.AvisoDeLecturaFallida
 import com.avoqado.pos.designsystem.components.TextosDeLecturaFallida
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import java.time.LocalDate
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 /** hz:d4b40380:D7: va en lugar de la cuadrícula cuando no se sabe qué hay en esos días. El botón es la misma recarga de «Actualizar». */
 @Composable
@@ -48,19 +52,25 @@ internal fun textosDelCalendarioSinLeer(fallo: FalloDelCalendario): TextosDeLect
         TextosDeLecturaFallida("No se pudo cargar el calendario", "Toca «Reintentar» en un momento.")
 }
 
-/** Las citas sí se ven y las clases no llegaron: una línea arriba, sin tapar las citas. */
+/** hz:d4b40380:D10: [hora] en la zona del negocio, como [hoy]. PURA. */
+internal fun textoSinActualizar(hora: ZonedDateTime, hoy: LocalDate): String {
+    val formato = if (hora.toLocalDate() == hoy) "'las' HH:mm" else "'el' d 'de' MMM, HH:mm"
+    return "Sin actualizar desde ${hora.format(DateTimeFormatter.ofPattern(formato, Locale("es")))}"
+}
+
+/** Las citas sí se ven, pero les falta algo (sus clases, o ponerse al día): una línea arriba, sin taparlas. */
 @Composable
-internal fun FaltanLasClases(cargando: Boolean, onReintentar: () -> Unit) {
+internal fun AvisoSobreElCalendario(texto: String, boton: String, cargando: Boolean, onReintentar: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = AvoqadoTheme.spacing.lg),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = "No se pudieron cargar las clases.",
+            text = texto,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.weight(1f),
         )
-        TextButton(onClick = onReintentar, enabled = !cargando) { Text("Reintentar") }
+        TextButton(onClick = onReintentar, enabled = !cargando) { Text(boton) }
     }
 }
