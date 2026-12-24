@@ -871,6 +871,7 @@ class TablesViewModel @Inject constructor(
         bloqueoDeSaldo(vId, setOf(order.id))?.let { _actionState.value = TableActionState.Error(it); return }
         viewModelScope.launch {
             _actionState.value = TableActionState.Working
+            motivoParaNoRegalar(vId, order.id)?.let { _actionState.value = TableActionState.Error("No se pudo dar de cortesía. $it"); return@launch }
             mutarCuenta(vId, setOf(order.id)) { repository.compItem(vId, order.id, itemId, reason) }.fold(
                 onSuccess = {
                     repository.refresh(vId)
@@ -1057,11 +1058,17 @@ class TablesViewModel @Inject constructor(
     /** H59: lo mismo que pone en gris «Cancelar cuenta» dentro de la cuenta (H57). */
     private suspend fun motivoParaNoCancelar(vId: String, orderId: String): String? = motivoParaNoCancelar(loSuyoEnLasColas(vId, orderId))
 
-    /** Lo que las dos colas guardan de la cuenta, como lo lee ella por dentro. Si una no se puede leer, no frena: decide el SERVIDOR. */
-    private suspend fun loSuyoEnLasColas(vId: String, orderId: String): EnLasColas? = try {
-        EnLasColas(syncOutbox.filasSinResolverDeLaOrden(vId, repository.llavesEnLaCola(vId, orderId)),
-            efectivoDeLaCuentaEnColaDeCobros(efectivoEnColaDeCobros, draftStore, tableSession, vId, orderId, discoParaFusionar)
-                ?: com.avoqado.pos.payment.data.EfectivoDelPedido.NINGUNO)
+    private suspend fun motivoParaNoRegalar(vId: String, orderId: String): String? =
+        motivoParaNoRegalar(loSuyoEnLasColas(vId, orderId, sinLeerLosCobros = null))
+
+    /**
+     * Lo que las dos colas guardan de la cuenta, como lo lee ella por dentro. Si una no se puede leer, no frena: decide el SERVIDOR. Con
+     * [sinLeerLosCobros] null (D14, la cortesía), una cola de COBROS ilegible contesta null, igual que la otra.
+     */
+    private suspend fun loSuyoEnLasColas(vId: String, orderId: String, sinLeerLosCobros: com.avoqado.pos.payment.data.EfectivoDelPedido? =
+        com.avoqado.pos.payment.data.EfectivoDelPedido.NINGUNO): EnLasColas? = try {
+        (efectivoDeLaCuentaEnColaDeCobros(efectivoEnColaDeCobros, draftStore, tableSession, vId, orderId, discoParaFusionar) ?: sinLeerLosCobros)
+            ?.let { EnLasColas(syncOutbox.filasSinResolverDeLaOrden(vId, repository.llavesEnLaCola(vId, orderId)), it) }
     } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
 
     /** Anula la cuenta de CADA mesa seleccionada (ocupadas) con una razón: la de la foto del diálogo, nunca otra (r7). */
@@ -1122,64 +1129,76 @@ class TablesViewModel @Inject constructor(
     }
 
     /** Asigna las cuentas de las mesas seleccionadas a otro mesero. D24: [alEncolar] cuenta las que quedaron en la cola sin red; `ok` sólo las que el SERVIDOR ya hizo. */
-    fun bulkAsignar(tables: List<DiningTable>, staffId: String, alEncolar: (Int) -> Unit = {},
+    fun bulkAsignar(seleccion: List<DiningTable>, staffId: String, alEncolar: (Int) -> Unit = {},
         /** hz:a3cf9914:D28: como en [bulkAnular]. */
-        alNoConfirmar: (Throwable) -> Unit = {}, onDone: (Int, Int) -> Unit) {
+        alNoConfirmar: (Throwable) -> Unit = {}, onDone: (Int, Int, String?) -> Unit) =
+        loteSobreSuCuenta(seleccion, "No se pudo asignar", alEncolar, alNoConfirmar, onDone) { vId, orderId ->
+            mutarCuenta(vId, setOf(orderId), revisarSaldo = false) { repository.assignOrder(vId, orderId, staffId) }
+        }
+
+    /**
+     * Cortesía de la cuenta COMPLETA de cada mesa seleccionada. hz:95925cb6:D2: [alEncolar] como en [bulkAsignar]. D14: la que tiene efectivo
+     * por subir no se regala y cuenta como fallida; las demás siguen.
+     */
+    fun bulkCortesia(seleccion: List<DiningTable>, reason: String, alEncolar: (Int) -> Unit = {},
+        /** hz:a3cf9914:D28: como en [bulkAnular]. */
+        alNoConfirmar: (Throwable) -> Unit = {}, onDone: (Int, Int, String?) -> Unit) =
+        loteSobreSuCuenta(seleccion, "No se pudo dar de cortesía", alEncolar, alNoConfirmar, onDone,
+            frena = { vId, orderId -> bloqueoDeSaldo(vId, setOf(orderId)) ?: motivoParaNoRegalar(vId, orderId) }) { vId, orderId ->
+            mutarCuenta(vId, setOf(orderId)) { repository.compWholeOrder(vId, orderId, reason) }
+        }
+
+    /**
+     * H74: «Cortesía» y «Asignar», una por una y como [bulkAnular]: sobre la cuenta que decía la ventana ([seleccion] es su foto), nunca la que
+     * haya quedado primero. [frena] = por qué ésta no se manda. [onDone] trae el motivo de la primera que falló; [siFalla], si nadie lo dice.
+     */
+    private fun loteSobreSuCuenta(seleccion: List<DiningTable>, siFalla: String, alEncolar: (Int) -> Unit, alNoConfirmar: (Throwable) -> Unit,
+        onDone: (Int, Int, String?) -> Unit, frena: suspend (String, String) -> String? = { _, _ -> null },
+        mandar: suspend (String, String) -> Result<com.avoqado.pos.tables.data.Aplicado>) {
         val vId = venueId ?: return
         correrLote { paso ->
             var ok = 0
             var fail = 0
             var enCola = 0
+            var primerMotivo: String? = null
             var sinConfirmar: Throwable? = null
-            tables.forEachIndexed { i, table ->
-                paso(i + 1, tables.size)
+            seleccion.forEachIndexed { i, foto ->
+                paso(i + 1, seleccion.size)
+                val table = conIdVigente(vId, foto)
                 val order = table.primaryCheck ?: return@forEachIndexed
-                mutarCuenta(vId, setOf(order.id), revisarSaldo = false) { repository.assignOrder(vId, order.id, staffId) }.fold(
+                if (!sigueEnSuLugar(foto, order.id, foto.primaryCheck?.id)) {
+                    if (primerMotivo == null) primerMotivo = CUENTA_CAMBIO_DE_LUGAR; fail++; return@forEachIndexed
+                }
+                frena(vId, order.id)?.let {
+                    if (primerMotivo == null) primerMotivo = "${etiquetaDeCuenta(table.etiqueta, cuentasDeLaMesa(table), setOf(order.id))}: $it"
+                    fail++; return@forEachIndexed
+                }
+                mandar(vId, order.id).fold(
                     onSuccess = { aplicado -> if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) ok++ else enCola++ },
-                    onFailure = { e -> if (e.sinConfirmarTrasAutorizar()) { if (sinConfirmar == null) sinConfirmar = e } else fail++ },
+                    onFailure = { e ->
+                        if (e.sinConfirmarTrasAutorizar()) { if (sinConfirmar == null) sinConfirmar = e; return@fold }
+                        fail++
+                        if (primerMotivo == null) primerMotivo = com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, siFalla)
+                    },
                 )
             }
             refrescarTrasLote(vId, enCola)
             alEncolar(enCola)
             sinConfirmar?.let(alNoConfirmar)
-            onDone(ok, fail)
+            onDone(ok, fail, primerMotivo)
         }
     }
 
-    /** Cortesía de la cuenta COMPLETA de cada mesa seleccionada. hz:95925cb6:D2: [alEncolar] como en [bulkAsignar]. */
-    fun bulkCortesia(tables: List<DiningTable>, reason: String, alEncolar: (Int) -> Unit = {},
-        /** hz:a3cf9914:D28: como en [bulkAnular]. */
-        alNoConfirmar: (Throwable) -> Unit = {}, onDone: (Int, Int) -> Unit) {
-        val vId = venueId ?: return
-        correrLote { paso ->
-            var ok = 0
-            var fail = 0
-            var enCola = 0
-            var sinConfirmar: Throwable? = null
-            tables.forEachIndexed { i, table ->
-                paso(i + 1, tables.size)
-                val order = table.primaryCheck ?: return@forEachIndexed
-                bloqueoDeSaldo(vId, setOf(order.id))?.let { fail++; return@forEachIndexed }
-                mutarCuenta(vId, setOf(order.id)) { repository.compWholeOrder(vId, order.id, reason) }.fold(
-                    onSuccess = { aplicado -> if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) ok++ else enCola++ },
-                    onFailure = { e -> if (e.sinConfirmarTrasAutorizar()) { if (sinConfirmar == null) sinConfirmar = e } else fail++ },
-                )
-            }
-            refrescarTrasLote(vId, enCola)
-            alEncolar(enCola)
-            sinConfirmar?.let(alNoConfirmar)
-            onDone(ok, fail)
-        }
-    }
-
-    /** Mueve la cuenta de UNA mesa seleccionada a una mesa libre. */
-    fun bulkMover(source: DiningTable, targetTableId: String,
+    /** Mueve la cuenta de UNA mesa seleccionada a una mesa libre: la de la foto de la ventana, nunca otra (H74). */
+    fun bulkMover(foto: DiningTable, targetTableId: String,
         /** hz:a3cf9914:D28: se mandó con el PIN y perdió la respuesta; se entrega antes de su `onDone(false, …)`. */
         alNoConfirmar: (Throwable) -> Unit = {}, onDone: (Boolean, String) -> Unit) {
         val vId = venueId ?: return
-        val order = source.primaryCheck ?: return
+        val elegida = foto.primaryCheck ?: return
         val sessionEpoch = tableSession.contextoActual()
-        correrLote { paso ->
+        correrLote {
+            val order = conIdVigente(vId, foto).primaryCheck ?: return@correrLote
+            if (!sigueEnSuLugar(foto, order.id, elegida.id)) { onDone(false, CUENTA_CAMBIO_DE_LUGAR); return@correrLote }
             mutarCuenta(vId, setOf(order.id), revisarSaldo = false) { repository.moveOrder(vId, order.id, targetTableId) }.fold(
                 onSuccess = { aplicado ->
                     tableSession.finalizar(vId, setOf(order.id), sessionEpoch)

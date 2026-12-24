@@ -320,7 +320,7 @@ class FichasDeBarraTest {
         val subject = vm()
         try {
             subject.bulkAnular(listOf(f.soloLaCuenta(ana)), "Error de entrada") { _, _, _ -> }
-            subject.bulkAsignar(listOf(f.soloLaCuenta(ana)), "staff-2") { _, _ -> }
+            subject.bulkAsignar(listOf(f.soloLaCuenta(ana)), "staff-2") { _, _, _ -> }
             advanceUntilIdle()
             subject.bulkUnir(mesa.copy(openOrders = listOf(OpenCheckSummary("o-mesa", "ORD-9"))), listOf(f.soloLaCuenta(ana))) { _, _, _ -> }
             advanceUntilIdle()

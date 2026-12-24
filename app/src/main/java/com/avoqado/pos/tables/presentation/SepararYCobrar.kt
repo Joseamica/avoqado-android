@@ -103,6 +103,17 @@ internal fun motivoParaNoCancelar(colas: EnLasColas?): String? = CUENTA_CON_PAGO
 internal fun motivoParaNoRecibirOtra(colas: EnLasColas?): String? = MESA_COBRO_SIN_SINCRONIZAR.takeIf { colas?.efectivoPorSubir == true }
 
 /**
+ * hz:14c40593:D14: por qué desde el plano no se regala la cuenta ni un producto suyo; null = se manda. Lo mismo que frena la cortesía dentro de
+ * la cuenta: con efectivo sin subir el SERVIDOR todavía no lo conoce y regalaría lo ya cobrado. [colas] null = no se pudo leer: tampoco sale. PURA.
+ */
+internal fun motivoParaNoRegalar(colas: EnLasColas?): String? = when {
+    colas == null -> MESA_COBROS_SIN_LEER
+    colas.efectivoPorSubir -> MESA_COBRO_SIN_SINCRONIZAR
+    colas.yaCobrada -> MESA_COBRO_POR_REVISAR
+    else -> null
+}
+
+/**
  * La pantalla guarda una copia de la sesión: cuando el ViewModel la cambia de cuenta se lo dice con esto y, con [cobrar], le pide abrir su
  * cobro. Vive en el ViewModel: si se gira el aparato a media separación, lo recoge la pantalla nueva.
  */

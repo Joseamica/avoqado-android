@@ -3,6 +3,10 @@
 ## [Unreleased]
 
 ### Fixed
+- **Cortesía, Mover y Asignar desde el plano cambian la cuenta que decía la ventana, o ninguna (ANDROID y WINDOWS, hz:14c40593:D4 y D14).** Con dos
+  cuentas en la mesa, si otro aparato cobraba la primera con la ventana abierta, al confirmar se regalaba o se movía la otra. Ahora no se toca
+  nada y dice «Esa cuenta cambió de lugar; vuelve a elegirla.». Además, una cuenta con efectivo por subir ya no se regala desde el plano, ni
+  completa ni por producto: dice «Esperando que suba el pago anterior». iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Una cuenta ya cobrada en efectivo que todavía no sube ya no acepta que le junten otra (ANDROID y WINDOWS, hz:14c40593:D4).** Al fusionarla o
   unirla desde el plano, «Ya pagada» volvía a «Pagar» y al regresar la red quedaba una operación por revisar. Ahora dice «Esperando que suba el
   pago anterior» y no cambia nada; en la cuenta, «Fusionar cuentas» sale en gris con ese motivo. El dinero siempre estuvo bien. iOS: ficha en

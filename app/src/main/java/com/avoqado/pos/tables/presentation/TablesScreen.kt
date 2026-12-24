@@ -219,7 +219,7 @@ fun TablesScreen(
     var showAbrirCuenta by remember { mutableStateOf(false) }
     // Codex r5 #4: «+ Abrir cuenta» sólo con el permiso de abrir mesa (`tables:update`); sin él, no se ofrece.
     val abrirCuenta: (() -> Unit)? = if (viewModel.puedeAbrirCuenta) ({ viewModel.selectTable(null); showAbrirCuenta = true }) else null
-    // Codex r5 (antes de unir): lo que el diálogo de Unir o Anular muestra y confirma se guarda al abrirlo; un acuse que cambia el id de
+    // Codex r5 (antes de unir): lo que el diálogo de una acción (H74: las cinco) muestra y confirma se guarda al abrirlo; un acuse que cambia el id de
     // una cuenta mientras tanto ya no la saca del diálogo (el ViewModel actúa con su id de ahora).
     // r7: TODO lo seleccionado (mesas del plano y fichas) con la cuenta que se eligió; el ViewModel revisa, justo antes de cada petición, que
     // esa cuenta siga viva donde estaba (nunca toma «la que esté ahora en la mesa»).
@@ -418,10 +418,10 @@ fun TablesScreen(
                     selectedCount = selectedOccupied.size,
                     enabled = loteEnCurso == null,
                     onUnir = { seleccionDelDialogo = selectedOccupied; showBulkUnir = true },
-                    onMover = { showBulkMover = true },
-                    onAsignar = { showBulkAsignar = true },
+                    onMover = { seleccionDelDialogo = selectedOccupied; showBulkMover = true },
+                    onAsignar = { seleccionDelDialogo = selectedOccupied; showBulkAsignar = true },
                     onAnular = { seleccionDelDialogo = selectedOccupied; showBulkAnular = true },
-                    onCortesia = { showBulkCortesia = true },
+                    onCortesia = { seleccionDelDialogo = selectedOccupied; showBulkCortesia = true },
                 )
             }
         }
@@ -513,15 +513,15 @@ fun TablesScreen(
 
     if (showBulkCortesia) {
         CortesiaDialog(
-            productName = "lo de ${selectedOccupied.joinToString(", ") { it.etiqueta }}",
-            avisos = avisosDeUnaSolaCuenta(selectedOccupied, "se da de cortesía"),
+            productName = "lo de ${seleccionDelDialogo.joinToString(", ") { it.etiqueta }}",
+            avisos = avisosDeUnaSolaCuenta(seleccionDelDialogo, "se da de cortesía"),
             onDismiss = { showBulkCortesia = false },
             onConfirm = { reason ->
                 showBulkCortesia = false
                 var enCola = 0
                 var sinConfirmar: Throwable? = null
-                viewModel.bulkCortesia(selectedOccupied, reason, alEncolar = { enCola = it }, alNoConfirmar = { sinConfirmar = it }) { ok, fail ->
-                    viewModel.avisoDeLote(textoDeCortesiaLote(ok, enCola, fail), fail, enCola, sinConfirmar)
+                viewModel.bulkCortesia(seleccionDelDialogo, reason, alEncolar = { enCola = it }, alNoConfirmar = { sinConfirmar = it }) { ok, fail, motivo ->
+                    viewModel.avisoDeLote(textoDeCortesiaLote(ok, enCola, fail), fail, enCola, sinConfirmar, motivo)
                 }
                 exitSelection()
             },
@@ -543,11 +543,11 @@ fun TablesScreen(
                 showBulkAsignar = false
                 var enCola = 0
                 var sinConfirmar: Throwable? = null
-                val mesas = selectedOccupied // como se eligieron: abajo se vacía la selección
-                viewModel.bulkAsignar(mesas, staff.id, alEncolar = { enCola = it }, alNoConfirmar = { sinConfirmar = it }) { ok, fail ->
+                val mesas = seleccionDelDialogo
+                viewModel.bulkAsignar(mesas, staff.id, alEncolar = { enCola = it }, alNoConfirmar = { sinConfirmar = it }) { ok, fail, motivo ->
                     val msg = textoDeAsignarLote(staff.fullName, ok, enCola, fail, mesas)
                     // D24: lo encolado (sin red) es aviso neutral, no «asignadas»; un rechazo, fallo.
-                    viewModel.avisoDeLote(msg, fail, enCola, sinConfirmar)
+                    viewModel.avisoDeLote(msg, fail, enCola, sinConfirmar, motivo)
                 }
                 exitSelection()
             },
@@ -556,7 +556,7 @@ fun TablesScreen(
     }
 
     if (showBulkMover) {
-        val source = selectedOccupied.firstOrNull()
+        val source = seleccionDelDialogo.firstOrNull()
         // Mover nunca ofrece fichas de barra (para eso está Unir).
         val freeTables = destinosDeMover(tables).sortedWith(FloorLayoutBuilder.ordenNatural()) // develop: orden natural (M2 antes que M10)
         if (source != null) {
