@@ -6,6 +6,10 @@
 - **Ventas: el detalle de una venta enseña su descuento y su cargo por servicio (ANDROID y WINDOWS, hz:14c40593:D15).** Decía «Subtotal» y
   «Total» con lo cobrado, y los productos no sumaban. Ahora salen «Subtotal», cada descuento con su nombre, «Cargo por servicio», «IVA agregado» y
   «Propina», como en el ticket. Una parte de una cuenta, una devolución o un desglose que no sume el «Total» se ven como antes. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
+- **«Crear cliente» en una venta ya cobrada ya no se cierra a medio guardar (ANDROID y WINDOWS, hz:94a235df:D11).** En el detalle, el reembolso y
+  el cambio, arrastrar la hoja hacia abajo o tocar fuera la cerraba: el cliente se creaba y no quedaba en la venta. Mientras guarda ya no se cierra;
+  al terminar se cierra como siempre, y si falla se ve el motivo. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Mesas: «Regresar el saldo y cancelar» ya funciona en una cuenta recién abierta (ANDROID y WINDOWS, hz:14c40593:D14).** Si la cuenta se abrió
   sin internet y subió con la pantalla abierta, cancelarla con un pago de tarjeta de regalo fallaba hasta salir de la mesa y volver a entrar: se
   pedía con el número provisional del aparato. No se perdía dinero. Ahora usa el de la cuenta ya subida. iOS: ficha en
