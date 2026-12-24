@@ -3,6 +3,10 @@
 ## [Unreleased]
 
 ### Fixed
+- **Ventas: el detalle de una venta enseña su descuento y su cargo por servicio (ANDROID y WINDOWS, hz:14c40593:D15).** Decía «Subtotal» y
+  «Total» con lo cobrado, y los productos no sumaban. Ahora salen «Subtotal», cada descuento con su nombre, «Cargo por servicio», «IVA agregado» y
+  «Propina», como en el ticket. Una parte de una cuenta, una devolución o un desglose que no sume el «Total» se ven como antes. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
 - **Mesas: si el internet vuelve con el cobro abierto, primero sube la última ronda y luego se cobra (ANDROID y WINDOWS, hz:14c40593:D11).** La
   caja le preguntaba al servidor cuánto falta antes de mandarle la ronda guardada, y cobraba la cuenta sin ella. Ahora espera hasta 5 segundos; si
   no sube, dice «Esta mesa tiene cambios sin sincronizar: cóbrala cuando se sincronicen.» con «Reintentar», y si el servidor no la aceptó, manda con

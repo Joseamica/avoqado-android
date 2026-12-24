@@ -873,7 +873,7 @@ private fun ItemsSection(transaction: Transaction) {
                     if (isItemComped) {
                         Column(horizontalAlignment = Alignment.End) {
                             Text(
-                                text = item.formattedTotal,
+                                text = transaction.precioEnElDetalle(item),
                                 fontSize = metrics.smallSize,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textDecoration = TextDecoration.LineThrough,
@@ -887,7 +887,7 @@ private fun ItemsSection(transaction: Transaction) {
                         }
                     } else {
                         Text(
-                            text = item.formattedTotal,
+                            text = transaction.precioEnElDetalle(item),
                             fontSize = metrics.bodySize,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
@@ -916,11 +916,9 @@ private fun TotalSection(transaction: Transaction) {
         Spacer(modifier = Modifier.height(20.dp))
         ThinDivider()
 
-        TotalRow(label = "Subtotal", value = transaction.formattedAmount)
-        ThinDivider()
-
-        if (transaction.tipAmount > 0) {
-            TotalRow(label = "Propina", value = transaction.formattedTip)
+        // hz:14c40593:D15: con descuento o cargo por servicio, los renglones del ticket; si no suman el Total, lo cobrado y la propina.
+        transaction.renglonesDelTotal().forEach { (label, value) ->
+            TotalRow(label = label, value = value)
             ThinDivider()
         }
 

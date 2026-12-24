@@ -42,6 +42,7 @@ import com.avoqado.pos.transactions.data.model.AmountOperator
 import com.avoqado.pos.transactions.data.model.ResultadoDeReimpresion
 import com.avoqado.pos.transactions.data.model.PaymentMethodDisplay
 import com.avoqado.pos.transactions.data.model.Transaction
+import com.avoqado.pos.transactions.data.model.TransactionItem
 import com.avoqado.pos.transactions.data.model.TransactionActiveFilter
 import com.avoqado.pos.transactions.data.model.TransactionFilters
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -61,6 +62,8 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import javax.inject.Inject
 import com.avoqado.pos.core.util.aCentavos
+import com.avoqado.pos.core.util.formatMoney
+import com.avoqado.pos.core.util.formatMoneyFromCents
 import com.avoqado.pos.transactions.presentation.exchange.ExchangeEntry
 import com.avoqado.pos.transactions.presentation.exchange.TextosCambio
 import com.avoqado.pos.core.domain.ActionVisibility
@@ -1253,6 +1256,44 @@ internal fun Transaction.toReceiptData(
         cashRoundingCents = if (esDevolucion) 0 else cents(cashRoundingAmount),
     )
 }
+
+// MARK: - Transaction → lo que enseña el detalle de la venta
+
+/**
+ * hz:14c40593:D15: las cifras del papel ([toReceiptData]), sólo cuando este cobro es la venta entera y suman el «Total» de la
+ * pantalla. Null = no se desglosa: una parte, una devolución, un SERVIDOR viejo o un recibo cuyo cobro se corrigió después.
+ */
+private fun Transaction.papelDelDetalle(): ReceiptData? {
+    if (ticketTotals?.desglosado != true || ticketTotals.parcial == true) return null
+    return toReceiptData(venueName = "").takeIf {
+        !it.isRefund &&
+            it.total == kotlin.math.round(totalAmount * 100).toInt() &&
+            it.total == it.subtotal - (it.discountAmount ?: 0) + (it.serviceChargeAmount ?: 0) + it.taxAmount + (it.tipAmount ?: 0)
+    }
+}
+
+/** Los renglones arriba de «Total», en el orden y con las palabras del ticket. */
+internal fun Transaction.renglonesDelTotal(): List<Pair<String, String>> {
+    val papel = papelDelDetalle()
+        ?: return listOfNotNull("Subtotal" to formattedAmount, ("Propina" to formattedTip).takeIf { tipAmount > 0 })
+    val rebaja = papel.discountAmount ?: 0
+    // Con nombre sólo si los nombres suman exacto el descuento, como el papel; si no, un solo «Descuento».
+    val conNombre = papel.discounts?.takeIf { d ->
+        d.all { it.name.isNotBlank() && it.cents > 0 } && d.sumOf { it.cents } == rebaja.toLong()
+    }
+    val descuentos = conNombre?.map { it.name to it.cents.toInt() } ?: listOf("Descuento" to rebaja)
+    return buildList {
+        add("Subtotal" to formatMoneyFromCents(papel.subtotal))
+        if (rebaja > 0) descuentos.forEach { (nombre, cents) -> add(nombre to "−" + formatMoneyFromCents(cents)) }
+        papel.serviceChargeAmount?.let { add("Cargo por servicio" to formatMoneyFromCents(it)) }
+        if (papel.taxAmount > 0) add("IVA agregado" to formatMoneyFromCents(papel.taxAmount))
+        papel.tipAmount?.let { add("Propina" to formatMoneyFromCents(it)) }
+    }
+}
+
+/** El precio de un producto en el detalle. Si el subtotal suma la cortesía de Mesas, el producto regalado se ve como en el ticket. */
+internal fun Transaction.precioEnElDetalle(item: TransactionItem): String =
+    if (cortesiaDelTicket != null && papelDelDetalle() != null) formatMoney(item.totalEnElTicket ?: item.amount) else item.formattedTotal
 
 private const val CUSTOMER_ASSIGNMENT_OFFLINE = "Necesitas conexión para asignar un cliente a esta venta"
 private const val CUSTOMER_ASSIGNMENT_PENDING = "No se pudo confirmar la asignación. Revisa la conexión y reintenta."
