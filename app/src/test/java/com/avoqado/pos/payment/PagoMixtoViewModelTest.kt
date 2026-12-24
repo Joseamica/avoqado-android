@@ -4703,6 +4703,49 @@ class PagoMixtoViewModelTest {
         assertEquals(15_840, vm.estadoDeLaCuenta.value?.faltaCents)
     }
 
+    // Visto en la D3 (24-dic): al confirmar la cola el efectivo de la cuenta completa, `TableSyncCoordinator` da la mesa por terminada, y el
+    // cobro se quedaba para siempre en «Cobro guardado sin conexión», sin ticket ni cambio, con el dinero ya en el SERVIDOR.
+    @Test fun `D11 el efectivo que la cola confirma enseña el cobro aunque la mesa ya se haya dado por terminada`() =
+        cobraPorLaColaYTerminaLaMesa(alEncolar = false)
+
+    // Lo mismo si la cola confirma antes de que el cobro alcance a ponerse a esperarla.
+    @Test fun `D11 el efectivo que la cola confirma de inmediato enseña el cobro`() = cobraPorLaColaYTerminaLaMesa(alEncolar = true)
+
+    private fun cobraPorLaColaYTerminaLaMesa(alEncolar: Boolean) = runTest {
+        val enCola = MutableStateFlow<String?>("PENDING")
+        fun confirma() {
+            publicarSaldoTrasCobro(30_000, 0, listOf(abono("p-cola", 30_000)))
+            sesion.finalizar("venue-1", setOf("orden-1"))
+            enCola.value = "ACKED"
+        }
+        every { colaDeMesas.observarEstado(any()) } returns enCola
+        coEvery { colaDeMesas.pagoDelServidor(any()) } returns "p-cola"
+        coEvery {
+            colaDeMesas.enqueue(any(), any(), any(), id = any(), cashTenderedCents = any(), changeCents = any(), splitType = any(), restanteEsperadoCents = any())
+        } coAnswers {
+            if (alEncolar) confirma()
+            "intento-1"
+        }
+        val vm = cobroAbiertoSinRed(local = 30_000, delServidor = 30_000)
+        conectado.value = true
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals("montaje", PaymentFlowState.SelectingPaymentMethod(30_000), vm.state.value)
+
+        vm.prepararPagoDeMesa(30_000, FormaPreparadaDeMesa.Efectivo(50_000))
+        vm.registrarPreparadosDeMesa(vm.preparacionDeMesa.value)
+        runCurrent()
+        if (!alEncolar) {
+            assertEquals("montaje: ${vm.state.value}", PaymentFlowState.LeyendoLaCuenta.Paso.EN_COLA, vm.lectura()?.paso)
+            confirma()
+            runCurrent()
+        }
+
+        val cobro = vm.state.value as? PaymentFlowState.Success
+        assertEquals("fue ${vm.state.value}", 30_000, cobro?.totalAmount)
+        assertEquals("ya subió", false, cobro?.isQueued)
+    }
+
     // hz:14c40593:D11: la última ronda ($100) todavía no sube y el SERVIDOR sólo conoce $200: la mesa se cobraba sin ella.
     @Test fun `D11 al volver la red, el cobro abierto espera a que suba la última ronda antes de leer la cuenta`() = runTest {
         var porSubir = 1
