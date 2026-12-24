@@ -307,7 +307,7 @@ class CalendarViewModelTest {
         val vm = calendario()
         advanceUntilIdle()
 
-        contestan(Result.failure(sinPermiso(conPin = true)))
+        contestan(Result.failure(sinPermiso(conPin = true)), Result.failure(IllegalStateException("HTTP 403")))
         vm.refresh(showLoading = false, background = true)
         advanceUntilIdle()
 
