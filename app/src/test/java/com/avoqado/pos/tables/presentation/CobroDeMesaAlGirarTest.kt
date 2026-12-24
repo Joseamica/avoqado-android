@@ -245,7 +245,7 @@ class CobroDeMesaAlGirarTest {
     @Test
     fun `«Regresar el saldo y cancelar» usa la cuenta de AHORA, no la de cuando se abrió la pantalla`() {
         val codigo = sinComentarios(leerFuente(PANTALLA)).replace(Regex("""\s+"""), " ")
-        for (llamada in listOf("DialogoDeRegresoDeSaldo(cuentaAlDia.orderId, ", "viewModel.regresoDeSaldoConfirmado(cuentaAlDia.orderId)"))
+        for (llamada in listOf("DialogoDeRegresoDeSaldo(active.alDia(activa).orderId, ", "viewModel.regresoDeSaldoConfirmado(active.alDia(activa).orderId)"))
             assertEquals(llamada, 1, Regex.fromLiteral(llamada).findAll(codigo).count())
         assertFalse("la foto conserva el id local de una cuenta que ya subió: que nada lo mande",
             Regex("""\(active\.orderId\b""").containsMatchIn(codigo))
