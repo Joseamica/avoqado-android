@@ -1318,7 +1318,7 @@ private fun CortesiaSubView(
             )
 
             Text(
-                text = "Aplicar cortesia",
+                text = "Aplicar cortesía",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
             )
@@ -1356,7 +1356,7 @@ private fun CortesiaSubView(
             OutlinedTextField(
                 value = cortesiaReason,
                 onValueChange = { cortesiaReason = it },
-                label = { Text("Razón de cortesia (opcional)") },
+                label = { Text("Razón de cortesía (opcional)") },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
             )
@@ -1365,7 +1365,7 @@ private fun CortesiaSubView(
 
             // Apply button (green)
             PrimaryButton(
-                text = "Aplicar cortesia",
+                text = "Aplicar cortesía",
                 onClick = { showConfirmation = true },
                 modifier = Modifier.fillMaxWidth(),
             )
