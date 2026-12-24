@@ -400,14 +400,14 @@ fun PaymentMethodSelectionScreen(
                 }
             }
         }
-        LaunchedEffect(hayHojaMixta, ultimoPago) {
+        LaunchedEffect(hayHojaMixta, ultimoPago, cambioPorEntregar) { // «Listo» se lleva el foco y desaparece: el teclado de la PC sigue aquí
             if (!hayHojaMixta) runCatching { foco.requestFocus() }
         }
         Box(
             Modifier.fillMaxSize()
                 .focusRequester(foco)
                 .onPreviewKeyEvent { e ->
-                    enWindows && !hayHojaMixta && ultimoPago == null &&
+                    enWindows && !hayHojaMixta && ultimoPago == null && !cambioPorEntregar &&
                         e.type == KeyEventType.KeyDown && !e.isCtrlPressed && !e.isAltPressed &&
                         !e.isMetaPressed && !e.isShiftPressed &&
                         if (e.key == Key.C) limpiarMonto()
