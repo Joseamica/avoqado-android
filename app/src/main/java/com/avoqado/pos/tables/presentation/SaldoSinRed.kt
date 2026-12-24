@@ -99,7 +99,8 @@ internal const val MESA_CON_PAGOS_PREPARADOS =
 
 internal sealed interface SaldoSinRed {
     /** [hayCobro]: hay al menos un `PAY_CASH` de la orden en la cola (también un cierre de $0). */
-    data class Conocido(val rondasCents: Int, val cobradoCents: Int, val hayCobro: Boolean) : SaldoSinRed {
+    /** [cargosCents] (hz:28d26371:D2): de [rondasCents], lo que ponen los cobros por servicio que esperan en la cola. */
+    data class Conocido(val rondasCents: Int, val cobradoCents: Int, val hayCobro: Boolean, val cargosCents: Int = 0) : SaldoSinRed {
         val porPagarCents: Int get() = Math.subtractExact(rondasCents, cobradoCents).coerceAtLeast(0)
     }
     data class EnGris(val motivo: String) : SaldoSinRed
@@ -114,11 +115,15 @@ internal sealed interface SaldoSinRed {
  * fila que dice cuánto vale pone la base: la separación que creó la cuenta ([ids] trae su llave), lo que se llevó; una que salió de ella,
  * lo que quedó; esa misma ya deshecha, las dos juntas; su apertura, $0. Sólo se le suman las rondas de después (las de antes ya van
  * dentro) y sólo si nada de la cuenta se descuenta aparte. Y lo que se enseña ([aLaVistaCents]) tiene que sumar lo que se va a cobrar.
+ *
+ * hz:28d26371:D2 · Un cobro por servicio puesto a mano se suma con la cuenta del SERVIDOR ([ServiceChargeOption.importeSobre]): sobre todas
+ * las rondas, también las de después, y cada cobro redondeado aparte; el mismo dos veces lo pone una. Junto a una separación, o detrás de un
+ * abono (el SERVIDOR lo rechaza), sigue en gris.
  */
 internal fun saldoDeMesaProvisional(rondas: Map<String, List<CartItem>>, filas: List<FilaDeLaOrden>, ids: Set<String> = emptySet(),
     aLaVistaCents: Int? = null): SaldoSinRed {
     val enCamino = setOf(SyncIntentEntity.STATUS_PENDING, SyncIntentEntity.STATUS_HELD)
-    val tipos = setOf(SyncIntentTypes.OPEN_TABLE, SyncIntentTypes.ADD_ITEMS, SyncIntentTypes.PAY_CASH)
+    val tipos = setOf(SyncIntentTypes.OPEN_TABLE, SyncIntentTypes.ADD_ITEMS, SyncIntentTypes.PAY_CASH, SyncIntentTypes.APPLY_SERVICE_CHARGE)
     filas.filter { it.estado == SyncIntentEntity.STATUS_REJECTED }.takeIf { it.isNotEmpty() }?.let { rechazadas ->
         return SaldoSinRed.EnGris(motivoDeRechazo(rechazadas.any { it.tipo == SyncIntentTypes.PAY_CASH }))
     }
@@ -146,13 +151,19 @@ internal fun saldoDeMesaProvisional(rondas: Map<String, List<CartItem>>, filas: 
     // El SERVIDOR le aplica a la ronda el descuento y el servicio de la cuenta: aquí no se calculan.
     if (porSumar.isNotEmpty() && separacion?.sinAjustes == false) return SaldoSinRed.EnGris(CAMBIOS_SIN_SINCRONIZAR)
     val cobros = filas.filter { it.tipo == SyncIntentTypes.PAY_CASH }
+    val cargos = filas.filter { it.tipo == SyncIntentTypes.APPLY_SERVICE_CHARGE }
+    if (cargos.any { cargo -> cargo.cobro == null || ultima != null || cobros.any { it.seq < cargo.seq } }) return SaldoSinRed.EnGris(CAMBIOS_SIN_SINCRONIZAR)
     return try {
-        val vale = porSumar.fold(base) { total, id -> Math.addExact(total, valorRondaSinRedComprobado(rondas.getValue(id))) }
+        val productos = porSumar.fold(base) { total, id -> Math.addExact(total, valorRondaSinRedComprobado(rondas.getValue(id))) }
+        val cargosCents = cargos.sortedBy { it.seq }.mapNotNull { it.cobro }.distinctBy { it.id }
+            .fold(0) { total, cobro -> Math.addExact(total, cobro.importeSobre(productos).also { require(it >= 0) }) }
+        val vale = Math.addExact(productos, cargosCents)
         if (ultima != null && aLaVistaCents != vale) SaldoSinRed.EnGris(CAMBIOS_SIN_SINCRONIZAR)
         else SaldoSinRed.Conocido(
             rondasCents = vale,
             cobradoCents = cobros.fold(0) { total, fila -> Math.addExact(total, requireNotNull(fila.importeCents).also { require(it >= 0) }) },
             hayCobro = cobros.isNotEmpty(),
+            cargosCents = cargosCents,
         )
     } catch (_: ArithmeticException) { SaldoSinRed.EnGris(SALDO_NO_RECUPERADO) }
       catch (_: IllegalArgumentException) { SaldoSinRed.EnGris(SALDO_NO_RECUPERADO) }

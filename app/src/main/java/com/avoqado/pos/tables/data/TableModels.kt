@@ -921,12 +921,16 @@ data class ServiceChargeOption(
      * Permisos 4e-5 (hz:1c2e2347:D7): los centavos que pondría este cobro en [cuenta], con la cuenta del SERVIDOR (`serviceCharges.ts`:
      * `baseDeCargos` e `importeDeCargo`). En `BigDecimal`: con `Double`, el 10 % de 100 − 89.95 da 100 y el SERVIDOR cobra 101.
      */
-    fun importeSobre(cuenta: OrderDetail): Int {
-        fun centavos(pesos: Double) = BigDecimal.valueOf(pesos).movePointRight(2).setScale(0, RoundingMode.HALF_UP)
-        if (type != "PERCENTAGE") return centavos(value).toInt()
-        val base = (centavos(cuenta.subtotal) - centavos(cuenta.discountAmount)).max(BigDecimal.ZERO)
-        return (base * BigDecimal.valueOf(value)).movePointLeft(2).setScale(0, RoundingMode.HALF_UP).toInt()
-    }
+    fun importeSobre(cuenta: OrderDetail): Int =
+        importeSobre((enCentavos(cuenta.subtotal) - enCentavos(cuenta.discountAmount)).max(BigDecimal.ZERO)).toInt()
+
+    /** Lo mismo sobre [baseCents] ya sumados (hz:28d26371:D2, una mesa abierta sin internet). Truena si no cabe. */
+    fun importeSobre(baseCents: Int): Int = importeSobre(BigDecimal.valueOf(baseCents.toLong())).intValueExact()
+
+    private fun importeSobre(base: BigDecimal): BigDecimal = if (type != "PERCENTAGE") enCentavos(value)
+        else (base * BigDecimal.valueOf(value)).movePointLeft(2).setScale(0, RoundingMode.HALF_UP)
+
+    private fun enCentavos(pesos: Double) = BigDecimal.valueOf(pesos).movePointRight(2).setScale(0, RoundingMode.HALF_UP)
 }
 
 @Serializable

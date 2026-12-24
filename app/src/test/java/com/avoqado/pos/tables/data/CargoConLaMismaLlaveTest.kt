@@ -67,6 +67,15 @@ class CargoConLaMismaLlaveTest {
         assertEquals("sc-1", payload["serviceChargeId"]!!.jsonPrimitive.content)
     }
 
+    @Test fun `D2 la fila lleva lo que valia el cobro al tocarlo, aunque sea lo de fabrica`() = runTest {
+        val m = mundo()
+        coEvery { m.api.applyServiceCharge(venue, "orden-1", any()) } throws java.net.ConnectException("sin red")
+        m.repo.applyServiceCharge(venue, "orden-1", "sc-1", ServiceChargeOption("sc-1", "Servicio", "PERCENTAGE", 12.5)).getOrThrow()
+        m.repo.applyServiceCharge(venue, "orden-1", "sc-2", ServiceChargeOption("sc-2", "Descorche", value = 0.0)).getOrThrow()
+        assertEquals(listOf("""{"id":"sc-1","name":"Servicio","type":"PERCENTAGE","value":12.5}""", """{"id":"sc-2","name":"Descorche","type":"FIXED_AMOUNT","value":0.0}"""),
+            m.encolados.map { it.second["cobro"].toString() })
+    }
+
     @Test fun `el SERVIDOR contesta 503 «desenlace pendiente» - se encola con la misma llave`() = runTest {
         val m = mundo()
         val cuerpo = slot<ApplyServiceChargeRequest>()

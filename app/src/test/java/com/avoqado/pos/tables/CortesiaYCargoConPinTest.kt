@@ -131,7 +131,7 @@ private class CuentaDelMesero {
             alLeer()
             OrderDetailResponse(order = if (secondArg<String>() == CUENTA) cuenta else OrderDetail(id = secondArg(), total = 80.0, version = 1))
         }
-        coEvery { getServiceCharges(VENUE) } answers { ServiceChargesResponse(data = catalogo) }
+        coEvery { getServiceCharges(VENUE, any()) } answers { ServiceChargesResponse(data = catalogo) }
         // El plano no es de esta prueba. Se queda esperando: con cualquier respuesta, o con su copia en disco ilegible ([disco]), el repositorio
         // sigue en un hilo de fondo, que volvía con la prueba ya terminada y tumbaba a la que siguiera.
         coEvery { getTables(any()) } coAnswers { planos++; awaitCancellation() }

@@ -220,7 +220,8 @@ internal fun renglonesDeLaMesaParaVer(cuenta: List<OrderDetailItem>, enCola: Lis
 
 /**
  * hz:b0c28cec:D14: lo que imprime el ticket de una cuenta abierta SIN red en esta caja ([provisional]): sus rondas en cola, que son la
- * cuenta entera (el SERVIDOR todavía no la conoce y ninguna otra caja pudo cambiarla), sólo si suman al centavo lo que se cobra. Una
+ * cuenta entera (el SERVIDOR todavía no la conoce y ninguna otra caja pudo cambiarla), sólo si suman al centavo lo que se cobra sin sus
+ * cobros por servicio, que salen en su propio renglón (hz:28d26371:D2). Una
  * cuenta del SERVIDOR queda vacía: su ticket sigue en «Cuenta Mesa N» sin red (D4 de mesas40). Van los `CartItem` y no los renglones
  * de pantalla para que el ticket agrupe combos y modificadores como en cualquier venta. PURA.
  */
@@ -289,6 +290,7 @@ fun TableOrderScreen(
     var showCombos by remember { mutableStateOf(false) }
     var selectedCombo by remember { mutableStateOf<com.avoqado.pos.pos.data.model.Promotion?>(null) }
     LaunchedEffect(session?.orderId) { viewModel.refreshServiceCourses(); promotionsViewModel.refresh() }
+    LaunchedEffect(Unit) { viewModel.loadServiceCharges(enFondo = true) }
     // Extras de cada pieza de un combo: sólo con un SERVIDOR que los entiende (si no, null = se vende como hoy).
     val gruposDeLaPieza: (com.avoqado.pos.pos.data.model.PromotionOption) -> List<com.avoqado.pos.pos.data.model.ProductModifierGroup>? = { opcion ->
         com.avoqado.pos.pos.presentation.promotions.gruposDeLaPieza(opcion, catalogViewModel.products.value, promotionCatalog.componentModifiers)
@@ -1376,7 +1378,8 @@ fun TableOrderScreen(
                 ),
                 renglonesParaVer = renglonesDeLaMesaParaVer(check?.takeIf { it.id in idsDeLaCuenta }?.items.orEmpty(),
                     queuedLines.map { it.item }, subtotal),
-                renglonesDelPapel = renglonesDelPapelSinRed(session?.isProvisional == true, queuedLines.map { it.item }, subtotal),
+                renglonesDelPapel = renglonesDelPapelSinRed(session?.isProvisional == true, queuedLines.map { it.item },
+                    subtotal - (session?.serviceChargeCents ?: 0)),
                 descuentosDelPapel = check?.let { com.avoqado.pos.printing.data.model.descuentosDelTicket(it) }.orEmpty(),
                 orderDiscount = if (desglosable) {
                     com.avoqado.pos.pos.data.model.Discount(
@@ -1549,11 +1552,14 @@ fun TableOrderScreen(
     if (showServiceCharges) {
         val cargoEnCurso by viewModel.botonEnCurso.collectAsState()
         val cargosQuitados by viewModel.botonesQuitados.collectAsState()
+        val cobrosLeidos by viewModel.cobrosLeidos.collectAsState()
         ServiceChargesDialog(
             enCurso = cargoEnCurso?.removeSuffix(":${active.alDia(activa).orderId}"), // el de otra cuenta que se relee no es «Aplicando…» aquí
             quitados = cargosQuitados,
             options = serviceChargeOptions,
             applied = check?.serviceCharges ?: emptyList(),
+            porSincronizar = viewModel.cobrosPorSincronizar,
+            leidos = cobrosLeidos,
             onDismiss = { showServiceCharges = false },
             onApply = { id -> viewModel.applyServiceCharge(id); panelTab = PanelTab.CUENTA },
             onRemove = { id -> viewModel.removeServiceCharge(id) },
@@ -1989,7 +1995,8 @@ internal fun TableCheckPanel(
             }
             // Cobros por servicio: SUMAN (ingreso gravable), por eso van con "+"
             // y sin el verde de descuento.
-            check?.takeIf { it.serviceChargeAmount > 0 }?.let { c ->
+            // hz:28d26371:D2: los de una mesa sin red, que no tiene cheque, los dice su saldo.
+            (check?.let { kotlin.math.round(it.serviceChargeAmount * 100).toInt() } ?: saldo.cargosCents).takeIf { it > 0 }?.let { cargosCents ->
                 Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xs))
                 Row(modifier = Modifier.fillMaxWidth().padding(horizontal = AvoqadoTheme.spacing.xs)) {
                     Text(
@@ -1999,7 +2006,7 @@ internal fun TableCheckPanel(
                         modifier = Modifier.weight(1f),
                     )
                     Text(
-                        text = "+" + centsDisplay(kotlin.math.round(c.serviceChargeAmount * 100).toInt()),
+                        text = "+" + centsDisplay(cargosCents),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -3973,6 +3980,8 @@ private fun MenusDialog(
 private fun ServiceChargesDialog(
     options: List<com.avoqado.pos.tables.data.ServiceChargeOption>,
     applied: List<com.avoqado.pos.tables.data.AppliedServiceCharge>,
+    porSincronizar: List<com.avoqado.pos.tables.data.ServiceChargeOption>,
+    leidos: Boolean?,
     enCurso: String?,
     quitados: Set<String>,
     onDismiss: () -> Unit,
@@ -3986,8 +3995,11 @@ private fun ServiceChargesDialog(
             PrimaryButton(text = "Listo", onClick = onDismiss, fullWidth = true)
         },
     ) {
+            val appliedIds = applied.mapNotNull { it.serviceChargeId }.toSet()
+            // Al subir, la cuenta ya lo trae aplicado y la cola todavía puede nombrarlo un instante.
+            val esperando = porSincronizar.filter { it.id !in appliedIds }
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                if (applied.isNotEmpty()) {
+                if (applied.isNotEmpty() || esperando.isNotEmpty()) {
                     Text("Aplicados", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     applied.forEach { a ->
                         Row(
@@ -4019,15 +4031,24 @@ private fun ServiceChargesDialog(
                             }
                         }
                     }
+                    esperando.forEach { cobro ->
+                        Column(modifier = Modifier.fillMaxWidth().padding(vertical = AvoqadoTheme.spacing.sm)) {
+                            Text(cobro.name)
+                            Text(
+                                text = cobro.valueDisplay + " · Por sincronizar",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                     Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
                 }
 
-                val appliedIds = applied.mapNotNull { it.serviceChargeId }.toSet()
-                val disponibles = options.filter { it.id !in appliedIds }
+                val disponibles = options.filter { op -> op.id !in appliedIds && esperando.none { it.id == op.id } }
                 Text("Disponibles", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (disponibles.isEmpty()) {
                     Text(
-                        "No hay más cobros configurados para esta sucursal.",
+                        textoSinCobrosPorServicio(hayLista = options.isNotEmpty(), leidos),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -4052,6 +4073,13 @@ private fun ServiceChargesDialog(
                 }
             }
     }
+}
+
+/** hz:28d26371:D2: «No hay más» sólo si se sabe: sin red y sin lista guardada mandaba al MESERO a configurar lo que ya existe. PURA. */
+internal fun textoSinCobrosPorServicio(hayLista: Boolean, leidos: Boolean?): String = when {
+    hayLista || leidos == true -> "No hay más cobros configurados para esta sucursal."
+    leidos == null -> "Cargando…"
+    else -> "No se pudieron cargar los cobros por servicio. Vuelve a abrir esta ventana cuando haya conexión."
 }
 
 private fun money(v: Double): String = "$" + String.format(java.util.Locale.US, "%.2f", v)
@@ -4396,7 +4424,8 @@ internal fun textoSubtotalDeMesa(check:OrderDetail?):String {
     if(check==null || check.importePorConfirmar) return "Por confirmar"
     val cents=check.let {
         val sub=kotlin.math.round(it.subtotal*100).toInt()
-        if(sub>0) sub else kotlin.math.round(it.total*100).toInt()
+        // Sin sus cobros por servicio: con sólo un descorche decía «Subtotal (0) $50.00» (hz:28d26371:D2).
+        if(sub>0) sub else kotlin.math.round((it.total-it.serviceChargeAmount)*100).toInt()
     }
     return centsDisplay(cents)
 }

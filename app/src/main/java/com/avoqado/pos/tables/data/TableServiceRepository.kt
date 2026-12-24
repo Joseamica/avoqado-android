@@ -1072,8 +1072,8 @@ class TableServiceRepository @Inject constructor(
     }.onFailure { Log.e(TAG, "❌ getMenus failed: ${it.message}") }
 
     /** Catálogo de cobros por servicio del venue. Cache-first al fallar red. */
-    suspend fun getServiceCharges(venueId: String): Result<List<ServiceChargeOption>> = runCatching {
-        val charges = apiService.getServiceCharges(venueId).data
+    suspend fun getServiceCharges(venueId: String, enFondo: Boolean = false): Result<List<ServiceChargeOption>> = runCatching {
+        val charges = apiService.getServiceCharges(venueId, if (enFondo) "1" else null).data
         payloadCache.save(
             "service_charges",
             venueId,
@@ -1084,13 +1084,13 @@ class TableServiceRepository @Inject constructor(
         )
         charges
     }.recoverCatching { e ->
-        val cached = payloadCache.load("service_charges", venueId) ?: throw e
-        Log.w(TAG, "⚠️ getServiceCharges sin red — cache (hace ${cached.ageMinutes} min)")
-        cacheJson.decodeFromString(
-            kotlinx.serialization.builtins.ListSerializer(ServiceChargeOption.serializer()),
-            cached.json,
-        )
+        cobrosGuardados(venueId) ?: throw e
     }.onFailure { Log.e(TAG, "❌ getServiceCharges failed: ${it.message}") }
+
+    /** La última lista de cobros por servicio que bajó este aparato; null = nunca bajó, o no se puede leer. */
+    suspend fun cobrosGuardados(venueId: String): List<ServiceChargeOption>? = payloadCache.load("service_charges", venueId)?.let {
+        runCatching { cacheJson.decodeFromString(kotlinx.serialization.builtins.ListSerializer(ServiceChargeOption.serializer()), it.json) }.getOrNull()
+    }
 
     /** Aplica un cobro por servicio a la cuenta (SUMA al total). */
     /**
@@ -1098,16 +1098,27 @@ class TableServiceRepository @Inject constructor(
      * encola con ESE id. Si el POST sí entró y se perdió la respuesta, el SERVIDOR ve su recibo y el reenvío no vuelve a poner el
      * cargo, aunque la cajera ya lo haya quitado (como Square y Stripe: una llave por operación).
      * hz:95925cb6:D12: dice si el SERVIDOR ya lo puso o quedó en la cola.
+     * hz:28d26371:D2: la fila lleva también [visto], lo que valía al tocarlo. Sólo lo lee este aparato, para decir cuánto debe la mesa
+     * (`saldoDeMesaProvisional`); el SERVIDOR lee `serviceChargeId` y lo valora él. Una cuenta abierta sin red va directo a la cola.
      */
-    suspend fun applyServiceCharge(venueId: String, orderId: String, serviceChargeId: String): Result<Aplicado> {
+    suspend fun applyServiceCharge(venueId: String, orderId: String, serviceChargeId: String, visto: ServiceChargeOption? = null): Result<Aplicado> {
         val toque = java.util.UUID.randomUUID().toString()
+        val eraLocal = esIdLocal(orderId)
         return runCatching {
+            if (eraLocal) throw PorLaCola()
             detrasDeSuSeparacion(venueId, orderId)
             apiService.applyServiceCharge(venueId, orderId, ApplyServiceChargeRequest(serviceChargeId, llaveDelCanje(toque, syncOutbox.deviceId)))
             Aplicado.AHORA
         }.orQueueOffline(venueId, "APPLY_SERVICE_CHARGE", Aplicado.AL_SINCRONIZAR, id = toque) {
-            putOrderRef(orderId)
+            putOrderRef(orderId, eraLocal)
             put("serviceChargeId", kotlinx.serialization.json.JsonPrimitive(serviceChargeId))
+            visto?.let { cobro ->
+                fun texto(valor: String) = kotlinx.serialization.json.JsonPrimitive(valor)
+                put("cobro", kotlinx.serialization.json.buildJsonObject {
+                    put("id", texto(cobro.id)); put("name", texto(cobro.name)); put("type", texto(cobro.type))
+                    put("value", kotlinx.serialization.json.JsonPrimitive(cobro.value))
+                })
+            }
         }.onFailure { Log.e(TAG, "❌ applyServiceCharge failed: ${it.message}") }
     }
 

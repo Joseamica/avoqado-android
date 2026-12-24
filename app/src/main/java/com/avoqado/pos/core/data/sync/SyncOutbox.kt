@@ -11,6 +11,7 @@ import com.avoqado.pos.core.data.local.database.esMesaConSaldo
 import com.avoqado.pos.core.data.network.ApiService
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.payment.data.losQueSubenSolos
+import com.avoqado.pos.tables.data.ServiceChargeOption
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
@@ -70,6 +71,8 @@ data class FilaDeLaOrden(
     val sinAjustes: Boolean = false,
     /** En un «Deshacer» (`MERGE_ORDERS`), la llave de la cuenta que regresa. */
     val deshace: String? = null,
+    /** hz:28d26371:D2: en un `APPLY_SERVICE_CHARGE`, el cobro que el MESERO vio al tocarlo. Sin él (lo encoló otra versión) no se sabe cuánto vale. */
+    val cobro: ServiceChargeOption? = null,
 )
 
 /**
@@ -1199,8 +1202,16 @@ class SyncOutbox @Inject constructor(
         private fun esSeparacion(tipo: String, payloadJson: String): Boolean = tipo == "SPLIT_ORDER" || tipo == "MERGE_ORDERS" &&
             runCatching { (Json.parseToJsonElement(payloadJson) as JsonObject)["deshacerSeparacion"] == JsonPrimitive(true) }.getOrDefault(true)
 
+        /** Con su clase y su valor escritos: los de fábrica de [ServiceChargeOption] cobrarían $0. */
+        private fun cobroVisto(payloadJson: String): ServiceChargeOption? = runCatching {
+            val cobro = Json.parseToJsonElement(payloadJson).jsonObject.getValue("cobro").jsonObject
+            require("type" in cobro && "value" in cobro)
+            Json.decodeFromJsonElement(ServiceChargeOption.serializer(), cobro)
+        }.getOrNull()
+
         /** hz:14c40593:D4: lo que una separación, o su «Deshacer», dice de la cuenta. Lo que falta o no se entiende es null, nunca cero. */
         private fun FilaDeLaOrden.conLoSeparado(payloadJson: String): FilaDeLaOrden {
+            if (tipo == SyncIntentTypes.APPLY_SERVICE_CHARGE) return copy(cobro = cobroVisto(payloadJson))
             if (tipo != "SPLIT_ORDER" && tipo != "MERGE_ORDERS") return this
             val datos = runCatching { Json.parseToJsonElement(payloadJson) as JsonObject }.getOrNull() ?: return this
             fun texto(campo: String) = (datos[campo] as? JsonPrimitive)?.takeIf { it.isString }?.content
