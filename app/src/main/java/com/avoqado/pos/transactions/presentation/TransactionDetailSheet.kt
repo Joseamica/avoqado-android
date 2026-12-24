@@ -789,8 +789,6 @@ private fun PaymentSection(transaction: Transaction) {
 @Composable
 private fun ItemsSection(transaction: Transaction) {
     val metrics = LocalDetailMetrics.current
-    // Courtesy heuristic: $0 payment with items that had value = fully comped.
-    val isCourtesyTransaction = transaction.amount == 0.0 && transaction.items.any { it.amount > 0 }
     Column(modifier = Modifier.padding(bottom = metrics.sectionBottomSpacing)) {
         Text(
             text = "Productos",
@@ -816,7 +814,7 @@ private fun ItemsSection(transaction: Transaction) {
                 )
             }
             suyos.forEach { item ->
-                val isItemComped = isCourtesyTransaction && item.amount > 0
+                val isItemComped = transaction.esCortesia(item)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()

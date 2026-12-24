@@ -1262,10 +1262,11 @@ internal fun Transaction.toReceiptData(
 /**
  * hz:14c40593:D15: las cifras del papel ([toReceiptData]), sólo cuando este cobro es la venta entera y suman el «Total» de la
  * pantalla. Null = no se desglosa: una parte, una devolución, un SERVIDOR viejo o un recibo cuyo cobro se corrigió después.
+ * Sin la copia del papel de «Por producto»: aquí el cobro ya es la venta entera, y la copia no trae el nombre del descuento.
  */
 private fun Transaction.papelDelDetalle(): ReceiptData? {
     if (ticketTotals?.desglosado != true || ticketTotals.parcial == true) return null
-    return toReceiptData(venueName = "").takeIf {
+    return copy(lineasDelTicket = null).toReceiptData(venueName = "").takeIf {
         !it.isRefund &&
             it.total == kotlin.math.round(totalAmount * 100).toInt() &&
             it.total == it.subtotal - (it.discountAmount ?: 0) + (it.serviceChargeAmount ?: 0) + it.taxAmount + (it.tipAmount ?: 0)
@@ -1294,6 +1295,11 @@ internal fun Transaction.renglonesDelTotal(): List<Pair<String, String>> {
 /** El precio de un producto en el detalle. Si el subtotal suma la cortesía de Mesas, el producto regalado se ve como en el ticket. */
 internal fun Transaction.precioEnElDetalle(item: TransactionItem): String =
     if (cortesiaDelTicket != null && papelDelDetalle() != null) formatMoney(item.totalEnElTicket ?: item.amount) else item.formattedTotal
+
+/** ¿Se regaló? En Mostrador, la venta entera quedó en $0. En Mesas el producto se guarda en $0 y el SERVIDOR dice aparte cuánto valía. */
+internal fun Transaction.esCortesia(item: TransactionItem): Boolean =
+    (amount == 0.0 && item.amount > 0) ||
+        (cortesiaDelTicket != null && (item.totalEnElTicket ?: 0.0) > item.amount && papelDelDetalle() != null)
 
 private const val CUSTOMER_ASSIGNMENT_OFFLINE = "Necesitas conexión para asignar un cliente a esta venta"
 private const val CUSTOMER_ASSIGNMENT_PENDING = "No se pudo confirmar la asignación. Revisa la conexión y reintenta."

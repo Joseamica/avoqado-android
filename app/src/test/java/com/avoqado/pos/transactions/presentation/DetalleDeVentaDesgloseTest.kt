@@ -1,6 +1,7 @@
 package com.avoqado.pos.transactions.presentation
 
 import com.avoqado.pos.transactions.data.model.DescuentoConNombre
+import com.avoqado.pos.transactions.data.model.LineasDelTicketDto
 import com.avoqado.pos.transactions.data.model.TicketTotalsDto
 import com.avoqado.pos.transactions.data.model.Transaction
 import com.avoqado.pos.transactions.data.model.TransactionItem
@@ -76,6 +77,29 @@ class DetalleDeVentaDesgloseTest {
             v.renglonesDelTotal(),
         )
         assertEquals(listOf("$25.00", "$20.00", "$30.00"), v.items.map { v.precioEnElDetalle(it) })
+        // Con su precio y sin marca se leía como cobrado.
+        assertEquals(listOf(false, true, false), v.items.map { v.esCortesia(it) })
+        // Si no se desglosa, sale en $0.00 como antes: ahí no hay precio que tachar.
+        val sinDesglose = v.copy(ticketTotals = null)
+        assertEquals(listOf(false, false, false), sinDesglose.items.map { sinDesglose.esCortesia(it) })
+    }
+
+    /** En Mostrador la venta entera regalada se cobra en $0 y sus productos conservan su precio: la marca de siempre. */
+    @Test
+    fun `una venta de mostrador regalada completa sigue marcando sus productos`() {
+        val v = venta(0.0).copy(items = listOf(TransactionItem(productName = "Coca", unitPrice = 25.0, amount = 25.0)))
+        assertEquals(listOf(true), v.items.map { v.esCortesia(it) })
+    }
+
+    /** «Por producto» con todo marcado guarda la copia de su papel, que sólo dice «Descuento»: aquí es la venta entera y su nombre sí llegó. */
+    @Test
+    fun `un cobro por producto que pagó toda la venta dice el nombre del descuento`() {
+        val copia = LineasDelTicketDto(lineas = emptyList(), subtotalCents = 12_000, descuentoCents = 1_200)
+        val v = venta(
+            108.0,
+            totales = comprobante(subtotal = 120.0, total = 108.0, discount = 12.0, discounts = listOf(DescuentoConNombre("Promo", 12.0))),
+        ).copy(lineasDelTicket = copia)
+        assertEquals(listOf("Subtotal" to "$120.00", "Promo" to "−$12.00"), v.renglonesDelTotal())
     }
 
     @Test
