@@ -79,7 +79,7 @@ object ImpresoraMovida {
     // MARK: - Lo que se le dice al cajero
 
     fun avisoDireccionPropia(direccion: String): String =
-        "La impresora tenía la dirección $direccion, que ahora es la de esta tablet: el módem les " +
+        "La impresora tenía la dirección $direccion, que ahora es la de este aparato: el módem les " +
             "cambió las direcciones. No la encontré en la red: revisa que esté encendida y búscala en " +
             "Más → Impresoras."
 
@@ -93,7 +93,7 @@ object ImpresoraMovida {
 
     /** ¿Este texto es uno de los avisos de arriba? (para no re-traducirlo encima). */
     fun esAvisoParaCajero(texto: String): Boolean =
-        texto.contains("ticketera") || texto.contains("es la de esta tablet")
+        texto.contains("ticketera") || texto.contains("es la de este aparato")
 
     private fun aEntero(ip: String): Long? {
         val partes = ip.trim().split('.')

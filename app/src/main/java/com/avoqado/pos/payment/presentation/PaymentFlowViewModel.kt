@@ -11305,7 +11305,7 @@ class PaymentFlowViewModel @Inject constructor(
         /** D15: por qué una venta en $0 es sólo efectivo. Mismo texto que iOS (`PaymentFlowViewModel.TEXTO_VENTA_EN_CERO`). */
         const val TEXTO_VENTA_EN_CERO = "Venta en \$0: no hay nada que cobrar con tarjeta."
         /** D5 · B1: por qué la mesa cobrada por la cola de mesas es sólo efectivo (la prende B2b). */
-        const val TEXTO_MESA_SIN_RED = "Sin internet: se cobra con lo que sabe esta tablet y se sube solo. Sólo efectivo."
+        const val TEXTO_MESA_SIN_RED = "Sin internet: se cobra con lo que sabe este aparato y se sube solo. Sólo efectivo."
 
         /** Sobrevive a la muerte del proceso junto con el resto del SavedStateHandle. */
         private const val KEY_UNDETERMINED_REQUEST = "undeterminedChargeRequestId"
