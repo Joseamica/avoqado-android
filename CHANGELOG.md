@@ -9,6 +9,9 @@
   ningún cambio, la venta se queda en pantalla como antes. Y si los permisos o el plan cambian solos a media venta (al volver a la app o la
   red), la pestaña aparece o desaparece y la venta sigue en pantalla, aunque giren la tablet: antes «Cobrar» se vaciaba sin aviso. La cuenta de
   una mesa que se está cobrando, o su saldo tras un abono, ya no se copia a «Carritos guardados». iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Quien no puede entrar a «Cobrar» ya no ve «Inscribir y cobrar» en una clase (ANDROID y WINDOWS, hz:d4b40380:D4).** Recepción inscribía a la
+  persona y la app se iba a una pestaña que ese puesto no tiene. Ahora sólo le sale «Solo inscribir», con clientes y con invitados; quien sí puede
+  cobrar lo ve igual. Y «Solo inscribir» ya aparta los «Lugares» elegidos: apartaba uno. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Pantalla de cocina: «Marcar todas listas» dice a cuáles aplica (ANDROID y WINDOWS, hz:f9598584:D11).** Sólo termina las comandas que traen el
   botón «Listo»; las que avanzan por producto se quedan. Preguntaba «¿Marcar todas como listas?» aunque saliera una de cuatro. Ahora, si alguna
   se queda, dice «¿Marcar 1 comanda como lista?», cuál es y que el resto sigue en la pantalla. Si entran todas, la ventana no cambia. Sólo
