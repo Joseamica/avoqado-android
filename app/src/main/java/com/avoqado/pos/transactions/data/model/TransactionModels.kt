@@ -360,6 +360,8 @@ data class TransactionItem(
      * anteriores y cuando no puede repartir los descuentos ⇒ se usa `amount`, el bruto.
      */
     val chargedTotal: Double? = null,
+    /** Cuánto de [chargedTotal] es su parte de los cobros por servicio en % (SERVIDOR aditivo, hz:28d26371:D3). Ausente: no pagó servicio. */
+    val chargedServiceCharge: Double? = null,
     /**
      * D41 «C» (SERVIDOR aditivo, 17-nov): lo que pinta este renglón en la reimpresión cuando se suma [Transaction.cortesiaDelTicket].
      * Difiere de [amount] sólo en la cortesía que Mesas guardó en $0: ahí es su bruto, como en Mostrador. Sólo es para el papel: las

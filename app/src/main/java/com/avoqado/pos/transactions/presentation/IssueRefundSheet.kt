@@ -1357,6 +1357,14 @@ private fun ItemsBody(
                                 }
                             }
                         }
+                        val servicio = if (fullyRefunded) 0.0 else RefundAmountCalculator.serviceChargeIn(item, qty)
+                        if (servicio > 0) {
+                            Text(
+                                text = "Incluye ${formatMoney(servicio)} de servicio",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                         if (partiallyRefunded) {
                             Text(
                                 text = "${item.refundedQty} de ${item.quantity} ya se reembolsó",
