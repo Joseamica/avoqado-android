@@ -603,6 +603,37 @@ class MesaDelServidorSinRedTest {
         subject.viewModelScope.cancel()
     }
 
+    /** Con el piloto el saldo sin red sale en gris por ese mismo cobro: manda lo que dice la cola de COBROS, no «no alcanzó a ver la cuenta». */
+    @Test fun `D14 con el piloto, sin internet, Pagar dice lo mismo de ese efectivo`() = runTest {
+        for ((efectivo, texto) in listOf(EfectivoDelPedido.EN_COLA to MESA_COBRO_SIN_SINCRONIZAR, EfectivoDelPedido.POR_REVISAR to MESA_COBRO_POR_REVISAR)) {
+            conInternet = true; cobroEnOtraCola = false; efectivoGuardado = EfectivoDelPedido.NINGUNO; session.clear()
+            cuenta = OrderDetail("order-F", status = "PENDING", total = 0.0, version = 3)
+            val antes = mesaConFoto()
+            conInternet = false; cobroEnOtraCola = true; efectivoGuardado = efectivo
+            val subject = reiniciar(antes).also { leer(it) }
+            assertFalse(subject.preparePagar())
+            assertEquals(texto, subject.blockedNotice.value)
+            assertEquals(TableSession.Mode.ORDERING, session.current()!!.mode)
+            subject.viewModelScope.cancel()
+        }
+    }
+
+    @Test fun `D14 con el saldo conocido o con un cambio rechazado, la cola de cobros no manda`() = runTest {
+        val subject = mesaConFoto()
+        conInternet = false; efectivoGuardado = EfectivoDelPedido.EN_COLA
+        cola += FilaDeLaOrden("ronda-rechazada", "ADD_ITEMS", "REJECTED", null, ++seq)
+        assertFalse(subject.preparePagar())
+        val rechazo = motivoParaNoCobrarLaMesa(false, null, "order-F", chequeAlDia = false, enVuelo = false, vioCambios = false,
+            trabajo = TrabajoSinResolver(1, 1, setOf("ADD_ITEMS"), 0))
+        assertEquals(rechazo, subject.blockedNotice.value)
+
+        cola.clear()
+        cobrado(2500)
+        assertFalse(subject.preparePagar())
+        assertEquals(CUENTA_COBRADA_AQUI, subject.blockedNotice.value)
+        subject.viewModelScope.cancel()
+    }
+
     // MARK: - D62: fusionar una cuenta cuyo abono espera en la cola de COBROS
 
     private fun TestScope.fusionar(subject: TableOrderViewModel, origen: String): Pair<Boolean, String>? {

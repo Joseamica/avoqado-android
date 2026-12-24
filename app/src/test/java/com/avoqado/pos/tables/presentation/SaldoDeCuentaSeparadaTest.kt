@@ -1005,6 +1005,21 @@ class SaldoDeCuentaSeparadaTest : ConTabletaDePrueba() {
         assertEquals("la cuenta sigue a la vista", "o1", tablet.sesion.current()?.orderId)
     }
 
+    /** hz:14c40593:D14: con algo separado sin subir, el cobro que espera en la cola de cobros se dice antes que el importe por confirmar. */
+    @Test fun `separada sin internet y con un efectivo en la cola de cobros, «Pagar» dice que espera ese pago`() = runTest {
+        var efectivo = EfectivoDelPedido.NINGUNO
+        tablet.colaDeCobros = mockk<CashPaymentRepository>(relaxed = true).also {
+            coEvery { it.efectivoDelPedido(any()) } answers { if (firstArg<String>() == "o1") efectivo else EfectivoDelPedido.NINGUNO }
+            coEvery { it.cobrosDelPedido(any(), any()) } returns emptyList()
+        }
+        val pantalla = mesa4EnPantalla()
+        separada(pantalla, "i2", "i3")
+        efectivo = EfectivoDelPedido.EN_COLA
+        tablet.cobroEnOtraCola = true
+        assertFalse(abreElCobro(pantalla))
+        assertEquals("Esperando que suba el pago anterior", pantalla.blockedNotice.value)
+    }
+
     // H59: el mismo motivo desde la hoja de la mesa y en «Cancelar» varias, también con la app recién abierta.
     @Test fun `desde el plano no se cancela la que tiene efectivo por subir, y las demás sí`() = runTest {
         leidaConSuFolio({ it }, cobradaAqui = true)

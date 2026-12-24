@@ -94,6 +94,9 @@ internal const val CUENTA_CON_PAGOS_SIN_CANCELAR =
 /**
  * H57: por qué «Cancelar cuenta» sale en gris; null = lo decide el SERVIDOR. Con efectivo de la cuenta por subir, la cancelación llegaría
  * detrás de él, el SERVIDOR la rechazaría siempre y alguien tendría que revisarla. El que ya se rechazó lo dice el toque. PURA.
+ *
+ * hz:14c40593:D14: el cobro POR REVISAR pasa a propósito. Es la salida de una cuenta cuyo cobro nunca entró; si entra después, el SERVIDOR la
+ * reabre con el dinero a la vista.
  */
 internal fun motivoParaNoCancelar(colas: EnLasColas?): String? = CUENTA_CON_PAGOS_SIN_CANCELAR.takeIf { colas?.efectivoPorSubir == true }
 

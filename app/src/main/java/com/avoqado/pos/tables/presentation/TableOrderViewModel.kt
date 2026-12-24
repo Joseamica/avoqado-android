@@ -581,9 +581,22 @@ class TableOrderViewModel @Inject constructor(
             com.avoqado.pos.giftcards.domain.SolicitudesDeTarjeta.cuentaTrabada(secureStorage.giftCardRequestsJson, vId, it)
         }) com.avoqado.pos.giftcards.domain.TextosDeTarjetas.COMPROBANDO_COBRO else null
     }
+    /**
+     * [pasaConDinero] (hz:14c40593:D14): con dinero de la cuenta sin subir desde este aparato, ningún cambio se manda ni se encola: el SERVIDOR
+     * todavía no conoce ese pago y aceptaría encima de lo ya cobrado lo que con él rechaza. Sólo pasa lo que él deja con un pago, o lo que ya
+     * miró las colas con su propia guarda. Sólo mira dinero: ni estar sin internet ni una ronda por subir lo frenan.
+     */
     private suspend fun <T> mutarCuenta(vId: String, session: TableSession.Active, source: String? = null,
-        revisarSaldo: Boolean = true, pasaConCupon: Boolean = false, bloque: suspend () -> Result<T>): Result<T> {
+        revisarSaldo: Boolean = true, pasaConCupon: Boolean = false, pasaConDinero: Boolean = !revisarSaldo, bloque: suspend () -> Result<T>): Result<T> {
+        // Primero, porque lee del disco: de aquí a mandar ya no se suspende nada.
+        val dinero = if (pasaConDinero) null else avisoDeDineroSinSubir(vId, session)
         bloqueoDeSaldo(vId, session, source, revisarSaldo)?.let { return Result.failure(IllegalStateException(it)) }
+        // Esa lectura deja pasar otro toque: con «Pagar» ya abierto, su importe no se cambia debajo.
+        if (!pasaConDinero && tableSession.current()?.mode != session.mode) return Result.failure(IllegalStateException(CUENTA_SE_ACTUALIZA))
+        if (dinero != null) {
+            mostrarAvisoDeColas(vId, session, dinero) // se queda en la cuenta hasta que suba
+            return Result.failure(DineroSinSubir(dinero))
+        }
         // hz:9520ac8a:D2 (Codex r5 #1): mientras un cupón se valida, ningún cambio que BAJE la cuenta sale de esta pantalla (cortesía de
         // un renglón, separar, mover, descuentos…): todos pasan por aquí. Pasan el propio cupón y la ronda (Codex r6 #1): la ronda ya se
         // guardó en la cola antes de llegar aquí y sólo SUBE la cuenta; frenarla la mandaba por la cola como envío incierto.
@@ -639,19 +652,9 @@ class TableOrderViewModel @Inject constructor(
         return avisoDeColasDeLaMesa(vId, s, trabajo, cobrosEnColaDeCobros(s)?.first)
     }
 
-    /**
-     * hz:14c40593:D14: con dinero de la cuenta sin subir, lo que el SERVIDOR rechaza en una cuenta con un pago no se manda ni se encola:
-     * todavía no lo conoce y lo aceptaría encima de lo ya cobrado. `true` = se frenó y ya se dijo: [siNo] (quien eligió el motivo no debe creer
-     * que se hizo) y por qué, que se queda en la cuenta hasta que suba. Sólo mira dinero: ni estar sin internet ni una ronda por subir lo frenan.
-     */
-    private suspend fun frenaElDineroSinSubir(vId: String, s: TableSession.Active, siNo: String): Boolean {
-        val aviso = avisoDeDineroSinSubir(vId, s) ?: return false
-        if (bloqueoDeSaldo(vId, s, revisarSaldo = false) == null) { // en otra cuenta no se dice nada
-            showError(siNo, hint = aviso)
-            mostrarAvisoDeColas(vId, s, aviso)
-        }
-        return true
-    }
+    /** Lo frenó [mutarCuenta]. Sin mensaje: cada acción dice su «No se pudo…» (quien eligió el motivo no debe creer que se hizo), con [aviso] debajo. */
+    private class DineroSinSubir(val aviso: String) : IllegalStateException()
+    private val Throwable.dineroSinSubir: String? get() = (this as? DineroSinSubir)?.aviso
 
     /**
      * hz:b7db38c8:D2: los ids con que la COLA nombra lo de esta cuenta: los suyos y los de las cuentas que se juntaron en ella, las haya
@@ -2221,7 +2224,7 @@ class TableOrderViewModel @Inject constructor(
         _actionMessage.value = text
         _actionIsError.value = true
         _mensajeSinRed.value = null
-        _actionHint.value = hint
+        _actionHint.value = hint ?: causa?.dineroSinSubir
     }
 
     /**
@@ -2600,7 +2603,6 @@ class TableOrderViewModel @Inject constructor(
         bloqueoDeSaldo(vId, session)?.let { showBlockedReason(it); return }
         if (!requireOnline("la cortesía de un producto enviado")) return
         viewModelScope.launch {
-            if (frenaElDineroSinSubir(vId, session, "No se pudo dar de cortesía")) return@launch
             mutarCuenta(vId, session) { mutar { repository.compItem(vId, session.orderId, itemId, reason)  }}.fold(
                 onSuccess = {
                     showMessage("Producto de cortesía — $reason")
@@ -2623,7 +2625,6 @@ class TableOrderViewModel @Inject constructor(
         bloqueoDeSaldo(vId, session)?.let { showBlockedReason(it); return }
         if (!requireOnline("cancelar un producto enviado")) return
         viewModelScope.launch {
-            if (frenaElDineroSinSubir(vId, session, "No se pudo cancelar el producto")) return@launch
             mutarCuenta(vId, session) { mutar { repository.voidItem(vId, session.orderId, itemId, reason) } }.fold(
                 onSuccess = { version ->
                     // La versión que devolvió el SERVIDOR: sin ella, el siguiente Enviar daría 409 hasta releer la cuenta.
@@ -2637,7 +2638,7 @@ class TableOrderViewModel @Inject constructor(
                     // gris, y la relectura de `mutar` enseña la cuenta real en cuanto vuelva la señal. Nunca «no se anuló» a ciegas.
                     // Codex r4 #5: un 502–504 del intermediario tampoco dice si el SERVIDOR lo anuló (igual que al enviar una ronda).
                     if (com.avoqado.pos.core.data.network.ServerErrorText.isOffline(e) || isNetworkError(e)) showSinRed(ANULAR_SIN_CONFIRMAR)
-                    else showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo cancelar el producto"))
+                    else showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo cancelar el producto"), hint = e.dineroSinSubir)
                 },
             )
         }
@@ -2714,7 +2715,7 @@ class TableOrderViewModel @Inject constructor(
                     val centavos = round(cuenta.total * 100).toInt()
                     PedidoConPin(LlavesDeMesa.cortesia(cuenta.id, version, centavos), TextosDeMesaConPin.darCortesia(centavos),
                         yaNoHaceFalta = TextosDeMesaConPin.SIN_PRODUCTOS_POR_REGALAR.takeIf { cuenta.items.all { it.isCortesia } }) { token, sello ->
-                        mutarCuenta(vId, session) { mutar { repository.cortesiaEnLinea(vId, cuenta.id, reason, version, centavos, token, sello) } }
+                        mutarCuenta(vId, session, pasaConDinero = true) { mutar { repository.cortesiaEnLinea(vId, cuenta.id, reason, version, centavos, token, sello) } }
                     }
                 } },
             ) {
@@ -2760,7 +2761,6 @@ class TableOrderViewModel @Inject constructor(
             return cuentaSinPendientes(vId, session, AvisosDePendientes(sinRed, TextosDeMesaConPin.CAMBIOS_SIN_SUBIR,
                 conCobro = CUENTA_SE_ACTUALIZA, TextosDeMesaConPin.EFECTIVO_POR_REVISAR))
         }
-        suspend fun mandarSinPin() { if (!frenaElDineroSinSubir(vId, session, siNo)) sinPin() }
 
         if (!libre) {
             if (!nadaPendiente()) return
@@ -2769,13 +2769,13 @@ class TableOrderViewModel @Inject constructor(
         val visto = leido()
         if (visto == null) {
             // Si la relectura falló, [loadCheck] ya dijo por qué.
-            if (libre) mandarSinPin() else if (_actionMessage.value == null) showError(CUENTA_SE_ACTUALIZA)
+            if (libre) sinPin() else if (_actionMessage.value == null) showError(CUENTA_SE_ACTUALIZA)
             return
         }
         if (!libre && visto.yaNoHaceFalta != null) { showError(visto.yaNoHaceFalta); return }
         val token = when (val envio = pin.autorizar(visto.llave, permiso, libre, visto.contexto)) {
             is PinAtado.Envio.ConPin -> envio.token
-            PinAtado.Envio.SinPin -> { mandarSinPin(); return }
+            PinAtado.Envio.SinPin -> { sinPin(); return }
             PinAtado.Envio.SinRed -> { showSinRed(TextosPedidosEnLinea.PIN_SIN_RED); return }
             PinAtado.Envio.NoMandar -> return
         }
@@ -2817,8 +2817,10 @@ class TableOrderViewModel @Inject constructor(
     fun updateDetails(name: String? = null, notes: String? = null, covers: Int? = null, customerId: String? = null, orderType: String? = null) {
         val session = tableSession.current() ?: return
         val vId = venueId ?: return
+        // hz:14c40593:D14: al cambiar los comensales, el SERVIDOR puede quitar el cobro por servicio que se puso solo. Lo demás no toca el dinero.
+        val quitaElCargo = covers != null && covers != _check.value?.covers && _check.value?.serviceCharges.orEmpty().any { it.isAutomatic }
         viewModelScope.launch {
-            mutarCuenta(vId, session, revisarSaldo = false) { mutar { repository.updateOrderDetails(
+            mutarCuenta(vId, session, revisarSaldo = false, pasaConDinero = !quitaElCargo) { mutar { repository.updateOrderDetails(
                 vId, session.orderId,
                 com.avoqado.pos.tables.data.OrderDetailsRequest(name = name, notes = notes, covers = covers, customerId = customerId, orderType = orderType),
             )  }}.fold(
@@ -2916,7 +2918,7 @@ class TableOrderViewModel @Inject constructor(
             try {
                 if (!cuentaSinPendientes(vId, session, AvisosDePendientes(com.avoqado.pos.pos.data.CUPON_SIN_RED_AL_VALIDAR,
                         CUPON_CON_CAMBIOS_POR_SUBIR, CUPON_CON_COBRO_ABIERTO, CUPON_CON_EFECTIVO_POR_REVISAR))) return@launch
-                val resultado = mutarCuenta(vId, session, pasaConCupon = true) {
+                val resultado = mutarCuenta(vId, session, pasaConCupon = true, pasaConDinero = true) {
                     mutar { repository.applyOrderCoupon(vId, session.orderId, limpio) }
                 }
                 // Codex r7 #2: el freno se suelta en cuanto contesta el SERVIDOR (la cuenta ya se releyó en `mutar`); el refresco del
@@ -3029,7 +3031,7 @@ class TableOrderViewModel @Inject constructor(
                 onFailure = { e ->
                     // Con PIN no se encola: si fue la red, no se sabe si llegó. `mutar` ya relee la cuenta: si llegó, se ve en «Aplicados».
                     if (repository.esFalloDeRed(e)) showSinRed(DESCUENTO_MANUAL_SIN_RESPUESTA)
-                    else showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo aplicar el descuento"))
+                    else showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo aplicar el descuento"), hint = e.dineroSinSubir)
                 },
             )
         }
@@ -3043,7 +3045,7 @@ class TableOrderViewModel @Inject constructor(
         if (!requireOnline("quitar un descuento aplicado")) return
         if (orderDiscountId in _botonesQuitados.value) return
         unSoloEnvio(orderDiscountId) {
-            mutarCuenta(vId, session) { mutar { repository.removeOrderDiscount(vId, session.orderId, orderDiscountId)  }}.fold(
+            mutarCuenta(vId, session, pasaConDinero = true) { mutar { repository.removeOrderDiscount(vId, session.orderId, orderDiscountId)  }}.fold(
                 onSuccess = {
                     _botonesQuitados.value += orderDiscountId
                     showMessage("Descuento quitado")
@@ -3180,7 +3182,7 @@ class TableOrderViewModel @Inject constructor(
                 pedido = { cuenta -> _serviceCharges.value.firstOrNull { it.id == serviceChargeId }?.let { cargo ->
                     val centavos = cargo.importeSobre(cuenta)
                     PedidoConPin(LlavesDeMesa.cargo(cuenta.id, serviceChargeId, centavos), TextosDeMesaConPin.ponerCargo(cargo, centavos)) { token, sello ->
-                        mutarCuenta(vId, session) { mutar { repository.cargoEnLinea(vId, cuenta.id, serviceChargeId, centavos, token, sello) } }
+                        mutarCuenta(vId, session, pasaConDinero = true) { mutar { repository.cargoEnLinea(vId, cuenta.id, serviceChargeId, centavos, token, sello) } }
                     }
                 } },
             ) {
@@ -3208,7 +3210,7 @@ class TableOrderViewModel @Inject constructor(
                     showMessage("Cobro por servicio quitado")
                     viewModelScope.launch { repository.refresh(vId) }
                 },
-                onFailure = { e -> showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo quitar el cobro")) },
+                onFailure = { e -> showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo quitar el cobro"), hint = e.dineroSinSubir) },
             )
         }
     }
@@ -3352,7 +3354,7 @@ class TableOrderViewModel @Inject constructor(
                         _avisoDelCanje.value = "La cuenta cambió: revisa los puntos."
                         _recompensasAbiertas.value = true
                     } else {
-                        showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo canjear los puntos"))
+                        showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo canjear los puntos"), hint = e.dineroSinSubir)
                     }
                 },
             )
@@ -3495,7 +3497,7 @@ class TableOrderViewModel @Inject constructor(
             // Ola 4: el SERVIDOR une sólo si esta cuenta y la elegida siguen donde estaban (si no, 409 `ORDER_MOVED`).
             val esperado = com.avoqado.pos.tables.data.EsperadoDeUnir(com.avoqado.pos.tables.data.EsperadoDeAnular(session.tableId),
                 listOf(com.avoqado.pos.tables.data.OrigenEsperado(sourceOrderId, sourceTableId ?: session.tableId)))
-            mutarCuenta(vId, session, sourceOrderId) { mutar { repository.mergeOrders(vId, session.orderId, sourceOrderId, esperado, deshacer)  }}.fold(
+            mutarCuenta(vId, session, sourceOrderId, pasaConDinero = true) { mutar { repository.mergeOrders(vId, session.orderId, sourceOrderId, esperado, deshacer)  }}.fold(
                 onSuccess = { aplicado ->
                     olvidarPropinaSinCobrar(vId, session.orderId)
                     tableSession.finalizar(vId, setOf(sourceOrderId), contextoDeSesion)
@@ -3602,7 +3604,7 @@ class TableOrderViewModel @Inject constructor(
         val seats = (_check.value?.items ?: emptyList()).mapNotNull { it.seat }.distinct().sorted()
         viewModelScope.launch {
             frenoParaSeparar(enLasColas(vId, session))?.let { onDone(false, it); return@launch }
-            mutarCuenta(vId, session) { mutar { repository.splitOrderBySeat(vId, session.orderId, seats)  }}.fold(
+            mutarCuenta(vId, session, pasaConDinero = true) { mutar { repository.splitOrderBySeat(vId, session.orderId, seats)  }}.fold(
                 onSuccess = { aplicado ->
                     olvidarPropinaSinCobrar(vId, session.orderId)
                     repository.refresh(vId)
@@ -3746,7 +3748,7 @@ class TableOrderViewModel @Inject constructor(
         // La llave de la cuenta nueva nace aquí: es la misma si sale directa o si la reenvía la cola.
         val nueva = java.util.UUID.randomUUID().toString()
         val importes = importesAlSeparar(vId, session, renglones)
-        return mutarCuenta(vId, session) { mutar { repository.splitOrder(vId, session.orderId, renglones, nueva, importes)  }}
+        return mutarCuenta(vId, session, pasaConDinero = true) { mutar { repository.splitOrder(vId, session.orderId, renglones, nueva, importes)  }}
             .onSuccess { olvidarPropinaSinCobrar(vId, session.orderId) }
             .map { CuentaRecienSeparada(it, nueva, renglones.size) }
     }
@@ -3844,7 +3846,7 @@ class TableOrderViewModel @Inject constructor(
             motivoParaNoCancelar(loSuyoEnLasColas(vId, session))?.let { onDone(false, it); return@launch }
             // Ola 4: el SERVIDOR anula sólo si la cuenta sigue en esta mesa o ficha (si no, 409 `ORDER_MOVED`).
             // Ola 8 (r12 #1): ya no se libera la mesa aparte: el SERVIDOR la libera dentro de la anulación.
-            mutarCuenta(vId, session) { mutar { repository.cancelOrder(vId, session.orderId, reason,
+            mutarCuenta(vId, session, pasaConDinero = true) { mutar { repository.cancelOrder(vId, session.orderId, reason,
                 com.avoqado.pos.tables.data.EsperadoDeAnular(session.tableId))  }}.fold(
                 onSuccess = { aplicado ->
                     repository.refresh(vId)

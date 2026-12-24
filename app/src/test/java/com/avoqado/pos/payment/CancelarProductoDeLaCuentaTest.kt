@@ -3,6 +3,7 @@ package com.avoqado.pos.payment
 import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.domain.PlanManager
+import com.avoqado.pos.giftcards.data.CobrosLocalesDeLaCuenta
 import com.avoqado.pos.payment.presentation.CancelarProductoViewModel
 import com.avoqado.pos.payment.presentation.TextosDeCancelarProducto
 import com.avoqado.pos.payment.presentation.loQueSaleEnPapelAlAgregar
@@ -75,7 +76,12 @@ class CancelarProductoDeLaCuentaTest {
     }
     private val planes = mockk<PlanManager>(relaxed = true) { every { hasFeature("TABLE_SERVICE") } returns true }
     private val repo = mockk<TableServiceRepository>()
-    private fun vm() = CancelarProductoViewModel(repo, storage, planes, mockk(relaxed = true))
+    /** Un cobro de esta caja que el SERVIDOR todavía no conoce; null = no se pudo leer. */
+    private var cobroSinSubir: Boolean? = false
+    private val cobrosLocales = mockk<CobrosLocalesDeLaCuenta> {
+        coEvery { hayPendiente("v1", "o1") } answers { cobroSinSubir ?: throw IOException("disco") }
+    }
+    private fun vm() = CancelarProductoViewModel(repo, storage, planes, mockk(relaxed = true), cobrosLocales)
     private fun contesta(respuesta: suspend () -> Result<Int?>) = coEvery { repo.voidItem("v1", "o1", "i-2", "Error de entrada", 4) } coAnswers { respuesta() }
     private fun alReleer(cuenta: OrderDetail?) = coEvery { repo.cuentaEnSegundoPlano("v1", "o1") } returns cuenta
     private fun CancelarProductoViewModel.mandar() = apply { abrir(pedido, shampoo); cancelar("Error de entrada") }
@@ -130,6 +136,23 @@ class CancelarProductoDeLaCuentaTest {
         assertNull(m.estado.value)
         assertEquals("o1", m.cancelado.value)
         coVerify(exactly = 0) { repo.cuentaEnSegundoPlano(any(), any()) }
+    }
+
+    @Test fun `D14 con un cobro de esta caja sin subir, o sin poder leerlo, no sale - y al subir sí`() = runTest(reloj) {
+        contesta { Result.success(5) }
+        for (pendiente in listOf(true, null)) {
+            cobroSinSubir = pendiente
+            val m = vm().mandar(); advanceUntilIdle()
+            assertEquals("Esta cuenta tiene un cobro de esta caja que todavía no sube: cancela el producto cuando suba.", m.estado.value!!.aviso)
+            assertFalse("se puede volver a tocar", m.estado.value!!.run { enviando || terminado })
+            assertNull(m.cancelado.value)
+            coVerify(exactly = 0) { repo.voidItem(any(), any(), any(), any(), any()) }
+            if (pendiente == null) {
+                cobroSinSubir = false
+                m.cancelar("Error de entrada"); advanceUntilIdle()
+                assertEquals("o1", m.cancelado.value)
+            }
+        }
     }
 
     @Test fun `ya cancelado, la ventana espera a que la cuenta se vea al dia antes de decirlo - a lo mas 5 s`() = runTest(reloj) {

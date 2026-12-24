@@ -204,8 +204,11 @@ class CortesiaDeLaCuentaSinRedTest {
         assertEquals(listOf(intento(listOf("agua", "sync:r7:0")), intento(emptyList())), enCola("COMP_ORDER"))
     }
 
-    /** El SERVIDOR recibe primero la separación: con la lista, lo separado se debería en otra cuenta y rechazaría toda la cortesía. */
-    @Test fun `con una separación de esta cuenta sin subir no viaja la lista - rechazada, o con otra cosa en la cola, sí`() = runTest {
+    /**
+     * Lo dividido por puesto sigue a la vista: el SERVIDOR recibe primero la división, hallaría eso en otra cuenta y rechazaría toda la
+     * cortesía. Lo que se fue con «Separar» ya no está a la vista (hz:14c40593:D4): sin la lista regalaría lo que agregó otra caja.
+     */
+    @Test fun `con la cuenta dividida por puesto sin subir no viaja la lista - rechazada, separada, o con otra cosa en la cola, sí`() = runTest {
         val vistos = listOf("agua", "tacos")
         suspend fun encolada(tipo: String, estado: String): JsonObject {
             filas = listOf(FilaDeLaOrden("f", tipo, estado, null))
@@ -213,16 +216,17 @@ class CortesiaDeLaCuentaSinRedTest {
             repo.compWholeOrder(VENUE, CUENTA, "Queja", vistos)
             return enCola("COMP_ORDER").single()
         }
-        for (separacion in listOf("SPLIT_ORDER", "SPLIT_BY_SEAT")) {
-            for (estado in listOf("PENDING", "HELD")) assertEquals("$separacion $estado", intento(), encolada(separacion, estado))
-            assertEquals("$separacion rechazada: lo separado sigue aquí", intento(vistos), encolada(separacion, "REJECTED"))
+        for (estado in listOf("PENDING", "HELD")) {
+            assertEquals("por puesto $estado", intento(), encolada("SPLIT_BY_SEAT", estado))
+            assertEquals("separada $estado", intento(vistos), encolada("SPLIT_ORDER", estado))
         }
+        assertEquals("rechazada: sigue todo aquí", intento(vistos), encolada("SPLIT_BY_SEAT", "REJECTED"))
         assertEquals(intento(vistos), encolada("ADD_ITEMS", "PENDING"))
     }
 
-    @Test fun `separan la cuenta mientras el SERVIDOR no contesta la cortesía - sin lista`() = runTest {
+    @Test fun `dividen la cuenta por puesto mientras el SERVIDOR no contesta la cortesía - sin lista`() = runTest {
         alRegalar = {
-            filas = listOf(FilaDeLaOrden("f", "SPLIT_ORDER", "PENDING", null))
+            filas = listOf(FilaDeLaOrden("f", "SPLIT_BY_SEAT", "PENDING", null))
             throw IOException("sin red")
         }
         repo.compWholeOrder(VENUE, CUENTA, "Queja", listOf("agua", "tacos"))
