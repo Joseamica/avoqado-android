@@ -590,7 +590,7 @@ private fun MainScaffold(
     }
     // Le quitaron la sección con su pestaña abierta: se sale de ella.
     val enPestanaSinPermiso = MainTab.entries.any { it.route == currentDestination?.route && it !in allowedTabs }
-    LaunchedEffect(enPestanaSinPermiso, guardandoAlta) { if (enPestanaSinPermiso) navigateToTab(graphVisibleTabs.first()) }
+    LaunchedEffect(enPestanaSinPermiso, guardandoAlta, isPaying) { if (enPestanaSinPermiso) navigateToTab(graphVisibleTabs.first()) }
     fun tocarPestana(tab: MainTab) {
         // Antes que nada: tocar «Más» otra vez cierra lo de encima, también el formulario que está guardando (hz:94a235df:D4).
         if (com.avoqado.pos.bloqueo.PantallaDelPos.guardandoAlta.value) return
