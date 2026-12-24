@@ -4372,7 +4372,13 @@ class PaymentFlowViewModel @Inject constructor(
         propinaRegistradaCents: Int? = null,
         enOtraCuenta: String? = null,
     ): Boolean {
-        if (intento == null) return false
+        if (intento == null) {
+            // Auditoría r4 #2 (hz:14c40593:D13): sin la cuenta leída, el cobro no pasa por la preparación, y la propina que llevaba seguía guardada
+            // para el siguiente. No usa [quitarPropina]: el ticket de este cobro todavía la lee de [currentTipCents].
+            preparacionDeMesa.value.takeIf { propinaCents > 0 && it.propinaPendienteCents > 0 }
+                ?.let { guardarPreparacion(it.copy(propinaPendienteCents = 0)) }
+            return false
+        }
         if (intento.generacion != paymentGeneration || aperturaMixta !== intento.apertura || parteCobradaMixta != null) {
             return true
         }
