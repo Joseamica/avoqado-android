@@ -413,6 +413,8 @@ class ArticlesRepository @Inject constructor(
         if (productosNegados || !sigue(sello) || !puedeLeerElMenu()) return false
         _products.value = productos.map { it.aArticuloDeLectura() }
         _vistaSinConexion.value = true
+        // Falló aunque haya qué enseñar: sin esto contaría como «sin leer» y cada refresco la pediría sin la pausa entre intentos.
+        _lecturas.update { it + (ArticleSection.PRODUCTS to Lectura.Fallida(FalloDeLectura.SIN_RED)) }
         Log.w(TAG, "📴 Sin red: Artículos enseña el catálogo guardado (${productos.size} productos, hace ${guardado.ageMinutes} min)")
         return true
     }

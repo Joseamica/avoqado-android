@@ -73,6 +73,7 @@ class CatalogoGuardadoEnArticulosTest {
         repo.fetchProducts()
 
         assertEquals("sin red, Artículos enseña el catálogo guardado", 1, repo.products.value.size)
+        assertEquals("la lectura falló: no se vuelve a pedir en cada refresco", Lectura.Fallida(FalloDeLectura.SIN_RED), repo.lecturas.value[ArticleSection.PRODUCTS])
         val producto = repo.products.value.single()
         assertEquals("GRN TURISMO 2 KG", producto.name)
         assertEquals(520.0, producto.price)
