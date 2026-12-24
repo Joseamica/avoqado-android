@@ -560,8 +560,9 @@ private fun MainScaffold(
     val bandejaSolicitada by vigilanteDePedidos.bandejaSolicitada.collectAsState()
     // Mientras se guarda un alta o se cobra una mesa no se cambia de pestaña: al terminar se vuelve a intentar.
     val guardandoAlta by com.avoqado.pos.bloqueo.PantallaDelPos.guardandoAlta.collectAsState()
-    LaunchedEffect(bandejaSolicitada, guardandoAlta, isPaying) {
-        if (bandejaSolicitada && pestanaDeLaRuta != MainTab.MORE) navigateToTab(MainTab.MORE)
+    // Y no antes de saber en qué pantalla está: al girar con un «Ver» en espera, navegar sin el grafo puesto truena la app (hz:d4b40380:D3).
+    LaunchedEffect(bandejaSolicitada, guardandoAlta, isPaying, rutaConocida) {
+        if (bandejaSolicitada && rutaConocida && pestanaDeLaRuta != MainTab.MORE) navigateToTab(MainTab.MORE)
     }
     fun tocarPestana(tab: MainTab) {
         if (tab == MainTab.MORE && tab == pestanaMarcada) moreTabReselectionTick++

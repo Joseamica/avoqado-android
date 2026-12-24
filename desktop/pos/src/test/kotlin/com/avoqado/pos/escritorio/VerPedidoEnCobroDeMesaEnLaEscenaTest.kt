@@ -1,7 +1,7 @@
 package com.avoqado.pos.escritorio
 
 import android.content.Context
-import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
@@ -12,13 +12,10 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runDesktopComposeUiTest
-import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelStore
 import com.avoqado.escritorio.Escritorio
-import com.avoqado.pos.auth.presentation.AppState
 import com.avoqado.pos.core.data.local.SecureStorage
-import com.avoqado.pos.navigation.AvoqadoNavGraph
 import com.avoqado.pos.navigation.MainTab
 import com.avoqado.pos.onlineorders.data.VigilanteDePedidosEnLinea
 import com.avoqado.pos.onlineorders.domain.OnlineOrder
@@ -48,7 +45,6 @@ import kotlin.test.fail
 @OptIn(ExperimentalTestApi::class)
 class VerPedidoEnCobroDeMesaEnLaEscenaTest {
     private val banco = BancoDeEscritorio("Avoqado POS ver pedido en cobro de mesa")
-    private lateinit var app: AppState
 
     @AfterTest fun soltar() {
         PaymentOverlayState.setPaying(false)
@@ -67,8 +63,11 @@ class VerPedidoEnCobroDeMesaEnLaEscenaTest {
 
     private fun ComposeUiTest.hasta(que: String, listo: () -> Boolean) {
         for (i in 1..800) { cuadros(); if (listo()) return; Thread.sleep(50) }
-        fail("no llegó: $que")
+        fail("no llegó: $que. En pantalla: ${enPantalla()}")
     }
+
+    private fun ComposeUiTest.enPantalla() = onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text)).fetchSemanticsNodes()
+        .flatMap { nodo -> nodo.config[SemanticsProperties.Text].map { it.text } }.take(60)
 
     /** El ViewModel de una pantalla de la navegación, el más nuevo. */
     private inline fun <reified T : ViewModel> modelo(): T? {
@@ -119,14 +118,10 @@ class VerPedidoEnCobroDeMesaEnLaEscenaTest {
         Escritorio.contexto.getSharedPreferences("avoqado_pos_mode", Context.MODE_PRIVATE).edit().putString("posMode_venue-a", PosMode.RESTAURANT.key).commit()
         pieza<PosModeManager>().reloadForCurrentVenue()
         setContent {
-            AppEscritorio { ventana ->
-                val estado: AppState = hiltViewModel()
-                SideEffect { app = estado }
-                AvoqadoNavGraph(windowSizeClass = ventana, appState = estado)
-            }
+            AppEscritorio()
         }
+        mainClock.advanceTimeBy(2_000) // el splash se va
         hasta("la barra") { hay(barra) && hay(pestanaCobrar) && hay(hasContentDescription("Mesas")) }
-        hasta("el refresco del arranque") { app.consultaDelPapel.value.sesion > 0 } // sin servidor; después ya nada rehace la pantalla
         tocar(pestanaCobrar)
         hasta("el carrito") { modelo<CartViewModel>() != null }
         runOnIdle { modelo<CartViewModel>()!!.addCustomAmount("Refrescos", 10_000) }
@@ -162,7 +157,7 @@ class VerPedidoEnCobroDeMesaEnLaEscenaTest {
         tocar(pestanaCobrar)
         repeat(4) { cuadros() }
         assertFalse(hay(laMesaEnCobrar), "«Cobrar» se quedó con la cuenta de la mesa")
-        assertTrue(hay(laVenta), "la venta a medias de «Cobrar» se borró")
+        assertTrue(hay(laVenta), "la venta a medias de «Cobrar» se borró: ${enPantalla()}")
         assertEquals(TableSession.Mode.ORDERING, sesion.current()?.mode, "la mesa se quedó «cobrando»")
     }
 

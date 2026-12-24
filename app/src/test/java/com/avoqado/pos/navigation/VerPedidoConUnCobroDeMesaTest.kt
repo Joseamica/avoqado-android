@@ -19,6 +19,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.onlineorders.data.VigilanteDePedidosEnLinea
@@ -75,7 +76,10 @@ class VerPedidoConUnCobroDeMesaTest {
                 nav = rememberNavController()
                 val solicitada by vigilante.bandejaSolicitada.collectAsState()
                 val cobrando by PaymentOverlayState.isPaying.collectAsState()
-                LaunchedEffect(solicitada, cobrando) { if (solicitada) nav.irAPestana("more") } // como en `AvoqadoNavGraph`
+                val entrada by nav.currentBackStackEntryAsState()
+                val rutaConocida = entrada != null
+                // Como en `AvoqadoNavGraph`: sin `rutaConocida`, girar con un «Ver» en espera tronaba («You must call setGraph()…»).
+                LaunchedEffect(solicitada, cobrando, rutaConocida) { if (solicitada && rutaConocida) nav.irAPestana("more") }
                 AvoqadoTheme {
                     Scaffold(topBar = { BannerDePedidoEnLinea(vigilante) }) { margen ->
                         NavHostDelPos(navController = nav, startDestination = "mesas", modifier = Modifier.padding(margen)) {
