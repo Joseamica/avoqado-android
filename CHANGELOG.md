@@ -286,7 +286,7 @@
   el cobro ni ofrece «Cancelar pedido». Lo puede tocar quien actualiza pedidos aunque no cobre. Uno que venció dice que lo resuelve el dueño desde
   el panel. En «Cuentas», la de uno que todavía no llega no ofrece «Reimprimir comanda», tampoco sin red; el ticket de la venta sí. Necesita el
   SERVIDOR nuevo; con el viejo todo queda igual. Y un pedido que no se pidió hoy dice su día junto a la hora («21 dic, 22:40»), igual que «Vale hasta
-  el 21 dic a las 14:00». En «Por entregar», «Listo» y «Entregado» no contestan el primer medio segundo después de aparecer o de moverse: repetir el
+  el 21 dic a las 14:00». En «Por entregar», «Listo» y «Entregado» contestan tras medio segundo sin toques desde que aparecen o se mueven: repetir el
   toque de «Ya llegó» ya no marca un pedido como listo. Y si no se pudo confirmar, el botón vuelve en cuanto sale el aviso que pide tocarlo otra
   vez. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **El gerente ve en el panel que una impresora de cocina no imprime (ANDROID y WINDOWS, tarjeta hz:ffa5d034:D3).** Cuando una comanda no

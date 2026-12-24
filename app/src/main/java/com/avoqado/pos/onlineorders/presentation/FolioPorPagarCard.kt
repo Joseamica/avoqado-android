@@ -31,6 +31,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -221,10 +222,11 @@ fun FolioPorPagarCard(
                     // Lo cobrado aquí que el servidor todavía no cuenta (efectivo sin subir, tarjeta sin releer): esperan a que lo cuente.
                     val enLinea = !sinConexion && !ocupado && cobradoEnElAparatoCents == null && cobradoConTarjetaCents == null
                     val listo = yaEstaListo(pedido)
-                    // hz:be9ff982:D1: quien repite el toque de «Ya llegó» o de «Listo» no marca lo que la lista le puso debajo del dedo. Contestan medio
-                    // segundo después de que SE VEN así, sin apagarse: parpadearían.
-                    var contesta by remember(listo, lugar) { mutableStateOf(false) }
-                    LaunchedEffect(listo, lugar) {
+                    // hz:be9ff982:D1: quien repite el toque de «Ya llegó» o de «Listo» no marca lo que la lista le puso debajo del dedo. Contestan tras
+                    // medio segundo sin toques desde que SE VEN así (uno ignorado lo reinicia: hay quien toca en ráfaga), sin apagarse: parpadearían.
+                    var ignorados by remember { mutableIntStateOf(0) }
+                    var contesta by remember(listo, lugar, ignorados) { mutableStateOf(false) }
+                    LaunchedEffect(listo, lugar, ignorados) {
                         withFrameNanos { }
                         delay(DOBLE_TOQUE_MS)
                         contesta = true
@@ -233,11 +235,11 @@ fun FolioPorPagarCard(
                     Row(horizontalArrangement = Arrangement.spacedBy(espacio.md)) {
                         // R98: ya «Listo», sólo queda «Entregado» (la etiqueta de arriba lo dice).
                         if (!listo) {
-                            OutlinedButton(onClick = { if (contesta) onListo() }, enabled = enLinea, modifier = Modifier.heightIn(min = ALTO_MINIMO).testTag("folio-listo-${pedido.orderId}")) {
+                            OutlinedButton(onClick = { if (contesta) onListo() else ignorados++ }, enabled = enLinea, modifier = Modifier.heightIn(min = ALTO_MINIMO).testTag("folio-listo-${pedido.orderId}")) {
                                 Text(TextosPedidosEnLinea.LISTO)
                             }
                         }
-                        Button(onClick = { if (contesta) onEntregado() }, enabled = enLinea, modifier = Modifier.heightIn(min = ALTO_MINIMO).testTag("folio-entregado-${pedido.orderId}")) {
+                        Button(onClick = { if (contesta) onEntregado() else ignorados++ }, enabled = enLinea, modifier = Modifier.heightIn(min = ALTO_MINIMO).testTag("folio-entregado-${pedido.orderId}")) {
                             Text(TextosPedidosEnLinea.ENTREGADO)
                         }
                     }

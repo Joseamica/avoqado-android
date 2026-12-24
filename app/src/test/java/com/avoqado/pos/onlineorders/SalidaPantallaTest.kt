@@ -357,9 +357,8 @@ class SalidaPantallaTest {
         nadaYLuegoSi("lo empuja uno por pagar", "folio-entregado-n1")
     }
 
-    /** Medido en una tableta: el segundo toque de «Ya llegó», ~670 ms después, cayó en «Listo» y a la clienta le salió «¡Listo para recoger!». */
-    @Test
-    fun `P1 repetir el toque de Ya llego no manda Listo, ni repetir el de Listo manda Entregado`() {
+    /** Uno ya pagado que está llegando: «Ya llegó» lo pasa a «Por entregar» y «Listo» le deja sólo «Entregado». */
+    private fun verUnoPorLlegar() {
         val n1 = folio("n1", null, pagado = true)
         coEvery { repo.yaLlegoPagado("n1", any(), any()) } coAnswers {
             leida = Result.success(lista(porEntregar = listOf(n1)))
@@ -371,6 +370,12 @@ class SalidaPantallaTest {
         }
         coEvery { repo.delivered("n1", any(), any()) } returns AccionResultado.Hecho
         ver(alLlegar = listOf(guardado(null).copy(guardadoId = null, orderId = "n1", pagado = true)))
+    }
+
+    /** Medido en una tableta: el segundo toque de «Ya llegó», ~670 ms después, cayó en «Listo» y a la clienta le salió «¡Listo para recoger!». */
+    @Test
+    fun `P1 repetir el toque de Ya llego no manda Listo, ni repetir el de Listo manda Entregado`() {
+        verUnoPorLlegar()
 
         tocar("ya-llego-n1"); rule.waitForIdle()
         tocar("folio-listo-n1"); rule.waitForIdle()
@@ -381,6 +386,30 @@ class SalidaPantallaTest {
 
         rule.onNodeWithTag("folio-listo-n1").assertDoesNotExist()
         tocar("folio-entregado-n1"); rule.waitForIdle()
+        coVerify(exactly = 0) { repo.delivered(any(), any(), any()) }
+        dejarPasar()
+        tocar("folio-entregado-n1"); rule.waitForIdle()
+        coVerify(exactly = 1) { repo.delivered("n1", any(), any()) }
+    }
+
+    /** Quien toca en ráfaga: el medio segundo empieza otra vez con cada toque ignorado, no una sola vez al verse la tarjeta. */
+    @Test
+    fun `P1 tocar en rafaga no manda Listo ni Entregado hasta medio segundo sin toques`() {
+        fun rafaga(etiqueta: String) = repeat(5) {
+            tocar(etiqueta)
+            rule.mainClock.advanceTimeBy(300)
+        }
+        verUnoPorLlegar()
+        tocar("ya-llego-n1"); rule.waitForIdle()
+
+        rafaga("folio-listo-n1"); rule.waitForIdle()
+        coVerify(exactly = 0) { repo.ready(any(), any(), any()) }
+        dejarPasar()
+        tocar("folio-listo-n1"); rule.waitForIdle()
+        coVerify(exactly = 1) { repo.ready("n1", any(), any()) }
+
+        rule.onNodeWithTag("folio-listo-n1").assertDoesNotExist()
+        rafaga("folio-entregado-n1"); rule.waitForIdle()
         coVerify(exactly = 0) { repo.delivered(any(), any(), any()) }
         dejarPasar()
         tocar("folio-entregado-n1"); rule.waitForIdle()
