@@ -47,6 +47,7 @@ import com.avoqado.pos.payment.domain.RepartoDeParte
 import com.avoqado.pos.payment.domain.TenderTypeOption
 import com.avoqado.pos.payment.presentation.PaymentFlowViewModel
 import com.avoqado.pos.payment.presentation.AvisosDeCambioDeMesa
+import com.avoqado.pos.payment.presentation.tipCentsForPercent
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.pos.presentation.cart.CartState
@@ -6541,10 +6542,54 @@ class PagoMixtoViewModelTest {
         assertEquals(PaymentFlowState.SelectingPaymentMethod(60_000), vm.state.value)
         vm.abrirPropinaDesdeElCobro()
         assertEquals(60_000, (vm.state.value as? PaymentFlowState.CollectingTip)?.amount)
-        assertEquals(100_000, vm.currentTipPercentageBaseCents())
+        // hz:2ff61ccf:D3: quien pagó $400 ya dejó SU propina; el % de quien sigue es de sus $600.
+        assertEquals(60_000, vm.currentTipPercentageBaseCents())
         vm.submitTip(5_000)
         assertEquals(PaymentFlowState.SelectingPaymentMethod(65_000), vm.state.value)
         assertEquals(5_000, vm.buildPaymentContext().tipCents)
+    }
+
+    // hz:2ff61ccf:D3: mesa de $1,000; la primera persona paga $300 en «Dividir importe» y no deja propina.
+    private fun TestScope.cobrarUnaParteAlDividir(vm: PaymentFlowViewModel) {
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
+            marcarConciliado(arg(5))
+            Result.success(OrderRepository.CashPayResult("p-1", null, remainingBalanceCents = 70_000, orderPaymentStatus = "PARTIAL"))
+        }
+        abrir(vm, split = "CUSTOMAMOUNT", desdeMesa = false, apertura = "persona-1")
+        runCurrent()
+        vm.confirmCashPreset(30_000)
+        runCurrent()
+        assertEquals(70_000, requireNotNull(vm.consumeCompletion()).remainingBalanceCents)
+    }
+
+    @Test fun `P1 al dividir el porcentaje de la siguiente persona es de su parte, en la caja y en la pantalla del cliente`() = runTest {
+        cobrarUnaParteAlDividir(modelo())
+        val vm = modelo() // Salió de la mesa y volvió: la pantalla del cobro es otra.
+        abrir(vm, semilla = 70_000, detalle = cuenta(pagado = 30_000, falta = 70_000, pagos = listOf(abono("p-1", 30_000))),
+            apertura = "persona-2")
+        runCurrent()
+        vm.abrirPropinaDesdeElCobro()
+        runCurrent()
+        assertEquals(70_000, vm.currentTipPercentageBaseCents())
+        val cliente = pantallaDelCliente.content.value as CustomerContent.Tip
+        assertEquals(cliente.options.map { tipCentsForPercent(70_000, it.percent) }, cliente.options.map { it.tipCents })
+    }
+
+    @Test fun `P1 la ultima persona que paga en dos formas conserva el porcentaje de toda su parte`() = runTest {
+        cobrarUnaParteAlDividir(modelo())
+        val vm = modelo()
+        abrir(vm, semilla = 20_000, detalle = cuenta(pagado = 80_000, falta = 20_000,
+            pagos = listOf(abono("p-2", 50_000), abono("p-1", 30_000))), apertura = "persona-2")
+        runCurrent()
+        assertEquals(70_000, vm.currentTipPercentageBaseCents())
+    }
+
+    @Test fun `P1 si a la primera persona se le devolvio lo suyo el porcentaje vuelve a ser de todo lo que falta`() = runTest {
+        cobrarUnaParteAlDividir(modelo())
+        val vm = modelo()
+        abrir(vm, detalle = cuenta(pagos = listOf(abono("p-1", 30_000))), apertura = "persona-2")
+        runCurrent()
+        assertEquals(100_000, vm.currentTipPercentageBaseCents())
     }
 
     @Test fun `P1 vales con propina puesta avisan y no cobran`() = runTest {

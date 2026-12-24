@@ -741,6 +741,7 @@ fun PaymentFlowScreen(
                         onTipSelected = { viewModel.submitTip(it) },
                         onSkip = { viewModel.submitTip(0) },
                         onDismiss = viewModel::cerrarPropina,
+                        diceLaBase = cobroDesdeMesa,
                     )
                 }
             }

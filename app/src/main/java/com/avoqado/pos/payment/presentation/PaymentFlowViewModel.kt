@@ -5962,7 +5962,7 @@ class PaymentFlowViewModel @Inject constructor(
         }
 
     fun currentTipPercentageBaseCents(): Int {
-        return estadoDeLaCuenta.value?.takeIf { it.esRepartible() }?.baseDeLaCuentaCents
+        return estadoDeLaCuenta.value?.takeIf { it.esRepartible() }?.baseDeLaPropinaCents(tableSession.pagosAlDividir)
             ?: computeTipPercentageBaseAmount(currentBaseAmount())
     }
 
@@ -10871,7 +10871,12 @@ class PaymentFlowViewModel @Inject constructor(
         if (completionConsumed || estado !is PaymentFlowState.Success &&
             (estado as? LeyendoLaCuenta)?.paso != Paso.CONTINUAR) return null
         completionConsumed = true
-        return buildCompletion()
+        return buildCompletion().also { cobro ->
+            // `saldoConfirmado` sólo lo declara el pago mixto: null con parte = «Dividir importe» (hz:2ff61ccf:D3).
+            if (mesaDelCobro != null && cobro.saldoConfirmado == null && cobro.splitType != "FULLPAYMENT") {
+                lastPaymentId?.let { tableSession.pagosAlDividir += it }
+            }
+        }
     }
 
     fun buildPaymentContext(): PaymentContext {

@@ -50,6 +50,16 @@ data class EstadoDeLaCuenta(
 ) {
     val permiteCobrar: Boolean get() = !pagada && cierre == null && rechazoEnLaCola == null
     val baseDeLaCuentaCents: Int get() = totalCents - propinaPagadaCents
+
+    /**
+     * hz:2ff61ccf:D3 (founder, 24-dic): el % de propina va sobre lo que paga ESTA persona: la cuenta menos lo que ya pagaron las otras. Es de
+     * otra quien ya dejó su propina o pagó en «Dividir importe» en este aparato ([alDividir]). Una sola persona que paga en dos formas sigue
+     * viendo el % de toda la cuenta (28-nov). Nunca menos de lo que falta: un pago devuelto sigue en la lista.
+     */
+    fun baseDeLaPropinaCents(alDividir: Set<String>): Int = maxOf(
+        faltaCents,
+        baseDeLaCuentaCents - pagos.filter { it.propinaCents > 0 || it.paymentId in alDividir }.sumOf { it.montoCents - it.propinaCents },
+    )
 }
 
 /** Un renglón entre los productos y «Consumo»: negativo si baja la cuenta, positivo si la sube. */
