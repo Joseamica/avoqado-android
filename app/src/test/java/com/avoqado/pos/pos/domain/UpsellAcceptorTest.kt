@@ -180,6 +180,16 @@ class UpsellAcceptorTest {
     }
 
     @Test
+    fun `D1 un producto cuya categoria se apago entre la sugerencia y el toque NO se agrega`() = runBlocking {
+        val vm = fakeCart()
+        val galleta = product("galleta").copy(category = com.avoqado.pos.pos.data.model.ProductCategory("c1", "Postres", active = false))
+        val r = CounterUpsellAcceptor(vm).accept(listOf(card("galleta")), mapOf("galleta" to galleta))
+
+        assertTrue(r.added.isEmpty())
+        assertEquals(1, r.unavailable.size)
+    }
+
+    @Test
     fun `un producto que desapareció del catálogo NO truena`() = runBlocking {
         val vm = fakeCart()
 

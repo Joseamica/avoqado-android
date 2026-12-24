@@ -17,23 +17,24 @@ internal data class MainGraphAccess(
 internal data class MainGraphSnapshot(
     val visibleTabs: List<MainTab>,
     val startTab: MainTab,
-    val registeredTabs: Set<MainTab>,
+    val allowedTabs: Set<MainTab>,
 )
 
 /**
- * Captures the permissions used to build one main navigation graph.
+ * Captures the permissions used to show one main navigation.
  *
  * `visibleTabs` and RoleManager can briefly describe two different instants
  * while an invalid session is being cleared. Filtering and choosing the start
- * destination from this one snapshot prevents Compose Navigation from receiving
- * a start route that the same graph did not register.
+ * destination from this one snapshot keeps the app from starting on a tab the
+ * user cannot see. Every route is always registered: [MainGraphSnapshot.allowedTabs]
+ * only decides which tabs can be opened (hz:d4b40380:D1).
  */
 internal fun resolveMainGraphSnapshot(
     visibleTabs: List<MainTab>,
     initialTab: MainTab,
     access: MainGraphAccess,
 ): MainGraphSnapshot {
-    val registeredTabs = buildSet {
+    val allowedTabs = buildSet {
         if (access.canAccessPOS) {
             add(MainTab.CHECKOUT)
             add(MainTab.TABLES)
@@ -44,14 +45,14 @@ internal fun resolveMainGraphSnapshot(
         add(MainTab.MORE)
         add(MainTab.CALENDAR)
     }
-    val permittedVisibleTabs = visibleTabs.filter { it in registeredTabs }
+    val permittedVisibleTabs = visibleTabs.filter { it in allowedTabs }
         .ifEmpty { listOf(MainTab.NOTIFICATIONS, MainTab.MORE) }
     val startTab = initialTab.takeIf { it in permittedVisibleTabs }
         ?: permittedVisibleTabs.first()
     return MainGraphSnapshot(
         visibleTabs = permittedVisibleTabs,
         startTab = startTab,
-        registeredTabs = registeredTabs,
+        allowedTabs = allowedTabs,
     )
 }
 

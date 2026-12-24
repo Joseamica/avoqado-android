@@ -43,7 +43,7 @@ class CostoIlegibleTest {
         rule.onNodeWithText("El costo no es válido: escríbelo sin comas, por ejemplo 1250.50").assertIsDisplayed()
         verify(exactly = 0) {
             vm.createProduct(
-                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
             )
         }
     }
