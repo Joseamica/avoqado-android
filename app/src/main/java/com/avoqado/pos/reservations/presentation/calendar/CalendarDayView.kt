@@ -49,7 +49,7 @@ fun CalendarDayView(
         )
 
         val sinLeer = state.sinLeer
-        if (sinLeer != null && !state.faltanSoloClases) {
+        if (sinLeer != null) {
             CalendarioSinLeer(sinLeer, cargando = state.isLoading, onReintentar = onReintentar)
             return@Column
         }

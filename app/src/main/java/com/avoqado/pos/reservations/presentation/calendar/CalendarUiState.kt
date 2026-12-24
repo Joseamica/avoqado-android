@@ -43,12 +43,11 @@ data class CalendarUiState(
     val visibleStatuses: Set<ReservationStatus> = setOf(ReservationStatus.PENDING, ReservationStatus.CONFIRMED, ReservationStatus.CHECKED_IN),
     val showCancelled: Boolean = false,
     val showClassSessions: Boolean = true,
-    /** Cómo falló la última carga; `null` = salió bien. Lo que enseña la pantalla es [sinLeer]. */
+    /** Cómo falló la última carga; `null` = salió bien. Lo que enseña la pantalla es [sinLeer] o [faltanSoloClases]. */
     val fallo: FalloDelCalendario? = null,
-    /** Los días de los que [reservations] y [classSessions] tienen todo. */
-    val leido: DiasDelCalendario? = null,
-    /** Las citas de los días que se ven llegaron, y sus clases no. */
-    val citasSinClases: Boolean = false,
+    /** De qué días son [reservations] y [classSessions]: una puede llegar sin la otra, y una recarga que falla no las toca. */
+    val citasDe: DiasDelCalendario? = null,
+    val clasesDe: DiasDelCalendario? = null,
 ) {
     val diasEnPantalla: DiasDelCalendario
         get() = when (view) {
@@ -59,16 +58,22 @@ data class CalendarUiState(
             }
         }
 
+    private val faltanCitas: Boolean
+        get() = citasDe?.contains(diasEnPantalla) != true
+
+    private val faltanClases: Boolean
+        get() = showClassSessions && clasesDe?.contains(diasEnPantalla) != true
+
     /**
-     * Por qué no se sabe qué hay en los días que se ven. Con esos días ya leídos es `null` aunque falle una recarga: tras el PIN del
-     * gerente, el tic de 30 s vuelve a dar 403 y no debe taparle lo que ya le enseñaron.
+     * Por qué no se sabe qué hay en los días que se ven; va en lugar de la cuadrícula. Con esos días ya leídos es `null` aunque falle
+     * una recarga: tras el PIN del gerente, el tic de 30 s vuelve a dar 403 y no debe taparle lo que ya le enseñaron.
      */
     val sinLeer: FalloDelCalendario?
-        get() = fallo.takeUnless { leido?.contains(diasEnPantalla) == true }
+        get() = fallo.takeIf { faltanCitas || (faltanClases && visibleReservations.isEmpty()) }
 
-    /** Las citas sí llegaron y hay alguna que enseñar: el aviso va arriba, no en lugar de la cuadrícula. */
+    /** Las citas sí llegaron y hay alguna que enseñar: el aviso de las clases va arriba, no en lugar de la cuadrícula. */
     val faltanSoloClases: Boolean
-        get() = citasSinClases && visibleReservations.isNotEmpty()
+        get() = fallo != null && sinLeer == null && faltanClases
 
     val visibleReservations: List<Reservation>
         get() = reservations.filter {

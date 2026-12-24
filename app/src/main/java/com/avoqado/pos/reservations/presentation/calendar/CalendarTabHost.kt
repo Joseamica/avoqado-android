@@ -170,7 +170,7 @@ fun CalendarTabHost(
             val openReschedule: (Reservation, ZonedDateTime, ZonedDateTime) -> Unit = { r, s, e ->
                 pendingReschedule = Triple(r, s, e)
             }
-            if (state.sinLeer != null && state.faltanSoloClases) {
+            if (state.faltanSoloClases) {
                 FaltanLasClases(cargando = state.isLoading, onReintentar = { viewModel.refresh() })
             }
             when (state.view) {

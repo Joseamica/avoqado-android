@@ -69,8 +69,8 @@ class CalendarViewModel @Inject constructor(
 
     private var fetchJob: Job? = null
 
-    /** La carga en camino la pidió la persona (no es una recarga automática). Vale mientras [fetchJob] siga activa. */
-    private var cargaPedida = false
+    /** Algo cambió con una lectura en camino: su respuesta puede ser de antes del cambio, así que al terminar se lee otra vez. */
+    private var otraLectura = false
 
     init {
         // Nadie pidió esta carga: la pantalla se abrió sola. Su 403 se dice en
@@ -81,11 +81,13 @@ class CalendarViewModel @Inject constructor(
         // ON_RESUME, which doesn't fire when nested sheets close on top of this screen.
         viewModelScope.launch {
             merge(repository.changes, classSessionRepository.changes)
-                .collect { fetch(showLoading = false, background = true) }
+                .collect { if (fetchJob?.isActive == true) otraLectura = true else fetch(showLoading = false, background = true) }
         }
         // Volvió la red con el aviso «Sin conexión» puesto: se pide sola, una vez, sin esperar el tic de 30 s (como el detalle de una clase).
         viewModelScope.launch {
-            combine(isOnline, _state) { online, s -> online && s.sinLeer == FalloDelCalendario.SIN_RED }
+            combine(isOnline, _state) { online, s ->
+                online && s.fallo == FalloDelCalendario.SIN_RED && (s.sinLeer != null || s.faltanSoloClases)
+            }
                 .distinctUntilChanged()
                 .collect { pedirla -> if (pedirla) fetch(background = true) }
         }
@@ -205,15 +207,16 @@ class CalendarViewModel @Inject constructor(
     }
 
     private fun fetch(showLoading: Boolean = true, background: Boolean = false) {
-        // D26 (Codex código r4): una recarga AUTOMÁTICA (el tic de 30 s, volver a la pestaña, un cambio ajeno) no reemplaza
-        // una carga que pidió la persona y sigue en camino: puede estar esperando el PIN del gerente, y cancelarla dejaba el
-        // teclado para una carga que ya nadie iba a mostrar. Al terminar esa carga, el siguiente tic vuelve a recargar.
-        if (background && cargaPedida && fetchJob?.isActive == true) return
+        // D26 (Codex código r4): una recarga AUTOMÁTICA (el tic de 30 s, volver a la pestaña) no reemplaza la lectura que va en
+        // camino. Si la pidió la persona, puede estar esperando el PIN del gerente, y cancelarla dejaba el teclado para una carga
+        // que ya nadie iba a mostrar. Si es automática, con el SERVIDOR colgado el tic la cortaba justo antes de su plazo (30 s):
+        // nunca fallaba, y la pantalla se quedaba en blanco sin decir nada.
+        if (background && fetchJob?.isActive == true) return
         val dias = _state.value.diasEnPantalla
         // El aviso de la carga anterior se queda hasta saber cómo salió ésta: quitarlo antes enseñaba la cuadrícula vacía cada 30 s.
         if (showLoading) _state.update { it.copy(isLoading = true) }
         fetchJob?.cancel()
-        cargaPedida = !background
+        otraLectura = false
         fetchJob = viewModelScope.launch {
             val fromString = dias.desde.format(DateTimeFormatter.ISO_LOCAL_DATE)
             val toString = dias.hasta.format(DateTimeFormatter.ISO_LOCAL_DATE)
@@ -227,31 +230,20 @@ class CalendarViewModel @Inject constructor(
             }
             val r = reservationsDeferred.await()
             val classResult = classSessionsDeferred.await()
+            // Ya no va en camino: lo que se dispare con el estado nuevo (la red que volvió) sí puede pedir otra.
+            fetchJob = null
+            // Cada lista entra por su cuenta: la que falla deja lo que ya se veía.
             _state.update {
-                when {
-                    r.isSuccess && classResult.isSuccess -> it.copy(
-                        isLoading = false,
-                        reservations = r.getOrNull().orEmpty(),
-                        classSessions = classResult.getOrNull().orEmpty(),
-                        fallo = null,
-                        leido = dias,
-                        citasSinClases = false,
-                    )
-                    // Las clases que ya se veían se quedan. Si las de estos días nunca llegaron, no hay ningún día completo.
-                    r.isSuccess -> it.copy(
-                        isLoading = false,
-                        reservations = r.getOrNull().orEmpty(),
-                        fallo = FalloDelCalendario.de(classResult.exceptionOrNull()),
-                        leido = dias.takeIf { d -> it.leido?.contains(d) == true },
-                        citasSinClases = true,
-                    )
-                    else -> it.copy(
-                        isLoading = false,
-                        fallo = FalloDelCalendario.de(r.exceptionOrNull()),
-                        citasSinClases = false,
-                    )
-                }
+                it.copy(
+                    isLoading = false,
+                    reservations = r.getOrDefault(it.reservations),
+                    citasDe = if (r.isSuccess) dias else it.citasDe,
+                    classSessions = classResult.getOrDefault(it.classSessions),
+                    clasesDe = if (classResult.isSuccess) dias else it.clasesDe,
+                    fallo = (r.exceptionOrNull() ?: classResult.exceptionOrNull())?.let(FalloDelCalendario::de),
+                )
             }
+            if (otraLectura) fetch(showLoading = false, background = true)
         }
     }
 

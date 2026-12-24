@@ -375,8 +375,8 @@ class CalendarViewModelTest {
         contestan(Result.success(listOf(citaDeHoy())), Result.failure(IllegalStateException("HTTP 500")))
         val vm = calendario()
         advanceUntilIdle()
-        assertEquals(FalloDelCalendario.SERVIDOR, vm.state.value.sinLeer)
-        assertTrue("hay citas que enseñar: el aviso no las tapa", vm.state.value.faltanSoloClases)
+        assertNull("hay citas que enseñar: el aviso no las tapa", vm.state.value.sinLeer)
+        assertTrue(vm.state.value.faltanSoloClases)
 
         contestan(Result.success(emptyList()), Result.failure(IllegalStateException("HTTP 500")))
         val sinCitas = calendario()

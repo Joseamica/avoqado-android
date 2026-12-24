@@ -98,12 +98,12 @@ class PantallasDeReservasConInternetTest {
     fun `el calendario pinta por que esta vacio, en Dia y en Semana`() {
         listOf("CalendarDayView", "CalendarWeekView").forEach { vista ->
             val fuente = fuente("reservations/presentation/calendar/$vista.kt")
-            assertTrue(vista, fuente.contains("if (sinLeer != null && !state.faltanSoloClases) {"))
+            assertTrue(vista, fuente.contains("if (sinLeer != null) {"))
             assertTrue(vista, fuente.contains("CalendarioSinLeer(sinLeer, cargando = state.isLoading, onReintentar = onReintentar)"))
         }
         val pantalla = fuente("reservations/presentation/calendar/CalendarTabHost.kt")
         assertTrue("el botón es un toque: su PIN de gerente sí sale", pantalla.split("onReintentar = { viewModel.refresh() }").size == 4)
-        assertTrue(pantalla.contains("if (state.sinLeer != null && state.faltanSoloClases) {"))
+        assertTrue(pantalla.contains("if (state.faltanSoloClases) {"))
     }
 
     @Test
