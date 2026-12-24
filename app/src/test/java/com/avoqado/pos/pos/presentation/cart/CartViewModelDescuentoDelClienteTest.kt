@@ -1202,6 +1202,45 @@ class CartViewModelDescuentoDelClienteTest {
     }
 
     @Test
+    fun `D1 si se quita la clase y queda lo de otra persona, su clienta tambien se va (Opus r1 #1)`() {
+        val vm = mostradorCon(claseDe(cecilia)) { addProduct(playera); addProduct(gorra) }
+        assertEquals("c-cecilia", vm.selectedCustomer.value?.id)
+
+        vm.quitarPorElCajero(vm.cartState.value.items.single { it.name == "Gorra" }.id)
+        assertEquals("quitar otra cosa no la quita", "c-cecilia", vm.selectedCustomer.value?.id)
+
+        vm.quitarPorElCajero(vm.cartState.value.items.single { it.name == "Yoga" }.id)
+        assertEquals(listOf("Playera"), vm.renglones())
+        assertNull(vm.selectedCustomer.value)
+        assertNull("ni su descuento", vm.cartState.value.orderDiscount)
+    }
+
+    @Test
+    fun `D1 si la clase quedo dentro de un combo, su clienta se va al quitar el combo (Opus r1 #1)`() {
+        val clases = dosPorUno.copy(groups = dosPorUno.groups.map { g -> g.copy(options = g.options.map { it.copy(productId = "yoga", productName = "Yoga") }) })
+        val vm = mostradorCon(claseDe(cecilia)).apply { aplicarPromocion(clases, emptyMap()) }
+
+        vm.quitarPorElCajero(vm.cartState.value.items.first { !it.isPromotionLine }.id)
+        assertEquals("el combo todavia trae su clase", "c-cecilia", vm.selectedCustomer.value?.id)
+
+        vm.quitarPromocion(vm.cartState.value.items.first { it.isPromotionLine }.promotionInstanceId!!)
+        assertTrue(vm.cartState.value.isEmpty)
+        assertNull(vm.selectedCustomer.value)
+    }
+
+    @Test
+    fun `D1 la clienta de un carrito guardado la eligio la cajera - quitar un renglon no la quita`() {
+        val repo = SavedCartsRepository(PrefsDeDosCapas().context)
+        assertTrue(carrito(repo).conPlayeraYCecilia().apply { addProduct(gorra) }.saveCurrentCart("Cecilia"))
+        val vm = mostradorCon(claseDe(cecilia))
+
+        vm.restoreSavedCart(repo.savedCarts.value.single())
+        vm.quitarPorElCajero(vm.cartState.value.items.single { it.name == "Gorra" }.id)
+
+        assertEquals("c-cecilia", vm.selectedCustomer.value?.id)
+    }
+
+    @Test
     fun `D1 a la clienta que eligio la cajera no la quita nadie, como siempre`() {
         val vm = mostradorCon(claseDe(cecilia))
         vm.setSelectedCustomer(cecilia) // la vuelve a elegir desde «Agregar cliente»
