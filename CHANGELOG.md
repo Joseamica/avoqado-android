@@ -3,6 +3,10 @@
 ## [Unreleased]
 
 ### Fixed
+- **Repetir el toque en un pedido en línea ya no marca el de otro cliente (ANDROID y WINDOWS, hz:24d26862:D4).** Dos toques seguidos en «Listo» o
+  «Entregado» marcaban también el pedido que subía a ese lugar, y «Entregado» no se deshace; el segundo toque de «Ya llegó» también podía caer en uno
+  de ellos. Ahora «Listo», «Cobrar», «Reimprimir» y «Entregado» contestan tras medio segundo sin toques desde que aparecen o se mueven. Los botones se
+  ven igual. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **«Crear cliente» en una venta ya cobrada ya no se cierra a medio guardar (ANDROID y WINDOWS, hz:94a235df:D11).** En el detalle, el reembolso y
   el cambio, arrastrar la hoja hacia abajo o tocar fuera la cerraba: el cliente se creaba y no quedaba en la venta. Mientras guarda ya no se cierra;
   al terminar se cierra como siempre, y si falla se ve el motivo. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.

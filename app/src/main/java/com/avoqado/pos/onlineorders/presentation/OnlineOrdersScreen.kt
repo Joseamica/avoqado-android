@@ -250,6 +250,7 @@ fun OnlineOrdersScreen(
                                 mostrarFolios -> CLAVE_ERROR_FOLIOS // también la del «Leyendo folios…»
                                 else -> null
                             },
+                            lugarAntes = lugarDeLosFolios(foliosEnPantalla, coincidenciasAlLlegar, busqueda) to reparto?.pedidos?.map { it.orderId },
                             foliosAntes = if (!mostrarFolios) null else {
                                 {
                                     seccionesDeFolios(
@@ -569,6 +570,8 @@ internal fun ListaDeBandeja(
     /** Tienda híbrida: la clave de la primera fila de [foliosAntes] (buscador o error) y sus filas, ANTES de «Por aceptar». */
     claveAntes: String? = null,
     foliosAntes: (LazyListScope.() -> Unit)? = null,
+    /** hz:24d26862:D4: lo que pintan [foliosAntes] y [trasPorAceptar]: al cambiar, mueve los pedidos de abajo ([sinToqueRepetido]). */
+    lugarAntes: Any? = null,
 ) {
     val espacio = AvoqadoTheme.spacing
 
@@ -591,8 +594,12 @@ internal fun ListaDeBandeja(
         contentPadding = androidx.compose.foundation.layout.PaddingValues(espacio.lg),
         verticalArrangement = Arrangement.spacedBy(espacio.md),
     ) {
-        fun tarjetas(titulo: String, lista: List<OnlineOrder>, seccion: SeccionDePedido, pie: (@Composable () -> Unit)? = null) {
+        /** [arriba]: las secciones de pedidos que van antes que ésta. */
+        fun tarjetas(
+            titulo: String, lista: List<OnlineOrder>, seccion: SeccionDePedido, arriba: List<List<OnlineOrder>> = emptyList(), pie: (@Composable () -> Unit)? = null,
+        ) {
             if (lista.isEmpty()) return
+            val lugar = lugarAntes to arriba.plusElement(lista).map { pedidos -> pedidos.map { it.orderId } }
             item(key = "h-$titulo") {
                 Text(
                     "$titulo (${lista.size})",
@@ -618,6 +625,7 @@ internal fun ListaDeBandeja(
                     onCobrar = { onCobrar(pedido) },
                     onReimprimir = { onReimprimir(pedido.orderId) },
                     ahoraDelServidor = ahoraDelServidor,
+                    lugar = lugar,
                 )
             }
             if (pie != null) item(key = "pie-$titulo") { pie() }
@@ -635,8 +643,8 @@ internal fun ListaDeBandeja(
         foliosAntes?.invoke(this)
         tarjetas(TextosPedidosEnLinea.SECCION_POR_ACEPTAR, secciones.porAceptar, SeccionDePedido.POR_ACEPTAR)
         trasPorAceptar?.invoke(this)
-        tarjetas(TextosPedidosEnLinea.SECCION_EN_PREPARACION, secciones.enPreparacion, SeccionDePedido.EN_PREPARACION, cargarMas)
-        tarjetas(TextosPedidosEnLinea.SECCION_LISTOS, secciones.listos, SeccionDePedido.LISTOS, cargarMas)
+        tarjetas(TextosPedidosEnLinea.SECCION_EN_PREPARACION, secciones.enPreparacion, SeccionDePedido.EN_PREPARACION, listOf(secciones.porAceptar), cargarMas)
+        tarjetas(TextosPedidosEnLinea.SECCION_LISTOS, secciones.listos, SeccionDePedido.LISTOS, listOf(secciones.porAceptar, secciones.enPreparacion), cargarMas)
         tarjetas(
             TextosPedidosEnLinea.SECCION_HOY, secciones.hoy, SeccionDePedido.HOY,
             pie = if (hoyRecortado) {

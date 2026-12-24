@@ -292,6 +292,14 @@ private fun BeneficiosDelFolio(pedido: OnlineOrder) {
     }
 }
 
+/** hz:24d26862:D4: lo que [seccionesDeFolios] pone arriba de los pedidos normales: al cambiar, los mueve. */
+internal fun lugarDeLosFolios(lista: ListaPorPagar?, coincidencias: ListaPorPagar?, busqueda: String): Any? = lista?.let {
+    listOf(
+        busqueda, it.tarjetasPorAbrir.map { t -> t.orderId }, it.porPagar.map { p -> p.orderId }, it.porEntregar.map { p -> p.orderId },
+        guardadosAVer(it, coincidencias, busqueda).map { g -> g.clave to g.desenlace },
+    )
+}
+
 /**
  * Las filas de la pantalla para los folios: buscador, «Por pagar» y «Por entregar» (más sus estados: error con «Reintentar»,
  * vacío con su porqué, sin resultados, «de hace N min», «Cargar más»). El número de cada cabecera nunca contradice su lista.

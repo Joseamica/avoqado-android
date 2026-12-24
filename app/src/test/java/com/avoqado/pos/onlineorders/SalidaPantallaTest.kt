@@ -4,16 +4,20 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.core.util.VenueTimeZone
 import com.avoqado.pos.onlineorders.data.OnlineOrdersRepository
@@ -30,8 +34,10 @@ import com.avoqado.pos.onlineorders.domain.OnlineOrderStatus
 import com.avoqado.pos.onlineorders.domain.ResultadoYaLlego
 import com.avoqado.pos.onlineorders.domain.ResultadoYaLlegoPagado
 import com.avoqado.pos.onlineorders.domain.SalidaDeClase
+import com.avoqado.pos.onlineorders.presentation.ListaDeBandeja
 import com.avoqado.pos.onlineorders.presentation.OnlineOrdersScreen
 import com.avoqado.pos.onlineorders.presentation.OnlineOrdersViewModel
+import com.avoqado.pos.onlineorders.presentation.SeccionesBandeja
 import com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea
 import com.avoqado.pos.onlineorders.presentation.seccionesDeFolios
 import io.mockk.coEvery
@@ -95,22 +101,30 @@ class SalidaPantallaTest {
             porPagar, porEntregar, CursoresPorPagar(null, null), alLlegar = alLlegar,
         )
 
-    private fun elServidorDice(hora: Instant, bandeja: List<OnlineOrder> = emptyList()) = coEvery { repo.inbox(any(), any(), any()) } returns Result.success(
-        Inbox(hora, 0, 0, bandeja.size, bandeja, storeOff = false, truncated = false, nextCursor = null),
-    )
+    /** Los pedidos normales de la siguiente lectura de la bandeja. */
+    private var enBandeja = emptyList<OnlineOrder>()
+
+    private fun elServidorDice(hora: Instant, bandeja: List<OnlineOrder> = emptyList()) {
+        enBandeja = bandeja
+        coEvery { repo.inbox(any(), any(), any()) } coAnswers {
+            Result.success(Inbox(hora, 0, 0, enBandeja.size, enBandeja, storeOff = false, truncated = false, nextCursor = null))
+        }
+    }
 
     private fun ver(
         porPagar: List<OnlineOrder> = emptyList(), porEntregar: List<OnlineOrder> = emptyList(), alLlegar: List<GuardadoParaCaja> = emptyList(),
         efectivoSinSubir: Map<String, Long> = emptyMap(), servidor: Instant = Instant.parse("2026-12-05T18:00:00Z"),
         bandeja: List<OnlineOrder> = emptyList(),
+        /** El PIN que teclea un gerente; null = quien usa la caja ya tiene el permiso. */
+        pinDelGerente: (() -> String?)? = null,
     ) {
         elServidorDice(servidor, bandeja)
         val guardada = lista(porPagar, porEntregar, alLlegar)
         leida = Result.success(guardada)
         vm = OnlineOrdersViewModel(
-            repositorio = repo, permisoActualizar = { true }, permisoCancelar = { true }, tienePlan = { true }, hayPedidosAbiertos = { true },
-            permisoCobrar = { true }, leerPorPagar = { _, _, _ -> leida }, foliosGuardados = { guardada },
-            efectivoEnCola = { efectivoSinSubir },
+            repositorio = repo, permisoActualizar = { pinDelGerente == null }, permisoCancelar = { true }, tienePlan = { true },
+            hayPedidosAbiertos = { true }, permisoCobrar = { true }, leerPorPagar = { _, _, _ -> leida }, foliosGuardados = { guardada },
+            efectivoEnCola = { efectivoSinSubir }, pinPrendido = { pinDelGerente != null }, pedirPin = { _, _, _ -> pinDelGerente?.invoke() },
         )
         rule.setContent { OnlineOrdersScreen(onDismiss = {}, viewModel = vm) }
         rule.waitForIdle()
@@ -314,7 +328,7 @@ class SalidaPantallaTest {
 
     private fun tocar(etiqueta: String) = rule.onNodeWithTag(etiqueta).performClick()
 
-    /** Más que el medio segundo en que «Listo», «Entregado» y «Ya llegó» no contestan. */
+    /** Más que el medio segundo en que los botones que actúan no contestan. */
     private fun dejarPasar() {
         rule.mainClock.advanceTimeBy(600)
         rule.waitForIdle()
@@ -359,7 +373,7 @@ class SalidaPantallaTest {
     }
 
     /** Uno ya pagado que está llegando: «Ya llegó» lo pasa a «Por entregar» y «Listo» le deja sólo «Entregado». */
-    private fun verUnoPorLlegar() {
+    private fun verUnoPorLlegar(bandeja: List<OnlineOrder> = emptyList()) {
         val n1 = folio("n1", null, pagado = true)
         coEvery { repo.yaLlegoPagado("n1", any(), any()) } coAnswers {
             leida = Result.success(lista(porEntregar = listOf(n1)))
@@ -370,7 +384,7 @@ class SalidaPantallaTest {
             AccionResultado.Hecho
         }
         coEvery { repo.delivered("n1", any(), any()) } returns AccionResultado.Hecho
-        ver(alLlegar = listOf(guardado(null).copy(guardadoId = null, orderId = "n1", pagado = true)))
+        ver(alLlegar = listOf(guardado(null).copy(guardadoId = null, orderId = "n1", pagado = true)), bandeja = bandeja)
     }
 
     /** Medido en una tableta: el segundo toque de «Ya llegó», ~670 ms después, cayó en «Listo» y a la clienta le salió «¡Listo para recoger!». */
@@ -472,6 +486,123 @@ class SalidaPantallaTest {
         dejarPasar()
         tocar("ya-llego-g2"); rule.waitForIdle()
         assertEquals(listOf("g1", "g2"), mandados)
+    }
+
+    // hz:24d26862:D4: lo mismo en los pedidos normales. Medido en una tableta: dos toques en «Listo» (431 ms) o en «Entregado» (387 ms)
+    // marcaron también el siguiente, de otro cliente.
+
+    /** Donde está el dedo: la lista se mueve, el dedo no. */
+    private fun puntoDe(etiqueta: String) = rule.onNodeWithTag(etiqueta).fetchSemanticsNode().boundsInRoot.center
+
+    private fun tocarEn(punto: Offset) {
+        rule.onRoot().performTouchInput { click(punto) }
+        rule.waitForIdle()
+    }
+
+    private fun normal(id: String, estado: OnlineOrderStatus) = folio(id, null, pagado = true).copy(status = estado, requiresAcceptance = true)
+
+    /** El SERVIDOR pasa el pedido a [estado] y así sale en la siguiente lectura. Lo que se le mandó queda en [tocados]. */
+    private fun loPasaA(que: String, id: String, estado: OnlineOrderStatus): AccionResultado {
+        tocados += "$que $id"
+        enBandeja = enBandeja.map { if (it.orderId == id) it.copy(status = estado) else it }
+        return AccionResultado.Hecho
+    }
+
+    private fun elServidorMueveLosNormales() {
+        coEvery { repo.ready(any(), any(), any()) } coAnswers { loPasaA("listo", firstArg(), OnlineOrderStatus.READY) }
+        coEvery { repo.delivered(any(), any(), any()) } coAnswers { loPasaA("entregado", firstArg(), OnlineOrderStatus.COMPLETED) }
+    }
+
+    /** Dos en la misma sección y dos toques en el mismo punto: el segundo cae en el botón del que subió. A propósito, después, sí cuenta. */
+    private fun repetirEnUnoNormal(boton: String, estado: OnlineOrderStatus) {
+        elServidorMueveLosNormales()
+        ver(bandeja = listOf(normal("o1", estado), normal("o2", estado)))
+        dejarPasar()
+        val dedo = puntoDe("$boton-o1")
+
+        tocarEn(dedo)
+        assertEquals(listOf("$boton o1"), tocados)
+        assertEquals("el de abajo quedó bajo el dedo", dedo, puntoDe("$boton-o2"))
+        tocarEn(dedo)
+        assertEquals(listOf("$boton o1"), tocados)
+
+        dejarPasar()
+        tocarEn(dedo)
+        assertEquals(listOf("$boton o1", "$boton o2"), tocados)
+    }
+
+    @Test
+    fun `P1 repetir Listo en un pedido normal no marca el de abajo`() = repetirEnUnoNormal("listo", OnlineOrderStatus.ACCEPTED)
+
+    @Test
+    fun `P1 repetir Entregado en un pedido normal no entrega el de abajo`() = repetirEnUnoNormal("entregado", OnlineOrderStatus.READY)
+
+    /** El que llega sale de «Se prepara al llegar» y entra arriba, en «Por entregar»: los normales se mueven. */
+    @Test
+    fun `P1 repetir Ya llego no marca un pedido normal`() {
+        elServidorMueveLosNormales()
+        verUnoPorLlegar(bandeja = listOf(normal("o1", OnlineOrderStatus.ACCEPTED), normal("o2", OnlineOrderStatus.READY)))
+        dejarPasar()
+
+        tocar("ya-llego-n1"); rule.waitForIdle()
+        rule.onNodeWithTag("folio-entregado-n1").assertExists()
+        for (boton in listOf("listo-o1", "entregado-o1", "entregado-o2")) { tocar(boton); rule.waitForIdle() }
+        assertEquals(emptyList<String>(), tocados)
+
+        dejarPasar()
+        tocar("entregado-o2"); rule.waitForIdle()
+        assertEquals(listOf("entregado o2"), tocados)
+    }
+
+    @Test
+    fun `P1 con el PIN del gerente un toque a proposito marca uno, y repetirlo no pide otro PIN`() {
+        var pines = 0
+        elServidorMueveLosNormales()
+        ver(bandeja = listOf("o1", "o2").map { normal(it, OnlineOrderStatus.ACCEPTED) }, pinDelGerente = { "tok${++pines}" })
+        dejarPasar()
+        val dedo = puntoDe("listo-o1")
+
+        tocarEn(dedo)
+        tocarEn(dedo)
+        assertEquals(listOf("listo o1"), tocados)
+        assertEquals(1, pines)
+
+        dejarPasar()
+        tocarEn(dedo)
+        assertEquals(listOf("listo o1", "listo o2"), tocados)
+        coVerify(exactly = 1) { repo.ready("o1", "tok1", any()) }
+        coVerify(exactly = 1) { repo.ready("o2", "tok2", any()) }
+    }
+
+    /** Uno solo: tras «Listo», donde estaba quedan «Cobrar» (si debe) o «Reimprimir» (si ya pagó) del mismo pedido. */
+    @Test
+    fun `P1 repetir Listo no abre el cobro ni reimprime la comanda`() {
+        val pagado = normal("o1", OnlineOrderStatus.ACCEPTED)
+        var pedido by mutableStateOf(pagado)
+        rule.setContent {
+            ListaDeBandeja(
+                secciones = SeccionesBandeja(
+                    enPreparacion = listOf(pedido).filter { it.status == OnlineOrderStatus.ACCEPTED }, listos = listOf(pedido).filter { it.status == OnlineOrderStatus.READY },
+                ),
+                sinConexion = false, ocupados = emptySet(), hayMas = false, cargandoMas = false, hoyRecortado = false,
+                puedeActualizar = true, puedeCancelar = true, puedeCobrar = true, onPedirDialogo = { _, _ -> },
+                onListo = { tocados += "listo"; pedido = pedido.copy(status = OnlineOrderStatus.READY) }, onEntregado = { tocados += "entregado" },
+                onCobrar = { tocados += "cobrar" }, onReimprimir = { tocados += "reimprimir" }, onCargarMas = {},
+            )
+        }
+        for ((empieza, debajo) in listOf(pagado to "reimprimir", pagado.copy(paymentStatus = "PENDING", remainingCents = 8400) to "cobrar")) {
+            tocados.clear()
+            pedido = empieza
+            rule.waitForIdle()
+            dejarPasar()
+            val dedo = puntoDe("listo-o1")
+            tocarEn(dedo)
+            tocarEn(dedo)
+            assertEquals("$debajo: repetido", listOf("listo"), tocados)
+            dejarPasar()
+            tocarEn(dedo)
+            assertEquals("$debajo: a propósito", listOf("listo", debajo), tocados)
+        }
     }
 
     /** Un SERVIDOR viejo no manda ni `salida` ni el conteo; uno nuevo sin nadie esperando, tampoco. */
