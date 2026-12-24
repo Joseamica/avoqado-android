@@ -4824,6 +4824,30 @@ class PagoMixtoViewModelTest {
         assertEquals(PaymentFlowState.SelectingPaymentMethod(33_000), vm.state.value)
     }
 
+    // La cuenta que nació al separar se lee con su folio antes de que este aparato reciba el acuse: su efectivo sigue en la cola con la llave
+    // con que nació aquí. Sin preguntar por ella, el cobro pedía otra vez lo que ya se cobró.
+    @Test fun `D11 una cuenta separada también espera lo que está en la cola con la llave con que nació`() = runTest {
+        var porSubir = 1
+        coEvery { colaDeMesas.trabajoSinResolverDeLaOrden("venue-1", setOf("llave-de-aqui")) } answers { enLaCola("PAY_CASH", porSubir) }
+        val vm = cobroAbiertoSinRed(local = 20_000, delServidor = 30_000)
+        coEvery { mesas.getOrderDetail("venue-1", "orden-1") } answers {
+            val detalle = if (porSubir > 0) cuenta(total = 30_000, falta = 30_000)
+                else cuenta(total = 30_000, pagado = 10_000, falta = 20_000, pagos = listOf(abono("p-propio", 10_000)))
+            Result.success(detalle.copy(separadaDe = com.avoqado.pos.tables.data.CuentaDeOrigen("orden-0", newLocalOrderId = "llave-de-aqui")))
+        }
+
+        conectado.value = true
+        advanceTimeBy(5_001)
+        runCurrent()
+        assertNull("nunca enseña la cuenta sin el efectivo que ya se cobró", vm.estadoDeLaCuenta.value)
+        assertEquals(com.avoqado.pos.tables.presentation.CAMBIOS_SIN_SINCRONIZAR, vm.lectura()?.aviso)
+
+        porSubir = 0
+        advanceTimeBy(1_001)
+        runCurrent()
+        assertEquals(PaymentFlowState.SelectingPaymentMethod(20_000), vm.state.value)
+    }
+
     // hz:14c40593:D13: la propina era de toda la cuenta. Si otra persona ya cobró una parte, la última no la paga completa.
     @Test fun `D13 si otro cobró una parte después de elegir la propina, se quita y lo dice`() = runTest {
         simularDiscoDePreparacion()
