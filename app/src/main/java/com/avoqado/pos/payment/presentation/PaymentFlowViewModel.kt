@@ -3713,6 +3713,8 @@ class PaymentFlowViewModel @Inject constructor(
         val ultimoPagoRegistrado: UltimoPagoDeMesa?,
         /** hz:14c40593:D4 (A10): el dinero entró a otra cuenta; al releer ésta ya no hay nada que cobrar y se dice dónde quedó. */
         val enOtraCuenta: String? = null,
+        /** Lo recibido por esta parte: en la cola todavía no tiene el id de su pago; se anota con él al subir. */
+        val efectivo: EfectivoDeAbonoConfirmado? = null,
     )
 
     private var aperturaMixta: AperturaMixta? = null
@@ -4409,13 +4411,12 @@ class PaymentFlowViewModel @Inject constructor(
             val clave = exito.paymentId?.takeIf { it.isNotBlank() } ?: "cajon-${java.util.UUID.randomUUID()}"
             anotarCambioDeMesa(intento.apertura, clave, exito.changeAmount, efectivoRecibidoCents)
         }
+        val efectivo = efectivoRecibidoCents?.let { EfectivoDeAbonoConfirmado(it, exito.roundingCents) }
         val ultimos4 = tarjeta?.cardLastFour?.takeIf { it.length == 4 && it.all { digito -> digito in '0'..'9' } }
         exito.paymentId?.takeIf { it.isNotBlank() }?.let { pago ->
             val etiquetaDelPago = etiqueta ?: ultimos4?.let { "Tarjeta ····$it" }
             if (etiquetaDelPago != null) etiquetasDeAbonosLocales[pago] = etiquetaDelPago
-            if (efectivoRecibidoCents != null) {
-                efectivoDePartes[pago] = EfectivoDeAbonoConfirmado(efectivoRecibidoCents, exito.roundingCents)
-            }
+            if (efectivo != null) efectivoDePartes[pago] = efectivo
             if (tarjeta != null) guardarComprobanteDeTarjeta(pago, tarjeta, ultimos4, exito, intento)
         }
         val ultimoPagoRegistrado = intento.ultimoPagoDeMesa?.takeUnless { exito.isQueued }?.let { preparado ->
@@ -4430,7 +4431,7 @@ class PaymentFlowViewModel @Inject constructor(
                 urlDelReciboDelPago = com.avoqado.pos.core.data.network.resolveReceiptUrl(exito.receiptUrl, exito.receiptAccessKey),
             )
         }
-        parteCobradaMixta = ParteCobradaMixta(intento, exito, respaldo, cierre, ultimoPagoRegistrado, enOtraCuenta)
+        parteCobradaMixta = ParteCobradaMixta(intento, exito, respaldo, cierre, ultimoPagoRegistrado, enOtraCuenta, efectivo)
         if (exito.isQueued) {
             if (intento.preparado != null) registroEnEstaMesa = false
             val espera = LeyendoLaCuenta(Paso.EN_COLA, exito.changeAmount)
@@ -4473,6 +4474,8 @@ class PaymentFlowViewModel @Inject constructor(
                     }
                     if (!sigueEnCola()) return@launch
                     lastPaymentId = pago
+                    // El efectivo de una mesa sube por la cola de mesas, donde [conDatosLocales] no busca: sin esto el recibo no traía el cambio.
+                    if (pago != null && parte.efectivo != null) efectivoDePartes[pago] = parte.efectivo
                     parteCobradaMixta = parte.copy(
                         exito = parte.exito.copy(
                             paymentId = pago,
