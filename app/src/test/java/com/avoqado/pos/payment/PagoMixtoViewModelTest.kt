@@ -5114,6 +5114,25 @@ class PagoMixtoViewModelTest {
         }
     }
 
+    // Auditoría r4 #2: cobrada sin red, su propina seguía guardada y el siguiente cobro sin red de esa cuenta la sumaba otra vez.
+    @Test fun `D13 la propina que ya se cobró sin red no se suma al siguiente cobro de esa cuenta`() = runTest {
+        conPropinaDeTodaLaCuenta()
+        coEvery {
+            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
+        } returns Result.failure(IOException("sin respuesta"))
+        val ticket = slot<ReceiptData>()
+        coEvery { impresora.autoPrintReceipt(capture(ticket)) } returns Unit
+        val vm = abreSinLeer(30_000)
+        vm.confirmCashPreset(33_000)
+        runCurrent()
+        assertTrue("montaje: quedó por subir, fue ${vm.state.value}", (vm.state.value as? PaymentFlowState.Success)?.isQueued == true)
+        assertEquals(listOf(30_000 to 3_000), reservas.values.map { it.amountCents to it.tipCents })
+        assertEquals("el ticket de este cobro sí la lleva", 3_000, ticket.captured.tipAmount)
+
+        // En otra caja agregan $300 y la red sigue caída: se piden los $300 nuevos, sin la propina que ya se pagó.
+        assertEquals(PaymentFlowState.SelectingPaymentMethod(30_000), abreSinLeer(30_000).state.value)
+    }
+
     // Auditoría r3 #5: quien paga lo que falta elige lo mismo que ya se había quitado. Es suya: no se quita otra vez.
     @Test fun `D2 la propina elegida sin red se queda aunque sea igual a la que se quitó`() = runTest {
         conPropinaDeTodaLaCuenta()
