@@ -17,6 +17,7 @@ import androidx.compose.ui.test.performTextReplacement
 import com.avoqado.pos.articles.data.ArticlesRepository
 import com.avoqado.pos.articles.data.model.ModifierGroup
 import com.avoqado.pos.articles.presentation.modifiers.ModifierDetailSheet
+import com.avoqado.pos.articles.presentation.modifiers.unidadesPara
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.domain.PlanManager
 import com.avoqado.pos.core.domain.RoleManager
@@ -420,9 +421,9 @@ class InsumoDelExtraTest {
         assertTrue(guardados.isEmpty())
     }
 
-    /** El panel no puede guardar «Pieza» ni «Botella» en un extra: les pone «Unidad», y el SERVIDOR sí las convierte. */
-    @Test fun `un insumo por botella que el panel ligo en Unidad se puede cambiar`() {
-        abrir(ligado(cantidad = "\"1\"", unidad = "\"UNIT\"", unidadDelInsumo = "BOTTLE"))
+    /** El panel no puede guardar «Pieza» en un extra: le pone «Unidad», que es lo mismo. */
+    @Test fun `un insumo por pieza que el panel ligo en Unidad se puede cambiar`() {
+        abrir(ligado(cantidad = "\"1\"", unidad = "\"UNIT\"", unidadDelInsumo = "PIECE"))
         campo("1.0").performTextReplacement("2")
         val guardado = guarda()
         assertEquals(2.0, guardado.numero("quantityPerUnit")!!, 0.0)
@@ -446,5 +447,19 @@ class InsumoDelExtraTest {
         assertFalse(hay("Unidad (u)"))
         campo("1.0").performTextReplacement("2")
         assertEquals("descuenta en la del insumo", JsonNull, guarda()["unit"])
+    }
+
+    /**
+     * Auditorías r2 y r3: el SERVIDOR cuenta 1 caja, bolsa, botella, lata o frasco como 1 «Unidad», así que ofrecerla descontaba el
+     * envase entero. Se recorren TODAS las unidades del SERVIDOR (`Unit` de Prisma, 23-dic): «Unidad» sólo donde sabe las piezas.
+     */
+    @Test fun `Unidad solo se ofrece donde el servidor sabe cuantas piezas trae`() {
+        val todas = listOf(
+            "MILLIGRAM", "GRAM", "KILOGRAM", "TON", "OUNCE", "POUND", "MILLILITER", "LITER", "TEASPOON", "TABLESPOON", "FLUID_OUNCE",
+            "CUP", "PINT", "QUART", "GALLON", "UNIT", "PIECE", "DOZEN", "CASE", "BOX", "BAG", "BOTTLE", "CAN", "JAR", "MILLIMETER",
+            "CENTIMETER", "METER", "INCH", "FOOT", "CELSIUS", "FAHRENHEIT", "MINUTE", "HOUR", "DAY",
+        )
+        assertEquals(setOf("UNIT", "PIECE", "DOZEN", "CASE"), todas.filter { "UNIT" in unidadesPara(it) }.toSet())
+        assertTrue("la del insumo siempre va, y primero", todas.all { unidadesPara(it).first() == it })
     }
 }

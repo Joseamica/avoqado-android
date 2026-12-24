@@ -92,10 +92,10 @@ class PresupuestoIlegibleTest {
         // Tecleado letra por letra: el «2.5» que ignoraba el punto acababa en 25 (auditoría r2).
         campo("Cant.").performTextClearance()
         for (tecla in listOf("2", ".", "5")) campo("Cant.").performTextInput(tecla)
-        creaYAvisa("La cantidad de «Silla» tiene que ser un número entero, sin puntos ni comas.", "2.5")
+        creaYAvisa("La cantidad de «Silla» tiene que ser un número entero de 1 en adelante, sin puntos ni comas.", "2.5")
         for (malo in listOf("-2", "2,000", "dos")) {
             campo("Cant.").performTextReplacement(malo)
-            creaYAvisa("La cantidad de «Silla» tiene que ser un número entero, sin puntos ni comas.", malo)
+            creaYAvisa("La cantidad de «Silla» tiene que ser un número entero de 1 en adelante, sin puntos ni comas.", malo)
         }
 
         campo("Cant.").performTextReplacement("0")
@@ -103,7 +103,7 @@ class PresupuestoIlegibleTest {
         campo("Cant.").performTextClearance()
         creaYAvisa("Escribe la cantidad de «Silla».")
 
-        campo("Cant.").performTextReplacement("10")
+        campo("Cant.").performTextReplacement("10 ")
         toca("Crear")
         assertEquals(listOf(listOf(item("Silla", 10, 900.0))), enviados)
     }

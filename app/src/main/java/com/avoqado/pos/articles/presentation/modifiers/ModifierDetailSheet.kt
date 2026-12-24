@@ -91,8 +91,8 @@ fun ModifierDetailSheet(
     val cantidadGuardada = modifier.quantityPerUnit?.toBigDecimal()?.toPlainString() ?: ""
     var quantityPerUnit by remember { mutableStateOf(cantidadGuardada) }
     // Con el nombre del SERVIDOR, que tiene más unidades que [MeasurementUnit]. Sin unidad propia, el extra descuenta en la del insumo.
-    // En caja o bolsa el SERVIDOR cuenta «Unidad» como la caja entera: se enseña lo que de verdad descuenta.
-    val unidadGuardada = modifier.unit.takeUnless { it == "UNIT" && modifier.rawMaterial?.unit in SIN_PIEZA_SUELTA } ?: modifier.rawMaterial?.unit
+    // En caja, frasco… el SERVIDOR cuenta «Unidad» como el envase entero: se enseña lo que de verdad descuenta.
+    val unidadGuardada = modifier.unit.takeUnless { it == "UNIT" && modifier.rawMaterial?.unit in ENVASES } ?: modifier.rawMaterial?.unit
     var unidad by remember { mutableStateOf(unidadGuardada) }
     var materialSearchQuery by remember { mutableStateOf("") }
     var saveError by remember { mutableStateOf<String?>(null) }
@@ -495,10 +495,12 @@ private fun UnitDropdownSelector(
 
 private val PESO = listOf("KILOGRAM", "GRAM", "OUNCE", "POUND")
 private val VOLUMEN = listOf("LITER", "MILLILITER", "CUP", "TABLESPOON", "TEASPOON")
-private val POR_PIEZA = listOf("PIECE", "DOZEN", "CASE", "BOTTLE", "CAN", "JAR")
 
-/** El SERVIDOR no sabe cuántas piezas trae: 1 «Unidad» de estas descuenta la caja entera (`unitConversion.ts`). Sólo su propia unidad. */
-private val SIN_PIEZA_SUELTA = setOf("BOX", "BAG")
+/** El SERVIDOR sabe cuántas piezas trae: 1, 12 y 24 (`unitConversion.ts`). */
+private val CON_PIEZAS = setOf("PIECE", "DOZEN", "CASE")
+
+/** De éstos no: 1 «Unidad» descuenta el envase entero, así que sólo se ofrece el envase (auditorías r2 y r3). */
+private val ENVASES = setOf("BOX", "BAG", "BOTTLE", "CAN", "JAR")
 
 /** Las que el SERVIDOR acepta al guardar un extra (`CreateModifierSchema`); con otra contesta 400. */
 private val UNIDADES_QUE_ACEPTA_UN_EXTRA = PESO + VOLUMEN + "UNIT"
@@ -507,11 +509,11 @@ private val UNIDADES_QUE_ACEPTA_UN_EXTRA = PESO + VOLUMEN + "UNIT"
  * La unidad del insumo y las de su mismo tipo, como `areUnitsCompatible` del SERVIDOR. Con otra se guarda y no descuenta nunca
  * (auditoría r1 de hz:00e03653:D6). Sin saber la del insumo se ofrecen todas.
  */
-private fun unidadesPara(delInsumo: String?): List<String> = when (delInsumo) {
+internal fun unidadesPara(delInsumo: String?): List<String> = when (delInsumo) {
     null -> UNIDADES_QUE_ACEPTA_UN_EXTRA
     in PESO, "MILLIGRAM", "TON" -> listOf(delInsumo) + PESO
     in VOLUMEN, "FLUID_OUNCE", "PINT", "QUART", "GALLON" -> listOf(delInsumo) + VOLUMEN
-    in POR_PIEZA -> listOf(delInsumo, "UNIT")
+    in CON_PIEZAS -> listOf(delInsumo, "UNIT")
     else -> listOf(delInsumo)
 }.distinct()
 

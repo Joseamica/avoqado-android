@@ -81,10 +81,11 @@ fun CreateEstimateSheet(
         val sinNombre = items.firstOrNull { it.productName.isBlank() && it.unitPrice.isNotBlank() }
         val aviso = conProducto.firstNotNullOfOrNull { item ->
             val nombre = item.productName.trim()
+            val cantidad = item.quantity.trim()
             when {
                 item.unitPrice.isBlank() -> "Escribe el precio de «$nombre». Si no se cobra, escribe 0."
-                item.quantity.isBlank() || item.quantity.toIntOrNull() == 0 -> "Escribe la cantidad de «$nombre»."
-                (item.quantity.toIntOrNull() ?: 0) < 1 -> "La cantidad de «$nombre» tiene que ser un número entero, sin puntos ni comas."
+                cantidad.isEmpty() || cantidad.toIntOrNull() == 0 -> "Escribe la cantidad de «$nombre»."
+                (cantidad.toIntOrNull() ?: 0) < 1 -> "La cantidad de «$nombre» tiene que ser un número entero de 1 en adelante, sin puntos ni comas."
                 else -> avisoDeImporte("precio de «$nombre»", item.unitPrice)
             }
         } ?: sinNombre?.let { "Escribe el producto del renglón con precio ${it.unitPrice.trim()}, o elimínalo." }
@@ -95,7 +96,7 @@ fun CreateEstimateSheet(
         val estimateItems = conProducto.map { item ->
             EstimatesViewModel.EstimateItemInput(
                 productName = item.productName,
-                quantity = item.quantity.toInt(),
+                quantity = item.quantity.trim().toInt(),
                 unitPrice = item.unitPrice.toDouble(),
             )
         }
