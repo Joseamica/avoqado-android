@@ -1,5 +1,7 @@
 package com.avoqado.pos.customers.presentation
 
+import androidx.activity.compose.BackHandler
+import com.avoqado.pos.core.util.formatMoney
 import com.avoqado.pos.designsystem.components.AvoqadoDropdownMenu
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -150,6 +152,9 @@ private fun TabletCustomersLayout(
     var altaDelFormulario by viewModel::altaDelFormulario
     val clienteEnEdicion by viewModel.clienteEnEdicion.collectAsState()
     var clienteActualizado by viewModel::clienteActualizado
+
+    // «Atrás» del aparato hace lo que la flecha (o la X) de lo que se ve (hz:94a235df:D10). Va antes de los formularios: el suyo gana.
+    BackHandler { if (showCreateCustomer) viewModel.cerrarFormulario() else onDismiss() }
 
     // Edit Customer overlay
     clienteEnEdicion?.let { cliente ->
@@ -411,6 +416,15 @@ private fun PhoneCustomersLayout(
     var altaDelFormulario by viewModel::altaDelFormulario
     val clienteEnEdicion by viewModel.clienteEnEdicion.collectAsState()
     var clienteActualizado by viewModel::clienteActualizado
+
+    // «Atrás» del aparato hace lo que la flecha (o la X) de lo que se ve (hz:94a235df:D10). Va antes de los formularios: el suyo gana.
+    BackHandler {
+        when {
+            showCreateCustomer -> viewModel.cerrarFormulario()
+            selectedCustomer != null -> selectedCustomer = null
+            else -> onDismiss()
+        }
+    }
 
     // Edit Customer overlay
     clienteEnEdicion?.let { cliente ->
@@ -836,7 +850,7 @@ private fun CustomerDetailPanel(
             DetailRow(
                 icon = Icons.Filled.Payments,
                 label = "Total gastado",
-                value = "$${String.format(Locale.US, "%.2f", customer.totalSpent ?: 0.0)}",
+                value = formatMoney(customer.totalSpent ?: 0.0),
             )
             HorizontalDivider(
                 color = MaterialTheme.colorScheme.outlineVariant,
@@ -845,7 +859,7 @@ private fun CustomerDetailPanel(
             DetailRow(
                 icon = Icons.Filled.TrendingUp,
                 label = "Gasto promedio",
-                value = "$${String.format(Locale.US, "%.2f", customer.averageOrderValue ?: 0.0)}",
+                value = formatMoney(customer.averageOrderValue ?: 0.0),
             )
             if (customer.lastVisit != null) {
                 HorizontalDivider(

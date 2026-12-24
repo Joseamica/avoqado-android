@@ -2395,6 +2395,11 @@ class PaymentFlowViewModel @Inject constructor(
         set(value) { savedStateHandle[KEY_UNDETERMINED_REQUEST] = value }
 
     private var lastPaymentId: String? = null
+        set(value) {
+            field = value
+            // hz:2ff61ccf:D3: por aquí pasa el id de todo cobro hecho con la pantalla abierta. El que se supo al volver: [resolverPreparadoAnterior].
+            if (value != null && aperturaMixta != null) tableSession.pagosDeLaMismaPersona += value
+        }
     /** Marca y últimos 4 del cobro con tarjeta que devolvió la terminal. Van al ticket impreso. */
     private var lastCardBrand: String? = null
     private var lastCardLastFour: String? = null
@@ -3608,6 +3613,7 @@ class PaymentFlowViewModel @Inject constructor(
             return true
         }
         if (id != null && asentarPreparado(intento, cuenta, id)) {
+            tableSession.pagosDeLaMismaPersona += id
             recuperarPreparacionDeMesa = false
             currentTipCents = preparacionDeMesa.value.propinaPendienteCents
             if (forma is FormaPreparadaDeMesa.Tarjeta) terminalPaymentService.reconocerCobro(intento.llave)
@@ -5962,7 +5968,7 @@ class PaymentFlowViewModel @Inject constructor(
         }
 
     fun currentTipPercentageBaseCents(): Int {
-        return estadoDeLaCuenta.value?.takeIf { it.esRepartible() }?.baseDeLaCuentaCents
+        return estadoDeLaCuenta.value?.takeIf { it.esRepartible() }?.baseDeLaPropinaCents(tableSession.pagosDeLaMismaPersona)
             ?: computeTipPercentageBaseAmount(currentBaseAmount())
     }
 

@@ -78,11 +78,10 @@ import com.avoqado.pos.pos.presentation.product.MiniaturaConIniciales
 import com.avoqado.pos.transactions.data.model.Transaction
 import com.avoqado.pos.transactions.data.model.TransactionRefund
 import androidx.hilt.navigation.compose.hiltViewModel
-import androidx.compose.material3.rememberModalBottomSheetState
 import com.avoqado.pos.customers.presentation.CustomersViewModel
+import com.avoqado.pos.customers.presentation.HojaDeClientes
 import com.avoqado.pos.customers.presentation.CustomersView
 import com.avoqado.pos.customers.presentation.CreateCustomerView
-import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 import com.avoqado.pos.transactions.presentation.exchange.ExchangeEntry
 import com.avoqado.pos.transactions.presentation.exchange.TextosCambio
 import androidx.compose.material.icons.filled.MoreHoriz
@@ -1182,37 +1181,27 @@ private fun CustomerAssignmentSection(transaction: Transaction, viewModel: Trans
     if (picker && viewModel.canAssignCustomer) {
         val customers: CustomersViewModel = hiltViewModel()
         val cerrarHoja: () -> Unit = { createSearch = null; viewModel.cancelCustomerAssignment() }
-        AvoqadoModalBottomSheet(
-            onDismissRequest = cerrarHoja,
-            // En Android 16 Material le gana al «atrás» del formulario y cerraba la hoja a medio guardar (hz:94a235df:D4).
-            alAtras = if (com.avoqado.pos.designsystem.components.LocalEsEscritorio.current) null else cerrarHoja,
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            conXPropia = true,
-            dragHandle = null,
-            containerColor = MaterialTheme.colorScheme.surface,
-        ) {
-            Box(Modifier.fillMaxSize()) {
-                // hz:a3cf9914:D28: con candado el formulario también se abre (después del PIN).
-                if (createSearch != null && viewModel.crearClienteParaAsignar != ActionVisibility.HIDDEN) {
-                    val search = createSearch.orEmpty()
-                    CreateCustomerView(
-                        viewModel = customers,
-                        initialPhone = search.takeIf { it.any(Char::isDigit) },
-                        initialName = search.takeUnless { it.any(Char::isDigit) },
-                        onCustomerCreated = { createSearch = null; viewModel.chooseCustomer(it) },
-                        onBack = { createSearch = null },
-                        alta = altaDelFormulario,
-                        onAlta = { altaDelFormulario = it },
-                    )
-                } else {
-                    CustomersView(
-                        viewModel = customers,
-                        onCustomerSelected = viewModel::chooseCustomer,
-                        onDismiss = viewModel::cancelCustomerAssignment,
-                        onCreateCustomer = { altaDelFormulario = null; createSearch = it },
-                        crearCliente = if (online) viewModel.crearClienteParaAsignar else ActionVisibility.HIDDEN,
-                    )
-                }
+        HojaDeClientes(onCerrar = cerrarHoja) {
+            // hz:a3cf9914:D28: con candado el formulario también se abre (después del PIN).
+            if (createSearch != null && viewModel.crearClienteParaAsignar != ActionVisibility.HIDDEN) {
+                val search = createSearch.orEmpty()
+                CreateCustomerView(
+                    viewModel = customers,
+                    initialPhone = search.takeIf { it.any(Char::isDigit) },
+                    initialName = search.takeUnless { it.any(Char::isDigit) },
+                    onCustomerCreated = { createSearch = null; viewModel.chooseCustomer(it) },
+                    onBack = { createSearch = null },
+                    alta = altaDelFormulario,
+                    onAlta = { altaDelFormulario = it },
+                )
+            } else {
+                CustomersView(
+                    viewModel = customers,
+                    onCustomerSelected = viewModel::chooseCustomer,
+                    onDismiss = viewModel::cancelCustomerAssignment,
+                    onCreateCustomer = { altaDelFormulario = null; createSearch = it },
+                    crearCliente = if (online) viewModel.crearClienteParaAsignar else ActionVisibility.HIDDEN,
+                )
             }
         }
     }

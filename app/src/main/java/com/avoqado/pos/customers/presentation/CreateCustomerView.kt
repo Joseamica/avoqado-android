@@ -8,6 +8,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -25,10 +26,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -42,6 +46,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -52,8 +57,10 @@ import com.avoqado.pos.bloqueo.PantallaDelPos
 import com.avoqado.pos.customers.data.model.Customer
 import com.avoqado.pos.customers.domain.telefonoValido
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
+import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 import com.avoqado.pos.designsystem.components.CloseButton
 import com.avoqado.pos.designsystem.components.PrimaryButton
+import com.avoqado.pos.designsystem.components.SobranteQueNoLlegaALaHoja
 import com.avoqado.pos.designsystem.theme.AvoqadoAdaptiveSizeClass
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.transactions.presentation.exchange.TextosCambio
@@ -89,6 +96,34 @@ class BorradorDeCliente {
             save = { listOf(it.firstName, it.lastName, it.phone, it.email, it.sembrado) },
             restore = { v -> BorradorDeCliente().also { it.firstName = v[0] as String; it.lastName = v[1] as String; it.phone = v[2] as String; it.email = v[3] as String; it.sembrado = v[4] as Boolean } },
         )
+    }
+}
+
+/**
+ * La hoja del selector de clientes y de «Crear cliente» en una venta ya cobrada (detalle, reembolso y cambio). Mientras el
+ * alta guarda no se descarta: el cliente se creaba y no quedaba en la venta (hz:94a235df:D11).
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun HojaDeClientes(onCerrar: () -> Unit, content: @Composable BoxScope.() -> Unit) {
+    val guardando by PantallaDelPos.guardandoAlta.collectAsState()
+    // Aquí y en `confirmValueChange` se lee el valor vivo: el estado de la hoja se queda con la primera lambda.
+    val cerrar: () -> Unit = { if (!PantallaDelPos.guardandoAlta.value) onCerrar() }
+    AvoqadoModalBottomSheet(
+        onDismissRequest = cerrar,
+        // Atrás (en Android 16 Material le gana al del formulario) y Esc no le preguntan a `confirmValueChange`.
+        alAtras = cerrar,
+        // Arrastrar y tocar fuera sí le preguntan.
+        sheetState = rememberModalBottomSheetState(
+            skipPartiallyExpanded = true,
+            confirmValueChange = { it != SheetValue.Hidden || !PantallaDelPos.guardandoAlta.value },
+        ),
+        conXPropia = true,
+        dragHandle = null,
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+        // La rueda del mouse baja la hoja sin «soltarla»: mientras guarda no le llega.
+        Box(Modifier.fillMaxSize().then(if (guardando) Modifier.nestedScroll(SobranteQueNoLlegaALaHoja) else Modifier), content = content)
     }
 }
 

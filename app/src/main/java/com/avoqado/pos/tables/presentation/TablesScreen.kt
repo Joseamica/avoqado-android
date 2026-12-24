@@ -1,5 +1,7 @@
 package com.avoqado.pos.tables.presentation
 
+import com.avoqado.pos.core.util.formatMoney
+import com.avoqado.pos.core.util.formatMoneyFromCents
 import com.avoqado.pos.designsystem.theme.LocalEsOscuro
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -1098,7 +1100,7 @@ private fun TableCheckSheet(
                                     }
                                 }
                                 Text(
-                                    text = "$${String.format(Locale.US, "%.2f", item.total)}",
+                                    text = formatMoney(item.total),
                                     color = if (item.isCortesia) Success else MaterialTheme.colorScheme.onSurface,
                                 )
                             }
@@ -1476,7 +1478,7 @@ internal fun avisosDeUnaSolaCuenta(mesas: List<DiningTable>, accion: String): Li
 
 /** Lo que dice el plano (y las listas de cuentas) de una cuenta: con un abono, lo que falta; si no, su total (hz:403fe421:D3). Sin red, sólo si se sabe. */
 internal fun textoCuentaEnPlano(check: com.avoqado.pos.tables.data.OpenCheckSummary): String =
-    check.porPagar?.takeUnless { check.isProvisional && !check.importeSabido }?.let { "Por pagar $${String.format(Locale.US, "%.2f", it)}" }
+    check.porPagar?.takeUnless { check.isProvisional && !check.importeSabido }?.let { "Por pagar ${formatMoney(it)}" }
         ?: textoTotalDeCuenta(check)
 
 /** El total completo de la cuenta, con o sin abonos: el renglón «Total» de la hoja y su botón sin abonos. Sin red, sólo si se sabe. */
@@ -1495,7 +1497,7 @@ internal fun textoCobrarCuenta(check: com.avoqado.pos.tables.data.OpenCheckSumma
     if (check.isProvisional) return "Cobrar cuenta • ${textoTotalDeCuenta(check)}"
     val alDia = saldo?.takeIf { it.orderId == check.id && it.totalDelPlanoCents == Math.round(check.total * 100).toInt() }
         ?: return "Cobrar cuenta"
-    return if (alDia.pagadoCents > 0) "Cobrar lo que falta • $${String.format(Locale.US, "%.2f", alDia.porPagarCents / 100.0)}"
+    return if (alDia.pagadoCents > 0) "Cobrar lo que falta • ${formatMoneyFromCents(alDia.porPagarCents)}"
     else "Cobrar cuenta • ${textoTotalDeCuenta(check)}"
 }
 
