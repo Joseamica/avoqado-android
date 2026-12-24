@@ -37,7 +37,7 @@ import com.avoqado.pos.articles.data.model.DiscountScope
 import com.avoqado.pos.articles.data.model.DiscountType
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
 import com.avoqado.pos.articles.presentation.products.avisoDeImporte
-import com.avoqado.pos.articles.presentation.avisoDeSelectorSinCargar
+import com.avoqado.pos.articles.presentation.avisoDeSelectorVacio
 import com.avoqado.pos.articles.presentation.selectorDisponible
 import com.avoqado.pos.designsystem.components.AvoqadoFullScreenModal
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
@@ -59,7 +59,7 @@ fun DiscountFormSheet(
     val permisoDelMenu = remember { viewModel.puedeLeerElMenu }
     val negadas by viewModel.listasNegadas.collectAsState()
     // hz:00e03653:D16: «No hay … disponibles» sólo si de verdad no hay.
-    val sinCargar by viewModel.listasSinCargar.collectAsState()
+    val lecturas by viewModel.lecturas.collectAsState()
     val puedeLeerElMenu = selectorDisponible(permisoDelMenu, negadas, ArticleSection.PRODUCTS, ArticleSection.CATEGORIES)
 
     var name by remember { mutableStateOf(discount?.name ?: "") }
@@ -279,7 +279,7 @@ fun DiscountFormSheet(
                     )
                     if (products.isEmpty()) {
                         Text(
-                            text = sinCargar[ArticleSection.PRODUCTS]?.let { avisoDeSelectorSinCargar(ArticleSection.PRODUCTS, it) }
+                            text = avisoDeSelectorVacio(ArticleSection.PRODUCTS, lecturas[ArticleSection.PRODUCTS])
                                 ?: "No hay productos disponibles",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -317,7 +317,7 @@ fun DiscountFormSheet(
                     )
                     if (categories.isEmpty()) {
                         Text(
-                            text = sinCargar[ArticleSection.CATEGORIES]?.let { avisoDeSelectorSinCargar(ArticleSection.CATEGORIES, it) }
+                            text = avisoDeSelectorVacio(ArticleSection.CATEGORIES, lecturas[ArticleSection.CATEGORIES])
                                 ?: "No hay categorías disponibles",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,

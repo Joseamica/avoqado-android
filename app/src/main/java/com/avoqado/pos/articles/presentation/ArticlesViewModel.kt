@@ -101,8 +101,8 @@ class ArticlesViewModel @Inject constructor(
     val vistaSinConexion = repository.vistaSinConexion
     /** D7: las listas que el servidor le negó al puesto; su sección lo dice ([avisoDeListaNegada]) en vez del aviso global. */
     val listasNegadas = repository.listasNegadas
-    /** hz:00e03653:D16: las listas vacías porque no se pudieron cargar; su sección lo dice ([CatalogoSinCargar]). */
-    val listasSinCargar = repository.listasSinCargar
+    /** hz:00e03653:D16: por qué está vacía una lista (se leyó, falló o aún no contesta); su sección lo dice ([CatalogoSinCargar]). */
+    val lecturas = repository.lecturas
 
     // MARK: - Local state
 
@@ -262,11 +262,19 @@ class ArticlesViewModel @Inject constructor(
         val visibles = seccionesVisibles()
         // Sin nada que administrar no se pide nada: la pantalla lo dice (Codex r2 de D4).
         if (visibles.isEmpty()) return
-        if (_selectedSection.value !in visibles) _selectedSection.value = visibles.first()
+        val otraSeccion = _selectedSection.value !in visibles
+        if (otraSeccion) _selectedSection.value = visibles.first()
         viewModelScope.launch {
-            gate.run(workInProgress = ::workInProgress, manual = cambioLaSesion, block = ::refreshNow)
+            // Una sección que nadie ha pedido no se queda sin pedir porque otra esté fresca.
+            gate.run(workInProgress = ::workInProgress, manual = cambioLaSesion || otraSeccion, block = ::refreshNow)
         }
     }
+
+    /**
+     * hz:00e03653:D16: «Reintentar» pide ya la sección que se ve. Por [gate] se quedaba esperando la carga colgada de OTRA sección
+     * y volvía a «Sin conexión» sin haber pedido ésta.
+     */
+    fun reintentar() = loadSectionData(_selectedSection.value)
 
     fun manualRefresh() {
         viewModelScope.launch {

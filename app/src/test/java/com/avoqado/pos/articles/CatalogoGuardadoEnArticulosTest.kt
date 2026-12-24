@@ -1,6 +1,7 @@
 package com.avoqado.pos.articles
 
 import com.avoqado.pos.articles.data.ArticlesRepository
+import com.avoqado.pos.articles.data.ArticlesRepository.Lectura
 import com.avoqado.pos.articles.data.model.ArticleSection
 import com.avoqado.pos.core.data.local.PayloadCache
 import com.avoqado.pos.core.data.local.SecureStorage
@@ -228,7 +229,7 @@ class CatalogoGuardadoEnArticulosTest {
         repo.fetchProducts()
         assertTrue(repo.products.value.isEmpty())
         assertFalse(repo.vistaSinConexion.value)
-        assertEquals(mapOf(ArticleSection.PRODUCTS to FalloDeLectura.SIN_RED), repo.listasSinCargar.value)
+        assertEquals(Lectura.Fallida(FalloDeLectura.SIN_RED), repo.lecturas.value[ArticleSection.PRODUCTS])
     }
 
     @Test

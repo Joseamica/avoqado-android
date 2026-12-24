@@ -49,7 +49,7 @@ class PrecioIlegibleTest {
         every { isSaving } returns MutableStateFlow(false)
         every { vistaSinConexion } returns MutableStateFlow(false)
         every { listasNegadas } returns MutableStateFlow(emptySet())
-        every { listasSinCargar } returns MutableStateFlow(emptyMap())
+        every { lecturas } returns MutableStateFlow(emptyMap())
         every { lastSaveSuccess } returns MutableStateFlow(null)
         every { errorMessage } returns MutableStateFlow(null)
         every { puede(any()) } returns true

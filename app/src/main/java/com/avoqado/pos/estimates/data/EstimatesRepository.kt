@@ -26,6 +26,11 @@ import javax.inject.Singleton
 private const val TAG = "📋 EstimatesRepo"
 private val JSON_MEDIA = "application/json".toMediaType()
 
+/** Se mandó y no sabemos si quedó. */
+data object PresupuestoSinConfirmar : Exception(
+    "No sabemos si el presupuesto se creó. Búscalo en la lista antes de crearlo otra vez.",
+)
+
 @Singleton
 class EstimatesRepository @Inject constructor(
     private val secureStorage: SecureStorage,
@@ -38,7 +43,8 @@ class EstimatesRepository @Inject constructor(
     private val _estimates = MutableStateFlow<List<Estimate>>(emptyList())
     val estimates: StateFlow<List<Estimate>> = _estimates.asStateFlow()
 
-    private val _isLoading = MutableStateFlow(false)
+    /** Nace en `true`: hasta la primera respuesta no se sabe si hay presupuestos. */
+    private val _isLoading = MutableStateFlow(true)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
 
     private val _errorMessage = MutableStateFlow<String?>(null)
@@ -47,12 +53,6 @@ class EstimatesRepository @Inject constructor(
     /** hz:00e03653:D16: por qué falló la última lectura. Sin él, una lista vacía sin internet decía «No hay presupuestos». */
     private val _falloDeCarga = MutableStateFlow<FalloDeLectura?>(null)
     val falloDeCarga: StateFlow<FalloDeLectura?> = _falloDeCarga.asStateFlow()
-
-    /** Sin nada que enseñar lo dice la pantalla; con una lista vieja en pantalla, el aviso de abajo. */
-    private fun noCargo(fallo: FalloDeLectura) {
-        _falloDeCarga.value = fallo
-        if (_estimates.value.isNotEmpty()) _errorMessage.value = "No se pudo actualizar la lista de presupuestos."
-    }
 
     // MARK: - Helpers
 
@@ -70,7 +70,7 @@ class EstimatesRepository @Inject constructor(
     // MARK: - Fetch
 
     suspend fun fetchEstimates() {
-        val url = baseUrl() ?: return
+        val url = baseUrl() ?: run { _isLoading.value = false; return }
         _isLoading.value = true
 
         try {
@@ -85,17 +85,16 @@ class EstimatesRepository @Inject constructor(
                 val list = wrapper.resolved
                 _estimates.value = list
                 _falloDeCarga.value = null
-                _errorMessage.value = null
                 Log.d(TAG, "✅ Loaded ${list.size} estimates")
             } else {
                 Log.e(TAG, "❌ fetchEstimates error: HTTP $code")
-                noCargo(FalloDeLectura.SERVIDOR)
+                _falloDeCarga.value = FalloDeLectura.SERVIDOR
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "❌ fetchEstimates exception: ${e.message}", e)
-            noCargo(FalloDeLectura.de(e))
+            _falloDeCarga.value = FalloDeLectura.de(e)
         } finally {
             _isLoading.value = false
         }
@@ -103,7 +102,7 @@ class EstimatesRepository @Inject constructor(
 
     // MARK: - Create
 
-    /** Si falla, el `message` ya es lo que se le dice a la persona. */
+    /** Si falla, el `message` ya es lo que se le dice a la persona; [PresupuestoSinConfirmar] = se mandó y no se supo. */
     suspend fun createEstimate(payload: String): Result<Unit> {
         val respaldo = "No se pudo crear el presupuesto. Inténtalo de nuevo."
         val url = baseUrl() ?: return Result.failure(IllegalStateException(respaldo))
@@ -117,21 +116,25 @@ class EstimatesRepository @Inject constructor(
             val (code, respuesta) = executeRequest(request)
             if (code in 200..299) {
                 Log.d(TAG, "✅ Estimate created")
-                fetchEstimates()
                 Result.success(Unit)
             } else {
                 Log.e(TAG, "❌ createEstimate error: HTTP $code")
                 // Un 5xx o un 408 pueden llegar después de que sí se creó (mismo criterio que `EnvioConLlave`).
                 val enDuda = code == 408 || code >= 500
-                Result.failure(IllegalStateException(if (enDuda) SIN_CONFIRMAR else ServerErrorText.fromResponseBody(respuesta, respaldo)))
+                Result.failure(if (enDuda) PresupuestoSinConfirmar else IllegalStateException(ServerErrorText.fromResponseBody(respuesta, respaldo)))
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "❌ createEstimate exception: ${e.message}", e)
             // ponytail: esta ruta no tiene llave contra repetidos; si se mandó y no se supo, la lista dice la verdad.
-            val noSalio = e is SesionSinRenovar || nuncaSalio(e)
-            Result.failure(IllegalStateException(if (noSalio) ServerErrorText.humanize(java.net.UnknownHostException()) else SIN_CONFIRMAR, e))
+            Result.failure(
+                when {
+                    e is SesionSinRenovar && FalloDeLectura.de(e) == FalloDeLectura.SERVIDOR -> IllegalStateException(respaldo, e)
+                    e is SesionSinRenovar || nuncaSalio(e) -> IllegalStateException(ServerErrorText.humanize(java.net.UnknownHostException()), e)
+                    else -> PresupuestoSinConfirmar
+                },
+            )
         }
     }
 
@@ -188,9 +191,5 @@ class EstimatesRepository @Inject constructor(
             _errorMessage.value = "Error al eliminar presupuesto"
             false
         }
-    }
-
-    private companion object {
-        const val SIN_CONFIRMAR = "No se pudo confirmar si el presupuesto se creó. Búscalo en la lista antes de crearlo otra vez."
     }
 }

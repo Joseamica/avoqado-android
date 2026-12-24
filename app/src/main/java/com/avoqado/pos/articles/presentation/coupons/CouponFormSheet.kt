@@ -38,6 +38,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import com.avoqado.pos.articles.data.model.AdminCoupon
 import com.avoqado.pos.articles.data.model.ArticleSection
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
+import com.avoqado.pos.articles.presentation.avisoDeSelectorVacio
 import com.avoqado.pos.articles.presentation.selectorDisponible
 import com.avoqado.pos.designsystem.components.AvoqadoFullScreenModal
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
@@ -79,6 +80,7 @@ fun CouponFormSheet(
     // aunque el permiso guardado en el POS diga que sí (Codex r1).
     val permisoDeDescuentos = remember { viewModel.puedeLeerDescuentos }
     val negadas by viewModel.listasNegadas.collectAsState()
+    val lecturas by viewModel.lecturas.collectAsState()
     val puedeLeerDescuentos = selectorDisponible(permisoDeDescuentos, negadas, ArticleSection.DISCOUNTS)
 
     var code by remember { mutableStateOf(coupon?.code ?: "") }
@@ -240,6 +242,15 @@ fun CouponFormSheet(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                } else if (!isEditing && discounts.isEmpty()) {
+                    // hz:00e03653:D16: el selector abría vacío y «Crear» quedaba apagado sin decir por qué.
+                    avisoDeSelectorVacio(ArticleSection.DISCOUNTS, lecturas[ArticleSection.DISCOUNTS])?.let {
+                        Text(
+                            text = it,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
 

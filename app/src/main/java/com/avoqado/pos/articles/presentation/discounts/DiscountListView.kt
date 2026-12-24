@@ -42,6 +42,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.avoqado.pos.articles.data.ArticlesRepository.Lectura
 import com.avoqado.pos.articles.data.model.AdminDiscount
 import com.avoqado.pos.articles.presentation.AccionDeArticulos
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
@@ -64,10 +65,9 @@ fun DiscountListView(viewModel: ArticlesViewModel) {
     val puedeEditar = viewModel.puede(AccionDeArticulos.EDITAR_DESCUENTO)
     val puedeEliminar = viewModel.puede(AccionDeArticulos.ELIMINAR_DESCUENTO)
     val discounts by viewModel.discounts.collectAsState()
-    val isLoading by viewModel.isLoading.collectAsState()
     // hz:5fad4f26:D7: si el servidor le negó la lista al puesto, «No hay descuentos» sería mentira: se dice por qué.
     val negada = ArticleSection.DISCOUNTS in viewModel.listasNegadas.collectAsState().value
-    val fallo = viewModel.listasSinCargar.collectAsState().value[ArticleSection.DISCOUNTS]
+    val lectura = viewModel.lecturas.collectAsState().value[ArticleSection.DISCOUNTS]
 
     var editingDiscount by remember { mutableStateOf<AdminDiscount?>(null) }
     var showCreateForm by remember { mutableStateOf(false) }
@@ -136,13 +136,13 @@ fun DiscountListView(viewModel: ArticlesViewModel) {
         }
 
         // MARK: - Content
-        if (isLoading && discounts.isEmpty()) {
+        if (discounts.isEmpty() && lectura == null) {
             AvoqadoLoadingState(
                 message = "Cargando descuentos...",
                 compact = denseListMode,
             )
-        } else if (discounts.isEmpty() && fallo != null) {
-            CatalogoSinCargar(ArticleSection.DISCOUNTS, fallo, onReintentar = viewModel::manualRefresh)
+        } else if (discounts.isEmpty() && lectura is Lectura.Fallida) {
+            CatalogoSinCargar(ArticleSection.DISCOUNTS, lectura.fallo, onReintentar = viewModel::reintentar)
         } else if (discounts.isEmpty()) {
             Box(
                 modifier = Modifier

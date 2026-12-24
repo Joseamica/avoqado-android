@@ -10,8 +10,10 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.avoqado.pos.articles.data.ArticlesRepository
+import com.avoqado.pos.articles.data.ArticlesRepository.Lectura
 import com.avoqado.pos.articles.data.model.ArticleSection
 import com.avoqado.pos.articles.presentation.categories.CategoryListView
+import com.avoqado.pos.articles.presentation.coupons.CouponFormSheet
 import com.avoqado.pos.articles.presentation.coupons.CouponListView
 import com.avoqado.pos.articles.presentation.creditpacks.CreditPackListView
 import com.avoqado.pos.articles.presentation.discounts.DiscountListView
@@ -34,6 +36,7 @@ import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -42,6 +45,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.net.UnknownHostException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import org.junit.After
 
 /**
  * hz:00e03653:D16: sin internet, «Modificadores» decía «No hay modificadores · Crea tu primer grupo» a un negocio con cinco, y el
@@ -52,14 +58,14 @@ import java.net.UnknownHostException
 class CatalogoSinCargarTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
-    private val sinRed: () -> Pair<Int, String> = { throw UnknownHostException("api.avoqado.io") }
+    private val sinRed: (String) -> Pair<Int, String> = { throw UnknownHostException("api.avoqado.io") }
 
     /** Lo que contesta el SERVIDOR a cualquier lista. */
     @Volatile private var servidor = sinRed
     @Volatile private var sesion = 0L
 
     private val cliente = OkHttpClient.Builder().addInterceptor { chain ->
-        val (code, body) = servidor()
+        val (code, body) = servidor(chain.request().url.encodedPath)
         Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(code).message("-")
             .body(body.toResponseBody("application/json".toMediaType())).build()
     }.build()
@@ -77,6 +83,11 @@ class CatalogoSinCargarTest {
         val puesto = mockk<RoleManager>(relaxed = true) { every { puedeEnArticulos(any()) } returns true }
         ArticlesViewModel(repo, PlanManager(storage), gates, puesto)
     }
+
+    /** El servidor colgado: la petición no contesta hasta que la prueba acaba. */
+    private val colgado = CountDownLatch(1)
+    private fun seCuelga(): Nothing { colgado.await(20, TimeUnit.SECONDS); throw UnknownHostException("colgado") }
+    @After fun soltar() = colgado.countDown()
 
     private var seccion by mutableStateOf(ArticleSection.MODIFIERS)
 
@@ -116,7 +127,7 @@ class CatalogoSinCargarTest {
         for (cual in listOf(ArticleSection.PRODUCTS) + vacios.keys) {
             vm.selectSection(cual)
             rule.runOnIdle { seccion = cual }
-            rule.waitUntil(5_000) { repo.listasSinCargar.value[cual] == FalloDeLectura.SIN_RED && !repo.isLoading.value }
+            rule.waitUntil(5_000) { repo.lecturas.value[cual] == Lectura.Fallida(FalloDeLectura.SIN_RED) }
             rule.waitForIdle()
             assertTrue("$cual dice que no hay conexión", hay("Sin conexión"))
             assertTrue("$cual ofrece «Reintentar»", hay("Reintentar"))
@@ -156,7 +167,7 @@ class CatalogoSinCargarTest {
         servidor = sinRed
         repo.fetchModifierGroups()
         assertEquals(1, repo.modifierGroups.value.size)
-        assertTrue(repo.listasSinCargar.value.isEmpty())
+        assertEquals(Lectura.Hecha, repo.lecturas.value[ArticleSection.MODIFIERS])
     }
 
     @Test fun `el no del puesto gana sobre sin conexion y otra persona empieza limpia`() = runBlocking {
@@ -165,12 +176,55 @@ class CatalogoSinCargarTest {
         servidor = sinRed
         repo.fetchModifierGroups()
         assertTrue(ArticleSection.MODIFIERS in repo.listasNegadas.value)
-        assertTrue(repo.listasSinCargar.value.isEmpty())
+        assertEquals(Lectura.Hecha, repo.lecturas.value[ArticleSection.MODIFIERS])
 
         repo.fetchDiscounts()
-        assertEquals(setOf(ArticleSection.DISCOUNTS), repo.listasSinCargar.value.keys)
+        assertEquals(Lectura.Fallida(FalloDeLectura.SIN_RED), repo.lecturas.value[ArticleSection.DISCOUNTS])
         sesion = 1L
         repo.vaciarSiCambioLaSesion()
-        assertTrue(repo.listasSinCargar.value.isEmpty())
+        assertTrue(repo.lecturas.value.isEmpty())
+    }
+
+    // Codex r1: el servidor colgado, no el que falla al instante.
+
+    @Test fun `si falla otra lista la que sigue cargando no dice que esta vacia`() {
+        servidor = { ruta -> if (ruta.endsWith("/discounts")) seCuelga() else sinRed(ruta) }
+        abrir(ArticleSection.DISCOUNTS)
+        espera("Cargando descuentos")
+        runBlocking { repo.fetchModifierGroups() }
+        assertFalse("el «cargando» compartido se apagó", repo.isLoading.value)
+        rule.waitForIdle()
+        assertTrue(hay("Cargando descuentos"))
+        assertFalse(hay("No hay descuentos") || hay("Crea tu primer"))
+    }
+
+    @Test fun `Reintentar no se queda esperando la carga colgada de otra seccion`() {
+        servidor = { ruta -> if (ruta.endsWith("/products")) seCuelga() else sinRed(ruta) }
+        vm.autoRefresh() // Catálogo abre en Productos, que se cuelga
+        abrir(ArticleSection.MODIFIERS)
+        espera("Sin conexión")
+        servidor = { ruta -> if (ruta.endsWith("/products")) seCuelga() else 200 to """[{"id":"g1","name":"Extras de queso","modifiers":[]}]""" }
+        rule.onNodeWithText("Reintentar").performClick()
+        espera("Extras de queso")
+    }
+
+    @Test fun `el selector de un cupon nuevo dice por que no hay descuentos`() {
+        servidor = sinRed
+        runBlocking { repo.fetchDiscounts() }
+        rule.setContent { AvoqadoTheme { CouponFormSheet(coupon = null, viewModel = vm, onDismiss = {}) } }
+        espera("Sin conexión. No se pudieron cargar los descuentos.")
+        servidor = { 200 to "[]" }
+        runBlocking { repo.fetchDiscounts() }
+        rule.waitForIdle()
+        assertFalse(hay("No se pudieron cargar"))
+    }
+
+    @Test fun `buscar algo que no esta no dice que no hay productos`() {
+        servidor = { ruta -> 200 to if (ruta.endsWith("/products")) """[{"id":"p1","name":"Corte","price":200.0}]""" else "[]" }
+        abrir(ArticleSection.PRODUCTS)
+        espera("Corte")
+        vm.updateSearch("zzzz")
+        espera("No se encontraron productos")
+        assertFalse(hay("Crea tu primer"))
     }
 }

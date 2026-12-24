@@ -193,29 +193,40 @@ class ArticlesRepository @Inject constructor(
         }
         if (code != 403 || !RespuestaProhibida.esFaltaDePermiso(body, permiso) || !sigue(sello)) return false
         _listasNegadas.update { it + lista }
-        _listasSinCargar.update { it - lista }
+        _lecturas.update { it + (lista to Lectura.Hecha) } // contestó: el «no» lo dice [listasNegadas]
         return true
     }
 
     private fun leida(lista: ArticleSection) {
         _listasNegadas.update { it - lista }
-        _listasSinCargar.update { it - lista }
+        _lecturas.update { it + (lista to Lectura.Hecha) }
     }
 
-    // MARK: - Listas que no se pudieron cargar (hz:00e03653:D16)
+    // MARK: - Cómo va la lectura de cada lista (hz:00e03653:D16)
+
+    /** Cómo acabó la última lectura de una lista. Sin ninguna (`null` en [lecturas]) es que todavía no contesta. */
+    sealed interface Lectura {
+        data object Hecha : Lectura
+        data class Fallida(val fallo: FalloDeLectura) : Lectura
+    }
 
     /**
-     * Las listas VACÍAS porque su lectura falló, y por qué. Sin internet, «Modificadores» decía «No hay modificadores» a un negocio
-     * con cinco: la sección dice esto en su lugar ([AvisoDeLecturaFallida]) y no sale otro aviso encima. Se quita como
-     * [_listasNegadas], que gana: si el puesto no la puede ver, eso es lo que se dice.
+     * Por qué está vacía una lista: porque se leyó y no hay nada, porque falló o porque aún no contesta. Sin internet,
+     * «Modificadores» decía «No hay modificadores» a un negocio con cinco. Una por lista: [isLoading] es de todas, y al fallar una
+     * apagaba el «cargando» de la que se estaba viendo. La sección lo dice en su lugar, sin otro aviso encima.
      */
-    private val _listasSinCargar = MutableStateFlow<Map<ArticleSection, FalloDeLectura>>(emptyMap())
-    val listasSinCargar: StateFlow<Map<ArticleSection, FalloDeLectura>> = _listasSinCargar.asStateFlow()
+    private val _lecturas = MutableStateFlow<Map<ArticleSection, Lectura>>(emptyMap())
+    val lecturas: StateFlow<Map<ArticleSection, Lectura>> = _lecturas.asStateFlow()
+
+    private fun empiezaLectura(lista: ArticleSection, vacia: Boolean) {
+        _isLoading.value = vacia
+        _lecturas.update { if (it[lista] is Lectura.Fallida) it - lista else it }
+    }
 
     /** [error] `null` = el SERVIDOR contestó, pero mal. */
     private fun sinCargar(lista: ArticleSection, sello: Long, vacia: Boolean, error: Exception? = null) {
         if (!vacia || !sigue(sello) || error is CancellationException || lista in _listasNegadas.value) return
-        _listasSinCargar.update { it + (lista to (error?.let(FalloDeLectura::de) ?: FalloDeLectura.SERVIDOR)) }
+        _lecturas.update { it + (lista to Lectura.Fallida(error?.let(FalloDeLectura::de) ?: FalloDeLectura.SERVIDOR)) }
     }
 
     // MARK: - Listas de quien salió (hz:5fad4f26:D4)
@@ -265,7 +276,7 @@ class ArticlesRepository @Inject constructor(
         _errorMessage.value = null
         _isLoading.value = false
         _listasNegadas.value = emptySet()
-        _listasSinCargar.value = emptyMap()
+        _lecturas.value = emptyMap()
         productosNegados = false
         turnoNegado = -1L
         Log.d(TAG, "🧹 Cambió la sesión: se vacían las listas de Artículos")
@@ -334,7 +345,7 @@ class ArticlesRepository @Inject constructor(
         val turno = turnoDeProductos.incrementAndGet()
         val url = baseUrl() ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
-        _isLoading.value = _products.value.isEmpty()
+        empiezaLectura(ArticleSection.PRODUCTS, _products.value.isEmpty())
 
         return try {
             val request = Request.Builder()
@@ -513,7 +524,7 @@ class ArticlesRepository @Inject constructor(
         val sello = selloDeEstaCarga()
         val url = baseUrl() ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
-        _isLoading.value = _categories.value.isEmpty()
+        empiezaLectura(ArticleSection.CATEGORIES, _categories.value.isEmpty())
 
         return try {
             val request = Request.Builder()
@@ -630,7 +641,7 @@ class ArticlesRepository @Inject constructor(
         val sello = selloDeEstaCarga()
         val url = modifierBaseUrl() ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
-        _isLoading.value = _modifierGroups.value.isEmpty()
+        empiezaLectura(ArticleSection.MODIFIERS, _modifierGroups.value.isEmpty())
 
         return try {
             val request = Request.Builder()
@@ -818,7 +829,7 @@ class ArticlesRepository @Inject constructor(
         val sello = selloDeEstaCarga()
         val url = baseUrl() ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
-        _isLoading.value = _discounts.value.isEmpty()
+        empiezaLectura(ArticleSection.DISCOUNTS, _discounts.value.isEmpty())
 
         return try {
             val request = Request.Builder()
@@ -935,7 +946,7 @@ class ArticlesRepository @Inject constructor(
         val sello = selloDeEstaCarga()
         val url = baseUrl() ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
-        _isLoading.value = _coupons.value.isEmpty()
+        empiezaLectura(ArticleSection.COUPONS, _coupons.value.isEmpty())
 
         return try {
             val request = Request.Builder()
@@ -1058,7 +1069,7 @@ class ArticlesRepository @Inject constructor(
         val sello = selloDeEstaCarga()
         val url = creditPackBaseUrl() ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
-        _isLoading.value = _creditPacks.value.isEmpty()
+        empiezaLectura(ArticleSection.CREDIT_PACKS, _creditPacks.value.isEmpty())
 
         return try {
             val request = Request.Builder()
@@ -1358,7 +1369,7 @@ class ArticlesRepository @Inject constructor(
         val sello = selloDeEstaCarga()
         val venueId = secureStorage.venueId ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
         val url = "${ApiConstants.BASE_URL}/mobile/venues/$venueId/product-options"
-        _isLoading.value = _productOptions.value.isEmpty()
+        empiezaLectura(ArticleSection.OPTIONS, _productOptions.value.isEmpty())
 
         return try {
             val request = Request.Builder()

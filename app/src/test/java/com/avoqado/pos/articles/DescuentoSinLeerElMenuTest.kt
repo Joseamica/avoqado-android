@@ -2,6 +2,7 @@ package com.avoqado.pos.articles
 
 import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.articles.data.ArticlesRepository
+import com.avoqado.pos.articles.data.ArticlesRepository.Lectura
 import com.avoqado.pos.articles.data.model.AdminDiscount
 import com.avoqado.pos.articles.data.model.ArticleSection
 import com.avoqado.pos.articles.data.model.CreditPackItem
@@ -263,7 +264,7 @@ class DescuentoSinLeerElMenuTest {
         respuestas["/discounts"] = 403 to """{"error":"Forbidden","message":"Plan","featureCode":"PROMOTIONS"}"""
         repo.fetchDiscounts()
         assertTrue("el candado de plan lo resuelve el upsell, no el puesto", repo.listasNegadas.value.isEmpty())
-        assertEquals(FalloDeLectura.SERVIDOR, repo.listasSinCargar.value[ArticleSection.DISCOUNTS])
+        assertEquals(Lectura.Fallida(FalloDeLectura.SERVIDOR), repo.lecturas.value[ArticleSection.DISCOUNTS])
 
         respuestas["/discounts"] = 403 to "<html>Forbidden</html>"
         repo.fetchDiscounts()
@@ -295,7 +296,7 @@ class DescuentoSinLeerElMenuTest {
         repo.fetchProducts()
 
         assertTrue(repo.listasNegadas.value.isEmpty())
-        assertEquals(FalloDeLectura.SERVIDOR, repo.listasSinCargar.value[ArticleSection.PRODUCTS])
+        assertEquals(Lectura.Fallida(FalloDeLectura.SERVIDOR), repo.lecturas.value[ArticleSection.PRODUCTS])
         assertFalse(repo.vistaSinConexion.value)
     }
 

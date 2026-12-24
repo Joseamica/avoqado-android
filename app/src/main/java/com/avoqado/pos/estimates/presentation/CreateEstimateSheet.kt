@@ -108,7 +108,6 @@ fun CreateEstimateSheet(
             notes = notes.ifBlank { null },
             items = estimateItems,
             onSuccess = { onDismiss() },
-            onError = { createError = it },
         )
     }
 

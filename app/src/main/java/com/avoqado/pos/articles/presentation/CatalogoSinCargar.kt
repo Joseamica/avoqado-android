@@ -7,6 +7,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.avoqado.pos.articles.data.ArticlesRepository
 import com.avoqado.pos.articles.data.model.ArticleSection
 import com.avoqado.pos.core.data.network.FalloDeLectura
 import com.avoqado.pos.designsystem.components.AvisoDeLecturaFallida
@@ -41,8 +42,15 @@ internal fun textosDeCatalogoSinCargar(seccion: ArticleSection, fallo: FalloDeLe
     }
 }
 
-/** Lo mismo en una línea, para un selector dentro de una hoja: ahí no hay «Reintentar». PURA. */
-internal fun avisoDeSelectorSinCargar(seccion: ArticleSection, fallo: FalloDeLectura): String = when (fallo) {
-    FalloDeLectura.SIN_RED -> "Sin conexión. ${textosDeCatalogoSinCargar(seccion, FalloDeLectura.SERVIDOR).titulo}."
-    FalloDeLectura.SERVIDOR -> "${textosDeCatalogoSinCargar(seccion, fallo).titulo}."
+/**
+ * Lo mismo en una línea, para un selector dentro de una hoja (ahí no hay «Reintentar»). `null` = la lista sí se leyó: si está vacía
+ * es que no hay. PURA.
+ */
+internal fun avisoDeSelectorVacio(seccion: ArticleSection, lectura: ArticlesRepository.Lectura?): String? = when (lectura) {
+    ArticlesRepository.Lectura.Hecha -> null
+    null -> "Cargando…"
+    is ArticlesRepository.Lectura.Fallida -> {
+        val noCargaron = textosDeCatalogoSinCargar(seccion, FalloDeLectura.SERVIDOR).titulo
+        if (lectura.fallo == FalloDeLectura.SIN_RED) "Sin conexión. $noCargaron." else "$noCargaron."
+    }
 }

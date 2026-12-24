@@ -38,6 +38,11 @@ class EstimatesViewModel @Inject constructor(
     private val _isSaving = MutableStateFlow(false)
     val isSaving: StateFlow<Boolean> = _isSaving.asStateFlow()
 
+    /** hz:00e03653:D16: por qué no se creó. Vive aquí, no en la hoja: con la red lenta la cierran antes de que llegue la respuesta. */
+    private val _falloAlCrear = MutableStateFlow<Throwable?>(null)
+    val falloAlCrear: StateFlow<Throwable?> = _falloAlCrear.asStateFlow()
+    fun cerrarFalloAlCrear() { _falloAlCrear.value = null }
+
     // MARK: - Inner data classes
 
     data class EstimateItemInput(
@@ -47,14 +52,6 @@ class EstimatesViewModel @Inject constructor(
         val unitPrice: Double = 0.0,
         val taxRate: Double = 0.16,
     )
-
-    // MARK: - Init
-
-    init {
-        viewModelScope.launch {
-            repository.fetchEstimates()
-        }
-    }
 
     // MARK: - Actions
 
@@ -78,7 +75,6 @@ class EstimatesViewModel @Inject constructor(
         validUntil: String? = null,
         items: List<EstimateItemInput>,
         onSuccess: () -> Unit = {},
-        onError: (String) -> Unit = {},
     ) {
         viewModelScope.launch {
             _isSaving.value = true
@@ -111,10 +107,8 @@ class EstimatesViewModel @Inject constructor(
                 }.toString()
                 repository.createEstimate(payload)
                     .onSuccess { onSuccess() }
-                    .onFailure {
-                        onError(it.message.orEmpty())
-                        refresh() // la lista que va a revisar si no se supo si quedó
-                    }
+                    .onFailure { _falloAlCrear.value = it }
+                refresh() // aparte: con la red lenta la hoja no espera a la lista. Y si no se supo, es la que va a revisar.
             } finally {
                 _isSaving.value = false
             }

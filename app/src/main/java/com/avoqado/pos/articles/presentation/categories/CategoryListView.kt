@@ -42,6 +42,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.avoqado.pos.articles.data.ArticlesRepository.Lectura
 import com.avoqado.pos.articles.data.model.ArticleCategory
 import com.avoqado.pos.articles.presentation.AccionDeArticulos
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
@@ -61,10 +62,9 @@ fun CategoryListView(viewModel: ArticlesViewModel) {
     val puedeEditar = viewModel.puede(AccionDeArticulos.EDITAR_CATEGORIA)
     val puedeEliminar = viewModel.puede(AccionDeArticulos.ELIMINAR_CATEGORIA)
     val categories by viewModel.categories.collectAsState()
-    val isLoading by viewModel.isLoading.collectAsState()
     // hz:5fad4f26:D7: si el servidor le negó la lista al puesto, «No hay categorías» sería mentira: se dice por qué.
     val negada = ArticleSection.CATEGORIES in viewModel.listasNegadas.collectAsState().value
-    val fallo = viewModel.listasSinCargar.collectAsState().value[ArticleSection.CATEGORIES]
+    val lectura = viewModel.lecturas.collectAsState().value[ArticleSection.CATEGORIES]
 
     var editingCategory by remember { mutableStateOf<ArticleCategory?>(null) }
     var showCreateForm by remember { mutableStateOf(false) }
@@ -133,13 +133,13 @@ fun CategoryListView(viewModel: ArticlesViewModel) {
         }
 
         // MARK: - Content
-        if (isLoading && categories.isEmpty()) {
+        if (categories.isEmpty() && lectura == null) {
             AvoqadoLoadingState(
                 message = "Cargando categorías...",
                 compact = denseListMode,
             )
-        } else if (categories.isEmpty() && fallo != null) {
-            CatalogoSinCargar(ArticleSection.CATEGORIES, fallo, onReintentar = viewModel::manualRefresh)
+        } else if (categories.isEmpty() && lectura is Lectura.Fallida) {
+            CatalogoSinCargar(ArticleSection.CATEGORIES, lectura.fallo, onReintentar = viewModel::reintentar)
         } else if (categories.isEmpty()) {
             Box(
                 modifier = Modifier

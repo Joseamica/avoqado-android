@@ -32,6 +32,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.VerticalDivider
@@ -53,6 +54,8 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.avoqado.pos.core.data.network.FalloDeLectura
 import com.avoqado.pos.designsystem.components.AvisoDeLecturaFallida
+import com.avoqado.pos.designsystem.components.AvoqadoDialog
+import com.avoqado.pos.estimates.data.PresupuestoSinConfirmar
 import com.avoqado.pos.designsystem.components.TextosDeLecturaFallida
 import com.avoqado.pos.designsystem.components.CircleBackButton
 import com.avoqado.pos.designsystem.components.AvoqadoBrandLoader
@@ -69,6 +72,20 @@ fun EstimatesScreen(
     onDismiss: () -> Unit,
     viewModel: EstimatesViewModel = hiltViewModel(),
 ) {
+    // Cada vez que se abre: sólo se pedía la primera, y «Sin conexión» o una lista vieja se quedaban al volver la red.
+    LaunchedEffect(Unit) { viewModel.refresh() }
+
+    val falloAlCrear by viewModel.falloAlCrear.collectAsState()
+    falloAlCrear?.let { fallo ->
+        AvoqadoDialog(
+            title = if (fallo is PresupuestoSinConfirmar) "No se pudo confirmar" else "No se pudo crear",
+            description = fallo.message.orEmpty(),
+            onDismiss = viewModel::cerrarFalloAlCrear,
+            actionButton = { PrimaryButton(text = "Entendido", onClick = viewModel::cerrarFalloAlCrear) },
+            content = {},
+        )
+    }
+
     if (isTablet) {
         TabletEstimatesLayout(
             viewModel = viewModel,
@@ -205,6 +222,10 @@ private fun TabletEstimatesLayout(
                 )
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                AvisoDeListaVieja(
+                    visible = estimates.isNotEmpty(), fallo = falloDeCarga, isLoading = isLoading, onReintentar = viewModel::refresh,
+                )
 
                 // Estimate list
                 when {
@@ -450,6 +471,10 @@ private fun PhoneEstimatesLayout(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
+            AvisoDeListaVieja(
+                visible = estimates.isNotEmpty(), fallo = falloDeCarga, isLoading = isLoading, onReintentar = viewModel::refresh,
+            )
+
             // List content
             when {
                 isLoading && estimates.isEmpty() -> {
@@ -602,8 +627,25 @@ private fun StatusBadge(status: EstimateStatus) {
 // MARK: - Sin cargar
 
 @Composable
+private fun AvisoDeListaVieja(visible: Boolean, fallo: FalloDeLectura?, isLoading: Boolean, onReintentar: () -> Unit) {
+    if (!visible || (fallo == null && !isLoading)) return
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = AvoqadoTheme.spacing.lg, vertical = AvoqadoTheme.spacing.xs),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = if (isLoading) "Actualizando…" else "No se pudo actualizar: puede faltar algún presupuesto.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        if (!isLoading) TextButton(onClick = onReintentar) { Text("Reintentar") }
+    }
+}
+
+@Composable
 private fun PresupuestosSinCargar(fallo: FalloDeLectura, onReintentar: () -> Unit) {
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    Box(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.Center) {
         AvisoDeLecturaFallida(
             fallo = fallo,
             textos = when (fallo) {
