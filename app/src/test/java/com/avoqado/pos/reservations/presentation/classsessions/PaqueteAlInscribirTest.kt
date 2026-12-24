@@ -1,0 +1,356 @@
+package com.avoqado.pos.reservations.presentation.classsessions
+
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.lifecycle.SavedStateHandle
+import com.avoqado.pos.bloqueo.PantallaDelPos
+import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.util.ConnectivityMonitor
+import com.avoqado.pos.customers.data.CustomersRepository
+import com.avoqado.pos.customers.data.model.Customer
+import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import com.avoqado.pos.pos.data.ClassCheckoutSeed
+import com.avoqado.pos.pos.data.StaffRepository
+import com.avoqado.pos.reservations.data.ClassSessionRepository
+import com.avoqado.pos.reservations.data.InscripcionSinConfirmar
+import com.avoqado.pos.reservations.data.YaSeConto
+import com.avoqado.pos.reservations.data.model.AddAttendeeRequest
+import com.avoqado.pos.reservations.data.model.ClassSession
+import com.avoqado.pos.reservations.data.model.ClassSessionAttendee
+import com.avoqado.pos.reservations.data.model.PackageUse
+import com.avoqado.pos.reservations.domain.ReservationsCapability
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/** hz:99e19f75:D3: al inscribir a mano se usa su paquete y se dice; si no la cubre, también, con «Cobrar» a la mano. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = android.app.Application::class, qualifiers = "w1280dp-h800dp")
+class PaqueteAlInscribirTest {
+
+    @get:Rule val compose = createComposeRule()
+
+    private val pedidas = mutableListOf<AddAttendeeRequest>()
+    private val porCobrar = ClassCheckoutSeed()
+    private var idasACobrar = 0
+    private var pestanasTrabadasAlIrACobrar = false
+    private lateinit var contesta: suspend () -> Result<ClassSessionAttendee>
+    private var lecturas = 0
+    private var clientas = listOf(Customer(id = "c1", firstName = "Ana", lastName = "Gómez"))
+
+    private val usado = PackageUse(used = true, message = "Se usó 1 clase de «8 clases»: le quedan 4.")
+    private val sinPaquete = PackageUse(used = false, message = "No tiene un paquete vigente para esta clase.", reason = "NO_PACKAGE")
+    private val noAlcanza = PackageUse(used = false, message = "A su paquete «8 clases» le queda 1 clase y son 2 lugares.", reason = "NOT_ENOUGH")
+    private lateinit var atras: OnBackPressedDispatcher
+
+    private var clase = Json { ignoreUnknownKeys = true }.decodeFromString(
+        ClassSession.serializer(),
+        """{"id":"s1","venueId":"v1","productId":"p1","product":{"id":"p1","name":"Yoga"},"startsAt":"2026-10-28T14:51:00.000Z",
+            "endsAt":"2026-10-28T15:51:00.000Z","duration":60,"capacity":10,"reservations":[],"enrolled":0}""",
+    )
+
+    private fun abrir(respuesta: PackageUse?, cobra: Boolean = true) = abrir(cobra) { Result.success(ClassSessionAttendee(id = "r1", packageUse = respuesta)) }
+
+    private fun abrir(cobra: Boolean = true, respuesta: suspend () -> Result<ClassSessionAttendee>) {
+        contesta = respuesta
+        val vm = ClassSessionDetailViewModel(
+            repository = mockk<ClassSessionRepository>().also {
+                every { it.changes } returns MutableSharedFlow()
+                coEvery { it.fetchOne("s1", any()) } answers { lecturas++; Result.success(clase) }
+                coEvery { it.addAttendee("s1", capture(pedidas)) } coAnswers { contesta() }
+            },
+            customersRepository = mockk<CustomersRepository>().also {
+                coEvery { it.fetchCustomers(any(), any()) } returns Result.success(clientas)
+            },
+            staffRepository = mockk<StaffRepository>().also { coEvery { it.getActiveStaff(any()) } returns Result.success(emptyList()) },
+            secureStorage = mockk<SecureStorage>(relaxed = true).also { every { it.venueTimezone } returns "America/Mexico_City" },
+            classCheckoutSeed = porCobrar,
+            savedStateHandle = SavedStateHandle(mapOf("sessionId" to "s1")),
+            reservationRepository = mockk(),
+            capabilityProvider = { ReservationsCapability(true, true, true, true) },
+            connectivity = mockk<ConnectivityMonitor>(relaxed = true).also {
+                every { it.isConnected } returns MutableStateFlow(true)
+                every { it.isServerReachable } returns MutableStateFlow(true)
+                every { it.isFullyConnected } returns true
+            },
+        )
+        compose.setContent {
+            atras = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
+            AvoqadoTheme { ClassSessionDetailScreen({}, {}, onChargeSeeded = if (cobra) ({ idasACobrar++; pestanasTrabadasAlIrACobrar = PantallaDelPos.guardandoAlta.value }) else null, viewModel = vm) }
+        }
+        compose.onNodeWithText("Asistentes (0/10)").tocar()
+        abrirHoja()
+    }
+
+    @After fun soltar() { PantallaDelPos.guardandoAlta.value = false }
+
+    private fun abrirHoja() = compose.onNodeWithText("Agregar asistente").tocar()
+    private fun soloInscribir() = compose.onNodeWithContentDescription("Solo inscribir").tocar()
+    private fun inscribirYCobrar() = compose.onNodeWithContentDescription("Inscribir y cobrar").tocar()
+    private fun seLee(texto: String) = compose.onNodeWithText(texto).assertExists()
+    private fun noSeLee(texto: String) = compose.onNodeWithText(texto).assertDoesNotExist()
+
+    private fun SemanticsNodeInteraction.tocar() {
+        performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+    }
+
+    private fun noFueACobrar() {
+        assertFalse(porCobrar.hasPending())
+        assertEquals(0, idasACobrar)
+    }
+
+    @Test fun `Solo inscribir usa su paquete y lo dice, sin nada que tocar`() {
+        abrir(usado)
+        soloInscribir()
+        assertEquals(true, pedidas.single().usePackage)
+        seLee("¡Asistente agregado!")
+        seLee("Se usó 1 clase de «8 clases»: le quedan 4.")
+        noFueACobrar()
+    }
+
+    @Test fun `Inscribir y cobrar con paquete no la lleva a pagar otra vez`() {
+        abrir(usado)
+        inscribirYCobrar()
+        seLee("Se usó 1 clase de «8 clases»: le quedan 4. No hay nada que cobrar.")
+        noSeLee("Cliente existente") // la hoja se cerró
+        noFueACobrar()
+    }
+
+    @Test fun `sin paquete, Solo inscribir lo avisa y Cobrar la lleva a la caja`() {
+        abrir(sinPaquete)
+        soloInscribir()
+        seLee("Ana G. ya tiene su lugar")
+        seLee("No tiene un paquete vigente para esta clase.")
+        noFueACobrar()
+        compose.onNodeWithText("Cobrar").tocar()
+        assertEquals("r1", porCobrar.consume()?.reservationId)
+        assertEquals(1, idasACobrar)
+        noSeLee("Ana G. ya tiene su lugar")
+    }
+
+    @Test fun `sin paquete, Ahora no la deja inscrita sin cobrar`() {
+        abrir(sinPaquete)
+        soloInscribir()
+        compose.onNodeWithText("Ahora no").tocar()
+        noSeLee("Ana G. ya tiene su lugar")
+        noFueACobrar()
+    }
+
+    @Test fun `recepcion, que no cobra, lo lee y sólo cierra`() {
+        abrir(sinPaquete, cobra = false)
+        soloInscribir()
+        noSeLee("Cobrar")
+        compose.onNodeWithText("Entendido").tocar()
+        noSeLee("Ana G. ya tiene su lugar")
+        noFueACobrar()
+    }
+
+    @Test fun `sin paquete, Inscribir y cobrar va directo a la caja, como siempre`() {
+        abrir(sinPaquete)
+        inscribirYCobrar()
+        assertEquals("r1", porCobrar.consume()?.reservationId)
+        assertEquals(1, idasACobrar)
+        noSeLee("Ana G. ya tiene su lugar")
+    }
+
+    @Test fun `su paquete no alcanza - Inscribir y cobrar lo dice antes de llevarla a la caja`() {
+        abrir(noAlcanza)
+        inscribirYCobrar()
+        seLee("Ana G. ya tiene su lugar")
+        seLee("A su paquete «8 clases» le queda 1 clase y son 2 lugares.")
+        noFueACobrar()
+        compose.onNodeWithText("Cobrar").tocar()
+        assertEquals("r1", porCobrar.consume()?.reservationId)
+        assertEquals(1, idasACobrar)
+    }
+
+    @Test fun `pidieron usar su paquete y no tiene - se dice antes de cobrar`() {
+        abrir {
+            if (pedidas.size == 1) Result.failure(YaSeConto("¿Fue por esta clase?", aMano = true))
+            else Result.success(ClassSessionAttendee(id = "r2", packageUse = sinPaquete))
+        }
+        inscribirYCobrar()
+        compose.onNodeWithText("No, usar su paquete").tocar()
+        seLee("No tiene un paquete vigente para esta clase.")
+        noFueACobrar()
+    }
+
+    @Test fun `mientras inscribe no se puede salir de la clase`() {
+        val llega = CompletableDeferred<Unit>()
+        abrir { llega.await(); Result.success(ClassSessionAttendee(id = "r1", packageUse = usado)) }
+        soloInscribir()
+        compose.onNodeWithContentDescription("Cerrar").assertIsNotEnabled()
+        assertTrue(atras.hasEnabledCallbacks())
+        assertTrue("ni por las pestañas, ni la misma de «Calendario»", PantallaDelPos.guardandoAlta.value)
+        llega.complete(Unit)
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Cerrar").assertIsEnabled()
+        assertFalse(atras.hasEnabledCallbacks())
+        assertFalse(PantallaDelPos.guardandoAlta.value)
+        seLee("Se usó 1 clase de «8 clases»: le quedan 4.")
+    }
+
+    /** `navigateToTab` no navega mientras algo se guarda: si «Cobrar» llega con la marca puesta, la clase se queda sin abrir la caja. */
+    @Test fun `al ir a cobrar las pestanas ya estan libres`() {
+        val llega = CompletableDeferred<Unit>()
+        abrir { llega.await(); Result.success(ClassSessionAttendee(id = "r1", packageUse = sinPaquete)) }
+        inscribirYCobrar()
+        llega.complete(Unit)
+        compose.waitForIdle()
+        assertEquals(1, idasACobrar)
+        assertFalse(pestanasTrabadasAlIrACobrar)
+    }
+
+    /** El primer intento contesta la pregunta; el que sigue, que se usó su paquete. */
+    private fun abrirCon(pregunta: YaSeConto) = abrir {
+        if (pedidas.size == 1) Result.failure(pregunta) else Result.success(ClassSessionAttendee(id = "r2", packageUse = usado))
+    }
+
+    @Test fun `ya estaba en la clase - no se agrega otra vez salvo que lo pidan`() {
+        abrirCon(YaSeConto("Ya tiene lugar en esta clase, con su paquete «8 clases».", aMano = false))
+        inscribirYCobrar()
+        seLee("Ana G. ya estaba en esta clase")
+        seLee("Ya tiene lugar en esta clase, con su paquete «8 clases».")
+        noFueACobrar()
+        compose.onNodeWithText("Agregar otro lugar").tocar()
+        assertEquals(listOf(null, true), pedidas.map { it.addAnother })
+        seLee("Se usó 1 clase de «8 clases»: le quedan 4. No hay nada que cobrar.")
+    }
+
+    @Test fun `ya estaba en la clase - Entendido no manda nada`() {
+        abrirCon(YaSeConto("Ya tiene lugar en esta clase.", aMano = false))
+        soloInscribir()
+        compose.onNodeWithText("Entendido").tocar()
+        assertEquals(1, pedidas.size)
+        noSeLee("Ana G. ya estaba en esta clase")
+    }
+
+    @Test fun `ya descontada a mano - Si aparta su lugar sin descontar ni cobrar`() {
+        abrir { if (pedidas.size == 1) Result.failure(YaSeConto("¿Fue por esta clase?", aMano = true)) else Result.success(ClassSessionAttendee(id = "r2")) }
+        inscribirYCobrar()
+        compose.onNodeWithText("Sí, sólo apartar su lugar").tocar()
+        assertEquals(listOf(true, null), pedidas.map { it.usePackage })
+        seLee("¡Asistente agregado!")
+        noFueACobrar()
+    }
+
+    @Test fun `ya descontada a mano, pero por otra clase - usa su paquete`() {
+        abrirCon(YaSeConto("¿Fue por esta clase?", aMano = true))
+        soloInscribir()
+        compose.onNodeWithText("No, usar su paquete").tocar()
+        assertEquals(true to true, pedidas.last().usePackage to pedidas.last().addAnother)
+    }
+
+    @Test fun `con Usar su paquete apagado se inscribe como antes`() {
+        clase = clase.copy(acceptsPackages = true)
+        abrir(null)
+        compose.onNodeWithText("Usar su paquete").assertIsOn().tocar() // tocar el texto también lo apaga
+        soloInscribir()
+        assertEquals(null, pedidas.single().usePackage)
+    }
+
+    @Test fun `una clase gratis no se manda a cobrar`() {
+        clase = clase.copy(product = clase.product!!.copy(price = JsonPrimitive("0")))
+        abrir(null)
+        compose.onNodeWithContentDescription("Inscribir y cobrar").assertDoesNotExist()
+        soloInscribir()
+        assertEquals(1, pedidas.size)
+    }
+
+    @Test fun `una clase sin paquetes no ofrece Usar su paquete`() {
+        abrir(null)
+        noSeLee("Usar su paquete")
+    }
+
+    /** SAMSUNG acostada, 24-dic: con el teclado abierto quedan ~320 dp y el buscador se escribía a ciegas. */
+    @Config(qualifiers = "w1280dp-h360dp")
+    @Test fun `con poca altura la hoja se desliza hasta el buscador y la ultima de la lista`() {
+        clientas = (1..8).map { Customer(id = "c$it", firstName = "Ana", lastName = "$it") }
+        abrir(usado)
+        compose.onNodeWithText("Buscar cliente").performScrollTo().assertIsDisplayed()
+        compose.onAllNodesWithContentDescription("Solo inscribir")[7].performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun `el mismo aviso se lee otra vez con la siguiente alumna`() {
+        abrir(sinPaquete)
+        repeat(2) {
+            if (it > 0) abrirHoja()
+            soloInscribir()
+            seLee("No tiene un paquete vigente para esta clase.")
+            compose.onNodeWithText("Ahora no").tocar()
+        }
+        assertEquals(2, pedidas.size)
+    }
+
+    @Test fun `sin confirmar, lo dice y no ofrece cobrar`() {
+        abrir { Result.failure(InscripcionSinConfirmar()) }
+        inscribirYCobrar()
+        seLee("No se pudo confirmar")
+        noSeLee("Cobrar")
+        compose.onNodeWithText("Ahora no").tocar()
+        assertEquals(1, pedidas.size)
+        noFueACobrar()
+    }
+
+    @Test fun `sin confirmar, Intentar otra vez repite lo mismo aunque ese lugar fuera el último`() {
+        abrir {
+            if (pedidas.size > 1) Result.success(ClassSessionAttendee(id = "r1", packageUse = usado))
+            else { clase = clase.copy(enrolled = 10); Result.failure(InscripcionSinConfirmar()) }
+        }
+        inscribirYCobrar()
+        compose.onNodeWithText("Intentar otra vez").tocar()
+        assertEquals(pedidas[0], pedidas[1])
+        seLee("Se usó 1 clase de «8 clases»: le quedan 4. No hay nada que cobrar.")
+        noFueACobrar()
+    }
+
+    /** QA en la tablet (24-dic): con la red lenta, tras el toque la pantalla no decía nada y un segundo toque se perdía callado. */
+    @Test fun `mientras inscribe, la hoja se cierra y no se puede tocar otra vez`() {
+        for (toque in listOf(::soloInscribir, ::inscribirYCobrar)) {
+            val llega = CompletableDeferred<Unit>()
+            if (pedidas.isEmpty()) abrir { llega.await(); Result.success(ClassSessionAttendee(id = "r1", packageUse = usado)) }
+            else { contesta = { llega.await(); Result.success(ClassSessionAttendee(id = "r1", packageUse = usado)) }; abrirHoja() }
+            toque()
+            compose.onNodeWithContentDescription("Solo inscribir").assertDoesNotExist()
+            noSeLee("Agregar asistente") // gira, apagado
+            llega.complete(Unit)
+            compose.waitForIdle()
+            compose.onNodeWithText("Agregar asistente").assertIsEnabled()
+        }
+        assertEquals(2, pedidas.size)
+    }
+
+    @Test fun `sin confirmar, vuelve a leer la lista por si sí quedó`() {
+        abrir { Result.failure(InscripcionSinConfirmar()) }
+        val antes = lecturas
+        soloInscribir()
+        assertEquals(antes + 1, lecturas)
+    }
+}
