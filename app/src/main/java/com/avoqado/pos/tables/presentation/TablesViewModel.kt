@@ -1154,7 +1154,7 @@ class TablesViewModel @Inject constructor(
      */
     private fun loteSobreSuCuenta(seleccion: List<DiningTable>, siFalla: String, alEncolar: (Int) -> Unit, alNoConfirmar: (Throwable) -> Unit,
         onDone: (Int, Int, String?) -> Unit, frena: suspend (String, String) -> String? = { _, _ -> null },
-        mandar: suspend (String, String) -> Result<com.avoqado.pos.tables.data.Aplicado>) {
+        aplicar: suspend (String, String) -> Result<com.avoqado.pos.tables.data.Aplicado>) {
         val vId = venueId ?: return
         correrLote { paso ->
             var ok = 0
@@ -1173,7 +1173,7 @@ class TablesViewModel @Inject constructor(
                     if (primerMotivo == null) primerMotivo = "${etiquetaDeCuenta(table.etiqueta, cuentasDeLaMesa(table), setOf(order.id))}: $it"
                     fail++; return@forEachIndexed
                 }
-                mandar(vId, order.id).fold(
+                aplicar(vId, order.id).fold(
                     onSuccess = { aplicado -> if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) ok++ else enCola++ },
                     onFailure = { e ->
                         if (e.sinConfirmarTrasAutorizar()) { if (sinConfirmar == null) sinConfirmar = e; return@fold }

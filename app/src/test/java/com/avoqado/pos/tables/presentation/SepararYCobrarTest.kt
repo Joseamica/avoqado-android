@@ -315,7 +315,7 @@ class SepararYCobrarTest : ConTabletaDePrueba() {
     @Test fun `al dividir por puesto, la propina del total de antes ya no está puesta`() = runTest {
         val pantalla = mesa4EnPantalla(sinRed = false, cuenta = porPuestos)
         eligePropinaYSale(pantalla)
-        coEvery { tablet.api.splitOrderBySeat(SUCURSAL, "o1") } throws rechazo()
+        coEvery { tablet.api.splitOrderBySeat(SUCURSAL, "o1") } answers { tablet.enLinea { throw rechazo() } }
         assertEquals(false, porPuesto(pantalla).first)
         assertEquals("no se dividió", 3700, propina("o1"))
         tablet.conRed.value = false
@@ -333,7 +333,7 @@ class SepararYCobrarTest : ConTabletaDePrueba() {
             esperarHasta("juntar") { salio != null && !pantalla.isLoadingCheck.value }
             return salio!!
         }
-        coEvery { tablet.api.mergeOrders(SUCURSAL, "o1", any()) } throws rechazo()
+        coEvery { tablet.api.mergeOrders(SUCURSAL, "o1", any()) } answers { tablet.enLinea { throw rechazo() } }
         assertEquals(false, juntar())
         assertEquals("no se juntó", 3700, propina("o1"))
         tablet.conRed.value = false

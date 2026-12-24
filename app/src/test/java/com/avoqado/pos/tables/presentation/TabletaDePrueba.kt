@@ -298,6 +298,7 @@ internal class TabletaDePrueba {
         // Lo que el MESERO hace sin red no llega; con red, cada prueba dice qué contesta el SERVIDOR.
         coEvery { api.splitOrder(SUCURSAL, any(), any()) } answers { enLinea { error("La prueba no dijo qué contesta el SERVIDOR al separar") } }
         coEvery { api.splitOrderBySeat(SUCURSAL, any()) } answers { enLinea { error("La prueba no dijo qué contesta el SERVIDOR al dividir por puesto") } }
+        coEvery { api.mergeOrders(SUCURSAL, any(), any()) } answers { enLinea { error("La prueba no dijo qué contesta el SERVIDOR al juntar") } }
         coEvery { api.addOrderItems(SUCURSAL, any(), any()) } answers { enLinea { error("La prueba no dijo qué contesta el SERVIDOR a la ronda") } }
         encender()
     }
