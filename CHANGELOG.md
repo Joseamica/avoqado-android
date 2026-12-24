@@ -3,6 +3,10 @@
 ## [Unreleased]
 
 ### Fixed
+- **Pantalla de cocina: «Marcar todas listas» dice a cuáles aplica (ANDROID y WINDOWS, hz:f9598584:D11).** Sólo termina las comandas que traen el
+  botón «Listo»; las que avanzan por producto se quedan. Preguntaba «¿Marcar todas como listas?» aunque saliera una de cuatro. Ahora, si alguna
+  se queda, dice «¿Marcar 1 comanda como lista?», cuál es y que el resto sigue en la pantalla. Si entran todas, la ventana no cambia. Sólo
+  cambia el texto. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Pantalla de cocina: «Marcar todas listas» con una sola comanda (ANDROID y WINDOWS, hz:f9598584:D9).** La confirmación decía «Las 1 comandas…» y
   «Marcar 1 listas»; ahora dice «La comanda de Cocina sale de la pantalla» y «Marcar 1 lista». Sólo cambia el texto. iOS: ficha en
   `docs/proyectos/ios-por-hacer.md`.
