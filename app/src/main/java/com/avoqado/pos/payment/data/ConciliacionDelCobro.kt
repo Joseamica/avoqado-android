@@ -65,12 +65,15 @@ object ConciliacionDelCobro {
     const val PRICE_PROOF_PENDING = "PRICE_PROOF_PENDING"
 
     /**
-     * hz:d4a69b04:D1: la espera de precio se suelta sola preguntando al SERVIDOR por el PEDIDO de la venta (`recuperarOrdenRetenidaQ16`). El
-     * cobro de una cuenta que ya existía no lleva pedido, o (una parte de la mesa dividida) lleva uno que nadie mandó, así que nunca se
-     * suelta: no detiene a sus rondas ni frena «Cambiar usuario».
+     * hz:d4a69b04:D1: la espera de precio se suelta sola preguntando al SERVIDOR por el PEDIDO de la venta (`recuperarOrdenRetenidaQ16`), y el
+     * cobro de una cuenta que ya existía no tiene por cuál preguntar: no detiene a sus rondas ni frena «Cambiar usuario». Sólo se suelta si
+     * el aparato sabe qué id le dio el SERVIDOR a su cuenta (hz:2218efb2:D3, `PaymentSyncService.pasarCobrosDeMesaASuCuenta`).
      */
-    fun esperaPrecioParaSiempre(fila: com.avoqado.pos.core.data.local.database.PendingPaymentEntity): Boolean {
-        if (fila.q15Reason != PRICE_PROOF_PENDING) return false
+    fun esperaPrecioParaSiempre(fila: com.avoqado.pos.core.data.local.database.PendingPaymentEntity): Boolean =
+        fila.q15Reason == PRICE_PROOF_PENDING && esDeCuentaQueYaExistia(fila)
+
+    /** El cobro no crea ninguna orden: no lleva pedido, o (una parte de la mesa dividida) lleva uno que nadie mandó. */
+    fun esDeCuentaQueYaExistia(fila: com.avoqado.pos.core.data.local.database.PendingPaymentEntity): Boolean {
         val pedido = fila.orderRequestJson ?: return true
         // La llave que la cola inventa al guardar el cobro. Con ella se crea la orden de una venta sin red, que nace con esa referencia; si la
         // referencia es otra, la cuenta ya existía y ese pedido no se mandó.

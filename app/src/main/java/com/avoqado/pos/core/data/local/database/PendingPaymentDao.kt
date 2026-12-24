@@ -21,6 +21,11 @@ interface PendingPaymentDao {
     suspend fun soltarVentaSinRedSqlQ16(venueId: String, id: String): Int
     suspend fun soltarVentaSinRedQ16(venueId: String, id: String): Int =
         com.avoqado.pos.core.data.sync.AdmisionDePrecioQ16.write(venueId) { soltarVentaSinRedSqlQ16(venueId,id) }
+    @Query(COBRO_A_LA_CUENTA_DEL_SERVIDOR_SQL)
+    suspend fun pasarALaCuentaDelServidorSql(venueId: String, id: String, deAqui: String, delServidor: String): Int
+    /** hz:2218efb2:D3. 0 = la fila ya cambió (o va en vuelo): no se toca. */
+    suspend fun pasarALaCuentaDelServidor(venueId: String, id: String, deAqui: String, delServidor: String): Int =
+        com.avoqado.pos.core.data.sync.AdmisionDePrecioQ16.write(venueId) { pasarALaCuentaDelServidorSql(venueId, id, deAqui, delServidor) }
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertRawSqlQ16(payment: PendingPaymentEntity)
@@ -450,6 +455,15 @@ const val Q16_RECOVER_ORDER_SQL = """UPDATE pending_payments SET orderId=:recove
 const val Q16_RELEASE_SALE_SQL = """UPDATE pending_payments SET q15Reason=NULL,q15DetectedAt=NULL
  WHERE id=:id AND venueId=:venueId AND orderId IS NULL
  AND syncStatus='PENDING' AND q15Reason='PRICE_PROOF_PENDING' AND q15CaptureJson IS NOT NULL"""
+
+/**
+ * hz:2218efb2:D3: el cobro de una mesa abierta sin internet cambia el id de este aparato por el que el SERVIDOR le dio a su cuenta, y pierde la
+ * espera de precio que ese id le causaba. Llave, captura, importe, autor, caja, reintentos y estado quedan igual. Nunca un `EN_VUELO`.
+ */
+const val COBRO_A_LA_CUENTA_DEL_SERVIDOR_SQL = """UPDATE pending_payments SET orderId=:delServidor,
+ q15DetectedAt=CASE WHEN q15Reason='PRICE_PROOF_PENDING' THEN NULL ELSE q15DetectedAt END,q15Reason=NULLIF(q15Reason,'PRICE_PROOF_PENDING')
+ WHERE id=:id AND venueId=:venueId AND orderId=:deAqui AND paymentType='ORDER'
+ AND syncStatus IN ('PENDING','FAILED') AND q15CaptureJson IS NOT NULL"""
 
 /** Sólo estado de reintento; la comparación íntegra y el contexto corresponden al wrapper transaccional. */
 const val Q4_COURTESY_RETRY_SQL = """UPDATE pending_payments

@@ -70,6 +70,10 @@ class Q16PrecioCapturadoTest {
                 sql(Q16_RECOVER_ORDER_SQL,mapOf("venueId" to firstArg<String>(),"id" to secondArg<String>(),"originalOrderId" to arg<String?>(2),"recoveredOrderId" to arg<String>(3)))
             }
             coEvery { dao.soltarVentaSinRedQ16(any(),any()) } answers { sql(Q16_RELEASE_SALE_SQL,mapOf("venueId" to firstArg<String>(),"id" to secondArg<String>())) }
+            coEvery { dao.pasarALaCuentaDelServidor(any(),any(),any(),any()) } answers {
+                sql(com.avoqado.pos.core.data.local.database.COBRO_A_LA_CUENTA_DEL_SERVIDOR_SQL,mapOf("venueId" to firstArg<String>(),"id" to secondArg<String>(),
+                    "deAqui" to arg<String>(2),"delServidor" to arg<String>(3)))
+            }
             coEvery { dao.resetSyncingToPending() } answers { sql("UPDATE pending_payments SET syncStatus='PENDING' WHERE syncStatus='SYNCING'"); Unit }
             coEvery { dao.updateStatus(any(),any()) } answers { sql("UPDATE pending_payments SET syncStatus=:s WHERE id=:id",mapOf("id" to firstArg<String>(),"s" to secondArg<String>())); Unit }
             coEvery { dao.incrementRetry(any(),any()) } answers { sql("UPDATE pending_payments SET syncStatus='PENDING',retryCount=retryCount+1,fallosDelServidor=fallosDelServidor+1,lastRetryAt=:t WHERE id=:id",mapOf("id" to firstArg<String>(),"t" to secondArg<Long>())); Unit }

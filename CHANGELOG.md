@@ -175,6 +175,11 @@
   `docs/proyectos/ios-por-hacer.md`.
 - **Enviar el ticket por correo: «correo electrónico» ya lleva acento (ANDROID y WINDOWS, hz:2218efb2:D4).** Sólo cambia el texto. iOS: no aplica
   (la errata es de esta pantalla).
+- **El efectivo de una mesa abierta sin internet ya no se queda sin registrar (ANDROID y WINDOWS, hz:2218efb2:D3).** Si la red volvía unos segundos
+  con el cobro abierto y se iba otra vez, la caja decía «Se sincronizará cuando haya conexión», pero ese pago no subía nunca: la mesa seguía
+  debiendo todo y, al reabrirla, se podía cobrar otra vez sin aviso. Los que quedaron atorados suben solos al actualizar, una sola vez y a nombre
+  de quien cobró. Mientras uno no suba, «Pagar» lo dice, también tras salir de la mesa o reabrir la app. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
 
 ### Changed
 - **En Mesas, cobrar «Por producto» es separar la cuenta, también sin internet (ANDROID y WINDOWS, hz:14c40593:D4).** Se eligen los

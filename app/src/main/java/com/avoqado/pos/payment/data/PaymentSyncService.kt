@@ -944,6 +944,7 @@ class PaymentSyncService @Inject constructor(
                         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                         catch (e: Exception) { Log.e(TAG, "El outbox no se pudo reproducir en esta vuelta: ${e.message}"); 0 }
                         darPorCobradasLasAbandonadas()
+                        pasarCobrosDeMesaASuCuenta()
                         val drenado = drenarCobros(sinCajaPuedenSalir, cajasEsperando, esperan, bloqueadas, consultasQ15)
                         if (retenidos.isNotEmpty() && drenado.corrio) corrioElDrenado = true
                         if (drenado.cortada) { pausa = drenado.pausa; break }
@@ -1005,6 +1006,30 @@ class PaymentSyncService @Inject constructor(
                 ?.let { Log.d(TAG, "💵 $it cobro(s) en efectivo que nadie resolvió se dan por cobrados y suben con su llave") }
         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
         catch (e: Exception) { Log.e(TAG, "No se pudieron dar por cobrados los apartados sin dueño: ${e.message}") }
+    }
+
+    /**
+     * hz:2218efb2:D3: el cobro de una mesa abierta sin internet que se guardó con el id de este aparato (hasta 2.25.86). El SERVIDOR no conoce
+     * ese id y la fila se quedaba para siempre «esperando precio», sin que «Pagar» la encontrara al reabrir la mesa. En cuanto el acuse de la
+     * apertura está en disco, la fila pasa al id del SERVIDOR: es la prueba de que son la misma cuenta. Va después de la cola de Mesas, que
+     * trae ese acuse, y antes del drenado, que la sube. No necesita red; un fallo aquí no detiene la cola.
+     */
+    private suspend fun pasarCobrosDeMesaASuCuenta() {
+        try {
+            for (cobro in dao.getPendingPayments(Int.MAX_VALUE) + dao.getFailedPayments()) {
+                val deAqui = cobro.orderId?.takeIf { it.isNotBlank() } ?: continue
+                if (cobro.paymentType != "ORDER" || !ConciliacionDelCobro.esDeCuentaQueYaExistia(cobro) ||
+                    ConciliacionDelCobro.leerCaptura(cobro.q15CaptureJson, cobro.venueId, cobro.id)?.orderId != deAqui) continue
+                try {
+                    val delServidor = syncOutbox.aliasDurableQ16(cobro.venueId, deAqui) ?: continue
+                    if (dao.pasarALaCuentaDelServidor(cobro.venueId, cobro.id, deAqui, delServidor) > 0) {
+                        Log.d(TAG, "🔗 El cobro ${cobro.id} ya tiene la cuenta que le dio el servidor a su mesa")
+                    }
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (e: Exception) { Log.e(TAG, "No se pudo leer la cuenta del cobro ${cobro.id}: ${e.message}") }
+            }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (e: Exception) { Log.e(TAG, "No se pudieron revisar los cobros de mesa: ${e.message}") }
     }
 
     /**
@@ -1758,7 +1783,9 @@ class PaymentSyncService @Inject constructor(
                 val durable = try { syncOutbox.aliasDurableQ16(venueId,originalId) }
                     catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                     catch (_: Exception) { null }
-                if (external?.isString != true || external.content.isBlank() || durable != resolvedOrderId) {
+                // hz:2218efb2:D3: el cobro de una mesa no lleva pedido; su prueba es el acuse de la apertura ([durable]).
+                val pedidoSinReferencia = payment.orderRequestJson != null && (external?.isString != true || external.content.isBlank())
+                if (pedidoSinReferencia || durable != resolvedOrderId) {
                     // Codex N3: PENDIENTE y con su marca en la MISMA escritura (la de resultado); si no se logra, corta la vuelta.
                     check(dao.registrarResultadoQ15(venueId,payment.id,false,ConciliacionDelCobro.PRICE_PROOF_PENDING,null,System.currentTimeMillis()) == 1)
                     return true
