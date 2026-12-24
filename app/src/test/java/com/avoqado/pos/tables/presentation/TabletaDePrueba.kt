@@ -25,6 +25,7 @@ import com.avoqado.pos.core.data.sync.SyncIntentsRequest
 import com.avoqado.pos.core.data.sync.SyncIntentsResponse
 import com.avoqado.pos.core.data.sync.SyncOutbox
 import com.avoqado.pos.core.data.sync.vincularCallFixtureQ16
+import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.core.domain.printing.ComandaDispatcher
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.customerdisplay.CustomerDisplayState
@@ -315,7 +316,7 @@ internal class TabletaDePrueba {
         val trabajo = SupervisorJob().also { trabajos += it }
         cola.usarContextoDeSincronizacion(Dispatchers.IO + trabajo)
         colas += cola
-        repo = TableServiceRepository(api, PayloadCache(guardado), cola, sesion, mockk(relaxed = true), borradores, storage)
+        repo = TableServiceRepository(api, PayloadCache(guardado), cola, sesion, RoleManager(storage), borradores, storage)
         TableSyncCoordinator(cola, sesion, repo, storage, disco).start() // al abrir la app, antes de cualquier mesa
     }
 
@@ -334,7 +335,7 @@ internal class TabletaDePrueba {
 
     /** El plano de las mesas, sobre la misma sesión, cola y repositorio. */
     fun planoDeMesas() = TablesViewModel(repo, mockk(relaxed = true), sesion, mockk(relaxed = true), storage, cola, mockk(relaxed = true),
-        FloorPlanRepository(mockk(relaxed = true), mockk(relaxed = true)), mockk(relaxed = true), mockk<ApiFuenteDeVersiones>(relaxed = true),
+        FloorPlanRepository(mockk(relaxed = true), mockk(relaxed = true)), RoleManager(storage), mockk<ApiFuenteDeVersiones>(relaxed = true),
         mockk(relaxed = true), efectivoEnColaDeCobros = colaDeCobros, draftStore = borradores).also { pantallas += it }
 
     /** El cobro que abre «Pagar», sin estrellas ni propina: la misma sesión, la misma red y la misma cola de Mesas. La de COBROS, vacía. */

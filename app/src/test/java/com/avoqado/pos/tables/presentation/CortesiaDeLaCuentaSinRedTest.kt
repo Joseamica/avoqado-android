@@ -10,7 +10,6 @@ import com.avoqado.pos.core.data.sync.FilaDeLaOrden
 import com.avoqado.pos.core.data.sync.SyncOutbox
 import com.avoqado.pos.core.data.sync.TrabajoSinResolver
 import com.avoqado.pos.core.util.ConnectivityMonitor
-import com.avoqado.pos.payment.data.EfectivoDelPedido
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.printing.routing.PrintConfig
 import com.avoqado.pos.printing.routing.PrintConfigRepository
@@ -31,6 +30,7 @@ import com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.spyk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
@@ -101,7 +101,9 @@ class CortesiaDeLaCuentaSinRedTest {
         every { isConnected } returns MutableStateFlow(true)
         every { sinRespuesta } returns MutableStateFlow(false)
     }
-    private val repo = TableServiceRepository(api, PayloadCache(mockk<CachedPayloadDao>(relaxed = true).also { coEvery { it.get(any()) } returns null }), outbox, sesion, mockk(relaxed = true), mockk(relaxed = true),
+    /** El mismo para la pantalla y el repositorio, como en la app: el plano lee de ahí las otras llaves de la cuenta. */
+    private val borradores = TableRoundDraftStore(Files.createTempDirectory("cortesia-sin-red").toFile())
+    private val repo = TableServiceRepository(api, PayloadCache(mockk<CachedPayloadDao>(relaxed = true).also { coEvery { it.get(any()) } returns null }), outbox, sesion, mockk(relaxed = true), borradores,
         coloresDeMesaEnMemoria())
 
     private fun conLaCuenta(prueba: suspend TestScope.(TableOrderViewModel) -> Unit) = runTest {
@@ -111,7 +113,7 @@ class CortesiaDeLaCuentaSinRedTest {
             comandaPrinter = mockk(relaxed = true), printerService = mockk(relaxed = true), secureStorage = almacen, syncOutbox = outbox,
             productsRepository = mockk(relaxed = true), connectivityMonitor = red, timeEntryRepository = mockk(relaxed = true),
             comandaDispatcher = mockk(relaxed = true), comandasPendientesStore = mockk(relaxed = true),
-            draftStore = TableRoundDraftStore(Files.createTempDirectory("cortesia-sin-red").toFile()))
+            draftStore = borradores)
         vm.loadCheck()
         advanceUntilIdle()
         try { prueba(vm) } finally { vm.viewModelScope.cancel() }
@@ -169,14 +171,13 @@ class CortesiaDeLaCuentaSinRedTest {
 
     /** El plano no tiene los renglones a la vista. */
     @Test fun `el lote del plano encola lo mismo que en develop`() = runTest {
-        val plano = TablesViewModel(repo, mockk(relaxed = true), sesion, mockk(relaxed = true), almacen, outbox, mockk(relaxed = true),
-            FloorPlanRepository(mockk(relaxed = true), mockk(relaxed = true)), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true),
-            // sin poder leer la cola de cobros, el plano no regala (hz:14c40593:D14)
-            efectivoEnColaDeCobros = mockk { coEvery { efectivoDelPedido(any()) } returns EfectivoDelPedido.NINGUNO })
+        val mesa = DiningTable("mesa", "5", status = "OCCUPIED", openOrders = listOf(OpenCheckSummary(CUENTA, "1", total = 100.0)))
+        val conLaMesa = spyk(repo) { every { tables } returns MutableStateFlow(listOf(mesa)) } // sólo se regala si sigue en su mesa
+        val plano = TablesViewModel(conLaMesa, mockk(relaxed = true), sesion, mockk(relaxed = true), almacen, outbox, mockk(relaxed = true),
+            FloorPlanRepository(mockk(relaxed = true), mockk(relaxed = true)), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true))
         try {
-            val mesa = DiningTable("mesa", "5", status = "OCCUPIED", openOrders = listOf(OpenCheckSummary(CUENTA, "1", total = 100.0)))
             plano.bulkCortesia(listOf(mesa), "Queja") { _, _, _ -> }
-            advanceUntilIdle()
+            esperarHasta("encolar la cortesía") { enCola("COMP_ORDER").isNotEmpty() } // antes lee del disco qué hay en la cola
             assertEquals(listOf(intento()), enCola("COMP_ORDER"))
         } finally { plano.viewModelScope.cancel() }
     }
