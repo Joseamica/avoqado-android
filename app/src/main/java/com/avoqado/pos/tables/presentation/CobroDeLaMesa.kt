@@ -41,6 +41,9 @@ internal class CobroDeLaMesa {
     /** La hoja «Dividir importe» está abierta. */
     var dividiendo by mutableStateOf(false)
 
+    /** hz:14c40593:D13: la propina elegida en el cobro del que se salió a «Dividir importe». Sin red sólo él la sabe. */
+    var propinaDelCobro by mutableStateOf(0)
+
     /** El resultado de esta apertura, conservado hasta salir del recibo aunque se recree la pantalla. */
     var ultimoPago by mutableStateOf<PaymentCompletion?>(null)
 
@@ -133,6 +136,13 @@ internal fun siguientePasoTrasCobrar(completion: PaymentCompletion?): PasoTrasCo
 }
 
 private fun PaymentCompletion.quedoEnCola() = parteEnCola != null || colaDelCobro != null
+
+/**
+ * ¿El cobro que termina es de otra cuenta que la [activa] en la pantalla? Sin ninguna activa y ya sin saldo, no: la cola confirmó el pago
+ * completo y dio la mesa por terminada antes que esta pantalla (hz:14c40593:D11).
+ */
+internal fun PaymentCompletion.esDeOtraCuenta(activa: String?): Boolean =
+    saldoConfirmado != null && orderId != activa && !(activa == null && remainingBalanceCents <= 0)
 
 /** Mantener la liberación del cobro completo legado, incluida su cola. */
 internal fun PaymentCompletion.liquidaLaMesa(): Boolean = remainingBalanceCents <= 0 &&

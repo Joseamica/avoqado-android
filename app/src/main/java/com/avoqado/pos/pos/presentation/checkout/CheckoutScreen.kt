@@ -2700,7 +2700,7 @@ fun CheckoutScreen(
                 // «⋯», con su mismo guard de membresías. El upsell se suelta como en la X (Codex r1 #1):
                 // su conversión no sabe de qué venta es, y si el cajero cierra la hoja y cobra otra venta
                 // se la llevaría ésa. Costo: un upsell cobrado en partes no cuenta como convertido.
-                onSplitImporte = onSplitImporte@{
+                onSplitImporte = onSplitImporte@{ _, _ ->
                     // Fase 2 (r15 nota): con un combo no se divide; el cobro no se cierra.
                     if (paymentFlowViewModel.unSoloPagoPorCombo()) return@onSplitImporte false
                     // D1 (founder «B»): sin conexión no se divide; el cobro sigue abierto para cobrar todo junto.

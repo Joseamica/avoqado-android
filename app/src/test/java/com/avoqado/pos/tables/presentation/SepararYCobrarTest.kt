@@ -371,6 +371,27 @@ class SepararYCobrarTest : ConTabletaDePrueba() {
     @Test fun `con pagos preparados no separa ni toca su propina`() = frena(MESA_CON_PAGOS_PREPARADOS,
         despues = { assertEquals(conPagos, tablet.preparaciones["o1"]) }) { tablet.preparaciones["o1"] = conPagos }
 
+    // hz:14c40593:D13: «Partes iguales» no la cobraba ni la quitaba, y la acababa pagando la última persona.
+    @Test fun `al dividir el cobro, la propina elegida para toda la cuenta se quita`() = runTest {
+        val pantalla = conLaPantalla(mesa4EnPantalla(sinRed = false))
+        assertEquals(0, pantalla.propinaSinCobrar())
+        eligePropinaYSale(pantalla)
+        assertEquals("la hoja la dice antes de dividir", 3700, pantalla.propinaSinCobrar())
+        assertEquals("abrir la hoja no la quita", 3700, propina("o1"))
+
+        pantalla.olvidarPropinaAlDividir()
+        assertEquals(0, propina("o1"))
+        assertEquals(0, pantalla.propinaSinCobrar())
+    }
+
+    @Test fun `con pagos preparados, dividir no toca su propina`() = runTest {
+        val pantalla = conLaPantalla(mesa4EnPantalla(sinRed = false))
+        tablet.preparaciones["o1"] = conPagos
+        pantalla.olvidarPropinaAlDividir()
+        assertEquals(conPagos, tablet.preparaciones["o1"])
+        assertEquals("no se promete quitarla", 0, pantalla.propinaSinCobrar())
+    }
+
     // MARK: - Lo que frena: nada se separa, nada entra a la cola y lo dice
 
     /** Con [preparar] hecho, el toque no separa nada y la hoja dice [motivo]. */

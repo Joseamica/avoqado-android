@@ -586,6 +586,7 @@ fun TableOrderScreen(
             paymentSeedCents = viewModel.tableSession.current()?.totalCents ?: 0
             if (paymentSeedCents <= 0) paymentSeedCents = viewModel.payableTotalCents
             showBarcodeScanner = false
+            cobroDeLaMesa.propinaDelCobro = 0
             showSplitImporte = true
         }
     }
@@ -1329,9 +1330,11 @@ fun TableOrderScreen(
             },
             // La sesión VIVA: `session` es la foto de cuando se abrió la pantalla, aún con el id local de una cuenta recién abierta.
             personasQueFaltan = cobroDeLaMesa.personasQueFaltan(viewModel.tableSession.current()?.idsDeLaOrden.orEmpty(), paymentSeedCents),
+            propinaQueSeQuitaCents = remember { maxOf(viewModel.propinaSinCobrar(), cobroDeLaMesa.propinaDelCobro) },
             // D61: cerrar «Dividir importe» sin elegir es salir del cobro: la mesa regresa a ORDERING (antes se quedaba en PAYING).
             onDismiss = { cerrarCobro() },
             onConfirm = { config ->
+                viewModel.olvidarPropinaAlDividir()
                 showSplitImporte = false
                 pendingSplitConfig = config
                 ultimoPago = null
@@ -1404,17 +1407,18 @@ fun TableOrderScreen(
                 // muestra en vez de pedirlo otra vez al cerrar la mesa.
                 preselectedCustomerId = check?.customerId,
                 preselectedCustomerName = check?.nombreParaElCobro(),
-                onSplitImporte = dividir@{ saldoConfirmadoCents ->
+                onSplitImporte = dividir@{ saldoConfirmadoCents, propinaCents ->
                     // D7 v22: false = no sale de aquí (la pantalla o la apertura ya no son ésta; su propia salida anula).
                     if (!pantallaViva.get() || !showPayment || cobroDeLaMesa.apertura != aperturaActiva) return@dividir false
                     saldoConfirmadoCents?.let { paymentSeedCents = it }
+                    cobroDeLaMesa.propinaDelCobro = propinaCents
                     showPayment = false
                     showSplitImporte = true
                     true
                 },
                 onPaymentCommitted = alConfirmar@{ completion ->
-                    if (completion.saldoConfirmado != null && (cobroDeLaMesa.apertura != aperturaActiva ||
-                            completion.orderId != viewModel.tableSession.current()?.orderId)
+                    if (completion.saldoConfirmado != null && cobroDeLaMesa.apertura != aperturaActiva ||
+                        completion.esDeOtraCuenta(viewModel.tableSession.current()?.orderId)
                     ) return@alConfirmar
                     cobroDeLaMesa.anotarPago(completion)
                     when {

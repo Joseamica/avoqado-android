@@ -3,6 +3,20 @@
 ## [Unreleased]
 
 ### Fixed
+- **Mesas: si el internet vuelve con el cobro abierto, primero sube la última ronda y luego se cobra (ANDROID y WINDOWS, hz:14c40593:D11).** La
+  caja le preguntaba al servidor cuánto falta antes de mandarle la ronda guardada, y cobraba la cuenta sin ella. Ahora espera hasta 5 segundos; si
+  no sube, dice «Esta mesa tiene cambios sin sincronizar: cóbrala cuando se sincronicen.» con «Reintentar», y si el servidor no la aceptó, manda con
+  el gerente, igual que «Pagar» en la mesa. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **«Partes iguales» y «Monto personalizado» en Mesas ya no le cobran a la última persona la propina de todos (ANDROID y WINDOWS,
+  hz:14c40593:D13).** La propina elegida para toda la cuenta se quita al dividir, la hoja lo dice antes («Al dividir se quita la propina de $7.50 que
+  ya estaba elegida.») y cada persona elige la suya. Cerrar la hoja sin dividir la conserva.
+  Tampoco la paga quien cubre lo que falta si otra persona ya cobró una parte: se quita y la caja lo dice, con o sin internet. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Mesas: la propina elegida sin internet ya no se pierde cuando vuelve la red (ANDROID y WINDOWS, hz:2ff61ccf:D2).** La caja pedía $330 y, al
+  volver el internet, pasaba a $300 sin decirlo. Ahora la propina sigue puesta, y si la cuenta cambió mientras tanto dice «La cuenta cambió: ahora
+  faltan $350.00». iOS: no aplica (sus mesas no guardan la propina).
+- **Mesas: el efectivo cobrado sin internet ya termina en su pantalla cuando vuelve la red (ANDROID y WINDOWS, hz:14c40593:D11).** El pago subía
+  bien, pero la caja se quedaba en «Cobro guardado sin conexión», sin ticket. Ahora enseña el pago con lo recibido y el cambio, imprime el ticket y
+  regresa a las mesas. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Al dividir por puesto o juntar cuentas, la propina elegida para el total de antes ya no se queda puesta (ANDROID y WINDOWS, hz:14c40593:D4).**
   Si el MESERO la elegía en «Pagar», salía sin cobrar y después dividía o juntaba, el cobro ya no la volvía a preguntar. Ahora sí, también con
   «Unir» del plano y sin internet. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
