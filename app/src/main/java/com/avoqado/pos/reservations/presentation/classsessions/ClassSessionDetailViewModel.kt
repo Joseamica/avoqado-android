@@ -319,8 +319,9 @@ class ClassSessionDetailViewModel @Inject constructor(
                     }
                     refresh()
                 },
-                onFailure = { error ->
-                    when (error) {
+                onFailure = { fallo ->
+                    val sigueSinSaberse = repite && fallo is ClassSessionRepository.OfflineRequiredException
+                    when (val error = if (sigueSinSaberse) InscripcionSinConfirmar(sinRed = true) else fallo) {
                         is InscripcionSinConfirmar -> {
                             _alInscribir.value = AlInscribir.Pregunta(
                                 titulo = "No se pudo confirmar",
