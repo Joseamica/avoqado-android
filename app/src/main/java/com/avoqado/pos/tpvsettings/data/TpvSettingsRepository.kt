@@ -671,6 +671,9 @@ class TpvSettingsRepository internal constructor(
             // más vieja que la vigente no repone un permiso que la nueva ya quitó; el sello y la sucursal los mira SecureStorage.
             result.data.permisosDeLaSesion?.let { lista -> whileCurrent { secureStorage.guardarPermisosDeLaSesionSi(sello, venueId, lista) } }
 
+            // El nombre del puesto (hz:2d212ea6:D3): una caja que nunca cierra sesión también lo pone al día. Mismo boleto, sello y sucursal.
+            result.data.puestoDeLaSesion?.let { p -> whileCurrent { secureStorage.guardarNombreDelPuestoSi(sello, venueId, p.role, p.nombre) } }
+
             // Bloqueo de pantalla (hz:5e806e4b): la versión del PIN y si tiene PIN son de la SESIÓN que pidió (el sello, como la lista
             // de permisos): una respuesta de otra sesión no toca el verificador. Omitidos (el SERVIDOR no pudo leerlos) = se conserva.
             if (result.data.sessionPinVersion != null || result.data.sessionHasPin != null) {
@@ -1217,6 +1220,9 @@ internal data class VenueSettingsResponse(
 )
 
 @Serializable
+data class PuestoDeLaSesion(val role: String = "", val nombre: String = "")
+
+@Serializable
 internal data class VenueSettingsData(
     val settings: TpvSettings? = null,
     val activeTerminalId: String? = null,
@@ -1253,6 +1259,8 @@ internal data class VenueSettingsData(
     val cashRoundingMode: String? = null,
     /** Permisos vigentes de quien pide (retiro con gerente). Ausente (servidor viejo) ⇒ null ⇒ no se toca la lista guardada. */
     val permisosDeLaSesion: List<String>? = null,
+    /** El puesto de quien pide, como lo llama el negocio (hz:2d212ea6:D3). Ausente (servidor viejo) ⇒ null ⇒ se conserva el guardado. */
+    val puestoDeLaSesion: PuestoDeLaSesion? = null,
     /**
      * Encabezado del ticket impreso. Ausente (server viejo) ⇒ null ⇒ el ticket
      * sale sin encabezado fiscal, como hoy.
