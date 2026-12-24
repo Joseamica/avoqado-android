@@ -32,7 +32,9 @@ class PreparationDeliveryServiceTest {
         /** D16 (Codex r3 #3): se llama DESPUÉS de cada lectura del estado de la cola, con su número; sirve para intercalar un ACK. */
         val afterStatusRead: Array<((Int) -> Unit)?> = arrayOf(null),
         /** hz:nube0000:na45839e: la cola y los avisos de papel que recibió. */
-        val outbox: com.avoqado.pos.core.data.sync.SyncOutbox, val marcas: List<JsonObject>) {
+        val outbox: com.avoqado.pos.core.data.sync.SyncOutbox, val marcas: List<JsonObject>,
+        /** hz:fb02e3e1:D5: la configuración de impresoras de HOY (la que el dueño corrige), aparte de la que se congeló al liberar. */
+        val setVigente: (PrintConfig) -> Unit = {}) {
         fun job(): PreparationDeliveryJob = PreparationPeerProtocol.json.decodeFromString(records.getValue("preparation:v1:delivery:a").json)
     }
     private fun fixture(scope: kotlinx.coroutines.CoroutineScope, paperState: String = "QUEUED", phase: String = "PENDING", urgent: Boolean = false, urgencyPeer: Boolean = false,
@@ -46,6 +48,9 @@ class PreparationDeliveryServiceTest {
         val transport = mockk<TransporteLan>(relaxed = true)
         val printer = mockk<ReintentoDeComanda>()
         val configRepo = mockk<PrintConfigRepository>()
+        var descargada = stations; var enElPanel = stations
+        coEvery { configRepo.refreshConTope(any(), any()) } answers { descargada = enElPanel }
+        coEvery { configRepo.savedConfig(any()) } answers { descargada }
         val client = mockk<ClienteDeComandas>()
         val roles = mockk<com.avoqado.pos.core.domain.RoleManager>()
         var allowed = true
@@ -104,7 +109,7 @@ class PreparationDeliveryServiceTest {
         coEvery { outbox.enqueue("v1", "KDS_TICKET_MARK", capture(marcas), any(), false) } returns "m"
         fun build() = PreparationDeliveryService(db, storage, transport, printer, configRepo, client, roles, screens, monitor, outbox).also { it.useScopeForTest(scope) }
         return Fixture(build(), printer, client, records, origins, { venue = it }, { allowed = it }, cache, { online = it }, ::build, acks, transport,
-            afterStatusRead = afterStatusRead, outbox = outbox, marcas = marcas)
+            afterStatusRead = afterStatusRead, outbox = outbox, marcas = marcas, setVigente = { enElPanel = it })
     }
 
 
@@ -411,6 +416,42 @@ class PreparationDeliveryServiceTest {
             coVerify(exactly = 1) { f.printer.reintentar(any(), any(), any()) }
         } finally { f.service.stop() }
     }
+    /**
+     * hz:fb02e3e1:D5: la parrilla («p») truena y la barra («s», sólo pantalla) no tiene en qué imprimir. «Reimprimir» saca la de la parrilla;
+     * otro «Reimprimir» sólo puede intentar la de la barra: repetir la de la parrilla es un platillo de más.
+     */
+    @Test fun `Reimprimir no repite la hoja que ya salio y dice que estacion falta`() = runTest {
+        val f = fixture(backgroundScope, screensFromServer = emptySet(), connected = false, stations = dosEstaciones)
+        f.libera(row, row.copy(id = "local:y", sourceKey = "round:r:p", stationId = "p"), en = dosEstaciones)
+        val mandadas = mutableListOf<List<String?>>(); var parrillaTruena = true
+        coEvery { f.printer.reintentar(any(), any(), any()) } coAnswers {
+            val hoja = firstArg<TrabajoPendiente>(); mandadas += hoja.planes.map { it.stationId }.sortedBy { it }
+            // Como la de verdad: lo que truena vuelve en `trabajo`; lo que no tiene impresora, en `saltados` (y su nombre en `trabajo.saltadas`).
+            // De respaldo, `ComandaPrinter` no mira la impresora de la estación sino la de la default (aquí no hay).
+            val tronaron = hoja.planes.filter { it.stationId == "p" && parrillaTruena }
+            val saltados = hoja.planes.filter { plan -> plan.stationId == "s" && hoja.config.stations.first { it.id == "s" }.let { it.printerId == null || it.respaldoLocal } }
+            val nombres = (tronaron.map { "Parrilla" } + saltados.map { "Cocina" } + hoja.saltadas).distinct()
+            if (nombres.isEmpty()) EstadoDeComanda.Salio
+            else EstadoDeComanda.NoSalio(nombres, if (tronaron.isEmpty()) ReintentoDeComanda.CAUSA_SIN_IMPRESORA else "Sin papel", "24",
+                if (tronaron.isEmpty()) null else hoja.copy(planes = tronaron, saltadas = saltados.map { "Cocina" })).also { it.saltados = saltados }
+        }
+        try {
+            f.service.start("v1"); f.service.pass("v1")
+            assertEquals("FAILED", f.job().paperState)
+            parrillaTruena = false
+            f.service.resolvePaper("v1", "a", true); f.service.pass("v1")
+            assertEquals("la de la barra sigue faltando", "FAILED", f.job().paperState)
+            assertEquals(listOf("s"), f.job().paper!!.planes.map { it.stationId })
+            assertEquals("Falta en Cocina. ${ReintentoDeComanda.CAUSA_SIN_IMPRESORA}", f.job().message)
+            f.service.resolvePaper("v1", "a", true); f.service.pass("v1")
+            assertEquals(listOf(listOf("p", "s"), listOf("p", "s"), listOf("s")), mandadas.map { it.map { id -> id!! } })
+            assertEquals("y lo sigue diciendo", "Falta en Cocina. ${ReintentoDeComanda.CAUSA_SIN_IMPRESORA}", f.job().message)
+            // El dueño le pone impresora en el panel. Visto en la D3: con la configuración congelada seguía «sin impresora» para siempre.
+            f.setVigente(PrintConfig(stations = dosEstaciones.stations.map { if (it.id == "s") it.copy(printerId = "p2") else it }))
+            f.service.resolvePaper("v1", "a", true); f.service.pass("v1")
+            assertEquals("DONE", f.job().paperState); assertEquals(listOf("s"), mandadas.last())
+        } finally { f.service.stop() }
+    }
     @Test fun `D2 con internet lo de la pantalla espera el si y no avisa aunque la otra hoja haya salido`() = runTest {
         val f = fixture(backgroundScope, screensFromServer = setOf("s"), stations = dosEstaciones); enDosEstaciones(f)
         try {
@@ -607,7 +648,7 @@ class PreparationDeliveryServiceTest {
         }
         try {
             f.service.start("v1"); f.service.pass("v1")
-            assertEquals("FAILED", f.job().paperState); assertEquals("Sin papel", f.service.notice.value)
+            assertEquals("FAILED", f.job().paperState); assertEquals("Falta en Cocina. Sin papel", f.service.notice.value)
         } finally { f.service.stop() }
     }
     @Test fun `D16 una estacion con impresora no espera el si`() = runTest {
@@ -632,7 +673,7 @@ class PreparationDeliveryServiceTest {
         try {
             f.service.start("v1"); f.service.pass("v1")
             assertEquals("FAILED", f.job().paperState)
-            assertEquals(ReintentoDeComanda.CAUSA_SIN_IMPRESORA, f.service.notice.value)
+            assertEquals("Falta en Cocina. ${ReintentoDeComanda.CAUSA_SIN_IMPRESORA}", f.service.notice.value)
         } finally { f.service.stop() }
     }
     @Test fun `D16 la app murio a media espera y al volver decide`() = runTest {
@@ -727,7 +768,7 @@ class PreparationDeliveryServiceTest {
         try {
             f.service.start("v1"); f.service.pass("v1")
             assertEquals("FAILED", f.job().paperState)
-            assertEquals(ReintentoDeComanda.CAUSA_SIN_IMPRESORA, f.service.notice.value)
+            assertEquals("Falta en Cocina. ${ReintentoDeComanda.CAUSA_SIN_IMPRESORA}", f.service.notice.value)
         } finally { f.service.stop() }
     }
     @Test fun `D16 liberar y luego cancelar en la misma caja no imprime un ticket viejo`() = runTest {

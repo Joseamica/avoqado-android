@@ -31,6 +31,9 @@
 - **Un cobro en efectivo que empezó sin internet ya no truena si la red vuelve con él abierto (ANDROID y WINDOWS, hz:14c40593:D4).** En una
   mesa abierta sin internet, al tocar el billete salía «Error en el pago · Order not found» y no quedaba cobrado. Ahora termina por donde
   empezó: se guarda y se sube solo. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Pantalla de cocina: «Marcar todas listas» con una sola comanda (ANDROID y WINDOWS, hz:f9598584:D9).** La confirmación decía «Las 1 comandas…» y
+  «Marcar 1 listas»; ahora dice «La comanda de Cocina sale de la pantalla» y «Marcar 1 lista». Sólo cambia el texto. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
 - **La calificación del cliente ya se guarda al cobrar en efectivo (ANDROID y WINDOWS, hz:e37ffebf:D4).** Las estrellas de «¿Cómo fue tu
   experiencia?» sólo llegaban al dueño con tarjeta. Ahora también en efectivo, con «Ya pagó de otra forma», con saldo de tarjeta de regalo y con
   la máquina de efectivo; sin internet suben junto con la venta. En una mesa se le preguntan a quien paga cada vez que se toca «Pagar», también
@@ -81,11 +84,18 @@
   espera a que suba 1 venta» hasta una hora, y mientras tanto «Cambiar usuario» no dejaba entrar a nadie, tampoco al gerente que tenía que
   resolverlo. Ahora el cierre sólo espera a las ventas que suben solas. Si después se confirma que sí se cobró, esa venta queda registrada
   aparte de ese corte, como ya pasaba. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Dividir una venta «Por producto» ya no manda dos veces lo mismo a la cocina (ANDROID y WINDOWS, hz:fb02e3e1:D6).** La comanda sale completa
+  con el primer cobro; el siguiente la repetía con lo que quedaba. Una venta nueva con el mismo producto sí saca la suya. Si a lo que falta le
+  cambian la nota («sin nuez»), ese producto vuelve a salir con ella. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
+- **Al liberar un tiempo, «Reimprimir» ya no repite la hoja que sí salió (ANDROID y WINDOWS, hz:fb02e3e1:D5).** Si a otra estación le faltó la suya,
+  sólo se vuelve a mandar esa, y el aviso dice cuál falta. Si no tenía impresora y se la acaban de poner en el panel, sale ahí. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
 
 ### Changed
 - **En Mesas, cobrar «Por producto» es separar la cuenta, también sin internet (ANDROID y WINDOWS, hz:14c40593:D4).** Se eligen los
   productos de un comensal y «Separar y cobrar $89.10» abre el cobro de su propia cuenta, «Mesa 4 - 2», con su parte del descuento y del
-  servicio. Sin internet, las dos cuentas siguen en la tablet con lo que debe cada una y suben en orden al volver. «Deshacer separación»
+  servicio. Sin internet, las dos cuentas siguen en el aparato con lo que debe cada una y suben en orden al volver. «Deshacer separación»
   regresa los productos mientras ninguna de las dos se haya cobrado ni cambiado; si no se pudo, te quedas en la cuenta que falta por cobrar.
   Lo que no se puede sale en gris y dice por qué. Si otra tablet separó o juntó la cuenta mientras tanto, el cobro lo dice y nunca se
   registra por un importe que ya no es. Necesita el SERVIDOR que manda la parte de cada producto; con uno anterior, lo separado sin internet
