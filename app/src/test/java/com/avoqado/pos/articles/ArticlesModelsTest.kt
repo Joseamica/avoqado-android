@@ -292,4 +292,36 @@ class ArticlesModelsTest {
         assertEquals("false", normal["unlimited"].toString())
         assertEquals("2", normal["quantity"].toString())
     }
+
+    // MARK: - hz:05efe1a4:D3 · «clase» o «cita», según lo que trae el paquete
+
+    private fun vigenciaCon(items: String) =
+        json.decodeFromString<CreditPack>("""{"id":"p","validityDays":30,"validityStartsOnFirstClass":true,"items":[$items]}""").validityLabel
+
+    @Test
+    fun `la lista del POS dice desde la primera clase, cita, o clase o cita`() {
+        assertEquals("30 días desde la primera clase", vigenciaCon("""{"id":"1","product":{"id":"a","type":"CLASS"}}"""))
+        assertEquals("30 días desde la primera cita", vigenciaCon("""{"id":"1","product":{"id":"a","type":"APPOINTMENTS_SERVICE"}}"""))
+        // Un renglón que sirve para varias: cuentan todas, no sólo la primera.
+        assertEquals(
+            "30 días desde la primera clase o cita",
+            vigenciaCon("""{"id":"1","product":{"id":"a","type":"CLASS"},"covers":[{"id":"a","type":"CLASS"},{"id":"b","type":"APPOINTMENTS_SERVICE"}]}"""),
+        )
+        assertEquals("30 días desde la primera clase o cita", vigenciaCon("""{"id":"1","product":{"id":"a","type":"ALGO_NUEVO"}}"""))
+        // SERVIDOR viejo: sin el tipo, lo de siempre.
+        assertEquals("30 días desde la primera clase", vigenciaCon("""{"id":"1","product":{"id":"a","name":"Facial"}}"""))
+    }
+
+    @Test
+    fun `un Ilimitado de citas sin estrenar empieza en la primera cita`() {
+        fun texto(extra: String) = json.decodeFromString<CreditPurchaseBalance>(
+            """{"id":"c1","expiresAt":null,"daysFromFirstClass":30,$extra
+            "itemBalances":[{"id":"b1","unlimited":true,"product":{"id":"a","type":"APPOINTMENTS_SERVICE"}}]}""",
+        ).let { it.textoDelSaldo(it.itemBalances.single()) }
+
+        assertEquals("Ilimitado · empieza en la primera cita", texto(""""productTypes":["APPOINTMENTS_SERVICE"],"""))
+        assertEquals("Ilimitado · empieza en la primera clase", texto(""""productTypes":["CLASS"],"""))
+        assertEquals("Ilimitado · empieza en la primera clase o cita", texto(""""productTypes":["CLASS",null,"ALGO_NUEVO"],"""))
+        assertEquals("Ilimitado · empieza en la primera clase", texto("")) // SERVIDOR viejo
+    }
 }
