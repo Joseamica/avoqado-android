@@ -68,6 +68,8 @@ class TableSession @Inject constructor() {
         val localOrderId: String? = null,
         /** Valor de las rondas sin red, compartido aunque se recree el ViewModel. */
         val valorRondasSinRedCents: Int = 0,
+        /** hz:28d26371:D2: de [valorRondasSinRedCents], los cobros por servicio de la cola. Se escriben juntos ([rehidratarSaldoSinRed]). */
+        val cargosSinRedCents: Int = 0,
         /** Una apertura nueva tiene cero conocido; un resumen provisional reabierto no lo acredita. */
         val saldoSinRedConocido: Boolean = true,
         /** La cuenta cambió al estar en el piso: ningún cache acredita el saldo del servidor. */
@@ -172,11 +174,11 @@ class TableSession @Inject constructor() {
     fun revisionActual(): Long = synchronized(lock) { revision }
 
     /** D5 · B2a: la mesa abierta sin red toma de disco el valor de sus rondas (manda sobre el de memoria), sólo si nada cambió al leerlo. */
-    fun rehidratarSaldoSinRed(venueId: String, expected: Active, expectedRevision: Long, valorRondasCents: Int): Boolean = synchronized(lock) {
+    fun rehidratarSaldoSinRed(venueId: String, expected: Active, expectedRevision: Long, valorRondasCents: Int, cargosCents: Int = 0): Boolean = synchronized(lock) {
         if (!acepta(venueId) || (activeVenue != null && activeVenue != venueId) || revision != expectedRevision || _active.value != expected ||
             !expected.isProvisional || valorRondasCents < 0) return@synchronized false
         revision++
-        _active.value = expected.copy(valorRondasSinRedCents = valorRondasCents, saldoSinRedConocido = true)
+        _active.value = expected.copy(valorRondasSinRedCents = valorRondasCents, cargosSinRedCents = cargosCents, saldoSinRedConocido = true)
         true
     }
     fun updateVersion(version: Int) = synchronized(lock) { revision++; _active.update { it?.copy(version = version) } }

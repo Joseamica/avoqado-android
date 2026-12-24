@@ -8,6 +8,7 @@ import com.avoqado.pos.core.data.sync.SyncOutbox
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.pos.data.model.SelectedModifier
+import com.avoqado.pos.tables.data.ServiceChargeOption
 import com.avoqado.pos.tables.data.TableSession
 import io.mockk.coEvery
 import io.mockk.mockk
@@ -79,6 +80,72 @@ class SaldoSinRedTest {
             listOf(abierta, fila("c1", "PAY_CASH", importe = Int.MAX_VALUE), fila("c2", "PAY_CASH", importe = 1))))
         assertEquals(SaldoSinRed.EnGris(SALDO_NO_RECUPERADO), saldoDeMesaProvisional(emptyMap(), listOf(abierta, fila("c1", "PAY_CASH"))))
         assertEquals(SaldoSinRed.EnGris(SALDO_NO_RECUPERADO), saldoDeMesaProvisional(emptyMap(), listOf(abierta, fila("c1", "PAY_CASH", importe = -1))))
+    }
+
+    // MARK: - hz:28d26371:D2 · Un cobro por servicio puesto a mano sin internet
+
+    private fun cobro(id: String, valor: Double, tipo: String = "PERCENTAGE") = ServiceChargeOption(id, "Servicio", tipo, valor)
+    private fun filaDeCobro(id: String, cobro: ServiceChargeOption?, seq: Long = 5, estado: String = "PENDING") =
+        FilaDeLaOrden(id, "APPLY_SERVICE_CHARGE", estado, null, seq, cobro = cobro)
+    private fun ronda(id: String, seq: Long) = FilaDeLaOrden(id, "ADD_ITEMS", "PENDING", null, seq)
+    private fun efectivo(cents: Int, seq: Long) = FilaDeLaOrden("c$seq", "PAY_CASH", "PENDING", cents, seq)
+
+    @Test fun `el porcentaje va sobre todas las rondas, tambien la que se mando despues del cobro`() {
+        val rondas = mapOf("r1" to listOf(item(10000)), "r2" to listOf(item(5000)))
+        val saldo = saldoDeMesaProvisional(rondas, listOf(abierta, ronda("r1", 2), filaDeCobro("s", cobro("diez", 10.0), 3), ronda("r2", 4)))
+        assertEquals(SaldoSinRed.Conocido(16500, 0, hayCobro = false, cargosCents = 1500), saldo)
+    }
+
+    @Test fun `un fijo suma lo suyo aunque la mesa no tenga productos, y se cobra completo o con abonos`() {
+        val descorche = filaDeCobro("s", cobro("descorche", 150.0, "FIXED_AMOUNT"), 2)
+        assertEquals(SaldoSinRed.Conocido(15000, 0, hayCobro = false, cargosCents = 15000), saldoDeMesaProvisional(emptyMap(), listOf(abierta, descorche)))
+        val conAbono = saldoDeMesaProvisional(emptyMap(), listOf(abierta, descorche, efectivo(5000, 3)))
+        assertEquals(SaldoSinRed.Conocido(15000, 5000, hayCobro = true, cargosCents = 15000), conAbono)
+        assertEquals(10000, (conAbono as SaldoSinRed.Conocido).porPagarCents)
+    }
+
+    @Test fun `cada cobro se redondea aparte como en el SERVIDOR, y el mismo repetido cuenta una vez`() {
+        // 12.5 % de $100.20 son $12.525: la mitad sube. Juntos darían $25.05.
+        val rondas = mapOf("r1" to listOf(item(10020)))
+        val base = listOf(abierta, ronda("r1", 2), filaDeCobro("s1", cobro("a", 12.5), 3), filaDeCobro("s2", cobro("b", 12.5), 4))
+        assertEquals(SaldoSinRed.Conocido(10020 + 1253 * 2, 0, hayCobro = false, cargosCents = 1253 * 2), saldoDeMesaProvisional(rondas, base))
+        assertEquals(SaldoSinRed.Conocido(10020 + 1253 * 2, 0, hayCobro = false, cargosCents = 1253 * 2),
+            saldoDeMesaProvisional(rondas, base + filaDeCobro("s3", cobro("a", 12.5), 5)))
+    }
+
+    @Test fun `un cobro que no dice cuanto vale, o detras de un abono, deja la mesa en gris`() {
+        val rondas = mapOf("r1" to listOf(item(10000)))
+        val gris = SaldoSinRed.EnGris(CAMBIOS_SIN_SINCRONIZAR)
+        // Lo encoló una versión anterior: sin su valor no se adivina.
+        assertEquals(gris, saldoDeMesaProvisional(rondas, listOf(abierta, ronda("r1", 2), filaDeCobro("s", null, 3))))
+        // Con el abono antes, el SERVIDOR lo rechaza al subir.
+        assertEquals(gris, saldoDeMesaProvisional(rondas, listOf(abierta, ronda("r1", 2), efectivo(4000, 3), filaDeCobro("s", cobro("a", 10.0), 4))))
+    }
+
+    @Test fun `un cobro junto a una separacion sigue en gris`() {
+        val separada = FilaDeLaOrden("x", "SPLIT_ORDER", "PENDING", 4000, 3, cuentaSeparada = "L-2", restoCents = 6000, sinAjustes = true)
+        assertEquals(SaldoSinRed.EnGris(CAMBIOS_SIN_SINCRONIZAR), saldoDeMesaProvisional(mapOf("r1" to listOf(item(10000))),
+            listOf(abierta, ronda("r1", 2), separada, filaDeCobro("s", cobro("a", 10.0), 4)), setOf("L-1"), 6000))
+    }
+
+    @Test fun `un cobro rechazado, negativo o que no cabe no se convierte en un numero`() {
+        val rondas = mapOf("r1" to listOf(item(10000)))
+        fun con(fila: FilaDeLaOrden) = saldoDeMesaProvisional(rondas, listOf(abierta, ronda("r1", 2), fila))
+        assertEquals(SaldoSinRed.EnGris(MESA_CAMBIO_RECHAZADO), con(filaDeCobro("s", cobro("a", 10.0), 3, "REJECTED")))
+        assertEquals(SaldoSinRed.EnGris(SALDO_NO_RECUPERADO), con(filaDeCobro("s", cobro("a", -10.0), 3)))
+        assertEquals(SaldoSinRed.EnGris(SALDO_NO_RECUPERADO), con(filaDeCobro("s", cobro("a", 99_999_999.0, "FIXED_AMOUNT"), 3)))
+    }
+
+    @Test fun `la cola dice cuanto vale el cobro que el MESERO vio, y sin eso no lo inventa`() = runTest {
+        val dao = mockk<SyncIntentDao>(relaxed = true)
+        coEvery { dao.filasSinResolver("v1") } returns listOf(
+            FilaSinResolver("s1", "APPLY_SERVICE_CHARGE", "PENDING",
+                """{"localOrderId":"L-1","serviceChargeId":"a","cobro":{"id":"a","name":"Servicio","type":"PERCENTAGE","value":12.5}}"""),
+            FilaSinResolver("s2", "APPLY_SERVICE_CHARGE", "PENDING", """{"localOrderId":"L-1","serviceChargeId":"b"}"""),
+            FilaSinResolver("s3", "APPLY_SERVICE_CHARGE", "PENDING", """{"localOrderId":"L-1","serviceChargeId":"c","cobro":{"id":"c","type":"PERCENTAGE"}}"""),
+        )
+        assertEquals(listOf(ServiceChargeOption("a", "Servicio", "PERCENTAGE", 12.5), null, null),
+            outbox(dao).filasSinResolverDeLaOrden("v1", setOf("L-1")).map { it.cobro })
     }
 
     // MARK: - La lectura de la cola (SyncOutbox) y la cerca de la sesión

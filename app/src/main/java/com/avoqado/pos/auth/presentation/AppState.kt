@@ -701,6 +701,9 @@ class AppState @Inject constructor(
             }
         }
         if (secureStorage.isLoggedIn) {
+            // hz:dcc82294:D4: antes de renovar el token, que sin SERVIDOR tarda hasta 15 s. Anotada después, contaba como cambio de persona:
+            // cerraba la mesa que ya se había abierto y tiraba lo que iba en camino.
+            tableSyncCoordinator.onSessionChanged()
             viewModelScope.launch {
                 // Versiones anteriores podían persistir el venue nuevo junto a
                 // un JWT todavía ligado al anterior. sync/intents valida ambos,

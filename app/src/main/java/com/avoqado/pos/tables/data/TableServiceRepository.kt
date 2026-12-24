@@ -1072,8 +1072,8 @@ class TableServiceRepository @Inject constructor(
     }.onFailure { Log.e(TAG, "❌ getMenus failed: ${it.message}") }
 
     /** Catálogo de cobros por servicio del venue. Cache-first al fallar red. */
-    suspend fun getServiceCharges(venueId: String): Result<List<ServiceChargeOption>> = runCatching {
-        val charges = apiService.getServiceCharges(venueId).data
+    suspend fun getServiceCharges(venueId: String, enFondo: Boolean = false): Result<List<ServiceChargeOption>> = runCatching {
+        val charges = apiService.getServiceCharges(venueId, if (enFondo) "1" else null).data
         payloadCache.save(
             "service_charges",
             venueId,
@@ -1084,13 +1084,13 @@ class TableServiceRepository @Inject constructor(
         )
         charges
     }.recoverCatching { e ->
-        val cached = payloadCache.load("service_charges", venueId) ?: throw e
-        Log.w(TAG, "⚠️ getServiceCharges sin red — cache (hace ${cached.ageMinutes} min)")
-        cacheJson.decodeFromString(
-            kotlinx.serialization.builtins.ListSerializer(ServiceChargeOption.serializer()),
-            cached.json,
-        )
+        cobrosGuardados(venueId) ?: throw e
     }.onFailure { Log.e(TAG, "❌ getServiceCharges failed: ${it.message}") }
+
+    /** La última lista de cobros por servicio que bajó este aparato; null = nunca bajó, o no se puede leer. */
+    suspend fun cobrosGuardados(venueId: String): List<ServiceChargeOption>? = payloadCache.load("service_charges", venueId)?.let {
+        runCatching { cacheJson.decodeFromString(kotlinx.serialization.builtins.ListSerializer(ServiceChargeOption.serializer()), it.json) }.getOrNull()
+    }
 
     /** Aplica un cobro por servicio a la cuenta (SUMA al total). */
     /**
@@ -1098,17 +1098,42 @@ class TableServiceRepository @Inject constructor(
      * encola con ESE id. Si el POST sí entró y se perdió la respuesta, el SERVIDOR ve su recibo y el reenvío no vuelve a poner el
      * cargo, aunque la cajera ya lo haya quitado (como Square y Stripe: una llave por operación).
      * hz:95925cb6:D12: dice si el SERVIDOR ya lo puso o quedó en la cola.
+     * hz:28d26371:D2: la fila lleva también [visto], lo que valía al tocarlo. Sólo lo lee este aparato, para decir cuánto debe la mesa
+     * (`saldoDeMesaProvisional`); el SERVIDOR lee `serviceChargeId` y lo valora él. Una cuenta abierta sin red va directo a la cola.
      */
-    suspend fun applyServiceCharge(venueId: String, orderId: String, serviceChargeId: String): Result<Aplicado> {
+    suspend fun applyServiceCharge(venueId: String, orderId: String, serviceChargeId: String, visto: ServiceChargeOption? = null): Result<Aplicado> =
+        aunqueSalgaDeLaMesa(venueId, orderId, serviceChargeId, com.avoqado.pos.tables.domain.CARGO_EN_CAMINO) { mandarCargo(venueId, orderId, serviceChargeId, visto) }
+
+    private suspend fun mandarCargo(venueId: String, orderId: String, serviceChargeId: String, visto: ServiceChargeOption?): Result<Aplicado> {
+        // Antes de leer la cola: mientras se lee, la apertura puede subir y el id dejar de verse local.
+        val eraLocal = esIdLocal(orderId)
+        val quien = tableSession.contextoActual()
+        // Como [mandarDescuento]: si ya espera en la cola de esta cuenta, otro toque no crea otro; sin poder leerla no se manda (podría ser el segundo).
+        try {
+            if (syncOutbox.filasSinResolverDeLaOrden(venueId, setOf(orderId)).any { it.tipo == "APPLY_SERVICE_CHARGE" && it.estado != "REJECTED" && it.cobro?.id == serviceChargeId })
+                return Result.success(Aplicado.AL_SINCRONIZAR)
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { return Result.failure(e) }
         val toque = java.util.UUID.randomUUID().toString()
-        return runCatching {
+        val enLinea: Result<Aplicado> = runCatching {
+            if (eraLocal) throw PorLaCola()
             detrasDeSuSeparacion(venueId, orderId)
             apiService.applyServiceCharge(venueId, orderId, ApplyServiceChargeRequest(serviceChargeId, llaveDelCanje(toque, syncOutbox.deviceId)))
             Aplicado.AHORA
-        }.orQueueOffline(venueId, "APPLY_SERVICE_CHARGE", Aplicado.AL_SINCRONIZAR, id = toque) {
-            putOrderRef(orderId)
+        }
+        // Si mientras tanto entró otra persona o cambió la sucursal, no se guarda: subiría a su nombre (como [mandarDescuento]).
+        val sinCola = tableSession.contextoActual() != quien
+        val resultado = if (sinCola) enLinea else enLinea.orQueueOffline(venueId, "APPLY_SERVICE_CHARGE", Aplicado.AL_SINCRONIZAR, id = toque) {
+            putOrderRef(orderId, eraLocal)
             put("serviceChargeId", kotlinx.serialization.json.JsonPrimitive(serviceChargeId))
-        }.onFailure { Log.e(TAG, "❌ applyServiceCharge failed: ${it.message}") }
+            visto?.let { cobro ->
+                fun texto(valor: String) = kotlinx.serialization.json.JsonPrimitive(valor)
+                put("cobro", kotlinx.serialization.json.buildJsonObject {
+                    put("id", texto(cobro.id)); put("name", texto(cobro.name)); put("type", texto(cobro.type))
+                    put("value", kotlinx.serialization.json.JsonPrimitive(cobro.value))
+                })
+            }
+        }
+        return resultado.onFailure { Log.e(TAG, "❌ applyServiceCharge failed: ${it.message}") }
     }
 
     /** Permisos 4e-5 (hz:1c2e2347:D7): el mismo cobro con el PIN de un gerente, hasta [hastaCentavos]. Nunca se encola ([cortesiaEnLinea]). */
@@ -1390,19 +1415,23 @@ class TableServiceRepository @Inject constructor(
          * la cola: una cortesía que sube después cubre ésos y no lo que otra caja agregó. En línea no hace falta: se aplica en el momento.
          */
         baseItemIds: List<String> = emptyList(),
-    ): Result<Aplicado> {
-        // La barra de abajo cierra la mesa con el SERVIDOR colgado («atrás» no deja): el envío termina igual y, si falla, queda en la cola; al
-        // volver, otro toque no manda otro mientras el primero siga en el aire.
-        val gesto = Triple(venueId, orderId, discountId)
-        if (!descuentosEnElAire.add(gesto)) return Result.failure(IllegalStateException(com.avoqado.pos.tables.domain.DESCUENTO_EN_CAMINO))
-        return try {
-            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
-                mandarDescuento(venueId, orderId, discountId, pideAprobacion, motivo, baseItemIds)
-            }
-        } finally { descuentosEnElAire.remove(gesto) }
+    ): Result<Aplicado> = aunqueSalgaDeLaMesa(venueId, orderId, discountId, com.avoqado.pos.tables.domain.DESCUENTO_EN_CAMINO) {
+        mandarDescuento(venueId, orderId, discountId, pideAprobacion, motivo, baseItemIds)
     }
 
-    private val descuentosEnElAire = java.util.concurrent.ConcurrentHashMap.newKeySet<Triple<String, String, String>>()
+    /**
+     * La barra de abajo cierra la mesa con el SERVIDOR colgado («atrás» no deja): el envío termina igual y, si falla, queda en la cola; al
+     * volver, otro toque no manda otro mientras el primero siga en el aire. Descuentos y, desde hz:dcc82294:D4, cobros por servicio.
+     */
+    private suspend fun aunqueSalgaDeLaMesa(venueId: String, orderId: String, id: String, enCamino: String, envio: suspend () -> Result<Aplicado>): Result<Aplicado> {
+        val gesto = Triple(venueId, orderId, id)
+        if (!enElAire.add(gesto)) return Result.failure(IllegalStateException(enCamino))
+        return try {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { envio() }
+        } finally { enElAire.remove(gesto) }
+    }
+
+    private val enElAire = java.util.concurrent.ConcurrentHashMap.newKeySet<Triple<String, String, String>>()
 
     private suspend fun mandarDescuento(venueId: String, orderId: String, discountId: String, pideAprobacion: Boolean,
         motivo: com.avoqado.pos.pos.domain.MotivoElegido?, baseItemIds: List<String>): Result<Aplicado> {
