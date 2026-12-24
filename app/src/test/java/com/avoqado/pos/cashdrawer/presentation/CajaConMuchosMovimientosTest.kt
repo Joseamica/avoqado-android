@@ -30,6 +30,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -54,6 +55,9 @@ class CajaConMuchosMovimientosTest {
     private class DaoLento : FakeCashDrawerDao() {
         @Volatile var compuerta: CompletableDeferred<Unit>? = null
         @Volatile var esperando = 0
+
+        /** Una pausa de verdad, como la de la base: sin ella, quien lee y publica no deja ver lo de en medio. */
+        override suspend fun getOpenSession(venueId: String, cajaId: String?) = super.getOpenSession(venueId, cajaId).also { yield() }
 
         override suspend fun sumEventsByType(sessionId: String, type: String): Int {
             compuerta?.let { esperando++; it.await() }
@@ -186,6 +190,27 @@ class CajaConMuchosMovimientosTest {
         esperar("No hay caja abierta")
         assertEquals(0, cuantos("Cargando la caja…"))
         rule.onNode(hasText("Abrir caja") and hasClickAction()).assertIsDisplayed()
+    }
+
+    /** La caja se abrió desde un cobro y se vuelve a entrar: mientras se lee no se dice que no hay, ni se ofrece abrir otra. */
+    @Test
+    fun `al volver con la caja abierta desde un cobro no se dice que no hay caja`() {
+        val vm = pantalla()
+        rule.caja(vm)
+        esperar("No hay caja abierta")
+        hasta("termine de entrar") { !vm.isLoading.value }
+
+        conCaja(*ventas(50))
+        val compuerta = CompletableDeferred<Unit>().also { dao.compuerta = it }
+        vm.loadCurrentSession()
+        hasta("se esté calculando") { dao.esperando > 0 }
+        rule.onNodeWithText("Cargando la caja…").assertIsDisplayed()
+        assertEquals("sí hay caja abierta", 0, cuantos("No hay caja abierta"))
+        assertEquals("se podría abrir otra", 0, cuantos("Abrir caja"))
+
+        dao.compuerta = null
+        compuerta.complete(Unit)
+        esperar("Efectivo esperado")
     }
 
     /** Entra una venta con la caja a la vista: las ventas y el esperado cambian juntos, nunca uno sin el otro. */

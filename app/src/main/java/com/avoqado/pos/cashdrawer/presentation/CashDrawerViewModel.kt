@@ -141,6 +141,10 @@ class CashDrawerViewModel @Inject constructor(
     private val _cajaLeida = MutableStateFlow(false)
     val cajaLeida: StateFlow<Boolean> = _cajaLeida.asStateFlow()
 
+    /** hz:bac4f430:D9: mientras la caja nueva no queda guardada en el aparato, la pantalla dice «Abriendo caja…» y no se abre otra. */
+    private val _abriendoCaja = MutableStateFlow(false)
+    val abriendoCaja: StateFlow<Boolean> = _abriendoCaja.asStateFlow()
+
     private val _selectedSection = MutableStateFlow(CashDrawerSection.CURRENT)
     val selectedSection: StateFlow<CashDrawerSection> = _selectedSection.asStateFlow()
 
@@ -631,8 +635,10 @@ class CashDrawerViewModel @Inject constructor(
     /**
      * hz:14c40593:D16: primero se lee todo y luego se publica junto. Publicando la caja antes que sus movimientos y su esperado, con
      * miles de ventas la pantalla decía «Efectivo esperado $0.00» y el retiro se comparaba contra ese cero.
+     * Si la caja apareció después (se abrió desde un cobro), mientras se lee se dice «Cargando…» y no «No hay caja abierta».
      */
     private suspend fun pintarLaCaja(session: CashDrawerSessionEntity?) {
+        if (session != null && _currentSession.value == null && !_abriendoCaja.value) _cajaLeida.value = false
         val eventos = session?.let { repository.getEvents(it.id) }.orEmpty()
         val esperado = session?.let { repository.computeExpectedAmount(it.id, it.startingAmountCents) } ?: 0
         _currentSession.value = session
@@ -656,10 +662,6 @@ class CashDrawerViewModel @Inject constructor(
     }
 
     // MARK: - Actions
-
-    /** hz:bac4f430:D9: mientras la caja nueva no queda guardada en el aparato, la pantalla dice «Abriendo caja…» y no se abre otra. */
-    private val _abriendoCaja = MutableStateFlow(false)
-    val abriendoCaja: StateFlow<Boolean> = _abriendoCaja.asStateFlow()
 
     /** Lo ya cobrado en efectivo con la caja cerrada, para «Abrir caja» (hz:nube0000:nadb8e1e). null = sin respuesta del SERVIDOR. */
     suspend fun efectivoAntesDeAbrir(): EfectivoAntesDeAbrir? = repository.efectivoAntesDeAbrir(guardarFoto = false)
