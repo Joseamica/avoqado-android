@@ -28,6 +28,7 @@ class EstimatesViewModel @Inject constructor(
     val estimates = repository.estimates
     val isLoading = repository.isLoading
     val errorMessage = repository.errorMessage
+    val falloDeCarga = repository.falloDeCarga
 
     // MARK: - Local state
 
@@ -36,6 +37,21 @@ class EstimatesViewModel @Inject constructor(
 
     private val _isSaving = MutableStateFlow(false)
     val isSaving: StateFlow<Boolean> = _isSaving.asStateFlow()
+
+    /** hz:00e03653:D16: por qué no se creó. Vive aquí, no en la hoja: con la red lenta la cierran antes de que llegue la respuesta. */
+    private val _falloAlCrear = MutableStateFlow<Throwable?>(null)
+    val falloAlCrear: StateFlow<Throwable?> = _falloAlCrear.asStateFlow()
+    fun cerrarFalloAlCrear() { _falloAlCrear.value = null }
+
+    var borrador = BorradorDePresupuesto()
+        private set
+    private var seMando = false
+
+    /** Lo que ya se mandó y no quedó se conserva una vez, para volver a la hoja tras buscarlo en la lista. Lo demás se tira, como siempre. */
+    fun alCerrarLaHoja() {
+        if (!seMando && !_isSaving.value) borrador = BorradorDePresupuesto()
+        seMando = false
+    }
 
     // MARK: - Inner data classes
 
@@ -46,14 +62,6 @@ class EstimatesViewModel @Inject constructor(
         val unitPrice: Double = 0.0,
         val taxRate: Double = 0.16,
     )
-
-    // MARK: - Init
-
-    init {
-        viewModelScope.launch {
-            repository.fetchEstimates()
-        }
-    }
 
     // MARK: - Actions
 
@@ -77,10 +85,10 @@ class EstimatesViewModel @Inject constructor(
         validUntil: String? = null,
         items: List<EstimateItemInput>,
         onSuccess: () -> Unit = {},
-        onError: (String) -> Unit = {},
     ) {
         viewModelScope.launch {
             _isSaving.value = true
+            seMando = true
             try {
                 val staffName = listOfNotNull(
                     secureStorage.userFirstName,
@@ -108,14 +116,17 @@ class EstimatesViewModel @Inject constructor(
                         }
                     }
                 }.toString()
-                val success = repository.createEstimate(payload)
-                if (success) {
-                    Log.d(TAG, "✅ Estimate created")
-                    onSuccess()
-                } else {
-                    Log.e(TAG, "❌ Estimate creation failed")
-                    onError("No se pudo crear el presupuesto. Intenta de nuevo.")
-                }
+                repository.createEstimate(payload)
+                    .onSuccess {
+                        borrador = BorradorDePresupuesto()
+                        seMando = false
+                        onSuccess()
+                    }
+                    .onFailure {
+                        _falloAlCrear.value = it
+                        seMando = true // aunque ya la hubiera cerrado y reabierto mientras se creaba
+                    }
+                refresh() // aparte: con la red lenta la hoja no espera a la lista. Y si no se supo, es la que va a revisar.
             } finally {
                 _isSaving.value = false
             }

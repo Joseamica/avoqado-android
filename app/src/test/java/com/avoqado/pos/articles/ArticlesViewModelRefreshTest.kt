@@ -12,6 +12,7 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -34,6 +35,7 @@ class ArticlesViewModelRefreshTest {
 
     private fun buildViewModel(): ArticlesViewModel {
         every { factory.create(any(), any()) } returns RefreshGate(clock = { now }, random = { 0.5 })
+        every { repository.lecturas } returns MutableStateFlow(mapOf(ArticleSection.PRODUCTS to ArticlesRepository.Lectura.Hecha))
         coEvery { repository.fetchProducts() } returns Result.success(Unit)
         coEvery { repository.fetchCategories() } returns Result.success(Unit)
         coEvery { repository.fetchModifierGroups() } returns Result.success(Unit)

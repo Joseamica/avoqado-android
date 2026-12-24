@@ -20,8 +20,9 @@ class SavedCartsRepository @Inject constructor(
     private val json = Json { ignoreUnknownKeys = true }
     private val prefs = context.getSharedPreferences("saved_carts", Context.MODE_PRIVATE)
 
-    /** D8: la sucursal de la sesión. La pone al día [alCambiarLaSesion]. */
-    private var sucursal: String? = secureStorage?.venueId
+    /** D8: la sucursal de la sesión. La pone al día [alCambiarLaSesion]: al cerrarse la sesión todavía es la de lo que está en pantalla. */
+    var sucursal: String? = secureStorage?.venueId
+        private set
 
     private val _savedCarts = MutableStateFlow<List<SavedCart>>(emptyList())
     /** TODOS los del aparato, de cualquier sucursal: las búsquedas por id (la copia de una venta, la cola de «Pagar después»). */

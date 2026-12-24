@@ -38,8 +38,11 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import android.widget.Toast
+import com.avoqado.pos.articles.data.ArticlesRepository.Lectura
+import com.avoqado.pos.articles.data.model.ArticleSection
 import com.avoqado.pos.articles.data.model.ProductOption
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
+import com.avoqado.pos.articles.presentation.CatalogoSinCargar
 import com.avoqado.pos.designsystem.theme.AvoqadoAdaptiveSizeClass
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.components.PrimaryButton
@@ -52,7 +55,7 @@ fun OptionsView(
     viewModel: ArticlesViewModel,
 ) {
     val options by viewModel.productOptions.collectAsState()
-    val isLoading by viewModel.isLoading.collectAsState()
+    val lectura = viewModel.lecturas.collectAsState().value[ArticleSection.OPTIONS]
     var showCreateSheet by remember { mutableStateOf(false) }
     var showEditUnavailable by remember { mutableStateOf(false) }
     val context = LocalContext.current
@@ -94,7 +97,9 @@ fun OptionsView(
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-        if (options.isEmpty() && !isLoading) {
+        if (options.isEmpty() && lectura is Lectura.Fallida) {
+            CatalogoSinCargar(ArticleSection.OPTIONS, lectura.fallo, onReintentar = viewModel::reintentar)
+        } else if (options.isEmpty() && lectura != null) {
             // Empty state
             Column(
                 modifier = Modifier

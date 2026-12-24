@@ -3,6 +3,13 @@
 ## [Unreleased]
 
 ### Fixed
+- **Tocar «Ver» de un pedido en línea mientras se cobra una mesa ya no te saca del cobro (ANDROID y WINDOWS, hz:d4b40380:D3).** La app se iba a
+  «Más» con la mesa todavía «cobrando»; al entrar a «Cobrar», la venta a medias que hubiera ahí se borraba sin aviso y salía «Cuenta Mesa 5», y
+  una venta de mostrador podía quedar registrada en la cuenta de esa mesa. Ahora la franja dice «Se abre al terminar el cobro» y los pedidos se
+  abren solos al cobrar o cancelar. Mientras tanto, la franja de ventas por revisar abre su lista ahí mismo en vez de irse a «Ventas». iOS:
+  ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Una clienta registrada sin teléfono ya no sale como «Invitado» en la lista de su clase (ANDROID y WINDOWS, hz:d4b40380:D8).** «Invitado» queda
+  sólo para quien no tiene ficha. Sólo cambia el texto. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Con tu propio PIN, la venta empezada ya no se pierde (ANDROID y WINDOWS, hz:d4b40380:D1).** Si te acababan de cambiar los permisos, el plan
   o las reservas, al poner tu PIN en «Cambiar usuario» la pantalla se rehacía y la venta sin cobrar de «Cobrar» se borraba sin aviso. Ahora
   queda en «Carritos guardados» y sale el mismo aviso que cuando entra otra persona; también si los ajustes llegan justo al abrir la app. Sin

@@ -53,6 +53,7 @@ class ImporteIlegibleTest {
     private val vm = mockk<ArticlesViewModel>(relaxed = true) {
         every { products } returns MutableStateFlow(emptyList())
         every { categories } returns MutableStateFlow(emptyList())
+        every { lecturas } returns MutableStateFlow(emptyMap())
         every { rawMaterialResults } returns MutableStateFlow(listOf(RawMaterial(id = "rm1", name = "Queso rallado", unit = "GRAM")))
         every { avisoDeInsumos } returns MutableStateFlow(null)
         every { isLoading } returns MutableStateFlow(false)

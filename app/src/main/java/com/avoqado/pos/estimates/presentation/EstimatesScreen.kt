@@ -32,6 +32,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.VerticalDivider
@@ -51,6 +52,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.avoqado.pos.core.data.network.FalloDeLectura
+import com.avoqado.pos.designsystem.components.AvisoDeLecturaFallida
+import com.avoqado.pos.designsystem.components.AvoqadoDialog
+import com.avoqado.pos.estimates.data.PresupuestoSinConfirmar
+import com.avoqado.pos.designsystem.components.TextosDeLecturaFallida
 import com.avoqado.pos.designsystem.components.CircleBackButton
 import com.avoqado.pos.designsystem.components.AvoqadoBrandLoader
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
@@ -66,6 +72,20 @@ fun EstimatesScreen(
     onDismiss: () -> Unit,
     viewModel: EstimatesViewModel = hiltViewModel(),
 ) {
+    // Cada vez que se abre: sólo se pedía la primera, y «Sin conexión» o una lista vieja se quedaban al volver la red.
+    LaunchedEffect(Unit) { viewModel.refresh() }
+
+    val falloAlCrear by viewModel.falloAlCrear.collectAsState()
+    falloAlCrear?.let { fallo ->
+        AvoqadoDialog(
+            title = if (fallo is PresupuestoSinConfirmar) "No se pudo confirmar" else "No se pudo crear",
+            description = fallo.message.orEmpty(),
+            onDismiss = viewModel::cerrarFalloAlCrear,
+            actionButton = { PrimaryButton(text = "Entendido", onClick = viewModel::cerrarFalloAlCrear) },
+            content = {},
+        )
+    }
+
     if (isTablet) {
         TabletEstimatesLayout(
             viewModel = viewModel,
@@ -89,6 +109,7 @@ private fun TabletEstimatesLayout(
     val estimates by viewModel.estimates.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
     val errorMessage by viewModel.errorMessage.collectAsState()
+    val falloDeCarga by viewModel.falloDeCarga.collectAsState()
     var selectedEstimate by remember { mutableStateOf<Estimate?>(null) }
     var searchText by remember { mutableStateOf("") }
     var showCreateSheet by remember { mutableStateOf(false) }
@@ -100,6 +121,7 @@ private fun TabletEstimatesLayout(
         }
     }
 
+    val fallo = falloDeCarga.takeIf { estimates.isEmpty() }
     val filteredEstimates = remember(searchText, estimates) {
         if (searchText.isEmpty()) {
             estimates
@@ -201,6 +223,10 @@ private fun TabletEstimatesLayout(
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
+                AvisoDeListaVieja(
+                    visible = estimates.isNotEmpty(), fallo = falloDeCarga, isLoading = isLoading, onReintentar = viewModel::refresh,
+                )
+
                 // Estimate list
                 when {
                     isLoading && estimates.isEmpty() -> {
@@ -230,7 +256,12 @@ private fun TabletEstimatesLayout(
                             verticalArrangement = Arrangement.Center,
                         ) {
                             Text(
-                                text = if (searchText.isNotEmpty()) "No se encontraron presupuestos" else "No hay presupuestos",
+                                // Sin haberlos cargado no se dice que no hay (hz:00e03653:D16); el porqué y «Reintentar», a la derecha.
+                                text = when {
+                                    fallo != null -> "Presupuestos sin cargar"
+                                    searchText.isNotEmpty() -> "No se encontraron presupuestos"
+                                    else -> "No hay presupuestos"
+                                },
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                             )
@@ -266,6 +297,8 @@ private fun TabletEstimatesLayout(
             ) {
                 if (selectedEstimate != null) {
                     EstimateDetailView(estimate = selectedEstimate!!)
+                } else if (fallo != null && !isLoading) {
+                    PresupuestosSinCargar(fallo, onReintentar = viewModel::refresh)
                 } else if (!(isLoading && estimates.isEmpty())) {
                     // Si hay presupuestos (aunque la búsqueda no encuentre), «Selecciona uno»; si no hay ninguno, la
                     // invitación con su botón. Antes decía «Crea tu primer presupuesto» al buscar algo que no estaba.
@@ -302,6 +335,7 @@ private fun PhoneEstimatesLayout(
     val estimates by viewModel.estimates.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
     val errorMessage by viewModel.errorMessage.collectAsState()
+    val falloDeCarga by viewModel.falloDeCarga.collectAsState()
     var selectedEstimate by remember { mutableStateOf<Estimate?>(null) }
     var searchText by remember { mutableStateOf("") }
     var showCreateSheet by remember { mutableStateOf(false) }
@@ -313,6 +347,7 @@ private fun PhoneEstimatesLayout(
         }
     }
 
+    val fallo = falloDeCarga.takeIf { estimates.isEmpty() }
     val filteredEstimates = remember(searchText, estimates) {
         if (searchText.isEmpty()) {
             estimates
@@ -436,6 +471,10 @@ private fun PhoneEstimatesLayout(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
+            AvisoDeListaVieja(
+                visible = estimates.isNotEmpty(), fallo = falloDeCarga, isLoading = isLoading, onReintentar = viewModel::refresh,
+            )
+
             // List content
             when {
                 isLoading && estimates.isEmpty() -> {
@@ -454,6 +493,10 @@ private fun PhoneEstimatesLayout(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                }
+
+                fallo != null -> Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                    PresupuestosSinCargar(fallo, onReintentar = viewModel::refresh)
                 }
 
                 filteredEstimates.isEmpty() -> {
@@ -579,6 +622,41 @@ private fun StatusBadge(status: EstimateStatus) {
             .background(bgColor, RoundedCornerShape(50))
             .padding(horizontal = AvoqadoTheme.spacing.sm, vertical = AvoqadoTheme.spacing.xxs),
     )
+}
+
+// MARK: - Sin cargar
+
+@Composable
+private fun AvisoDeListaVieja(visible: Boolean, fallo: FalloDeLectura?, isLoading: Boolean, onReintentar: () -> Unit) {
+    if (!visible || (fallo == null && !isLoading)) return
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = AvoqadoTheme.spacing.lg, vertical = AvoqadoTheme.spacing.xs),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = if (isLoading) "Actualizando…" else "No se pudo actualizar: puede faltar algún presupuesto.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        if (!isLoading) TextButton(onClick = onReintentar) { Text("Reintentar") }
+    }
+}
+
+@Composable
+private fun PresupuestosSinCargar(fallo: FalloDeLectura, onReintentar: () -> Unit) {
+    Box(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.Center) {
+        AvisoDeLecturaFallida(
+            fallo = fallo,
+            textos = when (fallo) {
+                FalloDeLectura.SIN_RED -> TextosDeLecturaFallida(
+                    "Sin conexión", "No se pudieron cargar los presupuestos. Toca «Reintentar» cuando vuelva la conexión.")
+                FalloDeLectura.SERVIDOR -> TextosDeLecturaFallida(
+                    "No se pudieron cargar los presupuestos", "El servidor no respondió bien. Toca «Reintentar» en un momento.")
+            },
+            onReintentar = onReintentar,
+        )
+    }
 }
 
 // MARK: - Empty State

@@ -50,6 +50,7 @@ import com.avoqado.pos.articles.data.model.CreditPackItem
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
 import com.avoqado.pos.articles.presentation.products.avisoDeImporte
 import com.avoqado.pos.articles.presentation.renglonesSiCambiaron
+import com.avoqado.pos.articles.presentation.avisoDeSelectorVacio
 import com.avoqado.pos.articles.presentation.selectorDisponible
 import com.avoqado.pos.articles.presentation.coupons.soloDigitosDeLimite
 import com.avoqado.pos.designsystem.components.AvoqadoFullScreenModal
@@ -159,6 +160,7 @@ fun CreditPackFormSheet(
     val isSaving by viewModel.isSaving.collectAsState()
     val products by viewModel.products.collectAsState()
     val cargandoListas by viewModel.isLoading.collectAsState()
+    val lecturas by viewModel.lecturas.collectAsState()
     // D7: sin leer el menú no hay productos que elegir; los renglones que ya tiene se ven y se conservan. También si el
     // servidor ya negó los productos aunque el permiso guardado en el POS diga que sí (Codex r1).
     val permisoDelMenu = remember { viewModel.puedeLeerElMenu }
@@ -371,6 +373,13 @@ fun CreditPackFormSheet(
                             contentDescription = null,
                         )
                         Text(text = "Agregar")
+                    }
+                    if (products.isEmpty()) avisoDeSelectorVacio(ArticleSection.PRODUCTS, lecturas[ArticleSection.PRODUCTS])?.let {
+                        Text(
+                            text = it,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 } else {
                     Text(

@@ -47,9 +47,11 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.avoqado.pos.articles.data.ArticlesRepository.Lectura
 import com.avoqado.pos.articles.data.model.CreditPack
 import com.avoqado.pos.articles.presentation.AccionDeArticulos
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
+import com.avoqado.pos.articles.presentation.CatalogoSinCargar
 import com.avoqado.pos.articles.presentation.avisoDeListaNegada
 import com.avoqado.pos.articles.data.model.ArticleSection
 import com.avoqado.pos.designsystem.components.AvoqadoLoadingState
@@ -66,9 +68,9 @@ fun CreditPackListView(viewModel: ArticlesViewModel) {
     val puedeEditar = viewModel.puede(AccionDeArticulos.EDITAR_PAQUETE)
     val puedeEliminar = viewModel.puede(AccionDeArticulos.ELIMINAR_PAQUETE)
     val creditPacks by viewModel.creditPacks.collectAsState()
-    val isLoading by viewModel.isLoading.collectAsState()
     // hz:5fad4f26:D7: si el servidor le negó la lista al puesto, «No hay paquetes» sería mentira: se dice por qué.
     val negada = ArticleSection.CREDIT_PACKS in viewModel.listasNegadas.collectAsState().value
+    val lectura = viewModel.lecturas.collectAsState().value[ArticleSection.CREDIT_PACKS]
 
     var editingPack by remember { mutableStateOf<CreditPack?>(null) }
     var showCreateForm by remember { mutableStateOf(false) }
@@ -136,11 +138,13 @@ fun CreditPackListView(viewModel: ArticlesViewModel) {
         }
 
         // MARK: - Content
-        if (isLoading && creditPacks.isEmpty()) {
+        if (creditPacks.isEmpty() && lectura == null) {
             AvoqadoLoadingState(
                 message = "Cargando paquetes...",
                 compact = denseListMode,
             )
+        } else if (creditPacks.isEmpty() && lectura is Lectura.Fallida) {
+            CatalogoSinCargar(ArticleSection.CREDIT_PACKS, lectura.fallo, onReintentar = viewModel::reintentar)
         } else if (creditPacks.isEmpty()) {
             Box(
                 modifier = Modifier
