@@ -7,6 +7,7 @@
   lugar sin descontar nada y sin avisar. Ahora dice «Se usó 1 clase de «8 clases»: le quedan 4.» o, si su paquete no la cubre, por qué, con «Cobrar» a
   la mano. Pregunta antes de contar dos veces la misma clase, no deja salir mientras inscribe y, si no llega la respuesta, «Intentar otra vez» no
   repite el lugar ni el descuento. «Usar su paquete» se puede apagar. Necesita el SERVIDOR con hz:99e19f75:D3. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
 - **Mesas: «Regresar el saldo y cancelar» ya funciona en una cuenta recién abierta (ANDROID y WINDOWS, hz:14c40593:D14).** Si la cuenta se abrió
   sin internet y subió con la pantalla abierta, cancelarla con un pago de tarjeta de regalo fallaba hasta salir de la mesa y volver a entrar: se
   pedía con el número provisional del aparato. No se perdía dinero. Ahora usa el de la cuenta ya subida. iOS: ficha en
