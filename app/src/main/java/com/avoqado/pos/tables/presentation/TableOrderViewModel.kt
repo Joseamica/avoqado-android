@@ -3045,13 +3045,14 @@ class TableOrderViewModel @Inject constructor(
         if (!requireOnline("quitar un descuento aplicado")) return
         if (orderDiscountId in _botonesQuitados.value) return
         unSoloEnvio(orderDiscountId) {
-            mutarCuenta(vId, session, pasaConDinero = true) { mutar { repository.removeOrderDiscount(vId, session.orderId, orderDiscountId)  }}.fold(
+            // Con un abono el SERVIDOR lo deja quitar, pero ya cobrada completa aquí quedaba un resto que el cliente no debe (hz:14c40593:D14).
+            mutarCuenta(vId, session) { mutar { repository.removeOrderDiscount(vId, session.orderId, orderDiscountId)  }}.fold(
                 onSuccess = {
                     _botonesQuitados.value += orderDiscountId
                     showMessage("Descuento quitado")
                     viewModelScope.launch { repository.refresh(vId) } // el plano no detiene la hoja
                 },
-                onFailure = { e -> showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo quitar el descuento")) },
+                onFailure = { e -> showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo quitar el descuento"), hint = e.dineroSinSubir) },
             )
         }
     }

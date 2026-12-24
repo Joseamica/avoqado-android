@@ -143,7 +143,7 @@ class CancelarProductoDeLaCuentaTest {
         for (pendiente in listOf(true, null)) {
             cobroSinSubir = pendiente
             val m = vm().mandar(); advanceUntilIdle()
-            assertEquals("Esta cuenta tiene un cobro de esta caja que todavía no sube: cancela el producto cuando suba.", m.estado.value!!.aviso)
+            assertEquals("Esta cuenta tiene un cobro de esta caja sin subir o por revisar: cancela el producto cuando se resuelva.", m.estado.value!!.aviso)
             assertFalse("se puede volver a tocar", m.estado.value!!.run { enviando || terminado })
             assertNull(m.cancelado.value)
             coVerify(exactly = 0) { repo.voidItem(any(), any(), any(), any(), any()) }

@@ -121,6 +121,7 @@ private enum class Cambio(val tocar: TableOrderViewModel.() -> Unit, val sale: S
     CORTESIA_DE_UNO({ compSentItem("r1", "Queja") }, "cortesía de r1 «Queja»", "Producto de cortesía — Queja", "No se pudo dar de cortesía"),
     CANCELAR_UNO({ voidSentItem("r1", "Queja") }, "cancelar r1 «Queja»", "Producto cancelado — Queja", "No se pudo cancelar el producto"),
     QUITAR_COBRO({ removeServiceCharge("cargo-1") }, "quitar cobro cargo-1", "Cobro por servicio quitado", "No se pudo quitar el cobro"),
+    QUITAR_DESCUENTO({ removeDiscount("rebaja-1") }, "quitar descuento rebaja-1", "Descuento quitado", "No se pudo quitar el descuento"),
     COMENSALES({ updateDetails(covers = 4) }, "comensales 4", "Cuenta actualizada", "No se pudo actualizar la cuenta", "UPDATE_DETAILS"),
     DESCUENTO({ applyDiscount("diez") }, "descuento diez", "Descuento aplicado", "No se pudo aplicar el descuento", "APPLY_DISCOUNT"),
     DESCUENTO_MANUAL({ applyManualDiscount("PERCENTAGE", 10.0, "") }, "descuento manual 10.0", "Descuento aplicado", "No se pudo aplicar el descuento",
@@ -134,7 +135,6 @@ private enum class ConPago(val tocar: TableOrderViewModel.() -> Unit, val sale: 
     NOTAS({ updateDetails(notes = "Sin prisa") }, "notas Sin prisa"),
     TIPO({ updateDetails(orderType = "TAKEOUT") }, "tipo TAKEOUT"),
     CLIENTA({ updateDetails(customerId = "otra") }, "clienta otra"),
-    QUITAR_DESCUENTO({ removeDiscount("rebaja-1") }, "quitar descuento rebaja-1"),
     MOVER({ moveTable("mesa-7") { _, _ -> } }, "mover a mesa-7"),
     ASIGNAR({ assignWaiter("juan", "Juan") }, "asignar a juan"),
 }
@@ -791,6 +791,9 @@ class CortesiaYCargoConPinTest {
 
     @Test fun `con dinero sin subir no se quita el cobro por servicio`() = frenaConDinero(Cambio.QUITAR_COBRO)
 
+    /** El SERVIDOR lo acepta con un abono, pero no en una cuenta ya pagada: cobrada completa aquí, quedaba un resto que el cliente no debe. */
+    @Test fun `con dinero sin subir no se quita un descuento`() = frenaConDinero(Cambio.QUITAR_DESCUENTO)
+
     @Test fun `con dinero sin subir no se cambian los comensales`() = frenaConDinero(Cambio.COMENSALES)
 
     @Test fun `con dinero sin subir no se aplica un descuento del catálogo`() = frenaConDinero(Cambio.DESCUENTO)
@@ -819,7 +822,7 @@ class CortesiaYCargoConPinTest {
         }
     }
 
-    /** Con un pago, el SERVIDOR deja cambiar el nombre, mover, asignar o quitar un descuento (la cuenta sube). */
+    /** Con un pago, el SERVIDOR deja cambiar el nombre, mover o asignar. */
     @Test fun `con dinero de la cuenta sin subir, lo que el SERVIDOR acepta con un pago sí sale`() {
         for (accion in ConPago.entries) for ((_, caso) in conDinero) conTodo(caso.second) {
             val donde = "$accion, ${caso.first}"
