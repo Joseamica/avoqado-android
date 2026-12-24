@@ -95,7 +95,10 @@ class CalendarViewModel @Inject constructor(
     suspend fun mantenerAlDia() {
         refresh(background = true)
         isOnline.collectLatest { hayRed ->
-            if (!hayRed) return@collectLatest
+            while (!hayRed) { // sin red no hay recargas, pero el día sí cambia
+                revisarElDia()
+                delay(30_000)
+            }
             // Un 500 también apaga y prende `isOnline` (como en «Pedidos»): pedir en el acto lo repetiría sin fin. Ése espera el tic.
             val contestoMal = _state.value.run { FalloDelCalendario.SERVIDOR in listOf(falloDeCitas, falloDeClases) }
             if (!contestoMal) refresh(background = true)
@@ -106,12 +109,37 @@ class CalendarViewModel @Inject constructor(
         }
     }
 
+    private fun revisarElDia() {
+        if (pasarAlDiaNuevo()) fetch(showLoading = false, background = true)
+    }
+
+    /**
+     * hz:d4b40380:D12: el calendario sigue vivo al cambiar de pestaña y toda la noche, y «hoy» se calculaba una sola vez: en la mañana
+     * enseñaba las citas de ayer como las de hoy. Quien veía hoy (en Semana, la semana de hoy) pasa al día nuevo; quien veía otra fecha se queda en ella.
+     * Contesta si cambió el día que se ve.
+     */
+    private fun pasarAlDiaNuevo(): Boolean {
+        val hoy = VenueTimeZone.now(zone.id).toLocalDate()
+        val s = _state.value
+        if (hoy == s.today) return false
+        if (DiasDelCalendario(s.today, s.today) !in s.diasEnPantalla) {
+            _state.update { it.copy(today = hoy) }
+            return false
+        }
+        // Todavía no se sabe qué hay en el día nuevo: «cargando», no un día sin citas. Si va una lectura en camino, es de ayer.
+        _state.update { it.copy(today = hoy, selectedDate = hoy, isLoading = true) }
+        if (fetchJob?.isActive == true) otraLectura = true
+        return true
+    }
+
     fun setDate(date: LocalDate) {
+        pasarAlDiaNuevo() // antes de mover la fecha: quien toca «ayer» se queda en ayer
         _state.update { it.copy(selectedDate = date) }
         fetch()
     }
 
     fun setView(view: CalendarView) {
+        pasarAlDiaNuevo() // antes de cambiar lo que se ve: decide con lo que la persona estaba viendo
         _state.update { it.copy(view = view) }
         secureStorage.calendarViewForCurrentVenue = view.name
         fetch()
@@ -135,8 +163,10 @@ class CalendarViewModel @Inject constructor(
      * pestaña, al volver la red y cada 30 s). El botón de recargar de la barra la deja en `false`:
      * ése sí es un toque, y su "no" tiene que verse.
      */
-    fun refresh(showLoading: Boolean = true, background: Boolean = false) =
+    fun refresh(showLoading: Boolean = true, background: Boolean = false) {
+        pasarAlDiaNuevo()
         fetch(showLoading = showLoading, background = background)
+    }
 
     private val _rescheduleSubmitting = MutableStateFlow(false)
     val rescheduleSubmitting: StateFlow<Boolean> = _rescheduleSubmitting.asStateFlow()
@@ -249,7 +279,7 @@ class CalendarViewModel @Inject constructor(
             // Cada lista entra por su cuenta: la que falla deja lo que ya se veía.
             _state.update {
                 it.copy(
-                    isLoading = false,
+                    isLoading = it.diasEnPantalla != dias, // el día cambió con esta lectura en camino: falta la del nuevo
                     reservations = r.getOrDefault(it.reservations),
                     citasDe = if (r.isSuccess) lectura else it.citasDe,
                     classSessions = classResult.getOrDefault(it.classSessions),
