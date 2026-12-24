@@ -279,8 +279,7 @@ fun DiscountFormSheet(
                     )
                     if (products.isEmpty()) {
                         Text(
-                            text = avisoDeSelectorVacio(ArticleSection.PRODUCTS, lecturas[ArticleSection.PRODUCTS])
-                                ?: "No hay productos disponibles",
+                            text = avisoDeSelectorVacio(ArticleSection.PRODUCTS, lecturas[ArticleSection.PRODUCTS]).orEmpty(),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -311,7 +310,7 @@ fun DiscountFormSheet(
             if (scope == DiscountScope.CATEGORY && puedeLeerElMenu) {
                 Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
                     Text(
-                        text = "CATEGORIAS OBJETIVO",
+                        text = "CATEGORÍAS OBJETIVO",
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
