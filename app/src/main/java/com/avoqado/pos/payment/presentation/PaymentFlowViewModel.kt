@@ -3789,9 +3789,9 @@ class PaymentFlowViewModel @Inject constructor(
      * «Pagar» ya la leyó al abrir.
      */
     private suspend fun EstadoDeLaCuenta.conLoRechazado(venueId: String): EstadoDeLaCuenta {
-        if (cuentasUnidas.isEmpty()) return this
+        if (otrasLlaves.isEmpty()) return this
         // Codex r7 #2: con tope propio; si el disco no contesta, sigue como si no se pudiera leer.
-        val trabajo = try { kotlinx.coroutines.withTimeoutOrNull(2_000) { syncOutbox.trabajoSinResolverDeLaOrden(venueId, cuentasUnidas.toSet()) } ?: return this }
+        val trabajo = try { kotlinx.coroutines.withTimeoutOrNull(2_000) { syncOutbox.trabajoSinResolverDeLaOrden(venueId, otrasLlaves.toSet()) } ?: return this }
         catch (e: kotlinx.coroutines.CancellationException) { throw e }
         catch (e: Exception) { Log.w("💳", "No se pudo revisar la cola de las cuentas unidas: ${e.message}"); return this }
         return if (trabajo.rechazados == 0) this
@@ -3816,10 +3816,10 @@ class PaymentFlowViewModel @Inject constructor(
         if (trabajo.enCamino > 0) { porSubir = setOf(apertura.orderId); return null }
         val cuenta = leer() ?: return null
         if (trabajo.rechazados > 0) return cuenta.copy(rechazoEnLaCola = com.avoqado.pos.tables.presentation.motivoDeRechazo(trabajo.cobroRechazado))
-        // Otra caja juntó en ésta una cuenta que aquí todavía tiene algo por subir: esta lectura no lo trae.
-        val unidas = cuenta.cuentasUnidas.toSet()
-        if (unidas.isEmpty() || (loDeLaCola(apertura.venueId, unidas)?.enCamino ?: 0) == 0) return cuenta.conLoRechazado(apertura.venueId)
-        if ((esperarALaCola(apertura.venueId, unidas)?.enCamino ?: 1) > 0) { porSubir = unidas; return null }
+        // Algo por subir con otra llave (la cuenta que otra caja juntó en ésta, o con la que nació al separarse): esta lectura no lo trae.
+        val otras = cuenta.otrasLlaves.toSet()
+        if (otras.isEmpty() || (loDeLaCola(apertura.venueId, otras)?.enCamino ?: 0) == 0) return cuenta.conLoRechazado(apertura.venueId)
+        if ((esperarALaCola(apertura.venueId, otras)?.enCamino ?: 1) > 0) { porSubir = otras; return null }
         return leer()?.conLoRechazado(apertura.venueId)
     }
 

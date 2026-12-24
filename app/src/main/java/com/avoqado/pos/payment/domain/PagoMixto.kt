@@ -39,8 +39,8 @@ data class EstadoDeLaCuenta(
     val cierre: CierreDeLaCuenta? = null,
     /** Productos de la cuenta completa obtenidos del mismo GET del saldo, sólo para mostrarlos. */
     val renglones: List<PaymentItem> = emptyList(),
-    /** hz:b7db38c8:D2: las cuentas que se juntaron en ésta, según ese mismo GET. */
-    val cuentasUnidas: List<String> = emptyList(),
+    /** Las otras llaves con que la cola puede nombrar esta cuenta, según ese mismo GET ([com.avoqado.pos.tables.data.OrderDetail.otrasLlaves]). */
+    val otrasLlaves: List<String> = emptyList(),
     /** El SERVIDOR le rechazó a este aparato algo de esta cuenta (hz:14c40593:D11) o de una unida (hz:b7db38c8:D2) y nadie lo ha revisado: no se cobra (el aviso). */
     val rechazoEnLaCola: String? = null,
     /** hz:c17d3715:D2: lo que lleva de [renglones] a [baseDeLaCuentaCents] (descuentos, cargo por servicio, IVA aparte), sólo para mostrarlo. */
