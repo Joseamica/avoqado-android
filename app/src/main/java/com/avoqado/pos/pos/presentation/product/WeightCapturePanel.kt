@@ -46,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.input.key.Key
+import com.avoqado.pos.core.util.formatMoneyFromCents
 import com.avoqado.pos.designsystem.components.AvoqadoPillTextField
 import com.avoqado.pos.designsystem.components.HojaConAtajo
 import com.avoqado.pos.designsystem.components.PrimaryButton
@@ -63,7 +64,7 @@ import com.avoqado.pos.scale.pesoEstableVigente
 import com.avoqado.pos.scale.vigentePara
 import java.util.Locale
 
-private fun money(cents: Int): String = String.format(Locale.US, "$%.2f", cents / 100.0)
+private fun money(cents: Int): String = formatMoneyFromCents(cents)
 
 @Composable
 fun WeightCapturePanel(

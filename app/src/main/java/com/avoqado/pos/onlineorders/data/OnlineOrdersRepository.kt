@@ -8,6 +8,7 @@ import com.avoqado.pos.core.data.network.ApiConstants
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
 import com.avoqado.pos.core.data.network.conPagadosAlLlegar
 import com.avoqado.pos.core.data.network.ServerErrorText
+import com.avoqado.pos.core.data.network.cancelarPorAbandono
 import com.avoqado.pos.core.data.network.conSello
 import com.avoqado.pos.onlineorders.domain.AccionResultado
 import com.avoqado.pos.onlineorders.domain.BeneficioDelFolio
@@ -137,7 +138,7 @@ class OnlineOrdersRepository @Inject constructor(
     private suspend fun ejecutarCancelable(request: Request, cliente: OkHttpClient = client): Result<String> = try {
         val (code, body) = kotlinx.coroutines.suspendCancellableCoroutine<Pair<Int, String>> { cont ->
             val call = cliente.newCall(request)
-            cont.invokeOnCancellation { call.cancel() }
+            cont.invokeOnCancellation { call.cancelarPorAbandono(it) }
             call.enqueue(object : okhttp3.Callback {
                 override fun onFailure(call: okhttp3.Call, e: IOException) {
                     if (cont.isActive) cont.resumeWith(Result.failure(e))

@@ -4,6 +4,7 @@ import com.avoqado.pos.BuildConfig
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
+import com.avoqado.pos.core.data.network.cancelarPorAbandono
 import com.avoqado.pos.core.data.network.conSello
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -179,7 +180,7 @@ class GiftCardsRepository @Inject constructor(private val client: OkHttpClient, 
         }
     }
     private suspend fun Call.respuesta(): Respuesta<JsonObject> = suspendCancellableCoroutine { cont ->
-        cont.invokeOnCancellation { cancel() }
+        cont.invokeOnCancellation { cancelarPorAbandono(it) }
         enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) { cont.resumeWithException(e) }
             override fun onResponse(call: Call, response: Response) {

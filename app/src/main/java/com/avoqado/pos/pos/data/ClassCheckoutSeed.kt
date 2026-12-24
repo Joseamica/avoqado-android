@@ -33,6 +33,8 @@ class ClassCheckoutSeed @Inject constructor() {
         val persona: String? = null,
         /** D13: la sucursal donde se inscribió; en otra sucursal no entra ni se enseña. */
         val venueId: String? = null,
+        /** hz:2c557f40:D1: su ficha, con su descuento, tal como se eligió al inscribir. Null: una invitada sin ficha. */
+        val clienta: com.avoqado.pos.customers.data.model.Customer? = null,
     )
 
     /** Recién inscritas: la siguiente entra sola al llegar a Mostrador, como siempre. D13: una fila, no una casilla. */

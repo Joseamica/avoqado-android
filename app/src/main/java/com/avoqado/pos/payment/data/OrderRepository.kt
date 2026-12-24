@@ -4,6 +4,7 @@ import android.util.Log
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
+import com.avoqado.pos.core.data.network.cancelarPorAbandono
 import com.avoqado.pos.core.data.network.conPagadosAlLlegar
 import com.avoqado.pos.loyalty.data.SaleStampOutcome
 import com.avoqado.pos.payment.data.model.CreateOrderRequest
@@ -188,7 +189,7 @@ class OrderRepository @Inject constructor(
     /** Código, tipo y cuerpo de la respuesta. Cancelar la corrutina cancela la llamada HTTP ([okhttp3.Call.cancel]). */
     private suspend fun okhttp3.Call.respuestaCancelable(): RespuestaCruda =
         kotlinx.coroutines.suspendCancellableCoroutine { espera ->
-            espera.invokeOnCancellation { cancel() }
+            espera.invokeOnCancellation { cancelarPorAbandono(it) }
             enqueue(object : okhttp3.Callback {
                 override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {
                     if (espera.isActive) espera.resumeWith(Result.failure(e))
@@ -1999,16 +2000,20 @@ class OrderRepository @Inject constructor(
         }
     }
 
+    /** El plazo de [saldoClient]. Seam de pruebas: se cambia antes de la primera consulta. */
+    @androidx.annotation.VisibleForTesting
+    internal var plazoTotalDelSaldoMs: Long = 2_000L
+
     /** D7: 2 s por consulta como máximo — corre entre «la tarjeta cobró» y «Cobro exitoso» (Codex fase 1 código r1 #2). */
     // Sin renovación de sesión (r2): un 401 aquí es «no se pudo confirmar», nunca una espera más larga por el candado y
     // el cliente de renovación. La consulta es informativa; la siguiente petición normal renueva la sesión como siempre.
     private val saldoClient: OkHttpClient by lazy {
-        moneyClient.newBuilder().authenticator(okhttp3.Authenticator.NONE).callTimeout(2, TimeUnit.SECONDS).build()
+        moneyClient.newBuilder().authenticator(okhttp3.Authenticator.NONE).callTimeout(plazoTotalDelSaldoMs, TimeUnit.MILLISECONDS).build()
     }
 
     private suspend fun esperarSinBloquear(call: okhttp3.Call): Pair<Int, String> =
         kotlinx.coroutines.suspendCancellableCoroutine { cont ->
-            cont.invokeOnCancellation { call.cancel() }
+            cont.invokeOnCancellation { call.cancelarPorAbandono(it) }
             call.enqueue(object : okhttp3.Callback {
                 override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {
                     if (cont.isActive) cont.resumeWith(Result.failure(e))

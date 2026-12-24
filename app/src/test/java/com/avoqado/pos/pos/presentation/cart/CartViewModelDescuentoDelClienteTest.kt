@@ -111,6 +111,7 @@ class CartViewModelDescuentoDelClienteTest {
         repo: SavedCartsRepository = SavedCartsRepository(PrefsDeDosCapas().context),
         vales: AreaTicketRepository = areaTicketRepository,
         ajustes: com.avoqado.pos.tpvsettings.data.TpvSettingsRepository? = null,
+        semilla: ClassCheckoutSeed = classCheckoutSeed,
     ): CartViewModel = CartViewModel(
         productsRepository = productsRepository,
         discountsRepository = discountsRepository,
@@ -120,7 +121,7 @@ class CartViewModelDescuentoDelClienteTest {
         activeCartState = mockk<ActiveCartState>(relaxed = true),
         orderRepository = orderRepository,
         staffRepository = staffRepository,
-        classCheckoutSeed = classCheckoutSeed,
+        classCheckoutSeed = semilla,
         validateReferralUseCase = validarReferido,
         captureReferralUseCase = mockk<CaptureReferralUseCase>(relaxed = true),
         planManager = PlanManager(secureStorage),
@@ -1104,5 +1105,184 @@ class CartViewModelDescuentoDelClienteTest {
 
         assertTrue(vm.revisionDeCliente > antes)
     }
-}
 
+    // MARK: - hz:2c557f40:D1 · la clase de «Inscribir y cobrar» entra a nombre de su clienta
+
+    private fun claseDe(clienta: Customer?, reserva: String = "res-${clienta?.id}", venue: String = "venue-1") = ClassCheckoutSeed.Seed(
+        productId = "yoga", quantity = 1, reservationId = reserva, persona = clienta?.fullName ?: "Invitada", venueId = venue, clienta = clienta,
+    )
+
+    /** El mostrador con esas clases recién inscritas en la fila; [antes] es lo que ya traía el carrito. */
+    private fun mostradorCon(vararg clases: ClassCheckoutSeed.Seed, antes: CartViewModel.() -> Unit = {}): CartViewModel {
+        val yoga = Product(id = "yoga", name = "Yoga", priceValue = 100.0)
+        every { productsRepository.products } returns MutableStateFlow(listOf(yoga, playera, gorra))
+        val fila = ClassCheckoutSeed()
+        clases.forEach(fila::put)
+        return carrito(semilla = fila).apply { antes(); consumePendingClassSeed() }
+    }
+
+    private fun CartViewModel.renglones() = cartState.value.items.map { it.name }
+
+    @Test
+    fun `D1 la clase entra con su clienta y su descuento, tambien sin red`() {
+        conectado.value = false
+        val vm = mostradorCon(claseDe(cecilia))
+
+        assertEquals("c-cecilia", vm.selectedCustomer.value?.id)
+        assertEquals("FULLTEST-Cecilia", vm.selectedCustomer.value?.name)
+        assertEquals("res-c-cecilia", vm.cartState.value.reservationId)
+        assertEquals("d-10", vm.cartState.value.orderDiscount?.id)
+        assertEquals(9000, vm.cartState.value.totalCents)
+    }
+
+    @Test
+    fun `D1 sin permiso su descuento no se pone solo - avisa, pide el PIN como a mano y la clase se puede cobrar`() {
+        permisos = listOf("orders:read")
+        val vm = mostradorCon(claseDe(cecilia))
+
+        assertEquals("c-cecilia", vm.selectedCustomer.value?.id)
+        assertNull(vm.cartState.value.orderDiscount)
+        assertEquals(10000, vm.cartState.value.totalCents)
+        assertTrue(vm.puedeCrearOrdenConDescuentoDelCliente())
+        assertEquals(AvisoDescuentoDelCliente.Accion.PEDIR_AUTORIZACION, vm.avisoDescuentoDelCliente.value?.accion)
+
+        autorizarConPin(vm)
+        assertEquals(9000, vm.cartState.value.totalCents)
+    }
+
+    @Test
+    fun `D1 si la venta ya trae otra clienta, no la pisa`() {
+        val vm = mostradorCon(claseDe(cecilia)) { setSelectedCustomer(ernesto) }
+
+        assertEquals(listOf("Yoga"), vm.renglones())
+        assertEquals("c-ernesto", vm.selectedCustomer.value?.id)
+        assertEquals("d-50", vm.cartState.value.orderDiscount?.id)
+    }
+
+    @Test
+    fun `D1 una invitada sin ficha entra sin clienta, como siempre`() {
+        val vm = mostradorCon(claseDe(null, reserva = "res-invitada"))
+
+        assertEquals(listOf("Yoga"), vm.renglones())
+        assertNull(vm.selectedCustomer.value)
+    }
+
+    @Test
+    fun `D1 dos clases de dos personas - cada una sale a nombre de la suya`() {
+        val vm = mostradorCon(claseDe(cecilia), claseDe(ernesto))
+        assertEquals("c-cecilia", vm.selectedCustomer.value?.id)
+        assertEquals(listOf(claseDe(ernesto)), vm.clasesPendientesDeEsteNegocio())
+
+        vm.vaciarDesdeElCobro() // se cobró la de Cecilia
+        assertNull(vm.selectedCustomer.value)
+        assertNull(vm.agregarClasePendiente(claseDe(ernesto)))
+
+        assertEquals("c-ernesto", vm.selectedCustomer.value?.id)
+        assertEquals("d-50", vm.cartState.value.orderDiscount?.id)
+        assertEquals(5000, vm.cartState.value.totalCents)
+    }
+
+    @Test
+    fun `D1 la clase de otra sucursal no pone aqui a su clienta`() {
+        val vm = mostradorCon(claseDe(cecilia, venue = "venue-norte"))
+
+        assertTrue(vm.cartState.value.isEmpty)
+        assertNull(vm.selectedCustomer.value)
+    }
+
+    @Test
+    fun `D1 al quitar la clase se va su clienta - la siguiente venta no nace a su nombre`() {
+        val vm = mostradorCon(claseDe(cecilia), claseDe(ernesto))
+
+        vm.quitarPorElCajero(vm.cartState.value.items.single().id)
+
+        assertNull(vm.selectedCustomer.value)
+        assertNull("y la clase pendiente entra sin pedir que la quiten", vm.agregarClasePendiente(claseDe(ernesto)))
+        assertEquals("c-ernesto", vm.selectedCustomer.value?.id)
+    }
+
+    @Test
+    fun `D1 si se quita la clase y queda lo de otra persona, su clienta tambien se va (Opus r1 #1)`() {
+        val vm = mostradorCon(claseDe(cecilia)) { addProduct(playera); addProduct(gorra) }
+        assertEquals("c-cecilia", vm.selectedCustomer.value?.id)
+
+        vm.quitarPorElCajero(vm.cartState.value.items.single { it.name == "Gorra" }.id)
+        assertEquals("quitar otra cosa no la quita", "c-cecilia", vm.selectedCustomer.value?.id)
+
+        vm.quitarPorElCajero(vm.cartState.value.items.single { it.name == "Yoga" }.id)
+        assertEquals(listOf("Playera"), vm.renglones())
+        assertNull(vm.selectedCustomer.value)
+        assertNull("ni su descuento", vm.cartState.value.orderDiscount)
+    }
+
+    @Test
+    fun `D1 su clase ya se cobro y falta lo demas - quitar algo agregado no le quita la venta (Opus r2)`() {
+        val vm = mostradorCon(claseDe(cecilia)) { addProduct(playera) }
+        vm.removeItem(vm.cartState.value.items.single { it.name == "Yoga" }.id) // así quita el cobro lo ya pagado
+        vm.markPendingSplitOrder("orden-1")
+        assertNull(vm.cartState.value.reservationId)
+
+        vm.addProduct(gorra)
+        vm.quitarPorElCajero(vm.cartState.value.items.single { it.name == "Gorra" }.id)
+
+        assertEquals("c-cecilia", vm.selectedCustomer.value?.id)
+    }
+
+    @Test
+    fun `D1 si la clase quedo dentro de un combo, su clienta se va al quitar el combo (Opus r1 #1)`() {
+        val clases = dosPorUno.copy(groups = dosPorUno.groups.map { g -> g.copy(options = g.options.map { it.copy(productId = "yoga", productName = "Yoga") }) })
+        val vm = mostradorCon(claseDe(cecilia)).apply { aplicarPromocion(clases, emptyMap()) }
+
+        vm.quitarPorElCajero(vm.cartState.value.items.first { !it.isPromotionLine }.id)
+        assertEquals("el combo todavia trae su clase", "c-cecilia", vm.selectedCustomer.value?.id)
+
+        vm.quitarPromocion(vm.cartState.value.items.first { it.isPromotionLine }.promotionInstanceId!!)
+        assertTrue(vm.cartState.value.isEmpty)
+        assertNull(vm.selectedCustomer.value)
+    }
+
+    @Test
+    fun `D1 la clienta de un carrito guardado la eligio la cajera - quitar un renglon no la quita`() {
+        val repo = SavedCartsRepository(PrefsDeDosCapas().context)
+        assertTrue(carrito(repo).conPlayeraYCecilia().apply { addProduct(gorra) }.saveCurrentCart("Cecilia"))
+        val vm = mostradorCon(claseDe(cecilia))
+
+        vm.restoreSavedCart(repo.savedCarts.value.single())
+        vm.quitarPorElCajero(vm.cartState.value.items.single { it.name == "Gorra" }.id)
+
+        assertEquals("c-cecilia", vm.selectedCustomer.value?.id)
+    }
+
+    @Test
+    fun `D1 con una membresia sin dueno en el carrito no se pone sola - Cobrar pregunta de quien es (Opus r1 #3)`() {
+        val membresia = com.avoqado.pos.articles.data.model.CreditPack(id = "pack-10", name = "Membresía 10 clases", price = 500.0)
+        val vm = mostradorCon(claseDe(cecilia)) { addCreditPack(membresia) }
+
+        assertEquals(listOf("Membresía 10 clases", "Yoga"), vm.renglones())
+        assertNull(vm.selectedCustomer.value)
+    }
+
+    @Test
+    fun `D1 a la clienta que eligio la cajera no la quita nadie, como siempre`() {
+        val vm = mostradorCon(claseDe(cecilia))
+        vm.setSelectedCustomer(cecilia) // la vuelve a elegir desde «Agregar cliente»
+
+        vm.quitarPorElCajero(vm.cartState.value.items.single().id)
+
+        assertEquals("c-cecilia", vm.selectedCustomer.value?.id)
+    }
+
+    @Test
+    fun `D1 la cuenta de una mesa no queda a nombre de la clienta de una clase`() {
+        fun cobrarLaMesa() = mesa.start(TableSession.Active("t", "1", null, "o", "ORD", 1, 10000, TableSession.Mode.PAYING))
+        // La clase estaba en el mostrador y la caja pasó a cobrar una mesa.
+        val antes = mostradorCon(claseDe(cecilia))
+        cobrarLaMesa()
+        antes.consumePendingTableCobrar()
+        assertNull(antes.selectedCustomer.value)
+
+        // O la mesa ya se estaba cobrando cuando se inscribió.
+        val despues = mostradorCon(claseDe(cecilia)) { consumePendingTableCobrar() }
+        assertNull(despues.selectedCustomer.value)
+    }
+}

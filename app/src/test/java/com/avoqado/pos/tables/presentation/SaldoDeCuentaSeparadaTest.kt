@@ -1154,8 +1154,8 @@ class SaldoDeCuentaSeparadaTest : ConTabletaDePrueba() {
     /** Abre la cuenta nueva y da [toque] mientras la tablet todavía lee cuánto debe; esa lectura termina primero. */
     private fun TestScope.alAbrirLaNueva(pantalla: TableOrderViewModel, toque: () -> Unit) {
         val (alAbrir, alTocar) = List(2) { CompletableDeferred<Unit>() }
-        tablet.puertas += alAbrir
-        repeat(20) { tablet.puertas += alTocar } // abrir la cuenta hace otra lectura en paralelo: también espera, y no le quita la puerta al toque
+        repeat(2) { tablet.puertas += alAbrir } // abrir la cuenta hace dos lecturas a la vez y cualquiera llega primero: cuánto debe y qué frena separarla
+        repeat(20) { tablet.puertas += alTocar }
         verLaNueva(pantalla)
         esperarHasta("empezar a leer cuánto debe") { tablet.puertas.size <= 20 }
         toque()

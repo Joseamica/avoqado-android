@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.avoqado.pos.core.util.formatMoneyFromCents
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 
 /** Tope del teclado: el mismo `MAX_TERMINAL_PAYMENT_CENTS` del servidor ($1,000,000.00). */
@@ -51,7 +52,7 @@ fun NumericKeypadView(
     noteText: String = "",
     useCompactSizing: Boolean = false,
 ) {
-    val formattedAmount = String.format("$%.2f", amountCents / 100.0)
+    val formattedAmount = formatMoneyFromCents(amountCents)
     val screenHeight = LocalConfiguration.current.screenHeightDp
     val isCompact = useCompactSizing || screenHeight < 700
 

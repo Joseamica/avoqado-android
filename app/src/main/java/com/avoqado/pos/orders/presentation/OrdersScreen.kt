@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import com.avoqado.pos.core.util.formatMoney
 import com.avoqado.pos.designsystem.components.CircleBackButton
 import com.avoqado.pos.designsystem.components.AvoqadoBrandLoader
 import androidx.compose.material.icons.filled.AttachMoney
@@ -877,7 +878,7 @@ internal fun OrderItemsSection(
                             )
 
                             Text(
-                                text = "$%,.2f".format(item.total),
+                                text = formatMoney(item.total),
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.onSurface,
@@ -891,7 +892,7 @@ internal fun OrderItemsSection(
                                     modifier = Modifier.padding(start = 30.dp, top = 2.dp),
                                 ) {
                                     Text(
-                                        text = "+ ${modifier.name}" + if (modifier.price > 0) " (+$%,.2f)".format(modifier.price) else "",
+                                        text = "+ ${modifier.name}" + if (modifier.price > 0) " (+${formatMoney(modifier.price)})" else "",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -948,7 +949,7 @@ internal fun propinaDentroDelTotal(order: OrderDetail): Double? = order.tipAmoun
  * deshecha (0) o con un SERVIDOR viejo. Lo que falta lo dice sólo el botón «Cobrar», con su propia lectura (Codex r1 #1).
  */
 internal fun importePagadoEnLinea(order: OrderDetail): String? =
-    order.pagadoEnLineaCents?.takeIf { it > 0 }?.let { "-$%,.2f".format(it / 100.0) }
+    order.pagadoEnLineaCents?.takeIf { it > 0 }?.let { "-" + formatMoney(it / 100.0) }
 
 @Composable
 internal fun OrderTotalsSection(order: OrderDetail) {
@@ -971,22 +972,22 @@ internal fun OrderTotalsSection(order: OrderDetail) {
                     .padding(AvoqadoTheme.spacing.md),
                 verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.xs),
             ) {
-                TotalRow(label = "Subtotal", amount = "$%,.2f".format(order.subtotal))
+                TotalRow(label = "Subtotal", amount = formatMoney(order.subtotal))
                 // D3 (IVA por producto, plan 7; r2 R2-13): sin fila de IVA en $0 ni con contrato IVA incluido. Sólo una venta que
                 // cobró el IVA APARTE la muestra, con el importe que el servidor calcula por contrato.
-                ivaAgregadoDeLaOrden(order)?.let { iva -> TotalRow(label = "IVA agregado", amount = "$%,.2f".format(iva)) }
+                ivaAgregadoDeLaOrden(order)?.let { iva -> TotalRow(label = "IVA agregado", amount = formatMoney(iva)) }
                 if (order.discountAmount > 0) {
-                    TotalRow(label = "Descuento", amount = "-$%,.2f".format(order.discountAmount))
+                    TotalRow(label = "Descuento", amount = "-" + formatMoney(order.discountAmount))
                 }
                 // hz:c17d3715:D5: con el nombre del ticket y del DASHBOARD; sin él, Subtotal y Total no sumaban.
                 if (order.serviceChargeAmount > 0) {
-                    TotalRow(label = "Cargo por servicio", amount = "$%,.2f".format(order.serviceChargeAmount))
+                    TotalRow(label = "Cargo por servicio", amount = formatMoney(order.serviceChargeAmount))
                 }
                 // hz:c17d3715:D7: bolsa y envío de Uber, con el nombre del DASHBOARD, del recibo y de la factura.
                 if (order.deliveryFee > 0) {
-                    TotalRow(label = "Cargos del pedido a domicilio", amount = "$%,.2f".format(order.deliveryFee))
+                    TotalRow(label = "Cargos del pedido a domicilio", amount = formatMoney(order.deliveryFee))
                 }
-                propinaDentroDelTotal(order)?.let { TotalRow(label = "Propina", amount = "$%,.2f".format(it)) }
+                propinaDentroDelTotal(order)?.let { TotalRow(label = "Propina", amount = formatMoney(it)) }
 
                 HorizontalDivider(
                     color = MaterialTheme.colorScheme.outlineVariant,
@@ -1003,7 +1004,7 @@ internal fun OrderTotalsSection(order: OrderDetail) {
                         modifier = Modifier.weight(1f),
                     )
                     Text(
-                        text = "$%,.2f".format(order.total),
+                        text = formatMoney(order.total),
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -1132,7 +1133,7 @@ internal fun ImprimirTicketSection(ticket: TicketDelPedido, /** false = la cuent
             val texto = if (ticket.cobros.size == 1 && ticket.onImprimirVenta == null) {
                 "Imprimir ticket"
             } else {
-                "Imprimir ticket ${i + 1} · ${cobro.methodLabel} ${"$%,.2f".format(cobro.amount)}"
+                "Imprimir ticket ${i + 1} · ${cobro.methodLabel} ${formatMoney(cobro.amount)}"
             }
             if (ticket.onImprimirVenta != null || !principal) {
                 SecondaryButton(texto, onClick = { ticket.onImprimir(cobro.id) }, modifier = Modifier.fillMaxWidth(), enabled = !ticket.imprimiendo)
@@ -1220,7 +1221,7 @@ private fun OrderPaymentsSection(payments: List<OrderPaymentInfo>) {
                                 modifier = Modifier.weight(1f),
                             )
                             Text(
-                                text = "$%,.2f".format(payment.amount),
+                                text = formatMoney(payment.amount),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
@@ -1234,7 +1235,7 @@ private fun OrderPaymentsSection(payments: List<OrderPaymentInfo>) {
 
                         if (payment.tipAmount > 0) {
                             Text(
-                                text = "+ $%,.2f propina".format(payment.tipAmount),
+                                text = "+ ${formatMoney(payment.tipAmount)} propina",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(start = 26.dp, top = 2.dp),
