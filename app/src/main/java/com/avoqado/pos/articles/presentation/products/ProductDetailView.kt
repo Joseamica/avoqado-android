@@ -51,6 +51,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.avoqado.pos.articles.presentation.avisoDeListaNegada
 import com.avoqado.pos.articles.presentation.avisoDeSelectorVacio
 import com.avoqado.pos.articles.data.model.ArticleSection
 import com.avoqado.pos.articles.data.AVISO_FICHA_SIN_CONEXION
@@ -100,6 +101,7 @@ fun ProductDetailView(
 ) {
     val categories by viewModel.categories.collectAsState()
     val lecturas by viewModel.lecturas.collectAsState()
+    val negadas by viewModel.listasNegadas.collectAsState()
     val isSaving by viewModel.isSaving.collectAsState()
 
     // MARK: - Form State
@@ -295,7 +297,13 @@ fun ProductDetailView(
                         onSelected = { categoryId = it },
                     )
                     // hz:00e03653:D16: sin las categorías sólo se ofrecía «Sin categoría», como si no hubiera otras.
-                    if (categories.isEmpty()) avisoDeSelectorVacio(ArticleSection.CATEGORIES, lecturas[ArticleSection.CATEGORIES])?.let {
+                    // hz:40b5938b:D3: y si el puesto no las puede ver, tampoco se decía.
+                    val avisoDeCategorias = when {
+                        categories.isNotEmpty() -> null
+                        ArticleSection.CATEGORIES in negadas -> avisoDeListaNegada(ArticleSection.CATEGORIES, puedeCrear = false)
+                        else -> avisoDeSelectorVacio(ArticleSection.CATEGORIES, lecturas[ArticleSection.CATEGORIES])
+                    }
+                    avisoDeCategorias?.let {
                         Text(
                             text = it,
                             style = MaterialTheme.typography.bodySmall,

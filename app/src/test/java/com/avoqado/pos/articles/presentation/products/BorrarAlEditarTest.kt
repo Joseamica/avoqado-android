@@ -55,6 +55,7 @@ class BorrarAlEditarTest {
             every { categories } returns MutableStateFlow(emptyList())
             every { errorMessage } returns MutableStateFlow(null)
             every { lecturas } returns MutableStateFlow(emptyMap())
+            every { listasNegadas } returns MutableStateFlow(emptySet())
             coEvery { updateProduct("p1", capture(enviado)) } returns true
         }
         val vm = ArticlesViewModel(

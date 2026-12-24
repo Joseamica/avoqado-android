@@ -15,10 +15,12 @@ import com.avoqado.pos.articles.data.model.ArticleSection
 import com.avoqado.pos.articles.presentation.categories.CategoryListView
 import com.avoqado.pos.articles.presentation.coupons.CouponFormSheet
 import com.avoqado.pos.articles.presentation.coupons.CouponListView
+import com.avoqado.pos.articles.presentation.creditpacks.CreditPackFormSheet
 import com.avoqado.pos.articles.presentation.creditpacks.CreditPackListView
 import com.avoqado.pos.articles.presentation.discounts.DiscountListView
 import com.avoqado.pos.articles.presentation.modifiers.ModifierGroupListView
 import com.avoqado.pos.articles.presentation.options.OptionsView
+import com.avoqado.pos.articles.presentation.products.ProductDetailView
 import com.avoqado.pos.articles.presentation.products.ProductListView
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.FalloDeLectura
@@ -80,7 +82,7 @@ class CatalogoSinCargarTest {
     private val repo = ArticlesRepository(storage, cliente, mockk(relaxed = true))
     private val vm by lazy {
         val gates = mockk<RefreshGateFactory> { every { create(any(), any()) } returns RefreshGate(clock = { kotlin.time.Duration.ZERO }) }
-        val puesto = mockk<RoleManager>(relaxed = true) { every { puedeEnArticulos(any()) } returns true }
+        val puesto = mockk<RoleManager>(relaxed = true) { every { puedeEnArticulos(any()) } returns true; every { canReadMenu } returns true }
         ArticlesViewModel(repo, PlanManager(storage), gates, puesto)
     }
 
@@ -229,8 +231,32 @@ class CatalogoSinCargarTest {
         espera("Sin conexión. No se pudieron cargar los descuentos.")
         servidor = { 200 to "[]" }
         runBlocking { repo.fetchDiscounts() }
-        rule.waitForIdle()
+        espera("No hay descuentos: primero crea uno.") // hz:40b5938b:D3
         assertFalse(hay("No se pudieron cargar"))
+    }
+
+    // hz:40b5938b:D3: leída y vacía, el selector abría en blanco sin decir qué hacer.
+
+    @Test fun `un paquete nuevo sin productos en el menu dice que primero se crea uno`() {
+        servidor = { 200 to "[]" }
+        runBlocking { repo.fetchProducts() }
+        rule.setContent { AvoqadoTheme { CreditPackFormSheet(pack = null, viewModel = vm, onDismiss = {}) } }
+        espera("No hay productos: primero crea uno.")
+    }
+
+    @Test fun `un producto nuevo de quien no puede ver el menu lo dice en la categoria`() {
+        servidor = { 403 to """{"error":"Forbidden","message":"Permission 'menu:read' required","required":"menu:read","userRole":"MANAGER"}""" }
+        runBlocking { repo.fetchCategories() }
+        rule.setContent { AvoqadoTheme { ProductDetailView(product = null, viewModel = vm, onDismiss = {}) } }
+        espera("Tu puesto no puede ver las categorías.")
+    }
+
+    @Test fun `un producto nuevo sin categorias de verdad no avisa nada`() {
+        servidor = { 200 to "[]" }
+        runBlocking { repo.fetchCategories() }
+        rule.setContent { AvoqadoTheme { ProductDetailView(product = null, viewModel = vm, onDismiss = {}) } }
+        espera("TIPO Y CATEGORÍA")
+        assertFalse(hay("Tu puesto no puede") || hay("No hay categorías"))
     }
 
     @Test fun `buscar algo que no esta no dice que no hay productos`() {
