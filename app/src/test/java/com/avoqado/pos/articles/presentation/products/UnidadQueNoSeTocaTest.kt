@@ -52,7 +52,7 @@ class UnidadQueNoSeTocaTest {
         rule.onNodeWithText("Guardar").performClick()
         verify(exactly = 1) {
             vm.updateProduct(
-                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
                 unit = eq(unidad), any(), any(), any(), any(),
             )
         }
