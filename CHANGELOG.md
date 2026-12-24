@@ -14,6 +14,9 @@
 - **Mesas: la propina elegida sin internet ya no se pierde cuando vuelve la red (ANDROID y WINDOWS, hz:2ff61ccf:D2).** La caja pedía $330 y, al
   volver el internet, pasaba a $300 sin decirlo. Ahora la propina sigue puesta, y si la cuenta cambió mientras tanto dice «La cuenta cambió: ahora
   faltan $350.00». iOS: no aplica (sus mesas no guardan la propina).
+- **Mesas: el efectivo cobrado sin internet ya termina en su pantalla cuando vuelve la red (ANDROID y WINDOWS, hz:14c40593:D11).** El pago subía
+  bien, pero la caja se quedaba en «Cobro guardado sin conexión», sin ticket. Ahora enseña el pago con lo recibido y el cambio, imprime el ticket y
+  regresa a las mesas. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Al dividir por puesto o juntar cuentas, la propina elegida para el total de antes ya no se queda puesta (ANDROID y WINDOWS, hz:14c40593:D4).**
   Si el MESERO la elegía en «Pagar», salía sin cobrar y después dividía o juntaba, el cobro ya no la volvía a preguntar. Ahora sí, también con
   «Unir» del plano y sin internet. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
