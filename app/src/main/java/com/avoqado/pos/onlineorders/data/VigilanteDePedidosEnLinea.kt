@@ -14,6 +14,7 @@ import com.avoqado.pos.onlineorders.domain.OnlineOrder
 import com.avoqado.pos.onlineorders.domain.OnlineOrderStatus
 import com.avoqado.pos.onlineorders.domain.TarjetaPorAbrir
 import com.avoqado.pos.onlineorders.presentation.conLoCobradoEnElAparato
+import com.avoqado.pos.onlineorders.presentation.diasHasta
 import com.avoqado.pos.onlineorders.presentation.numeroDeSeccion
 import com.avoqado.pos.onlineorders.presentation.seccionAlLlegarVisible
 import com.avoqado.pos.onlineorders.presentation.cobradosConTarjetaEnLaLista
@@ -21,6 +22,7 @@ import com.avoqado.pos.payment.data.CashPaymentRepository
 import com.avoqado.pos.core.data.sync.SyncOutbox
 import javax.inject.Provider
 import java.io.IOException
+import java.time.Instant
 import java.util.concurrent.atomic.AtomicBoolean
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -44,6 +46,10 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 
 private const val TAG = "🛎 PedidosEnLinea-Vigilante"
+
+/** El deviceId del outbox, NO uno nuevo (regla de offline-first): sin él no se reclama ni se confirma nada. */
+private fun deviceIdDe(outbox: Provider<SyncOutbox>): String? =
+    try { outbox.get().deviceId } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
 
 /**
  * D661: los pagados en línea que AVISAN: los que suenan y los que dice la banda propia (Ruling 19). Sólo los de una lectura EN VIVO de
@@ -110,6 +116,8 @@ class VigilanteDePedidosEnLinea internal constructor(
     private val leerPedido: suspend (orderId: String) -> Result<OnlineOrder> = { Result.failure(IllegalStateException("sin lector")) },
     /** D661: saca la comanda (reclamo + papel + confirmación, `ImpresionDePedidoEnLinea`). */
     private val imprimirComanda: suspend (OnlineOrder) -> Unit = {},
+    /** hz:a5bfc2b4:D1: confirma otra vez las que ya salieron aquí y no tuvieron respuesta (`ImpresionDePedidoEnLinea.confirmarLoQueYaSalio`). */
+    private val confirmarLoQueYaSalio: suspend () -> Unit = {},
     /**
      * D661 (revisión del PR #308, Important #2): ¿este aparato podría sacar la comanda de ESE pedido? Se pregunta ANTES de leerlo del
      * servidor y sin red (`ImpresionDePedidoEnLinea.puedeIntentar`): un aparato sin impresora de cocina no lee ningún pedido.
@@ -119,11 +127,26 @@ class VigilanteDePedidosEnLinea internal constructor(
     private val descansarComanda: (orderId: String) -> Unit = {},
     /** hz:d97109a2:D7: al cambiar de sucursal, los avisos de comandas incompletas de las demás se van. */
     private val retirarAvisosDeOtrasSucursales: (venueId: String?) -> Unit = {},
+    /** hz:a5bfc2b4:D1: con cada lectura fresca, qué comandas siguen sin salir: de ahí sale el aviso de la que no ha salido. */
+    private val revisarAdelantados: (pendientes: Set<String>) -> Unit = {},
+    /** hz:a5bfc2b4:D1: con cada lista buena (y con la guardada de un arranque sin red), a qué hora debió salir la comanda de cada pedido de salida. */
+    private val anotarSalidas: (lista: ListaPorPagar, venueId: String?) -> Unit = { _, _ -> },
+    /**
+     * hz:a5bfc2b4:D1: no se pudo leer la lista: avisa de las que ya debieron salir y no consta que hayan salido, también de las que se cobraron aquí y el
+     * SERVIDOR no sabe ([cobradasAqui]). Devuelve en cuántos ms le toca a la siguiente (null = a ninguna).
+     */
+    private val revisarSinLista: (cobradasAqui: Set<String>) -> Long? = { null },
     /**
      * D661 · Ruling 48: ¿una ventana de la caja es la ACTIVA del sistema? WINDOWS lo publica desde `Main.kt`; ANDROID nunca lo cambia (true).
      * Sólo decide el encabezado que ofrece la tarjeta: el sondeo, el timbre y la banda no cambian.
      */
     private val ventanaActiva: () -> Boolean = { VentanaActiva.activa.value },
+    /**
+     * hz:a5bfc2b4:D1: ¿este aparato tiene impresora de cocina, o el negocio no usa comandas y él avisa la hora? Sólo se pregunta con un pedido de
+     * salida de hoy que falta por imprimir ([noSeDuerme]).
+     */
+    private val hayCocina: suspend () -> Boolean = { false },
+    private val ahoraMs: () -> Long = System::currentTimeMillis,
 ) : DefaultLifecycleObserver {
 
     @Inject
@@ -158,14 +181,15 @@ class VigilanteDePedidosEnLinea internal constructor(
                 .associate { it.orderId!! to (it.amountCents ?: 0).toLong() }
         },
         leerPedido = { orderId -> repositorio.pedidoEnLinea(orderId) },
-        // El deviceId del outbox, NO uno nuevo (regla de offline-first): sin él no se reclama nada.
-        imprimirComanda = { pedido ->
-            val deviceId = try { syncOutbox.get().deviceId } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
-            if (deviceId != null) impresion.imprimirSiToca(pedido, deviceId)
-        },
+        imprimirComanda = { pedido -> deviceIdDe(syncOutbox)?.let { impresion.imprimirSiToca(pedido, it) } },
+        confirmarLoQueYaSalio = { deviceIdDe(syncOutbox)?.let { impresion.confirmarLoQueYaSalio(it) } },
         puedeImprimirComanda = impresion::puedeIntentar,
         descansarComanda = impresion::descansar,
         retirarAvisosDeOtrasSucursales = impresion::retirarAvisosDeOtrasSucursales,
+        revisarAdelantados = impresion::revisarAdelantados,
+        anotarSalidas = impresion::anotarSalidas,
+        revisarSinLista = impresion::revisarSinLista,
+        hayCocina = { impresion.hayCocinaConfirmada() || impresion.sinComandas() },
     )
 
     private val _pendientes = MutableStateFlow<List<OnlineOrder>>(emptyList())
@@ -193,10 +217,30 @@ class VigilanteDePedidosEnLinea internal constructor(
     /** D661: la sucursal de la que vienen [tarjetasPorAbrir]; null = de ninguna. */
     @Volatile private var venueDeLasTarjetas: String? = null
 
+    private val _noSeDuerme = MutableStateFlow(false)
+
+    /**
+     * hz:a5bfc2b4:D1: un pedido para la salida de una clase se prepara solo HOY, o lo van a pagar hoy, o ya se mandó a preparar y su comanda no ha
+     * salido, y este aparato la imprimiría. Con la pantalla apagada ANDROID detiene este vigilante (y una PC dormida también): mientras sea cierto,
+     * la pantalla no se apaga sola (`AvoqadoNavGraph`).
+     */
+    val noSeDuerme: StateFlow<Boolean> = _noSeDuerme.asStateFlow()
+
+    /** hz:a5bfc2b4:D1: cuánto va el SERVIDOR delante del reloj del aparato, según la última bandeja leída; 0 = todavía ninguna. */
+    @Volatile private var desfaseDelServidorMs = 0L
+
+    /**
+     * hz:a5bfc2b4:D1: la última vez que se vio la salida de HOY o una comanda por imprimir (la de cualquier pedido en línea), con la hora del
+     * SERVIDOR; null = nada espera ([revisarSiSeDuerme]).
+     */
+    @Volatile private var salidaVistaEn: Instant? = null
+
     private fun olvidarTarjetas() {
         _tarjetasPorAbrir.value = emptyList()
         tarjetasVigentes.value = false
         venueDeLasTarjetas = null
+        salidaVistaEn = null
+        _noSeDuerme.value = false // lo que esperaba venía en esa misma lista
     }
 
     /**
@@ -225,7 +269,34 @@ class VigilanteDePedidosEnLinea internal constructor(
         scope.launch { sondearFoliosEnTurno(delCompas = false) }
     }
 
-    private suspend fun sondearFoliosEnTurno(delCompas: Boolean): Long = turnoDeFolios.withLock { sondearFolios(delCompas) }
+    private suspend fun sondearFoliosEnTurno(delCompas: Boolean): Long =
+        turnoDeFolios.withLock { sondearFolios(delCompas).also { revisarSiSeDuerme() } }
+
+    /**
+     * hz:a5bfc2b4:D1: al final de CADA vuelta. La última salida de hoy cuenta hasta [SIGUE_PRENDIDO_MS] después de la última lectura que la trajo a ella
+     * o a una comanda por imprimir; una comanda sola nunca la prende. Una vuelta sin respuesta conserva lo último leído, y a la medianoche se olvida.
+     * Uno de una salida de hoy que nadie ha pagado, o que espera a que llegue su clienta, cuenta igual hasta [LO_PASAN_A_PAGAR_MS] después de su hora:
+     * en cuanto lo cobren sale su comanda.
+     *
+     * «Hoy» es la fecha del negocio con la hora del SERVIDOR: la de hoy que ya pasó cuenta; la de mañana no, o la pantalla se quedaría prendida toda la
+     * noche.
+     */
+    private suspend fun revisarSiSeDuerme() {
+        val venue = venueActual()
+        val lista = ultimaListaDeFolios?.takeIf { venue != null && venueDeLasTarjetas == venue }
+        val ahora = Instant.ofEpochMilli(ahoraMs() + desfaseDelServidorMs)
+        fun esDeHoy(hora: Instant?) = hora != null && diasHasta(hora, ahora) == 0L
+        val antes = salidaVistaEn.takeIf { lista != null && esDeHoy(it) }
+        // ponytail: sólo los de la primera página (100, por orden de creación). Si un día no caben, que el SERVIDOR mande la última hora.
+        val porPasar = lista?.porPagar.orEmpty().map { it.salida } + lista?.alLlegar.orEmpty().filter { it.desenlace == null }.map { it.salida }
+        val quedaUno = porPasar.any { it != null && esDeHoy(it.hora) && ahora < it.hora.plusMillis(LO_PASAN_A_PAGAR_MS) }
+        val laTrae = quedaUno || esDeHoy(lista?.proximaSalida) || (antes != null && !lista?.comandasPorImprimir.isNullOrEmpty())
+        // Sin una lectura buena no se sabe si su comanda ya salió.
+        salidaVistaEn = if (laTrae) ahora else antes?.takeIf { !tarjetasVigentes.value || ahora < it.plusMillis(SIGUE_PRENDIDO_MS) }
+        // La impresora al final: sin nada de hoy no se pregunta (un «no» puede volver a bajar la configuración de impresoras).
+        val loImprime = salidaVistaEn != null && try { hayCocina() } catch (e: CancellationException) { throw e } catch (e: Exception) { false }
+        _noSeDuerme.value = loImprime && venueActual() == venue
+    }
 
     private val _pausadaSola = MutableStateFlow(false)
 
@@ -267,6 +338,9 @@ class VigilanteDePedidosEnLinea internal constructor(
 
     /** La última lista de folios aplicada: sin red se vuelve a contar con la cola del aparato (lo cobrado aquí ya no cuenta). */
     @Volatile private var ultimaListaDeFolios: ListaPorPagar? = null
+
+    /** hz:a5bfc2b4:D1: lo cobrado en ESTA caja que esa lista todavía trae por pagar (efectivo sin subir, tarjeta sin contar): también espera su hora. */
+    @Volatile private var cobradasAqui = emptySet<String>()
 
     /** Hay folios por pagar o por entregar (conteos del último sondeo bueno): el menú se atiende aunque el plan haya vencido. */
     @Volatile private var hayFolios = false
@@ -429,6 +503,7 @@ class VigilanteDePedidosEnLinea internal constructor(
         resultado.onSuccess { inbox ->
             ultimosConteos = inbox
             venueDeLosDatos = venue
+            desfaseDelServidorMs = inbox.serverTime.toEpochMilli() - ahoraMs()
             val lista = inbox.orders.filter { it.status == OnlineOrderStatus.PENDING_ACCEPTANCE }
             _pendientes.value = lista
             silenciados.value = silenciados.value intersect lista.map { it.orderId }.toSet()
@@ -477,6 +552,14 @@ class VigilanteDePedidosEnLinea internal constructor(
             olvidarTarjetas()
             actualizarAbiertos()
         }
+        // hz:a5bfc2b4:D1: antes de leer, para que la lista ya no pida lo que salió aquí y el SERVIDOR no supo.
+        try {
+            confirmarLoQueYaSalio()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.d(TAG, "Comanda sin confirmar: ${e.message}")
+        }
         // Ruling 93: el anuncio se decide al ARMAR la petición (ya con el candado de la página 1), con el foco de ese instante: una caja que se
         // volvió a tapar mientras esperaba la lectura de la bandeja ya no se anuncia. La marca del compás guarda lo que de verdad se mandó.
         val avisa = { (delCompas && seVe() && ventanaActiva()).also { if (delCompas) compasAnunciado = it } }
@@ -502,9 +585,15 @@ class VigilanteDePedidosEnLinea internal constructor(
                 aplicarFolios(lista, venue)
                 // D661: sólo una lectura EN VIVO hace sonar y saca comandas.
                 tarjetasVigentes.value = true
+                if (lista.disponible) {
+                    anotarSalidas(lista, venue)
+                    revisarAdelantados(lista.comandasPorImprimir.map { it.orderId }.toSet())
+                }
                 imprimirComandasPendientes(lista, venue)
             }
-            return (lista.pollSeconds.coerceIn(10, 600) * 1000L)
+            val espera = lista.pollSeconds.coerceIn(10, 600) * 1000L
+            // hz:a5bfc2b4:D1: un 403 o un 404 tampoco deja leer la lista, y la siguiente lectura es en 10 min: se vuelve cuando toque avisar.
+            return if (lista.disponible) espera else revisarSinLista(cobradasAqui)?.coerceIn(INTERVALO_MS, espera) ?: espera
         }
         // D661: sin respuesta, lo último leído se sigue viendo pero ya no suena (pudo abrirse en otra caja mientras tanto).
         tarjetasVigentes.value = false
@@ -515,11 +604,13 @@ class VigilanteDePedidosEnLinea internal constructor(
             if (guardada != null && venueActual() == venue) {
                 huboLecturaDeFolios = true
                 aplicarFolios(guardada, venue)
+                anotarSalidas(guardada, venue)
             }
         } else {
             // Sin red, la última lista se vuelve a contar: lo cobrado aquí desde entonces ya está en la cola y no se cobra otra vez.
             ultimaListaDeFolios?.let { aplicarFolios(it, venue) }
         }
+        revisarSinLista(cobradasAqui)
         return INTERVALO_MS
     }
 
@@ -609,6 +700,15 @@ class VigilanteDePedidosEnLinea internal constructor(
         // D661: la lista de pagados por abrir va con su sucursal; un «no disponible» la vacía.
         _tarjetasPorAbrir.value = if (lista.disponible) lista.tarjetasPorAbrir else emptyList()
         venueDeLasTarjetas = venue
+        // A3 (m2): el mismo número que la pantalla: lo cobrado en efectivo en este aparato que aún no sube ya no está «por pagar».
+        val enCola = try { efectivoEnCola().keys } catch (e: CancellationException) { throw e } catch (e: Exception) { emptySet() }
+        // R100: lo cobrado aquí con tarjeta que esta lista todavía no cuenta, igual que en la pantalla.
+        val conTarjeta = try {
+            cobradosConTarjetaEnLaLista(foliosConTarjeta(venue), positivosConTarjeta(venue), lista).keys
+        } catch (e: Exception) {
+            emptySet()
+        }
+        cobradasAqui = enCola + conTarjeta
         if (!lista.disponible) {
             _foliosPorPagar.value = 0
             hayFolios = false
@@ -616,15 +716,7 @@ class VigilanteDePedidosEnLinea internal constructor(
         } else {
             _alLlegar.value = lista.counts.alLlegar
             _hayAlLlegar.value = seccionAlLlegarVisible(lista)
-            // A3 (m2): el mismo número que la pantalla: lo cobrado en efectivo en este aparato que aún no sube ya no está «por pagar».
-            val enCola = try { efectivoEnCola().keys } catch (e: CancellationException) { throw e } catch (e: Exception) { emptySet() }
-            // R100: lo cobrado aquí con tarjeta que esta lista todavía no cuenta, igual que en la pantalla.
-            val conTarjeta = try {
-                cobradosConTarjetaEnLaLista(foliosConTarjeta(venue), positivosConTarjeta(venue), lista).keys
-            } catch (e: Exception) {
-                emptySet()
-            }
-            val vista = conLoCobradoEnElAparato(lista, enCola + conTarjeta)
+            val vista = conLoCobradoEnElAparato(lista, cobradasAqui)
             _foliosPorPagar.value = numeroDeSeccion(vista.counts.toPay, vista.porPagar.size, vista.nextCursors.toPay != null)
             hayFolios = lista.counts.toPay + lista.counts.toDeliver > 0 || lista.porPagar.isNotEmpty() || lista.porEntregar.isNotEmpty() ||
                 // D661: un pagado en línea por abrir también abre el menú, aunque el plan haya vencido.
@@ -692,6 +784,13 @@ class VigilanteDePedidosEnLinea internal constructor(
         const val ESPERA_POR_COMANDA_MS = 20_000L
         /** Ruling 78: cada cuánto mira (en el aparato) si la caja de WINDOWS volvió a ser la ventana activa tras una lectura sin anunciarse. */
         const val VISTAZO_AL_VOLVER_MS = 3_000L
+        /**
+         * hz:a5bfc2b4:D1: la lista deja de decir la hora de una salida 45 s después de ella, aunque el SERVIDOR se atrase en soltarla, y la comanda que una
+         * caja reclamó no viene en 90 s, haya salido o no su papel. Lo demás es holgura.
+         */
+        const val SIGUE_PRENDIDO_MS = 5 * 60_000L
+        /** hz:a5bfc2b4:D1: hasta cuánto después de su salida se espera a que alguien pase a pagar o a recoger el suyo. */
+        const val LO_PASAN_A_PAGAR_MS = 30 * 60_000L
         /** D661: el id de un pagado en línea en el conjunto que suena (nunca choca con el de un pedido por aceptar). */
         private const val PREFIJO_TARJETA = "tarjeta:"
 

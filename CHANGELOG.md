@@ -8,6 +8,22 @@
   una venta de mostrador podía quedar registrada en la cuenta de esa mesa. Ahora la franja dice «Se abre al terminar el cobro» y los pedidos se
   abren solos al cobrar o cancelar. Mientras tanto, la franja de ventas por revisar abre su lista ahí mismo en vez de irse a «Ventas». iOS:
   ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Con tu propio PIN, la venta empezada ya no se pierde (ANDROID y WINDOWS, hz:d4b40380:D1).** Si te acababan de cambiar los permisos, el plan
+  o las reservas, al poner tu PIN en «Cambiar usuario» la pantalla se rehacía y la venta sin cobrar de «Cobrar» se borraba sin aviso. Ahora
+  queda en «Carritos guardados» y sale el mismo aviso que cuando entra otra persona; también si los ajustes llegan justo al abrir la app. Sin
+  ningún cambio, la venta se queda en pantalla como antes. Y si los permisos o el plan cambian solos a media venta (al volver a la app o la
+  red), la pestaña aparece o desaparece y la venta sigue en pantalla, aunque giren la tablet: antes «Cobrar» se vaciaba sin aviso. La cuenta de
+  una mesa que se está cobrando, o su saldo tras un abono, ya no se copia a «Carritos guardados». iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Quien no puede entrar a «Cobrar» ya no ve «Inscribir y cobrar» en una clase (ANDROID y WINDOWS, hz:d4b40380:D4).** Recepción inscribía a la
+  persona y la app se iba a una pestaña que ese puesto no tiene. Ahora sólo le sale «Solo inscribir», con clientes y con invitados; quien sí puede
+  cobrar lo ve igual. Y «Solo inscribir» ya aparta los «Lugares» elegidos: apartaba uno. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **El aviso de que un ticket no salió dura lo que tarda en leerse (ANDROID y WINDOWS, hz:16b4e757:D8).** Al terminar un cobro, los avisos de
+  error (impresora, terminal, correo, WhatsApp) se quitaban a los 2.2 s; ahora duran 6 s o hasta tocar fuera. La terminal puede contestar «El
+  ticket no salió: la terminal está cobrando con tarjeta. Inténtalo otra vez cuando termine.», que no se alcanzaba a leer.
+- **Pantalla de cocina: «Marcar todas listas» dice a cuáles aplica (ANDROID y WINDOWS, hz:f9598584:D11).** Sólo termina las comandas que traen el
+  botón «Listo»; las que avanzan por producto se quedan. Preguntaba «¿Marcar todas como listas?» aunque saliera una de cuatro. Ahora, si alguna
+  se queda, dice «¿Marcar 1 comanda como lista?», cuál es y que el resto sigue en la pantalla. Si entran todas, la ventana no cambia. Sólo
+  cambia el texto. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Pantalla de cocina: «Marcar todas listas» con una sola comanda (ANDROID y WINDOWS, hz:f9598584:D9).** La confirmación decía «Las 1 comandas…» y
   «Marcar 1 listas»; ahora dice «La comanda de Cocina sale de la pantalla» y «Marcar 1 lista». Sólo cambia el texto. iOS: ficha en
   `docs/proyectos/ios-por-hacer.md`.
@@ -20,6 +36,10 @@
 - **La llegada de una cita se llama igual que en el panel (ANDROID y WINDOWS, hz:c9c10e68:D1).** El botón «Check-in» ahora dice «Marcar llegada»,
   el estado «En curso» dice «Llegó» y el aviso «¡Cliente registrado!» dice «Llegada registrada». El «Kiosco de check-in» de la pantalla del
   cliente se llama «Kiosco de llegadas» (en Ajustes se sigue encontrando con «check-in»). Sólo cambian textos. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
+- **Al cobrar una parte de una venta ya no sale un aviso falso de «No salió la comanda» (ANDROID y WINDOWS, hz:fb02e3e1:D7).** Si la cocina
+  sólo tiene pantalla y no contesta por el WiFi, la comanda le llega del SERVIDOR desde el primer cobro. En una venta con vales por área se
+  sigue avisando hasta que queda pagada. Necesita el SERVIDOR nuevo: esta versión se publica después de él. iOS: ficha en
   `docs/proyectos/ios-por-hacer.md`.
 - **Pantalla de cocina sin internet: se quita la barra de abajo que tapaba botones (ANDROID y WINDOWS, hz:f9598584:D4).** La franja de arriba ya dice
   «Sin conexión»; los demás avisos siguen. En la caja el texto queda «Sin conexión: se usa lo último que se guardó en este aparato.». iOS: ficha en

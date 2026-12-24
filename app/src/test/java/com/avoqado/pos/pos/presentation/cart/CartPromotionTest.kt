@@ -95,6 +95,7 @@ class CartPromotionTest {
         repo: SavedCartsRepository = savedCartsRepository,
         staff: StaffRepository = staffRepository,
         terminal: com.avoqado.pos.payment.data.TerminalPaymentService? = null,
+        tableSession: com.avoqado.pos.tables.data.TableSession = com.avoqado.pos.tables.data.TableSession(),
     ): CartViewModel = CartViewModel(
         productsRepository = productsRepository,
         discountsRepository = discountsRepository,
@@ -108,7 +109,7 @@ class CartPromotionTest {
         validateReferralUseCase = validateReferralUseCase,
         captureReferralUseCase = captureReferralUseCase,
         planManager = PlanManager(secureStorage),
-        tableSession = com.avoqado.pos.tables.data.TableSession(),
+        tableSession = tableSession,
         customerDisplay = com.avoqado.pos.customerdisplay.CustomerDisplayState(),
         areaTicketRepository = areaTicketRepository,
         walletScanRepository = mockk(relaxed = true),

@@ -1147,12 +1147,6 @@ class CartViewModel @Inject constructor(
     }
 
     /**
-     * hz:e218a244:D1: entra OTRA persona con su PIN y la pantalla se rehace para sus permisos, lo que destruye este carrito. La venta
-     * a medias se guarda antes en «Carritos guardados» (como Shopify POS Pro; Odoo la conserva), con la misma copia y las mismas
-     * protecciones que el botón «Guardar carrito» (la tarjeta en duda de hz:83064746:D5 incluida). Lo que ese botón no deja guardar
-     * (cobro parcial, vales con abono…) se dice; antes se perdía sin aviso.
-     */
-    /**
      * hz:e218a244:D1 (full-testing en la SAMSUNG): lo que impide soltar esta venta ANTES de que alguien teclee su PIN en «Cambiar
      * usuario». Un cobro parcial no se puede guardar y, tras el relevo, quien entra no tiene de dónde cobrar su saldo: se frena aquí
      * con el mismo texto del botón «Guardar carrito». null = se puede cambiar (lo demás se guarda solo al entrar otra persona).
@@ -1166,9 +1160,22 @@ class CartViewModel @Inject constructor(
             ?: PAGAR_DESPUES_EN_CURSO.takeIf { _pagarDespuesEnCurso.value != null }
     }
 
+    /** ¿Se perdería algo si se va la pantalla de «Cobrar»? (hz:d4b40380:D1) */
+    fun hayVentaEnCobrar(): Boolean = !cerrado && (cobroAbierto || !_cartState.value.isEmpty)
+
+    /**
+     * hz:e218a244:D1: la pantalla se rehace para los permisos de quien entra con su PIN, lo que destruye este carrito; también con la
+     * MISMA persona si cambiaron sus permisos, el plan o las reservas (hz:d4b40380:D1). La venta a medias se guarda antes en «Carritos
+     * guardados» (como Shopify POS Pro; Odoo la conserva), con la misma copia y las mismas protecciones que el botón «Guardar carrito»
+     * (la tarjeta en duda de hz:83064746:D5 incluida). Lo que ese botón no deja guardar (cobro parcial, vales con abono…) se dice.
+     */
     fun guardarAlEntrarOtraPersona(): String? {
         val venta = _cartState.value
         if (venta.isEmpty) return null
+        // La cuenta de una mesa sigue en su mesa, que la vuelve a poner en «Cobrar»: con una copia se podría cobrar dos veces (hz:d4b40380:D1).
+        // Tras un abono su renglón dice «Saldo pendiente»; el de una venta de mostrador a medias va ligado a su orden (hayVentaAMedias).
+        if (cobrandoUnaMesa() && !hayVentaAMedias() &&
+            venta.items.all { it.name == "Cuenta ${tableSession.current()?.etiqueta}" || it.name == "Saldo pendiente" }) return null
         val total = venta.totalDisplay
         if (saveCurrentCart()) return ventaGuardadaAlCambiarDePersona(total)
         return ventaNoGuardadaAlCambiarDePersona(
