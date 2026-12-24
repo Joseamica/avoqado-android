@@ -338,6 +338,30 @@ class PaqueteAlInscribirTest {
         noFueACobrar()
     }
 
+    /** Opus, 24-dic: repetir sin red cerraba la ventana con «Sin conexión, intenta de nuevo», como si la primera tampoco hubiera salido. */
+    @Test fun `sin confirmar, repetir sin red deja la misma ventana, y al volver se sabe`() {
+        abrir { Result.failure(if (pedidas.size == 1) InscripcionSinConfirmar() else ClassSessionRepository.OfflineRequiredException()) }
+        inscribirYCobrar()
+        repeat(2) {
+            compose.onNodeWithText("Intentar otra vez").tocar()
+            seLee("No se pudo confirmar")
+            seLee("Sin conexión. No se sabe si quedó en la clase. Inténtalo otra vez cuando vuelva el internet: no se inscribe ni se descuenta dos veces.")
+            noSeLee("Sin conexión, intenta de nuevo")
+        }
+        contesta = { Result.success(ClassSessionAttendee(id = "r1", packageUse = usado)) }
+        compose.onNodeWithText("Intentar otra vez").tocar()
+        assertEquals(1, pedidas.toSet().size)
+        seLee("Se usó 1 clase de «8 clases»: le quedan 4. No hay nada que cobrar.")
+        noFueACobrar()
+    }
+
+    @Test fun `sin red desde el principio no salió nada y se dice como siempre`() {
+        abrir { Result.failure(ClassSessionRepository.OfflineRequiredException()) }
+        soloInscribir()
+        noSeLee("No se pudo confirmar")
+        seLee("Sin conexión, intenta de nuevo")
+    }
+
     /** QA en la tablet (24-dic): con la red lenta, tras el toque la pantalla no decía nada y un segundo toque se perdía callado. */
     @Test fun `mientras inscribe, la hoja se cierra y no se puede tocar otra vez`() {
         for (toque in listOf(::soloInscribir, ::inscribirYCobrar)) {
