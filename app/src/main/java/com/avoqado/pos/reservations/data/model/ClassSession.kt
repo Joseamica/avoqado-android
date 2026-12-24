@@ -42,6 +42,8 @@ data class ClassSession(
     /** hz:2d212ea6:D7: quienes ya quedaron «Completada», también APARTE. Un SERVIDOR anterior no las manda. */
     val completed: List<ClassSessionAttendee> = emptyList(),
     val completedTotal: Int? = null,
+    /** Lo mismo en el calendario, que no trae los nombres: sólo cuántos lugares (hz:2d212ea6:D4). */
+    val completedSeats: Int? = null,
     /** Se vende con paquetes: la tablet ofrece «Usar su paquete» (hz:99e19f75:D3). Un SERVIDOR anterior no lo manda. */
     val acceptsPackages: Boolean = false,
 ) {
@@ -49,9 +51,9 @@ data class ClassSession(
     val moreNoShows: Int get() = ((noShowsTotal ?: 0) - noShows.size).coerceAtLeast(0)
     val moreCompleted: Int get() = ((completedTotal ?: 0) - completed.size).coerceAtLeast(0)
     /** Los que se enseñan arriba, con las «Completada», como en el panel. El cupo sigue siendo [enrolled]. */
-    val asistentes: Int get() = enrolled + completed.sumOf { it.partySize }
+    val asistentes: Int get() = enrolled + (completedSeats ?: completed.sumOf { it.partySize })
     val title: String get() = product?.name ?: "Clase"
-    val isFull: Boolean get() = enrolled >= capacity
+    val isFull: Boolean get() = asistentes >= capacity
     val esGratis: Boolean get() = product?.price?.jsonPrimitive?.doubleOrNull == 0.0
 }
 

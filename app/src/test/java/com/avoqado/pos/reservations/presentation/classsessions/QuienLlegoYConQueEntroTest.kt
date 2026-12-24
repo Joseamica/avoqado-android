@@ -1,5 +1,6 @@
 package com.avoqado.pos.reservations.presentation.classsessions
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasScrollToNodeAction
@@ -19,6 +20,7 @@ import com.avoqado.pos.pos.data.StaffRepository
 import com.avoqado.pos.reservations.data.ClassSessionRepository
 import com.avoqado.pos.reservations.data.model.ClassSession
 import com.avoqado.pos.reservations.domain.ReservationsCapability
+import com.avoqado.pos.reservations.presentation.components.ClassSessionBlock
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -123,6 +125,20 @@ class QuienLlegoYConQueEntroTest {
         seLee("2 más")
         compose.onNodeWithText("Asistentes (2/40)").assertExists()
         compose.onAllNodesWithContentDescription("Eliminar").assertCountEquals(1) // sólo Ana
+    }
+
+    @Test fun `el calendario cuenta tambien las Completada y dice Lleno`() {
+        val base = clase(emptyList()).copy(capacity = 3, enrolled = 1)
+        compose.setContent {
+            AvoqadoTheme {
+                Column {
+                    ClassSessionBlock(base.copy(completedSeats = 2), {})
+                    ClassSessionBlock(base.copy(completedSeats = 1), {})
+                    ClassSessionBlock(base, {}) // SERVIDOR anterior: como hoy
+                }
+            }
+        }
+        listOf("3/3", "Lleno", "2/3", "1 cupo", "1/3", "2 cupos").forEach { compose.onNodeWithText(it).assertExists() }
     }
 
     @Test fun `un tipo que esta version no conoce, uno sin proveedor o un SERVIDOR anterior no pintan nada`() {
