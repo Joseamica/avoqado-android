@@ -110,7 +110,7 @@ class ClassSessionApi @Inject constructor(
         }
         when (r) {
             EnvioConLlave.Desenlace.SinConfirmar -> throw InscripcionSinConfirmar()
-            EnvioConLlave.Desenlace.NuncaSalio -> throw java.io.IOException("Sin conexión, intenta de nuevo")
+            is EnvioConLlave.Desenlace.NuncaSalio -> throw java.io.IOException("Sin conexión, intenta de nuevo")
             is EnvioConLlave.Desenlace.Respondio -> {
                 val (motivo, codigo) = ServerErrorText.mensajeYCodigo(r.cuerpo)
                 if (r.codigo == 409 && motivo != null && codigo in YaSeConto.CODIGOS) throw YaSeConto(motivo, aMano = codigo == YaSeConto.A_MANO)
