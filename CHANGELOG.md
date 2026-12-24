@@ -9,7 +9,11 @@
   el gerente, igual que «Pagar» en la mesa. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **«Partes iguales» y «Monto personalizado» en Mesas ya no le cobran a la última persona la propina de todos (ANDROID y WINDOWS,
   hz:14c40593:D13).** La propina elegida para toda la cuenta se quita al dividir, la hoja lo dice antes («Al dividir se quita la propina de $7.50 que
-  ya estaba elegida.») y cada persona elige la suya. Cerrar la hoja sin dividir la conserva. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+  ya estaba elegida.») y cada persona elige la suya. Cerrar la hoja sin dividir la conserva.
+  Tampoco la paga quien cubre lo que falta si otra persona ya cobró una parte: se quita y la caja lo dice, con o sin internet. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Mesas: la propina elegida sin internet ya no se pierde cuando vuelve la red (ANDROID y WINDOWS, hz:2ff61ccf:D2).** La caja pedía $330 y, al
+  volver el internet, pasaba a $300 sin decirlo. Ahora la propina sigue puesta, y si la cuenta cambió mientras tanto dice «La cuenta cambió: ahora
+  faltan $350.00». iOS: no aplica (sus mesas no guardan la propina).
 - **Una mesa abierta sin internet ya no ofrece una terminal que no la puede cobrar (ANDROID y WINDOWS, hz:14c40593:D4).** Si la red volvía con
   el cobro abierto, «Cobrar con terminal» se prendía y la tarjeta no salía: daba error. Ahora sigue en gris y dice qué hacer: salir del cobro y
   volver a entrar. Mientras no haya internet, dice que la tarjeta lo necesita. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
