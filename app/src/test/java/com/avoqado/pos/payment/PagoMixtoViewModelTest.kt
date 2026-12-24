@@ -4715,10 +4715,38 @@ class PagoMixtoViewModelTest {
     @Test fun `D11 el efectivo que la cola confirma de inmediato enseña el cobro`() = cobraPorLaColaYTerminaLaMesa(alEncolar = true)
 
     private fun cobraPorLaColaYTerminaLaMesa(alEncolar: Boolean) = runTest {
+        val papel = slot<ReceiptData>()
+        coEvery { impresora.autoPrintReceipt(capture(papel)) } returns Unit
+        val vm = cobraPorLaCola(alEncolar) { sesion.finalizar("venue-1", setOf("orden-1")) }
+
+        val cobro = vm.state.value as? PaymentFlowState.Success
+        assertEquals("fue ${vm.state.value}", 30_000, cobro?.totalAmount)
+        assertEquals("ya subió", false, cobro?.isQueued)
+        // Auditoría r5 #1: la cola de mesas no guarda lo recibido donde lo busca el recibo, y salía sólo «Efectivo $300.00».
+        assertEquals(20_000, cobro?.changeAmount)
+        val pago = requireNotNull(papel.captured.pagos).single()
+        assertEquals(listOf(50_000, 20_000), listOf(pago.recibidoCents, pago.cambioCents))
+    }
+
+    // Auditoría r5: que ya no haya mesa activa se acepta; que haya OTRA, o que haya entrado otra persona, no.
+    @Test fun `D11 el efectivo que la cola confirma no enseña el cobro encima de otra mesa`() = runTest {
+        noEnsenaElCobro { sesion.start(requireNotNull(sesion.current()).copy(tableId = "mesa-2", orderId = "orden-2")) }
+    }
+
+    @Test fun `D11 el efectivo que la cola confirma no enseña el cobro si ya entró otra persona`() = runTest { noEnsenaElCobro { sesion.clear() } }
+
+    private fun TestScope.noEnsenaElCobro(cambia: () -> Unit) {
+        val vm = cobraPorLaCola(alEncolar = false, alConfirmar = cambia)
+        assertEquals("fue ${vm.state.value}", PaymentFlowState.LeyendoLaCuenta.Paso.EN_COLA, vm.lectura()?.paso)
+        coVerify(exactly = 0) { impresora.autoPrintReceipt(any()) }
+    }
+
+    /** Cobra $300 con un billete de $500 por la cola de mesas; [alConfirmar] corre junto con la confirmación. */
+    private fun TestScope.cobraPorLaCola(alEncolar: Boolean, alConfirmar: () -> Unit): PaymentFlowViewModel {
         val enCola = MutableStateFlow<String?>("PENDING")
         fun confirma() {
             publicarSaldoTrasCobro(30_000, 0, listOf(abono("p-cola", 30_000)))
-            sesion.finalizar("venue-1", setOf("orden-1"))
+            alConfirmar()
             enCola.value = "ACKED"
         }
         every { colaDeMesas.observarEstado(any()) } returns enCola
@@ -4743,10 +4771,7 @@ class PagoMixtoViewModelTest {
             confirma()
             runCurrent()
         }
-
-        val cobro = vm.state.value as? PaymentFlowState.Success
-        assertEquals("fue ${vm.state.value}", 30_000, cobro?.totalAmount)
-        assertEquals("ya subió", false, cobro?.isQueued)
+        return vm
     }
 
     // hz:14c40593:D11: la última ronda ($100) todavía no sube y el SERVIDOR sólo conoce $200: la mesa se cobraba sin ella.
