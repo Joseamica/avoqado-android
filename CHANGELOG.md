@@ -3,10 +3,6 @@
 ## [Unreleased]
 
 ### Fixed
-- **Repetir el toque en un pedido en línea ya no marca el de otro cliente (ANDROID y WINDOWS, hz:24d26862:D4).** Dos toques seguidos en «Listo» o
-  «Entregado» marcaban también el pedido que subía a ese lugar, y «Entregado» no se deshace; el segundo toque de «Ya llegó» también podía caer en uno
-  de ellos. Ahora «Listo», «Cobrar», «Reimprimir» y «Entregado» contestan tras medio segundo sin toques desde que aparecen o se mueven. Los botones se
-  ven igual. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **«Crear cliente» en una venta ya cobrada ya no se cierra a medio guardar (ANDROID y WINDOWS, hz:94a235df:D11).** En el detalle, el reembolso y
   el cambio, arrastrar la hoja hacia abajo o tocar fuera la cerraba: el cliente se creaba y no quedaba en la venta. Mientras guarda ya no se cierra;
   al terminar se cierra como siempre, y si falla se ve el motivo. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
@@ -293,6 +289,10 @@
   el 21 dic a las 14:00». «Ya llegó» y, en «Por entregar», «Listo» y «Entregado» contestan tras medio segundo sin toques desde que aparecen o
   se mueven: repetir el toque de «Ya llegó» ya no marca un pedido como listo ni manda a cocina el de otra persona. Y
   si no se pudo confirmar, el botón vuelve en cuanto sale el aviso que pide tocarlo otra vez. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Repetir el toque en un pedido en línea ya no marca el de otro cliente (ANDROID y WINDOWS, hz:24d26862:D4).** Dos toques seguidos en «Listo» o
+  «Entregado» marcaban también el pedido que subía a ese lugar, y «Entregado» no se deshace; el segundo toque de «Ya llegó» también podía caer en uno
+  de ellos. Ahora «Listo», «Cobrar», «Reimprimir» y «Entregado» contestan tras medio segundo sin toques desde que aparecen o se mueven. Los botones se
+  ven igual. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **El gerente ve en el panel que una impresora de cocina no imprime (ANDROID y WINDOWS, tarjeta hz:ffa5d034:D3).** Cuando una comanda no
   sale, la caja le manda al SERVIDOR la lista de lo que falta y el panel dice «Cocina · no imprime desde las 2:32 p.m.: faltan 2
   comandas», aunque la segunda sea de la misma cuenta. Se quita solo cuando salen o alguien toca «Ya la canté». En la caja no cambia nada.
