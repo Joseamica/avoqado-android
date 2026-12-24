@@ -10,6 +10,7 @@ import com.avoqado.pos.customerdisplay.DisplayModeRequestJournal
 import com.avoqado.pos.customerdisplay.JournalEntry
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
@@ -86,6 +87,17 @@ class TpvSettingsRepositoryPermisosTest {
         assertTrue(fixture.vigente)
     }
 
+    @Test fun `el nombre del puesto se pone al dia con la sesion que pregunto, y sin el campo no se toca`() = runTest {
+        val fixture = Fixture()
+        fixture.body = "{\"data\":{\"puestoDeLaSesion\":{\"role\":\"CASHIER\",\"nombre\":\"Recepcionista\"}}}"
+        fixture.repository().refreshSettingsForVenue("venue-a")
+        verify(exactly = 1) { fixture.storage.guardarNombreDelPuestoSi(7L, "venue-a", "CASHIER", "Recepcionista") }
+
+        val servidorViejo = Fixture()
+        servidorViejo.repository().refreshSettingsForVenue("venue-a")
+        verify(exactly = 0) { servidorViejo.storage.guardarNombreDelPuestoSi(any(), any(), any(), any()) }
+    }
+
     @Test fun `sin el campo, nada cambia`() = runTest {
         val fixture = Fixture()
         fixture.body = """{"data":{}}"""
@@ -104,7 +116,7 @@ class TpvSettingsRepositoryPermisosTest {
         var body = """{"data":{}}"""
         var failure: IOException? = null
         var beforeResponse: () -> Unit = {}
-        private val storage = mockk<SecureStorage>(relaxed = true).also { s ->
+        val storage = mockk<SecureStorage>(relaxed = true).also { s ->
             every { s.accessToken } returns "test-token"
             every { s.venueId } answers { venue }
             every { s.generacion } answers { generacion }
