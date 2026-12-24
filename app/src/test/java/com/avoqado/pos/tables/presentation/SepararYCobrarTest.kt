@@ -148,10 +148,11 @@ class SepararYCobrarTest : ConTabletaDePrueba() {
     @Test fun `aunque el aparato tarde en leer la cuenta nueva, abre su cobro`() = runTest {
         val pantalla = conLaPantalla(mesa4EnPantalla())
         val tarda = CompletableDeferred<Unit>()
-        pantalla.viewModelScope.launch { tablet.sesion.active.first { it?.orderId != "o1" }; tablet.puertas += tarda }
+        // Todas las lecturas esperan: abrir la cuenta hace dos a la vez, y con una sola puerta la podía tomar la que el cobro no espera.
+        pantalla.viewModelScope.launch { tablet.sesion.active.first { it?.orderId != "o1" }; repeat(20) { tablet.puertas += tarda } }
         val respuestas = mutableListOf<String?>()
         pantalla.separarYCobrar(listOf("i3")) { respuestas += it }
-        esperarHasta("empezar a leer la cuenta nueva") { encabezado != "o1" && tablet.puertas.isEmpty() }
+        esperarHasta("empezar a leer la cuenta nueva") { encabezado != "o1" && tablet.puertas.size in 1..19 }
         assertEquals("la hoja sigue diciendo «Separando…»", 0, respuestas.size + pedidos)
         tarda.complete(Unit)
         esperarHasta("abrir el cobro") { respuestas.isNotEmpty() && atendidos == 1 }
