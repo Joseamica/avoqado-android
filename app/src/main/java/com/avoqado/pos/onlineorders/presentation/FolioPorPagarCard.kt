@@ -29,6 +29,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -49,6 +55,7 @@ import com.avoqado.pos.onlineorders.domain.ListaPorPagar
 import com.avoqado.pos.onlineorders.domain.OnlineOrder
 import com.avoqado.pos.onlineorders.domain.TarjetaPorAbrir
 import java.time.Instant
+import kotlinx.coroutines.delay
 
 /** Claves de las filas de los folios (la lista las usa para «si estabas hasta arriba, te quedas hasta arriba»). */
 internal const val CLAVE_BUSCADOR_FOLIOS = "folios-buscador"
@@ -56,6 +63,9 @@ internal const val CLAVE_ERROR_FOLIOS = "folios-error"
 
 /** Toque mínimo de 48 dp (los botones de Material miden 40). */
 private val ALTO_MINIMO = 48.dp
+
+/** Lo que tarda el segundo toque de un doble toque. */
+private const val DOBLE_TOQUE_MS = 500L
 
 /**
  * Un folio de «Pedir por QR y pagar en caja»: «Folio W7K3P» (letras separadas y más grande que el nombre), el nombre, qué pidió y
@@ -94,6 +104,8 @@ fun FolioPorPagarCard(
     /** hz:a5bfc2b4:D1: hay conexión, pero la última lectura falló: tampoco se sabe si el SERVIDOR ya lo soltó. */
     noSePudoLeer: Boolean = false,
     onPrepararYa: () -> Unit = {},
+    /** hz:be9ff982:D1: lo que dice en qué lugar de la lista va; si cambia, la tarjeta se movió y «Listo» y «Entregado» esperan otra vez. */
+    lugar: Any? = null,
 ) {
     val espacio = AvoqadoTheme.spacing
     Card(
@@ -208,15 +220,24 @@ fun FolioPorPagarCard(
                     // Los dos pesan igual en la TPV y en el panel: «Listo» con borde y «Entregado» relleno, en ese orden.
                     // Lo cobrado aquí que el servidor todavía no cuenta (efectivo sin subir, tarjeta sin releer): esperan a que lo cuente.
                     val enLinea = !sinConexion && !ocupado && cobradoEnElAparatoCents == null && cobradoConTarjetaCents == null
+                    val listo = yaEstaListo(pedido)
+                    // hz:be9ff982:D1: quien repite el toque de «Ya llegó» o de «Listo» no marca lo que la lista le puso debajo del dedo. Contestan medio
+                    // segundo después de que SE VEN así, sin apagarse: parpadearían.
+                    var contesta by remember(listo, lugar) { mutableStateOf(false) }
+                    LaunchedEffect(listo, lugar) {
+                        withFrameNanos { }
+                        delay(DOBLE_TOQUE_MS)
+                        contesta = true
+                    }
                     // «Entregado» no se deshace: más aire entre los dos para no tocar el equivocado.
                     Row(horizontalArrangement = Arrangement.spacedBy(espacio.md)) {
                         // R98: ya «Listo», sólo queda «Entregado» (la etiqueta de arriba lo dice).
-                        if (!yaEstaListo(pedido)) {
-                            OutlinedButton(onClick = onListo, enabled = enLinea, modifier = Modifier.heightIn(min = ALTO_MINIMO).testTag("folio-listo-${pedido.orderId}")) {
+                        if (!listo) {
+                            OutlinedButton(onClick = { if (contesta) onListo() }, enabled = enLinea, modifier = Modifier.heightIn(min = ALTO_MINIMO).testTag("folio-listo-${pedido.orderId}")) {
                                 Text(TextosPedidosEnLinea.LISTO)
                             }
                         }
-                        Button(onClick = onEntregado, enabled = enLinea, modifier = Modifier.heightIn(min = ALTO_MINIMO).testTag("folio-entregado-${pedido.orderId}")) {
+                        Button(onClick = { if (contesta) onEntregado() }, enabled = enLinea, modifier = Modifier.heightIn(min = ALTO_MINIMO).testTag("folio-entregado-${pedido.orderId}")) {
                             Text(TextosPedidosEnLinea.ENTREGADO)
                         }
                     }
@@ -432,6 +453,8 @@ internal fun LazyListScope.seccionesDeFolios(
         val nTocan = if (busca) tocaEntregar.size else numeroDeSeccion(lista.counts.toDeliver - lista.counts.enEspera, tocaEntregar.size, hayMasPorEntregar)
         val deHace = if (porPagar.isEmpty()) lista.guardadoHaceMin else null
         val conTocan = nTocan > 0 || nEsperan == 0
+        // Las tarjetas de aquí para arriba, como se pintan: uno que entra o sale mueve a los demás en ese mismo cuadro.
+        val lugar = lista.tarjetasPorAbrir.map { it.orderId } + (porPagar + tocaEntregar + salenSolos).map { it.orderId }
         fun tarjetas(pedidos: List<OnlineOrder>) = items(pedidos, key = { "folio-entregar-${it.orderId}" }) { pedido ->
             FolioPorPagarCard(
                 pedido, true, ahora, sinConexion, puedeActualizar, pedido.orderId in ocupados,
@@ -442,6 +465,7 @@ internal fun LazyListScope.seccionesDeFolios(
                 ahoraDelServidor = ahoraDelServidor,
                 noSePudoLeer = noSePudoLeer,
                 onPrepararYa = { onPrepararYa(pedido.orderId) },
+                lugar = lugar,
             )
         }
         if (conTocan) {

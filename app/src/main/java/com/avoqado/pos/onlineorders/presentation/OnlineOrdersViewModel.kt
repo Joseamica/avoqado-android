@@ -555,7 +555,11 @@ class OnlineOrdersViewModel internal constructor(
         _aviso.value = if (muestraYaLlego) TextosPedidosEnLinea.NO_SE_PUDO_CONFIRMAR_LLEGADA else TextosPedidosEnLinea.SIN_PERMISO_YA_LLEGO
     }
 
-    /** Tras «Ya llegó» o cancelar: la página 1 y, si hay búsqueda, otra vez el SERVIDOR (un guardado hallado sólo así no se queda vivo). */
+    /**
+     * Tras «Ya llegó» o cancelar: la página 1 y, si hay búsqueda, otra vez el SERVIDOR (un guardado hallado sólo así no se queda vivo).
+     * hz:be9ff982:D1: sin saber cómo quedó, se relee ya con la llave suelta: el aviso pide otro toque, y con el SERVIDOR colgado la relectura tampoco
+     * termina. Con cualquier otra respuesta se relee antes de soltarla: el botón no vuelve en uno que ya llegó.
+     */
     private suspend fun releerAlLlegar() {
         mutex.withLock { refrescarPorPagar(comoBandeja = false) }
     }
@@ -616,6 +620,7 @@ class OnlineOrdersViewModel internal constructor(
         _ocupados.value = _ocupados.value + clave
         viewModelScope.launch {
             var entregada = false
+            var sinSaber = false
             try {
                 val totalAceptado = cambio?.ahora
                 val quitar = cambio?.quitar
@@ -649,7 +654,7 @@ class OnlineOrdersViewModel internal constructor(
                 // Sin respuesta, el PIN se queda para el siguiente toque; cualquier otra respuesta es definitiva y lo olvida.
                 // Permisos 4e-1 (hz:1c2e2347:D7): `Desconocido` se trata EXACTAMENTE como `SinRespuesta`: conserva el PIN y también el total confirmado,
                 // para que el siguiente «Ya llegó» reabra ESE diálogo y reuse el token (Codex código r2 #2).
-                val sinSaber = r == ResultadoYaLlego.SinRespuesta || r == ResultadoYaLlego.Desconocido
+                sinSaber = r == ResultadoYaLlego.SinRespuesta || r == ResultadoYaLlego.Desconocido
                 if (!sinSaber) llave?.let { pines.remove(it) }
                 if (sinSaber && cambio != null && token != null) {
                     totalesConfirmados[id] = TotalConfirmado(persona(), cambio)
@@ -660,6 +665,7 @@ class OnlineOrdersViewModel internal constructor(
             } finally {
                 if (!entregada) _ocupados.value = _ocupados.value - clave
             }
+            if (sinSaber) releerAlLlegar()
         }
         return true
     }
@@ -730,7 +736,7 @@ class OnlineOrdersViewModel internal constructor(
             else -> {
                 if (r == ResultadoYaLlego.SinPermiso) negadoYaLlego = true
                 if (r == ResultadoYaLlego.SinRespuesta) avisarLlegadaSinConfirmar() else _aviso.value = textoDeDesenlace(r, g.folio, horaDelServidor())
-                releerAlLlegar()
+                if (r != ResultadoYaLlego.SinRespuesta && r != ResultadoYaLlego.Desconocido) releerAlLlegar()
                 return false
             }
         }
@@ -745,6 +751,7 @@ class OnlineOrdersViewModel internal constructor(
         if (!muestraYaLlegoPagado || _sinConexion.value || hayYaLlegoEnCurso(_ocupados.value) || clave in _ocupados.value) return
         _ocupados.value = _ocupados.value + clave
         viewModelScope.launch {
+            var sinSaber = false
             try {
                 val sello = generacion()
                 val llave = LlavesDeAutorizacion.deFolio(AccionDeFolio.YA_LLEGO, orderId)
@@ -762,7 +769,7 @@ class OnlineOrdersViewModel internal constructor(
                 }
                 // Sin saber cómo quedó, pudo haber entrado. Un «no» a la persona tampoco dice nada del pedido: el toque de antes, sin respuesta, pudo
                 // entrar. Cualquier otra respuesta que no lo mandó a preparar lo desapunta.
-                val sinSaber = r == ResultadoYaLlegoPagado.SinRespuesta || r == ResultadoYaLlegoPagado.Desconocido
+                sinSaber = r == ResultadoYaLlegoPagado.SinRespuesta || r == ResultadoYaLlegoPagado.Desconocido
                 val noALaPersona = r == ResultadoYaLlegoPagado.SinPermiso || r is ResultadoYaLlegoPagado.NoSirveElPin
                 if (!sinSaber && !noALaPersona && r != ResultadoYaLlegoPagado.Entregar) noSeAdelanto(orderId)
                 // Permisos 4e-1: entró o salió alguien con la petición en camino: su respuesta no se pinta y sus PIN se tiran.
@@ -777,10 +784,11 @@ class OnlineOrdersViewModel internal constructor(
                 _aviso.value = textoDelPagado(r, g.folio, conPin = pinPrendido())
                 // El vigilante es el que saca su comanda: que no espere al siguiente compás.
                 sondearFoliosDelVigilante()
-                releerAlLlegar()
+                if (!sinSaber) releerAlLlegar()
             } finally {
                 _ocupados.value = _ocupados.value - clave
             }
+            if (sinSaber) releerAlLlegar()
         }
     }
 
@@ -792,6 +800,7 @@ class OnlineOrdersViewModel internal constructor(
         _ocupados.value = _ocupados.value + clave
         viewModelScope.launch {
             var yaLlegoACaja = false
+            var sinSaber = false
             try {
                 // Permisos 4e-1: sin `orders:cancel-unpaid`, el PIN de un gerente atado a ESTE guardado.
                 val sello = generacion()
@@ -811,13 +820,15 @@ class OnlineOrdersViewModel internal constructor(
                     releerAlLlegar()
                     return@launch
                 }
-                if (r != ResultadoCancelarGuardado.SIN_RESPUESTA) pines.remove(llave)
+                sinSaber = r == ResultadoCancelarGuardado.SIN_RESPUESTA
+                if (!sinSaber) pines.remove(llave)
                 // Con permisos de cobro se sigue tras soltar la llave: «Ya llegó» usa la misma.
                 yaLlegoACaja = r == ResultadoCancelarGuardado.YA_LLEGO && puedeYaLlego
                 if (!yaLlegoACaja) atenderCancelar(r, g)
             } finally {
                 _ocupados.value = _ocupados.value - clave
             }
+            if (sinSaber) releerAlLlegar()
             // Ya había llegado a caja: el «Ya llegó» del MISMO guardado (sin cuerpo) dice dónde quedó (sigue su fila). Si no sale (se fue
             // la red), el aviso de sin confirmar, como un «Ya llegó» sin respuesta.
             if (yaLlegoACaja && !mandarYaLlego(g, cambio = null)) avisarLlegadaSinConfirmar()
@@ -837,7 +848,7 @@ class OnlineOrdersViewModel internal constructor(
             ResultadoCancelarGuardado.NO_SIRVE_EL_PIN -> TextosPedidosEnLinea.PIN_YA_NO_SIRVE
             else -> TextosPedidosEnLinea.NO_SE_PUDO_CANCELAR
         }
-        releerAlLlegar()
+        if (r != ResultadoCancelarGuardado.SIN_RESPUESTA) releerAlLlegar()
     }
 
     private val _cobradosEnElAparato = MutableStateFlow<Map<String, Long>>(emptyMap())

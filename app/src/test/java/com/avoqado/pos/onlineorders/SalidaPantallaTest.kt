@@ -27,6 +27,7 @@ import com.avoqado.pos.onlineorders.domain.ListaPorPagar
 import com.avoqado.pos.onlineorders.domain.OnlineOrder
 import com.avoqado.pos.onlineorders.domain.OnlineOrderItem
 import com.avoqado.pos.onlineorders.domain.OnlineOrderStatus
+import com.avoqado.pos.onlineorders.domain.ResultadoYaLlegoPagado
 import com.avoqado.pos.onlineorders.domain.SalidaDeClase
 import com.avoqado.pos.onlineorders.presentation.OnlineOrdersScreen
 import com.avoqado.pos.onlineorders.presentation.OnlineOrdersViewModel
@@ -232,6 +233,9 @@ class SalidaPantallaTest {
 
     private var vista by mutableStateOf<Vista?>(null)
 
+    /** Lo que contestó «Listo» o «Entregado». */
+    private val tocados = mutableListOf<String>()
+
     /** Sólo las secciones, con todo lo que cambia a la mano (la pantalla completa va en [ver]). */
     private fun pintar(inicial: Vista) {
         vista = inicial
@@ -241,7 +245,8 @@ class SalidaPantallaTest {
                 seccionesDeFolios(
                     lista = v.lista, error = false, leyendo = false, busqueda = v.busqueda, ahora = v.ahora, ahoraDelServidor = v.ahora,
                     sinConexion = v.sinConexion, puedeActualizar = v.muestraAcciones, ocupados = v.ocupados, cargandoMas = false, onBuscar = {},
-                    onListo = {}, onEntregado = {}, onCargarMas = {}, onReintentar = {}, noSePudoLeer = v.noSePudoLeer, cobradosConTarjeta = v.conTarjeta,
+                    onListo = { tocados += "listo $it" }, onEntregado = { tocados += "entregado ${it.orderId}" }, onCargarMas = {}, onReintentar = {},
+                    noSePudoLeer = v.noSePudoLeer, cobradosConTarjeta = v.conTarjeta,
                 )
             }
         }
@@ -304,6 +309,82 @@ class SalidaPantallaTest {
         cambiar { copy(lista = lista(porEntregar = listOf(folio("e1", aLas(sale), pagado = true)))) }
         rule.onNodeWithTag("seccion-por-entregar").assertDoesNotExist()
         rule.onNodeWithTag("seccion-salen-solos").assertTextEquals("Salen solos a su hora (1)")
+    }
+
+    private fun tocar(etiqueta: String) = rule.onNodeWithTag(etiqueta).performClick()
+
+    /** Más que el medio segundo en que «Listo» y «Entregado» no contestan. */
+    private fun dejarPasar() {
+        rule.mainClock.advanceTimeBy(600)
+        rule.waitForIdle()
+    }
+
+    /** hz:be9ff982:D1: el toque repetido cae en lo que la lista acaba de poner ahí: «Entregado» no se deshace. */
+    @Test
+    fun `P1 Listo y Entregado contestan medio segundo despues de verse, de cambiar o de que la lista los mueva`() {
+        val n1 = folio("n1", null, pagado = true)
+        val otro = folio("n0", null, pagado = true)
+        pintar(Vista(lista(porEntregar = listOf(n1)), ahora = sale))
+        rule.waitForIdle()
+        fun nadaYLuegoSi(caso: String, vararg etiquetas: String) {
+            tocados.clear()
+            etiquetas.forEach(::tocar)
+            assertEquals("$caso: recién puesto", emptyList<String>(), tocados)
+            dejarPasar()
+            etiquetas.forEach(::tocar)
+            assertEquals("$caso: ya se vio", etiquetas.map { it.removePrefix("folio-").replace('-', ' ') }, tocados)
+        }
+        nadaYLuegoSi("aparece", "folio-listo-n1", "folio-entregado-n1")
+
+        // Pasa el tiempo o empieza una lectura y se repinta igual: siguen contestando.
+        tocados.clear()
+        cambiar { copy(ahora = ahora.plusSeconds(1), noSePudoLeer = true) }
+        tocar("folio-listo-n1")
+        assertEquals(listOf("listo n1"), tocados)
+
+        // Otra caja lo marcó «Listo»: «Entregado» se corre a donde estaba.
+        val listo = n1.copy(status = OnlineOrderStatus.READY)
+        cambiar { copy(lista = lista(porEntregar = listOf(listo))) }
+        rule.onNodeWithTag("folio-listo-n1").assertDoesNotExist()
+        nadaYLuegoSi("se fue «Listo»", "folio-entregado-n1")
+
+        // El que llega (o se va tras «Listo») arriba lo mueve: el toque repetido no marca el de otra persona.
+        cambiar { copy(lista = lista(porEntregar = listOf(otro, listo))) }
+        nadaYLuegoSi("lo empujan", "folio-entregado-n1")
+        cambiar { copy(lista = lista(porEntregar = listOf(listo))) }
+        nadaYLuegoSi("sube", "folio-entregado-n1")
+        cambiar { copy(lista = lista(porPagar = listOf(folio("f1", null)), porEntregar = listOf(listo))) }
+        nadaYLuegoSi("lo empuja uno por pagar", "folio-entregado-n1")
+    }
+
+    /** Medido en una tableta: el segundo toque de «Ya llegó», ~670 ms después, cayó en «Listo» y a la clienta le salió «¡Listo para recoger!». */
+    @Test
+    fun `P1 repetir el toque de Ya llego no manda Listo, ni repetir el de Listo manda Entregado`() {
+        val n1 = folio("n1", null, pagado = true)
+        coEvery { repo.yaLlegoPagado("n1", any(), any()) } coAnswers {
+            leida = Result.success(lista(porEntregar = listOf(n1)))
+            ResultadoYaLlegoPagado.Entregar
+        }
+        coEvery { repo.ready("n1", any(), any()) } coAnswers {
+            leida = Result.success(lista(porEntregar = listOf(n1.copy(status = OnlineOrderStatus.READY))))
+            AccionResultado.Hecho
+        }
+        coEvery { repo.delivered("n1", any(), any()) } returns AccionResultado.Hecho
+        ver(alLlegar = listOf(guardado(null).copy(guardadoId = null, orderId = "n1", pagado = true)))
+
+        tocar("ya-llego-n1"); rule.waitForIdle()
+        tocar("folio-listo-n1"); rule.waitForIdle()
+        coVerify(exactly = 0) { repo.ready(any(), any(), any()) }
+        dejarPasar()
+        tocar("folio-listo-n1"); rule.waitForIdle()
+        coVerify(exactly = 1) { repo.ready("n1", any(), any()) }
+
+        rule.onNodeWithTag("folio-listo-n1").assertDoesNotExist()
+        tocar("folio-entregado-n1"); rule.waitForIdle()
+        coVerify(exactly = 0) { repo.delivered(any(), any(), any()) }
+        dejarPasar()
+        tocar("folio-entregado-n1"); rule.waitForIdle()
+        coVerify(exactly = 1) { repo.delivered("n1", any(), any()) }
     }
 
     /** Un SERVIDOR viejo no manda ni `salida` ni el conteo; uno nuevo sin nadie esperando, tampoco. */

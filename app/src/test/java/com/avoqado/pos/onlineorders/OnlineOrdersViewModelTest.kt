@@ -1835,7 +1835,7 @@ class OnlineOrdersViewModelTest {
             tienePlan = { true },
             hayPedidosAbiertos = { true },
             permisoCobrar = { cobrar },
-            leerPorPagar = { _, seccion, _ -> lecturasAL += seccion; lecturaAL },
+            leerPorPagar = { _, seccion, _ -> lecturasAL += seccion; compuertaAL?.await(); lecturaAL },
             pinPrendido = { pin },
             pedirPin = teclado::pedir,
             persona = { personaActual },
@@ -2591,6 +2591,82 @@ class OnlineOrdersViewModelTest {
         assertEquals("el «Cobrar» de los folios sigue", "o9", vm.cobroAbierto.value?.orderId)
         respuesta.complete(ResultadoYaLlegoPagado.Entregar); advanceUntilIdleAL()
         assertEquals("o9", vm.cobroAbierto.value?.orderId)
+    }
+
+    /**
+     * Con el SERVIDOR colgado la relectura tarda lo mismo que la petición: el botón vuelve en cuanto sale el aviso que pide tocarlo otra vez. El
+     * segundo toque sale con la relectura del primero todavía colgada, y cuando ésta acaba no le quita su «Avisando…».
+     */
+    private fun kotlinx.coroutines.test.TestScope.vuelveConElAviso(
+        vm: OnlineOrdersViewModel, llave: String, texto: String,
+        contestaSinSaber: () -> Unit, contestaTarde: () -> CompletableDeferred<Unit>, tocar: () -> Unit,
+    ) {
+        contestaSinSaber()
+        val relectura = CompletableDeferred<Unit>()
+        compuertaAL = relectura
+        tocar(); runCurrent()
+        assertEquals(texto, vm.aviso.value)
+        assertEquals("$texto: el botón vuelve", emptySet<String>(), vm.ocupados.value)
+
+        val segunda = contestaTarde()
+        tocar(); runCurrent()
+        assertEquals("$texto: el segundo toque sale", setOf(llave), vm.ocupados.value)
+        relectura.complete(Unit); runCurrent()
+        assertEquals("$texto: la relectura del primero no suelta la del segundo", setOf(llave), vm.ocupados.value)
+
+        // Con una respuesta que sí dice cómo quedó, el botón no vuelve hasta releer.
+        val otraRelectura = CompletableDeferred<Unit>()
+        compuertaAL = otraRelectura
+        segunda.complete(Unit); runCurrent()
+        assertEquals("$texto: ya se sabe, espera la lista", setOf(llave), vm.ocupados.value)
+        otraRelectura.complete(Unit); advanceUntilIdleAL()
+        assertEquals("$texto: no se queda tomada", emptySet<String>(), vm.ocupados.value)
+    }
+
+    @Test
+    fun `P1 un pagado sin saber como quedo vuelve con su aviso aunque la relectura no termine, y otro toque lo manda otra vez`() = runTest(dispatcher) {
+        for (r in listOf(ResultadoYaLlegoPagado.SinRespuesta, ResultadoYaLlegoPagado.Desconocido)) {
+            var mandadas = 0
+            val vm = armarConPin(actualizar = true)
+            vuelveConElAviso(
+                vm, "guardado:p:o1", com.avoqado.pos.onlineorders.presentation.textoDelPagado(r, "W4K7", conPin = true),
+                contestaSinSaber = { coEvery { repo.yaLlegoPagado("o1", any(), any()) } coAnswers { mandadas++; r } },
+                contestaTarde = {
+                    CompletableDeferred<Unit>().also {
+                        coEvery { repo.yaLlegoPagado("o1", any(), any()) } coAnswers { mandadas++; it.await(); ResultadoYaLlegoPagado.Entregar }
+                    }
+                },
+            ) { vm.yaLlego(pagado()) }
+            assertEquals("$r", 2, mandadas)
+            assertEquals("Folio W4K7 · Ya está pagado: entrégalo", vm.aviso.value)
+        }
+    }
+
+    @Test
+    fun `P1 un guardado sin saber como quedo tambien vuelve con su aviso, al llegar y al cancelar`() = runTest(dispatcher) {
+        for (r in listOf(com.avoqado.pos.onlineorders.domain.ResultadoYaLlego.SinRespuesta, com.avoqado.pos.onlineorders.domain.ResultadoYaLlego.Desconocido)) {
+            val vm = armarConPin(actualizar = true)
+            vuelveConElAviso(
+                vm, llave, com.avoqado.pos.onlineorders.presentation.textoDeDesenlace(r, "W4K7")!!,
+                contestaSinSaber = { coEvery { repo.yaLlego("g1", null, null, any(), any()) } returns r },
+                contestaTarde = {
+                    CompletableDeferred<Unit>().also {
+                        coEvery { repo.yaLlego("g1", null, null, any(), any()) } coAnswers { it.await(); com.avoqado.pos.onlineorders.domain.ResultadoYaLlego.SeCancelo }
+                    }
+                },
+            ) { vm.yaLlego(guardado()) }
+        }
+
+        val vm = armarConPin(cancelar = true)
+        vuelveConElAviso(
+            vm, "guardado:g:g1", TextosPedidosEnLinea.NO_SE_PUDO_CONFIRMAR_CANCELACION,
+            contestaSinSaber = { coEvery { repo.cancelarGuardado("g1", any(), any()) } returns com.avoqado.pos.onlineorders.domain.ResultadoCancelarGuardado.SIN_RESPUESTA },
+            contestaTarde = {
+                CompletableDeferred<Unit>().also {
+                    coEvery { repo.cancelarGuardado("g1", any(), any()) } coAnswers { it.await(); com.avoqado.pos.onlineorders.domain.ResultadoCancelarGuardado.CANCELADO }
+                }
+            },
+        ) { vm.cancelarGuardado(guardado()) }
     }
 
     @Test

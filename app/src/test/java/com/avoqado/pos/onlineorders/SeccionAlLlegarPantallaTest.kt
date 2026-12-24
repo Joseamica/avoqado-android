@@ -30,6 +30,7 @@ import com.avoqado.pos.onlineorders.presentation.OnlineOrdersScreen
 import com.avoqado.pos.onlineorders.presentation.OnlineOrdersViewModel
 import com.avoqado.pos.onlineorders.presentation.seccionAlLlegar
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.mockk
 import java.time.Instant
 import org.junit.Assert.assertEquals
@@ -65,7 +66,7 @@ class SeccionAlLlegarPantallaTest {
         tienePlan: Boolean = true,
         vigilanteVio: Boolean = true,
         repo: OnlineOrdersRepository = mockk(),
-        leer: () -> ListaPorPagar = { lista },
+        leer: suspend () -> ListaPorPagar = { lista },
     ): OnlineOrdersViewModel {
         coEvery { repo.inbox(any(), any(), any()) } returns Result.success(
             Inbox(Instant.parse("2026-12-05T10:00:00Z"), 0, 0, 0, emptyList(), false, false, null),
@@ -311,6 +312,27 @@ class SeccionAlLlegarPantallaTest {
         rule.onNodeWithText("Cobrar", substring = true).assertDoesNotExist()
         rule.onNodeWithText("Ya llegó").assertIsEnabled().performClick()
         assertEquals(1, toques)
+    }
+
+    /** Con el SERVIDOR colgado la relectura no termina: el botón que el aviso pide tocar ya sirve. */
+    @Test
+    fun `P1 un pagado sin respuesta deja Ya llego habilitado con su aviso a la vista aunque la lista siga leyendose`() {
+        val repo = mockk<OnlineOrdersRepository>()
+        coEvery { repo.yaLlegoPagado("o1", any(), any()) } returns com.avoqado.pos.onlineorders.domain.ResultadoYaLlegoPagado.SinRespuesta
+        var colgada: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+        val l = lista(pagado())
+        val vm = armar(l, repo = repo, leer = { colgada?.await(); l })
+        rule.setContent { OnlineOrdersScreen(onDismiss = {}, viewModel = vm) }
+        rule.waitForIdle()
+        colgada = kotlinx.coroutines.CompletableDeferred()
+
+        rule.runOnIdle { vm.yaLlego(pagado()) }
+        rule.waitForIdle()
+        rule.onNodeWithText("No se pudo confirmar si ya llegó: vuelve a tocar «Ya llegó»", substring = true).assertExists()
+        rule.onNodeWithTag("ya-llego-o1").assertIsEnabled().assertTextEquals("Ya llegó")
+        rule.runOnIdle { vm.yaLlego(pagado()) }
+        rule.waitForIdle()
+        coVerify(exactly = 2) { repo.yaLlegoPagado("o1", any(), any()) }
     }
 
     @Test
