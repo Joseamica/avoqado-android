@@ -2552,8 +2552,9 @@ class OnlineOrdersViewModelTest {
             ResultadoYaLlegoPagado.Entregar to false, ResultadoYaLlegoPagado.SinRespuesta to false, ResultadoYaLlegoPagado.Desconocido to false,
             ResultadoYaLlegoPagado.ConfirmandoPago to true, ResultadoYaLlegoPagado.Vencido to true, ResultadoYaLlegoPagado.SeCancelo to true,
             ResultadoYaLlegoPagado.YaEntregado to true, ResultadoYaLlegoPagado.YaNoEsta to true, ResultadoYaLlegoPagado.Rechazo to true,
-            ResultadoYaLlegoPagado.FaltaUnPago("Le falta un pago.") to true, ResultadoYaLlegoPagado.NoSirveElPin("Ese PIN ya no sirve") to true,
-            ResultadoYaLlegoPagado.SinPermiso to true,
+            ResultadoYaLlegoPagado.FaltaUnPago("Le falta un pago.") to true,
+            // Un «no» a la persona no dice nada del pedido: el toque de antes, sin respuesta, pudo haber entrado.
+            ResultadoYaLlegoPagado.NoSirveElPin("Ese PIN ya no sirve") to false, ResultadoYaLlegoPagado.SinPermiso to false,
         )) {
             orden.clear()
             coEvery { repo.yaLlegoPagado("o1", any(), any()) } returns resultado

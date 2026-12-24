@@ -812,6 +812,17 @@ class ComandaDeSalidaSinSalirTest {
         }
     }
 
+    @Test
+    fun `P1 la de un pagado que llego aqui no se dice si otra caja la saca a tiempo`() = prueba(pagado()) { servidor ->
+        val esta = Caja(this, servidor, impresora = false).apply { prende() }
+        Caja(this, servidor).prende()
+        hasta(305)
+        yaLlegoEn(esta, servidor)
+        hasta(1500)
+        assertTrue(servidor.pedidos.single().impresa)
+        assertEquals(NADA, esta.dicho)
+    }
+
     /** La bandeja la puede reclamar antes de que el vigilante lea la lista. */
     @Test
     fun `P1 la de un pagado que llego aqui tambien se dice si la imprime la bandeja antes de leer la lista`() = prueba(pagado()) { servidor ->

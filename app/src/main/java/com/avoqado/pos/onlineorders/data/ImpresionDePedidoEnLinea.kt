@@ -352,7 +352,8 @@ class ImpresionDePedidoEnLinea internal constructor(
 
     /**
      * hz:be9ff982:D1: orderId -> su sucursal, de los pagados en línea que llegaron aquí y cuyo pedido esta caja todavía no tiene ([llegoAqui]).
-     * ponytail: el que otra caja imprime antes de que ésta lea la lista deja su id hasta cambiar de sucursal: son unos cuantos al día.
+     * ponytail: vive sólo en memoria, como lo de «Preparar ya»: si la app se cierra antes de que salga la comanda, esta caja ya no la vigila (el
+     * SERVIDOR la sigue pidiendo). Y el que otra caja imprime antes de que ésta lea la lista deja su id hasta cambiar de sucursal: son unos cuantos al día.
      */
     private val llegaronAqui = mutableMapOf<String, String>()
 

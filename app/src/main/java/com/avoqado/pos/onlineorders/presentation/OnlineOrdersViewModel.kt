@@ -759,9 +759,11 @@ class OnlineOrdersViewModel internal constructor(
                 } catch (e: Exception) {
                     ResultadoYaLlegoPagado.SinRespuesta
                 }
-                // Sin saber cómo quedó, pudo haber entrado; cualquier otra respuesta que no lo mandó a preparar lo desapunta.
+                // Sin saber cómo quedó, pudo haber entrado. Un «no» a la persona tampoco dice nada del pedido: el toque de antes, sin respuesta, pudo
+                // entrar. Cualquier otra respuesta que no lo mandó a preparar lo desapunta.
                 val sinSaber = r == ResultadoYaLlegoPagado.SinRespuesta || r == ResultadoYaLlegoPagado.Desconocido
-                if (!sinSaber && r != ResultadoYaLlegoPagado.Entregar) noSeAdelanto(orderId)
+                val noALaPersona = r == ResultadoYaLlegoPagado.SinPermiso || r is ResultadoYaLlegoPagado.NoSirveElPin
+                if (!sinSaber && !noALaPersona && r != ResultadoYaLlegoPagado.Entregar) noSeAdelanto(orderId)
                 // Permisos 4e-1: entró o salió alguien con la petición en camino: su respuesta no se pinta y sus PIN se tiran.
                 if (token != null && generacion() != sello) {
                     olvidarPines()
