@@ -11,6 +11,7 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -54,6 +55,8 @@ class TrasladosSinPlanPantallaTest {
         rule.waitForIdle()
 
         rule.onNodeWithText("No se pudo completar").assertDoesNotExist()
+        // Tampoco se queda guardado para salir al contratar el plan.
+        assertNull(viewModel.error.value)
     }
 
     @Test

@@ -78,7 +78,7 @@ fun InterVenueTransfersView(
     val error by viewModel.error.collectAsState()
     val success by viewModel.successMessage.collectAsState()
 
-    LaunchedEffect(Unit) { if (!bloqueado) viewModel.refresh() }
+    LaunchedEffect(Unit) { if (bloqueado) viewModel.consumeError() else viewModel.refresh() }
 
     Box(modifier = Modifier.fillMaxSize()) {
         when (val s = screen) {
