@@ -39,6 +39,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -318,6 +319,48 @@ class TableSiguienteParteTest {
             assertEquals(TableSession.Mode.PAYING, session.current()?.mode)
             assertEquals(60_000, session.current()?.totalCents)
             coVerify(exactly = 0) { repository.getOrderDetail(any(), any()) }
+        } finally { mesa.viewModelScope.cancel() }
+    }
+
+    /** hz:14c40593:D14: [mesa] leída con internet que se queda sin él y ya no se puede releer. */
+    private fun TestScope.seCaeElInternet(mesa: TableOrderViewModel) {
+        mesa.loadCheck()
+        advanceUntilIdle()
+        conectada.value = false
+        coEvery { repository.getOrderDetail(venue, idCuenta) } returns Result.failure(IOException("sin red"))
+        mesa.loadCheck()
+        advanceUntilIdle()
+    }
+
+    @Test fun `D14 el aviso que salio sin internet se quita al subir el pago y se cobra el resto`() = runTest {
+        val mesa = mesa()
+        try {
+            seCaeElInternet(mesa)
+            coEvery { pagosLocales.forVenue(venue) } returns listOf(pagoLocal(PaymentSyncStatus.PENDING))
+            assertFalse(mesa.preparePagar())
+            assertEquals(MESA_COBRO_SIN_SINCRONIZAR, mesa.blockedNotice.value)
+            advanceUntilIdle()
+
+            conectada.value = true
+            coEvery { pagosLocales.forVenue(venue) } returns listOf(pagoLocal(PaymentSyncStatus.SYNCED))
+            coEvery { repository.getOrderDetail(venue, idCuenta) } returns Result.success(cuenta(100_000, 40_000))
+            cambiosEnCola.emit(setOf("pending_payments"))
+            advanceUntilIdle()
+            assertNull("nadie volvió a tocar Pagar", mesa.blockedNotice.value)
+            assertTrue(mesa.preparePagar())
+            assertEquals(60_000, session.current()?.totalCents)
+        } finally { mesa.viewModelScope.cancel() }
+    }
+
+    @Test fun `D14 sin internet un cobro rechazado se sigue mandando a revisar aunque otro espere a subir`() = runTest {
+        val mesa = mesa()
+        try {
+            seCaeElInternet(mesa)
+            coEvery { outbox.trabajoSinResolverDeLaOrden(any(), any()) } returns
+                TrabajoSinResolver(1, 1, setOf(SyncIntentTypes.PAY_CASH), 0, cobroRechazado = true)
+            coEvery { pagosLocales.forVenue(venue) } returns listOf(pagoLocal(PaymentSyncStatus.PENDING))
+            assertFalse(mesa.preparePagar())
+            assertEquals(MESA_COBRO_POR_REVISAR, mesa.blockedNotice.value)
         } finally { mesa.viewModelScope.cancel() }
     }
 
