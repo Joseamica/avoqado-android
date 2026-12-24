@@ -68,13 +68,13 @@ import com.avoqado.pos.designsystem.theme.Success
 /**
  * hz:8241b8ca:D2 y D4: por qué no se puede mandar el importe tecleado, o `null` si se puede (vacío también: es «sin precio» o «sin
  * costo»). Sin este aviso, «1,250» no se mandaba, el producto quedaba en $0 y decía «¡Producto creado!». Las comas no se quitan
- * solas: «12,50» se volvería 1250. PURA.
+ * solas: «12,50» se volvería 1250. [ejemplo] es un valor que tenga sentido en ese campo (un porcentaje no es 1250.50). PURA.
  */
-internal fun avisoDeImporte(campo: String, texto: String): String? {
+internal fun avisoDeImporte(campo: String, texto: String, ejemplo: String = "1250.50"): String? {
     if (texto.isBlank()) return null
     val importe = texto.toDoubleOrNull()?.takeIf { it.isFinite() }
     return when {
-        importe == null -> "El $campo no es válido: escríbelo sin comas, por ejemplo 1250.50"
+        importe == null -> "El $campo no es válido: escríbelo sin comas, por ejemplo $ejemplo"
         importe < 0 -> "El $campo no puede ser negativo."
         else -> null
     }
@@ -132,12 +132,20 @@ fun ProductDetailView(
 
     // MARK: - Save action
     fun onSave() {
+        // hz:8241b8ca:D7: «1.5» o «90 min» se mandaban como «sin duración» y borraban la que tenía; con 0 o negativa el SERVIDOR
+        // rechaza después toda cita del servicio. Vacío sigue siendo quitarla.
+        if (type == ProductType.APPOINTMENTS_SERVICE && durationMinutes.isNotBlank() && (durationMinutes.toIntOrNull() ?: 0) <= 0) {
+            saveError = "La duración no es válida: escribe los minutos en número entero, por ejemplo 90"
+            return
+        }
         val handle: (Boolean) -> Unit = { ok ->
             if (ok) onDismiss() else saveError = viewModel.errorMessage.value ?: "No se pudo guardar. Intenta de nuevo."
         }
         // Con «Precio variable» el campo está apagado, pero lo escrito se manda igual (y el SERVIDOR lo guarda como fijo): también se revisa.
-        val avisoDePrecio = avisoDeImporte("precio", price)
-            ?.let { if (priceType == PriceType.FIXED) it else "$it\nRegresa a «Precio fijo» para corregirlo." }
+        val fijo = priceType == PriceType.FIXED
+        // hz:00e03653:D1: al editar, sin precio no se mandaba nada: conservaba el viejo y decía «¡Producto actualizado!».
+        val avisoDePrecio = if (product != null && fijo && price.isBlank()) "Escribe el precio del producto."
+            else avisoDeImporte("precio", price)?.let { if (fijo) it else "$it\nRegresa a «Precio fijo» para corregirlo." }
         (avisoDePrecio ?: avisoDeImporte("costo", cost))?.let {
             saveError = it
             return
@@ -178,6 +186,7 @@ fun ProductDetailView(
                 unit = if (trackInventory) unit.name else null,
                 durationMinutes = durationMinutes.toIntOrNull(),
                 abiertaSinConexion = abiertaSinConexion,
+                abiertaCon = product,
                 onResult = handle,
             )
         }

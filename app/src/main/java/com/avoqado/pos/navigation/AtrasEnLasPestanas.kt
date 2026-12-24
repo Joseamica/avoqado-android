@@ -10,6 +10,8 @@ import androidx.navigation.compose.composable
 
 /** Ir a una pestaña: la que se deja guarda su estado y la que se abre recupera el suyo. */
 internal fun NavController.irAPestana(ruta: String) {
+    // Un alta a medio guardar se cancelaría al salir (hz:94a235df:D3). Todo cambio de pestaña pasa por aquí.
+    if (com.avoqado.pos.bloqueo.PantallaDelPos.guardandoAlta.value) return
     navigate(ruta) {
         popUpTo(graph.findStartDestination().id) { saveState = true }
         launchSingleTop = true

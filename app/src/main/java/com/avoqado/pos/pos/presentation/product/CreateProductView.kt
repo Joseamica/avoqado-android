@@ -43,6 +43,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -119,6 +120,11 @@ fun CreateProductView(
 
     // Guardando no sale: el alta llegaría sin pantalla que la agregue a la venta (hz:310453f8:D5).
     BackHandler { if (!isSaving) onDismiss() }
+    // Y tampoco por las pestañas ni las franjas de arriba (hz:94a235df:D3).
+    DisposableEffect(isSaving) {
+        com.avoqado.pos.bloqueo.PantallaDelPos.guardandoAlta.value = isSaving
+        onDispose { com.avoqado.pos.bloqueo.PantallaDelPos.guardandoAlta.value = false }
+    }
 
     // Fetch menu categories on appear
     LaunchedEffect(Unit) {
@@ -155,12 +161,13 @@ fun CreateProductView(
                         .size(36.dp)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.surfaceVariant)
-                        .clickable(onClick = onDismiss),
+                        .clickable(enabled = !isSaving, onClick = onDismiss),   // como «Atrás» (hz:310453f8:D11)
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         Icons.Filled.Close,
                         contentDescription = "Cerrar",
+                        tint = LocalContentColor.current.copy(alpha = if (isSaving) 0.3f else 1f),
                         modifier = Modifier.size(18.dp),
                     )
                 }

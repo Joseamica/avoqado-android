@@ -9,6 +9,15 @@
   ningún cambio, la venta se queda en pantalla como antes. Y si los permisos o el plan cambian solos a media venta (al volver a la app o la
   red), la pestaña aparece o desaparece y la venta sigue en pantalla: antes «Cobrar» se vaciaba sin aviso. La cuenta de una mesa que se está
   cobrando ya no se copia a «Carritos guardados». iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Pantalla de cocina: «Marcar todas listas» con una sola comanda (ANDROID y WINDOWS, hz:f9598584:D9).** La confirmación decía «Las 1 comandas…» y
+  «Marcar 1 listas»; ahora dice «La comanda de Cocina sale de la pantalla» y «Marcar 1 lista». Sólo cambia el texto. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
+- **La calificación del cliente ya se guarda al cobrar en efectivo (ANDROID y WINDOWS, hz:e37ffebf:D4).** Las estrellas de «¿Cómo fue tu
+  experiencia?» sólo llegaban al dueño con tarjeta. Ahora también en efectivo, con «Ya pagó de otra forma», con saldo de tarjeta de regalo y con
+  la máquina de efectivo; sin internet suben junto con la venta. En una mesa se le preguntan a quien paga cada vez que se toca «Pagar», también
+  si la cuenta ya trae un abono: antes, si el mesero salía sin cobrar o dividía la cuenta, se perdían. La propina ya elegida se recuerda, y
+  mientras se cobra en partes sin salir se pregunta una sola vez. Necesita el SERVIDOR nuevo; con el viejo cobra igual, sin guardarlas. iOS:
+  ficha en `docs/proyectos/ios-por-hacer.md`.
 - **La llegada de una cita se llama igual que en el panel (ANDROID y WINDOWS, hz:c9c10e68:D1).** El botón «Check-in» ahora dice «Marcar llegada»,
   el estado «En curso» dice «Llegó» y el aviso «¡Cliente registrado!» dice «Llegada registrada». El «Kiosco de check-in» de la pantalla del
   cliente se llama «Kiosco de llegadas» (en Ajustes se sigue encontrando con «check-in»). Sólo cambian textos. iOS: ficha en
@@ -53,6 +62,13 @@
   espera a que suba 1 venta» hasta una hora, y mientras tanto «Cambiar usuario» no dejaba entrar a nadie, tampoco al gerente que tenía que
   resolverlo. Ahora el cierre sólo espera a las ventas que suben solas. Si después se confirma que sí se cobró, esa venta queda registrada
   aparte de ese corte, como ya pasaba. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Dividir una venta «Por producto» ya no manda dos veces lo mismo a la cocina (ANDROID y WINDOWS, hz:fb02e3e1:D6).** La comanda sale completa
+  con el primer cobro; el siguiente la repetía con lo que quedaba. Una venta nueva con el mismo producto sí saca la suya. Si a lo que falta le
+  cambian la nota («sin nuez»), ese producto vuelve a salir con ella. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
+- **Al liberar un tiempo, «Reimprimir» ya no repite la hoja que sí salió (ANDROID y WINDOWS, hz:fb02e3e1:D5).** Si a otra estación le faltó la suya,
+  sólo se vuelve a mandar esa, y el aviso dice cuál falta. Si no tenía impresora y se la acaban de poner en el panel, sale ahí. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
 
 ### Changed
 - **Al cobrar una mesa, avisa si falta liberar un tiempo (ANDROID y WINDOWS, hz:fa553db3:D1).** Si algo sigue «En espera de liberar»,
