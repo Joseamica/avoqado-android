@@ -1,6 +1,7 @@
 package com.avoqado.pos.pos.presentation.checkout
 
 import android.content.Context
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -158,6 +159,9 @@ fun ShortcutsGridView(
             showPayLaterModal = true
         }
     }
+
+    // «Atrás» hace lo que la flecha: vuelve a los atajos (hz:94a235df:D9). Lo que se abra encima se registra después y gana.
+    BackHandler(enabled = currentScreen != ShortcutsScreen.MAIN) { currentScreen = ShortcutsScreen.MAIN }
 
     when (currentScreen) {
         ShortcutsScreen.MAIN -> {

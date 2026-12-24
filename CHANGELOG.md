@@ -240,6 +240,8 @@
 - **El recibo que se manda a la terminal lleva el nombre de cada descuento (hz:eee2741e:D3).** La terminal imprime «Martes 2x1» en
   vez de «Descuento» si ya trae la versión que lo entiende; una vieja lo ignora. Las piezas de un paquete van en la nota de su
   renglón, no como renglones de «$0.00». El papel nunca dice la razón interna de un descuento viejo. iOS: en la misma ficha.
+- **«Atrás» dentro de un atajo de Cobrar regresa a los atajos (ANDROID, hz:94a235df:D9).** En Descuentos, Cupones, Cancelar productos, Cortesía,
+  Carritos guardados y Crear producto, el botón o gesto «Atrás» hace lo mismo que su flecha. Antes minimizaba el POS. iOS y WINDOWS: no aplica.
 - **«Atrás» cierra «Buscar» y «Crear producto» (ANDROID, tarjeta hz:310453f8:D5).** Con «Buscar» abierto en Cobrar o en una mesa, el botón
   o gesto «Atrás» lo cierra y lo deja vacío, igual que su «←». Antes minimizaba el POS y, en una mesa, pedía salir de ella. En «Crear
   producto» cierra la pantalla, igual que su ✕; mientras guarda no hace nada. Sin nada abierto, «Atrás» no cambia. iOS y WINDOWS: no aplica.
