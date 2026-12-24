@@ -244,6 +244,7 @@ fun OnlineOrdersScreen(
                             onCobrar = viewModel::cobrar,
                             onReimprimir = viewModel::reimprimir,
                             onCargarMas = viewModel::cargarMas,
+                            ahoraDelServidor = ahora.plusMillis(desfaseDelServidorMs),
                             claveAntes = when {
                                 seccionFolios != null -> CLAVE_BUSCADOR_FOLIOS
                                 mostrarFolios -> CLAVE_ERROR_FOLIOS // también la del «Leyendo folios…»
@@ -563,6 +564,8 @@ internal fun ListaDeBandeja(
     claveTrasPorAceptar: String? = null,
     /** Rappi 2b: las filas de «Rappi · por cobrar», justo después de «Por aceptar» (lo único que suena y vence va primero). */
     trasPorAceptar: (LazyListScope.() -> Unit)? = null,
+    /** hz:be9ff982:D1: la hora del SERVIDOR, para decir el día de uno que no se pidió hoy. */
+    ahoraDelServidor: Instant = Instant.now(),
     /** Tienda híbrida: la clave de la primera fila de [foliosAntes] (buscador o error) y sus filas, ANTES de «Por aceptar». */
     claveAntes: String? = null,
     foliosAntes: (LazyListScope.() -> Unit)? = null,
@@ -614,6 +617,7 @@ internal fun ListaDeBandeja(
                     onEntregado = { onEntregado(pedido.orderId) },
                     onCobrar = { onCobrar(pedido) },
                     onReimprimir = { onReimprimir(pedido.orderId) },
+                    ahoraDelServidor = ahoraDelServidor,
                 )
             }
             if (pie != null) item(key = "pie-$titulo") { pie() }

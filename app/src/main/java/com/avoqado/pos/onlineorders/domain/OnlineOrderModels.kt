@@ -374,7 +374,7 @@ sealed interface AccionResultado {
     /** `409 ONLINE_ORDER_CONFIRMING_PAYMENT`: el banco aún confirma el pago; no es error rojo. */
     data class ConfirmandoPago(val mensaje: String) : AccionResultado
     data class Error(val mensaje: String) : AccionResultado {
-        /** hz:a5bfc2b4:D1: falló sin decir si se aplicó (408, 429, 5xx). Va en el cuerpo: no cuenta para `equals`. */
+        /** hz:a5bfc2b4:D1: falló sin decir si se aplicó (408, 429, 5xx, o un 403: habla del permiso). Va en el cuerpo: no cuenta para `equals`. */
         var sinSaber: Boolean = false
             internal set
     }
@@ -382,9 +382,12 @@ sealed interface AccionResultado {
     data class PinNoSirve(val texto: String) : AccionResultado
 }
 
-/** hz:a5bfc2b4:D1: el SERVIDOR contestó que no se hizo. Sin respuesta, o con una que no lo dice, pudo haberse hecho. PURA. */
+/**
+ * hz:a5bfc2b4:D1: el SERVIDOR contestó que no se hizo. Sin respuesta, o con una que no lo dice, pudo haberse hecho; también con un «no» a la persona
+ * (403 o un PIN que no sirve, hz:be9ff982:D1): el toque de antes, sin respuesta, pudo entrar. PURA.
+ */
 fun dijoQueNo(resultado: AccionResultado): Boolean = when (resultado) {
-    AccionResultado.Hecho, AccionResultado.SinConexion -> false
+    AccionResultado.Hecho, AccionResultado.SinConexion, is AccionResultado.PinNoSirve -> false
     is AccionResultado.Error -> !resultado.sinSaber
     else -> true
 }

@@ -20,6 +20,7 @@ import com.avoqado.pos.onlineorders.data.OnlineOrdersRepository
 import com.avoqado.pos.onlineorders.domain.AccionResultado
 import com.avoqado.pos.onlineorders.domain.ConteosPorPagar
 import com.avoqado.pos.onlineorders.domain.CursoresPorPagar
+import com.avoqado.pos.onlineorders.domain.DesenlaceDeGuardado
 import com.avoqado.pos.onlineorders.domain.GuardadoParaCaja
 import com.avoqado.pos.onlineorders.domain.Inbox
 import com.avoqado.pos.onlineorders.domain.ListaPorPagar
@@ -92,15 +93,16 @@ class SalidaPantallaTest {
             porPagar, porEntregar, CursoresPorPagar(null, null), alLlegar = alLlegar,
         )
 
-    private fun elServidorDice(hora: Instant) = coEvery { repo.inbox(any(), any(), any()) } returns Result.success(
-        Inbox(hora, 0, 0, 0, emptyList(), storeOff = false, truncated = false, nextCursor = null),
+    private fun elServidorDice(hora: Instant, bandeja: List<OnlineOrder> = emptyList()) = coEvery { repo.inbox(any(), any(), any()) } returns Result.success(
+        Inbox(hora, 0, 0, bandeja.size, bandeja, storeOff = false, truncated = false, nextCursor = null),
     )
 
     private fun ver(
         porPagar: List<OnlineOrder> = emptyList(), porEntregar: List<OnlineOrder> = emptyList(), alLlegar: List<GuardadoParaCaja> = emptyList(),
         efectivoSinSubir: Map<String, Long> = emptyMap(), servidor: Instant = Instant.parse("2026-12-05T18:00:00Z"),
+        bandeja: List<OnlineOrder> = emptyList(),
     ) {
-        elServidorDice(servidor)
+        elServidorDice(servidor, bandeja)
         val guardada = lista(porPagar, porEntregar, alLlegar)
         leida = Result.success(guardada)
         vm = OnlineOrdersViewModel(
@@ -146,6 +148,26 @@ class SalidaPantallaTest {
         rule.onNodeWithText("Vale hasta las 14:00").assertExists()
         rule.onNodeWithText("Los pidieron antes de que abrieras caja. No van a cocina hasta que la clienta llegue y los cobres.").assertExists()
         rule.onNodeWithText("Los pidieron para cuando termine su clase", substring = true).assertDoesNotExist()
+    }
+
+    /** hz:be9ff982:D1: el SERVIDOR trae en «Hoy» uno que se cerró hoy aunque se haya pedido días antes. */
+    @Test
+    fun `P1 el que no se pidio hoy dice su dia en las tres tarjetas, y el de hoy queda igual`() {
+        val otroDia = Instant.parse("2026-12-03T04:40:00Z")
+        fun cerrado(id: String) = folio(id, null, pagado = true).copy(status = OnlineOrderStatus.COMPLETED, requiresAcceptance = true)
+        ver(
+            porEntregar = listOf(folio("e1", null, pagado = true), folio("e2", null, pagado = true).copy(createdAt = otroDia)),
+            alLlegar = listOf(
+                guardado(null).copy(
+                    guardadoId = null, orderId = "g2", pagado = true, desenlace = DesenlaceDeGuardado.VENCIDO, valeHasta = Instant.parse("2026-12-03T20:00:00Z"),
+                ),
+            ),
+            bandeja = listOf(cerrado("h1"), cerrado("h2").copy(createdAt = otroDia)),
+        )
+
+        rule.onAllNodesWithText("11:00").assertCountEquals(2)
+        rule.onAllNodesWithText("2 dic, 22:40").assertCountEquals(2)
+        rule.onNodeWithText("Vale hasta el 3 dic a las 14:00").assertExists()
     }
 
     /** El efectivo cobrado en esta caja que todavía no sube pasa el folio a «Por entregar»: con su salida a la vista nadie lo prepara antes. */

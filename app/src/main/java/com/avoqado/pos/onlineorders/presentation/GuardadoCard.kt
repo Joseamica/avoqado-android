@@ -56,7 +56,7 @@ fun GuardadoCard(
     modifier: Modifier = Modifier,
     /** Codex r2: el «Ya llegó» de OTRO guardado va en camino: éste espera (en gris, sin «Abriendo…»). */
     otroEnCurso: Boolean = false,
-    /** hz:a5bfc2b4:D1: la hora del SERVIDOR, para «hoy» y «mañana» de su salida. */
+    /** hz:a5bfc2b4:D1: la hora del SERVIDOR, para «hoy» y «mañana» de su salida y de hasta cuándo vale. */
     ahoraDelServidor: Instant = Instant.now(),
 ) {
     val espacio = AvoqadoTheme.spacing
@@ -104,11 +104,11 @@ fun GuardadoCard(
                 }
             }
             Text(formatoPesos(guardado.totalCents), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            // hz:a5bfc2b4:D1: uno de salida dice para cuándo es; «Vale hasta las…» de otro día confunde.
+            // hz:a5bfc2b4:D1: uno de salida dice para cuándo es, no hasta cuándo vale.
             // hz:be9ff982:D1: uno que venció sin que el banco confirme sólo dice eso.
             val vencioSinConfirmar = guardado.orderId != null && !guardado.pagado && guardado.desenlace == DesenlaceDeGuardado.VENCIDO
             val paraCuando = guardado.salida?.let { lineaDeSalida(it, ahoraDelServidor) }
-                ?: guardado.valeHasta?.let { TextosPedidosEnLinea.valeHastaLas(horaDelNegocio(it)) }
+                ?: guardado.valeHasta?.let { lineaDeVigencia(it, ahoraDelServidor) }
             paraCuando?.takeUnless { vencioSinConfirmar }?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             // Sólo con el cargo ya cobrado: mientras el banco confirma no hay nada que el dueño pueda devolver.
             if (guardado.pagado && guardado.desenlace == DesenlaceDeGuardado.VENCIDO) {

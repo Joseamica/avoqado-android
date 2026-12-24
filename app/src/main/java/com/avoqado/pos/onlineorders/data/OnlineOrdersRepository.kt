@@ -435,7 +435,7 @@ class OnlineOrdersRepository @Inject constructor(
                 // D661 · R2-2 (Ruling 36) y Ruling 71 (`ORDER_CLOSED_NOT_DELIVERED`): devuelto, devolviéndose o «No lo recogió»: nunca es
                 // «hecho» aunque diga COMPLETED (no se entrega). Se dice lo del SERVIDOR, la tarjeta se queda y la pantalla relee.
                 e.rechazo.marcado -> AccionResultado.Error(e.rechazo.mensaje)
-                estado == null -> AccionResultado.Error(e.rechazo.mensaje).apply { sinSaber = e.rechazo.desconocido() }
+                estado == null -> AccionResultado.Error(e.rechazo.mensaje).apply { sinSaber = e.rechazo.desconocido() || e.rechazo.status == 403 }
                 estado == quiso -> AccionResultado.Hecho
                 else -> AccionResultado.YaNoDisponible(estado)
             }

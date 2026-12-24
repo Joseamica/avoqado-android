@@ -2340,6 +2340,7 @@ class OnlineOrdersViewModelTest {
             AccionResultado.YaNoDisponible(OnlineOrderStatus.CANCELLED_BY_STAFF) to true,
             AccionResultado.SinConexion to false,
             AccionResultado.Error("Internal").apply { sinSaber = true } to false,
+            AccionResultado.PinNoSirve("Ese PIN ya no autoriza esta acción") to false,
             AccionResultado.Hecho to false,
         )) {
             orden.clear()

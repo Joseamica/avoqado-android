@@ -289,7 +289,7 @@ object TextosPedidosEnLinea {
     const val COMANDA_RETENIDA =
         "Su comanda no se imprime aquí. Si espera su hora, sale sola; si espera a que la clienta llegue, se prepara al tocar «Ya llegó» en «Pedidos en línea»."
     const val YA_LLEGO = "Ya llegó"
-    fun valeHastaLas(hora: String) = "Vale hasta las $hora"
+    fun valeHasta(cuando: String) = "Vale hasta $cuando"
     const val NECESITA_CONEXION = "Necesita conexión"
     const val VENCIO = "Venció"
     const val CANCELADO = "Cancelado"

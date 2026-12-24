@@ -112,7 +112,7 @@ fun FolioPorPagarCard(
                     },
                     style = MaterialTheme.typography.titleMedium,
                 )
-                Text(horaDelPedido(pedido), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(horaDelPedido(pedido, ahoraDelServidor), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (porEntregar) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(espacio.sm)) {

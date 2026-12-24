@@ -100,9 +100,10 @@ fun formatoPesos(centavos: Long): String = formatMoney(BigDecimal.valueOf(centav
 
 private val FORMATO_HORA = DateTimeFormatter.ofPattern("HH:mm")
 
-/** La hora en la zona del NEGOCIO, no la del reloj del aparato. */
-fun horaDelPedido(pedido: OnlineOrder): String = horaDelNegocio(pedido.createdAt)
+/** Cuándo se pidió, con su día si no fue hoy (hz:be9ff982:D1). [ahora]: la hora del SERVIDOR. */
+fun horaDelPedido(pedido: OnlineOrder, ahora: java.time.Instant): String = horaConDia(pedido.createdAt, ahora)
 
+/** La hora en la zona del NEGOCIO, no la del reloj del aparato. */
 fun horaDelNegocio(instante: java.time.Instant): String = VenueTimeZone.at(instante).format(FORMATO_HORA)
 
 /** Rappi 2b: «Venta $175 · Propina $20 · Rappi $10»; la propina y la parte de la plataforma salen sólo si no son 0. PURA. */

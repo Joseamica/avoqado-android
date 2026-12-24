@@ -1013,14 +1013,16 @@ class OnlineOrdersRepositoryTest {
     fun `P1 Preparar ya distingue un no del SERVIDOR de no saber si se hizo`() = runTest {
         fun codigo(c: Int) = MockResponse().setResponseCode(c).setBody("{}")
         val dicenQueNo = listOf(
-            conflicto("READY"), conflicto("CANCELLED_BY_STAFF"), codigo(400), codigo(403), codigo(404),
+            conflicto("READY"), conflicto("CANCELLED_BY_STAFF"), codigo(400), codigo(404),
             ok("{\"status\":\"COMPLETED\",\"refundedAt\":\"2026-12-24T14:00:00.000Z\"}"),
         )
         for ((i, r) in dicenQueNo.withIndex()) { server.enqueue(r); assertTrue("no #$i", dijoQueNo(repo.prepararYa("o1"))) }
-        val noSeSabe = listOf(500, 408, 429, 502, 503, 504).map(::codigo) +
+        // hz:be9ff982:D1: un 403 habla del permiso, no del pedido: el toque de antes, sin respuesta, pudo entrar.
+        val noSeSabe = listOf(500, 408, 429, 502, 503, 504, 403).map(::codigo) +
             MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST) + ok() + conflicto("ACCEPTED")
         for ((i, r) in noSeSabe.withIndex()) { server.enqueue(r); assertFalse("no se sabe #$i", dijoQueNo(repo.prepararYa("o1"))) }
-        assertTrue(dijoQueNo(AccionResultado.PinNoSirve("x")) && dijoQueNo(AccionResultado.ConfirmandoPago("x")))
+        assertFalse("el PIN tampoco", dijoQueNo(AccionResultado.PinNoSirve("x")))
+        assertTrue(dijoQueNo(AccionResultado.ConfirmandoPago("x")))
     }
 
     @Test

@@ -4,7 +4,9 @@ import com.avoqado.pos.core.util.VenueTimeZone
 import com.avoqado.pos.onlineorders.domain.SalidaDeClase
 import com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea
 import com.avoqado.pos.onlineorders.presentation.cuandoSale
+import com.avoqado.pos.onlineorders.presentation.horaConDia
 import com.avoqado.pos.onlineorders.presentation.lineaDeSalida
+import com.avoqado.pos.onlineorders.presentation.lineaDeVigencia
 import com.avoqado.pos.onlineorders.presentation.preguntaDePrepararYa
 import com.avoqado.pos.onlineorders.presentation.yaEsSuHoraSinRed
 import java.time.Instant
@@ -58,6 +60,23 @@ class SalidaTest {
         // El mismo instante en un negocio de Tijuana (UTC-8) es el 24 a las 23:30.
         VenueTimeZone.set("America/Tijuana")
         assertEquals("Para la salida de hoy, 23:30 · Yoga", linea("2026-12-25T07:30:00Z", ahora = "2026-12-24T20:00:00Z"))
+    }
+
+    @Test
+    fun `P1 la hora de un pedido lleva su dia solo si no fue hoy en el negocio`() {
+        // Se pidió el 21 de diciembre a las 22:40 del negocio: en UTC y en el aparato ya era 22.
+        fun hora(ahora: String) = horaConDia(Instant.parse("2026-12-22T04:40:00Z"), Instant.parse(ahora))
+        assertEquals("23:59 del 21", "22:40", hora("2026-12-22T05:59:00Z"))
+        assertEquals("00:00 del 22", "21 dic, 22:40", hora("2026-12-22T06:00:00Z"))
+        assertEquals("21 dic, 22:40", hora("2026-12-24T14:10:00Z"))
+    }
+
+    @Test
+    fun `P1 hasta cuando vale lleva su dia solo si no es hoy`() {
+        fun vale(ahora: String) = lineaDeVigencia(Instant.parse("2026-12-21T20:00:00Z"), Instant.parse(ahora))
+        assertEquals("Vale hasta las 14:00", vale("2026-12-21T15:00:00Z"))
+        assertEquals("Vale hasta mañana a las 14:00", vale("2026-12-21T04:00:00Z"))
+        assertEquals("Vale hasta el 21 dic a las 14:00", vale("2026-12-24T14:10:00Z"))
     }
 
     @Test
