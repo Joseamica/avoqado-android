@@ -430,6 +430,7 @@ fun TableOrderScreen(
     // igual en claro y oscuro, y —esto importa para no volver a discutirlo— sí
     // aparece en el árbol de accesibilidad, así que se puede verificar que salió.
     val isReprinting by viewModel.isReprinting.collectAsState()
+    val deshaciendo by viewModel.deshaciendo.collectAsState()
     val actionIsError by viewModel.actionIsError.collectAsState()
     val mensajeSinRed by viewModel.mensajeSinRed.collectAsState()
     val actionHint by viewModel.actionHint.collectAsState()
@@ -718,7 +719,8 @@ fun TableOrderScreen(
                                 canSeparar = separarEnGris == null,
                                 cuentaSinLeer = cuentaSinLeer,
                                 separarBlockedReason = separarEnGris.orEmpty(),
-                                onDeshacer = if (viewModel.separadaDe == null) null else { { viewModel.deshacerSeparacion() } },
+                                onDeshacer = if (viewModel.separadaDe == null && !deshaciendo) null else { { viewModel.deshacerSeparacion() } },
+                                deshaciendo = deshaciendo,
                                 motivoParaNoDeshacer = viewModel.motivoParaNoDeshacer,
                                 motivoParaNoCancelar = viewModel.motivoParaNoCancelar,
                                 isOffline = !isConnected,
@@ -909,7 +911,8 @@ fun TableOrderScreen(
                                 canSeparar = separarEnGris == null,
                                 cuentaSinLeer = cuentaSinLeer,
                                 separarBlockedReason = separarEnGris.orEmpty(),
-                                onDeshacer = if (viewModel.separadaDe == null) null else { { viewModel.deshacerSeparacion() } },
+                                onDeshacer = if (viewModel.separadaDe == null && !deshaciendo) null else { { viewModel.deshacerSeparacion() } },
+                                deshaciendo = deshaciendo,
                                 motivoParaNoDeshacer = viewModel.motivoParaNoDeshacer,
                                 motivoParaNoCancelar = viewModel.motivoParaNoCancelar,
                                 isOffline = !isConnected,
@@ -2781,6 +2784,8 @@ internal fun TableActionsPanel(
     separarBlockedReason: String = "Primero envía a cocina lo que quieras separar.",
     /** hz:14c40593:D4: sólo en una cuenta que se separó de otra; null = no hay nada que deshacer. */
     onDeshacer: (() -> Unit)? = null,
+    /** Deshaciendo AHORA, como [isReprinting]: sigue a la vista aunque la pantalla ya haya pasado a la original. */
+    deshaciendo: Boolean = false,
     motivoParaNoDeshacer: String? = null,
     motivoParaNoCancelar: String? = null,
     /** No se pudo leer la cuenta: «primero envía…» invitaría a recapturar lo que ya tiene (D3, 11-nov). */
@@ -2940,9 +2945,9 @@ internal fun TableActionsPanel(
                     modifier = Modifier.weight(1f),
                 )
                 if (onDeshacer == null) Spacer(modifier = Modifier.weight(1f)) else ActionPill(
-                    label = "Deshacer separación",
-                    enabled = motivoParaNoDeshacer == null,
-                    blockedReason = motivoParaNoDeshacer,
+                    label = if (deshaciendo) "Deshaciendo…" else "Deshacer separación",
+                    enabled = motivoParaNoDeshacer == null && !deshaciendo,
+                    blockedReason = motivoParaNoDeshacer.takeUnless { deshaciendo },
                     onBlocked = onBlocked,
                     onClick = onDeshacer,
                     modifier = Modifier.weight(1f),

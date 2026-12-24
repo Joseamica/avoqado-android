@@ -189,6 +189,21 @@ class SplitCheckDialogTest {
         assertEquals("cancelar", tocados.last())
     }
 
+    @Test fun `mientras deshace, el botón lo dice y no acepta otro toque`() {
+        var deshaciendo by mutableStateOf(false)
+        compose.setContent {
+            AvoqadoTheme { TableActionsPanel(hasPending = false, hasSent = true, onDeshacer = { tocados += "deshacer" }, deshaciendo = deshaciendo,
+                onBlocked = { tocados += it }, onClearPending = {}, onAnular = {}, onPrintPreBill = {}, onReprintComandas = {}, onCustomAmount = {}) }
+        }
+        tocar("Deshacer separación")
+        assertEquals(listOf("deshacer"), tocados)
+        deshaciendo = true
+        compose.waitForIdle()
+        noSeLee("Deshacer separación")
+        compose.onNodeWithText("Deshaciendo…").assertIsNotEnabled().performClick()
+        assertEquals(listOf("deshacer"), tocados)
+    }
+
     // MARK: - «Dividir cuenta», dentro del cobro (H46)
 
     private fun dividirEnElCobro(motivo: String? = null, alSeparar: (() -> Unit)?) = compose.setContent {

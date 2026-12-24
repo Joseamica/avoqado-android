@@ -3,6 +3,9 @@
 ## [Unreleased]
 
 ### Fixed
+- **«Deshacer separación» dice «Deshaciendo…» mientras trabaja (ANDROID y WINDOWS, hz:14c40593:D4).** Con la red lenta pasaban unos 8 segundos
+  sin nada en pantalla. Ahora el botón cambia de texto y no acepta otro toque hasta que termina. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
 - **Sin internet, cobrar lo que queda de una cuenta separada ya termina en «Pago exitoso» (ANDROID y WINDOWS, hz:14c40593:D4).** La original se
   quedaba en «Cobro guardado sin conexión» con un círculo, sin ticket y con su importe en el plano, hasta que volvía la red. Ahora termina
   como la cuenta nueva: dice el cambio, imprime el ticket de lo que quedó y suelta la mesa si nadie más debe. Es un solo pago, como antes.

@@ -365,6 +365,31 @@ class DeshacerSeparacionTest : ConTabletaDePrueba() {
         assertEquals(completa, total(pantalla))
     }
 
+    // Con 3 s por respuesta pasaban ~8 s sin nada en pantalla (visto en la tableta).
+    @Test fun `mientras el SERVIDOR contesta dice que está deshaciendo, también ya en la original`() = runTest {
+        for (acepta in listOf(false, true)) {
+            val pantalla = leidaDelServidor()
+            assertFalse(pantalla.deshaciendo.value)
+            val respuesta = CompletableDeferred<Unit>()
+            var pedida = false
+            coEvery { tablet.api.mergeOrders(SUCURSAL, "o1", any()) } coAnswers {
+                pedida = true
+                respuesta.await()
+                if (!acepta) throw rechazo("SEPARACION_COBRADA", yaSeCobroLaOtra)
+                tablet.cuentas["o1"] = mesa4(version = 6)
+                tablet.plano = planoConMesa4()
+                SimpleSuccessResponse(true)
+            }
+            val toque = pantalla.deshacerSeparacion()
+            esperarHasta("pedirlo") { pedida }
+            assertEquals("o1", tablet.sesion.current()?.orderId)
+            assertTrue("ya en la original", pantalla.deshaciendo.value)
+            respuesta.complete(Unit)
+            esperarHasta("deshacer") { toque.isCompleted && !pantalla.isLoadingCheck.value }
+            assertFalse("terminó, acepta: $acepta", pantalla.deshaciendo.value)
+        }
+    }
+
     @Test fun `con un tiempo liberado detrás también se puede`() = runTest {
         val pantalla = mesa4EnPantalla()
         val k = pozoleAparte(pantalla)
@@ -521,8 +546,8 @@ class DeshacerSeparacionTest : ConTabletaDePrueba() {
 
     @Test fun `la pantalla ofrece Deshacer sólo en la que se separó y ya no pega la pista de reversar`() {
         val fuente = File("src/main/java/com/avoqado/pos/tables/presentation/TableOrderScreen.kt").readText()
-        assertEquals("en las dos formas del panel", 2, fuente.split("onDeshacer = if (viewModel.separadaDe == null) null else { { viewModel.deshacerSeparacion() } }").size - 1)
-        assertTrue(fuente.contains("label = \"Deshacer separación\""))
+        assertEquals("en las dos formas del panel", 2, fuente.split("onDeshacer = if (viewModel.separadaDe == null && !deshaciendo) null else { { viewModel.deshacerSeparacion() } }").size - 1)
+        assertTrue(fuente.contains("else \"Deshacer separación\""))
         assertTrue(fuente.contains("title = \"No se puede deshacer\""))
         assertFalse(fuente.contains("reversa su pago"))
     }

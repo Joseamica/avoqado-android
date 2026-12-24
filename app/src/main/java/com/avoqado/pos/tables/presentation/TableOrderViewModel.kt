@@ -3307,6 +3307,7 @@ class TableOrderViewModel @Inject constructor(
     fun deshacerSeparacion(): Job = viewModelScope.launch {
         if (separando) return@launch // dos toques son un deshacer
         separando = true
+        _deshaciendo.value = true
         try {
             val vId = venueId ?: return@launch
             val s = tableSession.current() ?: return@launch
@@ -3318,8 +3319,12 @@ class TableOrderViewModel @Inject constructor(
                 ?: CUENTA_SE_ACTUALIZA.takeIf { algoEmpezado }
             if (motivo != null || original == null) return@launch showBlockedReason(motivo ?: YA_NO_ESTA_EN_LA_MESA)
             juntarConLaOriginal(vId, s, original, deshacer = true)
-        } finally { separando = false }
+        } finally { separando = false; _deshaciendo.value = false }
     }
+
+    /** Deshaciendo AHORA, como [isReprinting]: con la red lenta pasan segundos y la pantalla no decía nada (visto en la tableta). */
+    private val _deshaciendo = MutableStateFlow(false)
+    val deshaciendo: StateFlow<Boolean> = _deshaciendo.asStateFlow()
 
     /** Hay algo a medias en la cuenta a la vista: cambiar de cuenta lo borraría o lo dejaría atrás. */
     private val algoEmpezado: Boolean get() =
