@@ -7,6 +7,7 @@ import com.avoqado.pos.pos.data.model.Promotion
 import com.avoqado.pos.pos.data.model.PromotionOption
 import com.avoqado.pos.pos.data.model.SelectedModifier
 import com.avoqado.pos.pos.domain.faltaElegir
+import com.avoqado.pos.pos.domain.gruposConOpciones
 
 /*
  * Reglas puras de los extras (modificadores) de cada pieza de un combo. Sin Compose: las usa la hoja del combo.
@@ -17,14 +18,12 @@ import com.avoqado.pos.pos.domain.faltaElegir
 
 /**
  * Grupos de extras que pide esta pieza, o null si se vende como hoy: sin capacidad del SERVIDOR, cantidad distinta de 1
- * o un producto que la tableta no tiene. Cuentan los grupos que traen extras que elegir y los obligatorios aunque no
- * traigan ninguno (todas sus opciones archivadas): ese grupo bloquea el combo igual que bloquea al platillo suelto.
- * Sólo se omiten los opcionales vacíos.
+ * o un producto que la tableta no tiene. Un grupo sin opciones (todas archivadas) no se pide, igual que en el platillo suelto.
  */
 fun gruposDeLaPieza(opcion: PromotionOption, productos: List<Product>, capacidad: Boolean): List<ProductModifierGroup>? {
     if (!capacidad || opcion.quantity != 1) return null
     val producto = productos.firstOrNull { it.id == opcion.productId } ?: return null
-    return producto.sortedModifierGroups.filter { it.modifiers.isNotEmpty() || it.required }
+    return producto.gruposConOpciones
 }
 
 /** Cuántos extras caben en el grupo: el máximo si deja elegir varios, uno si no. null = sin tope. */

@@ -90,6 +90,7 @@ import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.pos.data.model.Discount
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.SelectedModifier
+import com.avoqado.pos.pos.domain.gruposConOpciones
 import com.avoqado.pos.pos.domain.restarExtra
 import com.avoqado.pos.pos.domain.sumarExtra
 import com.avoqado.pos.pos.domain.MENSAJE_SUBIR_PRECIO
@@ -224,9 +225,6 @@ private enum class DetailSubView {
 }
 
 // MARK: - Main content (shared between side panel and bottom sheet)
-
-/** Un grupo sin opciones (todas archivadas) no se puede contestar: ni se enseña ni frena la venta, igual que cuando es el único. */
-private val Product.gruposConOpciones get() = sortedModifierGroups.filter { it.modifiers.isNotEmpty() }
 
 // Todo lo elegido aquí es DE ESTE producto: si la pistola trae otro con la ficha abierta, la ficha empieza de cero. Sin la
 // llave, el té heredaba la cantidad y los extras del café (con sus ids y su precio) y así llegaban al carrito (pizarrón D3, 17-nov).
