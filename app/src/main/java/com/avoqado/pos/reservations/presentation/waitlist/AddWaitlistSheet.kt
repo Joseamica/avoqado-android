@@ -37,7 +37,9 @@ import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -55,6 +57,10 @@ import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.components.SearchPillField
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.customers.data.model.Customer
+import com.avoqado.pos.customers.presentation.CustomersViewModel
+import com.avoqado.pos.customers.presentation.EstadoDeLaBusqueda
+import com.avoqado.pos.customers.presentation.sePuedeElegir
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.avoqado.pos.reservations.data.model.AddToWaitlistRequest
 import java.time.LocalDate
 import java.time.LocalTime
@@ -67,6 +73,7 @@ import java.util.Locale
 @Composable
 fun AddWaitlistSheet(
     customers: List<Customer>,
+    buscador: CustomersViewModel,
     zone: ZoneId,
     agregando: Boolean,
     onDismiss: () -> Unit,
@@ -85,6 +92,8 @@ fun AddWaitlistSheet(
     var query by remember { mutableStateOf("") }
     var showDatePicker by remember { mutableStateOf(false) }
     var showTimePicker by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) { buscador.buscarEnSelector("") }
 
     // El teléfono del invitado es opcional, pero si se escribe tiene que estar completo (hz:nube0000:na519219).
     val telefonoBien = phone.isEmpty() || telefonoCompleto(phone, country.dialCode)
@@ -179,50 +188,60 @@ fun AddWaitlistSheet(
             } else {
                 SearchPillField(
                     query = query,
-                    onQueryChange = { query = it },
+                    onQueryChange = {
+                        // Quien busca a otra persona ya no quiere a la de antes: esta hoja no dice a quién tiene elegida (hz:99e19f75:D12, r2 #2).
+                        customerId = null
+                        customerName = null
+                        query = it
+                        buscador.buscarEnSelector(it)
+                    },
                     placeholder = "Buscar cliente",
                     enabled = !agregando,
                 )
-                val filtered = customers.filter {
-                    query.isBlank() ||
-                        it.fullName.contains(query, ignoreCase = true) ||
-                        (it.phone?.contains(query) == true)
-                }.take(20)
+                EstadoDeLaBusqueda(buscador, query)
+                // hz:99e19f75:D12: lo escrito lo busca el SERVIDOR en todo el negocio; `customers` son sólo los 50 más nuevos.
+                val encontrados by buscador.customers.collectAsStateWithLifecycle()
+                val filtered = if (query.isBlank()) customers.take(20) else encontrados
+                val sePuedeElegir = sePuedeElegir(buscador, filtered)
                 Column(
                     modifier = Modifier
                         .heightIn(max = 180.dp)
                         .verticalScroll(rememberScrollState()),
                 ) {
                     filtered.forEach { c ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable(enabled = !agregando) {
-                                    customerId = c.id
-                                    customerName = c.fullName
-                                }
-                                .padding(AvoqadoTheme.spacing.sm),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = c.fullName,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                )
-                                c.displayContact?.let {
+                        // `key`: si la lista se acomoda con el dedo ya puesto, el renglón sigue siendo de la misma persona.
+                        key(c.id) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(enabled = !agregando) {
+                                        if (!sePuedeElegir) return@clickable
+                                        customerId = c.id
+                                        customerName = c.fullName
+                                    }
+                                    .padding(AvoqadoTheme.spacing.sm),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = it,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        text = c.fullName,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                    )
+                                    c.displayContact?.let {
+                                        Text(
+                                            text = it,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                                if (customerId == c.id) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Check,
+                                        contentDescription = "Seleccionado",
+                                        tint = MaterialTheme.colorScheme.primary,
                                     )
                                 }
-                            }
-                            if (customerId == c.id) {
-                                Icon(
-                                    imageVector = Icons.Filled.Check,
-                                    contentDescription = "Seleccionado",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
                             }
                         }
                     }

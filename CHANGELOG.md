@@ -5,6 +5,12 @@
 ### Fixed
 - **En Gratis y Pro, «Inventario › Traslados» ya sólo enseña el aviso del plan (ANDROID y WINDOWS, hz:1e91f553:D5).** Encima se abría «No se
   pudo completar» con un texto en inglés. Sin el plan, la pantalla ya no pide la lista al SERVIDOR; con el plan sigue igual.
+- **Reembolso por importe: «1,500» ya son mil quinientos pesos (ANDROID y WINDOWS, hz:bbceb700:D14).** Con la coma de miles se leía $1.50: el botón lo
+  decía, pero quien tocaba sin leerlo devolvía de menos. «12,50» sigue siendo $12.50. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Ventas: el producto que la app de reparto retiró y el que se regaló ya se distinguen (ANDROID y WINDOWS, hz:14c40593:D19, D21).** Lo retirado de
+  un pedido de app sale tachado con «Retirado por la app», también en el ticket reimpreso. Lo regalado en Mostrador, en la terminal o dentro de un
+  combo dice «Cortesía», como lo de Mesas; una venta en $0 por puntos o por un descuento del 100 % ya no lo dice. Los importes no cambian. Necesita
+  el SERVIDOR nuevo; con uno viejo se ve como antes. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Ventas: el detalle de una venta enseña su descuento y su cargo por servicio (ANDROID y WINDOWS, hz:14c40593:D15).** Decía «Subtotal» y
   «Total» con lo cobrado, y los productos no sumaban. Ahora salen «Subtotal», cada descuento con su nombre, «Cargo por servicio», «IVA agregado» y
   «Propina», como en el ticket. Una parte de una cuenta, una devolución o un desglose que no sume el «Total» se ven como antes. iOS: ficha en
@@ -237,6 +243,12 @@
   queda y se cobra. En Artículos, «Eliminar» una categoría que todavía tiene productos ya no la apaga en silencio: el SERVIDOR dice por qué
   no se puede, como en el panel, y cuenta también los pausados. Artículos, inventario, combos, reservas, reembolsos y «Cambio» siguen igual. iOS: ficha en
   `docs/proyectos/ios-por-hacer.md`.
+- **El efectivo de una mesa abierta sin internet ya no se queda sin registrar (ANDROID y WINDOWS, hz:2218efb2:D3).** Si la red volvía unos segundos
+  con el cobro abierto y se iba otra vez, la caja decía «Se sincronizará cuando haya conexión», pero ese pago no subía nunca: la mesa seguía
+  debiendo todo y, al reabrirla, se podía cobrar otra vez sin aviso. Los que quedaron atorados suben solos al actualizar, una sola vez y a nombre
+  de quien cobró. Mientras uno no suba, «Pagar» lo dice, también tras salir de la mesa o reabrir la app. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
+- En «Más › Presupuestos», «Buscar» vuelve a encontrar por importe desde $1,000, con o sin la coma: «1500» o «1,500» (ANDROID y WINDOWS, hz:2218efb2:D5).
 - **Enviar el ticket por correo: «correo electrónico» ya lleva acento (ANDROID y WINDOWS, hz:2218efb2:D4).** Sólo cambia el texto. iOS: no aplica
   (la errata es de esta pantalla).
 - Los importes que se enseñan en pantalla y en el papel salen siempre con coma de miles y dos decimales («$1,250.00», antes «$1250.00»), también en un aparato configurado en otro idioma: cuenta de la mesa, artículos, presupuestos, clientes, promociones, propina, teclado de Cobrar, pantalla del cliente y vales. El importe no cambia (hz:2218efb2:D5).

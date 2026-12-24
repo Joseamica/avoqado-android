@@ -50,7 +50,7 @@ object RetiroTicketBuilder {
         p.printTwoColumns("Importe:", formatMoneyFromCents(c.amountCents))
         p.setBold(false)
         p.printLine()
-        val rol = RoleDisplay.label(null, c.rolDeQuienHizo)
+        val rol = RoleDisplay.label(c.nombreDelPuesto, c.rolDeQuienHizo)
         fila("Lo hizo:", if (rol != null) "${c.hizo} ($rol)" else c.hizo)
         c.autorizadoPor?.let { fila("Autorizado por:", it) } // sin papel guardado no se sabe: no se inventa
         p.printDivider()

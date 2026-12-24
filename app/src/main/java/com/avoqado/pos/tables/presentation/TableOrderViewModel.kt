@@ -611,12 +611,16 @@ class TableOrderViewModel @Inject constructor(
      * D45: los cobros de la cuenta (todas sus llaves) en la cola de COBROS de ESTE aparato: su estado con la regla de la bandeja y su firma
      * (cada llave y si ya subió). Primero el estado y DESPUÉS la firma: uno que sube entre las dos lecturas cambia la firma (se relee),
      * nunca la deja igual. null = no se pudo leer.
+     *
+     * hz:2218efb2:D3: también con el id con que ESTE aparato abrió la mesa sin internet ([llavesDeLaCuenta], de disco): al reabrirla desde el
+     * plano, o con la app recién abierta, la sesión ya no lo recuerda y «Pagar» la cobraba otra vez sin decirlo.
      */
     private suspend fun cobrosEnColaDeCobros(s: TableSession.Active, ids: Set<String> = idsEnLaCola(s)): Pair<EfectivoDelPedido, Set<String>>? {
         val cola = efectivoEnColaDeCobros ?: return com.avoqado.pos.payment.data.EfectivoDelPedido.NINGUNO to emptySet()
         return try {
-            val estados = ids.map { cola.efectivoDelPedido(it) }
-            val cobros = ids.flatMap { cola.cobrosDelPedido(it, venueId) }
+            val todos = venueId?.let { ids + llavesDeLaCuenta(draftStore, tableSession, it, s.orderId, discoParaFusionar) } ?: ids
+            val estados = todos.map { cola.efectivoDelPedido(it) }
+            val cobros = todos.flatMap { cola.cobrosDelPedido(it, venueId) }
             when {
                 EfectivoDelPedido.POR_REVISAR in estados -> EfectivoDelPedido.POR_REVISAR
                 EfectivoDelPedido.EN_COLA in estados || cobros.any { !it.confirmado } -> EfectivoDelPedido.EN_COLA
@@ -813,7 +817,8 @@ class TableOrderViewModel @Inject constructor(
             val ids = idsEnLaCola(s, foto?.detalle)
             val filas = syncOutbox.filasDeLaOrdenDesde(vId, ids, foto?.seq ?: Long.MAX_VALUE)
             // Sólo aquí se excluye la cola de mesas: su efectivo ya lo cuenta la fórmula (acuerdo (b): el saldo de regalo no).
-            val fueraDeLaCola = cobroEnOtraCola(vId, ids)
+            // hz:2218efb2:D3: también con el id con que esta tablet abrió la mesa, que tras reiniciar sólo está en disco.
+            val fueraDeLaCola = cobroEnOtraCola(vId, ids + snapshot.originalOrderIdsQ16.orEmpty())
             saldoDeMesaDelServidor(foto, snapshot.rounds.mapValues { (_, lines) -> lines.map { it.item } }, filas, recuperandoBorrador > 0,
                 snapshot.tomadaAqui, snapshot.cachedCheck, fueraDeLaCola)
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { SaldoSinRed.EnGris(SALDO_NO_RECUPERADO) }

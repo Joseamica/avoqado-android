@@ -38,7 +38,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,33 +47,16 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.avoqado.pos.core.data.network.FalloDeLectura
+import com.avoqado.pos.customers.presentation.CustomersViewModel
 import com.avoqado.pos.designsystem.components.AvisoDeLecturaFallida
 import com.avoqado.pos.designsystem.components.AvoqadoFullscreenHeader
 import com.avoqado.pos.designsystem.components.AvoqadoBrandLoader
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.components.TextosDeLecturaFallida
+import com.avoqado.pos.designsystem.components.yaSePudoLeer
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.reservations.data.model.WaitlistEntry
 import com.avoqado.pos.reservations.data.model.WaitlistStatus
-import kotlinx.coroutines.delay
-
-/** Lo que tarda el segundo toque de un doble toque. */
-private const val DOBLE_TOQUE_MS = 500L
-
-/**
- * hz:446f6f48:D9: false el primer medio segundo desde que la ventana SE VE. La que acaba de salir queda bajo el segundo toque de un doble toque,
- * que la contestaba sin leer: la pregunta en un teléfono, y sin internet el aviso, con «Entendido» donde estaba «Quitar» (visto en una tableta).
- */
-@Composable
-private fun yaSePudoLeer(ventana: Any): Boolean {
-    var ya by remember(ventana) { mutableStateOf(false) }
-    LaunchedEffect(ventana) {
-        withFrameNanos { }
-        delay(DOBLE_TOQUE_MS)
-        ya = true
-    }
-    return ya
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -82,6 +64,7 @@ fun WaitlistScreen(
     onClose: () -> Unit,
     onPromote: (WaitlistEntry) -> Unit,
     viewModel: WaitlistViewModel = hiltViewModel(),
+    buscador: CustomersViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val customers by viewModel.customers.collectAsStateWithLifecycle()
@@ -212,6 +195,7 @@ fun WaitlistScreen(
         LaunchedEffect(Unit) { viewModel.cargarClientesSiFaltan() }
         AddWaitlistSheet(
             customers = customers,
+            buscador = buscador,
             zone = viewModel.zone,
             agregando = state.agregando,
             // Mientras manda no se cierra: su respuesta cerraba la hoja de la persona siguiente, y si fallaba nadie se enteraba.

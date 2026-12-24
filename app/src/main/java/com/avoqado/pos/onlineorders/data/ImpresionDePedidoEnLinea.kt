@@ -551,7 +551,7 @@ class ImpresionDePedidoEnLinea internal constructor(
                     }
                     val permiso = PermisoDelReclamo(pedidoEn, relojMonotono)
                     // Ruling 50 enmendado (el 66 de la TPV): el tope es SÓLO de la comanda que el vigilante vuelve a pedir solo: la de tarjeta
-                    // de «Nadie» y la de un pedido de salida (hz:a5bfc2b4:D1). Las demás salen aunque tarden, como antes de la ronda 3: sólo
+                    // de «Nadie», la de uno en $0 y la de un pedido de salida (hz:a5bfc2b4:D1). Las demás salen aunque tarden, como antes de la ronda 3: sólo
                     // las vuelve a reclamar la bandeja a la vista, y negarlas las volvería «nunca».
                     val conTope = laPideElServidor(order)
                     val guarda = if (conTope) GuardaDelPrimerByte(permiso::puedeEscribir) else EmptyCoroutineContext
@@ -732,12 +732,15 @@ class ImpresionDePedidoEnLinea internal constructor(
  * Ruling 50 enmendado (ronda 4, el 66 de la TPV): la comanda con tope es la de un pedido de tarjeta de «Nadie» (D661: `CARD_ONLINE` sin
  * aceptación; el SERVIDOR lo lista en `comandasPorImprimir` mientras está en su ventana), la saque el vigilante o la bandeja: el vigilante la
  * vuelve a reclamar solo, y es la única con la regla del papel devuelto y la del reclamo repetido. «Mi equipo» y el folio que se cobra en caja
- * no lo llevan, salvo el de salida (hz:a5bfc2b4:D1), que también sale por `comandasPorImprimir`.
+ * no lo llevan, salvo el de salida y el que quedó en $0 (hz:a5bfc2b4:D1), que también salen por `comandasPorImprimir`.
  */
 private fun esComandaDeTarjetaEnNadie(order: OnlineOrder) = order.paymentMode == "CARD_ONLINE" && order.requiresAcceptance == false
 
-/** hz:a5bfc2b4:D1: las que el SERVIDOR lista en `comandasPorImprimir` hasta que alguien las confirma: la de tarjeta de «Nadie» y la de salida. */
-private fun laPideElServidor(order: OnlineOrder) = esComandaDeTarjetaEnNadie(order) || order.esDeSalida
+/** hz:a5bfc2b4:D1: uno de «Nadie» que quedó en $0 (su paquete, un premio o un cupón lo cubrió todo): nadie lo cobra, así que también se pide sola. */
+private fun esComandaEnCeroEnNadie(order: OnlineOrder) = order.totalCents == 0L && order.requiresAcceptance == false
+
+/** hz:a5bfc2b4:D1: las que el SERVIDOR lista en `comandasPorImprimir` hasta que alguien las confirma: la de tarjeta o en $0 de «Nadie» y la de salida. */
+private fun laPideElServidor(order: OnlineOrder) = esComandaDeTarjetaEnNadie(order) || esComandaEnCeroEnNadie(order) || order.esDeSalida
 
 /**
  * Ruling 50: el permiso de mandar el primer byte de UNA comanda reclamada con tope. Se pregunta justo antes del primer byte de
