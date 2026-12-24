@@ -160,6 +160,38 @@ class ApartadosDelEfectivoRoomTest {
         assertTrue(caja.cobrosSinConfirmar().none { it.id == "flujo-vivo" }, "el flujo vivo no es «sin confirmar»")
     }
 
+    /** hz:2218efb2:D3: el cobro de una mesa abierta sin internet toma la cuenta que le dio el SERVIDOR, y nada más cambia en su fila. */
+    @Test fun `pasarALaCuentaDelServidor cambia solo la cuenta y la espera de precio`() = runBlocking {
+        val espera = ConciliacionDelCobro.PRICE_PROOF_PENDING
+        fun cobro(id: String, estado: String = "PENDING", motivo: String? = espera) = heredada(id).copy(paymentType = "ORDER", syncStatus = estado,
+            orderId = "local", capturedOrderRef = "local", cashDrawerSessionId = "caja-1", q15Reason = motivo, q15DetectedAt = motivo?.let { 7L }, retryCount = 2,
+            q15CaptureJson = ConciliacionDelCobro.guardarCaptura(CapturaDelCobro(VENUE, id, "local", 10_000, 0, method = "CASH")))
+        suspend fun pasar(id: String, venue: String = VENUE, deAqui: String = "local") = dao.pasarALaCuentaDelServidor(venue, id, deAqui, "servidor")
+
+        val suelta = listOf(cobro("retenido"), cobro("sin-retener", motivo = null), cobro("rechazado", estado = "FAILED", motivo = null),
+            cobro("rechazado-y-retenido", estado = "FAILED"))
+        for (fila in suelta) {
+            dao.insert(fila)
+            assertEquals(1, pasar(fila.id), fila.id)
+            assertEquals(fila.copy(orderId = "servidor", q15Reason = null, q15DetectedAt = null), dao.findForVenue(VENUE, fila.id))
+            assertEquals(0, pasar(fila.id), "${fila.id}: la segunda vez ya no hay nada que cambiar")
+        }
+        // Otro motivo por revisar se queda; sólo se va la espera de precio.
+        val otro = cobro("otro-motivo", motivo = ConciliacionDelCobro.RESULTADO_NO_COMPROBADO)
+        dao.insert(otro); assertEquals(1, pasar(otro.id))
+        assertEquals(otro.copy(orderId = "servidor"), dao.findForVenue(VENUE, otro.id))
+        // En vuelo, ya subido, sin captura, de otra cuenta o de otra sucursal: no se toca.
+        for (fila in listOf(cobro("en-vuelo", estado = "EN_VUELO"), cobro("subido", estado = "SYNCED"), cobro("sin-captura").copy(q15CaptureJson = null))) {
+            dao.insert(fila)
+            assertEquals(0, pasar(fila.id), fila.id)
+            assertEquals(fila, dao.findForVenue(VENUE, fila.id))
+        }
+        assertEquals(suelta.map { it.id }.toSet() + otro.id, dao.cobrosDeCuentaSinSubir().map { it.id }.toSet(), "los que la cola revisa")
+        dao.insert(cobro("ajeno"))
+        assertEquals(0, pasar("ajeno", venue = "otra-sucursal")); assertEquals(0, pasar("ajeno", deAqui = "otra-cuenta"))
+        assertEquals("local", dao.findForVenue(VENUE, "ajeno")?.orderId)
+    }
+
     @Test fun `el barrido no toca la captura VIEJA sin la marca y si la marcada`() = runBlocking {
         sinDuenio("de-la-app-de-antes", marcada = false)
         sinDuenio("de-la-app-nueva", marcada = true)
