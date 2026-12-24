@@ -868,12 +868,15 @@ private fun ItemsSection(transaction: Transaction) {
                     // Price
                     if (isItemComped) {
                         Column(horizontalAlignment = Alignment.End) {
-                            Text(
-                                text = transaction.precioEnElDetalle(item),
-                                fontSize = metrics.smallSize,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textDecoration = TextDecoration.LineThrough,
-                            )
+                            val valia = transaction.precioEnElDetalle(item)
+                            if (valia != "$0.00") {
+                                Text(
+                                    text = valia,
+                                    fontSize = metrics.smallSize,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textDecoration = TextDecoration.LineThrough,
+                                )
+                            }
                             Text(
                                 text = "$0.00",
                                 fontSize = metrics.bodySize,

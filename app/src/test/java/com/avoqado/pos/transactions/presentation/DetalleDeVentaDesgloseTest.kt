@@ -84,6 +84,15 @@ class DetalleDeVentaDesgloseTest {
         assertEquals(listOf(false, false, false), sinDesglose.items.map { sinDesglose.esCortesia(it) })
     }
 
+    /** De la pieza regalada de un combo el SERVIDOR no manda cuánto valía: sale en $0.00 y con su marca, como «(Cortesía)» en el ticket. */
+    @Test
+    fun `la pieza de un combo que se regaló lleva su marca`() {
+        val pieza = TransactionItem(productName = "Agua", unitPrice = 20.0, amount = 0.0, totalEnElTicket = 0.0, orderPromotionId = "combo", isCortesia = true)
+        val v = venta(65.15).copy(items = listOf(pieza, pieza.copy(isCortesia = null)))
+        assertEquals(listOf(true, false), v.items.map { v.esCortesia(it) })
+        assertEquals("$0.00", v.precioEnElDetalle(pieza))
+    }
+
     /** En Mostrador la venta entera regalada se cobra en $0 y sus productos conservan su precio: la marca de siempre. */
     @Test
     fun `una venta de mostrador regalada completa sigue marcando sus productos`() {
