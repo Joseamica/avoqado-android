@@ -374,6 +374,13 @@ class CombosEnElCarritoTest {
     }
 
     @Test
+    fun `D1 lo de una categoria desactivada en el panel no ofrece Agregar`() {
+        val apagada = limonada.copy(category = ProductCategory(id = "c-bebidas", name = "Bebidas", active = false))
+        every { productsRepository.products } returns MutableStateFlow(listOf(gel, apagada, pan))
+        assertNull(conSoloElGel().productoParaAgregar(parte("p-limonada", "Limonada"), null))
+    }
+
+    @Test
     fun `Agregar mira la categoria anidada como la cuadricula`() {
         val anidada = limonada.copy(categoryId = null, category = ProductCategory(id = "c-bebidas", name = "Bebidas"))
         every { productsRepository.products } returns MutableStateFlow(listOf(gel, anidada, pan))

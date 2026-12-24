@@ -19,8 +19,10 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -242,5 +244,113 @@ class WaitlistViewModelTest {
 
         coVerify(exactly = 2) { repository.addEntry(any()) }
         assertFalse(vm.state.value.agregando)
+    }
+
+    // hz:446f6f48:D9 · «Quitar»: el renglón dice «Quitando…» mientras contesta y sale en cuanto queda.
+
+    private val beto = anotada.copy(id = "w10", guestName = "Beto", position = 2)
+
+    @Test
+    fun `D9 (hz446f6f48) - al quedar sale de la lista en ese momento, sin volver a verse con sus botones`() = runTest(dispatcher) {
+        val respuesta = CompletableDeferred<Result<Unit>>()
+        val repository = repositorio()
+        coEvery { repository.fetchEntries(any()) } returns Result.success(listOf(anotada, beto))
+        coEvery { repository.removeEntry("w9") } coAnswers { respuesta.await() }
+        val vm = abierta(repository)
+
+        vm.removeEntry("w9"); advanceUntilIdle()
+        assertEquals(setOf("w9"), vm.state.value.quitando)
+        assertEquals(listOf(anotada, beto), vm.state.value.entries)
+
+        val pintados = mutableListOf<WaitlistUiState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect { pintados += it } }
+        respuesta.complete(Result.success(Unit)); advanceUntilIdle()
+
+        assertEquals(listOf(beto), vm.state.value.entries)
+        assertEquals(emptySet<String>(), vm.state.value.quitando)
+        assertTrue(pintados.none { ui -> ui.entries.any { it.id == "w9" } && "w9" !in ui.quitando })
+        coVerify(exactly = 1) { repository.fetchEntries(any()) } // sólo la de abrir: no salió por una recarga
+    }
+
+    @Test
+    fun `D9 (hz446f6f48) - si falla deja de decir Quitando, la persona sigue y se puede volver a intentar`() = runTest(dispatcher) {
+        val respuesta = CompletableDeferred<Result<Unit>>()
+        val repository = repositorio()
+        coEvery { repository.fetchEntries(any()) } returns Result.success(listOf(anotada, beto))
+        coEvery { repository.removeEntry("w9") } coAnswers { respuesta.await() } coAndThen { Result.success(Unit) }
+        val vm = abierta(repository)
+
+        vm.removeEntry("w9"); advanceUntilIdle()
+        assertEquals(setOf("w9"), vm.state.value.quitando)
+        respuesta.complete(Result.failure(UnknownHostException("Unable to resolve host"))); advanceUntilIdle()
+        assertEquals("Sin conexión. Revisa la red e inténtalo de nuevo.", vm.state.value.avisoAlQuitar)
+        assertEquals(emptySet<String>(), vm.state.value.quitando)
+        assertEquals(listOf(anotada, beto), vm.state.value.entries)
+
+        vm.removeEntry("w9"); advanceUntilIdle()
+        coVerify(exactly = 2) { repository.removeEntry("w9") }
+        assertEquals(listOf(beto), vm.state.value.entries)
+    }
+
+    /** Con la pantalla ya abierta en [primera]; las lecturas que siguen las contesta la prueba, en el orden que quiera. */
+    private fun TestScope.abiertaConLecturas(
+        primera: List<WaitlistEntry>,
+        lecturas: MutableList<CompletableDeferred<Result<List<WaitlistEntry>>>>,
+    ): WaitlistViewModel {
+        val api: WaitlistApi = mockk {
+            coEvery { list(any()) } coAnswers { CompletableDeferred<Result<List<WaitlistEntry>>>().also { lecturas += it }.await() }
+            coEvery { remove(any()) } returns Result.success(Unit)
+        }
+        val vm = abierta(WaitlistRepository(api))
+        lecturas.last().complete(Result.success(primera)); advanceUntilIdle()
+        return vm
+    }
+
+    /** Visto en una tableta con 3 s de demora: Elsa salió, regresó 2 s con sus botones y volvió a salir. */
+    @Test
+    fun `D9 (hz446f6f48) - una lista pedida antes de la baja que llega tarde no regresa a la persona`() = runTest(dispatcher) {
+        val caro = beto.copy(id = "w11", guestName = "Caro", position = 3)
+        val lecturas = mutableListOf<CompletableDeferred<Result<List<WaitlistEntry>>>>()
+        val vm = abiertaConLecturas(listOf(anotada, beto, caro), lecturas)
+
+        vm.removeEntry("w10"); advanceUntilIdle()
+        vm.removeEntry("w9"); advanceUntilIdle()
+        assertEquals(3, lecturas.size) // la de abrir y una por cada baja
+        lecturas[1].complete(Result.success(listOf(anotada, caro))); advanceUntilIdle()
+        assertEquals(listOf(caro), vm.state.value.entries)
+
+        lecturas[2].complete(Result.success(listOf(caro))); advanceUntilIdle()
+        assertEquals(listOf(caro), vm.state.value.entries)
+        assertFalse(vm.state.value.isLoading)
+    }
+
+    @Test
+    fun `D9 (hz446f6f48) - la respuesta tardia de otro filtro no pinta sus renglones`() = runTest(dispatcher) {
+        val promovida = beto.copy(status = WaitlistStatus.PROMOTED)
+        val lecturas = mutableListOf<CompletableDeferred<Result<List<WaitlistEntry>>>>()
+        val vm = abiertaConLecturas(listOf(anotada), lecturas)
+
+        vm.setFilter(WaitlistStatus.PROMOTED); advanceUntilIdle()
+        vm.setFilter(WaitlistStatus.WAITING); advanceUntilIdle()
+        lecturas[2].complete(Result.success(listOf(anotada))); advanceUntilIdle()
+        lecturas[1].complete(Result.success(listOf(promovida))); advanceUntilIdle()
+
+        assertEquals(listOf(anotada), vm.state.value.entries)
+        assertFalse(vm.state.value.isLoading)
+    }
+
+    /** Dos toques en el mismo filtro piden lo mismo dos veces: una cajera autoriza el primer PIN y cierra el segundo, o la red falla a ratos. */
+    @Test
+    fun `D9 (hz446f6f48) - tocar dos veces un filtro no tira la lectura que si sirvio`() = runTest(dispatcher) {
+        val promovida = beto.copy(status = WaitlistStatus.PROMOTED)
+        val lecturas = mutableListOf<CompletableDeferred<Result<List<WaitlistEntry>>>>()
+        val vm = abiertaConLecturas(listOf(anotada), lecturas)
+
+        repeat(2) { vm.setFilter(WaitlistStatus.PROMOTED); advanceUntilIdle() }
+        lecturas[1].complete(Result.success(listOf(promovida))); advanceUntilIdle()
+        lecturas[2].complete(Result.failure(UnknownHostException("Unable to resolve host"))); advanceUntilIdle()
+
+        assertEquals(listOf(promovida), vm.state.value.entries)
+        assertFalse(vm.state.value.isLoading)
     }
 }

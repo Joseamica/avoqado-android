@@ -265,8 +265,10 @@ fun MoreMenuScreen(
     val alLlegar by viewModel.alLlegar.collectAsState()
     val hayPedidosEnLineaAbiertos by viewModel.hayPedidosEnLineaAbiertos.collectAsState()
     val hayRepartoPorCobrarGuardado by viewModel.hayRepartoPorCobrarGuardado.collectAsState()
-    LaunchedEffect(bandejaSolicitada) {
-        if (bandejaSolicitada) {
+    // «Ver» con un alta guardándose espera: abrir la bandeja cerraría el formulario y su aviso (hz:94a235df:D4).
+    val guardandoAlta by com.avoqado.pos.bloqueo.PantallaDelPos.guardandoAlta.collectAsState()
+    LaunchedEffect(bandejaSolicitada, guardandoAlta) {
+        if (bandejaSolicitada && !guardandoAlta) {
             if (com.avoqado.pos.onlineorders.presentation.debeAbrirBandeja(true, viewModel.entradaPedidosEnLinea)) {
                 closeAllOverlays()
                 showOnlineOrders = true

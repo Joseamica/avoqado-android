@@ -8,11 +8,13 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.avoqado.pos.auth.data.SwitchUserResult
+import com.avoqado.pos.bloqueo.PantallaDelPos
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -47,6 +49,8 @@ class CambiarUsuarioTest {
         }
         rule.waitForIdle()
     }
+
+    @After fun soltar() { PantallaDelPos.guardandoAlta.value = false }
 
     private fun teclear(pin: String) = pin.forEach { rule.onNodeWithText("$it").performClick() }
 
@@ -91,5 +95,16 @@ class CambiarUsuarioTest {
         rule.waitForIdle()
         rule.onNodeWithText("Teclea tu PIN para tomar el aparato con tus permisos.").assertExists()
         assertEquals(1, preguntas)
+    }
+
+    /** hz:94a235df:D7: con «Crear producto» o «Crear cliente» guardando, las iniciales no hacen nada, como las pestañas. */
+    @Test
+    fun `con un alta guardandose no sale el teclado ni se pregunta nada`() {
+        PantallaDelPos.guardandoAlta.value = true
+        abrir()
+
+        rule.onNodeWithText("Teclea tu PIN para tomar el aparato con tus permisos.").assertDoesNotExist()
+        assertEquals(listOf("cerró"), pasos)
+        assertEquals(0, preguntas)
     }
 }

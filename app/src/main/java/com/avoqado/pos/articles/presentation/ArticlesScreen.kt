@@ -16,6 +16,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -100,7 +101,7 @@ private fun TabletArticlesLayout(
 
     LaunchedEffect(errorMessage) {
         errorMessage?.let {
-            snackbarHostState.showSnackbar(it)
+            snackbarHostState.showSnackbar(it, duration = SnackbarDuration.Long)
             // Reset so a 2nd identical failure re-triggers the effect (before,
             // errorMessage was never cleared → repeat errors showed nothing).
             viewModel.clearError()
@@ -187,7 +188,9 @@ private fun PhoneArticlesLayout(
 
     LaunchedEffect(errorMessage) {
         errorMessage?.let {
-            snackbarHostState.showSnackbar(it)
+            // Larga, y se limpia al quitarse: si no, el mismo motivo dos veces seguidas no volvía a salir.
+            snackbarHostState.showSnackbar(it, duration = SnackbarDuration.Long)
+            viewModel.clearError()
         }
     }
 

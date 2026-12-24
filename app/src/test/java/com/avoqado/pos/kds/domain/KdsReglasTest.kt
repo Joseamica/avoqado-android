@@ -138,6 +138,30 @@ class KdsReglasTest {
     }
 
     @Test
+    fun `marcar todas pregunta como siempre si entran todas las del tablero`() {
+        assertEquals(
+            "¿Marcar todas como listas?" to "Las 2 comandas de Cocina salen de la pantalla. Si te equivocas, las regresas desde «Recientes».",
+            TextosDeCocina.preguntaMarcarTodas(listOf(comanda("k1"), comanda("k2")), "Cocina"))
+        assertEquals(
+            "¿Marcar todas como listas?" to "La comanda de Cocina sale de la pantalla. Si te equivocas, la regresas desde «Recientes».",
+            TextosDeCocina.preguntaMarcarTodas(listOf(comanda("k1")), "Cocina"))
+    }
+
+    @Test
+    fun `marcar todas dice cuantas y cuales si alguna se queda en la pantalla`() {
+        val porProducto = comanda("mesa").copy(preparationVersion = 1)
+        val sinAceptar = comanda("reparto", needsAcceptance = true)
+        assertEquals(
+            "¿Marcar 2 comandas como listas?" to
+                "Son las que traen el botón «Listo». El resto se queda en la pantalla. Si te equivocas, las regresas desde «Recientes».",
+            TextosDeCocina.preguntaMarcarTodas(listOf(comanda("k1"), porProducto, comanda("k2")), "Cocina"))
+        for (seQueda in listOf(porProducto, sinAceptar)) assertEquals(
+            "¿Marcar 1 comanda como lista?" to
+                "Es la que trae el botón «Listo». El resto se queda en la pantalla. Si te equivocas, la regresas desde «Recientes».",
+            TextosDeCocina.preguntaMarcarTodas(listOf(comanda("k1"), seQueda), "Cocina"))
+    }
+
+    @Test
     fun `pendientes en palabras, con el tope del servidor dicho`() {
         assertEquals("1 pendiente", TextosDeCocina.pendientes(1))
         assertEquals("7 pendientes", TextosDeCocina.pendientes(7))

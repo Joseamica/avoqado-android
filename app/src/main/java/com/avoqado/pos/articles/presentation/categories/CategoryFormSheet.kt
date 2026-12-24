@@ -87,6 +87,7 @@ fun CategoryFormSheet(
                     name = name,
                     description = description.ifBlank { null },
                     color = selectedColor,
+                    abiertaCon = category,
                     onResult = handle,
                 )
             } else {

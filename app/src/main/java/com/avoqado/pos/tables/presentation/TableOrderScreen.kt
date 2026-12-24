@@ -105,6 +105,7 @@ import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.theme.AvoqadoAdaptiveSizeClass
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Success
+import com.avoqado.pos.pos.data.model.avisoDeCategoriaDesactivada
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.parecidoACodigo
 import com.avoqado.pos.pos.data.model.coincidenciasDeLaLectura
@@ -346,7 +347,7 @@ fun TableOrderScreen(
     val filtroDelAparato: com.avoqado.pos.pos.presentation.product.FiltroDelAparatoViewModel = hiltViewModel()
     val visiblesDelAparato by filtroDelAparato.visibleCategoryIds.collectAsState()
     val menusDelAparatoIds by filtroDelAparato.visibleMenuIds.collectAsState()
-    val productosDelCatalogo by catalogViewModel.products.collectAsState()
+    val productosDelCatalogo by catalogViewModel.enVenta.collectAsState()
     val categoriasConProductos = remember(productosDelCatalogo) {
         productosDelCatalogo.mapNotNullTo(HashSet()) { it.categoryId ?: it.category?.id }
     }
@@ -498,7 +499,6 @@ fun TableOrderScreen(
         }
     }
     BackHandler { if (!showPayment) requestExit() }
-    BackHandler(enabled = showPhoneCheck && !isTablet && !showPayment) { showPhoneCheck = false }
     // B3 (visto 1): su cobro y su liberación subieron con la pantalla abierta (fuera del cobro): se dice y «atrás» regresa al plano.
     val activa by viewModel.tableSession.active.collectAsState()
     LaunchedEffect(activa == null, showPayment) { if (activa == null && !showPayment) viewModel.showBlockedReason(CUENTA_CERRADA) }
@@ -850,6 +850,8 @@ fun TableOrderScreen(
                 }
             }
             if (showPhoneCheck) {
+                // Aquí y no arriba: registrado al abrir la cuenta, le gana al «atrás» de la categoría que queda debajo (hz:94a235df:D5).
+                BackHandler(enabled = !showPayment) { showPhoneCheck = false }
                 // Sin detener el toque, uno en un hueco de la cuenta llegaba al menú de abajo: cambiaba el tiempo o agregaba un producto.
                 Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).pointerInput(Unit) { detectTapGestures { } }) {
                     Column(modifier = Modifier.fillMaxSize()) {
@@ -1176,6 +1178,8 @@ fun TableOrderScreen(
         val doble = if (delAparato != null) enIngles.any { it.id != delAparato.id } else !empateDelAparato && enIngles.size > 1
         if (lecturaUs != null && doble) {
             codigoDoble = com.avoqado.pos.pos.presentation.cart.avisoDeCodigoDoble(barcode.trim(), lecturaUs.trim())
+        } else if (matched?.categoriaEncendida == false) {
+            viewModel.showError(avisoDeCategoriaDesactivada(matched))
         } else if (matched != null) {
             // Como en Cobrar: en el teléfono la ficha tapa la cuenta, y lo que entró sin opciones quedaría detrás.
             if (!isTablet && (matched.soldByWeight || !matched.hasModifiers)) selectedProduct = null
