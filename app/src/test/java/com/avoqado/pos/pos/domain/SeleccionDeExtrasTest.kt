@@ -45,6 +45,24 @@ class SeleccionDeExtrasTest {
         assertEquals(3, s.count { it.groupId == flautas.id })
     }
 
+    // hz:00e03653:D12: el SERVIDOR guarda «Requerido» con mínimo 0; el letrero pedía 1 y el botón dejaba agregar sin elegir.
+    @Test
+    fun `un obligatorio pide al menos uno aunque su mínimo diga 0 o no venga`() {
+        for ((minimo, exigido) in listOf(0 to 1, null to 1, 1 to 1, 3 to 3)) {
+            assertEquals("mínimo $minimo", exigido, flautas.copy(minSelections = minimo).minimoExigido)
+        }
+        assertEquals("uno opcional nunca frena", 0, flautas.copy(required = false, minSelections = 2).minimoExigido)
+    }
+
+    @Test
+    fun `falta elegir cuenta sólo lo de ese grupo`() {
+        val termino = flautas.copy(minSelections = 0)
+        val deOtroGrupo = sumar(emptyList(), papa, salsas)
+        assertTrue(faltaElegir(deOtroGrupo, termino))
+        assertFalse(faltaElegir(sumar(deOtroGrupo, papa, termino), termino))
+        assertFalse(faltaElegir(emptyList(), salsas))
+    }
+
     @Test
     fun `al llegar al máximo del grupo ya no suma ninguna opción`() {
         val tres = sumar(sumar(sumar(emptyList(), cochinita), cochinita), cochinita)
