@@ -32,6 +32,17 @@ internal fun NavController.irAPestana(ruta: String, aSuRaiz: Boolean = false) {
 }
 
 /**
+ * «Atrás» cierra lo que «Más» tiene encima, como su flecha (hz:94a235df:D12). Va ANTES de esas pantallas: las de adentro (una sección,
+ * un detalle, el corte) se registran después y ganan. Con un cobro abierto o un alta a medio guardar no se sale, igual que las pestañas.
+ */
+@Composable
+internal fun AtrasCierraLoDeEncima(hayAlgo: Boolean, cerrar: () -> Unit) = BackHandler(enabled = hayAlgo) {
+    if (!com.avoqado.pos.payment.domain.PaymentOverlayState.isPaying.value &&
+        !com.avoqado.pos.bloqueo.PantallaDelPos.guardandoAlta.value
+    ) cerrar()
+}
+
+/**
  * Una pestaña de la barra. «Atrás» (botón o gesto) en una que no es la de inicio va a la de inicio guardando ésta, igual que tocarla.
  * Sin esto la librería la saca de la pila y borra lo capturado: en modo Mesas, la venta a medias de Cobrar (hz:7bbc2870:D1).
  * Con el cobro abierto no hace nada: de ahí se sale con la ✕ o «Cancelar» ([PestanaDeLaBarra.cobrandoEnCobrar]).
