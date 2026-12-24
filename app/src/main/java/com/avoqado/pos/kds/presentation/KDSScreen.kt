@@ -306,10 +306,11 @@ fun KDSScreen(
 
             Confirmacion.MARCAR_TODAS -> estacionActual?.let { estacion ->
                 val n = idsParaMarcarTodas(comandas).size
+                val (titulo, detalle) = TextosDeCocina.preguntaMarcarTodas(comandas, estacion.name)
                 AvoqadoDialog(
-                    title = TextosDeCocina.MARCAR_TODAS_TITULO,
+                    title = titulo,
                     onDismiss = cerrar,
-                    description = TextosDeCocina.marcarTodasDetalle(n, estacion.name),
+                    description = detalle,
                     actionButton = {
                         PrimaryButton(
                             text = TextosDeCocina.marcarN(n),

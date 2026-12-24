@@ -18,7 +18,9 @@ import com.avoqado.pos.core.domain.PlanManager
 import com.avoqado.pos.core.domain.PlanTier
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.core.domain.refresh.RefreshGateFactory
+import com.avoqado.pos.customers.domain.sinAcentos
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -126,6 +128,14 @@ class ArticlesViewModel @Inject constructor(
 
     private val _rawMaterialResults = MutableStateFlow<List<RawMaterial>>(emptyList())
     val rawMaterialResults: StateFlow<List<RawMaterial>> = _rawMaterialResults.asStateFlow()
+
+    /** Por qué «Buscar insumo» no enseña una lista: buscando, sin coincidencias, sin red o falló. */
+    private val _avisoDeInsumos = MutableStateFlow<String?>(null)
+    val avisoDeInsumos: StateFlow<String?> = _avisoDeInsumos.asStateFlow()
+
+    private var insumos: List<RawMaterial>? = null
+    private var cargaDeInsumos: Job? = null
+    private var insumoBuscado = ""
 
     private val _customUnits = MutableStateFlow<List<Pair<String, String>>>(emptyList())
     val customUnits: StateFlow<List<Pair<String, String>>> = _customUnits.asStateFlow()
@@ -672,6 +682,13 @@ class ArticlesViewModel @Inject constructor(
         inventoryMode: String? = null,
         quantityPerUnit: Double? = null,
         unit: String? = null,
+        /** Descuenta en la unidad del propio insumo: va `null` explícito, porque sin el campo el SERVIDOR deja la del insumo anterior. */
+        enLaUnidadDelInsumo: Boolean = false,
+        /**
+         * `false` = la persona no tocó nada del inventario: no viaja ningún campo y el SERVIDOR conserva lo suyo, que puede ser más
+         * nuevo que lo que esta hoja abrió (el panel lo pasó de 30 g a 0.03 kg, o ligó un insumo).
+         */
+        tocaInventario: Boolean = true,
         onResult: (Boolean) -> Unit = {},
     ) {
         if (sinPermiso(AccionDeArticulos.EDITAR_MODIFICADORES, onResult)) return
@@ -682,11 +699,12 @@ class ArticlesViewModel @Inject constructor(
                     put("name", name)
                     put("price", price)
                     put("active", active)
+                    if (!tocaInventario) return@buildJsonObject
                     if (rawMaterialId != null) {
                         put("rawMaterialId", rawMaterialId)
                         if (inventoryMode != null) put("inventoryMode", inventoryMode)
                         if (quantityPerUnit != null) put("quantityPerUnit", quantityPerUnit)
-                        if (unit != null) put("unit", unit)
+                        if (enLaUnidadDelInsumo) put("unit", JsonNull) else if (unit != null) put("unit", unit)
                     } else {
                         put("rawMaterialId", JsonNull)
                         put("inventoryMode", JsonNull)
@@ -708,16 +726,42 @@ class ArticlesViewModel @Inject constructor(
 
     // MARK: - Raw Material Search
 
+    /**
+     * hz:00e03653:D6: la lista se pide una vez y se filtra aquí con lo ÚLTIMO que se escribió, así que una respuesta que tarda no
+     * pisa a la búsqueda nueva. Si falló, la siguiente letra la vuelve a pedir.
+     */
     fun searchRawMaterials(query: String) {
-        if (query.length < 2) return
-        viewModelScope.launch {
-            val results = repository.searchRawMaterials(query)
-            _rawMaterialResults.value = results
+        insumoBuscado = query.trim()
+        pintarInsumos()
+        if (insumoBuscado.length < 2 || insumos != null || cargaDeInsumos?.isActive == true) return
+        cargaDeInsumos = viewModelScope.launch {
+            repository.fetchRawMaterials()
+                .onSuccess { insumos = it; pintarInsumos() }
+                .onFailure { if (insumoBuscado.length >= 2) _avisoDeInsumos.value = it.message }
         }
     }
 
+    private fun pintarInsumos() {
+        val lista = insumos
+        val texto = sinAcentos(insumoBuscado)
+        val hallados = if (texto.length < 2) emptyList() else lista.orEmpty().filter {
+            texto in sinAcentos(it.name) || texto in sinAcentos(it.sku.orEmpty())
+        }
+        _rawMaterialResults.value = hallados
+        _avisoDeInsumos.value = when {
+            texto.length < 2 || hallados.isNotEmpty() -> null
+            lista == null -> "Buscando…"
+            else -> "No hay insumos con «$insumoBuscado»."
+        }
+    }
+
+    /** Al abrir la hoja y al elegir: la siguiente búsqueda empieza limpia y con la lista al día. */
     fun clearRawMaterialResults() {
-        _rawMaterialResults.value = emptyList()
+        cargaDeInsumos?.cancel()
+        cargaDeInsumos = null
+        insumos = null
+        insumoBuscado = ""
+        pintarInsumos()
     }
 
     // MARK: - Discounts CRUD
