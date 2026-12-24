@@ -41,6 +41,10 @@
   mesa de $115 en «Partes iguales» entre 2, a la segunda persona el 10 % le salía $11.50, el de toda la mesa; ahora son $5.75, y la hoja dice
   «Porcentajes sobre $57.50». Una sola persona que paga en dos formas sigue viendo el de toda la cuenta. iOS: ficha en
   `docs/proyectos/ios-por-hacer.md`.
+- **«Crear cliente» al hacer una cita ya no se cierra a medio guardar (ANDROID y WINDOWS, hz:94a235df:D13).** La ✕, tocar fuera o «Atrás» cerraban
+  la ventana mientras guardaba: el cliente se creaba igual y, si fallaba, el motivo no se veía. Mientras guarda ya no se cierra; al terminar se
+  cierra como siempre con el cliente elegido, y si falla el motivo sale junto a «Crear» (en una tableta acostada quedaba fuera de la ventana).
+  iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **«Crear cliente» en una venta ya cobrada ya no se cierra a medio guardar (ANDROID y WINDOWS, hz:94a235df:D11).** En el detalle, el reembolso y
   el cambio, arrastrar la hoja hacia abajo o tocar fuera la cerraba: el cliente se creaba y no quedaba en la venta. Mientras guarda ya no se cierra;
   al terminar se cierra como siempre, y si falla se ve el motivo. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
