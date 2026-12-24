@@ -58,6 +58,7 @@ import androidx.compose.ui.platform.LocalContext
 import com.avoqado.pos.articles.data.AVISO_CATALOGO_GUARDADO
 import com.avoqado.pos.articles.presentation.AccionDeArticulos
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
+import com.avoqado.pos.articles.presentation.CatalogoSinCargar
 import com.avoqado.pos.articles.presentation.avisoDeListaNegada
 import com.avoqado.pos.articles.data.model.ArticleSection
 import com.avoqado.pos.designsystem.components.BotonDeMasAcciones
@@ -83,6 +84,7 @@ fun ProductListView(viewModel: ArticlesViewModel) {
     val vistaSinConexion by viewModel.vistaSinConexion.collectAsState()
     // hz:5fad4f26:D7: si el servidor le negó la lista al puesto, se dice por qué en vez de una lista vacía.
     val negada = ArticleSection.PRODUCTS in viewModel.listasNegadas.collectAsState().value
+    val fallo = viewModel.listasSinCargar.collectAsState().value[ArticleSection.PRODUCTS]
     val lastSaveSuccess by viewModel.lastSaveSuccess.collectAsState()
     val context = LocalContext.current
 
@@ -181,6 +183,8 @@ fun ProductListView(viewModel: ArticlesViewModel) {
                 message = "Cargando productos...",
                 compact = denseListMode,
             )
+        } else if (products.isEmpty() && fallo != null) {
+            CatalogoSinCargar(ArticleSection.PRODUCTS, fallo, onReintentar = viewModel::manualRefresh)
         } else if (filteredProducts.isEmpty() && searchQuery.isNotBlank() && !negada) {
             // Con la lista negada manda el aviso de abajo, no «No hay artículos» (Codex r1 de D7).
             // Empty state

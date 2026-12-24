@@ -101,6 +101,8 @@ class ArticlesViewModel @Inject constructor(
     val vistaSinConexion = repository.vistaSinConexion
     /** D7: las listas que el servidor le negó al puesto; su sección lo dice ([avisoDeListaNegada]) en vez del aviso global. */
     val listasNegadas = repository.listasNegadas
+    /** hz:00e03653:D16: las listas vacías porque no se pudieron cargar; su sección lo dice ([CatalogoSinCargar]). */
+    val listasSinCargar = repository.listasSinCargar
 
     // MARK: - Local state
 

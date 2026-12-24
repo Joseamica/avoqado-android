@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import com.avoqado.pos.articles.data.model.AdminDiscount
 import com.avoqado.pos.articles.presentation.AccionDeArticulos
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
+import com.avoqado.pos.articles.presentation.CatalogoSinCargar
 import com.avoqado.pos.articles.presentation.avisoDeListaNegada
 import com.avoqado.pos.articles.data.model.ArticleSection
 import com.avoqado.pos.designsystem.components.AvoqadoLoadingState
@@ -66,6 +67,7 @@ fun DiscountListView(viewModel: ArticlesViewModel) {
     val isLoading by viewModel.isLoading.collectAsState()
     // hz:5fad4f26:D7: si el servidor le negó la lista al puesto, «No hay descuentos» sería mentira: se dice por qué.
     val negada = ArticleSection.DISCOUNTS in viewModel.listasNegadas.collectAsState().value
+    val fallo = viewModel.listasSinCargar.collectAsState().value[ArticleSection.DISCOUNTS]
 
     var editingDiscount by remember { mutableStateOf<AdminDiscount?>(null) }
     var showCreateForm by remember { mutableStateOf(false) }
@@ -139,6 +141,8 @@ fun DiscountListView(viewModel: ArticlesViewModel) {
                 message = "Cargando descuentos...",
                 compact = denseListMode,
             )
+        } else if (discounts.isEmpty() && fallo != null) {
+            CatalogoSinCargar(ArticleSection.DISCOUNTS, fallo, onReintentar = viewModel::manualRefresh)
         } else if (discounts.isEmpty()) {
             Box(
                 modifier = Modifier

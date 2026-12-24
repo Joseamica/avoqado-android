@@ -36,6 +36,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.serialization.builtins.ListSerializer
 import com.avoqado.pos.core.data.network.ErrorNotifier
+import com.avoqado.pos.core.data.network.FalloDeLectura
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
 import com.avoqado.pos.core.data.network.ManagerOverrideCoordinator
 import com.avoqado.pos.core.data.network.SelloDePeticion
@@ -262,9 +263,8 @@ class DescuentoSinLeerElMenuTest {
         respuestas["/discounts"] = 403 to """{"error":"Forbidden","message":"Plan","featureCode":"PROMOTIONS"}"""
         repo.fetchDiscounts()
         assertTrue("el candado de plan lo resuelve el upsell, no el puesto", repo.listasNegadas.value.isEmpty())
-        assertEquals("Error al cargar descuentos", repo.errorMessage.value)
+        assertEquals(FalloDeLectura.SERVIDOR, repo.listasSinCargar.value[ArticleSection.DISCOUNTS])
 
-        repo.clearError()
         respuestas["/discounts"] = 403 to "<html>Forbidden</html>"
         repo.fetchDiscounts()
         assertTrue("un portal de WiFi o un proxy no habla del puesto", repo.listasNegadas.value.isEmpty())
@@ -295,7 +295,7 @@ class DescuentoSinLeerElMenuTest {
         repo.fetchProducts()
 
         assertTrue(repo.listasNegadas.value.isEmpty())
-        assertEquals("Error al cargar productos", repo.errorMessage.value)
+        assertEquals(FalloDeLectura.SERVIDOR, repo.listasSinCargar.value[ArticleSection.PRODUCTS])
         assertFalse(repo.vistaSinConexion.value)
     }
 

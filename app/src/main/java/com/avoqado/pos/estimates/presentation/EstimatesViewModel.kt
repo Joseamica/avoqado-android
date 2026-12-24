@@ -28,6 +28,7 @@ class EstimatesViewModel @Inject constructor(
     val estimates = repository.estimates
     val isLoading = repository.isLoading
     val errorMessage = repository.errorMessage
+    val falloDeCarga = repository.falloDeCarga
 
     // MARK: - Local state
 
@@ -108,14 +109,12 @@ class EstimatesViewModel @Inject constructor(
                         }
                     }
                 }.toString()
-                val success = repository.createEstimate(payload)
-                if (success) {
-                    Log.d(TAG, "✅ Estimate created")
-                    onSuccess()
-                } else {
-                    Log.e(TAG, "❌ Estimate creation failed")
-                    onError("No se pudo crear el presupuesto. Intenta de nuevo.")
-                }
+                repository.createEstimate(payload)
+                    .onSuccess { onSuccess() }
+                    .onFailure {
+                        onError(it.message.orEmpty())
+                        refresh() // la lista que va a revisar si no se supo si quedó
+                    }
             } finally {
                 _isSaving.value = false
             }

@@ -55,6 +55,7 @@ import com.avoqado.pos.articles.data.model.ArticleModifier
 import com.avoqado.pos.articles.data.model.ModifierGroup
 import com.avoqado.pos.articles.presentation.AccionDeArticulos
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
+import com.avoqado.pos.articles.presentation.CatalogoSinCargar
 import com.avoqado.pos.articles.presentation.avisoDeListaNegada
 import com.avoqado.pos.articles.data.model.ArticleSection
 import com.avoqado.pos.designsystem.components.AvoqadoLoadingState
@@ -74,6 +75,7 @@ fun ModifierGroupListView(viewModel: ArticlesViewModel) {
     val isLoading by viewModel.isLoading.collectAsState()
     // hz:5fad4f26:D7: si el servidor le negó la lista al puesto, «No hay modificadores» sería mentira: se dice por qué.
     val negada = ArticleSection.MODIFIERS in viewModel.listasNegadas.collectAsState().value
+    val fallo = viewModel.listasSinCargar.collectAsState().value[ArticleSection.MODIFIERS]
 
     var expandedGroupIds by remember { mutableStateOf(setOf<String>()) }
     var editingGroup by remember { mutableStateOf<ModifierGroup?>(null) }
@@ -158,6 +160,8 @@ fun ModifierGroupListView(viewModel: ArticlesViewModel) {
                 message = "Cargando modificadores...",
                 compact = denseListMode,
             )
+        } else if (modifierGroups.isEmpty() && fallo != null) {
+            CatalogoSinCargar(ArticleSection.MODIFIERS, fallo, onReintentar = viewModel::manualRefresh)
         } else if (modifierGroups.isEmpty()) {
             Box(
                 modifier = Modifier

@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import com.avoqado.pos.articles.data.model.ArticleCategory
 import com.avoqado.pos.articles.presentation.AccionDeArticulos
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
+import com.avoqado.pos.articles.presentation.CatalogoSinCargar
 import com.avoqado.pos.articles.presentation.avisoDeListaNegada
 import com.avoqado.pos.articles.data.model.ArticleSection
 import com.avoqado.pos.designsystem.components.AvoqadoLoadingState
@@ -63,6 +64,7 @@ fun CategoryListView(viewModel: ArticlesViewModel) {
     val isLoading by viewModel.isLoading.collectAsState()
     // hz:5fad4f26:D7: si el servidor le negó la lista al puesto, «No hay categorías» sería mentira: se dice por qué.
     val negada = ArticleSection.CATEGORIES in viewModel.listasNegadas.collectAsState().value
+    val fallo = viewModel.listasSinCargar.collectAsState().value[ArticleSection.CATEGORIES]
 
     var editingCategory by remember { mutableStateOf<ArticleCategory?>(null) }
     var showCreateForm by remember { mutableStateOf(false) }
@@ -136,6 +138,8 @@ fun CategoryListView(viewModel: ArticlesViewModel) {
                 message = "Cargando categorías...",
                 compact = denseListMode,
             )
+        } else if (categories.isEmpty() && fallo != null) {
+            CatalogoSinCargar(ArticleSection.CATEGORIES, fallo, onReintentar = viewModel::manualRefresh)
         } else if (categories.isEmpty()) {
             Box(
                 modifier = Modifier

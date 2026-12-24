@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import com.avoqado.pos.articles.data.model.CreditPack
 import com.avoqado.pos.articles.presentation.AccionDeArticulos
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
+import com.avoqado.pos.articles.presentation.CatalogoSinCargar
 import com.avoqado.pos.articles.presentation.avisoDeListaNegada
 import com.avoqado.pos.articles.data.model.ArticleSection
 import com.avoqado.pos.designsystem.components.AvoqadoLoadingState
@@ -69,6 +70,7 @@ fun CreditPackListView(viewModel: ArticlesViewModel) {
     val isLoading by viewModel.isLoading.collectAsState()
     // hz:5fad4f26:D7: si el servidor le negó la lista al puesto, «No hay paquetes» sería mentira: se dice por qué.
     val negada = ArticleSection.CREDIT_PACKS in viewModel.listasNegadas.collectAsState().value
+    val fallo = viewModel.listasSinCargar.collectAsState().value[ArticleSection.CREDIT_PACKS]
 
     var editingPack by remember { mutableStateOf<CreditPack?>(null) }
     var showCreateForm by remember { mutableStateOf(false) }
@@ -141,6 +143,8 @@ fun CreditPackListView(viewModel: ArticlesViewModel) {
                 message = "Cargando paquetes...",
                 compact = denseListMode,
             )
+        } else if (creditPacks.isEmpty() && fallo != null) {
+            CatalogoSinCargar(ArticleSection.CREDIT_PACKS, fallo, onReintentar = viewModel::manualRefresh)
         } else if (creditPacks.isEmpty()) {
             Box(
                 modifier = Modifier

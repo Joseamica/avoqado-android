@@ -51,6 +51,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.avoqado.pos.core.data.network.FalloDeLectura
+import com.avoqado.pos.designsystem.components.AvisoDeLecturaFallida
+import com.avoqado.pos.designsystem.components.TextosDeLecturaFallida
 import com.avoqado.pos.designsystem.components.CircleBackButton
 import com.avoqado.pos.designsystem.components.AvoqadoBrandLoader
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
@@ -89,6 +92,7 @@ private fun TabletEstimatesLayout(
     val estimates by viewModel.estimates.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
     val errorMessage by viewModel.errorMessage.collectAsState()
+    val falloDeCarga by viewModel.falloDeCarga.collectAsState()
     var selectedEstimate by remember { mutableStateOf<Estimate?>(null) }
     var searchText by remember { mutableStateOf("") }
     var showCreateSheet by remember { mutableStateOf(false) }
@@ -100,6 +104,7 @@ private fun TabletEstimatesLayout(
         }
     }
 
+    val fallo = falloDeCarga.takeIf { estimates.isEmpty() }
     val filteredEstimates = remember(searchText, estimates) {
         if (searchText.isEmpty()) {
             estimates
@@ -230,7 +235,12 @@ private fun TabletEstimatesLayout(
                             verticalArrangement = Arrangement.Center,
                         ) {
                             Text(
-                                text = if (searchText.isNotEmpty()) "No se encontraron presupuestos" else "No hay presupuestos",
+                                // Sin haberlos cargado no se dice que no hay (hz:00e03653:D16); el porqué y «Reintentar», a la derecha.
+                                text = when {
+                                    fallo != null -> "Presupuestos sin cargar"
+                                    searchText.isNotEmpty() -> "No se encontraron presupuestos"
+                                    else -> "No hay presupuestos"
+                                },
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                             )
@@ -266,6 +276,8 @@ private fun TabletEstimatesLayout(
             ) {
                 if (selectedEstimate != null) {
                     EstimateDetailView(estimate = selectedEstimate!!)
+                } else if (fallo != null && !isLoading) {
+                    PresupuestosSinCargar(fallo, onReintentar = viewModel::refresh)
                 } else if (!(isLoading && estimates.isEmpty())) {
                     // Si hay presupuestos (aunque la búsqueda no encuentre), «Selecciona uno»; si no hay ninguno, la
                     // invitación con su botón. Antes decía «Crea tu primer presupuesto» al buscar algo que no estaba.
@@ -302,6 +314,7 @@ private fun PhoneEstimatesLayout(
     val estimates by viewModel.estimates.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
     val errorMessage by viewModel.errorMessage.collectAsState()
+    val falloDeCarga by viewModel.falloDeCarga.collectAsState()
     var selectedEstimate by remember { mutableStateOf<Estimate?>(null) }
     var searchText by remember { mutableStateOf("") }
     var showCreateSheet by remember { mutableStateOf(false) }
@@ -313,6 +326,7 @@ private fun PhoneEstimatesLayout(
         }
     }
 
+    val fallo = falloDeCarga.takeIf { estimates.isEmpty() }
     val filteredEstimates = remember(searchText, estimates) {
         if (searchText.isEmpty()) {
             estimates
@@ -456,6 +470,10 @@ private fun PhoneEstimatesLayout(
                     }
                 }
 
+                fallo != null -> Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                    PresupuestosSinCargar(fallo, onReintentar = viewModel::refresh)
+                }
+
                 filteredEstimates.isEmpty() -> {
                     Column(
                         modifier = Modifier
@@ -579,6 +597,24 @@ private fun StatusBadge(status: EstimateStatus) {
             .background(bgColor, RoundedCornerShape(50))
             .padding(horizontal = AvoqadoTheme.spacing.sm, vertical = AvoqadoTheme.spacing.xxs),
     )
+}
+
+// MARK: - Sin cargar
+
+@Composable
+private fun PresupuestosSinCargar(fallo: FalloDeLectura, onReintentar: () -> Unit) {
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        AvisoDeLecturaFallida(
+            fallo = fallo,
+            textos = when (fallo) {
+                FalloDeLectura.SIN_RED -> TextosDeLecturaFallida(
+                    "Sin conexión", "No se pudieron cargar los presupuestos. Toca «Reintentar» cuando vuelva la conexión.")
+                FalloDeLectura.SERVIDOR -> TextosDeLecturaFallida(
+                    "No se pudieron cargar los presupuestos", "El servidor no respondió bien. Toca «Reintentar» en un momento.")
+            },
+            onReintentar = onReintentar,
+        )
+    }
 }
 
 // MARK: - Empty State
