@@ -288,10 +288,11 @@ fun ProductDetailView(
                         onSelected = { type = it },
                     )
                     Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
-                    // Category dropdown — includes a "Sin categoría" null option
                     CategoryDropdownSelector(
                         categories = categories,
                         selectedId = categoryId,
+                        // hz:8241b8ca:D10: la categoría es obligatoria en la base; «Sin categoría» sólo vale al crear (el SERVIDOR pone una).
+                        ofrecerSinCategoria = product == null,
                         onSelected = { categoryId = it },
                     )
                 }
@@ -694,6 +695,7 @@ private fun <T> DropdownSelector(
 private fun CategoryDropdownSelector(
     categories: List<com.avoqado.pos.articles.data.model.ArticleCategory>,
     selectedId: String?,
+    ofrecerSinCategoria: Boolean,
     onSelected: (String?) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -718,20 +720,21 @@ private fun CategoryDropdownSelector(
             expanded = expanded,
             onDismissRequest = { expanded = false },
         ) {
-            // "Sin categoría" option (null)
-            DropdownMenuItem(
-                text = {
-                    Text(
-                        text = "Sin categoría",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                },
-                onClick = {
-                    onSelected(null)
-                    expanded = false
-                },
-                contentPadding = ExposedDropdownMenuDefaults.ItemContentPadding,
-            )
+            if (ofrecerSinCategoria) {
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = "Sin categoría",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    },
+                    onClick = {
+                        onSelected(null)
+                        expanded = false
+                    },
+                    contentPadding = ExposedDropdownMenuDefaults.ItemContentPadding,
+                )
+            }
             categories.forEach { category ->
                 DropdownMenuItem(
                     text = {
