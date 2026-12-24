@@ -734,6 +734,7 @@ fun PaymentFlowScreen(
                         onCobrarConMaquina = viewModel::cobrarConMaquina,
                         onImprimirTicketsDeLaMaquina = { viewModel.maquina?.imprimirTicketsPendientes() },
                         pagoMixto = pagoMixtoVisible(currentState),
+                        cobroDeMesa = viewModel.cobroDeMesa,
                     )
                     TipSelectionSheet(
                         amountCents = currentState.amount,
@@ -840,6 +841,7 @@ fun PaymentFlowScreen(
                         { if (toqueDeLaFaseVigente(currentState)) viewModel.abrirPropinaDesdeElCobro() }
                     } else null,
                     pagoMixto = pagoMixto,
+                    cobroDeMesa = viewModel.cobroDeMesa,
                     avisosDeMesa = {
                         if (eligiendo != null && rechazo != null) {
                             AvisoDeRechazoDelUltimoPago(rechazo) {

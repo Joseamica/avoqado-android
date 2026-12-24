@@ -14,7 +14,11 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
+import com.avoqado.pos.core.data.network.EnvioConLlave
 import com.avoqado.pos.core.data.network.RespuestaProhibida
+import com.avoqado.pos.core.data.network.ServerErrorText
+import com.avoqado.pos.core.data.network.SesionCambiada
+import com.avoqado.pos.core.data.network.conSello
 import com.avoqado.pos.core.data.network.leerCancelable
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -85,14 +89,41 @@ class ClassSessionApi @Inject constructor(
             .build()
     }.mapCatching { json.decodeFromString(ClassSession.serializer(), it) }
 
-    suspend fun addAttendee(sessionId: String, body: AddAttendeeRequest): Result<ClassSessionAttendee> = call {
-        val payload = json.encodeToString(AddAttendeeRequest.serializer(), body).toRequestBody(jsonMedia)
-        Request.Builder().url("${base() ?: error("No venue")}/$sessionId/attendees").post(payload).build()
-    }.mapCatching { json.decodeFromString(ClassSessionAttendee.serializer(), it) }
+    /** Lo que se mandó y no contestó. Se cambia al quitar a alguien: volver a inscribirla ya es otra inscripción. */
+    @Volatile private var altas = altasDeCero()
+
+    /** Una hora y no 10 min: «No se pudo confirmar» puede esperar abierta a que vuelva el internet (el SERVIDOR guarda la llave 24 h). */
+    private fun altasDeCero() = EnvioConLlave(client, vigenciaNanos = java.util.concurrent.TimeUnit.HOURS.toNanos(1))
+
+    /**
+     * hz:99e19f75:D3: con llave, porque descuenta de su paquete: si la respuesta se pierde, repetir contesta lo que ya se hizo, sin otro lugar ni
+     * otro descuento.
+     */
+    suspend fun addAttendee(sessionId: String, body: AddAttendeeRequest): Result<ClassSessionAttendee> = runCatching {
+        val url = "${base() ?: error("No venue")}/$sessionId/attendees"
+        val sello = secureStorage.generacion
+        val payload = json.encodeToString(AddAttendeeRequest.serializer(), body)
+        val r = try {
+            altas.post(url, payload, confirma = { leerAsistente(it).isSuccess }) { conSello(sello) }
+        } catch (e: SesionCambiada) {
+            throw InscripcionSinConfirmar() // entró otra persona a media petición
+        }
+        when (r) {
+            EnvioConLlave.Desenlace.SinConfirmar -> throw InscripcionSinConfirmar()
+            EnvioConLlave.Desenlace.NuncaSalio -> throw java.io.IOException("Sin conexión, intenta de nuevo")
+            is EnvioConLlave.Desenlace.Respondio -> {
+                val (motivo, codigo) = ServerErrorText.mensajeYCodigo(r.cuerpo)
+                if (r.codigo == 409 && motivo != null && codigo in YaSeConto.CODIGOS) throw YaSeConto(motivo, aMano = codigo == YaSeConto.A_MANO)
+                leerAsistente(cuerpoOMotivo(r.codigo, r.cuerpo, "POST $url")).getOrThrow()
+            }
+        }
+    }
+
+    private fun leerAsistente(cuerpo: String) = runCatching { json.decodeFromString(ClassSessionAttendee.serializer(), cuerpo) }
 
     suspend fun removeAttendee(sessionId: String, reservationId: String): Result<Unit> = call {
         Request.Builder().url("${base() ?: error("No venue")}/$sessionId/attendees/$reservationId").delete().build()
-    }.map { Unit }
+    }.map { altas = altasDeCero() }
 
     /**
      * @param background la petición corre SOLA (carga inicial, tick periódico,
@@ -124,10 +155,15 @@ class ClassSessionApi @Inject constructor(
                 client.newCall(req).execute().use { it.code to (it.body?.string() ?: "") }
             }
         }
+        cuerpoOMotivo(code, body, "${req.method} ${req.url}")
+    }
+
+    /** El cuerpo de un 2xx; si no, falla con el motivo que se enseña. */
+    private fun cuerpoOMotivo(code: Int, body: String, peticion: String): String =
         if (code in 200..299) {
             body
         } else {
-            Log.e(tag, "${req.method} ${req.url} -> $code: ${body.take(300)}")
+            Log.e(tag, "$peticion -> $code: ${body.take(300)}")
             when (code) {
                 // Un 403 que no es nuestro (Cloudflare, el proxy de la red) es la conexión, no el puesto: lo mismo que decide
                 // `ForbiddenInterceptor` (D3, Codex r7 #3).
@@ -143,5 +179,21 @@ class ClassSessionApi @Inject constructor(
                 else -> error(apiErrorMessage(code, body))
             }
         }
+}
+
+/** hz:99e19f75:D3: salió y no se sabe si quedó. Repetir es seguro (misma llave). [sinRed]: la repetición no pudo salir, y sigue sin saberse. */
+class InscripcionSinConfirmar(sinRed: Boolean = false) : Exception(
+    if (sinRed) "Sin conexión. No se sabe si quedó en la clase. Inténtalo otra vez cuando vuelva el internet: no se inscribe ni se descuenta dos veces."
+    else "No se sabe si quedó en la clase. Inténtalo otra vez: no se inscribe ni se descuenta dos veces.",
+)
+
+/**
+ * El SERVIDOR no escribió nada: ya tiene lugar en esta clase o, si es [aMano], hace rato alguien le descontó una clase desde su ficha. La pantalla
+ * pregunta con [message] y, si es otra, repite con [AddAttendeeRequest.addAnother].
+ */
+class YaSeConto(override val message: String, val aMano: Boolean) : Exception(message) {
+    internal companion object {
+        const val A_MANO = "ALREADY_REDEEMED"
+        val CODIGOS = setOf("ALREADY_ENROLLED", A_MANO)
     }
 }

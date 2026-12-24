@@ -23,7 +23,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -37,8 +36,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.avoqado.pos.designsystem.components.AvoqadoSuccessToast
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.PrimaryButton
@@ -51,7 +50,6 @@ import com.avoqado.pos.reservations.domain.ReservationStateMachine
 import com.avoqado.pos.reservations.presentation.components.ActionSheetCenter
 import com.avoqado.pos.reservations.presentation.components.ActionSheetItem
 import com.avoqado.pos.reservations.presentation.detail.RescheduleConfirmSheet
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalTime
@@ -89,22 +87,8 @@ fun CalendarTabHost(
     val scope = rememberCoroutineScope()
 
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            // Volver a la pestaña no es pedir nada: es la app poniéndose al día.
-            if (event == Lifecycle.Event.ON_RESUME) viewModel.refresh(background = true)
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-
-    LaunchedEffect(isOnline) {
-        while (isOnline) {
-            delay(30_000)
-            // Tick automático: si el server dice 403 se anota en la pantalla, pero
-            // jamás salta un modal sobre el mesero cada 30 segundos.
-            viewModel.refresh(showLoading = false, background = true)
-        }
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) { viewModel.mantenerAlDia() }
     }
 
     fun openSheetAtSlot(date: LocalDate, time: LocalTime) {
@@ -157,7 +141,9 @@ fun CalendarTabHost(
                 // D6 · A: sin red es un estado normal, no un error: gris, y sin «acciones pendientes» (ya no hay cola).
                 Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
                     Text(
-                        text = "Sin conexión",
+                        text = "Sin conexión" + state.leidoDesde?.let {
+                            " · " + textoSinActualizar(it, VenueTimeZone.now(venueZone.id).toLocalDate()).replaceFirstChar(Char::lowercase)
+                        }.orEmpty(),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(8.dp),
@@ -170,6 +156,20 @@ fun CalendarTabHost(
             val openReschedule: (Reservation, ZonedDateTime, ZonedDateTime) -> Unit = { r, s, e ->
                 pendingReschedule = Triple(r, s, e)
             }
+            val avisos = listOfNotNull(
+                "No se pudieron cargar las clases.".takeIf { state.faltanSoloClases },
+                state.sinActualizarDesde?.takeIf { isOnline }?.let {
+                    textoSinActualizar(it, VenueTimeZone.now(venueZone.id).toLocalDate())
+                },
+            )
+            if (avisos.isNotEmpty()) {
+                AvisoSobreElCalendario(
+                    texto = avisos.joinToString(" "),
+                    boton = if (state.faltanSoloClases) "Reintentar" else "Actualizar",
+                    cargando = state.isLoading,
+                    onReintentar = { viewModel.refresh() },
+                )
+            }
             when (state.view) {
                 CalendarView.DAY -> CalendarDayView(
                     state = state,
@@ -179,6 +179,7 @@ fun CalendarTabHost(
                     onClassSessionClick = { onOpenClassSession(it.id) },
                     onSlotTap = ::openSheetAtSlot,
                     onReservationReschedule = openReschedule,
+                    onReintentar = { viewModel.refresh() },
                 )
                 CalendarView.WEEK -> CalendarWeekView(
                     state = state,
@@ -188,6 +189,7 @@ fun CalendarTabHost(
                     onClassSessionClick = { onOpenClassSession(it.id) },
                     onSlotTap = ::openSheetAtSlot,
                     onReservationReschedule = openReschedule,
+                    onReintentar = { viewModel.refresh() },
                 )
             }
         }

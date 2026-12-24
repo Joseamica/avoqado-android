@@ -15,6 +15,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.avoqado.pos.core.data.network.FalloDeLectura
@@ -37,13 +38,17 @@ fun AvisoDeLecturaFallida(
     textos: TextosDeLecturaFallida,
     onReintentar: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Sin él, el del [fallo]. */
+    icono: ImageVector? = null,
+    boton: String = "Reintentar",
+    cargando: Boolean = false,
 ) {
     Column(
         modifier = modifier.padding(AvoqadoTheme.spacing.xl),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Icon(
-            imageVector = if (fallo == FalloDeLectura.SIN_RED) Icons.Outlined.CloudOff else Icons.Filled.ErrorOutline,
+            imageVector = icono ?: if (fallo == FalloDeLectura.SIN_RED) Icons.Outlined.CloudOff else Icons.Filled.ErrorOutline,
             contentDescription = null,
             modifier = Modifier.size(48.dp),
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -64,6 +69,6 @@ fun AvisoDeLecturaFallida(
             modifier = Modifier.widthIn(max = 420.dp),
         )
         Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xl))
-        PrimaryButton(text = "Reintentar", onClick = onReintentar)
+        PrimaryButton(text = boton, onClick = onReintentar, isLoading = cargando)
     }
 }
