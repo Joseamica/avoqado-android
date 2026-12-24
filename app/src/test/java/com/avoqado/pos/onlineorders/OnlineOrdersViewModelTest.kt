@@ -2632,8 +2632,8 @@ class OnlineOrdersViewModelTest {
                 vm, "guardado:p:o1", com.avoqado.pos.onlineorders.presentation.textoDelPagado(r, "W4K7", conPin = true),
                 contestaSinSaber = { coEvery { repo.yaLlegoPagado("o1", any(), any()) } coAnswers { mandadas++; r } },
                 contestaTarde = {
-                    CompletableDeferred<Unit>().also {
-                        coEvery { repo.yaLlegoPagado("o1", any(), any()) } coAnswers { mandadas++; it.await(); ResultadoYaLlegoPagado.Entregar }
+                    CompletableDeferred<Unit>().also { tarde ->
+                        coEvery { repo.yaLlegoPagado("o1", any(), any()) } coAnswers { mandadas++; tarde.await(); ResultadoYaLlegoPagado.Entregar }
                     }
                 },
             ) { vm.yaLlego(pagado()) }
@@ -2650,8 +2650,8 @@ class OnlineOrdersViewModelTest {
                 vm, llave, com.avoqado.pos.onlineorders.presentation.textoDeDesenlace(r, "W4K7")!!,
                 contestaSinSaber = { coEvery { repo.yaLlego("g1", null, null, any(), any()) } returns r },
                 contestaTarde = {
-                    CompletableDeferred<Unit>().also {
-                        coEvery { repo.yaLlego("g1", null, null, any(), any()) } coAnswers { it.await(); com.avoqado.pos.onlineorders.domain.ResultadoYaLlego.SeCancelo }
+                    CompletableDeferred<Unit>().also { tarde ->
+                        coEvery { repo.yaLlego("g1", null, null, any(), any()) } coAnswers { tarde.await(); com.avoqado.pos.onlineorders.domain.ResultadoYaLlego.SeCancelo }
                     }
                 },
             ) { vm.yaLlego(guardado()) }
@@ -2662,8 +2662,8 @@ class OnlineOrdersViewModelTest {
             vm, "guardado:g:g1", TextosPedidosEnLinea.NO_SE_PUDO_CONFIRMAR_CANCELACION,
             contestaSinSaber = { coEvery { repo.cancelarGuardado("g1", any(), any()) } returns com.avoqado.pos.onlineorders.domain.ResultadoCancelarGuardado.SIN_RESPUESTA },
             contestaTarde = {
-                CompletableDeferred<Unit>().also {
-                    coEvery { repo.cancelarGuardado("g1", any(), any()) } coAnswers { it.await(); com.avoqado.pos.onlineorders.domain.ResultadoCancelarGuardado.CANCELADO }
+                CompletableDeferred<Unit>().also { tarde ->
+                    coEvery { repo.cancelarGuardado("g1", any(), any()) } coAnswers { tarde.await(); com.avoqado.pos.onlineorders.domain.ResultadoCancelarGuardado.CANCELADO }
                 }
             },
         ) { vm.cancelarGuardado(guardado()) }
