@@ -2,14 +2,22 @@ package com.avoqado.pos.customers.presentation
 
 import android.app.Application
 import androidx.activity.ComponentActivity
+import androidx.activity.ComponentDialog
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import com.avoqado.pos.bloqueo.PantallaDelPos
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import io.mockk.every
@@ -24,6 +32,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
 
 /** hz:94a235df:D4: la X y «atrás» de «Crear cliente» seguían vivos mientras guardaba, y la persona creada no llegaba a la venta. */
 @RunWith(RobolectricTestRunner::class)
@@ -32,9 +41,10 @@ class CrearClienteGuardandoTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
     private val guardando = MutableStateFlow(false)
+    private val terminada = MutableStateFlow<CustomersViewModel.AltaTerminada?>(null)
     private val vm = mockk<CustomersViewModel>(relaxed = true) {
         every { isSaving } returns guardando
-        every { altaTerminada } returns MutableStateFlow(null)
+        every { altaTerminada } returns terminada
     }
     private var abierto by mutableStateOf(true)
     private var alta by mutableStateOf<Long?>(null)
@@ -55,6 +65,71 @@ class CrearClienteGuardandoTest {
             }
         }
         rule.waitForIdle()
+    }
+
+    /** hz:94a235df:D11: la hoja de una venta ya cobrada, con el formulario adentro. */
+    private fun montarEnHoja() {
+        rule.setContent {
+            AvoqadoTheme {
+                if (abierto) HojaDeClientes(onCerrar = { abierto = false }) {
+                    CreateCustomerView(
+                        viewModel = vm, initialPhone = null, initialName = "Ana", onCustomerCreated = {},
+                        onBack = {}, alta = alta, onAlta = { alta = it },
+                    )
+                }
+            }
+        }
+        rule.waitForIdle()
+    }
+
+    private fun arrastrarHaciaAbajo() {
+        rule.onNodeWithText("Crear cliente").performTouchInput { swipeDown(startY = 0f, endY = 500f, durationMillis = 100) }
+        rule.waitForIdle()
+    }
+
+    /** En horizontal la hoja mide 640 dp al centro: el borde izquierdo es fondo. */
+    private fun tocarElFondo() {
+        rule.onNodeWithContentDescription("Close sheet").performTouchInput { click(Offset(10f, height / 2f)) }
+        rule.waitForIdle()
+    }
+
+    private fun atrasDeLaHoja() {
+        rule.runOnUiThread { (ShadowDialog.getLatestDialog() as ComponentDialog).onBackPressedDispatcher.onBackPressed() }
+        rule.waitForIdle()
+    }
+
+    private fun laHojaSigue(como: String) {
+        assertTrue("la hoja se cerro al $como", abierto)
+        rule.onNodeWithText("Crear cliente").assertIsDisplayed()
+    }
+
+    @Test fun `la hoja no se descarta mientras guarda ni arrastrando ni tocando el fondo ni con atras`() {
+        montarEnHoja()
+        guardar(true)
+
+        arrastrarHaciaAbajo(); laHojaSigue("arrastrar")
+        tocarElFondo(); laHojaSigue("tocar el fondo")
+        atrasDeLaHoja(); laHojaSigue("ir atras")
+    }
+
+    @Test fun `si el alta falla la hoja sigue y dice el motivo y ya se puede cerrar arrastrando`() {
+        montarEnHoja()
+        guardar(true)
+        arrastrarHaciaAbajo()
+        rule.runOnIdle { terminada.value = CustomersViewModel.AltaTerminada(numero = 1L, error = "Ese correo ya existe"); guardando.value = false }
+        rule.waitForIdle()
+
+        rule.onNodeWithText("Ese correo ya existe").assertIsDisplayed()
+        rule.onNodeWithText("Entendido").performClick()
+        laHojaSigue("fallar")
+        arrastrarHaciaAbajo()
+        assertFalse("sin guardar, arrastrar la cierra", abierto)
+    }
+
+    @Test fun `sin guardar, tocar el fondo cierra la hoja`() {
+        montarEnHoja()
+        tocarElFondo()
+        assertFalse(abierto)
     }
 
     private fun atras() {
@@ -103,10 +178,10 @@ class CrearClienteGuardandoTest {
 
     private fun fuente(ruta: String) = java.io.File("src/main/java/com/avoqado/pos/$ruta").readText()
 
-    /** Robolectric no reproduce que en Android 16 Material le gane al de adentro: se vigila que las tres hojas le quiten su «atrás». */
-    @Test fun `las hojas con Crear cliente atienden su propio atras`() {
+    /** Las tres pantallas no se montan aquí: se vigila que abran la hoja probada arriba y no una suya. */
+    @Test fun `el detalle, el reembolso y el cambio usan esa hoja`() {
         listOf("IssueRefundSheet", "TransactionDetailSheet", "exchange/ExchangeScreen").forEach {
-            assertTrue(it, "else cerrarHoja" in fuente("transactions/presentation/$it.kt"))
+            assertTrue(it, "HojaDeClientes(onCerrar = cerrarHoja)" in fuente("transactions/presentation/$it.kt"))
         }
     }
 
