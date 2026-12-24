@@ -178,8 +178,8 @@ class ConnectivityMonitor @Inject constructor(
      * hz:2ff61ccf:D4: llegó un 5xx y el SERVIDOR acaba de contestar bien otra cosa: falla A MEDIAS. Apagar la bandera aquí hacía un ciclo:
      * el siguiente 200 la prendía, todas las pantallas y colas volvían a pedir lo suyo, y entre eso venía otro 5xx (medido: 70 peticiones en
      * unos 7 s). Ahora aguanta [RETRY_INTERVAL_MS] desde que volvió. Al cumplirse se apaga y se le pregunta a la salud: la cola que recibió
-     * ese 5xx espera el «volvió» para reenviar, así que la vuelta se aplaza, no se pierde. Sólo para respuestas: si nadie contesta,
-     * [reportServerError] la apaga al instante.
+     * ese 5xx espera el «volvió» para reenviar, así que la vuelta se aplaza, no se pierde. Sólo para respuestas (también el 401 cuya
+     * sesión no se pudo renovar): si nadie contesta, [reportServerError] la apaga al instante.
      * @return `false` si no hay nada que aplazar: se apaga ya.
      */
     @Synchronized
@@ -190,7 +190,8 @@ class ConnectivityMonitor @Inject constructor(
         if (retryJob?.isActive != true) retryJob = scope.launch {
             delay(faltaMs)
             reportServerError()
-            scope.launch { elServidorContesta() }
+            // Con plazo propio: que la salud tarde (una base saturada) no dice que nadie contesta (`sinRespuesta`); eso lo dice el ping.
+            scope.launch { elServidorContestaEn(PLAZO_DE_LA_SALUD_DE_FONDO_MS) }
         }
         return true
     }

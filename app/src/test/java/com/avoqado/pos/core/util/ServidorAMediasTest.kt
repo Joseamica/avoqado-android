@@ -1,12 +1,14 @@
 package com.avoqado.pos.core.util
 
 import com.avoqado.pos.core.data.network.ConnectivityInterceptor
+import com.avoqado.pos.core.data.network.SesionSinRenovar
 import com.avoqado.pos.payment.data.PaymentSyncService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
@@ -53,8 +55,8 @@ class ServidorAMediasTest {
         runCatching { server.shutdown() }
     }
 
-    private fun pedir(ruta: String) {
-        runCatching { cliente.newCall(Request.Builder().url(server.url(ruta)).build()).execute().close() }
+    private fun pedir(ruta: String, con: OkHttpClient = cliente) {
+        runCatching { con.newCall(Request.Builder().url(server.url(ruta)).build()).execute().close() }
     }
 
     /** Cuántas veces «volvió» el servidor; en cada una, [alVolver] vuelve a pedir lo suyo, como las pantallas y las colas. */
@@ -90,7 +92,48 @@ class ServidorAMediasTest {
         assertTrue("volvió ${vueltas.get()} veces en 3 s, con ${server.requestCount} peticiones", vueltas.get() <= 1)
     }
 
+    /**
+     * Auditoría r1 #1: con la llave vencida, el SERVIDOR contesta 401 y lo que falla es renovarla. Eso llega como [SesionSinRenovar], una
+     * IOException, y apagaba la bandera como si nadie contestara; «Pedidos» preguntaba la salud, la prendía, y otra vez.
+     */
+    @Test fun `D4 con la sesion sin poder renovarse y la salud sana tampoco hay ciclo`() {
+        for (motivo in listOf("servidor:503", "red:SocketTimeoutException")) {
+            rutas["/api/public/healthcheck"] = saludSana
+            rutas["/saldo"] = MockResponse().setResponseCode(401)
+            val vencida = cliente.newBuilder().authenticator(object : okhttp3.Authenticator {
+                override fun authenticate(route: okhttp3.Route?, response: okhttp3.Response): Request? {
+                    response.body?.close()
+                    throw SesionSinRenovar(motivo)
+                }
+            }).build()
+            val vueltas = contarVueltas { pantallas.launch { pedir("/saldo", vencida) } }
+            pantallas.launch(start = CoroutineStart.UNDISPATCHED) {
+                m.isServerReachable.collect { vivo -> if (!vivo) m.nadieContesta() }
+            }
+            pedir("/saldo", vencida)
+            Thread.sleep(3_000)
+            assertTrue("$motivo: volvió ${vueltas.get()} veces en 3 s, con ${server.requestCount} peticiones", vueltas.get() <= 1)
+            pantallas.coroutineContext.cancelChildren()
+        }
+    }
+
     // MARK: - Lo que no puede empeorar
+
+    /**
+     * Auditoría r1 #2: la salud que se pregunta sola al vencer la espera no decide «nadie contesta». Una base saturada la deja sin
+     * respuesta mientras el SERVIDOR sí contesta, y con eso el efectivo se iba a la cola sin intentarlo.
+     */
+    @Test fun `D4 la salud que no alcanza a contestar al vencer la espera no dice que nadie contesta`() = runBlocking {
+        rutas["/cuenta"] = MockResponse().setBody("{}")
+        rutas["/api/public/healthcheck"] = MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)
+        pedir("/saldo")
+        pedir("/cuenta")
+        reloj += 8_000
+        pedir("/saldo")
+        withTimeout(5_000) { m.isServerReachable.first { !it } }
+        delay(1_000)
+        assertFalse(m.sinRespuesta.value)
+    }
 
     @Test fun `D4 un 5xx suelto la apaga y el siguiente 200 la prende al instante como antes`() {
         rutas["/cuenta"] = MockResponse().setBody("{}")
@@ -134,7 +177,7 @@ class ServidorAMediasTest {
         pantallas.launch(start = CoroutineStart.UNDISPATCHED) {
             PaymentSyncService.alReconectar(m.isServerReachable, esperaMs = 0) { salidas++; pedir("/cola") }
         }
-        reloj += 9_800
+        reloj += 8_000
         repeat(5) { pedir("/cola") } // cinco 5xx, una sola caída
         assertTrue("aplazada: sigue prendida", m.isServerReachable.value)
         assertEquals(0, salidas)
@@ -150,7 +193,7 @@ class ServidorAMediasTest {
         pedir("/saldo")
         pedir("/cuenta")
         rutas.clear()
-        reloj += 9_800
+        reloj += 8_000
         pedir("/cuenta")
         assertTrue("aplazada", m.isServerReachable.value)
         withTimeout(5_000) { m.isServerReachable.first { !it } }

@@ -25,7 +25,9 @@ class ConnectivityInterceptor(
             // OkHttp también cancela al vencer el plazo y aquí no se distingue: ésa sigue contando como falla. Una sesión
             // que no se pudo renovar tampoco se ignora: su falla viene de OTRA llamada, que el servidor sí contestó mal.
             val laCanceloLaApp = e !is SesionSinRenovar && chain.call().isCanceled() && chain.call().timeout().timeoutNanos() == 0L
-            if (!laCanceloLaApp) connectivityMonitor.reportServerError()
+            // hz:2ff61ccf:D4: la sesión sin renovar nace de un 401: el SERVIDOR sí contestó ESTA petición. Cuenta como un 5xx.
+            val seAplaza = e is SesionSinRenovar && connectivityMonitor.aplazarLaCaida()
+            if (!laCanceloLaApp && !seAplaza) connectivityMonitor.reportServerError()
             throw e
         }
 
