@@ -36,6 +36,13 @@ class AvisoDeTerminalDeAvoqadoTest {
         assertFalse(AvisoDeTerminalDeAvoqado.aplica(tipo("Terminal BBVA", "OTHER", sistema = false)))
     }
 
+    @Test fun `sin mesa (un salon, una tienda) el consejo no habla de mesas (hz a71fa74a D11)`() {
+        assertEquals("Para cobrar una mesa con la terminal, entra a «Mesas» en la terminal: así queda un solo cobro.",
+            AvisoDeTerminalDeAvoqado.consejo(deMesa = true))
+        assertEquals("Para cobrar con la terminal, toca «Cobrar con terminal»: así queda un solo cobro.",
+            AvisoDeTerminalDeAvoqado.consejo(deMesa = false))
+    }
+
     @Test fun `el boton de registrar dice el monto`() {
         assertEquals("Fue otra terminal: registrar \$25.00", AvisoDeTerminalDeAvoqado.registrar("\$25.00"))
     }
