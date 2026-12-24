@@ -4,12 +4,15 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.articles.data.ArticlesRepository
+import com.avoqado.pos.articles.data.model.ArticleCategory
 import com.avoqado.pos.articles.data.model.ArticleModifier
 import com.avoqado.pos.articles.data.model.ArticleProduct
 import com.avoqado.pos.articles.data.model.ArticleSection
+import com.avoqado.pos.articles.data.model.CreditPack
 import com.avoqado.pos.articles.data.model.CreditPackItem
 import com.avoqado.pos.articles.data.model.DiscountScope
 import com.avoqado.pos.articles.data.model.DiscountType
+import com.avoqado.pos.articles.data.model.ModifierGroup
 import com.avoqado.pos.articles.data.model.PriceType
 import com.avoqado.pos.articles.data.model.ProductOption
 import com.avoqado.pos.articles.data.model.ProductType
@@ -427,6 +430,8 @@ class ArticlesViewModel @Inject constructor(
         name: String,
         description: String? = null,
         color: String? = null,
+        /** hz:00e03653:D13: la categoría con la que se abrió la hoja; vaciar un dato que traía lo borra (como en [updateProduct]). */
+        abiertaCon: ArticleCategory? = null,
         onResult: (Boolean) -> Unit = {},
     ) {
         if (sinPermiso(AccionDeArticulos.EDITAR_CATEGORIA, onResult)) return
@@ -435,8 +440,8 @@ class ArticlesViewModel @Inject constructor(
             try {
                 val payload = buildJsonObject {
                     put("name", name)
-                    if (description != null) put("description", description)
-                    if (color != null) put("color", color)
+                    if (description != null) put("description", description) else if (!abiertaCon?.description.isNullOrBlank()) put("description", JsonNull)
+                    if (color != null) put("color", color) else if (!abiertaCon?.color.isNullOrBlank()) put("color", JsonNull)
                 }.toString()
                 repository.clearError()
                 val success = repository.updateCategory(categoryId, payload)
@@ -509,6 +514,8 @@ class ArticlesViewModel @Inject constructor(
         onModificadorCreado: (indice: Int, id: String) -> Unit = { _, _ -> },
         /** hz:5fad4f26:D10: las opciones que el SERVIDOR no dejó quitar; la hoja las vuelve a enseñar. */
         onSiguenActivas: (ids: List<String>) -> Unit = {},
+        /** hz:00e03653:D13: el grupo con el que se abrió la hoja; vaciar el «Mín» que traía lo quita. */
+        abiertoCon: ModifierGroup? = null,
         onResult: (Boolean) -> Unit = {},
     ) {
         if (sinPermiso(AccionDeArticulos.EDITAR_MODIFICADORES, onResult)) return
@@ -526,13 +533,18 @@ class ArticlesViewModel @Inject constructor(
                 repository.clearError()
                 // hz:5fad4f26:D10: si quitar opciones deja el grupo sin vender lo decide el SERVIDOR al archivar (`minimoDelGrupo.ts`, que
                 // cuenta las que se repiten y la hoja no ve); su motivo se queda en la hoja. Contar filas aquí bloqueaba de más.
-                // Vacío no borra el mínimo: el PATCH omite el campo y el servidor conserva el que tenía.
                 // PATCH group metadata
                 val groupPayload = buildJsonObject {
                     put("name", name)
                     put("required", required)
                     put("allowMultiple", allowMultiple)
-                    if (minSelections != null) put("minSelections", minSelections)
+                    // Vaciar el «Mín» que traía = sin mínimo (hz:00e03653:D13). El servidor no acepta `null` ahí: es 0, o 1 si es
+                    // obligatorio. Sin selección múltiple el campo ni se ve y el servidor lo ajusta solo.
+                    if (minSelections != null) {
+                        put("minSelections", minSelections)
+                    } else if (allowMultiple && (abiertoCon?.minSelections ?: 0) > 0) {
+                        put("minSelections", if (required) 1 else 0)
+                    }
                     // Con selección múltiple, vacío = sin máximo: va `null` explícito porque, sin el campo, el servidor deja
                     // el máximo que tenía. Sin selección múltiple el campo ni se ve: ahí `null` no es «lo vació alguien».
                     if (allowMultiple) put("maxSelections", maxSelections)
@@ -948,6 +960,8 @@ class ArticlesViewModel @Inject constructor(
         active: Boolean,
         /** Null = la persona no tocó los renglones: no se mandan y el SERVIDOR conserva los suyos ([renglonesSiCambiaron]). */
         items: List<CreditPackItemInput>?,
+        /** hz:00e03653:D13: el paquete con el que se abrió la hoja; vaciar la descripción que traía la borra. */
+        abiertoCon: CreditPack? = null,
         onResult: (Boolean) -> Unit = {},
     ) {
         if (sinPermiso(AccionDeArticulos.EDITAR_PAQUETE, onResult)) return
@@ -956,7 +970,7 @@ class ArticlesViewModel @Inject constructor(
             try {
                 val payload = buildJsonObject {
                     put("name", name)
-                    if (description != null) put("description", description)
+                    if (description != null) put("description", description) else if (!abiertoCon?.description.isNullOrBlank()) put("description", JsonNull)
                     put("price", price)
                     // Vacío = sin vigencia: va `null` explícito; sin el campo, el servidor deja la que tenía. Lo ya vendido conserva su fecha.
                     put("validityDays", validityDays)
