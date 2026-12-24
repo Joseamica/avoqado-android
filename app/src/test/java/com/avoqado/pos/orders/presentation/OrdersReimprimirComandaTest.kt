@@ -126,6 +126,17 @@ class OrdersReimprimirComandaTest {
         assertEquals(3, dispatcherFalso.ultimasLineas.size)
     }
 
+    /** hz:4e5813dd:D2: la cocina no vuelve a preparar lo que Uber o Rappi retiró del pedido. */
+    @Test
+    fun `lo que la app de reparto retiro no se vuelve a mandar a cocina`() = runTest {
+        val (cafe, muffin, te) = ordenDePrueba.items!!
+        every { repository.selectedOrder } returns MutableStateFlow(ordenDePrueba.copy(items = listOf(cafe, muffin.copy(retirado = true), te)))
+        val viewModel = createViewModel()
+        viewModel.selectOrder("orden-1")
+        viewModel.reimprimirComanda("orden-1")
+        assertEquals(listOf("item-1", "item-3"), dispatcherFalso.ultimasLineas.map { it.orderItemId })
+    }
+
     // MARK: - «No lleva comanda» (10-nov-2026): sólo una venta del POS se filtra, por su `source`
 
     @Test

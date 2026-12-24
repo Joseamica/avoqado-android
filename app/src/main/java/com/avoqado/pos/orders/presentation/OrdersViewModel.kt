@@ -454,7 +454,8 @@ class OrdersViewModel @Inject constructor(
         val categoriaPorProducto = productsRepository.products.value.associate { it.id to it.categoryId }
 
         val lineas = order.items
-            ?.filter { it.productId != null }
+            // hz:4e5813dd:D2: lo que la app de reparto retiró ya no se prepara.
+            ?.filter { it.productId != null && it.retirado != true }
             ?.map { item ->
                 RoutableItem(
                     orderItemId = item.id,
