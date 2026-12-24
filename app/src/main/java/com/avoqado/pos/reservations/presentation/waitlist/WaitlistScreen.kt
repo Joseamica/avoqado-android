@@ -170,7 +170,8 @@ fun WaitlistScreen(
 
     // hz:446f6f48:D9: se cierra al confirmar, para que ni el PIN de gerente ni un aviso queden detrás; la espera se ve en el renglón.
     porQuitar?.let { entry ->
-        val contestable = yaSePudoLeer(entry.id)
+        // Con el aviso: si la baja de otra persona falla, sale encima, y al cerrarlo el segundo toque caía aquí.
+        val contestable = yaSePudoLeer(entry.id to state.avisoAlQuitar)
         com.avoqado.pos.designsystem.components.AvoqadoDialog(
             title = "¿Quitar a ${entry.displayName} de la lista de espera?",
             description = "Perderá su lugar en la lista.",

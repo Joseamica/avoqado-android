@@ -436,4 +436,30 @@ class WaitlistPantallaTest {
         tocarFuera()
         rule.onNode(isDialog()).assertDoesNotExist()
     }
+
+    /** La baja de Ana falla con la pregunta de Beto ya abierta: su aviso sale encima y, al cerrarlo, el segundo toque caía en el «Quitar» de Beto. */
+    @Test
+    fun `D9 (hz446f6f48) - el segundo toque en Entendido no contesta la pregunta de otra persona`() {
+        abrirConAnaYBeto()
+        quitarDelRenglon(0); leerla(); confirmar().performClick()
+        rule.waitForIdle()
+        quitarDelRenglon(0) // el de Beto: el de Ana dice «Quitando…»
+        preguntaPor("Beto").assertExists()
+        leerla()
+        contestarLaBaja(0, Result.failure(UnknownHostException()))
+        leerla()
+
+        rule.mainClock.autoAdvance = false
+        rule.onNodeWithText("Entendido").performClick()
+        rule.mainClock.advanceTimeBy(100)
+        rule.onNodeWithText("No se pudo quitar").assertDoesNotExist()
+        confirmar().performClick()
+        assertEquals(listOf("w9"), quienesSalieron())
+
+        rule.mainClock.autoAdvance = true
+        leerla()
+        confirmar().performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("w9", "w10"), quienesSalieron())
+    }
 }

@@ -59,6 +59,9 @@ class WaitlistViewModel @Inject constructor(
     /** La última consulta de clientes falló por la RED. */
     private var faltanClientes = false
 
+    /** Sube con cada alta, baja, cita o cambio de filtro: una lista pedida antes ya no vale. Va antes del `init`, que pide la primera. */
+    private var cambios = 0
+
     init {
         load()
         pedirClientes()
@@ -66,11 +69,15 @@ class WaitlistViewModel @Inject constructor(
         // through the create-reservation flow — so the row leaves the "Esperando" filter
         // without requiring a manual filter toggle.
         viewModelScope.launch {
-            repository.changes.collect { load() }
+            repository.changes.collect {
+                cambios++
+                load()
+            }
         }
     }
 
     fun setFilter(status: WaitlistStatus?) {
+        if (status != _state.value.statusFilter) cambios++
         _state.update { it.copy(statusFilter = status) }
         load()
     }
@@ -92,16 +99,13 @@ class WaitlistViewModel @Inject constructor(
         }
     }
 
-    /** Cuántas veces se ha pedido la lista: sólo la última la pinta. */
-    private var lecturas = 0
-
     fun load() {
-        val esta = ++lecturas
+        val alPedirla = cambios
         _state.update { it.copy(isLoading = true, falloAlCargar = null) }
         viewModelScope.launch {
             val r = repository.fetchEntries(_state.value.statusFilter)
             // hz:446f6f48:D9: con la red lenta, una pedida antes de la baja llegaba después y regresaba a la persona con sus botones.
-            if (esta != lecturas) return@launch
+            if (alPedirla != cambios) return@launch
             _state.update { ui ->
                 if (r.isSuccess) {
                     ui.copy(isLoading = false, entries = r.getOrNull().orEmpty(), falloAlCargar = null)

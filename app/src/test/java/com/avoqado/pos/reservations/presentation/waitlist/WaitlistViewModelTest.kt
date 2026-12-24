@@ -338,4 +338,19 @@ class WaitlistViewModelTest {
         assertEquals(listOf(anotada), vm.state.value.entries)
         assertFalse(vm.state.value.isLoading)
     }
+
+    /** Dos toques en el mismo filtro piden lo mismo dos veces: una cajera autoriza el primer PIN y cierra el segundo, o la red falla a ratos. */
+    @Test
+    fun `D9 (hz446f6f48) - tocar dos veces un filtro no tira la lectura que si sirvio`() = runTest(dispatcher) {
+        val promovida = beto.copy(status = WaitlistStatus.PROMOTED)
+        val lecturas = mutableListOf<CompletableDeferred<Result<List<WaitlistEntry>>>>()
+        val vm = abiertaConLecturas(listOf(anotada), lecturas)
+
+        repeat(2) { vm.setFilter(WaitlistStatus.PROMOTED); advanceUntilIdle() }
+        lecturas[1].complete(Result.success(listOf(promovida))); advanceUntilIdle()
+        lecturas[2].complete(Result.failure(UnknownHostException("Unable to resolve host"))); advanceUntilIdle()
+
+        assertEquals(listOf(promovida), vm.state.value.entries)
+        assertFalse(vm.state.value.isLoading)
+    }
 }
