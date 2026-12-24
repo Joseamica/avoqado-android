@@ -114,8 +114,8 @@ private val CON_TODO = LEIDA.copy(customerId = "clienta", covers = 2, serviceCha
     discounts = listOf(AppliedOrderDiscount("rebaja-1", "Vecinos", 10.0)))
 
 /**
- * Lo demás que mueve el dinero de la cuenta y el SERVIDOR rechaza si ya tiene un pago; al cambiar los comensales, le quita su cobro por
- * servicio si no lo conoce. Su PIN, si hace falta, lo pide él. [enCola]: con qué se guarda sin internet; null = sólo en línea.
+ * Lo demás que mueve el dinero de la cuenta y el SERVIDOR rechaza si ya tiene un pago; al cambiar los comensales, le pone o le quita el cobro
+ * por servicio que va solo si no lo conoce. Su PIN, si hace falta, lo pide él. [enCola]: con qué se guarda sin internet; null = sólo en línea.
  */
 private enum class Cambio(val tocar: TableOrderViewModel.() -> Unit, val sale: String, val hecho: String, val siNo: String, val enCola: String? = null) {
     CORTESIA_DE_UNO({ compSentItem("r1", "Queja") }, "cortesía de r1 «Queja»", "Producto de cortesía — Queja", "No se pudo dar de cortesía"),
@@ -132,6 +132,8 @@ private enum class Cambio(val tocar: TableOrderViewModel.() -> Unit, val sale: S
 private enum class ConPago(val tocar: TableOrderViewModel.() -> Unit, val sale: String) {
     NOMBRE({ updateDetails(name = "Ana", covers = 2) }, "nombre Ana, comensales 2"),
     NOTAS({ updateDetails(notes = "Sin prisa") }, "notas Sin prisa"),
+    TIPO({ updateDetails(orderType = "TAKEOUT") }, "tipo TAKEOUT"),
+    CLIENTA({ updateDetails(customerId = "otra") }, "clienta otra"),
     QUITAR_DESCUENTO({ removeDiscount("rebaja-1") }, "quitar descuento rebaja-1"),
     MOVER({ moveTable("mesa-7") { _, _ -> } }, "mover a mesa-7"),
     ASIGNAR({ assignWaiter("juan", "Juan") }, "asignar a juan"),
@@ -207,7 +209,8 @@ private class CuentaDelMesero {
         coEvery { removeServiceCharge(VENUE, CUENTA, any()) } coAnswers { sinPin += "quitar cobro ${thirdArg<String>()}"; contesta() }
         coEvery { updateOrderDetails(VENUE, CUENTA, any()) } coAnswers {
             val d = thirdArg<OrderDetailsRequest>()
-            sinPin += listOfNotNull(d.name?.let { "nombre $it" }, d.notes?.let { "notas $it" }, d.covers?.let { "comensales $it" }).joinToString()
+            sinPin += listOfNotNull(d.name?.let { "nombre $it" }, d.notes?.let { "notas $it" }, d.covers?.let { "comensales $it" },
+                d.orderType?.let { "tipo $it" }, d.customerId?.let { "clienta $it" }).joinToString()
             contesta(); OrderDetailsResponse()
         }
         coEvery { applyOrderDiscount(VENUE, CUENTA, any()) } coAnswers { sinPin += "descuento ${thirdArg<ApplyOrderDiscountRequest>().discountId}"; contesta() }
@@ -788,7 +791,7 @@ class CortesiaYCargoConPinTest {
 
     @Test fun `con dinero sin subir no se quita el cobro por servicio`() = frenaConDinero(Cambio.QUITAR_COBRO)
 
-    @Test fun `con dinero sin subir no se cambian los comensales de una cuenta con su cobro por servicio automático`() = frenaConDinero(Cambio.COMENSALES)
+    @Test fun `con dinero sin subir no se cambian los comensales`() = frenaConDinero(Cambio.COMENSALES)
 
     @Test fun `con dinero sin subir no se aplica un descuento del catálogo`() = frenaConDinero(Cambio.DESCUENTO)
 
@@ -827,12 +830,21 @@ class CortesiaYCargoConPinTest {
         }
     }
 
-    @Test fun `con dinero sin subir, los comensales de una cuenta sin cobro por servicio automático sí cambian`() {
-        for (cargos in listOf(emptyList(), listOf(CON_TODO.serviceCharges.single().copy(isAutomatic = false))))
-            conTodo({ cuenta = CON_TODO.copy(serviceCharges = cargos); filas = listOf(fila("PAY_CASH")) }) {
-                vm.updateDetails(covers = 4)
+    /** Subirlos puede agregar un cobro por servicio encima de lo ya cobrado, y con el pago registrado el SERVIDOR ya no deja quitarlo. */
+    @Test fun `con dinero sin subir, subir de 4 a 6 comensales no sale aunque la cuenta no traiga cobro por servicio - los mismos con otro nombre sí`() {
+        for (conRed in listOf(true, false))
+            conTodo({ cuenta = CON_TODO.copy(covers = 4, serviceCharges = emptyList(), serviceChargeAmount = 0.0); filas = listOf(fila("PAY_CASH")) }) {
+                m.conRed.value = conRed
+                if (!conRed) m.contesta = { throw IOException("sin red") }
+                vm.updateDetails(covers = 6)
                 advanceUntilIdle()
-                assertEquals(listOf("comensales 4"), m.sinPin)
+                assertEquals("red $conRed", emptyList<Any>(), m.sinPin + m.enCola)
+                assertEquals("red $conRed", MESA_COBRO_SIN_SINCRONIZAR, vm.actionHint.value)
+
+                vm.updateDetails(name = "Ana", covers = 4)
+                advanceUntilIdle()
+                assertEquals("red $conRed", listOf("nombre Ana, comensales 4"), m.sinPin)
+                assertEquals("red $conRed", if (conRed) emptyList() else listOf("UPDATE_DETAILS"), m.enCola)
             }
     }
 

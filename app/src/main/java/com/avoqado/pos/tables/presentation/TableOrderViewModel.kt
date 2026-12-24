@@ -2817,10 +2817,10 @@ class TableOrderViewModel @Inject constructor(
     fun updateDetails(name: String? = null, notes: String? = null, covers: Int? = null, customerId: String? = null, orderType: String? = null) {
         val session = tableSession.current() ?: return
         val vId = venueId ?: return
-        // hz:14c40593:D14: al cambiar los comensales, el SERVIDOR puede quitar el cobro por servicio que se puso solo. Lo demás no toca el dinero.
-        val quitaElCargo = covers != null && covers != _check.value?.covers && _check.value?.serviceCharges.orEmpty().any { it.isAutomatic }
+        // hz:14c40593:D14: al cambiar los comensales, el SERVIDOR pone o quita el cobro por servicio que va solo. Lo demás no toca el dinero.
+        val cambianComensales = covers != null && covers != _check.value?.covers
         viewModelScope.launch {
-            mutarCuenta(vId, session, revisarSaldo = false, pasaConDinero = !quitaElCargo) { mutar { repository.updateOrderDetails(
+            mutarCuenta(vId, session, revisarSaldo = false, pasaConDinero = !cambianComensales) { mutar { repository.updateOrderDetails(
                 vId, session.orderId,
                 com.avoqado.pos.tables.data.OrderDetailsRequest(name = name, notes = notes, covers = covers, customerId = customerId, orderType = orderType),
             )  }}.fold(

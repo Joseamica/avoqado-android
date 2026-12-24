@@ -16,7 +16,7 @@
   con un pago no las admite; sin internet quedaba guardada y se rechazaba al subir. Ahora no sale ni se guarda: dice «No se pudo dar la cortesía» y
   la cuenta explica «Esperando que suba el pago anterior», aviso que se quita solo. Igual con todo lo que una cuenta con un pago no admite: poner o
   quitar un cobro por servicio, un descuento (del catálogo o a mano), canjear puntos, la cortesía o la cancelación de un solo producto, y cambiar los
-  comensales si la cuenta trae un cobro por servicio que se puso solo. Enviar productos, el nombre, las notas, mover, asignar y quitar un descuento
+  comensales (pueden poner o quitar un cobro por servicio). Enviar productos, el nombre, las notas, mover, asignar y quitar un descuento
   siguen igual. En Más › Cuentas, «Cancelar producto» también espera. Sin un pago por subir nada cambia, tampoco sin internet. iOS: ficha en
   `docs/proyectos/ios-por-hacer.md`.
 - **Mesas: si el internet vuelve con el cobro abierto, primero sube la última ronda y luego se cobra (ANDROID y WINDOWS, hz:14c40593:D11).** La
