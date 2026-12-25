@@ -31,7 +31,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
+import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.AvoqadoFullScreenModal
+import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 
 // MARK: - Create Option Sheet
@@ -44,7 +46,20 @@ fun CreateOptionSheet(
     val isSaving by viewModel.isSaving.collectAsState()
 
     var optionName by remember { mutableStateOf("") }
+    var saveError by remember { mutableStateOf<String?>(null) }
     val values = remember { mutableStateListOf("") }
+
+    if (saveError != null) {
+        AvoqadoDialog(
+            title = "No se pudo guardar",
+            description = saveError ?: "",
+            onDismiss = { saveError = null },
+            actionButton = {
+                PrimaryButton(text = "Entendido", onClick = { saveError = null })
+            },
+            content = {},
+        )
+    }
 
     AvoqadoFullScreenModal(
         title = "Nueva opción",
@@ -56,7 +71,9 @@ fun CreateOptionSheet(
             viewModel.createProductOption(
                 name = optionName,
                 values = validValues,
-                onSuccess = { onDismiss() },
+                onResult = { ok ->
+                    if (ok) onDismiss() else saveError = viewModel.errorMessage.value ?: "No se pudo guardar. Intenta de nuevo."
+                },
             )
         },
         primaryActionEnabled = optionName.isNotBlank() && values.any { it.isNotBlank() } && !isSaving,

@@ -14,6 +14,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import com.avoqado.pos.articles.data.model.ArticleModifier
 import com.avoqado.pos.articles.presentation.categories.CategoryFormSheet
 import com.avoqado.pos.articles.presentation.coupons.CouponFormSheet
@@ -108,6 +109,21 @@ class FormulariosNoSeCierranMientrasGuardanTest {
     @Test fun opcion() = probar("Nueva opción") { CreateOptionSheet(vm, it) }
 
     @Test fun producto() = probar("Nuevo producto") { ProductDetailView(null, vm, it) }
+
+    /** «Nueva opción» se quedaba abierta sin decir por qué: el motivo salía detrás, en la lista. */
+    @Test fun `opcion que falla dice el motivo en la hoja`() {
+        guardando.value = false
+        every { vm.errorMessage } returns MutableStateFlow("Sin conexión. Revisa la red e inténtalo de nuevo.")
+        every { vm.createProductOption(any(), any(), any()) } answers { thirdArg<(Boolean) -> Unit>().invoke(false) }
+        rule.setContent { AvoqadoTheme { if (abierta) CreateOptionSheet(vm) { abierta = false } } }
+        rule.onNodeWithText("Nombre de la opción").performTextInput("Talla")
+        rule.onNodeWithText("Valor 1").performTextInput("Grande")
+        rule.onNodeWithText("Crear").performClick()
+        rule.waitForIdle()
+
+        rule.onNodeWithText("Sin conexión. Revisa la red e inténtalo de nuevo.").assertIsDisplayed()
+        assertTrue("con el fallo la hoja se queda con lo escrito", abierta)
+    }
 
     @Test fun `sin guardado atras cierra como siempre`() {
         guardando.value = false
