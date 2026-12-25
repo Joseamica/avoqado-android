@@ -17,8 +17,10 @@ import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.local.database.PaymentSyncStatus
 import com.avoqado.pos.core.data.local.database.PendingPaymentEntity
 import com.avoqado.pos.core.data.local.database.SyncIntentPayload
+import io.mockk.Runs
 import io.mockk.coEvery
 import io.mockk.every
+import io.mockk.just
 import io.mockk.mockk
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.job
@@ -393,11 +395,11 @@ internal fun intentPayCash(
  * de aquí sino del desenlace del intento.
  */
 /**
- * Una llamada falsa que acepta el tope de las lecturas de la caja (D7, `leerConTope`): `timeout()` devuelve un `Timeout` de
- * verdad y lo demás queda tan estricto como un `mockk<Call>()` (lo que no se programa, truena).
+ * Una llamada falsa que acepta el tope de las lecturas de la caja (D7, `leerConTope`) y el del retiro (`cancel()`): `timeout()` devuelve un
+ * `Timeout` de verdad y lo demás queda tan estricto como un `mockk<Call>()` (lo que no se programa, truena).
  */
 internal fun llamadaFalsa(block: Call.() -> Unit = {}): Call =
-    mockk<Call>(block = block).also { every { it.timeout() } returns Timeout() }
+    mockk<Call>(block = block).also { every { it.timeout() } returns Timeout(); every { it.cancel() } just Runs }
 
 internal fun conectividadDePrueba(hayRed: Boolean = false): ConnectivityMonitor =
     mockk<ConnectivityMonitor>(relaxed = true).also {

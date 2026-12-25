@@ -120,6 +120,7 @@ fun DiscountFormSheet(
     AvoqadoFullScreenModal(
         title = if (isEditing) "Editar descuento" else "Nuevo descuento",
         onDismiss = onDismiss,
+        enviando = isSaving,
         primaryActionText = if (isEditing) "Guardar" else "Crear",
         onPrimaryAction = {
             // hz:00e03653:D1: «12,5» o vacío se guardaba como 0 y el descuento no descontaba. Una cortesía no lleva valor.

@@ -7,6 +7,14 @@
   Enter podía apretar otro botón. Ahora lleva un borde alrededor, en todas las pantallas, ventanas y menús. Sale al moverse con Tab; con el mouse,
   el dedo o al escribir se quita. Y con un panel abierto (el detalle de un artículo, la ficha de un producto, clientes) Tab se queda en él: antes
   llegaba a los botones de atrás y Enter podía quitar un producto que no se veía. En la tableta no cambia nada.
+- **Calendario: el «+» ya propone la siguiente hora en punto (ANDROID y WINDOWS, hz:94a235df:D21).** «Crear cita» y «Crear clase» salían con la hora
+  de ese minuto, y al tocar «Crear» un poco después se rechazaba por «pasada». A las 20:50 ahora proponen las 21:00; después de las 23:00, las
+  00:00 del día siguiente. Tocar un horario del calendario sigue poniendo ése. Y una clase que termina a medianoche o después ya se puede crear.
+  iOS: no aplica (sus «Crear cita» y «Crear clase» ya proponen una hora más tarde).
+- **Artículos: los formularios ya no se cierran mientras guardan (ANDROID y WINDOWS, hz:94a235df:D20).** Producto, categoría, cupón, paquete,
+  descuento, grupo de modificadores, modificador y opción se podían cerrar con la ✕ o «Atrás» a medio envío; si fallaba, lo capturado se perdía.
+  Ahora la ✕ se apaga, el botón dice «Guardando…» y se cierra solo al terminar; si falla, se queda con lo escrito y el motivo. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
 - **Avisos de cocina: dos toques en «Entendido» ya no cierran el aviso de otro pedido (ANDROID y WINDOWS, hz:76b70307:D1).** Con dos pedidos que no
   salieron en la impresora, repetir el toque cerraba también el segundo sin que nadie lo leyera, y «Reimprimir» podía mandar el que no era. Vale para la
   franja de pedidos en línea y la de Rappi y Uber, también cuando una sube al lugar de otra. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
@@ -36,6 +44,10 @@
 - **Más › Caja ya no se congela con miles de movimientos ni dice «Efectivo esperado $0.00» mientras carga (ANDROID y WINDOWS, hz:14c40593:D16).** Se
   dibujaban todos los movimientos de golpe, y la caja salía antes de saber cuánto debía haber. Ahora sólo se dibujan los que caben en la pantalla, y
   hasta tener la caja completa dice «Cargando la caja…». Los importes y el orden son los mismos. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Caja: el retiro de efectivo ya no se queda en «Registrando…» medio minuto (ANDROID y WINDOWS, hz:ae1ef5f1:D1).** Con WiFi pero sin respuesta
+  de Avoqado, la hoja tardaba unos 35 segundos y la cajera no sabía si había quedado. Ahora contesta en 8 segundos como máximo: «Retiro registrado. Se
+  subirá al servidor cuando vuelva la conexión.», y sube solo, una vez. El aviso tampoco espera a que salga el papel. Con internet bueno o lento sigue
+  igual, y si Avoqado no lo acepta a tiempo se dice por qué y no queda registrado. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Al cobrar una clase desde el Calendario, la venta ya sale a nombre de la clienta (ANDROID y WINDOWS, hz:2c557f40:D1).** Con «Inscribir y cobrar»
   (o «Cobrar» en «<nombre> ya tiene su lugar») la clase llegaba a la caja con «Agregar cliente» vacío: si nadie la buscaba otra vez, se perdían sus
   sellos, sus puntos y su descuento. Ahora llega puesta, con su descuento si el puesto puede aplicarlo; si no, sale el aviso de siempre para pedir
