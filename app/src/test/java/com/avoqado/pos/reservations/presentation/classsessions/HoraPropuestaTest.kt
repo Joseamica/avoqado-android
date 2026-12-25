@@ -8,6 +8,7 @@ import com.avoqado.pos.pos.data.StaffRepository
 import com.avoqado.pos.reservations.data.ClassSessionRepository
 import com.avoqado.pos.reservations.data.model.CreateClassSessionRequest
 import com.avoqado.pos.reservations.domain.horaPropuesta
+import com.avoqado.pos.reservations.domain.primeraHoraDelCalendario
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -63,10 +64,20 @@ class HoraPropuestaTest {
         assertEquals(dia to LocalTime.of(22, 0), horaPropuesta(dia, enTijuana))
     }
 
+    @Test fun `el calendario empieza antes de las 6 si algo empieza antes`() {
+        // 05:00 y 09:00 de México.
+        assertEquals(5, primeraHoraDelCalendario(listOf(enMexico("2026-12-24T15:00:00Z"), enMexico("2026-12-24T11:00:00Z"))))
+        assertEquals(6, primeraHoraDelCalendario(listOf(enMexico("2026-12-24T15:00:00Z"))))
+        assertEquals(6, primeraHoraDelCalendario(emptyList()))
+    }
+
     private var pedida: CreateClassSessionRequest? = null
 
     /** El formulario a las 23:00 con un producto elegido; [ajusta] cambia el borrador antes de «Crear». */
-    private fun crearALas23(ajusta: (CreateClassSessionDraft) -> CreateClassSessionDraft = { it }) {
+    private fun crearALas23(
+        toca: (CreateClassSessionViewModel) -> Unit = {},
+        ajusta: (CreateClassSessionDraft) -> CreateClassSessionDraft = { it },
+    ) {
         val clases = mockk<ClassSessionRepository> {
             coEvery { create(any()) } coAnswers {
                 pedida = firstArg()
@@ -81,8 +92,18 @@ class HoraPropuestaTest {
             clases, productos, personal, negocio,
             SavedStateHandle(mapOf("date" to "2099-01-15", "time" to "23:00")),
         )
+        toca(vm)
         vm.update { ajusta(it.copy(productId = "p1")) }
         vm.submit()
+    }
+
+    /** hz:94a235df:D23: «Otra hora» deja escoger minutos; la clase dura lo mismo aunque antes cruzara la medianoche. */
+    @Test fun `otra hora con minutos se manda tal cual y dura lo mismo`() {
+        crearALas23(toca = { it.setStartTime(LocalTime.of(7, 30)) })
+
+        // 07:30 a 08:30 de México.
+        assertEquals("2099-01-15T13:30:00Z", pedida?.startsAt)
+        assertEquals("2099-01-15T14:30:00Z", pedida?.endsAt)
     }
 
     @Test fun `una clase que termina despues de medianoche manda el fin al dia siguiente`() {
@@ -94,7 +115,7 @@ class HoraPropuestaTest {
     }
 
     @Test fun `sin duracion no se vuelve una clase de un dia entero`() {
-        crearALas23 { it.copy(endTime = it.startTime) }
+        crearALas23(ajusta = { it.copy(endTime = it.startTime) })
 
         assertEquals(pedida?.startsAt, pedida?.endsAt)
     }
