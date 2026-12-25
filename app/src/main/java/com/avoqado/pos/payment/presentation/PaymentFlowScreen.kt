@@ -68,6 +68,7 @@ import com.avoqado.pos.customers.presentation.CreateCustomerView
 import com.avoqado.pos.customers.presentation.CustomersView
 import com.avoqado.pos.customers.domain.esTextoDeTelefono
 import com.avoqado.pos.customers.presentation.CustomersViewModel
+import com.avoqado.pos.designsystem.components.panelEncima
 import com.avoqado.pos.payment.data.model.PaymentFlowState
 import com.avoqado.pos.payment.data.model.PaymentMethod
 import com.avoqado.pos.pos.data.model.TITULO_AVISO_DE_PRECIO
@@ -1326,6 +1327,7 @@ fun PaymentFlowScreen(
         Box(
             modifier = androidx.compose.ui.Modifier
                 .fillMaxSize()
+                .panelEncima()
                 .background(MaterialTheme.colorScheme.surface)
                 .clickable(
                     indication = null,

@@ -50,6 +50,7 @@ import com.avoqado.pos.core.util.formatMoneyFromCents
 import com.avoqado.pos.designsystem.components.AvoqadoPillTextField
 import com.avoqado.pos.designsystem.components.HojaConAtajo
 import com.avoqado.pos.designsystem.components.PrimaryButton
+import com.avoqado.pos.designsystem.components.panelEncima
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.pos.data.model.MAX_WEIGHT_KG
 import com.avoqado.pos.pos.data.model.MIN_WEIGHT_KG
@@ -85,6 +86,7 @@ fun WeightCapturePanel(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .panelEncima()
                 .background(Color.Black.copy(alpha = 0.3f))
                 .clickable(onClick = onDismiss),
         ) {
@@ -116,6 +118,7 @@ fun WeightCapturePanel(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .panelEncima()
                 .background(MaterialTheme.colorScheme.surface)
                 .clickable(
                     indication = null,

@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 import com.avoqado.pos.designsystem.components.ImmersiveWindow
+import com.avoqado.pos.designsystem.components.panelEncima
 import com.avoqado.pos.pos.presentation.product.NoteSubView
 
 /**
@@ -45,6 +46,7 @@ internal fun NotaDeLineaPendiente(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .panelEncima()
                 .background(Color.Black.copy(alpha = 0.3f))
                 .clickable(onClick = onCerrar),
         ) {

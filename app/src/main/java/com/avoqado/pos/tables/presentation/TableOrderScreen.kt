@@ -128,6 +128,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarHost
 import com.avoqado.pos.core.util.aCentavos
 import com.avoqado.pos.core.util.findActivity
+import com.avoqado.pos.designsystem.components.panelEncima
 
 /**
  * TABLE_SERVICE (PRO) — the DEDICATED table screen (Square's check view).
@@ -868,7 +869,7 @@ fun TableOrderScreen(
                 // Aquí y no arriba: registrado al abrir la cuenta, le gana al «atrás» de la categoría que queda debajo (hz:94a235df:D5).
                 BackHandler(enabled = !showPayment) { showPhoneCheck = false }
                 // Sin detener el toque, uno en un hueco de la cuenta llegaba al menú de abajo: cambiaba el tiempo o agregaba un producto.
-                Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).pointerInput(Unit) { detectTapGestures { } }) {
+                Box(modifier = Modifier.fillMaxSize().panelEncima().background(MaterialTheme.colorScheme.surface).pointerInput(Unit) { detectTapGestures { } }) {
                     Column(modifier = Modifier.fillMaxSize()) {
                         contextBar { showPhoneCheck = false }
                         HorizontalDivider()
@@ -1668,6 +1669,7 @@ fun TableOrderScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .panelEncima()
                 .background(MaterialTheme.colorScheme.surface)
                 .pointerInput(Unit) { detectTapGestures { } },
         ) {

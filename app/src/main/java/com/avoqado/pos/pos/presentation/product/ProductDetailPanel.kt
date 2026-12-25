@@ -86,6 +86,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.avoqado.pos.designsystem.components.PrimaryButton
+import com.avoqado.pos.designsystem.components.panelEncima
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.pos.data.model.Discount
 import com.avoqado.pos.pos.data.model.Product
@@ -150,6 +151,7 @@ fun ProductDetailPanel(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .panelEncima()
                 .background(Color.Black.copy(alpha = 0.3f))
                 .clickable(onClick = onDismiss),
         ) {

@@ -114,6 +114,7 @@ import com.avoqado.pos.pos.presentation.promotions.resolverModoPanel
 import com.avoqado.pos.tpvsettings.data.PanelMode
 import com.avoqado.pos.pos.presentation.scanner.BarcodeScannerView
 import com.avoqado.pos.core.domain.RoleManager
+import com.avoqado.pos.designsystem.components.panelEncima
 import com.avoqado.pos.pos.presentation.search.SearchOverlayView
 import com.avoqado.pos.scale.ScaleCaptureViewModel
 import kotlinx.coroutines.Dispatchers
@@ -1970,6 +1971,7 @@ fun CheckoutScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .panelEncima()
                 .background(MaterialTheme.colorScheme.surface),
         ) {
             Box(
@@ -2886,6 +2888,7 @@ fun CheckoutScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .panelEncima()
                 .background(MaterialTheme.colorScheme.surface),
         ) {
             Box(
@@ -3096,6 +3099,7 @@ fun CheckoutScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .panelEncima()
                 .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.28f))
                 .clickable(
                     indication = null,
@@ -3213,6 +3217,7 @@ internal fun IPhoneCartSheet(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .panelEncima()
             .background(MaterialTheme.colorScheme.surface)
             .clickable(
                 indication = null,
@@ -3323,6 +3328,7 @@ internal fun CartItemDetailPanel(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .panelEncima()
                 .background(Color.Black.copy(alpha = 0.3f))
                 .clickable(onClick = onDismiss),
         ) {
@@ -3356,6 +3362,7 @@ internal fun CartItemDetailPanel(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .panelEncima()
                 .background(MaterialTheme.colorScheme.surface)
                 .clickable(
                     indication = null,

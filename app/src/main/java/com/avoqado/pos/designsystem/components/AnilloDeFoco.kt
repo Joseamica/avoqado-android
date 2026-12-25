@@ -74,8 +74,8 @@ fun Modifier.anilloDeFoco(tapado: () -> Boolean = { false }): Modifier {
             if (!MovimientoConTab.activo || tapado()) return@drawWithContent
             val aqui = ventana?.takeIf { it.isAttached } ?: return@drawWithContent
             val lugar = elegido?.takeIf { it.isAttached }?.let { aqui.localBoundingBoxOf(it) } ?: return@drawWithContent
-            // El ancla de una hoja y el fondo del cobro miden casi lo que la ventana: no son algo que se pueda tocar.
-            if (lugar.isEmpty || (lugar.width >= size.width && lugar.height >= size.height * 0.8f)) return@drawWithContent
+            // El ancla de una hoja, un panel lateral y el fondo del cobro son casi tan altos como la ventana: no son algo que se pueda tocar.
+            if (lugar.isEmpty || lugar.height >= size.height * 0.8f) return@drawWithContent
             val marco = lugar.inflate(3.dp.toPx())
             drawRoundRect(color, marco.topLeft, marco.size, CornerRadius(12.dp.toPx()), Stroke(2.dp.toPx()))
         }
