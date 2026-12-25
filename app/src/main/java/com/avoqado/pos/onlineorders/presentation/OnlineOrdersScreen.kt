@@ -152,9 +152,10 @@ fun OnlineOrdersScreen(
     val muestraCancelarGuardado = viewModel.muestraCancelarGuardado
     val coincidenciasAlLlegar by viewModel.coincidenciasAlLlegar.collectAsState()
     val cambioDeTotal by viewModel.cambioDeTotal.collectAsState()
-    // Las ventanas de toda la app («No tienes permiso», el PIN del gerente) y el candado también tapan esta lista.
+    // Las ventanas de toda la app («No tienes permiso», el PIN del gerente), el candado y otro cobro también tapan esta lista.
     val ventanasAbiertas by PantallaDelPos.ventanasAbiertas.collectAsState()
     val tapada by PantallaDelPos.tapada.collectAsState()
+    val cobrando by PaymentOverlayState.isPaying.collectAsState()
     val dialogo = rememberDialogoDePedido()
     // La sección sale si el servidor la tiene (aunque haya algo guardado, un «no disponible» la esconde) y hay algo que decir.
     // D661: también mientras haya pagados en línea por abrir, aunque el negocio haya cambiado de modo (`seccionDeFoliosVisible`).
@@ -169,7 +170,7 @@ fun OnlineOrdersScreen(
     // hz:24d26862:D5: lo que tapa la lista o la recorre desde arriba (una ventana, un aviso): al cambiar, sus botones vuelven a esperar.
     val encima = listOf(
         dialogo.tipo, dialogo.orderId, cambioDeTotal, pausando, cobro != null, cobroAnteriorResuelto, sinConexion, noSePudoLeer, pausadaSola, aviso,
-        ventanasAbiertas, tapada,
+        ventanasAbiertas, tapada, cobrando,
     )
     val lugarFolios = lugarDeLosFolios(foliosEnPantalla, coincidenciasAlLlegar, busqueda)
 

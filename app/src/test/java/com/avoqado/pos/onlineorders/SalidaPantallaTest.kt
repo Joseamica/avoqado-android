@@ -47,6 +47,7 @@ import com.avoqado.pos.onlineorders.presentation.SeccionesBandeja
 import com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea
 import com.avoqado.pos.onlineorders.presentation.seccionDeReparto
 import com.avoqado.pos.onlineorders.presentation.seccionesDeFolios
+import com.avoqado.pos.payment.domain.PaymentOverlayState
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
@@ -81,6 +82,7 @@ class SalidaPantallaTest {
     @After fun restaurar() {
         VenueTimeZone.set(zonaDeAntes)
         PantallaDelPos.soltarTapada()
+        PaymentOverlayState.setPaying(false)
     }
 
     /** La clase termina el 6 de diciembre a las 09:00. */
@@ -746,6 +748,8 @@ class SalidaPantallaTest {
         esperan("la ventana", "listo-o1") { abierta = false }
         PantallaDelPos.marcarTapada(true)
         esperan("el candado", "listo-o2") { PantallaDelPos.soltarTapada() }
+        PaymentOverlayState.setPaying(true)
+        esperan("otro cobro", "entregado-o1") { PaymentOverlayState.setPaying(false) }
     }
 
     /** Un SERVIDOR viejo no manda ni `salida` ni el conteo; uno nuevo sin nadie esperando, tampoco. */
