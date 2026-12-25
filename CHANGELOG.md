@@ -3,6 +3,9 @@
 ## [Unreleased]
 
 ### Fixed
+- **La franja «1 operación necesita revisión» abre la lista donde sí está (ANDROID y WINDOWS, hz:0555ee15:D35).** Con un avance de cocina, un
+  descuento, una unión de cuentas o una cita por revisar decía «Ver ventas» y abría «Pendientes · 0». Ahora dice «Revisar» y abre «Operaciones por
+  revisar». Con puros cobros sigue igual. Ahí mismo, un motivo ya no sale repetido en dos renglones. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Calendario: el «+» ya propone la siguiente hora en punto (ANDROID y WINDOWS, hz:94a235df:D21).** «Crear cita» y «Crear clase» salían con la hora
   de ese minuto, y al tocar «Crear» un poco después se rechazaba por «pasada». A las 20:50 ahora proponen las 21:00; después de las 23:00, las
   00:00 del día siguiente. Tocar un horario del calendario sigue poniendo ése. Y una clase que termina a medianoche o después ya se puede crear.
