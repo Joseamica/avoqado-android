@@ -338,6 +338,10 @@ class AnticipoDelClienteTest {
         assertTrue("junto a otro producto", avisa(renglon("shampoo"), libre))
         assertFalse("sólo otro producto", avisa(renglon("shampoo")))
         assertFalse("un paquete", avisa(paquete))
+        // La segunda parte de una venta dividida: ese renglón lo pone la caja, y es de esta venta.
+        val saldo = libre.copy(name = "Saldo pendiente")
+        assertFalse("lo que falta de una venta dividida", avisa(saldo))
+        assertTrue("y además un importe tecleado", avisa(saldo, libre))
         assertFalse("el carrito vacío", avisa())
     }
 

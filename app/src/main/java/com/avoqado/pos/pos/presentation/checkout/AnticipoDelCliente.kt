@@ -63,7 +63,8 @@ data class AnticiposDeHoy(val sinUsar: List<AnticipoSinUsar> = emptyList(), val 
         val ademas = venta.fueraDeLaCita
         if (ademas.isEmpty() && !venta.isEmpty) return AnticiposDeHoy()
         val productos = ademas.mapNotNull { (it.type as? CartItemType.ProductItem)?.productId }
-        val tecleado = ademas.any { it.type is CartItemType.CustomAmount }
+        // «Saldo pendiente» nadie lo tecleó: es lo que falta de esta misma venta, dividida.
+        val tecleado = ademas.any { it.type is CartItemType.CustomAmount && it.name != "Saldo pendiente" }
         return copy(cuentas = cuentas.filter { it.orderId !in ordenes && (it.faltan > 0 || tecleado || it.productIds.any(productos::contains)) })
     }
 }
