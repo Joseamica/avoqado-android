@@ -412,23 +412,19 @@ class RefundSubmitRulesTest {
 
     // hz:0e9fdf20:D16: un producto de $800 pagado $300 + $500 apagaba el botón sin decir qué hacer.
     @Test
-    fun `producto que no cabe en este cobro - dice el total a devolver, nunca una orden que se repita en cada cobro`() {
+    fun `producto que no cabe en este cobro - un texto para todos los cobros, con el total a devolver`() {
         assertEquals(
-            "Lo elegido suma $600.00 y de este cobro quedan $500.00. Si la cuenta se pagó con varios cobros, hazlo desde el que alcance; si ninguno alcanza, por importe en cada uno hasta sumar $600.00.",
-            avisoDeProductosSobreElTope(productos = 600.0, queda = 500.0, conPropina = false),
+            "Lo elegido suma $600.00 y de este cobro quedan $500.00. Quita productos o, si la cuenta se pagó con varios cobros, hazlo desde el que alcance. " +
+                "Si ninguno alcanza: primero el de tarjeta, en la terminal; lo que falte, por importe y sin propina en los demás, hasta sumar $600.00.",
+            avisoDeProductosSobreElTope(productos = 600.0, queda = 500.0),
         )
-    }
-
-    @Test
-    fun `cobro con propina - por importe se apaga la propina, o el mesero pierde una parte`() {
-        assertTrue(avisoDeProductosSobreElTope(800.0, 500.0, conPropina = true).endsWith("hasta sumar $800.00. Apaga «Incluir propina»."))
     }
 
     @Test
     fun `cobro sin venta por devolver - no manda a quitar productos`() {
         assertEquals(
             "De este cobro ya no queda venta por reembolsar. Si la cuenta se pagó con varios cobros, hazlo desde otro.",
-            avisoDeProductosSobreElTope(productos = 100.0, queda = 0.0, conPropina = true),
+            avisoDeProductosSobreElTope(productos = 100.0, queda = 0.0),
         )
     }
 }

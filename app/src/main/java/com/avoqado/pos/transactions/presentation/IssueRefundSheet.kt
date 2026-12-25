@@ -944,9 +944,8 @@ fun IssueRefundSheet(
                     } else {
                         "Escribe el importe a reembolsar."
                     }
-                    // Con tarjeta de nuestra terminal no se manda «por importe»: ahí sólo se registra; arriba ya dice que se hace en la terminal.
-                    amountToRefund > topeActual + 0.001 -> if (tab == RefundTab.ITEMS && !enTerminal) {
-                        avisoDeProductosSobreElTope(amountToRefund, topeActual, conPropina = transaction.tipAmount > 0)
+                    amountToRefund > topeActual + 0.001 -> if (tab == RefundTab.ITEMS) {
+                        avisoDeProductosSobreElTope(amountToRefund, topeActual)
                     } else {
                         "El importe supera lo disponible (${formatMoney(topeActual)})."
                     }

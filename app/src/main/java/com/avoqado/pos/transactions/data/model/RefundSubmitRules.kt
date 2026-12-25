@@ -169,17 +169,17 @@ fun topeReembolsable(
 
 /**
  * Por qué no se pueden reembolsar esos productos desde este cobro, y qué hacer (hz:0e9fdf20:D16). El SERVIDOR topa cada devolución a lo
- * que queda de ESE cobro: un producto de $800 pagado $300 + $500 no cabe en ninguno. La app no sabe cuántos cobros tiene la cuenta ni qué
- * se devolvió en los demás: por eso el texto es condicional y dice el TOTAL a devolver, nunca «Reembolsa $500.00» (con otro producto en
- * la cuenta, esa orden repetida en el segundo cobro devolvía de más).
+ * que queda de ESE cobro: un producto de $800 pagado $300 + $500 no cabe en ninguno. La app no sabe cuántos cobros tiene la cuenta, con qué
+ * se pagaron ni qué se devolvió en ellos: por eso es UN texto para todos y dice el TOTAL. Una orden por cobro («Reembolsa $500.00 aquí»)
+ * se repetía en el segundo y devolvía de más; y por importe, una tarjeta de nuestra terminal sólo se registra.
  */
-fun avisoDeProductosSobreElTope(productos: Double, queda: Double, conPropina: Boolean): String =
+fun avisoDeProductosSobreElTope(productos: Double, queda: Double): String =
     if (centavosDelImporte(queda) <= 0) {
         "De este cobro ya no queda venta por reembolsar. Si la cuenta se pagó con varios cobros, hazlo desde otro."
     } else {
-        "Lo elegido suma ${formatMoney(productos)} y de este cobro quedan ${formatMoney(queda)}. Si la cuenta se pagó con varios cobros, " +
-            "hazlo desde el que alcance; si ninguno alcanza, por importe en cada uno hasta sumar ${formatMoney(productos)}." +
-            if (conPropina) " Apaga «Incluir propina»." else ""
+        "Lo elegido suma ${formatMoney(productos)} y de este cobro quedan ${formatMoney(queda)}. Quita productos o, si la cuenta se pagó con " +
+            "varios cobros, hazlo desde el que alcance. Si ninguno alcanza: primero el de tarjeta, en la terminal; lo que falte, por importe y " +
+            "sin propina en los demás, hasta sumar ${formatMoney(productos)}."
     }
 
 /**
