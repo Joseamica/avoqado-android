@@ -3,6 +3,10 @@
 ## [Unreleased]
 
 ### Fixed
+- **Calendario: el «+» ya propone la siguiente hora en punto (ANDROID y WINDOWS, hz:94a235df:D21).** «Crear cita» y «Crear clase» salían con la hora
+  de ese minuto, y al tocar «Crear» un poco después se rechazaba por «pasada». A las 20:50 ahora proponen las 21:00; después de las 23:00, las
+  00:00 del día siguiente. Tocar un horario del calendario sigue poniendo ése. Y una clase que termina a medianoche o después ya se puede crear.
+  iOS: no aplica (sus «Crear cita» y «Crear clase» ya proponen una hora más tarde).
 - **Artículos: los formularios ya no se cierran mientras guardan (ANDROID y WINDOWS, hz:94a235df:D20).** Producto, categoría, cupón, paquete,
   descuento, grupo de modificadores, modificador y opción se podían cerrar con la ✕ o «Atrás» a medio envío; si fallaba, lo capturado se perdía.
   Ahora la ✕ se apaga, el botón dice «Guardando…» y se cierra solo al terminar; si falla, se queda con lo escrito y el motivo. iOS: ficha en
