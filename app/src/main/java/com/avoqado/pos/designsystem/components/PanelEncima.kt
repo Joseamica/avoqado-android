@@ -17,6 +17,11 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 
@@ -79,6 +84,15 @@ fun Modifier.panelEncima(lugar: Int = 1): Modifier {
         .focusable()
 }
 
+/** El ancla de la [tiraEncima] mientras se ve. */
+private var tira by mutableStateOf<FocusRequester?>(null)
+
+/** Tab desde la pantalla de atrás sigue en la tira que se ve: de botón en botón caía en los que ella tapa. No consume la tecla. */
+internal fun tabSigueEnLaTira(e: KeyEvent): Boolean {
+    if (e.key == Key.Tab && e.type == KeyEventType.KeyDown) tira?.let { runCatching { it.requestFocus() } }
+    return false
+}
+
 /**
  * Una tira que deja viva la pantalla de atrás («¿Algo más?»). Toma el foco al salir y Tab da la vuelta en ella, para no caer en lo que tapa; un
  * clic en la venta se lo lleva y se escribe normal, así que no es un [panelEncima]. En la caja de afuera, del alto de la ventana.
@@ -87,12 +101,18 @@ fun Modifier.panelEncima(lugar: Int = 1): Modifier {
 fun Modifier.tiraEncima(): Modifier {
     if (!LocalEsEscritorio.current) return this
     val ancla = remember { FocusRequester() }
+    DisposableEffect(ancla) {
+        tira = ancla
+        onDispose { if (tira === ancla) tira = null }
+    }
     LaunchedEffect(ancla) { runCatching { ancla.requestFocus() } }
     return focusRequester(ancla).tabDaLaVuelta(ancla) { true }.focusable()
 }
 
 @OptIn(ExperimentalComposeUiApi::class)
 private fun Modifier.tabDaLaVuelta(ancla: FocusRequester, siempreQue: () -> Boolean): Modifier = focusProperties {
+    // Desde el ancla misma no hay `exit`: Mayús+Tab recién abierto caía en el botón tapado de atrás. Ahí se queda (hacia atrás no da la vuelta).
+    previous = if (siempreQue()) FocusRequester.Cancel else FocusRequester.Default
     exit = { if (siempreQue() && (it == FocusDirection.Next || it == FocusDirection.Previous)) ancla else FocusRequester.Default }
 }
 

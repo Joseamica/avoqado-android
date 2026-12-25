@@ -138,7 +138,7 @@ fun Modifier.sinTeclasDetrasDelCobro(cobroAbierto: () -> Boolean): Modifier {
     val quitarElMio = { if (MovimientoConTab.tapado === aviso) MovimientoConTab.tapado = null }
     DisposableEffect(Unit) { onDispose(quitarElMio) }
     return onFocusChanged { if (it.hasFocus) MovimientoConTab.tapado = aviso else quitarElMio() }
-        .onPreviewKeyEvent { regla() && !pasaDetrasDelCobro(it) }
+        .onPreviewKeyEvent { (regla() && !pasaDetrasDelCobro(it)) || tabSigueEnLaTira(it) }
 }
 
 /**

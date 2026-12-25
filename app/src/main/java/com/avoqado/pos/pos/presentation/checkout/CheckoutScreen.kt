@@ -2763,6 +2763,7 @@ fun CheckoutScreen(
     // Se pinta ENCIMA, anclada abajo: el cobro es el acto principal y esto no
     // puede secuestrar la pantalla. Sale sola cuando el momento se resuelve.
     // WINDOWS (hz:24d26862:D7): con un panel abierto espera a que se cierre; encima, tapaba sus botones y Enter oprimía uno que no se veía.
+    val tiraAbierta = remember(upsellMoment?.impressionId) { mutableStateOf(true) }
     upsellMoment?.takeUnless { hayCapaEncima() }?.let { moment ->
         Box(modifier = Modifier.fillMaxSize().tiraEncima(), contentAlignment = Alignment.BottomCenter) {
             com.avoqado.pos.pos.presentation.upsell.UpsellCashierStrip(
@@ -2771,6 +2772,7 @@ fun CheckoutScreen(
                 onToggle = { upsellViewModel.toggle(it) },
                 onSkip = { resolveUpsell(accept = false) },
                 onConfirm = { resolveUpsell(accept = true) },
+                abierta = tiraAbierta,
             )
         }
     }
