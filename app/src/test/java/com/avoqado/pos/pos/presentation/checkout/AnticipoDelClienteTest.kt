@@ -167,6 +167,117 @@ class AnticipoDelClienteTest {
         coVerify(exactly = 2) { api.unusedDeposits("ana") }
     }
 
+    // MARK: - Ya se atendió en su cita, y su servicio sigue en esta venta
+
+    private val YA_SE_ATENDIO = "El anticipo de Ana ya se atendió en su cita. Si su servicio se cobra ahí, quítalo de esta venta."
+    private val CORTE = mapOf("corte" to 1, "shampoo" to 2)
+
+    /** Una venta con productos y con el aviso de su anticipo; [luego] es lo que contesta la API al volver de la cita. */
+    private fun conElAviso(luego: List<Result<List<AnticipoSinUsar>>>, nombre: String = "Ana", piezas: Map<String, Int> = CORTE): AnticipoDelClienteViewModel {
+        coEvery { api.unusedDeposits("ana") } returnsMany (listOf(Result.success(listOf(anticipo(nombre = nombre)))) + luego)
+        return vm().apply {
+            carrito("venta-1", piezas)
+            preguntar("ana", null)
+            assertNull(yaSeAtendio.value)
+        }
+    }
+    private val vacia = Result.success(emptyList<AnticipoSinUsar>())
+    private val fallo = Result.failure<List<AnticipoSinUsar>>(java.net.SocketTimeoutException("timeout"))
+
+    @Test fun `P1 se atendio en su cita y su servicio sigue en la venta - lo dice, y volver a preguntar no lo quita`() = runTest {
+        val vm = conElAviso(listOf(vacia, vacia, fallo))
+        vm.preguntar("ana", null)
+        assertEquals(emptyList<AnticipoSinUsar>(), vm.anticipos.value)
+        assertEquals(YA_SE_ATENDIO, vm.yaSeAtendio.value)
+        repeat(2) { vm.preguntar("ana", null) }
+        assertEquals(YA_SE_ATENDIO, vm.yaSeAtendio.value)
+
+        val sinNombre = conElAviso(listOf(vacia), nombre = " ")
+        sinNombre.preguntar("ana", null)
+        assertEquals("El anticipo de este cliente ya se atendió en su cita. Si su servicio se cobra ahí, quítalo de esta venta.", sinNombre.yaSeAtendio.value)
+    }
+
+    @Test fun `P1 una lectura fallida o sin red no es una lista vacia - sigue el aviso de antes`() = runTest {
+        val vm = conElAviso(listOf(fallo))
+        vm.preguntar("ana", null)
+        assertEquals(1, vm.anticipos.value.size)
+        assertNull(vm.yaSeAtendio.value)
+        every { red.isOnline() } returns false
+        vm.preguntar("ana", null)
+        assertEquals(1, vm.anticipos.value.size)
+        assertNull(vm.yaSeAtendio.value)
+    }
+
+    /** Un anticipo que no se puede leer se salta, pero si no queda ninguno legible no se afirma que ya no hay. */
+    @Test fun `P1 una lista con puros anticipos ilegibles es un fallo, no una lista vacia`() = runTest {
+        server.enqueue(MockResponse().setBody("""{"deposits":[{"reservationId":"cita-1","startsAt":"2026-12-28T22:00:00.000Z","amount":"N/A"}]}"""))
+        server.enqueue(MockResponse().setBody("""{"deposits":[]}"""))
+        assertTrue(apiReal().unusedDeposits("ana").isFailure)
+        assertEquals(emptyList<AnticipoSinUsar>(), apiReal().unusedDeposits("ana").getOrThrow())
+    }
+
+    @Test fun `otro cliente no lo hereda, ni el mismo cuando vuelve`() = runTest {
+        coEvery { api.unusedDeposits("luis") } returns vacia
+        for (otro in listOf("luis", null)) {
+            val vm = conElAviso(listOf(vacia, vacia))
+            vm.preguntar("ana", null)
+            assertEquals(YA_SE_ATENDIO, vm.yaSeAtendio.value)
+            vm.preguntar(otro, null)
+            assertNull(vm.yaSeAtendio.value)
+            vm.preguntar("ana", null)
+            assertNull(vm.yaSeAtendio.value)
+        }
+    }
+
+    /** Lo que vio la venta de antes no es de ésta: aquí nunca hubo aviso. */
+    @Test fun `una venta nueva con el mismo cliente empieza de cero`() = runTest {
+        val vm = conElAviso(listOf(vacia))
+        vm.carrito("venta-2", CORTE)
+        vm.preguntar("ana", null)
+        assertEquals(emptyList<AnticipoSinUsar>(), vm.anticipos.value)
+        assertNull(vm.yaSeAtendio.value)
+    }
+
+    @Test fun `se va al quitar un producto, al vaciar el carrito y con otra venta, y agregar no lo quita`() = runTest {
+        for ((venta, piezas) in listOf(
+            "venta-1" to mapOf("shampoo" to 2), "venta-1" to mapOf("corte" to 1, "shampoo" to 1), "venta-1" to emptyMap(), "venta-2" to CORTE,
+        )) {
+            val vm = conElAviso(listOf(vacia, vacia))
+            vm.preguntar("ana", null)
+            vm.carrito("venta-1", CORTE + ("gel" to 1))
+            assertEquals(YA_SE_ATENDIO, vm.yaSeAtendio.value)
+            vm.carrito(venta, piezas)
+            assertNull("$venta $piezas", vm.yaSeAtendio.value)
+            // Volver a ponerlo, o preguntar otra vez, no lo revive.
+            vm.carrito(venta, CORTE)
+            vm.preguntar("ana", null)
+            assertNull(vm.yaSeAtendio.value)
+        }
+    }
+
+    @Test fun `no sale con el carrito vacio, ni si nunca hubo anticipo, ni en la venta de esa misma cita`() = runTest {
+        val sinProductos = conElAviso(listOf(vacia), piezas = emptyMap())
+        sinProductos.preguntar("ana", null)
+        assertNull(sinProductos.yaSeAtendio.value)
+
+        val laDeSuCita = conElAviso(listOf(Result.success(listOf(anticipo())), vacia))
+        repeat(2) { laDeSuCita.preguntar("ana", "cita-1") }
+        assertNull(laDeSuCita.yaSeAtendio.value)
+
+        coEvery { api.unusedDeposits("luis") } returns vacia
+        val nunca = vm().apply { carrito("venta-1", CORTE) }
+        repeat(2) { nunca.preguntar("luis", null) }
+        assertNull(nunca.yaSeAtendio.value)
+    }
+
+    /** Deshicieron su llegada: el anticipo vuelve a estar sin usar. */
+    @Test fun `si el anticipo vuelve a estar sin usar, regresa el aviso de siempre`() = runTest {
+        val vm = conElAviso(listOf(vacia, Result.success(listOf(anticipo()))))
+        repeat(2) { vm.preguntar("ana", null) }
+        assertEquals(1, vm.anticipos.value.size)
+        assertNull(vm.yaSeAtendio.value)
+    }
+
     // MARK: - Nunca estorba
 
     @Test fun `sin red no se pregunta y lo que ya se sabia de ese cliente se queda`() = runTest {

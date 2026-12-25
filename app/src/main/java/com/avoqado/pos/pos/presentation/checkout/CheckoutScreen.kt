@@ -533,6 +533,10 @@ fun CheckoutScreen(
     }
     // hz:0e9fdf20:D1: ¿trae un anticipo de su cita de hoy? Al volver de su cita la pantalla se vuelve a montar y pregunta otra vez.
     val anticiposViewModel: AnticipoDelClienteViewModel = hiltViewModel()
+    // Antes de preguntar: con otra venta empieza de cero.
+    LaunchedEffect(cartState.identidadDeVenta, cartState.items) {
+        anticiposViewModel.carrito(cartState.identidadDeVenta, cartState.items.associate { it.id to it.quantity })
+    }
     LaunchedEffect(selectedCustomer?.id, cartState.reservationId, conexionParaSellos, cartState.identidadDeVenta, showPaymentFlow) {
         if (!showPaymentFlow) anticiposViewModel.preguntar(selectedCustomer?.id, cartState.reservationId)
     }

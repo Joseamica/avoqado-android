@@ -169,16 +169,18 @@ class ReservationApi @Inject constructor(
 
     /**
      * hz:0e9fdf20:D1: los anticipos de HOY que este cliente pagó y nadie ha usado, para avisar en la caja. De fondo (un 403 no abre el
-     * PIN de gerente) y con 5 s en total. Uno que no se puede leer (sin su monto o su hora) se salta: los demás sí se avisan.
+     * PIN de gerente) y con 5 s en total. Uno que no se puede leer (sin su monto o su hora) se salta: los demás sí se avisan. Si no se
+     * puede leer ninguno es un fallo, no una lista vacía: vacía quiere decir que ya se atendió.
      */
     suspend fun unusedDeposits(customerId: String): Result<List<AnticipoSinUsar>> =
         call(background = true, cancelable = true, cliente = clienteDeRelectura) {
             Request.Builder().url("${baseUrlProvider()}/mobile/venues/${secureStorage.venueId ?: error("No venue")}/customers/$customerId/unused-deposits").get().build()
         }.mapCatching { body ->
-            json.parseToJsonElement(body).jsonObject.getValue("deposits").jsonArray.mapNotNull { uno ->
+            val todos = json.parseToJsonElement(body).jsonObject.getValue("deposits").jsonArray
+            todos.mapNotNull { uno ->
                 runCatching { json.decodeFromJsonElement(AnticipoSinUsar.serializer(), uno) }.getOrNull()
                     ?.takeIf { it.amount.toBigDecimalOrNull() != null && VenueDateTimeFormatter.parseIso(it.startsAt) != null }
-            }
+            }.also { check(it.isNotEmpty() || todos.isEmpty()) { "Ningún anticipo se pudo leer" } }
         }
 
     // MARK: - D6 · B: las 8 escrituras llevan la llave del toque ([llave] → `Idempotency-Key`). Con la misma llave, el SERVIDOR

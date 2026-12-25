@@ -29,11 +29,13 @@ class AnticipoDelClientePantallaTest {
 
     private val abiertas = mutableListOf<String>()
 
-    private fun montar(puede: Boolean) {
+    private fun montar(puede: Boolean, yaSeAtendio: String? = null) {
         val vm = mockk<AnticipoDelClienteViewModel> {
             every { anticipos } returns MutableStateFlow(
-                listOf("cita-1", "cita-2").map { AnticipoSinUsar(it, startsAt = "2026-12-28T22:00:00.000Z", amount = "300") },
+                if (yaSeAtendio != null) emptyList()
+                else listOf("cita-1", "cita-2").map { AnticipoSinUsar(it, startsAt = "2026-12-28T22:00:00.000Z", amount = "300") },
             )
+            every { this@mockk.yaSeAtendio } returns MutableStateFlow(yaSeAtendio)
             every { puedeAbrir } returns puede
             every { texto(any()) } answers { "aviso de ${firstArg<AnticipoSinUsar>().reservationId}" }
         }
@@ -80,6 +82,12 @@ class AnticipoDelClientePantallaTest {
         rule.onAllNodesWithText("Abrir su cita").assertCountEquals(2)
         rule.onAllNodesWithText("Abrir su cita")[1].performScrollTo().performClick()
         assertEquals(listOf("cita-2"), abiertas)
+    }
+
+    @Test fun `ya atendido en su cita sale sin boton`() {
+        montar(puede = true, yaSeAtendio = "El anticipo de Ana ya se atendió")
+        rule.onNodeWithText("El anticipo de Ana ya se atendió").assertExists()
+        rule.onNodeWithText("Abrir su cita").assertDoesNotExist()
     }
 
     @Test fun `sin permiso para ver reservaciones no hay boton`() {

@@ -19,6 +19,7 @@ import com.avoqado.pos.core.data.local.SecureStorage
 import com.sun.net.httpserver.HttpServer
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -31,6 +32,21 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalTestApi::class)
 class AbrirSuCitaEnLaEscenaTest {
     private val banco = BancoDeEscritorio("Avoqado POS abrir su cita")
+    /** Lo que contesta por ruta. Va antes que [servidor], que la lee; la prueba cambia una a media escena. */
+    private val respuestas = ConcurrentHashMap(
+        mapOf(
+            "/mobile/venues/venue-a/customers" to
+                """{"data":[{"id":"c1","firstName":"Ana","lastName":"López","phone":"5512345678"}],"meta":{"totalCount":1}}""",
+            "/customers/c1/unused-deposits" to
+                """{"deposits":[{"reservationId":"r1","guestName":"Ana López","startsAt":"2026-04-29T16:00:00.000Z","serviceName":"Corte","amount":"300"}]}""",
+            "/dashboard/venues/venue-a/reservations/r1" to
+                """{"id":"r1","venueId":"venue-a","confirmationCode":"RES-ANA","cancelSecret":"s","status":"CONFIRMED","channel":"DASHBOARD",
+                "startsAt":"2026-04-29T16:00:00.000Z","endsAt":"2026-04-29T17:00:00.000Z","duration":60,"guestName":"Ana López",
+                "createdAt":"2026-04-28T10:00:00.000Z","updatedAt":"2026-04-28T10:05:00.000Z","depositAmount":"300","depositStatus":"PAID",
+                "depositRequestedAt":"2026-04-28T09:00:00.000Z",
+                "depositQuestion":{"amount":"300","since":"2026-04-28T10:00:00.000Z","orderWithoutDeposit":null}}""",
+        ),
+    )
     private val servidor: HttpServer = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0).apply {
         createContext("/") { intercambio ->
             intercambio.use {
@@ -118,20 +134,14 @@ class AbrirSuCitaEnLaEscenaTest {
         toca(hasContentDescription("Cerrar"))
         esperar("Abrir su cita")
         assertTrue(!hay("¿Qué pasó en la caja?"))
-    }
 
-    private companion object {
-        val respuestas = mapOf(
-            "/mobile/venues/venue-a/customers" to
-                """{"data":[{"id":"c1","firstName":"Ana","lastName":"López","phone":"5512345678"}],"meta":{"totalCount":1}}""",
-            "/customers/c1/unused-deposits" to
-                """{"deposits":[{"reservationId":"r1","guestName":"Ana López","startsAt":"2026-04-29T16:00:00.000Z","serviceName":"Corte","amount":"300"}]}""",
-            "/dashboard/venues/venue-a/reservations/r1" to
-                """{"id":"r1","venueId":"venue-a","confirmationCode":"RES-ANA","cancelSecret":"s","status":"CONFIRMED","channel":"DASHBOARD",
-                "startsAt":"2026-04-29T16:00:00.000Z","endsAt":"2026-04-29T17:00:00.000Z","duration":60,"guestName":"Ana López",
-                "createdAt":"2026-04-28T10:00:00.000Z","updatedAt":"2026-04-28T10:05:00.000Z","depositAmount":"300","depositStatus":"PAID",
-                "depositRequestedAt":"2026-04-28T09:00:00.000Z",
-                "depositQuestion":{"amount":"300","since":"2026-04-28T10:00:00.000Z","orderWithoutDeposit":null}}""",
-        )
+        // La abre otra vez, la atiende ahí y regresa: su servicio sigue en la venta, y la caja lo dice hasta que lo quiten.
+        toca("Abrir su cita")
+        esperar("Anticipo sin usar: \$300.00 · ¿Qué pasó en la caja?")
+        respuestas["/customers/c1/unused-deposits"] = """{"deposits":[]}"""
+        toca(hasContentDescription("Cerrar"))
+        esperar("El anticipo de Ana López ya se atendió en su cita. Si su servicio se cobra ahí, quítalo de esta venta.")
+        assertTrue(!hay("Abrir su cita"))
+        assertTrue(hay("Cobrar \$5.00"))
     }
 }

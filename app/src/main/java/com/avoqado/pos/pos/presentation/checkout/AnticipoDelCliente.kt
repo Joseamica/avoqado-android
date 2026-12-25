@@ -49,6 +49,13 @@ class AnticipoDelClienteViewModel @Inject constructor(
     private val _anticipos = MutableStateFlow<List<AnticipoSinUsar>>(emptyList())
     val anticipos: StateFlow<List<AnticipoSinUsar>> = _anticipos.asStateFlow()
 
+    /** Su anticipo se atendió en su cita con esta venta abierta: cobrar aquí el mismo servicio lo cobra dos veces. */
+    private val _yaSeAtendio = MutableStateFlow<String?>(null)
+    val yaSeAtendio: StateFlow<String?> = _yaSeAtendio.asStateFlow()
+
+    private var venta: String? = null
+    /** Cuántas hay de cada renglón de la venta. */
+    private var piezas: Map<String, Int> = emptyMap()
     private var cliente: String? = null
     private var consulta: Job? = null
 
@@ -67,12 +74,26 @@ class AnticipoDelClienteViewModel @Inject constructor(
         cliente = customerId
         fun List<AnticipoSinUsar>.deOtraCita() = filterNot { it.reservationId == reservationIdDeLaVenta }
         _anticipos.update { if (esOtro) emptyList() else it.deOtraCita() }
+        if (esOtro) _yaSeAtendio.value = null
         if (customerId == null || !red.isOnline()) return
         consulta = viewModelScope.launch {
             val leidos = api.unusedDeposits(customerId)
             ensureActive()   // una respuesta tardía de otro cliente no se pinta
-            leidos.onSuccess { _anticipos.value = it.deOtraCita() }
+            leidos.onSuccess { todos ->
+                if (todos.isNotEmpty()) _yaSeAtendio.value = null
+                else if (piezas.isNotEmpty()) _anticipos.value.firstOrNull()?.let { _yaSeAtendio.value = textoYaSeAtendio(it) }
+                _anticipos.value = todos.deOtraCita()
+            }
         }
+    }
+
+    /** Cada cambio de los productos. Quitar uno (o vaciarla) cuenta como que ya lo revisaron, y otra venta empieza de cero. */
+    fun carrito(venta: String, piezas: Map<String, Int>) {
+        val esOtra = venta != this.venta
+        if (esOtra) cliente = null
+        if (esOtra || this.piezas.any { (id, antes) -> (piezas[id] ?: 0) < antes }) _yaSeAtendio.value = null
+        this.venta = venta
+        this.piezas = piezas
     }
 }
 
@@ -90,10 +111,15 @@ internal fun textoDelAnticipo(a: AnticipoSinUsar, hora: String, puedeAbrir: Bool
     return "$quien trae $monto de anticipo de su cita de hoy $aLas $hora $quehacer"
 }
 
+private fun textoYaSeAtendio(a: AnticipoSinUsar) =
+    "El anticipo de ${a.guestName?.takeIf { it.isNotBlank() } ?: "este cliente"} ya se atendió en su cita. Si su servicio se cobra ahí, quítalo de esta venta."
+
 /** Un renglón por anticipo. «Abrir su cita» sólo si puede ver reservaciones. */
 @Composable
 internal fun AnticiposDelClienteRows(viewModel: AnticipoDelClienteViewModel, onOpenReservation: (String) -> Unit) {
     val anticipos by viewModel.anticipos.collectAsState()
+    val yaSeAtendio by viewModel.yaSeAtendio.collectAsState()
+    yaSeAtendio?.let { AvisoDelClienteRow(it, null) {} }
     anticipos.forEach { anticipo ->
         AvisoDelClienteRow(viewModel.texto(anticipo), "Abrir su cita".takeIf { viewModel.puedeAbrir }) { onOpenReservation(anticipo.reservationId) }
     }
