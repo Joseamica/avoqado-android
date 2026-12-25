@@ -4,7 +4,6 @@ import android.app.Application
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
@@ -17,7 +16,6 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.pos.data.model.CartItem
@@ -27,13 +25,11 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import org.robolectric.annotation.GraphicsMode
 
 /** hz:0e9fdf20:D1: el aviso del anticipo en el carrito, montado en el del teléfono, que es el que ya olvidó pasar parámetros. */
 @RunWith(RobolectricTestRunner::class)
@@ -43,7 +39,6 @@ class AnticipoDelClientePantallaTest {
 
     private val abiertas = mutableListOf<String>()
     private var venta by mutableStateOf(ventaCon("corte"))
-    private val respuesta = MutableStateFlow(AnticiposDeHoy())
 
     private fun ventaCon(vararg productos: String) = CartState(
         items = productos.map { CartItem(type = CartItemType.ProductItem(it), name = "Producto $it", unitPrice = 50000) },
@@ -59,13 +54,11 @@ class AnticipoDelClientePantallaTest {
         deHoy: AnticiposDeHoy = AnticiposDeHoy(listOf(sinUsar("cita-1"), sinUsar("cita-2"))),
         puede: Boolean = true,
         ordenes: Set<String> = emptySet(),
-        textoDe: (AnticipoSinUsar) -> String = { "aviso de ${it.reservationId}" },
     ) {
-        respuesta.value = deHoy
         val vm = mockk<AnticipoDelClienteViewModel> {
-            every { this@mockk.deHoy } returns respuesta
+            every { this@mockk.deHoy } returns MutableStateFlow(deHoy)
             every { puedeAbrir } returns puede
-            every { texto(any<AnticipoSinUsar>()) } answers { textoDe(firstArg()) }
+            every { texto(any<AnticipoSinUsar>()) } answers { "aviso de ${firstArg<AnticipoSinUsar>().reservationId}" }
             every { texto(any<CuentaConAnticipo>()) } answers { textoDeLaCuenta(firstArg(), "10:00 a. m.") }
         }
         rule.setContent {
@@ -178,35 +171,6 @@ class AnticipoDelClientePantallaTest {
 
         aLaVista("aviso de cita-8").performScrollTo().assertIsDisplayed()
         aLaVista("Producto 1").assertIsDisplayed()
-    }
-
-    @Config(qualifiers = "w360dp-h640dp")
-    @GraphicsMode(GraphicsMode.Mode.NATIVE) // medidas de letra reales: con el modo viejo nada se parte
-    @Test fun `P1 lo que hay que quitar se lee sin deslizar, en un telefono`() = seLeeQueQuitar()
-
-    @Config(qualifiers = "w480dp-h690dp")
-    @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    @Test fun `P1 lo que hay que quitar se lee sin deslizar, en una ventana de WINDOWS`() = seLeeQueQuitar()
-
-    /** Los textos más largos de cada aviso. Si «quítalo» queda bajo el borde de la franja, se cobra dos veces. */
-    private fun seLeeQueQuitar() {
-        val anticipo = sinUsar("cita-1").copy(guestName = "Ana López Hernández", amount = "1250")
-        val cuenta = cuenta("cita-2", "1250").copy(guestName = "Ana López Hernández")
-        val sinReservaciones = { a: AnticipoSinUsar -> textoDelAnticipo(a, "10:00 a. m.", puedeAbrir = false) }
-        venta = ventaCon(*(1..30).map { "$it" }.toTypedArray())
-        montar(AnticiposDeHoy(listOf(anticipo)), puede = false, textoDe = sinReservaciones)
-        seLee(sinReservaciones(anticipo), "quítalo de esta venta")
-        respuesta.value = AnticiposDeHoy(cuentas = listOf(cuenta))
-        rule.waitForIdle()
-        seLee(textoDeLaCuenta(cuenta, "10:00 a. m."), "Si su servicio está en esta venta, quítalo.")
-    }
-
-    private fun seLee(texto: String, orden: String) {
-        val medidas = mutableListOf<TextLayoutResult>()
-        val nodo = aLaVista(texto).fetchSemanticsNode()
-        nodo.config[SemanticsActions.GetTextLayoutResult].action!!(medidas)
-        val termina = medidas.single().getBoundingBox(texto.indexOf(orden) + orden.length - 1).bottom
-        assertTrue("«$orden» termina en $termina y se ven ${nodo.boundsInRoot.height} de ${nodo.size.height} px", termina <= nodo.boundsInRoot.height)
     }
 
     /** Sin mezclar: la hoja del teléfono entera es un nodo que se toca, y se quedaría con el texto de los avisos. */

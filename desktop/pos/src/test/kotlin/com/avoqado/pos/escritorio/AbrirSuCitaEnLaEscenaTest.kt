@@ -1,5 +1,14 @@
 package com.avoqado.pos.escritorio
 
+import android.view.View
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -12,10 +21,22 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.runDesktopComposeUiTest
+import androidx.compose.ui.text.TextLayoutResult
 import com.avoqado.escritorio.Escritorio
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import com.avoqado.pos.pos.data.model.CartItem
+import com.avoqado.pos.pos.data.model.CartItemType
+import com.avoqado.pos.pos.presentation.cart.AvisoDelClienteRow
+import com.avoqado.pos.pos.presentation.cart.CartState
+import com.avoqado.pos.pos.presentation.checkout.AnticipoSinUsar
+import com.avoqado.pos.pos.presentation.checkout.CuentaConAnticipo
+import com.avoqado.pos.pos.presentation.checkout.IPhoneCartSheet
+import com.avoqado.pos.pos.presentation.checkout.textoDeLaCuenta
+import com.avoqado.pos.pos.presentation.checkout.textoDelAnticipo
 import com.sun.net.httpserver.HttpServer
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -157,5 +178,52 @@ class AbrirSuCitaEnLaEscenaTest {
         toca("Ana López")
         esperar(suCuenta)
         assertTrue(hay("El carrito está vacío"))
+    }
+
+    @Test fun `P1 lo que hay que quitar se lee sin deslizar, en el carrito de un telefono`() = runDesktopComposeUiTest(360, 640) { seLeeQueQuitar() }
+
+    @Test fun `P1 lo que hay que quitar se lee sin deslizar, en el de una ventana de 1366x768`() = runDesktopComposeUiTest(480, 690) { seLeeQueQuitar() }
+
+    /**
+     * Los textos más largos de cada aviso, con muchos productos. Si «quítalo» queda bajo el borde de la franja, se cobra dos veces. Aquí y no en
+     * `AnticipoDelClientePantallaTest`: allá la letra no mide lo que mide y nada se parte en renglones.
+     */
+    private fun ComposeUiTest.seLeeQueQuitar() {
+        val hora = "10:00 a. m."
+        val nombre = "Ana López Hernández"
+        val anticipo = textoDelAnticipo(AnticipoSinUsar("r1", nombre, startsAt = "", amount = "1250"), hora, puedeAbrir = false)
+        val cuenta = textoDeLaCuenta(CuentaConAnticipo("r1", "o1", "RES-10000077", guestName = nombre, startsAt = "", remaining = "1250"), hora)
+        var aviso by mutableStateOf(anticipo)
+        val contexto = Escritorio.contexto
+        val venta = CartState(items = (1..30).map { CartItem(type = CartItemType.ProductItem("$it"), name = "Producto $it", unitPrice = 50000) })
+        setContent {
+            CompositionLocalProvider(
+                LocalContext provides contexto, LocalConfiguration provides contexto.resources.configuration, LocalView provides View(contexto),
+            ) {
+                AvoqadoTheme {
+                    IPhoneCartSheet(
+                        cartState = venta, buscandoCliente = false, saldoSinConfirmar = null, onItemTap = {}, onCharge = {}, onClearCart = {},
+                        onSaveCart = {}, onAddCustomAmount = {}, onTarjetaDeRegalo = null, onUsarPuntos = null, onRemoveItem = {}, deshacerVales = null,
+                        onDeshacerVales = {}, onDiscountTap = {}, staffName = "Caja", onStaffTap = {}, sucursal = null, onSplitPayment = {},
+                        onRemoveStampReward = {}, premioEditable = true, avisoDescuentoDelCliente = null, onQuitarDescuentoDelCliente = {},
+                        onAccionDescuentoDelCliente = {}, anticiposDelCliente = { AvisoDelClienteRow(aviso, null) {} }, onCustomerRemove = {},
+                        clienteQuitable = true, premioPorVer = null, onDismiss = {},
+                    )
+                }
+            }
+        }
+        waitForIdle()
+        seLee(anticipo, "quítalo de esta venta")
+        aviso = cuenta
+        waitForIdle()
+        seLee(cuenta, "Si su servicio está en esta venta, quítalo.")
+    }
+
+    private fun ComposeUiTest.seLee(texto: String, orden: String) {
+        val medidas = mutableListOf<TextLayoutResult>()
+        val nodo = onNodeWithText(texto, useUnmergedTree = true).fetchSemanticsNode()
+        nodo.config[SemanticsActions.GetTextLayoutResult].action!!(medidas)
+        val termina = medidas.single().getBoundingBox(texto.indexOf(orden) + orden.length - 1).bottom
+        assertTrue(termina <= nodo.boundsInRoot.height, "«$orden» termina en $termina y se ven ${nodo.boundsInRoot.height} de ${nodo.size.height} px")
     }
 }
