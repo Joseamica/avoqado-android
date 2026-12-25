@@ -118,13 +118,28 @@ class TabConPanelEncimaEnLaEscenaTest {
         assertEquals(setOf("uno"), toques.toSet())
     }
 
-    /** El fondo oscuro de un panel lateral y las capas opacas de Cobrar, Mesas y el cobro: la que no lo lleve deja a Tab en lo tapado. */
-    @Test fun `todo fondo oscuro de un panel encierra a Tab`() {
-        val raiz = File("../../app/src/main/java/com/avoqado/pos")
-        val sinEncerrar = raiz.walk().filter { it.extension == "kt" }.flatMap { f ->
-            Regex("""([^\n]*)\n[^\n]*\.background\(Color\.Black\.copy\(alpha = 0\.3f\)\)\n\s*\.clickable""").findAll(f.readText())
-                .filter { ".panelEncima()" !in it.groupValues[1] }.map { _ -> f.name }
+    /** El fondo oscuro de un panel lateral: el que no lleve [panelEncima] deja a Tab en lo tapado; el que se elija con Tab lo cierra con Enter. */
+    @Test fun `todo fondo oscuro de un panel encierra a Tab y no se elige`() {
+        val fondos = fuentes().flatMap { f ->
+            Regex("""([^\n]*)\n[^\n]*\.background\(Color\.Black\.copy\(alpha = 0\.3f\)\)\n(\s*\.sinElegirseConTab\(\)\n)?\s*\.clickable""")
+                .findAll(f.readText()).map { f.name to (".panelEncima(" in it.groupValues[1] && it.groupValues[2].isNotEmpty()) }
         }.toList()
-        assertEquals(emptyList(), sinEncerrar)
+        assertTrue(fondos.size >= 4, "se movió lo que busca esta prueba: $fondos")
+        assertEquals(emptyList(), fondos.filterNot { it.second })
     }
+
+    /**
+     * Un fondo que sólo detiene los toques (`onClick = {}`) es del tamaño del panel: sale sin borde y Enter lo oprime. «Más» apaga sus capas de
+     * otra manera (`TabEnPantallasDeMasTest`).
+     */
+    @Test fun `ningun fondo que solo detiene toques se elige con Tab`() {
+        val fondos = fuentes().filter { it.name != "MoreMenuScreen.kt" }.flatMap { f ->
+            Regex("""([^\n]*)\n\s*\.clickable\((?=(?:[^{}]|\{ MutableInteractionSource\(\) \})*indication = null)(?:[^{}]|\{ MutableInteractionSource\(\) \})*onClick = \{\},?\s*\)""")
+                .findAll(f.readText()).map { f.name to (".sinElegirseConTab()" in it.groupValues[1]) }
+        }.toList()
+        assertTrue(fondos.size >= 14, "se movió lo que busca esta prueba: $fondos")
+        assertEquals(emptyList(), fondos.filterNot { it.second })
+    }
+
+    private fun fuentes() = File("../../app/src/main/java/com/avoqado/pos").walk().filter { it.extension == "kt" }
 }

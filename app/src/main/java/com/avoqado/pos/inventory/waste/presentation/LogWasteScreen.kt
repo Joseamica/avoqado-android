@@ -48,6 +48,8 @@ import com.avoqado.pos.designsystem.components.AvoqadoPillTextField
 import com.avoqado.pos.designsystem.components.AvoqadoSuccessToast
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.components.SearchPillField
+import com.avoqado.pos.designsystem.components.panelEncima
+import com.avoqado.pos.designsystem.components.sinElegirseConTab
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.inventory.presentation.AvisoDeImpresion
 import com.avoqado.pos.inventory.waste.data.ProductoNoRegistrable
@@ -212,7 +214,9 @@ fun LogWasteScreen(
         Box(
             Modifier
                 .fillMaxSize()
+                .panelEncima()
                 .background(MaterialTheme.colorScheme.surface)
+                .sinElegirseConTab()
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {}),
         ) {
             HistorialDeMermaScreen(onDismiss = { verHistorial = false })

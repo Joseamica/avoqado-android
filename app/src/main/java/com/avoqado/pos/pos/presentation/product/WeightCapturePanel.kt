@@ -51,6 +51,7 @@ import com.avoqado.pos.designsystem.components.AvoqadoPillTextField
 import com.avoqado.pos.designsystem.components.HojaConAtajo
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.components.panelEncima
+import com.avoqado.pos.designsystem.components.sinElegirseConTab
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.pos.data.model.MAX_WEIGHT_KG
 import com.avoqado.pos.pos.data.model.MIN_WEIGHT_KG
@@ -71,6 +72,8 @@ private fun money(cents: Int): String = formatMoneyFromCents(cents)
 fun WeightCapturePanel(
     product: Product,
     isTablet: Boolean,
+    /** En qué orden se pinta contra los demás paneles de su pantalla ([panelEncima]). */
+    lugar: Int = 1,
     scaleState: ScaleConnectionState = ScaleConnectionState.NotConfigured,
     /** D7: «Ya entró … por su etiqueta» (la etiqueta del mismo producto ya está en el carrito; la captura sigue abierta). */
     avisoDeEtiqueta: String? = null,
@@ -86,8 +89,9 @@ fun WeightCapturePanel(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .panelEncima()
+                .panelEncima(lugar)
                 .background(Color.Black.copy(alpha = 0.3f))
+                .sinElegirseConTab()
                 .clickable(onClick = onDismiss),
         ) {
             Box(
@@ -96,6 +100,7 @@ fun WeightCapturePanel(
                     .width(400.dp)
                     .fillMaxHeight()
                     .background(MaterialTheme.colorScheme.surface)
+                    .sinElegirseConTab()
                     .clickable(
                         indication = null,
                         interactionSource = remember { MutableInteractionSource() },
@@ -118,8 +123,9 @@ fun WeightCapturePanel(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .panelEncima()
+                .panelEncima(lugar)
                 .background(MaterialTheme.colorScheme.surface)
+                .sinElegirseConTab()
                 .clickable(
                     indication = null,
                     interactionSource = remember { MutableInteractionSource() },

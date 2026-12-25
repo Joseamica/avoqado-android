@@ -87,6 +87,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.components.panelEncima
+import com.avoqado.pos.designsystem.components.sinElegirseConTab
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.pos.data.model.Discount
 import com.avoqado.pos.pos.data.model.Product
@@ -111,6 +112,8 @@ import kotlinx.coroutines.flow.update
 fun ProductDetailPanel(
     product: Product,
     isTablet: Boolean = true,
+    /** En qué orden se pinta contra los demás paneles de su pantalla ([panelEncima]). */
+    lugar: Int = 1,
     discounts: List<Discount> = emptyList(),
     /** f998c8: «Pedir motivo en los descuentos» del negocio. Apagado (Mesas, pruebas) ⇒ el panel se porta como siempre. */
     motivos: com.avoqado.pos.pos.domain.MotivosDeDescuento = com.avoqado.pos.pos.domain.MotivosDeDescuento.APAGADO,
@@ -151,8 +154,9 @@ fun ProductDetailPanel(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .panelEncima()
+                .panelEncima(lugar)
                 .background(Color.Black.copy(alpha = 0.3f))
+                .sinElegirseConTab()
                 .clickable(onClick = onDismiss),
         ) {
             Box(
@@ -168,6 +172,7 @@ fun ProductDetailPanel(
                     .background(MaterialTheme.colorScheme.surface)
                     // D10 (Flautas, WINDOWS): HABILITADO a propósito, como el de la báscula. Uno deshabilitado deja pasar al
                     // fondo el Espacio/Enter que el campo no consume (y el clic en un hueco), y el fondo cierra el panel.
+                    .sinElegirseConTab()
                     .clickable(
                         indication = null,
                         interactionSource = remember { MutableInteractionSource() },

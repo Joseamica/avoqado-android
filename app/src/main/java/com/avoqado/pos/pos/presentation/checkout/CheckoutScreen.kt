@@ -59,6 +59,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -114,7 +115,10 @@ import com.avoqado.pos.pos.presentation.promotions.resolverModoPanel
 import com.avoqado.pos.tpvsettings.data.PanelMode
 import com.avoqado.pos.pos.presentation.scanner.BarcodeScannerView
 import com.avoqado.pos.core.domain.RoleManager
+import com.avoqado.pos.designsystem.components.CapaDelCobro
+import com.avoqado.pos.designsystem.components.hayCapaEncima
 import com.avoqado.pos.designsystem.components.panelEncima
+import com.avoqado.pos.designsystem.components.sinElegirseConTab
 import com.avoqado.pos.pos.presentation.search.SearchOverlayView
 import com.avoqado.pos.scale.ScaleCaptureViewModel
 import kotlinx.coroutines.Dispatchers
@@ -897,7 +901,7 @@ fun CheckoutScreen(
     if (isTablet) {
         // iPad-style: 50/50 split con entrada + carrito — o 50/25/25 cuando el
         // panel de promociones entra como TERCERA columna.
-        BoxWithConstraints(modifier = Modifier.fillMaxSize().sinTeclasDetrasDelCobro { showPaymentFlow || cuentaDelAtajo != null }) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize().sinTeclasDetrasDelCobro { showPaymentFlow || cuentaDelAtajo != null || hayCapaEncima() }) {
             // 🔴 Manda el ancho REAL de esta superficie, no el booleano `isTablet`:
             // ese colapsa "tablet chica" y "tablet grande" en el mismo valor, y aquí
             // hay que decidir si cabe una tercera columna. Además `maxWidth` ya viene
@@ -1172,7 +1176,7 @@ fun CheckoutScreen(
         }
     } else {
         // iPhone-style: full-screen with bottom cart bar
-        BoxWithConstraints(modifier = Modifier.fillMaxSize().sinTeclasDetrasDelCobro { showPaymentFlow || cuentaDelAtajo != null }) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize().sinTeclasDetrasDelCobro { showPaymentFlow || cuentaDelAtajo != null || hayCapaEncima() }) {
             // Un teléfono es siempre Compact (<600dp), o sea que el lateral SIEMPRE
             // cae a pestaña aquí. Se calcula con el ancho real igual, para no tener
             // dos reglas; y la pestaña se muestra con cualquier modo que no sea
@@ -1326,6 +1330,7 @@ fun CheckoutScreen(
         ProductDetailPanel(
             product = product,
             isTablet = isTablet,
+            lugar = 0, // se pinta debajo de los demás paneles, aunque la pistola la abra después
             // hz:3f9045b4:D2: los de cupón no se ofrecen por producto; se dan con su código.
             discounts = discounts.filter { it.seOfreceEnCaja },
             motivos = cartViewModel.motivosDeDescuento,
@@ -1376,6 +1381,7 @@ fun CheckoutScreen(
         WeightCapturePanel(
             product = product,
             isTablet = isTablet,
+            lugar = 0, // como la ficha
             scaleState = scaleState,
             avisoDeEtiqueta = captura.avisoDeEtiqueta,
             onRetryScale = scaleCaptureViewModel::retry,
@@ -1977,6 +1983,7 @@ fun CheckoutScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .sinElegirseConTab()
                     .clickable(
                         indication = null,
                         interactionSource = remember { MutableInteractionSource() },
@@ -2494,14 +2501,17 @@ fun CheckoutScreen(
         val clienteDelCobro = remember(showPaymentFlow) { cartViewModel.selectedCustomer.value }
         // Con el cobro abierto «Atrás» no hace nada: sin esto cerraba la categoría escondida debajo (hz:94a235df:D5).
         BackHandler {}
+        CapaDelCobro()
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .testTag("cobro-abierto")
                 .background(MaterialTheme.colorScheme.surface),
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .sinElegirseConTab()
                     .clickable(
                         indication = null,
                         interactionSource = remember { MutableInteractionSource() },
@@ -2888,12 +2898,13 @@ fun CheckoutScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .panelEncima()
+                .panelEncima(lugar = 2)
                 .background(MaterialTheme.colorScheme.surface),
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .sinElegirseConTab()
                     .clickable(
                         indication = null,
                         interactionSource = remember { MutableInteractionSource() },
@@ -3099,8 +3110,9 @@ fun CheckoutScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .panelEncima()
+                .panelEncima(lugar = 2)
                 .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.28f))
+                .sinElegirseConTab()
                 .clickable(
                     indication = null,
                     interactionSource = remember { MutableInteractionSource() },
@@ -3219,6 +3231,7 @@ internal fun IPhoneCartSheet(
             .fillMaxSize()
             .panelEncima()
             .background(MaterialTheme.colorScheme.surface)
+            .sinElegirseConTab()
             .clickable(
                 indication = null,
                 interactionSource = remember { MutableInteractionSource() },
@@ -3330,6 +3343,7 @@ internal fun CartItemDetailPanel(
                 .fillMaxSize()
                 .panelEncima()
                 .background(Color.Black.copy(alpha = 0.3f))
+                .sinElegirseConTab()
                 .clickable(onClick = onDismiss),
         ) {
             Box(
@@ -3340,6 +3354,7 @@ internal fun CartItemDetailPanel(
                     .background(MaterialTheme.colorScheme.surface)
                     // D10 (Flautas, WINDOWS): HABILITADO a propósito, como el de la báscula. Uno deshabilitado deja pasar al
                     // fondo el Espacio/Enter que el campo no consume (y el clic en un hueco), y el fondo cierra el panel.
+                    .sinElegirseConTab()
                     .clickable(
                         indication = null,
                         interactionSource = remember { MutableInteractionSource() },
@@ -3364,6 +3379,7 @@ internal fun CartItemDetailPanel(
                 .fillMaxSize()
                 .panelEncima()
                 .background(MaterialTheme.colorScheme.surface)
+                .sinElegirseConTab()
                 .clickable(
                     indication = null,
                     interactionSource = remember { MutableInteractionSource() },

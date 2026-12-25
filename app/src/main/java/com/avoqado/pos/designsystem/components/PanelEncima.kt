@@ -18,32 +18,61 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.testTag
 
-/** Los paneles abiertos, el de encima al final: sólo ése se queda con Tab (la ficha sobre el carrito del teléfono). */
-private val panelesEncima = mutableStateListOf<FocusRequester>()
+/** Algo que se pinta encima de la pantalla SIN ser otra ventana. [lugar] = qué tan arriba se pinta: gana el más alto y, si empatan, la última. */
+private class Capa(val lugar: Int) { val ancla = FocusRequester() }
+
+private val capas = mutableStateListOf<Capa>()
+
+private fun capaDeArriba(): Capa? = capas.lastOrNull { capa -> capas.none { it.lugar > capa.lugar } }
+
+/** ¿Hay una capa encima de la pantalla? Lo de atrás lo mira para no recibir teclas ([sinTeclasDetrasDelCobro]). En ANDROID, nunca. */
+fun hayCapaEncima(): Boolean = capas.isNotEmpty()
+
+@Composable
+private fun recordarCapa(lugar: Int): Capa {
+    val capa = remember(lugar) { Capa(lugar) }
+    DisposableEffect(capa) {
+        capas += capa
+        onDispose { capas -= capa }
+    }
+    return capa
+}
+
+/** El cobro: cuenta como capa (lo que tapa no recibe teclas), pero no toma el foco ni encierra a Tab: trae adentro sus propios paneles. */
+@Composable
+fun CapaDelCobro() {
+    if (LocalEsEscritorio.current) recordarCapa(lugar = 1)
+}
 
 /**
  * WINDOWS (hz:24d26862:D7): un panel que se pinta encima de la pantalla SIN ser otra ventana. Tapaba los toques, pero Tab y Enter seguían en lo
- * de atrás: con el detalle de un artículo abierto, Enter quitaba un producto del carrito que no se veía. El panel toma el foco al abrir (en
- * ninguno de sus botones: Enter todavía no hace nada), Tab da la vuelta adentro y, si lo elegido desaparece, el foco vuelve a él. Va en el
- * panel y no atrás (`canFocus = false`, como en «Más»): las listas cortan esa regla y sus renglones seguían recibiendo Tab.
+ * de atrás: con el detalle de un artículo abierto, Enter quitaba un producto del carrito que no se veía. El teclado es siempre del que se VE
+ * arriba (founder, 25-dic): toma el foco al abrir (en ninguno de sus botones: Enter todavía no hace nada), Tab da la vuelta adentro y, si lo
+ * elegido desaparece, el foco vuelve a él. El que quedó tapado no recibe ni Enter ni letras hasta que vuelve a verse.
  *
- * Va en la caja de afuera del panel, ANTES de su `clickable`. En ANDROID no hace nada.
+ * [lugar]: sólo si se pinta más abajo (0) o más arriba (2) que los demás aunque se haya abierto en otro orden. Uno mal puesto se queda sin teclado.
+ * Va en la caja de afuera del panel, ANTES de su `clickable`, y nunca un panel DENTRO de otro. En ANDROID no hace nada.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-fun Modifier.panelEncima(): Modifier {
+fun Modifier.panelEncima(lugar: Int = 1): Modifier {
     if (!LocalEsEscritorio.current) return this
-    val ancla = remember { FocusRequester() }
+    val capa = recordarCapa(lugar)
     var conFoco by remember { mutableStateOf(false) }
-    DisposableEffect(ancla) {
-        panelesEncima += ancla
-        onDispose { panelesEncima -= ancla }
-    }
-    val arriba = panelesEncima.lastOrNull() === ancla
-    LaunchedEffect(arriba, conFoco) { if (arriba && !conFoco) runCatching { ancla.requestFocus() } }
+    val arriba = capaDeArriba() === capa
+    LaunchedEffect(arriba, conFoco) { if (arriba && !conFoco) runCatching { capa.ancla.requestFocus() } }
     return testTag("panel-encima")
-        .focusRequester(ancla)
+        .sinTeclasDetrasDelCobro { capaDeArriba() !== capa }
+        .focusRequester(capa.ancla)
         .onFocusChanged { conFoco = it.hasFocus }
-        .focusProperties { exit = { if (it == FocusDirection.Next || it == FocusDirection.Previous) ancla else FocusRequester.Default } }
+        .focusProperties {
+            exit = {
+                val seQueda = capaDeArriba() === capa && (it == FocusDirection.Next || it == FocusDirection.Previous)
+                if (seQueda) capa.ancla else FocusRequester.Default
+            }
+        }
         .focusable()
 }
+
+/** Un fondo que se toca (cerrar al tocar afuera, detener el toque) pero no se elige con Tab: es enorme, sale sin borde y Enter lo oprimía. */
+fun Modifier.sinElegirseConTab(): Modifier = focusProperties { canFocus = false }

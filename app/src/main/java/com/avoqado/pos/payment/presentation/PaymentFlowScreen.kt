@@ -69,6 +69,7 @@ import com.avoqado.pos.customers.presentation.CustomersView
 import com.avoqado.pos.customers.domain.esTextoDeTelefono
 import com.avoqado.pos.customers.presentation.CustomersViewModel
 import com.avoqado.pos.designsystem.components.panelEncima
+import com.avoqado.pos.designsystem.components.sinElegirseConTab
 import com.avoqado.pos.payment.data.model.PaymentFlowState
 import com.avoqado.pos.payment.data.model.PaymentMethod
 import com.avoqado.pos.pos.data.model.TITULO_AVISO_DE_PRECIO
@@ -1329,6 +1330,7 @@ fun PaymentFlowScreen(
                 .fillMaxSize()
                 .panelEncima()
                 .background(MaterialTheme.colorScheme.surface)
+                .sinElegirseConTab()
                 .clickable(
                     indication = null,
                     interactionSource = remember { MutableInteractionSource() },

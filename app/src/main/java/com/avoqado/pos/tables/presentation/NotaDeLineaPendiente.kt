@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 import com.avoqado.pos.designsystem.components.ImmersiveWindow
 import com.avoqado.pos.designsystem.components.panelEncima
+import com.avoqado.pos.designsystem.components.sinElegirseConTab
 import com.avoqado.pos.pos.presentation.product.NoteSubView
 
 /**
@@ -48,6 +49,7 @@ internal fun NotaDeLineaPendiente(
                 .fillMaxSize()
                 .panelEncima()
                 .background(Color.Black.copy(alpha = 0.3f))
+                .sinElegirseConTab()
                 .clickable(onClick = onCerrar),
         ) {
             Box(
@@ -60,6 +62,7 @@ internal fun NotaDeLineaPendiente(
                     .background(MaterialTheme.colorScheme.surface)
                     // D10 (Flautas, WINDOWS): HABILITADO a propósito, como el de la báscula. Uno deshabilitado deja pasar al
                     // fondo el Espacio/Enter que el campo no consume (y el clic en un hueco), y el fondo cierra el panel.
+                    .sinElegirseConTab()
                     .clickable(
                         indication = null,
                         interactionSource = remember { MutableInteractionSource() },
