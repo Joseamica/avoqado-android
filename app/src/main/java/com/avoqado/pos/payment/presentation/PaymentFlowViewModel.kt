@@ -11522,6 +11522,7 @@ class PaymentFlowViewModel @Inject constructor(
                 "RESERVATION_ORDER_EXISTS",
                 "RESERVATION_ORDER_MERGED",
                 "RESERVATION_PREPAYMENT_NEEDS_CHECK_IN",
+                "DEPOSIT_ALREADY_SETTLED", // hz:0e9fdf20:D1: ya dijeron que su cita se cobró en la caja
                 LA_CITA_CAMBIO_DE_PERSONAS,
             )
         /** hz:0fd37c8c:D1: el «no» dice que la cita se cobra en otra cuenta (no sólo que cambió de personas). También para «Pagar después». */

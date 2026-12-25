@@ -64,6 +64,14 @@ data class Reservation(
     val orderError: String? = null,
     /** hz:97e5caff:D1: su cuenta, si sigue sin cobrar. Null si no debe nada o en un SERVIDOR viejo (no se sabe): entonces no se dice nada. */
     val unpaidOrder: CuentaSinCobrar? = null,
+    /** hz:0e9fdf20:D1: cuándo pidió el PERSONAL un anticipo. Con fecha es «anticipo»; null (o un SERVIDOR viejo) es el depósito en línea. */
+    val depositRequestedAt: String? = null,
+    /** Cuándo dijo el personal que la caja ya lo tomó en cuenta. Con «Le cobramos todo» trae además [refundStatus]. */
+    val depositSettledAt: String? = null,
+    /** La devolución del anticipo: PENDING · SUCCEEDED · FAILED. Texto suelto: un valor nuevo no rompe la lectura. */
+    val refundStatus: String? = null,
+    /** «¿Qué pasó en la caja?»: sólo si el SERVIDOR la está haciendo. */
+    val depositQuestion: PreguntaDelAnticipo? = null,
     /** Cómo se marcó la llegada: STAFF · QR · PHONE · KIOSK_LIST · KIOSK_CODE · PASS. Texto suelto: un valor nuevo no rompe la lectura. */
     val checkInMethod: String? = null,
     /** Sólo tras «Deshacer llegada»: el folio de la cuenta que se canceló con ella. La pone [com.avoqado.pos.reservations.data.ReservationApi]. */
@@ -76,6 +84,14 @@ data class Reservation(
     /** Una cita (o una mesa), no el lugar de una clase. */
     val noEsDeClase: Boolean get() = classSessionId == null && classSession == null
 }
+
+/** Un anticipo pagado que nadie ha usado. [amount] en pesos, como texto («300»). */
+@Serializable
+data class PreguntaDelAnticipo(val amount: String, val since: String? = null, val orderWithoutDeposit: CuentaSinAnticipo? = null)
+
+/** Su cuenta, si se abrió sin descontarle el anticipo. */
+@Serializable
+data class CuentaSinAnticipo(val id: String, val orderNumber: String)
 
 @Serializable
 data class CustomerLite(

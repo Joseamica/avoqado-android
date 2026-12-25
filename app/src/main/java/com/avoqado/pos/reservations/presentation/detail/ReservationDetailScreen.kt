@@ -232,9 +232,10 @@ fun ReservationDetailScreen(
                             }
                         }
                         if (r.depositAmount != null) {
-                            InfoSection("Depósito") {
+                            val loPidioElPersonal = r.depositRequestedAt != null
+                            InfoSection(if (loPidioElPersonal) "Anticipo" else "Depósito") {
                                 InfoRow("Monto", r.depositAmount)
-                                InfoRow("Estado", r.depositStatus?.displayLabel)
+                                InfoRow("Estado", if (loPidioElPersonal) estadoDelAnticipo(r) else r.depositStatus?.displayLabel)
                             }
                         }
                     }
@@ -288,6 +289,16 @@ private fun successCopy(action: ReservationAction): String = when (action) {
 }
 
 private const val DESHACER_LLEGADA = "Deshacer llegada"
+
+/** hz:0e9fdf20:D1: la devolución manda: con «Le cobramos todo» trae las dos cosas, y lo que importa es si su dinero ya regresó. */
+private fun estadoDelAnticipo(r: Reservation): String? = when {
+    r.refundStatus == "PENDING" -> "Devolución en proceso"
+    r.refundStatus == "SUCCEEDED" -> "Devuelto"
+    r.refundStatus == "FAILED" -> "No se pudo reembolsar"
+    r.refundStatus == null && r.depositSettledAt != null -> "Ya se descontó en la caja"
+    else -> r.depositStatus?.displayLabel
+}
+
 private fun cuentaCancelada(folio: String) = "Se canceló su cuenta $folio."
 internal fun faltaCobrar(cuenta: CuentaSinCobrar) = "Falta cobrar ${formatMoneyFromCents(cuenta.amountDueCents)} de su cuenta ${cuenta.orderNumber}."
 
