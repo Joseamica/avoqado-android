@@ -7,13 +7,12 @@ import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import androidx.test.core.app.ApplicationProvider
 import com.avoqado.pos.articles.data.ArticlesRepository
+import com.avoqado.pos.core.data.sync.SyncOutbox
 import com.avoqado.pos.customers.data.LineaDePaquete
 import com.avoqado.pos.customers.data.PendingGrantQueue
 import com.avoqado.pos.payment.data.AlmacenEnPreferencias
 import com.avoqado.pos.payment.data.PayLaterQueue
 import com.avoqado.pos.payment.data.PayLaterRow
-import com.avoqado.pos.pos.data.AreaTicketCodeStore
-import com.avoqado.pos.pos.data.AreaTicketMint
 import com.avoqado.pos.pos.data.SavedCartsRepository
 import com.avoqado.pos.pos.data.model.SavedCart
 import com.avoqado.pos.printing.data.PrefsComoAlmacen
@@ -48,17 +47,14 @@ class PreferenciasTrasCorteDeLuzTest {
     private val disco = Files.createTempDirectory("disco").toFile()
     private var veces = 0
 
-    /** Sólo quien manda la carpeta al disco pregunta dónde está. */
-    private val context = object : ContextWrapper(app) {
-        override fun getApplicationContext(): Context = this
-        override fun getDataDir(): File { veces++; llegaAlDisco(); return super.getDataDir() }
-    }
     private val sesion = mockk<SecureStorage>(relaxed = true) { every { venueId } returns "v1"; every { userId } returns "ana" }
 
     private fun llegaAlDisco() { disco.deleteRecursively(); carpeta.copyRecursively(disco) }
     private fun trasElCorte(nombre: String) = File(disco, "$nombre.xml").takeIf { it.exists() }?.readText().orEmpty()
 
     @Before fun abrir() {
+        mockkStatic(::carpetaAlDisco)
+        every { carpetaAlDisco(any()) } answers { assertEquals(carpeta, firstArg<File>()); veces++; llegaAlDisco() }
         mockkStatic(EncryptedSharedPreferences::class)
         mockkConstructor(MasterKey.Builder::class)
         every { anyConstructed<MasterKey.Builder>().setKeyScheme(any()) } answers { self as MasterKey.Builder }
@@ -71,24 +67,24 @@ class PreferenciasTrasCorteDeLuzTest {
     @After fun limpiar() { unmockkAll(); disco.deleteRecursively() }
 
     @Test fun `el retiro por subir`() {
-        val s = SecureStorage(context)
+        val s = SecureStorage(app)
         s.setPendingDrawerOpsJson("v1", "[apertura]")
         s.setPendingDrawerOpsJson("v1", "[apertura,retiro]")
         assertTrue(trasElCorte("avoqado_secure_prefs"), "[apertura,retiro]" in trasElCorte("avoqado_secure_prefs"))
     }
 
     @Test fun `el cobro con tarjeta que se le mando a la terminal`() {
-        assertTrue(SecureStorage(context).escribirCuentasCobradasAqui { "cuenta-1" })
-        assertTrue(trasElCorte("avoqado_secure_prefs"), "cuenta-1" in trasElCorte("avoqado_secure_prefs"))
+        assertTrue(SecureStorage(app).persistPendingCardCharge("cobro-1", "cuenta-1", "{}"))
+        assertTrue(trasElCorte("avoqado_secure_prefs"), "cobro-1" in trasElCorte("avoqado_secure_prefs"))
     }
 
     @Test fun `la llave con la que se emite un vale`() {
-        assertTrue(LlaveDeEmisionDeVales.guardar(preferenciasDe(SecureStorage(context)), "v1", "llave-1"))
+        assertTrue(LlaveDeEmisionDeVales.guardar(preferenciasDe(SecureStorage(app)), "v1", "llave-1"))
         assertTrue(trasElCorte("avoqado_secure_prefs"), "llave-1" in trasElCorte("avoqado_secure_prefs"))
     }
 
     @Test fun `la cuenta de Pagar despues`() = runBlocking {
-        val cola = PayLaterQueue(context, mockk(relaxed = true), sesion, SavedCartsRepository(context, sesion), mockk(relaxed = true))
+        val cola = PayLaterQueue(app, mockk(relaxed = true), sesion, SavedCartsRepository(app, sesion), mockk(relaxed = true))
         val fila = PayLaterRow("pay-later:1", "v1", "ana", "cli", "Eva", 5000, "{}", creadaEn = 1)
         assertTrue(cola.guardar(fila))
         assertTrue(trasElCorte("pagar_despues_pendientes"), "pay-later:1" in trasElCorte("pagar_despues_pendientes"))
@@ -96,36 +92,36 @@ class PreferenciasTrasCorteDeLuzTest {
 
     @Test fun `el paquete que se cobra y falta entregar`() {
         val articulos = mockk<ArticlesRepository>(relaxed = true) { every { creditPacks } returns MutableStateFlow(emptyList()) }
-        val cola = PendingGrantQueue(context, articulos, sesion, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true))
+        val cola = PendingGrantQueue(app, articulos, sesion, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true))
         assertTrue(cola.armar("venta-1", listOf(LineaDePaquete("l1", "ocho-clases", "8 clases", 80_000)), "cli", "Eva"))
         assertTrue(trasElCorte("pending_pack_grants"), "ocho-clases" in trasElCorte("pending_pack_grants"))
     }
 
     @Test fun `la cancelacion de un cobro`() {
-        assertTrue(AlmacenEnPreferencias(context, "cancelaciones_de_cobro", "intenciones").escribir("cancelar-1"))
+        assertTrue(AlmacenEnPreferencias(app, "cancelaciones_de_cobro", "intenciones").escribir("cancelar-1"))
         assertTrue(trasElCorte("cancelaciones_de_cobro"), "cancelar-1" in trasElCorte("cancelaciones_de_cobro"))
     }
 
     @Test fun `el carrito guardado`() {
-        assertTrue(SavedCartsRepository(context, sesion).saveCart(SavedCart(id = "carrito-1", name = "Eva", items = emptyList())))
+        assertTrue(SavedCartsRepository(app, sesion).saveCart(SavedCart(id = "carrito-1", name = "Eva", items = emptyList())))
         assertTrue(trasElCorte("saved_carts"), "carrito-1" in trasElCorte("saved_carts"))
     }
 
-    /** Si el contador regresa, el siguiente vale sale con el código de uno que ya se entregó. */
-    @Test fun `el numero del ultimo vale`() {
-        val vales = AreaTicketCodeStore(context)
-        assertTrue(vales.setPartition(17))
-        val ultimo = (1..3).map { vales.mintNext() as AreaTicketMint.Minted }.last()
-        assertTrue(trasElCorte("avoqado_area_ticket_code"), "\"${ultimo.counter}\"" in trasElCorte("avoqado_area_ticket_code"))
+    /** La mesa abierta sin internet ya queda firme (D3): si el contador regresara, la siguiente saldría con el mismo folio. */
+    @Test fun `el folio de la mesa que se abre sin internet`() {
+        val cola = SyncOutbox(mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), sesion, mockk(relaxed = true), app, mockk(relaxed = true))
+        assertTrue(cola.nextLocalFolio("v1").endsWith("-001"))
+        assertTrue(cola.nextLocalFolio("v1").endsWith("-002"))
+        assertTrue(trasElCorte("sync_outbox"), "name=\"folio_counter_v1\" value=\"2\"" in trasElCorte("sync_outbox"))
     }
 
     @Test fun `la comanda que no salio`() {
-        assertTrue(PrefsComoAlmacen(context).escribir("comanda-1"))
+        assertTrue(PrefsComoAlmacen(app).escribir("comanda-1"))
         assertTrue(trasElCorte("comandas_pendientes"), "comanda-1" in trasElCorte("comandas_pendientes"))
     }
 
     @Test fun `lo que no espera al disco sigue sin esperar`() {
-        val s = SecureStorage(context)
+        val s = SecureStorage(app)
         veces = 0
         s.venueName = "Centro"
         assertEquals("Centro", s.venueName)
@@ -133,6 +129,7 @@ class PreferenciasTrasCorteDeLuzTest {
     }
 
     @Test fun `si la carpeta no se deja mandar, lo guardado sigue contando como guardado`() {
+        every { carpetaAlDisco(any()) } answers { callOriginal() }
         val sinCarpeta = object : ContextWrapper(app) { override fun getDataDir() = File("/no/existe") }
         assertTrue(PrefsComoAlmacen(sinCarpeta).escribir("comanda-1"))
         assertEquals("comanda-1", PrefsComoAlmacen(sinCarpeta).leer())

@@ -298,7 +298,7 @@ internal fun escribirAtomico(archivo: Path, bytes: ByteArray) {
  */
 internal fun nombreAlDisco(archivo: Path) {
     runCatching { FileChannel.open(archivo.parent, StandardOpenOption.READ).use { it.force(true) } }
-        .recoverCatching { FileChannel.open(archivo, StandardOpenOption.WRITE).use { it.force(true) } }
+        .recoverCatching { reintentando(::esBloqueoPasajero) { FileChannel.open(archivo, StandardOpenOption.WRITE).use { it.force(true) } } }
         .onFailure { Log.w("Preferencias", "Lo guardado en ${archivo.fileName} no se pudo mandar al disco (${it.javaClass.simpleName})") }
 }
 

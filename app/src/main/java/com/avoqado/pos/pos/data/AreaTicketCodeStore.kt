@@ -8,7 +8,6 @@
 package com.avoqado.pos.pos.data
 
 import android.content.Context
-import com.avoqado.pos.core.data.local.firmes
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -168,7 +167,7 @@ class AreaTicketCodeStore internal constructor(
  * vales vivos (§5.2).
  */
 private class SharedPrefsAreaTicketCodeStorage(context: Context) : AreaTicketCodeStorage {
-    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).firmes(context)
+    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     override fun readPartition(): Int? = prefs.getInt(KEY_PARTITION, NO_PARTITION).takeIf { it != NO_PARTITION }
 

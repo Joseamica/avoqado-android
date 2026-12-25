@@ -3,11 +3,11 @@
 ## [Unreleased]
 
 ### Fixed
-- **Un retiro por subir, una venta de «Pagar después» o el número de un vale ya no regresan a como estaban antes si el aparato se apaga de golpe
+- **Un retiro por subir, una venta de «Pagar después» o la llave de un vale ya no regresan a como estaban antes si el aparato se apaga de golpe
   (ANDROID y WINDOWS, hz:f04f51bf:D6).** Lo que la caja guarda fuera de su base se escribía en el disco, pero la carpeta no: con un apagón en los
   segundos siguientes volvía la versión anterior. Ahora la caja espera a las dos cosas antes de decir que guardó. Cubre también los cobros mandados a
-  la terminal, los carritos guardados, los paquetes por entregar, las cancelaciones de cobro y la comanda que no salió. Cerrar la app o reiniciar normal
-  nunca perdió nada. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+  la terminal, los carritos guardados, los paquetes por entregar, las cancelaciones de cobro, la comanda que no salió y el folio de una mesa abierta
+  sin internet. Cerrar la app o reiniciar normal nunca perdió nada. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Un cobro guardado sin internet llega al disco antes de que la caja diga que quedó guardado (ANDROID y WINDOWS, hz:f04f51bf:D3).** Si se iba
   la luz o apagaban la tableta a la fuerza en los segundos siguientes, ese cobro se podía borrar. Ahora la base espera al disco en cada guardado
   (cobros, movimientos de caja y lo pendiente de subir). Lo guardado de la mesa también: una ronda ya mandada a cocina no vuelve a salir «Sin

@@ -13,9 +13,11 @@ import java.nio.file.StandardOpenOption
  * dinero o no se debe repetir; `apply()` sigue sin esperar. Si el disco no deja, queda como antes. En WINDOWS lo hace `PreferenciasEnArchivo`.
  */
 fun SharedPreferences.firmes(context: Context): SharedPreferences = PreferenciasFirmes(this) {
-    runCatching { FileChannel.open(File(context.dataDir, "shared_prefs").toPath(), StandardOpenOption.READ).use { it.force(true) } }
+    runCatching { carpetaAlDisco(File(context.dataDir, "shared_prefs")) }
         .onFailure { Log.w("PreferenciasFirmes", "Lo guardado no se pudo mandar al disco", it) }
 }
+
+internal fun carpetaAlDisco(carpeta: File) = FileChannel.open(carpeta.toPath(), StandardOpenOption.READ).use { it.force(true) }
 
 private class PreferenciasFirmes(private val prefs: SharedPreferences, private val alDisco: () -> Unit) : SharedPreferences by prefs {
     override fun edit(): SharedPreferences.Editor = Editor(prefs.edit())
