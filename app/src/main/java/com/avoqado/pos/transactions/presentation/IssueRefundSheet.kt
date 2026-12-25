@@ -91,6 +91,7 @@ import com.avoqado.pos.transactions.data.model.OpcionDeDevolucion
 import com.avoqado.pos.transactions.data.model.refundChainRules
 import com.avoqado.pos.transactions.data.model.refundMethodForSubmit
 import com.avoqado.pos.transactions.data.model.RefundAmountCalculator
+import com.avoqado.pos.transactions.data.model.avisoDeProductosSobreElTope
 import com.avoqado.pos.transactions.data.model.avisoDeSoloRegistro
 import com.avoqado.pos.transactions.data.model.centavosDelImporte
 import com.avoqado.pos.transactions.data.model.importeEnCentavosExactos
@@ -943,8 +944,11 @@ fun IssueRefundSheet(
                     } else {
                         "Escribe el importe a reembolsar."
                     }
-                    amountToRefund > topeActual + 0.001 ->
+                    amountToRefund > topeActual + 0.001 -> if (tab == RefundTab.ITEMS) {
+                        avisoDeProductosSobreElTope(amountToRefund, transaction.amount, topeActual)
+                    } else {
                         "El importe supera lo disponible (${formatMoney(topeActual)})."
+                    }
                     reason == null -> "Elige el motivo del reembolso."
                     else -> null
                 }

@@ -168,6 +168,23 @@ fun topeReembolsable(
     }
 
 /**
+ * Por qué no se pueden reembolsar esos productos desde este cobro, y qué hacer (hz:0e9fdf20:D16). El SERVIDOR topa la devolución a lo
+ * que queda de ESE cobro: un producto de $800 pagado $300 + $500 no cabe en ninguno de los dos, y se devuelve por importe en cada uno.
+ * Si los productos valen más que la venta entera del cobro, la cuenta se pagó en partes; si no, ya se devolvió algo de este mismo cobro.
+ */
+fun avisoDeProductosSobreElTope(productos: Double, ventaDelCobro: Double, queda: Double): String {
+    val enPartes = centavosDelImporte(productos) > centavosDelImporte(ventaDelCobro)
+    if (enPartes && centavosDelImporte(queda) <= 0) {
+        return "De este cobro ya no queda venta por reembolsar. Lo que falta sale desde el otro cobro de la cuenta."
+    }
+    return "De este cobro quedan ${formatMoney(queda)} y lo elegido suma ${formatMoney(productos)}. " + if (enPartes) {
+        "Reembolsa ${formatMoney(queda)} en «Reembolsos por importe» y el resto desde el otro cobro de la cuenta."
+    } else {
+        "Quita productos o usa «Reembolsos por importe»."
+    }
+}
+
+/**
  * Qué queda en el campo de importe cuando el tope BAJA (se desmarcó la propina): lo que
  * ya no cabe se recorta al tope; lo que cabe no se toca — quien escribió $50 sin propina
  * quiere devolver $50, no $30. Un texto que no es un número se deja tal cual.

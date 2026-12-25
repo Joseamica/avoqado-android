@@ -409,4 +409,29 @@ class RefundSubmitRulesTest {
         assertEquals(20.0,importeParaDevolver(20.0,500.01,false),0.0)
         assertEquals(0.0,importeParaDevolver(20.0,0.0,true),0.0)
     }
+
+    // hz:0e9fdf20:D16: un corte de $800 pagado $300 en línea y $500 en efectivo apagaba el botón sin decir qué hacer.
+    @Test
+    fun `producto pagado en partes - dice cuanto devolver aqui y que el resto sale del otro cobro`() {
+        assertEquals(
+            "De este cobro quedan $500.00 y lo elegido suma $800.00. Reembolsa $500.00 en «Reembolsos por importe» y el resto desde el otro cobro de la cuenta.",
+            avisoDeProductosSobreElTope(productos = 800.0, ventaDelCobro = 500.0, queda = 500.0),
+        )
+    }
+
+    @Test
+    fun `cobro unico con una parte ya devuelta - no habla de otro cobro`() {
+        assertEquals(
+            "De este cobro quedan $200.00 y lo elegido suma $300.00. Quita productos o usa «Reembolsos por importe».",
+            avisoDeProductosSobreElTope(productos = 300.0, ventaDelCobro = 300.0, queda = 200.0),
+        )
+    }
+
+    @Test
+    fun `cobro ya devuelto completo de una cuenta en partes - manda al otro cobro`() {
+        assertEquals(
+            "De este cobro ya no queda venta por reembolsar. Lo que falta sale desde el otro cobro de la cuenta.",
+            avisoDeProductosSobreElTope(productos = 800.0, ventaDelCobro = 500.0, queda = 0.0),
+        )
+    }
 }
