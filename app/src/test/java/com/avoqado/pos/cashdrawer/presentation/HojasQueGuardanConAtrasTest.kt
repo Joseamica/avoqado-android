@@ -6,13 +6,25 @@ import androidx.activity.ComponentDialog
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextInput
+import androidx.test.platform.app.InstrumentationRegistry
 import com.avoqado.pos.areatickets.domain.PapelDelAparato
 import com.avoqado.pos.areatickets.presentation.HojaDelPapel
 import com.avoqado.pos.areatickets.presentation.PapelDelAparatoSheet
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
@@ -29,6 +41,9 @@ import org.robolectric.shadows.ShadowDialog
 @Config(sdk = [34], application = Application::class, qualifiers = "w900dp-h1000dp")
 class HojasQueGuardanConAtrasTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+
+    /** Como tras un toque real: fuera de ese modo Android le devuelve el foco al primer campo al soltarlo. */
+    private fun conElDedo() = InstrumentationRegistry.getInstrumentation().setInTouchMode(true)
 
     private fun atras() {
         rule.runOnIdle { (ShadowDialog.getLatestDialog() as ComponentDialog).onBackPressedDispatcher.onBackPressed() }
@@ -54,6 +69,55 @@ class HojasQueGuardanConAtrasTest {
 
         atras()
         rule.runOnIdle { assertFalse("sin registrar, «atrás» la cierra", abierta) }
+    }
+
+    /**
+     * hz:ae1ef5f1:D4, SAMSUNG acostada: con el teclado arriba quedan ~290 dp y «Confirmar» no se alcanzaba. Y con «Concepto» enfocado,
+     * al llegar el rechazo el campo volvía a abrir el teclado encima del motivo: sin foco no hay quién lo abra.
+     */
+    @Test
+    @Config(qualifiers = "w1005dp-h290dp-land")
+    fun `con poca altura se llega a Confirmar y un toque manda un retiro y suelta el teclado`() {
+        conElDedo()
+        var ocupado by mutableStateOf(false)
+        var error by mutableStateOf<String?>(null)
+        val retiros = mutableListOf<Pair<Int, String?>>()
+        rule.setContent {
+            AvoqadoTheme {
+                PayInOutSheet(
+                    isPayIn = false, onDismiss = {}, ocupado = ocupado, error = error,
+                    onConfirm = { monto, concepto -> retiros += monto to concepto; ocupado = true },
+                )
+            }
+        }
+        rule.onNodeWithText("Monto ($)").performTextInput("21")
+        rule.onNodeWithText("Concepto").performScrollTo().performClick().performTextInput("Hielo")
+        rule.onNodeWithText("Concepto").assertIsFocused()
+
+        rule.onNodeWithText("Confirmar").performScrollTo().assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
+        rule.runOnIdle { assertEquals(listOf<Pair<Int, String?>>(2100 to "Hielo"), retiros) }
+
+        rule.runOnIdle { ocupado = false; error = "No se registró el retiro." }
+        rule.onNodeWithText("Concepto").assertIsNotFocused().assertTextContains("Hielo")
+        rule.onNodeWithText("Monto ($)").assertIsNotFocused().assertTextContains("21")
+        rule.onNodeWithText("No se registró el retiro.").performScrollTo().assertIsDisplayed()
+    }
+
+    /** La misma hoja que pide un cobro: con lo ya cobrado arriba del campo, el motivo queda donde estaba el teclado. */
+    @Test
+    @Config(qualifiers = "w1005dp-h290dp-land")
+    fun `Abrir caja suelta el teclado al confirmar para que se lea por que no abrio`() {
+        conElDedo()
+        val fondos = mutableListOf<Int>()
+        rule.setContent {
+            AvoqadoTheme { OpenDrawerSheet(onConfirm = { fondos += it }, onDismiss = {}, antes = null, revisando = false) }
+        }
+        rule.onNodeWithText("Monto inicial ($)").performTextInput("500")
+        rule.onNodeWithText("Monto inicial ($)").assertIsFocused()
+
+        rule.onNode(hasText("Abrir caja") and hasClickAction()).performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        rule.onNodeWithText("Monto inicial ($)").assertIsNotFocused().assertTextContains("500")
+        rule.runOnIdle { assertEquals(listOf(50_000), fondos) }
     }
 
     @Test
