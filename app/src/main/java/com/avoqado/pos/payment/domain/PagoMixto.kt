@@ -47,6 +47,11 @@ data class EstadoDeLaCuenta(
     val ajustes: List<AjusteDeLaCuenta> = emptyList(),
     /** hz:14c40593:D4 (A10): la versión de la cuenta en ese mismo GET. null = no la dijo. */
     val version: Int? = null,
+    /**
+     * hz:0e9fdf20:D1: el anticipo de su cita, pagado en línea; ya está en [pagadoCents]. Sólo para mostrarlo: en [pagos] no va, porque esa lista
+     * decide qué cobró otra persona.
+     */
+    val pagadoEnLineaCents: Int = 0,
 ) {
     val permiteCobrar: Boolean get() = !pagada && cierre == null && rechazoEnLaCola == null
     val baseDeLaCuentaCents: Int get() = totalCents - propinaPagadaCents

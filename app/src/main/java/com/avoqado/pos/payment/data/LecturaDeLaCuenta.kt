@@ -67,6 +67,7 @@ internal fun OrderDetail.comoEstadoDeLaCuenta(): EstadoDeLaCuenta? {
         admitePagoMixto = !esCuentaDeTarjetas && source !in fuentesDePlataforma,
         cierre = cierre,
         version = version,
+        pagadoEnLineaCents = pagadoEnLineaCents ?: 0,
         otrasLlaves = otrasLlaves,
         renglones = renglonesDePreCuenta(items).map { renglon ->
             PaymentItem(

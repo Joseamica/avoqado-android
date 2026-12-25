@@ -403,6 +403,9 @@
   también. Si ya se cobró, sólo avisa cuando la venta trae uno de sus servicios. Al inscribir a una clase, la venta que es nada más esa clase no avisa; con
   otro producto, un importe libre o más lugares que los inscritos, sí. Elegir otra vez al mismo cliente vuelve a preguntar. El aviso queda fijo sobre
   «Guardar carrito» y «Cobrar», también con el carrito vacío. Sólo avisa: nunca frena la venta, y sin internet no aparece. Necesita el SERVIDOR nuevo; con uno viejo se ve como antes. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Al cobrar en Mesas la cuenta de una cita se ve lo que ya pagó en línea (ANDROID y WINDOWS, hz:0e9fdf20:D1).** «Pagos», la pantalla final y el ticket
+  dicen «Pagado en línea $300.00»; antes decían «Aún no hay pagos.» y «Ajustes $300.00». Lo que se cobra no cambia. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
 - **La ficha de una cita pregunta «¿Qué pasó en la caja?» si quedó un anticipo sin usar (ANDROID y WINDOWS, hz:0e9fdf20:D1).** Se contesta con un
   toque: «Todavía no le cobramos» marca su llegada y abre su cuenta con el anticipo descontado; «Le cobramos sólo lo que faltaba» marca su llegada y
   no mueve dinero; «Le cobramos todo» le regresa el anticipo a su tarjeta, y «No vino» marca «No se presentó». Las dos últimas preguntan antes, y

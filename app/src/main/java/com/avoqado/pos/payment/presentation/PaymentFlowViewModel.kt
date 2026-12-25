@@ -4604,7 +4604,7 @@ class PaymentFlowViewModel @Inject constructor(
                     )
                 } ?: parte.exito
                 _state.value = exito
-                val pagos = cuenta.pagos.map { pago ->
+                val pagos = listOfNotNull(cuenta.anticipoEnElTicket()) + cuenta.pagos.map { pago ->
                     val tarjeta = _comprobantesDeTarjeta.value[pago.paymentId]
                     PagoDelTicket(
                         etiqueta = if (tarjeta != null) "Tarjeta" else pago.etiqueta,

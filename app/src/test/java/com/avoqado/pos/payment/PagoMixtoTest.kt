@@ -118,6 +118,20 @@ class PagoMixtoTest {
         assertEquals(7_000, despues.faltaCents)
     }
 
+    /** hz:0e9fdf20:D1: el SERVIDOR lo manda aparte de `payments`; uno viejo no lo manda. */
+    @Test fun `el anticipo pagado en linea se lee aparte de los pagos`() {
+        fun leer(extra: String) = requireNotNull(leerDetalle(
+            """{"order":{"id":"orden-1","status":"PENDING","paymentStatus":"PARTIAL","total":800$extra,
+                "preBillBalance":{"orderTotalCents":80000,"totalPaidCents":30000,"remainingBalanceCents":50000,"tipAmountCents":0}}}""",
+        ).comoEstadoDeLaCuenta())
+        val conAnticipo = leer(""","pagadoEnLineaCents":30000""")
+        assertEquals(30_000, conAnticipo.pagadoEnLineaCents)
+        assertEquals(emptyList<PagoDeLaCuenta>(), conAnticipo.pagos)
+        for (sin in listOf("", ""","pagadoEnLineaCents":null""", ""","pagadoEnLineaCents":0""")) {
+            assertEquals(sin, conAnticipo.copy(pagadoEnLineaCents = 0), leer(sin))
+        }
+    }
+
     @Test fun `P1 solo el estado PAID cierra una lectura con un centavo pendiente`() {
         val detalle = leerDetalle(
             """{"order":{"id":"orden-1","status":"COMPLETED","paymentStatus":"PAID",

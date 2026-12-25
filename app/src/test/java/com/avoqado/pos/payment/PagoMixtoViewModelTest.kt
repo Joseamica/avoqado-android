@@ -3083,6 +3083,31 @@ class PagoMixtoViewModelTest {
         coVerify(exactly = 1) { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) }
     }
 
+    /** hz:0e9fdf20:D1, visto en la tablet: el papel de la mesa decía «Efectivo $500.00 · Ajustes $300.00» y no que ya había pagado en línea. */
+    @Test fun `P1 el ticket de la mesa nombra el anticipo pagado en linea y sus pagos suman el total`() = runTest {
+        val conAnticipo = cuenta(total = 80_000, pagado = 30_000, falta = 50_000).copy(pagadoEnLineaCents = 30_000)
+        val vm = modelo()
+        abrir(vm, semilla = 50_000, detalle = conAnticipo)
+        runCurrent()
+        coEvery { mesas.getOrderDetail("venue-1", "orden-1") } returns Result.success(
+            cuenta(total = 80_000, pagado = 80_000, falta = 0, estado = "PAID", pagos = listOf(abono("p-cash", 50_000))).copy(pagadoEnLineaCents = 30_000),
+        )
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
+            marcarConciliado(arg(5))
+            Result.success(OrderRepository.CashPayResult("p-cash", null, recordedAmountCents = 50_000))
+        }
+        val impreso = slot<ReceiptData>()
+        coEvery { impresora.autoPrintReceipt(capture(impreso)) } returns Unit
+        vm.confirmCashPreset(50_000)
+        vm.finalizarUltimoPago(requireNotNull(vm.ultimoPagoDeMesa))
+        runCurrent()
+
+        assertEquals(listOf("Pagado en línea" to 30_000, "Efectivo" to 50_000), impreso.captured.pagos?.map { it.etiqueta to it.montoCents })
+        assertEquals(80_000, impreso.captured.total)
+        // Sólo se pinta: lo que decide quién cobró sigue viendo un solo pago.
+        assertEquals(listOf("p-cash"), vm.estadoDeLaCuenta.value?.pagos?.map { it.paymentId })
+    }
+
     @Test fun `P1 la evidencia local no disponible deja cobrar el saldo de la lectura`() = runTest {
         coEvery { dao.efectivoConfirmadoParaRecibo("venue-1", "orden-1", "") } throws IllegalStateException("lectura local no disponible")
         val anterior = abono("p-historico", 40_000)
