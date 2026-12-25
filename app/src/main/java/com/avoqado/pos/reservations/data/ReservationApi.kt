@@ -29,6 +29,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.MediaType.Companion.toMediaType
@@ -167,14 +168,16 @@ class ReservationApi @Inject constructor(
 
     /**
      * hz:0e9fdf20:D1: los anticipos de HOY que este cliente pagó y nadie ha usado, para avisar en la caja. De fondo (un 403 no abre el
-     * PIN de gerente) y con 5 s en total. Un monto o una hora que no se leen cuentan como respuesta ilegible: no se avisa a medias.
+     * PIN de gerente) y con 5 s en total. Uno que no se puede leer (sin su monto o su hora) se salta: los demás sí se avisan.
      */
     suspend fun unusedDeposits(customerId: String): Result<List<AnticipoSinUsar>> =
         call(background = true, cancelable = true, cliente = clienteDeRelectura) {
             Request.Builder().url("${baseUrlProvider()}/mobile/venues/${secureStorage.venueId ?: error("No venue")}/customers/$customerId/unused-deposits").get().build()
         }.mapCatching { body ->
-            json.decodeFromJsonElement(ListSerializer(AnticipoSinUsar.serializer()), json.parseToJsonElement(body).jsonObject.getValue("deposits"))
-                .onEach { it.amount.toBigDecimal(); requireNotNull(VenueDateTimeFormatter.parseIso(it.startsAt)) }
+            json.parseToJsonElement(body).jsonObject.getValue("deposits").jsonArray.mapNotNull { uno ->
+                runCatching { json.decodeFromJsonElement(AnticipoSinUsar.serializer(), uno) }.getOrNull()
+                    ?.takeIf { it.amount.toBigDecimalOrNull() != null && VenueDateTimeFormatter.parseIso(it.startsAt) != null }
+            }
         }
 
     // MARK: - D6 · B: las 8 escrituras llevan la llave del toque ([llave] → `Idempotency-Key`). Con la misma llave, el SERVIDOR

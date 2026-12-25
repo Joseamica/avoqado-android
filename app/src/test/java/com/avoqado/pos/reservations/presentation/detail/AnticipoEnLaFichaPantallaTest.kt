@@ -45,6 +45,8 @@ class AnticipoEnLaFichaPantallaTest {
         every { undo } returns mockk<UndoNoShowFlow>(relaxed = true) { every { ui } returns MutableStateFlow(UndoNoShowFlow.Ui()) }
     }
 
+    private val RECHAZADA = "El banco rechazó la devolución. Avoqado ya lo está revisando: no le digas que ya la tiene"
+
     private fun pintar() = rule.setContent {
         ReservationDetailScreen(onClose = {}, onReschedule = {}, onCancel = {}, formatter = VenueDateTimeFormatter(reloj), viewModel = vm)
     }
@@ -65,7 +67,7 @@ class AnticipoEnLaFichaPantallaTest {
         dice(anticipo.copy(depositSettledAt = enLaCaja), "Anticipo", "Ya se descontó en la caja")
         dice(anticipo.copy(refundStatus = "PENDING"), "Anticipo", "Devolución en proceso")
         dice(anticipo.copy(refundStatus = "SUCCEEDED", depositStatus = DepositStatus.REFUNDED), "Anticipo", "Devuelto")
-        dice(anticipo.copy(refundStatus = "FAILED"), "Anticipo", "No se pudo reembolsar")
+        dice(anticipo.copy(refundStatus = "FAILED"), "Anticipo", RECHAZADA)
     }
 
     /** «Le cobramos todo» deja las dos cosas: lo que importa es si su dinero ya regresó. */
@@ -73,7 +75,7 @@ class AnticipoEnLaFichaPantallaTest {
         val cobradoTodo = anticipo.copy(depositSettledAt = "2026-04-29T18:00:00.000Z")
         pintar()
         dice(cobradoTodo.copy(refundStatus = "PENDING"), "Anticipo", "Devolución en proceso")
-        dice(cobradoTodo.copy(refundStatus = "FAILED"), "Anticipo", "No se pudo reembolsar")
+        dice(cobradoTodo.copy(refundStatus = "FAILED"), "Anticipo", RECHAZADA)
         dice(cobradoTodo.copy(refundStatus = "UN_VALOR_NUEVO"), "Anticipo", "Pagado")
     }
 
@@ -96,5 +98,9 @@ class AnticipoEnLaFichaPantallaTest {
         )
         assertEquals("UN_VALOR_NUEVO", nueva.refundStatus)
         assertEquals(PreguntaDelAnticipo("300", "2026-04-29T16:00:00.000Z", CuentaSinAnticipo("o1", "RES-77")), nueva.depositQuestion)
+
+        // La ficha se abre aunque la pregunta venga sin su monto.
+        val sinMonto = leer(deServidorViejo.trimEnd().removeSuffix("}") + """, "depositQuestion": {"amount": null, "since": null}}""")
+        assertNull(sinMonto.depositQuestion!!.amount)
     }
 }

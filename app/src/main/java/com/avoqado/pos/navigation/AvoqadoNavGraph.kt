@@ -714,7 +714,7 @@ private fun MainScaffold(
                     if (!sinVentas.isNullOrBlank()) return@pestana SucursalSinVentas(sinVentas)
                     val carrito: com.avoqado.pos.pos.presentation.cart.CartViewModel = hiltViewModel()
                     SideEffect { carritoVivo = carrito; anotarCarritoDeCobrar(pantallaDelCarrito, carrito::guardarAlEntrarOtraPersona, carrito::motivoParaNoCambiarDePersona, carrito::hayVentaEnCobrar) } // hz:e218a244:D1
-                    CheckoutScreen(isTablet = true, cartViewModel = carrito, roleManager = roleManager, onResultadoDeTarjetas = ::abrirResultadoDeTarjetas, onOpenReservation = { id -> navController.navigate("reservations/$id") })
+                    CheckoutScreen(isTablet = true, cartViewModel = carrito, roleManager = roleManager, onResultadoDeTarjetas = ::abrirResultadoDeTarjetas, onOpenReservation = { id -> navController.navigate("reservations/$id") { launchSingleTop = true } })
                 }
                 pestana(MainTab.TABLES) {
                     val sinVentas = almacenDeTarjetas.avisoSinVentas
@@ -1067,7 +1067,7 @@ private fun MainScaffold(
                     if (!sinVentas.isNullOrBlank()) return@pestana SucursalSinVentas(sinVentas)
                     val carrito: com.avoqado.pos.pos.presentation.cart.CartViewModel = hiltViewModel()
                     SideEffect { carritoVivo = carrito; anotarCarritoDeCobrar(pantallaDelCarrito, carrito::guardarAlEntrarOtraPersona, carrito::motivoParaNoCambiarDePersona, carrito::hayVentaEnCobrar) } // hz:e218a244:D1
-                    CheckoutScreen(isTablet = false, cartViewModel = carrito, roleManager = roleManager, onResultadoDeTarjetas = ::abrirResultadoDeTarjetas, onOpenReservation = { id -> navController.navigate("reservations/$id") })
+                    CheckoutScreen(isTablet = false, cartViewModel = carrito, roleManager = roleManager, onResultadoDeTarjetas = ::abrirResultadoDeTarjetas, onOpenReservation = { id -> navController.navigate("reservations/$id") { launchSingleTop = true } })
                 }
                 pestana(MainTab.TABLES) {
                     val sinVentas = almacenDeTarjetas.avisoSinVentas

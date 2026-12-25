@@ -290,11 +290,14 @@ private fun successCopy(action: ReservationAction): String = when (action) {
 
 private const val DESHACER_LLEGADA = "Deshacer llegada"
 
+/** hz:0e9fdf20:D1: lo mismo que dice el panel. */
+internal const val DEVOLUCION_RECHAZADA = "El banco rechazó la devolución. Avoqado ya lo está revisando: no le digas que ya la tiene"
+
 /** hz:0e9fdf20:D1: la devolución manda: con «Le cobramos todo» trae las dos cosas, y lo que importa es si su dinero ya regresó. */
 private fun estadoDelAnticipo(r: Reservation): String? = when {
     r.refundStatus == "PENDING" -> "Devolución en proceso"
     r.refundStatus == "SUCCEEDED" -> "Devuelto"
-    r.refundStatus == "FAILED" -> "No se pudo reembolsar"
+    r.refundStatus == "FAILED" -> DEVOLUCION_RECHAZADA
     r.refundStatus == null && r.depositSettledAt != null -> "Ya se descontó en la caja"
     else -> r.depositStatus?.displayLabel
 }

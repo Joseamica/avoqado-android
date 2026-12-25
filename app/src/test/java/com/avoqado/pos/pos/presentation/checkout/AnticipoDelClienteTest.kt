@@ -9,10 +9,12 @@ import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.core.util.VenueDateTimeFormatter
 import com.avoqado.pos.reservations.data.ReservationApi
 import com.avoqado.pos.reservations.domain.ReservationsCapability
+import io.mockk.Called
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.test.runTest
@@ -45,6 +47,7 @@ class AnticipoDelClienteTest {
     private val zonaDelAparato = TimeZone.getDefault()
     private lateinit var server: MockWebServer
     private val avisos = ErrorNotifier()
+    private val pinDeGerente = mockk<ManagerOverrideCoordinator>()
 
     @Before fun abrir() { server = MockWebServer().apply { start() } }
 
@@ -59,7 +62,7 @@ class AnticipoDelClienteTest {
     /** El cliente HTTP de verdad, con el interceptor que abriría «No tienes permiso» o el PIN de gerente. */
     private fun apiReal() = ReservationApi(
         almacen,
-        OkHttpClient.Builder().addInterceptor(ForbiddenInterceptor(avisos, mockk<ManagerOverrideCoordinator>())).build(),
+        OkHttpClient.Builder().addInterceptor(ForbiddenInterceptor(avisos, pinDeGerente)).build(),
         { server.url("/api/v1").toString().removeSuffix("/") },
     )
 
@@ -196,24 +199,35 @@ class AnticipoDelClienteTest {
         assertEquals("1", peticion.getHeader(ForbiddenInterceptor.BACKGROUND_HEADER))
     }
 
+    @Test fun `un anticipo ilegible se salta y los demas si se avisan`() = runTest {
+        server.enqueue(MockResponse().setBody(
+            """{"deposits":[
+                {"reservationId":"cita-1","startsAt":"2026-12-28T22:00:00.000Z","amount":"N/A"},
+                {"reservationId":"cita-2","startsAt":"mañana","amount":"300"},
+                {"reservationId":"cita-3","startsAt":"2026-12-28T22:00:00.000Z","amount":null},
+                "otra cosa",
+                {"reservationId":"cita-5","startsAt":"2026-12-28T22:00:00.000Z","amount":"300"}
+            ]}""",
+        ))
+
+        assertEquals(listOf("cita-5"), apiReal().unusedDeposits("ana").getOrThrow().map { it.reservationId })
+    }
+
     @Test fun `un 403, un 500 o una respuesta ilegible no ensenan nada ni el aviso de permisos`() = runTest {
         val sinPermiso = """{"error":"Forbidden","message":"Permission 'orders:create' required","required":"orders:create","overridable":true}"""
-        val conMontoIlegible = """{"deposits":[{"reservationId":"cita-1","startsAt":"2026-12-28T22:00:00.000Z","amount":"N/A"}]}"""
-        val conHoraIlegible = """{"deposits":[{"reservationId":"cita-1","startsAt":"mañana","amount":"300"}]}"""
         for (respuesta in listOf(
             MockResponse().setResponseCode(403).setBody(sinPermiso),
             MockResponse().setResponseCode(500),
             MockResponse().setResponseCode(404).setBody("{}"),
             MockResponse().setBody("<html>"),
             MockResponse().setBody("{}"),
-            MockResponse().setBody(conMontoIlegible),
-            MockResponse().setBody(conHoraIlegible),
         )) {
             server.enqueue(respuesta)
             assertTrue("$respuesta", apiReal().unusedDeposits("ana").isFailure)
         }
-        assertEquals("cada una llegó al servidor, una vez", 7, server.requestCount)
+        assertEquals("cada una llegó al servidor, una vez", 5, server.requestCount)
         assertNull(avisos.forbiddenError.value)
+        verify { pinDeGerente wasNot Called }
 
         coEvery { api.unusedDeposits("ana") } returns Result.failure(IllegalStateException("500"))
         val vm = vm()
