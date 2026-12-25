@@ -241,13 +241,13 @@ class PresupuestosSinRedTest {
         runBlocking { repo.fetchEstimates() }
         sesion.value++
         EstimatesViewModel(repo, storage)
-        assertTrue(repo.estimates.value.isEmpty() && repo.isLoading.value)
+        assertTrue(repo.lista.value.estimates.isEmpty() && repo.isLoading.value)
     }
 
     @Test fun `una respuesta de la sesion anterior que llega tarde no se publica`() {
         alLeer = { sesion.value++; 200 to unPresupuesto }
         runBlocking { repo.fetchEstimates() }
-        assertTrue(repo.estimates.value.isEmpty())
+        assertTrue(repo.lista.value.estimates.isEmpty())
         alLeer = { sesion.value++; throw SocketTimeoutException("timeout") }
         runBlocking { repo.fetchEstimates() }
         assertEquals(null, repo.falloDeCarga.value)
