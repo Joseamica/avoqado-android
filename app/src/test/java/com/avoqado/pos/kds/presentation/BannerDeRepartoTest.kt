@@ -1,10 +1,78 @@
 package com.avoqado.pos.kds.presentation
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
 import com.avoqado.pos.kds.data.ComandaImpresa
+import com.avoqado.pos.kds.data.VigilanteDeReparto
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
+import org.junit.Rule
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = android.app.Application::class)
 class BannerDeRepartoTest {
+
+    @get:Rule val rule = createComposeRule()
+
+    private val enLaFranja = MutableStateFlow(emptyList<ComandaImpresa>())
+    private val vigilante = mockk<VigilanteDeReparto> {
+        every { avisos } returns enLaFranja
+        every { proveedor } returns MutableStateFlow("Rappi")
+        every { entendido(any()) } answers { val ids = firstArg<Collection<String>>(); enLaFranja.value = enLaFranja.value.filterNot { it.kdsId in ids } }
+    }
+
+    /** Más que el medio segundo en que sus botones no contestan. */
+    private fun dejarPasar() {
+        rule.mainClock.advanceTimeBy(600)
+        rule.waitForIdle()
+    }
+
+    /** hz:76b70307:D1: dos que no salieron en papel; el toque repetido cerraba también el segundo, sin que nadie lo leyera. */
+    @Test
+    fun `P1 dos toques en Entendido cierran uno, y el siguiente espera a que lo lean`() {
+        enLaFranja.value = listOf(aviso("k1", "101", 1, salio = false), aviso("k2", "102", 2, salio = false))
+        rule.setContent { BannerDeReparto(vigilante) }
+        dejarPasar()
+        repeat(4) { rule.onNodeWithText("Entendido").performClick(); rule.mainClock.advanceTimeBy(200) }
+        rule.waitForIdle()
+        assertEquals(listOf("k1"), enLaFranja.value.map { it.kdsId })
+        dejarPasar()
+        rule.onNodeWithText("Entendido").performClick()
+        rule.waitForIdle()
+        assertEquals(emptyList<ComandaImpresa>(), enLaFranja.value)
+    }
+
+    /** La franja de «no salió en Barra» va arriba: al cerrarla, ésta sube a su lugar y el toque repetido le caía. */
+    @Test
+    fun `P1 si se quita la franja de arriba, el toque repetido no cierra esta`() {
+        enLaFranja.value = listOf(aviso("k1", "101", 1, salio = false))
+        var arriba by mutableStateOf(true)
+        rule.setContent { Column { if (arriba) Box(Modifier.height(48.dp)); BannerDeReparto(vigilante) } }
+        dejarPasar()
+        rule.runOnIdle { arriba = false }
+        rule.onNodeWithText("Entendido").performClick()
+        rule.waitForIdle()
+        assertEquals(1, enLaFranja.value.size)
+        dejarPasar()
+        rule.onNodeWithText("Entendido").performClick()
+        rule.waitForIdle()
+        assertEquals(0, enLaFranja.value.size)
+    }
 
     private fun aviso(id: String, folio: String, createdAt: Long, salio: Boolean = true, proveedor: String? = null) =
         ComandaImpresa(kdsId = id, orderNumber = folio, createdAt = createdAt, salioEnPapel = salio, proveedor = proveedor)
