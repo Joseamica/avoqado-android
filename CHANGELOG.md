@@ -3,6 +3,11 @@
 ## [Unreleased]
 
 ### Fixed
+- **Un cobro guardado sin internet llega al disco antes de que la caja diga que quedó guardado (ANDROID y WINDOWS, hz:f04f51bf:D3).** Si se iba
+  la luz o apagaban la tableta a la fuerza en los segundos siguientes, ese cobro se podía borrar. Ahora la base espera al disco en cada guardado
+  (cobros, movimientos de caja y lo pendiente de subir). Lo guardado de la mesa también: una ronda ya mandada a cocina no vuelve a salir «Sin
+  mandar» tras el corte, así que no se manda dos veces. Cerrar la app o reiniciar normal nunca perdió nada. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
 - **En Gratis y Pro, «Inventario › Traslados» ya sólo enseña el aviso del plan (ANDROID y WINDOWS, hz:1e91f553:D5).** Encima se abría «No se
   pudo completar» con un texto en inglés. Sin el plan, la pantalla ya no pide la lista al SERVIDOR; con el plan sigue igual.
 - **Reembolso por importe: «1,500» ya son mil quinientos pesos (ANDROID y WINDOWS, hz:bbceb700:D14).** Con la coma de miles se leía $1.50: el botón lo
