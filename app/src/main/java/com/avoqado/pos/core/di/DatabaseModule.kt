@@ -2,6 +2,8 @@ package com.avoqado.pos.core.di
 
 import android.content.Context
 import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.avoqado.pos.cashdrawer.data.CashDrawerDao
 import com.avoqado.pos.core.data.local.database.AvoqadoDatabase
 import com.avoqado.pos.core.data.local.database.AvoqadoDatabaseMigrations
@@ -59,6 +61,11 @@ object DatabaseModule {
                 AvoqadoDatabaseMigrations.MIGRATION_26_27,
                 AvoqadoDatabaseMigrations.MIGRATION_27_28,
         )
+            // Cada commit confirmado va al disco: en WAL, Android 9+ usa NORMAL y un cobro guardado sin internet se podía perder si el
+            // aparato se apagaba de golpe (hz:f04f51bf:D3). Toda escritura va por esta conexión, así que basta pedirlo al abrir.
+            .addCallback(object : RoomDatabase.Callback() {
+                override fun onOpen(db: SupportSQLiteDatabase) { db.execSQL("PRAGMA synchronous=FULL") }
+            })
             .build()
     }
 

@@ -3,6 +3,8 @@ package com.avoqado.pos.core.di
 import android.content.Context
 import android.util.Log
 import androidx.room.Room
+import androidx.sqlite.SQLiteConnection
+import androidx.sqlite.SQLiteDriver
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import com.avoqado.pos.cashdrawer.data.CashDrawerDao
 import com.avoqado.pos.core.data.local.database.AvoqadoDatabase
@@ -27,6 +29,21 @@ import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
 
 /**
+ * Cada commit confirmado va al disco (hz:f04f51bf:D3): en WAL, Room le pide `synchronous = NORMAL` a CADA conexión que abre, y un cobro
+ * guardado sin internet se podía perder si se iba la luz. 🔴 El `onOpen` de Android aquí no basta: corre sólo en la primera conexión, y la
+ * app abre primero una de lectura (`Arranque.abrir`). Si Room cambia ese texto, `DiscoFirmeDeLaBaseTest` sale en rojo.
+ */
+private class DriverFirme(private val sqlite: SQLiteDriver) : SQLiteDriver by sqlite {
+    override fun open(fileName: String): SQLiteConnection {
+        val conexion = sqlite.open(fileName)
+        return object : SQLiteConnection by conexion {
+            override fun prepare(sql: String) =
+                conexion.prepare(if (sql == "PRAGMA synchronous = NORMAL") "PRAGMA synchronous = FULL" else sql)
+        }
+    }
+}
+
+/**
  * Reemplazo de escritorio del DatabaseModule de Android: la MISMA AvoqadoDatabase (mismas entidades y DAOs,
  * generados por KSP), en `<carpeta de datos>/databases/avoqado_db`.
  * Las migraciones son las MISMAS de Android (copia generada de AvoqadoDatabaseMigrations, ver build.gradle.kts).
@@ -43,7 +60,7 @@ object DatabaseModule {
         runCatching { respaldarSiVaAMigrar(archivo, versionDeLaApp()) }
             .onFailure { Log.w("Base", "No se pudo respaldar la base antes de migrar: ${it.message}") }
         return Room.databaseBuilder<AvoqadoDatabase>(name = archivo.absolutePath)
-            .setDriver(BundledSQLiteDriver())
+            .setDriver(DriverFirme(BundledSQLiteDriver()))
             .addMigrations(*migracionesDeAndroid().map { it.paraRoom() }.toTypedArray())
             .setQueryCoroutineContext(Dispatchers.IO)
             .build()
