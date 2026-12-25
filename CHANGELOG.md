@@ -44,6 +44,11 @@
   de Avoqado, la hoja tardaba unos 35 segundos y la cajera no sabía si había quedado. Ahora contesta en 8 segundos como máximo: «Retiro registrado. Se
   subirá al servidor cuando vuelva la conexión.», y sube solo, una vez. El aviso tampoco espera a que salga el papel. Con internet bueno o lento sigue
   igual, y si Avoqado no lo acepta a tiempo se dice por qué y no queda registrado. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Caja: cerrar la caja ya no se queda en «Guardando el cierre…» medio minuto (ANDROID y WINDOWS, hz:ae1ef5f1:D3).** Con WiFi pero sin respuesta de
+  Avoqado, la hoja tardaba unos 30 segundos, o más si había un retiro por subir. Ahora sale el corte en 8 segundos como máximo, con «Diferencia por
+  confirmar», igual que sin internet: la caja ya quedó cerrada en el aparato y el cierre sube solo, una vez. Cuando Avoqado contesta, la diferencia se
+  confirma en ese mismo corte; si no aceptó el cierre o ya la había cerrado otro aparato, dice «No retires nada…». Abrir la caja siguiente tampoco
+  espera más de 8 segundos. Con internet bueno o lento sigue igual. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Al cobrar una clase desde el Calendario, la venta ya sale a nombre de la clienta (ANDROID y WINDOWS, hz:2c557f40:D1).** Con «Inscribir y cobrar»
   (o «Cobrar» en «<nombre> ya tiene su lugar») la clase llegaba a la caja con «Agregar cliente» vacío: si nadie la buscaba otra vez, se perdían sus
   sellos, sus puntos y su descuento. Ahora llega puesta, con su descuento si el puesto puede aplicarlo; si no, sale el aviso de siempre para pedir

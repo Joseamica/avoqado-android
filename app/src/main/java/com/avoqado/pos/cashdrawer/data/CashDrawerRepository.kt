@@ -14,8 +14,11 @@ import com.avoqado.pos.core.data.network.ForbiddenInterceptor
 import com.avoqado.pos.core.data.network.PasadaConSello
 import com.avoqado.pos.core.data.network.conSello
 import com.avoqado.pos.core.data.network.selloDeLaPasadaEnCurso
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -2493,14 +2496,15 @@ class CashDrawerRepository @Inject constructor(
      * hz:bac4f430:D9: la caja se guarda en el aparato ANTES de tocar la red y [alGuardar] avisa a la pantalla: con WiFi malo seguía
      * 3–30 s diciendo «No hay turno de caja abierto». Sólo si quedó algo de la caja ANTERIOR por subir se manda antes: la hora de
      * apertura de ésta tiene que quedar DESPUÉS de que el servidor firme aquel cierre, o un cobro con tarjeta entra en los dos
-     * cortes (Codex D9 r1 #1). Con la cola vacía no se toca la red.
+     * cortes (Codex D9 r1 #1). Con la cola vacía no se toca la red. hz:ae1ef5f1:D3: se espera [topeDelCierreMs] como mucho; si el SERVIDOR
+     * no contesta se abre igual, detrás en la cola (lo mismo que abrir sin red).
      */
     suspend fun openSession(
         startingAmountCents: Int,
         alGuardar: suspend (CashDrawerSessionEntity) -> Unit = {},
     ): CashDrawerSessionEntity {
         if (enNinguna()) throw AperturaEnNinguna()
-        if (pendientes().any { it.rechazadaEn == null }) reproducirPendientes()
+        if (pendientes().any { it.rechazadaEn == null }) reproducirHasta(relojMonotonico() + topeDelCierreMs)
         val session = abrirSinEsperarAlServidor(startingAmountCents)
         alGuardar(session)
 
@@ -2572,9 +2576,9 @@ class CashDrawerRepository @Inject constructor(
         val op = PendingDrawerOp("OPEN", session.id, startingAmountCents, null, event.id, System.currentTimeMillis(), cajaId = session.cajaId)
         // 🔴 Task 16 (Codex r2 #7): la COLA se escribe ANTES que la fila. Si el disco no guardó la apertura, no hay caja local: una fila
         // sin su OPEN encolado era una caja que el servidor nunca iba a conocer y sus cobros salían sin turno. La cajera ve «No se pudo
-        // guardar la apertura. Intenta de nuevo.» y nada quedó a medias. Bajo el candado del replay: nadie reproduce el OPEN antes de
-        // que exista su fila.
-        candadoDelReplay.withLock {
+        // guardar la apertura. Intenta de nuevo.» y nada quedó a medias. Bajo [candadoDeLaEntrada], con el que el replay lee la cola: nadie
+        // reproduce el OPEN antes de que exista su fila, y no se espera a una corrida colgada en la red (hz:ae1ef5f1:D3).
+        candadoDeLaEntrada.withLock {
             if (!runCatching { encolar(op) }.getOrDefault(false)) {
                 runCatching { quitar(op) }
                 Log.e(TAG, "❌ La apertura no quedó en la cola del aparato: no se abre la caja")
@@ -3497,7 +3501,9 @@ class CashDrawerRepository @Inject constructor(
 
     private fun marcaDelCierreSinGuardar(sessionId: String): Boolean = marcaDelCierre(sessionId) == MarcaDelCierre.SIN_GUARDAR
 
+    /** hz:ae1ef5f1:D3: espera al SERVIDOR [topeDelCierreMs] en total. Al vencer sale lo mismo que sin red: el corte queda «por confirmar». */
     suspend fun closeSession(sessionId: String, actualAmountCents: Int, note: String?): CierreDeLaCaja? {
+        val vence = relojMonotonico() + topeDelCierreMs
         // La diferencia del corte suma las filas: si falta una que no se pudo reponer, no se cierra con un sobrante falso (Codex r5 #2 y r6 #2).
         if (!reponerEntradasEncoladas()) throw CierreNoGuardado()
         // Codex t14 r2 #3: la caja pudo recibir su id del servidor (y perder su fila provisional) entre leer el alias y leer la fila:
@@ -3513,7 +3519,7 @@ class CashDrawerRepository @Inject constructor(
                 // hz:211a4ce9:D3: si su marca no se pudo guardar, «Intenta de nuevo» reproduce la cola (el mismo cierre, misma llave).
                 // Codex r2 #3: el desenlace sale de la marca en disco (la sincronización pudo guardarla entre las dos lecturas).
                 if (!marcaDelCierreSinGuardar(cerrada.id)) return CierreDeLaCaja(filaDeLaCaja(cerrada.id) ?: cerrada, laCerroOtroAparato = laCerroOtroAparato(cerrada.id))
-                reproducirPendientes()
+                reproducirHasta(vence)
                 if (marcaDelCierreSinGuardar(cerrada.id)) throw CierreNoGuardado()
                 return CierreDeLaCaja(filaDeLaCaja(cerrada.id) ?: cerrada, laCerroOtroAparato = laCerroOtroAparato(cerrada.id))
             }
@@ -3530,7 +3536,7 @@ class CashDrawerRepository @Inject constructor(
             if (!encolar(PendingDrawerOp("CLOSE", cerrada.id, actualAmountCents, note, UUID.randomUUID().toString(), System.currentTimeMillis()))) {
                 throw CierreNoGuardado()
             }
-            reproducirPendientes()
+            reproducirHasta(vence)
             if (marcaDelCierreSinGuardar(cerrada.id)) throw CierreNoGuardado()
             return CierreDeLaCaja(filaDeLaCaja(cerrada.id) ?: cerrada, laCerroOtroAparato = laCerroOtroAparato(cerrada.id))
         }
@@ -3551,7 +3557,7 @@ class CashDrawerRepository @Inject constructor(
         val updated = cerrarEnLocalSegun(op) ?: filaDeLaCaja(session.id) ?: session
         Log.d(TAG, "✅ Session closed locally: ${session.id}, actual: ${op.amountCents}")
         // Pasa por la cola: primero los ingresos/retiros pendientes de esta caja, y sólo entonces el cierre.
-        reproducirPendientes()
+        reproducirHasta(vence)
 
         // La corrida que reprodujo ESTE cierre (la nuestra, o la de un sync que iba delante: van por el mismo candado) ya dejó la
         // marca si el servidor dijo 409 o 404. El corte sale de la fila resuelta por alias (Codex t14 r2 #4): si la caja recibió su
@@ -4019,6 +4025,27 @@ class CashDrawerRepository @Inject constructor(
     }
 
     /**
+     * hz:ae1ef5f1:D3: lo más que la cajera espera al SERVIDOR al cerrar su caja, desde que confirma, y lo pendiente de la anterior al abrir
+     * otra. Cuenta todo: el turno del candado, lo que va delante en la cola, el cierre y su historial. 8 s, como [topeDelRetiroMs].
+     */
+    internal var topeDelCierreMs = 8_000L
+
+    /** Aquí corre la cola que la pantalla dejó de esperar: sobrevive a la hoja y a su ViewModel. */
+    private val alcanceDeLaCola = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /**
+     * [reproducirPendientes], esperándola sólo hasta [vence] ([relojMonotonico]).
+     *
+     * 🔴 Vencer NO la corta, sólo deja de esperarla: puede estar escribiendo en Room lo que el SERVIDOR ya aceptó. Sigue con su candado y
+     * su sello (D80), y lo que traiga (el corte oficial, «la cerró otro aparato», un rechazo) se ve igual que cuando vuelve la red.
+     */
+    private suspend fun reproducirHasta(vence: Long) {
+        val corrida = alcanceDeLaCola.async { reproducirPendientes() }
+        corrida.invokeOnCompletion { if (it != null) Log.e(TAG, "❌ El replay del cajón falló: ${it.message}") }
+        withContext(Dispatchers.IO) { withTimeoutOrNull(vence - relojMonotonico()) { corrida.await() } }
+    }
+
+    /**
      * 🔴 UN SOLO VUELO — F2, medido el 5-sep-2026 en una Samsung SM-X133.
      *
      * Al entrar a Caja salieron DOS `POST /open` con 48 ms de diferencia (11:31:27.131 y .179),
@@ -4037,6 +4064,7 @@ class CashDrawerRepository @Inject constructor(
      * `reproducirMovimiento`, `adoptServerSession`) vuelve a llamar aquí — verificado.
      *
      * [addPayOut] ya no lo toma (hz:ae1ef5f1:D1): el replay se detiene en el retiro que todavía se puede deshacer ([entradasEnVuelo]).
+     * [guardarApertura] tampoco (hz:ae1ef5f1:D3): le basta [candadoDeLaEntrada].
      */
     private val candadoDelReplay = Mutex()
 
