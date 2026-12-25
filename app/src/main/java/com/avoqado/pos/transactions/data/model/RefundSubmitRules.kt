@@ -168,21 +168,19 @@ fun topeReembolsable(
     }
 
 /**
- * Por qué no se pueden reembolsar esos productos desde este cobro, y qué hacer (hz:0e9fdf20:D16). El SERVIDOR topa la devolución a lo
- * que queda de ESE cobro: un producto de $800 pagado $300 + $500 no cabe en ninguno de los dos, y se devuelve por importe en cada uno.
- * Si los productos valen más que la venta entera del cobro, la cuenta se pagó en partes; si no, ya se devolvió algo de este mismo cobro.
+ * Por qué no se pueden reembolsar esos productos desde este cobro, y qué hacer (hz:0e9fdf20:D16). El SERVIDOR topa cada devolución a lo
+ * que queda de ESE cobro: un producto de $800 pagado $300 + $500 no cabe en ninguno. La app no sabe cuántos cobros tiene la cuenta ni qué
+ * se devolvió en los demás: por eso el texto es condicional y dice el TOTAL a devolver, nunca «Reembolsa $500.00» (con otro producto en
+ * la cuenta, esa orden repetida en el segundo cobro devolvía de más).
  */
-fun avisoDeProductosSobreElTope(productos: Double, ventaDelCobro: Double, queda: Double): String {
-    val enPartes = centavosDelImporte(productos) > centavosDelImporte(ventaDelCobro)
-    if (enPartes && centavosDelImporte(queda) <= 0) {
-        return "De este cobro ya no queda venta por reembolsar. Lo que falta sale desde el otro cobro de la cuenta."
-    }
-    return "De este cobro quedan ${formatMoney(queda)} y lo elegido suma ${formatMoney(productos)}. " + if (enPartes) {
-        "Reembolsa ${formatMoney(queda)} en «Reembolsos por importe» y el resto desde el otro cobro de la cuenta."
+fun avisoDeProductosSobreElTope(productos: Double, queda: Double, conPropina: Boolean): String =
+    if (centavosDelImporte(queda) <= 0) {
+        "De este cobro ya no queda venta por reembolsar. Si la cuenta se pagó con varios cobros, hazlo desde otro."
     } else {
-        "Quita productos o usa «Reembolsos por importe»."
+        "Lo elegido suma ${formatMoney(productos)} y de este cobro quedan ${formatMoney(queda)}. Si la cuenta se pagó con varios cobros, " +
+            "hazlo desde el que alcance; si ninguno alcanza, por importe en cada uno hasta sumar ${formatMoney(productos)}." +
+            if (conPropina) " Apaga «Incluir propina»." else ""
     }
-}
 
 /**
  * Qué queda en el campo de importe cuando el tope BAJA (se desmarcó la propina): lo que
