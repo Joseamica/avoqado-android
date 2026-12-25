@@ -21,7 +21,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -39,7 +38,7 @@ import com.avoqado.pos.inventory.data.model.PurchaseOrderItem
 import com.avoqado.pos.inventory.data.model.cantidadLegible
 import com.avoqado.pos.inventory.data.model.renglonConDecimales
 import com.avoqado.pos.inventory.presentation.InventoryViewModel
-import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
+import com.avoqado.pos.designsystem.components.HojaQueEnvia
 
 // MARK: - Receive Stock Sheet
 
@@ -82,12 +81,12 @@ fun ReceiveStockSheet(
     viewModel: InventoryViewModel,
     onDismiss: () -> Unit,
 ) {
-    AvoqadoModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    val recibiendo by viewModel.recibiendo.collectAsState()
+    HojaQueEnvia(
+        enviando = recibiendo,
+        onCerrar = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
-        com.avoqado.pos.designsystem.components.ImmersiveWindow()
         ReceiveStockContenido(order = order, viewModel = viewModel, onDismiss = onDismiss)
     }
 }

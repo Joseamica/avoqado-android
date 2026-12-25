@@ -46,6 +46,11 @@
   pantallas y las colas pedían lo suyo otra vez (medido: 70 peticiones en unos 7 segundos). Ahora, recién vuelta la conexión, un error del
   servidor no la da por caída hasta que pasan 10 segundos; ahí se comprueba y lo guardado se vuelve a mandar. Si nadie contesta, «Sin conexión»
   sale al momento, como antes. iOS: le toca lo mismo, va después.
+- **Cuatro pantallas ya no se cierran a medio guardar (ANDROID y WINDOWS, hz:94a235df:D15).** «Nueva transferencia», «Recibir mercancía»,
+  «Cancelar reserva» y «Crear clase» se podían cerrar con el envío en camino (✕, tocar fuera, arrastrar, «Atrás» o Esc): lo hecho no se veía y, si
+  fallaba, el motivo se podía perder. Ahora esperan a la respuesta y después se cierran como siempre. En «Cancelar reserva» el motivo y el botón
+  quedan a la vista con el teclado abierto, y en «Crear clase» el motivo sale arriba, junto a «Crear», en vez de un aviso que se iba solo.
+  iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **«Crear cliente» al hacer una cita ya cierra también la lista (ANDROID y WINDOWS, hz:94a235df:D17).** El cliente quedaba creado y elegido, pero la
   lista «Cliente» seguía abierta y había que cerrarla con la ✕. Ahora se cierra sola, como al tocar un cliente. Si el alta falla, no se cierra nada.
   iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
