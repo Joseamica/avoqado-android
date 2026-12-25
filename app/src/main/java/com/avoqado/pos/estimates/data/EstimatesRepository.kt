@@ -14,9 +14,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -27,10 +29,37 @@ import javax.inject.Singleton
 private const val TAG = "📋 EstimatesRepo"
 private val JSON_MEDIA = "application/json".toMediaType()
 
+/** El tope que acepta el SERVIDOR. */
+private const val POR_PAGINA = 50
+
 /** Se mandó y no sabemos si quedó. */
 data object PresupuestoSinConfirmar : Exception(
     "No sabemos si el presupuesto se creó. Búscalo en la lista antes de crearlo otra vez.",
 )
+
+/** Una lista que llega por páginas (hz:0ee8cafa:D4): la completa ([texto] vacío) o la de «Buscar». */
+data class ListaPorPaginas(
+    val texto: String = "",
+    val estimates: List<Estimate> = emptyList(),
+    /** Cuántos hay en el SERVIDOR, no en el aparato. */
+    val total: Int? = null,
+    /** La última que llegó; 0 = todavía ninguna. */
+    val pagina: Int = 0,
+    val hayMas: Boolean = false,
+    val cargandoMas: Boolean = false,
+    val falloAlCargarMas: Boolean = false,
+    /** Sólo en «Buscar»: por qué no se pudo preguntar. El de la lista completa es `falloDeCarga`. */
+    val fallo: FalloDeLectura? = null,
+) {
+    /** La página [numero], detrás de lo que ya había. Uno nuevo recorre las páginas y repite el último: se queda una vez. */
+    fun con(numero: Int, r: EstimatesListResponse) = ListaPorPaginas(
+        texto = texto,
+        estimates = (estimates + r.resolved).distinctBy { it.id },
+        total = r.pagination?.total,
+        pagina = numero,
+        hayMas = r.resolved.isNotEmpty() && numero < (r.pagination?.totalPages ?: 1),
+    )
+}
 
 @Singleton
 class EstimatesRepository @Inject constructor(
@@ -42,8 +71,11 @@ class EstimatesRepository @Inject constructor(
 
     // MARK: - State Flows
 
-    private val _estimates = MutableStateFlow<List<Estimate>>(emptyList())
-    val estimates: StateFlow<List<Estimate>> = _estimates.asStateFlow()
+    private val _lista = MutableStateFlow(ListaPorPaginas())
+    val lista: StateFlow<ListaPorPaginas> = _lista.asStateFlow()
+
+    private val _busqueda = MutableStateFlow(ListaPorPaginas())
+    val busqueda: StateFlow<ListaPorPaginas> = _busqueda.asStateFlow()
 
     /** Nace en `true`: hasta la primera respuesta no se sabe si hay presupuestos. */
     private val _isLoading = MutableStateFlow(true)
@@ -68,7 +100,8 @@ class EstimatesRepository @Inject constructor(
     fun vaciarSiCambioLaSesion(): Long {
         val actual = secureStorage.generacion
         if (generacionDeLaLista != null && generacionDeLaLista != actual) {
-            _estimates.value = emptyList()
+            _lista.value = ListaPorPaginas()
+            _busqueda.value = ListaPorPaginas()
             _falloDeCarga.value = null
             _errorMessage.value = null
             _isLoading.value = true
@@ -98,37 +131,79 @@ class EstimatesRepository @Inject constructor(
 
     // MARK: - Fetch
 
+    /** Una página; [texto] vacío = todos. Truena si no llegó o no se puede leer: `FalloDeLectura.de` dice cuál de las dos. */
+    private suspend fun leer(texto: String, pagina: Int): EstimatesListResponse {
+        val url = checkNotNull(baseUrl()).toHttpUrl().newBuilder()
+            .addQueryParameter("page", "$pagina")
+            .addQueryParameter("pageSize", "$POR_PAGINA")
+            .apply { if (texto.isNotEmpty()) addQueryParameter("search", texto) }
+            .build()
+        val (code, body) = executeRequest(Request.Builder().url(url).get().build())
+        check(code in 200..299 && body.isNotEmpty()) { "HTTP $code" }
+        return json.decodeFromString<EstimatesListResponse>(body)
+    }
+
+    /** La primera página de todos. */
     suspend fun fetchEstimates() {
         val sello = vaciarSiCambioLaSesion()
-        val url = baseUrl() ?: run { _isLoading.value = false; return }
+        if (secureStorage.venueId == null) { _isLoading.value = false; return }
         _isLoading.value = true
 
         try {
-            val request = Request.Builder()
-                .url(url)
-                .get()
-                .build()
-
-            val (code, body) = executeRequest(request)
-            if (code in 200..299 && body.isNotEmpty()) {
-                val wrapper = json.decodeFromString<EstimatesListResponse>(body)
-                val list = wrapper.resolved
-                siSigue(sello) {
-                    _estimates.value = list
-                    _falloDeCarga.value = null
-                }
-                Log.d(TAG, "✅ Loaded ${list.size} estimates")
-            } else {
-                Log.e(TAG, "❌ fetchEstimates error: HTTP $code")
-                siSigue(sello) { _falloDeCarga.value = FalloDeLectura.SERVIDOR }
+            val leida = ListaPorPaginas().con(1, leer("", 1))
+            siSigue(sello) {
+                _lista.value = leida
+                _falloDeCarga.value = null
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "❌ fetchEstimates exception: ${e.message}", e)
+            Log.e(TAG, "❌ fetchEstimates: ${e.message}", e)
             siSigue(sello) { _falloDeCarga.value = FalloDeLectura.de(e) }
         } finally {
             siSigue(sello) { _isLoading.value = false }
+        }
+    }
+
+    /** Pregunta por [texto] en TODOS los del negocio. Una respuesta que llega cuando ya se busca otra cosa no se publica. */
+    suspend fun buscar(texto: String) {
+        val sello = vaciarSiCambioLaSesion()
+        siSigue(sello) {
+            _busqueda.update { if (it.texto == texto) it.copy(fallo = null) else ListaPorPaginas(texto) }
+        }
+        if (texto.isEmpty()) return
+        fun publicar(cambio: (ListaPorPaginas) -> ListaPorPaginas) =
+            siSigue(sello) { _busqueda.update { if (it.texto == texto) cambio(it) else it } }
+        try {
+            val leida = ListaPorPaginas(texto).con(1, leer(texto, 1))
+            publicar { leida }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "❌ buscar: ${e.message}", e)
+            publicar { it.copy(fallo = FalloDeLectura.de(e)) }
+        }
+    }
+
+    /** La página que sigue: de todos ([texto] vacío) o de lo que se busca. */
+    suspend fun cargarMas(texto: String) {
+        val sello = secureStorage.generacion
+        val lista = if (texto.isEmpty()) _lista else _busqueda
+        val antes = lista.value
+        if (antes.texto != texto || !antes.hayMas || antes.cargandoMas) return
+        val pidiendo = antes.copy(cargandoMas = true, falloAlCargarMas = false)
+        if (!lista.compareAndSet(antes, pidiendo)) return
+        // compareAndSet: si mientras tanto se volvió a leer desde el principio, esta página ya no va detrás de nada.
+        try {
+            val leida = pidiendo.con(antes.pagina + 1, leer(texto, antes.pagina + 1))
+            siSigue(sello) { lista.compareAndSet(pidiendo, leida) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "❌ cargarMas: ${e.message}", e)
+            siSigue(sello) { lista.compareAndSet(pidiendo, antes.copy(falloAlCargarMas = true)) }
+        } finally {
+            lista.compareAndSet(pidiendo, antes) // salió de la pantalla a media carga: que no se quede «cargando»
         }
     }
 

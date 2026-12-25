@@ -63,12 +63,14 @@ data class Estimate(
     val itemCount: Int
         get() = items?.size ?: 0
 
-    /** «Buscar»: por cliente, número o importe. El importe se encuentra con o sin su coma: «1500», «1,500» o «$1,500.00» (hz:2218efb2:D5). */
+    /**
+     * «Buscar» en lo que ya está en el aparato: folio, cliente, correo, notas o importe, lo mismo que busca el SERVIDOR (hz:0ee8cafa:D4).
+     * El importe se encuentra con o sin su coma: «1500», «1,500» o «$1,500.00» (hz:2218efb2:D5).
+     */
     fun coincideConBusqueda(texto: String): Boolean {
-        val query = texto.lowercase()
+        val query = texto.trim().lowercase()
         val importe = query.replace(",", "")
-        return customerName?.lowercase()?.contains(query) == true ||
-            number?.contains(query) == true ||
+        return listOf(number, customerName, customerEmail, notes).any { it?.lowercase()?.contains(query) == true } ||
             (importe.isNotEmpty() && displayTotal.replace(",", "").contains(importe))
     }
 }
@@ -78,11 +80,15 @@ data class EstimatesListResponse(
     val success: Boolean = true,
     val estimates: List<Estimate> = emptyList(),
     val data: List<Estimate> = emptyList(),
+    val pagination: EstimatesPagination? = null,
 ) {
     /** Resolve whichever field the API actually populates. */
     val resolved: List<Estimate>
         get() = estimates.ifEmpty { data }
 }
+
+@Serializable
+data class EstimatesPagination(val page: Int = 1, val total: Int? = null, val totalPages: Int = 1)
 
 @Serializable
 data class EstimateItem(

@@ -16,7 +16,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -37,6 +39,7 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -55,6 +58,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.avoqado.pos.core.data.network.FalloDeLectura
 import com.avoqado.pos.designsystem.components.AvisoDeLecturaFallida
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
+import com.avoqado.pos.estimates.data.ListaPorPaginas
 import com.avoqado.pos.estimates.data.PresupuestoSinConfirmar
 import com.avoqado.pos.designsystem.components.TextosDeLecturaFallida
 import com.avoqado.pos.designsystem.components.CircleBackButton
@@ -75,6 +79,7 @@ fun EstimatesScreen(
     // Cada vez que se abre: sólo se pedía la primera, y «Sin conexión» o una lista vieja se quedaban al volver la red.
     val sesion by viewModel.generacionDeSesion.collectAsState()
     LaunchedEffect(sesion) { viewModel.refresh() }
+    DisposableEffect(Unit) { onDispose { viewModel.updateSearch("") } } // al volver a abrir se ven todos
 
     val falloAlCrear by viewModel.falloAlCrear.collectAsState()
     falloAlCrear?.let { fallo ->
@@ -107,12 +112,13 @@ private fun TabletEstimatesLayout(
     viewModel: EstimatesViewModel,
     onDismiss: () -> Unit,
 ) {
-    val estimates by viewModel.estimates.collectAsState()
+    val lista by viewModel.lista.collectAsState()
+    val busqueda by viewModel.busqueda.collectAsState()
+    val searchText by viewModel.searchQuery.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
     val errorMessage by viewModel.errorMessage.collectAsState()
     val falloDeCarga by viewModel.falloDeCarga.collectAsState()
     var selectedEstimate by remember { mutableStateOf<Estimate?>(null) }
-    var searchText by remember { mutableStateOf("") }
     var showCreateSheet by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -122,14 +128,10 @@ private fun TabletEstimatesLayout(
         }
     }
 
-    val fallo = falloDeCarga.takeIf { estimates.isEmpty() }
-    val filteredEstimates = remember(searchText, estimates) {
-        if (searchText.isEmpty()) {
-            estimates
-        } else {
-            estimates.filter { it.coincideConBusqueda(searchText) }
-        }
-    }
+    val vista = remember(searchText, lista, busqueda) { vistaDePresupuestos(lista, busqueda, searchText) }
+    val estimates = vista.estimates
+    val buscando = searchText.isNotBlank()
+    val fallo = falloDeCarga.takeIf { lista.estimates.isEmpty() && estimates.isEmpty() }
 
     Box(modifier = Modifier.fillMaxSize()) {
         Row(modifier = Modifier.fillMaxSize()) {
@@ -183,7 +185,7 @@ private fun TabletEstimatesLayout(
                 // Search bar
                 TextField(
                     value = searchText,
-                    onValueChange = { searchText = it },
+                    onValueChange = viewModel::updateSearch,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = AvoqadoTheme.spacing.lg)
@@ -201,7 +203,7 @@ private fun TabletEstimatesLayout(
                             Icon(
                                 Icons.Filled.Close,
                                 contentDescription = "Limpiar",
-                                modifier = Modifier.clickable { searchText = "" },
+                                modifier = Modifier.clickable { viewModel.updateSearch("") },
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
@@ -220,12 +222,13 @@ private fun TabletEstimatesLayout(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                 AvisoDeListaVieja(
-                    visible = estimates.isNotEmpty(), fallo = falloDeCarga, isLoading = isLoading, onReintentar = viewModel::refresh,
+                    visible = !buscando && estimates.isNotEmpty(), fallo = falloDeCarga, isLoading = isLoading, onReintentar = viewModel::refresh,
                 )
+                ResumenDeLaLista(vista, onReintentar = viewModel::buscarOtraVez)
 
                 // Estimate list
                 when {
-                    isLoading && estimates.isEmpty() -> {
+                    estimates.isEmpty() && (if (buscando) vista.buscando else isLoading) -> {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -236,14 +239,14 @@ private fun TabletEstimatesLayout(
                             AvoqadoBrandLoader(size = 72.dp)
                             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
                             Text(
-                                text = "Cargando presupuestos...",
+                                text = if (buscando) "Buscando…" else "Cargando presupuestos...",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
 
-                    filteredEstimates.isEmpty() -> {
+                    estimates.isEmpty() -> {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -254,8 +257,9 @@ private fun TabletEstimatesLayout(
                             Text(
                                 // Sin haberlos cargado no se dice que no hay (hz:00e03653:D16); el porqué y «Reintentar», a la derecha.
                                 text = when {
+                                    buscando && vista.falloAlBuscar != null -> "No se pudo buscar en todos"
+                                    buscando -> "No se encontraron presupuestos"
                                     fallo != null -> "Presupuestos sin cargar"
-                                    searchText.isNotEmpty() -> "No se encontraron presupuestos"
                                     else -> "No hay presupuestos"
                                 },
                                 style = MaterialTheme.typography.titleMedium,
@@ -268,7 +272,8 @@ private fun TabletEstimatesLayout(
 
                     else -> {
                         LazyColumn(modifier = Modifier.weight(1f)) {
-                            items(filteredEstimates, key = { it.id }) { estimate ->
+                            items(estimates, key = { it.id }) { estimate ->
+                                if (estimate.id == estimates.last().id) PedirLaSiguiente(vista.paginas, viewModel::cargarMas)
                                 EstimateListRow(
                                     estimate = estimate,
                                     isSelected = estimate.id == selectedEstimate?.id,
@@ -276,6 +281,7 @@ private fun TabletEstimatesLayout(
                                 )
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             }
+                            siguientePagina(vista.paginas, viewModel::cargarMas)
                         }
                     }
                 }
@@ -295,11 +301,11 @@ private fun TabletEstimatesLayout(
                     EstimateDetailView(estimate = selectedEstimate!!)
                 } else if (fallo != null && !isLoading) {
                     PresupuestosSinCargar(fallo, onReintentar = viewModel::refresh)
-                } else if (!(isLoading && estimates.isEmpty())) {
+                } else if (!(isLoading && lista.estimates.isEmpty() && estimates.isEmpty())) {
                     // Si hay presupuestos (aunque la búsqueda no encuentre), «Selecciona uno»; si no hay ninguno, la
                     // invitación con su botón. Antes decía «Crea tu primer presupuesto» al buscar algo que no estaba.
                     EstimateEmptyState(
-                        hayPresupuestos = estimates.isNotEmpty(),
+                        hayPresupuestos = lista.estimates.isNotEmpty() || estimates.isNotEmpty(),
                         onCreate = { showCreateSheet = true },
                     )
                 }
@@ -328,12 +334,13 @@ private fun PhoneEstimatesLayout(
     viewModel: EstimatesViewModel,
     onDismiss: () -> Unit,
 ) {
-    val estimates by viewModel.estimates.collectAsState()
+    val lista by viewModel.lista.collectAsState()
+    val busqueda by viewModel.busqueda.collectAsState()
+    val searchText by viewModel.searchQuery.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
     val errorMessage by viewModel.errorMessage.collectAsState()
     val falloDeCarga by viewModel.falloDeCarga.collectAsState()
     var selectedEstimate by remember { mutableStateOf<Estimate?>(null) }
-    var searchText by remember { mutableStateOf("") }
     var showCreateSheet by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -343,14 +350,12 @@ private fun PhoneEstimatesLayout(
         }
     }
 
-    val fallo = falloDeCarga.takeIf { estimates.isEmpty() }
-    val filteredEstimates = remember(searchText, estimates) {
-        if (searchText.isEmpty()) {
-            estimates
-        } else {
-            estimates.filter { it.coincideConBusqueda(searchText) }
-        }
-    }
+    val vista = remember(searchText, lista, busqueda) { vistaDePresupuestos(lista, busqueda, searchText) }
+    val estimates = vista.estimates
+    val buscando = searchText.isNotBlank()
+    val fallo = falloDeCarga.takeIf { lista.estimates.isEmpty() && estimates.isEmpty() }
+
+    val posicion = rememberLazyListState() // aquí arriba: al volver de uno, la lista sigue donde iba
 
     // If an estimate is selected, show detail
     if (selectedEstimate != null) {
@@ -426,7 +431,7 @@ private fun PhoneEstimatesLayout(
             // Search bar
             TextField(
                 value = searchText,
-                onValueChange = { searchText = it },
+                onValueChange = viewModel::updateSearch,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = AvoqadoTheme.spacing.lg)
@@ -444,7 +449,7 @@ private fun PhoneEstimatesLayout(
                         Icon(
                             Icons.Filled.Close,
                             contentDescription = "Limpiar",
-                            modifier = Modifier.clickable { searchText = "" },
+                            modifier = Modifier.clickable { viewModel.updateSearch("") },
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -463,12 +468,13 @@ private fun PhoneEstimatesLayout(
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
             AvisoDeListaVieja(
-                visible = estimates.isNotEmpty(), fallo = falloDeCarga, isLoading = isLoading, onReintentar = viewModel::refresh,
+                visible = !buscando && estimates.isNotEmpty(), fallo = falloDeCarga, isLoading = isLoading, onReintentar = viewModel::refresh,
             )
+            ResumenDeLaLista(vista, onReintentar = viewModel::buscarOtraVez)
 
             // List content
             when {
-                isLoading && estimates.isEmpty() -> {
+                estimates.isEmpty() && (if (buscando) vista.buscando else isLoading) -> {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -479,18 +485,18 @@ private fun PhoneEstimatesLayout(
                         AvoqadoBrandLoader(size = 72.dp)
                         Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
                         Text(
-                            text = "Cargando presupuestos...",
+                            text = if (buscando) "Buscando…" else "Cargando presupuestos...",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
 
-                fallo != null -> Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                fallo != null && !buscando -> Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
                     PresupuestosSinCargar(fallo, onReintentar = viewModel::refresh)
                 }
 
-                filteredEstimates.isEmpty() -> {
+                estimates.isEmpty() -> {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -499,7 +505,11 @@ private fun PhoneEstimatesLayout(
                         verticalArrangement = Arrangement.Center,
                     ) {
                         Text(
-                            text = if (searchText.isNotEmpty()) "No se encontraron presupuestos" else "Sin presupuestos",
+                            text = when {
+                                buscando && vista.falloAlBuscar != null -> "No se pudo buscar en todos"
+                                buscando -> "No se encontraron presupuestos"
+                                else -> "Sin presupuestos"
+                            },
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                         )
@@ -507,8 +517,9 @@ private fun PhoneEstimatesLayout(
                 }
 
                 else -> {
-                    LazyColumn(modifier = Modifier.weight(1f)) {
-                        items(filteredEstimates, key = { it.id }) { estimate ->
+                    LazyColumn(modifier = Modifier.weight(1f), state = posicion) {
+                        items(estimates, key = { it.id }) { estimate ->
+                            if (estimate.id == estimates.last().id) PedirLaSiguiente(vista.paginas, viewModel::cargarMas)
                             EstimateListRow(
                                 estimate = estimate,
                                 isSelected = false,
@@ -516,6 +527,7 @@ private fun PhoneEstimatesLayout(
                             )
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         }
+                        siguientePagina(vista.paginas, viewModel::cargarMas)
                     }
                 }
             }
@@ -631,6 +643,61 @@ private fun AvisoDeListaVieja(visible: Boolean, fallo: FalloDeLectura?, isLoadin
             modifier = Modifier.weight(1f),
         )
         if (!isLoading) TextButton(onClick = onReintentar) { Text("Reintentar") }
+    }
+}
+
+/** Cuántos hay, o hasta dónde se pudo buscar (hz:0ee8cafa:D4). */
+@Composable
+private fun ResumenDeLaLista(vista: VistaDePresupuestos, onReintentar: () -> Unit) {
+    val resumen = vista.resumen ?: return
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = AvoqadoTheme.spacing.lg, vertical = AvoqadoTheme.spacing.xs),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = resumen,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        if (vista.falloAlBuscar != null) TextButton(onClick = onReintentar) { Text("Reintentar") }
+    }
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+}
+
+/**
+ * Va en el último presupuesto, como en Cuentas: al llegar a él se pide la página que sigue, y en cuanto llega deja de ser el último. Puesto en
+ * el «cargando» de abajo, cada página pedía la otra y se bajaban todas en cadena.
+ */
+@Composable
+private fun PedirLaSiguiente(paginas: ListaPorPaginas, onCargarMas: () -> Unit) {
+    if (!paginas.hayMas || paginas.falloAlCargarMas) return
+    // `cargandoMas` también es llave: si la lista se volvió a leer a media carga, esa página se tiró y hay que pedirla otra vez.
+    LaunchedEffect(paginas.texto, paginas.pagina, paginas.cargandoMas) { if (!paginas.cargandoMas) onCargarMas() }
+}
+
+/** Debajo del último: «cargando», o que no se pudo y «Reintentar». */
+private fun LazyListScope.siguientePagina(paginas: ListaPorPaginas, onCargarMas: () -> Unit) {
+    if (!paginas.hayMas) return
+    item(key = "siguiente_pagina") {
+        if (paginas.falloAlCargarMas) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = AvoqadoTheme.spacing.lg, vertical = AvoqadoTheme.spacing.sm),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "No se pudieron cargar más presupuestos",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = onCargarMas) { Text("Reintentar") }
+            }
+        } else {
+            Box(modifier = Modifier.fillMaxWidth().padding(AvoqadoTheme.spacing.lg), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(modifier = Modifier.size(24.dp))
+            }
+        }
     }
 }
 
