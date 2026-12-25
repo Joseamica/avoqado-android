@@ -63,8 +63,10 @@ class HoraPropuestaTest {
         assertEquals(dia to LocalTime.of(22, 0), horaPropuesta(dia, enTijuana))
     }
 
-    @Test fun `una clase que termina despues de medianoche manda el fin al dia siguiente`() {
-        var pedida: CreateClassSessionRequest? = null
+    private var pedida: CreateClassSessionRequest? = null
+
+    /** El formulario a las 23:00 con un producto elegido; [ajusta] cambia el borrador antes de «Crear». */
+    private fun crearALas23(ajusta: (CreateClassSessionDraft) -> CreateClassSessionDraft = { it }) {
         val clases = mockk<ClassSessionRepository> {
             coEvery { create(any()) } coAnswers {
                 pedida = firstArg()
@@ -79,12 +81,21 @@ class HoraPropuestaTest {
             clases, productos, personal, negocio,
             SavedStateHandle(mapOf("date" to "2099-01-15", "time" to "23:00")),
         )
-        vm.update { it.copy(productId = "p1") }
-
+        vm.update { ajusta(it.copy(productId = "p1")) }
         vm.submit()
+    }
+
+    @Test fun `una clase que termina despues de medianoche manda el fin al dia siguiente`() {
+        crearALas23()
 
         // 23:00 y 00:00 de México (UTC−6).
         assertEquals("2099-01-16T05:00:00Z", pedida?.startsAt)
         assertEquals("2099-01-16T06:00:00Z", pedida?.endsAt)
+    }
+
+    @Test fun `sin duracion no se vuelve una clase de un dia entero`() {
+        crearALas23 { it.copy(endTime = it.startTime) }
+
+        assertEquals(pedida?.startsAt, pedida?.endsAt)
     }
 }
