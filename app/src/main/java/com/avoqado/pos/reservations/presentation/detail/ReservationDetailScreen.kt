@@ -260,7 +260,7 @@ fun ReservationDetailScreen(
             title = "¿Deshacer la llegada de ${vista.displayName}?",
             description = vista.checkedInAt?.let { "Se marcó a las ${formatter.formatTime(it)}. " }.orEmpty() +
                 "La reserva regresa a como estaba antes de marcarla. Si al llegar se abrió su cuenta y sigue sin cobrar, también se cancela." +
-                if (vista.depositStatus == DepositStatus.PAID) " El anticipo pagado en línea se conserva en la reserva." else "",
+                if (vista.depositStatus == DepositStatus.PAID && vista.refundStatus == null) " El anticipo pagado en línea se conserva en la reserva." else "",
             onDismiss = { porDeshacer = null },
             actionButton = {
                 // Se cierra al tocar: si hace falta el PIN de un gerente, su teclado no queda detrás.

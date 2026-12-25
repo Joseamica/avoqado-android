@@ -117,6 +117,17 @@ class DeshacerLlegadaPantallaTest {
         rule.waitForIdle()
         rule.onNodeWithText(boton).performScrollTo().performClick()
         rule.onNodeWithText(seConserva, substring = true).assertExists()
+        rule.onNodeWithText("Deshacer llegada").performClick()
+
+        // Ya se devolvió, o el banco lo rechazó: ese dinero no se queda en la reserva.
+        for (devolucion in listOf("PENDING", "SUCCEEDED", "FAILED")) {
+            estado.update { it.copy(reservation = llego.copy(depositAmount = "300", depositStatus = DepositStatus.PAID, refundStatus = devolucion)) }
+            rule.waitForIdle()
+            rule.onNodeWithText(boton).performScrollTo().performClick()
+            rule.onNodeWithText(pregunta).assertExists()
+            rule.onNodeWithText(seConserva, substring = true).assertDoesNotExist()
+            rule.onNodeWithText("Deshacer llegada").performClick()
+        }
     }
 
     @Test

@@ -221,6 +221,10 @@ class ReservationApiTest {
         assertEquals("res_01H8K2X9P", r.reservation.id)
         assertEquals("c1", r.correction.id)
         assertEquals(listOf("CREDIT_NOT_RECONSUMED"), r.correction.pending)
+        assertNull("un SERVIDOR anterior no lo manda", r.orderError)
+
+        server.enqueue(MockResponse().setBody("""{"outcome":"UNDONE","reservation":$reserva,"correction":{"id":"c1"},"orderError":"ORDER_CREATION_FAILED"}"""))
+        assertEquals("ORDER_CREATION_FAILED", api.undoNoShow("res-1").getOrThrow().orderError)
     }
 
     @Test

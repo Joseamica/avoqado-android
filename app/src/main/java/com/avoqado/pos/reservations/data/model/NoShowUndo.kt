@@ -33,6 +33,8 @@ data class UndoNoShowResult(
     val reservation: Reservation,
     val plan: UndoNoShowPlan = UndoNoShowPlan(),
     val correction: NoShowCorrectionRef,
+    /** hz:0e9fdf20:D1: la llegada quedó, pero no se abrió su cuenta con el anticipo (`ORDER_CREATION_FAILED`). Null en un SERVIDOR viejo. */
+    val orderError: String? = null,
 ) {
     val alreadyUndone: Boolean get() = outcome == "ALREADY_UNDONE"
 }

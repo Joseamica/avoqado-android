@@ -1002,6 +1002,35 @@ class ReservationDetailViewModelTest {
         assertEquals("Ya estaba corregida", vm.undo.ui.value.done?.message)
     }
 
+    /** hz:0e9fdf20:D1: con el anticipo pagado, el SERVIDOR abre su cuenta al corregir la llegada; si no pudo, nadie más lo diría. */
+    @Test
+    fun `P1 corregida pero sin su cuenta lo dice, y nunca Llegada corregida`() = runTest(dispatcher) {
+        val sinCuenta = "Se registró la llegada, pero no se abrió su cuenta. Revisa la cita antes de cobrarla."
+        val repo = repoCon(karla())
+        coEvery { repo.previewUndoNoShow("r1") } returns Result.success(UndoNoShowPlan())
+        for (outcome in listOf("UNDONE", "ALREADY_UNDONE")) {
+            coEvery { repo.undoNoShow("r1", null) } returns Result.success(resultado(outcome = outcome).copy(orderError = "ORDER_CREATION_FAILED"))
+            val vm = buildVm(repo)
+            advanceUntilIdle()
+            vm.undoNoShow(); advanceUntilIdle()
+            vm.undo.confirm(); advanceUntilIdle()
+
+            assertNull("sin palomita", vm.undo.ui.value.done)
+            assertEquals(UndoNoShowFlow.Notice(sinCuenta, null), vm.undo.ui.value.notice)
+        }
+
+        // Con un pendiente, los dos se leen en la misma ventana.
+        coEvery { repo.undoNoShow("r1", null) } returns
+            Result.success(resultado(pending = listOf("CREDIT_NOT_RECONSUMED")).copy(orderError = "ORDER_CREATION_FAILED"))
+        val vm = buildVm(repo)
+        advanceUntilIdle()
+        vm.undoNoShow(); advanceUntilIdle()
+        vm.undo.confirm(); advanceUntilIdle()
+        assertEquals(
+            UndoNoShowFlow.Done(sinCuenta, listOf("No había clase que descontar: cóbrala o regálala")), vm.undo.ui.value.done,
+        )
+    }
+
     @Test
     fun `dos toques en Si, llego mandan un solo POST`() = runTest(dispatcher) {
         val repo = repoCon(karla())

@@ -395,6 +395,8 @@
 - **La ficha de una cita se pone al día sola mientras falta algo de su anticipo (ANDROID y WINDOWS, hz:0e9fdf20:D1).** Cada 30 segundos, y en cuanto
   vuelve el internet: el pago del cliente, lo que contestó otra caja y la devolución aparecen sin salir y volver a entrar. No pisa una respuesta en
   camino, y un repaso que falla no dice nada.
+- **«Sí llegó» dice si no se pudo abrir la cuenta de quien dejó anticipo (ANDROID y WINDOWS, hz:0e9fdf20:D1).** Antes decía «Llegada corregida». Y
+  «Deshacer llegada» ya no promete que el anticipo se conserva cuando su devolución ya salió.
 - **La ficha distingue el anticipo que pidió el personal del depósito de la reserva en línea (ANDROID y WINDOWS, hz:0e9fdf20:D1).** Dice «Anticipo» y
   en qué va: sin pagar, pagado, descontado en la caja, devolución en proceso o devuelto. Si el banco rechaza la devolución lo dice, con «Avoqado ya lo
   está revisando: no le digas que ya la tiene». Necesita el SERVIDOR nuevo; con uno viejo se ve como antes. iOS: ficha en
