@@ -206,7 +206,8 @@ object TextosPedidosEnLinea {
     const val NO = "No"
     const val SI_CANCELAR = "Sí, cancelar"
     fun pagadoEnEfectivo(monto: String) = "Pagado en efectivo $monto"
-    fun pagadoALas(hora: String) = "Pagado a las $hora"
+    /** [cuando]: «a las 10:05» o «el 23 dic a las 10:05» ([cuandoSale]). */
+    fun pagadoCuando(cuando: String) = "Pagado $cuando"
     // A5 (Codex fase 3-4 r1 #1): un folio cobrado con la terminal ligada que la lista todavía no cuenta. iOS los copia igual.
     const val FOLIO_COBRADO_CON_TARJETA = "Este folio ya se cobró con tarjeta en esta caja."
     // R100: lo mismo para un pedido de «Mi equipo» (vocabulario: «pedido», nunca «folio»). iOS lo copia igual.
@@ -258,9 +259,9 @@ object TextosPedidosEnLinea {
 
     // «Se prepara al llegar» (pedir sin caja prendida): la tabla «Textos fijos», igual en ANDROID y TPV. iOS los copia igual.
     fun seccionAlLlegar(n: Int) = "Se prepara al llegar · $n"
-    const val NOTA_AL_LLEGAR = "Los pidieron antes de que abrieras caja. No van a cocina hasta que la clienta llegue y los cobres."
+    const val NOTA_AL_LLEGAR = "Los pidieron antes de que abrieras caja. No van a cocina hasta que el cliente llegue y los cobres."
     /** hz:be9ff982:D1: la misma con alguno ya pagado en línea a la vista: a ésos no se les cobra. */
-    const val NOTA_AL_LLEGAR_CON_PAGADOS = "Los pidieron antes de que abrieras caja. No van a cocina hasta que la clienta llegue."
+    const val NOTA_AL_LLEGAR_CON_PAGADOS = "Los pidieron antes de que abrieras caja. No van a cocina hasta que el cliente llegue."
     /** hz:a5bfc2b4:D1: la nota de los que se pidieron para la salida de una clase ([notasDeAlLlegar]). */
     const val NOTA_DE_SALIDA = "Los pidieron para cuando termine su clase: cóbralos cuando pasen y salen solos a su hora."
     /** hz:a5bfc2b4:D1: «Ya llegó» de uno ya pagado que espera su hora: ni se cobra ni se entrega. [cuando]: [cuandoSale]; null = no se sabe. */
@@ -287,7 +288,7 @@ object TextosPedidosEnLinea {
      * que la clienta llegue (hz:be9ff982:D1), y sigue en el que se devolvió o se entregó sin llegar: el texto es cierto para todos.
      */
     const val COMANDA_RETENIDA =
-        "Su comanda no se imprime aquí. Si espera su hora, sale sola; si espera a que la clienta llegue, se prepara al tocar «Ya llegó» en «Pedidos en línea»."
+        "Su comanda no se imprime aquí. Si espera su hora, sale sola; si espera a que el cliente llegue, se prepara al tocar «Ya llegó» en «Pedidos en línea»."
     const val YA_LLEGO = "Ya llegó"
     fun valeHasta(cuando: String) = "Vale hasta $cuando"
     const val NECESITA_CONEXION = "Necesita conexión"
@@ -323,7 +324,7 @@ object TextosPedidosEnLinea {
     const val NO_SE_PUDO_CONFIRMAR_LLEGADA = "No se pudo confirmar si ya llegó: vuelve a tocar «Ya llegó» o búscalo en «Por pagar»"
     const val SIN_PERMISO_YA_LLEGO = "Tu puesto ya no puede cobrar pedidos en línea"
     const val SIN_PERMISO_CANCELAR_GUARDADO = "Tu puesto ya no puede cancelar pedidos"
-    const val CLIENTA_YA_CANCELO = "La clienta ya lo había cancelado"
+    const val CLIENTA_YA_CANCELO = "El cliente ya lo había cancelado"
     fun yaLlegoComoFolio(folio: String) = "Este pedido ya llegó a caja como folio $folio. Pide a un gerente que lo revise."
     const val GUARDADO_YA_VENCIO = "Este pedido ya venció"
     /** Cancelar contestó algo que esta versión no conoce: no se dice que se canceló. */

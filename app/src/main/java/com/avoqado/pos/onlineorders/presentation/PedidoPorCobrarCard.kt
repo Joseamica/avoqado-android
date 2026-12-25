@@ -32,6 +32,8 @@ fun PedidoPorCobrarCard(
     ocupado: Boolean,
     onCobrar: () -> Unit,
     modifier: Modifier = Modifier,
+    /** hz:24d26862:D5: lo que mueve esta tarjeta en la lista, ver [sinToqueRepetido]. */
+    lugar: Any? = null,
 ) {
     val espacio = AvoqadoTheme.spacing
     Card(
@@ -62,7 +64,8 @@ fun PedidoPorCobrarCard(
                     fontWeight = FontWeight.SemiBold,
                 )
                 if (puedeCobrar) {
-                    Button(onClick = onCobrar, enabled = !ocupado, modifier = Modifier.testTag("cobrar-reparto-${pedido.orderId}")) {
+                    val tocar = sinToqueRepetido(lugar)
+                    Button(onClick = { tocar(onCobrar) }, enabled = !ocupado, modifier = Modifier.testTag("cobrar-reparto-${pedido.orderId}")) {
                         Text(TextosPedidosEnLinea.COBRAR)
                     }
                 }

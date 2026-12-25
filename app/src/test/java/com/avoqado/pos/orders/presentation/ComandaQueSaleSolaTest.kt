@@ -85,7 +85,7 @@ class ComandaQueSaleSolaTest {
     private fun dice(texto: String) = rule.onNodeWithText(texto).performScrollTo().assertExists()
     private fun noDice(texto: String) = rule.onNodeWithText(texto).assertDoesNotExist()
 
-    private val retenida = "Su comanda no se imprime aquí. Si espera su hora, sale sola; si espera a que la clienta llegue, se prepara al tocar «Ya llegó» en «Pedidos en línea»."
+    private val retenida = "Su comanda no se imprime aquí. Si espera su hora, sale sola; si espera a que el cliente llegue, se prepara al tocar «Ya llegó» en «Pedidos en línea»."
     private val boton = "Reimprimir comanda"
 
     @Test

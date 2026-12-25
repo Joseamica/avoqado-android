@@ -1252,7 +1252,7 @@ class OnlineOrdersViewModelTest {
         vm5.descubrirPorPagar()
         coEvery { repo.cancelarGuardado("g1") } returns com.avoqado.pos.onlineorders.domain.ResultadoCancelarGuardado.CANCELADO_POR_CLIENTA
         vm5.cancelarGuardado(guardado()); advanceUntilIdleAL()
-        assertEquals("La clienta ya lo había cancelado", vm5.aviso.value)
+        assertEquals("El cliente ya lo había cancelado", vm5.aviso.value)
         coEvery { repo.cancelarGuardado("g1") } returns com.avoqado.pos.onlineorders.domain.ResultadoCancelarGuardado.VENCIDO
         vm5.cancelarGuardado(guardado()); advanceUntilIdleAL()
         assertEquals("Este pedido ya venció", vm5.aviso.value)

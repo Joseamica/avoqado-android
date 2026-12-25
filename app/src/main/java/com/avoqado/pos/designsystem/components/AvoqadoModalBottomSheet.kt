@@ -21,13 +21,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.SheetState
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -50,6 +53,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import com.avoqado.pos.bloqueo.PantallaDelPos
 import kotlinx.coroutines.launch
 
 /** true en el POS de Windows (lo pone `desktop/`). En Android siempre false. */
@@ -92,6 +96,8 @@ fun AvoqadoModalBottomSheet(
      * Ajustes sube un nivel o no deja salir de una página ocupada). Quien la usa pone su propia forma de cerrarla.
      */
     alAtras: (() -> Unit)? = null,
+    /** La X que se pone en WINDOWS se ve, pero apagada: hay un envío en camino (ver [HojaQueEnvia]). */
+    xApagada: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     // Con `alAtras`, la hoja atiende su Esc cuando la ventana se lo pasa (el foco no está en su contenido); lo demás espera.
@@ -142,6 +148,7 @@ fun AvoqadoModalBottomSheet(
         dragHandle = if (conXPropia) null else ({
             Box(Modifier.fillMaxWidth().padding(top = 8.dp, end = 8.dp), contentAlignment = Alignment.CenterEnd) {
                 IconButton(
+                    enabled = !xApagada,
                     onClick = { scope.launch { sheetState.hide() }.invokeOnCompletion { onDismissRequest() } },
                     modifier = Modifier.size(40.dp),
                 ) {
@@ -157,6 +164,40 @@ fun AvoqadoModalBottomSheet(
         // Al abrir, y cada vez que lo enfocado se va (p. ej. un botón que desaparece al cambiar de nivel), el foco vuelve al ancla.
         if (alAtras != null) LaunchedEffect(conFoco) { if (!conFoco) runCatching { ancla.requestFocus() } }
         contenido()
+    }
+}
+
+/**
+ * Una hoja que manda algo al SERVIDOR: mientras [enviando] no se cierra por ningún camino (X, tocar fuera, arrastrar, Atrás, Esc) ni
+ * cambian la pestaña o la persona. Cerrada a medio envío, lo creado no se veía y el motivo del rechazo se perdía (hz:94a235df:D15).
+ * [onCerrar] son las salidas de la persona; cerrarla al terminar lo hace quien la usa, por su lado. [enviando] TIENE que apagarse
+ * siempre (éxito, error, sin red): si no, la hoja atrapa.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun HojaQueEnvia(
+    enviando: Boolean,
+    onCerrar: () -> Unit,
+    containerColor: Color = BottomSheetDefaults.ContainerColor,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val ocupada by rememberUpdatedState(enviando)
+    val cerrar: () -> Unit = { if (!ocupada) onCerrar() }
+    // La MISMA función siempre: es parte de la llave del estado de la hoja, y otra cada vez lo volvería a crear.
+    val vetar = remember { { valor: SheetValue -> valor != SheetValue.Hidden || !ocupada } }
+    DisposableEffect(enviando) {
+        PantallaDelPos.guardandoAlta.value = enviando
+        onDispose { PantallaDelPos.guardandoAlta.value = false }
+    }
+    AvoqadoModalBottomSheet(
+        onDismissRequest = cerrar,
+        alAtras = cerrar,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = vetar),
+        containerColor = containerColor,
+        xApagada = enviando,
+    ) {
+        // Con la rueda o el dedo sobre una lista que ya llegó arriba, la hoja tampoco baja.
+        Column(if (enviando) Modifier.nestedScroll(SobranteQueNoLlegaALaHoja) else Modifier, content = content)
     }
 }
 

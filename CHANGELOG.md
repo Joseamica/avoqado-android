@@ -3,11 +3,9 @@
 ## [Unreleased]
 
 ### Fixed
-- **Un retiro por subir, una venta de «Pagar después» o la llave de un vale ya no regresan a como estaban antes si el aparato se apaga de golpe
-  (ANDROID y WINDOWS, hz:f04f51bf:D6).** Lo que la caja guarda fuera de su base se escribía en el disco, pero la carpeta no: con un apagón en los
-  segundos siguientes volvía la versión anterior. Ahora la caja espera a las dos cosas antes de decir que guardó. Cubre también los cobros mandados a
-  la terminal, los carritos guardados, los paquetes por entregar, las cancelaciones de cobro, la comanda que no salió y el folio de una mesa abierta
-  sin internet. Cerrar la app o reiniciar normal nunca perdió nada. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Pedidos en línea: repetir un toque ya no cobra ni contesta por otro pedido (ANDROID y WINDOWS, hz:24d26862:D5).** Dos toques en «Abrir y cobrar» abrían también el pedido que subía a ese lugar, y le cobraban la tarjeta a otra persona. «Cobrar» de «Por pagar» y de Rappi abría igual el cobro del que subía. Ahora esos botones, y los de las preguntas («Preparar ya», minutos, motivos, «Sí, cancelar» y el total nuevo), cuentan tras medio segundo sin toques desde que se ven o se mueven; también si se quita un aviso o cualquier ventana, como «No tienes permiso» o el PIN del gerente. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **«El cliente» en lugar de «la clienta» en pedidos en línea, Cambio y pendientes por revisar (ANDROID y WINDOWS, hz:24d26862:D2).** Los avisos sirven igual para una cafetería, una tienda o un estudio. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Por entregar: un pedido pagado otro día dice qué día (ANDROID y WINDOWS, hz:24d26862:D3).** «Pagado el 23 dic a las 18:40»; antes sólo la hora, como si fuera de hoy. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Cuentas: el producto que Uber retiró de un pedido ya se distingue y no se vuelve a mandar a cocina (ANDROID y WINDOWS, hz:4e5813dd:D2).** Salía
   como uno normal, y «Reimprimir comanda» lo pedía otra vez. Ahora sale tachado con «Retirado por la app», como en Ventas, y la reimpresión no lo
   lleva: antes de imprimir un pedido de app se vuelve a leer, por si cambió con la cuenta abierta. Los importes no cambian. Necesita el SERVIDOR nuevo; con uno viejo se ve como antes. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
@@ -48,6 +46,14 @@
   pantallas y las colas pedían lo suyo otra vez (medido: 70 peticiones en unos 7 segundos). Ahora, recién vuelta la conexión, un error del
   servidor no la da por caída hasta que pasan 10 segundos; ahí se comprueba y lo guardado se vuelve a mandar. Si nadie contesta, «Sin conexión»
   sale al momento, como antes. iOS: le toca lo mismo, va después.
+- **Cuatro pantallas ya no se cierran a medio guardar (ANDROID y WINDOWS, hz:94a235df:D15).** «Nueva transferencia», «Recibir mercancía»,
+  «Cancelar reserva» y «Crear clase» se podían cerrar con el envío en camino (✕, tocar fuera, arrastrar, «Atrás» o Esc): lo hecho no se veía y, si
+  fallaba, el motivo se podía perder. Ahora esperan a la respuesta y después se cierran como siempre. En «Cancelar reserva» el motivo y el botón
+  quedan a la vista con el teclado abierto, y en «Crear clase» el motivo sale arriba, junto a «Crear», en vez de un aviso que se iba solo.
+  iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **«Crear cliente» al hacer una cita ya cierra también la lista (ANDROID y WINDOWS, hz:94a235df:D17).** El cliente quedaba creado y elegido, pero la
+  lista «Cliente» seguía abierta y había que cerrarla con la ✕. Ahora se cierra sola, como al tocar un cliente. Si el alta falla, no se cierra nada.
+  iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Dejar de esperar una consulta ya no pone a la caja en «Sin conexión» (ANDROID y WINDOWS, hz:2ff61ccf:D6).** Al volver a teclear en «Buscar
   folio o nombre» de Por pagar, cambiar o quitar un premio mientras decía «Calculando el premio…» o salir de tarjetas de regalo a media consulta,
   la app cancelaba lo que ya no necesitaba y lo tomaba como que el servidor no contestaba: salía «Sin conexión» un momento y las pantallas pedían
@@ -283,6 +289,11 @@
 - **El Calendario amanece en el día de hoy (ANDROID y WINDOWS, hz:d4b40380:D12).** Si la app se quedaba abierta de un día para otro, el Calendario
   seguía en la fecha de ayer y enseñaba esas citas como las de hoy, hasta tocar otro día. Ahora pasa solo al día nuevo, también sin internet
   (ahí dice que falta la conexión). Quien estaba viendo otra fecha se queda en ella. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Un retiro por subir, una venta de «Pagar después» o la llave de un vale ya no regresan a como estaban antes si el aparato se apaga de golpe
+  (ANDROID y WINDOWS, hz:f04f51bf:D6).** Lo que la caja guarda fuera de su base se escribía en el disco, pero la carpeta no: con un apagón en los
+  segundos siguientes volvía la versión anterior. Ahora la caja espera a las dos cosas antes de decir que guardó. Cubre también los cobros mandados a
+  la terminal, los carritos guardados, los paquetes por entregar, las cancelaciones de cobro, la comanda que no salió y el folio de una mesa abierta
+  sin internet. Cerrar la app o reiniciar normal nunca perdió nada. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 
 ### Changed
 - **En Mesas, cobrar «Por producto» es separar la cuenta, también sin internet (ANDROID y WINDOWS, hz:14c40593:D4).** Se eligen los
