@@ -366,7 +366,7 @@ data class OrderDetailItem(
     val modifiers: List<OrderItemModifier>? = null,
     /** hz:97e5caff:D4: se agregó desde el POS a la cuenta de una cita y se puede cancelar. null = SERVIDOR anterior. */
     val sePuedeCancelar: Boolean? = null,
-    /** hz:4e5813dd:D2: lo retiró la app de reparto (Uber, Rappi) después del pedido. null = no, o SERVIDOR anterior. */
+    /** hz:4e5813dd:D2: lo retiró la app de reparto después del pedido (hoy sólo Uber lo avisa). null = no, o SERVIDOR anterior. */
     val retirado: Boolean? = null,
 )
 

@@ -3,9 +3,9 @@
 ## [Unreleased]
 
 ### Fixed
-- **Pedidos: el producto que Uber o Rappi retiró ya se distingue y no se vuelve a mandar a cocina (ANDROID y WINDOWS, hz:4e5813dd:D2).** Salía como
-  uno normal, y «Reimprimir comanda» lo pedía otra vez. Ahora sale tachado con «Retirado por la app», como en Ventas, y la reimpresión no lo lleva.
-  Los importes no cambian. Necesita el SERVIDOR nuevo; con uno viejo se ve como antes. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Cuentas: el producto que Uber retiró de un pedido ya se distingue y no se vuelve a mandar a cocina (ANDROID y WINDOWS, hz:4e5813dd:D2).** Salía
+  como uno normal, y «Reimprimir comanda» lo pedía otra vez. Ahora sale tachado con «Retirado por la app», como en Ventas, y la reimpresión no lo
+  lleva: antes de imprimir un pedido de app se vuelve a leer, por si cambió con la cuenta abierta. Los importes no cambian. Necesita el SERVIDOR nuevo; con uno viejo se ve como antes. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **En Gratis y Pro, «Inventario › Traslados» ya sólo enseña el aviso del plan (ANDROID y WINDOWS, hz:1e91f553:D5).** Encima se abría «No se
   pudo completar» con un texto en inglés. Sin el plan, la pantalla ya no pide la lista al SERVIDOR; con el plan sigue igual.
 - **Reembolso por importe: «1,500» ya son mil quinientos pesos (ANDROID y WINDOWS, hz:bbceb700:D14).** Con la coma de miles se leía $1.50: el botón lo
