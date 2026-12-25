@@ -108,10 +108,10 @@ class AbrirSuCitaEnLaEscenaTest {
         esperar("Ana López")
         toca("Ana López")
         esperar("Abrir su cita")
-        assertTrue(hay("Ana López trae \$300 de anticipo de su cita de hoy"))
+        assertTrue(hay("Ana López trae \$300.00 de anticipo de su cita de hoy"))
 
         toca(hasText("Abrir su cita")) { doubleClick() }
-        esperar("Anticipo sin usar: \$300 · ¿Qué pasó en la caja?")
+        esperar("Anticipo sin usar: \$300.00 · ¿Qué pasó en la caja?")
         assertTrue(hay("Todavía no le cobramos"))
 
         // Cerrarla una vez regresa a la venta, con su cliente y su aviso: no quedó otra ficha debajo.

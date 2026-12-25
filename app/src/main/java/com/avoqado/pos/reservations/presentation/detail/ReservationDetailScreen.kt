@@ -51,6 +51,7 @@ import com.avoqado.pos.designsystem.theme.Warning
 import com.avoqado.pos.reservations.data.ReservationRepository
 import com.avoqado.pos.giftcards.domain.TextosDeTarjetas
 import com.avoqado.pos.payment.presentation.CobrarCuentaPorId
+import com.avoqado.pos.pos.presentation.checkout.montoDelAnticipo
 import com.avoqado.pos.reservations.data.model.CuentaSinCobrar
 import com.avoqado.pos.reservations.data.model.DepositStatus
 import com.avoqado.pos.reservations.data.model.Reservation
@@ -182,7 +183,9 @@ fun ReservationDetailScreen(
                                 }
                             }
                         }
-                        PreguntaDelAnticipoPanel(state, isOnline, ocupada = undoUi.busyId != null, onContestar = viewModel::contestarAnticipo)
+                        PreguntaDelAnticipoPanel(
+                            state, isOnline, ocupada = undoUi.busyId != null, hora = formatter.formatTime(r.startsAt), onContestar = viewModel::contestarAnticipo,
+                        )
                         if (state.openPendingTexts.isNotEmpty()) {
                             PendingPanel(UndoNoShowTexts.BANNER_TITLE, state.openPendingTexts) {
                                 if (state.capability.canUpdate) {
@@ -235,7 +238,7 @@ fun ReservationDetailScreen(
                         if (r.depositAmount != null) {
                             val loPidioElPersonal = r.depositRequestedAt != null
                             InfoSection(if (loPidioElPersonal) "Anticipo" else "Depósito") {
-                                InfoRow("Monto", r.depositAmount)
+                                InfoRow("Monto", montoDelAnticipo(r.depositAmount).takeIf { loPidioElPersonal } ?: r.depositAmount)
                                 InfoRow("Estado", if (loPidioElPersonal) estadoDelAnticipo(r) else r.depositStatus?.displayLabel)
                             }
                         }

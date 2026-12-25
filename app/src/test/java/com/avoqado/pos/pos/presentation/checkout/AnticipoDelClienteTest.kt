@@ -72,27 +72,27 @@ class AnticipoDelClienteTest {
     // MARK: - El texto
 
     @Test fun `con permiso manda a cobrar desde su cita`() = assertEquals(
-        "Ana trae $300 de anticipo de su cita de hoy a las 4:00 p. m. Cóbrale desde su cita y quita su servicio de esta venta.",
+        "Ana trae $300.00 de anticipo de su cita de hoy a las 4:00 p. m. Cóbrale desde su cita y quita su servicio de esta venta.",
         textoDelAnticipo(anticipo(), "4:00 p. m.", puedeAbrir = true),
     )
 
     @Test fun `sin permiso manda con recepcion`() = assertEquals(
-        "Ana trae $300 de anticipo de su cita de hoy a las 4:00 p. m. Pide a recepción que marque su llegada antes de cobrar.",
+        "Ana trae $300.00 de anticipo de su cita de hoy a las 4:00 p. m. Pide a recepción que marque su llegada antes de cobrar.",
         textoDelAnticipo(anticipo(), "4:00 p. m.", puedeAbrir = false),
     )
 
     @Test fun `sin nombre es este cliente`() {
         for (sinNombre in listOf(null, "", " ")) {
             val texto = textoDelAnticipo(anticipo(nombre = sinNombre), "4:00 p. m.", puedeAbrir = true)
-            assertTrue(texto, texto.startsWith("Este cliente trae $300 de anticipo de su cita"))
+            assertTrue(texto, texto.startsWith("Este cliente trae $300.00 de anticipo de su cita"))
         }
     }
 
-    @Test fun `el monto lleva centavos solo si los tiene`() {
+    @Test fun `el monto siempre lleva centavos, como el resto de la caja`() {
         fun monto(amount: String) = textoDelAnticipo(anticipo(monto = amount), "4:00 p. m.", true).substringAfter("trae ").substringBefore(" de")
-        assertEquals("$300", monto("300.00"))
+        assertEquals("$300.00", monto("300"))
         assertEquals("$300.50", monto("300.5"))
-        assertEquals("$1,250", monto("1250"))
+        assertEquals("$1,250.00", monto("1250"))
         assertEquals("$4.35", monto("4.35"))
     }
 
