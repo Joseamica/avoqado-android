@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -12,7 +14,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -26,7 +27,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.avoqado.pos.reservations.data.ReservationRepository
 import com.avoqado.pos.reservations.domain.ReservationAction
 import com.avoqado.pos.reservations.domain.ReservationStateMachine
-import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
+import com.avoqado.pos.designsystem.components.HojaQueEnvia
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -34,7 +35,6 @@ fun CancelReservationSheet(
     onDismiss: () -> Unit,
     viewModel: ReservationDetailViewModel = hiltViewModel(),
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var reason by remember { mutableStateOf("") }
     val state by viewModel.state.collectAsState()
 
@@ -45,8 +45,7 @@ fun CancelReservationSheet(
     // la hoja se queda abierta con su aviso; antes se cerraba sola y el aviso se perdía.
     val yaNoSePuede = state.reservation?.let { !ReservationStateMachine.canExecute(it.status, ReservationAction.CANCEL) } == true
 
-    AvoqadoModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
-        com.avoqado.pos.designsystem.components.ImmersiveWindow()
+    HojaQueEnvia(enviando = state.pendingAction == ReservationAction.CANCEL, onCerrar = onDismiss) {
         Column(
             modifier = Modifier
                 // El teclado no tapa esta hoja: Material3 le fija ADJUST_NOTHING
@@ -55,20 +54,24 @@ fun CancelReservationSheet(
                 .fillMaxWidth()
                 .padding(20.dp),
         ) {
-            Text("Cancelar reserva", style = MaterialTheme.typography.headlineSmall)
-            Text(
-                "Esta acción no se puede deshacer.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-            )
-            Spacer(Modifier.padding(8.dp))
-            OutlinedTextField(
-                value = reason,
-                onValueChange = { reason = it },
-                label = { Text("Motivo (opcional)") },
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(50),
-            )
+            // Lo de arriba se desplaza; el motivo del fallo y el botón quedan a la vista con el teclado abierto y acostada
+            // (hz:94a235df:D15).
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                Text("Cancelar reserva", style = MaterialTheme.typography.headlineSmall)
+                Text(
+                    "Esta acción no se puede deshacer.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+                Spacer(Modifier.padding(8.dp))
+                OutlinedTextField(
+                    value = reason,
+                    onValueChange = { reason = it },
+                    label = { Text("Motivo (opcional)") },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(50),
+                )
+            }
             // A failed cancel used to be invisible: state.error was set on this
             // sheet's VM instance but never rendered — the button just reverted.
             // D6: sin red o «no sabemos si se guardó» es un aviso neutro, nunca en rojo.

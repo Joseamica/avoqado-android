@@ -35,6 +35,11 @@
   pantallas y las colas pedían lo suyo otra vez (medido: 70 peticiones en unos 7 segundos). Ahora, recién vuelta la conexión, un error del
   servidor no la da por caída hasta que pasan 10 segundos; ahí se comprueba y lo guardado se vuelve a mandar. Si nadie contesta, «Sin conexión»
   sale al momento, como antes. iOS: le toca lo mismo, va después.
+- **Cuatro pantallas ya no se cierran a medio guardar (ANDROID y WINDOWS, hz:94a235df:D15).** «Nueva transferencia», «Recibir mercancía»,
+  «Cancelar reserva» y «Crear clase» se podían cerrar con el envío en camino (✕, tocar fuera, arrastrar, «Atrás» o Esc): lo hecho no se veía y, si
+  fallaba, el motivo se podía perder. Ahora esperan a la respuesta y después se cierran como siempre. En «Cancelar reserva» el motivo y el botón
+  quedan a la vista con el teclado abierto, y en «Crear clase» el motivo sale arriba, junto a «Crear», en vez de un aviso que se iba solo.
+  iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Dejar de esperar una consulta ya no pone a la caja en «Sin conexión» (ANDROID y WINDOWS, hz:2ff61ccf:D6).** Al volver a teclear en «Buscar
   folio o nombre» de Por pagar, cambiar o quitar un premio mientras decía «Calculando el premio…» o salir de tarjetas de regalo a media consulta,
   la app cancelaba lo que ya no necesitaba y lo tomaba como que el servidor no contestaba: salía «Sin conexión» un momento y las pantallas pedían

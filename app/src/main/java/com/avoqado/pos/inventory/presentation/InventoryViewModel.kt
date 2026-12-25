@@ -1031,6 +1031,10 @@ class InventoryViewModel @Inject constructor(
 
     // MARK: - Create Transfer
 
+    /** Una transferencia en camino. Propia, como [recibiendo]: `isSaving` lo apaga cualquier otra operación. */
+    private val _creandoTransferencia = MutableStateFlow(false)
+    val creandoTransferencia: StateFlow<Boolean> = _creandoTransferencia.asStateFlow()
+
     fun createTransfer(
         fromLocationName: String,
         toLocationName: String,
@@ -1039,7 +1043,8 @@ class InventoryViewModel @Inject constructor(
         onSuccess: () -> Unit = {},
     ) {
         // Un segundo toque antes de que la pantalla se apague crearía otra transferencia igual.
-        if (_isSaving.value) return
+        if (_isSaving.value || _creandoTransferencia.value) return
+        _creandoTransferencia.value = true
         viewModelScope.launch {
             _isSaving.value = true
             try {
@@ -1060,6 +1065,7 @@ class InventoryViewModel @Inject constructor(
                 }
             } finally {
                 _isSaving.value = false
+                _creandoTransferencia.value = false
             }
         }
     }
