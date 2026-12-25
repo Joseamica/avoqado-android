@@ -3,6 +3,8 @@
 ## [Unreleased]
 
 ### Fixed
+- **Caja: la rueda del mouse ya no baja «Abrir caja» mientras abre (WINDOWS, hz:ae1ef5f1:D5).** La hoja se corría y tapaba el botón; ahora se
+  queda en su lugar, como «Cerrar caja» y «Retiro». iOS: no aplica (no hay rueda del mouse).
 - **Caja: el teclado ya no tapa «Confirmar» ni el motivo cuando un retiro no se registra (ANDROID, hz:ae1ef5f1:D4).** En una tableta acostada, la hoja
   de «Retiro» y «Entrada» ahora se desliza hasta el botón con el teclado arriba. Al tocar «Confirmar» el teclado se baja solo, y si no se registró,
   el motivo en rojo queda a la vista con lo escrito intacto. «Abrir caja» también baja el teclado al confirmar. iOS: ficha anotada.

@@ -350,6 +350,16 @@ class HojaConXEnLaEscenaTest {
     @Test fun `la rueda no corre el retiro mientras se registra en Windows`() = ruedaEnElRetiro(enWindows = true)
     @Test fun `la rueda no corre el retiro mientras se registra en Android`() = ruedaEnElRetiro(enWindows = false)
 
+    private fun ruedaEnAbrirCaja(enWindows: Boolean) = laRuedaNoCorreLaHoja(enWindows, "Ingresa el monto inicial") {
+        com.avoqado.pos.cashdrawer.presentation.OpenDrawerSheet(
+            onConfirm = {}, onDismiss = {}, revisando = false, abriendo = true,
+            // Con lo ya cobrado a la vista la hoja no cabe en la ventana baja: sin esto no hay nada que desplazar.
+            antes = com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir(cents = 100, desdeMillis = 0, hastaMillis = 0),
+        )
+    }
+    @Test fun `la rueda no corre Abrir caja mientras abre en Windows`() = ruedaEnAbrirCaja(enWindows = true)
+    @Test fun `la rueda no corre Abrir caja mientras abre en Android`() = ruedaEnAbrirCaja(enWindows = false)
+
     /** hz:ae1ef5f1:D4: un toque DE VERDAD en «Confirmar», con la hoja deslizada, es UN retiro y no borra lo escrito. */
     private fun unToqueEsUnRetiro(enWindows: Boolean) = runDesktopComposeUiTest(1005, 290) {
         var ocupado by mutableStateOf(false)
