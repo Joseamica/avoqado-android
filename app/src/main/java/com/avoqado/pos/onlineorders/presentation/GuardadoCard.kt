@@ -208,6 +208,8 @@ internal fun LazyListScope.seccionAlLlegar(
 /** «Cambió desde la noche…»: la caja confirma el total nuevo antes de cobrar. Los dos botones se apagan sin red (el VM tampoco manda). */
 @Composable
 internal fun DialogoDeCambioDeTotal(cambio: CambioPendiente, sinConexion: Boolean, onCobrar: () -> Unit, onNo: () -> Unit, enCurso: Boolean = false) {
+    // hz:24d26862:D5: sale cuando el SERVIDOR contesta: el toque que se repite en «Ya llegó» cobraría el total nuevo sin que se leyera.
+    val tocar = sinToqueRepetido(cambio)
     AvoqadoDialog(
         title = "Folio ${cambio.guardado.folio}",
         description = textoDeCambioDeTotal(cambio.cambio),
@@ -218,7 +220,7 @@ internal fun DialogoDeCambioDeTotal(cambio: CambioPendiente, sinConexion: Boolea
                     Text(TextosPedidosEnLinea.NO_COBRAR)
                 }
                 Button(
-                    onClick = onCobrar,
+                    onClick = { tocar(onCobrar) },
                     enabled = !sinConexion && !enCurso,
                     modifier = Modifier.weight(1f).heightIn(min = ALTO_MINIMO).testTag("cambio-de-total-cobrar"),
                 ) { Text(TextosPedidosEnLinea.cobrarMonto(pesosDelServidor(cambio.cambio.ahora))) }
@@ -230,6 +232,7 @@ internal fun DialogoDeCambioDeTotal(cambio: CambioPendiente, sinConexion: Boolea
 /** «¿Cancelar el pedido W4K7 de Ana? No se le cobra nada.» Siempre pregunta. */
 @Composable
 internal fun DialogoDeCancelarGuardado(guardado: GuardadoParaCaja, sinConexion: Boolean, onSi: () -> Unit, onNo: () -> Unit) {
+    val tocar = sinToqueRepetido(guardado.clave)
     AvoqadoDialog(
         title = TextosPedidosEnLinea.CANCELAR_CONFIRMA,
         description = TextosPedidosEnLinea.cancelarGuardadoPregunta(guardado.folio, guardado.nombre),
@@ -240,7 +243,7 @@ internal fun DialogoDeCancelarGuardado(guardado: GuardadoParaCaja, sinConexion: 
                     Text(TextosPedidosEnLinea.NO_CANCELAR)
                 }
                 Button(
-                    onClick = onSi,
+                    onClick = { tocar(onSi) },
                     enabled = !sinConexion,
                     modifier = Modifier.weight(1f).heightIn(min = ALTO_MINIMO).testTag("cancelar-guardado-si"),
                 ) { Text(TextosPedidosEnLinea.CANCELAR_CONFIRMA) }

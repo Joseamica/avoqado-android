@@ -34,6 +34,7 @@ import com.avoqado.pos.onlineorders.domain.OnlineOrderStatus
 import com.avoqado.pos.onlineorders.domain.ResultadoYaLlego
 import com.avoqado.pos.onlineorders.domain.ResultadoYaLlegoPagado
 import com.avoqado.pos.onlineorders.domain.SalidaDeClase
+import com.avoqado.pos.onlineorders.domain.TarjetaPorAbrir
 import com.avoqado.pos.onlineorders.presentation.ListaDeBandeja
 import com.avoqado.pos.onlineorders.presentation.OnlineOrdersScreen
 import com.avoqado.pos.onlineorders.presentation.OnlineOrdersViewModel
@@ -117,9 +118,10 @@ class SalidaPantallaTest {
         bandeja: List<OnlineOrder> = emptyList(),
         /** El PIN que teclea un gerente; null = quien usa la caja ya tiene el permiso. */
         pinDelGerente: (() -> String?)? = null,
+        inicial: ListaPorPagar = lista(porPagar, porEntregar, alLlegar),
     ) {
         elServidorDice(servidor, bandeja)
-        val guardada = lista(porPagar, porEntregar, alLlegar)
+        val guardada = inicial
         leida = Result.success(guardada)
         vm = OnlineOrdersViewModel(
             repositorio = repo, permisoActualizar = { pinDelGerente == null }, permisoCancelar = { true }, tienePlan = { true },
@@ -162,7 +164,7 @@ class SalidaPantallaTest {
         rule.onNodeWithTag("folio-e1").assertExists()
         rule.onNodeWithText("Para la salida", substring = true).assertDoesNotExist()
         rule.onNodeWithText("Vale hasta las 14:00").assertExists()
-        rule.onNodeWithText("Los pidieron antes de que abrieras caja. No van a cocina hasta que la clienta llegue y los cobres.").assertExists()
+        rule.onNodeWithText("Los pidieron antes de que abrieras caja. No van a cocina hasta que el cliente llegue y los cobres.").assertExists()
         rule.onNodeWithText("Los pidieron para cuando termine su clase", substring = true).assertDoesNotExist()
     }
 
@@ -605,6 +607,71 @@ class SalidaPantallaTest {
         }
     }
 
+    // hz:24d26862:D5: lo que faltaba: «Abrir y cobrar» (abrir es cobrar la tarjeta apartada y sacar la comanda) y las preguntas.
+
+    private fun verPorAbrir() {
+        val ids = mutableListOf("t1", "t2")
+        fun quedan() = lista().copy(tarjetasPorAbrir = ids.map { TarjetaPorAbrir(it, "W$it", "Ana", 8400, Instant.parse("2026-12-05T17:00:00Z"), cobrando = false) })
+        coEvery { repo.abrirPagadoEnLinea(any()) } coAnswers {
+            tocados += "abrir ${firstArg<String>()}"
+            ids -= firstArg<String>()
+            leida = Result.success(quedan())
+            AccionResultado.Hecho
+        }
+        ver(inicial = quedan())
+        dejarPasar()
+    }
+
+    @Test
+    fun `P1 repetir Abrir y cobrar no cobra el pedido que sube a ese lugar`() {
+        verPorAbrir()
+        tocar("pagado-en-linea-abrir-t1"); rule.waitForIdle()
+        rule.onNodeWithTag("pagado-en-linea-t1").assertDoesNotExist()
+        tocar("pagado-en-linea-abrir-t2"); rule.waitForIdle()
+        assertEquals(listOf("abrir t1"), tocados)
+
+        dejarPasar()
+        tocar("pagado-en-linea-abrir-t2"); rule.waitForIdle()
+        assertEquals(listOf("abrir t1", "abrir t2"), tocados)
+    }
+
+    /** Un aviso que sale o se quita arriba («Entendido», «Sin conexión…») recorre toda la lista: el dedo que ya iba cae en otra tarjeta. */
+    @Test
+    fun `P1 un aviso que se quita de arriba tambien hace esperar a los botones de abajo`() {
+        elServidorMueveLosNormales()
+        verPorAbrir()
+        enBandeja = listOf(normal("o1", OnlineOrderStatus.ACCEPTED))
+        tocar("pagado-en-linea-abrir-t1"); rule.waitForIdle()
+        dejarPasar()
+        rule.onNodeWithText(TextosPedidosEnLinea.ENTENDIDO).performClick(); rule.waitForIdle()
+        tocar("pagado-en-linea-abrir-t2"); tocar("listo-o1"); rule.waitForIdle()
+        assertEquals(listOf("abrir t1"), tocados)
+
+        dejarPasar()
+        tocar("listo-o1"); rule.waitForIdle()
+        assertEquals(listOf("abrir t1", "listo o1"), tocados)
+    }
+
+    /** El segundo toque cae en la pregunta que el primero abrió: se contesta después de verla. */
+    @Test
+    fun `P1 dos toques en Preparar ya o en Cancelar solo preguntan`() {
+        coEvery { repo.prepararYa(any(), any(), any()) } coAnswers { tocados += "preparar ${firstArg<String>()}"; AccionResultado.Hecho }
+        coEvery { repo.cancel(any(), any(), any()) } coAnswers { tocados += "cancelar ${firstArg<String>()}"; AccionResultado.Hecho }
+        ver(
+            porEntregar = listOf(folio("e1", deManana.copy(sale = Instant.parse("2026-12-06T14:45:00Z")), pagado = true)),
+            bandeja = listOf(normal("o1", OnlineOrderStatus.ACCEPTED).copy(paymentStatus = "PENDING", remainingCents = 8400)),
+        )
+        dejarPasar()
+        for ((boton, si, manda) in listOf(Triple("folio-preparar-e1", "preparar-si", "preparar e1"), Triple("cancelar-o1", "cancelar-confirma", "cancelar o1"))) {
+            tocados.clear()
+            tocar(boton); tocar(si); rule.waitForIdle()
+            assertEquals("$boton repetido", emptyList<String>(), tocados)
+            dejarPasar()
+            tocar(si); rule.waitForIdle()
+            assertEquals("$boton a propósito", listOf(manda), tocados)
+        }
+    }
+
     /** Un SERVIDOR viejo no manda ni `salida` ni el conteo; uno nuevo sin nadie esperando, tampoco. */
     @Test
     fun `P1 sin ninguno esperando Por entregar se ve como siempre`() {
@@ -706,6 +773,7 @@ class SalidaPantallaTest {
         coVerify(exactly = 0) { repo.prepararYa(any(), any(), any()) }
 
         rule.onNodeWithTag("folio-preparar-e1").performClick()
+        dejarPasar() // lee la pregunta (hz:24d26862:D5)
         rule.onNodeWithTag("preparar-si").performClick()
         rule.waitForIdle()
         coVerify(exactly = 1) { repo.prepararYa("e1", null, null) }

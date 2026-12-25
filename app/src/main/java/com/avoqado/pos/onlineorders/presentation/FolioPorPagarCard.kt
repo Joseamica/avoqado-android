@@ -191,7 +191,7 @@ fun FolioPorPagarCard(
                         modifier = Modifier.testTag("folio-tarjeta-${pedido.orderId}"),
                     )
                     // El que espera no dice «Pagado $X» arriba: su total va aquí.
-                    else -> listOfNotNull(TextosPedidosEnLinea.totalPagadoEnLinea(formatoPesos(pedido.totalCents)).takeIf { espera }, textoDePago(pedido))
+                    else -> listOfNotNull(TextosPedidosEnLinea.totalPagadoEnLinea(formatoPesos(pedido.totalCents)).takeIf { espera }, textoDePago(pedido, ahoraDelServidor))
                         .takeIf { it.isNotEmpty() }?.let {
                             Text(it.joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
@@ -344,6 +344,8 @@ internal fun LazyListScope.seccionesDeFolios(
     // hz:a5bfc2b4:D1: los ya pagados que esperan la hora de su salida.
     noSePudoLeer: Boolean = false,
     onPrepararYa: (orderId: String) -> Unit = {},
+    /** hz:24d26862:D5: lo que tapa la lista o la recorre desde arriba, ver [sinToqueRepetido]. */
+    encima: Any? = null,
 ) {
     if (lista == null) {
         if (!error && leyendo) {
@@ -378,6 +380,7 @@ internal fun LazyListScope.seccionesDeFolios(
                 puedeAbrir = puedeActualizar,
                 ocupado = tarjeta.orderId in ocupados,
                 onAbrir = { onAbrirYCobrar(tarjeta.orderId) },
+                lugar = encima to lista.tarjetasPorAbrir.map { it.orderId },
             )
         }
     }
@@ -445,7 +448,7 @@ internal fun LazyListScope.seccionesDeFolios(
         val deHace = if (porPagar.isEmpty()) lista.guardadoHaceMin else null
         val conTocan = nTocan > 0 || nEsperan == 0
         // Las tarjetas de aquí para arriba, como se pintan: uno que entra o sale mueve a los demás en ese mismo cuadro.
-        val lugar = lista.tarjetasPorAbrir.map { it.orderId } + (porPagar + tocaEntregar + salenSolos).map { it.orderId }
+        val lugar = encima to lista.tarjetasPorAbrir.map { it.orderId } + (porPagar + tocaEntregar + salenSolos).map { it.orderId }
         fun tarjetas(pedidos: List<OnlineOrder>) = items(pedidos, key = { "folio-entregar-${it.orderId}" }) { pedido ->
             FolioPorPagarCard(
                 pedido, true, ahora, sinConexion, puedeActualizar, pedido.orderId in ocupados,
@@ -495,7 +498,7 @@ internal fun LazyListScope.seccionesDeFolios(
             onCancelar = onCancelarGuardado,
             ahoraDelServidor = ahoraDelServidor,
             // El folio del que acaba de llegar entra arriba, en «Por entregar», y baja a los que siguen esperando.
-            lugar = lista.tarjetasPorAbrir.map { it.orderId } + (porPagar + porEntregar).map { it.orderId },
+            lugar = encima to lista.tarjetasPorAbrir.map { it.orderId } + (porPagar + porEntregar).map { it.orderId },
         ) { onCargarMas(OnlineOrdersViewModel.SECCION_AL_LLEGAR) }
     }
 }
@@ -512,6 +515,8 @@ private fun PagadoEnLineaCard(
     puedeAbrir: Boolean,
     ocupado: Boolean,
     onAbrir: () -> Unit,
+    /** Lo que mueve su botón, ver [sinToqueRepetido]. */
+    lugar: Any?,
 ) {
     val espacio = AvoqadoTheme.spacing
     Card(
@@ -541,9 +546,12 @@ private fun PagadoEnLineaCard(
                     modifier = Modifier.weight(1f),
                 )
                 if (puedeAbrir) {
+                    val habilitado = sePuedeAbrir(tarjeta, sinConexion, ocupado)
+                    // hz:24d26862:D5: abrir es cobrar la tarjeta y sacar la comanda: nunca la del que sube a este lugar.
+                    val tocar = sinToqueRepetido(habilitado to lugar)
                     Button(
-                        onClick = onAbrir,
-                        enabled = sePuedeAbrir(tarjeta, sinConexion, ocupado),
+                        onClick = { tocar(onAbrir) },
+                        enabled = habilitado,
                         modifier = Modifier.heightIn(min = ALTO_MINIMO).testTag("pagado-en-linea-abrir-${tarjeta.orderId}"),
                     ) { Text(textoDeAbrir(tarjeta, sinConexion, ocupado)) }
                 }

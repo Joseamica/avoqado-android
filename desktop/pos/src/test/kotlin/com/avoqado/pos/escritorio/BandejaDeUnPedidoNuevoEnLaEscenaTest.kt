@@ -194,6 +194,7 @@ class BandejaDeUnPedidoNuevoEnLaEscenaTest {
         // La fila ya no está en la ventana de la lista (Compose puede conservar su nodo desactivado en la reserva: eso ya no la compone).
         assertTrue(p.estado.layoutInfo.visibleItemsInfo.none { it.key == "Por aceptar-p2" }, "la tarjeta p2 sigue a la vista")
         onNodeWithTag("minutos-15").assertExists()
+        mainClock.advanceTimeBy(600) // hz:24d26862:D5: la pregunta se contesta después de verla
         onNodeWithTag("minutos-15").performClick()
         waitForIdle()
         assertEquals(listOf("p2" to 15), p.aceptados)
@@ -220,6 +221,7 @@ class BandejaDeUnPedidoNuevoEnLaEscenaTest {
         onNodeWithTag("rechazar-p1").performClick()
         waitForIdle()
         assertEquals(TipoDeDialogo.RECHAZAR, p.dialogo.tipo)
+        mainClock.advanceTimeBy(600) // hz:24d26862:D5: la pregunta se contesta después de verla
         onNodeWithTag("motivo-TOO_BUSY").performClick()
         waitForIdle()
         assertEquals(listOf("p1" to "TOO_BUSY"), p.rechazados)
@@ -228,6 +230,7 @@ class BandejaDeUnPedidoNuevoEnLaEscenaTest {
         onNodeWithTag("cancelar-e1").performClick()
         waitForIdle()
         assertEquals(TipoDeDialogo.CANCELAR, p.dialogo.tipo)
+        mainClock.advanceTimeBy(600) // hz:24d26862:D5: la pregunta se contesta después de verla
         onNodeWithTag("cancelar-confirma").performClick()
         waitForIdle()
         assertEquals(listOf("e1"), p.cancelados)

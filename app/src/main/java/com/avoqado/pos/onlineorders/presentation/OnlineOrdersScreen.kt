@@ -162,6 +162,10 @@ fun OnlineOrdersScreen(
         seccionFolios?.let { conLoCobradoEnElAparato(sinLosYaAtendidos(it, ocultos), cobradosEnElAparato.keys + cobradosConTarjeta.keys) }
             ?.let { l -> l.copy(tarjetasPorAbrir = l.tarjetasPorAbrir.map { conCobrandoEnOtraCaja(it, cobrandoEnOtraCaja) }) }
     }
+    // hz:24d26862:D5: lo que tapa la lista o la recorre desde arriba (una ventana, un aviso): al cambiar, sus botones vuelven a esperar.
+    val encima = listOf(
+        dialogo.tipo, dialogo.orderId, cambioDeTotal, pausando, cobro != null, cobroAnteriorResuelto, sinConexion, noSePudoLeer, pausadaSola, aviso,
+    )
 
     Box(Modifier.fillMaxSize()) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
@@ -250,7 +254,7 @@ fun OnlineOrdersScreen(
                                 mostrarFolios -> CLAVE_ERROR_FOLIOS // también la del «Leyendo folios…»
                                 else -> null
                             },
-                            lugarAntes = lugarDeLosFolios(foliosEnPantalla, coincidenciasAlLlegar, busqueda) to reparto?.pedidos?.map { it.orderId },
+                            lugarAntes = listOf(encima, lugarDeLosFolios(foliosEnPantalla, coincidenciasAlLlegar, busqueda), reparto?.pedidos?.map { it.orderId }),
                             foliosAntes = if (!mostrarFolios) null else {
                                 {
                                     seccionesDeFolios(
@@ -285,6 +289,7 @@ fun OnlineOrdersScreen(
                                         onCancelarGuardado = { g -> g.guardadoId?.let { dialogo.abrir(it, TipoDeDialogo.CANCELAR_GUARDADO) } },
                                         noSePudoLeer = noSePudoLeer,
                                         onPrepararYa = { dialogo.abrir(it, TipoDeDialogo.PREPARAR_YA) },
+                                        encima = encima,
                                     )
                                 }
                             },
@@ -702,6 +707,8 @@ internal fun DialogosDeLaBandeja(
         return
     }
     val cerrar = dialogo::cerrar
+    // hz:24d26862:D5: el segundo toque de quien abrió la pregunta cae en ella: se contesta después de verla.
+    val tocar = sinToqueRepetido(orderId to tipo)
     when (tipo) {
         TipoDeDialogo.ACEPTAR -> AvoqadoAlertDialog(
             onDismissRequest = cerrar,
@@ -709,7 +716,7 @@ internal fun DialogosDeLaBandeja(
             text = {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm), verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
                     TextosPedidosEnLinea.MINUTOS_ACEPTAR.forEach { minutos ->
-                        Button(onClick = { cerrar(); onAceptar(orderId, minutos) }, modifier = Modifier.testTag("minutos-$minutos")) {
+                        Button(onClick = { tocar { cerrar(); onAceptar(orderId, minutos) } }, modifier = Modifier.testTag("minutos-$minutos")) {
                             Text(TextosPedidosEnLinea.minutosEtiqueta(minutos))
                         }
                     }
@@ -725,7 +732,7 @@ internal fun DialogosDeLaBandeja(
                 Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
                     TextosPedidosEnLinea.MOTIVOS.forEach { (texto, codigo) ->
                         OutlinedButton(
-                            onClick = { cerrar(); onRechazar(orderId, codigo) },
+                            onClick = { tocar { cerrar(); onRechazar(orderId, codigo) } },
                             modifier = Modifier.fillMaxWidth().testTag("motivo-$codigo"),
                         ) { Text(texto) }
                     }
@@ -739,7 +746,7 @@ internal fun DialogosDeLaBandeja(
             title = { Text(TextosPedidosEnLinea.CANCELAR_TITULO) },
             text = { Text(TextosPedidosEnLinea.pedidoNumero(pedido.orderNumber)) },
             confirmButton = {
-                TextButton(onClick = { cerrar(); onCancelar(orderId) }, modifier = Modifier.testTag("cancelar-confirma")) {
+                TextButton(onClick = { tocar { cerrar(); onCancelar(orderId) } }, modifier = Modifier.testTag("cancelar-confirma")) {
                     Text(TextosPedidosEnLinea.CANCELAR_CONFIRMA, color = MaterialTheme.colorScheme.error)
                 }
             },
@@ -756,7 +763,7 @@ internal fun DialogosDeLaBandeja(
                         Text(TextosPedidosEnLinea.NO)
                     }
                     Button(
-                        onClick = { cerrar(); onCancelar(orderId) },
+                        onClick = { tocar { cerrar(); onCancelar(orderId) } },
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.error,
                             contentColor = MaterialTheme.colorScheme.onError,
@@ -776,7 +783,7 @@ internal fun DialogosDeLaBandeja(
                     OutlinedButton(onClick = cerrar, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("preparar-no")) {
                         Text(TextosPedidosEnLinea.NO)
                     }
-                    Button(onClick = { cerrar(); onPrepararYa(pedido) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("preparar-si")) {
+                    Button(onClick = { tocar { cerrar(); onPrepararYa(pedido) } }, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("preparar-si")) {
                         Text(TextosPedidosEnLinea.SI_PREPARAR)
                     }
                 }
