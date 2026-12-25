@@ -45,6 +45,7 @@ import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.core.data.network.SesionSinRenovar
 import com.avoqado.pos.reservations.data.ReservationRepository
 import com.avoqado.pos.reservations.data.model.Reservation
+import com.avoqado.pos.reservations.domain.horaPropuesta
 import com.avoqado.pos.reservations.domain.ReservationAction
 import com.avoqado.pos.reservations.domain.ReservationStateMachine
 import com.avoqado.pos.reservations.presentation.components.ActionSheetCenter
@@ -271,7 +272,7 @@ fun CalendarTabHost(
     val sheetSlot = pendingSlot
     if (sheetSlot != null || showSheetForNow) {
         val target = sheetSlot
-            ?: (state.selectedDate to VenueTimeZone.now(venueZone.id).toLocalTime())
+            ?: horaPropuesta(state.selectedDate, VenueTimeZone.now(venueZone.id))
         ActionSheetCenter(
             onDismiss = {
                 pendingSlot = null
