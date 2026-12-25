@@ -23,11 +23,14 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.rules.ActivityScenarioRule
+import com.avoqado.pos.cashdrawer.AlmacenDelCierre
 import com.avoqado.pos.cashdrawer.FakeCashDrawerDao
 import com.avoqado.pos.cashdrawer.cashDrawerRepo
 import com.avoqado.pos.cashdrawer.cashDrawerSecureStorageConCola
 import com.avoqado.pos.cashdrawer.data.CierreConFondo
 import com.avoqado.pos.cashdrawer.data.PreferenciasDelCierre
+import com.avoqado.pos.cashdrawer.haceMinutos
+import com.avoqado.pos.cashdrawer.isoDe
 import com.avoqado.pos.cashdrawer.llamadaFalsa
 import com.avoqado.pos.cashdrawer.sesionLocal
 import com.avoqado.pos.core.data.local.SecureStorage
@@ -42,7 +45,9 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -82,6 +87,9 @@ class CerrarCajaSinInterrupcionTest {
 
     /** El SERVIDOR colgado: `/close` no contesta hasta soltarlo, y entonces la conexión se corta (el cierre queda en la cola). */
     private val contesta = CountDownLatch(1)
+
+    /** Lo que contesta `/close` al soltarlo; null = se corta la conexión. */
+    private var respuestaDelCierre: Pair<Int, String>? = null
     private val llavesDeCierre = ConcurrentHashMap.newKeySet<String>()
     private val dao = FakeCashDrawerDao().also { runBlocking { it.insertSession(sesionLocal("srv-1", System.currentTimeMillis())) } }
 
@@ -96,6 +104,10 @@ class CerrarCajaSinInterrupcionTest {
                         val cuerpo = okio.Buffer().also { peticion.body!!.writeTo(it) }.readUtf8()
                         llavesDeCierre += Regex("\"localId\":\"([^\"]+)\"").find(cuerpo)!!.groupValues[1]
                         contesta.await(20, TimeUnit.SECONDS)
+                        respuestaDelCierre?.let { (codigo, cuerpoDeLaRespuesta) ->
+                            return@answers okhttp3.Response.Builder().request(peticion).protocol(okhttp3.Protocol.HTTP_1_1).code(codigo).message("x")
+                                .body(cuerpoDeLaRespuesta.toResponseBody("application/json".toMediaType())).build()
+                        }
                     }
                     throw IOException("sin red")
                 }
@@ -106,8 +118,9 @@ class CerrarCajaSinInterrupcionTest {
         }
     }
 
-    private fun pantalla(almacen: SecureStorage = cashDrawerSecureStorageConCola()) = CashDrawerViewModel(
-        repository = cashDrawerRepo(dao = dao, client = cliente(), secureStorage = almacen),
+    /** [tope]: aquí el SERVIDOR colgado se suelta a mano; sólo las pruebas del tope lo acortan. */
+    private fun pantalla(almacen: SecureStorage = cashDrawerSecureStorageConCola(), tope: Long = 60_000) = CashDrawerViewModel(
+        repository = cashDrawerRepo(dao = dao, client = cliente(), secureStorage = almacen).apply { topeDelCierreMs = tope },
         printerService = mockk(relaxed = true),
         roleManager = mockk(relaxed = true) { every { puedeOperarCajon } returns true },
         tpvSettingsRepository = mockk(relaxed = true),
@@ -164,6 +177,57 @@ class CerrarCajaSinInterrupcionTest {
 
     @Test fun `girar la tableta mientras guarda no corta el cierre y al terminar sale el corte`() = giraMientrasGuarda(isTablet = true)
     @Test fun `girar el telefono mientras guarda no corta el cierre y al terminar sale el corte`() = giraMientrasGuarda(isTablet = false)
+
+    /**
+     * hz:ae1ef5f1:D3: CAJERA cuenta $123, deja $23 de fondo y confirma con el SERVIDOR mudo → la hoja se va en el tope con el corte de
+     * siempre sin WiFi → lo que el SERVIDOR conteste después cambia ESE corte, sin tocar nada.
+     */
+    private fun laRespuestaTardia(respuesta: Pair<Int, String>): CashDrawerViewModel {
+        respuestaDelCierre = respuesta
+        val vm = pantalla(AlmacenDelCierre().st, tope = 300)
+        rule.caja(vm)
+        contar()
+        rule.runOnIdle { vm.cerrarCaja(12_300, null, 2_300) }
+        esperar("Entrega $100.00 al gerente")
+        esperar("Diferencia por confirmar")
+        rule.onNodeWithText(GUARDANDO_EL_CIERRE).assertDoesNotExist()
+        assertEquals("el SERVIDOR sigue mudo", 1L, contesta.count)
+        contesta.countDown()
+        return vm
+    }
+
+    private fun yaNoDiceQueRetire() = rule.onNodeWithText("Entrega $100.00", substring = true).assertDoesNotExist()
+
+    @Test
+    fun `con el SERVIDOR colgado sale el corte en el tope y el 200 tardio lo confirma`() {
+        val vm = laRespuestaTardia(
+            200 to """{"success":true,"data":{"id":"srv-1","venueId":"venue-1","deviceName":"Caja","status":"CLOSED","openedByStaffId":"staff-1",
+                "openedByName":"Ana Ruiz","openedAt":"${isoDe(haceMinutos(60))}","startingAmount":5000.00,"closedByStaffId":"staff-1",
+                "closedByName":"Ana Ruiz","closedAt":"${isoDe(haceMinutos(0))}","actualAmount":123.00,"overShort":-4877.00,"closingNote":null,"events":[]}}""",
+        )
+        hasta("se confirme la diferencia") { rule.onAllNodes(hasText("Diferencia por confirmar", substring = true)).fetchSemanticsNodes().isEmpty() }
+        rule.onNodeWithText("Entrega $100.00 al gerente", substring = true).assertExists()
+        assertNull(vm.errorMessage.value)
+        assertEquals("un solo cierre", 1, llavesDeCierre.size)
+    }
+
+    @Test
+    fun `el 409 tardio quita la orden de retirar y avisa que su conteo no se guardo`() {
+        val vm = laRespuestaTardia(
+            409 to """{"success":false,"code":"CAJA_YA_CERRADA","message":"x","corte":{"sessionId":"srv-1","closedAt":"${isoDe(haceMinutos(3))}","cierreAutomatico":false}}""",
+        )
+        esperar(CierreConFondo.NO_RETIRES_LA_CERRO_OTRO)
+        yaNoDiceQueRetire()
+        hasta("salga el aviso") { vm.errorMessage.value == MENSAJE_CAJA_YA_CERRADA }
+    }
+
+    @Test
+    fun `el rechazo tardio quita la orden de retirar`() {
+        val vm = laRespuestaTardia(403 to """{"success":false,"message":"no"}""")
+        esperar(CierreConFondo.NO_RETIRES_RECHAZADO)
+        yaNoDiceQueRetire()
+        hasta("quede en los rechazados de Caja") { vm.rechazadas.value.map { it.kind } == listOf("CLOSE") }
+    }
 
     /** Atrás en el instante de confirmar, antes de que la pantalla se entere de que ya guarda (Codex r1 #2). */
     @Test
@@ -245,7 +309,8 @@ class CerrarCajaSinInterrupcionTest {
         rule.activityRule.scenario.recreate()
         rule.activityRule.scenario.onActivity { it.setContent {} }
         rule.waitForIdle()
-        ShadowSystemClock.advanceBy(Duration.ofMinutes(1))
+        // Lo justo para pasar de `LO_QUE_TARDA_UN_GIRO_MS` (10 s): lo adelantado se lo quedan las pantallas de las pruebas siguientes del mismo proceso.
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(11))
         rule.girar(vm)
         esperar("No hay caja abierta")
         rule.onNodeWithText("Entrega $100.00", substring = true).assertDoesNotExist()

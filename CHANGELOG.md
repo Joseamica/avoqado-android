@@ -16,6 +16,8 @@
 - **La franja «1 operación necesita revisión» abre la lista donde sí está (ANDROID y WINDOWS, hz:0555ee15:D35).** Con un avance de cocina, un
   descuento, una unión de cuentas o una cita por revisar decía «Ver ventas» y abría «Pendientes · 0». Ahora dice «Revisar» y abre «Operaciones por
   revisar». Con puros cobros sigue igual. Ahí mismo, un motivo ya no sale repetido en dos renglones. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Caja: la rueda del mouse ya no baja «Abrir caja» mientras abre (WINDOWS, hz:ae1ef5f1:D5).** La hoja se corría y tapaba el botón; ahora se
+  queda en su lugar, como «Cerrar caja» y «Retiro». iOS: no aplica (no hay rueda del mouse).
 - **Caja: el teclado ya no tapa «Confirmar» ni el motivo cuando un retiro no se registra (ANDROID, hz:ae1ef5f1:D4).** En una tableta acostada, la hoja
   de «Retiro» y «Entrada» ahora se desliza hasta el botón con el teclado arriba. Al tocar «Confirmar» el teclado se baja solo, y si no se registró,
   el motivo en rojo queda a la vista con lo escrito intacto. «Abrir caja» también baja el teclado al confirmar. iOS: ficha anotada.
@@ -63,6 +65,11 @@
   de Avoqado, la hoja tardaba unos 35 segundos y la cajera no sabía si había quedado. Ahora contesta en 8 segundos como máximo: «Retiro registrado. Se
   subirá al servidor cuando vuelva la conexión.», y sube solo, una vez. El aviso tampoco espera a que salga el papel. Con internet bueno o lento sigue
   igual, y si Avoqado no lo acepta a tiempo se dice por qué y no queda registrado. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Caja: cerrar la caja ya no se queda en «Guardando el cierre…» medio minuto (ANDROID y WINDOWS, hz:ae1ef5f1:D3).** Con WiFi pero sin respuesta de
+  Avoqado, la hoja tardaba unos 30 segundos, o más si había un retiro por subir. Ahora sale el corte en 8 segundos como máximo, con «Diferencia por
+  confirmar», igual que sin internet: la caja ya quedó cerrada en el aparato y el cierre sube solo, una vez. Cuando Avoqado contesta, la diferencia se
+  confirma en ese mismo corte; si no aceptó el cierre o ya la había cerrado otro aparato, dice «No retires nada…». Abrir la caja siguiente tampoco
+  espera más de 8 segundos. Con internet bueno o lento sigue igual. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Al cobrar una clase desde el Calendario, la venta ya sale a nombre de la clienta (ANDROID y WINDOWS, hz:2c557f40:D1).** Con «Inscribir y cobrar»
   (o «Cobrar» en «<nombre> ya tiene su lugar») la clase llegaba a la caja con «Agregar cliente» vacío: si nadie la buscaba otra vez, se perdían sus
   sellos, sus puntos y su descuento. Ahora llega puesta, con su descuento si el puesto puede aplicarlo; si no, sale el aviso de siempre para pedir
