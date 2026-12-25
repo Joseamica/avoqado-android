@@ -93,6 +93,8 @@ class CerrarCajaSinInterrupcionTest {
     private val llavesDeCierre = ConcurrentHashMap.newKeySet<String>()
     private val dao = FakeCashDrawerDao().also { runBlocking { it.insertSession(sesionLocal("srv-1", System.currentTimeMillis())) } }
 
+    private lateinit var repo: com.avoqado.pos.cashdrawer.data.CashDrawerRepository
+
     @After fun soltar() = contesta.countDown()
 
     private fun cliente(): OkHttpClient = mockk {
@@ -120,7 +122,7 @@ class CerrarCajaSinInterrupcionTest {
 
     /** [tope]: aquí el SERVIDOR colgado se suelta a mano; sólo las pruebas del tope lo acortan. */
     private fun pantalla(almacen: SecureStorage = cashDrawerSecureStorageConCola(), tope: Long = 60_000) = CashDrawerViewModel(
-        repository = cashDrawerRepo(dao = dao, client = cliente(), secureStorage = almacen).apply { topeDelCierreMs = tope },
+        repository = cashDrawerRepo(dao = dao, client = cliente(), secureStorage = almacen).apply { topeDelCierreMs = tope }.also { repo = it },
         printerService = mockk(relaxed = true),
         roleManager = mockk(relaxed = true) { every { puedeOperarCajon } returns true },
         tpvSettingsRepository = mockk(relaxed = true),
@@ -230,6 +232,14 @@ class CerrarCajaSinInterrupcionTest {
         esperar("El servidor no aceptó este cierre: la caja sigue abierta.")
         rule.onNodeWithText("Sin conexión: este corte", substring = true).assertDoesNotExist()
         hasta("quede en los rechazados de Caja") { vm.rechazadas.value.map { it.kind } == listOf("CLOSE") }
+        // Y si con el corte a la vista la cierra otro aparato, la fila ya es la del SERVIDOR: la orden de retirar no regresa.
+        runBlocking {
+            dao.updateSession(dao.getSession("srv-1")!!.let { it.copy(closedAt = it.closedAt!! + 60_000) })
+            repo.guardarAliasDeCaja("otra", "srv-otra") // aquí no hay base que avise: cualquier cambio del cajón relee el corte
+        }
+        hasta("se vaya el aviso") { rule.onAllNodes(hasText("El servidor no aceptó este cierre: la caja", substring = true)).fetchSemanticsNodes().isEmpty() }
+        yaNoDiceQueRetire()
+        rule.onNodeWithText(CierreConFondo.NO_RETIRES_RECHAZADO, substring = true).assertExists()
     }
 
     /** Atrás en el instante de confirmar, antes de que la pantalla se entere de que ya guarda (Codex r1 #2). */

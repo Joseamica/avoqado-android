@@ -57,15 +57,14 @@ object CorteTicketBuilder {
      * «sin conexión». La caja no vuelve a salir abierta mientras el rechazado esté en la cola: primero «Ya lo vi».
      */
     const val AVISO_CIERRE_RECHAZADO =
-        "El servidor no aceptó este cierre: la caja sigue abierta. Regresa a Caja y toca «Ya lo vi»; cuando la caja vuelva a salir " +
-            "abierta, ciérrala otra vez."
+        "El servidor no aceptó este cierre: la caja sigue abierta. Regresa a Caja, toca «Ya lo vi» y, cuando salga abierta, " +
+            "ciérrala otra vez."
 
     val TICKET_CIERRE_RECHAZADO = listOf(
         "EL SERVIDOR NO ACEPTÓ ESTE",
         "CIERRE: la caja sigue abierta.",
-        "Regresa a Caja y toca",
-        "\"Ya lo vi\"; cuando la caja",
-        "vuelva a salir abierta,",
+        "Regresa a Caja, toca \"Ya lo vi\"",
+        "y, cuando salga abierta,",
         "ciérrala otra vez.",
     )
 

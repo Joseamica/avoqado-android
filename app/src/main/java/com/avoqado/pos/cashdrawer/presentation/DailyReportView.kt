@@ -99,8 +99,10 @@ fun DailyReportView(
     cuentaRecienCerrada: CuentaDelCierre? = null,
     /** Quién puede sacar el retiro del cajón: si no, la orden dice «Entrega … al gerente». */
     puedeRetirar: Boolean = true,
-    /** El servidor rechazó este cierre: el recuadro no manda retirar ([CierreConFondo.textoDelRecuadro]) y el aviso no culpa a la red. */
+    /** El servidor rechazó este cierre: el recuadro no manda retirar ([CierreConFondo.textoDelRecuadro]). */
     cierreRechazado: Boolean = false,
+    /** Con [sinConfirmar]: no es por la red, el SERVIDOR no aceptó el cierre. Sólo cambia el aviso: el recuadro mira [cierreRechazado]. */
+    porConfirmarPorRechazo: Boolean = false,
     /**
      * hz:de3ca3e4:D1 (plan v12 §5, §9 y B5): el SERVIDOR firmó este corte. Esperado y diferencia son los suyos (no se recalculan con
      * lo que tenga el aparato) y sale la frase [LlegoDespues.FRASE_CORTE_FIRMADO]. Sin firma: como siempre.
@@ -539,7 +541,7 @@ fun DailyReportView(
                     if (sinConfirmar) {
                         Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
                         Text(
-                            text = if (cierreRechazado) CorteTicketBuilder.AVISO_CIERRE_RECHAZADO else CorteTicketBuilder.AVISO_SIN_CONFIRMAR,
+                            text = if (porConfirmarPorRechazo) CorteTicketBuilder.AVISO_CIERRE_RECHAZADO else CorteTicketBuilder.AVISO_SIN_CONFIRMAR,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

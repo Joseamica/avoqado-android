@@ -1030,6 +1030,9 @@ class CashDrawerViewModel @Inject constructor(
         rol = roleManager.role,
     )
 
+    /** ¿El servidor rechazó el cierre de esta caja? El corte lo pregunta en cada recomposición: un rechazo tardío también quita la orden. */
+    fun cierreRechazado(sessionId: String): Boolean = repository.cierreRechazado(sessionId)
+
     private fun guardarPreferencias(p: PreferenciasDelCierre, sucursal: String? = secureStorage.venueId) {
         _preferenciasDelCierre.value = p
         sucursal?.let { secureStorage.guardarTexto(CierreConFondo.llaveDelCierre(it), p.toJson()) }
