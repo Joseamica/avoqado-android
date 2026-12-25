@@ -43,11 +43,19 @@ internal fun textosDeCatalogoSinCargar(seccion: ArticleSection, fallo: FalloDeLe
 }
 
 /**
- * Lo mismo en una línea, para un selector dentro de una hoja (ahí no hay «Reintentar»). `null` = la lista sí se leyó: si está vacía
- * es que no hay. PURA.
+ * Lo mismo en una línea, para un selector dentro de una hoja (ahí no hay «Reintentar»). Si sí se leyó, es que no hay: donde sin
+ * uno no se puede seguir, dice qué hacer, según si [puedeCrear] (hz:40b5938b:D3); una categoría no es obligatoria al crear (`null`). PURA.
  */
-internal fun avisoDeSelectorVacio(seccion: ArticleSection, lectura: ArticlesRepository.Lectura?): String? = when (lectura) {
-    ArticlesRepository.Lectura.Hecha -> null
+internal fun avisoDeSelectorVacio(
+    seccion: ArticleSection,
+    lectura: ArticlesRepository.Lectura?,
+    puedeCrear: Boolean = true,
+): String? = when (lectura) {
+    ArticlesRepository.Lectura.Hecha -> when (seccion) {
+        ArticleSection.DISCOUNTS -> "No hay descuentos"
+        ArticleSection.PRODUCTS -> "No hay productos"
+        else -> null
+    }?.plus(if (puedeCrear) ": primero crea uno." else ". Pídele uno a quien administra el negocio.")
     null -> "Cargando…"
     is ArticlesRepository.Lectura.Fallida -> {
         val noCargaron = textosDeCatalogoSinCargar(seccion, FalloDeLectura.SERVIDOR).titulo

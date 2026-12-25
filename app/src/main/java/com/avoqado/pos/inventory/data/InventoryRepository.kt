@@ -1354,7 +1354,7 @@ class InventoryRepository @Inject constructor(
             return DesenlaceDelCorreo.NoSalio("Cambió la cuenta: el correo no salió.")
         }
         val (code, body) = when (desenlace) {
-            EnvioConLlave.Desenlace.NuncaSalio -> return DesenlaceDelCorreo.NoSalio(SIN_CONEXION_CORREO, reintentar = true)
+            is EnvioConLlave.Desenlace.NuncaSalio -> return DesenlaceDelCorreo.NoSalio(SIN_CONEXION_CORREO, reintentar = true)
             EnvioConLlave.Desenlace.SinConfirmar -> return DesenlaceDelCorreo.SinConfirmar
             is EnvioConLlave.Desenlace.Respondio -> desenlace
         }
