@@ -46,6 +46,15 @@ class CuentasCompartidasDeDescuentosTest {
         File("src/test/resources/descuentos-cuentas-compartidas.json").readText(),
     )
 
+    /** Sin esto, cada lado seguiría en verde con SU copia aunque ya no fueran las mismas cuentas. */
+    @Test
+    fun `las cuentas son las mismas que las del SERVIDOR`() {
+        val huella = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(File("src/test/resources/descuentos-cuentas-compartidas.json").readBytes())
+            .joinToString("") { "%02x".format(it) }
+        assertEquals("Cambiaron las cuentas: copia el archivo al SERVIDOR y esta huella en las dos pruebas", HUELLA_DE_LAS_CUENTAS, huella)
+    }
+
     private fun deCuenta(tipo: String, valor: Double, tope: Double?) =
         Discount(id = "d", name = "Descuento", value = valor, type = tipo, scope = "ORDER", maxDiscountAmount = tope)
 
@@ -92,5 +101,10 @@ class CuentasCompartidasDeDescuentosTest {
         assertEquals("$venta", venta.espera.renglones, carrito.items.map { it.totalPrice })
         assertEquals("$venta", venta.espera.descuentoDeCuenta, carrito.orderDiscountCents)
         assertEquals("$venta", venta.espera.total, carrito.totalCents)
+    }
+
+    private companion object {
+        /** La misma que en `descuentos.cuentasCompartidas.test.ts` del SERVIDOR. */
+        const val HUELLA_DE_LAS_CUENTAS = "d2b2e00d1b5fdc23ec4c62d4f6a40a37e451378fbbb897ecee19b2f25e22f25a"
     }
 }

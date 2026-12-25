@@ -1236,7 +1236,8 @@ class CartViewModel @Inject constructor(
      * 🔴 DINERO (hz:427d8cf9:D1). Con una parte ya cobrada, la orden del SERVIDOR lleva sus precios y su descuento, y nadie se los vuelve a
      * decir: un 10 % puesto aquí cobraba $180 de un saldo de $200 y la venta quedaba debiendo $20. El precio de lo que falta ya no se
      * mueve, ni para abajo ni para arriba (quitarlo trababa el siguiente cobro). Un carrito vacío no tiene precio que cuidar: al pagar
-     * todo «Por producto» se suelta a la clienta y su descuento no puede pasar a la venta siguiente.
+     * todo «Por producto» se suelta a la clienta y SU descuento no puede pasar a la venta siguiente (el puesto a mano sí pasa hoy:
+     * hz:427d8cf9:D3).
      */
     internal fun precioYaDecidido(): Boolean = hayVentaAMedias() && !_cartState.value.isEmpty
 
@@ -4139,7 +4140,7 @@ class CartViewModel @Inject constructor(
             if (previous != null) {
                 // Customer changed (incl. switch-to-null). Any cached referral
                 // state is for the previous customer, drop it.
-                clearReferral()
+                soltarReferido()
             }
         } else if (anterior?.descuentoDelCliente != descuento && !hayVentaAMedias() && !cobrandoUnaMesa()) {
             // D2 (C10, Codex r5 #2): el MISMO cliente volvió con otro descuento (el panel lo cambió o se lo quitó). Lo marcado con los
@@ -4457,8 +4458,15 @@ class CartViewModel @Inject constructor(
         }
     }
 
-    /** Resets referral state and any discount it had applied. */
+    /** «Quitar» en la tarjeta del referido. hz:427d8cf9:D1: con una parte cobrada su descuento se queda, así que la tarjeta también. */
     fun clearReferral() {
+        if (cobroLoImpide()) return
+        if (_cartState.value.orderDiscount?.source == REFERRAL_DISCOUNT_SOURCE && parteCobradaLoImpide()) return
+        soltarReferido()
+    }
+
+    /** Resets referral state and any discount it had applied. */
+    private fun soltarReferido() {
         if (cobroLoImpide()) return
         _referralCode.value = ""
         _referralValidation.value = ReferralCaptureUiState.Idle
@@ -4794,7 +4802,7 @@ class CartViewModel @Inject constructor(
         // Referral-sourced discounts must NOT survive a restore without a live
         // validation — the referrer would never be credited for the new sale.
         val restoredDiscount = descuentoDeCuentaRestaurado(savedCart.orderDiscount, catalogoVivo)
-        clearReferral()
+        soltarReferido()
         _cartState.value = CartState(
             items = items,
             orderDiscount = restoredDiscount,

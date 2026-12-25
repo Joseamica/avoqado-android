@@ -1348,6 +1348,9 @@ class CartViewModelDescuentoDelClienteTest {
 
         vm.clearReferral()
 
+        // Dice por qué y la tarjeta «Referido por…» se queda: su descuento sigue en la venta.
+        assertEquals(PRECIO_CON_PARTE_COBRADA, vm.avisoDeDescuento.value)
+        assertEquals("PEPE15", vm.referralCode.value)
         assertEquals(8_500, vm.cartState.value.totalCents)
         assertFalse(vm.detenerCobroDeVentaCambiada())
     }
