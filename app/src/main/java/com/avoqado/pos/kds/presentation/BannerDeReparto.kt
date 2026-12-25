@@ -14,13 +14,19 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.text.font.FontWeight
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.kds.data.ComandaImpresa
 import com.avoqado.pos.kds.data.VigilanteDeReparto
 import com.avoqado.pos.kds.data.nombreDeProveedor
+import com.avoqado.pos.onlineorders.presentation.sinToqueRepetido
 
 /**
  * El pedido que no salió completo en papel del que habla la franja: el que se puede reimprimir o, si no hay, el más reciente. El texto,
@@ -56,11 +62,12 @@ internal fun textoDeLaFranjaDeReparto(avisos: List<ComandaImpresa>, proveedor: S
 fun BannerDeReparto(vigilante: VigilanteDeReparto, modifier: Modifier = Modifier) {
     val avisos by vigilante.avisos.collectAsState()
     val proveedor by vigilante.proveedor.collectAsState()
+    var y by remember { mutableFloatStateOf(0f) }
     AnimatedVisibility(
         visible = avisos.isNotEmpty(),
         enter = slideInVertically { -it },
         exit = slideOutVertically { -it },
-        modifier = modifier,
+        modifier = modifier.onGloballyPositioned { y = it.positionInRoot().y },
     ) {
         Row(
             modifier = Modifier
@@ -79,10 +86,12 @@ fun BannerDeReparto(vigilante: VigilanteDeReparto, modifier: Modifier = Modifier
             )
             val falla = avisoConFalla(avisos)
             val vistos = falla?.let { listOf(it.kdsId) } ?: avisos.map { it.kdsId } // los de ESTE texto, no los que lleguen antes del toque
+            // hz:76b70307:D1: al cerrar uno, el siguiente sale en el mismo lugar; si se quita una franja de arriba, ésta sube.
+            val tocar = sinToqueRepetido(vistos to y)
             falla?.takeIf { it.porReimprimir.isNotEmpty() }?.let { aviso ->
-                TextButton(onClick = { vigilante.reimprimir(aviso.kdsId) }) { Text("Reimprimir") }
+                TextButton(onClick = { tocar { vigilante.reimprimir(aviso.kdsId) } }) { Text("Reimprimir") }
             }
-            TextButton(onClick = { vigilante.entendido(vistos) }) { Text("Entendido") }
+            TextButton(onClick = { tocar { vigilante.entendido(vistos) } }) { Text("Entendido") }
         }
     }
 }
