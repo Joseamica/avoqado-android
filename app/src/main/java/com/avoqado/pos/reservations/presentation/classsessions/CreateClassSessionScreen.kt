@@ -41,7 +41,10 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -61,6 +64,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.avoqado.pos.bloqueo.PantallaDelPos
 import com.avoqado.pos.core.data.network.ServerErrorText
+import com.avoqado.pos.designsystem.components.AvoqadoAlertDialog
 import com.avoqado.pos.designsystem.components.AvoqadoFullscreenHeader
 import com.avoqado.pos.designsystem.components.AvoqadoSuccessToast
 import com.avoqado.pos.designsystem.components.PrimaryButton
@@ -334,11 +338,28 @@ private fun ProductRow(product: Product, onClick: () -> Unit) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun DateTimeSection(viewModel: CreateClassSessionViewModel) {
     val draft by viewModel.draft.collectAsStateWithLifecycle()
     val times = (6..22).map { LocalTime.of(it, 0) }
+    var eligiendoHora by remember { mutableStateOf(false) }
+    if (eligiendoHora) {
+        // El mismo reloj de «Reagendar», en 24 h como los botones.
+        val reloj = rememberTimePickerState(draft.startTime.hour, draft.startTime.minute, is24Hour = true)
+        AvoqadoAlertDialog(
+            onDismissRequest = { eligiendoHora = false },
+            title = { Text("Hora de inicio") },
+            text = { TimePicker(state = reloj) },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.setStartTime(LocalTime.of(reloj.hour, reloj.minute))
+                    eligiendoHora = false
+                }) { Text("Aceptar") }
+            },
+            dismissButton = { TextButton(onClick = { eligiendoHora = false }) { Text("Cancelar") } },
+        )
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -362,6 +383,13 @@ private fun DateTimeSection(viewModel: CreateClassSessionViewModel) {
                     label = { Text(time.format(TIME)) },
                 )
             }
+            val otra = draft.startTime !in times
+            FilterChip(
+                selected = otra,
+                onClick = { eligiendoHora = true },
+                label = { Text(if (otra) draft.startTime.format(TIME) else "Otra hora") },
+                leadingIcon = { Icon(Icons.Filled.Schedule, null, modifier = Modifier.size(18.dp)) },
+            )
         }
         Text(
             text = "Finaliza a las ${draft.endTime.format(TIME)}",

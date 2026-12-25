@@ -25,6 +25,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -35,6 +36,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.runComposeUiTest
@@ -317,28 +320,60 @@ class HojaConXEnLaEscenaTest {
     @Test fun `la hoja de clientes no se descarta mientras guarda en Android`() = clientesMientrasGuarda(enWindows = false)
 
     /** En una ventana baja, lo que la rueda del mouse ya no puede subir del formulario no baja la hoja (Codex r3 #2). */
-    private fun laRuedaNoCorreLaHoja(enWindows: Boolean) = runDesktopComposeUiTest(1280, 400) {
+    private fun laRuedaNoCorreLaHoja(enWindows: Boolean, texto: String, hoja: @Composable () -> Unit) = runDesktopComposeUiTest(1280, 300) {
+        setContent {
+            CompositionLocalProvider(LocalEsEscritorio provides enWindows) {
+                MaterialTheme { hoja() }
+            }
+        }
+        waitForIdle()
+        val renglon = onNodeWithText(texto, substring = true)
+        val arriba = renglon.getUnclippedBoundsInRoot().top
+        renglon.performMouseInput { moveTo(center); scroll(1f) }
+        waitForIdle()
+        assertTrue(renglon.getUnclippedBoundsInRoot().top < arriba, "la prueba necesita algo que desplazar")
+        renglon.performMouseInput { scroll(-30f) }
+        waitForIdle()
+        assertEquals(arriba, renglon.getUnclippedBoundsInRoot().top, "la rueda corrió la hoja")
+    }
+    private fun ruedaEnCerrarCaja(enWindows: Boolean) = laRuedaNoCorreLaHoja(enWindows, "Cuenta los billetes") {
+        com.avoqado.pos.cashdrawer.presentation.CloseDrawerSheet(
+            expectedAmountCents = 0, onConfirm = { _, _, _ -> }, onDismiss = {}, cerrando = true,
+        )
+    }
+    @Test fun `la rueda no corre Cerrar caja mientras guarda en Windows`() = ruedaEnCerrarCaja(enWindows = true)
+    @Test fun `la rueda no corre Cerrar caja mientras guarda en Android`() = ruedaEnCerrarCaja(enWindows = false)
+
+    private fun ruedaEnElRetiro(enWindows: Boolean) = laRuedaNoCorreLaHoja(enWindows, "Ingresa el monto") {
+        com.avoqado.pos.cashdrawer.presentation.PayInOutSheet(isPayIn = false, onConfirm = { _, _ -> }, onDismiss = {}, ocupado = true)
+    }
+    @Test fun `la rueda no corre el retiro mientras se registra en Windows`() = ruedaEnElRetiro(enWindows = true)
+    @Test fun `la rueda no corre el retiro mientras se registra en Android`() = ruedaEnElRetiro(enWindows = false)
+
+    /** hz:ae1ef5f1:D4: un toque DE VERDAD en «Confirmar», con la hoja deslizada, es UN retiro y no borra lo escrito. */
+    private fun unToqueEsUnRetiro(enWindows: Boolean) = runDesktopComposeUiTest(1005, 290) {
+        var ocupado by mutableStateOf(false)
+        var retiros = 0
         setContent {
             CompositionLocalProvider(LocalEsEscritorio provides enWindows) {
                 MaterialTheme {
-                    com.avoqado.pos.cashdrawer.presentation.CloseDrawerSheet(
-                        expectedAmountCents = 0, onConfirm = { _, _, _ -> }, onDismiss = {}, cerrando = true,
+                    com.avoqado.pos.cashdrawer.presentation.PayInOutSheet(
+                        isPayIn = false, onConfirm = { _, _ -> retiros++; ocupado = true }, onDismiss = {}, ocupado = ocupado,
                     )
                 }
             }
         }
+        onNodeWithText("Monto ($)").performTextInput("21")
+        onNodeWithText("Concepto").performTextInput("Hielo")
+        onNodeWithText("Confirmar").performScrollTo().performTouchInput { click() }
         waitForIdle()
-        val texto = onNodeWithText("Cuenta los billetes", substring = true)
-        val arriba = texto.getUnclippedBoundsInRoot().top
-        texto.performMouseInput { moveTo(center); scroll(1f) }
+        assertEquals(1, retiros)
+        ocupado = false
         waitForIdle()
-        assertTrue(texto.getUnclippedBoundsInRoot().top < arriba, "la prueba necesita algo que desplazar")
-        texto.performMouseInput { scroll(-30f) }
-        waitForIdle()
-        assertEquals(arriba, texto.getUnclippedBoundsInRoot().top, "la rueda corrió la hoja")
+        onNodeWithText("Concepto").assertTextContains("Hielo")
     }
-    @Test fun `la rueda no corre Cerrar caja mientras guarda en Windows`() = laRuedaNoCorreLaHoja(enWindows = true)
-    @Test fun `la rueda no corre Cerrar caja mientras guarda en Android`() = laRuedaNoCorreLaHoja(enWindows = false)
+    @Test fun `un toque en Confirmar es un retiro en Windows`() = unToqueEsUnRetiro(enWindows = true)
+    @Test fun `un toque en Confirmar es un retiro en Android`() = unToqueEsUnRetiro(enWindows = false)
 
     /** La X ya venía bajando la hoja cuando empezó a guardar: regresa sola, no se queda escondida (Codex r1 #2). */
     @Test
