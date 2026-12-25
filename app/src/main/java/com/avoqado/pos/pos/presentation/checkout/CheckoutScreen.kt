@@ -74,6 +74,7 @@ import com.avoqado.pos.customers.presentation.CreateCustomerView
 import com.avoqado.pos.customers.presentation.CustomersView
 import com.avoqado.pos.customers.domain.esTextoDeTelefono
 import com.avoqado.pos.customers.presentation.CustomersViewModel
+import com.avoqado.pos.designsystem.components.anilloDeFoco
 import com.avoqado.pos.designsystem.components.AtajoDeTeclado
 import com.avoqado.pos.designsystem.components.BarreraDeAtajos
 import com.avoqado.pos.designsystem.components.HojaConAtajo
@@ -1562,7 +1563,7 @@ fun CheckoutScreen(
         androidx.compose.ui.window.Dialog(onDismissRequest = cerrarLaConsulta,
             properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
             com.avoqado.pos.designsystem.components.ImmersiveWindow()
-            com.avoqado.pos.giftcards.presentation.ConsultarSaldoScreen(
+            Box(Modifier.fillMaxSize().anilloDeFoco()) { com.avoqado.pos.giftcards.presentation.ConsultarSaldoScreen(
                 venueId = venue, ajustes = tarjetasViewModel.ajustesParaConsultar(venue), prueba = prueba,
                 hayVentaAbierta = paymentFlowViewModel.conductaDelSaldo.collectAsState().value.habilitada,
                 onCerrar = cerrarLaConsulta, onCobrarConEsta = cobrarConEsta@{ tarjeta ->
@@ -1576,7 +1577,7 @@ fun CheckoutScreen(
                         tarjetaPreseleccionada = it; consultaDeTarjeta = null; proceedToPayment()
                         if (!seQuedaLaTarjetaElegida(showPaymentFlow, motivosPorPedir != null)) tarjetaPreseleccionada = null
                     } }
-                })
+                }) }
         }
     }
     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { com.avoqado.pos.giftcards.domain.LectorParaTarjetas.cerrar() } }
@@ -1585,13 +1586,13 @@ fun CheckoutScreen(
         androidx.compose.ui.window.Dialog(onDismissRequest = { aperturaDeTarjetas = null },
             properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
             com.avoqado.pos.designsystem.components.ImmersiveWindow()
-            com.avoqado.pos.giftcards.presentation.VenderTarjetaScreen(venue, ajustes, apertura,
+            Box(Modifier.fillMaxSize().anilloDeFoco()) { com.avoqado.pos.giftcards.presentation.VenderTarjetaScreen(venue, ajustes, apertura,
                 onSalir = { aperturaDeTarjetas = null },
                 onCuentaCancelada = { cuentaDeTarjetasCancelada = true },
                 onResultadoPendiente = { orderId ->
                     aperturaDeTarjetas = null
                     onResultadoDeTarjetas(orderId)
-                })
+                }) }
         }
     }
     if (cuentaDeTarjetasCancelada) com.avoqado.pos.designsystem.components.AvoqadoSuccessToast(

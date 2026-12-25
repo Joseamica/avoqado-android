@@ -1,8 +1,11 @@
 package com.avoqado.pos.announcements.presentation
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.avoqado.pos.designsystem.components.anilloDeFoco
 
 /**
  * Reemplazo de escritorio de `app/src/main/java/.../announcements/presentation/VisorDeFoto.kt` (ver excluidos.txt).
@@ -14,6 +17,6 @@ import androidx.compose.ui.window.DialogProperties
 @Composable
 fun VisorDeFoto(url: String, alt: String?, onCerrar: () -> Unit) {
     Dialog(onDismissRequest = onCerrar, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        ContenidoDelVisor(url, alt, onCerrar)
+        Box(Modifier.anilloDeFoco()) { ContenidoDelVisor(url, alt, onCerrar) }
     }
 }

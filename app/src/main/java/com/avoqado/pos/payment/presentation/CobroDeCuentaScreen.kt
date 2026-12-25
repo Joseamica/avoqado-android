@@ -1,5 +1,6 @@
 package com.avoqado.pos.payment.presentation
 
+import com.avoqado.pos.designsystem.components.anilloDeFoco
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -988,7 +989,7 @@ fun CobroDeCuentaScreen(
         var ultimaCuentaLeida by remember(orderId) { mutableStateOf<com.avoqado.pos.tables.data.OrderDetail?>(null) }
         LaunchedEffect(cuenta) { if (cuenta != null) ultimaCuentaLeida = cuenta }
         val cuentaDelRegreso = cuenta ?: ultimaCuentaLeida?.takeIf { consultasEnCurso > 0 }
-        if (cobrar && cuenta != null && cents != null && (cents > 0 || cierraEnCero(cuenta))) {
+        Box(Modifier.fillMaxSize().anilloDeFoco()) { if (cobrar && cuenta != null && cents != null && (cents > 0 || cierraEnCero(cuenta))) {
             val cart = remember(cuenta.id, cents) { CartState(items = listOf(CartItem(
                 type = CartItemType.CustomAmount, name = if (cuenta.esCuentaDeTarjetas) TextosDeTarjetas.NOMBRE_EN_CUENTAS else "Saldo pendiente", unitPrice = cents))) }
             // hz:86fd7984:D2: la clienta LIGADA a la cuenta, congelada con el carrito: es llave del arranque del cobro, y una relectura
@@ -1059,7 +1060,7 @@ fun CobroDeCuentaScreen(
                         cuenta.status !in listOf("CANCELLED", "DELETED")) CancelarCuenta(viewModel, Modifier.fillMaxWidth()) { salir(CierreDeCuenta.CANCELADA) }
                 }
             } }
-        }
+        } }
     }
 }
 
@@ -1087,7 +1088,7 @@ private fun CobroDesdeLaCopia(orderId: String, cents: Int, onSalir: (CierreDeCue
         val cart = remember(orderId, cents) { CartState(items = listOf(CartItem(
             type = CartItemType.CustomAmount, name = "Saldo pendiente", unitPrice = cents))) }
         // Como el cobro en línea: si se resolvió un cobro anterior de OTRA venta, este cobro se cierra y su aviso se queda a la vista.
-        avisoLocal?.let { texto ->
+        Box(Modifier.fillMaxSize().anilloDeFoco()) { avisoLocal?.let { texto ->
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { AvoqadoDialogCard(title = "Cuenta abierta", onDismiss = { salir() }) { Text(texto) } }
         } ?: PaymentFlowScreen(cartState = cart, resumeOrderId = orderId, desdeCuentasAbiertas = true,
             origen = com.avoqado.pos.payment.domain.OrigenDelCobro.CUENTA_ABIERTA_DESDE_LA_COPIA,
@@ -1097,7 +1098,7 @@ private fun CobroDesdeLaCopia(orderId: String, cents: Int, onSalir: (CierreDeCue
             onDone = { salir() },
             onCancel = { salir() },
             onPreviousChargeResolved = { texto -> avisoLocal = texto },
-        )
+        ) }
     }
 }
 

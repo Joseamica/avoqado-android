@@ -137,7 +137,8 @@ fun AvoqadoWarningToast(
             modifier = Modifier
                 .widthIn(min = 260.dp, max = 360.dp)
                 .padding(horizontal = AvoqadoTheme.spacing.xl)
-                .scale(scale),
+                .scale(scale)
+                .anilloDeFoco(),
             shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.xl),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             tonalElevation = 8.dp,

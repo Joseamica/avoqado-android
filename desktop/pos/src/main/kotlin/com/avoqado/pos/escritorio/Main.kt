@@ -41,6 +41,7 @@ import com.avoqado.pos.escritorio.tactil.PuenteTactilWindows
 import com.avoqado.pos.escritorio.teclado.PistolaDeLaVentana
 import com.avoqado.pos.designsystem.components.AtajosDeTeclado
 import com.avoqado.pos.designsystem.components.LocalEsEscritorio
+import com.avoqado.pos.designsystem.components.MovimientoConTab
 import com.avoqado.pos.escritorio.teclado.AtajosDeLaVentana
 import com.avoqado.pos.escritorio.teclado.emisorDelBus
 import com.avoqado.pos.escritorio.teclado.TecladoDeLaVentana
@@ -133,7 +134,7 @@ fun main() {
                     icon = remember { iconoDeLaVentana() },
                     state = estadoDeLaVentana,
                     // Bloqueo de pantalla (hz:5e806e4b): con la caja tapada ninguna tecla llega a la caja (ni a sus atajos).
-                    onPreviewKeyEvent = { com.avoqado.pos.bloqueo.PantallaDelPos.tapada.value || atajos.antes(it) },
+                    onPreviewKeyEvent = { MovimientoConTab.alPresionar(it); com.avoqado.pos.bloqueo.PantallaDelPos.tapada.value || atajos.antes(it) },
                     onKeyEvent = atajos::despues,
                 ) {
                     LaunchedEffect(Unit) {

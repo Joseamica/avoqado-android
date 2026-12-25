@@ -1,5 +1,6 @@
 package com.avoqado.pos.settings
 
+import com.avoqado.pos.designsystem.components.anilloDeFoco
 import com.avoqado.pos.navigation.AtrasCierraLoDeEncima
 import android.content.pm.PackageManager
 import android.util.Log
@@ -1474,6 +1475,7 @@ private fun PlaceholderSheet(
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        modifier = Modifier.anilloDeFoco(),
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
         com.avoqado.pos.designsystem.components.ImmersiveWindow()

@@ -10,6 +10,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
@@ -129,7 +130,8 @@ fun Modifier.mandaAlSoltarEnter(alSoltar: () -> Unit): Modifier = onPreviewKeyEv
  * Codex r1 #1). Va en la raíz de la venta, hermana del cobro (en iOS el cobro es otra pantalla y no hace falta).
  */
 fun Modifier.sinTeclasDetrasDelCobro(cobroAbierto: () -> Boolean): Modifier =
-    onPreviewKeyEvent { cobroAbierto() && !pasaDetrasDelCobro(it) }
+    onFocusChanged { MovimientoConTab.tapado = if (it.hasFocus) cobroAbierto else null }
+        .onPreviewKeyEvent { cobroAbierto() && !pasaDetrasDelCobro(it) }
 
 /**
  * Lista corta de lo que pasa: atajos (F1–F12, Esc: los atiende la ventana), las que mueven el foco hacia el cobro (Tab,
