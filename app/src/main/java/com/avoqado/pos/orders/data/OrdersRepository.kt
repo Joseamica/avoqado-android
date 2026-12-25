@@ -555,8 +555,9 @@ class OrdersRepository(
      * @param reintento D22: vuelve a pedir un pedido que no abrió por falta de red. Su «Sin conexión…» se queda a la vista
      *   mientras consulta (sin círculo), y si la consulta se corta (otra selección, se fue la red, se cerró «Pedidos») no
      *   cambia nada (Codex r3 #3). Al terminar dice lo que toque, igual que un toque.
+     * @return lo que contestó el servidor, aunque ya no se pinte porque la selección cambió; `null` si no contestó o no existe.
      */
-    internal suspend fun cargarEn(l: LectorDeCuenta, orderId: String, silencioso: Boolean = false, reintento: Boolean = false) {
+    internal suspend fun cargarEn(l: LectorDeCuenta, orderId: String, silencioso: Boolean = false, reintento: Boolean = false): OrderDetail? {
         val solicitud = orderId to Any()
         l.detalleSolicitado = solicitud
         val venueId = secureStorage.venueId
@@ -572,7 +573,7 @@ class OrdersRepository(
             if (copia != null && venueId != null && turno != null) {
                 copia.alLeerDetalle(venueId, orderId, detail?.comoEvidencia() ?: EvidenciaDelDetalle.NoExiste, turno)
             }
-            if (l.detalleSolicitado != solicitud || (silencioso && detail == null)) return
+            if (l.detalleSolicitado != solicitud || (silencioso && detail == null)) return detail
             if (l._detalleDeLaCopia.value != null) l._errorMessage.value = null // su «Sin conexión · como estaba…»
             l._detalleDeLaCopia.value = null
             l._selectedOrder.value = detail
@@ -582,10 +583,11 @@ class OrdersRepository(
             } else if (reintento) {
                 l._errorMessage.value = null // el «Sin conexión…» que se quedó a la vista mientras consultaba
             }
+            return detail
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (l.detalleSolicitado != solicitud || silencioso) return
+            if (l.detalleSolicitado != solicitud || silencioso) return null
             Log.e(TAG, "❌ loadOrderDetail exception: ${e.message}", e)
             val sinRed = FalloDeLectura.de(e) == FalloDeLectura.SIN_RED
             // Final fix (F3, I-1): la reapertura del pedido que se VE y el servidor contesta mal (5xx): se queda a la vista con la razón
@@ -594,19 +596,19 @@ class OrdersRepository(
             if (reintento && !sinRed && respaldo != null && l._selectedOrder.value?.id == orderId) {
                 l._errorMessage.value = TextosDeCuentaSinRed.pedidoNoSeCargoDeLas(horaDeLaCopia(respaldo.vistaEn, secureStorage.venueTimezone))
                 l._detalleSinRed.value = null
-                return
+                return null
             }
             // D12: sin red, la cuenta de la copia VIGENTE de la sucursal ACTUAL se enseña con su hora; la reapertura sigue.
             val actual = secureStorage.venueId
             val guardada = if (sinRed && copia != null && actual != null) copia.cuenta(actual, orderId) else null
-            if (l.detalleSolicitado != solicitud) return
+            if (l.detalleSolicitado != solicitud) return null
             if (guardada != null) {
                 // Una reapertura que falla no desmonta lo que ya se ve de esa cuenta (Codex r3 #3).
                 if (!reintento || l._selectedOrder.value?.id != orderId) l._selectedOrder.value = guardada.cuenta.comoDetalle()
                 l._detalleDeLaCopia.value = guardada
                 l._errorMessage.value = avisoDeLaCopia(guardada)
                 l._detalleSinRed.value = orderId
-                return
+                return null
             }
             l._detalleDeLaCopia.value = null
             // Como antes de D22 (ahí el fallo llegaba como `null`): volver a pedir el pedido que se ve y fallar enseña el
@@ -614,6 +616,7 @@ class OrdersRepository(
             l._selectedOrder.value = null
             l._errorMessage.value = if (sinRed) TEXTO_PEDIDO_SIN_RED else "No se pudo cargar la cuenta"
             l._detalleSinRed.value = orderId.takeIf { sinRed }
+            return null
         } finally {
             if (l.detalleSolicitado == solicitud) l._isLoadingDetail.value = false
         }

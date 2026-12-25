@@ -13,7 +13,7 @@ import kotlin.test.Test
 import kotlin.test.assertTrue
 import kotlinx.serialization.json.Json
 
-/** hz:4e5813dd:D2: en «Pedidos», lo que Uber o Rappi retiró del pedido salía como un producto normal. */
+/** hz:4e5813dd:D2: en «Pedidos», lo que Uber retiró del pedido salía como un producto normal. */
 @OptIn(ExperimentalTestApi::class)
 class RetiradoPorLaAppEnPedidosTest {
     private fun orden(retirado: String) = Json { ignoreUnknownKeys = true }.decodeFromString(

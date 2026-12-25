@@ -173,9 +173,9 @@ class OrdersViewModel @Inject constructor(
     private var libretaPropia: com.avoqado.pos.orders.data.OrdersRepository.LectorDeCuenta? = null
     fun usarLibretaPropia() { if (libretaPropia == null) libretaPropia = repository.lectorPropio() }
 
-    private suspend fun cargarDetalle(orderId: String, silencioso: Boolean = false, reintento: Boolean = false) {
+    private suspend fun cargarDetalle(orderId: String, silencioso: Boolean = false, reintento: Boolean = false): com.avoqado.pos.orders.data.model.OrderDetail? {
         val propia = libretaPropia
-        if (propia != null) propia.loadOrderDetail(orderId, silencioso, reintento) else repository.loadOrderDetail(orderId, silencioso, reintento)
+        return if (propia != null) propia.loadOrderDetail(orderId, silencioso, reintento) else repository.loadOrderDetail(orderId, silencioso, reintento)
     }
 
     val selectedOrder: StateFlow<com.avoqado.pos.orders.data.model.OrderDetail?> get() = libretaPropia?.selectedOrder ?: repository.selectedOrder
@@ -446,12 +446,13 @@ class OrdersViewModel @Inject constructor(
 
         viewModelScope.launch {
             _isReimprimiendoComanda.value = true
+            _mensajeDeReimpresion.value = null // el «Comanda reimpresa» de la vez anterior no se queda mientras se manda otra
             try {
                 // hz:4e5813dd:D2 (auditoría r1 #1): la app de reparto pudo retirar algo con este pedido ya abierto en la caja. Se relee antes de
-                // mandarlo a cocina, y la pantalla queda al día. Sin red, o si tarda más de 5 s, sale con lo que se ve.
+                // mandarlo a cocina, y la pantalla queda al día. Se imprime lo que CONTESTÓ el servidor, no lo que quedó en pantalla: la cajera pudo
+                // salir del pedido mientras tanto (r2 #1). Si no contesta (sin red, error o más de 5 s), sale con lo que se veía.
                 val alDia = if (order.source in fuentesDePlataforma) {
-                    withTimeoutOrNull(5_000L) { cargarDetalle(orderId, silencioso = true) }
-                    selectedOrder.value?.takeIf { it.id == orderId } ?: order
+                    withTimeoutOrNull(5_000L) { cargarDetalle(orderId, silencioso = true) } ?: order
                 } else {
                     order
                 }

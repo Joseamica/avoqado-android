@@ -19,6 +19,7 @@ import io.mockk.slot
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -104,6 +105,7 @@ class OrdersReimprimirComandaTest {
     fun setup() {
         every { secureStorage.venueId } returns "venue-1"
         every { repository.selectedOrder } returns MutableStateFlow(ordenDePrueba)
+        coEvery { repository.loadOrderDetail(any(), any(), any()) } returns null
         every { repository.orders } returns MutableStateFlow(emptyList())
         every { repository.avisoDeLaLista } returns kotlinx.coroutines.flow.MutableStateFlow<String?>(null) // D6: la lista que se pinta los combina
         every { repository.copiaVistaA } returns kotlinx.coroutines.flow.MutableStateFlow<Long?>(null)
@@ -137,7 +139,7 @@ class OrdersReimprimirComandaTest {
         assertEquals(listOf("item-1", "item-3"), dispatcherFalso.ultimasLineas.map { it.orderItemId })
     }
 
-    /** Auditoría r1 #1: el pedido ya estaba abierto en la caja cuando Uber retiró el producto. */
+    /** Auditoría r1 #1 y r2 #1: Uber retiró el producto con el pedido ya abierto, y la cajera sale de él antes de que conteste el servidor. */
     @Test
     fun `un pedido de app se relee antes de reimprimir y una venta del POS no espera a la red`() = runTest {
         val (cafe, muffin, te) = ordenDePrueba.items!!
@@ -147,10 +149,12 @@ class OrdersReimprimirComandaTest {
             val viewModel = createViewModel()
             viewModel.selectOrder("orden-1")
             advanceUntilIdle()
-            coEvery { repository.loadOrderDetail("orden-1", silencioso = true, reintento = false) } answers {
-                aLaVista.value = aLaVista.value!!.copy(items = listOf(cafe, muffin.copy(retirado = true), te))
+            coEvery { repository.loadOrderDetail("orden-1", silencioso = true, reintento = false) } coAnswers {
+                kotlinx.coroutines.delay(1_000)
+                ordenDePrueba.copy(source = fuente, items = listOf(cafe, muffin.copy(retirado = true), te))
             }
             viewModel.reimprimirComanda("orden-1")
+            aLaVista.value = null
             advanceUntilIdle()
             assertEquals(fuente, esperadas, dispatcherFalso.ultimasLineas.map { it.orderItemId })
         }
@@ -168,6 +172,13 @@ class OrdersReimprimirComandaTest {
         advanceUntilIdle()
         assertEquals(3, dispatcherFalso.ultimasLineas.size)
         assertEquals(false, viewModel.isReimprimiendoComanda.value)
+        // La segunda vez, mientras relee, no se ve el resultado de la primera.
+        assertEquals("Comanda reimpresa", viewModel.mensajeDeReimpresion.value)
+        viewModel.reimprimirComanda("orden-1")
+        runCurrent()
+        assertEquals(true, viewModel.isReimprimiendoComanda.value)
+        assertEquals(null, viewModel.mensajeDeReimpresion.value)
+        advanceUntilIdle()
     }
 
     // MARK: - «No lleva comanda» (10-nov-2026): sólo una venta del POS se filtra, por su `source`
