@@ -8,8 +8,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
@@ -128,8 +130,16 @@ fun Modifier.mandaAlSoltarEnter(alSoltar: () -> Unit): Modifier = onPreviewKeyEv
  * el foco se «picaba» con Enter —la pistola termina cada código con Enter— y entraba al carrito sin cobrarse (pendientes,
  * Codex r1 #1). Va en la raíz de la venta, hermana del cobro (en iOS el cobro es otra pantalla y no hace falta).
  */
-fun Modifier.sinTeclasDetrasDelCobro(cobroAbierto: () -> Boolean): Modifier =
-    onPreviewKeyEvent { cobroAbierto() && !pasaDetrasDelCobro(it) }
+@Composable
+fun Modifier.sinTeclasDetrasDelCobro(cobroAbierto: () -> Boolean): Modifier {
+    val regla by rememberUpdatedState(cobroAbierto)
+    val aviso = remember { { regla() } }
+    // Cada zona quita sólo SU aviso: la que pierde el foco (o se va) no borra el de la que lo acaba de ganar.
+    val quitarElMio = { if (MovimientoConTab.tapado === aviso) MovimientoConTab.tapado = null }
+    DisposableEffect(Unit) { onDispose(quitarElMio) }
+    return onFocusChanged { if (it.hasFocus) MovimientoConTab.tapado = aviso else quitarElMio() }
+        .onPreviewKeyEvent { (regla() && !pasaDetrasDelCobro(it)) || tabSigueEnLaTira(it) }
+}
 
 /**
  * Lista corta de lo que pasa: atajos (F1–F12, Esc: los atiende la ventana), las que mueven el foco hacia el cobro (Tab,

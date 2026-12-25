@@ -1,5 +1,6 @@
 package com.avoqado.pos.pos.presentation.checkout
 
+import com.avoqado.pos.designsystem.components.anilloDeFoco
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -102,7 +103,7 @@ fun CuentaDelAtajo(
         properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false),
     ) {
         ImmersiveWindow()
-        Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+        Surface(modifier = Modifier.fillMaxSize().anilloDeFoco(), color = MaterialTheme.colorScheme.surface) {
             // Codex v3-r2 #5: se cierra con lo que dice el cobro al terminar («Listo»), sin esperar a releer la cuenta.
             CompositionLocalProvider(LocalAlSalirDelCobroDeCuenta provides { id, cierre, sinRed ->
                 if (id == orderId && cierre == CierreDeCuenta.CANCELADA) onCerrar(null)

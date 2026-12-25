@@ -1,5 +1,6 @@
 package com.avoqado.pos.announcements.presentation
 
+import com.avoqado.pos.designsystem.components.anilloDeFoco
 import com.avoqado.pos.designsystem.components.BarreraDeAtajos
 import android.content.Intent
 import androidx.compose.foundation.background
@@ -70,7 +71,8 @@ fun AnnouncementDialog(
             modifier = Modifier
                 .width(anchoDeVentana(LocalConfiguration.current.screenWidthDp.toFloat()).dp)
                 .clip(RoundedCornerShape(20.dp))
-                .background(MaterialTheme.colorScheme.surface),
+                .background(MaterialTheme.colorScheme.surface)
+                .anilloDeFoco(),
             contentAlignment = Alignment.Center,
         ) {
             val actual = detalle

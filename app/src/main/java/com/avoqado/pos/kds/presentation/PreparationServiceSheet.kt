@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 import com.avoqado.pos.core.data.network.ServerErrorText
+import com.avoqado.pos.designsystem.components.panelEncima
 
 data class PreparationServiceState(val items: List<PreparationLine> = emptyList(), val total: Int = 0,
     val cursor: String? = null, val hasMore: Boolean = false, val loading: Boolean = false,
@@ -303,7 +304,7 @@ fun PreparationServiceScreen(orderId: String? = null, folio: String? = null, eti
     LaunchedEffect(orderId) { viewModel.open(orderId, folio) }
     DisposableEffect(Unit) { onDispose { viewModel.close() } }
     BackHandler(onBack = onDismiss)
-    Surface(Modifier.fillMaxSize().zIndex(10f)) {
+    Surface(Modifier.fillMaxSize().zIndex(10f).panelEncima()) {
         ImmersiveWindow()
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
             AvoqadoFullscreenHeader(

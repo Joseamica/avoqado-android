@@ -1,11 +1,13 @@
 package com.avoqado.pos.bloqueo
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.awt.ComposeWindow
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -14,6 +16,8 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.rememberWindowState
+import com.avoqado.pos.designsystem.components.MovimientoConTab
+import com.avoqado.pos.designsystem.components.anilloDeFoco
 import java.awt.Frame
 import java.awt.event.ComponentAdapter
 import java.awt.event.ComponentEvent
@@ -53,7 +57,7 @@ fun VentanaDelCandado(contenido: @Composable () -> Unit) {
         Dialog(
             onDismissRequest = {},
             properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false, usePlatformDefaultWidth = false),
-        ) { contenido() }
+        ) { Box(Modifier.anilloDeFoco()) { contenido() } }
         return
     }
     val inicial = remember(caja) { caja.bounds }
@@ -76,6 +80,7 @@ fun VentanaDelCandado(contenido: @Composable () -> Unit) {
         // Primero atiende el teclado del PIN; lo que no le toca no sale de la ventana (hz:4e87da3e:D12: antes se tragaba TODO aquí,
         // antes de llegar al PIN, y la cajera sin pantalla táctil sólo podía destapar con el mouse).
         onKeyEvent = { true },
+        onPreviewKeyEvent = { MovimientoConTab.alPresionar(it); false }, // es otra ventana: sus teclas no pasan por la de la caja
     ) {
         val candado = window
         DisposableEffect(caja, candado) {
@@ -87,12 +92,11 @@ fun VentanaDelCandado(contenido: @Composable () -> Unit) {
                 override fun componentResized(e: ComponentEvent?) = seguir()
             }
             val alMinimizar = WindowStateListener { visible = caja.extendedState and Frame.ICONIFIED == 0 }
-            // Al volver a la app (clic en la caja o en la barra de tareas), el foco va al candado.
+            // Al volver a la app (clic en la caja o en la barra de tareas), el foco va al candado. Aquí y en todo el archivo, `toFront()` sin
+            // `requestFocus()`: éste enfoca el MARCO de la ventana, que no oye teclas, y ni el PIN ni la caja escribían hasta dar un clic. Al pasar
+            // al frente, la ventana le devuelve el foco a lo que lo tenía, con lo escrito y su cursor (hz:f240839f:D2, medido en WINDOWS).
             val alEnfocar = object : WindowAdapter() {
-                override fun windowGainedFocus(e: WindowEvent?) {
-                    candado.toFront()
-                    candado.requestFocus()
-                }
+                override fun windowGainedFocus(e: WindowEvent?) = candado.toFront()
             }
             caja.addComponentListener(alMover)
             caja.addWindowStateListener(alMinimizar)
@@ -100,16 +104,15 @@ fun VentanaDelCandado(contenido: @Composable () -> Unit) {
             VentanaDelCandadoAbierta.actual = candado
             seguir()
             candado.toFront()
-            candado.requestFocus()
             onDispose {
                 if (VentanaDelCandadoAbierta.actual === candado) VentanaDelCandadoAbierta.actual = null
                 caja.removeComponentListener(alMover)
                 caja.removeWindowStateListener(alMinimizar)
                 caja.removeWindowFocusListener(alEnfocar)
-                caja.toFront()
-                caja.requestFocus()
+                // Sólo si el teclado era del candado: si la persona ya está en otro programa, la caja no se le pone encima.
+                if (candado.isFocused) caja.toFront()
             }
         }
-        contenido()
+        Box(Modifier.anilloDeFoco()) { contenido() }
     }
 }

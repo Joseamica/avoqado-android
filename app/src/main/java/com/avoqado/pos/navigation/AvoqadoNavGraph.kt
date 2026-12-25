@@ -51,6 +51,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.saveable.rememberSaveable
+import com.avoqado.pos.designsystem.components.anilloDeFoco
 import com.avoqado.pos.giftcards.presentation.AvisoDeSaldo
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -520,7 +521,7 @@ private fun MainScaffold(
             androidx.compose.ui.window.Dialog(onDismissRequest={resultadosDeTarjetas.removeAt(0)},
                 properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false)) {
                 com.avoqado.pos.designsystem.components.ImmersiveWindow()
-                com.avoqado.pos.giftcards.presentation.ResultadoDeVentaScreen(llave,orderId,onSalir={resultadosDeTarjetas.removeAt(0)})
+                Box(Modifier.fillMaxSize().anilloDeFoco()) { com.avoqado.pos.giftcards.presentation.ResultadoDeVentaScreen(llave,orderId,onSalir={resultadosDeTarjetas.removeAt(0)}) }
             }
         }
     }
