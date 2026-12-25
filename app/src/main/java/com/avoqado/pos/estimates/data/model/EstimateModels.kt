@@ -14,6 +14,10 @@ enum class EstimateStatus(val label: String) {
     REJECTED("Rechazado"),
     EXPIRED("Expirado"),
     CONVERTED("Convertido"),
+    CANCELLED("Cancelado"),
+
+    /** Uno que esta versión no conoce: decir «Borrador» lo hacía parecer vigente (hz:0ee8cafa:D6). */
+    OTRO("Otro estado"),
 }
 
 // MARK: - Models
@@ -37,15 +41,11 @@ data class Estimate(
     val items: List<EstimateItem>? = null,
 ) {
     val estimateStatus: EstimateStatus
-        get() = when (status) {
-            "DRAFT" -> EstimateStatus.DRAFT
-            "SENT" -> EstimateStatus.SENT
-            "ACCEPTED" -> EstimateStatus.ACCEPTED
-            "REJECTED" -> EstimateStatus.REJECTED
-            "EXPIRED" -> EstimateStatus.EXPIRED
-            "CONVERTED" -> EstimateStatus.CONVERTED
-            else -> EstimateStatus.DRAFT
-        }
+        get() = EstimateStatus.entries.find { it.name == status } ?: EstimateStatus.OTRO
+
+    /** El SERVIDOR guarda "" cuando no se escribió cliente. */
+    val nombreDelCliente: String?
+        get() = customerName?.ifBlank { null }
 
     val displayTotal: String
         get() = formatMoney(total)

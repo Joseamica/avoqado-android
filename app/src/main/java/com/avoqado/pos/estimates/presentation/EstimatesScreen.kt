@@ -580,7 +580,7 @@ private fun EstimateListRow(
                 horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
             ) {
                 Text(
-                    text = estimate.customerName ?: "Sin cliente",
+                    text = estimate.nombreDelCliente ?: "Sin cliente",
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -612,7 +612,8 @@ private fun EstimateListRow(
 @Composable
 private fun StatusBadge(status: EstimateStatus) {
     val (bgColor, textColor) = when (status) {
-        EstimateStatus.DRAFT -> MaterialTheme.colorScheme.surfaceContainerHigh to MaterialTheme.colorScheme.onSurfaceVariant
+        EstimateStatus.DRAFT, EstimateStatus.CANCELLED, EstimateStatus.OTRO ->
+            MaterialTheme.colorScheme.surfaceContainerHigh to MaterialTheme.colorScheme.onSurfaceVariant
         EstimateStatus.SENT -> Color(0xFF2196F3).copy(alpha = 0.12f) to Color(0xFF1565C0)
         EstimateStatus.ACCEPTED -> Color(0xFF4CAF50).copy(alpha = 0.12f) to Color(0xFF2E7D32)
         EstimateStatus.REJECTED -> Color(0xFFF44336).copy(alpha = 0.12f) to Color(0xFFC62828)
