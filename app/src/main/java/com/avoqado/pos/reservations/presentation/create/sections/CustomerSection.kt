@@ -61,9 +61,8 @@ import com.avoqado.pos.reservations.presentation.create.components.CustomerQuick
  *   B) Toggle "Continuar como invitado" + fill inline guest fields
  *   C) Tap "+ Crear cliente" to open [CustomerQuickCreateSheet]
  *
- * Picking an existing customer fires [onCustomerPicked] so the caller can close
- * the sheet automatically. Other actions (guest toggle, quick-create) keep the
- * sheet open.
+ * Picking an existing customer, or creating one, fires [onCustomerPicked] so the
+ * caller can close the sheet automatically. The guest toggle keeps it open.
  */
 @Composable
 fun CustomerSection(
@@ -274,6 +273,8 @@ fun CustomerSection(
         CustomerQuickCreateSheet(
             viewModel = viewModel,
             onDismiss = { showQuickCreate = false },
+            // hz:94a235df:D17: el recién creado ya quedó elegido; la lista se cierra igual que al tocar uno.
+            onCustomerCreated = { onCustomerPicked?.invoke() },
         )
     }
 }

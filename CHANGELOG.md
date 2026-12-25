@@ -35,6 +35,9 @@
   pantallas y las colas pedían lo suyo otra vez (medido: 70 peticiones en unos 7 segundos). Ahora, recién vuelta la conexión, un error del
   servidor no la da por caída hasta que pasan 10 segundos; ahí se comprueba y lo guardado se vuelve a mandar. Si nadie contesta, «Sin conexión»
   sale al momento, como antes. iOS: le toca lo mismo, va después.
+- **«Crear cliente» al hacer una cita ya cierra también la lista (ANDROID y WINDOWS, hz:94a235df:D17).** El cliente quedaba creado y elegido, pero la
+  lista «Cliente» seguía abierta y había que cerrarla con la ✕. Ahora se cierra sola, como al tocar un cliente. Si el alta falla, no se cierra nada.
+  iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Dejar de esperar una consulta ya no pone a la caja en «Sin conexión» (ANDROID y WINDOWS, hz:2ff61ccf:D6).** Al volver a teclear en «Buscar
   folio o nombre» de Por pagar, cambiar o quitar un premio mientras decía «Calculando el premio…» o salir de tarjetas de regalo a media consulta,
   la app cancelaba lo que ya no necesitaba y lo tomaba como que el servidor no contestaba: salía «Sin conexión» un momento y las pantallas pedían
