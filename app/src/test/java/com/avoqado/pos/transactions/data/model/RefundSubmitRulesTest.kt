@@ -415,7 +415,7 @@ class RefundSubmitRulesTest {
     fun `producto que no cabe en este cobro - un texto para todos los cobros, con el total a devolver`() {
         assertEquals(
             "Lo elegido suma $600.00 y de este cobro quedan $500.00. Quita productos o, si la cuenta se pagó con varios cobros, hazlo desde el que alcance. " +
-                "Si ninguno alcanza: primero el de tarjeta, en la terminal; lo que falte, por importe y sin propina en los demás, hasta sumar $600.00.",
+                "Si ninguno alcanza, reembolsa $600.00 en total y sin propina: primero los que digan «Abrir en la terminal», con ese botón; lo que falte, por importe en los demás.",
             avisoDeProductosSobreElTope(productos = 600.0, queda = 500.0),
         )
     }
