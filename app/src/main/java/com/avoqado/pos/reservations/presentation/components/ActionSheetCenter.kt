@@ -1,5 +1,6 @@
 package com.avoqado.pos.reservations.presentation.components
 
+import com.avoqado.pos.designsystem.components.anilloDeFoco
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -39,7 +40,8 @@ fun ActionSheetCenter(
         Surface(
             modifier = Modifier
                 .widthIn(min = 280.dp, max = 420.dp)
-                .padding(horizontal = 24.dp),
+                .padding(horizontal = 24.dp)
+                .anilloDeFoco(),
             shape = RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             tonalElevation = 8.dp,

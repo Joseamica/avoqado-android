@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.components.mandaAlSoltarEnter
+import com.avoqado.pos.designsystem.components.panelEncima
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 
 /** La PC no escanea con cámara: usa su propio escáner (abajo). */
@@ -78,7 +79,7 @@ fun BarcodeScannerView(
         softwareKeyboardController?.hide()
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+    Box(modifier = Modifier.fillMaxSize().panelEncima().background(Color.Black)) {
         // Donde Android pone la cámara: el aviso y la salida (mismo acomodo que el estado «sin permiso» del original).
         Column(
             modifier = Modifier.fillMaxSize().padding(horizontal = AvoqadoTheme.spacing.xl),

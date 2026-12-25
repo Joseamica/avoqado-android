@@ -1,5 +1,6 @@
 package com.avoqado.pos.payment.presentation
 
+import com.avoqado.pos.designsystem.components.anilloDeFoco
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -187,7 +188,7 @@ private fun SelectorDeProductos(estado: AgregarProductosViewModel.Estado, enLine
             PaymentOverlayState.setPaying(true)
             onDispose { PaymentOverlayState.setPaying(false) }
         }
-        BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).imePadding()) {
+        BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).imePadding().anilloDeFoco()) {
             val tableta = maxWidth >= 600.dp
             val altoDelPanel = maxHeight * 0.45f
             Column(Modifier.fillMaxSize()) {

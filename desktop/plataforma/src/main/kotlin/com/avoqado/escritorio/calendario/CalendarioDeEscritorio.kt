@@ -12,6 +12,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import java.util.Calendar
 import java.util.GregorianCalendar
 import java.util.TimeZone
@@ -63,12 +64,13 @@ object CalendarioDeEscritorio {
 /** Va en la raíz de la ventana, dentro del tema: el MISMO diálogo que usa la app en reservas («Aceptar» / «Cancelar»). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun CalendarioPendiente() {
+fun CalendarioPendiente(modifier: Modifier = Modifier) {
     val solicitud = CalendarioDeEscritorio.pendiente ?: return
     key(solicitud) {   // otra solicitud = estado nuevo con SU fecha inicial
         val estado = rememberDatePickerState(initialSelectedDateMillis = inicialSegura(solicitud.inicial))
         DatePickerDialog(
             onDismissRequest = { CalendarioDeEscritorio.cancelar() },
+            modifier = modifier,
             confirmButton = {
                 TextButton(
                     onClick = { estado.selectedDateMillis?.let { CalendarioDeEscritorio.elegir(fechaDeMilisUtc(it)) } },

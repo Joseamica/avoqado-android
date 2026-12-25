@@ -164,7 +164,8 @@ fun AvoqadoDialogCard(
     Surface(
         modifier = modifier
             .widthIn(min = 280.dp, max = 480.dp)
-            .padding(horizontal = AvoqadoTheme.spacing.xl),
+            .padding(horizontal = AvoqadoTheme.spacing.xl)
+            .anilloDeFoco(),
         shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.xl),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
     ) {

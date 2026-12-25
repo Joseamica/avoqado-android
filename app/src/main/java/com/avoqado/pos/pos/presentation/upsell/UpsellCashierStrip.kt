@@ -32,6 +32,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -81,13 +82,15 @@ fun UpsellCashierStrip(
     onConfirm: () -> Unit,
     onSkip: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Afuera: en WINDOWS la tira se quita mientras hay un panel, y minimizada tiene que volver minimizada. */
+    abierta: MutableState<Boolean> = remember { mutableStateOf(true) },
 ) {
     val deltaCents = cards.filter { it.ruleId in selected }.sumOf { it.displayPriceCents }
 
     // 🔴 MINIMIZABLE. Aunque la hoja sea alta, el cajero necesita poder quitarla de
     // enmedio SIN perder la sugerencia: colapsa a una sola línea y se vuelve a abrir
     // de un toque. Cerrar ("No, gracias") es otra cosa y sigue siendo explícito.
-    var expanded by remember { mutableStateOf(true) }
+    var expanded by abierta
 
     // Una columna en teléfono —como la referencia de Uber Eats en portrait— y dos en
     // tablet, donde la hoja mide lo suficiente para que una sola columna deje media

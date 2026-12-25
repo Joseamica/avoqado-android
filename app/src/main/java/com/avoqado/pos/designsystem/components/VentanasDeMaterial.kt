@@ -25,6 +25,7 @@ fun AvoqadoAlertDialog(
     text: @Composable (() -> Unit)? = null,
 ) = AlertDialog(
     onDismissRequest = onDismissRequest,
+    modifier = Modifier.anilloDeFoco(),
     // Dentro del botón, que siempre existe: el filtro se engancha a la ventana en la que se pinta.
     confirmButton = { SinDisparosDeLaPistola(); confirmButton() },
     dismissButton = dismissButton,
@@ -41,6 +42,7 @@ fun AvoqadoDatePickerDialog(
     content: @Composable ColumnScope.() -> Unit,
 ) = DatePickerDialog(
     onDismissRequest = onDismissRequest,
+    modifier = Modifier.anilloDeFoco(),
     confirmButton = { SinDisparosDeLaPistola(); confirmButton() },
     dismissButton = dismissButton,
     content = content,
@@ -53,7 +55,7 @@ fun AvoqadoDropdownMenu(
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
-) = DropdownMenu(expanded, onDismissRequest, modifier.sinTeclasDeClic(!LocalEsEscritorio.current), content = content)
+) = DropdownMenu(expanded, onDismissRequest, modifier.anilloDeFoco().sinTeclasDeClic(!LocalEsEscritorio.current), content = content)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -61,4 +63,4 @@ fun ExposedDropdownMenuBoxScope.AvoqadoExposedDropdownMenu(
     expanded: Boolean,
     onDismissRequest: () -> Unit,
     content: @Composable ColumnScope.() -> Unit,
-) = ExposedDropdownMenu(expanded, onDismissRequest, Modifier.sinTeclasDeClic(!LocalEsEscritorio.current), content = content)
+) = ExposedDropdownMenu(expanded, onDismissRequest, Modifier.anilloDeFoco().sinTeclasDeClic(!LocalEsEscritorio.current), content = content)
