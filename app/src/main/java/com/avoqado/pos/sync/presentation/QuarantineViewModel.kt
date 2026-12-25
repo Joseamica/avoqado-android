@@ -671,7 +671,7 @@ class QuarantineViewModel @Inject constructor(
         // El texto del servidor (renglón de arriba) ya dice quién llegó, a qué hora y qué pasó; aquí sólo a dónde ir.
         com.avoqado.pos.kiosk.data.KioskTap.ACTION -> "Revisa la reserva en Reservaciones."
         // Asistencia verificada: si la alumna sí llegó, se marca a mano (cuenta «a mano por» quien la marque).
-        com.avoqado.pos.kiosk.data.KioskPhone.ACTION -> "Si la clienta sí llegó, márcala a mano en Reservaciones."
+        com.avoqado.pos.kiosk.data.KioskPhone.ACTION -> "Si el cliente sí llegó, márcalo a mano en Reservaciones."
         else -> "La operación nunca llegó al servidor. Revisa la reserva y vuelve a hacerla si sigue aplicando."
     }
 
