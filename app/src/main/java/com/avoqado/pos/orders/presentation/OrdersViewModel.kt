@@ -446,7 +446,8 @@ class OrdersViewModel @Inject constructor(
 
         viewModelScope.launch {
             _isReimprimiendoComanda.value = true
-            _mensajeDeReimpresion.value = null // el «Comanda reimpresa» de la vez anterior no se queda mientras se manda otra
+            // El «Comanda reimpresa» de la vez anterior no se queda mientras se manda otra; el «No salió» de OTRA cuenta sí (r3 #1).
+            _mensajeDeReimpresion.update { it?.takeIf { aviso -> aviso.orderId != orderId } }
             try {
                 // hz:4e5813dd:D2 (auditoría r1 #1): la app de reparto pudo retirar algo con este pedido ya abierto en la caja. Se relee antes de
                 // mandarlo a cocina, y la pantalla queda al día. Se imprime lo que CONTESTÓ el servidor, no lo que quedó en pantalla: la cajera pudo
