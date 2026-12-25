@@ -1,0 +1,292 @@
+package com.avoqado.pos.reservations.presentation.detail
+
+import android.app.Application
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.util.VenueDateTimeFormatter
+import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import com.avoqado.pos.reservations.data.model.CuentaSinAnticipo
+import com.avoqado.pos.reservations.data.model.CuentaSinCobrar
+import com.avoqado.pos.reservations.data.model.DepositStatus
+import com.avoqado.pos.reservations.data.model.PreguntaDelAnticipo
+import com.avoqado.pos.reservations.data.model.Reservation
+import com.avoqado.pos.reservations.data.model.ReservationChannel
+import com.avoqado.pos.reservations.data.model.ReservationStatus
+import com.avoqado.pos.reservations.data.model.ReservationStatus.CHECKED_IN
+import com.avoqado.pos.reservations.data.model.ReservationStatus.COMPLETED
+import com.avoqado.pos.reservations.data.model.ReservationStatus.CONFIRMED
+import com.avoqado.pos.reservations.data.model.ReservationStatus.NO_SHOW
+import com.avoqado.pos.reservations.data.model.ReservationStatus.PENDING
+import com.avoqado.pos.reservations.domain.ReservationAction
+import com.avoqado.pos.reservations.domain.ReservationsCapability
+import com.avoqado.pos.reservations.presentation.detail.RespuestaDelAnticipo.NO_VINO
+import com.avoqado.pos.reservations.presentation.detail.RespuestaDelAnticipo.SOLO_LO_QUE_FALTABA
+import com.avoqado.pos.reservations.presentation.detail.RespuestaDelAnticipo.TODAVIA_NO
+import com.avoqado.pos.reservations.presentation.detail.RespuestaDelAnticipo.TODO
+import com.avoqado.pos.reservations.presentation.undo.UndoNoShowFlow
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/** hz:0e9fdf20:D1 · «¿Qué pasó en la caja?» en la ficha: qué se puede contestar, qué se confirma y qué se apaga mientras va en camino. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class, qualifiers = "w800dp-h1600dp")
+class PreguntaDelAnticipoPanelTest {
+    @get:Rule val rule = createComposeRule()
+
+    private val todo = ReservationsCapability(true, true, true, true)
+    private val cita = Reservation(
+        id = "r1", venueId = "v", confirmationCode = "RES-ANA", cancelSecret = "s",
+        status = CONFIRMED, channel = ReservationChannel.DASHBOARD,
+        startsAt = "2026-04-29T16:00:00.000Z", endsAt = "2026-04-29T17:00:00.000Z",
+        duration = 60, guestName = "Ana López", createdAt = "...", updatedAt = "...",
+        depositAmount = "300", depositStatus = DepositStatus.PAID, depositRequestedAt = "2026-04-28T09:00:00.000Z",
+        depositQuestion = PreguntaDelAnticipo("300"),
+    )
+    private fun Reservation.conCuentaSinAnticipo() = copy(depositQuestion = PreguntaDelAnticipo("300", null, CuentaSinAnticipo("o1", "RES-77")))
+
+    private val estado = MutableStateFlow(ReservationDetailUiState(isLoading = false, reservation = cita, capability = todo))
+    private val enLinea = MutableStateFlow(true)
+    private val undoUi = MutableStateFlow(UndoNoShowFlow.Ui())
+    private val siLlego = mockk<UndoNoShowFlow>(relaxed = true) { every { ui } returns undoUi }
+    private val reloj = mockk<SecureStorage>(relaxed = true) { every { venueTimezone } returns "America/Mexico_City" }
+    private val vm = mockk<ReservationDetailViewModel>(relaxed = true) {
+        every { state } returns estado
+        every { isOnline } returns enLinea
+        every { undo } returns siLlego
+        every { consumeJustCompleted() } answers { estado.update { it.copy(justCompletedAction = null) } }
+    }
+
+    private fun pintar(r: Reservation = cita, c: ReservationsCapability = todo) {
+        estado.update { it.copy(reservation = r, capability = c) }
+        rule.setContent {
+            AvoqadoTheme {
+                ReservationDetailScreen(onClose = {}, onReschedule = {}, onCancel = {}, formatter = VenueDateTimeFormatter(reloj), viewModel = vm)
+            }
+        }
+    }
+
+    private fun ficha(r: Reservation) {
+        estado.update { it.copy(reservation = r) }
+        rule.waitForIdle()
+    }
+
+    private val titulo = "Anticipo sin usar: \$300 · ¿Qué pasó en la caja?"
+    private fun boton(texto: String): SemanticsNodeInteraction = rule.onNode(hasText(texto) and hasClickAction())
+    private fun enLaVentana(texto: String) = rule.onNode(hasText(texto) and hasClickAction() and hasAnyAncestor(isDialog()))
+
+    // MARK: - Qué se puede contestar
+
+    @Test fun `las respuestas dependen de como va la cita y de lo que puede cada quien`() {
+        fun posibles(s: ReservationStatus, c: ReservationsCapability = todo, r: Reservation = cita) = respuestasPosibles(r.copy(status = s), c)
+
+        assertEquals(listOf(TODAVIA_NO, SOLO_LO_QUE_FALTABA, TODO, NO_VINO), posibles(PENDING))
+        assertEquals(listOf(TODAVIA_NO, SOLO_LO_QUE_FALTABA, TODO, NO_VINO), posibles(CONFIRMED))
+        assertEquals(listOf(TODAVIA_NO, SOLO_LO_QUE_FALTABA, TODO), posibles(CHECKED_IN))
+        assertEquals(listOf(SOLO_LO_QUE_FALTABA, TODO), posibles(COMPLETED))
+        assertEquals(listOf(SOLO_LO_QUE_FALTABA, TODO), posibles(NO_SHOW))
+        assertEquals(listOf(SOLO_LO_QUE_FALTABA, TODO), posibles(CHECKED_IN, r = cita.conCuentaSinAnticipo()))
+
+        assertEquals(listOf(TODAVIA_NO, SOLO_LO_QUE_FALTABA, NO_VINO), posibles(CONFIRMED, todo.copy(canCancel = false)))
+        assertEquals(emptyList<RespuestaDelAnticipo>(), posibles(CONFIRMED, todo.copy(canUpdate = false)))
+        assertEquals("el SERVIDOR no pregunta", emptyList<RespuestaDelAnticipo>(), posibles(CONFIRMED, r = cita.copy(depositQuestion = null)))
+    }
+
+    @Test fun `las cuatro con su renglon, y las dos primeras se mandan al tocarlas`() {
+        pintar()
+        rule.onNodeWithText(titulo).assertExists()
+        rule.onNodeWithText("Se marca su llegada y su cuenta sale con el anticipo descontado").assertExists()
+        rule.onNodeWithText("Se marca su llegada. No se cobra ni se devuelve nada").assertExists()
+        rule.onNodeWithText("Se le regresan \$300 a su tarjeta").assertExists()
+        rule.onNodeWithText("Se marca «No se presentó»").assertExists()
+
+        boton("Todavía no le cobramos").performScrollTo().performClick()
+        verify(exactly = 1) { vm.contestarAnticipo(TODAVIA_NO) }
+        boton("Le cobramos sólo lo que faltaba").performScrollTo().performClick()
+        verify(exactly = 1) { vm.contestarAnticipo(SOLO_LO_QUE_FALTABA) }
+        verify(exactly = 0) { vm.runAction(any(), any()) }
+    }
+
+    @Test fun `P1 devolver y No vino preguntan antes, y nada sale hasta confirmar`() {
+        pintar()
+        boton("Le cobramos todo").performScrollTo().performClick()
+        rule.onNodeWithText("Se le regresan \$300 a su tarjeta. Sólo si ya pagó completo.").assertExists()
+        verify(exactly = 0) { vm.contestarAnticipo(any()) }
+        enLaVentana("Le cobramos todo").performClick()
+        verify(exactly = 1) { vm.contestarAnticipo(TODO) }
+        rule.onNode(isDialog()).assertDoesNotExist()
+
+        boton("No vino").performScrollTo().performClick()
+        rule.onNodeWithText("¿Confirmas que el cliente no se presentó?").assertExists()
+        verify(exactly = 0) { vm.contestarAnticipo(NO_VINO) }
+        enLaVentana("No vino").performClick()
+        verify(exactly = 1) { vm.contestarAnticipo(NO_VINO) }
+    }
+
+    /** Desde «No se presentó» las dos corrigen la llegada, y esa llegada ya no se deshace. */
+    @Test fun `desde No se presento las dos preguntan y dicen que ya no se deshace`() {
+        pintar(cita.copy(status = NO_SHOW))
+        boton("Le cobramos sólo lo que faltaba").performScrollTo().performClick()
+        rule.onNodeWithText("Se marca su llegada. No se cobra ni se devuelve nada. Su llegada ya no se podrá deshacer.").assertExists()
+        verify(exactly = 0) { vm.contestarAnticipo(any()) }
+        enLaVentana("Le cobramos sólo lo que faltaba").performClick()
+        verify(exactly = 1) { vm.contestarAnticipo(SOLO_LO_QUE_FALTABA) }
+
+        boton("Le cobramos todo").performScrollTo().performClick()
+        rule.onNodeWithText("Se le regresan \$300 a su tarjeta. Sólo si ya pagó completo. Su llegada ya no se podrá deshacer.").assertExists()
+    }
+
+    @Test fun `su cuenta salio sin descontarlo - lo dice, y Deshacer llegada solo si esa persona tiene ese boton`() {
+        val seAbrio = "Su cuenta RES-77 se abrió sin descontar el anticipo."
+        val conQue = "$seAbrio Si todavía no le cobras, toca «Deshacer llegada» y vuelve a marcarla"
+        pintar(cita.conCuentaSinAnticipo().copy(status = CHECKED_IN))
+        rule.onNodeWithText(conQue).assertExists()
+        rule.onNodeWithText("Todavía no le cobramos").assertDoesNotExist()
+
+        ficha(cita.conCuentaSinAnticipo().copy(status = COMPLETED))
+        rule.onNodeWithText(seAbrio).assertExists()
+        ficha(cita.conCuentaSinAnticipo().copy(status = CHECKED_IN, checkInMethod = "PASS"))
+        rule.onNodeWithText(seAbrio).assertExists()
+    }
+
+    @Test fun `sin permiso de editar no hay botones y manda con un gerente`() {
+        pintar(cita.conCuentaSinAnticipo().copy(status = CHECKED_IN), todo.copy(canUpdate = false))
+        rule.onNodeWithText(titulo).assertExists()
+        rule.onNodeWithText("Pide a un gerente que conteste").assertExists()
+        rule.onNodeWithText("Su cuenta RES-77 se abrió sin descontar el anticipo.").assertExists()
+        for (r in RespuestaDelAnticipo.entries) rule.onNodeWithText(r.texto).assertDoesNotExist()
+    }
+
+    @Test fun `sin el monto o con uno que no se lee la pregunta sale igual, sin inventar una cantidad`() {
+        pintar(cita.copy(depositQuestion = PreguntaDelAnticipo(null)))
+        rule.onNodeWithText("Anticipo sin usar · ¿Qué pasó en la caja?").assertExists()
+        rule.onNodeWithText("Se le regresa a su tarjeta").assertExists()
+        ficha(cita.copy(depositQuestion = PreguntaDelAnticipo("N/A")))
+        rule.onNodeWithText("Anticipo sin usar · ¿Qué pasó en la caja?").assertExists()
+        ficha(cita.copy(depositQuestion = PreguntaDelAnticipo("300.5")))
+        rule.onNodeWithText("Anticipo sin usar: \$300.50 · ¿Qué pasó en la caja?").assertExists()
+    }
+
+    @Test fun `con un SERVIDOR anterior la ficha se ve como hoy`() {
+        pintar(cita.copy(depositQuestion = null, depositRequestedAt = null))
+        rule.onNodeWithText("¿Qué pasó en la caja?", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("Pide a un gerente que conteste").assertDoesNotExist()
+        for (r in RespuestaDelAnticipo.entries) rule.onNodeWithText(r.texto).assertDoesNotExist()
+    }
+
+    // MARK: - Mientras va en camino
+
+    /** El hueco que se encontró en el panel: con una respuesta en vuelo, «Marcar llegada» abría una cuenta de más. */
+    @Test fun `P1 con una respuesta en camino se apagan las demas y los botones que cambian la cita`() {
+        pintar()
+        for (cual in listOf(TODAVIA_NO, SOLO_LO_QUE_FALTABA, TODO, NO_VINO)) {
+            estado.update { it.copy(pendingAction = cual.accion, respuestaElegida = cual) }
+            rule.waitForIdle()
+            rule.onAllNodesWithText("Guardando…").assertCountEquals(1) // la tocada, y nadie más dice que guarda
+            for (otra in RespuestaDelAnticipo.entries - cual) boton(otra.texto).assertIsNotEnabled()
+            boton("Guardando…").assertIsNotEnabled()
+            for (deLaBarra in listOf("Marcar llegada", "No se presentó", "Reagendar", "Editar", "Cancelar")) boton(deLaBarra).assertIsNotEnabled()
+        }
+    }
+
+    @Test fun `P1 con una respuesta en camino tampoco se deshace la llegada, ni se cobra, ni se corrige el No se presento`() {
+        val debe = CuentaSinCobrar("o1", "RES-77", 50000)
+        pintar(cita.copy(status = CHECKED_IN, unpaidOrder = debe))
+        boton("↩︎ Deshacer llegada").assertIsEnabled()
+        estado.update { it.copy(pendingAction = TODO.accion, respuestaElegida = TODO) }
+        rule.waitForIdle()
+        boton("↩︎ Deshacer llegada").assertIsNotEnabled()
+        boton("Cobrar \$500.00").assertIsNotEnabled()
+        boton("Completar").assertIsNotEnabled()
+
+        ficha(cita.copy(status = NO_SHOW))
+        boton("↩︎ Sí llegó").assertIsNotEnabled()
+    }
+
+    @Test fun `al reves tambien - con la barra o Si llego en camino no se contesta`() {
+        pintar()
+        estado.update { it.copy(pendingAction = ReservationAction.CHECK_IN) }
+        rule.waitForIdle()
+        for (r in RespuestaDelAnticipo.entries) boton(r.texto).assertIsNotEnabled()
+
+        estado.update { it.copy(pendingAction = null, reservation = cita.copy(status = NO_SHOW)) }
+        rule.mainClock.advanceTimeBy(1_100)
+        boton(TODO.texto).assertIsEnabled()
+        undoUi.update { it.copy(busyId = "r1") }
+        rule.waitForIdle()
+        boton(TODO.texto).assertIsNotEnabled()
+    }
+
+    /** Al irse «Todavía no…» las demás suben: un toque impaciente no debe caer en otra respuesta. */
+    @Test fun `P1 si cambian las respuestas se quedan un segundo en gris`() {
+        pintar(cita.copy(status = CHECKED_IN))
+        boton(SOLO_LO_QUE_FALTABA.texto).assertIsEnabled()
+        rule.mainClock.autoAdvance = false
+        estado.update { it.copy(reservation = cita.conCuentaSinAnticipo().copy(status = CHECKED_IN)) }
+        rule.mainClock.advanceTimeBy(200)
+        boton(SOLO_LO_QUE_FALTABA.texto).assertIsNotEnabled()
+        rule.mainClock.advanceTimeBy(1_200)
+        boton(SOLO_LO_QUE_FALTABA.texto).assertIsEnabled()
+    }
+
+    @Test fun `sin red salen apagadas y dicen por que`() {
+        enLinea.value = false
+        pintar()
+        for (r in RespuestaDelAnticipo.entries) boton(r.texto).assertIsNotEnabled()
+        rule.onNodeWithText("Sin conexión: para contestar qué pasó con el anticipo necesitas internet. Inténtalo cuando regrese.").assertExists()
+    }
+
+    @Test fun `P1 otro aparato contesta con la pregunta abierta - el panel y su ventana se cierran solos`() {
+        pintar()
+        boton("No vino").performScrollTo().performClick()
+        rule.onNode(isDialog()).assertExists()
+        // Otro aparato marcó la llegada: «No vino» ya no aplica, aunque siga la pregunta.
+        ficha(cita.copy(status = CHECKED_IN))
+        rule.onNode(isDialog()).assertDoesNotExist()
+        rule.onNodeWithText(titulo).assertExists()
+
+        rule.mainClock.advanceTimeBy(1_100)
+        boton("Le cobramos todo").performScrollTo().performClick()
+        rule.onNode(isDialog()).assertExists()
+        // Otro aparato ya contestó.
+        ficha(cita.copy(status = CHECKED_IN, depositQuestion = null, depositSettledAt = "2026-04-29T18:00:00.000Z"))
+        rule.onNode(isDialog()).assertDoesNotExist()
+        rule.onNodeWithText(titulo).assertDoesNotExist()
+        verify(exactly = 0) { vm.contestarAnticipo(any()) }
+    }
+
+    // MARK: - Al terminar
+
+    @Test fun `al terminar dice en que quedo el dinero, nunca un listo a secas`() {
+        val contestada = cita.copy(status = CHECKED_IN, depositQuestion = null, depositSettledAt = "2026-04-29T18:00:00.000Z")
+        fun termina(cual: RespuestaDelAnticipo, r: Reservation, dice: String) {
+            estado.update { it.copy(reservation = r, justCompletedAction = cual.accion) }
+            rule.waitForIdle()
+            rule.onAllNodesWithText(dice).assertCountEquals(2) // el aviso y el renglón «Estado» de la ficha
+        }
+        pintar()
+        termina(SOLO_LO_QUE_FALTABA, contestada, "Ya se descontó en la caja")
+        termina(TODO, contestada.copy(refundStatus = "PENDING"), "Devolución en proceso")
+        termina(TODO, contestada.copy(refundStatus = "SUCCEEDED"), "Devuelto")
+    }
+}

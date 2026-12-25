@@ -20,6 +20,7 @@ import com.avoqado.pos.reservations.data.model.UndoNoShowResult
 import com.avoqado.pos.reservations.data.model.UpdateReservationRequest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -184,7 +185,9 @@ class ReservationApi @Inject constructor(
     // aplica una sola vez y repite la primera respuesta. Sin llave (null) va como siempre.
 
     suspend fun confirm(id: String, llave: String? = null) = stateTransition(id, "confirm", llave)
-    suspend fun checkIn(id: String, llave: String? = null) = stateTransition(id, "check-in", llave)
+    /** [contestaElAnticipo]: sale de «¿Qué pasó en la caja?». La barra de botones manda el cuerpo vacío de siempre. */
+    suspend fun checkIn(id: String, llave: String? = null, contestaElAnticipo: Boolean = false) =
+        stateTransition(id, "check-in", llave, contestaElAnticipo)
     /**
      * «Deshacer llegada»: la reserva como quedó, con `outcome` como en la llegada y el folio de la cuenta cancelada con ella.
      * Sin llave a propósito: con ella el SERVIDOR repetiría «deshecha» aunque la clienta ya hubiera vuelto a llegar; la hora de la
@@ -203,7 +206,20 @@ class ReservationApi @Inject constructor(
     }
 
     suspend fun complete(id: String, llave: String? = null) = stateTransition(id, "complete", llave)
-    suspend fun noShow(id: String, llave: String? = null) = stateTransition(id, "no-show", llave)
+    suspend fun noShow(id: String, llave: String? = null, contestaElAnticipo: Boolean = false) =
+        stateTransition(id, "no-show", llave, contestaElAnticipo)
+
+    /** «Le cobramos sólo lo que faltaba»: la caja ya lo tomó en cuenta. */
+    suspend fun depositSettled(id: String, llave: String? = null): Result<Reservation> =
+        transicion(id, "deposit-request/settled", llave).mapCatching { json.decodeFromString(ReservaAdentro.serializer(), it).reservation }
+
+    /** «Le cobramos todo»: se devuelve. Un 200 no dice que el banco aceptó: eso lo dice `refundStatus`. */
+    suspend fun depositRefund(id: String, llave: String? = null): Result<Reservation> =
+        transicion(id, "deposit-request/refund", llave, contestaElAnticipo = true)
+            .mapCatching { json.decodeFromString(ReservaAdentro.serializer(), it).reservation }
+
+    @Serializable
+    private data class ReservaAdentro(val reservation: Reservation)
 
     suspend fun reschedule(id: String, body: RescheduleRequest, llave: String? = null): Result<Reservation> = escribir(llave) {
         val payload = json.encodeToString(RescheduleRequest.serializer(), body).toRequestBody(jsonMedia)
@@ -260,9 +276,13 @@ class ReservationApi @Inject constructor(
             .post(json.encodeToString(JsonObject.serializer(), payload).toRequestBody(jsonMedia)).build()
     }.mapCatching { json.parseToJsonElement(it).jsonObject["resolvedAt"]?.jsonPrimitive?.contentOrNull }
 
-    private suspend fun stateTransition(id: String, action: String, llave: String?): Result<Reservation> = escribir(llave) {
-        Request.Builder().url("${base() ?: error("No venue")}/$id/$action").post(ByteArray(0).toRequestBody(jsonMedia))
-    }.mapCatching { json.decodeFromString(Reservation.serializer(), it) }
+    private suspend fun stateTransition(id: String, action: String, llave: String?, contestaElAnticipo: Boolean = false): Result<Reservation> =
+        transicion(id, action, llave, contestaElAnticipo).mapCatching { json.decodeFromString(Reservation.serializer(), it) }
+
+    private suspend fun transicion(id: String, action: String, llave: String?, contestaElAnticipo: Boolean = false): Result<String> = escribir(llave) {
+        val cuerpo = if (contestaElAnticipo) """{"answersDepositQuestion":true}""" else ""
+        Request.Builder().url("${base() ?: error("No venue")}/$id/$action").post(cuerpo.toByteArray().toRequestBody(jsonMedia))
+    }
 
     /**
      * @param background la petición corre SOLA (carga inicial de una pantalla, el

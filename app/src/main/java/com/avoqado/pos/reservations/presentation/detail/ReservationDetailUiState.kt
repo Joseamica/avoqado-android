@@ -13,6 +13,8 @@ data class ReservationDetailUiState(
     val reservation: Reservation? = null,
     val capability: ReservationsCapability = ReservationsCapability(false, false, false, false),
     val pendingAction: ReservationAction? = null,
+    /** Con [pendingAction]: la respuesta de «¿Qué pasó en la caja?» que la mandó; null si salió de la barra. Se lee en [contestando]. */
+    val respuestaElegida: RespuestaDelAnticipo? = null,
     val error: String? = null,
     /**
      * na15bdb8 y D6 · A: el `error` es un aviso de la red o de que ya estaba así (estado normal, no falla): se pinta neutro,
@@ -32,6 +34,11 @@ data class ReservationDetailUiState(
     /** «Marcar resuelto» que no salió: sin red en ámbar, un rechazo con su texto humanizado (nunca crudo). */
     val resolveNotice: com.avoqado.pos.reservations.presentation.undo.UndoNoShowFlow.Notice? = null,
 ) {
+
+    /** hz:0e9fdf20:D1: la respuesta que va en camino. */
+    val contestando: RespuestaDelAnticipo? get() = respuestaElegida.takeIf { pendingAction != null }
+
+    val respuestasDelAnticipo: List<RespuestaDelAnticipo> get() = reservation?.let { respuestasPosibles(it, capability) }.orEmpty()
 
     /** D4: «Sí llegó» sólo sobre un «No se presentó» y con permiso de editar reservaciones. */
     val canUndoNoShow: Boolean get() = reservation?.status == ReservationStatus.NO_SHOW && capability.canUpdate

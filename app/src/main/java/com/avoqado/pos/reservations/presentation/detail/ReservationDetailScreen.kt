@@ -99,7 +99,7 @@ fun ReservationDetailScreen(
     LaunchedEffect(state.justCompletedAction) {
         // Sin acción no se toca: al consumirla, este efecto corre otra vez y borraba la palomita recién puesta.
         val hecho = state.justCompletedAction ?: return@LaunchedEffect
-        successLabel = successCopy(hecho) to
+        successLabel = successCopy(hecho, state.reservation) to
             (state.cuentaCancelada?.let(::cuentaCancelada) ?: state.cuentaSinCobrar.takeIf { hecho == ReservationAction.COMPLETE }?.let(::faltaCobrar))
         viewModel.consumeJustCompleted()
     }
@@ -182,6 +182,7 @@ fun ReservationDetailScreen(
                                 }
                             }
                         }
+                        PreguntaDelAnticipoPanel(state, isOnline, ocupada = undoUi.busyId != null, onContestar = viewModel::contestarAnticipo)
                         if (state.openPendingTexts.isNotEmpty()) {
                             PendingPanel(UndoNoShowTexts.BANNER_TITLE, state.openPendingTexts) {
                                 if (state.capability.canUpdate) {
@@ -198,7 +199,7 @@ fun ReservationDetailScreen(
                             }
                         }
                         if (state.canUndoNoShow) {
-                            SiLlegoButton(online = isOnline, busy = undoUi.busyId != null, onClick = viewModel::undoNoShow)
+                            SiLlegoButton(online = isOnline, busy = undoUi.busyId != null, onClick = viewModel::undoNoShow, enabled = state.pendingAction == null)
                         }
                         if (state.canUndoCheckIn) {
                             SiLlegoButton(
@@ -276,7 +277,7 @@ fun ReservationDetailScreen(
     UndoNoShowOverlays(viewModel.undo)
 }
 
-private fun successCopy(action: ReservationAction): String = when (action) {
+private fun successCopy(action: ReservationAction, r: Reservation?): String = when (action) {
     ReservationAction.CONFIRM -> "¡Reserva confirmada!"
     ReservationAction.CHECK_IN -> "Llegada registrada"
     ReservationAction.UNDO_CHECK_IN -> "Llegada deshecha"
@@ -286,9 +287,11 @@ private fun successCopy(action: ReservationAction): String = when (action) {
     ReservationAction.RESCHEDULE -> "¡Reserva reagendada!"
     ReservationAction.CREATE -> "¡Reserva creada!"
     ReservationAction.UPDATE -> "¡Reserva actualizada!"
+    ReservationAction.DEPOSIT_SETTLED -> "Ya se descontó en la caja"
+    ReservationAction.DEPOSIT_REFUND -> if (r?.refundStatus == "SUCCEEDED") "Devuelto" else "Devolución en proceso"
 }
 
-private const val DESHACER_LLEGADA = "Deshacer llegada"
+internal const val DESHACER_LLEGADA = "Deshacer llegada"
 
 /** hz:0e9fdf20:D1: lo mismo que dice el panel. */
 internal const val DEVOLUCION_RECHAZADA = "El banco rechazó la devolución. Avoqado ya lo está revisando: no le digas que ya la tiene"
@@ -306,6 +309,19 @@ private fun cuentaCancelada(folio: String) = "Se canceló su cuenta $folio."
 internal fun faltaCobrar(cuenta: CuentaSinCobrar) = "Falta cobrar ${formatMoneyFromCents(cuenta.amountDueCents)} de su cuenta ${cuenta.orderNumber}."
 
 /**
+ * Los botones cambian de lugar si cambia la cita y también al quitarse «Guardando…», que mide distinto (aunque haya fallado): un segundo en
+ * gris, para que un segundo toque no caiga en otro.
+ */
+@Composable
+internal fun <T> yaSeAsentaron(visibles: List<T>, guardando: Boolean): Boolean {
+    var asentados by remember { mutableStateOf<List<T>?>(visibles) }
+    LaunchedEffect(visibles, guardando) {
+        asentados = if (guardando) null else { delay(1_000); visibles }
+    }
+    return !guardando && visibles == asentados
+}
+
+/**
  * Sólo lo que aplica a como va la cita, y cada botón del ancho de su texto: los que no caben bajan de renglón. Los siete en una sola fila
  * salían en blanco en un teléfono o una terminal (hz:b7281909:D1).
  */
@@ -321,6 +337,7 @@ private fun ActionBar(
     onEdit: () -> Unit,
     onCancel: () -> Unit,
 ) {
+    val enCamino = state.pendingAction.takeIf { state.contestando == null } // lo que se contesta del anticipo lo dice su propio botón
     val acciones = listOf(
         Triple(ReservationAction.CONFIRM, "Confirmar", onConfirm),
         Triple(ReservationAction.CHECK_IN, "Marcar llegada", onCheckIn),
@@ -329,15 +346,8 @@ private fun ActionBar(
         Triple(ReservationAction.RESCHEDULE, "Reagendar", onReschedule),
         Triple(ReservationAction.UPDATE, "Editar", onEdit),
         Triple(ReservationAction.CANCEL, "Cancelar", onCancel),
-    ).filter { (accion) -> state.isAllowed(accion) || accion == state.pendingAction } // el tocado se queda, aunque otro aparato mueva la cita
-    // Los botones cambian de lugar si cambia la cita y también al quitarse «Guardando…», que mide distinto (aunque haya fallado): un
-    // segundo en gris, para que un segundo toque no caiga en otro.
-    val visibles = acciones.map { it.first }
-    var asentados by remember { mutableStateOf<List<ReservationAction>?>(visibles) }
-    LaunchedEffect(visibles, state.pendingAction) {
-        asentados = if (state.pendingAction != null) null else { delay(1_000); visibles }
-    }
-    val libre = state.pendingAction == null && visibles == asentados // D6 · A: también en gris mientras espera al SERVIDOR
+    ).filter { (accion) -> state.isAllowed(accion) || accion == enCamino } // el tocado se queda, aunque otro aparato mueva la cita
+    val libre = yaSeAsentaron(acciones.map { it.first }, state.pendingAction != null) // D6 · A: también en gris mientras espera al SERVIDOR
     if (acciones.isEmpty()) return
     Surface(tonalElevation = 4.dp) {
         FlowRow(
@@ -355,7 +365,7 @@ private fun ActionBar(
                             ButtonDefaults.buttonColors()
                         },
                         shape = RoundedCornerShape(50),
-                    ) { Text(if (accion == state.pendingAction) GUARDANDO else texto) }
+                    ) { Text(if (accion == enCamino) GUARDANDO else texto) }
                 }
             }
         }

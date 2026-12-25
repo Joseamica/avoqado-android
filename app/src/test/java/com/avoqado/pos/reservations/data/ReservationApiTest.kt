@@ -510,4 +510,38 @@ class ReservationApiTest {
         assertEquals("reservations:read" to false, sinPin.required to sinPin.overridable)
         assertEquals(null to false, intermediario.required to intermediario.overridable)
     }
+
+    // MARK: - hz:0e9fdf20:D1 · «¿Qué pasó en la caja?»
+
+    @Test
+    fun `P1 solo la pregunta del anticipo manda answersDepositQuestion - la barra sigue con su cuerpo vacio`() = runTest {
+        val plana = File("src/test/resources/fixtures/reservation_single.json").readText()
+        val envuelta = """{"reservation":$plana}"""
+        listOf(plana, plana, plana, plana, envuelta, envuelta).forEach { server.enqueue(MockResponse().setBody(it)) }
+
+        val leidas = listOf(
+            api.checkIn("r1", "k"), api.noShow("r1", "k"),
+            api.checkIn("r1", "k", contestaElAnticipo = true), api.noShow("r1", "k", contestaElAnticipo = true),
+            api.depositSettled("r1", "k"), api.depositRefund("r1", "k"),
+        )
+
+        assertTrue("$leidas", leidas.all { it.isSuccess })
+        val contesta = """{"answersDepositQuestion":true}"""
+        val salieron = List(6) { server.takeRequest() }
+        assertEquals(
+            listOf(
+                "/check-in" to "", "/no-show" to "", "/check-in" to contesta, "/no-show" to contesta,
+                "/deposit-request/settled" to "", "/deposit-request/refund" to contesta,
+            ),
+            salieron.map { it.path!!.substringAfter("/dashboard/venues/v1/reservations/r1") to it.body.readUtf8() },
+        )
+        assertTrue(salieron.all { it.method == "POST" && it.getHeader("Idempotency-Key") == "k" })
+    }
+
+    /** Un 200 sin la reserva no es ni un sí ni un no: el repositorio lo dice como «no sabemos si se guardó». */
+    @Test
+    fun `una respuesta del anticipo sin la reserva cuenta como ilegible, no como listo`() = runTest {
+        server.enqueue(MockResponse().setBody("{}"))
+        assertTrue(api.depositRefund("r1", "k").exceptionOrNull() is kotlinx.serialization.SerializationException)
+    }
 }

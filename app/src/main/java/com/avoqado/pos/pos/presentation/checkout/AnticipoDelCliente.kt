@@ -76,9 +76,13 @@ class AnticipoDelClienteViewModel @Inject constructor(
     }
 }
 
+/** «$300» o «$300.50»; null si no trae un monto que se pueda leer. */
+internal fun montoDelAnticipo(amount: String?): String? =
+    amount?.takeIf { it.toBigDecimalOrNull() != null }?.let { formatMoneyFromCents(it.moneyToCents()).removeSuffix(".00") }
+
 internal fun textoDelAnticipo(a: AnticipoSinUsar, hora: String, puedeAbrir: Boolean): String {
     val quien = a.guestName?.takeIf { it.isNotBlank() } ?: "Este cliente"
-    val monto = formatMoneyFromCents(a.amount.moneyToCents()).removeSuffix(".00")
+    val monto = montoDelAnticipo(a.amount)
     val aLas = if (hora.startsWith("1:")) "a la" else "a las"
     val quehacer =
         if (puedeAbrir) "Cóbrale desde su cita y quita su servicio de esta venta."

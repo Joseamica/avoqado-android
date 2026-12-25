@@ -116,18 +116,22 @@ class ReservationRepository @Inject constructor(
         val deshace = action == ReservationAction.UNDO_CHECK_IN
         // Una llegada sin respuesta guardó su llave. Si ahora se deshace, la SIGUIENTE llegada es otro toque: con aquella llave el SERVIDOR
         // contestaría que ésa ya se deshizo, y habría que tocar dos veces.
-        if (deshace) llaves.remove(Toque(reservationId, ReservationAction.CHECK_IN, null))
+        // Vale para las dos llegadas: la de la barra y la de «Todavía no le cobramos».
+        if (deshace) llaves.keys.removeIf { it.reservationId == reservationId && it.action == ReservationAction.CHECK_IN }
+        val contestaElAnticipo = payload == ActionPayload.ContestaElAnticipo
         val plazo = if (deshace) PLAZO_CON_GERENTE_MS else PLAZO_DE_ESCRITURA_MS
         val r = conLlave(toque, action, reservationId, sinSaberSiSeGuardo(action), llaveDe(toque), plazo) { llave ->
             when (action) {
                 ReservationAction.CONFIRM -> api.confirm(reservationId, llave).map { it as Reservation? }
-                ReservationAction.CHECK_IN -> api.checkIn(reservationId, llave).map { it as Reservation? }
+                ReservationAction.CHECK_IN -> api.checkIn(reservationId, llave, contestaElAnticipo).map { it as Reservation? }
                 ReservationAction.UNDO_CHECK_IN -> (payload as ActionPayload.UndoCheckIn).let {
                     val contexto = "Para deshacer la llegada de ${it.deQuien} y cancelar su cuenta sin cobrar"
                     api.undoCheckIn(reservationId, UndoCheckInRequest(it.expectedCheckedInAt), contexto)
                 }
                 ReservationAction.COMPLETE -> api.complete(reservationId, llave).map { it as Reservation? }
-                ReservationAction.NO_SHOW -> api.noShow(reservationId, llave).map { it as Reservation? }
+                ReservationAction.NO_SHOW -> api.noShow(reservationId, llave, contestaElAnticipo).map { it as Reservation? }
+                ReservationAction.DEPOSIT_SETTLED -> api.depositSettled(reservationId, llave).map { it as Reservation? }
+                ReservationAction.DEPOSIT_REFUND -> api.depositRefund(reservationId, llave).map { it as Reservation? }
                 ReservationAction.CANCEL -> api.cancel(
                     reservationId,
                     (payload as? ActionPayload.Cancel)?.toRequest() ?: CancelReservationRequest(),
@@ -217,6 +221,9 @@ class ReservationRepository @Inject constructor(
             _changes.tryEmit(Unit)
             val reserva = r.getOrNull()
             return@withContext when {
+                // hz:0e9fdf20:D1: aquí `already` habla de la llegada, no de la cuenta, que sí se pudo abrir (o fallar otra vez, `orderError`).
+                // La comanda ya salió con la primera.
+                reserva?.outcome == "already" && toque?.payload == ActionPayload.ContestaElAnticipo -> Result.success(reserva.copy(outcome = REPETIDA))
                 reserva?.outcome == "already" -> Result.failure(AlreadyDoneException(reserva, YA_ESTABA))
                 primera || reserva == null -> r
                 else -> Result.success(reserva.copy(outcome = REPETIDA))
@@ -353,6 +360,9 @@ class ReservationRepository @Inject constructor(
         /** [expectedCheckedInAt]: la llegada que enseña la ficha; el SERVIDOR no deshace otra. [deQuien]: lo que lee el gerente. */
         data class UndoCheckIn(val expectedCheckedInAt: String?, val deQuien: String) : ActionPayload
 
+        /** hz:0e9fdf20:D1: contesta «¿Qué pasó en la caja?». Aparte de decírselo al SERVIDOR, su llave no es la del botón de la barra. */
+        data object ContestaElAnticipo : ActionPayload
+
         data class Reschedule(
             val startsAt: String,
             val endsAt: String,
@@ -431,6 +441,8 @@ class ReservationRepository @Inject constructor(
                 ReservationAction.RESCHEDULE -> "reagendar"
                 ReservationAction.CREATE -> "crear una reserva"
                 ReservationAction.UPDATE -> "editar"
+                ReservationAction.DEPOSIT_SETTLED -> "contestar qué pasó con el anticipo"
+                ReservationAction.DEPOSIT_REFUND -> "devolver el anticipo"
             }
             return "Sin conexión: para $para necesitas internet. Inténtalo cuando regrese."
         }
