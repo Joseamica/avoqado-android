@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.avoqado.pos.reservations.data.model.ClassSession
+import com.avoqado.pos.reservations.domain.primeraHoraDelCalendario
 import com.avoqado.pos.reservations.data.model.Reservation
 import java.time.LocalDate
 import java.time.LocalTime
@@ -41,8 +42,14 @@ fun CalendarWeekGrid(
     endHour: Int = 23,
     modifier: Modifier = Modifier,
 ) {
-    val hours = (startHour..endHour).toList()
     val days = (0..6).map { weekStart.plusDays(it.toLong()) }
+    val desde = primeraHoraDelCalendario(
+        (reservations.map { it.startsAt } + classSessions.map { it.startsAt })
+            .map { VenueTimeZone.at(ZonedDateTime.parse(it).toInstant(), venueZone.id) }
+            .filter { it.toLocalDate() in days },
+        startHour,
+    )
+    val hours = (desde..endHour).toList()
     val gridLine = Color.LightGray.copy(alpha = 0.4f)
     val density = LocalDensity.current
     val hourHeightPx = with(density) { HOUR_HEIGHT_DP.toPx() }

@@ -63,11 +63,9 @@ fun EstimateDetailView(
         Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
 
         // Customer section
-        if (estimate.customerName != null || estimate.customerEmail != null || estimate.customerPhone != null) {
+        if (estimate.nombreDelCliente != null || estimate.customerEmail != null || estimate.customerPhone != null) {
             DetailSectionCard(title = "Cliente") {
-                if (estimate.customerName != null) {
-                    DetailInfoRow("Nombre", estimate.customerName)
-                }
+                estimate.nombreDelCliente?.let { DetailInfoRow("Nombre", it) }
                 if (estimate.customerEmail != null) {
                     DetailInfoRow("Correo", estimate.customerEmail)
                 }
@@ -163,7 +161,8 @@ fun EstimateDetailView(
 @Composable
 private fun StatusPill(status: EstimateStatus) {
     val (bgColor, textColor) = when (status) {
-        EstimateStatus.DRAFT -> MaterialTheme.colorScheme.surfaceContainerHigh to MaterialTheme.colorScheme.onSurfaceVariant
+        EstimateStatus.DRAFT, EstimateStatus.CANCELLED, EstimateStatus.OTRO ->
+            MaterialTheme.colorScheme.surfaceContainerHigh to MaterialTheme.colorScheme.onSurfaceVariant
         EstimateStatus.SENT -> Color(0xFF2196F3).copy(alpha = 0.12f) to Color(0xFF1565C0)
         EstimateStatus.ACCEPTED -> Color(0xFF4CAF50).copy(alpha = 0.12f) to Color(0xFF2E7D32)
         EstimateStatus.REJECTED -> Color(0xFFF44336).copy(alpha = 0.12f) to Color(0xFFC62828)

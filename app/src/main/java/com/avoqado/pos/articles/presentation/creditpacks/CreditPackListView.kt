@@ -113,7 +113,7 @@ fun CreditPackListView(viewModel: ArticlesViewModel) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "Paquetes de créditos",
+                text = "Paquetes de crédito",
                 style = if (denseListMode) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )

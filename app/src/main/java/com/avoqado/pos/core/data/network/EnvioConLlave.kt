@@ -37,8 +37,8 @@ class EnvioConLlave(private val client: OkHttpClient, private val vigenciaNanos:
         /** Se mandó y no sabemos si quedó. Nunca es «falló». */
         data object SinConfirmar : Desenlace
 
-        /** Seguro no salió del aparato. */
-        data object NuncaSalio : Desenlace
+        /** Seguro no salió del aparato; [porque] distingue la red de un SERVIDOR que tropezó al renovar la sesión ([FalloDeLectura.de]). */
+        data class NuncaSalio(val porque: IOException) : Desenlace
     }
 
     private class Intento(val llave: String, val desdeNanos: Long)
@@ -68,6 +68,7 @@ class EnvioConLlave(private val client: OkHttpClient, private val vigenciaNanos:
             .build()
         var pudoLlegar = intento !== nuevo
         var repetir = true
+        var ultimo = IOException("sin respuesta")
         for (vuelta in 1..2) {
             val sola = vuelta == 2
             if (sola && (!pudoLlegar || !repetir)) break
@@ -99,6 +100,7 @@ class EnvioConLlave(private val client: OkHttpClient, private val vigenciaNanos:
             } catch (e: SesionCambiada) {
                 throw e
             } catch (e: IOException) {
+                ultimo = e
                 if (e !is SesionSinRenovar && !nuncaSalio(e)) pudoLlegar = true
                 // Con el SERVIDOR colgado ya se esperó el plazo completo: no se espera otro igual.
                 repetir = e !is InterruptedIOException
@@ -106,7 +108,7 @@ class EnvioConLlave(private val client: OkHttpClient, private val vigenciaNanos:
         }
         if (pudoLlegar) return Desenlace.SinConfirmar
         abiertos.remove(firma, intento)
-        return Desenlace.NuncaSalio
+        return Desenlace.NuncaSalio(ultimo)
     }
 
     private companion object {

@@ -1,6 +1,7 @@
 package com.avoqado.pos.estimates.data.model
 
 import com.avoqado.pos.core.util.formatMoney
+import com.avoqado.pos.customers.domain.sinAcentos
 import kotlinx.serialization.Serializable
 import java.util.Locale
 
@@ -13,6 +14,10 @@ enum class EstimateStatus(val label: String) {
     REJECTED("Rechazado"),
     EXPIRED("Expirado"),
     CONVERTED("Convertido"),
+    CANCELLED("Cancelado"),
+
+    /** Uno que esta versión no conoce: decir «Borrador» lo hacía parecer vigente (hz:0ee8cafa:D6). */
+    OTRO("Otro estado"),
 }
 
 // MARK: - Models
@@ -36,15 +41,11 @@ data class Estimate(
     val items: List<EstimateItem>? = null,
 ) {
     val estimateStatus: EstimateStatus
-        get() = when (status) {
-            "DRAFT" -> EstimateStatus.DRAFT
-            "SENT" -> EstimateStatus.SENT
-            "ACCEPTED" -> EstimateStatus.ACCEPTED
-            "REJECTED" -> EstimateStatus.REJECTED
-            "EXPIRED" -> EstimateStatus.EXPIRED
-            "CONVERTED" -> EstimateStatus.CONVERTED
-            else -> EstimateStatus.DRAFT
-        }
+        get() = EstimateStatus.entries.find { it.name == status } ?: EstimateStatus.OTRO
+
+    /** El SERVIDOR guarda "" cuando no se escribió cliente. */
+    val nombreDelCliente: String?
+        get() = customerName?.ifBlank { null }
 
     val displayTotal: String
         get() = formatMoney(total)
@@ -63,12 +64,15 @@ data class Estimate(
     val itemCount: Int
         get() = items?.size ?: 0
 
-    /** «Buscar»: por cliente, número o importe. El importe se encuentra con o sin su coma: «1500», «1,500» o «$1,500.00» (hz:2218efb2:D5). */
+    /**
+     * «Buscar» en lo que ya está en el aparato: folio, cliente, correo, notas o importe, sin fijarse en mayúsculas ni acentos, como el
+     * SERVIDOR (hz:0ee8cafa:D4).
+     * El importe se encuentra con o sin su coma: «1500», «1,500» o «$1,500.00» (hz:2218efb2:D5).
+     */
     fun coincideConBusqueda(texto: String): Boolean {
-        val query = texto.lowercase()
+        val query = sinAcentos(texto.trim())
         val importe = query.replace(",", "")
-        return customerName?.lowercase()?.contains(query) == true ||
-            number?.contains(query) == true ||
+        return listOf(number, customerName, customerEmail, notes).any { sinAcentos(it.orEmpty()).contains(query) } ||
             (importe.isNotEmpty() && displayTotal.replace(",", "").contains(importe))
     }
 }
@@ -78,11 +82,15 @@ data class EstimatesListResponse(
     val success: Boolean = true,
     val estimates: List<Estimate> = emptyList(),
     val data: List<Estimate> = emptyList(),
+    val pagination: EstimatesPagination? = null,
 ) {
     /** Resolve whichever field the API actually populates. */
     val resolved: List<Estimate>
         get() = estimates.ifEmpty { data }
 }
+
+@Serializable
+data class EstimatesPagination(val page: Int = 1, val total: Int? = null, val totalPages: Int = 1)
 
 @Serializable
 data class EstimateItem(
