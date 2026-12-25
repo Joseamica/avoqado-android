@@ -1,6 +1,7 @@
 package com.avoqado.pos.onlineorders
 
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -19,7 +20,9 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.viewModelScope
+import com.avoqado.pos.bloqueo.PantallaDelPos
 import com.avoqado.pos.core.util.VenueTimeZone
+import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.onlineorders.data.OnlineOrdersRepository
 import com.avoqado.pos.onlineorders.domain.AccionResultado
 import com.avoqado.pos.onlineorders.domain.ConteosPorPagar
@@ -49,8 +52,6 @@ import io.mockk.coVerify
 import io.mockk.mockk
 import java.io.IOException
 import java.time.Instant
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -77,7 +78,10 @@ class SalidaPantallaTest {
 
     @Before fun zonaDelNegocio() = VenueTimeZone.set("America/Mexico_City")
 
-    @After fun restaurar() = VenueTimeZone.set(zonaDeAntes)
+    @After fun restaurar() {
+        VenueTimeZone.set(zonaDeAntes)
+        PantallaDelPos.soltarTapada()
+    }
 
     /** La clase termina el 6 de diciembre a las 09:00. */
     private val deManana = SalidaDeClase(Instant.parse("2026-12-06T15:00:00Z"), "Yoga")
@@ -124,7 +128,8 @@ class SalidaPantallaTest {
         /** El PIN que teclea un gerente; null = quien usa la caja ya tiene el permiso. */
         pinDelGerente: (() -> String?)? = null,
         inicial: ListaPorPagar = lista(porPagar, porEntregar, alLlegar),
-        tecladoDelGerente: StateFlow<Any?> = MutableStateFlow(null),
+        /** Lo que la app pinta encima de la pantalla. */
+        encima: @Composable () -> Unit = {},
     ) {
         elServidorDice(servidor, bandeja)
         val guardada = inicial
@@ -133,9 +138,8 @@ class SalidaPantallaTest {
             repositorio = repo, permisoActualizar = { pinDelGerente == null }, permisoCancelar = { true }, tienePlan = { true },
             hayPedidosAbiertos = { true }, permisoCobrar = { true }, leerPorPagar = { _, _, _ -> leida }, foliosGuardados = { guardada },
             efectivoEnCola = { efectivoSinSubir }, pinPrendido = { pinDelGerente != null }, pedirPin = { _, _, _ -> pinDelGerente?.invoke() },
-            tecladoDelGerente = tecladoDelGerente,
         )
-        rule.setContent { OnlineOrdersScreen(onDismiss = {}, viewModel = vm) }
+        rule.setContent { OnlineOrdersScreen(onDismiss = {}, viewModel = vm); encima() }
         rule.waitForIdle()
     }
 
@@ -720,19 +724,28 @@ class SalidaPantallaTest {
         assertEquals(listOf("cobrar r1", "cobrar r2"), tocados)
     }
 
-    /** El teclado del PIN vive en la raíz de la app: el segundo toque de «Autorizar» cae en la lista cuando se cierra. */
+    /** «No tienes permiso» y el PIN del gerente viven en la raíz de la app: el segundo toque que las cierra cae en la lista. */
     @Test
-    fun `P1 al cerrarse el teclado del gerente los botones de la lista esperan`() {
+    fun `P1 al cerrarse una ventana de toda la app o destaparse la caja los botones de la lista esperan`() {
         elServidorMueveLosNormales()
-        val teclado = MutableStateFlow<Any?>(null)
-        ver(bandeja = listOf(normal("o1", OnlineOrderStatus.ACCEPTED)), tecladoDelGerente = teclado)
-        teclado.value = "PIN"; dejarPasar()
-        teclado.value = null; rule.waitForIdle()
-        tocar("listo-o1"); rule.waitForIdle()
-        assertEquals(emptyList<String>(), tocados)
-        dejarPasar()
-        tocar("listo-o1"); rule.waitForIdle()
-        assertEquals(listOf("listo o1"), tocados)
+        var abierta by mutableStateOf(false)
+        ver(bandeja = listOf(normal("o1", OnlineOrderStatus.ACCEPTED), normal("o2", OnlineOrderStatus.ACCEPTED)), encima = {
+            if (abierta) AvoqadoDialog(title = "No tienes permiso", onDismiss = {}) {}
+        })
+        fun esperan(caso: String, boton: String, quitar: () -> Unit) {
+            tocados.clear()
+            dejarPasar()
+            quitar(); rule.waitForIdle()
+            tocar(boton); rule.waitForIdle()
+            assertEquals("$caso: recién quitada", emptyList<String>(), tocados)
+            dejarPasar()
+            tocar(boton); rule.waitForIdle()
+            assertEquals("$caso: ya se vio", listOf(boton.replace('-', ' ')), tocados)
+        }
+        abierta = true
+        esperan("la ventana", "listo-o1") { abierta = false }
+        PantallaDelPos.marcarTapada(true)
+        esperan("el candado", "listo-o2") { PantallaDelPos.soltarTapada() }
     }
 
     /** Un SERVIDOR viejo no manda ni `salida` ni el conteo; uno nuevo sin nadie esperando, tampoco. */

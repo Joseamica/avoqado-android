@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Lock
+import com.avoqado.pos.bloqueo.PantallaDelPos
 import com.avoqado.pos.designsystem.components.AvoqadoAlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -151,7 +152,9 @@ fun OnlineOrdersScreen(
     val muestraCancelarGuardado = viewModel.muestraCancelarGuardado
     val coincidenciasAlLlegar by viewModel.coincidenciasAlLlegar.collectAsState()
     val cambioDeTotal by viewModel.cambioDeTotal.collectAsState()
-    val tecladoDelGerente by viewModel.tecladoDelGerente.collectAsState()
+    // Las ventanas de toda la app («No tienes permiso», el PIN del gerente) y el candado también tapan esta lista.
+    val ventanasAbiertas by PantallaDelPos.ventanasAbiertas.collectAsState()
+    val tapada by PantallaDelPos.tapada.collectAsState()
     val dialogo = rememberDialogoDePedido()
     // La sección sale si el servidor la tiene (aunque haya algo guardado, un «no disponible» la esconde) y hay algo que decir.
     // D661: también mientras haya pagados en línea por abrir, aunque el negocio haya cambiado de modo (`seccionDeFoliosVisible`).
@@ -166,7 +169,7 @@ fun OnlineOrdersScreen(
     // hz:24d26862:D5: lo que tapa la lista o la recorre desde arriba (una ventana, un aviso): al cambiar, sus botones vuelven a esperar.
     val encima = listOf(
         dialogo.tipo, dialogo.orderId, cambioDeTotal, pausando, cobro != null, cobroAnteriorResuelto, sinConexion, noSePudoLeer, pausadaSola, aviso,
-        tecladoDelGerente != null,
+        ventanasAbiertas, tapada,
     )
     val lugarFolios = lugarDeLosFolios(foliosEnPantalla, coincidenciasAlLlegar, busqueda)
 

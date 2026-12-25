@@ -185,8 +185,6 @@ class OnlineOrdersViewModel internal constructor(
     private val quedoRegistrada: (orderId: String) -> Unit = {},
     /** hz:a5bfc2b4:D1: el SERVIDOR contestó que no: ya no se cuenta como adelantado aquí (`ImpresionDePedidoEnLinea.noSeAdelanto`). */
     private val noSeAdelanto: (orderId: String) -> Unit = {},
-    /** hz:24d26862:D5: el teclado del PIN tapa la bandeja desde la raíz de la app; al cerrarse, sus botones esperan como con las demás ventanas. */
-    val tecladoDelGerente: StateFlow<Any?> = MutableStateFlow(null),
 ) : ViewModel() {
 
     @Inject
@@ -249,7 +247,6 @@ class OnlineOrdersViewModel internal constructor(
         llegoAqui = impresion::llegoAqui,
         quedoRegistrada = impresion::quedoRegistrada,
         noSeAdelanto = impresion::noSeAdelanto,
-        tecladoDelGerente = coordinador.prompt,
     )
 
     private val _secciones = MutableStateFlow(SeccionesBandeja())
