@@ -103,6 +103,8 @@ fun DailyReportView(
     cierreRechazado: Boolean = false,
     /** Con [sinConfirmar]: no es por la red, el SERVIDOR no aceptó el cierre. Sólo cambia el aviso: el recuadro mira [cierreRechazado]. */
     porConfirmarPorRechazo: Boolean = false,
+    /** Con [sinConfirmar]: el SERVIDOR no conoce esta caja ni la va a conocer. Cambia el aviso y el recuadro (hz:ae1ef5f1:D7). */
+    noRegistrada: Boolean = false,
     /**
      * hz:de3ca3e4:D1 (plan v12 §5, §9 y B5): el SERVIDOR firmó este corte. Esperado y diferencia son los suyos (no se recalculan con
      * lo que tenga el aparato) y sale la frase [LlegoDespues.FRASE_CORTE_FIRMADO]. Sin firma: como siempre.
@@ -394,7 +396,7 @@ fun DailyReportView(
                     shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.lg),
                 ) {
                     Text(
-                        text = CierreConFondo.textoDelRecuadro(cuentaRecienCerrada, puedeRetirar, conteoNoGuardado, cierreRechazado),
+                        text = CierreConFondo.textoDelRecuadro(cuentaRecienCerrada, puedeRetirar, conteoNoGuardado, cierreRechazado, noRegistrada),
                         style = MaterialTheme.typography.bodyLarge,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(AvoqadoTheme.spacing.lg),
@@ -541,7 +543,11 @@ fun DailyReportView(
                     if (sinConfirmar) {
                         Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
                         Text(
-                            text = if (porConfirmarPorRechazo) CorteTicketBuilder.AVISO_CIERRE_RECHAZADO else CorteTicketBuilder.AVISO_SIN_CONFIRMAR,
+                            text = when {
+                                noRegistrada -> CorteTicketBuilder.AVISO_CAJA_NO_REGISTRADA
+                                porConfirmarPorRechazo -> CorteTicketBuilder.AVISO_CIERRE_RECHAZADO
+                                else -> CorteTicketBuilder.AVISO_SIN_CONFIRMAR
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

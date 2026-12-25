@@ -68,6 +68,17 @@ object CorteTicketBuilder {
         "ciérrala otra vez.",
     )
 
+    /** hz:ae1ef5f1:D7: se abrió y se cerró sin internet con otra caja ya abierta. No se pide nada: ese corte no va a llegar al SERVIDOR. */
+    const val AVISO_CAJA_NO_REGISTRADA =
+        "Esta caja nunca quedó registrada: el negocio ya tenía otra abierta. Este corte sólo está en este aparato."
+
+    val TICKET_CAJA_NO_REGISTRADA = listOf(
+        "ESTA CAJA NUNCA QUEDÓ",
+        "REGISTRADA: el negocio ya tenía",
+        "otra abierta. Este corte sólo",
+        "está en este aparato.",
+    )
+
     /**
      * D2: cómo se nombra la diferencia del conteo. Sin confirmar con el servidor no se acusa «Sobrante» ni «Faltante» (faltan los
      * cobros de otros aparatos): es una «Diferencia por confirmar», con su signo. En el papel, [ETIQUETA_POR_CONFIRMAR_TICKET].
@@ -362,6 +373,8 @@ object CorteTicketBuilder {
         sinConfirmar: Boolean = false,
         /** Con [sinConfirmar]: no es por la red, el SERVIDOR no aceptó el cierre ([AVISO_CIERRE_RECHAZADO]). */
         cierreRechazado: Boolean = false,
+        /** Con [sinConfirmar]: el SERVIDOR no conoce esta caja ([AVISO_CAJA_NO_REGISTRADA]). */
+        noRegistrada: Boolean = false,
         /**
          * Vales por área de UN día que nadie cobró, con la fecha de ese día (hz:ddfcd1d0:D2). `null` = no hay dato (el negocio
          * no usa vales, no hubo conexión para consultarlos, o el corte es de otro día): la sección NO sale. Con dato y cero
@@ -594,7 +607,11 @@ object CorteTicketBuilder {
         }
         if (sinConfirmar) {
             p.printDivider()
-            (if (cierreRechazado) TICKET_CIERRE_RECHAZADO else TICKET_SIN_CONFIRMAR).forEach { p.printLine(it) }
+            when {
+                noRegistrada -> TICKET_CAJA_NO_REGISTRADA
+                cierreRechazado -> TICKET_CIERRE_RECHAZADO
+                else -> TICKET_SIN_CONFIRMAR
+            }.forEach { p.printLine(it) }
         }
         p.feedLines(3)
         p.cut()

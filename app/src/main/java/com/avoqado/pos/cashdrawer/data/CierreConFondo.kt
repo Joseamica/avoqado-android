@@ -86,6 +86,7 @@ object CierreConFondo {
 
     const val NO_RETIRES_SE_CERRO_SOLA = "No retires nada: esta caja ya se había cerrado sola."
     const val NO_RETIRES_RECHAZADO = "No retires nada: el servidor no aceptó este cierre."
+    const val NO_RETIRES_NO_REGISTRADA = "No retires nada: esta caja nunca quedó registrada."
     const val NO_RETIRES_LA_CERRO_OTRO = "No retires nada: esta caja ya la había cerrado otro aparato."
 
     /**
@@ -98,9 +99,12 @@ object CierreConFondo {
         conteoNoGuardado: String?,
         /** El servidor rechazó este cierre (403…): lo que se contó no quedó como el cierre de la caja. */
         cierreRechazado: Boolean = false,
+        /** El SERVIDOR no conoce esta caja: su cierre no se mandó, así que tampoco lo rechazó (hz:ae1ef5f1:D7). */
+        noRegistrada: Boolean = false,
     ): String = when {
         conteoNoGuardado == CorteTicketBuilder.conteoNoGuardado(seCerroSola = true) -> NO_RETIRES_SE_CERRO_SOLA
         conteoNoGuardado != null -> NO_RETIRES_LA_CERRO_OTRO
+        noRegistrada -> NO_RETIRES_NO_REGISTRADA
         cierreRechazado -> NO_RETIRES_RECHAZADO
         else -> textoDespuesDeCerrar(c, puedeRetirar)
     }

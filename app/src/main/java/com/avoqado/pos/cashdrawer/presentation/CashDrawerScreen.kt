@@ -342,6 +342,7 @@ private fun CorteDeCajaEnPantalla(
         puedeRetirar = aLaVista.puedeRetirar,
         cierreRechazado = aLaVista.cuenta != null && viewModel.cierreRechazado(caja.id),
         porConfirmarPorRechazo = corte.estado.rechazado,
+        noRegistrada = corte.estado.noRegistrada,
         ventasPorCategoria = categorias[llave] ?: VentasPorCategoria.Consultando,
         onRetryCategorias = { viewModel.loadCategorias(llave, caja.id) },
         onPrint = { viewModel.printCorte(sessionId = caja.id, tenders = tenderBreakdown, venueName = viewModel.venueName) },
