@@ -1,5 +1,10 @@
 package com.avoqado.pos.onlineorders
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,6 +53,54 @@ class FranjaDeComandaIncompletaTest {
         mockk<OnlineOrder> { every { orderId } returns id; every { orderNumber } returns folio }, "v1", faltan.toList(),
     )
 
+    /** Más que el medio segundo en que sus botones no contestan. */
+    private fun dejarPasar() {
+        rule.mainClock.advanceTimeBy(600)
+        rule.waitForIdle()
+    }
+
+    /** hz:76b70307:D1: el siguiente aviso sale en el mismo lugar; el toque repetido lo cerraba sin que nadie lo leyera. */
+    @Test
+    fun `P1 dos toques en Entendido cierran uno, y el siguiente espera a que lo lean`() {
+        var avisos by mutableStateOf(listOf(aviso("p1", "W-17", "Barra"), aviso("p2", "W-18", "Barra")))
+        val cerrados = mutableListOf<String>()
+        val mandados = mutableListOf<String>()
+        rule.setContent {
+            FranjaDeComandaIncompleta(avisos, true, { mandados += it.pedido.orderId }, { id -> cerrados += id; avisos = avisos.filterNot { it.pedido.orderId == id } })
+        }
+        dejarPasar()
+        repeat(4) { rule.onNodeWithText("Entendido").performClick(); rule.mainClock.advanceTimeBy(200) }
+        rule.waitForIdle()
+        assertEquals(listOf("p1"), cerrados)
+        rule.onNodeWithText("El pedido #W-18 no salió en Barra. Revisa la impresora.").assertExists()
+        // «Reimprimir», al lado: tampoco manda el del que acaba de salir.
+        rule.onNodeWithText("Reimprimir").performClick()
+        rule.waitForIdle()
+        assertEquals(emptyList<String>(), mandados)
+        dejarPasar()
+        rule.onNodeWithText("Entendido").performClick()
+        assertEquals(listOf("p1", "p2"), cerrados)
+    }
+
+    @Test
+    fun `P1 si se quita una franja de arriba, el toque repetido no cierra esta`() {
+        var arriba by mutableStateOf(true)
+        val cerrados = mutableListOf<String>()
+        rule.setContent {
+            Column {
+                if (arriba) Box(Modifier.height(48.dp))
+                FranjaDeComandaIncompleta(listOf(aviso("p1", "W-17", "Barra")), true, {}, { cerrados += it })
+            }
+        }
+        dejarPasar()
+        rule.runOnIdle { arriba = false }
+        rule.onNodeWithText("Entendido").performClick()
+        assertEquals(emptyList<String>(), cerrados)
+        dejarPasar()
+        rule.onNodeWithText("Entendido").performClick()
+        assertEquals(listOf("p1"), cerrados)
+    }
+
     @Test
     fun `P1 el texto y los botones son del mismo pedido, y dos toques mandan una sola reimpresion`() {
         var avisos by mutableStateOf(listOf(aviso("p1", "W-17", "Barra"), aviso("p2", "W-18", "Cocina", "Barra")))
@@ -57,11 +110,13 @@ class FranjaDeComandaIncompletaTest {
             FranjaDeComandaIncompleta(avisos, true, { mandados += it.pedido.orderId; papel.await() }, { id -> avisos = avisos.filterNot { it.pedido.orderId == id } })
         }
         rule.onNodeWithText("El pedido #W-17 no salió en Barra. Revisa la impresora. (1 de 2)").assertExists()
+        dejarPasar()
         rule.onNodeWithText("Reimprimir").performClick()
         rule.onNodeWithText("Reimprimiendo…").assertIsNotEnabled().performClick()
         assertEquals(listOf("p1"), mandados)
         papel.complete(Unit)
         rule.waitForIdle()
+        dejarPasar()
         rule.onNodeWithText("Entendido").performClick()
         rule.onNodeWithText("El pedido #W-18 no salió en Cocina ni en Barra. Revisa la impresora.").assertExists()
     }
@@ -76,6 +131,7 @@ class FranjaDeComandaIncompletaTest {
         rule.setContent { FranjaDeComandaIncompleta(listOf(aviso("p1", "W-17"), aviso("p2", "W-18", "Barra")), true, {}, { cerrado = it }) }
         rule.onNodeWithText("La comanda del pedido W-17 no salió en esta caja: prepáralo o avísale a quien lo prepara (1 de 2)").assertExists()
         rule.onNodeWithText("Reimprimir").assertDoesNotExist()
+        dejarPasar()
         rule.onNodeWithText("Entendido").performClick()
         assertEquals("p1", cerrado)
     }
@@ -91,12 +147,14 @@ class FranjaDeComandaIncompletaTest {
             "Las comandas de los pedidos W-1, W-2, W-3, W-4, W-5 y 3 más no salieron en esta caja: prepáralas o avísale a quien las prepara (1 de 2)",
         ).assertExists()
         rule.onNodeWithText("Reimprimir").assertDoesNotExist()
+        dejarPasar()
         rule.onNodeWithText("Entendido").performClick()
         assertEquals((1..8).map { "p$it" }, cerrados)
         rule.onNodeWithText("El pedido #W-20 no salió en Barra. Revisa la impresora.").assertExists()
 
         rule.runOnIdle { avisos = listOf(enBarra, aviso("p1", "W-1"), aviso("p2", "W-2")) }
         rule.onNodeWithText("El pedido #W-20 no salió en Barra. Revisa la impresora. (1 de 2)").assertExists()
+        dejarPasar()
         rule.onNodeWithText("Entendido").performClick()
         rule.onNodeWithText("Las comandas de los pedidos W-1 y W-2 no salieron en esta caja: prepáralas o avísale a quien las prepara").assertExists()
     }
@@ -188,6 +246,7 @@ class FranjaDeComandaIncompletaTest {
         rule.setContent { FranjaDeComandaIncompleta(listOf(yaEsHora("p1", "W7K3P"), yaEsHora("p2", "W2ABC")), true, {}, { cerrados += it }) }
         rule.onNodeWithText("Ya es hora de preparar los pedidos W7K3P y W2ABC.").assertExists()
         rule.onNodeWithText("Reimprimir").assertDoesNotExist()
+        dejarPasar()
         rule.onNodeWithText("Entendido").performClick()
         assertEquals(listOf("p1", "p2"), cerrados)
     }
