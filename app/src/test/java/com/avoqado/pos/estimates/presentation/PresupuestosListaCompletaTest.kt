@@ -53,6 +53,7 @@ class PresupuestosListaCompletaTest {
     /** Lo que hay en el SERVIDOR, del más nuevo al más viejo. */
     @Volatile private var folios = (120 downTo 1).toList()
     @Volatile private var conRed = true
+    @Volatile private var sePierdeLaRespuesta = false
     @Volatile private var codigo = 200
 
     /** Antes de contestar: (página, texto). */
@@ -65,6 +66,7 @@ class PresupuestosListaCompletaTest {
     private val cliente = OkHttpClient.Builder().addInterceptor { chain ->
         val url = chain.request().url
         if (chain.request().method == "POST") {
+            if (sePierdeLaRespuesta) throw java.io.IOException("se perdió la respuesta")
             return@addInterceptor Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(201).message("-")
                 .body("""{"success":true,"data":{"id":"nuevo"}}""".toResponseBody("application/json".toMediaType())).build()
         }
@@ -160,6 +162,14 @@ class PresupuestosListaCompletaTest {
         folios = (122 downTo 1).toList()
         vm.createEstimate(items = listOf(EstimatesViewModel.EstimateItemInput("Silla", unitPrice = 900.0)))
         espera("Cliente 122")
+
+        bajaAlRenglon(30)
+        folios = (123 downTo 1).toList()
+        sePierdeLaRespuesta = true
+        vm.createEstimate(items = listOf(EstimatesViewModel.EstimateItemInput("Silla", unitPrice = 900.0)))
+        espera("Entendido")
+        vm.cerrarFalloAlCrear()
+        espera("Cliente 123")
     }
 
     @Test fun `sin red busca en lo que tiene y lo dice, y al volver la red encuentra`() {

@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.estimates.data.EstimatesRepository
+import com.avoqado.pos.estimates.data.PresupuestoSinConfirmar
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -163,6 +164,7 @@ class EstimatesViewModel @Inject constructor(
                     }
                     .onFailure {
                         _falloAlCrear.value = it
+                        if (it is PresupuestoSinConfirmar) _creados.value++ // si sí quedó, está arriba, que es donde lo va a buscar
                         seMando = true // aunque ya la hubiera cerrado y reabierto mientras se creaba
                     }
                 refresh() // aparte: con la red lenta la hoja no espera a la lista. Y si no se supo, es la que va a revisar.
