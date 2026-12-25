@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import com.avoqado.pos.articles.data.model.ArticleSection
 import com.avoqado.pos.articles.data.model.CreditPack
 import com.avoqado.pos.articles.data.model.CreditPackItem
+import com.avoqado.pos.articles.presentation.AccionDeArticulos
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
 import com.avoqado.pos.articles.presentation.products.avisoDeImporte
 import com.avoqado.pos.articles.presentation.renglonesSiCambiaron
@@ -375,7 +376,11 @@ fun CreditPackFormSheet(
                         )
                         Text(text = "Agregar")
                     }
-                    if (products.isEmpty()) avisoDeSelectorVacio(ArticleSection.PRODUCTS, lecturas[ArticleSection.PRODUCTS])?.let {
+                    if (products.isEmpty()) avisoDeSelectorVacio(
+                        ArticleSection.PRODUCTS,
+                        lecturas[ArticleSection.PRODUCTS],
+                        viewModel.puede(AccionDeArticulos.CREAR_PRODUCTO),
+                    )?.let {
                         Text(
                             text = it,
                             style = MaterialTheme.typography.bodySmall,

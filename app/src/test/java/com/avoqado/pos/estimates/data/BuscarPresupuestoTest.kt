@@ -25,4 +25,13 @@ class BuscarPresupuestoTest {
         assertFalse(presupuesto.coincideConBusqueda("1600"))
         assertFalse(presupuesto.copy(customerName = null).coincideConBusqueda(","))
     }
+
+    // hz:0ee8cafa:D4: el folio como se ve no encontraba nada, y un espacio al final tampoco.
+    @Test
+    fun `encuentra por folio como se ve, por correo y por notas, sin fijarse en espacios`() {
+        val otro = presupuesto.copy(customerEmail = "Ventas@Ejemplo.mx", notes = "Entregar el Lunes")
+        listOf("EST-20261224-001", "est-20261224-001 ", " pérez", "perez", "PÉREZ", "lúnes", "ventas@", "lunes", " 1,500 ").forEach {
+            assertTrue(it, otro.coincideConBusqueda(it))
+        }
+    }
 }

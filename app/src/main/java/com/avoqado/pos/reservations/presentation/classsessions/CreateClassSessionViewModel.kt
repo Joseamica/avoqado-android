@@ -124,7 +124,9 @@ class CreateClassSessionViewModel @Inject constructor(
 
     fun setStartTime(time: LocalTime) {
         _draft.update {
-            val duration = it.productDuration ?: java.time.Duration.between(it.startTime, it.endTime).toMinutes().toInt().coerceAtLeast(15)
+            // floorMod: de 23:00 a 00:00 son 60 minutos, no −1380.
+            val duration = it.productDuration
+                ?: Math.floorMod(java.time.Duration.between(it.startTime, it.endTime).toMinutes(), 1440L).toInt().coerceAtLeast(15)
             it.copy(startTime = time, endTime = time.plusMinutes(duration.toLong()))
         }
     }

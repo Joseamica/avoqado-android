@@ -220,7 +220,7 @@ class CustomersRepository @Inject constructor(
             }
             when (desenlace) {
                 EnvioConLlave.Desenlace.SinConfirmar -> Result.failure(AltaSinConfirmar)
-                EnvioConLlave.Desenlace.NuncaSalio ->
+                is EnvioConLlave.Desenlace.NuncaSalio ->
                     Result.failure(Exception("Sin conexión: para crear al cliente necesitas internet."))
                 is EnvioConLlave.Desenlace.Respondio -> altaContestada(venueId, desenlace.codigo, desenlace.cuerpo, autorizacion != null)
             }
