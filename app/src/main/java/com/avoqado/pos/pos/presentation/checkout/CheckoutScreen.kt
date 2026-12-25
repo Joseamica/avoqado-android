@@ -119,6 +119,7 @@ import com.avoqado.pos.designsystem.components.CapaDelCobro
 import com.avoqado.pos.designsystem.components.hayCapaEncima
 import com.avoqado.pos.designsystem.components.panelEncima
 import com.avoqado.pos.designsystem.components.sinElegirseConTab
+import com.avoqado.pos.designsystem.components.tiraEncima
 import com.avoqado.pos.pos.presentation.search.SearchOverlayView
 import com.avoqado.pos.scale.ScaleCaptureViewModel
 import kotlinx.coroutines.Dispatchers
@@ -1330,7 +1331,7 @@ fun CheckoutScreen(
         ProductDetailPanel(
             product = product,
             isTablet = isTablet,
-            lugar = 0, // se pinta debajo de los demás paneles, aunque la pistola la abra después
+            lugar = -1, // se pinta debajo de los demás paneles y del peso, aunque la pistola la abra después
             // hz:3f9045b4:D2: los de cupón no se ofrecen por producto; se dan con su código.
             discounts = discounts.filter { it.seOfreceEnCaja },
             motivos = cartViewModel.motivosDeDescuento,
@@ -1381,7 +1382,7 @@ fun CheckoutScreen(
         WeightCapturePanel(
             product = product,
             isTablet = isTablet,
-            lugar = 0, // como la ficha
+            lugar = 0, // encima de la ficha, debajo de los demás
             scaleState = scaleState,
             avisoDeEtiqueta = captura.avisoDeEtiqueta,
             onRetryScale = scaleCaptureViewModel::retry,
@@ -2761,8 +2762,9 @@ fun CheckoutScreen(
     // ── Upsell "¿Algo más?" — la tira del cajero ──────────────────────────────
     // Se pinta ENCIMA, anclada abajo: el cobro es el acto principal y esto no
     // puede secuestrar la pantalla. Sale sola cuando el momento se resuelve.
-    upsellMoment?.let { moment ->
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+    // WINDOWS (hz:24d26862:D7): con un panel abierto espera a que se cierre; encima, tapaba sus botones y Enter oprimía uno que no se veía.
+    upsellMoment?.takeUnless { hayCapaEncima() }?.let { moment ->
+        Box(modifier = Modifier.fillMaxSize().tiraEncima(), contentAlignment = Alignment.BottomCenter) {
             com.avoqado.pos.pos.presentation.upsell.UpsellCashierStrip(
                 cards = moment.cards,
                 selected = moment.selected,

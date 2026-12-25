@@ -5,6 +5,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
@@ -48,8 +49,11 @@ import com.avoqado.pos.pos.data.model.Modifier as Extra
 import com.avoqado.pos.pos.data.model.ModifierGroupData
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.ProductModifierGroupEntry
+import com.avoqado.pos.pos.data.model.UpsellCard
 import com.avoqado.pos.pos.presentation.cart.CartViewModel
 import com.avoqado.pos.pos.presentation.checkout.CheckoutScreen
+import com.avoqado.pos.pos.presentation.upsell.UpsellContext
+import com.avoqado.pos.pos.presentation.upsell.UpsellViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -65,6 +69,7 @@ import kotlin.test.assertTrue
 class TecladoEnLaCapaDeArribaTest {
     private val banco = BancoDeEscritorio("Avoqado POS capa de arriba")
     private lateinit var carrito: CartViewModel
+    private lateinit var algoMas: UpsellViewModel
     @BeforeTest fun sinTab() = MovimientoConTab.alTocar()
     @AfterTest fun soltar() = banco.soltar()
 
@@ -77,10 +82,12 @@ class TecladoEnLaCapaDeArribaTest {
 
     // MARK: - Las capas, por algo que sólo ellas dicen
 
-    private fun panel(con: String) = hasTestTag("panel-encima") and hasAnyDescendant(hasText(con, substring = true))
+    /** El texto puede ser suyo: en la ventana angosta la caja del panel es también su `clickable`, que se queda con los textos de adentro. */
+    private fun dice(texto: String) = hasText(texto, substring = true) or hasAnyDescendant(hasText(texto, substring = true))
+    private fun panel(con: String) = hasTestTag("panel-encima") and dice(con)
     private val ficha = panel("Agregar al carrito")
     private val peso = panel("Queso")
-    private val detalle = panel("Nota del producto") and hasAnyDescendant(hasText("Agua"))
+    private val detalle = panel("Nota del producto") and dice("Agua")
     private val cobro = hasTestTag("cobro-abierto")
 
     // MARK: - La escena
@@ -96,7 +103,8 @@ class TecladoEnLaCapaDeArribaTest {
                 ConfiguracionDeAndroid(ancho.dp, 800.dp) {
                     AvoqadoTheme(darkTheme = false) {
                         val vm: CartViewModel = hiltViewModel()
-                        SideEffect { carrito = vm }
+                        val sugerencias: UpsellViewModel = hiltViewModel()
+                        SideEffect { carrito = vm; algoMas = sugerencias }
                         CheckoutScreen(isTablet = ancho > 600, cartViewModel = vm)
                     }
                 }
@@ -209,8 +217,48 @@ class TecladoEnLaCapaDeArribaTest {
         tecladoSoloEn(peso, "peso al cerrar el detalle")
     }
 
-    @Test fun `clientes`() = runDesktopComposeUiTest(1280, 800) {
+    @Test fun `la pistola abre la ficha debajo del peso`() = runDesktopComposeUiTest(1280, 800) {
+        cobrar(); pistola("QUE-1"); pistola("FLA-1")
+        assertEquals(1, nodos(ficha).size, "la ficha sí se abrió, debajo")
+        tecladoSoloEn(peso, "peso sobre la ficha")
+        // Y en su campo se escribe: al darle clic, el foco no se lo lleva la ficha tapada.
+        val campo = hasSetTextAction() and hasAnyAncestor(peso)
+        onNode(campo).performClick(); waitForIdle()
+        onNode(campo).performKeyInput { pressKey(Key.One) }; waitForIdle()
+        assertEquals("1", onNode(campo).fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+    }
+
+    @Test fun `clientes, tambien si el cobro se abre debajo`() = runDesktopComposeUiTest(1280, 800) {
         cobrar(); tocar("Agregar cliente"); tecladoSoloEn(hasTestTag("panel-encima"), "clientes")
+        abrirCobro()
+        assertEquals(1, nodos(cobro).size, "el cobro sí se abrió, debajo")
+        tecladoSoloEn(hasTestTag("panel-encima"), "clientes sobre el cobro")
+    }
+
+    @Test fun `la tira de Algo mas no se pinta sobre un panel, y Tab no cae en lo que tapa`() = runDesktopComposeUiTest(1280, 800) {
+        cobrar()
+        runOnIdle {
+            @Suppress("UNCHECKED_CAST")
+            (UpsellViewModel::class.java.getDeclaredField("_moment").apply { isAccessible = true }.get(algoMas) as MutableStateFlow<UpsellViewModel.Moment?>)
+                .value = UpsellViewModel.Moment("i", listOf(UpsellCard("r", "flauta", "Flauta", 3_500, null, null, null)), emptySet(), UpsellContext.COUNTER, 4_300)
+        }
+        waitForIdle()
+        val tira = hasText("No, gracias")
+        assertEquals(1, nodos(tira).size)
+        // Con la tira sola: Tab da la vuelta en ella, y se sigue pudiendo escribir en la venta con un clic.
+        val vistos = mutableSetOf<String>()
+        for (atras in listOf(false, true)) repeat(20) {
+            tab(atras)
+            conBorde()?.let { n -> vistos += n.config.getOrElse(SemanticsProperties.Text) { emptyList() }.joinToString() }
+        }
+        assertTrue(vistos.any { "No, gracias" in it } && vistos.any { "¿Algo más?" in it } && vistos.any { "Flauta" in it }, "Tab no recorre la tira: $vistos")
+        assertTrue(vistos.none { "Cobrar" in it || "Agua" in it || "Pan" in it }, "Tab cayó en lo que tapa: $vistos")
+        // Con un panel: espera, y regresa al cerrarlo.
+        abrirDetalle()
+        assertEquals(0, nodos(tira).size, "la tira tapa los botones del detalle")
+        tecladoSoloEn(detalle, "detalle con la tira esperando")
+        cerrar(detalle)
+        assertEquals(1, nodos(tira).size)
     }
 
     @Test fun `en la ventana angosta, el carrito y el detalle encima`() = runDesktopComposeUiTest(500, 800) {
@@ -253,12 +301,16 @@ class TecladoEnLaCapaDeArribaTest {
         assertEquals(1, nodos(capa).size)
         tecla(Key.Enter)
         assertEquals(0, cerrada, "Enter cerró la bandeja tapada")
+        val vistos = mutableSetOf<Int>()
         for (atras in listOf(false, true)) repeat(60) { vez ->
             tab(atras)
             val marcado = conBorde()
-            if (marcado != null) assertTrue(marcado.id in nodos(hasAnyAncestor(capa)).map { it.id }, "Tab ${vez + 1} marca lo tapado: ${marcado.config}")
-            else { tecla(Key.Enter); assertEquals(0, cerrada, "Tab ${vez + 1} sin borde y Enter cerró la bandeja") }
+            if (marcado != null) {
+                assertTrue(marcado.id in nodos(hasAnyAncestor(capa)).map { it.id }, "Tab ${vez + 1} marca lo tapado: ${marcado.config}")
+                vistos += marcado.id
+            } else { tecla(Key.Enter); assertEquals(0, cerrada, "Tab ${vez + 1} sin borde y Enter cerró la bandeja") }
         }
         assertEquals(1, nodos(capa).size)
+        assertTrue(vistos.size > 1, "Tab no recorre el cobro")
     }
 }

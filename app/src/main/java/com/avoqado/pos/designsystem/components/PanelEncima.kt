@@ -12,25 +12,35 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 
-/** Algo que se pinta encima de la pantalla SIN ser otra ventana. [lugar] = qué tan arriba se pinta: gana el más alto y, si empatan, la última. */
-private class Capa(val lugar: Int) { val ancla = FocusRequester() }
+/**
+ * Algo que se pinta encima de la pantalla SIN ser otra ventana. [lugar] = qué tan arriba se pinta: en su [ventana] gana el más alto y, si
+ * empatan, la última.
+ */
+private class Capa(val lugar: Int, val ventana: FocusManager) {
+    val ancla = FocusRequester()
+    fun esLaDeArriba(): Boolean {
+        val suyas = capas.filter { it.ventana === ventana }
+        return suyas.lastOrNull { capa -> suyas.none { it.lugar > capa.lugar } } === this
+    }
+}
 
 private val capas = mutableStateListOf<Capa>()
-
-private fun capaDeArriba(): Capa? = capas.lastOrNull { capa -> capas.none { it.lugar > capa.lugar } }
 
 /** ¿Hay una capa encima de la pantalla? Lo de atrás lo mira para no recibir teclas ([sinTeclasDetrasDelCobro]). En ANDROID, nunca. */
 fun hayCapaEncima(): Boolean = capas.isNotEmpty()
 
 @Composable
 private fun recordarCapa(lugar: Int): Capa {
-    val capa = remember(lugar) { Capa(lugar) }
+    val ventana = LocalFocusManager.current // uno por ventana: un diálogo trae el suyo
+    val capa = remember(lugar, ventana) { Capa(lugar, ventana) }
     DisposableEffect(capa) {
         capas += capa
         onDispose { capas -= capa }
@@ -50,28 +60,40 @@ fun CapaDelCobro() {
  * arriba (founder, 25-dic): toma el foco al abrir (en ninguno de sus botones: Enter todavía no hace nada), Tab da la vuelta adentro y, si lo
  * elegido desaparece, el foco vuelve a él. El que quedó tapado no recibe ni Enter ni letras hasta que vuelve a verse.
  *
- * [lugar]: sólo si se pinta más abajo (0) o más arriba (2) que los demás aunque se haya abierto en otro orden. Uno mal puesto se queda sin teclado.
+ * [lugar]: sólo si se pinta más abajo (0, -1) o más arriba (2) que los demás aunque se haya abierto en otro orden. Uno mal puesto se queda sin
+ * teclado.
  * Va en la caja de afuera del panel, ANTES de su `clickable`, y nunca un panel DENTRO de otro. En ANDROID no hace nada.
  */
-@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun Modifier.panelEncima(lugar: Int = 1): Modifier {
     if (!LocalEsEscritorio.current) return this
     val capa = recordarCapa(lugar)
     var conFoco by remember { mutableStateOf(false) }
-    val arriba = capaDeArriba() === capa
+    val arriba = capa.esLaDeArriba()
     LaunchedEffect(arriba, conFoco) { if (arriba && !conFoco) runCatching { capa.ancla.requestFocus() } }
     return testTag("panel-encima")
-        .sinTeclasDetrasDelCobro { capaDeArriba() !== capa }
+        .sinTeclasDetrasDelCobro { !capa.esLaDeArriba() }
         .focusRequester(capa.ancla)
         .onFocusChanged { conFoco = it.hasFocus }
-        .focusProperties {
-            exit = {
-                val seQueda = capaDeArriba() === capa && (it == FocusDirection.Next || it == FocusDirection.Previous)
-                if (seQueda) capa.ancla else FocusRequester.Default
-            }
-        }
+        .tabDaLaVuelta(capa.ancla) { capa.esLaDeArriba() }
         .focusable()
+}
+
+/**
+ * Una tira que deja viva la pantalla de atrás («¿Algo más?»). Toma el foco al salir y Tab da la vuelta en ella, para no caer en lo que tapa; un
+ * clic en la venta se lo lleva y se escribe normal, así que no es un [panelEncima]. En la caja de afuera, del alto de la ventana.
+ */
+@Composable
+fun Modifier.tiraEncima(): Modifier {
+    if (!LocalEsEscritorio.current) return this
+    val ancla = remember { FocusRequester() }
+    LaunchedEffect(ancla) { runCatching { ancla.requestFocus() } }
+    return focusRequester(ancla).tabDaLaVuelta(ancla) { true }.focusable()
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
+private fun Modifier.tabDaLaVuelta(ancla: FocusRequester, siempreQue: () -> Boolean): Modifier = focusProperties {
+    exit = { if (siempreQue() && (it == FocusDirection.Next || it == FocusDirection.Previous)) ancla else FocusRequester.Default }
 }
 
 /** Un fondo que se toca (cerrar al tocar afuera, detener el toque) pero no se elige con Tab: es enorme, sale sin borde y Enter lo oprimía. */
