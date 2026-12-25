@@ -8,6 +8,7 @@ import com.avoqado.pos.pos.data.StaffRepository
 import com.avoqado.pos.reservations.data.ClassSessionRepository
 import com.avoqado.pos.reservations.data.model.CreateClassSessionRequest
 import com.avoqado.pos.reservations.domain.horaPropuesta
+import com.avoqado.pos.reservations.domain.primeraHoraDelCalendario
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -61,6 +62,13 @@ class HoraPropuestaTest {
         // El mismo instante: 23:50 del 24 en México, 21:50 del 24 en Tijuana.
         val enTijuana = VenueTimeZone.at(Instant.parse("2026-12-25T05:50:00Z"), "America/Tijuana")
         assertEquals(dia to LocalTime.of(22, 0), horaPropuesta(dia, enTijuana))
+    }
+
+    @Test fun `el calendario empieza antes de las 6 si algo empieza antes`() {
+        // 05:00 y 09:00 de México.
+        assertEquals(5, primeraHoraDelCalendario(listOf(enMexico("2026-12-24T15:00:00Z"), enMexico("2026-12-24T11:00:00Z"))))
+        assertEquals(6, primeraHoraDelCalendario(listOf(enMexico("2026-12-24T15:00:00Z"))))
+        assertEquals(6, primeraHoraDelCalendario(emptyList()))
     }
 
     private var pedida: CreateClassSessionRequest? = null

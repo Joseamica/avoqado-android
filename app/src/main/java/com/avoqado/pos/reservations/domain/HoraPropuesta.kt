@@ -15,3 +15,10 @@ fun horaPropuesta(diaElegido: LocalDate, ahora: ZonedDateTime): Pair<LocalDate, 
     val dia = if (diaElegido == ahora.toLocalDate()) siguiente.toLocalDate() else diaElegido
     return dia to siguiente.toLocalTime()
 }
+
+/**
+ * La rejilla del calendario empieza a las 06:00, o antes si algo de lo que enseña empieza antes: lo de las 05:00 no se pintaba
+ * (hz:94a235df:D23). [inicios] va en la hora del negocio y sólo trae lo que se ve (ese día o esa semana).
+ */
+fun primeraHoraDelCalendario(inicios: List<ZonedDateTime>, porDefecto: Int = 6): Int =
+    minOf(porDefecto, inicios.minOfOrNull { it.hour } ?: porDefecto)
