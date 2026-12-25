@@ -344,6 +344,13 @@ data class CartState(
     val lugaresDeLaCita: Int get() = renglonesDeLaCita.sumOf { it.quantity }
 
     /**
+     * hz:0e9fdf20:D1: lo que la venta trae además de los lugares que se inscribieron; vacío, es nada más su clase. Todo, si lleva más lugares
+     * que inscritos o si no se sabe cuál es su producto (carritos viejos).
+     */
+    val fueraDeLaCita: List<CartItem>
+        get() = if (lugaresDeLaCita > (personasDeLaCita ?: 0)) items else items - renglonesDeLaCita.toSet()
+
+    /**
      * hz:539f3754:D1: las personas que viajan al SERVIDOR (revisión y alta). Null si la clase va dentro de un combo (Codex plan r1 #4):
      * el combo viaja como UNA promoción y el SERVIDOR no podría contar sus lugares como el carrito; ahí no se revisa, como antes.
      */

@@ -421,6 +421,35 @@
   ve «Sucursal: …» bajo «Vendiendo». Con un SERVIDOR anterior entra como hoy. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 
 ### Added
+- **Cobrar avisa si el cliente ya dejó un anticipo de su cita de hoy (ANDROID y WINDOWS, hz:0e9fdf20:D1).** Al elegirlo sale «Ana trae $300.00 de
+  anticipo de su cita de hoy a las 4:00 p. m. Cóbrale desde su cita y quita su servicio de esta venta.», con «Abrir su cita». Quien no puede ver
+  reservaciones lee «No le cobres aquí ese servicio: quítalo de esta venta, pide que marquen su llegada y cóbrale en Más › Cuentas, ya con el anticipo
+  descontado.», o «en Mesas» si la cita tiene mesa. Si la cuenta de su cita ya está abierta dice la hora de la cita, cuánto falta y dónde se cobra: Más ›
+  Cuentas, con su folio, o Mesas. En un aparato que no está en modo Mesas dice «en Mesas, en un aparato que esté en ese modo», y la ficha de la cita
+  también. Si ya se cobró, sólo avisa cuando la venta trae uno de sus servicios o un importe tecleado, y agrega «Si se la reembolsaron, cobra sólo lo que le
+  devolvieron.». Al inscribir a una clase, la venta que es nada más esa clase no avisa; con
+  otro producto, un importe libre o más lugares que los inscritos, sí. Elegir otra vez al mismo cliente vuelve a preguntar. El aviso queda fijo sobre
+  «Guardar carrito» y «Cobrar», también con el carrito vacío. Sólo avisa: nunca frena la venta, y sin internet no aparece. Necesita el SERVIDOR nuevo; con uno viejo se ve como antes. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Al cobrar en Mesas la cuenta de una cita se ve lo que ya pagó en línea (ANDROID y WINDOWS, hz:0e9fdf20:D1).** «Pagos», la pantalla final y el ticket
+  dicen «Pagado en línea $300.00»; antes decían «Aún no hay pagos.» y «Ajustes $300.00». Lo que se cobra no cambia. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
+- **La ficha de una cita pregunta «¿Qué pasó en la caja?» si quedó un anticipo sin usar (ANDROID y WINDOWS, hz:0e9fdf20:D1).** Se contesta con un
+  toque: «Todavía no le cobramos» marca su llegada y abre su cuenta con el anticipo descontado; «Le cobramos sólo lo que faltaba» marca su llegada y
+  no mueve dinero; «Le cobramos todo» le regresa el anticipo a su tarjeta, y «No vino» marca «No se presentó». Las dos últimas preguntan antes, y
+  también lo que ya no tiene regreso y marcar la llegada a más de una hora de su cita («Su cita es a las 16:00»). Quien no puede devolver lee «Si ya
+  le cobraron todo, pide a un gerente que conteste.».
+  Mientras una va en camino se apagan las demás y los botones de la cita; si el SERVIDOR no contesta, dice que no sabemos si se guardó y no la manda
+  otra vez. Sólo con internet. Devolver pide el permiso de cancelar reservaciones, y quien no puede editarlas lee «Pide a un gerente que conteste».
+  Necesita el SERVIDOR nuevo; con uno viejo se ve como antes. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **La ficha de una cita se pone al día sola mientras falta algo de su anticipo (ANDROID y WINDOWS, hz:0e9fdf20:D1).** Cada 30 segundos, y en cuanto
+  vuelve el internet: el pago del cliente, lo que contestó otra caja y la devolución aparecen sin salir y volver a entrar. No pisa una respuesta en
+  camino, y un repaso que falla no dice nada.
+- **«Sí llegó» dice si no se pudo abrir la cuenta de quien dejó anticipo (ANDROID y WINDOWS, hz:0e9fdf20:D1).** Antes decía «Llegada corregida». Y
+  «Deshacer llegada» ya no promete que el anticipo se conserva cuando su devolución ya salió.
+- **La ficha distingue el anticipo que pidió el personal del depósito de la reserva en línea (ANDROID y WINDOWS, hz:0e9fdf20:D1).** Dice «Anticipo» y
+  en qué va: sin pagar, pagado, descontado en la caja, devolución en proceso o devuelto. Si el banco rechaza la devolución lo dice, con «Avoqado ya lo
+  está revisando: no le digas que ya la tiene». Necesita el SERVIDOR nuevo; con uno viejo se ve como antes. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
 - **Los pedidos en línea ya pagados con tarjeta que se preparan al llegar se ven y se entregan sin cobrarlos otra vez (ANDROID y WINDOWS,
   hz:be9ff982:D1).** En «Se prepara al llegar» salen con su monto y «Pagado» (o «Confirmando el pago» mientras el banco contesta). Al tocar «Ya
   llegó» dice «Folio W4K7 · Ya está pagado: entrégalo», el pedido pasa a «Por entregar» y su comanda sale; si no sale, esa caja lo avisa,

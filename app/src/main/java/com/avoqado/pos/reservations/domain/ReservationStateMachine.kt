@@ -3,7 +3,12 @@ package com.avoqado.pos.reservations.domain
 import com.avoqado.pos.reservations.data.model.ReservationStatus
 import com.avoqado.pos.reservations.data.model.ReservationStatus.*
 
-enum class ReservationAction { CONFIRM, CHECK_IN, UNDO_CHECK_IN, COMPLETE, NO_SHOW, CANCEL, RESCHEDULE, CREATE, UPDATE }
+enum class ReservationAction {
+    CONFIRM, CHECK_IN, UNDO_CHECK_IN, COMPLETE, NO_SHOW, CANCEL, RESCHEDULE, CREATE, UPDATE,
+
+    /** hz:0e9fdf20:D1: sólo desde «¿Qué pasó en la caja?»; nunca en la barra de botones (por eso no están en la tabla de abajo). */
+    DEPOSIT_SETTLED, DEPOSIT_REFUND,
+}
 
 object ReservationStateMachine {
 

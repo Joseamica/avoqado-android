@@ -290,7 +290,10 @@ class AvisoDeCitaAntesDeCobrarTest {
 
     @Test
     fun `P1 el rechazo tardio por la cita dice No se cobro, en efectivo y con tarjeta`() = runTest {
-        for (codigo in listOf("RESERVATION_ORDER_EXISTS", "RESERVATION_ORDER_MERGED", "RESERVATION_PREPAYMENT_NEEDS_CHECK_IN")) {
+        for (codigo in listOf(
+            "RESERVATION_ORDER_EXISTS", "RESERVATION_ORDER_MERGED", "RESERVATION_PREPAYMENT_NEEDS_CHECK_IN", "DEPOSIT_ALREADY_SETTLED",
+        )) {
+            assertTrue(codigo, PaymentFlowViewModel.seCobraEnOtraCuenta(codigo))
             for (metodo in listOf(PaymentMethod.CASH, PaymentMethod.CARD)) {
                 altaDice(409, codigo, yaPagada)
                 cobrar(metodo)

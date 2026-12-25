@@ -114,6 +114,20 @@ class PagoMixtoDisposicionTest {
         onNodeWithContentDescription("Pago registrado").assertExists()
     }
 
+    /** hz:0e9fdf20:D1, visto en la tablet: con $300 pagados en línea decía «Aún no hay pagos.» y «Por pagar $500.00». */
+    @Test fun `P1 el anticipo pagado en linea sale en Pagos, y sin el todo queda igual`() = runComposeUiTest {
+        val sinAnticipo = EstadoDeLaCuenta(80_000, 30_000, 50_000, 0, false, emptyList())
+        val cuenta = mutableStateOf(sinAnticipo.copy(pagadoEnLineaCents = 30_000))
+        setContent { MaterialTheme { Box(Modifier.width(840.dp)) { PagosDelCobro(cuenta.value, onPropina = {}, onVerRegistrado = {}) } } }
+        onNodeWithText("Pagado en línea").assertExists()
+        onNodeWithText("$300.00").assertExists()
+        onAllNodesWithText("Aún no hay pagos.").assertCountEquals(0)
+        cuenta.value = sinAnticipo
+        waitForIdle()
+        onAllNodesWithText("Pagado en línea").assertCountEquals(0)
+        onNodeWithText("Aún no hay pagos.").assertExists()
+    }
+
     // hz:c17d3715:D2
     @Test fun `la tarjeta de la orden dice el descuento y el cargo entre los productos y Consumo`() = runComposeUiTest {
         val items = listOf(PaymentItem("Agua", 1, 4_000, 4_000), PaymentItem("Tacos", 1, 21_000, 21_000))

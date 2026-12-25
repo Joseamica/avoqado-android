@@ -98,6 +98,7 @@ import com.avoqado.pos.payment.domain.PagoPreparadoDeMesa
 import com.avoqado.pos.payment.domain.PreparacionDeMesa
 import com.avoqado.pos.payment.domain.UltimoPagoDeMesa
 import com.avoqado.pos.printing.data.model.ReceiptData
+import com.avoqado.pos.transactions.data.model.PAGADO_EN_LINEA
 import kotlin.math.ceil
 
 internal fun montoEditable(disponible: Boolean, montoCents: Int, porPagarCents: Int): Boolean =
@@ -508,6 +509,13 @@ internal fun AvisoDeCambioEnMesa(etiqueta: String, monto: String) {
 }
 
 @Composable
+private fun PalomitaDePagado() {
+    Box(Modifier.size(24.dp).background(Success.copy(alpha = 0.20f), RoundedCornerShape(50)), contentAlignment = Alignment.Center) {
+        Icon(Icons.Filled.Check, contentDescription = "Pago registrado", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(16.dp))
+    }
+}
+
+@Composable
 internal fun FilasDePagos(
     cuenta: EstadoDeLaCuenta,
     comprobantes: Map<String, String>,
@@ -529,12 +537,20 @@ internal fun FilasDePagos(
         verticalArrangement = Arrangement.spacedBy(espacio.xs),
     ) {
         if (conTitulo) Text("Pagos", style = MaterialTheme.typography.titleSmall)
-        if (cuenta.pagos.isEmpty() && preparados.isEmpty()) {
+        val conAnticipo = cuenta.pagadoEnLineaCents > 0
+        if (cuenta.pagos.isEmpty() && preparados.isEmpty() && !conAnticipo) {
             Text("Aún no hay pagos.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (conAnticipo) {
+            if (conTitulo) HorizontalDivider()
+            Row(Modifier.fillMaxWidth().padding(vertical = espacio.xs), horizontalArrangement = Arrangement.spacedBy(espacio.sm)) {
+                PalomitaDePagado()
+                RenglonDeImporte(PAGADO_EN_LINEA, formatMoneyFromCents(cuenta.pagadoEnLineaCents))
+            }
         }
         val sinRepetirCambio = filasConCambioYaAvisado(cuenta.pagos, cambiosYaAvisados)
         for ((indice, pago) in cuenta.pagos.withIndex()) {
-            if (conTitulo || indice > 0) HorizontalDivider()
+            if (conTitulo || conAnticipo || indice > 0) HorizontalDivider()
             Row(
                 Modifier.fillMaxWidth().then(
                     if (onVerRegistrado != null) Modifier.heightIn(min = AvoqadoTheme.dimensions.touchTarget)
@@ -543,12 +559,7 @@ internal fun FilasDePagos(
                 ).padding(vertical = espacio.xs),
                 horizontalArrangement = Arrangement.spacedBy(espacio.sm),
             ) {
-                Box(
-                    Modifier.size(24.dp).background(Success.copy(alpha = 0.20f), RoundedCornerShape(50)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.Filled.Check, contentDescription = "Pago registrado", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(16.dp))
-                }
+                PalomitaDePagado()
                 Column(Modifier.weight(1f)) {
                     RenglonDeImporte(pago.etiqueta, formatMoneyFromCents(pago.montoCents))
                     if (onVerRegistrado != null) Text("Pagado", style = MaterialTheme.typography.bodySmall)
@@ -569,7 +580,7 @@ internal fun FilasDePagos(
             }
         }
         for ((indice, pago) in preparados.withIndex()) {
-            if (conTitulo || indice > 0 || cuenta.pagos.isNotEmpty()) HorizontalDivider()
+            if (conTitulo || conAnticipo || indice > 0 || cuenta.pagos.isNotEmpty()) HorizontalDivider()
             Row(
                 Modifier.fillMaxWidth().heightIn(min = AvoqadoTheme.dimensions.touchTarget)
                     .clickable(enabled = onEditarPreparado != null) { onEditarPreparado?.invoke(pago.numero) }
@@ -595,7 +606,7 @@ internal fun FilasDePagos(
             }
         }
         if (mostrarAjuste) {
-            val ajuste = cuenta.totalCents.toLong() - cuenta.pagos.sumOf { it.montoCents.toLong() }
+            val ajuste = cuenta.totalCents.toLong() - cuenta.pagadoEnLineaCents - cuenta.pagos.sumOf { it.montoCents.toLong() }
             if (ajuste != 0L) RenglonDeImporte("Ajustes", formatMoney(ajuste / 100.0))
         }
     }

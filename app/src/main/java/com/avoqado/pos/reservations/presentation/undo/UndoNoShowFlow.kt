@@ -6,6 +6,7 @@ import com.avoqado.pos.reservations.data.model.NoShowCorrectionRef
 import com.avoqado.pos.reservations.data.model.ReservationStatus
 import com.avoqado.pos.reservations.data.model.UndoNoShowResult
 import com.avoqado.pos.reservations.domain.UndoNoShowTexts
+import com.avoqado.pos.reservations.presentation.detail.ReservationDetailViewModel.Companion.LLEGADA_SIN_CUENTA
 import com.avoqado.pos.core.data.network.ServerErrorText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -107,6 +108,10 @@ class UndoNoShowFlow(
     private suspend fun done(result: UndoNoShowResult, cita: Boolean): Ui {
         onUndone(result)
         val pending = if (result.correction.resolvedAt == null) result.correction.pending.map { UndoNoShowTexts.pending(it, cita) } else emptyList()
+        // hz:0e9fdf20:D1: quedó «Llegó» sin su cuenta. Se dice como en la llegada de siempre, nunca con palomita.
+        if (result.orderError != null) {
+            return if (pending.isEmpty()) Ui(notice = Notice(LLEGADA_SIN_CUENTA, null)) else Ui(done = Done(LLEGADA_SIN_CUENTA, pending))
+        }
         return Ui(done = Done(if (result.alreadyUndone) UndoNoShowTexts.ALREADY else UndoNoShowTexts.SUCCESS, pending))
     }
 

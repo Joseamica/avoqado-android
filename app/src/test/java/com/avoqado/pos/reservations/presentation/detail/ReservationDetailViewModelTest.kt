@@ -27,6 +27,7 @@ import com.avoqado.pos.reservations.domain.UndoNoShowTexts
 import com.avoqado.pos.reservations.presentation.undo.UndoNoShowFlow
 import com.avoqado.pos.reservations.domain.ReservationAction
 import com.avoqado.pos.reservations.domain.ReservationsCapability
+import com.avoqado.pos.settings.domain.PosMode
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -96,6 +97,8 @@ class ReservationDetailViewModelTest {
         return r
     }
 
+    private val modo = MutableStateFlow(PosMode.RETAIL)
+
     private fun buildVm(
         repo: ReservationRepository,
         secureStorage: SecureStorage = defaultSecureStorage(),
@@ -118,7 +121,18 @@ class ReservationDetailViewModelTest {
         productsRepository = productsRepository,
         savedStateHandle = SavedStateHandle(mapOf("reservationId" to "r1")),
         connectivity = connectivity,
+        modo = mockk { every { currentMode } returns modo },
     ) }
+
+    /** hz:0e9fdf20:D1, ronda 4: la ficha dice si la cuenta de una mesa se puede cobrar en ESTE aparato. */
+    @Test
+    fun `solo en modo Mesas la cuenta de una mesa se cobra en este aparato`() {
+        val vm = buildVm(mockk(relaxed = true))
+        for ((cual, conMesas) in mapOf(PosMode.RETAIL to false, PosMode.RESTAURANT to true, PosMode.RESERVATIONS to false)) {
+            modo.value = cual
+            assertEquals("$cual", conMesas, vm.conMesas)
+        }
+    }
 
     @Test
     fun `hz97e5caff D1 al marcar la llegada se relee la ficha y ya dice cuanto falta cobrar`() = runTest(dispatcher) {
@@ -1000,6 +1014,35 @@ class ReservationDetailViewModelTest {
         vm.undo.confirm(); advanceUntilIdle()
 
         assertEquals("Ya estaba corregida", vm.undo.ui.value.done?.message)
+    }
+
+    /** hz:0e9fdf20:D1: con el anticipo pagado, el SERVIDOR abre su cuenta al corregir la llegada; si no pudo, nadie más lo diría. */
+    @Test
+    fun `P1 corregida pero sin su cuenta lo dice, y nunca Llegada corregida`() = runTest(dispatcher) {
+        val sinCuenta = "Se registró la llegada, pero no se abrió su cuenta. Revisa la cita antes de cobrarla."
+        val repo = repoCon(karla())
+        coEvery { repo.previewUndoNoShow("r1") } returns Result.success(UndoNoShowPlan())
+        for (outcome in listOf("UNDONE", "ALREADY_UNDONE")) {
+            coEvery { repo.undoNoShow("r1", null) } returns Result.success(resultado(outcome = outcome).copy(orderError = "ORDER_CREATION_FAILED"))
+            val vm = buildVm(repo)
+            advanceUntilIdle()
+            vm.undoNoShow(); advanceUntilIdle()
+            vm.undo.confirm(); advanceUntilIdle()
+
+            assertNull("sin palomita", vm.undo.ui.value.done)
+            assertEquals(UndoNoShowFlow.Notice(sinCuenta, null), vm.undo.ui.value.notice)
+        }
+
+        // Con un pendiente, los dos se leen en la misma ventana.
+        coEvery { repo.undoNoShow("r1", null) } returns
+            Result.success(resultado(pending = listOf("CREDIT_NOT_RECONSUMED")).copy(orderError = "ORDER_CREATION_FAILED"))
+        val vm = buildVm(repo)
+        advanceUntilIdle()
+        vm.undoNoShow(); advanceUntilIdle()
+        vm.undo.confirm(); advanceUntilIdle()
+        assertEquals(
+            UndoNoShowFlow.Done(sinCuenta, listOf("No había clase que descontar: cóbrala o regálala")), vm.undo.ui.value.done,
+        )
     }
 
     @Test

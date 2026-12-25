@@ -98,7 +98,7 @@ class MenuDelCarritoEnLaEscenaTest {
                             onRemoveStampReward = {},
                             avisoDescuentoDelCliente = null,
                             onQuitarDescuentoDelCliente = {},
-                            onAccionDescuentoDelCliente = {},
+                            onAccionDescuentoDelCliente = {}, anticiposDelCliente = {},
                             premioPorVer = premio,
                             sucursal = null,
                         )

@@ -23,12 +23,17 @@ import com.avoqado.pos.reservations.domain.ReservationsCapability
 import com.avoqado.pos.reservations.domain.UndoNoShowTexts
 import com.avoqado.pos.reservations.presentation.components.displayLabel
 import com.avoqado.pos.reservations.presentation.undo.UndoNoShowFlow
+import com.avoqado.pos.settings.domain.PosMode
+import com.avoqado.pos.settings.domain.PosModeManager
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -45,7 +50,11 @@ class ReservationDetailViewModel @Inject constructor(
     private val productsRepository: ProductsRepository,
     savedStateHandle: SavedStateHandle,
     connectivity: ConnectivityMonitor,
+    private val modo: PosModeManager,
 ) : ViewModel() {
+
+    /** ¿Este aparato tiene la pestaña «Mesas»? */
+    val conMesas: Boolean get() = modo.currentMode.value == PosMode.RESTAURANT
 
     private val reservationId: String = checkNotNull(savedStateHandle["reservationId"])
 
@@ -137,6 +146,30 @@ class ReservationDetailViewModel @Inject constructor(
         if (!_state.value.isLoading && _state.value.pendingAction == null) silentRefresh()
     }
 
+    /**
+     * Mientras la ficha está abierta y falta algo del anticipo: repasa cada 30 s, y en cuanto vuelve el internet. En ANDROID se detiene
+     * con la app en segundo plano; en WINDOWS sigue aunque la ventana esté minimizada. Nadie lo pidió: un repaso que falla no dice nada, y
+     * nunca toca la ficha con una respuesta en camino.
+     */
+    suspend fun mantenerAlDia() {
+        var habiaRed = true
+        combine(isOnline, state) { red, s -> red to s.esperaDelAnticipo }.distinctUntilChanged().collectLatest { (red, espera) ->
+            val volvio = red && !habiaRed
+            habiaRed = red
+            if (!red || !espera) return@collectLatest
+            if (volvio) repasar()
+            while (true) {
+                delay(30_000)
+                repasar()
+            }
+        }
+    }
+
+    private suspend fun repasar() {
+        if (_state.value.pendingAction != null) return
+        repository.releer(reservationId).onSuccess { nueva -> _state.update { if (it.pendingAction != null) it else it.conLaMasNueva(nueva) } }
+    }
+
     private fun silentRefresh() {
         viewModelScope.launch {
             // D6 · B (Codex A2 #3): el aviso que dejó una hoja que se cerró a media escritura.
@@ -155,12 +188,20 @@ class ReservationDetailViewModel @Inject constructor(
     }
 
     fun runAction(action: ReservationAction, payload: ReservationRepository.ActionPayload? = null) {
-        if (!_state.value.isAllowed(action)) return
+        if (_state.value.isAllowed(action)) ejecutar(action, payload)
+    }
+
+    /** hz:0e9fdf20:D1 · «¿Qué pasó en la caja?». Va por el mismo camino, y con el mismo candado, que los botones de la barra. */
+    fun contestarAnticipo(cual: RespuestaDelAnticipo) {
+        if (cual in _state.value.respuestasDelAnticipo) ejecutar(cual.accion, ReservationRepository.ActionPayload.ContestaElAnticipo, cual)
+    }
+
+    private fun ejecutar(action: ReservationAction, payload: ReservationRepository.ActionPayload?, respuesta: RespuestaDelAnticipo? = null) {
         // Global in-flight lock: PENDING allows CONFIRM+CHECK_IN+NO_SHOW+CANCEL
         // simultaneously; without this a 2nd tap fired two concurrent mutations
         // on the same reservation (e.g. confirm + no-show racing).
         if (_state.value.pendingAction != null) return
-        _state.update { it.copy(pendingAction = action, error = null, errorSinRed = false, justCompletedAction = null) }
+        _state.update { it.copy(pendingAction = action, respuestaElegida = respuesta, error = null, errorSinRed = false, justCompletedAction = null) }
         // D6 · B (Codex A2 #3): cerrar la hoja a media escritura no corta la respuesta: el aviso pasa a la ficha ([cerrado]).
         // Lo acota el repositorio (un solo intento con su tope), como el cobro en `PaymentFlowViewModel`.
         viewModelScope.launch(kotlinx.coroutines.NonCancellable) {
@@ -188,9 +229,18 @@ class ReservationDetailViewModel @Inject constructor(
             // Codex A4 #7: la llegada quedó, pero su cuenta no se abrió: se dice en vez de «¡Cliente registrado!» (sin mandar a
             // cobrar: si la visita la paga un pase, no hay nada que cobrar; A5 #8).
             val sinCuenta = action == ReservationAction.CHECK_IN && r.getOrNull()?.orderError != null
+            // hz:0e9fdf20:D1: un 200 que no salió bien nunca se enseña como listo.
+            val quedoMal = when {
+                sinCuenta -> if (respuesta == null) LLEGADA_SIN_CUENTA else ANTICIPO_SIN_CUENTA
+                action == ReservationAction.DEPOSIT_REFUND && r.getOrNull()?.refundStatus == "FAILED" -> DEVOLUCION_RECHAZADA
+                else -> null
+            }
             _state.update { current ->
                 when {
-                    sinCuenta -> current.conLaMasNueva(r.getOrNull()).copy(pendingAction = null, error = LLEGADA_SIN_CUENTA)
+                    quedoMal != null -> current.conLaMasNueva(
+                        // Sin su cuenta, la pregunta sigue: la respuesta de una llegada no la trae.
+                        r.getOrNull()?.let { if (sinCuenta) it.copy(depositQuestion = current.reservation?.depositQuestion) else it },
+                    ).copy(pendingAction = null, error = quedoMal)
                     r.isSuccess -> current.conLaMasNueva(r.getOrNull()).copy(
                         pendingAction = null,
                         justCompletedAction = action,
@@ -219,7 +269,7 @@ class ReservationDetailViewModel @Inject constructor(
                     )
                 }
             }
-            if ((r.isFailure || sinCuenta) && cerrado) {
+            if ((r.isFailure || quedoMal != null) && cerrado) {
                 _state.value.error?.let {
                     val releida = (r.exceptionOrNull() as? ReservationRepository.AvisoConReserva)?.current
                     repository.dejarAviso(reservationId, ReservationRepository.Aviso(it, _state.value.errorSinRed, releida))
@@ -252,7 +302,7 @@ class ReservationDetailViewModel @Inject constructor(
 
     fun undoNoShow() {
         val r = _state.value.reservation ?: return
-        if (!_state.value.canUndoNoShow) return
+        if (!_state.value.canUndoNoShow || _state.value.pendingAction != null) return
         undo.start(r.id, UndoNoShowTexts.title(r, secureStorage.venueTimezone), cita = r.noEsDeClase)
     }
 
@@ -365,6 +415,7 @@ class ReservationDetailViewModel @Inject constructor(
         const val TEXTO_SIN_RED_AL_CARGAR = "Sin conexión: no se pudo abrir la cita. Ábrela de nuevo cuando vuelva el internet."
         /** Codex A5 #8: puede ser una visita que paga un pase: no se manda a cobrar sin revisar. */
         const val LLEGADA_SIN_CUENTA = "Se registró la llegada, pero no se abrió su cuenta. Revisa la cita antes de cobrarla."
+        const val ANTICIPO_SIN_CUENTA = "Su llegada quedó marcada, pero no se abrió su cuenta. Vuelve a tocar «Todavía no le cobramos»"
         /** Nadie puso el PIN: por qué hacía falta, sin el nombre del permiso. */
         const val DESHACER_PIDE_GERENTE =
             "Esta llegada la marcó otra persona y su cuenta sigue sin cobrar: para deshacerla hace falta un gerente."

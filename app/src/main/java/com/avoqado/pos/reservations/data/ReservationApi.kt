@@ -2,6 +2,10 @@ package com.avoqado.pos.reservations.data
 
 import android.util.Log
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.util.VenueDateTimeFormatter
+import com.avoqado.pos.pos.presentation.checkout.AnticipoSinUsar
+import com.avoqado.pos.pos.presentation.checkout.AnticiposDeHoy
+import com.avoqado.pos.pos.presentation.checkout.CuentaConAnticipo
 import com.avoqado.pos.reservations.data.model.CancelReservationRequest
 import com.avoqado.pos.reservations.data.model.CreateReservationRequest
 import com.avoqado.pos.reservations.data.model.ProductStaffContract
@@ -18,6 +22,8 @@ import com.avoqado.pos.reservations.data.model.UndoNoShowResult
 import com.avoqado.pos.reservations.data.model.UpdateReservationRequest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -27,6 +33,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.MediaType.Companion.toMediaType
@@ -163,11 +170,35 @@ class ReservationApi @Inject constructor(
             Request.Builder().url("${baseUrlProvider()}/dashboard/venues/${secureStorage.venueId ?: error("No venue")}/customers/$customerId").get().build()
         }.mapCatching { json.decodeFromString(com.avoqado.pos.reservations.data.model.CustomerLite.serializer(), it) }
 
+    /**
+     * hz:0e9fdf20:D1: las citas de HOY de este cliente, para avisar en la caja: los anticipos que nadie ha usado y las cuentas que ya lo
+     * descuentan (`accounts`; un SERVIDOR anterior no lo trae). De fondo (un 403 no abre el PIN de gerente) y con 5 s en total. Lo que
+     * no se puede leer (sin su monto o su hora) se salta: lo demás sí se avisa.
+     */
+    suspend fun unusedDeposits(customerId: String): Result<AnticiposDeHoy> =
+        call(background = true, cancelable = true, cliente = clienteDeRelectura) {
+            Request.Builder().url("${baseUrlProvider()}/mobile/venues/${secureStorage.venueId ?: error("No venue")}/customers/$customerId/unused-deposits").get().build()
+        }.mapCatching { body ->
+            val respuesta = json.parseToJsonElement(body).jsonObject
+            fun <T> legibles(lista: JsonArray, tipo: KSerializer<T>, sirve: (T) -> Boolean) =
+                lista.mapNotNull { uno -> runCatching { json.decodeFromJsonElement(tipo, uno) }.getOrNull()?.takeIf(sirve) }
+            AnticiposDeHoy(
+                sinUsar = legibles(respuesta.getValue("deposits").jsonArray, AnticipoSinUsar.serializer()) {
+                    it.amount.toBigDecimalOrNull() != null && VenueDateTimeFormatter.parseIso(it.startsAt) != null
+                },
+                cuentas = legibles(respuesta["accounts"] as? JsonArray ?: JsonArray(emptyList()), CuentaConAnticipo.serializer()) {
+                    it.remaining.toBigDecimalOrNull() != null && VenueDateTimeFormatter.parseIso(it.startsAt) != null
+                },
+            )
+        }
+
     // MARK: - D6 · B: las 8 escrituras llevan la llave del toque ([llave] → `Idempotency-Key`). Con la misma llave, el SERVIDOR
     // aplica una sola vez y repite la primera respuesta. Sin llave (null) va como siempre.
 
     suspend fun confirm(id: String, llave: String? = null) = stateTransition(id, "confirm", llave)
-    suspend fun checkIn(id: String, llave: String? = null) = stateTransition(id, "check-in", llave)
+    /** [contestaElAnticipo]: sale de «¿Qué pasó en la caja?». La barra de botones manda el cuerpo vacío de siempre. */
+    suspend fun checkIn(id: String, llave: String? = null, contestaElAnticipo: Boolean = false) =
+        stateTransition(id, "check-in", llave, contestaElAnticipo)
     /**
      * «Deshacer llegada»: la reserva como quedó, con `outcome` como en la llegada y el folio de la cuenta cancelada con ella.
      * Sin llave a propósito: con ella el SERVIDOR repetiría «deshecha» aunque la clienta ya hubiera vuelto a llegar; la hora de la
@@ -186,7 +217,20 @@ class ReservationApi @Inject constructor(
     }
 
     suspend fun complete(id: String, llave: String? = null) = stateTransition(id, "complete", llave)
-    suspend fun noShow(id: String, llave: String? = null) = stateTransition(id, "no-show", llave)
+    suspend fun noShow(id: String, llave: String? = null, contestaElAnticipo: Boolean = false) =
+        stateTransition(id, "no-show", llave, contestaElAnticipo)
+
+    /** «Le cobramos sólo lo que faltaba»: la caja ya lo tomó en cuenta. */
+    suspend fun depositSettled(id: String, llave: String? = null): Result<Reservation> =
+        transicion(id, "deposit-request/settled", llave).mapCatching { json.decodeFromString(ReservaAdentro.serializer(), it).reservation }
+
+    /** «Le cobramos todo»: se devuelve. Un 200 no dice que el banco aceptó: eso lo dice `refundStatus`. */
+    suspend fun depositRefund(id: String, llave: String? = null): Result<Reservation> =
+        transicion(id, "deposit-request/refund", llave, contestaElAnticipo = true)
+            .mapCatching { json.decodeFromString(ReservaAdentro.serializer(), it).reservation }
+
+    @Serializable
+    private data class ReservaAdentro(val reservation: Reservation)
 
     suspend fun reschedule(id: String, body: RescheduleRequest, llave: String? = null): Result<Reservation> = escribir(llave) {
         val payload = json.encodeToString(RescheduleRequest.serializer(), body).toRequestBody(jsonMedia)
@@ -243,9 +287,13 @@ class ReservationApi @Inject constructor(
             .post(json.encodeToString(JsonObject.serializer(), payload).toRequestBody(jsonMedia)).build()
     }.mapCatching { json.parseToJsonElement(it).jsonObject["resolvedAt"]?.jsonPrimitive?.contentOrNull }
 
-    private suspend fun stateTransition(id: String, action: String, llave: String?): Result<Reservation> = escribir(llave) {
-        Request.Builder().url("${base() ?: error("No venue")}/$id/$action").post(ByteArray(0).toRequestBody(jsonMedia))
-    }.mapCatching { json.decodeFromString(Reservation.serializer(), it) }
+    private suspend fun stateTransition(id: String, action: String, llave: String?, contestaElAnticipo: Boolean = false): Result<Reservation> =
+        transicion(id, action, llave, contestaElAnticipo).mapCatching { json.decodeFromString(Reservation.serializer(), it) }
+
+    private suspend fun transicion(id: String, action: String, llave: String?, contestaElAnticipo: Boolean = false): Result<String> = escribir(llave) {
+        val cuerpo = if (contestaElAnticipo) """{"answersDepositQuestion":true}""" else ""
+        Request.Builder().url("${base() ?: error("No venue")}/$id/$action").post(cuerpo.toByteArray().toRequestBody(jsonMedia))
+    }
 
     /**
      * @param background la petición corre SOLA (carga inicial de una pantalla, el

@@ -59,12 +59,13 @@ class ReciboDeMesaMixtaEnLaEscenaTest {
         laCuenta: EstadoDeLaCuenta = cuenta,
         enElAviso: List<CambioDeMesa> = cambios,
         aviso: MutableState<List<CambioDeMesa>> = mutableStateOf(enElAviso),
+        cuentaViva: MutableState<EstadoDeLaCuenta> = mutableStateOf(laCuenta),
     ) = setContent {
         CompositionLocalProvider(LocalContext provides contexto, LocalConfiguration provides contexto.resources.configuration,
             LocalView provides View(contexto)) {
             AvoqadoTheme(darkTheme = oscuro) {
                 PaymentResultScreen(
-                    totalCents = 10_000, method = PaymentMethod.CASH, paymentId = "p-2", cuentaMixta = laCuenta,
+                    totalCents = 10_000, method = PaymentMethod.CASH, paymentId = "p-2", cuentaMixta = cuentaViva.value,
                     // Igual que la pantalla de cobro: el aviso no pinta nada si está vacío.
                     avisoDeCambioDeMesa = {
                         if (aviso.value.isNotEmpty()) {
@@ -94,6 +95,31 @@ class ReciboDeMesaMixtaEnLaEscenaTest {
         recibo(oscuro = false)
         onNodeWithText("Listo").assertExists()
         capturar("claro-1280x800")
+    }
+
+    /** hz:0e9fdf20:D1, visto en la tablet: «Efectivo $500.00 · Ajustes $300.00» en vez de decir que ya había pagado en línea. */
+    @Test fun `P1 el anticipo pagado en linea sale con su nombre y no como ajuste`() = runDesktopComposeUiTest(760, 660) {
+        fun conAnticipo(totalCents: Int, enLinea: Int) = EstadoDeLaCuenta(
+            totalCents, totalCents, 0, 0, true, listOf(PagoDeLaCuenta("p-2", "Efectivo", 50_000, 0)), pagadoEnLineaCents = enLinea,
+        )
+        val laCuenta = mutableStateOf(conAnticipo(80_000, enLinea = 30_000))
+        recibo(oscuro = false, cuentaViva = laCuenta, enElAviso = emptyList())
+        onNodeWithText("Pagado en línea").assertExists()
+        onNodeWithText("$300.00").assertExists()
+        onNodeWithText("$500.00").assertExists()
+        onAllNodesWithText("Ajustes").assertCountEquals(0)
+
+        laCuenta.value = conAnticipo(85_000, enLinea = 30_000)
+        waitForIdle()
+        onNodeWithText("Pagado en línea").assertExists()
+        onNodeWithText("Ajustes").assertExists()
+        onNodeWithText("$50.00").assertExists()   // sólo lo que de verdad no se explica
+
+        laCuenta.value = conAnticipo(80_000, enLinea = 0)
+        waitForIdle()
+        onAllNodesWithText("Pagado en línea").assertCountEquals(0)
+        onNodeWithText("Ajustes").assertExists()
+        onNodeWithText("$300.00").assertExists()
     }
 
     // Codex recibo r1 #1: la app se reinició antes de entregar el cambio del abono anterior (el aviso vive en memoria). Lo

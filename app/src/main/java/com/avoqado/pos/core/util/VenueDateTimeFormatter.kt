@@ -92,6 +92,13 @@ class VenueDateTimeFormatter @Inject constructor(
 }
 
 /**
+ * «11:44 p. m.», como se dice en México. D3 (30-nov): «11:44» a las 23:44 no decía si era de día o de noche. Armada a mano y no con
+ * el patrón «a»: el texto de «a» cambia entre el JDK y el Android del aparato.
+ */
+fun ZonedDateTime.hora12(): String =
+    "${(hour + 11) % 12 + 1}:${minute.toString().padStart(2, '0')} ${if (hour < 12) "a. m." else "p. m."}"
+
+/**
  * Static holder for the active venue's timezone. Updated by [SecureStorage] when
  * the user logs in or switches venues. Allows pure data classes (DTOs) to format
  * dates without DI plumbing.

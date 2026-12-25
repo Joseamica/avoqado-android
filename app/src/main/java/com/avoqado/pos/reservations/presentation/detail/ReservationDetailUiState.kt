@@ -1,6 +1,7 @@
 package com.avoqado.pos.reservations.presentation.detail
 
 import com.avoqado.pos.reservations.data.model.CuentaSinCobrar
+import com.avoqado.pos.reservations.data.model.DepositStatus
 import com.avoqado.pos.reservations.data.model.Reservation
 import com.avoqado.pos.reservations.data.model.ReservationStatus
 import com.avoqado.pos.reservations.domain.ReservationAction
@@ -13,6 +14,8 @@ data class ReservationDetailUiState(
     val reservation: Reservation? = null,
     val capability: ReservationsCapability = ReservationsCapability(false, false, false, false),
     val pendingAction: ReservationAction? = null,
+    /** Con [pendingAction]: la respuesta de «¿Qué pasó en la caja?» que la mandó; null si salió de la barra. Se lee en [contestando]. */
+    val respuestaElegida: RespuestaDelAnticipo? = null,
     val error: String? = null,
     /**
      * na15bdb8 y D6 · A: el `error` es un aviso de la red o de que ya estaba así (estado normal, no falla): se pinta neutro,
@@ -32,6 +35,18 @@ data class ReservationDetailUiState(
     /** «Marcar resuelto» que no salió: sin red en ámbar, un rechazo con su texto humanizado (nunca crudo). */
     val resolveNotice: com.avoqado.pos.reservations.presentation.undo.UndoNoShowFlow.Notice? = null,
 ) {
+
+    /** hz:0e9fdf20:D1: la respuesta que va en camino. */
+    val contestando: RespuestaDelAnticipo? get() = respuestaElegida.takeIf { pendingAction != null }
+
+    val respuestasDelAnticipo: List<RespuestaDelAnticipo> get() = reservation?.let { respuestasPosibles(it, capability) }.orEmpty()
+
+    /** hz:0e9fdf20:D1: falta que el cliente pague, que alguien conteste o que llegue la devolución: puede cambiar sin tocar esta caja. */
+    val esperaDelAnticipo: Boolean
+        get() = reservation?.let {
+            it.depositQuestion != null || it.refundStatus == "PENDING" ||
+                (it.depositRequestedAt != null && it.depositStatus == DepositStatus.PENDING && it.porLlegar)
+        } == true
 
     /** D4: «Sí llegó» sólo sobre un «No se presentó» y con permiso de editar reservaciones. */
     val canUndoNoShow: Boolean get() = reservation?.status == ReservationStatus.NO_SHOW && capability.canUpdate

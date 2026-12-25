@@ -154,7 +154,7 @@ class ClicDerechoEnLaEscenaTest {
                         onRemoveStampReward = {},
                         avisoDescuentoDelCliente = null,
                         onQuitarDescuentoDelCliente = {},
-                        onAccionDescuentoDelCliente = {},
+                        onAccionDescuentoDelCliente = {}, anticiposDelCliente = {},
                         premioPorVer = null,
                         sucursal = null,
                     )
