@@ -18,14 +18,13 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.Density
 import com.avoqado.pos.designsystem.components.LocalEsEscritorio
 import com.avoqado.pos.designsystem.components.SearchPillField
+import com.avoqado.pos.escritorio.enElHiloDeSwing
 import com.avoqado.pos.giftcards.presentation.VentanaDeAviso
 import com.avoqado.pos.pos.presentation.scanner.BuscadorConElCursor
 import com.avoqado.pos.pos.presentation.scanner.avisaAlLectorDeWindows
 import java.awt.event.KeyEvent
 import javax.swing.SwingUtilities
 import org.junit.Rule
-import org.junit.rules.TestRule
-import org.junit.runners.model.Statement
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -52,15 +51,7 @@ class PistolaEnBuscarEnLaEscenaTest {
      * Y como en la ventana, todo corre en el hilo de Swing. Fuera de él, ese aviso llegaba a media tecla y se perdían letras: medido el
      * 17-dic, 36 de 40 vueltas perdían alguna fuera de Swing y 0 de 40 dentro.
      */
-    @get:Rule val enSwing = TestRule { base, _ ->
-        object : Statement() {
-            override fun evaluate() {
-                var error: Throwable? = null
-                SwingUtilities.invokeAndWait { try { base.evaluate() } catch (e: Throwable) { error = e } }
-                error?.let { throw it }
-            }
-        }
-    }
+    @get:Rule val enSwing = enElHiloDeSwing
 
     @AfterTest fun soltarElAviso() = avisoEnSwing.dispose()
 
