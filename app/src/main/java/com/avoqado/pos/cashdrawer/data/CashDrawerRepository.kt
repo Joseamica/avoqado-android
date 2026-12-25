@@ -4952,7 +4952,9 @@ class CashDrawerRepository @Inject constructor(
         val cierres = cola.filter { it.kind == "CLOSE" && it.sessionId in ids && (it.rechazadaEn == null || it.at == caja.closedAt) }
         return EstadoDelCorte(
             porConfirmar = cierres.isNotEmpty() || porVerificar.any { it in ids },
-            rechazado = cierres.isNotEmpty() && cierres.all { it.rechazadaEn != null },
+            // Opus r1 #1: si el servidor no conoce la caja, su cierre se marcó sin mandarse ([colaTrasAdoptarLaCaja]): no lo rechazó, y la
+            // que sale abierta es la de otro aparato.
+            rechazado = cierres.isNotEmpty() && cierres.all { it.rechazadaEn != null } && laConoceElServidor(caja.id),
             textoSinConteo = CorteTicketBuilder.textoSinConteo(marca != null && !marca.sola),
             conteoNoGuardado = marca?.let { CorteTicketBuilder.conteoNoGuardado(it.sola) },
         )

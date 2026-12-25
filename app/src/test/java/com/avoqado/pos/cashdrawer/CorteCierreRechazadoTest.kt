@@ -1,7 +1,8 @@
 package com.avoqado.pos.cashdrawer
 
-import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
+import com.avoqado.pos.cashdrawer.data.CODIGO_CAJA_YA_ABIERTA
 import com.avoqado.pos.cashdrawer.data.CorteTicketBuilder
+import com.avoqado.pos.cashdrawer.data.MOTIVO_CAJA_NO_REGISTRADA
 import com.avoqado.pos.cashdrawer.data.PendingDrawerOp
 import com.avoqado.pos.printing.data.model.PaperWidth
 import kotlinx.coroutines.runBlocking
@@ -134,6 +135,28 @@ class CorteCierreRechazadoTest {
 
         assertEquals(listOf(caja), almacen.laCola().map { it.sessionId })
         assertTrue(r.corteDe(local)!!.estado.rechazado)
+    }
+
+    /**
+     * Opus r1 #1: CAJERA abrió y cerró sin internet, y otro aparato ya tenía la caja abierta. Su cierre se marca sin mandarse: el
+     * SERVIDOR no lo rechazó, y «ciérrala otra vez» le haría cerrar la caja del otro con su conteo.
+     */
+    @Test fun `el cierre de una caja que el servidor nunca conocio no dice que no lo acepto`() = runBlocking {
+        val local = "1b4e28ba-2fa1-11d2-883f-0016d3cca427"
+        val otra = FakeCashDrawerDao().apply { insertSession(sesionLocal(local, openedAt = haceMinutos(120))) }
+        val r = cashDrawerRepo(dao = otra, client = clienteDelCierre(llamadas) { rutas }, secureStorage = almacen.st)
+        almacen.cola = Json.encodeToString(ListSerializer(PendingDrawerOp.serializer()), listOf(PendingDrawerOp("OPEN", local, 500_000, null, "ev-open", haceMinutos(120))))
+        r.closeSession(local, contado, null)
+        rutas = mapOf(
+            "/cash-drawer/open" to (409 to """{"success":false,"code":"$CODIGO_CAJA_YA_ABIERTA","message":"x"}"""),
+            "/cash-drawer/current" to (200 to sesionJson(caja, openedAt = haceMinutos(60))),
+        )
+
+        r.reproducirPendientes()
+
+        assertEquals("no se mandó", 0, cierres())
+        assertEquals(MOTIVO_CAJA_NO_REGISTRADA, r.operacionesRechazadas().single { it.kind == "CLOSE" }.motivo)
+        assertEquals(true to false, r.corteDe(local)!!.estado.let { it.porConfirmar to it.rechazado })
     }
 
     private fun papel(rechazado: Boolean): String = String(
