@@ -51,6 +51,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.saveable.rememberSaveable
+import com.avoqado.pos.designsystem.components.anilloDeFoco
 import com.avoqado.pos.giftcards.presentation.AvisoDeSaldo
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -469,8 +470,9 @@ private fun MainScaffold(
     val salesBannerApplied=com.avoqado.pos.sync.presentation.salesNoticeBannerApplied(salesSummary,reservationIssueCount)
     // Durante un cobro no se va a «Ventas» ([irAPestana]): la franja abre la hoja ahí mismo, como a quien no entra a «Ventas» (hz:d4b40380:D3).
     val abreVentas=salesNotices.opensPendingSales && !isPaying
+    val salesOutside=com.avoqado.pos.sync.presentation.salesNoticeOutsideSales(salesSummary,reservationIssueCount,payLaterReviewCount)
     val salesBannerActionLabel=com.avoqado.pos.sync.presentation.salesNoticeBannerActionLabel(
-        abreVentas,payLaterReviewCount)
+        abreVentas,salesOutside)
     if (showQuarantineSheet) {
         com.avoqado.pos.sync.presentation.QuarantineSheet(
             onDismissSheet={ showQuarantineSheet=false },courtesyReviewOnline=courtesyOnline,courtesyCanPreview=salesNotices.canPreviewCourtesy,
@@ -519,7 +521,7 @@ private fun MainScaffold(
             androidx.compose.ui.window.Dialog(onDismissRequest={resultadosDeTarjetas.removeAt(0)},
                 properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false)) {
                 com.avoqado.pos.designsystem.components.ImmersiveWindow()
-                com.avoqado.pos.giftcards.presentation.ResultadoDeVentaScreen(llave,orderId,onSalir={resultadosDeTarjetas.removeAt(0)})
+                Box(Modifier.fillMaxSize().anilloDeFoco()) { com.avoqado.pos.giftcards.presentation.ResultadoDeVentaScreen(llave,orderId,onSalir={resultadosDeTarjetas.removeAt(0)}) }
             }
         }
     }
@@ -678,7 +680,7 @@ private fun MainScaffold(
                         historyAvailable=salesSummary==null && roleManager.canResolveQuarantine,historyUnavailable=q15HistoryUnavailable,
                         actionLabel=salesBannerActionLabel,applied=salesBannerApplied) {
                         com.avoqado.pos.sync.presentation.openSalesNoticeBanner(
-                            abreVentas, MainTab.TRANSACTIONS in allowedTabs, payLaterReviewCount,
+                            abreVentas, MainTab.TRANSACTIONS in allowedTabs, salesOutside,
                             onPendingSales={ pendingCourtesyId=null;pendingSalesRequest++;navigateToTab(MainTab.TRANSACTIONS) },
                             onQuarantine={ showQuarantineSheet=true },
                         )
@@ -1008,7 +1010,7 @@ private fun MainScaffold(
                         historyAvailable=salesSummary==null && roleManager.canResolveQuarantine,historyUnavailable=q15HistoryUnavailable,
                         actionLabel=salesBannerActionLabel,applied=salesBannerApplied) {
                         com.avoqado.pos.sync.presentation.openSalesNoticeBanner(
-                            abreVentas, MainTab.TRANSACTIONS in allowedTabs, payLaterReviewCount,
+                            abreVentas, MainTab.TRANSACTIONS in allowedTabs, salesOutside,
                             onPendingSales={ pendingCourtesyId=null;pendingSalesRequest++;navigateToTab(MainTab.TRANSACTIONS) },
                             onQuarantine={ showQuarantineSheet=true },
                         )

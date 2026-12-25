@@ -139,7 +139,7 @@ fun AvoqadoModalBottomSheet(
         .focusable()
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
-        modifier = modifier.then(esc),
+        modifier = modifier.anilloDeFoco().then(esc),
         sheetState = sheetState,
         sheetMaxWidth = anchoMaximo,
         shape = forma,

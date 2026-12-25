@@ -1,11 +1,13 @@
 package com.avoqado.pos.bloqueo
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.awt.ComposeWindow
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -14,6 +16,8 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.rememberWindowState
+import com.avoqado.pos.designsystem.components.MovimientoConTab
+import com.avoqado.pos.designsystem.components.anilloDeFoco
 import java.awt.Frame
 import java.awt.event.ComponentAdapter
 import java.awt.event.ComponentEvent
@@ -53,7 +57,7 @@ fun VentanaDelCandado(contenido: @Composable () -> Unit) {
         Dialog(
             onDismissRequest = {},
             properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false, usePlatformDefaultWidth = false),
-        ) { contenido() }
+        ) { Box(Modifier.anilloDeFoco()) { contenido() } }
         return
     }
     val inicial = remember(caja) { caja.bounds }
@@ -76,6 +80,7 @@ fun VentanaDelCandado(contenido: @Composable () -> Unit) {
         // Primero atiende el teclado del PIN; lo que no le toca no sale de la ventana (hz:4e87da3e:D12: antes se tragaba TODO aquí,
         // antes de llegar al PIN, y la cajera sin pantalla táctil sólo podía destapar con el mouse).
         onKeyEvent = { true },
+        onPreviewKeyEvent = { MovimientoConTab.alPresionar(it); false }, // es otra ventana: sus teclas no pasan por la de la caja
     ) {
         val candado = window
         DisposableEffect(caja, candado) {
@@ -108,6 +113,6 @@ fun VentanaDelCandado(contenido: @Composable () -> Unit) {
                 if (candado.isFocused) caja.toFront()
             }
         }
-        contenido()
+        Box(Modifier.anilloDeFoco()) { contenido() }
     }
 }

@@ -75,7 +75,7 @@ fun AvoqadoFullScreenModal(
     ) {
         com.avoqado.pos.giftcards.presentation.SinDisparosDeLaPistola()
         Surface(
-            modifier = modifier.fillMaxSize(),
+            modifier = modifier.fillMaxSize().anilloDeFoco(),
             color = MaterialTheme.colorScheme.surface,
         ) {
             Column(modifier = Modifier.fillMaxSize()) {

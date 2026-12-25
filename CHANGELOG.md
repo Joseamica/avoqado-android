@@ -7,6 +7,15 @@
   nada hasta tocar la caja con el mouse. Ahora se sigue donde estaba, también a media búsqueda. Lo mismo al volver de otro programa con la pantalla
   bloqueada: el PIN ya se teclea sin dar clic. Y si al quitarse el candado la persona ya está en otro
   programa, la caja no se le pone encima. iOS: no aplica (es la ventana del candado de la PC).
+- **Con Tab ya se nota qué botón está elegido (WINDOWS, hz:24d26862:D7).** Lo elegido sólo cambiaba a un gris casi igual, y en «modo rápido» a nada:
+  Enter podía apretar otro botón. Ahora lleva un borde alrededor, en todas las pantallas, ventanas y menús. Sale al moverse con Tab; con el mouse,
+  el dedo o al escribir se quita. Y con un panel abierto (el detalle de un artículo, la ficha de un producto, clientes) Tab se queda en él: antes
+  llegaba a los botones de atrás y Enter podía quitar un producto que no se veía. Si la pistola abre otro panel debajo, o el cobro se abre encima,
+  las teclas son siempre del que se ve arriba. «¿Algo más?» espera a que se cierre el panel y no deja elegir con Tab lo que tapa. En la tableta no
+  cambia nada.
+- **La franja «1 operación necesita revisión» abre la lista donde sí está (ANDROID y WINDOWS, hz:0555ee15:D35).** Con un avance de cocina, un
+  descuento, una unión de cuentas o una cita por revisar decía «Ver ventas» y abría «Pendientes · 0». Ahora dice «Revisar» y abre «Operaciones por
+  revisar». Con puros cobros sigue igual. Ahí mismo, un motivo ya no sale repetido en dos renglones. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Caja: el teclado ya no tapa «Confirmar» ni el motivo cuando un retiro no se registra (ANDROID, hz:ae1ef5f1:D4).** En una tableta acostada, la hoja
   de «Retiro» y «Entrada» ahora se desliza hasta el botón con el teclado arriba. Al tocar «Confirmar» el teclado se baja solo, y si no se registró,
   el motivo en rojo queda a la vista con lo escrito intacto. «Abrir caja» también baja el teclado al confirmar. iOS: ficha anotada.

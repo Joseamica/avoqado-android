@@ -59,6 +59,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.PantallaPrendida
+import com.avoqado.pos.designsystem.components.sinElegirseConTab
+import com.avoqado.pos.designsystem.components.sinTeclasDetrasDelCobro
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.onlineorders.domain.ListaPorCobrar
 import com.avoqado.pos.onlineorders.domain.OnlineOrder
@@ -175,7 +177,8 @@ fun OnlineOrdersScreen(
     val lugarFolios = lugarDeLosFolios(foliosEnPantalla, coincidenciasAlLlegar, busqueda)
 
     Box(Modifier.fillMaxSize()) {
-        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+        // Con el cobro encima, Enter no oprime la bandeja tapada (hz:24d26862:D7).
+        Surface(Modifier.fillMaxSize().sinTeclasDetrasDelCobro { cobro != null }, color = MaterialTheme.colorScheme.surface) {
             Column(Modifier.fillMaxSize()) {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = espacio.lg, vertical = espacio.sm),
@@ -411,6 +414,7 @@ private fun CobroDelPedido(cobro: CobroDePedido, onTerminado: () -> Unit, onCobr
         Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surface)
+            .sinElegirseConTab()
             .clickable(indication = null, interactionSource = remember { MutableInteractionSource() }, onClick = {})
             .testTag("cobro-pedido-${cobro.orderId}"),
     ) {
