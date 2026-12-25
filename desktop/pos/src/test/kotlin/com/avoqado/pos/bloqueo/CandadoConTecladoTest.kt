@@ -1,9 +1,15 @@
 package com.avoqado.pos.bloqueo
 
 import android.view.View
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -14,6 +20,7 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import com.avoqado.escritorio.ContextoDeEscritorio
 import com.avoqado.pos.designsystem.components.LocalEsEscritorio
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
@@ -96,6 +103,41 @@ class CandadoConTecladoTest {
             tecla(java.awt.event.KeyEvent.VK_ENTER, '\n')
             cuadros(3)
             assertEquals(listOf("0065"), enviados)
+        } finally {
+            escena.close()
+        }
+    }
+
+    // hz:f240839f:D2: `requestFocus()` sobre la ventana de la caja enfoca su MARCO, que no oye teclas: tras el PIN, F3 y lo que se tecleaba
+    // no hacían nada hasta dar un clic. Las pruebas corren sin pantalla (no hay ventana de verdad), así que se fija en el código; el
+    // comportamiento se midió en WINDOWS.
+    @Test fun `al quitar el candado el foco vuelve a lo que lo tenía y no al marco de la caja`() {
+        val alQuitarse = File("src/main/kotlin/com/avoqado/pos/bloqueo/VentanaDelCandado.kt").readLines()
+            .dropWhile { "onDispose {" !in it }.filterNot { it.trim().startsWith("//") }.joinToString("\n")
+        assertTrue("if (candado.isFocused) caja.toFront()" in alQuitarse, "la caja pasa al frente, pero no encima de otro programa")
+        assertFalse("caja.requestFocus()" in alQuitarse, "enfocar el marco deja la caja sin teclado hasta un clic")
+    }
+
+    // hz:f240839f:D2: con el teclado de vuelta en la caja, el «soltar» del Enter del PIN ya le llega (la cajera lo suelta después de que se
+    // quita el candado). Compose lo tira porque no vio su «apretar»; si una versión nueva deja de hacerlo, oprimiría lo elegido con Tab.
+    @Test fun `P1 soltar el Enter del PIN en la caja no oprime el botón elegido`() {
+        var toques = 0
+        val foco = FocusRequester()
+        val origen = object : java.awt.Component() {}
+        val escena = ImageComposeScene(200, 200, Density(1f)) {
+            Box(Modifier.size(100.dp).focusRequester(foco).clickable { toques++ })
+        }
+        fun enter(tipo: Int) = Snapshot.withMutableSnapshot {
+            escena.sendKeyEvent(teclaDeCompose(java.awt.event.KeyEvent(origen, tipo, 0L, 0, java.awt.event.KeyEvent.VK_ENTER, '\n')))
+        }
+        try {
+            escena.render()
+            Snapshot.withMutableSnapshot { foco.requestFocus() }
+            escena.render(16_000_000)
+            enter(java.awt.event.KeyEvent.KEY_RELEASED)
+            assertEquals(0, toques, "el soltar del PIN no es un toque en la caja")
+            enter(java.awt.event.KeyEvent.KEY_PRESSED); enter(java.awt.event.KeyEvent.KEY_RELEASED)
+            assertEquals(1, toques, "un Enter completo sí lo oprime: el botón estaba elegido")
         } finally {
             escena.close()
         }

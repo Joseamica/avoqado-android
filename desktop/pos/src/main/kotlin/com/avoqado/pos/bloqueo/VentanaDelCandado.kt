@@ -106,8 +106,10 @@ fun VentanaDelCandado(contenido: @Composable () -> Unit) {
                 caja.removeComponentListener(alMover)
                 caja.removeWindowStateListener(alMinimizar)
                 caja.removeWindowFocusListener(alEnfocar)
-                caja.toFront()
-                caja.requestFocus()
+                // Sin `caja.requestFocus()`: enfoca el MARCO, que no oye teclas, y la caja quedaba sorda hasta dar un clic. Al pasar al
+                // frente, la caja le devuelve el foco a lo que lo tenía, con lo escrito y su cursor (hz:f240839f:D2, medido en WINDOWS).
+                // Y sólo si el teclado era del candado: si la persona ya está en otro programa, la caja no se le pone encima.
+                if (candado.isFocused) caja.toFront()
             }
         }
         contenido()

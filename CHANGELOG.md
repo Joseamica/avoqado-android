@@ -3,6 +3,9 @@
 ## [Unreleased]
 
 ### Fixed
+- **Tras quitar el candado con el PIN, el teclado responde sin dar un clic (WINDOWS, hz:f240839f:D2).** F3, F12, Tab y lo que se tecleaba no hacían
+  nada hasta tocar la caja con el mouse. Ahora se sigue donde estaba, también a media búsqueda. Y si al quitarse el candado la persona ya está en otro
+  programa, la caja no se le pone encima. iOS: no aplica (es la ventana del candado de la PC).
 - **Calendario: el «+» ya propone la siguiente hora en punto (ANDROID y WINDOWS, hz:94a235df:D21).** «Crear cita» y «Crear clase» salían con la hora
   de ese minuto, y al tocar «Crear» un poco después se rechazaba por «pasada». A las 20:50 ahora proponen las 21:00; después de las 23:00, las
   00:00 del día siguiente. Tocar un horario del calendario sigue poniendo ése. Y una clase que termina a medianoche o después ya se puede crear.
