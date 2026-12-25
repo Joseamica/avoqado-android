@@ -31,6 +31,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -805,7 +806,7 @@ class CashDrawerRetiroTest {
         assertEquals("loc-1", cola().single().localId)
     }
 
-    /** H8: el primer envío toma el candado del replay: el replay no manda (ni confirma) un retiro que addPayOut todavía puede deshacer. */
+    /** H8: el replay se detiene en el retiro «en vuelo»: no manda (ni confirma) uno que addPayOut todavía puede deshacer. */
     @Test fun `el replay no manda el retiro mientras addPayOut lo esta registrando`() = runBlocking {
         val enElPost = CompletableDeferred<Unit>()
         val soltar = java.util.concurrent.CountDownLatch(1)
@@ -825,6 +826,183 @@ class CashDrawerRetiroTest {
         assertEquals("el retiro salió dos veces", 1, synchronized(enElCable) { enElCable.count(::pagoAlRetiro) })
         assertTrue(cola().isEmpty())
         assertEquals(1, retiros().size)
+    }
+
+    // MARK: - La pantalla contesta en un tope (hz:ae1ef5f1:D1)
+
+    private fun cierre(r: Request) = r.url.encodedPath.endsWith("/close")
+    private fun localIdDe(r: Request) =
+        Json.parseToJsonElement(okio.Buffer().also { r.body!!.writeTo(it) }.readUtf8()).jsonObject["localId"]!!.jsonPrimitive.content
+
+    /** WiFi bien y el SERVIDOR mudo: la hoja se quedaba ~35 s en «Registrando…». El retiro ya está guardado: contesta en el tope y sube solo. */
+    @Test fun `con el SERVIDOR colgado el retiro contesta en el tope, guardado, y la cola lo sube con la misma llave y la misma autorizacion`() = runBlocking {
+        val colgado = CountDownLatch(1)
+        val r = repo(servidor { colgado.await(); 201 to retiroDelServidor() }).apply { topeDelRetiroMs = 300 }
+
+        val retiro = async(Dispatchers.IO) { r.addPayOut(5_000, "Proveedor", localId = "loc-1", autorizacion = "tok-1", comprobante = comprobante()) }
+        val resultado = withTimeoutOrNull(5_000) { retiro.await() }
+        val alContestar = Triple(cola().map { it.localId to it.autorizacion }, retiros().map { it.id }, r.movimientosSinSubir(VENUE_ID))
+        colgado.countDown()
+        retiro.await()
+
+        assertEquals("no contestó en el tope", false, (resultado as? ResultadoDelRetiro.Hecho)?.confirmado)
+        assertEquals("(cola, filas, sin subir)", Triple(listOf("loc-1" to "tok-1"), listOf("loc-1"), 1), alContestar)
+        assertEquals("el papel sigue pendiente", listOf("loc-1"), store.pendientes(VENUE_ID).map { it.localId })
+
+        r.reproducirPendientes()
+
+        val envios = synchronized(enElCable) { enElCable.filter(::pagoAlRetiro) }
+        assertEquals(listOf("loc-1", "loc-1"), envios.map(::localIdDe))
+        assertEquals(listOf("tok-1", "tok-1"), envios.map { it.header(ForbiddenInterceptor.PERMISSION_OVERRIDE_HEADER) })
+        assertTrue("quedó en la cola: ${cola()}", cola().isEmpty())
+        assertEquals("un solo retiro", listOf("srv-ev-1"), retiros().map { it.id })
+    }
+
+    /** La cola espera a la red con su candado puesto: el retiro ni siquiera se guardaba hasta que terminara. */
+    @Test fun `con la cola colgada el retiro se guarda y contesta sin esperarla`() = runBlocking {
+        repo(servidor { null }).addPayIn(PAY_IN_CENTS, "Cambio")
+        val laColaEspera = CountDownLatch(1)
+        val colgado = CountDownLatch(1)
+        val r = repo(servidor { req ->
+            if (pagoAlRetiro(req)) 201 to retiroDelServidor() else { laColaEspera.countDown(); colgado.await(); null }
+        })
+        val replay = async(Dispatchers.IO) { r.reproducirPendientes() }
+        laColaEspera.await()
+
+        val retiro = async(Dispatchers.IO) { r.addPayOut(5_000, "Proveedor", localId = "loc-1") }
+        val resultado = withTimeoutOrNull(5_000) { retiro.await() }
+        colgado.countDown()
+        retiro.await(); replay.await()
+
+        assertEquals("esperó a la cola", true, (resultado as? ResultadoDelRetiro.Hecho)?.confirmado)
+        assertEquals("el retiro salió dos veces", 1, synchronized(enElCable) { enElCable.count(::pagoAlRetiro) })
+    }
+
+    @Test fun `con la red lenta, dentro del tope, sigue confirmado y con quien autorizo`() = runBlocking {
+        val r = repo(servidor { Thread.sleep(400); 201 to retiroDelServidor("""{"id":"sv-9","name":"Daniel"}""") }).apply { topeDelRetiroMs = 4_000 }
+
+        val hecho = r.addPayOut(5_000, "Proveedor", localId = "loc-1", autorizacion = "tok-1") as ResultadoDelRetiro.Hecho
+
+        assertEquals(true to "Daniel", hecho.confirmado to hecho.autorizadoPor)
+        assertTrue(cola().isEmpty())
+    }
+
+    /** El SERVIDOR lo registró y su respuesta se perdió: el reenvío recibe el 200 del original y queda uno. */
+    @Test fun `si se pierde la respuesta el reenvio recibe el retiro original y queda uno`() = runBlocking {
+        var envios = 0
+        val r = repo(servidor { if (++envios == 1) null else 200 to retiroDelServidor() })
+        assertEquals(false, (r.addPayOut(5_000, "Proveedor", localId = "loc-1") as ResultadoDelRetiro.Hecho).confirmado)
+
+        r.reproducirPendientes()
+
+        assertEquals(listOf("srv-ev-1"), retiros().map { it.id })
+        assertTrue(cola().isEmpty())
+    }
+
+    /** Pasado el tope ya se dijo «registrado»: un «no» que llega después no lo borra en silencio, sale el aviso de Caja y deja de restar. */
+    @Test fun `un no que llega despues del tope aparta el retiro, avisa en Caja y quita su papel`() = runBlocking {
+        val colgado = CountDownLatch(1)
+        val r = repo(servidor { colgado.await(); 403 to """{"message":"La autorización ya no es válida."}""" }).apply { topeDelRetiroMs = 300 }
+        val retiro = async(Dispatchers.IO) { r.addPayOut(5_000, "Proveedor", localId = "loc-1", autorizacion = "tok-1", comprobante = comprobante()) }
+        val resultado = withTimeoutOrNull(5_000) { retiro.await() }
+        colgado.countDown()
+        retiro.await()
+        assertEquals("no contestó en el tope", false, (resultado as? ResultadoDelRetiro.Hecho)?.confirmado)
+
+        r.reproducirPendientes()
+
+        assertEquals("PAY_OUT_NO_REGISTRADO", dao.events.getValue("loc-1").type)
+        assertEquals(listOf("La autorización ya no es válida."), r.operacionesRechazadas().map { it.motivo })
+        assertTrue("quedó el papel de un retiro rechazado", store.pendientes(VENUE_ID).isEmpty())
+    }
+
+    /** El cierre firma la diferencia: si se adelanta al retiro, el SERVIDOR anota un faltante falso. */
+    @Test fun `el cierre no se adelanta a un retiro que sigue viajando, y al soltarlo la cola sigue`() = runBlocking {
+        val enElPost = CountDownLatch(1)
+        val contestar = CountDownLatch(1)
+        val r = repo(servidor { req ->
+            when {
+                pagoAlRetiro(req) -> { enElPost.countDown(); contestar.await(); 201 to retiroDelServidor() }
+                cierre(req) -> 200 to """{"success":true,"data":{}}"""
+                else -> null
+            }
+        })
+        var avisos = 0
+        r.alSoltarUnaEntrada = { avisos++ }
+        val retiro = async(Dispatchers.IO) { r.addPayOut(5_000, "Proveedor", localId = "loc-1") }
+        enElPost.await()
+
+        val cerrar = async(Dispatchers.IO) { r.closeSession("srv-1", 45_000, null) }
+        withTimeoutOrNull(1_000) { cerrar.await() }
+        assertTrue("el cierre se adelantó", synchronized(enElCable) { enElCable.none(::cierre) })
+        contestar.countDown()
+        retiro.await(); cerrar.await()
+        assertEquals("la cola detenida no se despertó", 1, avisos)
+
+        r.reproducirPendientes()
+        assertEquals(listOf("pay-out", "close"), synchronized(enElCable) { enElCable.filter { pagoAlRetiro(it) || cierre(it) } }.map { it.url.pathSegments.last() })
+    }
+
+    /** Su corte local ya lo contó: borrarlo dejaría el corte sin explicación. Se trata como un «no» de la cola. */
+    @Test fun `un retiro rechazado cuando su caja ya se cerro en el aparato se queda como no registrado`() = runBlocking {
+        val enElPost = CountDownLatch(1)
+        val contestar = CountDownLatch(1)
+        val r = repo(servidor { req -> if (pagoAlRetiro(req)) { enElPost.countDown(); contestar.await(); 403 to """{"message":"no"}""" } else null })
+        val retiro = async(Dispatchers.IO) { r.addPayOut(5_000, "Proveedor", localId = "loc-1", comprobante = comprobante()) }
+        enElPost.await()
+        val cerrar = async(Dispatchers.IO) { r.closeSession("srv-1", 45_000, null) }
+        withTimeoutOrNull(1_000) { cerrar.await() }
+        contestar.countDown()
+
+        assertEquals(ResultadoDelRetiro.Rechazado("no"), retiro.await())
+        cerrar.await()
+        assertEquals("PAY_OUT_NO_REGISTRADO", dao.events["loc-1"]?.type)
+        assertEquals(listOf("no"), r.operacionesRechazadas().map { it.motivo })
+        assertTrue("quedó el papel de un retiro rechazado", store.pendientes(VENUE_ID).isEmpty())
+    }
+
+    /** «En vuelo» vive en memoria: si la app muere con el envío en curso, la corrida siguiente lo sube. */
+    @Test fun `si la app muere con el retiro viajando, la corrida siguiente lo sube con la misma llave`() = runBlocking {
+        val enElPost = CountDownLatch(1)
+        val colgado = CountDownLatch(1)
+        val laQueMuere = repo(servidor { enElPost.countDown(); colgado.await(); null })
+        val retiro = async(Dispatchers.IO) { laQueMuere.addPayOut(5_000, "Proveedor", localId = "loc-1", autorizacion = "tok-1") }
+        enElPost.await()
+
+        repo(servidor { 200 to retiroDelServidor() }).reproducirPendientes()
+
+        assertEquals(listOf("loc-1", "loc-1"), synchronized(enElCable) { enElCable.filter(::pagoAlRetiro) }.map(::localIdDe))
+        assertEquals(listOf("srv-ev-1"), retiros().map { it.id })
+        assertTrue(cola().isEmpty())
+        colgado.countDown()
+        retiro.await()
+        Unit
+    }
+
+    /** Como la entrada: ligarse a la caja de otro aparato mientras se guarda dejaba la fila en una caja y su envío en otra. */
+    @Test fun `la mudanza de la caja espera a que el retiro quede completo`() = runBlocking {
+        val enLaFila = CountDownLatch(1)
+        val seguir = CountDownLatch(1)
+        val lenta = object : FakeCashDrawerDao() {
+            override suspend fun insertEvent(event: CashDrawerEventEntity) {
+                if (event.type == "PAY_OUT") { enLaFila.countDown(); seguir.await() }
+                super.insertEvent(event)
+            }
+        }.apply { insertSession(sesionLocal("prov-1", openedAt = haceMinutos(60))) }
+        val r = repoCon(lenta, servidor { if (it.url.encodedPath.endsWith("/current")) 200 to sesionJson("srv-otro", aperturaDelServer) else null })
+
+        val retiro = async(Dispatchers.IO) { r.addPayOut(5_000, "Proveedor", localId = "loc-1") }
+        enLaFila.await()
+        val mudanza = async(Dispatchers.IO) { r.syncCurrentSession() }
+        Thread.sleep(300)
+        val seMudoAntes = "prov-1" !in lenta.sessions
+        seguir.countDown()
+        retiro.await(); mudanza.await()
+
+        assertFalse("se mudó con el retiro a medias", seMudoAntes)
+        val fila = lenta.events.values.single { it.type == "PAY_OUT" }
+        assertTrue("el retiro quedó en una caja que ya no existe: ${fila.sessionId}", fila.sessionId in lenta.sessions)
+        assertEquals("la fila y su envío en cajas distintas", fila.sessionId, cola().single { it.kind == "PAY_OUT" }.sessionId)
     }
 
     /** H9: el rechazo deja PRIMERO su marca durable; si después no se puede quitar el papel, sigue `Rechazado` y la cola lo dice. */
