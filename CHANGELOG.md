@@ -289,6 +289,11 @@
 - **El Calendario amanece en el día de hoy (ANDROID y WINDOWS, hz:d4b40380:D12).** Si la app se quedaba abierta de un día para otro, el Calendario
   seguía en la fecha de ayer y enseñaba esas citas como las de hoy, hasta tocar otro día. Ahora pasa solo al día nuevo, también sin internet
   (ahí dice que falta la conexión). Quien estaba viendo otra fecha se queda en ella. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Un retiro por subir, una venta de «Pagar después» o la llave de un vale ya no regresan a como estaban antes si el aparato se apaga de golpe
+  (ANDROID y WINDOWS, hz:f04f51bf:D6).** Lo que la caja guarda fuera de su base se escribía en el disco, pero la carpeta no: con un apagón en los
+  segundos siguientes volvía la versión anterior. Ahora la caja espera a las dos cosas antes de decir que guardó. Cubre también los cobros mandados a
+  la terminal, los carritos guardados, los paquetes por entregar, las cancelaciones de cobro, la comanda que no salió y el folio de una mesa abierta
+  sin internet. Cerrar la app o reiniciar normal nunca perdió nada. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 
 ### Changed
 - **En Mesas, cobrar «Por producto» es separar la cuenta, también sin internet (ANDROID y WINDOWS, hz:14c40593:D4).** Se eligen los

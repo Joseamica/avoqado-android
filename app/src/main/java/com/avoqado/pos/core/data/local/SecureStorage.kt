@@ -80,7 +80,7 @@ class SecureStorage @Inject constructor(
         masterKey,
         EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
         EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
-    )
+    ).firmes(context)
 
     private val plainPrefs: SharedPreferences =
         context.getSharedPreferences("avoqado_prefs", Context.MODE_PRIVATE)
