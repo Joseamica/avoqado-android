@@ -7,7 +7,14 @@
   Enter podía apretar otro botón. Ahora lleva un borde alrededor, en todas las pantallas, ventanas y menús. Sale al moverse con Tab; con el mouse,
   el dedo o al escribir se quita. Y con un panel abierto (el detalle de un artículo, la ficha de un producto, clientes) Tab se queda en él: antes
   llegaba a los botones de atrás y Enter podía quitar un producto que no se veía. Si la pistola abre otro panel debajo, o el cobro se abre encima,
-  las teclas son siempre del que se ve arriba. En la tableta no cambia nada.
+  las teclas son siempre del que se ve arriba. «¿Algo más?» espera a que se cierre el panel y no deja elegir con Tab lo que tapa. En la tableta no
+  cambia nada.
+- **La franja «1 operación necesita revisión» abre la lista donde sí está (ANDROID y WINDOWS, hz:0555ee15:D35).** Con un avance de cocina, un
+  descuento, una unión de cuentas o una cita por revisar decía «Ver ventas» y abría «Pendientes · 0». Ahora dice «Revisar» y abre «Operaciones por
+  revisar». Con puros cobros sigue igual. Ahí mismo, un motivo ya no sale repetido en dos renglones. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Caja: el teclado ya no tapa «Confirmar» ni el motivo cuando un retiro no se registra (ANDROID, hz:ae1ef5f1:D4).** En una tableta acostada, la hoja
+  de «Retiro» y «Entrada» ahora se desliza hasta el botón con el teclado arriba. Al tocar «Confirmar» el teclado se baja solo, y si no se registró,
+  el motivo en rojo queda a la vista con lo escrito intacto. «Abrir caja» también baja el teclado al confirmar. iOS: ficha anotada.
 - **«Crear clase»: ya se puede escoger cualquier hora (ANDROID y WINDOWS, hz:94a235df:D23).** Sólo había botones en punto, de 06:00 a 22:00:
   una clase a las 7:30 o a las 5:00 no se podía crear desde el punto de venta. Al final de los botones va «Otra hora», que abre el mismo reloj de
   «Reagendar»; la hora elegida queda marcada ahí. Y el calendario ya pinta lo que empieza antes de las 06:00 (antes no salía). iOS: no aplica (su «Crear clase» ya deja escoger la hora libre).
