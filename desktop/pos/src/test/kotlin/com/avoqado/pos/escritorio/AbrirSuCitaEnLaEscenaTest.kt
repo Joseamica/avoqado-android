@@ -240,6 +240,9 @@ class AbrirSuCitaEnLaEscenaTest {
             waitForIdle()
             seLee(aviso, "Si su servicio está en esta venta, quítalo.")
         }
+        aviso = textoDeLaCuenta(conSaldo.copy(remaining = "0"), hora, conMesas = false)
+        waitForIdle()
+        seLee(aviso, "Si se la reembolsaron, cobra sólo lo que le devolvieron.")
     }
 
     private fun ComposeUiTest.seLee(texto: String, orden: String) {

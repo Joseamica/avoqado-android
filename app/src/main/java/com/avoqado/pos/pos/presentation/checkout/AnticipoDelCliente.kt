@@ -38,7 +38,7 @@ data class AnticipoSinUsar(
     val isTableOrder: Boolean? = null,
 )
 
-/** La cuenta de una cita de HOY, con su anticipo ya descontado. [remaining] es lo que le falta: «0» si ya se cobró. [orderNumber]: su folio. */
+/** La cuenta de una cita de HOY, con su anticipo ya descontado. [remaining] es lo que le falta: «0» si ya se cobró, también si luego se devolvió. */
 @Serializable
 data class CuentaConAnticipo(
     val orderId: String,
@@ -56,14 +56,15 @@ data class CuentaConAnticipo(
 data class AnticiposDeHoy(val sinUsar: List<AnticipoSinUsar> = emptyList(), val cuentas: List<CuentaConAnticipo> = emptyList()) {
     /**
      * Lo que toca decir en una [venta]. Si es nada más la clase que se acaba de inscribir, nada: esos lugares se deben, aunque el cliente ya haya
-     * pagado otro. Tampoco de la cuenta de la mesa que está cobrando ([ordenes]), y una ya cobrada sólo si la venta trae uno de sus productos,
-     * sin contar los lugares inscritos.
+     * pagado otro. Tampoco de la cuenta de la mesa que está cobrando ([ordenes]), y una ya cobrada sólo si la venta trae uno de sus productos
+     * (sin contar los lugares inscritos) o un importe tecleado, que no dice de qué es.
      */
     fun paraLaVenta(venta: CartState, ordenes: Set<String>): AnticiposDeHoy {
         val ademas = venta.fueraDeLaCita
         if (ademas.isEmpty() && !venta.isEmpty) return AnticiposDeHoy()
         val productos = ademas.mapNotNull { (it.type as? CartItemType.ProductItem)?.productId }
-        return copy(cuentas = cuentas.filter { it.orderId !in ordenes && (it.faltan > 0 || it.productIds.any(productos::contains)) })
+        val tecleado = ademas.any { it.type is CartItemType.CustomAmount }
+        return copy(cuentas = cuentas.filter { it.orderId !in ordenes && (it.faltan > 0 || tecleado || it.productIds.any(productos::contains)) })
     }
 }
 
@@ -140,7 +141,8 @@ internal fun textoDelAnticipo(a: AnticipoSinUsar, hora: String, puedeAbrir: Bool
 
 internal fun textoDeLaCuenta(c: CuentaConAnticipo, hora: String, conMesas: Boolean): String {
     val cita = "cita de ${c.guestName?.ifBlank { null } ?: "este cliente"} ${deHoy(hora)}"
-    if (c.faltan <= 0) return "La $cita ya se cobró. Si es la que estás cobrando, quítala de esta venta."
+    if (c.faltan <= 0) return "La $cita ya se cobró. Si es la que estás cobrando, quítala de esta venta. " +
+        "Si se la reembolsaron, cobra sólo lo que le devolvieron."
     return "La cuenta de la $cita ya está abierta, con su anticipo descontado: faltan ${formatMoneyFromCents(c.faltan)}. " +
         "Cóbrala ${dondeSeCobra(c.isTableOrder, conMesas, c.orderNumber)}. Si su servicio está en esta venta, quítalo."
 }

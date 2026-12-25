@@ -32,6 +32,7 @@ import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -82,6 +83,7 @@ class AnticipoDelClienteTest {
         CuentaConAnticipo(orderId = orden, orderNumber = "RES-77", guestName = nombre, startsAt = "2026-12-28T16:00:00.000Z", productIds = productos, remaining = faltan)
 
     private fun renglon(producto: String, cuantos: Int = 1) = CartItem(type = CartItemType.ProductItem(producto), name = producto, unitPrice = 50000, quantity = cuantos)
+    private val libre = CartItem(type = CartItemType.CustomAmount, name = "Otro importe", unitPrice = 80000)
     private fun ventaCon(vararg productos: String) = CartState(items = productos.map { renglon(it) })
 
     /** «Inscribir y cobrar»: los lugares de la clase quedan en la venta, ligada a la cita que se acaba de hacer. */
@@ -167,13 +169,16 @@ class AnticipoDelClienteTest {
         for (sinNombre in listOf(null, "", " ")) assertTrue(texto("500", sinNombre).startsWith("La cuenta de la cita de este cliente de hoy a las 10:00 a. m. ya está abierta, "))
     }
 
-    @Test fun `P1 la cuenta ya cobrada lo dice`() {
+    /** El SERVIDOR también contesta que no falta nada si ya se devolvió lo cobrado: sin la última frase, obedecer dejaba de cobrar esa parte. */
+    @Test fun `P1 la cuenta ya cobrada lo dice, y que hacer si se la reembolsaron`() {
         for (cobrada in listOf("0", "0.00")) assertEquals(
-            "La cita de Ana de hoy a las 10:00 a. m. ya se cobró. Si es la que estás cobrando, quítala de esta venta.",
+            "La cita de Ana de hoy a las 10:00 a. m. ya se cobró. Si es la que estás cobrando, quítala de esta venta. " +
+                "Si se la reembolsaron, cobra sólo lo que le devolvieron.",
             textoDeLaCuenta(cuenta(faltan = cobrada), "10:00 a. m."),
         )
         assertEquals(
-            "La cita de este cliente de hoy a la 1:00 p. m. ya se cobró. Si es la que estás cobrando, quítala de esta venta.",
+            "La cita de este cliente de hoy a la 1:00 p. m. ya se cobró. Si es la que estás cobrando, quítala de esta venta. " +
+                "Si se la reembolsaron, cobra sólo lo que le devolvieron.",
             textoDeLaCuenta(cuenta(faltan = "0", nombre = null).copy(isTableOrder = true), "1:00 p. m."),
         )
     }
@@ -276,7 +281,6 @@ class AnticipoDelClienteTest {
 
     /** Un importe libre no dice de qué es: puede ser el masaje. */
     @Test fun `P1 un importe libre junto a la clase tambien avisa`() {
-        val libre = CartItem(type = CartItemType.CustomAmount, name = "Importe", unitPrice = 80000)
         assertEquals(masaje, masaje.paraLaVenta(suClase(libre), emptySet()))
     }
 
@@ -323,6 +327,18 @@ class AnticipoDelClienteTest {
         assertEquals(listOf("con-saldo", "cobrada"), salen("shampoo", "barba"))
         assertEquals(listOf("con-saldo"), salen("shampoo"))
         assertEquals(listOf("con-saldo"), salen())
+    }
+
+    /** Quien teclea «$800» en vez de tocar el servicio no se enteraba de que esa cita ya se había cobrado. Un paquete sí dice qué es. */
+    @Test fun `P1 con un importe tecleado la cita ya cobrada tambien avisa`() {
+        val cobrada = AnticiposDeHoy(cuentas = listOf(cuenta(faltan = "0")))
+        val paquete = CartItem(type = CartItemType.CreditPack("p1"), name = "8 clases", unitPrice = 80000)
+        fun avisa(vararg renglones: CartItem) = cobrada.paraLaVenta(CartState(items = renglones.toList()), emptySet()) == cobrada
+        assertTrue(avisa(libre))
+        assertTrue("junto a otro producto", avisa(renglon("shampoo"), libre))
+        assertFalse("sólo otro producto", avisa(renglon("shampoo")))
+        assertFalse("un paquete", avisa(paquete))
+        assertFalse("el carrito vacío", avisa())
     }
 
     // MARK: - Nunca estorba

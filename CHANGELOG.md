@@ -400,7 +400,8 @@
   reservaciones lee «No le cobres aquí ese servicio: quítalo de esta venta, pide que marquen su llegada y cóbrale en Más › Cuentas, ya con el anticipo
   descontado.», o «en Mesas» si la cita tiene mesa. Si la cuenta de su cita ya está abierta dice la hora de la cita, cuánto falta y dónde se cobra: Más ›
   Cuentas, con su folio, o Mesas. En un aparato que no está en modo Mesas dice «en Mesas, en un aparato que esté en ese modo», y la ficha de la cita
-  también. Si ya se cobró, sólo avisa cuando la venta trae uno de sus servicios. Al inscribir a una clase, la venta que es nada más esa clase no avisa; con
+  también. Si ya se cobró, sólo avisa cuando la venta trae uno de sus servicios o un importe tecleado, y agrega «Si se la reembolsaron, cobra sólo lo que le
+  devolvieron.». Al inscribir a una clase, la venta que es nada más esa clase no avisa; con
   otro producto, un importe libre o más lugares que los inscritos, sí. Elegir otra vez al mismo cliente vuelve a preguntar. El aviso queda fijo sobre
   «Guardar carrito» y «Cobrar», también con el carrito vacío. Sólo avisa: nunca frena la venta, y sin internet no aparece. Necesita el SERVIDOR nuevo; con uno viejo se ve como antes. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Al cobrar en Mesas la cuenta de una cita se ve lo que ya pagó en línea (ANDROID y WINDOWS, hz:0e9fdf20:D1).** «Pagos», la pantalla final y el ticket
