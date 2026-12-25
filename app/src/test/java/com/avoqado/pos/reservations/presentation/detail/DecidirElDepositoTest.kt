@@ -1,0 +1,281 @@
+package com.avoqado.pos.reservations.presentation.detail
+
+import androidx.lifecycle.SavedStateHandle
+import com.avoqado.pos.MainDispatcherRule
+import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.util.ConnectivityMonitor
+import com.avoqado.pos.reservations.data.PendingReservationActionDao
+import com.avoqado.pos.reservations.data.ReservationApi
+import com.avoqado.pos.reservations.data.ReservationApiException
+import com.avoqado.pos.reservations.data.ReservationRepository
+import com.avoqado.pos.reservations.data.ReservationRepository.ActionPayload
+import com.avoqado.pos.reservations.data.model.CancelReservationRequest
+import com.avoqado.pos.reservations.data.model.DecisionDelDeposito
+import com.avoqado.pos.reservations.data.model.DepositStatus
+import com.avoqado.pos.reservations.data.model.Reservation
+import com.avoqado.pos.reservations.data.model.ReservationChannel
+import com.avoqado.pos.reservations.data.model.ReservationStatus
+import com.avoqado.pos.reservations.domain.ReservationAction
+import com.avoqado.pos.reservations.domain.ReservationsCapability
+import com.avoqado.pos.reservations.presentation.detail.DestinoDelDeposito.KEEP
+import com.avoqado.pos.reservations.presentation.detail.DestinoDelDeposito.REFUND
+import com.avoqado.pos.reservations.presentation.detail.DestinoDelDeposito.SETTLED
+import com.avoqado.pos.reservations.presentation.detail.RespuestaDelAnticipo.NO_VINO
+import com.avoqado.pos.reservations.presentation.detail.RespuestaDelAnticipo.SOLO_LO_QUE_FALTABA
+import com.avoqado.pos.reservations.presentation.detail.RespuestaDelAnticipo.TODAVIA_NO
+import com.avoqado.pos.reservations.presentation.detail.RespuestaDelAnticipo.TODO
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import java.net.SocketTimeoutException
+
+/** hz:0e9fdf20:D4 · «¿Qué hacemos con sus $300.00?»: qué se manda y qué se dice con cada respuesta. Con el repositorio de verdad. */
+class DecidirElDepositoTest {
+    @get:Rule val mainRule = MainDispatcherRule()
+
+    private val api = mockk<ReservationApi>()
+    private val dao = mockk<PendingReservationActionDao> { every { pendingCount() } returns flowOf(0) }
+    private var conRed = true
+    private val red = mockk<ConnectivityMonitor>(relaxed = true) {
+        every { isConnected } returns MutableStateFlow(true)
+        every { isServerReachable } returns MutableStateFlow(true)
+        every { isOnline() } answers { conRed }
+    }
+    private val almacen = mockk<SecureStorage>(relaxed = true) { every { venueId } returns "v" }
+
+    private val opciones = listOf("REFUND", "KEEP", "NOT_CHARGED", "CHARGED_REMAINDER", "CHARGED_ALL")
+    private val viva = Reservation(
+        id = "r1", venueId = "v", confirmationCode = "RES-ANA", cancelSecret = "s",
+        status = ReservationStatus.CONFIRMED, channel = ReservationChannel.DASHBOARD,
+        startsAt = "2026-04-29T16:00:00.000Z", endsAt = "2026-04-29T17:00:00.000Z",
+        duration = 60, createdAt = "...", updatedAt = "2026-04-29T16:00:00.000Z",
+        depositAmount = "300", depositStatus = DepositStatus.PAID,
+        depositDecision = DecisionDelDeposito("300", listOf("NOT_CHARGED", "NO_SHOW"), "ASK", listOf("REFUND", "KEEP"), listOf("REFUND", "KEEP")),
+    )
+    private val noVino = viva.copy(status = ReservationStatus.NO_SHOW, depositDecision = DecisionDelDeposito("300", opciones))
+    private val cancelada = viva.copy(status = ReservationStatus.CANCELLED, depositDecision = DecisionDelDeposito("300", listOf("REFUND", "KEEP", "SETTLED")))
+
+    /** Como contesta el SERVIDOR una escritura: la reserva, sin `depositDecision` (sólo la trae la lectura de la ficha). */
+    private fun Reservation.contestada() = copy(updatedAt = "2026-04-29T16:01:00.000Z", depositDecision = null)
+    private val retenido = noVino.contestada().copy(depositStatus = DepositStatus.FORFEITED)
+    private val enProceso = noVino.contestada().copy(refundStatus = "PENDING")
+
+    private val todo = ReservationsCapability(true, true, true, true)
+    private fun abrir(r: Reservation, c: ReservationsCapability = todo): ReservationDetailViewModel {
+        coEvery { api.get("r1", any(), any()) } returns Result.success(r)
+        return ReservationDetailViewModel(
+            ReservationRepository(api, dao, red), { c }, almacen, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true),
+            SavedStateHandle(mapOf("reservationId" to "r1")), red, mockk(),
+        )
+    }
+
+    private fun ReservationDetailViewModel.salioBien(accion: ReservationAction) {
+        assertNull(state.value.error)
+        assertEquals(accion, state.value.justCompletedAction)
+        assertNull(state.value.pendingAction)
+    }
+
+    private fun ReservationDetailViewModel.dice(texto: String) {
+        assertEquals(texto, state.value.error)
+        assertNull("nunca una palomita", state.value.justCompletedAction)
+        assertNull(state.value.pendingAction)
+    }
+
+    private val SIN_GUARDAR = "No se guardó qué hacer con su dinero. Revisa la reserva."
+
+    // MARK: - A dónde va cada una
+
+    /** La otra ruta le cancelaría su cuenta a quien marcaron «Sí llegó» en ese rato; `no-show` contesta error. */
+    @Test fun `P1 en No se presento devolver va por no-show y quedarselos por keep`() {
+        coEvery { api.noShow("r1", any(), any(), any()) } returns Result.success(enProceso)
+        coEvery { api.depositKeep("r1", any()) } returns Result.success(retenido)
+
+        abrir(noVino).apply { decidirDeposito(REFUND) }.salioBien(ReservationAction.DEPOSIT_REFUND)
+        coVerify(exactly = 1) { api.noShow("r1", any(), false, "REFUND") }
+        abrir(noVino).apply { decidirDeposito(KEEP) }.salioBien(ReservationAction.DEPOSIT_KEEP)
+        coVerify(exactly = 1) { api.depositKeep("r1", any()) }
+        coVerify(exactly = 0) { api.depositRefund(any(), any(), any()) }
+    }
+
+    /** `answersDepositQuestion` es «Le cobramos todo», y a ése no se le avisa que se le devuelve. */
+    @Test fun `P1 en una Cancelada devolver va por refund con el cuerpo vacio, y Si vino por settled`() {
+        val yaDescontado = cancelada.contestada().copy(depositSettledAt = "2026-04-29T16:01:00.000Z")
+        coEvery { api.depositRefund("r1", any(), any()) } returns Result.success(cancelada.contestada().copy(refundStatus = "PENDING"))
+        coEvery { api.depositSettled("r1", any()) } returns Result.success(yaDescontado)
+
+        abrir(cancelada).apply { decidirDeposito(REFUND) }.salioBien(ReservationAction.DEPOSIT_REFUND)
+        coVerify(exactly = 1) { api.depositRefund("r1", any(), false) }
+        abrir(cancelada).apply { decidirDeposito(SETTLED) }.salioBien(ReservationAction.DEPOSIT_SETTLED)
+        coVerify(exactly = 1) { api.depositSettled("r1", any()) }
+        coVerify(exactly = 0) { api.noShow(any(), any(), any(), any()) }
+    }
+
+    @Test fun `Le cobramos todo sigue diciendo que contesta la caja`() {
+        val vm = abrir(viva.copy(status = ReservationStatus.CHECKED_IN, depositDecision = DecisionDelDeposito("300", listOf("CHARGED_ALL"))))
+        coEvery { api.depositRefund("r1", any(), any()) } returns Result.success(viva.contestada().copy(refundStatus = "PENDING"))
+        vm.contestarAnticipo(TODO)
+        vm.salioBien(ReservationAction.DEPOSIT_REFUND)
+        coVerify(exactly = 1) { api.depositRefund("r1", any(), true) }
+    }
+
+    @Test fun `P1 lo que no se ofrece o no puede esa persona no sale`() {
+        abrir(viva).decidirDeposito(REFUND) // viva: ahí se decide al cancelar o al marcar que no vino
+        abrir(noVino).decidirDeposito(SETTLED)
+        abrir(noVino, todo.copy(canCancel = false)).decidirDeposito(KEEP)
+        abrir(noVino, todo.copy(canUpdate = false)).decidirDeposito(KEEP)
+        abrir(cancelada, todo.copy(canUpdate = false)).decidirDeposito(SETTLED)
+        coVerify(exactly = 0) {
+            api.noShow(any(), any(), any(), any()); api.depositKeep(any(), any())
+            api.depositRefund(any(), any(), any()); api.depositSettled(any(), any())
+        }
+    }
+
+    @Test fun `P1 doble toque - una sola peticion, y mientras va no sale otra respuesta`() {
+        val respuesta = CompletableDeferred<Result<Reservation>>()
+        coEvery { api.depositKeep("r1", any()) } coAnswers { respuesta.await() }
+        val vm = abrir(noVino)
+        vm.decidirDeposito(KEEP)
+        vm.decidirDeposito(KEEP)
+        vm.decidirDeposito(REFUND)
+        vm.contestarAnticipo(SOLO_LO_QUE_FALTABA)
+        assertEquals(ReservationAction.DEPOSIT_KEEP, vm.state.value.pendingAction)
+        respuesta.complete(Result.success(retenido))
+        vm.salioBien(ReservationAction.DEPOSIT_KEEP)
+        coVerify(exactly = 1) { api.depositKeep("r1", any()) }
+        coVerify(exactly = 0) { api.noShow(any(), any(), any(), any()); api.depositSettled(any(), any()) }
+    }
+
+    // MARK: - Al cancelar y al marcar «No se presentó»
+
+    @Test fun `P1 cancelar y marcar No se presento mandan la respuesta, y sin ella lo de hoy`() {
+        coEvery { api.cancel("r1", any(), any()) } returns Result.success(null)
+        coEvery { api.noShow("r1", any(), any(), any()) } returns Result.success(retenido)
+
+        abrir(viva).apply { runAction(ReservationAction.CANCEL, ActionPayload.Cancel("Ya no puede", "KEEP")) }.salioBien(ReservationAction.CANCEL)
+        coVerify(exactly = 1) { api.cancel("r1", CancelReservationRequest("Ya no puede", "KEEP"), any()) }
+        abrir(viva).apply { runAction(ReservationAction.CANCEL, ActionPayload.Cancel(null)) }.salioBien(ReservationAction.CANCEL)
+        coVerify(exactly = 1) { api.cancel("r1", CancelReservationRequest(null, null), any()) }
+
+        abrir(viva).apply { runAction(ReservationAction.NO_SHOW, ActionPayload.NoSePresento("KEEP", contestaElAnticipo = false)) }.salioBien(ReservationAction.NO_SHOW)
+        coVerify(exactly = 1) { api.noShow("r1", any(), false, "KEEP") }
+        abrir(viva).apply { contestarAnticipo(NO_VINO, KEEP) }.salioBien(ReservationAction.NO_SHOW)
+        coVerify(exactly = 1) { api.noShow("r1", any(), true, "KEEP") }
+        abrir(viva).contestarAnticipo(NO_VINO)
+        coVerify(exactly = 1) { api.noShow("r1", any(), true, null) }
+        abrir(viva).runAction(ReservationAction.NO_SHOW)
+        coVerify(exactly = 1) { api.noShow("r1", any(), false, null) }
+    }
+
+    /** Quien no puede cancelar recibe un 200 y su respuesta se ignora: nunca una palomita. */
+    @Test fun `P1 un 200 que no guardo el dinero se dice, empezando con lo que si quedo`() {
+        val sinTocar = noVino.contestada()
+        coEvery { api.noShow("r1", any(), any(), any()) } returns Result.success(sinTocar)
+        coEvery { api.depositKeep("r1", any()) } returns Result.success(sinTocar)
+        coEvery { api.cancel("r1", any(), any()) } returns Result.success(cancelada.contestada())
+
+        abrir(noVino).apply { decidirDeposito(REFUND) }.dice(SIN_GUARDAR)
+        abrir(noVino).apply { decidirDeposito(KEEP) }.dice(SIN_GUARDAR)
+        abrir(viva).apply { runAction(ReservationAction.NO_SHOW, ActionPayload.NoSePresento("KEEP", false)) }.dice("Marcada como «No se presentó». $SIN_GUARDAR")
+        abrir(viva).apply { contestarAnticipo(NO_VINO, REFUND) }.dice("Marcada como «No se presentó». $SIN_GUARDAR")
+        val vm = abrir(viva).apply { runAction(ReservationAction.CANCEL, ActionPayload.Cancel(null, "REFUND")) }
+        vm.dice("Reserva cancelada. $SIN_GUARDAR")
+        assertEquals("cancelada sí quedó", ReservationStatus.CANCELLED, vm.state.value.reservation?.status)
+
+        // Sin haber contestado nada, que quede sin decidir es lo de hoy.
+        abrir(viva).apply { runAction(ReservationAction.CANCEL, ActionPayload.Cancel(null)) }.salioBien(ReservationAction.CANCEL)
+        abrir(viva).apply { runAction(ReservationAction.NO_SHOW) }.salioBien(ReservationAction.NO_SHOW)
+    }
+
+    @Test fun `P1 el banco rechazo la devolucion - se dice, empezando con lo que si quedo`() {
+        val rechazada = noVino.contestada().copy(refundStatus = "FAILED")
+        coEvery { api.noShow("r1", any(), any(), any()) } returns Result.success(rechazada)
+        coEvery { api.cancel("r1", any(), any()) } returns Result.success(rechazada.copy(status = ReservationStatus.CANCELLED))
+
+        abrir(noVino).apply { decidirDeposito(REFUND) }.dice(DEVOLUCION_RECHAZADA)
+        abrir(viva).apply { runAction(ReservationAction.NO_SHOW, ActionPayload.NoSePresento("REFUND", false)) }
+            .dice("Marcada como «No se presentó». $DEVOLUCION_RECHAZADA")
+        abrir(viva).apply { runAction(ReservationAction.CANCEL, ActionPayload.Cancel(null, "REFUND")) }.dice("Reserva cancelada. $DEVOLUCION_RECHAZADA")
+    }
+
+    // MARK: - «Sí vino» y luego «Todavía no le cobramos»
+
+    @Test fun `P1 la llegada quedo sin cuenta - siguen las de la caja y ya no se ofrece devolverle`() {
+        val vm = abrir(noVino)
+        val llego = noVino.contestada().copy(status = ReservationStatus.CHECKED_IN, outcome = "applied", orderError = "ORDER_CREATION_FAILED")
+        coEvery { api.checkIn("r1", any(), true) } returns Result.success(llego)
+        coEvery { api.get("r1", any(), any()) } returns Result.failure(SocketTimeoutException("timeout"))
+
+        vm.contestarAnticipo(TODAVIA_NO)
+
+        vm.dice("Su llegada quedó marcada, pero no se abrió su cuenta. Vuelve a tocar «Todavía no le cobramos»")
+        val s = vm.state.value
+        assertEquals(ReservationStatus.CHECKED_IN, s.reservation?.status)
+        assertEquals(listOf(TODAVIA_NO, SOLO_LO_QUE_FALTABA, TODO), s.respuestasDelAnticipo)
+        assertEquals(emptyList<DestinoDelDeposito>(), destinosPosibles(s.reservation!!, s.capability))
+    }
+
+    // MARK: - Sin respuesta, sin red y rechazos
+
+    @Test fun `P1 respuesta perdida - no se afirma nada, y el segundo toque lleva la misma llave`() {
+        val llaves = mutableListOf<String?>()
+        coEvery { api.noShow("r1", captureNullable(llaves), false, "REFUND") } returns Result.failure(SocketTimeoutException("timeout"))
+        coEvery { api.releer("r1") } returns Result.success(noVino)
+        val vm = abrir(noVino)
+        vm.decidirDeposito(REFUND)
+        vm.dice("Sin conexión: no sabemos si se guardó. Revisa la reserva.")
+        assertTrue("en gris, no en rojo", vm.state.value.errorSinRed)
+        assertEquals("nada se reenvía solo", 1, llaves.size)
+        vm.decidirDeposito(REFUND)
+        assertEquals(2, llaves.size)
+        assertEquals(llaves[0], llaves[1])
+
+        // Otra respuesta es otro toque.
+        val deKeep = mutableListOf<String?>()
+        coEvery { api.depositKeep("r1", captureNullable(deKeep)) } returns Result.success(retenido)
+        vm.decidirDeposito(KEEP)
+        assertNotEquals(llaves[0], deKeep.single())
+    }
+
+    @Test fun `sin red no sale nada y dice para que hace falta, con la palabra de su dinero`() {
+        val vm = abrir(cancelada)
+        val conAnticipo = abrir(cancelada.copy(depositRequestedAt = "2026-04-28T09:00:00.000Z"))
+        conRed = false
+        fun para(que: String) = "Sin conexión: para $que necesitas internet. Inténtalo cuando regrese."
+        vm.apply { decidirDeposito(KEEP) }.dice(para("decir qué hacer con su dinero"))
+        vm.apply { decidirDeposito(REFUND) }.dice(para("devolver el depósito"))
+        vm.apply { decidirDeposito(SETTLED) }.dice(para("contestar qué pasó con el depósito"))
+        conAnticipo.apply { decidirDeposito(REFUND) }.dice(para("devolver el anticipo"))
+        assertTrue(vm.state.value.errorSinRed)
+        coVerify(exactly = 0) { api.depositKeep(any(), any()); api.depositRefund(any(), any(), any()); api.depositSettled(any(), any()) }
+    }
+
+    @Test fun `un rechazo dice el texto del SERVIDOR y relee la ficha`() {
+        val vm = abrir(noVino)
+        coEvery { api.depositKeep("r1", any()) } returns
+            Result.failure(ReservationApiException(409, "Ya contestaron qué se hace con este depósito.", code = "DEPOSIT_ALREADY_ANSWERED"))
+        coEvery { api.get("r1", any(), any()) } returns Result.success(enProceso)
+        vm.decidirDeposito(KEEP)
+        vm.dice("Ya contestaron qué se hace con este depósito.")
+        assertFalse(vm.state.value.errorSinRed)
+        assertEquals("PENDING", vm.state.value.reservation?.refundStatus)
+    }
+
+    /** La otra pregunta puede cambiar en otro aparato: se repasa mientras siga sin contestar. */
+    @Test fun `la ficha se sigue poniendo al dia mientras falte decidir`() {
+        assertTrue(ReservationDetailUiState(reservation = noVino).esperaDelAnticipo)
+        assertTrue(ReservationDetailUiState(reservation = cancelada).esperaDelAnticipo)
+        assertFalse(ReservationDetailUiState(reservation = retenido).esperaDelAnticipo)
+        assertFalse(ReservationDetailUiState(reservation = viva.copy(depositDecision = DecisionDelDeposito("300", onCancel = "REFUND"))).esperaDelAnticipo)
+    }
+}

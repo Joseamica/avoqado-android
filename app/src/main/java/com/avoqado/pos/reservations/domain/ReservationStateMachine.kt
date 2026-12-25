@@ -8,6 +8,9 @@ enum class ReservationAction {
 
     /** hz:0e9fdf20:D1: sólo desde «¿Qué pasó en la caja?»; nunca en la barra de botones (por eso no están en la tabla de abajo). */
     DEPOSIT_SETTLED, DEPOSIT_REFUND,
+
+    /** hz:0e9fdf20:D4: «El negocio se los queda». */
+    DEPOSIT_KEEP,
 }
 
 object ReservationStateMachine {

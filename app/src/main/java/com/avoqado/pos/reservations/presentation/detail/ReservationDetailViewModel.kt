@@ -15,6 +15,7 @@ import com.avoqado.pos.printing.routing.PrintRoutingMapper
 import com.avoqado.pos.printing.routing.RoutableItem
 import com.avoqado.pos.reservations.data.ReservationRepository
 import com.avoqado.pos.reservations.data.ReservationApiException
+import com.avoqado.pos.reservations.data.model.DepositStatus
 import com.avoqado.pos.reservations.data.model.NoShowCorrection
 import com.avoqado.pos.reservations.data.model.Reservation
 import com.avoqado.pos.reservations.data.model.ReservationStatus
@@ -192,8 +193,25 @@ class ReservationDetailViewModel @Inject constructor(
     }
 
     /** hz:0e9fdf20:D1 · «¿Qué pasó en la caja?». Va por el mismo camino, y con el mismo candado, que los botones de la barra. */
-    fun contestarAnticipo(cual: RespuestaDelAnticipo) {
-        if (cual in _state.value.respuestasDelAnticipo) ejecutar(cual.accion, ReservationRepository.ActionPayload.ContestaElAnticipo, cual)
+    fun contestarAnticipo(cual: RespuestaDelAnticipo, deposit: DestinoDelDeposito? = null) {
+        if (cual !in _state.value.respuestasDelAnticipo) return
+        val payload = deposit?.let { ReservationRepository.ActionPayload.NoSePresento(it.name, contestaElAnticipo = true) }
+        ejecutar(cual.accion, payload ?: ReservationRepository.ActionPayload.ContestaElAnticipo, cual)
+    }
+
+    /** hz:0e9fdf20:D4 · «Guardar respuesta» de «¿Qué hacemos con sus $300.00?», en una cancelada o que no se presentó. */
+    fun decidirDeposito(cual: DestinoDelDeposito) {
+        val s = _state.value
+        val r = s.reservation ?: return
+        if (!puedeDecidir(r, s.capability) || cual !in destinosPosibles(r, s.capability)) return
+        when (cual) {
+            DestinoDelDeposito.REFUND -> ejecutar(
+                ReservationAction.DEPOSIT_REFUND,
+                ReservationRepository.ActionPayload.DevolverAQuienNoVino.takeIf { r.status == ReservationStatus.NO_SHOW },
+            )
+            DestinoDelDeposito.KEEP -> ejecutar(ReservationAction.DEPOSIT_KEEP, null)
+            DestinoDelDeposito.SETTLED -> ejecutar(ReservationAction.DEPOSIT_SETTLED, null)
+        }
     }
 
     private fun ejecutar(action: ReservationAction, payload: ReservationRepository.ActionPayload?, respuesta: RespuestaDelAnticipo? = null) {
@@ -229,17 +247,26 @@ class ReservationDetailViewModel @Inject constructor(
             // Codex A4 #7: la llegada quedó, pero su cuenta no se abrió: se dice en vez de «¡Cliente registrado!» (sin mandar a
             // cobrar: si la visita la paga un pase, no hay nada que cobrar; A5 #8).
             val sinCuenta = action == ReservationAction.CHECK_IN && r.getOrNull()?.orderError != null
-            // hz:0e9fdf20:D1: un 200 que no salió bien nunca se enseña como listo.
+            // hz:0e9fdf20:D1 y D4: un 200 que no salió bien nunca se enseña como listo. Si además canceló o marcó, va primero lo que sí quedó.
+            val quedo = r.getOrNull()
+            val decidio = payload?.deposit != null || (respuesta == null && action in DECIDEN_SU_DINERO)
+            val loQueSiQuedo =
+                if (action == ReservationAction.CANCEL || action == ReservationAction.NO_SHOW) "${successCopy(action, null)}. " else ""
             val quedoMal = when {
                 sinCuenta -> if (respuesta == null) LLEGADA_SIN_CUENTA else ANTICIPO_SIN_CUENTA
-                action == ReservationAction.DEPOSIT_REFUND && r.getOrNull()?.refundStatus == "FAILED" -> DEVOLUCION_RECHAZADA
+                quedo?.refundStatus == "FAILED" && (decidio || action == ReservationAction.DEPOSIT_REFUND) -> loQueSiQuedo + DEVOLUCION_RECHAZADA
+                decidio && quedo?.depositStatus == DepositStatus.PAID && quedo.refundStatus == null && quedo.depositSettledAt == null ->
+                    loQueSiQuedo + DINERO_SIN_GUARDAR
                 else -> null
             }
             _state.update { current ->
                 when {
                     quedoMal != null -> current.conLaMasNueva(
                         // Sin su cuenta, la pregunta sigue: la respuesta de una llegada no la trae.
-                        r.getOrNull()?.let { if (sinCuenta) it.copy(depositQuestion = current.reservation?.depositQuestion) else it },
+                        quedo?.let {
+                            if (!sinCuenta) it
+                            else it.copy(depositQuestion = current.reservation?.depositQuestion, depositDecision = current.reservation?.depositDecision)
+                        },
                     ).copy(pendingAction = null, error = quedoMal)
                     r.isSuccess -> current.conLaMasNueva(r.getOrNull()).copy(
                         pendingAction = null,
@@ -251,7 +278,9 @@ class ReservationDetailViewModel @Inject constructor(
                     aviso != null -> current.conLaMasNueva((aviso as? ReservationRepository.AvisoConReserva)?.current).copy(
                         pendingAction = null,
                         errorSinRed = true,
-                        error = aviso.message,
+                        // Sin red sale de aquí: el repositorio no sabe si en esta reserva se dice «anticipo» o «depósito».
+                        error = current.reservation?.takeIf { aviso is ReservationRepository.OfflineRequiredException && action in DECIDEN_SU_DINERO }
+                            ?.let { ReservationRepository.mensajeSinRed(action, it.palabra) } ?: aviso.message,
                     )
                     r.exceptionOrNull() is SesionSinRenovar -> current.copy(
                         pendingAction = null,
@@ -416,6 +445,9 @@ class ReservationDetailViewModel @Inject constructor(
         /** Codex A5 #8: puede ser una visita que paga un pase: no se manda a cobrar sin revisar. */
         const val LLEGADA_SIN_CUENTA = "Se registró la llegada, pero no se abrió su cuenta. Revisa la cita antes de cobrarla."
         const val ANTICIPO_SIN_CUENTA = "Su llegada quedó marcada, pero no se abrió su cuenta. Vuelve a tocar «Todavía no le cobramos»"
+        /** hz:0e9fdf20:D4: quien no puede cancelar recibe un 200 y su respuesta no se guarda. */
+        const val DINERO_SIN_GUARDAR = "No se guardó qué hacer con su dinero. Revisa la reserva."
+        private val DECIDEN_SU_DINERO = setOf(ReservationAction.DEPOSIT_KEEP, ReservationAction.DEPOSIT_REFUND, ReservationAction.DEPOSIT_SETTLED)
         /** Nadie puso el PIN: por qué hacía falta, sin el nombre del permiso. */
         const val DESHACER_PIDE_GERENTE =
             "Esta llegada la marcó otra persona y su cuenta sigue sin cobrar: para deshacerla hace falta un gerente."

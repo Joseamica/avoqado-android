@@ -15,4 +15,4 @@ data class RescheduleRequest(
 )
 
 @Serializable
-data class CancelReservationRequest(val reason: String? = null)
+data class CancelReservationRequest(val reason: String? = null, val deposit: String? = null)

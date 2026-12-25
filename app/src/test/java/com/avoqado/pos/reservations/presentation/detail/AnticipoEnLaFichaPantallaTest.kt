@@ -79,11 +79,11 @@ class AnticipoEnLaFichaPantallaTest {
         dice(cobradoTodo.copy(refundStatus = "UN_VALOR_NUEVO"), "Anticipo", "Pagado")
     }
 
-    @Test fun `el anticipo lleva centavos como lo demas de la caja, y el deposito en linea su monto como hoy`() {
+    @Test fun `el anticipo lleva centavos como lo demas de la caja, y el deposito en linea tambien`() {
         pintar()
         dice(anticipo.copy(depositAmount = "1300"), "Anticipo", "\$1,300.00")
         dice(anticipo.copy(depositAmount = "N/A"), "Anticipo", "N/A")
-        dice(deposito.copy(depositAmount = "300"), "Depósito", "300")
+        dice(deposito.copy(depositAmount = "300"), "Depósito", "\$300.00")
     }
 
     @Test fun `el deposito en linea se ve igual que hoy`() {

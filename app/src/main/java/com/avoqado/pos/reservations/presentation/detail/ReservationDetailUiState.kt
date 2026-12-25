@@ -44,12 +44,17 @@ data class ReservationDetailUiState(
     /** hz:0e9fdf20:D1: falta que el cliente pague, que alguien conteste o que llegue la devolución: puede cambiar sin tocar esta caja. */
     val esperaDelAnticipo: Boolean
         get() = reservation?.let {
-            it.depositQuestion != null || it.refundStatus == "PENDING" ||
+            it.depositQuestion != null || !it.depositDecision?.options.isNullOrEmpty() || it.refundStatus == "PENDING" ||
                 (it.depositRequestedAt != null && it.depositStatus == DepositStatus.PENDING && it.porLlegar)
         } == true
 
-    /** D4: «Sí llegó» sólo sobre un «No se presentó» y con permiso de editar reservaciones. */
-    val canUndoNoShow: Boolean get() = reservation?.status == ReservationStatus.NO_SHOW && capability.canUpdate
+    /**
+     * D4: «Sí llegó» sólo sobre un «No se presentó» y con permiso de editar reservaciones. Tampoco si «Sí vino» y «Todavía no le cobramos» ya
+     * hacen lo mismo (hz:0e9fdf20:D4): dos botones casi iguales confunden.
+     */
+    val canUndoNoShow: Boolean
+        get() = reservation?.status == ReservationStatus.NO_SHOW && capability.canUpdate &&
+            "NOT_CHARGED" !in reservation.depositDecision?.options.orEmpty()
 
     /** Sin botón donde el SERVIDOR siempre diría que no: la llegada que corrigió un «No se presentó» y la visita de un pase. */
     val canUndoCheckIn: Boolean

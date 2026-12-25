@@ -121,7 +121,7 @@ class ReservationRepository @Inject constructor(
         // contestaría que ésa ya se deshizo, y habría que tocar dos veces.
         // Vale para las dos llegadas: la de la barra y la de «Todavía no le cobramos».
         if (deshace) llaves.keys.removeIf { it.reservationId == reservationId && it.action == ReservationAction.CHECK_IN }
-        val contestaElAnticipo = payload == ActionPayload.ContestaElAnticipo
+        val contestaElAnticipo = payload == ActionPayload.ContestaElAnticipo || (payload as? ActionPayload.NoSePresento)?.contestaElAnticipo == true
         val plazo = if (deshace) PLAZO_CON_GERENTE_MS else PLAZO_DE_ESCRITURA_MS
         val r = conLlave(toque, action, reservationId, sinSaberSiSeGuardo(action), llaveDe(toque), plazo) { llave ->
             when (action) {
@@ -132,14 +132,17 @@ class ReservationRepository @Inject constructor(
                     api.undoCheckIn(reservationId, UndoCheckInRequest(it.expectedCheckedInAt), contexto)
                 }
                 ReservationAction.COMPLETE -> api.complete(reservationId, llave).map { it as Reservation? }
-                ReservationAction.NO_SHOW -> api.noShow(reservationId, llave, contestaElAnticipo).map { it as Reservation? }
+                ReservationAction.NO_SHOW -> api.noShow(reservationId, llave, contestaElAnticipo, payload?.deposit).map { it as Reservation? }
                 ReservationAction.DEPOSIT_SETTLED -> api.depositSettled(reservationId, llave).map { it as Reservation? }
-                ReservationAction.DEPOSIT_REFUND -> api.depositRefund(reservationId, llave).map { it as Reservation? }
+                ReservationAction.DEPOSIT_REFUND ->
+                    if (payload == ActionPayload.DevolverAQuienNoVino) api.noShow(reservationId, llave, deposit = payload.deposit).map { it as Reservation? }
+                    else api.depositRefund(reservationId, llave, contestaElAnticipo).map { it as Reservation? }
+                ReservationAction.DEPOSIT_KEEP -> api.depositKeep(reservationId, llave).map { it as Reservation? }
                 ReservationAction.CANCEL -> api.cancel(
                     reservationId,
                     (payload as? ActionPayload.Cancel)?.toRequest() ?: CancelReservationRequest(),
                     llave,
-                ).map { null }
+                )
                 ReservationAction.RESCHEDULE -> api.reschedule(
                     reservationId,
                     (payload as ActionPayload.Reschedule).toRequest(),
@@ -356,8 +359,11 @@ class ReservationRepository @Inject constructor(
     }
 
     sealed interface ActionPayload {
-        data class Cancel(val reason: String?) : ActionPayload {
-            fun toRequest() = CancelReservationRequest(reason)
+        /** hz:0e9fdf20:D4: qué se contestó por lo que el cliente ya pagó en línea; null si no se contestó nada. */
+        val deposit: String? get() = null
+
+        data class Cancel(val reason: String?, override val deposit: String? = null) : ActionPayload {
+            fun toRequest() = CancelReservationRequest(reason, deposit)
         }
 
         /** [expectedCheckedInAt]: la llegada que enseña la ficha; el SERVIDOR no deshace otra. [deQuien]: lo que lee el gerente. */
@@ -365,6 +371,17 @@ class ReservationRepository @Inject constructor(
 
         /** hz:0e9fdf20:D1: contesta «¿Qué pasó en la caja?». Aparte de decírselo al SERVIDOR, su llave no es la del botón de la barra. */
         data object ContestaElAnticipo : ActionPayload
+
+        /** Marcar «No se presentó» y decir qué se hace con su dinero. [contestaElAnticipo]: salió de «No vino». */
+        data class NoSePresento(override val deposit: String, val contestaElAnticipo: Boolean) : ActionPayload
+
+        /**
+         * «Se le devuelven» en una que ya dice «No se presentó». Va por la ruta de marcarla: si en ese rato le pusieron «Sí llegó», contesta
+         * error; la de devolver le cancelaría su cuenta.
+         */
+        data object DevolverAQuienNoVino : ActionPayload {
+            override val deposit: String get() = "REFUND"
+        }
 
         data class Reschedule(
             val startsAt: String,
@@ -433,7 +450,8 @@ class ReservationRepository @Inject constructor(
         const val REVISAR_VERSION_ANTERIOR =
             "Se guardó sin internet en una versión anterior: revisa la reserva y repítelo si hace falta."
 
-        fun mensajeSinRed(action: ReservationAction): String {
+        /** [palabra]: «anticipo» o «depósito», como se le dice en esa reserva. */
+        fun mensajeSinRed(action: ReservationAction, palabra: String = "anticipo"): String {
             val para = when (action) {
                 ReservationAction.CONFIRM -> "confirmar la reserva"
                 ReservationAction.CHECK_IN -> "marcar la llegada"
@@ -444,8 +462,9 @@ class ReservationRepository @Inject constructor(
                 ReservationAction.RESCHEDULE -> "reagendar"
                 ReservationAction.CREATE -> "crear una reserva"
                 ReservationAction.UPDATE -> "editar"
-                ReservationAction.DEPOSIT_SETTLED -> "contestar qué pasó con el anticipo"
-                ReservationAction.DEPOSIT_REFUND -> "devolver el anticipo"
+                ReservationAction.DEPOSIT_SETTLED -> "contestar qué pasó con el $palabra"
+                ReservationAction.DEPOSIT_REFUND -> "devolver el $palabra"
+                ReservationAction.DEPOSIT_KEEP -> "decir qué hacer con su dinero"
             }
             return "Sin conexión: para $para necesitas internet. Inténtalo cuando regrese."
         }

@@ -192,7 +192,8 @@ fun ReservationDetailScreen(
                             }
                         }
                         PreguntaDelAnticipoPanel(
-                            state, isOnline, ocupada = undoUi.busyId != null, hora = formatter.formatTime(r.startsAt), onContestar = viewModel::contestarAnticipo,
+                            state, isOnline, ocupada = undoUi.busyId != null, hora = formatter.formatTime(r.startsAt),
+                            onDecidir = viewModel::decidirDeposito, onContestar = { viewModel.contestarAnticipo(it) },
                         )
                         if (state.openPendingTexts.isNotEmpty()) {
                             PendingPanel(UndoNoShowTexts.BANNER_TITLE, state.openPendingTexts) {
@@ -244,10 +245,15 @@ fun ReservationDetailScreen(
                             }
                         }
                         if (r.depositAmount != null) {
-                            val loPidioElPersonal = r.depositRequestedAt != null
-                            InfoSection(if (loPidioElPersonal) "Anticipo" else "Depósito") {
-                                InfoRow("Monto", montoDelAnticipo(r.depositAmount).takeIf { loPidioElPersonal } ?: r.depositAmount)
-                                InfoRow("Estado", if (loPidioElPersonal) estadoDelAnticipo(r) else r.depositStatus?.displayLabel)
+                            InfoSection(r.palabraConMayuscula) {
+                                InfoRow("Monto", montoDelAnticipo(r.depositAmount) ?: r.depositAmount)
+                                InfoRow("Estado", estadoDelAnticipo(r))
+                                if (r.depositRefundable) {
+                                    Text(
+                                        "Para devolverlo: en el panel, desde su cita, con «Devolver ${r.palabra}».",
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
                             }
                         }
                     }
@@ -261,7 +267,7 @@ fun ReservationDetailScreen(
             title = "¿Deshacer la llegada de ${vista.displayName}?",
             description = vista.checkedInAt?.let { "Se marcó a las ${formatter.formatTime(it)}. " }.orEmpty() +
                 "La reserva regresa a como estaba antes de marcarla. Si al llegar se abrió su cuenta y sigue sin cobrar, también se cancela." +
-                if (vista.depositStatus == DepositStatus.PAID && vista.refundStatus == null) " El anticipo pagado en línea se conserva en la reserva." else "",
+                if (vista.depositStatus == DepositStatus.PAID && vista.refundStatus == null) " El ${vista.palabra} pagado en línea se conserva en la reserva." else "",
             onDismiss = { porDeshacer = null },
             actionButton = {
                 // Se cierra al tocar: si hace falta el PIN de un gerente, su teclado no queda detrás.
@@ -288,7 +294,7 @@ fun ReservationDetailScreen(
     UndoNoShowOverlays(viewModel.undo)
 }
 
-private fun successCopy(action: ReservationAction, r: Reservation?): String = when (action) {
+internal fun successCopy(action: ReservationAction, r: Reservation?): String = when (action) {
     ReservationAction.CONFIRM -> "¡Reserva confirmada!"
     ReservationAction.CHECK_IN -> "Llegada registrada"
     ReservationAction.UNDO_CHECK_IN -> "Llegada deshecha"
@@ -298,8 +304,9 @@ private fun successCopy(action: ReservationAction, r: Reservation?): String = wh
     ReservationAction.RESCHEDULE -> "¡Reserva reagendada!"
     ReservationAction.CREATE -> "¡Reserva creada!"
     ReservationAction.UPDATE -> "¡Reserva actualizada!"
-    ReservationAction.DEPOSIT_SETTLED -> "Ya se descontó en la caja"
-    ReservationAction.DEPOSIT_REFUND -> if (r?.refundStatus == "SUCCEEDED") "Devuelto" else "Devolución en proceso"
+    // Cómo quedó su dinero, no qué se pidió: otra persona pudo contestar un segundo antes.
+    ReservationAction.DEPOSIT_SETTLED, ReservationAction.DEPOSIT_REFUND, ReservationAction.DEPOSIT_KEEP ->
+        r?.let(::estadoDelAnticipo) ?: "Respuesta guardada"
 }
 
 internal const val DESHACER_LLEGADA = "Deshacer llegada"
@@ -310,6 +317,7 @@ internal const val DEVOLUCION_RECHAZADA = "El banco rechazó la devolución. Avo
 /** hz:0e9fdf20:D1: la devolución manda: con «Le cobramos todo» trae las dos cosas, y lo que importa es si su dinero ya regresó. */
 private fun estadoDelAnticipo(r: Reservation): String? = when {
     r.refundStatus == "PENDING" -> "Devolución en proceso"
+    r.depositRequestedAt == null && r.depositStatus == DepositStatus.REFUNDED -> DepositStatus.REFUNDED.displayLabel // el depósito, como siempre
     r.refundStatus == "SUCCEEDED" -> "Devuelto"
     r.refundStatus == "FAILED" -> DEVOLUCION_RECHAZADA
     r.refundStatus == null && r.depositSettledAt != null -> "Ya se descontó en la caja"
