@@ -49,6 +49,7 @@ class ArticulosMotivoDelRechazoRepositorioTest {
         "Error al actualizar modificador" to { it.updateModifier("grupo-1", "modificador-1", "{}") },
         "Error al crear paquete de crédito" to { it.createCreditPack("{}") },
         "Error al actualizar paquete de crédito" to { it.updateCreditPack("paquete-1", "{}") },
+        "Error al crear opción de producto" to { it.createProductOption("{}") },
     )
 
     @Test

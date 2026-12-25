@@ -210,6 +210,7 @@ fun CreditPackFormSheet(
     AvoqadoFullScreenModal(
         title = if (isEditing) "Editar paquete" else "Nuevo paquete",
         onDismiss = onDismiss,
+        enviando = isSaving,
         primaryActionText = if (isEditing) "Guardar" else "Crear",
         onPrimaryAction = {
             // hz:00e03653:D1: «1,250» viajaba como 0 y el SERVIDOR decía «debe ser mayor a 0», que no era la causa.

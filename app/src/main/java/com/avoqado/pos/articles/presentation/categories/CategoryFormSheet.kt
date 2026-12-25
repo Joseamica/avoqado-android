@@ -76,6 +76,7 @@ fun CategoryFormSheet(
     AvoqadoFullScreenModal(
         title = if (isEditing) "Editar categoría" else "Nueva categoría",
         onDismiss = onDismiss,
+        enviando = isSaving,
         primaryActionText = if (isEditing) "Guardar" else "Crear",
         onPrimaryAction = {
             val handle: (Boolean) -> Unit = { ok ->

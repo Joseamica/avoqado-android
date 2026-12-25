@@ -27,6 +27,7 @@ import com.avoqado.escritorio.Bitacora
 import com.avoqado.escritorio.Escritorio
 import com.avoqado.escritorio.configuracionDeAndroid
 import com.avoqado.pos.bloqueo.PantallaDelPos
+import com.avoqado.pos.designsystem.components.AvoqadoFullScreenModal
 import com.avoqado.pos.designsystem.components.HojaQueEnvia
 import com.avoqado.pos.designsystem.components.LocalEsEscritorio
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
@@ -87,5 +88,33 @@ class HojaQueEnviaEnLaEscenaTest {
 
         assertEquals(mapOf("Esc" to 0, "arrastrar" to 0, "la X" to 0, "tocar fuera" to 0), probar(true), "mientras envia")
         assertEquals(mapOf("Esc" to 1, "arrastrar" to 1, "la X" to 1, "tocar fuera" to 1), probar(false), "sin enviar")
+    }
+
+    /** hz:94a235df:D20: los formularios de pantalla completa («Artículos»); en WINDOWS, Esc lo atiende su ventana. */
+    @Test fun `el formulario de pantalla completa no se cierra con Esc ni con la X mientras envia`() = runDesktopComposeUiTest(1280, 800) {
+        var enviando by mutableStateOf(true)
+        var cierres = 0
+        setContent {
+            CompositionLocalProvider(
+                LocalLifecycleOwner provides RaizDeEscritorio,
+                LocalEsEscritorio provides true,
+                LocalConfiguration provides configuracionDeAndroid(1280.dp, 800.dp, 1f),
+            ) {
+                AvoqadoTheme { AvoqadoFullScreenModal(title = "Nuevo cupón", onDismiss = { cierres++ }, enviando = enviando) { Text("Enviando algo") } }
+            }
+        }
+        fun salir() {
+            onNodeWithText("Enviando algo").performKeyInput { pressKey(Key.Escape) }
+            waitForIdle()
+            onNodeWithContentDescription("Cerrar").performClick()
+            waitForIdle()
+        }
+
+        salir()
+        assertEquals(0, cierres, "mientras envia")
+        runOnIdle { enviando = false }
+        waitForIdle()
+        salir()
+        assertEquals(2, cierres, "sin enviar")
     }
 }

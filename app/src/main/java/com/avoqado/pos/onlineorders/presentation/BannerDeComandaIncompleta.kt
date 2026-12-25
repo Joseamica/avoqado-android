@@ -10,12 +10,15 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
@@ -66,8 +69,12 @@ internal fun FranjaDeComandaIncompleta(
     val alcance = rememberCoroutineScope()
     var enviando by remember { mutableStateOf(false) }
     val nadaSalio = aviso.faltan.isEmpty()
+    // hz:76b70307:D1: al cerrar uno, el siguiente sale en el mismo lugar; si se quita una franja de arriba, ésta sube.
+    var y by remember { mutableFloatStateOf(0f) }
+    val tocar = sinToqueRepetido(juntas(avisos).map { it.pedido.orderId to it.faltan } to y)
     Row(
         modifier = modifier
+            .onGloballyPositioned { y = it.positionInRoot().y }
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.primaryContainer)
             .padding(horizontal = AvoqadoTheme.spacing.lg),
@@ -87,13 +94,15 @@ internal fun FranjaDeComandaIncompleta(
             TextButton(
                 enabled = !enviando,
                 onClick = {
-                    if (!enviando) {
-                        enviando = true
-                        alcance.launch { try { reimprimir(aviso) } finally { enviando = false } }
+                    tocar {
+                        if (!enviando) {
+                            enviando = true
+                            alcance.launch { try { reimprimir(aviso) } finally { enviando = false } }
+                        }
                     }
                 },
             ) { Text(if (enviando) TextosPedidosEnLinea.REIMPRIMIENDO else TextosPedidosEnLinea.REIMPRIMIR) }
         }
-        TextButton(enabled = !enviando, onClick = { juntas(avisos).forEach { entendido(it.pedido.orderId) } }) { Text("Entendido") }
+        TextButton(enabled = !enviando, onClick = { tocar { juntas(avisos).forEach { entendido(it.pedido.orderId) } } }) { Text("Entendido") }
     }
 }
