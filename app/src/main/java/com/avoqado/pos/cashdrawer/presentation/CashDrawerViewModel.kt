@@ -806,6 +806,12 @@ class CashDrawerViewModel @Inject constructor(
         _avisoDelRetiro.value = null
     }
 
+    /** El aviso de un papel (viejo o «Reimprimir») no tapa el «Se subirá…» del retiro que se acaba de hacer: va debajo (hz:ae1ef5f1:D1). */
+    private fun avisarDelPapel(texto: String) {
+        val sinConfirmar = RETIRO_SIN_CONFIRMAR.takeIf { _avisoDelRetiro.value?.startsWith(it) == true }
+        _avisoDelRetiro.value = listOfNotNull(sinConfirmar, texto).joinToString("\n\n")
+    }
+
     private fun enviar(hoja: RetiroUi.Hoja, amountCents: Int, concepto: String, autorizacion: String?, autorizadoPor: String?) {
         // 🔴 El papel se arma ANTES de enviar (r3 #9): si otra persona entra mientras viaja el retiro, sigue siendo de quien lo hizo.
         val c = comprobanteDelRetiro(hoja.localId, amountCents, concepto, autorizadoPor)
@@ -933,8 +939,8 @@ class CashDrawerViewModel @Inject constructor(
                     }
                     when (fallo) {
                         null -> _retiroReimpreso.value = true
-                        RETIRO_SIN_IMPRESORA -> _avisoDelRetiro.value = REIMPRESION_SIN_IMPRESORA
-                        else -> _avisoDelRetiro.value = REIMPRESION_NO_SALIO
+                        RETIRO_SIN_IMPRESORA -> avisarDelPapel(REIMPRESION_SIN_IMPRESORA)
+                        else -> avisarDelPapel(REIMPRESION_NO_SALIO)
                     }
                 } finally {
                     _reimprimiendoRetiro.value = false
@@ -982,8 +988,10 @@ class CashDrawerViewModel @Inject constructor(
                 // Sin impresora no hay nada nuevo que decir (se avisó al hacer el retiro): el papel queda pendiente en silencio.
                 // Si la impresora falla, se dice CUÁL retiro, nunca «quedó registrado», que suena a uno nuevo (hz:45c542ef:D5).
                 if (fallo != RETIRO_SIN_IMPRESORA) {
-                    _avisoDelRetiro.value = "No salió el papel del retiro de ${formatMoneyFromCents(c.amountCents)} de las ${c.horaTexto} " +
-                        "(${c.concepto}). Revisa la impresora: se vuelve a intentar al entrar a Caja."
+                    avisarDelPapel(
+                        "No salió el papel del retiro de ${formatMoneyFromCents(c.amountCents)} de las ${c.horaTexto} " +
+                            "(${c.concepto}). Revisa la impresora: se vuelve a intentar al entrar a Caja.",
+                    )
                 }
                 break
             }

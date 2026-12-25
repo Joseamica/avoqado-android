@@ -403,6 +403,35 @@ class CashDrawerRetiroFlujoTest {
         }
     }
 
+    /**
+     * hz:ae1ef5f1:D1 (auditoría r1 #1): sin WiFi se callan a la vez Avoqado y la impresora. El papel de un retiro VIEJO que vuelve a fallar
+     * no puede tapar «Se subirá…» del que se acaba de hacer: va debajo, y una sola vez aunque al entrar a Caja se intente dos.
+     */
+    @Test
+    fun `el papel viejo que falla no tapa el aviso del retiro nuevo`() {
+        val real = almacenReal()
+        runBlocking { real.anotar(comprobante(VENUE_ID, "loc-viejo", hizo = "Beatriz Luna", concepto = "Bajada vieja")) }
+        val papel = CompletableDeferred<Unit>().also { compuerta = it }
+        impresoraFalla = true
+        gerente()
+        resultado = ResultadoDelRetiro.Hecho(mockk(relaxed = true), null, confirmado = false)
+        val vm = vm(real)
+        vm.alEntrar()
+
+        vm.tocarRetiro()
+        vm.confirmarRetiro(500_000, "Bajada")
+        esperar("no dijo que se subirá") { vm.avisoDelRetiro.value != null }
+        papel.complete(Unit)
+        vm.esperarSuTrabajo()
+
+        assertEquals(
+            "Retiro registrado. Se subirá al servidor cuando vuelva la conexión.\n\n" +
+                "No salió el papel del retiro de \$1,200.00 de las 18:40 (Bajada vieja). Revisa la impresora: se vuelve a intentar al entrar a Caja.\n\n" +
+                "El retiro quedó registrado, pero no se imprimió el comprobante.",
+            vm.avisoDelRetiro.value,
+        )
+    }
+
     @Test
     fun `el servidor lo rechaza al momento, no se imprime y se dice`() {
         gerente()
