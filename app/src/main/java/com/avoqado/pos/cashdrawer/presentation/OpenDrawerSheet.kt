@@ -27,6 +27,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -66,6 +67,7 @@ fun OpenDrawerSheet(
         alAtras = onDismiss,
     ) {
         com.avoqado.pos.designsystem.components.ImmersiveWindow()
+        val foco = LocalFocusManager.current // el de la ventana de la hoja, no el de la pantalla de atrás
         Column(
             modifier = Modifier
                 // El teclado no tapa esta hoja: Material3 le fija ADJUST_NOTHING
@@ -134,7 +136,10 @@ fun OpenDrawerSheet(
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
 
             Button(
-                onClick = { fondoCents()?.let(onConfirm) },
+                onClick = {
+                    foco.clearFocus() // baja el teclado: si no abrió, el motivo quedaba debajo
+                    fondoCents()?.let(onConfirm)
+                },
                 enabled = !abriendo && !revisando && fondoCents() != null,
                 shape = RoundedCornerShape(50),
                 colors = ButtonDefaults.buttonColors(

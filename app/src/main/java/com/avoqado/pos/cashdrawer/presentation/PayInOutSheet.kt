@@ -2,6 +2,7 @@ package com.avoqado.pos.cashdrawer.presentation
 
 import androidx.compose.material3.SheetState
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.runtime.key
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.layout.Column
@@ -10,8 +11,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -29,12 +32,14 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
+import com.avoqado.pos.designsystem.components.SobranteQueNoLlegaALaHoja
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -71,12 +76,17 @@ fun PayInOutSheet(
         alAtras = onDismiss,
     ) {
         com.avoqado.pos.designsystem.components.ImmersiveWindow()
+        val foco = LocalFocusManager.current // el de la ventana de la hoja, no el de la pantalla de atrás
         Column(
             modifier = Modifier
                 // El teclado no tapa esta hoja: Material3 le fija ADJUST_NOTHING
                 // a su ventana, asi que el ajuste va en el contenido.
                 .imePadding()
                 .fillMaxWidth()
+                // Al deslizarse, la rueda del mouse bajaría la hoja sin «soltarla»: mientras se registra no le llega, como en [CloseDrawerSheet].
+                .then(if (ocupado) Modifier.nestedScroll(SobranteQueNoLlegaALaHoja) else Modifier)
+                // En una tableta acostada el teclado deja ~290 dp: «Confirmar» se alcanza deslizando, como en «Cerrar caja».
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = AvoqadoTheme.spacing.lg)
                 .padding(bottom = AvoqadoTheme.spacing.xxxl),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -144,6 +154,8 @@ fun PayInOutSheet(
                     val amount = amountText.toDoubleOrNull() ?: 0.0
                     val cents = (amount * 100).roundToInt() // P2 Codex: toInt() truncaba centavos
                     val note = noteText.ifBlank { null }
+                    // Suelta el teclado: con el campo enfocado, al llegar un rechazo se volvía a abrir solo y tapaba el motivo.
+                    foco.clearFocus()
                     onConfirm(cents, note)
                 },
                 enabled = montoValido && (isPayIn || noteText.isNotBlank()) && !ocupado,
