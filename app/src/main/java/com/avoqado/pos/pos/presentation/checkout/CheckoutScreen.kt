@@ -533,14 +533,14 @@ fun CheckoutScreen(
     }
     // hz:0e9fdf20:D1: ¿trae un anticipo de su cita de hoy? Al volver de su cita la pantalla se vuelve a montar y pregunta otra vez.
     val anticiposViewModel: AnticipoDelClienteViewModel = hiltViewModel()
-    // Antes de preguntar: con otra venta empieza de cero.
-    LaunchedEffect(cartState.identidadDeVenta, cartState.items) {
-        anticiposViewModel.carrito(cartState.identidadDeVenta, cartState.items.associate { it.id to it.quantity })
+    LaunchedEffect(selectedCustomer?.id, conexionParaSellos, cartState.identidadDeVenta, showPaymentFlow) {
+        if (!showPaymentFlow) anticiposViewModel.preguntar(selectedCustomer?.id)
     }
-    LaunchedEffect(selectedCustomer?.id, cartState.reservationId, conexionParaSellos, cartState.identidadDeVenta, showPaymentFlow) {
-        if (!showPaymentFlow) anticiposViewModel.preguntar(selectedCustomer?.id, cartState.reservationId)
+    val anticiposDelCliente: @Composable () -> Unit = {
+        // La cuenta de una mesa que se está cobrando, o la que quedó a medias: su propia cuenta no es noticia.
+        val ordenes = tableSessionActive?.takeIf { isTablePaying }?.idsDeLaOrden.orEmpty() + setOfNotNull(cartViewModel.cuentaLigada())
+        AnticiposDelClienteRows(anticiposViewModel, cartState, ordenes, onOpenReservation)
     }
-    val anticiposDelCliente: @Composable () -> Unit = { AnticiposDelClienteRows(anticiposViewModel, onOpenReservation) }
     var showSplitPayment by rememberSaveable { mutableStateOf(false) }
     // "Dividir la cuenta" from the table panel: auto-open the split sheet once
     // on arrival (flag consumed so re-compositions don't re-open it).

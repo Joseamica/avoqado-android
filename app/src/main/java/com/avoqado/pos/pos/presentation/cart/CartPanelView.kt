@@ -66,6 +66,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -158,8 +159,8 @@ fun CartPanelView(
     onQuitarDescuentoDelCliente: () -> Unit,
     /** D2: el botón del aviso («Pedir autorización» o «Usar el de <Nombre>»). SIN default, igual. */
     onAccionDescuentoDelCliente: (AvisoDescuentoDelCliente.Accion) -> Unit,
-    /** hz:0e9fdf20:D1: los avisos de «trae $300 de anticipo», bajo el del descuento. */
-    anticiposDelCliente: @Composable () -> Unit = {},
+    /** hz:0e9fdf20:D1: los avisos de su cita de hoy, fijos sobre los botones. SIN default, por la misma lección que [onSplitPayment]. */
+    anticiposDelCliente: @Composable () -> Unit,
     /** hz:797e1cc9:D2: «🎁 1 premio por cobrar» bajo el nombre; null = no se ofrece. SIN default, por la misma lección que [onSplitPayment]. */
     premioPorVer: PremioPorVer?,
     /** Cumplimiento de la venta (header de la sección, antes fija). */
@@ -248,6 +249,7 @@ fun CartPanelView(
                     )
                 }
                 deshacerVales?.let { FranjaDeshacerVales(it.texto, onDeshacerVales) }
+                FranjaDeAnticipos(anticiposDelCliente)
             } else {
                 // Scrollable cart items
                 Column(
@@ -462,7 +464,6 @@ fun CartPanelView(
                     avisoDescuentoDelCliente?.let { aviso ->
                         AvisoDelClienteRow(aviso.texto, aviso.boton) { aviso.accion?.let(onAccionDescuentoDelCliente) }
                     }
-                    anticiposDelCliente()
 
                     // Referral capture (Plan 5B) — placed after the discount/tax
                     // rows so it sits visually between the line items and the
@@ -487,6 +488,7 @@ fun CartPanelView(
 
                 // Bottom action buttons
                 deshacerVales?.let { FranjaDeshacerVales(it.texto, onDeshacerVales) }
+                FranjaDeAnticipos(anticiposDelCliente)
                 HorizontalDivider()
 
                 Row(
@@ -1168,6 +1170,22 @@ internal fun AvisoDelClienteRow(texto: String, boton: String?, onBoton: () -> Un
             OutlinedButton(onClick = onBoton) { Text(boton) }
         }
     }
+}
+
+/**
+ * hz:0e9fdf20:D1: a la vista antes de «Cobrar» aunque la venta tenga muchos productos. Toma como mucho un tercio de lo que queda del
+ * panel y se desliza sola: en un teléfono o una ventana chica no tapa la lista ni los botones.
+ */
+@Composable
+private fun FranjaDeAnticipos(avisos: @Composable () -> Unit) {
+    Column(
+        modifier = Modifier
+            .layout { contenido, limites ->
+                val cabe = contenido.measure(limites.copy(maxHeight = limites.maxHeight / 3))
+                layout(cabe.width, cabe.height) { cabe.place(0, 0) }
+            }
+            .verticalScroll(rememberScrollState()),
+    ) { avisos() }
 }
 
 /** El premio de cartilla aplicado: misma forma que [DiscountItemRow], con X para quitarlo. */

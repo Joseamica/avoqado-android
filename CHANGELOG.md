@@ -380,12 +380,12 @@
   ve «Sucursal: …» bajo «Vendiendo». Con un SERVIDOR anterior entra como hoy. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 
 ### Added
-- **Cobrar avisa si el cliente ya dejó un anticipo de su cita de hoy (ANDROID y WINDOWS, hz:0e9fdf20:D1).** Al elegirlo en una venta sale «Ana trae
-  $300.00 de anticipo de su cita de hoy a las 4:00 p. m. Cóbrale desde su cita y quita su servicio de esta venta.», con «Abrir su cita». Quien no puede
-  ver reservaciones lee «Pide a recepción que marque su llegada antes de cobrar.». Sólo avisa: nunca frena la venta, y sin internet no aparece.
-  Si lo atienden en su cita y su servicio sigue en la venta, el aviso cambia a «El anticipo de Ana ya se atendió en su cita. Si su servicio se cobra
-  ahí, quítalo de esta venta.» hasta que quiten un producto, cambien de cliente o termine la venta.
-  Necesita el SERVIDOR nuevo; con uno viejo se ve como antes. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Cobrar avisa si el cliente ya dejó un anticipo de su cita de hoy (ANDROID y WINDOWS, hz:0e9fdf20:D1).** Al elegirlo sale «Ana trae $300.00 de
+  anticipo de su cita de hoy a las 4:00 p. m. Cóbrale desde su cita y quita su servicio de esta venta.», con «Abrir su cita». Quien no puede ver
+  reservaciones lee «No le cobres aquí ese servicio: quítalo de esta venta, pide que marquen su llegada y cóbrale en Más › Cuentas, ya con el anticipo
+  descontado.». Si la cuenta de su cita ya está abierta dice cuánto falta y que se cobra en Más › Cuentas; si ya se cobró, sólo avisa cuando la venta
+  trae uno de sus servicios. El aviso queda fijo sobre «Guardar carrito» y «Cobrar», también con el carrito vacío. Sólo avisa: nunca frena la venta, y
+  sin internet no aparece. Necesita el SERVIDOR nuevo; con uno viejo se ve como antes. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **La ficha de una cita pregunta «¿Qué pasó en la caja?» si quedó un anticipo sin usar (ANDROID y WINDOWS, hz:0e9fdf20:D1).** Se contesta con un
   toque: «Todavía no le cobramos» marca su llegada y abre su cuenta con el anticipo descontado; «Le cobramos sólo lo que faltaba» marca su llegada y
   no mueve dinero; «Le cobramos todo» le regresa el anticipo a su tarjeta, y «No vino» marca «No se presentó». Las dos últimas preguntan antes, y

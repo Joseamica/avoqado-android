@@ -10,7 +10,9 @@ import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.core.util.VenueDateTimeFormatter
 import com.avoqado.pos.core.util.formatMoneyFromCents
 import com.avoqado.pos.core.util.hora12
+import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.pos.presentation.cart.AvisoDelClienteRow
+import com.avoqado.pos.pos.presentation.cart.CartState
 import com.avoqado.pos.reservations.data.ReservationApi
 import com.avoqado.pos.reservations.domain.ReservationsCapability
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -19,7 +21,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import javax.inject.Inject
@@ -35,6 +36,32 @@ data class AnticipoSinUsar(
     val amount: String,
 )
 
+/** La cuenta de una cita de HOY, con su anticipo ya descontado. [remaining] es lo que le falta: «0» si ya se cobró. */
+@Serializable
+data class CuentaConAnticipo(
+    val reservationId: String,
+    val orderId: String,
+    val guestName: String? = null,
+    val productIds: List<String> = emptyList(),
+    val remaining: String,
+) {
+    val faltan: Int get() = remaining.moneyToCents()
+}
+
+/** Lo que contestó el SERVIDOR de las citas de hoy de un cliente. La caja sólo lo pinta: no deduce nada. */
+data class AnticiposDeHoy(val sinUsar: List<AnticipoSinUsar> = emptyList(), val cuentas: List<CuentaConAnticipo> = emptyList()) {
+    /**
+     * Lo que toca decir en una venta: nada de la cita ([reservationId]) o la cuenta ([ordenes]) que esa venta ya es, y una cuenta ya
+     * cobrada sólo si la venta trae uno de sus [productos].
+     */
+    fun paraLaVenta(reservationId: String?, ordenes: Set<String>, productos: Set<String>) = AnticiposDeHoy(
+        sinUsar.filterNot { it.reservationId == reservationId },
+        cuentas.filter { cuenta ->
+            cuenta.reservationId != reservationId && cuenta.orderId !in ordenes && (cuenta.faltan > 0 || cuenta.productIds.any(productos::contains))
+        },
+    )
+}
+
 /**
  * hz:0e9fdf20:D1 (R16): al elegir al cliente en una venta, la caja se entera de su anticipo antes de cobrarle completo. Sólo avisa:
  * sin red no pregunta, y un error, un 403 o más de 5 s no enseñan nada nuevo ni frenan la venta.
@@ -46,16 +73,9 @@ class AnticipoDelClienteViewModel @Inject constructor(
     private val permisos: Provider<ReservationsCapability>,
     private val fechas: VenueDateTimeFormatter,
 ) : ViewModel() {
-    private val _anticipos = MutableStateFlow<List<AnticipoSinUsar>>(emptyList())
-    val anticipos: StateFlow<List<AnticipoSinUsar>> = _anticipos.asStateFlow()
+    private val _deHoy = MutableStateFlow(AnticiposDeHoy())
+    val deHoy: StateFlow<AnticiposDeHoy> = _deHoy.asStateFlow()
 
-    /** Su anticipo se atendió en su cita con esta venta abierta: cobrar aquí el mismo servicio lo cobra dos veces. */
-    private val _yaSeAtendio = MutableStateFlow<String?>(null)
-    val yaSeAtendio: StateFlow<String?> = _yaSeAtendio.asStateFlow()
-
-    private var venta: String? = null
-    /** Cuántas hay de cada renglón de la venta. */
-    private var piezas: Map<String, Int> = emptyMap()
     private var cliente: String? = null
     private var consulta: Job? = null
 
@@ -68,32 +88,16 @@ class AnticipoDelClienteViewModel @Inject constructor(
      * Con otro cliente (o sin él) lo del anterior se va al instante. Con el mismo, lo que ya se sabía se queda mientras no haya una
      * respuesta mejor: si se cae la red a media venta, el aviso no desaparece justo antes de cobrar.
      */
-    fun preguntar(customerId: String?, reservationIdDeLaVenta: String?) {
+    fun preguntar(customerId: String?) {
         consulta?.cancel()
-        val esOtro = customerId != cliente
+        if (customerId != cliente) _deHoy.value = AnticiposDeHoy()
         cliente = customerId
-        fun List<AnticipoSinUsar>.deOtraCita() = filterNot { it.reservationId == reservationIdDeLaVenta }
-        _anticipos.update { if (esOtro) emptyList() else it.deOtraCita() }
-        if (esOtro) _yaSeAtendio.value = null
         if (customerId == null || !red.isOnline()) return
         consulta = viewModelScope.launch {
             val leidos = api.unusedDeposits(customerId)
             ensureActive()   // una respuesta tardía de otro cliente no se pinta
-            leidos.onSuccess { todos ->
-                if (todos.isNotEmpty()) _yaSeAtendio.value = null
-                else if (piezas.isNotEmpty()) _anticipos.value.firstOrNull()?.let { _yaSeAtendio.value = textoYaSeAtendio(it) }
-                _anticipos.value = todos.deOtraCita()
-            }
+            leidos.onSuccess { _deHoy.value = it }
         }
-    }
-
-    /** Cada cambio de los productos. Quitar uno (o vaciarla) cuenta como que ya lo revisaron, y otra venta empieza de cero. */
-    fun carrito(venta: String, piezas: Map<String, Int>) {
-        val esOtra = venta != this.venta
-        if (esOtra) cliente = null
-        if (esOtra || this.piezas.any { (id, antes) -> (piezas[id] ?: 0) < antes }) _yaSeAtendio.value = null
-        this.venta = venta
-        this.piezas = piezas
     }
 }
 
@@ -102,25 +106,35 @@ internal fun montoDelAnticipo(amount: String?): String? =
     amount?.takeIf { it.toBigDecimalOrNull() != null }?.let { formatMoneyFromCents(it.moneyToCents()) }
 
 internal fun textoDelAnticipo(a: AnticipoSinUsar, hora: String, puedeAbrir: Boolean): String {
-    val quien = a.guestName?.takeIf { it.isNotBlank() } ?: "Este cliente"
+    val quien = a.guestName?.ifBlank { null } ?: "Este cliente"
     val monto = montoDelAnticipo(a.amount)
     val aLas = if (hora.startsWith("1:")) "a la" else "a las"
     val quehacer =
         if (puedeAbrir) "Cóbrale desde su cita y quita su servicio de esta venta."
-        else "Pide a recepción que marque su llegada antes de cobrar."
+        else "No le cobres aquí ese servicio: quítalo de esta venta, pide que marquen su llegada y cóbrale en Más › Cuentas, ya con el anticipo descontado."
     return "$quien trae $monto de anticipo de su cita de hoy $aLas $hora $quehacer"
 }
 
-private fun textoYaSeAtendio(a: AnticipoSinUsar) =
-    "El anticipo de ${a.guestName?.takeIf { it.isNotBlank() } ?: "este cliente"} ya se atendió en su cita. Si su servicio se cobra ahí, quítalo de esta venta."
+internal fun textoDeLaCuenta(c: CuentaConAnticipo): String {
+    val quien = c.guestName?.ifBlank { null } ?: "este cliente"
+    if (c.faltan <= 0) return "La cita de $quien de hoy ya se cobró. Si es el mismo servicio, quítalo de esta venta."
+    return "La cuenta de la cita de $quien ya está abierta, con su anticipo descontado: faltan ${formatMoneyFromCents(c.faltan)}. " +
+        "Cóbrala en Más › Cuentas. Si su servicio está en esta venta, quítalo."
+}
 
-/** Un renglón por anticipo. «Abrir su cita» sólo si puede ver reservaciones. */
+/** Un renglón por cita. «Abrir su cita» sólo en el anticipo sin usar y si puede ver reservaciones. [ordenes]: las que esta venta ya cobra. */
 @Composable
-internal fun AnticiposDelClienteRows(viewModel: AnticipoDelClienteViewModel, onOpenReservation: (String) -> Unit) {
-    val anticipos by viewModel.anticipos.collectAsState()
-    val yaSeAtendio by viewModel.yaSeAtendio.collectAsState()
-    yaSeAtendio?.let { AvisoDelClienteRow(it, null) {} }
-    anticipos.forEach { anticipo ->
+internal fun AnticiposDelClienteRows(
+    viewModel: AnticipoDelClienteViewModel,
+    venta: CartState,
+    ordenes: Set<String>,
+    onOpenReservation: (String) -> Unit,
+) {
+    val deHoy by viewModel.deHoy.collectAsState()
+    val productos = venta.items.mapNotNull { (it.type as? CartItemType.ProductItem)?.productId }.toSet()
+    val avisos = deHoy.paraLaVenta(venta.reservationId, ordenes, productos)
+    avisos.sinUsar.forEach { anticipo ->
         AvisoDelClienteRow(viewModel.texto(anticipo), "Abrir su cita".takeIf { viewModel.puedeAbrir }) { onOpenReservation(anticipo.reservationId) }
     }
+    avisos.cuentas.forEach { AvisoDelClienteRow(textoDeLaCuenta(it), null) {} }
 }

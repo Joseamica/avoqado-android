@@ -87,14 +87,14 @@ class AbrirSuCitaEnLaEscenaTest {
      * El reloj se empuja a mano: con la app entera siempre hay algo dibujándose, y en automático Compose no llega al reposo. Y todo va en el
      * hilo de Swing, como en la caja: la navegación no se deja mover desde otro. Se suelta entre pasos: por ahí entra lo que contesta la red.
      */
-    private fun ComposeUiTest.esperar(texto: String) {
+    private fun ComposeUiTest.esperar(texto: String, quede: Boolean = true) {
         val hasta = System.nanoTime() + 30_000_000_000
-        while (!hay(texto)) {
+        while (hay(texto) != quede) {
             check(System.nanoTime() < hasta) {
                 val sale = runOnUiThread {
                     onAllNodesWithText("", substring = true).fetchSemanticsNodes().map { it.config[SemanticsProperties.Text].joinToString(" ") }
                 }
-                "no apareció «$texto»; sale: $sale"
+                "${if (quede) "no apareció" else "no se fue"} «$texto»; sale: $sale"
             }
             runOnUiThread { mainClock.advanceTimeBy(100) }
             Thread.sleep(50)
@@ -109,12 +109,11 @@ class AbrirSuCitaEnLaEscenaTest {
     }
     private fun ComposeUiTest.toca(texto: String) = toca(hasText(texto))
 
-    @Test fun `Abrir su cita abre la ficha con la pregunta, y un doble toque la abre una sola vez`() = runDesktopComposeUiTest(1280, 800) {
+    @Test fun `Abrir su cita abre la ficha con la pregunta, y un doble toque la abre una sola vez`() = runDesktopComposeUiTest(1366, 768) {
         setContent { AppEscritorio() }
         mainClock.advanceTimeBy(1_600)   // el splash tapa los clics
         mainClock.autoAdvance = false
 
-        // El aviso va con los productos de la venta: con el carrito vacío no sale.
         esperar("Teclado")
         toca("Teclado")
         esperar("+ Nota")
@@ -135,13 +134,27 @@ class AbrirSuCitaEnLaEscenaTest {
         esperar("Abrir su cita")
         assertTrue(!hay("¿Qué pasó en la caja?"))
 
-        // La abre otra vez, la atiende ahí y regresa: su servicio sigue en la venta, y la caja lo dice hasta que lo quiten.
+        // La abre otra vez, la atiende ahí y regresa: su cuenta ya se abrió con el anticipo, y la caja dice cuánto falta y dónde se cobra.
         toca("Abrir su cita")
         esperar("Anticipo sin usar: \$300.00 · ¿Qué pasó en la caja?")
-        respuestas["/customers/c1/unused-deposits"] = """{"deposits":[]}"""
+        respuestas["/customers/c1/unused-deposits"] = """{"deposits":[],"accounts":[{"reservationId":"r1","orderId":"o1",
+            "guestName":"Ana López","startsAt":"2026-04-29T16:00:00.000Z","serviceName":"Corte","productIds":["corte"],"amount":"300","remaining":"500"}]}"""
         toca(hasContentDescription("Cerrar"))
-        esperar("El anticipo de Ana López ya se atendió en su cita. Si su servicio se cobra ahí, quítalo de esta venta.")
+        val suCuenta = "La cuenta de la cita de Ana López ya está abierta, con su anticipo descontado: faltan \$500.00. Cóbrala en Más › Cuentas."
+        esperar(suCuenta)
         assertTrue(!hay("Abrir su cita"))
         assertTrue(hay("Cobrar \$5.00"))
+
+        // Otra venta con el mismo cliente vuelve a preguntar, y se entera antes de marcarle nada.
+        toca("Guardar carrito")
+        esperar("¡Carrito guardado!")
+        esperar("¡Carrito guardado!", quede = false)   // tapa la pantalla: el siguiente toque sería para quitarlo
+        assertTrue(hay("Agregar cliente"))
+        assertTrue(!hay(suCuenta))
+        toca("Agregar cliente")
+        esperar("Ana López")
+        toca("Ana López")
+        esperar(suCuenta)
+        assertTrue(hay("El carrito está vacío"))
     }
 }

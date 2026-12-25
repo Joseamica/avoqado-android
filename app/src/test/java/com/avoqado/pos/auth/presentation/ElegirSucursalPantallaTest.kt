@@ -128,7 +128,7 @@ class ElegirSucursalPantallaTest {
                 onRemoveStampReward = {},
                 avisoDescuentoDelCliente = null,
                 onQuitarDescuentoDelCliente = {},
-                onAccionDescuentoDelCliente = {},
+                onAccionDescuentoDelCliente = {}, anticiposDelCliente = {},
                 premioPorVer = null,
                 deshacerVales = null,
                 onDeshacerVales = {},

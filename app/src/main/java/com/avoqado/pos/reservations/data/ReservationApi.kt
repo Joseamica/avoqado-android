@@ -4,6 +4,8 @@ import android.util.Log
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.util.VenueDateTimeFormatter
 import com.avoqado.pos.pos.presentation.checkout.AnticipoSinUsar
+import com.avoqado.pos.pos.presentation.checkout.AnticiposDeHoy
+import com.avoqado.pos.pos.presentation.checkout.CuentaConAnticipo
 import com.avoqado.pos.reservations.data.model.CancelReservationRequest
 import com.avoqado.pos.reservations.data.model.CreateReservationRequest
 import com.avoqado.pos.reservations.data.model.ProductStaffContract
@@ -20,6 +22,7 @@ import com.avoqado.pos.reservations.data.model.UndoNoShowResult
 import com.avoqado.pos.reservations.data.model.UpdateReservationRequest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
@@ -168,19 +171,25 @@ class ReservationApi @Inject constructor(
         }.mapCatching { json.decodeFromString(com.avoqado.pos.reservations.data.model.CustomerLite.serializer(), it) }
 
     /**
-     * hz:0e9fdf20:D1: los anticipos de HOY que este cliente pagó y nadie ha usado, para avisar en la caja. De fondo (un 403 no abre el
-     * PIN de gerente) y con 5 s en total. Uno que no se puede leer (sin su monto o su hora) se salta: los demás sí se avisan. Si no se
-     * puede leer ninguno es un fallo, no una lista vacía: vacía quiere decir que ya se atendió.
+     * hz:0e9fdf20:D1: las citas de HOY de este cliente, para avisar en la caja: los anticipos que nadie ha usado y las cuentas que ya lo
+     * descuentan (`accounts`; un SERVIDOR anterior no lo trae). De fondo (un 403 no abre el PIN de gerente) y con 5 s en total. Lo que
+     * no se puede leer (sin su monto o su hora) se salta: lo demás sí se avisa.
      */
-    suspend fun unusedDeposits(customerId: String): Result<List<AnticipoSinUsar>> =
+    suspend fun unusedDeposits(customerId: String): Result<AnticiposDeHoy> =
         call(background = true, cancelable = true, cliente = clienteDeRelectura) {
             Request.Builder().url("${baseUrlProvider()}/mobile/venues/${secureStorage.venueId ?: error("No venue")}/customers/$customerId/unused-deposits").get().build()
         }.mapCatching { body ->
-            val todos = json.parseToJsonElement(body).jsonObject.getValue("deposits").jsonArray
-            todos.mapNotNull { uno ->
-                runCatching { json.decodeFromJsonElement(AnticipoSinUsar.serializer(), uno) }.getOrNull()
-                    ?.takeIf { it.amount.toBigDecimalOrNull() != null && VenueDateTimeFormatter.parseIso(it.startsAt) != null }
-            }.also { check(it.isNotEmpty() || todos.isEmpty()) { "Ningún anticipo se pudo leer" } }
+            val respuesta = json.parseToJsonElement(body).jsonObject
+            fun <T> legibles(lista: JsonArray, tipo: KSerializer<T>, sirve: (T) -> Boolean) =
+                lista.mapNotNull { uno -> runCatching { json.decodeFromJsonElement(tipo, uno) }.getOrNull()?.takeIf(sirve) }
+            AnticiposDeHoy(
+                sinUsar = legibles(respuesta.getValue("deposits").jsonArray, AnticipoSinUsar.serializer()) {
+                    it.amount.toBigDecimalOrNull() != null && VenueDateTimeFormatter.parseIso(it.startsAt) != null
+                },
+                cuentas = legibles(respuesta["accounts"] as? JsonArray ?: JsonArray(emptyList()), CuentaConAnticipo.serializer()) {
+                    it.remaining.toBigDecimalOrNull() != null
+                },
+            )
         }
 
     // MARK: - D6 · B: las 8 escrituras llevan la llave del toque ([llave] → `Idempotency-Key`). Con la misma llave, el SERVIDOR
