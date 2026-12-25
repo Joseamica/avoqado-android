@@ -27,6 +27,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -35,6 +36,7 @@ import com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir
 import com.avoqado.pos.cashdrawer.domain.PuertaDeLaCaja
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
+import com.avoqado.pos.designsystem.components.SobranteQueNoLlegaALaHoja
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -74,6 +76,8 @@ fun OpenDrawerSheet(
                 // a su ventana, asi que el ajuste va en el contenido.
                 .imePadding()
                 .fillMaxWidth()
+                // Al deslizarse, la rueda del mouse bajaría la hoja sin «soltarla»: mientras abre no le llega, como en [CloseDrawerSheet].
+                .then(if (abriendo) Modifier.nestedScroll(SobranteQueNoLlegaALaHoja) else Modifier)
                 // En una ventana baja (WINDOWS) «Abrir caja» sigue al alcance con los renglones de lo ya cobrado, como en «Cerrar caja».
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = AvoqadoTheme.spacing.lg)
