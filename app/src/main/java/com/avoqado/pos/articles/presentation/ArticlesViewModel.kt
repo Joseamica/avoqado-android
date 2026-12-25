@@ -1051,12 +1051,13 @@ class ArticlesViewModel @Inject constructor(
     fun createProductOption(
         name: String,
         values: List<String>,
-        onSuccess: () -> Unit = {},
+        onResult: (Boolean) -> Unit = {},
     ) {
-        if (sinPermiso(AccionDeArticulos.CAMBIAR_OPCIONES)) return
+        if (sinPermiso(AccionDeArticulos.CAMBIAR_OPCIONES, onResult)) return
         viewModelScope.launch {
             _isSaving.value = true
             try {
+                repository.clearError()
                 val payload = buildJsonObject {
                     put("name", name)
                     putJsonArray("values") {
@@ -1066,12 +1067,8 @@ class ArticlesViewModel @Inject constructor(
                     }
                 }.toString()
                 val success = repository.createProductOption(payload)
-                if (success) {
-                    Log.d(TAG, "✅ Product option created")
-                    onSuccess()
-                } else {
-                    Log.d(TAG, "❌ Product option creation failed")
-                }
+                Log.d(TAG, if (success) "✅ Product option created" else "❌ Product option creation failed")
+                onResult(success)
             } finally {
                 _isSaving.value = false
             }

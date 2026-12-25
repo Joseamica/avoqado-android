@@ -7,6 +7,10 @@
   de ese minuto, y al tocar «Crear» un poco después se rechazaba por «pasada». A las 20:50 ahora proponen las 21:00; después de las 23:00, las
   00:00 del día siguiente. Tocar un horario del calendario sigue poniendo ése. Y una clase que termina a medianoche o después ya se puede crear.
   iOS: no aplica (sus «Crear cita» y «Crear clase» ya proponen una hora más tarde).
+- **Artículos: los formularios ya no se cierran mientras guardan (ANDROID y WINDOWS, hz:94a235df:D20).** Producto, categoría, cupón, paquete,
+  descuento, grupo de modificadores, modificador y opción se podían cerrar con la ✕ o «Atrás» a medio envío; si fallaba, lo capturado se perdía.
+  Ahora la ✕ se apaga, el botón dice «Guardando…» y se cierra solo al terminar; si falla, se queda con lo escrito y el motivo. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
 - **Avisos de cocina: dos toques en «Entendido» ya no cierran el aviso de otro pedido (ANDROID y WINDOWS, hz:76b70307:D1).** Con dos pedidos que no
   salieron en la impresora, repetir el toque cerraba también el segundo sin que nadie lo leyera, y «Reimprimir» podía mandar el que no era. Vale para la
   franja de pedidos en línea y la de Rappi y Uber, también cuando una sube al lugar de otra. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.

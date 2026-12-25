@@ -16,6 +16,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -23,6 +24,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.avoqado.pos.bloqueo.PantallaDelPos
 import com.avoqado.pos.designsystem.theme.AvoqadoAdaptiveSizeClass
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 
@@ -40,6 +42,12 @@ fun AvoqadoFullScreenModal(
      * conectan solos, y quien lo sufre está frente a un cliente.
      */
     primaryActionDisabledReason: String? = null,
+    /**
+     * Hay un guardado en camino: la ✕ se apaga, «Atrás» y Esc no hacen nada, la acción dice «Guardando…» y ni las pestañas ni la
+     * persona cambian. Cerrada a medio envío, lo capturado se perdía si fallaba (hz:94a235df:D20). TIENE que apagarse siempre
+     * (éxito, error, sin red): si no, la pantalla atrapa. Cerrarla al terminar lo hace quien la usa, por su lado.
+     */
+    enviando: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val compactTypography =
@@ -50,8 +58,15 @@ fun AvoqadoFullScreenModal(
     val headerActionContent = MaterialTheme.colorScheme.surface
 
     BarreraDeAtajos()
+    // Sólo con envío: apagarla desde una pantalla que no envía borraría la marca de otra que sí.
+    if (enviando) {
+        DisposableEffect(Unit) {
+            PantallaDelPos.guardandoAlta.value = true
+            onDispose { PantallaDelPos.guardandoAlta.value = false }
+        }
+    }
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!enviando) onDismiss() },
         properties = DialogProperties(
             dismissOnBackPress = true,
             dismissOnClickOutside = false,
@@ -88,7 +103,7 @@ fun AvoqadoFullScreenModal(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        CloseButton(onClick = onDismiss)
+                        CloseButton(onClick = onDismiss, enabled = !enviando)
                         Spacer(modifier = Modifier.weight(1f))
 
                         Box(
@@ -98,7 +113,7 @@ fun AvoqadoFullScreenModal(
                             if (primaryActionText != null && onPrimaryAction != null) {
                                 Button(
                                     onClick = onPrimaryAction,
-                                    enabled = primaryActionEnabled,
+                                    enabled = primaryActionEnabled && !enviando,
                                     shape = RoundedCornerShape(50),
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = headerActionContainer,
@@ -108,7 +123,7 @@ fun AvoqadoFullScreenModal(
                                     ),
                                 ) {
                                     Text(
-                                        text = primaryActionText,
+                                        text = if (enviando) "Guardando…" else primaryActionText,
                                         style = if (compactTypography) {
                                             MaterialTheme.typography.titleSmall
                                         } else {
