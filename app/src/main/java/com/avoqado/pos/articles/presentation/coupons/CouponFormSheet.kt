@@ -37,6 +37,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import com.avoqado.pos.articles.data.model.AdminCoupon
 import com.avoqado.pos.articles.data.model.ArticleSection
+import com.avoqado.pos.articles.presentation.AccionDeArticulos
 import com.avoqado.pos.articles.presentation.ArticlesViewModel
 import com.avoqado.pos.articles.presentation.avisoDeSelectorVacio
 import com.avoqado.pos.articles.presentation.selectorDisponible
@@ -245,7 +246,11 @@ fun CouponFormSheet(
                     )
                 } else if (!isEditing && discounts.isEmpty()) {
                     // hz:00e03653:D16: el selector abría vacío y «Crear» quedaba apagado sin decir por qué.
-                    avisoDeSelectorVacio(ArticleSection.DISCOUNTS, lecturas[ArticleSection.DISCOUNTS])?.let {
+                    avisoDeSelectorVacio(
+                        ArticleSection.DISCOUNTS,
+                        lecturas[ArticleSection.DISCOUNTS],
+                        viewModel.puede(AccionDeArticulos.CREAR_DESCUENTO),
+                    )?.let {
                         Text(
                             text = it,
                             style = MaterialTheme.typography.bodySmall,
