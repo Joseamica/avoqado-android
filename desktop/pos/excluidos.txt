@@ -44,3 +44,5 @@ com/avoqado/pos/bloqueo/VentanaDelCandado.kt # reemplazo: ComponentDialog y Abst
 
 com/avoqado/pos/dactilar/di/DactilarModule.kt # reemplazo: el lector de huellas U.are.U 4500 por USB (módulo :lector4500) y SourceAFIS; Android dice «sin lector» y no compara; el almacén de huellas (AlmacenDactilar) es el mismo código en las dos (hz:45c542ef:D1) | huella: 5b6f0137db3dd3059dd3a4b47cf278131e6a821b13ff55183f8673528dac0eb4
 com/avoqado/pos/payment/presentation/SonidoDeNoCobro.kt          # reemplazo: sin ToneGenerator; toca «Windows Critical Stop.wav» (sin él, el bip) | huella: 1895e1ea54ab2b3c6eaef170ac36a3d3fa886265b58bee2fa58bb9ee7afbb72d
+
+com/avoqado/pos/core/data/local/PreferenciasFirmes.kt # reemplazo: la carpeta de las preferencias al disco; en escritorio lo hace PreferenciasEnArchivo.commit() (hz:f04f51bf:D6) | huella: 7adf3f66ad842ec7bbde545eb66751d96db150ae769e3d31534f6a048de520b3

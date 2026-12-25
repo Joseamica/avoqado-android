@@ -7,6 +7,7 @@ import com.avoqado.pos.articles.data.model.CreditPack
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.local.database.PaymentSyncStatus
 import com.avoqado.pos.core.data.local.database.PendingPaymentDao
+import com.avoqado.pos.core.data.local.firmes
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.core.util.aCentavos
 import com.avoqado.pos.core.util.formatMoneyFromCents
@@ -181,7 +182,7 @@ class PendingGrantQueue @Inject constructor(
     private val terminal: TerminalPaymentService,
     private val connectivityMonitor: ConnectivityMonitor,
 ) {
-    private val prefs = context.getSharedPreferences("pending_pack_grants", Context.MODE_PRIVATE)
+    private val prefs = context.getSharedPreferences("pending_pack_grants", Context.MODE_PRIVATE).firmes(context)
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val candado = Any()
     private val drenando = Mutex()

@@ -2,6 +2,7 @@ package com.avoqado.pos.printing.data
 
 import android.content.Context
 import android.util.Log
+import com.avoqado.pos.core.data.local.firmes
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -633,7 +634,7 @@ interface AlmacenDeTexto {
 }
 
 class PrefsComoAlmacen(context: Context) : AlmacenDeTexto {
-    private val prefs = context.getSharedPreferences("comandas_pendientes", Context.MODE_PRIVATE)
+    private val prefs = context.getSharedPreferences("comandas_pendientes", Context.MODE_PRIVATE).firmes(context)
     override fun leer(): String? = prefs.getString("ultima_no_salio", null)
     // 🔴 `commit()`, no `apply()`. `apply()` escribe en segundo plano y devuelve de inmediato:
     // si el proceso muere justo después, lo «guardado» puede no estar en disco — y este almacén
