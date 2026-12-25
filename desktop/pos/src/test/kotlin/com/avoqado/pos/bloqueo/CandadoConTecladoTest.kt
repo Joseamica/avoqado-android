@@ -115,7 +115,8 @@ class CandadoConTecladoTest {
         val codigo = File("src/main/kotlin/com/avoqado/pos/bloqueo/VentanaDelCandado.kt").readLines()
             .filterNot { it.trim().startsWith("//") }.joinToString("\n")
         assertTrue("if (candado.isFocused) caja.toFront()" in codigo, "la caja pasa al frente, pero no encima de otro programa")
-        assertFalse(".requestFocus()" in codigo, "enfocar el marco deja la ventana sin teclado hasta un clic")
+        assertTrue("windowGainedFocus(e: WindowEvent?) = candado.toFront()" in codigo, "al volver de otro programa, el PIN se teclea sin dar un clic")
+        assertFalse("requestFocus" in codigo, "enfocar el marco deja la ventana sin teclado hasta un clic")
     }
 
     // hz:f240839f:D2: con el teclado de vuelta en la caja, el «soltar» del Enter del PIN ya le llega (la cajera lo suelta después de que se
