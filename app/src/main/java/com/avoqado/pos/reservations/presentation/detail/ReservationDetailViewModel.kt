@@ -24,11 +24,14 @@ import com.avoqado.pos.reservations.domain.UndoNoShowTexts
 import com.avoqado.pos.reservations.presentation.components.displayLabel
 import com.avoqado.pos.reservations.presentation.undo.UndoNoShowFlow
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -135,6 +138,29 @@ class ReservationDetailViewModel @Inject constructor(
     /** La ficha vuelve a verse (su cuenta pudo cobrarse en otra pantalla): trae cómo quedó, sin quitar lo que se ve. */
     fun refrescar() {
         if (!_state.value.isLoading && _state.value.pendingAction == null) silentRefresh()
+    }
+
+    /**
+     * Mientras la ficha está a la vista y falta algo del anticipo: repasa cada 30 s, y en cuanto vuelve el internet. Nadie lo pidió: un
+     * repaso que falla no dice nada, y nunca toca la ficha con una respuesta en camino.
+     */
+    suspend fun mantenerAlDia() {
+        var habiaRed = true
+        combine(isOnline, state) { red, s -> red to s.esperaDelAnticipo }.distinctUntilChanged().collectLatest { (red, espera) ->
+            val volvio = red && !habiaRed
+            habiaRed = red
+            if (!red || !espera) return@collectLatest
+            if (volvio) repasar()
+            while (true) {
+                delay(30_000)
+                repasar()
+            }
+        }
+    }
+
+    private suspend fun repasar() {
+        if (_state.value.pendingAction != null) return
+        repository.releer(reservationId).onSuccess { nueva -> _state.update { if (it.pendingAction != null) it else it.conLaMasNueva(nueva) } }
     }
 
     private fun silentRefresh() {

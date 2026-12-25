@@ -99,6 +99,9 @@ class ReservationRepository @Inject constructor(
     suspend fun fetchOne(id: String, venueId: String? = null, background: Boolean = false): Result<Reservation> =
         api.get(id, venueId, background)
 
+    /** Un repaso que nadie pidió: callado, con su plazo corto, y uno fallido no prende «Sin conexión» en la caja. */
+    suspend fun releer(id: String): Result<Reservation> = api.releer(id)
+
     /**
      * D6 · B simplificada (coordinadora, 7-dic; dentro de la «A» del founder: sólo con internet, como Square). Sin red no se manda
      * ni se guarda nada ([OfflineRequiredException]). Cada toque lleva su llave, creada ANTES de mandar, y se manda UNA vez con su

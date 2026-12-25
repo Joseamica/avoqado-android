@@ -1,6 +1,7 @@
 package com.avoqado.pos.reservations.presentation.detail
 
 import com.avoqado.pos.reservations.data.model.CuentaSinCobrar
+import com.avoqado.pos.reservations.data.model.DepositStatus
 import com.avoqado.pos.reservations.data.model.Reservation
 import com.avoqado.pos.reservations.data.model.ReservationStatus
 import com.avoqado.pos.reservations.domain.ReservationAction
@@ -39,6 +40,13 @@ data class ReservationDetailUiState(
     val contestando: RespuestaDelAnticipo? get() = respuestaElegida.takeIf { pendingAction != null }
 
     val respuestasDelAnticipo: List<RespuestaDelAnticipo> get() = reservation?.let { respuestasPosibles(it, capability) }.orEmpty()
+
+    /** hz:0e9fdf20:D1: falta que el cliente pague, que alguien conteste o que llegue la devolución: puede cambiar sin tocar esta caja. */
+    val esperaDelAnticipo: Boolean
+        get() = reservation?.let {
+            it.depositQuestion != null || it.refundStatus == "PENDING" ||
+                (it.depositRequestedAt != null && it.depositStatus == DepositStatus.PENDING && it.porLlegar)
+        } == true
 
     /** D4: «Sí llegó» sólo sobre un «No se presentó» y con permiso de editar reservaciones. */
     val canUndoNoShow: Boolean get() = reservation?.status == ReservationStatus.NO_SHOW && capability.canUpdate
