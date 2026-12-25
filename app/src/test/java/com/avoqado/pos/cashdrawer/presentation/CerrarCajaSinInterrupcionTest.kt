@@ -309,7 +309,8 @@ class CerrarCajaSinInterrupcionTest {
         rule.activityRule.scenario.recreate()
         rule.activityRule.scenario.onActivity { it.setContent {} }
         rule.waitForIdle()
-        ShadowSystemClock.advanceBy(Duration.ofMinutes(1))
+        // Lo justo para pasar de `LO_QUE_TARDA_UN_GIRO_MS` (10 s): lo adelantado se lo quedan las pantallas de las pruebas siguientes del mismo proceso.
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(11))
         rule.girar(vm)
         esperar("No hay caja abierta")
         rule.onNodeWithText("Entrega $100.00", substring = true).assertDoesNotExist()
