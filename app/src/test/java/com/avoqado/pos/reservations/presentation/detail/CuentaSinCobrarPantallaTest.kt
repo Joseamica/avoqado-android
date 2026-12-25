@@ -57,6 +57,7 @@ class CuentaSinCobrarPantallaTest {
         every { state } returns estado
         every { isOnline } returns enLinea
         every { undo } returns siLlego
+        every { conMesas } returns false
         every { consumeJustCompleted() } answers { estado.update { it.copy(justCompletedAction = null) } }
     }
 
@@ -125,6 +126,14 @@ class CuentaSinCobrarPantallaTest {
         estado.update { it.copy(reservation = enCurso.copy(unpaidOrder = cuenta.copy(isTableOrder = true))) }
         rule.waitForIdle()
         rule.onNodeWithText("Cobrar $200.50").assertDoesNotExist()
+        rule.onNodeWithText("Está en una mesa: cóbrala en Mesas, en un aparato que esté en ese modo.").assertExists()
+    }
+
+    @Test
+    fun `la de una mesa, en un aparato en modo Mesas, manda a su pestana`() {
+        every { vm.conMesas } returns true
+        estado.update { it.copy(reservation = enCurso.copy(unpaidOrder = cuenta.copy(isTableOrder = true))) }
+        pintar()
         rule.onNodeWithText("Está en una mesa: cóbrala en Mesas.").assertExists()
     }
 

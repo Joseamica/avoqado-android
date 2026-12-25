@@ -94,7 +94,7 @@ class LaFichaSePoneAlDiaTest {
         val dao = mockk<PendingReservationActionDao> { every { pendingCount() } returns flowOf(0) }
         vm = ReservationDetailViewModel(
             ReservationRepository(api, dao, red), { ReservationsCapability(true, true, true, true) }, almacen, mockk(relaxed = true),
-            mockk(relaxed = true), mockk(relaxed = true), SavedStateHandle(mapOf("reservationId" to "r1")), red,
+            mockk(relaxed = true), mockk(relaxed = true), SavedStateHandle(mapOf("reservationId" to "r1")), red, mockk(),
         )
         rule.setContent {
             CompositionLocalProvider(LocalLifecycleOwner provides vida) {

@@ -130,7 +130,8 @@ class AbrirSuCitaEnLaEscenaTest {
     }
     private fun ComposeUiTest.toca(texto: String) = toca(hasText(texto))
 
-    @Test fun `Abrir su cita abre la ficha con la pregunta, y un doble toque la abre una sola vez`() = runDesktopComposeUiTest(1366, 768) {
+    /** Una venta de $5.00 con Ana elegida, y el aviso de su anticipo a la vista. */
+    private fun ComposeUiTest.venderleAAna() {
         setContent { AppEscritorio() }
         mainClock.advanceTimeBy(1_600)   // el splash tapa los clics
         mainClock.autoAdvance = false
@@ -145,6 +146,29 @@ class AbrirSuCitaEnLaEscenaTest {
         toca("Ana López")
         esperar("Abrir su cita")
         assertTrue(hay("Ana López trae \$300.00 de anticipo de su cita de hoy"))
+    }
+
+    /** Lo que contesta el SERVIDOR en cuanto se marca su llegada, y lo que la caja dice con eso. */
+    private val yaLlego = """{"deposits":[],"accounts":[{"reservationId":"r1","orderId":"o1",
+        "orderNumber":"RES-77","isTableOrder":false,"guestName":"Ana López","startsAt":"2026-04-29T16:00:00.000Z","productIds":["corte"],"remaining":"500"}]}"""
+    private val suCuenta = "La cuenta de la cita de Ana López de hoy a las 10:00 a. m. ya está abierta, con su anticipo descontado: faltan \$500.00. " +
+        "Cóbrala en Más › Cuentas (RES-77). Si su servicio está en esta venta, quítalo."
+
+    /** Ronda 4, visto en la tablet: CAJERA pide que marquen la llegada y vuelve a elegir a la misma persona; el aviso seguía diciendo lo de antes. */
+    @Test fun `P1 elegir otra vez al mismo cliente vuelve a preguntar`() = runDesktopComposeUiTest(1366, 768) {
+        venderleAAna()
+        respuestas["/customers/c1/unused-deposits"] = yaLlego
+        toca("Ana López")
+        esperar("Cambiar cliente")
+        toca("Cambiar cliente")
+        esperar("5512345678")   // sólo sale en la lista: el nombre también está en el carrito, debajo
+        toca("5512345678")
+        esperar(suCuenta)
+        assertTrue(!hay("Abrir su cita"))
+    }
+
+    @Test fun `Abrir su cita abre la ficha con la pregunta, y un doble toque la abre una sola vez`() = runDesktopComposeUiTest(1366, 768) {
+        venderleAAna()
 
         toca(hasText("Abrir su cita")) { doubleClick() }
         esperar("Anticipo sin usar: \$300.00 · ¿Qué pasó en la caja?")
@@ -158,11 +182,8 @@ class AbrirSuCitaEnLaEscenaTest {
         // La abre otra vez, la atiende ahí y regresa: su cuenta ya se abrió con el anticipo, y la caja dice cuánto falta y dónde se cobra.
         toca("Abrir su cita")
         esperar("Anticipo sin usar: \$300.00 · ¿Qué pasó en la caja?")
-        respuestas["/customers/c1/unused-deposits"] = """{"deposits":[],"accounts":[{"reservationId":"r1","orderId":"o1",
-            "orderNumber":"RES-77","isTableOrder":false,"guestName":"Ana López","startsAt":"2026-04-29T16:00:00.000Z","productIds":["corte"],"remaining":"500"}]}"""
+        respuestas["/customers/c1/unused-deposits"] = yaLlego
         toca(hasContentDescription("Cerrar"))
-        val suCuenta = "La cuenta de la cita de Ana López de hoy a las 10:00 a. m. ya está abierta, con su anticipo descontado: faltan \$500.00. " +
-            "Cóbrala en Más › Cuentas (RES-77). Si su servicio está en esta venta, quítalo."
         esperar(suCuenta)
         assertTrue(!hay("Abrir su cita"))
         assertTrue(hay("Cobrar \$5.00"))
@@ -191,8 +212,8 @@ class AbrirSuCitaEnLaEscenaTest {
     private fun ComposeUiTest.seLeeQueQuitar() {
         val hora = "10:00 a. m."
         val nombre = "Ana López Hernández"
-        val anticipo = textoDelAnticipo(AnticipoSinUsar("r1", nombre, startsAt = "", amount = "1250"), hora, puedeAbrir = false)
-        val cuenta = textoDeLaCuenta(CuentaConAnticipo("r1", "o1", "RES-10000077", guestName = nombre, startsAt = "", remaining = "1250"), hora)
+        val anticipo = textoDelAnticipo(AnticipoSinUsar("r1", nombre, startsAt = "", amount = "1250", isTableOrder = true), hora, puedeAbrir = false, conMesas = false)
+        val conSaldo = CuentaConAnticipo("o1", "RES-10000077", guestName = nombre, startsAt = "", remaining = "1250")
         var aviso by mutableStateOf(anticipo)
         val contexto = Escritorio.contexto
         val venta = CartState(items = (1..30).map { CartItem(type = CartItemType.ProductItem("$it"), name = "Producto $it", unitPrice = 50000) })
@@ -214,9 +235,11 @@ class AbrirSuCitaEnLaEscenaTest {
         }
         waitForIdle()
         seLee(anticipo, "quítalo de esta venta")
-        aviso = cuenta
-        waitForIdle()
-        seLee(cuenta, "Si su servicio está en esta venta, quítalo.")
+        for (cuenta in listOf(conSaldo, conSaldo.copy(isTableOrder = true))) {
+            aviso = textoDeLaCuenta(cuenta, hora, conMesas = false)
+            waitForIdle()
+            seLee(aviso, "Si su servicio está en esta venta, quítalo.")
+        }
     }
 
     private fun ComposeUiTest.seLee(texto: String, orden: String) {

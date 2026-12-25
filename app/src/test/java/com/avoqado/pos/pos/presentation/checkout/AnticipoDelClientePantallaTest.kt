@@ -18,6 +18,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import com.avoqado.pos.pos.data.ClassCheckoutSeed
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.pos.presentation.cart.CartState
@@ -45,7 +46,7 @@ class AnticipoDelClientePantallaTest {
     )
     private fun sinUsar(cita: String) = AnticipoSinUsar(cita, startsAt = "2026-12-28T22:00:00.000Z", amount = "300")
     private fun cuenta(cita: String, faltan: String) = CuentaConAnticipo(
-        cita, "orden-$cita", "RES-10000077", guestName = "Ana", startsAt = "2026-12-28T16:00:00.000Z", productIds = listOf("corte"), remaining = faltan,
+        "orden-$cita", "RES-10000077", guestName = "Ana", startsAt = "2026-12-28T16:00:00.000Z", productIds = listOf("corte"), remaining = faltan,
     )
     private val CUENTA_ABIERTA = "La cuenta de la cita de Ana de hoy a las 10:00 a. m. ya está abierta"
     private val YA_SE_COBRO = "La cita de Ana de hoy a las 10:00 a. m. ya se cobró"
@@ -59,7 +60,7 @@ class AnticipoDelClientePantallaTest {
             every { this@mockk.deHoy } returns MutableStateFlow(deHoy)
             every { puedeAbrir } returns puede
             every { texto(any<AnticipoSinUsar>()) } answers { "aviso de ${firstArg<AnticipoSinUsar>().reservationId}" }
-            every { texto(any<CuentaConAnticipo>()) } answers { textoDeLaCuenta(firstArg(), "10:00 a. m.") }
+            every { texto(any<CuentaConAnticipo>()) } answers { textoDeLaCuenta(firstArg(), "10:00 a. m.", conMesas = true) }
         }
         rule.setContent {
             AvoqadoTheme {
@@ -129,12 +130,20 @@ class AnticipoDelClientePantallaTest {
         rule.onNodeWithText(YA_SE_COBRO, substring = true).assertExists()
     }
 
-    @Test fun `la venta que ya es de una cita no avisa de ninguna, y la de una mesa no avisa de su cuenta`() {
-        venta = ventaCon("corte").copy(reservationId = "cita-9")
-        montar(AnticiposDeHoy(listOf(sinUsar("cita-1")), listOf(cuenta("cita-2", "500"))), ordenes = setOf("orden-cita-2"))
+    /** Ronda 4, hallazgo 1: inscribir a una clase y cobrarle ahí mismo su masaje. Los avisos se iban al entrar la clase. */
+    @Test fun `P1 su clase sola no avisa, y al agregarle otro servicio salen los dos avisos`() {
+        fun conSuClase(vararg mas: String) = ventaCon("clase", *mas).conLaCita("cita-9", ClassCheckoutSeed.Seed("clase", 1))
+        venta = conSuClase()
+        montar(AnticiposDeHoy(listOf(sinUsar("cita-1")), listOf(cuenta("cita-2", "500"))))
         rule.onNodeWithText("aviso de cita-1").assertDoesNotExist()
         rule.onNodeWithText(CUENTA_ABIERTA, substring = true).assertDoesNotExist()
-        venta = ventaCon("corte")
+        venta = conSuClase("corte")
+        rule.onNodeWithText("aviso de cita-1").assertExists()
+        rule.onNodeWithText("faltan $500.00", substring = true).assertExists()
+    }
+
+    @Test fun `la venta de una mesa no avisa de su cuenta`() {
+        montar(AnticiposDeHoy(listOf(sinUsar("cita-1")), listOf(cuenta("cita-2", "500"))), ordenes = setOf("orden-cita-2"))
         rule.onNodeWithText("aviso de cita-1").assertExists()
         rule.onNodeWithText(CUENTA_ABIERTA, substring = true).assertDoesNotExist()
     }

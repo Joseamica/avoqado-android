@@ -23,6 +23,8 @@ import com.avoqado.pos.reservations.domain.ReservationsCapability
 import com.avoqado.pos.reservations.domain.UndoNoShowTexts
 import com.avoqado.pos.reservations.presentation.components.displayLabel
 import com.avoqado.pos.reservations.presentation.undo.UndoNoShowFlow
+import com.avoqado.pos.settings.domain.PosMode
+import com.avoqado.pos.settings.domain.PosModeManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,7 +50,11 @@ class ReservationDetailViewModel @Inject constructor(
     private val productsRepository: ProductsRepository,
     savedStateHandle: SavedStateHandle,
     connectivity: ConnectivityMonitor,
+    private val modo: PosModeManager,
 ) : ViewModel() {
+
+    /** ¿Este aparato tiene la pestaña «Mesas»? */
+    val conMesas: Boolean get() = modo.currentMode.value == PosMode.RESTAURANT
 
     private val reservationId: String = checkNotNull(savedStateHandle["reservationId"])
 

@@ -7,8 +7,14 @@ import com.avoqado.pos.core.data.network.ForbiddenInterceptor
 import com.avoqado.pos.core.data.network.ManagerOverrideCoordinator
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.core.util.VenueDateTimeFormatter
+import com.avoqado.pos.pos.data.ClassCheckoutSeed
+import com.avoqado.pos.pos.data.model.CartItem
+import com.avoqado.pos.pos.data.model.CartItemType
+import com.avoqado.pos.pos.presentation.cart.CartState
 import com.avoqado.pos.reservations.data.ReservationApi
 import com.avoqado.pos.reservations.domain.ReservationsCapability
+import com.avoqado.pos.settings.domain.PosMode
+import com.avoqado.pos.settings.domain.PosModeManager
 import io.mockk.Called
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -17,6 +23,7 @@ import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -44,6 +51,8 @@ class AnticipoDelClienteTest {
     private val api: ReservationApi = mockk()
     private val red: ConnectivityMonitor = mockk { every { isOnline() } returns true }
     private val puede = ReservationsCapability(canRead = true, canCreate = false, canUpdate = false, canCancel = false)
+    private val modo = MutableStateFlow(PosMode.RESTAURANT)
+    private val aparato: PosModeManager = mockk { every { currentMode } returns modo }
     private val zonaDelAparato = TimeZone.getDefault()
     private lateinit var server: MockWebServer
     private val avisos = ErrorNotifier()
@@ -57,7 +66,7 @@ class AnticipoDelClienteTest {
     }
 
     private fun vm(api: ReservationApi = this.api, permisos: ReservationsCapability = puede) =
-        AnticipoDelClienteViewModel(api, red, { permisos }, VenueDateTimeFormatter(almacen))
+        AnticipoDelClienteViewModel(api, red, { permisos }, VenueDateTimeFormatter(almacen), aparato)
 
     /** El cliente HTTP de verdad, con el interceptor que abriría «No tienes permiso» o el PIN de gerente. */
     private fun apiReal() = ReservationApi(
@@ -69,8 +78,19 @@ class AnticipoDelClienteTest {
     private fun anticipo(cita: String = "cita-1", nombre: String? = "Ana", monto: String = "300", a: String = "2026-12-28T22:00:00.000Z") =
         AnticipoSinUsar(reservationId = cita, guestName = nombre, startsAt = a, amount = monto)
 
-    private fun cuenta(cita: String = "cita-1", orden: String = "orden-1", nombre: String? = "Ana", faltan: String = "500", productos: List<String> = listOf("corte")) =
-        CuentaConAnticipo(reservationId = cita, orderId = orden, orderNumber = "RES-77", guestName = nombre, startsAt = "2026-12-28T16:00:00.000Z", productIds = productos, remaining = faltan)
+    private fun cuenta(orden: String = "orden-1", nombre: String? = "Ana", faltan: String = "500", productos: List<String> = listOf("corte")) =
+        CuentaConAnticipo(orderId = orden, orderNumber = "RES-77", guestName = nombre, startsAt = "2026-12-28T16:00:00.000Z", productIds = productos, remaining = faltan)
+
+    private fun renglon(producto: String, cuantos: Int = 1) = CartItem(type = CartItemType.ProductItem(producto), name = producto, unitPrice = 50000, quantity = cuantos)
+    private fun ventaCon(vararg productos: String) = CartState(items = productos.map { renglon(it) })
+
+    /** «Inscribir y cobrar»: los lugares de la clase quedan en la venta, ligada a la cita que se acaba de hacer. */
+    private fun suClase(vararg mas: CartItem, inscritos: Int = 1, lugares: Int = inscritos) =
+        CartState(items = listOf(renglon("clase", lugares)) + mas).conLaCita("cita-9", ClassCheckoutSeed.Seed("clase", inscritos))
+
+    /** Lo que no es de una mesa se dice igual en cualquier aparato. */
+    private fun textoDelAnticipo(a: AnticipoSinUsar, hora: String, puedeAbrir: Boolean) = textoDelAnticipo(a, hora, puedeAbrir, conMesas = true)
+    private fun textoDeLaCuenta(c: CuentaConAnticipo, hora: String) = textoDeLaCuenta(c, hora, conMesas = true)
 
     private fun deHoy(vararg sinUsar: AnticipoSinUsar) = Result.success(AnticiposDeHoy(sinUsar.toList()))
     private val AnticipoDelClienteViewModel.citas get() = deHoy.value.sinUsar.map { it.reservationId }
@@ -95,6 +115,30 @@ class AnticipoDelClienteTest {
             "pide que marquen su llegada y cóbrale en Mesas, ya con el anticipo descontado.",
         textoDelAnticipo(anticipo().copy(isTableOrder = true), "5:00 p. m.", puedeAbrir = false),
     )
+
+    /** Ronda 4, hallazgo 2: en Mostrador y en Citas no existe la pestaña «Mesas». */
+    @Test fun `P1 la de una mesa dice en que aparato se cobra si este no esta en modo Mesas`() {
+        val anticipo = anticipo().copy(isTableOrder = true)
+        val cuenta = cuenta().copy(isTableOrder = true)
+        val vm = vm(permisos = puede.copy(canRead = false))
+        for (sinMesas in listOf(PosMode.RETAIL, PosMode.RESERVATIONS)) {
+            modo.value = sinMesas
+            assertEquals(
+                "Ana trae $300.00 de anticipo de su cita de hoy a las 4:00 p. m. No le cobres aquí ese servicio: quítalo de esta venta, " +
+                    "pide que marquen su llegada y cóbrale en Mesas, en un aparato que esté en ese modo, ya con el anticipo descontado.",
+                vm.texto(anticipo),
+            )
+            assertEquals(
+                "La cuenta de la cita de Ana de hoy a las 10:00 a. m. ya está abierta, con su anticipo descontado: faltan $500.00. " +
+                    "Cóbrala en Mesas, en un aparato que esté en ese modo. Si su servicio está en esta venta, quítalo.",
+                vm.texto(cuenta),
+            )
+            assertTrue("Cóbrala en Más › Cuentas (RES-77). " in vm.texto(cuenta()))
+        }
+        modo.value = PosMode.RESTAURANT
+        assertTrue("cóbrale en Mesas, ya con" in vm.texto(anticipo))
+        assertTrue("Cóbrala en Mesas. Si" in vm.texto(cuenta))
+    }
 
     @Test fun `con permiso el texto es el mismo aunque la cita tenga mesa`() = assertEquals(
         textoDelAnticipo(anticipo(), "4:00 p. m.", puedeAbrir = true),
@@ -212,36 +256,73 @@ class AnticipoDelClienteTest {
 
     // MARK: - Qué toca decir en esta venta
 
+    private val masaje = AnticiposDeHoy(listOf(anticipo("masaje-sin-usar")), listOf(cuenta("masaje-abierto", productos = listOf("masaje"))))
+    private val claseCobrada = cuenta("lugar-1", faltan = "0", productos = listOf("clase"))
+
     /** Ronda 3, hallazgo 2: quien inscribe a una clase leía «quítalo de esta venta» por OTRA clase, y quitaba la que sí debía cobrar. */
-    @Test fun `P1 la venta que ya es de una cita no avisa de ninguna, ni de la suya ni de otra`() {
-        val todo = AnticiposDeHoy(listOf(anticipo("cita-1"), anticipo("cita-2")), listOf(cuenta("cita-3"), cuenta("cita-4", faltan = "0")))
-        for (suya in listOf("cita-1", "cita-3", "cita-4", "cita-9")) assertEquals(suya, AnticiposDeHoy(), todo.paraLaVenta(suya, emptySet(), setOf("corte")))
-        assertEquals(todo, todo.paraLaVenta(null, emptySet(), setOf("corte")))
+    @Test fun `P1 la venta que es nada mas su clase no avisa de ninguna`() {
+        val todo = masaje.copy(cuentas = masaje.cuentas + claseCobrada)
+        assertEquals(AnticiposDeHoy(), todo.paraLaVenta(suClase(), emptySet()))
+        assertEquals("dos inscritos", AnticiposDeHoy(), todo.paraLaVenta(suClase(inscritos = 2), emptySet()))
+        assertEquals("un lugar en cada renglón", AnticiposDeHoy(), todo.paraLaVenta(suClase(renglon("clase"), inscritos = 2, lugares = 1), emptySet()))
+    }
+
+    /** Ronda 4, hallazgo 1: con la clase en la venta se callaba el masaje que el cliente ya había pagado en parte, y se le cobraba completo. */
+    @Test fun `P1 la clase con otro servicio avisa del anticipo sin usar y de la cuenta abierta`() {
+        assertEquals(masaje, masaje.paraLaVenta(suClase(renglon("masaje")), emptySet()))
+        val cobrado = AnticiposDeHoy(cuentas = listOf(cuenta(faltan = "0", productos = listOf("masaje"))))
+        assertEquals("el masaje ya cobrado", cobrado, cobrado.paraLaVenta(suClase(renglon("masaje")), emptySet()))
+    }
+
+    /** Un importe libre no dice de qué es: puede ser el masaje. */
+    @Test fun `P1 un importe libre junto a la clase tambien avisa`() {
+        val libre = CartItem(type = CartItemType.CustomAmount, name = "Importe", unitPrice = 80000)
+        assertEquals(masaje, masaje.paraLaVenta(suClase(libre), emptySet()))
+    }
+
+    /** El yoga que se le está cobrando se debe, aunque ya haya pagado otro lugar: no se le pide quitarlo por llevar un shampoo. */
+    @Test fun `P1 la clase con algo mas no dice que la clase ya se cobro`() {
+        val pagada = AnticiposDeHoy(cuentas = listOf(claseCobrada))
+        assertEquals(AnticiposDeHoy(), pagada.paraLaVenta(suClase(renglon("shampoo")), emptySet()))
+    }
+
+    /** «Agregar otro lugar» y la cantidad subida a 2: el lugar de más puede ser el que el cliente ya pagó. */
+    @Test fun `P1 con mas lugares que los inscritos avisa, tambien de la clase ya cobrada`() {
+        val todo = AnticiposDeHoy(listOf(anticipo()), listOf(claseCobrada))
+        assertEquals(todo, todo.paraLaVenta(suClase(inscritos = 1, lugares = 2), emptySet()))
+        assertEquals("repartidos en dos renglones", todo, todo.paraLaVenta(suClase(renglon("clase")), emptySet()))
+        assertEquals("y con algo más", todo, todo.paraLaVenta(suClase(renglon("shampoo"), lugares = 2), emptySet()))
+    }
+
+    /** Un carrito guardado antes de que se anotara cuál era el producto de la cita: no se sabe, así que avisa. */
+    @Test fun `el carrito viejo que no dice cual es su clase avisa`() {
+        val todo = AnticiposDeHoy(listOf(anticipo()), listOf(claseCobrada))
+        assertEquals(todo, todo.paraLaVenta(ventaCon("clase").copy(reservationId = "cita-9"), emptySet()))
     }
 
     /** El cliente ya pagó y llegó a su clase; el segundo lugar, en la misma clase y con el mismo producto, se debe completo. */
     @Test fun `P1 el segundo lugar en la misma clase se cobra sin aviso`() {
         val pagada = AnticiposDeHoy(cuentas = listOf(cuenta("lugar-1", faltan = "0", productos = listOf("clase"))))
-        assertEquals(AnticiposDeHoy(), pagada.paraLaVenta("lugar-2", emptySet(), setOf("clase")))
-        assertEquals("sin su cita, la venta suelta de esa clase sí pregunta", pagada, pagada.paraLaVenta(null, emptySet(), setOf("clase")))
+        assertEquals(AnticiposDeHoy(), pagada.paraLaVenta(suClase(), emptySet()))
+        assertEquals("sin su cita, la venta suelta de esa clase sí pregunta", pagada, pagada.paraLaVenta(ventaCon("clase"), emptySet()))
     }
 
     /** Cobrar una mesa trae esa cuenta a esta venta sin su cita. */
     @Test fun `la venta que ya es de esa cuenta no lleva su aviso`() {
-        val todo = AnticiposDeHoy(cuentas = listOf(cuenta("cita-1", "orden-1"), cuenta("cita-2", "orden-2")))
-        assertEquals(listOf("orden-2"), todo.paraLaVenta(null, setOf("local-1", "orden-1"), emptySet()).cuentas.map { it.orderId })
-        assertEquals(listOf("orden-1", "orden-2"), todo.paraLaVenta(null, setOf("orden-9"), emptySet()).cuentas.map { it.orderId })
+        val todo = AnticiposDeHoy(cuentas = listOf(cuenta("orden-1"), cuenta("orden-2")))
+        assertEquals(listOf("orden-2"), todo.paraLaVenta(CartState(), setOf("local-1", "orden-1")).cuentas.map { it.orderId })
+        assertEquals(listOf("orden-1", "orden-2"), todo.paraLaVenta(CartState(), setOf("orden-9")).cuentas.map { it.orderId })
     }
 
     @Test fun `P1 la cuenta con saldo sale siempre y la cobrada solo con su producto en la venta`() {
         val todo = AnticiposDeHoy(cuentas = listOf(
-            cuenta("con-saldo", "o1", faltan = "0.01"), cuenta("cobrada", "o2", faltan = "0", productos = listOf("corte", "barba")),
-            cuenta("sin-productos", "o3", faltan = "0", productos = emptyList()),
+            cuenta("con-saldo", faltan = "0.01"), cuenta("cobrada", faltan = "0", productos = listOf("corte", "barba")),
+            cuenta("sin-productos", faltan = "0", productos = emptyList()),
         ))
-        fun citas(vararg productos: String) = todo.paraLaVenta(null, emptySet(), productos.toSet()).cuentas.map { it.reservationId }
-        assertEquals(listOf("con-saldo", "cobrada"), citas("shampoo", "barba"))
-        assertEquals(listOf("con-saldo"), citas("shampoo"))
-        assertEquals(listOf("con-saldo"), citas())
+        fun salen(vararg productos: String) = todo.paraLaVenta(ventaCon(*productos), emptySet()).cuentas.map { it.orderId }
+        assertEquals(listOf("con-saldo", "cobrada"), salen("shampoo", "barba"))
+        assertEquals(listOf("con-saldo"), salen("shampoo"))
+        assertEquals(listOf("con-saldo"), salen())
     }
 
     // MARK: - Nunca estorba
@@ -315,9 +396,9 @@ class AnticipoDelClienteTest {
         assertEquals(listOf("cita-1" to true, "cita-0" to null), leidos.sinUsar.map { it.reservationId to it.isTableOrder })
         assertEquals(
             listOf(
-                CuentaConAnticipo("cita-2", "orden-2", "RES-77", isTableOrder = true, "Ana", hora, listOf("corte", "barba"), "500"),
+                CuentaConAnticipo("orden-2", "RES-77", isTableOrder = true, "Ana", hora, listOf("corte", "barba"), "500"),
                 // Sin los campos nuevos: sin folio, y como cuenta que no es de mesa.
-                CuentaConAnticipo("cita-6", "orden-6", startsAt = hora, remaining = "0"),
+                CuentaConAnticipo("orden-6", startsAt = hora, remaining = "0"),
             ),
             leidos.cuentas,
         )

@@ -531,10 +531,11 @@ fun CheckoutScreen(
         if (showCustomersSheet || showPaymentFlow) return@LaunchedEffect
         selectedCustomer?.id?.let { sellosViewModel.cargar(it, enElCarrito = true) } ?: sellosViewModel.olvidarCliente()
     }
-    // hz:0e9fdf20:D1: ¿trae un anticipo de su cita de hoy? Al volver de su cita la pantalla se vuelve a montar y pregunta otra vez.
+    // hz:0e9fdf20:D1: ¿trae un anticipo de su cita de hoy? Al volver de su cita la pantalla se vuelve a montar y pregunta otra vez; al cerrar
+    // «Clientes» también, por lo mismo que los sellos.
     val anticiposViewModel: AnticipoDelClienteViewModel = hiltViewModel()
-    LaunchedEffect(selectedCustomer?.id, conexionParaSellos, cartState.identidadDeVenta, showPaymentFlow) {
-        if (!showPaymentFlow) anticiposViewModel.preguntar(selectedCustomer?.id)
+    LaunchedEffect(selectedCustomer?.id, conexionParaSellos, cartState.identidadDeVenta, showCustomersSheet, showPaymentFlow) {
+        if (!showCustomersSheet && !showPaymentFlow) anticiposViewModel.preguntar(selectedCustomer?.id)
     }
     val anticiposDelCliente: @Composable () -> Unit = {
         // La cuenta de la mesa que se está cobrando no es noticia. La de una venta a medias no hace falta: nunca es la de una cita con anticipo.

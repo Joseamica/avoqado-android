@@ -55,6 +55,7 @@ class ReagendarSinRedTest {
             every { it.isServerReachable } returns MutableStateFlow(false)
             every { it.isFullyConnected } returns false
         },
+        modo = mockk(),
     ) }
 
     @Test

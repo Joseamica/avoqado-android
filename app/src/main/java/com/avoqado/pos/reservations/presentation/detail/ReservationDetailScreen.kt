@@ -54,6 +54,7 @@ import com.avoqado.pos.designsystem.theme.Warning
 import com.avoqado.pos.reservations.data.ReservationRepository
 import com.avoqado.pos.giftcards.domain.TextosDeTarjetas
 import com.avoqado.pos.payment.presentation.CobrarCuentaPorId
+import com.avoqado.pos.pos.presentation.checkout.dondeSeCobra
 import com.avoqado.pos.pos.presentation.checkout.montoDelAnticipo
 import com.avoqado.pos.reservations.data.model.CuentaSinCobrar
 import com.avoqado.pos.reservations.data.model.DepositStatus
@@ -178,7 +179,7 @@ fun ReservationDetailScreen(
                                 color = if (r.status == ReservationStatus.COMPLETED) Warning.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surfaceVariant,
                             ) {
                                 when {
-                                    cuenta.isTableOrder -> Text("Está en una mesa: cóbrala en Mesas.", style = MaterialTheme.typography.bodySmall)
+                                    cuenta.isTableOrder -> Text("Está en una mesa: cóbrala ${dondeSeCobra(true, viewModel.conMesas)}.", style = MaterialTheme.typography.bodySmall)
                                     else -> OutlinedButton(
                                         onClick = { cobrando = cuenta.id to cuenta.amountDueCents },
                                         enabled = isOnline && state.pendingAction == null && cobrando == null,

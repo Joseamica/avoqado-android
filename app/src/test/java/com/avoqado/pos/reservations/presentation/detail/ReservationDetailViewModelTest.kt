@@ -27,6 +27,7 @@ import com.avoqado.pos.reservations.domain.UndoNoShowTexts
 import com.avoqado.pos.reservations.presentation.undo.UndoNoShowFlow
 import com.avoqado.pos.reservations.domain.ReservationAction
 import com.avoqado.pos.reservations.domain.ReservationsCapability
+import com.avoqado.pos.settings.domain.PosMode
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -96,6 +97,8 @@ class ReservationDetailViewModelTest {
         return r
     }
 
+    private val modo = MutableStateFlow(PosMode.RETAIL)
+
     private fun buildVm(
         repo: ReservationRepository,
         secureStorage: SecureStorage = defaultSecureStorage(),
@@ -118,7 +121,18 @@ class ReservationDetailViewModelTest {
         productsRepository = productsRepository,
         savedStateHandle = SavedStateHandle(mapOf("reservationId" to "r1")),
         connectivity = connectivity,
+        modo = mockk { every { currentMode } returns modo },
     ) }
+
+    /** hz:0e9fdf20:D1, ronda 4: la ficha dice si la cuenta de una mesa se puede cobrar en ESTE aparato. */
+    @Test
+    fun `solo en modo Mesas la cuenta de una mesa se cobra en este aparato`() {
+        val vm = buildVm(mockk(relaxed = true))
+        for ((cual, conMesas) in mapOf(PosMode.RETAIL to false, PosMode.RESTAURANT to true, PosMode.RESERVATIONS to false)) {
+            modo.value = cual
+            assertEquals("$cual", conMesas, vm.conMesas)
+        }
+    }
 
     @Test
     fun `hz97e5caff D1 al marcar la llegada se relee la ficha y ya dice cuanto falta cobrar`() = runTest(dispatcher) {
