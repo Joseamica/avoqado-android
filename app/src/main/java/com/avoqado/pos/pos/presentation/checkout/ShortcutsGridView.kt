@@ -616,8 +616,10 @@ internal fun OrderDiscountsContent(
     var showManualDiscount by remember { mutableStateOf(false) }
     // f998c8: con «Pedir motivo», el descuento elegido espera su motivo antes de ponerse (como Toast).
     var esperandoMotivo by remember { mutableStateOf<Discount?>(null) }
+    // hz:427d8cf9:D1: con una parte ya cobrada no se pone ni se quita ninguno; se dice desde que se abre la hoja.
+    val parteCobrada = cartViewModel.precioYaDecidido()
     fun aplicar(discount: Discount) {
-        if (cartViewModel.motivosDeDescuento.sePide) esperandoMotivo = discount else cartViewModel.applyOrderDiscount(discount)
+        if (cartViewModel.motivosDeDescuento.sePide && !parteCobrada) esperandoMotivo = discount else cartViewModel.applyOrderDiscount(discount)
     }
 
     Column(modifier = modifier.fillMaxSize()) {
@@ -694,10 +696,11 @@ internal fun OrderDiscountsContent(
 
             // D6: quien no tiene «Aplicar descuentos» y no puede pedir el PIN (sin red, o PIN apagado): se dice aquí mismo.
             val avisoDeDescuento by cartViewModel.avisoDeDescuento.collectAsState()
-            avisoDeDescuento?.takeIf {
+            val avisoFijo = if (parteCobrada) com.avoqado.pos.pos.presentation.cart.PRECIO_CON_PARTE_COBRADA else avisoDeDescuento?.takeIf {
                 it == com.avoqado.pos.pos.presentation.cart.DESCUENTO_DE_CUENTA_SIN_RED ||
                     it == com.avoqado.pos.pos.presentation.cart.DESCUENTO_DE_CUENTA_SIN_PERMISO
-            }?.let { aviso ->
+            }
+            avisoFijo?.let { aviso ->
                 Text(
                     text = aviso,
                     style = MaterialTheme.typography.bodyMedium,
@@ -712,6 +715,7 @@ internal fun OrderDiscountsContent(
             // Manual discount button
             OutlinedButton(
                 onClick = { showManualDiscount = !showManualDiscount },
+                enabled = !parteCobrada,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.lg),
             ) {

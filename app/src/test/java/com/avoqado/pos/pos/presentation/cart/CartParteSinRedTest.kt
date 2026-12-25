@@ -267,15 +267,19 @@ class CartParteSinRedTest {
     }
 
     @Test
-    fun `tras subir, un descuento al saldo detiene el cobro (la foto es exacta)`() = runTest {
+    fun `tras subir, un descuento al saldo no entra y el cobro sigue por lo que debe la orden`() = runTest {
         val vm = createViewModel()
         vm.parteGuardadaSinRed()
         parte.value = EstadoDeParte.Subida(orderId = "orden-1", saldoCents = 6000)
         advanceUntilIdle()
 
+        val antes = vm.cartState.value.totalCents
+
         vm.applyOrderDiscount(Discount(id = "d-6", name = "Descuento", value = 6.0, type = "FIXED"))
 
-        assertTrue(vm.detenerCobroDeVentaCambiada())
+        assertEquals(antes, vm.cartState.value.totalCents)
+        assertEquals(PRECIO_CON_PARTE_COBRADA, vm.avisoDeDescuento.value)
+        assertFalse(vm.detenerCobroDeVentaCambiada())
     }
 
     // ── Desenlaces sin orden ───────────────────────────────────────────────────

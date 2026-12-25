@@ -1043,11 +1043,14 @@ class CartViewModelWeightTest {
     }
 
     @Test
-    fun `regla 11 un descuento sobre el saldo de la venta con abono detiene el cobro`() {
+    fun `regla 11 un descuento sobre el saldo de la venta con abono no entra y el cobro sigue`() {
         val vm = conAbonoEnElCarrito()
+        val antes = vm.cartState.value.totalCents
         vm.applyOrderDiscount(Discount(id = "d1", name = "10%", type = "PERCENTAGE", value = 10.0))
 
-        assertTrue(vm.detenerCobroDeVentaCambiada())
+        assertEquals(antes, vm.cartState.value.totalCents)
+        assertEquals(PRECIO_CON_PARTE_COBRADA, vm.avisoDeDescuento.value)
+        assertFalse(vm.detenerCobroDeVentaCambiada())
     }
 
     @Test
