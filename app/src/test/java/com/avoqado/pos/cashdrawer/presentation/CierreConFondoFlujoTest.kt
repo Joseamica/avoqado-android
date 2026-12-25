@@ -224,10 +224,6 @@ class CierreConFondoFlujoTest {
         val esperadas = PreferenciasDelCierre(true, 100000)
         assertEquals(esperadas, vm.preferenciasDelCierre.value)
         assertEquals(esperadas, PreferenciasDelCierre.fromJson(guardado[llave]))
-        every { repo.cierreRechazado(caja.id) } returns false
-        assertFalse(vm.cierreRechazado(caja.id))
-        every { repo.cierreRechazado(caja.id) } returns true
-        assertTrue(vm.cierreRechazado(caja.id))
     }
 
     @Test

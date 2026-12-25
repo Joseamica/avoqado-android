@@ -226,6 +226,9 @@ class CerrarCajaSinInterrupcionTest {
         val vm = laRespuestaTardia(403 to """{"success":false,"message":"no"}""")
         esperar(CierreConFondo.NO_RETIRES_RECHAZADO)
         yaNoDiceQueRetire()
+        // hz:ae1ef5f1:D6: con el corte ya en pantalla, el aviso de abajo deja de decir «Sin conexión».
+        esperar("El servidor no aceptó este cierre: la caja sigue abierta.")
+        rule.onNodeWithText("Sin conexión: este corte", substring = true).assertDoesNotExist()
         hasta("quede en los rechazados de Caja") { vm.rechazadas.value.map { it.kind } == listOf("CLOSE") }
     }
 

@@ -53,6 +53,23 @@ object CorteTicketBuilder {
     )
 
     /**
+     * hz:ae1ef5f1:D6: el SERVIDOR contestó que NO al cierre. Con internet: ese conteo ya no se va a calcular, así que no se dice
+     * «sin conexión». La caja no vuelve a salir abierta mientras el rechazado esté en la cola: primero «Ya lo vi».
+     */
+    const val AVISO_CIERRE_RECHAZADO =
+        "El servidor no aceptó este cierre: la caja sigue abierta. Regresa a Caja y toca «Ya lo vi»; cuando la caja vuelva a salir " +
+            "abierta, ciérrala otra vez."
+
+    val TICKET_CIERRE_RECHAZADO = listOf(
+        "EL SERVIDOR NO ACEPTÓ ESTE",
+        "CIERRE: la caja sigue abierta.",
+        "Regresa a Caja y toca",
+        "\"Ya lo vi\"; cuando la caja",
+        "vuelva a salir abierta,",
+        "ciérrala otra vez.",
+    )
+
+    /**
      * D2: cómo se nombra la diferencia del conteo. Sin confirmar con el servidor no se acusa «Sobrante» ni «Faltante» (faltan los
      * cobros de otros aparatos): es una «Diferencia por confirmar», con su signo. En el papel, [ETIQUETA_POR_CONFIRMAR_TICKET].
      */
@@ -344,6 +361,8 @@ object CorteTicketBuilder {
          * inventado queda como prueba (Testarudo, 28-sep-2026).
          */
         sinConfirmar: Boolean = false,
+        /** Con [sinConfirmar]: no es por la red, el SERVIDOR no aceptó el cierre ([AVISO_CIERRE_RECHAZADO]). */
+        cierreRechazado: Boolean = false,
         /**
          * Vales por área de UN día que nadie cobró, con la fecha de ese día (hz:ddfcd1d0:D2). `null` = no hay dato (el negocio
          * no usa vales, no hubo conexión para consultarlos, o el corte es de otro día): la sección NO sale. Con dato y cero
@@ -576,7 +595,7 @@ object CorteTicketBuilder {
         }
         if (sinConfirmar) {
             p.printDivider()
-            TICKET_SIN_CONFIRMAR.forEach { p.printLine(it) }
+            (if (cierreRechazado) TICKET_CIERRE_RECHAZADO else TICKET_SIN_CONFIRMAR).forEach { p.printLine(it) }
         }
         p.feedLines(3)
         p.cut()

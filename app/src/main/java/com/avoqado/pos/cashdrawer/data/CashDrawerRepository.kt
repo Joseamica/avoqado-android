@@ -4906,8 +4906,10 @@ class CashDrawerRepository @Inject constructor(
      *
      * [porConfirmar]: el corte oficial del servidor todavía no llega (un cierre en la cola, el 200 corto del reintento o la marca
      * de «ya estaba cerrada» sin el historial): el corte es el conteo local y no acusa sobrante ni faltante.
+     *
+     * [rechazado]: está «por confirmar» sólo porque el SERVIDOR contestó que no a ese cierre (hz:ae1ef5f1:D6).
      */
-    data class EstadoDelCorte(val porConfirmar: Boolean, val textoSinConteo: String, val conteoNoGuardado: String?)
+    data class EstadoDelCorte(val porConfirmar: Boolean, val textoSinConteo: String, val conteoNoGuardado: String?, val rechazado: Boolean = false)
 
     /** La caja, sus movimientos y su [EstadoDelCorte], leídos juntos: lo que enseñan la hoja del cierre, el detalle y el papel. */
     data class CorteDeLaCaja(
@@ -4942,10 +4944,15 @@ class CashDrawerRepository @Inject constructor(
      * La regla única. Si ya llegó el corte oficial (el historial del servidor quitó la marca de «por verificar» y no hay cierre en la
      * cola), la fila y sus movimientos son los del servidor. Si no, son el conteo local, «por confirmar».
      */
-    private fun estadoDelCorte(ids: Set<String>, cola: List<PendingDrawerOp>, marcas: List<CajaYaCerrada>, porVerificar: List<String>): EstadoDelCorte {
+    private fun estadoDelCorte(caja: CashDrawerSessionEntity, cola: List<PendingDrawerOp>, marcas: List<CajaYaCerrada>, porVerificar: List<String>): EstadoDelCorte {
+        val ids = idsRelacionados(caja.id)
         val marca = marcas.firstOrNull { it.sessionId in ids }
+        // hz:ae1ef5f1:D6: un cierre rechazado sólo habla mientras la fila siga siendo la de ESE cierre ([cerrarEnLocalSegun] le pone su
+        // hora). Si ya es otra (se volvió a cerrar, o la cerró otro aparato y llegó el historial), el «no» viejo no dice nada de ella.
+        val cierres = cola.filter { it.kind == "CLOSE" && it.sessionId in ids && (it.rechazadaEn == null || it.at == caja.closedAt) }
         return EstadoDelCorte(
-            porConfirmar = cola.any { it.kind == "CLOSE" && it.sessionId in ids } || porVerificar.any { it in ids },
+            porConfirmar = cierres.isNotEmpty() || porVerificar.any { it in ids },
+            rechazado = cierres.isNotEmpty() && cierres.all { it.rechazadaEn != null },
             textoSinConteo = CorteTicketBuilder.textoSinConteo(marca != null && !marca.sola),
             conteoNoGuardado = marca?.let { CorteTicketBuilder.conteoNoGuardado(it.sola) },
         )
@@ -4968,7 +4975,7 @@ class CashDrawerRepository @Inject constructor(
             // Plan v12 §5: un movimiento que el SERVIDOR dejó fuera del corte firmado (llegó después) no va dentro del corte, aunque
             // esté en Room: un retiro de este aparato que se confirmó tarde sale en «Llegó después».
             movimientos = guardado?.let { g -> movimientos.filterNot { g.quedoFuera(it) } } ?: movimientos,
-            estado = estadoDelCorte(ids, cola, marcas, porVerificar),
+            estado = estadoDelCorte(caja, cola, marcas, porVerificar),
             llegoDespues = guardado?.bloque,
             fueraDelHistorial = guardado?.fueraDelHistorial == true,
         )
@@ -4982,7 +4989,7 @@ class CashDrawerRepository @Inject constructor(
         val cola = pendientes()
         val marcas = cajasYaCerradas()
         val porVerificar = cortesPorVerificarGuardados()
-        return dao.getClosedSessions(venueId).map { CajaCerrada(it, estadoDelCorte(idsRelacionados(it.id), cola, marcas, porVerificar)) }
+        return dao.getClosedSessions(venueId).map { CajaCerrada(it, estadoDelCorte(it, cola, marcas, porVerificar)) }
     }
 
     /** [cajasCerradas], vivo. */
