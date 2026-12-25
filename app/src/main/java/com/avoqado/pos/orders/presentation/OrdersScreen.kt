@@ -65,6 +65,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.avoqado.pos.onlineorders.data.VentanaALaVista
 import com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea
+import com.avoqado.pos.transactions.presentation.RETIRADO_POR_LA_APP
 import com.avoqado.pos.transactions.presentation.SubirAlInicioDeLaLista
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -81,6 +82,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -840,6 +842,9 @@ internal fun OrderItemsSection(
         ) {
             Column {
                 items.forEachIndexed { index, item ->
+                    // hz:4e5813dd:D2: lo que la app de reparto retiró, tachado y dicho, como en Ventas.
+                    val retirado = item.retirado == true
+                    val colorDelRenglon = if (retirado) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -873,7 +878,7 @@ internal fun OrderItemsSection(
                                 text = item.productName,
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurface,
+                                color = colorDelRenglon,
                                 modifier = Modifier.weight(1f),
                             )
 
@@ -881,7 +886,16 @@ internal fun OrderItemsSection(
                                 text = formatMoney(item.total),
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurface,
+                                color = colorDelRenglon,
+                                textDecoration = TextDecoration.LineThrough.takeIf { retirado },
+                            )
+                        }
+                        if (retirado) {
+                            Text(
+                                text = RETIRADO_POR_LA_APP,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(start = 30.dp, top = 2.dp),
                             )
                         }
 

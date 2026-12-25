@@ -29,6 +29,7 @@ import com.avoqado.pos.orders.data.Lectura
 import com.avoqado.pos.orders.data.OrdersRepository
 import com.avoqado.pos.orders.data.lecturaDe
 import com.avoqado.pos.orders.data.model.OrderSummary
+import com.avoqado.pos.payment.data.fuentesDePlataforma
 import com.avoqado.pos.payment.domain.TextosDeCuentaSinRed
 import com.avoqado.pos.pos.data.ProductsRepository
 import com.avoqado.pos.printing.data.EstadoDeComanda
@@ -48,6 +49,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 
 /**
@@ -171,9 +173,9 @@ class OrdersViewModel @Inject constructor(
     private var libretaPropia: com.avoqado.pos.orders.data.OrdersRepository.LectorDeCuenta? = null
     fun usarLibretaPropia() { if (libretaPropia == null) libretaPropia = repository.lectorPropio() }
 
-    private suspend fun cargarDetalle(orderId: String, silencioso: Boolean = false, reintento: Boolean = false) {
+    private suspend fun cargarDetalle(orderId: String, silencioso: Boolean = false, reintento: Boolean = false): com.avoqado.pos.orders.data.model.OrderDetail? {
         val propia = libretaPropia
-        if (propia != null) propia.loadOrderDetail(orderId, silencioso, reintento) else repository.loadOrderDetail(orderId, silencioso, reintento)
+        return if (propia != null) propia.loadOrderDetail(orderId, silencioso, reintento) else repository.loadOrderDetail(orderId, silencioso, reintento)
     }
 
     val selectedOrder: StateFlow<com.avoqado.pos.orders.data.model.OrderDetail?> get() = libretaPropia?.selectedOrder ?: repository.selectedOrder
@@ -442,41 +444,24 @@ class OrdersViewModel @Inject constructor(
         // hz:a5bfc2b4:D1: el botón ya no está; esto cubre el toque que venía de antes de que llegara el detalle nuevo.
         if (order.retenidaHastaLlegada == true) return
 
-        // Mismo filtro que TableOrderViewModel.reprintComandas: sólo lo que es un PRODUCTO
-        // real va a cocina — un cargo o un importe libre sin productId no tiene nada que
-        // preparar.
-        // 🔴 La CATEGORÍA decide a qué estación va cada producto. `OrderDetailItem` no la trae
-        // (el servidor no la manda en el detalle), y dejarla en `null` hacía que el ruteo por
-        // categoría no aplicara: un café que se imprime en Barra se iba a Cocina, la estación
-        // por defecto — en silencio (P1 #8 de la auditoría de Codex, 2026-09-07). Se resuelve
-        // del catálogo local por `productId`, que es EXACTAMENTE de donde la saca el carrito
-        // (`CartViewModel`), así que reimprimir rutea igual que imprimió la primera vez.
-        val categoriaPorProducto = productsRepository.products.value.associate { it.id to it.categoryId }
-
-        val lineas = order.items
-            ?.filter { it.productId != null }
-            ?.map { item ->
-                RoutableItem(
-                    orderItemId = item.id,
-                    productId = item.productId,
-                    categoryId = item.productId?.let { categoriaPorProducto[it] },
-                    productName = item.productName.ifBlank { "Producto" },
-                    quantity = item.quantity,
-                    // D40 (Codex r1 #1): reimprimir desde Pedidos conserva la nota de cada parte.
-                    modifiers = item.modifiers?.map { modifier -> etiquetaEnCocina(modifier.name, modifier.notes) } ?: emptyList(),
-                    notes = item.notes,
-                )
-            }
-            ?: emptyList()
-
-        if (lineas.isEmpty()) {
-            _mensajeDeReimpresion.value = MensajeDeReimpresion(orderId, "No hay productos para reimprimir en esta cuenta")
-            return
-        }
-
         viewModelScope.launch {
             _isReimprimiendoComanda.value = true
+            // El «Comanda reimpresa» de la vez anterior no se queda mientras se manda otra; el «No salió» de OTRA cuenta sí (r3 #1).
+            _mensajeDeReimpresion.update { it?.takeIf { aviso -> aviso.orderId != orderId } }
             try {
+                // hz:4e5813dd:D2 (auditoría r1 #1): la app de reparto pudo retirar algo con este pedido ya abierto en la caja. Se relee antes de
+                // mandarlo a cocina, y la pantalla queda al día. Se imprime lo que CONTESTÓ el servidor, no lo que quedó en pantalla: la cajera pudo
+                // salir del pedido mientras tanto (r2 #1). Si no contesta (sin red, error o más de 5 s), sale con lo que se veía.
+                val alDia = if (order.source in fuentesDePlataforma) {
+                    withTimeoutOrNull(5_000L) { cargarDetalle(orderId, silencioso = true) } ?: order
+                } else {
+                    order
+                }
+                val lineas = lineasParaCocina(alDia)
+                if (lineas.isEmpty()) {
+                    _mensajeDeReimpresion.value = MensajeDeReimpresion(orderId, "No hay productos para reimprimir en esta cuenta")
+                    return@launch
+                }
                 val estado = comandaDispatcher.dispatch(
                     venueId = venueId,
                     lines = lineas,
@@ -501,6 +486,37 @@ class OrdersViewModel @Inject constructor(
                 _isReimprimiendoComanda.value = false
             }
         }
+    }
+
+    /** Lo que «Reimprimir comanda» manda a cocina. */
+    private fun lineasParaCocina(order: com.avoqado.pos.orders.data.model.OrderDetail): List<RoutableItem> {
+        // Mismo filtro que TableOrderViewModel.reprintComandas: sólo lo que es un PRODUCTO
+        // real va a cocina — un cargo o un importe libre sin productId no tiene nada que
+        // preparar.
+        // 🔴 La CATEGORÍA decide a qué estación va cada producto. `OrderDetailItem` no la trae
+        // (el servidor no la manda en el detalle), y dejarla en `null` hacía que el ruteo por
+        // categoría no aplicara: un café que se imprime en Barra se iba a Cocina, la estación
+        // por defecto — en silencio (P1 #8 de la auditoría de Codex, 2026-09-07). Se resuelve
+        // del catálogo local por `productId`, que es EXACTAMENTE de donde la saca el carrito
+        // (`CartViewModel`), así que reimprimir rutea igual que imprimió la primera vez.
+        val categoriaPorProducto = productsRepository.products.value.associate { it.id to it.categoryId }
+
+        return order.items
+            // hz:4e5813dd:D2: lo que la app de reparto retiró ya no se prepara.
+            ?.filter { it.productId != null && it.retirado != true }
+            ?.map { item ->
+                RoutableItem(
+                    orderItemId = item.id,
+                    productId = item.productId,
+                    categoryId = item.productId?.let { categoriaPorProducto[it] },
+                    productName = item.productName.ifBlank { "Producto" },
+                    quantity = item.quantity,
+                    // D40 (Codex r1 #1): reimprimir desde Pedidos conserva la nota de cada parte.
+                    modifiers = item.modifiers?.map { modifier -> etiquetaEnCocina(modifier.name, modifier.notes) } ?: emptyList(),
+                    notes = item.notes,
+                )
+            }
+            ?: emptyList()
     }
 
     /** [EstadoDeComanda.Insistiendo] nunca llega aquí: [ComandaDispatcher.dispatch] sólo lo

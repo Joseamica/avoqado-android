@@ -253,9 +253,9 @@ class ExchangeViewModelTest {
     @Test fun `bar shows the three exact cases`() {
         assertEquals("Diferencia $0.00 · no se cobra ni se devuelve nada", exchangeBar(0).label)
         assertEquals("Hacer cambio parejo", exchangeBar(0).action)
-        assertEquals("La clienta paga $1.25", exchangeBar(125).label)
+        assertEquals("El cliente paga $1.25", exchangeBar(125).label)
         assertEquals("Cobrar $1.25", exchangeBar(125).action)
-        assertEquals("A favor de la clienta $1.25", exchangeBar(-125).label)
+        assertEquals("A favor del cliente $1.25", exchangeBar(-125).label)
         assertEquals("Reembolsar $1.25", exchangeBar(-125).action)
         assertTrue(exchangeBar(-125).isPayout)
     }

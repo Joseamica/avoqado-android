@@ -80,9 +80,8 @@ interface AreaTicketCodeStorage {
  *    QUEMADO (un hueco en la secuencia), que a nadie le importa; lo intolerable era el duplicado.
  *
  * Por qué no Room: metería una entidad nueva en `AvoqadoDatabase` (bump de versión + migración
- * sobre infraestructura compartida) y tampoco regala durabilidad — SQLite en WAL con
- * `synchronous=NORMAL`, que es el default, también puede perder el último commit en un corte. Para
- * un solo entero por dispositivo, `commit()` da atomicidad y `fsync` con cero superficie nueva.
+ * sobre infraestructura compartida). Para un solo entero por dispositivo, `commit()` da atomicidad
+ * y `fsync` con cero superficie nueva.
  *
  * Nada se cachea en memoria a propósito: cada acuñado lee del disco, así que un `commit()` fallido
  * jamás puede dejar la memoria adelantada respecto de lo persistido.

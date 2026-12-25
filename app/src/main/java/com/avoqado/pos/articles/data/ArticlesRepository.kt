@@ -1416,19 +1416,19 @@ class ArticlesRepository @Inject constructor(
                 .post(body)
                 .build()
 
-            val (code, _) = executeRequest(request)
+            val (code, responseBody) = executeRequest(request)
             if (code in 200..299) {
                 Log.d(TAG, "✅ Product option created")
                 fetchProductOptions()
                 true
             } else {
                 Log.e(TAG, "❌ createProductOption error: HTTP $code")
-                _errorMessage.value = "Error al crear opción de producto"
+                _errorMessage.value = ServerErrorText.fromResponseBody(responseBody, "Error al crear opción de producto")
                 false
             }
         } catch (e: Exception) {
             Log.e(TAG, "❌ createProductOption exception: ${e.message}", e)
-            _errorMessage.value = "Error al crear opción de producto"
+            _errorMessage.value = motivoDelFallo(e, "Error al crear opción de producto")
             false
         }
     }

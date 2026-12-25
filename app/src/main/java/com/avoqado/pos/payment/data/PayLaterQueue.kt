@@ -3,6 +3,7 @@ package com.avoqado.pos.payment.data
 import android.content.Context
 import android.util.Log
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.local.firmes
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.core.util.formatMoneyFromCents
 import com.avoqado.pos.pos.data.SavedCartsRepository
@@ -149,7 +150,7 @@ class PayLaterQueue @Inject constructor(
      */
     private val cobrosConTarjeta: javax.inject.Provider<TerminalPaymentService>? = null,
 ) {
-    private val prefs = context.getSharedPreferences("pagar_despues_pendientes", Context.MODE_PRIVATE)
+    private val prefs = context.getSharedPreferences("pagar_despues_pendientes", Context.MODE_PRIVATE).firmes(context)
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val candado = Mutex()
     private val drenando = Mutex()

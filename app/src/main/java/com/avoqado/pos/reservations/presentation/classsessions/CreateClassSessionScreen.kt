@@ -38,18 +38,16 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,13 +59,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.avoqado.pos.bloqueo.PantallaDelPos
+import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.designsystem.components.AvoqadoFullscreenHeader
 import com.avoqado.pos.designsystem.components.AvoqadoSuccessToast
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.presentation.product.CreateProductView
-import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
@@ -83,33 +82,49 @@ fun CreateClassSessionScreen(
     val draft by viewModel.draft.collectAsStateWithLifecycle()
     val isSubmitting by viewModel.isSubmitting.collectAsStateWithLifecycle()
     val result by viewModel.result.collectAsStateWithLifecycle()
-    val snackbar = remember { SnackbarHostState() }
-    val scope = rememberCoroutineScope()
-
     var activeSheet by remember { mutableStateOf<ClassCreateSheet?>(null) }
     var showCreateProduct by remember { mutableStateOf(false) }
     var successMessage by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(result) {
-        result?.fold(
-            onSuccess = { successMessage = it },
-            onFailure = { scope.launch { snackbar.showSnackbar(it.message ?: "No se pudo crear la clase") } },
-        )
+    LaunchedEffect(result) { result?.onSuccess { successMessage = it } }
+    // El motivo se queda arriba, junto a «Crear», hasta el siguiente intento: abajo se iba solo y el teclado lo tapaba.
+    val fallo = result?.exceptionOrNull()?.takeIf { !isSubmitting }
+
+    // Mientras crea no se sale, ni por las pestañas ni cambiando de persona: la clase quedaba hecha sin verse y, si fallaba, el motivo se
+    // perdía (hz:94a235df:D15). En WINDOWS no hay «Atrás»: ahí son la X y las pestañas.
+    androidx.activity.compose.BackHandler(enabled = isSubmitting) {}
+    DisposableEffect(isSubmitting) {
+        PantallaDelPos.guardandoAlta.value = isSubmitting
+        onDispose { PantallaDelPos.guardandoAlta.value = false }
+    }
+    // Ni se abre otra hoja encima: la de «Crear producto» suelta ese candado al pintarse.
+    fun abrir(hoja: ClassCreateSheet) {
+        if (!isSubmitting) activeSheet = hoja
     }
 
     Scaffold(
         contentWindowInsets = WindowInsets(0),
         topBar = {
-            AvoqadoFullscreenHeader(
-                title = "Crear clase",
-                onNav = onClose,
-                primaryActionText = "Crear",
-                onPrimaryAction = { viewModel.submit() },
-                primaryActionEnabled = draft.canSubmit && !isSubmitting,
-                showDivider = true,
-            )
+            Column {
+                AvoqadoFullscreenHeader(
+                    title = "Crear clase",
+                    onNav = onClose,
+                    navEnabled = !isSubmitting,
+                    primaryActionText = "Crear",
+                    onPrimaryAction = { viewModel.submit() },
+                    primaryActionEnabled = draft.canSubmit && !isSubmitting,
+                    showDivider = true,
+                )
+                fallo?.let {
+                    Text(
+                        ServerErrorText.humanize(it, "No se pudo crear la clase"),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(horizontal = AvoqadoTheme.spacing.lg, vertical = AvoqadoTheme.spacing.sm),
+                    )
+                }
+            }
         },
-        snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         Column(
             modifier = Modifier
@@ -126,35 +141,35 @@ fun CreateClassSessionScreen(
                 primaryText = draft.productName,
                 placeholder = "Seleccionar clase",
                 secondaryText = draft.productDuration?.let { "$it min" },
-                onClick = { activeSheet = ClassCreateSheet.PRODUCT },
+                onClick = { abrir(ClassCreateSheet.PRODUCT) },
             )
             SummaryRow(
                 sectionLabel = "Fecha y hora",
                 icon = Icons.Filled.Schedule,
                 primaryText = "${formatDate(draft.date)} · ${draft.startTime.format(TIME)}-${draft.endTime.format(TIME)}",
                 placeholder = "Elegir fecha y hora",
-                onClick = { activeSheet = ClassCreateSheet.DATE_TIME },
+                onClick = { abrir(ClassCreateSheet.DATE_TIME) },
             )
             SummaryRow(
                 sectionLabel = "Capacidad",
                 icon = Icons.Filled.Group,
                 primaryText = "${draft.capacity} plazas",
                 placeholder = "Definir capacidad",
-                onClick = { activeSheet = ClassCreateSheet.CAPACITY },
+                onClick = { abrir(ClassCreateSheet.CAPACITY) },
             )
             SummaryRow(
                 sectionLabel = "Personal (opcional)",
                 icon = Icons.Filled.Person,
                 primaryText = draft.assignedStaffName ?: "Cualquiera",
                 placeholder = "Cualquiera",
-                onClick = { activeSheet = ClassCreateSheet.STAFF },
+                onClick = { abrir(ClassCreateSheet.STAFF) },
             )
             SummaryRow(
                 sectionLabel = "Repetición",
                 icon = Icons.Filled.Repeat,
                 primaryText = recurrenceSummary(draft),
                 placeholder = "No se repite",
-                onClick = { activeSheet = ClassCreateSheet.RECURRENCE },
+                onClick = { abrir(ClassCreateSheet.RECURRENCE) },
             )
 
             Column(modifier = Modifier.padding(horizontal = AvoqadoTheme.spacing.lg)) {

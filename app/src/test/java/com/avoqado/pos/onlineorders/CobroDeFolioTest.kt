@@ -21,6 +21,7 @@ import com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea
 import com.avoqado.pos.onlineorders.presentation.TipoDeDialogo
 import com.avoqado.pos.onlineorders.presentation.carritoDelCobro
 import com.avoqado.pos.onlineorders.presentation.conLoCobradoEnElAparato
+import com.avoqado.pos.onlineorders.presentation.cuandoSale
 import com.avoqado.pos.onlineorders.presentation.horaDelNegocio
 import com.avoqado.pos.onlineorders.presentation.muestraCancelarFolio
 import com.avoqado.pos.onlineorders.presentation.pedidoDelDialogo
@@ -517,8 +518,11 @@ class CobroDeFolioTest {
     @Test
     fun `Por entregar dice a que hora se pago si el servidor lo manda`() {
         val pagadoA = Instant.parse("2026-11-06T18:21:00Z")
-        assertEquals("Pagado a las ${horaDelNegocio(pagadoA)}", textoDePago(folio().copy(paidAt = pagadoA)))
-        assertNull("sin `paidAt` (SERVIDOR viejo), como hoy", textoDePago(folio()))
+        assertEquals("Pagado a las ${horaDelNegocio(pagadoA)}", textoDePago(folio().copy(paidAt = pagadoA), pagadoA))
+        // hz:24d26862:D3: uno que nadie recogió ayer no parece de hoy.
+        assertEquals("Pagado ${cuandoSale(pagadoA, pagadoA.plusSeconds(86_400))}", textoDePago(folio().copy(paidAt = pagadoA), pagadoA.plusSeconds(86_400)))
+        assertTrue(textoDePago(folio().copy(paidAt = pagadoA), pagadoA.plusSeconds(86_400))!!.startsWith("Pagado el "))
+        assertNull("sin `paidAt` (SERVIDOR viejo), como hoy", textoDePago(folio(), pagadoA))
     }
 }
 

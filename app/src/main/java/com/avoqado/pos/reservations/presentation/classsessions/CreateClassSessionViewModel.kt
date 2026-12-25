@@ -154,7 +154,9 @@ class CreateClassSessionViewModel @Inject constructor(
 
     private fun CreateClassSessionDraft.toSingleRequest(zoneId: ZoneId): CreateClassSessionRequest {
         val starts = VenueTimeZone.fromLocalDateTime(date.atTime(startTime), zoneId.id).withZoneSameInstant(ZoneOffset.UTC)
-        val ends = VenueTimeZone.fromLocalDateTime(date.atTime(endTime), zoneId.id).withZoneSameInstant(ZoneOffset.UTC)
+        // Una clase de 23:00 a 00:00 termina al día siguiente; con el mismo día el SERVIDOR la rechazaba.
+        val diaDeFin = if (endTime < startTime) date.plusDays(1) else date // igual = sin duración: que el SERVIDOR la siga rechazando
+        val ends = VenueTimeZone.fromLocalDateTime(diaDeFin.atTime(endTime), zoneId.id).withZoneSameInstant(ZoneOffset.UTC)
         return CreateClassSessionRequest(
             productId = productId!!,
             startsAt = starts.format(DateTimeFormatter.ISO_INSTANT),

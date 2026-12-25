@@ -1,12 +1,15 @@
 package com.avoqado.pos.tables.data
 
+import android.util.Log
 import android.content.Context
 import com.avoqado.pos.tables.presentation.TableOrderViewModel.PendingLine
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import java.io.FileOutputStream
+import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -17,7 +20,7 @@ import kotlinx.serialization.json.Json
 
 /** Scoped durable drafts. Prepared lines cannot also be restored as new, unsent products. */
 @Singleton
-class TableRoundDraftStore(private val directory: File) {
+class TableRoundDraftStore(private val directory: File, private val alDisco: (File) -> Unit = ::nombreAlDisco) {
     @Inject constructor(@ApplicationContext context: Context) : this(File(context.filesDir, "table-round-drafts"))
     @Serializable data class Snapshot(
         val pending: List<PendingLine> = emptyList(),
@@ -99,7 +102,8 @@ class TableRoundDraftStore(private val directory: File) {
             preparationRouting = (preparationRouting + previous.preparationRouting).filterKeys { it in vivas },
             originalOrderIdsQ16 = previous.originalOrderIdsQ16, tomadaAqui = previous.tomadaAqui || tomadaAqui, descartadas = previous.descartadas,
             separadaDe = separadaDe ?: previous.separadaDe, separados = previous.separados)
-        write(venueId, targetOrder, snapshot)
+        // Agregar un producto no paga la espera del disco; que entre o salga una ronda, o nazca una cuenta separada, sí (hz:f04f51bf:D3).
+        write(venueId, targetOrder, snapshot, firme = separadaDe != null || vivas.keys != previous.rounds.keys)
         snapshot
     }
 
@@ -150,17 +154,28 @@ class TableRoundDraftStore(private val directory: File) {
         write(venueId, localOrderId, Snapshot(redirectOrderId = targetOrder))
         } } finally { com.avoqado.pos.core.data.sync.AdmisionDePrecioQ16.end(venueId) }
     }
-    private fun write(venueId: String, orderId: String, snapshot: Snapshot) {
+    private fun write(venueId: String, orderId: String, snapshot: Snapshot, firme: Boolean = true) {
         check(directory.isDirectory || directory.mkdirs()) { "No se pudo guardar la cuenta en este aparato" }
         val target = file(venueId, orderId)
         val temporary = File.createTempFile("draft-", ".tmp", directory)
         try {
             FileOutputStream(temporary).use { it.write(json.encodeToString(snapshot).toByteArray()); it.fd.sync() }
             Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            if (firme) alDisco(target)
         } finally { temporary.delete() }
     }
     companion object {
         // The outbox and the screen have separate store instances over the same files.
         private val diskLock = Any()
     }
+}
+
+/**
+ * hz:f04f51bf:D3: tras un corte de luz, un cambio de nombre puede no haber pasado y regresa el archivo de antes. Queda firme al mandar al
+ * disco también la carpeta; WINDOWS no deja abrirla, y ahí se manda el archivo ya renombrado. Si el disco no deja, queda como antes.
+ */
+private fun nombreAlDisco(archivo: File) {
+    runCatching { FileChannel.open(archivo.parentFile!!.toPath(), StandardOpenOption.READ).use { it.force(true) } }
+        .recoverCatching { FileChannel.open(archivo.toPath(), StandardOpenOption.WRITE).use { it.force(true) } }
+        .onFailure { Log.w("TableRoundDraft", "Lo guardado de la mesa no se pudo mandar al disco", it) }
 }

@@ -275,7 +275,8 @@ data class CierreDeLaCaja(val caja: CashDrawerSessionEntity, val laCerroOtroApar
  * de 3 s (401, renovar, reintentar) tarda ≈9–12 s y tiene que llegar (Codex r3 #4).
  * Es el plazo TOTAL de la llamada (conectar, enviar, leer y los reintentos de OkHttp), no el de cada lectura del socket. El DNS
  * no lo corta (límite de OkHttp, también hoy).
- * Los ENVÍOS (abrir, cerrar, retiros) conservan los 30 s del cliente: cortarlos más seguido sólo multiplica las dudas.
+ * Los ENVÍOS (abrir, cerrar) conservan los 30 s del cliente: cortarlos más seguido sólo multiplica las dudas. El retiro no: su duda la
+ * resuelve la cola con su llave, y la cajera espera enfrente ([CashDrawerRepository.topeDelRetiroMs], hz:ae1ef5f1:D1).
  */
 internal const val TOPE_DE_LECTURA_DE_LA_CAJA_S = 15L
 
@@ -2806,8 +2807,9 @@ class CashDrawerRepository @Inject constructor(
     }
 
     /**
-     * 🔴 hz:b258abec:D3: una entrada de efectivo está en la cola Y en Room, o nadie más la ve a medias. Lo toman quien la guarda, quien lee la
-     * cola para mandarla y quien muda la caja ([adoptServerSession]); nunca se espera a la red con él (a diferencia de [candadoDelReplay]).
+     * 🔴 hz:b258abec:D3: una entrada de efectivo (y un retiro, hz:ae1ef5f1:D1) está en la cola Y en Room, o nadie más la ve a medias. Lo
+     * toman quien la guarda, quien lee la cola para mandarla y quien muda la caja ([adoptServerSession]); nunca se espera a la red con él
+     * (a diferencia de [candadoDelReplay]).
      * Orden: este candado, la transacción de Room y al final [candadoDeLaCola].
      */
     private val candadoDeLaEntrada = Mutex()
@@ -2817,6 +2819,7 @@ class CashDrawerRepository @Inject constructor(
      * gerente espera. Sólo cambia bajo [candadoDeLaEntrada], el mismo con que el replay lee la cola: el replay se DETIENE en una de éstas
      * (barrera FIFO, nada de lo posterior pasa), así que un «no» del SERVIDOR al primer envío se deshace sin que otro envío de la misma
      * entrada haya podido registrarla. Vive en memoria: si la app muere, la operación sigue en la cola y la sube el replay.
+     * hz:ae1ef5f1:D1: los retiros también ([addPayOut]); donde aquí dice «entrada» vale para los dos.
      */
     private val entradasEnVuelo = mutableSetOf<String>()
     private fun claveDeLaEntrada(sucursal: String, op: PendingDrawerOp) = "$sucursal|${op.localId}"
@@ -3087,6 +3090,15 @@ class CashDrawerRepository @Inject constructor(
     }
 
     /**
+     * hz:ae1ef5f1:D1: lo más que espera la cajera desde «Confirmar» a que el SERVIDOR conteste su retiro, contando guardarlo y cualquier
+     * turno. Al vencer, el retiro ya está en la cola y la pantalla lo dice; lo sube el replay con la misma llave y la misma autorización.
+     *
+     * 8 s: un envío con 3 s ± 1 de demora tarda 3–4 s y cabe dos veces. Sólo se pasa con la sesión vencida Y esa red (401, renovar,
+     * repetir: 9–12 s), y ahí lo único que cambia es el aviso: «se subirá» en vez de confirmado.
+     */
+    internal var topeDelRetiroMs = 8_000L
+
+    /**
      * Un retiro de efectivo, con o sin la autorización de un gerente, por el camino de siempre.
      *
      * 🔴 El orden es el contrato: fila en Room → [comprobante] en disco → operación en la cola (con su [autorizacion]) → POST (H7).
@@ -3098,8 +3110,12 @@ class CashDrawerRepository @Inject constructor(
      * 🔴 La sucursal (y con ella la URL y la cola) se fija al EMPEZAR y es la de toda la operación (H6): si la persona cambia de
      * sucursal a media operación, el retiro sigue siendo de donde se hizo.
      *
-     * 🔴 Todo corre bajo [candadoDelReplay], el mismo del replay (H8): el replay nunca toma esta operación mientras aquí todavía se
-     * puede deshacer, ni la manda dos veces.
+     * 🔴 Se guarda bajo [candadoDeLaEntrada] y se manda sin candado, «en vuelo» ([entradasEnVuelo], hz:ae1ef5f1:D1): el replay se detiene en
+     * ella mientras aquí todavía se puede deshacer, así que nunca la manda dos veces a la vez ni deja pasar un cierre (H8). Antes corría
+     * todo bajo [candadoDelReplay]: con el SERVIDOR colgado eran sus 30 s, más los del replay que lo tuviera, antes de guardar nada.
+     *
+     * 🔴 La cajera espera [topeDelRetiroMs] como mucho: sin respuesta sale `Hecho` sin confirmar y la operación sigue en la cola. Un «no» que
+     * llegue después lo recibe el replay, que la aparta como «no registrado» con su aviso ([apartarRechazada]).
      *
      * La respuesta inmediata se clasifica con [clasificarRespuestaDelServer], igual que en el replay: confirmada → sale de la cola (si
      * eso falla, sigue confirmada: el servidor ya lo tiene, H11); rechazo definitivo (403/400/422 y el 409 genérico) → se deshace,
@@ -3119,12 +3135,13 @@ class CashDrawerRepository @Inject constructor(
         autorizacion: String? = null,
         comprobante: ComprobanteDeRetiro? = null,
     ): ResultadoDelRetiro = withContext(NonCancellable) {
+        val vence = relojMonotonico() + topeDelRetiroMs
         val aqui = quienYDonde()
         val sucursal = aqui.sucursal
         val quien = aqui.staffId
         val nombre = aqui.nombre
-        candadoDelReplay.withLock {
-            val session = (if (aqui.sinCaja) null else dao.getOpenSession(sucursal, aqui.caja)) ?: return@withLock ResultadoDelRetiro.Rechazado("No hay una caja abierta.")
+        val (event, op) = candadoDeLaEntrada.withLock {
+            val session = (if (aqui.sinCaja) null else dao.getOpenSession(sucursal, aqui.caja)) ?: return@withContext ResultadoDelRetiro.Rechazado("No hay una caja abierta.")
             val event = CashDrawerEventEntity(
                 id = localId,
                 sessionId = session.id,
@@ -3146,7 +3163,7 @@ class CashDrawerRepository @Inject constructor(
                 } catch (e: Exception) {
                     Log.e(TAG, "❌ No se pudo anotar el comprobante del retiro: ${e.message}")
                     runCatching { dao.deleteEvent(event.id) }.onFailure { Log.e(TAG, "❌ No se pudo borrar la fila del retiro: ${it.message}") }
-                    return@withLock ResultadoDelRetiro.Rechazado(NO_SE_GUARDO_EL_RETIRO)
+                    return@withContext ResultadoDelRetiro.Rechazado(NO_SE_GUARDO_EL_RETIRO)
                 }
             }
 
@@ -3164,19 +3181,24 @@ class CashDrawerRepository @Inject constructor(
                     .onFailure { Log.e(TAG, "❌ No se pudo quitar el comprobante: ${it.message}") }
                 runCatching { dao.deleteEvent(event.id) }.onFailure { Log.e(TAG, "❌ No se pudo borrar la fila del retiro: ${it.message}") }
                 runCatching { quitar(op, sucursal) }
-                return@withLock ResultadoDelRetiro.Rechazado(NO_SE_GUARDO_EL_RETIRO)
+                return@withContext ResultadoDelRetiro.Rechazado(NO_SE_GUARDO_EL_RETIRO)
             }
+            entradasEnVuelo += claveDeLaEntrada(sucursal, op)
+            event to op
+        }
 
-            // 3. El POST, a la sucursal de este retiro.
-            val (code, body) = try {
+        try {
+            // 3. El POST, a la sucursal de este retiro, con lo que quede del tope. `leerCancelable`: renovar la sesión o un DNS mudo tampoco lo
+            // pasan. En IO: el plazo corre en su reloj, no detrás de lo que esté dibujando la pantalla.
+            val respuesta = try {
                 withContext(Dispatchers.IO) {
-                    val response = client.newCall(peticionDelMovimiento(op, event.id, sucursal)).execute()
-                    response.code to (response.body?.string() ?: "")
+                    withTimeoutOrNull(vence - relojMonotonico()) { client.leerCancelable(peticionDelMovimiento(op, event.id, sucursal)) }
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "❌ API pay-out error: ${e.message}")
-                return@withLock ResultadoDelRetiro.Hecho(event, autorizadoPor = null, confirmado = false)
+                null
             }
+            val (code, body) = respuesta ?: return@withContext ResultadoDelRetiro.Hecho(event, autorizadoPor = null, confirmado = false)
             when (clasificarRespuestaDelServer("PAY_OUT", code, codigoDeNegocio(body))) {
                 DestinoDeLaOperacion.CONFIRMADA -> {
                     val evento = try {
@@ -3184,7 +3206,7 @@ class CashDrawerRepository @Inject constructor(
                     } catch (e: Exception) {
                         // El servidor ya lo tiene; la operación se queda y el replay recibe el 200 de lo ya registrado.
                         Log.e(TAG, "❌ Pay-out confirmado, pero no se pudo adoptar su id: ${e.message}")
-                        return@withLock ResultadoDelRetiro.Hecho(event, autorizadoPor = null, confirmado = false)
+                        return@withContext ResultadoDelRetiro.Hecho(event, autorizadoPor = null, confirmado = false)
                     }
                     // Tras el 2xx el retiro ESTÁ registrado: limpiar la cola es mantenimiento y su error nunca cambia el resultado
                     // (H11). Si la operación se queda, el replay recibe el 200 de lo ya registrado y la quita.
@@ -3195,7 +3217,12 @@ class CashDrawerRepository @Inject constructor(
                 DestinoDeLaOperacion.RECHAZADA -> {
                     Log.e(TAG, "🛑 Pay-out rechazado al momento ($code): se deshace — $body")
                     val mensaje = mensajeDeRechazo(code, body)
-                    deshacerRechazo(op, comprobante, mensaje, sucursal)
+                    // Como la entrada: si su caja se cerró en el aparato mientras viajaba, el corte local ya lo contó y no se borra.
+                    if (cajaAbiertaEnElAparato(op, sucursal)) {
+                        deshacerRechazo(op, comprobante, mensaje, sucursal)
+                    } else {
+                        runCatching { apartarRechazada(op, event.id, mensaje, sucursal) }
+                    }
                     ResultadoDelRetiro.Rechazado(mensaje)
                 }
                 // YA_CERRADA sólo sale de un CIERRE; aquí nunca llega, y si llegara lo conservador es seguir en la cola.
@@ -3204,6 +3231,20 @@ class CashDrawerRepository @Inject constructor(
                     ResultadoDelRetiro.Hecho(event, autorizadoPor = null, confirmado = false)
                 }
             }
+        } finally {
+            soltarLaEntrada(sucursal, op)
+        }
+    }
+
+    /**
+     * Un «no» que ya no se puede deshacer (llegó por el replay, o la caja ya se cerró aquí): la marca, el renglón como «no registrado» y, si
+     * es un retiro, su papel, en ese orden (H9): el que se quedó porque la impresora falló (H10) no puede salir después como REIMPRESIÓN.
+     */
+    private suspend fun apartarRechazada(op: PendingDrawerOp, localId: String, motivo: String, sucursal: String = venueId) {
+        if (marcarRechazada(op, motivo, sucursal)) apartarNoRegistrado(op)
+        if (op.kind == "PAY_OUT") {
+            runCatching { comprobantes?.quitar(sucursal, localId) }
+                .onFailure { Log.e(TAG, "❌ No se pudo quitar el papel del retiro rechazado (la marca lo protege): ${it.message}") }
         }
     }
 
@@ -3995,8 +4036,7 @@ class CashDrawerRepository @Inject constructor(
      * hace falta que lo sea: ningún camino de dentro (`enviarApertura`, `fireApiClose`,
      * `reproducirMovimiento`, `adoptServerSession`) vuelve a llamar aquí — verificado.
      *
-     * 🔴 [addPayOut] también lo toma, de la fila al POST y su deshacer (H8): el replay nunca manda un retiro que todavía se puede
-     * deshacer. Tampoco vuelve a llamar aquí.
+     * [addPayOut] ya no lo toma (hz:ae1ef5f1:D1): el replay se detiene en el retiro que todavía se puede deshacer ([entradasEnVuelo]).
      */
     private val candadoDelReplay = Mutex()
 
@@ -4354,7 +4394,7 @@ class CashDrawerRepository @Inject constructor(
         // una lectura de disco funcione. Entra al final, así que sigue siendo la última y las
         // barreras la frenan igual — no es un atajo alrededor del orden, es un respaldo del disco.
         // Bajo [candadoDeLaEntrada]: una entrada que se está guardando todavía no tiene fila que confirmar (hz:b258abec:D3).
-        // hz:fa9f0001:D2: y en el mismo candado, cuáles entradas tienen su primer envío en curso (el replay se detiene en ellas).
+        // hz:fa9f0001:D2: y en el mismo candado, cuáles entradas y retiros tienen su primer envío en curso (el replay se detiene en ellos).
         val (guardadas, enVuelo) = candadoDeLaEntrada.withLock { pendientes() to entradasEnVuelo.toSet() }
         val todas = if (ademas != null && guardadas.none { mismaOperacion(it, ademas) }) guardadas + ademas else guardadas
         // Las ya rechazadas NO se reintentan: se quedan guardadas sólo para poder avisar.
@@ -4393,7 +4433,7 @@ class CashDrawerRepository @Inject constructor(
             // corrida se detiene aquí, como en una barrera, y sigue cuando la entrada suelta su turno ([soltarLaEntrada]).
             // Codex r3 #3: se mira y se marca bajo el candado al llegar a ella (la lista de arriba puede ser vieja): si ya la soltó, sale.
             // Codex r4 #2: si ya terminó y el «no» la borró, la copia de arriba es vieja: no se manda.
-            if (original.kind == "PAY_IN" && claveDeLaEntrada(venueId, original) in enVuelo) {
+            if (claveDeLaEntrada(venueId, original) in enVuelo) {
                 val enVueloAun = candadoDeLaEntrada.withLock {
                     when {
                         claveDeLaEntrada(venueId, original) in entradasEnVuelo -> { colaDetenidaPorUnaEntrada = true; true }
@@ -4403,7 +4443,7 @@ class CashDrawerRepository @Inject constructor(
                     }
                 }
                 if (enVueloAun == true) {
-                    Log.d(TAG, "⏸️ La entrada ${original.localId} todavía espera su primer envío: la cola sigue cuando termine")
+                    Log.d(TAG, "⏸️ ${original.kind} ${original.localId} todavía espera su primer envío: la cola sigue cuando termine")
                     break
                 }
                 if (enVueloAun == null) continue
@@ -4603,13 +4643,7 @@ class CashDrawerRepository @Inject constructor(
                 DestinoDeLaOperacion.CONFIRMADA -> { promoteEvent(localId, parseEventId(resp), resp); Log.d(TAG, "✅ ${op.kind} reproducido ($localId)"); DestinoDeLaOperacion.CONFIRMADA }
                 DestinoDeLaOperacion.RECHAZADA -> {
                     Log.e(TAG, "🛑 ${op.kind} RECHAZADO por el server ($code): se marca para avisarle al cajero — $resp")
-                    if (marcarRechazada(op, mensajeDeRechazo(code, resp))) apartarNoRegistrado(op)
-                    // Mismo orden que H9 (marca → papel): el comprobante que se quedó porque la impresora falló (H10) no puede salir
-                    // después como REIMPRESIÓN de un retiro que el servidor rechazó.
-                    if (op.kind == "PAY_OUT") {
-                        runCatching { comprobantes?.quitar(venueId, localId) }
-                            .onFailure { Log.e(TAG, "❌ No se pudo quitar el papel del retiro rechazado (la marca lo protege): ${it.message}") }
-                    }
+                    apartarRechazada(op, localId, mensajeDeRechazo(code, resp))
                     DestinoDeLaOperacion.RECHAZADA
                 }
                 // Cualquier otra cosa se reintenta, que es el lado conservador — quedarse

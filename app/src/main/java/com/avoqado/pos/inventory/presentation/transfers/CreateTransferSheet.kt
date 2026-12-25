@@ -56,6 +56,7 @@ import com.avoqado.pos.inventory.data.model.StockItem
 import com.avoqado.pos.inventory.presentation.InventoryViewModel
 import androidx.compose.ui.text.style.TextAlign
 import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
+import com.avoqado.pos.designsystem.components.HojaQueEnvia
 
 // MARK: - Create Transfer Sheet
 
@@ -65,7 +66,9 @@ fun CreateTransferSheet(
     viewModel: InventoryViewModel,
     onDismiss: () -> Unit,
 ) {
-    val isSaving by viewModel.isSaving.collectAsState()
+    val guardando by viewModel.isSaving.collectAsState()
+    val creando by viewModel.creandoTransferencia.collectAsState()
+    val isSaving = guardando || creando
     val stockItems by viewModel.stockItems.collectAsState()
     var fromLocation by remember { mutableStateOf("") }
     var toLocation by remember { mutableStateOf("") }
@@ -73,12 +76,11 @@ fun CreateTransferSheet(
     val selectedItems = remember { mutableStateListOf<TransferItemDraft>() }
     var showItemPicker by remember { mutableStateOf(false) }
 
-    AvoqadoModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    HojaQueEnvia(
+        enviando = creando,
+        onCerrar = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
-        com.avoqado.pos.designsystem.components.ImmersiveWindow()
         Column(
             modifier = Modifier
                 // El teclado no tapa esta hoja: Material3 le fija ADJUST_NOTHING

@@ -1,6 +1,7 @@
 package com.avoqado.pos.onlineorders
 
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -19,7 +20,9 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.viewModelScope
+import com.avoqado.pos.bloqueo.PantallaDelPos
 import com.avoqado.pos.core.util.VenueTimeZone
+import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.onlineorders.data.OnlineOrdersRepository
 import com.avoqado.pos.onlineorders.domain.AccionResultado
 import com.avoqado.pos.onlineorders.domain.ConteosPorPagar
@@ -27,19 +30,24 @@ import com.avoqado.pos.onlineorders.domain.CursoresPorPagar
 import com.avoqado.pos.onlineorders.domain.DesenlaceDeGuardado
 import com.avoqado.pos.onlineorders.domain.GuardadoParaCaja
 import com.avoqado.pos.onlineorders.domain.Inbox
+import com.avoqado.pos.onlineorders.domain.ListaPorCobrar
 import com.avoqado.pos.onlineorders.domain.ListaPorPagar
 import com.avoqado.pos.onlineorders.domain.OnlineOrder
 import com.avoqado.pos.onlineorders.domain.OnlineOrderItem
 import com.avoqado.pos.onlineorders.domain.OnlineOrderStatus
+import com.avoqado.pos.onlineorders.domain.PedidoPorCobrar
 import com.avoqado.pos.onlineorders.domain.ResultadoYaLlego
 import com.avoqado.pos.onlineorders.domain.ResultadoYaLlegoPagado
 import com.avoqado.pos.onlineorders.domain.SalidaDeClase
+import com.avoqado.pos.onlineorders.domain.TarjetaPorAbrir
 import com.avoqado.pos.onlineorders.presentation.ListaDeBandeja
 import com.avoqado.pos.onlineorders.presentation.OnlineOrdersScreen
 import com.avoqado.pos.onlineorders.presentation.OnlineOrdersViewModel
 import com.avoqado.pos.onlineorders.presentation.SeccionesBandeja
 import com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea
+import com.avoqado.pos.onlineorders.presentation.seccionDeReparto
 import com.avoqado.pos.onlineorders.presentation.seccionesDeFolios
+import com.avoqado.pos.payment.domain.PaymentOverlayState
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
@@ -71,7 +79,11 @@ class SalidaPantallaTest {
 
     @Before fun zonaDelNegocio() = VenueTimeZone.set("America/Mexico_City")
 
-    @After fun restaurar() = VenueTimeZone.set(zonaDeAntes)
+    @After fun restaurar() {
+        VenueTimeZone.set(zonaDeAntes)
+        PantallaDelPos.soltarTapada()
+        PaymentOverlayState.setPaying(false)
+    }
 
     /** La clase termina el 6 de diciembre a las 09:00. */
     private val deManana = SalidaDeClase(Instant.parse("2026-12-06T15:00:00Z"), "Yoga")
@@ -117,16 +129,19 @@ class SalidaPantallaTest {
         bandeja: List<OnlineOrder> = emptyList(),
         /** El PIN que teclea un gerente; null = quien usa la caja ya tiene el permiso. */
         pinDelGerente: (() -> String?)? = null,
+        inicial: ListaPorPagar = lista(porPagar, porEntregar, alLlegar),
+        /** Lo que la app pinta encima de la pantalla. */
+        encima: @Composable () -> Unit = {},
     ) {
         elServidorDice(servidor, bandeja)
-        val guardada = lista(porPagar, porEntregar, alLlegar)
+        val guardada = inicial
         leida = Result.success(guardada)
         vm = OnlineOrdersViewModel(
             repositorio = repo, permisoActualizar = { pinDelGerente == null }, permisoCancelar = { true }, tienePlan = { true },
             hayPedidosAbiertos = { true }, permisoCobrar = { true }, leerPorPagar = { _, _, _ -> leida }, foliosGuardados = { guardada },
             efectivoEnCola = { efectivoSinSubir }, pinPrendido = { pinDelGerente != null }, pedirPin = { _, _, _ -> pinDelGerente?.invoke() },
         )
-        rule.setContent { OnlineOrdersScreen(onDismiss = {}, viewModel = vm) }
+        rule.setContent { OnlineOrdersScreen(onDismiss = {}, viewModel = vm); encima() }
         rule.waitForIdle()
     }
 
@@ -162,7 +177,7 @@ class SalidaPantallaTest {
         rule.onNodeWithTag("folio-e1").assertExists()
         rule.onNodeWithText("Para la salida", substring = true).assertDoesNotExist()
         rule.onNodeWithText("Vale hasta las 14:00").assertExists()
-        rule.onNodeWithText("Los pidieron antes de que abrieras caja. No van a cocina hasta que la clienta llegue y los cobres.").assertExists()
+        rule.onNodeWithText("Los pidieron antes de que abrieras caja. No van a cocina hasta que el cliente llegue y los cobres.").assertExists()
         rule.onNodeWithText("Los pidieron para cuando termine su clase", substring = true).assertDoesNotExist()
     }
 
@@ -244,6 +259,7 @@ class SalidaPantallaTest {
     private data class Vista(
         val lista: ListaPorPagar, val ahora: Instant, val sinConexion: Boolean = false, val noSePudoLeer: Boolean = false,
         val busqueda: String = "", val muestraAcciones: Boolean = true, val ocupados: Set<String> = emptySet(), val conTarjeta: Map<String, Long> = emptyMap(),
+        val puedeCobrar: Boolean = false,
     )
 
     private var vista by mutableStateOf<Vista?>(null)
@@ -262,6 +278,7 @@ class SalidaPantallaTest {
                     sinConexion = v.sinConexion, puedeActualizar = v.muestraAcciones, ocupados = v.ocupados, cargandoMas = false, onBuscar = {},
                     onListo = { tocados += "listo $it" }, onEntregado = { tocados += "entregado ${it.orderId}" }, onCargarMas = {}, onReintentar = {},
                     noSePudoLeer = v.noSePudoLeer, cobradosConTarjeta = v.conTarjeta,
+                    puedeCobrar = v.puedeCobrar, onCobrar = { tocados += "cobrar ${it.orderId}" },
                 )
             }
         }
@@ -605,6 +622,136 @@ class SalidaPantallaTest {
         }
     }
 
+    // hz:24d26862:D5: lo que faltaba: «Abrir y cobrar» (abrir es cobrar la tarjeta apartada y sacar la comanda) y las preguntas.
+
+    private fun verPorAbrir() {
+        val ids = mutableListOf("t1", "t2")
+        fun quedan() = lista().copy(tarjetasPorAbrir = ids.map { TarjetaPorAbrir(it, "W$it", "Ana", 8400, Instant.parse("2026-12-05T17:00:00Z"), cobrando = false) })
+        coEvery { repo.abrirPagadoEnLinea(any()) } coAnswers {
+            tocados += "abrir ${firstArg<String>()}"
+            ids -= firstArg<String>()
+            leida = Result.success(quedan())
+            AccionResultado.Hecho
+        }
+        ver(inicial = quedan())
+        dejarPasar()
+    }
+
+    @Test
+    fun `P1 repetir Abrir y cobrar no cobra el pedido que sube a ese lugar`() {
+        verPorAbrir()
+        tocar("pagado-en-linea-abrir-t1"); rule.waitForIdle()
+        rule.onNodeWithTag("pagado-en-linea-t1").assertDoesNotExist()
+        tocar("pagado-en-linea-abrir-t2"); rule.waitForIdle()
+        assertEquals(listOf("abrir t1"), tocados)
+
+        dejarPasar()
+        tocar("pagado-en-linea-abrir-t2"); rule.waitForIdle()
+        assertEquals(listOf("abrir t1", "abrir t2"), tocados)
+    }
+
+    /** Un aviso que sale o se quita arriba («Entendido», «Sin conexión…») recorre toda la lista: el dedo que ya iba cae en otra tarjeta. */
+    @Test
+    fun `P1 un aviso que se quita de arriba tambien hace esperar a los botones de abajo`() {
+        elServidorMueveLosNormales()
+        verPorAbrir()
+        enBandeja = listOf(normal("o1", OnlineOrderStatus.ACCEPTED))
+        tocar("pagado-en-linea-abrir-t1"); rule.waitForIdle()
+        dejarPasar()
+        rule.onNodeWithText(TextosPedidosEnLinea.ENTENDIDO).performClick(); rule.waitForIdle()
+        tocar("pagado-en-linea-abrir-t2"); tocar("listo-o1"); rule.waitForIdle()
+        assertEquals(listOf("abrir t1"), tocados)
+
+        dejarPasar()
+        tocar("listo-o1"); rule.waitForIdle()
+        assertEquals(listOf("abrir t1", "listo o1"), tocados)
+    }
+
+    /** El segundo toque cae en la pregunta que el primero abrió: se contesta después de verla. */
+    @Test
+    fun `P1 dos toques en Preparar ya o en Cancelar solo preguntan`() {
+        coEvery { repo.prepararYa(any(), any(), any()) } coAnswers { tocados += "preparar ${firstArg<String>()}"; AccionResultado.Hecho }
+        coEvery { repo.cancel(any(), any(), any()) } coAnswers { tocados += "cancelar ${firstArg<String>()}"; AccionResultado.Hecho }
+        ver(
+            porEntregar = listOf(folio("e1", deManana.copy(sale = Instant.parse("2026-12-06T14:45:00Z")), pagado = true)),
+            bandeja = listOf(normal("o1", OnlineOrderStatus.ACCEPTED).copy(paymentStatus = "PENDING", remainingCents = 8400)),
+        )
+        dejarPasar()
+        for ((boton, si, manda) in listOf(Triple("folio-preparar-e1", "preparar-si", "preparar e1"), Triple("cancelar-o1", "cancelar-confirma", "cancelar o1"))) {
+            tocados.clear()
+            tocar(boton); tocar(si); rule.waitForIdle()
+            assertEquals("$boton repetido", emptyList<String>(), tocados)
+            dejarPasar()
+            tocar(si); rule.waitForIdle()
+            assertEquals("$boton a propósito", listOf(manda), tocados)
+        }
+    }
+
+    /** Al abrirse el último pagado en línea, «Por pagar» sube a su lugar; y si otro de «Por pagar» se va, sube el de abajo. */
+    @Test
+    fun `P1 repetir el toque no abre el cobro del folio que sube a ese lugar`() {
+        val f1 = folio("f1", null)
+        val f2 = folio("f2", null)
+        val porAbrir = TarjetaPorAbrir("t1", "Wt1", "Ana", 8400, Instant.parse("2026-12-05T17:00:00Z"), cobrando = false)
+        pintar(Vista(lista(porPagar = listOf(f1, f2)).copy(tarjetasPorAbrir = listOf(porAbrir)), ahora = sale, puedeCobrar = true))
+        dejarPasar()
+        cambiar { copy(lista = lista(porPagar = listOf(f1, f2))) }
+        tocar("folio-cobrar-f1")
+        assertEquals("se fue el pagado en línea", emptyList<String>(), tocados)
+        dejarPasar()
+        cambiar { copy(lista = lista(porPagar = listOf(f2))) }
+        tocar("folio-cobrar-f2")
+        assertEquals("se fue el de arriba", emptyList<String>(), tocados)
+        dejarPasar()
+        tocar("folio-cobrar-f2")
+        assertEquals(listOf("cobrar f2"), tocados)
+    }
+
+    @Test
+    fun `P1 repetir el toque no abre el cobro del pedido de Rappi que sube a ese lugar`() {
+        fun pedido(id: String) = PedidoPorCobrar(id, "R$id", "RAPPI", "Ana", Instant.parse("2026-12-05T17:00:00Z"), 8400, 8400, 0, 0, "Rappi")
+        var pedidos by mutableStateOf(listOf(pedido("r1"), pedido("r2")))
+        rule.setContent {
+            LazyColumn {
+                seccionDeReparto(ListaPorCobrar(pedidos, pedidos.size, false, null), true, emptySet(), false, false, { tocados += "cobrar ${it.orderId}" }, {})
+            }
+        }
+        dejarPasar()
+        tocar("cobrar-reparto-r1")
+        pedidos = pedidos.drop(1); rule.waitForIdle()
+        tocar("cobrar-reparto-r2")
+        assertEquals(listOf("cobrar r1"), tocados)
+        dejarPasar()
+        tocar("cobrar-reparto-r2")
+        assertEquals(listOf("cobrar r1", "cobrar r2"), tocados)
+    }
+
+    /** «No tienes permiso» y el PIN del gerente viven en la raíz de la app: el segundo toque que las cierra cae en la lista. */
+    @Test
+    fun `P1 al cerrarse una ventana de toda la app o destaparse la caja los botones de la lista esperan`() {
+        elServidorMueveLosNormales()
+        var abierta by mutableStateOf(false)
+        ver(bandeja = listOf(normal("o1", OnlineOrderStatus.ACCEPTED), normal("o2", OnlineOrderStatus.ACCEPTED)), encima = {
+            if (abierta) AvoqadoDialog(title = "No tienes permiso", onDismiss = {}) {}
+        })
+        fun esperan(caso: String, boton: String, quitar: () -> Unit) {
+            tocados.clear()
+            dejarPasar()
+            quitar(); rule.waitForIdle()
+            tocar(boton); rule.waitForIdle()
+            assertEquals("$caso: recién quitada", emptyList<String>(), tocados)
+            dejarPasar()
+            tocar(boton); rule.waitForIdle()
+            assertEquals("$caso: ya se vio", listOf(boton.replace('-', ' ')), tocados)
+        }
+        abierta = true
+        esperan("la ventana", "listo-o1") { abierta = false }
+        PantallaDelPos.marcarTapada(true)
+        esperan("el candado", "listo-o2") { PantallaDelPos.soltarTapada() }
+        PaymentOverlayState.setPaying(true)
+        esperan("otro cobro", "entregado-o1") { PaymentOverlayState.setPaying(false) }
+    }
+
     /** Un SERVIDOR viejo no manda ni `salida` ni el conteo; uno nuevo sin nadie esperando, tampoco. */
     @Test
     fun `P1 sin ninguno esperando Por entregar se ve como siempre`() {
@@ -706,6 +853,7 @@ class SalidaPantallaTest {
         coVerify(exactly = 0) { repo.prepararYa(any(), any(), any()) }
 
         rule.onNodeWithTag("folio-preparar-e1").performClick()
+        dejarPasar() // lee la pregunta (hz:24d26862:D5)
         rule.onNodeWithTag("preparar-si").performClick()
         rule.waitForIdle()
         coVerify(exactly = 1) { repo.prepararYa("e1", null, null) }

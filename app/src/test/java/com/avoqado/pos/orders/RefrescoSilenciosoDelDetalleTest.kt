@@ -42,6 +42,16 @@ class RefrescoSilenciosoDelDetalleTest {
         assertFalse(r.isLoadingDetail.value)
     }
 
+    /** hz:4e5813dd:D2: «Reimprimir comanda» necesita la respuesta aunque la cajera ya haya abierto otro pedido. */
+    @Test fun `devuelve lo que contesto el servidor aunque ya se vea otro pedido`() = runTest {
+        val r = repo()
+        val otro = OrderDetail("B")
+        coEvery { r.fetchOrderDetail("B") } returns otro
+        coEvery { r.fetchOrderDetail("A") } coAnswers { r.loadOrderDetail("B"); visto }
+        assertEquals(visto, r.loadOrderDetail("A", silencioso = true))
+        assertEquals(otro, r.selectedOrder.value)
+    }
+
     @Test fun `seleccionar sigue poniendo el error si no hay pedido`() = runTest {
         val r = repo()
         coEvery { r.fetchOrderDetail("A") } returns null

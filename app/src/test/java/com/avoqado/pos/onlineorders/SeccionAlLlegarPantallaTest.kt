@@ -89,7 +89,7 @@ class SeccionAlLlegarPantallaTest {
         rule.setContent { OnlineOrdersScreen(onDismiss = {}, viewModel = vm) }
         rule.waitForIdle()
         rule.onNodeWithText("Se prepara al llegar · 1").assertExists()
-        rule.onNodeWithText("Los pidieron antes de que abrieras caja. No van a cocina hasta que la clienta llegue y los cobres.").assertExists()
+        rule.onNodeWithText("Los pidieron antes de que abrieras caja. No van a cocina hasta que el cliente llegue y los cobres.").assertExists()
         rule.onNodeWithTag("buscador-folios").assertExists()
         rule.onNodeWithTag("seccion-al-llegar").assertExists()
         rule.onNodeWithTag("ya-llego-g1").assertExists()
@@ -302,6 +302,11 @@ class SeccionAlLlegarPantallaTest {
         var sinRed by androidx.compose.runtime.mutableStateOf(false)
         rule.setContent { DialogoDeCambioDeTotal(cambio, sinConexion = sinRed, onCobrar = { cobrar++ }, onNo = { no++ }) }
         rule.onNodeWithText("Cobrar $90.00").assertExists()
+        // hz:24d26862:D5: sale encima de «Ya llegó»: el segundo toque no acepta un total que nadie ha leído.
+        rule.onNodeWithTag("cambio-de-total-cobrar").performClick()
+        assertEquals(0, cobrar)
+        rule.mainClock.advanceTimeBy(600)
+        rule.waitForIdle()
         rule.onNodeWithTag("cambio-de-total-cobrar").assertIsEnabled().performClick()
         rule.onNodeWithTag("cambio-de-total-no").performClick()
         assertEquals(1, cobrar)
@@ -422,7 +427,7 @@ class SeccionAlLlegarPantallaTest {
         rule.onAllNodesWithText("Ya llegó").assertCountEquals(3)
         rule.onAllNodesWithText("Pagado").assertCountEquals(2)
         rule.onAllNodesWithText("Cancelar pedido").assertCountEquals(1)
-        rule.onNodeWithText("Los pidieron antes de que abrieras caja. No van a cocina hasta que la clienta llegue.").assertExists()
+        rule.onNodeWithText("Los pidieron antes de que abrieras caja. No van a cocina hasta que el cliente llegue.").assertExists()
     }
 
     @Test

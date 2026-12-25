@@ -24,7 +24,8 @@ import java.util.concurrent.CopyOnWriteArraySet
 
 /**
  * SharedPreferences en un JSON por nombre. Cada commit/apply escribe a disco de inmediato y de forma atómica
- * (archivo temporal + force + rename): un POS prefiere durabilidad a la escritura diferida de Android.
+ * (archivo temporal + force + rename): un POS prefiere durabilidad a la escritura diferida de Android. `commit()` espera además a que
+ * el cambio de nombre llegue al disco ([nombreAlDisco]); `apply()` no paga esa espera.
  * Formato: {"llave": {"t": "s|b|i|l|f|set", "v": valor}} para no perder el tipo.
  *
  * 🔴 Aquí viven el token y los cobros con tarjeta pendientes: un fallo de disco NUNCA lanza — `commit()` devuelve
@@ -42,6 +43,8 @@ class PreferenciasEnArchivo internal constructor(
     private val escribirBytes: (Path, ByteArray) -> Unit,
     /** Las pruebas registran las esperas sin dormir; la app duerme. */
     private val esperar: (Long) -> Unit,
+    /** Las pruebas miran cuándo se llama; la app usa [nombreAlDisco]. */
+    private val alDisco: (Path) -> Unit = ::nombreAlDisco,
 ) : SharedPreferences {
     constructor(archivo: Path, codec: CodecDePreferencias? = null) : this(archivo, codec, ::escribirAtomico, { Thread.sleep(it) })
 
@@ -74,7 +77,8 @@ class PreferenciasEnArchivo internal constructor(
         override fun putBoolean(key: String, value: Boolean) = also { cambios[key] = value }
         override fun remove(key: String) = also { cambios[key] = null }
         override fun clear() = also { limpiar = true }
-        override fun apply() { commit() }
+        override fun apply() { aplicar(firme = false) }
+        override fun commit(): Boolean = aplicar(firme = true)
 
         /**
          * Todo o nada: si el disco no lo guarda, la memoria vuelve a lo que había y nadie se entera de un cambio que no
@@ -83,7 +87,7 @@ class PreferenciasEnArchivo internal constructor(
          * Antes de rendirse reintenta ([guardar]); si aun así no queda, se REPORTA a [FallasDeGuardado] y la ventana se lo
          * dice al cajero (ingresos, retiros y cierres de la app tampoco miran el booleano).
          */
-        override fun commit(): Boolean {
+        private fun aplicar(firme: Boolean): Boolean {
             val llaves: List<String>
             synchronized(candado) {
                 val anterior = HashMap(valores)
@@ -98,6 +102,7 @@ class PreferenciasEnArchivo internal constructor(
                     FallasDeGuardado.reportar(nombreLogico)
                     return false
                 }
+                if (firme) alDisco(archivo)
             }
             FallasDeGuardado.guardoBien(nombreLogico)
             llaves.forEach { k -> oyentes.forEach { it.onSharedPreferenceChanged(this@PreferenciasEnArchivo, k) } }
@@ -285,6 +290,16 @@ internal fun escribirAtomico(archivo: Path, bytes: ByteArray) {
         temporal?.let { runCatching { Files.deleteIfExists(it) } }
         throw e
     }
+}
+
+/**
+ * hz:f04f51bf:D6: tras un corte de luz, el cambio de nombre de [escribirAtomico] puede no haber pasado y regresa el archivo de antes. Queda firme al
+ * mandar al disco también la carpeta; WINDOWS no deja abrirla, y ahí se manda el archivo ya renombrado. Si el disco no deja, queda como antes.
+ */
+internal fun nombreAlDisco(archivo: Path) {
+    runCatching { FileChannel.open(archivo.parent, StandardOpenOption.READ).use { it.force(true) } }
+        .recoverCatching { reintentando(::esBloqueoPasajero) { FileChannel.open(archivo, StandardOpenOption.WRITE).use { it.force(true) } } }
+        .onFailure { Log.w("Preferencias", "Lo guardado en ${archivo.fileName} no se pudo mandar al disco (${it.javaClass.simpleName})") }
 }
 
 /** Hasta 3 reintentos de 50 ms ante lo que [reintentable] acepte; después relanza. Una interrupción no se traga. */

@@ -2,6 +2,7 @@ package com.avoqado.pos.pos.data
 
 import android.content.Context
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.local.firmes
 import com.avoqado.pos.pos.data.model.SavedCart
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -18,7 +19,7 @@ class SavedCartsRepository @Inject constructor(
     private val secureStorage: SecureStorage? = null,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
-    private val prefs = context.getSharedPreferences("saved_carts", Context.MODE_PRIVATE)
+    private val prefs = context.getSharedPreferences("saved_carts", Context.MODE_PRIVATE).firmes(context)
 
     /** D8: la sucursal de la sesión. La pone al día [alCambiarLaSesion]: al cerrarse la sesión todavía es la de lo que está en pantalla. */
     var sucursal: String? = secureStorage?.venueId

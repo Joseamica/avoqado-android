@@ -110,6 +110,7 @@ fun ModifierDetailSheet(
     AvoqadoFullScreenModal(
         title = "Editar modificador",
         onDismiss = onDismiss,
+        enviando = isSaving,
         primaryActionText = "Guardar",
         onPrimaryAction = {
             val insumo = insumoAlGuardar(trackInventory, selectedMaterial?.id, modifier.rawMaterialId, cambioElInsumo)

@@ -126,6 +126,7 @@ fun CouponFormSheet(
     AvoqadoFullScreenModal(
         title = if (isEditing) "Editar cupón" else "Nuevo cupón",
         onDismiss = onDismiss,
+        enviando = isSaving,
         primaryActionText = if (isEditing) "Guardar" else "Crear",
         onPrimaryAction = {
             val handle: (Boolean) -> Unit = { ok ->

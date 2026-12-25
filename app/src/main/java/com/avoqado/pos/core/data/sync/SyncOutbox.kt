@@ -2,6 +2,7 @@ package com.avoqado.pos.core.data.sync
 
 import android.content.Context
 import android.util.Log
+import com.avoqado.pos.core.data.local.firmes
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.local.database.IntentSinResolver
 import com.avoqado.pos.core.data.local.database.PendingPaymentEntity
@@ -129,7 +130,7 @@ class SyncOutbox @Inject constructor(
     }
     private val replayMutex = Mutex()
     private val json = Json { ignoreUnknownKeys = true }
-    private val prefs = context.getSharedPreferences("sync_outbox", Context.MODE_PRIVATE)
+    private val prefs = context.getSharedPreferences("sync_outbox", Context.MODE_PRIVATE).firmes(context)
     private val tableDrafts by lazy { com.avoqado.pos.tables.data.TableRoundDraftStore(context) }
 
     private val _pendingCount = MutableStateFlow(0)
@@ -250,7 +251,8 @@ class SyncOutbox @Inject constructor(
         val partition = abs(deviceId.hashCode()) % 90 + 10 // 10..99, estable
         val key = "folio_counter_$venueId"
         val next = prefs.getInt(key, 0) + 1
-        prefs.edit().putInt(key, next).apply()
+        // hz:f04f51bf:D6: la mesa ya queda firme (D3); si tras un apagado el número regresara, otra saldría con el mismo folio.
+        prefs.edit().putInt(key, next).commit()
         return "$partition-${next.toString().padStart(3, '0')}"
     }
 

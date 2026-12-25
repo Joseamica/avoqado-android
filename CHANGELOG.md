@@ -3,6 +3,28 @@
 ## [Unreleased]
 
 ### Fixed
+- **Calendario: el «+» ya propone la siguiente hora en punto (ANDROID y WINDOWS, hz:94a235df:D21).** «Crear cita» y «Crear clase» salían con la hora
+  de ese minuto, y al tocar «Crear» un poco después se rechazaba por «pasada». A las 20:50 ahora proponen las 21:00; después de las 23:00, las
+  00:00 del día siguiente. Tocar un horario del calendario sigue poniendo ése. Y una clase que termina a medianoche o después ya se puede crear.
+  iOS: no aplica (sus «Crear cita» y «Crear clase» ya proponen una hora más tarde).
+- **Artículos: los formularios ya no se cierran mientras guardan (ANDROID y WINDOWS, hz:94a235df:D20).** Producto, categoría, cupón, paquete,
+  descuento, grupo de modificadores, modificador y opción se podían cerrar con la ✕ o «Atrás» a medio envío; si fallaba, lo capturado se perdía.
+  Ahora la ✕ se apaga, el botón dice «Guardando…» y se cierra solo al terminar; si falla, se queda con lo escrito y el motivo. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
+- **Avisos de cocina: dos toques en «Entendido» ya no cierran el aviso de otro pedido (ANDROID y WINDOWS, hz:76b70307:D1).** Con dos pedidos que no
+  salieron en la impresora, repetir el toque cerraba también el segundo sin que nadie lo leyera, y «Reimprimir» podía mandar el que no era. Vale para la
+  franja de pedidos en línea y la de Rappi y Uber, también cuando una sube al lugar de otra. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Pedidos en línea: repetir un toque ya no cobra ni contesta por otro pedido (ANDROID y WINDOWS, hz:24d26862:D5).** Dos toques en «Abrir y cobrar» abrían también el pedido que subía a ese lugar, y le cobraban la tarjeta a otra persona. «Cobrar» de «Por pagar» y de Rappi abría igual el cobro del que subía. Ahora esos botones, y los de las preguntas («Preparar ya», minutos, motivos, «Sí, cancelar» y el total nuevo), cuentan tras medio segundo sin toques desde que se ven o se mueven; también si se quita un aviso o cualquier ventana, como «No tienes permiso» o el PIN del gerente. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **«El cliente» en lugar de «la clienta» en pedidos en línea, Cambio y pendientes por revisar (ANDROID y WINDOWS, hz:24d26862:D2).** Los avisos sirven igual para una cafetería, una tienda o un estudio. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Por entregar: un pedido pagado otro día dice qué día (ANDROID y WINDOWS, hz:24d26862:D3).** «Pagado el 23 dic a las 18:40»; antes sólo la hora, como si fuera de hoy. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Cuentas: el producto que Uber retiró de un pedido ya se distingue y no se vuelve a mandar a cocina (ANDROID y WINDOWS, hz:4e5813dd:D2).** Salía
+  como uno normal, y «Reimprimir comanda» lo pedía otra vez. Ahora sale tachado con «Retirado por la app», como en Ventas, y la reimpresión no lo
+  lleva: antes de imprimir un pedido de app se vuelve a leer, por si cambió con la cuenta abierta. Los importes no cambian. Necesita el SERVIDOR nuevo; con uno viejo se ve como antes. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Un cobro guardado sin internet llega al disco antes de que la caja diga que quedó guardado (ANDROID y WINDOWS, hz:f04f51bf:D3).** Si se iba
+  la luz o apagaban la tableta a la fuerza en los segundos siguientes, ese cobro se podía borrar. Ahora la base espera al disco en cada guardado
+  (cobros, movimientos de caja y lo pendiente de subir). Lo guardado de la mesa también: una ronda ya mandada a cocina no vuelve a salir «Sin
+  mandar» tras el corte, así que no se manda dos veces. Cerrar la app o reiniciar normal nunca perdió nada. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
 - **En Gratis y Pro, «Inventario › Traslados» ya sólo enseña el aviso del plan (ANDROID y WINDOWS, hz:1e91f553:D5).** Encima se abría «No se
   pudo completar» con un texto en inglés. Sin el plan, la pantalla ya no pide la lista al SERVIDOR; con el plan sigue igual.
 - **Reembolso por importe: «1,500» ya son mil quinientos pesos (ANDROID y WINDOWS, hz:bbceb700:D14).** Con la coma de miles se leía $1.50: el botón lo
@@ -18,6 +40,10 @@
 - **Más › Caja ya no se congela con miles de movimientos ni dice «Efectivo esperado $0.00» mientras carga (ANDROID y WINDOWS, hz:14c40593:D16).** Se
   dibujaban todos los movimientos de golpe, y la caja salía antes de saber cuánto debía haber. Ahora sólo se dibujan los que caben en la pantalla, y
   hasta tener la caja completa dice «Cargando la caja…». Los importes y el orden son los mismos. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Caja: el retiro de efectivo ya no se queda en «Registrando…» medio minuto (ANDROID y WINDOWS, hz:ae1ef5f1:D1).** Con WiFi pero sin respuesta
+  de Avoqado, la hoja tardaba unos 35 segundos y la cajera no sabía si había quedado. Ahora contesta en 8 segundos como máximo: «Retiro registrado. Se
+  subirá al servidor cuando vuelva la conexión.», y sube solo, una vez. El aviso tampoco espera a que salga el papel. Con internet bueno o lento sigue
+  igual, y si Avoqado no lo acepta a tiempo se dice por qué y no queda registrado. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Al cobrar una clase desde el Calendario, la venta ya sale a nombre de la clienta (ANDROID y WINDOWS, hz:2c557f40:D1).** Con «Inscribir y cobrar»
   (o «Cobrar» en «<nombre> ya tiene su lugar») la clase llegaba a la caja con «Agregar cliente» vacío: si nadie la buscaba otra vez, se perdían sus
   sellos, sus puntos y su descuento. Ahora llega puesta, con su descuento si el puesto puede aplicarlo; si no, sale el aviso de siempre para pedir
@@ -35,6 +61,14 @@
   pantallas y las colas pedían lo suyo otra vez (medido: 70 peticiones en unos 7 segundos). Ahora, recién vuelta la conexión, un error del
   servidor no la da por caída hasta que pasan 10 segundos; ahí se comprueba y lo guardado se vuelve a mandar. Si nadie contesta, «Sin conexión»
   sale al momento, como antes. iOS: le toca lo mismo, va después.
+- **Cuatro pantallas ya no se cierran a medio guardar (ANDROID y WINDOWS, hz:94a235df:D15).** «Nueva transferencia», «Recibir mercancía»,
+  «Cancelar reserva» y «Crear clase» se podían cerrar con el envío en camino (✕, tocar fuera, arrastrar, «Atrás» o Esc): lo hecho no se veía y, si
+  fallaba, el motivo se podía perder. Ahora esperan a la respuesta y después se cierran como siempre. En «Cancelar reserva» el motivo y el botón
+  quedan a la vista con el teclado abierto, y en «Crear clase» el motivo sale arriba, junto a «Crear», en vez de un aviso que se iba solo.
+  iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **«Crear cliente» al hacer una cita ya cierra también la lista (ANDROID y WINDOWS, hz:94a235df:D17).** El cliente quedaba creado y elegido, pero la
+  lista «Cliente» seguía abierta y había que cerrarla con la ✕. Ahora se cierra sola, como al tocar un cliente. Si el alta falla, no se cierra nada.
+  iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Dejar de esperar una consulta ya no pone a la caja en «Sin conexión» (ANDROID y WINDOWS, hz:2ff61ccf:D6).** Al volver a teclear en «Buscar
   folio o nombre» de Por pagar, cambiar o quitar un premio mientras decía «Calculando el premio…» o salir de tarjetas de regalo a media consulta,
   la app cancelaba lo que ya no necesitaba y lo tomaba como que el servidor no contestaba: salía «Sin conexión» un momento y las pantallas pedían
@@ -270,6 +304,11 @@
 - **El Calendario amanece en el día de hoy (ANDROID y WINDOWS, hz:d4b40380:D12).** Si la app se quedaba abierta de un día para otro, el Calendario
   seguía en la fecha de ayer y enseñaba esas citas como las de hoy, hasta tocar otro día. Ahora pasa solo al día nuevo, también sin internet
   (ahí dice que falta la conexión). Quien estaba viendo otra fecha se queda en ella. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Un retiro por subir, una venta de «Pagar después» o la llave de un vale ya no regresan a como estaban antes si el aparato se apaga de golpe
+  (ANDROID y WINDOWS, hz:f04f51bf:D6).** Lo que la caja guarda fuera de su base se escribía en el disco, pero la carpeta no: con un apagón en los
+  segundos siguientes volvía la versión anterior. Ahora la caja espera a las dos cosas antes de decir que guardó. Cubre también los cobros mandados a
+  la terminal, los carritos guardados, los paquetes por entregar, las cancelaciones de cobro, la comanda que no salió y el folio de una mesa abierta
+  sin internet. Cerrar la app o reiniciar normal nunca perdió nada. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 
 ### Changed
 - **En Mesas, cobrar «Por producto» es separar la cuenta, también sin internet (ANDROID y WINDOWS, hz:14c40593:D4).** Se eligen los

@@ -2,6 +2,7 @@ package com.avoqado.pos.payment.data
 
 import android.content.Context
 import android.util.Log
+import com.avoqado.pos.core.data.local.firmes
 import com.avoqado.pos.printing.data.AlmacenDeTexto
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -171,7 +172,7 @@ class AlmacenEnPreferencias(
     nombre: String,
     private val llave: String,
 ) : AlmacenDeTexto {
-    private val prefs = context.getSharedPreferences(nombre, Context.MODE_PRIVATE)
+    private val prefs = context.getSharedPreferences(nombre, Context.MODE_PRIVATE).firmes(context)
     override fun leer(): String? = prefs.getString(llave, null)
     override fun escribir(texto: String): Boolean = prefs.edit().putString(llave, texto).commit()
     override fun borrar() { prefs.edit().remove(llave).commit() }

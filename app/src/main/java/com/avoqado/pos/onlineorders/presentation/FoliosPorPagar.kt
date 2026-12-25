@@ -103,8 +103,8 @@ fun lineaDeCuenta(pedido: OnlineOrder): String? = pedido.cliente?.let { TextosPe
 /** Parte 2 (S14, R1): cuántos beneficios trae la cuenta además de los que llegaron («y N más»); nunca se esconden. PURA. */
 fun beneficiosDeMas(pedido: OnlineOrder): Int = (pedido.beneficiosTotal - pedido.beneficios.size).coerceAtLeast(0)
 
-/** R67: «Pagado a las HH:MM» en «Por entregar»; null si el SERVIDOR no manda `paidAt` (se queda como hoy). */
-fun textoDePago(pedido: OnlineOrder): String? = pedido.paidAt?.let { TextosPedidosEnLinea.pagadoALas(horaDelNegocio(it)) }
+/** R67: «Pagado a las 10:05» en «Por entregar»; el de otro día dice cuál («Pagado el 23 dic a las 10:05»). null si el SERVIDOR no manda `paidAt`. */
+fun textoDePago(pedido: OnlineOrder, ahora: Instant): String? = pedido.paidAt?.let { TextosPedidosEnLinea.pagadoCuando(cuandoSale(it, ahora)) }
 
 /**
  * A3: lo cobrado en efectivo en ESTE aparato que la cola todavía no sube ([enCola]) sale de «Por pagar» y entra primero a «Por

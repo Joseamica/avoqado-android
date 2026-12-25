@@ -205,6 +205,7 @@ fun ProductDetailView(
     AvoqadoFullScreenModal(
         title = if (product == null) "Nuevo producto" else "Editar producto",
         onDismiss = onDismiss,
+        enviando = isSaving,
         primaryActionText = if (product == null) "Crear" else "Guardar",
         onPrimaryAction = { onSave() },
         primaryActionEnabled = name.isNotBlank() && !isSaving && !abiertaSinConexion && puedeGuardar,

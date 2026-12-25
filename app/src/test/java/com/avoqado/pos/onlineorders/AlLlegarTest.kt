@@ -56,7 +56,7 @@ class AlLlegarTest {
 
     @Test
     fun laNotaDeLaSeccionDependeDeSiSonDeSalida() {
-        val deSiempre = "Los pidieron antes de que abrieras caja. No van a cocina hasta que la clienta llegue y los cobres."
+        val deSiempre = "Los pidieron antes de que abrieras caja. No van a cocina hasta que el cliente llegue y los cobres."
         val deSalida = "Los pidieron para cuando termine su clase: cóbralos cuando pasen y salen solos a su hora."
         val conSalida = guardado("g2").copy(salida = SalidaDeClase(Instant.parse("2026-12-24T15:00:00Z"), "Yoga"))
         assertEquals(listOf(deSiempre), notasDeAlLlegar(listOf(guardado())))
@@ -189,7 +189,7 @@ class AlLlegarTest {
 
     @Test
     fun `P1 con alguno pagado la nota ya no dice que se les cobre`() {
-        val conPagados = "Los pidieron antes de que abrieras caja. No van a cocina hasta que la clienta llegue."
+        val conPagados = "Los pidieron antes de que abrieras caja. No van a cocina hasta que el cliente llegue."
         val deSalida = "Los pidieron para cuando termine su clase: cóbralos cuando pasen y salen solos a su hora."
         val conSalida = guardado("g2").copy(salida = SalidaDeClase(Instant.parse("2026-12-24T15:00:00Z"), "Yoga"))
         assertEquals(listOf(conPagados), notasDeAlLlegar(listOf(pagado())))
