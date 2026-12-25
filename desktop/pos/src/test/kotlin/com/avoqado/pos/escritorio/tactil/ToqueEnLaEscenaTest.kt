@@ -38,7 +38,9 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import com.avoqado.pos.escritorio.enElHiloDeSwing
 import kotlinx.coroutines.launch
+import org.junit.Rule
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -49,6 +51,9 @@ import kotlin.test.assertTrue
  */
 @OptIn(InternalComposeUiApi::class, ExperimentalComposeUiApi::class)
 class ToqueEnLaEscenaTest {
+    // En Windows la entrega corre en el hilo de Swing. Fuera de él, «mostrar el diálogo» a veces no llegaba a pintarse antes del toque.
+    @get:Rule val enSwing = enElHiloDeSwing
+
     private fun ImageComposeScene.interna(): ComposeScene =
         ImageComposeScene::class.java.getDeclaredField("scene").apply { isAccessible = true }.get(this) as ComposeScene
 

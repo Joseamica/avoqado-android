@@ -3,6 +3,9 @@
 ## [Unreleased]
 
 ### Fixed
+- **Cuentas: el producto que Uber retiró de un pedido ya se distingue y no se vuelve a mandar a cocina (ANDROID y WINDOWS, hz:4e5813dd:D2).** Salía
+  como uno normal, y «Reimprimir comanda» lo pedía otra vez. Ahora sale tachado con «Retirado por la app», como en Ventas, y la reimpresión no lo
+  lleva: antes de imprimir un pedido de app se vuelve a leer, por si cambió con la cuenta abierta. Los importes no cambian. Necesita el SERVIDOR nuevo; con uno viejo se ve como antes. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Un cobro guardado sin internet llega al disco antes de que la caja diga que quedó guardado (ANDROID y WINDOWS, hz:f04f51bf:D3).** Si se iba
   la luz o apagaban la tableta a la fuerza en los segundos siguientes, ese cobro se podía borrar. Ahora la base espera al disco en cada guardado
   (cobros, movimientos de caja y lo pendiente de subir). Lo guardado de la mesa también: una ronda ya mandada a cocina no vuelve a salir «Sin
@@ -44,6 +47,9 @@
   «Cancelar reserva» y «Crear clase» se podían cerrar con el envío en camino (✕, tocar fuera, arrastrar, «Atrás» o Esc): lo hecho no se veía y, si
   fallaba, el motivo se podía perder. Ahora esperan a la respuesta y después se cierran como siempre. En «Cancelar reserva» el motivo y el botón
   quedan a la vista con el teclado abierto, y en «Crear clase» el motivo sale arriba, junto a «Crear», en vez de un aviso que se iba solo.
+  iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **«Crear cliente» al hacer una cita ya cierra también la lista (ANDROID y WINDOWS, hz:94a235df:D17).** El cliente quedaba creado y elegido, pero la
+  lista «Cliente» seguía abierta y había que cerrarla con la ✕. Ahora se cierra sola, como al tocar un cliente. Si el alta falla, no se cierra nada.
   iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Dejar de esperar una consulta ya no pone a la caja en «Sin conexión» (ANDROID y WINDOWS, hz:2ff61ccf:D6).** Al volver a teclear en «Buscar
   folio o nombre» de Por pagar, cambiar o quitar un premio mientras decía «Calculando el premio…» o salir de tarjetas de regalo a media consulta,
