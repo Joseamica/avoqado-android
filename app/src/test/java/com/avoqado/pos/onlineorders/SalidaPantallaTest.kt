@@ -27,10 +27,12 @@ import com.avoqado.pos.onlineorders.domain.CursoresPorPagar
 import com.avoqado.pos.onlineorders.domain.DesenlaceDeGuardado
 import com.avoqado.pos.onlineorders.domain.GuardadoParaCaja
 import com.avoqado.pos.onlineorders.domain.Inbox
+import com.avoqado.pos.onlineorders.domain.ListaPorCobrar
 import com.avoqado.pos.onlineorders.domain.ListaPorPagar
 import com.avoqado.pos.onlineorders.domain.OnlineOrder
 import com.avoqado.pos.onlineorders.domain.OnlineOrderItem
 import com.avoqado.pos.onlineorders.domain.OnlineOrderStatus
+import com.avoqado.pos.onlineorders.domain.PedidoPorCobrar
 import com.avoqado.pos.onlineorders.domain.ResultadoYaLlego
 import com.avoqado.pos.onlineorders.domain.ResultadoYaLlegoPagado
 import com.avoqado.pos.onlineorders.domain.SalidaDeClase
@@ -40,12 +42,15 @@ import com.avoqado.pos.onlineorders.presentation.OnlineOrdersScreen
 import com.avoqado.pos.onlineorders.presentation.OnlineOrdersViewModel
 import com.avoqado.pos.onlineorders.presentation.SeccionesBandeja
 import com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea
+import com.avoqado.pos.onlineorders.presentation.seccionDeReparto
 import com.avoqado.pos.onlineorders.presentation.seccionesDeFolios
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
 import java.io.IOException
 import java.time.Instant
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -119,6 +124,7 @@ class SalidaPantallaTest {
         /** El PIN que teclea un gerente; null = quien usa la caja ya tiene el permiso. */
         pinDelGerente: (() -> String?)? = null,
         inicial: ListaPorPagar = lista(porPagar, porEntregar, alLlegar),
+        tecladoDelGerente: StateFlow<Any?> = MutableStateFlow(null),
     ) {
         elServidorDice(servidor, bandeja)
         val guardada = inicial
@@ -127,6 +133,7 @@ class SalidaPantallaTest {
             repositorio = repo, permisoActualizar = { pinDelGerente == null }, permisoCancelar = { true }, tienePlan = { true },
             hayPedidosAbiertos = { true }, permisoCobrar = { true }, leerPorPagar = { _, _, _ -> leida }, foliosGuardados = { guardada },
             efectivoEnCola = { efectivoSinSubir }, pinPrendido = { pinDelGerente != null }, pedirPin = { _, _, _ -> pinDelGerente?.invoke() },
+            tecladoDelGerente = tecladoDelGerente,
         )
         rule.setContent { OnlineOrdersScreen(onDismiss = {}, viewModel = vm) }
         rule.waitForIdle()
@@ -246,6 +253,7 @@ class SalidaPantallaTest {
     private data class Vista(
         val lista: ListaPorPagar, val ahora: Instant, val sinConexion: Boolean = false, val noSePudoLeer: Boolean = false,
         val busqueda: String = "", val muestraAcciones: Boolean = true, val ocupados: Set<String> = emptySet(), val conTarjeta: Map<String, Long> = emptyMap(),
+        val puedeCobrar: Boolean = false,
     )
 
     private var vista by mutableStateOf<Vista?>(null)
@@ -264,6 +272,7 @@ class SalidaPantallaTest {
                     sinConexion = v.sinConexion, puedeActualizar = v.muestraAcciones, ocupados = v.ocupados, cargandoMas = false, onBuscar = {},
                     onListo = { tocados += "listo $it" }, onEntregado = { tocados += "entregado ${it.orderId}" }, onCargarMas = {}, onReintentar = {},
                     noSePudoLeer = v.noSePudoLeer, cobradosConTarjeta = v.conTarjeta,
+                    puedeCobrar = v.puedeCobrar, onCobrar = { tocados += "cobrar ${it.orderId}" },
                 )
             }
         }
@@ -670,6 +679,60 @@ class SalidaPantallaTest {
             tocar(si); rule.waitForIdle()
             assertEquals("$boton a propósito", listOf(manda), tocados)
         }
+    }
+
+    /** Al abrirse el último pagado en línea, «Por pagar» sube a su lugar; y si otro de «Por pagar» se va, sube el de abajo. */
+    @Test
+    fun `P1 repetir el toque no abre el cobro del folio que sube a ese lugar`() {
+        val f1 = folio("f1", null)
+        val f2 = folio("f2", null)
+        val porAbrir = TarjetaPorAbrir("t1", "Wt1", "Ana", 8400, Instant.parse("2026-12-05T17:00:00Z"), cobrando = false)
+        pintar(Vista(lista(porPagar = listOf(f1, f2)).copy(tarjetasPorAbrir = listOf(porAbrir)), ahora = sale, puedeCobrar = true))
+        dejarPasar()
+        cambiar { copy(lista = lista(porPagar = listOf(f1, f2))) }
+        tocar("folio-cobrar-f1")
+        assertEquals("se fue el pagado en línea", emptyList<String>(), tocados)
+        dejarPasar()
+        cambiar { copy(lista = lista(porPagar = listOf(f2))) }
+        tocar("folio-cobrar-f2")
+        assertEquals("se fue el de arriba", emptyList<String>(), tocados)
+        dejarPasar()
+        tocar("folio-cobrar-f2")
+        assertEquals(listOf("cobrar f2"), tocados)
+    }
+
+    @Test
+    fun `P1 repetir el toque no abre el cobro del pedido de Rappi que sube a ese lugar`() {
+        fun pedido(id: String) = PedidoPorCobrar(id, "R$id", "RAPPI", "Ana", Instant.parse("2026-12-05T17:00:00Z"), 8400, 8400, 0, 0, "Rappi")
+        var pedidos by mutableStateOf(listOf(pedido("r1"), pedido("r2")))
+        rule.setContent {
+            LazyColumn {
+                seccionDeReparto(ListaPorCobrar(pedidos, pedidos.size, false, null), true, emptySet(), false, false, { tocados += "cobrar ${it.orderId}" }, {})
+            }
+        }
+        dejarPasar()
+        tocar("cobrar-reparto-r1")
+        pedidos = pedidos.drop(1); rule.waitForIdle()
+        tocar("cobrar-reparto-r2")
+        assertEquals(listOf("cobrar r1"), tocados)
+        dejarPasar()
+        tocar("cobrar-reparto-r2")
+        assertEquals(listOf("cobrar r1", "cobrar r2"), tocados)
+    }
+
+    /** El teclado del PIN vive en la raíz de la app: el segundo toque de «Autorizar» cae en la lista cuando se cierra. */
+    @Test
+    fun `P1 al cerrarse el teclado del gerente los botones de la lista esperan`() {
+        elServidorMueveLosNormales()
+        val teclado = MutableStateFlow<Any?>(null)
+        ver(bandeja = listOf(normal("o1", OnlineOrderStatus.ACCEPTED)), tecladoDelGerente = teclado)
+        teclado.value = "PIN"; dejarPasar()
+        teclado.value = null; rule.waitForIdle()
+        tocar("listo-o1"); rule.waitForIdle()
+        assertEquals(emptyList<String>(), tocados)
+        dejarPasar()
+        tocar("listo-o1"); rule.waitForIdle()
+        assertEquals(listOf("listo o1"), tocados)
     }
 
     /** Un SERVIDOR viejo no manda ni `salida` ni el conteo; uno nuevo sin nadie esperando, tampoco. */

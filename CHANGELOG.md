@@ -3,7 +3,7 @@
 ## [Unreleased]
 
 ### Fixed
-- **Pedidos en línea: repetir un toque ya no cobra ni contesta por otro pedido (ANDROID y WINDOWS, hz:24d26862:D5).** Dos toques en «Abrir y cobrar» abrían también el pedido que subía a ese lugar, y le cobraban la tarjeta a otra persona. Ahora ese botón, y los de las preguntas («Preparar ya», minutos, motivos, «Sí, cancelar» y el total nuevo), cuentan tras medio segundo sin toques desde que se ven o se mueven; también si se quita un aviso o una ventana de arriba. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Pedidos en línea: repetir un toque ya no cobra ni contesta por otro pedido (ANDROID y WINDOWS, hz:24d26862:D5).** Dos toques en «Abrir y cobrar» abrían también el pedido que subía a ese lugar, y le cobraban la tarjeta a otra persona. «Cobrar» de «Por pagar» y de Rappi abría igual el cobro del que subía. Ahora esos botones, y los de las preguntas («Preparar ya», minutos, motivos, «Sí, cancelar» y el total nuevo), cuentan tras medio segundo sin toques desde que se ven o se mueven; también si se quita un aviso, una ventana o el teclado del PIN del gerente. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **«El cliente» en lugar de «la clienta» en pedidos en línea, Cambio y pendientes por revisar (ANDROID y WINDOWS, hz:24d26862:D2).** Los avisos sirven igual para una cafetería, una tienda o un estudio. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Por entregar: un pedido pagado otro día dice qué día (ANDROID y WINDOWS, hz:24d26862:D3).** «Pagado el 23 dic a las 18:40»; antes sólo la hora, como si fuera de hoy. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Un cobro guardado sin internet llega al disco antes de que la caja diga que quedó guardado (ANDROID y WINDOWS, hz:f04f51bf:D3).** Si se iba

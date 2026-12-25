@@ -151,6 +151,7 @@ fun OnlineOrdersScreen(
     val muestraCancelarGuardado = viewModel.muestraCancelarGuardado
     val coincidenciasAlLlegar by viewModel.coincidenciasAlLlegar.collectAsState()
     val cambioDeTotal by viewModel.cambioDeTotal.collectAsState()
+    val tecladoDelGerente by viewModel.tecladoDelGerente.collectAsState()
     val dialogo = rememberDialogoDePedido()
     // La sección sale si el servidor la tiene (aunque haya algo guardado, un «no disponible» la esconde) y hay algo que decir.
     // D661: también mientras haya pagados en línea por abrir, aunque el negocio haya cambiado de modo (`seccionDeFoliosVisible`).
@@ -165,7 +166,9 @@ fun OnlineOrdersScreen(
     // hz:24d26862:D5: lo que tapa la lista o la recorre desde arriba (una ventana, un aviso): al cambiar, sus botones vuelven a esperar.
     val encima = listOf(
         dialogo.tipo, dialogo.orderId, cambioDeTotal, pausando, cobro != null, cobroAnteriorResuelto, sinConexion, noSePudoLeer, pausadaSola, aviso,
+        tecladoDelGerente != null,
     )
+    val lugarFolios = lugarDeLosFolios(foliosEnPantalla, coincidenciasAlLlegar, busqueda)
 
     Box(Modifier.fillMaxSize()) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
@@ -254,7 +257,7 @@ fun OnlineOrdersScreen(
                                 mostrarFolios -> CLAVE_ERROR_FOLIOS // también la del «Leyendo folios…»
                                 else -> null
                             },
-                            lugarAntes = listOf(encima, lugarDeLosFolios(foliosEnPantalla, coincidenciasAlLlegar, busqueda), reparto?.pedidos?.map { it.orderId }),
+                            lugarAntes = listOf(encima, lugarFolios, reparto?.pedidos?.map { it.orderId }),
                             foliosAntes = if (!mostrarFolios) null else {
                                 {
                                     seccionesDeFolios(
@@ -304,6 +307,7 @@ fun OnlineOrdersScreen(
                                         sinConexion = sinConexion,
                                         onCobrar = viewModel::cobrarDeReparto,
                                         onCargarMas = viewModel::cargarMasPorCobrar,
+                                        lugar = listOf(encima, lugarFolios, secciones.porAceptar.map { it.orderId }),
                                     )
                                 }
                             },
@@ -803,6 +807,8 @@ internal fun LazyListScope.seccionDeReparto(
     sinConexion: Boolean,
     onCobrar: (PedidoPorCobrar) -> Unit,
     onCargarMas: () -> Unit,
+    /** hz:24d26862:D5: lo que se pinta arriba de esta sección, ver [sinToqueRepetido]. */
+    lugar: Any? = null,
 ) {
     item(key = "h-reparto") {
         Text(
@@ -827,6 +833,7 @@ internal fun LazyListScope.seccionDeReparto(
             puedeCobrar = puedeCobrar,
             ocupado = pedido.orderId in ocupados,
             onCobrar = { onCobrar(pedido) },
+            lugar = lugar to reparto.pedidos.map { it.orderId },
         )
     }
     if (reparto.truncated) {

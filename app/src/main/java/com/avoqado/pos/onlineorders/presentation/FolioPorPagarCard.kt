@@ -250,8 +250,10 @@ fun FolioPorPagarCard(
                         modifier = Modifier.weight(1f),
                     )
                     if (puedeCobrar) {
+                        // hz:24d26862:D5: con otra persona enfrente, el toque repetido abría el cobro del que subió a este lugar.
+                        val tocar = sinToqueRepetido(lugar)
                         Button(
-                            onClick = onCobrar,
+                            onClick = { tocar(onCobrar) },
                             enabled = !ocupado,
                             modifier = Modifier.heightIn(min = ALTO_MINIMO).testTag("folio-cobrar-${pedido.orderId}"),
                         ) { Text(textoDeCobro(sinConexion, abriendo)) }
@@ -424,6 +426,7 @@ internal fun LazyListScope.seccionesDeFolios(
                 Mensaje(TextosPedidosEnLinea.POR_PAGAR_VACIO, TextosPedidosEnLinea.POR_PAGAR_VACIO_AYUDA, "folios-por-pagar-vacio")
             }
         }
+        val lugar = encima to (lista.tarjetasPorAbrir.map { it.orderId } to porPagar.map { it.orderId })
         items(porPagar, key = { "folio-pagar-${it.orderId}" }) { pedido ->
             FolioPorPagarCard(
                 pedido, false, ahora, sinConexion, puedeActualizar, pedido.orderId in ocupados || hayYaLlegoEnCurso(ocupados), {}, {},
@@ -431,6 +434,7 @@ internal fun LazyListScope.seccionesDeFolios(
                 onCobrar = { onCobrar(pedido) }, onCancelar = { onCancelar(pedido.orderId) },
                 abriendo = llaveDeAbriendo(pedido.orderId) in ocupados,
                 ahoraDelServidor = ahoraDelServidor,
+                lugar = lugar,
             )
         }
         if (hayMasPorPagar) {
