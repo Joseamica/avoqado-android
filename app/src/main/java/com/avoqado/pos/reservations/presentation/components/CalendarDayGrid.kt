@@ -34,6 +34,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.avoqado.pos.reservations.data.model.Reservation
 import com.avoqado.pos.reservations.data.model.ClassSession
+import com.avoqado.pos.reservations.domain.primeraHoraDelCalendario
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
@@ -61,7 +62,13 @@ fun CalendarDayGrid(
     onSwipeDay: ((Int) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    val hours = remember(startHour, endHour) { (startHour..endHour).toList() }
+    val desde = primeraHoraDelCalendario(
+        (reservations.map { it.startsAt } + classSessions.map { it.startsAt })
+            .map { VenueTimeZone.at(ZonedDateTime.parse(it).toInstant(), venueZone.id) }
+            .filter { it.toLocalDate() == selectedDate },
+        startHour,
+    )
+    val hours = (desde..endHour).toList()
     val scrollState = rememberScrollState()
     val density = LocalDensity.current
     val hourHeightPx = with(density) { HOUR_HEIGHT_DP.toPx() }
@@ -77,8 +84,8 @@ fun CalendarDayGrid(
 
     // Auto-scroll to current hour (or selected day's first reservation) on first composition.
     LaunchedEffect(selectedDate) {
-        val anchorHour = if (selectedDate == today) nowTime.hour else startHour
-        val anchorMin = (anchorHour - startHour).coerceAtLeast(0) * 60
+        val anchorHour = if (selectedDate == today) nowTime.hour else desde
+        val anchorMin = (anchorHour - desde).coerceAtLeast(0) * 60
         val targetPx = (anchorMin / 60f) * HOUR_HEIGHT_DP.value
         scrollState.scrollTo((targetPx - 100f).coerceAtLeast(0f).toInt())
     }
@@ -143,12 +150,12 @@ fun CalendarDayGrid(
         val bloques = buildList {
             reservations.forEach { r ->
                 val start = VenueTimeZone.at(ZonedDateTime.parse(r.startsAt).toInstant(), venueZone.id)
-                val topMin = (start.hour - startHour) * 60 + start.minute
+                val topMin = (start.hour - desde) * 60 + start.minute
                 if (start.toLocalDate() == selectedDate && topMin >= 0) add(BloqueDelDia(topMin, r.duration.coerceAtLeast(15), cita = r))
             }
             classSessions.forEach { session ->
                 val start = VenueTimeZone.at(ZonedDateTime.parse(session.startsAt).toInstant(), venueZone.id)
-                val topMin = (start.hour - startHour) * 60 + start.minute
+                val topMin = (start.hour - desde) * 60 + start.minute
                 if (start.toLocalDate() == selectedDate && topMin >= 0) {
                     add(BloqueDelDia(topMin, session.duration.coerceAtLeast(15), clase = session))
                 }
@@ -203,7 +210,7 @@ fun CalendarDayGrid(
 
         // Current-time indicator (overlay)
         if (selectedDate == today) {
-            val nowMin = (nowTime.hour - startHour) * 60 + nowTime.minute
+            val nowMin = (nowTime.hour - desde) * 60 + nowTime.minute
             if (nowMin in 0..(hours.size * 60)) {
                 val topDp = (nowMin / 60f) * HOUR_HEIGHT_DP.value
                 CurrentTimeIndicator(
@@ -215,7 +222,7 @@ fun CalendarDayGrid(
     }
 }
 
-/** Renders a centered "Sin reservas para este día" label inline at row=startHour, used as overlay. */
+/** Renders a centered "Sin reservas para este día" label inline at row=desde, used as overlay. */
 @Composable
 fun CalendarDayEmptyHint(modifier: Modifier = Modifier) {
     Box(modifier = modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -227,7 +234,7 @@ fun CalendarDayEmptyHint(modifier: Modifier = Modifier) {
     }
 }
 
-/** Una cita o una clase en la vista del día, con su inicio (minutos desde [startHour]) y su duración. */
+/** Una cita o una clase en la vista del día, con su inicio (minutos desde [desde]) y su duración. */
 private data class BloqueDelDia(
     val inicioMin: Int,
     val durMin: Int,

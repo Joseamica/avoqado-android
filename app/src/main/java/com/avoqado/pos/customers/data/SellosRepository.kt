@@ -135,7 +135,7 @@ class SellosRepository @Inject constructor(
                 autorizacion?.token?.let { header(ForbiddenInterceptor.PERMISSION_OVERRIDE_HEADER, it) }
             }
             val (code, body) = when (desenlace) {
-                EnvioConLlave.Desenlace.NuncaSalio -> return ResultadoDeAjuste.SinRed
+                is EnvioConLlave.Desenlace.NuncaSalio -> return ResultadoDeAjuste.SinRed
                 EnvioConLlave.Desenlace.SinConfirmar -> return ResultadoDeAjuste.SinConfirmar
                 is EnvioConLlave.Desenlace.Respondio -> desenlace
             }
