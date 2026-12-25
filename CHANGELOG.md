@@ -8,6 +8,9 @@
   segundos siguientes volvía la versión anterior. Ahora la caja espera a las dos cosas antes de decir que guardó. Cubre también los cobros mandados a
   la terminal, los carritos guardados, los paquetes por entregar, las cancelaciones de cobro, la comanda que no salió y el folio de una mesa abierta
   sin internet. Cerrar la app o reiniciar normal nunca perdió nada. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Cuentas: el producto que Uber retiró de un pedido ya se distingue y no se vuelve a mandar a cocina (ANDROID y WINDOWS, hz:4e5813dd:D2).** Salía
+  como uno normal, y «Reimprimir comanda» lo pedía otra vez. Ahora sale tachado con «Retirado por la app», como en Ventas, y la reimpresión no lo
+  lleva: antes de imprimir un pedido de app se vuelve a leer, por si cambió con la cuenta abierta. Los importes no cambian. Necesita el SERVIDOR nuevo; con uno viejo se ve como antes. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Un cobro guardado sin internet llega al disco antes de que la caja diga que quedó guardado (ANDROID y WINDOWS, hz:f04f51bf:D3).** Si se iba
   la luz o apagaban la tableta a la fuerza en los segundos siguientes, ese cobro se podía borrar. Ahora la base espera al disco en cada guardado
   (cobros, movimientos de caja y lo pendiente de subir). Lo guardado de la mesa también: una ronda ya mandada a cocina no vuelve a salir «Sin
