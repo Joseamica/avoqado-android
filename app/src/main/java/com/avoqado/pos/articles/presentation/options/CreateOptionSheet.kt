@@ -49,7 +49,8 @@ fun CreateOptionSheet(
     AvoqadoFullScreenModal(
         title = "Nueva opción",
         onDismiss = onDismiss,
-        primaryActionText = if (isSaving) "Creando..." else "Crear",
+        enviando = isSaving,
+        primaryActionText = "Crear",
         onPrimaryAction = {
             val validValues = values.filter { it.isNotBlank() }
             viewModel.createProductOption(

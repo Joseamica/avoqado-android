@@ -133,6 +133,7 @@ fun ModifierGroupFormSheet(
     AvoqadoFullScreenModal(
         title = if (isEditing) "Editar grupo" else "Nuevo grupo",
         onDismiss = onDismiss,
+        enviando = isSaving,
         primaryActionText = if (isEditing) "Guardar" else "Crear",
         onPrimaryAction = {
             // hz:00e03653:D1: «12,50» se guardaba como 0 (el extra salía gratis). Vacío sí es gratis.
