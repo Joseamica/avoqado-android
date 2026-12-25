@@ -66,7 +66,7 @@ class PreguntaDelAnticipoPanelTest {
         depositAmount = "300", depositStatus = DepositStatus.PAID, depositRequestedAt = "2026-04-28T09:00:00.000Z",
         depositQuestion = PreguntaDelAnticipo("300"),
     )
-    private fun Reservation.conCuentaSinAnticipo() = copy(depositQuestion = PreguntaDelAnticipo("300", null, CuentaSinAnticipo("o1", "RES-77")))
+    private fun Reservation.conCuentaSinAnticipo() = copy(depositQuestion = PreguntaDelAnticipo("300", CuentaSinAnticipo("o1", "RES-77")))
 
     private val estado = MutableStateFlow(ReservationDetailUiState(isLoading = false, reservation = cita, capability = todo))
     private val enLinea = MutableStateFlow(true)

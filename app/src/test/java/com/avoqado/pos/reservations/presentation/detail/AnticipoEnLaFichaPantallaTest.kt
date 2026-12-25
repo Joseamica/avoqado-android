@@ -104,7 +104,7 @@ class AnticipoEnLaFichaPantallaTest {
                 "orderWithoutDeposit": {"id": "o1", "orderNumber": "RES-77"}}}""",
         )
         assertEquals("UN_VALOR_NUEVO", nueva.refundStatus)
-        assertEquals(PreguntaDelAnticipo("300", "2026-04-29T16:00:00.000Z", CuentaSinAnticipo("o1", "RES-77")), nueva.depositQuestion)
+        assertEquals(PreguntaDelAnticipo("300", CuentaSinAnticipo("o1", "RES-77")), nueva.depositQuestion)
 
         // La ficha se abre aunque la pregunta venga sin su monto.
         val sinMonto = leer(deServidorViejo.trimEnd().removeSuffix("}") + """, "depositQuestion": {"amount": null, "since": null}}""")

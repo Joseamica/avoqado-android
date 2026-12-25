@@ -87,7 +87,7 @@ data class Reservation(
 
 /** Un anticipo pagado que nadie ha usado. [amount] en pesos, como texto («300»); sin él, la ficha se abre igual. */
 @Serializable
-data class PreguntaDelAnticipo(val amount: String? = null, val since: String? = null, val orderWithoutDeposit: CuentaSinAnticipo? = null)
+data class PreguntaDelAnticipo(val amount: String? = null, val orderWithoutDeposit: CuentaSinAnticipo? = null)
 
 /** Su cuenta, si se abrió sin descontarle el anticipo. */
 @Serializable

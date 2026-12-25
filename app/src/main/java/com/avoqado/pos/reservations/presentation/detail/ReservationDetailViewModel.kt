@@ -141,8 +141,9 @@ class ReservationDetailViewModel @Inject constructor(
     }
 
     /**
-     * Mientras la ficha está a la vista y falta algo del anticipo: repasa cada 30 s, y en cuanto vuelve el internet. Nadie lo pidió: un
-     * repaso que falla no dice nada, y nunca toca la ficha con una respuesta en camino.
+     * Mientras la ficha está abierta y falta algo del anticipo: repasa cada 30 s, y en cuanto vuelve el internet. En ANDROID se detiene
+     * con la app en segundo plano; en WINDOWS sigue aunque la ventana esté minimizada. Nadie lo pidió: un repaso que falla no dice nada, y
+     * nunca toca la ficha con una respuesta en camino.
      */
     suspend fun mantenerAlDia() {
         var habiaRed = true
