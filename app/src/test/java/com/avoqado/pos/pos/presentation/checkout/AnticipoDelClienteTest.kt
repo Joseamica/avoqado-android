@@ -239,17 +239,18 @@ class AnticipoDelClienteTest {
     }
 
     @Test fun `se va al quitar un producto, al vaciar el carrito y con otra venta, y agregar no lo quita`() = runTest {
+        val conGel = CORTE + ("gel" to 1)
         for ((venta, piezas) in listOf(
-            "venta-1" to mapOf("shampoo" to 2), "venta-1" to mapOf("corte" to 1, "shampoo" to 1), "venta-1" to emptyMap(), "venta-2" to CORTE,
+            "venta-1" to conGel - "corte", "venta-1" to conGel + ("shampoo" to 1), "venta-1" to emptyMap(), "venta-2" to conGel,
         )) {
             val vm = conElAviso(listOf(vacia, vacia))
             vm.preguntar("ana", null)
-            vm.carrito("venta-1", CORTE + ("gel" to 1))
+            vm.carrito("venta-1", conGel)
             assertEquals(YA_SE_ATENDIO, vm.yaSeAtendio.value)
             vm.carrito(venta, piezas)
             assertNull("$venta $piezas", vm.yaSeAtendio.value)
             // Volver a ponerlo, o preguntar otra vez, no lo revive.
-            vm.carrito(venta, CORTE)
+            vm.carrito(venta, conGel)
             vm.preguntar("ana", null)
             assertNull(vm.yaSeAtendio.value)
         }
