@@ -3,6 +3,9 @@
 ## [Unreleased]
 
 ### Fixed
+- **«Crear clase»: ya se puede escoger cualquier hora (ANDROID y WINDOWS, hz:94a235df:D23).** Sólo había botones en punto, de 06:00 a 22:00:
+  una clase a las 7:30 o a las 5:00 no se podía crear desde el punto de venta. Al final de los botones va «Otra hora», que abre el mismo reloj de
+  «Reagendar»; la hora elegida queda marcada ahí. Y el calendario ya pinta lo que empieza antes de las 06:00 (antes no salía). iOS: no aplica (su «Crear clase» ya deja escoger la hora libre).
 - **Calendario: el «+» ya propone la siguiente hora en punto (ANDROID y WINDOWS, hz:94a235df:D21).** «Crear cita» y «Crear clase» salían con la hora
   de ese minuto, y al tocar «Crear» un poco después se rechazaba por «pasada». A las 20:50 ahora proponen las 21:00; después de las 23:00, las
   00:00 del día siguiente. Tocar un horario del calendario sigue poniendo ése. Y una clase que termina a medianoche o después ya se puede crear.
