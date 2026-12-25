@@ -158,6 +158,8 @@ fun CartPanelView(
     onQuitarDescuentoDelCliente: () -> Unit,
     /** D2: el botón del aviso («Pedir autorización» o «Usar el de <Nombre>»). SIN default, igual. */
     onAccionDescuentoDelCliente: (AvisoDescuentoDelCliente.Accion) -> Unit,
+    /** hz:0e9fdf20:D1: los avisos de «trae $300 de anticipo», bajo el del descuento. */
+    anticiposDelCliente: @Composable () -> Unit = {},
     /** hz:797e1cc9:D2: «🎁 1 premio por cobrar» bajo el nombre; null = no se ofrece. SIN default, por la misma lección que [onSplitPayment]. */
     premioPorVer: PremioPorVer?,
     /** Cumplimiento de la venta (header de la sección, antes fija). */
@@ -458,8 +460,9 @@ fun CartPanelView(
 
                     // D2: el aviso del descuento del cliente (sin permiso, otro descuento, combo, tope o sin red), bajo los descuentos.
                     avisoDescuentoDelCliente?.let { aviso ->
-                        AvisoDescuentoDelClienteRow(aviso = aviso, onAccion = onAccionDescuentoDelCliente)
+                        AvisoDelClienteRow(aviso.texto, aviso.boton) { aviso.accion?.let(onAccionDescuentoDelCliente) }
                     }
+                    anticiposDelCliente()
 
                     // Referral capture (Plan 5B) — placed after the discount/tax
                     // rows so it sits visually between the line items and the
@@ -1143,13 +1146,10 @@ private fun DiscountItemRow(
 
 /**
  * D2: por qué el descuento que el negocio le asignó al cliente no está (o ya no alcanza) en la cuenta. Ámbar, nunca rojo: no es un
- * error, es algo que la cajera puede resolver con el botón (o quitando el descuento).
+ * error, es algo que la cajera puede resolver con el botón (o quitando el descuento). También el anticipo de su cita (hz:0e9fdf20:D1).
  */
 @Composable
-private fun AvisoDescuentoDelClienteRow(
-    aviso: AvisoDescuentoDelCliente,
-    onAccion: (AvisoDescuentoDelCliente.Accion) -> Unit,
-) {
+internal fun AvisoDelClienteRow(texto: String, boton: String?, onBoton: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1160,14 +1160,12 @@ private fun AvisoDescuentoDelClienteRow(
         verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
     ) {
         Text(
-            text = aviso.texto,
+            text = texto,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurface,
         )
-        val accion = aviso.accion
-        val boton = aviso.boton
-        if (accion != null && boton != null) {
-            OutlinedButton(onClick = { onAccion(accion) }) { Text(boton) }
+        if (boton != null) {
+            OutlinedButton(onClick = onBoton) { Text(boton) }
         }
     }
 }

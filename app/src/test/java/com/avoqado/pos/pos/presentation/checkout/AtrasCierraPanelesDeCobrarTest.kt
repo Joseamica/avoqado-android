@@ -141,6 +141,7 @@ class AtrasCierraPanelesDeCobrarTest {
                 avisoDescuentoDelCliente = null,
                 onQuitarDescuentoDelCliente = {},
                 onAccionDescuentoDelCliente = {},
+                anticiposDelCliente = {},
                 onCustomerRemove = {},
                 clienteQuitable = true,
                 premioPorVer = null,

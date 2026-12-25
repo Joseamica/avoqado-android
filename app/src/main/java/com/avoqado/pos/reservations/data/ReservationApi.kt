@@ -2,6 +2,8 @@ package com.avoqado.pos.reservations.data
 
 import android.util.Log
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.util.VenueDateTimeFormatter
+import com.avoqado.pos.pos.presentation.checkout.AnticipoSinUsar
 import com.avoqado.pos.reservations.data.model.CancelReservationRequest
 import com.avoqado.pos.reservations.data.model.CreateReservationRequest
 import com.avoqado.pos.reservations.data.model.ProductStaffContract
@@ -162,6 +164,18 @@ class ReservationApi @Inject constructor(
         call(background = true, cancelable = true, cliente = clienteDeRelectura) {
             Request.Builder().url("${baseUrlProvider()}/dashboard/venues/${secureStorage.venueId ?: error("No venue")}/customers/$customerId").get().build()
         }.mapCatching { json.decodeFromString(com.avoqado.pos.reservations.data.model.CustomerLite.serializer(), it) }
+
+    /**
+     * hz:0e9fdf20:D1: los anticipos de HOY que este cliente pagó y nadie ha usado, para avisar en la caja. De fondo (un 403 no abre el
+     * PIN de gerente) y con 5 s en total. Un monto o una hora que no se leen cuentan como respuesta ilegible: no se avisa a medias.
+     */
+    suspend fun unusedDeposits(customerId: String): Result<List<AnticipoSinUsar>> =
+        call(background = true, cancelable = true, cliente = clienteDeRelectura) {
+            Request.Builder().url("${baseUrlProvider()}/mobile/venues/${secureStorage.venueId ?: error("No venue")}/customers/$customerId/unused-deposits").get().build()
+        }.mapCatching { body ->
+            json.decodeFromJsonElement(ListSerializer(AnticipoSinUsar.serializer()), json.parseToJsonElement(body).jsonObject.getValue("deposits"))
+                .onEach { it.amount.toBigDecimal(); requireNotNull(VenueDateTimeFormatter.parseIso(it.startsAt)) }
+        }
 
     // MARK: - D6 · B: las 8 escrituras llevan la llave del toque ([llave] → `Idempotency-Key`). Con la misma llave, el SERVIDOR
     // aplica una sola vez y repite la primera respuesta. Sin llave (null) va como siempre.
