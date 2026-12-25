@@ -31,6 +31,7 @@ class CostoIlegibleTest {
         val vm = mockk<ArticlesViewModel>(relaxed = true) {
             every { categories } returns MutableStateFlow(emptyList())
             every { lecturas } returns MutableStateFlow(emptyMap())
+            every { listasNegadas } returns MutableStateFlow(emptySet())
             every { isSaving } returns MutableStateFlow(false)
             every { errorMessage } returns MutableStateFlow(null)
             every { puede(any()) } returns true
