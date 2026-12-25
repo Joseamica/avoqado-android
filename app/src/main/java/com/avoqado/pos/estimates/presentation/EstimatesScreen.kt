@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -67,6 +68,7 @@ import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.estimates.data.model.Estimate
 import com.avoqado.pos.estimates.data.model.EstimateStatus
 import com.avoqado.pos.designsystem.components.PrimaryButton
+import com.avoqado.pos.transactions.presentation.SubirAlInicioDeLaLista
 
 // MARK: - Entry Point
 
@@ -132,6 +134,8 @@ private fun TabletEstimatesLayout(
     val estimates = vista.estimates
     val buscando = searchText.isNotBlank()
     val fallo = falloDeCarga.takeIf { lista.estimates.isEmpty() && estimates.isEmpty() }
+    val creados by viewModel.creados.collectAsState()
+    val posicion = posicionDeLaLista(vista, creados) // aquí arriba: en el teléfono, al volver de uno la lista sigue donde iba
 
     Box(modifier = Modifier.fillMaxSize()) {
         Row(modifier = Modifier.fillMaxSize()) {
@@ -271,7 +275,7 @@ private fun TabletEstimatesLayout(
                     }
 
                     else -> {
-                        LazyColumn(modifier = Modifier.weight(1f)) {
+                        LazyColumn(modifier = Modifier.weight(1f), state = posicion) {
                             items(estimates, key = { it.id }) { estimate ->
                                 if (estimate.id == estimates.last().id) PedirLaSiguiente(vista.paginas, viewModel::cargarMas)
                                 EstimateListRow(
@@ -354,8 +358,8 @@ private fun PhoneEstimatesLayout(
     val estimates = vista.estimates
     val buscando = searchText.isNotBlank()
     val fallo = falloDeCarga.takeIf { lista.estimates.isEmpty() && estimates.isEmpty() }
-
-    val posicion = rememberLazyListState() // aquí arriba: al volver de uno, la lista sigue donde iba
+    val creados by viewModel.creados.collectAsState()
+    val posicion = posicionDeLaLista(vista, creados) // aquí arriba: en el teléfono, al volver de uno la lista sigue donde iba
 
     // If an estimate is selected, show detail
     if (selectedEstimate != null) {
@@ -646,6 +650,18 @@ private fun AvisoDeListaVieja(visible: Boolean, fallo: FalloDeLectura?, isLoadin
     }
 }
 
+/**
+ * Al buscar otra cosa o al crear uno se empieza desde arriba: si no, la lista se quedaba a la mitad y el recién creado no se veía. Uno que llega
+ * de otro aparato sólo la sube si ya estaba arriba, como en Ventas y Cuentas.
+ */
+@Composable
+private fun posicionDeLaLista(vista: VistaDePresupuestos, creados: Int): LazyListState {
+    val posicion = rememberLazyListState()
+    LaunchedEffect(vista.paginas.texto, creados) { posicion.scrollToItem(0) }
+    SubirAlInicioDeLaLista(posicion, primeraLlave = vista.estimates.firstOrNull()?.id)
+    return posicion
+}
+
 /** Cuántos hay, o hasta dónde se pudo buscar (hz:0ee8cafa:D4). */
 @Composable
 private fun ResumenDeLaLista(vista: VistaDePresupuestos, onReintentar: () -> Unit) {
@@ -672,8 +688,8 @@ private fun ResumenDeLaLista(vista: VistaDePresupuestos, onReintentar: () -> Uni
 @Composable
 private fun PedirLaSiguiente(paginas: ListaPorPaginas, onCargarMas: () -> Unit) {
     if (!paginas.hayMas || paginas.falloAlCargarMas) return
-    // `cargandoMas` también es llave: si la lista se volvió a leer a media carga, esa página se tiró y hay que pedirla otra vez.
-    LaunchedEffect(paginas.texto, paginas.pagina, paginas.cargandoMas) { if (!paginas.cargandoMas) onCargarMas() }
+    // `lectura` también es llave: si la lista se volvió a leer a media carga, esa página se tiró y hay que pedirla otra vez.
+    LaunchedEffect(paginas.texto, paginas.pagina, paginas.lectura) { onCargarMas() }
 }
 
 /** Debajo del último: «cargando», o que no se pudo y «Reintentar». */

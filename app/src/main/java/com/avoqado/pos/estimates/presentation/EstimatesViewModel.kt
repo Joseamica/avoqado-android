@@ -53,6 +53,10 @@ class EstimatesViewModel @Inject constructor(
     private val _isSaving = MutableStateFlow(false)
     val isSaving: StateFlow<Boolean> = _isSaving.asStateFlow()
 
+    /** Cuántos se han creado aquí: con cada uno, la lista vuelve arriba para enseñarlo. */
+    private val _creados = MutableStateFlow(0)
+    val creados: StateFlow<Int> = _creados.asStateFlow()
+
     /** hz:00e03653:D16: por qué no se creó. Vive aquí, no en la hoja: con la red lenta la cierran antes de que llegue la respuesta. */
     private val _falloAlCrear = MutableStateFlow<Throwable?>(null)
     val falloAlCrear: StateFlow<Throwable?> = _falloAlCrear.asStateFlow()
@@ -154,6 +158,7 @@ class EstimatesViewModel @Inject constructor(
                     .onSuccess {
                         borrador = BorradorDePresupuesto()
                         seMando = false
+                        _creados.value++
                         onSuccess()
                     }
                     .onFailure {

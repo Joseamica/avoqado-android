@@ -41,8 +41,7 @@ fun vistaDePresupuestos(lista: ListaPorPaginas, busqueda: ListaPorPaginas, tecle
                 if (enElAparato == 0) "$porque: no se pudo buscar."
                 else "$porque: sólo se buscó en ${if (enElAparato == 1) "el que ya está" else "los $enElAparato que ya están"} en este aparato."
             }
-            delServidor.hayMas -> "Más de ${hallados.size} encontrados"
-            hallados.isNotEmpty() -> cuantos(hallados.size, "encontrado")
+            hallados.isNotEmpty() -> cuantos(maxOf(delServidor.total ?: 0, hallados.size), "encontrado")
             else -> null
         },
         buscando = buscando,

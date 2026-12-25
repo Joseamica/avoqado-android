@@ -1,6 +1,7 @@
 package com.avoqado.pos.estimates.data.model
 
 import com.avoqado.pos.core.util.formatMoney
+import com.avoqado.pos.customers.domain.sinAcentos
 import kotlinx.serialization.Serializable
 import java.util.Locale
 
@@ -64,13 +65,14 @@ data class Estimate(
         get() = items?.size ?: 0
 
     /**
-     * «Buscar» en lo que ya está en el aparato: folio, cliente, correo, notas o importe, lo mismo que busca el SERVIDOR (hz:0ee8cafa:D4).
+     * «Buscar» en lo que ya está en el aparato: folio, cliente, correo, notas o importe, sin fijarse en mayúsculas ni acentos, como el
+     * SERVIDOR (hz:0ee8cafa:D4).
      * El importe se encuentra con o sin su coma: «1500», «1,500» o «$1,500.00» (hz:2218efb2:D5).
      */
     fun coincideConBusqueda(texto: String): Boolean {
-        val query = texto.trim().lowercase()
+        val query = sinAcentos(texto.trim())
         val importe = query.replace(",", "")
-        return listOf(number, customerName, customerEmail, notes).any { it?.lowercase()?.contains(query) == true } ||
+        return listOf(number, customerName, customerEmail, notes).any { sinAcentos(it.orEmpty()).contains(query) } ||
             (importe.isNotEmpty() && displayTotal.replace(",", "").contains(importe))
     }
 }

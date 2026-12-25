@@ -64,6 +64,10 @@ class PresupuestosListaCompletaTest {
 
     private val cliente = OkHttpClient.Builder().addInterceptor { chain ->
         val url = chain.request().url
+        if (chain.request().method == "POST") {
+            return@addInterceptor Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(201).message("-")
+                .body("""{"success":true,"data":{"id":"nuevo"}}""".toResponseBody("application/json".toMediaType())).build()
+        }
         val pagina = url.queryParameter("page")!!.toInt()
         val porPagina = url.queryParameter("pageSize")!!.toInt().coerceAtMost(50)
         val texto = url.queryParameter("search").orEmpty()
@@ -94,8 +98,7 @@ class PresupuestosListaCompletaTest {
         rule.waitForIdle() // sin esto, lo que contestó el SERVIDOR no llega a la pantalla
         condicion()
     }
-    private fun abrir(tableta: Boolean) {
-        val vm = EstimatesViewModel(repo, storage)
+    private fun abrir(tableta: Boolean, vm: EstimatesViewModel = EstimatesViewModel(repo, storage)) {
         rule.setContent { AvoqadoTheme { EstimatesScreen(isTablet = tableta, onDismiss = {}, viewModel = vm) } }
         espera("120 presupuestos")
     }
@@ -130,6 +133,33 @@ class PresupuestosListaCompletaTest {
         espera("1 encontrado")
         rule.onNodeWithContentDescription("Limpiar").performClick()
         espera("120 presupuestos")
+    }
+
+    private fun bajaAlRenglon(n: Int) = rule.onNode(hasScrollToIndexAction()).performScrollToIndex(n)
+
+    @Test fun `a media lista, buscar y limpiar empiezan desde arriba`() {
+        abrir(tableta = true)
+        bajaAlRenglon(30)
+        assertFalse(hay("Cliente 120"))
+        teclea("Cliente")
+        espera("120 encontrados")
+        espera("Cliente 120")
+        bajaAlRenglon(30)
+        rule.onNodeWithContentDescription("Limpiar").performClick()
+        espera("Cliente 120")
+    }
+
+    @Test fun `el recien creado se ve, y uno de otro aparato no mueve a quien va a media lista`() {
+        val vm = EstimatesViewModel(repo, storage)
+        abrir(tableta = true, vm)
+        bajaAlRenglon(30)
+        folios = (121 downTo 1).toList()
+        vm.refresh()
+        espera("121 presupuestos")
+        assertFalse(hay("Cliente 121"))
+        folios = (122 downTo 1).toList()
+        vm.createEstimate(items = listOf(EstimatesViewModel.EstimateItemInput("Silla", unitPrice = 900.0)))
+        espera("Cliente 122")
     }
 
     @Test fun `sin red busca en lo que tiene y lo dice, y al volver la red encuentra`() {
@@ -179,9 +209,11 @@ class PresupuestosListaCompletaTest {
 
     @Test fun `una pagina que llega despues de releer la lista no se pega`() = runBlocking {
         repo.fetchEstimates()
+        val antes = repo.lista.value.lectura
         alPedir = { pagina, _ -> if (pagina == 2) { alPedir = { _, _ -> }; folios = (170 downTo 1).toList(); runBlocking { repo.fetchEstimates() } } }
         repo.cargarMas("")
         assertEquals((170 downTo 121).map { "e$it" }, ids())
+        assertTrue("la pantalla sabe que tiene que pedir la página otra vez", repo.lista.value.lectura > antes)
         assertFalse(repo.lista.value.cargandoMas)
         repo.cargarMas("")
         assertEquals((170 downTo 71).map { "e$it" }, ids())
@@ -194,6 +226,22 @@ class PresupuestosListaCompletaTest {
         assertTrue(ids().isEmpty())
         repo.buscar("Cliente")
         assertTrue(repo.busqueda.value.estimates.isEmpty())
+    }
+
+    @Test fun `al preguntar otra vez lo mismo no dice que no esta hasta que le contestan`() = runBlocking {
+        fun vista() = vistaDePresupuestos(repo.lista.value, repo.busqueda.value, "nadie")
+        repo.buscar("nadie")
+        assertNull("ya se buscó en todos y no está", vista().resumen)
+        val suelta = CountDownLatch(1)
+        val pidiendo = CountDownLatch(1)
+        alPedir = { _, _ -> pidiendo.countDown(); suelta.await(5, TimeUnit.SECONDS) }
+        conRed = false
+        val otraVez = async(Dispatchers.IO) { repo.buscar("nadie") }
+        pidiendo.await(5, TimeUnit.SECONDS)
+        assertTrue(vista().buscando)
+        assertEquals("Buscando en todos…", vista().resumen)
+        suelta.countDown(); otraVez.await()
+        assertEquals("Sin conexión: no se pudo buscar.", vista().resumen)
     }
 
     @Test fun `la respuesta de lo que ya no se busca no se publica`() = runBlocking {
@@ -240,7 +288,7 @@ class PresupuestosListaCompletaTest {
         repo.fetchEstimates()
         assertEquals("120 presupuestos", resumen("  "))
         repo.buscar("Cliente")
-        assertEquals("Más de 50 encontrados", resumen(" Cliente "))
+        assertEquals("aunque sólo hayan llegado 50", "120 encontrados", resumen(" Cliente "))
         repo.cargarMas("Cliente"); repo.cargarMas("Cliente")
         assertEquals("120 encontrados", resumen("Cliente"))
         folios = (1200 downTo 1).toList()

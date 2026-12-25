@@ -23,6 +23,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -50,6 +51,8 @@ data class ListaPorPaginas(
     val falloAlCargarMas: Boolean = false,
     /** Sólo en «Buscar»: por qué no se pudo preguntar. El de la lista completa es `falloDeCarga`. */
     val fallo: FalloDeLectura? = null,
+    /** Cuál lectura desde el principio es: dos seguidas pueden traer lo mismo, y la página de una no va detrás de la otra. */
+    val lectura: Int = 0,
 ) {
     /** La página [numero], detrás de lo que ya había. Uno nuevo recorre las páginas y repite el último: se queda una vez. */
     fun con(numero: Int, r: EstimatesListResponse) = ListaPorPaginas(
@@ -58,6 +61,7 @@ data class ListaPorPaginas(
         total = r.pagination?.total,
         pagina = numero,
         hayMas = r.resolved.isNotEmpty() && numero < (r.pagination?.totalPages ?: 1),
+        lectura = lectura,
     )
 }
 
@@ -76,6 +80,8 @@ class EstimatesRepository @Inject constructor(
 
     private val _busqueda = MutableStateFlow(ListaPorPaginas())
     val busqueda: StateFlow<ListaPorPaginas> = _busqueda.asStateFlow()
+
+    private val lecturas = AtomicInteger()
 
     /** Nace en `true`: hasta la primera respuesta no se sabe si hay presupuestos. */
     private val _isLoading = MutableStateFlow(true)
@@ -150,7 +156,7 @@ class EstimatesRepository @Inject constructor(
         _isLoading.value = true
 
         try {
-            val leida = ListaPorPaginas().con(1, leer("", 1))
+            val leida = ListaPorPaginas(lectura = lecturas.incrementAndGet()).con(1, leer("", 1))
             siSigue(sello) {
                 _lista.value = leida
                 _falloDeCarga.value = null
@@ -169,13 +175,14 @@ class EstimatesRepository @Inject constructor(
     suspend fun buscar(texto: String) {
         val sello = vaciarSiCambioLaSesion()
         siSigue(sello) {
-            _busqueda.update { if (it.texto == texto) it.copy(fallo = null) else ListaPorPaginas(texto) }
+            // Lo que ya se había hallado se queda a la vista, pero vuelve a «Buscando…»: todavía no se sabe si está.
+            _busqueda.update { ListaPorPaginas(texto, if (it.texto == texto) it.estimates else emptyList()) }
         }
         if (texto.isEmpty()) return
         fun publicar(cambio: (ListaPorPaginas) -> ListaPorPaginas) =
             siSigue(sello) { _busqueda.update { if (it.texto == texto) cambio(it) else it } }
         try {
-            val leida = ListaPorPaginas(texto).con(1, leer(texto, 1))
+            val leida = ListaPorPaginas(texto, lectura = lecturas.incrementAndGet()).con(1, leer(texto, 1))
             publicar { leida }
         } catch (e: CancellationException) {
             throw e
