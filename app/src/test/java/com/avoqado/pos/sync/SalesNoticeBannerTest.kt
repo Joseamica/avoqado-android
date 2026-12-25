@@ -1,7 +1,10 @@
 package com.avoqado.pos.sync
 
 import com.avoqado.pos.sync.data.*
+import com.avoqado.pos.sync.presentation.openSalesNoticeBanner
+import com.avoqado.pos.sync.presentation.salesNoticeBannerActionLabel
 import com.avoqado.pos.sync.presentation.salesNoticeBannerCount
+import com.avoqado.pos.sync.presentation.salesNoticeOutsideSales
 import com.avoqado.pos.sync.presentation.salesNoticeBannerApplied
 import com.avoqado.pos.sync.presentation.textoDeLaBandaDeRevision
 import kotlinx.coroutines.runBlocking
@@ -54,5 +57,33 @@ class SalesNoticeBannerTest {
         val summary=SalesNoticeSummary(3,2,mapOf("FAILED" to 2,"Q15" to 1),mapOf("FAILED" to 1),untouchedQ15=1,untouchedRejected=2)
         assertEquals(8,salesNoticeBannerCount(summary,3,99))
         assertEquals(9,salesNoticeBannerCount(null,3,9))
+    }
+    /** hz:0555ee15:D35: «Ver ventas» abría «Pendientes · 0» con un avance de cocina, un descuento, una fusión o una cita por revisar. */
+    @Test fun D35_lo_que_ventas_no_ensena_abre_la_hoja_que_si_lo_ensena()=runBlocking {
+        SalesNoticeSqlTest.Fixture().use { f ->
+            suspend fun destino(reservas:Int?=0,pagarDespues:Int=0):String {
+                val fuera=salesNoticeOutsideSales(f.dao.summary("venue-A",emptySet()),reservas,pagarDespues)
+                var abre=""
+                openSalesNoticeBanner(true,true,fuera,onPendingSales={ abre="ventas" },onQuarantine={ abre="hoja" })
+                return abre+" · "+salesNoticeBannerActionLabel(true,fuera)
+            }
+            // Sólo una venta: se queda en «Ventas», que sí la enseña.
+            f.payment("venta");assertEquals("ventas · Ver ventas",destino())
+            // Lo que no es venta, aunque haya además una venta: la hoja enseña las dos.
+            assertEquals("hoja · Revisar",destino(reservas=1));assertEquals("hoja · Revisar",destino(pagarDespues=1))
+            for(type in listOf("KDS_ITEM_PROGRESS","APPLY_DISCOUNT","MERGE_ORDERS")) {
+                f.intent(type,changes=mapOf("type" to type,"status" to "REJECTED"))
+                assertEquals(type,"hoja · Revisar",destino())
+                assertTrue("«Ventas» no lo enseña",f.dao.page("venue-A","",null,emptySet()).rows.none { it.id==type })
+                f.sql("DELETE FROM pos_sync_intents WHERE id='$type'")
+            }
+            // El efectivo de una mesa rechazado sí sale en «Ventas».
+            f.intent("efectivo",changes=mapOf("type" to "PAY_CASH","status" to "REJECTED"))
+            assertEquals("ventas · Ver ventas",destino())
+        }
+    }
+    @Test fun D35_sin_resumen_leido_solo_cuenta_lo_que_se_sabe() {
+        assertEquals(0,salesNoticeOutsideSales(null,null,0))
+        assertEquals(3,salesNoticeOutsideSales(null,2,1))
     }
 }

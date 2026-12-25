@@ -39,7 +39,7 @@ class PagarDespuesAvisoRoomTest {
             val roles = RoleManager(storage)
             assertTrue(roles.canResolveQuarantine)
             var sales = 0; var quarantine = 0
-            openSalesNoticeBanner(roles.canAccessTransactions && roles.canResolveQuarantine, true, payLaterCount = 1,
+            openSalesNoticeBanner(roles.canAccessTransactions && roles.canResolveQuarantine, true, outsideSales = 1,
                 onPendingSales = { sales++ }, onQuarantine = { quarantine++ })
             assertEquals(1, quarantine)
             assertEquals(0, sales)
@@ -48,7 +48,7 @@ class PagarDespuesAvisoRoomTest {
 
     @Test fun no_pay_later_keeps_the_previous_sales_route() {
         var sales = 0; var quarantine = 0
-        openSalesNoticeBanner(true, true, payLaterCount = 0,
+        openSalesNoticeBanner(true, true, outsideSales = 0,
             onPendingSales = { sales++ }, onQuarantine = { quarantine++ })
         assertEquals(1, sales)
         assertEquals(0, quarantine)

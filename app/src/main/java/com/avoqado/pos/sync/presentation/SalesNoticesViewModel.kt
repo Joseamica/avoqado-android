@@ -365,14 +365,22 @@ fun salesNoticeBannerCount(summary:SalesNoticeSummary?, reservations:Int?, fallb
 fun salesNoticeBannerApplied(summary:SalesNoticeSummary?, reservations:Int?):Int =
     if(summary==null || reservations==null) 0 else summary.appliedUnacknowledged.coerceAtLeast(0)
 
+/**
+ * hz:0555ee15:D35: lo que la franja cuenta y «Ventas › Pendientes» no enseña: rechazos que no son un cobro (cocina, descuentos, unir
+ * cuentas…), citas, «Pagar después» y paquetes. Con algo de esto se abre «Operaciones por revisar», que lo enseña todo; «Ver ventas»
+ * dejaba a la persona en «Pendientes · 0». Un resumen o unas citas sin leer (null) no suman.
+ */
+fun salesNoticeOutsideSales(summary:SalesNoticeSummary?, reservations:Int?, payLaterCount:Int):Int =
+    payLaterCount+(reservations?:0)+(summary?.let { it.untouchedQ15+it.untouchedRejected }?:0)
+
 /** The banner's existing route, shared by the tablet and phone layouts. */
-fun openSalesNoticeBanner(opensPendingSales:Boolean, transactionsRegistered:Boolean, payLaterCount:Int=0,
+fun openSalesNoticeBanner(opensPendingSales:Boolean, transactionsRegistered:Boolean, outsideSales:Int=0,
     onPendingSales:()->Unit, onQuarantine:()->Unit) {
-    if(payLaterCount==0 && opensPendingSales && transactionsRegistered) onPendingSales() else onQuarantine()
+    if(outsideSales==0 && opensPendingSales && transactionsRegistered) onPendingSales() else onQuarantine()
 }
 
-fun salesNoticeBannerActionLabel(opensPendingSales:Boolean, payLaterCount:Int=0):String =
-    if(payLaterCount==0 && opensPendingSales) "Ver ventas" else "Revisar"
+fun salesNoticeBannerActionLabel(opensPendingSales:Boolean, outsideSales:Int=0):String =
+    if(outsideSales==0 && opensPendingSales) "Ver ventas" else "Revisar"
 
 /** Text actually rendered by the list; keeps its error/empty decisions testable without a device. */
 data class SalesNoticePresentation(val message:String?,val countLabel:String,val emptyLabel:String?,val pendingLabel:String)
