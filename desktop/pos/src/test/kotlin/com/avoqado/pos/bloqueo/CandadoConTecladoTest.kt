@@ -108,14 +108,14 @@ class CandadoConTecladoTest {
         }
     }
 
-    // hz:f240839f:D2: `requestFocus()` sobre la ventana de la caja enfoca su MARCO, que no oye teclas: tras el PIN, F3 y lo que se tecleaba
-    // no hacían nada hasta dar un clic. Las pruebas corren sin pantalla (no hay ventana de verdad), así que se fija en el código; el
+    // hz:f240839f:D2: `requestFocus()` sobre una ventana enfoca su MARCO, que no oye teclas: tras el PIN, la caja no respondía hasta dar un clic,
+    // y al volver de otro programa el PIN tampoco. Las pruebas corren sin pantalla (no hay ventana de verdad), así que se fija en el código; el
     // comportamiento se midió en WINDOWS.
-    @Test fun `al quitar el candado el foco vuelve a lo que lo tenía y no al marco de la caja`() {
-        val alQuitarse = File("src/main/kotlin/com/avoqado/pos/bloqueo/VentanaDelCandado.kt").readLines()
-            .dropWhile { "onDispose {" !in it }.filterNot { it.trim().startsWith("//") }.joinToString("\n")
-        assertTrue("if (candado.isFocused) caja.toFront()" in alQuitarse, "la caja pasa al frente, pero no encima de otro programa")
-        assertFalse("caja.requestFocus()" in alQuitarse, "enfocar el marco deja la caja sin teclado hasta un clic")
+    @Test fun `el candado y la caja pasan al frente sin enfocar su marco`() {
+        val codigo = File("src/main/kotlin/com/avoqado/pos/bloqueo/VentanaDelCandado.kt").readLines()
+            .filterNot { it.trim().startsWith("//") }.joinToString("\n")
+        assertTrue("if (candado.isFocused) caja.toFront()" in codigo, "la caja pasa al frente, pero no encima de otro programa")
+        assertFalse(".requestFocus()" in codigo, "enfocar el marco deja la ventana sin teclado hasta un clic")
     }
 
     // hz:f240839f:D2: con el teclado de vuelta en la caja, el «soltar» del Enter del PIN ya le llega (la cajera lo suelta después de que se

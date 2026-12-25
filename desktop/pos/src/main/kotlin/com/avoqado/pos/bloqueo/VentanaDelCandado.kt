@@ -87,12 +87,11 @@ fun VentanaDelCandado(contenido: @Composable () -> Unit) {
                 override fun componentResized(e: ComponentEvent?) = seguir()
             }
             val alMinimizar = WindowStateListener { visible = caja.extendedState and Frame.ICONIFIED == 0 }
-            // Al volver a la app (clic en la caja o en la barra de tareas), el foco va al candado.
+            // Al volver a la app (clic en la caja o en la barra de tareas), el foco va al candado. Aquí y en todo el archivo, `toFront()` sin
+            // `requestFocus()`: éste enfoca el MARCO de la ventana, que no oye teclas, y ni el PIN ni la caja escribían hasta dar un clic. Al pasar
+            // al frente, la ventana le devuelve el foco a lo que lo tenía, con lo escrito y su cursor (hz:f240839f:D2, medido en WINDOWS).
             val alEnfocar = object : WindowAdapter() {
-                override fun windowGainedFocus(e: WindowEvent?) {
-                    candado.toFront()
-                    candado.requestFocus()
-                }
+                override fun windowGainedFocus(e: WindowEvent?) = candado.toFront()
             }
             caja.addComponentListener(alMover)
             caja.addWindowStateListener(alMinimizar)
@@ -100,15 +99,12 @@ fun VentanaDelCandado(contenido: @Composable () -> Unit) {
             VentanaDelCandadoAbierta.actual = candado
             seguir()
             candado.toFront()
-            candado.requestFocus()
             onDispose {
                 if (VentanaDelCandadoAbierta.actual === candado) VentanaDelCandadoAbierta.actual = null
                 caja.removeComponentListener(alMover)
                 caja.removeWindowStateListener(alMinimizar)
                 caja.removeWindowFocusListener(alEnfocar)
-                // Sin `caja.requestFocus()`: enfoca el MARCO, que no oye teclas, y la caja quedaba sorda hasta dar un clic. Al pasar al
-                // frente, la caja le devuelve el foco a lo que lo tenía, con lo escrito y su cursor (hz:f240839f:D2, medido en WINDOWS).
-                // Y sólo si el teclado era del candado: si la persona ya está en otro programa, la caja no se le pone encima.
+                // Sólo si el teclado era del candado: si la persona ya está en otro programa, la caja no se le pone encima.
                 if (candado.isFocused) caja.toFront()
             }
         }
