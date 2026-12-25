@@ -537,9 +537,8 @@ fun CheckoutScreen(
         if (!showPaymentFlow) anticiposViewModel.preguntar(selectedCustomer?.id)
     }
     val anticiposDelCliente: @Composable () -> Unit = {
-        // La cuenta de una mesa que se está cobrando, o la que quedó a medias: su propia cuenta no es noticia.
-        val ordenes = tableSessionActive?.takeIf { isTablePaying }?.idsDeLaOrden.orEmpty() + setOfNotNull(cartViewModel.cuentaLigada())
-        AnticiposDelClienteRows(anticiposViewModel, cartState, ordenes, onOpenReservation)
+        // La cuenta de la mesa que se está cobrando no es noticia. La de una venta a medias no hace falta: nunca es la de una cita con anticipo.
+        AnticiposDelClienteRows(anticiposViewModel, cartState, tableSessionActive?.takeIf { isTablePaying }?.idsDeLaOrden.orEmpty(), onOpenReservation)
     }
     var showSplitPayment by rememberSaveable { mutableStateOf(false) }
     // "Dividir la cuenta" from the table panel: auto-open the split sheet once

@@ -38,7 +38,7 @@ class AbrirSuCitaEnLaEscenaTest {
             "/mobile/venues/venue-a/customers" to
                 """{"data":[{"id":"c1","firstName":"Ana","lastName":"López","phone":"5512345678"}],"meta":{"totalCount":1}}""",
             "/customers/c1/unused-deposits" to
-                """{"deposits":[{"reservationId":"r1","guestName":"Ana López","startsAt":"2026-04-29T16:00:00.000Z","serviceName":"Corte","amount":"300"}]}""",
+                """{"deposits":[{"reservationId":"r1","guestName":"Ana López","startsAt":"2026-04-29T16:00:00.000Z","amount":"300"}]}""",
             "/dashboard/venues/venue-a/reservations/r1" to
                 """{"id":"r1","venueId":"venue-a","confirmationCode":"RES-ANA","cancelSecret":"s","status":"CONFIRMED","channel":"DASHBOARD",
                 "startsAt":"2026-04-29T16:00:00.000Z","endsAt":"2026-04-29T17:00:00.000Z","duration":60,"guestName":"Ana López",
@@ -138,9 +138,10 @@ class AbrirSuCitaEnLaEscenaTest {
         toca("Abrir su cita")
         esperar("Anticipo sin usar: \$300.00 · ¿Qué pasó en la caja?")
         respuestas["/customers/c1/unused-deposits"] = """{"deposits":[],"accounts":[{"reservationId":"r1","orderId":"o1",
-            "guestName":"Ana López","startsAt":"2026-04-29T16:00:00.000Z","serviceName":"Corte","productIds":["corte"],"amount":"300","remaining":"500"}]}"""
+            "orderNumber":"RES-77","isTableOrder":false,"guestName":"Ana López","startsAt":"2026-04-29T16:00:00.000Z","productIds":["corte"],"remaining":"500"}]}"""
         toca(hasContentDescription("Cerrar"))
-        val suCuenta = "La cuenta de la cita de Ana López ya está abierta, con su anticipo descontado: faltan \$500.00. Cóbrala en Más › Cuentas."
+        val suCuenta = "La cuenta de la cita de Ana López de hoy a las 10:00 a. m. ya está abierta, con su anticipo descontado: faltan \$500.00. " +
+            "Cóbrala en Más › Cuentas (RES-77). Si su servicio está en esta venta, quítalo."
         esperar(suCuenta)
         assertTrue(!hay("Abrir su cita"))
         assertTrue(hay("Cobrar \$5.00"))

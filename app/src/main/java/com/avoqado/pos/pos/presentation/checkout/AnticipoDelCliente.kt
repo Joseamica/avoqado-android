@@ -32,16 +32,19 @@ data class AnticipoSinUsar(
     val reservationId: String,
     val guestName: String? = null,
     val startsAt: String,
-    val serviceName: String? = null,
     val amount: String,
+    val isTableOrder: Boolean? = null,
 )
 
-/** La cuenta de una cita de HOY, con su anticipo ya descontado. [remaining] es lo que le falta: «0» si ya se cobró. */
+/** La cuenta de una cita de HOY, con su anticipo ya descontado. [remaining] es lo que le falta: «0» si ya se cobró. [orderNumber]: su folio. */
 @Serializable
 data class CuentaConAnticipo(
     val reservationId: String,
     val orderId: String,
+    val orderNumber: String? = null,
+    val isTableOrder: Boolean? = null,
     val guestName: String? = null,
+    val startsAt: String,
     val productIds: List<String> = emptyList(),
     val remaining: String,
 ) {
@@ -51,15 +54,13 @@ data class CuentaConAnticipo(
 /** Lo que contestó el SERVIDOR de las citas de hoy de un cliente. La caja sólo lo pinta: no deduce nada. */
 data class AnticiposDeHoy(val sinUsar: List<AnticipoSinUsar> = emptyList(), val cuentas: List<CuentaConAnticipo> = emptyList()) {
     /**
-     * Lo que toca decir en una venta: nada de la cita ([reservationId]) o la cuenta ([ordenes]) que esa venta ya es, y una cuenta ya
-     * cobrada sólo si la venta trae uno de sus [productos].
+     * Lo que toca decir en una venta. Si ya es de una cita ([reservationId]), nada: lo que trae se debe, aunque el cliente ya haya pagado otra
+     * (su segundo lugar en la misma clase). Tampoco de la cuenta de la mesa que está cobrando ([ordenes]), y una cuenta ya cobrada sólo si la
+     * venta trae uno de sus [productos].
      */
-    fun paraLaVenta(reservationId: String?, ordenes: Set<String>, productos: Set<String>) = AnticiposDeHoy(
-        sinUsar.filterNot { it.reservationId == reservationId },
-        cuentas.filter { cuenta ->
-            cuenta.reservationId != reservationId && cuenta.orderId !in ordenes && (cuenta.faltan > 0 || cuenta.productIds.any(productos::contains))
-        },
-    )
+    fun paraLaVenta(reservationId: String?, ordenes: Set<String>, productos: Set<String>) =
+        if (reservationId != null) AnticiposDeHoy()
+        else copy(cuentas = cuentas.filter { it.orderId !in ordenes && (it.faltan > 0 || it.productIds.any(productos::contains)) })
 }
 
 /**
@@ -82,7 +83,11 @@ class AnticipoDelClienteViewModel @Inject constructor(
     val puedeAbrir: Boolean get() = permisos.get().canRead
 
     fun texto(anticipo: AnticipoSinUsar): String =
-        textoDelAnticipo(anticipo, fechas.toZonedDateTime(anticipo.startsAt)?.hora12().orEmpty(), puedeAbrir)
+        textoDelAnticipo(anticipo, hora(anticipo.startsAt), puedeAbrir)
+
+    fun texto(cuenta: CuentaConAnticipo): String = textoDeLaCuenta(cuenta, hora(cuenta.startsAt))
+
+    private fun hora(startsAt: String) = fechas.toZonedDateTime(startsAt)?.hora12().orEmpty()
 
     /**
      * Con otro cliente (o sin él) lo del anterior se va al instante. Con el mismo, lo que ya se sabía se queda mientras no haya una
@@ -105,24 +110,30 @@ class AnticipoDelClienteViewModel @Inject constructor(
 internal fun montoDelAnticipo(amount: String?): String? =
     amount?.takeIf { it.toBigDecimalOrNull() != null }?.let { formatMoneyFromCents(it.moneyToCents()) }
 
+private fun deHoy(hora: String) = "de hoy ${if (hora.startsWith("1:")) "a la" else "a las"} $hora"
+
+/** «Cuentas» también enseña las de una mesa, pero no las cobra. Con [folio], para encontrarla ahí: la lista no dice de quién es. */
+private fun dondeSeCobra(isTableOrder: Boolean?, folio: String? = null) =
+    if (isTableOrder == true) "Mesas" else "Más › Cuentas" + folio?.ifBlank { null }?.let { " ($it)" }.orEmpty()
+
 internal fun textoDelAnticipo(a: AnticipoSinUsar, hora: String, puedeAbrir: Boolean): String {
     val quien = a.guestName?.ifBlank { null } ?: "Este cliente"
     val monto = montoDelAnticipo(a.amount)
-    val aLas = if (hora.startsWith("1:")) "a la" else "a las"
     val quehacer =
         if (puedeAbrir) "Cóbrale desde su cita y quita su servicio de esta venta."
-        else "No le cobres aquí ese servicio: quítalo de esta venta, pide que marquen su llegada y cóbrale en Más › Cuentas, ya con el anticipo descontado."
-    return "$quien trae $monto de anticipo de su cita de hoy $aLas $hora $quehacer"
+        else "No le cobres aquí ese servicio: quítalo de esta venta, pide que marquen su llegada y cóbrale en ${dondeSeCobra(a.isTableOrder)}, " +
+            "ya con el anticipo descontado."
+    return "$quien trae $monto de anticipo de su cita ${deHoy(hora)} $quehacer"
 }
 
-internal fun textoDeLaCuenta(c: CuentaConAnticipo): String {
-    val quien = c.guestName?.ifBlank { null } ?: "este cliente"
-    if (c.faltan <= 0) return "La cita de $quien de hoy ya se cobró. Si es el mismo servicio, quítalo de esta venta."
-    return "La cuenta de la cita de $quien ya está abierta, con su anticipo descontado: faltan ${formatMoneyFromCents(c.faltan)}. " +
-        "Cóbrala en Más › Cuentas. Si su servicio está en esta venta, quítalo."
+internal fun textoDeLaCuenta(c: CuentaConAnticipo, hora: String): String {
+    val cita = "cita de ${c.guestName?.ifBlank { null } ?: "este cliente"} ${deHoy(hora)}"
+    if (c.faltan <= 0) return "La $cita ya se cobró. Si es la que estás cobrando, quítala de esta venta."
+    return "La cuenta de la $cita ya está abierta, con su anticipo descontado: faltan ${formatMoneyFromCents(c.faltan)}. " +
+        "Cóbrala en ${dondeSeCobra(c.isTableOrder, c.orderNumber)}. Si su servicio está en esta venta, quítalo."
 }
 
-/** Un renglón por cita. «Abrir su cita» sólo en el anticipo sin usar y si puede ver reservaciones. [ordenes]: las que esta venta ya cobra. */
+/** Un renglón por cita. «Abrir su cita» sólo en el anticipo sin usar y si puede ver reservaciones. [ordenes]: la mesa que se está cobrando. */
 @Composable
 internal fun AnticiposDelClienteRows(
     viewModel: AnticipoDelClienteViewModel,
@@ -136,5 +147,5 @@ internal fun AnticiposDelClienteRows(
     avisos.sinUsar.forEach { anticipo ->
         AvisoDelClienteRow(viewModel.texto(anticipo), "Abrir su cita".takeIf { viewModel.puedeAbrir }) { onOpenReservation(anticipo.reservationId) }
     }
-    avisos.cuentas.forEach { AvisoDelClienteRow(textoDeLaCuenta(it), null) {} }
+    avisos.cuentas.forEach { AvisoDelClienteRow(viewModel.texto(it), null) {} }
 }

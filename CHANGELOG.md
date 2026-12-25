@@ -398,8 +398,9 @@
 - **Cobrar avisa si el cliente ya dejó un anticipo de su cita de hoy (ANDROID y WINDOWS, hz:0e9fdf20:D1).** Al elegirlo sale «Ana trae $300.00 de
   anticipo de su cita de hoy a las 4:00 p. m. Cóbrale desde su cita y quita su servicio de esta venta.», con «Abrir su cita». Quien no puede ver
   reservaciones lee «No le cobres aquí ese servicio: quítalo de esta venta, pide que marquen su llegada y cóbrale en Más › Cuentas, ya con el anticipo
-  descontado.». Si la cuenta de su cita ya está abierta dice cuánto falta y que se cobra en Más › Cuentas; si ya se cobró, sólo avisa cuando la venta
-  trae uno de sus servicios. El aviso queda fijo sobre «Guardar carrito» y «Cobrar», también con el carrito vacío. Sólo avisa: nunca frena la venta, y
+  descontado.», o «en Mesas» si la cita tiene mesa. Si la cuenta de su cita ya está abierta dice la hora de la cita, cuánto falta y dónde se cobra: Más ›
+  Cuentas, con su folio, o Mesas. Si ya se cobró, sólo avisa cuando la venta trae uno de sus servicios. Una venta que ya es de una cita, como inscribir a
+  una clase, no avisa de ninguna otra. El aviso queda fijo sobre «Guardar carrito» y «Cobrar», también con el carrito vacío. Sólo avisa: nunca frena la venta, y
   sin internet no aparece. Necesita el SERVIDOR nuevo; con uno viejo se ve como antes. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **La ficha de una cita pregunta «¿Qué pasó en la caja?» si quedó un anticipo sin usar (ANDROID y WINDOWS, hz:0e9fdf20:D1).** Se contesta con un
   toque: «Todavía no le cobramos» marca su llegada y abre su cuenta con el anticipo descontado; «Le cobramos sólo lo que faltaba» marca su llegada y

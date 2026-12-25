@@ -67,10 +67,10 @@ class AnticipoDelClienteTest {
     )
 
     private fun anticipo(cita: String = "cita-1", nombre: String? = "Ana", monto: String = "300", a: String = "2026-12-28T22:00:00.000Z") =
-        AnticipoSinUsar(reservationId = cita, guestName = nombre, startsAt = a, serviceName = "Corte", amount = monto)
+        AnticipoSinUsar(reservationId = cita, guestName = nombre, startsAt = a, amount = monto)
 
     private fun cuenta(cita: String = "cita-1", orden: String = "orden-1", nombre: String? = "Ana", faltan: String = "500", productos: List<String> = listOf("corte")) =
-        CuentaConAnticipo(reservationId = cita, orderId = orden, guestName = nombre, productIds = productos, remaining = faltan)
+        CuentaConAnticipo(reservationId = cita, orderId = orden, orderNumber = "RES-77", guestName = nombre, startsAt = "2026-12-28T16:00:00.000Z", productIds = productos, remaining = faltan)
 
     private fun deHoy(vararg sinUsar: AnticipoSinUsar) = Result.success(AnticiposDeHoy(sinUsar.toList()))
     private val AnticipoDelClienteViewModel.citas get() = deHoy.value.sinUsar.map { it.reservationId }
@@ -89,26 +89,48 @@ class AnticipoDelClienteTest {
         textoDelAnticipo(anticipo(), "5:00 p. m.", puedeAbrir = false),
     )
 
-    @Test fun `P1 la cuenta con saldo dice cuanto falta y donde se cobra`() {
-        fun texto(faltan: String, nombre: String? = "Ana") = textoDeLaCuenta(cuenta(faltan = faltan, nombre = nombre))
+    /** Ronda 3, hallazgo 1: «Cuentas» enseña la de una mesa, pero ahí no se cobra. */
+    @Test fun `P1 sin permiso y con mesa manda a cobrarlo en Mesas`() = assertEquals(
+        "Ana trae $300.00 de anticipo de su cita de hoy a las 5:00 p. m. No le cobres aquí ese servicio: quítalo de esta venta, " +
+            "pide que marquen su llegada y cóbrale en Mesas, ya con el anticipo descontado.",
+        textoDelAnticipo(anticipo().copy(isTableOrder = true), "5:00 p. m.", puedeAbrir = false),
+    )
+
+    @Test fun `con permiso el texto es el mismo aunque la cita tenga mesa`() = assertEquals(
+        textoDelAnticipo(anticipo(), "4:00 p. m.", puedeAbrir = true),
+        textoDelAnticipo(anticipo().copy(isTableOrder = true), "4:00 p. m.", puedeAbrir = true),
+    )
+
+    @Test fun `P1 la cuenta con saldo dice de que cita es, cuanto falta y donde se cobra`() {
+        fun texto(faltan: String, nombre: String? = "Ana") = textoDeLaCuenta(cuenta(faltan = faltan, nombre = nombre), "10:00 a. m.")
         assertEquals(
-            "La cuenta de la cita de Ana ya está abierta, con su anticipo descontado: faltan $500.00. Cóbrala en Más › Cuentas. " +
-                "Si su servicio está en esta venta, quítalo.",
+            "La cuenta de la cita de Ana de hoy a las 10:00 a. m. ya está abierta, con su anticipo descontado: faltan $500.00. " +
+                "Cóbrala en Más › Cuentas (RES-77). Si su servicio está en esta venta, quítalo.",
             texto("500"),
+        )
+        for (sinFolio in listOf(null, "", " ")) assertEquals(
+            "La cuenta de la cita de Ana de hoy a las 10:00 a. m. ya está abierta, con su anticipo descontado: faltan $500.00. " +
+                "Cóbrala en Más › Cuentas. Si su servicio está en esta venta, quítalo.",
+            textoDeLaCuenta(cuenta().copy(orderNumber = sinFolio), "10:00 a. m."),
+        )
+        assertEquals(
+            "La cuenta de la cita de Ana de hoy a la 1:00 p. m. ya está abierta, con su anticipo descontado: faltan $500.00. " +
+                "Cóbrala en Mesas. Si su servicio está en esta venta, quítalo.",
+            textoDeLaCuenta(cuenta().copy(isTableOrder = true), "1:00 p. m."),
         )
         assertTrue(texto("1250.5"), "faltan $1,250.50. " in texto("1250.5"))
         assertTrue(texto("0.35"), "faltan $0.35. " in texto("0.35"))
-        for (sinNombre in listOf(null, "", " ")) assertTrue(texto("500", sinNombre).startsWith("La cuenta de la cita de este cliente ya está abierta, "))
+        for (sinNombre in listOf(null, "", " ")) assertTrue(texto("500", sinNombre).startsWith("La cuenta de la cita de este cliente de hoy a las 10:00 a. m. ya está abierta, "))
     }
 
     @Test fun `P1 la cuenta ya cobrada lo dice`() {
         for (cobrada in listOf("0", "0.00")) assertEquals(
-            "La cita de Ana de hoy ya se cobró. Si es el mismo servicio, quítalo de esta venta.",
-            textoDeLaCuenta(cuenta(faltan = cobrada)),
+            "La cita de Ana de hoy a las 10:00 a. m. ya se cobró. Si es la que estás cobrando, quítala de esta venta.",
+            textoDeLaCuenta(cuenta(faltan = cobrada), "10:00 a. m."),
         )
         assertEquals(
-            "La cita de este cliente de hoy ya se cobró. Si es el mismo servicio, quítalo de esta venta.",
-            textoDeLaCuenta(cuenta(faltan = "0", nombre = null)),
+            "La cita de este cliente de hoy a la 1:00 p. m. ya se cobró. Si es la que estás cobrando, quítala de esta venta.",
+            textoDeLaCuenta(cuenta(faltan = "0", nombre = null).copy(isTableOrder = true), "1:00 p. m."),
         )
     }
 
@@ -136,7 +158,8 @@ class AnticipoDelClienteTest {
         TimeZone.setDefault(TimeZone.getTimeZone("Asia/Tokyo"))
         val hora = { zona: String ->
             every { almacen.venueTimezone } returns zona
-            vm().texto(anticipo()).substringAfter("a las ").substringBefore(" Cóbrale")
+            val deLaCuenta = vm().texto(cuenta().copy(startsAt = anticipo().startsAt)).substringAfter("a las ").substringBefore(" ya está")
+            vm().texto(anticipo()).substringAfter("a las ").substringBefore(" Cóbrale").also { assertEquals(it, deLaCuenta) }
         }
         assertEquals("4:00 p. m.", hora("America/Mexico_City"))
         assertEquals("2:00 p. m.", hora("America/Tijuana"))
@@ -189,18 +212,21 @@ class AnticipoDelClienteTest {
 
     // MARK: - Qué toca decir en esta venta
 
-    @Test fun `la venta que ya es de esa cita no lleva su aviso y la de otra cita si`() {
+    /** Ronda 3, hallazgo 2: quien inscribe a una clase leía «quítalo de esta venta» por OTRA clase, y quitaba la que sí debía cobrar. */
+    @Test fun `P1 la venta que ya es de una cita no avisa de ninguna, ni de la suya ni de otra`() {
         val todo = AnticiposDeHoy(listOf(anticipo("cita-1"), anticipo("cita-2")), listOf(cuenta("cita-3"), cuenta("cita-4", faltan = "0")))
-        fun citas(reservationId: String?) = todo.paraLaVenta(reservationId, emptySet(), setOf("corte"))
-            .run { sinUsar.map { it.reservationId } + cuentas.map { it.reservationId } }
-        assertEquals(listOf("cita-1", "cita-2", "cita-3", "cita-4"), citas(null))
-        assertEquals(listOf("cita-1", "cita-2", "cita-3", "cita-4"), citas("cita-9"))
-        assertEquals(listOf("cita-2", "cita-3", "cita-4"), citas("cita-1"))
-        assertEquals(listOf("cita-1", "cita-2", "cita-4"), citas("cita-3"))
-        assertEquals(listOf("cita-1", "cita-2", "cita-3"), citas("cita-4"))
+        for (suya in listOf("cita-1", "cita-3", "cita-4", "cita-9")) assertEquals(suya, AnticiposDeHoy(), todo.paraLaVenta(suya, emptySet(), setOf("corte")))
+        assertEquals(todo, todo.paraLaVenta(null, emptySet(), setOf("corte")))
     }
 
-    /** Cobrar una mesa, o el saldo que quedó a medias, trae esa cuenta a esta venta sin su cita. */
+    /** El cliente ya pagó y llegó a su clase; el segundo lugar, en la misma clase y con el mismo producto, se debe completo. */
+    @Test fun `P1 el segundo lugar en la misma clase se cobra sin aviso`() {
+        val pagada = AnticiposDeHoy(cuentas = listOf(cuenta("lugar-1", faltan = "0", productos = listOf("clase"))))
+        assertEquals(AnticiposDeHoy(), pagada.paraLaVenta("lugar-2", emptySet(), setOf("clase")))
+        assertEquals("sin su cita, la venta suelta de esa clase sí pregunta", pagada, pagada.paraLaVenta(null, emptySet(), setOf("clase")))
+    }
+
+    /** Cobrar una mesa trae esa cuenta a esta venta sin su cita. */
     @Test fun `la venta que ya es de esa cuenta no lleva su aviso`() {
         val todo = AnticiposDeHoy(cuentas = listOf(cuenta("cita-1", "orden-1"), cuenta("cita-2", "orden-2")))
         assertEquals(listOf("orden-2"), todo.paraLaVenta(null, setOf("local-1", "orden-1"), emptySet()).cuentas.map { it.orderId })
@@ -240,13 +266,13 @@ class AnticipoDelClienteTest {
 
     @Test fun `la peticion va de fondo a la sucursal de la sesion y trae los datos`() = runTest {
         server.enqueue(MockResponse().setBody(
-            """{"deposits":[{"reservationId":"cita-1","guestName":null,"startsAt":"2026-12-28T22:00:00.000Z","serviceName":null,"amount":"300","campoNuevo":1}]}""",
+            """{"deposits":[{"reservationId":"cita-1","guestName":null,"startsAt":"2026-12-28T22:00:00.000Z","amount":"300","campoNuevo":1}]}""",
         ))
 
         val leidos = apiReal().unusedDeposits("ana").getOrThrow()
 
         // Un SERVIDOR anterior no trae `accounts`: ninguna cuenta, y lo demás igual.
-        assertEquals(AnticiposDeHoy(listOf(AnticipoSinUsar("cita-1", null, "2026-12-28T22:00:00.000Z", null, "300"))), leidos)
+        assertEquals(AnticiposDeHoy(listOf(AnticipoSinUsar("cita-1", startsAt = "2026-12-28T22:00:00.000Z", amount = "300"))), leidos)
         val peticion = server.takeRequest()
         assertEquals("GET", peticion.method)
         assertEquals("/api/v1/mobile/venues/v1/customers/ana/unused-deposits", peticion.path)
@@ -268,24 +294,31 @@ class AnticipoDelClienteTest {
     }
 
     @Test fun `P1 lee a la vez el anticipo sin usar y las cuentas, y se salta la que no se puede leer`() = runTest {
+        val hora = "2026-12-25T23:00:00.000Z"
         server.enqueue(MockResponse().setBody(
-            """{"deposits":[{"reservationId":"cita-1","startsAt":"2026-12-28T22:00:00.000Z","amount":"300"}],
+            """{"deposits":[{"reservationId":"cita-1","startsAt":"2026-12-28T22:00:00.000Z","amount":"300","isTableOrder":true},
+                {"reservationId":"cita-0","startsAt":"2026-12-28T22:00:00.000Z","amount":"300","isTableOrder":null}],
               "accounts":[
-                {"reservationId":"cita-2","orderId":"orden-2","guestName":"Ana","startsAt":"2026-12-25T23:00:00.000Z",
+                {"reservationId":"cita-2","orderId":"orden-2","orderNumber":"RES-77","isTableOrder":true,"guestName":"Ana","startsAt":"$hora",
                  "serviceName":"Corte","productIds":["corte","barba"],"amount":"300","remaining":"500"},
-                {"reservationId":"cita-3","orderId":"orden-3","productIds":["corte"],"amount":"300","remaining":"N/A"},
-                {"reservationId":"cita-4","orderId":"orden-4","productIds":["corte"],"amount":"300","remaining":null},
-                {"reservationId":"cita-5","productIds":["corte"],"amount":"300","remaining":"500"},
+                {"reservationId":"cita-3","orderId":"orden-3","startsAt":"$hora","productIds":["corte"],"amount":"300","remaining":"N/A"},
+                {"reservationId":"cita-4","orderId":"orden-4","startsAt":"$hora","productIds":["corte"],"amount":"300","remaining":null},
+                {"reservationId":"cita-5","startsAt":"$hora","productIds":["corte"],"amount":"300","remaining":"500"},
+                {"reservationId":"cita-7","orderId":"orden-7","startsAt":"mañana","productIds":["corte"],"amount":"300","remaining":"500"},
                 "otra cosa",
-                {"reservationId":"cita-6","orderId":"orden-6","guestName":null,"productIds":[],"amount":"300","remaining":"0"}
+                {"reservationId":"cita-6","orderId":"orden-6","guestName":null,"startsAt":"$hora","productIds":[],"amount":"300","remaining":"0"}
               ]}""",
         ))
 
         val leidos = apiReal().unusedDeposits("ana").getOrThrow()
 
-        assertEquals(listOf("cita-1"), leidos.sinUsar.map { it.reservationId })
+        assertEquals(listOf("cita-1" to true, "cita-0" to null), leidos.sinUsar.map { it.reservationId to it.isTableOrder })
         assertEquals(
-            listOf(CuentaConAnticipo("cita-2", "orden-2", "Ana", listOf("corte", "barba"), "500"), CuentaConAnticipo("cita-6", "orden-6", null, emptyList(), "0")),
+            listOf(
+                CuentaConAnticipo("cita-2", "orden-2", "RES-77", isTableOrder = true, "Ana", hora, listOf("corte", "barba"), "500"),
+                // Sin los campos nuevos: sin folio, y como cuenta que no es de mesa.
+                CuentaConAnticipo("cita-6", "orden-6", startsAt = hora, remaining = "0"),
+            ),
             leidos.cuentas,
         )
     }

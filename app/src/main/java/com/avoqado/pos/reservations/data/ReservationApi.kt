@@ -187,7 +187,7 @@ class ReservationApi @Inject constructor(
                     it.amount.toBigDecimalOrNull() != null && VenueDateTimeFormatter.parseIso(it.startsAt) != null
                 },
                 cuentas = legibles(respuesta["accounts"] as? JsonArray ?: JsonArray(emptyList()), CuentaConAnticipo.serializer()) {
-                    it.remaining.toBigDecimalOrNull() != null
+                    it.remaining.toBigDecimalOrNull() != null && VenueDateTimeFormatter.parseIso(it.startsAt) != null
                 },
             )
         }
