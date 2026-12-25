@@ -3,6 +3,10 @@
 ## [Unreleased]
 
 ### Fixed
+- **Caja: el retiro de efectivo ya no se queda en «Registrando…» medio minuto (ANDROID y WINDOWS, hz:ae1ef5f1:D1).** Con WiFi pero sin respuesta
+  de Avoqado, la hoja tardaba unos 35 segundos y la cajera no sabía si había quedado. Ahora contesta en 8 segundos como máximo: «Retiro registrado. Se
+  subirá al servidor cuando vuelva la conexión.», y sube solo, una vez. El aviso tampoco espera a que salga el papel. Con internet bueno o lento sigue
+  igual, y si Avoqado no lo acepta a tiempo se dice por qué y no queda registrado. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Pedidos en línea: repetir un toque ya no cobra ni contesta por otro pedido (ANDROID y WINDOWS, hz:24d26862:D5).** Dos toques en «Abrir y cobrar» abrían también el pedido que subía a ese lugar, y le cobraban la tarjeta a otra persona. «Cobrar» de «Por pagar» y de Rappi abría igual el cobro del que subía. Ahora esos botones, y los de las preguntas («Preparar ya», minutos, motivos, «Sí, cancelar» y el total nuevo), cuentan tras medio segundo sin toques desde que se ven o se mueven; también si se quita un aviso o cualquier ventana, como «No tienes permiso» o el PIN del gerente. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **«El cliente» en lugar de «la clienta» en pedidos en línea, Cambio y pendientes por revisar (ANDROID y WINDOWS, hz:24d26862:D2).** Los avisos sirven igual para una cafetería, una tienda o un estudio. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Por entregar: un pedido pagado otro día dice qué día (ANDROID y WINDOWS, hz:24d26862:D3).** «Pagado el 23 dic a las 18:40»; antes sólo la hora, como si fuera de hoy. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.

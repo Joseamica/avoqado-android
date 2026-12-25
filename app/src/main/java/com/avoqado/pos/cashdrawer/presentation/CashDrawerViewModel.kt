@@ -828,10 +828,11 @@ class CashDrawerViewModel @Inject constructor(
                     when (r) {
                         is ResultadoDelRetiro.Hecho -> {
                             _retiro.value = RetiroUi.Cerrado
+                            // Ya, sin esperar al papel (hz:ae1ef5f1:D1): si la impresora tarda, la cajera no sabía si había quedado.
+                            _avisoDelRetiro.value = RETIRO_SIN_CONFIRMAR.takeUnless { r.confirmado }
                             loadCurrentSession()
                             val fallo = candadoDelPapel.withLock { imprimirYGuardar(c, reimpresion = false) }
-                            _avisoDelRetiro.value = listOfNotNull(RETIRO_SIN_CONFIRMAR.takeUnless { r.confirmado }, fallo)
-                                .joinToString("\n\n").ifEmpty { null }
+                            if (fallo != null) _avisoDelRetiro.value = listOfNotNull(_avisoDelRetiro.value, fallo).joinToString("\n\n")
                         }
                         // El repositorio ya lo deshizo (o dejó su rechazo marcado): nada que imprimir.
                         is ResultadoDelRetiro.Rechazado ->

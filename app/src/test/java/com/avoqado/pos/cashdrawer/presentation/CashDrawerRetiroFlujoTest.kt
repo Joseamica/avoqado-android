@@ -382,6 +382,27 @@ class CashDrawerRetiroFlujoTest {
         assertNull(vm.avisoDelRetiro.value)
     }
 
+    /** hz:ae1ef5f1:D1: con la impresora lenta, la hoja se cerraba y la cajera no sabía si el retiro había quedado hasta que saliera el papel. */
+    @Test
+    fun `el aviso de guardado no espera al papel, y si el papel falla se agrega`() {
+        gerente()
+        resultado = ResultadoDelRetiro.Hecho(mockk(relaxed = true), null, confirmado = false)
+        val papel = CompletableDeferred<Unit>().also { compuerta = it }
+        val vm = vm()
+        vm.tocarRetiro()
+        vm.confirmarRetiro(500_000, "Bajada")
+
+        val conElPapelSaliendo = vm.avisoDelRetiro.value
+        impresoraFalla = true
+        papel.complete(Unit)
+
+        assertEquals("Retiro registrado. Se subirá al servidor cuando vuelva la conexión.", conElPapelSaliendo)
+        esperar("no dijo que el papel falló") {
+            vm.avisoDelRetiro.value == "Retiro registrado. Se subirá al servidor cuando vuelva la conexión.\n\n" +
+                "El retiro quedó registrado, pero no se imprimió el comprobante."
+        }
+    }
+
     @Test
     fun `el servidor lo rechaza al momento, no se imprime y se dice`() {
         gerente()
