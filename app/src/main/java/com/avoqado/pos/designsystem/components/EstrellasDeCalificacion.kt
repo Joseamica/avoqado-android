@@ -70,16 +70,6 @@ val EstrellaRedonda: ImageVector by lazy {
 
 private const val REDONDEO = 1.3f
 
-/** Lo que dice el renglón bajo las estrellas: qué significa cada una, o qué hacer si todavía no hay. */
-fun textoDeLaCalificacion(estrellas: Int): String = when (estrellas) {
-    1 -> "Mala"
-    2 -> "Regular"
-    3 -> "Buena"
-    4 -> "Muy buena"
-    5 -> "¡Excelente!"
-    else -> "Toca una estrella"
-}
-
 /**
  * Las 5 estrellas de la calificación. [seleccion] es cuántas van pintadas; mientras el dedo aprieta una, se pintan hasta esa
  * (en la 2.ª pantalla el toque ya manda la calificación, así el cliente ve qué eligió). La que se pinta da un brinquito.

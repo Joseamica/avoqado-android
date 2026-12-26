@@ -91,8 +91,7 @@ sealed class PaymentFlowState {
         val rechazoDefinitivoUltimoPago: String? = null,
     ) : PaymentFlowState()
     data class CollectingCashAmount(val total: Int) : PaymentFlowState()
-    data class CollectingRating(val amount: Int) : PaymentFlowState()
-    data class CollectingTip(val amount: Int, val rating: Int?) : PaymentFlowState()
+    data class CollectingTip(val amount: Int) : PaymentFlowState()
     data class Confirming(val amount: Int, val tip: Int, val rating: Int?) : PaymentFlowState()
     /**
      * @param sinLista lo que se pinta en lugar de la lista cuando no cargó, con «Reintentar»: sin red (B7b-5, sin rojo), el

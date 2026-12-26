@@ -75,7 +75,6 @@ import com.avoqado.pos.designsystem.components.AvoqadoAuroraBackground
 import com.avoqado.pos.designsystem.components.Countries
 import com.avoqado.pos.designsystem.components.Country
 import com.avoqado.pos.designsystem.components.EstrellasDeCalificacion
-import com.avoqado.pos.designsystem.components.textoDeLaCalificacion
 import com.avoqado.pos.designsystem.theme.Warning
 import com.avoqado.pos.designsystem.theme.AvoqadoLoaderGreen
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
@@ -97,7 +96,6 @@ import androidx.compose.ui.layout.ContentScale
 @Composable
 fun CustomerDisplayScreen(
     state: CustomerDisplayState,
-    onRating: (Int) -> Unit,
     onTip: (Int) -> Unit,
     onWhatsApp: (String) -> Unit = {},
     onEmail: (String) -> Unit = {},
@@ -113,7 +111,6 @@ fun CustomerDisplayScreen(
     // 🔴 En la MISMA composición que `content`: el paso a reposo y el cambio de diseño caen en el mismo cuadro.
     val design by state.design.collectAsState()
     // Las superficies crean estas lambdas en cada recomposición; el contenido movible de abajo se crea una vez y lee la última.
-    val alCalificar by rememberUpdatedState(onRating)
     val alDejarPropina by rememberUpdatedState(onTip)
     val alPedirWhatsApp by rememberUpdatedState(onWhatsApp)
     val alPedirCorreo by rememberUpdatedState(onEmail)
@@ -137,16 +134,27 @@ fun CustomerDisplayScreen(
                     onDismiss = { state.onUpsellDismissed?.invoke() },
                 )
             // `key`: los botones de otra venta son OTROS; un dedo que ya estaba abajo no los toca al soltar (hz:7fab3d27:D1, Codex r6 #1).
-            is CustomerContent.Rating -> key(c.de) { RatingPrompt(c) { if (state.sigueEnPantalla(c)) alCalificar(it) } }
             is CustomerContent.Tip -> key(c.de) { TipPrompt(c) { if (state.sigueEnPantalla(c)) alDejarPropina(it) } }
             is CustomerContent.Total -> TotalOnly(c)
             is CustomerContent.Charging -> ChargingPrompt(c)
-            is CustomerContent.Done ->
+            is CustomerContent.Done -> {
+                val ticket = c.ticketPorCalificar?.takeIf { canInteract }
                 DonePrompt(
                     c, canInteract, receiptSend,
                     onWhatsApp = { if (state.sigueEnPantalla(c)) alPedirWhatsApp(it) },
                     onEmail = { if (state.sigueEnPantalla(c)) alPedirCorreo(it) },
+                    pregunta = if (ticket == null) null else { enviado, alPedir ->
+                        // Un toque sobre el «Gracias» de otra venta no califica ésta.
+                        fun toque(hacer: CalificacionYaPagada.() -> Unit) {
+                            if (state.sigueEnPantalla(c)) { state.keepAlive(); state.calificacion?.hacer() }
+                        }
+                        key(ticket) {
+                            DoneConPregunta(c, calificacionDe(ticket, state.calificacion), enviado, alPedir,
+                                onEstrellas = { toque { calificar(it) } }, onMotivo = { toque { motivo(it) } })
+                        }
+                    },
                 ) { state.keepAlive() }
+            }
         }
     } } }
 
@@ -953,42 +961,6 @@ private fun UpsellCardView(
     }
 }
 
-@Composable
-private fun RatingPrompt(c: CustomerContent.Rating, onRating: (Int) -> Unit) {
-    Column(
-        modifier = Modifier.fillMaxSize().padding(AvoqadoTheme.spacing.xxl),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Text(
-            text = "¿Cómo estuvo tu experiencia?",
-            fontSize = CdTitle,
-            lineHeight = CdTitle * 1.2f,
-            fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.height(AvoqadoTheme.spacing.xxl))
-        // Área de toque generosa: la usa un desconocido, de pie y de paso. 64dp era el mínimo de una UI de app, no de
-        // señalización. Antes salían las 5 ya pintadas (parecía un 5 de 5): ahora salen en gris y se pintan hasta la que el
-        // cliente aprieta; el toque manda la calificación, como antes.
-        EstrellasDeCalificacion(
-            seleccion = 0,
-            onToque = onRating,
-            tamano = 104.dp,
-            separacion = AvoqadoTheme.spacing.lg,
-            colorLleno = acento() ?: Warning,
-            colorVacio = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f),
-        )
-        Spacer(Modifier.height(AvoqadoTheme.spacing.lg))
-        Text(
-            text = textoDeLaCalificacion(0),
-            fontSize = 22.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
-
 // MARK: - Propina
 
 @Composable
@@ -1144,6 +1116,8 @@ private fun DonePrompt(
     receiptSend: CustomerDisplayState.ReceiptSend,
     onWhatsApp: (String) -> Unit,
     onEmail: (String) -> Unit,
+    /** Las estrellas ya pagado ([DoneConPregunta]); null = este cobro no se califica o el cliente no puede tocar. */
+    pregunta: (@Composable (enviado: Boolean, alPedir: ((DoneMode) -> Unit)?) -> Unit)?,
     onKeepAlive: () -> Unit,
 ) {
     // «Ofrecer recibo» apagado: sin QR ni envío, sólo el gracias y el total.
@@ -1154,7 +1128,9 @@ private fun DonePrompt(
     // hardware (ver CustomerDisplayState.setTouchCapable).
     if (canInteract && url != null && c.conFormulario) {
         // Un formulario por ticket: el número que tecleó el cliente de una venta no se queda para el ticket de otra (hz:7fab3d27:D1).
-        key(url) { DoneInteractive(c.totalCents, url, receiptSend, onWhatsApp, onEmail, onKeepAlive, c.lineaDeRedondeo) }
+        key(url) { DoneInteractive(c.totalCents, url, receiptSend, onWhatsApp, onEmail, onKeepAlive, c.lineaDeRedondeo, pregunta) }
+    } else if (pregunta != null) {
+        pregunta(false, null)
     } else {
         DoneQrOnly(c.totalCents, url, c.lineaDeRedondeo)
     }
@@ -1230,6 +1206,7 @@ private fun DoneInteractive(
     onEmail: (String) -> Unit,
     onKeepAlive: () -> Unit,
     lineaDeRedondeo: String? = null,
+    pregunta: (@Composable (enviado: Boolean, alPedir: ((DoneMode) -> Unit)?) -> Unit)? = null,
 ) {
     var mode by remember { mutableStateOf(DoneMode.Options) }
     var input by remember { mutableStateOf("") }
@@ -1240,20 +1217,22 @@ private fun DoneInteractive(
     // cliente teclea, la pantalla NO se le desaparece.
     fun touched() = onKeepAlive()
 
+    fun abrir(teclado: DoneMode) { touched(); input = ""; mode = teclado }
+
     // Enviado con éxito: confirmación y ya (el timer de la pantalla la regresa
-    // sola al reposo).
+    // sola al reposo). Con pregunta, la confirmación va en el lugar del ticket: mandárselo no le quita las estrellas.
     if (receiptSend == CustomerDisplayState.ReceiptSend.Sent) {
-        SentConfirmation()
+        if (pregunta != null) pregunta(true, null) else SentConfirmation()
         return
     }
 
     when (mode) {
-        DoneMode.Options -> DoneOptions(
+        DoneMode.Options -> if (pregunta != null) pregunta(false, ::abrir) else DoneOptions(
             totalCents = totalCents,
             url = url,
             lineaDeRedondeo = lineaDeRedondeo,
-            onWhatsApp = { touched(); input = ""; mode = DoneMode.WhatsApp },
-            onEmail = { touched(); input = ""; mode = DoneMode.Email },
+            onWhatsApp = { abrir(DoneMode.WhatsApp) },
+            onEmail = { abrir(DoneMode.Email) },
         )
         DoneMode.WhatsApp -> Box(modifier = Modifier.fillMaxSize()) {
             PhoneEntryPad(
@@ -1292,6 +1271,131 @@ private fun DoneInteractive(
             onBack = { touched(); mode = DoneMode.Options },
             onSend = { touched(); onEmail(input) },
         )
+    }
+}
+
+/** Pregunta por [ticket] y da su calificación, o null mientras (o si) no se puede calificar. */
+@Composable
+private fun calificacionDe(ticket: String, dueño: CalificacionYaPagada?): Calificacion? {
+    if (dueño == null) return null
+    LaunchedEffect(ticket) { dueño.preguntar(ticket) }
+    val estado by dueño.estado.collectAsState()
+    return estado?.takeIf { it.ticket == ticket && it.sePregunta }
+}
+
+/**
+ * El «Gracias» con las estrellas: lo pagado y la pregunta a un lado; su ticket (o Google, con 5) al otro. En la D3 (853×533 dp) no cabe en
+ * una columna. El acomodo es el mismo antes de que llegue la pregunta: «WhatsApp» y «Correo» no se mueven bajo el dedo del cliente.
+ * ponytail: pensado para pantallas acostadas, como todas las de hoy; en una vertical saldría apretado.
+ */
+@Composable
+private fun DoneConPregunta(
+    c: CustomerContent.Done,
+    calificacion: Calificacion?,
+    enviado: Boolean,
+    alPedir: ((DoneMode) -> Unit)?,
+    onEstrellas: (Int) -> Unit,
+    onMotivo: (String) -> Unit,
+) {
+    val google = calificacion?.aGoogle
+    val ticket = c.receiptUrl?.takeIf { c.offerReceipt }
+    Row(
+        modifier = Modifier.fillMaxSize().padding(AvoqadoTheme.spacing.lg),
+        horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.xl),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(
+            modifier = Modifier.weight(1.6f),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                text = gracias("¡Gracias por tu compra!"),
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                text = money(c.totalCents),
+                fontSize = 44.sp,
+                lineHeight = 44.sp * 1.1f,
+                fontWeight = FontWeight.Bold,
+                color = acento() ?: Color.Unspecified,
+            )
+            LineaDeRedondeo(c.lineaDeRedondeo)
+            if (calificacion != null) {
+                Spacer(Modifier.height(AvoqadoTheme.spacing.md))
+                Text(
+                    text = when {
+                        calificacion.estrellas == 0 -> calificacion.pregunta ?: "¿Cómo te atendimos?"
+                        calificacion.pideMotivo -> "¿Qué podemos mejorar?"
+                        google != null -> "¡Gracias! ¿Nos ayudas en Google?"
+                        else -> "¡Gracias por tu opinión!"
+                    },
+                    fontSize = 34.sp,
+                    lineHeight = 34.sp * 1.2f,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(AvoqadoTheme.spacing.md))
+                EstrellasDeCalificacion(
+                    seleccion = calificacion.estrellas,
+                    onToque = onEstrellas,
+                    tamano = 80.dp,
+                    separacion = AvoqadoTheme.spacing.md,
+                    colorLleno = acento() ?: Warning,
+                    colorVacio = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f),
+                )
+                if (calificacion.pideMotivo) {
+                    calificacion.motivos.chunked(2).forEach { par ->
+                        Spacer(Modifier.height(AvoqadoTheme.spacing.md))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.md)) {
+                            par.forEach { BotonDelGracias(it, Modifier.weight(1f)) { onMotivo(it) } }
+                        }
+                    }
+                }
+            }
+        }
+        if (google != null || ticket != null) {
+            Column(
+                modifier = Modifier.weight(1f),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                if (enviado && google == null) {
+                    Text(text = "✓", fontSize = 72.sp, color = com.avoqado.pos.designsystem.theme.Success, fontWeight = FontWeight.Bold)
+                    Text(text = "¡Ticket enviado!", fontSize = CdBody, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                } else {
+                    Box(Modifier.clip(RoundedCornerShape(20.dp)).background(Color.White).padding(AvoqadoTheme.spacing.sm).size(190.dp)) {
+                        QrCode(content = google ?: ticket.orEmpty(), size = 190.dp)
+                    }
+                    Text(
+                        text = if (google != null) "Escanea con tu celular" else "Tu ticket",
+                        fontSize = 22.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+                if (alPedir != null) {
+                    Spacer(Modifier.height(AvoqadoTheme.spacing.md))
+                    BotonDelGracias("WhatsApp", Modifier.fillMaxWidth()) { alPedir(DoneMode.WhatsApp) }
+                    Spacer(Modifier.height(AvoqadoTheme.spacing.sm))
+                    BotonDelGracias("Correo", Modifier.fillMaxWidth()) { alPedir(DoneMode.Email) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BotonDelGracias(texto: String, modifier: Modifier, onClick: () -> Unit) {
+    Box(
+        modifier = modifier
+            .height(64.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text = texto, fontSize = 22.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
     }
 }
 
