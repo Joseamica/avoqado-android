@@ -161,7 +161,7 @@ class CreateReservationViewModel @Inject constructor(
     }
 
     private var editingId: String? = null
-    /** Al editar, la reserva como se leyó al abrir: viaja lo que la persona cambió desde ahí. */
+    /** Al editar, la reserva como se leyó la última vez: viaja lo que la persona cambió desde ahí. */
     private var leida: CreateReservationDraft? = null
     private var cargaAlEditar: kotlinx.coroutines.Job? = null
     /** Lo que se aparta sin servicio. `null`: todavía no se leen los Ajustes, y no se adivina. */
@@ -322,10 +322,10 @@ class CreateReservationViewModel @Inject constructor(
         }
     }
 
-    private fun seedFromReservation(d: CreateReservationDraft, r: Reservation): CreateReservationDraft {
+    private fun seedFromReservation(r: Reservation): CreateReservationDraft {
         val startInstant = java.time.Instant.parse(r.startsAt)
         val zoned = VenueTimeZone.at(startInstant, zone.id)
-        return d.copy(
+        return CreateReservationDraft(
             customerId = r.customerId,
             customerName = r.customer?.fullName,
             guestName = r.guestName,
@@ -516,11 +516,13 @@ class CreateReservationViewModel @Inject constructor(
                         _editLoadError.value = "Esta $cosa ya está como «${r.status.displayLabel}» y no se puede editar."
                         return@onSuccess
                     }
-                    // Si Android recuperó la pantalla, lo que se cambie ahora es otro cambio, sobre lo recién leído.
+                    // Lo que se cambie ahora es otro cambio, sobre lo recién leído: otra llave.
                     savedStateHandle.remove<String>(LLAVE_DEL_FORMULARIO)
-                    _draft.update { borrador -> seedFromReservation(borrador, r) }
-                    leida = _draft.value
+                    val comoEsta = seedFromReservation(r)
+                    leida = comoEsta
+                    _draft.value = comoEsta
                     _editandoMesa.value = r.productId == null && r.noEsDeClase
+                    refreshStaffForCurrentProduct() // la lista que venía en camino era del servicio que se había elegido
                     reconcileSelectedProduct()
                     _editLoaded.value = true
                 }
@@ -545,9 +547,6 @@ class CreateReservationViewModel @Inject constructor(
 
     fun submit(allowOverCapacity: Boolean = false, allowDuplicate: Boolean = false) {
         if (_isSubmitting.value || !_editLoaded.value) return
-        // Al editar, tras una respuesta perdida este formulario ya no manda nada: se cierra al leer el aviso, como «Cancelar» y
-        // «Reagendar», y la ficha enseña cómo quedó. Aquí no se adivina.
-        if (_isEditing.value && _result.value?.exceptionOrNull() is ReservationRepository.UnknownOutcomeException) return
         _overCapacityConfirmation.value = null
         _citaDuplicada.value = null
         // 🔴 Cada intento arranca LIMPIO. El gate del final (que protege el
@@ -623,7 +622,15 @@ class CreateReservationViewModel @Inject constructor(
             if (_isEditing.value && r.exceptionOrNull() is ReservationRepository.LlaveYaUsadaException) {
                 savedStateHandle.remove<String>(LLAVE_DEL_FORMULARIO)
             }
-            if (!_isEditing.value && r.exceptionOrNull() is ReservationRepository.UnknownOutcomeException) _altaEnDuda.value = true
+            if (r.exceptionOrNull() is ReservationRepository.UnknownOutcomeException) {
+                if (_isEditing.value) {
+                    // El formulario se vuelve a abrir solo, con la misma lectura de la primera vez: aquí no se adivina qué quedó.
+                    _editLoaded.value = false
+                    retryEditLoad()
+                } else {
+                    _altaEnDuda.value = true
+                }
+            }
             if (r.isFailure) preguntarMesas() // si la rechazó porque la acaban de apartar, que ya salga «Ocupada»
             val apiError = r.exceptionOrNull() as? ReservationApiException
             if (apiError?.code == "OVER_CAPACITY_CONFIRMATION_REQUIRED") {

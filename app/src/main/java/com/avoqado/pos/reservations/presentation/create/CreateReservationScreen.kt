@@ -267,19 +267,14 @@ fun CreateReservationScreen(
     }
 
     // D6 · B (Codex A2 #5): cerrar el aviso deja el formulario con todo lo escrito. Un segundo «Crear» del mismo formulario lleva
-    // la misma llave: el SERVIDOR no hace otro folio. Al editar sin respuesta se cierra también el formulario: la ficha, que está
-    // debajo, se vuelve a leer y enseña cómo quedó.
+    // la misma llave: el SERVIDOR no hace otro folio.
     aviso?.let { (titulo, texto) ->
-        val entendido = {
-            aviso = null
-            if (isEditing && result?.exceptionOrNull() is com.avoqado.pos.reservations.data.ReservationRepository.UnknownOutcomeException) onClose()
-        }
         AvoqadoDialog(
             title = titulo,
             description = texto,
-            onDismiss = entendido,
+            onDismiss = { aviso = null },
             actionButton = {
-                PrimaryButton(text = "Entendido", onClick = entendido)
+                PrimaryButton(text = "Entendido", onClick = { aviso = null })
             },
             content = {},
         )

@@ -290,19 +290,45 @@ class CreateReservationViewModelTest {
     }
 
     @Test
-    fun `sin respuesta al editar lo dice, y ese formulario ya no manda nada más`() = runTest(dispatcher) {
+    fun `sin respuesta al editar, el formulario se vuelve a abrir como está guardada y no manda nada hasta leerla`() = runTest(dispatcher) {
         val repo = repoConMesas { Result.success(emptySet()) }
+        val mandado = mutableListOf<com.avoqado.pos.reservations.data.model.UpdateReservationRequest>()
+        val llaves = mutableListOf<String>()
         val sinSaber = ReservationRepository.UnknownOutcomeException(ReservationRepository.SIN_SABER_SI_SE_GUARDO)
-        coEvery { repo.fetchOne("r1") } returns Result.success(reservaParaEditar)
-        coEvery { repo.updateReservation(any(), any(), any()) } returns Result.failure(sinSaber)
-        val vm = vmDelGiro("RESTAURANT", repo, estado = mapOf("editingId" to "r1"))
-        repeat(2) {
-            vm.update { it.copy(internalNotes = "Cumpleaños $it") }
-            vm.submit(); advanceUntilIdle()
-        }
-        coVerify(exactly = 1) { repo.updateReservation(any(), any(), any()) }
+        coEvery { repo.updateReservation(any(), capture(mandado), capture(llaves)) } returns Result.failure(sinSaber)
+        val vm = editandoUnCorteConAna(repo)
+        coEvery { repo.fetchOne("r1") } returns Result.failure(java.net.UnknownHostException("sin red"))
+
+        vm.selectProduct(tinte)
+        vm.selectStaff(persona("luz"))
+        repeat(2) { vm.submit(); advanceUntilIdle() }
+        assertEquals("sin leerla no se manda nada", 1, mandado.size)
         assertEquals(sinSaber, vm.result.value?.exceptionOrNull())
-        assertEquals("la equis y Atrás sirven", false, vm.isSubmitting.value)
+        assertEquals("Sin conexión: para editar necesitas internet. Inténtalo cuando regrese.", vm.editLoadError.value)
+
+        // Volvió el internet; mientras tanto, otra persona se la dio a Eva.
+        coEvery { repo.fetchOne("r1") } returns Result.success(corteConAna.copy(assignedStaffId = "eva"))
+        vm.retryEditLoad(); advanceUntilIdle()
+        assertEquals(listOf("corte", "APPOINTMENTS_SERVICE", "eva"), vm.draft.value.run { listOf(productId, productType, assignedStaffId) })
+        vm.update { it.copy(internalNotes = "Cumpleaños") }
+        vm.submit(); advanceUntilIdle()
+        assertEquals(com.avoqado.pos.reservations.data.model.UpdateReservationRequest(internalNotes = JsonPrimitive("Cumpleaños")), mandado.last())
+        org.junit.Assert.assertNotEquals(llaves[0], llaves[1])
+    }
+
+    @Test
+    fun `sin respuesta al editar, si mientras tanto llegó el cliente lo dice y no deja guardar`() = runTest(dispatcher) {
+        val repo = repoConMesas { Result.success(emptySet()) }
+        coEvery { repo.updateReservation(any(), any(), any()) } returns
+            Result.failure(ReservationRepository.UnknownOutcomeException(ReservationRepository.SIN_SABER_SI_SE_GUARDO))
+        val vm = editandoUnCorteConAna(repo)
+        coEvery { repo.fetchOne("r1") } returns
+            Result.success(corteConAna.copy(status = com.avoqado.pos.reservations.data.model.ReservationStatus.CHECKED_IN))
+        vm.update { it.copy(internalNotes = "Cumpleaños") }
+        vm.submit(); advanceUntilIdle()
+        assertEquals("Esta cita ya está como «Llegó» y no se puede editar.", vm.editLoadError.value)
+        assertEquals(false, vm.editLoaded.value)
+        assertEquals(ReservationRepository.SIN_SABER_SI_SE_GUARDO, vm.result.value?.exceptionOrNull()?.message)
     }
 
     // MARK: - hz:fa9494ad:D9 · «Puede que esta cita ya exista»
