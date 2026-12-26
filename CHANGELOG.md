@@ -3,6 +3,8 @@
 ## [Unreleased]
 
 ### Fixed
+- **La reserva de una clase ya no ofrece «Reagendar» (ANDROID y WINDOWS, hz:4088e050:D4).** Siempre se rechazaba: una clase se cambia por otra desde el
+  panel. La ficha y «Editar» lo dicen, y en «Editar» su «Servicio» sale apagado. Las citas conservan su botón. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Al apuntar una reserva, cada mesa dice para cuántas personas es y si está ocupada (ANDROID y WINDOWS, hz:dfe25992:D27).** Salían todas iguales y
   RECEPCIÓN se enteraba al guardar. Ahora primero van las libres donde cabe el grupo y al final, en gris, las que otra reserva necesita a esa hora
   («Mesa 5 · Ocupada»), que se pueden elegir con aviso. Sin red lo dice y no marca ninguna. «Editar» manda sólo lo que cambió: ya no regresa la mesa
