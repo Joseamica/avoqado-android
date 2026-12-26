@@ -216,7 +216,8 @@ fun RescheduleSheet(
                     enabled = horario != null,
                     modifier = Modifier.weight(1f),
                 ) {
-                    Text("Fin: ${horario?.fin?.format(DateTimeFormatter.ofPattern("HH:mm")) ?: "—"}")
+                    val otroDia = horario != null && horario.fin.toLocalDate() > horario.inicio.toLocalDate()
+                    Text("Fin: ${horario?.fin?.format(DateTimeFormatter.ofPattern("HH:mm")) ?: "—"}${if (otroDia) " (día siguiente)" else ""}")
                 }
             }
             if (horario != null && !isValid) {

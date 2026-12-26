@@ -132,7 +132,7 @@ class ReagendarConSuHoraTest {
         eligeHora("Fin", 10)
         assertDice(26, "19:00", "22:30")
         eligeHora("Inicio", 9)
-        assertDice(26, "21:00", "00:30")
+        assertDice(26, "21:00", "00:30 (día siguiente)")
         assertManda("2026-12-27T03:00:00Z", "2026-12-27T06:30:00Z")
     }
 
@@ -149,16 +149,16 @@ class ReagendarConSuHoraTest {
     fun `sin haber tocado nada, la recarga ensena como quedo`() {
         abrir()
         llega(deNoche)
-        assertDice(26, "23:00", "00:30")
+        assertDice(26, "23:00", "00:30 (día siguiente)")
     }
 
     @Test
     fun `una reserva que cruza la medianoche se reagenda`() {
         abrir(deNoche)
-        assertDice(26, "23:00", "00:30")
+        assertDice(26, "23:00", "00:30 (día siguiente)")
 
         eligeDia(19)
-        assertDice(19, "23:00", "00:30")
+        assertDice(19, "23:00", "00:30 (día siguiente)")
         assertManda("2026-12-20T05:00:00Z", "2026-12-20T06:30:00Z")
     }
 
