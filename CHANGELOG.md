@@ -3,6 +3,24 @@
 ## [Unreleased]
 
 ### Fixed
+- **La pantalla del PIN ya no se puede quitar de encima de la caja (WINDOWS, hz:f240839f:D3).** Con la caja bloqueada, Win+M y un clic en la barra
+  de tareas regresaban sólo la caja: se veía la venta y el mouse servía sin PIN. Ahora el candado va pegado a la caja: se minimiza, se mueve y regresa
+  con ella. Y si lo mandan solo al otro monitor, la caja se tapa por dentro: no se ve ni se toca la venta. iOS: no aplica (es la ventana del candado de la PC).
+- **Si la caja se bloquea mientras usas otro programa, el candado ya no lo tapa (WINDOWS, hz:f240839f:D4).** Salía encima, y lo que se tecleaba caía
+  donde no era: en el PIN, o el PIN a la vista en el otro programa. Ahora se queda sobre la caja, detrás de lo que estás usando, y al volver a la
+  caja el PIN se teclea sin dar clic. iOS: no aplica (es la ventana del candado de la PC).
+- **Caja: si el servidor no acepta el cierre, el corte lo dice (ANDROID y WINDOWS, hz:ae1ef5f1:D6).** Con internet, el corte y su papel decían «Sin
+  conexión… al volver la conexión se calcula sola», y ya no se iba a calcular. Ahora dicen que el servidor no lo aceptó, que la caja sigue abierta y
+  que hay que tocar «Ya lo vi» en Caja para volver a cerrarla. También cuando el «no» llega con el corte ya en pantalla. Si después la cerró otro
+  aparato, sale el corte del servidor. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Caja: el corte de una caja que nunca quedó registrada lo dice (ANDROID y WINDOWS, hz:ae1ef5f1:D7).** Pasa al abrir y cerrar sin internet cuando
+  otro aparato ya tenía abierta la caja del negocio. Ya con internet, el corte decía «Sin conexión… se calcula sola» y, tras «Ya lo vi», «Faltante»
+  en rojo como si estuviera firmado. Ahora dice que esa caja nunca quedó registrada, que sus ventas en efectivo van a la que ya estaba abierta y que
+  ese corte sólo está en ese aparato; también en el Historial y en el papel. Ya no enseña ventas, entradas, retiros,
+  efectivo esperado ni diferencia. Con «Dejar fondo» ya no culpa al servidor. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Caja › Historial: una caja abierta sin internet que se archivó ya no enseña un código (ANDROID y WINDOWS, hz:ae1ef5f1:D8).** Decía «Fusionada con
+  la caja del server» y su id. Ahora dice «El negocio ya tenía otra caja abierta». Las que ya estaban guardadas conservan el texto anterior.
+  iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Tras quitar el candado con el PIN, el teclado responde sin dar un clic (WINDOWS, hz:f240839f:D2).** F3, F12, Tab y lo que se tecleaba no hacían
   nada hasta tocar la caja con el mouse. Ahora se sigue donde estaba, también a media búsqueda. Lo mismo al volver de otro programa con la pantalla
   bloqueada: el PIN ya se teclea sin dar clic. Y si al quitarse el candado la persona ya está en otro
