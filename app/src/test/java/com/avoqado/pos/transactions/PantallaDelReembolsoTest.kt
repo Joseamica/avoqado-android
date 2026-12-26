@@ -86,6 +86,7 @@ class PantallaDelReembolsoTest {
         atras()
         rule.mainClock.advanceTimeBy(100)
         rule.onNodeWithText("Reembolso completado").assertIsDisplayed()
+        rule.mainClock.advanceTimeBy(1_000)
         rule.mainClock.autoAdvance = true
         rule.waitForIdle()
         assertFalse(PantallaDelPos.guardandoAlta.value)

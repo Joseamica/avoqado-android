@@ -198,7 +198,7 @@ class ReembolsoRepartidoEnLaEscenaTest {
                             terminalPaymentService = terminales,
                             puedeDevolverEnEfectivo = true, codigoDeEncargadoActivo = false, onDismiss = { cerradas++ }, releerVenta = { rechazos++ },
                             enviar = { pedido -> detalle.async {
-                                ReembolsoEnPantalla.mandar(repositorio, guardados, pedido, almacen.generacion, reenvio = false).also {
+                                ReembolsoEnPantalla.reembolsar(repositorio, guardados, pedido, almacen.generacion, reenvio = false).also {
                                     if (it is DesenlaceDeReembolso.Hecho || it is DesenlaceDeReembolso.Pendiente) abierta.value = false
                                     if (it is DesenlaceDeReembolso.Hecho) { aviso = pedido.aviso; terminado++ }
                                     if (it is DesenlaceDeReembolso.Pendiente) sinConfirmar = guardados.pendiente("venue-a", pedido.paymentId)

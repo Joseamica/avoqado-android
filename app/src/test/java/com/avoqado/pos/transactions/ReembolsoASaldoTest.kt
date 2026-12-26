@@ -118,7 +118,7 @@ class ReembolsoASaldoTest {
 
     /** Como en la app: sale detrás de la pantalla y la persona lee cómo quedó y toca «Listo», que es cuando se borra lo guardado. */
     private suspend fun mandar(pedido: PendingRefund, reenvio: Boolean = false, con: RefundRepository = repo, en: RefundPendingStore = store): DesenlaceDeReembolso =
-        ReembolsoEnPantalla.mandar(con, en, pedido, 0, reenvio).also { tocarListo() }
+        ReembolsoEnPantalla.reembolsar(con, en, pedido, 0, reenvio).also { tocarListo() }
 
     private suspend fun tocarListo() = ReembolsoEnPantalla.leido(ReembolsoEnPantalla.estado.value as EstadoDelReembolso.Termino).join()
 
@@ -1002,9 +1002,9 @@ class ReembolsoASaldoTest {
             }
         }
         val pedido = enEfectivo()
-        val ana = async(Dispatchers.IO) { ReembolsoEnPantalla.mandar(repo, store, pedido, 1, reenvio = false) }
+        val ana = async(Dispatchers.IO) { ReembolsoEnPantalla.reembolsar(repo, store, pedido, 1, reenvio = false) }
         withTimeout(5_000) { while (llegaron.get() == 0) yield() }
-        val beatriz = async(Dispatchers.IO) { ReembolsoEnPantalla.mandar(repo, store, pedido, 2, reenvio = true) }
+        val beatriz = async(Dispatchers.IO) { ReembolsoEnPantalla.reembolsar(repo, store, pedido, 2, reenvio = true) }
         assertTrue(ana.await() is DesenlaceDeReembolso.Rechazado)
         assertTrue("todavía va en camino", ReembolsoEnPantalla.estado.value is EstadoDelReembolso.EnCamino)
         assertTrue(beatriz.await() is DesenlaceDeReembolso.Pendiente)

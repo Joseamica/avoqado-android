@@ -151,7 +151,7 @@ class IssueRefundNetworkGateControlsTest {
         // hz:801a9cf9:D2: por artículos y por importe salen por el mismo envío, que guarda quien abrió la hoja antes de tocar la red.
         val reembolsar = fuente.substring(devolver, fuente.indexOf("enabled = canSubmit", devolver))
         assertTrue(reembolsar.indexOf("if (!puedeEnviar()") < reembolsar.indexOf("scope.launch"))
-        assertTrue(reembolsar.indexOf("conexion.iniciar(necesitaRed, ::vigente)") in 1 until reembolsar.indexOf("(enviar ?: {"))
+        assertTrue(reembolsar.indexOf("conexion.iniciar(necesitaRed, ::vigente)") in 1 until reembolsar.indexOf("enviar(pedido)"))
         assertFalse("nada sale sin pasar por ahí", fuente.contains("enviarCuerpo("))
         assertTrue(Regex("""preparando = true\s+errorMsg = null\s+scope\.launch""").containsMatchIn(fuente))
         assertTrue(fuente.contains("submitting || enviandoATerminal"))

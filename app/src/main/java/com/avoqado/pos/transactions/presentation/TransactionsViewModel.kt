@@ -315,7 +315,7 @@ class TransactionsViewModel @Inject constructor(
     /** Lo manda detrás de [PantallaDelReembolso], que al terminar dice cómo quedó. `null` = ya había otro en camino y éste no salió. */
     private suspend fun conSuPantalla(store: RefundPendingStore, pending: PendingRefund, sesion: Long, reenvio: Boolean): DesenlaceDeReembolso? {
         if (!reembolsoEnCamino.compareAndSet(null, pending)) return null
-        return try { ReembolsoEnPantalla.mandar(refundRepository, store, pending, sesion, reenvio) } finally { reembolsoEnCamino.value = null }
+        return try { ReembolsoEnPantalla.reembolsar(refundRepository, store, pending, sesion, reenvio) } finally { reembolsoEnCamino.value = null }
     }
 
     /** La cuenta de la venta abierta, si el SERVIDOR ya la manda. */

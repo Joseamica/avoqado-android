@@ -84,7 +84,7 @@ object ReembolsoEnPantalla {
      * Todo reembolso sale por aquí, de una venta o de una de tarjetas de regalo: se guarda en el aparato ANTES de tocar la red ([reenvio] = ya
      * estaba, es «Confirmar estado») y lo guardado se queda hasta que alguien lea cómo quedó.
      */
-    suspend fun mandar(repo: RefundRepository, store: RefundPendingStore, pending: PendingRefund, sesion: Long, reenvio: Boolean): DesenlaceDeReembolso =
+    suspend fun reembolsar(repo: RefundRepository, store: RefundPendingStore, pending: PendingRefund, sesion: Long, reenvio: Boolean): DesenlaceDeReembolso =
         mientras(
             sesion,
             if (reenvio) TextosCambio.confirmandoReembolso(pending.importeCents) else TextosCambio.reembolsando(pending.importeCents),

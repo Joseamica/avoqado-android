@@ -277,7 +277,7 @@ class CuentaDeTarjetasViewModel @Inject constructor(
     fun enviarReembolso(pedido: PendingRefund): Deferred<DesenlaceDeReembolso> {
         val sesion=almacen.generacion
         val suyo=pedido.loPide(almacen).copy(orderId=pedido.orderId ?: contexto?.orden)
-        return viewModelScope.async { ReembolsoEnPantalla.mandar(refundRepository,reembolsos,suyo,sesion,reenvio=false) }
+        return viewModelScope.async { ReembolsoEnPantalla.reembolsar(refundRepository,reembolsos,suyo,sesion,reenvio=false) }
     }
     /** «Confirmar estado»: lo mismo, con su misma llave. Nunca hace otro. */
     fun confirmarReembolso(): Job? {
@@ -286,7 +286,7 @@ class CuentaDeTarjetasViewModel @Inject constructor(
         val sesion=almacen.generacion
         if (ocupacion.value || !enLinea()) return null
         return operar(c) {
-            ReembolsoEnPantalla.mandar(refundRepository,reembolsos,guardado,sesion,reenvio=true)
+            ReembolsoEnPantalla.reembolsar(refundRepository,reembolsos,guardado,sesion,reenvio=true)
             if (vigente(c)) leerCuenta(c)
         }
     }
