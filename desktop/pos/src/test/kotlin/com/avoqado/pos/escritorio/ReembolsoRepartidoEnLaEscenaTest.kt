@@ -139,7 +139,7 @@ class ReembolsoRepartidoEnLaEscenaTest {
                             transaction = releida.value ?: operacion, maxRefundable = operacion.remainingRefundable, refundRepository = repositorio,
                             terminalPaymentService = terminales,
                             puedeDevolverEnEfectivo = true, codigoDeEncargadoActivo = false, onDismiss = {}, onRefunded = { terminado++; aviso = it }, alRechazar = { rechazos++ },
-                            conexion = conexion, saldo = saldo,
+                            conexion = conexion, saldo = saldo, esperaDelRepartoMs = 100,
                         )
                     } }
                 }

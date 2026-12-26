@@ -201,6 +201,8 @@ fun IssueRefundSheet(
     antesDeReembolsar: suspend () -> String? = { null },
     conexion: ConexionDeDevolucionViewModel = androidx.hilt.navigation.compose.hiltViewModel(),
     saldo: SaldoAFavorDelReembolsoViewModel = androidx.hilt.navigation.compose.hiltViewModel(),
+    /** Cada cuánto vuelve a preguntar sola de qué cobros sale. Las pruebas de escena lo acortan: recorren la espera cuadro por cuadro. */
+    esperaDelRepartoMs: Long = 5_000,
 ) {
     val spacing = AvoqadoTheme.spacing
     val corners = AvoqadoTheme.cornerRadius
@@ -327,7 +329,7 @@ fun IssueRefundSheet(
             val vista = (respuesta as? Reparto.Listo)?.vista
             val nadaPorVenir = vista == null || vista.reason == "ALL_RETURNED" || !vista.esperaALaTerminal && sinVolver(vista.terminalCards).isEmpty()
             if (!sinRespuesta && nadaPorVenir) break
-            delay(5_000) // sin red, sin SERVIDOR o esperando a la terminal: vuelve a preguntar solo
+            delay(esperaDelRepartoMs) // sin red, sin SERVIDOR o esperando a la terminal: vuelve a preguntar solo
         }
     }
     /** El SERVIDOR dijo que no: lo que se enseña ya no vale y se pregunta otra vez. */
