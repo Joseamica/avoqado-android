@@ -258,6 +258,19 @@ class EstadoDelChecadorTest {
         assertEquals(listOf(true, false), listOf(checador.neutro, checador.sinConfirmar))
     }
 
+    @Test fun `El descanso cuya respuesta se perdio ya habia empezado - el segundo toque lo dice sin rojo`() = runTest {
+        coEvery { repo.identifyStaff("2468", null) } returnsMany
+            listOf(Result.success(adentro()), Result.success(adentro().copy(onBreak = true)))
+        checador.identificar("2468", null)
+        checador.elegirDescanso()
+
+        val rechazo = ErrorDelServidor("No tienes entrada registrada o ya estás en descanso", null, 400)
+        checador.checarDescanso { _, _ -> Result.failure<Unit>(rechazo) }
+
+        assertEquals(TimeClockScreen.IDENTIFIED to "Ya estás en descanso.", checador.pantalla to checador.error)
+        assertEquals(true, checador.neutro)
+    }
+
     @Test fun `Cambiar usuario mientras relee descarta la relectura en silencio`() = runTest {
         val relectura = CompletableDeferred<Result<StaffData>>()
         coEvery { repo.identifyStaff("2468", null) } returns Result.success(persona("st-1"))

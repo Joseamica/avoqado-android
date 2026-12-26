@@ -180,7 +180,9 @@ internal class EstadoDelChecador(
 
     /** Empezar (pide internet: [PideInternet]) o terminar el descanso. Tras un rechazo relee: el botón dice lo que el SERVIDOR tiene. */
     suspend fun <T> checarDescanso(accion: suspend (pin: String, huella: HuellaDelPin?) -> Result<T>): Result<T> =
-        checar("tu descanso", { pin, huella, _ -> accion(pin, huella) }) { _, _, _ -> null }
+        checar("tu descanso", { pin, huella, _ -> accion(pin, huella) }) { antes, ahora, _ ->
+            if (!antes.onBreak && ahora.onBreak) "Ya estás en descanso." else null
+        }
 
     /**
      * [verdad]: lo que dice la hoja con lo que el SERVIDOR tiene ahora (null = el aviso de este intento); recibe su rechazo.
