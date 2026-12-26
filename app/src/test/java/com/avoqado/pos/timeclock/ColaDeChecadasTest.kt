@@ -181,6 +181,20 @@ class ColaDeChecadasTest {
         assertEquals("ENTRADA_NO_ENCONTRADA", (conNombre.exceptionOrNull() as ErrorDelServidor).code)
     }
 
+    @Test fun `un regreso cuyo inicio viene en camino no es un error, se queda guardado y sube solo`() = runTest {
+        var llego = false
+        servidor.contesta = { if (llego) subio() else rechazo(404, "DESCANSO_NO_ENCONTRADO", "No encontramos ese descanso.") }
+        val cola = cola(arrancada = true)
+
+        val r = cola.checar(checada("r1", FIN_DESCANSO, turno = "te-1").copy(descanso = "d1"))
+        assertEquals(ChecadaRegistrada(guardadaAqui = true), r.getOrThrow())
+        assertEquals(EstadoDeChecada.PENDIENTE, dao.todas().single().estado)
+
+        llego = true
+        advanceTimeBy(5 * 60_000)
+        assertEquals(emptyList<ChecadaPendienteEntity>(), dao.todas())
+    }
+
     @Test fun `si el disco se niega lanza, y no manda nada`() = runTest {
         dao.guarda = false
         assertTrue(runCatching { cola().checar(checada("e1")) }.isFailure)

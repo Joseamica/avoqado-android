@@ -108,6 +108,7 @@ private val DEFINITIVOS = setOf(
 )
 private const val EN_PROCESO = "CHECADA_EN_PROCESO"
 private const val ENTRADA_NO_ENCONTRADA = "ENTRADA_NO_ENCONTRADA"
+private const val DESCANSO_NO_ENCONTRADO = "DESCANSO_NO_ENCONTRADO"
 
 private val json = Json { ignoreUnknownKeys = true }
 
@@ -248,9 +249,12 @@ class ColaDeChecadas @Inject constructor(
         return when (val r = mandarYEsperar(fila.llave, fila.staffId)) {
             is RespuestaDeChecada.Subio -> Result.success(ChecadaRegistrada(r.horas, r.fotoGuardada, cerradoA = r.cerradoA))
             is RespuestaDeChecada.Rechazada ->
-                // Su Entrada puede venir en camino desde otra tablet: no es un error de quien está enfrente.
-                if (r.codigo == ENTRADA_NO_ENCONTRADA && fila.timeEntryId == null) Result.success(ChecadaRegistrada(guardadaAqui = true))
-                else Result.failure(ErrorDelServidor(r.mensaje, r.codigo, r.status, r.clockOutTime, fila.llave))
+                // Su Entrada, o el inicio de su descanso, puede venir en camino: no es un error de quien está enfrente.
+                if (r.codigo == DESCANSO_NO_ENCONTRADO || (r.codigo == ENTRADA_NO_ENCONTRADA && fila.timeEntryId == null)) {
+                    Result.success(ChecadaRegistrada(guardadaAqui = true))
+                } else {
+                    Result.failure(ErrorDelServidor(r.mensaje, r.codigo, r.status, r.clockOutTime, fila.llave))
+                }
             is RespuestaDeChecada.SinSaber, null -> Result.success(ChecadaRegistrada(guardadaAqui = true, sinConexion = !hayInternet()))
         }
     }
