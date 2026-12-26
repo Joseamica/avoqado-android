@@ -35,6 +35,8 @@ class TodaVentanaFiltraLaPistolaTest {
         // LectorHidDeLaVentana: la barrera la pone cada aviso que lo usa. MoreMenuScreen: su hoja ya no la abre nadie. ReportsScreen: el
         // calendario de Android.
         assertEquals(setOf("LectorHidDeLaVentana.kt", "MoreMenuScreen.kt", "ReportsScreen.kt"), sinContar.map { it.first }.toSet())
+        // Las letras del teclado de la pantalla van aparte: las oye la raíz del POS para todas sus ventanas.
+        assertEquals(1, llamadas("OirElTecladoDePantalla").findAll(fuentes.single { it.name == "AvoqadoNavGraph.kt" }.readText()).count())
     }
 
     /** Renglones completos: con la llamada en un comentario, o una de las cuatro quitada, esto truena (Codex r2 del código, #4). */

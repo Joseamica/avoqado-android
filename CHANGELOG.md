@@ -3,14 +3,14 @@
 ## [Unreleased]
 
 ### Fixed
-- **Esc cierra «Clientes» en Mesas y en Cobrar (WINDOWS, hz:f240839f:D13).** Sólo cerraba con la X. Cierra nada más «Clientes»: el «Buscar» que quede atrás
-  sigue ahí, y con «Crear cliente» encima Esc no hace nada, para no perder lo escrito. iOS: no aplica (es una tecla de la PC).
+- **Esc cierra «Clientes» en Mesas, en Cobrar y al terminar la venta (WINDOWS, hz:f240839f:D13).** Sólo cerraba con la X. Cierra nada más «Clientes»: el
+  «Buscar» que quede atrás sigue ahí, y con «Crear cliente» encima Esc no hace nada, para no perder lo escrito. iOS: no aplica (es una tecla de la PC).
 - **«Usar puntos» avisa cuando la venta sólo lleva «Otro importe» (ANDROID y WINDOWS, hz:f240839f:D12).** Dejaba tocar «Continuar» y contestaba un error
   en rojo. Ahora dice «Agrega productos para usar los puntos.» y, con un producto en la venta, se puede. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **La caja ya no se bloquea mientras se usa una ventana (ANDROID y WINDOWS, hz:f240839f:D11).** Un aviso, un menú, el «+» del calendario, «Reprogramar cita»,
   «¿Por qué lo rechazas?» y las comandas recientes son otra ventana, y lo que se tocaba ahí no llegaba al reloj del bloqueo: salía el PIN con la persona
-  usándola. Ahora cuenta como usar la caja; si nadie la toca, se bloquea a su hora. Las letras del teclado en pantalla de la tableta siguen sin contar,
-  igual que en el resto de la app. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+  usándola. Ahora cuenta como usar la caja; si nadie la toca, se bloquea a su hora. En la tableta también cuentan las letras del teclado de la pantalla,
+  ahí y en el resto de la app: antes salía el PIN a media frase. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Los demás buscadores ya no distinguen acentos (ANDROID y WINDOWS, hz:f240839f:D10).** En Promociones, Catálogo, el servicio de una cita, existencias,
   conteos, etiquetas, transferencias y compras (artículo, proveedor y lista), «cafe» no encontraba «Café…». Ahora sí, con o sin internet; los códigos se
   comparan igual que antes. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
