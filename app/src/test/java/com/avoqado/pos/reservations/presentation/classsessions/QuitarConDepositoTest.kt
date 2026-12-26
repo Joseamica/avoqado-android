@@ -1,0 +1,354 @@
+package com.avoqado.pos.reservations.presentation.classsessions
+
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isSelectable
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.lifecycle.SavedStateHandle
+import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.util.ConnectivityMonitor
+import com.avoqado.pos.customers.data.CustomersRepository
+import com.avoqado.pos.customers.presentation.CustomersViewModel
+import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import com.avoqado.pos.pos.data.ClassCheckoutSeed
+import com.avoqado.pos.pos.data.StaffRepository
+import com.avoqado.pos.reservations.data.ClaseSinConfirmar
+import com.avoqado.pos.reservations.data.ClassSessionApi
+import com.avoqado.pos.reservations.data.ClassSessionRepository
+import com.avoqado.pos.reservations.data.PendingReservationActionDao
+import com.avoqado.pos.reservations.data.ReservationApi
+import com.avoqado.pos.reservations.data.ReservationRepository
+import com.avoqado.pos.reservations.data.model.ClassSession
+import com.avoqado.pos.reservations.data.model.ClassSessionStatus
+import com.avoqado.pos.reservations.data.model.DecisionDelDeposito
+import com.avoqado.pos.reservations.data.model.DepositStatus
+import com.avoqado.pos.reservations.data.model.Reservation
+import com.avoqado.pos.reservations.data.model.ReservationChannel
+import com.avoqado.pos.reservations.data.model.ReservationStatus
+import com.avoqado.pos.reservations.domain.ReservationsCapability
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.serialization.json.Json
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.net.SocketTimeoutException
+
+/** hz:0e9fdf20:D4: quitar a alguien de su clase, o cancelarla entera, dice qué pasa con lo que ya pagaron en línea. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = android.app.Application::class, qualifiers = "w800dp-h1280dp")
+class QuitarConDepositoTest {
+    @get:Rule val rule = createComposeRule()
+
+    private val LA_DE_HOY = "Se cancelará su reservación."
+    private val CON_PREGUNTA = "Se cancela su reservación y no se puede deshacer."
+    private val NO_PUDIMOS = "No pudimos revisar si pagó en línea."
+    private val NO_SABEMOS = "Sin conexión: no sabemos si se guardó. Revisa la clase."
+    private val INSCRITOS = "Se cancelarán las reservaciones de los asistentes inscritos."
+    private val SIN_PRESENTARSE = "Incluye a quien no se presentó, si su pago sigue sin decidir."
+
+    private val api = mockk<ClassSessionApi>()
+    private val reservas = mockk<ReservationApi>()
+    private val red = mockk<ConnectivityMonitor>(relaxed = true) {
+        every { isConnected } returns MutableStateFlow(true)
+        every { isServerReachable } returns MutableStateFlow(true)
+        every { isFullyConnected } returns true
+        every { isOnline() } returns true
+    }
+    private lateinit var vm: ClassSessionDetailViewModel
+    /** Lo que contesta el SERVIDOR al leer la clase, y cuántas veces se le pidió. */
+    private lateinit var laClase: ClassSession
+    private var lecturas = 0
+    private var cerrada = false
+    private val quitadas = mutableListOf<Pair<String, String?>>()
+
+    private fun devoluciones(count: Int, total: String, noShowCount: Int = 0) =
+        ""","cancelRefunds":{"count":$count,"total":"$total","noShowCount":$noShowCount}"""
+
+    private fun clase(resto: String, vararg quienes: String = arrayOf("Ana López", "Eva Ruiz")) =
+        Json { ignoreUnknownKeys = true; isLenient = true }.decodeFromString(
+            ClassSession.serializer(),
+            """{"id":"s1","venueId":"v1","productId":"p1","product":{"id":"p1","name":"Yoga"},"startsAt":"2026-10-28T14:51:00.000Z",
+                "endsAt":"2026-10-28T15:51:00.000Z","duration":60,"capacity":40,"enrolled":${quienes.size},
+                "reservations":[${quienes.joinToString { """{"id":"$it","guestName":"$it","guestPhone":"55","status":"CONFIRMED","partySize":1}""" }}]$resto}""",
+        )
+
+    private fun ficha(quien: String, decision: DecisionDelDeposito?) = Reservation(
+        id = quien, venueId = "v1", confirmationCode = "RES-1", cancelSecret = "s",
+        status = ReservationStatus.CONFIRMED, channel = ReservationChannel.DASHBOARD,
+        startsAt = "2026-10-28T14:51:00.000Z", endsAt = "2026-10-28T15:51:00.000Z", duration = 60, guestName = quien,
+        createdAt = "...", updatedAt = "2026-10-28T10:00:00.000Z",
+        depositAmount = decision?.amount, depositStatus = decision?.let { DepositStatus.PAID }, depositDecision = decision,
+    )
+    private fun seDevuelve(cuanto: String = "300") = DecisionDelDeposito(cuanto, onCancel = "REFUND", cancelOptions = listOf("REFUND"))
+    private fun pregunta(cuanto: String = "300") = DecisionDelDeposito(cuanto, onCancel = "ASK", cancelOptions = listOf("REFUND", "KEEP"))
+    private fun lee(quien: String, decision: DecisionDelDeposito?) {
+        coEvery { reservas.releer(quien) } returns Result.success(ficha(quien, decision))
+    }
+
+    private fun abrir(clase: ClassSession, alQuitar: () -> Result<Unit> = { Result.success(Unit) }) {
+        laClase = clase
+        coEvery { api.get("s1", any()) } answers { lecturas++; Result.success(laClase) }
+        coEvery { api.removeAttendee("s1", any(), any()) } coAnswers { quitadas += secondArg<String>() to thirdArg<String?>(); alQuitar() }
+        vm = ClassSessionDetailViewModel(
+            repository = ClassSessionRepository(api, red),
+            customersRepository = mockk<CustomersRepository>().also { coEvery { it.fetchCustomers(any(), any()) } returns Result.success(emptyList()) },
+            staffRepository = mockk<StaffRepository>().also { coEvery { it.getActiveStaff(any()) } returns Result.success(emptyList()) },
+            secureStorage = mockk<SecureStorage>(relaxed = true).also { every { it.venueTimezone } returns "America/Mexico_City" },
+            classCheckoutSeed = ClassCheckoutSeed(),
+            savedStateHandle = SavedStateHandle(mapOf("sessionId" to "s1")),
+            reservationRepository = ReservationRepository(reservas, mockk<PendingReservationActionDao> { every { pendingCount() } returns flowOf(0) }, red),
+            capabilityProvider = { ReservationsCapability(true, true, true, true) },
+            connectivity = red,
+        )
+        val buscador = CustomersViewModel(mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true))
+        rule.setContent { AvoqadoTheme { ClassSessionDetailScreen({ cerrada = true }, {}, onChargeSeeded = null, viewModel = vm, buscador = buscador) } }
+        rule.waitForIdle()
+    }
+
+    private fun sale(texto: String) = rule.onNodeWithText(texto).assertExists()
+    private fun noSale(texto: String) = rule.onNodeWithText(texto).assertDoesNotExist()
+    private fun enVentana(texto: String): SemanticsNodeInteraction =
+        rule.onNode(hasText(texto) and hasClickAction() and hasAnyAncestor(isDialog()))
+    private fun tocar(texto: String) {
+        enVentana(texto).performClick()
+        rule.waitForIdle()
+    }
+    private fun sinVentana() = rule.onAllNodes(isDialog()).assertCountEquals(0)
+    private fun nadaMarcado(cuantos: Int) {
+        rule.onAllNodes(isSelectable() and hasAnyAncestor(isDialog())).assertCountEquals(cuantos)
+        repeat(cuantos) { rule.onAllNodes(isSelectable() and hasAnyAncestor(isDialog()))[it].assertIsNotSelected() }
+    }
+
+    /** [cual]: su lugar en la lista. */
+    private fun abrirQuitar(cual: Int = 0) {
+        rule.onNodeWithText("Asistentes (", substring = true).performSemanticsAction(SemanticsActions.OnClick)
+        rule.onAllNodesWithContentDescription("Eliminar")[cual].performSemanticsAction(SemanticsActions.OnClick)
+        rule.waitForIdle()
+    }
+
+    private fun abrirCancelar() {
+        rule.onNodeWithText("Cancelar sesión").performClick()
+        rule.waitForIdle()
+    }
+
+    // MARK: - Quitar a alguien
+
+    @Test fun `P1 si se devuelve sin preguntar lo dice, y eso es lo que manda`() {
+        lee("Ana López", seDevuelve())
+        abrir(clase(devoluciones(1, "300")))
+        abrirQuitar()
+        sale(LA_DE_HOY)
+        sale("Se le devuelven \$300.00 a su tarjeta.")
+        nadaMarcado(0)
+        tocar("Quitar")
+        assertEquals(listOf("Ana López" to "REFUND"), quitadas)
+        sale("¡Asistente eliminado!")
+    }
+
+    @Test fun `P1 si pregunta no deja quitar hasta elegir`() {
+        lee("Ana López", pregunta())
+        abrir(clase(devoluciones(1, "300")))
+        abrirQuitar()
+        sale(CON_PREGUNTA)
+        noSale(LA_DE_HOY)
+        sale("¿Qué hacemos con sus \$300.00?")
+        nadaMarcado(2)
+        enVentana("Quitar").assertIsNotEnabled().performClick()
+        assertTrue(quitadas.isEmpty())
+        tocar("El negocio se los queda")
+        enVentana("Quitar").assertIsEnabled()
+        tocar("Quitar")
+        noSale("¿Quitar a Ana López de la clase?") // el aviso de que quedó también es una ventana
+        assertEquals(listOf("Ana López" to "KEEP"), quitadas)
+    }
+
+    @Test fun `P1 mientras revisa no se puede quitar, y si no pudo lo dice y deja reintentar`() {
+        val lectura = CompletableDeferred<Result<Reservation>>()
+        coEvery { reservas.releer("Ana López") } coAnswers { lectura.await() }
+        abrir(clase(devoluciones(1, "300")))
+        abrirQuitar()
+        sale("Cargando…")
+        noSale(NO_PUDIMOS)
+        enVentana("Quitar").assertIsNotEnabled()
+
+        lectura.complete(Result.failure(SocketTimeoutException("timeout")))
+        rule.waitForIdle()
+        noSale("Cargando…")
+        sale(NO_PUDIMOS)
+        enVentana("Quitar").assertIsNotEnabled().performClick()
+        assertTrue(quitadas.isEmpty())
+
+        lee("Ana López", seDevuelve())
+        tocar("Reintentar")
+        noSale(NO_PUDIMOS)
+        tocar("Quitar")
+        assertEquals(listOf("Ana López" to "REFUND"), quitadas)
+    }
+
+    @Test fun `en la clase hay dinero pero no es de esta persona - la ventana y el envio de siempre`() {
+        lee("Ana López", null)
+        abrir(clase(devoluciones(1, "300")))
+        abrirQuitar()
+        sale(LA_DE_HOY)
+        noSale("Cargando…")
+        nadaMarcado(0)
+        tocar("Quitar")
+        assertEquals(listOf("Ana López" to null), quitadas)
+    }
+
+    private fun laVentanaDeSiempre(clase: ClassSession) {
+        abrir(clase)
+        abrirQuitar()
+        sale("¿Quitar a Ana López de la clase?")
+        sale(LA_DE_HOY)
+        noSale("Cargando…")
+        tocar("Quitar")
+        assertEquals(listOf("Ana López" to null), quitadas)
+        coVerify(exactly = 0) { reservas.releer(any()) }
+    }
+    @Test fun `sin dinero en la clase no lee nada`() = laVentanaDeSiempre(clase(devoluciones(0, "0")))
+    @Test fun `con un SERVIDOR anterior no lee nada`() = laVentanaDeSiempre(clase(""))
+
+    @Test fun `P1 lo que se marco para una persona no pasa a la otra`() {
+        lee("Ana López", pregunta("300"))
+        val laDeEva = CompletableDeferred<Result<Reservation>>()
+        coEvery { reservas.releer("Eva Ruiz") } coAnswers { laDeEva.await() }
+        abrir(clase(devoluciones(2, "550")))
+        abrirQuitar(0)
+        tocar("Se le devuelven")
+        enVentana("Quitar").assertIsEnabled()
+        rule.onNode(hasContentDescription("Cerrar") and hasAnyAncestor(isDialog())).performClick()
+        rule.waitForIdle()
+        sinVentana()
+
+        abrirQuitar(1)
+        sale("¿Quitar a Eva Ruiz de la clase?")
+        noSale("¿Qué hacemos con sus \$300.00?")
+        enVentana("Quitar").assertIsNotEnabled()
+        laDeEva.complete(Result.success(ficha("Eva Ruiz", pregunta("250"))))
+        rule.waitForIdle()
+        sale("¿Qué hacemos con sus \$250.00?")
+        nadaMarcado(2)
+        enVentana("Quitar").assertIsNotEnabled()
+        assertTrue(quitadas.isEmpty())
+    }
+
+    @Test fun `otro aparato ya la quito - la ventana se cierra`() {
+        lee("Ana López", pregunta())
+        abrir(clase(devoluciones(1, "300")))
+        abrirQuitar()
+        laClase = laClase.copy(capacity = 39)
+        vm.refresh(background = true)
+        rule.waitForIdle()
+        sale("¿Quitar a Ana López de la clase?") // sigue en la lista: la ventana también
+
+        laClase = clase("", "Eva Ruiz")
+        vm.refresh(background = true)
+        rule.waitForIdle()
+        sinVentana()
+        assertTrue(quitadas.isEmpty())
+    }
+
+    @Test fun `P1 quitar sin respuesta - no afirma nada, dura y relee la clase`() {
+        abrir(clase("")) { laClase = clase("", "Eva Ruiz"); Result.failure(ClaseSinConfirmar()) }
+        abrirQuitar()
+        val antes = lecturas
+        tocar("Quitar")
+        assertEquals("se relee una vez", antes + 1, lecturas)
+        noSale("Ana López")
+        rule.mainClock.advanceTimeBy(6_000)
+        sale(NO_SABEMOS)
+        noSale("¡Asistente eliminado!")
+    }
+
+    @Test fun `un no del SERVIDOR al quitar se dice, y la clase se relee`() {
+        abrir(clase("")) { Result.failure(IllegalStateException("Ya llegó a la clase: no se puede quitar.")) }
+        abrirQuitar()
+        val antes = lecturas
+        tocar("Quitar")
+        sale("Ya llegó a la clase: no se puede quitar.")
+        assertEquals(antes + 1, lecturas)
+    }
+
+    // MARK: - Cancelar la clase entera
+
+    @Test fun `P1 cancelar la clase dice cuanto se devuelve, con lo que hay al abrir`() {
+        abrir(clase(devoluciones(1, "300")))
+        // Pagaron dos más con la pantalla abierta.
+        laClase = clase(devoluciones(3, "900"))
+        val antes = lecturas
+        abrirCancelar()
+        assertEquals("se relee al abrir", antes + 1, lecturas)
+        sale(INSCRITOS)
+        sale("Se devuelven \$900.00 en total de 3 reservas pagadas en línea.")
+        noSale(SIN_PRESENTARSE)
+        nadaMarcado(0)
+        enVentana("Cancelar sesión").assertIsEnabled()
+    }
+
+    @Test fun `cancelar la clase con una sola pagada, que ademas no se presento`() {
+        abrir(clase(devoluciones(1, "300", noShowCount = 1)))
+        abrirCancelar()
+        sale("Se devuelven \$300.00 de una reserva pagada en línea.")
+        sale(SIN_PRESENTARSE)
+    }
+
+    @Test fun `cancelar la clase con un monto ilegible no inventa cuanto`() {
+        abrir(clase(devoluciones(2, "?")))
+        abrirCancelar()
+        sale("Se devuelve el dinero de 2 reservas pagadas en línea.")
+    }
+
+    @Test fun `cancelar la clase sin dinero dice lo de siempre`() {
+        abrir(clase(devoluciones(0, "0")))
+        abrirCancelar()
+        sale(INSCRITOS)
+        rule.onNodeWithText("Se devuelve", substring = true).assertDoesNotExist()
+        noSale(SIN_PRESENTARSE)
+    }
+
+    @Test fun `con un SERVIDOR anterior cancelar la clase no la relee`() {
+        abrir(clase(""))
+        val antes = lecturas
+        abrirCancelar()
+        sale(INSCRITOS)
+        rule.onNodeWithText("Se devuelve", substring = true).assertDoesNotExist()
+        assertEquals(antes, lecturas)
+    }
+
+    @Test fun `P1 cancelar la clase sin respuesta - no afirma nada, dura y ensena como quedo`() {
+        abrir(clase(devoluciones(1, "300")))
+        coEvery { api.cancel("s1") } answers { laClase = laClase.copy(status = ClassSessionStatus.CANCELLED); Result.failure(ClaseSinConfirmar()) }
+        abrirCancelar()
+        tocar("Cancelar sesión")
+        sale("Cancelada") // releída
+        rule.mainClock.advanceTimeBy(6_000)
+        sale(NO_SABEMOS)
+        noSale("Sesión cancelada")
+        assertEquals("sigue en la clase", false, cerrada)
+        coVerify(exactly = 1) { api.cancel("s1") }
+    }
+}

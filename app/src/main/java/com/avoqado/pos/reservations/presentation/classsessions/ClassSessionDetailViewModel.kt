@@ -19,9 +19,11 @@ import com.avoqado.pos.reservations.data.model.AddAttendeeRequest
 import com.avoqado.pos.reservations.data.model.ClassSessionStatus
 import com.avoqado.pos.reservations.data.model.ClassSession
 import com.avoqado.pos.reservations.data.model.ClassSessionAttendee
+import com.avoqado.pos.reservations.data.model.Reservation
 import com.avoqado.pos.reservations.data.model.UpdateClassSessionRequest
 import com.avoqado.pos.reservations.domain.ReservationsCapability
 import com.avoqado.pos.reservations.domain.UndoNoShowTexts
+import com.avoqado.pos.reservations.presentation.detail.DestinoDelDeposito
 import com.avoqado.pos.reservations.presentation.undo.UndoNoShowFlow
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -50,7 +52,7 @@ class ClassSessionDetailViewModel @Inject constructor(
     private val secureStorage: SecureStorage,
     private val classCheckoutSeed: ClassCheckoutSeed,
     savedStateHandle: SavedStateHandle,
-    reservationRepository: ReservationRepository,
+    private val reservationRepository: ReservationRepository,
     capabilityProvider: Provider<ReservationsCapability>,
     connectivity: ConnectivityMonitor,
 ) : ViewModel() {
@@ -378,9 +380,12 @@ class ClassSessionDetailViewModel @Inject constructor(
         }
     }
 
-    fun removeAttendee(reservationId: String) {
-        submit("¡Asistente eliminado!") { repository.removeAttendee(sessionId, reservationId) }
+    fun removeAttendee(reservationId: String, deposit: DestinoDelDeposito? = null) {
+        submit("¡Asistente eliminado!") { repository.removeAttendee(sessionId, reservationId, deposit?.name) }
     }
+
+    /** hz:0e9fdf20:D4: la lista de la clase no dice si alguien pagó en línea; su ficha sí. */
+    suspend fun loQuePago(reservationId: String): Result<Reservation> = reservationRepository.releer(reservationId)
 
     fun cancel() {
         submit("Sesión cancelada") { repository.cancel(sessionId) }

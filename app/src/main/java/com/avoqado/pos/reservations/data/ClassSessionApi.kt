@@ -11,15 +11,20 @@ import com.avoqado.pos.reservations.data.model.CreateClassSessionRequest
 import com.avoqado.pos.reservations.data.model.UpdateClassSessionRequest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import okhttp3.MediaType.Companion.toMediaType
 import com.avoqado.pos.core.data.network.EnvioConLlave
 import com.avoqado.pos.core.data.network.RespuestaProhibida
 import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.core.data.network.SesionCambiada
+import com.avoqado.pos.core.data.network.SesionSinRenovar
 import com.avoqado.pos.core.data.network.conSello
 import com.avoqado.pos.core.data.network.leerCancelable
+import com.avoqado.pos.core.data.network.nuncaSalio
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -87,7 +92,7 @@ class ClassSessionApi @Inject constructor(
             .url("${base() ?: error("No venue")}/$sessionId/cancel")
             .post(ByteArray(0).toRequestBody(jsonMedia))
             .build()
-    }.mapCatching { json.decodeFromString(ClassSession.serializer(), it) }
+    }.mapCatching { json.decodeFromString(ClassSession.serializer(), it) }.oNoSabemos()
 
     /** Lo que se mandó y no contestó. Se cambia al quitar a alguien: volver a inscribirla ya es otra inscripción. */
     @Volatile private var altas = altasDeCero()
@@ -121,9 +126,22 @@ class ClassSessionApi @Inject constructor(
 
     private fun leerAsistente(cuerpo: String) = runCatching { json.decodeFromString(ClassSessionAttendee.serializer(), cuerpo) }
 
-    suspend fun removeAttendee(sessionId: String, reservationId: String): Result<Unit> = call {
-        Request.Builder().url("${base() ?: error("No venue")}/$sessionId/attendees/$reservationId").delete().build()
-    }.map { altas = altasDeCero() }
+    /** [deposit]: qué se hace con lo que ya pagó en línea (hz:0e9fdf20:D4). Sin nada que decidir, va sin cuerpo como siempre. */
+    suspend fun removeAttendee(sessionId: String, reservationId: String, deposit: String? = null): Result<Unit> = call {
+        Request.Builder().url("${base() ?: error("No venue")}/$sessionId/attendees/$reservationId")
+            .run { if (deposit == null) delete() else delete(buildJsonObject { put("deposit", deposit) }.toString().toRequestBody(jsonMedia)) }
+            .build()
+    }.map { }.oNoSabemos().also { if (it.isSuccess || it.exceptionOrNull() is ClaseSinConfirmar) altas = altasDeCero() }
+
+    /** Lo que no trae una respuesta cierta (se cortó, un 5xx de un intermediario, un 2xx ilegible) pudo quedar: no se afirma nada. */
+    private fun <T> Result<T>.oNoSabemos(): Result<T> = recoverCatching { e ->
+        throw when {
+            e is SesionSinRenovar || e.message == RED_DEL_LOCAL -> e // no llegó, y ya trae su texto
+            nuncaSalio(e) -> ClassSessionRepository.OfflineRequiredException()
+            e is java.io.IOException || e is SerializationException || e.message.orEmpty().startsWith("HTTP 5") -> ClaseSinConfirmar()
+            else -> e
+        }
+    }
 
     /**
      * @param background la petición corre SOLA (carga inicial, tick periódico,
@@ -170,7 +188,7 @@ class ClassSessionApi @Inject constructor(
                 403 -> if (RespuestaProhibida.esDenegacionPropia(body)) {
                     error("No tienes permiso para esta acción")
                 } else {
-                    throw java.io.IOException("La red del local no dejó pasar la conexión con Avoqado")
+                    throw java.io.IOException(RED_DEL_LOCAL)
                 }
                 404 -> error("Sesión no encontrada")
                 // 409/422 y demás: el server manda el motivo EXACTO en español
@@ -179,6 +197,10 @@ class ClassSessionApi @Inject constructor(
                 else -> error(apiErrorMessage(code, body))
             }
         }
+
+    private companion object {
+        const val RED_DEL_LOCAL = "La red del local no dejó pasar la conexión con Avoqado"
+    }
 }
 
 /** hz:99e19f75:D3: salió y no se sabe si quedó. Repetir es seguro (misma llave). [sinRed]: la repetición no pudo salir, y sigue sin saberse. */
@@ -186,6 +208,9 @@ class InscripcionSinConfirmar(sinRed: Boolean = false) : Exception(
     if (sinRed) "Sin conexión. No se sabe si quedó en la clase. Inténtalo otra vez cuando vuelva el internet: no se inscribe ni se descuenta dos veces."
     else "No se sabe si quedó en la clase. Inténtalo otra vez: no se inscribe ni se descuenta dos veces.",
 )
+
+/** hz:0e9fdf20:D4: quitar o cancelar salió y no contestó. Van sin llave: no se repiten solas, se relee la clase. */
+class ClaseSinConfirmar : Exception("Sin conexión: no sabemos si se guardó. Revisa la clase.")
 
 /**
  * El SERVIDOR no escribió nada: ya tiene lugar en esta clase o, si es [aMano], hace rato alguien le descontó una clase desde su ficha. La pantalla

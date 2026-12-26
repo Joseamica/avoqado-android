@@ -47,21 +47,23 @@ class ClassSessionRepository @Inject constructor(
         mutate { api.update(sessionId, request) }
 
     suspend fun cancel(sessionId: String): Result<ClassSession> =
-        mutate { api.cancel(sessionId) }
+        mutate(releerSiFalla = true) { api.cancel(sessionId) }
 
     suspend fun addAttendee(sessionId: String, request: AddAttendeeRequest): Result<ClassSessionAttendee> =
         mutate { api.addAttendee(sessionId, request) }
 
-    suspend fun removeAttendee(sessionId: String, reservationId: String): Result<Unit> =
-        mutate { api.removeAttendee(sessionId, reservationId) }
+    suspend fun removeAttendee(sessionId: String, reservationId: String, deposit: String? = null): Result<Unit> =
+        mutate(releerSiFalla = true) { api.removeAttendee(sessionId, reservationId, deposit) }
 
-    private suspend fun <T> mutate(block: suspend () -> Result<T>): Result<T> {
+    /** [releerSiFalla] (hz:0e9fdf20:D4): sin respuesta pudo quedar, y con un «no» la lista era vieja. */
+    private suspend fun <T> mutate(releerSiFalla: Boolean = false, block: suspend () -> Result<T>): Result<T> {
         if (!connectivity.isOnline()) {
             return Result.failure(OfflineRequiredException())
         }
         val result = block()
         // Sin confirmar también se relee: pudo haber quedado.
-        if (result.isSuccess || result.exceptionOrNull() is InscripcionSinConfirmar) _changes.tryEmit(Unit)
+        val fallo = result.exceptionOrNull()
+        if (fallo == null || fallo is InscripcionSinConfirmar || (releerSiFalla && fallo !is OfflineRequiredException)) _changes.tryEmit(Unit)
         return result
     }
 

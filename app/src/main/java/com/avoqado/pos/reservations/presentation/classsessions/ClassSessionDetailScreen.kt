@@ -37,6 +37,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
@@ -78,14 +79,21 @@ import com.avoqado.pos.designsystem.components.AvoqadoSuccessToast
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.components.SearchPillField
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import com.avoqado.pos.pos.presentation.checkout.montoDelAnticipo
+import com.avoqado.pos.reservations.data.ClaseSinConfirmar
 import com.avoqado.pos.reservations.data.model.ClassSession
 import com.avoqado.pos.reservations.data.model.ClassSessionAttendee
 import com.avoqado.pos.reservations.data.model.ClassSessionStatus
+import com.avoqado.pos.reservations.data.model.DevolucionesDeLaClase
+import com.avoqado.pos.reservations.data.model.Reservation
 import com.avoqado.pos.reservations.data.model.ReservationStatus
 import com.avoqado.pos.reservations.presentation.components.ReservationStatusBadge
 import com.avoqado.pos.reservations.domain.UndoNoShowTexts
 import com.avoqado.pos.reservations.presentation.classsessions.ClassSessionDetailViewModel.AlInscribir
 import com.avoqado.pos.reservations.presentation.classsessions.ClassSessionDetailViewModel.Boton
+import com.avoqado.pos.reservations.presentation.detail.DepositoAlCancelar
+import com.avoqado.pos.reservations.presentation.detail.DestinoDelDeposito
+import com.avoqado.pos.reservations.presentation.detail.depositoAlCancelar
 import com.avoqado.pos.reservations.presentation.undo.UndoNoShowOverlays
 import kotlinx.coroutines.launch
 import java.time.ZonedDateTime
@@ -128,7 +136,11 @@ fun ClassSessionDetailScreen(
                 success = it
                 if (it == "Sesión cancelada") onClose()
             },
-            onFailure = { scope.launch { snackbar.showSnackbar(it.message ?: "No se pudo completar la acción") } },
+            onFailure = {
+                // «No sabemos si se guardó» dura más: si no estaba mirando, alcanza a leerlo (hz:0e9fdf20:D4).
+                val cuanto = if (it is ClaseSinConfirmar) SnackbarDuration.Long else SnackbarDuration.Short
+                scope.launch { snackbar.showSnackbar(it.message ?: "No se pudo completar la acción", duration = cuanto) }
+            },
         )
     }
 
@@ -139,6 +151,11 @@ fun ClassSessionDetailScreen(
             showCancelConfirm = false
             attendeeToRemove = null
         }
+    }
+
+    // hz:0e9fdf20:D4: otro aparato ya quitó a esa persona: no se pregunta por alguien que ya no está.
+    LaunchedEffect(session) {
+        if (session?.reservations?.none { it.id == attendeeToRemove?.id } == true) attendeeToRemove = null
     }
 
     // Walk-in "Inscribir y cobrar": seat reserved + cart seeded → jump to register.
@@ -192,7 +209,11 @@ fun ClassSessionDetailScreen(
                     Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Asistentes (${s.asistentes}/${s.capacity})") })
                 }
                 if (selectedTab == 0) {
-                    DetailsTab(s, viewModel.zone, onCancel = { showCancelConfirm = true })
+                    DetailsTab(s, viewModel.zone, onCancel = {
+                        showCancelConfirm = true
+                        // Alguien pudo pagar o faltar con la pantalla abierta (hz:0e9fdf20:D4).
+                        if (s.cancelRefunds != null) viewModel.refresh(background = true)
+                    })
                 } else {
                     AttendeesTab(
                         s,
@@ -241,25 +262,22 @@ fun ClassSessionDetailScreen(
                     fullWidth = true,
                 )
             },
-        ) {}
+        ) {
+            session?.cancelRefunds?.takeIf { it.count > 0 }?.let { LoQueSeDevuelve(it) }
+        }
     }
 
     attendeeToRemove?.let { attendee ->
-        AvoqadoDialog(
-            title = "¿Quitar a ${attendee.displayName} de la clase?",
-            description = "Se cancelará su reservación.",
+        QuitarDeLaClase(
+            attendee,
+            hayDinero = (session?.cancelRefunds?.count ?: 0) > 0,
+            loQuePago = viewModel::loQuePago,
             onDismiss = { attendeeToRemove = null },
-            actionButton = {
-                PrimaryButton(
-                    text = "Quitar",
-                    onClick = {
-                        attendeeToRemove = null
-                        viewModel.removeAttendee(attendee.id)
-                    },
-                    fullWidth = true,
-                )
+            onQuitar = { deposit ->
+                attendeeToRemove = null
+                viewModel.removeAttendee(attendee.id, deposit)
             },
-        ) {}
+        )
     }
 
     success?.let { label ->
@@ -276,6 +294,66 @@ fun ClassSessionDetailScreen(
         }
     }
     UndoNoShowOverlays(viewModel.undo)
+}
+
+/**
+ * hz:0e9fdf20:D4: con [hayDinero] en la clase, si es de esta persona lo dice su ficha, no la lista: hasta leerla no se puede quitar. Lo leído y
+ * lo elegido son de ESTA persona y de esta vez.
+ */
+@Composable
+private fun QuitarDeLaClase(
+    attendee: ClassSessionAttendee,
+    hayDinero: Boolean,
+    loQuePago: suspend (String) -> Result<Reservation>,
+    onDismiss: () -> Unit,
+    onQuitar: (DestinoDelDeposito?) -> Unit,
+) {
+    var lectura by remember(attendee.id) { mutableStateOf<Result<Reservation>?>(null) }
+    var elegido by remember(attendee.id) { mutableStateOf<DestinoDelDeposito?>(null) }
+    var intento by remember(attendee.id) { mutableIntStateOf(0) }
+    LaunchedEffect(attendee.id, hayDinero, intento) {
+        if (!hayDinero) return@LaunchedEffect
+        lectura = null
+        lectura = loQuePago(attendee.id)
+    }
+    val r = lectura?.getOrNull()
+    val dinero = depositoAlCancelar(r?.depositDecision, elegido)
+    AvoqadoDialog(
+        title = "¿Quitar a ${attendee.displayName} de la clase?",
+        description = if (dinero.opciones.isEmpty()) "Se cancelará su reservación." else "Se cancela su reservación y no se puede deshacer.",
+        onDismiss = onDismiss,
+        actionButton = {
+            PrimaryButton(text = "Quitar", onClick = { onQuitar(dinero.deposit) }, enabled = (!hayDinero || r != null) && !dinero.falta, fullWidth = true)
+        },
+    ) {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            when {
+                r != null -> DepositoAlCancelar(r, elegido, onElegir = { elegido = it }, enabled = true)
+                !hayDinero -> {}
+                lectura == null -> Text("Cargando…", style = MaterialTheme.typography.bodyMedium)
+                else -> {
+                    Text("No pudimos revisar si pagó en línea.", style = MaterialTheme.typography.bodyMedium)
+                    OutlinedButton(onClick = { intento++ }, shape = RoundedCornerShape(50)) { Text("Reintentar") }
+                }
+            }
+        }
+    }
+}
+
+/** hz:0e9fdf20:D4: no pregunta qué hacer con ese dinero: el que cancela es el negocio, y se devuelve. */
+@Composable
+private fun LoQueSeDevuelve(d: DevolucionesDeLaClase) {
+    val monto = montoDelAnticipo(d.total)
+    val cuales = if (d.count == 1) "una reserva pagada en línea." else "${d.count} reservas pagadas en línea."
+    val cuanto = when {
+        monto == null -> "Se devuelve el dinero de $cuales"
+        d.count == 1 -> "Se devuelven $monto de $cuales"
+        else -> "Se devuelven $monto en total de $cuales"
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.xs)) {
+        Text(cuanto, style = MaterialTheme.typography.bodyMedium)
+        if (d.noShowCount > 0) Text("Incluye a quien no se presentó, si su pago sigue sin decidir.", style = MaterialTheme.typography.bodyMedium)
+    }
 }
 
 /** hz:99e19f75:D3: su paquete no la cubrió, ya estaba en la clase o no se sabe si quedó. Sin la pestaña «Cobrar» (recepción), sólo «Entendido». */
