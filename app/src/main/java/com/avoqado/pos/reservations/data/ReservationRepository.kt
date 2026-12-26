@@ -309,11 +309,10 @@ class ReservationRepository @Inject constructor(
         zone: java.time.ZoneId,
         productId: String? = null,
         staffId: String? = null,
-        includeFull: Boolean = false,
         windowSemantics: String? = null,
         reservationId: String? = null,
     ): Result<List<ReservationTimeSlot>> =
-        api.availability(date.toString(), durationMin, productId, staffId, includeFull, windowSemantics, reservationId).map { slots ->
+        api.availability(date.toString(), durationMin, productId, staffId, windowSemantics, reservationId).map { slots ->
             slots.mapNotNull { slot ->
                 runCatching {
                     ReservationTimeSlot(

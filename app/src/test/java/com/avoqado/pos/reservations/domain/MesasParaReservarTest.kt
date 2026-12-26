@@ -12,7 +12,6 @@ class MesasParaReservarTest {
         Table("m1", "1", 2), Table("m2", "2", 4), Table("m3", "3", 6), Table("m4", "Terraza 1", 1),
         Table("m5", "5", 0), Table("vieja", "9", 4, active = false), Table("barra", "Barra 1", 1, isTabSlot = true),
     )
-    private val ocho = LocalTime.of(20, 0)
 
     @Test
     fun `primero las libres donde caben, luego las chicas y al final las ocupadas`() {
@@ -39,14 +38,33 @@ class MesasParaReservarTest {
 
     @Test
     fun `avisa si la elegida está ocupada o es chica, y nada si queda bien o no se sabe`() {
-        fun aviso(id: String?, libres: MesasLibres, personas: Int) = avisoDeLaMesa(salon, libres, personas, id, ocho)
+        fun aviso(id: String?, libres: MesasLibres, personas: Int) = avisoDeLaMesa(salon, libres, personas, id)
         val libres = MesasLibres.Son(setOf("m1", "m3"))
-        assertEquals("Mesa 2 está ocupada a las 20:00. Elige otra o «Sin mesa».", aviso("m2", libres, 2))
+        assertEquals("Mesa 2 la necesita otra reserva en ese horario. Elige otra o «Sin mesa».", aviso("m2", libres, 2))
         assertEquals("Mesa 1 es para 2 personas y la reserva es de 4.", aviso("m1", libres, 4))
         assertNull(aviso("m3", libres, 4))
         assertNull(aviso(null, libres, 4))
         assertNull(aviso("m2", MesasLibres.NoSeSabe, 2))
         assertNull("sin dato de personas no se inventa", aviso("m5", MesasLibres.NoSeSabe, 9))
+    }
+
+    @Test
+    fun `quien llega entre dos horarios ve las mesas libres en los dos`() {
+        val porHora = mapOf(LocalTime.of(14, 30) to setOf("m1", "m2"), LocalTime.of(15, 0) to setOf("m2", "m3"), LocalTime.of(18, 0) to setOf("m1"))
+        fun a(h: Int, m: Int, duracion: Int = 90) = mesasLibresA(LocalTime.of(h, m), porHora, duracion)
+        assertEquals("la del horario, tal cual", MesasLibres.Son(setOf("m1", "m2")), a(14, 30))
+        assertEquals(MesasLibres.Son(setOf("m2")), a(14, 37))
+        assertEquals("entre los dos falta un rato que nadie revisó", MesasLibres.NoSeSabe, a(16, 0))
+        assertEquals(MesasLibres.NoSeSabe, a(14, 37, duracion = 20))
+        assertEquals("antes de abrir", MesasLibres.NoSeSabe, a(9, 0))
+        assertEquals("después del último", MesasLibres.NoSeSabe, a(19, 0))
+    }
+
+    @Test
+    fun `mientras pregunta o si no supo, lo dice`() {
+        assertEquals("Revisando qué mesas están ocupadas…", loQueFaltaSaber(MesasLibres.Revisando))
+        assertEquals("No sabemos qué mesas están ocupadas a esa hora.", loQueFaltaSaber(MesasLibres.NoSeSabe))
+        assertNull(loQueFaltaSaber(MesasLibres.Son(emptySet())))
     }
 
     // MARK: - hz:b0318b41:D1: una mesa se reserva sin elegir servicio

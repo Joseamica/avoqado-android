@@ -44,8 +44,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.reservations.presentation.create.CreateReservationViewModel
-import com.avoqado.pos.reservations.domain.MesasLibres
 import com.avoqado.pos.reservations.domain.avisoDeLaMesa
+import com.avoqado.pos.reservations.domain.loQueFaltaSaber
 import com.avoqado.pos.reservations.domain.mesasParaReservar
 
 /**
@@ -146,16 +146,19 @@ fun DetailsSection(viewModel: CreateReservationViewModel) {
                                 },
                                 label = { Text(opcion.texto) },
                                 colors = if (opcion.ocupada) {
-                                    FilterChipDefaults.filterChipColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                                    // Letra apagada y no fondo gris: el gris es el de la elegida.
+                                    FilterChipDefaults.filterChipColors(labelColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
                                 } else {
                                     FilterChipDefaults.filterChipColors()
                                 },
                             )
                         }
                     }
-                    val aviso = avisoDeLaMesa(tables, mesasLibres, draft.partySize, draft.tableId, draft.time)
-                        ?: "No sabemos cuáles están ocupadas a esa hora.".takeIf { mesasLibres == MesasLibres.NoSeSabe }
-                    if (aviso != null) {
+                    val aviso = listOfNotNull(
+                        avisoDeLaMesa(tables, mesasLibres, draft.partySize, draft.tableId),
+                        loQueFaltaSaber(mesasLibres),
+                    ).joinToString(" ")
+                    if (aviso.isNotEmpty()) {
                         Text(
                             text = aviso,
                             style = MaterialTheme.typography.bodyMedium,
@@ -170,7 +173,7 @@ fun DetailsSection(viewModel: CreateReservationViewModel) {
         if (staff.isNotEmpty()) {
             item("staff") {
                 Column {
-                    SectionHeader("STAFF ASIGNADO")
+                    SectionHeader("PERSONAL ASIGNADO")
                     ChipRow {
                         item("any") {
                             FilterChip(

@@ -20,11 +20,13 @@ import com.avoqado.pos.reservations.data.model.Reservation
 import com.avoqado.pos.reservations.data.model.ReservationChannel
 import com.avoqado.pos.reservations.domain.CreateReservationDraft
 import com.avoqado.pos.reservations.domain.MesasLibres
+import com.avoqado.pos.reservations.domain.mesasLibresA
 import com.avoqado.pos.reservations.domain.reservaMesas
 import com.avoqado.pos.reservations.domain.servicioOpcional
 import com.avoqado.pos.tables.data.Table
 import com.avoqado.pos.tables.data.TablesRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -97,7 +99,7 @@ class CreateReservationViewModel @Inject constructor(
     /** De qué día, duración, servicio y persona son: con otros, las de antes ya no dicen nada. */
     private var mesasPorHoraDe: List<Any?>? = null
     val mesasLibres: StateFlow<MesasLibres> = combine(_draft, _mesasPorHora) { d, porHora ->
-        if (porHora == null) MesasLibres.Revisando else porHora[d.time]?.let(MesasLibres::Son) ?: MesasLibres.NoSeSabe
+        if (porHora == null) MesasLibres.Revisando else mesasLibresA(d.time, porHora, d.durationMinutes)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, MesasLibres.Revisando)
 
     private val _staffAware = MutableStateFlow(false)
@@ -138,18 +140,23 @@ class CreateReservationViewModel @Inject constructor(
                 _mesasPorHora.value = emptyMap()
                 return@launch
             }
-            repository.availableSlots(
+            val respuesta = repository.availableSlots(
                 date = d.date,
                 durationMin = d.durationMinutes,
                 zone = zone,
                 productId = d.productId,
                 staffId = d.assignedStaffId,
-                includeFull = usesStaffAwareAppointment(d),
                 windowSemantics = "base".takeIf { usesStaffAwareAppointment(d) },
                 reservationId = editingId,
             )
+            ensureActive() // el repositorio se traga la cancelación: una consulta reemplazada no publica nada
+            respuesta
                 .onSuccess { horas ->
-                    _availableSlots.value = horas
+                    // Sólo se ofrecen las que faltan; las llenas, nada más por profesionista (ahí se puede sobre-agendar).
+                    val ahora = VenueTimeZone.now(zone.id).toLocalDateTime()
+                    _availableSlots.value = horas.filter {
+                        (it.available || usesStaffAwareAppointment(d)) && d.date.atTime(it.time).isAfter(ahora)
+                    }
                     _mesasPorHora.value = horas.mapNotNull { h -> h.mesasLibres?.let { h.time to it } }.toMap()
                 }
                 .onFailure {
@@ -553,6 +560,7 @@ class CreateReservationViewModel @Inject constructor(
                 // que se toque después es otro cambio sobre ella: otra llave.
                 else -> (respuesta.exceptionOrNull() as? ReservationRepository.UnknownOutcomeException)?.current?.let { releida ->
                     _draft.update { borrador -> seedFromReservation(borrador, releida) }
+                    loadSlots() // puede traer otra hora
                     savedStateHandle.remove<String>(LLAVE_DEL_FORMULARIO)
                     Result.failure(ReservationRepository.UnknownOutcomeException(EDITAR_SIN_SABER_CON_RELEIDA, releida))
                 } ?: respuesta

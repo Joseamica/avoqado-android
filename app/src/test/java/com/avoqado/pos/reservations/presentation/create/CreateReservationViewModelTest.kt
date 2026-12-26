@@ -79,7 +79,7 @@ class CreateReservationViewModelTest {
             ),
         )
         coEvery {
-            repository.availableSlots(any(), any(), any(), any(), any(), any(), any(), any())
+            repository.availableSlots(any(), any(), any(), any(), any(), any(), any())
         } returnsMany listOf(
             // Initial legacy load before a service is selected.
             Result.success(emptyList()),
@@ -138,7 +138,7 @@ class CreateReservationViewModelTest {
         coEvery { staffRepository.getActiveStaff() } returns Result.success(emptyList())
         coEvery { productsRepository.fetchProducts(any()) } returns Unit
         coEvery { repository.reservationSettings() } returns Result.failure(IllegalStateException("sin ajustes en la prueba"))
-        coEvery { repository.availableSlots(any(), any(), any(), any(), any(), any(), any(), any()) } returns Result.success(emptyList())
+        coEvery { repository.availableSlots(any(), any(), any(), any(), any(), any(), any()) } returns Result.success(emptyList())
         return CreateReservationViewModel(
             repository,
             customersRepository,
@@ -427,7 +427,7 @@ class CreateReservationViewModelTest {
         coEvery { staff.getActiveStaff() } returns Result.success(emptyList())
         coEvery { productos.fetchProducts(any()) } returns Unit
         coEvery { repo.reservationSettings() } returns Result.failure(IllegalStateException("sin ajustes"))
-        coEvery { repo.availableSlots(any(), any(), any(), any(), any(), any(), any(), any()) } returns Result.success(emptyList())
+        coEvery { repo.availableSlots(any(), any(), any(), any(), any(), any(), any()) } returns Result.success(emptyList())
         return CreateReservationViewModel(repo, c, productos, tablas, staff, mockk(relaxed = true), almacen, SavedStateHandle())
     }
 
@@ -469,7 +469,7 @@ class CreateReservationViewModelTest {
     fun `D27 - las mesas libres son las de la hora elegida, y cambian con ella`() = runTest(dispatcher) {
         val repo: ReservationRepository = mockk(relaxed = true)
         val vm = vmConHoras(repo)
-        coEvery { repo.availableSlots(any(), any(), any(), any(), any(), any(), any(), any()) } returns
+        coEvery { repo.availableSlots(any(), any(), any(), any(), any(), any(), any()) } returns
             Result.success(listOf(hora(20, "m1"), hora(21, "m1", "m2")))
         vm.loadSlots(); advanceUntilIdle()
 
@@ -484,10 +484,10 @@ class CreateReservationViewModelTest {
     fun `D27 - sumar personas no las borra mientras vuelve a preguntar, y otro dia si`() = runTest(dispatcher) {
         val repo: ReservationRepository = mockk(relaxed = true)
         val vm = vmConHoras(repo)
-        coEvery { repo.availableSlots(any(), any(), any(), any(), any(), any(), any(), any()) } returns Result.success(listOf(hora(20, "m1")))
+        coEvery { repo.availableSlots(any(), any(), any(), any(), any(), any(), any()) } returns Result.success(listOf(hora(20, "m1")))
         vm.loadSlots(); advanceUntilIdle()
         val llega = CompletableDeferred<Unit>()
-        coEvery { repo.availableSlots(any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers { llega.await(); Result.success(listOf(hora(20, "m2"))) }
+        coEvery { repo.availableSlots(any(), any(), any(), any(), any(), any(), any()) } coAnswers { llega.await(); Result.success(listOf(hora(20, "m2"))) }
 
         vm.updatePartySize(4); runCurrent()
         assertEquals(MesasLibres.Son(setOf("m1")), vm.mesasLibres.value)
@@ -501,9 +501,9 @@ class CreateReservationViewModelTest {
     fun `D27 - sin red no se sabe, aunque antes si se supiera`() = runTest(dispatcher) {
         val repo: ReservationRepository = mockk(relaxed = true)
         val vm = vmConHoras(repo)
-        coEvery { repo.availableSlots(any(), any(), any(), any(), any(), any(), any(), any()) } returns Result.success(listOf(hora(20, "m1")))
+        coEvery { repo.availableSlots(any(), any(), any(), any(), any(), any(), any()) } returns Result.success(listOf(hora(20, "m1")))
         vm.loadSlots(); advanceUntilIdle()
-        coEvery { repo.availableSlots(any(), any(), any(), any(), any(), any(), any(), any()) } returns Result.failure(java.net.UnknownHostException())
+        coEvery { repo.availableSlots(any(), any(), any(), any(), any(), any(), any()) } returns Result.failure(java.net.UnknownHostException())
         vm.loadSlots(); advanceUntilIdle()
         assertEquals(MesasLibres.NoSeSabe, vm.mesasLibres.value)
     }
@@ -514,7 +514,39 @@ class CreateReservationViewModelTest {
         coEvery { repo.fetchOne("r1") } returns Result.success(reservaParaEditar)
         vmEditando(repo)
         advanceUntilIdle()
-        coVerify { repo.availableSlots(java.time.LocalDate.of(2026, 11, 20), any(), any(), any(), any(), any(), any(), "r1") }
+        coVerify { repo.availableSlots(java.time.LocalDate.of(2026, 11, 20), any(), any(), any(), any(), any(), "r1") }
+    }
+
+    /** El repositorio real se traga la cancelación y contesta `failure`: por eso el simulado va en `runCatching`. */
+    @Test
+    fun `D27 - una consulta reemplazada que termina despues no borra lo que ya se sabe`() = runTest(dispatcher) {
+        val repo: ReservationRepository = mockk(relaxed = true)
+        val vm = vmConHoras(repo)
+        coEvery { repo.availableSlots(any(), any(), any(), any(), any(), any(), any()) } returns Result.success(listOf(hora(20, "m1")))
+        vm.loadSlots(); advanceUntilIdle()
+        val primera = CompletableDeferred<Unit>()
+        coEvery { repo.availableSlots(any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+            runCatching { primera.await(); listOf(hora(20, "m1")) }
+        }
+        vm.updatePartySize(2); runCurrent()
+        coEvery { repo.availableSlots(any(), any(), any(), any(), any(), any(), any()) } returns Result.success(listOf(hora(20, "m2")))
+        vm.updatePartySize(3); advanceUntilIdle()
+        assertEquals(MesasLibres.Son(setOf("m2")), vm.mesasLibres.value)
+    }
+
+    @Test
+    fun `D27 - la hora llena o que ya paso dice sus mesas, pero no se ofrece`() = runTest(dispatcher) {
+        val repo: ReservationRepository = mockk(relaxed = true)
+        val vm = vmConHoras(repo)
+        coEvery { repo.availableSlots(any(), any(), any(), any(), any(), any(), any()) } returns
+            Result.success(listOf(hora(19, "m1"), hora(20, "m2").copy(available = false, reason = "FULL")))
+        vm.loadSlots(); advanceUntilIdle()
+        assertEquals(MesasLibres.Son(setOf("m2")), vm.mesasLibres.value)
+        assertEquals(listOf(java.time.LocalTime.of(19, 0)), vm.availableSlots.value?.map { it.time })
+
+        vm.selectDate(java.time.LocalDate.of(2020, 1, 15)); advanceUntilIdle()
+        assertEquals(MesasLibres.Son(setOf("m2")), vm.mesasLibres.value)
+        assertEquals(emptyList<Any>(), vm.availableSlots.value)
     }
 
     // MARK: - hz:b0318b41:D1: una mesa se reserva sin elegir servicio
@@ -541,7 +573,7 @@ class CreateReservationViewModelTest {
         coEvery { staff.getActiveStaff() } returns Result.success(emptyList())
         coEvery { repo.reservationSettings() } returns
             Result.success(ReservationSettingsContract(scheduling = ReservationSchedulingContract(defaultDurationMin = 90)))
-        coEvery { repo.availableSlots(any(), any(), any(), any(), any(), any(), any(), any()) } returns Result.success(emptyList())
+        coEvery { repo.availableSlots(any(), any(), any(), any(), any(), any(), any()) } returns Result.success(emptyList())
         val estado = when {
             editando -> SavedStateHandle(mapOf("editingId" to "r1"))
             walkin -> SavedStateHandle(mapOf("walkin" to "true"))

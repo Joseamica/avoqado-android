@@ -92,7 +92,6 @@ class ReservationApi @Inject constructor(
         durationMin: Int?,
         productId: String? = null,
         staffId: String? = null,
-        includeFull: Boolean = false,
         windowSemantics: String? = null,
         /** La reserva que se está editando: el SERVIDOR no la cuenta contra ella misma. */
         reservationId: String? = null,
@@ -105,7 +104,9 @@ class ReservationApi @Inject constructor(
                 if (windowSemantics == "base") add("productIds=$it")
             }
             staffId?.let { add("staffId=$it") }
-            if (includeFull) add("includeFull=true")
+            // Las horas llenas y las que ya pasaron también dicen qué mesas quedan; ofrecerlas o no es cosa de la pantalla.
+            add("includeFull=true")
+            add("includePast=true")
             windowSemantics?.let { add("windowSemantics=$it") }
             reservationId?.let { add("reservationId=$it") }
         }.joinToString("&")

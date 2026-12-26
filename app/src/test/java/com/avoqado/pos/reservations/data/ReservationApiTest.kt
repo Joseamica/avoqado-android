@@ -113,7 +113,6 @@ class ReservationApiTest {
             durationMin = 60,
             productId = "product-1",
             staffId = "staff-1",
-            includeFull = true,
             windowSemantics = "base",
         ).getOrThrow()
 
@@ -126,6 +125,7 @@ class ReservationApiTest {
         assertTrue(path.contains("productIds=product-1"))
         assertTrue(path.contains("staffId=staff-1"))
         assertTrue(path.contains("includeFull=true"))
+        assertTrue(path.contains("includePast=true"))
         assertTrue(path.contains("windowSemantics=base"))
     }
 
