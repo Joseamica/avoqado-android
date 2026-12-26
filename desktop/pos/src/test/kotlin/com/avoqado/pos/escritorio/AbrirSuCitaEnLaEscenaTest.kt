@@ -228,7 +228,7 @@ class AbrirSuCitaEnLaEscenaTest {
                         onDeshacerVales = {}, onDiscountTap = {}, staffName = "Caja", onStaffTap = {}, sucursal = null, onSplitPayment = {},
                         onRemoveStampReward = {}, premioEditable = true, avisoDescuentoDelCliente = null, onQuitarDescuentoDelCliente = {},
                         onAccionDescuentoDelCliente = {}, anticiposDelCliente = { AvisoDelClienteRow(aviso, null) {} }, onCustomerRemove = {},
-                        clienteQuitable = true, premioPorVer = null, onDismiss = {},
+                        clienteQuitable = true, premioPorVer = null, conTipoSinProductos = false, onDismiss = {},
                     )
                 }
             }

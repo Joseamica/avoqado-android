@@ -198,7 +198,7 @@ class NotaYEscEnLaEscenaTest {
         ventana {
             CartItemDetailPanel(
                 item = CartItem(type = CartItemType.ProductItem("flauta"), name = "Flauta de pollo", unitPrice = 3_500),
-                isTablet = true,
+                isTablet = true, tipoDeLaVenta = "DINE_IN",
                 onUpdateQuantity = {}, onUpdateNote = {}, onToggleCortesia = { _, _ -> },
                 onUpdatePriceAdjustment = {}, onDelete = {}, onDismiss = onCerrar,
             )
