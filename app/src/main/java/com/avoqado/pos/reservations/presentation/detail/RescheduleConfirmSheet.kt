@@ -1,5 +1,6 @@
 package com.avoqado.pos.reservations.presentation.detail
 
+import com.avoqado.pos.bloqueo.cuentaComoUso
 import com.avoqado.pos.designsystem.components.anilloDeFoco
 import com.avoqado.pos.designsystem.components.AvoqadoDropdownMenu
 import com.avoqado.pos.core.util.VenueTimeZone
@@ -88,7 +89,7 @@ fun RescheduleConfirmSheet(
     ) {
         com.avoqado.pos.giftcards.presentation.SinDisparosDeLaPistola()
         Surface(
-            modifier = Modifier.fillMaxSize().anilloDeFoco(),
+            modifier = Modifier.fillMaxSize().cuentaComoUso().anilloDeFoco(),
             color = MaterialTheme.colorScheme.surface,
         ) {
             Scaffold(

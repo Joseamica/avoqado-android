@@ -3,6 +3,10 @@
 ## [Unreleased]
 
 ### Fixed
+- **La caja ya no se bloquea mientras se usa una ventana (ANDROID y WINDOWS, hz:f240839f:D11).** Un aviso, un menú, el «+» del calendario, «Reprogramar cita»,
+  «¿Por qué lo rechazas?» y las comandas recientes son otra ventana, y lo que se tocaba ahí no llegaba al reloj del bloqueo: salía el PIN con la persona
+  usándola. Ahora cuenta como usar la caja; si nadie la toca, se bloquea a su hora. Las letras del teclado en pantalla de la tableta siguen sin contar,
+  igual que en el resto de la app. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Los demás buscadores ya no distinguen acentos (ANDROID y WINDOWS, hz:f240839f:D10).** En Promociones, Catálogo, el servicio de una cita, existencias,
   conteos, etiquetas, transferencias y compras (artículo, proveedor y lista), «cafe» no encontraba «Café…». Ahora sí, con o sin internet; los códigos se
   comparan igual que antes. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.

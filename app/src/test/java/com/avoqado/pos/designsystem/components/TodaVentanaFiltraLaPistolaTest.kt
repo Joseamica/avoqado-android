@@ -27,6 +27,16 @@ class TodaVentanaFiltraLaPistolaTest {
         assertEquals(emptyList<String>(), sinFiltro.map { it.first })
     }
 
+    /** hz:f240839f:D11: lo que se toca o teclea en otra ventana no llega a la del POS, y la caja se bloqueaba con la cajera usándola. */
+    @Test fun `usar una ventana cuenta como usar la caja o detiene el reloj del bloqueo`() {
+        val sinContar = fuentes.map { it.name to it.readText() }
+            .filter { (_, t) -> llamadas("Dialog|AlertDialog|DatePickerDialog|ModalBottomSheet").containsMatchIn(t) }
+            .filterNot { (_, t) -> listOf("cuentaComoUso(", "BarreraDeAtajos(", "HojaConAtajo(", "PaymentOverlayState.setPaying(true)").any { it in t } }
+        // LectorHidDeLaVentana: la barrera la pone cada aviso que lo usa. MoreMenuScreen: su hoja ya no la abre nadie. ReportsScreen: el
+        // calendario de Android.
+        assertEquals(setOf("LectorHidDeLaVentana.kt", "MoreMenuScreen.kt", "ReportsScreen.kt"), sinContar.map { it.first }.toSet())
+    }
+
     /** Renglones completos: con la llamada en un comentario, o una de las cuatro quitada, esto truena (Codex r2 del código, #4). */
     @Test fun `la pantalla principal y las cuatro ventanas de Material conservan el filtro`() {
         fun renglones(archivo: String) = fuentes.single { it.name == archivo }.readText()
