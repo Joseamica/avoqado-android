@@ -353,7 +353,7 @@ class ReembolsoASaldoTest {
             repeat(20) { yield(); kotlinx.coroutines.delay(10) }
             assertEquals("al abrir la venta no sale nada (${pidio.staffName})", 0, server.requestCount)
             assertNull(vm.avisoDeReembolso.value)
-            assertTrue(vm.reembolsoBloqueado.value)
+            withTimeout(5_000) { vm.reembolsoBloqueado.first { it } }
             assertNotNull(vm.motivoParaNoReembolsar("payment"))
             store.borrar(pidio)
         }
@@ -370,7 +370,7 @@ class ReembolsoASaldoTest {
         repeat(20) { yield(); kotlinx.coroutines.delay(10) }
         assertEquals(0, server.requestCount)
         assertEquals("Reembolso a saldo a favor sin confirmar (lo pidió Beatriz López)", avisoDelPendiente(vm.reembolsoPendiente.value!!))
-        assertTrue(vm.reembolsoBloqueado.value)
+        withTimeout(5_000) { vm.reembolsoBloqueado.first { it } }
         server.enqueue(respuesta(201, ok))
         vm.confirmarReembolsoPendiente()
         val confirmado = server.takeRequest(5, TimeUnit.SECONDS)!!
@@ -559,14 +559,14 @@ class ReembolsoASaldoTest {
         withTimeout(5_000) { while (vm.reembolsoPendiente.value == null) yield() }
         repeat(20) { yield(); kotlinx.coroutines.delay(10) }
         assertEquals(1, server.requestCount)
-        assertTrue(vm.reembolsoBloqueado.value)
+        withTimeout(5_000) { vm.reembolsoBloqueado.first { it } }
         // 3) «Confirmar estado» y un rechazo sin eco (un proxy): se conserva.
         server.enqueue(sinEco(respuesta(400, """{"success":false,"code":"STORE_CREDIT_REJECTED","message":"x"}""")))
         vm.tocarYEsperar { confirmarReembolsoPendiente() }
         assertEquals(TextosCambio.REEMBOLSO_NO_CONFIRMADO,
             withTimeout(10_000) { vm.avisoDeReembolso.first { it == TextosCambio.REEMBOLSO_NO_CONFIRMADO } })
         assertEquals(pendiente(), store.pendiente("venue", "payment"))
-        assertTrue(vm.reembolsoBloqueado.value)
+        withTimeout(5_000) { vm.reembolsoBloqueado.first { it } }
         // 4) Quien está no tiene permiso: 403 con eco. NO se borra (el permiso se revisa antes de reconocer la llave).
         server.enqueue(respuesta(403, """{"success":false,"message":"Permission 'payments:refund' required"}"""))
         vm.tocarYEsperar { confirmarReembolsoPendiente() }
@@ -574,7 +574,7 @@ class ReembolsoASaldoTest {
             withTimeout(10_000) { vm.avisoDeReembolso.first { it == TextosCambio.REEMBOLSO_PIDE_GERENTE } })
         assertEquals(pendiente(), store.pendiente("venue", "payment"))
         assertNotNull(vm.reembolsoPendiente.value)
-        assertTrue(vm.reembolsoBloqueado.value)
+        withTimeout(5_000) { vm.reembolsoBloqueado.first { it } }
         assertEquals(TextosCambio.REEMBOLSO_SIN_CONFIRMAR, vm.motivoParaNoReembolsar("payment"))
         // 5) El gerente toca «Confirmar estado»: misma llave; el servidor reconoce la repetición y contesta lo de la primera vez.
         server.enqueue(respuesta(201, ok))
@@ -791,7 +791,7 @@ class ReembolsoASaldoTest {
         assertEquals(0, server.requestCount)
         // El detalle se entera: lo pendiente aparece y «Emitir reembolso» se apaga.
         assertEquals(pendiente(), vm.reembolsoPendiente.value)
-        assertTrue(vm.reembolsoBloqueado.value)
+        withTimeout(5_000) { vm.reembolsoBloqueado.first { it } }
         // Otra venta no se frena.
         server.enqueue(respuesta(201, okEfectivo))
         assertNull(vm.motivoParaNoReembolsar("otro"))
@@ -871,7 +871,7 @@ class ReembolsoASaldoTest {
         repeat(20) { yield(); kotlinx.coroutines.delay(10) }
         assertEquals("nada sale solo", 1, server.requestCount)
         assertEquals("Reembolso de $300.00 sin confirmar (lo pidió Lupita)", avisoDelPendiente(vm.reembolsoPendiente.value!!))
-        assertTrue(vm.reembolsoBloqueado.value)
+        withTimeout(5_000) { vm.reembolsoBloqueado.first { it } }
         assertEquals("Hay un reembolso sin confirmar", vm.motivoParaNoReembolsar("payment"))
         server.enqueue(respuesta(201, okEfectivo))
         vm.tocarYEsperar { confirmarReembolsoPendiente() }
@@ -1162,7 +1162,7 @@ class ReembolsoASaldoTest {
         vm.enviarReembolso(enEfectivo().copy(conQue = "Efectivo"))
         val termino = withTimeout(5_000) { ReembolsoEnPantalla.estado.first { it is EstadoDelReembolso.Termino } }
         assertEquals(EstadoDelReembolso.Termino(0, "Reembolso completado", "$300.00\nEfectivo", hecho = true), enPantalla())
-        assertNull("la venta todavía se está leyendo", vm.selectedTransaction.value)
+        withTimeout(5_000) { vm.selectedTransaction.first { it == null } } // la venta todavía se está leyendo
         vm.selectTransaction("ajeno")
         assertEquals("irse a otra venta no borra lo que ya se dijo", termino, ReembolsoEnPantalla.estado.value)
         relectura.complete(Unit)
@@ -1285,7 +1285,7 @@ class ReembolsoASaldoTest {
         val vm = vm(conRed, ventaDe())
         vm.selectTransaction("payment")
         assertEquals("otro", withTimeout(5_000) { vm.reembolsoPendiente.first { it != null } }!!.paymentId)
-        assertTrue(vm.reembolsoBloqueado.value)
+        withTimeout(5_000) { vm.reembolsoBloqueado.first { it } }
         assertNotNull(vm.motivoParaNoReembolsar("payment"))
         assertEquals(DesenlaceDeReembolso.OtroPendiente, vm.enviarReembolso(enEfectivo("llave-nueva-1")).await())
         assertEquals(0, server.requestCount)
