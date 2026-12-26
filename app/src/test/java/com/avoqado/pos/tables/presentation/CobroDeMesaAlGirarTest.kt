@@ -205,7 +205,7 @@ class CobroDeMesaAlGirarTest {
         assertTrue("Al girar se cancela el alcance de la pantalla anterior aunque la apertura sobreviva",
             flujo.contains("val alcanceDelCancelar = rememberCoroutineScope()") &&
                 flujo.contains("alcanceDelCancelar.isActive && viewModel.esElCobroEnCurso(aperturaDelCobro)"))
-        val lectura = flujo.substringAfter("is PaymentFlowState.LeyendoLaCuenta ->").substringBefore("is PaymentFlowState.CollectingRating")
+        val lectura = flujo.substringAfter("is PaymentFlowState.LeyendoLaCuenta ->").substringBefore("is PaymentFlowState.CollectingTip")
         assertTrue(lectura.contains("toqueDelCobroVigente() && viewModel.state.value === currentState"))
         assertTrue(lectura.contains("onRetry = { if (lecturaVigente()) viewModel.retry() }"))
         assertTrue(lectura.contains("onClose = { if (lecturaVigente()) viewModel.salirDeLaLecturaMixta() }"))

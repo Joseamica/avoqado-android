@@ -450,6 +450,20 @@ class EmitirReembolsoEnLaEscenaTest {
         }
     }
 
+    // hz:801a9cf9:D5
+    @Test fun `un pedido de Uber dice que lo devuelve Uber y no le pide el dinero a la cajera`() {
+        val uber = Transaction(
+            id = "uber", method = "OTHER", tenderLabel = "Uber Eats", amount = 300.0, remainingRefundable = 300.0, remainingRefundableSale = 300.0,
+            refundOnTerminal = false, canChooseRefundMethod = false, storeCreditOption = StoreCreditOption(available = false), refundReturnedBy = "DELIVERY_APP",
+        )
+        pantalla(1007, 601, uber, saldoDisponible = true) {
+            aLaVista("Esto sólo lo registra: lo devuelve Uber Eats, no tú. Si aún no lo hace, que el cliente lo pida en su app.", "Reembolsar")
+            onNodeWithText(soloLoRegistra).assertDoesNotExist()
+        }
+        // Con un SERVIDOR anterior, lo de hoy.
+        pantalla(1007, 601, uber.copy(refundReturnedBy = null), saldoDisponible = true) { aLaVista(soloLoRegistra) }
+    }
+
     @Test fun `en la columna mas angosta el aviso de la terminal se apila`() = pantalla(840, 700, ventaEnTerminal) {
         assertEquals(bordes("Este cobro fue con tarjeta").left, bordes("Abrir en la terminal").left, "con 420 dp de columna el texto quedaría en un hilo")
     }

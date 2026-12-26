@@ -224,6 +224,11 @@ data class Transaction(
     val esPagadoEnLinea: Boolean? = null,
     /** hz:fa9494ad:D14 (aditivo): por qué este pago NO se devuelve desde la caja (hoy, el anticipo en línea). `null` = sí se puede. */
     val refundBlockedReason: String? = null,
+    /**
+     * hz:801a9cf9:D5 (aditivo): quién le regresa el dinero al cliente. `DELIVERY_APP` (la app de reparto), `ONLINE_ORDERS` (el panel, en
+     * Pedidos en línea) o `CASH_DRAWER` (la caja). `null` = la cajera por fuera, como siempre, o SERVIDOR anterior.
+     */
+    val refundReturnedBy: String? = null,
     /** Saldo a favor (aditivo): ¿puede la cajera escoger «Saldo a favor» al devolver? `null` = servidor anterior. */
     @Serializable(with = StoreCreditOptionTolerante::class)
     val storeCreditOption: StoreCreditOption? = null,
@@ -291,6 +296,12 @@ data class Transaction(
 
     /** Por qué «Emitir reembolso» y «Cambio» salen apagados. Nulo en el reverso (importe negativo): ahí no hay nada que devolver. */
     val motivoSinReembolso: String? get() = refundBlockedReason?.takeIf { it.isNotBlank() && totalAmount > 0 }
+
+    /** Por qué sale apagado sólo «Emitir reembolso»: la tarjeta de un pedido en línea se reembolsa desde el panel, pero sí admite «Cambio». Ya reembolsada, nada.
+     * Dice «Historial de ventas» y no «Pedidos en línea»: ahí la Bandeja sólo guarda 24 horas. */
+    val motivoDelReembolsoApagado: String?
+        get() = motivoSinReembolso ?: "Se pagó con tarjeta en línea: se reembolsa desde el panel, en Historial de ventas."
+            .takeIf { refundReturnedBy == "ONLINE_ORDERS" && totalAmount > 0 && remainingRefundable > 0.001 }
 
     /**
      * Smart description: "Visa ****1234", "Efectivo", "Tarjeta", etc. Una devolución a saldo a favor (W-3, A5) se llama así, no «Otro»;

@@ -200,7 +200,7 @@ fun PaymentFlowScreen(
             alFrenarPorDescuento = alFrenarPorDescuentoDelCliente)
         viewModel.vincularRecuperacionDeFoto(registrarRecuperacionDeFoto)
     }
-    // Salir del cobro sin cobrar (calificación, propina, elegir método): si ESTE cobro ya armó la cuenta de los vales (una
+    // Salir del cobro sin cobrar (propina, elegir método): si ESTE cobro ya armó la cuenta de los vales (una
     // tarjeta rechazada, por ejemplo), se suelta, igual que con «Cancelar» (Codex r4 #6).
     val salirSinCobrar: () -> Unit = { viewModel.alSalirSinCobrar(); onCancel(); viewModel.quitarBotonesDelCliente() }
     val state by viewModel.state.collectAsState()
@@ -244,7 +244,7 @@ fun PaymentFlowScreen(
     val metodosHabilitados by viewModel.metodosHabilitados.collectAsState()
     // Codex código r2 H1: con la máquina apagada o desemparejada, una venta con su efectivo en duda se ve en gris y dice por qué.
     val enDudaSinMaquina = viewModel.maquina?.bloqueadaSinMaquina?.collectAsState()?.value == true
-    // Doble pantalla: cambia QUIÉN captura propina y calificación.
+    // Doble pantalla: cambia QUIÉN captura la propina.
     val customerDisplayActive by viewModel.customerDisplayActive.collectAsState()
     // D68 #12: el gris «No hay terminales conectadas» sólo con red; sin red la fila lleva al aviso «Sin conexión».
     val terminalesNoConectadas by viewModel.terminalesNoConectadas.collectAsState()
@@ -672,28 +672,8 @@ fun PaymentFlowScreen(
                     )
                 }
             }
-            is PaymentFlowState.CollectingRating -> {
-                // 🔴 Con pantalla de cliente, las estrellas son SUYAS: el cajero
-                // solo espera y no puede calificarse a sí mismo.
-                if (customerDisplayActive) {
-                    WaitingForCustomerScreen(
-                        title = "El cliente está calificando",
-                        subtitle = "Pídele que use la pantalla frente a él",
-                        skipLabel = "Continuar sin calificación",
-                        onSkip = { viewModel.submitRating(null) },
-                        onCancel = cancelarElCobro,
-                    )
-                } else {
-                    RatingScreen(
-                        onRatingSubmitted = { viewModel.submitRating(it) },
-                        onSkip = { viewModel.submitRating(null) },
-                        onCancel = cancelarElCobro,
-                    )
-                }
-            }
             is PaymentFlowState.CollectingTip -> {
-                // 🔴 Misma regla que las estrellas: con pantalla de cliente la
-                // propina la elige ÉL. Y se muestra SOLA — dejar el método de
+                // 🔴 Con pantalla de cliente la propina la elige ÉL. Y se muestra SOLA — dejar el método de
                 // pago debajo hacía que la espera se encimara sobre el desglose
                 // (ilegible) y además invitaba al cajero a saltarse el paso.
                 if (customerDisplayActive) {
