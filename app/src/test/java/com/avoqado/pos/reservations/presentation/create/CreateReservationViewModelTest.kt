@@ -516,4 +516,74 @@ class CreateReservationViewModelTest {
         advanceUntilIdle()
         coVerify { repo.availableSlots(java.time.LocalDate.of(2026, 11, 20), any(), any(), any(), any(), any(), any(), "r1") }
     }
+
+    // MARK: - hz:b0318b41:D1: una mesa se reserva sin elegir servicio
+
+    private fun TestScope.vmDelGiro(
+        giro: String,
+        repo: ReservationRepository = mockk(relaxed = true),
+        editando: Boolean = false,
+        mesasQueCargan: Boolean = true,
+        walkin: Boolean = false,
+    ): CreateReservationViewModel {
+        val almacen: SecureStorage = mockk(relaxed = true)
+        every { almacen.venueType } returns giro
+        every { almacen.venueTimezone } returns "America/Mexico_City"
+        val productos: ProductsRepository = mockk(relaxed = true)
+        every { productos.products } returns MutableStateFlow(emptyList())
+        coEvery { productos.fetchProducts(any()) } returns Unit
+        val clientes: CustomersRepository = mockk(relaxed = true)
+        coEvery { clientes.fetchCustomers() } returns Result.success(emptyList())
+        val mesas: TablesRepository = mockk(relaxed = true)
+        coEvery { mesas.fetchTables() } returns
+            if (mesasQueCargan) Result.success(listOf(com.avoqado.pos.tables.data.Table("m1", "1", 4))) else Result.failure(Exception("sin red"))
+        val staff: StaffRepository = mockk(relaxed = true)
+        coEvery { staff.getActiveStaff() } returns Result.success(emptyList())
+        coEvery { repo.reservationSettings() } returns
+            Result.success(ReservationSettingsContract(scheduling = ReservationSchedulingContract(defaultDurationMin = 90)))
+        coEvery { repo.availableSlots(any(), any(), any(), any(), any(), any(), any(), any()) } returns Result.success(emptyList())
+        val estado = when {
+            editando -> SavedStateHandle(mapOf("editingId" to "r1"))
+            walkin -> SavedStateHandle(mapOf("walkin" to "true"))
+            else -> SavedStateHandle()
+        }
+        return CreateReservationViewModel(repo, clientes, productos, mesas, staff, mockk(relaxed = true), almacen, estado)
+            .also { advanceUntilIdle() }
+    }
+
+    @Test
+    fun `D1 - en un restaurante el servicio es opcional y la mesa se aparta lo que dicen los Ajustes`() = runTest(dispatcher) {
+        val vm = vmDelGiro("RESTAURANT")
+        assertEquals(true, vm.servicioOpcional.value)
+        assertEquals(90, vm.draft.value.durationMinutes)
+
+        vm.selectProduct(Product(id = "p1", name = "Cena maridaje", type = "SERVICE", duration = 180))
+        assertEquals(180, vm.draft.value.durationMinutes)
+        vm.selectProduct(null)
+        assertEquals(listOf(null, null, null, 90), vm.draft.value.run { listOf(productId, productName, productType, durationMinutes) })
+    }
+
+    @Test
+    fun `D1 - en una estética sigue obligatorio`() = runTest(dispatcher) {
+        assertEquals(false, vmDelGiro("SALON").servicioOpcional.value)
+    }
+
+    @Test
+    fun `D1 - al editar no se exige si la reserva ya venía sin servicio, salvo el lugar de una clase`() = runTest(dispatcher) {
+        fun repoCon(r: com.avoqado.pos.reservations.data.model.Reservation): ReservationRepository =
+            mockk<ReservationRepository>(relaxed = true).also { coEvery { it.fetchOne("r1") } returns Result.success(r) }
+
+        val mesa = vmDelGiro("SALON", repoCon(reservaParaEditar), editando = true)
+        assertEquals(true, mesa.servicioOpcional.value)
+        assertEquals("la duración es la de la reserva", 60, mesa.draft.value.durationMinutes)
+        val lugar = repoCon(reservaParaEditar.copy(classSessionId = "k1"))
+        assertEquals(false, vmDelGiro("RESTAURANT", lugar, editando = true).servicioOpcional.value)
+        assertEquals("aunque no carguen las mesas", false, vmDelGiro("RESTAURANT", lugar, editando = true, mesasQueCargan = false).servicioOpcional.value)
+    }
+
+    @Test
+    fun `D1 - quien llega sin apartar se guarda con la palabra del giro`() = runTest(dispatcher) {
+        assertEquals("Sin reserva", vmDelGiro("BAR", walkin = true).draft.value.guestName)
+        assertEquals("Sin cita", vmDelGiro("SALON", walkin = true).draft.value.guestName)
+    }
 }

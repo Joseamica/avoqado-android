@@ -36,6 +36,8 @@ data class ReservationSchedulingContract(
      * viejos: sin él se cae al mismo default que usa el servidor.
      */
     val noShowGraceMin: Int? = null,
+    /** Cuánto se aparta una mesa, o un servicio sin duración propia. */
+    val defaultDurationMin: Int? = null,
 )
 
 @Serializable

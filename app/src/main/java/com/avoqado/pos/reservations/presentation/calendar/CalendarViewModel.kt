@@ -42,6 +42,9 @@ class CalendarViewModel @Inject constructor(
     private val connectivityMonitor: ConnectivityMonitor,
 ) : ViewModel() {
 
+    /** En un restaurante se crea una «reserva» (de mesa), no una «cita». */
+    val reservaMesas: Boolean get() = com.avoqado.pos.reservations.domain.reservaMesas(secureStorage.venueType)
+
     private val zone: ZoneId get() = ZoneId.of(secureStorage.venueTimezone ?: "America/Mexico_City")
     val venueZoneId: ZoneId get() = zone
 

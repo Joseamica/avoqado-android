@@ -95,6 +95,7 @@ fun CreateReservationScreen(
     val editLoadError by viewModel.editLoadError.collectAsStateWithLifecycle()
     val tables by viewModel.tables.collectAsStateWithLifecycle()
     val mesasLibres by viewModel.mesasLibres.collectAsStateWithLifecycle()
+    val servicioOpcional by viewModel.servicioOpcional.collectAsStateWithLifecycle()
 
     var showSuccess by remember { mutableStateOf(false) }
     var submitError by remember { mutableStateOf<String?>(null) }
@@ -125,14 +126,15 @@ fun CreateReservationScreen(
 
     var activeSheet by remember { mutableStateOf<CreateSheet?>(null) }
 
-    val title = if (isEditing) "Editar reserva" else "Crear cita"
+    val title = if (isEditing) "Editar reserva" else "Crear ${viewModel.cosa}"
     val actionLabel = when {
         isSubmitting -> com.avoqado.pos.reservations.presentation.detail.GUARDANDO
         isEditing -> "Guardar"
         else -> "Crear"
     }
     val staffAwareAppointment = staffAware && draft.productType == "APPOINTMENTS_SERVICE"
-    val canSubmit = draft.canSubmit && (
+    val falta = draft.loQueFalta(servicioOpcional, viewModel.cosa)
+    val canSubmit = falta == null && (
         isEditing || !staffAwareAppointment || (eligibleStaffAvailable && !requiresSlotReselection)
     )
 
@@ -165,15 +167,13 @@ fun CreateReservationScreen(
 
             // Por qué "Crear" está apagado. Sin esto el botón se ve muerto y nada en
             // pantalla lo conecta con los renglones que faltan por llenar.
-            if (!isEditing && !isSubmitting) {
-                draft.missingToSubmit?.let { falta ->
-                    Text(
-                        text = falta,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = AvoqadoTheme.spacing.lg),
-                    )
-                }
+            if (!isEditing && !isSubmitting && falta != null) {
+                Text(
+                    text = falta,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = AvoqadoTheme.spacing.lg),
+                )
             }
 
             // D6 · A: al editar, sin la reserva leída no se pintan renglones vacíos (el D6 original): se dice por qué.
@@ -203,7 +203,7 @@ fun CreateReservationScreen(
                 )
 
                 PickerRow(
-                    sectionLabel = "Servicio",
+                    sectionLabel = if (servicioOpcional) "Servicio (opcional)" else "Servicio",
                     icon = Icons.Filled.Inventory2,
                     primaryText = draft.productName,
                     placeholder = "Seleccionar servicio",

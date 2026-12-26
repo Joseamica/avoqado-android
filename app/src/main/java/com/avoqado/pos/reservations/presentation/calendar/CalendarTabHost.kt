@@ -280,7 +280,7 @@ fun CalendarTabHost(
             },
             actions = listOf(
                 ActionSheetItem(
-                    label = "Crear cita",
+                    label = if (viewModel.reservaMesas) "Crear reserva" else "Crear cita",
                     onClick = {
                         onCreateReservation(target.first, target.second, false)
                         pendingSlot = null
@@ -288,7 +288,7 @@ fun CalendarTabHost(
                     },
                 ),
                 ActionSheetItem(
-                    label = "Registrar sin cita",
+                    label = if (viewModel.reservaMesas) "Registrar sin reserva" else "Registrar sin cita",
                     onClick = {
                         pendingSlot = null
                         showSheetForNow = false

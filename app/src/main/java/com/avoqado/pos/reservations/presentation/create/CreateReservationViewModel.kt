@@ -20,6 +20,8 @@ import com.avoqado.pos.reservations.data.model.Reservation
 import com.avoqado.pos.reservations.data.model.ReservationChannel
 import com.avoqado.pos.reservations.domain.CreateReservationDraft
 import com.avoqado.pos.reservations.domain.MesasLibres
+import com.avoqado.pos.reservations.domain.reservaMesas
+import com.avoqado.pos.reservations.domain.servicioOpcional
 import com.avoqado.pos.tables.data.Table
 import com.avoqado.pos.tables.data.TablesRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -162,6 +164,7 @@ class CreateReservationViewModel @Inject constructor(
     }
 
     private var editingId: String? = null
+    private var duracionSinServicio = 60
     private var promoteWaitlistId: String? = null
 
     private val _customers = MutableStateFlow<List<Customer>>(emptyList())
@@ -181,6 +184,15 @@ class CreateReservationViewModel @Inject constructor(
     private val _tables = MutableStateFlow<List<Table>>(emptyList())
     val tables: StateFlow<List<Table>> = _tables.asStateFlow()
 
+    /** Donde se reservan mesas se dice «reserva»; en lo demás, «cita». */
+    val cosa: String = if (reservaMesas(secureStorage.venueType)) "reserva" else "cita"
+
+    /** Al editar: la reserva ya venía sin servicio (una mesa). El lugar de una clase tampoco lo trae y no es lo mismo. */
+    private val _editandoMesa = MutableStateFlow(false)
+    val servicioOpcional: StateFlow<Boolean> = combine(_tables, _isEditing, _editandoMesa) { mesas, editando, deMesa ->
+        if (editando) deMesa else servicioOpcional(secureStorage.venueType, mesas.any { it.active && !it.isTabSlot })
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
     private val _staff = MutableStateFlow<List<StaffMember>>(emptyList())
     val staff: StateFlow<List<StaffMember>> = _staff.asStateFlow()
 
@@ -194,6 +206,10 @@ class CreateReservationViewModel @Inject constructor(
         viewModelScope.launch {
             repository.reservationSettings().onSuccess { settings ->
                 _staffAware.value = settings.isStaffAware
+                settings.scheduling.defaultDurationMin?.let { duracionSinServicio = it }
+                if (editingId == null) {
+                    _draft.update { if (it.productId == null) it.copy(durationMinutes = duracionSinServicio) else it }
+                }
                 refreshStaffForCurrentProduct()
                 loadSlots()
             }
@@ -259,7 +275,7 @@ class CreateReservationViewModel @Inject constructor(
                 date = date ?: d.date,
                 time = time ?: if (isWalkIn) nextQuarterHour(VenueTimeZone.now(zone.id).toLocalTime()) else d.time,
                 isGuest = if (isWalkIn) true else d.isGuest,
-                guestName = if (isWalkIn) "Sin cita" else d.guestName,
+                guestName = if (isWalkIn) "Sin $cosa" else d.guestName,
                 channel = if (isWalkIn) ReservationChannel.WALK_IN else d.channel,
             )
         }
@@ -301,13 +317,14 @@ class CreateReservationViewModel @Inject constructor(
         _draft.update(transform)
     }
 
-    fun selectProduct(product: Product) {
+    /** `null` = «Sin servicio»: sólo donde es opcional. */
+    fun selectProduct(product: Product?) {
         _draft.update {
             it.copy(
-                productId = product.id,
-                productName = product.name,
-                productType = product.type,
-                durationMinutes = product.duration ?: 60,
+                productId = product?.id,
+                productName = product?.name,
+                productType = product?.type,
+                durationMinutes = if (product == null) duracionSinServicio else product.duration ?: 60,
                 assignedStaffId = null,
                 assignedStaffName = null,
             )
@@ -445,6 +462,7 @@ class CreateReservationViewModel @Inject constructor(
             repository.fetchOne(id)
                 .onSuccess { r ->
                     _draft.update { d -> seedFromReservation(d, r) }
+                    _editandoMesa.value = r.productId == null && r.noEsDeClase
                     _editLoaded.value = true
                     loadSlots() // las mesas libres del día y la hora de ESTA reserva
                 }

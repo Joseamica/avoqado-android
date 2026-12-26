@@ -32,28 +32,24 @@ data class CreateReservationDraft(
     val internalNotes: String? = null,
     val channel: ReservationChannel = ReservationChannel.DASHBOARD,
 ) {
-    val canSubmit: Boolean
-        get() = missingToSubmit == null
-
     /**
-     * Qué le falta a la cita para poder crearse, en palabras.
+     * Qué falta para poder crearla, en palabras; `null` si ya se puede. [cosa] es «cita» o «reserva», según el giro.
      *
      * El botón "Crear" se apagaba sin decir por qué: quien abre la pantalla ve dos
      * renglones que dicen "Seleccionar cliente" y "Seleccionar servicio" y un botón
      * muerto arriba, sin nada que los conecte. Con un cliente enfrente esperando
      * mesa, adivinar no es una opción.
      */
-    val missingToSubmit: String?
-        get() {
-            val hasCustomer = customerId != null || (isGuest && !guestName.isNullOrBlank())
-            val hasProduct = productId != null
-            return when {
-                !hasCustomer && !hasProduct -> "Elige el cliente y el servicio para crear la cita"
-                !hasCustomer -> "Elige el cliente para crear la cita"
-                !hasProduct -> "Elige el servicio para crear la cita"
-                else -> null
-            }
+    fun loQueFalta(servicioOpcional: Boolean, cosa: String): String? {
+        val hasCustomer = customerId != null || (isGuest && !guestName.isNullOrBlank())
+        val hasProduct = productId != null || servicioOpcional
+        return when {
+            !hasCustomer && !hasProduct -> "Elige el cliente y el servicio para crear la $cosa"
+            !hasCustomer -> "Elige el cliente para crear la $cosa"
+            !hasProduct -> "Elige el servicio para crear la $cosa"
+            else -> null
         }
+    }
 
     fun toRequest(
         zone: ZoneId,

@@ -1,6 +1,8 @@
 package com.avoqado.pos.reservations.domain
 
 import com.avoqado.pos.core.util.Plurales
+import com.avoqado.pos.settings.domain.PosMode
+import com.avoqado.pos.settings.domain.modoSugeridoPorGiro
 import com.avoqado.pos.tables.data.Table
 import com.avoqado.pos.tables.domain.etiquetaDeMesa
 import java.time.LocalTime
@@ -47,3 +49,12 @@ fun avisoDeLaMesa(mesas: List<Table>, libres: MesasLibres, personas: Int, elegid
         else -> null
     }
 }
+
+/** Los giros que reservan MESA: ahí se dice «reserva» y no «cita». Los mismos que `recibeMesas` del SERVIDOR (hz:dfe25992:D22). */
+fun reservaMesas(giro: String?): Boolean = giro?.trim()?.uppercase() in setOf(
+    "RESTAURANT", "BAR", "CAFE", "BAKERY", "FOOD_TRUCK", "FAST_FOOD", "CATERING", "CLOUD_KITCHEN", "HOTEL_RESTAURANT", "NIGHTCLUB",
+)
+
+/** Una mesa se reserva sin elegir servicio (hz:b0318b41:D1). En otro giro, sólo si tiene mesas y no es de los que trabajan con cita. */
+fun servicioOpcional(giro: String?, hayMesas: Boolean): Boolean =
+    reservaMesas(giro) || (hayMesas && modoSugeridoPorGiro(giro) != PosMode.RESERVATIONS)

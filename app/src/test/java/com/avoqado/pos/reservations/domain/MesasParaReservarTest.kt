@@ -48,4 +48,17 @@ class MesasParaReservarTest {
         assertNull(aviso("m2", MesasLibres.NoSeSabe, 2))
         assertNull("sin dato de personas no se inventa", aviso("m5", MesasLibres.NoSeSabe, 9))
     }
+
+    // MARK: - hz:b0318b41:D1: una mesa se reserva sin elegir servicio
+
+    @Test
+    fun `el servicio es opcional donde se reservan mesas, y no en una estética aunque tenga estaciones`() {
+        assertEquals(true, servicioOpcional("RESTAURANT", hayMesas = false))
+        assertEquals(true, servicioOpcional("bar", hayMesas = true))
+        for (giro in listOf("OTHER", "HOTEL", null)) {
+            assertEquals("$giro con mesas", true, servicioOpcional(giro, hayMesas = true))
+            assertEquals("$giro sin mesas", false, servicioOpcional(giro, hayMesas = false))
+        }
+        for (giro in listOf("SALON", "CLINIC", "SPA")) assertEquals(giro, false, servicioOpcional(giro, hayMesas = true))
+    }
 }
