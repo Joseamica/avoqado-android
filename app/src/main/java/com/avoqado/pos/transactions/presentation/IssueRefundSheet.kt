@@ -91,6 +91,8 @@ import com.avoqado.pos.transactions.data.model.OpcionDeDevolucion
 import com.avoqado.pos.transactions.data.model.refundChainRules
 import com.avoqado.pos.transactions.data.model.refundMethodForSubmit
 import com.avoqado.pos.transactions.data.model.RefundAmountCalculator
+import com.avoqado.pos.transactions.data.model.avisoDeProductosSobreElTope
+import com.avoqado.pos.transactions.data.model.avisoDeQuienDevuelve
 import com.avoqado.pos.transactions.data.model.avisoDeSoloRegistro
 import com.avoqado.pos.transactions.data.model.centavosDelImporte
 import com.avoqado.pos.transactions.data.model.importeEnCentavosExactos
@@ -943,8 +945,11 @@ fun IssueRefundSheet(
                     } else {
                         "Escribe el importe a reembolsar."
                     }
-                    amountToRefund > topeActual + 0.001 ->
+                    amountToRefund > topeActual + 0.001 -> if (tab == RefundTab.ITEMS) {
+                        avisoDeProductosSobreElTope(amountToRefund, topeActual)
+                    } else {
                         "El importe supera lo disponible (${formatMoney(topeActual)})."
+                    }
                     reason == null -> "Elige el motivo del reembolso."
                     else -> null
                 }
@@ -971,14 +976,20 @@ fun IssueRefundSheet(
                     )
                 }
 
-                if (avisoDeSoloRegistro(enTerminal, opcionesDeDevolucion.isNotEmpty(), transaction.method, transaction.refundToGiftCardBalance)) {
-                    Text(
-                        text = "Esto sólo lo registra: devuélvele el dinero por el mismo medio con que pagó.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.padding(top = spacing.xxs),
-                    )
+                // Un crédito de cambio sale por el medio de su raíz (su `method` siempre es OTHER) y su leyenda nunca dice que una transferencia
+                // la haces tú. Bloqueado no se reembolsa: no hay nada que devolver.
+                val medio = if (chain.isCredit) transaction.chainRefundMethod else transaction.method
+                val laLeyendaPuedeDecirlo = opcionesDeDevolucion.isNotEmpty() && !chain.isCredit
+                if (bloqueo == null && avisoDeSoloRegistro(enTerminal, laLeyendaPuedeDecirlo, devolverCon, medio, transaction.refundToGiftCardBalance)) {
+                    avisoDeQuienDevuelve(transaction.refundReturnedBy, transaction.tenderLabel)?.let { aviso ->
+                        Text(
+                            text = aviso,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.padding(top = spacing.xxs),
+                        )
+                    }
                 }
 
                 // Pegado al botón, en las dos ramas. Arriba del pie, con todo deslizado o con el teclado abierto, nadie lo veía: el

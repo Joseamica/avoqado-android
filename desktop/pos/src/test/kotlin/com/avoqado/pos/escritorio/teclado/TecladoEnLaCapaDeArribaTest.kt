@@ -2,19 +2,24 @@ package com.avoqado.pos.escritorio.teclado
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.InternalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.isRoot
@@ -25,9 +30,13 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.test.withKeyDown
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -35,11 +44,15 @@ import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import com.avoqado.escritorio.ConfiguracionDeAndroid
 import com.avoqado.escritorio.Escritorio
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.designsystem.components.AtajoDeTeclado
+import com.avoqado.pos.designsystem.components.AtajosDeTeclado
+import com.avoqado.pos.customerdisplay.CustomerDisplayState
 import com.avoqado.pos.designsystem.components.LocalEsEscritorio
 import com.avoqado.pos.designsystem.components.MovimientoConTab
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.escritorio.BancoDeEscritorio
 import com.avoqado.pos.escritorio.RaizDeEscritorio
+import com.avoqado.pos.loyalty.data.CotizacionDelCombo
 import com.avoqado.pos.onlineorders.presentation.CobroDePedido
 import com.avoqado.pos.onlineorders.presentation.OnlineOrdersScreen
 import com.avoqado.pos.onlineorders.presentation.OnlineOrdersViewModel
@@ -50,15 +63,20 @@ import com.avoqado.pos.pos.data.model.ModifierGroupData
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.ProductModifierGroupEntry
 import com.avoqado.pos.pos.data.model.UpsellCard
+import com.avoqado.pos.pos.presentation.cart.AccionesDelCombo
 import com.avoqado.pos.pos.presentation.cart.CartViewModel
+import com.avoqado.pos.pos.presentation.cart.ConfirmacionSinPartes
+import com.avoqado.pos.pos.presentation.cart.PremioDeCartillaRow
 import com.avoqado.pos.pos.presentation.checkout.CheckoutScreen
 import com.avoqado.pos.pos.presentation.upsell.UpsellContext
 import com.avoqado.pos.pos.presentation.upsell.UpsellViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -229,6 +247,12 @@ class TecladoEnLaCapaDeArribaTest {
 
     @Test fun `clientes, tambien si el cobro se abre debajo`() = runDesktopComposeUiTest(1280, 800) {
         cobrar(); tocar("Agregar cliente"); tecladoSoloEn(hasTestTag("panel-encima"), "clientes")
+        // El «No, gracias» lo toca el cliente en SU pantalla: la propina también es suya y la caja sólo espera, adentro del cobro. Sin esa
+        // pantalla la propina sale en una hoja, que es otra ventana encima de «Clientes», y el teclado es de ella.
+        runOnIdle {
+            Escritorio.inyector.getInstance(CustomerDisplayState::class.java)
+                .apply { setPresenting(true); setCustomerCaptureEnabled(true); setTouchCapable(true) }
+        }
         abrirCobro()
         assertEquals(1, nodos(cobro).size, "el cobro sí se abrió, debajo")
         tecladoSoloEn(hasTestTag("panel-encima"), "clientes sobre el cobro")
@@ -316,5 +340,128 @@ class TecladoEnLaCapaDeArribaTest {
         }
         assertEquals(1, nodos(capa).size)
         assertTrue(vistos.size > 1, "Tab no recorre el cobro")
+    }
+
+    // MARK: - F3 con «Buscar» ya abierto (hz:f240839f:D5)
+
+    private val campoDeBuscar = hasSetTextAction() and hasText("caf")
+
+    /**
+     * Como `runDesktopComposeUiTest`, pero los efectos de un cuadro corren cuando ya se acomodó, como en la ventana: con el reloj de siempre,
+     * «Buscar» pedía el cursor antes de que existiera su campo y la prueba tronaba.
+     */
+    @OptIn(InternalTestApi::class, InternalComposeUiApi::class)
+    private fun comoEnLaVentana(ancho: Int = 1280, prueba: SkikoComposeUiTest.() -> Unit) =
+        SkikoComposeUiTest(ancho, 800, density = Density(1f), semanticsOwnerListener = null, coroutineDispatcher = StandardTestDispatcher()).runTest(prueba)
+
+    private fun ComposeUiTest.f3(): Boolean = runOnIdle { AtajosDeTeclado.atender(Key.F3) }.also { waitForIdle() }
+
+    /** Un clic de verdad, no la acción del botón: es lo que se lleva el teclado. */
+    private fun ComposeUiTest.clic(texto: String) {
+        onAllNodes(hasClickAction() and hasText(texto, substring = true)).onFirst().performClick()
+        waitForIdle()
+    }
+
+    private fun ComposeUiTest.buscarCaf() {
+        cobrar()
+        assertTrue(f3(), "F3 abre «Buscar»")
+        onNode(hasSetTextAction() and isFocused()).performTextInput("caf"); waitForIdle()
+        onNode(campoDeBuscar).performTextInputSelection(TextRange(3)); waitForIdle() // con este reloj lo escrito deja el cursor al principio
+    }
+
+    private fun ComposeUiTest.f3NoHaceNada(capa: String) {
+        val antes = nodos(isFocused()).map { it.id }
+        assertFalse(f3(), "$capa: F3 llegó a la venta de atrás")
+        assertEquals(antes, nodos(isFocused()).map { it.id }, "$capa: F3 movió el teclado")
+        assertEquals("caf", carrito.searchQuery.value, capa)
+    }
+
+    /** Lo escrito sigue y la siguiente letra entra donde iba, sin dar clic. */
+    private fun ComposeUiTest.f3YSeSigueEscribiendo(despuesDe: String) {
+        assertEquals(0, nodos(campoDeBuscar and isFocused()).size, "$despuesDe: el clic ya no se lleva el cursor, esta prueba no prueba nada")
+        f3()
+        assertEquals(1, nodos(campoDeBuscar and isFocused()).size, "$despuesDe: F3 no regresó el cursor a «Buscar»")
+        onNode(campoDeBuscar).performTextInput("e"); waitForIdle()
+        assertEquals("cafe", carrito.searchQuery.value, despuesDe)
+    }
+
+    @Test fun `F3 regresa a Buscar con lo escrito al cerrar la hoja de descuento`() = comoEnLaVentana {
+        buscarCaf()
+        clic("Agregar descuento")
+        f3NoHaceNada("hoja de descuento")
+        onAllNodes(hasContentDescription("Cerrar") and hasClickAction()).onFirst().performClick(); waitForIdle()
+        f3YSeSigueEscribiendo("tras la hoja")
+    }
+
+    @Test fun `F3 regresa a Buscar al cerrar un panel, y con el panel encima no hace nada`() = comoEnLaVentana {
+        buscarCaf()
+        abrirDetalle()
+        f3NoHaceNada("detalle")
+        tecladoSoloEn(detalle, "detalle sobre «Buscar»")
+        cerrar(detalle)
+        f3YSeSigueEscribiendo("tras el detalle")
+    }
+
+    @Test fun `con el cobro encima de Buscar, F3 no le quita el teclado`() = comoEnLaVentana {
+        buscarCaf()
+        clic("Cobrar")
+        f3NoHaceNada("cobro")
+        tecladoSoloEn(cobro, "cobro sobre «Buscar»")
+    }
+
+    // MARK: - F3 en la ventana angosta, con el carrito a toda la pantalla (hz:f240839f:D8)
+
+    @Test fun `en la ventana angosta F3 cierra el carrito y abre Buscar listo para escribir`() = comoEnLaVentana(ancho = 500) {
+        cobrar(ancho = 500)
+        clic("Ver carrito")
+        assertEquals(1, nodos(panel("Carrito")).size)
+        assertTrue(f3())
+        assertEquals(0, nodos(hasTestTag("panel-encima")).size, "el carrito sigue tapando «Buscar»")
+        onNode(hasSetTextAction() and isFocused()).performTextInput("fla"); waitForIdle()
+        assertEquals("fla", carrito.searchQuery.value)
+    }
+
+    @Test fun `en la ventana angosta, con algo encima del carrito F3 no hace nada`() = comoEnLaVentana(ancho = 500) {
+        cobrar(ancho = 500)
+        fun nada(encima: String) {
+            assertFalse(f3(), "$encima: F3 llegó a la venta de atrás")
+            assertEquals(0, nodos(hasText("Buscar productos...")).size, "$encima: se abrió «Buscar»")
+        }
+        clic("Ver carrito")
+        abrirDetalle()
+        nada("detalle")
+        cerrar(detalle)
+        clic("Agregar descuento")
+        nada("hoja de descuento")
+        cerrar(isDialog())
+        clic("Ver carrito") // «Agregar descuento» lo cierra antes de abrir su hoja
+        clic("Cobrar")
+        assertEquals(1, nodos(cobro).size)
+        nada("cobro")
+    }
+
+    /** Esta pregunta vive dentro del carrito: F3 cerraba el carrito y se la llevaba (auditoría r1 #2). */
+    @Test fun `con la pregunta de usar el premio sin una parte, F3 no llega a la venta`() = runDesktopComposeUiTest(500, 800) {
+        var llego = 0
+        val sinLimonada = ConfirmacionSinPartes(CotizacionDelCombo(huella = "h", venta = "v", rewardId = "r", generacion = 1),
+            pregunta = "¿El cliente quiere usar su premio sin Limonada?", detalle = "Se regala Gel y el premio se gasta.", boton = "Usar sin Limonada")
+        setContent {
+            CompositionLocalProvider(LocalEsEscritorio provides true) {
+                AvoqadoTheme(darkTheme = false) {
+                    AtajoDeTeclado(Key.F3) { llego++ }
+                    PremioDeCartillaRow(etiqueta = "Premio", monto = "", onQuitar = null, faltante = "Falta Limonada",
+                        acciones = AccionesDelCombo(emptyList(), {}, prepararUsarSin = { sinLimonada }, usarSin = {}), usarSinEtiqueta = sinLimonada.boton)
+                }
+            }
+        }
+        f3()
+        assertEquals(1, llego)
+        clic(sinLimonada.boton)
+        assertEquals(1, nodos(hasText(sinLimonada.pregunta)).size)
+        f3()
+        assertEquals(1, llego, "F3 llegó a la venta con la pregunta abierta")
+        clic("Cancelar")
+        f3()
+        assertEquals(2, llego, "cerrada la pregunta, F3 vuelve a servir")
     }
 }

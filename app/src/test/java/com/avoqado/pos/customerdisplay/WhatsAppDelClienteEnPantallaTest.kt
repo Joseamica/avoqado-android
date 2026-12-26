@@ -30,7 +30,7 @@ class WhatsAppDelClienteEnPantallaTest {
 
     private fun abrirElTeclado() {
         val state = CustomerDisplayState().apply { setPresenting(true); setCustomerCaptureEnabled(true); setTouchCapable(true) }
-        compose.setContent { AvoqadoTheme { CustomerDisplayScreen(state, onRating = {}, onTip = {}, onWhatsApp = { mandados += it }) } }
+        compose.setContent { AvoqadoTheme { CustomerDisplayScreen(state, onTip = {}, onWhatsApp = { mandados += it }) } }
         // Después de `setContent`: al pintar por primera vez, el reloj alcanza al de la prueba anterior y se comía los 30 s del «Gracias» (hz:ae1ef5f1:D3).
         compose.runOnIdle { state.show(CustomerContent.Done(totalCents = 5000, receiptUrl = "https://recibo.prueba/r/1")) }
         compose.onNodeWithText("WhatsApp").performClick()

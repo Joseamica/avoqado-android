@@ -6,20 +6,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
-import com.avoqado.pos.designsystem.theme.AvoqadoTheme
-import com.avoqado.pos.payment.presentation.RatingScreen
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -46,27 +42,13 @@ class EstrellasDeCalificacionTest {
         assertTrue("$it se sale de $izquierda..$derecha", it.left >= izquierda - 1.dp && it.right <= derecha + 1.dp)
     }
 
-    @Composable
-    private fun Calificacion() = AvoqadoTheme { RatingScreen(onRatingSubmitted = {}, onSkip = {}, onCancel = {}) }
-
     @Test
     @Config(qualifiers = "w360dp-h640dp-xhdpi")
-    fun `en 360 dp caben las cinco y la quinta se puede tocar`() {
-        rule.setContent { Calificacion() }
-
-        completas(izquierda = 32.dp, derecha = 328.dp, minimo = 48.dp)
-
+    fun `la quinta se puede tocar`() {
+        var tocada = 0
+        rule.setContent { Fila(ancho = 296.dp, alto = 300.dp) { tocada = it } }
         rule.onNodeWithContentDescription("5 estrellas").performClick()
-        rule.onNodeWithText("¡Excelente!").assertExists()
-        rule.onNodeWithText("Continuar").assertIsEnabled()
-    }
-
-    @Test
-    @Config(qualifiers = "w1280dp-h800dp-mdpi")
-    fun `en una tableta siguen de 60 dp con 12 de separacion`() {
-        rule.setContent { Calificacion() }
-        identicas(tamano = 60f, separacion = 12f)
-        assertEquals("centradas", 640f, (estrellas().first().left.value + estrellas().last().right.value) / 2, 0.5f)
+        assertEquals(5, tocada)
     }
 
     @Test
@@ -91,9 +73,9 @@ class EstrellasDeCalificacionTest {
     }
 
     @Composable
-    private fun Fila(ancho: Dp, alto: Dp) = Box(Modifier.requiredSize(ancho, alto).testTag("marco")) {
+    private fun Fila(ancho: Dp, alto: Dp, onToque: (Int) -> Unit = {}) = Box(Modifier.requiredSize(ancho, alto).testTag("marco")) {
         EstrellasDeCalificacion(
-            seleccion = 0, onToque = {}, tamano = 104.dp, separacion = 16.dp, colorLleno = Color.Yellow, colorVacio = Color.Gray,
+            seleccion = 0, onToque = onToque, tamano = 104.dp, separacion = 16.dp, colorLleno = Color.Yellow, colorVacio = Color.Gray,
         )
     }
 }

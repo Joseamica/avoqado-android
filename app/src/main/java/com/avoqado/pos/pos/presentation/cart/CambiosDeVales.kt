@@ -48,9 +48,6 @@ internal fun renglonDeVale(items: List<CartItem>, itemId: String): RenglonDeVale
     )
 }
 
-/** Deslizar: la fila sólo se da por quitada si no puede abrir una ventana (combo o vale); si no, queda barrida al cancelar (D5). */
-internal fun seDaPorQuitadaAlDeslizar(item: CartItem): Boolean = !item.isPromotionLine && item.areaTicketId == null
-
 /** Lo que se le pide al SERVIDOR. Cada uno lleva lo que hace falta para deshacerlo y para decirlo. */
 sealed interface CambioDeVale {
     /** El renglón queda en [quedan] piezas; 0 lo quita. */

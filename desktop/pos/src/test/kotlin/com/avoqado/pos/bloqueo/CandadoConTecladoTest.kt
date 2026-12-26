@@ -115,7 +115,7 @@ class CandadoConTecladoTest {
         val codigo = File("src/main/kotlin/com/avoqado/pos/bloqueo/VentanaDelCandado.kt").readLines()
             .filterNot { it.trim().startsWith("//") }.joinToString("\n")
         assertTrue("if (candado.isFocused) caja.toFront()" in codigo, "la caja pasa al frente, pero no encima de otro programa")
-        assertTrue("windowGainedFocus(e: WindowEvent?) = candado.toFront()" in codigo, "al volver de otro programa, el PIN se teclea sin dar un clic")
+        assertTrue("candado.toFront()" in codigo.substringAfter("windowGainedFocus("), "al volver de otro programa, el PIN se teclea sin dar un clic")
         assertFalse("requestFocus" in codigo, "enfocar el marco deja la ventana sin teclado hasta un clic")
     }
 
@@ -154,7 +154,7 @@ class CandadoConTecladoTest {
 
     @Test fun `la ventana del candado deja que el PIN atienda las teclas y se traga las demás`() {
         val fuente = File("src/main/kotlin/com/avoqado/pos/bloqueo/VentanaDelCandado.kt").readText()
-        val argumentos = fuente.substringAfter("    Window(").substringBefore(") {")
+        val argumentos = fuente.substringAfter("    DialogWindow(").substringBefore("\n    ) {")
         assertFalse("onPreviewKeyEvent = { true }" in argumentos, "tragarse las teclas ANTES del PIN lo deja sordo")
         assertTrue("onKeyEvent = { true }" in argumentos, "lo que el PIN no atiende (Esc, atajos) no sale de la ventana")
         assertTrue("VentanaDelCandadoAbierta.actual = candado" in fuente, "el lector necesita saber cuál es la ventana del candado")

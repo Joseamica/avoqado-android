@@ -23,6 +23,7 @@ import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextClearance
@@ -420,6 +421,47 @@ class EmitirReembolsoEnLaEscenaTest {
         aLaDerecha(mitad, "Esto no reembolsa el dinero a la tarjeta: eso se hace en la terminal.", "Reembolsar")
         aLaVista("Abrir en la terminal", "Esto no reembolsa el dinero a la tarjeta: eso se hace en la terminal.")
         assertTrue(bordes("Abrir en la terminal").left > bordes("Este cobro fue con tarjeta").left, "con 503 dp de columna van en un renglón")
+    }
+
+    // hz:801a9cf9:D3: el aviso sigue al medio escogido, aunque haya pastillas. Con «Saldo a favor» mentiría: el SERVIDOR lo abona solo.
+    private val soloLoRegistra = "Esto sólo lo registra: devuélvele el dinero por el mismo medio con que pagó."
+
+    @Test fun `tarjeta de otra terminal avisa que solo se registra y al escoger saldo a favor deja de avisar`() =
+        pantalla(1007, 601, ventaConCuatroMedios.copy(canChooseRefundMethod = false), saldoDisponible = true) {
+            aLaVista(soloLoRegistra, "Reembolsar")
+            onNodeWithText("Saldo a favor").performClick()
+            waitForIdle()
+            onNodeWithText(soloLoRegistra).assertDoesNotExist()
+        }
+
+    @Test fun `el credito de un cambio avisa si lo devuelve una persona por fuera, no si sale de la caja ni bloqueado`() {
+        val credito = Transaction(
+            id = "credito", method = "OTHER", amount = 300.0, remainingRefundable = 300.0, remainingRefundableSale = 300.0, refundOnTerminal = false,
+            canChooseRefundMethod = false, storeCreditOption = StoreCreditOption(available = true), tenderSystemKind = "EXCHANGE_CREDIT",
+        )
+        mapOf(
+            credito.copy(chainRefundMethod = "BANK_TRANSFER", chainRefundLabel = "Transferencia") to 1,
+            credito.copy(chainRefundMethod = "CASH", chainRefundLabel = "Efectivo") to 0,
+            credito.copy(chainRefundBlockedCode = "EXCHANGE_CHAIN_NEEDS_TERMINAL") to 0,
+        ).forEach { (venta, veces) ->
+            pantalla(1007, 601, venta, saldoDisponible = true) {
+                assertEquals(veces, onAllNodesWithText(soloLoRegistra).fetchSemanticsNodes().size, "origen: ${venta.chainRefundMethod}")
+            }
+        }
+    }
+
+    // hz:801a9cf9:D5
+    @Test fun `un pedido de Uber dice que lo devuelve Uber y no le pide el dinero a la cajera`() {
+        val uber = Transaction(
+            id = "uber", method = "OTHER", tenderLabel = "Uber Eats", amount = 300.0, remainingRefundable = 300.0, remainingRefundableSale = 300.0,
+            refundOnTerminal = false, canChooseRefundMethod = false, storeCreditOption = StoreCreditOption(available = false), refundReturnedBy = "DELIVERY_APP",
+        )
+        pantalla(1007, 601, uber, saldoDisponible = true) {
+            aLaVista("Esto sólo lo registra: lo devuelve Uber Eats, no tú. Si aún no lo hace, que el cliente lo pida en su app.", "Reembolsar")
+            onNodeWithText(soloLoRegistra).assertDoesNotExist()
+        }
+        // Con un SERVIDOR anterior, lo de hoy.
+        pantalla(1007, 601, uber.copy(refundReturnedBy = null), saldoDisponible = true) { aLaVista(soloLoRegistra) }
     }
 
     @Test fun `en la columna mas angosta el aviso de la terminal se apila`() = pantalla(840, 700, ventaEnTerminal) {

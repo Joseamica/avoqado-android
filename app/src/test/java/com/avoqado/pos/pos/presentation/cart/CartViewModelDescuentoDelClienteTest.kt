@@ -1285,4 +1285,120 @@ class CartViewModelDescuentoDelClienteTest {
         val despues = mostradorCon(claseDe(cecilia)) { consumePendingTableCobrar() }
         assertNull(despues.selectedCustomer.value)
     }
+
+    // ── hz:427d8cf9:D1: con una parte cobrada, el descuento ya no se mueve ───────────────────────
+
+    @Test
+    fun `P1 con una parte cobrada cambiar o quitar a la clienta conserva el descuento que ya lleva la orden`() = runTest {
+        val vm = carrito()
+        vm.addProduct(playera)
+        vm.setSelectedCustomer(cecilia)
+        vm.markPendingSplitOrder("order-1")
+        assertEquals(9_000, vm.cartState.value.totalCents)
+
+        vm.setSelectedCustomer(ernesto)
+        assertEquals("con otra clienta", 9_000, vm.cartState.value.totalCents)
+        vm.setSelectedCustomer(null)
+        assertEquals("sin clienta", 9_000, vm.cartState.value.totalCents)
+        assertFalse("el saldo se sigue cobrando", vm.detenerCobroDeVentaCambiada())
+    }
+
+    @Test
+    fun `P1 con una parte cobrada cambiar a la clienta conserva el premio que ya se canjeo en la orden`() = runTest {
+        val vm = carrito()
+        vm.addProduct(playera)
+        vm.setSelectedCustomer("c-1", "Ana")
+        vm.setPendingStampReward(PremioPorAplicar("rw1", "Premio", "FIXED_AMOUNT", 20.0))
+        vm.markPendingSplitOrder("order-1")
+
+        vm.setSelectedCustomer("c-2", "Bea")
+
+        assertEquals(8_000, vm.cartState.value.totalCents)
+        assertFalse(vm.detenerCobroDeVentaCambiada())
+    }
+
+    @Test
+    fun `P1 con una parte cobrada un referido no agrega su descuento ni quitarlo lo mueve`() = runTest {
+        coEvery { validarReferido(any(), any(), any()) } returns
+            Result.success(ReferralValidationResult.Valid("Pepe", 15, "c-pepe"))
+        val vm = carrito()
+        vm.addProduct(playera)
+        vm.setSelectedCustomer("c-1", "Ana")
+        vm.markPendingSplitOrder("order-1")
+
+        vm.onReferralCodeChange("PEPE15")
+        vm.validateReferralCode()
+
+        assertNull(vm.cartState.value.orderDiscount)
+        assertEquals(PRECIO_CON_PARTE_COBRADA, vm.avisoDeDescuento.value)
+        assertFalse(vm.detenerCobroDeVentaCambiada())
+    }
+
+    @Test
+    fun `P1 con una parte cobrada quitar el codigo del referido conserva el descuento que ya lleva la orden`() = runTest {
+        coEvery { validarReferido(any(), any(), any()) } returns
+            Result.success(ReferralValidationResult.Valid("Pepe", 15, "c-pepe"))
+        val vm = carrito()
+        vm.addProduct(playera)
+        vm.setSelectedCustomer("c-1", "Ana")
+        vm.onReferralCodeChange("PEPE15")
+        vm.validateReferralCode()
+        vm.markPendingSplitOrder("order-1")
+        assertEquals(8_500, vm.cartState.value.totalCents)
+
+        vm.clearReferral()
+
+        // Dice por qué y la tarjeta «Referido por…» se queda: su descuento sigue en la venta.
+        assertEquals(PRECIO_CON_PARTE_COBRADA, vm.avisoDeDescuento.value)
+        assertEquals("PEPE15", vm.referralCode.value)
+        assertEquals(8_500, vm.cartState.value.totalCents)
+        assertFalse(vm.detenerCobroDeVentaCambiada())
+    }
+
+    @Test
+    fun `P1 con una parte cobrada agregar un combo y quitarlo conserva el descuento de la clienta y el saldo se cobra`() = runTest {
+        val vm = carrito()
+        vm.addProduct(playera)
+        vm.setSelectedCustomer(cecilia)
+        vm.markPendingSplitOrder("order-1")
+
+        vm.aplicarPromocion(dosPorUno, emptyMap())
+        assertTrue("lo que se agrega se vende aparte", vm.detenerCobroDeVentaCambiada())
+        vm.quitarPromocion(vm.cartState.value.items.first { it.isPromotionLine }.promotionInstanceId!!)
+
+        assertEquals(9_000, vm.cartState.value.totalCents)
+        assertFalse(vm.detenerCobroDeVentaCambiada())
+    }
+
+    @Test
+    fun `P1 D4 un combo que falta por cobrar no se quita`() = runTest {
+        val vm = carrito()
+        vm.aplicarPromocion(dosPorUno, emptyMap())
+        vm.markPendingSplitOrder("order-1")
+        val antes = vm.cartState.value
+
+        vm.quitarPromocion(antes.items.first().promotionInstanceId!!)
+        assertEquals(LO_QUE_FALTA_NO_SE_QUITA, vm.avisoDeVales.value)
+        assertFalse(vm.quitarPorElCajero(antes.items.first().id))
+
+        assertEquals(antes, vm.cartState.value)
+        assertEquals("order-1", vm.resolvePendingSplitOrderForCharge())
+    }
+
+    @Test
+    fun `P1 el PIN del gerente que llega con una parte ya cobrada no pone el descuento`() = runTest {
+        permisos = listOf("orders:create")
+        val teclado = CompletableDeferred<Boolean>()
+        coEvery { coordinador.preauthorize(any(), any(), any()) } coAnswers { teclado.await() }
+        every { coordinador.tomarPreautorizado(any(), any()) } returns "tok"
+        val vm = carrito()
+        vm.addProduct(playera)
+        vm.applyOrderDiscount(manual)
+        vm.markPendingSplitOrder("order-1")
+
+        teclado.complete(true)
+
+        assertNull(vm.cartState.value.orderDiscount)
+        assertEquals(10_000, vm.cartState.value.totalCents)
+    }
 }

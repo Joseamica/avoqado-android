@@ -386,6 +386,30 @@ class FamiliasTest {
         assertEquals(emptyList<String>(), formaResultados(buscar(listOf(por("agua", c), por("gorra", c)), " gor ")))
     }
 
+    /** hz:f240839f:D7: la cajera escribe sin acentos (o en mayúsculas) y el producto sale igual; «ñ» también es «n», como al buscar clientes. */
+    @Test
+    fun `los acentos no cuentan al buscar`() {
+        val c = listOf(prod("cafe", "Café Americano", 45.0, sku = "CAF-01"), prod("pina", "Agua de Piña", 30.0), prod("te", "TÉ VERDE", 35.0))
+        for (q in listOf("cafe", "CAFE", "café", "CAFÉ")) assertEquals(q, listOf("producto:cafe"), formaResultados(buscar(c, q)))
+        for (q in listOf("pina", "piña")) assertEquals(q, listOf("producto:pina"), formaResultados(buscar(c, q)))
+        assertEquals(listOf("producto:te"), formaResultados(buscar(c, "te v")))
+        assertEquals("un código parcial", listOf("producto:cafe"), formaResultados(buscar(c, "af-0")))
+    }
+
+    @Test
+    fun `una familia con acento sale una sola vez al buscarla sin acento`() {
+        val c = listOf("S", "M").mapIndexed { i, t ->
+            prod("bl-$t", "$t blanco", 199.0, grupo = "g1", nombreGrupo = "Suéter", opciones = listOf(op("Talla", t, 0, i)))
+        }
+        assertEquals(listOf("familia:g1"), formaResultados(buscar(c, "sueter")))
+    }
+
+    /** Un acento suelto (la tecla muerta, sin letra) no es una búsqueda: sin esto, saldría todo el catálogo. */
+    @Test
+    fun `un acento suelto no busca nada`() {
+        assertEquals(emptyList<String>(), formaResultados(buscar(catalogo(), "\u0301")))
+    }
+
     // ---- Más allá de la tabla ----
 
     @Test

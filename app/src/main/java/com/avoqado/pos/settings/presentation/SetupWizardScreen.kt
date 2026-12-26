@@ -76,6 +76,8 @@ fun SetupWizardScreen(
     val configurables by viewModel.configurables.collectAsState()
     val guardandoCobro by viewModel.guardandoCobro.collectAsState()
     val avisoCobro by viewModel.avisoCobro.collectAsState()
+    val hayPantallaDelCliente by viewModel.hayPantallaDelCliente.collectAsState()
+    val clienteElige by viewModel.clienteElige.collectAsState()
 
     Column(
         modifier = Modifier
@@ -115,6 +117,8 @@ fun SetupWizardScreen(
             PantallasDelCobroCard(
                 configurables = configurables,
                 mostrarCalificacion = settings.showReviewScreen,
+                hayPantallaDelCliente = hayPantallaDelCliente,
+                clienteElige = clienteElige,
                 mostrarPropina = settings.showTipScreen,
                 guardando = guardandoCobro,
                 aviso = avisoCobro,
@@ -185,6 +189,8 @@ fun SetupWizardScreen(
 private fun PantallasDelCobroCard(
     configurables: List<String>,
     mostrarCalificacion: Boolean,
+    hayPantallaDelCliente: Boolean,
+    clienteElige: Boolean,
     mostrarPropina: Boolean,
     guardando: Boolean,
     aviso: String?,
@@ -217,13 +223,9 @@ private fun PantallasDelCobroCard(
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
             AjusteDelCobroRow(
                 titulo = "Pedir calificación",
-                consecuencia = if (mostrarCalificacion) {
-                    "Antes de cobrar se le piden las estrellas al cliente."
-                } else {
-                    "Se cobra directo, sin pedir estrellas."
-                },
-                checked = mostrarCalificacion,
-                enabled = !guardando && puedeCalificacion,
+                consecuencia = consecuenciaDeLaCalificacion(mostrarCalificacion, hayPantallaDelCliente, clienteElige),
+                checked = mostrarCalificacion && hayPantallaDelCliente,
+                enabled = !guardando && puedeCalificacion && hayPantallaDelCliente,
                 onCheckedChange = onCalificacion,
             )
 
