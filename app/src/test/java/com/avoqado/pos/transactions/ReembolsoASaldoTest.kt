@@ -633,7 +633,11 @@ class ReembolsoASaldoTest {
         val modelo = viewModelScope.coroutineContext.job
         val antes = modelo.children.toSet()
         toque()
-        withTimeout(10_000) { modelo.children.filter { it !in antes }.toList().joinAll() }
+        // También lo que lanzó eso (releer la venta): en la prueba corre en otro hilo y pisaba lo del siguiente toque.
+        withTimeout(10_000) {
+            var suyos = modelo.children.filter { it !in antes }.toList()
+            while (suyos.isNotEmpty()) { suyos.joinAll(); suyos = modelo.children.filter { it !in antes }.toList() }
+        }
     }
 
     @Test fun `Reembolso completo a saldo, se pierde la respuesta, se mata la app y al reabrir la venta Confirmar estado manda la misma llave`() = runBlocking {

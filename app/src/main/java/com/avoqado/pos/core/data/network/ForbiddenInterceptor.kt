@@ -295,7 +295,8 @@ class ForbiddenInterceptor(
             "403 Forbidden en ${request.url.encodedPath} — falta '${parsed.required ?: "?"}' " +
                 "(rol ${parsed.userRole ?: "?"}); en pantalla: $message",
         )
-        errorNotifier.notify(message)
+        // hz:801a9cf9:D2 (Codex r12): si mientras viajaba entró otra persona, ese «no» no es suyo: el gerente leía que a él le falta permiso.
+        if (request.sello.let { it == null || sigueLaSesion(it) }) errorNotifier.notify(message)
 
         return response
     }
