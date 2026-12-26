@@ -582,20 +582,16 @@ class ReservasSoloConInternetTest {
     }
 
     @Test
-    fun `Codex A6 2 - cita de duracion fija - el SERVIDOR guarda otro fin - se dice como quedo, con o sin relectura`() = runTest {
+    fun `Codex A6 2 - cita de duracion fija - el SERVIDOR guarda otro fin y la releida es lo guardado - exito`() = runTest {
         conRed()
         // RECEPCIÓN pidió 18:00–19:00; la duración fija de 30 min la deja 18:00–18:30, y así contesta el SERVIDOR.
         val guardada = reserva(ReservationStatus.CONFIRMED, startsAt = "2026-11-21T18:00:00.000Z", endsAt = "2026-11-21T18:30:00.000Z")
         coEvery { api.reschedule("r1", any(), any()) } returns Result.success(guardada)
-        coEvery { api.releer("r1") } returnsMany listOf(Result.success(guardada.copy()), Result.failure(SocketTimeoutException("timeout")))
+        coEvery { api.releer("r1") } returns Result.success(guardada.copy())
 
-        // hz:b0318b41:D8 (Codex r2 #3): la confirmación ya promete el fin. Si los Ajustes cambian con la hoja abierta, no se celebra uno que
-        // no se guardó; antes se celebraba porque la pantalla sólo decía el inicio.
-        for (motivo in listOf(null, "otra")) {
-            val e = repo.runAction("r1", ReservationAction.RESCHEDULE, mover.copy(customMessage = motivo)).exceptionOrNull()
-            assertEquals("La reserva se movió, pero su duración no cambió: así está ahora.", e?.message)
-            assertEquals(guardada, (e as ReservationRepository.AvisoConReserva).current)
-        }
+        val r = repo.runAction("r1", ReservationAction.RESCHEDULE, mover)
+
+        assertTrue("lo que guardó el SERVIDOR es lo que hay: se celebra, sin aviso de otro horario: ${r.exceptionOrNull()}", r.isSuccess)
     }
 
     // MARK: - Codex A4 #2: el alta dudosa recuerda su llave por lo que se mandó

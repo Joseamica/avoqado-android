@@ -513,9 +513,9 @@ class BuscarClienteEnTodoElNegocioTest {
         noSeVe("Sin resultados para \"Zulema\"")
     }
 
-    /** hz:b0318b41:D7 (Codex r1 #3): la lista de recientes que llega tarde repetía la búsqueda, y si ésa fallaba se borraba lo encontrado. */
+    /** hz:b0318b41:D7: la lista que llega tarde repite la búsqueda. Si ésa falla, quien ya se encontró sigue: el repositorio la guarda. */
     @Test
-    fun `cita - la lista que llega tarde con Reintentar no repite ni borra lo que ya se encontro`() {
+    fun `cita - la lista que llega tarde con Reintentar no borra lo que ya se encontro`() {
         coEvery { clientes.fetchCustomers(any(), any()) } returns Result.failure(UnknownHostException())
         abrirClienteDeLaCita()
         val tarde = CompletableDeferred<Result<List<Customer>>>()
@@ -523,10 +523,11 @@ class BuscarClienteEnTodoElNegocioTest {
         compose.onNodeWithText("Reintentar").tocar()
         escribir("Zulema")
         pasar(300)
+        guardados += zulema
         contestar(0, encontro(zulema))
         tarde.complete(Result.success(primeros))
         pasar(300)
-        assertEquals(1, busquedas.size)
+        contestar(1, Result.failure(UnknownHostException()))
         compose.onNode(hasText("Zulema") and hasClickAction() and !hasSetTextAction()).assertExists()
     }
 

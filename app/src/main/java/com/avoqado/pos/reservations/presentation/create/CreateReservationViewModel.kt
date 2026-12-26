@@ -171,10 +171,6 @@ class CreateReservationViewModel @Inject constructor(
     private val _customers = MutableStateFlow<List<Customer>>(emptyList())
     val customers: StateFlow<List<Customer>> = _customers.asStateFlow()
 
-    /** La última persona que se dio de alta aquí: con texto escrito, la lista la busca otra vez para que salga. */
-    private val _clienteCreado = MutableStateFlow<String?>(null)
-    val clienteCreado: StateFlow<String?> = _clienteCreado.asStateFlow()
-
     /** hz:b0318b41:D7 · `null`: cargando. `false`: no se pudo, y la lista lo dice: no es lo mismo que un negocio sin clientes. */
     private val _clientesLeidos = MutableStateFlow<Boolean?>(null)
     val clientesLeidos: StateFlow<Boolean?> = _clientesLeidos.asStateFlow()
@@ -490,7 +486,6 @@ class CreateReservationViewModel @Inject constructor(
                 .onSuccess { customer ->
                     // Sin repetir: un alta confirmada al segundo toque puede ya venir en la lista, y `LazyColumn(key = id)` truena.
                     _customers.value = listOf(customer) + _customers.value.filterNot { it.id == customer.id }
-                    _clienteCreado.value = customer.id
                     val ahora = _draft.value.let { Triple(it.customerId, it.isGuest, it.guestName) }
                     if (ahora != alTocar) return@onSuccess
                     update { d ->

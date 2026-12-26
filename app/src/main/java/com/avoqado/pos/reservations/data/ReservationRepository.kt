@@ -166,16 +166,10 @@ class ReservationRepository @Inject constructor(
      * en gris lo que hay. Sin relectura, manda la respuesta del SERVIDOR.
      */
     private suspend fun comoQuedoAlReagendar(id: String, p: ActionPayload.Reschedule, r: Result<Reservation?>): Result<Reservation?> {
-        val releida = withTimeoutOrNull(PLAZO_DE_RELECTURA_MS) { runCatching { api.releer(id) }.getOrNull() }?.getOrNull()
+        val releida = withTimeoutOrNull(PLAZO_DE_RELECTURA_MS) { runCatching { api.releer(id) }.getOrNull() }?.getOrNull() ?: return r
         // Codex A5 #6: el inicio Y el fin (otra persona pudo dejarla más corta con el mismo inicio). Codex A6 #2: contra lo que
         // GUARDÓ el SERVIDOR (su respuesta), no contra lo pedido: una cita de duración fija puede quedar con otro fin, legítimo.
         val guardada = r.getOrNull()
-        // hz:b0318b41:D8 (Codex r2 #3): la confirmación ya dice hasta qué hora. Si el SERVIDOR conservó la duración (los Ajustes cambiaron
-        // con la hoja abierta), se dice cómo quedó en vez de celebrar un fin que no se guardó.
-        val conOtroFin = guardada != null &&
-            runCatching { java.time.Instant.parse(guardada.endsAt) != java.time.Instant.parse(p.endsAt) }.getOrDefault(false)
-        val sinSuFin = Result.failure<Reservation?>(AvisoConReserva(SE_MOVIO_CON_SU_DURACION, releida ?: guardada))
-        if (releida == null) return if (conOtroFin) sinSuFin else r
         val enElNuevoHorario = runCatching {
             java.time.Instant.parse(releida.startsAt) == java.time.Instant.parse(guardada?.startsAt ?: p.startsAt) &&
                 (guardada == null || java.time.Instant.parse(releida.endsAt) == java.time.Instant.parse(guardada.endsAt))
@@ -184,7 +178,6 @@ class ReservationRepository @Inject constructor(
             releida.status == com.avoqado.pos.reservations.data.model.ReservationStatus.CANCELLED ->
                 Result.failure(AvisoConReserva(REAGENDADA_PERO_CANCELADA, releida))
             !enElNuevoHorario -> Result.failure(AvisoConReserva(NO_QUEDO_EN_ESE_HORARIO, releida))
-            conOtroFin -> sinSuFin
             else -> r
         }
     }
@@ -436,7 +429,6 @@ class ReservationRepository @Inject constructor(
 
         const val YA_ESTABA = "Ya estaba así: no se cambió nada."
         const val REAGENDADA_PERO_CANCELADA = "La reserva ya está cancelada."
-        const val SE_MOVIO_CON_SU_DURACION = "La reserva se movió, pero su duración no cambió: así está ahora."
         const val NO_QUEDO_EN_ESE_HORARIO = "La reserva no quedó en ese horario: así está ahora."
         const val SIN_SABER_SI_SE_GUARDO = "Sin conexión: no sabemos si se guardó. Revisa la reserva."
         /** hz:ea4f509b:D6 (opción A): sin respuesta, la comanda de la llegada no salió de esta tablet, y no hay reimpresión. */

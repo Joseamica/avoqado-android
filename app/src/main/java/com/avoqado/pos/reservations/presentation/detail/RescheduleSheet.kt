@@ -66,7 +66,10 @@ fun RescheduleSheet(
     val isValid = horario != null && horario.minutos in 1..horario.tope
     // `null` mientras se sabe: el «Fin» espera apagado, para no ofrecer un cambio que el SERVIDOR ignoraría.
     val catalogo by viewModel.catalogo.collectAsState()
-    val duracionFija by produceState<Boolean?>(null, reservation?.id, catalogo) { value = reservation?.let { viewModel.duracionFija(it) } }
+    // Al llegar el catálogo se vuelve a ver, sólo para prenderlo: apagarlo dejaría puesto un fin ya cambiado.
+    val duracionFija by produceState<Boolean?>(null, reservation?.id, catalogo) {
+        if (value != false) value = reservation?.let { viewModel.duracionFija(it) }
+    }
     // Abre con el horario que ya tiene: sin moverlo no hay nada que avisarle al cliente.
     val cambio = horario != reservation?.horario(venueTimezone)
 
@@ -277,7 +280,11 @@ private data class Horario(val inicio: LocalDateTime, val minutos: Long, val zon
 
     /** Un fin más temprano es del día siguiente (23:00 a 00:30) si cabe en el [tope] del SERVIDOR: 8 h, o lo que ya duraba. */
     fun terminaA(hora: LocalTime): Horario {
-        fun hasta(dia: Long) = Duration.between(enSuZona(inicio), enSuZona(inicio.with(hora).plusDays(dia))).toMinutes()
+        // La noche que se atrasa el reloj, la 1:30 pasa dos veces: se queda en la misma que ya enseñaba.
+        fun hasta(dia: Long) = Duration.between(
+            enSuZona(inicio),
+            VenueTimeZone.fromLocalDateTime(inicio.with(hora).plusDays(dia), zona, finEnSuZona.offset),
+        ).toMinutes()
         val hoy = hasta(0)
         val manana = hasta(1)
         return copy(minutos = if (hoy < 0 && manana <= tope) manana else hoy)
