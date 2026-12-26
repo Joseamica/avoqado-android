@@ -598,16 +598,15 @@ class EstadoDelChecadorTest {
         assertEquals("Ese turno ya se cerró a las 02:05.", checador.error)
     }
 
-    @Test fun `Un descanso rechazado relee y sale de Tipo de descanso si ya no toca`() = runTest {
+    @Test fun `Un regreso que el SERVIDOR rechaza lo dice, sale de la fila y la hoja se pone al dia`() = runTest {
         coEvery { repo.olvidarChecada("k-1") } returns Unit
-        coEvery { repo.identifyStaff("2468", null) } returnsMany listOf(Result.success(adentro()), Result.success(adentro().copy(onBreak = true)))
+        coEvery { repo.identifyStaff("2468", null) } returnsMany listOf(Result.success(adentro().copy(onBreak = true)), Result.success(persona("st-1")))
         checador.identificar("2468", null)
-        checador.pantalla = TimeClockScreen.BREAK_SELECTION
         checador.checarDescanso<Unit> { _, _ -> Result.failure(chocada("YA_TIENE_SALIDA")) }
 
-        assertEquals(TimeClockScreen.IDENTIFIED, checador.pantalla)
-        assertEquals("Lo que dice el SERVIDOR.", checador.error)
-        assertEquals("El botón ya dice «Terminar descanso»", true, checador.staffData?.onBreak)
+        assertEquals(TimeClockScreen.IDENTIFIED to "Lo que dice el SERVIDOR.", checador.pantalla to checador.error)
+        assertEquals(false, checador.staffData?.clockedIn)
+        coVerify { repo.olvidarChecada("k-1") }
     }
 
     @Test fun `El acuse dice si quedo guardado en la caja`() {
