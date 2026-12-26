@@ -958,6 +958,7 @@ class CashDrawerAperturaDurableTest {
             cola(st).filter { it.kind == "PAY_OUT" }.all { it.sessionId == "prov-1" },
         )
         assertEquals("la provisional con dinero propio se conserva CERRADA", "CLOSED", dao.sessions["prov-1"]?.status)
+        assertEquals("la cajera la lee en el Historial: ni códigos ni inglés", "El negocio ya tenía otra caja abierta", dao.sessions["prov-1"]?.closingNote)
         assertTrue("el retiro sigue colgado de su caja", dao.getSessionEvents("prov-1").any { it.id == "ev-retiro" })
         assertEquals(
             "el esperado de la caja ajena no puede llevar mi retiro",

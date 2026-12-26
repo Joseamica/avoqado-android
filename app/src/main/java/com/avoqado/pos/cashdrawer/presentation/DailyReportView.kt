@@ -101,6 +101,10 @@ fun DailyReportView(
     puedeRetirar: Boolean = true,
     /** El servidor rechazó este cierre: el recuadro no manda retirar ([CierreConFondo.textoDelRecuadro]). */
     cierreRechazado: Boolean = false,
+    /** Con [sinConfirmar]: no es por la red, el SERVIDOR no aceptó el cierre. Sólo cambia el aviso: el recuadro mira [cierreRechazado]. */
+    porConfirmarPorRechazo: Boolean = false,
+    /** Con [sinConfirmar]: el SERVIDOR no conoce esta caja ni la va a conocer. Cambia el aviso y el recuadro (hz:ae1ef5f1:D7). */
+    noRegistrada: Boolean = false,
     /**
      * hz:de3ca3e4:D1 (plan v12 §5, §9 y B5): el SERVIDOR firmó este corte. Esperado y diferencia son los suyos (no se recalculan con
      * lo que tenga el aparato) y sale la frase [LlegoDespues.FRASE_CORTE_FIRMADO]. Sin firma: como siempre.
@@ -235,120 +239,123 @@ fun DailyReportView(
 
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
 
-            // Sales summary section
-            ReportSectionTitle(text = "Resumen de ventas")
-            Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
-
-            // Sin el desglose del server sólo se conoce el efectivo, así que la
-            // etiqueta lo dice: llamarle "Ventas totales" a una cifra que excluye
-            // tarjeta le hace creer al dueño que vendió menos de lo que vendió.
-            if (showExpected || !isPartial) {
-                ReportRow(
-                    // «Netas»: el desglose del server ya resta los reembolsos. Con «totales», $138
-                    // vendidos y $138 devueltos se leían «Ventas totales $0.00» junto a «Ticket
-                    // promedio en efectivo $69.00» (D3, 29-sep). Mismo texto que el ticket e iOS.
-                    label = if (hasServerBreakdown) "Ventas netas" else "Ventas en efectivo",
-                    value = formatCurrency(totalSalesCents),
-                )
-            }
-            ReportRow(label = if (hasServerBreakdown) "Transacciones en efectivo" else "Transacciones", value = "$transactionCount")
-            if (!ciego) {
-                ReportRow(label = if (hasServerBreakdown) "Ticket promedio en efectivo" else "Ticket promedio", value = formatCurrency(avgTicketCents))
-            }
-
-            Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
-
-            // Payment method breakdown
-            ReportSectionTitle(text = "Desglose por forma de pago")
-            Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
-
-            if (cargandoDesglose) {
-                ReportRow(label = "Efectivo", value = if (ciego) "Se revela al cerrar" else formatCurrency(displayCashCents))
+            // hz:ae1ef5f1:D7: el corte de una caja que nunca se registró no habla de ventas: van a la otra caja, y aquí se quedarían en $0.
+            if (!noRegistrada) {
+                // Sales summary section
+                ReportSectionTitle(text = "Resumen de ventas")
                 Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
-                Text(
-                    text = "Consultando el desglose por forma de pago…",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                // Codex r2 #5: la consulta no tiene plazo total; si se atora, «Reintentar» sigue a la mano, como antes.
-                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
-                BotonReintentarDesglose(onRetryBreakdown)
-            } else if (hasServerBreakdown && tenderBreakdown.orEmpty().isEmpty()) {
-                // El server contestó y NO hubo cobros: eso es un dato, no una falla. Sin botón de
-                // reintentar — no hay nada que reintentar.
-                ReportRow(label = "Efectivo", value = if (ciego) "Se revela al cerrar" else formatCurrency(displayCashCents))
-                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
-                Text(
-                    text = "No hubo cobros en este corte.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else if (partes != null) {
-                // hz:80ad6cb1:D1: «Corte que cuadra con el banco», igual que el papel (CorteTicketBuilder.partesDelCorte).
-                partes.forEach { parte ->
-                    parte.titulo?.let { titulo ->
-                        Text(
-                            text = titulo,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(top = AvoqadoTheme.spacing.sm),
-                        )
-                        if (titulo == CorteTicketBuilder.LO_DEPOSITA_AVOQADO) {
-                            Text(
-                                text = CorteTicketBuilder.ANTES_DE_COMISIONES,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    Column(modifier = Modifier.padding(start = if (parte.titulo == null) 0.dp else AvoqadoTheme.spacing.lg)) {
-                        parte.renglones.forEach { r ->
-                            ReportRow(
-                                label = r.etiqueta,
-                                value = if (ciego && CorteTicketBuilder.ocultoEnCiego(r.method)) "Se revela al cerrar" else formatCurrency(r.totalCents),
-                            )
-                        }
-                    }
+
+                // Sin el desglose del server sólo se conoce el efectivo, así que la
+                // etiqueta lo dice: llamarle "Ventas totales" a una cifra que excluye
+                // tarjeta le hace creer al dueño que vendió menos de lo que vendió.
+                if (showExpected || !isPartial) {
+                    ReportRow(
+                        // «Netas»: el desglose del server ya resta los reembolsos. Con «totales», $138
+                        // vendidos y $138 devueltos se leían «Ventas totales $0.00» junto a «Ticket
+                        // promedio en efectivo $69.00» (D3, 29-sep). Mismo texto que el ticket e iOS.
+                        label = if (hasServerBreakdown) "Ventas netas" else "Ventas en efectivo",
+                        value = formatCurrency(totalSalesCents),
+                    )
                 }
-            } else if (hasServerBreakdown) {
-                // Un renglón por método REAL. Antes se colapsaba todo en tres cubetas
-                // (Efectivo / Tarjeta / Otros), así que el dueño no podía distinguir
-                // débito de crédito, ni ver por separado una transferencia o un cobro
-                // con terminal ajena — y el server siempre mandó ese detalle. Para
-                // cuadrar con el banco esa distinción es justo la que importa.
-                tenderBreakdown.orEmpty()
-                    .sortedByDescending { it.totalCents }
-                    .forEach { tender ->
-                        ReportRow(
-                            label = tenderLabel(tender.method),
-                            value = if (ciego && CorteTicketBuilder.ocultoEnCiego(tender.method)) "Se revela al cerrar" else formatCurrency(tender.totalCents),
-                        )
-                    }
-            } else {
-                ReportRow(label = "Efectivo", value = if (ciego) "Se revela al cerrar" else formatCurrency(displayCashCents))
-                // Sin conexión no se pudo consultar el desglose. Pintar "Tarjeta $0.00"
-                // aquí sería MENTIR: el POS no sabe cuánto se cobró con tarjeta, y el
-                // dueño cerraría su turno creyendo que no hubo ni un cobro con terminal.
-                // El efectivo de arriba sí es confiable — sale del cajón, no del server.
-                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
-                Text(
-                    text = if (ciego) {
-                        "No se pudo consultar el desglose por forma de pago; los cobros con tarjeta " +
-                            "y otros medios aparecerán cuando se pueda consultar."
-                    } else {
-                        "No se pudo consultar el desglose por forma de pago. Se muestra sólo " +
-                            "el efectivo, que es lo que hay en el cajón; los cobros con tarjeta y otros " +
-                            "medios aparecerán cuando se pueda consultar."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
-                BotonReintentarDesglose(onRetryBreakdown)
-            }
+                ReportRow(label = if (hasServerBreakdown) "Transacciones en efectivo" else "Transacciones", value = "$transactionCount")
+                if (!ciego) {
+                    ReportRow(label = if (hasServerBreakdown) "Ticket promedio en efectivo" else "Ticket promedio", value = formatCurrency(avgTicketCents))
+                }
 
-            Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
+                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
+
+                // Payment method breakdown
+                ReportSectionTitle(text = "Desglose por forma de pago")
+                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+
+                if (cargandoDesglose) {
+                    ReportRow(label = "Efectivo", value = if (ciego) "Se revela al cerrar" else formatCurrency(displayCashCents))
+                    Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+                    Text(
+                        text = "Consultando el desglose por forma de pago…",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    // Codex r2 #5: la consulta no tiene plazo total; si se atora, «Reintentar» sigue a la mano, como antes.
+                    Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+                    BotonReintentarDesglose(onRetryBreakdown)
+                } else if (hasServerBreakdown && tenderBreakdown.orEmpty().isEmpty()) {
+                    // El server contestó y NO hubo cobros: eso es un dato, no una falla. Sin botón de
+                    // reintentar — no hay nada que reintentar.
+                    ReportRow(label = "Efectivo", value = if (ciego) "Se revela al cerrar" else formatCurrency(displayCashCents))
+                    Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+                    Text(
+                        text = "No hubo cobros en este corte.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else if (partes != null) {
+                    // hz:80ad6cb1:D1: «Corte que cuadra con el banco», igual que el papel (CorteTicketBuilder.partesDelCorte).
+                    partes.forEach { parte ->
+                        parte.titulo?.let { titulo ->
+                            Text(
+                                text = titulo,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(top = AvoqadoTheme.spacing.sm),
+                            )
+                            if (titulo == CorteTicketBuilder.LO_DEPOSITA_AVOQADO) {
+                                Text(
+                                    text = CorteTicketBuilder.ANTES_DE_COMISIONES,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.padding(start = if (parte.titulo == null) 0.dp else AvoqadoTheme.spacing.lg)) {
+                            parte.renglones.forEach { r ->
+                                ReportRow(
+                                    label = r.etiqueta,
+                                    value = if (ciego && CorteTicketBuilder.ocultoEnCiego(r.method)) "Se revela al cerrar" else formatCurrency(r.totalCents),
+                                )
+                            }
+                        }
+                    }
+                } else if (hasServerBreakdown) {
+                    // Un renglón por método REAL. Antes se colapsaba todo en tres cubetas
+                    // (Efectivo / Tarjeta / Otros), así que el dueño no podía distinguir
+                    // débito de crédito, ni ver por separado una transferencia o un cobro
+                    // con terminal ajena — y el server siempre mandó ese detalle. Para
+                    // cuadrar con el banco esa distinción es justo la que importa.
+                    tenderBreakdown.orEmpty()
+                        .sortedByDescending { it.totalCents }
+                        .forEach { tender ->
+                            ReportRow(
+                                label = tenderLabel(tender.method),
+                                value = if (ciego && CorteTicketBuilder.ocultoEnCiego(tender.method)) "Se revela al cerrar" else formatCurrency(tender.totalCents),
+                            )
+                        }
+                } else {
+                    ReportRow(label = "Efectivo", value = if (ciego) "Se revela al cerrar" else formatCurrency(displayCashCents))
+                    // Sin conexión no se pudo consultar el desglose. Pintar "Tarjeta $0.00"
+                    // aquí sería MENTIR: el POS no sabe cuánto se cobró con tarjeta, y el
+                    // dueño cerraría su turno creyendo que no hubo ni un cobro con terminal.
+                    // El efectivo de arriba sí es confiable — sale del cajón, no del server.
+                    Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+                    Text(
+                        text = if (ciego) {
+                            "No se pudo consultar el desglose por forma de pago; los cobros con tarjeta " +
+                                "y otros medios aparecerán cuando se pueda consultar."
+                        } else {
+                            "No se pudo consultar el desglose por forma de pago. Se muestra sólo " +
+                                "el efectivo, que es lo que hay en el cajón; los cobros con tarjeta y otros " +
+                                "medios aparecerán cuando se pueda consultar."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+                    BotonReintentarDesglose(onRetryBreakdown)
+                }
+
+                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
+            }
 
             // PROPINAS — sección propia, igual que en el ticket impreso.
             // La propina no es dinero del negocio: se le entrega al mesero. Iba
@@ -392,7 +399,7 @@ fun DailyReportView(
                     shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.lg),
                 ) {
                     Text(
-                        text = CierreConFondo.textoDelRecuadro(cuentaRecienCerrada, puedeRetirar, conteoNoGuardado, cierreRechazado),
+                        text = CierreConFondo.textoDelRecuadro(cuentaRecienCerrada, puedeRetirar, conteoNoGuardado, cierreRechazado, noRegistrada),
                         style = MaterialTheme.typography.bodyLarge,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(AvoqadoTheme.spacing.lg),
@@ -417,62 +424,66 @@ fun DailyReportView(
                         label = "Monto inicial",
                         value = formatCurrency(session.startingAmountCents),
                     )
-                    HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outlineVariant,
-                        modifier = Modifier.padding(vertical = AvoqadoTheme.spacing.sm),
-                    )
-                    ReportRow(
-                        label = "Entradas de efectivo",
-                        value = "+${formatCurrency(payInsCents)}",
-                        valueColor = Success,
-                    )
-                    HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outlineVariant,
-                        modifier = Modifier.padding(vertical = AvoqadoTheme.spacing.sm),
-                    )
-                    ReportRow(
-                        label = "Retiros de efectivo",
-                        value = "-${formatCurrency(payOutsCents)}",
-                        valueColor = Error,
-                    )
-                    if (reembolsosCents > 0) {
-                        ReportRow(
-                            label = "Reembolsos en efectivo",
-                            value = "-" + formatCurrency(reembolsosCents),
-                        )
-                    }
-                    HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outlineVariant,
-                        modifier = Modifier.padding(vertical = AvoqadoTheme.spacing.sm),
-                    )
-                    if (showExpected || !isPartial) {
-                        ReportRow(
-                            label = "Ventas en efectivo",
-                            value = "+${formatCurrency(cashSalesCents)}",
-                            valueColor = Success,
-                        )
-                        // Redondeo de efectivo: aparte de las ventas, con el mismo candado del conteo ciego.
-                        if (cifras.redondeoCents != 0) {
-                            ReportRow(label = "Redondeo de efectivo", value = com.avoqado.pos.payment.domain.importeDeRedondeo(cifras.redondeoCents))
-                        }
-                    }
-                    HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outlineVariant,
-                        modifier = Modifier.padding(vertical = AvoqadoTheme.spacing.sm),
-                    )
-                    if (showExpected || !isPartial) {
-                        ReportRow(
-                            label = "Efectivo esperado",
-                            value = formatCurrency(expectedCents),
-                            isBold = true,
-                        )
-                    } else {
-                        Text(
-                            text = "Conteo ciego: el efectivo esperado se revela al cerrar la caja.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    // hz:ae1ef5f1:D7: lo de una caja no registrada se va a la otra (ventas, entradas, retiros): aquí quedaría en $0, y del
+                    // esperado saldría la diferencia que ya no vale.
+                    if (!noRegistrada) {
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant,
                             modifier = Modifier.padding(vertical = AvoqadoTheme.spacing.sm),
                         )
+                        ReportRow(
+                            label = "Entradas de efectivo",
+                            value = "+${formatCurrency(payInsCents)}",
+                            valueColor = Success,
+                        )
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant,
+                            modifier = Modifier.padding(vertical = AvoqadoTheme.spacing.sm),
+                        )
+                        ReportRow(
+                            label = "Retiros de efectivo",
+                            value = "-${formatCurrency(payOutsCents)}",
+                            valueColor = Error,
+                        )
+                        if (reembolsosCents > 0) {
+                            ReportRow(
+                                label = "Reembolsos en efectivo",
+                                value = "-" + formatCurrency(reembolsosCents),
+                            )
+                        }
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant,
+                            modifier = Modifier.padding(vertical = AvoqadoTheme.spacing.sm),
+                        )
+                        if (showExpected || !isPartial) {
+                            ReportRow(
+                                label = "Ventas en efectivo",
+                                value = "+${formatCurrency(cashSalesCents)}",
+                                valueColor = Success,
+                            )
+                            // Redondeo de efectivo: aparte de las ventas, con el mismo candado del conteo ciego.
+                            if (cifras.redondeoCents != 0) {
+                                ReportRow(label = "Redondeo de efectivo", value = com.avoqado.pos.payment.domain.importeDeRedondeo(cifras.redondeoCents))
+                            }
+                        }
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant,
+                            modifier = Modifier.padding(vertical = AvoqadoTheme.spacing.sm),
+                        )
+                        if (showExpected || !isPartial) {
+                            ReportRow(
+                                label = "Efectivo esperado",
+                                value = formatCurrency(expectedCents),
+                                isBold = true,
+                            )
+                        } else {
+                            Text(
+                                text = "Conteo ciego: el efectivo esperado se revela al cerrar la caja.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(vertical = AvoqadoTheme.spacing.sm),
+                            )
+                        }
                     }
                     HorizontalDivider(
                         color = MaterialTheme.colorScheme.outlineVariant,
@@ -523,7 +534,8 @@ fun DailyReportView(
                             differenceCents > 0 -> Success
                             else -> Error
                         }
-                        ReportRow(
+                        // hz:ae1ef5f1:D7: la de una caja que nunca se registró no se enseña: sus ventas ya cuentan en la otra.
+                        if (!noRegistrada) ReportRow(
                             label = diffLabel,
                             value = if (sinConfirmar && differenceCents != 0) (if (differenceCents > 0) "+" else "-") +
                                 formatCurrency(abs(differenceCents)) else formatCurrency(abs(differenceCents)),
@@ -539,7 +551,11 @@ fun DailyReportView(
                     if (sinConfirmar) {
                         Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
                         Text(
-                            text = CorteTicketBuilder.AVISO_SIN_CONFIRMAR,
+                            text = when {
+                                noRegistrada -> CorteTicketBuilder.AVISO_CAJA_NO_REGISTRADA
+                                porConfirmarPorRechazo -> CorteTicketBuilder.AVISO_CIERRE_RECHAZADO
+                                else -> CorteTicketBuilder.AVISO_SIN_CONFIRMAR
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
