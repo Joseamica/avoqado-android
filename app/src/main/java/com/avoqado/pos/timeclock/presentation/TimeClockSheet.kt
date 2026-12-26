@@ -173,6 +173,9 @@ fun TimeClockSheet(
             checar(TipoDeChecada.ENTRADA) { hora, r -> acuseDeLaChecada("Entrada", " registrada", hora, r) }
         }
     }
+    fun iniciarDescanso(tipo: BreakType?) = mandar({ hora, r ->
+        acuseDeLaChecada("Descanso iniciado", "", hora, r, tipo?.let { " (${it.duration} ${it.name})" }.orEmpty())
+    }) { staff -> checador.checarDescanso { suPin, huella -> repository.iniciarDescanso(staff, suPin, tipo?.id, huella) } }
     fun terminarDescanso() = checar(TipoDeChecada.FIN_DESCANSO) { hora, r -> acuseDeLaChecada("Descanso terminado", "", hora, r) }
     fun marcarSalida() = checar(TipoDeChecada.SALIDA) { hora, r -> acuseDeLaSalida(hora, r, r.cerradoA?.let(::formatClockInTime)) }
 
@@ -477,8 +480,9 @@ fun TimeClockSheet(
                             if (!staff.onBreak) {
                                 PrimaryButton(
                                     text = "Iniciar descanso",
+                                    // Sin internet lo dice aquí mismo, antes de hacerla elegir cuál.
                                     onClick = {
-                                        currentScreen = TimeClockScreen.BREAK_SELECTION
+                                        if (staff.sinInternet) iniciarDescanso(null) else currentScreen = TimeClockScreen.BREAK_SELECTION
                                     },
                                     fullWidth = true,
                                 )
@@ -590,11 +594,7 @@ fun TimeClockSheet(
                         defaultBreakTypes.forEach { breakType ->
                             PrimaryButton(
                                 text = "${breakType.duration} ${breakType.name}",
-                                onClick = {
-                                    mandar({ hora, r -> acuseDeLaChecada("Descanso iniciado", "", hora, r, " (${breakType.duration} ${breakType.name})") }) { staff ->
-                                        checador.checarDescanso { suPin, huella -> repository.iniciarDescanso(staff, suPin, breakType.id, huella) }
-                                    }
-                                },
+                                onClick = { iniciarDescanso(breakType) },
                                 isLoading = isLoading,
                                 fullWidth = true,
                             )

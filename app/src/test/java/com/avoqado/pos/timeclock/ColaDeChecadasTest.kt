@@ -437,6 +437,7 @@ class ColaDeChecadasTest {
             enElSegundo, turnoConLoGuardado(enElSegundo, listOf(fin1)))
         assertEquals("El suyo sí", deAyer, turnoConLoGuardado(enElSegundo, listOf(fin1, checada("f2", FIN_DESCANSO).copy(descanso = "d2"))))
         assertEquals("«Terminar descanso» cuando la caja no sabía que estaba en uno", deAyer, turnoConLoGuardado(deAyer, listOf(checada("f3", FIN_DESCANSO))))
+        assertEquals("Y el que está en uno que la caja no conocía", deAyer, turnoConLoGuardado(enElSegundo, listOf(checada("f3", FIN_DESCANSO))))
         assertNull("Un regreso sin turno no inventa uno", turnoConLoGuardado(null, listOf(fin1)))
         val chocada = e1.copy(primerChoqueEn = 5)
         assertEquals("Lo que el SERVIDOR ya rechazó, y lo que lo nombra, no cuenta",

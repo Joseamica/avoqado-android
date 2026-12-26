@@ -74,7 +74,7 @@ class EstadoDelChecadorTest {
         val mandar = dedo.conPinGuardado("4321")
         coEvery { repo.identifyStaff("4321", dedo.suHuella) } returns Result.success(persona("st-1"))
         coEvery { repo.clockIn(any(), any(), any()) } returns Result.success(Unit)
-        coEvery { repo.startBreak(any(), any(), any()) } returns Result.success(Unit)
+        coEvery { repo.startBreak(any(), any(), any()) } returns Result.success(null)
         coEvery { repo.endBreak(any(), any(), any()) } returns Result.success(Unit)
         coEvery { repo.clockOut(any(), any(), any(), any()) } returns Result.success(null)
 

@@ -161,7 +161,9 @@ private fun TurnoRecordado?.tras(f: ChecadaPendienteEntity, timeEntryId: String?
     TipoDeChecada.ENTRADA ->
         TurnoRecordado(Instant.ofEpochMilli(f.ocurrioAt).toString(), timeEntryId, f.llave.takeIf { timeEntryId == null })
     TipoDeChecada.SALIDA -> null
-    TipoDeChecada.FIN_DESCANSO -> this?.copy(enDescanso = false, descanso = null)
+    // El regreso de un descanso anterior, que se quedó sin respuesta, no termina el que el SERVIDOR ya dice que sigue.
+    TipoDeChecada.FIN_DESCANSO ->
+        if (f.descanso == null || f.descanso == this?.descanso) this?.copy(enDescanso = false, descanso = null) else this
 }
 
 /** [turno] como quedó tras lo que la persona checó y el SERVIDOR todavía no contesta. */
@@ -256,6 +258,19 @@ class ColaDeChecadas @Inject constructor(
     /** Volvió esa persona: lo suyo que esperaba su reintento sale ya. */
     suspend fun alIdentificarse(staffId: String) {
         if (dao.soltarEsperasDe(staffId) > 0 && hayInternet()) alcance.launch { seguro { subirLoDe(staffId, conPrisa = false) } }
+    }
+
+    /** Sube ya lo que esa persona tenía guardado. `false`: algo sigue sin respuesta (lo que el SERVIDOR ya rechazó no cuenta). */
+    suspend fun alDia(staffId: String): Boolean {
+        var falta = false   // si el disco falla no hay qué esperar: que conteste el SERVIDOR
+        seguro {
+            dao.soltarEsperasDe(staffId)
+            val subida = alcance.launch { seguro { subirLoDe(staffId, conPrisa = true) } }
+            withTimeoutOrNull(PLAZO_ENFRENTE_MS) { subida.join() }
+            val suyas = dao.pendientesDe(staffId)
+            falta = !atoradas(suyas).containsAll(suyas.map { it.llave })
+        }
+        return !falta
     }
 
     /** El turno de [staffId]: [turno] es lo último que dijo el SERVIDOR, más lo que ella checó aquí y él todavía no contesta. */

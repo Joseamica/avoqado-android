@@ -10,6 +10,7 @@ import com.avoqado.pos.dactilar.QuienEntro
 import com.avoqado.pos.dactilar.huellaDelPin
 import com.avoqado.pos.timeclock.data.ErrorDelServidor
 import com.avoqado.pos.timeclock.data.NO_TE_CONOCE_SIN_INTERNET
+import com.avoqado.pos.timeclock.data.PideInternet
 import com.avoqado.pos.timeclock.data.SinRespuesta
 import com.avoqado.pos.timeclock.data.TimeEntryRepository
 import com.avoqado.pos.timeclock.data.model.StaffData
@@ -152,7 +153,7 @@ internal class EstadoDelChecador(
             }
         }
 
-    /** Empezar o terminar el descanso. Tras un rechazo relee: el botón dice lo que el SERVIDOR tiene. */
+    /** Empezar (pide internet: [PideInternet]) o terminar el descanso. Tras un rechazo relee: el botón dice lo que el SERVIDOR tiene. */
     suspend fun <T> checarDescanso(accion: suspend (pin: String, huella: HuellaDelPin?) -> Result<T>): Result<T> =
         checar("tu descanso", { pin, huella, _ -> accion(pin, huella) }) { _, _, _ -> null }
 
@@ -174,6 +175,10 @@ internal class EstadoDelChecador(
         val r = conSuPin { pin, huella -> accion(pin, huella, antes?.entryId) }
         val falla = r.exceptionOrNull() ?: return r
         val rechazo = falla as? ErrorDelServidor
+        if (falla is PideInternet) {
+            neutro = true
+            return r
+        }
         if (falla is SinRespuesta || (rechazo?.status ?: 0) >= 500) {
             val inicio = if (falla is SinRespuesta) "Sin conexión: no" else "No"
             // Sin nombrar un botón (Codex r5): en «Foto de entrada» el que hay es otro. Reintentar no duplica: si ya quedó, sale el 400/409 y se relee.

@@ -194,8 +194,21 @@ class TimeEntryRepository @Inject constructor(
         }
     }
 
-    suspend fun iniciarDescanso(staff: StaffData, pin: String, breakType: String?, huella: HuellaDelPin? = null): Result<ChecadaRegistrada> =
-        startBreak(pin, breakType, huella).map { ChecadaRegistrada() }
+    /**
+     * Iniciar un descanso: lo único del reloj que pide internet (founder, 26-dic: workspace
+     * `docs/audit/2026-12-25-checador-y-relevo-sin-red/direccion.md`). Así, cuando un regreso guardado sube tarde, el SERVIDOR ya sabe de qué
+     * descanso es. Antes sube lo que esa persona tenía guardado: sin su entrada o su regreso, el SERVIDOR no la ve trabajando.
+     */
+    suspend fun iniciarDescanso(staff: StaffData, pin: String, breakType: String?, huella: HuellaDelPin? = null): Result<ChecadaRegistrada> {
+        if (staff.sinInternet || (staff.firma != null && cola?.alDia(staff.id) == false)) return Result.failure(PideInternet())
+        return startBreak(pin, breakType, huella).map { descanso ->
+            // Si se va el internet, esta caja ya sabe que está en descanso y le ofrece terminarlo.
+            secureStorage.venueId?.let { venueId ->
+                withContext(Dispatchers.IO) { memoria?.cambiarTurno(venueId, staff.id) { it?.copy(enDescanso = true, descanso = descanso) } }
+            }
+            ChecadaRegistrada()
+        }
+    }
 
     /** La hoja ya le dijo a la persona por qué no se registró: no se queda en la fila ([ErrorDelServidor.llave]). */
     suspend fun olvidarChecada(llave: String) {
@@ -223,8 +236,9 @@ class TimeEntryRepository @Inject constructor(
      */
     suspend fun clockOut(pin: String, note: String? = null, huella: HuellaDelPin? = null, timeEntryId: String? = null): Result<Double?> =
         postTimeAction("clock-out", pin, note = note, huella = huella, timeEntryId = timeEntryId).map { horasDeLaSalida(it) }
-    suspend fun startBreak(pin: String, breakType: String? = null, huella: HuellaDelPin? = null): Result<Unit> =
-        postTimeAction("break/start", pin, breakType, huella = huella).map { }
+    /** Devuelve el id del descanso que empezó (null si no viene). */
+    suspend fun startBreak(pin: String, breakType: String? = null, huella: HuellaDelPin? = null): Result<String?> =
+        postTimeAction("break/start", pin, breakType, huella = huella).map { descansoIniciado(it) }
     suspend fun endBreak(pin: String, note: String? = null, huella: HuellaDelPin? = null): Result<Unit> =
         postTimeAction("break/end", pin, note = note, huella = huella).map { }
 
@@ -333,6 +347,12 @@ internal fun turnoAcabado(clockInTime: String, ahora: java.time.Instant): Boolea
 internal fun horasDeLaSalida(body: String): Double? = runCatching {
     (timeClockErrorJson.parseToJsonElement(body).jsonObject["timeEntry"]?.jsonObject?.get("totalHours") as? kotlinx.serialization.json.JsonPrimitive)
         ?.content?.toDoubleOrNull()
+}.getOrNull()
+
+/** El id del descanso que empezó: `{"timeEntry":{"activeBreak":{"id":"…"}}}`. */
+private fun descansoIniciado(body: String): String? = runCatching {
+    (timeClockErrorJson.parseToJsonElement(body).jsonObject["timeEntry"]?.jsonObject?.get("activeBreak")?.jsonObject?.get("id")
+        as? kotlinx.serialization.json.JsonPrimitive)?.content
 }.getOrNull()
 
 /** `{"timeEntry":{"checkInPhotoUrl":"private/…"}}` → true. Cualquier otra forma (o null) → false. */
