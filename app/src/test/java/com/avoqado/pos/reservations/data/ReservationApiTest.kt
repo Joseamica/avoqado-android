@@ -143,13 +143,15 @@ class ReservationApiTest {
     }
 
     @Test
-    fun `al editar, «Sin mesa» le llega al servidor`() = runTest {
-        repeat(2) { server.enqueue(MockResponse().setResponseCode(500)) }
-        api.update("r1", com.avoqado.pos.reservations.data.model.UpdateReservationRequest(partySize = 2))
-        api.update("r1", com.avoqado.pos.reservations.data.model.UpdateReservationRequest(partySize = 2, tableId = "m1"))
+    fun `al editar viaja sólo lo que cambió, y «Sin mesa» le llega al servidor`() = runTest {
+        repeat(3) { server.enqueue(MockResponse().setResponseCode(500)) }
+        val r = com.avoqado.pos.reservations.data.model.UpdateReservationRequest(partySize = 2)
+        api.update("r1", r)
+        api.update("r1", r.copy(tableId = kotlinx.serialization.json.JsonNull))
+        api.update("r1", r.copy(tableId = kotlinx.serialization.json.JsonPrimitive("m1")))
         assertEquals(
-            listOf("""{"partySize":2,"tableId":null}""", """{"partySize":2,"tableId":"m1"}"""),
-            List(2) { server.takeRequest().body.readUtf8() },
+            listOf("""{"partySize":2}""", """{"partySize":2,"tableId":null}""", """{"partySize":2,"tableId":"m1"}"""),
+            List(3) { server.takeRequest().body.readUtf8() },
         )
     }
 
