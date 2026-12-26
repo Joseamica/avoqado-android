@@ -162,8 +162,10 @@ class CreateReservationViewModel @Inject constructor(
     }
 
     private var editingId: String? = null
-    /** Al editar, cómo puede estar guardada la reserva: como se leyó y, si una respuesta se perdió, también como se mandó. */
-    private var guardadas = emptyList<CreateReservationDraft>()
+    /** Al editar, la reserva como se leyó la última vez: viaja lo que la persona cambió desde ahí. */
+    private var leida: CreateReservationDraft? = null
+    /** Al editar, lo que se mandó sin respuesta y sin poder releer: igual, se repite con su llave; si algo cambió, primero se lee. */
+    private var enDuda: CreateReservationDraft? = null
     /** Lo que se aparta sin servicio. `null`: todavía no se leen los Ajustes, y no se adivina. */
     private var duracionSinServicio: Int? = null
     private var promoteWaitlistId: String? = null
@@ -368,12 +370,17 @@ class CreateReservationViewModel @Inject constructor(
     fun selectProduct(product: Product?) {
         _draft.update {
             val conServicio = it.copy(productId = product?.id, productName = product?.name, productType = product?.type)
-            // Al editar, el servidor conserva quién la atiende y cuánto dura: la pantalla no los borra ni enseña otra duración.
-            if (_isEditing.value) conServicio else conServicio.copy(
-                durationMinutes = if (product == null) duracionSinServicio ?: 60 else product.duration ?: 60,
-                assignedStaffId = null,
-                assignedStaffName = null,
-            )
+            val guardada = leida
+            when {
+                guardada == null -> conServicio.copy(
+                    durationMinutes = if (product == null) duracionSinServicio ?: 60 else product.duration ?: 60,
+                    assignedStaffId = null,
+                    assignedStaffName = null,
+                )
+                product?.id == it.productId -> conServicio
+                // Al editar, el servidor conserva cuánto dura y quién la atiende: quien se eligió para otro servicio no se queda.
+                else -> conServicio.copy(assignedStaffId = guardada.assignedStaffId, assignedStaffName = guardada.assignedStaffName)
+            }
         }
         _requiresSlotReselection.value = usesStaffAwareAppointment()
         refreshStaffForCurrentProduct()
@@ -409,8 +416,7 @@ class CreateReservationViewModel @Inject constructor(
     }
 
     private fun reconcileSelectedProduct() {
-        val productId = _draft.value.productId ?: return
-        val fresh = productsRepository.getProduct(productId) ?: return
+        val fresh = _draft.value.productId?.let { productsRepository.getProduct(it) } ?: return
         _draft.update {
             it.copy(
                 productName = fresh.name,
@@ -439,11 +445,9 @@ class CreateReservationViewModel @Inject constructor(
                     // teams:read may not have names in allStaff, but can still
                     // choose "Cualquiera" and let the server auto-assign.
                     _eligibleStaffAvailable.value = eligibleIds.isNotEmpty()
-                    val elegida = _draft.value.assignedStaffId
-                    if (elegida != null && elegida !in eligibleIds) {
-                        // Al crear, nadie. Al editar, quien ya la atendía: el servidor la conserva aunque ya no dé ese servicio.
-                        val guardada = guardadas.firstOrNull()
-                        _draft.update { it.copy(assignedStaffId = guardada?.assignedStaffId, assignedStaffName = guardada?.assignedStaffName) }
+                    // Al editar la lista sólo dice a quién se puede elegir: quien ya la atiende se queda aunque ya no dé ese servicio.
+                    if (!_isEditing.value && _draft.value.assignedStaffId !in eligibleIds) {
+                        _draft.update { it.copy(assignedStaffId = null, assignedStaffName = null) }
                     }
                 }
                 .onFailure {
@@ -505,10 +509,27 @@ class CreateReservationViewModel @Inject constructor(
     }
 
     private fun ponerLeida(r: com.avoqado.pos.reservations.data.model.Reservation) {
-        val leida = seedFromReservation(_draft.value, r)
-        guardadas = listOf(leida)
-        _draft.value = leida
+        val comoEsta = seedFromReservation(_draft.value, r)
+        leida = comoEsta
+        enDuda = null
+        _draft.value = comoEsta
+        refreshStaffForCurrentProduct() // la lista que venía en camino era del servicio que se había elegido
+        reconcileSelectedProduct()
     }
+
+    /** Se perdió una respuesta y la persona ya cambió algo: antes de mandar otra cosa, cómo quedó. */
+    private suspend fun leerAntesDeMandar(id: String): Result<Reservation?> = repository.fetchOne(id).fold(
+        onSuccess = { Result.failure(ReservationRepository.UnknownOutcomeException(EDITAR_SIN_SABER_CON_RELEIDA, it)) },
+        onFailure = {
+            Result.failure(
+                if (com.avoqado.pos.core.data.network.ServerErrorText.isOffline(it)) {
+                    ReservationRepository.OfflineRequiredException(ReservationRepository.mensajeSinRed(ReservationAction.UPDATE))
+                } else {
+                    Exception(com.avoqado.pos.core.data.network.ServerErrorText.humanize(it, "No pudimos ver cómo quedó la $cosa. Toca «Guardar» otra vez."))
+                },
+            )
+        },
+    )
 
     fun retryEditLoad() {
         val id = editingId ?: return
@@ -602,8 +623,10 @@ class CreateReservationViewModel @Inject constructor(
             val requestDraft = if (sinServicio) d.copy(durationMinutes = duracionSinServicio ?: d.durationMinutes) else d
             val useBaseWindow = usesStaffAwareAppointment(requestDraft)
             val llave = llaveDelFormulario()
+            val sinRespuesta = enDuda
             val respuesta = if (_isEditing.value && editingId != null) {
-                repository.updateReservation(editingId!!, requestDraft.toUpdateRequest(guardadas), llave)
+                if (sinRespuesta != null && sinRespuesta != requestDraft) leerAntesDeMandar(editingId!!)
+                else repository.updateReservation(editingId!!, requestDraft.toUpdateRequest(leida ?: requestDraft), llave)
             } else {
                 repository.createReservation(
                     requestDraft.toRequest(
@@ -633,9 +656,7 @@ class CreateReservationViewModel @Inject constructor(
             }
             val duda = r.exceptionOrNull() as? ReservationRepository.UnknownOutcomeException
             if (duda != null && !_isEditing.value) _altaEnDuda.value = true
-            // Sin poder releerla: si la persona se arrepiente y regresa a lo de antes, eso también tiene que viajar.
-            // Releída, no: lo que otra persona cambió mientras tanto viajaría como si fuera de aquí.
-            if (duda != null && _isEditing.value && duda.current == null) guardadas += requestDraft
+            if (duda != null && _isEditing.value && duda.current == null) enDuda = requestDraft
             if (r.isFailure) preguntarMesas() // si la rechazó porque la acaban de apartar, que ya salga «Ocupada»
             val apiError = r.exceptionOrNull() as? ReservationApiException
             if (apiError?.code == "OVER_CAPACITY_CONFIRMATION_REQUIRED") {

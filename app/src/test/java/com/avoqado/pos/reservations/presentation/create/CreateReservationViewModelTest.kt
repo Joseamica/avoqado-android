@@ -618,52 +618,95 @@ class CreateReservationViewModelTest {
         assertEquals(List(2) { com.avoqado.pos.reservations.data.model.UpdateReservationRequest(internalNotes = JsonPrimitive("Cumpleaños")) }, mandado)
     }
 
+    /** «Corte» lo dan Ana y Eva; «Tinte», sólo Luz. La cita es un corte con Ana, en un negocio que agenda por profesionista. */
+    private fun TestScope.editandoUnCorteConAna(repo: ReservationRepository): CreateReservationViewModel {
+        fun atienden(producto: String, vararg quienes: String) = Result.success(
+            ProductStaffContract(productId = producto, staff = quienes.map { ProductStaffMemberContract(staffVenueId = "sv-$it", staffId = it) }),
+        )
+        coEvery { repo.fetchOne("r1") } returns Result.success(corteConAna)
+        coEvery { repo.productStaff("corte") } returns atienden("corte", "ana", "eva")
+        coEvery { repo.productStaff("tinte") } coAnswers { kotlinx.coroutines.delay(5_000); atienden("tinte", "luz") }
+        return vmDelGiro(
+            "SALON", repo, estado = mapOf("editingId" to "r1"), catalogo = listOf(corte, tinte),
+            ajustes = Result.success(ReservationSettingsContract(scheduling = ReservationSchedulingContract(capacityMode = "per_staff"))),
+        )
+    }
+    private val corteConAna = reservaParaEditar.copy(productId = "corte", assignedStaffId = "ana")
+    private val corte = Product(id = "corte", name = "Corte", type = "APPOINTMENTS_SERVICE", duration = 60)
+    private val tinte = Product(id = "tinte", name = "Tinte", type = "APPOINTMENTS_SERVICE", duration = 60)
+    private fun persona(id: String) = com.avoqado.pos.pos.data.StaffMember(id = id, firstName = id)
+
     @Test
-    fun `D27 - al editar y regresar al servicio original, no se queda quien sólo atiende el otro`() = runTest(dispatcher) {
+    fun `D27 - al editar, cambiar de servicio regresa a quien ya atendía la cita, sin esperar la lista de quién lo da`() = runTest(dispatcher) {
         val repo = repoConMesas { Result.success(emptySet()) }
         val mandado = mutableListOf<com.avoqado.pos.reservations.data.model.UpdateReservationRequest>()
         coEvery { repo.updateReservation(any(), capture(mandado), any()) } returns Result.failure(ReservationApiException(400, "no"))
-        coEvery { repo.fetchOne("r1") } returns Result.success(reservaParaEditar.copy(productId = "corte", assignedStaffId = "ana"))
-        fun atiende(producto: String, quien: String) = ProductStaffContract(
-            productId = producto,
-            staff = listOf(ProductStaffMemberContract(staffVenueId = "sv-$quien", staffId = quien)),
-        )
-        coEvery { repo.productStaff("corte") } returns Result.success(atiende("corte", "ana"))
-        coEvery { repo.productStaff("tinte") } returns Result.success(atiende("tinte", "luz"))
-        val porProfesionista = ReservationSettingsContract(scheduling = ReservationSchedulingContract(capacityMode = "per_staff"))
-        val corte = Product(id = "corte", name = "Corte", type = "APPOINTMENTS_SERVICE", duration = 60)
-        val tinte = Product(id = "tinte", name = "Tinte", type = "APPOINTMENTS_SERVICE", duration = 60)
-        val vm = vmDelGiro(
-            "SALON", repo, estado = mapOf("editingId" to "r1"), catalogo = listOf(corte, tinte), ajustes = Result.success(porProfesionista),
-        )
+        val vm = editandoUnCorteConAna(repo)
 
-        vm.selectProduct(tinte); advanceUntilIdle()
-        vm.selectStaff(com.avoqado.pos.pos.data.StaffMember(id = "luz", firstName = "Luz"))
-        vm.selectProduct(corte); advanceUntilIdle()
+        vm.selectProduct(tinte)
+        vm.selectStaff(persona("luz"))
+        coEvery { repo.productStaff("corte") } returns Result.failure(java.io.IOException("sin red"))
+        vm.selectProduct(corte)
         assertEquals("ana", vm.draft.value.assignedStaffId)
-
-        // «Cualquiera», elegido a mano, sí se respeta.
-        vm.selectStaff(null)
-        vm.selectProduct(corte); advanceUntilIdle()
+        vm.update { it.copy(internalNotes = "x") }
         vm.submit(); advanceUntilIdle()
-        assertEquals(listOf(com.avoqado.pos.reservations.data.model.UpdateReservationRequest(assignedStaffId = kotlinx.serialization.json.JsonNull)), mandado)
+
+        // «Cualquiera», elegido a mano, sí viaja, aunque se vuelva a tocar el mismo servicio.
+        vm.selectStaff(null)
+        vm.selectProduct(corte)
+        vm.submit(); advanceUntilIdle()
+        val nota = com.avoqado.pos.reservations.data.model.UpdateReservationRequest(internalNotes = JsonPrimitive("x"))
+        assertEquals(listOf(nota, nota.copy(assignedStaffId = JsonNull)), mandado)
     }
 
     @Test
-    fun `D27 - si no se sabe si se guardó y la persona se arrepiente, lo de antes también viaja`() = runTest(dispatcher) {
+    fun `D27 - tras releer, la lista atrasada del otro servicio no cambia a quien se acaba de elegir`() = runTest(dispatcher) {
+        val repo = repoConMesas { Result.success(emptySet()) }
+        coEvery { repo.updateReservation(any(), any(), any()) } returns
+            Result.failure(ReservationRepository.UnknownOutcomeException(ReservationRepository.SIN_SABER_SI_SE_GUARDO, corteConAna))
+        val vm = editandoUnCorteConAna(repo)
+
+        vm.selectProduct(tinte)
+        vm.submit(); runCurrent()
+        vm.selectStaff(persona("eva"))
+        advanceUntilIdle()
+        assertEquals("eva", vm.draft.value.assignedStaffId)
+    }
+
+    @Test
+    fun `D27 - sin respuesta - lo mismo se repite con su llave, y si algo cambió primero se lee cómo quedó`() = runTest(dispatcher) {
         val repo = repoConMesas { Result.success(emptySet()) }
         val mandado = mutableListOf<com.avoqado.pos.reservations.data.model.UpdateReservationRequest>()
-        coEvery { repo.updateReservation(any(), capture(mandado), any()) } returns
+        val llaves = mutableListOf<String>()
+        coEvery { repo.updateReservation(any(), capture(mandado), capture(llaves)) } returns
             Result.failure(ReservationRepository.UnknownOutcomeException(ReservationRepository.SIN_SABER_SI_SE_GUARDO))
-        coEvery { repo.fetchOne("r1") } returns Result.success(reservaParaEditar)
-        val vm = vmDelGiro("RESTAURANT", repo, estado = mapOf("editingId" to "r1"))
+        val vm = editandoUnCorteConAna(repo)
 
-        vm.update { it.copy(tableId = "m1") }
+        vm.selectProduct(tinte)
+        vm.selectStaff(persona("luz"))
         repeat(2) { vm.submit(); advanceUntilIdle() }
-        vm.update { it.copy(tableId = null) }
-        repeat(2) { vm.submit(); advanceUntilIdle() }
-        val m1 = com.avoqado.pos.reservations.data.model.UpdateReservationRequest(tableId = JsonPrimitive("m1"))
-        assertEquals(listOf(m1, m1, m1.copy(tableId = JsonNull), m1.copy(tableId = JsonNull)), mandado)
+        assertEquals(mandado[0], mandado[1])
+        assertEquals(llaves[0], llaves[1])
+
+        // Se arrepiente. Mientras tanto, otra persona se la dio a Eva: no se manda nada hasta leerla, y sin red tampoco.
+        vm.selectProduct(corte)
+        coEvery { repo.fetchOne("r1") } returns Result.failure(java.net.UnknownHostException("sin red"))
+        vm.submit(); advanceUntilIdle()
+        assertEquals(2, mandado.size)
+        assertEquals("ana", vm.draft.value.assignedStaffId)
+        coEvery { repo.fetchOne("r1") } returns Result.success(corteConAna.copy(assignedStaffId = "eva"))
+        vm.submit(); advanceUntilIdle()
+        assertEquals(2, mandado.size)
+        assertEquals("eva", vm.draft.value.assignedStaffId)
+        assertEquals(
+            "Sin conexión: no sabemos si se guardó. Aquí ves la reserva como está guardada ahora.",
+            vm.result.value?.exceptionOrNull()?.message,
+        )
+
+        vm.update { it.copy(internalNotes = "Cumpleaños") }
+        vm.submit(); advanceUntilIdle()
+        assertEquals(com.avoqado.pos.reservations.data.model.UpdateReservationRequest(internalNotes = JsonPrimitive("Cumpleaños")), mandado.last())
+        org.junit.Assert.assertNotEquals(llaves[0], llaves.last())
     }
 
     @Test

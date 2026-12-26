@@ -88,13 +88,12 @@ data class CreateReservationDraft(
     // Note: UpdateReservationRequest does not include date/time fields — those go through
     // the dedicated reschedule endpoint.
     /**
-     * Sólo lo que cambió: lo que no se tocó pudo cambiarlo otra persona mientras tanto. [guardadas]: cómo puede estar en el servidor
-     * (la que se leyó y, si una respuesta se perdió, también lo que se mandó); un dato sólo se omite si es igual en todas.
+     * Sólo lo que cambió desde que se leyó ([leida]): lo que no se tocó pudo cambiarlo otra persona mientras tanto.
      */
-    fun toUpdateRequest(guardadas: List<CreateReservationDraft>): UpdateReservationRequest {
-        fun <T : Any> siCambio(dato: (CreateReservationDraft) -> T?): T? = dato(this).takeIf { yo -> guardadas.any { dato(it) != yo } }
+    fun toUpdateRequest(leida: CreateReservationDraft): UpdateReservationRequest {
+        fun <T : Any> siCambio(dato: (CreateReservationDraft) -> T?): T? = dato(this).takeIf { it != dato(leida) }
         fun oVacio(dato: (CreateReservationDraft) -> String?): JsonElement? =
-            if (guardadas.any { dato(it) != dato(this) }) JsonPrimitive(dato(this)) else null
+            if (dato(leida) != dato(this)) JsonPrimitive(dato(this)) else null
         return UpdateReservationRequest(
             customerId = if (isGuest) null else siCambio { it.customerId },
             guestName = if (isGuest) siCambio { it.guestName } else null,
