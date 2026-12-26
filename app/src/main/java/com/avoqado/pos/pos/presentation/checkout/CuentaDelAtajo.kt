@@ -13,13 +13,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import com.avoqado.pos.bloqueo.cuentaComoUso
 import com.avoqado.pos.designsystem.components.ImmersiveWindow
+import com.avoqado.pos.navigation.FormatterEntryPoint
 import com.avoqado.pos.orders.data.model.PaymentStatus
 import com.avoqado.pos.orders.presentation.DetalleDeUnaCuenta
 import com.avoqado.pos.orders.presentation.OrdersViewModel
@@ -31,6 +34,7 @@ import com.avoqado.pos.pos.presentation.cart.avisoCobroPorRevisar
 import com.avoqado.pos.pos.presentation.cart.avisoCuentaEnPedidos
 import com.avoqado.pos.pos.presentation.cart.cierraLaVentana
 import com.avoqado.pos.pos.presentation.cart.cuentaCerrada
+import dagger.hilt.android.EntryPointAccessors
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -98,12 +102,18 @@ fun CuentaDelAtajo(
             else -> avisoCuentaEnPedidos(cliente, folio)
         })
     }
+    // Es otra ventana: sin esto, la caja se bloqueaba con la cajera usando esta cuenta (hz:f240839f:D6). Sin barrera a propósito: con ella, F5,
+    // F4 y Esc dejarían de responder aquí, y dejar la cuenta abierta ya no bloquearía la caja nunca.
+    val contexto = LocalContext.current
+    val candado = remember {
+        EntryPointAccessors.fromApplication(contexto.applicationContext, FormatterEntryPoint::class.java).candadoDePantalla()
+    }
     Dialog(
         onDismissRequest = salir,
         properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false),
     ) {
         ImmersiveWindow()
-        Surface(modifier = Modifier.fillMaxSize().anilloDeFoco(), color = MaterialTheme.colorScheme.surface) {
+        Surface(modifier = Modifier.fillMaxSize().cuentaComoUso(candado).anilloDeFoco(), color = MaterialTheme.colorScheme.surface) {
             // Codex v3-r2 #5: se cierra con lo que dice el cobro al terminar («Listo»), sin esperar a releer la cuenta.
             CompositionLocalProvider(LocalAlSalirDelCobroDeCuenta provides { id, cierre, sinRed ->
                 if (id == orderId && cierre == CierreDeCuenta.CANCELADA) onCerrar(null)

@@ -88,6 +88,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -99,6 +100,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.avoqado.pos.designsystem.components.AtajoDeTeclado
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.AvoqadoPillTextField
 import com.avoqado.pos.designsystem.components.AvoqadoErrorToast
@@ -128,6 +130,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarHost
 import com.avoqado.pos.core.util.aCentavos
 import com.avoqado.pos.core.util.findActivity
+import com.avoqado.pos.designsystem.components.hayCapaEncima
 import com.avoqado.pos.designsystem.components.panelEncima
 
 /**
@@ -510,6 +513,11 @@ fun TableOrderScreen(
         }
     }
     BackHandler { if (!showPayment) requestExit() }
+    // En WINDOWS, Esc cierra «Buscar» como su flecha «←» y se queda en la mesa; con el cobro o algo encima, Esc es de eso (hz:f240839f:D8).
+    AtajoDeTeclado(Key.Escape, activo = showSearch && !showCombos && !showPayment && !hayCapaEncima()) {
+        catalogViewModel.updateSearchQuery("")
+        showSearch = false
+    }
     // B3 (visto 1): su cobro y su liberación subieron con la pantalla abierta (fuera del cobro): se dice y «atrás» regresa al plano.
     LaunchedEffect(activa == null, showPayment) { if (activa == null && !showPayment) viewModel.showBlockedReason(CUENTA_CERRADA) }
 

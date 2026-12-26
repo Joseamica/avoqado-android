@@ -908,7 +908,10 @@ fun CheckoutScreen(
     ) {
         runPrimaryAction(closePhoneCart = true)
     }
-    AtajoDeTeclado(Key.F3, activo = !showPaymentFlow && !showSearch && cuentaDelAtajo == null) { if (!cartViewModel.detenerPorPagarDespues()) abrirBuscador() }
+    AtajoDeTeclado(Key.F3, activo = !showPaymentFlow && !showSearch && cuentaDelAtajo == null) {
+        // En la ventana angosta el carrito tapa toda la venta: se cierra, como con F12 (hz:f240839f:D8).
+        if (!cartViewModel.detenerPorPagarDespues()) { showIPhoneCart = false; abrirBuscador() }
+    }
     // Con «Buscar» ya abierto, F3 le regresa el cursor sin tocar lo escrito: un clic en el carrito o una hoja se lo llevan (hz:f240839f:D5).
     AtajoDeTeclado(Key.F3, activo = showSearch && !showPaymentFlow && cuentaDelAtajo == null && !hayCapaEncima()) { cursorDeBuscar.requestFocus() }
     // Esc regresa, como en el cobro: cierra la búsqueda que abrió F3 (prueba en Windows real, 19-oct).
