@@ -1,0 +1,326 @@
+package com.avoqado.pos.tables.presentation
+
+import androidx.lifecycle.viewModelScope
+import com.avoqado.pos.core.data.sync.SyncAck
+import com.avoqado.pos.tables.data.CuentaDeOrigen
+import com.avoqado.pos.tables.data.OpenCheckSummary
+import com.avoqado.pos.tables.data.OrderDetailResponse
+import com.avoqado.pos.tables.data.OrderDetailsResponse
+import com.avoqado.pos.tables.data.TableSession
+import io.mockk.coEvery
+import io.mockk.coVerify
+import java.net.UnknownHostException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * hz:0dc01bdd:D1: el tipo de una cuenta es el último que se eligió en este aparato y que su última lectura todavía no trae. Vive en la cola,
+ * escrito antes de tocar la red, así que da igual en qué mesa vaya el MESERO, en qué orden lleguen las respuestas o si se cierra la app.
+ * Pantalla, repositorio, cola y disco reales; la regla sola, en `TipoDelPedidoTest`.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class TipoConfirmadoDeLaCuentaTest : ConTabletaDePrueba() {
+    private val api = tablet.api
+    init { coEvery { api.updateOrderDetails(SUCURSAL, any(), any()) } answers { tablet.enLinea { OrderDetailsResponse() } } }
+    private fun tipo(payload: JsonObject) = payload["orderType"]?.jsonPrimitive?.content
+    private fun confirmado(cuenta: String = "o1") = SyncAck("", "ACKED", result = json("""{"orderId":"$cuenta","version":4}"""))
+    private fun rechazado() = SyncAck("", "REJECTED", "BUSINESS_RULE", "No se pudo", result = json("""{"orderId":"o1"}"""))
+
+    /** El internet se fue justo antes de releer la cuenta: la cola sube, la lectura no llega. */
+    private fun laCuentaNoSePuedeLeer() {
+        coEvery { api.getOrderDetail(SUCURSAL, any()) } answers { tablet.lecturas.incrementAndGet(); throw UnknownHostException("sin red") }
+    }
+
+    private fun TestScope.elige(pantalla: TableOrderViewModel, tipo: String) {
+        val filas = tablet.disco.filas.size
+        pantalla.updateDetails(orderType = tipo)
+        esperarHasta("guardar el tipo en la cola") { tablet.disco.filas.size > filas && !pantalla.hayMutacionEnVuelo && !pantalla.isLoadingCheck.value }
+    }
+
+    private fun TestScope.subeLaCola(contesta: (tipo: String, payload: JsonObject) -> SyncAck?) {
+        val planos = tablet.planos.get()
+        tablet.sincronizar(contesta)
+        esperarHasta("subir la cola") { tablet.enLaCola().none { it.endsWith("PENDING") } && tablet.planoAlDia(planos + 1) }
+    }
+
+    /** Lo que diría su comanda, ya leída la cola (la lee aparte del resto). */
+    private fun TestScope.dice(tipo: String, pantalla: TableOrderViewModel) = esperarHasta("decir $tipo (dice ${pantalla.tipoDeLaCuenta()})") { pantalla.tipoDeLaCuenta() == tipo }
+
+    /** Cierra la app, la vuelve a abrir sin internet y entra a la cuenta: el tipo que diría su comanda. */
+    private fun TestScope.alReabrirSinRed(abrir: () -> Unit = tablet::abrirMesa4): String? {
+        tablet.conRed.value = false
+        tablet.encender()
+        abrir()
+        val pantalla = tablet.pantalla()
+        pantalla.loadCheck()
+        esperarHasta("abrir la cuenta guardada") { !pantalla.isLoadingCheck.value }
+        return pantalla.tipoDeLaCuenta()
+    }
+
+    @Test fun `el tipo que sube con el mesero en otra mesa se queda en su cuenta`() = runTest {
+        elige(mesa4EnPantalla(), "PICKUP")
+        tablet.sesion.clear()
+        subeLaCola { _, _ -> confirmado() }
+        assertEquals("PICKUP", alReabrirSinRed())
+    }
+
+    @Test fun `el tipo de una mesa abierta sin internet se queda aunque el SERVIDOR nunca la haya enseñado`() = runTest {
+        abrirSinRed()
+        elige(tablet.pantalla().also { it.loadCheck() }, "DELIVERY")
+        tablet.sesion.clear()
+        tablet.plano = planoConMesa4(OpenCheckSummary("o9", "1009", version = 3))
+        subeLaCola { tipo, _ -> if (tipo == "OPEN_TABLE") SyncAck("", "ACKED", result = json("""{"localOrderId":"local-1","orderId":"o9","orderNumber":"1009","version":3}"""))
+            else confirmado("o9") }
+        assertEquals("DELIVERY", alReabrirSinRed {
+            tablet.abrir(TableSession.Active("m4", "4", "Salón", "o9", "1009", 3, 0, TableSession.Mode.ORDERING))
+        })
+    }
+
+    @Test fun `el tipo que la cola sube se sigue diciendo si la cuenta ya no se puede leer`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        elige(pantalla, "PICKUP")
+        laCuentaNoSePuedeLeer()
+        subeLaCola { _, _ -> confirmado() }
+        esperarHasta("intentar releer") { !pantalla.isLoadingCheck.value }
+        assertEquals("PICKUP", pantalla.tipoDeLaCuenta())
+        pantalla.addCustomAmount("Café", 3500) // guardar el borrador no regresa el tipo de la última lectura
+        assertEquals("PICKUP", alReabrirSinRed())
+    }
+
+    @Test fun `el tipo rechazado no se queda por haberse confirmado otro cambio de la cuenta`() = runTest {
+        val pantalla = mesa4EnPantalla(cuenta = mesa4().copy(orderType = "DINE_IN"))
+        elige(pantalla, "TAKEOUT")
+        elige(pantalla, "DELIVERY")
+        laCuentaNoSePuedeLeer()
+        subeLaCola { _, payload -> if (tipo(payload) == "DELIVERY") rechazado() else confirmado() }
+        esperarHasta("intentar releer") { !pantalla.isLoadingCheck.value }
+        dice("TAKEOUT", pantalla) // el que sí entró
+        assertEquals("TAKEOUT", alReabrirSinRed())
+    }
+
+    @Test fun `con internet el tipo confirmado se queda aunque la cuenta ya no se pueda leer`() = runTest {
+        val pantalla = mesa4EnPantalla(sinRed = false)
+        laCuentaNoSePuedeLeer()
+        val planos = tablet.planos.get()
+        pantalla.updateDetails(orderType = "PICKUP")
+        esperarHasta("guardar el tipo") { tablet.planoAlDia(planos + 1) && !pantalla.isLoadingCheck.value }
+        assertEquals("PICKUP", pantalla.tipoDeLaCuenta())
+        assertEquals("PICKUP", alReabrirSinRed())
+    }
+
+    @Test fun `el rechazo del tipo de otra cuenta no borra el que esta acaba de guardar`() = runTest {
+        val pantalla = mesa4EnPantalla(sinRed = false)
+        laCuentaNoSePuedeLeer()
+        val planos = tablet.planos.get()
+        pantalla.updateDetails(orderType = "DELIVERY")
+        esperarHasta("guardar el tipo") { tablet.planoAlDia(planos + 1) && !pantalla.isLoadingCheck.value }
+        tablet.encolar("UPDATE_DETAILS", """{"orderId":"o-otra","orderType":"TAKEOUT"}""")
+        subeLaCola { _, _ -> SyncAck("", "REJECTED", "BUSINESS_RULE", "No se pudo") }
+        dice("DELIVERY", pantalla)
+        assertEquals("DELIVERY", alReabrirSinRed())
+    }
+
+    /** Leída la cuenta, manda el SERVIDOR: otra caja pudo regresarla a «En el local». */
+    @Test fun `la cuenta leida despues gana al tipo confirmado aqui`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        elige(pantalla, "PICKUP")
+        tablet.cuentas["o1"] = mesa4().copy(orderType = "PICKUP")
+        subeLaCola { _, _ -> confirmado() }
+        tablet.cuentas["o1"] = mesa4(version = 5).copy(orderType = "DINE_IN")
+        pantalla.loadCheck()
+        esperarHasta("leer la cuenta") { pantalla.check.value?.version == 5 && !pantalla.isLoadingCheck.value }
+        dice("DINE_IN", pantalla)
+        assertEquals("DINE_IN", alReabrirSinRed())
+    }
+
+    /** La cuenta que se separa sin internet nace con el tipo de la suya, también si ése todavía no venía en ninguna lectura. */
+    @Test fun `la cuenta separada sin internet se lleva el tipo ya confirmado`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        elige(pantalla, "TAKEOUT")
+        tablet.sesion.clear()
+        subeLaCola { _, _ -> confirmado() }
+        tablet.conRed.value = false
+        tablet.abrirMesa4()
+        tablet.repo.splitOrder(SUCURSAL, "o1", listOf(REFRESCO), "k1").getOrThrow()
+        assertEquals("TAKEOUT", tablet.borradores.load(SUCURSAL, "k1").cachedCheck?.orderType)
+    }
+
+    // MARK: - Codex r3: respuestas que llegan en desorden
+
+    /** El SERVIDOR ya tenía el primero y su respuesta se perdió: con internet, el segundo no se le adelanta a la cola. */
+    @Test fun `el que se elige con otro por subir va detras y es el que queda`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        elige(pantalla, "PICKUP")
+        tablet.conRed.value = true
+        laCuentaNoSePuedeLeer()
+        val planos = tablet.planos.get()
+        pantalla.updateDetails(orderType = "DELIVERY")
+        esperarHasta("guardar el segundo") { tablet.planoAlDia(planos + 1) && !pantalla.isLoadingCheck.value }
+        val subieron = mutableListOf<String?>()
+        subeLaCola { _, payload -> subieron += tipo(payload); confirmado() }
+        assertEquals(listOf<String?>("PICKUP", "DELIVERY"), subieron)
+        dice("DELIVERY", pantalla)
+        assertEquals("DELIVERY", alReabrirSinRed())
+    }
+
+    /** La cuenta se pidió con el tipo todavía por subir: llega con el de antes justo cuando la cola lo acaba de confirmar. */
+    @Test fun `una lectura pedida antes de confirmarse no lo borra`() = runTest {
+        val pantalla = mesa4EnPantalla(cuenta = mesa4().copy(orderType = "DINE_IN"))
+        elige(pantalla, "PICKUP")
+        val puerta = CompletableDeferred<Unit>()
+        coEvery { api.getOrderDetail(SUCURSAL, any()) } coAnswers { puerta.await(); OrderDetailResponse(order = mesa4(version = 9).copy(orderType = "DINE_IN")) }
+        tablet.conRed.value = true
+        pantalla.loadCheck()
+        esperarHasta("pedir la cuenta") { pantalla.isLoadingCheck.value }
+        tablet.disco.alResolver = {
+            laCuentaNoSePuedeLeer() // las que se pidan desde aquí
+            puerta.complete(Unit)
+            val limite = System.nanoTime() + 5_000_000_000L
+            while (pantalla.check.value?.version != 9 && System.nanoTime() < limite) Thread.sleep(2)
+        }
+        subeLaCola { _, _ -> confirmado() }
+        assertEquals("la lectura llegó en ese hueco", 9, pantalla.check.value?.version)
+        dice("PICKUP", pantalla)
+        assertEquals("PICKUP", alReabrirSinRed())
+    }
+
+    /** El SERVIDOR lo aplicó y la app murió esperando la respuesta. */
+    @Test fun `la app muere antes de la respuesta y el tipo sigue`() = runTest {
+        val pantalla = mesa4EnPantalla(sinRed = false)
+        val llego = CompletableDeferred<Unit>()
+        coEvery { api.updateOrderDetails(SUCURSAL, any(), any()) } coAnswers { llego.complete(Unit); awaitCancellation() }
+        pantalla.updateDetails(orderType = "PICKUP")
+        esperarHasta("mandar el tipo") { llego.isCompleted }
+        assertEquals("PICKUP", alReabrirSinRed())
+    }
+
+    /** «Recoger», «Entrega» y otra vez «Recoger»: el rechazo del primero no es el del último. */
+    @Test fun `el mismo tipo elegido dos veces no se quita con el rechazo del primero`() = runTest {
+        val pantalla = mesa4EnPantalla(cuenta = mesa4().copy(orderType = "DINE_IN"))
+        listOf("PICKUP", "DELIVERY", "PICKUP").forEach { elige(pantalla, it) }
+        laCuentaNoSePuedeLeer()
+        var van = 0
+        subeLaCola { _, _ -> if (++van == 1) rechazado() else confirmado() }
+        dice("PICKUP", pantalla)
+        assertEquals("PICKUP", alReabrirSinRed())
+    }
+
+    /** Rechazados los dos, vale lo que dice la cuenta. */
+    @Test fun `si el SERVIDOR rechaza todos vuelve a decir lo de la cuenta`() = runTest {
+        val pantalla = mesa4EnPantalla(cuenta = mesa4().copy(orderType = "DINE_IN"))
+        listOf("PICKUP", "DELIVERY").forEach { elige(pantalla, it) }
+        laCuentaNoSePuedeLeer()
+        subeLaCola { _, _ -> rechazado() }
+        dice("DINE_IN", pantalla)
+        assertEquals("DINE_IN", alReabrirSinRed())
+    }
+
+    /** Otra caja la corrigió: la hoja que sale de la cuenta recién leída dice lo que trae esa cuenta. */
+    @Test fun `volver a imprimir dice el tipo de la cuenta que acaba de leer`() = runTest {
+        val pantalla = mesa4EnPantalla(sinRed = false)
+        laCuentaNoSePuedeLeer()
+        val planos = tablet.planos.get()
+        pantalla.updateDetails(orderType = "TAKEOUT")
+        esperarHasta("guardar el tipo") { tablet.planoAlDia(planos + 1) && !pantalla.isLoadingCheck.value }
+        coEvery { api.getOrderDetail(SUCURSAL, any()) } answers { OrderDetailResponse(order = mesa4(version = 5).copy(orderType = "DELIVERY")) }
+        pantalla.reprintComandas()
+        val hojas = mutableListOf<String>()
+        esperarHasta("imprimir") { runCatching { hojas.clear(); coVerify { tablet.impresora.printComandas(any(), any(), any(), capture(hojas), any(), any(), any(), any()) } }.isSuccess }
+        assertEquals("Mesa 4 · Entrega · REIMPRESIÓN", hojas.last())
+    }
+
+    /** La separación entró y su respuesta se perdió: la cuenta nueva se abre desde el plano, ya con su folio, antes de que suba lo demás. */
+    @Test fun `la cuenta separada que se abre con su folio definitivo dice el tipo que se eligio en la provisional`() = runTest {
+        mesa4EnPantalla()
+        tablet.repo.splitOrder(SUCURSAL, "o1", listOf(REFRESCO), "k1").getOrThrow()
+        tablet.abrir(TableSession.Active("m4", "4", "Salón", "k1", "LOCAL", 1, 0, TableSession.Mode.ORDERING, isProvisional = true, localOrderId = "k1"))
+        elige(tablet.pantalla().also { it.loadCheck() }, "TAKEOUT")
+        tablet.cuentas["o9"] = mesa4(REFRESCO, total = 39.6, version = 1).copy(id = "o9", orderNumber = "1009", orderType = "DINE_IN",
+            separadaDe = CuentaDeOrigen("o1", "1001", "k1"))
+        tablet.conRed.value = true
+        tablet.abrir(TableSession.Active("m4", "4", "Salón", "o9", "1009", 1, 3960, TableSession.Mode.ORDERING))
+        val definitiva = tablet.pantalla()
+        definitiva.loadCheck()
+        esperarHasta("leer la cuenta nueva") { definitiva.check.value?.id == "o9" && !definitiva.isLoadingCheck.value }
+        dice("TAKEOUT", definitiva)
+    }
+
+    // MARK: - Lo elegido se escribe antes de tocar la red (dirección 3)
+
+    /** El MESERO lo guarda con el WiFi lento y se sale de la mesa: la petición se corta y nadie sabe si llegó. */
+    @Test fun `salirse de la mesa a media peticion no pierde el tipo`() = runTest {
+        val pantalla = mesa4EnPantalla(sinRed = false)
+        val llego = CompletableDeferred<Unit>()
+        coEvery { api.updateOrderDetails(SUCURSAL, any(), any()) } coAnswers { llego.complete(Unit); awaitCancellation() }
+        pantalla.updateDetails(orderType = "PICKUP")
+        esperarHasta("mandar el tipo") { llego.isCompleted }
+        pantalla.viewModelScope.cancel()
+        esperarHasta("dejarlo en la cola") { tablet.enLaCola() == listOf("UPDATE_DETAILS PENDING") }
+        assertEquals("PICKUP", alReabrirSinRed())
+    }
+
+    /** Con el WiFi lento cambia de opinión: el segundo no puede llegar antes que el primero. */
+    @Test fun `dos tipos seguidos con el primero en camino llegan en orden`() = runTest {
+        val pantalla = mesa4EnPantalla(sinRed = false)
+        val puerta = CompletableDeferred<Unit>()
+        val directos = mutableListOf<String?>()
+        coEvery { api.updateOrderDetails(SUCURSAL, any(), any()) } coAnswers {
+            directos += thirdArg<com.avoqado.pos.tables.data.OrderDetailsRequest>().orderType; puerta.await(); OrderDetailsResponse() }
+        coEvery { api.syncIntents(SUCURSAL, any(), any()) } throws UnknownHostException("la cola todavía no sube")
+        pantalla.updateDetails(orderType = "PICKUP")
+        esperarHasta("mandar el primero") { directos.size == 1 }
+        pantalla.updateDetails(orderType = "DELIVERY")
+        esperarHasta("guardar el segundo") { tablet.disco.filas.size == 2 }
+        dice("DELIVERY", pantalla)
+        puerta.complete(Unit)
+        esperarHasta("contestar el primero") { tablet.enLaCola() == listOf("UPDATE_DETAILS ACKED", "UPDATE_DETAILS PENDING") && !pantalla.isLoadingCheck.value }
+        assertEquals("sólo el primero salió directo", listOf<String?>("PICKUP"), directos)
+        laCuentaNoSePuedeLeer()
+        subeLaCola { _, _ -> confirmado() }
+        dice("DELIVERY", pantalla)
+    }
+
+    @Test fun `sin espacio en el aparato no se manda y la cuenta sigue diciendo lo de antes`() = runTest {
+        val pantalla = mesa4EnPantalla(sinRed = false, cuenta = mesa4().copy(orderType = "DINE_IN"))
+        tablet.disco.lleno = true
+        pantalla.updateDetails(orderType = "PICKUP")
+        esperarHasta("decirlo") { pantalla.actionMessage.value != null && !pantalla.isLoadingCheck.value }
+        assertEquals("No se pudo guardar en este aparato. Libera espacio e inténtalo otra vez.", pantalla.actionMessage.value)
+        coVerify(exactly = 0) { api.updateOrderDetails(any(), any(), any()) }
+        dice("DINE_IN", pantalla)
+    }
+
+    @Test fun `el rechazo con internet quita el tipo y no deja nada en la cola`() = runTest {
+        val pantalla = mesa4EnPantalla(sinRed = false, cuenta = mesa4().copy(orderType = "DINE_IN"))
+        coEvery { api.updateOrderDetails(SUCURSAL, any(), any()) } throws retrofit2.HttpException(retrofit2.Response.error<Unit>(400,
+            """{"message":"La cuenta ya está cerrada"}""".toResponseBody()))
+        laCuentaNoSePuedeLeer()
+        pantalla.updateDetails(orderType = "PICKUP")
+        esperarHasta("rechazarlo") { pantalla.actionMessage.value != null && !pantalla.isLoadingCheck.value }
+        assertEquals(emptyList<String>(), tablet.enLaCola())
+        dice("DINE_IN", pantalla)
+    }
+
+    // MARK: - Elegir el tipo no quita el cobro
+
+    /** «Recoger» sin internet, la ronda y a cobrar: «Esta mesa tiene cambios sin sincronizar» dejaba al cliente sin poder pagar. */
+    @Test fun `sin internet la cuenta a la que se le cambio el tipo se cobra`() = runTest {
+        abrirSinRed()
+        val pantalla = tablet.pantalla().also { it.loadCheck() }
+        elige(pantalla, "PICKUP")
+        mandarRonda(pantalla, "Café" to 3500)
+        assertTrue(pantalla.blockedNotice.value, abreElCobro(pantalla))
+        assertEquals(3500, tablet.sesion.current()?.totalCents)
+        assertEquals(listOf("OPEN_TABLE PENDING", "UPDATE_DETAILS PENDING", "ADD_ITEMS PENDING"), tablet.enLaCola())
+    }
+}

@@ -107,6 +107,23 @@ class FotosEnLaColaTest {
         assertNotNull(enDisco("order-F"))
     }
 
+    /** hz:0dc01bdd:D1: no cambia lo que se debe, ni al elegirlo, ni si el SERVIDOR lo rechaza, ni al marcarlo resuelto. Con comensales, sí puede. */
+    @Test fun `D1 cambiar sólo el tipo de pedido no borra la foto`() = runTest {
+        tomar("order-F")
+        val subject = cola()
+        val recoger = """{"orderId":"order-F","orderType":"PICKUP"}"""
+        val fila = SyncIntentEntity("tipo-1", "v1", "staff", 9, "UPDATE_DETAILS", recoger)
+        subject.enqueue("v1", "UPDATE_DETAILS", payload(recoger))
+        subject.conservarAck(SyncAck("tipo-1", "REJECTED", "BUSINESS_RULE", "x"), fila, "v1", "d1", "d1")
+        coEvery { dao.findForVenue("v1", "tipo-1") } returns fila.copy(status = SyncIntentEntity.STATUS_REJECTED)
+        subject.dismissRejected("v1", "tipo-1")
+        assertEquals(listOf(true, true, true), fotoAlEscribir)
+        assertNotNull(enDisco("order-F"))
+
+        subject.enqueue("v1", "UPDATE_DETAILS", payload("""{"orderId":"order-F","orderType":"PICKUP","covers":8}"""))
+        assertNull(enDisco("order-F"))
+    }
+
     @Test fun `F1 piloto prendido si no se puede borrar la foto no se encola`() = runTest {
         tomar("order-F")
         sinPoderBorrar { try { cola().enqueue("v1", "COMP_ORDER", payload("""{"orderId":"order-F"}""")); fail("debió fallar") } catch (_: IOException) {} }

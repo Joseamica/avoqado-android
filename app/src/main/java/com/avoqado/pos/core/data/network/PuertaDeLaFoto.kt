@@ -1,6 +1,7 @@
 package com.avoqado.pos.core.data.network
 
 import com.avoqado.pos.core.data.sync.FotosDeMesas
+import com.avoqado.pos.core.data.sync.SyncOutbox
 import okhttp3.Interceptor
 import okhttp3.Request
 import okhttp3.Response
@@ -19,14 +20,16 @@ import okio.Buffer
  * MESA (`clearTableInTransaction`): nunca toca el saldo de una cuenta, así que no invalida la foto. Era la que, justo después de
  * cobrar sin red, borraba la foto y dejaba la mesa en «Saldo por confirmar» al reabrir. Y «Terminar comanda» de la cocina
  * (`POST …/kds/orders/{id}/finish`, hz:6ee38407:D2 R3-1): sólo cambia la preparación de la comanda, nunca el saldo de una cuenta, y su
- * cuerpo de un solo uso contaría como que menciona todas las mesas.
+ * cuerpo de un solo uso contaría como que menciona todas las mesas. Y los detalles de la cuenta (`POST …/orders/{id}/details`) si sólo cambian
+ * su tipo de pedido (hz:0dc01bdd:D1): no cambia lo que se debe, y sin respuesta la mesa se quedaba sin poder cobrarse sin internet.
  */
 class PuertaDeLaFoto(private val fotos: FotosDeMesas) : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
         val ruta = request.url.encodedPath
         if (request.method == "GET" || request.method == "HEAD" || EXCEPCIONES.any { ruta.endsWith(it) } ||
-            request.method == "POST" && (LIBERAR_MESA.matches(ruta) || TERMINAR_COMANDA.matches(ruta))) return chain.proceed(request)
+            request.method == "POST" && (LIBERAR_MESA.matches(ruta) || TERMINAR_COMANDA.matches(ruta) ||
+                DETALLES.matches(ruta) && cuerpoDe(request)?.let { SyncOutbox.soloCambiaElTipo("UPDATE_DETAILS", it) } == true)) return chain.proceed(request)
         val ronda = request.method == "POST" && RONDA.matches(ruta)
         val escritura = fotos.empezarEscritura(diferida = ronda) { textoDe(request) }
         // B3: la ruta (nunca el cuerpo) de cada escritura que tocó una mesa vigilada.
@@ -43,17 +46,20 @@ class PuertaDeLaFoto(private val fotos: FotosDeMesas) : Interceptor {
     }
 
     /** URL + cuerpo. Null = no se puede leer sin consumirlo o pasa de 1 MB: cuenta como que menciona todo. */
-    private fun textoDe(request: Request): String? {
-        val cuerpo = request.body ?: return request.url.toString()
-        val largo = cuerpo.contentLength()
-        if (cuerpo.isOneShot() || cuerpo.isDuplex() || largo !in 0..LIMITE) return null
-        return request.url.toString() + "\n" + Buffer().also(cuerpo::writeTo).readUtf8()
+    private fun textoDe(request: Request): String? =
+        if (request.body == null) request.url.toString() else cuerpoDe(request)?.let { request.url.toString() + "\n" + it }
+
+    private fun cuerpoDe(request: Request): String? {
+        val cuerpo = request.body ?: return null
+        if (cuerpo.isOneShot() || cuerpo.isDuplex() || cuerpo.contentLength() !in 0..LIMITE) return null
+        return Buffer().also(cuerpo::writeTo).readUtf8()
     }
 
     private companion object {
         const val TAG = "📸 PuertaDeLaFoto"
         val RONDA = Regex(".*/orders/[^/]+/items/?")
         val LIBERAR_MESA = Regex(".*/tables/[^/]+/clear/?")
+        val DETALLES = Regex(".*/orders/[^/]+/details/?")
         val TERMINAR_COMANDA = Regex(".*/kds/orders/[^/]+/finish/?")
         val EXCEPCIONES = listOf("/sync/intents", "/sync/recovery", "/print-jobs/sync")
         const val LIMITE = 1L * 1024 * 1024

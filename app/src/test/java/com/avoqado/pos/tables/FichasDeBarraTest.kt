@@ -325,7 +325,7 @@ class FichasDeBarraTest {
             assertEquals("PICKUP", detalle["orderType"]!!.jsonPrimitive.content)
             assertEquals("sólo el tipo: lo demás de la cuenta no cambia", setOf("localOrderId", "orderType"), detalle.keys)
         }
-        coVerify(exactly = 0) { repo.updateOrderDetails(any(), any(), any()) }
+        coVerify(exactly = 0) { repo.updateOrderDetails(any(), any(), any(), any()) }
     }
 
     @Test fun `D3 en el local no manda nada de mas`() = runTest {

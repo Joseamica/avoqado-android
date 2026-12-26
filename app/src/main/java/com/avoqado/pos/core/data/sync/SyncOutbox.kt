@@ -35,6 +35,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
@@ -49,11 +50,29 @@ data class TrabajoSinResolver(val intents: Int, val rechazados: Int, val tipos: 
     /** hz:d8f737a3:D1: entre los rechazados hay un cobro en efectivo (se revisa como cobro, no se «marca resuelto»). */
     val cobroRechazado: Boolean = false,
     /** La hora de lo primero de [enCamino], sin retroceder nunca en la fila: con el reloj atrasado, lo que va detrás no parece anterior. */
-    val primeroEnCamino: Long = 0) {
-    val enCamino: Int get() = intents - rechazados
+    val primeroEnCamino: Long = 0,
+    /** hz:0dc01bdd:D1: cambios de sólo el tipo de pedido por subir. No pesan en el saldo ([intents]); lo de detrás sí los espera ([enCamino]). */
+    val tiposEnCamino: Int = 0) {
+    val enCamino: Int get() = intents - rechazados + tiposEnCamino
 
     /** Un cobro espera sólo a lo de su cuenta que se guardó ANTES que él: lo de después lo espera a él (`SyncOutbox.detieneA`, hz:d4a69b04:D1). */
     fun vaAntesDe(cobro: PendingPaymentEntity): Boolean = enCamino > 0 && primeroEnCamino < cobro.createdAt
+}
+
+/** hz:0dc01bdd:D1: un tipo de pedido elegido en este aparato. [confirmado]: el SERVIDOR ya lo tiene. */
+data class TipoElegido(val seq: Long, val tipo: String, val confirmado: Boolean)
+
+/**
+ * hz:0dc01bdd:D1: el tipo de una cuenta: el último que se eligió aquí y que su última lectura todavía no trae; si no hay, el leído. [elegidos]
+ * va en el orden de la cola; [leidaHasta] es hasta qué fila ya venía en esa lectura ([AlPedirLaCuenta]).
+ */
+internal fun tipoDelPedido(elegidos: List<TipoElegido>, leidaHasta: Long, leido: String?): String? =
+    elegidos.lastOrNull { !it.confirmado || it.seq > leidaHasta }?.tipo ?: leido
+
+/** hz:0dc01bdd:D1: cómo iba la cola al PEDIR una cuenta. La respuesta trae lo ya confirmado; lo que seguía por subir, quizá no. */
+class AlPedirLaCuenta(private val seq: Long, private val porSubir: Set<Long>) {
+    /** Al LLEGAR, con lo elegido para esa cuenta: hasta entonces no se sabe con qué otra llave pudo nacer. */
+    fun leidaHasta(elegidos: List<TipoElegido>): Long = elegidos.firstOrNull { it.seq in porSubir }?.let { it.seq - 1 } ?: seq
 }
 
 /** D5 · B2a: una fila sin resolver de la cola que toca la orden. `importeCents`: en el efectivo y en una separación. B2b: `seq` (0 = no se leyó). */
@@ -411,7 +430,7 @@ class SyncOutbox @Inject constructor(
         if (type in TIPOS_DE_VENTA) secureStorage.avisoSinVentasDe(venueId)?.takeIf { it.isNotBlank() }?.let { error(it) }
         val originalPayload = json.encodeToString(JsonObject.serializer(), payload)
         // D5 · B2b, punto de paso ②: antes de escribirse. Si el disco falla, no se encola (y el llamador lo dice).
-        if (type !in TIPOS_QUE_NO_TOCAN_LA_FOTO) fotos?.let { f ->
+        if (type !in TIPOS_QUE_NO_TOCAN_LA_FOTO && !soloCambiaElTipo(type, originalPayload)) fotos?.let { f ->
             f.conFotoEn(originalPayload).takeIf { it.isNotEmpty() }?.let { Log.d(TAG, "📸 Foto borrada al encolar $type: $it") }
             f.borrarAntesDe(originalPayload)
         }
@@ -466,6 +485,13 @@ class SyncOutbox @Inject constructor(
     /** La ronda llegó o el servidor la rechazó: su red de seguridad sobra; lo que esperaba detrás ya puede salir. */
     suspend fun descartar(venueId: String, id: String) {
         withContext(NonCancellable) { dao.descartar(id) }
+        refreshCounts(venueId)
+        scope.launch { replayNow(venueId) }
+    }
+
+    /** hz:0dc01bdd:D1: lo retenido entró en línea: queda confirmado, como si lo hubiera subido la cola, y lo de detrás ya puede salir. */
+    suspend fun confirmar(venueId: String, id: String) {
+        withContext(NonCancellable) { dao.resolve(id, SyncIntentEntity.STATUS_ACKED, null, null, null) }
         refreshCounts(venueId)
         scope.launch { replayNow(venueId) }
     }
@@ -883,7 +909,7 @@ class SyncOutbox @Inject constructor(
         // la vuelve a encolar, nunca suma sobre la foto. Si el disco no deja borrarla, queda muerta en memoria y el rechazo se guarda
         // igual (Codex b2b-r1 #1): la fila rechazada pone gris, y con el piloto prendido «Marcar resuelta» no la quita hasta borrarla.
         // Lo de cocina no la toca, salvo que el rechazo pruebe que otra caja cambió la cuenta ([LA_CUENTA_CAMBIO]).
-        if (!ack.isAcked && (!row.type.noPesaEnLaCuenta() || ack.errorCode in LA_CUENTA_CAMBIO)) runCatching { fotos?.invalidar(row.payloadJson) }
+        if (!ack.isAcked && (!noPesaEnLaCuenta(row.type, row.payloadJson) || ack.errorCode in LA_CUENTA_CAMBIO)) runCatching { fotos?.invalidar(row.payloadJson) }
         if(ack.status == "REJECTED" && ack.errorCode == "STALE_DEVICE_SEQUENCE") {
             require(row.venueId == venueId && sentDeviceId.isNotBlank() && sentDeviceId == currentDeviceId)
             dao.resolveStaleSequence(ack.id,venueId,row.seq,
@@ -949,7 +975,7 @@ class SyncOutbox @Inject constructor(
         // D5 · B2b (R5-1): descartar la ronda tampoco deja que su borrador sume sobre la foto. Con el piloto prendido, si el disco no
         // deja borrarla, lanza y la fila rechazada se queda (la mesa sigue en gris); apagado, sigue como hoy (la foto queda muerta).
         val fila = dao.findForVenue(venueId, id)
-        fotos?.let { f -> fila?.takeUnless { it.type.noPesaEnLaCuenta() }?.let { f.borrarAntesDe(it.payloadJson) } }
+        fotos?.let { f -> fila?.takeUnless { noPesaEnLaCuenta(it.type, it.payloadJson) }?.let { f.borrarAntesDe(it.payloadJson) } }
         // D29 (deuda A4): la ronda sale del borrador de su mesa ANTES que su fila. Sin esto, al reabrir la mesa `restoreDraft` la
         // volvía a encolar con el mismo id (una ronda del borrador sin fila es la que la app no alcanzó a encolar). Si la app muere
         // entre los dos pasos, la fila sigue y se vuelve a marcar; si el disco no deja, lanza y la fila se queda.
@@ -1051,7 +1077,7 @@ class SyncOutbox @Inject constructor(
 
     /** hz:b7db38c8:D2: ¿a esta tablet le rechazaron algo de CUALQUIER cuenta que nadie ha revisado? «Liberar mesa» y las marcas de cocina no pesan en un saldo. */
     suspend fun hayCambiosDeCuentaRechazados(venueId: String): Boolean = withContext(Dispatchers.IO) {
-        dao.sinResolver(venueId).any { it.status == SyncIntentEntity.STATUS_REJECTED && !it.type.noPesaEnLaCuenta() }
+        dao.sinResolver(venueId).any { it.status == SyncIntentEntity.STATUS_REJECTED && !noPesaEnLaCuenta(it.type, it.payloadJson) }
     }
 
     /**
@@ -1079,7 +1105,7 @@ class SyncOutbox @Inject constructor(
     suspend fun filasSinResolverDeLaOrden(venueId: String, ids: Set<String>): List<FilaDeLaOrden> = withContext(Dispatchers.IO) {
         val filas = dao.filasSinResolver(venueId)
         val expanded = conAlias(venueId, ids, filas.map { it.payloadJson })
-        filas.filter { !it.type.noPesaEnLaCuenta() && tocaLaOrden(it.payloadJson, expanded) }.map {
+        filas.filter { !noPesaEnLaCuenta(it.type, it.payloadJson) && tocaLaOrden(it.payloadJson, expanded) }.map {
             FilaDeLaOrden(it.id, it.type, it.status, if (it.type == TIPO_PAGO_EN_EFECTIVO) importeDelEfectivo(it.payloadJson) else null, it.seq,
                 requiereRevision = it.q15Reason != null).conLoSeparado(it.payloadJson)
         }
@@ -1107,14 +1133,22 @@ class SyncOutbox @Inject constructor(
         }.toMap()
     }
 
-    /** hz:0dc01bdd:D1: el último «Cumplimiento» elegido en esta cuenta que sigue por subir; null = ninguno. Lo rechazado no cuenta. */
-    suspend fun tipoDeOrdenEnLaCola(venueId: String, ids: Set<String>): String? = withContext(Dispatchers.IO) {
-        val filas = dao.filasSinResolver(venueId).filter { it.type == "UPDATE_DETAILS" && it.status != SyncIntentEntity.STATUS_REJECTED }.sortedBy { it.seq }
+    /** hz:0dc01bdd:D1: los tipos de pedido que se eligieron en este aparato para la cuenta, en orden. Uno rechazado no cuenta. */
+    suspend fun tiposElegidos(venueId: String, ids: Set<String>): List<TipoElegido> = withContext(Dispatchers.IO) {
+        val filas = dao.cambiosDeTipo(venueId)
         val expanded = conAlias(venueId, ids, filas.map { it.payloadJson })
-        filas.filter { tocaLaOrden(it.payloadJson, expanded) }.mapNotNull { fila ->
-            runCatching { json.parseToJsonElement(fila.payloadJson).jsonObject["orderType"] as? JsonPrimitive }.getOrNull()?.takeIf { it.isString }?.content
-        }.lastOrNull()
+        filas.filter { tocaLaOrden(it.payloadJson, expanded) }
+            .mapNotNull { fila -> tipoDelPayload(fila.payloadJson)?.let { TipoElegido(fila.seq, it, fila.status == SyncIntentEntity.STATUS_ACKED) } }
     }
+
+    /** Se llama justo antes de pedirle una cuenta al SERVIDOR. La secuencia primero: lo que se elija entre las dos lecturas es posterior. */
+    suspend fun alPedirLaCuenta(venueId: String): AlPedirLaCuenta = withContext(Dispatchers.IO) {
+        val seq = secuenciaActual()
+        AlPedirLaCuenta(seq, dao.cambiosDeTipo(venueId).filter { it.status != SyncIntentEntity.STATUS_ACKED }.map { it.seq }.toSet())
+    }
+
+    private fun tipoDelPayload(payloadJson: String): String? =
+        runCatching { json.parseToJsonElement(payloadJson).jsonObject["orderType"] as? JsonPrimitive }.getOrNull()?.takeIf { it.isString }?.content
 
     /**
      * D5 · B2b: las filas de la orden posteriores a [desdeSeq] en cualquier estado, más las que siguen sin resolver, con su
@@ -1123,7 +1157,7 @@ class SyncOutbox @Inject constructor(
     suspend fun filasDeLaOrdenDesde(venueId: String, ids: Set<String>, desdeSeq: Long): List<FilaDeLaOrden> = withContext(Dispatchers.IO) {
         val filas = dao.filasDesde(venueId, desdeSeq)
         val expanded = conAlias(venueId, ids, filas.map { it.payloadJson })
-        filas.filter { !it.type.noPesaEnLaCuenta() && tocaLaOrden(it.payloadJson, expanded) }.map {
+        filas.filter { !noPesaEnLaCuenta(it.type, it.payloadJson) && tocaLaOrden(it.payloadJson, expanded) }.map {
             FilaDeLaOrden(it.id, it.type, it.status, if (it.type == TIPO_PAGO_EN_EFECTIVO) importeDelEfectivo(it.payloadJson) else null, it.seq)
         }
     }
@@ -1195,10 +1229,15 @@ class SyncOutbox @Inject constructor(
             var cobroRechazado = false
             var hora = 0L // la más alta de la fila hasta aquí
             var primero: Long? = null
+            var tiposEnCamino = 0
             val tipos = mutableSetOf<String>()
             for (fila in filas) {
                 hora = maxOf(hora, fila.createdAt)
                 if ((if (conCocina) fila.type.liberaLaMesa() else fila.type.noPesaEnLaCuenta()) || !tocaLaOrden(fila.payloadJson, ids)) continue
+                if (soloCambiaElTipo(fila.type, fila.payloadJson)) {
+                    if (fila.status != SyncIntentEntity.STATUS_REJECTED) { tiposEnCamino++; if (primero == null) primero = hora }
+                    continue
+                }
                 intents++
                 if (fila.status == SyncIntentEntity.STATUS_REJECTED) {
                     rechazados++
@@ -1207,7 +1246,7 @@ class SyncOutbox @Inject constructor(
                 tipos += fila.type
                 if (fila.type == TIPO_PAGO_EN_EFECTIVO) cobrado = Math.addExact(cobrado, importeDelEfectivo(fila.payloadJson))
             }
-            return TrabajoSinResolver(intents, rechazados, tipos, cobrado, cobroRechazado, primero ?: 0)
+            return TrabajoSinResolver(intents, rechazados, tipos, cobrado, cobroRechazado, primero ?: 0, tiposEnCamino)
         }
 
         internal fun importeDelEfectivo(payloadJson: String): Int {
@@ -1254,6 +1293,17 @@ class SyncOutbox @Inject constructor(
          * «cambios sin sincronizar»: liberar sin internet, o que el SERVIDOR rechazara la liberación, dejaba la mesa sin poder cobrarse.
          */
         internal fun String.noPesaEnLaCuenta() = liberaLaMesa() || startsWith("KDS_")
+
+        /**
+         * hz:0dc01bdd:D1: tampoco lo que sólo cambia el tipo de pedido: «Recoger» dejaba la mesa sin poder cobrarse sin internet. Con algo más
+         * (comensales, clienta) sí puede cambiar lo que se debe.
+         */
+        internal fun noPesaEnLaCuenta(tipo: String, payloadJson: String) = tipo.noPesaEnLaCuenta() || soloCambiaElTipo(tipo, payloadJson)
+        private val LA_CUENTA_Y_SU_TIPO = setOf("orderId", "localOrderId", "orderType")
+        internal fun soloCambiaElTipo(tipo: String, payloadJson: String): Boolean = tipo == "UPDATE_DETAILS" && runCatching {
+            val trae = (Json.parseToJsonElement(payloadJson) as JsonObject).filterValues { it !is JsonNull }.keys
+            "orderType" in trae && LA_CUENTA_Y_SU_TIPO.containsAll(trae)
+        }.getOrDefault(false)
 
         /** Rechazos de cocina que dicen que otra caja sí cambió la cuenta: anuló o movió el producto, o la canceló (auditoría r3 #1). */
         private val LA_CUENTA_CAMBIO = setOf("PREPARATION_ITEM_REMOVED", "PREPARATION_ITEMS_CHANGED", "PREPARATION_ORDER_CANCELLED")

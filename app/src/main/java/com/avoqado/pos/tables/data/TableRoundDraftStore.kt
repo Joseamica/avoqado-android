@@ -42,7 +42,12 @@ class TableRoundDraftStore(private val directory: File, private val alDisco: (Fi
          * toca: quien la enseña le quita esto (`laCuentaALaVista`), y un rechazo lo devuelve con sólo soltarlo.
          */
         val separados: Map<String, Set<String>> = emptyMap(),
-    )
+        /** hz:0dc01bdd:D1: hasta qué fila de la cola ya venía en [cachedCheck] el tipo de pedido elegido aquí. Viaja siempre con ella. */
+        val leidaHasta: Long? = null,
+    ) {
+        /** Sin cuenta leída, nada. Una guardada antes de que esto existiera se leyó después de todo lo ya confirmado. */
+        val tiposLeidosHasta: Long get() = leidaHasta ?: if (cachedCheck == null) 0 else Long.MAX_VALUE
+    }
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private fun file(venueId: String, orderId: String): File {
         val hash = MessageDigest.getInstance("SHA-256").digest("$venueId\u0000$orderId".toByteArray()).joinToString("") { "%02x".format(it) }
@@ -89,7 +94,7 @@ class TableRoundDraftStore(private val directory: File, private val alDisco: (Fi
     }
     fun save(venueId: String, orderId: String, pending: List<PendingLine>, rounds: Map<String, List<PendingLine>>, cachedCheck: OrderDetail? = null,
         preparationRouting: Map<String, com.avoqado.pos.printing.routing.PrintConfig> = emptyMap(), tomadaAqui: Boolean = false,
-        separadaDe: String? = null): Snapshot = synchronized(diskLock) {
+        separadaDe: String? = null, leidaHasta: Long? = null): Snapshot = synchronized(diskLock) {
         val (targetOrder, previous) = resolved(venueId, orderId)
         require(cachedCheck == null || cachedCheck.id == orderId || cachedCheck.id == targetOrder) { "La cuenta no coincide con la guardada en este aparato" }
         require(preparationRouting.keys.all { it in rounds }) { "Primero guarda la ronda en esta cuenta" }
@@ -101,7 +106,8 @@ class TableRoundDraftStore(private val directory: File, private val alDisco: (Fi
             vivas.keys.associateWith { previous.createdAtLocal[it] ?: now }, cachedCheck?.copy(id = targetOrder) ?: previous.cachedCheck,
             preparationRouting = (preparationRouting + previous.preparationRouting).filterKeys { it in vivas },
             originalOrderIdsQ16 = previous.originalOrderIdsQ16, tomadaAqui = previous.tomadaAqui || tomadaAqui, descartadas = previous.descartadas,
-            separadaDe = separadaDe ?: previous.separadaDe, separados = previous.separados)
+            separadaDe = separadaDe ?: previous.separadaDe, separados = previous.separados,
+            leidaHasta = leidaHasta ?: previous.leidaHasta)
         // Agregar un producto no paga la espera del disco; que entre o salga una ronda, o nazca una cuenta separada, sí (hz:f04f51bf:D3).
         write(venueId, targetOrder, snapshot, firme = separadaDe != null || vivas.keys != previous.rounds.keys)
         snapshot
@@ -150,7 +156,8 @@ class TableRoundDraftStore(private val directory: File, private val alDisco: (Fi
         val routing = (source.preparationRouting + target.preparationRouting).filterKeys { it in rounds }
         write(venueId, targetOrder, Snapshot(pending, rounds, dates, target.cachedCheck ?: source.cachedCheck?.copy(id = targetOrder),
             preparationRouting = routing, originalOrderIdsQ16 = inverse, tomadaAqui = source.tomadaAqui || target.tomadaAqui,
-            descartadas = descartadas, separadaDe = source.separadaDe ?: target.separadaDe, separados = source.separados + target.separados))
+            descartadas = descartadas, separadaDe = source.separadaDe ?: target.separadaDe, separados = source.separados + target.separados,
+            leidaHasta = if (target.cachedCheck != null) target.leidaHasta else source.leidaHasta))
         write(venueId, localOrderId, Snapshot(redirectOrderId = targetOrder))
         } } finally { com.avoqado.pos.core.data.sync.AdmisionDePrecioQ16.end(venueId) }
     }

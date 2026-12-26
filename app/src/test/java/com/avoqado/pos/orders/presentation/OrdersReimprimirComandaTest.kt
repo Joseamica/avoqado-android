@@ -179,6 +179,35 @@ class OrdersReimprimirComandaTest {
         }
     }
 
+    /** hz:0dc01bdd:D1 (Codex r3 #6): «Reintentar» vuelve a abrir la misma venta, ya con otro filtro: su fila no está en la lista. */
+    @Test
+    fun `D1 Reintentar con otro filtro no pierde el tipo ni se lo pasa a otra venta`() = runTest {
+        every { repository.selectedOrder } returns MutableStateFlow(ordenDePrueba.copy(type = "TAKEOUT", source = "AVOQADO_ANDROID"))
+        val lista = MutableStateFlow(listOf(com.avoqado.pos.orders.data.model.OrderSummary(id = "orden-1")))
+        every { repository.orders } returns lista
+        val cuentas = createViewModel()
+        cuentas.selectOrder("orden-1"); lista.value = emptyList(); cuentas.selectOrder("orden-1"); cuentas.reimprimirComanda("orden-1")
+        assertEquals("Para llevar · REIMPRESIÓN", dispatcherFalso.ultimoOrderType)
+
+        every { repository.selectedOrder } returns MutableStateFlow(ordenDePrueba.copy(id = "orden-2", type = "TAKEOUT", source = "AVOQADO_ANDROID"))
+        createViewModel().apply { lista.value = listOf(com.avoqado.pos.orders.data.model.OrderSummary(id = "orden-1")); selectOrder("orden-1")
+            lista.value = emptyList(); selectOrder("orden-2"); reimprimirComanda("orden-2") }
+        assertEquals("REIMPRESIÓN", dispatcherFalso.ultimoOrderType)
+    }
+
+    /**
+     * hz:0dc01bdd:D1 (Codex r2 #9): la cuenta que abre «Usar puntos» encima de Cobrar no sale de la lista de Cuentas. Ésa la acaba de armar la
+     * cajera y nunca es de vales (no se pueden pagar después).
+     */
+    @Test
+    fun `D1 la venta que abre Usar puntos conserva su Para llevar al reimprimir`() = runTest {
+        val propia = mockk<OrdersRepository.LectorDeCuenta>(relaxed = true)
+        every { propia.selectedOrder } returns MutableStateFlow(ordenDePrueba.copy(type = "TAKEOUT", source = "AVOQADO_ANDROID"))
+        every { repository.lectorPropio() } returns propia
+        createViewModel().apply { usarLibretaPropia(); selectOrder("orden-1"); reimprimirComanda("orden-1") }
+        assertEquals("Para llevar · REIMPRESIÓN", dispatcherFalso.ultimoOrderType)
+    }
+
     /** hz:4e5813dd:D2: la cocina no vuelve a preparar lo que Uber retiró del pedido. */
     @Test
     fun `lo que la app de reparto retiro no se vuelve a mandar a cocina`() = runTest {
