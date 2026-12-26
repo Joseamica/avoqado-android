@@ -200,7 +200,7 @@ class TimeEntryRepository @Inject constructor(
      * descanso es. Antes sube lo que esa persona tenía guardado: sin su entrada o su regreso, el SERVIDOR no la ve trabajando.
      */
     suspend fun iniciarDescanso(staff: StaffData, pin: String, breakType: String?, huella: HuellaDelPin? = null): Result<ChecadaRegistrada> {
-        if (staff.sinInternet || (staff.firma != null && cola?.alDia(staff.id) == false)) return Result.failure(PideInternet())
+        if (staff.firma != null && cola?.alDia(staff.id) == false) return Result.failure(PideInternet())
         return startBreak(pin, breakType, huella).map { descanso ->
             // Si se va el internet, esta caja ya sabe que está en descanso y le ofrece terminarlo.
             secureStorage.venueId?.let { venueId ->

@@ -173,9 +173,17 @@ fun TimeClockSheet(
             checar(TipoDeChecada.ENTRADA) { hora, r -> acuseDeLaChecada("Entrada", " registrada", hora, r) }
         }
     }
-    fun iniciarDescanso(tipo: BreakType?) = mandar({ hora, r ->
-        acuseDeLaChecada("Descanso iniciado", "", hora, r, tipo?.let { " (${it.duration} ${it.name})" }.orEmpty())
-    }) { staff -> checador.checarDescanso { suPin, huella -> repository.iniciarDescanso(staff, suPin, tipo?.id, huella) } }
+    fun elegirDescanso() {
+        if (isLoading) return
+        isLoading = true
+        scope.launch {
+            checador.elegirDescanso()
+            isLoading = false
+        }
+    }
+    fun iniciarDescanso(tipo: BreakType) = mandar({ hora, r ->
+        acuseDeLaChecada("Descanso iniciado", "", hora, r, " (${tipo.duration} ${tipo.name})")
+    }) { staff -> checador.checarDescanso { suPin, huella -> repository.iniciarDescanso(staff, suPin, tipo.id, huella) } }
     fun terminarDescanso() = checar(TipoDeChecada.FIN_DESCANSO) { hora, r -> acuseDeLaChecada("Descanso terminado", "", hora, r) }
     fun marcarSalida() = checar(TipoDeChecada.SALIDA) { hora, r -> acuseDeLaSalida(hora, r, r.cerradoA?.let(::formatClockInTime)) }
 
@@ -480,10 +488,8 @@ fun TimeClockSheet(
                             if (!staff.onBreak) {
                                 PrimaryButton(
                                     text = "Iniciar descanso",
-                                    // Sin internet lo dice aquí mismo, antes de hacerla elegir cuál.
-                                    onClick = {
-                                        if (staff.sinInternet) iniciarDescanso(null) else currentScreen = TimeClockScreen.BREAK_SELECTION
-                                    },
+                                    onClick = ::elegirDescanso,
+                                    isLoading = isLoading,
                                     fullWidth = true,
                                 )
                             } else {

@@ -8,6 +8,7 @@ import com.avoqado.pos.dactilar.DelDedo
 import com.avoqado.pos.dactilar.HuellaDelPin
 import com.avoqado.pos.dactilar.QuienEntro
 import com.avoqado.pos.dactilar.huellaDelPin
+import com.avoqado.pos.timeclock.data.DESCANSO_PIDE_INTERNET
 import com.avoqado.pos.timeclock.data.ErrorDelServidor
 import com.avoqado.pos.timeclock.data.NO_TE_CONOCE_SIN_INTERNET
 import com.avoqado.pos.timeclock.data.PideInternet
@@ -152,6 +153,30 @@ internal class EstadoDelChecador(
                 else -> "Ese turno ya se cerró."
             }
         }
+
+    /**
+     * «Iniciar descanso», lo único que pide internet. A quien reconoció la caja sin él se le vuelve a preguntar al SERVIDOR: si ya volvió,
+     * la hoja se pone al día y sigue; si no, lo dice antes de hacerla elegir cuál.
+     */
+    suspend fun elegirDescanso() {
+        error = null
+        val antes = staffData ?: return
+        if (antes.sinInternet) {
+            val esteIntento = intento
+            val r = ocupado { repository.identifyStaff(pinDeLasAcciones, dedoDeLasAcciones.huellaDelPin()) }
+            if (intento != esteIntento) return
+            val ahora = r.getOrNull()?.takeIf { it.id == antes.id }
+            if (ahora == null || ahora.sinInternet) {
+                val rechazo = r.exceptionOrNull() as? ErrorDelServidor
+                error = rechazo?.message ?: DESCANSO_PIDE_INTERNET
+                neutro = rechazo == null
+                return
+            }
+            staffData = ahora
+            if (!ahora.clockedIn || ahora.onBreak) return   // el botón ya dice lo que le toca
+        }
+        pantalla = TimeClockScreen.BREAK_SELECTION
+    }
 
     /** Empezar (pide internet: [PideInternet]) o terminar el descanso. Tras un rechazo relee: el botón dice lo que el SERVIDOR tiene. */
     suspend fun <T> checarDescanso(accion: suspend (pin: String, huella: HuellaDelPin?) -> Result<T>): Result<T> =

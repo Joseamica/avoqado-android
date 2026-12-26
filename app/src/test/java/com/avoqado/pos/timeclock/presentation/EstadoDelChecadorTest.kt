@@ -204,13 +204,57 @@ class EstadoDelChecadorTest {
         coVerify(exactly = 1) { repo.identifyStaff(any(), any()) }
     }
 
+    private val pideInternet = "Sin conexión: para iniciar tu descanso se necesita internet."
+
     @Test fun `Iniciar descanso sin internet dice que lo necesita, en color neutro y sin quedar por confirmar`() = runTest {
         coEvery { repo.identifyStaff("2468", null) } returns Result.success(adentro().copy(sinInternet = true))
         checador.identificar("2468", null)
 
+        checador.elegirDescanso()
+
+        assertEquals(TimeClockScreen.IDENTIFIED to pideInternet, checador.pantalla to checador.error)
+        assertEquals(listOf(true, false), listOf(checador.neutro, checador.sinConfirmar))
+    }
+
+    @Test fun `Si el internet volvio con la hoja abierta, Iniciar descanso ya no dice Sin conexion`() = runTest {
+        val sinRed = adentro().copy(sinInternet = true)
+        coEvery { repo.identifyStaff("2468", null) } returnsMany listOf(Result.success(sinRed), Result.success(adentro()))
+        checador.identificar("2468", null)
+
+        checador.elegirDescanso()
+
+        assertEquals(TimeClockScreen.BREAK_SELECTION to null, checador.pantalla to checador.error)
+        assertEquals("La hoja ya dice lo que el SERVIDOR tiene", false, checador.staffData?.sinInternet)
+    }
+
+    @Test fun `Al volver el internet, quien ya estaba en descanso no empieza otro`() = runTest {
+        coEvery { repo.identifyStaff("2468", null) } returnsMany
+            listOf(Result.success(adentro().copy(sinInternet = true)), Result.success(adentro().copy(onBreak = true)))
+        checador.identificar("2468", null)
+
+        checador.elegirDescanso()
+
+        assertEquals(TimeClockScreen.IDENTIFIED, checador.pantalla)
+        assertEquals("El botón ya dice «Terminar descanso»", true, checador.staffData?.onBreak)
+    }
+
+    @Test fun `Con internet, Iniciar descanso no pregunta otra vez quien es`() = runTest {
+        coEvery { repo.identifyStaff("2468", null) } returns Result.success(adentro())
+        checador.identificar("2468", null)
+
+        checador.elegirDescanso()
+
+        assertEquals(TimeClockScreen.BREAK_SELECTION, checador.pantalla)
+        coVerify(exactly = 1) { repo.identifyStaff(any(), any()) }
+    }
+
+    @Test fun `Si lo que tenia guardado no ha subido, el descanso no empieza y lo dice en color neutro`() = runTest {
+        coEvery { repo.identifyStaff("2468", null) } returns Result.success(adentro())
+        checador.identificar("2468", null)
+
         checador.checarDescanso { _, _ -> Result.failure<Unit>(PideInternet()) }
 
-        assertEquals("Sin conexión: para iniciar tu descanso se necesita internet.", checador.error)
+        assertEquals(pideInternet, checador.error)
         assertEquals(listOf(true, false), listOf(checador.neutro, checador.sinConfirmar))
     }
 

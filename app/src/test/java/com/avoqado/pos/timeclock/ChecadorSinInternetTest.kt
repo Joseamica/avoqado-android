@@ -263,15 +263,6 @@ class ChecadorSinInternetTest {
         assertTrue(repo.iniciarDescanso(ana, PIN, "meal").isSuccess)
     }
 
-    @Test fun `sin internet dice que el inicio de descanso lo necesita`() = runBlocking {
-        hayRed = false
-        val ana = StaffData(id = "ana", name = "Ana", clockedIn = true, entryId = "te-1", firma = "f", sinInternet = true)
-        val falla = repo.iniciarDescanso(ana, PIN, "meal").exceptionOrNull()
-        assertEquals(DESCANSO_PIDE_INTERNET, falla?.message)
-        assertFalse("No es «Sin confirmar»: no salió", falla is SinRespuesta)
-        assertEquals(0, dao.todas().size)
-    }
-
     @Test fun `sin firma, o si el disco no deja guardar, va por las rutas de siempre`() = runBlocking {
         val adentro = StaffData(id = "ana", name = "Ana", clockedIn = true, entryId = "te-1")
         server.enqueue(MockResponse().setBody("""{"success":true,"timeEntry":{"totalHours":"7.5"}}"""))
