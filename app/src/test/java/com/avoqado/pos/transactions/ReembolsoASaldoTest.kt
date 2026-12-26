@@ -127,8 +127,10 @@ class ReembolsoASaldoTest {
         PendingRefund("venue", "payment", cuerpo(llave), llave, staffName)
 
     /** Como en la app: sale detrás de la pantalla y la persona lee cómo quedó y toca «Listo», que es cuando se olvida el que sí se hizo. */
-    private suspend fun mandar(pedido: PendingRefund, reenvio: Boolean = false, con: RefundRepository = repo, en: RefundPendingStore = store): DesenlaceDeReembolso =
-        ReembolsoEnPantalla.reembolsar(con, en, pedido, 0, reenvio).also { tocarListo() }
+    private suspend fun mandar(pedido: PendingRefund, reenvio: Boolean = false, con: RefundRepository = repo): DesenlaceDeReembolso {
+        if (reenvio) store.guardar(pedido) // «Confirmar estado» sale de uno guardado
+        return ReembolsoEnPantalla.reembolsar(con, store, pedido, 0, reenvio).also { tocarListo() }
+    }
 
     private suspend fun tocarListo() = ReembolsoEnPantalla.leido(ReembolsoEnPantalla.estado.value as EstadoDelReembolso.Termino).join()
 
@@ -686,12 +688,24 @@ class ReembolsoASaldoTest {
         assertNull(store.pendiente("venue", "payment"))
     }
 
-    @Test fun `si borrar falla tras el éxito no se cae - se borra a lo mejor posible`() = runBlocking {
-        val roto = io.mockk.mockk<RefundPendingStore>()
-        io.mockk.coEvery { roto.guardar(any()) } throws java.io.IOException("disco lleno")
-        io.mockk.coEvery { roto.borrar(any(), any()) } throws java.io.IOException("disco lleno")
+    /** Codex r10 #2: al confirmar no se escribe nada, así que el disco lleno ni lo frena ni cambia lo que se sabe. */
+    @Test fun `con el disco lleno se puede confirmar y tocar Listo no se cae`() = runBlocking {
+        store.guardar(pendiente())
+        discoLleno = true
         server.enqueue(respuesta(201, ok))
-        assertTrue(mandar(pendiente(), reenvio = true, en = roto) is DesenlaceDeReembolso.Hecho)
+        assertTrue(ReembolsoEnPantalla.reembolsar(repo, store, pendiente(), 0, reenvio = true) is DesenlaceDeReembolso.Hecho)
+        tocarListo()
+        assertNull(ReembolsoEnPantalla.estado.value)
+        assertNull(store.pendiente("venue", "payment"))
+        // Si además la app se cierra antes de poder escribir, vuelve a salir: confirmarlo otra vez no devuelve dos veces y ahora sí se quita.
+        reiniciarApp()
+        discoLleno = false
+        assertNotNull(store.pendiente("venue", "payment"))
+        server.enqueue(respuesta(201, ok))
+        assertTrue(mandar(pendiente(), reenvio = true) is DesenlaceDeReembolso.Hecho)
+        reiniciarApp()
+        assertEquals(emptyList<PendingRefund>(), store.deLaSucursal("venue"))
+        assertEquals("la misma llave las dos veces", server.takeRequest().body.readUtf8(), server.takeRequest().body.readUtf8())
     }
 
     private val conTelefonoDistinto = ok.replace(""""newBalanceCents":50000}""", """"newBalanceCents":50000,"phoneLast4":"5678","phoneMismatch":true}""")
@@ -803,8 +817,8 @@ class ReembolsoASaldoTest {
         val escribir = CompletableDeferred<Unit>()
         val lento = mockk<RefundPendingStore>()
         coEvery { lento.pendiente(any(), any(), any()) } returns null
-        coEvery { lento.guardar(any()) } coAnswers { escribir.await(); RefundPendingStore.Intento(nuevo = true) }
-        coEvery { lento.borrar(any(), any()) } returns Unit
+        coEvery { lento.guardar(any()) } coAnswers { escribir.await(); true }
+        coEvery { lento.borrar(any()) } returns Unit
         val online = mockk<ConnectivityMonitor>(relaxed = true) { every { isOnline() } returns true }
         val vm = vm(online, Transaction("payment", amount = 500.0, remainingRefundable = 500.0), lento)
         vm.selectTransaction("payment")
@@ -1030,29 +1044,57 @@ class ReembolsoASaldoTest {
         }
     }
 
-    /** Codex r8 #5: el «no» tardío de Ana borraba lo que Beatriz estaba confirmando, y si a Beatriz no le contestaban ya no quedaba qué confirmar. */
-    @Test fun `D2 P1 - lo que contesta tarde a quien ya se fue no borra lo que otra persona confirma`() = runBlocking {
-        val contestaAAna = java.util.concurrent.CountDownLatch(1)
-        val llegaron = java.util.concurrent.atomic.AtomicInteger()
-        server.dispatcher = object : Dispatcher() {
-            override fun dispatch(request: RecordedRequest): MockResponse {
-                val contesta = if (llegaron.getAndIncrement() == 0) {
-                    contestaAAna.await(10, TimeUnit.SECONDS)
-                    respuesta(400, """{"success":false,"message":"No hay suficiente efectivo en la caja"}""")
-                } else { contestaAAna.countDown(); Thread.sleep(500); respuesta(503, "{}") }
-                return contesta.setHeader(ECO, request.getHeader(ECO)!!)
+    /**
+     * Codex r8 #5 y r10 #1 a #3: entraba Beatriz con el envío de Ana en camino, «Confirmar estado» mandaba OTRO con la misma llave y el «no» de
+     * uno borraba lo que el otro acababa de lograr, o dejaba por confirmar uno que ya se sabía que no se hizo.
+     */
+    @Test fun `D2 P1 - quien confirma el que otra persona dejó en camino espera ese mismo envío y lee cómo quedó`() = runBlocking {
+        val casos = listOf(
+            respuesta(201, okEfectivo) to "Se confirmó el reembolso",
+            respuesta(400, """{"success":false,"message":"No hay suficiente efectivo en la caja"}""") to "El reembolso no se hizo",
+            respuesta(503, "{}") to "Reembolso sin confirmar",
+        )
+        for ((n, caso) in casos.withIndex()) {
+            val contesta = java.util.concurrent.CountDownLatch(1)
+            val llegaron = java.util.concurrent.atomic.AtomicInteger()
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    llegaron.incrementAndGet()
+                    contesta.await(10, TimeUnit.SECONDS)
+                    return caso.first.clone().setHeader(ECO, request.getHeader(ECO)!!)
+                }
             }
+            val pedido = enEfectivo("llave-del-caso-$n")
+            val ana = async(Dispatchers.IO) { ReembolsoEnPantalla.reembolsar(repo, store, pedido, 1, reenvio = false) }
+            withTimeout(5_000) { while (llegaron.get() == 0) yield() }
+            val beatriz = async(Dispatchers.IO) { ReembolsoEnPantalla.reembolsar(repo, store, pedido, 2, reenvio = true) }
+            withTimeout(5_000) { ReembolsoEnPantalla.estado.first { it?.sesion == 2L } }
+            kotlinx.coroutines.delay(200)
+            contesta.countDown()
+            assertEquals("caso $n", ana.await(), beatriz.await())
+            assertEquals("caso $n: salió una sola vez", 1, llegaron.get())
+            assertEquals("caso $n", 2L to caso.second, enPantalla().let { it.sesion to it.titulo })
+            tocarListo()
+            // Sólo el que nadie sabe cómo quedó se sigue pudiendo confirmar.
+            assertEquals("caso $n", pedido.takeIf { n == 2 }, store.pendiente("venue", "payment"))
+            store.borrar(pedido)
         }
-        val pedido = enEfectivo()
-        val ana = async(Dispatchers.IO) { ReembolsoEnPantalla.reembolsar(repo, store, pedido, 1, reenvio = false) }
-        withTimeout(5_000) { while (llegaron.get() == 0) yield() }
-        val beatriz = async(Dispatchers.IO) { ReembolsoEnPantalla.reembolsar(repo, store, pedido, 2, reenvio = true) }
-        assertTrue(ana.await() is DesenlaceDeReembolso.Rechazado)
-        assertTrue("todavía va en camino", ReembolsoEnPantalla.estado.value is EstadoDelReembolso.EnCamino)
-        assertTrue(beatriz.await() is DesenlaceDeReembolso.Pendiente)
-        assertEquals(2L to "Reembolso sin confirmar", enPantalla().let { it.sesion to it.titulo })
+    }
+
+    /** Codex r10 #3: la pantalla seguía enseñando uno que ya se supo que no se hizo; confirmarlo lo guardaba otra vez y lo hacía por primera vez. */
+    @Test fun `D2 P1 - confirmar uno que ya no está guardado no manda nada`() = runBlocking {
+        val vm = vm(conRed, ventaDe())
+        store.guardar(enEfectivo())
+        vm.tocarYEsperar { selectTransaction("payment") }
+        withTimeout(5_000) { vm.reembolsoPendiente.first { it != null } }
+        store.borrar(enEfectivo())
+        assertEquals(DesenlaceDeReembolso.YaSeSupo, ReembolsoEnPantalla.reembolsar(repo, store, enEfectivo(), 0, reenvio = true))
+        assertEquals("Ya no hay nada por confirmar", enPantalla().titulo)
         tocarListo()
-        assertEquals(pedido, store.pendiente("venue", "payment"))
+        vm.tocarYEsperar { confirmarReembolsoPendiente() }
+        assertNull(vm.reembolsoPendiente.value)
+        assertEquals(0, server.requestCount)
+        assertEquals(emptyList<PendingRefund>(), store.deLaSucursal("venue"))
     }
 
     /** El mismo caso con Beatriz en OTRA venta: lo de Ana ya no tiene qué confirmar, esté lo que esté en la pantalla. */

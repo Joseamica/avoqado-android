@@ -430,7 +430,7 @@ fun IssueRefundSheet(
         when (desenlace) {
             // Cómo acabó lo dice PantallaDelReembolso. Aquí abajo se queda el motivo, junto a lo que hay que corregir.
             is DesenlaceDeReembolso.Hecho -> { BorradorDelReembolso.olvidar(borrador); onRefunded() }
-            is DesenlaceDeReembolso.Pendiente -> cerrar()
+            is DesenlaceDeReembolso.Pendiente, DesenlaceDeReembolso.YaSeSupo -> cerrar()
             // Se fue quien llevaba el envío. La llave es la misma: tocar otra vez no hace otro.
             null -> errorMsg = TextosCambio.REEMBOLSO_SIN_RESPUESTA
             is DesenlaceDeReembolso.Rechazado -> {

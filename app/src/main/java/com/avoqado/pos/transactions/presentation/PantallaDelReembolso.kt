@@ -39,12 +39,15 @@ import com.avoqado.pos.transactions.data.borrarALoMejor
 import com.avoqado.pos.transactions.presentation.exchange.TextosCambio
 import com.avoqado.pos.transactions.presentation.exchange.exchangeStoreCreditNotice
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
 
 /** Lo que dice [PantallaDelReembolso]. [sesion]: de quién es (`SecureStorage.generacion`); quien entra después no lo ve. */
 sealed interface EstadoDelReembolso {
@@ -79,9 +82,15 @@ object ReembolsoEnPantalla {
         }.await()
     }
 
+    /** El envío de cada llave que todavía no contesta. */
+    private val vivos = ConcurrentHashMap<String, Deferred<DesenlaceDeReembolso>>()
+
     /**
      * Todo reembolso sale por aquí, de una venta o de una de tarjetas de regalo: se guarda en el aparato ANTES de tocar la red ([reenvio] = ya
      * estaba, es «Confirmar estado») y, si se hizo, lo guardado se queda hasta que alguien lo lea.
+     *
+     * 🔴 Nunca hay dos envíos vivos de la misma llave en el aparato: si entró otra persona con el primero en camino, su «Confirmar estado» espera
+     * ESE y recibe su respuesta. Con dos, el «no» de uno borraba lo que el otro acababa de lograr, en cualquier orden (Codex r8 #5, r10 #1 a #3).
      */
     suspend fun reembolsar(repo: RefundRepository, store: RefundPendingStore, pending: PendingRefund, sesion: Long, reenvio: Boolean): DesenlaceDeReembolso =
         mientras(
@@ -92,7 +101,11 @@ object ReembolsoEnPantalla {
                 comoQuedo(desenlace, pending, sesion, reenvio).copy(sobra = sobra.takeIf { desenlace is DesenlaceDeReembolso.Hecho })
             },
         ) {
-            EnvioDeReembolso(repo, store).enviar(pending, sesion, reenvio).also {
+            vivos.computeIfAbsent(pending.idempotencyKey) { llave ->
+                duenno.async(start = CoroutineStart.LAZY) {
+                    try { EnvioDeReembolso(repo, store).enviar(pending, sesion, reenvio) } finally { vivos.remove(llave) }
+                }
+            }.await().also {
                 // Lo escrito se olvida con el envío: la hoja que se abra después no debe traer lo que ya se reembolsó.
                 if (it is DesenlaceDeReembolso.Hecho || it is DesenlaceDeReembolso.Pendiente) BorradorDelReembolso.olvidarDe(pending.paymentId)
             }
@@ -128,6 +141,7 @@ fun comoQuedo(desenlace: DesenlaceDeReembolso, pending: PendingRefund, sesion: L
         )
         is DesenlaceDeReembolso.Pendiente -> falta(TextosCambio.REEMBOLSO_QUEDO_SIN_CONFIRMAR, desenlace.mensaje)
         is DesenlaceDeReembolso.Rechazado -> falta(TextosCambio.REEMBOLSO_NO_SE_HIZO, desenlace.mensaje)
+        DesenlaceDeReembolso.YaSeSupo -> falta(TextosCambio.REEMBOLSO_YA_SE_SUPO, TextosCambio.REEMBOLSO_YA_SE_SUPO_DETALLE)
         DesenlaceDeReembolso.OtroPendiente -> falta(TextosCambio.REEMBOLSO_NO_SE_HIZO, TextosCambio.REEMBOLSO_SIN_CONFIRMAR)
         DesenlaceDeReembolso.GuardadoFallido -> falta(TextosCambio.REEMBOLSO_NO_SE_HIZO, TextosCambio.REEMBOLSO_GUARDADO_FALLIDO)
     }

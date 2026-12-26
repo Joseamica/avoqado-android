@@ -425,6 +425,7 @@ class TransactionsViewModel @Inject constructor(
                 if (current(scope)) _avisoDeReembolso.value = desenlace.mensaje
             }
             DesenlaceDeReembolso.OtroPendiente -> recuperarReembolsoPendiente(scope, reenviar = false)
+            DesenlaceDeReembolso.YaSeSupo -> { _reembolsoPendiente.value = null; releerVenta() }
             DesenlaceDeReembolso.GuardadoFallido -> if (!_issueRefundSheetVisible.value) _avisoDeReembolso.value = TextosCambio.REEMBOLSO_GUARDADO_FALLIDO
         }
     }

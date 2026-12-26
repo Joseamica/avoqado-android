@@ -59,8 +59,9 @@ class CuentaDeTarjetasViewModelTest {
     private var guardado: PendingRefund? = null
     private val guardados = mockk<RefundPendingStore> {
         coEvery { deLaSucursal(any()) } answers { listOfNotNull(guardado) }
-        coEvery { guardar(any()) } answers { RefundPendingStore.Intento(nuevo=guardado == null).also { guardado=firstArg() } }
-        coEvery { borrar(any(),any()) } answers { guardado=null }
+        coEvery { pendiente(any(),any(),any()) } answers { guardado }
+        coEvery { guardar(any()) } answers { (guardado == null).also { guardado=firstArg() } }
+        coEvery { borrar(any()) } answers { guardado=null }
     }
     private val reembolsos = mockk<RefundRepository>()
     private val vm = CuentaDeTarjetasViewModel(repo,orders,txs,storage,roles,red,reembolsos,mockk(relaxed=true),
@@ -112,6 +113,18 @@ class CuentaDeTarjetasViewModelTest {
         listo();assertNull(guardado)
         coVerifyOrder { reembolsos.enviarCuerpo("p1","{}",1L);reembolsos.enviarCuerpo("p1","{}",2L) }
         assertNull(vm.confirmarReembolso())
+    }
+
+    /** Codex r10 #3: con esta pantalla abierta alguien supo que no se hizo; confirmarlo desde aquí lo habría hecho por primera vez. */
+    @Test fun `confirmar uno que ya se supo no manda nada y la cuenta sigue con lo que falta`() = runBlocking {
+        cancellation=enCurso
+        guardado=PendingRefund(venue,"p1","{}","llave-1",importeCents=50001,orderId=order)
+        vm.abrir(order).join();assertNotNull(vm.sinConfirmar.value)
+        guardado=null
+        vm.confirmarReembolso()!!.join()
+        assertEquals("Ya no hay nada por confirmar",(ReembolsoEnPantalla.estado.value as EstadoDelReembolso.Termino).titulo)
+        assertNull(vm.sinConfirmar.value);assertEquals(listOf("p1","p3"),vm.pagosPorDevolver.value.map{it.id})
+        coVerify(exactly=0) { reembolsos.enviarCuerpo(any(),any(),any()) }
     }
     @Test fun permisoYAllowedGobiernanCancelarYElMessageEsLiteral() = runBlocking {
         vm.abrir(order).join(); assertTrue(vm.puedeCancelar)
