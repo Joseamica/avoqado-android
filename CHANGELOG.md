@@ -3,6 +3,10 @@
 ## [Unreleased]
 
 ### Fixed
+- **Caja: si el servidor no acepta el cierre, el corte lo dice (ANDROID y WINDOWS, hz:ae1ef5f1:D6).** Con internet, el corte y su papel decían «Sin
+  conexión… al volver la conexión se calcula sola», y ya no se iba a calcular. Ahora dicen que el servidor no lo aceptó, que la caja sigue abierta y
+  que hay que tocar «Ya lo vi» en Caja para volver a cerrarla. También cuando el «no» llega con el corte ya en pantalla. Si después la cerró otro
+  aparato, sale el corte del servidor. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Tras quitar el candado con el PIN, el teclado responde sin dar un clic (WINDOWS, hz:f240839f:D2).** F3, F12, Tab y lo que se tecleaba no hacían
   nada hasta tocar la caja con el mouse. Ahora se sigue donde estaba, también a media búsqueda. Lo mismo al volver de otro programa con la pantalla
   bloqueada: el PIN ya se teclea sin dar clic. Y si al quitarse el candado la persona ya está en otro
