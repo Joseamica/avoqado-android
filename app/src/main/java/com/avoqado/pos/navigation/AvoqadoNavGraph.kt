@@ -619,6 +619,7 @@ private fun MainScaffold(
             libre = enRaizDePestana && !enNotificaciones && ventanasAbiertas == 0 && !tapada && !guardandoAlta && !tecladoAbierto &&
                 !(ventaAMedias && pestanaDeLaRuta == MainTab.CHECKOUT),
             cobrando = isPaying || isExchanging || cobrandoEnCobrar,
+            quieta = { candadoEnLaCaja.quietaPor(3_000) },
             onVer = { aviso ->
                 alcanceDeAvisos.launch { entryPoint.avisosDelPersonal().markAsRead(aviso.id) }
                 val destino = com.avoqado.pos.notifications.presentation.decidirDestino(aviso, almacenDeTarjetas.venueId, almacenDeTarjetas.venuesList)

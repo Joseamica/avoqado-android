@@ -23,6 +23,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.notifications.data.model.AppNotification
 import com.avoqado.pos.onlineorders.presentation.sinToqueRepetido
+import kotlinx.coroutines.delay
 
 /**
  * ¿Se ve la franja? PURA. Aparece sólo con la caja [libre] (nada a medias), porque al salir recorre la pantalla hacia abajo y el toque
@@ -37,11 +38,18 @@ internal fun FranjaDeReservaDeMesa(
     aviso: AppNotification?,
     libre: Boolean,
     cobrando: Boolean,
+    /** Nadie está tocando la caja. */
+    quieta: () -> Boolean,
     onVer: (AppNotification) -> Unit,
     onEntendido: () -> Unit,
 ) {
     var seVe by remember { mutableStateOf(false) }
-    LaunchedEffect(aviso != null, libre, cobrando) { seVe = seVeLaFranja(seVe, aviso != null, libre, cobrando) }
+    LaunchedEffect(aviso != null, libre, cobrando) {
+        val sale = seVeLaFranja(seVe, aviso != null, libre, cobrando)
+        // Teclea un importe o va a tocar una mesa: espera a que suelte la pantalla.
+        if (sale && !seVe) while (!quieta()) delay(250)
+        seVe = sale
+    }
     // El último, para que al irse no se vacíe a media animación.
     var ultimo by remember { mutableStateOf(aviso) }
     if (aviso != null) ultimo = aviso

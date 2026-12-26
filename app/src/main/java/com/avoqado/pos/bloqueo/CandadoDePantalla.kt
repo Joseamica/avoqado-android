@@ -116,7 +116,15 @@ class CandadoDePantalla internal constructor(
     @Volatile private var sidVisto: String? = null
 
     /** Alguien tocó la ventana del POS o tecleó: el reloj vuelve a empezar. */
-    fun actividad() = reposo.actividad()
+    fun actividad() {
+        ultimoToque = reloj()
+        reposo.actividad()
+    }
+
+    @Volatile private var ultimoToque = reloj()
+
+    /** Nadie ha tocado la caja en [ms]: lo que recorre la pantalla puede salir sin caer debajo de un dedo (hz:9a208117:D1). */
+    fun quietaPor(ms: Long): Boolean = reloj() - ultimoToque >= ms
 
     private var vigilando: Job? = null
 
