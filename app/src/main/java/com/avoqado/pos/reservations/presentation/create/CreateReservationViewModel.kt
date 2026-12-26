@@ -163,7 +163,7 @@ class CreateReservationViewModel @Inject constructor(
     private var editingId: String? = null
     /** Al editar, la reserva como se leyó al abrir: viaja lo que la persona cambió desde ahí. */
     private var leida: CreateReservationDraft? = null
-    private var cargaAlEditar: Job? = null
+    private var cargaAlEditar: kotlinx.coroutines.Job? = null
     /** Lo que se aparta sin servicio. `null`: todavía no se leen los Ajustes, y no se adivina. */
     private var duracionSinServicio: Int? = null
     private var promoteWaitlistId: String? = null
