@@ -387,6 +387,7 @@ class ReservationRepository @Inject constructor(
             val allowOverCapacity: Boolean? = null,
             val expectedStartsAt: String? = null,
             val expectedEndsAt: String? = null,
+            val duration: Int? = null,
         ) : ActionPayload {
             fun toRequest() = RescheduleRequest(
                 startsAt,
@@ -396,6 +397,7 @@ class ReservationRepository @Inject constructor(
                 allowOverCapacity,
                 expectedStartsAt,
                 expectedEndsAt,
+                duration,
             )
         }
     }

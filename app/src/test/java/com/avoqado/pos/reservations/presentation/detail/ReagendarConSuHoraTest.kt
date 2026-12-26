@@ -20,7 +20,6 @@ import com.avoqado.pos.reservations.data.model.ReservationChannel
 import com.avoqado.pos.reservations.data.model.ReservationStatus
 import com.avoqado.pos.reservations.domain.ReservationAction
 import com.avoqado.pos.reservations.domain.ReservationsCapability
-import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
@@ -60,7 +59,6 @@ class ReagendarConSuHoraTest {
         every { state } returns estado
         every { overCapacityConfirmation } returns MutableStateFlow(null)
         every { cosa } returns "reserva"
-        every { catalogo } returns MutableStateFlow(emptyList())
     }
 
     private fun llega(reserva: Reservation) = estado.update { it.copy(isLoading = false, reservation = reserva) }
@@ -100,50 +98,21 @@ class ReagendarConSuHoraTest {
         assertManda("2027-11-07T09:30:00Z", "2027-11-07T11:30:00Z")
     }
 
-    /** Codex r2 #2: el tipo del servicio llega con el catálogo, que puede tardar más que la hoja. */
+    /** hz:4088e050:D3: donde se agenda por profesionista el SERVIDOR ignoraba el fin. Con la duración que eligió la persona, la respeta. */
     @Test
-    fun `si el catalogo llega con la hoja abierta, se vuelve a ver si el fin se puede cambiar`() {
-        val catalogo = MutableStateFlow(emptyList<com.avoqado.pos.pos.data.model.Product>())
-        every { vm.catalogo } returns catalogo
-        coEvery { vm.duracionFija(any()) } answers { catalogo.value.isEmpty() }
-        abrir()
-        rule.onNodeWithText("Fin: ", substring = true).assertIsNotEnabled()
-        catalogo.value = listOf(com.avoqado.pos.pos.data.model.Product(id = "cena", name = "Cena", type = "SERVICE"))
-        rule.waitForIdle()
-        rule.onNodeWithText("Fin: ", substring = true).assertIsEnabled()
-
-        // Codex r3 #2: ya prendido no se vuelve a apagar, o el fin que se cambió se quedaría puesto como si fuera el de la cita.
-        catalogo.value = emptyList()
-        rule.waitForIdle()
-        rule.onNodeWithText("Fin: ", substring = true).assertIsEnabled()
-    }
-
-    /** hz:b0318b41:D8: el SERVIDOR conserva la duración; «Fin» se aceptaba y no pasaba nada. */
-    @Test
-    fun `por profesionista el fin no se elige, se dice cuanto dura, y se mueve con el inicio`() {
-        coEvery { vm.duracionFija(any()) } returns true
+    fun `alargar una cita manda cuanto va a durar`() {
         every { vm.cosa } returns "cita"
         abrir()
-        rule.onNodeWithText("Fin: ", substring = true).assertIsNotEnabled()
-        rule.onNodeWithText("Al reagendar, la cita dura lo mismo: 1 h 30 min.").assertExists()
-
-        eligeHora("Inicio", 7)
-        assertDice(26, "19:00", "20:30")
-        rule.onNodeWithText("Continuar").performClick()
-        rule.onNodeWithText("20:00 a 21:30", substring = true).assertExists()
-        rule.onNodeWithText("19:00 a 20:30", substring = true).assertExists()
+        rule.onNodeWithText("Reagendar cita").assertExists()
+        eligeHora("Fin", 10) // 20:00 a 22:30
+        assertManda("2026-12-27T02:00:00Z", "2026-12-27T04:30:00Z", minutos = 150, boton = "Reprogramar cita")
     }
 
     @Test
-    fun `mientras no se sabe si la duracion es fija, el fin espera apagado`() {
-        val respuesta = kotlinx.coroutines.CompletableDeferred<Boolean>()
-        coEvery { vm.duracionFija(any()) } coAnswers { respuesta.await() }
+    fun `mover una cita manda lo que ya duraba`() {
         abrir()
-        rule.onNodeWithText("Fin: ", substring = true).assertIsNotEnabled()
-        rule.onNodeWithText("dura lo mismo", substring = true).assertDoesNotExist()
-        respuesta.complete(false)
-        rule.waitForIdle()
-        rule.onNodeWithText("Fin: ", substring = true).assertIsEnabled()
+        eligeHora("Inicio", 7)
+        assertManda("2026-12-27T01:00:00Z", "2026-12-27T02:30:00Z", minutos = 90)
     }
 
     @Test
@@ -177,12 +146,13 @@ class ReagendarConSuHoraTest {
         rule.onNodeWithText("Aceptar").performClick()
     }
 
-    private fun assertManda(startsAt: String, endsAt: String) {
+    private fun assertManda(startsAt: String, endsAt: String, minutos: Int? = null, boton: String = "Reprogramar reserva") {
         rule.onNodeWithText("Continuar").performClick()
-        rule.onNode(hasText("Reprogramar reserva") and hasClickAction()).performClick()
+        rule.onNode(hasText(boton) and hasClickAction()).performClick()
         val mandado = slot<Reschedule>()
         verify(exactly = 1) { vm.runAction(ReservationAction.RESCHEDULE, capture(mandado)) }
         assertEquals(startsAt to endsAt, mandado.captured.startsAt to mandado.captured.endsAt)
+        minutos?.let { assertEquals(it, mandado.captured.duration) }
     }
 
     @Test
@@ -262,6 +232,7 @@ class ReagendarConSuHoraTest {
 
         eligeHora("Fin", 9)
         rule.onNodeWithText("Continuar").performClick()
+        rule.onAllNodesWithText("Ya la habían movido", substring = true).assertCountEquals(1) // en la hoja; en la confirmación ya no
         rule.onNode(hasText("Reprogramar reserva") and hasClickAction()).performClick()
         val segundo = mandados().last()
         assertEquals(hoy.startsAt to hoy.endsAt, segundo.expectedStartsAt to segundo.expectedEndsAt)

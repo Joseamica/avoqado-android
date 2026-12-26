@@ -27,7 +27,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -71,12 +70,6 @@ fun RescheduleSheet(
     }
     val horario = elegido ?: reservation?.horario(venueTimezone)
     val isValid = horario != null && horario.minutos in 1..horario.tope
-    // `null` mientras se sabe: el «Fin» espera apagado, para no ofrecer un cambio que el SERVIDOR ignoraría.
-    val catalogo by viewModel.catalogo.collectAsState()
-    // Al llegar el catálogo se vuelve a ver, sólo para prenderlo: apagarlo dejaría puesto un fin ya cambiado.
-    val duracionFija by produceState<Boolean?>(null, reservation?.id, catalogo) {
-        if (value != false) value = reservation?.let { viewModel.duracionFija(it) }
-    }
     // Abre con el horario que ya tiene: sin moverlo no hay nada que avisarle al cliente.
     val cambio = horario != reservation?.horario(venueTimezone)
 
@@ -153,7 +146,8 @@ fun RescheduleSheet(
                 // Si el envío falla (sin red o «no sabemos si se guardó»: D6), el aviso se pinta DENTRO de
                 // la confirmación de pantalla completa: si no, quedaba tapado y se volvía a tocar (Codex r2 #1). No se cierra:
                 // se conservan el canal y el mensaje que se escribieron (Codex r3 #3).
-                aviso = state.error,
+                // El de «ya la habían movido» se queda en la hoja: aquí ya se eligió otra vez (hz:4088e050:D6).
+                aviso = state.error.takeUnless { state.yaLaMovieron },
                 avisoSinRed = state.errorSinRed,
                 sePuede = ReservationStateMachine.canExecute(reservation.status, ReservationAction.RESCHEDULE),
                 onConfirm = { channel, message ->
@@ -164,6 +158,7 @@ fun RescheduleSheet(
                             endsAt = newEnds.withZoneSameInstant(java.time.ZoneOffset.UTC).format(DateTimeFormatter.ISO_INSTANT),
                             notificationChannel = channel,
                             customMessage = message,
+                            duration = Duration.between(newStarts, newEnds).toMinutes().toInt(),
                             expectedStartsAt = partio?.startsAt,
                             expectedEndsAt = partio?.endsAt,
                         ),
@@ -203,7 +198,7 @@ fun RescheduleSheet(
                 .fillMaxWidth()
                 .padding(20.dp),
         ) {
-            Text("Reagendar reserva", style = MaterialTheme.typography.headlineSmall)
+            Text("Reagendar ${viewModel.cosa}", style = MaterialTheme.typography.headlineSmall)
             // Failed reschedule was invisible (state.error set, never rendered).
             // Sin red no es una falla: se dice neutro, nunca en rojo (na15bdb8).
             state.error?.let { err ->
@@ -236,20 +231,12 @@ fun RescheduleSheet(
                 }
                 OutlinedButton(
                     onClick = { pickingTime = TimeSlot.END },
-                    enabled = horario != null && duracionFija == false,
+                    enabled = horario != null,
                     modifier = Modifier.weight(1f),
                 ) {
                     val otroDia = horario != null && horario.fin.toLocalDate() > horario.inicio.toLocalDate()
                     Text("Fin: ${horario?.fin?.format(DateTimeFormatter.ofPattern("HH:mm")) ?: "—"}${if (otroDia) " (día siguiente)" else ""}")
                 }
-            }
-            if (horario != null && duracionFija == true) {
-                Spacer(Modifier.padding(4.dp))
-                Text(
-                    "Al reagendar, la ${viewModel.cosa} dura lo mismo: ${enHoras(horario.minutos)}.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
             if (horario != null && !isValid) {
                 Spacer(Modifier.padding(4.dp))
