@@ -409,4 +409,22 @@ class RefundSubmitRulesTest {
         assertEquals(20.0,importeParaDevolver(20.0,500.01,false),0.0)
         assertEquals(0.0,importeParaDevolver(20.0,0.0,true),0.0)
     }
+
+    // hz:0e9fdf20:D16: un producto de $800 pagado $300 + $500 apagaba el botón sin decir qué hacer.
+    @Test
+    fun `producto que no cabe en este cobro - un texto para todos los cobros, con el total a devolver`() {
+        assertEquals(
+            "Lo elegido suma $600.00 y de este cobro quedan $500.00. Quita productos o, si la cuenta se pagó con varios cobros, hazlo desde el que alcance. " +
+                "Si ninguno alcanza, reembolsa $600.00 en total y sin propina: primero los que digan «Abrir en la terminal», con ese botón; lo que falte, por importe en los demás.",
+            avisoDeProductosSobreElTope(productos = 600.0, queda = 500.0),
+        )
+    }
+
+    @Test
+    fun `cobro sin venta por devolver - no manda a quitar productos`() {
+        assertEquals(
+            "De este cobro ya no queda venta por reembolsar. Si la cuenta se pagó con varios cobros, hazlo desde otro.",
+            avisoDeProductosSobreElTope(productos = 100.0, queda = 0.0),
+        )
+    }
 }
