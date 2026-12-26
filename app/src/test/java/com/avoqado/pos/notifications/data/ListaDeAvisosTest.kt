@@ -163,6 +163,24 @@ class ListaDeAvisosTest {
     }
 
     @Test
+    fun `dos toques en Marcar todo viajan de uno en uno`() = runBlocking {
+        val viajando = java.util.concurrent.atomic.AtomicInteger()
+        var juntos = 0
+        val repo = NotificationsRepository(almacen, cliente {
+            if (it.method == "PATCH") {
+                juntos = maxOf(juntos, viajando.incrementAndGet())
+                Thread.sleep(150)
+                viajando.decrementAndGet()
+            }
+            dosSinLeer
+        })
+        repo.fetchNotifications()
+        listOf(async(Dispatchers.IO) { repo.markAllAsRead() }, async(Dispatchers.IO) { repo.markAllAsRead() }).forEach { it.await() }
+        assertEquals(1, juntos)
+        assertEquals(emptyList<String>(), repo.sinLeer())
+    }
+
+    @Test
     fun `si el servidor no recibio la lectura, la siguiente consulta dice la verdad`() = runBlocking {
         val repo = NotificationsRepository(almacen, cliente { if (it.method == "PATCH") throw IOException("sin red") else dosSinLeer })
         repo.fetchNotifications()

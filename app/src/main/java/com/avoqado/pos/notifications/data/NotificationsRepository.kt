@@ -12,6 +12,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
@@ -45,6 +47,7 @@ class NotificationsRepository @Inject constructor(
 
     /** Las consultas hasta este turno salieron antes de que terminara «Marcar todo»: pueden traer sin leer lo que ya no lo está. */
     private val caducas = AtomicInteger()
+    private val unMarcarTodo = Mutex()
 
     /** Lo que se leyó aquí: una consulta que salió antes lo trae todavía sin leer. Si el SERVIDOR no lo recibió, se olvida. */
     private val leidosAqui: MutableSet<String> = ConcurrentHashMap.newKeySet()
@@ -69,12 +72,11 @@ class NotificationsRepository @Inject constructor(
             }
             if (responseCode in 200..299 && body.isNotEmpty()) {
                 val result = json.decodeFromString<NotificationsResponse>(body)
-                if (turno <= caducas.get()) return
                 // Una respuesta que salió con la sesión anterior tampoco se publica (hz:4e87da3e:D8).
                 val publicada = secureStorage.siSigueLaGeneracion(sello) {
                     _avisos.update { a ->
-                        // Contestó tarde: ya se publicó una consulta que salió después.
-                        if (a != null && a.sello == sello && a.turno > turno) a
+                        // Contestó tarde: «Marcar todo» la dejó vieja, o ya se publicó una que salió después.
+                        if (turno <= caducas.get() || (a != null && a.sello == sello && a.turno > turno)) a
                         else AvisosDeLaSesion(sello, result.data.notifications.map { if (it.id in leidosAqui) leido(it) else it }, hora, turno)
                     }
                 }
@@ -91,11 +93,14 @@ class NotificationsRepository @Inject constructor(
 
     /** Marca también los que todavía no llegaban a esta lista, así que se vuelve a pedir. */
     suspend fun markAllAsRead() {
-        caducas.set(Int.MAX_VALUE) // mientras viaja no se publica ninguna lista
-        try {
-            marcar("mark-all-read") { true }
-        } finally {
-            caducas.set(turnos.get())
+        // De uno en uno: con dos toques, el primero en terminar no abre la puerta mientras viaja el segundo.
+        unMarcarTodo.withLock {
+            caducas.set(Int.MAX_VALUE) // mientras viaja no se publica ninguna lista
+            try {
+                marcar("mark-all-read") { true }
+            } finally {
+                caducas.set(turnos.get())
+            }
         }
         fetchNotifications()
     }
