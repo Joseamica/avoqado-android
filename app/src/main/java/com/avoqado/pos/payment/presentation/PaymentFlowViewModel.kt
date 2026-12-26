@@ -8208,6 +8208,21 @@ class PaymentFlowViewModel @Inject constructor(
         else "No se pudo registrar el pago: ${error.message ?: "error desconocido"}"
     }
 
+    /**
+     * 🔴 DINERO. hz:0dc01bdd:D1 (Codex r5 #1): por qué ya no se cobra una cuenta del SERVIDOR con el saldo que se guardó sin internet; null = se
+     * cobra. Con el cobro abierto pudo volver rechazado un cambio suyo, casi siempre porque otra caja ya la cobró: abrirla ahora la pondría en
+     * gris. La que se abrió sin internet recibe su dinero como siempre, y un efectivo que ya está en la cola se termina de registrar.
+     */
+    private suspend fun rechazoConElCobroAbierto(venueId: String, mesa: MesaCapturada?, llave: String): String? {
+        val cuenta = mesa?.mesa?.takeIf { !it.isProvisional } ?: return null
+        return try {
+            syncOutbox.trabajoSinResolverDeLaOrden(venueId, cuenta.idsDeLaOrden)
+                .takeIf { it.rechazados > 0 && !syncOutbox.tieneElIntento(llave) }
+                ?.let { com.avoqado.pos.tables.presentation.motivoDeRechazo(it.cobroRechazado) }
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: Exception) { Log.w("💳", "No se pudo revisar la cola antes del efectivo: ${e.message}"); null }
+    }
+
     private suspend fun recordCashPaymentForOrder(
         /**
          * 🔴 Ronda 1 (I2): la venta (generación) de este cobro. Si cuando contesta el servidor ya hay OTRA venta en pantalla, el
@@ -8268,6 +8283,12 @@ class PaymentFlowViewModel @Inject constructor(
         // cuarentena — jamás se pierde una venta en silencio.
         if (provisionalCapturada) {
             val vId = venueCapturado
+            // Con otra venta ya en pantalla no hay a quién decírselo: el efectivo que ya se recibió se guarda, como hoy.
+            rechazoConElCobroAbierto(vId, mesaCapturada, llaveCapturada)?.takeIf { generacion == paymentGeneration }?.let { motivo ->
+                isProcessingPayment = false
+                _state.value = LeyendoLaCuenta(Paso.CERRADA, aviso = motivo)
+                return
+            }
             if (vId.isNotBlank()) {
                 val idEnCola = syncOutbox.enqueue(
                     vId,
