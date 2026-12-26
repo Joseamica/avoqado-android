@@ -8,8 +8,8 @@
 - **Al quitar a dos personas seguidas de una clase, la segunda también dice «¡Asistente eliminado!» (ANDROID y WINDOWS, hz:0e9fdf20:D4).** Antes sólo
   salía con la primera. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **«Ajustes del calendario» ya enseña las citas canceladas, terminadas y «No se presentó» al prenderlas (ANDROID y WINDOWS, hz:0e9fdf20:D4).** Esos
-  interruptores no cambiaban nada: el SERVIDOR sólo mandaba las pendientes, las confirmadas y las que ya llegaron. Si no se pueden leer
-  y no hay ninguna cita que enseñar, lo dice en vez de dejar el día vacío. De fábrica el calendario se ve igual. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+  interruptores no cambiaban nada: el SERVIDOR sólo mandaba las pendientes, las confirmadas y las que ya llegaron. De fábrica
+  el calendario se ve igual. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Esc cierra «Buscar» en Mesas, y F3 funciona con el carrito abierto en la ventana angosta (WINDOWS, hz:f240839f:D8).** En Mesas, Esc no hacía nada:
   ahora cierra «Buscar» como la flecha «←» y se queda en la mesa; con el cobro o una hoja encima, no toca «Buscar». Con la ventana angosta, F3 abría
   «Buscar» detrás del carrito y parecía que no servía: ahora cierra el carrito, como F12. iOS: no aplica (son teclas de la PC).
@@ -488,7 +488,8 @@
   toque: «Todavía no le cobramos» marca su llegada y abre su cuenta con el anticipo descontado; «Le cobramos sólo lo que faltaba» marca su llegada y
   no mueve dinero; «Le cobramos todo» le regresa el anticipo a su tarjeta, y «No vino» marca «No se presentó». Las dos últimas preguntan antes, y
   también lo que ya no tiene regreso y marcar la llegada a más de una hora de su cita («Su cita es a las 16:00»). Quien no puede devolver lee «Si ya
-  le cobraron todo, pide a un gerente que conteste.».
+  le cobraron todo, pide a un gerente que conteste.». Si su cuenta se abrió sin descontar el anticipo, la ficha no ofrece «Cobrar» esa cuenta completa
+  mientras todavía se pueda «Deshacer llegada» (hz:0e9fdf20:D4).
   Mientras una va en camino se apagan las demás y los botones de la cita; si el SERVIDOR no contesta, dice que no sabemos si se guardó y no la manda
   otra vez. Sólo con internet. Devolver pide el permiso de cancelar reservaciones, y quien no puede editarlas lee «Pide a un gerente que conteste».
   Necesita el SERVIDOR nuevo; con uno viejo se ve como antes. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
