@@ -622,6 +622,11 @@ class ReservationApiTest {
         api.cancel("r1", CancelReservationRequest(deposit = "KEEP", expectedStartsAt = hora), "k")
         api.noShow("r1", "k", deposit = "KEEP", expectedStartsAt = hora)
         repeat(2) { assertEquals("""{"deposit":"KEEP","expectedStartsAt":"$hora"}""", server.takeRequest().body.readUtf8()) }
+
+        // Quien no puede decidir su dinero manda sólo la hora que vio.
+        server.enqueue(MockResponse().setBody(una))
+        api.noShow("r1", "k", expectedStartsAt = hora)
+        assertEquals("""{"expectedStartsAt":"$hora"}""", server.takeRequest().body.readUtf8())
     }
 
     /** La cancelación quedó: que no se pueda leer cómo no la vuelve «no sabemos si se guardó». */

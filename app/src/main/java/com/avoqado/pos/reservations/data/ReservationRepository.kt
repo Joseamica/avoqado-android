@@ -125,9 +125,10 @@ class ReservationRepository @Inject constructor(
         val contestaElAnticipo = payload == ActionPayload.ContestaElAnticipo || (payload as? ActionPayload.NoSePresento)?.contestaElAnticipo == true
         val plazo = if (deshace) PLAZO_CON_GERENTE_MS else PLAZO_DE_ESCRITURA_MS
         // hz:0e9fdf20:D4: lo que contesta por su dinero lleva otra llave en cada toque. Con la de antes el SERVIDOR repite lo que contestó
-        // entonces, y eso pudo cambiar desde ahí; con otra contesta cómo está hoy, y nunca lo devuelve dos veces. Menos «Todavía no le
-        // cobramos»: esa ruta siempre contesta lo de hoy, y con otra llave diría «ya estaba» y su comanda no saldría.
-        val porSuDinero = payload?.deposit != null || (contestaElAnticipo && action != ReservationAction.CHECK_IN) ||
+        // entonces, y eso pudo cambiar desde ahí; con otra contesta cómo está hoy, y nunca lo devuelve dos veces. Igual «No se
+        // presentó» de quien no puede decidirlo: la repetida no dice si cambió de hora. Menos «Todavía no le cobramos»: esa ruta siempre
+        // contesta lo de hoy, y con otra llave diría «ya estaba» y su comanda no saldría.
+        val porSuDinero = payload?.deposit != null || payload is ActionPayload.NoSePresento || (contestaElAnticipo && action != ReservationAction.CHECK_IN) ||
             action == ReservationAction.DEPOSIT_KEEP || action == ReservationAction.DEPOSIT_REFUND || action == ReservationAction.DEPOSIT_SETTLED
         val llave = if (porSuDinero) java.util.UUID.randomUUID().toString() to 0L else llaveDe(toque)
         val r = conLlave(toque.takeUnless { porSuDinero }, action, reservationId, sinSaberSiSeGuardo(action), llave, plazo) { llave ->
@@ -391,8 +392,11 @@ class ReservationRepository @Inject constructor(
         /** hz:0e9fdf20:D1: contesta «¿Qué pasó en la caja?». Aparte de decírselo al SERVIDOR, su llave no es la del botón de la barra. */
         data object ContestaElAnticipo : ActionPayload
 
-        /** Marcar «No se presentó» y decir qué se hace con su dinero. [contestaElAnticipo]: salió de «No vino». */
-        data class NoSePresento(override val deposit: String, val contestaElAnticipo: Boolean, val expectedStartsAt: String? = null) : ActionPayload
+        /**
+         * «No se presentó» con dinero de por medio. [deposit]: qué se hace con él; null si quien la marca no puede decidirlo. [contestaElAnticipo]:
+         * salió de «No vino».
+         */
+        data class NoSePresento(override val deposit: String?, val contestaElAnticipo: Boolean, val expectedStartsAt: String? = null) : ActionPayload
 
         /**
          * «Se le devuelven» en una que ya dice «No se presentó». Va por la ruta de marcarla: si en ese rato le pusieron «Sí llegó», contesta

@@ -91,6 +91,9 @@ class DecidirElDepositoTest {
         assertNull(state.value.pendingAction)
     }
 
+    /** «No se presentó» de quien no puede cancelar: sin decidir su dinero, pero con la hora que vio. */
+    private val sinDecidir = ActionPayload.NoSePresento(null, contestaElAnticipo = false, viva.startsAt)
+
     private val SIN_GUARDAR = "No se guardó qué hacer con su dinero. Revisa la reserva."
 
     // MARK: - A dónde va cada una
@@ -186,7 +189,7 @@ class DecidirElDepositoTest {
     /** Quien no puede cancelar recibe un 200 y su respuesta se ignora: nunca una palomita. */
     @Test fun `P1 un 200 que no guardo el dinero se dice, empezando con lo que si quedo`() {
         val sinTocar = noVino.contestada()
-        coEvery { api.noShow("r1", any(), any(), any()) } returns Result.success(sinTocar)
+        coEvery { api.noShow("r1", any(), any(), any(), any()) } returns Result.success(sinTocar)
         coEvery { api.depositKeep("r1", any()) } returns Result.success(sinTocar)
         coEvery { api.cancel("r1", any(), any()) } returns Result.success(cancelada.contestada())
 
@@ -199,6 +202,8 @@ class DecidirElDepositoTest {
         assertEquals("cancelada sí quedó", ReservationStatus.CANCELLED, vm.state.value.reservation?.status)
 
         // Sin haber contestado nada, que quede sin decidir es lo de hoy.
+        abrir(viva).apply { runAction(ReservationAction.NO_SHOW, sinDecidir) }.salioBien(ReservationAction.NO_SHOW)
+        abrir(viva).apply { contestarAnticipo(NO_VINO, null, viva.startsAt) }.salioBien(ReservationAction.NO_SHOW)
         abrir(viva).apply { runAction(ReservationAction.CANCEL, ActionPayload.Cancel(null)) }.salioBien(ReservationAction.CANCEL)
         abrir(viva).apply { runAction(ReservationAction.NO_SHOW) }.salioBien(ReservationAction.NO_SHOW)
     }
@@ -317,7 +322,8 @@ class DecidirElDepositoTest {
         assertEquals("cancelar", 2, dosToques(viva) { runAction(ReservationAction.CANCEL, ActionPayload.Cancel(null, "KEEP")) })
         assertEquals("ya se los descontamos", 2, dosToques(cancelada) { decidirDeposito(SETTLED) })
         assertEquals("Le cobramos sólo lo que faltaba", 2, dosToques(yaLlego) { contestarAnticipo(SOLO_LO_QUE_FALTABA) })
-        assertEquals("No vino, sin permiso de decidir", 2, dosToques(viva) { contestarAnticipo(NO_VINO) })
+        assertEquals("No vino, sin permiso de decidir", 2, dosToques(viva) { contestarAnticipo(NO_VINO, null, viva.startsAt) })
+        assertEquals("No se presentó, sin permiso de decidir", 2, dosToques(viva) { runAction(ReservationAction.NO_SHOW, sinDecidir) })
 
         // Lo que no habla de su dinero, la misma: el SERVIDOR lo aplica una sola vez.
         assertEquals("cancelar sin nada pagado", 1, dosToques(viva) { runAction(ReservationAction.CANCEL, ActionPayload.Cancel(null)) })
@@ -357,11 +363,14 @@ class DecidirElDepositoTest {
         val no = Result.failure<Reservation>(ReservationApiException(409, cambio, code = "APPOINTMENT_TIME_CHANGED"))
         val lasDoce = "2026-04-29T18:00:00.000Z"
         val mandadas = mutableListOf<String?>()
-        coEvery { api.noShow("r1", any(), any(), "KEEP", captureNullable(mandadas)) } returns no
+        coEvery { api.noShow("r1", any(), any(), any(), captureNullable(mandadas)) } returns no
         coEvery { api.cancel("r1", any(), any()) } answers { mandadas += secondArg<CancelReservationRequest>().expectedStartsAt; no }
         val acciones = listOf<(ReservationDetailViewModel) -> Unit>(
             { it.runAction(ReservationAction.NO_SHOW, ActionPayload.NoSePresento("KEEP", false, viva.startsAt)) },
             { it.contestarAnticipo(NO_VINO, KEEP, viva.startsAt) },
+            // Quien no puede decidir su dinero tampoco marca una cita que ya movieron.
+            { it.runAction(ReservationAction.NO_SHOW, sinDecidir) },
+            { it.contestarAnticipo(NO_VINO, null, viva.startsAt) },
             { it.runAction(ReservationAction.CANCEL, ActionPayload.Cancel(null, "KEEP", viva.startsAt)) },
         )
         acciones.forEachIndexed { i, accion ->

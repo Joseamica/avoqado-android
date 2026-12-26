@@ -298,8 +298,7 @@ fun ReservationDetailScreen(
     }
     state.reservation?.takeIf { marcandoQueNoVino }?.let { r ->
         NoSePresentoDialog(r, "No se presentó", formatter, state.capability.canCancel, isOnline, onDismiss = { marcandoQueNoVino = false }) { deposit ->
-            val payload = deposit?.let { ReservationRepository.ActionPayload.NoSePresento(it.name, contestaElAnticipo = false, r.startsAt) }
-            viewModel.runAction(ReservationAction.NO_SHOW, payload)
+            viewModel.runAction(ReservationAction.NO_SHOW, ReservationRepository.ActionPayload.NoSePresento(deposit?.name, contestaElAnticipo = false, r.startsAt))
         }
     }
     cobrando?.let { (id, saldo) ->

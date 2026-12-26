@@ -253,8 +253,12 @@ class ReservationDetailViewModel @Inject constructor(
     /** hz:0e9fdf20:D1 · «¿Qué pasó en la caja?». Va por el mismo camino, y con el mismo candado, que los botones de la barra. */
     fun contestarAnticipo(cual: RespuestaDelAnticipo, deposit: DestinoDelDeposito? = null, expectedStartsAt: String? = null) {
         if (cual !in _state.value.respuestasDelAnticipo) return
-        val payload = deposit?.let { ReservationRepository.ActionPayload.NoSePresento(it.name, contestaElAnticipo = true, expectedStartsAt) }
-        ejecutar(cual.accion, payload ?: ReservationRepository.ActionPayload.ContestaElAnticipo, cual)
+        val payload = if (cual == RespuestaDelAnticipo.NO_VINO) {
+            ReservationRepository.ActionPayload.NoSePresento(deposit?.name, contestaElAnticipo = true, expectedStartsAt)
+        } else {
+            ReservationRepository.ActionPayload.ContestaElAnticipo
+        }
+        ejecutar(cual.accion, payload, cual)
     }
 
     /** hz:0e9fdf20:D4 · «Guardar respuesta» de «¿Qué hacemos con sus $300.00?», en una cancelada o que no se presentó. */

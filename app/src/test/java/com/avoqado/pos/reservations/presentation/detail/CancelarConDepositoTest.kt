@@ -540,7 +540,14 @@ class CancelarConDepositoTest {
         rule.onNode(enVentana(queHacemos)).assertDoesNotExist()
         rule.onAllNodes(isSelectable()).assertCountEquals(0)
         botonDeLaVentana(NO_SE_PRESENTO).assertIsEnabled().performClick()
-        verify(exactly = 1) { vm.runAction(ReservationAction.NO_SHOW, null) }
+        verify(exactly = 1) { vm.runAction(ReservationAction.NO_SHOW, ActionPayload.NoSePresento(null, contestaElAnticipo = false, cita.startsAt)) }
+    }
+
+    @Test fun `P1 No vino sin permiso de cancelar tambien lleva la hora que se vio`() {
+        ficha(alNoVenir, todo.copy(canCancel = false))
+        boton(NO_VINO.texto).performScrollTo().performClick()
+        botonDeLaVentana(NO_VINO.texto).assertIsEnabled().performClick()
+        verify(exactly = 1) { vm.contestarAnticipo(NO_VINO, null, cita.startsAt) }
     }
 
     /** Otra persona contestó con la ventana abierta: ya no queda nada sin decidir. */
