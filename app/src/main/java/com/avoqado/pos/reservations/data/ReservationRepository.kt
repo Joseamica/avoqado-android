@@ -108,7 +108,7 @@ class ReservationRepository @Inject constructor(
      * ni se guarda nada ([OfflineRequiredException]). Cada toque lleva su llave, creada ANTES de mandar, y se manda UNA vez con su
      * tope ([PLAZO_DE_ESCRITURA_MS], renovar la sesión incluido). Con una respuesta dudosa: [UnknownOutcomeException] con la
      * reserva releída, sin deducir nada de ella; nada se reenvía solo. Si la persona lo vuelve a tocar, va con la MISMA llave (menos lo que
-     * decide dinero, abajo) y el SERVIDOR lo aplica una sola vez. «Ya estaba así» ([AlreadyDoneException]) sólo cuando el SERVIDOR lo dice (`already`).
+     * contesta por su dinero, abajo) y el SERVIDOR lo aplica una sola vez. «Ya estaba así» ([AlreadyDoneException]) sólo cuando el SERVIDOR lo dice (`already`).
      */
     suspend fun runAction(
         reservationId: String,
@@ -124,11 +124,13 @@ class ReservationRepository @Inject constructor(
         if (deshace) llaves.keys.removeIf { it.reservationId == reservationId && it.action == ReservationAction.CHECK_IN }
         val contestaElAnticipo = payload == ActionPayload.ContestaElAnticipo || (payload as? ActionPayload.NoSePresento)?.contestaElAnticipo == true
         val plazo = if (deshace) PLAZO_CON_GERENTE_MS else PLAZO_DE_ESCRITURA_MS
-        // hz:0e9fdf20:D4: lo que decide dinero lleva otra llave en cada toque. Con la de antes el SERVIDOR repite lo que contestó entonces, y ese
-        // dinero pudo cambiar desde ahí; con otra contesta cómo está hoy, y nunca lo devuelve dos veces.
-        val decideDinero = payload?.deposit != null || action == ReservationAction.DEPOSIT_KEEP || action == ReservationAction.DEPOSIT_REFUND
-        val llave = if (decideDinero) java.util.UUID.randomUUID().toString() to 0L else llaveDe(toque)
-        val r = conLlave(toque.takeUnless { decideDinero }, action, reservationId, sinSaberSiSeGuardo(action), llave, plazo) { llave ->
+        // hz:0e9fdf20:D4: lo que contesta por su dinero lleva otra llave en cada toque. Con la de antes el SERVIDOR repite lo que contestó
+        // entonces, y eso pudo cambiar desde ahí; con otra contesta cómo está hoy, y nunca lo devuelve dos veces. Menos «Todavía no le
+        // cobramos»: esa ruta siempre contesta lo de hoy, y con otra llave diría «ya estaba» y su comanda no saldría.
+        val porSuDinero = payload?.deposit != null || (contestaElAnticipo && action != ReservationAction.CHECK_IN) ||
+            action == ReservationAction.DEPOSIT_KEEP || action == ReservationAction.DEPOSIT_REFUND || action == ReservationAction.DEPOSIT_SETTLED
+        val llave = if (porSuDinero) java.util.UUID.randomUUID().toString() to 0L else llaveDe(toque)
+        val r = conLlave(toque.takeUnless { porSuDinero }, action, reservationId, sinSaberSiSeGuardo(action), llave, plazo) { llave ->
             when (action) {
                 ReservationAction.CONFIRM -> api.confirm(reservationId, llave).map { it as Reservation? }
                 ReservationAction.CHECK_IN -> api.checkIn(reservationId, llave, contestaElAnticipo).map { it as Reservation? }

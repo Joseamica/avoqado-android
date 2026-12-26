@@ -289,7 +289,7 @@ class DecidirElDepositoTest {
     private val perdida = Result.failure<Reservation>(SocketTimeoutException("timeout"))
 
     /** Con la llave de antes, el SERVIDOR repetiría lo que contestó entonces, y su dinero pudo cambiar en ese rato. */
-    @Test fun `P1 respuesta perdida - no se afirma nada, y el segundo toque lleva otra llave si decide dinero`() {
+    @Test fun `P1 respuesta perdida - no se afirma nada, y el segundo toque lleva otra llave si contesta por su dinero`() {
         val llaves = mutableListOf<String?>()
         coEvery { api.noShow("r1", captureNullable(llaves), any(), any(), any()) } returns perdida
         coEvery { api.depositKeep("r1", captureNullable(llaves)) } returns perdida
@@ -307,7 +307,7 @@ class DecidirElDepositoTest {
             }
             return llaves.filterNotNull().distinct().size
         }
-        val yaLlego = viva.copy(status = ReservationStatus.CHECKED_IN, depositDecision = DecisionDelDeposito("300", listOf("CHARGED_ALL")))
+        val yaLlego = viva.copy(status = ReservationStatus.CHECKED_IN, depositDecision = DecisionDelDeposito("300", listOf("CHARGED_REMAINDER", "CHARGED_ALL")))
         assertEquals("devolverle a quien no vino", 2, dosToques(noVino) { decidirDeposito(REFUND) })
         assertEquals("quedárselos", 2, dosToques(noVino) { decidirDeposito(KEEP) })
         assertEquals("devolver la cancelada", 2, dosToques(cancelada) { decidirDeposito(REFUND) })
@@ -315,9 +315,11 @@ class DecidirElDepositoTest {
         assertEquals("No se presentó", 2, dosToques(viva) { runAction(ReservationAction.NO_SHOW, ActionPayload.NoSePresento("KEEP", false)) })
         assertEquals("No vino", 2, dosToques(viva) { contestarAnticipo(NO_VINO, KEEP) })
         assertEquals("cancelar", 2, dosToques(viva) { runAction(ReservationAction.CANCEL, ActionPayload.Cancel(null, "KEEP")) })
+        assertEquals("ya se los descontamos", 2, dosToques(cancelada) { decidirDeposito(SETTLED) })
+        assertEquals("Le cobramos sólo lo que faltaba", 2, dosToques(yaLlego) { contestarAnticipo(SOLO_LO_QUE_FALTABA) })
+        assertEquals("No vino, sin permiso de decidir", 2, dosToques(viva) { contestarAnticipo(NO_VINO) })
 
-        // Lo que no mueve dinero, la misma: el SERVIDOR lo aplica una sola vez.
-        assertEquals("ya se los descontamos", 1, dosToques(cancelada) { decidirDeposito(SETTLED) })
+        // Lo que no habla de su dinero, la misma: el SERVIDOR lo aplica una sola vez.
         assertEquals("cancelar sin nada pagado", 1, dosToques(viva) { runAction(ReservationAction.CANCEL, ActionPayload.Cancel(null)) })
         assertEquals("No se presentó sin nada pagado", 1, dosToques(viva) { runAction(ReservationAction.NO_SHOW) })
     }
