@@ -1,15 +1,22 @@
 package com.avoqado.pos.bloqueo
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.awt.ComposeDialog
 import androidx.compose.ui.awt.ComposeWindow
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindow
@@ -61,6 +68,12 @@ fun VentanaDelCandado(contenido: @Composable () -> Unit) {
         ) { Box(Modifier.anilloDeFoco()) { contenido() } }
         return
     }
+    // La caja también se tapa por dentro: con dos monitores, Win+Mayús+→ se lleva sólo el candado, y con escalas distintas no la cubre toda.
+    // Lo que asome no enseña la venta ni recibe el ratón (hz:f240839f:D3).
+    Box(
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).pointerInput(Unit) { detectTapGestures { } },
+        contentAlignment = Alignment.Center,
+    ) { Text("Pantalla bloqueada. Da clic para escribir tu PIN.", color = MaterialTheme.colorScheme.onBackground) }
     // Si la caja ya estaba minimizada al taparse, WINDOWS enseñaría el candado solo: espera a que ella regrese (Codex bloqueo r1 #8).
     // De ahí en adelante WINDOWS lo esconde y lo regresa con la caja; esconderlo aquí le quitaría el teclado al PIN.
     var visible by remember(caja) { mutableStateOf(caja.extendedState and Frame.ICONIFIED == 0) }
@@ -102,12 +115,11 @@ fun VentanaDelCandado(contenido: @Composable () -> Unit) {
                     // Al minimizarla, la caja recibe el foco un instante: el candado, ya escondido, se quedaría con el teclado.
                     if (caja.extendedState and Frame.ICONIFIED != 0) return
                     candado.isAutoRequestFocus = true
+                    seguir()   // si se lo llevaron al otro monitor, un clic en la caja lo regresa
                     candado.toFront()
                 }
             }
             caja.addComponentListener(alMover)
-            // También si se mueve sólo el candado: con dos monitores, Win+Mayús+→ se lo llevaba al otro y destapaba la venta (hz:f240839f:D3).
-            candado.addComponentListener(alMover)
             caja.addWindowStateListener(alRegresar)
             caja.addWindowFocusListener(alEnfocar)
             VentanaDelCandadoAbierta.actual = candado
@@ -115,7 +127,6 @@ fun VentanaDelCandado(contenido: @Composable () -> Unit) {
             onDispose {
                 if (VentanaDelCandadoAbierta.actual === candado) VentanaDelCandadoAbierta.actual = null
                 caja.removeComponentListener(alMover)
-                candado.removeComponentListener(alMover)
                 caja.removeWindowStateListener(alRegresar)
                 caja.removeWindowFocusListener(alEnfocar)
                 // Sólo si el teclado era del candado: si la persona ya está en otro programa, la caja no se le pone encima.
