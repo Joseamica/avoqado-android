@@ -1247,10 +1247,11 @@ class TableOrderCuentaGarantizadaTest {
         assertEquals("cancelar", aviso to false, dice { anularCuenta("Error", it) })
         io.mockk.verify(exactly = 3) { repository.avisarAlPlano(aviso) }
 
-        val no = Result.failure<com.avoqado.pos.tables.data.Aplicado>(retrofit2.HttpException(retrofit2.Response.error<Any>(400,
+        // Una respuesta por toque: su texto sólo se lee una vez.
+        fun no() = Result.failure<com.avoqado.pos.tables.data.Aplicado>(retrofit2.HttpException(retrofit2.Response.error<Any>(400,
             """{"message":"La cuenta ya está pagada"}""".toResponseBody(null))))
-        coEvery { repository.mergeOrders(any(), any(), any(), any(), any()) } returns no
-        coEvery { repository.cancelOrder(any(), any(), any(), any()) } returns no
+        coEvery { repository.mergeOrders(any(), any(), any(), any(), any()) } returns no()
+        coEvery { repository.cancelOrder(any(), any(), any(), any()) } returns no()
         assertEquals("juntar, no", "La cuenta ya está pagada" to true, dice { mergeFrom("o2", onDone = it) })
         assertEquals("cancelar, no", "La cuenta ya está pagada" to true, dice { anularCuenta("Error", it) })
     }
