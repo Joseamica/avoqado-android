@@ -178,14 +178,15 @@ internal const val MESA_SALDO_SIN_CONFIRMAR =
     "No se pudo confirmar el saldo de esta cuenta con el servidor. Revisa que haya internet y vuelve a intentarlo."
 
 internal fun motivoParaNoCobrarLaMesa(provisional: Boolean, cheque: OrderDetail?, orderId: String,
-    chequeAlDia: Boolean, enVuelo: Boolean, vioCambios: Boolean, trabajo: TrabajoSinResolver?): String? = when {
+    chequeAlDia: Boolean, enVuelo: Boolean, vioCambios: Boolean, trabajo: TrabajoSinResolver?, enLinea: Boolean = true): String? = when {
     trabajo == null -> "No se pudo revisar si esta mesa tiene cambios sin sincronizar. Intenta de nuevo."
     // También la provisional espera una mutación en vuelo: el ajuste aún podría no estar persistido en el outbox.
     enVuelo -> "La cuenta se está actualizando. Intenta en un momento."
     trabajo.rechazados > 0 -> motivoDeRechazo(trabajo.cobroRechazado)
     // hz:14c40593:D4 y hz:28d26371:D2: separar, deshacer y un cobro por servicio no la detienen aquí: `saldoDeMesaProvisional` ya dijo cuánto debe, y es más estricto.
     provisional -> if (trabajo.tipos.all { it in setOf("OPEN_TABLE", "ADD_ITEMS", "PAY_CASH", "SPLIT_ORDER", "MERGE_ORDERS", "APPLY_SERVICE_CHARGE") }) null else CAMBIOS_SIN_SINCRONIZAR
-    trabajo.intents > 0 -> CAMBIOS_SIN_SINCRONIZAR
+    // hz:0dc01bdd:D1: sin internet, lo que sólo cambia el tipo ([TrabajoSinResolver.tipos] no lo trae) no mueve lo que se debe ni detiene el efectivo.
+    trabajo.intents > 0 && (enLinea || trabajo.tipos.isNotEmpty()) -> CAMBIOS_SIN_SINCRONIZAR
     // D59: el SERVIDOR ya la marcó pagada (la cobraron en la terminal con esta pantalla abierta): «Pagar $0.00» no se ofrece.
     cheque?.id == orderId && cheque.paymentStatus.equals("PAID", ignoreCase = true) -> MESA_YA_PAGADA
     // Sin lectura fresca del servidor no se sabe si cambió: se dice lo cierto (no se pudo confirmar), no «cambió».
@@ -4907,7 +4908,7 @@ class TableOrderViewModel @Inject constructor(
         }
         // D5 · B2b: con el piloto, la mesa del servidor que no se puede cobrar en línea se cobra con su saldo sin red (o dice por qué no).
         val motivo = motivoParaNoCobrarLaMesa(session.isProvisional, _check.value, session.orderId, cuentaAlDiaAqui || saldoConfirmadoCents != null,
-            hayMutacionEnVuelo, vioCambios, trabajo)
+            hayMutacionEnVuelo, vioCambios, trabajo, enLinea)
         // D59: pagada en el servidor no se cobra ni con el saldo sin red (su texto diría «cobrada aquí, falta subirla»).
         if (motivo != null && (motivo == MESA_YA_PAGADA || saldoConfirmadoCents != null)) { showBlockedReason(motivo); return false }
         var sinRed: SaldoSinRed.Conocido? = null
