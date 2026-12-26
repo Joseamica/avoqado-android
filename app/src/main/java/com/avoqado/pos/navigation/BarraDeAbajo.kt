@@ -92,6 +92,7 @@ internal fun TabletTabBar(
     onUserTap: () -> Unit,
     pendingPaymentCount: Int = 0,
     pendingSalesCount: Int = 0,
+    notificacionesSinLeer: Int = 0,
 ) {
     Column(
         modifier = Modifier
@@ -142,6 +143,7 @@ internal fun TabletTabBar(
                         insignia = when (tab) {
                             MainTab.CHECKOUT -> pendingPaymentCount
                             MainTab.TRANSACTIONS -> pendingSalesCount
+                            MainTab.NOTIFICATIONS -> notificacionesSinLeer
                             else -> 0
                         },
                         anchoDelNombre = anchos[i].takeUnless { angosta },
@@ -280,7 +282,8 @@ private fun IconoDePestana(tab: MainTab, elegida: Boolean, tinta: Color, insigni
             modifier = Modifier.size(ICONO_DE_PESTANA),
         )
     }
-    if (insignia > 0) BadgedBox(badge = { Badge { Text("$insignia") } }) { icono() } else icono()
+    val texto = if (tab == MainTab.NOTIFICATIONS) com.avoqado.pos.notifications.data.textoDeSinLeer(insignia) else "$insignia"
+    if (insignia > 0) BadgedBox(badge = { Badge { Text(texto) } }) { icono() } else icono()
 }
 
 /**

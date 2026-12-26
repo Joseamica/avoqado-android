@@ -68,7 +68,7 @@ class BarraDeAbajoEnLaEscenaTest {
             ) {
                 AvoqadoTheme(darkTheme = oscuro) {
                     Box(Modifier.width(ancho.dp).testTag("barra")) {
-                        TabletTabBar(tabs, elegida, { elegida = it }, { reloj++ }, iniciales, { usuario++ }, pendingPaymentCount = 3)
+                        TabletTabBar(tabs, elegida, { elegida = it }, { reloj++ }, iniciales, { usuario++ }, pendingPaymentCount = 3, notificacionesSinLeer = 12)
                     }
                 }
             }
@@ -150,6 +150,7 @@ class BarraDeAbajoEnLaEscenaTest {
         val derecha = marco("Más").right + 18
         assertEquals(640f, (izquierda + derecha) / 2, 2f)
         onNodeWithText("3", useUnmergedTree = true).assertExists() // la insignia de Cobrar
+        onNodeWithText("9+", useUnmergedTree = true).assertExists() // la de Alertas, con 12 sin leer
         foto("1280-seis-claro")
     }
 }

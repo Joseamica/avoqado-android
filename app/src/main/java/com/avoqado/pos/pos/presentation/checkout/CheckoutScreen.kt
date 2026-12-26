@@ -42,6 +42,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -430,6 +431,10 @@ fun CheckoutScreen(
         )
     }
     var amountCents by remember { mutableIntStateOf(0) }
+    DisposableEffect(amountCents > 0) {
+        com.avoqado.pos.bloqueo.PantallaDelPos.importeTecleado.value = amountCents > 0
+        onDispose { com.avoqado.pos.bloqueo.PantallaDelPos.importeTecleado.value = false }
+    }
     // `rememberSaveable`: con `remember` a secas, cambiar de pestaña desmontaba el flujo de
     // cobro y la pantalla "Cobro sin confirmar" desaparecía sin dejar rastro. La llave del
     // cobro vive en disco (ver SecureStorage.pendingCardChargesJson), pero además la
