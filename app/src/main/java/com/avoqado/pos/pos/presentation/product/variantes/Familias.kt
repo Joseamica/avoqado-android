@@ -1,5 +1,6 @@
 package com.avoqado.pos.pos.presentation.product.variantes
 
+import com.avoqado.pos.customers.domain.sinAcentos
 import com.avoqado.pos.pos.data.model.Product
 
 data class EjeDeFamilia(val nombre: String, val valores: List<String>)
@@ -132,16 +133,18 @@ fun agotada(f: Familia): Boolean = f.variantes.all { it.isOutOfStock }
 /**
  * Q6 — búsqueda local, O(n) con las familias ya calculadas. Texto (nombre) ⇒ la fila de su FAMILIA (una vez); sólo código
  * (sku/barcode/gtin, contiene) ⇒ la fila de la VARIANTE. Vacío ⇒ nada. Sin familias: lo de hoy (nombre o sku) más barcode/gtin.
- * Codex 8: se conserva la normalización de hoy de Android (sin `trim`; vacío = `isBlank`).
+ * Codex 8: sin `trim`; vacío = `isBlank`. Los nombres se comparan sin acentos desde el 25-dic (hz:f240839f:D7): «cafe» encuentra «Café».
+ * Los códigos no: ahí sólo se ignoran las mayúsculas.
  */
 fun buscarEnCatalogo(productos: List<Product>, familias: Map<String, Familia>, texto: String): List<ResultadoDeBusqueda> {
-    if (texto.isBlank()) return emptyList()
-    val q = texto.lowercase()
+    val q = sinAcentos(texto)
+    if (q.isBlank()) return emptyList()
+    val codigo = texto.lowercase()
     val vistas = mutableSetOf<String>()
     return buildList {
         for (p in productos) {
-            val porTexto = p.name.lowercase().contains(q) || p.productGroupName?.lowercase()?.contains(q) == true
-            val porCodigo = listOfNotNull(p.sku, p.barcode, p.gtin).any { it.lowercase().contains(q) }
+            val porTexto = sinAcentos(p.name).contains(q) || p.productGroupName?.let(::sinAcentos)?.contains(q) == true
+            val porCodigo = listOfNotNull(p.sku, p.barcode, p.gtin).any { it.lowercase().contains(codigo) }
             val f = p.productGroupId?.let { familias[it] }
             when {
                 porTexto && f != null -> if (vistas.add(f.groupId)) add(ResultadoDeBusqueda.DeFamilia(f))

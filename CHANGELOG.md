@@ -3,6 +3,9 @@
 ## [Unreleased]
 
 ### Fixed
+- **«Buscar» ya no distingue acentos (ANDROID y WINDOWS, hz:f240839f:D7).** Con «cafe» no salía «Café Americano» y la caja ofrecía «Crear producto»,
+  así que se podía crear repetido. Ahora «cafe», «CAFE» y «café» encuentran lo mismo en Cobrar, en Mesas y en «Cambio»; los códigos se comparan igual
+  que antes. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Con «Buscar» abierto en Cobrar, F3 regresa el cursor sin borrar lo escrito (WINDOWS, hz:f240839f:D5).** Un clic en el carrito (por ejemplo, en
   «Agregar descuento») se llevaba el cursor: al volver ya no se podía escribir y F3 no hacía nada. Con el cobro, un panel o una hoja encima, F3 sigue
   sin hacer nada. iOS: no aplica (es una tecla de la PC).
