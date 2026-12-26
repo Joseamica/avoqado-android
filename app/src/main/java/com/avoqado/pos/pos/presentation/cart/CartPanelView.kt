@@ -86,7 +86,7 @@ import com.avoqado.pos.pos.presentation.product.inicialesDeTile
 import com.avoqado.pos.referrals.presentation.ReferralCaptureSection
 import com.avoqado.pos.referrals.presentation.ReferralCaptureUiState
 import com.avoqado.pos.tables.presentation.FULFILLMENT_OPTIONS
-import com.avoqado.pos.tables.presentation.etiquetaDelTipoDeOrden
+import com.avoqado.pos.tables.presentation.PastillaDeTipo
 
 /** Por qué «Dividir cuenta» sale en gris (fase 2, Codex r3 #4): con un premio combo, «El premio combo se cobra en un solo pago». null = se puede. */
 internal fun motivoSinDividir(s: CartState): String? =
@@ -94,11 +94,27 @@ internal fun motivoSinDividir(s: CartState): String? =
 
 /** hz:0dc01bdd:D3: el tipo de pedido de la venta, a la vista como botón, con su menú. */
 @Composable
-internal fun SelectorDeTipo(orderType: String, onOrderTypeChange: (String) -> Unit) {}
+internal fun SelectorDeTipo(orderType: String, onOrderTypeChange: (String) -> Unit) {
+    var abierto by remember { mutableStateOf(false) }
+    Box {
+        PastillaDeTipo(orderType) { abierto = true }
+        if (abierto) BarreraDeAtajos()   // menú abierto: F12 espera
+        AvoqadoDropdownMenu(expanded = abierto, onDismissRequest = { abierto = false }) {
+            FULFILLMENT_OPTIONS.forEach { (codigo, texto) ->
+                DropdownMenuItem(text = { Text(texto) }, onClick = { abierto = false; onOrderTypeChange(codigo) })
+            }
+        }
+    }
+}
 
 /** hz:0dc01bdd:D3: el tipo ANTES del primer producto («para llevar» es lo primero que dice el cliente). Con productos va en su sección. */
 @Composable
-internal fun TipoSinProductos(cartState: CartState, seOfrece: Boolean, onOrderTypeChange: (String) -> Unit) {}
+internal fun TipoSinProductos(cartState: CartState, seOfrece: Boolean, onOrderTypeChange: (String) -> Unit) {
+    if (!cartState.isEmpty || !seOfrece) return
+    Box(Modifier.fillMaxWidth().padding(horizontal = AvoqadoTheme.spacing.lg, vertical = AvoqadoTheme.spacing.sm)) {
+        SelectorDeTipo(cartState.orderType, onOrderTypeChange)
+    }
+}
 
 @Composable
 fun CartPanelView(
@@ -237,6 +253,7 @@ fun CartPanelView(
 
             // Cart Content
             if (cartState.isEmpty) {
+                TipoSinProductos(cartState, conTipoSinProductos, onOrderTypeChange)
                 // Empty state with cart icon (matching iOS)
                 Column(
                     modifier = Modifier
@@ -283,54 +300,13 @@ fun CartPanelView(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(
-                                    horizontal = sectionInnerPadding,
-                                    vertical = sectionInnerPadding,
-                                ),
+                                // La pastilla ya mide lo que un dedo (48 dp): sin aire de más, el encabezado no le quita lugar a los productos.
+                                .padding(horizontal = sectionInnerPadding, vertical = AvoqadoTheme.spacing.xs),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            // Cumplimiento (Square): el título de la sección ES el
-                            // selector — tap para cambiar En el local/Llevar/Entrega/Recoger.
-                            var showFulfillmentMenu by remember { mutableStateOf(false) }
-                            val fulfillmentLabel = etiquetaDelTipoDeOrden(mesa = null, cartState.orderType)
-                            Box {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.clickable { showFulfillmentMenu = true },
-                                ) {
-                                    Text(
-                                        text = fulfillmentLabel,
-                                        style = if (useDenseTabletLayout) {
-                                            MaterialTheme.typography.bodyMedium
-                                        } else {
-                                            MaterialTheme.typography.titleSmall
-                                        },
-                                        fontWeight = if (useDenseTabletLayout) FontWeight.Medium else FontWeight.SemiBold,
-                                    )
-                                    Icon(
-                                        Icons.Filled.ArrowDropDown,
-                                        contentDescription = "Cambiar forma de entrega",
-                                        modifier = Modifier.size(18.dp),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                if (showFulfillmentMenu) BarreraDeAtajos()   // menú abierto: F12 espera
-                                AvoqadoDropdownMenu(
-                                    expanded = showFulfillmentMenu,
-                                    onDismissRequest = { showFulfillmentMenu = false },
-                                ) {
-                                    FULFILLMENT_OPTIONS.forEach { (code, label) ->
-                                        DropdownMenuItem(
-                                            text = { Text(label) },
-                                            onClick = {
-                                                showFulfillmentMenu = false
-                                                onOrderTypeChange(code)
-                                            },
-                                        )
-                                    }
-                                }
-                            }
+                            // Square: el título de la sección ES el selector del tipo de pedido.
+                            SelectorDeTipo(cartState.orderType, onOrderTypeChange)
                             Box {
                                 Icon(
                                     Icons.Filled.MoreHoriz,

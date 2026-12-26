@@ -3181,6 +3181,7 @@ class CartViewModel @Inject constructor(
         SavedCart(
             id = state.carritoGuardadoId ?: UUID.randomUUID().toString(),
             name = cartName,
+            orderType = state.orderType,
             // 🔴 D5 (Codex r6): se guarda con un vale de ESTA mercancía pedido sin respuesta: la copia nace marcada (D1) y
             // restaurarla pregunta; si no, después de «Recuperar» salía como segundo vale.
             cobroIniciadoEn = savedCartsRepository.savedCarts.value.firstOrNull { it.id == state.carritoGuardadoId }?.cobroIniciadoEn
@@ -4771,6 +4772,8 @@ class CartViewModel @Inject constructor(
             selectedStaffId = _cartState.value.selectedStaffId,
             selectedStaffName = _cartState.value.selectedStaffName,
             llavePagarDespues = savedCart.llavePagarDespues,
+            // hz:0dc01bdd:D3: «Recoger» guardado vuelve «Recoger»; una copia de una versión anterior no lo traía.
+            orderType = savedCart.orderType ?: "DINE_IN",
             autorizacionDelDescuento = savedCart.autorizacionDelDescuento,
             descuentosDeClienteQuitados = savedCart.descuentosDeClienteQuitados,
             // Codex código r1 #2: la misma venta para la máquina en cada restauración (un cobro en duda sigue frenando la tarjeta).

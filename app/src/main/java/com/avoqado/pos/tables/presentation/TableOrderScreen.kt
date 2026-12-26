@@ -599,6 +599,7 @@ fun TableOrderScreen(
 
     SigueElCobro(viewModel, abrirElCobro = { abrirElCobro() }, partesIguales = { firePartesIguales() })
 
+    val tipoDeLaCuenta = viewModel.tipoDeLaCuenta(check)
     Box(modifier = Modifier.fillMaxSize()) {
     if (!showPayment) Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
         // Square: el header (regresar + mesa + comensales) vive en la COLUMNA
@@ -617,6 +618,8 @@ fun TableOrderScreen(
                     checkCount = floorTable?.openOrders?.size ?: 0,
                     onSwitchCheck = { showCheckSwitcher = true },
                     porSincronizar = viewModel.separacionPorSincronizar,
+                    tipo = tipoDeLaCuenta,
+                    onTipo = { if (!blockIfReadOnly()) showFulfillmentDialog = true },
                 )
                 if (readOnlyCheck) {
                     ReadOnlyOwnershipBanner(ownerName = lockOwnerName, puedeCobrar = !readOnlyForPayment)
@@ -776,6 +779,7 @@ fun TableOrderScreen(
                                 onNameNotes = { showNameNotesDialog = true },
                                 onCovers = { showCoversDialog = true },
                                 onTipoDePedido = { showFulfillmentDialog = true },
+                                tipoConocido = tipoDeLaCuenta != null,
                                 onDescuentos = { showDiscountsDialog = true },
                                 onSepararCuenta = { showSplitCheckDialog = true },
                                 onOrdenarCarrito = { showSortCartDialog = true },
@@ -971,6 +975,7 @@ fun TableOrderScreen(
                                 onNameNotes = { showNameNotesDialog = true },
                                 onCovers = { showCoversDialog = true },
                                 onTipoDePedido = { showFulfillmentDialog = true },
+                                tipoConocido = tipoDeLaCuenta != null,
                                 onDescuentos = { showDiscountsDialog = true },
                                 onSepararCuenta = { showSplitCheckDialog = true },
                                 onOrdenarCarrito = { showSortCartDialog = true },
@@ -1613,15 +1618,9 @@ fun TableOrderScreen(
         if (separada) panelTab = PanelTab.CUENTA
     }
 
-    if (showFulfillmentDialog) {
-        FulfillmentDialog(
-            current = viewModel.tipoDeLaCuenta(check) ?: "DINE_IN",
-            onDismiss = { showFulfillmentDialog = false },
-            onConfirm = { type ->
-                showFulfillmentDialog = false
-                viewModel.updateDetails(orderType = type)
-            },
-        )
+    if (showFulfillmentDialog) VentanaDeTipo(tipoDeLaCuenta, onDismiss = { showFulfillmentDialog = false }) {
+        showFulfillmentDialog = false
+        viewModel.updateDetails(orderType = it)
     }
 
     // hz:9520ac8a:D2: la ventana de Descuentos (y sus motivos) vive en su propia función: `TableOrderScreen` se pasaba del tamaño
@@ -1799,7 +1798,7 @@ internal fun TableContextBar(
         }
         Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.md))
         Column(modifier = Modifier.weight(1f)) {
-            Text(text = label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(text = label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
             val parts = buildList {
                 covers?.let { add("$it persona${if (it == 1) "" else "s"}") }
                 elapsedSince(openedAt, nowMs)?.let { add(it) }
@@ -1813,27 +1812,31 @@ internal fun TableContextBar(
                 )
             }
         }
-        // Solo aparece cuando la mesa TIENE varias cuentas: deja claro en cuál
-        // estás y permite cambiar sin volver al plano.
-        if (checkCount > 1 && checkIndex != null) {
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .clickable(onClick = onSwitchCheck)
-                    .padding(horizontal = AvoqadoTheme.spacing.md, vertical = AvoqadoTheme.spacing.sm),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "Cuenta ${checkIndex + 1} de $checkCount",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Icon(
-                    Icons.Default.ArrowDropDown,
-                    contentDescription = "Cambiar de cuenta",
-                    modifier = Modifier.size(20.dp),
-                )
+        Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.sm))
+        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.xs)) {
+            if (tipo != null && onTipo != null) PastillaDeTipo(tipo, onTipo)
+            // Solo aparece cuando la mesa TIENE varias cuentas: deja claro en cuál
+            // estás y permite cambiar sin volver al plano.
+            if (checkCount > 1 && checkIndex != null) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .clickable(onClick = onSwitchCheck)
+                        .padding(horizontal = AvoqadoTheme.spacing.md, vertical = AvoqadoTheme.spacing.sm),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Cuenta ${checkIndex + 1} de $checkCount",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Icon(
+                        Icons.Default.ArrowDropDown,
+                        contentDescription = "Cambiar de cuenta",
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
         }
     }
@@ -3050,8 +3053,10 @@ internal fun TableActionsPanel(
             }
             Row(horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
                 ActionPill(
-                    label = "Cumplimiento",
-                    enabled = true,
+                    label = TIPO_DE_PEDIDO,
+                    enabled = tipoConocido,
+                    blockedReason = if (cuentaSinLeer) CUENTA_SIN_LEER_ESPERA else CUENTA_SE_ACTUALIZA,
+                    onBlocked = onBlocked,
                     onClick = onTipoDePedido,
                     modifier = Modifier.weight(1f),
                 )
@@ -3496,45 +3501,6 @@ private fun CoversDialog(
             )
             androidx.compose.material3.IconButton(onClick = { if (covers < 200) covers++ }) {
                 Icon(Icons.Filled.Add, contentDescription = "Más")
-            }
-        }
-    }
-}
-
-
-// MARK: - Cumplimiento (Square: comer aquí / para llevar / entrega / pickup)
-
-
-@Composable
-private fun FulfillmentDialog(
-    current: String,
-    onDismiss: () -> Unit,
-    onConfirm: (String) -> Unit,
-) {
-    var selected by remember { mutableStateOf(current) }
-    AvoqadoDialog(
-        title = "Cumplimiento",
-        onDismiss = onDismiss,
-        actionButton = {
-            PrimaryButton(
-                text = "Guardar",
-                onClick = { onConfirm(selected) },
-                fullWidth = true,
-            )
-        },
-    ) {
-        Column {
-            FULFILLMENT_OPTIONS.forEach { (code, label) ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { selected = code }
-                        .padding(vertical = AvoqadoTheme.spacing.xs),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    androidx.compose.material3.RadioButton(selected = selected == code, onClick = { selected = code })
-                    Text(label, style = MaterialTheme.typography.bodyMedium)
-                }
             }
         }
     }

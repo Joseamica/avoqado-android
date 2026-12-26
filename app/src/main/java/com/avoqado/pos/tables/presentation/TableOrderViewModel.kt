@@ -2823,16 +2823,20 @@ class TableOrderViewModel @Inject constructor(
     }
 
     /**
-     * hz:0dc01bdd:D1: el «Cumplimiento» elegido en este aparato, por cuenta, desde el toque hasta releer la cuenta con él. Con el WiFi lento la
+     * hz:0dc01bdd:D1: el tipo de pedido elegido en este aparato, por cuenta, desde el toque hasta releer la cuenta con él. Con el WiFi lento la
      * ronda sale antes de que contesten, y sin internet el cambio se queda en la cola: la cuenta leída sigue trayendo el de antes.
+     * hz:0dc01bdd:D3: observable, para que la pastilla de la barra cambie sola al elegir y regrese sola si el SERVIDOR lo rechaza.
      */
-    private val tipoElegido = mutableMapOf<String, String>()
+    private val tipoElegido = androidx.compose.runtime.mutableStateMapOf<String, String>()
 
     /** [yaLeida]: la cuenta acaba de llegar del SERVIDOR; si en la cola ya no hay cambio, manda ella. Con uno en camino, vale el del toque. */
     private suspend fun leerTipoElegido(vId: String, s: TableSession.Active, yaLeida: Boolean = false) {
         val enLaCola = try { syncOutbox.tipoDeOrdenEnLaCola(vId, idsEnLaCola(s)) } catch (e: CancellationException) { throw e } catch (_: Exception) { return }
         if (hayMutacionEnVuelo) return
         if (enLaCola != null) tipoElegido[s.orderId] = enLaCola else if (yaLeida) tipoElegido -= s.idsDeLaOrden
+        // hz:0dc01bdd:D3 (Codex r1 #4): abierta sin red no hay cuenta que leer y nace «En el local», pero sólo se dice cuando la cola ya
+        // contestó que nada lo cambió: antes, «Guardar» le quitaría el «Recoger» que ya traía.
+        if (enLaCola == null && s.isProvisional && !draftRecoveryFailed && tipoDe(s) == null) tipoElegido[s.orderId] = "DINE_IN"
     }
 
     private fun tipoDe(s: TableSession.Active, leida: OrderDetail? = _check.value): String? =
@@ -2844,7 +2848,7 @@ class TableOrderViewModel @Inject constructor(
     /** Cómo le dice la cocina a esta cuenta, en papel y en pantalla: «Mesa 5» o «Mesa 5 · Para llevar». */
     internal fun etiquetaDeCocina(s: TableSession.Active): String = etiquetaConTipo(s.etiqueta, tipoDe(s))
 
-    /** Detalles del cheque (nombre/notas/comensales/cliente/cumplimiento). null = sin cambio. */
+    /** Detalles del cheque (nombre/notas/comensales/cliente/tipo de pedido). null = sin cambio. */
     fun updateDetails(name: String? = null, notes: String? = null, covers: Int? = null, customerId: String? = null, orderType: String? = null) {
         val session = tableSession.current() ?: return
         val vId = venueId ?: return

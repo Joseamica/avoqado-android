@@ -1,18 +1,80 @@
 package com.avoqado.pos.tables.presentation
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.avoqado.pos.designsystem.components.AvoqadoDialog
+import com.avoqado.pos.designsystem.components.PrimaryButton
+import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.pos.data.model.CartItem
 
 // Aparte de TipoDeOrden.kt a propósito (hz:0dc01bdd:D3): aquél lo leen los recibos y no debe arrastrar Compose (ver su cabecera).
 
-/** hz:0dc01bdd:D3: cómo se entrega la cuenta, siempre a la vista; tocarla lo cambia. */
+/** hz:0dc01bdd:D3: cómo se entrega la cuenta o la venta, siempre a la vista; tocarla lo cambia. Lo que no se queda ahí resalta. */
 @Composable
-internal fun PastillaDeTipo(orderType: String?, onClick: () -> Unit) {}
+internal fun PastillaDeTipo(orderType: String?, onClick: () -> Unit) {
+    val texto = etiquetaDelTipoDeOrden(mesa = null, orderType)
+    val resalta = texto != EN_EL_LOCAL
+    val letra = if (resalta) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurface
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(20.dp)) // la forma de «Cuenta 1 de 2», que va junto
+            .background(if (resalta) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.surfaceVariant)
+            .clickable(onClick = onClick)
+            .heightIn(min = 48.dp)
+            .padding(horizontal = AvoqadoTheme.spacing.md, vertical = AvoqadoTheme.spacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(texto, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = letra, maxLines = 1)
+        Icon(Icons.Default.ArrowDropDown, contentDescription = "Cambiar tipo de pedido", tint = letra, modifier = Modifier.size(20.dp))
+    }
+}
 
-/** hz:0dc01bdd:D3: la ventana «Tipo de pedido». */
+/** hz:0dc01bdd:D3: la ventana «Tipo de pedido». Sin saber el [actual] no se abre: «Guardar» escribiría uno que nadie eligió. */
 @Composable
-internal fun VentanaDeTipo(actual: String?, onDismiss: () -> Unit, onGuardar: (String) -> Unit) {}
+internal fun VentanaDeTipo(actual: String?, onDismiss: () -> Unit, onGuardar: (String) -> Unit) {
+    if (actual == null) return
+    var elegido by remember { mutableStateOf(actual) }
+    AvoqadoDialog(
+        title = TIPO_DE_PEDIDO,
+        onDismiss = onDismiss,
+        actionButton = { PrimaryButton(text = "Guardar", onClick = { onGuardar(elegido) }, fullWidth = true) },
+    ) {
+        Column {
+            FULFILLMENT_OPTIONS.forEach { (codigo, texto) ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable { elegido = codigo }.padding(vertical = AvoqadoTheme.spacing.xs),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(selected = elegido == codigo, onClick = { elegido = codigo })
+                    Text(texto, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
+    }
+}
 
 /** hz:0dc01bdd:D3: ¿a este renglón se le puede poner «Para llevar»? */
 internal val CartItem.admiteNotaDeEntrega: Boolean get() = true
