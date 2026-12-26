@@ -8,8 +8,8 @@
 - **Al quitar a dos personas seguidas de una clase, la segunda también dice «¡Asistente eliminado!» (ANDROID y WINDOWS, hz:0e9fdf20:D4).** Antes sólo
   salía con la primera. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **«Ajustes del calendario» ya enseña las citas canceladas, terminadas y «No se presentó» al prenderlas (ANDROID y WINDOWS, hz:0e9fdf20:D4).** Esos
-  interruptores no cambiaban nada: el SERVIDOR sólo mandaba las pendientes, las confirmadas y las que ya llegaron. De fábrica el calendario se ve
-  igual. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+  interruptores no cambiaban nada: el SERVIDOR sólo mandaba las pendientes, las confirmadas y las que ya llegaron. Si no se pueden leer
+  y no hay ninguna cita que enseñar, lo dice en vez de dejar el día vacío. De fábrica el calendario se ve igual. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Esc cierra «Buscar» en Mesas, y F3 funciona con el carrito abierto en la ventana angosta (WINDOWS, hz:f240839f:D8).** En Mesas, Esc no hacía nada:
   ahora cierra «Buscar» como la flecha «←» y se queda en la mesa; con el cobro o una hoja encima, no toca «Buscar». Con la ventana angosta, F3 abría
   «Buscar» detrás del carrito y parecía que no servía: ahora cierra el carrito, como F12. iOS: no aplica (son teclas de la PC).
@@ -462,11 +462,11 @@
   $300.00?»: «Se le devuelven» o «El negocio se los queda», sin nada marcado de antes. Si toca devolverle, no pregunta: dice «Se le devuelven $300.00 a
   su tarjeta.». Antes se cancelaba sin decir nada de ese dinero. Quien no puede cancelar marca «No se presentó» igual, y el dinero queda para que un
   gerente conteste en la ficha: una cita cancelada o «No se presentó» sigue preguntando ahí hasta que alguien lo decida, también «Sí vino: ya se los
-  descontamos». Si otra persona ya había contestado otra cosa, o el banco rechazó la devolución, lo dice en vez de «listo». Y si le cambiaron la hora
-  mientras se decidía, no se guarda nada: lo dice y se vuelve a elegir. Vale para el depósito que se paga al reservar en línea, no sólo para el anticipo
-  que pide el personal. Sólo con internet. Necesita el SERVIDOR nuevo; con uno viejo se ve como antes. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+  descontamos». Si otra persona ya había contestado otra cosa, o el banco rechazó la devolución, lo dice en vez de «listo». La ventana dice la fecha y
+  la hora de la cita: si se las cambian mientras se decide, se vuelve a elegir, y con la hora de antes no se guarda nada. Vale para el depósito que se
+  paga al reservar en línea, no sólo para el anticipo que pide el personal. Sólo con internet. Necesita el SERVIDOR nuevo; con uno viejo se ve como antes. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Quitar a alguien de una clase o cancelarla dice qué pasa con lo que pagó en línea (ANDROID y WINDOWS, hz:0e9fdf20:D4).** Al quitar a alguien sale la
-  misma pregunta. «Cancelar sesión» avisa «Se devuelven $900.00 en total de 3 reservas pagadas en línea.» y, al terminar, «Devolución en proceso: …» con
+  misma pregunta. «Cancelar sesión» avisa «Se devuelven $900.00 en total de 3 reservas pagadas en línea.» y, al terminar, «Se pidió devolver …» con
   lo que de verdad se mandó devolver, o que esa cancelación no pidió ninguna devolución; mientras tanto, el botón dice «Cancelando…». Si el SERVIDOR no
   contesta o falla, dice que no sabemos si se guardó y vuelve a leer la clase. Necesita el SERVIDOR nuevo; con uno viejo se ve como antes. iOS: ficha en
   `docs/proyectos/ios-por-hacer.md`.
