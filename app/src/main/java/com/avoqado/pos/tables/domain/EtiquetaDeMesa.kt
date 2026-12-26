@@ -42,6 +42,8 @@ const val DESCUENTO_EN_CAMINO = "Ese descuento todavía se está aplicando. Espe
 const val CARGO_EN_CAMINO = "Ese cobro todavía se está aplicando. Espera un momento."
 /** hz:dcc82294:D6: lo mismo con mover, asignar, juntar, dividir por puesto, cancelar, la cortesía y los datos de la cuenta. */
 const val CAMBIO_EN_CAMINO = "Ese cambio todavía se está guardando. Espera un momento."
+/** hz:dcc82294:D6: la cuenta de un lote que faltaba cuando entró otra persona: no se manda, porque quedaría a su nombre. */
+const val ENTRO_OTRA_PERSONA = "Entró otra persona antes de este cambio: no se hizo."
 
 /**
  * hz:a3cf9914:D15: qué dice el botón de un descuento en «Disponibles» y si se puede tocar. [enLaCola] = los que ya esperan en la cola de la

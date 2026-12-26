@@ -5,13 +5,17 @@ import com.avoqado.pos.core.data.sync.SyncAck
 import com.avoqado.pos.onlineorders.data.VentanaALaVista
 import com.avoqado.pos.tables.data.DiningTable
 import com.avoqado.pos.tables.data.OpenCheckSummary
+import com.avoqado.pos.tables.data.OrderDetailResponse
 import com.avoqado.pos.tables.data.SimpleSuccessResponse
+import com.avoqado.pos.tables.domain.CUENTA_CAMBIO_DE_LUGAR
+import com.avoqado.pos.tables.domain.ENTRO_OTRA_PERSONA
 import com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR
 import io.mockk.coEvery
 import io.mockk.every
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -54,7 +58,8 @@ class AvisoAlSalirDeLaMesaTest : ConTabletaDePrueba() {
         generateSequence { mesa.actionMessage.value?.also { mesa.consumeActionMessage(); runCurrent() } }.take(9).toList()
 
     private fun TestScope.dicho(mesa: TableOrderViewModel, que: String) = esperarHasta("leer «$que»") { mesa.actionMessage.value == que }
-    private fun entraOtraPersona() { every { tablet.storage.userId } returns "mesero-2"; tablet.sesion.sincronizarContexto("mesero-2", SUCURSAL) }
+    private fun entraOtraPersona() = entra("mesero-2")
+    private fun entra(quien: String) { every { tablet.storage.userId } returns quien; tablet.sesion.sincronizarContexto(quien, SUCURSAL) }
 
     // MARK: - Llega cuando nadie lo alcanza a leer
 
@@ -370,5 +375,131 @@ class AvisoAlSalirDeLaMesaTest : ConTabletaDePrueba() {
             assertEquals(motivo, (plano.actionState.value as TableActionState.Error).message)
             plano.stopPolling(); plano.viewModelScope.cancel()
         }
+    }
+
+    // MARK: - Auditoría r6
+
+    /** Auditoría r6 #1: la segunda cuenta del lote salía (o se guardaba sin red) a nombre de quien entró mientras contestaba la primera. */
+    @Test fun `entra otra persona a medio lote - lo que falta no se hace a su nombre y se dice de qué mesa era`() = runTest {
+        val destino = DiningTable("m6", "6", status = "OCCUPIED", openOrders = listOf(OpenCheckSummary("o6", "1006", total = 10.0)))
+        for ((lote, sinRed) in listOf("asignar", "cortesia", "juntar", "cancelar").flatMap { listOf(it to false, it to true) }) {
+            entra("mesero-1")
+            tablet.conRed.value = true
+            tablet.plano = planoConMesa4() + mesa5 + destino
+            tablet.repo.refresh(SUCURSAL).getOrThrow()
+            var mandadas = 0
+            val puerta = CompletableDeferred<Unit>()
+            val contesta: suspend () -> SimpleSuccessResponse = {
+                mandadas++
+                if (mandadas == 1) { puerta.await(); SimpleSuccessResponse(true) } else tablet.enLinea { SimpleSuccessResponse(true) }
+            }
+            coEvery { tablet.api.assignOrder(SUCURSAL, any(), any()) } coAnswers { contesta() }
+            coEvery { tablet.api.compWholeOrder(SUCURSAL, any(), any()) } coAnswers { contesta() }
+            coEvery { tablet.api.mergeOrders(SUCURSAL, any(), any()) } coAnswers { contesta() }
+            coEvery { tablet.api.cancelOrder(SUCURSAL, any(), any()) } coAnswers { contesta() }
+            val plano = tablet.planoDeMesas()
+            val (m4, m5) = tablet.repo.tables.value
+            var dijo: Triple<Int, Int, String?>? = null
+            val listo = { ok: Int, fallaron: Int, porQue: String? -> dijo = Triple(ok, fallaron, porQue) }
+            when (lote) {
+                "asignar" -> plano.bulkAsignar(listOf(m4, m5), "ana", onDone = listo)
+                "cortesia" -> plano.bulkCortesia(listOf(m4, m5), "Cumpleaños", onDone = listo)
+                "juntar" -> plano.bulkUnir(destino, listOf(m4, m5), onDone = listo)
+                else -> plano.bulkAnular(listOf(m4, m5), "Se fueron", onDone = listo)
+            }
+            esperarHasta("mandar la primera de $lote") { mandadas == 1 }
+            entraOtraPersona()
+            tablet.conRed.value = !sinRed
+            puerta.complete(Unit)
+            esperarHasta("terminar de $lote") { dijo != null }
+            assertEquals("$lote, sin red=$sinRed", Triple(1, 1, "Mesa 5: $ENTRO_OTRA_PERSONA"), dijo)
+            assertEquals("$lote: no salió", 1, mandadas)
+            assertEquals("$lote: ni se guardó", emptyList<String>(), tablet.enLaCola())
+            plano.viewModelScope.cancel()
+        }
+    }
+
+    private fun fichaConDos() = DiningTable("f1", "Barra 1", status = "OCCUPIED", isTabSlot = true,
+        openOrders = listOf(OpenCheckSummary("o7", "1007", name = "Juan", total = 10.0), OpenCheckSummary("o8", "1008", name = "Luis", total = 20.0)))
+
+    /** Auditoría r6 #2: dos cuentas de «Sin mesa» en la misma ficha; la respuesta de una cerraba la hoja de la otra y borraba su motivo. */
+    @Test fun `cancelar dos cuentas de la misma ficha - la respuesta de una no toca la hoja de la otra`() = runTest {
+        for (laDeJuan in listOf<() -> SimpleSuccessResponse>({ SimpleSuccessResponse(true) }, { no("Tiene un cobro en curso") })) {
+            tablet.plano = listOf(fichaConDos())
+            tablet.repo.refresh(SUCURSAL).getOrThrow()
+            val (pedida, puerta) = List(2) { CompletableDeferred<Unit>() }
+            coEvery { tablet.api.cancelOrder(SUCURSAL, any(), any()) } coAnswers {
+                if (secondArg<String>() == "o8") no()
+                pedida.complete(Unit); puerta.await(); laDeJuan()
+            }
+            val plano = tablet.planoDeMesas()
+            plano.startPolling(); runCurrent()
+            plano.selectTable("f1", "o7")
+            plano.anularCuenta(plano.selectedTable()!!, "Se fueron")
+            esperarHasta("pedir la de Juan") { pedida.isCompleted }
+            plano.selectTable("f1", "o8")
+            plano.anularCuenta(plano.selectedTable()!!, "Se fueron")
+            esperarHasta("el no de Luis") { plano.actionState.value is TableActionState.Error }
+            puerta.complete(Unit)
+            esperarHasta("lo de Juan") { plano.actionMessage.value != null }
+            assertEquals("f1", plano.selectedTableId.value)
+            assertEquals("o8", plano.selectedOrderId.value)
+            assertEquals(motivo, (plano.actionState.value as TableActionState.Error).message)
+            plano.stopPolling(); plano.viewModelScope.cancel()
+        }
+    }
+
+    /** Auditoría r6 #2: la precuenta y la cortesía de un producto de la 4 escribían en la hoja que estuviera abierta. */
+    @Test fun `lo que contesta otra cosa de la 4 no borra el motivo que se lee en la hoja de la 5`() = runTest {
+        entra("mesero-1")
+        for (cosa in listOf("precuenta", "cortesia", "cortesia que no")) {
+            tablet.plano = planoConMesa4() + mesa5
+            tablet.repo.refresh(SUCURSAL).getOrThrow()
+            val (pedida, puerta) = List(2) { CompletableDeferred<Unit>() }
+            coEvery { tablet.api.cancelOrder(SUCURSAL, any(), any()) } answers { no() }
+            coEvery { tablet.api.getOrderDetail(SUCURSAL, "o1") } coAnswers { pedida.complete(Unit); puerta.await(); OrderDetailResponse(order = mesa4()) }
+            coEvery { tablet.api.compOrderItem(SUCURSAL, "o1", any(), any()) } coAnswers {
+                pedida.complete(Unit); puerta.await(); if (cosa == "cortesia") SimpleSuccessResponse(true) else no("Ya es cortesía")
+            }
+            val plano = tablet.planoDeMesas()
+            plano.selectTable("m4")
+            val la4 = plano.selectedTable()!!
+            if (cosa == "precuenta") plano.viewModelScope.launch { plano.prepararPreCuenta(la4) }
+            else plano.compItem(la4, "i1", "Cumpleaños")
+            esperarHasta("pedir $cosa") { pedida.isCompleted }
+            plano.selectTable("m5")
+            plano.anularCuenta(plano.selectedTable()!!, "Se fueron")
+            esperarHasta("el no de la 5") { plano.actionState.value is TableActionState.Error }
+            val planos = tablet.planos.get()
+            puerta.complete(Unit)
+            esperarHasta("contestar $cosa") { if (cosa == "cortesia") tablet.planoAlDia(planos + 1) else plano.actionMessage.value != null }
+            runCurrent()
+            assertEquals("m5", plano.selectedTableId.value)
+            assertEquals(cosa, motivo, (plano.actionState.value as? TableActionState.Error)?.message)
+            assertEquals(cosa, when (cosa) {
+                "precuenta" -> "Mesa 4: La cuenta se está actualizando. Intenta en un momento."
+                "cortesia" -> null
+                else -> "Mesa 4: Ya es cortesía"
+            }, plano.actionMessage.value)
+            plano.viewModelScope.cancel()
+        }
+    }
+
+    /** Auditoría r6 #4: si la que cambió de lugar es la que recibe, el aviso nombraba a la que se iba a juntar. */
+    @Test fun `juntar - si se movió la cuenta que recibe, el aviso nombra a ésa`() = runTest {
+        val destino = DiningTable("m6", "6", status = "OCCUPIED", openOrders = listOf(OpenCheckSummary("o6", "1006", total = 10.0)))
+        tablet.plano = planoConMesa4() + mesa5 + destino
+        tablet.repo.refresh(SUCURSAL).getOrThrow()
+        coEvery { tablet.api.mergeOrders(SUCURSAL, any(), any()) } coAnswers {
+            tablet.plano = planoConMesa4() + mesa5 // otra caja movió la de la 6
+            tablet.repo.refresh(SUCURSAL)
+            no("No se puede juntar")
+        }
+        val plano = tablet.planoDeMesas()
+        val (m4, m5) = tablet.repo.tables.value
+        var dijo: Triple<Int, Int, String?>? = null
+        plano.bulkUnir(destino, listOf(m4, m5)) { ok, fallaron, porQue -> dijo = Triple(ok, fallaron, porQue) }
+        esperarHasta("juntar") { dijo != null }
+        assertEquals(Triple(0, 2, "Mesa 4: No se puede juntar\nMesa 6: $CUENTA_CAMBIO_DE_LUGAR"), dijo)
     }
 }

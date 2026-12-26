@@ -122,10 +122,15 @@ class TablesViewModel @Inject constructor(
         }) com.avoqado.pos.giftcards.domain.TextosDeTarjetas.COMPROBANDO_COBRO else null
     }
     private suspend fun <T> mutarCuenta(vId: String, ids: Set<String>, revisarSaldo: Boolean = true,
+        /** hz:dcc82294:D6: quién lo tocó ([quienToca]). Un lote sigue aunque entre otra persona: lo que falte saldría a nombre de ella. */
+        quien: Pair<Long, String?>? = null,
         bloque: suspend () -> Result<T>): Result<T> {
-        bloqueoDeSaldo(vId, ids, revisarSaldo)?.let { return Result.failure(IllegalStateException(it)) }
+        (bloqueoDeSaldo(vId, ids, revisarSaldo) ?: com.avoqado.pos.tables.domain.ENTRO_OTRA_PERSONA.takeIf { quien != null && quienToca() != quien })
+            ?.let { return Result.failure(IllegalStateException(it)) }
         return mutar { bloque() }
     }
+
+    private fun quienToca(): Pair<Long, String?> = tableSession.contextoActual() to secureStorage.userId
 
     /** hz:dcc82294:D6: lo que el plano dice de [TableSession.avisos]. */
     private val lector = com.avoqado.pos.tables.data.LectorDeAvisos(tableSession.avisos)
@@ -138,11 +143,11 @@ class TablesViewModel @Inject constructor(
     }
 
     internal suspend fun prepararPreCuenta(table: DiningTable): com.avoqado.pos.tables.data.OrderDetail? {
-        val order = table.primaryCheck ?: run { _actionState.value = TableActionState.Error("La mesa no tiene cuenta abierta"); return null }
+        val order = table.primaryCheck ?: run { enSuHoja(table, TableActionState.Error("La mesa no tiene cuenta abierta")); return null }
         val vId = venueId ?: return null
         val epoch = generacion
         val contextoAlSalir = tableSession.contextoActual()
-        if (mutacionesEnVuelo > 0) { _actionState.value = TableActionState.Error("La cuenta se está actualizando. Intenta en un momento."); return null }
+        if (mutacionesEnVuelo > 0) { enSuHoja(table, TableActionState.Error("La cuenta se está actualizando. Intenta en un momento.")); return null }
         val revisionAlSalir = tableSession.revisionParaPreCuenta(vId, setOf(order.id))
         val ids = tableSession.idsParaPreCuenta(vId, order.id)
         val workBefore = try { syncOutbox.trabajoSinResolverDeLaOrden(vId, ids) }
@@ -155,21 +160,21 @@ class TablesViewModel @Inject constructor(
             order.isProvisional || revisionAlSalir == null -> "Abre esta cuenta para revisar el saldo antes de imprimir la precuenta."
             else -> null
         }
-        if (initialReason != null) { _actionState.value = TableActionState.Error(initialReason); return null }
+        if (initialReason != null) { enSuHoja(table, TableActionState.Error(initialReason)); return null }
         val detail = repository.getOrderDetail(vId, order.id).getOrNull()
         if (detail == null || detail.id != order.id) {
-            _actionState.value = TableActionState.Error("La cuenta no se pudo leer del servidor: la precuenta sale cuando vuelva la conexión.")
+            enSuHoja(table, TableActionState.Error("La cuenta no se pudo leer del servidor: la precuenta sale cuando vuelva la conexión."))
             return null
         }
         val work = try { syncOutbox.trabajoSinResolverDeLaOrden(vId, ids + detail.otrasLlaves) } // hz:b7db38c8:D2
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (_: Exception) { null }
         if (tableSession.revisionParaPreCuenta(vId, ids) != revisionAlSalir || tableSession.contextoActual() != contextoAlSalir || venueId != vId || generacion != epoch || mutacionesEnVuelo > 0 || cuentaVigente(table) != order.id) {
-            _actionState.value = TableActionState.Error("La cuenta se está actualizando. Intenta en un momento.")
+            enSuHoja(table, TableActionState.Error("La cuenta se está actualizando. Intenta en un momento."))
             return null
         }
         val motivo = motivoParaNoImprimirPreCuenta(true, detail, order.id, true, false, work)
-        if (motivo != null) { _actionState.value = TableActionState.Error(motivo); return null }
+        if (motivo != null) { enSuHoja(table, TableActionState.Error(motivo)); return null }
         return detail
     }
 
@@ -301,27 +306,43 @@ class TablesViewModel @Inject constructor(
 
     /** El fallo de una acción del plano ([TableActionState.Error]); con la [causa] sin confirmar (D28), aviso gris y recarga. */
     private fun errorDelPlano(text: String, causa: Throwable? = null,
-        /** hz:dcc82294:D6: la mesa de la hoja donde se tocó. Si ya hay otra abierta, la de otra no se toca. */
-        mesa: String? = _selectedTableId.value) {
+        /** hz:dcc82294:D6: la hoja donde se tocó. Si ya hay otra abierta, la de otra no se toca. */
+        mesa: String? = _selectedTableId.value, cuenta: String? = _selectedOrderId.value) {
         if (causa?.sinConfirmarTrasAutorizar() == true) {
-            soltarLaHoja(mesa)
+            soltarLaHoja(mesa, cuenta)
             avisarSinConfirmar()
             return
         }
         // Eso se lee en la hoja de SU cuenta. Si la cerró, abrió otra o la cuenta ya no está en el plano, lo dice el plano.
         val hoja = selectedTable()
-        if (_selectedTableId.value == mesa && lector.mios().all { aviso -> hoja?.primaryCheck?.id == aviso.orderId || hoja?.openOrders.orEmpty().any { it.id == aviso.orderId } }) {
+        if (esSuHoja(mesa, cuenta) && lector.mios().all { aviso -> hoja?.primaryCheck?.id == aviso.orderId || hoja?.openOrders.orEmpty().any { it.id == aviso.orderId } }) {
             _actionState.value = TableActionState.Error(text)
             lector.dichos()
         } else {
-            soltarLaHoja(mesa)
-            if (lector.mios().isEmpty()) showError(text) // no llegó a mandarse: no hay aviso que lo diga después
+            soltarLaHoja(mesa, cuenta)
+            if (lector.mios().isEmpty()) { // no llegó a mandarse: no hay aviso que lo diga después
+                val de = mesaSeleccionada(tables.value, mesa, cuenta)?.takeIf { _selectedTableId.value != null }?.let { "${it.etiqueta}: " }
+                showError(de.orEmpty() + text)
+            }
         }
     }
 
-    /** Terminó lo que se tocó en la hoja de [mesa]: deja de verse «Trabajando…». Si ya hay otra hoja abierta, lo que diga es suyo. ¿Lo hizo? */
-    private fun soltarLaHoja(mesa: String?): Boolean =
-        _selectedTableId.value.let { it == null || it == mesa }.also { if (it) _actionState.value = TableActionState.Idle }
+    /** ¿La hoja abierta es la de esa cuenta? Dos cuentas de «Sin mesa» pueden compartir ficha: ahí la distingue la cuenta. */
+    private fun esSuHoja(mesa: String?, cuenta: String?): Boolean =
+        _selectedTableId.value == mesa && _selectedOrderId.value.let { it == null || it == cuenta }
+
+    /** Terminó lo que se tocó en esa hoja: deja de verse «Trabajando…». Si ya hay otra hoja abierta, lo que diga es suyo. ¿Lo hizo? */
+    private fun soltarLaHoja(mesa: String?, cuenta: String?): Boolean =
+        (_selectedTableId.value == null || esSuHoja(mesa, cuenta)).also { if (it) _actionState.value = TableActionState.Idle }
+
+    /**
+     * Cómo va lo que se tocó en la hoja de [table] (la precuenta, la cortesía de un producto). Si ya hay otra abierta, ahí taparía lo de otra
+     * cuenta: lo que falló lo dice el plano.
+     */
+    private fun enSuHoja(table: DiningTable, estado: TableActionState) {
+        if (_selectedTableId.value == null || esSuHoja(table.id, table.primaryCheck?.id)) _actionState.value = estado
+        else if (estado is TableActionState.Error) showError("${table.etiqueta}: ${estado.message}")
+    }
 
     private val _actionIsError = MutableStateFlow(false)
     val actionIsError: StateFlow<Boolean> = _actionIsError.asStateFlow()
@@ -1008,15 +1029,15 @@ class TablesViewModel @Inject constructor(
         bloqueoDeSaldo(vId, setOf(order.id))?.let { _actionState.value = TableActionState.Error(it); return }
         viewModelScope.launch {
             _actionState.value = TableActionState.Working
-            motivoParaNoRegalar(vId, order.id)?.let { _actionState.value = TableActionState.Error("No se pudo dar de cortesía. $it"); return@launch }
+            motivoParaNoRegalar(vId, order.id)?.let { enSuHoja(table, TableActionState.Error("No se pudo dar de cortesía. $it")); return@launch }
             mutarCuenta(vId, setOf(order.id)) { repository.compItem(vId, order.id, itemId, reason) }.fold(
                 onSuccess = {
                     repository.refresh(vId)
-                    _actionState.value = TableActionState.Success("Producto de cortesía — $reason")
+                    enSuHoja(table, TableActionState.Success("Producto de cortesía — $reason"))
                 },
                 onFailure = { e ->
                     repository.refresh(vId)
-                    errorDelPlano(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo dar de cortesía"), e)
+                    errorDelPlano(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo dar de cortesía"), e, table.id, order.id)
                 },
             )
         }
@@ -1032,6 +1053,7 @@ class TablesViewModel @Inject constructor(
         val vId = venueId ?: return
         bloqueoDeSaldo(vId, setOf(elegida.id))?.let { _actionState.value = TableActionState.Error(it); return }
         val sessionEpoch = tableSession.contextoActual()
+        val quien = quienToca()
         viewModelScope.gesto {
             _actionState.value = TableActionState.Working
             // Ola 5 (r9 #1): [foto] es la mesa como se veía al ABRIR el diálogo; se anula ESA cuenta (con su id de ahora), nunca la principal
@@ -1040,22 +1062,22 @@ class TablesViewModel @Inject constructor(
             val order = table.primaryCheck ?: return@gesto
             if (!sigueEnSuLugar(foto, order.id, elegida.id)) {
                 repository.refresh(vId)
-                errorDelPlano(CUENTA_CAMBIO_DE_LUGAR, mesa = foto.id)
+                errorDelPlano(CUENTA_CAMBIO_DE_LUGAR, mesa = foto.id, cuenta = elegida.id)
                 return@gesto
             }
-            motivoParaNoCancelar(vId, order.id)?.let { errorDelPlano(it, mesa = foto.id); return@gesto }
+            motivoParaNoCancelar(vId, order.id)?.let { errorDelPlano(it, mesa = foto.id, cuenta = elegida.id); return@gesto }
             val cuentas = cuentasDeLaMesa(table)
             // Ola 4: el SERVIDOR anula sólo si la cuenta sigue en esta mesa o ficha (si no, 409 `ORDER_MOVED`).
             // Ola 8 (r12 #1): ya no se libera la mesa aparte: el SERVIDOR la libera en la misma transacción de la anulación (con sólo la
             // mesa, una liberación suelta podía pasar a libre una mesa que otra caja reservó). El plano se refresca y la muestra libre.
-            mutarCuenta(vId, setOf(order.id)) { repository.cancelOrder(vId, order.id, reason, com.avoqado.pos.tables.data.EsperadoDeAnular(table.id)) }.fold(
+            mutarCuenta(vId, setOf(order.id), quien = quien) { repository.cancelOrder(vId, order.id, reason, com.avoqado.pos.tables.data.EsperadoDeAnular(table.id)) }.fold(
                 onSuccess = { aplicado ->
                     refrescarTrasLote(vId, if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) 0 else 1)
                     // The cancelled order must never keep steering a session.
                     tableSession.finalizar(vId, setOf(order.id), sessionEpoch)
                     lanHub.release(table.id)
-                    // hz:dcc82294:D6: si mientras tanto abrió la hoja de otra mesa, ésa se queda.
-                    if (soltarLaHoja(foto.id)) _selectedTableId.value = null
+                    // hz:dcc82294:D6: si mientras tanto abrió la hoja de otra cuenta, ésa se queda.
+                    if (soltarLaHoja(foto.id, elegida.id)) _selectedTableId.value = null
                     // Ola 8 (r12 #3): sólo un 2xx es «anulada»; lo encolado se aplicará al sincronizar (si se rechaza, a la cuarentena).
                     // H65: la hoja ya se cerró: el resultado lo dice el plano.
                     if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) {
@@ -1069,7 +1091,7 @@ class TablesViewModel @Inject constructor(
                     // Un cobro con tarjeta vivo tiene texto propio: dice QUÉ hacer (cancelarlo o
                     // esperar), no sólo qué pasó.
                     errorDelPlano(
-                        com.avoqado.pos.core.data.network.ServerErrorText.humanizeCancelacionDeCuenta(e, "No se pudo cancelar la cuenta"), e, foto.id,
+                        com.avoqado.pos.core.data.network.ServerErrorText.humanizeCancelacionDeCuenta(e, "No se pudo cancelar la cuenta"), e, foto.id, elegida.id,
                     )
                 },
             )
@@ -1177,7 +1199,7 @@ class TablesViewModel @Inject constructor(
         /** [siempreConMesa]: aunque sea el único, dice de qué mesa es. */
         fun falla(mesa: String, motivo: String, siempreConMesa: Boolean = false) {
             mesas.getOrPut(motivo) { linkedSetOf() } += mesa
-            conMesa = conMesa || siempreConMesa
+            conMesa = conMesa || siempreConMesa || motivo == com.avoqado.pos.tables.domain.ENTRO_OTRA_PERSONA
         }
         val texto: String?
             get() = mesas.entries.joinToString("\n") { (motivo, de) -> if (conMesa || mesas.size > 1) "${de.joinToString(", ")}: $motivo" else motivo }
@@ -1244,6 +1266,7 @@ class TablesViewModel @Inject constructor(
         onDone: (Int, Int, String?) -> Unit) {
         val vId = venueId ?: return
         val sessionEpoch = tableSession.contextoActual()
+        val quien = quienToca()
         correrLote { paso ->
             var ok = 0
             var fail = 0
@@ -1268,7 +1291,7 @@ class TablesViewModel @Inject constructor(
                 // Ola 4: el SERVIDOR anula sólo si la cuenta sigue en esa mesa o ficha (si no, 409 `ORDER_MOVED` y se sigue con las demás).
                 val esperado = com.avoqado.pos.tables.data.EsperadoDeAnular(foto.id)
                 // Ola 8 (r12 #1): sin liberar la mesa aparte (el SERVIDOR la libera al anular; ver [anularCuenta]).
-                mutarCuenta(vId, setOf(order.id)) { repository.cancelOrder(vId, order.id, reason, esperado) }.fold(
+                mutarCuenta(vId, setOf(order.id), quien = quien) { repository.cancelOrder(vId, order.id, reason, esperado) }.fold(
                     onSuccess = { aplicado ->
                         tableSession.finalizar(vId, setOf(order.id), sessionEpoch)
                         lanHub.release(table.id)
@@ -1293,10 +1316,12 @@ class TablesViewModel @Inject constructor(
     /** Asigna las cuentas de las mesas seleccionadas a otro mesero. D24: [alEncolar] cuenta las que quedaron en la cola sin red; `ok` sólo las que el SERVIDOR ya hizo. */
     fun bulkAsignar(seleccion: List<DiningTable>, staffId: String, alEncolar: (Int) -> Unit = {},
         /** hz:a3cf9914:D28: como en [bulkAnular]. */
-        alNoConfirmar: (Throwable) -> Unit = {}, onDone: (Int, Int, String?) -> Unit) =
+        alNoConfirmar: (Throwable) -> Unit = {}, onDone: (Int, Int, String?) -> Unit) {
+        val quien = quienToca()
         loteSobreSuCuenta(seleccion, "No se pudo asignar", alEncolar, alNoConfirmar, onDone) { vId, orderId ->
-            mutarCuenta(vId, setOf(orderId), revisarSaldo = false) { repository.assignOrder(vId, orderId, staffId) }
+            mutarCuenta(vId, setOf(orderId), revisarSaldo = false, quien = quien) { repository.assignOrder(vId, orderId, staffId) }
         }
+    }
 
     /**
      * Cortesía de la cuenta COMPLETA de cada mesa seleccionada. hz:95925cb6:D2: [alEncolar] como en [bulkAsignar]. D14: la que tiene efectivo
@@ -1304,11 +1329,13 @@ class TablesViewModel @Inject constructor(
      */
     fun bulkCortesia(seleccion: List<DiningTable>, reason: String, alEncolar: (Int) -> Unit = {},
         /** hz:a3cf9914:D28: como en [bulkAnular]. */
-        alNoConfirmar: (Throwable) -> Unit = {}, onDone: (Int, Int, String?) -> Unit) =
+        alNoConfirmar: (Throwable) -> Unit = {}, onDone: (Int, Int, String?) -> Unit) {
+        val quien = quienToca()
         loteSobreSuCuenta(seleccion, "No se pudo dar de cortesía", alEncolar, alNoConfirmar, onDone,
             frena = { vId, orderId -> bloqueoDeSaldo(vId, setOf(orderId)) ?: motivoParaNoRegalar(vId, orderId) }) { vId, orderId ->
-            mutarCuenta(vId, setOf(orderId)) { repository.compWholeOrder(vId, orderId, reason) }
+            mutarCuenta(vId, setOf(orderId), quien = quien) { repository.compWholeOrder(vId, orderId, reason) }
         }
+    }
 
     /**
      * H74: «Cortesía» y «Asignar», una por una y como [bulkAnular]: sobre la cuenta que decía la ventana ([seleccion] es su foto), nunca la que
@@ -1359,10 +1386,11 @@ class TablesViewModel @Inject constructor(
         val vId = venueId ?: return
         val elegida = foto.primaryCheck ?: return
         val sessionEpoch = tableSession.contextoActual()
+        val quien = quienToca()
         correrLote {
             val order = conIdVigente(vId, foto).primaryCheck ?: return@correrLote
             if (!sigueEnSuLugar(foto, order.id, elegida.id)) { onDone(false, CUENTA_CAMBIO_DE_LUGAR); return@correrLote }
-            mutarCuenta(vId, setOf(order.id), revisarSaldo = false) { repository.moveOrder(vId, order.id, targetTableId) }.fold(
+            mutarCuenta(vId, setOf(order.id), revisarSaldo = false, quien = quien) { repository.moveOrder(vId, order.id, targetTableId) }.fold(
                 onSuccess = { aplicado ->
                     tableSession.finalizar(vId, setOf(order.id), sessionEpoch)
                     refrescarTrasLote(vId, if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) 0 else 1)
@@ -1401,6 +1429,7 @@ class TablesViewModel @Inject constructor(
         val vId = venueId ?: return
         if (destino.primaryCheck == null) return
         val sessionEpoch = tableSession.contextoActual()
+        val quien = quienToca()
         correrLote { paso ->
             val target = conIdVigente(vId, destino)
             val pares = origenes.map { it to conIdVigente(vId, it) }
@@ -1437,24 +1466,26 @@ class TablesViewModel @Inject constructor(
             // D62: antes de unir NADA, ninguna cuenta que se junta puede tener efectivo en la cola de COBROS (en cola, por revisar o sin
             // poder leerla): su fila se queda con la llave de esa cuenta y la mesa destino ofrecería su total. Si una ya tiene abono, no
             // se une ninguna (no queda una unión a medias por algo que ya se sabía). H73: tampoco con efectivo por subir en la que recibe.
-            suspend fun motivoParaNoUnir(sourceOrderId: String) =
+            suspend fun motivoParaNoUnir(sourceOrderId: String): Pair<String, String>? = // la cuenta que lo impide y por qué
                 motivoParaFusionar(efectivoDeLaCuentaEnColaDeCobros(efectivoEnColaDeCobros, draftStore, tableSession, vId, sourceOrderId,
-                    discoParaFusionar)) ?: motivoParaNoRecibirOtra(loSuyoEnLasColas(vId, targetOrder.id))
-            for (sourceOrderId in orderIds) motivoParaNoUnir(sourceOrderId)?.let { onDone(0, todas.size, it); return@correrLote }
+                    discoParaFusionar))?.let { sourceOrderId to it }
+                    ?: motivoParaNoRecibirOtra(loSuyoEnLasColas(vId, targetOrder.id))?.let { targetOrder.id to it }
+            for (sourceOrderId in orderIds) motivoParaNoUnir(sourceOrderId)?.let { (_, motivo) -> onDone(0, todas.size, motivo); return@correrLote }
             for ((i, sourceOrderId) in orderIds.withIndex()) {
                 paso(i + 1, orderIds.size)
                 // r7 (Codex r6 R4): el destino y esta cuenta siguen vivos donde estaban en la foto; si no, ésta no se une.
-                if (!sigue(targetOrder.id) || !sigue(sourceOrderId)) {
+                val movida = listOf(targetOrder.id, sourceOrderId).firstOrNull { !sigue(it) }
+                if (movida != null) {
                     fail++
-                    motivos.falla(etiqueta(sourceOrderId), CUENTA_CAMBIO_DE_LUGAR)
+                    motivos.falla(etiqueta(movida), CUENTA_CAMBIO_DE_LUGAR)
                     continue
                 }
                 // D62 (Codex r3 #1): las fusiones van una por una y pueden tardar; mientras, la cajera puede abrir otra cuenta de la lista
                 // y abonarle. Cada cuenta se vuelve a revisar justo antes de SU fusión; si ya tiene un abono, se para ahí y se dice
                 // cuántas sí entraron (nunca se junta una cuenta con efectivo sin subir).
-                motivoParaNoUnir(sourceOrderId)?.let { motivo ->
+                motivoParaNoUnir(sourceOrderId)?.let { (cual, motivo) ->
                     fail = todas.size - ok - enCola - sinConfirmar
-                    motivos.falla(etiqueta(sourceOrderId), motivo)
+                    motivos.falla(etiqueta(cual), motivo)
                     refrescarTrasLote(vId, enCola)
                     alEncolar(enCola)
                     primeraSinConfirmar?.let(alNoConfirmar)
@@ -1466,7 +1497,7 @@ class TablesViewModel @Inject constructor(
                     destino = com.avoqado.pos.tables.data.EsperadoDeAnular(destino.id),
                     origenes = listOf(com.avoqado.pos.tables.data.OrigenEsperado(sourceOrderId, fotoDe[sourceOrderId]?.first?.id)),
                 )
-                mutarCuenta(vId, setOf(targetOrder.id, sourceOrderId)) {
+                mutarCuenta(vId, setOf(targetOrder.id, sourceOrderId), quien = quien) {
                     repository.mergeOrders(vId, targetOrder.id, sourceOrderId, esperado)
                 }.fold(
                     onSuccess = { aplicado ->
@@ -1559,9 +1590,9 @@ class TablesViewModel @Inject constructor(
                     remainingAmount = balance?.remainingBalanceCents,
                 )
                 printerService.printReceipt(receipt, printer)
-                _actionState.value = TableActionState.Success("Precuenta impresa")
+                enSuHoja(table, TableActionState.Success("Precuenta impresa"))
             } catch (e: Exception) {
-                _actionState.value = TableActionState.Error("No se pudo imprimir: ${com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "desconocido")}")
+                enSuHoja(table, TableActionState.Error("No se pudo imprimir: ${com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "desconocido")}"))
             }
         }
     }
