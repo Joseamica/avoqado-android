@@ -40,6 +40,8 @@ const val ESPERA_A_QUE_SE_SINCRONICE = "Esta mesa tiene cambios sin sincronizar:
 const val DESCUENTO_EN_CAMINO = "Ese descuento todavía se está aplicando. Espera un momento."
 /** hz:dcc82294:D4: lo mismo con un cobro por servicio. */
 const val CARGO_EN_CAMINO = "Ese cobro todavía se está aplicando. Espera un momento."
+/** hz:dcc82294:D6: lo mismo con mover, asignar, juntar, dividir por puesto, cancelar, la cortesía y los datos de la cuenta. */
+const val CAMBIO_EN_CAMINO = "Ese cambio todavía se está guardando. Espera un momento."
 
 /**
  * hz:a3cf9914:D15: qué dice el botón de un descuento en «Disponibles» y si se puede tocar. [enLaCola] = los que ya esperan en la cola de la

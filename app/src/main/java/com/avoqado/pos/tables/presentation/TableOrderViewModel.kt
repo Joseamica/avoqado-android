@@ -3553,7 +3553,6 @@ class TableOrderViewModel @Inject constructor(
                 listOf(com.avoqado.pos.tables.data.OrigenEsperado(sourceOrderId, sourceTableId ?: session.tableId)))
             mutarCuenta(vId, session, sourceOrderId, pasaConDinero = true) { mutar { repository.mergeOrders(vId, session.orderId, sourceOrderId, esperado, deshacer)  }}.fold(
                 onSuccess = { aplicado ->
-                    olvidarPropinaSinCobrar(vId, session.orderId)
                     tableSession.finalizar(vId, setOf(sourceOrderId), contextoDeSesion)
                     if (!deshacer) tableSession.marcarSaldoDesconocido(vId, session.idsDeLaOrden, contextoDeSesion) // deshecha, lo dice el disco
                     repository.refresh(vId)
@@ -3660,7 +3659,6 @@ class TableOrderViewModel @Inject constructor(
             frenoParaSeparar(enLasColas(vId, session))?.let { onDone(false, it); return@launch }
             mutarCuenta(vId, session, pasaConDinero = true) { mutar { repository.splitOrderBySeat(vId, session.orderId, seats)  }}.fold(
                 onSuccess = { aplicado ->
-                    olvidarPropinaSinCobrar(vId, session.orderId)
                     repository.refresh(vId)
                     tableSession.finalizar(vId, session.idsDeLaOrden, contextoDeSesion)
                     onDone(true, if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) "Cuenta dividida por puesto"

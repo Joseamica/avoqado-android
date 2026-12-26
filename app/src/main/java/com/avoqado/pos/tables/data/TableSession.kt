@@ -140,6 +140,8 @@ class TableSession @Inject constructor() {
         ids.toSet()
     }
     private fun acepta(venueId: String) = contexto == null || contexto?.second == venueId
+    /** hz:dcc82294:D6: ¿sigue la misma persona en la misma sucursal que en [antes], o al menos la sucursal es [venueId]? */
+    fun sigueEn(venueId: String, antes: Long): Boolean = synchronized(lock) { epoch == antes || contexto?.second == venueId }
     private fun misma(session: Active, ids: Set<String>) = session.idsDeLaOrden.any { it in ids }
 
     fun sincronizarContexto(userId: String?, venueId: String?) = synchronized(lock) {

@@ -4,12 +4,17 @@ import android.util.Log
 import com.avoqado.pos.core.data.network.ApiService
 import com.avoqado.pos.core.data.network.SelloDePeticion
 import com.avoqado.pos.core.data.network.sinConfirmarTrasAutorizar
+import com.avoqado.pos.tables.presentation.olvidarPropinaSinCobrar
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -95,11 +100,13 @@ class TableServiceRepository @Inject constructor(
         id: String = java.util.UUID.randomUUID().toString(),
         /** hz:14c40593:D4: separar guarda la cuenta nueva junto con su fila ([guardarSeparacion]). */
         encolar: suspend (kotlinx.serialization.json.JsonObject) -> Unit = { syncOutbox.enqueue(venueId, type, it, id = id) },
+        /** hz:dcc82294:D6: quién y en qué sucursal lo tocó ([TableSession.contextoActual]). Si ya es otro, no se guarda: subiría a su nombre. */
+        quien: Long? = null,
         payload: suspend kotlinx.serialization.json.JsonObjectBuilder.() -> Unit,
     ): Result<T> = recoverCatching { e ->
         // hz:a3cf9914:D28: lo que se reenvió con el PIN del gerente y perdió la respuesta no se encola: la cola lo subiría sin el PIN, y
         // el SERVIDOR quizá ya lo hizo. Sube tal cual y la pantalla dice «No se pudo confirmar».
-        if (!isNetworkError(e) || e.sinConfirmarTrasAutorizar()) throw e
+        if (!isNetworkError(e) || e.sinConfirmarTrasAutorizar() || (quien != null && tableSession.contextoActual() != quien)) throw e
         val intent = kotlinx.serialization.json.buildJsonObject { payload() }
         if (type !in NO_CAMBIAN_EL_IMPORTE && "deshacerSeparacion" !in intent)
             (intent["localOrderId"] as? kotlinx.serialization.json.JsonPrimitive)?.let { importePorSincronizar(venueId, it.content) }
@@ -160,6 +167,17 @@ class TableServiceRepository @Inject constructor(
         val enCamino = try { syncOutbox.separacionEnCamino(venueId, orderId) }
             catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { true }
         if (enCamino) throw if (admiteCola) PorLaCola() else IllegalStateException(com.avoqado.pos.tables.domain.ESPERA_A_QUE_SE_SINCRONICE)
+    }
+
+    /**
+     * hz:dcc82294:D6 · Mover, asignar y los datos de la cuenta: gana el último. Con otro [tipo] igual de esta cuenta esperando en la cola, éste
+     * va detrás aunque haya red; si se le adelantara, el viejo subiría después y ganaría. Sin poder leer la cola, detrás.
+     */
+    private suspend fun detrasDeOtroIgual(venueId: String, orderId: String, tipo: String) {
+        val espera = try { syncOutbox.filasSinResolverDeLaOrden(venueId, setOf(orderId)).any { it.tipo == tipo &&
+            it.estado != com.avoqado.pos.core.data.local.database.SyncIntentEntity.STATUS_REJECTED } }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { true }
+        if (espera) throw PorLaCola()
     }
 
     /** El id de una cuenta abierta sin red en este aparato, aunque su apertura se acabe de confirmar: el SERVIDOR no la conoce por él. */
@@ -240,7 +258,10 @@ class TableServiceRepository @Inject constructor(
      * al anular una cuenta que quedó en la cola). El plano lo toma una sola vez al volver ([tomarAvisoDelPlano]).
      */
     private val avisoDelPlano = java.util.concurrent.atomic.AtomicReference<String?>(null)
-    fun avisarAlPlano(texto: String) { avisoDelPlano.set(texto) }
+    fun avisarAlPlano(texto: String) {
+        // hz:dcc82294:D6: con la mesa cerrada pueden terminar varios cambios antes de volver al plano: ninguno tapa a otro.
+        avisoDelPlano.updateAndGet { antes -> if (antes == null) texto else if (texto in antes.lines()) antes else "$antes\n$texto" }
+    }
     fun tomarAvisoDelPlano(): String? = avisoDelPlano.getAndSet(null)
 
     /**
@@ -1033,24 +1054,32 @@ class TableServiceRepository @Inject constructor(
     }.onFailure { Log.e(TAG, "❌ payOrderCash failed: ${it.message}") }
 
     /** "Mover": moves the OPEN check to another table (source freed, target occupied). D19: sin red queda [Aplicado.AL_SINCRONIZAR]. */
-    suspend fun moveOrder(venueId: String, orderId: String, targetTableId: String): Result<Aplicado> = runCatching {
-        detrasDeSuSeparacion(venueId, orderId)
-        apiService.moveOrder(venueId, orderId, MoveOrderRequest(targetTableId))
-        Aplicado.AHORA
-    }.orQueueOffline(venueId, "MOVE_ORDER", Aplicado.AL_SINCRONIZAR) {
-        putOrderRef(orderId)
-        put("targetTableId", kotlinx.serialization.json.JsonPrimitive(targetTableId))
-    }.onFailure { Log.e(TAG, "❌ moveOrder failed: ${it.message}") }
+    suspend fun moveOrder(venueId: String, orderId: String, targetTableId: String): Result<Aplicado> =
+        aunqueSalgaDeLaMesa(venueId, orderId, "MOVE_ORDER", siNo = "No se pudo mover la cuenta") { quien, eraLocal ->
+            runCatching {
+                detrasDeSuSeparacion(venueId, orderId)
+                detrasDeOtroIgual(venueId, orderId, "MOVE_ORDER")
+                apiService.moveOrder(venueId, orderId, MoveOrderRequest(targetTableId))
+                Aplicado.AHORA
+            }.orQueueOffline(venueId, "MOVE_ORDER", Aplicado.AL_SINCRONIZAR, quien = quien) {
+                putOrderRef(orderId, eraLocal)
+                put("targetTableId", kotlinx.serialization.json.JsonPrimitive(targetTableId))
+            }.onFailure { Log.e(TAG, "❌ moveOrder failed: ${it.message}") }
+        }
 
     /** "Asignar": reassigns the OPEN check to another waiter (tips/corte follow). D24: sin red queda [Aplicado.AL_SINCRONIZAR]. */
-    suspend fun assignOrder(venueId: String, orderId: String, staffId: String): Result<Aplicado> = runCatching {
-        detrasDeSuSeparacion(venueId, orderId)
-        apiService.assignOrder(venueId, orderId, AssignOrderRequest(staffId))
-        Aplicado.AHORA
-    }.orQueueOffline(venueId, "ASSIGN_ORDER", Aplicado.AL_SINCRONIZAR) {
-        putOrderRef(orderId)
-        put("staffId", kotlinx.serialization.json.JsonPrimitive(staffId))
-    }.onFailure { Log.e(TAG, "❌ assignOrder failed: ${it.message}") }
+    suspend fun assignOrder(venueId: String, orderId: String, staffId: String): Result<Aplicado> =
+        aunqueSalgaDeLaMesa(venueId, orderId, "ASSIGN_ORDER", siNo = "No se pudo asignar la cuenta") { quien, eraLocal ->
+            runCatching {
+                detrasDeSuSeparacion(venueId, orderId)
+                detrasDeOtroIgual(venueId, orderId, "ASSIGN_ORDER")
+                apiService.assignOrder(venueId, orderId, AssignOrderRequest(staffId))
+                Aplicado.AHORA
+            }.orQueueOffline(venueId, "ASSIGN_ORDER", Aplicado.AL_SINCRONIZAR, quien = quien) {
+                putOrderRef(orderId, eraLocal)
+                put("staffId", kotlinx.serialization.json.JsonPrimitive(staffId))
+            }.onFailure { Log.e(TAG, "❌ assignOrder failed: ${it.message}") }
+        }
 
     /** Menús del venue con su horario y cuál aplica ahora. Cache-first al fallar red. */
     suspend fun getMenus(venueId: String, enFondo: Boolean = false): Result<MenusPayload> = runCatching {
@@ -1102,7 +1131,9 @@ class TableServiceRepository @Inject constructor(
      * (`saldoDeMesaProvisional`); el SERVIDOR lee `serviceChargeId` y lo valora él. Una cuenta abierta sin red va directo a la cola.
      */
     suspend fun applyServiceCharge(venueId: String, orderId: String, serviceChargeId: String, visto: ServiceChargeOption? = null): Result<Aplicado> =
-        aunqueSalgaDeLaMesa(venueId, orderId, serviceChargeId, com.avoqado.pos.tables.domain.CARGO_EN_CAMINO) { mandarCargo(venueId, orderId, serviceChargeId, visto) }
+        aunqueSalgaDeLaMesa(venueId, orderId, serviceChargeId, com.avoqado.pos.tables.domain.CARGO_EN_CAMINO, "No se pudo aplicar el cobro") { _, _ ->
+            mandarCargo(venueId, orderId, serviceChargeId, visto)
+        }
 
     private suspend fun mandarCargo(venueId: String, orderId: String, serviceChargeId: String, visto: ServiceChargeOption?): Result<Aplicado> {
         // Antes de leer la cola: mientras se lee, la apertura puede subir y el id dejar de verse local.
@@ -1195,7 +1226,8 @@ class TableServiceRepository @Inject constructor(
         esperadoElegido: EsperadoDeUnir? = null,
         /** hz:14c40593:D4: «Deshacer separación»: el origen regresa a la cuenta de la que salió, como si no se hubiera separado. */
         deshacerSeparacion: Boolean = false,
-    ): Result<Aplicado> {
+    ): Result<Aplicado> = aunqueSalgaDeLaMesa(venueId, destinoElegido, "MERGE_ORDERS",
+        siNo = if (deshacerSeparacion) "No se pudo deshacer la separación" else "No se pudo fusionar") { quien, _ ->
         // Ola 7 (r11): la COLA decide para las dos cuentas: si cualquiera tiene trabajo en camino (su apertura, una ronda), la unión sale
         // por la cola detrás de él (nunca «la cuenta origen no tiene artículos»), con el id local en su campo local; si no, HTTP con los
         // ids del servidor. El origen de `esperado` es el mismo id que se manda.
@@ -1206,12 +1238,12 @@ class TableServiceRepository @Inject constructor(
             if (it.orderId == origenElegido) it.copy(orderId = origen.id) else it
         })
         val toque = java.util.UUID.randomUUID().toString()
-        return runCatching {
+        runCatching {
         if (porCola) throw PorLaCola()
         apiService.mergeOrders(venueId, destino.id, MergeOrdersRequest(origen.id, porCuenta = true, esperado = esperado,
             httpOperation = llaveDelCanje(toque, syncOutbox.deviceId), deshacerSeparacion = true.takeIf { deshacerSeparacion }))
         Aplicado.AHORA
-    }.orQueueOffline(venueId, "MERGE_ORDERS", Aplicado.AL_SINCRONIZAR, id = toque, encolar = {
+    }.orQueueOffline(venueId, "MERGE_ORDERS", Aplicado.AL_SINCRONIZAR, id = toque, quien = quien, encolar = {
         syncOutbox.enqueue(venueId, "MERGE_ORDERS", it, id = toque)
         // Detrás de su separación, que tampoco ha subido: aquí la cuenta ya es la de antes. Si ya subió, las dos esperan al SERVIDOR.
         if (deshacerSeparacion && origen.local) regresaron(venueId, destino.id, origen.id)
@@ -1222,7 +1254,8 @@ class TableServiceRepository @Inject constructor(
         put("porCuenta", kotlinx.serialization.json.JsonPrimitive(true)) // la misma marca que en línea (Codex r5 #1)
         esperado?.let { put("esperado", cacheJson.encodeToJsonElement(EsperadoDeUnir.serializer(), it)) }
         if (deshacerSeparacion) put("deshacerSeparacion", kotlinx.serialization.json.JsonPrimitive(true))
-    }.onFailure { Log.e(TAG, "❌ mergeOrders failed: ${it.message}") }
+    }.onSuccess { secureStorage.olvidarPropinaSinCobrar(venueId, destinoElegido) }
+        .onFailure { Log.e(TAG, "❌ mergeOrders failed: ${it.message}") }
     }
 
     /**
@@ -1234,22 +1267,26 @@ class TableServiceRepository @Inject constructor(
      * asientos que el server no llegue a crear (el más bajo se queda en la
      * cuenta original) simplemente no se mapean.
      */
-    suspend fun splitOrderBySeat(venueId: String, orderId: String, seats: List<Int>): Result<Aplicado> = runCatching {
-        detrasDeSuSeparacion(venueId, orderId)
-        apiService.splitOrderBySeat(venueId, orderId)
-        syncOutbox.anotarHechoEnLinea(venueId, "SPLIT_BY_SEAT", orderId)
-        Aplicado.AHORA
-    }.orQueueOffline(venueId, "SPLIT_BY_SEAT", Aplicado.AL_SINCRONIZAR) {
-        putOrderRef(orderId)
-        put(
-            "seatLocalOrderIds",
-            kotlinx.serialization.json.buildJsonObject {
-                seats.forEach { seat ->
-                    put(seat.toString(), kotlinx.serialization.json.JsonPrimitive(java.util.UUID.randomUUID().toString()))
-                }
-            },
-        )
-    }.onFailure { Log.e(TAG, "❌ splitOrderBySeat failed: ${it.message}") }
+    suspend fun splitOrderBySeat(venueId: String, orderId: String, seats: List<Int>): Result<Aplicado> =
+        aunqueSalgaDeLaMesa(venueId, orderId, "SPLIT_BY_SEAT", siNo = "No se pudo dividir por puesto") { quien, eraLocal ->
+            runCatching {
+                detrasDeSuSeparacion(venueId, orderId)
+                apiService.splitOrderBySeat(venueId, orderId)
+                syncOutbox.anotarHechoEnLinea(venueId, "SPLIT_BY_SEAT", orderId)
+                Aplicado.AHORA
+            }.orQueueOffline(venueId, "SPLIT_BY_SEAT", Aplicado.AL_SINCRONIZAR, quien = quien) {
+                putOrderRef(orderId, eraLocal)
+                put(
+                    "seatLocalOrderIds",
+                    kotlinx.serialization.json.buildJsonObject {
+                        seats.forEach { seat ->
+                            put(seat.toString(), kotlinx.serialization.json.JsonPrimitive(java.util.UUID.randomUUID().toString()))
+                        }
+                    },
+                )
+            }.onSuccess { secureStorage.olvidarPropinaSinCobrar(venueId, orderId) }
+                .onFailure { Log.e(TAG, "❌ splitOrderBySeat failed: ${it.message}") }
+        }
 
     /**
      * hz:14c40593:D4 · Separar por la cola: la cuenta [nueva] existe en este aparato hasta que su separación suba. En orden:
@@ -1415,21 +1452,47 @@ class TableServiceRepository @Inject constructor(
          * la cola: una cortesía que sube después cubre ésos y no lo que otra caja agregó. En línea no hace falta: se aplica en el momento.
          */
         baseItemIds: List<String> = emptyList(),
-    ): Result<Aplicado> = aunqueSalgaDeLaMesa(venueId, orderId, discountId, com.avoqado.pos.tables.domain.DESCUENTO_EN_CAMINO) {
+    ): Result<Aplicado> = aunqueSalgaDeLaMesa(venueId, orderId, discountId, com.avoqado.pos.tables.domain.DESCUENTO_EN_CAMINO, "No se pudo aplicar el descuento") { _, _ ->
         mandarDescuento(venueId, orderId, discountId, pideAprobacion, motivo, baseItemIds)
     }
 
     /**
      * La barra de abajo cierra la mesa con el SERVIDOR colgado («atrás» no deja): el envío termina igual y, si falla, queda en la cola; al
-     * volver, otro toque no manda otro mientras el primero siga en el aire. Descuentos y, desde hz:dcc82294:D4, cobros por servicio.
+     * volver, otro toque no manda otro mientras el primero siga en el aire. Descuentos; desde hz:dcc82294:D4, cobros por servicio; y desde
+     * hz:dcc82294:D6, todo lo de la cuenta que se encola menos «Separar» (su ventana tapa la barra).
+     *
+     * Con la pantalla ya cerrada, aquí se acaba: el plano dice qué pasó ([siNo] y el motivo, o que quedó en la cola) y quien llamó no sigue
+     * (regresaría al plano desde otra pantalla o soltaría la cuenta que el mesero volvió a abrir). Lo que tenga que pasar siempre va en [envio].
+     *
+     * [envio] recibe lo que era cierto al tocar: quién y en qué sucursal, y si la cuenta todavía era sólo de este aparato ([putOrderRef]).
      */
-    private suspend fun aunqueSalgaDeLaMesa(venueId: String, orderId: String, id: String, enCamino: String, envio: suspend () -> Result<Aplicado>): Result<Aplicado> {
+    private suspend fun <T> aunqueSalgaDeLaMesa(venueId: String, orderId: String, id: String,
+        enCamino: String = com.avoqado.pos.tables.domain.CAMBIO_EN_CAMINO, siNo: String,
+        envio: suspend (quien: Long, eraLocal: Boolean) -> Result<T>): Result<T> {
+        val quien = tableSession.contextoActual()
+        val eraLocal = esIdLocal(orderId)
+        val mesa = _tables.value.firstNotNullOfOrNull { t -> t.openOrders.firstOrNull { it.id == orderId }
+            ?.let { com.avoqado.pos.tables.domain.etiquetaDeMesa(t.number, t.isTabSlot, it.name) + ": " } }.orEmpty()
         val gesto = Triple(venueId, orderId, id)
         if (!enElAire.add(gesto)) return Result.failure(IllegalStateException(enCamino))
-        return try {
-            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { envio() }
+        val resultado = try {
+            withContext(kotlinx.coroutines.NonCancellable) { envio(quien, eraLocal) }
         } finally { enElAire.remove(gesto) }
+        // En otra sucursal no se avisa: la mesa no es de ahí.
+        if (!currentCoroutineContext().isActive && tableSession.sigueEn(venueId, quien)) {
+            val e = resultado.exceptionOrNull()
+            if (e != null) avisarAlPlano(mesa + when {
+                // Sin respuesta y sin guardarse en la cola (entró otra persona, o pedía el PIN): no se sabe si el SERVIDOR lo hizo.
+                isNetworkError(e) || e.sinConfirmarTrasAutorizar() -> com.avoqado.pos.tables.domain.NO_SE_PUDO_CONFIRMAR
+                else -> com.avoqado.pos.core.data.network.ServerErrorText.humanizeCancelacionDeCuenta(e, siNo).let { if (it == siNo) siNo else "$siNo: $it" }
+            }) else if (quedoEnLaCola(resultado.getOrNull())) avisarAlPlano(mesa + com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
+        }
+        currentCoroutineContext().ensureActive()
+        return resultado
     }
+
+    private fun quedoEnLaCola(que: Any?) = que == Aplicado.AL_SINCRONIZAR || que == DesenlaceDelManual.GUARDADO_SIN_RED ||
+        (que as? DetallesGuardados)?.aplicado == Aplicado.AL_SINCRONIZAR
 
     private val enElAire = java.util.concurrent.ConcurrentHashMap.newKeySet<Triple<String, String, String>>()
 
@@ -1491,7 +1554,8 @@ class TableServiceRepository @Inject constructor(
         motivo: com.avoqado.pos.pos.domain.MotivoElegido?,
         encolarSinRed: Boolean,
         provisional: Boolean,
-    ): Result<DesenlaceDelManual> {
+    ): Result<DesenlaceDelManual> = aunqueSalgaDeLaMesa(venueId, orderId, "manual", com.avoqado.pos.tables.domain.DESCUENTO_EN_CAMINO,
+        "No se pudo aplicar el descuento") { quien, eraLocal ->
         val enLinea: Result<DesenlaceDelManual> = if (provisional && encolarSinRed) {
             Result.failure(java.io.IOException("Cuenta abierta sin red: el descuento va detrás de su apertura en la cola"))
         } else {
@@ -1512,15 +1576,15 @@ class TableServiceRepository @Inject constructor(
                 DesenlaceDelManual.APLICADO
             }
         }
-        val resultado = if (!encolarSinRed) enLinea else enLinea.orQueueOffline(venueId, "APPLY_DISCOUNT", DesenlaceDelManual.GUARDADO_SIN_RED) {
-            putOrderRef(orderId)
+        val resultado = if (!encolarSinRed) enLinea else enLinea.orQueueOffline(venueId, "APPLY_DISCOUNT", DesenlaceDelManual.GUARDADO_SIN_RED, quien = quien) {
+            putOrderRef(orderId, eraLocal)
             put("manual", payloadDelManual(manual))
             motivo?.let { m ->
                 put("reason", kotlinx.serialization.json.JsonPrimitive(m.motivo))
                 m.comentario?.let { put("reasonComment", kotlinx.serialization.json.JsonPrimitive(it)) }
             }
         }
-        return resultado.onFailure { Log.e(TAG, "❌ applyManualOrderDiscount failed: ${it.message}") }
+        resultado.onFailure { Log.e(TAG, "❌ applyManualOrderDiscount failed: ${it.message}") }
     }
 
     /**
@@ -1550,13 +1614,13 @@ class TableServiceRepository @Inject constructor(
      * [baseItemIds] (hz:1c2e2347:D7): los renglones que la caja VEÍA, con la forma de [applyOrderDiscount]. Sólo viaja en la cola: al subir,
      * el SERVIDOR regala ésos y no lo que otra caja agregó mientras tanto. `null` (el lote del plano, que no los tiene a la vista): como antes.
      */
-    suspend fun compWholeOrder(venueId: String, orderId: String, reason: String, baseItemIds: List<String>? = null): Result<Aplicado> {
-        val eraLocal = esIdLocal(orderId)
-        return runCatching {
+    suspend fun compWholeOrder(venueId: String, orderId: String, reason: String, baseItemIds: List<String>? = null): Result<Aplicado> =
+        aunqueSalgaDeLaMesa(venueId, orderId, "COMP_ORDER", siNo = "No se pudo dar la cortesía") { quien, eraLocal ->
+        runCatching {
             detrasDeSuSeparacion(venueId, orderId)
             apiService.compWholeOrder(venueId, orderId, CompItemRequest(reason))
             Aplicado.AHORA
-        }.orQueueOffline(venueId, "COMP_ORDER", Aplicado.AL_SINCRONIZAR) {
+        }.orQueueOffline(venueId, "COMP_ORDER", Aplicado.AL_SINCRONIZAR, quien = quien) {
             putOrderRef(orderId, eraLocal)
             put("reason", kotlinx.serialization.json.JsonPrimitive(reason))
             val base = baseItemIds?.filter { it.isNotBlank() }?.distinct()
@@ -1586,16 +1650,22 @@ class TableServiceRepository @Inject constructor(
      * Detalles del cheque: nombre/notas/comensales/cliente (null = sin cambio). hz:d8f737a3:D3: dice si el SERVIDOR lo aplicó ya
      * ([Aplicado.AHORA], con lo que quitó al cambiar la clienta) o quedó en la cola ([Aplicado.AL_SINCRONIZAR]).
      */
-    suspend fun updateOrderDetails(venueId: String, orderId: String, request: OrderDetailsRequest): Result<DetallesGuardados> = runCatching {
-        detrasDeSuSeparacion(venueId, orderId)
-        val respuesta = apiService.updateOrderDetails(venueId, orderId, request)
-        DetallesGuardados(Aplicado.AHORA, respuesta.data?.removedDiscounts.orEmpty().map { it.name })
-    }.orQueueOffline(venueId, "UPDATE_DETAILS", DetallesGuardados(Aplicado.AL_SINCRONIZAR)) {
-        putOrderRef(orderId)
-        cacheJson.encodeToJsonElement(OrderDetailsRequest.serializer(), request)
-            .let { it as kotlinx.serialization.json.JsonObject }
-            .forEach { (k, v) -> if (v !is kotlinx.serialization.json.JsonNull) put(k, v) }
-    }.onFailure { Log.e(TAG, "❌ updateOrderDetails failed: ${it.message}") }
+    suspend fun updateOrderDetails(venueId: String, orderId: String, request: OrderDetailsRequest): Result<DetallesGuardados> {
+        val cambios = (cacheJson.encodeToJsonElement(OrderDetailsRequest.serializer(), request) as kotlinx.serialization.json.JsonObject)
+            .filterValues { it !is kotlinx.serialization.json.JsonNull }
+        // hz:dcc82294:D6: el freno es por lo que cambia: con la red lenta, el nombre y en seguida los comensales salen los dos.
+        return aunqueSalgaDeLaMesa(venueId, orderId, "UPDATE_DETAILS ${cambios.keys.sorted()}", siNo = "No se pudo actualizar la cuenta") { quien, eraLocal ->
+            runCatching {
+                detrasDeSuSeparacion(venueId, orderId)
+                detrasDeOtroIgual(venueId, orderId, "UPDATE_DETAILS")
+                val respuesta = apiService.updateOrderDetails(venueId, orderId, request)
+                DetallesGuardados(Aplicado.AHORA, respuesta.data?.removedDiscounts.orEmpty().map { it.name })
+            }.orQueueOffline(venueId, "UPDATE_DETAILS", DetallesGuardados(Aplicado.AL_SINCRONIZAR), quien = quien) {
+                putOrderRef(orderId, eraLocal)
+                cambios.forEach { (k, v) -> put(k, v) }
+            }.onFailure { Log.e(TAG, "❌ updateOrderDetails failed: ${it.message}") }
+        }
+    }
 
     /** "Dar de cortesía": comps one line of the open order (stays on the check, costs 0). */
     suspend fun compItem(venueId: String, orderId: String, itemId: String, reason: String): Result<Unit> = runCatching {
@@ -1627,19 +1697,19 @@ class TableServiceRepository @Inject constructor(
     suspend fun cancelOrder(venueId: String, elegida: String, reason: String,
         /** Ola 4: dónde estaba la cuenta al elegirla; el SERVIDOR la rechaza con `ORDER_MOVED` si cambió (también en la cola). */
         esperado: EsperadoDeAnular? = null,
-    ): Result<Aplicado> {
+    ): Result<Aplicado> = aunqueSalgaDeLaMesa(venueId, elegida, "CANCEL_ORDER", siNo = "No se pudo cancelar la cuenta") { quien, _ ->
         // hz:14c40593:D4: el efectivo que el SERVIDOR rechazó ya está en la caja y sólo la cuenta dice de qué fue. Sin poder leer la cola, por ella.
         val efectivoRechazado = try { syncOutbox.trabajoSinResolverDeLaOrden(venueId, llavesEnLaCola(venueId, elegida)).cobroRechazado }
             catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { false }
-        if (efectivoRechazado) return Result.failure(IllegalStateException(com.avoqado.pos.tables.presentation.MESA_COBRO_POR_REVISAR))
+        if (efectivoRechazado) return@aunqueSalgaDeLaMesa Result.failure(IllegalStateException(com.avoqado.pos.tables.presentation.MESA_COBRO_POR_REVISAR))
         // Ola 7: la cola decide (r11): con trabajo de la cuenta en camino, por la cola detrás de él; si no, HTTP con el id del servidor.
         val envio = envioDe(venueId, elegida)
-        return runCatching {
+        runCatching {
         if (envio.porCola) throw PorLaCola()
         apiService.cancelOrder(venueId, envio.id, CancelOrderRequest(reason, esperado))
         syncOutbox.anotarHechoEnLinea(venueId, "CANCEL_ORDER", envio.id)
         Aplicado.AHORA
-    }.orQueueOffline(venueId, "CANCEL_ORDER", Aplicado.AL_SINCRONIZAR) {
+    }.orQueueOffline(venueId, "CANCEL_ORDER", Aplicado.AL_SINCRONIZAR, quien = quien) {
         put(if (envio.local) "localOrderId" else "orderId", kotlinx.serialization.json.JsonPrimitive(envio.id))
         put("reason", kotlinx.serialization.json.JsonPrimitive(reason))
         esperado?.let { put("esperado", cacheJson.encodeToJsonElement(EsperadoDeAnular.serializer(), it)) }
