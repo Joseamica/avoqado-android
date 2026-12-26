@@ -392,15 +392,19 @@ class ClassSessionDetailViewModel @Inject constructor(
     /** hz:0e9fdf20:D4: la lista de la clase no dice si alguien pagó en línea; su ficha sí. */
     suspend fun loQuePago(reservationId: String): Result<Reservation> = reservationRepository.releer(reservationId)
 
-    /** Lo que se devolvió al cancelarla. Pudieron pagar más con la ventana abierta: vale lo que contestó el SERVIDOR, no lo que ella decía. */
+    /**
+     * Lo que se mandó devolver al cancelarla. Pudieron pagar más con la ventana abierta: vale lo que contestó el SERVIDOR, no lo que ella decía. En
+     * cero sólo si ella había anunciado algo.
+     */
     var devuelto: DevolucionesDeLaClase? = null
         private set
 
     fun cancel() {
         submit("Sesión cancelada") {
             _cancelando.value = true
+            val anunciado = (_session.value?.cancelRefunds?.count ?: 0) > 0
             repository.cancel(sessionId)
-                .onSuccess { clase -> devuelto = clase.depositRefunds?.takeIf { it.count > 0 } }
+                .onSuccess { clase -> devuelto = clase.depositRefunds?.takeIf { it.count > 0 || anunciado } }
                 .also { _cancelando.value = false }
         }
     }

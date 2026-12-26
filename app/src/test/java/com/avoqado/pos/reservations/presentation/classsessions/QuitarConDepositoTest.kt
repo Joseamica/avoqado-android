@@ -401,9 +401,9 @@ class QuitarConDepositoTest {
         assertEquals(antes, lecturas)
     }
 
-    /** La ventana decía una de $300; pagaron dos más mientras estaba abierta. */
-    private fun cancelarYContesta(depositRefunds: String) {
-        abrir(clase(devoluciones(1, "300")))
+    /** [anunciado]: cuántas decía la ventana que se devolvían. */
+    private fun cancelarYContesta(depositRefunds: String, anunciado: Int = 1) {
+        abrir(clase(devoluciones(anunciado, "${anunciado * 300}")))
         coEvery { api.cancel("s1") } answers {
             laClase = laClase.copy(status = ClassSessionStatus.CANCELLED)
             Result.success(clase(""","status":"CANCELLED"$depositRefunds"""))
@@ -413,14 +413,30 @@ class QuitarConDepositoTest {
         sale("Sesión cancelada")
     }
 
-    @Test fun `P1 la clase cancelada dice cuanto se devolvio de verdad, y se cierra despues de leerlo`() {
-        cancelarYContesta(""","depositRefunds":{"count":3,"total":"900"}""")
-        sale("Se devuelven \$900.00 en total de 3 reservas pagadas en línea.")
+    /** El banco puede rechazar alguna: no se promete que ya la aceptó. */
+    private fun diceComoQuedo(depositRefunds: String, texto: String) {
+        cancelarYContesta(""","depositRefunds":$depositRefunds""")
+        sale(texto)
+        rule.onNodeWithText("Se devuelve", substring = true).assertDoesNotExist()
         assertEquals("se cierra antes de leerlo", false, cerrada)
         rule.mainClock.advanceTimeBy(5_000)
         assertEquals(true, cerrada)
         noSale("Sesión cancelada")
     }
+
+    /** La ventana decía una de $300; pagaron dos más mientras estaba abierta. */
+    @Test fun `P1 la clase cancelada dice cuanto va en camino de verdad, y se cierra despues de leerlo`() =
+        diceComoQuedo("""{"count":3,"total":"900"}""", "Devolución en proceso: \$900.00 en total de 3 reservas pagadas en línea.")
+
+    @Test fun `la clase cancelada con una sola pagada`() =
+        diceComoQuedo("""{"count":1,"total":"300"}""", "Devolución en proceso: \$300.00 de una reserva pagada en línea.")
+
+    @Test fun `la clase cancelada con un monto ilegible no inventa cuanto`() =
+        diceComoQuedo("""{"count":3,"total":"?"}""", "Devolución en proceso: el dinero de 3 reservas pagadas en línea.")
+
+    /** Llegó el único que había pagado, u otra persona la canceló antes: la ventana prometía $300. */
+    @Test fun `P1 se anuncio una devolucion y esta cancelacion no pidio ninguna - lo dice`() =
+        diceComoQuedo("""{"count":0,"total":"0"}""", "En esta cancelación no se pidió ninguna devolución: revisa cómo quedó cada reserva.")
 
     @Test fun `P1 mientras se cancela la clase el boton lo dice, y no se puede tocar otra vez`() {
         val respuesta = CompletableDeferred<Result<ClassSession>>()
@@ -452,13 +468,13 @@ class QuitarConDepositoTest {
         rule.onNodeWithText("Cancelar sesión").assertIsEnabled()
     }
 
-    private fun comoSiempre(depositRefunds: String) {
-        cancelarYContesta(depositRefunds)
-        rule.onNodeWithText("Se devuelve", substring = true).assertDoesNotExist()
+    private fun comoSiempre(depositRefunds: String, anunciado: Int) {
+        cancelarYContesta(depositRefunds, anunciado)
+        rule.onNodeWithText("evol", substring = true).assertDoesNotExist() // ni «Devolución» ni «devolvió»
         assertEquals(true, cerrada)
     }
-    @Test fun `la clase cancelada sin nada que devolver dice lo de siempre`() = comoSiempre(""","depositRefunds":{"count":0,"total":"0"}""")
-    @Test fun `la clase cancelada en un SERVIDOR anterior dice lo de siempre`() = comoSiempre("")
+    @Test fun `la clase cancelada sin nada que devolver dice lo de siempre`() = comoSiempre(""","depositRefunds":{"count":0,"total":"0"}""", anunciado = 0)
+    @Test fun `la clase cancelada en un SERVIDOR anterior dice lo de siempre`() = comoSiempre("", anunciado = 1)
 
     @Test fun `P1 cancelar la clase sin respuesta - no afirma nada, dura y ensena como quedo`() {
         abrir(clase(devoluciones(1, "300")))

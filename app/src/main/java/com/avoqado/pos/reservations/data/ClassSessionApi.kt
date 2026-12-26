@@ -142,7 +142,7 @@ class ClassSessionApi @Inject constructor(
         throw when {
             e is SesionSinRenovar || e.message == RED_DEL_LOCAL -> e // no llegó, y ya trae su texto
             nuncaSalio(e) -> ClassSessionRepository.OfflineRequiredException()
-            e is java.io.IOException || e is SerializationException || e.message.orEmpty().startsWith("HTTP 5") -> ClaseSinConfirmar()
+            e is java.io.IOException || e is SerializationException || (e is NoDelServidor && e.codigo in 500..599) -> ClaseSinConfirmar()
             else -> e
         }
     }
@@ -199,9 +199,12 @@ class ClassSessionApi @Inject constructor(
                 // 409/422 y demás: el server manda el motivo EXACTO en español
                 // ("ya hay una clase a esa hora", "requiere N min de
                 // anticipación") — mostrarlo gana sobre un texto genérico.
-                else -> error(apiErrorMessage(code, body))
+                else -> throw NoDelServidor(code, apiErrorMessage(code, body))
             }
         }
+
+    /** Con su código: el texto de un 5xx puede ser el del SERVIDOR y ya no decir «HTTP 5…». */
+    private class NoDelServidor(val codigo: Int, motivo: String) : IllegalStateException(motivo)
 
     private companion object {
         const val RED_DEL_LOCAL = "La red del local no dejó pasar la conexión con Avoqado"

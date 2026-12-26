@@ -292,7 +292,7 @@ fun ClassSessionDetailScreen(
         val devuelto = viewModel.devuelto?.takeIf { label == CANCELADA }
         AvoqadoSuccessToast(
             message = label,
-            subtitle = devuelto?.let(::cuantoSeDevuelve),
+            subtitle = devuelto?.let(::comoVaLaDevolucion),
             onDismiss = {
                 success = null
                 if (devuelto != null) onClose()
@@ -366,15 +366,22 @@ private fun QuitarDeLaClase(
 
 private const val CANCELADA = "Sesión cancelada"
 
+/** [monto] null: no se pudo leer. */
+private fun DevolucionesDeLaClase.deCuales(monto: String?): String {
+    val cuales = if (count == 1) "una reserva pagada en línea." else "$count reservas pagadas en línea."
+    return if (monto == null) "el dinero de $cuales" else if (count == 1) "$monto de $cuales" else "$monto en total de $cuales"
+}
+
+/** Antes de cancelarla. */
 private fun cuantoSeDevuelve(d: DevolucionesDeLaClase): String {
     val monto = montoDelAnticipo(d.total)
-    val cuales = if (d.count == 1) "una reserva pagada en línea." else "${d.count} reservas pagadas en línea."
-    return when {
-        monto == null -> "Se devuelve el dinero de $cuales"
-        d.count == 1 -> "Se devuelven $monto de $cuales"
-        else -> "Se devuelven $monto en total de $cuales"
-    }
+    return (if (monto == null) "Se devuelve " else "Se devuelven ") + d.deCuales(monto)
 }
+
+/** Ya cancelada: el banco puede rechazar alguna, y no se promete que ya la aceptó. En cero, otra persona pudo cancelarla antes y sí van en camino. */
+private fun comoVaLaDevolucion(d: DevolucionesDeLaClase): String =
+    if (d.count == 0) "En esta cancelación no se pidió ninguna devolución: revisa cómo quedó cada reserva."
+    else "Devolución en proceso: " + d.deCuales(montoDelAnticipo(d.total))
 
 /** hz:0e9fdf20:D4: no pregunta qué hacer con ese dinero: el que cancela es el negocio, y se devuelve. */
 @Composable
