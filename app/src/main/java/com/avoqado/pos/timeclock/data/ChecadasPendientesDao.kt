@@ -163,7 +163,6 @@ internal fun motivoDeChecada(codigo: String?, mensaje: String?): String = when (
     "ENTRADA_SE_ENCIMA", "SALIDA_SE_ENCIMA" -> "Se encima con otro turno suyo."
     "YA_TIENE_SALIDA" -> "Ese turno ya tenía su salida."
     "SALIDA_ANTES_DE_ENTRADA", "DESCANSO_ANTES_DE_ENTRADA" -> "Es de antes de su entrada."
-    "SIN_DESCANSO" -> "No tenía ningún descanso empezado a esa hora."
     "PERSONA_DADA_DE_BAJA" -> "A esa hora ya no trabajaba en esta sucursal."
     else -> mensaje ?: "El servidor no la aceptó."
 }

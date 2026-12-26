@@ -377,7 +377,7 @@ class ColaDeChecadasTest {
         for ((codigo, status) in definitivos) {
             assertEquals(codigo, RespuestaDeChecada.Rechazada(codigo, "No", true, status), leerRespuestaDeChecada(rechazo(status, codigo, "No")))
         }
-        for (codigo in listOf("YA_TIENE_ENTRADA", "ENTRADA_NO_ENCONTRADA", "ENTRADA_SE_ENCIMA", "SIN_DESCANSO", "UNO_QUE_NO_CONOCE")) {
+        for (codigo in listOf("YA_TIENE_ENTRADA", "ENTRADA_NO_ENCONTRADA", "ENTRADA_SE_ENCIMA", "UNO_QUE_NO_CONOCE")) {
             assertEquals(codigo, RespuestaDeChecada.Rechazada(codigo, "No", false, 409), leerRespuestaDeChecada(rechazo(409, codigo, "No")))
         }
         assertEquals(
