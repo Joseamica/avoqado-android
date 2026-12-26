@@ -253,7 +253,7 @@ fun IssueRefundSheet(
     var reparto by remember(transaction.id) { elegido<Pair<PedidoDeReparto, Reparto>?>("reparto") { null } }
     var vueltaDelReparto by remember(transaction.id) { mutableIntStateOf(0) }
     val seReparte = puedeRepartirse && (!cabeEnEsteCobro ||
-        (reparto?.takeIf { it.first.items == itemsParaEnvio }?.second as? Reparto.Listo)?.vista?.partesPorConfirmar(transaction.id) != null)
+        (reparto?.takeIf { it.first.items == itemsParaEnvio }?.second as? Reparto.Listo)?.vista?.partesPorConfirmar(transaction.id, cabeEnEsteCobro) != null)
     // «Devolver con»: null = por el mismo medio. Sólo hay selector si el servidor lo dice (`canChooseRefundMethod`), o si se puede
     // devolver a saldo a favor (entonces también una tarjeta de la terminal gana su pastilla del mismo medio). La venta de una
     // tarjeta de regalo (`soloCompleto`) no se devuelve a saldo.
@@ -285,7 +285,7 @@ fun IssueRefundSheet(
     val pedidoDeReparto = if (puedeRepartirse && (!cabeEnEsteCobro || !enTerminal)) PedidoDeReparto(itemsParaEnvio, aSaldoAFavor) else null
     val repartoVigente = reparto?.takeIf { it.first == pedidoDeReparto }?.second
     val vistaDelReparto = (repartoVigente as? Reparto.Listo)?.vista
-    val partes = vistaDelReparto?.partesPorConfirmar(transaction.id)
+    val partes = vistaDelReparto?.partesPorConfirmar(transaction.id, cabeEnEsteCobro)
     LaunchedEffect(pedidoDeReparto, vueltaDelReparto) {
         // Al girar la tableta se conserva lo ya calculado: un reenvío tras perder la respuesta lleva las mismas partes y la misma llave.
         if (pedidoDeReparto == null || repartoVigente is Reparto.Listo) return@LaunchedEffect

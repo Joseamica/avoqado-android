@@ -21,9 +21,14 @@ data class RefundPreview(
     val tipAvailableCents: Int = 0,
     val tipDefault: Boolean = false,
 ) {
-    /** Las partes que hay que confirmar; `null` si todo sale del cobro abierto (la devolución de siempre) o no hay reparto. */
-    fun partesPorConfirmar(cobroAbierto: String): List<RefundPreviewPart>? =
-        parts?.takeUnless { it.isEmpty() || it.size == 1 && it[0].paymentId == cobroAbierto }
+    /**
+     * Las partes que hay que confirmar; `null` si no hay reparto o si es la devolución de siempre: todo sale del cobro abierto, o lo
+     * elegido cabe en él y el reparto no lo cuenta (se devuelve por su propio camino).
+     */
+    fun partesPorConfirmar(cobroAbierto: String, cabeEnEsteCobro: Boolean): List<RefundPreviewPart>? {
+        val delAbierto = parts?.any { it.paymentId == cobroAbierto } == true
+        return parts?.takeUnless { it.isEmpty() || (if (delAbierto) it.size == 1 else cabeEnEsteCobro) }
+    }
 }
 
 @Serializable

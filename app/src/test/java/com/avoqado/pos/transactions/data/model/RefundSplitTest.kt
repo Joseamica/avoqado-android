@@ -23,11 +23,13 @@ class RefundSplitTest {
     private val transferencia = RefundPreviewPart("otro", 50000, 0, "BANK_TRANSFER")
 
     @Test fun `todo del cobro abierto es la devolucion de siempre y lo demas se confirma por partes`() {
-        assertNull(RefundPreview(parts = listOf(efectivo)).partesPorConfirmar("abierto"))
-        assertNull(RefundPreview(parts = null).partesPorConfirmar("abierto"))
-        assertNull(RefundPreview(parts = emptyList()).partesPorConfirmar("abierto"))
-        assertEquals(listOf(efectivo, transferencia), RefundPreview(parts = listOf(efectivo, transferencia)).partesPorConfirmar("abierto"))
-        assertEquals("una sola parte, pero de OTRO cobro", listOf(transferencia), RefundPreview(parts = listOf(transferencia)).partesPorConfirmar("abierto"))
+        assertNull(RefundPreview(parts = listOf(efectivo)).partesPorConfirmar("abierto", false))
+        assertNull(RefundPreview(parts = null).partesPorConfirmar("abierto", false))
+        assertNull(RefundPreview(parts = emptyList()).partesPorConfirmar("abierto", false))
+        assertEquals(listOf(efectivo, transferencia), RefundPreview(parts = listOf(efectivo, transferencia)).partesPorConfirmar("abierto", false))
+        assertEquals("una sola parte, pero de OTRO cobro", listOf(transferencia), RefundPreview(parts = listOf(transferencia)).partesPorConfirmar("abierto", false))
+        assertNull("cabe aquí y el reparto no cuenta este cobro", RefundPreview(parts = listOf(transferencia)).partesPorConfirmar("abierto", true))
+        assertEquals("su servicio en % se pagó en otro", 2, RefundPreview(parts = listOf(efectivo, transferencia)).partesPorConfirmar("abierto", true)?.size)
     }
 
     @Test fun `sin la casilla la propina de cada parte viaja en cero`() {
