@@ -92,6 +92,7 @@ import com.avoqado.pos.transactions.data.model.refundChainRules
 import com.avoqado.pos.transactions.data.model.refundMethodForSubmit
 import com.avoqado.pos.transactions.data.model.RefundAmountCalculator
 import com.avoqado.pos.transactions.data.model.avisoDeProductosSobreElTope
+import com.avoqado.pos.transactions.data.model.avisoDeQuienDevuelve
 import com.avoqado.pos.transactions.data.model.avisoDeSoloRegistro
 import com.avoqado.pos.transactions.data.model.centavosDelImporte
 import com.avoqado.pos.transactions.data.model.importeEnCentavosExactos
@@ -980,13 +981,15 @@ fun IssueRefundSheet(
                 val medio = if (chain.isCredit) transaction.chainRefundMethod else transaction.method
                 val laLeyendaPuedeDecirlo = opcionesDeDevolucion.isNotEmpty() && !chain.isCredit
                 if (bloqueo == null && avisoDeSoloRegistro(enTerminal, laLeyendaPuedeDecirlo, devolverCon, medio, transaction.refundToGiftCardBalance)) {
-                    Text(
-                        text = "Esto sólo lo registra: devuélvele el dinero por el mismo medio con que pagó.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.padding(top = spacing.xxs),
-                    )
+                    avisoDeQuienDevuelve(transaction.refundReturnedBy, transaction.tenderLabel)?.let { aviso ->
+                        Text(
+                            text = aviso,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.padding(top = spacing.xxs),
+                        )
+                    }
                 }
 
                 // Pegado al botón, en las dos ramas. Arriba del pie, con todo deslizado o con el teclado abierto, nadie lo veía: el
