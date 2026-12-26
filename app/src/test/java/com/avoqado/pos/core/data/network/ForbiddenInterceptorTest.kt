@@ -511,14 +511,14 @@ class ForbiddenInterceptorTest {
             var miradas = 0
             // Tras el PIN: seguía al pedirlo y al reenviar, y se fue mientras viajaba el reenvío.
             val cliente = OkHttpClient.Builder()
-                .addInterceptor(ForbiddenInterceptor(errorNotifier, FakeCoordinator("tok_quemado")) { sigue || ++miradas < 2 * vueltas - 1 })
+                .addInterceptor(ForbiddenInterceptor(errorNotifier, FakeCoordinator("tok_quemado")) { assertEquals(7L, it); sigue || ++miradas < 2 * vueltas - 1 })
                 .build()
             val antes = server.requestCount
             repeat(vueltas) { server.enqueue(MockResponse().setResponseCode(403).setHeader("Content-Type", "application/json").setBody(cuerpo)) }
-            val pedido = Request.Builder().url(server.url("/refund")).tag(SelloDePeticion::class.java, SelloDePeticion(1)).build()
+            val pedido = Request.Builder().url(server.url("/refund")).tag(SelloDePeticion::class.java, SelloDePeticion(7)).build()
             assertEquals("el «no» llega tal cual a quien lo pidió", 403, cliente.newCall(pedido).execute().use { it.code })
             assertEquals("vueltas $vueltas", vueltas, server.requestCount - antes)
-            assertEquals("vueltas $vueltas, sigue $sigue", sigue, errorNotifier.forbiddenError.value != null)
+            assertEquals("vueltas $vueltas, sigue $sigue", 7L.takeIf { sigue }, errorNotifier.forbiddenError.value?.sesion)
             errorNotifier.clear()
         }
     }

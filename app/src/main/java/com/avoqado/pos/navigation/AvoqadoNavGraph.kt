@@ -99,8 +99,6 @@ import com.avoqado.pos.transactions.presentation.exchange.ExchangeScreen
 import com.avoqado.pos.transactions.presentation.exchange.ExchangeViewModel
 import dagger.hilt.android.EntryPointAccessors
 import java.time.format.DateTimeFormatter
-import com.avoqado.pos.designsystem.components.PrimaryButton
-import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.TecladoDelGerente
 
 // MARK: - Hilt entry point for singleton dependencies needed in NavGraph composables
@@ -522,42 +520,13 @@ private fun MainScaffold(
     // Rappi/Uber: la franja «Nuevo pedido de Rappi #folio» en cualquier pantalla (12-nov-2026).
     val vigilanteDeReparto = remember { entryPoint.vigilanteDeReparto() }
     val impresionDePedidos = remember { entryPoint.impresionDePedidoEnLinea() }
-    // Los rechazos por permiso (403) eran invisibles: el botón simplemente no
-    // hacía nada. Se taparon con un Toast, que en la Sunmi con pantalla de cliente
-    // vuelve a ser invisible — el mismo agujero, otra forma.
-    //
-    // Va en diálogo porque un "no tienes permiso" no es un aviso al paso: la
-    // persona acaba de intentar algo, no pasó nada, y necesita entender por qué y
-    // a quién pedírselo. Un mensaje que se desvanece en dos segundos no sirve para
-    // eso, y este puede aparecer sobre CUALQUIER pantalla de la app.
-    val errorNotifier = remember { entryPoint.errorNotifier() }
-    val forbiddenError by errorNotifier.forbiddenError.collectAsState()
-    var forbiddenDialog by remember { mutableStateOf<com.avoqado.pos.core.data.network.AvisoDeRechazo?>(null) }
-    LaunchedEffect(forbiddenError) {
-        forbiddenError?.let {
-            forbiddenDialog = it
-            errorNotifier.clear()
-        }
-    }
-    // Con la caja tapada el aviso espera a que se destape (bloqueo de pantalla, hz:5e806e4b).
-    forbiddenDialog?.takeIf { !tapada }?.let { aviso ->
-        AvoqadoDialog(
-            title = aviso.titulo,
-            description = aviso.mensaje,
-            onDismiss = { forbiddenDialog = null },
-            actionButton = {
-                PrimaryButton(text = "Entendido", onClick = { forbiddenDialog = null })
-            },
-            content = {},
-        )
-    }
-
     // PIN de autorización de gerente. Va aquí, en la raíz y junto al diálogo de
     // 403, para que exista UNA sola instancia sin importar qué pantalla disparó
     // la acción bloqueada.
     val overrideCoordinator = remember { entryPoint.managerOverrideCoordinator() }
     val overrideSecureStorage = remember { entryPoint.secureStorage() }
     val sesionActual by overrideSecureStorage.generacionDeSesion.collectAsState()
+    VentanaDeRechazo(remember { entryPoint.errorNotifier() }, sesionActual, tapada)
     // Antes va el reembolso en camino y cómo quedó (hz:801a9cf9:D2): el PIN sale encima. Con [isTablet] de llave: en WINDOWS, al cruzar de
     // ancho a angosto lo de abajo vuelve a abrir sus ventanas y quedarían encima de estas dos.
     key(isTablet) {

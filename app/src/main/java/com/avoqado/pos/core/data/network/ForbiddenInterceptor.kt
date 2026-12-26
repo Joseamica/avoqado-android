@@ -35,7 +35,12 @@ private data class ForbiddenResponse(
 )
 
 /** hz:ddfcd1d0:D5: casi siempre es falta de permiso, pero no todo «no» lo es (las ventas apagadas tampoco). */
-data class AvisoDeRechazo(val titulo: String, val mensaje: String)
+data class AvisoDeRechazo(
+    val titulo: String,
+    val mensaje: String,
+    /** Con qué sesión salió la petición: puede esperar a que haya pantalla, y para entonces ya entró otra persona (hz:801a9cf9:D2, Codex r13). */
+    val sesion: Long? = null,
+)
 
 @Singleton
 class ErrorNotifier @Inject constructor() {
@@ -43,8 +48,8 @@ class ErrorNotifier @Inject constructor() {
     val forbiddenError: StateFlow<AvisoDeRechazo?> = _forbiddenError.asStateFlow()
 
     /** Título y texto viajan JUNTOS (Codex r16): dos rechazos casi a la vez no pueden cruzar el título de uno con el texto del otro. */
-    fun notify(message: String, titulo: String = TITULO_SIN_PERMISO) {
-        _forbiddenError.value = AvisoDeRechazo(titulo, message)
+    fun notify(message: String, titulo: String = TITULO_SIN_PERMISO, sesion: Long? = null) {
+        _forbiddenError.value = AvisoDeRechazo(titulo, message, sesion)
     }
 
     companion object {
@@ -199,7 +204,7 @@ class ForbiddenInterceptor(
         // Decía «No tienes permiso» y mandaba al gerente a revisar el puesto.
         if (RespuestaProhibida.esVentasApagadas(body)) {
             Log.w("🔒 RBAC", "403 de ventas apagadas en ${request.url.encodedPath} — no es falta de permiso")
-            errorNotifier.notify(ErrorNotifier.VENTAS_APAGADAS, ErrorNotifier.TITULO_VENTAS_APAGADAS)
+            errorNotifier.notify(ErrorNotifier.VENTAS_APAGADAS, ErrorNotifier.TITULO_VENTAS_APAGADAS, request.sello)
             return response
         }
 
@@ -296,7 +301,7 @@ class ForbiddenInterceptor(
                 "(rol ${parsed.userRole ?: "?"}); en pantalla: $message",
         )
         // hz:801a9cf9:D2 (Codex r12): si mientras viajaba entró otra persona, ese «no» no es suyo: el gerente leía que a él le falta permiso.
-        if (request.sello.let { it == null || sigueLaSesion(it) }) errorNotifier.notify(message)
+        if (request.sello.let { it == null || sigueLaSesion(it) }) errorNotifier.notify(message, sesion = request.sello)
 
         return response
     }

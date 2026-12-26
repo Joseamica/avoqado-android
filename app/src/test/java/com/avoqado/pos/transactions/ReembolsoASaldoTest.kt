@@ -1024,6 +1024,7 @@ class ReembolsoASaldoTest {
         vm.tocarYEsperar { confirmarReembolsoPendiente() }
         assertTrue(server.takeRequest(5, TimeUnit.SECONDS)!!.body.readUtf8().contains("llave-efectivo-1"))
         assertEquals(2L to "Se confirmó el reembolso", enPantalla().let { it.sesion to it.titulo })
+        assertNotNull(store.pendiente("venue", "payment"))
         tocarListo()
         assertNull(store.pendiente("venue", "payment"))
     }
