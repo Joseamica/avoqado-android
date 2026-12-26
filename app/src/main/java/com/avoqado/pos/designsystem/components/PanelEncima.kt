@@ -5,6 +5,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -74,12 +75,14 @@ fun Modifier.panelEncima(lugar: Int = 1): Modifier {
     if (!LocalEsEscritorio.current) return this
     val capa = recordarCapa(lugar)
     var conFoco by remember { mutableStateOf(false) }
+    // Si lo recupera y se lo quitan en el mismo cuadro, `conFoco` queda igual que antes y ya no lo pedía: por eso se cuentan las veces.
+    var perdidas by remember { mutableIntStateOf(0) }
     val arriba = capa.esLaDeArriba()
-    LaunchedEffect(arriba, conFoco) { if (arriba && !conFoco) runCatching { capa.ancla.requestFocus() } }
+    LaunchedEffect(arriba, conFoco, perdidas) { if (arriba && !conFoco) runCatching { capa.ancla.requestFocus() } }
     return testTag("panel-encima")
         .sinTeclasDetrasDelCobro { !capa.esLaDeArriba() }
         .focusRequester(capa.ancla)
-        .onFocusChanged { conFoco = it.hasFocus }
+        .onFocusChanged { conFoco = it.hasFocus; if (!it.hasFocus) perdidas++ }
         .tabDaLaVuelta(capa.ancla) { capa.esLaDeArriba() }
         .focusable()
 }
