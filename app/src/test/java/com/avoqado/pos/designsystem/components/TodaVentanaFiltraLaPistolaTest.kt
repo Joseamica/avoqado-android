@@ -56,6 +56,9 @@ class TodaVentanaFiltraLaPistolaTest {
         // Las letras del teclado de la pantalla van aparte: las oye la raíz del POS, que también reparte el candado a todas sus ventanas.
         val raiz = fuentes.single { it.name == "AvoqadoNavGraph.kt" }.sinComentarios()
         assertEquals(listOf(1, 1), listOf("OirElTecladoDePantalla(candado)", "LocalCandado provides candado").map { raiz.split(it).size - 1 })
+        // La de WINDOWS envuelve también su teclado táctil, que no pasa por la de arriba (Codex r4).
+        val raizDeWindows = File("../desktop/pos/src/main/kotlin/com/avoqado/pos/escritorio/AppEscritorio.kt").sinComentarios()
+        assertEquals(1, raizDeWindows.split("LocalCandado provides candado").size - 1)
     }
 
     /** Renglones completos: con la llamada en un comentario, o una de las cuatro quitada, esto truena (Codex r2 del código, #4). */
