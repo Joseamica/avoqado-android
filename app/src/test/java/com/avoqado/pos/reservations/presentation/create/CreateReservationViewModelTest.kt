@@ -334,7 +334,7 @@ class CreateReservationViewModelTest {
         }
         vm.submit(); advanceUntilIdle()
         oyente.cancel()
-        assertEquals(listOf<Throwable?>(sinSaber), alApagarse)
+        assertEquals("si no, el botón se prendía un instante sin que se viera el aviso", listOf<Throwable?>(sinSaber), alApagarse)
     }
 
     @Test

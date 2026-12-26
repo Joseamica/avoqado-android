@@ -69,6 +69,8 @@ class PantallasDeReservasConInternetTest {
     fun `crear no se cierra mientras guarda`() {
         val crear = fuente("reservations/presentation/create/CreateReservationScreen.kt")
         assertTrue(crear.contains("navEnabled = !isSubmitting"))
+        // Con un resultado sin leer tampoco sale otro: «Entendido» borraría el del segundo (hz:dfe25992:D27, r12).
+        assertTrue(crear.contains("primaryActionEnabled = canSubmit && !isSubmitting && result == null && editLoaded"))
         assertTrue(crear.contains("BackHandler(enabled = isSubmitting) {}"))
     }
 

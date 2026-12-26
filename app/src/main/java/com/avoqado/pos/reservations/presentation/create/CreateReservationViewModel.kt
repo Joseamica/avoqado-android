@@ -590,13 +590,13 @@ class CreateReservationViewModel @Inject constructor(
             if (sinServicio && duracionSinServicio == null) {
                 val error = withTimeoutOrNull(5_000) { leerAjustes() }?.exceptionOrNull()
                 if (duracionSinServicio == null) {
-                    _isSubmitting.value = false
                     val sinRed = error != null && com.avoqado.pos.core.data.network.ServerErrorText.isOffline(error)
                     val texto = ReservationRepository.mensajeSinRed(com.avoqado.pos.reservations.domain.ReservationAction.CREATE)
                     _result.value = Result.failure(
                         if (sinRed) ReservationRepository.OfflineRequiredException(texto)
                         else Exception("No pudimos ver cuánto tiempo apartar. Toca «Crear» otra vez."),
                     )
+                    _isSubmitting.value = false
                     return@launch
                 }
             }
@@ -652,10 +652,10 @@ class CreateReservationViewModel @Inject constructor(
                 reconcileSelectedProduct()
                 _requiresSlotReselection.value = true
                 loadSlots()
-                _isSubmitting.value = false
                 _result.value = Result.failure(
                     Exception("La duración del servicio cambió. Elige un horario disponible nuevamente."),
                 )
+                _isSubmitting.value = false
                 return@launch
             }
             r.onSuccess { created ->

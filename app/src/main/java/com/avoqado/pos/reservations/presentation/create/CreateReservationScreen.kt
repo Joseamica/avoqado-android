@@ -163,7 +163,8 @@ fun CreateReservationScreen(
                 navEnabled = !isSubmitting,
                 primaryActionText = actionLabel,
                 onPrimaryAction = { viewModel.submit() },
-                primaryActionEnabled = canSubmit && !isSubmitting && editLoaded,
+                // `result == null`: con un resultado sin leer no sale otro envío; «Entendido» borraría el del segundo (hz:dfe25992:D27).
+                primaryActionEnabled = canSubmit && !isSubmitting && result == null && editLoaded,
                 showDivider = true,
             )
         },
