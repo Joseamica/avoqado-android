@@ -148,11 +148,14 @@ object TextosCambio {
     const val DEVOLUCION_EN_TERMINAL_SIN_RESPUESTA = "No se pudo confirmar que el reembolso se abrió. Revisa la terminal antes de volver a enviarlo."
     /** D5: sin red no salió nada a la terminal (la falla es al pedir la lista o la puerta de conexión estaba cerrada). */
     const val DEVOLUCION_EN_TERMINAL_SIN_RED = "Sin conexión: el reembolso a la tarjeta necesita internet. Ábrelo cuando vuelva la conexión."
-    const val REEMBOLSO_SIN_CONFIRMAR = "Hay un reembolso a saldo a favor sin confirmar"
-    const val REEMBOLSO_SIN_CONFIRMAR_DE = "Reembolso a saldo a favor sin confirmar (lo pidió {nombre})"
+    /** hz:801a9cf9:D2: nunca llegó al SERVIDOR; no quedó nada pendiente y se puede volver a tocar. */
+    const val REEMBOLSO_NO_SALIO_SIN_RED = "Sin conexión: el reembolso no salió. Inténtalo de nuevo cuando vuelva internet."
+    const val REEMBOLSO_NO_SALIO = "El reembolso no salió. Inténtalo de nuevo."
+    const val REEMBOLSO_SIN_CONFIRMAR = "Hay un reembolso sin confirmar"
+    const val CONFIRMAR_REEMBOLSO_SIN_RED = "Sin conexión: toca «Confirmar estado» cuando vuelva internet."
     const val REEMBOLSO_PIDE_GERENTE = "No tienes permiso: pide a un gerente que lo confirme"
     const val REEMBOLSO_NO_CONFIRMADO = "No se pudo confirmar el reembolso. Toca «Confirmar estado» para reintentarlo con los mismos datos."
-    const val REEMBOLSO_CONFIRMADO = "Se confirmó el reembolso a saldo a favor"
+    const val REEMBOLSO_CONFIRMADO = "Se confirmó el reembolso"
     const val REEMBOLSO_LLAVE_REUSADA = "Este reembolso ya se había mandado con otros datos y esta caja no puede confirmarlo. Revisa la venta en el panel antes de hacer otro reembolso."
     const val REEMBOLSO_GUARDADO_FALLIDO = "No se pudo guardar el reembolso en el aparato. No se envió; inténtalo de nuevo."
     const val REEMBOLSO_RECUPERACION_FALLIDA = "No se pudo leer el reembolso guardado. Revisa la venta en el panel antes de hacer otro."

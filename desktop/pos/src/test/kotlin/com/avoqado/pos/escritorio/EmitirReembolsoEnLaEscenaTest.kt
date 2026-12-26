@@ -160,7 +160,7 @@ class EmitirReembolsoEnLaEscenaTest {
                         onDismiss = {},
                         onRefunded = {},
                         soloCompleto = soloCompleto,
-                        enviarASaldo = { _, _ -> CompletableDeferred<DesenlaceDeReembolso>() },
+                        enviar = { CompletableDeferred<DesenlaceDeReembolso>() },
                         antesDeReembolsar = antesDeReembolsar,
                         conexion = conexion,
                         saldo = saldo,

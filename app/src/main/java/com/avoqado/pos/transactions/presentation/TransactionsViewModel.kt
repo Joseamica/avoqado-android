@@ -273,7 +273,7 @@ class TransactionsViewModel @Inject constructor(
     }
     fun clearExchangeMessage() { _exchangeMessage.value = null }
 
-    // MARK: - Reembolso a saldo a favor sin confirmar (spec 2026-10-30 §7; A3)
+    // MARK: - Reembolso sin confirmar (spec 2026-10-30 §7; A3. Desde hz:801a9cf9:D2 todos, no sólo a saldo a favor)
     //
     // 🔴 Se recupera al ABRIR LA VENTA, no la hoja: con todo devuelto el botón de Reembolso sale apagado y la hoja no se abre
     // (Codex plan r3 h3). Mientras haya un pendiente, «Emitir reembolso» no deja empezar otro con una llave nueva.
@@ -285,36 +285,39 @@ class TransactionsViewModel @Inject constructor(
     val detalleNoDisponible = _detalleNoDisponible.asStateFlow()
     private val _avisoDeReembolso = MutableStateFlow<String?>(null)
     val avisoDeReembolso = _avisoDeReembolso.asStateFlow()
-    /** Ventas con un envío o reenvío a saldo en curso: no se manda otro de esa venta mientras tanto (M4: por venta, no global). */
+    /** Cobros y cuentas con un envío o reenvío en curso: no se manda otro mientras tanto (M4: por cuenta, no global). */
     private val enVuelo = MutableStateFlow<Set<String>>(emptySet())
-    private fun marcarEnVuelo(paymentId: String): Boolean {
+    private fun marcarEnVuelo(ids: Set<String>): Boolean {
         while (true) {
             val antes = enVuelo.value
-            if (paymentId in antes) return false
-            if (enVuelo.compareAndSet(antes, antes + paymentId)) return true
+            if (ids.any { it in antes }) return false
+            if (enVuelo.compareAndSet(antes, antes + ids)) return true
         }
     }
-    private fun soltarEnVuelo(paymentId: String) = enVuelo.update { it - paymentId }
+    private fun soltarEnVuelo(ids: Set<String>) = enVuelo.update { it - ids }
+    /** La cuenta de la venta abierta, si el SERVIDOR ya la manda. */
+    private fun cuentaDe(paymentId: String): String? = _selectedTransaction.value?.takeIf { it.id == paymentId }?.orderId
 
     /**
-     * «Emitir reembolso» se apaga con un saldo a favor de la venta abierta sin confirmar en el aparato O en vuelo (ronda 2): al cerrar la
+     * «Emitir reembolso» se apaga con un reembolso de la cuenta abierta sin confirmar en el aparato O en vuelo (ronda 2): al cerrar la
      * hoja justo al tocar «Reembolsar», la relectura puede llegar antes de que DataStore termine de escribir.
      */
-    val reembolsoBloqueado: StateFlow<Boolean> = combine(_reembolsoPendiente, enVuelo, _selectedTransactionId) { pendiente, vuelo, id ->
-        pendiente != null || (id != null && id in vuelo)
+    val reembolsoBloqueado: StateFlow<Boolean> = combine(_reembolsoPendiente, enVuelo, _selectedTransactionId, _selectedTransaction) { pendiente, vuelo, id, venta ->
+        pendiente != null || id in vuelo || venta?.orderId in vuelo
     }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     /**
-     * 🔴 La guarda de TODA devolución que manda la hoja (efectivo, transferencia, tarjeta, terminal y saldo a favor): con un saldo a favor
-     * de esa venta sin confirmar (en el aparato) o en vuelo, no se manda otro; ése se confirma con su misma llave («Confirmar estado»),
+     * 🔴 La guarda de TODA devolución que manda la hoja (efectivo, transferencia, tarjeta, terminal y saldo a favor): con un reembolso
+     * de esa cuenta sin confirmar (en el aparato) o en vuelo, no se manda otro; ése se confirma con su misma llave («Confirmar estado»),
      * que no pasa por aquí. Si había uno, el detalle lo muestra. `null` = se puede mandar.
      */
     suspend fun motivoParaNoReembolsar(paymentId: String): String? {
-        if (paymentId in enVuelo.value) return TextosCambio.REEMBOLSO_SIN_CONFIRMAR
+        val cuenta = cuentaDe(paymentId)
+        if (paymentId in enVuelo.value || cuenta in enVuelo.value) return TextosCambio.REEMBOLSO_SIN_CONFIRMAR
         val store = refundPendingStore ?: return null
         val venue = secureStorage.venueId ?: return null
         val pending = try {
-            store.pendiente(venue, paymentId)
+            store.pendiente(venue, paymentId, cuenta)
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { return TextosCambio.REEMBOLSO_RECUPERACION_FALLIDA }
         if (pending == null) return null
@@ -331,7 +334,7 @@ class TransactionsViewModel @Inject constructor(
         val venue = scope.venueId ?: return
         val version = versionDelPendiente.incrementAndGet()
         val pending = try {
-            store.pendiente(venue, scope.paymentId)
+            store.pendiente(venue, scope.paymentId, cuentaDe(scope.paymentId))
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) {
             if (current(scope)) _avisoDeReembolso.value = TextosCambio.REEMBOLSO_RECUPERACION_FALLIDA
@@ -340,32 +343,42 @@ class TransactionsViewModel @Inject constructor(
         if (!current(scope) || version != versionDelPendiente.get()) return
         _reembolsoPendiente.value = pending
         if (pending == null || !reenviar) return
-        if (!marcarEnVuelo(scope.paymentId)) return
+        val ids = setOfNotNull(scope.paymentId, pending.paymentId, pending.orderId)
+        if (!marcarEnVuelo(ids)) return
         try {
-            if (!connectivityMonitor.isOnline()) { _avisoDeReembolso.value = TextosCambio.SALDO_SIN_RED; return }
+            if (!connectivityMonitor.isOnline()) {
+                _avisoDeReembolso.value = if (pending.aSaldo) TextosCambio.SALDO_SIN_RED else TextosCambio.CONFIRMAR_REEMBOLSO_SIN_RED
+                return
+            }
             _avisoDeReembolso.value = null
             val desenlace = enviarReembolsoPendiente(refundRepository, store, pending, selloDelToque)
-            detalleAbierto(scope.paymentId)?.let { aplicarDesenlace(it, desenlace, reenvio = true) }
-        } finally { soltarEnVuelo(scope.paymentId) }
+            detalleAbierto(scope.paymentId)?.let { aplicarDesenlace(it, desenlace, pending, reenvio = true) }
+        } finally { soltarEnVuelo(ids) }
     }
 
     /**
-     * 🔴 El envío a saldo de la hoja corre AQUÍ, no en la hoja (I2): si la cajera la cierra con el POST en vuelo, el envío sigue, el
+     * 🔴 El envío de la hoja corre AQUÍ, no en la hoja (I2): si la cajera la cierra con el POST en vuelo, el envío sigue, el
      * detalle relee lo pendiente al cerrarla (`dismissIssueRefundSheet`) y, al terminar, muestra el desenlace. La hoja sólo espera el
-     * resultado para lo suyo (un rechazo con lo capturado).
+     * resultado para lo suyo (un rechazo con lo capturado). La cierra y olvida lo escrito esto: girar la tableta a media espera deja otra
+     * hoja que no pidió nada, y un toque ahí mandaría otra llave (hz:801a9cf9:D2).
      */
-    fun enviarReembolso(paymentId: String, body: String, idempotencyKey: String): Deferred<DesenlaceDeReembolso> =
+    fun enviarReembolso(pedido: PendingRefund): Deferred<DesenlaceDeReembolso> =
         viewModelScope.async {
             val selloDelToque = secureStorage.generacion // Antes de escribir en disco: sale con la sesión de quien tocó, o no sale.
             val store = refundPendingStore ?: return@async DesenlaceDeReembolso.GuardadoFallido
-            val venue = secureStorage.venueId ?: return@async DesenlaceDeReembolso.GuardadoFallido
-            if (!marcarEnVuelo(paymentId)) return@async DesenlaceDeReembolso.OtroPendiente
-            val desenlace = try {
-                // «Quién lo pidió» (para el aviso): el nombre de la sesión de ahora, al tocar «Reembolsar».
-                EnvioDeReembolso(refundRepository, store).enviar(venue, paymentId, body, idempotencyKey,
-                    listOfNotNull(secureStorage.userFirstName, secureStorage.userLastName).joinToString(" ").trim(), selloDelToque)
-            } finally { soltarEnVuelo(paymentId) }
-            detalleAbierto(paymentId)?.let { aplicarDesenlace(it, desenlace, reenvio = false) }
+            if (pedido.venueId != secureStorage.venueId) return@async DesenlaceDeReembolso.GuardadoFallido
+            // «Quién lo pidió» (para el aviso): el nombre de la sesión de ahora, al tocar «Reembolsar».
+            val pending = pedido.copy(staffName = listOfNotNull(secureStorage.userFirstName, secureStorage.userLastName).joinToString(" ").trim().ifEmpty { null })
+            val ids = setOfNotNull(pending.paymentId, pending.orderId)
+            if (!marcarEnVuelo(ids)) return@async DesenlaceDeReembolso.OtroPendiente
+            val desenlace = try { EnvioDeReembolso(refundRepository, store).enviar(pending, selloDelToque) } finally { soltarEnVuelo(ids) }
+            val detalle = detalleAbierto(pending.paymentId)
+            if (desenlace is DesenlaceDeReembolso.Hecho || desenlace is DesenlaceDeReembolso.Pendiente) {
+                BorradorDelReembolso.olvidarDe(pending.paymentId)
+                if (detalle != null) _issueRefundSheetVisible.value = false
+            }
+            if (detalle != null) aplicarDesenlace(detalle, desenlace, pending, reenvio = false)
+            else if (desenlace is DesenlaceDeReembolso.Hecho) invalidateAndRefresh()
             desenlace
         }
 
@@ -373,32 +386,26 @@ class TransactionsViewModel @Inject constructor(
     private fun detalleAbierto(paymentId: String): DetailScope? = detailScope?.takeIf { it.paymentId == paymentId && current(it) }
 
     /** Lo que el detalle muestra con el desenlace, venga de la hoja o de la recuperación: el abono con su aviso de teléfono (I1). */
-    private suspend fun aplicarDesenlace(scope: DetailScope, desenlace: DesenlaceDeReembolso, reenvio: Boolean) {
+    private suspend fun aplicarDesenlace(scope: DetailScope, desenlace: DesenlaceDeReembolso, pending: PendingRefund, reenvio: Boolean) {
         versionDelPendiente.incrementAndGet()
         when (desenlace) {
             is DesenlaceDeReembolso.Hecho -> {
-                _reembolsoPendiente.value = null
-                val abono = desenlace.data.storeCredit?.let(::exchangeStoreCreditNotice).orEmpty()
-                _avisoDeReembolso.value = ((if (reenvio) listOf(TextosCambio.REEMBOLSO_CONFIRMADO) else emptyList()) + abono)
-                    .joinToString("\n").ifEmpty { null }
-                repository.fetchTransactionDetail(scope.paymentId, scope.actorId, scope.venueId)
-                    ?.takeIf { current(scope) && it.id == scope.paymentId }?.let {
-                        _selectedTransaction.value = it
-                        _detalleNoDisponible.value = null
-                    }
                 invalidateAndRefresh()
+                selectTransaction(scope.paymentId)
+                _avisoDeReembolso.value = (listOfNotNull(TextosCambio.REEMBOLSO_CONFIRMADO.takeIf { reenvio }, pending.aviso) +
+                    desenlace.data.storeCredit?.let(::exchangeStoreCreditNotice).orEmpty()).joinToString("\n").ifEmpty { null }
             }
             is DesenlaceDeReembolso.Rechazado -> {
                 _reembolsoPendiente.value = null
                 // Con la hoja abierta el rechazo lo dice ella, junto a lo capturado; si ya se cerró, lo dice el detalle.
-                if (reenvio || !_issueRefundSheetVisible.value) _avisoDeReembolso.value = desenlace.mensaje
+                if (reenvio || !_issueRefundSheetVisible.value) { _avisoDeReembolso.value = desenlace.mensaje; releerVenta() }
             }
             is DesenlaceDeReembolso.Pendiente -> {
                 recuperarReembolsoPendiente(scope, reenviar = false)
                 if (current(scope)) _avisoDeReembolso.value = desenlace.mensaje
             }
             DesenlaceDeReembolso.OtroPendiente -> recuperarReembolsoPendiente(scope, reenviar = false)
-            DesenlaceDeReembolso.GuardadoFallido -> Unit
+            DesenlaceDeReembolso.GuardadoFallido -> if (!_issueRefundSheetVisible.value) _avisoDeReembolso.value = TextosCambio.REEMBOLSO_GUARDADO_FALLIDO
         }
     }
 
@@ -620,17 +627,9 @@ class TransactionsViewModel @Inject constructor(
 
     fun dismissIssueRefundSheet() {
         _issueRefundSheetVisible.value = false
-        // I2: si se cerró con un envío a saldo en vuelo, lo pendiente ya está en disco: el detalle lo muestra y apaga «Emitir».
+        // I2: si se cerró con un envío en vuelo, lo pendiente ya está en disco: el detalle lo muestra y apaga «Emitir».
         val scope = detailScope ?: return
         viewModelScope.launch { recuperarReembolsoPendiente(scope, reenviar = false) }
-    }
-
-    /** El reembolso ya se emitió: se cierra la hoja y la venta se vuelve a leer, con el [aviso] que haya que dejar a la vista. */
-    fun alReembolsar(transactionId: String, aviso: String?) {
-        dismissIssueRefundSheet()
-        invalidateAndRefresh()
-        selectTransaction(transactionId)
-        _avisoDeReembolso.value = aviso
     }
 
     /** Relee la venta con la hoja abierta: cambian los números, no lo que la cajera ya marcó. Sin respuesta se queda como estaba. */

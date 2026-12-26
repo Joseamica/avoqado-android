@@ -165,12 +165,12 @@ class RefundSheetLayoutGuardTest {
         assertTrue(
             "El envío no pasa `refundMethod = devolverCon` (sólo si hay opciones; un crédito de cambio lo omite, RE-9).",
             piezas.cierre.contains(
-                "val metodo = refundMethodForSubmit(transaction.tenderSystemKind, devolverCon.takeIf { opcionesDeDevolucion.isNotEmpty() })",
+                "val medio = refundMethodForSubmit(transaction.tenderSystemKind, devolverCon.takeIf { aSaldoAFavor || opcionesDeDevolucion.isNotEmpty() })",
             ),
         )
-        // hz:79185340:D3: el medio va en `metodo` (también decide la llave del reembolso) y llega al único cuerpo que se arma.
+        // hz:79185340:D3: el medio llega al único cuerpo que se arma, y ese cuerpo (sin llave) es lo que decide la llave.
         assertEquals(1, Regex("""refundMethod = medio,""").findAll(piezas.cierre).count())
-        assertTrue(piezas.cierre.contains("armar(metodo, llaveDelReembolso("))
+        assertTrue(piezas.cierre.contains("llaveDelReembolso(llaveDelEnvio, armar(null))"))
     }
 
     /**
@@ -265,11 +265,11 @@ class RefundSheetLayoutGuardTest {
     }
 
     /**
-     * La ✕ y el regreso cierran como hoy, también con un envío en vuelo: el de saldo a favor vive en el modelo del
+     * La ✕ y el regreso cierran como hoy, también con un envío en vuelo: el envío vive en el modelo del
      * detalle y sobrevive; la pantalla sólo lo espera.
      */
     @Test
-    fun `cerrar no se bloquea ni cancela el envio a saldo a favor`() {
+    fun `cerrar no se bloquea ni cancela el envio`() {
         val ventana = ventanaDeLaPantalla()
 
         assertTrue(ventana.contains("onDismissRequest = cerrar"))
@@ -278,10 +278,10 @@ class RefundSheetLayoutGuardTest {
         val fuente = leerCodigoSinComentarios("app/src/main/java/com/avoqado/pos/transactions/presentation/IssueRefundSheet.kt")
         assertTrue(fuente.contains("val cerrar: () -> Unit = { BorradorDelReembolso.olvidar(borrador); onDismiss() }"))
         assertFalse("La ✕ quedó con un bloqueo que hoy no existe.", ventana.contains("navEnabled"))
-        assertTrue("El envío a saldo a favor ya no se lanza con `enviarASaldo`.", ventana.contains("{ enviar(cuerpo, llave) }"))
-        assertTrue("La pantalla ya no sólo espera el envío.", ventana.contains("envio?.await()"))
+        assertTrue("El envío ya no se lanza con `enviar`.", ventana.contains("(enviar ?: {"))
+        assertTrue("La pantalla ya no sólo espera el envío.", fuente.contains("esperado.join()"))
         val quienAbre = leerCodigoSinComentarios("app/src/main/java/com/avoqado/pos/transactions/presentation/TransactionDetailSheet.kt")
-        assertTrue("El envío dejó de vivir en el modelo del detalle.", quienAbre.contains("viewModel.enviarReembolso("))
+        assertTrue("El envío dejó de vivir en el modelo del detalle.", quienAbre.contains("enviar = viewModel::enviarReembolso"))
     }
 
     /**
@@ -415,7 +415,7 @@ class RefundSheetLayoutGuardTest {
         val envio = cierre.substringAfter("text = textoDelBotonDeReembolso(", "").substringBefore("enabled = canSubmit", "")
 
         assertTrue("No se encontró el envío entre `text = textoDelBotonDeReembolso(` y `enabled = canSubmit`.", envio.isNotBlank())
-        listOf("antesDeReembolsar()", "puedeEnviar()", "conexion.iniciar(", "refundRepository.cuerpoDeReembolso(", "refundRepository.enviarCuerpo(", "centavosDelImporte(", "tipRefundCentsParaEnvio(")
+        listOf("antesDeReembolsar()", "puedeEnviar()", "conexion.iniciar(", "refundRepository.cuerpoDeReembolso(", "PendingRefund(", "centavosDelImporte(", "tipRefundCentsParaEnvio(")
             .forEach { assertTrue("El envío perdió `$it`.", envio.contains(it)) }
     }
 

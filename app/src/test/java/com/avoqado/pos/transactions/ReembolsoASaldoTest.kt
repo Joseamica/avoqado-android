@@ -263,7 +263,7 @@ class ReembolsoASaldoTest {
                 return respuesta(201, ok)
             }
         }
-        val desenlace = EnvioDeReembolso(repo, store).enviar("venue", "payment", cuerpo(), "llave-del-reembolso", "Lupita")
+        val desenlace = EnvioDeReembolso(repo, store).enviar(pendiente())
         assertEquals(pendiente(), alLlegar)
         assertEquals("Lucía", (desenlace as DesenlaceDeReembolso.Hecho).data.storeCredit?.customerName)
         assertNull(store.pendiente("venue", "payment"))
@@ -354,7 +354,7 @@ class ReembolsoASaldoTest {
         assertEquals(deBeatriz.body, confirmado.body.readUtf8())
         // Lo pide una persona: puede salir el PIN de gerente (su consentimiento); nunca va marcado de fondo.
         assertNull(confirmado.getHeader("X-Avoqado-Background"))
-        assertEquals("Se confirmó el reembolso a saldo a favor\nSaldo a favor para Lucía: \$500.00 · saldo nuevo \$500.00",
+        assertEquals("Se confirmó el reembolso\nSaldo a favor para Lucía: \$500.00 · saldo nuevo \$500.00",
             withTimeout(10_000) { vm.avisoDeReembolso.first { it != null } })
         assertNull(vm.reembolsoPendiente.value)
         assertNull(store.pendiente("venue", "payment"))
@@ -374,13 +374,13 @@ class ReembolsoASaldoTest {
         withTimeout(5_000) { while (vm.reembolsoPendiente.value == null) yield() }
         repeat(20) { yield(); kotlinx.coroutines.delay(10) }
         assertEquals(0, server.requestCount)
-        assertEquals(TextosCambio.REEMBOLSO_SIN_CONFIRMAR, avisoDelPendiente(vm.reembolsoPendiente.value!!))
+        assertEquals("Reembolso a saldo a favor sin confirmar", avisoDelPendiente(vm.reembolsoPendiente.value!!))
     }
 
     @Test fun `Opción A - un 403 NUNCA borra lo pendiente, ni con eco - se conserva y dice que lo confirme un gerente`() = runBlocking {
         // El SERVIDOR revisa el permiso ANTES de reconocer la llave: un 403 con eco no prueba que no se escribió (Codex apps r7 #2).
         server.enqueue(respuesta(403, """{"success":false,"message":"Permission 'payments:refund' required"}"""))
-        val desenlace = EnvioDeReembolso(repo, store).enviar("venue", "payment", cuerpo(), "llave-del-reembolso", "Lupita")
+        val desenlace = EnvioDeReembolso(repo, store).enviar(pendiente())
         assertEquals(DesenlaceDeReembolso.Pendiente(TextosCambio.REEMBOLSO_PIDE_GERENTE), desenlace)
         assertEquals(pendiente(), store.pendiente("venue", "payment"))
         server.enqueue(respuesta(403, """{"success":false,"message":"Permission 'payments:refund' required"}"""))
@@ -480,7 +480,7 @@ class ReembolsoASaldoTest {
     @Test fun `Codex r8 1 - el primer envío de la hoja tampoco sale con la sesión de otra persona y queda sin confirmar`() = runBlocking {
         conLaCredencialDeVerdad(); entroOtraPersonaAlSalir()
         val vm = ventaAbierta()
-        val desenlace = withTimeout(10_000) { vm.enviarReembolso("payment", cuerpo(), "llave-del-reembolso").await() }
+        val desenlace = withTimeout(10_000) { vm.enviarReembolso(pendiente()).await() }
         assertTrue(desenlace is DesenlaceDeReembolso.Pendiente)
         assertEquals(0, server.requestCount)
         assertNotNull(store.pendiente("venue", "payment"))
@@ -522,7 +522,7 @@ class ReembolsoASaldoTest {
     @Test fun `Codex r7 #2 - se escribió y se perdió la respuesta, un 403 al confirmar no lo borra y el gerente lo confirma con la misma llave`() = runBlocking {
         // 1) La cajera manda (el gerente autorizó con PIN): el servidor lo escribe y la respuesta se pierde.
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
-        assertTrue(EnvioDeReembolso(repo, store).enviar("venue", "payment", cuerpo(), "llave-del-reembolso", "Lupita")
+        assertTrue(EnvioDeReembolso(repo, store).enviar(pendiente())
             is DesenlaceDeReembolso.Pendiente)
         val enviado = server.takeRequest().body.readUtf8()
         // 2) Se reabre la venta: no sale nada y «Emitir reembolso» queda apagado.
@@ -552,7 +552,7 @@ class ReembolsoASaldoTest {
         // 5) El gerente toca «Confirmar estado»: misma llave; el servidor reconoce la repetición y contesta lo de la primera vez.
         server.enqueue(respuesta(201, ok))
         vm.confirmarReembolsoPendiente()
-        assertEquals("Se confirmó el reembolso a saldo a favor\nSaldo a favor para Lucía: \$500.00 · saldo nuevo \$500.00",
+        assertEquals("Se confirmó el reembolso\nSaldo a favor para Lucía: \$500.00 · saldo nuevo \$500.00",
             withTimeout(10_000) { vm.avisoDeReembolso.first { it?.startsWith("Se confirmó") == true } })
         assertNull(store.pendiente("venue", "payment"))
         assertFalse(withTimeout(5_000) { vm.reembolsoBloqueado.first { !it } })
@@ -565,7 +565,7 @@ class ReembolsoASaldoTest {
     @Test fun `un pendiente de otra llave no se pisa, se dice que hay uno sin confirmar y no se borra con la llave equivocada`() = runBlocking {
         store.guardar(pendiente())
         assertEquals(DesenlaceDeReembolso.OtroPendiente,
-            EnvioDeReembolso(repo, store).enviar("venue", "payment", cuerpo("otra-llave-123"), "otra-llave-123", "Lupita"))
+            EnvioDeReembolso(repo, store).enviar(pendiente("otra-llave-123")))
         assertEquals(0, server.requestCount)
         store.borrar(pendiente("otra-llave-123"))
         assertEquals(pendiente(), store.pendiente("venue", "payment"))
@@ -574,7 +574,8 @@ class ReembolsoASaldoTest {
 
     // MARK: - La recuperación al abrir la venta (no la hoja), tras matar la app
 
-    private fun vm(monitor: ConnectivityMonitor, detail: Transaction?, pendientes: RefundPendingStore = store): TransactionsViewModel {
+    private fun vm(monitor: ConnectivityMonitor, detail: Transaction?, pendientes: RefundPendingStore = store,
+                   roles: com.avoqado.pos.core.domain.RoleManager = mockk(relaxed = true)): TransactionsViewModel {
         val transactions = mockk<TransactionRepository>(relaxed = true)
         transaccionesDePrueba = transactions
         every { transactions.transactions } returns MutableStateFlow(emptyList())
@@ -586,7 +587,7 @@ class ReembolsoASaldoTest {
         }
         coEvery { transactions.fetchTransactions(any(), any()) } returns Result.success(Unit)
         val factory = mockk<RefreshGateFactory> { every { create(any(), any()) } returns RefreshGate(clock = { Duration.ZERO }) }
-        return apagarAlFinal(TransactionsViewModel(transactions, repo, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true),
+        return apagarAlFinal(TransactionsViewModel(transactions, repo, mockk(relaxed = true), mockk(relaxed = true), roles,
             mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), secure, factory, monitor,
             mockk(relaxed = true), pendientes))
     }
@@ -607,7 +608,7 @@ class ReembolsoASaldoTest {
     @Test fun `Reembolso completo a saldo, se pierde la respuesta, se mata la app y al reabrir la venta Confirmar estado manda la misma llave`() = runBlocking {
         // 1) La cajera manda el reembolso completo a saldo: se guarda y el servidor SÍ lo escribe, pero la respuesta se pierde.
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
-        val primero = EnvioDeReembolso(repo, store).enviar("venue", "payment", cuerpo(), "llave-del-reembolso", "Lupita")
+        val primero = EnvioDeReembolso(repo, store).enviar(pendiente())
         assertTrue(primero is DesenlaceDeReembolso.Pendiente)
         val enviado = server.takeRequest().body.readUtf8()
         // 2) Se mata la app: el pendiente sobrevive en disco.
@@ -626,7 +627,7 @@ class ReembolsoASaldoTest {
         vm.confirmarReembolsoPendiente()
         val aviso = withTimeout(10_000) { vm.avisoDeReembolso.first { it != null } }
         assertEquals(enviado, server.takeRequest(5, TimeUnit.SECONDS)!!.body.readUtf8())
-        assertEquals("Se confirmó el reembolso a saldo a favor\nSaldo a favor para Lucía: \$500.00 · saldo nuevo \$500.00", aviso)
+        assertEquals("Se confirmó el reembolso\nSaldo a favor para Lucía: \$500.00 · saldo nuevo \$500.00", aviso)
         assertNull(vm.reembolsoPendiente.value)
         assertNull(store.pendiente("venue", "payment"))
     }
@@ -670,7 +671,7 @@ class ReembolsoASaldoTest {
         vm.selectTransaction("payment")
         withTimeout(5_000) { vm.selectedTransaction.first { it != null } }
         server.enqueue(respuesta(201, conTelefonoDistinto))
-        val desenlace = vm.enviarReembolso("payment", cuerpo(), "llave-del-reembolso").await()
+        val desenlace = vm.enviarReembolso(pendiente()).await()
         assertTrue(desenlace is DesenlaceDeReembolso.Hecho)
         // La hoja se cierra (su `onDismiss`): el aviso sigue en el detalle, no lo borra nada.
         vm.dismissIssueRefundSheet()
@@ -679,19 +680,6 @@ class ReembolsoASaldoTest {
             vm.avisoDeReembolso.value)
         assertNull(vm.reembolsoPendiente.value)
         assertNull(store.pendiente("venue", "payment"))
-    }
-
-    @Test fun `hz 801a9cf9 D2 - si salió de otro cobro, el aviso sigue a la vista con la venta ya releída`() = runBlocking {
-        val online = mockk<ConnectivityMonitor>(relaxed = true) { every { isOnline() } returns true }
-        val vm = vm(online, Transaction("payment", amount = 300.0, remainingRefundable = 300.0))
-        vm.selectTransaction("payment")
-        withTimeout(5_000) { vm.selectedTransaction.first { it != null } }
-        vm.tocarYEsperar { alReembolsar("payment", "Reembolso emitido. Salió de otro cobro de esta cuenta: Efectivo.") }
-        assertEquals("Reembolso emitido. Salió de otro cobro de esta cuenta: Efectivo.", vm.avisoDeReembolso.value)
-        assertEquals("payment", vm.selectedTransaction.value?.id)
-        assertFalse(vm.issueRefundSheetVisible.value)
-        vm.tocarYEsperar { alReembolsar("payment", null) }
-        assertNull(vm.avisoDeReembolso.value)
     }
 
     @Test fun `hz 801a9cf9 D2 - releer con la hoja abierta cambia los números y no cierra nada`() = runBlocking {
@@ -723,7 +711,7 @@ class ReembolsoASaldoTest {
         val vm = vm(online, Transaction("payment", amount = 500.0, remainingRefundable = 500.0))
         vm.selectTransaction("payment")
         withTimeout(5_000) { vm.selectedTransaction.first { it != null } }
-        val envio = vm.enviarReembolso("payment", cuerpo(), "llave-del-reembolso")
+        val envio = vm.enviarReembolso(pendiente())
         // La hoja espera el desenlace en SU ámbito; la cajera la cierra con el POST en vuelo.
         val hoja = CoroutineScope(Dispatchers.Default).launch { envio.await() }
         assertTrue(llego.await(5, TimeUnit.SECONDS))
@@ -781,14 +769,14 @@ class ReembolsoASaldoTest {
     @Test fun `con un envío a saldo en vuelo que aún no llega al disco, cerrar la hoja deja Emitir apagado y la guarda frena otro medio`() = runBlocking {
         val escribir = CompletableDeferred<Unit>()
         val lento = mockk<RefundPendingStore>()
-        coEvery { lento.pendiente(any(), any()) } returns null
+        coEvery { lento.pendiente(any(), any(), any()) } returns null
         coEvery { lento.guardar(any()) } coAnswers { escribir.await() }
         coEvery { lento.borrar(any()) } returns Unit
         val online = mockk<ConnectivityMonitor>(relaxed = true) { every { isOnline() } returns true }
         val vm = vm(online, Transaction("payment", amount = 500.0, remainingRefundable = 500.0), lento)
         vm.selectTransaction("payment")
         withTimeout(5_000) { vm.selectedTransaction.first { it != null } }
-        val envio = vm.enviarReembolso("payment", cuerpo(), "llave-del-reembolso")
+        val envio = vm.enviarReembolso(pendiente())
         // La cajera cierra la hoja mientras el aparato todavía escribe: la relectura no ve nada en disco…
         vm.dismissIssueRefundSheet()
         assertNull(withTimeout(5_000) { vm.reembolsoPendiente.first { it == null } })
@@ -822,6 +810,157 @@ class ReembolsoASaldoTest {
         val detalle = fuente("app/src/main/java/com/avoqado/pos/transactions/presentation/TransactionDetailSheet.kt")
         assertTrue(detalle.contains("antesDeReembolsar = { viewModel.motivoParaNoReembolsar(transaction.id) }"))
         assertTrue(detalle.contains("transaction.remainingRefundable > 0.001 && !reembolsoBloqueado"))
+    }
+
+    // MARK: - hz:801a9cf9:D2: TODO reembolso se guarda antes de salir, no sólo el saldo a favor
+
+    /** $300 de $800 en efectivo: por importe, el SERVIDOR no lo puede distinguir de otro igual. Sólo la llave lo distingue. */
+    private fun enEfectivo(llave: String = "llave-efectivo-1", pago: String = "payment", cuenta: String? = "cuenta", aviso: String? = null) =
+        PendingRefund("venue", pago, repo.cuerpoDeReembolso(reason = "RETURNED_GOODS", amountCents = 30000, refundMethod = "CASH", idempotencyKey = llave),
+            llave, "Lupita", orderId = cuenta, importeCents = 30000, aviso = aviso)
+    private val conRed get() = mockk<ConnectivityMonitor>(relaxed = true) { every { isOnline() } returns true }
+    private fun ventaDe(cuenta: String? = "cuenta") = Transaction("payment", orderId = cuenta, amount = 800.0, remainingRefundable = 800.0)
+    private fun conPin(respuesta: MockResponse) = respuesta.setHeader(com.avoqado.pos.core.data.network.ForbiddenInterceptor.CON_AUTORIZACION_HEADER, "1")
+    private fun perdida() = MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)
+
+    @Test fun `D2 P1 - efectivo sin respuesta - se mata la app, la venta lo dice y Confirmar estado manda lo mismo, aunque sea otra persona`() = runBlocking {
+        server.enqueue(perdida())
+        val pedido = enEfectivo(aviso = "Reembolso emitido. Salió de otro cobro de esta cuenta: Efectivo.")
+        assertEquals(DesenlaceDeReembolso.Pendiente(TextosCambio.REEMBOLSO_NO_CONFIRMADO), EnvioDeReembolso(repo, store).enviar(pedido))
+        val enviado = server.takeRequest().body.readUtf8()
+        reiniciarApp()
+        every { secure.userId } returns "beatriz"
+        val vm = vm(conRed, null)
+        coEvery { transaccionesDePrueba.fetchTransactionDetail("payment", "beatriz", "venue") } returns ventaDe()
+        vm.selectTransaction("payment")
+        withTimeout(5_000) { while (vm.reembolsoPendiente.value == null) yield() }
+        repeat(20) { yield(); kotlinx.coroutines.delay(10) }
+        assertEquals("nada sale solo", 1, server.requestCount)
+        assertEquals("Reembolso de $300.00 sin confirmar (lo pidió Lupita)", avisoDelPendiente(vm.reembolsoPendiente.value!!))
+        assertTrue(vm.reembolsoBloqueado.value)
+        assertEquals("Hay un reembolso sin confirmar", vm.motivoParaNoReembolsar("payment"))
+        server.enqueue(respuesta(201, okEfectivo))
+        vm.tocarYEsperar { confirmarReembolsoPendiente() }
+        assertEquals(enviado, server.takeRequest(5, TimeUnit.SECONDS)!!.body.readUtf8())
+        assertEquals("Se confirmó el reembolso\nReembolso emitido. Salió de otro cobro de esta cuenta: Efectivo.", vm.avisoDeReembolso.value)
+        assertNull(vm.reembolsoPendiente.value)
+        assertNull(store.pendiente("venue", "payment"))
+        assertFalse(withTimeout(5_000) { vm.reembolsoBloqueado.first { !it } })
+    }
+
+    @Test fun `D2 P1 - si a la primera el servidor dijo que no, o nunca salió, no queda nada pendiente`() = runBlocking {
+        val noes = listOf(
+            respuesta(403, """{"success":false,"message":"Permission 'payments:refund' required"}""") to "No tienes permiso para reembolsar en efectivo. Reembólsalo por el mismo medio o pídele a un gerente que lo haga.",
+            respuesta(409, """{"success":false,"code":"REFUND_SPLIT_CHANGED","message":"Lo que queda por devolver cambió."}""") to "Lo que queda por devolver cambió.",
+            respuesta(400, """{"success":false,"message":"Ya no queda nada por devolver"}""") to "Ya no queda nada por devolver",
+            // Con PIN y con un código propio: lo contestó la regla del permiso, no el código gastado.
+            conPin(respuesta(403, """{"success":false,"code":"REFUND_NEEDS_REFUND_TO_CASH","message":"x"}""")) to "No tienes permiso para reembolsar en efectivo. Reembólsalo por el mismo medio o pídele a un gerente que lo haga.",
+        )
+        for ((n, caso) in noes.withIndex()) {
+            server.enqueue(caso.first)
+            val d = EnvioDeReembolso(repo, store).enviar(enEfectivo("llave-$n-abcdef")) as DesenlaceDeReembolso.Rechazado
+            assertEquals(caso.second, d.mensaje)
+            assertEquals("caso $n: sólo un «no» que vio la venta manda recalcular", n in 1..2, d.definitivo)
+            assertNull("caso $n", store.pendiente("venue", "payment"))
+        }
+        // Sin a quién conectarse nunca salió: se dice y tampoco queda.
+        repo.baseUrl = "http://127.0.0.1:1/api/v1"
+        assertEquals(DesenlaceDeReembolso.Rechazado(TextosCambio.REEMBOLSO_NO_SALIO_SIN_RED, null, definitivo = false), EnvioDeReembolso(repo, store).enviar(enEfectivo()))
+        assertNull(store.pendiente("venue", "payment"))
+    }
+
+    @Test fun `D2 P1 - lo que no prueba que no entró se queda sin confirmar`() = runBlocking {
+        val dudas = listOf(
+            // El gerente puso su PIN, el primer envío pudo entrar y perderse la respuesta: OkHttp lo repitió con el código ya gastado.
+            conPin(respuesta(403, """{"success":false,"message":"Permission 'payments:refund' required"}""")),
+            sinEco(respuesta(400, """{"success":false,"message":"x"}""")),
+            respuesta(200, "<html>portal</html>"),
+            respuesta(503, """{"success":false,"message":"x"}"""),
+            respuesta(409, """{"success":false,"code":"REFUND_AUTHORITY_CHANGED","message":"Reintenta en un momento."}"""),
+            perdida(),
+        )
+        for ((n, duda) in dudas.withIndex()) {
+            server.enqueue(duda)
+            val pedido = enEfectivo("llave-$n-abcdef")
+            assertTrue("caso $n", EnvioDeReembolso(repo, store).enviar(pedido) is DesenlaceDeReembolso.Pendiente)
+            assertEquals("caso $n", pedido, store.pendiente("venue", "payment"))
+            store.borrar(pedido)
+        }
+    }
+
+    @Test fun `D2 P1 - al confirmar, un 403 y una red caída no lo borran, y un no definitivo sí`() = runBlocking {
+        val pedido = enEfectivo()
+        store.guardar(pedido)
+        server.enqueue(respuesta(403, """{"success":false,"message":"Permission 'payments:refund' required"}"""))
+        assertEquals(DesenlaceDeReembolso.Pendiente(TextosCambio.REEMBOLSO_PIDE_GERENTE), enviarReembolsoPendiente(repo, store, pedido))
+        val buena = repo.baseUrl
+        repo.baseUrl = "http://127.0.0.1:1/api/v1"
+        assertTrue(enviarReembolsoPendiente(repo, store, pedido) is DesenlaceDeReembolso.Pendiente)
+        assertEquals(pedido, store.pendiente("venue", "payment"))
+        repo.baseUrl = buena
+        server.enqueue(respuesta(409, """{"success":false,"code":"REFUND_SPLIT_CHANGED","message":"Lo que queda por devolver cambió."}"""))
+        assertEquals("Lo que queda por devolver cambió.", (enviarReembolsoPendiente(repo, store, pedido) as DesenlaceDeReembolso.Rechazado).mensaje)
+        assertNull(store.pendiente("venue", "payment"))
+    }
+
+    @Test fun `D2 P1 - lo que pidió desde otro cobro de la cuenta también frena éste, y se confirma en el suyo`() = runBlocking {
+        store.guardar(enEfectivo("llave-del-otro", pago = "otro"))
+        store.guardar(enEfectivo("llave-de-otra-venta", pago = "ajeno", cuenta = "otra-cuenta"))
+        val vm = vm(conRed, ventaDe())
+        vm.selectTransaction("payment")
+        assertEquals("otro", withTimeout(5_000) { vm.reembolsoPendiente.first { it != null } }!!.paymentId)
+        assertTrue(vm.reembolsoBloqueado.value)
+        assertNotNull(vm.motivoParaNoReembolsar("payment"))
+        assertEquals(DesenlaceDeReembolso.OtroPendiente, vm.enviarReembolso(enEfectivo("llave-nueva-1")).await())
+        assertEquals(0, server.requestCount)
+        server.enqueue(respuesta(201, okEfectivo))
+        vm.tocarYEsperar { confirmarReembolsoPendiente() }
+        assertEquals("/api/v1/mobile/venues/venue/payments/otro/refund", server.takeRequest(5, TimeUnit.SECONDS)!!.path)
+        assertNull(store.pendiente("venue", "payment", "cuenta"))
+        assertNotNull(store.pendiente("venue", "ajeno"))
+        assertEquals("payment", vm.selectedTransaction.value?.id)
+    }
+
+    @Test fun `D2 P1 - si la tableta giró a media espera, quien cierra la hoja y olvida lo escrito es el detalle`() = runBlocking {
+        val roles = mockk<com.avoqado.pos.core.domain.RoleManager>(relaxed = true) { every { canIssueRefund } returns true }
+        for (caso in listOf(perdida(), respuesta(201, okEfectivo))) {
+            val vm = vm(conRed, ventaDe(), roles = roles)
+            vm.selectTransaction("payment")
+            withTimeout(5_000) { vm.selectedTransaction.first { it != null } }
+            vm.onIssueRefundTapped()
+            assertTrue(vm.issueRefundSheetVisible.value)
+            com.avoqado.pos.transactions.presentation.BorradorDelReembolso.reanudar("payment|actor")
+            server.enqueue(caso)
+            // Nadie espera el resultado: la hoja que lo pidió ya no existe.
+            vm.tocarYEsperar { enviarReembolso(enEfectivo()) }
+            assertFalse("una hoja viva aquí mandaría otra llave", vm.issueRefundSheetVisible.value)
+            assertFalse("empieza de cero", com.avoqado.pos.transactions.presentation.BorradorDelReembolso.reanudar("payment|actor"))
+            com.avoqado.pos.transactions.presentation.BorradorDelReembolso.olvidar("payment|actor")
+            store.pendiente("venue", "payment")?.let { store.borrar(it) }
+        }
+    }
+
+    @Test fun `D2 - un no definitivo al confirmar relee la venta y lo dice`() = runBlocking {
+        store.guardar(enEfectivo())
+        val vm = vm(conRed, ventaDe())
+        vm.selectTransaction("payment")
+        withTimeout(5_000) { while (vm.reembolsoPendiente.value == null) yield() }
+        coEvery { transaccionesDePrueba.fetchTransactionDetail("payment", "actor", "venue") } returns ventaDe().copy(remainingRefundable = 0.0)
+        server.enqueue(respuesta(400, """{"success":false,"message":"Ya no queda nada por devolver"}"""))
+        vm.tocarYEsperar { confirmarReembolsoPendiente() }
+        assertEquals("Ya no queda nada por devolver", vm.avisoDeReembolso.value)
+        assertEquals(0.0, vm.selectedTransaction.value!!.remainingRefundable, 0.0)
+        assertNull(vm.reembolsoPendiente.value)
+    }
+
+    @Test fun `D2 - sin red, Confirmar estado de un efectivo no habla del saldo a favor`() = runBlocking {
+        store.guardar(enEfectivo())
+        val vm = vm(mockk<ConnectivityMonitor>(relaxed = true) { every { isOnline() } returns false }, ventaDe())
+        vm.selectTransaction("payment")
+        withTimeout(5_000) { while (vm.reembolsoPendiente.value == null) yield() }
+        vm.tocarYEsperar { confirmarReembolsoPendiente() }
+        assertEquals("Sin conexión: toca «Confirmar estado» cuando vuelva internet.", vm.avisoDeReembolso.value)
+        assertEquals(0, server.requestCount)
     }
 
     // MARK: - Codex apps r1

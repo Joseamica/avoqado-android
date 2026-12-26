@@ -6,7 +6,12 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.avoqado.pos.core.data.network.SesionSinRenovar
+import com.avoqado.pos.core.data.network.nuncaSalio
+import com.avoqado.pos.core.util.formatMoneyFromCents
+import com.avoqado.pos.transactions.data.model.DEVOLVER_CON_SALDO
 import com.avoqado.pos.transactions.data.model.esRechazoDefinitivoDeSaldo
+import com.avoqado.pos.transactions.presentation.formatRefundError
 import com.avoqado.pos.transactions.presentation.exchange.TextosCambio
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
@@ -19,40 +24,54 @@ import javax.inject.Singleton
 private val Context.refundPendingDataStore by preferencesDataStore(name = "refund_pending")
 
 /**
- * Un Reembolso a saldo a favor ya mandado (o por mandar) cuya respuesta no consta: el cuerpo EXACTO, su llave y el nombre de QUIEN
- * lo pidió ([staffName], de la sesión al tocar «Reembolsar»), sólo para el aviso. Un pendiente guardado por una versión anterior no
- * lo trae (`null`); el `staffId` que guardaba una versión de esta rama se ignora al leer (`ignoreUnknownKeys`).
+ * Un reembolso ya mandado (o por mandar) cuya respuesta no consta: el cuerpo EXACTO, su llave y el nombre de QUIEN lo pidió
+ * ([staffName], de la sesión al tocar «Reembolsar»), sólo para el aviso. [orderId] es su cuenta, [importeCents] lo que decía el botón y
+ * [aviso] lo que el detalle dice si sale bien. Los de una versión anterior no traen lo opcional; el `staffId` que guardaba una versión
+ * vieja se ignora al leer (`ignoreUnknownKeys`).
  */
 @Serializable
 data class PendingRefund(val venueId: String, val paymentId: String, val body: String, val idempotencyKey: String,
-                         val staffName: String? = null)
+                         val staffName: String? = null, val orderId: String? = null, val importeCents: Int? = null, val aviso: String? = null) {
+    /** Con qué se devuelve, como viaja en el cuerpo. */
+    val refundMethod: String? get() = runCatching { jsonReembolsos.decodeFromString(AssociatedRefundRequest.serializer(), body).refundMethod }.getOrNull()
+    val aSaldo: Boolean get() = refundMethod == DEVOLVER_CON_SALDO
+}
 
-/** El aviso del pendiente: de quién es, si se sabe. */
-fun avisoDelPendiente(pending: PendingRefund): String =
-    pending.staffName?.takeIf { it.isNotBlank() }?.let { TextosCambio.REEMBOLSO_SIN_CONFIRMAR_DE.replace("{nombre}", it) }
-        ?: TextosCambio.REEMBOLSO_SIN_CONFIRMAR
+/** El aviso del pendiente: cuánto y de quién es, si se sabe. */
+fun avisoDelPendiente(pending: PendingRefund): String = listOfNotNull(
+    "Reembolso", pending.importeCents?.let { "de ${formatMoneyFromCents(it)}" }, "a saldo a favor".takeIf { pending.aSaldo }, "sin confirmar",
+    pending.staffName?.takeIf { it.isNotBlank() }?.let { "(lo pidió $it)" },
+).joinToString(" ")
 
 /**
- * Lo pendiente del Reembolso a saldo a favor (spec 2026-10-30 §7, Codex r1 h4), en disco como `ExchangePendingStore`. Se guarda
- * ANTES del POST. Opción A (founder, 2-nov): al abrir la venta NO se reenvía nada; el detalle lo muestra y sólo «Confirmar estado»
- * (un toque humano, con la sesión de quien toca) lo reenvía con la MISMA llave (el SERVIDOR reconoce la repetición y no abona dos
- * veces). Se borra sólo con éxito o con un rechazo definitivo. Espejo de `RefundPendingStore.swift`.
+ * Los reembolsos sin confirmar (spec 2026-10-30 §7, Codex r1 h4; desde hz:801a9cf9:D2 todos, no sólo a saldo a favor), en disco como
+ * `ExchangePendingStore`. Se guardan ANTES del POST. Opción A (founder, 2-nov): al abrir la venta NO se reenvía nada; el detalle lo
+ * muestra y sólo «Confirmar estado» (un toque humano, con la sesión de quien toca) lo reenvía con la MISMA llave (el SERVIDOR reconoce la
+ * repetición y no devuelve dos veces). Uno por cuenta: el de cualquiera de sus cobros frena a los demás. Espejo de `RefundPendingStore.swift`.
  */
 @Singleton
 class RefundPendingStore internal constructor(private val dataStore: DataStore<Preferences>) {
     @Inject constructor(@ApplicationContext context: Context) : this(context.refundPendingDataStore)
     private fun key(venue: String, payment: String) = stringPreferencesKey("$venue:$payment")
 
-    suspend fun pendiente(venue: String, payment: String): PendingRefund? =
-        dataStore.data.first()[key(venue, payment)]?.let { jsonReembolsos.decodeFromString<PendingRefund>(it) }
+    /** El de ese cobro o, si no, el de otro cobro de la misma cuenta. */
+    suspend fun pendiente(venue: String, payment: String, order: String? = null): PendingRefund? = dataStore.data.first().buscar(venue, payment, order)
 
-    /** Nunca pisa un pendiente de OTRA llave: ése puede estar escrito en el servidor. */
+    private fun Preferences.buscar(venue: String, payment: String, order: String?): PendingRefund? =
+        this[key(venue, payment)]?.let { jsonReembolsos.decodeFromString<PendingRefund>(it) }
+            // Uno ilegible de otra venta no frena a ésta.
+            ?: order?.let { cuenta ->
+                asMap().values.firstNotNullOfOrNull { guardado ->
+                    runCatching { jsonReembolsos.decodeFromString<PendingRefund>(guardado as String) }.getOrNull()?.takeIf { it.venueId == venue && it.orderId == cuenta }
+                }
+            }
+
+    /** Nunca empieza otro con un pendiente de OTRA llave en la cuenta: ése puede estar escrito en el servidor. */
     suspend fun guardar(pending: PendingRefund) {
         dataStore.edit { prefs ->
-            val key = key(pending.venueId, pending.paymentId)
-            val old = prefs[key]?.let { jsonReembolsos.decodeFromString<PendingRefund>(it) }
+            val old = prefs.buscar(pending.venueId, pending.paymentId, pending.orderId)
             if (old != null && old.idempotencyKey != pending.idempotencyKey) throw OtroReembolsoSinConfirmar()
-            prefs[key] = jsonReembolsos.encodeToString(pending)
+            prefs[key(pending.venueId, pending.paymentId)] = jsonReembolsos.encodeToString(pending)
         }
     }
 
@@ -66,15 +85,15 @@ class RefundPendingStore internal constructor(private val dataStore: DataStore<P
     }
 }
 
-/** Ya hay en el aparato un reembolso a saldo a favor de esa venta con OTRA llave: no se pisa (puede estar escrito en el servidor). */
-class OtroReembolsoSinConfirmar : IllegalStateException("Hay otro reembolso a saldo a favor sin confirmar")
+/** Ya hay en el aparato un reembolso de esa cuenta con OTRA llave: no se pisa (puede estar escrito en el servidor). */
+class OtroReembolsoSinConfirmar : IllegalStateException("Hay otro reembolso sin confirmar")
 
-/** El desenlace de mandar (o reenviar) un Reembolso a saldo a favor. */
+/** El desenlace de mandar (o reenviar) un reembolso. */
 sealed interface DesenlaceDeReembolso {
     /** El servidor lo escribió (o reconoció la llave y contestó lo de la primera vez): lo pendiente se borró. */
     data class Hecho(val data: AssociatedRefundData) : DesenlaceDeReembolso
-    /** Rechazo definitivo (nada se escribió): lo pendiente se borró y la cajera corrige con lo capturado. */
-    data class Rechazado(val mensaje: String, val code: String?) : DesenlaceDeReembolso
+    /** No se hizo nada: lo pendiente se borró y la cajera corrige con lo capturado. [definitivo]: el SERVIDOR vio la venta y lo que se enseña ya no vale. */
+    data class Rechazado(val mensaje: String, val code: String?, val definitivo: Boolean = true) : DesenlaceDeReembolso
     /** No consta: lo pendiente se CONSERVA y «Confirmar estado» lo reenvía con la misma llave. */
     data class Pendiente(val mensaje: String) : DesenlaceDeReembolso
     /** Ya había otro sin confirmar de esa venta (otra llave): no se mandó nada; el detalle lo muestra y se confirma ése primero. */
@@ -92,27 +111,53 @@ fun mensajeDeReembolsoPendiente(status: Int?, code: String?, mensaje: String?): 
 }
 
 /**
- * Manda lo pendiente con SU cuerpo y SU llave. Borra sólo con éxito o con un rechazo definitivo (`esRechazoDefinitivoDeSaldo`) que
- * trae el eco de su petición. Siempre lo pide una persona («Reembolsar», «Confirmar estado»): va en primer plano y un 403 puede pedir
+ * Manda lo pendiente con SU cuerpo y SU llave. Borra sólo con éxito o si consta que no se hizo ([noSeHizo]), con el eco de su petición.
+ * Siempre lo pide una persona («Reembolsar», «Confirmar estado»): va en primer plano y un 403 puede pedir
  * el PIN de gerente, que reenvía AHÍ la misma petición con la misma llave (su consentimiento).
  *
- * 🔴 Un 403 NUNCA borra lo pendiente, ni con el eco (Opción A, Codex apps r7 #2): el SERVIDOR revisa el permiso ANTES de reconocer la
- * llave, así que un 403 no prueba que no se escribió (el gerente autorizó con PIN, se perdió la respuesta y quien reabre no tiene
- * permiso). Se conserva y se pide que lo confirme un gerente.
+ * 🔴 Al confirmar, un 403 NUNCA borra lo pendiente, ni con el eco (Opción A, Codex apps r7 #2): el SERVIDOR revisa el permiso ANTES de
+ * reconocer la llave, así que un 403 no prueba que no se escribió (el gerente autorizó con PIN, se perdió la respuesta y quien reabre no
+ * tiene permiso). Se conserva y se pide que lo confirme un gerente. En el [primero] sí lo prueba, menos a saldo a favor, que sigue igual.
  */
-suspend fun enviarReembolsoPendiente(repo: RefundRepository, store: RefundPendingStore, pending: PendingRefund, sello: Long? = null): DesenlaceDeReembolso {
+suspend fun enviarReembolsoPendiente(
+    repo: RefundRepository, store: RefundPendingStore, pending: PendingRefund, sello: Long? = null, primero: Boolean = false,
+): DesenlaceDeReembolso {
     val resultado = repo.enviarCuerpo(pending.paymentId, pending.body, sello)
     resultado.getOrNull()?.let { borrarALoMejor(store, pending); return DesenlaceDeReembolso.Hecho(it) }
     val e = resultado.exceptionOrNull()
     if (e is CancellationException) throw e
     // Un rechazo sin el eco de SU X-Correlation-ID (un proxy, un portal, un túnel) se trata como la red: lo pendiente se conserva.
     val api = (e as? RefundApiException)?.takeIf { it.delServidor }
-    if (api != null && esRechazoDefinitivoDeSaldo(api.statusCode, api.code)) {
+    if (pending.aSaldo) {
+        if (api != null && esRechazoDefinitivoDeSaldo(api.statusCode, api.code)) {
+            borrarALoMejor(store, pending)
+            return DesenlaceDeReembolso.Rechazado(api.message.ifBlank { TextosCambio.REEMBOLSO_NO_CONFIRMADO }, api.code)
+        }
+    } else if (e != null && noSeHizo(e, primero)) {
         borrarALoMejor(store, pending)
-        return DesenlaceDeReembolso.Rechazado(api.message.ifBlank { TextosCambio.REEMBOLSO_NO_CONFIRMADO }, api.code)
+        return DesenlaceDeReembolso.Rechazado(textoDeQueNoSeHizo(e, pending.refundMethod), api?.code, definitivo = api?.esDefinitivo == true)
     }
     return DesenlaceDeReembolso.Pendiente(mensajeDeReembolsoPendiente(api?.statusCode, api?.code, api?.message))
 }
+
+/** ¿Consta que no se hizo? Un envío que nunca conectó sólo lo prueba si fue el [primero]: al confirmar, la duda es del anterior. */
+private fun noSeHizo(e: Throwable, primero: Boolean): Boolean =
+    if (primero) (e as? RefundApiException)?.noEntro == true || e is SesionSinRenovar || nuncaSalio(e) else (e as? RefundApiException)?.esDefinitivo == true
+
+private fun textoDeQueNoSeHizo(e: Throwable, refundMethod: String?): String = when {
+    e is RefundApiException -> formatRefundError(e, refundMethod)
+    // `servidor:` quiere decir que sí hay red y que contestó (ver D3): ahí no se dice «Sin conexión».
+    e is SesionSinRenovar && e.motivo.startsWith("servidor:") -> TextosCambio.REEMBOLSO_NO_SALIO
+    else -> TextosCambio.REEMBOLSO_NO_SALIO_SIN_RED
+}
+
+/** Donde nadie lo puede guardar (la devolución completa de una tarjeta de regalo): sale tal cual y la hoja dice qué pasó. */
+suspend fun enviarSinGuardar(repo: RefundRepository, pending: PendingRefund): DesenlaceDeReembolso =
+    repo.enviarCuerpo(pending.paymentId, pending.body).fold({ DesenlaceDeReembolso.Hecho(it) }) { e ->
+        if (e is CancellationException) throw e
+        val api = e as? RefundApiException
+        DesenlaceDeReembolso.Rechazado(formatRefundError(e, pending.refundMethod), api?.code, definitivo = api?.esDefinitivo == true)
+    }
 
 /**
  * Borrar después del desenlace es a lo mejor posible (como el `try?` de iOS): si el disco falla, lo pendiente se queda y «Confirmar
@@ -130,8 +175,7 @@ private suspend fun borrarALoMejor(store: RefundPendingStore, pending: PendingRe
 
 /** El envío: guarda ANTES de tocar la red y manda. Si no se pudo guardar, no se manda nada. */
 class EnvioDeReembolso(private val repo: RefundRepository, private val store: RefundPendingStore) {
-    suspend fun enviar(venue: String, paymentId: String, body: String, idempotencyKey: String, staffName: String? = null, sello: Long? = null): DesenlaceDeReembolso {
-        val pending = PendingRefund(venue, paymentId, body, idempotencyKey, staffName?.takeIf { it.isNotBlank() })
+    suspend fun enviar(pending: PendingRefund, sello: Long? = null): DesenlaceDeReembolso {
         try {
             store.guardar(pending)
         } catch (e: CancellationException) {
@@ -141,6 +185,6 @@ class EnvioDeReembolso(private val repo: RefundRepository, private val store: Re
         } catch (_: Exception) {
             return DesenlaceDeReembolso.GuardadoFallido
         }
-        return enviarReembolsoPendiente(repo, store, pending, sello)
+        return enviarReembolsoPendiente(repo, store, pending, sello, primero = true)
     }
 }

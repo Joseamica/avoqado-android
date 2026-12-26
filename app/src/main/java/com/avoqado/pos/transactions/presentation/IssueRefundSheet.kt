@@ -113,6 +113,8 @@ import com.avoqado.pos.transactions.data.model.topeReembolsable
 import com.avoqado.pos.transactions.data.model.Transaction
 import com.avoqado.pos.transactions.data.model.TransactionItem
 import com.avoqado.pos.transactions.data.DesenlaceDeReembolso
+import com.avoqado.pos.transactions.data.PendingRefund
+import com.avoqado.pos.transactions.data.enviarSinGuardar
 import com.avoqado.pos.transactions.data.model.DEVOLVER_CON_SALDO
 import com.avoqado.pos.transactions.data.model.PedidoDeReparto
 import com.avoqado.pos.transactions.data.model.RefundPreviewPart
@@ -137,6 +139,7 @@ import com.avoqado.pos.transactions.presentation.exchange.ExchangeStoreCreditCus
 import com.avoqado.pos.transactions.presentation.exchange.TextosCambio
 import androidx.compose.runtime.LaunchedEffect
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
@@ -152,16 +155,8 @@ private enum class EnLaTerminal { PUDO_LLEGAR, ABIERTA, VOLVIO }
 /** Un cobro que se mandó a la terminal desde aquí y, si fue desde la lista de tarjetas, para qué productos. */
 private data class AperturaDeTarjeta(val items: List<AssociatedRefundItem>?, val estado: EnLaTerminal)
 
-private const val EL_MISMO_REEMBOLSO =
-    "Si ya aparece en Ventas, cierra esta pantalla. Si no, toca «Reembolsar» otra vez: es el mismo reembolso y no sale dos veces."
 private const val SIGUE_EN_LA_TERMINAL = "Esto se termina en la terminal: ya puedes cerrar esta pantalla."
 private const val REVISA_LA_TERMINAL = "Revisa en la terminal si el reembolso se abrió. Si no, ábrelo otra vez."
-
-/**
- * Un reembolso que salió y no consta cómo acabó: tocar otra vez manda este mismo [cuerpo], con su llave. [importe] y [aviso] son los de ese
- * envío. Mientras exista, la hoja se queda quieta, como la de Square (hz:801a9cf9:D2, 26-dic): docs/audit/2026-12-25-reembolso-de-un-producto-en-dos-cobros/direccion.md
- */
-private data class EnvioEnCamino(val cuerpo: String, val importe: Double, val aviso: String?)
 
 @dagger.hilt.android.lifecycle.HiltViewModel
 class ConexionDeDevolucionViewModel @javax.inject.Inject constructor(
@@ -203,18 +198,19 @@ fun IssueRefundSheet(
     /** Switch del local `managerPinOverrideEnabled`: decide si el aviso promete el código del encargado. */
     codigoDeEncargadoActivo: Boolean,
     onDismiss: () -> Unit,
-    /** El texto que el detalle debe enseñar, si lo hay ([avisoSiSalioDeOtro]). */
-    onRefunded: (aviso: String?) -> Unit,
+    /** Sólo sin [enviar]: con él, quien lo lleva cierra la hoja y dice cómo acabó. */
+    onRefunded: () -> Unit = {},
     /** El SERVIDOR dijo que no, o la terminal ya devolvió: los números de la hoja ya no valen. */
     releerVenta: () -> Unit = {},
     soloCompleto: Boolean = false,
     /**
-     * El envío a saldo a favor lo lleva quien abre la hoja (el detalle, `TransactionsViewModel.enviarReembolso`) en un ámbito que
-     * sobrevive a la hoja (I2): si la cierran con el POST en vuelo, el envío sigue y el detalle se entera. Sin él no se ofrece saldo.
+     * El envío lo lleva quien abre la hoja (el detalle, `TransactionsViewModel.enviarReembolso`) en un ámbito que sobrevive a la hoja
+     * (I2): lo guarda en el aparato antes de que salga y, si la cierran con el POST en vuelo, sigue y el detalle se entera. Sin él no se
+     * ofrece saldo a favor y el reembolso sale sin guardarse (la devolución completa de una tarjeta de regalo).
      */
-    enviarASaldo: ((cuerpo: String, idempotencyKey: String) -> kotlinx.coroutines.Deferred<DesenlaceDeReembolso>)? = null,
+    enviar: ((PendingRefund) -> kotlinx.coroutines.Deferred<DesenlaceDeReembolso>)? = null,
     /**
-     * 🔴 La guarda de TODA devolución de la hoja (efectivo, transferencia, tarjeta, terminal y saldo): con un saldo a favor de esta venta
+     * 🔴 La guarda de TODA devolución de la hoja (efectivo, transferencia, tarjeta, terminal y saldo): con un reembolso de esta cuenta
      * sin confirmar o en vuelo, devuelve el motivo y no se manda (`TransactionsViewModel.motivoParaNoReembolsar`). `null` = adelante.
      */
     antesDeReembolsar: suspend () -> String? = { null },
@@ -290,7 +286,7 @@ fun IssueRefundSheet(
     // devolver a saldo a favor (entonces también una tarjeta de la terminal gana su pastilla del mismo medio). La venta de una
     // tarjeta de regalo (`soloCompleto`) no se devuelve a saldo.
     var devolverConAMano by remember(transaction.id) { elegido<String?>("devolverCon") { null } }
-    val pastillaDelSaldo = if (soloCompleto || enviarASaldo == null) null else pastillaDeSaldo(transaction.storeCreditOption, storeCreditAvailable,
+    val pastillaDelSaldo = if (soloCompleto || enviar == null) null else pastillaDeSaldo(transaction.storeCreditOption, storeCreditAvailable,
         ExchangeSettlement.storeCreditApplies(transaction), conectado && servidor)
     val opcionesDeDevolucion = opcionesConSaldo(
         // Repartida, cada parte regresa por su medio: no se cambia el de todas, salvo a saldo a favor.
@@ -335,10 +331,13 @@ fun IssueRefundSheet(
     val repartoVigente = reparto?.takeIf { it.first == pedidoDeReparto }?.second
     val vistaDelReparto = (repartoVigente as? Reparto.Listo)?.vista
     val partes = vistaDelReparto?.partesPorConfirmar(transaction.id, cabeEnEsteCobro)
-    var enCamino by remember(transaction.id) { elegido<EnvioEnCamino?>("enCamino") { null } }
-    LaunchedEffect(pedidoDeReparto, vueltaDelReparto, enCamino == null, porVolver().isEmpty()) {
+    // hz:801a9cf9:D2: lo que ya salió vive con el borrador. Si la tableta gira a media espera, la hoja nueva sigue esperando ESE envío.
+    var envio by remember(transaction.id) { elegido<kotlinx.coroutines.Deferred<DesenlaceDeReembolso>?>("envio") { null } }
+    var preparando by remember(transaction.id) { mutableStateOf(false) }
+    val submitting = preparando || envio != null
+    LaunchedEffect(pedidoDeReparto, vueltaDelReparto, submitting, porVolver().isEmpty()) {
         // Lo que ya salió va con las partes que se ven: no se pregunta otra vez.
-        if (pedidoDeReparto == null || enCamino != null) return@LaunchedEffect
+        if (pedidoDeReparto == null || submitting) return@LaunchedEffect
         if (repartoVigente is Reparto.Listo && !repartoVigente.vista.esperaALaTerminal && porVolver().isEmpty()) return@LaunchedEffect
         delay(300) // tocar varios productos seguidos es una sola pregunta
         while (true) {
@@ -366,7 +365,7 @@ fun IssueRefundSheet(
         }
     }
     /** El SERVIDOR dijo que no y no quedó nada escrito: lo que se enseña ya no vale y se pregunta otra vez. */
-    fun recalcularReparto() { enCamino = null; reparto = null; vueltaDelReparto++; releerVenta() }
+    fun recalcularReparto() { reparto = null; vueltaDelReparto++; releerVenta() }
     val necesitaRed = aSaldo || soloCompleto || aSaldoAFavor
     val contexto = remember(transaction.id) { conexion.almacen.venueId to conexion.almacen.userId }
     val montada = remember(transaction.id) { java.util.concurrent.atomic.AtomicBoolean(true) }
@@ -380,7 +379,6 @@ fun IssueRefundSheet(
     // hz:79185340:D3: la llave del reembolso común vive con el borrador (girar la tableta o achicar la ventana no la cambia).
     var llaveDelEnvio by remember(transaction.id) { elegido<Pair<String, String>?>("llave") { null } }
     var reasonMenuOpen by remember(transaction.id) { mutableStateOf(false) }
-    var submitting by remember(transaction.id) { mutableStateOf(false) }
     var errorMsg by remember(transaction.id) { mutableStateOf<String?>(null) }
 
     // --- Abrir la devolución en una terminal física ---
@@ -401,13 +399,47 @@ fun IssueRefundSheet(
     fun pudoLlegar(pago: String) = aperturas[pago]?.estado == EnLaTerminal.PUDO_LLEGAR
     fun hayOtraEnLaTerminal(pago: String) = porVolver().any { it != pago }
     // Sólo con el cálculo al día: cuando una vuelve, la siguiente puede ya no hacer falta y saldría dinero de más.
-    fun sePuedeAbrir(pago: String) = enCamino == null && !abierta(pago) && !hayOtraEnLaTerminal(pago) &&
+    fun sePuedeAbrir(pago: String) = !abierta(pago) && !hayOtraEnLaTerminal(pago) &&
         (pedidoDeReparto == null || vistaDelReparto != null)
     val todoDevuelto = vistaDelReparto?.reason == "ALL_RETURNED"
     val esteVolvio = todoDevuelto || aperturas[transaction.id]?.estado == EnLaTerminal.VOLVIO
     // Lo que va en camino no se cambia: ni lo que viaja en el reembolso que salió, ni qué se devuelve con una tarjeta en la terminal.
-    val yaSalio = submitting || enCamino != null
-    val seQuedaLoElegido = yaSalio || enviandoATerminal || porVolver().isNotEmpty()
+    val seQuedaLoElegido = submitting || enviandoATerminal || porVolver().isNotEmpty()
+
+    // Aquí sólo se ESPERA: si la hoja se cierra se cancela la espera, no el envío.
+    //
+    // 🔴 Y NO SE ESCRIBE EN EL CAJÓN. El servidor ya lo hace.
+    //
+    // Hasta el 2026-08-16 esta pantalla mandaba su propio PAY_OUT después de cada reembolso, porque la ruta que usa
+    // (`refund.dashboard.service.issueRefund`) no tocaba la caja y el arqueo inventaba un SOBRANTE del tamaño de lo devuelto — medido en
+    // hardware: $50,380 en pantalla contra $50,230 físicos.
+    //
+    // Ese lado se arregló en el SERVIDOR (`shared/cashDrawerPosting.postCashRefundToDrawer`, `08a3fe6f`). Volver a escribir desde aquí
+    // restaría DOS VECES y le cobraría al cajero un faltante que nadie se robó: la llave del servidor (`srv-refund:<refundId>`) no puede
+    // deduplicar contra un UUID local, y un PAY_OUT que llega por `/cash-drawer/sync` es indistinguible de un retiro a mano.
+    //
+    // El movimiento aparece en la tablet en cuanto se entra a Caja: CADA entrada (`CashDrawerViewModel.alEntrar` → `syncFromApi()`) baja
+    // los eventos que el servidor confirmó, y el cierre adopta la caja que devuelve el servidor; de ahí sale el corte. La copia local se
+    // ALIMENTA de lo confirmado; no se adelanta a ciegas. Vigilado por `RefundCashDrawerOwnershipTest`.
+    LaunchedEffect(envio) {
+        val esperado = envio ?: return@LaunchedEffect
+        esperado.join()
+        val desenlace = if (esperado.isCancelled) null else esperado.await()
+        envio = null
+        if (!vigente()) return@LaunchedEffect
+        when (desenlace) {
+            // El detalle ya dice cómo acabó y ya cerró la hoja; en la de las tarjetas de regalo lo dice quien la abrió.
+            is DesenlaceDeReembolso.Hecho -> if (enviar == null) { BorradorDelReembolso.olvidar(borrador); onRefunded() } else cerrar()
+            is DesenlaceDeReembolso.Pendiente, null -> cerrar()
+            is DesenlaceDeReembolso.Rechazado -> {
+                errorMsg = desenlace.mensaje
+                if (desenlace.definitivo) recalcularReparto()
+                if (desenlace.code == "STORE_CREDIT_CUSTOMER_PHONE_REQUIRED") saldo.pedirTelefono()
+            }
+            DesenlaceDeReembolso.OtroPendiente -> errorMsg = TextosCambio.REEMBOLSO_SIN_CONFIRMAR
+            DesenlaceDeReembolso.GuardadoFallido -> errorMsg = TextosCambio.REEMBOLSO_GUARDADO_FALLIDO
+        }
+    }
 
     fun mandarATerminal(terminalId: String) {
         val pago = tarjetaPorAbrir ?: transaction.id
@@ -553,13 +585,13 @@ fun IssueRefundSheet(
             // Con algo ya reembolsado en la terminal no hay «como siempre»: hasta saber cuánto falta, no se confirma.
             ?: faltaPorElReparto(repartoVigente, cabeEnEsteCobro && cubiertas.isEmpty()) { avisoDeProductosSobreElTope(importeDeLaLista, topeDeProductos) }
     }
-    val canSubmit = puedeEnviar() && !(soloCompleto && enTerminal) && (enCamino != null || reason != null &&
+    val canSubmit = puedeEnviar() && !(soloCompleto && enTerminal) && reason != null &&
         bloqueo == null &&
         faltaSaldo == null &&
         amountToRefund > 0 &&
         faltaDelReparto == null &&
-        (partes != null || amountToRefund <= topeActual + 0.001))
-    val importeQueSale = enCamino?.importe ?: (amountToRefund + propinaArticulos)
+        (partes != null || amountToRefund <= topeActual + 0.001)
+    val importeQueSale = amountToRefund + propinaArticulos
 
     if (terminalesParaElegir.isNotEmpty()) {
         com.avoqado.pos.designsystem.components.AvoqadoDialog(
@@ -840,7 +872,7 @@ fun IssueRefundSheet(
                                 maxRefundable = topeActual.takeUnless { transaction.hasOtherPayments == true },
                                 enabled = !seQuedaLoElegido,
                                 // Qué regresó al inventario sí se puede marcar mientras la terminal termina.
-                                restockEnabled = !yaSalio,
+                                restockEnabled = !submitting,
                                 onToggle = { id ->
                                     selectedItemIds = if (selectedItemIds.contains(id)) {
                                         restockItemIds = restockItemIds - id
@@ -895,7 +927,7 @@ fun IssueRefundSheet(
                         faltanCents = vistaDelReparto?.missingCents ?: 0,
                         onAbrir = { tarjetaPorAbrir = it.paymentId; abrirEnTerminal() },
                         abriendo = tarjetaPorAbrir.takeIf { enviandoATerminal },
-                        enabled = puedeEnviar() && enCamino == null,
+                        enabled = puedeEnviar(),
                         mensaje = terminalMsg.takeIf { tarjetas.any { it.porAbrir } },
                         modifier = Modifier.padding(top = spacing.md),
                     )
@@ -909,7 +941,7 @@ fun IssueRefundSheet(
                         includeTip = propinaArticulosMarcada,
                         onIncludeTipChange = { propinaArticulosAMano = it },
                         porArticulos = true,
-                        enabled = !yaSalio,
+                        enabled = !submitting,
                         modifier = Modifier.padding(top = spacing.md),
                     )
                 }
@@ -936,7 +968,7 @@ fun IssueRefundSheet(
                     FilaEsPorDefecto(
                         marcada = esPorDefecto,
                         onCambiar = { esPorDefecto = it; errorMsg = null },
-                        enabled = !yaSalio,
+                        enabled = !submitting,
                         modifier = Modifier.padding(top = spacing.sm),
                     )
                 }
@@ -1000,7 +1032,7 @@ fun IssueRefundSheet(
                         Box(
                             modifier = Modifier
                                 .matchParentSize()
-                                .clickable(enabled = !yaSalio) { reasonMenuOpen = true },
+                                .clickable(enabled = !submitting) { reasonMenuOpen = true },
                         )
                         AvoqadoDropdownMenu(
                             expanded = reasonMenuOpen,
@@ -1103,11 +1135,10 @@ fun IssueRefundSheet(
                 // fue justo lo que pasó cuando el motivo quedaba fuera de cuadro.
                 // Aquí se dice qué falta, en el orden en que hay que resolverlo.
                 val faltaParaReembolsar = when {
-                    bloqueo != null && enCamino == null -> bloqueo
+                    bloqueo != null -> bloqueo
                     submitting -> null
-                    faltaSaldo != null && enCamino == null -> faltaSaldo
+                    faltaSaldo != null -> faltaSaldo
                     necesitaRed && (!conectado || !servidor) -> com.avoqado.pos.giftcards.domain.TextosDeTarjetas.SIN_RED
-                    enCamino != null -> EL_MISMO_REEMBOLSO
                     porVolver().isNotEmpty() -> faltaDelReparto
                     soloCompleto && enTerminal -> "Abre el reembolso en la terminal."
                     amountToRefund <= 0.0 -> if (tab == RefundTab.ITEMS) {
@@ -1186,14 +1217,16 @@ fun IssueRefundSheet(
                         onClick = {
                             if (!puedeEnviar() || soloCompleto && enTerminal) return@PrimaryButton
                             val chosenReason = reason ?: return@PrimaryButton
-                            submitting = true
+                            val sucursal = conexion.almacen.venueId ?: return@PrimaryButton
+                            preparando = true
                             errorMsg = null
 
                             scope.launch {
-                                // Primero la guarda: con un saldo a favor de esta venta sin confirmar o en vuelo, no sale ningún medio.
+                                // Primero la guarda: con un reembolso de esta cuenta sin confirmar o en vuelo, no sale ningún medio.
                                 val motivo = antesDeReembolsar()
-                                if (motivo != null) { submitting = false; errorMsg = motivo; return@launch }
-                                fun armar(medio: String?, llave: String, clienta: String? = null) = refundRepository.cuerpoDeReembolso(
+                                if (motivo != null) { preparando = false; errorMsg = motivo; return@launch }
+                                val medio = refundMethodForSubmit(transaction.tenderSystemKind, devolverCon.takeIf { aSaldoAFavor || opcionesDeDevolucion.isNotEmpty() })
+                                fun armar(llave: String?) = refundRepository.cuerpoDeReembolso(
                                     reason = chosenReason.code,
                                     amountCents = centavosDelImporte(parsedAmount).takeIf { tab == RefundTab.AMOUNT },
                                     items = itemsParaEnvio.takeIf { tab == RefundTab.ITEMS },
@@ -1202,92 +1235,22 @@ fun IssueRefundSheet(
                                     // parte. Por importe, desmarcada viaja 0 y todo sale de la venta; si no, el SERVIDOR reparte.
                                     tipRefundCents = if (tab == RefundTab.ITEMS) propinaArticulosCents.takeIf { partes == null } else tipRefundCentsParaEnvio(paymentTipAmount, includeTip),
                                     refundMethod = medio,
-                                    customerId = clienta,
+                                    customerId = clienteDelSaldo?.id.takeIf { aSaldoAFavor },
                                     idempotencyKey = llave,
                                     defective = defectoParaEnvio(soloSaldo, chosenReason.code, esPorDefecto),
                                     parts = partesParaEnvio,
                                     covers = cubiertas,
                                 )
-                                val previo = enCamino
-                                // 🔴 Saldo a favor: se GUARDA en el aparato antes del POST y, si la respuesta no consta, «Confirmar estado»
-                                // la reenvía con la misma llave (spec §7, Opción A). Nunca se encola sin red.
-                                val enviar = enviarASaldo
-                                if (previo == null && aSaldoAFavor && enviar != null) {
-                                    val llave = java.util.UUID.randomUUID().toString()
-                                    val cuerpo = armar(refundMethodForSubmit(transaction.tenderSystemKind, DEVOLVER_CON_SALDO), llave, clienteDelSaldo?.id)
-                                    // Aquí sólo se ESPERA: si la hoja se cierra, se cancela la espera, no el envío.
-                                    val envio = conexion.iniciar(true, ::vigente) { enviar(cuerpo, llave) }
-                                    val desenlace = envio?.await()
-                                    submitting = false
-                                    if (!vigente()) return@launch
-                                    when (desenlace) {
-                                        null -> errorMsg = TextosCambio.SALDO_SIN_RED
-                                        // El detalle ya muestra el abono y lo pendiente (I1): sólo se cierra la hoja.
-                                        is DesenlaceDeReembolso.Hecho, is DesenlaceDeReembolso.Pendiente -> cerrar()
-                                        is DesenlaceDeReembolso.Rechazado -> {
-                                            errorMsg = desenlace.mensaje
-                                            recalcularReparto()
-                                            if (desenlace.code == "STORE_CREDIT_CUSTOMER_PHONE_REQUIRED") saldo.pedirTelefono()
-                                        }
-                                        DesenlaceDeReembolso.OtroPendiente -> errorMsg = TextosCambio.REEMBOLSO_SIN_CONFIRMAR
-                                        DesenlaceDeReembolso.GuardadoFallido -> errorMsg = TextosCambio.REEMBOLSO_GUARDADO_FALLIDO
-                                    }
-                                    return@launch
-                                }
-                                // hz:79185340:D3: si la respuesta se pierde, OkHttp lo reenvía solo y la cajera puede volver a tocar; con la
-                                // misma llave el SERVIDOR devuelve el reembolso que ya hizo. Otro importe, artículos, motivo o medio = otra llave.
-                                val metodo = refundMethodForSubmit(transaction.tenderSystemKind, devolverCon.takeIf { opcionesDeDevolucion.isNotEmpty() })
-                                val envio = previo ?: EnvioEnCamino(armar(metodo, llaveDelReembolso(llaveDelEnvio, listOf(
-                                    // Lo mismo que el SERVIDOR mete en su huella; «Es por defecto» no entra (Codex r1 #2).
-                                    conexion.almacen.userId, tab, chosenReason.code, metodo,
-                                    if (tab == RefundTab.ITEMS) listOf(itemsParaEnvio, restockParaEnvio, propinaArticulosCents, partesParaEnvio, cubiertas)
-                                    else listOf(centavosDelImporte(parsedAmount), tipRefundCentsParaEnvio(paymentTipAmount, includeTip)),
-                                ).toString()).also { llaveDelEnvio = it }.second), importeQueSale, avisoSiSalioDeOtro(partes, transaction.id))
-                                // Se anota ANTES de mandarlo: si la tableta gira a media espera, la hoja sigue en este mismo reembolso.
-                                enCamino = envio
+                                // hz:79185340:D3: con lo mismo elegido, la misma llave; si cambia cualquier cosa de lo que viaja, otra.
+                                val llave = llaveDelReembolso(llaveDelEnvio, armar(null)).also { llaveDelEnvio = it }.second
                                 BorradorDelReembolso.tocar(borrador)
-                                val result = conexion.iniciar(necesitaRed, ::vigente) { refundRepository.enviarCuerpo(transaction.id, envio.cuerpo) }
-
-                                submitting = false
-                                if (!vigente()) return@launch
-                                if (result == null) { enCamino = previo; errorMsg = com.avoqado.pos.giftcards.domain.TextosDeTarjetas.SIN_RED; return@launch }
-                                result.fold(
-                                    onSuccess = {
-                                        Log.d("💸", "Refund OK: $it")
-                                        // 🔴 AQUÍ NO SE ESCRIBE EN EL CAJÓN. El servidor ya lo hace.
-                                        //
-                                        // Hasta el 2026-08-16 esta pantalla mandaba su propio PAY_OUT
-                                        // después de cada reembolso, porque la ruta que usa
-                                        // (`refund.dashboard.service.issueRefund`) no tocaba la caja y el
-                                        // arqueo inventaba un SOBRANTE del tamaño de lo devuelto — medido
-                                        // en hardware: $50,380 en pantalla contra $50,230 físicos.
-                                        //
-                                        // Ese lado se arregló en el SERVIDOR
-                                        // (`shared/cashDrawerPosting.postCashRefundToDrawer`, `08a3fe6f`).
-                                        // Volver a escribir desde aquí restaría DOS VECES y le cobraría al
-                                        // cajero un faltante que nadie se robó: la llave del servidor
-                                        // (`srv-refund:<refundId>`) no puede deduplicar contra un UUID
-                                        // local, y un PAY_OUT que llega por `/cash-drawer/sync` es
-                                        // indistinguible de un retiro a mano.
-                                        //
-                                        // El movimiento aparece en la tablet en cuanto se entra a Caja:
-                                        // CADA entrada (`CashDrawerViewModel.alEntrar` → `syncFromApi()`)
-                                        // baja los eventos que el servidor confirmó, y el cierre adopta la
-                                        // caja que devuelve el servidor; de ahí sale el corte. La copia
-                                        // local se ALIMENTA de lo confirmado; no se adelanta a ciegas.
-                                        //
-                                        // Vigilado por `RefundCashDrawerOwnershipTest`.
-                                        BorradorDelReembolso.olvidar(borrador)
-                                        onRefunded(envio.aviso)
-                                    },
-                                    onFailure = { throwable ->
-                                        errorMsg = formatRefundError(throwable, devolverCon.takeIf { opcionesDeDevolucion.isNotEmpty() })
-                                        val no = throwable as? RefundApiException
-                                        if (no?.esDefinitivo == true) recalcularReparto()
-                                        // Este intento no entró, pero no dice nada del anterior: si aquél se quedó sin respuesta, la duda sigue.
-                                        else if (no?.noEntro == true) enCamino = previo
-                                    },
-                                )
+                                val pedido = PendingRefund(sucursal, transaction.id, armar(llave), llave, orderId = transaction.orderId,
+                                    importeCents = centavosDelImporte(importeQueSale), aviso = avisoSiSalioDeOtro(partes, transaction.id))
+                                // 🔴 Se GUARDA en el aparato antes del POST y, si la respuesta no consta, «Confirmar estado» lo reenvía con la
+                                // misma llave (founder, 2-nov y 26-dic: hz:801a9cf9:D2). Nunca se encola sin red.
+                                envio = conexion.iniciar(necesitaRed, ::vigente) { (enviar ?: { scope.async { enviarSinGuardar(refundRepository, it) } })(pedido) }
+                                if (envio == null) errorMsg = if (aSaldoAFavor) TextosCambio.SALDO_SIN_RED else com.avoqado.pos.giftcards.domain.TextosDeTarjetas.SIN_RED
+                                preparando = false
                             }
                         },
                         enabled = canSubmit,
@@ -1995,12 +1958,14 @@ internal object BorradorDelReembolso {
 
     /** Al cerrar la hoja o terminar el reembolso: la siguiente vez empieza de cero. */
     fun olvidar(pagoId: String) { porPago.remove(pagoId) }
+
+    /** Lo mismo desde el detalle, que no sabe quién lo escribió: el reembolso de [pago] ya salió. */
+    fun olvidarDe(pago: String) { porPago.keys.removeAll { it.startsWith("$pago|") } }
 }
 
 /**
- * hz:79185340:D3: la llave de un reembolso común. Mientras lo que se manda sea lo mismo ([firma]), la misma llave; si cambia, otra.
- * ponytail: vive en memoria con el borrador (como la hoja): si la app muere con la respuesta perdida, el siguiente toque lleva otra
- * llave. Lo cubre el aviso «Antes de repetirlo, revisa en Ventas»; guardarla en disco como el saldo a favor si llega a pasar.
+ * hz:79185340:D3: la llave del reembolso. Mientras lo que se manda sea lo mismo ([firma]), la misma llave; si cambia, otra. Vive con el
+ * borrador; la que ya salió vive en disco (`RefundPendingStore`, hz:801a9cf9:D2).
  */
 internal fun llaveDelReembolso(
     guardada: Pair<String, String>?,

@@ -5,6 +5,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -35,6 +36,10 @@ import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.designsystem.components.LocalEsEscritorio
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.payment.data.TerminalPaymentService
+import com.avoqado.pos.transactions.data.DesenlaceDeReembolso
+import com.avoqado.pos.transactions.data.EnvioDeReembolso
+import com.avoqado.pos.transactions.data.PendingRefund
+import com.avoqado.pos.transactions.data.RefundPendingStore
 import com.avoqado.pos.transactions.data.RefundRepository
 import com.avoqado.pos.transactions.data.model.Transaction
 import com.avoqado.pos.transactions.data.model.TransactionItem
@@ -57,6 +62,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.test.fail
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 
 /**
@@ -132,8 +139,11 @@ class ReembolsoRepartidoEnLaEscenaTest {
     /** La venta como la relee el detalle después de un «no». */
     private val releida = mutableStateOf<Transaction?>(null)
     private var terminado = 0
+    /** La hoja la cierra quien lleva el envío, como el detalle. */
+    private val abierta = mutableStateOf(true)
     private var aviso: String? = null
     private var rechazos = 0
+    @Volatile private var sinConfirmar: PendingRefund? = null
 
     private fun pantalla(ancho: Int = 1007, alto: Int = 601, operacion: Transaction = venta, prueba: ComposeUiTest.() -> Unit) =
         runDesktopComposeUiTest(ancho, alto) {
@@ -145,6 +155,9 @@ class ReembolsoRepartidoEnLaEscenaTest {
             val conexion = Escritorio.crearViewModel(ConexionDeDevolucionViewModel::class.java, SavedStateHandle())
             val saldo = Escritorio.crearViewModel(SaldoAFavorDelReembolsoViewModel::class.java, SavedStateHandle())
             BorradorDelReembolso.olvidar("${operacion.id}|${almacen.userId}")
+            // El almacén de verdad: se guarda antes de salir. Es uno por proceso: lo que dejó otra prueba se borra.
+            val guardados = inyector.getInstance(RefundPendingStore::class.java)
+            runBlocking { guardados.pendiente("venue-a", operacion.id)?.let { guardados.borrar(it) } }
             val terminales = TerminalPaymentService(almacen, OkHttpClient.Builder().retryOnConnectionFailure(false).build())
             terminales.baseUrl = repositorio.baseUrl
             setContent {
@@ -155,11 +168,22 @@ class ReembolsoRepartidoEnLaEscenaTest {
                     LocalEsEscritorio provides true,
                     LocalDensity provides Density(1f, 1f),
                 ) {
+                    val detalle = rememberCoroutineScope() // como el modelo del detalle: sobrevive a girar y a cerrar la hoja
                     AvoqadoTheme(darkTheme = false) { key(montaje.intValue) {
-                        IssueRefundSheet(
+                        if (abierta.value) IssueRefundSheet(
                             transaction = releida.value ?: operacion, maxRefundable = operacion.remainingRefundable, refundRepository = repositorio,
                             terminalPaymentService = terminales,
-                            puedeDevolverEnEfectivo = true, codigoDeEncargadoActivo = false, onDismiss = {}, onRefunded = { terminado++; aviso = it }, releerVenta = { rechazos++ },
+                            puedeDevolverEnEfectivo = true, codigoDeEncargadoActivo = false, onDismiss = {}, releerVenta = { rechazos++ },
+                            enviar = { pedido -> detalle.async {
+                                EnvioDeReembolso(repositorio, guardados).enviar(pedido).also {
+                                    if (it is DesenlaceDeReembolso.Hecho || it is DesenlaceDeReembolso.Pendiente) {
+                                        BorradorDelReembolso.olvidarDe(pedido.paymentId)
+                                        abierta.value = false
+                                    }
+                                    if (it is DesenlaceDeReembolso.Hecho) { aviso = pedido.aviso; terminado++ }
+                                    if (it is DesenlaceDeReembolso.Pendiente) sinConfirmar = guardados.pendiente("venue-a", pedido.paymentId)
+                                }
+                            } },
                             conexion = conexion, saldo = saldo, esperaDelRepartoMs = 100,
                         )
                     } }
@@ -216,24 +240,6 @@ class ReembolsoRepartidoEnLaEscenaTest {
         assertEquals(null, aviso)
     }
 
-    @Test fun `P1 si la respuesta se pierde, el segundo toque lleva la misma llave y las mismas partes, aun tras girar`() {
-        respuestas += null
-        pantalla {
-            escoger()
-            esperar("Reembolsar $800.00")
-            onNodeWithText("Reembolsar $800.00").performClick()
-            esperar("Antes de repetirlo, revisa en Ventas")
-            // El SERVIDOR ya lo hizo: si la hoja preguntara otra vez, le dirían que no queda nada y se perdería el reenvío.
-            vistaPrevia = 400 to """{"success":false,"message":"Ese producto ya se devolvió"}"""
-            montaje.intValue++
-            waitForIdle()
-            onNodeWithText("Reembolsar $800.00").assertIsEnabled().performClick()
-            hasta("termina") { terminado == 1 }
-            assertEquals(2, enviados.size)
-            assertEquals(enviados[0], enviados[1], "mismo cuerpo: misma llave y mismas partes")
-        }
-    }
-
     @Test fun `P1 si la cuenta cambio no se manda lo viejo - lo dice, vuelve a preguntar y la llave es otra`() {
         respuestas += 409 to """{"success":false,"code":"REFUND_SPLIT_CHANGED","message":"Lo que queda por devolver cambió. Revisa las cantidades y confirma otra vez."}"""
         pantalla {
@@ -248,26 +254,6 @@ class ReembolsoRepartidoEnLaEscenaTest {
             assertEquals(1, rechazos, "la venta se relee: otra caja pudo devolver este cobro")
             assertTrue(campo(enviados[0], "idempotencyKey") != campo(enviados[1], "idempotencyKey"))
             assertTrue(campo(enviados[1], "parts")!!.contains("70000"))
-        }
-    }
-
-    @Test fun `P1 se pierde la respuesta y luego se cancela el PIN - el siguiente toque sigue siendo el mismo reembolso`() {
-        respuestas += null
-        respuestas += 403 to """{"success":false,"message":"No tienes permiso"}"""
-        pantalla {
-            escoger()
-            esperar("Reembolsar $800.00")
-            onNodeWithText("Reembolsar $800.00").performClick()
-            esperar("Antes de repetirlo, revisa en Ventas")
-            // Ya quedó hecho: otra llave con lo que diga ahora la vista previa sería un segundo reembolso.
-            vistaPrevia = 200 to reparto(10000, 70000)
-            onNodeWithText("Reembolsar $800.00").performClick()
-            hasta("llega el no") { enviados.size == 2 }
-            esperar("permiso")
-            onNodeWithText("Reembolsar $800.00").assertIsEnabled().performClick()
-            hasta("termina") { terminado == 1 }
-            assertEquals(1, enviados.toSet().size, "los tres toques llevan la misma llave y las mismas partes")
-            assertEquals(0, rechazos)
         }
     }
 
@@ -603,62 +589,53 @@ class ReembolsoRepartidoEnLaEscenaTest {
             assertEquals(1, aLaTerminal.size)
         }
 
-    @Test fun `P1 sin respuesta la hoja se queda en ese reembolso - no se intenta otro, y el segundo toque es el mismo`() {
+    @Test fun `P1 si la respuesta se pierde, la hoja se cierra y queda guardado justo lo que salio`() {
         respuestas += null
-        val gorra = TransactionItem(id = "a2", productName = "Gorra", unitPrice = 100.0, amount = 100.0, remainingQty = 1)
-        pantalla(operacion = venta.copy(items = venta.items + gorra)) {
+        pantalla {
             escoger()
             esperar("Reembolsar $800.00")
             onNodeWithText("Reembolsar $800.00").performClick()
-            esperar("Antes de repetirlo, revisa en Ventas")
-            assertTrue(hay("es el mismo reembolso y no sale dos veces"))
-            // Ya quedó hecho: otro intento que rechazaran le quitaba su llave, y volver a éste era un segundo reembolso.
-            vistaPrevia = 200 to reparto(10000, 80000)
-            loElegidoSeQueda("Gorra")
-            onNodeWithText("Reembolsar $800.00").assertIsEnabled().performClick()
-            hasta("termina") { terminado == 1 }
-            assertEquals(2, enviados.size)
-            assertEquals(enviados[0], enviados[1], "mismo cuerpo: misma llave y mismas partes")
-            assertEquals(1, preguntas.size, "no se vuelve a preguntar de dónde sale")
+            hasta("se cierra") { sinConfirmar != null && !hay("Emitir reembolso") }
+            assertEquals(enviados.single(), sinConfirmar!!.body)
+            assertEquals(80000, sinConfirmar!!.importeCents)
+            // La siguiente vez que se abra empieza de cero: lo de antes ya no se puede volver a mandar desde aquí.
+            abierta.value = true
+            esperar("Emitir reembolso")
+            assertFalse(hay("Reembolsar $800.00"))
+            assertEquals(0, terminado)
         }
     }
 
-    @Test fun `P1 si gira a media espera sigue en ese reembolso, y tocar otra vez no hace otro`() {
+    /** Lo que se ve si la tableta gira con el reembolso en camino: sigue esperando ése, y nadie puede mandar otro. */
+    private fun girandoAMediaEspera(contesta: Pair<Int, String>?, despues: ComposeUiTest.() -> Unit) {
         val suelta = CountDownLatch(1).also { esperaAlReembolsar = it }
+        if (contesta != null) respuestas += contesta
         pantalla {
             escoger()
             esperar("Reembolsar $800.00")
             onNodeWithText("Reembolsar $800.00").performClick()
             hasta("sale") { enviados.size == 1 }
             montaje.intValue++
-            esperar("es el mismo reembolso y no sale dos veces")
+            waitForIdle()
             loElegidoSeQueda()
             onAllNodesWithText("Chamarra")[1].assertIsNotEnabled()
-            onNodeWithText("Reembolsar $800.00").assertIsEnabled().performClick()
-            hasta("sale otra vez") { enviados.size == 2 }
+            assertTrue(onAllNodes(hasText("Reembolsar $800.00") and isEnabled()).fetchSemanticsNodes().isEmpty(), "se pudo mandar otro")
             suelta.countDown()
-            hasta("termina") { terminado == 1 }
-            assertEquals(enviados[0], enviados[1])
+            despues()
         }
     }
 
-    @Test fun `P1 sin respuesta tampoco se abre la tarjeta en la terminal`() {
-        respuestas += null
-        pantalla(alto = 900, operacion = conDosTarjetas.copy(hasOtherPayments = false)) {
-            onNodeWithText("Reembolsos por importe").performClick()
-            waitForIdle()
-            onNode(hasSetTextAction()).performTextInput("300")
-            onNodeWithText("Selecciona un motivo").performScrollTo().performClick()
-            waitForIdle()
-            onNodeWithText("Productos devueltos").performClick()
-            waitForIdle()
-            onNodeWithText("Reembolsar $300.00").performClick()
-            esperar("Antes de repetirlo, revisa en Ventas")
-            onNodeWithText("Abrir en la terminal").assertIsNotEnabled()
-            onNodeWithText("Reembolsar productos").assertIsNotEnabled()
-            onNodeWithText("Reembolsar $300.00").assertIsEnabled()
-        }
+    @Test fun `P1 si gira a media espera sigue esperando ese reembolso y no sale otro`() = girandoAMediaEspera(contesta = null) {
+        hasta("termina") { terminado == 1 && !hay("Emitir reembolso") }
+        assertEquals(1, enviados.size)
     }
+
+    @Test fun `si gira a media espera y el SERVIDOR dice que no, tambien se entera`() =
+        girandoAMediaEspera(contesta = 400 to """{"success":false,"message":"Ese producto ya se devolvió"}""") {
+            esperar("Ese producto ya se devolvió")
+            hasta("se relee la venta") { rechazos == 1 }
+            assertEquals(1, enviados.size)
+        }
 
     @Test fun `un no por permiso suelta la hoja - la cajera puede escoger otra cosa`() {
         respuestas += 403 to """{"success":false,"message":"No tienes permiso"}"""
@@ -669,7 +646,6 @@ class ReembolsoRepartidoEnLaEscenaTest {
             esperar("permiso")
             onNodeWithText("Reembolsos por importe").assertIsEnabled()
             onAllNodesWithText("Chamarra")[0].assertIsEnabled()
-            assertFalse(hay("es el mismo reembolso"))
             onNodeWithText("Reembolsar $800.00").performClick()
             hasta("termina") { terminado == 1 }
             assertEquals(1, enviados.toSet().size, "lo mismo otra vez sigue llevando la misma llave")

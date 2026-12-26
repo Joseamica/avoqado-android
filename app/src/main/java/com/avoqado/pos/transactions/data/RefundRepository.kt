@@ -37,6 +37,7 @@ import com.avoqado.pos.transactions.data.model.Reparto
 import android.util.Log
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
+import com.avoqado.pos.core.data.network.ForbiddenInterceptor
 import com.avoqado.pos.core.data.network.SelloDePeticion
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -61,16 +62,21 @@ class RefundApiException(
      * prueba (`false`, el default) lo pendiente del saldo a favor se conserva (Codex apps r2-r3, P1).
      */
     val delServidor: Boolean = false,
+    /** Contestó al envío que llevaba el PIN del gerente (`ForbiddenInterceptor.CON_AUTORIZACION_HEADER`). */
+    val trasAutorizar: Boolean = false,
 ) : Exception(message) {
     /**
-     * ¿Este «no» prueba que con esa llave no quedó nada escrito? Sólo entonces se recalcula y se relee. Un 403 no lo prueba: el SERVIDOR
+     * ¿Este «no» prueba que con esa llave no quedó nada escrito, ni de este envío ni de uno anterior? Un 403 no lo prueba: el SERVIDOR
      * pide el PIN ANTES de reconocer la llave, así que el reembolso pudo quedar hecho y perderse la respuesta (hz:801a9cf9:D2). Tampoco
      * los que salen del candado de la venta, también antes de la llave (`rechazoDeSaldo.ts` del SERVIDOR).
      */
     val esDefinitivo: Boolean get() = delServidor && statusCode in 400..499 && statusCode !in setOf(401, 403, 408, 429) &&
         code !in setOf("IDEMPOTENCY_KEY_REUSED", "REFUND_AUTHORITY_UNAVAILABLE", "REFUND_AUTHORITY_CHANGED", "ORDER_LOCK_SCOPE_TOO_LARGE")
-    /** ¿Prueba al menos que ESTE intento no entró? No dice nada de uno anterior que se quedó sin respuesta. */
-    val noEntro: Boolean get() = delServidor && statusCode in 400..499 && statusCode != 408
+    /**
+     * ¿Prueba que el PRIMER envío no entró? También un «no tienes permiso», menos uno: con el PIN del gerente y sin código, es que OkHttp
+     * repitió el envío y el SERVIDOR ya había gastado esa autorización en el que se quedó sin respuesta.
+     */
+    val noEntro: Boolean get() = esDefinitivo || delServidor && (statusCode == 401 || statusCode == 403 && !(trasAutorizar && code == null))
 }
 
 @Serializable
@@ -275,7 +281,7 @@ class RefundRepository @Inject constructor(
 
     private val clienteDeVistaPrevia by lazy { client.newBuilder().callTimeout(8, java.util.concurrent.TimeUnit.SECONDS).build() }
 
-    /** El JSON del reembolso. El de saldo a favor se guarda tal cual en `RefundPendingStore` y se reenvía con los MISMOS bytes. */
+    /** El JSON del reembolso. Se guarda tal cual en `RefundPendingStore` y se reenvía con los MISMOS bytes. */
     fun cuerpoDeReembolso(
         reason: String,
         amountCents: Int? = null,
@@ -319,8 +325,12 @@ class RefundRepository @Inject constructor(
                 .apply { sello?.let { tag(SelloDePeticion::class.java, SelloDePeticion(it)) } }
                 .build()
 
+            var trasAutorizar = false
             val (code, responseBody, delServidor) = withContext(Dispatchers.IO) {
-                client.conPruebaDeOrigen(request) { response, delServidor -> Triple(response.code, response.body?.string() ?: "", delServidor) }
+                client.conPruebaDeOrigen(request) { response, delServidor ->
+                    trasAutorizar = response.header(ForbiddenInterceptor.CON_AUTORIZACION_HEADER) == "1"
+                    Triple(response.code, response.body?.string() ?: "", delServidor)
+                }
             }
 
             if (code in 200..299) {
@@ -339,7 +349,7 @@ class RefundRepository @Inject constructor(
                 Log.e(TAG, "❌ Associated refund failed: $code - $responseBody")
                 val error = runCatching { jsonReembolsos.decodeFromString<AssociatedRefundResponse>(responseBody) }.getOrNull()
                 val mensaje = mensajeDelRechazoDeReembolso(error?.message ?: "Error $code", error?.code, responseBody)
-                Result.failure(RefundApiException(code, mensaje, error?.code, delServidor))
+                Result.failure(RefundApiException(code, mensaje, error?.code, delServidor, trasAutorizar))
             }
         } catch (e: Exception) {
             Log.e(TAG, "❌ Associated refund error: ${e.message}")

@@ -224,7 +224,7 @@ fun TransactionDetailPanel(
     // Refund bottom sheet disabled — see TODO above for risk details.
 }
 
-/** El reembolso a saldo sin confirmar de la venta abierta y el último aviso de su envío. */
+/** El reembolso sin confirmar de la venta abierta y el último aviso de su envío. */
 @Composable
 private fun AvisoDeReembolsoPendiente(viewModel: TransactionsViewModel) {
     val reembolsoPendiente by viewModel.reembolsoPendiente.collectAsState()
@@ -359,7 +359,7 @@ private fun LoadedDetailView(
                     viewModel.resumePendingExchange(transaction)
                 }
             }
-            // Reembolso a saldo a favor sin confirmar (A3): sólo «Confirmar estado» lo reenvía (Opción A); mientras siga, no se empieza otro.
+            // Reembolso sin confirmar (A3): sólo «Confirmar estado» lo reenvía (Opción A); mientras siga, no se empieza otro.
             val reembolsoBloqueado by viewModel.reembolsoBloqueado.collectAsState()
             AvisoDeReembolsoPendiente(viewModel)
 
@@ -572,10 +572,9 @@ private fun LoadedDetailView(
             puedeDevolverEnEfectivo = viewModel.roleManager.canRefundToCash,
             codigoDeEncargadoActivo = codigoDeEncargadoActivo,
             onDismiss = { viewModel.dismissIssueRefundSheet() },
-            onRefunded = { aviso -> viewModel.alReembolsar(transaction.id, aviso) },
             releerVenta = viewModel::releerVenta,
-            // El envío a saldo a favor lo lleva el detalle, para que sobreviva a la hoja (I2).
-            enviarASaldo = { cuerpo, llave -> viewModel.enviarReembolso(transaction.id, cuerpo, llave) },
+            // El envío lo lleva el detalle, para que sobreviva a la hoja (I2): la cierra él y él dice cómo acabó.
+            enviar = viewModel::enviarReembolso,
             antesDeReembolsar = { viewModel.motivoParaNoReembolsar(transaction.id) },
         )
     }

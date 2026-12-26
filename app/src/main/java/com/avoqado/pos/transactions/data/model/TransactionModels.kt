@@ -172,6 +172,8 @@ data class Transaction(
     val remainingRefundableTip: Double? = null,
     /** hz:801a9cf9:D2 (SERVIDOR aditivo): ¿la cuenta tiene otros cobros? Entonces la hoja pregunta de cuáles sale. `null` = servidor anterior. */
     val hasOtherPayments: Boolean? = null,
+    /** hz:801a9cf9:D2 (SERVIDOR aditivo): su cuenta. Un reembolso sin confirmar de otro de sus cobros también frena éste. */
+    val orderId: String? = null,
     /** ¿La devolución se abre en la terminal? (servidor, aditivo, 30-sep-2026). `null` = servidor anterior. */
     val refundOnTerminal: Boolean? = null,
     /** ¿El cajero puede escoger con qué devolver? (servidor, aditivo, 30-sep-2026). `null` = servidor anterior. */
