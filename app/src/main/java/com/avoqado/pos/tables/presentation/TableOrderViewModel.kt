@@ -2878,17 +2878,21 @@ class TableOrderViewModel @Inject constructor(
         leerTipos(vId, s, leida)?.let { alPedir?.leidaHasta(it) }
 
     /** Reimprimir leyó la cuenta: lo que salga después dice el mismo tipo, aunque se vaya el internet. Si no había ninguna, se queda entera. */
-    private fun quedarseConElTipo(leida: OrderDetail, hasta: Long) {
+    private fun quedarseConElTipo(leida: OrderDetail, hasta: Long, confirmadasAlPedir: Set<String>) {
         if (tableSession.current()?.orderId != leida.id || hasta < leidaHasta) return
         val guardada = chequeLeido?.takeIf { it.id == leida.id }
         leidaHasta = hasta
         ponerCheque(guardada?.copy(orderType = leida.orderType) ?: leida)
         runCatching { persistDraft(hasta = hasta) }
-        if (guardada == null) reconcileDraftRounds(leida) // la ronda que ya trae no se ve dos veces
+        if (guardada == null) reconcileDraftRounds(leida, confirmadasAlPedir) // la ronda que ya trae, o que otra caja repartió, no se ve dos veces
     }
 
-    private fun tipoDe(s: TableSession.Active, leida: OrderDetail? = _check.value, hasta: Long = leidaHasta): String? =
-        guardandoTipo?.takeIf { it.cuenta in s.idsDeLaOrden }?.tipo ?: tipoDelPedido(tiposElegidos?.takeIf { it.first in s.idsDeLaOrden }?.second.orEmpty(), hasta, leida?.takeIf { it.id in s.idsDeLaOrden }?.orderType)
+    private fun tipoDe(s: TableSession.Active, leida: OrderDetail? = _check.value): String? =
+        guardandoTipo?.takeIf { it.cuenta in s.idsDeLaOrden }?.tipo ?: tipoEscrito(s, leida, leidaHasta)
+
+    /** El tipo sin lo que «Guardar» todavía no escribe, según la copia en memoria. */
+    private fun tipoEscrito(s: TableSession.Active, leida: OrderDetail?, hasta: Long): String? =
+        tipoDelPedido(tiposElegidos?.takeIf { it.first in s.idsDeLaOrden }?.second.orEmpty(), hasta, leida?.takeIf { it.id in s.idsDeLaOrden }?.orderType)
             ?: "DINE_IN".takeIf { naceEnElLocal in s.idsDeLaOrden }
 
     /** hz:0dc01bdd:D5: se descifra en cada lectura: la pantalla lo recuerda. */
@@ -2911,10 +2915,12 @@ class TableOrderViewModel @Inject constructor(
      */
     private suspend fun tipoParaCocina(s: TableSession.Active, leida: OrderDetail? = _check.value, hasta: Long = leidaHasta): String? {
         val vId = venueId
-        val elegidos = withTimeoutOrNull(ESPERA_DEL_TIPO_MS) {
+        // Aparte: una lectura trabada en el disco no se corta, así que el tope sólo sirve si nadie la espera a ella (Codex r6 #4).
+        val leyendo = viewModelScope.async(NonCancellable) {
             while (true) (guardandoTipo?.takeIf { it.cuenta in s.idsDeLaOrden } ?: break).termino.await()
             vId?.let { leerTipos(it, s, leida) }
-        } ?: return tipoDe(s, leida, hasta) // el disco no contestó: lo que se ve
+        }
+        val elegidos = withTimeoutOrNull(ESPERA_DEL_TIPO_MS) { leyendo.await() } ?: return tipoEscrito(s, leida, hasta) // el disco no contestó: lo último que se supo
         return tipoDelPedido(elegidos, hasta, leida?.takeIf { it.id in s.idsDeLaOrden }?.orderType)
     }
 
@@ -4109,12 +4115,13 @@ class TableOrderViewModel @Inject constructor(
             // lectura pudo no traerla todavía: sigue contando como «por llegar» (no «No hay artículos»).
             val pendientesAntes = _queued.value.mapNotNull { rondaDe(it.externalId) }.distinct()
                 .filter { !rondaRechazada(it) && !rondaConfirmada(it) }.toSet()
+            val confirmadasAlPedir = rondasConfirmadas
             val alPedir = alPedirLaCuenta(vId)
             val fresca = if (session.isProvisional) null else
                 conPresupuesto(PRESUPUESTO_VERSION_MS) { repository.getOrderDetail(vId, session.orderId) }.getOrNull()
                     ?.takeIf { it.id == session.orderId }
             val frescaHasta = fresca?.let { hastaDondeTrae(vId, session, it, alPedir) } ?: leidaHasta // hz:0dc01bdd:D1
-            if (fresca != null) quedarseConElTipo(fresca, frescaHasta)
+            if (fresca != null) quedarseConElTipo(fresca, frescaHasta, confirmadasAlPedir)
             // La cuenta sale como siempre salió de la cuenta en pantalla (todos sus renglones). Codex r9 #6: filtrar lo STANDARD dejaba fuera
             // un tiempo ya liberado (el renglón conserva STANDARD); que la reimpresión retenga lo no liberado es deuda previa a D7.
             val deLaCuentaAlDia = fresca?.items?.filter { it.productId != null }.orEmpty()
@@ -4815,13 +4822,14 @@ class TableOrderViewModel @Inject constructor(
         var error: String? = null
         var contestadas = aviso.llaves // si el disco no contesta a tiempo; si contesta, sólo lo que de verdad salió
         try {
-            val mesa = tableSession.current()?.let { etiquetaDeCocina(it) }
+            val mesa = tableSession.current()
             // Girar el aparato o salir de la mesa no la corta a la mitad.
             val guardando = viewModelScope.async(NonCancellable) {
+                val letrero = mesa?.let { etiquetaDeCocina(it) } // aquí dentro: también espera al disco (Codex r6 #3)
                 // Con la ventana abierta la ronda se pudo confirmar u otra caja liberar: de lo que la ventana enseñó, sale lo que falta AHORA.
                 // Lo que otra caja mandó mientras tanto no se libera sin enseñarlo: al seguir con el cobro sale su aviso.
                 val filas = leerSinLiberar(aviso.paraDividir)?.filas?.filter { it.urgencyProductKey in aviso.llaves } ?: aviso.filas
-                guardarLiberacion(filas, mesa).also { contestadas = filas.map { it.urgencyProductKey }.toSet() }
+                guardarLiberacion(filas, letrero).also { contestadas = filas.map { it.urgencyProductKey }.toSet() }
             }
             error = withTimeoutOrNull(ESPERA_LIBERAR_MS) { guardando.await() }
         } finally {

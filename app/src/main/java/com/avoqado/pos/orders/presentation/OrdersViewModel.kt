@@ -178,7 +178,7 @@ class OrdersViewModel @Inject constructor(
         val propia = libretaPropia
         val alPedir = secureStorage.venueId?.let { cuentas?.alPedirLaCuenta(it) }
         return (if (propia != null) propia.loadOrderDetail(orderId, silencioso, reintento) else repository.loadOrderDetail(orderId, silencioso, reintento))
-            ?.also { ultimaLectura = it to alPedir }
+            ?.also { if (it == selectedOrder.value) ultimaLectura = it to alPedir } // una respuesta atrasada de otra cuenta no es la que se ve
     }
 
     /** hz:0dc01bdd:D1: el último detalle que contestó el SERVIDOR y cómo iba la cola al pedirlo: qué tipo elegido aquí ya trae. */

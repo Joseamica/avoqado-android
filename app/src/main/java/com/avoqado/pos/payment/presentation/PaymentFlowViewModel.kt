@@ -8228,6 +8228,15 @@ class PaymentFlowViewModel @Inject constructor(
         }
     }
 
+    /** La llave del último efectivo que se mandó a la cola de mesas: pudo quedar guardado, así que su preparación no se suelta. */
+    private var efectivoMandadoALaCola: String? = null
+
+    /** Codex r6 #1: se detuvo ANTES de la cola: ese pago preparado nunca salió. Con su intento guardado, volver a entrar exigía internet. */
+    private fun soltarIntentoQueNoSalio(llave: String) {
+        val foto = preparacionDeMesa.value
+        if (foto.intento?.llave == llave && efectivoMandadoALaCola != llave) guardarPreparacion(foto.copy(intento = null).sinAutorizacion())
+    }
+
     private suspend fun recordCashPaymentForOrder(
         /**
          * 🔴 Ronda 1 (I2): la venta (generación) de este cobro. Si cuando contesta el servidor ya hay OTRA venta en pantalla, el
@@ -8291,10 +8300,12 @@ class PaymentFlowViewModel @Inject constructor(
             // Con otra venta ya en pantalla no hay a quién decírselo: el efectivo que ya se recibió se guarda, como hoy.
             rechazoConElCobroAbierto(vId, mesaCapturada, llaveCapturada)?.takeIf { generacion == paymentGeneration }?.let { motivo ->
                 isProcessingPayment = false
+                soltarIntentoQueNoSalio(llaveCapturada)
                 _state.value = LeyendoLaCuenta(Paso.CERRADA, aviso = motivo)
                 return
             }
             if (vId.isNotBlank()) {
+                efectivoMandadoALaCola = llaveCapturada
                 val idEnCola = syncOutbox.enqueue(
                     vId,
                     com.avoqado.pos.core.data.sync.SyncIntentTypes.PAY_CASH,
