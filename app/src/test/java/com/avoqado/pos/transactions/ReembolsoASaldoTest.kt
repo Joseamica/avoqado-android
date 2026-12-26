@@ -905,6 +905,16 @@ class ReembolsoASaldoTest {
         assertNull(store.pendiente("venue", "payment"))
     }
 
+    @Test fun `D2 P1 - si nunca llegó y lo rehicieron por otro lado, al confirmar no se hace otro y la caja lo dice`() = runBlocking {
+        fun vistas(ids: List<String>?) = Json.parseToJsonElement(repo.cuerpoDeReembolso(reason = "RETURNED_GOODS", amountCents = 100, devolucionesVistas = ids)).jsonObject["devolucionesVistas"]?.toString()
+        assertEquals("«no había ninguno» también viaja", listOf("[]", """["r1"]""", null), listOf(vistas(emptyList()), vistas(listOf("r1")), vistas(null)))
+        val pedido = enEfectivo()
+        store.guardar(pedido)
+        server.enqueue(respuesta(409, """{"success":false,"code":"PACK_NEW_REFUND","message":"Mientras capturabas se registró otra devolución: revísala."}"""))
+        assertEquals(DesenlaceDeReembolso.Rechazado(TextosCambio.REEMBOLSO_YA_HAY_OTRO, "PACK_NEW_REFUND"), enviarReembolsoPendiente(repo, store, pedido))
+        assertNull(store.pendiente("venue", "payment"))
+    }
+
     @Test fun `D2 P1 - lo que pidió desde otro cobro de la cuenta también frena éste, y se confirma en el suyo`() = runBlocking {
         store.guardar(enEfectivo("llave-del-otro", pago = "otro"))
         store.guardar(enEfectivo("llave-de-otra-venta", pago = "ajeno", cuenta = "otra-cuenta"))

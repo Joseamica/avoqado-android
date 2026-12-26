@@ -151,6 +151,7 @@ object TextosCambio {
     /** hz:801a9cf9:D2: nunca llegó al SERVIDOR; no quedó nada pendiente y se puede volver a tocar. */
     const val REEMBOLSO_NO_SALIO_SIN_RED = "Sin conexión: el reembolso no salió. Inténtalo de nuevo cuando vuelva internet."
     const val REEMBOLSO_NO_SALIO = "El reembolso no salió. Inténtalo de nuevo."
+    const val REEMBOLSO_YA_HAY_OTRO = "Este reembolso no se hizo: la venta ya tiene otro. Revísala antes de repetirlo."
     const val REEMBOLSO_SIN_CONFIRMAR = "Hay un reembolso sin confirmar"
     const val CONFIRMAR_REEMBOLSO_SIN_RED = "Sin conexión: toca «Confirmar estado» cuando vuelva internet."
     const val REEMBOLSO_PIDE_GERENTE = "No tienes permiso: pide a un gerente que lo confirme"

@@ -145,6 +145,8 @@ private fun noSeHizo(e: Throwable, primero: Boolean): Boolean =
     if (primero) (e as? RefundApiException)?.noEntro == true || e is SesionSinRenovar || nuncaSalio(e) else (e as? RefundApiException)?.esDefinitivo == true
 
 private fun textoDeQueNoSeHizo(e: Throwable, refundMethod: String?): String = when {
+    // Alguien lo rehízo por otro lado: que nadie entregue el dinero dos veces.
+    (e as? RefundApiException)?.code == "PACK_NEW_REFUND" -> TextosCambio.REEMBOLSO_YA_HAY_OTRO
     e is RefundApiException -> formatRefundError(e, refundMethod)
     // `servidor:` quiere decir que sí hay red y que contestó (ver D3): ahí no se dice «Sin conexión».
     e is SesionSinRenovar && e.motivo.startsWith("servidor:") -> TextosCambio.REEMBOLSO_NO_SALIO
