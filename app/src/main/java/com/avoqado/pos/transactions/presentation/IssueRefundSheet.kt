@@ -1081,8 +1081,11 @@ fun IssueRefundSheet(
                     )
                 }
 
-                // Repartida, cada parte ya dice quién entrega el dinero.
-                if (partes == null && avisoDeSoloRegistro(enTerminal, opcionesDeDevolucion.isNotEmpty(), transaction.method, transaction.refundToGiftCardBalance)) {
+                // Un crédito de cambio sale por el medio de su raíz (su `method` siempre es OTHER) y su leyenda nunca dice que una transferencia
+                // la haces tú. Bloqueado no se reembolsa: no hay nada que devolver. Repartida, cada parte ya dice quién entrega el dinero.
+                val medio = if (chain.isCredit) transaction.chainRefundMethod else transaction.method
+                val laLeyendaPuedeDecirlo = opcionesDeDevolucion.isNotEmpty() && !chain.isCredit
+                if (partes == null && bloqueo == null && avisoDeSoloRegistro(enTerminal, laLeyendaPuedeDecirlo, devolverCon, medio, transaction.refundToGiftCardBalance)) {
                     Text(
                         text = "Esto sólo lo registra: devuélvele el dinero por el mismo medio con que pagó.",
                         style = MaterialTheme.typography.labelSmall,
