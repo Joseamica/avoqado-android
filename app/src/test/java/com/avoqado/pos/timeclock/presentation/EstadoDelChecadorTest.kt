@@ -287,8 +287,7 @@ class EstadoDelChecadorTest {
     }
 
     @Test fun `Si el descanso que reintenta ya termino en otro aparato, relee y vuelve a la persona (Codex c6 #3)`() = runTest {
-        val fuera = StaffData(id = "ana", name = "Ana", clockedIn = false)
-        for (ahora in listOf(adentro(), fuera)) {
+        for (ahora in listOf(adentro(), persona("st-1"))) {
             coEvery { repo.identifyStaff("2468", null) } returnsMany listOf(Result.success(adentro()), Result.success(ahora))
             checador.identificar("2468", null)
             checador.elegirDescanso()
