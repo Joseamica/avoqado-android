@@ -233,6 +233,28 @@ class BuscarClienteEnTodoElNegocioTest {
         assertEquals("a quien se encontró buscando también se le usa su paquete (D3)", true, inscritos.single().usePackage)
     }
 
+    /** hz:b0318b41:D7: sin respuesta decía «No hay clientes registrados», y RECEPCIÓN daba de alta otra vez a quien ya estaba. */
+    @Test
+    fun `cita - si los clientes no cargaron lo dice, y Reintentar los trae`() {
+        coEvery { clientes.fetchCustomers(any(), any()) } returns Result.failure(UnknownHostException())
+        abrirClienteDeLaCita()
+        compose.onNodeWithText("No pudimos cargar los clientes.").assertExists()
+        compose.onNodeWithText("No hay clientes registrados").assertDoesNotExist()
+
+        coEvery { clientes.fetchCustomers(any(), any()) } returns Result.success(primeros)
+        compose.onNodeWithText("Reintentar").tocar()
+        compose.onNodeWithText("No pudimos cargar los clientes.").assertDoesNotExist()
+        compose.onNodeWithText("Nombre1").assertExists()
+    }
+
+    @Test
+    fun `cita - un negocio sin clientes si dice que no hay`() {
+        coEvery { clientes.fetchCustomers(any(), any()) } returns Result.success(emptyList())
+        abrirClienteDeLaCita()
+        compose.onNodeWithText("No hay clientes registrados").assertExists()
+        compose.onNodeWithText("Reintentar").assertDoesNotExist()
+    }
+
     @Test
     fun `cita - escribir el nombre de alguien fuera de los 50 mas nuevos lo encuentra y lo elige`() {
         val vm = abrirClienteDeLaCita()

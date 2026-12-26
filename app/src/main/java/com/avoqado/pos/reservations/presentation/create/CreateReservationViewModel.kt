@@ -173,8 +173,9 @@ class CreateReservationViewModel @Inject constructor(
     private val _customers = MutableStateFlow<List<Customer>>(emptyList())
     val customers: StateFlow<List<Customer>> = _customers.asStateFlow()
 
-    private val _isLoadingCustomers = MutableStateFlow(false)
-    val isLoadingCustomers: StateFlow<Boolean> = _isLoadingCustomers.asStateFlow()
+    /** hz:b0318b41:D7 · `null`: cargando. `false`: no se pudo, y la lista lo dice: no es lo mismo que un negocio sin clientes. */
+    private val _clientesLeidos = MutableStateFlow<Boolean?>(null)
+    val clientesLeidos: StateFlow<Boolean?> = _clientesLeidos.asStateFlow()
 
     private val _customerError = MutableStateFlow<String?>(null)
     val customerError: StateFlow<String?> = _customerError.asStateFlow()
@@ -247,7 +248,7 @@ class CreateReservationViewModel @Inject constructor(
 
     init {
         seedFromNavArgs(savedStateHandle)
-        loadCustomers()
+        cargarClientes()
         viewModelScope.launch {
             productsRepository.fetchProducts()
             _catalogoLeido.value = true
@@ -459,12 +460,18 @@ class CreateReservationViewModel @Inject constructor(
         }
     }
 
-    private fun loadCustomers() {
+    /** Al abrir la lista y con «Reintentar». Al abrirla va en segundo plano: si el SERVIDOR dice que no, no sale el PIN de gerente. */
+    fun preguntarClientes(conToque: Boolean = false) {
+        if (_clientesLeidos.value == false) cargarClientes(background = !conToque)
+    }
+
+    private fun cargarClientes(background: Boolean = false) {
+        _clientesLeidos.value = null
         viewModelScope.launch {
-            _isLoadingCustomers.value = true
-            customersRepository.fetchCustomers()
-                .onSuccess { _customers.value = it }
-            _isLoadingCustomers.value = false
+            _clientesLeidos.value = customersRepository.fetchCustomers(background = background).onSuccess { leidos ->
+                // Quien se creó mientras no cargaban puede no venir en esta respuesta: se queda al frente.
+                _customers.update { antes -> antes.filterNot { a -> leidos.any { it.id == a.id } } + leidos }
+            }.isSuccess
         }
     }
 
