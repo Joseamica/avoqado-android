@@ -619,7 +619,7 @@ fun TableOrderScreen(
             Column {
                 TableContextBar(
                     label = nombreDeLaCuenta + active.areaName?.let { " · $it" }.orEmpty(),
-                    covers = floorTable?.currentOrder?.covers,
+                    covers = floorTable?.comensalesDe(idsDeLaCuenta),
                     // La hora de ESTA cuenta (la del servidor o, abierta sin red, la del aparato); si no está en la lista, como antes.
                     openedAt = floorTable?.openOrders?.firstOrNull { it.id in idsDeLaCuenta }
                         ?.let(::horaDeApertura) ?: floorTable?.currentOrder?.createdAt,
@@ -714,7 +714,7 @@ fun TableOrderScreen(
                                 tipo = tipoDeLaCuenta.takeIf { vendeComida }, // «Corte de cabello · Para llevar» sobra (hz:0dc01bdd:D5)
                                 onNota = cambiarNota,
                                 onCycleSeat = { id ->
-                                    val maxSeats = (check?.covers ?: floorTable?.currentOrder?.covers ?: 4).coerceAtLeast(1)
+                                    val maxSeats = (check?.covers ?: floorTable?.comensalesDe(idsDeLaCuenta) ?: 4).coerceAtLeast(1)
                                     viewModel.cyclePendingSeat(id, maxSeats)
                                 },
                                 onSentItemTap = { item -> if (!item.isCortesia && !blockIfReadOnly()) compTarget = item },
@@ -912,7 +912,7 @@ fun TableOrderScreen(
                                 tipo = tipoDeLaCuenta.takeIf { vendeComida }, // «Corte de cabello · Para llevar» sobra (hz:0dc01bdd:D5)
                                 onNota = cambiarNota,
                                 onCycleSeat = { id ->
-                                    val maxSeats = (check?.covers ?: floorTable?.currentOrder?.covers ?: 4).coerceAtLeast(1)
+                                    val maxSeats = (check?.covers ?: floorTable?.comensalesDe(idsDeLaCuenta) ?: 4).coerceAtLeast(1)
                                     viewModel.cyclePendingSeat(id, maxSeats)
                                 },
                                 onSentItemTap = { item -> if (!item.isCortesia && !blockIfReadOnly()) compTarget = item },
@@ -1669,7 +1669,7 @@ fun TableOrderScreen(
 
     if (showCoversDialog) {
         CoversDialog(
-            initial = check?.covers ?: floorTable?.currentOrder?.covers ?: 2,
+            initial = check?.covers ?: floorTable?.comensalesDe(idsDeLaCuenta) ?: 2,
             onDismiss = { showCoversDialog = false },
             onConfirm = { covers ->
                 showCoversDialog = false
