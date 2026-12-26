@@ -1,6 +1,7 @@
 package com.avoqado.pos.inventory.presentation.transfers
 
 import androidx.compose.foundation.background
+import com.avoqado.pos.customers.domain.sinAcentos
 import com.avoqado.pos.inventory.data.model.onHandDisplay
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -379,10 +380,13 @@ private fun ItemPickerSheet(
     val selected = remember { mutableStateListOf<StockItem>() }
 
     val available = stockItems.filter { it.id !in existingIds }
-    val filtered = if (searchText.isBlank()) available
-    else available.filter {
-        it.name.contains(searchText, ignoreCase = true) ||
-            (it.sku?.contains(searchText, ignoreCase = true) == true)
+    val filtered = remember(available, searchText) {
+        val texto = sinAcentos(searchText)
+        if (searchText.isBlank()) available
+        else available.filter {
+            sinAcentos(it.name).contains(texto) ||
+                (it.sku?.contains(searchText, ignoreCase = true) == true)
+        }
     }
 
     AvoqadoModalBottomSheet(

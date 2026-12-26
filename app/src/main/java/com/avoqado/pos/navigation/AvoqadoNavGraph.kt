@@ -72,6 +72,8 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.avoqado.pos.auth.presentation.AppState
 import com.avoqado.pos.auth.presentation.LandingScreen
+import com.avoqado.pos.bloqueo.LocalCandado
+import com.avoqado.pos.bloqueo.OirElTecladoDePantalla
 import com.avoqado.pos.bloqueo.cuentaComoUso
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.core.util.VenueDateTimeFormatter
@@ -189,7 +191,7 @@ fun AvoqadoNavGraph(
     ) {
         if (isLoggedIn) {
             if (noSeDuerme) PantallaPrendida()
-            CompositionLocalProvider(LocalPapelDelAparato provides papelDelAparato) {
+            CompositionLocalProvider(LocalPapelDelAparato provides papelDelAparato, LocalCandado provides candado) { OirElTecladoDePantalla(candado) {
                 // 🔴 Cambiar de sucursal o de modo RECREA todo (como Square): la
                 // llave incluye venueId + modo, así que el NavHost y cada pantalla
                 // montan de cero y recargan datos del contexto NUEVO. Antes las
@@ -221,7 +223,7 @@ fun AvoqadoNavGraph(
                         hayVentaEnCobrar = appState::hayVentaEnCobrar,
                     )
                 }
-            }
+            } }
         } else {
             LandingScreen(
                 onLoginSuccess = { appState.onLoginSuccess() },

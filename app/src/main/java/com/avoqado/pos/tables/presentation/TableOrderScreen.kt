@@ -1676,6 +1676,7 @@ fun TableOrderScreen(
 
     if (showCustomerPicker) {
         BackHandler { showCustomerPicker = false }
+        AtajoDeTeclado(Key.Escape) { showCustomerPicker = false }
         val customersViewModel: com.avoqado.pos.customers.presentation.CustomersViewModel =
             androidx.hilt.navigation.compose.hiltViewModel()
         Box(

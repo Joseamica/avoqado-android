@@ -19,6 +19,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import com.avoqado.pos.bloqueo.cuentaComoUso
 
 /**
  * El contenido se encoge por la altura del teclado, y las teclas van en un Popup que se crea al mostrarse: su capa queda
@@ -41,7 +42,7 @@ fun ConTecladoEnPantalla(visible: Boolean, teclado: @Composable () -> Unit, gene
                 alignment = Alignment.BottomCenter,
                 properties = PopupProperties(focusable = false, dismissOnClickOutside = false),
             ) {
-                Box(Modifier.fillMaxWidth().onSizeChanged { altoPx = it.height }) { teclado() }
+                Box(Modifier.fillMaxWidth().cuentaComoUso().onSizeChanged { altoPx = it.height }) { teclado() }
             }
         }
     }

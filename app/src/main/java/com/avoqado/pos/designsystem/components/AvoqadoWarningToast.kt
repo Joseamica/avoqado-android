@@ -38,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.avoqado.pos.bloqueo.cuentaComoUso
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Warning
 import com.avoqado.pos.giftcards.presentation.VentanaDeAviso
@@ -132,9 +133,11 @@ fun AvoqadoWarningToast(
     // cajera podía seguir sin leer «La terminal sí cobró» o «Venta a medio cobrar» (r10).
     VentanaDeAviso(pasajero = pasajero && !esAccionable, alCerrar = onCerrarSinResolver ?: onDismiss) {
         Surface(
+            // Con `dejaBloquear` el reloj corre, y leer o desplazar una comanda larga también es usar la caja (hz:f240839f:D11).
             modifier = Modifier
                 .widthIn(min = 260.dp, max = 360.dp)
                 .padding(horizontal = AvoqadoTheme.spacing.xl)
+                .cuentaComoUso()
                 .scale(scale)
                 .anilloDeFoco(),
             shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.xl),

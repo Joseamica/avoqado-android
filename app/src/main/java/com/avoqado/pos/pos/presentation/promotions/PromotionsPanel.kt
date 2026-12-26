@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import com.avoqado.pos.core.domain.PlanTier
 import com.avoqado.pos.core.util.VenueTimeZone
 import com.avoqado.pos.core.util.formatMoneyFromCents
+import com.avoqado.pos.customers.domain.sinAcentos
 import com.avoqado.pos.designsystem.components.SearchPillField
 import com.avoqado.pos.designsystem.components.TierBadge
 import com.avoqado.pos.designsystem.components.textoDelCandado
@@ -359,8 +360,8 @@ fun PromotionsPanel(
             )
         }
 
-        val vigentesFiltradas = vigentes.filtradasPor(busqueda)
-        val proximasFiltradas = proximas.filtradasPor(busqueda)
+        val vigentesFiltradas = remember(vigentes, busqueda) { vigentes.filtradasPor(busqueda) }
+        val proximasFiltradas = remember(proximas, busqueda) { proximas.filtradasPor(busqueda) }
 
         if (vigentesFiltradas.isEmpty() && proximasFiltradas.isEmpty()) {
             Text(
@@ -411,14 +412,14 @@ fun PromotionsPanel(
     }
 }
 
-private fun List<Promotion>.filtradasPor(busqueda: String): List<Promotion> {
-    val texto = busqueda.trim()
+internal fun List<Promotion>.filtradasPor(busqueda: String): List<Promotion> {
+    val texto = sinAcentos(busqueda.trim())
     if (texto.isEmpty()) return this
     return filter { promocion ->
-        promocion.name.contains(texto, ignoreCase = true) ||
-            promocion.description?.contains(texto, ignoreCase = true) == true ||
+        sinAcentos(promocion.name).contains(texto) ||
+            promocion.description?.let { sinAcentos(it).contains(texto) } == true ||
             promocion.groups.any { grupo ->
-                grupo.options.any { it.productName.contains(texto, ignoreCase = true) }
+                grupo.options.any { sinAcentos(it.productName).contains(texto) }
             }
     }
 }
