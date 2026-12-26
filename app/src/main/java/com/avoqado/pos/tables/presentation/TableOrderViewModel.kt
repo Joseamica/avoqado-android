@@ -1319,7 +1319,7 @@ class TableOrderViewModel @Inject constructor(
         // hz:14c40593:D4: lo separado lo guarda el repositorio (junto con la cuenta nueva); la pantalla lo recoge al volver a leer. El tipo
         // confirmado, igual (hz:0dc01bdd:D1): lo guardó la cola o el repositorio.
         if (!force && draftScope == scope) {
-            val guardado = runCatching { draftStore.load(vId, session.orderId) }.getOrNull() ?: return
+            val guardado = runCatching { draftStore?.load(vId, session.orderId) }.getOrNull() ?: return
             tipoConfirmado = guardado.tipoConfirmado?.let { session.orderId to it }
             return ponerSeparados(guardado.separados)
         }

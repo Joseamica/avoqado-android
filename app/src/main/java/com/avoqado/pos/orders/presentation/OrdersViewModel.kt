@@ -379,7 +379,7 @@ class OrdersViewModel @Inject constructor(
 
     fun selectOrder(orderId: String) {
         _selectedOrderId.value = orderId
-        filaAlAbrir = repository.orders.value.firstOrNull { it.id == orderId }
+        filaAlAbrir = repository.orders.value.firstOrNull { it.id == orderId } ?: filaAlAbrir?.takeIf { it.id == orderId } // «Reintentar» con otro filtro
         // 🔴 Ya NO se borra el mensaje aquí. Era un parche para que el aviso de un pedido no se
         // arrastrara al siguiente, y ahora eso lo garantiza el propio `mensajeDeReimpresion`,
         // que filtra por id. Borrarlo además PERDÍA información: el cajero que abre otro pedido
