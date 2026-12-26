@@ -237,7 +237,7 @@ internal class EstadoDelChecador(
         staffData = ahora   // el botón dice lo que el SERVIDOR tiene, también si no fue esta caja
         val yaNoToca = when (pantalla) {
             TimeClockScreen.SELFIE -> ahora.clockedIn
-            TimeClockScreen.BREAK_SELECTION -> !ahora.clockedIn || ahora.onBreak
+            TimeClockScreen.BREAK_SELECTION -> true   // volver a elegirlo ya es otro toque ([llaveDelDescanso])
             else -> false
         }
         if (yaNoToca) pantalla = TimeClockScreen.IDENTIFIED

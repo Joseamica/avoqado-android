@@ -226,8 +226,10 @@ class ChecadorSinInternetTest {
         val ana = identificada()
         server.takeRequest()
         empiezaElDescanso()
-        assertEquals(ChecadaRegistrada(), repo.iniciarDescanso(ana, PIN, "meal").getOrThrow())
-        assertTrue(server.takeRequest().path!!.endsWith("/time-clock/break/start"))
+        assertEquals(ChecadaRegistrada(), repo.iniciarDescanso(ana, PIN, "meal", llave = "k-9").getOrThrow())
+        val salio = server.takeRequest()
+        assertTrue(salio.path!!.endsWith("/time-clock/break/start"))
+        assertEquals("La del toque", "k-9", Json.parseToJsonElement(salio.body.readUtf8()).jsonObject["llave"]?.jsonPrimitive?.content)
         assertEquals("No pasa por la fila", 0, dao.todas().size)
 
         hayRed = false
@@ -247,20 +249,6 @@ class ChecadorSinInternetTest {
         hayRed = false
         repo.checar(identificada(), TipoDeChecada.FIN_DESCANSO, PIN)
         assertEquals("te-2" to "b-7", dao.todas().single().let { it.timeEntryId to it.descanso })
-    }
-
-    @Test fun `un inicio repetido que ya habia terminado en otro aparato no la deja en descanso (Codex c5 #5)`() = runBlocking {
-        contestaIdentify(turno = "te-1")
-        val ana = identificada()
-        server.takeRequest()
-        server.enqueue(MockResponse().setBody(
-            """{"success":true,"timeEntry":{"id":"te-1","clockInTime":"2026-12-25T15:00:00.000Z","status":"CLOCKED_IN","activeBreak":null}}""",
-        ))
-        repo.iniciarDescanso(ana, PIN, "meal", llave = "k-9").getOrThrow()
-        assertEquals("k-9", Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject["llave"]?.jsonPrimitive?.content)
-
-        hayRed = false
-        assertEquals(listOf(true, false), identificada().let { listOf(it.clockedIn, it.onBreak) })
     }
 
     @Test fun `antes de iniciar un descanso sube lo que esa persona tenia guardado`() = runBlocking {

@@ -286,6 +286,21 @@ class EstadoDelChecadorTest {
         assertNotEquals(llave, checador.llaveDelDescanso)
     }
 
+    @Test fun `Si el descanso que reintenta ya termino en otro aparato, relee y vuelve a la persona (Codex c6 #3)`() = runTest {
+        val fuera = StaffData(id = "ana", name = "Ana", clockedIn = false)
+        for (ahora in listOf(adentro(), fuera)) {
+            coEvery { repo.identifyStaff("2468", null) } returnsMany listOf(Result.success(adentro()), Result.success(ahora))
+            checador.identificar("2468", null)
+            checador.elegirDescanso()
+
+            val r = checador.checarDescanso { _, _ -> Result.failure<Unit>(ErrorDelServidor("Ese descanso ya terminó.", null, 400)) }
+
+            assertTrue("Sin acuse de «Descanso iniciado»", r.isFailure)
+            assertEquals(TimeClockScreen.IDENTIFIED to "Ese descanso ya terminó.", checador.pantalla to checador.error)
+            assertEquals(ahora.clockedIn, checador.staffData?.clockedIn)
+        }
+    }
+
     @Test fun `Cambiar usuario mientras relee descarta la relectura en silencio`() = runTest {
         val relectura = CompletableDeferred<Result<StaffData>>()
         coEvery { repo.identifyStaff("2468", null) } returns Result.success(persona("st-1"))

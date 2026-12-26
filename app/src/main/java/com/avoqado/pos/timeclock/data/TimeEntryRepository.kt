@@ -244,9 +244,9 @@ class TimeEntryRepository @Inject constructor(
      */
     suspend fun clockOut(pin: String, note: String? = null, huella: HuellaDelPin? = null, timeEntryId: String? = null): Result<Double?> =
         postTimeAction("clock-out", pin, note = note, huella = huella, timeEntryId = timeEntryId).map { horasDeLaSalida(it) }
-    /** Devuelve el turno como quedó (null si no viene). */
+    /** Devuelve el turno, ya en descanso (null si no viene). */
     suspend fun startBreak(pin: String, breakType: String? = null, huella: HuellaDelPin? = null, llave: String? = null): Result<TurnoRecordado?> =
-        postTimeAction("break/start", pin, breakType, huella = huella, llave = llave).map { turnoTrasElInicio(it) }
+        postTimeAction("break/start", pin, breakType, huella = huella, llave = llave).map { turnoEnDescanso(it) }
     suspend fun endBreak(pin: String, note: String? = null, huella: HuellaDelPin? = null): Result<Unit> =
         postTimeAction("break/end", pin, note = note, huella = huella).map { }
 
@@ -359,12 +359,11 @@ internal fun horasDeLaSalida(body: String): Double? = runCatching {
         ?.content?.toDoubleOrNull()
 }.getOrNull()
 
-/** `{"timeEntry":{"id":"…","clockInTime":"…","activeBreak":{"id":"…"}}}` (`null` si ese descanso ya terminó); cualquier otra forma → null. */
-private fun turnoTrasElInicio(body: String): TurnoRecordado? = runCatching {
+/** `{"timeEntry":{"id":"…","clockInTime":"…","activeBreak":{"id":"…"}}}`; cualquier otra forma → null. */
+private fun turnoEnDescanso(body: String): TurnoRecordado? = runCatching {
     val turno = timeClockErrorJson.parseToJsonElement(body).jsonObject.getValue("timeEntry").jsonObject
     fun kotlinx.serialization.json.JsonObject.texto(k: String) = (getValue(k) as kotlinx.serialization.json.JsonPrimitive).content
-    val descanso = (turno.getValue("activeBreak") as? kotlinx.serialization.json.JsonObject)?.texto("id")
-    TurnoRecordado(turno.texto("clockInTime"), turno.texto("id"), enDescanso = descanso != null, descanso = descanso)
+    TurnoRecordado(turno.texto("clockInTime"), turno.texto("id"), enDescanso = true, descanso = turno.getValue("activeBreak").jsonObject.texto("id"))
 }.getOrNull()
 
 /** `{"timeEntry":{"checkInPhotoUrl":"private/…"}}` → true. Cualquier otra forma (o null) → false. */
