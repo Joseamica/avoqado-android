@@ -138,4 +138,16 @@ class PrimaryCheckTest {
         assertTrue(libre.isAvailable)
         assertNull("una mesa libre no debe tener cuenta accionable", libre.primaryCheck)
     }
+
+    @Test
+    fun `con dos cuentas en la mesa, las personas son las de la cuenta que se ve`() {
+        val mesa = DiningTable(
+            id = "t", number = "M1", status = "OCCUPIED",
+            currentOrder = order("principal", "ORD-1", 100.0).copy(covers = 1),
+            openOrders = listOf(check("principal", "ORD-1", 100.0).copy(covers = 1), check("otra", "ORD-2", 50.0)),
+        )
+        assertNull("«Sin comensales» decía «1 persona», la de la otra cuenta", mesa.comensalesDe(setOf("otra", "local-2")))
+        assertEquals(1, mesa.comensalesDe(setOf("principal")))
+        assertEquals("un servidor viejo sólo manda la principal", 1, mesa.copy(openOrders = emptyList()).comensalesDe(setOf("principal")))
+    }
 }

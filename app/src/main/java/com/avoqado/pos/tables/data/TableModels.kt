@@ -100,6 +100,12 @@ data class DiningTable(
             )
         } ?: openOrders.firstOrNull()
 
+    /** Las personas de la cuenta que se ve ([ids]). Con dos cuentas en la mesa, `currentOrder` trae las de la principal (hz:0dc01bdd:D11). */
+    fun comensalesDe(ids: Set<String>): Int? {
+        val cuenta = openOrders.firstOrNull { it.id in ids }
+        return if (cuenta != null) cuenta.covers else currentOrder?.covers
+    }
+
     /**
      * 🔴 La CUENTA manda, no `status` — en las DOS direcciones.
      *
