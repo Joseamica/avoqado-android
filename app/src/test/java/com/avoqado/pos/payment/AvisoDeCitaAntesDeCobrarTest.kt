@@ -412,6 +412,8 @@ class AvisoDeCitaAntesDeCobrarTest {
             "podrás cobrar lo que falta. Cobra primero su saldo pendiente."
         assertEquals(aMedias, textoDeVaciarCarrito(null, null, faltaPorCobrarCents = 17_010))
         assertEquals("con clase, también lo de su inscripción", "$aMedias\n\n" + textoDeVaciarCarrito("res-1", null), textoDeVaciarCarrito("res-1", null, 17_010))
+        assertEquals("con el cobro detenido por la parte sin red no manda a cobrar", aMedias.removeSuffix(" Cobra primero su saldo pendiente."),
+            textoDeVaciarCarrito(null, null, 17_010, cobroDetenido = true))
         // Por qué lo dice así: si «Cuentas» ya deja cobrar una venta con un pago, este texto miente y hay que cambiarlo.
         val conUnPago = com.avoqado.pos.orders.data.model.OrderDetail("A",
             payments = listOf(com.avoqado.pos.orders.data.model.OrderPaymentInfo("p1", status = "COMPLETED")))

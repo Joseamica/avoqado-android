@@ -872,10 +872,12 @@ const val MESA_CON_VENTA_A_MEDIAS =
 /**
  * hz:427d8cf9:D4: lo que dice «¿Vaciar carrito?» de una venta a medio cobrar. 🔴 «Cuentas» enseña esa venta pero no la cobra
  * (`puedeCobrarseDesdeLaLista`: con un pago normal ya registrado no ofrece «Cobrar»). Si un día la cobra, este texto cambia.
+ * Con el cobro detenido ([CartViewModel.mensajeDeParteEnEspera]) no manda a cobrar: ahí no se puede.
  */
-fun vaciarVentaAMedias(faltaCents: Int): String =
+fun vaciarVentaAMedias(faltaCents: Int, cobroDetenido: Boolean = false): String =
     "Esta venta ya tiene un cobro parcial y faltan ${com.avoqado.pos.core.util.formatMoneyFromCents(faltaCents)}. Si la vacías, quedará " +
-        "debiendo en Más › Cuentas y desde ahí no podrás cobrar lo que falta. Cobra primero su saldo pendiente."
+        "debiendo en Más › Cuentas y desde ahí no podrás cobrar lo que falta." +
+        if (cobroDetenido) "" else " Cobra primero su saldo pendiente."
 
 // D1 (26-oct, founder «B»): dividir en tienda pide conexión; una parte guardada sin red hace esperar al resto. Mismos textos en iOS.
 /** D10: «Por producto» en gris — promoción + descuento de toda la cuenta (o premio). */
@@ -1197,11 +1199,14 @@ class CartViewModel @Inject constructor(
      */
     fun motivoParaNoCambiarDePersona(): String? {
         if (cerrado || _cartState.value.isEmpty) return null
-        if (cobroLoImpide(avisar = false)) return "Termina el cobro en curso antes de cambiar de usuario."
-        return bloqueoDeEntrega()
+        val porLaVenta = bloqueoDeEntrega()
             ?: com.avoqado.pos.payment.presentation.VALES_CON_ABONO.takeIf { vaciarBloqueadoPorAbono() }
             ?: VENTA_A_MEDIAS_NO_SE_GUARDA.takeIf { hayVentaAMedias() }
-            ?: PAGAR_DESPUES_EN_CURSO.takeIf { _pagarDespuesEnCurso.value != null }
+        // hz:427d8cf9:D4: la venta a medio cobrar se dice también con el cobro del resto abierto: «Cerrar sesión» y la sucursal frenan con ese motivo.
+        if (porLaVenta != VENTA_A_MEDIAS_NO_SE_GUARDA && cobroLoImpide(avisar = false)) {
+            return "Termina el cobro en curso antes de cambiar de usuario."
+        }
+        return porLaVenta ?: PAGAR_DESPUES_EN_CURSO.takeIf { _pagarDespuesEnCurso.value != null }
     }
 
     /** ¿Se perdería algo si se va la pantalla de «Cobrar»? (hz:d4b40380:D1) */
@@ -2074,12 +2079,16 @@ class CartViewModel @Inject constructor(
             }
         }
 
+        // Bloqueo de pantalla (hz:5e806e4b): un carrito con abono no es reposo; tras cobrar «Por producto» no trae «Saldo pendiente» (hz:427d8cf9:D4).
+        viewModelScope.launch {
+            combine(_cartState, _pendingSplitOrder) { state, aMedias -> aMedias != null || state.items.any { it.name == "Saldo pendiente" } }
+                .collect { com.avoqado.pos.bloqueo.PantallaDelPos.carritoConAbono.value = it }
+        }
+
         // Keep ActiveCartState in sync so other screens can check if cart has items
         viewModelScope.launch {
             _cartState.collect { state ->
                 activeCartState.update(state.itemCount, state.totalDisplay)
-                // Bloqueo de pantalla (hz:5e806e4b): un carrito con abono («Saldo pendiente») no es reposo.
-                com.avoqado.pos.bloqueo.PantallaDelPos.carritoConAbono.value = state.items.any { it.name == "Saldo pendiente" }
                 // Espejo a la pantalla del cliente (POS de doble pantalla): el
                 // cliente ve su carrito en vivo mientras el cajero teclea.
                 // No-op en equipos de una sola pantalla.
