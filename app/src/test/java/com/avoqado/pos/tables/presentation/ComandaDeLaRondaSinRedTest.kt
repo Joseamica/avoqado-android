@@ -199,7 +199,7 @@ class ComandaDeLaRondaSinRedTest {
     /** Lo que iría enseñando la pastilla mientras [bloque] corre. */
     private suspend fun kotlinx.coroutines.test.TestScope.loQueEnsena(mesa: TableOrderViewModel, bloque: suspend () -> Unit): List<String?> {
         val vistos = mutableListOf<String?>()
-        val pantalla = backgroundScope.launch { androidx.compose.runtime.snapshotFlow { mesa.tipoDeLaCuenta() }.collect { vistos += it } }
+        val pantalla = launch { androidx.compose.runtime.snapshotFlow { mesa.tipoDeLaCuenta() }.collect { vistos += it } }
         advanceUntilIdle()
         bloque()
         androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications(); advanceUntilIdle()

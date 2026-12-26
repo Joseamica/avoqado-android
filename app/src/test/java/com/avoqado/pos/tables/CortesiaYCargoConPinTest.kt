@@ -238,6 +238,7 @@ private class CuentaDelMesero {
             TrabajoSinResolver(suyas.size, suyas.count { it.estado == STATUS_REJECTED }, suyas.map { it.tipo }.toSet(), 0)
         }
         coEvery { filasSinResolverDeLaOrden(any(), any()) } answers { de(secondArg()) }
+        coEvery { tipoDeOrdenEnLaCola(any(), any()) } returns null // relajado contesta "": un tipo por subir que no hay
         coEvery { enqueue(any(), any(), any(), any()) } answers { enCola += secondArg<String>(); "intent" }
     }
     private fun de(ids: Set<String>) = (filas ?: throw IOException("no se pudo leer la cola")).takeIf { guardadoCon in ids }.orEmpty()
