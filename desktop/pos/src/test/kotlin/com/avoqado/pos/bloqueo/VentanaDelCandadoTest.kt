@@ -31,7 +31,7 @@ class VentanaDelCandadoTest {
     @Test fun `el candado siempre cubre la caja`() {
         assertTrue("caja.addComponentListener(alMover)" in codigo, "sigue a la caja al moverla o maximizarla")
         assertTrue("seguir()" in codigo.substringAfter("windowGainedFocus(").substringBefore("candado.toFront()"), "si se lo llevaron al otro monitor, un clic en la caja lo regresa")
-        assertTrue(".background(" in codigo && ".pointerInput(" in codigo, "lo que asome de la caja no enseña la venta ni recibe el ratón")
+        assertTrue("    CubiertaDeLaCaja()\n" in codigo, "lo que asome no enseña la venta ni recibe el ratón: ver CubiertaDeLaCajaEnLaEscenaTest")
         assertTrue("caja.addWindowStateListener(alRegresar)" in codigo, "una caja que se tapó minimizada regresa con el candado")
         assertTrue("caja.addWindowFocusListener(alEnfocar)" in codigo, "al volver a la caja, el PIN se teclea sin un clic")
         assertTrue("isResizable = false" in codigo, "Compose dejaría arrastrar sus bordes y encogerlo")

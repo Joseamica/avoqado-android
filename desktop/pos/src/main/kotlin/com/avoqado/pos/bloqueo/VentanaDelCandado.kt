@@ -8,7 +8,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -20,6 +22,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindow
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import com.avoqado.pos.designsystem.components.MovimientoConTab
 import com.avoqado.pos.designsystem.components.anilloDeFoco
 import com.avoqado.pos.onlineorders.data.VentanaActiva
@@ -68,12 +72,7 @@ fun VentanaDelCandado(contenido: @Composable () -> Unit) {
         ) { Box(Modifier.anilloDeFoco()) { contenido() } }
         return
     }
-    // La caja también se tapa por dentro: con dos monitores, Win+Mayús+→ se lleva sólo el candado, y con escalas distintas no la cubre toda.
-    // Lo que asome no enseña la venta ni recibe el ratón (hz:f240839f:D3).
-    Box(
-        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).pointerInput(Unit) { detectTapGestures { } },
-        contentAlignment = Alignment.Center,
-    ) { Text("Pantalla bloqueada. Da clic para escribir tu PIN.", color = MaterialTheme.colorScheme.onBackground) }
+    CubiertaDeLaCaja()
     // Si la caja ya estaba minimizada al taparse, WINDOWS enseñaría el candado solo: espera a que ella regrese (Codex bloqueo r1 #8).
     // De ahí en adelante WINDOWS lo esconde y lo regresa con la caja; esconderlo aquí le quitaría el teclado al PIN.
     var visible by remember(caja) { mutableStateOf(caja.extendedState and Frame.ICONIFIED == 0) }
@@ -134,5 +133,24 @@ fun VentanaDelCandado(contenido: @Composable () -> Unit) {
             }
         }
         Box(Modifier.anilloDeFoco()) { contenido() }
+    }
+}
+
+/**
+ * Bloqueada, la caja también se tapa por dentro (founder, 25-dic: docs/audit/2026-12-25-candado-de-windows/direccion.md). Con dos monitores,
+ * Win+Mayús+→ se lleva sólo el candado, y con escalas distintas no la cubre toda: lo que asome no enseña la venta ni recibe el ratón.
+ * Va en su propia capa, como el teclado en pantalla (`ConTecladoEnPantalla`): un diálogo ya abierto quedaría encima de un `Box` (auditoría r3).
+ */
+@Composable
+internal fun CubiertaDeLaCaja() {
+    val ventanas by PantallaDelPos.ventanasAbiertas.collectAsState()
+    // Si se abre otra ventana ya bloqueada, la cubierta se vuelve a poner encima. Sin el foco: lo escrito a medias sigue en su campo (D2).
+    key(ventanas) {
+        Popup(properties = PopupProperties(focusable = false)) {
+            Box(
+                Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).pointerInput(Unit) { detectTapGestures { } },
+                contentAlignment = Alignment.Center,
+            ) { Text("Pantalla bloqueada. Da clic para escribir tu PIN.", color = MaterialTheme.colorScheme.onBackground) }
+        }
     }
 }
