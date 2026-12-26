@@ -6,6 +6,7 @@ import com.avoqado.pos.cashdrawer.data.CierreConFondo
 import com.avoqado.pos.cashdrawer.data.CorteTicketBuilder
 import com.avoqado.pos.cashdrawer.data.CuentaDelCierre
 import com.avoqado.pos.cashdrawer.data.PendingDrawerOp
+import com.avoqado.pos.cashdrawer.data.VentasPorCategoria
 import com.avoqado.pos.printing.data.model.PaperWidth
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.builtins.ListSerializer
@@ -128,6 +129,21 @@ class CorteDeCajaNoRegistradaTest {
         assertNull(repo.corteDe(local)!!.caja.actualAmountCents)
         assertEquals("CLOSED", repo.corteDe(local)!!.caja.status)
         assertEquals(nuncaRegistrada, estado().dice())
+    }
+
+    /** El SERVIDOR no la conoce: por hora contestaba con los cobros del otro aparato, y las categorías «aparecerán» nunca. */
+    @Test fun `sus ventas no se le preguntan al servidor`() = runBlocking {
+        abrirYCerrarSinRed()
+        rutas = yaHabiaOtra + mapOf(
+            "/tender-breakdown" to (200 to """{"success":true,"data":{"tenderBreakdown":[{"method":"CASH","total":4500,"tips":0}]}}"""),
+        )
+        repo.reproducirPendientes()
+        llamadas.clear()
+
+        assertEquals(emptyList<Any>(), repo.getTenderBreakdown(haceMinutos(120), haceMinutos(0), local))
+        assertEquals("la sección no sale", VentasPorCategoria.SinSoporte, repo.getCategoriasDelCorte(local))
+        assertTrue("$llamadas", llamadas.isEmpty())
+        assertEquals("la del otro sí se pregunta", 450_000, repo.getTenderBreakdown(haceMinutos(60), haceMinutos(0), laDelOtro)!!.single().totalCents)
     }
 
     @Test fun `el papel lo dice en renglones de 32, sin hablar de la conexion ni acusar faltante`() {

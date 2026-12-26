@@ -299,12 +299,13 @@ private fun CorteDeCajaEnPantalla(
     val desgloses by viewModel.desgloses.collectAsState()
     val propio = desgloses[llave]
     val tenderBreakdown = propio?.filas
-    LaunchedEffect(llave) {
+    // Y otra vez si resulta que el SERVIDOR no conoce esta caja: sus ventas ya no se le preguntan (hz:ae1ef5f1:D7).
+    LaunchedEffect(llave, corte.estado.noRegistrada) {
         viewModel.loadTenderBreakdown(llave, caja.openedAt, caja.closedAt, caja.id)
     }
     val categorias by viewModel.categorias.collectAsState()
     // Otra vez cuando el SERVIDOR confirma el cierre: hasta entonces contestaba por la caja abierta.
-    LaunchedEffect(llave, corte.estado.porConfirmar) { viewModel.loadCategorias(llave, caja.id) }
+    LaunchedEffect(llave, corte.estado.porConfirmar, corte.estado.noRegistrada) { viewModel.loadCategorias(llave, caja.id) }
     // D68 #13: si el corte se abrió sin red, al volver la red se pide el desglose otra vez (sólo si falta).
     val enLineaDelCorte by viewModel.enLinea.collectAsState()
     LaunchedEffect(caja.id, enLineaDelCorte) {

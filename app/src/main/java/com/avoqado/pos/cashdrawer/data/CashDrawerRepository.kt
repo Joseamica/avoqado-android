@@ -1471,6 +1471,8 @@ class CashDrawerRepository @Inject constructor(
      */
     suspend fun getTenderBreakdown(fromMillis: Long, toMillis: Long, sesionId: String? = null): List<TenderRow>? {
         if (venueId.isEmpty()) return null
+        // hz:ae1ef5f1:D7: el SERVIDOR no conoce esta caja y contestaría por hora, con los cobros del otro aparato. Los suyos cuentan en la otra.
+        if (sesionId != null && nuncaQuedoRegistrada(sesionId)) return emptyList()
         return try {
             val from = java.time.Instant.ofEpochMilli(fromMillis).toString()
             val to = java.time.Instant.ofEpochMilli(toMillis).toString()
@@ -1535,6 +1537,7 @@ class CashDrawerRepository @Inject constructor(
      * el corte sale igual. Se puede cancelar: quien imprime no la espera más de su tope.
      */
     suspend fun getCategoriasDelCorte(sesionId: String, sucursal: String = venueId): VentasPorCategoria {
+        if (sucursal == venueId && nuncaQuedoRegistrada(sesionId)) return VentasPorCategoria.SinSoporte // nunca «aparecerán» (hz:ae1ef5f1:D7)
         // Un id local (UUID sin alias) no lo conoce el SERVIDOR.
         val sesion = idDeCajaParaElServidor(sesionId, sucursal)?.takeIf { runCatching { UUID.fromString(it) }.isFailure }
         if (sucursal.isEmpty() || sesion == null) return VentasPorCategoria.NoDisponible
