@@ -168,8 +168,15 @@ class CorteDeCajaNoRegistradaTest {
             listOf("RESUMEN DE VENTAS", "DESGLOSE", "consultar", "No hubo cobros", "Ventas en efectivo", "Efectivo esperado").forEach {
                 assertFalse("sigue «$it»: $t", t.contains(it))
             }
-            assertTrue("sus entradas sólo están aquí", t.contains("Entradas de efectivo"))
+            assertTrue("la entrada que se quedó aquí se ve", t.contains("Entradas de efectivo"))
+            assertFalse("un $0 sería falso: $t", t.contains("Retiros de efectivo"))
         }
+    }
+
+    /** Medido en la PC: la entrada de $20 se fue a la otra caja y el corte decía «Entradas de efectivo +$0.00». */
+    @Test fun `si sus entradas y retiros se fueron a la otra caja, no dice que hubo cero`() {
+        val t = papel()
+        assertFalse(t, t.contains("Entradas de efectivo") || t.contains("Retiros de efectivo"))
     }
 
     @Test fun `el papel lo dice en renglones de 32, sin hablar de la conexion ni acusar faltante`() {

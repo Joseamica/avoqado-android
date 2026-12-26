@@ -424,24 +424,29 @@ fun DailyReportView(
                         label = "Monto inicial",
                         value = formatCurrency(session.startingAmountCents),
                     )
-                    HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outlineVariant,
-                        modifier = Modifier.padding(vertical = AvoqadoTheme.spacing.sm),
-                    )
-                    ReportRow(
-                        label = "Entradas de efectivo",
-                        value = "+${formatCurrency(payInsCents)}",
-                        valueColor = Success,
-                    )
-                    HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outlineVariant,
-                        modifier = Modifier.padding(vertical = AvoqadoTheme.spacing.sm),
-                    )
-                    ReportRow(
-                        label = "Retiros de efectivo",
-                        value = "-${formatCurrency(payOutsCents)}",
-                        valueColor = Error,
-                    )
+                    // hz:ae1ef5f1:D7: en una caja no registrada, un $0 sería falso: lo anotado con la otra ya abierta se fue con ella.
+                    if (!noRegistrada || payInsCents > 0) {
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant,
+                            modifier = Modifier.padding(vertical = AvoqadoTheme.spacing.sm),
+                        )
+                        ReportRow(
+                            label = "Entradas de efectivo",
+                            value = "+${formatCurrency(payInsCents)}",
+                            valueColor = Success,
+                        )
+                    }
+                    if (!noRegistrada || payOutsCents > 0) {
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant,
+                            modifier = Modifier.padding(vertical = AvoqadoTheme.spacing.sm),
+                        )
+                        ReportRow(
+                            label = "Retiros de efectivo",
+                            value = "-${formatCurrency(payOutsCents)}",
+                            valueColor = Error,
+                        )
+                    }
                     if (reembolsosCents > 0) {
                         ReportRow(
                             label = "Reembolsos en efectivo",

@@ -79,7 +79,9 @@ class CorteDeCajaNoRegistradaPantallaTest {
         noSale("Diferencia") // sus ventas van a la otra caja: aquí no hay nada que confirmar
         noSale("Sin conexión: este corte")
         noSale("Faltante")
-        listOf("Resumen de ventas", "Desglose por forma de pago", "Ventas en efectivo", "Efectivo esperado").forEach(::noSale)
+        listOf(
+            "Resumen de ventas", "Desglose por forma de pago", "Ventas en efectivo", "Efectivo esperado", "Entradas de efectivo", "Retiros de efectivo",
+        ).forEach(::noSale)
     }
 
     @Test
