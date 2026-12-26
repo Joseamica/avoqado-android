@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.network.SesionCambiada
 import com.avoqado.pos.core.data.network.SesionSinRenovar
 import com.avoqado.pos.core.util.formatMoneyFromCents
 import com.avoqado.pos.transactions.data.model.DEVOLVER_CON_SALDO
@@ -143,7 +144,9 @@ fun mensajeDeReembolsoPendiente(status: Int?, code: String?, mensaje: String?): 
  *
  * 🔴 Al confirmar, un 403 NUNCA borra lo pendiente, ni con el eco (Opción A, Codex apps r7 #2): el SERVIDOR revisa el permiso ANTES de
  * reconocer la llave, así que un 403 no prueba que no se escribió (el gerente autorizó con PIN, se perdió la respuesta y quien reabre no
- * tiene permiso). Se conserva y se pide que lo confirme un gerente. En el [primero] sí lo prueba, menos a saldo a favor, que sigue igual.
+ * tiene permiso). Se conserva y se pide que lo confirme un gerente. En el [primero], si fue lo único que salió, sí lo prueba; y también lo
+ * prueba que nunca haya salido (sin red, o entró otra persona antes): dejarlo guardado haría que otra persona lo hiciera por primera vez
+ * creyendo que sólo pregunta (Codex r11 #1 y #2).
  */
 suspend fun enviarReembolsoPendiente(
     repo: RefundRepository, pending: PendingRefund, sello: Long? = null, primero: Boolean = false,
@@ -154,21 +157,16 @@ suspend fun enviarReembolsoPendiente(
     if (e is CancellationException) throw e
     // Un rechazo sin el eco de SU X-Correlation-ID (un proxy, un portal, un túnel) se trata como la red: lo pendiente se conserva.
     val api = (e as? RefundApiException)?.takeIf { it.delServidor }
-    // El primero que nunca salió no se hizo, tampoco a saldo a favor: ahí sigue la hoja con lo capturado.
-    if (pending.aSaldo && !(primero && e != null && nuncaSalio(e))) {
-        if (api != null && esRechazoDefinitivoDeSaldo(api.statusCode, api.code))
-            return DesenlaceDeReembolso.Rechazado(api.message.ifBlank { TextosCambio.REEMBOLSO_NO_CONFIRMADO }, api.code)
-    } else if (e != null && noSeHizo(e, primero)) {
-        return DesenlaceDeReembolso.Rechazado(textoDeQueNoSeHizo(e, pending.refundMethod), api?.code, definitivo = api?.esDefinitivo == true)
+    return when {
+        e != null && (primero && (nuncaSalio(e) || api?.sinPermiso == true) || !pending.aSaldo && api?.esDefinitivo == true) ->
+            DesenlaceDeReembolso.Rechazado(textoDeQueNoSeHizo(e, pending.refundMethod), api?.code, definitivo = api?.esDefinitivo == true)
+        pending.aSaldo && api != null && esRechazoDefinitivoDeSaldo(api.statusCode, api.code) ->
+            DesenlaceDeReembolso.Rechazado(api.message.ifBlank { TextosCambio.REEMBOLSO_NO_CONFIRMADO }, api.code)
+        else -> DesenlaceDeReembolso.Pendiente(mensajeDeReembolsoPendiente(api?.statusCode, api?.code, api?.message))
     }
-    return DesenlaceDeReembolso.Pendiente(mensajeDeReembolsoPendiente(api?.statusCode, api?.code, api?.message))
 }
 
-/** ¿Consta que no se hizo? Un envío que nunca conectó sólo lo prueba si fue el [primero]: al confirmar, la duda es del anterior. */
-private fun noSeHizo(e: Throwable, primero: Boolean): Boolean =
-    if (primero) (e as? RefundApiException)?.noEntro == true || nuncaSalio(e) else (e as? RefundApiException)?.esDefinitivo == true
-
-private fun nuncaSalio(e: Throwable): Boolean = e is SesionSinRenovar || e is ReembolsoNoSalio
+private fun nuncaSalio(e: Throwable): Boolean = e is SesionSinRenovar || e is SesionCambiada || e is ReembolsoNoSalio
 
 private fun textoDeQueNoSeHizo(e: Throwable, refundMethod: String?): String = when {
     // Alguien lo rehízo por otro lado: que nadie entregue el dinero dos veces.
@@ -177,7 +175,7 @@ private fun textoDeQueNoSeHizo(e: Throwable, refundMethod: String?): String = wh
     (e as? RefundApiException)?.code == "STORE_CREDIT_TERMINAL_REFUND_IN_PROGRESS" -> TextosCambio.REEMBOLSO_ESPERA_A_LA_TERMINAL
     e is RefundApiException -> formatRefundError(e, refundMethod)
     // `servidor:` quiere decir que sí hay red y que contestó (ver D3): ahí no se dice «Sin conexión».
-    e is SesionSinRenovar && e.motivo.startsWith("servidor:") -> TextosCambio.REEMBOLSO_NO_SALIO
+    e is SesionCambiada || e is SesionSinRenovar && e.motivo.startsWith("servidor:") -> TextosCambio.REEMBOLSO_NO_SALIO
     else -> TextosCambio.REEMBOLSO_NO_SALIO_SIN_RED
 }
 

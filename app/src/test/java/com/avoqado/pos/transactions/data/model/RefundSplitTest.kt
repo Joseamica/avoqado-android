@@ -109,13 +109,13 @@ class RefundSplitTest {
         assertTrue("un proxy no prueba nada", !definitivo(409, "REFUND_SPLIT_CHANGED", suyo = false))
     }
 
-    @Test fun `P1 un no del SERVIDOR prueba que ese intento no entro, y nada mas`() {
-        fun noEntro(estado: Int, code: String? = null, suyo: Boolean = true) =
-            com.avoqado.pos.transactions.data.RefundApiException(estado, "no", code, suyo).noEntro
-        listOf(400, 401, 403, 409).forEach { assertTrue("$it", noEntro(it)) }
-        assertTrue("se contesta antes de mirar la llave", !noEntro(409, "REFUND_AUTHORITY_CHANGED"))
-        listOf(408, 429, 500, 503).forEach { assertTrue("$it pudo quedar hecho", !noEntro(it)) }
-        assertTrue("un proxy no prueba nada", !noEntro(403, suyo = false))
+    @Test fun `P1 sin permiso solo cuenta si lo dijo el SERVIDOR y fue lo unico que salio`() {
+        fun sinPermiso(estado: Int, suyo: Boolean = true, trasOtro: Boolean = false) =
+            com.avoqado.pos.transactions.data.RefundApiException(estado, "no", null, suyo, trasOtro).sinPermiso
+        listOf(401, 403).forEach { assertTrue("$it", sinPermiso(it)) }
+        listOf(400, 408, 409, 429, 500, 503).forEach { assertTrue("$it", !sinPermiso(it)) }
+        assertTrue("un proxy no prueba nada", !sinPermiso(403, suyo = false))
+        assertTrue("el anterior pudo entrar", !sinPermiso(403, trasOtro = true))
     }
 
     @Test fun `toda la venta devuelta se dice y no se confunde con elegir un producto`() {

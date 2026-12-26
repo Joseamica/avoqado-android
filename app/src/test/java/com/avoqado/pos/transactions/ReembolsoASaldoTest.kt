@@ -403,21 +403,18 @@ class ReembolsoASaldoTest {
         assertEquals("Reembolso a saldo a favor sin confirmar", avisoDelPendiente(vm.reembolsoPendiente.value!!))
     }
 
-    @Test fun `Opción A - un 403 NUNCA borra lo pendiente, ni con eco - se conserva y dice que lo confirme un gerente`() = runBlocking {
+    @Test fun `Opción A - al confirmar, un 403 NUNCA borra lo pendiente, ni con eco - se conserva y dice que lo confirme un gerente`() = runBlocking {
         // El SERVIDOR revisa el permiso ANTES de reconocer la llave: un 403 con eco no prueba que no se escribió (Codex apps r7 #2).
         server.enqueue(respuesta(403, """{"success":false,"message":"Permission 'payments:refund' required"}"""))
-        val desenlace = mandar(pendiente())
-        assertEquals(DesenlaceDeReembolso.Pendiente(TextosCambio.REEMBOLSO_PIDE_GERENTE), desenlace)
-        assertEquals(pendiente(), store.pendiente("venue", "payment"))
-        server.enqueue(respuesta(403, """{"success":false,"message":"Permission 'payments:refund' required"}"""))
         assertEquals(DesenlaceDeReembolso.Pendiente(TextosCambio.REEMBOLSO_PIDE_GERENTE), mandar(pendiente(), reenvio = true))
+        assertEquals(pendiente(), store.pendiente("venue", "payment"))
         // Sin eco (un proxy) tampoco prueba nada: se conserva.
         server.enqueue(sinEco(respuesta(403, """{"success":false,"message":"Permission 'payments:refund' required"}""")))
         assertEquals(DesenlaceDeReembolso.Pendiente(TextosCambio.REEMBOLSO_NO_CONFIRMADO), mandar(pendiente(), reenvio = true))
         assertEquals(pendiente(), store.pendiente("venue", "payment"))
         assertEquals(TextosCambio.REEMBOLSO_PIDE_GERENTE, mensajeDeReembolsoPendiente(403, null, "Permission 'payments:refund' required"))
         // Ningún envío va marcado de fondo.
-        assertTrue(List(3) { server.takeRequest() }.all { it.getHeader("X-Avoqado-Background") == null })
+        assertTrue(List(2) { server.takeRequest() }.all { it.getHeader("X-Avoqado-Background") == null })
     }
 
     // MARK: - La venta que no se pudo abrir dice por qué (hz:459741ee:D3)
@@ -503,13 +500,17 @@ class ReembolsoASaldoTest {
         assertNotNull(store.pendiente("venue", "payment"))
     }
 
-    @Test fun `Codex r8 1 - el primer envío de la hoja tampoco sale con la sesión de otra persona y queda sin confirmar`() = runBlocking {
+    /** Codex r11 #1: quedaba «sin confirmar», y quien entró lo hacía por primera vez creyendo que sólo preguntaba. */
+    @Test fun `Codex r8 1 - el primer envío de la hoja tampoco sale con la sesión de otra persona, y como nunca salió no queda por confirmar`() = runBlocking {
         conLaCredencialDeVerdad(); entroOtraPersonaAlSalir()
         val vm = ventaAbierta()
-        val desenlace = withTimeout(10_000) { vm.enviarReembolso(pendiente()).await() }
-        assertTrue(desenlace is DesenlaceDeReembolso.Pendiente)
+        val noSalio = DesenlaceDeReembolso.Rechazado(TextosCambio.REEMBOLSO_NO_SALIO, null, definitivo = false)
+        assertEquals(noSalio, withTimeout(10_000) { vm.enviarReembolso(pendiente()).await() })
+        assertNull(store.pendiente("venue", "payment"))
+        every { secure.venueId } returns null // la sesión se cerró del todo
+        assertEquals(noSalio, mandar(enEfectivo()))
         assertEquals(0, server.requestCount)
-        assertNotNull(store.pendiente("venue", "payment"))
+        assertEquals(emptyList<PendingRefund>(), store.deLaSucursal("venue"))
     }
 
     @Test fun `Codex r9 - frenado por el cambio de sesión, el siguiente toque ya sale con la sesión de quien está y la misma llave`() = runBlocking {
@@ -867,6 +868,7 @@ class ReembolsoASaldoTest {
     private fun enEfectivo(llave: String = "llave-efectivo-1", pago: String = "payment", cuenta: String? = "cuenta", aviso: String? = null) =
         PendingRefund("venue", pago, repo.cuerpoDeReembolso(reason = "RETURNED_GOODS", amountCents = 30000, refundMethod = "CASH", idempotencyKey = llave),
             llave, "Lupita", orderId = cuenta, importeCents = 30000, aviso = aviso)
+    private val sinPermiso = """{"success":false,"message":"Permission 'payments:refund' required"}"""
     private val conRed get() = mockk<ConnectivityMonitor>(relaxed = true) { every { isOnline() } returns true }
     private fun ventaDe(cuenta: String? = "cuenta") = Transaction("payment", orderId = cuenta, amount = 800.0, remainingRefundable = 800.0)
     private fun perdida() = MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)
@@ -911,6 +913,10 @@ class ReembolsoASaldoTest {
             assertEquals("caso $n: sólo un «no» que vio la venta manda recalcular", n in 1..2, d.definitivo)
             assertNull("caso $n", store.pendiente("venue", "payment"))
         }
+        // A saldo a favor igual: quedaba pendiente y el gerente que no lo autorizó lo hacía al confirmar (Codex r11 #2).
+        server.enqueue(respuesta(403, """{"success":false,"message":"Permission 'payments:refund' required"}"""))
+        assertEquals(DesenlaceDeReembolso.Rechazado("No tienes permiso para emitir reembolsos", null, definitivo = false), mandar(pendiente()))
+        assertNull(store.pendiente("venue", "payment"))
         // Sin a quién conectarse nunca salió: se dice y tampoco queda.
         repo.baseUrl = "http://127.0.0.1:1/api/v1"
         assertEquals(DesenlaceDeReembolso.Rechazado(TextosCambio.REEMBOLSO_NO_SALIO_SIN_RED, null, definitivo = false), mandar(enEfectivo()))
@@ -942,7 +948,6 @@ class ReembolsoASaldoTest {
      * entrar: que la repetición diga «tu sesión venció», «no tienes permiso» (el PIN del gerente ya se gastó) o «no hay red» no lo desmiente.
      */
     @Test fun `D2 P1 - si OkHttp lo repitió solo, el no de la repetición no borra lo pendiente`() = runBlocking {
-        val sinPermiso = """{"success":false,"message":"Permission 'payments:refund' required"}"""
         val repeticiones = listOf(respuesta(401, "{}") to false, respuesta(403, sinPermiso) to false, respuesta(401, "{}") to true)
         for ((n, caso) in repeticiones.withIndex()) for (seCorta in listOf(true, false)) {
             val (repeticion, renovacionSinRed) = caso
@@ -1053,6 +1058,7 @@ class ReembolsoASaldoTest {
             respuesta(201, okEfectivo) to "Se confirmó el reembolso",
             respuesta(400, """{"success":false,"message":"No hay suficiente efectivo en la caja"}""") to "El reembolso no se hizo",
             respuesta(503, "{}") to "Reembolso sin confirmar",
+            respuesta(403, sinPermiso) to "El reembolso no se hizo",
         )
         for ((n, caso) in casos.withIndex()) {
             val contesta = java.util.concurrent.CountDownLatch(1)
@@ -1071,7 +1077,10 @@ class ReembolsoASaldoTest {
             withTimeout(5_000) { ReembolsoEnPantalla.estado.first { it?.sesion == 2L } }
             kotlinx.coroutines.delay(200)
             contesta.countDown()
-            assertEquals("caso $n", ana.await(), beatriz.await())
+            val deAna = ana.await()
+            // «No tienes permiso» le tocaba a Ana, que fue quien lo mandó: a Beatriz se le dice que ése no se hizo (Codex r11 #3).
+            assertEquals("caso $n", if (n == 3) (deAna as DesenlaceDeReembolso.Rechazado).copy(mensaje = TextosCambio.REEMBOLSO_DE_OTRA_PERSONA_NO_SE_HIZO) else deAna,
+                beatriz.await())
             assertEquals("caso $n: salió una sola vez", 1, llegaron.get())
             assertEquals("caso $n", 2L to caso.second, enPantalla().let { it.sesion to it.titulo })
             tocarListo()
@@ -1079,6 +1088,29 @@ class ReembolsoASaldoTest {
             assertEquals("caso $n", pedido.takeIf { n == 2 }, store.pendiente("venue", "payment"))
             store.borrar(pedido)
         }
+    }
+
+    @Test fun `D2 P1 - quien espera la confirmación de otra persona no lee que a ella le falta permiso`() = runBlocking {
+        val contesta = java.util.concurrent.CountDownLatch(1)
+        val llegaron = java.util.concurrent.atomic.AtomicInteger()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                llegaron.incrementAndGet()
+                contesta.await(10, TimeUnit.SECONDS)
+                return respuesta(403, sinPermiso).setHeader(ECO, request.getHeader(ECO)!!)
+            }
+        }
+        store.guardar(enEfectivo())
+        val ana = async(Dispatchers.IO) { ReembolsoEnPantalla.reembolsar(repo, store, enEfectivo(), 1, reenvio = true) }
+        withTimeout(5_000) { while (llegaron.get() == 0) yield() }
+        val gerente = async(Dispatchers.IO) { ReembolsoEnPantalla.reembolsar(repo, store, enEfectivo(), 2, reenvio = true) }
+        withTimeout(5_000) { ReembolsoEnPantalla.estado.first { it?.sesion == 2L } }
+        kotlinx.coroutines.delay(200)
+        contesta.countDown()
+        assertEquals(DesenlaceDeReembolso.Pendiente(TextosCambio.REEMBOLSO_PIDE_GERENTE), ana.await())
+        assertEquals(DesenlaceDeReembolso.Pendiente(TextosCambio.REEMBOLSO_NO_CONFIRMADO), gerente.await())
+        assertEquals("salió una sola vez", 1, llegaron.get())
+        assertEquals("sigue por confirmar", enEfectivo(), store.pendiente("venue", "payment"))
     }
 
     /** Codex r10 #3: la pantalla seguía enseñando uno que ya se supo que no se hizo; confirmarlo lo guardaba otra vez y lo hacía por primera vez. */
@@ -1089,9 +1121,10 @@ class ReembolsoASaldoTest {
         withTimeout(5_000) { vm.reembolsoPendiente.first { it != null } }
         store.borrar(enEfectivo())
         assertEquals(DesenlaceDeReembolso.YaSeSupo, ReembolsoEnPantalla.reembolsar(repo, store, enEfectivo(), 0, reenvio = true))
-        assertEquals("Ya no hay nada por confirmar", enPantalla().titulo)
         tocarListo()
+        // Y desde el botón de Ventas se dice: antes se quitaba en silencio (Codex r11 #4).
         vm.tocarYEsperar { confirmarReembolsoPendiente() }
+        assertEquals("Ya no hay nada por confirmar", enPantalla().titulo)
         assertNull(vm.reembolsoPendiente.value)
         assertEquals(0, server.requestCount)
         assertEquals(emptyList<PendingRefund>(), store.deLaSucursal("venue"))

@@ -80,8 +80,8 @@ class RefundApiException(
      */
     val esDefinitivo: Boolean get() = delServidor && statusCode in 400..499 && statusCode !in setOf(401, 403, 408, 429) &&
         code !in setOf("IDEMPOTENCY_KEY_REUSED", "REFUND_AUTHORITY_UNAVAILABLE", "REFUND_AUTHORITY_CHANGED", "ORDER_LOCK_SCOPE_TOO_LARGE")
-    /** ¿Prueba que el PRIMER envío no entró? También un «no tienes permiso» o «tu sesión venció», si de verdad fue el único que salió. */
-    val noEntro: Boolean get() = esDefinitivo || delServidor && !trasOtroSinRespuesta && statusCode in setOf(401, 403)
+    /** «No tienes permiso» o «tu sesión venció», y de verdad fue lo único que salió: si es el PRIMER envío, prueba que no entró. */
+    val sinPermiso: Boolean get() = delServidor && !trasOtroSinRespuesta && statusCode in setOf(401, 403)
 }
 
 /**
@@ -336,7 +336,7 @@ class RefundRepository @Inject constructor(
     /** Manda un cuerpo ya armado (el reenvío de lo pendiente usa exactamente el que se guardó). Con [sello], sólo sale con esa sesión. */
     suspend fun enviarCuerpo(paymentId: String, body: String, sello: Long? = null): Result<AssociatedRefundData> {
         val venueId = secureStorage.venueId
-            ?: return Result.failure(Exception("No venue ID"))
+            ?: return Result.failure(SesionCambiada()) // se cerró la sesión: tampoco sale
         val envios = EnviosSinRespuesta()
 
         return try {

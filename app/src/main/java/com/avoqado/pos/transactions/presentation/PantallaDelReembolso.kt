@@ -82,8 +82,8 @@ object ReembolsoEnPantalla {
         }.await()
     }
 
-    /** El envío de cada llave que todavía no contesta. */
-    private val vivos = ConcurrentHashMap<String, Deferred<DesenlaceDeReembolso>>()
+    /** El envío de cada llave que todavía no contesta, y con qué sesión salió. */
+    private val vivos = ConcurrentHashMap<String, Pair<Long, Deferred<DesenlaceDeReembolso>>>()
 
     /**
      * Todo reembolso sale por aquí, de una venta o de una de tarjetas de regalo: se guarda en el aparato ANTES de tocar la red ([reenvio] = ya
@@ -101,15 +101,23 @@ object ReembolsoEnPantalla {
                 comoQuedo(desenlace, pending, sesion, reenvio).copy(sobra = sobra.takeIf { desenlace is DesenlaceDeReembolso.Hecho })
             },
         ) {
-            vivos.computeIfAbsent(pending.idempotencyKey) { llave ->
-                duenno.async(start = CoroutineStart.LAZY) {
+            val (deQuien, envio) = vivos.computeIfAbsent(pending.idempotencyKey) { llave ->
+                sesion to duenno.async(start = CoroutineStart.LAZY) {
                     try { EnvioDeReembolso(repo, store).enviar(pending, sesion, reenvio) } finally { vivos.remove(llave) }
                 }
-            }.await().also {
+            }
+            envio.await().let { if (deQuien == sesion) it else paraOtraPersona(it) }.also {
                 // Lo escrito se olvida con el envío: la hoja que se abra después no debe traer lo que ya se reembolsó.
                 if (it is DesenlaceDeReembolso.Hecho || it is DesenlaceDeReembolso.Pendiente) BorradorDelReembolso.olvidarDe(pending.paymentId)
             }
         }
+
+    /** Cómo quedó es de todos; «no tienes permiso» o «tu sesión venció» le tocaba a quien lo mandó, no a quien esperó (Codex r11 #3). */
+    private fun paraOtraPersona(desenlace: DesenlaceDeReembolso): DesenlaceDeReembolso = when {
+        desenlace is DesenlaceDeReembolso.Rechazado && !desenlace.definitivo -> desenlace.copy(mensaje = TextosCambio.REEMBOLSO_DE_OTRA_PERSONA_NO_SE_HIZO)
+        desenlace == DesenlaceDeReembolso.Pendiente(TextosCambio.REEMBOLSO_PIDE_GERENTE) -> DesenlaceDeReembolso.Pendiente(TextosCambio.REEMBOLSO_NO_CONFIRMADO)
+        else -> desenlace
+    }
 
     /** La llave del que ya se hizo y sólo falta que quien está toque «Listo»: para esa persona ya no está «sin confirmar». */
     fun sabido(sesion: Long): String? = (estado.value as? EstadoDelReembolso.Termino)?.takeIf { it.sesion == sesion }?.sobra?.llave

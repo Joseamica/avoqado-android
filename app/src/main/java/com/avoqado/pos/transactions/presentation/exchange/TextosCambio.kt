@@ -165,6 +165,8 @@ object TextosCambio {
     const val SOLO_EN_LA_TERMINAL = "Esto no reembolsa el dinero a la tarjeta: eso se hace en la terminal."
     const val REEMBOLSO_QUEDO_SIN_CONFIRMAR = "Reembolso sin confirmar"
     const val REEMBOLSO_NO_SE_HIZO = "El reembolso no se hizo"
+    /** Quien esperaba el envío de otra persona: por qué no salió es cosa de la sesión de aquélla. */
+    const val REEMBOLSO_DE_OTRA_PERSONA_NO_SE_HIZO = "El que estaba en camino no se hizo. Si todavía hace falta, pídelo otra vez."
     const val REEMBOLSO_YA_SE_SUPO = "Ya no hay nada por confirmar"
     const val REEMBOLSO_YA_SE_SUPO_DETALLE = "Revisa la venta: ahí dice si el reembolso se hizo."
     const val LISTO = "Listo"
