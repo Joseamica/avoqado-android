@@ -191,7 +191,8 @@ class ReembolsoRepartidoEnLaEscenaTest {
     /** Con algo en camino no cambia qué se devuelve: ni la pestaña ni el producto, aunque los toquen. */
     private fun ComposeUiTest.loElegidoSeQueda(producto: String = "Chamarra") {
         onNodeWithText("Reembolsos por importe").assertIsNotEnabled().performClick()
-        onNodeWithText(producto).performScrollTo().assertIsNotEnabled().performClick()
+        // Su nombre sale dos veces: en la lista y, marcado, en «Reabastecer existencias».
+        onAllNodesWithText(producto)[0].performScrollTo().assertIsNotEnabled().performClick()
         waitForIdle()
         assertTrue(hay("Selecciona los productos a reembolsar"), "sigue en productos")
     }
@@ -435,6 +436,7 @@ class ReembolsoRepartidoEnLaEscenaTest {
             esperar("Falta que confirmen el reembolso en la terminal")
             // Por importe se confirmaban $300 con los $500 todavía abiertos allá, y la hoja dejaba de preguntar.
             loElegidoSeQueda()
+            onAllNodesWithText("Chamarra")[1].assertIsEnabled() // si regresó al inventario sí se marca mientras tanto
             onNodeWithText("Reembolsar $800.00").assertIsNotEnabled()
             vistaPrevia = soloEfectivo
             esperar("Ya se reembolsaron $500.00 de lo que elegiste. Falta esto:")
@@ -631,6 +633,7 @@ class ReembolsoRepartidoEnLaEscenaTest {
             montaje.intValue++
             esperar("es el mismo reembolso: no sale dos veces")
             loElegidoSeQueda()
+            onAllNodesWithText("Chamarra")[1].assertIsNotEnabled()
             onNodeWithText("Reembolsar $800.00").assertIsEnabled().performClick()
             hasta("sale otra vez") { enviados.size == 2 }
             suelta.countDown()
@@ -665,7 +668,7 @@ class ReembolsoRepartidoEnLaEscenaTest {
             onNodeWithText("Reembolsar $800.00").performClick()
             esperar("permiso")
             onNodeWithText("Reembolsos por importe").assertIsEnabled()
-            onNodeWithText("Chamarra").assertIsEnabled()
+            onAllNodesWithText("Chamarra")[0].assertIsEnabled()
             assertFalse(hay("es el mismo reembolso"))
             onNodeWithText("Reembolsar $800.00").performClick()
             hasta("termina") { terminado == 1 }
