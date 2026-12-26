@@ -736,6 +736,7 @@ class CreateReservationViewModelTest {
         every { almacen.venueTimezone } returns "America/Mexico_City"
         val productos: ProductsRepository = mockk(relaxed = true)
         every { productos.products } returns MutableStateFlow(catalogo)
+        every { productos.getProduct(any()) } answers { catalogo.find { it.id == firstArg<String>() } } // uno relajado inventaba un producto vacío
         coEvery { productos.fetchProducts(any()) } returns Unit
         val repoDeClientes: CustomersRepository = mockk(relaxed = true)
         coEvery { repoDeClientes.fetchCustomers() } returns Result.success(emptyList())
