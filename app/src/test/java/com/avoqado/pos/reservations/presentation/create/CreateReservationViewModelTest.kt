@@ -30,6 +30,8 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -537,6 +539,56 @@ class CreateReservationViewModelTest {
         assertEquals("la mesa podría ser la de esta misma reserva", MesasOcupadas.NoSeSabe, vm.mesasOcupadas.value)
     }
 
+    @Test
+    fun `D27 - si las mesas no cargaron se dice, y al abrir Detalles se piden otra vez`() = runTest(dispatcher) {
+        val repoDeMesas: TablesRepository = mockk(relaxed = true)
+        val vm = vmDelGiro("RESTAURANT", repoConMesas { Result.success(setOf("m1")) }, estado = viernes, mesas = null, repoDeMesas = repoDeMesas)
+        assertEquals(false, vm.mesasLeidas.value)
+
+        coEvery { repoDeMesas.fetchTables() } returns Result.success(listOf(com.avoqado.pos.tables.data.Table("m1", "1", 4)))
+        vm.preguntarMesas(); advanceUntilIdle()
+        assertEquals(true, vm.mesasLeidas.value)
+        assertEquals(son("m1"), vm.mesasOcupadas.value)
+        vm.preguntarMesas(); advanceUntilIdle()
+        coVerify(exactly = 2) { repoDeMesas.fetchTables() }
+    }
+
+    @Test
+    fun `D27 - al editar viaja sólo lo que cambió - una nota no quita la mesa que otra persona acaba de poner`() = runTest(dispatcher) {
+        val repo = repoConMesas { Result.success(emptySet()) }
+        val mandado = mutableListOf<com.avoqado.pos.reservations.data.model.UpdateReservationRequest>()
+        coEvery { repo.updateReservation(any(), capture(mandado), any()) } returns Result.failure(ReservationApiException(400, "no"))
+        coEvery { repo.fetchOne("r1") } returns Result.success(reservaParaEditar.copy(tableId = "m1", specialRequests = "Ventana"))
+        val vm = vmDelGiro("RESTAURANT", repo, estado = mapOf("editingId" to "r1"))
+
+        vm.update { it.copy(internalNotes = "Cumpleaños") }
+        vm.submit(); advanceUntilIdle()
+        vm.update { it.copy(tableId = null, internalNotes = null, specialRequests = null) }
+        vm.submit(); advanceUntilIdle()
+        val vacio = com.avoqado.pos.reservations.data.model.UpdateReservationRequest()
+        assertEquals(
+            listOf(vacio.copy(internalNotes = JsonPrimitive("Cumpleaños")), vacio.copy(tableId = JsonNull, specialRequests = JsonNull)),
+            mandado,
+        )
+    }
+
+    @Test
+    fun `la consulta de horarios de otro día, ya reemplazada, no deja su falla encima de la nueva`() = runTest(dispatcher) {
+        val repo = repoConMesas { Result.success(emptySet()) }
+        val porProfesionista = ReservationSettingsContract(scheduling = ReservationSchedulingContract(capacityMode = "per_staff"))
+        coEvery { repo.productStaff("p1") } returns Result.failure(Exception("sin permiso"))
+        val vm = vmDelGiro("SALON", repo, ajustes = Result.success(porProfesionista))
+        vm.selectProduct(Product(id = "p1", name = "Corte", type = "APPOINTMENTS_SERVICE", duration = 60)); advanceUntilIdle()
+        // El repositorio real se traga la cancelación y contesta `failure`.
+        coEvery { repo.availableSlots(eq(java.time.LocalDate.of(2027, 1, 15)), any(), any(), any(), any(), any(), any()) } coAnswers {
+            runCatching { kotlinx.coroutines.awaitCancellation() }
+        }
+        vm.selectDate(java.time.LocalDate.of(2027, 1, 15)); runCurrent()
+        vm.selectDate(java.time.LocalDate.of(2027, 1, 16)); advanceUntilIdle()
+        assertNull(vm.slotLoadError.value)
+        assertEquals(emptyList<Any>(), vm.availableSlots.value)
+    }
+
     // MARK: - hz:b0318b41:D1: una mesa se reserva sin elegir servicio
 
     private fun TestScope.vmDelGiro(
@@ -547,7 +599,7 @@ class CreateReservationViewModelTest {
         catalogo: List<Product> = emptyList(),
         ajustes: Result<ReservationSettingsContract> =
             Result.success(ReservationSettingsContract(scheduling = ReservationSchedulingContract(defaultDurationMin = 90))),
-        clientes: List<com.avoqado.pos.customers.data.model.Customer> = emptyList(),
+        repoDeMesas: TablesRepository = mockk(relaxed = true),
     ): CreateReservationViewModel {
         val almacen: SecureStorage = mockk(relaxed = true)
         every { almacen.venueType } returns giro
@@ -556,8 +608,7 @@ class CreateReservationViewModelTest {
         every { productos.products } returns MutableStateFlow(catalogo)
         coEvery { productos.fetchProducts(any()) } returns Unit
         val repoDeClientes: CustomersRepository = mockk(relaxed = true)
-        coEvery { repoDeClientes.fetchCustomers() } returns Result.success(clientes)
-        val repoDeMesas: TablesRepository = mockk(relaxed = true)
+        coEvery { repoDeClientes.fetchCustomers() } returns Result.success(emptyList())
         coEvery { repoDeMesas.fetchTables() } returns (mesas?.let { Result.success(it) } ?: Result.failure(Exception("sin red")))
         val staff: StaffRepository = mockk(relaxed = true)
         coEvery { staff.getActiveStaff() } returns Result.success(emptyList())
@@ -627,8 +678,8 @@ class CreateReservationViewModelTest {
         val alLlegar = mapOf("walkin" to "true")
         assertEquals("Sin reserva", vmDelGiro("BAR", estado = alLlegar).draft.value.guestName)
         assertEquals("Sin cita", vmDelGiro("SALON", estado = alLlegar).draft.value.guestName)
-        val ana = com.avoqado.pos.customers.data.model.Customer(id = "c1", firstName = "Ana", lastName = "Prueba")
-        val deLaEspera = vmDelGiro("BAR", estado = mapOf("promoteWaitlistId" to "w1", "prefillCustomerId" to "c1"), clientes = listOf(ana))
-        assertEquals("Ana Prueba", deLaEspera.draft.value.customerName)
+        val deLaEspera = mapOf("promoteWaitlistId" to "w1", "prefillCustomerId" to "c1", "prefillGuestName" to "Ana Prueba")
+        val d = vmDelGiro("BAR", estado = deLaEspera).draft.value
+        assertEquals(listOf("Ana Prueba", false, null), listOf(d.customerName, d.isGuest, d.guestName))
     }
 }

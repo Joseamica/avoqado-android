@@ -86,6 +86,7 @@ import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.inventory.presentation.InventoryScreen
 import com.avoqado.pos.notifications.presentation.NotificationsScreen
 import com.avoqado.pos.pos.presentation.checkout.CheckoutScreen
+import com.avoqado.pos.reservations.data.model.nombreDeQuienReserva
 import com.avoqado.pos.reservations.presentation.list.ReservationsListScreen
 import com.avoqado.pos.settings.CambiarUsuario
 import com.avoqado.pos.settings.MoreMenuScreen
@@ -815,12 +816,10 @@ private fun MainScaffold(
                         onPromote = { entry ->
                             val params = buildString {
                                 append("reservations/create?promoteWaitlistId=").append(entry.id)
-                                if (entry.customerId != null) {
-                                    append("&prefillCustomerId=").append(entry.customerId)
-                                } else if (!entry.guestName.isNullOrBlank()) {
-                                    append("&prefillGuestName=").append(
-                                        encodeNavArg(entry.guestName),
-                                    )
+                                entry.customerId?.let { append("&prefillCustomerId=").append(it) }
+                                // También el de un cliente: sin él, su renglón decía «Seleccionar cliente».
+                                nombreDeQuienReserva(entry.customer, entry.guestName)?.let {
+                                    append("&prefillGuestName=").append(encodeNavArg(it))
                                 }
                                 // hz:fa9494ad:D9 (Codex p1 #4): con su teléfono, el SERVIDOR reconoce si ya tiene esa cita.
                                 if (entry.customerId == null && !entry.guestPhone.isNullOrBlank()) {
@@ -1168,12 +1167,10 @@ private fun MainScaffold(
                         onPromote = { entry ->
                             val params = buildString {
                                 append("reservations/create?promoteWaitlistId=").append(entry.id)
-                                if (entry.customerId != null) {
-                                    append("&prefillCustomerId=").append(entry.customerId)
-                                } else if (!entry.guestName.isNullOrBlank()) {
-                                    append("&prefillGuestName=").append(
-                                        encodeNavArg(entry.guestName),
-                                    )
+                                entry.customerId?.let { append("&prefillCustomerId=").append(it) }
+                                // También el de un cliente: sin él, su renglón decía «Seleccionar cliente».
+                                nombreDeQuienReserva(entry.customer, entry.guestName)?.let {
+                                    append("&prefillGuestName=").append(encodeNavArg(it))
                                 }
                                 // hz:fa9494ad:D9 (Codex p1 #4): con su teléfono, el SERVIDOR reconoce si ya tiene esa cita.
                                 if (entry.customerId == null && !entry.guestPhone.isNullOrBlank()) {

@@ -4,6 +4,8 @@ import com.avoqado.pos.reservations.data.model.CreateReservationRequest
 import com.avoqado.pos.reservations.data.model.ReservationChannel
 import com.avoqado.pos.reservations.data.model.UpdateReservationRequest
 import com.avoqado.pos.core.util.VenueTimeZone
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
@@ -85,17 +87,20 @@ data class CreateReservationDraft(
 
     // Note: UpdateReservationRequest does not include date/time fields — those go through
     // the dedicated reschedule endpoint.
-    fun toUpdateRequest(): UpdateReservationRequest =
+    /** Sólo lo que cambió desde [leida], la reserva como se leyó: lo que no se tocó pudo cambiarlo otra persona mientras tanto. */
+    fun toUpdateRequest(leida: CreateReservationDraft): UpdateReservationRequest =
         UpdateReservationRequest(
-            customerId = customerId.takeUnless { isGuest },
-            guestName = if (isGuest) guestName else null,
-            guestPhone = if (isGuest) guestPhone else null,
-            guestEmail = if (isGuest) guestEmail else null,
-            partySize = partySize,
-            productId = productId,
-            tableId = tableId,
-            assignedStaffId = assignedStaffId,
-            specialRequests = specialRequests,
-            internalNotes = internalNotes,
+            customerId = customerId.takeIf { !isGuest && it != leida.customerId },
+            guestName = guestName.takeIf { isGuest && it != leida.guestName },
+            guestPhone = guestPhone.takeIf { isGuest && it != leida.guestPhone },
+            guestEmail = guestEmail.takeIf { isGuest && it != leida.guestEmail },
+            partySize = partySize.takeIf { it != leida.partySize },
+            productId = productId.siCambio(leida.productId),
+            tableId = tableId.siCambio(leida.tableId),
+            assignedStaffId = assignedStaffId.siCambio(leida.assignedStaffId),
+            specialRequests = specialRequests.siCambio(leida.specialRequests),
+            internalNotes = internalNotes.siCambio(leida.internalNotes),
         )
+
+    private fun String?.siCambio(antes: String?): JsonElement? = if (this == antes) null else JsonPrimitive(this)
 }

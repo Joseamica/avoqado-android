@@ -31,6 +31,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -63,6 +64,9 @@ fun DetailsSection(viewModel: CreateReservationViewModel) {
     val staffAware by viewModel.staffAware.collectAsStateWithLifecycle()
     val eligibleStaffAvailable by viewModel.eligibleStaffAvailable.collectAsStateWithLifecycle()
     val mesasOcupadas by viewModel.mesasOcupadas.collectAsStateWithLifecycle()
+    val mesasLeidas by viewModel.mesasLeidas.collectAsStateWithLifecycle()
+    // Donde se reservan mesas, que no hayan cargado se dice: no es lo mismo que no tener.
+    val faltanLasMesas = mesasLeidas != true && viewModel.cosa == "reserva"
     val opciones = remember(tables, mesasOcupadas, draft.partySize) { mesasParaReservar(tables, mesasOcupadas, draft.partySize) }
     // Otra persona pudo apartar una mesa desde que se abrió el formulario.
     LaunchedEffect(Unit) { viewModel.preguntarMesas() }
@@ -120,7 +124,7 @@ fun DetailsSection(viewModel: CreateReservationViewModel) {
             }
         }
 
-        if (opciones.isNotEmpty()) {
+        if (opciones.isNotEmpty() || faltanLasMesas) {
             item("table") {
                 Column {
                     SectionHeader("MESA")
@@ -154,10 +158,14 @@ fun DetailsSection(viewModel: CreateReservationViewModel) {
                             )
                         }
                     }
-                    val aviso = listOfNotNull(
-                        avisoDeLaMesa(tables, mesasOcupadas, draft.partySize, draft.tableId),
-                        loQueFaltaSaber(mesasOcupadas),
-                    ).joinToString(" ")
+                    val aviso = when {
+                        !faltanLasMesas -> listOfNotNull(
+                            avisoDeLaMesa(tables, mesasOcupadas, draft.partySize, draft.tableId),
+                            loQueFaltaSaber(mesasOcupadas),
+                        ).joinToString(" ")
+                        mesasLeidas == null -> "Cargando las mesas…"
+                        else -> "No pudimos cargar las mesas."
+                    }
                     if (aviso.isNotEmpty()) {
                         Text(
                             text = aviso,
@@ -165,6 +173,9 @@ fun DetailsSection(viewModel: CreateReservationViewModel) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(start = 4.dp, top = 6.dp),
                         )
+                    }
+                    if (faltanLasMesas && mesasLeidas == false) {
+                        TextButton(onClick = viewModel::preguntarMesas) { Text("Reintentar") }
                     }
                 }
             }
