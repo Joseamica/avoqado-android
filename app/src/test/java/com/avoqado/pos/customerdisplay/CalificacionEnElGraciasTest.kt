@@ -98,7 +98,7 @@ class CalificacionEnElGraciasTest {
     }
 
     /**
-     * Codex código r1 #1: con 1 a 3 todo subía y «Atención» quedaba donde estaban las estrellas; el segundo toque del cliente (doble toque,
+     * Auditoría del código r1 #1: con 1 a 3 todo subía y «Atención» quedaba donde estaban las estrellas; el segundo toque del cliente (doble toque,
      * o corregir de 3 a 4) mandaba un motivo que no eligió.
      */
     private fun `el segundo toque en el mismo lugar no elige un motivo`() {

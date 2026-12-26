@@ -1305,38 +1305,43 @@ private fun DoneConPregunta(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(
-            modifier = Modifier.weight(1.6f),
+            modifier = Modifier.weight(1.6f).fillMaxHeight(),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text(
-                text = gracias("¡Gracias por tu compra!"),
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center,
-            )
-            Text(
-                text = money(c.totalCents),
-                fontSize = 44.sp,
-                lineHeight = 44.sp * 1.1f,
-                fontWeight = FontWeight.Bold,
-                color = acento() ?: Color.Unspecified,
-            )
-            LineaDeRedondeo(c.lineaDeRedondeo)
-            if (calificacion != null) {
-                Spacer(Modifier.height(AvoqadoTheme.spacing.md))
+            // Las estrellas quedan clavadas: si subieran al pedir el motivo, el segundo toque del cliente caería en un motivo que no
+            // eligió (auditoría del código r1 #1). Arriba caben tres renglones de pregunta y abajo dos filas de motivos, en los 533 dp de la D3.
+            Column(
+                modifier = Modifier.weight(ARRIBA_DE_LAS_ESTRELLAS).padding(bottom = AvoqadoTheme.spacing.md),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = if (calificacion == null) Arrangement.Center else Arrangement.Bottom,
+            ) {
                 Text(
-                    text = when {
+                    text = gracias("¡Gracias por tu compra!"),
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                )
+                Text(
+                    text = money(c.totalCents),
+                    fontSize = 44.sp,
+                    lineHeight = 44.sp * 1.1f,
+                    fontWeight = FontWeight.Bold,
+                    color = acento() ?: Color.Unspecified,
+                )
+                LineaDeRedondeo(c.lineaDeRedondeo)
+                if (calificacion != null) {
+                    val texto = when {
                         calificacion.estrellas == 0 -> calificacion.pregunta ?: "¿Cómo te atendimos?"
                         calificacion.pideMotivo -> "¿Qué podemos mejorar?"
                         google != null -> "¡Gracias! ¿Nos ayudas en Google?"
                         else -> "¡Gracias por tu opinión!"
-                    },
-                    fontSize = 34.sp,
-                    lineHeight = 34.sp * 1.2f,
-                    fontWeight = FontWeight.Bold,
-                    textAlign = TextAlign.Center,
-                )
-                Spacer(Modifier.height(AvoqadoTheme.spacing.md))
+                    }
+                    val letra = if (texto.length > 40) 28.sp else 34.sp
+                    Spacer(Modifier.height(AvoqadoTheme.spacing.md))
+                    Text(text = texto, fontSize = letra, lineHeight = letra * 1.2f, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                }
+            }
+            if (calificacion != null) {
                 EstrellasDeCalificacion(
                     seleccion = calificacion.estrellas,
                     onToque = onEstrellas,
@@ -1345,11 +1350,13 @@ private fun DoneConPregunta(
                     colorLleno = acento() ?: Warning,
                     colorVacio = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f),
                 )
-                if (calificacion.pideMotivo) {
-                    calificacion.motivos.chunked(2).forEach { par ->
-                        Spacer(Modifier.height(AvoqadoTheme.spacing.md))
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.md)) {
-                            par.forEach { BotonDelGracias(it, Modifier.weight(1f)) { onMotivo(it) } }
+                Column(Modifier.weight(1f)) {
+                    if (calificacion.pideMotivo) {
+                        calificacion.motivos.chunked(2).forEach { par ->
+                            Spacer(Modifier.height(AvoqadoTheme.spacing.md))
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.md)) {
+                                par.forEach { BotonDelGracias(it, Modifier.weight(1f)) { onMotivo(it) } }
+                            }
                         }
                     }
                 }
@@ -1384,6 +1391,9 @@ private fun DoneConPregunta(
         }
     }
 }
+
+/** De lo que sobra junto a las estrellas, cuánto va arriba por cada parte de abajo. */
+private const val ARRIBA_DE_LAS_ESTRELLAS = 1.3f
 
 @Composable
 private fun BotonDelGracias(texto: String, modifier: Modifier, onClick: () -> Unit) {
