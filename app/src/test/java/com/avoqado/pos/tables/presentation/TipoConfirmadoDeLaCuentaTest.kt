@@ -65,7 +65,7 @@ class TipoConfirmadoDeLaCuentaTest : ConTabletaDePrueba() {
         abrir()
         val pantalla = tablet.pantalla()
         pantalla.loadCheck()
-        esperarHasta("abrir la cuenta guardada") { !pantalla.isLoadingCheck.value }
+        esperarHasta("abrir la cuenta guardada") { !pantalla.isLoadingCheck.value && pantalla.tipoDeLaCuenta() != null }
         return pantalla.tipoDeLaCuenta()
     }
 

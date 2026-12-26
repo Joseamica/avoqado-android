@@ -94,10 +94,11 @@ class AbrirCuentaConTipoTest : ConTabletaDePrueba() {
         coVerify(exactly = 0) { tablet.api.updateOrderDetails(any(), any(), any()) }
     }
 
+    /** Directo, y se queda en la cola ya confirmado: de ahí lo lee la comanda. */
     @Test fun `sin nada en la cola el tipo sale directo, como siempre`() = runTest {
         coEvery { tablet.api.updateOrderDetails(SUCURSAL, any(), any()) } returns OrderDetailsResponse()
         abrirMesa4()
         assertEquals(Aplicado.AHORA, tablet.repo.updateOrderDetails(SUCURSAL, "o1", OrderDetailsRequest(orderType = "TAKEOUT")).getOrThrow().aplicado)
-        assertEquals(emptyList<String>(), tablet.enLaCola())
+        assertEquals(listOf("UPDATE_DETAILS ACKED"), tablet.enLaCola())
     }
 }

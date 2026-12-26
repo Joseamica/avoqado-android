@@ -215,7 +215,7 @@ class H2H3TenderCaptureTest {
     }
 
     /** [red] null = sin monitor de red, como en casi toda esta prueba. Una venta de tarjetas sólo cobra con la red arriba (Q34). */
-    private fun nuevoViewModel(red: ConnectivityMonitor? = null) = PaymentFlowViewModel(
+    private fun nuevoViewModel(red: ConnectivityMonitor? = null, mesas: com.avoqado.pos.tables.data.TableServiceRepository? = null) = PaymentFlowViewModel(
             orderRepository = orderRepository,
             cashPaymentRepository = cashPaymentRepository,
             tenderTypeRepository = mockk(relaxed = true),
@@ -242,6 +242,7 @@ class H2H3TenderCaptureTest {
             savedStateHandle = androidx.lifecycle.SavedStateHandle(),
             puertaDeLaCaja = puerta,
             connectivityMonitor = red,
+            tableServiceRepository = mesas,
         )
 
     private fun open(products: Boolean = true, orderId: String? = null, part: Int = 4000, tip: Int = 500) {
@@ -445,6 +446,26 @@ class H2H3TenderCaptureTest {
         rechazan("order-R", tipo = "PAY_CASH")
         viewModel.processCashPayment(4500); finishCash()
         noRecibioElEfectivo(com.avoqado.pos.tables.presentation.MESA_COBRO_POR_REVISAR)
+    }
+
+    /** El rechazo era de la cuenta que se juntó en ésta: el saldo que se está cobrando la incluye. */
+    @Test fun `con un cambio rechazado de la cuenta que se juntó en ésta, tampoco recibe el efectivo`() = runTest {
+        viewModel.viewModelScope.coroutineContext.job.cancelAndJoin()
+        viewModel = nuevoViewModel(mesas = mockk(relaxed = true) { coEvery { llavesEnLaCola("venue-1", "order-R") } returns setOf("order-R", "order-UNIDA") })
+        coEvery { cashDrawerRepository.getOpenSession() } returns sesionLocal("drawer-A", openedAt = 1L)
+        mesaDelServidor(cobroSinRed = true)
+        rechazan("order-UNIDA")
+        viewModel.processCashPayment(4500); finishCash()
+        noRecibioElEfectivo(com.avoqado.pos.tables.presentation.MESA_CAMBIO_RECHAZADO)
+    }
+
+    @Test fun `si no se puede leer la cola, el efectivo de una cuenta con saldo guardado no se recibe`() = runTest {
+        coEvery { cashDrawerRepository.getOpenSession() } returns sesionLocal("drawer-A", openedAt = 1L)
+        mesaDelServidor(cobroSinRed = true)
+        coEvery { intentDao.sinResolver("venue-1") } throws IllegalStateException("El disco no se puede leer")
+        coEvery { intentDao.findForVenue(any(), any()) } returns null
+        viewModel.processCashPayment(4500); finishCash()
+        noRecibioElEfectivo(com.avoqado.pos.tables.presentation.MESA_COBROS_SIN_LEER)
     }
 
     /** Vecinas: el rechazo de OTRA cuenta no toca ésta, y la que se abrió sin internet recibe su dinero como hoy. */

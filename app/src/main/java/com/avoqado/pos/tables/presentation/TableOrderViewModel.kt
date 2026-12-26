@@ -4144,6 +4144,7 @@ class TableOrderViewModel @Inject constructor(
                 mesa.currentOrder?.id == session.orderId || mesa.openOrders.any { it.id == session.orderId }
             }?.let { mesa -> mesa.openOrders.firstOrNull { it.id == session.orderId }?.let { mesa.soloLaCuenta(it) } ?: mesa }
                 ?.etiqueta ?: session.etiqueta
+            val letrero = etiquetaConTipo(mesaAhora, tipoParaCocina(session, fresca ?: _check.value, frescaHasta)) // el mismo en todas sus hojas
             if (deLaCuentaAlDia.isEmpty() && enCola.isEmpty()) {
                 _isReprinting.value = false
                 when {
@@ -4220,7 +4221,7 @@ class TableOrderViewModel @Inject constructor(
                         if (rondaDelGrupo != null && rondaConfirmada(rondaDelGrupo)) { confirmadasAMedias++; continue }
                         val planes = tanda
                         if (planes.isEmpty()) continue
-                        val tipo = etiquetaConTipo(mesaAhora, tipoParaCocina(session, fresca ?: _check.value, frescaHasta)) + (course?.let { " · $it" } ?: "") + " · REIMPRESIÓN"
+                        val tipo = letrero + (course?.let { " · $it" } ?: "") + " · REIMPRESIÓN"
                         if (rondaDelGrupo == null) {
                             val r = comandaPrinter.printComandas(plans = planes, config = config, orderNumber = session.orderNumber, orderType = tipo)
                             intentadas += r.attempted

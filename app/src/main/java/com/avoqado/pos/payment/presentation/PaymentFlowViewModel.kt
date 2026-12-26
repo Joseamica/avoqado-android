@@ -8216,11 +8216,16 @@ class PaymentFlowViewModel @Inject constructor(
     private suspend fun rechazoConElCobroAbierto(venueId: String, mesa: MesaCapturada?, llave: String): String? {
         val cuenta = mesa?.mesa?.takeIf { !it.isProvisional } ?: return null
         return try {
-            syncOutbox.trabajoSinResolverDeLaOrden(venueId, cuenta.idsDeLaOrden)
-                .takeIf { it.rechazados > 0 && !syncOutbox.tieneElIntento(llave) }
+            if (syncOutbox.tieneElIntento(llave)) return null
+            // Las mismas llaves con que se calculó el saldo: también las cuentas que se juntaron en ésta y aquélla con la que nació.
+            val llaves = cuenta.idsDeLaOrden + tableServiceRepository?.llavesEnLaCola(venueId, cuenta.orderId).orEmpty()
+            syncOutbox.trabajoSinResolverDeLaOrden(venueId, llaves).takeIf { it.rechazados > 0 }
                 ?.let { com.avoqado.pos.tables.presentation.motivoDeRechazo(it.cobroRechazado) }
         } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-        catch (e: Exception) { Log.w("💳", "No se pudo revisar la cola antes del efectivo: ${e.message}"); null }
+        catch (e: Exception) { // sin leerla no se sabe si la cuenta sigue limpia, y su saldo salió de lo guardado
+            Log.w("💳", "No se pudo revisar la cola antes del efectivo: ${e.message}")
+            com.avoqado.pos.tables.presentation.MESA_COBROS_SIN_LEER
+        }
     }
 
     private suspend fun recordCashPaymentForOrder(

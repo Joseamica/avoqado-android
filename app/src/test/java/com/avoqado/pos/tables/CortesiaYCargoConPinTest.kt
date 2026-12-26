@@ -61,6 +61,7 @@ import com.avoqado.pos.tables.presentation.MESA_COBROS_SIN_LEER
 import com.avoqado.pos.tables.presentation.MESA_COBRO_POR_REVISAR
 import com.avoqado.pos.tables.presentation.MESA_COBRO_SIN_SINCRONIZAR
 import com.avoqado.pos.tables.presentation.TableOrderViewModel
+import com.avoqado.pos.tables.presentation.esperarHasta
 import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
 import io.mockk.coEvery
 import io.mockk.every
@@ -828,6 +829,7 @@ class CortesiaYCargoConPinTest {
         for (accion in ConPago.entries) for ((_, caso) in conDinero) conTodo(caso.second) {
             val donde = "$accion, ${caso.first}"
             accion.tocar(vm)
+            esperarHasta(donde) { m.sinPin.isNotEmpty() } // el tipo de pedido se guarda en disco antes de salir
             advanceUntilIdle()
             assertEquals(donde, listOf(accion.sale), m.sinPin)
             assertNull(donde, vm.actionHint.value)
