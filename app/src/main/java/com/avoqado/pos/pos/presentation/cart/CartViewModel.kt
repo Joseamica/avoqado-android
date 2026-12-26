@@ -3420,6 +3420,7 @@ class CartViewModel @Inject constructor(
         // hz:83064746:D6 (Codex r3 #6): y conserva a su vendedor, aunque entretanto haya entrado otra sesión (tu propio PIN).
         val vendedorOriginal = _cartState.value.selectedStaffId
         val nombreDelVendedor = _cartState.value.selectedStaffName
+        val tipoOriginal = _cartState.value.orderType // hz:0dc01bdd:D1: el saldo sigue siendo «Recoger»
         // El recibo retira su copia; una respuesta tardía no puede tocar la venta siguiente.
         val copiaRetirada = carritoGuardadoDelCobro?.let { savedCartsRepository.deleteCart(it) } ?: true
         if (!copiaRetirada) Log.w("🛒", "No se confirmó el retiro de la copia marcada $carritoGuardadoDelCobro")
@@ -3475,7 +3476,7 @@ class CartViewModel @Inject constructor(
                 // un descuento fijo de toda la cuenta se quedaría entero en los renglones que quedan.
                 if (remainingBalanceCents > 0 && _cartState.value.totalCents != remainingBalanceCents) {
                     clearCart()
-                    _cartState.update { it.copy(identidadDeVenta = identidadOriginal, creacionIncierta = creacionOriginal, vinoDeCarritoGuardado = vinoDeGuardado, intentoConTarjeta = conTarjeta, nacioEnEstaCaja = nacioAqui, llaveDeLaMaquina = llaveOriginal, selectedStaffId = vendedorOriginal, selectedStaffName = nombreDelVendedor) }
+                    _cartState.update { it.copy(identidadDeVenta = identidadOriginal, creacionIncierta = creacionOriginal, vinoDeCarritoGuardado = vinoDeGuardado, intentoConTarjeta = conTarjeta, nacioEnEstaCaja = nacioAqui, llaveDeLaMaquina = llaveOriginal, selectedStaffId = vendedorOriginal, selectedStaffName = nombreDelVendedor, orderType = tipoOriginal) }
                     addCustomAmount(name = "Saldo pendiente", amountCents = remainingBalanceCents)
                 }
                 RamaCobro.RENGLONES_PAGADOS
@@ -3483,7 +3484,7 @@ class CartViewModel @Inject constructor(
             remainingBalanceCents > 0 -> {
                 // El cliente sobrevive: `clearCart()` no lo toca, a propósito.
                 clearCart()
-                _cartState.update { it.copy(identidadDeVenta = identidadOriginal, creacionIncierta = creacionOriginal, vinoDeCarritoGuardado = vinoDeGuardado, intentoConTarjeta = conTarjeta, nacioEnEstaCaja = nacioAqui, llaveDeLaMaquina = llaveOriginal, selectedStaffId = vendedorOriginal, selectedStaffName = nombreDelVendedor, restoDeLaDivision = restoDeLaDivision) }
+                _cartState.update { it.copy(identidadDeVenta = identidadOriginal, creacionIncierta = creacionOriginal, vinoDeCarritoGuardado = vinoDeGuardado, intentoConTarjeta = conTarjeta, nacioEnEstaCaja = nacioAqui, llaveDeLaMaquina = llaveOriginal, selectedStaffId = vendedorOriginal, selectedStaffName = nombreDelVendedor, orderType = tipoOriginal, restoDeLaDivision = restoDeLaDivision) }
                 addCustomAmount(name = "Saldo pendiente", amountCents = remainingBalanceCents)
                 RamaCobro.QUEDA_SALDO
             }
@@ -3499,7 +3500,7 @@ class CartViewModel @Inject constructor(
                 // hz:83064746:D5: la venta siguiente es otra también para la tarjeta y la máquina. D6 (Codex r4 #6): y la vende quien
                 // entró, como una venta nueva; el vendedor conservado era de la venta que ya terminó (pagada por producto).
                 val (id, nombre) = vendedorDeLaSesion()
-                _cartState.update { it.copy(identidadDeVenta = UUID.randomUUID().toString(), llaveDeLaMaquina = null, selectedStaffId = id, selectedStaffName = nombre) }
+                _cartState.update { it.copy(identidadDeVenta = UUID.randomUUID().toString(), llaveDeLaMaquina = null, selectedStaffId = id, selectedStaffName = nombre, orderType = "DINE_IN") }
             }
             // 🔴 Arrastrar al cliente a la venta siguiente es PEOR que perderlo:
             // perderlo deja un dato faltante; arrastrarlo atribuye lealtad, CFDI e

@@ -1270,7 +1270,8 @@ class TableServiceRepository @Inject constructor(
         // Sin `version`: ésta no salió de ninguna lectura del SERVIDOR.
         val cheque = com.avoqado.pos.tables.domain.soloEstos(OrderDetail(nueva, orderNumber = folio, status = leida.status,
             paymentStatus = leida.paymentStatus, customerName = leida.customerName.takeIf { sesion.esFicha }, covers = leida.covers ?: origen?.covers,
-            orderType = leida.orderType, discountAmount = leida.discountAmount, discounts = leida.discounts,
+            // hz:0dc01bdd:D1: el SERVIDOR aplica antes el tipo que sigue por subir y la nueva nace con él.
+            orderType = syncOutbox.tipoDeOrdenEnLaCola(venueId, suyas) ?: leida.orderType, discountAmount = leida.discountAmount, discounts = leida.discounts,
             serviceChargeAmount = leida.serviceChargeAmount, serviceCharges = leida.serviceCharges, waiter = leida.waiter,
             promotions = leida.promotions, addedTaxAmount = leida.addedTaxAmount, conAjustes = leida.conAjustes), renglones)
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {

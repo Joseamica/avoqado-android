@@ -990,6 +990,8 @@ class TableOrderViewModel @Inject constructor(
                 if (ack.status == "REJECTED") {
                     soltarDescuentos(setOf(ack.id)) // se puede volver a dar
                     // hz:14c40593:D4: llega sin resultado. Si fue la separación de esta cuenta, lo que se había ido regresa a la vista.
+                    // hz:0dc01bdd:D1: el tipo rechazado deja de valer; queda el que siga por subir o el de la cuenta leída.
+                    if (ack.tipo == "UPDATE_DETAILS") viewModelScope.launch { leerTipoElegido(vId, session, yaLeida = true) }
                     if (ack.tipo == "MERGE_ORDERS" || ack.tipo == "SPLIT_ORDER" && (separados.isNotEmpty() || separadaAqui != null)) loadCheck()
                     else viewModelScope.launch { leerLoQueFrenaSeparar(vId, session) } // lo rechazado ya no se espera para separar
                 }
