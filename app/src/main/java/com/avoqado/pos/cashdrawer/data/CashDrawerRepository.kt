@@ -249,6 +249,9 @@ internal enum class DestinoDeLaOperacion { CONFIRMADA, REINTENTAR, RECHAZADA, YA
 /** La nota de una caja que este aparato ve cerrada pero cuyo cierre firmó OTRO aparato (D9 y [DestinoDeLaOperacion.YA_CERRADA]). */
 internal const val NOTA_CERRADA_EN_OTRO_APARATO = "Cerrada en otro aparato"
 
+/** La nota de una caja abierta sin red que se archiva al pasarse a la que el negocio ya tenía abierta. Sale en el Historial. */
+internal const val NOTA_YA_HABIA_OTRA_CAJA = "El negocio ya tenía otra caja abierta"
+
 /**
  * Una caja que este aparato contó y quiso cerrar, pero que ya había cerrado OTRO aparato (hz:de3ca3e4:D1). Vive en
  * `SecureStorage`, no en Room: el historial reescribe la fila de la caja con el corte del otro aparato. [visto] = el cajero ya
@@ -2189,7 +2192,7 @@ class CashDrawerRepository @Inject constructor(
                             provisional.copy(
                                 status = CashDrawerStatus.CLOSED.name,
                                 closedAt = server.openedAt,
-                                closingNote = "Fusionada con la caja del server ${server.id}",
+                                closingNote = NOTA_YA_HABIA_OTRA_CAJA,
                             ),
                         )
                         Log.d(TAG, "🗄️ Caja ${provisional.id} conservada CERRADA: tiene movimientos anteriores a esta caja")
