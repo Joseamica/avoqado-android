@@ -10,8 +10,8 @@
 - **Caja: el corte de una caja que nunca quedó registrada lo dice (ANDROID y WINDOWS, hz:ae1ef5f1:D7).** Pasa al abrir y cerrar sin internet cuando
   otro aparato ya tenía abierta la caja del negocio. Ya con internet, el corte decía «Sin conexión… se calcula sola» y, tras «Ya lo vi», «Faltante»
   en rojo como si estuviera firmado. Ahora dice que esa caja nunca quedó registrada, que sus ventas en efectivo van a la que ya estaba abierta y que
-  ese corte sólo está en ese aparato; también en el Historial y en el papel. Ya no enseña ventas, efectivo esperado ni diferencia. Con «Dejar
-  fondo» ya no culpa al servidor. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+  ese corte sólo está en ese aparato; también en el Historial y en el papel. Ya no enseña ventas, entradas, retiros,
+  efectivo esperado ni diferencia. Con «Dejar fondo» ya no culpa al servidor. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Tras quitar el candado con el PIN, el teclado responde sin dar un clic (WINDOWS, hz:f240839f:D2).** F3, F12, Tab y lo que se tecleaba no hacían
   nada hasta tocar la caja con el mouse. Ahora se sigue donde estaba, también a media búsqueda. Lo mismo al volver de otro programa con la pantalla
   bloqueada: el PIN ya se teclea sin dar clic. Y si al quitarse el candado la persona ya está en otro

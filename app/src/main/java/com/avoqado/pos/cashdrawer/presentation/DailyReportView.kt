@@ -424,8 +424,9 @@ fun DailyReportView(
                         label = "Monto inicial",
                         value = formatCurrency(session.startingAmountCents),
                     )
-                    // hz:ae1ef5f1:D7: en una caja no registrada, un $0 sería falso: lo anotado con la otra ya abierta se fue con ella.
-                    if (!noRegistrada || payInsCents > 0) {
+                    // hz:ae1ef5f1:D7: lo de una caja no registrada se va a la otra (ventas, entradas, retiros): aquí quedaría en $0, y del
+                    // esperado saldría la diferencia que ya no vale.
+                    if (!noRegistrada) {
                         HorizontalDivider(
                             color = MaterialTheme.colorScheme.outlineVariant,
                             modifier = Modifier.padding(vertical = AvoqadoTheme.spacing.sm),
@@ -435,8 +436,6 @@ fun DailyReportView(
                             value = "+${formatCurrency(payInsCents)}",
                             valueColor = Success,
                         )
-                    }
-                    if (!noRegistrada || payOutsCents > 0) {
                         HorizontalDivider(
                             color = MaterialTheme.colorScheme.outlineVariant,
                             modifier = Modifier.padding(vertical = AvoqadoTheme.spacing.sm),
@@ -446,14 +445,12 @@ fun DailyReportView(
                             value = "-${formatCurrency(payOutsCents)}",
                             valueColor = Error,
                         )
-                    }
-                    if (reembolsosCents > 0) {
-                        ReportRow(
-                            label = "Reembolsos en efectivo",
-                            value = "-" + formatCurrency(reembolsosCents),
-                        )
-                    }
-                    if (!noRegistrada) { // ni sus ventas ni lo esperado: restándolo saldría la diferencia que ya no vale
+                        if (reembolsosCents > 0) {
+                            ReportRow(
+                                label = "Reembolsos en efectivo",
+                                value = "-" + formatCurrency(reembolsosCents),
+                            )
+                        }
                         HorizontalDivider(
                             color = MaterialTheme.colorScheme.outlineVariant,
                             modifier = Modifier.padding(vertical = AvoqadoTheme.spacing.sm),

@@ -970,7 +970,7 @@ internal data class AliasDeCaja(
     /**
      * Codex a-código r2 #2: la gaveta del SERVIDOR a la que éste LIGÓ esta apertura (la de otro aparato). La usan la barrera del
      * cierre, para esperar los cobros de esta caja, y su corte ([CashDrawerRepository.EstadoDelCorte.noRegistrada]): [servidor] sigue
-     * vacío, así que retiros, ingresos y cierres no viajan a esa gaveta.
+     * vacío, así que el cierre no viaja a esa gaveta; los retiros e ingresos hechos con ella ya abierta, sí ([colaTrasAdoptarLaCaja]).
      */
     val ligada: String? = null,
 )

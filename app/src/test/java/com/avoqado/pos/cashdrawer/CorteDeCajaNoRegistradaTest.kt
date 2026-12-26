@@ -161,22 +161,23 @@ class CorteDeCajaNoRegistradaTest {
         Charsets.ISO_8859_1,
     )
 
-    /** Van a la otra caja: aquí decía «No se pudo consultar… aparecerán», luego «No hubo cobros», y del esperado salía la diferencia. */
-    @Test fun `no habla de sus ventas, ni antes ni despues de que se vayan a la otra caja`() {
-        val entrada = eventoLocal("ev-entrada", local, "PAY_IN", 2_000, createdAt = haceMinutos(70))
-        listOf(papel(entrada, eventoLocal("ev-venta", local, "CASH_SALE", 5_000, createdAt = haceMinutos(60))), papel(entrada)).forEach { t ->
-            listOf("RESUMEN DE VENTAS", "DESGLOSE", "consultar", "No hubo cobros", "Ventas en efectivo", "Efectivo esperado").forEach {
-                assertFalse("sigue «$it»: $t", t.contains(it))
-            }
-            assertTrue("la entrada que se quedó aquí se ve", t.contains("Entradas de efectivo"))
-            assertFalse("un $0 sería falso: $t", t.contains("Retiros de efectivo"))
+    /**
+     * Van a la otra caja: aquí decía «No se pudo consultar… aparecerán», luego «No hubo cobros», del esperado salía la diferencia, y la entrada
+     * de $20 acababa en «Entradas de efectivo +$0.00» (medido en la PC).
+     */
+    @Test fun `no habla de sus ventas ni de sus movimientos, ni antes ni despues de que se vayan a la otra caja`() {
+        val suyos = arrayOf(
+            eventoLocal("ev-entrada", local, "PAY_IN", 2_000, createdAt = haceMinutos(70)),
+            eventoLocal("ev-retiro", local, "PAY_OUT", 1_000, createdAt = haceMinutos(65)),
+            eventoLocal("ev-venta", local, "CASH_SALE", 5_000, createdAt = haceMinutos(60)),
+        )
+        listOf(papel(*suyos), papel()).forEach { t ->
+            listOf(
+                "RESUMEN DE VENTAS", "DESGLOSE", "consultar", "No hubo cobros", "Ventas en efectivo", "Efectivo esperado",
+                "Entradas de efectivo", "Retiros de efectivo",
+            ).forEach { assertFalse("sigue «$it»: $t", t.contains(it)) }
+            assertTrue("lo que sí es de esta caja: $t", t.contains("Monto inicial") && t.contains("Conteo real"))
         }
-    }
-
-    /** Medido en la PC: la entrada de $20 se fue a la otra caja y el corte decía «Entradas de efectivo +$0.00». */
-    @Test fun `si sus entradas y retiros se fueron a la otra caja, no dice que hubo cero`() {
-        val t = papel()
-        assertFalse(t, t.contains("Entradas de efectivo") || t.contains("Retiros de efectivo"))
     }
 
     @Test fun `el papel lo dice en renglones de 32, sin hablar de la conexion ni acusar faltante`() {

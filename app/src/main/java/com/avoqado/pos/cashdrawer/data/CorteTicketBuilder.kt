@@ -566,11 +566,12 @@ object CorteTicketBuilder {
             // Redondeo de efectivo: aparte, nunca dentro de las ventas; con el mismo candado del conteo ciego que las ventas.
             if (c.redondeoCents != 0) p.printTwoColumns("Redondeo de efectivo", importeDelRedondeo(c.redondeoCents))
         }
-        // En una caja no registrada, un $0 sería falso: lo anotado con la otra ya abierta se fue con ella.
-        if (!noRegistrada || payIns > 0) p.printTwoColumns("Entradas de efectivo", "+" + money(payIns))
-        if (!noRegistrada || payOuts > 0) p.printTwoColumns("Retiros de efectivo", "-" + money(payOuts))
-        if (reembolsos > 0) {
-            p.printTwoColumns("Reembolsos en efectivo", "-" + money(reembolsos))
+        if (!noRegistrada) { // se van a la otra caja, como sus ventas: aquí quedarían en $0
+            p.printTwoColumns("Entradas de efectivo", "+" + money(payIns))
+            p.printTwoColumns("Retiros de efectivo", "-" + money(payOuts))
+            if (reembolsos > 0) {
+                p.printTwoColumns("Reembolsos en efectivo", "-" + money(reembolsos))
+            }
         }
         p.printDivider()
         p.setBold(true)
