@@ -198,7 +198,7 @@ class ModoLigeroTest {
     /** Capturas del reposo a 1 s, 2 s y 31 s de montado. */
     private fun ComposeUiTest.reposo(state: CustomerDisplayState, modoLigero: Boolean): Triple<IntArray, IntArray, IntArray> {
         mainClock.autoAdvance = false
-        setContent { superficie { CompositionLocalProvider(LocalModoLigero provides modoLigero) { CustomerDisplayScreen(state = state, onRating = {}, onTip = {}) } } }
+        setContent { superficie { CompositionLocalProvider(LocalModoLigero provides modoLigero) { CustomerDisplayScreen(state = state, onTip = {}) } } }
         mainClock.advanceTimeBy(1_000)
         val uno = pixeles()
         mainClock.advanceTimeBy(1_000)

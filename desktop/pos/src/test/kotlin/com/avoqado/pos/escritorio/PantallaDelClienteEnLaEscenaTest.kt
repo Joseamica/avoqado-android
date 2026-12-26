@@ -22,6 +22,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
 import com.avoqado.escritorio.ContextoDeEscritorio
 import com.avoqado.pos.customerdisplay.AppliedDesign
+import com.avoqado.pos.customerdisplay.CalificacionYaPagada
 import com.avoqado.pos.customerdisplay.CustomerContent
 import com.avoqado.pos.customerdisplay.CustomerDisplayScreen
 import com.avoqado.pos.customerdisplay.CustomerDisplayState
@@ -45,6 +46,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.test.fail
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 
 /**
  * La pantalla del cliente dibuja la ficha del negocio (F2, Task 3.1): tema, acento, textos y logo. Sin ficha, lo de hoy.
@@ -62,7 +65,7 @@ class PantallaDelClienteEnLaEscenaTest {
      */
     private fun ComposeUiTest.pantalla(state: CustomerDisplayState) {
         mainClock.autoAdvance = false
-        setContent { superficie { CustomerDisplayScreen(state = state, onRating = {}, onTip = {}) } }
+        setContent { superficie { CustomerDisplayScreen(state = state, onTip = {}) } }
         avanzar()
     }
 
@@ -235,13 +238,16 @@ class PantallaDelClienteEnLaEscenaTest {
     }
 
     @Test fun `sin acento las estrellas y el upsell se ven como hoy`() = runComposeUiTest {
-        val state = conMarca().tactil()
+        val state = conMarca().tactil().apply {
+            calificacion = CalificacionYaPagada(CoroutineScope(Dispatchers.Unconfined)) { _, _ -> 200 to """{"data":{"canSubmit":true}}""" }
+        }
         val tarjeta = UpsellCard(ruleId = "r1", productId = "p1", name = "Galleta", displayPriceCents = 2_500, imageUrl = null,
             headline = null, badge = "-20%")
         pantalla(state)
         fun foto(): List<IntArray> {
-            state.show(CustomerContent.Rating(amountCents = 10_000))
+            state.show(CustomerContent.Done(totalCents = 10_000, receiptUrl = "https://x", ticketPorCalificar = "t1"))
             avanzar()
+            onNodeWithContentDescription("5 estrellas").assertIsDisplayed()
             val estrellas = imagen(onRoot())
             state.show(CustomerContent.Upsell(cards = listOf(tarjeta), cartTotalCents = 10_000, selectedRuleIds = setOf("r1")))
             avanzar()

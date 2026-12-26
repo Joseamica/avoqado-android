@@ -500,7 +500,7 @@ class PaymentFlowViewModel @Inject constructor(
     private var completionConsumed = false
 
     /**
-     * Propina y calificación las captura el CLIENTE en su pantalla: requiere
+     * La propina la captura el CLIENTE en su pantalla: requiere
      * pantalla montada Y que el negocio lo haya activado en Ajustes (tener el
      * hardware no garantiza que el cliente esté enfrente).
      */
@@ -574,7 +574,12 @@ class PaymentFlowViewModel @Inject constructor(
     /** D4 (mesas40): quien tiene la sesión al abrir el cobro — «Atendió» sin mesero ni vendedor elegido. Nunca «Staff». */
     private var nombreDeLaSesionDelCobro: String? = null
     private var selectedMethod: PaymentMethod? = null
-    private var currentRating: Int? = null
+    /**
+     * Las estrellas se piden ya pagado, sobre el ticket ([com.avoqado.pos.customerdisplay.CalificacionYaPagada], founder, 25-dic-2026):
+     * ningún cobro nuevo las lleva. ponytail: `rating` sigue pasando por el motor del cobro, siempre null; las ventas en cola de antes
+     * sí lo traen (`PaymentSyncService`). Quitarlo toca ~40 renglones de dinero sin cambiar nada: que vaya aparte.
+     */
+    private val currentRating: Int? = null
     private var currentTipCents: Int = 0
     /** hz:2ff61ccf:D2: lo que faltaba según la tablet al elegir la propina sin haber leído la cuenta. null = no hay ninguna por guardar. */
     private var faltabaAlElegirSinLeer: Int? = null
@@ -2281,9 +2286,6 @@ class PaymentFlowViewModel @Inject constructor(
         tomarLosToquesDelCliente()
         customerDisplay.show(
             when (st) {
-                is PaymentFlowState.CollectingRating ->
-                    com.avoqado.pos.customerdisplay.CustomerContent.Rating(st.amount, de = this)
-
                 is PaymentFlowState.CollectingTip ->
                     com.avoqado.pos.customerdisplay.CustomerContent.Tip(
                         amountCents = st.amount,
@@ -2328,6 +2330,11 @@ class PaymentFlowViewModel @Inject constructor(
                         offerReceipt = settings.showReceiptScreen,
                         // Redondeo de efectivo: el cliente ve lo cobrado y, en gris, la venta y el redondeo.
                         roundingCents = st.roundingCents,
+                        // Ya pagado (founder, 25-dic-2026). Sin llave (en cola, sin red) no hay ticket que calificar; un pedido de
+                        // plataforma y la cuenta de tarjetas de regalo no preguntan, igual que con la propina.
+                        ticketPorCalificar = st.receiptAccessKey?.takeIf {
+                            it.isNotBlank() && settings.showReviewScreen && !cuentaDeTarjetas.value && origenDelCobro.pideCalificacionYPropina
+                        },
                     )
 
                 // Le toca al cajero: el cliente ve su total, sin nada tocable.
@@ -3135,12 +3142,6 @@ class PaymentFlowViewModel @Inject constructor(
     private var registroEnEstaMesa = false
     private var selloDelRegistro = -1L
     private var recuperarPreparacionDeMesa = false
-    /**
-     * hz:e37ffebf:D4 (founder, 23-dic): en esta entrada a la mesa el cliente todavía no califica. Las estrellas NO se guardan con la mesa,
-     * como la propina: nadie las vería y acabarían en el pago de otra persona. Cada vez que se abre «Pagar» se le piden a quien va a
-     * pagar, tenga o no un abono la cuenta; mientras se cobra en partes sin salir, sólo una vez.
-     */
-    private var faltanLasEstrellas = false
 
     private fun cargarPreparacionDeMesa(apertura: AperturaMixta) {
         val registro = runCatching { secureStorage.leerPreparacionDeMesa(apertura.venueId, apertura.orderId) }
@@ -3607,9 +3608,6 @@ class PaymentFlowViewModel @Inject constructor(
             lecturaMixtaPendiente = null
             detenerPreparacion(rechazado)
             if (releerLaCuenta) releerTrasCambioDeOtraCaja(rechazado, LecturaMixta.RECONEXION)
-            // Ese pago no entró y sus estrellas se fueron con él. Si hay que releer, las pide esa lectura (nunca antes: el saldo es viejo).
-            else if (faltanLasEstrellas && _state.value is PaymentFlowState.SelectingPaymentMethod)
-                enterInitialState(currentBaseAmount())
             return true
         }
         if (id != null && asentarPreparado(intento, cuenta, id)) {
@@ -4033,9 +4031,7 @@ class PaymentFlowViewModel @Inject constructor(
             val base = currentBaseAmount()
             val fasePendiente = faseAlReconectar.takeIf { cuenta.pagadoCents == 0 }
             when {
-                fasePendiente is PaymentFlowState.CollectingRating -> _state.value = fasePendiente.copy(amount = base)
                 fasePendiente is PaymentFlowState.CollectingTip -> _state.value = fasePendiente.copy(amount = base)
-                faltanLasEstrellas -> enterInitialState(base)
                 motivo != LecturaMixta.ENTRADA || apertura.continuacion || cuenta.pagadoCents > 0 ||
                     preparacionDeMesa.value.propinaPendienteCents > 0 || preparacionDeMesa.value.pagos.isNotEmpty() ->
                     _state.value = PaymentFlowState.SelectingPaymentMethod(base + currentTipCents)
@@ -4142,7 +4138,7 @@ class PaymentFlowViewModel @Inject constructor(
             lecturaMixtaPendiente == null && !isProcessingPayment && intentoDeLaMesaEnCaja == null &&
             efectivoEnRevision?.let(::sigueElToqueDeEfectivo) != true
         ) {
-            val fasePendiente = _state.value.takeIf { it is PaymentFlowState.CollectingRating || it is PaymentFlowState.CollectingTip }
+            val fasePendiente = _state.value as? PaymentFlowState.CollectingTip
             pedirLecturaDelPagoMixto(LecturaMixta.RECONEXION, faseAlReconectar = fasePendiente)
         }
         return true
@@ -4677,7 +4673,7 @@ class PaymentFlowViewModel @Inject constructor(
     /**
      * 🔴 Copia de los ajustes del cobro en curso, tomada al arrancarlo (`startPaymentFlow`). El poll, ON_RESUME y la
      * reconexión refrescan los ajustes en segundo plano: leídos vivos, un refresco a media venta cambiaba los pasos
-     * (calificación/propina) o los porcentajes con el cliente ya frente a ellos. Un refresco sólo cuenta para el
+     * o los porcentajes con el cliente ya frente a ellos. Un refresco sólo cuenta para el
      * SIGUIENTE cobro. Es local: sin red funciona igual.
      */
     private var flowSettings: TpvSettings? = null
@@ -4890,9 +4886,7 @@ class PaymentFlowViewModel @Inject constructor(
                     interrumpirRecepcionParcialSinRed()
                 }
                 val fase = _state.value
-                // Codex r1 #3: también mientras el cliente califica (la pantalla de «¿cómo paga?» viene después).
-                val eligiendo = fase is PaymentFlowState.SelectingPaymentMethod || fase is PaymentFlowState.CollectingTip ||
-                    fase is PaymentFlowState.CollectingRating
+                val eligiendo = fase is PaymentFlowState.SelectingPaymentMethod || fase is PaymentFlowState.CollectingTip
                 if (enLinea && (eligiendo || fase is PaymentFlowState.CollectingCashAmount ||
                         fase is PaymentFlowState.SelectingTerminal)
                 ) aplazarCobroHastaLeerLaMesa()
@@ -5449,7 +5443,6 @@ class PaymentFlowViewModel @Inject constructor(
         isProcessingPayment = false
         paymentIdempotencyKey = null
         selectedMethod = null
-        currentRating = null
         currentTipCents = 0
         faltabaAlElegirSinLeer = null
         createdOrderId = null
@@ -5644,8 +5637,6 @@ class PaymentFlowViewModel @Inject constructor(
                 ?.let { guardarPreparacion(it.sinAutorizacion()) }
             recuperarPreparacionDeMesa = preparacionDeMesa.value.intento != null
         }
-        faltanLasEstrellas = aperturaMixta != null && !continuacionDePagoMixto && settings.showReviewScreen &&
-            origenDelCobro.pideCalificacionYPropina
         val aprobadaPendiente = aperturaMixta?.let(::solicitudAprobadaDeLaCuenta)
         val saldoLocal = mesaDelCobro?.takeIf { mesa -> usaPreparacionDeMesa && sinConexionDePagoMixto() &&
             !mesa.isProvisional && mesa.mode == com.avoqado.pos.tables.data.TableSession.Mode.PAYING &&
@@ -5666,8 +5657,8 @@ class PaymentFlowViewModel @Inject constructor(
         }
         // 🔴 D2 (30-nov): un «Cobrar» nuevo repinta la pantalla del cliente aunque el estado no cambie. La X (`alSalirSinCobrar`)
         // deja el estado como estaba y el carrito pinta «Tu compra»; el siguiente cobro por el mismo importe escribía el MISMO
-        // `CollectingRating`, el StateFlow no emitía y el cliente nunca veía las estrellas mientras la caja decía «El cliente está
-        // calificando». El espejo sólo traduce el estado: repetirlo no toca nada más.
+        // `CollectingTip`, el StateFlow no emitía y el cliente nunca veía la propina mientras la caja lo esperaba.
+        // El espejo sólo traduce el estado: repetirlo no toca nada más.
         mirrorToCustomerDisplay(_state.value)
         // Sin apertura es «Consultar» una tarjeta de regalo: la pantalla del cobro no está y el aviso la dejaría sin respuesta.
         reservaDelCobro = cart.reservationId?.takeIf { it.isNotBlank() }
@@ -5716,8 +5707,7 @@ class PaymentFlowViewModel @Inject constructor(
             val personas = cart.personasQueViajan?.let { it to cart.lugaresDeLaCita }
             val (motivo, codigo) = orderRepository.motivoParaNoCobrarLaCita(reserva, personasYLugares = personas) ?: return@launch
             val estado = _state.value
-            val sinElegir = estado is PaymentFlowState.CollectingRating || estado is PaymentFlowState.CollectingTip ||
-                estado is PaymentFlowState.SelectingPaymentMethod
+            val sinElegir = estado is PaymentFlowState.CollectingTip || estado is PaymentFlowState.SelectingPaymentMethod
             if (otraVenta(venta) || !sinElegir || isProcessingPayment) return@launch
             Log.w("💳", "La cita $reserva ya no se cobra: $motivo")
             cerradoPorElTotal = true
@@ -5743,7 +5733,7 @@ class PaymentFlowViewModel @Inject constructor(
         )
     }
 
-    /** Primer paso del cobro según la configuración de la TPV (calificación → propina → método). */
+    /** Primer paso del cobro según la configuración de la TPV (propina → método; las estrellas van ya pagado). */
     /**
      * hz:14c40593:D13: sin red no hay lista de pagos. Si según la tablet falta menos que al elegir la propina de toda la cuenta, se quita y se
      * dice; si no, sigue puesta. Los dos caminos sin red pasan por aquí (auditoría r3).
@@ -5765,12 +5755,10 @@ class PaymentFlowViewModel @Inject constructor(
     /** [amount] va sin propina: si la mesa ya traía una, se suma aquí. */
     private fun enterInitialState(amount: Int) {
         if (cuentaDeTarjetas.value || !origenDelCobro.pideCalificacionYPropina) {
-            // La cuenta de tarjetas de regalo no pide calificación ni propina. Rappi 2b: la propina ya viene en el pedido; pedir otra sumaría una segunda. Directo al método (sólo efectivo).
+            // La cuenta de tarjetas de regalo no pide propina. Rappi 2b: la propina ya viene en el pedido; pedir otra sumaría una segunda. Directo al método (sólo efectivo).
             _state.value = PaymentFlowState.SelectingPaymentMethod(amount + currentTipCents)
-        } else if (settings.showReviewScreen) {
-            _state.value = PaymentFlowState.CollectingRating(amount)
         } else if (settings.showTipScreen && !propinaYaVista()) {
-            _state.value = PaymentFlowState.CollectingTip(amount, null)
+            _state.value = PaymentFlowState.CollectingTip(amount)
         } else {
             _state.value = PaymentFlowState.SelectingPaymentMethod(amount + currentTipCents)
         }
@@ -5877,25 +5865,10 @@ class PaymentFlowViewModel @Inject constructor(
         autoPrintAfterPayment(PaymentMethod.CASH, c.changeDispensedCents)
     }
 
-    fun submitRating(rating: Int?) {
-        // 🔴 Con doble pantalla hay DOS dedos sobre el mismo flujo. Si el
-        // cliente toca su pantalla un instante después de que el cajero avanzó,
-        // esto reescribía el paso ya cerrado. Solo se acepta si seguimos en él.
-        if (_state.value !is PaymentFlowState.CollectingRating || aplazarCobroHastaLeerLaMesa()) return
-        currentRating = rating
-        faltanLasEstrellas = false
-        val amount = currentBaseAmount()
-        if (settings.showTipScreen && origenDelCobro.pideCalificacionYPropina && !propinaYaVista()) {
-            _state.value = PaymentFlowState.CollectingTip(amount, rating)
-        } else {
-            _state.value = PaymentFlowState.SelectingPaymentMethod(amount + currentTipCents)
-        }
-    }
-
     fun abrirPropinaDesdeElCobro() {
         val cuenta = estadoDeLaCuenta.value?.takeIf { it.esRepartible() } ?: return
         if (_state.value !is PaymentFlowState.SelectingPaymentMethod || !puedePrepararOtraParte()) return
-        _state.value = PaymentFlowState.CollectingTip(cuenta.faltaCents, currentRating)
+        _state.value = PaymentFlowState.CollectingTip(cuenta.faltaCents)
     }
 
     fun cerrarPropina() {
@@ -5928,11 +5901,10 @@ class PaymentFlowViewModel @Inject constructor(
     /**
      * hz:a5bfa5e4:D7 + hz:7fab3d27:D1: quien PINTA la pantalla del cliente recibe sus toques ([mirrorToCustomerDisplay]): lo que se ve y
      * lo que responde son siempre del mismo cobro. Antes se tomaban en el init y ganaba el último cobro CREADO: «Regresar saldo»
-     * (`hiltViewModel(key = "regreso-<orden>")`, nace al abrir una cuenta abierta y nunca cobra) se quedaba con la propina y las
-     * estrellas del cliente hasta reiniciar la app. Son los MISMOS métodos del cajero: dos superficies, un camino.
+     * (`hiltViewModel(key = "regreso-<orden>")`, nace al abrir una cuenta abierta y nunca cobra) se quedaba con la propina
+     * del cliente hasta reiniciar la app. Son los MISMOS métodos del cajero: dos superficies, un camino.
      */
     private fun tomarLosToquesDelCliente() {
-        customerDisplay.onRatingPicked = { submitRating(it) }
         // D7 (Codex r4/r5): sólo «Sin propina» o una opción de ESTE cobro. Así una propina nunca se cobra con la base de otra venta.
         customerDisplay.onTipPicked = { cents -> if (cents == 0 || opcionesDePropinaDelCliente().any { it.tipCents == cents }) submitTip(cents) }
         customerDisplay.onWhatsAppSubmit = { sendReceiptWhatsApp(it) }

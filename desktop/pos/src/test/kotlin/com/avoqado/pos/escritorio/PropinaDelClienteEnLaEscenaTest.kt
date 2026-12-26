@@ -54,7 +54,7 @@ class PropinaDelClienteEnLaEscenaTest {
                 selectedTipCents = null,
             ),
         )
-        setContent { MaterialTheme { CustomerDisplayScreen(state = state, onRating = {}, onTip = { entregado = it }) } }
+        setContent { MaterialTheme { CustomerDisplayScreen(state = state, onTip = { entregado = it }) } }
         onNodeWithText("10%").performClick()
         waitForIdle()
         assertEquals(862, entregado) // antes entregaba 1000
@@ -92,7 +92,7 @@ class PropinaDelClienteEnLaEscenaTest {
     @Test fun `con cinco porcentajes las tarjetas del cliente miden lo mismo`() = runDesktopComposeUiTest(1280, 800) {
         val state = CustomerDisplayState()
         state.show(CustomerContent.Tip(total, cinco.map { TipOption(it, tipCentsForPercent(total, it)) }, selectedTipCents = null))
-        setContent { MaterialTheme { CustomerDisplayScreen(state = state, onRating = {}, onTip = {}) } }
+        setContent { MaterialTheme { CustomerDisplayScreen(state = state, onTip = {}) } }
         cincoDelMismoAncho()
     }
 
@@ -121,7 +121,7 @@ class PropinaDelClienteEnLaEscenaTest {
         val state = CustomerDisplayState()
         var entregado: Int? = null
         state.show(CustomerContent.Tip(total, seis.map { TipOption(it, tipCentsForPercent(total, it)) }, selectedTipCents = null))
-        setContent { MaterialTheme { CustomerDisplayScreen(state = state, onRating = {}, onTip = { entregado = it }) } }
+        setContent { MaterialTheme { CustomerDisplayScreen(state = state, onTip = { entregado = it }) } }
 
         seis.forEach { onNodeWithText("$it%").assertIsDisplayed() }
         onNodeWithText("Sin propina").assertIsDisplayed()
@@ -139,7 +139,7 @@ class PropinaDelClienteEnLaEscenaTest {
     @Test fun `tres porcentajes del cliente siguen en una fila de 150 dp`() = runDesktopComposeUiTest(1280, 800) {
         val state = CustomerDisplayState()
         state.show(CustomerContent.Tip(total, listOf(10, 15, 20).map { TipOption(it, tipCentsForPercent(total, it)) }, selectedTipCents = null))
-        setContent { MaterialTheme { CustomerDisplayScreen(state = state, onRating = {}, onTip = {}) } }
+        setContent { MaterialTheme { CustomerDisplayScreen(state = state, onTip = {}) } }
 
         assertEquals(1, listOf(10, 15, 20).map { arriba(it) }.distinct().size)
         listOf(10, 15, 20).forEach { assertEquals(150f, alto(it), 0.5f) }
@@ -204,7 +204,7 @@ class PropinaDelClienteEnLaEscenaTest {
         val state = CustomerDisplayState()
         state.show(CustomerContent.Tip(total, porcentajes.map { TipOption(it, tipCentsForPercent(total, it)) }, selectedTipCents = null))
         var densidad = 0f
-        setContent { densidad = LocalDensity.current.density; MaterialTheme { CustomerDisplayScreen(state = state, onRating = {}, onTip = {}) } }
+        setContent { densidad = LocalDensity.current.density; MaterialTheme { CustomerDisplayScreen(state = state, onTip = {}) } }
 
         val raiz = onRoot().fetchSemanticsNode().boundsInRoot
         assertEquals(1.5f, densidad, 0.001f, "montaje: densidad de la D3")
