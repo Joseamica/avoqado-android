@@ -11,6 +11,8 @@ on:
   push:
     branches: [main]
   pull_request:
+    # CI por grupo (26-dic-2026): lo terminado espera en `siguiente` y se prueba junto, en el PR de su grupo hacia develop.
+    branches-ignore: [siguiente]
   workflow_dispatch:
 
 # Un push encima de otro cancela el anterior: no tiene caso verificar un commit
