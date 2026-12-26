@@ -60,6 +60,7 @@ class CuentaDeTarjetasConPinPantallaTest {
     private val orden = "c323456789012345678901234"
     private val enCurso = Cancelacion(false, "IN_PROGRESS", desde = "2026-12-21T10:00:00.000Z")
     private val pin = MutableStateFlow(true)
+    private val yaCancelada = Cancelacion(false, "ALREADY_CANCELLED", "Esta venta de tarjetas ya se canceló.")
     private var cancelacion = Cancelacion(true)
     private var alLeer: suspend () -> Respuesta<CuentaDeTarjetas>? = { null }
     /** Lo que contesta el SERVIDOR al cancelar o liberar. null = lo de siempre: cancela, y al liberar otra caja ya la había resuelto. */
@@ -68,6 +69,7 @@ class CuentaDeTarjetasConPinPantallaTest {
     private val fechas = mutableListOf<String?>()
     private var actualizadas = 0
     private var puedeReembolsar = false
+    private var porDevolver = 500.0
     private var guardado: PendingRefund? = null
     private var sesion = 1L
     private val cambio = "Esta cancelación cambió mientras la revisabas. Vuelve a abrir la venta para ver su estado."
@@ -89,7 +91,7 @@ class CuentaDeTarjetasConPinPantallaTest {
             coEvery { fetchOrderDetail(any()) } returns OrderDetail(orden, payments = listOf(OrderPaymentInfo("p1", status = "COMPLETED")))
         },
         transacciones = mockk {
-            coEvery { fetchTransactionDetail(any()) } returns Transaction("p1", method = "CASH", remainingRefundable = 500.0)
+            coEvery { fetchTransactionDetail(any()) } answers { Transaction("p1", method = "CASH", remainingRefundable = porDevolver) }
         },
         almacen = mockk(relaxed = true) { every { venueId } returns "v"; every { userId } returns "u"; every { generacion } answers { sesion } },
         roles = mockk<RoleManager>(relaxed = true) {
@@ -246,7 +248,20 @@ class CuentaDeTarjetasConPinPantallaTest {
         cancelaYNoSeAbreElReembolso { Respuesta.Rechazo(FalloDeTarjeta(500, null, null, null, null)) }
 
     @Test fun `puede reembolsar y otra caja ya devolvió - la hoja de reembolso no se abre`() =
-        cancelaYNoSeAbreElReembolso { cancelacion = Cancelacion(false, "ALREADY_CANCELLED", "Esta venta de tarjetas ya se canceló."); null }
+        cancelaYNoSeAbreElReembolso { cancelacion = yaCancelada; porDevolver = 0.0; null }
+
+    /** hz:801a9cf9:D2: pagada en dos cobros, tras devolver el primero la venta ya está cancelada y falta el otro. */
+    @Test fun `ya cancelada y con un cobro sin devolver - lo dice y lo ofrece, sin «Liberar»`() {
+        puedeReembolsar = true
+        cancelacion = yaCancelada
+        pintar()
+        rule.onNode(hasText("Esta venta de tarjetas ya se canceló.")).assertExists()
+        rule.onNode(hasText("Todavía falta reembolsar esto:")).assertExists()
+        rule.onNode(hasText("Reembolsar completo", substring = true)).assertIsEnabled().performClick()
+        hojaDeReembolso().assertExists()
+        enPantalla(LIBERAR).assertDoesNotExist()
+        enPantalla(CANCELAR_VENTA).assertDoesNotExist()
+    }
 
     @Test fun `puede reembolsar y se cancela con la ventana abierta - la hoja de reembolso se abre sola`() {
         puedeReembolsar = true

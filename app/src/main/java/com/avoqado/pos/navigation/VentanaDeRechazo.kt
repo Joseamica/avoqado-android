@@ -1,13 +1,8 @@
 package com.avoqado.pos.navigation
 
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import com.avoqado.pos.core.data.network.AvisoDeRechazo
 import com.avoqado.pos.core.data.network.ErrorNotifier
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.PrimaryButton
@@ -21,21 +16,15 @@ import com.avoqado.pos.designsystem.components.PrimaryButton
  */
 @Composable
 fun VentanaDeRechazo(errorNotifier: ErrorNotifier, sesion: Long, tapada: Boolean) {
-    val recibido by errorNotifier.forbiddenError.collectAsState()
-    var aviso by remember { mutableStateOf<AvisoDeRechazo?>(null) }
-    LaunchedEffect(recibido) {
-        recibido?.let {
-            aviso = it
-            errorNotifier.clear()
-        }
-    }
+    // Se borra al cerrarlo, no al pintarlo: con una copia aquí, girar la tableta lo perdía (hz:801a9cf9:D2, Codex r14).
+    val aviso by errorNotifier.forbiddenError.collectAsState()
     // Con la caja tapada el aviso espera a que se destape (bloqueo de pantalla, hz:5e806e4b).
     aviso?.takeIf { !tapada && (it.sesion == null || it.sesion == sesion) }?.let {
         AvoqadoDialog(
             title = it.titulo,
             description = it.mensaje,
-            onDismiss = { aviso = null },
-            actionButton = { PrimaryButton(text = "Entendido", onClick = { aviso = null }) },
+            onDismiss = { errorNotifier.clear(it) },
+            actionButton = { PrimaryButton(text = "Entendido", onClick = { errorNotifier.clear(it) }) },
             content = {},
         )
     }

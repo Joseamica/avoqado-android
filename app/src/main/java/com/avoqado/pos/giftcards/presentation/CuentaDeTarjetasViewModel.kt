@@ -149,14 +149,16 @@ class CuentaDeTarjetasViewModel @Inject constructor(
                 if (r.valor.orderId != c.orden) { valor.value=null;avisoValor.value=TextosDeTarjetas.CUENTA_NO_ENCONTRADA;return }
                 valor.value=r.valor
                 avisoValor.value=r.valor.cancel.message
-                if (muestraLiberar && guardado == null) prepararDevoluciones(c)
+                // Con el PRIMER reembolso el SERVIDOR ya la da por cancelada: si se pagó en dos cobros, falta el otro (hz:801a9cf9:D2).
+                val cancelada=ofrece && r.valor.cancel.reason == "ALREADY_CANCELLED"
+                if ((muestraLiberar || cancelada) && guardado == null) prepararDevoluciones(c,cancelada)
             }
             // Sin aviso, la pantalla no enseña «Volver a consultar la cuenta».
             else -> avisoValor.value=(r as? Respuesta.Rechazo)?.fallo?.message?.ifBlank { null } ?: "No se pudo consultar la cuenta. Reintenta."
         }
     }
-    private suspend fun prepararDevoluciones(c: Contexto) {
-        avisoValor.value=TextosDeTarjetas.DEVUELVE_COMPLETO
+    private suspend fun prepararDevoluciones(c: Contexto, cancelada: Boolean) {
+        if (!cancelada) avisoValor.value=TextosDeTarjetas.DEVUELVE_COMPLETO
         if (!enLinea()) return
         // D22: `fetchOrderDetail` lanza si no se pudo saber; aquí sigue contando como no tener los cobros.
         val detalle=try { ordenes.fetchOrderDetail(c.orden) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
@@ -171,7 +173,9 @@ class CuentaDeTarjetasViewModel @Inject constructor(
             if (tx == null || tx.id != pago.id) { avisoValor.value="No se pudieron consultar todos los cobros. Reintenta antes de reembolsar.";return }
             if (tx.remainingRefundable.aCentavos() > 0) completos.add(tx)
         }
-        if (vigente(c)) pagos.value=completos
+        if (!vigente(c)) return
+        pagos.value=completos
+        if (cancelada && completos.isNotEmpty()) avisoValor.value=TextosDeTarjetas.FALTA_DEVOLVER
     }
     fun abrirDialogo(liberar: Boolean = false) {
         val desde=valor.value?.cancel?.desde

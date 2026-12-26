@@ -67,6 +67,9 @@ class CuentaDeTarjetasViewModelTest {
     private val vm = CuentaDeTarjetasViewModel(repo,orders,txs,storage,roles,red,reembolsos,mockk(relaxed=true),
         mockk<TpvSettingsRepository> { every { managerPinOverrideEnabled } returns pinPrendido },guardados,gerente)
     private var cancellation = Cancelacion(true)
+    private val cancelada = Cancelacion(false,"ALREADY_CANCELLED","Esta venta de tarjetas ya se canceló.")
+    /** Con la venta ya cancelada, los cobros que todavía no se devuelven: ninguno si otra caja terminó. */
+    private var faltan = emptySet<String>()
     /** Permisos 4e-3: en curso, el SERVIDOR siempre dice desde cuándo; «Liberar» sin esa fecha no se ofrece. */
     private val enCurso = Cancelacion(false,"IN_PROGRESS",desde="2026-12-21T10:00:00.000Z")
     private var cuantos = 2
@@ -88,7 +91,9 @@ class CuentaDeTarjetasViewModelTest {
         coEvery { repo.cancelarVenta(any(),any(),any(),any(),any()) } coAnswers { envios += Envio(arg(2),arg(3),arg(4));alCancelar() }
         coEvery { repo.liberarCancelacion(any(),any(),any(),any(),any(),any()) } coAnswers { envios += Envio(arg(2),arg(4),arg(5),arg(3));alLiberar() }
         coEvery { orders.fetchOrderDetail(any()) } answers { OrderDetail(firstArg(),payments=listOf(OrderPaymentInfo("p1",status="COMPLETED"),OrderPaymentInfo("p2",status="PENDING"),OrderPaymentInfo("p3",status="COMPLETED"))) }
-        coEvery { txs.fetchTransactionDetail(any()) } answers { Transaction(firstArg(),method="CASH",remainingRefundable=500.01) }
+        coEvery { txs.fetchTransactionDetail(any()) } answers {
+            Transaction(firstArg(),method="CASH",remainingRefundable=if (cancellation.reason == "ALREADY_CANCELLED" && firstArg<String>() !in faltan) 0.0 else 500.01)
+        }
     }
     @After fun close() { vm.cerrar();vm.viewModelScope.cancel();ReembolsoEnPantalla.estado.value=null }
 
@@ -243,6 +248,18 @@ class CuentaDeTarjetasViewModelTest {
         cancellation=enCurso;vm.abrir(order).join()
         assertEquals(listOf("p1","p3"),vm.pagosPorDevolver.value.map{it.id});assertEquals(TextosDeTarjetas.DEVUELVE_COMPLETO,vm.aviso.value)
         coVerify(exactly=0){repo.cancelarVenta(any(),any(),any())}
+    }
+    /** hz:801a9cf9:D2: con el PRIMER reembolso el SERVIDOR ya la da por cancelada. El otro cobro dejaba de ofrecerse y nadie decía que faltaba. */
+    @Test fun `pagada en dos cobros - ya cancelada, sigue ofreciendo el que falta, y sin nada que falte sólo dice que se canceló`() = runBlocking {
+        fun ofrecidos()=vm.pagosPorDevolver.value.map{it.id}
+        cancellation=enCurso;vm.abrir(order).join();assertEquals(listOf("p1","p3"),ofrecidos())
+        cancellation=cancelada;faltan=setOf("p3");vm.refrescar().join()
+        assertEquals(listOf("p3"),ofrecidos());assertEquals(TextosDeTarjetas.FALTA_DEVOLVER,vm.aviso.value)
+        assertFalse("ya no hay cancelación que liberar",vm.muestraLiberar);assertFalse(vm.muestraCancelar)
+        guardado=PendingRefund(venue,"p3","{}","llave-3",importeCents=50001,orderId=order);vm.refrescar().join()
+        assertTrue("con ése sin confirmar no se ofrece otra vez",ofrecidos().isEmpty())
+        guardado=null;faltan=emptySet();vm.refrescar().join()
+        assertTrue(ofrecidos().isEmpty());assertEquals(cancelada.message,vm.aviso.value)
     }
     @Test fun sinPermisoDeLeerNoConsultaCuentaNiPermiteDinero() = runBlocking {
         every { roles.canReadGiftCards } returns false;vm.abrir(order).join()
@@ -553,7 +570,7 @@ class CuentaDeTarjetasViewModelTest {
         alCancelar={cancellation=Cancelacion(false,"ALREADY_CANCELLED","Esta venta de tarjetas ya se canceló.");Respuesta.Ok(listOf("tarjeta"))}
         tocar(liberar=false)
         assertTrue(vm.ventanaTerminada);assertEquals("Esta venta de tarjetas ya se canceló.",vm.aviso.value)
-        assertTrue(porDevolver().isEmpty());coVerify(exactly=0){orders.fetchOrderDetail(any())}
+        assertTrue(porDevolver().isEmpty())
         assertFalse(vm.muestraCancelar);assertFalse(vm.muestraLiberar)
     }
 

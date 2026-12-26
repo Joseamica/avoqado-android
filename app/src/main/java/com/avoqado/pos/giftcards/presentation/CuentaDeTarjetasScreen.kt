@@ -85,7 +85,7 @@ internal fun GestionDeCuentaDeTarjetas(orderId: String, onActualizada: () -> Uni
         if (viewModel.muestraCancelar) TextButton(enabled=!ocupado && conectado && servidor,onClick={
             viewModel.abrirDialogo();dialogo=false;comprobado=false
         }) { Text(TextosDeTarjetas.CANCELAR_VENTA) }
-        if (viewModel.muestraLiberar) {
+        if (viewModel.muestraLiberar || pagos.isNotEmpty()) {
             pagos.forEach { pago ->
                 TextButton(enabled=!ocupado && conectado && servidor && viewModel.roles.canIssueRefund,onClick={
                     if (vigente()) devolucion=pago
@@ -93,7 +93,7 @@ internal fun GestionDeCuentaDeTarjetas(orderId: String, onActualizada: () -> Uni
             }
             if (!viewModel.roles.canIssueRefund) Text("No tienes permiso para reembolsar. Pídeselo a tu gerente.")
             // Permisos 4e-3 (hz:1c2e2347:D7): sin su fecha (la relectura falló) no se sabe cuál se liberaría: antes se consulta.
-            TextButton(enabled=!ocupado && conectado && servidor && cuenta?.cancel?.desde != null && sinConfirmar == null,onClick={
+            if (viewModel.muestraLiberar) TextButton(enabled=!ocupado && conectado && servidor && cuenta?.cancel?.desde != null && sinConfirmar == null,onClick={
                 viewModel.abrirDialogo(liberar=true);dialogo=true;comprobado=false
             }) { Text(TextosDeTarjetas.LIBERAR) }
         }

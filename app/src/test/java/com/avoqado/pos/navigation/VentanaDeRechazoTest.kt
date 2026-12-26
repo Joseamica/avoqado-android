@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.avoqado.pos.core.data.network.ErrorNotifier
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -26,8 +27,9 @@ class VentanaDeRechazoTest {
     private val avisos = ErrorNotifier()
     private var sesion by mutableLongStateOf(1)
     private var hayPantalla by mutableStateOf(true)
+    private var tapada by mutableStateOf(false)
 
-    private fun abrir() = rule.setContent { AvoqadoTheme { if (hayPantalla) VentanaDeRechazo(avisos, sesion, tapada = false) } }
+    private fun abrir() = rule.setContent { AvoqadoTheme { if (hayPantalla) VentanaDeRechazo(avisos, sesion, tapada) } }
     private fun leido() = rule.onNodeWithText("Pídeselo al gerente.")
 
     @Test fun `el que llegó sin pantalla lo lee quien sigue, y no quien entró después`() {
@@ -58,5 +60,33 @@ class VentanaDeRechazoTest {
         avisos.notify("Pídeselo al gerente.")
         rule.waitForIdle()
         leido().assertIsDisplayed()
+    }
+
+    /** Codex r14: se borraba al pintarlo. Girar la tableta, o destaparla ya girada, dejaba a la cajera sin saber por qué no se hizo. */
+    @Test fun `girar la tableta no lo pierde, tampoco con la caja tapada, y sólo se va al cerrarlo`() {
+        abrir()
+        for (conLaCajaTapada in listOf(false, true)) {
+            tapada = conLaCajaTapada
+            avisos.notify("Pídeselo al gerente.", sesion = 1)
+            rule.waitForIdle()
+            if (tapada) leido().assertDoesNotExist() else leido().assertIsDisplayed()
+            hayPantalla = false; rule.waitForIdle()
+            hayPantalla = true; rule.waitForIdle()
+            tapada = false; rule.waitForIdle()
+            leido().assertIsDisplayed()
+            rule.onNodeWithText("Entendido").performClick()
+            leido().assertDoesNotExist()
+            hayPantalla = false; rule.waitForIdle()
+            hayPantalla = true; rule.waitForIdle()
+            leido().assertDoesNotExist()
+        }
+    }
+
+    @Test fun `cerrar uno no borra el que llegó mientras se leía`() {
+        avisos.notify("Pídeselo al gerente.", sesion = 1)
+        val leyendo = avisos.forbiddenError.value
+        avisos.notify("Otro.", sesion = 1)
+        avisos.clear(leyendo)
+        assertEquals("Otro.", avisos.forbiddenError.value?.mensaje)
     }
 }

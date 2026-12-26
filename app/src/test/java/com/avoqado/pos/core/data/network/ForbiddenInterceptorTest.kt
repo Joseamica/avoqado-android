@@ -518,7 +518,9 @@ class ForbiddenInterceptorTest {
             val pedido = Request.Builder().url(server.url("/refund")).tag(SelloDePeticion::class.java, SelloDePeticion(7)).build()
             assertEquals("el «no» llega tal cual a quien lo pidió", 403, cliente.newCall(pedido).execute().use { it.code })
             assertEquals("vueltas $vueltas", vueltas, server.requestCount - antes)
-            assertEquals("vueltas $vueltas, sigue $sigue", 7L.takeIf { sigue }, errorNotifier.forbiddenError.value?.sesion)
+            val aviso = errorNotifier.forbiddenError.value
+            assertEquals("vueltas $vueltas: sólo a quien sigue", sigue, aviso != null)
+            assertEquals("vueltas $vueltas: y con su dueño", 7L.takeIf { sigue }, aviso?.sesion)
             errorNotifier.clear()
         }
     }

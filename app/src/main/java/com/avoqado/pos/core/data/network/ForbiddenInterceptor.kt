@@ -59,8 +59,9 @@ class ErrorNotifier @Inject constructor() {
             "Esta sucursal tiene las ventas apagadas: aquí no se vende. Si aquí sí se debe vender, pídele al dueño que lo revise en el panel."
     }
 
-    fun clear() {
-        _forbiddenError.value = null
+    /** Sólo borra [leido]: si mientras se leía llegó otro, ése se queda. */
+    fun clear(leido: AvisoDeRechazo? = _forbiddenError.value) {
+        _forbiddenError.compareAndSet(leido, null)
     }
 }
 
