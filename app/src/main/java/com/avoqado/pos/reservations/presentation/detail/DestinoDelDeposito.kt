@@ -26,6 +26,7 @@ import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.pos.presentation.checkout.montoDelAnticipo
+import com.avoqado.pos.pos.presentation.checkout.palabraDelAnticipo
 import com.avoqado.pos.reservations.data.ReservationRepository
 import com.avoqado.pos.reservations.data.model.DecisionDelDeposito
 import com.avoqado.pos.reservations.data.model.Reservation
@@ -39,8 +40,7 @@ enum class DestinoDelDeposito { REFUND, KEEP, SETTLED }
 /** Las que esta caja conoce: una nueva del SERVIDOR se ignora. */
 internal fun List<String>.destinos(): List<DestinoDelDeposito> = DestinoDelDeposito.entries.filter { it.name in this }
 
-/** hz:0e9fdf20:D4: lo que pidió el personal es un «anticipo»; lo que se paga al reservar en línea, un «depósito». */
-internal val Reservation.palabra: String get() = if (depositRequestedAt != null) "anticipo" else "depósito"
+internal val Reservation.palabra: String get() = palabraDelAnticipo(pagadoAlReservar = depositRequestedAt == null)
 internal val Reservation.palabraConMayuscula: String get() = palabra.replaceFirstChar(Char::uppercase)
 
 /** Lo que ya pagó, según quien pregunta; null si no se puede leer. */
