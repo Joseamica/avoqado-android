@@ -1,6 +1,7 @@
 package com.avoqado.pos.reservations.presentation.create
 
 import androidx.compose.foundation.clickable
+import com.avoqado.pos.bloqueo.PantallaDelPos
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import androidx.compose.foundation.layout.Arrangement
@@ -34,6 +35,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -109,12 +111,11 @@ fun CreateReservationScreen(
         // Failure branch was silently dropped: the button just re-enabled
         // and nothing happened (fields ARE preserved in the VM's draft).
         result?.onFailure { error ->
-            if (isEditing && error is com.avoqado.pos.reservations.data.ReservationRepository.UnknownOutcomeException) {
-                onClose() // la ficha, que está debajo, dice que no se sabe y enseña cómo está
-            } else if (error is com.avoqado.pos.reservations.data.ReservationRepository.AvisoNeutro) {
+            if (error is com.avoqado.pos.reservations.data.ReservationRepository.AvisoNeutro) {
                 val titulo = when {
                     error is com.avoqado.pos.reservations.data.ReservationRepository.LlaveYaUsadaException -> "Revisa la agenda"
                     error !is com.avoqado.pos.reservations.data.ReservationRepository.UnknownOutcomeException -> "Sin conexión"
+                    isEditing -> "No sabemos si se guardó"
                     else -> NO_SABEMOS_SI_SE_CREO
                 }
                 aviso = titulo to error.message.orEmpty()
@@ -144,6 +145,11 @@ fun CreateReservationScreen(
     // D6 · Codex A3 #6: mientras dice «Guardando…» no se cierra (cerrarlo y volver a capturar es otra llave: otra cita). El
     // envío tiene su tope, así que la espera es corta.
     androidx.activity.compose.BackHandler(enabled = isSubmitting) {}
+    // Tampoco con la barra de abajo: tocar «Calendario» quitaba el formulario y no se sabía cómo terminó.
+    DisposableEffect(isSubmitting) {
+        PantallaDelPos.guardandoAlta.value = isSubmitting
+        onDispose { PantallaDelPos.guardandoAlta.value = false }
+    }
 
     Scaffold(
         contentWindowInsets = WindowInsets(0),
@@ -261,14 +267,19 @@ fun CreateReservationScreen(
     }
 
     // D6 · B (Codex A2 #5): cerrar el aviso deja el formulario con todo lo escrito. Un segundo «Crear» del mismo formulario lleva
-    // la misma llave: el SERVIDOR no hace otro folio.
+    // la misma llave: el SERVIDOR no hace otro folio. Al editar sin respuesta se cierra también el formulario: la ficha, que está
+    // debajo, se vuelve a leer y enseña cómo quedó.
     aviso?.let { (titulo, texto) ->
+        val entendido = {
+            aviso = null
+            if (isEditing && result?.exceptionOrNull() is com.avoqado.pos.reservations.data.ReservationRepository.UnknownOutcomeException) onClose()
+        }
         AvoqadoDialog(
             title = titulo,
             description = texto,
-            onDismiss = { aviso = null },
+            onDismiss = entendido,
             actionButton = {
-                PrimaryButton(text = "Entendido", onClick = { aviso = null })
+                PrimaryButton(text = "Entendido", onClick = entendido)
             },
             content = {},
         )

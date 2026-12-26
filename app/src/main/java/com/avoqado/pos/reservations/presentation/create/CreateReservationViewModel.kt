@@ -545,6 +545,9 @@ class CreateReservationViewModel @Inject constructor(
 
     fun submit(allowOverCapacity: Boolean = false, allowDuplicate: Boolean = false) {
         if (_isSubmitting.value || !_editLoaded.value) return
+        // Al editar, tras una respuesta perdida este formulario ya no manda nada: se cierra al leer el aviso, como «Cancelar» y
+        // «Reagendar», y la ficha enseña cómo quedó. Aquí no se adivina.
+        if (_isEditing.value && _result.value?.exceptionOrNull() is ReservationRepository.UnknownOutcomeException) return
         _overCapacityConfirmation.value = null
         _citaDuplicada.value = null
         // 🔴 Cada intento arranca LIMPIO. El gate del final (que protege el
@@ -620,15 +623,7 @@ class CreateReservationViewModel @Inject constructor(
             if (_isEditing.value && r.exceptionOrNull() is ReservationRepository.LlaveYaUsadaException) {
                 savedStateHandle.remove<String>(LLAVE_DEL_FORMULARIO)
             }
-            val duda = r.exceptionOrNull() as? ReservationRepository.UnknownOutcomeException
-            if (duda != null && _isEditing.value) {
-                // Sin respuesta, como «Cancelar» y «Reagendar»: el formulario se cierra (sigue en «Guardando…», ya no manda nada) y la ficha
-                // dice que no se sabe y enseña cómo está. Aquí no se adivina qué quedó.
-                repository.dejarAviso(editingId!!, ReservationRepository.Aviso(duda.message.orEmpty(), sinRed = true, duda.current))
-                _result.value = Result.failure(duda)
-                return@launch
-            }
-            if (duda != null) _altaEnDuda.value = true
+            if (!_isEditing.value && r.exceptionOrNull() is ReservationRepository.UnknownOutcomeException) _altaEnDuda.value = true
             if (r.isFailure) preguntarMesas() // si la rechazó porque la acaban de apartar, que ya salga «Ocupada»
             val apiError = r.exceptionOrNull() as? ReservationApiException
             if (apiError?.code == "OVER_CAPACITY_CONFIRMATION_REQUIRED") {

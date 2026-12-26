@@ -19,7 +19,6 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
-import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -291,21 +290,19 @@ class CreateReservationViewModelTest {
     }
 
     @Test
-    fun `sin respuesta al editar, el formulario ya no manda nada y la ficha dice que no se sabe y como esta`() = runTest(dispatcher) {
-        val yaLlego = reservaParaEditar.copy(internalNotes = "Cumpleaños", status = com.avoqado.pos.reservations.data.model.ReservationStatus.CHECKED_IN)
-        for (releida in listOf(yaLlego, null)) {
-            val repo = repoConMesas { Result.success(emptySet()) }
-            val sinSaber = ReservationRepository.UnknownOutcomeException(ReservationRepository.SIN_SABER_SI_SE_GUARDO, releida)
-            coEvery { repo.fetchOne("r1") } returns Result.success(reservaParaEditar)
-            coEvery { repo.updateReservation(any(), any(), any()) } returns Result.failure(sinSaber)
-            val vm = vmDelGiro("RESTAURANT", repo, estado = mapOf("editingId" to "r1"))
-            vm.update { it.copy(internalNotes = "Cumpleaños") }
-            repeat(2) { vm.submit(); advanceUntilIdle() }
-
-            coVerify(exactly = 1) { repo.updateReservation(any(), any(), any()) }
-            verify(exactly = 1) { repo.dejarAviso("r1", ReservationRepository.Aviso(ReservationRepository.SIN_SABER_SI_SE_GUARDO, sinRed = true, releida)) }
-            assertEquals("la pantalla se cierra con este resultado", sinSaber, vm.result.value?.exceptionOrNull())
+    fun `sin respuesta al editar lo dice, y ese formulario ya no manda nada más`() = runTest(dispatcher) {
+        val repo = repoConMesas { Result.success(emptySet()) }
+        val sinSaber = ReservationRepository.UnknownOutcomeException(ReservationRepository.SIN_SABER_SI_SE_GUARDO)
+        coEvery { repo.fetchOne("r1") } returns Result.success(reservaParaEditar)
+        coEvery { repo.updateReservation(any(), any(), any()) } returns Result.failure(sinSaber)
+        val vm = vmDelGiro("RESTAURANT", repo, estado = mapOf("editingId" to "r1"))
+        repeat(2) {
+            vm.update { it.copy(internalNotes = "Cumpleaños $it") }
+            vm.submit(); advanceUntilIdle()
         }
+        coVerify(exactly = 1) { repo.updateReservation(any(), any(), any()) }
+        assertEquals(sinSaber, vm.result.value?.exceptionOrNull())
+        assertEquals("la equis y Atrás sirven", false, vm.isSubmitting.value)
     }
 
     // MARK: - hz:fa9494ad:D9 · «Puede que esta cita ya exista»
