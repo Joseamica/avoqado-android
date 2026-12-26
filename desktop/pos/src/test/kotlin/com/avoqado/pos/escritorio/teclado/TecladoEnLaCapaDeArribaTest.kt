@@ -44,12 +44,14 @@ import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import com.avoqado.escritorio.ConfiguracionDeAndroid
 import com.avoqado.escritorio.Escritorio
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.designsystem.components.AtajoDeTeclado
 import com.avoqado.pos.designsystem.components.AtajosDeTeclado
 import com.avoqado.pos.designsystem.components.LocalEsEscritorio
 import com.avoqado.pos.designsystem.components.MovimientoConTab
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.escritorio.BancoDeEscritorio
 import com.avoqado.pos.escritorio.RaizDeEscritorio
+import com.avoqado.pos.loyalty.data.CotizacionDelCombo
 import com.avoqado.pos.onlineorders.presentation.CobroDePedido
 import com.avoqado.pos.onlineorders.presentation.OnlineOrdersScreen
 import com.avoqado.pos.onlineorders.presentation.OnlineOrdersViewModel
@@ -60,7 +62,10 @@ import com.avoqado.pos.pos.data.model.ModifierGroupData
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.ProductModifierGroupEntry
 import com.avoqado.pos.pos.data.model.UpsellCard
+import com.avoqado.pos.pos.presentation.cart.AccionesDelCombo
 import com.avoqado.pos.pos.presentation.cart.CartViewModel
+import com.avoqado.pos.pos.presentation.cart.ConfirmacionSinPartes
+import com.avoqado.pos.pos.presentation.cart.PremioDeCartillaRow
 import com.avoqado.pos.pos.presentation.checkout.CheckoutScreen
 import com.avoqado.pos.pos.presentation.upsell.UpsellContext
 import com.avoqado.pos.pos.presentation.upsell.UpsellViewModel
@@ -426,5 +431,30 @@ class TecladoEnLaCapaDeArribaTest {
         clic("Cobrar")
         assertEquals(1, nodos(cobro).size)
         nada("cobro")
+    }
+
+    /** Esta pregunta vive dentro del carrito: F3 cerraba el carrito y se la llevaba (auditoría r1 #2). */
+    @Test fun `con la pregunta de usar el premio sin una parte, F3 no llega a la venta`() = runDesktopComposeUiTest(500, 800) {
+        var llego = 0
+        val sinLimonada = ConfirmacionSinPartes(CotizacionDelCombo(huella = "h", venta = "v", rewardId = "r", generacion = 1),
+            pregunta = "¿El cliente quiere usar su premio sin Limonada?", detalle = "Se regala Gel y el premio se gasta.", boton = "Usar sin Limonada")
+        setContent {
+            CompositionLocalProvider(LocalEsEscritorio provides true) {
+                AvoqadoTheme(darkTheme = false) {
+                    AtajoDeTeclado(Key.F3) { llego++ }
+                    PremioDeCartillaRow(etiqueta = "Premio", monto = "", onQuitar = null, faltante = "Falta Limonada",
+                        acciones = AccionesDelCombo(emptyList(), {}, prepararUsarSin = { sinLimonada }, usarSin = {}), usarSinEtiqueta = sinLimonada.boton)
+                }
+            }
+        }
+        f3()
+        assertEquals(1, llego)
+        clic(sinLimonada.boton)
+        assertEquals(1, nodos(hasText(sinLimonada.pregunta)).size)
+        f3()
+        assertEquals(1, llego, "F3 llegó a la venta con la pregunta abierta")
+        clic("Cancelar")
+        f3()
+        assertEquals(2, llego, "cerrada la pregunta, F3 vuelve a servir")
     }
 }

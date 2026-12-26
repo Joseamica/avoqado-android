@@ -1190,7 +1190,7 @@ private fun FranjaDeAnticipos(avisos: @Composable () -> Unit) {
 
 /** El premio de cartilla aplicado: misma forma que [DiscountItemRow], con X para quitarlo. */
 @Composable
-private fun PremioDeCartillaRow(
+internal fun PremioDeCartillaRow(
     etiqueta: String,
     monto: String,
     onQuitar: (() -> Unit)?,
@@ -1207,6 +1207,7 @@ private fun PremioDeCartillaRow(
 ) {
     var confirmacion by remember { mutableStateOf<ConfirmacionSinPartes?>(null) }
     confirmacion?.let { c ->
+        BarreraDeAtajos()   // pregunta abierta: F3 cerraba el carrito y se la llevaba (hz:f240839f:D8)
         AvoqadoAlertDialog(
             onDismissRequest = { confirmacion = null },
             title = { Text(c.pregunta) },
