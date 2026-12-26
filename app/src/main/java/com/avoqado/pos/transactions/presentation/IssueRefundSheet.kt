@@ -112,7 +112,7 @@ import com.avoqado.pos.transactions.data.model.tipRefundCentsPorArticulos
 import com.avoqado.pos.transactions.data.model.topeReembolsable
 import com.avoqado.pos.transactions.data.model.Transaction
 import com.avoqado.pos.transactions.data.model.TransactionItem
-import com.avoqado.pos.transactions.data.DesenlaceDeSaldo
+import com.avoqado.pos.transactions.data.DesenlaceDeReembolso
 import com.avoqado.pos.transactions.data.model.DEVOLVER_CON_SALDO
 import com.avoqado.pos.transactions.data.model.PedidoDeReparto
 import com.avoqado.pos.transactions.data.model.RefundPreviewPart
@@ -209,10 +209,10 @@ fun IssueRefundSheet(
     releerVenta: () -> Unit = {},
     soloCompleto: Boolean = false,
     /**
-     * El envío a saldo a favor lo lleva quien abre la hoja (el detalle, `TransactionsViewModel.enviarReembolsoASaldo`) en un ámbito que
+     * El envío a saldo a favor lo lleva quien abre la hoja (el detalle, `TransactionsViewModel.enviarReembolso`) en un ámbito que
      * sobrevive a la hoja (I2): si la cierran con el POST en vuelo, el envío sigue y el detalle se entera. Sin él no se ofrece saldo.
      */
-    enviarASaldo: ((cuerpo: String, idempotencyKey: String) -> kotlinx.coroutines.Deferred<DesenlaceDeSaldo>)? = null,
+    enviarASaldo: ((cuerpo: String, idempotencyKey: String) -> kotlinx.coroutines.Deferred<DesenlaceDeReembolso>)? = null,
     /**
      * 🔴 La guarda de TODA devolución de la hoja (efectivo, transferencia, tarjeta, terminal y saldo): con un saldo a favor de esta venta
      * sin confirmar o en vuelo, devuelve el motivo y no se manda (`TransactionsViewModel.motivoParaNoReembolsar`). `null` = adelante.
@@ -1223,14 +1223,14 @@ fun IssueRefundSheet(
                                     when (desenlace) {
                                         null -> errorMsg = TextosCambio.SALDO_SIN_RED
                                         // El detalle ya muestra el abono y lo pendiente (I1): sólo se cierra la hoja.
-                                        is DesenlaceDeSaldo.Hecho, is DesenlaceDeSaldo.Pendiente -> cerrar()
-                                        is DesenlaceDeSaldo.Rechazado -> {
+                                        is DesenlaceDeReembolso.Hecho, is DesenlaceDeReembolso.Pendiente -> cerrar()
+                                        is DesenlaceDeReembolso.Rechazado -> {
                                             errorMsg = desenlace.mensaje
                                             recalcularReparto()
                                             if (desenlace.code == "STORE_CREDIT_CUSTOMER_PHONE_REQUIRED") saldo.pedirTelefono()
                                         }
-                                        DesenlaceDeSaldo.OtroPendiente -> errorMsg = TextosCambio.REEMBOLSO_SIN_CONFIRMAR
-                                        DesenlaceDeSaldo.GuardadoFallido -> errorMsg = TextosCambio.REEMBOLSO_GUARDADO_FALLIDO
+                                        DesenlaceDeReembolso.OtroPendiente -> errorMsg = TextosCambio.REEMBOLSO_SIN_CONFIRMAR
+                                        DesenlaceDeReembolso.GuardadoFallido -> errorMsg = TextosCambio.REEMBOLSO_GUARDADO_FALLIDO
                                     }
                                     return@launch
                                 }

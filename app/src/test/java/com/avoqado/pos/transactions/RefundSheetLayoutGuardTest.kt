@@ -281,7 +281,7 @@ class RefundSheetLayoutGuardTest {
         assertTrue("El envío a saldo a favor ya no se lanza con `enviarASaldo`.", ventana.contains("{ enviar(cuerpo, llave) }"))
         assertTrue("La pantalla ya no sólo espera el envío.", ventana.contains("envio?.await()"))
         val quienAbre = leerCodigoSinComentarios("app/src/main/java/com/avoqado/pos/transactions/presentation/TransactionDetailSheet.kt")
-        assertTrue("El envío dejó de vivir en el modelo del detalle.", quienAbre.contains("viewModel.enviarReembolsoASaldo("))
+        assertTrue("El envío dejó de vivir en el modelo del detalle.", quienAbre.contains("viewModel.enviarReembolso("))
     }
 
     /**

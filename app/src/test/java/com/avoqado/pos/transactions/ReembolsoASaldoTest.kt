@@ -228,7 +228,7 @@ class ReembolsoASaldoTest {
         val body = repo.cuerpoDeReembolso(reason = "RETURNED_GOODS", amountCents = 50000, refundMethod = metodo,
             customerId = credito.customerId, idempotencyKey = llave)
         val desenlace = enviarReembolsoPendiente(repo, store, PendingRefund("venue", credito.id, body, llave).also { store.guardar(it) })
-        assertTrue(desenlace is DesenlaceDeSaldo.Hecho)
+        assertTrue(desenlace is DesenlaceDeReembolso.Hecho)
         val enviado = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
         assertEquals("STORE_CREDIT", enviado["refundMethod"]!!.jsonPrimitive.content)
         assertEquals("lucia", enviado["customerId"]!!.jsonPrimitive.content)
@@ -263,9 +263,9 @@ class ReembolsoASaldoTest {
                 return respuesta(201, ok)
             }
         }
-        val desenlace = SaldoAFavorEnvio(repo, store).enviar("venue", "payment", cuerpo(), "llave-del-reembolso", "Lupita")
+        val desenlace = EnvioDeReembolso(repo, store).enviar("venue", "payment", cuerpo(), "llave-del-reembolso", "Lupita")
         assertEquals(pendiente(), alLlegar)
-        assertEquals("Lucía", (desenlace as DesenlaceDeSaldo.Hecho).data.storeCredit?.customerName)
+        assertEquals("Lucía", (desenlace as DesenlaceDeReembolso.Hecho).data.storeCredit?.customerName)
         assertNull(store.pendiente("venue", "payment"))
     }
 
@@ -274,21 +274,21 @@ class ReembolsoASaldoTest {
         server.enqueue(respuesta(400, """{"success":false,"code":"STORE_CREDIT_REJECTED","message":"No se puede devolver ${'$'}600.00",""" +
             """"details":{"originalCode":null}}"""))
         val d = enviarReembolsoPendiente(repo, store, pendiente())
-        assertEquals(DesenlaceDeSaldo.Rechazado("No se puede devolver \$600.00", "STORE_CREDIT_REJECTED"), d)
+        assertEquals(DesenlaceDeReembolso.Rechazado("No se puede devolver \$600.00", "STORE_CREDIT_REJECTED"), d)
         assertNull(store.pendiente("venue", "payment"))
     }
 
     @Test fun `un 400 sin code también libera lo pendiente`() = runBlocking {
         store.guardar(pendiente())
         server.enqueue(respuesta(400, """{"success":false,"message":"customerId debe ser texto"}"""))
-        assertTrue(enviarReembolsoPendiente(repo, store, pendiente()) is DesenlaceDeSaldo.Rechazado)
+        assertTrue(enviarReembolsoPendiente(repo, store, pendiente()) is DesenlaceDeReembolso.Rechazado)
         assertNull(store.pendiente("venue", "payment"))
     }
 
     @Test fun `IDEMPOTENCY_KEY_REUSED conserva lo pendiente`() = runBlocking {
         store.guardar(pendiente())
         server.enqueue(respuesta(409, """{"success":false,"code":"IDEMPOTENCY_KEY_REUSED","message":"Esta llave ya se usó."}"""))
-        assertEquals(DesenlaceDeSaldo.Pendiente(TextosCambio.REEMBOLSO_LLAVE_REUSADA), enviarReembolsoPendiente(repo, store, pendiente()))
+        assertEquals(DesenlaceDeReembolso.Pendiente(TextosCambio.REEMBOLSO_LLAVE_REUSADA), enviarReembolsoPendiente(repo, store, pendiente()))
         assertEquals(pendiente(), store.pendiente("venue", "payment"))
     }
 
@@ -296,15 +296,15 @@ class ReembolsoASaldoTest {
         store.guardar(pendiente())
         for (code in listOf("REFUND_AUTHORITY_UNAVAILABLE", "REFUND_AUTHORITY_CHANGED", "ACTOR_MISMATCH", "ORDER_LOCK_SCOPE_TOO_LARGE")) {
             server.enqueue(respuesta(409, """{"success":false,"code":"$code","message":"Reintenta en un momento."}"""))
-            assertEquals(DesenlaceDeSaldo.Pendiente("Reintenta en un momento."), enviarReembolsoPendiente(repo, store, pendiente()))
+            assertEquals(DesenlaceDeReembolso.Pendiente("Reintenta en un momento."), enviarReembolsoPendiente(repo, store, pendiente()))
             assertEquals(pendiente(), store.pendiente("venue", "payment"))
         }
         // Un 403 SIN el eco de su petición (un proxy, Cloudflare) no prueba nada: se conserva (con eco, también: Opción A).
         server.enqueue(sinEco(respuesta(403, """{"success":false,"message":"Permission 'payments:refund' required"}""")))
-        assertEquals(DesenlaceDeSaldo.Pendiente(TextosCambio.REEMBOLSO_NO_CONFIRMADO), enviarReembolsoPendiente(repo, store, pendiente()))
+        assertEquals(DesenlaceDeReembolso.Pendiente(TextosCambio.REEMBOLSO_NO_CONFIRMADO), enviarReembolsoPendiente(repo, store, pendiente()))
         for (status in listOf(401, 408, 429)) {
             server.enqueue(respuesta(status, """{"success":false,"message":"x"}"""))
-            assertTrue(enviarReembolsoPendiente(repo, store, pendiente()) is DesenlaceDeSaldo.Pendiente)
+            assertTrue(enviarReembolsoPendiente(repo, store, pendiente()) is DesenlaceDeReembolso.Pendiente)
         }
         assertEquals(pendiente(), store.pendiente("venue", "payment"))
     }
@@ -312,9 +312,9 @@ class ReembolsoASaldoTest {
     @Test fun `un 503 y una respuesta perdida conservan lo pendiente`() = runBlocking {
         store.guardar(pendiente())
         server.enqueue(respuesta(503, """{"success":false,"message":"Servicio no disponible"}"""))
-        assertEquals(DesenlaceDeSaldo.Pendiente(TextosCambio.REEMBOLSO_NO_CONFIRMADO), enviarReembolsoPendiente(repo, store, pendiente()))
+        assertEquals(DesenlaceDeReembolso.Pendiente(TextosCambio.REEMBOLSO_NO_CONFIRMADO), enviarReembolsoPendiente(repo, store, pendiente()))
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
-        assertEquals(DesenlaceDeSaldo.Pendiente(TextosCambio.REEMBOLSO_NO_CONFIRMADO), enviarReembolsoPendiente(repo, store, pendiente()))
+        assertEquals(DesenlaceDeReembolso.Pendiente(TextosCambio.REEMBOLSO_NO_CONFIRMADO), enviarReembolsoPendiente(repo, store, pendiente()))
         assertEquals(pendiente(), store.pendiente("venue", "payment"))
     }
 
@@ -380,14 +380,14 @@ class ReembolsoASaldoTest {
     @Test fun `Opción A - un 403 NUNCA borra lo pendiente, ni con eco - se conserva y dice que lo confirme un gerente`() = runBlocking {
         // El SERVIDOR revisa el permiso ANTES de reconocer la llave: un 403 con eco no prueba que no se escribió (Codex apps r7 #2).
         server.enqueue(respuesta(403, """{"success":false,"message":"Permission 'payments:refund' required"}"""))
-        val desenlace = SaldoAFavorEnvio(repo, store).enviar("venue", "payment", cuerpo(), "llave-del-reembolso", "Lupita")
-        assertEquals(DesenlaceDeSaldo.Pendiente(TextosCambio.REEMBOLSO_PIDE_GERENTE), desenlace)
+        val desenlace = EnvioDeReembolso(repo, store).enviar("venue", "payment", cuerpo(), "llave-del-reembolso", "Lupita")
+        assertEquals(DesenlaceDeReembolso.Pendiente(TextosCambio.REEMBOLSO_PIDE_GERENTE), desenlace)
         assertEquals(pendiente(), store.pendiente("venue", "payment"))
         server.enqueue(respuesta(403, """{"success":false,"message":"Permission 'payments:refund' required"}"""))
-        assertEquals(DesenlaceDeSaldo.Pendiente(TextosCambio.REEMBOLSO_PIDE_GERENTE), enviarReembolsoPendiente(repo, store, pendiente()))
+        assertEquals(DesenlaceDeReembolso.Pendiente(TextosCambio.REEMBOLSO_PIDE_GERENTE), enviarReembolsoPendiente(repo, store, pendiente()))
         // Sin eco (un proxy) tampoco prueba nada: se conserva.
         server.enqueue(sinEco(respuesta(403, """{"success":false,"message":"Permission 'payments:refund' required"}""")))
-        assertEquals(DesenlaceDeSaldo.Pendiente(TextosCambio.REEMBOLSO_NO_CONFIRMADO), enviarReembolsoPendiente(repo, store, pendiente()))
+        assertEquals(DesenlaceDeReembolso.Pendiente(TextosCambio.REEMBOLSO_NO_CONFIRMADO), enviarReembolsoPendiente(repo, store, pendiente()))
         assertEquals(pendiente(), store.pendiente("venue", "payment"))
         assertEquals(TextosCambio.REEMBOLSO_PIDE_GERENTE, mensajeDeReembolsoPendiente(403, null, "Permission 'payments:refund' required"))
         // Ningún envío va marcado de fondo.
@@ -480,8 +480,8 @@ class ReembolsoASaldoTest {
     @Test fun `Codex r8 1 - el primer envío de la hoja tampoco sale con la sesión de otra persona y queda sin confirmar`() = runBlocking {
         conLaCredencialDeVerdad(); entroOtraPersonaAlSalir()
         val vm = ventaAbierta()
-        val desenlace = withTimeout(10_000) { vm.enviarReembolsoASaldo("payment", cuerpo(), "llave-del-reembolso").await() }
-        assertTrue(desenlace is DesenlaceDeSaldo.Pendiente)
+        val desenlace = withTimeout(10_000) { vm.enviarReembolso("payment", cuerpo(), "llave-del-reembolso").await() }
+        assertTrue(desenlace is DesenlaceDeReembolso.Pendiente)
         assertEquals(0, server.requestCount)
         assertNotNull(store.pendiente("venue", "payment"))
     }
@@ -522,8 +522,8 @@ class ReembolsoASaldoTest {
     @Test fun `Codex r7 #2 - se escribió y se perdió la respuesta, un 403 al confirmar no lo borra y el gerente lo confirma con la misma llave`() = runBlocking {
         // 1) La cajera manda (el gerente autorizó con PIN): el servidor lo escribe y la respuesta se pierde.
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
-        assertTrue(SaldoAFavorEnvio(repo, store).enviar("venue", "payment", cuerpo(), "llave-del-reembolso", "Lupita")
-            is DesenlaceDeSaldo.Pendiente)
+        assertTrue(EnvioDeReembolso(repo, store).enviar("venue", "payment", cuerpo(), "llave-del-reembolso", "Lupita")
+            is DesenlaceDeReembolso.Pendiente)
         val enviado = server.takeRequest().body.readUtf8()
         // 2) Se reabre la venta: no sale nada y «Emitir reembolso» queda apagado.
         val online = mockk<ConnectivityMonitor>(relaxed = true) { every { isOnline() } returns true }
@@ -564,8 +564,8 @@ class ReembolsoASaldoTest {
 
     @Test fun `un pendiente de otra llave no se pisa, se dice que hay uno sin confirmar y no se borra con la llave equivocada`() = runBlocking {
         store.guardar(pendiente())
-        assertEquals(DesenlaceDeSaldo.OtroPendiente,
-            SaldoAFavorEnvio(repo, store).enviar("venue", "payment", cuerpo("otra-llave-123"), "otra-llave-123", "Lupita"))
+        assertEquals(DesenlaceDeReembolso.OtroPendiente,
+            EnvioDeReembolso(repo, store).enviar("venue", "payment", cuerpo("otra-llave-123"), "otra-llave-123", "Lupita"))
         assertEquals(0, server.requestCount)
         store.borrar(pendiente("otra-llave-123"))
         assertEquals(pendiente(), store.pendiente("venue", "payment"))
@@ -607,8 +607,8 @@ class ReembolsoASaldoTest {
     @Test fun `Reembolso completo a saldo, se pierde la respuesta, se mata la app y al reabrir la venta Confirmar estado manda la misma llave`() = runBlocking {
         // 1) La cajera manda el reembolso completo a saldo: se guarda y el servidor SÍ lo escribe, pero la respuesta se pierde.
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
-        val primero = SaldoAFavorEnvio(repo, store).enviar("venue", "payment", cuerpo(), "llave-del-reembolso", "Lupita")
-        assertTrue(primero is DesenlaceDeSaldo.Pendiente)
+        val primero = EnvioDeReembolso(repo, store).enviar("venue", "payment", cuerpo(), "llave-del-reembolso", "Lupita")
+        assertTrue(primero is DesenlaceDeReembolso.Pendiente)
         val enviado = server.takeRequest().body.readUtf8()
         // 2) Se mata la app: el pendiente sobrevive en disco.
         reiniciarApp()
@@ -659,7 +659,7 @@ class ReembolsoASaldoTest {
         val roto = io.mockk.mockk<RefundPendingStore>()
         io.mockk.coEvery { roto.borrar(any()) } throws java.io.IOException("disco lleno")
         server.enqueue(respuesta(201, ok))
-        assertTrue(enviarReembolsoPendiente(repo, roto, pendiente()) is DesenlaceDeSaldo.Hecho)
+        assertTrue(enviarReembolsoPendiente(repo, roto, pendiente()) is DesenlaceDeReembolso.Hecho)
     }
 
     private val conTelefonoDistinto = ok.replace(""""newBalanceCents":50000}""", """"newBalanceCents":50000,"phoneLast4":"5678","phoneMismatch":true}""")
@@ -670,8 +670,8 @@ class ReembolsoASaldoTest {
         vm.selectTransaction("payment")
         withTimeout(5_000) { vm.selectedTransaction.first { it != null } }
         server.enqueue(respuesta(201, conTelefonoDistinto))
-        val desenlace = vm.enviarReembolsoASaldo("payment", cuerpo(), "llave-del-reembolso").await()
-        assertTrue(desenlace is DesenlaceDeSaldo.Hecho)
+        val desenlace = vm.enviarReembolso("payment", cuerpo(), "llave-del-reembolso").await()
+        assertTrue(desenlace is DesenlaceDeReembolso.Hecho)
         // La hoja se cierra (su `onDismiss`): el aviso sigue en el detalle, no lo borra nada.
         vm.dismissIssueRefundSheet()
         assertEquals("Saldo a favor para Lucía: \$500.00 · saldo nuevo \$500.00\n" +
@@ -723,7 +723,7 @@ class ReembolsoASaldoTest {
         val vm = vm(online, Transaction("payment", amount = 500.0, remainingRefundable = 500.0))
         vm.selectTransaction("payment")
         withTimeout(5_000) { vm.selectedTransaction.first { it != null } }
-        val envio = vm.enviarReembolsoASaldo("payment", cuerpo(), "llave-del-reembolso")
+        val envio = vm.enviarReembolso("payment", cuerpo(), "llave-del-reembolso")
         // La hoja espera el desenlace en SU ámbito; la cajera la cierra con el POST en vuelo.
         val hoja = CoroutineScope(Dispatchers.Default).launch { envio.await() }
         assertTrue(llego.await(5, TimeUnit.SECONDS))
@@ -734,7 +734,7 @@ class ReembolsoASaldoTest {
         assertTrue("el envío no se cancela con la hoja", envio.isActive)
         // El servidor contesta: el envío termina solo y el detalle queda con el abono.
         liberar.countDown()
-        assertTrue(envio.await() is DesenlaceDeSaldo.Hecho)
+        assertTrue(envio.await() is DesenlaceDeReembolso.Hecho)
         assertNull(vm.reembolsoPendiente.value)
         assertEquals("Saldo a favor para Lucía: \$500.00 · saldo nuevo \$500.00", vm.avisoDeReembolso.value)
         assertNull(store.pendiente("venue", "payment"))
@@ -788,7 +788,7 @@ class ReembolsoASaldoTest {
         val vm = vm(online, Transaction("payment", amount = 500.0, remainingRefundable = 500.0), lento)
         vm.selectTransaction("payment")
         withTimeout(5_000) { vm.selectedTransaction.first { it != null } }
-        val envio = vm.enviarReembolsoASaldo("payment", cuerpo(), "llave-del-reembolso")
+        val envio = vm.enviarReembolso("payment", cuerpo(), "llave-del-reembolso")
         // La cajera cierra la hoja mientras el aparato todavía escribe: la relectura no ve nada en disco…
         vm.dismissIssueRefundSheet()
         assertNull(withTimeout(5_000) { vm.reembolsoPendiente.first { it == null } })
@@ -799,7 +799,7 @@ class ReembolsoASaldoTest {
         // Termina de escribir y el servidor contesta: se libera.
         server.enqueue(respuesta(201, ok))
         escribir.complete(Unit)
-        assertTrue(envio.await() is DesenlaceDeSaldo.Hecho)
+        assertTrue(envio.await() is DesenlaceDeReembolso.Hecho)
         assertFalse(withTimeout(5_000) { vm.reembolsoBloqueado.first { !it } })
         assertNull(vm.motivoParaNoReembolsar("payment"))
     }
@@ -844,7 +844,7 @@ class ReembolsoASaldoTest {
         )
         for ((n, r) in seConservan.withIndex()) {
             server.enqueue(r)
-            assertEquals("respuesta $n", DesenlaceDeSaldo.Pendiente(TextosCambio.REEMBOLSO_NO_CONFIRMADO), enviarReembolsoPendiente(repo, store, pendiente()))
+            assertEquals("respuesta $n", DesenlaceDeReembolso.Pendiente(TextosCambio.REEMBOLSO_NO_CONFIRMADO), enviarReembolsoPendiente(repo, store, pendiente()))
             assertEquals(pendiente(), store.pendiente("venue", "payment"))
         }
         // Cada intento (el primero y cada reenvío con la MISMA llave) lleva su propio X-Correlation-ID.
@@ -853,16 +853,16 @@ class ReembolsoASaldoTest {
         assertEquals(ids.size, ids.toSet().size)
         // Con el eco de su petición, el 400 sin código y el STORE_CREDIT_ sí son definitivos.
         server.enqueue(respuesta(400, nuestro400))
-        assertEquals(DesenlaceDeSaldo.Rechazado("customerId debe ser texto", null), enviarReembolsoPendiente(repo, store, pendiente()))
+        assertEquals(DesenlaceDeReembolso.Rechazado("customerId debe ser texto", null), enviarReembolsoPendiente(repo, store, pendiente()))
         assertNull(store.pendiente("venue", "payment"))
         store.guardar(pendiente())
         server.enqueue(respuesta(400, rechazado))
-        assertEquals(DesenlaceDeSaldo.Rechazado("No se puede devolver \$600.00", "STORE_CREDIT_REJECTED"), enviarReembolsoPendiente(repo, store, pendiente()))
+        assertEquals(DesenlaceDeReembolso.Rechazado("No se puede devolver \$600.00", "STORE_CREDIT_REJECTED"), enviarReembolsoPendiente(repo, store, pendiente()))
         assertNull(store.pendiente("venue", "payment"))
         // El eco sólo decide si un RECHAZO es definitivo: un 2xx sin eco sigue siendo el éxito.
         store.guardar(pendiente())
         server.enqueue(sinEco(respuesta(201, ok)))
-        assertTrue(enviarReembolsoPendiente(repo, store, pendiente()) is DesenlaceDeSaldo.Hecho)
+        assertTrue(enviarReembolsoPendiente(repo, store, pendiente()) is DesenlaceDeReembolso.Hecho)
         assertNull(store.pendiente("venue", "payment"))
     }
 

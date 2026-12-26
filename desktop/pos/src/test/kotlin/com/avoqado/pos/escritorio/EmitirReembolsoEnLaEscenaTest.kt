@@ -46,7 +46,7 @@ import com.avoqado.pos.customers.data.model.Customer
 import com.avoqado.pos.designsystem.components.LocalEsEscritorio
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.payment.data.TerminalPaymentService
-import com.avoqado.pos.transactions.data.DesenlaceDeSaldo
+import com.avoqado.pos.transactions.data.DesenlaceDeReembolso
 import com.avoqado.pos.transactions.data.RefundRepository
 import com.avoqado.pos.transactions.data.model.StoreCreditOption
 import com.avoqado.pos.transactions.data.model.Transaction
@@ -160,7 +160,7 @@ class EmitirReembolsoEnLaEscenaTest {
                         onDismiss = {},
                         onRefunded = {},
                         soloCompleto = soloCompleto,
-                        enviarASaldo = { _, _ -> CompletableDeferred<DesenlaceDeSaldo>() },
+                        enviarASaldo = { _, _ -> CompletableDeferred<DesenlaceDeReembolso>() },
                         antesDeReembolsar = antesDeReembolsar,
                         conexion = conexion,
                         saldo = saldo,

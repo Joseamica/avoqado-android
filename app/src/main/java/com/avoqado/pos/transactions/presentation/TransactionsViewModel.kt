@@ -32,10 +32,10 @@ import com.avoqado.pos.transactions.data.RefundItem
 import com.avoqado.pos.transactions.data.RefundRepository
 import com.avoqado.pos.transactions.data.TransactionRepository
 import com.avoqado.pos.transactions.data.ExchangePendingStore
-import com.avoqado.pos.transactions.data.DesenlaceDeSaldo
+import com.avoqado.pos.transactions.data.DesenlaceDeReembolso
 import com.avoqado.pos.transactions.data.PendingRefund
 import com.avoqado.pos.transactions.data.RefundPendingStore
-import com.avoqado.pos.transactions.data.SaldoAFavorEnvio
+import com.avoqado.pos.transactions.data.EnvioDeReembolso
 import com.avoqado.pos.transactions.data.enviarReembolsoPendiente
 import com.avoqado.pos.transactions.presentation.exchange.exchangeStoreCreditNotice
 import com.avoqado.pos.transactions.data.model.AmountOperator
@@ -354,15 +354,15 @@ class TransactionsViewModel @Inject constructor(
      * detalle relee lo pendiente al cerrarla (`dismissIssueRefundSheet`) y, al terminar, muestra el desenlace. La hoja sólo espera el
      * resultado para lo suyo (un rechazo con lo capturado).
      */
-    fun enviarReembolsoASaldo(paymentId: String, body: String, idempotencyKey: String): Deferred<DesenlaceDeSaldo> =
+    fun enviarReembolso(paymentId: String, body: String, idempotencyKey: String): Deferred<DesenlaceDeReembolso> =
         viewModelScope.async {
             val selloDelToque = secureStorage.generacion // Antes de escribir en disco: sale con la sesión de quien tocó, o no sale.
-            val store = refundPendingStore ?: return@async DesenlaceDeSaldo.GuardadoFallido
-            val venue = secureStorage.venueId ?: return@async DesenlaceDeSaldo.GuardadoFallido
-            if (!marcarEnVuelo(paymentId)) return@async DesenlaceDeSaldo.OtroPendiente
+            val store = refundPendingStore ?: return@async DesenlaceDeReembolso.GuardadoFallido
+            val venue = secureStorage.venueId ?: return@async DesenlaceDeReembolso.GuardadoFallido
+            if (!marcarEnVuelo(paymentId)) return@async DesenlaceDeReembolso.OtroPendiente
             val desenlace = try {
                 // «Quién lo pidió» (para el aviso): el nombre de la sesión de ahora, al tocar «Reembolsar».
-                SaldoAFavorEnvio(refundRepository, store).enviar(venue, paymentId, body, idempotencyKey,
+                EnvioDeReembolso(refundRepository, store).enviar(venue, paymentId, body, idempotencyKey,
                     listOfNotNull(secureStorage.userFirstName, secureStorage.userLastName).joinToString(" ").trim(), selloDelToque)
             } finally { soltarEnVuelo(paymentId) }
             detalleAbierto(paymentId)?.let { aplicarDesenlace(it, desenlace, reenvio = false) }
@@ -373,10 +373,10 @@ class TransactionsViewModel @Inject constructor(
     private fun detalleAbierto(paymentId: String): DetailScope? = detailScope?.takeIf { it.paymentId == paymentId && current(it) }
 
     /** Lo que el detalle muestra con el desenlace, venga de la hoja o de la recuperación: el abono con su aviso de teléfono (I1). */
-    private suspend fun aplicarDesenlace(scope: DetailScope, desenlace: DesenlaceDeSaldo, reenvio: Boolean) {
+    private suspend fun aplicarDesenlace(scope: DetailScope, desenlace: DesenlaceDeReembolso, reenvio: Boolean) {
         versionDelPendiente.incrementAndGet()
         when (desenlace) {
-            is DesenlaceDeSaldo.Hecho -> {
+            is DesenlaceDeReembolso.Hecho -> {
                 _reembolsoPendiente.value = null
                 val abono = desenlace.data.storeCredit?.let(::exchangeStoreCreditNotice).orEmpty()
                 _avisoDeReembolso.value = ((if (reenvio) listOf(TextosCambio.REEMBOLSO_CONFIRMADO) else emptyList()) + abono)
@@ -388,17 +388,17 @@ class TransactionsViewModel @Inject constructor(
                     }
                 invalidateAndRefresh()
             }
-            is DesenlaceDeSaldo.Rechazado -> {
+            is DesenlaceDeReembolso.Rechazado -> {
                 _reembolsoPendiente.value = null
                 // Con la hoja abierta el rechazo lo dice ella, junto a lo capturado; si ya se cerró, lo dice el detalle.
                 if (reenvio || !_issueRefundSheetVisible.value) _avisoDeReembolso.value = desenlace.mensaje
             }
-            is DesenlaceDeSaldo.Pendiente -> {
+            is DesenlaceDeReembolso.Pendiente -> {
                 recuperarReembolsoPendiente(scope, reenviar = false)
                 if (current(scope)) _avisoDeReembolso.value = desenlace.mensaje
             }
-            DesenlaceDeSaldo.OtroPendiente -> recuperarReembolsoPendiente(scope, reenviar = false)
-            DesenlaceDeSaldo.GuardadoFallido -> Unit
+            DesenlaceDeReembolso.OtroPendiente -> recuperarReembolsoPendiente(scope, reenviar = false)
+            DesenlaceDeReembolso.GuardadoFallido -> Unit
         }
     }
 

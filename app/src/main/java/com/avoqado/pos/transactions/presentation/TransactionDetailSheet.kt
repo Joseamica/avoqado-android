@@ -575,7 +575,7 @@ private fun LoadedDetailView(
             onRefunded = { aviso -> viewModel.alReembolsar(transaction.id, aviso) },
             releerVenta = viewModel::releerVenta,
             // El envío a saldo a favor lo lleva el detalle, para que sobreviva a la hoja (I2).
-            enviarASaldo = { cuerpo, llave -> viewModel.enviarReembolsoASaldo(transaction.id, cuerpo, llave) },
+            enviarASaldo = { cuerpo, llave -> viewModel.enviarReembolso(transaction.id, cuerpo, llave) },
             antesDeReembolsar = { viewModel.motivoParaNoReembolsar(transaction.id) },
         )
     }
