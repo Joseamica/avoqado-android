@@ -57,7 +57,10 @@ class AvisoAlSalirDeLaMesaTest : ConTabletaDePrueba() {
     private fun TestScope.leer(mesa: TableOrderViewModel): List<String> =
         generateSequence { mesa.actionMessage.value?.also { mesa.consumeActionMessage(); runCurrent() } }.take(9).toList()
 
-    private fun TestScope.dicho(mesa: TableOrderViewModel, que: String) = esperarHasta("leer «$que»") { mesa.actionMessage.value == que }
+    /** Ya lo dice y el toque que lo dejó ya acabó: mientras corre (relee la cuenta en otro hilo) sólo él lo dice, y el plano espera. */
+    private fun TestScope.dicho(mesa: TableOrderViewModel, que: String) = esperarHasta("leer «$que»") {
+        mesa.actionMessage.value == que && tablet.sesion.avisos.lista.value.none { it.de?.isActive == true }
+    }
     private fun entraOtraPersona() = entra("mesero-2")
     private fun entra(quien: String) { every { tablet.storage.userId } returns quien; tablet.sesion.sincronizarContexto(quien, SUCURSAL) }
 
@@ -414,7 +417,8 @@ class AvisoAlSalirDeLaMesaTest : ConTabletaDePrueba() {
             esperarHasta("terminar de $lote") { dijo != null }
             assertEquals("$lote, sin red=$sinRed", Triple(1, 1, "Mesa 5: $ENTRO_OTRA_PERSONA"), dijo)
             assertEquals("$lote: no salió", 1, mandadas)
-            assertEquals("$lote: ni se guardó", emptyList<String>(), tablet.enLaCola())
+            // Cancelar en línea deja anotada la que sí se hizo (CANCEL_ORDER ACKED): lo que no debe haber es algo por subir.
+            assertEquals("$lote: ni se guardó", emptyList<String>(), tablet.enLaCola().filterNot { it.endsWith("ACKED") })
             plano.viewModelScope.cancel()
         }
     }
