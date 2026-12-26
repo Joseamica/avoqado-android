@@ -813,4 +813,38 @@ class CalendarViewModelTest {
             assertEquals(cual, listOf(false, true, true, false), pedidas)
         }
     }
+
+    /** Lo leído no las traía: la cuadrícula vacía diría que no hay ninguna. */
+    @Test
+    fun `P1 al prender un estado que no se habia leido, si falla y no hay ninguna cita que ver, lo dice`() = runTest(dispatcher) {
+        fun contesta(reservas: Result<List<Reservation>>) {
+            coEvery { lasReservas.fetchCalendar(any(), any(), any(), any(), any()) } returns reservas
+        }
+        val noVino = setOf(ReservationStatus.NO_SHOW)
+        val sinRed = Result.failure<List<Reservation>>(java.net.SocketTimeoutException("timeout"))
+        contestan(Result.success(listOf(citaDeHoy())))
+        val vm = calendario()
+        advanceUntilIdle()
+        contesta(sinRed)
+
+        vm.setVisibleStatuses(noVino)
+        vm.setView(CalendarView.DAY)
+        advanceUntilIdle()
+        assertEquals(FalloDelCalendario.SIN_RED, vm.state.value.sinLeer)
+
+        vm.setVisibleStatuses(noVino + ReservationStatus.CONFIRMED)
+        assertNull("con una cita a la vista se queda la cuadrícula", vm.state.value.sinLeer)
+        assertNotNull(vm.state.value.sinActualizarDesde)
+
+        // Ya leídas con todos los estados y no hay ninguna: eso sí se sabe, aunque la recarga falle.
+        contesta(Result.success(listOf(citaDeHoy())))
+        vm.refresh()
+        advanceUntilIdle()
+        contesta(sinRed)
+        vm.setVisibleStatuses(noVino)
+        vm.refresh()
+        advanceUntilIdle()
+        assertNull(vm.state.value.sinLeer)
+        assertNotNull(vm.state.value.sinActualizarDesde)
+    }
 }

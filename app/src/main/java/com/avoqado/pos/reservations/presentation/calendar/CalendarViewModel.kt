@@ -273,7 +273,7 @@ class CalendarViewModel @Inject constructor(
             val classResult = classSessionsDeferred.await()
             // Ya no va en camino: lo que se dispare con el estado nuevo (la red que volvió) sí puede pedir otra.
             fetchJob = null
-            val lectura = LecturaDelCalendario(dias, VenueTimeZone.now(zone.id))
+            val lectura = LecturaDelCalendario(dias, VenueTimeZone.now(zone.id), conInactivas = todosLosEstados)
             // Cada lista entra por su cuenta: la que falla deja lo que ya se veía.
             _state.update {
                 it.copy(
