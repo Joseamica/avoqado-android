@@ -250,6 +250,33 @@ class CuentaDeTarjetasConPinPantallaTest {
     @Test fun `puede reembolsar y otra caja ya devolvió - la hoja de reembolso no se abre`() =
         cancelaYNoSeAbreElReembolso { cancelacion = yaCancelada; porDevolver = 0.0; null }
 
+    /** Codex r15: al «no» le caía encima la hoja del cobro que falta. Se lee primero, y el botón queda en la página. */
+    @Test fun `otra caja ya la canceló y falta un cobro - la hoja no se abre sola, la página lo ofrece`() {
+        puedeReembolsar = true
+        pintar()
+        enPantalla(CANCELAR_VENTA).performClick()
+        alMandar = { cancelacion = yaCancelada; Respuesta.Rechazo(FalloDeTarjeta(409, "GIFT_CARD_SALE_ALREADY_CANCELLED", yaCancelada.message, null, null)) }
+        tocarEnVentana(CANCELAR_VENTA)
+        rule.onNode(isDialog()).assertDoesNotExist()
+        hojaDeReembolso().assertDoesNotExist()
+        rule.onNode(hasText("Reembolsar completo", substring = true)).assertIsEnabled()
+    }
+
+    @Test fun `otra caja lo devolvió con esta pantalla abierta - al tocarlo se vuelve a leer y ya no se ofrece`() {
+        puedeReembolsar = true
+        for (estado in listOf(enCurso, yaCancelada)) {
+            cancelacion = estado; porDevolver = 500.0
+            if (estado == enCurso) pintar() else { rule.runOnIdle { vm.refrescar() }; rule.waitForIdle() }
+            val antes = actualizadas
+            cancelacion = yaCancelada; porDevolver = 0.0
+            rule.onNode(hasText("Reembolsar completo", substring = true)).performClick()
+            rule.waitForIdle()
+            hojaDeReembolso().assertDoesNotExist()
+            rule.onNode(hasText("Reembolsar completo", substring = true)).assertDoesNotExist()
+            assertEquals("La pantalla de la venta se vuelve a leer", antes + 1, actualizadas)
+        }
+    }
+
     /** hz:801a9cf9:D2: pagada en dos cobros, tras devolver el primero la venta ya está cancelada y falta el otro. */
     @Test fun `ya cancelada y con un cobro sin devolver - lo dice y lo ofrece, sin «Liberar»`() {
         puedeReembolsar = true

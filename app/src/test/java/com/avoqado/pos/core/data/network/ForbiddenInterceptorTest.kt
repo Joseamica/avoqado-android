@@ -507,7 +507,8 @@ class ForbiddenInterceptorTest {
     @Test
     fun `si mientras viajaba entro otra persona, el no de la anterior no le sale, tampoco tras el PIN`() {
         val sinPin = """{"error":"Forbidden","message":"Permission 'payments:refund' required","required":"payments:refund"}"""
-        for ((cuerpo, vueltas) in listOf(sinPin to 1, overridable403 to 2)) for (sigue in listOf(false, true)) {
+        val ventasApagadas = """{"message":"La sucursal no está habilitada para registrar ventas","code":"VENUE_SALES_DISABLED"}"""
+        for ((cuerpo, vueltas) in listOf(sinPin to 1, ventasApagadas to 1, overridable403 to 2)) for (sigue in listOf(false, true)) {
             var miradas = 0
             // Tras el PIN: seguía al pedirlo y al reenviar, y se fue mientras viajaba el reenvío.
             val cliente = OkHttpClient.Builder()

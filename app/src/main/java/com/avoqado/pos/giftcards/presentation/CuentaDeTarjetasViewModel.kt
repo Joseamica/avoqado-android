@@ -206,7 +206,9 @@ class CuentaDeTarjetasViewModel @Inject constructor(
     private suspend fun terminarVentana(c: Contexto, texto: String? = null) {
         dialogoTerminado=true
         leerCuenta(c)
-        if (texto != null && vigente(c)) avisoValor.value=texto
+        // Ya cancelada por otra caja: que falte un cobro, o que no se pudo saber, importa más que el «no» de esta ventana.
+        val cancelada=valor.value?.cancel?.takeIf { it.reason == "ALREADY_CANCELLED" }
+        if (texto != null && vigente(c) && (cancelada == null || avisoValor.value == cancelada.message)) avisoValor.value=texto
     }
     /**
      * Permisos 4e-3 (hz:1c2e2347:D7): manda lo de la ventana [d], con el PIN del gerente si a quien toca le falta el permiso; con él, sin

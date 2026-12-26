@@ -8,6 +8,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import okhttp3.Interceptor
+import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import javax.inject.Inject
@@ -205,7 +206,7 @@ class ForbiddenInterceptor(
         // Decía «No tienes permiso» y mandaba al gerente a revisar el puesto.
         if (RespuestaProhibida.esVentasApagadas(body)) {
             Log.w("🔒 RBAC", "403 de ventas apagadas en ${request.url.encodedPath} — no es falta de permiso")
-            errorNotifier.notify(ErrorNotifier.VENTAS_APAGADAS, ErrorNotifier.TITULO_VENTAS_APAGADAS, request.sello)
+            avisar(request, ErrorNotifier.VENTAS_APAGADAS, ErrorNotifier.TITULO_VENTAS_APAGADAS)
             return response
         }
 
@@ -301,10 +302,17 @@ class ForbiddenInterceptor(
             "403 Forbidden en ${request.url.encodedPath} — falta '${parsed.required ?: "?"}' " +
                 "(rol ${parsed.userRole ?: "?"}); en pantalla: $message",
         )
-        // hz:801a9cf9:D2 (Codex r12): si mientras viajaba entró otra persona, ese «no» no es suyo: el gerente leía que a él le falta permiso.
-        if (request.sello.let { it == null || sigueLaSesion(it) }) errorNotifier.notify(message, sesion = request.sello)
+        avisar(request, message)
 
         return response
+    }
+
+    /**
+     * hz:801a9cf9:D2 (Codex r12 y r15): si mientras viajaba entró otra persona, ese «no» no es suyo: el gerente leía que a él le falta
+     * permiso, y además tapaba el aviso que sí era de él.
+     */
+    private fun avisar(request: Request, mensaje: String, titulo: String = ErrorNotifier.TITULO_SIN_PERMISO) {
+        if (request.sello.let { it == null || sigueLaSesion(it) }) errorNotifier.notify(mensaje, titulo, request.sello)
     }
 }
 

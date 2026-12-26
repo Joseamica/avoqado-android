@@ -88,7 +88,13 @@ internal fun GestionDeCuentaDeTarjetas(orderId: String, onActualizada: () -> Uni
         if (viewModel.muestraLiberar || pagos.isNotEmpty()) {
             pagos.forEach { pago ->
                 TextButton(enabled=!ocupado && conectado && servidor && viewModel.roles.canIssueRefund,onClick={
-                    if (vigente()) devolucion=pago
+                    // Otra caja pudo devolverlo con esta pantalla abierta: la hoja sólo se abre con lo recién leído (hz:801a9cf9:D2, Codex r15).
+                    scope.launch {
+                        viewModel.refrescar().join()
+                        if (!vigente()) return@launch
+                        devolucion=viewModel.pagosPorDevolver.value.firstOrNull { it.id == pago.id }
+                        if (devolucion == null) onActualizada()
+                    }
                 }) { Text("Reembolsar completo · ${pago.methodDescription} · ${formatMoney(pago.remainingRefundable)}") }
             }
             if (!viewModel.roles.canIssueRefund) Text("No tienes permiso para reembolsar. Pídeselo a tu gerente.")
@@ -115,8 +121,8 @@ internal fun GestionDeCuentaDeTarjetas(orderId: String, onActualizada: () -> Uni
                     // Permisos 4e-3 (hz:1c2e2347:D7): la ventana es de UNA cancelación: se cierra cuando ésa terminó, se hiciera o cambiara.
                     if (viewModel.ventanaTerminada) {
                         // Sólo si la de cancelar sigue abierta (`false`): quien la cerró pudo abrir otra («Cambiar destino») y la hoja le
-                        // caería encima. La página trae su botón.
-                        if (dialogo == false && viewModel.roles.canIssueRefund) devolucion=viewModel.pagosPorDevolver.value.firstOrNull()
+                        // caería encima. La página trae su botón. Y si otra caja ya la había cancelado, primero se lee eso.
+                        if (dialogo == false && viewModel.muestraLiberar && viewModel.roles.canIssueRefund) devolucion=viewModel.pagosPorDevolver.value.firstOrNull()
                         dialogo=null;comprobado=false;viewModel.cerrarDialogo();onActualizada()
                     }
                 }

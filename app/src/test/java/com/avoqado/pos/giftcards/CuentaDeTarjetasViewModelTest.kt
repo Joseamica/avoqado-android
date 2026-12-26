@@ -261,6 +261,19 @@ class CuentaDeTarjetasViewModelTest {
         guardado=null;faltan=emptySet();vm.refrescar().join()
         assertTrue(ofrecidos().isEmpty());assertEquals(cancelada.message,vm.aviso.value)
     }
+    /** Codex r15: el «no» de la ventana tapaba que falta un cobro, o que no se pudo saber. */
+    @Test fun `otra caja ya la canceló y falta un cobro - el 409 de esta ventana no lo tapa`() = runBlocking {
+        for (noSePudoSaber in listOf(false,true)) {
+            if (noSePudoSaber) coEvery { txs.fetchTransactionDetail("p3") } returns null
+            cancellation=Cancelacion(true);faltan=setOf("p3");vm.abrir(order).join();vm.abrirDialogo()
+            alCancelar={ cancellation=cancelada;rechazo(409,"GIFT_CARD_SALE_ALREADY_CANCELLED",cancelada.message) }
+            vm.confirmarCancelacion()!!.join()
+            assertTrue(vm.ventanaTerminada)
+            assertEquals(if (noSePudoSaber) "No se pudieron consultar todos los cobros. Reintenta antes de reembolsar." else TextosDeTarjetas.FALTA_DEVOLVER,vm.aviso.value)
+            assertEquals(if (noSePudoSaber) emptyList<String>() else listOf("p3"),vm.pagosPorDevolver.value.map{it.id})
+            vm.cerrarDialogo()
+        }
+    }
     @Test fun sinPermisoDeLeerNoConsultaCuentaNiPermiteDinero() = runBlocking {
         every { roles.canReadGiftCards } returns false;vm.abrir(order).join()
         assertEquals(TextosDeTarjetas.SIN_PERMISO_CONSULTAR,vm.aviso.value)
