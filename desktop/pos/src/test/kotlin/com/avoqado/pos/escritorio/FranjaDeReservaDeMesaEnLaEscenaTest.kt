@@ -24,10 +24,12 @@ class FranjaDeReservaDeMesaEnLaEscenaTest {
     private var quieta = true
     private val vistos = mutableListOf<String>()
 
-    private fun ComposeUiTest.franja() = setContent {
-        AvoqadoTheme {
+    private fun ComposeUiTest.franja() {
+        // Reloj a mano: mientras alguien toca la caja la franja vuelve a mirar cada 250 ms, y con `autoAdvance` la prueba no acaba nunca.
+        mainClock.autoAdvance = false
+        setContent { AvoqadoTheme {
             FranjaDeReservaDeMesa(aviso, libre, cobrando, quieta = { quieta }, onVer = { vistos += it.id }, onEntendido = { aviso = null })
-        }
+        } }
     }
 
     @Test fun `espera a que suelten la pantalla y Ver abre ese aviso`() = runDesktopComposeUiTest(width = 1280, height = 200) {
