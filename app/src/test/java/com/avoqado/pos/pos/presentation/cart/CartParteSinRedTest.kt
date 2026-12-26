@@ -321,6 +321,27 @@ class CartParteSinRedTest {
         assertFalse(vm.detenerCobroPorParteEnEspera())
     }
 
+    @Test
+    fun `P1 D4 con la parte guardada sin red lo que falta tampoco se quita, y Vaciar sigue siendo la salida`() = runTest {
+        val vm = createViewModel()
+        vm.parteGuardadaSinRed()
+        advanceUntilIdle()
+        val antes = vm.cartState.value
+
+        assertFalse(vm.quitarPorElCajero(antes.items.single().id))
+        assertEquals(antes, vm.cartState.value)
+        assertEquals(LO_QUE_FALTA_NO_SE_QUITA, vm.avisoDeVales.value)
+        assertEquals(6000, vm.faltaPorCobrarCents())
+
+        parte.value = EstadoDeParte.Subida(orderId = "orden-1", saldoCents = 7000)
+        advanceUntilIdle()
+        assertEquals("Avoqado dice que debe otra cosa: se dice lo que debe de verdad", 7000, vm.faltaPorCobrarCents())
+
+        vm.vaciar()
+        assertTrue(vm.cartState.value.isEmpty)
+        assertNull(vm.faltaPorCobrarCents())
+    }
+
     // ── Dividir pide conexión ──────────────────────────────────────────────────
 
     @Test

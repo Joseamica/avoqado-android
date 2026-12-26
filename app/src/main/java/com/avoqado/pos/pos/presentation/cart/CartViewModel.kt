@@ -735,8 +735,8 @@ internal const val AVISO_CARRITO_SIN_IMPUESTO =
 sealed interface Restauracion {
     data object Hecha : Restauracion
     data class PideConfirmacion(val cobroIniciadoEn: Long) : Restauracion
-    /** D5: este carrito es una venta de vales con abono; restaurar otro la vaciaría. */
-    data object BloqueadaPorAbono : Restauracion
+    /** D5: este carrito trae una venta con una parte ya cobrada; restaurar otro la vaciaría. [motivo] es lo que lee la cajera. */
+    data class BloqueadaPorAbono(val motivo: String) : Restauracion
     /** 27-oct (Codex): la copia está ligada a una cuenta de «Pagar después» viva; venderla otra vez la duplicaría. */
     data object YaDejadaParaDespues : Restauracion
     /** D9: con el cobro abierto no se sustituye la venta que se cobra. */
@@ -857,6 +857,22 @@ const val VENTA_A_MEDIAS_CAMBIADA =
 const val PRECIO_CON_PARTE_COBRADA =
     "Esta venta ya tiene un cobro parcial: sus precios y descuentos ya no cambian. Cobra su saldo pendiente."
 
+/** hz:427d8cf9:D4: quitar o bajar lo que falta vaciaba el carrito y la orden se quedaba debiendo sin nadie que la cobrara. */
+const val LO_QUE_FALTA_NO_SE_QUITA =
+    "Esta venta ya tiene un cobro parcial: lo que falta por cobrar no se quita, sólo lo que agregaste después. Cobra su saldo pendiente."
+
+/** hz:427d8cf9:D4: abrir un carrito guardado encima soltaba la venta a medio cobrar. */
+const val VENTA_A_MEDIAS_NO_SE_REEMPLAZA =
+    "Esta venta ya tiene un cobro parcial: cobra primero su saldo pendiente y después restaura el carrito guardado."
+
+/**
+ * hz:427d8cf9:D4: lo que dice «¿Vaciar carrito?» de una venta a medio cobrar. 🔴 «Cuentas» enseña esa venta pero no la cobra
+ * (`puedeCobrarseDesdeLaLista`: con un pago normal ya registrado no ofrece «Cobrar»). Si un día la cobra, este texto cambia.
+ */
+fun vaciarVentaAMedias(faltaCents: Int): String =
+    "Esta venta ya tiene un cobro parcial y faltan ${com.avoqado.pos.core.util.formatMoneyFromCents(faltaCents)}. Si la vacías, quedará " +
+        "debiendo en Más › Cuentas y desde ahí no podrás cobrar lo que falta. Cobra primero su saldo pendiente."
+
 // D1 (26-oct, founder «B»): dividir en tienda pide conexión; una parte guardada sin red hace esperar al resto. Mismos textos en iOS.
 /** D10: «Por producto» en gris — promoción + descuento de toda la cuenta (o premio). */
 const val POR_PRODUCTO_CON_PROMOCION =
@@ -884,7 +900,7 @@ const val PARTE_SIN_RED_PAGADA_CON_ALGO_MAS =
 fun tituloDelAviso(aviso: String): String = when {
     aviso == PAGAR_DESPUES_EN_CURSO -> "Pagar después"
     aviso == DIVIDIR_SIN_CONEXION -> "Sin conexión"
-    aviso == VENTA_A_MEDIAS_CAMBIADA || aviso.startsWith("La primera parte de esta venta") ||
+    aviso == VENTA_A_MEDIAS_CAMBIADA || aviso == LO_QUE_FALTA_NO_SE_QUITA || aviso.startsWith("La primera parte de esta venta") ||
         aviso.startsWith("Al subir la primera parte") -> "Venta a medio cobrar"
     else -> "Venta de vales"
 }
@@ -1571,6 +1587,13 @@ class CartViewModel @Inject constructor(
 
     /** El carrito continúa una venta cobrada a medias (tiene saldo en su orden). */
     fun hayVentaAMedias(): Boolean = _pendingSplitOrder.value != null
+
+    /** Lo que le falta a la venta a medio cobrar, sin contar lo que se agregó después; null = no hay una. */
+    fun faltaPorCobrarCents(): Int? = _pendingSplitOrder.value?.let { venta ->
+        // La parte sin red ya subió y Avoqado dice que debe otra cantidad: vale la suya.
+        (_estadoDeParte.value as? com.avoqado.pos.payment.data.EstadoDeParte.SaldoDistinto)?.saldoCents?.takeIf { venta.parteEnCola != null }
+            ?: venta.totalCents
+    }
 
     /**
      * Hay un renglón que la orden no tiene, uno que lleva MÁS que en su foto, o el carrito creció en dinero (`addProduct`
@@ -2707,6 +2730,7 @@ class CartViewModel @Inject constructor(
      */
     fun quitarPromocion(instanceId: String) {
         if (cobroLoImpide()) return
+        if (_cartState.value.items.any { it.promotionInstanceId == instanceId && loQueFaltaLoImpide(it.id) }) return
         quitarLineasDePromocion(instanceId)
         soltarClientaDeLaClase() // el combo pudo traer su clase
         // D2: sin el combo, el descuento del cliente que bloqueaba vuelve a ponerse solo (si no se quitó). Sólo aquí, en lo que
@@ -2884,18 +2908,24 @@ class CartViewModel @Inject constructor(
     private fun esLineaFija(itemId: String): Boolean =
         _cartState.value.items.any { it.id == itemId && (it.locked || it.isPromotionLine) }
 
+    /** 🔴 DINERO: con una parte ya cobrada, el renglón [itemId] no baja de lo que traía al cobrarla ([quedan] = 0: quitarlo). Avisa. */
+    // Lo que falta no se quita ni se baja; lo agregado después sí (founder, 7-dic, para mesas: hz:bfdfe409:D3; aquí hz:427d8cf9:D4)
+    private fun loQueFaltaLoImpide(itemId: String, quedan: Int = 0): Boolean {
+        val enLaVenta = _pendingSplitOrder.value?.renglones?.find { it.id == itemId } ?: return false
+        if (quedan >= enLaVenta.quantity) return false
+        _avisoDeVales.value =
+            if (vaciarBloqueadoPorAbono()) com.avoqado.pos.payment.presentation.VALES_CON_ABONO else LO_QUE_FALTA_NO_SE_QUITA
+        return true
+    }
+
     /**
-     * Quitar un renglón a mano (deslizar, «Anular artículos», cantidad a cero). 🔴 D5 (Codex r5 #3): en una venta de vales con
-     * abono, quitar su «Saldo pendiente» la vaciaba igual que «Vaciar»: no se deja y se dice por qué. Los cobros por artículo
+     * Quitar un renglón a mano (deslizar, «Anular artículos», cantidad a cero). 🔴 D5 (Codex r5 #3) y hz:427d8cf9:D4: con una parte
+     * cobrada, quitar su «Saldo pendiente» la vaciaba igual que «Vaciar»: no se deja y se dice por qué. Los cobros por artículo
      * quitan lo pagado con [removeItem], sin pasar por aquí.
      */
     fun quitarPorElCajero(itemId: String): Boolean {
         if (cobroLoImpide()) return false
-        // Lo que se agregó encima sí se quita (es la salida de la regla 11); lo de la venta con abono, no.
-        if (vaciarBloqueadoPorAbono() && _pendingSplitOrder.value?.itemIds?.contains(itemId) == true) {
-            _avisoDeVales.value = com.avoqado.pos.payment.presentation.VALES_CON_ABONO
-            return false
-        }
+        if (loQueFaltaLoImpide(itemId)) return false
         removeItem(itemId)
         soltarClientaDeLaClase()
         // D2: lo que quitó el cajero (un combo, un vale sin apartado) pudo ser lo que bloqueaba el descuento del cliente.
@@ -2915,6 +2945,7 @@ class CartViewModel @Inject constructor(
             quitarPorElCajero(itemId)
             return
         }
+        if (loQueFaltaLoImpide(itemId, quedan = newQuantity)) return
         _cartState.update { state ->
             state.copy(
                 items = state.items.map {
@@ -2941,10 +2972,12 @@ class CartViewModel @Inject constructor(
         if (cobroLoImpide()) return
         if (esLineaFija(itemId)) return
         // Bajar de 1 es quitar el renglón: pasa por el mismo candado que deslizar (D5).
-        if ((_cartState.value.items.find { it.id == itemId }?.quantity ?: 0) <= 1) {
+        val cantidad = _cartState.value.items.find { it.id == itemId }?.quantity ?: 0
+        if (cantidad <= 1) {
             quitarPorElCajero(itemId)
             return
         }
+        if (loQueFaltaLoImpide(itemId, quedan = cantidad - 1)) return
         _cartState.update { state ->
             val item = state.items.find { it.id == itemId } ?: return@update state
             if (item.quantity <= 1) {
@@ -4736,7 +4769,8 @@ class CartViewModel @Inject constructor(
             return Restauracion.YaDejadaParaDespues
         }
         // D5 (Codex r3 #5): restaurar reemplaza el carrito; con una venta de vales con abono la escondía.
-        if (vaciarBloqueadoPorAbono()) return Restauracion.BloqueadaPorAbono
+        if (vaciarBloqueadoPorAbono()) return Restauracion.BloqueadaPorAbono(com.avoqado.pos.payment.presentation.VALES_CON_ABONO)
+        if (precioYaDecidido()) return Restauracion.BloqueadaPorAbono(VENTA_A_MEDIAS_NO_SE_REEMPLAZA) // hz:427d8cf9:D4
         savedCart.cobroIniciadoEn?.let {
             if (!confirmado || !savedCartsRepository.quitarMarca(savedCart.id)) return Restauracion.PideConfirmacion(it)
         }
