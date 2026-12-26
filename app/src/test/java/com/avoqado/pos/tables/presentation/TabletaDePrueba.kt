@@ -235,8 +235,10 @@ internal class TabletaDePrueba {
     val cuentas = ConcurrentHashMap<String, OrderDetail>()
     /** Cuántas veces se le pidió una cuenta al SERVIDOR. */
     val lecturas = AtomicInteger()
-    /** Cuántas veces se pidió el plano: es lo último que hace la app con cada respuesta de la cola. */
+    /** Cuántas veces se pidió el plano: es lo último que hace la app con cada respuesta de la cola. Pedido no es pintado: [planoAlDia]. */
     val planos = AtomicInteger()
+    /** Ya se pidió el plano [veces] veces y el último ya se pintó: entre una cosa y otra se sigue viendo el de antes (hz:ae1ef5f1:D9). */
+    fun planoAlDia(veces: Int): Boolean = planos.get() >= veces && !repo.isLoading.value
     @Volatile var plano: List<DiningTable> = planoConMesa4()
     /** Uno solo para la pantalla, el repositorio y la cola, como en la app: la cola revisa que quien guarda siga siendo quien está. */
     val storage = coloresDeMesaEnMemoria()

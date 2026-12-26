@@ -344,6 +344,27 @@ class RefundSubmitRulesTest {
         assertEquals(false, avisoDeSoloRegistro(enTerminal = false, hayOpciones = true, escogido = "BANK_TRANSFER", method = "OTHER"))
     }
 
+    // hz:801a9cf9:D5: con Uber o Rappi, «devuélvele el dinero» hacía que el negocio pagara dos veces.
+    @Test
+    fun `lo que cobro una app de reparto lo devuelve la app y no la cajera`() {
+        assertEquals("Esto sólo lo registra: lo devuelve Uber Eats, no tú. Si aún no lo hace, que el cliente lo pida en su app.", avisoDeQuienDevuelve("DELIVERY_APP", "Uber Eats"))
+        for (sinNombre in listOf(null, " ")) {
+            assertEquals("Esto sólo lo registra: lo devuelve la app donde pidió, no tú. Si aún no lo hace, que el cliente lo pida en su app.", avisoDeQuienDevuelve("DELIVERY_APP", sinNombre))
+        }
+    }
+
+    @Test
+    fun `una forma del negocio que cuenta como efectivo sale de la caja y no avisa`() {
+        assertEquals(null, avisoDeQuienDevuelve("CASH_DRAWER", "Vale de despensa"))
+    }
+
+    @Test
+    fun `sin el dato o con uno que esta version no conoce dice lo de siempre`() {
+        for (quien in listOf(null, "", "OTRO_NUEVO")) {
+            assertEquals("Esto sólo lo registra: devuélvele el dinero por el mismo medio con que pagó.", avisoDeQuienDevuelve(quien, "Clip"))
+        }
+    }
+
     @Test
     fun `una etiqueta del negocio igual a una opcion fija pasa a original`() {
         val opciones = opcionesParaDevolver("OTHER", "Efectivo de la caja")
