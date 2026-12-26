@@ -608,15 +608,14 @@ private fun MainScaffold(
     val avisoDeMesa by vigilanteDeAvisos.deMesa.collectAsState()
     val alcanceDeAvisos = rememberCoroutineScope()
     val enNotificaciones = pestanaDeLaRuta == MainTab.NOTIFICATIONS
-    // Quien ya está viendo la lista no necesita la franja.
-    LaunchedEffect(enNotificaciones, avisoDeMesa?.id) { if (enNotificaciones) vigilanteDeAvisos.entendido() }
     val franjaDeReservaDeMesa: @Composable () -> Unit = {
         val ventanasAbiertas by com.avoqado.pos.bloqueo.PantallaDelPos.ventanasAbiertas.collectAsState()
         val ventaAMedias = carritoVivo?.cartState?.collectAsState()?.value?.isEmpty == false
+        val importeTecleado by com.avoqado.pos.bloqueo.PantallaDelPos.importeTecleado.collectAsState()
         val tecladoAbierto = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
         com.avoqado.pos.notifications.presentation.FranjaDeReservaDeMesa(
             aviso = avisoDeMesa,
-            libre = enRaizDePestana && !enNotificaciones && ventanasAbiertas == 0 && !tapada && !guardandoAlta && !tecladoAbierto &&
+            libre = enRaizDePestana && !enNotificaciones && ventanasAbiertas == 0 && !tapada && !guardandoAlta && !tecladoAbierto && !importeTecleado &&
                 !(ventaAMedias && pestanaDeLaRuta == MainTab.CHECKOUT),
             cobrando = isPaying || isExchanging || cobrandoEnCobrar,
             quieta = { candadoEnLaCaja.quietaPor(3_000) },
@@ -629,7 +628,7 @@ private fun MainScaffold(
                     navigateToTab(MainTab.NOTIFICATIONS)
                 }
             },
-            onEntendido = vigilanteDeAvisos::entendido,
+            onEntendido = { vigilanteDeAvisos.entendido() },
         )
     }
     // Toda pestaña se registra con ésta y no con `composable` a secas: ver `AtrasEnLasPestanas.kt`.

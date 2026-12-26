@@ -10,6 +10,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runDesktopComposeUiTest
@@ -69,9 +70,10 @@ class FranjaDeReservaDeMesaEnLaEscenaTest {
         libre = true
         avanza()
         onNodeWithText(titulo).assertExists()
-        libre = false // ya puesta, no brinca
+        libre = false // ya puesta, no brinca; y «Ver» no saca de lo que está a medias
         avanza()
         onNodeWithText(titulo).assertExists()
+        onNodeWithText("Ver").assertIsNotEnabled()
         cobrando = true
         avanza()
         onNodeWithText(titulo).assertDoesNotExist()

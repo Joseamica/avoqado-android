@@ -3,6 +3,7 @@ package com.avoqado.pos.notifications.data
 import android.util.Log
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
+import com.avoqado.pos.core.data.network.conSello
 import com.avoqado.pos.notifications.data.model.AppNotification
 import com.avoqado.pos.notifications.data.model.NotificationsResponse
 import kotlinx.coroutines.CancellationException
@@ -17,12 +18,16 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/** Los avisos y la [SecureStorage.generacion] (persona y sucursal) con que se pidieron. */
-data class AvisosDeLaSesion(val sello: Long, val lista: List<AppNotification>)
+/**
+ * Los avisos y la [SecureStorage.generacion] (persona y sucursal) con que se pidieron. [horaDelServidor]: la de su respuesta, para no
+ * depender del reloj del aparato. [turno]: el orden en que salió la consulta.
+ */
+data class AvisosDeLaSesion(val sello: Long, val lista: List<AppNotification>, val horaDelServidor: Long? = null, val turno: Int = 0)
 
 @Singleton
 class NotificationsRepository @Inject constructor(
@@ -36,16 +41,19 @@ class NotificationsRepository @Inject constructor(
     /** La lista con la sesión que la pidió; `null` = todavía no se ha leído ninguna. */
     val avisos: StateFlow<AvisosDeLaSesion?> = _avisos.asStateFlow()
 
-    /** Sube al tocar «leer» y otra vez al contestar el SERVIDOR; con [leyendo] > 0 hay una lectura en camino. */
-    private val lecturas = AtomicInteger()
-    private val leyendo = AtomicInteger()
+    private val turnos = AtomicInteger()
+
+    /** Lo que se leyó aquí: una consulta que salió antes lo trae todavía sin leer. Si el SERVIDOR no lo recibió, se olvida. */
+    private val leidosAqui: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    private fun leido(a: AppNotification) = if (a.isRead) a else a.copy(readAt = java.time.Instant.now().toString())
 
     suspend fun fetchNotifications(page: Int = 1, limit: Int = 50) {
         val (sello, accessToken) = secureStorage.selloYAccess()
         // hz:4e87da3e:D8: la lista de quien salió no se le enseña a quien entra: se vacía antes de pedir la suya.
         if (_avisos.value?.let { it.sello != sello } == true) clearCache()
         val token = accessToken ?: return
-        val lecturasAlPedir = lecturas.get()
+        val turno = turnos.incrementAndGet()
 
         try {
             val request = Request.Builder()
@@ -53,16 +61,18 @@ class NotificationsRepository @Inject constructor(
                 .header("Authorization", "Bearer $token")
                 .build()
 
-            val (responseCode, body) = withContext(Dispatchers.IO) {
-                client.newCall(request).execute().use { it.code to (it.body?.string() ?: "") }
+            val (responseCode, hora, body) = withContext(Dispatchers.IO) {
+                client.newCall(request).execute().use { Triple(it.code, it.headers.getDate("Date")?.time, it.body?.string() ?: "") }
             }
             if (responseCode in 200..299 && body.isNotEmpty()) {
                 val result = json.decodeFromString<NotificationsResponse>(body)
-                // Salió antes de que alguien leyera un aviso: lo regresaría a «sin leer». La siguiente consulta trae lo bueno.
-                if (leyendo.get() > 0 || lecturas.get() != lecturasAlPedir) return
                 // Una respuesta que salió con la sesión anterior tampoco se publica (hz:4e87da3e:D8).
                 val publicada = secureStorage.siSigueLaGeneracion(sello) {
-                    _avisos.value = AvisosDeLaSesion(sello, result.data.notifications)
+                    _avisos.update { a ->
+                        // Contestó tarde: ya se publicó una consulta que salió después.
+                        if (a != null && a.sello == sello && a.turno > turno) a
+                        else AvisosDeLaSesion(sello, result.data.notifications.map { if (it.id in leidosAqui) leido(it) else it }, hora, turno)
+                    }
                 }
                 if (!publicada) Log.d("🔔", "Avisos de una sesión que ya no está: no se enseñan")
             }
@@ -80,28 +90,32 @@ class NotificationsRepository @Inject constructor(
 
     /** Baja en la pantalla al toque y luego se lo dice al SERVIDOR. */
     private suspend fun marcar(ruta: String, cual: (AppNotification) -> Boolean) {
-        val token = secureStorage.accessToken ?: return
-        leyendo.incrementAndGet()
-        lecturas.incrementAndGet()
-        val ahora = java.time.Instant.now().toString()
-        _avisos.update { a -> a?.copy(lista = a.lista.map { if (!it.isRead && cual(it)) it.copy(readAt = ahora) else it }) }
+        val (sello, accessToken) = secureStorage.selloYAccess()
+        val token = accessToken ?: return
+        val estos = _avisos.value?.lista.orEmpty().filter { !it.isRead && cual(it) }.map { it.id }.toSet()
+        // Primero se anota y luego se pinta: una consulta que publique en medio ya los trae leídos.
+        leidosAqui += estos
+        _avisos.update { a -> a?.copy(lista = a.lista.map { if (it.id in estos) leido(it) else it }) }
 
+        var recibido = false
         try {
             val request = Request.Builder()
                 .url("${ApiConstants.BASE_URL}/mobile/notifications/$ruta")
+                // Quien toca es quien lee: si entra otra persona antes de que salga, no le marca los suyos.
+                .conSello(sello)
                 .header("Authorization", "Bearer $token")
                 .patch("".toRequestBody("application/json".toMediaType()))
                 .build()
 
             val responseCode = withContext(Dispatchers.IO) { client.newCall(request).execute().use { it.code } }
-            if (responseCode !in 200..299) Log.e("🔔", "❌ $ruta: $responseCode")
+            recibido = responseCode in 200..299
+            if (!recibido) Log.e("🔔", "❌ $ruta: $responseCode")
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e("🔔", "❌ $ruta: ${e.message}")
         } finally {
-            lecturas.incrementAndGet()
-            leyendo.decrementAndGet()
+            if (!recibido) leidosAqui -= estos
         }
     }
 

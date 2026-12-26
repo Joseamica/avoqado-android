@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.notifications.data.NotificationsRepository
+import com.avoqado.pos.notifications.data.VigilanteDeAvisos
 import com.avoqado.pos.notifications.data.model.AppNotification
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,7 +20,12 @@ import javax.inject.Inject
 class NotificationsViewModel @Inject constructor(
     private val repository: NotificationsRepository,
     private val secureStorage: SecureStorage,
+    private val vigilante: VigilanteDeAvisos,
 ) : ViewModel() {
+
+    /** La reserva de mesa que espera su franja: si ya está en la lista que se ve, no hace falta. */
+    val avisoDeMesa: StateFlow<AppNotification?> get() = vigilante.deMesa
+    fun yaLaVe(id: String) = vigilante.entendido(id)
 
     val notifications: StateFlow<List<AppNotification>> = repository.avisos.map { it?.lista.orEmpty() }
         .stateIn(viewModelScope, SharingStarted.Eagerly, repository.avisos.value?.lista.orEmpty())

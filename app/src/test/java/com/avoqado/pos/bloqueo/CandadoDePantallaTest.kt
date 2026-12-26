@@ -819,5 +819,11 @@ class CandadoDePantallaTest {
         assertFalse(candado.quietaPor(3_000))
         ahora += 1
         assertTrue(candado.quietaPor(3_000))
+        candado.actividad(dedoPuesto = true)
+        ahora += 60_000
+        assertFalse("sigue con el dedo puesto", candado.quietaPor(3_000))
+        candado.actividad(dedoPuesto = false)
+        ahora += 3_000
+        assertTrue(candado.quietaPor(3_000))
     }
 }

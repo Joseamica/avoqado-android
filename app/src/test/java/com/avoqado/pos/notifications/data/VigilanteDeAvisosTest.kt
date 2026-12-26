@@ -8,6 +8,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -34,9 +35,10 @@ class VigilanteDeAvisosTest {
         val vigilante = VigilanteDeAvisos(
             leer = {
                 consultas++
-                if (red.value) avisos.value = AvisosDeLaSesion(sesion.value, servidor)
+                if (red.value) avisos.value = AvisosDeLaSesion(sesion.value, servidor, horaDelServidor = HORA + scope.currentTime)
             },
             avisos = avisos, sesion = sesion, sucursal = { venue }, conectado = red, sonar = { sonidos++ }, scope = scope.backgroundScope,
+            reloj = { scope.currentTime },
         )
         val sinLeer get() = vigilante.sinLeer.value
         val franja get() = vigilante.deMesa.value?.id
@@ -93,6 +95,41 @@ class VigilanteDeAvisosTest {
         assertEquals(1, c.sinLeer)
         assertEquals(0, c.sonidos)
         assertNull(c.franja)
+    }
+
+    @Test
+    fun `abrio sin internet y al volver la primera lista avisa lo que llego mientras, no lo de antes`() = caja { c ->
+        fun a(id: String, ms: Long) = mesa(id).copy(createdAt = java.time.Instant.ofEpochMilli(HORA + ms).toString())
+        c.red.value = false
+        c.vigilante.onStart(owner); runCurrent()
+        pasaUnMinuto()
+        c.servidor = listOf(a("mientras", 30_000), a("de-ayer", -86_400_000))
+        c.red.value = true; runCurrent()
+        assertEquals(2, c.sinLeer)
+        assertEquals("mientras", c.franja)
+        assertEquals(1, c.sonidos)
+        c.vigilante.entendido("mientras"); runCurrent()
+        assertNull("la de ayer no esperaba turno", c.franja)
+    }
+
+    @Test
+    fun `lo de quien salio no le suena a quien entra`() = caja { c ->
+        c.vigilante.onStart(owner); runCurrent()
+        // La lista de la 1 se publica y, antes de procesarla, entra la 2.
+        c.avisos.value = AvisosDeLaSesion(1L, listOf(mesa("m1")))
+        c.sesion.value = 2L
+        runCurrent()
+        assertEquals(0, c.sonidos)
+        assertNull(c.franja)
+    }
+
+    @Test
+    fun `ver una en la lista no descarta las demas`() = caja { c ->
+        c.vigilante.onStart(owner); runCurrent()
+        c.servidor = listOf(mesa("m2"), mesa("m1"))
+        pasaUnMinuto()
+        c.vigilante.entendido("m2"); runCurrent()
+        assertEquals("m1", c.franja)
     }
 
     @Test
@@ -156,7 +193,7 @@ class VigilanteDeAvisosTest {
         val pedidas = mutableListOf<Long>()
         val v = VigilanteDeAvisos(
             leer = { pedidas += sesion.value; if (sesion.value == 1L) kotlinx.coroutines.awaitCancellation() },
-            avisos = MutableStateFlow(null), sesion = sesion, sucursal = { "v1" }, conectado = MutableStateFlow(true), sonar = {}, scope = backgroundScope,
+            avisos = MutableStateFlow(null), sesion = sesion, sucursal = { "v1" }, conectado = MutableStateFlow(true), sonar = {}, scope = backgroundScope, reloj = { currentTime },
         )
         v.onStart(owner); runCurrent()
         sesion.value = 2L; runCurrent()
@@ -181,4 +218,6 @@ class VigilanteDeAvisosTest {
         assertEquals("9", textoDeSinLeer(9))
         assertEquals("9+", textoDeSinLeer(10))
     }
+
+    private companion object { const val HORA = 1_798_300_000_000L }
 }

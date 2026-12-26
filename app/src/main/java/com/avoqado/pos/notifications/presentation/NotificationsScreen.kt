@@ -123,6 +123,12 @@ private fun NotificationsContent(
         }
     }
 
+    // Sólo la que está en el filtro que se ve: en «Cuenta» una reserva no aparece, y su franja sale al salir de aquí (hz:9a208117:D1).
+    val avisoDeMesa by viewModel.avisoDeMesa.collectAsState()
+    LaunchedEffect(avisoDeMesa?.id, filteredNotifications) {
+        avisoDeMesa?.id?.let { id -> if (filteredNotifications.any { it.id == id }) viewModel.yaLaVe(id) }
+    }
+
     val unreadCount = notifications.count { !it.isRead }
 
     anuncioAbierto?.let { id ->

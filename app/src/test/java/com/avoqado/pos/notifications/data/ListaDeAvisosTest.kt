@@ -2,6 +2,7 @@ package com.avoqado.pos.notifications.data
 
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
+import com.avoqado.pos.core.data.network.sello
 import io.mockk.every
 import io.mockk.mockk
 import java.io.IOException
@@ -84,6 +85,54 @@ class ListaDeAvisosTest {
         repo.fetchNotifications()
         repo.markAsRead("a")
         assertEquals(listOf("b"), repo.sinLeer())
+    }
+
+    @Test
+    fun `una consulta que coincide con una lectura si trae lo nuevo`() = runBlocking {
+        lateinit var repo: NotificationsRepository
+        var servidor = dosSinLeer
+        repo = NotificationsRepository(almacen, cliente {
+            if (it.method == "PATCH") { servidor = dosSinLeer.replace("[{", "[{\"id\":\"nueva\",\"title\":\"n\"},{"); runBlocking { repo.fetchNotifications() } }
+            servidor
+        })
+        repo.fetchNotifications()
+        repo.markAsRead("a")
+        assertEquals(listOf("nueva", "b"), repo.sinLeer())
+    }
+
+    @Test
+    fun `una consulta vieja que contesta al ultimo no pisa a la nueva`() = runBlocking {
+        val salio = CountDownLatch(1)
+        val contesta = CountDownLatch(1)
+        var consultas = 0
+        val repo = NotificationsRepository(almacen, cliente {
+            if (++consultas == 1) { salio.countDown(); contesta.await(5, TimeUnit.SECONDS); dosSinLeer.replace("{\"id\":\"a\",\"title\":\"a\"},", "") } else dosSinLeer
+        })
+        val vieja = async(Dispatchers.IO) { repo.fetchNotifications() }
+        salio.await(5, TimeUnit.SECONDS)
+        repo.fetchNotifications()
+        contesta.countDown()
+        vieja.await()
+        assertEquals(listOf("a", "b"), repo.sinLeer())
+    }
+
+    @Test
+    fun `si el servidor no recibio la lectura, la siguiente consulta dice la verdad`() = runBlocking {
+        val repo = NotificationsRepository(almacen, cliente { if (it.method == "PATCH") throw IOException("sin red") else dosSinLeer })
+        repo.fetchNotifications()
+        repo.markAsRead("a")
+        assertEquals("baja al toque", listOf("b"), repo.sinLeer())
+        repo.fetchNotifications()
+        assertEquals(listOf("a", "b"), repo.sinLeer())
+    }
+
+    @Test
+    fun `marcar leido sale con el sello de quien toco`() = runBlocking {
+        val sellos = mutableListOf<Long?>()
+        val repo = NotificationsRepository(almacen, cliente { if (it.method == "PATCH") sellos += it.sello; dosSinLeer })
+        repo.fetchNotifications()
+        repo.markAllAsRead()
+        assertEquals(listOf<Long?>(1L), sellos)
     }
 
     @Test

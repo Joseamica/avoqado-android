@@ -73,7 +73,8 @@ internal fun FranjaDeReservaDeMesa(
             )
             // Si llega otro justo al tocar, el toque no abre el que no se leyó.
             val tocar = sinToqueRepetido(visto.id)
-            TextButton(onClick = { tocar { onVer(visto) } }) { Text("Ver") }
+            // Con algo a medias, irse a la reserva lo perdería: se apaga hasta que la caja quede libre.
+            TextButton(onClick = { tocar { onVer(visto) } }, enabled = libre) { Text("Ver") }
             TextButton(onClick = { tocar(onEntendido) }) { Text("Entendido") }
         }
     }
