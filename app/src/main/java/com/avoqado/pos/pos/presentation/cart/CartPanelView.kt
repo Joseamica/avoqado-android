@@ -107,13 +107,13 @@ internal fun SelectorDeTipo(orderType: String, onOrderTypeChange: (String) -> Un
     }
 }
 
-/** hz:0dc01bdd:D3: el tipo ANTES del primer producto («para llevar» es lo primero que dice el cliente). Con productos va en su sección. */
+/**
+ * hz:0dc01bdd:D3: el tipo ANTES del primer producto («para llevar» es lo primero que dice el cliente). En el carrito vacío, y en la pantalla de
+ * Cobrar del teléfono. Ahí se queda también con productos: al quitarse, la lista brincaba y el segundo toque caía en otro producto (N86, 26-dic).
+ */
 @Composable
-internal fun TipoSinProductos(cartState: CartState, seOfrece: Boolean, onOrderTypeChange: (String) -> Unit) {
-    if (!cartState.isEmpty || !seOfrece) return
-    Box(Modifier.fillMaxWidth().padding(horizontal = AvoqadoTheme.spacing.lg, vertical = AvoqadoTheme.spacing.sm)) {
-        SelectorDeTipo(cartState.orderType, onOrderTypeChange)
-    }
+internal fun TipoDeLaVenta(orderType: String, seOfrece: Boolean, modifier: Modifier = Modifier, onOrderTypeChange: (String) -> Unit) {
+    if (seOfrece) Box(modifier.fillMaxWidth().padding(horizontal = AvoqadoTheme.spacing.lg)) { SelectorDeTipo(orderType, onOrderTypeChange) }
 }
 
 @Composable
@@ -253,7 +253,7 @@ fun CartPanelView(
 
             // Cart Content
             if (cartState.isEmpty) {
-                TipoSinProductos(cartState, conTipoSinProductos, onOrderTypeChange)
+                TipoDeLaVenta(cartState.orderType, conTipoSinProductos, Modifier.padding(vertical = AvoqadoTheme.spacing.sm), onOrderTypeChange)
                 // Empty state with cart icon (matching iOS)
                 Column(
                     modifier = Modifier

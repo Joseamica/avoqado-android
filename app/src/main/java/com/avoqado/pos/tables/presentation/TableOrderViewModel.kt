@@ -2874,6 +2874,9 @@ class TableOrderViewModel @Inject constructor(
     /** null = todavía no se sabe. [leida]: la cuenta que la pantalla está observando, para que se repinte con ella. */
     internal fun tipoDeLaCuenta(leida: OrderDetail? = _check.value): String? = tableSession.current()?.let { tipoDe(it, leida) }
 
+    /** hz:0dc01bdd:D3 (Codex, código r1 #2): ya pagada, su tipo no se cambia, y se dice por qué. */
+    internal fun puedeCambiarElTipo(): Boolean = motivoCobradaAqui?.let { showBlockedReason(it); false } ?: true
+
     /** Cómo le dice la cocina a esta cuenta, en papel y en pantalla: «Mesa 5» o «Mesa 5 · Para llevar». */
     internal fun etiquetaDeCocina(s: TableSession.Active): String = etiquetaConTipo(s.etiqueta, tipoDe(s))
 

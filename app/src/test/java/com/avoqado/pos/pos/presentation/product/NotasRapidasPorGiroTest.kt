@@ -39,8 +39,9 @@ class NotasRapidasPorGiroTest {
     private val vendeComida get() = !giroSinComida(giro)
     private fun toca(texto: String) { compose.onNodeWithText(texto).performSemanticsAction(SemanticsActions.OnClick); compose.waitForIdle() }
 
-    /** Las dos, o ninguna, y siempre el campo. */
+    /** Las dos y la cocina, o ninguna, y siempre el campo. */
     private fun rapidas(cuantas: Int) {
+        compose.onAllNodesWithText("cocina", substring = true).assertCountEquals(cuantas) // una estética no tiene
         listOf("Notas rápidas", "Sin cebolla").forEach { compose.onAllNodesWithText(it).assertCountEquals(cuantas) }
         compose.onNode(hasSetTextAction()).assertExists()
     }

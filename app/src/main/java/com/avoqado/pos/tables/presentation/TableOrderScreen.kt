@@ -601,6 +601,7 @@ fun TableOrderScreen(
     SigueElCobro(viewModel, abrirElCobro = { abrirElCobro() }, partesIguales = { firePartesIguales() })
 
     val tipoDeLaCuenta = viewModel.tipoDeLaCuenta(check)
+    val elegirTipo: () -> Unit = { if (!blockIfReadOnly() && viewModel.puedeCambiarElTipo()) showFulfillmentDialog = true }
     val cambiarNota: (String, String?) -> Unit = { id, nota -> if (!isSending && !blockIfReadOnly()) viewModel.updatePendingNote(id, nota) }
     Box(modifier = Modifier.fillMaxSize()) {
     if (!showPayment) Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
@@ -621,7 +622,7 @@ fun TableOrderScreen(
                     onSwitchCheck = { showCheckSwitcher = true },
                     porSincronizar = viewModel.separacionPorSincronizar,
                     tipo = tipoDeLaCuenta,
-                    onTipo = { if (!blockIfReadOnly()) showFulfillmentDialog = true },
+                    onTipo = elegirTipo,
                 )
                 if (readOnlyCheck) {
                     ReadOnlyOwnershipBanner(ownerName = lockOwnerName, puedeCobrar = !readOnlyForPayment)
@@ -782,7 +783,7 @@ fun TableOrderScreen(
                                 },
                                 onNameNotes = { showNameNotesDialog = true },
                                 onCovers = { showCoversDialog = true },
-                                onTipoDePedido = { showFulfillmentDialog = true },
+                                onTipoDePedido = elegirTipo,
                                 tipoConocido = tipoDeLaCuenta != null,
                                 onDescuentos = { showDiscountsDialog = true },
                                 onSepararCuenta = { showSplitCheckDialog = true },
@@ -980,7 +981,7 @@ fun TableOrderScreen(
                                 },
                                 onNameNotes = { showNameNotesDialog = true },
                                 onCovers = { showCoversDialog = true },
-                                onTipoDePedido = { showFulfillmentDialog = true },
+                                onTipoDePedido = elegirTipo,
                                 tipoConocido = tipoDeLaCuenta != null,
                                 onDescuentos = { showDiscountsDialog = true },
                                 onSepararCuenta = { showSplitCheckDialog = true },

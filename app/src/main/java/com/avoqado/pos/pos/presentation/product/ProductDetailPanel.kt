@@ -446,8 +446,8 @@ private fun ProductDetailContent(
                         NoteSubView(
                             currentNote = notaDelExtra(selectedModifiers, grupo.id, opcion.id) ?: "",
                             title = "Nota de ${opcion.name}",
-                            ayuda = "Se mostrará en la cocina debajo de «${opcion.name}».",
                             conNotasRapidas = conNotasRapidas,
+                            ayuda = "Se mostrará ${if (conNotasRapidas) "en la cocina " else ""}debajo de «${opcion.name}».",
                             onSave = { guardar(it) },
                             onClear = { guardar(null) },
                             onBack = {
@@ -955,9 +955,9 @@ internal fun NoteSubView(
     onBack: () -> Unit,
     /** D40: la misma pantalla sirve para la nota de una parte («Nota de Consomé»). */
     title: String = "Nota del producto",
-    ayuda: String = "Agrega una nota para este producto. Se mostrará en el ticket y en la cocina.",
-    /** hz:0dc01bdd:D5: las «Notas rápidas» son de comida; false en los giros de `giroSinComida`. */
+    /** hz:0dc01bdd:D5: las «Notas rápidas» y la cocina son de comida; false en los giros de `giroSinComida`. */
     conNotasRapidas: Boolean = true,
+    ayuda: String = "Agrega una nota para este producto. Se mostrará en el ticket${if (conNotasRapidas) " y en la cocina" else ""}.",
 ) {
     // D20: el cursor empieza al final de la nota que ya tenía (con el foco solo, quedaba al principio).
     var campo by remember { mutableStateOf(TextFieldValue(currentNote, TextRange(currentNote.length))) }

@@ -99,7 +99,7 @@ import com.avoqado.pos.pos.data.model.Promotion
 import com.avoqado.pos.pos.presentation.cart.CartPanelView
 import com.avoqado.pos.pos.presentation.cart.CartState
 import com.avoqado.pos.pos.presentation.cart.CartViewModel
-import com.avoqado.pos.pos.presentation.cart.TipoSinProductos
+import com.avoqado.pos.pos.presentation.cart.TipoDeLaVenta
 import com.avoqado.pos.pos.presentation.cart.ResultadoPagarDespues
 import com.avoqado.pos.pos.presentation.cart.ScannedBarcodeResult
 import com.avoqado.pos.pos.presentation.cart.StaffSelectorSheet
@@ -1243,8 +1243,8 @@ fun CheckoutScreen(
                         onBarcodeScan = { showBarcodeScanner = true },
                     )
 
-                    // hz:0dc01bdd:D3 (Codex r1 #5): en el teléfono el carrito vacío no se puede abrir; antes del primer producto se elige aquí.
-                    TipoSinProductos(cartState, vendeComida) { cartViewModel.setOrderType(it) }
+                    // hz:0dc01bdd:D3 (Codex r1 #5): en el teléfono el carrito vacío no se puede abrir; se elige aquí.
+                    TipoDeLaVenta(cartState.orderType, vendeComida, Modifier.padding(bottom = AvoqadoTheme.spacing.sm)) { cartViewModel.setOrderType(it) }
 
                     // Tab selector
                     TabSelectorView(

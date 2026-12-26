@@ -75,22 +75,23 @@ class SelectorDeTipoTest {
 
     // MARK: - En el teléfono el carrito vacío no se puede abrir (Codex r1 #5): va en la pantalla de Cobrar
 
-    @Test fun `en el telefono se elige antes de agregar nada, y con productos se va a su carrito`() {
-        compose.setContent { AvoqadoTheme { TipoSinProductos(venta, seOfrece = !giroSinComida(giro), elegir) } }
+    /** Visto en la N86 (26-dic): al meter el primer producto se quitaba, la lista brincaba hacia arriba y el segundo toque caía en otro producto. */
+    @Test fun `en el telefono se elige antes de agregar nada, y con productos no se mueve de su lugar`() {
+        compose.setContent { AvoqadoTheme { TipoDeLaVenta(venta.orderType, seOfrece = !giroSinComida(giro), onOrderTypeChange = elegir) } }
         compose.onNodeWithText("En el local").performClick()
         compose.onNodeWithText("Para llevar").performClick()
         assertEquals("TAKEOUT", venta.orderType)
         venta = venta.copy(items = listOf(latte))
+        compose.onNodeWithText("Para llevar").assertHasClickAction()
+        giro = "SALON"
         noSeLee("Para llevar")
-        venta = CartState(); giro = "SALON"
-        noSeLee("En el local")
     }
 
     /** `CheckoutScreen` no se puede montar aquí (pide todos sus ViewModels): se vigila que su parte de teléfono lo pinte, antes de las pestañas. */
     @Test fun `la pantalla de Cobrar del telefono lo pone arriba de las pestanas`() {
         val telefono = File("src/main/java/com/avoqado/pos/pos/presentation/checkout/CheckoutScreen.kt").readText()
             .substringAfter("// iPhone-style: full-screen with bottom cart bar").substringBefore("IPhoneCartBar(")
-        val selector = telefono.indexOf("TipoSinProductos(cartState, vendeComida)")
+        val selector = telefono.indexOf("TipoDeLaVenta(cartState.orderType, vendeComida")
         assertTrue(selector > 0 && selector < telefono.indexOf("tabs = pestanasTelefono"))
     }
 }
