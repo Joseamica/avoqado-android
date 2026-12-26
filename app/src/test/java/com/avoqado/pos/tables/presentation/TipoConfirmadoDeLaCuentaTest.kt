@@ -22,6 +22,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -521,5 +522,28 @@ class TipoConfirmadoDeLaCuentaTest : ConTabletaDePrueba() {
         assertTrue(pantalla.blockedNotice.value, abreElCobro(pantalla))
         assertEquals(3500, tablet.sesion.current()?.totalCents)
         assertEquals(listOf("OPEN_TABLE PENDING", "UPDATE_DETAILS PENDING", "ADD_ITEMS PENDING"), tablet.enLaCola())
+    }
+
+    /** Visto en la tableta el 26-dic: la cuenta que el SERVIDOR ya conocía se cobraba sin internet, y con «Recoger» dejaba de poderse. */
+    @Test fun `sin internet la cuenta que ya estaba en el SERVIDOR se cobra aunque se le cambie el tipo`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        elige(pantalla, "PICKUP")
+        assertTrue(pantalla.blockedNotice.value, abreElCobro(pantalla))
+        assertEquals(24750, tablet.sesion.current()?.totalCents)
+        assertEquals(listOf("UPDATE_DETAILS PENDING"), tablet.enLaCola())
+    }
+
+    /** Vecinas: con internet el cobro no se le adelanta (Codex r4), y los comensales sí pueden cambiar lo que se debe. */
+    @Test fun `con internet, o con comensales en el cambio, el cobro si espera a que suba`() = runTest {
+        val enLinea = mesa4EnPantalla(sinRed = false)
+        tablet.encolar("UPDATE_DETAILS", """{"orderId":"o1","orderType":"PICKUP"}""")
+        assertFalse(abreElCobro(enLinea))
+        assertEquals(CAMBIOS_SIN_SINCRONIZAR, enLinea.blockedNotice.value)
+
+        tablet.conRed.value = false
+        tablet.encolar("UPDATE_DETAILS", """{"orderId":"o1","covers":8}""")
+        esperarHasta("terminar de releer") { !enLinea.isLoadingCheck.value }
+        assertFalse(abreElCobro(enLinea))
+        assertEquals(CAMBIOS_SIN_SINCRONIZAR, enLinea.blockedNotice.value)
     }
 }
