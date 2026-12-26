@@ -61,7 +61,14 @@ class RefundApiException(
      * prueba (`false`, el default) lo pendiente del saldo a favor se conserva (Codex apps r2-r3, P1).
      */
     val delServidor: Boolean = false,
-) : Exception(message)
+) : Exception(message) {
+    /**
+     * ¿Este «no» prueba que con esa llave no quedó nada escrito? Sólo entonces se recalcula y se relee. Un 403 no lo prueba: el SERVIDOR
+     * pide el PIN ANTES de reconocer la llave, así que el reembolso pudo quedar hecho y perderse la respuesta (hz:801a9cf9:D2).
+     */
+    val esDefinitivo: Boolean get() = delServidor && statusCode in 400..499 && statusCode !in setOf(401, 403, 408, 429) &&
+        code != "IDEMPOTENCY_KEY_REUSED"
+}
 
 @Serializable
 data class RefundResult(
@@ -252,7 +259,7 @@ class RefundRepository @Inject constructor(
             }
             when (code) {
                 in 200..299 -> jsonReembolsos.decodeFromString<RefundPreviewResponse>(texto).data?.let { Reparto.Listo(it) } ?: Reparto.Fallo(null)
-                in 400..499 -> Reparto.Fallo(runCatching { jsonReembolsos.decodeFromString<AssociatedRefundResponse>(texto) }.getOrNull()?.message ?: "Error $code")
+                in 400..499 -> Reparto.Fallo(runCatching { jsonReembolsos.decodeFromString<AssociatedRefundResponse>(texto) }.getOrNull()?.message)
                 else -> Reparto.Fallo(null)
             }
         } catch (e: kotlinx.coroutines.CancellationException) {

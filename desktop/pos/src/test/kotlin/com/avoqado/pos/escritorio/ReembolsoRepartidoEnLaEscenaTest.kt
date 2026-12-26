@@ -4,6 +4,7 @@ import android.view.View
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -56,6 +57,7 @@ import okhttp3.OkHttpClient
 class ReembolsoRepartidoEnLaEscenaTest {
     private val enviados = CopyOnWriteArrayList<String>()
     private val preguntas = CopyOnWriteArrayList<String>()
+    private val aLaTerminal = CopyOnWriteArrayList<String>()
 
     /** Estado y cuerpo; `null` = el SERVIDOR lo recibió y la respuesta se perdió. */
     @Volatile private var vistaPrevia: Pair<Int, String> = 200 to reparto(30000, 50000)
@@ -66,11 +68,16 @@ class ReembolsoRepartidoEnLaEscenaTest {
         createContext("/") { x ->
             x.use {
                 val cuerpo = it.requestBody.readBytes().decodeToString()
-                val contesta = if (it.requestURI.path.endsWith("/preview")) vistaPrevia.also { preguntas += cuerpo } else {
-                    enviados += cuerpo
-                    if (respuestas.isEmpty()) hecho else respuestas.removeAt(0)
+                val ruta = it.requestURI.path
+                val contesta = when {
+                    ruta.endsWith("/preview") -> vistaPrevia.also { preguntas += cuerpo }
+                    ruta.endsWith("/terminals/online") -> 200 to """{"success":true,"terminals":[{"terminalId":"t1","name":"Caja"}]}"""
+                    ruta.endsWith("/refund-request") -> (200 to "{}").also { aLaTerminal += cuerpo }
+                    else -> { enviados += cuerpo; if (respuestas.isEmpty()) hecho else respuestas.removeAt(0) }
                 }
                 if (contesta != null) {
+                    // Como el SERVIDOR de verdad: el eco prueba que la respuesta es suya.
+                    it.requestHeaders.getFirst("X-Correlation-ID")?.let { id -> it.responseHeaders.add("X-Correlation-ID", id) }
                     val bytes = contesta.second.toByteArray()
                     it.sendResponseHeaders(contesta.first, bytes.size.toLong())
                     it.responseBody.write(bytes)
@@ -101,6 +108,8 @@ class ReembolsoRepartidoEnLaEscenaTest {
     @AfterTest fun soltar() = servidor.stop(0)
 
     private val montaje = mutableIntStateOf(0)
+    /** La venta como la relee el detalle después de un «no». */
+    private val releida = mutableStateOf<Transaction?>(null)
     private var terminado = 0
     private var aviso: String? = null
     private var rechazos = 0
@@ -115,6 +124,8 @@ class ReembolsoRepartidoEnLaEscenaTest {
             val conexion = Escritorio.crearViewModel(ConexionDeDevolucionViewModel::class.java, SavedStateHandle())
             val saldo = Escritorio.crearViewModel(SaldoAFavorDelReembolsoViewModel::class.java, SavedStateHandle())
             BorradorDelReembolso.olvidar("${operacion.id}|${almacen.userId}")
+            val terminales = inyector.getInstance(TerminalPaymentService::class.java)
+            terminales.baseUrl = repositorio.baseUrl
             setContent {
                 CompositionLocalProvider(
                     LocalContext provides Escritorio.contexto,
@@ -125,8 +136,8 @@ class ReembolsoRepartidoEnLaEscenaTest {
                 ) {
                     AvoqadoTheme(darkTheme = false) { key(montaje.intValue) {
                         IssueRefundSheet(
-                            transaction = operacion, maxRefundable = operacion.remainingRefundable, refundRepository = repositorio,
-                            terminalPaymentService = inyector.getInstance(TerminalPaymentService::class.java),
+                            transaction = releida.value ?: operacion, maxRefundable = operacion.remainingRefundable, refundRepository = repositorio,
+                            terminalPaymentService = terminales,
                             puedeDevolverEnEfectivo = true, codigoDeEncargadoActivo = false, onDismiss = {}, onRefunded = { terminado++; aviso = it }, alRechazar = { rechazos++ },
                             conexion = conexion, saldo = saldo,
                         )
@@ -200,6 +211,46 @@ class ReembolsoRepartidoEnLaEscenaTest {
         }
     }
 
+    @Test fun `P1 se pierde la respuesta y luego se cancela el PIN - el siguiente toque sigue siendo el mismo reembolso`() {
+        respuestas += null
+        respuestas += 403 to """{"success":false,"message":"No tienes permiso"}"""
+        pantalla {
+            escoger()
+            esperar("Reembolsar $800.00")
+            onNodeWithText("Reembolsar $800.00").performClick()
+            esperar("Antes de repetirlo, revisa en Ventas")
+            // Ya quedó hecho: otra llave con lo que diga ahora la vista previa sería un segundo reembolso.
+            vistaPrevia = 200 to reparto(10000, 70000)
+            onNodeWithText("Reembolsar $800.00").performClick()
+            waitUntil("llega el no", 20_000) { enviados.size == 2 }
+            esperar("permiso")
+            onNodeWithText("Reembolsar $800.00").assertIsEnabled().performClick()
+            waitUntil("termina", 20_000) { terminado == 1 }
+            assertEquals(1, enviados.toSet().size, "los tres toques llevan la misma llave y las mismas partes")
+            assertEquals(0, rechazos)
+        }
+    }
+
+    @Test fun `lo que otra caja ya devolvio deja de estar marcado y no viaja en cero`() {
+        val gorra = TransactionItem(id = "a2", productName = "Gorra", unitPrice = 100.0, amount = 100.0, remainingQty = 1)
+        val dos = venta.copy(items = venta.items + gorra)
+        respuestas += 409 to """{"success":false,"code":"REFUND_SPLIT_CHANGED","message":"Lo que queda por devolver cambió."}"""
+        vistaPrevia = 200 to reparto(30000, 60000)
+        pantalla(operacion = dos) {
+            onNodeWithText("Gorra").performClick()
+            escoger()
+            esperar("Reembolsar $900.00")
+            onNodeWithText("Reembolsar $900.00").performClick()
+            waitUntil("se relee la venta", 20_000) { rechazos == 1 }
+            vistaPrevia = 200 to reparto(5000, 5000)
+            releida.value = dos.copy(items = listOf(venta.items.single().copy(refundedQty = 1, remainingQty = 0), gorra))
+            esperar("Reembolsar $100.00")
+            onNodeWithText("Reembolsar $100.00").assertIsEnabled().performClick()
+            waitUntil("termina", 20_000) { terminado == 1 }
+            assertEquals("""[{"orderItemId":"a2","quantity":1}]""", campo(enviados.last(), "items"))
+        }
+    }
+
     @Test fun `si todo sale de otro cobro lo ensena antes y el detalle se entera despues`() {
         vistaPrevia = 200 to """{"success":true,"data":{"totalCents":80000,"tipAvailableCents":0,"tipDefault":false,"parts":[
             {"paymentId":"otro","saleCents":80000,"tipCents":0,"method":"BANK_TRANSFER","label":null,"refundToGiftCardBalance":false}]}}"""
@@ -239,12 +290,12 @@ class ReembolsoRepartidoEnLaEscenaTest {
         }
     }
 
-    private fun tarjeta(estado: String, cabe: Boolean = true) = """{"paymentId":"tarjeta","state":"$estado","saleCents":50000,"tipCents":0,"fits":$cabe,"covered":false,
+    private fun tarjeta(estado: String, cabe: Boolean = true) = """{"paymentId":"tarjeta","state":"$estado","saleCents":50000,"tipCents":0,"fits":$cabe,
         "last4":"4242"${if (estado == "RETURNED") ""","refundPaymentId":"r1","returnedAt":"2026-12-24T20:05:00.000Z"""" else ""}}"""
     private fun faltaTarjeta(estado: String) = 200 to """{"success":true,"data":{"totalCents":80000,"coveredCents":0,"parts":null,"reason":"NEEDS_TERMINAL",
         "missingCents":50000,"tipAvailableCents":0,"tipDefault":false,"terminalCards":[${tarjeta(estado)}]}}"""
     private val soloEfectivo = 200 to """{"success":true,"data":{"totalCents":30000,"coveredCents":50000,"tipAvailableCents":0,"tipDefault":false,
-        "terminalCards":[${tarjeta("RETURNED").replace("\"covered\":false", "\"covered\":true")}],"parts":[
+        "terminalCards":[${tarjeta("RETURNED")}],"parts":[
         {"paymentId":"venta","saleCents":30000,"tipCents":0,"method":"CASH","label":null,"refundToGiftCardBalance":false}]}}"""
 
     @Test fun `P1 la tarjeta se reembolsa en la terminal, la hoja se entera sola y pregunta, y con Si solo sale lo que falta`() {
@@ -257,19 +308,45 @@ class ReembolsoRepartidoEnLaEscenaTest {
             assertFalse(hay("Este cobro fue con tarjeta"), "el cobro abierto es efectivo")
             onNodeWithText("Reembolsar $800.00").assertIsNotEnabled()
             vistaPrevia = faltaTarjeta("RETURNED") // alguien la reembolsó en la terminal: nadie toca nada aquí
-            esperar("La terminal ya reembolsó $500.00 a la tarjeta •••• 4242")
+            esperar("Ya se reembolsaron $500.00 de la tarjeta •••• 4242")
             assertTrue(hay("¿Fue por este producto?"))
-            assertTrue(hay("Contesta si lo que ya reembolsó la terminal"))
+            assertTrue(hay("Contesta si lo que ya se reembolsó de la tarjeta"))
             onNodeWithText("Reembolsar $800.00").assertIsNotEnabled()
             vistaPrevia = soloEfectivo
             onNodeWithText("Sí").performScrollTo().performClick()
-            esperar("La terminal ya reembolsó $500.00 de lo que elegiste. Falta esto:")
+            esperar("Ya se reembolsaron $500.00 de lo que elegiste. Falta esto:")
             assertTrue(hay("Sale de este cobro"))
             onNodeWithText("Reembolsar $300.00").assertIsEnabled().performClick()
             waitUntil("termina", 20_000) { terminado == 1 }
             assertEquals("""["r1"]""", campo(enviados.single(), "covers"))
             assertEquals("""["r1"]""", campo(preguntas.last(), "covers"))
             assertEquals("""[{"paymentId":"venta","saleCents":30000,"tipCents":0}]""", campo(enviados.single(), "parts"))
+        }
+    }
+
+    @Test fun `P1 una tarjeta a la vez, y lo que se mando a la terminal se espera aunque lo demas ya alcance`() {
+        fun otra(estado: String) = tarjeta(estado).replace("\"tarjeta\"", "\"segunda\"").replace("4242", "1111")
+        fun vista(tarjetas: String, partes: String?) = 200 to """{"success":true,"data":{"totalCents":80000,"coveredCents":0,"tipAvailableCents":0,
+            "tipDefault":false,"terminalCards":[$tarjetas],"parts":$partes${if (partes == null) ""","reason":"NEEDS_TERMINAL","missingCents":30000""" else ""}}}"""
+        val efectivo = """[{"paymentId":"venta","saleCents":80000,"tipCents":0,"method":"CASH","label":null,"refundToGiftCardBalance":false}]"""
+        vistaPrevia = vista("${tarjeta("OPEN")},${otra("OPEN")}", null)
+        pantalla(alto = 900) {
+            escoger()
+            esperar("Faltan $300.00. Abre una tarjeta a la vez")
+            onAllNodesWithText("Abrir en la terminal")[0].performScrollTo().performClick()
+            esperar("Primero que terminen la que ya mandaste a la terminal.")
+            assertEquals("tarjeta", campo(aLaTerminal.single(), "paymentId")?.trim('"'))
+            onNodeWithText("Abrir en la terminal").assertIsNotEnabled() // la segunda: abiertas las dos, saldrían $1,000 por $800
+            // Otra caja movió la cuenta y el efectivo ya alcanza: el SERVIDOR deja de listar la que sigue abierta allá.
+            vistaPrevia = vista("", efectivo)
+            esperar("Falta que confirmen el reembolso en la terminal")
+            waitUntil("ya no la lista", 20_000) { !hay("•••• 1111") }
+            onNodeWithText("Reembolsar $800.00").assertIsNotEnabled()
+            // Y sigue preguntando sola: al volver, se descuenta sin que nadie la conteste.
+            vistaPrevia = soloEfectivo
+            esperar("Ya se reembolsaron $500.00 de lo que elegiste. Falta esto:")
+            onNodeWithText("Reembolsar $300.00").assertIsEnabled()
+            assertEquals(1, aLaTerminal.size)
         }
     }
 
@@ -315,7 +392,7 @@ class ReembolsoRepartidoEnLaEscenaTest {
         vistaPrevia = 200 to reparto(30000, 50000).replace("\"parts\"", "\"terminalCards\":[${tarjeta("RETURNED", cabe = false)}],\"parts\"")
         pantalla {
             escoger()
-            esperar("Si fue por este producto, no lo reembolses otra vez.")
+            esperar("Si fue por este producto, ese dinero ya quedó registrado: no lo reembolses otra vez.")
             assertFalse(hay("¿Fue por este producto?"))
             onNodeWithText("Reembolsar $800.00").assertIsEnabled()
         }

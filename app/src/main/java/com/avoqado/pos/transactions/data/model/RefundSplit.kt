@@ -54,7 +54,6 @@ data class TerminalCard(
     val tipCents: Int = 0,
     /** Cabe con lo elegido. Sin caber, lo ya reembolsado sólo se avisa: no se puede descontar. */
     val fits: Boolean = false,
-    val covered: Boolean = false,
     /** Con [state] RETURNED: cuál reembolso de la terminal es y cuándo fue. */
     val refundPaymentId: String? = null,
     val returnedAt: String? = null,
@@ -115,7 +114,7 @@ sealed interface Reparto {
 fun faltaPorElReparto(reparto: Reparto?, cabeEnEsteCobro: Boolean, aviso: () -> String): String? = when {
     reparto == null -> "Calculando de qué cobro sale…"
     reparto is Reparto.Listo && reparto.vista.reason == "ALL_RETURNED" ->
-        "Ya se reembolsó toda la venta y lo que lleva inventario regresó solo. No falta nada por hacer aquí."
+        "Ya se reembolsó toda la venta. Revisa que lo que lleva inventario haya regresado."
     reparto is Reparto.Listo && !reparto.vista.parts.isNullOrEmpty() || cabeEnEsteCobro -> null
     reparto is Reparto.Fallo -> reparto.mensaje ?: "No se pudo calcular de qué cobro sale cada parte. Se intenta otra vez solo."
     reparto is Reparto.Listo && reparto.vista.reason == "NOT_ENOUGH" -> with(reparto.vista) {
@@ -125,15 +124,19 @@ fun faltaPorElReparto(reparto: Reparto?, cabeEnEsteCobro: Boolean, aviso: () -> 
     else -> aviso()
 }
 
-/** Lo que falta hacer con las tarjetas de la terminal antes de confirmar (`null` = nada). [hayPartes]: lo demás ya alcanza sin abrir otra. */
+/**
+ * Lo que falta hacer con las tarjetas de la terminal antes de confirmar (`null` = nada). [hayPartes]: lo demás ya alcanza sin abrir otra.
+ * [sinVolver]: una se mandó desde aquí y no ha vuelto. Cuenta aunque el SERVIDOR ya no la liste porque lo demás alcanza: si no, saldrían las dos.
+ */
 fun faltaPorLaTerminal(
     tarjetas: List<TerminalCard>,
     hayPartes: Boolean,
     contesto: (TerminalCard) -> Boolean?,
     abierta: (TerminalCard) -> Boolean,
+    sinVolver: Boolean,
 ): String? = when {
-    tarjetas.any { it.sePregunta && contesto(it) == null } -> "Contesta si lo que ya reembolsó la terminal fue por lo que elegiste."
-    tarjetas.any { it.porAbrir && abierta(it) } ->
+    tarjetas.any { it.sePregunta && contesto(it) == null } -> "Contesta si lo que ya se reembolsó de la tarjeta fue por lo que elegiste."
+    tarjetas.any { it.porAbrir && abierta(it) } || hayPartes && sinVolver ->
         "Falta que confirmen el reembolso en la terminal. Si allá lo cancelaron, cierra esta pantalla y empieza otra vez."
     !hayPartes && tarjetas.any { it.porAbrir } -> "Abre el reembolso de la tarjeta en la terminal."
     else -> null

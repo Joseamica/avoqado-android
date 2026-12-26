@@ -84,8 +84,8 @@ class RefundSplitTest {
     }
 
     @Test fun `P1 lo que ya reembolso la terminal se contesta antes de confirmar, aunque lo demas alcance`() {
-        fun falta(tarjetas: List<TerminalCard>, partes: Boolean, si: Boolean? = null, abierta: Boolean = false) =
-            faltaPorLaTerminal(tarjetas, partes, { si }, { abierta })
+        fun falta(tarjetas: List<TerminalCard>, partes: Boolean, si: Boolean? = null, abierta: Boolean = false, sinVolver: Boolean = abierta) =
+            faltaPorLaTerminal(tarjetas, partes, { si }, { abierta }, sinVolver)
         assertTrue(falta(listOf(devuelta), true)!!.startsWith("Contesta si"))
         assertNull(falta(listOf(devuelta), true, si = true))
         assertNull(falta(listOf(devuelta), true, si = false))
@@ -94,6 +94,17 @@ class RefundSplitTest {
         assertNull(falta(listOf(porAbrir), true))
         assertTrue("abierta desde aqui, no se confirma otra cosa mientras", falta(listOf(porAbrir), true, abierta = true)!!.startsWith("Falta que confirmen"))
         assertNull(falta(emptyList(), false))
+        assertTrue("aunque el SERVIDOR ya no la liste", falta(emptyList(), true, sinVolver = true)!!.startsWith("Falta que confirmen"))
+    }
+
+    @Test fun `P1 solo un no del SERVIDOR que mira la llave prueba que no quedo nada escrito`() {
+        fun definitivo(estado: Int, code: String? = null, suyo: Boolean = true) =
+            com.avoqado.pos.transactions.data.RefundApiException(estado, "no", code, suyo).esDefinitivo
+        assertTrue(definitivo(409, "REFUND_SPLIT_CHANGED"))
+        assertTrue(definitivo(400))
+        listOf(401, 403, 408, 429, 500, 503).forEach { assertTrue("$it", !definitivo(it)) }
+        assertTrue("la llave ya es de otro reembolso", !definitivo(409, "IDEMPOTENCY_KEY_REUSED"))
+        assertTrue("un proxy no prueba nada", !definitivo(409, "REFUND_SPLIT_CHANGED", suyo = false))
     }
 
     @Test fun `toda la venta devuelta se dice y no se confunde con elegir un producto`() {
@@ -149,7 +160,7 @@ class RefundSplitTest {
             "refundPaymentId":"r1","returnedAt":"2026-12-25T20:05:00.000Z","last4":"4242"}],
             "parts":[{"paymentId":"abierto","saleCents":30000,"tipCents":0,"method":"CASH","label":null,"refundToGiftCardBalance":false}]}}"""))
         val vista = (repo.previewRefund("abierto", PedidoDeReparto(articulos, aSaldo = false, covers = listOf("r1"))) as Reparto.Listo).vista
-        assertEquals(listOf(devuelta.copy(covered = true)), vista.terminalCards)
+        assertEquals(listOf(devuelta), vista.terminalCards)
         assertEquals(50000, vista.coveredCents)
         assertTrue(server.takeRequest().body.readUtf8().contains(""""covers":["r1"]"""))
         val hecho = """{"success":true,"data":{"refundId":"r","amount":300.0,"remainingRefundable":0.0,"status":"COMPLETED"}}"""
