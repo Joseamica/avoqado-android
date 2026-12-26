@@ -297,10 +297,10 @@ data class Transaction(
     /** Por qué «Emitir reembolso» y «Cambio» salen apagados. Nulo en el reverso (importe negativo): ahí no hay nada que devolver. */
     val motivoSinReembolso: String? get() = refundBlockedReason?.takeIf { it.isNotBlank() && totalAmount > 0 }
 
-    /** Por qué sale apagado sólo «Emitir reembolso»: la tarjeta de un pedido en línea se reembolsa desde el panel, pero sí admite «Cambio». */
+    /** Por qué sale apagado sólo «Emitir reembolso»: la tarjeta de un pedido en línea se reembolsa desde el panel, pero sí admite «Cambio». Ya reembolsada, nada. */
     val motivoDelReembolsoApagado: String?
         get() = motivoSinReembolso ?: "Se pagó con tarjeta en línea: se reembolsa desde el panel, en Pedidos en línea."
-            .takeIf { refundReturnedBy == "ONLINE_ORDERS" && totalAmount > 0 }
+            .takeIf { refundReturnedBy == "ONLINE_ORDERS" && totalAmount > 0 && remainingRefundable > 0.001 }
 
     /**
      * Smart description: "Visa ****1234", "Efectivo", "Tarjeta", etc. Una devolución a saldo a favor (W-3, A5) se llama así, no «Otro»;
