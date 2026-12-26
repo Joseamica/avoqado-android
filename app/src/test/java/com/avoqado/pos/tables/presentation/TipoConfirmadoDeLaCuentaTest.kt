@@ -247,12 +247,79 @@ class TipoConfirmadoDeLaCuentaTest : ConTabletaDePrueba() {
         assertEquals("DELIVERY", alReabrirSinRed())
     }
 
-    /** Lo que dice la hoja de «¡MARCHAR!» tocado en este instante. */
-    private fun marcha(pantalla: TableOrderViewModel): String? {
-        pantalla.marcharCourse(null)
+    /** Lo que dicen las hojas que ya salieron hacia la cocina, en su orden (rondas y «¡MARCHAR!»). */
+    private fun hojas(): List<String?> {
         val pedidos = mutableListOf<List<com.avoqado.pos.core.domain.printing.ComandaDispatcher.Pedido>>()
-        verify { tablet.cocina.despacharEnFondo(any(), any(), capture(pedidos), any(), any(), any(), any(), any()) }
-        return pedidos.last().single().orderType
+        runCatching { verify { tablet.cocina.despacharEnFondo(any(), any(), capture(pedidos), any(), any(), any(), any(), any()) } } // sin ninguna, truena
+        return pedidos.flatten().map { it.orderType }
+    }
+
+    /** Lo que dice la hoja de «¡MARCHAR!» tocado en este instante. */
+    private fun TestScope.marcha(pantalla: TableOrderViewModel): String? {
+        fun marchas() = hojas().filter { "¡MARCHAR" in it.orEmpty() }
+        val antes = marchas().size
+        pantalla.marcharCourse(null)
+        esperarHasta("mandar la hoja") { marchas().size > antes }
+        return marchas().last()
+    }
+
+    /** Codex r5 #6: lo que no cupo en el aparato no existe para nadie: la cocina tampoco lo lee. */
+    @Test fun `marchar mientras se guarda un tipo que no cupo en el aparato no lo dice`() = runTest {
+        val pantalla = mesa4EnPantalla(sinRed = false, cuenta = mesa4().copy(orderType = "DINE_IN"))
+        dice("DINE_IN", pantalla)
+        tablet.disco.lleno = true
+        pantalla.updateDetails(orderType = "DELIVERY")
+        assertEquals("Mesa 4 · ¡MARCHAR Inmediato!", marcha(pantalla))
+    }
+
+    /** Codex r5 #5: la cuenta guardada dice «En el local» y lo confirmado después todavía no se lee de la cola. */
+    @Test fun `al reabrir, marchar espera a que se lea la cola`() = runTest {
+        val antes = mesa4EnPantalla(sinRed = false, cuenta = mesa4().copy(orderType = "DINE_IN"))
+        laCuentaNoSePuedeLeer()
+        val planos = tablet.planos.get()
+        antes.updateDetails(orderType = "PICKUP")
+        esperarHasta("guardar el tipo") { tablet.planoAlDia(planos + 1) && !antes.isLoadingCheck.value }
+
+        val puerta = CompletableDeferred<Unit>()
+        tablet.disco.antesDeLeerLosTipos = { puerta.await() }
+        tablet.conRed.value = false
+        tablet.encender()
+        tablet.abrirMesa4()
+        val pantalla = tablet.pantalla()
+        pantalla.loadCheck()
+        pantalla.marcharCourse(null)
+        testScheduler.runCurrent()
+        puerta.complete(Unit)
+        esperarHasta("mandar la hoja") { hojas().isNotEmpty() }
+        assertEquals(listOf<String?>("Mesa 4 · Recoger · ¡MARCHAR Inmediato!"), hojas())
+    }
+
+    /** Codex r5 #2: lo mismo, pero el tipo ya se había confirmado cuando la app se actualizó: la cuenta guardada nunca lo leyó. */
+    @Test fun `en una cuenta guardada por la version anterior vale el tipo que se confirmo sin volver a leerla`() = runTest {
+        elige(mesa4EnPantalla(cuenta = mesa4().copy(orderType = "DINE_IN")), "PICKUP")
+        tablet.sesion.clear()
+        laCuentaNoSePuedeLeer()
+        subeLaCola { _, _ -> confirmado() }
+        tablet.borradoresDeLaVersionAnterior()
+        assertEquals("PICKUP", alReabrirSinRed())
+    }
+
+    /** Codex r5 #3: la mesa se abrió sin poder leer la cuenta; la primera lectura buena es la de reimprimir. */
+    @Test fun `la cuenta que leyo reimprimir se queda aunque no hubiera ninguna guardada`() = runTest {
+        laCuentaNoSePuedeLeer()
+        tablet.abrirMesa4()
+        val pantalla = tablet.pantalla()
+        pantalla.loadCheck()
+        esperarHasta("rendirse") { !pantalla.isLoadingCheck.value }
+        tablet.conRed.value = false
+        pantalla.addProductWithModifiers(com.avoqado.pos.pos.data.model.Product(id = "p-flan", name = "Flan", priceValue = 70.0), 1, emptyList(), null)
+        mandarRonda(pantalla)
+        coEvery { api.getOrderDetail(SUCURSAL, any()) } answers { OrderDetailResponse(order = mesa4(version = 5).copy(orderType = "DELIVERY")) }
+        pantalla.reprintComandas()
+        esperarHasta("terminar de imprimir") { !pantalla.isReprinting.value }
+        laCuentaNoSePuedeLeer()
+        assertEquals("Mesa 4 · Entrega · ¡MARCHAR Inmediato!", marcha(pantalla))
+        assertEquals("DELIVERY", alReabrirSinRed())
     }
 
     /** Codex r4 #8: con el disco lento, «¡MARCHAR!» no espera a que termine «Guardar». */
