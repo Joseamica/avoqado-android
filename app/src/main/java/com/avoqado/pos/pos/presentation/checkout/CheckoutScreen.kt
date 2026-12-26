@@ -3027,7 +3027,7 @@ fun CheckoutScreen(
     } else if (showClearCartConfirm) {
         AvoqadoDialog(
             title = "¿Vaciar carrito?",
-            description = textoDeVaciarCarrito(cartState.reservationId, citaEnOtraCuenta?.takeIf { it.reservationId == cartState.reservationId } ?: cartViewModel.citaEnOtraCuentaDe(cartState)),
+            description = textoDeVaciarCarrito(cartState.reservationId, citaEnOtraCuenta?.takeIf { it.reservationId == cartState.reservationId } ?: cartViewModel.citaEnOtraCuentaDe(cartState), cartViewModel.faltaPorCobrarCents()),
             onDismiss = { showClearCartConfirm = false },
             actionButton = {
                 PrimaryButton(text = "Vaciar", onClick = {
@@ -3987,7 +3987,13 @@ internal fun seQuedaLaTarjetaElegida(cobroAbierto: Boolean, esperaElMotivo: Bool
 internal fun textoDeVaciarCarrito(
     reservationId: String?,
     cita: com.avoqado.pos.payment.presentation.PaymentFlowViewModel.CitaEnOtraCuenta?,
+    /** hz:427d8cf9:D4: lo que le falta a una venta con una parte ya cobrada; null = no es una. */
+    faltaPorCobrarCents: Int? = null,
 ): String = when {
+    faltaPorCobrarCents != null -> listOfNotNull(
+        com.avoqado.pos.pos.presentation.cart.vaciarVentaAMedias(faltaPorCobrarCents),
+        reservationId?.let { textoDeVaciarCarrito(it, cita) },
+    ).joinToString("\n\n")
     reservationId == null -> "Se quitarán todos los productos del carrito."
     cita != null && cita.reservationId == reservationId -> "${cita.motivo}\n\nAl vaciar el carrito, la inscripción se mantiene y no se pierde nada."
     else -> "Este carrito tiene una clase con inscripción activa. Al vaciarlo, la inscripción se mantiene SIN cobro — cóbrala después o cancélala desde el calendario."

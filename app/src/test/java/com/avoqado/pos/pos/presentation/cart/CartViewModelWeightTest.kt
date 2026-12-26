@@ -115,6 +115,8 @@ class CartViewModelWeightTest {
         )
     }
 
+    private val mesas = com.avoqado.pos.tables.data.TableSession()
+
     private fun createViewModel(): CartViewModel = CartViewModel(
         productsRepository = productsRepository,
         discountsRepository = discountsRepository,
@@ -128,7 +130,7 @@ class CartViewModelWeightTest {
         validateReferralUseCase = validateReferralUseCase,
         captureReferralUseCase = captureReferralUseCase,
         planManager = PlanManager(secureStorage),
-        tableSession = com.avoqado.pos.tables.data.TableSession(),
+        tableSession = mesas,
         customerDisplay = com.avoqado.pos.customerdisplay.CustomerDisplayState(),
         areaTicketRepository = areaTicketRepository,
         walletScanRepository = mockk(relaxed = true),
@@ -643,6 +645,20 @@ class CartViewModelWeightTest {
         vm.addCustomAmount(name = "Saldo pendiente", amountCents = 7500)
         vm.markPendingSplitOrder("orden-vales")
         return vm
+    }
+
+    @Test
+    fun `P1 una mesa que llega a Cobrar no se lleva una venta de vales con abono`() {
+        val vm = conAbonoEnElCarrito()
+        mesas.start(com.avoqado.pos.tables.data.TableSession.Active("t", "5", null, "order-mesa", "ORD", 1, 25000,
+            com.avoqado.pos.tables.data.TableSession.Mode.PAYING), "venue-1")
+
+        vm.consumePendingTableCobrar()
+
+        assertEquals(7500, vm.cartState.value.totalCents)
+        assertTrue("el candado de Vaciar sigue", vm.vaciarBloqueadoPorAbono())
+        assertNull("la mesa ya no se está cobrando", mesas.current())
+        assertEquals(MESA_CON_VENTA_A_MEDIAS, vm.avisoDeVales.value)
     }
 
     // Regla 8 (Codex r6 #5): el cajero vació la venta pero el apartado no se pudo soltar (sin red). Sus vales no aparecen en

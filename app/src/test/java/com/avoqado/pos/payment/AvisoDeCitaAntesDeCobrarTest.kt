@@ -404,4 +404,17 @@ class AvisoDeCitaAntesDeCobrarTest {
         assertEquals("de otra cita, se avisa como siempre", sinCobro, textoDeVaciarCarrito("res-2", enOtra))
         assertEquals("$yaPagada\n\nAl vaciar el carrito, la inscripción se mantiene y no se pierde nada.", textoDeVaciarCarrito("res-1", enOtra))
     }
+
+    /** hz:427d8cf9:D4. */
+    @Test
+    fun `P1 el texto de Vaciar carrito de una venta a medio cobrar dice cuanto falta y donde queda debiendo`() {
+        val aMedias = "Esta venta ya tiene un cobro parcial y faltan $170.10. Si la vacías, quedará debiendo en Más › Cuentas y desde ahí no " +
+            "podrás cobrar lo que falta. Cobra primero su saldo pendiente."
+        assertEquals(aMedias, textoDeVaciarCarrito(null, null, faltaPorCobrarCents = 17_010))
+        assertEquals("con clase, también lo de su inscripción", "$aMedias\n\n" + textoDeVaciarCarrito("res-1", null), textoDeVaciarCarrito("res-1", null, 17_010))
+        // Por qué lo dice así: si «Cuentas» ya deja cobrar una venta con un pago, este texto miente y hay que cambiarlo.
+        val conUnPago = com.avoqado.pos.orders.data.model.OrderDetail("A",
+            payments = listOf(com.avoqado.pos.orders.data.model.OrderPaymentInfo("p1", status = "COMPLETED")))
+        assertFalse(com.avoqado.pos.orders.data.model.puedeCobrarseDesdeLaLista(null, conUnPago))
+    }
 }

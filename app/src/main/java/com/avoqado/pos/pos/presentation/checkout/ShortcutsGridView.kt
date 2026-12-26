@@ -1676,7 +1676,7 @@ private fun SavedCartsSubView(
                             when (val r = cartViewModel.restoreSavedCart(cart)) {
                                 Restauracion.Hecha -> onBack()
                                 is Restauracion.PideConfirmacion -> confirmarRestauracion = cart
-                                Restauracion.BloqueadaPorAbono -> restauracionBloqueada = com.avoqado.pos.payment.presentation.VALES_CON_ABONO
+                                is Restauracion.BloqueadaPorAbono -> restauracionBloqueada = r.motivo
                                 Restauracion.YaDejadaParaDespues ->
                                     restauracionBloqueada = com.avoqado.pos.pos.presentation.cart.YA_SE_DEJO_PARA_PAGAR_DESPUES
                                 is Restauracion.YaCobrado ->

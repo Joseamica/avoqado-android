@@ -1371,6 +1371,21 @@ class CartViewModelDescuentoDelClienteTest {
     }
 
     @Test
+    fun `P1 D4 un combo que falta por cobrar no se quita`() = runTest {
+        val vm = carrito()
+        vm.aplicarPromocion(dosPorUno, emptyMap())
+        vm.markPendingSplitOrder("order-1")
+        val antes = vm.cartState.value
+
+        vm.quitarPromocion(antes.items.first().promotionInstanceId!!)
+        assertEquals(LO_QUE_FALTA_NO_SE_QUITA, vm.avisoDeVales.value)
+        assertFalse(vm.quitarPorElCajero(antes.items.first().id))
+
+        assertEquals(antes, vm.cartState.value)
+        assertEquals("order-1", vm.resolvePendingSplitOrderForCharge())
+    }
+
+    @Test
     fun `P1 el PIN del gerente que llega con una parte ya cobrada no pone el descuento`() = runTest {
         permisos = listOf("orders:create")
         val teclado = CompletableDeferred<Boolean>()

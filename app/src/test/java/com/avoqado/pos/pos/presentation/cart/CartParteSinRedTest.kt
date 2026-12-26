@@ -73,6 +73,8 @@ class CartParteSinRedTest {
         every { cashPaymentRepository.observarParte("cola-1") } returns parte
     }
 
+    private val mesas = com.avoqado.pos.tables.data.TableSession()
+
     private fun createViewModel(monitor: ConnectivityMonitor? = null): CartViewModel = CartViewModel(
         productsRepository = productsRepository,
         discountsRepository = discountsRepository,
@@ -86,7 +88,7 @@ class CartParteSinRedTest {
         validateReferralUseCase = mockk(relaxed = true),
         captureReferralUseCase = mockk(relaxed = true),
         planManager = PlanManager(secureStorage),
-        tableSession = com.avoqado.pos.tables.data.TableSession(),
+        tableSession = mesas,
         customerDisplay = com.avoqado.pos.customerdisplay.CustomerDisplayState(),
         areaTicketRepository = mockk(relaxed = true),
         walletScanRepository = mockk(relaxed = true),
@@ -112,6 +114,21 @@ class CartParteSinRedTest {
         assertTrue(vm.detenerCobroPorParteEnEspera())
         assertEquals(PARTE_SIN_RED_SUBIENDO, vm.avisoDeVales.value)
         assertNull(vm.resolvePendingSplitOrderForCharge())
+    }
+
+    @Test
+    fun `P1 una mesa que llega a Cobrar no se lleva el resto de una parte sin red`() = runTest {
+        val vm = createViewModel()
+        vm.parteGuardadaSinRed()
+        mesas.start(com.avoqado.pos.tables.data.TableSession.Active("t", "5", null, "order-mesa", "ORD", 1, 25000,
+            com.avoqado.pos.tables.data.TableSession.Mode.PAYING), "venue-1")
+
+        vm.consumePendingTableCobrar()
+
+        assertEquals(6000, vm.cartState.value.totalCents)
+        assertTrue(vm.hayVentaAMedias())
+        assertNull("la mesa ya no se está cobrando", mesas.current())
+        assertEquals(MESA_CON_VENTA_A_MEDIAS, vm.avisoDeVales.value)
     }
 
     @Test
@@ -319,6 +336,27 @@ class CartParteSinRedTest {
 
         assertNull(vm.resolvePendingSplitOrderForCharge())
         assertFalse(vm.detenerCobroPorParteEnEspera())
+    }
+
+    @Test
+    fun `P1 D4 con la parte guardada sin red lo que falta tampoco se quita, y Vaciar sigue siendo la salida`() = runTest {
+        val vm = createViewModel()
+        vm.parteGuardadaSinRed()
+        advanceUntilIdle()
+        val antes = vm.cartState.value
+
+        assertFalse(vm.quitarPorElCajero(antes.items.single().id))
+        assertEquals(antes, vm.cartState.value)
+        assertEquals(LO_QUE_FALTA_NO_SE_QUITA, vm.avisoDeVales.value)
+        assertEquals(6000, vm.faltaPorCobrarCents())
+
+        parte.value = EstadoDeParte.Subida(orderId = "orden-1", saldoCents = 7000)
+        advanceUntilIdle()
+        assertEquals("Avoqado dice que debe otra cosa: se dice lo que debe de verdad", 7000, vm.faltaPorCobrarCents())
+
+        vm.vaciar()
+        assertTrue(vm.cartState.value.isEmpty)
+        assertNull(vm.faltaPorCobrarCents())
     }
 
     // ── Dividir pide conexión ──────────────────────────────────────────────────
