@@ -20,6 +20,7 @@ import com.avoqado.pos.reservations.data.model.ReservationChannel
 import com.avoqado.pos.reservations.data.model.ReservationStatus
 import com.avoqado.pos.reservations.domain.ReservationAction
 import com.avoqado.pos.reservations.domain.ReservationsCapability
+import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
@@ -59,13 +60,99 @@ class ReagendarConSuHoraTest {
         every { state } returns estado
         every { overCapacityConfirmation } returns MutableStateFlow(null)
         every { cosa } returns "reserva"
+        every { catalogo } returns MutableStateFlow(emptyList())
     }
 
     private fun llega(reserva: Reservation) = estado.update { it.copy(isLoading = false, reservation = reserva) }
 
-    private fun abrir(reserva: Reservation? = sabado) {
+    private fun abrir(reserva: Reservation? = sabado, zona: String = "America/Mexico_City") {
         reserva?.let(::llega)
-        rule.setContent { AvoqadoTheme { RescheduleSheet(ZoneId.of("America/Mexico_City"), onDismiss = {}, viewModel = vm) } }
+        rule.setContent { AvoqadoTheme { RescheduleSheet(ZoneId.of(zona), onDismiss = {}, viewModel = vm) } }
+    }
+
+    /** Codex r1 #4 y r2 #4: en la frontera, el 14-mar-2027 de las 2:00 se pasa a las 3:00. Dos horas desde la 1:30 acaban a las 4:30. */
+    @Test
+    fun `la noche del cambio de horario el fin es el del reloj del negocio, y corregirlo si se manda`() {
+        abrir(sabado.copy(startsAt = "2027-03-14T09:30:00.000Z", endsAt = "2027-03-14T11:30:00.000Z"), zona = "America/Tijuana")
+        rule.onNodeWithText("Inicio: 01:30").assertExists()
+        rule.onNodeWithText("Fin: 04:30").assertExists()
+
+        eligeHora("Fin", 3)
+        rule.onNodeWithText("Fin: 03:30").assertExists()
+        assertManda("2027-03-14T09:30:00Z", "2027-03-14T10:30:00Z")
+    }
+
+    /** Codex r3 #4: el 7-nov-2027 la 1:30 pasa dos veces. Aceptar la misma hora no le quita una hora a la reserva. */
+    @Test
+    fun `la noche que se atrasa el reloj, aceptar el mismo fin no acorta la reserva`() {
+        abrir(sabado.copy(startsAt = "2027-11-07T06:30:00.000Z", endsAt = "2027-11-07T09:30:00.000Z"), zona = "America/Tijuana")
+        rule.onNodeWithText("Fin: 01:30 (día siguiente)").performClick()
+        rule.onNodeWithText("Aceptar").performClick()
+        rule.onNodeWithText("Fin: 01:30 (día siguiente)").assertExists()
+        rule.onNodeWithText("Continuar").assertIsNotEnabled()
+    }
+
+    /** Codex, ronda de dirección #4: con el inicio en la segunda 1:30, cambiar sólo el fin lo regresaba a la primera. */
+    @Test
+    fun `la noche que se atrasa el reloj, cambiar el fin no mueve el inicio`() {
+        abrir(sabado.copy(startsAt = "2027-11-07T09:30:00.000Z", endsAt = "2027-11-07T10:30:00.000Z"), zona = "America/Tijuana")
+        eligeHora("Fin", 3)
+        assertManda("2027-11-07T09:30:00Z", "2027-11-07T11:30:00Z")
+    }
+
+    /** Codex r2 #2: el tipo del servicio llega con el catálogo, que puede tardar más que la hoja. */
+    @Test
+    fun `si el catalogo llega con la hoja abierta, se vuelve a ver si el fin se puede cambiar`() {
+        val catalogo = MutableStateFlow(emptyList<com.avoqado.pos.pos.data.model.Product>())
+        every { vm.catalogo } returns catalogo
+        coEvery { vm.duracionFija(any()) } answers { catalogo.value.isEmpty() }
+        abrir()
+        rule.onNodeWithText("Fin: ", substring = true).assertIsNotEnabled()
+        catalogo.value = listOf(com.avoqado.pos.pos.data.model.Product(id = "cena", name = "Cena", type = "SERVICE"))
+        rule.waitForIdle()
+        rule.onNodeWithText("Fin: ", substring = true).assertIsEnabled()
+
+        // Codex r3 #2: ya prendido no se vuelve a apagar, o el fin que se cambió se quedaría puesto como si fuera el de la cita.
+        catalogo.value = emptyList()
+        rule.waitForIdle()
+        rule.onNodeWithText("Fin: ", substring = true).assertIsEnabled()
+    }
+
+    /** hz:b0318b41:D8: el SERVIDOR conserva la duración; «Fin» se aceptaba y no pasaba nada. */
+    @Test
+    fun `por profesionista el fin no se elige, se dice cuanto dura, y se mueve con el inicio`() {
+        coEvery { vm.duracionFija(any()) } returns true
+        every { vm.cosa } returns "cita"
+        abrir()
+        rule.onNodeWithText("Fin: ", substring = true).assertIsNotEnabled()
+        rule.onNodeWithText("Al reagendar, la cita dura lo mismo: 1 h 30 min.").assertExists()
+
+        eligeHora("Inicio", 7)
+        assertDice(26, "19:00", "20:30")
+        rule.onNodeWithText("Continuar").performClick()
+        rule.onNodeWithText("20:00 a 21:30", substring = true).assertExists()
+        rule.onNodeWithText("19:00 a 20:30", substring = true).assertExists()
+    }
+
+    @Test
+    fun `mientras no se sabe si la duracion es fija, el fin espera apagado`() {
+        val respuesta = kotlinx.coroutines.CompletableDeferred<Boolean>()
+        coEvery { vm.duracionFija(any()) } coAnswers { respuesta.await() }
+        abrir()
+        rule.onNodeWithText("Fin: ", substring = true).assertIsNotEnabled()
+        rule.onNodeWithText("dura lo mismo", substring = true).assertDoesNotExist()
+        respuesta.complete(false)
+        rule.waitForIdle()
+        rule.onNodeWithText("Fin: ", substring = true).assertIsEnabled()
+    }
+
+    @Test
+    fun `mas de lo que acepta el SERVIDOR no deja continuar y dice cuanto cabe`() {
+        abrir(sabado.copy(startsAt = "2026-12-26T14:00:00.000Z", endsAt = "2026-12-26T15:00:00.000Z")) // 08:00 a 09:00
+        eligeHora("Inicio", 1)
+        eligeHora("Fin", 11) // 01:00 a 11:00
+        rule.onNodeWithText("La reserva puede durar hasta 8 h").assertExists()
+        rule.onNodeWithText("Continuar").assertIsNotEnabled()
     }
 
     private fun assertDice(dia: Int, inicio: String, fin: String) {

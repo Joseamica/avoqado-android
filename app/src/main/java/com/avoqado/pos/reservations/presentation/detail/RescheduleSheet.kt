@@ -27,6 +27,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -43,6 +44,7 @@ import java.time.Duration
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
@@ -62,7 +64,13 @@ fun RescheduleSheet(
     // Mientras no se toque nada es el horario de la reserva (null si aún no llega); lo elegido no lo pisa una recarga.
     var elegido by remember { mutableStateOf<Horario?>(null) }
     val horario = elegido ?: reservation?.horario(venueTimezone)
-    val isValid = horario != null && horario.minutos > 0
+    val isValid = horario != null && horario.minutos in 1..horario.tope
+    // `null` mientras se sabe: el «Fin» espera apagado, para no ofrecer un cambio que el SERVIDOR ignoraría.
+    val catalogo by viewModel.catalogo.collectAsState()
+    // Al llegar el catálogo se vuelve a ver, sólo para prenderlo: apagarlo dejaría puesto un fin ya cambiado.
+    val duracionFija by produceState<Boolean?>(null, reservation?.id, catalogo) {
+        if (value != false) value = reservation?.let { viewModel.duracionFija(it) }
+    }
     // Abre con el horario que ya tiene: sin moverlo no hay nada que avisarle al cliente.
     val cambio = horario != reservation?.horario(venueTimezone)
 
@@ -213,25 +221,33 @@ fun RescheduleSheet(
                 }
                 OutlinedButton(
                     onClick = { pickingTime = TimeSlot.END },
-                    enabled = horario != null,
+                    enabled = horario != null && duracionFija == false,
                     modifier = Modifier.weight(1f),
                 ) {
                     val otroDia = horario != null && horario.fin.toLocalDate() > horario.inicio.toLocalDate()
                     Text("Fin: ${horario?.fin?.format(DateTimeFormatter.ofPattern("HH:mm")) ?: "—"}${if (otroDia) " (día siguiente)" else ""}")
                 }
             }
+            if (horario != null && duracionFija == true) {
+                Spacer(Modifier.padding(4.dp))
+                Text(
+                    "Al reagendar, la ${viewModel.cosa} dura lo mismo: ${enHoras(horario.minutos)}.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             if (horario != null && !isValid) {
                 Spacer(Modifier.padding(4.dp))
                 Text(
-                    "La hora de fin debe ser posterior a la hora de inicio",
+                    if (horario.minutos <= 0) "La hora de fin debe ser posterior a la hora de inicio"
+                    else "La ${viewModel.cosa} puede durar hasta ${enHoras(horario.tope)}",
                     color = MaterialTheme.colorScheme.error,
                 )
             }
             Spacer(Modifier.padding(12.dp))
             Button(
                 onClick = {
-                    val starts = horario?.let { VenueTimeZone.fromLocalDateTime(it.inicio, venueTimezone.id) } ?: return@Button
-                    pendingConfirm = starts to starts.plusMinutes(horario.minutos)
+                    pendingConfirm = horario?.let { it.enSuZona(it.inicio) to it.finEnSuZona }
                 },
                 enabled = isValid && cambio && state.pendingAction != ReservationAction.RESCHEDULE && reservation != null,
                 modifier = Modifier.fillMaxWidth(),
@@ -244,11 +260,25 @@ fun RescheduleSheet(
     }
 }
 
+private fun enHoras(minutos: Long): String =
+    listOfNotNull("${minutos / 60} h".takeIf { minutos >= 60 }, "${minutos % 60} min".takeIf { minutos % 60 > 0 }).joinToString(" ")
+
 private enum class TimeSlot { START, END }
 
 /** En la hora del negocio. Guarda la duración y no el fin: el fin se mueve con el inicio y puede caer al día siguiente. */
-private data class Horario(val inicio: LocalDateTime, val minutos: Long, val tope: Long = maxOf(8 * 60L, minutos)) {
-    val fin: LocalDateTime get() = inicio.plusMinutes(minutos)
+private data class Horario(
+    val inicio: LocalDateTime,
+    val minutos: Long,
+    val zona: String,
+    /** El de la reserva: la noche que se atrasa el reloj, la 1:30 pasa dos veces, y se queda en la suya. */
+    val desfase: ZoneOffset,
+    val tope: Long = maxOf(8 * 60L, minutos),
+) {
+    fun enSuZona(hora: LocalDateTime): ZonedDateTime = VenueTimeZone.fromLocalDateTime(hora, zona, desfase)
+
+    /** Con el reloj del negocio: la noche del cambio de horario, dos horas después de la 1:30 son las 4:30 (hz:b0318b41:D8). */
+    val finEnSuZona: ZonedDateTime get() = VenueTimeZone.at(enSuZona(inicio).toInstant().plusSeconds(minutos * 60), zona)
+    val fin: LocalDateTime get() = finEnSuZona.toLocalDateTime()
 
     /** Conserva la duración; si el fin elegido quedó antes del inicio (minutos negativos), conserva ese fin. */
     fun empiezaA(hora: LocalTime): Horario {
@@ -258,8 +288,12 @@ private data class Horario(val inicio: LocalDateTime, val minutos: Long, val top
 
     /** Un fin más temprano es del día siguiente (23:00 a 00:30) si cabe en el [tope] del SERVIDOR: 8 h, o lo que ya duraba. */
     fun terminaA(hora: LocalTime): Horario {
-        val hoy = Duration.between(inicio.toLocalTime(), hora).toMinutes()
-        val manana = hoy + 24 * 60
+        fun hasta(dia: Long) = Duration.between(
+            enSuZona(inicio),
+            VenueTimeZone.fromLocalDateTime(inicio.with(hora).plusDays(dia), zona, finEnSuZona.offset),
+        ).toMinutes()
+        val hoy = hasta(0)
+        val manana = hasta(1)
         return copy(minutos = if (hoy < 0 && manana <= tope) manana else hoy)
     }
 }
@@ -268,5 +302,6 @@ private data class Horario(val inicio: LocalDateTime, val minutos: Long, val top
 private fun Reservation.horario(zona: ZoneId): Horario? {
     val inicio = VenueDateTimeFormatter.parseIso(startsAt) ?: return null
     val fin = VenueDateTimeFormatter.parseIso(endsAt) ?: return null
-    return Horario(VenueTimeZone.at(inicio, zona.id).toLocalDateTime(), Duration.between(inicio, fin).toMinutes())
+    val enLaZona = VenueTimeZone.at(inicio, zona.id)
+    return Horario(enLaZona.toLocalDateTime(), Duration.between(inicio, fin).toMinutes(), zona.id, enLaZona.offset)
 }

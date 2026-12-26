@@ -60,7 +60,8 @@ class AnticipoDelClientePantallaTest {
             every { this@mockk.deHoy } returns MutableStateFlow(deHoy)
             every { puedeAbrir } returns puede
             every { texto(any<AnticipoSinUsar>()) } answers { "aviso de ${firstArg<AnticipoSinUsar>().reservationId}" }
-            every { texto(any<CuentaConAnticipo>()) } answers { textoDeLaCuenta(firstArg(), "10:00 a. m.", conMesas = true) }
+            every { texto(any<CuentaConAnticipo>()) } answers { textoDeLaCuenta(firstArg(), "10:00 a. m.", conMesas = true, cosa = "cita") }
+            every { cosa } answers { giro }
         }
         rule.setContent {
             AvoqadoTheme {
@@ -97,6 +98,16 @@ class AnticipoDelClientePantallaTest {
                 )
             }
         }
+    }
+
+    private var giro = "cita"
+
+    /** hz:b0318b41:D9 */
+    @Test fun `en un restaurante el boton dice reserva`() {
+        giro = "reserva"
+        montar()
+        rule.onAllNodesWithText("Abrir su reserva").assertCountEquals(2)
+        rule.onAllNodesWithText("Abrir su cita").assertCountEquals(0)
     }
 
     @Test fun `un renglon por anticipo y cada boton abre su propia cita`() {
