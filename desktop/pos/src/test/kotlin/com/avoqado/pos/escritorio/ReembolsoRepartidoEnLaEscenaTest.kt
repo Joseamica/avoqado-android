@@ -273,6 +273,18 @@ class ReembolsoRepartidoEnLaEscenaTest {
         }
     }
 
+    @Test fun `abierta desde la tarjeta con propina, dice que se va con ella y no ofrece decidirla`() {
+        vistaPrevia = faltaTarjeta("OPEN").let { it.first to it.second.replace("\"tipCents\":0", "\"tipCents\":5000") }
+        pantalla(operacion = venta.copy(method = "CREDIT_CARD", refundOnTerminal = true, amount = 500.0, tipAmount = 50.0,
+            remainingRefundable = 550.0, remainingRefundableSale = 500.0, remainingRefundableTip = 50.0)) {
+            escoger()
+            esperar("$550.00 se pagaron con la tarjeta •••• 4242")
+            assertTrue(hay("con sus $50.00 de propina"))
+            assertFalse(hay("Sin tocar la propina"), "la terminal devuelve el cobro con su propina")
+            assertFalse(hay("Incluir propina"))
+        }
+    }
+
     @Test fun `P1 aunque el efectivo alcance pregunta por lo que ya salio, y con No se devuelve completo`() {
         vistaPrevia = 200 to reparto(30000, 50000).replace("\"parts\"", "\"terminalCards\":[${tarjeta("RETURNED")}],\"parts\"")
         pantalla {

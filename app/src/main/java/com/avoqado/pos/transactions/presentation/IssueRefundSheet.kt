@@ -450,12 +450,13 @@ fun IssueRefundSheet(
 
     // Reembolso POR ARTÍCULOS: la casilla arranca marcada si se devuelve toda la venta que queda;
     // si el cajero la toca, manda su elección hasta cerrar la hoja.
-    // Repartida, la propina es la de los cobros que se tocan, y la dice el SERVIDOR.
-    val propinaDelReparto = vistaDelReparto?.takeIf { partes != null }?.tipAvailableCents
+    // Repartida, la propina es la de los cobros que se tocan, y la dice el SERVIDOR. Mientras falta la terminal no hay qué decidir: la de
+    // la tarjeta se va con ella, y «Sin tocar la propina» sería falso.
+    val propinaDelReparto = if (partes != null) vistaDelReparto?.tipAvailableCents else 0.takeIf { seReparte }
     val propinaRestante = propinaDelReparto?.let { it / 100.0 } ?: transaction.remainingRefundableTip ?: 0.0
     var propinaArticulosAMano by remember(transaction.id) { elegido<Boolean?>("propinaArticulos") { null } }
     val propinaArticulosMarcada = propinaArticulosAMano
-        ?: if (propinaDelReparto != null) vistaDelReparto.tipDefault else propinaMarcadaPorDefecto(itemsAmount, transaction.remainingRefundableSale)
+        ?: if (propinaDelReparto != null) vistaDelReparto?.tipDefault == true else propinaMarcadaPorDefecto(itemsAmount, transaction.remainingRefundableSale)
     // Sólo con artículos elegidos: marcar la casilla ANTES de elegir no puede armar un total de puro propina.
     // La propina se topa con lo que queda del TOTAL tras los artículos (`maxRefundable`): con un acumulado
     // histórico sin filas, venta + propina puede sumar más de lo que el servidor deja salir. UN solo cálculo
@@ -1391,7 +1392,8 @@ private fun TarjetasDeLaTerminal(
                     text = when {
                         tarjeta.porAbrir && abierta(tarjeta) ->
                             "Abierta en la terminal. Falta que la confirmen ahí con la tarjeta; en cuanto lo hagan, aquí sigue lo demás."
-                        tarjeta.porAbrir -> "Eso se reembolsa primero en la terminal. Lo demás sale después, desde aquí."
+                        tarjeta.porAbrir -> "Eso se reembolsa primero en la terminal" +
+                            (if (tarjeta.tipCents > 0) ", con sus ${formatMoney(tarjeta.tipCents / 100.0)} de propina" else "") + ". Lo demás sale después, desde aquí."
                         tarjeta.fits -> "${tarjeta.cuandoFue()} ¿Fue por $esto?".trim()
                         else -> "${tarjeta.cuandoFue()} Si fue por $esto, no lo reembolses otra vez.".trim()
                     },
