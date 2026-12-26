@@ -439,8 +439,11 @@ class CreateReservationViewModel @Inject constructor(
                     // teams:read may not have names in allStaff, but can still
                     // choose "Cualquiera" and let the server auto-assign.
                     _eligibleStaffAvailable.value = eligibleIds.isNotEmpty()
-                    if (!_isEditing.value && _draft.value.assignedStaffId !in eligibleIds) {
-                        _draft.update { it.copy(assignedStaffId = null, assignedStaffName = null) }
+                    val elegida = _draft.value.assignedStaffId
+                    if (elegida != null && elegida !in eligibleIds) {
+                        // Al crear, nadie. Al editar, quien ya la atendía: el servidor la conserva aunque ya no dé ese servicio.
+                        val guardada = guardadas.firstOrNull()
+                        _draft.update { it.copy(assignedStaffId = guardada?.assignedStaffId, assignedStaffName = guardada?.assignedStaffName) }
                     }
                 }
                 .onFailure {
@@ -630,8 +633,9 @@ class CreateReservationViewModel @Inject constructor(
             }
             val duda = r.exceptionOrNull() as? ReservationRepository.UnknownOutcomeException
             if (duda != null && !_isEditing.value) _altaEnDuda.value = true
-            // Lo que se mandó puede haber entrado, o entrar tarde: si la persona regresa a lo de antes, eso también tiene que viajar.
-            if (duda != null && _isEditing.value) guardadas += requestDraft
+            // Sin poder releerla: si la persona se arrepiente y regresa a lo de antes, eso también tiene que viajar.
+            // Releída, no: lo que otra persona cambió mientras tanto viajaría como si fuera de aquí.
+            if (duda != null && _isEditing.value && duda.current == null) guardadas += requestDraft
             if (r.isFailure) preguntarMesas() // si la rechazó porque la acaban de apartar, que ya salga «Ocupada»
             val apiError = r.exceptionOrNull() as? ReservationApiException
             if (apiError?.code == "OVER_CAPACITY_CONFIRMATION_REQUIRED") {
