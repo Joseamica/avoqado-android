@@ -7,7 +7,6 @@ import com.avoqado.pos.core.data.network.ApiService
 import com.avoqado.pos.core.data.sync.FilaDeLaOrden
 import com.avoqado.pos.core.data.sync.SyncOutbox
 import com.avoqado.pos.core.data.sync.TrabajoSinResolver
-import com.avoqado.pos.payment.domain.PreparacionDeMesa
 import com.avoqado.pos.tables.domain.CAMBIO_EN_CAMINO
 import com.avoqado.pos.tables.domain.DESCUENTO_EN_CAMINO
 import com.avoqado.pos.tables.domain.NO_SE_PUDO_CONFIRMAR
@@ -252,9 +251,8 @@ class SalirDeLaMesaTest {
     @Test fun `sale a medio juntar o dividir - la propina de toda la cuenta se olvida igual`() = runTest {
         for (a in listOf(juntar, dividir)) {
             val m = Mundo()
-            every { m.disco.leerPreparacionDeMesa(venue, "orden-1") } returns PreparacionDeMesa(propinaPendienteCents = 900)
             tocaYSale(m, a) {}
-            verify(exactly = 1) { m.disco.guardarPreparacionDeMesa(venue, "orden-1", any(), match { it.propinaPendienteCents == 0 }, any()) }
+            verify(exactly = 1) { m.disco.olvidarPropinaSinCobrar(venue, "orden-1") }
         }
     }
 
