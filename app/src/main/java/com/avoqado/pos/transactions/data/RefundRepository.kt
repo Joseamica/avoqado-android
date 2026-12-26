@@ -29,6 +29,11 @@ package com.avoqado.pos.transactions.data
 
 import com.avoqado.pos.transactions.data.model.StoreCreditAbono
 import com.avoqado.pos.transactions.data.model.StoreCreditAbonoTolerante
+import com.avoqado.pos.transactions.data.model.DEVOLVER_CON_SALDO
+import com.avoqado.pos.transactions.data.model.PedidoDeReparto
+import com.avoqado.pos.transactions.data.model.RefundPart
+import com.avoqado.pos.transactions.data.model.RefundPreview
+import com.avoqado.pos.transactions.data.model.Reparto
 import android.util.Log
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
@@ -114,7 +119,15 @@ internal data class AssociatedRefundRequest(
     val customerId: String? = null,
     val idempotencyKey: String? = null,
     val defective: Boolean? = null,
+    /** hz:801a9cf9:D2: de qué cobro sale cada peso, tal como lo enseñó `refund/preview`. Sin ellas, la devolución de siempre. */
+    val parts: List<RefundPart>? = null,
 )
+
+@Serializable
+private data class RefundPreviewRequest(val items: List<AssociatedRefundItem>, val includeTip: Boolean, val refundMethod: String? = null)
+
+@Serializable
+private data class RefundPreviewResponse(val data: RefundPreview? = null)
 
 @Serializable
 private data class AssociatedRefundResponse(
@@ -205,10 +218,43 @@ class RefundRepository @Inject constructor(
         defective: Boolean? = null,
         /** hz:79185340:D3: la misma en cada reenvío del mismo reembolso; el SERVIDOR devuelve el que ya existe en vez de otro. */
         idempotencyKey: String? = null,
+        parts: List<RefundPart>? = null,
     ): Result<AssociatedRefundData> = enviarCuerpo(
         paymentId,
-        cuerpoDeReembolso(reason, amountCents, items, restockItemIds, note, tipRefundCents, refundMethod, idempotencyKey = idempotencyKey, defective = defective),
+        cuerpoDeReembolso(reason, amountCents, items, restockItemIds, note, tipRefundCents, refundMethod, idempotencyKey = idempotencyKey, defective = defective, parts = parts),
     )
+
+    /**
+     * hz:801a9cf9:D2: de qué cobros de la cuenta saldría la devolución de estos productos. No escribe nada. Se pregunta siempre CON
+     * propina: no cambia de qué cobros sale, y así la casilla responde sin otra vuelta. Se rinde a los 8 s: lo que cabe en el cobro
+     * abierto no la espera más.
+     */
+    suspend fun previewRefund(paymentId: String, pedido: PedidoDeReparto): Reparto {
+        val venueId = secureStorage.venueId ?: return Reparto.Fallo(null)
+        val cuerpo = jsonReembolsos.encodeToString(RefundPreviewRequest.serializer(),
+            RefundPreviewRequest(pedido.items, includeTip = true, refundMethod = DEVOLVER_CON_SALDO.takeIf { pedido.aSaldo }))
+        return try {
+            val request = Request.Builder()
+                .url("$baseUrl/mobile/venues/$venueId/payments/$paymentId/refund/preview")
+                .post(cuerpo.toRequestBody("application/json".toMediaType()))
+                .build()
+            val (code, texto) = withContext(Dispatchers.IO) {
+                clienteDeVistaPrevia.newCall(request).execute().use { it.code to (it.body?.string() ?: "") }
+            }
+            when (code) {
+                in 200..299 -> jsonReembolsos.decodeFromString<RefundPreviewResponse>(texto).data?.let { Reparto.Listo(it) } ?: Reparto.Fallo(null)
+                in 400..499 -> Reparto.Fallo(runCatching { jsonReembolsos.decodeFromString<AssociatedRefundResponse>(texto) }.getOrNull()?.message ?: "Error $code")
+                else -> Reparto.Fallo(null)
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Vista previa del reembolso: ${e.message}")
+            Reparto.Fallo(null)
+        }
+    }
+
+    private val clienteDeVistaPrevia by lazy { client.newBuilder().callTimeout(8, java.util.concurrent.TimeUnit.SECONDS).build() }
 
     /** El JSON del reembolso. El de saldo a favor se guarda tal cual en `RefundPendingStore` y se reenvía con los MISMOS bytes. */
     fun cuerpoDeReembolso(
@@ -222,6 +268,7 @@ class RefundRepository @Inject constructor(
         customerId: String? = null,
         idempotencyKey: String? = null,
         defective: Boolean? = null,
+        parts: List<RefundPart>? = null,
     ): String = jsonReembolsos.encodeToString(
         AssociatedRefundRequest.serializer(),
         AssociatedRefundRequest(
@@ -235,6 +282,7 @@ class RefundRepository @Inject constructor(
             customerId = customerId,
             idempotencyKey = idempotencyKey,
             defective = defective,
+            parts = parts,
         ),
     )
 
