@@ -831,7 +831,9 @@ class TableOrderCuentaGarantizadaTest {
         val names = listOf("addRound", "applyManualOrderDiscount", "applyOrderDiscount", "applyServiceCharge", "assignOrder", "cancelOrder", "cargoEnLinea", "compItem", "compWholeOrder", "cortesiaEnLinea", "mergeOrders", "moveOrder", "redeemLoyaltyPoints", "removeOrderDiscount", "removeServiceCharge", "splitOrder", "splitOrderBySeat", "updateOrderDetails")
         for (name in names) {
             val real = Regex("repository\\.$name\\(").findAll(source).count()
-            val wrapped = Regex("mutar\\s*\\{\\s*repository\\.$name\\(").findAll(source).count()
+            // hz:0dc01bdd:D1: sólo cambiar el tipo puede conservar la cuenta ya leída (el SERVIDOR no mueve importe ni version).
+            val excepcion = if (name == "updateOrderDetails") "(\\(siSoloEsElTipo\\))?" else ""
+            val wrapped = Regex("mutar$excepcion\\s*\\{\\s*repository\\.$name\\(").findAll(source).count()
             assertEquals(name, real, wrapped); assertTrue(name, real > 0)
         }
     }

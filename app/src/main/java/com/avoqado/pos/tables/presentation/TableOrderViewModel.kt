@@ -2943,12 +2943,13 @@ class TableOrderViewModel @Inject constructor(
         // hz:14c40593:D14: al cambiar los comensales, el SERVIDOR pone o quita el cobro por servicio que va solo. Lo demás no toca el dinero.
         val cambianComensales = covers != null && covers != _check.value?.covers
         val soloElTipo = orderType != null && name == null && notes == null && covers == null && customerId == null
+        val siSoloEsElTipo = { r: Result<com.avoqado.pos.tables.data.DetallesGuardados> -> // con el piloto se cobra con su foto
+            soloElTipo && !pilotoSinRed && r.getOrNull()?.aplicado == com.avoqado.pos.tables.data.Aplicado.AL_SINCRONIZAR
+        }
         val eligiendo = orderType?.let { GuardandoTipo(session.orderId, it) }?.also { guardandoTipo = it } // hz:0dc01bdd:D1
         fun yaEscrito() { if (guardandoTipo === eligiendo) guardandoTipo = null; eligiendo?.termino?.complete(Unit) }
         viewModelScope.launch {
-            val resultado = try { mutarCuenta(vId, session, revisarSaldo = false, pasaConDinero = !cambianComensales) { mutar(noTocoLaCuenta = {
-                soloElTipo && !pilotoSinRed && it.getOrNull()?.aplicado == com.avoqado.pos.tables.data.Aplicado.AL_SINCRONIZAR // el piloto cobra con su foto
-            }) { repository.updateOrderDetails(
+            val resultado = try { mutarCuenta(vId, session, revisarSaldo = false, pasaConDinero = !cambianComensales) { mutar(siSoloEsElTipo) { repository.updateOrderDetails(
                 vId, session.orderId,
                 com.avoqado.pos.tables.data.OrderDetailsRequest(name = name, notes = notes, covers = covers, customerId = customerId, orderType = orderType),
                 alGuardarse = { leerTipos(vId, session); yaEscrito() },
