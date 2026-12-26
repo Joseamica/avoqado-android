@@ -239,6 +239,81 @@ class ReembolsoRepartidoEnLaEscenaTest {
         }
     }
 
+    private fun tarjeta(estado: String, cabe: Boolean = true) = """{"paymentId":"tarjeta","state":"$estado","saleCents":50000,"tipCents":0,"fits":$cabe,"covered":false,
+        "last4":"4242"${if (estado == "RETURNED") ""","refundPaymentId":"r1","returnedAt":"2026-12-24T20:05:00.000Z"""" else ""}}"""
+    private fun faltaTarjeta(estado: String) = 200 to """{"success":true,"data":{"totalCents":80000,"coveredCents":0,"parts":null,"reason":"NEEDS_TERMINAL",
+        "missingCents":50000,"tipAvailableCents":0,"tipDefault":false,"terminalCards":[${tarjeta(estado)}]}}"""
+    private val soloEfectivo = 200 to """{"success":true,"data":{"totalCents":30000,"coveredCents":50000,"tipAvailableCents":0,"tipDefault":false,
+        "terminalCards":[${tarjeta("RETURNED").replace("\"covered\":false", "\"covered\":true")}],"parts":[
+        {"paymentId":"venta","saleCents":30000,"tipCents":0,"method":"CASH","label":null,"refundToGiftCardBalance":false}]}}"""
+
+    @Test fun `P1 la tarjeta se reembolsa en la terminal, la hoja se entera sola y pregunta, y con Si solo sale lo que falta`() {
+        vistaPrevia = faltaTarjeta("OPEN")
+        pantalla {
+            escoger()
+            esperar("$500.00 se pagaron con la tarjeta •••• 4242")
+            assertTrue(hay("Abrir en la terminal"))
+            assertTrue(hay("Abre el reembolso de la tarjeta en la terminal."))
+            assertFalse(hay("Este cobro fue con tarjeta"), "el cobro abierto es efectivo")
+            onNodeWithText("Reembolsar $800.00").assertIsNotEnabled()
+            vistaPrevia = faltaTarjeta("RETURNED") // alguien la reembolsó en la terminal: nadie toca nada aquí
+            esperar("La terminal ya reembolsó $500.00 a la tarjeta •••• 4242")
+            assertTrue(hay("¿Fue por este producto?"))
+            assertTrue(hay("Contesta si lo que ya reembolsó la terminal"))
+            onNodeWithText("Reembolsar $800.00").assertIsNotEnabled()
+            vistaPrevia = soloEfectivo
+            onNodeWithText("Sí").performScrollTo().performClick()
+            esperar("La terminal ya reembolsó $500.00 a la tarjeta. Falta esto:")
+            assertTrue(hay("Sale de este cobro"))
+            onNodeWithText("Reembolsar $300.00").assertIsEnabled().performClick()
+            waitUntil("termina", 20_000) { terminado == 1 }
+            assertEquals("""["r1"]""", campo(enviados.single(), "covers"))
+            assertEquals("""["r1"]""", campo(preguntas.last(), "covers"))
+            assertEquals("""[{"paymentId":"venta","saleCents":30000,"tipCents":0}]""", campo(enviados.single(), "parts"))
+        }
+    }
+
+    @Test fun `P1 aunque el efectivo alcance pregunta por lo que ya salio, y con No se devuelve completo`() {
+        vistaPrevia = 200 to reparto(30000, 50000).second.replace("\"parts\"", "\"terminalCards\":[${tarjeta("RETURNED")}],\"parts\"")
+        pantalla {
+            escoger()
+            esperar("¿Fue por este producto?")
+            onNodeWithText("Reembolsar $800.00").assertIsNotEnabled()
+            onNodeWithText("No").performScrollTo().performClick()
+            onNodeWithText("Reembolsar $800.00").assertIsEnabled().performClick()
+            waitUntil("termina", 20_000) { terminado == 1 }
+            assertEquals(null, campo(enviados.single(), "covers"))
+        }
+    }
+
+    @Test fun `lo que la terminal devolvio y no cabe solo se avisa, sin frenar`() {
+        vistaPrevia = 200 to reparto(30000, 50000).second.replace("\"parts\"", "\"terminalCards\":[${tarjeta("RETURNED", cabe = false)}],\"parts\"")
+        pantalla {
+            escoger()
+            esperar("Si fue por este producto, no lo reembolses otra vez.")
+            assertFalse(hay("¿Fue por este producto?"))
+            onNodeWithText("Reembolsar $800.00").assertIsEnabled()
+        }
+    }
+
+    @Test fun `si la terminal ya devolvio toda la venta lo dice y no hay nada que confirmar`() {
+        vistaPrevia = 200 to """{"success":true,"data":{"totalCents":80000,"parts":null,"reason":"ALL_RETURNED","terminalCards":[],"tipAvailableCents":0,"tipDefault":false}}"""
+        pantalla {
+            escoger()
+            esperar("Ya se reembolsó toda la venta")
+            onNodeWithText("Reembolsar $800.00").assertIsNotEnabled()
+        }
+    }
+
+    @Test fun `en un celular se alcanza la pregunta de la terminal`() {
+        vistaPrevia = faltaTarjeta("RETURNED")
+        pantalla(360, 780) {
+            escoger()
+            esperar("¿Fue por este producto?")
+            assertTrue(onNodeWithText("No").performScrollTo().fetchSemanticsNode().boundsInRoot.right <= 360f)
+        }
+    }
+
     @Test fun `lo que cabe en el cobro se devuelve como siempre aunque la vista previa no conteste`() {
         vistaPrevia = 503 to "{}"
         pantalla(operacion = venta.copy(items = venta.items.map { it.copy(unitPrice = 200.0, amount = 200.0) })) {

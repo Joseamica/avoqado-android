@@ -1,18 +1,28 @@
 package com.avoqado.pos.transactions.data.model
 
+import com.avoqado.pos.core.util.VenueDateTimeFormatter
+import com.avoqado.pos.core.util.VenueTimeZone
 import com.avoqado.pos.core.util.formatMoney
+import com.avoqado.pos.core.util.hora12
 import com.avoqado.pos.transactions.data.AssociatedRefundItem
+import java.time.format.DateTimeFormatter
 import kotlinx.serialization.Serializable
 
 /**
  * hz:801a9cf9:D2: un producto que se pagó entre varios cobros de la misma cuenta se devuelve en UNA devolución. El SERVIDOR reparte
  * (`refund/preview`), la hoja lo enseña y al confirmar regresa las mismas partes: si algo cambió mientras tanto, contesta 409 y no
  * escribe nada. La app no reparte: no sabe cuánto le queda a los otros cobros.
+ *
+ * Lo pagado con tarjeta en NUESTRA terminal se reembolsa primero allá, por importe y como siempre. Aquí se enseña cuál abrir
+ * ([terminalCards]) y, cuando la cajera contesta que ese reembolso fue por estos productos, ya sólo sale lo que falta.
  */
 @Serializable
 data class RefundPreview(
     val totalCents: Int = 0,
-    /** `null` = no se puede repartir ([reason]: falta una tarjeta de la terminal, la cuenta sigue abierta o no alcanza). */
+    /** Lo que ya había reembolsado la terminal de lo elegido (las que se contestaron con «Sí»). */
+    val coveredCents: Int = 0,
+    val terminalCards: List<TerminalCard> = emptyList(),
+    /** `null` = no se puede repartir ([reason]: falta una tarjeta de la terminal, la cuenta sigue abierta, no alcanza o ya no queda nada). */
     val parts: List<RefundPreviewPart>? = null,
     val reason: String? = null,
     /** Lo que falta para cubrir lo elegido, cuando no se puede repartir. */
@@ -27,8 +37,41 @@ data class RefundPreview(
      */
     fun partesPorConfirmar(cobroAbierto: String, cabeEnEsteCobro: Boolean): List<RefundPreviewPart>? {
         val delAbierto = parts?.any { it.paymentId == cobroAbierto } == true
-        return parts?.takeUnless { it.isEmpty() || (if (delAbierto) it.size == 1 else cabeEnEsteCobro) }
+        // Con algo ya reembolsado en la terminal siempre se confirma por partes: la devolución de siempre sacaría todo otra vez.
+        return parts?.takeUnless { it.isEmpty() || coveredCents == 0 && (if (delAbierto) it.size == 1 else cabeEnEsteCobro) }
     }
+
+    /** Lo que falta depende de alguien parado en la terminal: la hoja vuelve a preguntar sola. */
+    val esperaALaTerminal: Boolean get() = parts == null && terminalCards.any { it.porAbrir }
+}
+
+/** Una tarjeta de la terminal de esta cuenta: todavía por reembolsar allá, o lo que la terminal ya reembolsó. */
+@Serializable
+data class TerminalCard(
+    val paymentId: String,
+    val state: String,
+    val saleCents: Int,
+    val tipCents: Int = 0,
+    /** Cabe con lo elegido. Sin caber, lo ya reembolsado sólo se avisa: no se puede descontar. */
+    val fits: Boolean = false,
+    val covered: Boolean = false,
+    /** Con [state] RETURNED: cuál reembolso de la terminal es y cuándo fue. */
+    val refundPaymentId: String? = null,
+    val returnedAt: String? = null,
+    val last4: String? = null,
+) {
+    val porAbrir: Boolean get() = state == "OPEN"
+    val yaReembolsada: Boolean get() = state == "RETURNED" && refundPaymentId != null
+    /** «¿Fue por este producto?» */
+    val sePregunta: Boolean get() = yaReembolsada && fits
+    val importe: String get() = formatMoney((saleCents + tipCents) / 100.0)
+    /** «Hoy a las 2:05 p. m.», en la hora del negocio; vacío si no se sabe. */
+    fun cuandoFue(hoy: java.time.LocalDate = VenueTimeZone.now().toLocalDate()): String {
+        val hora = VenueDateTimeFormatter.parseIso(returnedAt)?.let { VenueTimeZone.at(it) } ?: return ""
+        val dia = if (hora.toLocalDate() == hoy) "Hoy" else hora.format(DateTimeFormatter.ofPattern("'El' d 'de' MMMM", VenueDateTimeFormatter.SPANISH_MX))
+        return "$dia a las ${hora.hora12()}"
+    }
+    val tarjeta: String get() = "la tarjeta" + last4?.takeIf { it.isNotBlank() }?.let { " •••• $it" }.orEmpty()
 }
 
 @Serializable
@@ -51,7 +94,12 @@ data class RefundPreviewPart(
 data class RefundPart(val paymentId: String, val saleCents: Int, val tipCents: Int)
 
 /** Lo que se le preguntó al SERVIDOR: con otra selección u otro destino, la respuesta anterior ya no vale. */
-data class PedidoDeReparto(val items: List<AssociatedRefundItem>, val aSaldo: Boolean)
+data class PedidoDeReparto(
+    val items: List<AssociatedRefundItem>,
+    val aSaldo: Boolean,
+    /** Los reembolsos de la terminal que fueron por estos productos. */
+    val covers: List<String> = emptyList(),
+)
 
 sealed interface Reparto {
     data class Listo(val vista: RefundPreview) : Reparto
@@ -66,6 +114,8 @@ sealed interface Reparto {
  */
 fun faltaPorElReparto(reparto: Reparto?, cabeEnEsteCobro: Boolean, aviso: () -> String): String? = when {
     reparto == null -> "Calculando de qué cobro sale…"
+    reparto is Reparto.Listo && reparto.vista.reason == "ALL_RETURNED" ->
+        "Ya se reembolsó toda la venta y lo que lleva inventario regresó solo. No falta nada por hacer aquí."
     reparto is Reparto.Listo && !reparto.vista.parts.isNullOrEmpty() || cabeEnEsteCobro -> null
     reparto is Reparto.Fallo -> reparto.mensaje ?: "No se pudo calcular de qué cobro sale cada parte. Se intenta otra vez solo."
     reparto is Reparto.Listo && reparto.vista.reason == "NOT_ENOUGH" -> with(reparto.vista) {
@@ -73,6 +123,20 @@ fun faltaPorElReparto(reparto: Reparto?, cabeEnEsteCobro: Boolean, aviso: () -> 
             "de esta cuenta. Quita productos o hazlo por importe."
     }
     else -> aviso()
+}
+
+/** Lo que falta hacer con las tarjetas de la terminal antes de confirmar (`null` = nada). [hayPartes]: lo demás ya alcanza sin abrir otra. */
+fun faltaPorLaTerminal(
+    tarjetas: List<TerminalCard>,
+    hayPartes: Boolean,
+    contesto: (TerminalCard) -> Boolean?,
+    abierta: (TerminalCard) -> Boolean,
+): String? = when {
+    tarjetas.any { it.sePregunta && contesto(it) == null } -> "Contesta si lo que ya reembolsó la terminal fue por lo que elegiste."
+    tarjetas.any { it.porAbrir && abierta(it) } ->
+        "Falta que confirmen el reembolso en la terminal. Si allá lo cancelaron, cierra esta pantalla y empieza otra vez."
+    !hayPartes && tarjetas.any { it.porAbrir } -> "Abre el reembolso de la tarjeta en la terminal."
+    else -> null
 }
 
 /** Si todo salió de OTROS cobros, en la venta abierta no queda rastro del reembolso: el detalle lo dice. `null` = salió también de ella. */

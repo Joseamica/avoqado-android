@@ -74,6 +74,41 @@ class RefundSplitTest {
         assertEquals("Devuélveselo tú por ese mismo medio.", leyendaDeLaParte(RefundPreviewPart("v", 100, method = "CREDIT_CARD"), false))
     }
 
+    private val porAbrir = TerminalCard("tarjeta", "OPEN", 50000, 5000, fits = true, last4 = "4242")
+    private val devuelta = porAbrir.copy(state = "RETURNED", refundPaymentId = "r1", returnedAt = "2026-12-25T20:05:00.000Z")
+
+    @Test fun `P1 con algo ya reembolsado en la terminal nunca se manda la devolucion de siempre`() {
+        // Cabe entero en el cobro abierto: sin las partes, la caja sacaria tambien lo que ya regreso la terminal.
+        val vista = RefundPreview(coveredCents = 50000, parts = listOf(efectivo))
+        assertEquals(listOf(efectivo), vista.partesPorConfirmar("abierto", true))
+    }
+
+    @Test fun `P1 lo que ya reembolso la terminal se contesta antes de confirmar, aunque lo demas alcance`() {
+        fun falta(tarjetas: List<TerminalCard>, partes: Boolean, si: Boolean? = null, abierta: Boolean = false) =
+            faltaPorLaTerminal(tarjetas, partes, { si }, { abierta })
+        assertTrue(falta(listOf(devuelta), true)!!.startsWith("Contesta si"))
+        assertNull(falta(listOf(devuelta), true, si = true))
+        assertNull(falta(listOf(devuelta), true, si = false))
+        assertNull("lo que no cabe solo se avisa", falta(listOf(devuelta.copy(fits = false)), true))
+        assertEquals("Abre el reembolso de la tarjeta en la terminal.", falta(listOf(porAbrir), false))
+        assertNull(falta(listOf(porAbrir), true))
+        assertTrue("abierta desde aqui, no se confirma otra cosa mientras", falta(listOf(porAbrir), true, abierta = true)!!.startsWith("Falta que confirmen"))
+        assertNull(falta(emptyList(), false))
+    }
+
+    @Test fun `toda la venta devuelta se dice y no se confunde con elegir un producto`() {
+        assertTrue(faltaPorElReparto(Reparto.Listo(RefundPreview(reason = "ALL_RETURNED")), true) { "aviso" }!!.startsWith("Ya se reembolsó toda la venta"))
+    }
+
+    @Test fun `la tarjeta se nombra con sus digitos y su hora, y sin ellos no inventa`() {
+        assertEquals("$550.00", porAbrir.importe)
+        assertEquals("la tarjeta •••• 4242", porAbrir.tarjeta)
+        assertEquals("la tarjeta", porAbrir.copy(last4 = null).tarjeta)
+        assertEquals("Hoy a las 2:05 p. m.", devuelta.cuandoFue(java.time.LocalDate.of(2026, 12, 25)))
+        assertEquals("El 25 de diciembre a las 2:05 p. m.", devuelta.cuandoFue(java.time.LocalDate.of(2026, 12, 26)))
+        assertEquals("", porAbrir.cuandoFue())
+    }
+
     private fun conServidor(prueba: suspend (MockWebServer, RefundRepository) -> Unit) = runBlocking {
         val server = MockWebServer().apply { start() }
         try {
@@ -106,6 +141,23 @@ class RefundSplitTest {
         assertNull(vista.vista.parts)
         assertEquals("NOT_ENOUGH", vista.vista.reason)
         assertTrue(server.takeRequest().body.readUtf8().contains(""""refundMethod":"STORE_CREDIT""""))
+    }
+
+    @Test fun `lo que cubrio la terminal viaja en la pregunta y al confirmar, y sin nada no viaja`() = conServidor { server, repo ->
+        server.enqueue(MockResponse().setBody("""{"success":true,"data":{"totalCents":30000,"coveredCents":50000,"tipAvailableCents":0,"tipDefault":false,
+            "terminalCards":[{"paymentId":"tarjeta","state":"RETURNED","saleCents":50000,"tipCents":5000,"fits":true,"covered":true,
+            "refundPaymentId":"r1","returnedAt":"2026-12-25T20:05:00.000Z","last4":"4242"}],
+            "parts":[{"paymentId":"abierto","saleCents":30000,"tipCents":0,"method":"CASH","label":null,"refundToGiftCardBalance":false}]}}"""))
+        val vista = (repo.previewRefund("abierto", PedidoDeReparto(articulos, aSaldo = false, covers = listOf("r1"))) as Reparto.Listo).vista
+        assertEquals(listOf(devuelta.copy(covered = true)), vista.terminalCards)
+        assertEquals(50000, vista.coveredCents)
+        assertTrue(server.takeRequest().body.readUtf8().contains(""""covers":["r1"]"""))
+        val hecho = """{"success":true,"data":{"refundId":"r","amount":300.0,"remainingRefundable":0.0,"status":"COMPLETED"}}"""
+        repeat(2) { server.enqueue(MockResponse().setResponseCode(201).setBody(hecho)) }
+        repo.issueAssociatedRefund("abierto", "OTHER", items = articulos, parts = listOf(efectivo.paraEnvio(false)), covers = listOf("r1"))
+        assertTrue(server.takeRequest().body.readUtf8().contains(""""covers":["r1"]"""))
+        repo.issueAssociatedRefund("abierto", "OTHER", items = articulos, parts = listOf(efectivo.paraEnvio(false)), covers = emptyList())
+        assertFalse(server.takeRequest().body.readUtf8().contains("covers"))
     }
 
     @Test fun `el rechazo del servidor es definitivo, y un 500 o la red se reintentan`() = conServidor { server, repo ->

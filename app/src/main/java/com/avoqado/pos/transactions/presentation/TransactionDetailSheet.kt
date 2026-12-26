@@ -439,6 +439,8 @@ private fun LoadedDetailView(
                 RefundHistorySection(
                     refunds = transaction.refunds,
                     remainingRefundable = transaction.remainingRefundableDisplay,
+                    sigueEnOtroCobro = transaction.hasOtherPayments == true && transaction.remainingRefundable <= 0.001 &&
+                        transaction.items.any { !it.fullyRefunded },
                 )
                 Spacer(modifier = Modifier.height(metrics.sectionTopSpacing))
             }
@@ -654,6 +656,8 @@ private fun ActionButton(
 private fun RefundHistorySection(
     refunds: List<TransactionRefund>,
     remainingRefundable: String,
+    /** Este cobro ya se devolvió todo y la cuenta tiene otros: lo que falte de un producto se sigue desde ellos (hz:801a9cf9:D2). */
+    sigueEnOtroCobro: Boolean,
 ) {
     val metrics = LocalDetailMetrics.current
     Column(modifier = Modifier.padding(bottom = metrics.sectionBottomSpacing)) {
@@ -671,6 +675,13 @@ private fun RefundHistorySection(
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        if (sigueEnOtroCobro) {
+            Text(
+                text = "Si falta reembolsar un producto, sigue desde el otro cobro de esta cuenta.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
 
         Spacer(modifier = Modifier.height(16.dp))
 

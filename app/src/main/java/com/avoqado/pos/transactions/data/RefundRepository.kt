@@ -121,10 +121,17 @@ internal data class AssociatedRefundRequest(
     val defective: Boolean? = null,
     /** hz:801a9cf9:D2: de qué cobro sale cada peso, tal como lo enseñó `refund/preview`. Sin ellas, la devolución de siempre. */
     val parts: List<RefundPart>? = null,
+    /** Con [parts]: los reembolsos de la terminal que ya habían regresado parte de estos productos. */
+    val covers: List<String>? = null,
 )
 
 @Serializable
-private data class RefundPreviewRequest(val items: List<AssociatedRefundItem>, val includeTip: Boolean, val refundMethod: String? = null)
+private data class RefundPreviewRequest(
+    val items: List<AssociatedRefundItem>,
+    val includeTip: Boolean,
+    val refundMethod: String? = null,
+    val covers: List<String>? = null,
+)
 
 @Serializable
 private data class RefundPreviewResponse(val data: RefundPreview? = null)
@@ -219,9 +226,10 @@ class RefundRepository @Inject constructor(
         /** hz:79185340:D3: la misma en cada reenvío del mismo reembolso; el SERVIDOR devuelve el que ya existe en vez de otro. */
         idempotencyKey: String? = null,
         parts: List<RefundPart>? = null,
+        covers: List<String>? = null,
     ): Result<AssociatedRefundData> = enviarCuerpo(
         paymentId,
-        cuerpoDeReembolso(reason, amountCents, items, restockItemIds, note, tipRefundCents, refundMethod, idempotencyKey = idempotencyKey, defective = defective, parts = parts),
+        cuerpoDeReembolso(reason, amountCents, items, restockItemIds, note, tipRefundCents, refundMethod, idempotencyKey = idempotencyKey, defective = defective, parts = parts, covers = covers),
     )
 
     /**
@@ -232,7 +240,8 @@ class RefundRepository @Inject constructor(
     suspend fun previewRefund(paymentId: String, pedido: PedidoDeReparto): Reparto {
         val venueId = secureStorage.venueId ?: return Reparto.Fallo(null)
         val cuerpo = jsonReembolsos.encodeToString(RefundPreviewRequest.serializer(),
-            RefundPreviewRequest(pedido.items, includeTip = true, refundMethod = DEVOLVER_CON_SALDO.takeIf { pedido.aSaldo }))
+            RefundPreviewRequest(pedido.items, includeTip = true, refundMethod = DEVOLVER_CON_SALDO.takeIf { pedido.aSaldo },
+                covers = pedido.covers.takeIf { it.isNotEmpty() }))
         return try {
             val request = Request.Builder()
                 .url("$baseUrl/mobile/venues/$venueId/payments/$paymentId/refund/preview")
@@ -269,6 +278,7 @@ class RefundRepository @Inject constructor(
         idempotencyKey: String? = null,
         defective: Boolean? = null,
         parts: List<RefundPart>? = null,
+        covers: List<String>? = null,
     ): String = jsonReembolsos.encodeToString(
         AssociatedRefundRequest.serializer(),
         AssociatedRefundRequest(
@@ -283,6 +293,7 @@ class RefundRepository @Inject constructor(
             idempotencyKey = idempotencyKey,
             defective = defective,
             parts = parts,
+            covers = covers?.takeIf { it.isNotEmpty() },
         ),
     )
 

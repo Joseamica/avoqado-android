@@ -148,7 +148,7 @@ class IssueRefundNetworkGateControlsTest {
             assertTrue(trozo.indexOf(salida) in 1 until trozo.indexOf("if (!vigente()) return@launch"))
             // D5: los dos caminos de la terminal dicen su propio «sin conexión» (o la duda, si un envío pudo llegar).
             assertTrue(trozo.contains("TextosDeTarjetas.SIN_RED; return@launch") ||
-                trozo.contains("textoDeFalloDeListaDeTerminales(null, pudoLlego(transaction.id)); return@launch"))
+                trozo.contains("textoDeFalloDeListaDeTerminales(null, pudoLlegar(pago)); return@launch"))
         }
         assertEquals(2, Regex("refundRepository\\.issueAssociatedRefund\\(").findAll(trozos.last().first).count())
         assertTrue(Regex("""submitting = true\s+errorMsg = null\s+scope\.launch""").containsMatchIn(fuente))
