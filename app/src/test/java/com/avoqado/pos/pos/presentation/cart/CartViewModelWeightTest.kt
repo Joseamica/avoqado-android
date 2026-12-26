@@ -194,6 +194,28 @@ class CartViewModelWeightTest {
         assertNull(items.single().weightKg)
     }
 
+    // hz:0dc01bdd:D12: la hamburguesa sugerida con 20 % se juntaba con la que la cajera agregaba del catálogo y rebajaba las dos ($240).
+    @Test
+    fun `D12 otra pieza del catalogo no toma el descuento ni el precio puesto a mano de la anterior`() {
+        val vm = createViewModel()
+        val veinte = Discount(id = "d20", name = "20 %", value = 20.0, type = "PERCENTAGE", scope = "ITEM")
+        vm.addProductWithModifiers(burger, modifiers = emptyList(), discount = veinte, descuentoSugerido = true)
+        vm.addProduct(burger)
+        assertEquals(listOf(12000, 15000), vm.cartState.value.items.map { it.totalPrice })
+
+        vm.addProduct(burger) // la tercera se suma a la que va a precio de lista
+        assertEquals(listOf(1, 2), vm.cartState.value.items.map { it.quantity })
+
+        vm.incrementQuantity(vm.cartState.value.items[0].id) // «+» en el renglón rebajado sí lo repite
+        assertEquals(24000, vm.cartState.value.items[0].totalPrice)
+
+        val conPrecioAMano = createViewModel()
+        conPrecioAMano.addProduct(burger)
+        conPrecioAMano.updateItemPriceAdjustment(conPrecioAMano.cartState.value.items.single().id, 10000)
+        conPrecioAMano.addProduct(burger)
+        assertEquals(listOf(10000, 15000), conPrecioAMano.cartState.value.items.map { it.totalPrice })
+    }
+
     // D7 (27-oct): un renglón por peso es UNA pesada; el SERVIDOR exige cantidad 1 con `weightQuantity`.
     @Test
     fun `D7 subir la cantidad de una pesada no la cambia`() {

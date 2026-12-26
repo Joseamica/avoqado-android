@@ -10,6 +10,21 @@
 - **«Ajustes del calendario» ya enseña las citas canceladas, terminadas y «No se presentó» al prenderlas (ANDROID y WINDOWS, hz:0e9fdf20:D4).** Esos
   interruptores no cambiaban nada: el SERVIDOR sólo mandaba las pendientes, las confirmadas y las que ya llegaron. De fábrica
   el calendario se ve igual. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Al apuntar una reserva, cada mesa dice para cuántas personas es y si está ocupada (ANDROID y WINDOWS, hz:dfe25992:D27).** Salían todas iguales y
+  RECEPCIÓN se enteraba al guardar. Ahora primero van las libres donde cabe el grupo y al final, en gris, las que otra reserva necesita a esa hora
+  («Mesa 5 · Ocupada»), que se pueden elegir con aviso. Sin red lo dice y no marca ninguna. «Editar» manda sólo lo que cambió: ya no regresa la mesa
+  que otra persona puso mientras tanto; si se pierde la respuesta lo dice y vuelve a leer la reserva
+  antes de dejar guardar otra vez. Mientras guarda ya no se sale con la barra de abajo.
+  Necesita el SERVIDOR con `reserved-tables`; con uno anterior dice que no sabe cuáles están ocupadas. iOS:
+  anotado (`hz:b0318b41:D2`).
+- **Un restaurante sin servicios ya puede apuntar una reserva (ANDROID y WINDOWS, hz:b0318b41:D1).** «Crear» y «Guardar» se quedaban en gris sin decir
+  por qué, también en las que entraron en línea. En los giros de mesa el servicio es opcional. iOS: anotado (`hz:b0318b41:D3`).
+- **En restaurantes, bares y cafeterías la ficha y «Reprogramar» dicen «reserva», no «cita» (ANDROID y WINDOWS, hz:b0318b41:D4).** iOS: anotado
+  (`hz:b0318b41:D10`).
+- **«Reagendar» abre con la fecha, la hora y la duración de la reserva (ANDROID y WINDOWS, hz:b0318b41:D5).** Abría hoy de 10:00 a 11:00, y tocar
+  «Continuar» movía y acortaba la reserva. Al mover el inicio se mueve el fin, y dice cuando termina al día siguiente. iOS: anotado (`hz:b0318b41:D10`).
+- **Con la llegada marcada ya no sale «Editar» (ANDROID y WINDOWS, hz:b0318b41:D6).** Dejaba escribir y «Guardar» siempre se rechazaba. iOS: anotado
+  (`hz:b0318b41:D10`).
 - **Esc cierra «Buscar» en Mesas, y F3 funciona con el carrito abierto en la ventana angosta (WINDOWS, hz:f240839f:D8).** En Mesas, Esc no hacía nada:
   ahora cierra «Buscar» como la flecha «←» y se queda en la mesa; con el cobro o una hoja encima, no toca «Buscar». Con la ventana angosta, F3 abría
   «Buscar» detrás del carrito y parecía que no servía: ahora cierra el carrito, como F12. iOS: no aplica (son teclas de la PC).

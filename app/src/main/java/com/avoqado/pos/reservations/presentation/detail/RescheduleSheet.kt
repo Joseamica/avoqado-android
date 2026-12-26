@@ -1,6 +1,7 @@
 package com.avoqado.pos.reservations.presentation.detail
 
 import com.avoqado.pos.designsystem.components.AvoqadoDatePickerDialog
+import com.avoqado.pos.core.util.VenueDateTimeFormatter
 import com.avoqado.pos.core.util.VenueTimeZone
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -33,11 +34,13 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.avoqado.pos.core.util.FechaDelCalendario
 import com.avoqado.pos.reservations.data.ReservationRepository
+import com.avoqado.pos.reservations.data.model.Reservation
 import com.avoqado.pos.reservations.domain.ReservationAction
 import com.avoqado.pos.reservations.domain.ReservationStateMachine
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.PrimaryButton
-import java.time.LocalDate
+import java.time.Duration
+import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -56,10 +59,12 @@ fun RescheduleSheet(
     val overCapacityConfirmation by viewModel.overCapacityConfirmation.collectAsState()
     val reservation = state.reservation
 
-    var date by remember { mutableStateOf(VenueTimeZone.now(venueTimezone.id).toLocalDate()) }
-    var startTime by remember { mutableStateOf(LocalTime.of(10, 0)) }
-    var endTime by remember { mutableStateOf(LocalTime.of(11, 0)) }
-    val isValid = endTime.isAfter(startTime)
+    // Mientras no se toque nada es el horario de la reserva (null si aún no llega); lo elegido no lo pisa una recarga.
+    var elegido by remember { mutableStateOf<Horario?>(null) }
+    val horario = elegido ?: reservation?.horario(venueTimezone)
+    val isValid = horario != null && horario.minutos > 0
+    // Abre con el horario que ya tiene: sin moverlo no hay nada que avisarle al cliente.
+    val cambio = horario != reservation?.horario(venueTimezone)
 
     var showDatePicker by remember { mutableStateOf(false) }
     var pickingTime by remember { mutableStateOf<TimeSlot?>(null) }
@@ -71,9 +76,9 @@ fun RescheduleSheet(
         if (state.justCompletedAction == ReservationAction.RESCHEDULE) onDismiss()
     }
 
-    if (showDatePicker) {
+    if (showDatePicker && horario != null) {
         val datePickerState = rememberDatePickerState(
-            initialSelectedDateMillis = FechaDelCalendario.aMilisDelPicker(date),
+            initialSelectedDateMillis = FechaDelCalendario.aMilisDelPicker(horario.inicio.toLocalDate()),
         )
         AvoqadoDatePickerDialog(
             onDismissRequest = { showDatePicker = false },
@@ -81,7 +86,7 @@ fun RescheduleSheet(
                 TextButton(onClick = {
                     datePickerState.selectedDateMillis?.let { ms ->
                         // El DatePicker habla en medianoche UTC; la zona del negocio entra al armar la hora.
-                        date = FechaDelCalendario.deMilisDelPicker(ms)
+                        elegido = horario.copy(inicio = horario.inicio.with(FechaDelCalendario.deMilisDelPicker(ms)))
                     }
                     showDatePicker = false
                 }) { Text("Aceptar") }
@@ -94,8 +99,9 @@ fun RescheduleSheet(
         }
     }
 
-    pickingTime?.let { slot ->
-        val initial = if (slot == TimeSlot.START) startTime else endTime
+    val slot = pickingTime
+    if (slot != null && horario != null) {
+        val initial = if (slot == TimeSlot.START) horario.inicio else horario.fin
         val tps = rememberTimePickerState(initialHour = initial.hour, initialMinute = initial.minute)
         AvoqadoAlertDialog(
             onDismissRequest = { pickingTime = null },
@@ -104,7 +110,7 @@ fun RescheduleSheet(
             confirmButton = {
                 TextButton(onClick = {
                     val new = LocalTime.of(tps.hour, tps.minute)
-                    if (slot == TimeSlot.START) startTime = new else endTime = new
+                    elegido = if (slot == TimeSlot.START) horario.empiezaA(new) else horario.terminaA(new)
                     pickingTime = null
                 }) { Text("Aceptar") }
             },
@@ -118,6 +124,7 @@ fun RescheduleSheet(
         if (reservation != null) {
             RescheduleConfirmSheet(
                 reservation = reservation,
+                cosa = viewModel.cosa,
                 newStarts = newStarts,
                 newEnds = newEnds,
                 venueZone = venueTimezone,
@@ -187,9 +194,10 @@ fun RescheduleSheet(
             Spacer(Modifier.padding(8.dp))
             OutlinedButton(
                 onClick = { showDatePicker = true },
+                enabled = horario != null,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text("Fecha: ${date.format(DateTimeFormatter.ofPattern("EEE, dd MMM yyyy"))}")
+                Text("Fecha: ${horario?.inicio?.format(DateTimeFormatter.ofPattern("EEE, dd MMM yyyy")) ?: "—"}")
             }
             Spacer(Modifier.padding(4.dp))
             Row(
@@ -198,18 +206,21 @@ fun RescheduleSheet(
             ) {
                 OutlinedButton(
                     onClick = { pickingTime = TimeSlot.START },
+                    enabled = horario != null,
                     modifier = Modifier.weight(1f),
                 ) {
-                    Text("Inicio: ${startTime.format(DateTimeFormatter.ofPattern("HH:mm"))}")
+                    Text("Inicio: ${horario?.inicio?.format(DateTimeFormatter.ofPattern("HH:mm")) ?: "—"}")
                 }
                 OutlinedButton(
                     onClick = { pickingTime = TimeSlot.END },
+                    enabled = horario != null,
                     modifier = Modifier.weight(1f),
                 ) {
-                    Text("Fin: ${endTime.format(DateTimeFormatter.ofPattern("HH:mm"))}")
+                    val otroDia = horario != null && horario.fin.toLocalDate() > horario.inicio.toLocalDate()
+                    Text("Fin: ${horario?.fin?.format(DateTimeFormatter.ofPattern("HH:mm")) ?: "—"}${if (otroDia) " (día siguiente)" else ""}")
                 }
             }
-            if (!isValid) {
+            if (horario != null && !isValid) {
                 Spacer(Modifier.padding(4.dp))
                 Text(
                     "La hora de fin debe ser posterior a la hora de inicio",
@@ -219,11 +230,10 @@ fun RescheduleSheet(
             Spacer(Modifier.padding(12.dp))
             Button(
                 onClick = {
-                    val starts = VenueTimeZone.fromLocalDateTime(date.atTime(startTime), venueTimezone.id)
-                    val ends = VenueTimeZone.fromLocalDateTime(date.atTime(endTime), venueTimezone.id)
-                    pendingConfirm = starts to ends
+                    val starts = horario?.let { VenueTimeZone.fromLocalDateTime(it.inicio, venueTimezone.id) } ?: return@Button
+                    pendingConfirm = starts to starts.plusMinutes(horario.minutos)
                 },
-                enabled = isValid && state.pendingAction != ReservationAction.RESCHEDULE && reservation != null,
+                enabled = isValid && cambio && state.pendingAction != ReservationAction.RESCHEDULE && reservation != null,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(50),
             ) {
@@ -235,3 +245,28 @@ fun RescheduleSheet(
 }
 
 private enum class TimeSlot { START, END }
+
+/** En la hora del negocio. Guarda la duración y no el fin: el fin se mueve con el inicio y puede caer al día siguiente. */
+private data class Horario(val inicio: LocalDateTime, val minutos: Long, val tope: Long = maxOf(8 * 60L, minutos)) {
+    val fin: LocalDateTime get() = inicio.plusMinutes(minutos)
+
+    /** Conserva la duración; si el fin elegido quedó antes del inicio (minutos negativos), conserva ese fin. */
+    fun empiezaA(hora: LocalTime): Horario {
+        val movido = copy(inicio = inicio.with(hora))
+        return if (minutos > 0) movido else movido.terminaA(fin.toLocalTime())
+    }
+
+    /** Un fin más temprano es del día siguiente (23:00 a 00:30) si cabe en el [tope] del SERVIDOR: 8 h, o lo que ya duraba. */
+    fun terminaA(hora: LocalTime): Horario {
+        val hoy = Duration.between(inicio.toLocalTime(), hora).toMinutes()
+        val manana = hoy + 24 * 60
+        return copy(minutos = if (hoy < 0 && manana <= tope) manana else hoy)
+    }
+}
+
+/** De sus dos horas y no de `duration`, que es una copia. */
+private fun Reservation.horario(zona: ZoneId): Horario? {
+    val inicio = VenueDateTimeFormatter.parseIso(startsAt) ?: return null
+    val fin = VenueDateTimeFormatter.parseIso(endsAt) ?: return null
+    return Horario(VenueTimeZone.at(inicio, zona.id).toLocalDateTime(), Duration.between(inicio, fin).toMinutes())
+}

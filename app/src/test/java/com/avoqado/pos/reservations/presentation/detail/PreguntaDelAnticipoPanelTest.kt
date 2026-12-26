@@ -75,6 +75,7 @@ class PreguntaDelAnticipoPanelTest {
     private val reloj = mockk<SecureStorage>(relaxed = true) { every { venueTimezone } returns "America/Mexico_City" }
     private val vm = mockk<ReservationDetailViewModel>(relaxed = true) {
         every { state } returns estado
+        every { cosa } returns "cita"
         every { isOnline } returns enLinea
         every { undo } returns siLlego
         every { consumeJustCompleted() } answers { estado.update { it.copy(justCompletedAction = null) } }

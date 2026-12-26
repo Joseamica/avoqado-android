@@ -334,6 +334,14 @@ class ReservationRepository @Inject constructor(
             }
         }
 
+    /** hz:dfe25992:D27: ids de las mesas que otra reserva necesita en ese rato. */
+    suspend fun reservedTables(
+        inicio: java.time.Instant,
+        durationMin: Int?,
+        productId: String?,
+        reservationId: String?,
+    ): Result<Set<String>> = api.reservedTables(inicio.toString(), durationMin, productId, reservationId).map { it.tableIds.toSet() }
+
     suspend fun reservationSettings(): Result<ReservationSettingsContract> = api.settings()
 
     suspend fun productStaff(productId: String): Result<ProductStaffContract> = api.productStaff(productId)
@@ -364,7 +372,8 @@ class ReservationRepository @Inject constructor(
 
     suspend fun updateReservation(id: String, request: UpdateReservationRequest, llave: String): Result<Reservation?> {
         if (!connectivity.isOnline()) return Result.failure(OfflineRequiredException(mensajeSinRed(ReservationAction.UPDATE)))
-        return conLlave(null, ReservationAction.UPDATE, id, SIN_SABER_SI_SE_GUARDO, llave to 0L) { api.update(id, request, it).map { r -> r as Reservation? } }
+        // Sin releerla aquí: el formulario se vuelve a abrir con su propia lectura, y dos podían decir cosas distintas (hz:dfe25992:D27).
+        return conLlave(null, ReservationAction.UPDATE, null, SIN_SABER_SI_SE_GUARDO, llave to 0L) { api.update(id, request, it).map { r -> r as Reservation? } }
     }
 
     sealed interface ActionPayload {
@@ -446,8 +455,8 @@ class ReservationRepository @Inject constructor(
         const val REPETIDA = "repeated"
 
         const val YA_ESTABA = "Ya estaba así: no se cambió nada."
-        const val REAGENDADA_PERO_CANCELADA = "La cita ya está cancelada."
-        const val NO_QUEDO_EN_ESE_HORARIO = "La cita no quedó en ese horario: así está ahora."
+        const val REAGENDADA_PERO_CANCELADA = "La reserva ya está cancelada."
+        const val NO_QUEDO_EN_ESE_HORARIO = "La reserva no quedó en ese horario: así está ahora."
         const val SIN_SABER_SI_SE_GUARDO = "Sin conexión: no sabemos si se guardó. Revisa la reserva."
         /** hz:ea4f509b:D6 (opción A): sin respuesta, la comanda de la llegada no salió de esta tablet, y no hay reimpresión. */
         const val SI_LA_COMANDA_NO_SALIO = "Si ya dice «Llegó», puede que su comanda no haya salido: confírmalo con quien la atiende."

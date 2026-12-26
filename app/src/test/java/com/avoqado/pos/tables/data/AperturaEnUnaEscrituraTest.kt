@@ -95,6 +95,13 @@ class AperturaEnUnaEscrituraTest {
         assertEquals(listOf("l1"), m1.openOrders.map { it.id })
     }
 
+    // hz:0dc01bdd:D11
+    @Test fun `sin comensales la cuenta queda sin numero - no dice 0 personas`() = runTest {
+        val disco = Disco(); val repo = plano(disco)
+        repo.markTableOccupiedLocally("m1", 0, "v", cuenta, abiertaEnMillis = 1_795_000_000_000L)
+        assertEquals(null, repo.tables.value.single().openOrders.single().covers)
+    }
+
     @Test fun `si muere a la mitad no queda nada - ni la fila ni la tarjeta - y la pantalla no cambia`() = runTest {
         val disco = Disco(); val repo = plano(disco); val cola = disco.cola()
         val antes = tarjetaGuardada(disco)

@@ -81,6 +81,7 @@ internal fun PreguntaDelAnticipoPanel(
     /** Otra cosa de esta cita va en camino fuera de [ReservationDetailUiState.pendingAction] («Sí llegó»). */
     ocupada: Boolean,
     formatter: VenueDateTimeFormatter,
+    cosa: String = "cita",
     ahora: () -> Long = System::currentTimeMillis,
     onDecidir: (DestinoDelDeposito) -> Unit = {},
     /** «No vino» con lo que se hace con su dinero; null, sin decidir. */
@@ -116,7 +117,7 @@ internal fun PreguntaDelAnticipoPanel(
     fun confirmacion(cual: RespuestaDelAnticipo): String? = when (cual) {
         RespuestaDelAnticipo.TODAVIA_NO -> {
             val falta = VenueDateTimeFormatter.parseIso(r.startsAt)?.let { it.toEpochMilli() - ahora() } ?: 0
-            if (r.porLlegar && falta > UNA_HORA_MS) "Se marca su llegada ahora y se abre su cuenta. Su cita es a las ${formatter.formatTime(r.startsAt)}" else null
+            if (r.porLlegar && falta > UNA_HORA_MS) "Se marca su llegada ahora y se abre su cuenta. Su $cosa es a las ${formatter.formatTime(r.startsAt)}" else null
         }
         RespuestaDelAnticipo.SOLO_LO_QUE_FALTABA -> if (sinRegreso.isEmpty()) null else "${renglon(cual)}.$sinRegreso"
         RespuestaDelAnticipo.TODO -> "$seLeRegresa. Sólo si ya pagó completo.$sinRegreso"

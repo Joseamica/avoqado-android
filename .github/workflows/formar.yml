@@ -1,0 +1,86 @@
+# Lo lanza el programa de los grupos (`scripts/tanda.py` del workspace, privado): prueba UN cambio junto con lo que ya está formado y sólo con las
+# pruebas que lo nombran. La orden viene en el texto del commit; esas ramas, `formar/<PR>-<hora>`, duran lo que la prueba.
+# La suite completa la corre el CI del grupo (`ci.yml`): si cambias cómo se prepara la máquina allá, cámbialo también aquí.
+name: Formar
+
+on:
+  push:
+    branches: ['formar/**']
+
+permissions:
+  contents: read
+
+jobs:
+  formar:
+    name: Lo que nombra el cambio
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Acotar memoria al tamaño del runner
+        run: |
+          free -m
+          mkdir -p ~/.gradle
+          cat >> ~/.gradle/gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx8g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8
+          kotlin.compiler.execution.strategy=in-process
+          org.gradle.workers.max=2
+          org.gradle.daemon=false
+          org.gradle.parallel=false
+          EOF
+
+      - name: SDK de Android
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-36 build-tools;36.0.0'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: true
+
+      - name: Llave de las piezas de Robolectric
+        id: robolectric
+        run: |
+          echo "llave=$( { grep -ohE 'org\.robolectric:robolectric:[0-9.]+' */build.gradle.kts; git grep -hoE 'sdk *= *\[[^]]*\]' -- '*/src/test/*'; } | sort -u | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
+      - name: Piezas de Robolectric guardadas
+        id: piezas
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-ci-v1-${{ steps.robolectric.outputs.llave }}
+          restore-keys: |
+            robolectric-ci-v1-
+
+      - name: Reconstruir google-services.json
+        run: |
+          mkdir -p app
+          echo "${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}" | base64 -d > app/google-services.json
+          test -s app/google-services.json || { echo "::error::google-services.json quedó vacío — falta el secreto GOOGLE_SERVICES_JSON_BASE64 (Settings → Secrets and variables → Actions)."; exit 1; }
+
+      - name: Formar
+        run: |
+          git log -1 --format=%B > ../formar.sh
+          bash ../formar.sh
+
+      # El 0 de Gradle no dice qué corrió: los totales salen de sus reportes.
+      - name: Totales
+        if: always()
+        run: |
+          python3 - <<'EOF'
+          import glob, re
+          n = dict.fromkeys(("tests", "failures", "errors", "skipped"), 0)
+          suites = [re.search(r"<testsuite [^>]*>", open(f, errors="replace").read()) for f in glob.glob("**/build/test-results/**/*.xml", recursive=True)]
+          for s in filter(None, suites):
+              for k in n:
+                  n[k] += int(re.search(rf' {k}="(\d+)"', s[0])[1])
+          print(f"AVQ-PRUEBAS gradle: suites={len(suites)} tests={n['tests']} fallas={n['failures']} errores={n['errors']} omitidas={n['skipped']}")
+          EOF

@@ -198,7 +198,7 @@ fun ReservationDetailScreen(
                             }
                         }
                         PreguntaDelAnticipoPanel(
-                            state, isOnline, ocupada = undoUi.busyId != null, formatter,
+                            state, isOnline, ocupada = undoUi.busyId != null, formatter, cosa = viewModel.cosa,
                             onDecidir = viewModel::decidirDeposito,
                             onNoVino = { viewModel.contestarAnticipo(RespuestaDelAnticipo.NO_VINO, it, r.startsAt) },
                             onContestar = { viewModel.contestarAnticipo(it) },
@@ -232,7 +232,7 @@ fun ReservationDetailScreen(
                                 enabled = state.pendingAction == null,
                             )
                         }
-                        InfoSection("Cita") {
+                        InfoSection(viewModel.cosa.replaceFirstChar(Char::uppercase)) {
                             InfoRow("Fecha", formatter.formatDate(r.startsAt))
                             InfoRow("Hora", "${formatter.formatTime(r.startsAt)} – ${formatter.formatTime(r.endsAt)}")
                             InfoRow("Duración", "${r.duration} min")
@@ -244,7 +244,7 @@ fun ReservationDetailScreen(
                         InfoSection("Cliente") {
                             InfoRow("Teléfono", r.displayPhone)
                             InfoRow("Email", r.customer?.email ?: r.guestEmail)
-                            InfoRow("Canal", r.channel.displayLabel)
+                            InfoRow("Canal", r.channel.displayLabel(viewModel.cosa))
                         }
                         if (!r.specialRequests.isNullOrBlank() || !r.internalNotes.isNullOrBlank()) {
                             InfoSection("Notas") {

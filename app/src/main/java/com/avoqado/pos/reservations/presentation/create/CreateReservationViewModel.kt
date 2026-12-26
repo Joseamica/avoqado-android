@@ -19,14 +19,32 @@ import com.avoqado.pos.reservations.data.WaitlistRepository
 import com.avoqado.pos.reservations.data.model.Reservation
 import com.avoqado.pos.reservations.data.model.ReservationChannel
 import com.avoqado.pos.reservations.domain.CreateReservationDraft
+import com.avoqado.pos.reservations.domain.MesasOcupadas
+import com.avoqado.pos.reservations.domain.ReservationAction
+import com.avoqado.pos.reservations.domain.ReservationStateMachine
+import com.avoqado.pos.reservations.domain.cosaQueSeReserva
+import com.avoqado.pos.reservations.domain.seReserva
+import com.avoqado.pos.reservations.domain.reservaMesas
+import com.avoqado.pos.reservations.presentation.components.displayLabel
 import com.avoqado.pos.tables.data.Table
 import com.avoqado.pos.tables.data.TablesRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
@@ -120,7 +138,7 @@ class CreateReservationViewModel @Inject constructor(
                 _availableSlots.value = emptyList()
                 return@launch
             }
-            repository.availableSlots(
+            val respuesta = repository.availableSlots(
                 date = d.date,
                 durationMin = d.durationMinutes,
                 zone = zone,
@@ -129,6 +147,8 @@ class CreateReservationViewModel @Inject constructor(
                 includeFull = usesStaffAwareAppointment(d),
                 windowSemantics = "base".takeIf { usesStaffAwareAppointment(d) },
             )
+            ensureActive() // la consulta de otro día, ya reemplazada, no deja su falla encima de la nueva
+            respuesta
                 .onSuccess { _availableSlots.value = it }
                 .onFailure {
                     if (usesStaffAwareAppointment(d)) {
@@ -141,6 +161,11 @@ class CreateReservationViewModel @Inject constructor(
     }
 
     private var editingId: String? = null
+    /** Al editar, la reserva como se leyó la última vez: viaja lo que la persona cambió desde ahí. */
+    private var leida: CreateReservationDraft? = null
+    private var cargaAlEditar: kotlinx.coroutines.Job? = null
+    /** Lo que se aparta sin servicio. `null`: todavía no se leen los Ajustes, y no se adivina. */
+    private var duracionSinServicio: Int? = null
     private var promoteWaitlistId: String? = null
 
     private val _customers = MutableStateFlow<List<Customer>>(emptyList())
@@ -160,6 +185,56 @@ class CreateReservationViewModel @Inject constructor(
     private val _tables = MutableStateFlow<List<Table>>(emptyList())
     val tables: StateFlow<List<Table>> = _tables.asStateFlow()
 
+    /** `null`: cargando. `false`: no se pudo, y la pantalla lo dice: no es lo mismo que un negocio sin mesas. */
+    private val _mesasLeidas = MutableStateFlow<Boolean?>(null)
+    val mesasLeidas: StateFlow<Boolean?> = _mesasLeidas.asStateFlow()
+
+    val cosa: String = cosaQueSeReserva(secureStorage.venueType)
+
+    /** Al editar: la reserva ya venía sin servicio (una mesa). El lugar de una clase tampoco lo trae y no es lo mismo. */
+    private val _editandoMesa = MutableStateFlow(false)
+    /** hz:b0318b41:D1: una mesa se reserva sin elegir servicio. */
+    val servicioOpcional: StateFlow<Boolean> = combine(_isEditing, _editandoMesa) { editando, deMesa ->
+        if (editando) deMesa else reservaMesas(secureStorage.venueType)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    /** El rato de esta reserva. [minutos] `null`: los que el negocio aparta por omisión, que los sabe el SERVIDOR. */
+    private data class Rato(val inicio: java.time.LocalDateTime, val minutos: Int?, val productId: String?)
+
+    /** Un alta sin respuesta: si sí entró, la mesa «ocupada» sería la de esta misma reserva. Hasta cerrar el formulario no se sabe. */
+    private val _altaEnDuda = MutableStateFlow(false)
+    private val _preguntasDeMesas = MutableStateFlow(0)
+
+    /** hz:dfe25992:D27: con otro rato, lo que se sabía ya no dice nada; al volver a preguntar por el mismo, se queda hasta la respuesta. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val mesasOcupadas: StateFlow<MesasOcupadas> = combine(_draft, _tables, _editLoaded, _altaEnDuda) { d, mesas, leida, enDuda ->
+        val rato = Rato(d.date.atTime(d.time), d.durationMinutes.takeIf { d.productId != null }, d.productId)
+        rato.takeIf { leida && mesas.any { it.seReserva } } to enDuda
+    }.distinctUntilChanged().transformLatest { (rato, enDuda) ->
+        emit(if (enDuda) MesasOcupadas.NoSeSabe else MesasOcupadas.Revisando)
+        if (rato != null && !enDuda) emitAll(_preguntasDeMesas.mapLatest { mesasOcupadasEn(rato) })
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, MesasOcupadas.Revisando)
+
+    private suspend fun mesasOcupadasEn(rato: Rato): MesasOcupadas {
+        val inicio = VenueTimeZone.fromLocalDateTime(rato.inicio, zone.id).toInstant()
+        val respuesta = repository.reservedTables(inicio, rato.minutos, rato.productId, editingId)
+        currentCoroutineContext().ensureActive() // el repositorio se traga la cancelación: una pregunta reemplazada no contesta nada
+        return respuesta.fold({ MesasOcupadas.Son(it) }, { MesasOcupadas.NoSeSabe })
+    }
+
+    /** Otra persona pudo apartar una mesa desde la última vez. Si ni siquiera cargaron las mesas, se piden otra vez. */
+    fun preguntarMesas() {
+        _preguntasDeMesas.update { it + 1 }
+        if (_mesasLeidas.value == false) cargarMesas()
+    }
+
+    private fun cargarMesas() {
+        _mesasLeidas.value = null
+        viewModelScope.launch {
+            _mesasLeidas.value = tablesRepository.fetchTables().onSuccess { _tables.value = it }.isSuccess
+        }
+    }
+
     private val _staff = MutableStateFlow<List<StaffMember>>(emptyList())
     val staff: StateFlow<List<StaffMember>> = _staff.asStateFlow()
 
@@ -171,21 +246,24 @@ class CreateReservationViewModel @Inject constructor(
             reconcileSelectedProduct()
         }
         viewModelScope.launch {
-            repository.reservationSettings().onSuccess { settings ->
-                _staffAware.value = settings.isStaffAware
-                refreshStaffForCurrentProduct()
-                loadSlots()
-            }
+            leerAjustes()
         }
-        viewModelScope.launch {
-            tablesRepository.fetchTables().onSuccess { _tables.value = it }
-        }
+        cargarMesas()
         viewModelScope.launch {
             staffRepository.getActiveStaff().onSuccess {
                 allStaff = it
                 refreshStaffForCurrentProduct()
             }
         }
+    }
+
+    private suspend fun leerAjustes(): Result<*> = repository.reservationSettings().onSuccess { settings ->
+        _staffAware.value = settings.isStaffAware
+        val minutos = settings.scheduling.defaultDurationMin ?: 60
+        duracionSinServicio = minutos
+        if (editingId == null) _draft.update { if (it.productId == null) it.copy(durationMinutes = minutos) else it }
+        refreshStaffForCurrentProduct()
+        loadSlots()
     }
 
     private fun seedFromNavArgs(handle: SavedStateHandle) {
@@ -218,7 +296,7 @@ class CreateReservationViewModel @Inject constructor(
             _draft.update { d ->
                 d.copy(
                     customerId = prefillCustomerId,
-                    customerName = if (prefillCustomerId == null) prefillGuestName else null,
+                    customerName = prefillGuestName,
                     isGuest = prefillCustomerId == null,
                     guestName = if (prefillCustomerId == null) prefillGuestName else null,
                     guestPhone = if (prefillCustomerId == null) prefillGuestPhone else null,
@@ -238,16 +316,16 @@ class CreateReservationViewModel @Inject constructor(
                 date = date ?: d.date,
                 time = time ?: if (isWalkIn) nextQuarterHour(VenueTimeZone.now(zone.id).toLocalTime()) else d.time,
                 isGuest = if (isWalkIn) true else d.isGuest,
-                guestName = if (isWalkIn) "Sin cita" else d.guestName,
+                guestName = if (isWalkIn) "Sin $cosa" else d.guestName,
                 channel = if (isWalkIn) ReservationChannel.WALK_IN else d.channel,
             )
         }
     }
 
-    private fun seedFromReservation(d: CreateReservationDraft, r: Reservation): CreateReservationDraft {
+    private fun seedFromReservation(r: Reservation): CreateReservationDraft {
         val startInstant = java.time.Instant.parse(r.startsAt)
         val zoned = VenueTimeZone.at(startInstant, zone.id)
-        return d.copy(
+        return CreateReservationDraft(
             customerId = r.customerId,
             customerName = r.customer?.fullName,
             guestName = r.guestName,
@@ -280,16 +358,21 @@ class CreateReservationViewModel @Inject constructor(
         _draft.update(transform)
     }
 
-    fun selectProduct(product: Product) {
+    /** `null` = «Sin servicio»: sólo donde es opcional. */
+    fun selectProduct(product: Product?) {
         _draft.update {
-            it.copy(
-                productId = product.id,
-                productName = product.name,
-                productType = product.type,
-                durationMinutes = product.duration ?: 60,
-                assignedStaffId = null,
-                assignedStaffName = null,
-            )
+            val conServicio = it.copy(productId = product?.id, productName = product?.name, productType = product?.type)
+            val guardada = leida
+            when {
+                guardada == null -> conServicio.copy(
+                    durationMinutes = if (product == null) duracionSinServicio ?: 60 else product.duration ?: 60,
+                    assignedStaffId = null,
+                    assignedStaffName = null,
+                )
+                product?.id == it.productId -> conServicio
+                // Al editar, el servidor conserva cuánto dura y quién la atiende: quien se eligió para otro servicio no se queda.
+                else -> conServicio.copy(assignedStaffId = guardada.assignedStaffId, assignedStaffName = guardada.assignedStaffName)
+            }
         }
         _requiresSlotReselection.value = usesStaffAwareAppointment()
         refreshStaffForCurrentProduct()
@@ -325,13 +408,12 @@ class CreateReservationViewModel @Inject constructor(
     }
 
     private fun reconcileSelectedProduct() {
-        val productId = _draft.value.productId ?: return
-        val fresh = productsRepository.getProduct(productId) ?: return
+        val fresh = _draft.value.productId?.let { productsRepository.getProduct(it) } ?: return
         _draft.update {
             it.copy(
                 productName = fresh.name,
                 productType = fresh.type,
-                durationMinutes = fresh.duration ?: it.durationMinutes,
+                durationMinutes = fresh.duration?.takeIf { !_isEditing.value } ?: it.durationMinutes,
             )
         }
         refreshStaffForCurrentProduct()
@@ -346,7 +428,9 @@ class CreateReservationViewModel @Inject constructor(
             return
         }
         staffMappingJob = viewModelScope.launch {
-            repository.productStaff(d.productId)
+            val lista = repository.productStaff(d.productId)
+            ensureActive() // el repositorio se traga la cancelación: la lista de un servicio ya reemplazado no contesta nada
+            lista
                 .onSuccess { mapping ->
                     val eligibleIds = mapping.staff.mapTo(mutableSetOf()) { it.staffId }
                     val eligible = allStaff.filter { it.id in eligibleIds }
@@ -355,8 +439,11 @@ class CreateReservationViewModel @Inject constructor(
                     // teams:read may not have names in allStaff, but can still
                     // choose "Cualquiera" and let the server auto-assign.
                     _eligibleStaffAvailable.value = eligibleIds.isNotEmpty()
-                    if (_draft.value.assignedStaffId !in eligibleIds) {
-                        _draft.update { it.copy(assignedStaffId = null, assignedStaffName = null) }
+                    // Quien se eligió antes de que llegara la lista y no lo da, se quita. Al editar regresa quien ya la atiende, que se
+                    // queda aunque ya no dé ese servicio.
+                    val elegido = _draft.value.assignedStaffId
+                    if (elegido != null && elegido !in eligibleIds) {
+                        _draft.update { it.copy(assignedStaffId = leida?.assignedStaffId, assignedStaffName = leida?.assignedStaffName) }
                     }
                 }
                 .onFailure {
@@ -419,11 +506,24 @@ class CreateReservationViewModel @Inject constructor(
 
     fun retryEditLoad() {
         val id = editingId ?: return
+        if (cargaAlEditar?.isActive == true) return // dos toques en «Reintentar»: la segunda lectura borraría lo que ya se escribió
         _editLoadError.value = null
-        viewModelScope.launch {
+        cargaAlEditar = viewModelScope.launch {
             repository.fetchOne(id)
                 .onSuccess { r ->
-                    _draft.update { d -> seedFromReservation(d, r) }
+                    // La ficha abierta en esta tablet puede ir atrás: otra ya marcó la llegada y «Guardar» sólo daría un rechazo.
+                    if (!ReservationStateMachine.canExecute(r.status, ReservationAction.UPDATE)) {
+                        _editLoadError.value = "Esta $cosa ya está como «${r.status.displayLabel}» y no se puede editar."
+                        return@onSuccess
+                    }
+                    // Lo que se cambie ahora es otro cambio, sobre lo recién leído: otra llave.
+                    savedStateHandle.remove<String>(LLAVE_DEL_FORMULARIO)
+                    val comoEsta = seedFromReservation(r)
+                    leida = comoEsta
+                    _draft.value = comoEsta
+                    _editandoMesa.value = r.productId == null && r.noEsDeClase
+                    refreshStaffForCurrentProduct() // la lista que venía en camino era del servicio que se había elegido
+                    reconcileSelectedProduct()
                     _editLoaded.value = true
                 }
                 .onFailure { e ->
@@ -485,11 +585,26 @@ class CreateReservationViewModel @Inject constructor(
         val conDuplicada = allowDuplicate || duplicadaPara == d
         viewModelScope.launch {
             _isSubmitting.value = true
-            val requestDraft = d
+            // Con red lenta se puede tocar «Crear» antes de saber cuánto aparta el negocio: no se guarda con otra duración.
+            val sinServicio = !_isEditing.value && d.productId == null
+            if (sinServicio && duracionSinServicio == null) {
+                val error = withTimeoutOrNull(5_000) { leerAjustes() }?.exceptionOrNull()
+                if (duracionSinServicio == null) {
+                    val sinRed = error != null && com.avoqado.pos.core.data.network.ServerErrorText.isOffline(error)
+                    val texto = ReservationRepository.mensajeSinRed(com.avoqado.pos.reservations.domain.ReservationAction.CREATE)
+                    _result.value = Result.failure(
+                        if (sinRed) ReservationRepository.OfflineRequiredException(texto)
+                        else Exception("No pudimos ver cuánto tiempo apartar. Toca «Crear» otra vez."),
+                    )
+                    _isSubmitting.value = false
+                    return@launch
+                }
+            }
+            val requestDraft = if (sinServicio) d.copy(durationMinutes = duracionSinServicio ?: d.durationMinutes) else d
             val useBaseWindow = usesStaffAwareAppointment(requestDraft)
             val llave = llaveDelFormulario()
-            val respuesta = if (_isEditing.value && editingId != null) {
-                repository.updateReservation(editingId!!, requestDraft.toUpdateRequest(), llave)
+            val r = if (_isEditing.value && editingId != null) {
+                repository.updateReservation(editingId!!, requestDraft.toUpdateRequest(leida ?: requestDraft), llave)
             } else {
                 repository.createReservation(
                     requestDraft.toRequest(
@@ -504,19 +619,19 @@ class CreateReservationViewModel @Inject constructor(
             // Al EDITAR, esa llave ya dio su resultado con otros datos: el siguiente intento lleva otra. Al CREAR no (Codex A4 #2):
             // ese resultado es una cita que sí se creó; si la persona regresa a los datos de entonces, la misma llave repite ese
             // folio en vez de hacer otro.
-            val r = when {
-                !_isEditing.value -> respuesta
-                respuesta.exceptionOrNull() is ReservationRepository.LlaveYaUsadaException -> respuesta.also {
-                    savedStateHandle.remove<String>(LLAVE_DEL_FORMULARIO)
-                }
-                // Codex A4 #9: con la duda, el formulario enseña la reserva como la tiene el SERVIDOR (no lo que se escribió), y lo
-                // que se toque después es otro cambio sobre ella: otra llave.
-                else -> (respuesta.exceptionOrNull() as? ReservationRepository.UnknownOutcomeException)?.current?.let { releida ->
-                    _draft.update { borrador -> seedFromReservation(borrador, releida) }
-                    savedStateHandle.remove<String>(LLAVE_DEL_FORMULARIO)
-                    Result.failure(ReservationRepository.UnknownOutcomeException(EDITAR_SIN_SABER_CON_RELEIDA, releida))
-                } ?: respuesta
+            if (_isEditing.value && r.exceptionOrNull() is ReservationRepository.LlaveYaUsadaException) {
+                savedStateHandle.remove<String>(LLAVE_DEL_FORMULARIO)
             }
+            if (r.exceptionOrNull() is ReservationRepository.UnknownOutcomeException) {
+                if (_isEditing.value) {
+                    // El formulario se vuelve a abrir solo, con la misma lectura de la primera vez: aquí no se adivina qué quedó.
+                    _editLoaded.value = false
+                    retryEditLoad()
+                } else {
+                    _altaEnDuda.value = true
+                }
+            }
+            if (r.isFailure) preguntarMesas() // si la rechazó porque la acaban de apartar, que ya salga «Ocupada»
             val apiError = r.exceptionOrNull() as? ReservationApiException
             if (apiError?.code == "OVER_CAPACITY_CONFIRMATION_REQUIRED") {
                 _isSubmitting.value = false
@@ -537,10 +652,10 @@ class CreateReservationViewModel @Inject constructor(
                 reconcileSelectedProduct()
                 _requiresSlotReselection.value = true
                 loadSlots()
-                _isSubmitting.value = false
                 _result.value = Result.failure(
                     Exception("La duración del servicio cambió. Elige un horario disponible nuevamente."),
                 )
+                _isSubmitting.value = false
                 return@launch
             }
             r.onSuccess { created ->
@@ -557,11 +672,17 @@ class CreateReservationViewModel @Inject constructor(
                     }
                 }
             }
-            _isSubmitting.value = false
+            // El resultado antes que «ya terminó»: entre los dos, un «Ver» de un pedido en línea le ganaba al aviso (hz:dfe25992:D27).
             if (_result.value?.isFailure != true) {
                 _result.value = r.map { it ?: error("Empty reservation") }
             }
+            _isSubmitting.value = false
         }
+    }
+
+    /** La persona ya leyó cómo terminó: al cambiar de pestaña y regresar no vuelve a salir. */
+    fun resultadoLeido() {
+        _result.value = null
     }
 
     fun confirmOverCapacity() {
@@ -597,13 +718,11 @@ class CreateReservationViewModel @Inject constructor(
         val cuando = runCatching { VenueTimeZone.at(java.time.Instant.parse(c.startsAt), zone.id) }.getOrNull()
         val fecha = cuando?.let { " el ${it.dayOfMonth} ${MESES[it.monthValue - 1]} a las %02d:%02d".format(it.hour, it.minute) }.orEmpty()
         val quien = c.nombre?.takeIf { it.isNotBlank() }?.let { " de $it" }.orEmpty()
-        return "Ya hay una cita$quien$fecha (${c.confirmationCode})."
+        return "Ya hay una $cosa$quien$fecha (${c.confirmationCode})."
     }
 
     companion object {
         const val LLAVE_DEL_FORMULARIO = "d6LlaveDelFormulario"
         private val MESES = listOf("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
-        const val EDITAR_SIN_SABER_CON_RELEIDA =
-            "Sin conexión: no sabemos si se guardó. Aquí ves la reserva como está guardada ahora."
     }
 }

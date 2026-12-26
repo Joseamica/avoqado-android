@@ -22,6 +22,7 @@ import com.avoqado.pos.reservations.data.model.ReservationStatus
 import com.avoqado.pos.reservations.domain.ReservationAction
 import com.avoqado.pos.reservations.domain.ReservationsCapability
 import com.avoqado.pos.reservations.domain.UndoNoShowTexts
+import com.avoqado.pos.reservations.domain.cosaQueSeReserva
 import com.avoqado.pos.reservations.presentation.components.displayLabel
 import com.avoqado.pos.reservations.presentation.undo.UndoNoShowFlow
 import com.avoqado.pos.settings.domain.PosMode
@@ -58,6 +59,8 @@ class ReservationDetailViewModel @Inject constructor(
 
     /** ¿Este aparato tiene la pestaña «Mesas»? */
     val conMesas: Boolean get() = modo.currentMode.value == PosMode.RESTAURANT
+
+    val cosa: String get() = cosaQueSeReserva(secureStorage.venueType)
 
     private val reservationId: String = checkNotNull(savedStateHandle["reservationId"])
 
@@ -135,7 +138,7 @@ class ReservationDetailViewModel @Inject constructor(
                             error = ServerErrorText.humanize(e),
                         )
                         ServerErrorText.isOffline(e) -> it.copy(isLoading = false, errorSinRed = true, error = TEXTO_SIN_RED_AL_CARGAR)
-                        else -> it.copy(isLoading = false, error = ServerErrorText.humanize(e, "No se pudo cargar la cita."))
+                        else -> it.copy(isLoading = false, error = ServerErrorText.humanize(e, "No se pudo cargar la reserva."))
                     }
                 }
             }
@@ -471,9 +474,9 @@ class ReservationDetailViewModel @Inject constructor(
         private const val TAG = "ReservationDetailVM"
 
         /** Sin red al abrir: la cita no se puede leer. Reagendar pide verla con internet (no se escribe sobre una copia vieja). */
-        const val TEXTO_SIN_RED_AL_CARGAR = "Sin conexión: no se pudo abrir la cita. Ábrela de nuevo cuando vuelva el internet."
+        const val TEXTO_SIN_RED_AL_CARGAR = "Sin conexión: no se pudo abrir la reserva. Ábrela de nuevo cuando vuelva el internet."
         /** Codex A5 #8: puede ser una visita que paga un pase: no se manda a cobrar sin revisar. */
-        const val LLEGADA_SIN_CUENTA = "Se registró la llegada, pero no se abrió su cuenta. Revisa la cita antes de cobrarla."
+        const val LLEGADA_SIN_CUENTA = "Se registró la llegada, pero no se abrió su cuenta. Revisa la reserva antes de cobrarla."
         const val ANTICIPO_SIN_CUENTA = "Su llegada quedó marcada, pero no se abrió su cuenta. Vuelve a tocar «Todavía no le cobramos»"
         /** hz:0e9fdf20:D4: quien no puede cancelar recibe un 200 y su respuesta no se guarda. */
         const val DINERO_SIN_GUARDAR = "No se guardó qué hacer con su dinero. Revisa la reserva."

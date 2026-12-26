@@ -42,6 +42,8 @@ class CalendarViewModel @Inject constructor(
     private val connectivityMonitor: ConnectivityMonitor,
 ) : ViewModel() {
 
+    val cosa: String get() = com.avoqado.pos.reservations.domain.cosaQueSeReserva(secureStorage.venueType)
+
     private val zone: ZoneId get() = ZoneId.of(secureStorage.venueTimezone ?: "America/Mexico_City")
     val venueZoneId: ZoneId get() = zone
 

@@ -483,14 +483,14 @@ class ReservasSoloConInternetTest {
     }
 
     @Test
-    fun `editar dudoso dice que no sabemos si se guardo`() = runTest {
+    fun `editar dudoso dice que no sabemos si se guardo, y la lectura se la deja al formulario`() = runTest {
         conRed()
         coEvery { api.update("r1", any(), "k-edit") } returns Result.failure(SocketTimeoutException("timeout"))
-        coEvery { api.releer("r1") } returns Result.failure(SocketTimeoutException("timeout"))
 
         val r = repo.updateReservation("r1", UpdateReservationRequest(), "k-edit")
 
         assertTrue(r.exceptionOrNull() is ReservationRepository.UnknownOutcomeException)
+        coVerify(exactly = 0) { api.releer(any()) }
     }
 
     // MARK: - El aviso de una hoja que se cerró
@@ -536,7 +536,7 @@ class ReservasSoloConInternetTest {
         val e = repo.runAction("r1", ReservationAction.RESCHEDULE, mover).exceptionOrNull()
 
         assertTrue("un aviso en gris con la reserva releída: $e", e is ReservationRepository.AvisoConReserva)
-        assertEquals("La cita ya está cancelada.", e!!.message)
+        assertEquals("La reserva ya está cancelada.", e!!.message)
         assertSame(cancelada, (e as ReservationRepository.AvisoConReserva).current)
     }
 
@@ -549,7 +549,7 @@ class ReservasSoloConInternetTest {
         val e = repo.runAction("r1", ReservationAction.RESCHEDULE, mover).exceptionOrNull()
 
         assertTrue(e is ReservationRepository.AvisoConReserva)
-        assertEquals("La cita no quedó en ese horario: así está ahora.", e!!.message)
+        assertEquals("La reserva no quedó en ese horario: así está ahora.", e!!.message)
     }
 
     @Test
@@ -578,7 +578,7 @@ class ReservasSoloConInternetTest {
         val e = repo.runAction("r1", ReservationAction.RESCHEDULE, mover).exceptionOrNull()
 
         assertTrue(e is ReservationRepository.AvisoConReserva)
-        assertEquals("La cita no quedó en ese horario: así está ahora.", e!!.message)
+        assertEquals("La reserva no quedó en ese horario: así está ahora.", e!!.message)
     }
 
     @Test
