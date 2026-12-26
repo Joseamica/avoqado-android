@@ -487,7 +487,9 @@ object CorteTicketBuilder {
         fun renglon(method: String, cents: Int) =
             p.printTwoColumns(tenderLabel(method), if (ciego && ocultoEnCiego(method)) "--" else money(cents))
         val partes = partesDelCorte(tenders)
-        if (hasServerBreakdown && tenders.orEmpty().isEmpty()) {
+        if (noRegistrada) {
+            renglon("CASH", cashSales) // hz:ae1ef5f1:D7: ni «no hubo cobros» (cuentan en la otra) ni un desglose que «aparecerá»
+        } else if (hasServerBreakdown && tenders.orEmpty().isEmpty()) {
             renglon("CASH", cashSales)
             p.printLine("No hubo cobros en este corte.")
         } else if (partes != null) {

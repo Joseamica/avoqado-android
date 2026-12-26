@@ -79,6 +79,8 @@ class CorteDeCajaNoRegistradaPantallaTest {
         noSale("Diferencia") // sus ventas ya cuentan en la otra caja: aquí no hay nada que confirmar
         noSale("Sin conexión: este corte")
         noSale("Faltante")
+        noSale("consultar el desglose") // «Reintentar» nunca traería nada
+        noSale("No hubo cobros")
     }
 
     @Test

@@ -7,6 +7,7 @@ import com.avoqado.pos.cashdrawer.data.CorteTicketBuilder
 import com.avoqado.pos.cashdrawer.data.CuentaDelCierre
 import com.avoqado.pos.cashdrawer.data.PendingDrawerOp
 import com.avoqado.pos.cashdrawer.data.VentasPorCategoria
+import com.avoqado.pos.cashdrawer.data.model.CashDrawerEventEntity
 import com.avoqado.pos.printing.data.model.PaperWidth
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.builtins.ListSerializer
@@ -146,21 +147,30 @@ class CorteDeCajaNoRegistradaTest {
         assertEquals("la del otro sí se pregunta", 450_000, repo.getTenderBreakdown(haceMinutos(60), haceMinutos(0), laDelOtro)!!.single().totalCents)
     }
 
-    @Test fun `el papel lo dice en renglones de 32, sin hablar de la conexion ni acusar faltante`() {
-        val t = String(
-            CorteTicketBuilder.build(
-                session = sesionLocal(local, openedAt = haceMinutos(120), status = "CLOSED").copy(closedAt = haceMinutos(1), actualAmountCents = contado),
-                events = emptyList(),
-                tenders = null,
-                venueName = "Negocio",
-                paperWidth = PaperWidth.MM58,
-                isPartial = false,
-                sinConfirmar = true,
-                noRegistrada = true,
-            ),
-            Charsets.ISO_8859_1,
-        )
+    private fun papel(vararg ventas: CashDrawerEventEntity) = String(
+        CorteTicketBuilder.build(
+            session = sesionLocal(local, openedAt = haceMinutos(120), status = "CLOSED").copy(closedAt = haceMinutos(1), actualAmountCents = contado),
+            events = ventas.toList(),
+            tenders = emptyList(), // lo que contesta [CashDrawerRepository.getTenderBreakdown]
+            venueName = "Negocio",
+            paperWidth = PaperWidth.MM58,
+            isPartial = false,
+            sinConfirmar = true,
+            noRegistrada = true,
+        ),
+        Charsets.ISO_8859_1,
+    )
 
+    /** Sus ventas suben un poco después que su apertura: en ese rato pedía «Reintentar», y luego decía que no hubo cobros. */
+    @Test fun `no promete un desglose que nunca va a llegar ni dice que no hubo cobros`() {
+        listOf(papel(eventoLocal("ev-venta", local, "CASH_SALE", 5_000, createdAt = haceMinutos(60))), papel()).forEach { t ->
+            assertFalse(t, t.contains("consultar el desglose") || t.contains("volver a imprimirlo") || t.contains("No hubo cobros"))
+            assertTrue(t, t.contains("Efectivo"))
+        }
+    }
+
+    @Test fun `el papel lo dice en renglones de 32, sin hablar de la conexion ni acusar faltante`() {
+        val t = papel()
         CorteTicketBuilder.TICKET_CAJA_NO_REGISTRADA.forEach {
             assertTrue("«$it» no cabe en 58 mm", it.length <= 32)
             assertTrue("falta «$it»", t.contains(it))

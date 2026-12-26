@@ -266,7 +266,10 @@ fun DailyReportView(
             ReportSectionTitle(text = "Desglose por forma de pago")
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
 
-            if (cargandoDesglose) {
+            if (noRegistrada) {
+                // hz:ae1ef5f1:D7: ni «No hubo cobros» (cuentan en la otra caja) ni un «Reintentar» que nunca traería nada.
+                ReportRow(label = "Efectivo", value = formatCurrency(displayCashCents))
+            } else if (cargandoDesglose) {
                 ReportRow(label = "Efectivo", value = if (ciego) "Se revela al cerrar" else formatCurrency(displayCashCents))
                 Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
                 Text(
