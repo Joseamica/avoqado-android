@@ -3,6 +3,9 @@
 ## [Unreleased]
 
 ### Fixed
+- **Con «Buscar» abierto en Cobrar, F3 regresa el cursor sin borrar lo escrito (WINDOWS, hz:f240839f:D5).** Un clic en el carrito (por ejemplo, en
+  «Agregar descuento») se llevaba el cursor: al volver ya no se podía escribir y F3 no hacía nada. Con el cobro, un panel o una hoja encima, F3 sigue
+  sin hacer nada. iOS: no aplica (es una tecla de la PC).
 - **Caja: si el servidor no acepta el cierre, el corte lo dice (ANDROID y WINDOWS, hz:ae1ef5f1:D6).** Con internet, el corte y su papel decían «Sin
   conexión… al volver la conexión se calcula sola», y ya no se iba a calcular. Ahora dicen que el servidor no lo aceptó, que la caja sigue abierta y
   que hay que tocar «Ya lo vi» en Caja para volver a cerrarla. También cuando el «no» llega con el corte ya en pantalla. Si después la cerró otro
