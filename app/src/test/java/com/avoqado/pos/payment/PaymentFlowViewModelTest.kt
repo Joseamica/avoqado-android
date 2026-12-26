@@ -7088,24 +7088,8 @@ class PaymentFlowViewModelTest {
     // ── Los ajustes de un cobro se copian al empezarlo (pantalla del cliente F2, Task 4.2) ──────
     //
     // Desde la 4.1b el poll refresca los ajustes en segundo plano (y también ON_RESUME y la reconexión). Si el cobro los
-    // leyera vivos, un refresco a media venta cambiaría los pasos (calificación/propina) o los porcentajes de la propina
+    // leyera vivos, un refresco a media venta cambiaría los pasos o los porcentajes de la propina
     // con el cliente ya frente a ellos. Se copian al arrancar el cobro; el refresco sólo cuenta para el SIGUIENTE.
-
-    @Test
-    fun `un refresco a media venta no cambia los pasos`() = runTest {
-        every { tpvSettingsRepository.getCurrentSettings() } returns
-            TpvSettings(showReviewScreen = true, showTipScreen = true)
-        viewModel.startPaymentFlow(cartConUnProducto(), apertura = "apertura-1")
-        assertTrue("montaje: pide calificación", viewModel.state.value is PaymentFlowState.CollectingRating)
-
-        // Llega el refresco: el negocio apagó las dos pantallas.
-        every { tpvSettingsRepository.getCurrentSettings() } returns
-            TpvSettings(showReviewScreen = false, showTipScreen = false)
-        viewModel.submitRating(5)
-
-        val estado = viewModel.state.value
-        assertTrue("este cobro sigue con sus pasos: pide propina, fue $estado", estado is PaymentFlowState.CollectingTip)
-    }
 
     @Test
     fun `un refresco a media venta no cambia los porcentajes`() = runTest {
@@ -7115,7 +7099,6 @@ class PaymentFlowViewModelTest {
 
         every { tpvSettingsRepository.getCurrentSettings() } returns
             TpvSettings(showReviewScreen = true, showTipScreen = true, tipSuggestions = listOf(5))
-        viewModel.submitRating(5)
 
         val tip = customerDisplay.content.value as CustomerContent.Tip
         assertEquals("el cliente ve los porcentajes con que empezó el cobro", listOf(10), tip.options.map { it.percent })
@@ -7134,14 +7117,14 @@ class PaymentFlowViewModelTest {
 
         // Volver de otra pestaña (misma apertura) es el MISMO cobro: conserva su copia.
         viewModel.startPaymentFlow(CartState(), apertura = "apertura-1")
-        assertTrue(viewModel.state.value is PaymentFlowState.CollectingRating)
+        assertTrue(viewModel.state.value is PaymentFlowState.CollectingTip)
         assertEquals(listOf(10), viewModel.settings.tipSuggestions)
 
         // Un «Cobrar» nuevo toma copia nueva.
         viewModel.startPaymentFlow(cartConOtroProducto(), apertura = "apertura-2")
 
         val estado = viewModel.state.value
-        assertTrue("el cobro nuevo salta la calificación, fue $estado", estado is PaymentFlowState.CollectingTip)
+        assertTrue("el cobro nuevo pide la propina, fue $estado", estado is PaymentFlowState.CollectingTip)
         val tip = customerDisplay.content.value as CustomerContent.Tip
         assertEquals(listOf(5), tip.options.map { it.percent })
         assertEquals(listOf(5), viewModel.settings.tipSuggestions)
@@ -7169,21 +7152,7 @@ class PaymentFlowViewModelTest {
     }
 
     @Test
-    fun `D2 un Cobrar nuevo por el mismo importe vuelve a poner las estrellas en la pantalla del cliente`() = runTest {
-        every { tpvSettingsRepository.getCurrentSettings() } returns TpvSettings(showReviewScreen = true, showTipScreen = true)
-        cobrar(cartConImporteTecleado(), "apertura-1")
-        assertTrue("montaje: el cliente ve las estrellas", customerDisplay.content.value is CustomerContent.Rating)
-        salirConLaX(cartConImporteTecleado())
-
-        cobrar(cartConImporteTecleado(), "apertura-2")
-
-        assertTrue(viewModel.state.value is PaymentFlowState.CollectingRating)
-        val visto = customerDisplay.content.value
-        assertTrue("la caja espera la calificación del cliente: él ve las estrellas, vio $visto", visto is CustomerContent.Rating)
-    }
-
-    @Test
-    fun `D2 lo mismo con la propina cuando el cobro empieza en ella`() = runTest {
+    fun `D2 un Cobrar nuevo por el mismo importe vuelve a poner la propina en la pantalla del cliente`() = runTest {
         every { tpvSettingsRepository.getCurrentSettings() } returns TpvSettings(showReviewScreen = false, showTipScreen = true)
         cobrar(cartConImporteTecleado(), "apertura-1")
         salirConLaX(cartConImporteTecleado())
@@ -7196,6 +7165,25 @@ class PaymentFlowViewModelTest {
     }
 
     // ── «Ofrecer recibo» sale de la copia del cobro (pantalla del cliente F2, Task 4.4) ──────
+
+    /** Founder, 25-dic: las estrellas salen ya pagado, junto al «Gracias», y la caja ya no espera al cliente antes de cobrar. */
+    @Test
+    fun `con Pedir calificacion prendida se cobra directo y el gracias trae el ticket por calificar`() = runTest {
+        val vistos = mutableListOf<CustomerContent>()
+        backgroundScope.launch(kotlinx.coroutines.test.UnconfinedTestDispatcher(testScheduler)) { customerDisplay.content.collect { vistos += it } }
+        coEvery { orderRepository.recordFastCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any()) } returns
+            Result.success(OrderRepository.CashPayResult(paymentId = "pay-1", receiptAccessKey = "ticket-1"))
+        fun cobra(ajustes: TpvSettings, apertura: String): CustomerContent.Done {
+            every { tpvSettingsRepository.getCurrentSettings() } returns ajustes
+            viewModel.startPaymentFlow(cartConImporteTecleado(), apertura = apertura)
+            assertTrue("nada antes de cobrar: ${viewModel.state.value}", viewModel.state.value is PaymentFlowState.SelectingPaymentMethod)
+            viewModel.confirmCashCustom(2000)
+            advanceUntilIdle()
+            return vistos.filterIsInstance<CustomerContent.Done>().last()
+        }
+        assertEquals("ticket-1", cobra(TpvSettings(showReviewScreen = true, showTipScreen = false), "a-1").ticketPorCalificar)
+        assertNull("apagada no pregunta", cobra(TpvSettings(showReviewScreen = false, showTipScreen = false), "a-2").ticketPorCalificar)
+    }
 
     @Test
     fun `el gracias lleva offerReceipt de la copia del cobro`() = runTest {

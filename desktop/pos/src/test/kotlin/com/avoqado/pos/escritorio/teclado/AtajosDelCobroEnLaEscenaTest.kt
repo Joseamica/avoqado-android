@@ -66,7 +66,6 @@ import com.avoqado.pos.payment.presentation.PaymentMethodSelectionScreen
 import com.avoqado.pos.payment.presentation.PaymentErrorView
 import com.avoqado.pos.payment.presentation.PaymentProcessingView
 import com.avoqado.pos.payment.presentation.PaymentResultScreen
-import com.avoqado.pos.payment.presentation.RatingScreen
 import com.avoqado.pos.payment.presentation.TerminalSelectionScreen
 import com.avoqado.pos.payment.presentation.TipSelectionSheet
 import java.nio.file.Files
@@ -566,21 +565,6 @@ class AtajosDelCobroEnLaEscenaTest {
         assertNull(elegida)
     }
 
-    @Test fun `en la calificacion F12 es Omitir y Esc es la X`() = runComposeUiTest {
-        var omitidas = 0
-        var cerradas = 0
-        var calificadas = 0
-        setContent {
-            EnWindows { RatingScreen(onRatingSubmitted = { calificadas++ }, onSkip = { omitidas++ }, onCancel = { cerradas++ }) }
-        }
-        onNodeWithText("F12", useUnmergedTree = true).assertExists()
-        runOnIdle { assertTrue(AtajosDeTeclado.atender(Key.F12)) }
-        assertEquals(1, omitidas)
-        runOnIdle { assertTrue(AtajosDeTeclado.atender(Key.Escape)) }
-        assertEquals(1, cerradas)
-        assertEquals(0, calificadas)
-    }
-
     @Test fun `en Venta terminada Esc es Venta nueva`() = runComposeUiTest {
         var listas = 0
         setContent { EnWindows { PaymentResultScreen(totalCents = 13_700, method = PaymentMethod.CASH, onDone = { listas++ }) } }
@@ -982,7 +966,7 @@ class AtajosDelCobroEnLaEscenaTest {
                 propinaRegistradaCents = 9_800, urlDelReciboDelPago = "https://recibos.example/prueba",
             )
             runOnIdle {
-                escenaDeMesa(m, PaymentFlowState.CollectingTip(40_000, null), saldo)
+                escenaDeMesa(m, PaymentFlowState.CollectingTip(40_000), saldo)
                 m.submitTip(10_000)
                 escenaDeMesa(m, PaymentFlowState.LeyendoLaCuenta(
                     PaymentFlowState.LeyendoLaCuenta.Paso.REINTENTAR, cambioCents = 10_000, ultimoPagoDeMesa = pago,

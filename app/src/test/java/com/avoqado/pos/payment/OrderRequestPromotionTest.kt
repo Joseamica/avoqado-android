@@ -1039,6 +1039,32 @@ class OrderRequestPromotionTest {
         return impreso.captured
     }
 
+    // hz:427d8cf9:D4: el carrito trae lo que falta de una venta de mostrador y la mesa A llega a «Cobrar» en PAYING.
+    @Test fun `D4 el saldo de una venta de mostrador no se le paga a la mesa que llego a Cobrar`() = runTest {
+        coEvery { orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any()) } returns
+            Result.success(OrderRepository.CashPayResult(paymentId = "pay-A", receiptAccessKey = null))
+        val caja = createCartViewModel(tableContext = tableSession)
+        try {
+            caja.addCustomAmount("Saldo pendiente", 10000)
+            caja.markPendingSplitOrder("order-mostrador")
+            tableSession.start(mesaT4(), "venue-1")
+            caja.consumePendingTableCobrar()
+
+            // Lo que decide `CheckoutScreen` al tocar «Cobrar»: en mesa manda la sesión; si no, la orden de la venta a medias.
+            val cobraLaMesa = tableSession.current()?.mode == com.avoqado.pos.tables.data.TableSession.Mode.PAYING
+            val orden = if (cobraLaMesa) null else caja.resolvePendingSplitOrderForCharge()
+            paymentViewModel.setSplitConfig("FULLPAYMENT")
+            paymentViewModel.startPaymentFlow(caja.cartState.value, resumeOrderId = orden)
+            paymentViewModel.selectPaymentMethod(PaymentMethod.CASH)
+            paymentViewModel.processCashPayment(10000)
+            advanceUntilIdle()
+
+            val ordenPagada = slot<String>()
+            coVerify(exactly = 1) { orderRepository.recordCashPayment(capture(ordenPagada), 10000, any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any()) }
+            assertEquals("order-mostrador", ordenPagada.captured)
+        } finally { caja.viewModelScope.cancel(); paymentViewModel.viewModelScope.cancel() }
+    }
+
     @Test fun `T4 cobro completo separa 1500 de cargo y no los inventa como descuento`() = runTest {
         try {
             val r = cobrarMesaT4()

@@ -34,12 +34,7 @@ fun CambiarUsuario(
     }
     val motivo = remember { motivoParaNoCambiar() }
     if (motivo != null) {
-        AvoqadoDialog(
-            title = "Venta a medias",
-            description = motivo,
-            onDismiss = onCerrar,
-            actionButton = { PrimaryButton(text = "Entendido", onClick = onCerrar, fullWidth = true) },
-        ) {}
+        AvisoDeVentaAMedias(motivo, onCerrar)
         return
     }
     SwitchUserSheet(
@@ -49,3 +44,12 @@ fun CambiarUsuario(
         onDismiss = onCerrar,
     )
 }
+
+/** La venta de «Cobrar» no se puede soltar todavía: lo dicen «Cambiar usuario» y el cambio de sucursal. */
+@Composable
+internal fun AvisoDeVentaAMedias(motivo: String, onCerrar: () -> Unit) = AvoqadoDialog(
+    title = "Venta a medias",
+    description = motivo,
+    onDismiss = onCerrar,
+    actionButton = { PrimaryButton(text = "Entendido", onClick = onCerrar, fullWidth = true) },
+) {}

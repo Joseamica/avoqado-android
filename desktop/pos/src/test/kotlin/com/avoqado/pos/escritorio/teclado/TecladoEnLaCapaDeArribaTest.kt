@@ -46,6 +46,7 @@ import com.avoqado.escritorio.Escritorio
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.designsystem.components.AtajoDeTeclado
 import com.avoqado.pos.designsystem.components.AtajosDeTeclado
+import com.avoqado.pos.customerdisplay.CustomerDisplayState
 import com.avoqado.pos.designsystem.components.LocalEsEscritorio
 import com.avoqado.pos.designsystem.components.MovimientoConTab
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
@@ -246,6 +247,12 @@ class TecladoEnLaCapaDeArribaTest {
 
     @Test fun `clientes, tambien si el cobro se abre debajo`() = runDesktopComposeUiTest(1280, 800) {
         cobrar(); tocar("Agregar cliente"); tecladoSoloEn(hasTestTag("panel-encima"), "clientes")
+        // El «No, gracias» lo toca el cliente en SU pantalla: la propina también es suya y la caja sólo espera, adentro del cobro. Sin esa
+        // pantalla la propina sale en una hoja, que es otra ventana encima de «Clientes», y el teclado es de ella.
+        runOnIdle {
+            Escritorio.inyector.getInstance(CustomerDisplayState::class.java)
+                .apply { setPresenting(true); setCustomerCaptureEnabled(true); setTouchCapable(true) }
+        }
         abrirCobro()
         assertEquals(1, nodos(cobro).size, "el cobro sí se abrió, debajo")
         tecladoSoloEn(hasTestTag("panel-encima"), "clientes sobre el cobro")

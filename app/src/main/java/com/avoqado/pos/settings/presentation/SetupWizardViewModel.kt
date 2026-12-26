@@ -2,6 +2,7 @@ package com.avoqado.pos.settings.presentation
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.avoqado.pos.customerdisplay.CustomerDisplayState
 import com.avoqado.pos.tpvsettings.data.AjusteGuardado
 import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -18,10 +19,23 @@ object AjustesDelCobro {
     const val PORCENTAJES = "tipSuggestions"
 }
 
+/** El renglón bajo «Pedir calificación»: qué pasa con las estrellas en ESTE aparato, o qué falta para que salgan. */
+internal fun consecuenciaDeLaCalificacion(prendida: Boolean, hayPantalla: Boolean, clienteElige: Boolean): String = when {
+    !hayPantalla -> "Este aparato no tiene pantalla para el cliente: aquí no se piden estrellas."
+    !prendida -> "No se le piden estrellas al cliente."
+    !clienteElige -> "Sale sólo si el cliente puede tocar su pantalla: prende «El cliente elige propina y calificación» en «Pantalla del cliente»."
+    else -> "Ya pagado, el cliente toca de 1 a 5 estrellas en su pantalla."
+}
+
 @HiltViewModel
 class SetupWizardViewModel @Inject constructor(
     private val tpvSettingsRepository: TpvSettingsRepository,
+    pantallaDelCliente: CustomerDisplayState,
 ) : ViewModel() {
+
+    /** Las estrellas sólo salen en la pantalla del cliente, y si él puede tocarla ([consecuenciaDeLaCalificacion]). */
+    val hayPantallaDelCliente = pantallaDelCliente.isPresenting
+    val clienteElige = pantallaDelCliente.customerCapturesInput
 
     val settings = tpvSettingsRepository.settings
 

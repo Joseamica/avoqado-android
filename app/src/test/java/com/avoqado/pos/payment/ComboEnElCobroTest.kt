@@ -1273,7 +1273,7 @@ class ComboEnElCobroTest {
         advanceUntilIdle()
 
         paymentViewModel.startPaymentFlow(CartState(items = listOf(base)))
-        assertEquals(PaymentFlowState.CollectingTip(amount = 10000, rating = null), paymentViewModel.state.value)
+        assertEquals(PaymentFlowState.CollectingTip(amount = 10000), paymentViewModel.state.value)
     }
 
     // MARK: - Rumbo A (hz:ca384958:D3): el alta manda los números de la cotización y nunca sale sin ella

@@ -224,7 +224,6 @@ private fun ContenidoDelCliente(
             }
             CustomerDisplayScreen(
                 state = estado,
-                onRating = { estado.onRatingPicked?.invoke(it) },
                 onTip = { estado.onTipPicked?.invoke(it) },
                 onWhatsApp = { estado.onWhatsAppSubmit?.invoke(it) },
                 onEmail = { estado.onEmailSubmit?.invoke(it) },
