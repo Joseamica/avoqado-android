@@ -498,7 +498,9 @@ fun IssueRefundSheet(
     val partesParaEnvio = partes?.map { it.paraEnvio(conPropina = propinaArticulosCents != null) }
     val cubiertas = pedidoDeReparto?.covers.orEmpty()
     val faltaDelReparto = if (pedidoDeReparto == null) null else
-        faltaPorLaTerminal(tarjetas, hayPartes = partes != null || cabeEnEsteCobro, contesto = ::fuePorEsto, abierta = { abierta(it.paymentId) }) ?: faltaPorElReparto(repartoVigente, cabeEnEsteCobro) { avisoDeProductosSobreElTope(importeDeLaLista, topeDeProductos) }
+        faltaPorLaTerminal(tarjetas, hayPartes = partes != null || cabeEnEsteCobro, contesto = ::fuePorEsto, abierta = { abierta(it.paymentId) })
+            // Con algo ya reembolsado en la terminal no hay «como siempre»: hasta saber cuánto falta, no se confirma.
+            ?: faltaPorElReparto(repartoVigente, cabeEnEsteCobro && cubiertas.isEmpty()) { avisoDeProductosSobreElTope(importeDeLaLista, topeDeProductos) }
     val canSubmit = reason != null &&
         bloqueo == null &&
         faltaSaldo == null &&
@@ -821,7 +823,7 @@ fun IssueRefundSheet(
                 if (tarjetas.isNotEmpty()) {
                     TarjetasDeLaTerminal(
                         tarjetas = tarjetas,
-                        varios = itemsParaEnvio.sumOf { it.quantity } > 1,
+                        varios = itemsParaEnvio.sumOf { it.quantity ?: 1 } > 1,
                         contesto = ::fuePorEsto,
                         onContestar = { tarjeta, si ->
                             respuestas = respuestas + ((tarjeta.refundPaymentId to itemsParaEnvio) to si)

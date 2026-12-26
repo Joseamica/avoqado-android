@@ -119,7 +119,7 @@ fun faltaPorElReparto(reparto: Reparto?, cabeEnEsteCobro: Boolean, aviso: () -> 
     reparto is Reparto.Listo && !reparto.vista.parts.isNullOrEmpty() || cabeEnEsteCobro -> null
     reparto is Reparto.Fallo -> reparto.mensaje ?: "No se pudo calcular de qué cobro sale cada parte. Se intenta otra vez solo."
     reparto is Reparto.Listo && reparto.vista.reason == "NOT_ENOUGH" -> with(reparto.vista) {
-        "Lo elegido suma ${formatMoney(totalCents / 100.0)} y así sólo se pueden devolver ${formatMoney((totalCents - missingCents) / 100.0)} " +
+        "${if (coveredCents > 0) "Falta reembolsar" else "Lo elegido suma"} ${formatMoney(totalCents / 100.0)} y así sólo se pueden devolver ${formatMoney((totalCents - missingCents) / 100.0)} " +
             "de esta cuenta. Quita productos o hazlo por importe."
     }
     else -> aviso()

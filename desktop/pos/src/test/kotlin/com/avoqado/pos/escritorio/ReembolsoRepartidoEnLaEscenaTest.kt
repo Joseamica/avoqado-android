@@ -274,7 +274,7 @@ class ReembolsoRepartidoEnLaEscenaTest {
     }
 
     @Test fun `P1 aunque el efectivo alcance pregunta por lo que ya salio, y con No se devuelve completo`() {
-        vistaPrevia = 200 to reparto(30000, 50000).second.replace("\"parts\"", "\"terminalCards\":[${tarjeta("RETURNED")}],\"parts\"")
+        vistaPrevia = 200 to reparto(30000, 50000).replace("\"parts\"", "\"terminalCards\":[${tarjeta("RETURNED")}],\"parts\"")
         pantalla {
             escoger()
             esperar("¿Fue por este producto?")
@@ -286,8 +286,21 @@ class ReembolsoRepartidoEnLaEscenaTest {
         }
     }
 
+    @Test fun `P1 dijo que si fue por esto y el SERVIDOR no contesta cuanto falta, no se confirma el importe completo`() {
+        vistaPrevia = 200 to reparto(80000, 0).replace("\"parts\"", "\"terminalCards\":[${tarjeta("RETURNED")}],\"parts\"")
+        pantalla(operacion = venta.copy(amount = 800.0, remainingRefundable = 800.0, remainingRefundableSale = 800.0)) {
+            escoger()
+            esperar("¿Fue por este producto?")
+            vistaPrevia = 503 to "{}"
+            onNodeWithText("Sí").performScrollTo().performClick()
+            esperar("No se pudo calcular de qué cobro sale")
+            onNodeWithText("Reembolsar $800.00").assertIsNotEnabled()
+            assertTrue(hay("¿Fue por este producto?"), "se puede cambiar la respuesta")
+        }
+    }
+
     @Test fun `lo que la terminal devolvio y no cabe solo se avisa, sin frenar`() {
-        vistaPrevia = 200 to reparto(30000, 50000).second.replace("\"parts\"", "\"terminalCards\":[${tarjeta("RETURNED", cabe = false)}],\"parts\"")
+        vistaPrevia = 200 to reparto(30000, 50000).replace("\"parts\"", "\"terminalCards\":[${tarjeta("RETURNED", cabe = false)}],\"parts\"")
         pantalla {
             escoger()
             esperar("Si fue por este producto, no lo reembolses otra vez.")
