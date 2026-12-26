@@ -117,6 +117,62 @@ class ComandaDeLaRondaSinRedTest {
         assertTrue("la reimpresión lleva el Café de la ronda en cola: $planes", planes.flatten().toString().contains("Café"))
     }
 
+    private fun loQueLeyoLaCocina(): List<Pair<String, String?>> {
+        val pedidos = mutableListOf<List<ComandaDispatcher.Pedido>>()
+        verify { despachador.despacharEnFondo(any(), any(), capture(pedidos), any(), any(), any(), any(), any()) }
+        return pedidos.flatten().map { it.orderType to it.etiquetaPantalla }
+    }
+
+    /** hz:0dc01bdd:D1: sin internet el cambio se va a la cola y la cuenta leída sigue diciendo lo de antes; la cocina lo sabe igual. */
+    @Test fun `D1 sin red la ronda dice el tipo que el mesero acaba de elegir`() = runTest {
+        coEvery { outbox.tipoDeOrdenEnLaCola(any(), any()) } returns null
+        coEvery { repository.updateOrderDetails(any(), any(), any()) } returns
+            Result.success(com.avoqado.pos.tables.data.DetallesGuardados(com.avoqado.pos.tables.data.Aplicado.AL_SINCRONIZAR))
+        val mesa = vm()
+        mesa.updateDetails(orderType = "TAKEOUT"); advanceUntilIdle()
+        assertEquals("«Cumplimiento» enseña lo elegido", "TAKEOUT", mesa.tipoDeLaCuenta)
+        mesa.agregarCafe(); mesa.sendRound(); advanceUntilIdle()
+
+        assertEquals(listOf("Mesa 5 · Para llevar" to "Mesa 5 · Para llevar"), loQueLeyoLaCocina())
+    }
+
+    /** Con el WiFi lento el mesero guarda «Para llevar» y manda la ronda antes de que contesten. */
+    @Test fun `D1 la ronda que se manda mientras el tipo sigue en camino ya lo dice, y si el SERVIDOR lo rechaza la siguiente no`() = runTest {
+        coEvery { outbox.tipoDeOrdenEnLaCola(any(), any()) } returns null
+        val respuesta = kotlinx.coroutines.CompletableDeferred<Result<com.avoqado.pos.tables.data.DetallesGuardados>>()
+        coEvery { repository.updateOrderDetails(any(), any(), any()) } coAnswers { respuesta.await() }
+        val mesa = vm()
+        mesa.updateDetails(orderType = "TAKEOUT"); advanceUntilIdle()
+        mesa.agregarCafe(); mesa.sendRound(); advanceUntilIdle()
+        assertEquals(listOf("Mesa 5 · Para llevar" to "Mesa 5 · Para llevar"), loQueLeyoLaCocina())
+
+        respuesta.complete(Result.failure(IllegalStateException("La cuenta ya está cerrada"))); advanceUntilIdle()
+        mesa.agregarCafe(); mesa.sendRound(); advanceUntilIdle()
+        assertEquals("Mesa 5" to "Mesa 5", loQueLeyoLaCocina().last())
+    }
+
+    @Test fun `D1 sin red y con la app reabierta, el tipo sale de la cola`() = runTest {
+        coEvery { outbox.tipoDeOrdenEnLaCola(any(), any()) } returns "PICKUP"
+        val mesa = vm()
+        mesa.loadCheck(); advanceUntilIdle()
+        mesa.agregarCafe(); mesa.sendRound(); advanceUntilIdle()
+
+        assertEquals(listOf("Mesa 5 · Recoger" to "Mesa 5 · Recoger"), loQueLeyoLaCocina())
+    }
+
+    @Test fun `D1 regresarla a En el local sin red tampoco deja el tipo de antes`() = runTest {
+        coEvery { outbox.tipoDeOrdenEnLaCola(any(), any()) } returns "TAKEOUT"
+        coEvery { repository.updateOrderDetails(any(), any(), any()) } returns
+            Result.success(com.avoqado.pos.tables.data.DetallesGuardados(com.avoqado.pos.tables.data.Aplicado.AL_SINCRONIZAR))
+        val mesa = vm()
+        mesa.loadCheck(); advanceUntilIdle()
+        coEvery { outbox.tipoDeOrdenEnLaCola(any(), any()) } returns "DINE_IN"
+        mesa.updateDetails(orderType = "DINE_IN"); advanceUntilIdle()
+        mesa.agregarCafe(); mesa.sendRound(); advanceUntilIdle()
+
+        assertEquals(listOf("Mesa 5" to "Mesa 5"), loQueLeyoLaCocina())
+    }
+
     /** D24 (Codex r1 #1): el renglón nació sin categoría (catálogo aún sin el producto); al enviar la toma del catálogo, también anidada. */
     @Test fun `D24 al enviar el renglon sin categoria la toma del catalogo para su estacion`() = runTest {
         val mesa = vm()

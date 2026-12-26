@@ -199,6 +199,7 @@ class TableOrderReprintComandasTest {
         val syncOutbox = mockk<SyncOutbox>(relaxed = true)
         every { syncOutbox.acks } returns MutableSharedFlow()
         every { syncOutbox.pendingCount } returns MutableStateFlow(0)
+        coEvery { syncOutbox.tipoDeOrdenEnLaCola(any(), any()) } returns null
         every { syncOutbox.observarEstado(any()) } returns flowOf(estadoDeRondas)
         val orden = if (provisional) "local-1" else "o1"
         if (rondas.isNotEmpty()) borradores!!.save("venue-1", orden, emptyList(), rondas)
@@ -496,6 +497,20 @@ class TableOrderReprintComandasTest {
         assertEquals("una llamada por reimprimir y otra por marchar", 2, planes.size)
         assertEquals("reimprimir sale a Barra", listOf("st-barra"), planes[0].map { it.stationId })
         assertEquals("marchar sale a Barra", listOf("st-barra"), planes[1].map { it.stationId })
+    }
+
+    /** hz:0dc01bdd:D1: el mesero puso «Para llevar» en «Cumplimiento» y la cocina sólo leía «Mesa 5». */
+    @Test
+    fun `D1 reimprimir y marchar dicen Para llevar junto a la mesa`() = runTest {
+        val tipos = mutableListOf<String>()
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), capture(tipos), any(), any(), any(), any()) } returns ok(attempted = 1, printed = 1)
+
+        val vm = buildVm(order = OrderDetail(id = "o1", orderNumber = "ORD-1", orderType = "TAKEOUT", items = listOf(linea("i1", "Taco"))))
+        vm.reprintComandas()
+        vm.marcharCourse(null)
+        esperarAviso(vm, "¡Marchando Inmediato!")
+
+        assertEquals(listOf("Mesa 5 · Para llevar · REIMPRESIÓN", "Mesa 5 · Para llevar · ¡MARCHAR Inmediato!"), tipos)
     }
 
     // MARK: - «No lleva comanda» (10-nov-2026)

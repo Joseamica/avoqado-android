@@ -4,7 +4,7 @@ import com.avoqado.pos.pos.domain.notasPorExtra
 import com.avoqado.pos.pos.domain.etiquetasEnCocina
 import com.avoqado.pos.giftcards.data.*
 import com.avoqado.pos.giftcards.domain.*
-import com.avoqado.pos.tables.presentation.EN_EL_LOCAL
+import com.avoqado.pos.tables.presentation.etiquetaDelTipoDeOrden
 import kotlinx.serialization.json.*
 import com.avoqado.pos.payment.data.model.ObjetivoDeLaDeclaracion
 import com.avoqado.pos.payment.data.model.OrigenDeLaDeclaracion
@@ -10302,16 +10302,16 @@ class PaymentFlowViewModel @Inject constructor(
         if (lineas.isEmpty()) return
         // Codex r4 #6: con tiempos, por el mismo camino que el carrito (un tiempo retenido no sale en papel hasta liberarlo).
         mandarACocina(
-            com.avoqado.pos.payment.domain.pedidosPorTiempo(lineas) ?: pedidoSinTiempos(lineas),
+            etiquetaDelTipoDeOrden(null, cuenta.detalle.orderType).let { com.avoqado.pos.payment.domain.pedidosPorTiempo(lineas, it) ?: pedidoSinTiempos(lineas, it) },
             orderNumber = cuenta.detalle.orderNumber.ifBlank { cuenta.detalle.id.takeLast(4) }, orderId = cuenta.detalle.id, venueId = venueId, servidorLaTiene = servidorLaTiene,
             origenDelFolio = "sale:${cuenta.externalId}", venta = venta, abonoConVales = false, despuesDe = despuesDe,
         )
     }
 
     /** Sin tiempos: una comanda. Sin estaciones, el ticket completo a TODAS las impresoras de cocina, con sus copias (Codex r5 #5). */
-    private fun pedidoSinTiempos(lineas: List<RoutableItem>) = listOf(
+    private fun pedidoSinTiempos(lineas: List<RoutableItem>, tipo: String) = listOf(
         ComandaDispatcher.Pedido(
-            lines = lineas, orderType = EN_EL_LOCAL,
+            lines = lineas, orderType = tipo,
             sinEstaciones = NoStationsFallback.CadaImpresoraDeCocina,
             omitirSinComanda = true, // «No lleva comanda»: es una venta del POS.
         ),
@@ -10374,7 +10374,8 @@ class PaymentFlowViewModel @Inject constructor(
             it.type is CartItemType.ProductItem && !it.locked && it.piezasPorMandar > 0
         }.map { it.copy(quantity = it.piezasPorMandar) }
         if (realItems.isEmpty()) return
-        val pedidos = com.avoqado.pos.payment.domain.buildCounterCoursePedidos(realItems) ?: pedidoSinTiempos(
+        val tipo = etiquetaDelTipoDeOrden(null, cart.orderType) // hz:0dc01bdd:D1: la cocina tiene que saber que se empaca
+        val pedidos = com.avoqado.pos.payment.domain.buildCounterCoursePedidos(realItems, tipo) ?: pedidoSinTiempos(
             realItems.map { item ->
                 RoutableItem(
                     orderItemId = item.id,
@@ -10389,6 +10390,7 @@ class PaymentFlowViewModel @Inject constructor(
                     comboName = item.promotionInstanceId?.let { item.promotionName ?: "Combo" },
                 )
             },
+            tipo,
         )
         mandarACocina(
             pedidos, orderNumber = folio ?: orderId?.takeLast(4) ?: "Q-${(1000..9999).random()}", orderId = orderId, venueId = venueId,
@@ -10661,7 +10663,7 @@ class PaymentFlowViewModel @Inject constructor(
             orderNumber = folio,
             // D4: «Mesa N» en el cobro de una mesa; si no, el cumplimiento del carrito con las etiquetas de la cuenta.
             // Cuenta con nombre: una ficha dice «Juan» (la etiqueta de la sesión); una mesa, «Mesa N».
-            orderType = mesaDelCobro?.etiqueta ?: com.avoqado.pos.tables.presentation.etiquetaDelTipoDeOrden(null, cart?.orderType),
+            orderType = mesaDelCobro?.etiqueta ?: etiquetaDelTipoDeOrden(null, cart?.orderType),
             items = renglones,
             subtotal = papel.subtotal,
             taxAmount = papel.impuesto,

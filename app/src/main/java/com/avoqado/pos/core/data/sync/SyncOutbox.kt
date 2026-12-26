@@ -1107,6 +1107,15 @@ class SyncOutbox @Inject constructor(
         }.toMap()
     }
 
+    /** hz:0dc01bdd:D1: el último «Cumplimiento» elegido en esta cuenta que sigue por subir; null = ninguno. Lo rechazado no cuenta. */
+    suspend fun tipoDeOrdenEnLaCola(venueId: String, ids: Set<String>): String? = withContext(Dispatchers.IO) {
+        val filas = dao.filasSinResolver(venueId).filter { it.type == "UPDATE_DETAILS" && it.status != SyncIntentEntity.STATUS_REJECTED }.sortedBy { it.seq }
+        val expanded = conAlias(venueId, ids, filas.map { it.payloadJson })
+        filas.filter { tocaLaOrden(it.payloadJson, expanded) }.mapNotNull { fila ->
+            runCatching { json.parseToJsonElement(fila.payloadJson).jsonObject["orderType"] as? JsonPrimitive }.getOrNull()?.takeIf { it.isString }?.content
+        }.lastOrNull()
+    }
+
     /**
      * D5 · B2b: las filas de la orden posteriores a [desdeSeq] en cualquier estado, más las que siguen sin resolver, con su
      * secuencia. El efectivo con importe ilegible hace fallar la lectura (nunca cero).

@@ -2,6 +2,7 @@ package com.avoqado.pos.tables
 
 import com.avoqado.pos.orders.data.model.OrderType
 import com.avoqado.pos.tables.presentation.FULFILLMENT_OPTIONS
+import com.avoqado.pos.tables.presentation.etiquetaConTipo
 import com.avoqado.pos.tables.presentation.etiquetaDelTipoDeOrden
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -24,5 +25,14 @@ class TipoDeOrdenTest {
     fun `una mesa sigue diciendo cual, y ninguna etiqueta es de un solo giro`() {
         assertEquals("Mesa 5", etiquetaDelTipoDeOrden("5", "DINE_IN"))
         assertTrue(FULFILLMENT_OPTIONS.none { (_, texto) -> listOf("tienda", "comer", "pickup").any { texto.contains(it, ignoreCase = true) } })
+    }
+
+    /** hz:0dc01bdd:D1: la cocina tiene que saber que se empaca; lo de siempre (en la mesa) no lo dice, como en Square. */
+    @Test
+    fun `D1 la comanda de una mesa dice el tipo solo si no es En el local`() {
+        assertEquals("Mesa 5 · Para llevar", etiquetaConTipo("Mesa 5", "TAKEOUT"))
+        assertEquals("Juan · Recoger", etiquetaConTipo("Juan", "PICKUP"))
+        assertEquals("Bar 1 · Entrega", etiquetaConTipo("Bar 1", "DELIVERY"))
+        listOf("DINE_IN", null, "", "TIPO_NUEVO").forEach { assertEquals("$it", "Mesa 5", etiquetaConTipo("Mesa 5", it)) }
     }
 }

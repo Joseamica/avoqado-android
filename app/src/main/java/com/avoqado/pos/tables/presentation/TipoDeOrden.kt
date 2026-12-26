@@ -23,3 +23,7 @@ internal fun etiquetaDelTipoDeOrden(mesa: String?, orderType: String?): String =
     mesa?.takeIf { it.isNotBlank() }?.let { etiquetaDeMesa(it) }
         ?: FULFILLMENT_OPTIONS.firstOrNull { it.first == orderType }?.second
         ?: EN_EL_LOCAL
+
+/** hz:0dc01bdd:D1: cómo lee la cocina una mesa que no se queda ahí: «Mesa 5 · Para llevar». Lo que se entrega ahí mismo no lo dice. */
+internal fun etiquetaConTipo(etiqueta: String, orderType: String?): String =
+    listOfNotNull(etiqueta, etiquetaDelTipoDeOrden(null, orderType).takeIf { it != EN_EL_LOCAL }).joinToString(" · ")

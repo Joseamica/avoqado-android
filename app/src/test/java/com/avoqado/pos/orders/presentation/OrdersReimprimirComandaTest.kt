@@ -128,6 +128,28 @@ class OrdersReimprimirComandaTest {
         assertEquals(3, dispatcherFalso.ultimasLineas.size)
     }
 
+    /** hz:0dc01bdd:D1: el SERVIDOR abre las ventas con vales de área como TAKEOUT: tampoco lo eligió nadie. */
+    @Test
+    fun `D1 la reimpresion de una venta con vales no dice Para llevar`() = runTest {
+        every { repository.selectedOrder } returns MutableStateFlow(ordenDePrueba.copy(type = "TAKEOUT", source = "AVOQADO_ANDROID"))
+        every { repository.orders } returns MutableStateFlow(listOf(com.avoqado.pos.orders.data.model.OrderSummary(id = "orden-1", esDeVales = true)))
+        createViewModel().apply { selectOrder("orden-1"); reimprimirComanda("orden-1") }
+        assertEquals("REIMPRESIÓN", dispatcherFalso.ultimoOrderType)
+    }
+
+    /** hz:0dc01bdd:D1: la terminal guarda TAKEOUT en todas sus ventas sin que nadie lo elija (hz:0dc01bdd:D2): de ella no se dice. */
+    @Test
+    fun `D1 la reimpresion dice Para llevar si se eligio en el POS, y no lo inventa en una venta de la terminal`() = runTest {
+        listOf("AVOQADO_ANDROID" to "Para llevar · REIMPRESIÓN", "TPV" to "REIMPRESIÓN", null to "REIMPRESIÓN").forEach { (fuente, esperado) ->
+            every { repository.selectedOrder } returns MutableStateFlow(ordenDePrueba.copy(type = "TAKEOUT", source = fuente))
+            createViewModel().apply { selectOrder("orden-1"); reimprimirComanda("orden-1") }
+            assertEquals("$fuente", esperado, dispatcherFalso.ultimoOrderType)
+        }
+        every { repository.selectedOrder } returns MutableStateFlow(ordenDePrueba.copy(type = "DINE_IN", source = "AVOQADO_ANDROID"))
+        createViewModel().apply { selectOrder("orden-1"); reimprimirComanda("orden-1") }
+        assertEquals("REIMPRESIÓN", dispatcherFalso.ultimoOrderType)
+    }
+
     /** hz:4e5813dd:D2: la cocina no vuelve a preparar lo que Uber retiró del pedido. */
     @Test
     fun `lo que la app de reparto retiro no se vuelve a mandar a cocina`() = runTest {

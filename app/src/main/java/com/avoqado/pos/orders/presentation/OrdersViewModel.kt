@@ -30,6 +30,7 @@ import com.avoqado.pos.orders.data.OrdersRepository
 import com.avoqado.pos.orders.data.lecturaDe
 import com.avoqado.pos.orders.data.model.OrderSummary
 import com.avoqado.pos.payment.data.fuentesDePlataforma
+import com.avoqado.pos.tables.presentation.EN_EL_LOCAL
 import com.avoqado.pos.payment.domain.TextosDeCuentaSinRed
 import com.avoqado.pos.pos.data.ProductsRepository
 import com.avoqado.pos.printing.data.EstadoDeComanda
@@ -466,7 +467,7 @@ class OrdersViewModel @Inject constructor(
                     venueId = venueId,
                     lines = lineas,
                     orderNumber = order.orderNumber,
-                    orderType = "REIMPRESIÓN",
+                    orderType = listOfNotNull(tipoElegidoEnElPos(alDia)?.takeIf { it != EN_EL_LOCAL }, "REIMPRESIÓN").joinToString(" · "),
                     orderId = order.id,
                     // «No lleva comanda»: SÓLO una venta del POS. Uber/Rappi, la web o una fuente desconocida, como hoy.
                     omitirSinComanda = order.source?.let { it in FUENTES_DEL_POS } == true,
@@ -486,6 +487,14 @@ class OrdersViewModel @Inject constructor(
                 _isReimprimiendoComanda.value = false
             }
         }
+    }
+
+    /**
+     * hz:0dc01bdd:D1: el tipo, sólo si alguien lo eligió. La terminal (hz:0dc01bdd:D2) y las ventas con vales de área nacen TAKEOUT en el
+     * SERVIDOR sin que nadie lo diga: de ellas, null.
+     */
+    private fun tipoElegidoEnElPos(order: com.avoqado.pos.orders.data.model.OrderDetail): String? = order.orderType?.label?.takeIf {
+        order.source in FUENTES_DEL_POS - "TPV" && repository.orders.value.none { o -> o.id == order.id && o.esDeVales == true }
     }
 
     /** Lo que «Reimprimir comanda» manda a cocina. */
