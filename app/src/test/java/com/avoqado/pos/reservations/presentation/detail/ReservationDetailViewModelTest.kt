@@ -27,6 +27,9 @@ import com.avoqado.pos.reservations.domain.UndoNoShowTexts
 import com.avoqado.pos.reservations.presentation.undo.UndoNoShowFlow
 import com.avoqado.pos.reservations.domain.ReservationAction
 import com.avoqado.pos.reservations.domain.ReservationsCapability
+import com.avoqado.pos.reservations.data.model.CuentaSinAnticipo
+import com.avoqado.pos.reservations.data.model.CuentaSinCobrar
+import com.avoqado.pos.reservations.data.model.PreguntaDelAnticipo
 import com.avoqado.pos.settings.domain.PosMode
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -834,6 +837,36 @@ class ReservationDetailViewModelTest {
         assertFalse(vm.state.value.errorSinRed)
         assertEquals(ReservationStatus.CHECKED_IN, vm.state.value.reservation?.status)
         assertNull(vm.state.value.justCompletedAction)
+    }
+
+    /** La ficha manda a deshacer la llegada, pero le cobraron una parte: se dice por dónde se sale. */
+    @Test
+    fun `no se deshizo porque ya tiene un pago, y su cuenta se abrio sin descontar lo que pago - dice que hacer`() = runTest(dispatcher) {
+        val sinDescontar = yaLlego.copy(
+            unpaidOrder = CuentaSinCobrar("o1", "RES-77", 20000),
+            depositQuestion = PreguntaDelAnticipo("300", CuentaSinAnticipo("o1", "RES-77")),
+        )
+        suspend fun dice(r: Reservation, code: String = "CHECK_IN_UNDO_HAS_PAYMENT"): String? {
+            val repo = repoCon(r)
+            coEvery { repo.runAction("r1", ReservationAction.UNDO_CHECK_IN, deshacer) } returns
+                Result.failure(ReservationApiException(409, "Lo del SERVIDOR.", code = code))
+            val vm = buildVm(repo)
+            testScheduler.advanceUntilIdle()
+            vm.undoCheckIn(r)
+            testScheduler.advanceUntilIdle()
+            return vm.state.value.error
+        }
+        fun queHacer(donde: String) =
+            "Esta cuenta ya tiene un pago y su llegada ya no se puede deshacer. Cobra lo que falta $donde y luego contesta «Le cobramos todo»."
+        assertEquals(queHacer("en Más › Cuentas"), dice(sinDescontar))
+        val enMesa = sinDescontar.copy(unpaidOrder = CuentaSinCobrar("o1", "RES-77", 20000, isTableOrder = true))
+        assertEquals(queHacer("en Mesas, en un aparato que esté en ese modo"), dice(enMesa))
+        modo.value = PosMode.RESTAURANT
+        assertEquals(queHacer("en Mesas"), dice(enMesa))
+
+        assertEquals("ya no falta nada por cobrar", "Lo del SERVIDOR.", dice(sinDescontar.copy(unpaidOrder = null)))
+        assertEquals("salió con lo que pagó descontado", "Lo del SERVIDOR.", dice(sinDescontar.copy(depositQuestion = null)))
+        assertEquals("otro rechazo", "Lo del SERVIDOR.", dice(sinDescontar, code = "OTRO"))
     }
 
     @Test

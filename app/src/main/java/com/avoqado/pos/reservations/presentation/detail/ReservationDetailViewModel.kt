@@ -10,6 +10,7 @@ import com.avoqado.pos.core.data.network.SesionSinRenovar
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.giftcards.domain.TextosDeTarjetas
 import com.avoqado.pos.pos.data.ProductsRepository
+import com.avoqado.pos.pos.presentation.checkout.dondeSeCobra
 import com.avoqado.pos.printing.data.ComandaPrinter
 import com.avoqado.pos.printing.routing.PrintConfigRepository
 import com.avoqado.pos.printing.routing.PrintRoutingMapper
@@ -364,7 +365,8 @@ class ReservationDetailViewModel @Inject constructor(
                         error = if (action == ReservationAction.UNDO_CHECK_IN && apiError?.status == 403 && "orders:cancel-unpaid" in apiError.message) {
                             DESHACER_PIDE_GERENTE
                         } else {
-                            yaLaMovieron(apiError?.message)
+                            current.reservation?.takeIf { apiError?.code == "CHECK_IN_UNDO_HAS_PAYMENT" }?.let(::cobraLoQueFalta)
+                                ?: yaLaMovieron(apiError?.message)
                                 ?: ServerErrorText.humanize(r.exceptionOrNull(), "No se pudo completar la acción. Inténtalo de nuevo.")
                         },
                     )
@@ -391,6 +393,15 @@ class ReservationDetailViewModel @Inject constructor(
                 viewModelScope.launch { printCheckInComandas(marcada) }
             }
         }
+    }
+
+    /**
+     * hz:0e9fdf20:D4: la ficha mandaba a deshacer la llegada porque su cuenta se abrió sin descontar lo que ya pagó, pero esa cuenta ya tiene
+     * un pago. Null si no es ésa, o si ya no falta nada por cobrar.
+     */
+    private fun cobraLoQueFalta(r: Reservation): String? = r.unpaidOrder?.takeIf { it.id == r.depositQuestion?.orderWithoutDeposit?.id }?.let {
+        "Esta cuenta ya tiene un pago y su llegada ya no se puede deshacer. Cobra lo que falta ${dondeSeCobra(it.isTableOrder, conMesas)} y luego " +
+            "contesta «${RespuestaDelAnticipo.TODO.texto}»."
     }
 
     /** «Deshacer llegada»: también cancela la cuenta sin cobrar que abrió. [vista]: la que enseñaba la ficha al preguntar. */
