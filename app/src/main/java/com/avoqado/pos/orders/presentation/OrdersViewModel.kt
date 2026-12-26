@@ -379,6 +379,7 @@ class OrdersViewModel @Inject constructor(
 
     fun selectOrder(orderId: String) {
         _selectedOrderId.value = orderId
+        filaAlAbrir = repository.orders.value.firstOrNull { it.id == orderId }
         // 🔴 Ya NO se borra el mensaje aquí. Era un parche para que el aviso de un pedido no se
         // arrastrara al siguiente, y ahora eso lo garantiza el propio `mensajeDeReimpresion`,
         // que filtra por id. Borrarlo además PERDÍA información: el cajero que abre otro pedido
@@ -489,12 +490,16 @@ class OrdersViewModel @Inject constructor(
         }
     }
 
+    /** hz:0dc01bdd:D1: la fila de la venta abierta, como estaba al abrirla: sólo ella dice si es de vales, y otro filtro la quita de la lista. */
+    private var filaAlAbrir: OrderSummary? = null
+
     /**
-     * hz:0dc01bdd:D1: el tipo, sólo si alguien lo eligió. La terminal (hz:0dc01bdd:D2) y las ventas con vales de área nacen TAKEOUT en el
-     * SERVIDOR sin que nadie lo diga: de ellas, null.
+     * hz:0dc01bdd:D1: el tipo, sólo si alguien lo eligió. TAKEOUT es lo que el SERVIDOR pone solo en una venta con vales de área y en las de la
+     * terminal (hz:0dc01bdd:D2), que comparten `source` con las mesas del POS: vale en una mesa, o en una venta del POS que se sabe sin vales.
      */
     private fun tipoElegidoEnElPos(order: com.avoqado.pos.orders.data.model.OrderDetail): String? = order.orderType?.label?.takeIf {
-        order.source in FUENTES_DEL_POS - "TPV" && repository.orders.value.none { o -> o.id == order.id && o.esDeVales == true }
+        order.source in FUENTES_DEL_POS && (order.type != "TAKEOUT" ||
+            if (order.source == "TPV") order.esDeMesa == true else filaAlAbrir?.let { it.id == order.id && it.esDeVales != true } == true)
     }
 
     /** Lo que «Reimprimir comanda» manda a cocina. */

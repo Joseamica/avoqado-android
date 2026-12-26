@@ -991,7 +991,7 @@ class TableOrderViewModel @Inject constructor(
                     soltarDescuentos(setOf(ack.id)) // se puede volver a dar
                     // hz:14c40593:D4: llega sin resultado. Si fue la separación de esta cuenta, lo que se había ido regresa a la vista.
                     // hz:0dc01bdd:D1: el tipo rechazado deja de valer; queda el que siga por subir o el de la cuenta leída.
-                    if (ack.tipo == "UPDATE_DETAILS") viewModelScope.launch { leerTipoElegido(vId, session, yaLeida = true) }
+                    if (ack.tipo == "UPDATE_DETAILS") viewModelScope.launch { leerTipoPorSubir(vId, session, olvidar = true) }
                     if (ack.tipo == "MERGE_ORDERS" || ack.tipo == "SPLIT_ORDER" && (separados.isNotEmpty() || separadaAqui != null)) loadCheck()
                     else viewModelScope.launch { leerLoQueFrenaSeparar(vId, session) } // lo rechazado ya no se espera para separar
                 }
@@ -1005,6 +1005,7 @@ class TableOrderViewModel @Inject constructor(
                 val nacida = com.avoqado.pos.core.data.sync.cuentaNacida(result)
                 val nacioEsta = nacida != null && (nacida.local in session.idsDeLaOrden || nacida.real in session.idsDeLaOrden)
                 if (nacioEsta || ackOrder in session.idsDeLaOrden || localRef in session.idsDeLaOrden) {
+                    if (ack.tipo == "UPDATE_DETAILS" && ack.status == "ACKED") tipoPorSubir?.takeIf { it.first in session.idsDeLaOrden }?.let { anotarTipo(session, it.second) }
                     marcarCambio()
                     if (ack.errorCode == com.avoqado.pos.core.data.sync.SyncOutbox.LOCAL_DRAFT_RECOVERY_FAILED) {
                         draftRecoveryFailed = true
@@ -1392,7 +1393,7 @@ class TableOrderViewModel @Inject constructor(
         venueId?.let { restoreDraft(it, session) }
         if (cuentaDeLosDescuentos !in session.idsDeLaOrden) _descuentosEnLaCola.value = null // los de otra cuenta no dicen nada de ésta
         cuentaDeLosDescuentos = session.orderId
-        venueId?.let { v -> val s = session; viewModelScope.launch { leerTipoElegido(v, s); leerDescuentosEnLaCola(v, s); leerLoQueFrenaSeparar(v, s) } } // en paralelo: la cuenta no espera al disco
+        venueId?.let { v -> val s = session; viewModelScope.launch { leerTipoPorSubir(v, s); leerDescuentosEnLaCola(v, s); leerLoQueFrenaSeparar(v, s) } } // en paralelo: la cuenta no espera al disco
         if (draftRecoveryFailed) { _chequeAlDia.value = false; _isLoadingCheck.value = false; return }
         session = tableSession.current() ?: return
         // Sesión provisional (mesa abierta offline): la orden aún no existe en
@@ -1430,7 +1431,8 @@ class TableOrderViewModel @Inject constructor(
                     // Sólo la cuenta leída dice con qué otras llaves están sus cosas en la cola.
                     if (detail.otrasLlaves.isNotEmpty()) viewModelScope.launch { leerLoQueFrenaSeparar(vId, session) }
                     chequeLeidoEn = vId to detail.id
-                    viewModelScope.launch { leerTipoElegido(vId, session, yaLeida = true) }
+                    if (guardandoTipo?.isActive != true) tipoTocado = null // ya se leyó: manda la cuenta
+                    viewModelScope.launch { leerTipoPorSubir(vId, session, olvidar = true) }
                     firmaDeCobrosDeLaLectura = firmaAlLeer ?: setOf(FIRMA_SIN_LEER)
                     _chequeAlDia.value = true
                     // hz:6e59ff68:D3: sólo las rondas de ESTA cuenta (su borrador); la lectura de otra no dice nada de lo que ésta trae.
@@ -2822,21 +2824,39 @@ class TableOrderViewModel @Inject constructor(
         if (http.code() == 403 && cuerpo?.let(::codigoDeNegocio) == OnlineOrdersRepository.AUTORIZACION_NO_SIRVE) loadServiceCharges()?.join()
     }
 
-    /**
-     * hz:0dc01bdd:D1: el «Cumplimiento» elegido en este aparato, por cuenta, desde el toque hasta releer la cuenta con él. Con el WiFi lento la
-     * ronda sale antes de que contesten, y sin internet el cambio se queda en la cola: la cuenta leída sigue trayendo el de antes.
+    /*
+     * hz:0dc01bdd:D1: el «Cumplimiento» de la cuenta sale de tres lugares, en este orden: el que se acaba de tocar y no ha contestado nadie
+     * (con el WiFi lento la ronda sale antes), el que sigue en la cola sin internet, y la cuenta leída. Lo que el SERVIDOR confirma entra a la
+     * cuenta leída, también en el disco. Los dos primeros van con su cuenta: (id, tipo).
      */
-    private val tipoElegido = mutableMapOf<String, String>()
+    private var tipoTocado: Pair<String, String>? = null
+    private var tipoPorSubir: Pair<String, String>? = null
+    private var guardandoTipo: Job? = null
+    private val leyendoTipo = Mutex()
 
-    /** [yaLeida]: la cuenta acaba de llegar del SERVIDOR; si en la cola ya no hay cambio, manda ella. Con uno en camino, vale el del toque. */
-    private suspend fun leerTipoElegido(vId: String, s: TableSession.Active, yaLeida: Boolean = false) {
-        val enLaCola = try { syncOutbox.tipoDeOrdenEnLaCola(vId, idsEnLaCola(s)) } catch (e: CancellationException) { throw e } catch (_: Exception) { return }
-        if (hayMutacionEnVuelo) return
-        if (enLaCola != null) tipoElegido[s.orderId] = enLaCola else if (yaLeida) tipoElegido -= s.idsDeLaOrden
+    /**
+     * Lee el que sigue en la cola. Si ya no hay, el que se leyó antes se conserva hasta [olvidar] (la cuenta se releyó, o lo rechazaron): la cola
+     * lo pudo subir y la lectura de después fallar. Sólo con las llaves de ESTA cuenta: las que se juntaron en ella traían su propio tipo.
+     */
+    private suspend fun leerTipoPorSubir(vId: String, s: TableSession.Active, olvidar: Boolean = false) = leyendoTipo.withLock {
+        val ids = s.idsDeLaOrden + listOfNotNull(chequeLeido?.takeIf { it.id == s.orderId }?.separadaDe?.newLocalOrderId)
+        val tipo = try { syncOutbox.tipoDeOrdenEnLaCola(vId, ids) } catch (e: CancellationException) { throw e } catch (_: Exception) { return@withLock }
+        if (tipo != null) tipoPorSubir = s.orderId to tipo else if (olvidar) tipoPorSubir = null
+    }
+
+    /** El SERVIDOR ya lo tiene: entra a la cuenta leída y a su copia en disco. false = todavía no hay cuenta leída donde ponerlo. */
+    private fun anotarTipo(s: TableSession.Active, tipo: String): Boolean {
+        val leida = chequeLeido?.takeIf { it.id == s.orderId } ?: return false
+        if (leida.orderType == tipo) return true
+        val nueva = leida.copy(orderType = tipo)
+        ponerCheque(nueva)
+        if (draftScope?.second == nueva.id) try { persistDraft(detail = nueva) } catch (_: Exception) { } // sin disco, vale hasta cerrar la app
+        return true
     }
 
     private fun tipoDe(s: TableSession.Active, leida: OrderDetail? = _check.value): String? =
-        s.idsDeLaOrden.firstNotNullOfOrNull { tipoElegido[it] } ?: leida?.takeIf { it.id in s.idsDeLaOrden }?.orderType
+        listOfNotNull(tipoTocado, tipoPorSubir).firstOrNull { it.first in s.idsDeLaOrden }?.second
+            ?: leida?.takeIf { it.id in s.idsDeLaOrden }?.orderType
 
     internal val tipoDeLaCuenta: String? get() = tableSession.current()?.let(::tipoDe)
 
@@ -2849,12 +2869,19 @@ class TableOrderViewModel @Inject constructor(
         val vId = venueId ?: return
         // hz:14c40593:D14: al cambiar los comensales, el SERVIDOR pone o quita el cobro por servicio que va solo. Lo demás no toca el dinero.
         val cambianComensales = covers != null && covers != _check.value?.covers
-        if (orderType != null) tipoElegido[session.orderId] = orderType
-        viewModelScope.launch {
-            mutarCuenta(vId, session, revisarSaldo = false, pasaConDinero = !cambianComensales) { mutar { repository.updateOrderDetails(
+        val tocado = orderType?.let { session.orderId to it }
+        if (tocado != null) tipoTocado = tocado
+        val guardando = viewModelScope.launch {
+            var quedoAnotado = true
+            val resultado = mutarCuenta(vId, session, revisarSaldo = false, pasaConDinero = !cambianComensales) { mutar { repository.updateOrderDetails(
                 vId, session.orderId,
                 com.avoqado.pos.tables.data.OrderDetailsRequest(name = name, notes = notes, covers = covers, customerId = customerId, orderType = orderType),
-            )  }}.fold(
+            ).onSuccess { // antes de que `mutar` relea la cuenta: esa lectura puede fallar
+                if (tocado != null && it.aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) { tipoPorSubir = null; quedoAnotado = anotarTipo(session, tocado.second) }
+                else if (tocado != null) tipoPorSubir = tocado
+            } }}
+            if (quedoAnotado && tipoTocado === tocado) tipoTocado = null // confirmado, en la cola o rechazado: ya no vale por haberse tocado
+            resultado.fold(
                 onSuccess = { guardado ->
                     // hz:d8f737a3:D3: el aviso sale en cuanto el SERVIDOR contesta (antes de recargar el plano) y sólo en la cuenta que
                     // se cambió. Lo que se quitó lo dice el SERVIDOR (D1): nunca se adivina comparando lecturas. Lo encolado sin red no es
@@ -2869,11 +2896,11 @@ class TableOrderViewModel @Inject constructor(
                     repository.refresh(vId)
                 },
                 onFailure = { e ->
-                    if (orderType != null) { tipoElegido -= session.orderId; leerTipoElegido(vId, session) } // no quedó: vale el que ya tenía
                     showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo actualizar la cuenta"), causa = e)
                 },
             )
         }
+        if (tocado != null) guardandoTipo = guardando
     }
 
     /**
