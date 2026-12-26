@@ -106,7 +106,9 @@ internal fun PreguntaDelAnticipoPanel(
     }
     fun renglon(cual: RespuestaDelAnticipo) = when (cual) {
         RespuestaDelAnticipo.TODAVIA_NO ->
-            if (yaLlego) "Su cuenta sale con el ${r.palabra} descontado" else "Se marca su llegada y su cuenta sale con el ${r.palabra} descontado"
+            if (yaLlego) "Su cuenta sale con el ${r.palabra} descontado"
+            // Contesta al tocarlo, sin ventana: lo que ya no se deshace se dice aquí.
+            else "Se marca su llegada y su cuenta sale con el ${r.palabra} descontado" + if (sinRegreso.isEmpty()) "" else ".$sinRegreso"
         RespuestaDelAnticipo.SOLO_LO_QUE_FALTABA -> (if (yaLlego) "" else "Se marca su llegada. ") + "No se cobra ni se devuelve nada"
         RespuestaDelAnticipo.TODO -> seLeRegresa
         RespuestaDelAnticipo.NO_VINO -> "Se marca «No se presentó»"

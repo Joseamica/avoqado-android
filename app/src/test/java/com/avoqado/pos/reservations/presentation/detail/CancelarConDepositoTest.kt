@@ -232,6 +232,22 @@ class CancelarConDepositoTest {
         boton(CONFIRMAR).assertIsEnabled()
     }
 
+    @Test fun `sin red, ademas de que no pudo leerla, dice que hace falta internet`() {
+        val sinRed = "Sin conexión: para cancelar la reserva necesitas internet. Inténtalo cuando regrese."
+        val conectado = MutableStateFlow(true)
+        every { red.isConnected } returns conectado
+        coEvery { api.releer("r1") } returns Result.failure(SocketTimeoutException("timeout"))
+        pintarLaHoja()
+        sale(NO_PUDIMOS)
+        noSale(sinRed)
+
+        conectado.value = false
+        rule.waitForIdle()
+        sale(NO_PUDIMOS)
+        sale("Reintentar")
+        sale(sinRed)
+    }
+
     @Test fun `P1 se cancelo pero no se guardo que hacer con su dinero - la hoja lo dice y no se cierra`() {
         hoja(pregunta) { Result.success(cancelada) }
         boton(DEVOLVER).performClick()
@@ -338,6 +354,15 @@ class CancelarConDepositoTest {
         rule.onAllNodes(isSelectable()).assertCountEquals(0)
         botonDeLaVentana(NO_SE_PRESENTO).assertIsEnabled().performClick()
         verify(exactly = 1) { vm.runAction(ReservationAction.NO_SHOW, null) }
+    }
+
+    /** Otra persona contestó con la ventana abierta: ya no queda nada sin decidir. */
+    @Test fun `sin permiso de cancelar y ya sin nada que decidir no dice que queda sin decidir`() {
+        ficha(alNoVenir, todo.copy(canCancel = false))
+        boton(NO_SE_PRESENTO).performClick()
+        cambia(alNoVenir.copy(depositStatus = DepositStatus.FORFEITED, depositDecision = DecisionDelDeposito("300")))
+        botonDeLaVentana(NO_SE_PRESENTO).assertIsEnabled()
+        rule.onNodeWithText("sin decidir", substring = true).assertDoesNotExist()
     }
 
     @Test fun `P1 abrir, marcar, cerrar y abrir - nada marcado`() {

@@ -271,13 +271,17 @@ class ReservationDetailViewModel @Inject constructor(
             // hz:0e9fdf20:D1 y D4: un 200 que no salió bien nunca se enseña como listo. Si además canceló o marcó, va primero lo que sí quedó.
             val quedo = r.getOrNull()
             val decidio = payload?.deposit != null || (respuesta == null && action in DECIDEN_SU_DINERO)
-            val loQueSiQuedo =
-                if (action == ReservationAction.CANCEL || action == ReservationAction.NO_SHOW) "${successCopy(action, null)}. " else ""
+            val cancelaOMarca = action == ReservationAction.CANCEL || action == ReservationAction.NO_SHOW
+            val loQueSiQuedo = if (cancelaOMarca) "${successCopy(action, null)}. " else ""
             val quedoMal = when {
                 sinCuenta -> if (respuesta == null) LLEGADA_SIN_CUENTA else ANTICIPO_SIN_CUENTA
                 quedo?.refundStatus == "FAILED" && (decidio || action == ReservationAction.DEPOSIT_REFUND) -> loQueSiQuedo + DEVOLUCION_RECHAZADA
                 decidio && quedo?.depositStatus == DepositStatus.PAID && quedo.refundStatus == null && quedo.depositSettledAt == null ->
                     loQueSiQuedo + DINERO_SIN_GUARDAR
+                // Otra persona contestó antes, y al revés: sin decirlo, al cliente le prometen lo que se eligió aquí.
+                cancelaOMarca && payload?.deposit == DestinoDelDeposito.REFUND.name && quedo?.depositStatus == DepositStatus.FORFEITED ->
+                    loQueSiQuedo + YA_SE_LOS_QUEDA
+                cancelaOMarca && payload?.deposit == DestinoDelDeposito.KEEP.name && quedo?.refundStatus != null -> loQueSiQuedo + YA_SE_LE_DEVUELVEN
                 else -> null
             }
             _state.update { current ->
@@ -468,6 +472,8 @@ class ReservationDetailViewModel @Inject constructor(
         const val ANTICIPO_SIN_CUENTA = "Su llegada quedó marcada, pero no se abrió su cuenta. Vuelve a tocar «Todavía no le cobramos»"
         /** hz:0e9fdf20:D4: quien no puede cancelar recibe un 200 y su respuesta no se guarda. */
         const val DINERO_SIN_GUARDAR = "No se guardó qué hacer con su dinero. Revisa la reserva."
+        const val YA_SE_LOS_QUEDA = "Ya habían contestado: el negocio se los queda."
+        const val YA_SE_LE_DEVUELVEN = "Ya habían contestado: se le devuelven."
         private val DECIDEN_SU_DINERO = setOf(ReservationAction.DEPOSIT_KEEP, ReservationAction.DEPOSIT_REFUND, ReservationAction.DEPOSIT_SETTLED)
         /** Nadie puso el PIN: por qué hacía falta, sin el nombre del permiso. */
         const val DESHACER_PIDE_GERENTE =

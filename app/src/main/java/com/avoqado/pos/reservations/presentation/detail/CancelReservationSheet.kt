@@ -76,6 +76,8 @@ fun CancelReservationSheet(
                     else -> {
                         Text("No pudimos leer la reserva.", style = MaterialTheme.typography.bodyMedium)
                         OutlinedButton(onClick = viewModel::leerParaCancelar, shape = RoundedCornerShape(50)) { Text("Reintentar") }
+                        val isOnline by viewModel.isOnline.collectAsState()
+                        if (!isOnline) Text(ReservationRepository.mensajeSinRed(ReservationAction.CANCEL), style = MaterialTheme.typography.bodySmall)
                     }
                 }
                 OutlinedTextField(

@@ -173,7 +173,7 @@ internal fun NoSePresentoDialog(
         Column(Modifier.verticalScroll(rememberScrollState())) {
             if (dinero.opciones.isNotEmpty()) {
                 QueHacemosConSuDinero(r, dinero.opciones, elegido, onElegir = { elegido = it }, enabled = isOnline)
-            } else if (!puedeCancelar) {
+            } else if (!puedeCancelar && !r.depositDecision?.noShowOptions.isNullOrEmpty()) {
                 Text(
                     (r.montoQueSePregunta?.let { "Sus $it quedan" } ?: "Su dinero queda") + " sin decidir: pide a un gerente que conteste en la reserva.",
                     style = MaterialTheme.typography.bodyMedium,

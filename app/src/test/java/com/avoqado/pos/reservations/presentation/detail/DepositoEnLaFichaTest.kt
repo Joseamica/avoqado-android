@@ -169,7 +169,7 @@ class DepositoEnLaFichaTest {
         sale(enLaCaja)
         noSale(queHacemos)
         noSale(DEVOLVER)
-        sale("Se marca su llegada y su cuenta sale con el depósito descontado")
+        sale("Se marca su llegada y su cuenta sale con el depósito descontado. Su llegada ya no se podrá deshacer.")
         for (r in listOf(TODAVIA_NO, SOLO_LO_QUE_FALTABA, TODO)) boton(r.texto).assertIsEnabled()
 
         toca("Volver")
@@ -343,7 +343,7 @@ class DepositoEnLaFichaTest {
         toca("Sí vino")
         seAsienta()
         sale("Anticipo sin usar: \$300.00 · ¿Qué pasó en la caja?")
-        sale("Se marca su llegada y su cuenta sale con el anticipo descontado")
+        sale("Se marca su llegada y su cuenta sale con el anticipo descontado. Su llegada ya no se podrá deshacer.")
     }
 
     @Test fun `sin red se apaga y dice para que hace falta`() {

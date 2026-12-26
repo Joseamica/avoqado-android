@@ -45,7 +45,10 @@ data class ReservationDetailUiState(
     val esperaDelAnticipo: Boolean
         get() = reservation?.let {
             it.depositQuestion != null || !it.depositDecision?.options.isNullOrEmpty() || it.refundStatus == "PENDING" ||
-                (it.depositRequestedAt != null && it.depositStatus == DepositStatus.PENDING && it.porLlegar)
+                (it.depositRequestedAt != null && it.depositStatus == DepositStatus.PENDING && it.porLlegar) ||
+                // Recién cancelada o marcada: lo que contestó esa escritura no trae la pregunta, y la relectura pudo fallar.
+                ((it.status == ReservationStatus.NO_SHOW || it.status == ReservationStatus.CANCELLED) &&
+                    it.depositStatus == DepositStatus.PAID && it.refundStatus == null && it.depositSettledAt == null)
         } == true
 
     /**

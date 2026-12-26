@@ -208,6 +208,29 @@ class DecidirElDepositoTest {
         abrir(viva).apply { runAction(ReservationAction.CANCEL, ActionPayload.Cancel(null, "REFUND")) }.dice("Reserva cancelada. $DEVOLUCION_RECHAZADA")
     }
 
+    /** Otra persona contestó un segundo antes, y lo contrario: sin decirlo, le prometerían al cliente una devolución que no va. */
+    @Test fun `P1 se cancelo o se marco, pero su dinero quedo al reves de lo elegido`() {
+        fun contesta(quedo: Reservation) {
+            coEvery { api.noShow("r1", any(), any(), any()) } returns Result.success(quedo)
+            coEvery { api.cancel("r1", any(), any()) } returns Result.success(quedo.copy(status = ReservationStatus.CANCELLED))
+        }
+        fun lasTres(deposit: DestinoDelDeposito, dicen: String) {
+            abrir(viva).apply { runAction(ReservationAction.NO_SHOW, ActionPayload.NoSePresento(deposit.name, false)) }.dice("Marcada como «No se presentó». $dicen")
+            abrir(viva).apply { contestarAnticipo(NO_VINO, deposit) }.dice("Marcada como «No se presentó». $dicen")
+            val vm = abrir(viva).apply { runAction(ReservationAction.CANCEL, ActionPayload.Cancel(null, deposit.name)) }
+            vm.dice("Reserva cancelada. $dicen")
+            assertEquals("cancelada sí quedó", ReservationStatus.CANCELLED, vm.state.value.reservation?.status)
+        }
+        contesta(retenido)
+        lasTres(REFUND, "Ya habían contestado: el negocio se los queda.")
+        contesta(enProceso)
+        lasTres(KEEP, "Ya habían contestado: se le devuelven.")
+
+        // Como se eligió, o sin haber elegido nada: la palomita de siempre.
+        abrir(viva).apply { runAction(ReservationAction.CANCEL, ActionPayload.Cancel(null, "REFUND")) }.salioBien(ReservationAction.CANCEL)
+        abrir(viva).apply { runAction(ReservationAction.NO_SHOW) }.salioBien(ReservationAction.NO_SHOW)
+    }
+
     // MARK: - «Sí vino» y luego «Todavía no le cobramos»
 
     @Test fun `P1 la llegada quedo sin cuenta - siguen las de la caja y ya no se ofrece devolverle`() {
@@ -277,5 +300,16 @@ class DecidirElDepositoTest {
         assertTrue(ReservationDetailUiState(reservation = cancelada).esperaDelAnticipo)
         assertFalse(ReservationDetailUiState(reservation = retenido).esperaDelAnticipo)
         assertFalse(ReservationDetailUiState(reservation = viva.copy(depositDecision = DecisionDelDeposito("300", onCancel = "REFUND"))).esperaDelAnticipo)
+    }
+
+    /** Lo que contesta una escritura no trae la pregunta: si la red se cae antes de releerla, tiene que volver sola. */
+    @Test fun `P1 recien cancelada o marcada con su dinero sin decidir tambien se pone al dia`() {
+        for (r in listOf(noVino.contestada(), cancelada.contestada())) {
+            assertTrue(ReservationDetailUiState(reservation = r).esperaDelAnticipo)
+            assertFalse("ya se descontó", ReservationDetailUiState(reservation = r.copy(depositSettledAt = "2026-04-29T16:01:00.000Z")).esperaDelAnticipo)
+            assertFalse("se devolvió", ReservationDetailUiState(reservation = r.copy(refundStatus = "SUCCEEDED")).esperaDelAnticipo)
+            assertFalse("no pagó", ReservationDetailUiState(reservation = r.copy(depositStatus = null)).esperaDelAnticipo)
+        }
+        assertFalse("viva", ReservationDetailUiState(reservation = viva.contestada()).esperaDelAnticipo)
     }
 }
