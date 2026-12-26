@@ -597,6 +597,7 @@ class ReembolsoRepartidoEnLaEscenaTest {
             onNodeWithText("Reembolsar $800.00").performClick()
             hasta("se cierra") { sinConfirmar != null && !hay("Emitir reembolso") }
             assertEquals(enviados.single(), sinConfirmar!!.body)
+            assertEquals("[]", campo(enviados.single(), "devolucionesVistas"), "si alguien lo rehace por otro lado, confirmar éste ya no hace otro")
             assertEquals(80000, sinConfirmar!!.importeCents)
             // La siguiente vez que se abra empieza de cero: lo de antes ya no se puede volver a mandar desde aquí.
             abierta.value = true
