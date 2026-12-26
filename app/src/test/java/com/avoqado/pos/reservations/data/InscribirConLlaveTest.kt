@@ -26,6 +26,7 @@ import java.util.concurrent.TimeUnit
 class InscribirConLlaveTest {
     private lateinit var server: MockWebServer
     private lateinit var api: ClassSessionApi
+    private val plazos = mutableListOf<Int>()
     private val ana = AddAttendeeRequest(guestName = "Ana Gómez", customerId = "c1", usePackage = true)
     private val corte get() = MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)
     private val inscrita = MockResponse().setResponseCode(201).setBody(
@@ -38,7 +39,8 @@ class InscribirConLlaveTest {
         server = MockWebServer().also { it.start(InetAddress.getByName("127.0.0.1"), 0) }
         api = ClassSessionApi(
             mockk<SecureStorage>().also { every { it.venueId } returns "v1"; every { it.generacion } returns 1L },
-            OkHttpClient.Builder().retryOnConnectionFailure(false).build(),
+            OkHttpClient.Builder().retryOnConnectionFailure(false).readTimeout(30, TimeUnit.SECONDS)
+                .addInterceptor { plazos += it.readTimeoutMillis(); it.proceed(it.request()) }.build(),
         ) { "http://127.0.0.1:${server.port}/api/v1" }
     }
 
@@ -155,6 +157,14 @@ class InscribirConLlaveTest {
         server.shutdown()
         assertEquals("Sin conexión, intenta de nuevo", quitar().exceptionOrNull()?.message)
         assertEquals("Sin conexión, intenta de nuevo", cancelar().exceptionOrNull()?.message)
+    }
+
+    /** El SERVIDOR puede tardar 32 s en guardarla: con 30, la caja diría «no sabemos» de una que sí se va a cancelar. */
+    @Test fun `P1 cancelar la clase espera 35 s, y quitar lo de siempre`() {
+        repeat(2) { server.enqueue(MockResponse().setResponseCode(204)) }
+        cancelar()
+        quitar()
+        assertEquals(listOf(35_000, 30_000), plazos)
     }
 
     @Test fun `quitarla sin respuesta - volverla a inscribir ya es otra inscripcion`() {

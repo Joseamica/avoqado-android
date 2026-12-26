@@ -19,6 +19,7 @@ import com.avoqado.pos.reservations.data.model.AddAttendeeRequest
 import com.avoqado.pos.reservations.data.model.ClassSessionStatus
 import com.avoqado.pos.reservations.data.model.ClassSession
 import com.avoqado.pos.reservations.data.model.ClassSessionAttendee
+import com.avoqado.pos.reservations.data.model.DevolucionesDeLaClase
 import com.avoqado.pos.reservations.data.model.Reservation
 import com.avoqado.pos.reservations.data.model.UpdateClassSessionRequest
 import com.avoqado.pos.reservations.domain.ReservationsCapability
@@ -387,8 +388,14 @@ class ClassSessionDetailViewModel @Inject constructor(
     /** hz:0e9fdf20:D4: la lista de la clase no dice si alguien pagó en línea; su ficha sí. */
     suspend fun loQuePago(reservationId: String): Result<Reservation> = reservationRepository.releer(reservationId)
 
+    /** Lo que se devolvió al cancelarla. Pudieron pagar más con la ventana abierta: vale lo que contestó el SERVIDOR, no lo que ella decía. */
+    var devuelto: DevolucionesDeLaClase? = null
+        private set
+
     fun cancel() {
-        submit("Sesión cancelada") { repository.cancel(sessionId) }
+        submit("Sesión cancelada") {
+            repository.cancel(sessionId).onSuccess { clase -> devuelto = clase.depositRefunds?.takeIf { it.count > 0 } }
+        }
     }
 
     fun update(capacity: Int, assignedStaffId: String?, internalNotes: String?) {
@@ -445,6 +452,7 @@ class ClassSessionDetailViewModel @Inject constructor(
         if (_isSubmitting.value) return
         viewModelScope.launch {
             _isSubmitting.value = true
+            _message.value = null // dos seguidas dicen lo mismo: sin esto, la segunda no se enseña
             val result = block().map { success }
             _message.value = result
             if (result.isSuccess) refresh()

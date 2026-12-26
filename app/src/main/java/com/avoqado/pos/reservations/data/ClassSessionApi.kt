@@ -28,6 +28,7 @@ import com.avoqado.pos.core.data.network.nuncaSalio
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Named
 import javax.inject.Singleton
@@ -87,7 +88,10 @@ class ClassSessionApi @Inject constructor(
         Request.Builder().url("${base() ?: error("No venue")}/$sessionId").patch(payload).build()
     }.mapCatching { json.decodeFromString(ClassSession.serializer(), it) }
 
-    suspend fun cancel(sessionId: String): Result<ClassSession> = call {
+    /** hz:0e9fdf20:D4: el SERVIDOR puede tardar 32 s en guardarla; con los 30 de siempre se diría «no sabemos» de una que sí quedó. */
+    private val clienteQueCancela by lazy { client.newBuilder().readTimeout(35, TimeUnit.SECONDS).build() }
+
+    suspend fun cancel(sessionId: String): Result<ClassSession> = call(cliente = clienteQueCancela) {
         Request.Builder()
             .url("${base() ?: error("No venue")}/$sessionId/cancel")
             .post(ByteArray(0).toRequestBody(jsonMedia))
@@ -98,7 +102,7 @@ class ClassSessionApi @Inject constructor(
     @Volatile private var altas = altasDeCero()
 
     /** Una hora y no 10 min: «No se pudo confirmar» puede esperar abierta a que vuelva el internet (el SERVIDOR guarda la llave 24 h). */
-    private fun altasDeCero() = EnvioConLlave(client, vigenciaNanos = java.util.concurrent.TimeUnit.HOURS.toNanos(1))
+    private fun altasDeCero() = EnvioConLlave(client, vigenciaNanos = TimeUnit.HOURS.toNanos(1))
 
     /**
      * hz:99e19f75:D3: con llave, porque descuenta de su paquete: si la respuesta se pierde, repetir contesta lo que ya se hizo, sin otro lugar ni
@@ -156,6 +160,7 @@ class ClassSessionApi @Inject constructor(
          * el PIN de gerente. Las escrituras siguen como antes (no se corta un POST a medias).
          */
         cancelable: Boolean = false,
+        cliente: OkHttpClient = client,
         crossinline buildRequest: () -> Request,
     ): Result<String> = runCatching {
         val built = buildRequest()
@@ -167,10 +172,10 @@ class ClassSessionApi @Inject constructor(
             built
         }
         val (code, body) = if (cancelable) {
-            client.leerCancelable(req)
+            cliente.leerCancelable(req)
         } else {
             withContext(Dispatchers.IO) {
-                client.newCall(req).execute().use { it.code to (it.body?.string() ?: "") }
+                cliente.newCall(req).execute().use { it.code to (it.body?.string() ?: "") }
             }
         }
         cuerpoOMotivo(code, body, "${req.method} ${req.url}")

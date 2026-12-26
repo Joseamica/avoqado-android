@@ -231,6 +231,36 @@ class DecidirElDepositoTest {
         abrir(viva).apply { runAction(ReservationAction.NO_SHOW) }.salioBien(ReservationAction.NO_SHOW)
     }
 
+    /** Se compara lo que se mandó con cómo quedó, no por pares: cualquiera de las tres pudo ganar. */
+    @Test fun `P1 quedo otra cosa que la elegida - dice cual, tambien si ya se los descontaron`() {
+        val SE_LOS_QUEDA = "Ya habían contestado: el negocio se los queda."
+        val SE_LE_DEVUELVEN = "Ya habían contestado: se le devuelven."
+        val SE_LOS_DESCONTARON = "Ya habían contestado: ya se los descontaron en la caja."
+        val descontado = noVino.contestada().copy(depositSettledAt = "2026-04-29T16:01:00.000Z")
+        fun cancelar(mando: DestinoDelDeposito, quedo: Reservation): ReservationDetailViewModel {
+            coEvery { api.cancel("r1", any(), any()) } returns Result.success(quedo.copy(status = ReservationStatus.CANCELLED))
+            return abrir(viva).apply { runAction(ReservationAction.CANCEL, ActionPayload.Cancel(null, mando.name)) }
+        }
+        cancelar(REFUND, descontado).dice("Reserva cancelada. $SE_LOS_DESCONTARON")
+        cancelar(KEEP, descontado).dice("Reserva cancelada. $SE_LOS_DESCONTARON")
+        cancelar(SETTLED, retenido).dice("Reserva cancelada. $SE_LOS_QUEDA")
+        cancelar(SETTLED, enProceso).dice("Reserva cancelada. $SE_LE_DEVUELVEN")
+        cancelar(SETTLED, descontado).salioBien(ReservationAction.CANCEL)
+        cancelar(SETTLED, enProceso.copy(refundStatus = "FAILED")).dice("Reserva cancelada. $DEVOLUCION_RECHAZADA")
+        // «Le cobramos todo» anota las dos cosas: lo que vale es la devolución.
+        cancelar(REFUND, descontado.copy(refundStatus = "PENDING")).salioBien(ReservationAction.CANCEL)
+
+        coEvery { api.noShow("r1", any(), any(), any()) } returns Result.success(descontado)
+        abrir(viva).apply { runAction(ReservationAction.NO_SHOW, ActionPayload.NoSePresento("KEEP", false)) }.dice("Marcada como «No se presentó». $SE_LOS_DESCONTARON")
+        abrir(viva).apply { contestarAnticipo(NO_VINO, REFUND) }.dice("Marcada como «No se presentó». $SE_LOS_DESCONTARON")
+
+        // Desde la pregunta de la ficha no se canceló ni se marcó nada: sólo cómo quedó su dinero.
+        coEvery { api.noShow("r1", any(), any(), any()) } returns Result.success(retenido)
+        abrir(noVino).apply { decidirDeposito(REFUND) }.dice(SE_LOS_QUEDA)
+        coEvery { api.depositSettled("r1", any()) } returns Result.success(retenido.copy(status = ReservationStatus.CANCELLED))
+        abrir(cancelada).apply { decidirDeposito(SETTLED) }.dice(SE_LOS_QUEDA)
+    }
+
     // MARK: - «Sí vino» y luego «Todavía no le cobramos»
 
     @Test fun `P1 la llegada quedo sin cuenta - siguen las de la caja y ya no se ofrece devolverle`() {

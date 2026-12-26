@@ -67,12 +67,14 @@ class QuitarConDepositoTest {
     private val NO_PUDIMOS = "No pudimos revisar si pagó en línea."
     private val NO_SABEMOS = "Sin conexión: no sabemos si se guardó. Revisa la clase."
     private val INSCRITOS = "Se cancelarán las reservaciones de los asistentes inscritos."
+    private val SIN_INTERNET = "Sin conexión: para quitar a alguien de la clase necesitas internet. Inténtalo cuando regrese."
     private val SIN_PRESENTARSE = "Incluye a quien no se presentó, si su pago sigue sin decidir."
 
     private val api = mockk<ClassSessionApi>()
     private val reservas = mockk<ReservationApi>()
+    private val conectado = MutableStateFlow(true)
     private val red = mockk<ConnectivityMonitor>(relaxed = true) {
-        every { isConnected } returns MutableStateFlow(true)
+        every { isConnected } returns conectado
         every { isServerReachable } returns MutableStateFlow(true)
         every { isFullyConnected } returns true
         every { isOnline() } returns true
@@ -108,7 +110,7 @@ class QuitarConDepositoTest {
         coEvery { reservas.releer(quien) } returns Result.success(ficha(quien, decision))
     }
 
-    private fun abrir(clase: ClassSession, alQuitar: () -> Result<Unit> = { Result.success(Unit) }) {
+    private fun abrir(clase: ClassSession, alQuitar: suspend () -> Result<Unit> = { Result.success(Unit) }) {
         laClase = clase
         coEvery { api.get("s1", any()) } answers { lecturas++; Result.success(laClase) }
         coEvery { api.removeAttendee("s1", any(), any()) } coAnswers { quitadas += secondArg<String>() to thirdArg<String?>(); alQuitar() }
@@ -198,6 +200,7 @@ class QuitarConDepositoTest {
         rule.waitForIdle()
         noSale("Cargando…")
         sale(NO_PUDIMOS)
+        noSale(SIN_INTERNET)
         enVentana("Quitar").assertIsNotEnabled().performClick()
         assertTrue(quitadas.isEmpty())
 
@@ -206,6 +209,36 @@ class QuitarConDepositoTest {
         noSale(NO_PUDIMOS)
         tocar("Quitar")
         assertEquals(listOf("Ana López" to "REFUND"), quitadas)
+    }
+
+    @Test fun `sin internet la ventana dice por que no se puede revisar`() {
+        coEvery { reservas.releer("Ana López") } returns Result.failure(SocketTimeoutException("timeout"))
+        abrir(clase(devoluciones(1, "300")))
+        conectado.value = false
+        abrirQuitar()
+        sale(NO_PUDIMOS)
+        sale(SIN_INTERNET)
+        enVentana("Reintentar").assertIsEnabled()
+        conectado.value = true
+        rule.waitForIdle()
+        noSale(SIN_INTERNET)
+    }
+
+    @Test fun `quitar a dos seguidas - la segunda tambien dice que quedo`() {
+        var respuesta = CompletableDeferred<Unit>()
+        abrir(clase("")) { respuesta.await(); Result.success(Unit) }
+        listOf("Ana López", "Eva Ruiz").forEachIndexed { cual, quien ->
+            respuesta = CompletableDeferred()
+            abrirQuitar(cual)
+            tocar("Quitar")
+            noSale("¡Asistente eliminado!")
+            respuesta.complete(Unit)
+            rule.waitForIdle()
+            assertEquals(quien, quitadas.last().first)
+            rule.onNodeWithText("¡Asistente eliminado!").assertExists("quitar a $quien")
+            rule.mainClock.advanceTimeBy(3_000)
+            noSale("¡Asistente eliminado!")
+        }
     }
 
     @Test fun `en la clase hay dinero pero no es de esta persona - la ventana y el envio de siempre`() {
@@ -338,6 +371,35 @@ class QuitarConDepositoTest {
         rule.onNodeWithText("Se devuelve", substring = true).assertDoesNotExist()
         assertEquals(antes, lecturas)
     }
+
+    /** La ventana decía una de $300; pagaron dos más mientras estaba abierta. */
+    private fun cancelarYContesta(depositRefunds: String) {
+        abrir(clase(devoluciones(1, "300")))
+        coEvery { api.cancel("s1") } answers {
+            laClase = laClase.copy(status = ClassSessionStatus.CANCELLED)
+            Result.success(clase(""","status":"CANCELLED"$depositRefunds"""))
+        }
+        abrirCancelar()
+        tocar("Cancelar sesión")
+        sale("Sesión cancelada")
+    }
+
+    @Test fun `P1 la clase cancelada dice cuanto se devolvio de verdad, y se cierra despues de leerlo`() {
+        cancelarYContesta(""","depositRefunds":{"count":3,"total":"900"}""")
+        sale("Se devuelven \$900.00 en total de 3 reservas pagadas en línea.")
+        assertEquals("se cierra antes de leerlo", false, cerrada)
+        rule.mainClock.advanceTimeBy(5_000)
+        assertEquals(true, cerrada)
+        noSale("Sesión cancelada")
+    }
+
+    private fun comoSiempre(depositRefunds: String) {
+        cancelarYContesta(depositRefunds)
+        rule.onNodeWithText("Se devuelve", substring = true).assertDoesNotExist()
+        assertEquals(true, cerrada)
+    }
+    @Test fun `la clase cancelada sin nada que devolver dice lo de siempre`() = comoSiempre(""","depositRefunds":{"count":0,"total":"0"}""")
+    @Test fun `la clase cancelada en un SERVIDOR anterior dice lo de siempre`() = comoSiempre("")
 
     @Test fun `P1 cancelar la clase sin respuesta - no afirma nada, dura y ensena como quedo`() {
         abrir(clase(devoluciones(1, "300")))

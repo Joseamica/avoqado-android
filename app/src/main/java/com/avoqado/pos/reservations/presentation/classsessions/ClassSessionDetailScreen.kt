@@ -134,7 +134,8 @@ fun ClassSessionDetailScreen(
         message?.fold(
             onSuccess = {
                 success = it
-                if (it == "Sesión cancelada") onClose()
+                // Con dinero devuelto se cierra al irse el aviso: si no, nadie alcanza a leer cuánto (hz:0e9fdf20:D4).
+                if (it == CANCELADA && viewModel.devuelto == null) onClose()
             },
             onFailure = {
                 // «No sabemos si se guardó» dura más: si no estaba mirando, alcanza a leerlo (hz:0e9fdf20:D4).
@@ -271,6 +272,7 @@ fun ClassSessionDetailScreen(
         QuitarDeLaClase(
             attendee,
             hayDinero = (session?.cancelRefunds?.count ?: 0) > 0,
+            isOnline = isOnline,
             loQuePago = viewModel::loQuePago,
             onDismiss = { attendeeToRemove = null },
             onQuitar = { deposit ->
@@ -281,7 +283,16 @@ fun ClassSessionDetailScreen(
     }
 
     success?.let { label ->
-        AvoqadoSuccessToast(message = label, onDismiss = { success = null })
+        val devuelto = viewModel.devuelto?.takeIf { label == CANCELADA }
+        AvoqadoSuccessToast(
+            message = label,
+            subtitle = devuelto?.let(::cuantoSeDevuelve),
+            onDismiss = {
+                success = null
+                if (devuelto != null) onClose()
+            },
+            durationMs = if (devuelto == null) 1_600L else 3_500L,
+        )
     }
     alInscribir?.let { aviso ->
         LaunchedEffect(aviso) { showAdd = false }
@@ -304,6 +315,7 @@ fun ClassSessionDetailScreen(
 private fun QuitarDeLaClase(
     attendee: ClassSessionAttendee,
     hayDinero: Boolean,
+    isOnline: Boolean,
     loQuePago: suspend (String) -> Result<Reservation>,
     onDismiss: () -> Unit,
     onQuitar: (DestinoDelDeposito?) -> Unit,
@@ -334,24 +346,35 @@ private fun QuitarDeLaClase(
                 else -> {
                     Text("No pudimos revisar si pagó en línea.", style = MaterialTheme.typography.bodyMedium)
                     OutlinedButton(onClick = { intento++ }, shape = RoundedCornerShape(50)) { Text("Reintentar") }
+                    if (!isOnline) {
+                        Text(
+                            "Sin conexión: para quitar a alguien de la clase necesitas internet. Inténtalo cuando regrese.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
                 }
             }
         }
     }
 }
 
-/** hz:0e9fdf20:D4: no pregunta qué hacer con ese dinero: el que cancela es el negocio, y se devuelve. */
-@Composable
-private fun LoQueSeDevuelve(d: DevolucionesDeLaClase) {
+private const val CANCELADA = "Sesión cancelada"
+
+private fun cuantoSeDevuelve(d: DevolucionesDeLaClase): String {
     val monto = montoDelAnticipo(d.total)
     val cuales = if (d.count == 1) "una reserva pagada en línea." else "${d.count} reservas pagadas en línea."
-    val cuanto = when {
+    return when {
         monto == null -> "Se devuelve el dinero de $cuales"
         d.count == 1 -> "Se devuelven $monto de $cuales"
         else -> "Se devuelven $monto en total de $cuales"
     }
+}
+
+/** hz:0e9fdf20:D4: no pregunta qué hacer con ese dinero: el que cancela es el negocio, y se devuelve. */
+@Composable
+private fun LoQueSeDevuelve(d: DevolucionesDeLaClase) {
     Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.xs)) {
-        Text(cuanto, style = MaterialTheme.typography.bodyMedium)
+        Text(cuantoSeDevuelve(d), style = MaterialTheme.typography.bodyMedium)
         if (d.noShowCount > 0) Text("Incluye a quien no se presentó, si su pago sigue sin decidir.", style = MaterialTheme.typography.bodyMedium)
     }
 }

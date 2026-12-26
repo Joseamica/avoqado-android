@@ -48,6 +48,8 @@ data class ClassSession(
     val acceptsPackages: Boolean = false,
     /** hz:0e9fdf20:D4: lo que se devolvería al cancelarla. Sólo lo trae el detalle; un SERVIDOR anterior no lo manda. */
     val cancelRefunds: DevolucionesDeLaClase? = null,
+    /** hz:0e9fdf20:D4: lo que de verdad se devolvió. Sólo lo trae la respuesta de cancelarla; un SERVIDOR anterior no lo manda. */
+    val depositRefunds: DevolucionesDeLaClase? = null,
 ) {
     /** Las faltas que no vinieron en `noShows`: la lista dice «y N más». */
     val moreNoShows: Int get() = ((noShowsTotal ?: 0) - noShows.size).coerceAtLeast(0)
