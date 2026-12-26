@@ -1,6 +1,7 @@
 package com.avoqado.pos.pos.presentation.cart
 
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
@@ -45,5 +46,10 @@ class CobrarEnUnRenglonTest {
         }
         enUnRenglonCompleto("Cobrar ${venta.totalDisplay}")
         enUnRenglonCompleto("Guardar carrito")
+        // Los dos a la misma altura: uno tenía alto fijo y el otro alto mínimo, y quedaban 2 dp desfasados (visto en la N86).
+        val guardar = compose.onNodeWithText("Guardar carrito").getUnclippedBoundsInRoot()
+        val cobrar = compose.onNodeWithText("Cobrar ${venta.totalDisplay}").getUnclippedBoundsInRoot()
+        assertEquals("los dos botones empiezan a la misma altura", cobrar.top.value, guardar.top.value, 0.1f)
+        assertEquals("los dos botones acaban a la misma altura", cobrar.bottom.value, guardar.bottom.value, 0.1f)
     }
 }

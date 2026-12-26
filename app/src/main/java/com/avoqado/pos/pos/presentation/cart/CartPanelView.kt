@@ -504,7 +504,7 @@ fun CartPanelView(
                     OutlinedButton(
                         onClick = onSaveCart,
                         enabled = cartState.items.none { it.locked },
-                        modifier = (if (useDenseTabletLayout) Modifier.weight(1f) else Modifier).height(AvoqadoTheme.dimensions.buttonLarge),
+                        modifier = (if (useDenseTabletLayout) Modifier.weight(1f) else Modifier).heightIn(min = AvoqadoTheme.dimensions.buttonLarge),
                         shape = RoundedCornerShape(50),
                         contentPadding = if (useDenseTabletLayout) ButtonDefaults.ContentPadding else PaddingValues(horizontal = AvoqadoTheme.spacing.lg),
                     ) {
