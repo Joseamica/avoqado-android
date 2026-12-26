@@ -573,6 +573,16 @@ class CreateReservationViewModelTest {
     }
 
     @Test
+    fun `D6 - si otra tablet ya marcó la llegada, «Editar» lo dice al abrir y no al guardar`() = runTest(dispatcher) {
+        val repo = repoConMesas { Result.success(emptySet()) }
+        val yaLlego = com.avoqado.pos.reservations.data.model.ReservationStatus.CHECKED_IN
+        coEvery { repo.fetchOne("r1") } returns Result.success(reservaParaEditar.copy(status = yaLlego))
+        val vm = vmDelGiro("RESTAURANT", repo, estado = mapOf("editingId" to "r1"))
+        assertEquals(false, vm.editLoaded.value)
+        assertEquals("Esta reserva ya está como «Llegó» y no se puede editar.", vm.editLoadError.value)
+    }
+
+    @Test
     fun `D27 - si no se sabe si se guardó y la persona se arrepiente, lo de antes también viaja`() = runTest(dispatcher) {
         val repo = repoConMesas { Result.success(emptySet()) }
         val mandado = mutableListOf<com.avoqado.pos.reservations.data.model.UpdateReservationRequest>()

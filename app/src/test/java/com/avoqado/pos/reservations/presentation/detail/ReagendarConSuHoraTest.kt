@@ -116,7 +116,11 @@ class ReagendarConSuHoraTest {
 
         llega(sabado)
         assertDice(26, "20:00", "21:30")
+        rule.onNodeWithText("Continuar").assertIsNotEnabled() // sin moverla no hay nada que avisarle al cliente
+        eligeDia(19)
         rule.onNodeWithText("Continuar").assertIsEnabled()
+        eligeDia(26)
+        rule.onNodeWithText("Continuar").assertIsNotEnabled()
     }
 
     @Test

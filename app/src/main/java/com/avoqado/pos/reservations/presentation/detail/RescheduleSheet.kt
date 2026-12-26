@@ -63,6 +63,8 @@ fun RescheduleSheet(
     var elegido by remember { mutableStateOf<Horario?>(null) }
     val horario = elegido ?: reservation?.horario(venueTimezone)
     val isValid = horario != null && horario.minutos > 0
+    // Abre con el horario que ya tiene: sin moverlo no hay nada que avisarle al cliente.
+    val cambio = horario != reservation?.horario(venueTimezone)
 
     var showDatePicker by remember { mutableStateOf(false) }
     var pickingTime by remember { mutableStateOf<TimeSlot?>(null) }
@@ -230,7 +232,7 @@ fun RescheduleSheet(
                     val starts = horario?.let { VenueTimeZone.fromLocalDateTime(it.inicio, venueTimezone.id) } ?: return@Button
                     pendingConfirm = starts to starts.plusMinutes(horario.minutos)
                 },
-                enabled = isValid && state.pendingAction != ReservationAction.RESCHEDULE && reservation != null,
+                enabled = isValid && cambio && state.pendingAction != ReservationAction.RESCHEDULE && reservation != null,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(50),
             ) {

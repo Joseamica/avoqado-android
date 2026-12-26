@@ -20,10 +20,13 @@ import com.avoqado.pos.reservations.data.model.Reservation
 import com.avoqado.pos.reservations.data.model.ReservationChannel
 import com.avoqado.pos.reservations.domain.CreateReservationDraft
 import com.avoqado.pos.reservations.domain.MesasOcupadas
+import com.avoqado.pos.reservations.domain.ReservationAction
+import com.avoqado.pos.reservations.domain.ReservationStateMachine
 import com.avoqado.pos.reservations.domain.TIPOS_QUE_SE_RESERVAN
 import com.avoqado.pos.reservations.domain.cosaQueSeReserva
 import com.avoqado.pos.reservations.domain.seReserva
 import com.avoqado.pos.reservations.domain.servicioOpcional
+import com.avoqado.pos.reservations.presentation.components.displayLabel
 import com.avoqado.pos.tables.data.Table
 import com.avoqado.pos.tables.data.TablesRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -511,6 +514,11 @@ class CreateReservationViewModel @Inject constructor(
         viewModelScope.launch {
             repository.fetchOne(id)
                 .onSuccess { r ->
+                    // La ficha abierta en esta tablet puede ir atrás: otra ya marcó la llegada y «Guardar» sólo daría un rechazo.
+                    if (!ReservationStateMachine.canExecute(r.status, ReservationAction.UPDATE)) {
+                        _editLoadError.value = "Esta $cosa ya está como «${r.status.displayLabel}» y no se puede editar."
+                        return@onSuccess
+                    }
                     ponerLeida(r)
                     _editandoMesa.value = r.productId == null && r.noEsDeClase
                     _editLoaded.value = true
