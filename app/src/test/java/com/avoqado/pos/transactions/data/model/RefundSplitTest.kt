@@ -32,6 +32,12 @@ class RefundSplitTest {
         assertEquals("su servicio en % se pagó en otro", 2, RefundPreview(parts = listOf(efectivo, transferencia)).partesPorConfirmar("abierto", true)?.size)
     }
 
+    @Test fun `si todo salio de otros cobros se dice de cuales, y si salio tambien del abierto no`() {
+        assertEquals("Reembolso emitido. Salió de otro cobro de esta cuenta: Transferencia.", avisoSiSalioDeOtro(listOf(transferencia), "abierto"))
+        assertNull(avisoSiSalioDeOtro(listOf(efectivo, transferencia), "abierto"))
+        assertNull(avisoSiSalioDeOtro(null, "abierto"))
+    }
+
     @Test fun `sin la casilla la propina de cada parte viaja en cero`() {
         assertEquals(RefundPart("abierto", 30000, 1000), efectivo.paraEnvio(true))
         assertEquals(RefundPart("abierto", 30000, 0), efectivo.paraEnvio(false))

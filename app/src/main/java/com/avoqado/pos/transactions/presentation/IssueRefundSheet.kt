@@ -92,6 +92,7 @@ import com.avoqado.pos.transactions.data.model.refundChainRules
 import com.avoqado.pos.transactions.data.model.refundMethodForSubmit
 import com.avoqado.pos.transactions.data.model.RefundAmountCalculator
 import com.avoqado.pos.transactions.data.model.avisoDeProductosSobreElTope
+import com.avoqado.pos.transactions.data.model.avisoSiSalioDeOtro
 import com.avoqado.pos.transactions.data.model.avisoDeSoloRegistro
 import com.avoqado.pos.transactions.data.model.centavosDelImporte
 import com.avoqado.pos.transactions.data.model.importeEnCentavosExactos
@@ -178,7 +179,10 @@ fun IssueRefundSheet(
     /** Switch del local `managerPinOverrideEnabled`: decide si el aviso promete el código del encargado. */
     codigoDeEncargadoActivo: Boolean,
     onDismiss: () -> Unit,
-    onRefunded: () -> Unit,
+    /** El texto que el detalle debe enseñar, si lo hay ([avisoSiSalioDeOtro]). */
+    onRefunded: (aviso: String?) -> Unit,
+    /** El SERVIDOR dijo que no: otra caja pudo devolver este cobro y los números de la hoja ya no valen. */
+    alRechazar: () -> Unit = {},
     soloCompleto: Boolean = false,
     /**
      * El envío a saldo a favor lo lleva quien abre la hoja (el detalle, `TransactionsViewModel.enviarReembolsoASaldo`) en un ámbito que
@@ -1173,12 +1177,12 @@ fun IssueRefundSheet(
                                         // Vigilado por `RefundCashDrawerOwnershipTest`.
                                         AperturasEnTerminal.olvidar(transaction.id)   // Codex r3: también al salir por éxito
                                         BorradorDelReembolso.olvidar(borrador)
-                                        onRefunded()
+                                        onRefunded(avisoSiSalioDeOtro(partes, transaction.id))
                                     },
                                     onFailure = { throwable ->
                                         errorMsg = formatRefundError(throwable, devolverCon.takeIf { opcionesDeDevolucion.isNotEmpty() })
                                         // Sin respuesta no se recalcula: pudo quedar hecho, y el siguiente toque lleva las mismas partes y su llave.
-                                        if (throwable is RefundApiException && throwable.statusCode in 400..499) recalcularReparto()
+                                        if (throwable is RefundApiException && throwable.statusCode in 400..499) { recalcularReparto(); alRechazar() }
                                     },
                                 )
                             }

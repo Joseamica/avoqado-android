@@ -681,6 +681,34 @@ class ReembolsoASaldoTest {
         assertNull(store.pendiente("venue", "payment"))
     }
 
+    @Test fun `hz 801a9cf9 D2 - si salió de otro cobro, el aviso sigue a la vista con la venta ya releída`() = runBlocking {
+        val online = mockk<ConnectivityMonitor>(relaxed = true) { every { isOnline() } returns true }
+        val vm = vm(online, Transaction("payment", amount = 300.0, remainingRefundable = 300.0))
+        vm.selectTransaction("payment")
+        withTimeout(5_000) { vm.selectedTransaction.first { it != null } }
+        vm.tocarYEsperar { alReembolsar("payment", "Reembolso emitido. Salió de otro cobro de esta cuenta: Efectivo.") }
+        assertEquals("Reembolso emitido. Salió de otro cobro de esta cuenta: Efectivo.", vm.avisoDeReembolso.value)
+        assertEquals("payment", vm.selectedTransaction.value?.id)
+        assertFalse(vm.issueRefundSheetVisible.value)
+        vm.tocarYEsperar { alReembolsar("payment", null) }
+        assertNull(vm.avisoDeReembolso.value)
+    }
+
+    @Test fun `hz 801a9cf9 D2 - releer con la hoja abierta cambia los números y no cierra nada`() = runBlocking {
+        val online = mockk<ConnectivityMonitor>(relaxed = true) { every { isOnline() } returns true }
+        val vm = vm(online, Transaction("payment", amount = 300.0, remainingRefundable = 300.0))
+        vm.selectTransaction("payment")
+        withTimeout(5_000) { vm.selectedTransaction.first { it != null } }
+        // Otra caja lo devolvió completo.
+        coEvery { transaccionesDePrueba.fetchTransactionDetail("payment", "actor", "venue") } returns Transaction("payment", amount = 300.0, remainingRefundable = 0.0)
+        vm.tocarYEsperar { releerVenta() }
+        assertEquals(0.0, vm.selectedTransaction.value!!.remainingRefundable, 0.0)
+        // Sin respuesta se queda como estaba.
+        coEvery { transaccionesDePrueba.fetchTransactionDetail("payment", "actor", "venue") } returns null
+        vm.tocarYEsperar { releerVenta() }
+        assertEquals("payment", vm.selectedTransaction.value?.id)
+    }
+
     @Test fun `cerrar la hoja con el envío en vuelo - el detalle muestra lo pendiente y el envío sigue hasta el final`() = runBlocking {
         val llego = java.util.concurrent.CountDownLatch(1)
         val liberar = java.util.concurrent.CountDownLatch(1)

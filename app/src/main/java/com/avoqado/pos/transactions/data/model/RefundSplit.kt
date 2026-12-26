@@ -75,6 +75,11 @@ fun faltaPorElReparto(reparto: Reparto?, cabeEnEsteCobro: Boolean, aviso: () -> 
     else -> aviso()
 }
 
+/** Si todo salió de OTROS cobros, en la venta abierta no queda rastro del reembolso: el detalle lo dice. `null` = salió también de ella. */
+fun avisoSiSalioDeOtro(partes: List<RefundPreviewPart>?, cobroAbierto: String): String? =
+    partes?.takeIf { lista -> lista.isNotEmpty() && lista.none { it.paymentId == cobroAbierto } }
+        ?.let { lista -> "Reembolso emitido. Salió de otro cobro de esta cuenta: ${lista.joinToString { it.nombre }}." }
+
 /** Qué pasa con el dinero de esa parte: cada cobro regresa por su medio y la cajera tiene que saber cuál entrega ella. */
 fun leyendaDeLaParte(parte: RefundPreviewPart, aSaldo: Boolean): String = when {
     parte.refundToGiftCardBalance -> "Regresa a su tarjeta de regalo."

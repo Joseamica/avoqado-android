@@ -625,6 +625,23 @@ class TransactionsViewModel @Inject constructor(
         viewModelScope.launch { recuperarReembolsoPendiente(scope, reenviar = false) }
     }
 
+    /** El reembolso ya se emitió: se cierra la hoja y la venta se vuelve a leer, con el [aviso] que haya que dejar a la vista. */
+    fun alReembolsar(transactionId: String, aviso: String?) {
+        dismissIssueRefundSheet()
+        invalidateAndRefresh()
+        selectTransaction(transactionId)
+        _avisoDeReembolso.value = aviso
+    }
+
+    /** Relee la venta con la hoja abierta: cambian los números, no lo que la cajera ya marcó. Sin respuesta se queda como estaba. */
+    fun releerVenta() {
+        val scope = detailScope ?: return
+        viewModelScope.launch {
+            repository.fetchTransactionDetail(scope.paymentId, scope.actorId, scope.venueId)
+                ?.takeIf { current(scope) && it.id == scope.paymentId }?.let { _selectedTransaction.value = it }
+        }
+    }
+
     /** Guard §4.5 — dinero: con la devolución abierta (lista o detalle) o corriendo, ni el gesto refresca. */
     private fun workInProgress(): Boolean =
         _showRefundSheet.value || _refundState.value is RefundUiState.Loading || _detailRefundActive.value ||

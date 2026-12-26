@@ -102,6 +102,8 @@ class ReembolsoRepartidoEnLaEscenaTest {
 
     private val montaje = mutableIntStateOf(0)
     private var terminado = 0
+    private var aviso: String? = null
+    private var rechazos = 0
 
     private fun pantalla(ancho: Int = 1007, alto: Int = 601, operacion: Transaction = venta, prueba: ComposeUiTest.() -> Unit) =
         runDesktopComposeUiTest(ancho, alto) {
@@ -125,7 +127,7 @@ class ReembolsoRepartidoEnLaEscenaTest {
                         IssueRefundSheet(
                             transaction = operacion, maxRefundable = operacion.remainingRefundable, refundRepository = repositorio,
                             terminalPaymentService = inyector.getInstance(TerminalPaymentService::class.java),
-                            puedeDevolverEnEfectivo = true, codigoDeEncargadoActivo = false, onDismiss = {}, onRefunded = { terminado++ },
+                            puedeDevolverEnEfectivo = true, codigoDeEncargadoActivo = false, onDismiss = {}, onRefunded = { terminado++; aviso = it }, alRechazar = { rechazos++ },
                             conexion = conexion, saldo = saldo,
                         )
                     } }
@@ -160,6 +162,7 @@ class ReembolsoRepartidoEnLaEscenaTest {
         assertEquals("""[{"paymentId":"venta","saleCents":30000,"tipCents":0},{"paymentId":"otro","saleCents":50000,"tipCents":0}]""", campo(enviados.single(), "parts"))
         assertEquals("""[{"orderItemId":"a1","quantity":1}]""", campo(enviados.single(), "items"))
         assertEquals(null, campo(enviados.single(), "tipRefundCents"))
+        assertEquals(null, aviso)
     }
 
     @Test fun `P1 si la respuesta se pierde, el segundo toque lleva la misma llave y las mismas partes, aun tras girar`() {
@@ -191,8 +194,21 @@ class ReembolsoRepartidoEnLaEscenaTest {
             esperar("$700.00")
             onNodeWithText("Reembolsar $800.00").assertIsEnabled().performClick()
             waitUntil("termina", 20_000) { terminado == 1 }
+            assertEquals(1, rechazos, "la venta se relee: otra caja pudo devolver este cobro")
             assertTrue(campo(enviados[0], "idempotencyKey") != campo(enviados[1], "idempotencyKey"))
             assertTrue(campo(enviados[1], "parts")!!.contains("70000"))
+        }
+    }
+
+    @Test fun `si todo sale de otro cobro lo ensena antes y el detalle se entera despues`() {
+        vistaPrevia = 200 to """{"success":true,"data":{"totalCents":80000,"tipAvailableCents":0,"tipDefault":false,"parts":[
+            {"paymentId":"otro","saleCents":80000,"tipCents":0,"method":"BANK_TRANSFER","label":null,"refundToGiftCardBalance":false}]}}"""
+        pantalla {
+            escoger()
+            esperar("Sale de otro cobro de esta cuenta")
+            onNodeWithText("Reembolsar $800.00").performClick()
+            waitUntil("termina", 20_000) { terminado == 1 }
+            assertEquals("Reembolso emitido. Salió de otro cobro de esta cuenta: Transferencia.", aviso)
         }
     }
 
