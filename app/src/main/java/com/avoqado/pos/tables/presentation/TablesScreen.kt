@@ -440,12 +440,15 @@ fun TablesScreen(
         // no hay garantía de en cuál de las dos aparece.
         actionMessage?.let { mensaje ->
             if (actionIsError) {
-                AvoqadoErrorToast(
-                    message = mensaje,
-                    subtitle = actionHint,
-                    onDismiss = { viewModel.consumeActionMessage() },
-                    durationMs = duracionDelRojoEnElPlano(actionHint, mensaje),
-                )
+                // Como en la mesa: un rojo que llega encima de otro empieza su propio tiempo.
+                androidx.compose.runtime.key(mensaje) {
+                    AvoqadoErrorToast(
+                        message = mensaje,
+                        subtitle = actionHint,
+                        onDismiss = { viewModel.consumeActionMessage() },
+                        durationMs = duracionDelRojoEnElPlano(actionHint, mensaje),
+                    )
+                }
             } else if (actionEsAviso) {
                 // Ola 8: «Se aplicará al sincronizar» es un estado normal de la cola: gris, ni éxito ni error.
                 com.avoqado.pos.designsystem.components.AvoqadoWarningToast(

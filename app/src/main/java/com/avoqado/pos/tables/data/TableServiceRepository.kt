@@ -1482,8 +1482,10 @@ class TableServiceRepository @Inject constructor(
         val resultado = try {
             withContext(kotlinx.coroutines.NonCancellable) { envio(quien, eraLocal) }
         } finally { enElAire.remove(gesto) }
-        // En otra sucursal no se avisa: la mesa no es de ahí.
-        if (!currentCoroutineContext().isActive && tableSession.sigueEn(venueId, quien)) {
+        // Si entró otra persona sin pasar por «Mesas», la navegación se rehizo y la mesa vieja sigue viva sin que nadie la vea: también lo dice el
+        // plano. En otra sucursal no se avisa: la mesa no es de ahí.
+        val nadieLaVe = !currentCoroutineContext().isActive || tableSession.contextoActual() != quien
+        if (nadieLaVe && tableSession.sigueEn(venueId, quien)) {
             val e = resultado.exceptionOrNull()
             // Sin respuesta y sin guardarse en la cola (entró otra persona, o pedía el PIN): no se sabe si el SERVIDOR lo hizo.
             if (e != null && (isNetworkError(e) || e.sinConfirmarTrasAutorizar())) avisarAlPlano(mesa + com.avoqado.pos.tables.domain.NO_SE_PUDO_CONFIRMAR)

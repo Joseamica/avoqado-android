@@ -101,7 +101,7 @@ class SalirDeLaMesaTest {
      * Juntar y cancelar leen antes el disco en otro hilo: se espera de verdad. Y el SERVIDOR se suelta pase lo que pase: el envío ya no se
      * deja cancelar, y una prueba que falla a la mitad se quedaría esperándolo.
      */
-    private fun TestScope.tocaYSale(m: Mundo, accion: Accion, enElAire: suspend () -> Unit = {}, despues: () -> Unit): Boolean {
+    private fun TestScope.tocaYSale(m: Mundo, accion: Accion, enElAire: suspend () -> Unit = {}, porMesas: Boolean = true, despues: () -> Unit): Boolean {
         val colgado = CompletableDeferred<Unit>()
         var siguio = false
         val antes = m.peticiones
@@ -109,7 +109,7 @@ class SalirDeLaMesaTest {
         try {
             val pantalla = launch { accion.toca(m.repo, venue, "orden-1"); siguio = true }
             esperarHasta("${accion.intent}: salir") { m.peticiones == antes + 1 }
-            pantalla.cancel() // «Mesas», en la barra de abajo
+            if (porMesas) pantalla.cancel() // «Mesas», en la barra de abajo
             val mientras = launch { enElAire() }
             esperarHasta("${accion.intent}: lo de mientras") { mientras.isCompleted }
             assertFalse("${accion.intent}: el envío sigue", pantalla.isCompleted)
@@ -168,6 +168,31 @@ class SalirDeLaMesaTest {
             tocaYSale(m, a, enElAire = { m.sesion.sincronizarContexto("beto", venue) }) { throw sinRespuesta }
             assertTrue(a.intent, m.encolados.isEmpty())
             assertEquals(a.intent, NO_SE_PUDO_CONFIRMAR, m.repo.tomarAvisoDelPlano()) // sin respuesta: quizá sí lo hizo
+        }
+    }
+
+    /** Auditoría r2 #1: al entrar otra persona se rehace la navegación, pero la mesa vieja sigue viva sin que nadie la vea: su aviso se perdía. */
+    @Test fun `entra otra persona sin pasar por Mesas - el plano dice lo que paso`() = runTest {
+        for (a in todas) {
+            val m = Mundo()
+            m.sesion.sincronizarContexto("ana", venue)
+            assertTrue(a.intent, tocaYSale(m, a, enElAire = { m.sesion.sincronizarContexto("beto", venue) }, porMesas = false) { throw sinRespuesta })
+            assertTrue(a.intent, m.encolados.isEmpty())
+            assertEquals(a.intent, NO_SE_PUDO_CONFIRMAR, m.repo.tomarAvisoDelPlano())
+
+            m.sesion.sincronizarContexto("ana", venue)
+            tocaYSale(m, a, enElAire = { m.sesion.sincronizarContexto("beto", venue) }, porMesas = false) { throw http(400, "La cuenta ya está pagada") }
+            assertEquals("${a.siNo}: La cuenta ya está pagada", m.repo.tomarRechazoDelPlano())
+        }
+    }
+
+    @Test fun `con la mesa abierta y la misma persona lo dice la mesa, no el plano`() = runTest {
+        for (a in todas) {
+            val m = Mundo()
+            m.sesion.sincronizarContexto("ana", venue)
+            assertTrue(a.intent, tocaYSale(m, a, porMesas = false) { throw sinRespuesta })
+            assertNull(a.intent, m.repo.tomarAvisoDelPlano())
+            assertNull(a.intent, m.repo.tomarRechazoDelPlano())
         }
     }
 
