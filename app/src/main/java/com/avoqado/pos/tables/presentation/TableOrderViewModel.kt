@@ -2663,7 +2663,9 @@ class TableOrderViewModel @Inject constructor(
         viewModelScope.launch {
             mutarCuenta(vId, session, revisarSaldo = false) { mutar { repository.moveOrder(vId, session.orderId, targetTableId)  }}.fold(
                 onSuccess = { aplicado ->
-                    repository.refresh(vId)
+                    // hz:dcc82294:D6: lo que quedó en la cola se dice sin releer el plano, que con el SERVIDOR mudo tarda hasta 30 s más: quien
+                    // salía en ese rato no se enteraba. El plano se relee solo al entrar. Igual al dividir por puesto y al cancelar.
+                    if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) repository.refresh(vId)
                     tableSession.finalizar(vId, session.idsDeLaOrden, contextoDeSesion)
                     // D19: sólo un 2xx es «movida»; sin red quedó en la cola. Esta pantalla se cierra: el aviso también va al plano.
                     if (aplicado != com.avoqado.pos.tables.data.Aplicado.AHORA) {
@@ -2689,10 +2691,9 @@ class TableOrderViewModel @Inject constructor(
         viewModelScope.launch {
             mutarCuenta(vId, session, revisarSaldo = false) { mutar { repository.assignOrder(vId, session.orderId, staffId)  }}.fold(
                 onSuccess = { aplicado ->
-                    repository.refresh(vId)
                     // D24: sólo un 2xx es «asignada»; sin red quedó en la cola (aviso gris). La pantalla no se cierra.
-                    if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) showMessage("Cuenta asignada a $staffName")
-                    else mostrarResultado(true, com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
+                    avisarAplicado(aplicado, "Cuenta asignada a $staffName")
+                    repository.refresh(vId) // después de decirlo (hz:dcc82294:D6)
                 },
                 onFailure = { e -> showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo asignar la cuenta"), causa = e) },
             )
@@ -3555,21 +3556,21 @@ class TableOrderViewModel @Inject constructor(
                 onSuccess = { aplicado ->
                     tableSession.finalizar(vId, setOf(sourceOrderId), contextoDeSesion)
                     if (!deshacer) tableSession.marcarSaldoDesconocido(vId, session.idsDeLaOrden, contextoDeSesion) // deshecha, lo dice el disco
-                    repository.refresh(vId)
                     // Ola 8 (r12 #3): sólo un 2xx es «fusionadas»; lo encolado (con o sin red) se aplicará al sincronizar.
                     onDone(true, if (aplicado != com.avoqado.pos.tables.data.Aplicado.AHORA) com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR
                         else if (deshacer) "Separación deshecha" else "Cuentas fusionadas")
+                    repository.refresh(vId) // después de decirlo (hz:dcc82294:D6) y en este mismo trabajo: [juntarConLaOriginal] lee el plano ya releído
                 },
                 // El MOTIVO lo pone el server ("La cuenta origen ya tiene pagos;
                 // no se puede fusionar"): sin humanize, Retrofit entregaba
                 // "HTTP 400" y el mesero se quedaba sin saber qué hacer.
                 onFailure = { e ->
-                    // Ola 5 (r9 #2): el plano también se refresca en el fallo (con 409 `ORDER_MOVED` la cuenta ya está en otro lado).
-                    repository.refresh(vId)
                     val texto = com.avoqado.pos.core.data.network.ServerErrorText.humanizeCancelacionDeCuenta(e,
                         if (deshacer) "No se pudo deshacer la separación" else "No se pudo fusionar")
                     // D28: lo que se mandó con el PIN y perdió la respuesta lo dice la hoja en gris (no «no se pudo»).
                     if (e.sinConfirmarTrasAutorizar()) showError(texto, causa = e) else onDone(false, texto)
+                    // Ola 5 (r9 #2): el plano también se refresca en el fallo (con 409 `ORDER_MOVED` la cuenta ya está en otro lado).
+                    repository.refresh(vId)
                 },
             )
         }
@@ -3612,9 +3613,14 @@ class TableOrderViewModel @Inject constructor(
     private suspend fun juntarConLaOriginal(vId: String, s: TableSession.Active, original: com.avoqado.pos.tables.data.OpenCheckSummary, deshacer: Boolean) {
         cambioDeCuenta.value = CambioDeCuenta(switchToCheck(original) ?: return, cobrar = false)
         var fallo: String? = null
-        mergeFrom(s.orderId, s.tableId, deshacer) { ok, msg ->
+        val juntar = mergeFrom(s.orderId, s.tableId, deshacer) { ok, msg ->
             if (ok) mostrarResultado(true, msg) else fallo = msg
-        }?.join()
+        }
+        try { juntar?.join() } catch (e: kotlinx.coroutines.CancellationException) {
+            // hz:dcc82294:D6: el MESERO salió de la mesa mientras se releía el plano: el motivo se lo dice el plano.
+            fallo?.let { repository.avisarAlPlano("${s.etiqueta}: $it", rechazo = true) }
+            throw e
+        }
         val motivo = fallo ?: return
         val regreso = tarjetaEnElPlano(vId, s, s.orderId)
             ?.takeIf { !algoEmpezado && original.id in tableSession.current()?.idsDeLaOrden.orEmpty() }?.let(::switchToCheck)
@@ -3659,9 +3665,11 @@ class TableOrderViewModel @Inject constructor(
             frenoParaSeparar(enLasColas(vId, session))?.let { onDone(false, it); return@launch }
             mutarCuenta(vId, session, pasaConDinero = true) { mutar { repository.splitOrderBySeat(vId, session.orderId, seats)  }}.fold(
                 onSuccess = { aplicado ->
-                    repository.refresh(vId)
+                    val ahora = aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA
+                    if (ahora) repository.refresh(vId) // hz:dcc82294:D6: como en [moveTable]
                     tableSession.finalizar(vId, session.idsDeLaOrden, contextoDeSesion)
-                    onDone(true, if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) "Cuenta dividida por puesto"
+                    if (!ahora) repository.avisarAlPlano(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR) // esta pantalla se cierra
+                    onDone(true, if (ahora) "Cuenta dividida por puesto"
                         else com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
                 },
                 onFailure = { e ->
@@ -3905,7 +3913,7 @@ class TableOrderViewModel @Inject constructor(
             mutarCuenta(vId, session, pasaConDinero = true) { mutar { repository.cancelOrder(vId, session.orderId, reason,
                 com.avoqado.pos.tables.data.EsperadoDeAnular(session.tableId))  }}.fold(
                 onSuccess = { aplicado ->
-                    repository.refresh(vId)
+                    if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) repository.refresh(vId) // hz:dcc82294:D6: como en [moveTable]
                     tableSession.finalizar(vId, session.idsDeLaOrden, contextoDeSesion)
                     // Ola 8 (r12 #3): sólo un 2xx es «anulada»; lo encolado se aplicará al sincronizar. Ola 9 (r13 #3): esta pantalla se
                     // cierra, así que el aviso neutral también se le deja al plano al que regresa.
@@ -3917,10 +3925,10 @@ class TableOrderViewModel @Inject constructor(
                         else com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
                 },
                 onFailure = { e ->
-                    repository.refresh(vId)
                     val texto = com.avoqado.pos.core.data.network.ServerErrorText.humanizeCancelacionDeCuenta(e, "No se pudo cancelar la cuenta")
                     // D28: lo que se mandó con el PIN y perdió la respuesta lo dice la hoja en gris (no «no se pudo»).
                     if (e.sinConfirmarTrasAutorizar()) showError(texto, causa = e) else onDone(false, texto)
+                    repository.refresh(vId) // después de decirlo (hz:dcc82294:D6)
                 },
             )
         }

@@ -1,5 +1,6 @@
 package com.avoqado.pos.tables.presentation
 
+import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.core.data.local.database.SyncIntentEntity.Companion.STATUS_REJECTED
 import com.avoqado.pos.core.data.sync.SyncAck
 import com.avoqado.pos.payment.data.CashPaymentRepository
@@ -19,6 +20,7 @@ import java.io.File
 import java.net.SocketTimeoutException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -153,6 +155,21 @@ class DeshacerSeparacionTest : ConTabletaDePrueba() {
             assertTrue(pantalla.actionIsError.value)
             siguesEnLaSeparada(pantalla)
         }
+    }
+
+    /** hz:dcc82294:D6 (auditoría r1 #1): releer el plano puede tardar 30 s; el motivo no se pierde con la pantalla. */
+    @Test fun `si sale de la mesa mientras se relee el plano, el motivo lo dice el plano`() = runTest {
+        val pantalla = leidaDelServidor()
+        elServidorContesta { throw rechazo("SEPARACION_COBRADA", yaSeCobroLaOtra) }
+        val releyendo = CompletableDeferred<Unit>()
+        coEvery { tablet.api.getTables(SUCURSAL) } coAnswers { releyendo.complete(Unit); kotlinx.coroutines.awaitCancellation() }
+        pantalla.deshacerSeparacion()
+        esperarHasta("releer el plano") { releyendo.isCompleted }
+        pantalla.viewModelScope.cancel()
+        var dicho: String? = null
+        esperarHasta("avisar") { dicho = dicho ?: tablet.repo.tomarRechazoDelPlano(); dicho != null }
+        assertEquals("Mesa 4: $yaSeCobroLaOtra", dicho)
+        assertNull(tablet.repo.tomarAvisoDelPlano())
     }
 
     @Test fun `si «Fusionar cuentas» falla, también regresa a la separada`() = runTest {

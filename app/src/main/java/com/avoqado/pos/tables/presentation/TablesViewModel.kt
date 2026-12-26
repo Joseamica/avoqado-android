@@ -397,9 +397,11 @@ class TablesViewModel @Inject constructor(
         val aviso = repository.tomarAvisoDelPlano()?.takeIf { it.isNotBlank() }
         // hz:dcc82294:D6: lo que el SERVIDOR no aceptó con la mesa ya cerrada, en rojo (gris parecería falta de internet).
         val rechazo = repository.tomarRechazoDelPlano()?.takeIf { it.isNotBlank() }
-        if (rechazo != null) showError(listOfNotNull(rechazo, aviso).joinToString("\n")) else aviso?.let(::showAviso)
         // D20 (hz:0c7658c1:D20): en rojo, las mesas que salieron del plano porque el SERVIDOR rechazó su apertura sin red.
-        repository.tomarAvisoDeAperturasRechazadas(venueId)?.let { (texto, queHacer) -> showError(texto, queHacer) }
+        val apertura = repository.tomarAvisoDeAperturasRechazadas(venueId)
+        // Se toman una vez: los que llegan juntos se leen juntos, ninguno tapa a otro.
+        if (apertura != null || rechazo != null) showError(listOfNotNull(apertura?.first, rechazo, aviso).joinToString("\n"), apertura?.second)
+        else aviso?.let(::showAviso)
     }
 
     fun stopPolling() {

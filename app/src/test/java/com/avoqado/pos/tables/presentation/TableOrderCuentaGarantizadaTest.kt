@@ -1220,6 +1220,41 @@ class TableOrderCuentaGarantizadaTest {
         } finally { enLinea.viewModelScope.cancel() }
     }
 
+    /**
+     * hz:dcc82294:D6 (auditoría r1 #1): con el SERVIDOR mudo, releer el plano tarda hasta 30 s más, y quien salía de la mesa en ese rato no se
+     * enteraba de nada.
+     */
+    @Test fun `D6 lo que paso se dice antes de releer el plano`() = runTest {
+        fun dice(toca: TableOrderViewModel.((Boolean, String) -> Unit) -> Unit): Pair<String?, Boolean> {
+            val s = vm(provisional = true)
+            s.discoParaFusionar = kotlin.coroutines.EmptyCoroutineContext
+            coEvery { repository.refresh(any()) } coAnswers { kotlinx.coroutines.awaitCancellation() }
+            try { s.toca(s::mostrarResultado); advanceUntilIdle(); return s.actionMessage.value to s.actionIsError.value } finally { s.viewModelScope.cancel() }
+        }
+        val enCola = Result.success(com.avoqado.pos.tables.data.Aplicado.AL_SINCRONIZAR)
+        val aviso = com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR
+        coEvery { repository.moveOrder(any(), any(), any()) } returns enCola
+        coEvery { repository.assignOrder(any(), any(), any()) } returns enCola
+        coEvery { repository.mergeOrders(any(), any(), any(), any(), any()) } returns enCola
+        coEvery { repository.splitOrderBySeat(any(), any(), any()) } returns enCola
+        coEvery { repository.cancelOrder(any(), any(), any(), any()) } returns enCola
+        assertEquals("asignar", aviso to false, dice { assignWaiter("staff-2", "Ana") })
+        assertEquals("juntar", aviso to false, dice { mergeFrom("o2", onDone = it) })
+        io.mockk.verify(exactly = 0) { repository.avisarAlPlano(any(), any()) }
+        // Éstas cierran la mesa: el aviso también le toca al plano.
+        assertEquals("mover", aviso to false, dice { moveTable("t2", it) })
+        assertEquals("dividir por puesto", aviso to false, dice { splitBySeat(it) })
+        assertEquals("cancelar", aviso to false, dice { anularCuenta("Error", it) })
+        io.mockk.verify(exactly = 3) { repository.avisarAlPlano(aviso) }
+
+        val no = Result.failure<com.avoqado.pos.tables.data.Aplicado>(retrofit2.HttpException(retrofit2.Response.error<Any>(400,
+            """{"message":"La cuenta ya está pagada"}""".toResponseBody(null))))
+        coEvery { repository.mergeOrders(any(), any(), any(), any(), any()) } returns no
+        coEvery { repository.cancelOrder(any(), any(), any(), any()) } returns no
+        assertEquals("juntar, no", "La cuenta ya está pagada" to true, dice { mergeFrom("o2", onDone = it) })
+        assertEquals("cancelar, no", "La cuenta ya está pagada" to true, dice { anularCuenta("Error", it) })
+    }
+
     /** D19 (hz:0c7658c1:D19): «Mover» encolado sin red no dice «Cuenta movida»: dice el aviso neutral, aquí y en el plano. Con red, igual que antes. */
     @Test fun `D19 mover encolado sin red no se anuncia como movida`() = runTest {
         val sinRed = vm(provisional = true)

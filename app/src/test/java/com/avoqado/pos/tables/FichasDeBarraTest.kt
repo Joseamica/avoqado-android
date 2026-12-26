@@ -1113,6 +1113,21 @@ class FichasDeBarraTest {
         } finally { subject.viewModelScope.cancel() }
     }
 
+    /** hz:dcc82294:D6 (auditoría r1 #6): se toman una vez; el de la apertura rechazada pisaba a los otros dos. */
+    @Test fun `los avisos que llegan juntos al plano se leen juntos`() = runTest {
+        val apertura = com.avoqado.pos.tables.domain.avisoDeAperturasRechazadas(listOf("«Mesa 5»"))!!
+        every { repo.tomarAvisoDeAperturasRechazadas(any()) } returnsMany listOf(apertura, null)
+        every { repo.tomarRechazoDelPlano() } returnsMany listOf("Mesa 7: No se pudo mover la cuenta", null)
+        every { repo.tomarAvisoDelPlano() } returnsMany listOf("Mesa 9: Se aplicará al sincronizar", null)
+        val subject = vm()
+        try {
+            subject.startPolling()
+            assertEquals("No se pudo abrir «Mesa 5»\nMesa 7: No se pudo mover la cuenta\nMesa 9: Se aplicará al sincronizar", subject.actionMessage.value)
+            assertTrue(subject.actionIsError.value)
+            assertEquals(apertura.second, subject.actionHint.value)
+        } finally { subject.viewModelScope.cancel() }
+    }
+
     @Test fun `r13-3 el aviso de una anulacion encolada desde la cuenta se ve en el plano al regresar`() = runTest {
         every { repo.tomarAvisoDelPlano() } returnsMany listOf(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR, null)
         val subject = vm()

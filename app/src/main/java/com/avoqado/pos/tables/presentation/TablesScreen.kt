@@ -163,6 +163,12 @@ internal fun rememberFloorClock(ajuste: TableTimeColors? = null): Long {
 }
 
 /**
+ * D20: el aviso con qué hacer sale una sola vez y es largo: 2.2 s no alcanzan para leerlo (visto en la D3). hz:dcc82294:D6: tampoco lo que
+ * el SERVIDOR no aceptó con la mesa ya cerrada, que llega solo y dice de qué mesa es y por qué.
+ */
+internal fun duracionDelRojoEnElPlano(pista: String?, mensaje: String): Long = if (pista != null || mensaje.length > 30) 6_000L else 2_200L
+
+/**
  * TABLE_SERVICE (PRO) — Square-style floor plan. Tapping a table opens the
  * DEDICATED table screen ([onOpenTableOrder] → TableOrderScreen: grid + the
  * two-card check panel). Paying still rides the register's proven PAYING seam
@@ -438,8 +444,7 @@ fun TablesScreen(
                     message = mensaje,
                     subtitle = actionHint,
                     onDismiss = { viewModel.consumeActionMessage() },
-                    // D20: el aviso con qué hacer sale una sola vez y es largo: 2.2 s no alcanzan para leerlo (visto en la D3).
-                    durationMs = if (actionHint != null) 6000L else 2200L,
+                    durationMs = duracionDelRojoEnElPlano(actionHint, mensaje),
                 )
             } else if (actionEsAviso) {
                 // Ola 8: «Se aplicará al sincronizar» es un estado normal de la cola: gris, ni éxito ni error.
