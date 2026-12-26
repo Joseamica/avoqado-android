@@ -135,7 +135,9 @@ import com.avoqado.pos.transactions.presentation.exchange.ExchangeSettlement
 import com.avoqado.pos.transactions.presentation.exchange.ExchangeStoreCreditCustomer
 import com.avoqado.pos.transactions.presentation.exchange.TextosCambio
 import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 
@@ -201,7 +203,7 @@ fun IssueRefundSheet(
     antesDeReembolsar: suspend () -> String? = { null },
     conexion: ConexionDeDevolucionViewModel = androidx.hilt.navigation.compose.hiltViewModel(),
     saldo: SaldoAFavorDelReembolsoViewModel = androidx.hilt.navigation.compose.hiltViewModel(),
-    /** Cada cuánto vuelve a preguntar sola de qué cobros sale. Las pruebas de escena lo acortan: recorren la espera cuadro por cuadro. */
+    /** Cada cuánto vuelve a preguntar sola de qué cobros sale. */
     esperaDelRepartoMs: Long = 5_000,
 ) {
     val spacing = AvoqadoTheme.spacing
@@ -329,7 +331,9 @@ fun IssueRefundSheet(
             val vista = (respuesta as? Reparto.Listo)?.vista
             val nadaPorVenir = vista == null || vista.reason == "ALL_RETURNED" || !vista.esperaALaTerminal && sinVolver(vista.terminalCards).isEmpty()
             if (!sinRespuesta && nadaPorVenir) break
-            delay(esperaDelRepartoMs) // sin red, sin SERVIDOR o esperando a la terminal: vuelve a preguntar solo
+            // Sin red, sin SERVIDOR o esperando a la terminal: vuelve a preguntar solo. Fuera del reloj de la pantalla: con una espera
+            // siempre pendiente ahí, las pruebas de escena nunca la ven quieta y no terminan.
+            withContext(Dispatchers.Default) { delay(esperaDelRepartoMs) }
         }
     }
     /** El SERVIDOR dijo que no: lo que se enseña ya no vale y se pregunta otra vez. */
