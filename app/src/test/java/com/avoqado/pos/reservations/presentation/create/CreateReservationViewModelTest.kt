@@ -583,6 +583,43 @@ class CreateReservationViewModelTest {
     }
 
     @Test
+    fun `D27 - al editar, tocar «Servicio» no le quita a la cita quien la atiende ni enseña otra duración`() = runTest(dispatcher) {
+        val repo = repoConMesas { Result.success(emptySet()) }
+        val mandado = mutableListOf<com.avoqado.pos.reservations.data.model.UpdateReservationRequest>()
+        coEvery { repo.updateReservation(any(), capture(mandado), any()) } returns Result.failure(ReservationApiException(400, "no"))
+        coEvery { repo.fetchOne("r1") } returns Result.success(reservaParaEditar.copy(productId = "p1", assignedStaffId = "s1"))
+        // Ya no da ese servicio: la cita sigue siendo suya.
+        coEvery { repo.productStaff(any()) } returns Result.success(ProductStaffContract(productId = "p1"))
+        val porProfesionista = ReservationSettingsContract(scheduling = ReservationSchedulingContract(capacityMode = "per_staff"))
+        val corte = Product(id = "p1", name = "Corte", type = "APPOINTMENTS_SERVICE", duration = 90)
+        val vm = vmDelGiro("SALON", repo, estado = mapOf("editingId" to "r1"), catalogo = listOf(corte), ajustes = Result.success(porProfesionista))
+
+        vm.selectProduct(corte)
+        vm.update { it.copy(internalNotes = "x") }
+        advanceUntilIdle()
+        assertEquals(60, vm.draft.value.durationMinutes)
+        vm.submit(); advanceUntilIdle()
+        assertEquals(listOf(com.avoqado.pos.reservations.data.model.UpdateReservationRequest(internalNotes = JsonPrimitive("x"))), mandado)
+    }
+
+    @Test
+    fun `D27 - aunque se haya podido releer, lo que se mandó puede entrar tarde y regresar a lo de antes también viaja`() = runTest(dispatcher) {
+        val repo = repoConMesas { Result.success(emptySet()) }
+        val mandado = mutableListOf<com.avoqado.pos.reservations.data.model.UpdateReservationRequest>()
+        val m3 = reservaParaEditar.copy(tableId = "m3")
+        coEvery { repo.updateReservation(any(), capture(mandado), any()) } returns
+            Result.failure(ReservationRepository.UnknownOutcomeException(ReservationRepository.SIN_SABER_SI_SE_GUARDO, m3))
+        coEvery { repo.fetchOne("r1") } returns Result.success(m3)
+        val vm = vmDelGiro("RESTAURANT", repo, estado = mapOf("editingId" to "r1"))
+
+        vm.update { it.copy(tableId = "m5") }
+        vm.submit(); advanceUntilIdle()
+        assertEquals("m3", vm.draft.value.tableId)
+        vm.submit(); advanceUntilIdle()
+        assertEquals(listOf("m5", "m3").map { com.avoqado.pos.reservations.data.model.UpdateReservationRequest(tableId = JsonPrimitive(it)) }, mandado)
+    }
+
+    @Test
     fun `D27 - si no se sabe si se guardó y la persona se arrepiente, lo de antes también viaja`() = runTest(dispatcher) {
         val repo = repoConMesas { Result.success(emptySet()) }
         val mandado = mutableListOf<com.avoqado.pos.reservations.data.model.UpdateReservationRequest>()

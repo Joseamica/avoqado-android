@@ -66,7 +66,7 @@ fun DetailsSection(viewModel: CreateReservationViewModel) {
     val mesasOcupadas by viewModel.mesasOcupadas.collectAsStateWithLifecycle()
     val mesasLeidas by viewModel.mesasLeidas.collectAsStateWithLifecycle()
     // Donde se reservan mesas, que no hayan cargado se dice: no es lo mismo que no tener.
-    val faltanLasMesas = mesasLeidas != true && viewModel.cosa == "reserva"
+    val faltanLasMesas = mesasLeidas != true && (viewModel.cosa == "reserva" || draft.tableId != null)
     val opciones = remember(tables, mesasOcupadas, draft.partySize) { mesasParaReservar(tables, mesasOcupadas, draft.partySize) }
     // Otra persona pudo apartar una mesa desde que se abrió el formulario.
     LaunchedEffect(Unit) { viewModel.preguntarMesas() }

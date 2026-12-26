@@ -367,10 +367,9 @@ class CreateReservationViewModel @Inject constructor(
     /** `null` = «Sin servicio»: sólo donde es opcional. */
     fun selectProduct(product: Product?) {
         _draft.update {
-            it.copy(
-                productId = product?.id,
-                productName = product?.name,
-                productType = product?.type,
+            val conServicio = it.copy(productId = product?.id, productName = product?.name, productType = product?.type)
+            // Al editar, el servidor conserva quién la atiende y cuánto dura: la pantalla no los borra ni enseña otra duración.
+            if (_isEditing.value) conServicio else conServicio.copy(
                 durationMinutes = if (product == null) duracionSinServicio ?: 60 else product.duration ?: 60,
                 assignedStaffId = null,
                 assignedStaffName = null,
@@ -416,7 +415,7 @@ class CreateReservationViewModel @Inject constructor(
             it.copy(
                 productName = fresh.name,
                 productType = fresh.type,
-                durationMinutes = fresh.duration ?: it.durationMinutes,
+                durationMinutes = fresh.duration?.takeIf { !_isEditing.value } ?: it.durationMinutes,
             )
         }
         refreshStaffForCurrentProduct()
@@ -440,7 +439,7 @@ class CreateReservationViewModel @Inject constructor(
                     // teams:read may not have names in allStaff, but can still
                     // choose "Cualquiera" and let the server auto-assign.
                     _eligibleStaffAvailable.value = eligibleIds.isNotEmpty()
-                    if (_draft.value.assignedStaffId !in eligibleIds) {
+                    if (!_isEditing.value && _draft.value.assignedStaffId !in eligibleIds) {
                         _draft.update { it.copy(assignedStaffId = null, assignedStaffName = null) }
                     }
                 }
@@ -631,8 +630,8 @@ class CreateReservationViewModel @Inject constructor(
             }
             val duda = r.exceptionOrNull() as? ReservationRepository.UnknownOutcomeException
             if (duda != null && !_isEditing.value) _altaEnDuda.value = true
-            // Sin poder releerla: si la persona se arrepiente y regresa a lo de antes, eso también tiene que viajar.
-            if (duda != null && _isEditing.value && duda.current == null) guardadas += requestDraft
+            // Lo que se mandó puede haber entrado, o entrar tarde: si la persona regresa a lo de antes, eso también tiene que viajar.
+            if (duda != null && _isEditing.value) guardadas += requestDraft
             if (r.isFailure) preguntarMesas() // si la rechazó porque la acaban de apartar, que ya salga «Ocupada»
             val apiError = r.exceptionOrNull() as? ReservationApiException
             if (apiError?.code == "OVER_CAPACITY_CONFIRMATION_REQUIRED") {
