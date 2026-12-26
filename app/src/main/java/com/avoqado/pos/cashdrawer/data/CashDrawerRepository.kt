@@ -249,6 +249,9 @@ internal enum class DestinoDeLaOperacion { CONFIRMADA, REINTENTAR, RECHAZADA, YA
 /** La nota de una caja que este aparato ve cerrada pero cuyo cierre firmó OTRO aparato (D9 y [DestinoDeLaOperacion.YA_CERRADA]). */
 internal const val NOTA_CERRADA_EN_OTRO_APARATO = "Cerrada en otro aparato"
 
+/** La nota de una caja abierta sin red que se archiva al pasarse a la que el negocio ya tenía abierta. Sale en el Historial. */
+internal const val NOTA_YA_HABIA_OTRA_CAJA = "El negocio ya tenía otra caja abierta"
+
 /**
  * Una caja que este aparato contó y quiso cerrar, pero que ya había cerrado OTRO aparato (hz:de3ca3e4:D1). Vive en
  * `SecureStorage`, no en Room: el historial reescribe la fila de la caja con el corte del otro aparato. [visto] = el cajero ya
@@ -968,8 +971,9 @@ internal data class AliasDeCaja(
     /** Salida A (A2): la llave local del `OPEN` de esta caja (`op.localId`), anotada al nacer. El SERVIDOR la resuelve a su gaveta. */
     val apertura: String? = null,
     /**
-     * Codex a-código r2 #2: la gaveta del SERVIDOR a la que éste LIGÓ esta apertura (la de otro aparato). Sólo la usa la barrera del
-     * cierre para esperar los cobros de esta caja: [servidor] sigue vacío, así que retiros, ingresos y cierres no viajan a esa gaveta.
+     * Codex a-código r2 #2: la gaveta del SERVIDOR a la que éste LIGÓ esta apertura (la de otro aparato). La usan la barrera del
+     * cierre, para esperar los cobros de esta caja, y su corte ([CashDrawerRepository.EstadoDelCorte.noRegistrada]): [servidor] sigue
+     * vacío, así que el cierre no viaja a esa gaveta; los retiros e ingresos hechos con ella ya abierta, sí ([colaTrasAdoptarLaCaja]).
      */
     val ligada: String? = null,
 )
@@ -1470,6 +1474,8 @@ class CashDrawerRepository @Inject constructor(
      */
     suspend fun getTenderBreakdown(fromMillis: Long, toMillis: Long, sesionId: String? = null): List<TenderRow>? {
         if (venueId.isEmpty()) return null
+        // hz:ae1ef5f1:D7: el SERVIDOR no conoce esta caja y contestaría por hora, con los cobros del otro aparato. Los suyos cuentan en la otra.
+        if (sesionId != null && nuncaQuedoRegistrada(sesionId)) return emptyList()
         return try {
             val from = java.time.Instant.ofEpochMilli(fromMillis).toString()
             val to = java.time.Instant.ofEpochMilli(toMillis).toString()
@@ -1534,6 +1540,7 @@ class CashDrawerRepository @Inject constructor(
      * el corte sale igual. Se puede cancelar: quien imprime no la espera más de su tope.
      */
     suspend fun getCategoriasDelCorte(sesionId: String, sucursal: String = venueId): VentasPorCategoria {
+        if (sucursal == venueId && nuncaQuedoRegistrada(sesionId)) return VentasPorCategoria.SinSoporte // nunca «aparecerán» (hz:ae1ef5f1:D7)
         // Un id local (UUID sin alias) no lo conoce el SERVIDOR.
         val sesion = idDeCajaParaElServidor(sesionId, sucursal)?.takeIf { runCatching { UUID.fromString(it) }.isFailure }
         if (sucursal.isEmpty() || sesion == null) return VentasPorCategoria.NoDisponible
@@ -2185,7 +2192,7 @@ class CashDrawerRepository @Inject constructor(
                             provisional.copy(
                                 status = CashDrawerStatus.CLOSED.name,
                                 closedAt = server.openedAt,
-                                closingNote = "Fusionada con la caja del server ${server.id}",
+                                closingNote = NOTA_YA_HABIA_OTRA_CAJA,
                             ),
                         )
                         Log.d(TAG, "🗄️ Caja ${provisional.id} conservada CERRADA: tiene movimientos anteriores a esta caja")
@@ -4853,6 +4860,13 @@ class CashDrawerRepository @Inject constructor(
     private fun idsRelacionados(sessionId: String): Set<String> =
         idsDeLaCaja(sessionId).toSet() + aliasDeCajas().filter { it.servidor == sessionId }.map { it.local }
 
+    /**
+     * hz:ae1ef5f1:D7: el SERVIDOR contestó que ligó esta apertura a la caja de otro aparato ([AliasDeCaja.ligada]). Se decide por esa
+     * respuesta, no por la falta de alias: tampoco lo tienen las cajas de versiones viejas ni los alias podados, y ésas sí existen allá.
+     */
+    private fun nuncaQuedoRegistrada(sessionId: String): Boolean =
+        aliasDeCajas().any { it.local == sessionId && it.servidor == null && it.ligada != null }
+
     /** El servidor rechazó el CIERRE de esta caja (403…): la fila quedó cerrada en el aparato, pero ese conteo no es el cierre (D6). */
     fun cierreRechazado(sessionId: String): Boolean =
         pendientes().any { it.kind == "CLOSE" && it.rechazadaEn != null && it.sessionId in idsRelacionados(sessionId) }
@@ -4906,8 +4920,18 @@ class CashDrawerRepository @Inject constructor(
      *
      * [porConfirmar]: el corte oficial del servidor todavía no llega (un cierre en la cola, el 200 corto del reintento o la marca
      * de «ya estaba cerrada» sin el historial): el corte es el conteo local y no acusa sobrante ni faltante.
+     *
+     * [rechazado]: está «por confirmar» sólo porque el SERVIDOR contestó que no a ese cierre (hz:ae1ef5f1:D6).
+     *
+     * [noRegistrada]: el SERVIDOR no conoce esta caja ni la va a conocer ([nuncaQuedoRegistrada], hz:ae1ef5f1:D7).
      */
-    data class EstadoDelCorte(val porConfirmar: Boolean, val textoSinConteo: String, val conteoNoGuardado: String?)
+    data class EstadoDelCorte(
+        val porConfirmar: Boolean,
+        val textoSinConteo: String,
+        val conteoNoGuardado: String?,
+        val rechazado: Boolean = false,
+        val noRegistrada: Boolean = false,
+    )
 
     /** La caja, sus movimientos y su [EstadoDelCorte], leídos juntos: lo que enseñan la hoja del cierre, el detalle y el papel. */
     data class CorteDeLaCaja(
@@ -4942,12 +4966,22 @@ class CashDrawerRepository @Inject constructor(
      * La regla única. Si ya llegó el corte oficial (el historial del servidor quitó la marca de «por verificar» y no hay cierre en la
      * cola), la fila y sus movimientos son los del servidor. Si no, son el conteo local, «por confirmar».
      */
-    private fun estadoDelCorte(ids: Set<String>, cola: List<PendingDrawerOp>, marcas: List<CajaYaCerrada>, porVerificar: List<String>): EstadoDelCorte {
+    private fun estadoDelCorte(caja: CashDrawerSessionEntity, cola: List<PendingDrawerOp>, marcas: List<CajaYaCerrada>, porVerificar: List<String>): EstadoDelCorte {
+        val ids = idsRelacionados(caja.id)
         val marca = marcas.firstOrNull { it.sessionId in ids }
+        // hz:ae1ef5f1:D6: un cierre rechazado sólo habla mientras la fila siga siendo la de ESE cierre ([cerrarEnLocalSegun] le pone su
+        // hora). Si ya es otra (se volvió a cerrar, o la cerró otro aparato y llegó el historial), el «no» viejo no dice nada de ella.
+        val cierres = cola.filter { it.kind == "CLOSE" && it.sessionId in ids && (it.rechazadaEn == null || it.at == caja.closedAt) }
+        val noRegistrada = nuncaQuedoRegistrada(caja.id)
         return EstadoDelCorte(
-            porConfirmar = cola.any { it.kind == "CLOSE" && it.sessionId in ids } || porVerificar.any { it in ids },
+            // hz:ae1ef5f1:D7: sin cierre en la cola («Ya lo vi») tampoco es un corte firmado: no acusa faltante ni sobrante.
+            porConfirmar = cierres.isNotEmpty() || porVerificar.any { it in ids } || noRegistrada,
+            // Opus r1 #1: si el servidor no conoce la caja, su cierre se marcó sin mandarse ([colaTrasAdoptarLaCaja]): no lo rechazó, y la
+            // que sale abierta es la de otro aparato.
+            rechazado = cierres.isNotEmpty() && cierres.all { it.rechazadaEn != null } && laConoceElServidor(caja.id),
             textoSinConteo = CorteTicketBuilder.textoSinConteo(marca != null && !marca.sola),
             conteoNoGuardado = marca?.let { CorteTicketBuilder.conteoNoGuardado(it.sola) },
+            noRegistrada = noRegistrada,
         )
     }
 
@@ -4968,7 +5002,7 @@ class CashDrawerRepository @Inject constructor(
             // Plan v12 §5: un movimiento que el SERVIDOR dejó fuera del corte firmado (llegó después) no va dentro del corte, aunque
             // esté en Room: un retiro de este aparato que se confirmó tarde sale en «Llegó después».
             movimientos = guardado?.let { g -> movimientos.filterNot { g.quedoFuera(it) } } ?: movimientos,
-            estado = estadoDelCorte(ids, cola, marcas, porVerificar),
+            estado = estadoDelCorte(caja, cola, marcas, porVerificar),
             llegoDespues = guardado?.bloque,
             fueraDelHistorial = guardado?.fueraDelHistorial == true,
         )
@@ -4982,7 +5016,7 @@ class CashDrawerRepository @Inject constructor(
         val cola = pendientes()
         val marcas = cajasYaCerradas()
         val porVerificar = cortesPorVerificarGuardados()
-        return dao.getClosedSessions(venueId).map { CajaCerrada(it, estadoDelCorte(idsRelacionados(it.id), cola, marcas, porVerificar)) }
+        return dao.getClosedSessions(venueId).map { CajaCerrada(it, estadoDelCorte(it, cola, marcas, porVerificar)) }
     }
 
     /** [cajasCerradas], vivo. */

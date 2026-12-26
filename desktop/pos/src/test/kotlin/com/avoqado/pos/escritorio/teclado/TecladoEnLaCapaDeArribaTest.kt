@@ -2,16 +2,20 @@ package com.avoqado.pos.escritorio.teclado
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.InternalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -25,9 +29,13 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.test.withKeyDown
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -35,6 +43,7 @@ import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import com.avoqado.escritorio.ConfiguracionDeAndroid
 import com.avoqado.escritorio.Escritorio
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.designsystem.components.AtajosDeTeclado
 import com.avoqado.pos.designsystem.components.LocalEsEscritorio
 import com.avoqado.pos.designsystem.components.MovimientoConTab
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
@@ -55,10 +64,12 @@ import com.avoqado.pos.pos.presentation.checkout.CheckoutScreen
 import com.avoqado.pos.pos.presentation.upsell.UpsellContext
 import com.avoqado.pos.pos.presentation.upsell.UpsellViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -316,5 +327,72 @@ class TecladoEnLaCapaDeArribaTest {
         }
         assertEquals(1, nodos(capa).size)
         assertTrue(vistos.size > 1, "Tab no recorre el cobro")
+    }
+
+    // MARK: - F3 con «Buscar» ya abierto (hz:f240839f:D5)
+
+    private val campoDeBuscar = hasSetTextAction() and hasText("caf")
+
+    /**
+     * Como `runDesktopComposeUiTest`, pero los efectos de un cuadro corren cuando ya se acomodó, como en la ventana: con el reloj de siempre,
+     * «Buscar» pedía el cursor antes de que existiera su campo y la prueba tronaba.
+     */
+    @OptIn(InternalTestApi::class, InternalComposeUiApi::class)
+    private fun comoEnLaVentana(prueba: SkikoComposeUiTest.() -> Unit) =
+        SkikoComposeUiTest(1280, 800, density = Density(1f), semanticsOwnerListener = null, coroutineDispatcher = StandardTestDispatcher()).runTest(prueba)
+
+    private fun ComposeUiTest.f3(): Boolean = runOnIdle { AtajosDeTeclado.atender(Key.F3) }.also { waitForIdle() }
+
+    /** Un clic de verdad, no la acción del botón: es lo que se lleva el teclado. */
+    private fun ComposeUiTest.clic(texto: String) {
+        onAllNodes(hasClickAction() and hasText(texto, substring = true)).onFirst().performClick()
+        waitForIdle()
+    }
+
+    private fun ComposeUiTest.buscarCaf() {
+        cobrar()
+        assertTrue(f3(), "F3 abre «Buscar»")
+        onNode(hasSetTextAction() and isFocused()).performTextInput("caf"); waitForIdle()
+        onNode(campoDeBuscar).performTextInputSelection(TextRange(3)); waitForIdle() // con este reloj lo escrito deja el cursor al principio
+    }
+
+    private fun ComposeUiTest.f3NoHaceNada(capa: String) {
+        val antes = nodos(isFocused()).map { it.id }
+        assertFalse(f3(), "$capa: F3 llegó a la venta de atrás")
+        assertEquals(antes, nodos(isFocused()).map { it.id }, "$capa: F3 movió el teclado")
+        assertEquals("caf", carrito.searchQuery.value, capa)
+    }
+
+    /** Lo escrito sigue y la siguiente letra entra donde iba, sin dar clic. */
+    private fun ComposeUiTest.f3YSeSigueEscribiendo(despuesDe: String) {
+        assertEquals(0, nodos(campoDeBuscar and isFocused()).size, "$despuesDe: el clic ya no se lleva el cursor, esta prueba no prueba nada")
+        f3()
+        assertEquals(1, nodos(campoDeBuscar and isFocused()).size, "$despuesDe: F3 no regresó el cursor a «Buscar»")
+        onNode(campoDeBuscar).performTextInput("e"); waitForIdle()
+        assertEquals("cafe", carrito.searchQuery.value, despuesDe)
+    }
+
+    @Test fun `F3 regresa a Buscar con lo escrito al cerrar la hoja de descuento`() = comoEnLaVentana {
+        buscarCaf()
+        clic("Agregar descuento")
+        f3NoHaceNada("hoja de descuento")
+        onAllNodes(hasContentDescription("Cerrar") and hasClickAction()).onFirst().performClick(); waitForIdle()
+        f3YSeSigueEscribiendo("tras la hoja")
+    }
+
+    @Test fun `F3 regresa a Buscar al cerrar un panel, y con el panel encima no hace nada`() = comoEnLaVentana {
+        buscarCaf()
+        abrirDetalle()
+        f3NoHaceNada("detalle")
+        tecladoSoloEn(detalle, "detalle sobre «Buscar»")
+        cerrar(detalle)
+        f3YSeSigueEscribiendo("tras el detalle")
+    }
+
+    @Test fun `con el cobro encima de Buscar, F3 no le quita el teclado`() = comoEnLaVentana {
+        buscarCaf()
+        clic("Cobrar")
+        f3NoHaceNada("cobro")
+        tecladoSoloEn(cobro, "cobro sobre «Buscar»")
     }
 }

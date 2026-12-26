@@ -57,6 +57,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -399,6 +400,7 @@ fun CheckoutScreen(
     // «Buscar» de Cobrar abre vacío, con F3 o con la barra (hz:310453f8:D1). Se limpia aquí y no en `SearchOverlayView`: ese
     // buscador también es el de Mesas, donde en tableta el texto se conserva a propósito (hz:cc708532:D3).
     val abrirBuscador = { cartViewModel.updateSearchQuery(""); showSearch = true }
+    val cursorDeBuscar = remember { FocusRequester() }
     // «Menú del aparato»: sólo la CUADRÍCULA se filtra (búsqueda, pistola y atajos leen todo). `verTodo` vive en la pantalla,
     // sobrevive a la búsqueda y se apaga al cambiar de aparato/negocio.
     val filtroDelAparato: com.avoqado.pos.pos.presentation.product.FiltroDelAparatoViewModel = hiltViewModel()
@@ -896,8 +898,8 @@ fun CheckoutScreen(
     }
 
     // Teclas del POS de Windows (founder, 19-oct): F12 = el botón Cobrar (como Eleventa) y F3 = Buscar (la tecla de
-    // buscar de Windows; F10 no, Windows la usa para el menú de la ventana). Con el cobro, la búsqueda o cualquier
-    // hoja o diálogo abiertos no responden.
+    // buscar de Windows; F10 no, Windows la usa para el menú de la ventana). Con el cobro o cualquier hoja o diálogo
+    // abiertos no responden. Con la búsqueda abierta, F12 tampoco y F3 sólo le regresa el cursor.
     AtajoDeTeclado(
         Key.F12,
         // El botón Cobrar sólo existe con artículos en el carrito (CartPanelView): sin ellos, F12 tampoco.
@@ -907,6 +909,8 @@ fun CheckoutScreen(
         runPrimaryAction(closePhoneCart = true)
     }
     AtajoDeTeclado(Key.F3, activo = !showPaymentFlow && !showSearch && cuentaDelAtajo == null) { if (!cartViewModel.detenerPorPagarDespues()) abrirBuscador() }
+    // Con «Buscar» ya abierto, F3 le regresa el cursor sin tocar lo escrito: un clic en el carrito o una hoja se lo llevan (hz:f240839f:D5).
+    AtajoDeTeclado(Key.F3, activo = showSearch && !showPaymentFlow && cuentaDelAtajo == null && !hayCapaEncima()) { cursorDeBuscar.requestFocus() }
     // Esc regresa, como en el cobro: cierra la búsqueda que abrió F3 (prueba en Windows real, 19-oct).
     AtajoDeTeclado(Key.Escape, activo = showSearch && !showPaymentFlow) { showSearch = false }
 
@@ -937,6 +941,7 @@ fun CheckoutScreen(
                     if (showSearch) {
                         SearchOverlayView(
                             viewModel = cartViewModel,
+                            focusRequester = cursorDeBuscar,
                             teclasDeLaHoja = cartViewModel::procesarTecla,   // la hoja de tallas es otra ventana (D6)
                             onProductTap = { product ->
                                 handleProductTap(product, cartViewModel, { selectedProduct = it }, abrirCapturaDePeso)
@@ -1207,6 +1212,7 @@ fun CheckoutScreen(
                 if (showSearch) {
                     SearchOverlayView(
                         viewModel = cartViewModel,
+                        focusRequester = cursorDeBuscar,
                         teclasDeLaHoja = cartViewModel::procesarTecla,   // la hoja de tallas es otra ventana (D6)
                         onProductTap = { product ->
                             handleProductTap(product, cartViewModel, { selectedProduct = it }, abrirCapturaDePeso)

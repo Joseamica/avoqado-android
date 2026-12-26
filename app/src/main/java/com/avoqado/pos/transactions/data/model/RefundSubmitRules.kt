@@ -168,6 +168,22 @@ fun topeReembolsable(
     }
 
 /**
+ * Por qué no se pueden reembolsar esos productos desde este cobro, y qué hacer (hz:0e9fdf20:D16). El SERVIDOR topa cada devolución a lo
+ * que queda de ESE cobro: un producto de $800 pagado $300 + $500 no cabe en ninguno. La app no sabe cuántos cobros tiene la cuenta, con qué
+ * se pagaron ni qué se devolvió en ellos: por eso es UN texto para todos y dice el TOTAL. Una orden por cobro («Reembolsa $500.00 aquí»)
+ * se repetía en el segundo y devolvía de más. Tampoco dice «el de tarjeta»: puede haber dos, o ser de otra terminal. Se guía por el botón,
+ * que sale justo en los cobros de nuestra terminal (ahí, por importe sólo se registra).
+ */
+fun avisoDeProductosSobreElTope(productos: Double, queda: Double): String =
+    if (centavosDelImporte(queda) <= 0) {
+        "De este cobro ya no queda venta por reembolsar. Si la cuenta se pagó con varios cobros, hazlo desde otro."
+    } else {
+        "Lo elegido suma ${formatMoney(productos)} y de este cobro quedan ${formatMoney(queda)}. Quita productos o, si la cuenta se pagó con " +
+            "varios cobros, hazlo desde el que alcance. Si ninguno alcanza, reembolsa ${formatMoney(productos)} en total y sin propina: primero " +
+            "los que digan «Abrir en la terminal», con ese botón; lo que falte, por importe en los demás."
+    }
+
+/**
  * Qué queda en el campo de importe cuando el tope BAJA (se desmarcó la propina): lo que
  * ya no cabe se recorta al tope; lo que cabe no se toca — quien escribió $50 sin propina
  * quiere devolver $50, no $30. Un texto que no es un número se deja tal cual.
@@ -263,11 +279,13 @@ fun opcionesParaDevolver(method: String?, tenderLabel: String?, refundToGiftCard
 }
 
 /**
- * ¿Avisar «esto sólo lo registra»? Un cobro que no se abre en la terminal, sin selector y que no es efectivo
- * (tarjeta registrada a mano, transferencia vieja): el cajero tiene que saber que el dinero lo devuelve él.
+ * ¿Avisar «esto sólo lo registra»? Se devuelve por el mismo medio ([escogido] = `null`) y ese medio lo regresa una persona por fuera
+ * (tarjeta de otra terminal…), haya o no pastillas (hz:801a9cf9:D3). Con pastillas, la transferencia ya lo dice en su leyenda.
+ * Límite: una forma de pago propia que cuenta como efectivo llega como `OTHER` y también avisa, aunque el SERVIDOR sí la resta de la caja;
+ * para callarlo haría falta que el detalle del cobro lo diga.
  */
-fun avisoDeSoloRegistro(enTerminal: Boolean, hayOpciones: Boolean, method: String?, refundToGiftCardBalance: Boolean? = null): Boolean =
-    refundToGiftCardBalance != true && !enTerminal && !hayOpciones && method != "CASH"
+fun avisoDeSoloRegistro(enTerminal: Boolean, hayOpciones: Boolean, escogido: String?, method: String?, refundToGiftCardBalance: Boolean? = null): Boolean =
+    refundToGiftCardBalance != true && !enTerminal && escogido == null && !esEfectivo(method) && !(hayOpciones && esTransferencia(method))
 
 fun puedeEnviarDevolucion(saldo: Boolean, soloCompleto: Boolean, enLinea: Boolean, ocupado: Boolean): Boolean =
     !ocupado && (!(saldo || soloCompleto) || enLinea)
