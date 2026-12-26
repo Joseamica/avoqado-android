@@ -6,6 +6,12 @@
 - **Con «Buscar» abierto en Cobrar, F3 regresa el cursor sin borrar lo escrito (WINDOWS, hz:f240839f:D5).** Un clic en el carrito (por ejemplo, en
   «Agregar descuento») se llevaba el cursor: al volver ya no se podía escribir y F3 no hacía nada. Con el cobro, un panel o una hoja encima, F3 sigue
   sin hacer nada. iOS: no aplica (es una tecla de la PC).
+- **La pantalla del PIN ya no se puede quitar de encima de la caja (WINDOWS, hz:f240839f:D3).** Con la caja bloqueada, Win+M y un clic en la barra
+  de tareas regresaban sólo la caja: se veía la venta y el mouse servía sin PIN. Ahora el candado va pegado a la caja: se minimiza, se mueve y regresa
+  con ella. Y si lo mandan solo al otro monitor, la caja se tapa por dentro: no se ve ni se toca la venta. iOS: no aplica (es la ventana del candado de la PC).
+- **Si la caja se bloquea mientras usas otro programa, el candado ya no lo tapa (WINDOWS, hz:f240839f:D4).** Salía encima, y lo que se tecleaba caía
+  donde no era: en el PIN, o el PIN a la vista en el otro programa. Ahora se queda sobre la caja, detrás de lo que estás usando, y al volver a la
+  caja el PIN se teclea sin dar clic. iOS: no aplica (es la ventana del candado de la PC).
 - **Caja: si el servidor no acepta el cierre, el corte lo dice (ANDROID y WINDOWS, hz:ae1ef5f1:D6).** Con internet, el corte y su papel decían «Sin
   conexión… al volver la conexión se calcula sola», y ya no se iba a calcular. Ahora dicen que el servidor no lo aceptó, que la caja sigue abierta y
   que hay que tocar «Ya lo vi» en Caja para volver a cerrarla. También cuando el «no» llega con el corte ya en pantalla. Si después la cerró otro
