@@ -81,6 +81,8 @@ object Arranque {
         // «La impresora que se encuentra sola» (Android 3cef2f4, 2-oct): al abrir, al volver la red y cada 10 min revisa que
         // cada impresora de red siga en su dirección y avisa al servidor si se movió. En Windows corre igual (red 9100).
         inyector.getInstance(VigilanteDeImpresoras::class.java).start()
+        // hz:45c542ef:D4: las checadas guardadas sin internet suben solas, haya sesión o no, espejo de AvoqadoApp.onCreate.
+        inyector.getInstance(com.avoqado.pos.timeclock.data.ColaDeChecadas::class.java).start()
         inyector.getInstance(KioskDriver::class.java).attach()
         val kioskPrefs = inyector.getInstance(KioskPrefs::class.java)
         val kioskState = inyector.getInstance(KioskState::class.java)

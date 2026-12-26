@@ -1,0 +1,376 @@
+package com.avoqado.pos.timeclock.data
+
+import android.util.Log
+import com.avoqado.pos.cashdrawer.data.InstanteMonotonico
+import com.avoqado.pos.cashdrawer.data.instanteMonotonicoAhora
+import com.avoqado.pos.core.data.network.ApiConstants
+import com.avoqado.pos.core.data.network.ColaConReloj
+import com.avoqado.pos.core.data.network.ForbiddenInterceptor
+import com.avoqado.pos.core.data.network.RendirseRapido
+import com.avoqado.pos.core.di.esRegistroDeRed
+import com.avoqado.pos.core.util.ConnectivityMonitor
+import com.avoqado.pos.inventory.data.RespuestaHttp
+import com.avoqado.pos.inventory.waste.data.esperaAntesDeReintentar
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.put
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
+import java.time.Instant
+import java.util.Base64
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlin.math.abs
+
+/** Lo que la cola necesita de la red: mandar UNA checada y traer la respuesta cruda. `code = 0`: nadie contestó. */
+interface TransporteDeChecadas {
+    suspend fun enviar(fila: ChecadaPendienteEntity, foto: ByteArray?, edadMs: Long?, conPrisa: Boolean): RespuestaHttp
+}
+
+/** Qué significa lo que contestó el SERVIDOR a una checada. */
+sealed interface RespuestaDeChecada {
+    data class Subio(val timeEntryId: String, val horas: Double? = null, val fotoGuardada: Boolean = false) : RespuestaDeChecada
+
+    /** La rechazó. [definitivo]: no se arregla sola. Si no, otra checada puede venir en camino y se reintenta [PLAZO_DE_UN_CHOQUE_MS]. */
+    data class Rechazada(
+        val codigo: String,
+        val mensaje: String,
+        val definitivo: Boolean,
+        val status: Int,
+        val clockOutTime: String? = null,
+    ) : RespuestaDeChecada
+
+    /** Nadie contestó, o contestó algo que no dice qué pasó con ella (un 5xx, un portal). Se reintenta sin límite. */
+    data class SinSaber(val codigo: String) : RespuestaDeChecada
+}
+
+/** Cómo quedó lo que alguien acaba de checar. [guardadaAqui]: todavía no la confirma el SERVIDOR; sube sola. */
+data class ChecadaRegistrada(
+    val horas: Double? = null,
+    val fotoGuardada: Boolean = false,
+    val guardadaAqui: Boolean = false,
+    val sinConexion: Boolean = false,
+)
+
+/** Un turno que nadie cerró tarda hasta 36 h en cerrarse solo: pasado esto, lo que sigue chocando lo ve una persona. */
+internal const val PLAZO_DE_UN_CHOQUE_MS = 48 * 3_600_000L
+
+/** Lo más que la persona espera con el dedo en el botón antes de oír «se guardó en este aparato». */
+internal const val PLAZO_ENFRENTE_MS = 12_000L
+
+/** Cada cuánto se revisa la fila aunque nada la despierte. */
+private const val PULSO_MS = 60_000L
+
+/** Cuánto pueden separarse el reloj de pared y el que nadie mueve antes de no creerle a ninguno (WINDOWS). */
+private const val DESFASE_CREIBLE_MS = 2 * 60_000L
+
+/** Los rechazos que no se arreglan solos. Los demás con código se reintentan: otra checada puede venir en camino. */
+private val DEFINITIVOS = setOf(
+    "HORA_FUERA_DE_RANGO", "PERSONA_DADA_DE_BAJA", "FIRMA_INVALIDA", "ATTENDANCE_DISABLED", "SALIDA_ANTES_DE_ENTRADA", "LLAVE_REUSADA",
+    "YA_TIENE_SALIDA", "SALIDA_SE_ENCIMA", "DESCANSO_SE_ENCIMA", "DESCANSO_ANTES_DE_ENTRADA",
+)
+private const val EN_PROCESO = "CHECADA_EN_PROCESO"
+private const val ENTRADA_NO_ENCONTRADA = "ENTRADA_NO_ENCONTRADA"
+
+private val json = Json { ignoreUnknownKeys = true }
+
+private fun JsonObject.dato(llave: String): JsonPrimitive? = this[llave] as? JsonPrimitive
+private fun JsonObject.texto(llave: String): String? = dato(llave)?.contentOrNull?.takeIf { it.isNotBlank() }
+
+internal fun leerRespuestaDeChecada(r: RespuestaHttp): RespuestaDeChecada {
+    val cuerpo = runCatching { json.parseToJsonElement(r.body) as? JsonObject }.getOrNull()
+    if (r.code in 200..299) {
+        // Un 2xx sin la checada no confirma nada: es el portal del WiFi o un proxy.
+        val turno = cuerpo?.texto("timeEntryId") ?: return RespuestaDeChecada.SinSaber("SIN_CONFIRMACION")
+        return RespuestaDeChecada.Subio(turno, cuerpo.dato("totalHours")?.doubleOrNull, cuerpo.dato("fotoGuardada")?.booleanOrNull == true)
+    }
+    val codigo = cuerpo?.texto("code")
+    val esDeForma = codigo == null && r.code == 400 && cuerpo?.texto("message") != null
+    if (r.code !in 400..499 || r.code == 429 || codigo == EN_PROCESO || (codigo == null && !esDeForma)) {
+        return RespuestaDeChecada.SinSaber(codigo ?: "HTTP_${r.code}")
+    }
+    return RespuestaDeChecada.Rechazada(
+        codigo = codigo ?: "HTTP_${r.code}",
+        mensaje = cuerpo?.texto("message") ?: "No se pudo registrar esta checada.",
+        definitivo = esDeForma || codigo in DEFINITIVOS,
+        status = r.code,
+        clockOutTime = (cuerpo?.get("details") as? JsonObject)?.texto("clockOutTime"),
+    )
+}
+
+/** Las que el SERVIDOR ya rechazó y las que hablan de una de ésas: no detienen a las demás ni cuentan para lo que se ve en la hoja. */
+private fun atoradas(filas: List<ChecadaPendienteEntity>): Set<String> = buildSet {
+    for (f in filas) if (f.primerChoqueEn != null || f.llaveEntrada in this) add(f.llave)
+}
+
+/**
+ * Qué fila sigue de UNA persona, en el orden en que tocó: null si hay que esperar. Una sin respuesta detiene a las suyas (el orden es la
+ * historia de su turno); una que ya chocó, sólo a las que la nombran.
+ */
+internal fun siguienteEnSubir(filas: List<ChecadaPendienteEntity>, ahora: Long): ChecadaPendienteEntity? {
+    val atoradas = atoradas(filas)
+    for (f in filas) {
+        if (f.llaveEntrada in atoradas) continue
+        if (f.proximoIntentoEn <= ahora) return f
+        if (f.llave !in atoradas) return null
+    }
+    return null
+}
+
+private fun TurnoRecordado?.tras(f: ChecadaPendienteEntity, timeEntryId: String? = null): TurnoRecordado? = when (TipoDeChecada.valueOf(f.tipo)) {
+    TipoDeChecada.ENTRADA ->
+        TurnoRecordado(Instant.ofEpochMilli(f.ocurrioAt).toString(), timeEntryId, f.llave.takeIf { timeEntryId == null })
+    TipoDeChecada.SALIDA -> null
+    TipoDeChecada.INICIO_DESCANSO -> this?.copy(enDescanso = true)
+    TipoDeChecada.FIN_DESCANSO -> this?.copy(enDescanso = false)
+}
+
+/** [turno] como quedó tras lo que la persona checó y el SERVIDOR todavía no contesta. */
+internal fun turnoConLoGuardado(turno: TurnoRecordado?, filas: List<ChecadaPendienteEntity>): TurnoRecordado? {
+    val atoradas = atoradas(filas)
+    return filas.filter { it.llave !in atoradas }.fold(turno) { t, f -> t.tras(f) }
+}
+
+/**
+ * Cuánto lleva esperando una checada, medido con el reloj que nadie mueve a mano; null si no se puede saber (el aparato se reinició) y
+ * entonces manda la hora del toque. WINDOWS no dice en qué arranque va: ahí vale sólo dentro del mismo proceso (`p:`) y si los dos relojes
+ * cuentan lo mismo (el suyo puede no contar lo que la PC estuvo suspendida).
+ */
+internal fun edadDeLaChecada(ocurrioAt: Long, entonces: InstanteMonotonico?, ahora: InstanteMonotonico, ahoraMs: Long): Long? {
+    if (entonces == null || entonces.arranque != ahora.arranque) return null
+    val espera = (ahora.ms - entonces.ms).takeIf { it >= 0 } ?: return null
+    val creible = !entonces.arranque.startsWith("p:") || abs(ahoraMs - ocurrioAt - espera) < DESFASE_CREIBLE_MS
+    return espera.takeIf { creible }
+}
+
+/** El arranque del aparato (`boot_id`); si no se puede leer (WINDOWS), el de este proceso. */
+private val PROCESO = "p:${UUID.randomUUID()}"
+private fun instanteDeLaChecada(): InstanteMonotonico =
+    instanteMonotonicoAhora().let { if (it.arranque.startsWith("t")) it.copy(arranque = PROCESO) else it }
+
+/**
+ * La fila de checadas del aparato (hz:45c542ef:D4): guarda cada una ANTES de tocar la red y la sube, en orden por persona.
+ *
+ * - Vive con el PROCESO, no con la sesión: la firma de cada fila dice de quién es, así que sube con cualquiera adentro o con nadie, y no
+ *   detiene «Cambiar usuario» ni cerrar sesión.
+ * - Una persona no espera a otra. No es un `SyncIntentType`: ahí sólo sube lo de quien tiene la sesión.
+ * - Nada se borra solo: lo que el SERVIDOR no acepta va a «Checadas» en «Operaciones por revisar».
+ */
+@Singleton
+class ColaDeChecadas @Inject constructor(
+    private val dao: ChecadasPendientesDao,
+    private val transporte: TransporteDeChecadas,
+    private val memoria: MemoriaDelChecador,
+    private val red: ConnectivityMonitor,
+) {
+    internal var reloj: () -> Long = System::currentTimeMillis
+    internal var instante: () -> InstanteMonotonico = ::instanteDeLaChecada
+
+    /** Más larga que la hoja del checador: cerrarla no detiene lo que va en camino. */
+    internal var alcance = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val arrancada = AtomicBoolean()
+    private val candados = ConcurrentHashMap<String, Mutex>()
+    private val esperando = ConcurrentHashMap<String, CompletableDeferred<RespuestaDeChecada?>>()
+
+    private fun hayInternet() = red.isConnected.value && red.isServerReachable.value
+
+    /** Desde el arranque del proceso: sube al volver la red y cada minuto. */
+    fun start() {
+        if (!arrancada.compareAndSet(false, true)) return
+        alcance.launch {
+            combine(red.isConnected, red.isServerReachable) { conectado, contesta -> conectado && contesta }.distinctUntilChanged().collect {
+                if (it) seguro { dao.soltarEsperas(); subirTodo() }
+            }
+        }
+        alcance.launch {
+            while (isActive) {
+                delay(PULSO_MS)
+                seguro { subirTodo() }
+            }
+        }
+    }
+
+    /**
+     * Lo que alguien acaba de tocar. Primero al disco (si no se puede, lanza y no manda nada) y luego a la red, con la persona esperando a lo más
+     * [PLAZO_ENFRENTE_MS]. Un rechazo sale como [ErrorDelServidor] con su `llave`: la fila sigue su curso salvo que la hoja, si todavía es
+     * de esa persona, se lo diga y la quite ([quitar]).
+     */
+    suspend fun checar(nueva: ChecadaPendienteEntity): Result<ChecadaRegistrada> {
+        val tocada = instante()
+        val fila = nueva.copy(arranque = tocada.arranque, instanteMs = tocada.ms)
+        dao.guardar(fila)
+        return when (val r = mandarYEsperar(fila.llave, fila.staffId)) {
+            is RespuestaDeChecada.Subio -> Result.success(ChecadaRegistrada(r.horas, r.fotoGuardada))
+            is RespuestaDeChecada.Rechazada ->
+                // Su Entrada puede venir en camino desde otra tablet: no es un error de quien está enfrente.
+                if (r.codigo == ENTRADA_NO_ENCONTRADA && fila.timeEntryId == null) Result.success(ChecadaRegistrada(guardadaAqui = true))
+                else Result.failure(ErrorDelServidor(r.mensaje, r.codigo, r.status, r.clockOutTime, fila.llave))
+            is RespuestaDeChecada.SinSaber, null -> Result.success(ChecadaRegistrada(guardadaAqui = true, sinConexion = !hayInternet()))
+        }
+    }
+
+    /** Volvió esa persona: lo suyo que esperaba su reintento sale ya. */
+    suspend fun alIdentificarse(staffId: String) {
+        if (dao.soltarEsperasDe(staffId) > 0 && hayInternet()) alcance.launch { seguro { subirLoDe(staffId, conPrisa = false) } }
+    }
+
+    /** El turno de [staffId]: [turno] es lo último que dijo el SERVIDOR, más lo que ella checó aquí y él todavía no contesta. */
+    suspend fun turnoAhora(venueId: String, staffId: String, turno: TurnoRecordado?): TurnoRecordado? =
+        turnoConLoGuardado(turno, dao.pendientesDe(staffId).filter { it.venueId == venueId })
+
+    // -- «Checadas», en «Operaciones por revisar» --
+
+    fun porRevisar(venueId: String): Flow<List<ChecadaPendienteEntity>> = dao.enRevision(venueId)
+
+    /** Lo que contestó el SERVIDOR; null si no alcanzó a contestar (sigue en la fila). */
+    suspend fun reintentar(llave: String): RespuestaDeChecada? {
+        val fila = dao.porLlave(llave) ?: return null
+        dao.reintentar(llave)
+        return mandarYEsperar(llave, fila.staffId)
+    }
+
+    /** Fuera de la caja: la descartó quien revisa, o la hoja ya le dijo a la persona por qué no se registró. */
+    suspend fun quitar(llave: String) {
+        val fila = dao.porLlave(llave) ?: return
+        candado(fila.staffId).withLock { dao.quitar(llave) }
+    }
+
+    // -- Subir --
+
+    private fun candado(staffId: String) = candados.getOrPut(staffId) { Mutex() }
+
+    private suspend fun mandarYEsperar(llave: String, staffId: String): RespuestaDeChecada? {
+        val espera = CompletableDeferred<RespuestaDeChecada?>()
+        esperando[llave] = espera
+        try {
+            alcance.launch {
+                try {
+                    seguro { subirLoDe(staffId, conPrisa = true) }
+                } finally {
+                    espera.complete(null)   // no le tocó: espera detrás de otra suya
+                }
+            }
+            return withTimeoutOrNull(PLAZO_ENFRENTE_MS) { espera.await() }
+        } finally {
+            esperando.remove(llave)
+        }
+    }
+
+    private suspend fun subirTodo() {
+        for (staffId in dao.personasConPendientes()) {
+            if (!hayInternet()) return
+            seguro { subirLoDe(staffId, conPrisa = false) }
+        }
+    }
+
+    private suspend fun subirLoDe(staffId: String, conPrisa: Boolean) = candado(staffId).withLock {
+        while (true) {
+            val fila = siguienteEnSubir(dao.pendientesDe(staffId), reloj()) ?: break
+            val r = leerRespuestaDeChecada(transporte.enviar(fila, dao.foto(fila.llave), edad(fila), conPrisa))
+            anotar(fila, r)
+            esperando[fila.llave]?.complete(r)
+        }
+    }
+
+    private fun edad(f: ChecadaPendienteEntity): Long? {
+        val tocada = f.arranque?.let { a -> f.instanteMs?.let { InstanteMonotonico(a, it) } }
+        return edadDeLaChecada(f.ocurrioAt, tocada, instante(), reloj())
+    }
+
+    private suspend fun anotar(f: ChecadaPendienteEntity, r: RespuestaDeChecada) {
+        val ahora = reloj()
+        val reintento = ahora + esperaAntesDeReintentar(f.intentos + 1)
+        when (r) {
+            is RespuestaDeChecada.Subio -> {
+                // Una que chocó y entró tarde es de antes de lo que la caja ya sabe.
+                if (f.primerChoqueEn == null) memoria.cambiarTurno(f.venueId, f.staffId) { it.tras(f, r.timeEntryId) }
+                dao.borrar(f.llave)
+            }
+            is RespuestaDeChecada.Rechazada -> {
+                val desde = f.primerChoqueEn ?: ahora
+                if (r.definitivo || ahora - desde >= PLAZO_DE_UN_CHOQUE_MS) dao.aRevision(f.llave, r.codigo, r.mensaje)
+                else dao.aplazar(f.llave, reintento, desde, r.codigo, r.mensaje)
+            }
+            is RespuestaDeChecada.SinSaber -> dao.aplazar(f.llave, reintento, f.primerChoqueEn, r.codigo, null)
+        }
+    }
+
+    /** Un disco que falla a media subida no tira la app: la fila sigue ahí y se intenta en el siguiente pulso. */
+    private suspend fun seguro(bloque: suspend () -> Unit) {
+        try {
+            bloque()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "La fila de checadas falló: ${e.javaClass.simpleName}")
+        }
+    }
+
+    private companion object {
+        const val TAG = "ColaDeChecadas"
+    }
+}
+
+/** `POST /mobile/venues/:venueId/time-clock/registrar`. No pide sesión: la persona sale de la firma. */
+@Singleton
+class TransporteHttpDeChecadas @Inject constructor(client: OkHttpClient) : TransporteDeChecadas {
+    // El cuerpo lleva la firma y la foto: no se registra.
+    private val client = client.newBuilder().apply { interceptors().removeAll { esRegistroDeRed(it) } }.build()
+
+    override suspend fun enviar(fila: ChecadaPendienteEntity, foto: ByteArray?, edadMs: Long?, conPrisa: Boolean): RespuestaHttp {
+        val cuerpo = buildJsonObject {
+            put("tipo", fila.tipo)
+            put("llave", fila.llave)
+            put("firma", fila.firma)
+            put("ocurrioAt", Instant.ofEpochMilli(fila.ocurrioAt).toString())
+            edadMs?.let { put("edadMs", it) }
+            // Sólo uno: el SERVIDOR rechaza los dos juntos.
+            if (fila.timeEntryId != null) put("timeEntryId", fila.timeEntryId) else fila.llaveEntrada?.let { put("llaveEntrada", it) }
+            fila.nota?.let { put("nota", it) }
+            foto?.let { put("checkInPhoto", Base64.getEncoder().encodeToString(it)) }
+        }.toString()
+        val request = Request.Builder()
+            .url("${ApiConstants.BASE_URL}/mobile/venues/${fila.venueId}/time-clock/registrar")
+            // Un 500 de una checada no deja a toda la caja «Sin conexión», y su 403 lo dice la hoja, no una ventana.
+            .tag(ColaConReloj::class.java, ColaConReloj)
+            .header(ForbiddenInterceptor.BACKGROUND_HEADER, "1")
+            .apply { if (conPrisa) header(RendirseRapido.HEADER, "1") }
+            .post(cuerpo.toRequestBody("application/json".toMediaType()))
+            .build()
+        return withContext(Dispatchers.IO) {
+            try {
+                client.newCall(request).execute().use { RespuestaHttp(it.code, it.body?.string().orEmpty()) }
+            } catch (e: IOException) {
+                Log.w("⏰", "Checada sin respuesta: ${e.javaClass.simpleName}")
+                RespuestaHttp(0, "")
+            }
+        }
+    }
+}

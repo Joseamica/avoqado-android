@@ -421,6 +421,108 @@ class EstadoDelChecadorTest {
         coVerify(exactly = 1) { repo.identifyStaff(any(), any()) }
     }
 
+    // MARK: - Sin internet (hz:45c542ef:D4)
+
+    private fun recordada(id: String = "st-1") = persona(id).copy(firma = "f", sinInternet = true)
+    private fun chocada(code: String, clockOutTime: String? = null) = ErrorDelServidor("Lo que dice el SERVIDOR.", code, 409, clockOutTime, llave = "k-1")
+
+    @Test fun `Sin internet entra quien la caja recuerda, y no se le guarda el PIN a ningun dedo`() = runTest {
+        coEvery { repo.identifyStaff("2468", null) } returns Result.success(recordada())
+        checador.recordar(dedo.primeraVez())
+        checador.identificar("2468", checador.primeraVez)
+
+        assertEquals(TimeClockScreen.IDENTIFIED, checador.pantalla)
+        assertNull("Sólo el SERVIDOR dice que ese PIN es del dedo", dedo.guardado())
+    }
+
+    @Test fun `Sin internet el dedo sólo vale como su persona`() = runTest {
+        val mandar = dedo.conPinGuardado("4321")
+        coEvery { repo.identifyStaff("4321", dedo.suHuella) } returns Result.success(recordada("st-otra"))
+        checador.identificar(mandar.pin, mandar)
+        assertEquals("Ese PIN ya es de otra persona", TimeClockScreen.PIN_ENTRY, checador.pantalla)
+        assertNull(checador.staffData)
+        assertEquals(com.avoqado.pos.timeclock.data.NO_TE_CONOCE_SIN_INTERNET, checador.error)
+
+        coEvery { repo.identifyStaff("4321", dedo.suHuella) } returns Result.success(recordada("st-1"))
+        checador.identificar(mandar.pin, mandar)
+        assertEquals(TimeClockScreen.IDENTIFIED, checador.pantalla)
+    }
+
+    @Test fun `Sin conexion al identificarse no va en rojo de error`() = runTest {
+        coEvery { repo.identifyStaff("2468", null) } returns Result.failure(com.avoqado.pos.timeclock.data.SinRespuesta("Sin conexión. Este aparato…"))
+        checador.identificar("2468", null)
+        assertEquals("Sin conexión. Este aparato…", checador.error)
+        assertEquals(true, checador.neutro)
+
+        coEvery { repo.identifyStaff("2468", null) } returns Result.failure(ErrorDelServidor("PIN inválido", null, 401))
+        checador.identificar("2468", null)
+        assertEquals(false, checador.neutro)
+    }
+
+    @Test fun `Un rechazo a lo que se guardo en la caja lo quita de la fila, relee y dice lo de hoy`() = runTest {
+        coEvery { repo.olvidarChecada("k-1") } returns Unit
+        coEvery { repo.identifyStaff("2468", null) } returnsMany listOf(Result.success(persona("st-1")), Result.success(adentro()))
+        coEvery { repo.clockIn("2468", null, null) } returns Result.failure(chocada("YA_TIENE_ENTRADA"))
+
+        checador.identificar("2468", null)
+        checador.checarEntrada { pin, huella -> repo.clockIn(pin, null, huella) }
+
+        assertEquals("Ya tienes entrada desde las 20:20.", checador.error)
+        io.mockk.coVerifyOrder {
+            repo.olvidarChecada("k-1")   // antes de releer: si no, la hoja seguiría contando esa Entrada
+            repo.identifyStaff("2468", null)
+        }
+    }
+
+    @Test fun `Si la hoja ya es de otra persona, lo rechazado sigue en la fila`() = runTest {
+        val respuesta = CompletableDeferred<Result<Unit>>()
+        coEvery { repo.identifyStaff("2468", null) } returns Result.success(persona("st-1"))
+        coEvery { repo.clockIn("2468", null, null) } coAnswers { respuesta.await() }
+        checador.identificar("2468", null)
+        val toque = launch { checador.checarEntrada { pin, huella -> repo.clockIn(pin, null, huella) } }
+        runCurrent()
+        checador.empezarDeNuevo()
+        respuesta.complete(Result.failure(chocada("YA_TIENE_ENTRADA")))
+        toque.join()
+
+        coVerify(exactly = 0) { repo.olvidarChecada(any()) }
+    }
+
+    @Test fun `La Salida que no encontro su entrada lo dice como el SERVIDOR, no que el turno se cerro`() = runTest {
+        coEvery { repo.olvidarChecada("k-1") } returns Unit
+        coEvery { repo.identifyStaff("2468", null) } returnsMany listOf(Result.success(adentro("te-1")), Result.success(persona("st-1")))
+        checador.identificar("2468", null)
+        checador.checarSalida<Unit> { _, _, _ -> Result.failure(chocada("ENTRADA_NO_ENCONTRADA")) }
+        assertEquals("Lo que dice el SERVIDOR.", checador.error)
+
+        coEvery { repo.identifyStaff("2468", null) } returnsMany listOf(Result.success(adentro("te-1")), Result.failure(sinRespuesta))
+        checador.identificar("2468", null)
+        checador.checarSalida<Unit> { _, _, _ -> Result.failure(chocada("YA_TIENE_SALIDA", salida)) }
+        assertEquals("Ese turno ya se cerró a las 02:05.", checador.error)
+    }
+
+    @Test fun `Un descanso rechazado relee y sale de Tipo de descanso si ya no toca`() = runTest {
+        coEvery { repo.olvidarChecada("k-1") } returns Unit
+        coEvery { repo.identifyStaff("2468", null) } returnsMany listOf(Result.success(adentro()), Result.success(adentro().copy(onBreak = true)))
+        checador.identificar("2468", null)
+        checador.pantalla = TimeClockScreen.BREAK_SELECTION
+        checador.checarDescanso<Unit> { _, _ -> Result.failure(chocada("YA_EN_DESCANSO")) }
+
+        assertEquals(TimeClockScreen.IDENTIFIED, checador.pantalla)
+        assertEquals("Lo que dice el SERVIDOR.", checador.error)
+        assertEquals("El botón ya dice «Terminar descanso»", true, checador.staffData?.onBreak)
+    }
+
+    @Test fun `El acuse dice si quedo guardado en la caja`() {
+        val conRed = com.avoqado.pos.timeclock.data.ChecadaRegistrada()
+        val sinRed = conRed.copy(guardadaAqui = true, sinConexion = true)
+        assertEquals("Entrada registrada a las 09:02.", acuseDeLaChecada("Entrada", " registrada", "09:02", conRed))
+        assertEquals("Entrada a las 09:02, con tu foto · Sin conexión: se guardó en este aparato y sube sola.",
+            acuseDeLaChecada("Entrada", " registrada", "09:02", sinRed, ", con tu foto"))
+        assertEquals("Descanso iniciado a las 09:02 · Se guardó en este aparato y sube solo.",
+            acuseDeLaChecada("Descanso iniciado", "", "09:02", sinRed.copy(sinConexion = false)))
+    }
+
     // MARK: - T2 · «Hola, X» no se queda abierto (como un kiosco)
 
     @Test fun `Identificado y 60 s sin tocar nada vuelve al teclado, y un toque reinicia la cuenta`() = runTest {

@@ -326,6 +326,29 @@ class AppStateVenueRecoveryTest {
         rehecha("se activaron las reservas") { reservas = true }
     }
 
+    @Test
+    fun `hz 45c542ef D4 las checadas que el servidor no acepto suman en por revisar, las de la sucursal abierta`() = runTest {
+        var sucursal = "venue-1"
+        fun fila(llave: String) = com.avoqado.pos.timeclock.data.ChecadaPendienteEntity(
+            llave = llave, venueId = "v", staffId = "ana", nombre = "Ana", tipo = "ENTRADA", ocurrioAt = 0, firma = "f",
+        )
+        val appState = createAppState(
+            true, {}, {}, {}, onOutboxStart = {},
+            configurarSesion = { every { venueId } answers { sucursal } },
+            colaDeChecadas = mockk {
+                every { porRevisar("venue-1") } returns MutableStateFlow(listOf(fila("a"), fila("b")))
+                every { porRevisar("venue-2") } returns MutableStateFlow(emptyList())
+            },
+        )
+        advanceUntilIdle()
+        assertEquals(2, appState.payLaterReviewCount.first())
+
+        sucursal = "venue-2"
+        appState.refreshTabsSiCambio()
+        advanceUntilIdle()
+        assertEquals(0, appState.payLaterReviewCount.first())
+    }
+
     // ── hz:e218a244:D1: si entra OTRA persona, la venta a medias se guarda ANTES de rehacer la pantalla (que destruye el carrito). ──
 
     @Test
@@ -1434,6 +1457,7 @@ class AppStateVenueRecoveryTest {
         /** D17: si viene, el arranque espera aquí (renovación del token) antes de pedir `/settings`. */
         reparacion: kotlinx.coroutines.CompletableDeferred<Unit>? = null,
         avisosDeCambio: com.avoqado.pos.payment.presentation.AvisosDeCambioDeMesa? = null,
+        colaDeChecadas: com.avoqado.pos.timeclock.data.ColaDeChecadas? = null,
     ): AppState {
         val secureStorage = storageReal ?: mockk<SecureStorage>(relaxed = true) {
             every { isLoggedIn } returns true
@@ -1523,6 +1547,7 @@ class AppStateVenueRecoveryTest {
                 coEvery { pendientes(any()) } returns cobrosEnMaquina
             },
             avisosDeCambioDeMesa = avisosDeCambio,
+            colaDeChecadas = colaDeChecadas,
         )
         if (resolverReal == null) return plantilla
         // La fábrica generada ejecuta también la inyección de miembros de Hilt.

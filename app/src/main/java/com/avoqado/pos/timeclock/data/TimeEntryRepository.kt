@@ -3,6 +3,9 @@ package com.avoqado.pos.timeclock.data
 import android.util.Log
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
+import com.avoqado.pos.core.data.network.RendirseRapido
+import com.avoqado.pos.core.util.VenueTimeZone
+import com.avoqado.pos.dactilar.DedoAPin
 import com.avoqado.pos.dactilar.HuellaDelPin
 import com.avoqado.pos.timeclock.data.model.StaffData
 import com.avoqado.pos.timeclock.data.model.StaffIdentifyRequest
@@ -26,6 +29,9 @@ import javax.inject.Singleton
 class TimeEntryRepository @Inject constructor(
     private val secureStorage: SecureStorage,
     client: OkHttpClient,
+    /** Lo que hace que el reloj funcione sin internet (hz:45c542ef:D4). Sin ellos (las pruebas de antes), pide internet como siempre. */
+    private val memoria: MemoriaDelChecador? = null,
+    private val cola: ColaDeChecadas? = null,
 ) {
     // Los cuerpos del checador contienen PIN y no deben registrarse.
     private val client = client.newBuilder()
@@ -33,11 +39,22 @@ class TimeEntryRepository @Inject constructor(
         .build()
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val pinRegex = Regex("^\\d{4,10}$")
+    internal var reloj: () -> Long = System::currentTimeMillis
+    internal var relojQueNadieMueve: () -> Long = { System.nanoTime() / 1_000_000 }
+
+    /** PIN sin reconocer seguidos, sin internet: ahí no está el límite del SERVIDOR, así que lo pone la caja. */
+    private var desconocidos = 0
+    private var esperaHasta: Long? = null
 
     /** La sucursal de la sesión: la del dedo en el teclado del checador (hz:45c542ef:D1). */
     val venueId: String? get() = secureStorage.venueId
 
-    /** [huella]: el PIN viene de la cajita y sólo vale como esa persona (hz:45c542ef:D1). Sin ella, el cuerpo es el de siempre. */
+    /**
+     * [huella]: el PIN viene de la cajita y sólo vale como esa persona (hz:45c542ef:D1). Sin ella, el cuerpo es el de siempre.
+     *
+     * hz:45c542ef:D4: si nadie contesta (o el SERVIDOR truena), la reconoce la memoria de esta caja ([StaffData.sinInternet]), con el turno
+     * como lo dejó la última vez. Quien nunca se ha identificado aquí con internet no puede: sale [SinRespuesta] y lo dice.
+     */
     suspend fun identifyStaff(pin: String, huella: HuellaDelPin? = null): Result<StaffData> {
         val venueId = secureStorage.venueId ?: return Result.failure(Exception("No venue"))
         val normalizedPin = pin.trim()
@@ -46,12 +63,14 @@ class TimeEntryRepository @Inject constructor(
             return Result.failure(Exception("Ingresa un PIN válido de 4 a 10 dígitos"))
         }
 
+        val epoca = withContext(Dispatchers.IO) { memoria?.epoca() } ?: 0L
         return try {
             val body = json.encodeToString(StaffIdentifyRequest.serializer(), StaffIdentifyRequest(normalizedPin, huella?.paraStaffVenueId, huella?.huellaRevision))
                 .toRequestBody("application/json".toMediaType())
 
             val request = Request.Builder()
                 .url("${ApiConstants.BASE_URL}/mobile/venues/$venueId/time-clock/identify")
+                .header(RendirseRapido.HEADER, "1")
                 .post(body)
                 .build()
 
@@ -64,17 +83,121 @@ class TimeEntryRepository @Inject constructor(
                 val result = json.decodeFromString<StaffIdentifyResponse>(responseBody)
                 val staffData = result.toStaffDataOrNull()
                 if (staffData != null) {
-                    Result.success(staffData)
+                    Result.success(recordarla(venueId, normalizedPin, staffData, result.firma, epoca))
                 } else {
                     Result.failure(Exception(result.message ?: "No se pudo identificar al usuario"))
                 }
             } else {
-                Result.failure(ErrorDelServidor(parseErrorMessage(responseBody, "PIN incorrecto"), parseErrorCode(responseBody), responseCode))
+                val rechazo = ErrorDelServidor(parseErrorMessage(responseBody, "PIN incorrecto"), parseErrorCode(responseBody), responseCode)
+                if (responseCode == 401 || rechazo.code == DedoAPin.HUELLA_PIN_VIEJO) {
+                    withContext(Dispatchers.IO) { memoria?.olvidar(venueId, normalizedPin) }
+                }
+                if (responseCode >= 500) deLaMemoria(venueId, normalizedPin) ?: Result.failure(rechazo) else Result.failure(rechazo)
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
-            Log.e("⏰", "Identify staff error: ${e.message}")
-            Result.failure(Exception(humanNetworkMessage(e)))
+            // Sin respuesta, o contestó algo que no es Avoqado (el portal del WiFi).
+            Log.w("⏰", "Identificar sin respuesta: ${e.javaClass.simpleName}")
+            deLaMemoria(venueId, normalizedPin) ?: Result.failure(SinRespuesta(humanNetworkMessage(e)))
         }
+    }
+
+    /** La caja se queda con lo que dijo el SERVIDOR, y la hoja ve además lo que esa persona checó aquí y él todavía no contesta. */
+    private suspend fun recordarla(venueId: String, pin: String, staff: StaffData, firma: String?, epoca: Long): StaffData {
+        if (memoria == null || cola == null || firma == null) return staff
+        val turno = if (staff.clockedIn) TurnoRecordado(staff.clockInTime.orEmpty(), staff.entryId, enDescanso = staff.onBreak) else null
+        val conFirma = staff.copy(firma = firma)
+        return try {
+            withContext(Dispatchers.IO) {
+                memoria.recordar(
+                    venueId, pin,
+                    PersonaRecordada(staff.id, staff.name, staff.role, staff.roleDisplayName, staff.requireClockInPhoto, firma, turno, reloj()),
+                    epoca,
+                )
+                val ahora = cola.turnoAhora(venueId, staff.id, turno)
+                cola.alIdentificarse(staff.id)
+                if (ahora == turno) conFirma else conFirma.conTurno(ahora)
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("⏰", "No se pudo leer la fila de checadas: ${e.javaClass.simpleName}")
+            conFirma
+        }
+    }
+
+    /** Quien tiene ese PIN según esta caja. null: esta caja no tiene memoria. */
+    private suspend fun deLaMemoria(venueId: String, pin: String): Result<StaffData>? {
+        val fila = cola ?: return null
+        if (memoria == null) return null
+        esperaHasta?.takeIf { relojQueNadieMueve() < it }?.let { return Result.failure(SinRespuesta(ESPERA_30_SEGUNDOS)) }
+        val persona = withContext(Dispatchers.IO) { memoria.buscar(venueId, pin) }
+        if (persona == null) {
+            if (++desconocidos >= DESCONOCIDOS_SEGUIDOS) {
+                desconocidos = 0
+                esperaHasta = relojQueNadieMueve() + 30_000
+            }
+            return Result.failure(SinRespuesta(NO_TE_CONOCE_SIN_INTERNET))
+        }
+        desconocidos = 0
+        val turno = runCatching { fila.turnoAhora(venueId, persona.staffId, persona.turno) }.getOrDefault(persona.turno)
+        return Result.success(
+            StaffData(
+                id = persona.staffId, name = persona.nombre, role = persona.role, roleDisplayName = persona.roleDisplayName,
+                requireClockInPhoto = persona.pideFoto, firma = persona.firma, sinInternet = true,
+            ).conTurno(turno?.takeUnless { turnoAcabado(it.clockInTime, java.time.Instant.ofEpochMilli(reloj())) }),
+        )
+    }
+
+    /**
+     * Una checada de [staff] (hz:45c542ef:D4). Con su firma se guarda en la caja ANTES de salir y, si no hay internet, sube sola después. Sin
+     * firma (SERVIDOR viejo, aparato sin registrar) o si el disco no deja guardar, va por las rutas de siempre, que piden internet.
+     */
+    suspend fun checar(
+        staff: StaffData,
+        tipo: TipoDeChecada,
+        pin: String,
+        huella: HuellaDelPin? = null,
+        nota: String? = null,
+        foto: ByteArray? = null,
+        descanso: String? = null,
+    ): Result<ChecadaRegistrada> {
+        val venueId = secureStorage.venueId ?: return Result.failure(Exception("No venue"))
+        if (cola != null && staff.firma != null) {
+            val deSuTurno = tipo != TipoDeChecada.ENTRADA
+            val fila = ChecadaPendienteEntity(
+                llave = java.util.UUID.randomUUID().toString(),
+                venueId = venueId,
+                staffId = staff.id,
+                nombre = staff.name,
+                tipo = tipo.name,
+                ocurrioAt = reloj(),
+                firma = staff.firma,
+                timeEntryId = staff.entryId.takeIf { deSuTurno },
+                llaveEntrada = staff.llaveEntrada.takeIf { deSuTurno && staff.entryId == null },
+                nota = nota?.take(NOTA_MAXIMA),
+                foto = foto,
+            )
+            try {
+                return cola.checar(fila)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("⏰", "La checada no se pudo guardar en la caja (${e.javaClass.simpleName}): va directo al SERVIDOR")
+            }
+        }
+        return when (tipo) {
+            TipoDeChecada.ENTRADA -> clockInConSelfie(pin, nota, foto, huella).map { ChecadaRegistrada(fotoGuardada = it) }
+            TipoDeChecada.SALIDA -> clockOut(pin, nota, huella, staff.entryId).map { ChecadaRegistrada(horas = it) }
+            TipoDeChecada.INICIO_DESCANSO -> startBreak(pin, descanso, huella).map { ChecadaRegistrada() }
+            TipoDeChecada.FIN_DESCANSO -> endBreak(pin, nota, huella).map { ChecadaRegistrada() }
+        }
+    }
+
+    /** La hoja ya le dijo a la persona por qué no se registró: no se queda en la fila ([ErrorDelServidor.llave]). */
+    suspend fun olvidarChecada(llave: String) {
+        runCatching { cola?.quitar(llave) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
     }
 
     suspend fun clockIn(pin: String, note: String? = null, huella: HuellaDelPin? = null): Result<Unit> =
@@ -82,8 +205,8 @@ class TimeEntryRepository @Inject constructor(
 
     /**
      * Marca Entrada con la foto de entrada (JPEG) cuando el negocio la pide: viaja en base64 en la misma petición y el
-     * servidor la guarda en su almacén privado. Sin red no hay checada (el PIN lo valida el servidor), así que la foto
-     * tampoco se guarda en el aparato: se toma otra vez al reintentar.
+     * servidor la guarda en su almacén privado. Por este camino (quien no trae firma) no hay checada sin red y la foto no
+     * se guarda en el aparato; con firma va por [checar], que guarda las dos.
      *
      * Devuelve si el servidor de verdad GUARDÓ la foto: si su almacén falla, registra la entrada sin ella, y el acuse no
      * puede decir «con tu foto» (visto en el banco del encargo b0c1a1).
@@ -164,9 +287,8 @@ class TimeEntryRepository @Inject constructor(
  *
  * Antes se le enseñaba la excepción cruda —"Failed to connect to
  * /10.55.2.158:3000"— a quien sólo quiere marcar su entrada: no entiende qué
- * pasó, no sabe si quedó registrado, y no tiene idea de qué hacer. El reloj es
- * de los pocos flujos que EXIGEN internet (el turno se lleva en el server, no
- * en este equipo), así que decirlo claro es lo único útil.
+ * pasó, no sabe si quedó registrado, y no tiene idea de qué hacer. Sólo sale a
+ * quien este aparato no recuerda (o sin firma): los demás checan sin internet ([checar]).
  */
 private fun humanNetworkMessage(e: Exception): String = when (e) {
     is java.net.UnknownHostException,
@@ -178,6 +300,30 @@ private fun humanNetworkMessage(e: Exception): String = when (e) {
             "revisa la red e inténtalo de nuevo."
     else -> e.message?.takeIf { it.isNotBlank() && !it.contains("Failed to connect", ignoreCase = true) }
         ?: "No se pudo completar la acción. Inténtalo de nuevo."
+}
+
+/** Quien nunca se identificó en esta caja con internet (hz:45c542ef:D4). */
+internal const val NO_TE_CONOCE_SIN_INTERNET = "Sin conexión. Este aparato todavía no conoce tu PIN: la primera vez necesita internet."
+internal const val ESPERA_30_SEGUNDOS = "Sin conexión. Espera 30 segundos y vuelve a intentar."
+private const val DESCONOCIDOS_SEGUIDOS = 5
+
+/** La del SERVIDOR (`checadorDelPos.schema.ts`). */
+private const val NOTA_MAXIMA = 500
+
+private fun StaffData.conTurno(t: TurnoRecordado?) = copy(
+    clockedIn = t != null, onBreak = t?.enDescanso == true, clockInTime = t?.clockInTime, entryId = t?.timeEntryId, llaveEntrada = t?.llaveEntrada,
+    lastEntry = null,
+)
+
+/**
+ * Un turno que nadie cerró se da por acabado a las 4:00 del día siguiente, con 12 h por lo menos: es la regla con que el SERVIDOR cierra las
+ * salidas olvidadas. Sin internet la caja la aplica sola, para ofrecer «Entrada» a quien ayer no marcó su salida.
+ */
+internal fun turnoAcabado(clockInTime: String, ahora: java.time.Instant): Boolean {
+    val entrada = runCatching { java.time.Instant.parse(clockInTime) }.getOrNull() ?: return false
+    val local = VenueTimeZone.at(entrada).toLocalDateTime()
+    val corte = local.toLocalDate().atTime(4, 0).let { if (it.isAfter(local)) it else it.plusDays(1) }
+    return ahora >= maxOf(VenueTimeZone.fromLocalDateTime(corte).toInstant(), entrada.plusSeconds(12 * 3_600))
 }
 
 /** `{"timeEntry":{"totalHours":"7.5"}}` (texto o número) → 7.5. Cualquier otra forma → null. */
@@ -198,7 +344,14 @@ internal fun fotoGuardada(body: String): Boolean = runCatching {
  * Es una `Exception` como siempre; quien no mira el `code` no nota nada. [status]: el HTTP de la respuesta (el checador relee ante un 400
  * sin `code`, T2). [clockOutTime]: en un 409 `TURNO_YA_CERRADO`, cuándo se cerró ese turno (ISO; campo opcional del SERVIDOR, W3').
  */
-class ErrorDelServidor(message: String, val code: String? = null, val status: Int? = null, val clockOutTime: String? = null) : Exception(message)
+class ErrorDelServidor(
+    message: String,
+    val code: String? = null,
+    val status: Int? = null,
+    val clockOutTime: String? = null,
+    /** La checada que rechazó, si estaba guardada en la caja: quien la tiene enfrente la quita ([ColaDeChecadas.quitar]). */
+    val llave: String? = null,
+) : Exception(message)
 
 /** La petición del checador salió (o pudo salir) y no hubo respuesta: el SERVIDOR pudo haberla registrado. La hoja dice el aviso y no relee (W9, hz:45c542ef:D1): el siguiente toque trae su 400/409. */
 class SinRespuesta(message: String) : Exception(message)

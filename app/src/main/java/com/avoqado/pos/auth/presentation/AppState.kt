@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
@@ -81,6 +82,8 @@ class AppState @Inject constructor(
     private val sincronizadorDeHuellas: com.avoqado.pos.dactilar.SincronizadorDeHuellas? = null,
     /** Huella: la lista y los PINs se vacían al terminar la sesión del aparato (el secreto de la caja se queda). Default para las pruebas de JVM. */
     private val almacenDactilar: com.avoqado.pos.dactilar.AlmacenDactilar? = null,
+    /** hz:45c542ef:D4: las checadas que el SERVIDOR no aceptó suman en «por revisar». Default para las pruebas de JVM. */
+    private val colaDeChecadas: com.avoqado.pos.timeclock.data.ColaDeChecadas? = null,
 ) : ViewModel() {
 
     /**
@@ -149,6 +152,9 @@ class AppState @Inject constructor(
      */
     private var kioskVenue: String? = sesionDelKiosco()
 
+    /** De qué sucursal se cuentan las checadas por revisar. Se pone al día en [notifyDeviceSessionChanged]. */
+    private val sucursalDeLasChecadas = MutableStateFlow(if (colaDeChecadas != null) secureStorage.venueId else null)
+
     private fun sesionDelKiosco(): String? = if (secureStorage.isLoggedIn) secureStorage.venueId else null
 
     private fun detenerRedLocal() {
@@ -177,6 +183,7 @@ class AppState @Inject constructor(
         // Codex ANDROID r1 A-8: los contadores y la cuarentena de «Pagar después» siguen a la sucursal de la sesión.
         payLaterQueue?.alCambiarLaSesion()
         pendingGrantQueue?.alCambiarLaSesion()
+        if (colaDeChecadas != null) sucursalDeLasChecadas.value = secureStorage.venueId
         // D40: y lo que la cola del cajón de ESTA sucursal todavía va a subir.
         cashDrawerRepository.recontarMovimientosPorSubir()
         // D8: y los carritos guardados (también al entrar y salir, no sólo al cambiar de sucursal).
@@ -513,11 +520,13 @@ class AppState @Inject constructor(
      */
     val reservationQuarantinedCount: kotlinx.coroutines.flow.Flow<Int> get()=reservationRepository.quarantinedCount
 
-    /** Lo de las colas propias que una persona tiene que ver: «Pagar después» y paquetes cobrados sin entregar (D4). */
+    /** Lo de las colas propias que una persona tiene que ver: «Pagar después», paquetes cobrados sin entregar (D4) y checadas sin aceptar. */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val payLaterReviewCount: kotlinx.coroutines.flow.Flow<Int> = combine(
         payLaterQueue?.porRevisar ?: kotlinx.coroutines.flow.flowOf(0),
         pendingGrantQueue?.porRevisar ?: kotlinx.coroutines.flow.flowOf(0),
-    ) { cuentas, paquetes -> cuentas + paquetes }
+        sucursalDeLasChecadas.flatMapLatest { it?.let { v -> colaDeChecadas?.porRevisar(v) } ?: kotlinx.coroutines.flow.flowOf(emptyList()) },
+    ) { cuentas, paquetes, checadas -> cuentas + paquetes + checadas.size }
 
     val reconciliationCount: StateFlow<Int> by lazy {
         // Los cobros en efectivo interrumpidos (la app murió a media petición) también piden a una persona.

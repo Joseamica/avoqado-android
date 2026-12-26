@@ -51,6 +51,12 @@ class AvoqadoApp : Application() {
      */
     @Inject lateinit var vigilanteDeImpresoras: com.avoqado.pos.printing.data.VigilanteDeImpresoras
 
+    /**
+     * hz:45c542ef:D4: las checadas guardadas sin internet suben solas, haya sesión o no (la firma de cada una dice de quién es).
+     * Espejo obligatorio en `desktop/.../Arranque.iniciar`.
+     */
+    @Inject lateinit var colaDeChecadas: com.avoqado.pos.timeclock.data.ColaDeChecadas
+
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     override fun onCreate() {
@@ -67,6 +73,7 @@ class AvoqadoApp : Application() {
         cancelacionDeCobroCoordinator.start()
         solicitudesDeTarjeta.start()
         vigilanteDeImpresoras.start()
+        colaDeChecadas.start()
 
         // El kiosco: el interruptor del aparato manda, y el motor sólo se
         // enchufa una vez. Apagado (lo normal) esto no hace absolutamente

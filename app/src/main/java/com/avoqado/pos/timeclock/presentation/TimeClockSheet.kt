@@ -42,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.avoqado.pos.dactilar.DelDedo
+import com.avoqado.pos.dactilar.HuellaDelPin
 import com.avoqado.pos.dactilar.TecladoConHuella
 import com.avoqado.pos.dactilar.alTeclado
 import com.avoqado.pos.dactilar.rememberDelDedo
@@ -50,7 +51,9 @@ import com.avoqado.pos.designsystem.theme.AvoqadoAdaptiveSizeClass
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Success
 import com.avoqado.pos.designsystem.theme.Warning
+import com.avoqado.pos.timeclock.data.ChecadaRegistrada
 import com.avoqado.pos.timeclock.data.TimeEntryRepository
+import com.avoqado.pos.timeclock.data.TipoDeChecada
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -133,6 +136,41 @@ fun TimeClockSheet(
         }
     }
     val timeDisplay = currentTime.format(DateTimeFormatter.ofPattern("HH:mm"))
+
+    /**
+     * Toda checada sale de aquí. Con la firma de la persona se guarda en la caja antes de mandarla (hz:45c542ef:D4). El acuse dice la hora
+     * del toque, que es la que se registra, aunque el SERVIDOR tarde en contestar.
+     */
+    fun checar(tipo: TipoDeChecada, foto: ByteArray? = null, descanso: String? = null, dicho: (hora: String, r: ChecadaRegistrada) -> String) {
+        val staff = checador.staffData
+        if (isLoading || staff == null) return
+        val hora = horaActual()
+        val nota = note.ifBlank { null }
+        isLoading = true
+        scope.launch {
+            val accion: suspend (String, HuellaDelPin?) -> Result<ChecadaRegistrada> =
+                { suPin, huella -> repository.checar(staff, tipo, suPin, huella, nota, foto, descanso) }
+            when (tipo) {
+                TipoDeChecada.ENTRADA -> checador.checarEntrada(accion)
+                TipoDeChecada.SALIDA -> checador.checarSalida { suPin, huella, _ -> accion(suPin, huella) }
+                TipoDeChecada.INICIO_DESCANSO, TipoDeChecada.FIN_DESCANSO -> checador.checarDescanso(accion)
+            }.onSuccess { acuse = dicho(hora, it) }
+            isLoading = false
+        }
+    }
+    fun marcarEntrada() {
+        // El negocio pide foto: primero la selfie; la Entrada sale desde esa pantalla.
+        if (staffData?.requireClockInPhoto == true) {
+            error = null
+            currentScreen = TimeClockScreen.SELFIE
+        } else {
+            checar(TipoDeChecada.ENTRADA) { hora, r -> acuseDeLaChecada("Entrada", " registrada", hora, r) }
+        }
+    }
+    fun marcarSalida() = checar(TipoDeChecada.SALIDA) { hora, r ->
+        // Las horas netas del SERVIDOR (sin descansos); la caja nunca las resta a mano (W3).
+        acuseDeLaChecada("Salida", " registrada", hora, r) + r.horas?.let { " Trabajaste ${horasEnPalabras(it)}." }.orEmpty()
+    }
 
     // T2: identificado y 60 s sin tocar nada, de vuelta al teclado (como un kiosco). Con el acuse en pantalla no corre: «Entendido»
     // cierra la hoja.
@@ -297,7 +335,7 @@ fun TimeClockSheet(
                         Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
                         Text(
                             text = it,
-                            color = MaterialTheme.colorScheme.error,
+                            color = if (checador.neutro) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
@@ -427,20 +465,7 @@ fun TimeClockSheet(
                         if (!staff.clockedIn) {
                             PrimaryButton(
                                 text = "Entrada",
-                                onClick = {
-                                    // El negocio pide foto: primero la selfie; la Entrada sale desde esa pantalla.
-                                    if (staff.requireClockInPhoto) {
-                                        error = null
-                                        currentScreen = TimeClockScreen.SELFIE
-                                    } else {
-                                        scope.launch {
-                                            isLoading = true
-                                            checador.checarEntrada { suPin, huella -> repository.clockIn(suPin, note.ifBlank { null }, huella) }
-                                                .onSuccess { acuse = "Entrada registrada a las ${horaActual()}." }
-                                            isLoading = false
-                                        }
-                                    }
-                                },
+                                onClick = ::marcarEntrada,
                                 isLoading = isLoading,
                                 fullWidth = true,
                             )
@@ -457,12 +482,7 @@ fun TimeClockSheet(
                                 PrimaryButton(
                                     text = "Terminar descanso",
                                     onClick = {
-                                        scope.launch {
-                                            isLoading = true
-                                            checador.conSuPin { suPin, huella -> repository.endBreak(suPin, note.ifBlank { null }, huella) }
-                                                .onSuccess { acuse = "Descanso terminado a las ${horaActual()}." }
-                                            isLoading = false
-                                        }
+                                        checar(TipoDeChecada.FIN_DESCANSO) { hora, r -> acuseDeLaChecada("Descanso terminado", "", hora, r) }
                                     },
                                     isLoading = isLoading,
                                     fullWidth = true,
@@ -470,18 +490,7 @@ fun TimeClockSheet(
                             }
                             PrimaryButton(
                                 text = "Salida",
-                                onClick = {
-                                    scope.launch {
-                                        isLoading = true
-                                        checador.checarSalida { suPin, huella, turno -> repository.clockOut(suPin, note.ifBlank { null }, huella, turno) }
-                                            .onSuccess { horas ->
-                                                // Las horas netas del SERVIDOR (sin descansos); la caja nunca las resta a mano (W3).
-                                                val trabajado = horas?.let { " Trabajaste ${horasEnPalabras(it)}." }.orEmpty()
-                                                acuse = "Salida registrada a las ${horaActual()}.$trabajado"
-                                            }
-                                        isLoading = false
-                                    }
-                                },
+                                onClick = ::marcarSalida,
                                 isLoading = isLoading,
                                 fullWidth = true,
                             )
@@ -489,6 +498,19 @@ fun TimeClockSheet(
                     }
 
                     Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
+
+                    // hz:45c542ef:D4: sin internet la caja no sabe si checó en otro aparato: la persona sí.
+                    if (staff.sinInternet) {
+                        Text(
+                            text = "Sin conexión: es lo último que supo este aparato. ¿No es así?",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                        TextButton(onClick = { if (staff.clockedIn) marcarEntrada() else marcarSalida() }, enabled = !isLoading) {
+                            Text(if (staff.clockedIn) "Marcar entrada" else "Marcar salida")
+                        }
+                    }
 
                     // "Cambiar usuario" button (matching iOS)
                     TextButton(onClick = {
@@ -515,27 +537,19 @@ fun TimeClockSheet(
                     )
                     Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
 
-                    fun marcarEntrada(selfie: ByteArray?) {
-                        scope.launch {
-                            isLoading = true
-                            // hz:45c542ef:D1: un `HUELLA_PIN_VIEJO` aquí también regresa al teclado (nunca se reintenta con ese PIN).
-                            checador.checarEntrada { suPin, huella -> repository.clockInConSelfie(suPin, note.ifBlank { null }, selfie, huella) }
-                                .onSuccess { guardada ->
-                                    acuse = when {
-                                        guardada -> "Entrada registrada a las ${horaActual()}, con tu foto."
-                                        selfie != null ->
-                                            "Entrada registrada a las ${horaActual()}. Tu foto no se pudo guardar: tu gerente la verá «Sin foto»."
-                                        else -> "Entrada registrada a las ${horaActual()}, sin foto (este aparato no pudo tomarla)."
-                                    }
-                                }
-                            isLoading = false
+                    // hz:45c542ef:D1: un `HUELLA_PIN_VIEJO` aquí también regresa al teclado (nunca se reintenta con ese PIN).
+                    fun marcarEntradaCon(selfie: ByteArray?) = checar(TipoDeChecada.ENTRADA, foto = selfie) { hora, r ->
+                        when {
+                            selfie == null -> acuseDeLaChecada("Entrada", " registrada", hora, r, ", sin foto (este aparato no pudo tomarla)")
+                            r.guardadaAqui || r.fotoGuardada -> acuseDeLaChecada("Entrada", " registrada", hora, r, ", con tu foto")
+                            else -> acuseDeLaChecada("Entrada", " registrada", hora, r) + " Tu foto no se pudo guardar: tu gerente la verá «Sin foto»."
                         }
                     }
 
                     SelfieDeEntrada(
                         enviando = isLoading,
-                        onFoto = { jpeg -> marcarEntrada(jpeg) },
-                        onSinCamara = { marcarEntrada(null) },
+                        onFoto = { jpeg -> marcarEntradaCon(jpeg) },
+                        onSinCamara = { marcarEntradaCon(null) },
                         onCancelar = {
                             error = null
                             currentScreen = TimeClockScreen.IDENTIFIED
@@ -571,14 +585,8 @@ fun TimeClockSheet(
                             PrimaryButton(
                                 text = "${breakType.duration} ${breakType.name}",
                                 onClick = {
-                                    scope.launch {
-                                        isLoading = true
-                                        checador.conSuPin { suPin, huella -> repository.startBreak(suPin, breakType.id, huella) }
-                                            .onSuccess {
-                                                acuse = "Descanso iniciado a las ${horaActual()} " +
-                                                    "(${breakType.duration} ${breakType.name})."
-                                            }
-                                        isLoading = false
+                                    checar(TipoDeChecada.INICIO_DESCANSO, descanso = breakType.id) { hora, r ->
+                                        acuseDeLaChecada("Descanso iniciado", "", hora, r, " (${breakType.duration} ${breakType.name})")
                                     }
                                 },
                                 isLoading = isLoading,
@@ -591,7 +599,7 @@ fun TimeClockSheet(
                         Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
                         Text(
                             text = it,
-                            color = MaterialTheme.colorScheme.error,
+                            color = if (checador.neutro) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
@@ -623,6 +631,16 @@ fun TimeClockSheet(
 private fun horaActual(): String =
     com.avoqado.pos.core.util.VenueTimeZone.now()
         .format(DateTimeFormatter.ofPattern("HH:mm"))
+
+/**
+ * Lo que se le dice al registrarse. Si se quedó guardada en la caja (hz:45c542ef:D4), con todas sus letras; sin «Sin conexión» cuando hay
+ * internet y el SERVIDOR sólo tardó.
+ */
+internal fun acuseDeLaChecada(que: String, verbo: String, hora: String, r: ChecadaRegistrada, detalle: String = ""): String {
+    if (!r.guardadaAqui) return "$que$verbo a las $hora$detalle."
+    val sola = if (verbo.isEmpty()) "solo" else "sola"   // el descanso · la entrada, la salida
+    return "$que a las $hora$detalle · ${if (r.sinConexion) "Sin conexión: se" else "Se"} guardó en este aparato y sube $sola."
+}
 
 /** Las horas netas del SERVIDOR en palabras: 5.33 → «5 h 20 min». */
 internal fun horasEnPalabras(horas: Double): String {
