@@ -699,7 +699,7 @@ class CreateReservationViewModelTest {
         assertEquals(2, mandado.size)
         assertEquals("eva", vm.draft.value.assignedStaffId)
         assertEquals(
-            "Sin conexión: no sabemos si se guardó. Aquí ves la reserva como está guardada ahora.",
+            "Aquí ves la reserva como está guardada ahora. Si falta tu cambio, hazlo otra vez y toca «Guardar».",
             vm.result.value?.exceptionOrNull()?.message,
         )
 

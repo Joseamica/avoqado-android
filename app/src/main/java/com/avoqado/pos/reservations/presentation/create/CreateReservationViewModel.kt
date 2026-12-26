@@ -519,7 +519,7 @@ class CreateReservationViewModel @Inject constructor(
 
     /** Se perdió una respuesta y la persona ya cambió algo: antes de mandar otra cosa, cómo quedó. */
     private suspend fun leerAntesDeMandar(id: String): Result<Reservation?> = repository.fetchOne(id).fold(
-        onSuccess = { Result.failure(ReservationRepository.UnknownOutcomeException(EDITAR_SIN_SABER_CON_RELEIDA, it)) },
+        onSuccess = { Result.failure(ReservationRepository.UnknownOutcomeException(EDITAR_ASI_QUEDO, it)) },
         onFailure = {
             Result.failure(
                 if (com.avoqado.pos.core.data.network.ServerErrorText.isOffline(it)) {
@@ -623,9 +623,9 @@ class CreateReservationViewModel @Inject constructor(
             val requestDraft = if (sinServicio) d.copy(durationMinutes = duracionSinServicio ?: d.durationMinutes) else d
             val useBaseWindow = usesStaffAwareAppointment(requestDraft)
             val llave = llaveDelFormulario()
-            val sinRespuesta = enDuda
+            val primeroLeer = _isEditing.value && enDuda != null && enDuda != requestDraft
             val respuesta = if (_isEditing.value && editingId != null) {
-                if (sinRespuesta != null && sinRespuesta != requestDraft) leerAntesDeMandar(editingId!!)
+                if (primeroLeer) leerAntesDeMandar(editingId!!)
                 else repository.updateReservation(editingId!!, requestDraft.toUpdateRequest(leida ?: requestDraft), llave)
             } else {
                 repository.createReservation(
@@ -651,7 +651,7 @@ class CreateReservationViewModel @Inject constructor(
                 else -> (respuesta.exceptionOrNull() as? ReservationRepository.UnknownOutcomeException)?.current?.let { releida ->
                     ponerLeida(releida)
                     savedStateHandle.remove<String>(LLAVE_DEL_FORMULARIO)
-                    Result.failure(ReservationRepository.UnknownOutcomeException(EDITAR_SIN_SABER_CON_RELEIDA, releida))
+                    Result.failure(ReservationRepository.UnknownOutcomeException(if (primeroLeer) EDITAR_ASI_QUEDO else EDITAR_SIN_SABER_CON_RELEIDA, releida))
                 } ?: respuesta
             }
             val duda = r.exceptionOrNull() as? ReservationRepository.UnknownOutcomeException
@@ -746,5 +746,6 @@ class CreateReservationViewModel @Inject constructor(
         private val MESES = listOf("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
         const val EDITAR_SIN_SABER_CON_RELEIDA =
             "Sin conexión: no sabemos si se guardó. Aquí ves la reserva como está guardada ahora."
+        const val EDITAR_ASI_QUEDO = "Aquí ves la reserva como está guardada ahora. Si falta tu cambio, hazlo otra vez y toca «Guardar»."
     }
 }
