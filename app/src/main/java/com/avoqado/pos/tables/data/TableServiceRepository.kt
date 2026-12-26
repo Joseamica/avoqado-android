@@ -1586,17 +1586,25 @@ class TableServiceRepository @Inject constructor(
     /**
      * Detalles del cheque: nombre/notas/comensales/cliente (null = sin cambio). hz:d8f737a3:D3: dice si el SERVIDOR lo aplicó ya
      * ([Aplicado.AHORA], con lo que quitó al cambiar la clienta) o quedó en la cola ([Aplicado.AL_SINCRONIZAR]).
+     * hz:0dc01bdd:D3 (Codex r1 #1): una cuenta que sigue por subir va directo a la cola, detrás de su apertura: el SERVIDOR no la conoce.
      */
-    suspend fun updateOrderDetails(venueId: String, orderId: String, request: OrderDetailsRequest): Result<DetallesGuardados> = runCatching {
-        detrasDeSuSeparacion(venueId, orderId)
-        val respuesta = apiService.updateOrderDetails(venueId, orderId, request)
-        DetallesGuardados(Aplicado.AHORA, respuesta.data?.removedDiscounts.orEmpty().map { it.name })
-    }.orQueueOffline(venueId, "UPDATE_DETAILS", DetallesGuardados(Aplicado.AL_SINCRONIZAR)) {
-        putOrderRef(orderId)
-        cacheJson.encodeToJsonElement(OrderDetailsRequest.serializer(), request)
-            .let { it as kotlinx.serialization.json.JsonObject }
-            .forEach { (k, v) -> if (v !is kotlinx.serialization.json.JsonNull) put(k, v) }
-    }.onFailure { Log.e(TAG, "❌ updateOrderDetails failed: ${it.message}") }
+    suspend fun updateOrderDetails(venueId: String, orderId: String, request: OrderDetailsRequest): Result<DetallesGuardados> {
+        // Antes de leer la cola: mientras se lee, la apertura puede subir y el id dejar de verse local (como en [mandarCargo]).
+        val eraLocal = esIdLocal(orderId)
+        return runCatching {
+            if (eraLocal) throw PorLaCola()
+            detrasDeSuSeparacion(venueId, orderId)
+            // Con otro tipo esperando en la cola, éste va detrás: directo, el de antes llegaría después y le ganaría.
+            if (request.orderType != null && syncOutbox.tipoDeOrdenEnLaCola(venueId, setOf(orderId)) != null) throw PorLaCola()
+            val respuesta = apiService.updateOrderDetails(venueId, orderId, request)
+            DetallesGuardados(Aplicado.AHORA, respuesta.data?.removedDiscounts.orEmpty().map { it.name })
+        }.orQueueOffline(venueId, "UPDATE_DETAILS", DetallesGuardados(Aplicado.AL_SINCRONIZAR)) {
+            putOrderRef(orderId, eraLocal)
+            cacheJson.encodeToJsonElement(OrderDetailsRequest.serializer(), request)
+                .let { it as kotlinx.serialization.json.JsonObject }
+                .forEach { (k, v) -> if (v !is kotlinx.serialization.json.JsonNull) put(k, v) }
+        }.onFailure { Log.e(TAG, "❌ updateOrderDetails failed: ${it.message}") }
+    }
 
     /** "Dar de cortesía": comps one line of the open order (stays on the check, costs 0). */
     suspend fun compItem(venueId: String, orderId: String, itemId: String, reason: String): Result<Unit> = runCatching {

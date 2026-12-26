@@ -66,9 +66,9 @@ sealed interface TableActionState {
 /**
  * Permisos 4e-5 (hz:1c2e2347:D7): la cuenta con nombre que se está abriendo. Su [localOrderId] nace con la hoja: lo comparten el PIN del
  * gerente, las fichas que se prueben y el `OPEN_TABLE`. [autorizacion] es el token de ese PIN (`null` = quien opera tiene el permiso) y
- * [sello], la sesión que la empezó.
+ * [sello], la sesión que la empezó. [tipo]: cómo se entrega (hz:0dc01bdd:D3).
  */
-class CuentaConNombre(val nombre: String, val localOrderId: String, val autorizacion: String?, val sello: Long)
+class CuentaConNombre(val nombre: String, val localOrderId: String, val autorizacion: String?, val sello: Long, val tipo: String = "DINE_IN")
 
 /**
  * TABLE_SERVICE (PRO) — floor plan + table lifecycle. Opening a table (or
@@ -655,6 +655,7 @@ class TablesViewModel @Inject constructor(
                 check(!entroOtraSesion(cuentaNueva)) { "Cambió la sesión. Vuelve a abrir la cuenta." }
                 syncOutbox.enqueue(vId, com.avoqado.pos.core.data.sync.SyncIntentTypes.OPEN_TABLE, payload, createdAtLocal = abiertaEn,
                     expectedActorStaffId = autor, tarjetaDelPlano = tarjeta)
+                cuentaNueva?.let { encolarSuTipo(vId, it, autor) }
             }
         }
         cuentaNueva?.let(::quedoEnLaCola)
@@ -668,6 +669,23 @@ class TablesViewModel @Inject constructor(
         android.util.Log.w("TablesViewModel", if (nombreDeCuenta != null) "🧾 Cuenta sin mesa abierta por la cola en ${table.number} (folio $folio)"
             else "📴 ${etiquetaDeMesa(table.number)} abierta OFFLINE (folio $folio)")
         return opened
+    }
+
+    /**
+     * hz:0dc01bdd:D3 (Codex r1 #1): «Ana · Recoger». El tipo va por la cola, justo detrás de su apertura y a nombre de quien la abrió: directo
+     * por internet llegaría antes de que el SERVIDOR conozca la cuenta, y desde su pantalla se perdería si el MESERO ya entró a otra. La
+     * apertura ya quedó guardada: si esto falla, la cuenta abre «En el local» y su pastilla lo dice; nunca «No se pudo guardar la mesa».
+     */
+    private suspend fun encolarSuTipo(vId: String, cuenta: CuentaConNombre, autor: String?) {
+        if (cuenta.tipo == "DINE_IN" || secureStorage.userId != autor) return
+        try {
+            syncOutbox.enqueue(vId, "UPDATE_DETAILS", kotlinx.serialization.json.buildJsonObject {
+                put("localOrderId", kotlinx.serialization.json.JsonPrimitive(cuenta.localOrderId))
+                put("orderType", kotlinx.serialization.json.JsonPrimitive(cuenta.tipo))
+            })
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+            android.util.Log.w("TablesViewModel", "No se guardó el tipo de la cuenta nueva: ${e.message}")
+        }
     }
 
     // MARK: - Cuenta con nombre (fichas de barra, 27-nov)
@@ -756,7 +774,7 @@ class TablesViewModel @Inject constructor(
                 PinAtado.Envio.SinRed -> { _actionState.value = TableActionState.Error(TextosPedidosEnLinea.PIN_SIN_RED); return@launch }
                 PinAtado.Envio.NoMandar -> { _actionState.value = TableActionState.Idle; return@launch }
             }
-            intentarFicha(gen, vId, CuentaConNombre(limpio, id, token, sello), comensales, negadas = emptySet(), onReady = {
+            intentarFicha(gen, vId, CuentaConNombre(limpio, id, token, sello, tipo), comensales, negadas = emptySet(), onReady = {
                 hojaDeCuenta.entregar()
                 onReady()
             })

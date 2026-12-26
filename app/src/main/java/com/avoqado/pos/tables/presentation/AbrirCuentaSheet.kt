@@ -1,12 +1,17 @@
 package com.avoqado.pos.tables.presentation
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Remove
@@ -69,7 +74,7 @@ internal class HojaDeCuenta {
     /** La cuenta ya se abrió y falta entrar a ella: lo hace la pantalla que esté viva, no la que estaba al tocar «Abrir». */
     var porEntrar by mutableStateOf(false)
 
-    fun empezar() { nombre = ""; comensales = 2; abierta = true }
+    fun empezar() { nombre = ""; comensales = 2; tipo = "DINE_IN"; abierta = true }
 
     fun entregar() { abierta = false; porEntrar = true }
 }
@@ -87,7 +92,7 @@ internal fun VentanaAbrirCuenta(viewModel: TablesViewModel, onAbierta: () -> Uni
     ) {
         ImmersiveWindow()
         val actionState by viewModel.actionState.collectAsState()
-        AbrirCuentaSheet(actionState, onAbrir = { nombre, comensales -> viewModel.abrirCuenta(nombre, comensales) }, hoja = hoja)
+        AbrirCuentaSheet(actionState, onAbrir = { nombre, comensales -> viewModel.abrirCuenta(nombre, comensales, hoja.tipo) }, hoja = hoja)
     }
 }
 
@@ -95,7 +100,10 @@ internal fun VentanaAbrirCuenta(viewModel: TablesViewModel, onAbierta: () -> Uni
  * «+ Abrir cuenta» (cuenta con nombre, 27-nov): nombre y comensales, como la hoja de una mesa libre ([TableCheckSheet]). «Abrir» sigue
  * apagado con el nombre vacío; en el POS de WINDOWS, Enter = Abrir. Lo que pasa al abrir (la ficha, la cola) lo decide
  * [TablesViewModel.abrirCuenta]; esta hoja sólo junta los datos y enseña el estado.
+ *
+ * hz:0dc01bdd:D3: y cómo se entrega. Quien llama y pasa a recoger no trae comensales: no se le preguntan al MESERO y la cuenta abre sin ellos.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AbrirCuentaSheet(
     actionState: TableActionState,
@@ -109,11 +117,13 @@ internal fun AbrirCuentaSheet(
     LaunchedEffect(Unit) { runCatching { foco.requestFocus() } }
     val trabajando = actionState is TableActionState.Working
     val puedeAbrir = nombre.isNotBlank() && !trabajando
-    fun abrir(c: Int) { if (puedeAbrir) onAbrir(nombre.trim(), c) }
+    val seQuedaAhi = hoja.tipo == "DINE_IN"
+    fun abrir(c: Int) { if (puedeAbrir) onAbrir(nombre.trim(), if (seQuedaAhi) c else 0) }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .verticalScroll(rememberScrollState()) // con el teclado abierto en un teléfono, «Abrir» se alcanza
             .padding(horizontal = AvoqadoTheme.spacing.lg)
             .padding(bottom = AvoqadoTheme.spacing.xxl),
     ) {
@@ -143,7 +153,18 @@ internal fun AbrirCuentaSheet(
                 modifier = Modifier.padding(top = AvoqadoTheme.spacing.sm))
             else -> {}
         }
-        Row(
+        Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
+        Text(TIPO_DE_PEDIDO, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+        Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xs))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
+            verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
+        ) {
+            FULFILLMENT_OPTIONS.forEach { (codigo, texto) ->
+                ChipElegible(texto, puesta = hoja.tipo == codigo, habilitada = !trabajando) { hoja.tipo = codigo }
+            }
+        }
+        if (!seQuedaAhi) Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md)) else Row(
             modifier = Modifier.fillMaxWidth().padding(vertical = AvoqadoTheme.spacing.md),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -154,7 +175,7 @@ internal fun AbrirCuentaSheet(
         }
         PrimaryButton(text = if (trabajando) "Abriendo..." else "Abrir", onClick = { abrir(covers) }, enabled = puedeAbrir, fullWidth = true)
         // Como en la mesa: abrir sin contar comensales (sin asientos ni propina por grupo).
-        TextButton(onClick = { abrir(0) }, enabled = puedeAbrir, modifier = Modifier.fillMaxWidth()) { Text("Sin comensales") }
+        if (seQuedaAhi) TextButton(onClick = { abrir(0) }, enabled = puedeAbrir, modifier = Modifier.fillMaxWidth()) { Text("Sin comensales") }
     }
 }
 
