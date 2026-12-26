@@ -27,7 +27,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnySibling
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -830,6 +834,32 @@ class AtajosDelCobroEnLaEscenaTest {
             onNodeWithText("Tarjeta").assertIsNotEnabled()
             runOnIdle { assertFalse(AtajosDeTeclado.atender(Key.F4)) }
             assertFalse(e.peticiones.any { it.startsWith("POST ") })
+        }
+    }
+
+    /** hz:f240839f:D13: en «Venta terminada», Esc cierra «Clientes» como su X; nunca es «Venta nueva» con el panel encima ni pierde un alta. */
+    @Test fun `en Venta terminada Esc cierra Clientes y se queda en el recibo`() = runComposeUiTest {
+        R6Entorno().use { e ->
+            val m = e.modelo()
+            e.storage.userRole = "OWNER"
+            setContent { PantallaR6(e, m, Cobro(), tarjetas = false) }
+            runOnIdle { escenaDeMesa(m, PaymentFlowState.Success(13_700, PaymentMethod.CASH), EstadoDeLaCuenta(13_700, 13_700, 0, 0, true, emptyList())) }
+            mainClock.advanceTimeBy(5_000)
+            val clientes = hasTestTag("panel-encima")
+            fun abiertos(cuantos: Int) = onAllNodes(clientes).assertCountEquals(cuantos)
+            fun esc() { runOnIdle { AtajosDeTeclado.atender(Key.Escape) }; waitForIdle() }
+            onNodeWithText("Agregar cliente").performClick()
+            abiertos(1)
+            onAllNodes(hasText("Crear") and hasAnyAncestor(clientes)).onFirst().performClick()
+            val alta = hasText("Guardar") and hasAnyAncestor(clientes)
+            onAllNodes(alta).onFirst().assertExists()
+            esc()
+            abiertos(1)
+            onAllNodes(alta).onFirst().assertExists()
+            onNode(hasContentDescription("Cerrar") and hasAnyAncestor(clientes)).performClick()
+            esc()
+            abiertos(0)
+            onNodeWithText("Agregar cliente").assertExists()
         }
     }
 
