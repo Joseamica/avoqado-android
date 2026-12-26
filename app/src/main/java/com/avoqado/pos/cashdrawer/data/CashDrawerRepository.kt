@@ -968,8 +968,9 @@ internal data class AliasDeCaja(
     /** Salida A (A2): la llave local del `OPEN` de esta caja (`op.localId`), anotada al nacer. El SERVIDOR la resuelve a su gaveta. */
     val apertura: String? = null,
     /**
-     * Codex a-código r2 #2: la gaveta del SERVIDOR a la que éste LIGÓ esta apertura (la de otro aparato). Sólo la usa la barrera del
-     * cierre para esperar los cobros de esta caja: [servidor] sigue vacío, así que retiros, ingresos y cierres no viajan a esa gaveta.
+     * Codex a-código r2 #2: la gaveta del SERVIDOR a la que éste LIGÓ esta apertura (la de otro aparato). La usan la barrera del
+     * cierre, para esperar los cobros de esta caja, y su corte ([CashDrawerRepository.EstadoDelCorte.noRegistrada]): [servidor] sigue
+     * vacío, así que el cierre no viaja a esa gaveta; los retiros e ingresos hechos con ella ya abierta, sí ([colaTrasAdoptarLaCaja]).
      */
     val ligada: String? = null,
 )
@@ -1470,6 +1471,8 @@ class CashDrawerRepository @Inject constructor(
      */
     suspend fun getTenderBreakdown(fromMillis: Long, toMillis: Long, sesionId: String? = null): List<TenderRow>? {
         if (venueId.isEmpty()) return null
+        // hz:ae1ef5f1:D7: el SERVIDOR no conoce esta caja y contestaría por hora, con los cobros del otro aparato. Los suyos cuentan en la otra.
+        if (sesionId != null && nuncaQuedoRegistrada(sesionId)) return emptyList()
         return try {
             val from = java.time.Instant.ofEpochMilli(fromMillis).toString()
             val to = java.time.Instant.ofEpochMilli(toMillis).toString()
@@ -1534,6 +1537,7 @@ class CashDrawerRepository @Inject constructor(
      * el corte sale igual. Se puede cancelar: quien imprime no la espera más de su tope.
      */
     suspend fun getCategoriasDelCorte(sesionId: String, sucursal: String = venueId): VentasPorCategoria {
+        if (sucursal == venueId && nuncaQuedoRegistrada(sesionId)) return VentasPorCategoria.SinSoporte // nunca «aparecerán» (hz:ae1ef5f1:D7)
         // Un id local (UUID sin alias) no lo conoce el SERVIDOR.
         val sesion = idDeCajaParaElServidor(sesionId, sucursal)?.takeIf { runCatching { UUID.fromString(it) }.isFailure }
         if (sucursal.isEmpty() || sesion == null) return VentasPorCategoria.NoDisponible
@@ -4853,6 +4857,13 @@ class CashDrawerRepository @Inject constructor(
     private fun idsRelacionados(sessionId: String): Set<String> =
         idsDeLaCaja(sessionId).toSet() + aliasDeCajas().filter { it.servidor == sessionId }.map { it.local }
 
+    /**
+     * hz:ae1ef5f1:D7: el SERVIDOR contestó que ligó esta apertura a la caja de otro aparato ([AliasDeCaja.ligada]). Se decide por esa
+     * respuesta, no por la falta de alias: tampoco lo tienen las cajas de versiones viejas ni los alias podados, y ésas sí existen allá.
+     */
+    private fun nuncaQuedoRegistrada(sessionId: String): Boolean =
+        aliasDeCajas().any { it.local == sessionId && it.servidor == null && it.ligada != null }
+
     /** El servidor rechazó el CIERRE de esta caja (403…): la fila quedó cerrada en el aparato, pero ese conteo no es el cierre (D6). */
     fun cierreRechazado(sessionId: String): Boolean =
         pendientes().any { it.kind == "CLOSE" && it.rechazadaEn != null && it.sessionId in idsRelacionados(sessionId) }
@@ -4908,8 +4919,16 @@ class CashDrawerRepository @Inject constructor(
      * de «ya estaba cerrada» sin el historial): el corte es el conteo local y no acusa sobrante ni faltante.
      *
      * [rechazado]: está «por confirmar» sólo porque el SERVIDOR contestó que no a ese cierre (hz:ae1ef5f1:D6).
+     *
+     * [noRegistrada]: el SERVIDOR no conoce esta caja ni la va a conocer ([nuncaQuedoRegistrada], hz:ae1ef5f1:D7).
      */
-    data class EstadoDelCorte(val porConfirmar: Boolean, val textoSinConteo: String, val conteoNoGuardado: String?, val rechazado: Boolean = false)
+    data class EstadoDelCorte(
+        val porConfirmar: Boolean,
+        val textoSinConteo: String,
+        val conteoNoGuardado: String?,
+        val rechazado: Boolean = false,
+        val noRegistrada: Boolean = false,
+    )
 
     /** La caja, sus movimientos y su [EstadoDelCorte], leídos juntos: lo que enseñan la hoja del cierre, el detalle y el papel. */
     data class CorteDeLaCaja(
@@ -4950,13 +4969,16 @@ class CashDrawerRepository @Inject constructor(
         // hz:ae1ef5f1:D6: un cierre rechazado sólo habla mientras la fila siga siendo la de ESE cierre ([cerrarEnLocalSegun] le pone su
         // hora). Si ya es otra (se volvió a cerrar, o la cerró otro aparato y llegó el historial), el «no» viejo no dice nada de ella.
         val cierres = cola.filter { it.kind == "CLOSE" && it.sessionId in ids && (it.rechazadaEn == null || it.at == caja.closedAt) }
+        val noRegistrada = nuncaQuedoRegistrada(caja.id)
         return EstadoDelCorte(
-            porConfirmar = cierres.isNotEmpty() || porVerificar.any { it in ids },
+            // hz:ae1ef5f1:D7: sin cierre en la cola («Ya lo vi») tampoco es un corte firmado: no acusa faltante ni sobrante.
+            porConfirmar = cierres.isNotEmpty() || porVerificar.any { it in ids } || noRegistrada,
             // Opus r1 #1: si el servidor no conoce la caja, su cierre se marcó sin mandarse ([colaTrasAdoptarLaCaja]): no lo rechazó, y la
             // que sale abierta es la de otro aparato.
             rechazado = cierres.isNotEmpty() && cierres.all { it.rechazadaEn != null } && laConoceElServidor(caja.id),
             textoSinConteo = CorteTicketBuilder.textoSinConteo(marca != null && !marca.sola),
             conteoNoGuardado = marca?.let { CorteTicketBuilder.conteoNoGuardado(it.sola) },
+            noRegistrada = noRegistrada,
         )
     }
 
