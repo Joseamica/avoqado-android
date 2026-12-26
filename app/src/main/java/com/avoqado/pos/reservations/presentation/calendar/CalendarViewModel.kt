@@ -145,16 +145,10 @@ class CalendarViewModel @Inject constructor(
         fetch()
     }
 
-    fun setVisibleStatuses(statuses: Set<ReservationStatus>) = cambiarEstados { it.copy(visibleStatuses = statuses) }
+    // Éstos no piden nada: «Guardar» de los ajustes termina con [setView], que pide todo una vez.
+    fun setVisibleStatuses(statuses: Set<ReservationStatus>) = _state.update { it.copy(visibleStatuses = statuses) }
 
-    fun setShowCancelled(show: Boolean) = cambiarEstados { it.copy(showCancelled = show) }
-
-    /** Lo recién prendido no venía en lo leído ni en la carga que [setView] acaba de pedir al guardar los ajustes: se pide otra, que la reemplaza. */
-    private fun cambiarEstados(cambio: (CalendarUiState) -> CalendarUiState) {
-        val yaVenian = _state.value.todosLosEstados
-        _state.update(cambio)
-        if (_state.value.todosLosEstados && !yaVenian) fetch()
-    }
+    fun setShowCancelled(show: Boolean) = _state.update { it.copy(showCancelled = show) }
 
     fun setShowClassSessions(show: Boolean) {
         _state.update { it.copy(showClassSessions = show) }
