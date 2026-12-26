@@ -130,7 +130,7 @@ private fun NotificationsContent(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Header with "Marcar todo como leido" button
+        // Header with "Marcar todo como leído" button
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -147,7 +147,7 @@ private fun NotificationsContent(
             )
             if (unreadCount > 0) {
                 TextButton(onClick = { viewModel.markAllAsRead() }) {
-                    Text("Marcar todo como leido")
+                    Text("Marcar todo como leído")
                 }
             }
         }
