@@ -313,7 +313,7 @@ class ChecadorSinInternetTest {
         assertNull("De fondo no tiene prisa", pedida.getHeader(RendirseRapido.HEADER))
         assertEquals(
             Json.parseToJsonElement("""{"tipo":"FIN_DESCANSO","llave":"k-1","firma":"f-1","ocurrioAt":"2026-12-25T15:02:03Z","edadMs":4000,"timeEntryId":"te-1",
-                "nota":"ya","checkInPhoto":"AQI="}"""),
+                "descanso":"b-1","nota":"ya","checkInPhoto":"AQI="}"""),
             Json.parseToJsonElement(pedida.body.readUtf8()),
         )
 

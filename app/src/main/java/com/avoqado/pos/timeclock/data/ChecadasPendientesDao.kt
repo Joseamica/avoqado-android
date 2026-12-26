@@ -42,7 +42,7 @@ data class ChecadaPendienteEntity(
     /** De qué Entrada habla: su id, o la [llave] de la que todavía está en esta fila. Sin ninguno, el SERVIDOR busca la de su turno. */
     val timeEntryId: String? = null,
     val llaveEntrada: String? = null,
-    /** En el fin de un descanso, cuál veía la persona (su id). No viaja: es para lo que enseña la hoja ([turnoConLoGuardado]). */
+    /** En el fin de un descanso, cuál veía la persona (su id): para lo que enseña la hoja ([turnoConLoGuardado]) y para el que acaba de empezar. */
     val descanso: String? = null,
     val nota: String? = null,
     /** La selfie (JPEG). Las lecturas de la cola la traen en null: se pide aparte al mandarla ([ChecadasPendientesDao.foto]). */

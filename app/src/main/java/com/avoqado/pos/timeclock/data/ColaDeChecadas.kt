@@ -387,6 +387,7 @@ class TransporteHttpDeChecadas @Inject constructor(client: OkHttpClient) : Trans
             edadMs?.let { put("edadMs", it) }
             // Sólo uno: el SERVIDOR rechaza los dos juntos.
             if (fila.timeEntryId != null) put("timeEntryId", fila.timeEntryId) else fila.llaveEntrada?.let { put("llaveEntrada", it) }
+            fila.descanso?.let { put("descanso", it) }
             fila.nota?.let { put("nota", it) }
             foto?.let { put("checkInPhoto", Base64.getEncoder().encodeToString(it)) }
         }.toString()
