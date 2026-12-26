@@ -154,7 +154,7 @@ fun TimeClockSheet(
     }
     fun checar(tipo: TipoDeChecada, foto: ByteArray? = null, dicho: (hora: String, r: ChecadaRegistrada) -> String) {
         val nota = note.ifBlank { null }
-        mandar(dicho) { staff ->
+        registrar(dicho) { staff ->
             val accion: suspend (String, HuellaDelPin?) -> Result<ChecadaRegistrada> =
                 { suPin, huella -> repository.checar(staff, tipo, suPin, huella, nota, foto) }
             when (tipo) {
@@ -181,7 +181,7 @@ fun TimeClockSheet(
             isLoading = false
         }
     }
-    fun iniciarDescanso(tipo: BreakType) = mandar({ hora, r ->
+    fun iniciarDescanso(tipo: BreakType) = registrar({ hora, r ->
         acuseDeLaChecada("Descanso iniciado", "", hora, r, " (${tipo.duration} ${tipo.name})")
     }) { staff -> checador.checarDescanso { suPin, huella -> repository.iniciarDescanso(staff, suPin, tipo.id, huella) } }
     fun terminarDescanso() = checar(TipoDeChecada.FIN_DESCANSO) { hora, r -> acuseDeLaChecada("Descanso terminado", "", hora, r) }
