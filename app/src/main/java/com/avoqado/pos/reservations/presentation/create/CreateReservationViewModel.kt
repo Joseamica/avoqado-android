@@ -19,12 +19,16 @@ import com.avoqado.pos.reservations.data.WaitlistRepository
 import com.avoqado.pos.reservations.data.model.Reservation
 import com.avoqado.pos.reservations.data.model.ReservationChannel
 import com.avoqado.pos.reservations.domain.CreateReservationDraft
+import com.avoqado.pos.reservations.domain.MesasLibres
 import com.avoqado.pos.tables.data.Table
 import com.avoqado.pos.tables.data.TablesRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -86,6 +90,14 @@ class CreateReservationViewModel @Inject constructor(
     val slotLoadError: StateFlow<String?> = _slotLoadError.asStateFlow()
     private var slotsJob: kotlinx.coroutines.Job? = null
 
+    /** hz:dfe25992:D27: las mesas libres a cada hora. `null` = todavía se está preguntando; vacío = no se pudo saber. */
+    private val _mesasPorHora = MutableStateFlow<Map<LocalTime, Set<String>>?>(null)
+    /** De qué día, duración, servicio y persona son: con otros, las de antes ya no dicen nada. */
+    private var mesasPorHoraDe: List<Any?>? = null
+    val mesasLibres: StateFlow<MesasLibres> = combine(_draft, _mesasPorHora) { d, porHora ->
+        if (porHora == null) MesasLibres.Revisando else porHora[d.time]?.let(MesasLibres::Son) ?: MesasLibres.NoSeSabe
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, MesasLibres.Revisando)
+
     private val _staffAware = MutableStateFlow(false)
     val staffAware: StateFlow<Boolean> = _staffAware.asStateFlow()
 
@@ -113,11 +125,15 @@ class CreateReservationViewModel @Inject constructor(
     fun loadSlots() {
         val d = _draft.value
         slotsJob?.cancel()
+        val de = listOf(d.date, d.durationMinutes, d.productId, d.assignedStaffId)
+        if (de != mesasPorHoraDe) _mesasPorHora.value = null
+        mesasPorHoraDe = de
         slotsJob = viewModelScope.launch {
             _availableSlots.value = null
             _slotLoadError.value = null
             if (usesStaffAwareAppointment(d) && !_eligibleStaffAvailable.value) {
                 _availableSlots.value = emptyList()
+                _mesasPorHora.value = emptyMap()
                 return@launch
             }
             repository.availableSlots(
@@ -128,9 +144,14 @@ class CreateReservationViewModel @Inject constructor(
                 staffId = d.assignedStaffId,
                 includeFull = usesStaffAwareAppointment(d),
                 windowSemantics = "base".takeIf { usesStaffAwareAppointment(d) },
+                reservationId = editingId,
             )
-                .onSuccess { _availableSlots.value = it }
+                .onSuccess { horas ->
+                    _availableSlots.value = horas
+                    _mesasPorHora.value = horas.mapNotNull { h -> h.mesasLibres?.let { h.time to it } }.toMap()
+                }
                 .onFailure {
+                    _mesasPorHora.value = emptyMap()
                     if (usesStaffAwareAppointment(d)) {
                         _slotLoadError.value = "No se pudieron cargar los horarios. Reintenta."
                     }
@@ -425,6 +446,7 @@ class CreateReservationViewModel @Inject constructor(
                 .onSuccess { r ->
                     _draft.update { d -> seedFromReservation(d, r) }
                     _editLoaded.value = true
+                    loadSlots() // las mesas libres del día y la hora de ESTA reserva
                 }
                 .onFailure { e ->
                     _editLoadError.value = if (com.avoqado.pos.core.data.network.ServerErrorText.isOffline(e)) {

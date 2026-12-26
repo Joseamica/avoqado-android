@@ -37,6 +37,8 @@ data class ReservationTimeSlot(
     val time: java.time.LocalTime,
     val available: Boolean,
     val reason: String? = null,
+    /** Ids de las mesas que se pueden dar a esta hora; `null` si el SERVIDOR no lo dice. */
+    val mesasLibres: Set<String>? = null,
 ) {
     val isFull: Boolean get() = !available && reason == "FULL"
 }
@@ -309,14 +311,16 @@ class ReservationRepository @Inject constructor(
         staffId: String? = null,
         includeFull: Boolean = false,
         windowSemantics: String? = null,
+        reservationId: String? = null,
     ): Result<List<ReservationTimeSlot>> =
-        api.availability(date.toString(), durationMin, productId, staffId, includeFull, windowSemantics).map { slots ->
+        api.availability(date.toString(), durationMin, productId, staffId, includeFull, windowSemantics, reservationId).map { slots ->
             slots.mapNotNull { slot ->
                 runCatching {
                     ReservationTimeSlot(
                         time = VenueTimeZone.at(java.time.Instant.parse(slot.startsAt), zone.id).toLocalTime(),
                         available = slot.available,
                         reason = slot.reason,
+                        mesasLibres = slot.availableTables?.mapTo(mutableSetOf()) { it.id },
                     )
                 }.getOrNull()
             }

@@ -26,12 +26,15 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -41,7 +44,9 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.reservations.presentation.create.CreateReservationViewModel
-import com.avoqado.pos.tables.domain.etiquetaDeMesa
+import com.avoqado.pos.reservations.domain.MesasLibres
+import com.avoqado.pos.reservations.domain.avisoDeLaMesa
+import com.avoqado.pos.reservations.domain.mesasParaReservar
 
 /**
  * DetailsSection — embedded picker for party size, optional table, optional
@@ -57,6 +62,10 @@ fun DetailsSection(viewModel: CreateReservationViewModel) {
     val staff by viewModel.staff.collectAsStateWithLifecycle()
     val staffAware by viewModel.staffAware.collectAsStateWithLifecycle()
     val eligibleStaffAvailable by viewModel.eligibleStaffAvailable.collectAsStateWithLifecycle()
+    val mesasLibres by viewModel.mesasLibres.collectAsStateWithLifecycle()
+    val opciones = remember(tables, mesasLibres, draft.partySize) { mesasParaReservar(tables, mesasLibres, draft.partySize) }
+    // Otra persona pudo apartar una mesa desde que se abrió el formulario.
+    LaunchedEffect(Unit) { viewModel.loadSlots() }
 
     LazyColumn(
         modifier = Modifier
@@ -111,7 +120,7 @@ fun DetailsSection(viewModel: CreateReservationViewModel) {
             }
         }
 
-        if (tables.isNotEmpty()) {
+        if (opciones.isNotEmpty()) {
             item("table") {
                 Column {
                     SectionHeader("MESA")
@@ -127,17 +136,32 @@ fun DetailsSection(viewModel: CreateReservationViewModel) {
                                 label = { Text("Sin mesa") },
                             )
                         }
-                        items(tables.filter { it.active }, key = { it.id }) { table ->
+                        items(opciones, key = { it.mesa.id }) { opcion ->
                             FilterChip(
-                                selected = draft.tableId == table.id,
+                                selected = draft.tableId == opcion.mesa.id,
                                 onClick = {
                                     viewModel.update {
-                                        it.copy(tableId = table.id, tableNumber = table.number)
+                                        it.copy(tableId = opcion.mesa.id, tableNumber = opcion.mesa.number)
                                     }
                                 },
-                                label = { Text(etiquetaDeMesa(table.number)) },
+                                label = { Text(opcion.texto) },
+                                colors = if (opcion.ocupada) {
+                                    FilterChipDefaults.filterChipColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                                } else {
+                                    FilterChipDefaults.filterChipColors()
+                                },
                             )
                         }
+                    }
+                    val aviso = avisoDeLaMesa(tables, mesasLibres, draft.partySize, draft.tableId, draft.time)
+                        ?: "No sabemos cuáles están ocupadas a esa hora.".takeIf { mesasLibres == MesasLibres.NoSeSabe }
+                    if (aviso != null) {
+                        Text(
+                            text = aviso,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 4.dp, top = 6.dp),
+                        )
                     }
                 }
             }

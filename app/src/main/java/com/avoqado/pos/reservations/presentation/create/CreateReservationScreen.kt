@@ -52,6 +52,7 @@ import com.avoqado.pos.designsystem.components.AvoqadoFullscreenHeader
 import com.avoqado.pos.designsystem.components.AvoqadoSuccessToast
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.reservations.domain.CreateReservationDraft
+import com.avoqado.pos.reservations.domain.avisoDeLaMesa
 import com.avoqado.pos.reservations.presentation.create.sections.CustomerSection
 import com.avoqado.pos.reservations.presentation.create.sections.DateTimeSection
 import com.avoqado.pos.reservations.presentation.create.sections.DetailsSection
@@ -92,6 +93,8 @@ fun CreateReservationScreen(
     val citaDuplicada by viewModel.citaDuplicada.collectAsStateWithLifecycle()
     val editLoaded by viewModel.editLoaded.collectAsStateWithLifecycle()
     val editLoadError by viewModel.editLoadError.collectAsStateWithLifecycle()
+    val tables by viewModel.tables.collectAsStateWithLifecycle()
+    val mesasLibres by viewModel.mesasLibres.collectAsStateWithLifecycle()
 
     var showSuccess by remember { mutableStateOf(false) }
     var submitError by remember { mutableStateOf<String?>(null) }
@@ -227,6 +230,8 @@ fun CreateReservationScreen(
                     secondaryText = detailsSecondary(draft),
                     // Codex A5 #7: mientras dice «Guardando…» todo el formulario va apagado (la relectura de una duda lo reemplaza).
                     enabled = !isSubmitting,
+                    // También aquí: la hora se puede cambiar después de haber elegido mesa.
+                    hint = avisoDeLaMesa(tables, mesasLibres, draft.partySize, draft.tableId, draft.time),
                     onClick = { activeSheet = CreateSheet.DETAILS },
                 )
             }

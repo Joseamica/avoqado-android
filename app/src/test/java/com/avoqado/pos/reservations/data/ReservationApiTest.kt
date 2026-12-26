@@ -129,6 +129,23 @@ class ReservationApiTest {
         assertTrue(path.contains("windowSemantics=base"))
     }
 
+    // hz:dfe25992:D27: qué mesas quedan libres a cada hora ya venía en la respuesta; la app lo tiraba.
+    @Test
+    fun `cada hora trae sus mesas libres, y un servidor que no las manda queda en no se sabe`() = runTest {
+        server.enqueue(MockResponse().setBody("""
+            {"date":"2026-12-31","slots":[
+              {"startsAt":"2027-01-01T02:00:00.000Z","availableTables":[{"id":"m1","number":"1","capacity":4}],"availableStaff":[]},
+              {"startsAt":"2027-01-01T02:15:00.000Z","availableTables":[]},
+              {"startsAt":"2027-01-01T02:30:00.000Z"}
+            ]}
+        """.trimIndent()))
+
+        val horas = api.availability(date = "2026-12-31", durationMin = 60, reservationId = "r1").getOrThrow()
+
+        assertEquals(listOf(listOf("m1"), emptyList(), null), horas.map { h -> h.availableTables?.map { it.id } })
+        assertTrue(server.takeRequest().path.orEmpty().contains("reservationId=r1"))
+    }
+
     @Test
     fun `settings and product staff decode opt in contract`() = runTest {
         server.enqueue(MockResponse().setBody("""{"scheduling":{"capacityMode":"per_staff"},"publicBooking":{"showStaffPicker":false}}"""))

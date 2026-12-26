@@ -94,6 +94,8 @@ class ReservationApi @Inject constructor(
         staffId: String? = null,
         includeFull: Boolean = false,
         windowSemantics: String? = null,
+        /** La reserva que se está editando: el SERVIDOR no la cuenta contra ella misma. */
+        reservationId: String? = null,
     ): Result<List<ReservationAvailabilitySlot>> = call {
         val params = buildList {
             add("date=$date")
@@ -105,6 +107,7 @@ class ReservationApi @Inject constructor(
             staffId?.let { add("staffId=$it") }
             if (includeFull) add("includeFull=true")
             windowSemantics?.let { add("windowSemantics=$it") }
+            reservationId?.let { add("reservationId=$it") }
         }.joinToString("&")
         Request.Builder().url("${base() ?: error("No venue")}/availability?$params").get().build()
     }.mapCatching { body ->
