@@ -69,6 +69,25 @@ object CorteTicketBuilder {
     )
 
     /**
+     * hz:ae1ef5f1:D7: se abrió y se cerró sin internet con otra caja ya abierta. No se pide nada: ese corte no va a llegar al SERVIDOR.
+     * Tampoco enseña ventas, efectivo esperado ni diferencia: al volver la red sus ventas pasan a la otra caja.
+     * «Van» y no «cuentan»: si el otro ya cerró, le llegan después de su corte (auditoría r2 #2).
+     */
+    const val AVISO_CAJA_NO_REGISTRADA =
+        "Esta caja nunca quedó registrada: el negocio ya tenía otra abierta, y ahí van sus ventas en efectivo. Este corte sólo está en este aparato."
+
+    /** Lo mismo en la tarjeta del Historial, donde iría la diferencia. */
+    const val CAJA_NO_REGISTRADA = "Nunca quedó registrada"
+
+    val TICKET_CAJA_NO_REGISTRADA = listOf(
+        "ESTA CAJA NUNCA QUEDÓ",
+        "REGISTRADA: el negocio ya tenía",
+        "otra abierta, y ahí van sus",
+        "ventas en efectivo. Este corte",
+        "sólo está en este aparato.",
+    )
+
+    /**
      * D2: cómo se nombra la diferencia del conteo. Sin confirmar con el servidor no se acusa «Sobrante» ni «Faltante» (faltan los
      * cobros de otros aparatos): es una «Diferencia por confirmar», con su signo. En el papel, [ETIQUETA_POR_CONFIRMAR_TICKET].
      */
@@ -362,6 +381,8 @@ object CorteTicketBuilder {
         sinConfirmar: Boolean = false,
         /** Con [sinConfirmar]: no es por la red, el SERVIDOR no aceptó el cierre ([AVISO_CIERRE_RECHAZADO]). */
         cierreRechazado: Boolean = false,
+        /** Con [sinConfirmar]: el SERVIDOR no conoce esta caja ([AVISO_CAJA_NO_REGISTRADA]). */
+        noRegistrada: Boolean = false,
         /**
          * Vales por área de UN día que nadie cobró, con la fecha de ese día (hz:ddfcd1d0:D2). `null` = no hay dato (el negocio
          * no usa vales, no hubo conexión para consultarlos, o el corte es de otro día): la sección NO sale. Con dato y cero
@@ -434,69 +455,72 @@ object CorteTicketBuilder {
         p.printDivider()
 
         p.setAlignment(ESCPOSPrinter.TextAlignment.LEFT)
-        p.setBold(true)
-        p.printLine(if (hasServerBreakdown) "RESUMEN DE VENTAS" else "RESUMEN DE VENTAS (EFECTIVO)")
-        p.setBold(false)
-        // «Netas»: el desglose del server ya resta los reembolsos (una venta de $138 devuelta entera da $0).
-        if (showExpected || !isPartial) p.printTwoColumns(if (hasServerBreakdown) "Ventas netas" else "Ventas en efectivo", money(totalSales))
-        // 🔴 `txCount` cuenta SOLO las ventas en efectivo del cajón (es lo único
-        // que el cajón conoce), pero `totalSales` incluye tarjeta y otros cuando
-        // el server manda el desglose. Sin decirlo, las tres filas se leen como
-        // un bloque coherente y no lo son: "$10,274.73 / 3 transacciones" hace
-        // creer que hubo 3 ventas de ~$3,425, y el ticket promedio no
-        // corresponde a nada visible. Se etiqueta el alcance en vez de inventar
-        // un promedio: el server no manda el conteo total.
-        // Mismos textos en avoqado-ios (CortePrinter.swift).
-        p.printTwoColumns(if (hasServerBreakdown) "Transacciones en efectivo" else "Transacciones", "$txCount")
-        // Ciego: promedio × transacciones = ventas en efectivo, o sea el esperado en una suma.
-        if (!ciego) {
-            p.printTwoColumns(
-                if (hasServerBreakdown) "Ticket promedio en efectivo" else "Ticket promedio",
-                money(c.ticketPromedioCents),
-            )
-        }
-        p.printDivider()
-
-        p.setBold(true)
-        p.printLine("DESGLOSE POR FORMA DE PAGO")
-        p.setBold(false)
-// 🔴 Tres casos, no dos. El servidor contestando "no hubo cobros" NO es lo mismo que no
-        // haber podido preguntar, y el ticket impreso queda en el cajón como comprobante: decir
-        // "sin conexión" cuando sí la había vuelve el papel una prueba falsa de lo que pasó.
-        // Conteo ciego: el renglón se queda (se sabe que hubo ese método) pero sin importe.
-        fun renglon(method: String, cents: Int) =
-            p.printTwoColumns(tenderLabel(method), if (ciego && ocultoEnCiego(method)) "--" else money(cents))
         val partes = partesDelCorte(tenders)
-        if (hasServerBreakdown && tenders.orEmpty().isEmpty()) {
-            renglon("CASH", cashSales)
-            p.printLine("No hubo cobros en este corte.")
-        } else if (partes != null) {
-            // hz:80ad6cb1:D1: «Corte que cuadra con el banco»: Efectivo, «Lo deposita Avoqado» y «Otras formas de pago».
-            partes.forEach { parte ->
-                parte.titulo?.let { titulo ->
-                    p.setBold(true)
-                    p.printLine(titulo)
-                    p.setBold(false)
-                    if (titulo == LO_DEPOSITA_AVOQADO) p.printLine(ANTES_DE_COMISIONES)
-                }
-                val sangria = if (parte.titulo == null) "" else "  "
-                // Codex r7 #10: el nombre se parte en renglones, nunca se recorta (dos vales largos salían iguales en 58 mm).
-                parte.renglones.forEach { r ->
-                    val importe = if (ciego && ocultoEnCiego(r.method)) "--" else money(r.totalCents)
-                    ReceiptText.twoColumnLines(r.etiqueta, importe, paperWidth.charsPerLine - sangria.length)
-                        .forEach { p.printLine(sangria + it) }
-                }
+        // hz:ae1ef5f1:D7: el corte de una caja que nunca se registró no habla de ventas: van a la otra caja, y aquí se quedarían en $0.
+        if (!noRegistrada) {
+            p.setBold(true)
+            p.printLine(if (hasServerBreakdown) "RESUMEN DE VENTAS" else "RESUMEN DE VENTAS (EFECTIVO)")
+            p.setBold(false)
+            // «Netas»: el desglose del server ya resta los reembolsos (una venta de $138 devuelta entera da $0).
+            if (showExpected || !isPartial) p.printTwoColumns(if (hasServerBreakdown) "Ventas netas" else "Ventas en efectivo", money(totalSales))
+            // 🔴 `txCount` cuenta SOLO las ventas en efectivo del cajón (es lo único
+            // que el cajón conoce), pero `totalSales` incluye tarjeta y otros cuando
+            // el server manda el desglose. Sin decirlo, las tres filas se leen como
+            // un bloque coherente y no lo son: "$10,274.73 / 3 transacciones" hace
+            // creer que hubo 3 ventas de ~$3,425, y el ticket promedio no
+            // corresponde a nada visible. Se etiqueta el alcance en vez de inventar
+            // un promedio: el server no manda el conteo total.
+            // Mismos textos en avoqado-ios (CortePrinter.swift).
+            p.printTwoColumns(if (hasServerBreakdown) "Transacciones en efectivo" else "Transacciones", "$txCount")
+            // Ciego: promedio × transacciones = ventas en efectivo, o sea el esperado en una suma.
+            if (!ciego) {
+                p.printTwoColumns(
+                    if (hasServerBreakdown) "Ticket promedio en efectivo" else "Ticket promedio",
+                    money(c.ticketPromedioCents),
+                )
             }
-        } else if (hasServerBreakdown) {
-            tenders.orEmpty().sortedByDescending { it.totalCents }.forEach { renglon(it.method, it.totalCents) }
-        } else {
-            renglon("CASH", cashSales)
-            p.printLine("No se pudo consultar el desglose.")
-            p.printLine("Tarjeta y otros medios aparecerán al")
-            p.printLine("volver a imprimirlo con conexión.")
+            p.printDivider()
+
+            p.setBold(true)
+            p.printLine("DESGLOSE POR FORMA DE PAGO")
+            p.setBold(false)
+    // 🔴 Tres casos, no dos. El servidor contestando "no hubo cobros" NO es lo mismo que no
+            // haber podido preguntar, y el ticket impreso queda en el cajón como comprobante: decir
+            // "sin conexión" cuando sí la había vuelve el papel una prueba falsa de lo que pasó.
+            // Conteo ciego: el renglón se queda (se sabe que hubo ese método) pero sin importe.
+            fun renglon(method: String, cents: Int) =
+                p.printTwoColumns(tenderLabel(method), if (ciego && ocultoEnCiego(method)) "--" else money(cents))
+            if (hasServerBreakdown && tenders.orEmpty().isEmpty()) {
+                renglon("CASH", cashSales)
+                p.printLine("No hubo cobros en este corte.")
+            } else if (partes != null) {
+                // hz:80ad6cb1:D1: «Corte que cuadra con el banco»: Efectivo, «Lo deposita Avoqado» y «Otras formas de pago».
+                partes.forEach { parte ->
+                    parte.titulo?.let { titulo ->
+                        p.setBold(true)
+                        p.printLine(titulo)
+                        p.setBold(false)
+                        if (titulo == LO_DEPOSITA_AVOQADO) p.printLine(ANTES_DE_COMISIONES)
+                    }
+                    val sangria = if (parte.titulo == null) "" else "  "
+                    // Codex r7 #10: el nombre se parte en renglones, nunca se recorta (dos vales largos salían iguales en 58 mm).
+                    parte.renglones.forEach { r ->
+                        val importe = if (ciego && ocultoEnCiego(r.method)) "--" else money(r.totalCents)
+                        ReceiptText.twoColumnLines(r.etiqueta, importe, paperWidth.charsPerLine - sangria.length)
+                            .forEach { p.printLine(sangria + it) }
+                    }
+                }
+            } else if (hasServerBreakdown) {
+                tenders.orEmpty().sortedByDescending { it.totalCents }.forEach { renglon(it.method, it.totalCents) }
+            } else {
+                renglon("CASH", cashSales)
+                p.printLine("No se pudo consultar el desglose.")
+                p.printLine("Tarjeta y otros medios aparecerán al")
+                p.printLine("volver a imprimirlo con conexión.")
+            }
+            if (ciego) p.printLine(OCULTO_CIEGO)
+            p.printDivider()
         }
-        if (ciego) p.printLine(OCULTO_CIEGO)
-        p.printDivider()
 
         // PROPINAS — su propia sección, como en el Corte Z de SoftRestaurant.
         //
@@ -537,19 +561,25 @@ object CorteTicketBuilder {
         p.printLine("MOVIMIENTOS DE EFECTIVO")
         p.setBold(false)
         p.printTwoColumns("Monto inicial", money(session.startingAmountCents))
-        if (showExpected || !isPartial) {
+        if (!noRegistrada && (showExpected || !isPartial)) {
             p.printTwoColumns("Ventas en efectivo", "+" + money(cashSales))
             // Redondeo de efectivo: aparte, nunca dentro de las ventas; con el mismo candado del conteo ciego que las ventas.
             if (c.redondeoCents != 0) p.printTwoColumns("Redondeo de efectivo", importeDelRedondeo(c.redondeoCents))
         }
-        p.printTwoColumns("Entradas de efectivo", "+" + money(payIns))
-        p.printTwoColumns("Retiros de efectivo", "-" + money(payOuts))
-        if (reembolsos > 0) {
-            p.printTwoColumns("Reembolsos en efectivo", "-" + money(reembolsos))
+        if (!noRegistrada) { // se van a la otra caja, como sus ventas: aquí quedarían en $0
+            p.printTwoColumns("Entradas de efectivo", "+" + money(payIns))
+            p.printTwoColumns("Retiros de efectivo", "-" + money(payOuts))
+            if (reembolsos > 0) {
+                p.printTwoColumns("Reembolsos en efectivo", "-" + money(reembolsos))
+            }
         }
         p.printDivider()
         p.setBold(true)
-        if (showExpected || !isPartial) p.printTwoColumns("Efectivo esperado", money(expected)) else p.printLine("Efectivo esperado: se revela al cerrar")
+        when {
+            noRegistrada -> Unit // restándole el conteo saldría la diferencia que ya no vale
+            showExpected || !isPartial -> p.printTwoColumns("Efectivo esperado", money(expected))
+            else -> p.printLine("Efectivo esperado: se revela al cerrar")
+        }
         if (isPartial) {
             // NADA de "Conteo real" ni de diferencia: el dinero no se ha contado.
             // Imprimir "Faltante $1,058.00" aquí sería inventar un descuadre.
@@ -568,8 +598,11 @@ object CorteTicketBuilder {
                 p.setBold(true)
             }
             // D2: sin confirmar, ni sobrante ni faltante: la diferencia con su signo y «por confirmar».
-            if (sinConfirmar && diff != 0) p.printTwoColumns(ETIQUETA_POR_CONFIRMAR_TICKET, (if (diff > 0) "+" else "") + money(diff))
-            else p.printTwoColumns(etiquetaDeDiferencia(diff, sinConfirmar = false), money(kotlin.math.abs(diff)))
+            when {
+                noRegistrada -> Unit // hz:ae1ef5f1:D7: sin diferencia ([AVISO_CAJA_NO_REGISTRADA])
+                sinConfirmar && diff != 0 -> p.printTwoColumns(ETIQUETA_POR_CONFIRMAR_TICKET, (if (diff > 0) "+" else "") + money(diff))
+                else -> p.printTwoColumns(etiquetaDeDiferencia(diff, sinConfirmar = false), money(kotlin.math.abs(diff)))
+            }
             p.setBold(false)
             // Cierre con fondo (D6): dos renglones de registro leídos de la nota; el papel nunca da órdenes.
             CierreConFondo.cuentaDeLaNota(session.closingNote)?.let {
@@ -594,7 +627,11 @@ object CorteTicketBuilder {
         }
         if (sinConfirmar) {
             p.printDivider()
-            (if (cierreRechazado) TICKET_CIERRE_RECHAZADO else TICKET_SIN_CONFIRMAR).forEach { p.printLine(it) }
+            when {
+                noRegistrada -> TICKET_CAJA_NO_REGISTRADA
+                cierreRechazado -> TICKET_CIERRE_RECHAZADO
+                else -> TICKET_SIN_CONFIRMAR
+            }.forEach { p.printLine(it) }
         }
         p.feedLines(3)
         p.cut()

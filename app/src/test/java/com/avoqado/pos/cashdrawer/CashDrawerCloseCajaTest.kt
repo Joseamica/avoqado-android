@@ -5,6 +5,7 @@ import com.avoqado.pos.cashdrawer.data.CajaDelAparatoStore
 import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
 import com.avoqado.pos.cashdrawer.data.CorteTicketBuilder
 import com.avoqado.pos.cashdrawer.data.NOTA_SE_CERRO_SOLA
+import com.avoqado.pos.cashdrawer.data.NOTA_YA_HABIA_OTRA_CAJA
 import com.avoqado.pos.cashdrawer.data.DestinoDeLaOperacion
 import com.avoqado.pos.cashdrawer.data.PendingDrawerOp
 import com.avoqado.pos.cashdrawer.data.SesionAbierta
@@ -274,7 +275,7 @@ class CashDrawerCloseCajaTest {
         val dao = FakeCashDrawerDao()
         val local = "1b4e28ba-2fa1-11d2-883f-0016d3cca427"
         dao.insertSession(sesionLocal(local, openedAt = haceMinutos(30)).copy(
-            status = "CLOSED", closedAt = haceMinutos(1), closingNote = "Fusionada con la caja del server $barra",
+            status = "CLOSED", closedAt = haceMinutos(1), closingNote = NOTA_YA_HABIA_OTRA_CAJA,
         ))
         val almacen = AlmacenDelCierre()
         val llamadas = mutableListOf<LlamadaCapturada>()

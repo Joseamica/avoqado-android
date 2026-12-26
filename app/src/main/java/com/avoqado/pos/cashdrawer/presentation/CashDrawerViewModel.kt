@@ -1281,6 +1281,7 @@ class CashDrawerViewModel @Inject constructor(
             isPartial = false,
             sinConfirmar = corte.estado.porConfirmar,
             cierreRechazado = corte.estado.rechazado,
+            noRegistrada = corte.estado.noRegistrada,
             textoSinConteo = corte.estado.textoSinConteo,
             conteoNoGuardado = corte.estado.conteoNoGuardado,
             firmado = corte.firmaDelServidor,
@@ -1345,6 +1346,7 @@ class CashDrawerViewModel @Inject constructor(
         /** El corte no se pudo confirmar con el servidor: el papel lo dice. */
         sinConfirmar: Boolean,
         cierreRechazado: Boolean = false,
+        noRegistrada: Boolean = false,
         textoSinConteo: String = CorteTicketBuilder.SIN_CONTEO,
         conteoNoGuardado: String? = null,
         firmado: Boolean = false,
@@ -1381,6 +1383,7 @@ class CashDrawerViewModel @Inject constructor(
                 tablaDeAcentos = com.avoqado.pos.printing.data.model.TablaDeAcentos.deGuardada(printer.tablaDeAcentos),
                 sinConfirmar = sinConfirmar,
                 cierreRechazado = cierreRechazado,
+                noRegistrada = noRegistrada,
                 valesSinCobrar = valesSinCobrar,
                 firmado = firmado,
                 llegoDespues = llegoDespues,

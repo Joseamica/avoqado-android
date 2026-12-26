@@ -299,12 +299,13 @@ private fun CorteDeCajaEnPantalla(
     val desgloses by viewModel.desgloses.collectAsState()
     val propio = desgloses[llave]
     val tenderBreakdown = propio?.filas
-    LaunchedEffect(llave) {
+    // Y otra vez si resulta que el SERVIDOR no conoce esta caja: sus ventas ya no se le preguntan (hz:ae1ef5f1:D7).
+    LaunchedEffect(llave, corte.estado.noRegistrada) {
         viewModel.loadTenderBreakdown(llave, caja.openedAt, caja.closedAt, caja.id)
     }
     val categorias by viewModel.categorias.collectAsState()
     // Otra vez cuando el SERVIDOR confirma el cierre: hasta entonces contestaba por la caja abierta.
-    LaunchedEffect(llave, corte.estado.porConfirmar) { viewModel.loadCategorias(llave, caja.id) }
+    LaunchedEffect(llave, corte.estado.porConfirmar, corte.estado.noRegistrada) { viewModel.loadCategorias(llave, caja.id) }
     // D68 #13: si el corte se abrió sin red, al volver la red se pide el desglose otra vez (sólo si falta).
     val enLineaDelCorte by viewModel.enLinea.collectAsState()
     LaunchedEffect(caja.id, enLineaDelCorte) {
@@ -342,6 +343,7 @@ private fun CorteDeCajaEnPantalla(
         puedeRetirar = aLaVista.puedeRetirar,
         cierreRechazado = aLaVista.cuenta != null && viewModel.cierreRechazado(caja.id),
         porConfirmarPorRechazo = corte.estado.rechazado,
+        noRegistrada = corte.estado.noRegistrada,
         ventasPorCategoria = categorias[llave] ?: VentasPorCategoria.Consultando,
         onRetryCategorias = { viewModel.loadCategorias(llave, caja.id) },
         onPrint = { viewModel.printCorte(sessionId = caja.id, tenders = tenderBreakdown, venueName = viewModel.venueName) },
@@ -1391,6 +1393,7 @@ private fun HistoryContent(
                     textoSinConteo = cerrada.estado.textoSinConteo,
                     conteoNoGuardado = cerrada.estado.conteoNoGuardado,
                     sinConfirmar = cerrada.estado.porConfirmar,
+                    noRegistrada = cerrada.estado.noRegistrada,
                     onClick = { onSessionTap(cerrada.caja) },
                 )
             }
@@ -1408,6 +1411,8 @@ private fun ClosedSessionCard(
     conteoNoGuardado: String? = null,
     /** D2: su cierre sigue en la cola (cerrado sin internet). */
     sinConfirmar: Boolean = false,
+    /** hz:ae1ef5f1:D7: el SERVIDOR no conoce esta caja: lo dice en lugar de la diferencia. */
+    noRegistrada: Boolean = false,
     onClick: () -> Unit = {},
 ) {
     val closedAtMillis = session.closedAt ?: session.openedAt
@@ -1490,8 +1495,19 @@ private fun ClosedSessionCard(
                 )
             }
 
+            if (noRegistrada) {
+                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+                Text(
+                    text = com.avoqado.pos.cashdrawer.data.CorteTicketBuilder.CAJA_NO_REGISTRADA,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.fillMaxWidth(),
+                    textAlign = TextAlign.End,
+                )
+            }
+
             // Over/short
-            val overShort = if (session.actualAmountCents == null) 0 else session.overShortCents ?: 0
+            val overShort = if (session.actualAmountCents == null || noRegistrada) 0 else session.overShortCents ?: 0
             if (overShort != 0) {
                 Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
                 // D2 (Codex r1 #4): un cierre que no ha subido no acusa sobrante ni faltante (faltan los cobros de otras tablets).
