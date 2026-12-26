@@ -394,7 +394,10 @@ class TablesViewModel @Inject constructor(
     private fun darAvisos() {
         // Ola 9 (r13 #3): lo que la pantalla de la cuenta dejó para el plano al cerrarse (p. ej. una anulación que quedó en la cola) y,
         // hz:14c40593:D4, un cobro que al subir quedó en otra cuenta: puede llegar con el plano ya a la vista.
-        repository.tomarAvisoDelPlano()?.takeIf { it.isNotBlank() }?.let(::showAviso)
+        val aviso = repository.tomarAvisoDelPlano()?.takeIf { it.isNotBlank() }
+        // hz:dcc82294:D6: lo que el SERVIDOR no aceptó con la mesa ya cerrada, en rojo (gris parecería falta de internet).
+        val rechazo = repository.tomarRechazoDelPlano()?.takeIf { it.isNotBlank() }
+        if (rechazo != null) showError(listOfNotNull(rechazo, aviso).joinToString("\n")) else aviso?.let(::showAviso)
         // D20 (hz:0c7658c1:D20): en rojo, las mesas que salieron del plano porque el SERVIDOR rechazó su apertura sin red.
         repository.tomarAvisoDeAperturasRechazadas(venueId)?.let { (texto, queHacer) -> showError(texto, queHacer) }
     }

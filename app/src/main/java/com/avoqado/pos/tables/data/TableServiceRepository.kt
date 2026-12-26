@@ -259,11 +259,14 @@ class TableServiceRepository @Inject constructor(
      * al anular una cuenta que quedó en la cola). El plano lo toma una sola vez al volver ([tomarAvisoDelPlano]).
      */
     private val avisoDelPlano = java.util.concurrent.atomic.AtomicReference<String?>(null)
-    fun avisarAlPlano(texto: String) {
+    /** hz:dcc82294:D6: el SERVIDOR dijo que no: va aparte porque sale en rojo, no con el icono de «sin conexión». */
+    private val rechazoDelPlano = java.util.concurrent.atomic.AtomicReference<String?>(null)
+    fun avisarAlPlano(texto: String, rechazo: Boolean = false) {
         // hz:dcc82294:D6: con la mesa cerrada pueden terminar varios cambios antes de volver al plano: ninguno tapa a otro.
-        avisoDelPlano.updateAndGet { antes -> if (antes == null) texto else if (texto in antes.lines()) antes else "$antes\n$texto" }
+        (if (rechazo) rechazoDelPlano else avisoDelPlano).updateAndGet { antes -> if (antes == null) texto else if (texto in antes.lines()) antes else "$antes\n$texto" }
     }
     fun tomarAvisoDelPlano(): String? = avisoDelPlano.getAndSet(null)
+    fun tomarRechazoDelPlano(): String? = rechazoDelPlano.getAndSet(null)
 
     /**
      * D20 (hz:0c7658c1:D20): las mesas cuya apertura sin red rechazó el SERVIDOR y que ya salieron del plano. El plano las avisa UNA vez
@@ -1482,11 +1485,11 @@ class TableServiceRepository @Inject constructor(
         // En otra sucursal no se avisa: la mesa no es de ahí.
         if (!currentCoroutineContext().isActive && tableSession.sigueEn(venueId, quien)) {
             val e = resultado.exceptionOrNull()
-            if (e != null) avisarAlPlano(mesa + when {
-                // Sin respuesta y sin guardarse en la cola (entró otra persona, o pedía el PIN): no se sabe si el SERVIDOR lo hizo.
-                isNetworkError(e) || e.sinConfirmarTrasAutorizar() -> com.avoqado.pos.tables.domain.NO_SE_PUDO_CONFIRMAR
-                else -> com.avoqado.pos.core.data.network.ServerErrorText.humanizeCancelacionDeCuenta(e, siNo).let { if (it == siNo) siNo else "$siNo: $it" }
-            }) else if (quedoEnLaCola(resultado.getOrNull())) avisarAlPlano(mesa + com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
+            // Sin respuesta y sin guardarse en la cola (entró otra persona, o pedía el PIN): no se sabe si el SERVIDOR lo hizo.
+            if (e != null && (isNetworkError(e) || e.sinConfirmarTrasAutorizar())) avisarAlPlano(mesa + com.avoqado.pos.tables.domain.NO_SE_PUDO_CONFIRMAR)
+            else if (e != null) avisarAlPlano(mesa + com.avoqado.pos.core.data.network.ServerErrorText.humanizeCancelacionDeCuenta(e, siNo)
+                .let { if (it == siNo) siNo else "$siNo: $it" }, rechazo = true)
+            else if (quedoEnLaCola(resultado.getOrNull())) avisarAlPlano(mesa + com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
         }
         currentCoroutineContext().ensureActive()
         return resultado

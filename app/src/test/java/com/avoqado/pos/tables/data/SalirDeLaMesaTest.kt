@@ -143,7 +143,8 @@ class SalirDeLaMesaTest {
             val m = Mundo()
             assertFalse(a.intent, tocaYSale(m, a) { throw http(400, "La cuenta ya está pagada") })
             assertTrue(a.intent, m.encolados.isEmpty())
-            assertEquals("${a.siNo}: La cuenta ya está pagada", m.repo.tomarAvisoDelPlano())
+            assertEquals("${a.siNo}: La cuenta ya está pagada", m.repo.tomarRechazoDelPlano())
+            assertNull(a.intent, m.repo.tomarAvisoDelPlano())
         }
     }
 
@@ -252,13 +253,13 @@ class SalirDeLaMesaTest {
         tocaYSale(m, mover) { throw sinRespuesta }
         assertEquals("Mesa 5: $SE_APLICARA_AL_SINCRONIZAR", m.repo.tomarAvisoDelPlano())
         tocaYSale(m, mover) { throw http(400, "Esa mesa está ocupada") }
-        assertEquals("Mesa 5: No se pudo mover la cuenta: Esa mesa está ocupada", m.repo.tomarAvisoDelPlano())
+        assertEquals("Mesa 5: No se pudo mover la cuenta: Esa mesa está ocupada", m.repo.tomarRechazoDelPlano())
     }
 
     @Test fun `dos avisos antes de volver al plano - se leen los dos, y el repetido una vez`() {
         val r = Mundo().repo
-        r.avisarAlPlano("No se pudo mover la cuenta"); r.avisarAlPlano(SE_APLICARA_AL_SINCRONIZAR); r.avisarAlPlano(SE_APLICARA_AL_SINCRONIZAR)
-        assertEquals("No se pudo mover la cuenta\n$SE_APLICARA_AL_SINCRONIZAR", r.tomarAvisoDelPlano())
+        r.avisarAlPlano("Mesa 5: $SE_APLICARA_AL_SINCRONIZAR"); r.avisarAlPlano(SE_APLICARA_AL_SINCRONIZAR); r.avisarAlPlano(SE_APLICARA_AL_SINCRONIZAR)
+        assertEquals("Mesa 5: $SE_APLICARA_AL_SINCRONIZAR\n$SE_APLICARA_AL_SINCRONIZAR", r.tomarAvisoDelPlano())
         assertNull(r.tomarAvisoDelPlano())
     }
 

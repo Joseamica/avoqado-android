@@ -1098,6 +1098,21 @@ class FichasDeBarraTest {
         } finally { subject.viewModelScope.cancel() }
     }
 
+    /** hz:dcc82294:D6 (visto en la tablet): el «no» del SERVIDOR salía con el icono de «sin conexión». */
+    @Test fun `lo que el SERVIDOR no acepto con la mesa cerrada sale en rojo, con lo demas debajo`() = runTest {
+        val no = "Mesa 5: No se pudo mover la cuenta: La cuenta ya está cerrada"
+        every { repo.tomarRechazoDelPlano() } returnsMany listOf(no, null)
+        every { repo.tomarAvisoDelPlano() } returnsMany listOf("Mesa 7: Se aplicará al sincronizar", null)
+        val subject = vm()
+        try {
+            subject.startPolling()
+            runCurrent()
+            assertEquals("$no\nMesa 7: Se aplicará al sincronizar", subject.actionMessage.value)
+            assertTrue(subject.actionIsError.value)
+            assertFalse(subject.actionEsAviso.value)
+        } finally { subject.viewModelScope.cancel() }
+    }
+
     @Test fun `r13-3 el aviso de una anulacion encolada desde la cuenta se ve en el plano al regresar`() = runTest {
         every { repo.tomarAvisoDelPlano() } returnsMany listOf(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR, null)
         val subject = vm()
