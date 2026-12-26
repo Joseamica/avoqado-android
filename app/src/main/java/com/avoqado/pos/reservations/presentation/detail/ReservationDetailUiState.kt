@@ -59,16 +59,21 @@ data class ReservationDetailUiState(
         get() = reservation?.status == ReservationStatus.NO_SHOW && capability.canUpdate &&
             "NOT_CHARGED" !in reservation.depositDecision?.options.orEmpty()
 
-    /** Sin botón donde el SERVIDOR siempre diría que no: la llegada que corrigió un «No se presentó» y la visita de un pase. */
-    val canUndoCheckIn: Boolean
-        get() = isAllowed(ReservationAction.UNDO_CHECK_IN) && reservation?.noShowCorrection == null && reservation?.checkInMethod != "PASS"
+    /** La toque quien la toque. No donde el SERVIDOR siempre diría que no: la que corrigió un «No se presentó» y la visita de un pase. */
+    private val llegadaReversible: Boolean
+        get() = reservation?.let {
+            ReservationStateMachine.canExecute(it.status, ReservationAction.UNDO_CHECK_IN) && it.noShowCorrection == null && it.checkInMethod != "PASS"
+        } == true
+
+    val canUndoCheckIn: Boolean get() = llegadaReversible && capability.canUpdate
 
     /** hz:97e5caff:D1: desde que llega y también ya completada, hasta que se cobre. */
     val cuentaSinCobrar: CuentaSinCobrar?
         get() = reservation?.takeIf { it.status == ReservationStatus.CHECKED_IN || it.status == ReservationStatus.COMPLETED }?.unpaidOrder
             ?.takeIf { it != cobradaAqui }
-            // hz:0e9fdf20:D4: se abrió sin descontar lo que ya pagó. Mientras se pueda deshacer la llegada, eso es lo que dice la ficha.
-            ?.takeUnless { canUndoCheckIn && it.id == reservation.depositQuestion?.orderWithoutDeposit?.id }
+            // hz:0e9fdf20:D4: se abrió sin descontar lo que ya pagó. Mientras se pueda deshacer la llegada, eso dice la ficha.
+            // También a quien no puede deshacerla: se lo pide a un gerente, no la cobra completa.
+            ?.takeUnless { llegadaReversible && it.id == reservation.depositQuestion?.orderWithoutDeposit?.id }
 
     /** La franja ámbar: lo que la corrección dejó pendiente y nadie ha marcado resuelto. */
     val openPendingTexts: List<String>

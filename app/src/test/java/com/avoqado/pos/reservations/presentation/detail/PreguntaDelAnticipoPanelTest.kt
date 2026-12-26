@@ -176,10 +176,11 @@ class PreguntaDelAnticipoPanelTest {
     }
 
     @Test fun `sin permiso de editar no hay botones y manda con un gerente`() {
-        pintar(cita.conCuentaSinAnticipo().copy(status = CHECKED_IN), todo.copy(canUpdate = false))
+        pintar(cita.conCuentaSinAnticipo().copy(status = CHECKED_IN, unpaidOrder = CuentaSinCobrar("o1", "RES-77", 50000)), todo.copy(canUpdate = false))
         rule.onNodeWithText(titulo).assertExists()
         rule.onNodeWithText("Pide a un gerente que conteste").assertExists()
         rule.onNodeWithText("Su cuenta RES-77 se abrió sin descontar el anticipo.").assertExists()
+        rule.onNodeWithText("Cobrar \$500.00").assertDoesNotExist()
         for (r in RespuestaDelAnticipo.entries) rule.onNodeWithText(r.texto).assertDoesNotExist()
         rule.onNodeWithText(SI_LE_COBRARON_TODO).assertDoesNotExist()
     }

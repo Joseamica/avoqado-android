@@ -15,6 +15,7 @@ import com.avoqado.pos.reservations.data.ReservationRepository
 import com.avoqado.pos.reservations.data.model.CuentaSinAnticipo
 import com.avoqado.pos.reservations.data.model.CuentaSinCobrar
 import com.avoqado.pos.reservations.data.model.DepositStatus
+import com.avoqado.pos.reservations.data.model.NoShowCorrection
 import com.avoqado.pos.reservations.data.model.PreguntaDelAnticipo
 import com.avoqado.pos.reservations.data.model.ProductLite
 import com.avoqado.pos.reservations.data.model.Reservation
@@ -279,10 +280,12 @@ class ContestarElAnticipoTest {
         assertNull(porCobrar(r))
         assertEquals("ya contestaron", debe, porCobrar(r.copy(depositQuestion = null)))
         assertEquals("es otra cuenta", debe, porCobrar(r.copy(depositQuestion = sinDescontar("o2"))))
+        // Quien no puede deshacerla tampoco la cobra: se lo pide a un gerente.
+        assertNull("sin permiso de editar", porCobrar(r, puede.copy(canUpdate = false)))
         // Donde ya no se puede deshacer, que nadie se quede sin poder cobrar.
         assertEquals("completada", debe, porCobrar(r.copy(status = ReservationStatus.COMPLETED)))
         assertEquals("con un pase", debe, porCobrar(r.copy(checkInMethod = "PASS")))
-        assertEquals("sin permiso", debe, porCobrar(r, puede.copy(canUpdate = false)))
+        assertEquals("corrigió un «No se presentó»", debe, porCobrar(r.copy(noShowCorrection = NoShowCorrection())))
     }
 
     /** Deshecha la llegada que quedó sin respuesta, contestar otra vez es otro toque: con la llave vieja el SERVIDOR diría que ésa ya se deshizo. */
