@@ -377,7 +377,7 @@ class ColaDeChecadasTest {
         for ((codigo, status) in definitivos) {
             assertEquals(codigo, RespuestaDeChecada.Rechazada(codigo, "No", true, status), leerRespuestaDeChecada(rechazo(status, codigo, "No")))
         }
-        for (codigo in listOf("YA_TIENE_ENTRADA", "ENTRADA_NO_ENCONTRADA", "ENTRADA_SE_ENCIMA", "YA_EN_DESCANSO", "SIN_DESCANSO", "UNO_QUE_NO_CONOCE")) {
+        for (codigo in listOf("YA_TIENE_ENTRADA", "ENTRADA_NO_ENCONTRADA", "ENTRADA_SE_ENCIMA", "SIN_DESCANSO", "UNO_QUE_NO_CONOCE")) {
             assertEquals(codigo, RespuestaDeChecada.Rechazada(codigo, "No", false, 409), leerRespuestaDeChecada(rechazo(409, codigo, "No")))
         }
         assertEquals(
@@ -411,13 +411,19 @@ class ColaDeChecadasTest {
         assertEquals("La que ya chocó sólo detiene a las que la nombran", "e2", siguienteEnSubir(listOf(chocada, s1, e2), 10)?.llave)
         assertEquals("Y a su hora se reintenta", "e1", siguienteEnSubir(listOf(chocada, s1, e2), 50)?.llave)
         assertNull(siguienteEnSubir(emptyList(), 0))
+
+        // El regreso no se adelanta a su «me fui»: el SERVIDOR lo tomaría por repetido (Codex c3 #2).
+        val inicio = checada("d1", INICIO_DESCANSO).copy(proximoIntentoEn = 50, primerChoqueEn = 5)
+        val fin = checada("d2", FIN_DESCANSO).copy(descanso = "d1")
+        assertEquals("s9", siguienteEnSubir(listOf(inicio, fin, checada("s9", SALIDA)), 10)?.llave)
+        assertEquals("d1", siguienteEnSubir(listOf(inicio, fin), 50)?.llave)
     }
 
     @Test fun `el turno con lo guardado encima`() {
         val deAyer = TurnoRecordado("2026-12-24T15:00:00Z", timeEntryId = "te-1")
         val e1 = checada("e1").copy(ocurrioAt = 1_798_200_000_000)
         assertEquals(TurnoRecordado("2026-12-25T12:00:00Z", llaveEntrada = "e1"), turnoConLoGuardado(deAyer, listOf(e1)))
-        assertEquals(deAyer.copy(enDescanso = true), turnoConLoGuardado(deAyer, listOf(checada("d1", INICIO_DESCANSO))))
+        assertEquals(deAyer.copy(enDescanso = true, descanso = "d1"), turnoConLoGuardado(deAyer, listOf(checada("d1", INICIO_DESCANSO))))
         assertEquals(deAyer, turnoConLoGuardado(deAyer, listOf(checada("d1", INICIO_DESCANSO), checada("d2", FIN_DESCANSO))))
         assertNull(turnoConLoGuardado(deAyer, listOf(checada("s1", SALIDA))))
         assertNull("Un descanso sin turno no inventa uno", turnoConLoGuardado(null, listOf(checada("d1", INICIO_DESCANSO))))

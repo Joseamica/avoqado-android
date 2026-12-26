@@ -506,7 +506,7 @@ class EstadoDelChecadorTest {
         coEvery { repo.identifyStaff("2468", null) } returnsMany listOf(Result.success(adentro()), Result.success(adentro().copy(onBreak = true)))
         checador.identificar("2468", null)
         checador.pantalla = TimeClockScreen.BREAK_SELECTION
-        checador.checarDescanso<Unit> { _, _ -> Result.failure(chocada("YA_EN_DESCANSO")) }
+        checador.checarDescanso<Unit> { _, _ -> Result.failure(chocada("YA_TIENE_SALIDA")) }
 
         assertEquals(TimeClockScreen.IDENTIFIED, checador.pantalla)
         assertEquals("Lo que dice el SERVIDOR.", checador.error)

@@ -50,8 +50,9 @@ internal class ChecadasSobreSqlite : ChecadasPendientesDao {
         orden = rs.getLong("orden"), llave = rs.getString("llave"), venueId = rs.getString("venueId"), staffId = rs.getString("staffId"),
         nombre = rs.getString("nombre"), tipo = rs.getString("tipo"), ocurrioAt = rs.getLong("ocurrioAt"), arranque = rs.getString("arranque"),
         instanteMs = rs.largo("instanteMs"), firma = rs.getString("firma"), timeEntryId = rs.getString("timeEntryId"),
-        llaveEntrada = rs.getString("llaveEntrada"), nota = rs.getString("nota"), foto = rs.getBytes("foto"), estado = rs.getString("estado"),
-        intentos = rs.getInt("intentos"), proximoIntentoEn = rs.getLong("proximoIntentoEn"), primerChoqueEn = rs.largo("primerChoqueEn"),
+        llaveEntrada = rs.getString("llaveEntrada"), descanso = rs.getString("descanso"), nota = rs.getString("nota"),
+        foto = rs.getBytes("foto"), estado = rs.getString("estado"), intentos = rs.getInt("intentos"),
+        proximoIntentoEn = rs.getLong("proximoIntentoEn"), primerChoqueEn = rs.largo("primerChoqueEn"),
         ultimoCodigo = rs.getString("ultimoCodigo"), ultimoMensaje = rs.getString("ultimoMensaje"),
     )
 
@@ -60,12 +61,12 @@ internal class ChecadasSobreSqlite : ChecadasPendientesDao {
         return conBase {
             db.prepareStatement(
                 "INSERT INTO checadas_pendientes (llave, venueId, staffId, nombre, tipo, ocurrioAt, arranque, instanteMs, firma, timeEntryId, " +
-                    "llaveEntrada, nota, foto, estado, intentos, proximoIntentoEn, primerChoqueEn, ultimoCodigo, ultimoMensaje) " +
-                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    "llaveEntrada, descanso, nota, foto, estado, intentos, proximoIntentoEn, primerChoqueEn, ultimoCodigo, ultimoMensaje) " +
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             ).use { st ->
                 listOf(
                     fila.llave, fila.venueId, fila.staffId, fila.nombre, fila.tipo, fila.ocurrioAt, fila.arranque, fila.instanteMs, fila.firma,
-                    fila.timeEntryId, fila.llaveEntrada, fila.nota, fila.foto, fila.estado, fila.intentos, fila.proximoIntentoEn,
+                    fila.timeEntryId, fila.llaveEntrada, fila.descanso, fila.nota, fila.foto, fila.estado, fila.intentos, fila.proximoIntentoEn,
                     fila.primerChoqueEn, fila.ultimoCodigo, fila.ultimoMensaje,
                 ).forEachIndexed { i, v -> st.setObject(i + 1, v) }
                 st.executeUpdate().toLong()

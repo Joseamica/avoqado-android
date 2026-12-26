@@ -106,7 +106,7 @@ class TimeEntryRepository @Inject constructor(
     /** La caja se queda con lo que dijo el SERVIDOR, y la hoja ve además lo que esa persona checó aquí y él todavía no contesta. */
     private suspend fun recordarla(venueId: String, pin: String, staff: StaffData, firma: String?, epoca: Long): StaffData {
         if (memoria == null || cola == null || firma == null) return staff
-        val turno = if (staff.clockedIn) TurnoRecordado(staff.clockInTime.orEmpty(), staff.entryId, enDescanso = staff.onBreak) else null
+        val turno = if (staff.clockedIn) TurnoRecordado(staff.clockInTime.orEmpty(), staff.entryId, enDescanso = staff.onBreak, descanso = staff.descanso) else null
         val conFirma = staff.copy(firma = firma)
         return try {
             withContext(Dispatchers.IO) {
@@ -176,6 +176,7 @@ class TimeEntryRepository @Inject constructor(
                 firma = staff.firma,
                 timeEntryId = staff.entryId.takeIf { deSuTurno },
                 llaveEntrada = staff.llaveEntrada.takeIf { deSuTurno && staff.entryId == null },
+                descanso = staff.descanso.takeIf { tipo == TipoDeChecada.FIN_DESCANSO },
                 nota = nota?.take(NOTA_MAXIMA),
                 foto = foto,
             )
@@ -312,7 +313,7 @@ private const val NOTA_MAXIMA = 500
 
 private fun StaffData.conTurno(t: TurnoRecordado?) = copy(
     clockedIn = t != null, onBreak = t?.enDescanso == true, clockInTime = t?.clockInTime, entryId = t?.timeEntryId, llaveEntrada = t?.llaveEntrada,
-    lastEntry = null,
+    descanso = t?.descanso, lastEntry = null,
 )
 
 /**

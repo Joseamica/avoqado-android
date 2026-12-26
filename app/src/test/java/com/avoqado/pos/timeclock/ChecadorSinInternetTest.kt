@@ -79,7 +79,7 @@ class ChecadorSinInternetTest {
     private fun contestaIdentify(turno: String? = null, desde: String = "2026-12-25T15:00:00.000Z", descanso: Boolean = false, firma: String? = "firma-ana") =
         server.enqueue(MockResponse().setBody(
             """{"success":true,"staff":{"id":"ana","firstName":"Ana","lastName":"Ruiz","role":"WAITER","roleDisplayName":"Mesera"},"requireClockInPhoto":true,
-               "currentEntry":${turno?.let { """{"id":"$it","status":"CLOCKED_IN","isOnBreak":$descanso,"clockInTime":"$desde"}""" }}
+               "currentEntry":${turno?.let { """{"id":"$it","status":"CLOCKED_IN","isOnBreak":$descanso,"clockInTime":"$desde","activeBreak":${if (descanso) """{"id":"b-1"}""" else null}}""" }}
                ${firma?.let { ""","firma":"$it"""" }.orEmpty()}}""",
         ))
     private fun rechazaIdentify(status: Int, code: String? = null, mensaje: String = "PIN inválido") = server.enqueue(
@@ -101,7 +101,8 @@ class ChecadorSinInternetTest {
         assertEquals(
             StaffData(
                 id = "ana", name = "Ana Ruiz", role = "WAITER", roleDisplayName = "Mesera", clockedIn = true, onBreak = true,
-                clockInTime = "2026-12-25T15:00:00.000Z", requireClockInPhoto = true, entryId = "te-1", firma = "firma-ana", sinInternet = true,
+                clockInTime = "2026-12-25T15:00:00.000Z", requireClockInPhoto = true, entryId = "te-1", firma = "firma-ana", descanso = "b-1",
+                sinInternet = true,
             ),
             sinInternet,
         )
@@ -213,6 +214,18 @@ class ChecadorSinInternetTest {
         assertTrue("El PIN nunca se guarda con la checada", dao.todas().none { PIN in it.toString() })
     }
 
+    @Test fun `el regreso dice de que descanso es, el que dijo el SERVIDOR o el que empezo aqui`() = runBlocking {
+        contestaIdentify(turno = "te-1", descanso = true)
+        repo.checar(identificada(), TipoDeChecada.FIN_DESCANSO, PIN)
+        hayRed = false
+        repo.checar(identificada(), TipoDeChecada.INICIO_DESCANSO, PIN)
+        repo.checar(identificada(), TipoDeChecada.FIN_DESCANSO, PIN)
+        repo.checar(identificada(), TipoDeChecada.SALIDA, PIN)
+
+        val (delServidor, inicio, deAqui, salida) = dao.todas()
+        assertEquals(listOf("b-1", null, inicio.llave, null), listOf(delServidor, inicio, deAqui, salida).map { it.descanso })
+    }
+
     @Test fun `sin firma, o si el disco no deja guardar, va por las rutas de siempre`() = runBlocking {
         val adentro = StaffData(id = "ana", name = "Ana", clockedIn = true, entryId = "te-1")
         server.enqueue(MockResponse().setBody("""{"success":true,"timeEntry":{"totalHours":"7.5"}}"""))
@@ -239,8 +252,8 @@ class ChecadorSinInternetTest {
     @Test fun `la peticion lleva la checada con los nombres del SERVIDOR`() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(201).setBody("""{"success":true,"timeEntryId":"te-1"}"""))
         val fila = ChecadaPendienteEntity(
-            llave = "k-1", venueId = "venue-9", staffId = "ana", nombre = "Ana", tipo = "SALIDA", ocurrioAt = Instant.parse("2026-12-25T15:02:03Z").toEpochMilli(),
-            firma = "f-1", timeEntryId = "te-1", llaveEntrada = "e-1", nota = "ya",
+            llave = "k-1", venueId = "venue-9", staffId = "ana", nombre = "Ana", tipo = "FIN_DESCANSO", ocurrioAt = Instant.parse("2026-12-25T15:02:03Z").toEpochMilli(),
+            firma = "f-1", timeEntryId = "te-1", llaveEntrada = "e-1", descanso = "b-1", nota = "ya",
         )
         val r = TransporteHttpDeChecadas(client).enviar(fila, byteArrayOf(1, 2), 4_000, conPrisa = false)
 
@@ -249,7 +262,8 @@ class ChecadorSinInternetTest {
         assertTrue("A la sucursal de la fila, no a la de la sesión", pedida.path!!.endsWith("/mobile/venues/venue-9/time-clock/registrar"))
         assertNull("De fondo no tiene prisa", pedida.getHeader(RendirseRapido.HEADER))
         assertEquals(
-            Json.parseToJsonElement("""{"tipo":"SALIDA","llave":"k-1","firma":"f-1","ocurrioAt":"2026-12-25T15:02:03Z","edadMs":4000,"timeEntryId":"te-1","nota":"ya","checkInPhoto":"AQI="}"""),
+            Json.parseToJsonElement("""{"tipo":"FIN_DESCANSO","llave":"k-1","firma":"f-1","ocurrioAt":"2026-12-25T15:02:03Z","edadMs":4000,"timeEntryId":"te-1",
+                "descanso":"b-1","nota":"ya","checkInPhoto":"AQI="}"""),
             Json.parseToJsonElement(pedida.body.readUtf8()),
         )
 

@@ -20,6 +20,8 @@ data class TurnoRecordado(
     val timeEntryId: String? = null,
     val llaveEntrada: String? = null,
     val enDescanso: Boolean = false,
+    /** El descanso abierto: su id, o la llave con que esta caja mandó su inicio. */
+    val descanso: String? = null,
 )
 
 /** Una persona que ya se identificó en esta caja con internet. [firma]: con ella suben sus checadas (la emite el SERVIDOR). */

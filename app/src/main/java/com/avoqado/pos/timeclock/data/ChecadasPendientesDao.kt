@@ -42,6 +42,8 @@ data class ChecadaPendienteEntity(
     /** De qué Entrada habla: su id, o la [llave] de la que todavía está en esta fila. Sin ninguno, el SERVIDOR busca la de su turno. */
     val timeEntryId: String? = null,
     val llaveEntrada: String? = null,
+    /** En el fin de un descanso, cuál: su id, o la [llave] con que esta caja mandó su inicio. */
+    val descanso: String? = null,
     val nota: String? = null,
     /** La selfie (JPEG). Las lecturas de la cola la traen en null: se pide aparte al mandarla ([ChecadasPendientesDao.foto]). */
     val foto: ByteArray? = null,
@@ -60,15 +62,15 @@ object ChecadasPendientesSql {
     const val CREAR_TABLA =
         "CREATE TABLE IF NOT EXISTS `checadas_pendientes` (`orden` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `llave` TEXT NOT NULL, " +
             "`venueId` TEXT NOT NULL, `staffId` TEXT NOT NULL, `nombre` TEXT NOT NULL, `tipo` TEXT NOT NULL, `ocurrioAt` INTEGER NOT NULL, " +
-            "`arranque` TEXT, `instanteMs` INTEGER, `firma` TEXT NOT NULL, `timeEntryId` TEXT, `llaveEntrada` TEXT, `nota` TEXT, `foto` BLOB, " +
-            "`estado` TEXT NOT NULL, `intentos` INTEGER NOT NULL, `proximoIntentoEn` INTEGER NOT NULL, `primerChoqueEn` INTEGER, " +
+            "`arranque` TEXT, `instanteMs` INTEGER, `firma` TEXT NOT NULL, `timeEntryId` TEXT, `llaveEntrada` TEXT, `descanso` TEXT, `nota` TEXT, " +
+            "`foto` BLOB, `estado` TEXT NOT NULL, `intentos` INTEGER NOT NULL, `proximoIntentoEn` INTEGER NOT NULL, `primerChoqueEn` INTEGER, " +
             "`ultimoCodigo` TEXT, `ultimoMensaje` TEXT)"
     const val CREAR_INDICE =
         "CREATE UNIQUE INDEX IF NOT EXISTS `index_checadas_pendientes_llave` ON `checadas_pendientes` (`llave`)"
 
     private const val SIN_FOTO =
-        "SELECT orden, llave, venueId, staffId, nombre, tipo, ocurrioAt, arranque, instanteMs, firma, timeEntryId, llaveEntrada, nota, " +
-            "NULL AS foto, estado, intentos, proximoIntentoEn, primerChoqueEn, ultimoCodigo, ultimoMensaje FROM checadas_pendientes "
+        "SELECT orden, llave, venueId, staffId, nombre, tipo, ocurrioAt, arranque, instanteMs, firma, timeEntryId, llaveEntrada, descanso, " +
+            "nota, NULL AS foto, estado, intentos, proximoIntentoEn, primerChoqueEn, ultimoCodigo, ultimoMensaje FROM checadas_pendientes "
     const val PENDIENTES_DE = SIN_FOTO + "WHERE staffId = :staffId AND estado = 'PENDIENTE' ORDER BY orden"
     const val EN_REVISION = SIN_FOTO + "WHERE venueId = :venueId AND estado = 'REVISION' ORDER BY orden"
     const val POR_LLAVE = SIN_FOTO + "WHERE llave = :llave"
@@ -161,8 +163,7 @@ internal fun motivoDeChecada(codigo: String?, mensaje: String?): String = when (
     "ENTRADA_SE_ENCIMA", "SALIDA_SE_ENCIMA" -> "Se encima con otro turno suyo."
     "YA_TIENE_SALIDA" -> "Ese turno ya tenía su salida."
     "SALIDA_ANTES_DE_ENTRADA", "DESCANSO_ANTES_DE_ENTRADA" -> "Es de antes de su entrada."
-    "YA_EN_DESCANSO" -> "Ya estaba en descanso."
-    "SIN_DESCANSO" -> "No tenía un descanso abierto."
+    "SIN_DESCANSO" -> "No tenía ningún descanso empezado a esa hora."
     "PERSONA_DADA_DE_BAJA" -> "A esa hora ya no trabajaba en esta sucursal."
     else -> mensaje ?: "El servidor no la aceptó."
 }

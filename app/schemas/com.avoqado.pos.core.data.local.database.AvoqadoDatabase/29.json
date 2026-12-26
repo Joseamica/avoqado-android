@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 29,
-    "identityHash": "affec77d9f1bfe8009121bfb59d1ba3b",
+    "identityHash": "d7692897c9b7500de5210abd62876d8f",
     "entities": [
       {
         "tableName": "pending_payments",
@@ -1465,7 +1465,7 @@
       },
       {
         "tableName": "checadas_pendientes",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`orden` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `llave` TEXT NOT NULL, `venueId` TEXT NOT NULL, `staffId` TEXT NOT NULL, `nombre` TEXT NOT NULL, `tipo` TEXT NOT NULL, `ocurrioAt` INTEGER NOT NULL, `arranque` TEXT, `instanteMs` INTEGER, `firma` TEXT NOT NULL, `timeEntryId` TEXT, `llaveEntrada` TEXT, `nota` TEXT, `foto` BLOB, `estado` TEXT NOT NULL, `intentos` INTEGER NOT NULL, `proximoIntentoEn` INTEGER NOT NULL, `primerChoqueEn` INTEGER, `ultimoCodigo` TEXT, `ultimoMensaje` TEXT)",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`orden` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `llave` TEXT NOT NULL, `venueId` TEXT NOT NULL, `staffId` TEXT NOT NULL, `nombre` TEXT NOT NULL, `tipo` TEXT NOT NULL, `ocurrioAt` INTEGER NOT NULL, `arranque` TEXT, `instanteMs` INTEGER, `firma` TEXT NOT NULL, `timeEntryId` TEXT, `llaveEntrada` TEXT, `descanso` TEXT, `nota` TEXT, `foto` BLOB, `estado` TEXT NOT NULL, `intentos` INTEGER NOT NULL, `proximoIntentoEn` INTEGER NOT NULL, `primerChoqueEn` INTEGER, `ultimoCodigo` TEXT, `ultimoMensaje` TEXT)",
         "fields": [
           {
             "fieldPath": "orden",
@@ -1536,6 +1536,11 @@
             "affinity": "TEXT"
           },
           {
+            "fieldPath": "descanso",
+            "columnName": "descanso",
+            "affinity": "TEXT"
+          },
+          {
             "fieldPath": "nota",
             "columnName": "nota",
             "affinity": "TEXT"
@@ -1600,7 +1605,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'affec77d9f1bfe8009121bfb59d1ba3b')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'd7692897c9b7500de5210abd62876d8f')"
     ]
   }
 }
