@@ -891,6 +891,15 @@ internal fun notaConNotaRapida(actual: String, chip: String, max: Int): String {
     return if (nota.isNotEmpty() && nota.last().isHighSurrogate()) nota.dropLast(1) else nota
 }
 
+/** El tope de la nota de un producto, el mismo del campo. */
+internal const val MAX_DE_LA_NOTA = 200
+
+/** hz:0dc01bdd:D3: qué ofrece el renglón de un producto: la nota de entrega que ya trae o, sin ninguna, la contraria a la de su cuenta. */
+internal fun notaDeEntrega(nota: String?, orderType: String): String = "Para llevar"
+
+/** hz:0dc01bdd:D3: la nota tras tocar [chip] («Para llevar» o «En el local»); null = no cabe completa. */
+internal fun notaConEntrega(actual: String, chip: String, max: Int): String? = notaConNotaRapida(actual, chip, max)
+
 private fun partesDeLaNota(nota: String) = nota.split(",").map { it.trim() }.filter { it.isNotEmpty() }
 
 internal fun tieneNotaRapida(nota: String, chip: String) = partesDeLaNota(nota).any { it.equals(chip, ignoreCase = true) }

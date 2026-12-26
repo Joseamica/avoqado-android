@@ -90,7 +90,7 @@ class SelectorDeTipoTest {
     @Test fun `la pantalla de Cobrar del telefono lo pone arriba de las pestanas`() {
         val telefono = File("src/main/java/com/avoqado/pos/pos/presentation/checkout/CheckoutScreen.kt").readText()
             .substringAfter("// iPhone-style: full-screen with bottom cart bar").substringBefore("IPhoneCartBar(")
-        val selector = telefono.indexOf("TipoSinProductos(cartState, conTipoSinProductos)")
+        val selector = telefono.indexOf("TipoSinProductos(cartState, vendeComida)")
         assertTrue(selector > 0 && selector < telefono.indexOf("tabs = pestanasTelefono"))
     }
 }

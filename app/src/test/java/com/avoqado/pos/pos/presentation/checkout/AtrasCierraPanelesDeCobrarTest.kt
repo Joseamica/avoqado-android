@@ -71,6 +71,7 @@ class AtrasCierraPanelesDeCobrarTest {
         CartItemDetailPanel(
             item = CartItem(type = CartItemType.CustomAmount, name = "Agua", unitPrice = 2000),
             isTablet = tableta,
+            tipoDeLaVenta = null,
             onUpdateQuantity = {},
             onUpdateNote = {},
             onToggleCortesia = { _, _ -> },

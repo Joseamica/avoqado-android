@@ -223,8 +223,8 @@ fun CheckoutScreen(
     // «Vendiendo» se quedaba en quien estaba elegido.
     val sesion by cartViewModel.generacionDeSesion.collectAsState()
     LaunchedEffect(sesion) { cartViewModel.venderComoLaSesion() }
-    // hz:0dc01bdd:D3: en una tienda, una estética o un consultorio, elegir el tipo antes de agregar nada sólo estorba.
-    val conTipoSinProductos = remember(sesion) { !com.avoqado.pos.tables.presentation.giroSinComida(cartViewModel.giro) }
+    // hz:0dc01bdd:D3: en una tienda, una estética o un consultorio, elegir el tipo antes de agregar nada, o por producto, sólo estorba.
+    val vendeComida = remember(sesion) { !com.avoqado.pos.tables.presentation.giroSinComida(cartViewModel.giro) }
 
     // Walk-in class flow: if a class was just reserved on the class screen,
     // drop it into the cart on arrival (Square-style: service enters the sale).
@@ -1118,7 +1118,7 @@ fun CheckoutScreen(
                         onUsarPuntos = abrirUsarPuntos,
                         onItemTap = abrirRenglon,
                         onOrderTypeChange = { cartViewModel.setOrderType(it) },
-                        conTipoSinProductos = conTipoSinProductos,
+                        conTipoSinProductos = vendeComida,
                         onCharge = {
                             runPrimaryAction()
                         },
@@ -1677,7 +1677,7 @@ fun CheckoutScreen(
             } },
             onItemTap = abrirRenglon,
             onOrderTypeChange = { cartViewModel.setOrderType(it) },
-            conTipoSinProductos = conTipoSinProductos,
+            conTipoSinProductos = vendeComida,
             onCharge = {
                 runPrimaryAction(closePhoneCart = true)
             },
@@ -1771,6 +1771,7 @@ fun CheckoutScreen(
         CartItemDetailPanel(
             item = item,
             isTablet = isTablet,
+            tipoDeLaVenta = cartState.orderType.takeIf { vendeComida },
             onUpdateQuantity = { newQty ->
                 cartViewModel.updateQuantity(item.id, newQty)
                 // Refresh state
@@ -3359,6 +3360,8 @@ internal fun IPhoneCartSheet(
 internal fun CartItemDetailPanel(
     item: CartItem,
     isTablet: Boolean,
+    /** hz:0dc01bdd:D3: cómo se entrega la venta; null = el giro no vende comida y no se ofrece «Para llevar» en el producto. */
+    tipoDeLaVenta: String?,
     onUpdateQuantity: (Int) -> Unit,
     onUpdateNote: (String?) -> Unit,
     onToggleCortesia: (Boolean, String?) -> Unit,

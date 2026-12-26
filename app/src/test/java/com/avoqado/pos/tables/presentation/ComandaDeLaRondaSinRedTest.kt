@@ -68,6 +68,8 @@ class ComandaDeLaRondaSinRedTest {
     private val impresora = mockk<ComandaPrinter>(relaxed = true)
     private val printerService = mockk<PrinterService>(relaxed = true)
     private val vivos = mutableListOf<TableOrderViewModel>()
+    /** Lo último que entró a la cola, por tipo. */
+    private val enviados = mutableMapOf<String, kotlinx.serialization.json.JsonObject>()
 
     @After fun limpiar() {
         vivos.forEach { it.viewModelScope.cancel() }
@@ -81,6 +83,7 @@ class ComandaDeLaRondaSinRedTest {
         every { outbox.pendingCount } returns MutableStateFlow(0)
         every { outbox.observarEstado(any()) } answers { flowOf(cola.firstOrNull { it.id == firstArg<String>() }?.estado) }
         coEvery { outbox.enqueue(any(), any(), any(), any(), any(), any()) } answers {
+            enviados[arg(1)] = arg(2)
             arg<String>(3).also { cola += FilaDeLaOrden(it, arg(1), "PENDING", null) }
         }
         coEvery { outbox.filasSinResolverDeLaOrden(any(), any()) } answers { cola.toList() }
@@ -265,6 +268,26 @@ class ComandaDeLaRondaSinRedTest {
         mesa.loadCheck(); advanceUntilIdle()
 
         org.junit.Assert.assertNull(mesa.tipoDeLaCuenta())
+    }
+
+    @Test fun `D3 sin red, Para llevar en un producto llega a la cocina y a la cola solo en su renglon`() = runTest {
+        coEvery { outbox.tipoDeOrdenEnLaCola(any(), any()) } returns null
+        val mesa = vm()
+        mesa.loadCheck(); advanceUntilIdle()
+        mesa.agregarCafe()
+        mesa.addProductWithModifiers(Product(id = "p-flan", name = "Flan", priceValue = 70.0), 1, emptyList(), null)
+        val flan = mesa.pending.value.last().item
+        mesa.updatePendingNote(flan.id, com.avoqado.pos.pos.presentation.product.notaConEntrega("",
+            com.avoqado.pos.pos.presentation.product.notaDeEntrega(flan.itemNote, mesa.tipoDeLaCuenta()!!), 200))
+        mesa.sendRound(); advanceUntilIdle()
+
+        val pedidos = mutableListOf<List<ComandaDispatcher.Pedido>>()
+        verify { despachador.despacharEnFondo(any(), any(), capture(pedidos), any(), any(), any(), any(), any()) }
+        val lineas = pedidos.flatten().flatMap { it.lines }
+        assertEquals(listOf("Café" to null, "Flan" to "Para llevar"), lineas.map { it.productName to it.notes })
+        assertEquals("la cuenta sigue «En el local»", setOf("Mesa 5"), pedidos.flatten().map { it.orderType }.toSet())
+        val enLaCola = enviados.getValue("ADD_ITEMS").toString()
+        assertEquals(enLaCola, 1, Regex("Para llevar").findAll(enLaCola).count())
     }
 
     /** D24 (Codex r1 #1): el renglón nació sin categoría (catálogo aún sin el producto); al enviar la toma del catálogo, también anidada. */

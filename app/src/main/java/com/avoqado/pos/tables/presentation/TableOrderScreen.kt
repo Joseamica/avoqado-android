@@ -1860,6 +1860,9 @@ internal fun TableCheckPanel(
     onUrgent: (() -> Unit)? = null,
     onRemovePending: (String) -> Unit,
     onEditNote: (String) -> Unit = {},
+    /** hz:0dc01bdd:D3: cómo se entrega la cuenta (null = no se sabe) y la nota nueva de un renglón tras tocar su «Para llevar». */
+    tipo: String? = null,
+    onNota: (String, String?) -> Unit = { _, _ -> },
     onCycleSeat: (String) -> Unit = {},
     onSentItemTap: (OrderDetailItem) -> Unit,
     onCourseMenu: (String?, String) -> Unit = { _, _ -> },
