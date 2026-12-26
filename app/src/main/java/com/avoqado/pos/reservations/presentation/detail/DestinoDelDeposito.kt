@@ -2,6 +2,7 @@ package com.avoqado.pos.reservations.presentation.detail
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -182,6 +183,7 @@ internal fun NoSePresentoDialog(
         // Aquí y no en los renglones: AvoqadoDialog no se desliza sin teclado, y la hoja y la ficha ya se deslizan solas.
         Column(Modifier.verticalScroll(rememberScrollState())) {
             Text(formatter.cuando(r), style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.padding(8.dp))
             if (dinero.opciones.isNotEmpty()) {
                 QueHacemosConSuDinero(r, dinero.opciones, elegido, onElegir = { elegido = it }, enabled = isOnline)
             } else if (!puedeCancelar && !r.depositDecision?.noShowOptions.isNullOrEmpty()) {

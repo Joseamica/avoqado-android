@@ -46,6 +46,10 @@ fun CancelReservationSheet(
     // Si la reagendan con la hoja abierta se vuelve a elegir.
     var elegido by remember(r?.startsAt) { mutableStateOf<DestinoDelDeposito?>(null) }
 
+    // Y vuelve arriba, donde están la hora nueva y lo que hay que elegir.
+    val deslizado = rememberScrollState()
+    LaunchedEffect(r?.startsAt) { deslizado.scrollTo(0) }
+
     LaunchedEffect(viewModel) { viewModel.leerParaCancelar() }
     LaunchedEffect(state.justCompletedAction) {
         if (state.justCompletedAction == ReservationAction.CANCEL) onDismiss()
@@ -67,7 +71,7 @@ fun CancelReservationSheet(
         ) {
             // Lo de arriba se desplaza; el motivo del fallo y el botón quedan a la vista con el teclado abierto y acostada
             // (hz:94a235df:D15).
-            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+            Column(Modifier.weight(1f, fill = false).verticalScroll(deslizado)) {
                 Text("Cancelar reserva", style = MaterialTheme.typography.headlineSmall)
                 r?.let { Text(formatter.cuando(it), style = MaterialTheme.typography.bodyMedium) }
                 Text(

@@ -12,6 +12,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -256,6 +257,26 @@ class CancelarConDepositoTest {
         assertEquals(false, abierta)
     }
 
+    /** Con el motivo escrito, la hora nueva y lo que hay que volver a elegir quedaban arriba, fuera de la vista. */
+    private fun vuelveArriba(laMueven: (ReservationDetailViewModel) -> Unit) {
+        val vm = hoja(pregunta) { Result.failure(yaCambioDeHora) }
+        coEvery { api.get("r1", any(), any()) } returns Result.success(pregunta.aLasDoce())
+        boton(QUEDARSELOS).performScrollTo().performClick()
+        rule.onNodeWithText("Motivo (opcional)").performScrollTo().performTextInput("Ya no puede")
+        rule.waitForIdle()
+        assertEquals("deslizada hasta abajo", 0f, rule.onNodeWithText(A_LAS_DIEZ).fetchSemanticsNode().boundsInRoot.height)
+
+        laMueven(vm)
+        rule.waitForIdle()
+        rule.onNodeWithText(A_LAS_DOCE).seVeEntero(A_LAS_DOCE)
+        rule.onNodeWithText(queHacemos).seVeEntero(queHacemos)
+        assertEquals("sigue abierta", true, abierta)
+        rule.onNodeWithText("Ya no puede").assertExists("lo escrito se queda")
+    }
+
+    @Test @Config(qualifiers = "w800dp-h360dp-land") fun `P1 la reagendan con la hoja deslizada - vuelve arriba`() = vuelveArriba { it.refrescar() }
+    @Test @Config(qualifiers = "w800dp-h360dp-land") fun `P1 al confirmar le dicen que cambio de hora - vuelve arriba`() = vuelveArriba { confirmar() }
+
     @Test fun `si ya no se puede cancelar la hoja dice por que`() {
         rule.setContent { AvoqadoTheme { CancelReservationSheet({}, VenueDateTimeFormatter(reloj), vm) } }
         val textos = mapOf(
@@ -396,6 +417,14 @@ class CancelarConDepositoTest {
         rule.waitForIdle()
         sinVentana()
         verify(exactly = 1) { vm.runAction(ReservationAction.NO_SHOW, ActionPayload.NoSePresento("KEEP", contestaElAnticipo = false, cita.startsAt)) }
+    }
+
+    @Test fun `en la ventana la fecha va separada de la pregunta, como en la hoja de cancelar`() {
+        ficha(alNoVenir)
+        boton(NO_SE_PRESENTO).performClick()
+        val fecha = rule.onNode(enVentana(A_LAS_DIEZ)).getUnclippedBoundsInRoot()
+        val pregunta = rule.onNode(enVentana(queHacemos)).getUnclippedBoundsInRoot()
+        assertEquals(16f, (pregunta.top - fecha.bottom).value, 1f)
     }
 
     @Test fun `P1 la reagendan con la ventana abierta - dice la hora nueva, borra lo elegido y manda esa`() {
