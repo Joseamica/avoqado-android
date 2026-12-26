@@ -573,6 +573,23 @@ class CreateReservationViewModelTest {
     }
 
     @Test
+    fun `D27 - si no se sabe si se guardó y la persona se arrepiente, lo de antes también viaja`() = runTest(dispatcher) {
+        val repo = repoConMesas { Result.success(emptySet()) }
+        val mandado = mutableListOf<com.avoqado.pos.reservations.data.model.UpdateReservationRequest>()
+        coEvery { repo.updateReservation(any(), capture(mandado), any()) } returns
+            Result.failure(ReservationRepository.UnknownOutcomeException(ReservationRepository.SIN_SABER_SI_SE_GUARDO))
+        coEvery { repo.fetchOne("r1") } returns Result.success(reservaParaEditar)
+        val vm = vmDelGiro("RESTAURANT", repo, estado = mapOf("editingId" to "r1"))
+
+        vm.update { it.copy(tableId = "m1") }
+        repeat(2) { vm.submit(); advanceUntilIdle() }
+        vm.update { it.copy(tableId = null) }
+        repeat(2) { vm.submit(); advanceUntilIdle() }
+        val m1 = com.avoqado.pos.reservations.data.model.UpdateReservationRequest(tableId = JsonPrimitive("m1"))
+        assertEquals(listOf(m1, m1, m1.copy(tableId = JsonNull), m1.copy(tableId = JsonNull)), mandado)
+    }
+
+    @Test
     fun `la consulta de horarios de otro día, ya reemplazada, no deja su falla encima de la nueva`() = runTest(dispatcher) {
         val repo = repoConMesas { Result.success(emptySet()) }
         val porProfesionista = ReservationSettingsContract(scheduling = ReservationSchedulingContract(capacityMode = "per_staff"))
