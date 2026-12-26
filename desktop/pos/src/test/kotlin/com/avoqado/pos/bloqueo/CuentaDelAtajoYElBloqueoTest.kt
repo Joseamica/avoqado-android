@@ -168,7 +168,7 @@ class CuentaDelAtajoYElBloqueoTest {
         cuadros()
         val aceptar = onNodeWithText("Aceptar").assertExists()
         assertTrue(trasUnMinuto { cuadros() }, "solo, la caja sí se bloquea")
-        assertFalse(trasUnMinuto { aceptar.performMouseInput { scroll(120f) }; cuadros() }, "el mouse")
+        assertFalse(trasUnMinuto { aceptar.performMouseInput { moveTo(center); scroll(120f) }; cuadros() }, "el mouse")
         aceptar.performClick()
         cuadros()
         assertEquals(fin, hasta)

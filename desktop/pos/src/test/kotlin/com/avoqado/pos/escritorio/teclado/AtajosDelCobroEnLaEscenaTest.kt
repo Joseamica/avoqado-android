@@ -773,14 +773,14 @@ class AtajosDelCobroEnLaEscenaTest {
     }
 
     @Composable
-    private fun PantallaR6(e: R6Entorno, m: com.avoqado.pos.payment.presentation.PaymentFlowViewModel, cobro: Cobro, tarjetas: Boolean = true) {
+    private fun PantallaR6(e: R6Entorno, m: com.avoqado.pos.payment.presentation.PaymentFlowViewModel, cobro: Cobro, tarjetas: Boolean = true, yaCobrada: Boolean = false) {
         CompositionLocalProvider(androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner provides e.owner) {
             EnWindows {
                 com.avoqado.pos.payment.presentation.PaymentFlowScreen(
                     cartState = com.avoqado.pos.pos.presentation.cart.CartState(items = listOf(
                         com.avoqado.pos.pos.data.model.CartItem(type = com.avoqado.pos.pos.data.model.CartItemType.CustomAmount,
                             name = "Tarjetas de regalo", unitPrice = 13_700))),
-                    onPaymentCommitted = { error("No debe cobrar en este recorrido") }, onDone = { error("No debe terminar una venta") },
+                    onPaymentCommitted = { check(yaCobrada) { "No debe cobrar en este recorrido" } }, onDone = { error("No debe terminar una venta") },
                     onCancel = { cobro.cancelado++ }, onPreviousChargeResolved = { error("Sin otro cobro") },
                     resumeOrderId = "c623456789012345678901234", viewModel = m, cuentaDeTarjetas = tarjetas,
                 )
@@ -842,7 +842,7 @@ class AtajosDelCobroEnLaEscenaTest {
         R6Entorno().use { e ->
             val m = e.modelo()
             e.storage.userRole = "OWNER"
-            setContent { PantallaR6(e, m, Cobro(), tarjetas = false) }
+            setContent { PantallaR6(e, m, Cobro(), tarjetas = false, yaCobrada = true) }
             runOnIdle { escenaDeMesa(m, PaymentFlowState.Success(13_700, PaymentMethod.CASH), EstadoDeLaCuenta(13_700, 13_700, 0, 0, true, emptyList())) }
             mainClock.advanceTimeBy(5_000)
             val clientes = hasTestTag("panel-encima")
