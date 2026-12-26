@@ -286,6 +286,20 @@ class ColaDeChecadasTest {
         assertEquals("te-hoy", memoria.buscar(VENUE, PIN)?.turno?.timeEntryId)
     }
 
+    @Test fun `el regreso confirmado tarde no termina el descanso que la caja ya sabe que sigue`() = runTest {
+        servidor.contesta = { RespuestaHttp(0, "") }
+        val cola = cola(arrancada = true)
+        cola.checar(checada("f1", FIN_DESCANSO, turno = "te-1").copy(descanso = "d1"))
+        val enElSegundo = TurnoRecordado("2026-12-26T15:00:00Z", timeEntryId = "te-1", enDescanso = true, descanso = "d2")
+        recordar(enElSegundo)   // lo empezó en otra tablet y aquí se identificó
+
+        servidor.contesta = { subio("te-1") }
+        advanceTimeBy(5 * 60_000)
+
+        assertEquals(emptyList<ChecadaPendienteEntity>(), dao.todas())
+        assertEquals(enElSegundo, memoria.buscar(VENUE, PIN)?.turno)
+    }
+
     @Test fun `al identificarse se sueltan las esperas de esa persona`() = runTest {
         servidor.contesta = { RespuestaHttp(500, "") }
         val cola = cola()
@@ -427,6 +441,12 @@ class ColaDeChecadasTest {
         assertEquals(deAyer, turnoConLoGuardado(deAyer, listOf(checada("d1", INICIO_DESCANSO), checada("d2", FIN_DESCANSO))))
         assertNull(turnoConLoGuardado(deAyer, listOf(checada("s1", SALIDA))))
         assertNull("Un descanso sin turno no inventa uno", turnoConLoGuardado(null, listOf(checada("d1", INICIO_DESCANSO))))
+        val enElSegundo = deAyer.copy(enDescanso = true, descanso = "d2")
+        val fin1 = checada("f1", FIN_DESCANSO).copy(descanso = "d1")
+        assertEquals("El SERVIDOR ya dice que está en OTRO descanso: el regreso del anterior, que se quedó sin respuesta, no lo termina",
+            enElSegundo, turnoConLoGuardado(enElSegundo, listOf(checada("d1", INICIO_DESCANSO), fin1)))
+        assertEquals(enElSegundo, turnoConLoGuardado(enElSegundo, listOf(fin1, checada("d2", INICIO_DESCANSO))))
+        assertEquals("El suyo sí", deAyer, turnoConLoGuardado(enElSegundo, listOf(fin1, checada("f2", FIN_DESCANSO).copy(descanso = "d2"))))
         val chocada = e1.copy(primerChoqueEn = 5)
         assertEquals("Lo que el SERVIDOR ya rechazó, y lo que lo nombra, no cuenta",
             deAyer, turnoConLoGuardado(deAyer, listOf(chocada, checada("s1", SALIDA, llaveEntrada = "e1"))))

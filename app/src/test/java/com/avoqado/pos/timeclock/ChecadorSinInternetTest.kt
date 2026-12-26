@@ -89,6 +89,14 @@ class ChecadorSinInternetTest {
 
     // MARK: - Identificarse
 
+    @Test fun `el descanso que empezo un POS se nombra con la llave de ese toque, igual que en su fila`() = runBlocking {
+        server.enqueue(MockResponse().setBody(
+            """{"success":true,"staff":{"id":"ana","firstName":"Ana"},"firma":"f","currentEntry":{"id":"te-1","status":"ON_BREAK","isOnBreak":true,
+               "clockInTime":"2026-12-25T15:00:00.000Z","activeBreak":{"id":"b-1","llaveInicio":"toque-1"}}}""",
+        ))
+        assertEquals("toque-1", identificada().descanso)
+    }
+
     @Test fun `sin internet reconoce a quien ya puso su PIN aqui, con su ultimo turno`() = runBlocking {
         contestaIdentify(turno = "te-1", descanso = true)
         val conInternet = identificada()
