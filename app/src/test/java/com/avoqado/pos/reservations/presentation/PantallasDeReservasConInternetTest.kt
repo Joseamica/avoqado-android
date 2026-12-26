@@ -28,8 +28,10 @@ class PantallasDeReservasConInternetTest {
         val crear = fuente("reservations/presentation/create/CreateReservationScreen.kt")
         assertFalse(crear.contains("val cerrarAviso"))
         val dialogo = crear.substringAfter("aviso?.let { (titulo, texto) ->").substringBefore("\n    }\n")
-        assertFalse("cerrar el aviso no cierra el formulario", dialogo.contains("onClose()"))
-        assertTrue(dialogo.contains("onDismiss = { aviso = null }"))
+        // Al editar sí se cierra (hz:dfe25992:D27): la ficha enseña cómo quedó y nadie vuelve a mandar desde un formulario en duda.
+        val cierres = dialogo.lines().filter { it.contains("onClose()") }
+        assertTrue("cerrar el aviso sólo cierra el formulario al editar", cierres.size == 1 && cierres.single().trim().startsWith("if (isEditing && "))
+        assertTrue(dialogo.contains("aviso = null"))
     }
 
     /** A2 #4: «Reprogramar cita» se apaga cuando la reserva ya no se puede reagendar. */
