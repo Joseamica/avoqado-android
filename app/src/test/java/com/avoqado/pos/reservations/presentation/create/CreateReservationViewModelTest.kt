@@ -549,6 +549,20 @@ class CreateReservationViewModelTest {
         assertEquals(emptyList<Any>(), vm.availableSlots.value)
     }
 
+    @Test
+    fun `D27 - si no se sabe si se creo, su propia mesa no sale ocupada`() = runTest(dispatcher) {
+        val repo: ReservationRepository = mockk(relaxed = true)
+        val vm = vmConHoras(repo)
+        coEvery { repo.availableSlots(any(), any(), any(), any(), any(), any(), any()) } returns Result.success(listOf(hora(20, "m2")))
+        coEvery { repo.createReservation(any(), any()) } returns
+            Result.failure(ReservationRepository.UnknownOutcomeException(ReservationRepository.SIN_SABER_SI_SE_CREO))
+        vm.update { it.copy(customerId = "c1", tableId = "m1") }
+        vm.submit(); advanceUntilIdle()
+        assertEquals(MesasLibres.NoSeSabe, vm.mesasLibres.value)
+        vm.loadSlots(); advanceUntilIdle()
+        assertEquals("tampoco al volver a preguntar", MesasLibres.NoSeSabe, vm.mesasLibres.value)
+    }
+
     // MARK: - hz:b0318b41:D1: una mesa se reserva sin elegir servicio
 
     private fun TestScope.vmDelGiro(

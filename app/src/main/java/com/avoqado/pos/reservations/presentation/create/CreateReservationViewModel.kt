@@ -98,6 +98,8 @@ class CreateReservationViewModel @Inject constructor(
     private val _mesasPorHora = MutableStateFlow<Map<LocalTime, Set<String>>?>(null)
     /** De qué día, duración, servicio y persona son: con otros, las de antes ya no dicen nada. */
     private var mesasPorHoraDe: List<Any?>? = null
+    /** Un alta sin respuesta: si sí entró, la mesa «ocupada» sería la de esta misma reserva. Hasta cerrar el formulario no se sabe. */
+    private var altaEnDuda = false
     val mesasLibres: StateFlow<MesasLibres> = combine(_draft, _mesasPorHora) { d, porHora ->
         if (porHora == null) MesasLibres.Revisando else mesasLibresA(d.time, porHora, d.durationMinutes)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, MesasLibres.Revisando)
@@ -157,7 +159,7 @@ class CreateReservationViewModel @Inject constructor(
                     _availableSlots.value = horas.filter {
                         (it.available || usesStaffAwareAppointment(d)) && d.date.atTime(it.time).isAfter(ahora)
                     }
-                    _mesasPorHora.value = horas.mapNotNull { h -> h.mesasLibres?.let { h.time to it } }.toMap()
+                    _mesasPorHora.value = if (altaEnDuda) emptyMap() else horas.mapNotNull { h -> h.mesasLibres?.let { h.time to it } }.toMap()
                 }
                 .onFailure {
                     _mesasPorHora.value = emptyMap()
@@ -564,6 +566,10 @@ class CreateReservationViewModel @Inject constructor(
                     savedStateHandle.remove<String>(LLAVE_DEL_FORMULARIO)
                     Result.failure(ReservationRepository.UnknownOutcomeException(EDITAR_SIN_SABER_CON_RELEIDA, releida))
                 } ?: respuesta
+            }
+            if (!_isEditing.value && r.exceptionOrNull() is ReservationRepository.UnknownOutcomeException) {
+                altaEnDuda = true
+                _mesasPorHora.value = emptyMap()
             }
             val apiError = r.exceptionOrNull() as? ReservationApiException
             if (apiError?.code == "OVER_CAPACITY_CONFIRMATION_REQUIRED") {
