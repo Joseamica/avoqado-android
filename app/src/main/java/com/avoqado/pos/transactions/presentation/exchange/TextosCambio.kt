@@ -152,6 +152,10 @@ object TextosCambio {
     const val REEMBOLSO_NO_SALIO_SIN_RED = "Sin conexión: el reembolso no salió. Inténtalo de nuevo cuando vuelva internet."
     const val REEMBOLSO_NO_SALIO = "El reembolso no salió. Inténtalo de nuevo."
     const val REEMBOLSO_YA_HAY_OTRO = "Este reembolso no se hizo: la venta ya tiene otro. Revísala antes de repetirlo."
+    const val REEMBOLSO_ESPERA_A_LA_TERMINAL = "Este reembolso no se hizo: el de una tarjeta de esta venta se abrió en la terminal y todavía puede salir. Si allá lo cancelaron, inténtalo en 3 minutos."
+    const val REEMBOLSO_SIGUE_GUARDADO = "El reembolso no se hizo, pero sigue guardado en este aparato. Toca «Confirmar estado» sólo si todavía lo quieres hacer."
+    fun reembolsoNoSeHizo(importeCents: Int?, motivo: String) =
+        "No se hizo el reembolso${importeCents?.let { " de ${com.avoqado.pos.core.util.formatMoneyFromCents(it)}" }.orEmpty()}: $motivo"
     const val REEMBOLSO_SIN_CONFIRMAR = "Hay un reembolso sin confirmar"
     const val CONFIRMAR_REEMBOLSO_SIN_RED = "Sin conexión: toca «Confirmar estado» cuando vuelva internet."
     const val REEMBOLSO_PIDE_GERENTE = "No tienes permiso: pide a un gerente que lo confirme"

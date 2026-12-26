@@ -57,6 +57,10 @@ class RefundPendingStore internal constructor(private val dataStore: DataStore<P
     /** El de ese cobro o, si no, el de otro cobro de la misma cuenta. */
     suspend fun pendiente(venue: String, payment: String, order: String? = null): PendingRefund? = dataStore.data.first().buscar(venue, payment, order)
 
+    /** Todos los de la sucursal, para avisar en la lista de Ventas. Uno ilegible no esconde a los demás. */
+    suspend fun deLaSucursal(venue: String): List<PendingRefund> = dataStore.data.first().asMap().values
+        .mapNotNull { runCatching { jsonReembolsos.decodeFromString<PendingRefund>(it as String) }.getOrNull() }.filter { it.venueId == venue }
+
     private fun Preferences.buscar(venue: String, payment: String, order: String?): PendingRefund? =
         this[key(venue, payment)]?.let { jsonReembolsos.decodeFromString<PendingRefund>(it) }
             // Uno ilegible de otra venta no frena a ésta.
@@ -130,15 +134,18 @@ suspend fun enviarReembolsoPendiente(
     val api = (e as? RefundApiException)?.takeIf { it.delServidor }
     if (pending.aSaldo) {
         if (api != null && esRechazoDefinitivoDeSaldo(api.statusCode, api.code)) {
-            borrarALoMejor(store, pending)
+            if (!borrarALoMejor(store, pending)) return SIGUE_GUARDADO
             return DesenlaceDeReembolso.Rechazado(api.message.ifBlank { TextosCambio.REEMBOLSO_NO_CONFIRMADO }, api.code)
         }
     } else if (e != null && noSeHizo(e, primero)) {
-        borrarALoMejor(store, pending)
+        if (!borrarALoMejor(store, pending)) return SIGUE_GUARDADO
         return DesenlaceDeReembolso.Rechazado(textoDeQueNoSeHizo(e, pending.refundMethod), api?.code, definitivo = api?.esDefinitivo == true)
     }
     return DesenlaceDeReembolso.Pendiente(mensajeDeReembolsoPendiente(api?.statusCode, api?.code, api?.message))
 }
+
+/** No se hizo, pero el disco no lo soltó: «Confirmar estado» SÍ lo haría, así que se dice y la venta lo sigue enseñando. */
+private val SIGUE_GUARDADO = DesenlaceDeReembolso.Pendiente(TextosCambio.REEMBOLSO_SIGUE_GUARDADO)
 
 /** ¿Consta que no se hizo? Un envío que nunca conectó sólo lo prueba si fue el [primero]: al confirmar, la duda es del anterior. */
 private fun noSeHizo(e: Throwable, primero: Boolean): Boolean =
@@ -147,6 +154,8 @@ private fun noSeHizo(e: Throwable, primero: Boolean): Boolean =
 private fun textoDeQueNoSeHizo(e: Throwable, refundMethod: String?): String = when {
     // Alguien lo rehízo por otro lado: que nadie entregue el dinero dos veces.
     (e as? RefundApiException)?.code == "PACK_NEW_REFUND" -> TextosCambio.REEMBOLSO_YA_HAY_OTRO
+    // La marca del SERVIDOR dura 3 minutos y nadie le avisa que allá lo cancelaron.
+    (e as? RefundApiException)?.code == "STORE_CREDIT_TERMINAL_REFUND_IN_PROGRESS" -> TextosCambio.REEMBOLSO_ESPERA_A_LA_TERMINAL
     e is RefundApiException -> formatRefundError(e, refundMethod)
     // `servidor:` quiere decir que sí hay red y que contestó (ver D3): ahí no se dice «Sin conexión».
     e is SesionSinRenovar && e.motivo.startsWith("servidor:") -> TextosCambio.REEMBOLSO_NO_SALIO
@@ -165,15 +174,16 @@ suspend fun enviarSinGuardar(repo: RefundRepository, pending: PendingRefund): De
  * Borrar después del desenlace es a lo mejor posible (como el `try?` de iOS): si el disco falla, lo pendiente se queda y «Confirmar
  * estado» lo reenvía con la misma llave; el SERVIDOR repite la respuesta. Nunca tumba la app.
  */
-private suspend fun borrarALoMejor(store: RefundPendingStore, pending: PendingRefund) {
+private suspend fun borrarALoMejor(store: RefundPendingStore, pending: PendingRefund): Boolean =
     try {
         store.borrar(pending)
+        true
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        android.util.Log.w("💸 RefundPending", "No se pudo borrar el reembolso pendiente ya confirmado", e)
+        android.util.Log.w("💸 RefundPending", "No se pudo borrar el reembolso pendiente", e)
+        false
     }
-}
 
 /** El envío: guarda ANTES de tocar la red y manda. Si no se pudo guardar, no se manda nada. */
 class EnvioDeReembolso(private val repo: RefundRepository, private val store: RefundPendingStore) {

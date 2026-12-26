@@ -1242,8 +1242,8 @@ fun IssueRefundSheet(
                                     defective = defectoParaEnvio(soloSaldo, chosenReason.code, esPorDefecto),
                                     parts = partesParaEnvio,
                                     covers = cubiertas,
-                                    // El cobro de una tarjeta de regalo no viene del detalle y sólo se devuelve completo.
-                                    devolucionesVistas = transaction.refunds.map { it.id }.takeUnless { soloCompleto },
+                                    // Con lo que la terminal ya reembolsó y aquí se ve, aunque la venta todavía se esté releyendo.
+                                    devolucionesDelFolioVistas = transaction.devolucionesDelFolio?.let { vistas -> (vistas + tarjetas.mapNotNull { it.refundPaymentId }).distinct() },
                                 )
                                 // hz:79185340:D3: con lo mismo elegido, la misma llave; si cambia cualquier cosa de lo que viaja, otra.
                                 val llave = llaveDelReembolso(llaveDelEnvio, armar(null)).also { llaveDelEnvio = it }.second

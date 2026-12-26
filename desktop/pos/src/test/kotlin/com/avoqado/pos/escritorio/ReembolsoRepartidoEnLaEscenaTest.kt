@@ -122,7 +122,7 @@ class ReembolsoRepartidoEnLaEscenaTest {
 
     private val venta = Transaction(
         id = "venta", method = "CASH", amount = 300.0, remainingRefundable = 300.0, remainingRefundableSale = 300.0, remainingRefundableTip = 0.0,
-        canChooseRefundMethod = true, hasOtherPayments = true, refundOnTerminal = false,
+        canChooseRefundMethod = true, hasOtherPayments = true, refundOnTerminal = false, devolucionesDelFolio = emptyList(),
         items = listOf(TransactionItem(id = "a1", productName = "Chamarra", unitPrice = 800.0, amount = 800.0, remainingQty = 1, trackInventory = true)),
     )
 
@@ -346,6 +346,7 @@ class ReembolsoRepartidoEnLaEscenaTest {
             hasta("termina") { terminado == 1 }
             assertEquals("""["r1"]""", campo(enviados.single(), "covers"))
             assertEquals("""["r1"]""", campo(preguntas.last(), "covers"))
+            assertEquals("""["r1"]""", campo(enviados.single(), "devolucionesDelFolioVistas"), "la que se acaba de ver en la terminal no es «otra»")
             assertEquals("""[{"paymentId":"venta","saleCents":30000,"tipCents":0}]""", campo(enviados.single(), "parts"))
         }
     }
@@ -597,7 +598,7 @@ class ReembolsoRepartidoEnLaEscenaTest {
             onNodeWithText("Reembolsar $800.00").performClick()
             hasta("se cierra") { sinConfirmar != null && !hay("Emitir reembolso") }
             assertEquals(enviados.single(), sinConfirmar!!.body)
-            assertEquals("[]", campo(enviados.single(), "devolucionesVistas"), "si alguien lo rehace por otro lado, confirmar éste ya no hace otro")
+            assertEquals("[]", campo(enviados.single(), "devolucionesDelFolioVistas"), "si alguien lo rehace por otro lado, confirmar éste ya no hace otro")
             assertEquals(80000, sinConfirmar!!.importeCents)
             // La siguiente vez que se abra empieza de cero: lo de antes ya no se puede volver a mandar desde aquí.
             abierta.value = true

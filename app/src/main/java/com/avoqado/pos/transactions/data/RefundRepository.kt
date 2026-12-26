@@ -37,7 +37,6 @@ import com.avoqado.pos.transactions.data.model.Reparto
 import android.util.Log
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
-import com.avoqado.pos.core.data.network.ForbiddenInterceptor
 import com.avoqado.pos.core.data.network.SelloDePeticion
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -47,6 +46,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -62,8 +62,8 @@ class RefundApiException(
      * prueba (`false`, el default) lo pendiente del saldo a favor se conserva (Codex apps r2-r3, P1).
      */
     val delServidor: Boolean = false,
-    /** Contestó al envío que llevaba el PIN del gerente (`ForbiddenInterceptor.CON_AUTORIZACION_HEADER`). */
-    val trasAutorizar: Boolean = false,
+    /** Antes de éste hubo otro envío del MISMO reembolso que se quedó sin respuesta ([EnviosSinRespuesta]). */
+    val trasOtroSinRespuesta: Boolean = false,
 ) : Exception(message) {
     /**
      * ¿Este «no» prueba que con esa llave no quedó nada escrito, ni de este envío ni de uno anterior? Un 403 no lo prueba: el SERVIDOR
@@ -72,12 +72,15 @@ class RefundApiException(
      */
     val esDefinitivo: Boolean get() = delServidor && statusCode in 400..499 && statusCode !in setOf(401, 403, 408, 429) &&
         code !in setOf("IDEMPOTENCY_KEY_REUSED", "REFUND_AUTHORITY_UNAVAILABLE", "REFUND_AUTHORITY_CHANGED", "ORDER_LOCK_SCOPE_TOO_LARGE")
-    /**
-     * ¿Prueba que el PRIMER envío no entró? También un «no tienes permiso», menos uno: con el PIN del gerente y sin código, es que OkHttp
-     * repitió el envío y el SERVIDOR ya había gastado esa autorización en el que se quedó sin respuesta.
-     */
-    val noEntro: Boolean get() = esDefinitivo || delServidor && (statusCode == 401 || statusCode == 403 && !(trasAutorizar && code == null))
+    /** ¿Prueba que el PRIMER envío no entró? También un «no tienes permiso» o «tu sesión venció», si de verdad fue el único que salió. */
+    val noEntro: Boolean get() = esDefinitivo || delServidor && !trasOtroSinRespuesta && statusCode in setOf(401, 403)
 }
+
+/**
+ * hz:801a9cf9:D2: OkHttp repite solo un envío si se corta la conexión, y de ahí sólo se ve la última respuesta. Si uno anterior llegó a
+ * salir y se quedó sin respuesta, un «tu sesión venció» o un «sin conexión» del último no prueban que el reembolso no se hizo.
+ */
+private class EnviosSinRespuesta { @Volatile var hubo = false }
 
 @Serializable
 data class RefundResult(
@@ -139,8 +142,8 @@ internal data class AssociatedRefundRequest(
     val parts: List<RefundPart>? = null,
     /** Con [parts]: los reembolsos de la terminal que ya habían regresado parte de estos productos. */
     val covers: List<String>? = null,
-    /** hz:801a9cf9:D2: los reembolsos de este cobro que se veían. Si ya tiene otro, el SERVIDOR lo rechaza sin escribir (409 `PACK_NEW_REFUND`). */
-    val devolucionesVistas: List<String>? = null,
+    /** hz:801a9cf9:D2: los reembolsos de TODA la cuenta que se veían. Si ya tiene otro, el SERVIDOR lo rechaza sin escribir (409 `PACK_NEW_REFUND`). */
+    val devolucionesDelFolioVistas: List<String>? = null,
 )
 
 @Serializable
@@ -297,7 +300,7 @@ class RefundRepository @Inject constructor(
         defective: Boolean? = null,
         parts: List<RefundPart>? = null,
         covers: List<String>? = null,
-        devolucionesVistas: List<String>? = null,
+        devolucionesDelFolioVistas: List<String>? = null,
     ): String = jsonReembolsos.encodeToString(
         AssociatedRefundRequest.serializer(),
         AssociatedRefundRequest(
@@ -313,7 +316,7 @@ class RefundRepository @Inject constructor(
             defective = defective,
             parts = parts,
             covers = covers?.takeIf { it.isNotEmpty() },
-            devolucionesVistas = devolucionesVistas, // vacía sí viaja: «no había ninguno»
+            devolucionesDelFolioVistas = devolucionesDelFolioVistas, // vacía sí viaja: «no había ninguno»
         ),
     )
 
@@ -321,18 +324,18 @@ class RefundRepository @Inject constructor(
     suspend fun enviarCuerpo(paymentId: String, body: String, sello: Long? = null): Result<AssociatedRefundData> {
         val venueId = secureStorage.venueId
             ?: return Result.failure(Exception("No venue ID"))
+        val envios = EnviosSinRespuesta()
 
         return try {
             val request = Request.Builder()
                 .url("$baseUrl/mobile/venues/$venueId/payments/$paymentId/refund")
                 .post(body.toRequestBody("application/json".toMediaType()))
+                .tag(EnviosSinRespuesta::class.java, envios)
                 .apply { sello?.let { tag(SelloDePeticion::class.java, SelloDePeticion(it)) } }
                 .build()
 
-            var trasAutorizar = false
             val (code, responseBody, delServidor) = withContext(Dispatchers.IO) {
-                client.conPruebaDeOrigen(request) { response, delServidor ->
-                    trasAutorizar = response.header(ForbiddenInterceptor.CON_AUTORIZACION_HEADER) == "1"
+                clienteDelReembolso.conPruebaDeOrigen(request) { response, delServidor ->
                     Triple(response.code, response.body?.string() ?: "", delServidor)
                 }
             }
@@ -353,12 +356,25 @@ class RefundRepository @Inject constructor(
                 Log.e(TAG, "❌ Associated refund failed: $code - $responseBody")
                 val error = runCatching { jsonReembolsos.decodeFromString<AssociatedRefundResponse>(responseBody) }.getOrNull()
                 val mensaje = mensajeDelRechazoDeReembolso(error?.message ?: "Error $code", error?.code, responseBody)
-                Result.failure(RefundApiException(code, mensaje, error?.code, delServidor, trasAutorizar))
+                Result.failure(RefundApiException(code, mensaje, error?.code, delServidor, envios.hubo))
             }
         } catch (e: Exception) {
             Log.e(TAG, "❌ Associated refund error: ${e.message}")
-            Result.failure(e)
+            Result.failure(if (envios.hubo && e is IOException) IOException("Un envío anterior se quedó sin respuesta", e) else e)
         }
+    }
+
+    /** El de siempre, que además anota en [EnviosSinRespuesta] cada envío que salió y no trajo una respuesta cierta. */
+    private val clienteDelReembolso by lazy {
+        client.newBuilder().addNetworkInterceptor { chain ->
+            val envios = chain.request().tag(EnviosSinRespuesta::class.java)
+            try {
+                chain.proceed(chain.request()).also { if (it.code == 408 || it.code >= 500) envios?.hubo = true }
+            } catch (e: IOException) {
+                envios?.hubo = true
+                throw e
+            }
+        }.build()
     }
 
     /**

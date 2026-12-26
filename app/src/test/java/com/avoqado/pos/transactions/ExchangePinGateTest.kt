@@ -38,7 +38,8 @@ class ExchangePinGateTest {
     private val storage = mockk<SecureStorage>(relaxed = true)
     private val sale = Transaction("payment", exchangeable = true, payoutOptions = emptyList(), exchange = ExchangeLinks(0, emptyList()))
 
-    private fun vm(canRefund: Boolean = false, coordinator: ManagerOverrideCoordinator = pin): TransactionsViewModel {
+    private fun vm(canRefund: Boolean = false, coordinator: ManagerOverrideCoordinator = pin,
+                   reembolsos: com.avoqado.pos.transactions.data.RefundPendingStore? = null): TransactionsViewModel {
         every { pin.discardPreauthorized(any()) } just Runs
         every { repository.transactions } returns MutableStateFlow(emptyList())
         every { repository.isLoading } returns MutableStateFlow(false)
@@ -60,7 +61,7 @@ class ExchangePinGateTest {
         }
         return TransactionsViewModel(repository, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true),
             roles, settings, coordinator, mockk(relaxed = true), mockk(relaxed = true), storage, factory, monitor,
-            mockk(relaxed = true))
+            mockk(relaxed = true), reembolsos)
             .also { it.selectTransaction(sale.id) }
     }
 
@@ -85,6 +86,31 @@ class ExchangePinGateTest {
         decision.complete(true)
         assertNull(vm.exchangeTransaction.value)
         coVerify(exactly = 1) { pin.preauthorize("payments:refund") }
+    }
+
+    /** hz:801a9cf9:D2: tocar «Cambio» antes de que el aparato lea su reembolso sin confirmar, o si no lo puede leer. */
+    @Test fun `D2 P1 - Cambio espera a saber si hay un reembolso sin confirmar, y si no se puede leer no se abre`() = runTest(scheduler) {
+        val pendiente = com.avoqado.pos.transactions.data.PendingRefund("venue", sale.id, "{}", "llave", "Ana")
+        for (canRefund in listOf(true, false)) for (caso in listOf("hay", "no se lee", "no hay")) {
+            coEvery { pin.preauthorize("payments:refund") } returns true
+            val lectura = CompletableDeferred<com.avoqado.pos.transactions.data.PendingRefund?>()
+            val vm = vm(canRefund, reembolsos = mockk(relaxed = true) { coEvery { pendiente(any(), any(), any()) } coAnswers { lectura.await() } })
+            vm.onExchangeTapped()
+            assertNull("$caso: todavía no se sabe", vm.exchangeTransaction.value)
+            when (caso) {
+                "hay" -> lectura.complete(pendiente)
+                "no hay" -> lectura.complete(null)
+                else -> lectura.completeExceptionally(java.io.IOException("disco"))
+            }
+            advanceUntilIdle()
+            assertEquals(caso, sale.takeIf { caso == "no hay" }, vm.exchangeTransaction.value)
+            assertEquals(caso, when (caso) {
+                "hay" -> "Hay un reembolso sin confirmar"
+                "no hay" -> null
+                else -> "No se pudo leer el reembolso guardado. Revisa la venta en el panel antes de hacer otro."
+            }, vm.exchangeMessage.value)
+        }
+        coVerify(exactly = 1) { pin.preauthorize("payments:refund") } // sólo cuando de verdad se iba a abrir
     }
 
     @Test fun `offline and disabled entries never ask PIN or open`() = runTest(scheduler) {
