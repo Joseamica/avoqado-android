@@ -26,6 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import com.avoqado.pos.designsystem.components.AvoqadoBrandLoader
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -73,7 +74,9 @@ fun CustomerSection(
     val draft by viewModel.draft.collectAsStateWithLifecycle()
     val customers by viewModel.customers.collectAsStateWithLifecycle()
     val encontrados by buscador.customers.collectAsStateWithLifecycle()
-    val isLoading by viewModel.isLoadingCustomers.collectAsStateWithLifecycle()
+    val clientesLeidos by viewModel.clientesLeidos.collectAsStateWithLifecycle()
+    // Si no cargaron al abrir el formulario, se piden otra vez al abrir la lista.
+    LaunchedEffect(Unit) { viewModel.preguntarClientes() }
 
     var query by remember { mutableStateOf("") }
     var showQuickCreate by remember { mutableStateOf(false) }
@@ -108,9 +111,27 @@ fun CustomerSection(
             EstadoDeLaBusqueda(buscador, query, Modifier.padding(horizontal = AvoqadoTheme.spacing.lg))
         }
 
+        if (query.isBlank() && clientesLeidos == false) {
+            item("no-cargaron") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = AvoqadoTheme.spacing.md),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        text = "No pudimos cargar los clientes.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TextButton(onClick = { viewModel.preguntarClientes(conToque = true) }) { Text("Reintentar") }
+                }
+            }
+        }
+
         when {
             // Con texto, «Buscando cliente…» y «Sin resultados» los dice el renglón de arriba.
-            query.isBlank() && isLoading && customers.isEmpty() -> {
+            query.isBlank() && clientesLeidos == null && customers.isEmpty() -> {
                 item("loading") {
                     Box(
                         modifier = Modifier
@@ -122,7 +143,7 @@ fun CustomerSection(
                     }
                 }
             }
-            query.isBlank() && filtered.isEmpty() -> {
+            query.isBlank() && filtered.isEmpty() && clientesLeidos == true -> {
                 item("empty") {
                     Box(
                         modifier = Modifier
