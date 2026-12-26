@@ -9,8 +9,10 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onAllNodesWithText
@@ -50,6 +52,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.test.fail
 import okhttp3.OkHttpClient
 
 /**
@@ -131,7 +134,7 @@ class ReembolsoRepartidoEnLaEscenaTest {
             val conexion = Escritorio.crearViewModel(ConexionDeDevolucionViewModel::class.java, SavedStateHandle())
             val saldo = Escritorio.crearViewModel(SaldoAFavorDelReembolsoViewModel::class.java, SavedStateHandle())
             BorradorDelReembolso.olvidar("${operacion.id}|${almacen.userId}")
-            val terminales = inyector.getInstance(TerminalPaymentService::class.java)
+            val terminales = TerminalPaymentService(almacen, OkHttpClient.Builder().retryOnConnectionFailure(false).build())
             terminales.baseUrl = repositorio.baseUrl
             setContent {
                 CompositionLocalProvider(
@@ -156,7 +159,15 @@ class ReembolsoRepartidoEnLaEscenaTest {
         }
 
     private fun ComposeUiTest.hay(texto: String) = onAllNodesWithText(texto, substring = true).fetchSemanticsNodes().isNotEmpty()
-    private fun ComposeUiTest.esperar(texto: String) = waitUntil("aparece «$texto»", 20_000) { hay(texto) }
+    private fun ComposeUiTest.esperar(texto: String) = hasta("aparece «$texto»") { hay(texto) }
+
+    /** 🔴 Compose 1.7.3 de escritorio arma el aviso de `waitUntil` al vencer, pero no lo lanza: sin este tope, una falla da vueltas para siempre. */
+    private fun ComposeUiTest.hasta(que: String, condicion: () -> Boolean) {
+        val fin = System.nanoTime() + 20_000_000_000
+        waitUntil(timeoutMillis = 30_000) { condicion() || System.nanoTime() > fin }
+        if (!condicion()) fail("No pasó: $que. En pantalla: " + onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text))
+            .fetchSemanticsNodes().joinToString(" | ") { it.config[SemanticsProperties.Text].joinToString(" ") })
+    }
 
     private fun ComposeUiTest.escoger() {
         onNodeWithText("Chamarra").performClick()
@@ -176,7 +187,7 @@ class ReembolsoRepartidoEnLaEscenaTest {
         assertFalse(hay("Venta disponible"))
         assertFalse(hay("Reembolsar con"), "cada parte regresa por su medio")
         onNodeWithText("Reembolsar $800.00").assertIsEnabled().performClick()
-        waitUntil("termina", 20_000) { terminado == 1 }
+        hasta("termina") { terminado == 1 }
         assertEquals("""[{"paymentId":"venta","saleCents":30000,"tipCents":0},{"paymentId":"otro","saleCents":50000,"tipCents":0}]""", campo(enviados.single(), "parts"))
         assertEquals("""[{"orderItemId":"a1","quantity":1}]""", campo(enviados.single(), "items"))
         assertEquals(null, campo(enviados.single(), "tipRefundCents"))
@@ -195,7 +206,7 @@ class ReembolsoRepartidoEnLaEscenaTest {
             montaje.intValue++
             waitForIdle()
             onNodeWithText("Reembolsar $800.00").assertIsEnabled().performClick()
-            waitUntil("termina", 20_000) { terminado == 1 }
+            hasta("termina") { terminado == 1 }
             assertEquals(2, enviados.size)
             assertEquals(enviados[0], enviados[1], "mismo cuerpo: misma llave y mismas partes")
         }
@@ -211,7 +222,7 @@ class ReembolsoRepartidoEnLaEscenaTest {
             esperar("Lo que queda por devolver cambió")
             esperar("$700.00")
             onNodeWithText("Reembolsar $800.00").assertIsEnabled().performClick()
-            waitUntil("termina", 20_000) { terminado == 1 }
+            hasta("termina") { terminado == 1 }
             assertEquals(1, rechazos, "la venta se relee: otra caja pudo devolver este cobro")
             assertTrue(campo(enviados[0], "idempotencyKey") != campo(enviados[1], "idempotencyKey"))
             assertTrue(campo(enviados[1], "parts")!!.contains("70000"))
@@ -229,10 +240,10 @@ class ReembolsoRepartidoEnLaEscenaTest {
             // Ya quedó hecho: otra llave con lo que diga ahora la vista previa sería un segundo reembolso.
             vistaPrevia = 200 to reparto(10000, 70000)
             onNodeWithText("Reembolsar $800.00").performClick()
-            waitUntil("llega el no", 20_000) { enviados.size == 2 }
+            hasta("llega el no") { enviados.size == 2 }
             esperar("permiso")
             onNodeWithText("Reembolsar $800.00").assertIsEnabled().performClick()
-            waitUntil("termina", 20_000) { terminado == 1 }
+            hasta("termina") { terminado == 1 }
             assertEquals(1, enviados.toSet().size, "los tres toques llevan la misma llave y las mismas partes")
             assertEquals(0, rechazos)
         }
@@ -248,12 +259,12 @@ class ReembolsoRepartidoEnLaEscenaTest {
             escoger()
             esperar("Reembolsar $900.00")
             onNodeWithText("Reembolsar $900.00").performClick()
-            waitUntil("se relee la venta", 20_000) { rechazos == 1 }
+            hasta("se relee la venta") { rechazos == 1 }
             vistaPrevia = 200 to reparto(5000, 5000)
             releida.value = dos.copy(items = listOf(venta.items.single().copy(refundedQty = 1, remainingQty = 0), gorra))
             esperar("Reembolsar $100.00")
             onNodeWithText("Reembolsar $100.00").assertIsEnabled().performClick()
-            waitUntil("termina", 20_000) { terminado == 1 }
+            hasta("termina") { terminado == 1 }
             assertEquals("""[{"orderItemId":"a2","quantity":1}]""", campo(enviados.last(), "items"))
         }
     }
@@ -265,7 +276,7 @@ class ReembolsoRepartidoEnLaEscenaTest {
             escoger()
             esperar("Sale de otro cobro de esta cuenta")
             onNodeWithText("Reembolsar $800.00").performClick()
-            waitUntil("termina", 20_000) { terminado == 1 }
+            hasta("termina") { terminado == 1 }
             assertEquals("Reembolso emitido. Salió de otro cobro de esta cuenta: Transferencia.", aviso)
         }
     }
@@ -282,7 +293,7 @@ class ReembolsoRepartidoEnLaEscenaTest {
             assertTrue(hay("$300.00"))
             assertEquals(antes, preguntas.size)
             onNodeWithText("Reembolsar $800.00").performClick()
-            waitUntil("termina", 20_000) { terminado == 1 }
+            hasta("termina") { terminado == 1 }
             assertFalse(campo(enviados.single(), "parts")!!.contains("2000,") || enviados.single().contains(""""tipCents":2000"""))
         }
     }
@@ -324,7 +335,7 @@ class ReembolsoRepartidoEnLaEscenaTest {
             esperar("Ya se reembolsaron $500.00 de lo que elegiste. Falta esto:")
             assertTrue(hay("Sale de este cobro"))
             onNodeWithText("Reembolsar $300.00").assertIsEnabled().performClick()
-            waitUntil("termina", 20_000) { terminado == 1 }
+            hasta("termina") { terminado == 1 }
             assertEquals("""["r1"]""", campo(enviados.single(), "covers"))
             assertEquals("""["r1"]""", campo(preguntas.last(), "covers"))
             assertEquals("""[{"paymentId":"venta","saleCents":30000,"tipCents":0}]""", campo(enviados.single(), "parts"))
@@ -347,7 +358,7 @@ class ReembolsoRepartidoEnLaEscenaTest {
             // Otra caja movió la cuenta y el efectivo ya alcanza: el SERVIDOR deja de listar la que sigue abierta allá.
             vistaPrevia = vista("", efectivo)
             esperar("Falta que confirmen el reembolso en la terminal")
-            waitUntil("ya no la lista", 20_000) { !hay("•••• 1111") }
+            hasta("ya no la lista") { !hay("•••• 1111") }
             onNodeWithText("Reembolsar $800.00").assertIsNotEnabled()
             // Y sigue preguntando sola: al volver, se descuenta sin que nadie la conteste.
             vistaPrevia = soloEfectivo
@@ -376,12 +387,12 @@ class ReembolsoRepartidoEnLaEscenaTest {
             esperar("Primero que terminen la que ya mandaste a la terminal.")
             vistaPrevia = dosTarjetas("RETURNED", "OPEN")
             esperar("Ya se reembolsaron $500.00 de la tarjeta •••• 4242")
-            waitUntil("la venta se relee: a ese cobro ya no le queda", 20_000) { rechazos == 1 }
+            hasta("la venta se relee: a ese cobro ya no le queda") { rechazos == 1 }
             onNodeWithText("Abrir en la terminal").performScrollTo().assertIsEnabled().performClick()
-            waitUntil("salen las dos, una por una", 20_000) { aLaTerminal.map { campo(it, "paymentId") } == listOf("\"venta\"", "\"segunda\"") }
+            hasta("salen las dos, una por una") { aLaTerminal.map { campo(it, "paymentId") } == listOf("\"venta\"", "\"segunda\"") }
             vistaPrevia = todoDevuelto
             esperar("Ya se reembolsó toda la venta")
-            waitUntil("se vuelve a leer", 20_000) { rechazos == 2 }
+            hasta("se vuelve a leer") { rechazos == 2 }
             fun ComposeUiTest.nadaMiente() = listOf("no se ha reembolsado nada", "Ábrelo desde aquí", "Esto no reembolsa el dinero", "Falta que confirmen")
                 .forEach { assertFalse(hay(it), "sigue diciendo «$it»") }
             nadaMiente()
@@ -446,7 +457,7 @@ class ReembolsoRepartidoEnLaEscenaTest {
             escoger()
             esperar("Abre una tarjeta a la vez")
             onAllNodesWithText("Abrir en la terminal")[0].performScrollTo().performClick()
-            waitUntil("sale a la terminal", 20_000) { aLaTerminal.size == 1 }
+            hasta("sale a la terminal") { aLaTerminal.size == 1 }
             montaje.intValue++
             esperar("Primero que terminen la que ya mandaste a la terminal.")
             onAllNodesWithText("Abrir en la terminal")[1].assertIsNotEnabled()
@@ -477,11 +488,11 @@ class ReembolsoRepartidoEnLaEscenaTest {
             // Ya quedó hecho: con lo que el SERVIDOR diga ahora serían otras partes, otra llave y otro reembolso.
             vistaPrevia = 200 to reparto(10000, 80000)
             onNodeWithText("Gorra").performScrollTo().performClick()
-            waitUntil("pregunta por los dos", 20_000) { preguntas.size == 2 && hay("Reembolsar $900.00") && hay("Sale de 2 cobros") }
+            hasta("pregunta por los dos") { preguntas.size == 2 && hay("Reembolsar $900.00") && hay("Sale de 2 cobros") }
             onNodeWithText("Gorra").performScrollTo().performClick()
             esperar("Reembolsar $800.00")
             onNodeWithText("Reembolsar $800.00").assertIsEnabled().performClick()
-            waitUntil("termina", 20_000) { terminado == 1 }
+            hasta("termina") { terminado == 1 }
             assertEquals(2, enviados.size)
             assertEquals(enviados[0], enviados[1], "mismo cuerpo: misma llave y mismas partes")
         }
@@ -507,7 +518,7 @@ class ReembolsoRepartidoEnLaEscenaTest {
             onNodeWithText("Reembolsar $800.00").assertIsNotEnabled()
             onNodeWithText("No").performScrollTo().performClick()
             onNodeWithText("Reembolsar $800.00").assertIsEnabled().performClick()
-            waitUntil("termina", 20_000) { terminado == 1 }
+            hasta("termina") { terminado == 1 }
             assertEquals(null, campo(enviados.single(), "covers"))
         }
     }
@@ -557,9 +568,9 @@ class ReembolsoRepartidoEnLaEscenaTest {
         vistaPrevia = 503 to "{}"
         pantalla(operacion = venta.copy(items = venta.items.map { it.copy(unitPrice = 200.0, amount = 200.0) })) {
             escoger()
-            waitUntil("se rinde y deja reembolsar", 20_000) { !hay("Calculando") }
+            hasta("se rinde y deja reembolsar") { !hay("Calculando") }
             onNodeWithText("Reembolsar $200.00").assertIsEnabled().performClick()
-            waitUntil("termina", 20_000) { terminado == 1 }
+            hasta("termina") { terminado == 1 }
             assertEquals(null, campo(enviados.single(), "parts"))
         }
     }
