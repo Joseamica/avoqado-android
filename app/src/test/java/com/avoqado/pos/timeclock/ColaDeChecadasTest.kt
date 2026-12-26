@@ -385,7 +385,6 @@ class ColaDeChecadasTest {
         val definitivos = listOf(
             "HORA_FUERA_DE_RANGO" to 422, "PERSONA_DADA_DE_BAJA" to 409, "FIRMA_INVALIDA" to 422, "ATTENDANCE_DISABLED" to 403,
             "SALIDA_ANTES_DE_ENTRADA" to 422, "LLAVE_REUSADA" to 409, "YA_TIENE_SALIDA" to 409, "SALIDA_SE_ENCIMA" to 409,
-            "DESCANSO_ANTES_DE_ENTRADA" to 422,
         )
         for ((codigo, status) in definitivos) {
             assertEquals(codigo, RespuestaDeChecada.Rechazada(codigo, "No", true, status), leerRespuestaDeChecada(rechazo(status, codigo, "No")))
@@ -436,8 +435,10 @@ class ColaDeChecadasTest {
         assertEquals("El SERVIDOR ya dice que está en OTRO descanso: el regreso del anterior, que se quedó sin respuesta, no lo termina",
             enElSegundo, turnoConLoGuardado(enElSegundo, listOf(fin1)))
         assertEquals("El suyo sí", deAyer, turnoConLoGuardado(enElSegundo, listOf(fin1, checada("f2", FIN_DESCANSO).copy(descanso = "d2"))))
-        assertEquals("«Terminar descanso» cuando la caja no sabía que estaba en uno", deAyer, turnoConLoGuardado(deAyer, listOf(checada("f3", FIN_DESCANSO))))
-        assertEquals("Y el que está en uno que la caja no conocía", deAyer, turnoConLoGuardado(enElSegundo, listOf(checada("f3", FIN_DESCANSO))))
+        val sinSaberDeCual = listOf(checada("f3", FIN_DESCANSO))
+        assertEquals("«Terminar descanso» cuando la caja no sabía que estaba en uno", deAyer, turnoConLoGuardado(deAyer, sinSaberDeCual))
+        assertEquals("Ése no tapa el descanso que el SERVIDOR confirma: puede ser uno que empezó después (Codex c6 #5)",
+            enElSegundo, turnoConLoGuardado(enElSegundo, sinSaberDeCual))
         assertNull("Un regreso sin turno no inventa uno", turnoConLoGuardado(null, listOf(fin1)))
         val chocada = e1.copy(primerChoqueEn = 5)
         assertEquals("Lo que el SERVIDOR ya rechazó, y lo que lo nombra, no cuenta",

@@ -104,7 +104,7 @@ private const val DESFASE_CREIBLE_MS = 2 * 60_000L
 /** Los rechazos que no se arreglan solos. Los demás con código se reintentan: otra checada puede venir en camino. */
 private val DEFINITIVOS = setOf(
     "HORA_FUERA_DE_RANGO", "PERSONA_DADA_DE_BAJA", "FIRMA_INVALIDA", "ATTENDANCE_DISABLED", "SALIDA_ANTES_DE_ENTRADA", "LLAVE_REUSADA",
-    "YA_TIENE_SALIDA", "SALIDA_SE_ENCIMA", "DESCANSO_ANTES_DE_ENTRADA",
+    "YA_TIENE_SALIDA", "SALIDA_SE_ENCIMA",
 )
 private const val EN_PROCESO = "CHECADA_EN_PROCESO"
 private const val ENTRADA_NO_ENCONTRADA = "ENTRADA_NO_ENCONTRADA"
@@ -161,9 +161,9 @@ private fun TurnoRecordado?.tras(f: ChecadaPendienteEntity, timeEntryId: String?
     TipoDeChecada.ENTRADA ->
         TurnoRecordado(Instant.ofEpochMilli(f.ocurrioAt).toString(), timeEntryId, f.llave.takeIf { timeEntryId == null })
     TipoDeChecada.SALIDA -> null
-    // El regreso de un descanso anterior, que se quedó sin respuesta, no termina el que el SERVIDOR ya dice que sigue.
-    TipoDeChecada.FIN_DESCANSO ->
-        if (f.descanso == null || f.descanso == this?.descanso) this?.copy(enDescanso = false, descanso = null) else this
+    // Sólo termina aquí el descanso que nombra: uno anterior que se quedó sin respuesta, o que esta caja no conocía, no tapa el que el SERVIDOR
+    // dice que sigue. Volver a tocar «Terminar descanso» no hace daño: vale el primero.
+    TipoDeChecada.FIN_DESCANSO -> if (f.descanso == this?.descanso) this?.copy(enDescanso = false, descanso = null) else this
 }
 
 /** [turno] como quedó tras lo que la persona checó y el SERVIDOR todavía no contesta. */
