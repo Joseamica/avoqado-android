@@ -1,8 +1,6 @@
 package com.avoqado.pos.reservations.domain
 
 import com.avoqado.pos.core.util.Plurales
-import com.avoqado.pos.settings.domain.PosMode
-import com.avoqado.pos.settings.domain.modoSugeridoPorGiro
 import com.avoqado.pos.tables.data.Table
 import com.avoqado.pos.tables.domain.etiquetaDeMesa
 
@@ -66,12 +64,3 @@ fun reservaMesas(giro: String?): Boolean = giro?.trim()?.uppercase() in setOf(
 /** Cómo se le dice en pantalla, según el giro: «reserva» o «cita» (las dos, femeninas). */
 fun cosaQueSeReserva(giro: String?): String = if (reservaMesas(giro)) "reserva" else "cita"
 
-/** Los productos que se reservan: servicios y clases. */
-val TIPOS_QUE_SE_RESERVAN = setOf("SERVICE", "APPOINTMENTS_SERVICE", "CLASS")
-
-/**
- * Una mesa se reserva sin elegir servicio (hz:b0318b41:D1). En un giro que no es de comida, sólo si tiene mesas, no es de los que
- * trabajan con cita y no ofrece servicios: una estética dada de alta como «Otro» los sigue pidiendo.
- */
-fun servicioOpcional(giro: String?, hayMesas: Boolean, ofreceServicios: Boolean): Boolean =
-    reservaMesas(giro) || (hayMesas && !ofreceServicios && modoSugeridoPorGiro(giro) != PosMode.RESERVATIONS)

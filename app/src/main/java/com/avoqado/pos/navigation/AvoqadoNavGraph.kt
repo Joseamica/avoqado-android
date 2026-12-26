@@ -932,7 +932,7 @@ private fun MainScaffold(
                     val id = backStackEntry.arguments?.getString("reservationId") ?: return@composable
                     com.avoqado.pos.reservations.presentation.detail.ReservationDetailScreen(
                         onClose = { navController.popBackStack() },
-                        onEdit = { navController.navigate("reservations/edit/$id") },
+                        onEdit = { navController.navigate("reservations/edit/$id") { launchSingleTop = true } },
                         onReschedule = { navController.navigate("reservations/$id/reschedule") },
                         onCancel = { navController.navigate("reservations/$id/cancel") },
                         formatter = formatter,
@@ -1283,7 +1283,7 @@ private fun MainScaffold(
                     val id = backStackEntry.arguments?.getString("reservationId") ?: return@composable
                     com.avoqado.pos.reservations.presentation.detail.ReservationDetailScreen(
                         onClose = { navController.popBackStack() },
-                        onEdit = { navController.navigate("reservations/edit/$id") },
+                        onEdit = { navController.navigate("reservations/edit/$id") { launchSingleTop = true } },
                         onReschedule = { navController.navigate("reservations/$id/reschedule") },
                         onCancel = { navController.navigate("reservations/$id/cancel") },
                         formatter = formatter,

@@ -6,7 +6,9 @@
 - **Al apuntar una reserva, cada mesa dice para cuántas personas es y si está ocupada (ANDROID y WINDOWS, hz:dfe25992:D27).** Salían todas iguales y
   RECEPCIÓN se enteraba al guardar. Ahora primero van las libres donde cabe el grupo y al final, en gris, las que otra reserva necesita a esa hora
   («Mesa 5 · Ocupada»), que se pueden elegir con aviso. Sin red lo dice y no marca ninguna. «Editar» manda sólo lo que cambió: ya no regresa la mesa
-  que otra persona puso mientras tanto. Necesita el SERVIDOR con `reserved-tables`; con uno anterior dice que no sabe cuáles están ocupadas. iOS:
+  que otra persona puso mientras tanto; si se pierde la respuesta lo dice y vuelve a leer la reserva
+  antes de dejar guardar otra vez. Mientras guarda ya no se sale con la barra de abajo.
+  Necesita el SERVIDOR con `reserved-tables`; con uno anterior dice que no sabe cuáles están ocupadas. iOS:
   anotado (`hz:b0318b41:D2`).
 - **Un restaurante sin servicios ya puede apuntar una reserva (ANDROID y WINDOWS, hz:b0318b41:D1).** «Crear» y «Guardar» se quedaban en gris sin decir
   por qué, también en las que entraron en línea. En los giros de mesa el servicio es opcional. iOS: anotado (`hz:b0318b41:D3`).

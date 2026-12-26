@@ -360,7 +360,8 @@ class ReservationRepository @Inject constructor(
 
     suspend fun updateReservation(id: String, request: UpdateReservationRequest, llave: String): Result<Reservation?> {
         if (!connectivity.isOnline()) return Result.failure(OfflineRequiredException(mensajeSinRed(ReservationAction.UPDATE)))
-        return conLlave(null, ReservationAction.UPDATE, id, SIN_SABER_SI_SE_GUARDO, llave to 0L) { api.update(id, request, it).map { r -> r as Reservation? } }
+        // Sin releerla aquí: el formulario se vuelve a abrir con su propia lectura, y dos podían decir cosas distintas (hz:dfe25992:D27).
+        return conLlave(null, ReservationAction.UPDATE, null, SIN_SABER_SI_SE_GUARDO, llave to 0L) { api.update(id, request, it).map { r -> r as Reservation? } }
     }
 
     sealed interface ActionPayload {

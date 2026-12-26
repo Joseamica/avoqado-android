@@ -1,6 +1,7 @@
 package com.avoqado.pos.reservations.presentation.create
 
 import androidx.compose.foundation.clickable
+import com.avoqado.pos.bloqueo.PantallaDelPos
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import androidx.compose.foundation.layout.Arrangement
@@ -34,6 +35,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -143,6 +145,14 @@ fun CreateReservationScreen(
     // D6 · Codex A3 #6: mientras dice «Guardando…» no se cierra (cerrarlo y volver a capturar es otra llave: otra cita). El
     // envío tiene su tope, así que la espera es corta.
     androidx.activity.compose.BackHandler(enabled = isSubmitting) {}
+    // Tampoco con la barra de abajo: tocar «Calendario» quitaba el formulario y no se sabía cómo terminó. Si no se supo, hasta leer
+    // el aviso: un «Ver» de un pedido en línea espera a «Entendido» en vez de taparlo.
+    val noSeSale = isSubmitting ||
+        result?.exceptionOrNull() is com.avoqado.pos.reservations.data.ReservationRepository.UnknownOutcomeException
+    DisposableEffect(noSeSale) {
+        PantallaDelPos.guardandoAlta.value = noSeSale
+        onDispose { PantallaDelPos.guardandoAlta.value = false }
+    }
 
     Scaffold(
         contentWindowInsets = WindowInsets(0),
@@ -153,7 +163,8 @@ fun CreateReservationScreen(
                 navEnabled = !isSubmitting,
                 primaryActionText = actionLabel,
                 onPrimaryAction = { viewModel.submit() },
-                primaryActionEnabled = canSubmit && !isSubmitting && editLoaded,
+                // `result == null`: con un resultado sin leer no sale otro envío; «Entendido» borraría el del segundo (hz:dfe25992:D27).
+                primaryActionEnabled = canSubmit && !isSubmitting && result == null && editLoaded,
                 showDivider = true,
             )
         },
@@ -261,13 +272,18 @@ fun CreateReservationScreen(
 
     // D6 · B (Codex A2 #5): cerrar el aviso deja el formulario con todo lo escrito. Un segundo «Crear» del mismo formulario lleva
     // la misma llave: el SERVIDOR no hace otro folio.
+    val leido = {
+        aviso = null
+        submitError = null
+        viewModel.resultadoLeido()
+    }
     aviso?.let { (titulo, texto) ->
         AvoqadoDialog(
             title = titulo,
             description = texto,
-            onDismiss = { aviso = null },
+            onDismiss = leido,
             actionButton = {
-                PrimaryButton(text = "Entendido", onClick = { aviso = null })
+                PrimaryButton(text = "Entendido", onClick = leido)
             },
             content = {},
         )
@@ -277,9 +293,9 @@ fun CreateReservationScreen(
         AvoqadoDialog(
             title = "No se pudo guardar",
             description = submitError ?: "",
-            onDismiss = { submitError = null },
+            onDismiss = leido,
             actionButton = {
-                PrimaryButton(text = "Entendido", onClick = { submitError = null })
+                PrimaryButton(text = "Entendido", onClick = leido)
             },
             content = {},
         )
