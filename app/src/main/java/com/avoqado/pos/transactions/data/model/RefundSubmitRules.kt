@@ -279,11 +279,11 @@ fun opcionesParaDevolver(method: String?, tenderLabel: String?, refundToGiftCard
 }
 
 /**
- * ¿Avisar «esto sólo lo registra»? Un cobro que no se abre en la terminal, sin selector y que no es efectivo
- * (tarjeta registrada a mano, transferencia vieja): el cajero tiene que saber que el dinero lo devuelve él.
+ * ¿Avisar «esto sólo lo registra»? Se devuelve por el mismo medio ([escogido] = `null`) y ese medio lo regresa una persona por fuera
+ * (tarjeta de otra terminal, vale…), haya o no pastillas (hz:801a9cf9:D3). Con pastillas, la transferencia ya lo dice en su leyenda.
  */
-fun avisoDeSoloRegistro(enTerminal: Boolean, hayOpciones: Boolean, method: String?, refundToGiftCardBalance: Boolean? = null): Boolean =
-    refundToGiftCardBalance != true && !enTerminal && !hayOpciones && method != "CASH"
+fun avisoDeSoloRegistro(enTerminal: Boolean, hayOpciones: Boolean, escogido: String?, method: String?, refundToGiftCardBalance: Boolean? = null): Boolean =
+    refundToGiftCardBalance != true && !enTerminal && escogido == null && !esEfectivo(method) && !(hayOpciones && esTransferencia(method))
 
 fun puedeEnviarDevolucion(saldo: Boolean, soloCompleto: Boolean, enLinea: Boolean, ocupado: Boolean): Boolean =
     !ocupado && (!(saldo || soloCompleto) || enLinea)

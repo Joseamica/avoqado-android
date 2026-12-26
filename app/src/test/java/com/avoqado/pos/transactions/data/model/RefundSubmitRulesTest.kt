@@ -318,12 +318,30 @@ class RefundSubmitRulesTest {
     }
 
     @Test
-    fun `el aviso de solo registro sale cuando no hay terminal ni selector ni es efectivo`() {
-        assertEquals(false, avisoDeSoloRegistro(enTerminal = false, hayOpciones = false, method = "CASH"))
-        assertEquals(false, avisoDeSoloRegistro(enTerminal = true, hayOpciones = false, method = "CREDIT_CARD"))
-        assertEquals(false, avisoDeSoloRegistro(enTerminal = false, hayOpciones = true, method = "BANK_TRANSFER"))
-        assertEquals(true, avisoDeSoloRegistro(enTerminal = false, hayOpciones = false, method = "CREDIT_CARD"))
-        assertEquals(true, avisoDeSoloRegistro(enTerminal = false, hayOpciones = false, method = "BANK_TRANSFER"))
+    fun `el aviso de solo registro sale cuando no hay terminal ni es efectivo`() {
+        assertEquals(false, avisoDeSoloRegistro(enTerminal = false, hayOpciones = false, escogido = null, method = "CASH"))
+        assertEquals(false, avisoDeSoloRegistro(enTerminal = true, hayOpciones = false, escogido = null, method = "CREDIT_CARD"))
+        assertEquals(false, avisoDeSoloRegistro(enTerminal = false, hayOpciones = true, escogido = null, method = "BANK_TRANSFER"))
+        assertEquals(true, avisoDeSoloRegistro(enTerminal = false, hayOpciones = false, escogido = null, method = "CREDIT_CARD"))
+        assertEquals(true, avisoDeSoloRegistro(enTerminal = false, hayOpciones = false, escogido = null, method = "BANK_TRANSFER"))
+    }
+
+    // hz:801a9cf9:D3: desde que existe la pastilla «Saldo a favor» casi siempre hay opciones, y este cobro se quedó sin aviso.
+    @Test
+    fun `tarjeta de otra terminal con la pastilla de saldo a favor avisa que solo se registra`() {
+        assertEquals(true, avisoDeSoloRegistro(enTerminal = false, hayOpciones = true, escogido = null, method = "CREDIT_CARD"))
+        // Un vale u otra forma de pago del negocio, igual: el SERVIDOR sólo lo registra.
+        assertEquals(true, avisoDeSoloRegistro(enTerminal = false, hayOpciones = true, escogido = null, method = "OTHER"))
+    }
+
+    @Test
+    fun `con pastillas el aviso sigue a lo escogido y no sale si el dinero no lo regresa una persona por fuera`() {
+        assertEquals(false, avisoDeSoloRegistro(enTerminal = false, hayOpciones = true, escogido = DEVOLVER_CON_SALDO, method = "CREDIT_CARD"))
+        assertEquals(false, avisoDeSoloRegistro(enTerminal = true, hayOpciones = true, escogido = null, method = "CREDIT_CARD"))
+        assertEquals(false, avisoDeSoloRegistro(enTerminal = false, hayOpciones = true, escogido = null, method = "CASH"))
+        assertEquals(false, avisoDeSoloRegistro(enTerminal = false, hayOpciones = true, escogido = "CASH", method = "OTHER"))
+        // Ésta ya lo dice su leyenda.
+        assertEquals(false, avisoDeSoloRegistro(enTerminal = false, hayOpciones = true, escogido = "BANK_TRANSFER", method = "OTHER"))
     }
 
     @Test
@@ -389,8 +407,8 @@ class RefundSubmitRulesTest {
         assertEquals(listOf(OpcionDeDevolucion(null,"Transferencia"),OpcionDeDevolucion("CASH","Efectivo de la caja")), opcionesParaDevolver("BANK_TRANSFER",null,null))
     }
     @Test fun `AN7 saldo nunca anuncia solo registro`() {
-        assertFalse(avisoDeSoloRegistro(false,false,"OTHER",true))
-        assertFalse(avisoDeSoloRegistro(false,true,"OTHER",true))
+        assertFalse(avisoDeSoloRegistro(false,false,null,"OTHER",true))
+        assertFalse(avisoDeSoloRegistro(false,true,null,"OTHER",true))
     }
     @Test fun `AN7 el detalle conserva la bandera y el servidor viejo deja null`() {
         val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
