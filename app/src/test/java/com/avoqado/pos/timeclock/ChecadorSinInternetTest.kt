@@ -240,6 +240,18 @@ class ChecadorSinInternetTest {
         assertFalse(identificada().onBreak)
     }
 
+    @Test fun `si se pierde la respuesta del inicio, el regreso lo nombra con la llave del toque (Codex c8 #1)`() = runBlocking {
+        contestaIdentify(turno = "te-1")
+        val ana = identificada()
+        hayRed = false
+        assertTrue(repo.iniciarDescanso(ana, PIN, "meal", llave = "k-9").isFailure)
+
+        val sinInternet = identificada()
+        assertFalse("No sabe si empezó: no dice que está en descanso", sinInternet.onBreak)
+        repo.checar(sinInternet, TipoDeChecada.FIN_DESCANSO, PIN)
+        assertEquals("k-9", dao.todas().single().descanso)
+    }
+
     @Test fun `si en otro aparato salio y volvio a entrar, el regreso es del turno en que empezo el descanso (Codex c5 #4)`() = runBlocking {
         contestaIdentify(turno = "te-1")
         val ana = identificada()

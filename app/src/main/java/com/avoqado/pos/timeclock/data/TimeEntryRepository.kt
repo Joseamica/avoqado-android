@@ -208,14 +208,19 @@ class TimeEntryRepository @Inject constructor(
         llave: String? = null,
     ): Result<ChecadaRegistrada> {
         if (staff.firma != null && cola?.alDia(staff.id) == false) return Result.failure(PideInternet())
+        // Antes de salir: si se pierde la respuesta, «Terminar descanso» lo nombra con esta llave (Codex c8 #1).
+        llave?.let { recordarTurno(staff.id) { turno -> turno?.copy(descanso = it) } }
         return startBreak(pin, breakType, huella, llave).map { turno ->
             // Si se va el internet, esta caja ya sabe que está en descanso y le ofrece terminarlo. El turno es el que dice el SERVIDOR: pudo
             // salir y volver a entrar en otro aparato con esta hoja abierta (Codex c5 #4).
-            secureStorage.venueId?.let { venueId ->
-                withContext(Dispatchers.IO) { memoria?.cambiarTurno(venueId, staff.id) { turno ?: it } }
-            }
+            recordarTurno(staff.id) { turno ?: it }
             ChecadaRegistrada()
         }
+    }
+
+    private suspend fun recordarTurno(staffId: String, cambio: (TurnoRecordado?) -> TurnoRecordado?) {
+        val venueId = secureStorage.venueId ?: return
+        withContext(Dispatchers.IO) { memoria?.cambiarTurno(venueId, staffId, cambio) }
     }
 
     /** La hoja ya le dijo a la persona por qué no se registró: no se queda en la fila ([ErrorDelServidor.llave]). */
