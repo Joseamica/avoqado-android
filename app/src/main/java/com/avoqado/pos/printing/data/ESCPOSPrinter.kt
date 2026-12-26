@@ -788,7 +788,8 @@ class ESCPOSPrinter(
         printTwoColumns("Folio:", ticket.orderNumber)
         setBold(false)
         printTwoColumns("Hora:", ticket.formattedTime)
-        printTwoColumns("Tipo:", ticket.orderType)
+        // hz:0dc01bdd:D1: «Mesa 5 · Para llevar · Postres» ya no cabe junto a su título: baja entera, sin cortarlo ni partir palabras.
+        ReceiptText.twoColumnLines("Tipo:", ticket.orderType, paperWidth.charsPerLine).forEach { printLine(it) }
 
         ticket.tableName?.let {
             setDoubleHeight(true)

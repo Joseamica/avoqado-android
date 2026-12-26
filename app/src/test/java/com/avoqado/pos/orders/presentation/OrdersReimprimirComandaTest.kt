@@ -140,6 +140,7 @@ class OrdersReimprimirComandaTest {
     /** hz:0dc01bdd:D1: la terminal guarda TAKEOUT en todas sus ventas sin que nadie lo elija (hz:0dc01bdd:D2): de ella no se dice. */
     @Test
     fun `D1 la reimpresion dice Para llevar si se eligio en el POS, y no lo inventa en una venta de la terminal`() = runTest {
+        every { repository.orders } returns MutableStateFlow(listOf(com.avoqado.pos.orders.data.model.OrderSummary(id = "orden-1")))
         listOf("AVOQADO_ANDROID" to "Para llevar · REIMPRESIÓN", "TPV" to "REIMPRESIÓN", null to "REIMPRESIÓN").forEach { (fuente, esperado) ->
             every { repository.selectedOrder } returns MutableStateFlow(ordenDePrueba.copy(type = "TAKEOUT", source = fuente))
             createViewModel().apply { selectOrder("orden-1"); reimprimirComanda("orden-1") }
@@ -148,6 +149,34 @@ class OrdersReimprimirComandaTest {
         every { repository.selectedOrder } returns MutableStateFlow(ordenDePrueba.copy(type = "DINE_IN", source = "AVOQADO_ANDROID"))
         createViewModel().apply { selectOrder("orden-1"); reimprimirComanda("orden-1") }
         assertEquals("REIMPRESIÓN", dispatcherFalso.ultimoOrderType)
+    }
+
+    /**
+     * hz:0dc01bdd:D1 (Codex r1 #6): una mesa abierta en el POS también nace con `source` TPV. Ahí el tipo sí lo eligió alguien; y «Recoger» o
+     * «Entrega» nadie los pone solo, tenga mesa o no (otra cuenta ya pudo ocupar la suya).
+     */
+    @Test
+    fun `D1 la reimpresion de una mesa cobrada dice el tipo que eligio el mesero`() = runTest {
+        listOf(
+            Triple("TAKEOUT", true, "Para llevar · REIMPRESIÓN"), Triple("DELIVERY", true, "Entrega · REIMPRESIÓN"),
+            Triple("PICKUP", false, "Recoger · REIMPRESIÓN"), Triple("TAKEOUT", false, "REIMPRESIÓN"), Triple("DINE_IN", true, "REIMPRESIÓN"),
+        ).forEach { (tipo, mesa, esperado) ->
+            every { repository.selectedOrder } returns MutableStateFlow(ordenDePrueba.copy(type = tipo, source = "TPV", esDeMesa = mesa))
+            createViewModel().apply { selectOrder("orden-1"); reimprimirComanda("orden-1") }
+            assertEquals("$tipo mesa=$mesa", esperado, dispatcherFalso.ultimoOrderType)
+        }
+    }
+
+    /** hz:0dc01bdd:D1 (Codex r1 #7): la seña de vales viene en la lista, y al cambiar de filtro la lista se vacía con la venta aún abierta. */
+    @Test
+    fun `D1 cambiar el filtro con la venta abierta no inventa ni pierde el tipo`() = runTest {
+        listOf(true to "REIMPRESIÓN", false to "Para llevar · REIMPRESIÓN", null to "Para llevar · REIMPRESIÓN").forEach { (vales, esperado) ->
+            every { repository.selectedOrder } returns MutableStateFlow(ordenDePrueba.copy(type = "TAKEOUT", source = "AVOQADO_ANDROID"))
+            val lista = MutableStateFlow(listOf(com.avoqado.pos.orders.data.model.OrderSummary(id = "orden-1", esDeVales = vales)))
+            every { repository.orders } returns lista
+            createViewModel().apply { selectOrder("orden-1"); lista.value = emptyList(); reimprimirComanda("orden-1") }
+            assertEquals("vales=$vales", esperado, dispatcherFalso.ultimoOrderType)
+        }
     }
 
     /** hz:4e5813dd:D2: la cocina no vuelve a preparar lo que Uber retiró del pedido. */
