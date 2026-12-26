@@ -52,7 +52,7 @@ import com.avoqado.pos.designsystem.components.AvoqadoFullscreenHeader
 import com.avoqado.pos.designsystem.components.AvoqadoSuccessToast
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.reservations.domain.CreateReservationDraft
-import com.avoqado.pos.reservations.domain.MesasLibres
+import com.avoqado.pos.reservations.domain.MesasOcupadas
 import com.avoqado.pos.reservations.domain.avisoDeLaMesa
 import com.avoqado.pos.reservations.domain.loQueFaltaSaber
 import com.avoqado.pos.reservations.presentation.create.sections.CustomerSection
@@ -96,7 +96,7 @@ fun CreateReservationScreen(
     val editLoaded by viewModel.editLoaded.collectAsStateWithLifecycle()
     val editLoadError by viewModel.editLoadError.collectAsStateWithLifecycle()
     val tables by viewModel.tables.collectAsStateWithLifecycle()
-    val mesasLibres by viewModel.mesasLibres.collectAsStateWithLifecycle()
+    val mesasOcupadas by viewModel.mesasOcupadas.collectAsStateWithLifecycle()
     val servicioOpcional by viewModel.servicioOpcional.collectAsStateWithLifecycle()
 
     var showSuccess by remember { mutableStateOf(false) }
@@ -220,7 +220,7 @@ fun CreateReservationScreen(
                     primaryText = dateTimeSummary(draft),
                     placeholder = dateTimeSummary(draft),
                     enabled = !isEditing && !isSubmitting,
-                    hint = "Para cambiar fecha u hora usa Reprogramar".takeIf { isEditing },
+                    hint = "Para cambiar fecha u hora usa «Reagendar»".takeIf { isEditing },
                     onClick = { activeSheet = CreateSheet.DATE_TIME },
                 )
 
@@ -234,8 +234,8 @@ fun CreateReservationScreen(
                     enabled = !isSubmitting,
                     // También aquí: la hora se puede cambiar después de haber elegido mesa.
                     hint = listOfNotNull(
-                        avisoDeLaMesa(tables, mesasLibres, draft.partySize, draft.tableId),
-                        loQueFaltaSaber(mesasLibres).takeIf { draft.tableId != null && mesasLibres == MesasLibres.NoSeSabe },
+                        avisoDeLaMesa(tables, mesasOcupadas, draft.partySize, draft.tableId),
+                        loQueFaltaSaber(mesasOcupadas).takeIf { draft.tableId != null && mesasOcupadas == MesasOcupadas.NoSeSabe },
                     ).joinToString(" ").ifEmpty { null },
                     onClick = { activeSheet = CreateSheet.DETAILS },
                 )
@@ -309,12 +309,12 @@ fun CreateReservationScreen(
 
     citaDuplicada?.let { aviso ->
         AvoqadoDialog(
-            title = "Puede que esta cita ya exista",
+            title = "Puede que esta ${viewModel.cosa} ya exista",
             description = aviso.texto,
             onDismiss = viewModel::descartarCitaDuplicada,
             actionButton = {
                 PrimaryButton(
-                    text = "Ver la cita",
+                    text = "Ver la ${viewModel.cosa}",
                     onClick = { viewModel.verCitaExistente(onOpenReservation) },
                     isLoading = isSubmitting,
                     fullWidth = true,

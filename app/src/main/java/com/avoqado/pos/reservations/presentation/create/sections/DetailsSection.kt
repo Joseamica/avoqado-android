@@ -62,10 +62,10 @@ fun DetailsSection(viewModel: CreateReservationViewModel) {
     val staff by viewModel.staff.collectAsStateWithLifecycle()
     val staffAware by viewModel.staffAware.collectAsStateWithLifecycle()
     val eligibleStaffAvailable by viewModel.eligibleStaffAvailable.collectAsStateWithLifecycle()
-    val mesasLibres by viewModel.mesasLibres.collectAsStateWithLifecycle()
-    val opciones = remember(tables, mesasLibres, draft.partySize) { mesasParaReservar(tables, mesasLibres, draft.partySize) }
+    val mesasOcupadas by viewModel.mesasOcupadas.collectAsStateWithLifecycle()
+    val opciones = remember(tables, mesasOcupadas, draft.partySize) { mesasParaReservar(tables, mesasOcupadas, draft.partySize) }
     // Otra persona pudo apartar una mesa desde que se abrió el formulario.
-    LaunchedEffect(Unit) { viewModel.loadSlots() }
+    LaunchedEffect(Unit) { viewModel.preguntarMesas() }
 
     LazyColumn(
         modifier = Modifier
@@ -155,8 +155,8 @@ fun DetailsSection(viewModel: CreateReservationViewModel) {
                         }
                     }
                     val aviso = listOfNotNull(
-                        avisoDeLaMesa(tables, mesasLibres, draft.partySize, draft.tableId),
-                        loQueFaltaSaber(mesasLibres),
+                        avisoDeLaMesa(tables, mesasOcupadas, draft.partySize, draft.tableId),
+                        loQueFaltaSaber(mesasOcupadas),
                     ).joinToString(" ")
                     if (aviso.isNotEmpty()) {
                         Text(

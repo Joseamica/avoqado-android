@@ -37,8 +37,6 @@ data class ReservationTimeSlot(
     val time: java.time.LocalTime,
     val available: Boolean,
     val reason: String? = null,
-    /** Ids de las mesas que se pueden dar a esta hora; `null` si el SERVIDOR no lo dice. */
-    val mesasLibres: Set<String>? = null,
 ) {
     val isFull: Boolean get() = !available && reason == "FULL"
 }
@@ -309,21 +307,28 @@ class ReservationRepository @Inject constructor(
         zone: java.time.ZoneId,
         productId: String? = null,
         staffId: String? = null,
+        includeFull: Boolean = false,
         windowSemantics: String? = null,
-        reservationId: String? = null,
     ): Result<List<ReservationTimeSlot>> =
-        api.availability(date.toString(), durationMin, productId, staffId, windowSemantics, reservationId).map { slots ->
+        api.availability(date.toString(), durationMin, productId, staffId, includeFull, windowSemantics).map { slots ->
             slots.mapNotNull { slot ->
                 runCatching {
                     ReservationTimeSlot(
                         time = VenueTimeZone.at(java.time.Instant.parse(slot.startsAt), zone.id).toLocalTime(),
                         available = slot.available,
                         reason = slot.reason,
-                        mesasLibres = slot.availableTables?.mapTo(mutableSetOf()) { it.id },
                     )
                 }.getOrNull()
             }
         }
+
+    /** hz:dfe25992:D27: ids de las mesas que otra reserva necesita en ese rato. */
+    suspend fun reservedTables(
+        inicio: java.time.Instant,
+        durationMin: Int?,
+        productId: String?,
+        reservationId: String?,
+    ): Result<Set<String>> = api.reservedTables(inicio.toString(), durationMin, productId, reservationId).map { it.tableIds.toSet() }
 
     suspend fun reservationSettings(): Result<ReservationSettingsContract> = api.settings()
 

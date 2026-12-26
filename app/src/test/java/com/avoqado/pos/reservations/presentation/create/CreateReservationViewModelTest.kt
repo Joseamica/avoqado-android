@@ -6,6 +6,7 @@ import com.avoqado.pos.customers.data.CustomersRepository
 import com.avoqado.pos.pos.data.ProductsRepository
 import com.avoqado.pos.pos.data.StaffRepository
 import com.avoqado.pos.pos.data.model.Product
+import com.avoqado.pos.reservations.data.ReservationApiException
 import com.avoqado.pos.reservations.data.ReservationRepository
 import com.avoqado.pos.reservations.data.WaitlistRepository
 import com.avoqado.pos.reservations.data.model.ProductStaffContract
@@ -13,7 +14,7 @@ import com.avoqado.pos.reservations.data.model.ProductStaffMemberContract
 import com.avoqado.pos.reservations.data.model.ReservationSchedulingContract
 import com.avoqado.pos.reservations.data.model.ReservationSettingsContract
 import com.avoqado.pos.tables.data.TablesRepository
-import com.avoqado.pos.reservations.domain.MesasLibres
+import com.avoqado.pos.reservations.domain.MesasOcupadas
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -459,141 +460,110 @@ class CreateReservationViewModelTest {
 
     // MARK: - hz:dfe25992:D27: qué mesas están ocupadas a la hora elegida
 
-    private fun hora(h: Int, vararg libres: String) =
-        com.avoqado.pos.reservations.data.ReservationTimeSlot(java.time.LocalTime.of(h, 0), available = true, mesasLibres = libres.toSet())
-
-    private fun TestScope.vmConHoras(repo: ReservationRepository): CreateReservationViewModel =
-        vmEditando(repo, estado = SavedStateHandle(mapOf("date" to "2027-01-15", "time" to "20:00"))).also { advanceUntilIdle() }
-
-    @Test
-    fun `D27 - las mesas libres son las de la hora elegida, y cambian con ella`() = runTest(dispatcher) {
-        val repo: ReservationRepository = mockk(relaxed = true)
-        val vm = vmConHoras(repo)
-        coEvery { repo.availableSlots(any(), any(), any(), any(), any(), any(), any()) } returns
-            Result.success(listOf(hora(20, "m1"), hora(21, "m1", "m2")))
-        vm.loadSlots(); advanceUntilIdle()
-
-        assertEquals(MesasLibres.Son(setOf("m1")), vm.mesasLibres.value)
-        vm.selectTime(java.time.LocalTime.of(21, 0)); advanceUntilIdle()
-        assertEquals(MesasLibres.Son(setOf("m1", "m2")), vm.mesasLibres.value)
-        vm.selectTime(java.time.LocalTime.of(23, 0)); advanceUntilIdle()
-        assertEquals("una hora que el servidor no mandó no se adivina", MesasLibres.NoSeSabe, vm.mesasLibres.value)
-    }
-
-    @Test
-    fun `D27 - sumar personas no las borra mientras vuelve a preguntar, y otro dia si`() = runTest(dispatcher) {
-        val repo: ReservationRepository = mockk(relaxed = true)
-        val vm = vmConHoras(repo)
-        coEvery { repo.availableSlots(any(), any(), any(), any(), any(), any(), any()) } returns Result.success(listOf(hora(20, "m1")))
-        vm.loadSlots(); advanceUntilIdle()
-        val llega = CompletableDeferred<Unit>()
-        coEvery { repo.availableSlots(any(), any(), any(), any(), any(), any(), any()) } coAnswers { llega.await(); Result.success(listOf(hora(20, "m2"))) }
-
-        vm.updatePartySize(4); runCurrent()
-        assertEquals(MesasLibres.Son(setOf("m1")), vm.mesasLibres.value)
-        vm.selectDate(java.time.LocalDate.of(2027, 1, 16)); runCurrent()
-        assertEquals(MesasLibres.Revisando, vm.mesasLibres.value)
-        llega.complete(Unit); advanceUntilIdle()
-        assertEquals(MesasLibres.Son(setOf("m2")), vm.mesasLibres.value)
-    }
-
-    @Test
-    fun `D27 - sin red no se sabe, aunque antes si se supiera`() = runTest(dispatcher) {
-        val repo: ReservationRepository = mockk(relaxed = true)
-        val vm = vmConHoras(repo)
-        coEvery { repo.availableSlots(any(), any(), any(), any(), any(), any(), any()) } returns Result.success(listOf(hora(20, "m1")))
-        vm.loadSlots(); advanceUntilIdle()
-        coEvery { repo.availableSlots(any(), any(), any(), any(), any(), any(), any()) } returns Result.failure(java.net.UnknownHostException())
-        vm.loadSlots(); advanceUntilIdle()
-        assertEquals(MesasLibres.NoSeSabe, vm.mesasLibres.value)
-    }
-
-    @Test
-    fun `D27 - al editar pregunta por el dia de la reserva sin contarla a ella, para que su mesa no salga ocupada`() = runTest(dispatcher) {
-        val repo: ReservationRepository = mockk(relaxed = true)
-        coEvery { repo.fetchOne("r1") } returns Result.success(reservaParaEditar)
-        vmEditando(repo)
-        advanceUntilIdle()
-        coVerify { repo.availableSlots(java.time.LocalDate.of(2026, 11, 20), any(), any(), any(), any(), any(), "r1") }
-    }
-
-    /** El repositorio real se traga la cancelación y contesta `failure`: por eso el simulado va en `runCatching`. */
-    @Test
-    fun `D27 - una consulta reemplazada que termina despues no borra lo que ya se sabe`() = runTest(dispatcher) {
-        val repo: ReservationRepository = mockk(relaxed = true)
-        val vm = vmConHoras(repo)
-        coEvery { repo.availableSlots(any(), any(), any(), any(), any(), any(), any()) } returns Result.success(listOf(hora(20, "m1")))
-        vm.loadSlots(); advanceUntilIdle()
-        val primera = CompletableDeferred<Unit>()
-        coEvery { repo.availableSlots(any(), any(), any(), any(), any(), any(), any()) } coAnswers {
-            runCatching { primera.await(); listOf(hora(20, "m1")) }
+    private fun instante(iso: String) = java.time.Instant.parse(iso)
+    private fun son(vararg ids: String) = MesasOcupadas.Son(ids.toSet())
+    private fun repoConMesas(contesta: (java.time.Instant) -> Result<Set<String>>): ReservationRepository =
+        mockk<ReservationRepository>(relaxed = true).also { r ->
+            coEvery { r.reservedTables(any(), any(), any(), any()) } answers { contesta(firstArg()) }
         }
-        vm.updatePartySize(2); runCurrent()
-        coEvery { repo.availableSlots(any(), any(), any(), any(), any(), any(), any()) } returns Result.success(listOf(hora(20, "m2")))
-        vm.updatePartySize(3); advanceUntilIdle()
-        assertEquals(MesasLibres.Son(setOf("m2")), vm.mesasLibres.value)
+    private val viernes = mapOf("date" to "2027-01-15", "time" to "20:07")
+
+    @Test
+    fun `D27 - pregunta por la hora exacta, y cada vez que cambia`() = runTest(dispatcher) {
+        val repo = repoConMesas { Result.success(if (it == instante("2027-01-16T02:07:00Z")) setOf("m1") else emptySet()) }
+        val vm = vmDelGiro("RESTAURANT", repo, estado = viernes)
+        assertEquals(son("m1"), vm.mesasOcupadas.value)
+        coVerify { repo.reservedTables(instante("2027-01-16T02:07:00Z"), null, null, null) }
+
+        vm.selectTime(java.time.LocalTime.of(23, 0)); advanceUntilIdle()
+        assertEquals("también después del último horario que se ofrece", son(), vm.mesasOcupadas.value)
+        vm.selectProduct(Product(id = "p1", name = "Cena", type = "SERVICE", duration = 180)); advanceUntilIdle()
+        coVerify { repo.reservedTables(instante("2027-01-16T05:00:00Z"), 180, "p1", null) }
     }
 
     @Test
-    fun `D27 - la hora llena o que ya paso dice sus mesas, pero no se ofrece`() = runTest(dispatcher) {
-        val repo: ReservationRepository = mockk(relaxed = true)
-        val vm = vmConHoras(repo)
-        coEvery { repo.availableSlots(any(), any(), any(), any(), any(), any(), any()) } returns
-            Result.success(listOf(hora(19, "m1"), hora(20, "m2").copy(available = false, reason = "FULL")))
-        vm.loadSlots(); advanceUntilIdle()
-        assertEquals(MesasLibres.Son(setOf("m2")), vm.mesasLibres.value)
-        assertEquals(listOf(java.time.LocalTime.of(19, 0)), vm.availableSlots.value?.map { it.time })
+    fun `D27 - sumar personas no vuelve a preguntar, y otra hora borra lo que se sabía`() = runTest(dispatcher) {
+        val llega = CompletableDeferred<Unit>()
+        val repo = repoConMesas { Result.success(setOf("m1")) }
+        val vm = vmDelGiro("RESTAURANT", repo, estado = viernes)
+        vm.updatePartySize(4); advanceUntilIdle()
+        coVerify(exactly = 1) { repo.reservedTables(any(), any(), any(), any()) }
 
-        vm.selectDate(java.time.LocalDate.of(2020, 1, 15)); advanceUntilIdle()
-        assertEquals(MesasLibres.Son(setOf("m2")), vm.mesasLibres.value)
-        assertEquals(emptyList<Any>(), vm.availableSlots.value)
+        // El repositorio real se traga la cancelación y contesta `failure`: por eso el simulado va en `runCatching`.
+        coEvery { repo.reservedTables(any(), any(), any(), any()) } coAnswers { runCatching { llega.await(); setOf("m2") } }
+        vm.preguntarMesas(); runCurrent()
+        assertEquals("la misma hora: se queda lo que se sabe", son("m1"), vm.mesasOcupadas.value)
+        vm.preguntarMesas(); runCurrent()
+        assertEquals("la reemplazada no contesta", son("m1"), vm.mesasOcupadas.value)
+        vm.selectTime(java.time.LocalTime.of(21, 0)); runCurrent()
+        assertEquals(MesasOcupadas.Revisando, vm.mesasOcupadas.value)
+        llega.complete(Unit); advanceUntilIdle()
+        assertEquals(son("m2"), vm.mesasOcupadas.value)
     }
 
     @Test
-    fun `D27 - si no se sabe si se creo, su propia mesa no sale ocupada`() = runTest(dispatcher) {
-        val repo: ReservationRepository = mockk(relaxed = true)
-        val vm = vmConHoras(repo)
-        coEvery { repo.availableSlots(any(), any(), any(), any(), any(), any(), any()) } returns Result.success(listOf(hora(20, "m2")))
+    fun `D27 - sin red no se sabe, y un negocio sin mesas no pregunta`() = runTest(dispatcher) {
+        val sinRed = repoConMesas { Result.failure(java.net.UnknownHostException()) }
+        assertEquals(MesasOcupadas.NoSeSabe, vmDelGiro("RESTAURANT", sinRed, estado = viernes).mesasOcupadas.value)
+        val estudio = repoConMesas { Result.success(emptySet()) }
+        vmDelGiro("RESTAURANT", estudio, mesas = emptyList())
+        coVerify(exactly = 0) { estudio.reservedTables(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `D27 - al editar pregunta por esa reserva, para que su mesa no salga ocupada`() = runTest(dispatcher) {
+        val repo = repoConMesas { Result.success(emptySet()) }
+        coEvery { repo.fetchOne("r1") } returns Result.success(reservaParaEditar)
+        vmDelGiro("RESTAURANT", repo, estado = mapOf("editingId" to "r1"))
+        coVerify(exactly = 1) { repo.reservedTables(any(), any(), any(), any()) }
+        coVerify { repo.reservedTables(instante("2026-11-20T16:00:00Z"), any(), any(), "r1") }
+    }
+
+    @Test
+    fun `D27 - si otra persona se la ganó, al rechazarla ya sale ocupada, y si no se sabe si se creó no se inventa`() = runTest(dispatcher) {
+        var ocupadas = emptySet<String>()
+        val repo = repoConMesas { Result.success(ocupadas) }
+        val vm = vmDelGiro("RESTAURANT", repo, estado = viernes)
+        vm.update { it.copy(customerId = "c1", tableId = "m1") }
+        ocupadas = setOf("m1")
+        coEvery { repo.createReservation(any(), any()) } returns Result.failure(ReservationApiException(409, "Este horario ya esta reservado para esta mesa"))
+        vm.submit(); advanceUntilIdle()
+        assertEquals(son("m1"), vm.mesasOcupadas.value)
+
         coEvery { repo.createReservation(any(), any()) } returns
             Result.failure(ReservationRepository.UnknownOutcomeException(ReservationRepository.SIN_SABER_SI_SE_CREO))
-        vm.update { it.copy(customerId = "c1", tableId = "m1") }
         vm.submit(); advanceUntilIdle()
-        assertEquals(MesasLibres.NoSeSabe, vm.mesasLibres.value)
-        vm.loadSlots(); advanceUntilIdle()
-        assertEquals("tampoco al volver a preguntar", MesasLibres.NoSeSabe, vm.mesasLibres.value)
+        vm.preguntarMesas(); advanceUntilIdle()
+        assertEquals("la mesa podría ser la de esta misma reserva", MesasOcupadas.NoSeSabe, vm.mesasOcupadas.value)
     }
 
     // MARK: - hz:b0318b41:D1: una mesa se reserva sin elegir servicio
 
     private fun TestScope.vmDelGiro(
         giro: String,
-        repo: ReservationRepository = mockk(relaxed = true),
-        editando: Boolean = false,
-        mesasQueCargan: Boolean = true,
-        walkin: Boolean = false,
+        repo: ReservationRepository = repoConMesas { Result.success(emptySet()) },
+        estado: Map<String, String> = emptyMap(),
+        mesas: List<com.avoqado.pos.tables.data.Table>? = listOf(com.avoqado.pos.tables.data.Table("m1", "1", 4)),
+        catalogo: List<Product> = emptyList(),
+        ajustes: Result<ReservationSettingsContract> =
+            Result.success(ReservationSettingsContract(scheduling = ReservationSchedulingContract(defaultDurationMin = 90))),
+        clientes: List<com.avoqado.pos.customers.data.model.Customer> = emptyList(),
     ): CreateReservationViewModel {
         val almacen: SecureStorage = mockk(relaxed = true)
         every { almacen.venueType } returns giro
         every { almacen.venueTimezone } returns "America/Mexico_City"
         val productos: ProductsRepository = mockk(relaxed = true)
-        every { productos.products } returns MutableStateFlow(emptyList())
+        every { productos.products } returns MutableStateFlow(catalogo)
         coEvery { productos.fetchProducts(any()) } returns Unit
-        val clientes: CustomersRepository = mockk(relaxed = true)
-        coEvery { clientes.fetchCustomers() } returns Result.success(emptyList())
-        val mesas: TablesRepository = mockk(relaxed = true)
-        coEvery { mesas.fetchTables() } returns
-            if (mesasQueCargan) Result.success(listOf(com.avoqado.pos.tables.data.Table("m1", "1", 4))) else Result.failure(Exception("sin red"))
+        val repoDeClientes: CustomersRepository = mockk(relaxed = true)
+        coEvery { repoDeClientes.fetchCustomers() } returns Result.success(clientes)
+        val repoDeMesas: TablesRepository = mockk(relaxed = true)
+        coEvery { repoDeMesas.fetchTables() } returns (mesas?.let { Result.success(it) } ?: Result.failure(Exception("sin red")))
         val staff: StaffRepository = mockk(relaxed = true)
         coEvery { staff.getActiveStaff() } returns Result.success(emptyList())
-        coEvery { repo.reservationSettings() } returns
-            Result.success(ReservationSettingsContract(scheduling = ReservationSchedulingContract(defaultDurationMin = 90)))
+        coEvery { repo.reservationSettings() } returns ajustes
         coEvery { repo.availableSlots(any(), any(), any(), any(), any(), any(), any()) } returns Result.success(emptyList())
-        val estado = when {
-            editando -> SavedStateHandle(mapOf("editingId" to "r1"))
-            walkin -> SavedStateHandle(mapOf("walkin" to "true"))
-            else -> SavedStateHandle()
-        }
-        return CreateReservationViewModel(repo, clientes, productos, mesas, staff, mockk(relaxed = true), almacen, estado)
+        return CreateReservationViewModel(repo, repoDeClientes, productos, repoDeMesas, staff, mockk(relaxed = true), almacen, SavedStateHandle(estado))
             .also { advanceUntilIdle() }
     }
 
@@ -610,26 +580,55 @@ class CreateReservationViewModelTest {
     }
 
     @Test
-    fun `D1 - en una estética sigue obligatorio`() = runTest(dispatcher) {
+    fun `D1 - en una estética sigue obligatorio, también si se dio de alta como «Otro» y tiene mesas`() = runTest(dispatcher) {
         assertEquals(false, vmDelGiro("SALON").servicioOpcional.value)
+        val corte = listOf(Product(id = "p1", name = "Corte", type = "APPOINTMENTS_SERVICE", duration = 30))
+        assertEquals(false, vmDelGiro("OTHER", catalogo = corte).servicioOpcional.value)
+        assertEquals(true, vmDelGiro("OTHER", catalogo = corte.map { it.copy(active = false) }).servicioOpcional.value)
+    }
+
+    @Test
+    fun `D1 - sin haber leído los Ajustes no se aparta la mesa con otra duración`() = runTest(dispatcher) {
+        val repo = repoConMesas { Result.success(emptySet()) }
+        val pedidos = mutableListOf<Int>()
+        coEvery { repo.createReservation(any(), any()) } answers {
+            pedidos += firstArg<com.avoqado.pos.reservations.data.model.CreateReservationRequest>().duration
+            Result.success(reservaParaEditar)
+        }
+        val vm = vmDelGiro("RESTAURANT", repo, estado = viernes, ajustes = Result.failure(java.net.SocketTimeoutException()))
+        vm.update { it.copy(customerId = "c1") }
+        vm.submit(); advanceUntilIdle()
+        assertEquals(emptyList<Int>(), pedidos)
+        assertEquals(true, vm.result.value?.isFailure)
+        assertEquals(false, vm.isSubmitting.value)
+
+        coEvery { repo.reservationSettings() } returns
+            Result.success(ReservationSettingsContract(scheduling = ReservationSchedulingContract(defaultDurationMin = 120)))
+        vm.submit(); advanceUntilIdle()
+        assertEquals(listOf(120), pedidos)
     }
 
     @Test
     fun `D1 - al editar no se exige si la reserva ya venía sin servicio, salvo el lugar de una clase`() = runTest(dispatcher) {
         fun repoCon(r: com.avoqado.pos.reservations.data.model.Reservation): ReservationRepository =
-            mockk<ReservationRepository>(relaxed = true).also { coEvery { it.fetchOne("r1") } returns Result.success(r) }
+            repoConMesas { Result.success(emptySet()) }.also { coEvery { it.fetchOne("r1") } returns Result.success(r) }
+        val editar = mapOf("editingId" to "r1")
 
-        val mesa = vmDelGiro("SALON", repoCon(reservaParaEditar), editando = true)
+        val mesa = vmDelGiro("SALON", repoCon(reservaParaEditar), editar)
         assertEquals(true, mesa.servicioOpcional.value)
         assertEquals("la duración es la de la reserva", 60, mesa.draft.value.durationMinutes)
         val lugar = repoCon(reservaParaEditar.copy(classSessionId = "k1"))
-        assertEquals(false, vmDelGiro("RESTAURANT", lugar, editando = true).servicioOpcional.value)
-        assertEquals("aunque no carguen las mesas", false, vmDelGiro("RESTAURANT", lugar, editando = true, mesasQueCargan = false).servicioOpcional.value)
+        assertEquals(false, vmDelGiro("RESTAURANT", lugar, editar).servicioOpcional.value)
+        assertEquals("aunque no carguen las mesas", false, vmDelGiro("RESTAURANT", lugar, editar, mesas = null).servicioOpcional.value)
     }
 
     @Test
-    fun `D1 - quien llega sin apartar se guarda con la palabra del giro`() = runTest(dispatcher) {
-        assertEquals("Sin reserva", vmDelGiro("BAR", walkin = true).draft.value.guestName)
-        assertEquals("Sin cita", vmDelGiro("SALON", walkin = true).draft.value.guestName)
+    fun `D1 - quien llega sin apartar se guarda con la palabra del giro, y quien viene de la espera trae su nombre`() = runTest(dispatcher) {
+        val alLlegar = mapOf("walkin" to "true")
+        assertEquals("Sin reserva", vmDelGiro("BAR", estado = alLlegar).draft.value.guestName)
+        assertEquals("Sin cita", vmDelGiro("SALON", estado = alLlegar).draft.value.guestName)
+        val ana = com.avoqado.pos.customers.data.model.Customer(id = "c1", firstName = "Ana", lastName = "Prueba")
+        val deLaEspera = vmDelGiro("BAR", estado = mapOf("promoteWaitlistId" to "w1", "prefillCustomerId" to "c1"), clientes = listOf(ana))
+        assertEquals("Ana Prueba", deLaEspera.draft.value.customerName)
     }
 }

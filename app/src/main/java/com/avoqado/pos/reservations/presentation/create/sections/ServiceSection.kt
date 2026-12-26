@@ -41,6 +41,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.avoqado.pos.designsystem.components.SearchPillField
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.pos.data.model.Product
+import com.avoqado.pos.reservations.domain.TIPOS_QUE_SE_RESERVAN
 import com.avoqado.pos.reservations.presentation.create.CreateReservationViewModel
 
 /**
@@ -62,7 +63,7 @@ fun ServiceSection(
     var query by remember { mutableStateOf("") }
     var selectedCategoryId: String? by remember { mutableStateOf(null) }
 
-    val bookableTypes = remember { setOf("SERVICE", "APPOINTMENTS_SERVICE", "CLASS") }
+    val bookableTypes = TIPOS_QUE_SE_RESERVAN
 
     val visibleProducts = remember(products, query, selectedCategoryId, bookableTypes) {
         products

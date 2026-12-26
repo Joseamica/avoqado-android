@@ -14,6 +14,7 @@ import com.avoqado.pos.reservations.data.model.ReservationAvailabilitySlot
 import com.avoqado.pos.reservations.data.model.ReservationFilters
 import com.avoqado.pos.reservations.data.model.ReservationListResponse
 import com.avoqado.pos.reservations.data.model.ReservationSettingsContract
+import com.avoqado.pos.reservations.data.model.ReservedTablesContract
 import com.avoqado.pos.reservations.data.model.RescheduleRequest
 import com.avoqado.pos.reservations.data.model.UndoCheckInRequest
 import com.avoqado.pos.reservations.data.model.UndoCheckInResult
@@ -92,9 +93,8 @@ class ReservationApi @Inject constructor(
         durationMin: Int?,
         productId: String? = null,
         staffId: String? = null,
+        includeFull: Boolean = false,
         windowSemantics: String? = null,
-        /** La reserva que se está editando: el SERVIDOR no la cuenta contra ella misma. */
-        reservationId: String? = null,
     ): Result<List<ReservationAvailabilitySlot>> = call {
         val params = buildList {
             add("date=$date")
@@ -104,11 +104,8 @@ class ReservationApi @Inject constructor(
                 if (windowSemantics == "base") add("productIds=$it")
             }
             staffId?.let { add("staffId=$it") }
-            // Las horas llenas y las que ya pasaron también dicen qué mesas quedan; ofrecerlas o no es cosa de la pantalla.
-            add("includeFull=true")
-            add("includePast=true")
+            if (includeFull) add("includeFull=true")
             windowSemantics?.let { add("windowSemantics=$it") }
-            reservationId?.let { add("reservationId=$it") }
         }.joinToString("&")
         Request.Builder().url("${base() ?: error("No venue")}/availability?$params").get().build()
     }.mapCatching { body ->
@@ -117,7 +114,25 @@ class ReservationApi @Inject constructor(
         json.decodeFromJsonElement(ListSerializer(ReservationAvailabilitySlot.serializer()), arr)
     }
 
-    suspend fun settings(): Result<ReservationSettingsContract> = call {
+    /**
+     * hz:dfe25992:D27: las mesas que otra reserva necesita en ese rato exacto. Al editar basta [reservationId]: el rato es el suyo y ella
+     * no cuenta. Sin [durationMin], lo que el negocio aparta por omisión.
+     */
+    suspend fun reservedTables(
+        startsAt: String,
+        durationMin: Int?,
+        productId: String?,
+        reservationId: String?,
+    ): Result<ReservedTablesContract> = call(cancelable = true, cliente = clienteDeEscritura) { // 10 s en total, y se corta si cambia la hora
+        val params = if (reservationId != null) "reservationId=$reservationId" else listOfNotNull(
+            "startsAt=$startsAt",
+            durationMin?.let { "duration=$it" },
+            productId?.let { "productId=$it" },
+        ).joinToString("&")
+        Request.Builder().url("${base() ?: error("No venue")}/reserved-tables?$params").get().build()
+    }.mapCatching { json.decodeFromString(ReservedTablesContract.serializer(), it) }
+
+    suspend fun settings(): Result<ReservationSettingsContract> = call(cancelable = true) {
         Request.Builder().url("${base() ?: error("No venue")}/settings").get().build()
     }.mapCatching { json.decodeFromString(ReservationSettingsContract.serializer(), it) }
 

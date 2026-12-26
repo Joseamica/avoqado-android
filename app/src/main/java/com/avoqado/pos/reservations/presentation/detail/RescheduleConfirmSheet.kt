@@ -54,6 +54,7 @@ import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.reservations.data.model.Reservation
 import com.avoqado.pos.reservations.data.model.RescheduleNotificationChannel
 import com.avoqado.pos.reservations.domain.CanalDeAviso
+import com.avoqado.pos.tables.domain.etiquetaDeMesa
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
@@ -80,6 +81,7 @@ fun RescheduleConfirmSheet(
     var selected by remember { mutableStateOf(CanalDeAviso.porOmision(reservation)) }
     var message by remember { mutableStateOf("") }
     val customerName = reservation.displayName
+    val queEs = reservation.displayServiceName ?: reservation.table?.let { etiquetaDeMesa(it.number) } ?: "Reserva"
     val phone = reservation.displayPhone
 
     Dialog(
@@ -164,7 +166,7 @@ fun RescheduleConfirmSheet(
                         pillLabel = "Original",
                         pillColor = MaterialTheme.colorScheme.surfaceVariant,
                         pillTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        title = reservation.displayServiceName ?: "Servicio",
+                        title = queEs,
                         datetime = formatSlot(
                             VenueTimeZone.at(ZonedDateTime.parse(reservation.startsAt).toInstant(), venueZone.id),
                         ),
@@ -175,7 +177,7 @@ fun RescheduleConfirmSheet(
                         pillLabel = "Actualizado",
                         pillColor = SUCCESS_GREEN.copy(alpha = 0.15f),
                         pillTextColor = SUCCESS_GREEN,
-                        title = reservation.displayServiceName ?: "Servicio",
+                        title = queEs,
                         datetime = formatSlot(newStarts),
                         textColor = SUCCESS_GREEN,
                     )

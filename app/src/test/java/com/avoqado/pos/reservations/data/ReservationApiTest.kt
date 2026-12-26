@@ -113,6 +113,7 @@ class ReservationApiTest {
             durationMin = 60,
             productId = "product-1",
             staffId = "staff-1",
+            includeFull = true,
             windowSemantics = "base",
         ).getOrThrow()
 
@@ -125,25 +126,31 @@ class ReservationApiTest {
         assertTrue(path.contains("productIds=product-1"))
         assertTrue(path.contains("staffId=staff-1"))
         assertTrue(path.contains("includeFull=true"))
-        assertTrue(path.contains("includePast=true"))
         assertTrue(path.contains("windowSemantics=base"))
     }
 
-    // hz:dfe25992:D27: qué mesas quedan libres a cada hora ya venía en la respuesta; la app lo tiraba.
+    // hz:dfe25992:D27
     @Test
-    fun `cada hora trae sus mesas libres, y un servidor que no las manda queda en no se sabe`() = runTest {
-        server.enqueue(MockResponse().setBody("""
-            {"date":"2026-12-31","slots":[
-              {"startsAt":"2027-01-01T02:00:00.000Z","availableTables":[{"id":"m1","number":"1","capacity":4}],"availableStaff":[]},
-              {"startsAt":"2027-01-01T02:15:00.000Z","availableTables":[]},
-              {"startsAt":"2027-01-01T02:30:00.000Z"}
-            ]}
-        """.trimIndent()))
+    fun `las mesas se preguntan por el rato exacto, y al editar por la reserva`() = runTest {
+        repeat(3) { server.enqueue(MockResponse().setBody("""{"tableIds":["m1"]}""")) }
+        assertEquals(listOf("m1"), api.reservedTables("2027-01-01T02:07:00Z", 90, "p1", null).getOrThrow().tableIds)
+        api.reservedTables("2027-01-01T02:07:00Z", null, null, null).getOrThrow()
+        api.reservedTables("2027-01-01T02:07:00Z", 60, "p1", "r1").getOrThrow()
+        assertEquals(
+            listOf("startsAt=2027-01-01T02:07:00Z&duration=90&productId=p1", "startsAt=2027-01-01T02:07:00Z", "reservationId=r1"),
+            List(3) { server.takeRequest().path!!.substringAfter("/reservations/reserved-tables?") },
+        )
+    }
 
-        val horas = api.availability(date = "2026-12-31", durationMin = 60, reservationId = "r1").getOrThrow()
-
-        assertEquals(listOf(listOf("m1"), emptyList(), null), horas.map { h -> h.availableTables?.map { it.id } })
-        assertTrue(server.takeRequest().path.orEmpty().contains("reservationId=r1"))
+    @Test
+    fun `al editar, «Sin mesa» le llega al servidor`() = runTest {
+        repeat(2) { server.enqueue(MockResponse().setResponseCode(500)) }
+        api.update("r1", com.avoqado.pos.reservations.data.model.UpdateReservationRequest(partySize = 2))
+        api.update("r1", com.avoqado.pos.reservations.data.model.UpdateReservationRequest(partySize = 2, tableId = "m1"))
+        assertEquals(
+            listOf("""{"partySize":2,"tableId":null}""", """{"partySize":2,"tableId":"m1"}"""),
+            List(2) { server.takeRequest().body.readUtf8() },
+        )
     }
 
     @Test
