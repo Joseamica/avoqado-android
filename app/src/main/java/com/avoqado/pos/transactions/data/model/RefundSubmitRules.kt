@@ -281,11 +281,21 @@ fun opcionesParaDevolver(method: String?, tenderLabel: String?, refundToGiftCard
 /**
  * ¿Avisar «esto sólo lo registra»? Se devuelve por el mismo medio ([escogido] = `null`) y ese medio lo regresa una persona por fuera
  * (tarjeta de otra terminal…), haya o no pastillas (hz:801a9cf9:D3). Con pastillas, la transferencia ya lo dice en su leyenda.
- * Límite: una forma de pago propia que cuenta como efectivo llega como `OTHER` y también avisa, aunque el SERVIDOR sí la resta de la caja;
- * para callarlo haría falta que el detalle del cobro lo diga.
+ * Qué dice, y si de verdad se dice, lo decide [avisoDeQuienDevuelve].
  */
 fun avisoDeSoloRegistro(enTerminal: Boolean, hayOpciones: Boolean, escogido: String?, method: String?, refundToGiftCardBalance: Boolean? = null): Boolean =
     refundToGiftCardBalance != true && !enTerminal && escogido == null && !esEfectivo(method) && !(hayOpciones && esTransferencia(method))
+
+/**
+ * El renglón de «sólo lo registra», según quién le regresa el dinero al cliente ([quien] = `refundReturnedBy` del SERVIDOR, hz:801a9cf9:D5).
+ * Lo de una app de reparto lo devuelve la app: pedírselo a la cajera hacía que el negocio pagara dos veces. Lo que cuenta como efectivo sale
+ * de la caja y el corte lo descuenta solo: `null`, no se avisa. Sin el dato (SERVIDOR anterior) o con uno desconocido, lo de siempre.
+ */
+fun avisoDeQuienDevuelve(quien: String?, formaDePago: String?): String? = when (quien) {
+    "CASH_DRAWER" -> null
+    "DELIVERY_APP" -> "Esto sólo lo registra: el dinero se lo devuelve ${formaDePago?.takeIf { it.isNotBlank() } ?: "la app donde pidió"}, no tú."
+    else -> "Esto sólo lo registra: devuélvele el dinero por el mismo medio con que pagó."
+}
 
 fun puedeEnviarDevolucion(saldo: Boolean, soloCompleto: Boolean, enLinea: Boolean, ocupado: Boolean): Boolean =
     !ocupado && (!(saldo || soloCompleto) || enLinea)
