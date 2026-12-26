@@ -611,7 +611,7 @@ class ReembolsoRepartidoEnLaEscenaTest {
             esperar("Reembolsar $800.00")
             onNodeWithText("Reembolsar $800.00").performClick()
             esperar("Antes de repetirlo, revisa en Ventas")
-            assertTrue(hay("es el mismo reembolso: no sale dos veces"))
+            assertTrue(hay("es el mismo reembolso y no sale dos veces"))
             // Ya quedó hecho: otro intento que rechazaran le quitaba su llave, y volver a éste era un segundo reembolso.
             vistaPrevia = 200 to reparto(10000, 80000)
             loElegidoSeQueda("Gorra")
@@ -631,7 +631,7 @@ class ReembolsoRepartidoEnLaEscenaTest {
             onNodeWithText("Reembolsar $800.00").performClick()
             hasta("sale") { enviados.size == 1 }
             montaje.intValue++
-            esperar("es el mismo reembolso: no sale dos veces")
+            esperar("es el mismo reembolso y no sale dos veces")
             loElegidoSeQueda()
             onAllNodesWithText("Chamarra")[1].assertIsNotEnabled()
             onNodeWithText("Reembolsar $800.00").assertIsEnabled().performClick()

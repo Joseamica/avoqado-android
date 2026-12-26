@@ -152,8 +152,8 @@ private enum class EnLaTerminal { PUDO_LLEGAR, ABIERTA, VOLVIO }
 /** Un cobro que se mandó a la terminal desde aquí y, si fue desde la lista de tarjetas, para qué productos. */
 private data class AperturaDeTarjeta(val items: List<AssociatedRefundItem>?, val estado: EnLaTerminal)
 
-private const val EL_MISMO_REEMBOLSO = "Tocar «Reembolsar» otra vez es el mismo reembolso: no sale dos veces. Para hacer otro, cierra esta " +
-    "pantalla y revisa primero en Ventas."
+private const val EL_MISMO_REEMBOLSO =
+    "Si ya aparece en Ventas, cierra esta pantalla. Si no, toca «Reembolsar» otra vez: es el mismo reembolso y no sale dos veces."
 private const val SIGUE_EN_LA_TERMINAL = "Esto se termina en la terminal: ya puedes cerrar esta pantalla."
 private const val REVISA_LA_TERMINAL = "Revisa en la terminal si el reembolso se abrió. Si no, ábrelo otra vez."
 
