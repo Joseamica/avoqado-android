@@ -88,14 +88,15 @@ internal val CartItem.admiteNotaDeEntrega: Boolean
     get() = type is CartItemType.ProductItem && !isPromotionLine && !locked && // la nota de una parte de un combo no llega a la cocina, y un vale no se cambia
         piezasEnCocina == 0 // con otra nota, lo que ya fue a cocina se mandaría otra vez (Codex r1 #8)
 
-/** hz:0dc01bdd:D3: «Para llevar» en UN producto, a un toque. Es su nota de siempre: así llega a la comanda, al ticket y a las apps viejas. */
+/** hz:0dc01bdd:D3: «Para llevar» en UN producto, a un toque. Es su nota de siempre: así llega a la comanda, al ticket y a las apps viejas. Apagada lleva «+»: es algo que se puede poner, no lo que es. */
 @Composable
 internal fun PastillaDelProducto(item: CartItem, orderType: String?, onNota: (String?) -> Unit, modifier: Modifier = Modifier) {
     if (orderType == null || !item.admiteNotaDeEntrega) return
     val nota = item.itemNote.orEmpty()
-    val chip = notaDeEntrega(nota, orderType)
+    val chip = notaDeEntrega(nota, orderType) ?: return
+    val puesta = tieneNotaRapida(nota, chip)
     val nueva = notaConEntrega(nota, chip, MAX_DE_LA_NOTA)
-    ChipElegible(chip, puesta = tieneNotaRapida(nota, chip), modifier, habilitada = nueva != null) { if (nueva != null) onNota(nueva.ifBlank { null }) }
+    ChipElegible(if (puesta) chip else "+ $chip", puesta, modifier, habilitada = nueva != null) { if (nueva != null) onNota(nueva.ifBlank { null }) }
 }
 
 /** Una opción que se prende y se apaga, como las «Notas rápidas»: prendida se ve invertida. */

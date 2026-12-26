@@ -905,10 +905,13 @@ internal fun notaConNotaRapida(actual: String, chip: String, max: Int): String {
 /** El tope de la nota de un producto, el mismo del campo. */
 internal const val MAX_DE_LA_NOTA = 200
 
-/** hz:0dc01bdd:D3: qué ofrece el renglón de un producto: la nota de entrega que ya trae o, sin ninguna, la contraria a la de su cuenta. */
-internal fun notaDeEntrega(nota: String?, orderType: String): String =
+/**
+ * hz:0dc01bdd:D3: qué ofrece el renglón de un producto: la nota de entrega que ya trae (para quitarla) o «Para llevar» si la cuenta se queda
+ * ahí. null = nada: en una cuenta «Recoger», «En el local» en cada renglón se leía como que la contradecía.
+ */
+internal fun notaDeEntrega(nota: String?, orderType: String): String? =
     NOTAS_DE_ENTREGA.firstOrNull { tieneNotaRapida(nota.orEmpty(), it) }
-        ?: if (etiquetaDelTipoDeOrden(null, orderType) == EN_EL_LOCAL) PARA_LLEVAR else EN_EL_LOCAL
+        ?: PARA_LLEVAR.takeIf { etiquetaDelTipoDeOrden(null, orderType) == EN_EL_LOCAL }
 
 private val NOTAS_DE_ENTREGA = listOf(PARA_LLEVAR, EN_EL_LOCAL)
 

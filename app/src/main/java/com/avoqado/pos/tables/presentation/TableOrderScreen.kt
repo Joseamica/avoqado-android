@@ -1808,7 +1808,7 @@ internal fun TableContextBar(
         Column(modifier = Modifier.weight(1f)) {
             Text(text = label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
             val parts = buildList {
-                covers?.let { add("$it persona${if (it == 1) "" else "s"}") }
+                covers?.takeIf { it > 0 }?.let { add("$it persona${if (it == 1) "" else "s"}") }
                 elapsedSince(openedAt, nowMs)?.let { add(it) }
                 if (porSincronizar) add("Por sincronizar")
             }
