@@ -2,6 +2,7 @@ package com.avoqado.pos.escritorio
 
 import android.view.View
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -57,6 +58,7 @@ import com.avoqado.pos.transactions.presentation.ConexionDeDevolucionViewModel
 import com.avoqado.pos.transactions.presentation.IssueRefundSheet
 import com.avoqado.pos.transactions.presentation.PantallaDelReembolso
 import com.avoqado.pos.transactions.presentation.ReembolsoEnPantalla
+import com.avoqado.pos.transactions.presentation.comoQuedo
 import com.avoqado.pos.transactions.presentation.SaldoAFavorDelReembolsoViewModel
 import com.avoqado.pos.transactions.presentation.exchange.TextosCambio
 import com.sun.net.httpserver.HttpServer
@@ -192,14 +194,16 @@ class ReembolsoRepartidoEnLaEscenaTest {
                     val detalle = rememberCoroutineScope() // como el modelo del detalle: sobrevive a girar y a cerrar la hoja
                     AvoqadoTheme(darkTheme = false) { key(montaje.intValue) {
                         // En la raíz, como en la app
-                        PantallaDelReembolso()
+                        PantallaDelReembolso(almacen.generacionDeSesion.collectAsState().value)
                         TecladoDelGerente(delGerente) { null }
                         if (abierta.value) IssueRefundSheet(
                             transaction = releida.value ?: operacion, maxRefundable = operacion.remainingRefundable, refundRepository = repositorio,
                             terminalPaymentService = terminales,
                             puedeDevolverEnEfectivo = true, codigoDeEncargadoActivo = false, onDismiss = { cerradas++ }, releerVenta = { rechazos++ },
                             enviar = { pedido -> detalle.async {
-                                ReembolsoEnPantalla.mientras(TextosCambio.reembolsando(pedido.importeCents)) { EnvioDeReembolso(repositorio, guardados).enviar(pedido) }.also {
+                                ReembolsoEnPantalla.mientras(almacen.generacion, TextosCambio.reembolsando(pedido.importeCents), { comoQuedo(it, pedido, almacen.generacion) }) {
+                                    EnvioDeReembolso(repositorio, guardados).enviar(pedido)
+                                }.also {
                                     if (it is DesenlaceDeReembolso.Hecho || it is DesenlaceDeReembolso.Pendiente) {
                                         BorradorDelReembolso.olvidarDe(pedido.paymentId)
                                         abierta.value = false
@@ -233,6 +237,13 @@ class ReembolsoRepartidoEnLaEscenaTest {
         onNodeWithText("Selecciona un motivo").performScrollTo().performClick()
         waitForIdle()
         onNodeWithText("Productos devueltos").performClick()
+        waitForIdle()
+    }
+
+    /** Lo que no se hizo lo dice la pantalla del reembolso; al quitarla sigue la hoja con lo capturado. */
+    private fun ComposeUiTest.entendido() {
+        hasta("se puede tocar «Entendido»") { onAllNodes(hasText("Entendido") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithText("Entendido").performClick()
         waitForIdle()
     }
 
@@ -271,7 +282,9 @@ class ReembolsoRepartidoEnLaEscenaTest {
             esperar("Reembolsar $800.00")
             vistaPrevia = 200 to reparto(10000, 70000)
             onNodeWithText("Reembolsar $800.00").performClick()
-            esperar("Lo que queda por devolver cambió")
+            esperar("El reembolso no se hizo")
+            entendido()
+            assertTrue(hay("Lo que queda por devolver cambió"), "el motivo se queda junto a lo que hay que corregir")
             esperar("$700.00")
             onNodeWithText("Reembolsar $800.00").assertIsEnabled().performClick()
             hasta("termina") { terminado == 1 }
@@ -292,6 +305,7 @@ class ReembolsoRepartidoEnLaEscenaTest {
             esperar("Reembolsar $900.00")
             onNodeWithText("Reembolsar $900.00").performClick()
             hasta("se relee la venta") { rechazos == 1 }
+            entendido()
             vistaPrevia = 200 to reparto(5000, 5000)
             releida.value = dos.copy(items = listOf(venta.items.single().copy(refundedQty = 1, remainingQty = 0), gorra))
             esperar("Reembolsar $100.00")
@@ -327,7 +341,22 @@ class ReembolsoRepartidoEnLaEscenaTest {
             onNodeWithText("Reembolsar $800.00").performClick()
             hasta("termina") { terminado == 1 }
             assertFalse(campo(enviados.single(), "parts")!!.contains("2000,") || enviados.single().contains(""""tipCents":2000"""))
+            esperar("Reembolso registrado")
+            assertTrue(hay("$300.00 · Efectivo. Sale de la caja."), "se entrega lo que se mandó, sin la propina que se quitó")
+            assertTrue(hay("$500.00 · Transferencia. Tú le haces la transferencia."))
         }
+    }
+
+    /** Codex r7 #3: decía «Reembolso completado» de un dinero que devuelve la app, no el negocio. */
+    @Test fun `P1 lo de una app de reparto queda registrado, y dice que lo devuelve ella`() = pantalla(operacion = venta.copy(
+        method = "OTHER", tenderLabel = "Uber Eats", refundReturnedBy = "DELIVERY_APP", canChooseRefundMethod = false, hasOtherPayments = false,
+        amount = 800.0, remainingRefundable = 800.0, remainingRefundableSale = 800.0)) {
+        escoger()
+        esperar("Reembolsar $800.00")
+        onNodeWithText("Reembolsar $800.00").performClick()
+        esperar("Reembolso registrado")
+        assertTrue(hay("lo devuelve Uber Eats, no tú"))
+        assertFalse(hay("Reembolso completado"))
     }
 
     @Test fun `si falta una tarjeta de la terminal sigue el aviso y no se puede confirmar`() {
@@ -659,6 +688,7 @@ class ReembolsoRepartidoEnLaEscenaTest {
     @Test fun `si gira a media espera y el SERVIDOR dice que no, tambien se entera`() =
         girandoAMediaEspera(contesta = 400 to """{"success":false,"message":"Ese producto ya se devolvió"}""") {
             esperar("Ese producto ya se devolvió")
+            assertTrue(hay("El reembolso no se hizo"))
             hasta("se relee la venta") { rechazos == 1 }
             assertEquals(1, enviados.size)
         }
@@ -699,6 +729,7 @@ class ReembolsoRepartidoEnLaEscenaTest {
             suelta.countDown()
             esperar("Ese producto ya se devolvió")
             assertFalse(hay("Reembolsando"))
+            entendido()
             assertFalse(PantallaDelPos.guardandoAlta.value)
             onNodeWithText("Cancelar").performClick()
             waitForIdle()
@@ -714,6 +745,7 @@ class ReembolsoRepartidoEnLaEscenaTest {
             esperar("Reembolsar $800.00")
             onNodeWithText("Reembolsar $800.00").performClick()
             esperar("permiso")
+            entendido()
             onNodeWithText("Reembolsos por importe").assertIsEnabled()
             onAllNodesWithText("Chamarra")[0].assertIsEnabled()
             onNodeWithText("Reembolsar $800.00").performClick()

@@ -15,8 +15,14 @@ import com.avoqado.pos.giftcards.domain.LlavesDeTarjetas
 import com.avoqado.pos.giftcards.domain.TextosDeTarjetas
 import com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea
 import com.avoqado.pos.orders.data.OrdersRepository
+import com.avoqado.pos.transactions.data.DesenlaceDeReembolso
+import com.avoqado.pos.transactions.data.PendingRefund
 import com.avoqado.pos.transactions.data.TransactionRepository
 import com.avoqado.pos.transactions.data.RefundRepository
+import com.avoqado.pos.transactions.data.enviarSinGuardar
+import com.avoqado.pos.transactions.presentation.ReembolsoEnPantalla
+import com.avoqado.pos.transactions.presentation.comoQuedo
+import com.avoqado.pos.transactions.presentation.exchange.TextosCambio
 import com.avoqado.pos.transactions.data.model.Transaction
 import com.avoqado.pos.payment.data.TerminalPaymentService
 import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
@@ -24,6 +30,8 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -257,6 +265,13 @@ class CuentaDeTarjetasViewModel @Inject constructor(
                 Respuesta.SinRespuesta -> avisoDeVentanaValor.value="No se pudo comprobar la liberación. Reintenta con esta misma ventana."
                 is Respuesta.Rechazo, null -> Unit
             }
+        }
+    }
+    /** hz:801a9cf9:D2: el reembolso completo de un cobro. Girar la tableta quita la hoja, pero no lo corta: cómo quedó lo dice [ReembolsoEnPantalla]. */
+    fun enviarReembolso(pedido: PendingRefund): Deferred<DesenlaceDeReembolso> {
+        val sesion=almacen.generacion
+        return viewModelScope.async {
+            ReembolsoEnPantalla.mientras(sesion,TextosCambio.reembolsando(pedido.importeCents),{ comoQuedo(it,pedido,sesion) }) { enviarSinGuardar(refundRepository,pedido) }
         }
     }
     fun consumirExito() { exitoValor.value=null }

@@ -278,13 +278,13 @@ class RefundSheetLayoutGuardTest {
         val fuente = leerCodigoSinComentarios("app/src/main/java/com/avoqado/pos/transactions/presentation/IssueRefundSheet.kt")
         assertTrue(fuente.contains("val cerrar: () -> Unit = { if (envio == null) { BorradorDelReembolso.olvidar(borrador); onDismiss() } }"))
         assertFalse("La ✕ quedó con un bloqueo que hoy no existe.", ventana.contains("navEnabled"))
-        assertTrue("El envío ya no se lanza con `enviar`.", ventana.contains("(enviar ?: {"))
+        assertTrue("El envío ya no se lanza con `enviar`.", ventana.contains("{ enviar(pedido) }"))
         assertTrue("La pantalla ya no sólo espera el envío.", fuente.contains("esperado.join()"))
         val quienAbre = leerCodigoSinComentarios("app/src/main/java/com/avoqado/pos/transactions/presentation/TransactionDetailSheet.kt")
         assertTrue("El envío dejó de vivir en el modelo del detalle.", quienAbre.contains("enviar = viewModel::enviarReembolso"))
         val raiz = leerCodigoSinComentarios("app/src/main/java/com/avoqado/pos/navigation/AvoqadoNavGraph.kt")
         assertTrue("En WINDOWS, al achicar la ventana lo de abajo se vuelve a abrir encima: las dos van con su llave, y el PIN al final.",
-            Regex("""key\(isTablet\) \{\s*\S*PantallaDelReembolso\(\)\s*TecladoDelGerente\(""").containsMatchIn(raiz))
+            Regex("""key\(isTablet\) \{\s*\S*PantallaDelReembolso\(sesionActual\)\s*TecladoDelGerente\(""").containsMatchIn(raiz))
     }
 
     /**

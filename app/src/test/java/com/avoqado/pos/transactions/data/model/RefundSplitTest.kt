@@ -183,12 +183,33 @@ class RefundSplitTest {
     }
 
     @Test fun `al terminar se dice con que se devolvio, con cuanto por cada medio si salio de varios`() {
-        assertEquals("$300.00 · Efectivo\n$500.00 · Transferencia", conQueSeDevuelve(listOf(efectivo, transferencia), null, "CASH", null))
-        assertEquals("Efectivo", conQueSeDevuelve(listOf(efectivo), null, "CREDIT_CARD", null))
-        assertEquals("Transferencia", conQueSeDevuelve(null, "BANK_TRANSFER", "OTHER", "Vales"))
-        assertEquals("Vales", conQueSeDevuelve(null, null, "OTHER", "Vales"))
-        assertEquals("Efectivo", conQueSeDevuelve(null, null, "CASH", null))
-        assertNull(conQueSeDevuelve(null, DEVOLVER_CON_SALDO, "CASH", null))
+        assertEquals("$310.00 · Efectivo. Sale de la caja.\n$500.00 · Transferencia. Tú le haces la transferencia.",
+            conQueSeDevuelve(listOf(efectivo, transferencia), true, null, "CASH", null))
+        assertEquals("Efectivo. Sale de la caja.", conQueSeDevuelve(listOf(efectivo), true, null, "CREDIT_CARD", null))
+        assertEquals("Transferencia", conQueSeDevuelve(null, true, "BANK_TRANSFER", "OTHER", "Vales"))
+        assertEquals("Vales", conQueSeDevuelve(null, true, null, "OTHER", "Vales"))
+        assertEquals("Efectivo", conQueSeDevuelve(null, true, null, "CASH", null))
+        assertNull(conQueSeDevuelve(null, true, DEVOLVER_CON_SALDO, "CASH", null))
+        assertEquals("Uber Eats\nLo devuelve Uber Eats, no tú.", conQueSeDevuelve(null, true, null, "OTHER", "Uber Eats", "Lo devuelve Uber Eats, no tú."))
+    }
+
+    /** Codex r7 #1: decía el importe con la propina que la cajera acababa de quitar. */
+    @Test fun `P1 lo que se dice que se entrega es lo que se mando, con o sin la propina`() {
+        val partes = listOf(efectivo, transferencia.copy(tipCents = 2500))
+        for (conPropina in listOf(true, false)) {
+            val dicho = Regex("""\$([\d.]+)""").findAll(conQueSeDevuelve(partes, conPropina, null, "CASH", null)!!).sumOf { (it.groupValues[1].toDouble() * 100).toInt() }
+            assertEquals("propina: $conPropina", partes.map { it.paraEnvio(conPropina) }.sumOf { it.saleCents + it.tipCents }, dicho)
+        }
+    }
+
+    /** Codex r7 #4: escogido «Saldo a favor», no se decía que una parte regresó a su tarjeta de regalo. */
+    @Test fun `P1 a saldo a favor con una tarjeta de regalo en la cuenta se dicen las dos cosas`() {
+        val deRegalo = RefundPreviewPart("r", 20000, method = "OTHER", label = "Tarjeta de regalo", refundToGiftCardBalance = true)
+        assertEquals("$310.00 · Efectivo. Queda como saldo a favor.\n$200.00 · Tarjeta de regalo. Regresa a su tarjeta de regalo.",
+            conQueSeDevuelve(listOf(efectivo, deRegalo), true, DEVOLVER_CON_SALDO, "CASH", null))
+        assertFalse("nada lo entrega una persona", hayPartePorFuera(listOf(efectivo, transferencia, deRegalo), aSaldo = true))
+        assertFalse(hayPartePorFuera(listOf(efectivo, deRegalo), aSaldo = false))
+        assertTrue("la transferencia la hace el negocio", hayPartePorFuera(listOf(efectivo, transferencia), aSaldo = false))
     }
 
     @Test fun `el rechazo del servidor es definitivo, y un 500 o la red se reintentan`() = conServidor { server, repo ->

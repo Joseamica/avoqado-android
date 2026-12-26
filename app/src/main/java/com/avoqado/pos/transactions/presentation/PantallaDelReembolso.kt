@@ -22,6 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.avoqado.pos.core.util.formatMoneyFromCents
 import com.avoqado.pos.designsystem.components.AvoqadoBrandLoader
 import com.avoqado.pos.designsystem.components.AvoqadoFullScreenModal
 import com.avoqado.pos.designsystem.components.PrimaryButton
@@ -29,46 +30,88 @@ import com.avoqado.pos.designsystem.components.yaSePudoLeer
 import com.avoqado.pos.designsystem.components.yaVolvieronLasVentanas
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Success
+import com.avoqado.pos.transactions.data.DesenlaceDeReembolso
+import com.avoqado.pos.transactions.data.PendingRefund
 import com.avoqado.pos.transactions.presentation.exchange.TextosCambio
+import com.avoqado.pos.transactions.presentation.exchange.exchangeStoreCreditNotice
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 
-/** Lo que dice [PantallaDelReembolso]. */
+/** Lo que dice [PantallaDelReembolso]. [sesion]: de quién es (`SecureStorage.generacion`); quien entra después no lo ve. */
 sealed interface EstadoDelReembolso {
-    data class EnCamino(val texto: String) : EstadoDelReembolso
-    data class Termino(val titulo: String, val detalle: String?, val hecho: Boolean) : EstadoDelReembolso
+    val sesion: Long
+
+    /** No es `data`: dos envíos del mismo importe no son el mismo, y el que termina sólo cambia el suyo. */
+    class EnCamino(override val sesion: Long, val texto: String) : EstadoDelReembolso
+    data class Termino(override val sesion: Long, val titulo: String, val detalle: String?, val hecho: Boolean) : EstadoDelReembolso
 }
 
 /**
- * hz:801a9cf9:D2: el reembolso que se está mandando, o cómo quedó el que acaba de contestar. Vive fuera de la venta y de la hoja: girar la
- * tableta o achicar la ventana las rehace debajo sin quitarlo.
+ * hz:801a9cf9:D2: el reembolso que se está mandando, o cómo quedó el que acaba de contestar. Es el dueño del envío: girar la tableta,
+ * achicar la ventana o que se vaya quien lo pidió no lo cortan ni le quitan su resultado.
  */
 object ReembolsoEnPantalla {
     val estado = MutableStateFlow<EstadoDelReembolso?>(null)
+    // Sin hilo propio: nada de lo que corre aquí toca la pantalla.
+    private val duenno = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
 
-    /** Cubre la app mientras corre [enviar], y al terminar deja lo que diga [comoQuedo]; con `null` se quita, porque lo dice quien lo pidió. */
-    suspend fun <T> mientras(texto: String, comoQuedo: (T) -> EstadoDelReembolso.Termino? = { null }, enviar: suspend () -> T): T {
-        estado.value = EstadoDelReembolso.EnCamino(texto)
-        var termino: EstadoDelReembolso.Termino? = null
-        try {
-            return enviar().also { termino = comoQuedo(it) }
-        } finally {
-            estado.value = termino
-        }
+    /** Cubre la app mientras corre [enviar], y al terminar dice ahí mismo [comoQuedo]. */
+    suspend fun <T> mientras(sesion: Long, texto: String, comoQuedo: (T) -> EstadoDelReembolso.Termino, enviar: suspend () -> T): T {
+        val enCamino = EstadoDelReembolso.EnCamino(sesion, texto)
+        estado.value = enCamino
+        return duenno.async {
+            var termino: EstadoDelReembolso.Termino? = null
+            try { enviar().also { termino = comoQuedo(it) } } finally { estado.compareAndSet(enCamino, termino) }
+        }.await()
     }
 }
 
 /**
+ * Todo desenlace lo dice esta pantalla: de la hoja, de «Confirmar estado» y de una venta de tarjetas de regalo. La hoja se queda abajo con lo
+ * capturado cuando hay algo que corregir.
+ */
+fun comoQuedo(desenlace: DesenlaceDeReembolso, pending: PendingRefund, sesion: Long, reenvio: Boolean = false): EstadoDelReembolso.Termino {
+    fun falta(titulo: String, detalle: String) = EstadoDelReembolso.Termino(sesion, titulo, detalle, hecho = false)
+    return when (desenlace) {
+        is DesenlaceDeReembolso.Hecho -> EstadoDelReembolso.Termino(
+            sesion,
+            when {
+                pending.porFuera -> TextosCambio.REEMBOLSO_REGISTRADO
+                reenvio -> TextosCambio.REEMBOLSO_CONFIRMADO
+                else -> TextosCambio.REEMBOLSO_COMPLETADO
+            },
+            (listOfNotNull(pending.importeCents?.let(::formatMoneyFromCents), pending.conQue, pending.aviso) + avisosDelAbono(desenlace))
+                .joinToString("\n").ifEmpty { null },
+            hecho = true,
+        )
+        is DesenlaceDeReembolso.Pendiente -> falta(TextosCambio.REEMBOLSO_QUEDO_SIN_CONFIRMAR, desenlace.mensaje)
+        is DesenlaceDeReembolso.Rechazado ->
+            falta(if (desenlace.consta) TextosCambio.REEMBOLSO_NO_SE_HIZO else TextosCambio.REEMBOLSO_QUEDO_SIN_CONFIRMAR, desenlace.mensaje)
+        DesenlaceDeReembolso.OtroPendiente -> falta(TextosCambio.REEMBOLSO_NO_SE_HIZO, TextosCambio.REEMBOLSO_SIN_CONFIRMAR)
+        DesenlaceDeReembolso.GuardadoFallido -> falta(TextosCambio.REEMBOLSO_NO_SE_HIZO, TextosCambio.REEMBOLSO_GUARDADO_FALLIDO)
+    }
+}
+
+/** A quién se le abonó, cuánto y su saldo nuevo. */
+fun avisosDelAbono(hecho: DesenlaceDeReembolso.Hecho): List<String> = hecho.data.storeCredit?.let(::exchangeStoreCreditNotice).orEmpty()
+
+/**
  * Como en Square, una sola pantalla lleva el reembolso de principio a fin: «Reembolsando…», sin salida, y ahí mismo cómo quedó, hasta que la
  * cajera toca «Listo». Quien se iba a otra venta a medio envío nunca se enteraba. Va UNA vez, en la raíz y antes del teclado del gerente,
- * que sale encima. Siempre termina: el envío tiene un tope (`RefundRepository.topeDelEnvioMs`).
+ * que sale encima. Siempre termina: el envío tiene un tope (`RefundRepository.topeDelEnvioMs`). [sesion]: la de quien está ahora.
  */
 @Composable
-fun PantallaDelReembolso() {
+fun PantallaDelReembolso(sesion: Long) {
     val actual by ReembolsoEnPantalla.estado.collectAsState()
     if (!yaVolvieronLasVentanas()) return
-    val estado = actual ?: return
+    val estado = actual?.takeIf { it.sesion == sesion } ?: return
+    // Medio segundo sin poder quitarlo: el toque impaciente de la espera (la X, Atrás o el botón) no lo contesta sin leer.
+    val sePuedeQuitar = yaSePudoLeer(estado) && estado is EstadoDelReembolso.Termino
     val cerrar: () -> Unit = { ReembolsoEnPantalla.estado.compareAndSet(estado, null) }
-    AvoqadoFullScreenModal(title = "Reembolso", onDismiss = cerrar, enviando = estado is EstadoDelReembolso.EnCamino) {
+    AvoqadoFullScreenModal(title = "Reembolso", onDismiss = cerrar, enviando = !sePuedeQuitar) {
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(AvoqadoTheme.spacing.xl),
             verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.lg, Alignment.CenterVertically),
@@ -86,9 +129,8 @@ fun PantallaDelReembolso() {
                         tint = if (estado.hecho) Success else MaterialTheme.colorScheme.error, modifier = Modifier.size(72.dp))
                     Text(estado.titulo, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
                     estado.detalle?.let { Text(it, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center) }
-                    // Medio segundo apagado: el toque impaciente de la espera no lo contesta sin leer.
                     PrimaryButton(text = if (estado.hecho) TextosCambio.LISTO else TextosCambio.ENTENDIDO, onClick = cerrar,
-                        enabled = yaSePudoLeer(estado), modifier = Modifier.widthIn(max = 480.dp).fillMaxWidth())
+                        enabled = sePuedeQuitar, modifier = Modifier.widthIn(max = 480.dp).fillMaxWidth())
                 }
             }
         }

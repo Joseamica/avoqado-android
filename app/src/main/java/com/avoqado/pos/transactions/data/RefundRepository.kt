@@ -48,9 +48,13 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import java.io.IOException
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -86,7 +90,7 @@ class RefundApiException(
  */
 private class EnviosSinRespuesta { @Volatile var hubo = false }
 
-/** Ningún envío de este reembolso se quedó sin respuesta: no conectó, o todos los que salieron traen un «no» de NUESTRO servidor. */
+/** Ningún envío de este reembolso se quedó sin respuesta: no conectó, o todos los que salieron traen, entero, un «no» de NUESTRO servidor. */
 class ReembolsoNoSalio(causa: IOException) : IOException(causa.message, causa)
 
 @Serializable
@@ -378,32 +382,35 @@ class RefundRepository @Inject constructor(
     }
 
     /**
-     * El de siempre, que además anota en [EnviosSinRespuesta] cada envío que salió y no trajo un «no» cierto: un 2xx cuenta hasta que se lee
-     * entero, y uno sin su eco lo pudo contestar un intermediario. Con plazos cortos: la cajera no puede salir de la pantalla hasta saber
-     * qué pasó. Cada plazo es de un tramo, y varias direcciones, la sesión por renovar o una respuesta a gotas los suman: [topeDelEnvioMs]
-     * corta la vuelta entera, con su respuesta ya leída. Va por dentro de quien pide el PIN: el tiempo del gerente no cuenta.
+     * El de siempre, que además anota en [EnviosSinRespuesta] cada envío desde que sale y hasta leer ENTERO un «no» cierto: uno sin su eco lo
+     * pudo contestar un intermediario, y uno cortado a la mitad no dice por qué. Con plazos cortos: la cajera no puede salir de la pantalla
+     * hasta saber qué pasó. Cada plazo es de un tramo, y varias direcciones, la sesión por renovar o una respuesta a gotas los suman:
+     * [topeDelEnvioMs] corta la vuelta entera, con su respuesta ya leída. Corre en otro hilo porque `cancel()` no despierta a quien busca la
+     * dirección (DNS) ni a quien renueva la sesión: la caja deja de esperar a su hora, y lo cancelado ya no puede salir. Va por dentro de
+     * quien pide el PIN: el tiempo del gerente no cuenta.
      */
     private val clienteDelReembolso by lazy {
         client.newBuilder().connectTimeout(10, TimeUnit.SECONDS).writeTimeout(10, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS).addInterceptor { chain ->
-            val tope = object : okio.AsyncTimeout() { override fun timedOut() = chain.call().cancel() }
-            tope.timeout(topeDelEnvioMs, TimeUnit.MILLISECONDS)
-            tope.withTimeout {
-                val respuesta = chain.proceed(chain.request())
-                val cuerpo = respuesta.body
-                respuesta.newBuilder().body(cuerpo?.bytes()?.toResponseBody(cuerpo.contentType())).build()
+            val vuelta = client.dispatcher.executorService.submit(Callable { chain.proceed(chain.request()).leidaEntera() })
+            try {
+                vuelta.get(topeDelEnvioMs, TimeUnit.MILLISECONDS)
+            } catch (e: TimeoutException) {
+                chain.call().cancel()
+                throw IOException("Se acabó la espera del reembolso", e)
+            } catch (e: ExecutionException) {
+                throw e.cause ?: e
             }
         }.addNetworkInterceptor { chain ->
             val envios = chain.request().tag(EnviosSinRespuesta::class.java)
-            try {
-                chain.proceed(chain.request()).also {
-                    if (it.code !in 400..499 || it.code == 408 || it.header(CORRELACION) != chain.request().header(CORRELACION)) envios?.hubo = true
-                }
-            } catch (e: IOException) {
-                envios?.hubo = true
-                throw e
-            }
+            val antes = envios?.hubo == true
+            envios?.hubo = true
+            val respuesta = chain.proceed(chain.request())
+            val dijoQueNo = respuesta.code in 400..499 && respuesta.code != 408 && respuesta.header(CORRELACION) == chain.request().header(CORRELACION)
+            if (dijoQueNo) respuesta.leidaEntera().also { envios?.hubo = antes } else respuesta
         }.build()
     }
+
+    private fun Response.leidaEntera(): Response = newBuilder().body(body?.let { it.bytes().toResponseBody(it.contentType()) }).build()
 
     /**
      * Create an unassociated refund (not tied to any existing order).

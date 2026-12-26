@@ -115,7 +115,6 @@ import com.avoqado.pos.transactions.data.model.Transaction
 import com.avoqado.pos.transactions.data.model.TransactionItem
 import com.avoqado.pos.transactions.data.DesenlaceDeReembolso
 import com.avoqado.pos.transactions.data.PendingRefund
-import com.avoqado.pos.transactions.data.enviarSinGuardar
 import com.avoqado.pos.transactions.data.model.DEVOLVER_CON_SALDO
 import com.avoqado.pos.transactions.data.model.PedidoDeReparto
 import com.avoqado.pos.transactions.data.model.RefundPreviewPart
@@ -124,6 +123,8 @@ import com.avoqado.pos.transactions.data.model.TerminalCard
 import com.avoqado.pos.transactions.data.model.faltaPorElReparto
 import com.avoqado.pos.transactions.data.model.faltaPorLaTerminal
 import com.avoqado.pos.transactions.data.model.leyendaDeLaParte
+import com.avoqado.pos.transactions.data.model.hayPartePorFuera
+import com.avoqado.pos.transactions.data.model.loTransfiereElNegocio
 import com.avoqado.pos.transactions.data.model.bloqueoDeLaCadena
 import com.avoqado.pos.transactions.data.model.defectoParaEnvio
 import com.avoqado.pos.transactions.data.model.devolucionEscogida
@@ -140,7 +141,6 @@ import com.avoqado.pos.transactions.presentation.exchange.ExchangeStoreCreditCus
 import com.avoqado.pos.transactions.presentation.exchange.TextosCambio
 import androidx.compose.runtime.LaunchedEffect
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
@@ -199,17 +199,17 @@ fun IssueRefundSheet(
     /** Switch del local `managerPinOverrideEnabled`: decide si el aviso promete el código del encargado. */
     codigoDeEncargadoActivo: Boolean,
     onDismiss: () -> Unit,
-    /** Sólo sin [enviar]: con él, quien lo lleva cierra la hoja y dice cómo acabó. */
-    onRefunded: () -> Unit = {},
+    /** Ya se hizo. [PantallaDelReembolso] lo está diciendo: una ventana nueva la taparía. */
+    onRefunded: () -> Unit = onDismiss,
     /** El SERVIDOR dijo que no, o la terminal ya devolvió: los números de la hoja ya no valen. */
     releerVenta: () -> Unit = {},
     soloCompleto: Boolean = false,
     /**
-     * El envío lo lleva quien abre la hoja (el detalle, `TransactionsViewModel.enviarReembolso`) en un ámbito que sobrevive a la hoja
-     * (I2): lo guarda en el aparato antes de que salga y, si la cierran con el POST en vuelo, sigue y el detalle se entera. Sin él no se
-     * ofrece saldo a favor y el reembolso sale sin guardarse (la devolución completa de una tarjeta de regalo).
+     * El envío lo lleva el modelo de quien abre la hoja, en un ámbito que la sobrevive (I2): si la cierran con el POST en vuelo, sigue y
+     * [PantallaDelReembolso] dice cómo acabó. El del detalle (`TransactionsViewModel.enviarReembolso`) además lo guarda en el aparato antes de
+     * que salga; el de una venta de tarjetas de regalo ([soloCompleto]) no.
      */
-    enviar: ((PendingRefund) -> kotlinx.coroutines.Deferred<DesenlaceDeReembolso>)? = null,
+    enviar: (PendingRefund) -> kotlinx.coroutines.Deferred<DesenlaceDeReembolso>,
     /**
      * 🔴 La guarda de TODA devolución de la hoja (efectivo, transferencia, tarjeta, terminal y saldo): con un reembolso de esta cuenta
      * sin confirmar o en vuelo, devuelve el motivo y no se manda (`TransactionsViewModel.motivoParaNoReembolsar`). `null` = adelante.
@@ -287,7 +287,7 @@ fun IssueRefundSheet(
     // devolver a saldo a favor (entonces también una tarjeta de la terminal gana su pastilla del mismo medio). La venta de una
     // tarjeta de regalo (`soloCompleto`) no se devuelve a saldo.
     var devolverConAMano by remember(transaction.id) { elegido<String?>("devolverCon") { null } }
-    val pastillaDelSaldo = if (soloCompleto || enviar == null) null else pastillaDeSaldo(transaction.storeCreditOption, storeCreditAvailable,
+    val pastillaDelSaldo = if (soloCompleto) null else pastillaDeSaldo(transaction.storeCreditOption, storeCreditAvailable,
         ExchangeSettlement.storeCreditApplies(transaction), conectado && servidor)
     val opcionesDeDevolucion = opcionesConSaldo(
         // Repartida, cada parte regresa por su medio: no se cambia el de todas, salvo a saldo a favor.
@@ -429,10 +429,10 @@ fun IssueRefundSheet(
         envio = null
         if (!vigente()) return@LaunchedEffect
         when (desenlace) {
-            // El detalle ya dice cómo acabó y ya cerró la hoja; en la de las tarjetas de regalo lo dice quien la abrió.
-            is DesenlaceDeReembolso.Hecho -> if (enviar == null) { BorradorDelReembolso.olvidar(borrador); onRefunded() } else cerrar()
+            // Cómo acabó lo dice PantallaDelReembolso. Aquí abajo se queda el motivo, junto a lo que hay que corregir.
+            is DesenlaceDeReembolso.Hecho -> { BorradorDelReembolso.olvidar(borrador); onRefunded() }
             is DesenlaceDeReembolso.Pendiente -> cerrar()
-            // Sólo sin [enviar]: la pantalla se volvió a armar a media espera. La llave es la misma: tocar otra vez no hace otro.
+            // Se fue quien llevaba el envío. La llave es la misma: tocar otra vez no hace otro.
             null -> errorMsg = TextosCambio.REEMBOLSO_SIN_RESPUESTA
             is DesenlaceDeReembolso.Rechazado -> {
                 errorMsg = desenlace.mensaje
@@ -595,6 +595,18 @@ fun IssueRefundSheet(
         faltaDelReparto == null &&
         (partes != null || amountToRefund <= topeActual + 0.001)
     val importeQueSale = amountToRefund + propinaArticulos
+
+    // Lo que Avoqado no mueve: quién le entrega el dinero al cliente. Lo dicen la hoja, junto al botón, y la pantalla de cómo quedó. Un crédito
+    // de cambio sale por el medio de su raíz (su `method` siempre es OTHER) y su leyenda nunca dice que una transferencia la haces tú.
+    // Bloqueado no se reembolsa: no hay nada que devolver. Repartida, cada parte ya dice quién entrega el dinero.
+    val medioOriginal = if (chain.isCredit) transaction.chainRefundMethod else transaction.method
+    val avisoDeQuienEntrega = when {
+        partes != null || bloqueo != null -> null
+        enTerminal -> TextosCambio.SOLO_EN_LA_TERMINAL.takeUnless { tarjetas.any { it.fits } || esteVolvio }
+        avisoDeSoloRegistro(enTerminal, opcionesDeDevolucion.isNotEmpty() && !chain.isCredit, devolverCon, medioOriginal, transaction.refundToGiftCardBalance) ->
+            avisoDeQuienDevuelve(transaction.refundReturnedBy, transaction.tenderLabel)
+        else -> null
+    }
 
     if (terminalesParaElegir.isNotEmpty()) {
         com.avoqado.pos.designsystem.components.AvoqadoDialog(
@@ -1171,30 +1183,14 @@ fun IssueRefundSheet(
                 // que puede quedar fuera de vista justo cuando se toca el botón. Este
                 // renglón repite lo único que no se puede malentender: esto NO le
                 // devuelve el dinero a la tarjeta.
-                if (enTerminal && partes == null && tarjetas.none { it.fits } && !esteVolvio) {
+                avisoDeQuienEntrega?.let { aviso ->
                     Text(
-                        text = "Esto no reembolsa el dinero a la tarjeta: eso se hace en la terminal.",
+                        text = aviso,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontWeight = FontWeight.Medium,
                         modifier = Modifier.padding(top = spacing.xxs),
                     )
-                }
-
-                // Un crédito de cambio sale por el medio de su raíz (su `method` siempre es OTHER) y su leyenda nunca dice que una transferencia
-                // la haces tú. Bloqueado no se reembolsa: no hay nada que devolver. Repartida, cada parte ya dice quién entrega el dinero.
-                val medio = if (chain.isCredit) transaction.chainRefundMethod else transaction.method
-                val laLeyendaPuedeDecirlo = opcionesDeDevolucion.isNotEmpty() && !chain.isCredit
-                if (partes == null && bloqueo == null && avisoDeSoloRegistro(enTerminal, laLeyendaPuedeDecirlo, devolverCon, medio, transaction.refundToGiftCardBalance)) {
-                    avisoDeQuienDevuelve(transaction.refundReturnedBy, transaction.tenderLabel)?.let { aviso ->
-                        Text(
-                            text = aviso,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.padding(top = spacing.xxs),
-                        )
-                    }
                 }
 
                 // Pegado al botón, en las dos ramas. Arriba del pie, con todo deslizado o con el teclado abierto, nadie lo veía: el
@@ -1249,15 +1245,16 @@ fun IssueRefundSheet(
                                 // hz:79185340:D3: con lo mismo elegido, la misma llave; si cambia cualquier cosa de lo que viaja, otra.
                                 val llave = llaveDelReembolso(llaveDelEnvio, armar(null)).also { llaveDelEnvio = it }.second
                                 BorradorDelReembolso.tocar(borrador)
+                                val porFuera = avisoDeQuienEntrega
+                                    ?: leyendaDeDevolucion(medioOriginal, devolverCon).takeIf { partes == null && loTransfiereElNegocio(medioOriginal, devolverCon) }
                                 val pedido = PendingRefund(sucursal, transaction.id, armar(llave), llave, orderId = transaction.orderId,
                                     importeCents = centavosDelImporte(importeQueSale), aviso = avisoSiSalioDeOtro(partes, transaction.id),
-                                    conQue = conQueSeDevuelve(partes, devolverCon, if (chain.isCredit) transaction.chainRefundMethod else transaction.method,
-                                        transaction.tenderLabel.takeIf { !chain.isCredit }))
+                                    conQue = conQueSeDevuelve(partes, conPropina = propinaArticulosCents != null, devolverCon, medioOriginal,
+                                        transaction.tenderLabel.takeIf { !chain.isCredit }, porFuera),
+                                    porFuera = porFuera != null || partes?.let { hayPartePorFuera(it, aSaldoAFavor) } == true)
                                 // 🔴 Se GUARDA en el aparato antes del POST y, si la respuesta no consta, «Confirmar estado» lo reenvía con la
                                 // misma llave (founder, 2-nov y 26-dic: hz:801a9cf9:D2). Nunca se encola sin red.
-                                envio = conexion.iniciar(necesitaRed, ::vigente) { (enviar ?: { scope.async {
-                                    ReembolsoEnPantalla.mientras(TextosCambio.reembolsando(it.importeCents)) { enviarSinGuardar(refundRepository, it) }
-                                } })(pedido) }
+                                envio = conexion.iniciar(necesitaRed, ::vigente) { enviar(pedido) }
                                 if (envio == null) errorMsg = if (aSaldoAFavor) TextosCambio.SALDO_SIN_RED else com.avoqado.pos.giftcards.domain.TextosDeTarjetas.SIN_RED
                                 preparando = false
                             }

@@ -25,13 +25,13 @@ private val Context.refundPendingDataStore by preferencesDataStore(name = "refun
 /**
  * Un reembolso ya mandado (o por mandar) cuya respuesta no consta: el cuerpo EXACTO, su llave y el nombre de QUIEN lo pidió
  * ([staffName], de la sesión al tocar «Reembolsar»), sólo para el aviso. [orderId] es su cuenta, [importeCents] lo que decía el botón y
- * [aviso] lo que se dice si sale bien, y [conQue] con qué se devolvió, para quien entrega el dinero. Los de una versión anterior no traen
- * lo opcional; el `staffId` que guardaba una versión vieja se ignora al leer (`ignoreUnknownKeys`).
+ * [aviso] lo que se dice si sale bien, y [conQue] con qué se devolvió, para quien entrega el dinero; [porFuera] = eso no lo mueve Avoqado ni
+ * sale de la caja, sólo se registra. Los de una versión anterior no traen lo opcional; el `staffId` que guardaba una versión vieja se ignora al leer (`ignoreUnknownKeys`).
  */
 @Serializable
 data class PendingRefund(val venueId: String, val paymentId: String, val body: String, val idempotencyKey: String,
                          val staffName: String? = null, val orderId: String? = null, val importeCents: Int? = null, val aviso: String? = null,
-                         val conQue: String? = null) {
+                         val conQue: String? = null, val porFuera: Boolean = false) {
     /** Con qué se devuelve, como viaja en el cuerpo. */
     val refundMethod: String? get() = runCatching { jsonReembolsos.decodeFromString(AssociatedRefundRequest.serializer(), body).refundMethod }.getOrNull()
     val aSaldo: Boolean get() = refundMethod == DEVOLVER_CON_SALDO
@@ -96,8 +96,11 @@ class OtroReembolsoSinConfirmar : IllegalStateException("Hay otro reembolso sin 
 sealed interface DesenlaceDeReembolso {
     /** El servidor lo escribió (o reconoció la llave y contestó lo de la primera vez): lo pendiente se borró. */
     data class Hecho(val data: AssociatedRefundData) : DesenlaceDeReembolso
-    /** No se hizo nada: lo pendiente se borró y la cajera corrige con lo capturado. [definitivo]: el SERVIDOR vio la venta y lo que se enseña ya no vale. */
-    data class Rechazado(val mensaje: String, val code: String?, val definitivo: Boolean = true) : DesenlaceDeReembolso
+    /**
+     * No se hizo nada: lo pendiente se borró y la cajera corrige con lo capturado. [definitivo]: el SERVIDOR vio la venta y lo que se enseña ya
+     * no vale. [consta] = false sólo en lo que no se guarda ([enviarSinGuardar]): no se sabe si se hizo.
+     */
+    data class Rechazado(val mensaje: String, val code: String?, val definitivo: Boolean = true, val consta: Boolean = true) : DesenlaceDeReembolso
     /** No consta: lo pendiente se CONSERVA y «Confirmar estado» lo reenvía con la misma llave. */
     data class Pendiente(val mensaje: String) : DesenlaceDeReembolso
     /** Ya había otro sin confirmar de esa venta (otra llave): no se mandó nada; el detalle lo muestra y se confirma ése primero. */
@@ -170,7 +173,7 @@ suspend fun enviarSinGuardar(repo: RefundRepository, pending: PendingRefund): De
     repo.enviarCuerpo(pending.paymentId, pending.body).fold({ DesenlaceDeReembolso.Hecho(it) }) { e ->
         if (e is CancellationException) throw e
         val api = e as? RefundApiException
-        DesenlaceDeReembolso.Rechazado(formatRefundError(e, pending.refundMethod), api?.code, definitivo = api?.esDefinitivo == true)
+        DesenlaceDeReembolso.Rechazado(formatRefundError(e, pending.refundMethod), api?.code, definitivo = api?.esDefinitivo == true, consta = noSeHizo(e, primero = true))
     }
 
 /**

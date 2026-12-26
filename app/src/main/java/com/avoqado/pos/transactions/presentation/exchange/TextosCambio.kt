@@ -161,6 +161,9 @@ object TextosCambio {
     const val NO_CIERRES_LA_APP = "No cierres la app. Con internet lento puede tardar hasta un minuto."
     /** Cómo quedó, en la misma pantalla. */
     const val REEMBOLSO_COMPLETADO = "Reembolso completado"
+    /** El dinero no lo mueve Avoqado ni sale de la caja: falta que alguien lo entregue. */
+    const val REEMBOLSO_REGISTRADO = "Reembolso registrado"
+    const val SOLO_EN_LA_TERMINAL = "Esto no reembolsa el dinero a la tarjeta: eso se hace en la terminal."
     const val REEMBOLSO_QUEDO_SIN_CONFIRMAR = "Reembolso sin confirmar"
     const val REEMBOLSO_NO_SE_HIZO = "El reembolso no se hizo"
     const val LISTO = "Listo"

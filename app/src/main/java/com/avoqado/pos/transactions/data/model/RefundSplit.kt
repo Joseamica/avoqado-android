@@ -147,13 +147,27 @@ fun avisoSiSalioDeOtro(partes: List<RefundPreviewPart>?, cobroAbierto: String): 
     partes?.takeIf { lista -> lista.isNotEmpty() && lista.none { it.paymentId == cobroAbierto } }
         ?.let { lista -> "Reembolso emitido. Salió de otro cobro de esta cuenta: ${lista.joinToString { it.nombre }}." }
 
-/** Con qué se devolvió, para quien entrega el dinero: «Efectivo», o cada parte con su importe. A saldo a favor lo dice su propio aviso. */
-fun conQueSeDevuelve(partes: List<RefundPreviewPart>?, escogido: String?, original: String?, nombreDelOriginal: String?): String? = when {
+/**
+ * Con qué se devolvió, para quien entrega el dinero. Repartido, cada parte con el importe que SÍ se mandó ([conPropina]) y lo mismo que decía
+ * la hoja. Sin repartir, el medio y [porFuera], lo que falta hacer fuera de Avoqado; a saldo a favor lo dice su propio aviso.
+ */
+fun conQueSeDevuelve(
+    partes: List<RefundPreviewPart>?, conPropina: Boolean, escogido: String?, original: String?, nombreDelOriginal: String?, porFuera: String? = null,
+): String? = when {
+    partes != null -> partes.joinToString("\n") { parte ->
+        val importe = parte.paraEnvio(conPropina).let { formatMoneyFromCents(it.saleCents + it.tipCents) }
+        "${if (partes.size > 1) "$importe · " else ""}${parte.nombre}. ${leyendaDeLaParte(parte, escogido == DEVOLVER_CON_SALDO)}"
+    }
     escogido == DEVOLVER_CON_SALDO -> null
-    partes == null -> (escogido ?: original)?.let { nombreDelOriginal?.takeIf { it.isNotBlank() && escogido == null } ?: PaymentMethodDisplay.label(it) }
-    partes.size == 1 -> partes.single().nombre
-    else -> partes.joinToString("\n") { "${formatMoneyFromCents(it.saleCents + it.tipCents)} · ${it.nombre}" }
+    else -> listOfNotNull(
+        (escogido ?: original)?.let { nombreDelOriginal?.takeIf { it.isNotBlank() && escogido == null } ?: PaymentMethodDisplay.label(it) },
+        porFuera,
+    ).joinToString("\n").ifEmpty { null }
 }
+
+/** ¿Alguna parte la entrega una persona fuera de la caja? Lo demás lo mueve Avoqado (tarjeta de regalo, saldo a favor) o sale de la caja. */
+fun hayPartePorFuera(partes: List<RefundPreviewPart>, aSaldo: Boolean): Boolean =
+    partes.any { !aSaldo && !it.refundToGiftCardBalance && it.method != "CASH" }
 
 /** Qué pasa con el dinero de esa parte: cada cobro regresa por su medio y la cajera tiene que saber cuál entrega ella. */
 fun leyendaDeLaParte(parte: RefundPreviewPart, aSaldo: Boolean): String = when {

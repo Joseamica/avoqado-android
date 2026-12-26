@@ -32,6 +32,8 @@ import com.avoqado.pos.orders.data.model.OrderDetail
 import com.avoqado.pos.orders.data.model.OrderPaymentInfo
 import com.avoqado.pos.transactions.data.model.Transaction
 import com.avoqado.pos.transactions.presentation.ConexionDeDevolucionViewModel
+import com.avoqado.pos.transactions.presentation.EstadoDelReembolso
+import com.avoqado.pos.transactions.presentation.ReembolsoEnPantalla
 import com.avoqado.pos.transactions.presentation.SaldoAFavorDelReembolsoViewModel
 import io.mockk.coEvery
 import io.mockk.every
@@ -146,6 +148,20 @@ class CuentaDeTarjetasConPinPantallaTest {
         rule.waitForIdle()
     }
     private fun hojaDeReembolso() = rule.onNode(hasText("Emitir reembolso"))
+
+    /** hz:801a9cf9:D2 (Codex r7 #7): la página que se rehace a medio envío leyó la venta de antes, y ofrecía reembolsar otra vez lo mismo. */
+    @Test fun `si la tableta gira con un reembolso en camino, la página se relee cuando se sabe cómo quedó`() {
+        var lecturas = 0
+        alLeer = { lecturas++; null }
+        ReembolsoEnPantalla.estado.value = EstadoDelReembolso.EnCamino(1, "Reembolsando $500.00…")
+        try {
+            pintar()
+            assertEquals(1 to 0, lecturas to actualizadas)
+            ReembolsoEnPantalla.estado.value = EstadoDelReembolso.Termino(1, "Reembolso completado", null, hecho = true)
+            rule.waitForIdle()
+            assertEquals("la cuenta y la venta", 2 to 1, lecturas to actualizadas)
+        } finally { ReembolsoEnPantalla.estado.value = null }
+    }
 
     @Test fun `cancelar con PIN - la ventana se cierra, «Liberar» queda listo y el reembolso sigue pidiendo su permiso`() {
         pintar()

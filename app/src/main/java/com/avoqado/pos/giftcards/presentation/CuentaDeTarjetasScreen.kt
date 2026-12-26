@@ -10,7 +10,10 @@ import com.avoqado.pos.designsystem.components.*
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.giftcards.domain.TextosDeTarjetas
 import com.avoqado.pos.transactions.data.model.Transaction
+import com.avoqado.pos.transactions.presentation.EstadoDelReembolso
 import com.avoqado.pos.transactions.presentation.IssueRefundSheet
+import com.avoqado.pos.transactions.presentation.ReembolsoEnPantalla
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -38,17 +41,26 @@ internal fun GestionDeCuentaDeTarjetas(orderId: String, onActualizada: () -> Uni
     var dialogo by remember(orderId) { mutableStateOf<Boolean?>(null) }
     var comprobado by remember(orderId) { mutableStateOf(false) }
     var devolucion by remember(orderId) { mutableStateOf<Transaction?>(null) }
-    var devuelto by remember(orderId) { mutableStateOf(false) }
     fun vigente()=montada.get() && viewModel.vigente()
-    LaunchedEffect(viewModel,orderId) { viewModel.abrir(orderId).join() }
     DisposableEffect(viewModel,orderId) { onDispose {montada.set(false);viewModel.cerrar()} }
     fun releer(siguiente: Boolean) {
         devolucion=null
         scope.launch {
+            // La hoja del siguiente cobro se abriría encima de cómo quedó éste.
+            if (siguiente) ReembolsoEnPantalla.estado.first { it == null }
             viewModel.refrescar().join()
             if (!vigente()) return@launch
             onActualizada()
             if (siguiente) devolucion=viewModel.pagosPorDevolver.value.firstOrNull()
+        }
+    }
+    LaunchedEffect(viewModel,orderId) {
+        // Si la tableta giró con un reembolso en camino, lo que se lea ahora es de antes de que se hiciera (hz:801a9cf9:D2).
+        val aMedioReembolso=ReembolsoEnPantalla.estado.value is EstadoDelReembolso.EnCamino
+        viewModel.abrir(orderId).join()
+        if (aMedioReembolso) {
+            ReembolsoEnPantalla.estado.first { it !is EstadoDelReembolso.EnCamino }
+            releer(false)
         }
     }
     Column(verticalArrangement=Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
@@ -114,8 +126,7 @@ internal fun GestionDeCuentaDeTarjetas(orderId: String, onActualizada: () -> Uni
         if (vigente()) IssueRefundSheet(transaction=pago,maxRefundable=pago.remainingRefundable,
             refundRepository=viewModel.refundRepository,terminalPaymentService=viewModel.terminalPaymentService,
             puedeDevolverEnEfectivo=viewModel.roles.canRefundToCash,codigoDeEncargadoActivo=pinActivo,soloCompleto=true,
-            onDismiss={releer(false)},onRefunded={if (vigente()) {devuelto=true;releer(true)}})
+            onDismiss={releer(false)},onRefunded={if (vigente()) releer(true)},enviar=viewModel::enviarReembolso)
     }
     exito?.let { AvoqadoSuccessToast(message=it,onDismiss=viewModel::consumirExito) }
-    if (devuelto) AvoqadoSuccessToast(message="¡Reembolso registrado!",onDismiss={devuelto=false})
 }

@@ -312,25 +312,11 @@ class TransactionsViewModel @Inject constructor(
     private val reembolsoEnCamino = MutableStateFlow<PendingRefund?>(null)
 
     /** Lo manda detrás de [PantallaDelReembolso], que al terminar dice cómo quedó. `null` = ya había otro en camino y éste no salió. */
-    private suspend fun conSuPantalla(pending: PendingRefund, reenvio: Boolean, enviar: suspend () -> DesenlaceDeReembolso): DesenlaceDeReembolso? {
+    private suspend fun conSuPantalla(pending: PendingRefund, sesion: Long, reenvio: Boolean, enviar: suspend () -> DesenlaceDeReembolso): DesenlaceDeReembolso? {
         if (!reembolsoEnCamino.compareAndSet(null, pending)) return null
         val texto = if (reenvio) TextosCambio.confirmandoReembolso(pending.importeCents) else TextosCambio.reembolsando(pending.importeCents)
-        return try { ReembolsoEnPantalla.mientras(texto, { comoQuedo(it, pending, reenvio) }, enviar) } finally { reembolsoEnCamino.value = null }
+        return try { ReembolsoEnPantalla.mientras(sesion, texto, { comoQuedo(it, pending, sesion, reenvio) }, enviar) } finally { reembolsoEnCamino.value = null }
     }
-
-    /** `null` = lo dice la hoja, junto a lo capturado. */
-    private fun comoQuedo(desenlace: DesenlaceDeReembolso, pending: PendingRefund, reenvio: Boolean): EstadoDelReembolso.Termino? = when (desenlace) {
-        is DesenlaceDeReembolso.Hecho -> EstadoDelReembolso.Termino(
-            if (reenvio) TextosCambio.REEMBOLSO_CONFIRMADO else TextosCambio.REEMBOLSO_COMPLETADO,
-            (listOfNotNull(pending.importeCents?.let(::formatMoneyFromCents), pending.conQue, pending.aviso) + avisosDelAbono(desenlace))
-                .joinToString("\n").ifEmpty { null }, hecho = true)
-        is DesenlaceDeReembolso.Pendiente -> EstadoDelReembolso.Termino(TextosCambio.REEMBOLSO_QUEDO_SIN_CONFIRMAR, desenlace.mensaje, hecho = false)
-        is DesenlaceDeReembolso.Rechazado -> EstadoDelReembolso.Termino(TextosCambio.REEMBOLSO_NO_SE_HIZO, desenlace.mensaje, hecho = false)
-            .takeIf { reenvio || !_issueRefundSheetVisible.value }
-        else -> null
-    }
-
-    private fun avisosDelAbono(hecho: DesenlaceDeReembolso.Hecho): List<String> = hecho.data.storeCredit?.let(::exchangeStoreCreditNotice).orEmpty()
 
     /** La cuenta de la venta abierta, si el SERVIDOR ya la manda. */
     private fun cuentaDe(paymentId: String): String? = _selectedTransaction.value?.takeIf { it.id == paymentId }?.orderId
@@ -384,7 +370,7 @@ class TransactionsViewModel @Inject constructor(
             return
         }
         _avisoDeReembolso.value = null
-        val desenlace = conSuPantalla(pending, reenvio = true) { enviarReembolsoPendiente(refundRepository, store, pending, selloDelToque) } ?: return
+        val desenlace = conSuPantalla(pending, selloDelToque, reenvio = true) { enviarReembolsoPendiente(refundRepository, store, pending, selloDelToque) } ?: return
         // En esta venta, aunque se haya pedido desde otro cobro de su cuenta.
         decirDesenlace(desenlace, pending, scope.paymentId, reenvio = true)
     }
@@ -401,7 +387,7 @@ class TransactionsViewModel @Inject constructor(
             if (pedido.venueId != secureStorage.venueId) return@async DesenlaceDeReembolso.GuardadoFallido
             // «Quién lo pidió» (para el aviso): el nombre de la sesión de ahora, al tocar «Reembolsar».
             val pending = pedido.copy(staffName = listOfNotNull(secureStorage.userFirstName, secureStorage.userLastName).joinToString(" ").trim().ifEmpty { null })
-            val desenlace = conSuPantalla(pending, reenvio = false) { EnvioDeReembolso(refundRepository, store).enviar(pending, selloDelToque) }
+            val desenlace = conSuPantalla(pending, selloDelToque, reenvio = false) { EnvioDeReembolso(refundRepository, store).enviar(pending, selloDelToque) }
                 ?: return@async DesenlaceDeReembolso.OtroPendiente
             if (desenlace is DesenlaceDeReembolso.Hecho || desenlace is DesenlaceDeReembolso.Pendiente) {
                 BorradorDelReembolso.olvidarDe(pending.paymentId)

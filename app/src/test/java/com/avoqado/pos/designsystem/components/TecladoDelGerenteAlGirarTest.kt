@@ -112,8 +112,8 @@ class TecladoDelGerenteAlGirarTest {
 
     /** hz:801a9cf9:D2: el reembolso en camino tapa el formulario, y el teclado lo tapa a él. */
     @Test fun `al girar con un reembolso en camino, sigue encima del formulario, y el teclado encima de los dos`() {
-        abrir { PantallaDelReembolso(); TecladoDelGerente(coordinador) { null } }
-        ReembolsoEnPantalla.estado.value = EstadoDelReembolso.EnCamino("Reembolsando $300.00…")
+        abrir { PantallaDelReembolso(1); TecladoDelGerente(coordinador) { null } }
+        ReembolsoEnPantalla.estado.value = EstadoDelReembolso.EnCamino(1, "Reembolsando $300.00…")
         val conReembolso = listOf("Reembolsando $300.00…", "Cancelar venta", "Tarjetas de regalo")
         assertEquals("Reembolsando $300.00…", laDeArriba(conReembolso))
         girar()
