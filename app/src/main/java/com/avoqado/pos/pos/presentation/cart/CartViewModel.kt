@@ -2568,7 +2568,10 @@ class CartViewModel @Inject constructor(
         Log.d("🛒", "Added weighted product: ${product.name} (${weightKg} kg)")
     }
 
-    /** Cumplimiento de la venta rápida (selector en el header del carrito). */
+    /** hz:0dc01bdd:D3: el giro del negocio (`Venue.type`). Se descifra en cada lectura: la pantalla lo recuerda. */
+    val giro: String? get() = secureStorage.venueType
+
+    /** El tipo de pedido de la venta rápida (selector en el header del carrito). */
     fun setOrderType(orderType: String) {
         if (cobroLoImpide()) return
         _cartState.update { it.copy(orderType = orderType) }

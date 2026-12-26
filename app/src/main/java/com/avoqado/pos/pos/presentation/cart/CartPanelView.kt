@@ -92,6 +92,14 @@ import com.avoqado.pos.tables.presentation.etiquetaDelTipoDeOrden
 internal fun motivoSinDividir(s: CartState): String? =
     if (s.comboQueAplica) com.avoqado.pos.pos.data.model.COMBO_UN_SOLO_PAGO else null
 
+/** hz:0dc01bdd:D3: el tipo de pedido de la venta, a la vista como botón, con su menú. */
+@Composable
+internal fun SelectorDeTipo(orderType: String, onOrderTypeChange: (String) -> Unit) {}
+
+/** hz:0dc01bdd:D3: el tipo ANTES del primer producto («para llevar» es lo primero que dice el cliente). Con productos va en su sección. */
+@Composable
+internal fun TipoSinProductos(cartState: CartState, seOfrece: Boolean, onOrderTypeChange: (String) -> Unit) {}
+
 @Composable
 fun CartPanelView(
     cartState: CartState,
@@ -163,8 +171,10 @@ fun CartPanelView(
     anticiposDelCliente: @Composable () -> Unit,
     /** hz:797e1cc9:D2: «🎁 1 premio por cobrar» bajo el nombre; null = no se ofrece. SIN default, por la misma lección que [onSplitPayment]. */
     premioPorVer: PremioPorVer?,
-    /** Cumplimiento de la venta (header de la sección, antes fija). */
+    /** El tipo de pedido de la venta (header de la sección, antes fija). */
     onOrderTypeChange: (String) -> Unit = {},
+    /** hz:0dc01bdd:D3: el tipo se elige también antes del primer producto (giros de comida). SIN default, por la misma lección que [onSplitPayment]. */
+    conTipoSinProductos: Boolean,
     // Referral capture (Plan 5B) — optional, the cart still works without it.
     referralCode: String = "",
     referralUiState: ReferralCaptureUiState = ReferralCaptureUiState.Idle,

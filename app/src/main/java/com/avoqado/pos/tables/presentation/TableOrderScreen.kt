@@ -775,7 +775,7 @@ fun TableOrderScreen(
                                 },
                                 onNameNotes = { showNameNotesDialog = true },
                                 onCovers = { showCoversDialog = true },
-                                onCumplimiento = { showFulfillmentDialog = true },
+                                onTipoDePedido = { showFulfillmentDialog = true },
                                 onDescuentos = { showDiscountsDialog = true },
                                 onSepararCuenta = { showSplitCheckDialog = true },
                                 onOrdenarCarrito = { showSortCartDialog = true },
@@ -970,7 +970,7 @@ fun TableOrderScreen(
                                 },
                                 onNameNotes = { showNameNotesDialog = true },
                                 onCovers = { showCoversDialog = true },
-                                onCumplimiento = { showFulfillmentDialog = true },
+                                onTipoDePedido = { showFulfillmentDialog = true },
                                 onDescuentos = { showDiscountsDialog = true },
                                 onSepararCuenta = { showSplitCheckDialog = true },
                                 onOrdenarCarrito = { showSortCartDialog = true },
@@ -1615,7 +1615,7 @@ fun TableOrderScreen(
 
     if (showFulfillmentDialog) {
         FulfillmentDialog(
-            current = viewModel.tipoDeLaCuenta ?: "DINE_IN",
+            current = viewModel.tipoDeLaCuenta(check) ?: "DINE_IN",
             onDismiss = { showFulfillmentDialog = false },
             onConfirm = { type ->
                 showFulfillmentDialog = false
@@ -1771,6 +1771,9 @@ internal fun TableContextBar(
     checkCount: Int = 0,
     onSwitchCheck: () -> Unit = {},
     porSincronizar: Boolean = false,
+    /** hz:0dc01bdd:D3: cómo se entrega; null = todavía no se sabe y no se dice nada. */
+    tipo: String? = null,
+    onTipo: (() -> Unit)? = null,
 ) {
     val nowMs by produceState(initialValue = System.currentTimeMillis()) {
         while (true) {
@@ -2850,7 +2853,9 @@ internal fun TableActionsPanel(
     onDividir: () -> Unit = {},
     onNameNotes: () -> Unit = {},
     onCovers: () -> Unit = {},
-    onCumplimiento: () -> Unit = {},
+    onTipoDePedido: () -> Unit = {},
+    /** hz:0dc01bdd:D3: false mientras la cuenta no se lee: elegir a ciegas podría cambiar un «Recoger» que ya traía. */
+    tipoConocido: Boolean = true,
     onDescuentos: () -> Unit = {},
     onSepararCuenta: () -> Unit = {},
     onOrdenarCarrito: () -> Unit = {},
@@ -3044,7 +3049,7 @@ internal fun TableActionsPanel(
                 ActionPill(
                     label = "Cumplimiento",
                     enabled = true,
-                    onClick = onCumplimiento,
+                    onClick = onTipoDePedido,
                     modifier = Modifier.weight(1f),
                 )
                 ActionPill(

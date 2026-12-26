@@ -2838,7 +2838,8 @@ class TableOrderViewModel @Inject constructor(
     private fun tipoDe(s: TableSession.Active, leida: OrderDetail? = _check.value): String? =
         s.idsDeLaOrden.firstNotNullOfOrNull { tipoElegido[it] } ?: leida?.takeIf { it.id in s.idsDeLaOrden }?.orderType
 
-    internal val tipoDeLaCuenta: String? get() = tableSession.current()?.let(::tipoDe)
+    /** null = todavía no se sabe. [leida]: la cuenta que la pantalla está observando, para que se repinte con ella. */
+    internal fun tipoDeLaCuenta(leida: OrderDetail? = _check.value): String? = tableSession.current()?.let { tipoDe(it, leida) }
 
     /** Cómo le dice la cocina a esta cuenta, en papel y en pantalla: «Mesa 5» o «Mesa 5 · Para llevar». */
     internal fun etiquetaDeCocina(s: TableSession.Active): String = etiquetaConTipo(s.etiqueta, tipoDe(s))

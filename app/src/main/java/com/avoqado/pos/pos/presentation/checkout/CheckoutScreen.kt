@@ -223,6 +223,8 @@ fun CheckoutScreen(
     // «Vendiendo» se quedaba en quien estaba elegido.
     val sesion by cartViewModel.generacionDeSesion.collectAsState()
     LaunchedEffect(sesion) { cartViewModel.venderComoLaSesion() }
+    // hz:0dc01bdd:D3: en una tienda, una estética o un consultorio, elegir el tipo antes de agregar nada sólo estorba.
+    val conTipoSinProductos = remember(sesion) { !com.avoqado.pos.tables.presentation.giroSinComida(cartViewModel.giro) }
 
     // Walk-in class flow: if a class was just reserved on the class screen,
     // drop it into the cart on arrival (Square-style: service enters the sale).
@@ -1116,6 +1118,7 @@ fun CheckoutScreen(
                         onUsarPuntos = abrirUsarPuntos,
                         onItemTap = abrirRenglon,
                         onOrderTypeChange = { cartViewModel.setOrderType(it) },
+                        conTipoSinProductos = conTipoSinProductos,
                         onCharge = {
                             runPrimaryAction()
                         },
@@ -1674,6 +1677,7 @@ fun CheckoutScreen(
             } },
             onItemTap = abrirRenglon,
             onOrderTypeChange = { cartViewModel.setOrderType(it) },
+            conTipoSinProductos = conTipoSinProductos,
             onCharge = {
                 runPrimaryAction(closePhoneCart = true)
             },
@@ -3200,6 +3204,7 @@ internal fun IPhoneCartSheet(
     onItemTap: (CartItem) -> Unit,
     onCharge: () -> Unit,
     onOrderTypeChange: (String) -> Unit = {},
+    conTipoSinProductos: Boolean,
     onClearCart: () -> Unit,
     onSaveCart: () -> Unit,
     onAddCustomAmount: () -> Unit,
@@ -3303,6 +3308,7 @@ internal fun IPhoneCartSheet(
                 onItemTap = onItemTap,
                 onCharge = onCharge,
                 onOrderTypeChange = onOrderTypeChange,
+                conTipoSinProductos = conTipoSinProductos,
                 onClearCart = onClearCart,
                 onSaveCart = onSaveCart,
                 onAddCustomAmount = onAddCustomAmount,

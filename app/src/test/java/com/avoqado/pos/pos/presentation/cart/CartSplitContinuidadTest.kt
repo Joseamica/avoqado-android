@@ -165,6 +165,20 @@ class CartSplitContinuidadTest {
         assertEquals("DINE_IN", vm.cartState.value.orderType)
     }
 
+    /** hz:0dc01bdd:D3: en una cafetería se elige antes del primer producto. */
+    @Test
+    fun `lo elegido con el carrito vacio se queda al agregar productos, y la venta siguiente empieza En el local`() = runTest {
+        val vm = createViewModel()
+        vm.setOrderType("TAKEOUT")
+        vm.addProduct(refresco)
+        assertEquals("TAKEOUT", vm.cartState.value.orderType)
+
+        vm.aplicarCobroConfirmado(splitType = "FULLPAYMENT", paidItemIds = emptySet(), remainingBalanceCents = 0)
+
+        assertTrue(vm.cartState.value.isEmpty)
+        assertEquals("DINE_IN", vm.cartState.value.orderType)
+    }
+
     // ── hz:08ce1314:D1: «Partes iguales» recuerda cuántas personas faltan ─────────
 
     private fun CartViewModel.cobrarParte(saldo: Int, faltan: Int?, tipo: String = "EQUALPARTS") =

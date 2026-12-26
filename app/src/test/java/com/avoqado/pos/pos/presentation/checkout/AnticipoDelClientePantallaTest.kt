@@ -82,6 +82,7 @@ class AnticipoDelClientePantallaTest {
                     staffName = "Caja",
                     onStaffTap = {},
                     sucursal = null,
+                    conTipoSinProductos = false,
                     onSplitPayment = {},
                     onRemoveStampReward = {},
                     premioEditable = true,

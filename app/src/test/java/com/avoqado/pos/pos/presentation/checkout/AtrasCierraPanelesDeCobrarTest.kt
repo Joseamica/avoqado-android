@@ -135,6 +135,7 @@ class AtrasCierraPanelesDeCobrarTest {
                 staffName = "Caja",
                 onStaffTap = {},
                 sucursal = null,
+                conTipoSinProductos = false,
                 onSplitPayment = {},
                 onRemoveStampReward = {},
                 premioEditable = true,

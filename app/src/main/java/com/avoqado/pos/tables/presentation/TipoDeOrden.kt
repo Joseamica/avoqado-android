@@ -18,6 +18,12 @@ internal val FULFILLMENT_OPTIONS = listOf(
     "PICKUP" to "Recoger",
 )
 
+/** hz:0dc01bdd:D3: el botón de Acciones y la ventana donde se elige cómo se entrega la cuenta (antes «Cumplimiento»). */
+internal const val TIPO_DE_PEDIDO = "Tipo de pedido"
+
+/** hz:0dc01bdd:D3: ¿es un giro que con seguridad no vende comida? */
+internal fun giroSinComida(venueType: String?): Boolean = false
+
 /** El «Tipo» del ticket (D4, mesas40): «Mesa N» si la venta es de una mesa; si no, la etiqueta del cumplimiento; si no, [EN_EL_LOCAL]. */
 internal fun etiquetaDelTipoDeOrden(mesa: String?, orderType: String?): String =
     mesa?.takeIf { it.isNotBlank() }?.let { etiquetaDeMesa(it) }

@@ -30,6 +30,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -130,7 +131,7 @@ class ComandaDeLaRondaSinRedTest {
             Result.success(com.avoqado.pos.tables.data.DetallesGuardados(com.avoqado.pos.tables.data.Aplicado.AL_SINCRONIZAR))
         val mesa = vm()
         mesa.updateDetails(orderType = "TAKEOUT"); advanceUntilIdle()
-        assertEquals("«Cumplimiento» enseña lo elegido", "TAKEOUT", mesa.tipoDeLaCuenta)
+        assertEquals("la pastilla enseña lo elegido", "TAKEOUT", mesa.tipoDeLaCuenta())
         mesa.agregarCafe(); mesa.sendRound(); advanceUntilIdle()
 
         assertEquals(listOf("Mesa 5 · Para llevar" to "Mesa 5 · Para llevar"), loQueLeyoLaCocina())
@@ -186,6 +187,84 @@ class ComandaDeLaRondaSinRedTest {
         mesa.agregarCafe(); mesa.sendRound(); advanceUntilIdle()
 
         assertEquals(listOf("Mesa 5" to "Mesa 5"), loQueLeyoLaCocina())
+    }
+
+    // MARK: - hz:0dc01bdd:D3 · La pantalla se entera sola del tipo
+
+    /** Lo que iría enseñando la pastilla mientras [bloque] corre. */
+    private suspend fun kotlinx.coroutines.test.TestScope.loQueEnsena(mesa: TableOrderViewModel, bloque: suspend () -> Unit): List<String?> {
+        val vistos = mutableListOf<String?>()
+        val pantalla = backgroundScope.launch { androidx.compose.runtime.snapshotFlow { mesa.tipoDeLaCuenta() }.collect { vistos += it } }
+        advanceUntilIdle()
+        bloque()
+        androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications(); advanceUntilIdle()
+        pantalla.cancel()
+        return vistos
+    }
+
+    @Test fun `D3 la pastilla cambia al elegir sin red, y regresa si el SERVIDOR lo rechaza al momento`() = runTest {
+        coEvery { outbox.tipoDeOrdenEnLaCola(any(), any()) } returns null
+        val respuesta = CompletableDeferred<Result<com.avoqado.pos.tables.data.DetallesGuardados>>()
+        coEvery { repository.updateOrderDetails(any(), any(), any()) } coAnswers { respuesta.await() }
+        val mesa = vm()
+        mesa.loadCheck(); advanceUntilIdle()
+
+        val vistos = loQueEnsena(mesa) {
+            mesa.updateDetails(orderType = "TAKEOUT")
+            androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications(); advanceUntilIdle()
+            respuesta.complete(Result.failure(IllegalStateException("La cuenta ya está cerrada"))); advanceUntilIdle()
+        }
+
+        assertEquals(listOf("DINE_IN", "TAKEOUT", "DINE_IN"), vistos)
+    }
+
+    @Test fun `D3 la pastilla tambien regresa si el rechazo llega despues, por la cola`() = runTest {
+        coEvery { outbox.tipoDeOrdenEnLaCola(any(), any()) } returns null
+        coEvery { repository.updateOrderDetails(any(), any(), any()) } returns
+            Result.success(com.avoqado.pos.tables.data.DetallesGuardados(com.avoqado.pos.tables.data.Aplicado.AL_SINCRONIZAR))
+        coEvery { repository.getOrderDetail(any(), any()) } returns
+            Result.success(com.avoqado.pos.tables.data.OrderDetail("o-1", total = 0.0, version = 1, orderType = "DINE_IN"))
+        session.start(TableSession.Active("t1", "5", "Patio", "o-1", "ORD", 3, 0, TableSession.Mode.ORDERING))
+        val mesa = vm(keepSession = true)
+        mesa.loadCheck(); advanceUntilIdle()
+
+        val vistos = loQueEnsena(mesa) {
+            coEvery { outbox.tipoDeOrdenEnLaCola(any(), any()) } returns "TAKEOUT"
+            mesa.updateDetails(orderType = "TAKEOUT")
+            androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications(); advanceUntilIdle()
+            coEvery { outbox.tipoDeOrdenEnLaCola(any(), any()) } returns null
+            acks.emit(SyncAck(id = "detalles", status = "REJECTED", tipo = "UPDATE_DETAILS")); advanceUntilIdle()
+        }
+
+        assertEquals(listOf("DINE_IN", "TAKEOUT", "DINE_IN"), vistos)
+    }
+
+    /** Codex r1 #4: abrir «Tipo de pedido» antes de leer la cola marcaba «En el local» y «Guardar» le quitaba el «Recoger» que ya traía. */
+    @Test fun `D3 mientras la cola no se lee el tipo no se sabe, y luego dice Recoger`() = runTest {
+        val leida = CompletableDeferred<String?>()
+        coEvery { outbox.tipoDeOrdenEnLaCola(any(), any()) } coAnswers { leida.await() }
+        val mesa = vm()
+        mesa.loadCheck(); advanceUntilIdle()
+        org.junit.Assert.assertNull("abierta sin red y recuperada del disco: todavía no se sabe", mesa.tipoDeLaCuenta())
+
+        leida.complete("PICKUP"); advanceUntilIdle()
+        assertEquals("PICKUP", mesa.tipoDeLaCuenta())
+    }
+
+    @Test fun `D3 una cuenta abierta sin red y sin cambios en la cola nace En el local`() = runTest {
+        coEvery { outbox.tipoDeOrdenEnLaCola(any(), any()) } returns null
+        val mesa = vm()
+        mesa.loadCheck(); advanceUntilIdle()
+
+        assertEquals("DINE_IN", mesa.tipoDeLaCuenta())
+    }
+
+    @Test fun `D3 si la cola no se puede leer, el tipo de una cuenta sin red no se inventa`() = runTest {
+        coEvery { outbox.tipoDeOrdenEnLaCola(any(), any()) } throws java.io.IOException("disco")
+        val mesa = vm()
+        mesa.loadCheck(); advanceUntilIdle()
+
+        org.junit.Assert.assertNull(mesa.tipoDeLaCuenta())
     }
 
     /** D24 (Codex r1 #1): el renglón nació sin categoría (catálogo aún sin el producto); al enviar la toma del catálogo, también anidada. */

@@ -124,6 +124,7 @@ class ElegirSucursalPantallaTest {
                 onDiscountTap = {},
                 onCustomerRemove = {},
                 sucursal = sucursal,
+                conTipoSinProductos = false,
                 onSplitPayment = {},
                 onRemoveStampReward = {},
                 avisoDescuentoDelCliente = null,
