@@ -21,7 +21,7 @@ class TodaVentanaFiltraLaPistolaTest {
     }
 
     @Test fun `quien abre su propia ventana pone el filtro`() {
-        val sinFiltro = fuentes.map { it.name to it.readText() }
+        val sinFiltro = fuentes.map { it.name to it.sinComentarios() }
             .filter { (_, t) -> listOf("Dialog", "ModalBottomSheet").any { llamadas(it).containsMatchIn(t) } }
             .filterNot { (_, t) -> "ImmersiveWindow()" in t || "SinDisparosDeLaPistola()" in t }
         assertEquals(emptyList<String>(), sinFiltro.map { it.first })
