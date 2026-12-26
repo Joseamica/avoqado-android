@@ -55,20 +55,6 @@ class MesasParaReservarTest {
         assertNull(loQueFaltaSaber(MesasOcupadas.Son(emptySet())))
     }
 
-    // MARK: - hz:b0318b41:D1: una mesa se reserva sin elegir servicio
-
-    @Test
-    fun `el servicio es opcional donde se reservan mesas, y no donde se trabaja con cita o se ofrecen servicios`() {
-        assertEquals(true, servicioOpcional("RESTAURANT", hayMesas = false, ofreceServicios = true))
-        assertEquals(true, servicioOpcional("bar", hayMesas = true, ofreceServicios = true))
-        for (giro in listOf("OTHER", "HOTEL", null)) {
-            assertEquals("$giro con mesas", true, servicioOpcional(giro, hayMesas = true, ofreceServicios = false))
-            assertEquals("$giro sin mesas", false, servicioOpcional(giro, hayMesas = false, ofreceServicios = false))
-            assertEquals("$giro con servicios", false, servicioOpcional(giro, hayMesas = true, ofreceServicios = true))
-        }
-        for (giro in listOf("SALON", "CLINIC", "SPA")) assertEquals(giro, false, servicioOpcional(giro, hayMesas = true, ofreceServicios = false))
-    }
-
     @Test
     fun `cada giro con su palabra, también el canal de quien llegó sin apartar`() {
         for (giro in listOf("RESTAURANT", "cafe")) assertEquals("reserva", cosaQueSeReserva(giro))

@@ -109,11 +109,12 @@ fun CreateReservationScreen(
         // Failure branch was silently dropped: the button just re-enabled
         // and nothing happened (fields ARE preserved in the VM's draft).
         result?.onFailure { error ->
-            if (error is com.avoqado.pos.reservations.data.ReservationRepository.AvisoNeutro) {
+            if (isEditing && error is com.avoqado.pos.reservations.data.ReservationRepository.UnknownOutcomeException) {
+                onClose() // la ficha, que está debajo, dice que no se sabe y enseña cómo está
+            } else if (error is com.avoqado.pos.reservations.data.ReservationRepository.AvisoNeutro) {
                 val titulo = when {
                     error is com.avoqado.pos.reservations.data.ReservationRepository.LlaveYaUsadaException -> "Revisa la agenda"
                     error !is com.avoqado.pos.reservations.data.ReservationRepository.UnknownOutcomeException -> "Sin conexión"
-                    isEditing -> "No sabemos si se guardó"
                     else -> NO_SABEMOS_SI_SE_CREO
                 }
                 aviso = titulo to error.message.orEmpty()

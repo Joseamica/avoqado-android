@@ -22,10 +22,9 @@ import com.avoqado.pos.reservations.domain.CreateReservationDraft
 import com.avoqado.pos.reservations.domain.MesasOcupadas
 import com.avoqado.pos.reservations.domain.ReservationAction
 import com.avoqado.pos.reservations.domain.ReservationStateMachine
-import com.avoqado.pos.reservations.domain.TIPOS_QUE_SE_RESERVAN
 import com.avoqado.pos.reservations.domain.cosaQueSeReserva
 import com.avoqado.pos.reservations.domain.seReserva
-import com.avoqado.pos.reservations.domain.servicioOpcional
+import com.avoqado.pos.reservations.domain.reservaMesas
 import com.avoqado.pos.reservations.presentation.components.displayLabel
 import com.avoqado.pos.tables.data.Table
 import com.avoqado.pos.tables.data.TablesRepository
@@ -162,10 +161,9 @@ class CreateReservationViewModel @Inject constructor(
     }
 
     private var editingId: String? = null
-    /** Al editar, la reserva como se leyó la última vez: viaja lo que la persona cambió desde ahí. */
+    /** Al editar, la reserva como se leyó al abrir: viaja lo que la persona cambió desde ahí. */
     private var leida: CreateReservationDraft? = null
-    /** Al editar, lo que se mandó sin respuesta y sin poder releer: igual, se repite con su llave; si algo cambió, primero se lee. */
-    private var enDuda: com.avoqado.pos.reservations.data.model.UpdateReservationRequest? = null
+    private var cargaAlEditar: Job? = null
     /** Lo que se aparta sin servicio. `null`: todavía no se leen los Ajustes, y no se adivina. */
     private var duracionSinServicio: Int? = null
     private var promoteWaitlistId: String? = null
@@ -195,13 +193,9 @@ class CreateReservationViewModel @Inject constructor(
 
     /** Al editar: la reserva ya venía sin servicio (una mesa). El lugar de una clase tampoco lo trae y no es lo mismo. */
     private val _editandoMesa = MutableStateFlow(false)
-    /** Sin catálogo (no ha llegado, falló o su puesto no lo puede ver) no se sabe si ofrece servicios: se piden. */
-    val servicioOpcional: StateFlow<Boolean> = combine(
-        _tables, _isEditing, _editandoMesa, productsRepository.products,
-    ) { mesas, editando, deMesa, productos ->
-        if (editando) return@combine deMesa
-        val ofreceServicios = productos.isEmpty() || productos.any { it.active != false && it.type in TIPOS_QUE_SE_RESERVAN }
-        servicioOpcional(secureStorage.venueType, mesas.any { it.seReserva }, ofreceServicios)
+    /** hz:b0318b41:D1: una mesa se reserva sin elegir servicio. */
+    val servicioOpcional: StateFlow<Boolean> = combine(_isEditing, _editandoMesa) { editando, deMesa ->
+        if (editando) deMesa else reservaMesas(secureStorage.venueType)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     /** El rato de esta reserva. [minutos] `null`: los que el negocio aparta por omisión, que los sabe el SERVIDOR. */
@@ -510,46 +504,26 @@ class CreateReservationViewModel @Inject constructor(
         _customerError.value = null
     }
 
-    /** Toda lectura al editar pasa por aquí. Falso: ya no se puede editar y la pantalla dice por qué. */
-    private fun ponerLeida(r: Reservation): Boolean {
-        // La ficha abierta en esta tablet puede ir atrás: otra ya marcó la llegada y «Guardar» sólo daría un rechazo.
-        if (!ReservationStateMachine.canExecute(r.status, ReservationAction.UPDATE)) {
-            _editLoaded.value = false
-            _editLoadError.value = "Esta $cosa ya está como «${r.status.displayLabel}» y no se puede editar."
-            return false
-        }
-        val comoEsta = seedFromReservation(_draft.value, r)
-        leida = comoEsta
-        enDuda = null
-        savedStateHandle.remove<String>(LLAVE_DEL_FORMULARIO) // lo que se toque ahora es otro cambio, sobre lo recién leído
-        _editandoMesa.value = r.productId == null && r.noEsDeClase
-        _draft.value = comoEsta
-        refreshStaffForCurrentProduct() // la lista que venía en camino era del servicio que se había elegido
-        reconcileSelectedProduct()
-        _editLoaded.value = true
-        return true
-    }
-
-    /** Se perdió una respuesta y la persona ya cambió algo: antes de mandar otra cosa, cómo quedó. */
-    private suspend fun leerAntesDeMandar(id: String): Result<Reservation?> = repository.fetchOne(id).fold(
-        onSuccess = { Result.failure(ReservationRepository.UnknownOutcomeException(EDITAR_ASI_QUEDO, it)) },
-        onFailure = {
-            Result.failure(
-                if (com.avoqado.pos.core.data.network.ServerErrorText.isOffline(it)) {
-                    ReservationRepository.OfflineRequiredException(ReservationRepository.mensajeSinRed(ReservationAction.UPDATE))
-                } else {
-                    Exception(com.avoqado.pos.core.data.network.ServerErrorText.humanize(it, "No pudimos ver cómo quedó la $cosa. Toca «Guardar» otra vez."))
-                },
-            )
-        },
-    )
-
     fun retryEditLoad() {
         val id = editingId ?: return
+        if (cargaAlEditar?.isActive == true) return // dos toques en «Reintentar»: la segunda lectura borraría lo que ya se escribió
         _editLoadError.value = null
-        viewModelScope.launch {
+        cargaAlEditar = viewModelScope.launch {
             repository.fetchOne(id)
-                .onSuccess { ponerLeida(it) }
+                .onSuccess { r ->
+                    // La ficha abierta en esta tablet puede ir atrás: otra ya marcó la llegada y «Guardar» sólo daría un rechazo.
+                    if (!ReservationStateMachine.canExecute(r.status, ReservationAction.UPDATE)) {
+                        _editLoadError.value = "Esta $cosa ya está como «${r.status.displayLabel}» y no se puede editar."
+                        return@onSuccess
+                    }
+                    // Si Android recuperó la pantalla, lo que se cambie ahora es otro cambio, sobre lo recién leído.
+                    savedStateHandle.remove<String>(LLAVE_DEL_FORMULARIO)
+                    _draft.update { borrador -> seedFromReservation(borrador, r) }
+                    leida = _draft.value
+                    _editandoMesa.value = r.productId == null && r.noEsDeClase
+                    reconcileSelectedProduct()
+                    _editLoaded.value = true
+                }
                 .onFailure { e ->
                     _editLoadError.value = if (com.avoqado.pos.core.data.network.ServerErrorText.isOffline(e)) {
                         ReservationRepository.mensajeSinRed(com.avoqado.pos.reservations.domain.ReservationAction.UPDATE)
@@ -627,11 +601,8 @@ class CreateReservationViewModel @Inject constructor(
             val requestDraft = if (sinServicio) d.copy(durationMinutes = duracionSinServicio ?: d.durationMinutes) else d
             val useBaseWindow = usesStaffAwareAppointment(requestDraft)
             val llave = llaveDelFormulario()
-            val cambios = requestDraft.toUpdateRequest(leida ?: requestDraft)
-            val primeroLeer = enDuda != null && enDuda != cambios
-            val respuesta = if (_isEditing.value && editingId != null) {
-                if (primeroLeer) leerAntesDeMandar(editingId!!)
-                else repository.updateReservation(editingId!!, cambios, llave)
+            val r = if (_isEditing.value && editingId != null) {
+                repository.updateReservation(editingId!!, requestDraft.toUpdateRequest(leida ?: requestDraft), llave)
             } else {
                 repository.createReservation(
                     requestDraft.toRequest(
@@ -646,23 +617,18 @@ class CreateReservationViewModel @Inject constructor(
             // Al EDITAR, esa llave ya dio su resultado con otros datos: el siguiente intento lleva otra. Al CREAR no (Codex A4 #2):
             // ese resultado es una cita que sí se creó; si la persona regresa a los datos de entonces, la misma llave repite ese
             // folio en vez de hacer otro.
-            val r = when {
-                !_isEditing.value -> respuesta
-                respuesta.exceptionOrNull() is ReservationRepository.LlaveYaUsadaException -> respuesta.also {
-                    savedStateHandle.remove<String>(LLAVE_DEL_FORMULARIO)
-                }
-                // Codex A4 #9: con la duda, el formulario enseña la reserva como la tiene el SERVIDOR (no lo que se escribió).
-                else -> (respuesta.exceptionOrNull() as? ReservationRepository.UnknownOutcomeException)?.current?.let { releida ->
-                    if (ponerLeida(releida)) {
-                        Result.failure(ReservationRepository.UnknownOutcomeException(if (primeroLeer) EDITAR_ASI_QUEDO else EDITAR_SIN_SABER_CON_RELEIDA, releida))
-                    } else {
-                        Result.failure(Exception(_editLoadError.value))
-                    }
-                } ?: respuesta
+            if (_isEditing.value && r.exceptionOrNull() is ReservationRepository.LlaveYaUsadaException) {
+                savedStateHandle.remove<String>(LLAVE_DEL_FORMULARIO)
             }
             val duda = r.exceptionOrNull() as? ReservationRepository.UnknownOutcomeException
-            if (duda != null && !_isEditing.value) _altaEnDuda.value = true
-            if (duda != null && _isEditing.value && duda.current == null) enDuda = cambios
+            if (duda != null && _isEditing.value) {
+                // Sin respuesta, como «Cancelar» y «Reagendar»: el formulario se cierra (sigue en «Guardando…», ya no manda nada) y la ficha
+                // dice que no se sabe y enseña cómo está. Aquí no se adivina qué quedó.
+                repository.dejarAviso(editingId!!, ReservationRepository.Aviso(duda.message.orEmpty(), sinRed = true, duda.current))
+                _result.value = Result.failure(duda)
+                return@launch
+            }
+            if (duda != null) _altaEnDuda.value = true
             if (r.isFailure) preguntarMesas() // si la rechazó porque la acaban de apartar, que ya salga «Ocupada»
             val apiError = r.exceptionOrNull() as? ReservationApiException
             if (apiError?.code == "OVER_CAPACITY_CONFIRMATION_REQUIRED") {
@@ -750,8 +716,5 @@ class CreateReservationViewModel @Inject constructor(
     companion object {
         const val LLAVE_DEL_FORMULARIO = "d6LlaveDelFormulario"
         private val MESES = listOf("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
-        const val EDITAR_SIN_SABER_CON_RELEIDA =
-            "Sin conexión: no sabemos si se guardó. Aquí ves la reserva como está guardada ahora."
-        const val EDITAR_ASI_QUEDO = "Aquí ves la reserva como está guardada ahora. Si falta tu cambio, hazlo otra vez y toca «Guardar»."
     }
 }
