@@ -113,6 +113,32 @@ class ExchangePinGateTest {
         coVerify(exactly = 1) { pin.preauthorize("payments:refund") } // sólo cuando de verdad se iba a abrir
     }
 
+    @Test fun `D2 - Cambio y Emitir reembolso nunca quedan abiertos los dos`() = runTest(scheduler) {
+        for (canRefund in listOf(true, false)) {
+            coEvery { pin.preauthorize("payments:refund") } returns true
+            val lectura = CompletableDeferred<com.avoqado.pos.transactions.data.PendingRefund?>()
+            val vm = vm(canRefund, reembolsos = mockk(relaxed = true) { coEvery { pendiente(any(), any(), any()) } coAnswers { lectura.await() } })
+            vm.onExchangeTapped()
+            vm.onIssueRefundTapped() // mientras Cambio lee el aparato
+            lectura.complete(null)
+            advanceUntilIdle()
+            vm.onIssueRefundTapped() // y ya con Cambio a la vista
+            advanceUntilIdle()
+            assertEquals(sale, vm.exchangeTransaction.value)
+            assertFalse("canRefund=$canRefund", vm.issueRefundSheetVisible.value)
+
+            val decision = CompletableDeferred<Boolean>()
+            coEvery { pin.preauthorize("payments:refund") } coAnswers { decision.await() }
+            val alReves = vm(canRefund)
+            alReves.onIssueRefundTapped()
+            alReves.onExchangeTapped()
+            decision.complete(true)
+            advanceUntilIdle()
+            assertTrue("canRefund=$canRefund", alReves.issueRefundSheetVisible.value)
+            assertNull("canRefund=$canRefund", alReves.exchangeTransaction.value)
+        }
+    }
+
     @Test fun `offline and disabled entries never ask PIN or open`() = runTest(scheduler) {
         val vm = vm()
         every { monitor.isOnline() } returns false

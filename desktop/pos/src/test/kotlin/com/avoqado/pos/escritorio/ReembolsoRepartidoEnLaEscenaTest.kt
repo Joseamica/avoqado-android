@@ -6,6 +6,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -16,14 +17,19 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -32,8 +38,11 @@ import com.avoqado.escritorio.ActividadDeEscritorio
 import com.avoqado.escritorio.Bitacora
 import com.avoqado.escritorio.Escritorio
 import com.avoqado.escritorio.configuracionDeAndroid
+import com.avoqado.pos.bloqueo.PantallaDelPos
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.network.ManagerOverrideCoordinator
 import com.avoqado.pos.designsystem.components.LocalEsEscritorio
+import com.avoqado.pos.designsystem.components.TecladoDelGerente
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.payment.data.TerminalPaymentService
 import com.avoqado.pos.transactions.data.DesenlaceDeReembolso
@@ -62,7 +71,11 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.test.fail
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 
@@ -143,6 +156,8 @@ class ReembolsoRepartidoEnLaEscenaTest {
     private val abierta = mutableStateOf(true)
     private var aviso: String? = null
     private var rechazos = 0
+    private var cerradas = 0
+    private val delGerente get() = Escritorio.inyector.getInstance(ManagerOverrideCoordinator::class.java)
     @Volatile private var sinConfirmar: PendingRefund? = null
 
     private fun pantalla(ancho: Int = 1007, alto: Int = 601, operacion: Transaction = venta, prueba: ComposeUiTest.() -> Unit) =
@@ -170,10 +185,11 @@ class ReembolsoRepartidoEnLaEscenaTest {
                 ) {
                     val detalle = rememberCoroutineScope() // como el modelo del detalle: sobrevive a girar y a cerrar la hoja
                     AvoqadoTheme(darkTheme = false) { key(montaje.intValue) {
+                        TecladoDelGerente(delGerente) { null } // en la raíz, como en la app
                         if (abierta.value) IssueRefundSheet(
                             transaction = releida.value ?: operacion, maxRefundable = operacion.remainingRefundable, refundRepository = repositorio,
                             terminalPaymentService = terminales,
-                            puedeDevolverEnEfectivo = true, codigoDeEncargadoActivo = false, onDismiss = {}, releerVenta = { rechazos++ },
+                            puedeDevolverEnEfectivo = true, codigoDeEncargadoActivo = false, onDismiss = { cerradas++ }, releerVenta = { rechazos++ },
                             enviar = { pedido -> detalle.async {
                                 EnvioDeReembolso(repositorio, guardados).enviar(pedido).also {
                                     if (it is DesenlaceDeReembolso.Hecho || it is DesenlaceDeReembolso.Pendiente) {
@@ -618,7 +634,7 @@ class ReembolsoRepartidoEnLaEscenaTest {
             onNodeWithText("Reembolsar $800.00").performClick()
             hasta("sale") { enviados.size == 1 }
             montaje.intValue++
-            waitForIdle()
+            esperar("Reembolsando $800.00…")
             loElegidoSeQueda()
             onAllNodesWithText("Chamarra")[1].assertIsNotEnabled()
             assertTrue(onAllNodes(hasText("Reembolsar $800.00") and isEnabled()).fetchSemanticsNodes().isEmpty(), "se pudo mandar otro")
@@ -638,6 +654,41 @@ class ReembolsoRepartidoEnLaEscenaTest {
             hasta("se relee la venta") { rechazos == 1 }
             assertEquals(1, enviados.size)
         }
+
+    /** Como Square: la cajera que se iba a otra venta a medio reembolso no se enteraba de que no se hizo. */
+    @Test fun `P1 mientras va en camino no se puede salir, el PIN del gerente sale encima, y al contestar se quita sola`() {
+        val suelta = CountDownLatch(1).also { esperaAlReembolsar = it }
+        respuestas += 400 to """{"success":false,"message":"Ese producto ya se devolvió"}"""
+        val gerente = CoroutineScope(Dispatchers.Default)
+        pantalla {
+            escoger()
+            esperar("Reembolsar $800.00")
+            onNodeWithText("Reembolsar $800.00").performClick()
+            esperar("Reembolsando $800.00…")
+            assertTrue(PantallaDelPos.guardandoAlta.value, "ni las pestañas ni la persona cambian")
+            repeat(onAllNodesWithContentDescription("Cerrar").fetchSemanticsNodes().size) { onAllNodesWithContentDescription("Cerrar")[it].performClick() }
+            onNodeWithText("Cancelar").performClick()
+            onNodeWithText("Reembolsando $800.00…").performKeyInput { pressKey(Key.Escape) }
+            waitForIdle()
+            assertEquals(0, cerradas)
+            assertTrue(hay("Reembolsando $800.00…"))
+
+            gerente.launch { delGerente.preauthorize("payments:refund") }
+            esperar("Se necesita autorización")
+            onAllNodes(hasContentDescription("Cerrar") and isEnabled()).onLast().performClick()
+            hasta("el PIN se puede tocar") { !hay("Se necesita autorización") }
+            assertTrue(hay("Reembolsando $800.00…"))
+
+            suelta.countDown()
+            esperar("Ese producto ya se devolvió")
+            assertFalse(hay("Reembolsando"))
+            assertFalse(PantallaDelPos.guardandoAlta.value)
+            onNodeWithText("Cancelar").performClick()
+            waitForIdle()
+            assertEquals(1, cerradas, "ya con la respuesta sí se puede cerrar")
+        }
+        gerente.cancel()
+    }
 
     @Test fun `un no por permiso suelta la hoja - la cajera puede escoger otra cosa`() {
         respuestas += 403 to """{"success":false,"message":"No tienes permiso"}"""

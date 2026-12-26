@@ -876,6 +876,7 @@ class ReembolsoASaldoTest {
             respuesta(503, """{"success":false,"message":"x"}"""),
             respuesta(409, """{"success":false,"code":"REFUND_AUTHORITY_CHANGED","message":"Reintenta en un momento."}"""),
             perdida(),
+            respuesta(201, okEfectivo).setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY), // sí se hizo; el cuerpo llegó cortado
         )
         for ((n, duda) in dudas.withIndex()) {
             server.enqueue(duda)
@@ -932,51 +933,52 @@ class ReembolsoASaldoTest {
         assertNull(store.pendiente("venue", "payment"))
     }
 
-    /** La cajera cerró la hoja y ya atiende a otro cliente cuando se sabe qué pasó. */
-    @Test fun `D2 P1 - si ya se ve otra venta, la lista dice lo que quedó sin confirmar y lo que no se hizo`() = runBlocking {
+    /** Como Square: nadie se va a otra venta a medio reembolso, así que quien lo mandó siempre ve ahí mismo cómo quedó. */
+    @Test fun `D2 P1 - con el reembolso en camino no se cambia de venta, y cómo quedó se dice en la suya`() = runBlocking {
         val vm = vm(conRed, ventaDe())
-        coEvery { transaccionesDePrueba.fetchTransactionDetail("ajeno", "actor", "venue") } returns ventaDe("otra-cuenta").copy(id = "ajeno")
-        suspend fun mandarYPasarAOtra(contesta: MockResponse) {
-            vm.selectTransaction("payment")
-            withTimeout(5_000) { vm.selectedTransaction.first { it?.id == "payment" } }
-            server.enqueue(contesta.setHeadersDelay(300, TimeUnit.MILLISECONDS))
-            vm.tocarYEsperar { enviarReembolso(enEfectivo()); selectTransaction("ajeno") }
-            withTimeout(5_000) { vm.pendingExchangeNotices.first { it.isNotEmpty() } }
-            assertNull("no se escribe en la venta de otro cliente", vm.avisoDeReembolso.value)
-            assertNull(vm.reembolsoPendiente.value)
-        }
-        mandarYPasarAOtra(respuesta(503, "{}"))
-        assertEquals(listOf("payment" to "Reembolso de $300.00 sin confirmar (lo pidió Lupita). Toca para verlo."),
-            vm.pendingExchangeNotices.value.map { it.paymentId to it.message })
-        vm.openPendingExchange("payment")
-        withTimeout(5_000) { vm.reembolsoPendiente.first { it != null } }
-        server.enqueue(respuesta(201, okEfectivo))
-        vm.tocarYEsperar { confirmarReembolsoPendiente() }
-        withTimeout(5_000) { vm.pendingExchangeNotices.first { it.isEmpty() } }
-
-        mandarYPasarAOtra(respuesta(400, """{"success":false,"message":"No hay suficiente efectivo en la caja"}"""))
-        val aviso = "No se hizo el reembolso de $300.00: No hay suficiente efectivo en la caja"
-        assertEquals(listOf(aviso), vm.pendingExchangeNotices.value.map { it.message })
-        vm.openPendingExchange("payment")
-        assertEquals("al abrir su venta lo dice ella", aviso, vm.avisoDeReembolso.value)
-        withTimeout(5_000) { vm.pendingExchangeNotices.first { it.isEmpty() } }
-    }
-
-    @Test fun `D2 P1 - el desenlace también llega a otro cobro de la misma cuenta que se esté viendo`() = runBlocking {
-        val vm = vm(conRed, ventaDe())
-        coEvery { transaccionesDePrueba.fetchTransactionDetail("hermano", "actor", "venue") } returns ventaDe().copy(id = "hermano")
         vm.selectTransaction("payment")
         withTimeout(5_000) { vm.selectedTransaction.first { it != null } }
-        server.enqueue(respuesta(201, okEfectivo).setHeadersDelay(500, TimeUnit.MILLISECONDS))
-        vm.tocarYEsperar {
-            enviarReembolso(enEfectivo())
-            runBlocking { withTimeout(5_000) { while (store.pendiente("venue", "payment") == null) kotlinx.coroutines.delay(5) } }
-            selectTransaction("hermano")
+        suspend fun sinPoderSalir(contesta: MockResponse, toque: TransactionsViewModel.() -> Unit) {
+            val antes = server.requestCount
+            server.enqueue(contesta.setHeadersDelay(500, TimeUnit.MILLISECONDS))
+            vm.tocarYEsperar {
+                toque()
+                runBlocking { withTimeout(5_000) { while (server.requestCount == antes) kotlinx.coroutines.delay(5) } }
+                selectTransaction("ajeno")
+                clearSelection()
+                assertEquals("payment", selectedTransactionId.value)
+                assertEquals("payment", selectedTransaction.value?.id)
+            }
         }
-        assertEquals("hermano", vm.selectedTransaction.value?.id)
-        assertEquals("Se confirmó el reembolso", vm.avisoDeReembolso.value)
-        assertNull("ya no lo frena", vm.reembolsoPendiente.value)
-        assertFalse(withTimeout(5_000) { vm.reembolsoBloqueado.first { !it } })
+        sinPoderSalir(respuesta(503, "{}")) { enviarReembolso(enEfectivo()) }
+        assertEquals(TextosCambio.REEMBOLSO_NO_CONFIRMADO, vm.avisoDeReembolso.value)
+        assertNotNull(vm.reembolsoPendiente.value)
+        val sinEfectivo = """{"success":false,"message":"No hay suficiente efectivo en la caja"}"""
+        sinPoderSalir(respuesta(400, sinEfectivo)) { confirmarReembolsoPendiente() }
+        assertEquals("No hay suficiente efectivo en la caja", vm.avisoDeReembolso.value)
+        assertNull(vm.reembolsoPendiente.value)
+        sinPoderSalir(respuesta(400, sinEfectivo)) { enviarReembolso(enEfectivo("llave-de-otro-intento")) }
+        assertEquals("No hay suficiente efectivo en la caja", vm.avisoDeReembolso.value)
+        vm.selectTransaction("ajeno")
+        assertEquals("con todo contestado sí se cambia", "ajeno", vm.selectedTransactionId.value)
+        assertNull("no se escribe en la venta de otro cliente", vm.avisoDeReembolso.value)
+    }
+
+    /** Con dos direcciones (IPv4 e IPv6) la primera falla viaja escondida en la segunda; con la red lenta, ni siquiera dice «no conectó». */
+    @Test fun `D2 P1 - sin conectar con ninguna dirección, o sin conectar a tiempo, tampoco salió`() = runBlocking {
+        val dosDirecciones = object : okhttp3.Dns {
+            override fun lookup(hostname: String) = listOf("::1", "127.0.0.1").map(java.net.InetAddress::getByName)
+        }
+        val clientes = listOf(
+            clienteDePrueba().retryOnConnectionFailure(true).dns(dosDirecciones).build(),
+            clienteDePrueba().addInterceptor { throw java.net.SocketTimeoutException("failed to connect after 10000ms") }.build(),
+        )
+        for ((n, cliente) in clientes.withIndex()) {
+            val mio = RefundRepository(secure, cliente).also { it.baseUrl = "http://muerto.local:1/api/v1" }
+            assertEquals("caso $n", DesenlaceDeReembolso.Rechazado(TextosCambio.REEMBOLSO_NO_SALIO_SIN_RED, null, definitivo = false),
+                EnvioDeReembolso(mio, store).enviar(enEfectivo("llave-$n-abcdef")))
+            assertNull("caso $n", store.pendiente("venue", "payment"))
+        }
     }
 
     @Test fun `D2 P1 - al confirmar, un 403 y una red caída no lo borran, y un no definitivo sí`() = runBlocking {

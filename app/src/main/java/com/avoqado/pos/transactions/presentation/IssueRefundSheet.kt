@@ -76,8 +76,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.avoqado.pos.designsystem.components.AvoqadoBrandLoader
+import com.avoqado.pos.designsystem.components.AvoqadoFullScreenModal
 import com.avoqado.pos.designsystem.components.AvoqadoFullscreenHeader
 import com.avoqado.pos.designsystem.components.AvoqadoPillTextField
 import com.avoqado.pos.designsystem.components.FullscreenHeaderNav
@@ -386,7 +389,7 @@ fun IssueRefundSheet(
     // 🔴 Esto NO registra un reembolso en Avoqado: la TPV lo registra ella sola
     // cuando el dinero se mueve. Registrarlo también aquí lo contaría dos veces.
     var enviandoATerminal by remember(transaction.id) { mutableStateOf(false) }
-    val cerrar: () -> Unit = { BorradorDelReembolso.olvidar(borrador); onDismiss() }
+    val cerrar: () -> Unit = { if (envio == null) { BorradorDelReembolso.olvidar(borrador); onDismiss() } }
     var terminalesParaElegir by remember(transaction.id) {
         mutableStateOf<List<com.avoqado.pos.payment.data.OnlineTerminal>>(emptyList())
     }
@@ -630,6 +633,8 @@ fun IssueRefundSheet(
     ) {
         val bandaScroll = rememberScrollState()
         val pieScroll = rememberScrollState()
+        // Adentro de la hoja: al girar la tableta, su ventana siempre vuelve a abrirse encima.
+        if (envio != null) ReembolsoEnCamino(TextosCambio.reembolsando(centavosDelImporte(importeQueSale)))
         AvoqadoFullscreenHeader(
             title = "Emitir reembolso",
             onNav = cerrar,
@@ -1896,7 +1901,8 @@ internal fun formatRefundError(throwable: Throwable, refundMethod: String?): Str
  * y lo último que falla es la reconexión (Codex r3). Por eso nunca se dice «no se hizo» ni se invita a repetirlo a ciegas.
  */
 private fun textoDeFalloDeRed(error: Throwable): String? = when {
-    error is java.net.UnknownHostException || error is java.net.ConnectException || error is java.net.NoRouteToHostException ->
+    error is java.net.UnknownHostException || error is java.net.ConnectException || error is java.net.NoRouteToHostException ||
+        error is com.avoqado.pos.transactions.data.ReembolsoNoSalio ->
         TextosCambio.REEMBOLSO_SIN_RED
     // `servidor:` quiere decir que sí hay red y que contestó (ver D3): ahí no se dice «Sin conexión».
     error is com.avoqado.pos.core.data.network.SesionSinRenovar && !error.motivo.startsWith("servidor:") -> TextosCambio.REEMBOLSO_SIN_RED
@@ -2189,6 +2195,26 @@ private fun campoQueNoSePierde(todoSeDesliza: Boolean): Modifier {
         }
     }
     return Modifier.bringIntoViewRequester(aLaVista).onFocusChanged { conFoco = it.isFocused }
+}
+
+/**
+ * hz:801a9cf9:D2: como Square, no se sale de aquí hasta saber cómo quedó el reembolso. La cajera que se iba a otra venta no se enteraba de
+ * que no se hizo. Siempre termina: el envío tiene plazos (`clienteDelReembolso`). El PIN del gerente sale encima.
+ */
+@Composable
+internal fun ReembolsoEnCamino(texto: String) {
+    AvoqadoFullScreenModal(title = "Reembolso", onDismiss = {}, enviando = true) {
+        Column(
+            Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.lg, Alignment.CenterVertically),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            AvoqadoBrandLoader()
+            Text(texto, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
+            Text(TextosCambio.NO_CIERRES_LA_APP, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center)
+        }
+    }
 }
 
 /** «Hay más abajo»: el degradado al borde de lo que se desliza. No recibe toques: el dedo pasa a lo de atrás. */

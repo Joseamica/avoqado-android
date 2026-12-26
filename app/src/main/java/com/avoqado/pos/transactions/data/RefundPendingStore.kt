@@ -7,7 +7,6 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.avoqado.pos.core.data.network.SesionSinRenovar
-import com.avoqado.pos.core.data.network.nuncaSalio
 import com.avoqado.pos.core.util.formatMoneyFromCents
 import com.avoqado.pos.transactions.data.model.DEVOLVER_CON_SALDO
 import com.avoqado.pos.transactions.data.model.esRechazoDefinitivoDeSaldo
@@ -149,7 +148,7 @@ private val SIGUE_GUARDADO = DesenlaceDeReembolso.Pendiente(TextosCambio.REEMBOL
 
 /** ¿Consta que no se hizo? Un envío que nunca conectó sólo lo prueba si fue el [primero]: al confirmar, la duda es del anterior. */
 private fun noSeHizo(e: Throwable, primero: Boolean): Boolean =
-    if (primero) (e as? RefundApiException)?.noEntro == true || e is SesionSinRenovar || nuncaSalio(e) else (e as? RefundApiException)?.esDefinitivo == true
+    if (primero) (e as? RefundApiException)?.noEntro == true || e is SesionSinRenovar || e is ReembolsoNoSalio else (e as? RefundApiException)?.esDefinitivo == true
 
 private fun textoDeQueNoSeHizo(e: Throwable, refundMethod: String?): String = when {
     // Alguien lo rehízo por otro lado: que nadie entregue el dinero dos veces.

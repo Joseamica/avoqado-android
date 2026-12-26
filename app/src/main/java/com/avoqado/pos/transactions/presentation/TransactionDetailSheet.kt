@@ -222,6 +222,11 @@ fun TransactionDetailPanel(
     }
 
     // Refund bottom sheet disabled — see TODO above for risk details.
+
+    // «Confirmar estado», que se toca aquí. El que sale de la hoja lo cubre ella.
+    val enCamino by viewModel.reembolsoEnCamino.collectAsState()
+    val enLaHoja by viewModel.issueRefundSheetVisible.collectAsState()
+    enCamino?.takeIf { !enLaHoja }?.let { ReembolsoEnCamino(TextosCambio.confirmandoReembolso(it.importeCents)) }
 }
 
 /** El reembolso sin confirmar de la venta abierta y el último aviso de su envío. */

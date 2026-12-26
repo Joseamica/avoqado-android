@@ -112,9 +112,9 @@ class RefundSplitTest {
     @Test fun `P1 un no del SERVIDOR prueba que ese intento no entro, y nada mas`() {
         fun noEntro(estado: Int, code: String? = null, suyo: Boolean = true) =
             com.avoqado.pos.transactions.data.RefundApiException(estado, "no", code, suyo).noEntro
-        listOf(400, 401, 403, 409, 429).forEach { assertTrue("$it", noEntro(it)) }
-        assertTrue(noEntro(409, "REFUND_AUTHORITY_CHANGED"))
-        listOf(408, 500, 503).forEach { assertTrue("$it pudo quedar hecho", !noEntro(it)) }
+        listOf(400, 401, 403, 409).forEach { assertTrue("$it", noEntro(it)) }
+        assertTrue("se contesta antes de mirar la llave", !noEntro(409, "REFUND_AUTHORITY_CHANGED"))
+        listOf(408, 429, 500, 503).forEach { assertTrue("$it pudo quedar hecho", !noEntro(it)) }
         assertTrue("un proxy no prueba nada", !noEntro(403, suyo = false))
     }
 

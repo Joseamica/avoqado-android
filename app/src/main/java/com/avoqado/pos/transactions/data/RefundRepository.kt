@@ -38,6 +38,8 @@ import android.util.Log
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
 import com.avoqado.pos.core.data.network.SelloDePeticion
+import com.avoqado.pos.core.data.network.SesionCambiada
+import com.avoqado.pos.core.data.network.SesionSinRenovar
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -47,6 +49,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -81,6 +84,9 @@ class RefundApiException(
  * salir y se quedó sin respuesta, un «tu sesión venció» o un «sin conexión» del último no prueban que el reembolso no se hizo.
  */
 private class EnviosSinRespuesta { @Volatile var hubo = false }
+
+/** Ningún envío de este reembolso se quedó sin respuesta: no conectó, o todos los que salieron traen un «no» de NUESTRO servidor. */
+class ReembolsoNoSalio(causa: IOException) : IOException(causa.message, causa)
 
 @Serializable
 data class RefundResult(
@@ -360,16 +366,26 @@ class RefundRepository @Inject constructor(
             }
         } catch (e: Exception) {
             Log.e(TAG, "❌ Associated refund error: ${e.message}")
-            Result.failure(if (envios.hubo && e is IOException) IOException("Un envío anterior se quedó sin respuesta", e) else e)
+            Result.failure(when {
+                e !is IOException || !envios.hubo && (e is SesionSinRenovar || e is SesionCambiada) -> e
+                envios.hubo -> IOException("Un envío anterior se quedó sin respuesta", e)
+                else -> ReembolsoNoSalio(e)
+            })
         }
     }
 
-    /** El de siempre, que además anota en [EnviosSinRespuesta] cada envío que salió y no trajo una respuesta cierta. */
+    /**
+     * El de siempre, que además anota en [EnviosSinRespuesta] cada envío que salió y no trajo un «no» cierto: un 2xx cuenta hasta que se lee
+     * entero, y uno sin su eco lo pudo contestar un intermediario. Con plazos cortos: la cajera no puede salir de la pantalla hasta saber
+     * qué pasó. Van por tramo y no por llamada: el PIN del gerente se teclea dentro de la misma llamada.
+     */
     private val clienteDelReembolso by lazy {
-        client.newBuilder().addNetworkInterceptor { chain ->
+        client.newBuilder().connectTimeout(10, TimeUnit.SECONDS).writeTimeout(10, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS).addNetworkInterceptor { chain ->
             val envios = chain.request().tag(EnviosSinRespuesta::class.java)
             try {
-                chain.proceed(chain.request()).also { if (it.code == 408 || it.code >= 500) envios?.hubo = true }
+                chain.proceed(chain.request()).also {
+                    if (it.code !in 400..499 || it.code == 408 || it.header(CORRELACION) != chain.request().header(CORRELACION)) envios?.hubo = true
+                }
             } catch (e: IOException) {
                 envios?.hubo = true
                 throw e
