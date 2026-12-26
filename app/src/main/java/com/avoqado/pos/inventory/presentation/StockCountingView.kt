@@ -605,7 +605,8 @@ internal fun sugerenciasDelConteo(
             sinAcentos(stock.name).contains(nombre) ||
                 (stock.sku?.contains(texto, ignoreCase = true) == true)
             )
-    }.take(10)
+        // Sólo caben diez: el código tal cual va primero, o «CAFE» se queda fuera detrás de diez «Café…».
+    }.sortedByDescending { it.sku.equals(texto, ignoreCase = true) }.take(10)
 }
 
 /**

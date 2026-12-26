@@ -38,6 +38,15 @@ class BuscadoresSinAcentosTest {
         assertEquals("un codigo no pierde su Ñ", emptyList<String>(), ids("pin-"))
     }
 
+    /** Codex r1 #1 y #4: sólo salen diez, y dos letras que se ven iguales no son la misma. */
+    @Test fun `un codigo tal cual no se queda fuera detras de diez nombres, y la micra se encuentra con cualquiera de sus dos letras`() {
+        val cafes = (1..10).map { StockItem(id = "c$it", name = "Café $it") }
+        val insumo = StockItem(id = "i", name = "Grano tostado", sku = "CAFE")
+        assertEquals("i", sugerenciasDelConteo(cafes, listOf(insumo), emptySet(), "cafe").first().id)
+        val filtro = StockItem(id = "f", name = "Filtro 5 \u00B5m")
+        assertEquals(listOf("f"), listOf(filtro).filtrarYOrdenar("5 \u03BCm", StockSortOption.NAME_ASC).map { it.id })
+    }
+
     @Test fun `Existencias busca sin acentos y los codigos como siempre`() {
         fun ids(texto: String) = existencias.filtrarYOrdenar(texto, StockSortOption.NAME_ASC).map { it.id }
         for (texto in formas) assertEquals(texto, listOf("1"), ids(texto))

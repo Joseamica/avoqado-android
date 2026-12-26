@@ -4,7 +4,8 @@
 
 ### Fixed
 - **Esc cierra «Clientes» en Mesas, en Cobrar y al terminar la venta (WINDOWS, hz:f240839f:D13).** Sólo cerraba con la X. Cierra nada más «Clientes»: el
-  «Buscar» que quede atrás sigue ahí, y con «Crear cliente» encima Esc no hace nada, para no perder lo escrito. iOS: no aplica (es una tecla de la PC).
+  «Buscar» que quede atrás sigue ahí, y con «Crear cliente» encima Esc no hace nada, para no perder lo escrito. Al vender una tarjeta de regalo se cierra con la X, como hoy: ahí no
+  responde ninguna tecla de atajo. iOS: no aplica (es una tecla de la PC).
 - **«Usar puntos» avisa cuando la venta sólo lleva «Otro importe» (ANDROID y WINDOWS, hz:f240839f:D12).** Dejaba tocar «Continuar» y contestaba un error
   en rojo. Ahora dice «Agrega productos para usar los puntos.» y, con un producto en la venta, se puede. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **La caja ya no se bloquea mientras se usa una ventana (ANDROID y WINDOWS, hz:f240839f:D11).** Un aviso, un menú, el «+» del calendario, «Reprogramar cita»,

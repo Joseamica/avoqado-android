@@ -16,6 +16,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
@@ -27,12 +28,14 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import com.avoqado.escritorio.ConfiguracionDeAndroid
 import com.avoqado.escritorio.Escritorio
+import com.avoqado.escritorio.calendario.CalendarioDeEscritorio
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.designsystem.components.AvoqadoAlertDialog
 import com.avoqado.pos.designsystem.components.AvoqadoDatePickerDialog
 import com.avoqado.pos.designsystem.components.AvoqadoDropdownMenu
 import com.avoqado.pos.designsystem.components.LocalEsEscritorio
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import com.avoqado.pos.escritorio.AppEscritorio
 import com.avoqado.pos.escritorio.BancoDeEscritorio
 import com.avoqado.pos.escritorio.RaizDeEscritorio
 import com.avoqado.pos.pos.presentation.checkout.CuentaDelAtajo
@@ -137,6 +140,19 @@ class CuentaDelAtajoYElBloqueoTest {
     @Test fun `un aviso`() = usarla { AvoqadoAlertDialog({}, { TextButton({}) { Text("Entendido") } }, text = { Text("Toca aquí") }) }
 
     @Test fun `el calendario`() = usarla { AvoqadoDatePickerDialog({}, { TextButton({}) { Text("Listo") } }) { Text("Toca aquí") } }
+
+    /** En la PC el de Informes lo pinta la raíz de la app, fuera de donde se reparte `LocalCandado` (Codex r1 #2). */
+    @Test fun `el calendario de Informes`() = runDesktopComposeUiTest(1280, 800) {
+        enLaCaja { AppEscritorio { } }
+        android.app.DatePickerDialog(null, { _, _, _, _ -> }, 2026, 9, 15).show()
+        cuadros()
+        val aceptar = onNodeWithText("Aceptar").assertExists()
+        assertTrue(trasUnMinuto { cuadros() }, "solo, la caja sí se bloquea")
+        assertFalse(trasUnMinuto { aceptar.performMouseInput { scroll(120f) }; cuadros() }, "el mouse")
+        aceptar.performSemanticsAction(SemanticsActions.RequestFocus)
+        assertFalse(trasUnMinuto { aceptar.performKeyInput { pressKey(Key.DirectionDown) }; cuadros() }, "una tecla")
+        CalendarioDeEscritorio.cancelar()
+    }
 
     @Test fun `un menu`() = usarla { Box { AvoqadoDropdownMenu(true, {}) { DropdownMenuItem({ Text("Toca aquí") }, {}) } } }
 
