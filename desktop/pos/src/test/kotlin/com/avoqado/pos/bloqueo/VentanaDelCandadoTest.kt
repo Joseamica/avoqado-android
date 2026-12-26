@@ -27,6 +27,15 @@ class VentanaDelCandadoTest {
         assertEquals(listOf("visible", "true"), Regex("""\bvisible = (\w+)""").findAll(codigo).map { it.groupValues[1] }.toList())
     }
 
+    // hz:f240839f:D3 (auditoría r1): cada renglón sostiene un caso y ninguno truena si falta.
+    @Test fun `el candado siempre cubre la caja`() {
+        assertTrue("caja.addComponentListener(alMover)" in codigo, "sigue a la caja al moverla o maximizarla")
+        assertTrue("candado.addComponentListener(alMover)" in codigo, "si lo mandan solo al otro monitor (Win+Mayús+→), regresa sobre la caja")
+        assertTrue("caja.addWindowStateListener(alRegresar)" in codigo, "una caja que se tapó minimizada regresa con el candado")
+        assertTrue("caja.addWindowFocusListener(alEnfocar)" in codigo, "al volver a la caja, el PIN se teclea sin un clic")
+        assertTrue("isResizable = false" in codigo, "Compose dejaría arrastrar sus bordes y encogerlo")
+    }
+
     // hz:f240839f:D4: con la cajera escribiendo en otro programa, el candado salía encima y lo que tecleaba caía en el PIN.
     @Test fun `el candado no se pone encima del programa que la cajera usa ni le quita el teclado`() {
         assertFalse("alwaysOnTop" in codigo || "isAlwaysOnTop" in codigo, "sólo tapa la caja")

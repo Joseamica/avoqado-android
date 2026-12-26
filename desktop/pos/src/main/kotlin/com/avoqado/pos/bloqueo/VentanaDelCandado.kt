@@ -106,6 +106,8 @@ fun VentanaDelCandado(contenido: @Composable () -> Unit) {
                 }
             }
             caja.addComponentListener(alMover)
+            // También si se mueve sólo el candado: con dos monitores, Win+Mayús+→ se lo llevaba al otro y destapaba la venta (hz:f240839f:D3).
+            candado.addComponentListener(alMover)
             caja.addWindowStateListener(alRegresar)
             caja.addWindowFocusListener(alEnfocar)
             VentanaDelCandadoAbierta.actual = candado
@@ -113,6 +115,7 @@ fun VentanaDelCandado(contenido: @Composable () -> Unit) {
             onDispose {
                 if (VentanaDelCandadoAbierta.actual === candado) VentanaDelCandadoAbierta.actual = null
                 caja.removeComponentListener(alMover)
+                candado.removeComponentListener(alMover)
                 caja.removeWindowStateListener(alRegresar)
                 caja.removeWindowFocusListener(alEnfocar)
                 // Sólo si el teclado era del candado: si la persona ya está en otro programa, la caja no se le pone encima.
