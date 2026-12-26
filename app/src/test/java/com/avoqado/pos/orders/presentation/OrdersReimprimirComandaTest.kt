@@ -224,6 +224,22 @@ class OrdersReimprimirComandaTest {
         assertEquals("Recoger · REIMPRESIÓN", dispatcherFalso.ultimoOrderType)
     }
 
+    /** hz:0dc01bdd:D1 (Codex r6 #6): tocó una cuenta y enseguida otra; la respuesta de la primera llega al final. */
+    @Test
+    fun `D1 la respuesta atrasada de otra cuenta no cambia lo que dice la reimpresion`() = runTest {
+        val dos = ordenDePrueba.copy(id = "orden-2", type = "DELIVERY", source = "TPV", esDeMesa = true)
+        every { repository.selectedOrder } returns MutableStateFlow(dos)
+        val atrasada = kotlinx.coroutines.CompletableDeferred<OrderDetail?>()
+        coEvery { repository.loadOrderDetail("orden-1", any(), any()) } coAnswers { atrasada.await() }
+        coEvery { repository.loadOrderDetail("orden-2", any(), any()) } returns dos
+        val mesas = mockk<com.avoqado.pos.tables.data.TableServiceRepository>(relaxed = true) {
+            coEvery { alPedirLaCuenta("venue-1") } returns com.avoqado.pos.core.data.sync.AlPedirLaCuenta(9L, emptySet())
+            coEvery { tipoElegidoAqui("venue-1", "orden-2", any()) } answers { "PICKUP".takeIf { thirdArg<Any?>() == null } }
+        }
+        createViewModel(mesas).apply { selectOrder("orden-1"); selectOrder("orden-2"); atrasada.complete(ordenDePrueba); reimprimirComanda("orden-2") }
+        assertEquals("Entrega · REIMPRESIÓN", dispatcherFalso.ultimoOrderType)
+    }
+
     /**
      * hz:0dc01bdd:D1 (Codex r2 #9): la cuenta que abre «Usar puntos» encima de Cobrar no sale de la lista de Cuentas. Ésa la acaba de armar la
      * cajera y nunca es de vales (no se pueden pagar después).

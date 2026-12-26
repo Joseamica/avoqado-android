@@ -223,6 +223,19 @@ class AvisoSinLiberarTest {
         }
     }
 
+    /** hz:0dc01bdd:D1 (Codex r6 #3): la CAJERA gira la tablet mientras la hoja espera su letrero. */
+    @Test fun `D1 girar el aparato mientras se lee el tipo no pierde la liberacion`() = conMesa { vm ->
+        assertTrue(vm.avisarSinLiberar())
+        val disco = CompletableDeferred<Unit>()
+        coEvery { outbox.tiposElegidos(any(), any()) } coAnswers { disco.await(); emptyList() }
+        val pantalla = launch { vm.liberarYCobrar() }
+        runCurrent()
+        pantalla.cancelAndJoin()
+        disco.complete(Unit)
+        advanceUntilIdle()
+        coVerify(exactly = 1) { cocina.act("sucursal", listOf(flan), PreparationAction.RELEASE, 2, any(), any(), any(), any(), "Mesa 5") }
+    }
+
     @Test fun `Liberar y cobrar guarda todo lo retenido y luego sigue el cobro`() = conMesa { vm ->
         assertTrue(vm.avisarSinLiberar(paraDividir = true))
         assertEquals(true, vm.liberarYCobrar()?.paraDividir)

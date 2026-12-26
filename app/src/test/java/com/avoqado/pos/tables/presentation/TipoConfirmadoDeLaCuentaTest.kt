@@ -322,6 +322,51 @@ class TipoConfirmadoDeLaCuentaTest : ConTabletaDePrueba() {
         assertEquals("DELIVERY", alReabrirSinRed())
     }
 
+    /** Codex r6 #2: la ronda ya estaba confirmada y otra caja le separó el flan; la primera lectura buena es la de reimprimir. */
+    @Test fun `reimprimir no deja a la vista la ronda que otra caja ya repartio`() = runTest {
+        laCuentaNoSePuedeLeer()
+        tablet.abrirMesa4()
+        val pantalla = tablet.pantalla()
+        pantalla.loadCheck()
+        esperarHasta("rendirse") { !pantalla.isLoadingCheck.value }
+        tablet.conRed.value = false
+        listOf("Café", "Flan").forEach { pantalla.addProductWithModifiers(com.avoqado.pos.pos.data.model.Product(id = "p-$it", name = it, priceValue = 70.0), 1, emptyList(), null) }
+        val ronda = mandarRonda(pantalla)
+        subeLaCola { _, _ -> confirmado() }
+        assertEquals(listOf("Café", "Flan"), pantalla.queued.value.map { it.item.name })
+        coEvery { api.getOrderDetail(SUCURSAL, any()) } answers { OrderDetailResponse(order = mesa4(TACOS.copy(productName = "Café", externalId = "sync:$ronda:0"), version = 5)) }
+        pantalla.reprintComandas()
+        esperarHasta("terminar de imprimir") { !pantalla.isReprinting.value }
+        assertEquals(emptyList<String>(), pantalla.queued.value.map { it.item.name })
+    }
+
+    /** «¡MARCHAR!» con el disco sin contestar: pasan los 3 segundos y se ve qué hoja salió. */
+    private fun TestScope.marchaSinDisco(pantalla: TableOrderViewModel): String? {
+        pantalla.marcharCourse(null)
+        esperarHasta("mandar la hoja") { testScheduler.advanceTimeBy(1_000); hojas().isNotEmpty() }
+        return hojas().single()
+    }
+
+    /** Codex r6 #4: una lectura trabada en el disco no se puede cortar; la hoja sale de todas formas. */
+    @Test fun `si el disco se traba, la hoja sale a los tres segundos`() = runTest {
+        val pantalla = mesa4EnPantalla(cuenta = mesa4().copy(orderType = "TAKEOUT"))
+        dice("TAKEOUT", pantalla)
+        val disco = java.util.concurrent.CountDownLatch(1)
+        tablet.disco.antesDeLeerLosTipos = { disco.await() }
+        try { assertEquals("Mesa 4 · Para llevar · ¡MARCHAR Inmediato!", marchaSinDisco(pantalla)) } finally { disco.countDown() }
+    }
+
+    /** Codex r6 #5: a los 3 segundos «Guardar» sigue sin escribirse, y puede no caber: la cocina lee lo que sí está guardado. */
+    @Test fun `si Guardar no termina en tres segundos, la hoja no dice lo que todavia no se guarda`() = runTest {
+        val pantalla = mesa4EnPantalla(sinRed = false, cuenta = mesa4().copy(orderType = "TAKEOUT"))
+        dice("TAKEOUT", pantalla)
+        val disco = CompletableDeferred<Unit>()
+        tablet.disco.antesDeLeerLosTipos = { disco.await() }
+        pantalla.updateDetails(orderType = "DELIVERY")
+        assertEquals("Mesa 4 · Para llevar · ¡MARCHAR Inmediato!", marchaSinDisco(pantalla))
+        disco.complete(Unit)
+    }
+
     /** Codex r4 #8: con el disco lento, «¡MARCHAR!» no espera a que termine «Guardar». */
     @Test fun `marchar en cuanto se toca Guardar ya dice el tipo`() = runTest {
         val pantalla = mesa4EnPantalla(cuenta = mesa4().copy(orderType = "DINE_IN"))
