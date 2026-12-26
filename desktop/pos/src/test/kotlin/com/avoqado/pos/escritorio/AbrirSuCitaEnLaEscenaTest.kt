@@ -212,9 +212,9 @@ class AbrirSuCitaEnLaEscenaTest {
     private fun ComposeUiTest.seLeeQueQuitar() {
         val hora = "10:00 a. m."
         val nombre = "Ana López Hernández"
-        val anticipo = textoDelAnticipo(AnticipoSinUsar("r1", nombre, startsAt = "", amount = "1250", isTableOrder = true), hora, puedeAbrir = false, conMesas = false)
+        val sinUsar = AnticipoSinUsar("r1", nombre, startsAt = "", amount = "1250", isTableOrder = true)
         val conSaldo = CuentaConAnticipo("o1", "RES-10000077", guestName = nombre, startsAt = "", remaining = "1250")
-        var aviso by mutableStateOf(anticipo)
+        var aviso by mutableStateOf("")
         val contexto = Escritorio.contexto
         val venta = CartState(items = (1..30).map { CartItem(type = CartItemType.ProductItem("$it"), name = "Producto $it", unitPrice = 50000) })
         setContent {
@@ -233,16 +233,20 @@ class AbrirSuCitaEnLaEscenaTest {
                 }
             }
         }
-        waitForIdle()
-        seLee(anticipo, "quítalo de esta venta")
-        for (cuenta in listOf(conSaldo, conSaldo.copy(isTableOrder = true))) {
-            aviso = textoDeLaCuenta(cuenta, hora, conMesas = false)
+        // En un restaurante dicen «reserva», y son más largos (hz:b0318b41:D9).
+        for ((cosa, queQuitar) in listOf("cita" to "su servicio", "reserva" to "algo de esa cuenta")) {
+            aviso = textoDelAnticipo(sinUsar, hora, puedeAbrir = false, conMesas = false, cosa = cosa)
             waitForIdle()
-            seLee(aviso, "Si su servicio está en esta venta, quítalo.")
+            seLee(aviso, "quítalo de esta venta")
+            for (cuenta in listOf(conSaldo, conSaldo.copy(isTableOrder = true))) {
+                aviso = textoDeLaCuenta(cuenta, hora, conMesas = false, cosa = cosa)
+                waitForIdle()
+                seLee(aviso, "Si $queQuitar está en esta venta, quítalo.")
+            }
+            aviso = textoDeLaCuenta(conSaldo.copy(remaining = "0"), hora, conMesas = false, cosa = cosa)
+            waitForIdle()
+            seLee(aviso, "Si se la reembolsaron, cobra sólo lo que le devolvieron.")
         }
-        aviso = textoDeLaCuenta(conSaldo.copy(remaining = "0"), hora, conMesas = false)
-        waitForIdle()
-        seLee(aviso, "Si se la reembolsaron, cobra sólo lo que le devolvieron.")
     }
 
     private fun ComposeUiTest.seLee(texto: String, orden: String) {
