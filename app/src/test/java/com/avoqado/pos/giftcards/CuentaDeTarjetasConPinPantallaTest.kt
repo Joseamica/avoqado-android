@@ -262,6 +262,20 @@ class CuentaDeTarjetasConPinPantallaTest {
         rule.onNode(hasText("Reembolsar completo", substring = true)).assertIsEnabled()
     }
 
+    /** Codex r16: la relectura dice «en curso», pero la empezó otra caja: a ésta le contestaron que no. */
+    @Test fun `a esta ventana le dicen que no y otra caja la empezó a cancelar - la hoja no se abre sola, la página lo ofrece`() {
+        puedeReembolsar = true
+        pintar()
+        enPantalla(CANCELAR_VENTA).performClick()
+        val bloqueada = "Una de las tarjetas de esta venta está bloqueada por otro motivo."
+        alMandar = { cancelacion = enCurso; Respuesta.Rechazo(FalloDeTarjeta(409, "GIFT_CARD_BLOCKED", bloqueada, null, null)) }
+        tocarEnVentana(CANCELAR_VENTA)
+        rule.onNode(isDialog()).assertDoesNotExist()
+        hojaDeReembolso().assertDoesNotExist()
+        rule.onNode(hasText(bloqueada)).assertExists()
+        rule.onNode(hasText("Reembolsar completo", substring = true)).assertIsEnabled()
+    }
+
     @Test fun `otra caja lo devolvió con esta pantalla abierta - al tocarlo se vuelve a leer y ya no se ofrece`() {
         puedeReembolsar = true
         for (estado in listOf(enCurso, yaCancelada)) {

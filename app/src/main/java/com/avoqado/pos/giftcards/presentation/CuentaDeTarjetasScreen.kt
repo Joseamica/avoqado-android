@@ -122,7 +122,7 @@ internal fun GestionDeCuentaDeTarjetas(orderId: String, onActualizada: () -> Uni
                     if (viewModel.ventanaTerminada) {
                         // Sólo si la de cancelar sigue abierta (`false`): quien la cerró pudo abrir otra («Cambiar destino») y la hoja le
                         // caería encima. La página trae su botón. Y si otra caja ya la había cancelado, primero se lee eso.
-                        if (dialogo == false && viewModel.muestraLiberar && viewModel.roles.canIssueRefund) devolucion=viewModel.pagosPorDevolver.value.firstOrNull()
+                        if (dialogo == false && viewModel.laCancelo && viewModel.muestraLiberar && viewModel.roles.canIssueRefund) devolucion=viewModel.pagosPorDevolver.value.firstOrNull()
                         dialogo=null;comprobado=false;viewModel.cerrarDialogo();onActualizada()
                     }
                 }

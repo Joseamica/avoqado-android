@@ -82,6 +82,9 @@ class CuentaDeTarjetasViewModel @Inject constructor(
     }
     private var dialogo: Ventana? = null
     private var dialogoTerminado = false
+    /** hz:801a9cf9:D2: la canceló ESTA ventana. Con un «no», que otra caja la tenga en curso no abre aquí la hoja de reembolso. */
+    var laCancelo = false
+        private set
     /** El trabajo que tiene abierto el teclado del gerente. Al irse la pantalla (salir o girar la tableta) se va con ella: su PIN no serviría. */
     private var conTeclado: Job? = null
     fun vigente(): Boolean = contexto?.let(::vigente) == true
@@ -181,7 +184,7 @@ class CuentaDeTarjetasViewModel @Inject constructor(
         val desde=valor.value?.cancel?.desde
         if (ocupacion.value || !(if (liberar) muestraLiberar && desde != null else muestraCancelar)) return
         dialogo=Ventana(liberar,UUID.randomUUID().toString(),desde)
-        dialogoTerminado=false;avisoDeVentanaValor.value=null
+        dialogoTerminado=false;laCancelo=false;avisoDeVentanaValor.value=null
     }
     /**
      * Permisos 4e-3 (hz:1c2e2347:D7): si de la ventana salió algo y no había terminado, la cuenta se relee y devuelve ese trabajo.
@@ -257,6 +260,7 @@ class CuentaDeTarjetasViewModel @Inject constructor(
                 is Respuesta.Ok -> {
                     // Permisos 4e-3 (hz:1c2e2347:D7): queda en curso, y la relectura trae la fecha que pide «Liberar» o dice que otra caja
                     // ya devolvió.
+                    laCancelo=true
                     valor.value=valor.value?.copy(cancel=Cancelacion(false,"IN_PROGRESS"))
                     terminarVentana(c)
                 }
