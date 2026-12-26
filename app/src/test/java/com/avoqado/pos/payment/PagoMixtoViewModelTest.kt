@@ -4628,7 +4628,8 @@ class PagoMixtoViewModelTest {
 
         coEvery { colaDeMesas.trabajoSinResolverDeLaOrden("venue-1", any()) } returns enLaCola("UPDATE_DETAILS", 0)
         val otra = modelo()
-        abrir(otra, cobroSinRed = true, prepararMedios = true)
+        // Sin internet la lectura falla: si contestara, la caja se recuperaría sola y esta prueba no vería el atorón.
+        abrir(otra, cobroSinRed = true, prepararMedios = true, obtenerDetalle = { Result.failure(java.io.IOException("Sin internet")) })
         runCurrent()
         assertEquals(PaymentFlowState.SelectingPaymentMethod(100_000), otra.state.value)
         assertEquals(listOf(100_000), otra.preparacionDeMesa.value.pagos.map { it.montoCents })
