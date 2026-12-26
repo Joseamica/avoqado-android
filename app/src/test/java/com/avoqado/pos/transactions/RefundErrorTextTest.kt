@@ -7,7 +7,6 @@ import com.avoqado.pos.transactions.presentation.formatRefundError
 import com.avoqado.pos.transactions.presentation.textoDeFalloAlAbrirEnTerminal
 import com.avoqado.pos.transactions.presentation.textoDeFalloDeListaDeTerminales
 import com.avoqado.pos.transactions.presentation.esAvisoSinRed
-import com.avoqado.pos.transactions.presentation.AperturasEnTerminal
 import com.avoqado.pos.transactions.presentation.BorradorDelReembolso
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -96,24 +95,6 @@ class RefundErrorTextTest {
         val sinRed = com.avoqado.pos.payment.data.TerminalListResult.Error("Error de conexión", sinRed = true)
         assertEquals(TextosCambio.DEVOLUCION_EN_TERMINAL_SIN_RESPUESTA, textoDeFalloDeListaDeTerminales(sinRed, pudoLlegarAntes = true))
         assertEquals(TextosCambio.DEVOLUCION_EN_TERMINAL_SIN_RESPUESTA, textoDeFalloDeListaDeTerminales(null, pudoLlegarAntes = true))
-    }
-
-    @Test
-    fun `P1 la apertura en la terminal se recuerda por pago y abierta no se pierde con un fallo despues`() {
-        val pago = "pago-prueba-" + System.nanoTime()
-        assertEquals(null, AperturasEnTerminal.de(pago))
-        AperturasEnTerminal.anotar(pago, AperturasEnTerminal.Estado.PUDO_LLEGAR)
-        assertEquals(AperturasEnTerminal.Estado.PUDO_LLEGAR, AperturasEnTerminal.de(pago))
-        AperturasEnTerminal.anotar(pago, AperturasEnTerminal.Estado.ABIERTA)
-        AperturasEnTerminal.anotar(pago, AperturasEnTerminal.Estado.PUDO_LLEGAR)
-        assertEquals(AperturasEnTerminal.Estado.ABIERTA, AperturasEnTerminal.de(pago))
-        assertEquals(null, AperturasEnTerminal.de(pago + "-otro"))
-        AperturasEnTerminal.olvidar(pago)
-        assertEquals("al cerrar la hoja se puede volver a abrir", null, AperturasEnTerminal.de(pago))
-        val viejo = pago + "-viejo"
-        AperturasEnTerminal.anotar(viejo, AperturasEnTerminal.Estado.ABIERTA, ahora = 1_000L)
-        assertEquals(AperturasEnTerminal.Estado.ABIERTA, AperturasEnTerminal.de(viejo, ahora = 1_000L + AperturasEnTerminal.VIGENCIA_MS))
-        assertEquals("caduca si la hoja desapareció sin cerrarse", null, AperturasEnTerminal.de(viejo, ahora = 1_001L + AperturasEnTerminal.VIGENCIA_MS))
     }
 
     @Test

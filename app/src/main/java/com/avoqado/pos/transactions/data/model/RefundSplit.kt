@@ -126,18 +126,17 @@ fun faltaPorElReparto(reparto: Reparto?, cabeEnEsteCobro: Boolean, aviso: () -> 
 
 /**
  * Lo que falta hacer con las tarjetas de la terminal antes de confirmar (`null` = nada). [hayPartes]: lo demás ya alcanza sin abrir otra.
- * [sinVolver]: una se mandó desde aquí y no ha vuelto. Cuenta aunque el SERVIDOR ya no la liste porque lo demás alcanza: si no, saldrían las dos.
+ * [porVolver]: una se mandó desde aquí y no ha vuelto. Cuenta aunque el SERVIDOR ya no la liste porque lo demás alcanza: si no, saldrían las dos.
  */
 fun faltaPorLaTerminal(
     tarjetas: List<TerminalCard>,
     hayPartes: Boolean,
     contesto: (TerminalCard) -> Boolean?,
-    abierta: (TerminalCard) -> Boolean,
-    sinVolver: Boolean,
+    porVolver: Boolean,
 ): String? = when {
     tarjetas.any { it.sePregunta && contesto(it) == null } -> "Contesta si lo que ya se reembolsó de la tarjeta fue por lo que elegiste."
-    tarjetas.any { it.porAbrir && abierta(it) } || hayPartes && sinVolver ->
-        "Falta que confirmen el reembolso en la terminal. Si allá lo cancelaron, cierra esta pantalla y empieza otra vez."
+    porVolver -> "Falta que confirmen el reembolso en la terminal. Si allá ya salió, espera: aquí se ve solo. Sólo si lo cancelaron, cierra " +
+        "esta pantalla y empieza otra vez."
     !hayPartes && tarjetas.any { it.porAbrir } -> "Abre el reembolso de la tarjeta en la terminal."
     else -> null
 }

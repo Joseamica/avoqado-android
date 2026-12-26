@@ -84,17 +84,17 @@ class RefundSplitTest {
     }
 
     @Test fun `P1 lo que ya reembolso la terminal se contesta antes de confirmar, aunque lo demas alcance`() {
-        fun falta(tarjetas: List<TerminalCard>, partes: Boolean, si: Boolean? = null, abierta: Boolean = false, sinVolver: Boolean = abierta) =
-            faltaPorLaTerminal(tarjetas, partes, { si }, { abierta }, sinVolver)
+        fun falta(tarjetas: List<TerminalCard>, partes: Boolean, si: Boolean? = null, porVolver: Boolean = false) =
+            faltaPorLaTerminal(tarjetas, partes, { si }, porVolver)
         assertTrue(falta(listOf(devuelta), true)!!.startsWith("Contesta si"))
         assertNull(falta(listOf(devuelta), true, si = true))
         assertNull(falta(listOf(devuelta), true, si = false))
         assertNull("lo que no cabe solo se avisa", falta(listOf(devuelta.copy(fits = false)), true))
         assertEquals("Abre el reembolso de la tarjeta en la terminal.", falta(listOf(porAbrir), false))
         assertNull(falta(listOf(porAbrir), true))
-        assertTrue("abierta desde aqui, no se confirma otra cosa mientras", falta(listOf(porAbrir), true, abierta = true)!!.startsWith("Falta que confirmen"))
+        assertTrue("abierta desde aqui, no se confirma otra cosa mientras", falta(listOf(porAbrir), true, porVolver = true)!!.startsWith("Falta que confirmen"))
         assertNull(falta(emptyList(), false))
-        assertTrue("aunque el SERVIDOR ya no la liste", falta(emptyList(), true, sinVolver = true)!!.startsWith("Falta que confirmen"))
+        assertTrue("aunque el SERVIDOR ya no la liste", falta(emptyList(), true, porVolver = true)!!.startsWith("Falta que confirmen"))
     }
 
     @Test fun `P1 solo un no del SERVIDOR que mira la llave prueba que no quedo nada escrito`() {
@@ -104,6 +104,8 @@ class RefundSplitTest {
         assertTrue(definitivo(400))
         listOf(401, 403, 408, 429, 500, 503).forEach { assertTrue("$it", !definitivo(it)) }
         assertTrue("la llave ya es de otro reembolso", !definitivo(409, "IDEMPOTENCY_KEY_REUSED"))
+        // Salen del candado de la venta, antes de mirar la llave: el envío anterior pudo quedar hecho.
+        listOf("REFUND_AUTHORITY_UNAVAILABLE", "REFUND_AUTHORITY_CHANGED", "ORDER_LOCK_SCOPE_TOO_LARGE").forEach { assertTrue(it, !definitivo(409, it)) }
         assertTrue("un proxy no prueba nada", !definitivo(409, "REFUND_SPLIT_CHANGED", suyo = false))
     }
 

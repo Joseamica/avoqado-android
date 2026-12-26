@@ -64,10 +64,11 @@ class RefundApiException(
 ) : Exception(message) {
     /**
      * ¿Este «no» prueba que con esa llave no quedó nada escrito? Sólo entonces se recalcula y se relee. Un 403 no lo prueba: el SERVIDOR
-     * pide el PIN ANTES de reconocer la llave, así que el reembolso pudo quedar hecho y perderse la respuesta (hz:801a9cf9:D2).
+     * pide el PIN ANTES de reconocer la llave, así que el reembolso pudo quedar hecho y perderse la respuesta (hz:801a9cf9:D2). Tampoco
+     * los que salen del candado de la venta, también antes de la llave (`rechazoDeSaldo.ts` del SERVIDOR).
      */
     val esDefinitivo: Boolean get() = delServidor && statusCode in 400..499 && statusCode !in setOf(401, 403, 408, 429) &&
-        code != "IDEMPOTENCY_KEY_REUSED"
+        code !in setOf("IDEMPOTENCY_KEY_REUSED", "REFUND_AUTHORITY_UNAVAILABLE", "REFUND_AUTHORITY_CHANGED", "ORDER_LOCK_SCOPE_TOO_LARGE")
 }
 
 @Serializable
