@@ -389,7 +389,9 @@ private fun LoadedDetailView(
                 }
                 if (exchangeEntry.visible) {
                     ActionButton(label = TextosCambio.CAMBIO, modifier = Modifier.weight(1f),
-                        locked = exchangeEntry.requiresPin, blockedReason = exchangeEntry.blockedReason,
+                        locked = exchangeEntry.requiresPin,
+                        // hz:801a9cf9:D2: el reembolso sin confirmar ya pudo devolver ese producto; el renglón de arriba dice cómo se resuelve.
+                        blockedReason = exchangeEntry.blockedReason ?: TextosCambio.REEMBOLSO_SIN_CONFIRMAR.takeIf { reembolsoBloqueado },
                         onClick = viewModel::onExchangeTapped)
                 }
                 Box {

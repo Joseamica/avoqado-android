@@ -430,7 +430,9 @@ fun IssueRefundSheet(
         when (desenlace) {
             // El detalle ya dice cómo acabó y ya cerró la hoja; en la de las tarjetas de regalo lo dice quien la abrió.
             is DesenlaceDeReembolso.Hecho -> if (enviar == null) { BorradorDelReembolso.olvidar(borrador); onRefunded() } else cerrar()
-            is DesenlaceDeReembolso.Pendiente, null -> cerrar()
+            is DesenlaceDeReembolso.Pendiente -> cerrar()
+            // Sólo sin [enviar]: la pantalla se volvió a armar a media espera. La llave es la misma: tocar otra vez no hace otro.
+            null -> errorMsg = TextosCambio.REEMBOLSO_SIN_RESPUESTA
             is DesenlaceDeReembolso.Rechazado -> {
                 errorMsg = desenlace.mensaje
                 if (desenlace.definitivo) recalcularReparto()
@@ -1886,8 +1888,8 @@ internal fun formatRefundError(throwable: Throwable, refundMethod: String?): Str
 }
 
 /**
- * D7: el texto crudo de la excepción llegaba a la pantalla («Failed to connect to…»). La llave del reembolso común (hz:79185340:D3) sólo
- * dura con la hoja, y
+ * D7: el texto crudo de la excepción llegaba a la pantalla («Failed to connect to…»). Lo que no se guarda en el aparato
+ * (`enviarSinGuardar`) pierde su llave con la hoja, y
  * ningún fallo de red prueba que no se aplicó: OkHttp reintenta, así que el primer POST pudo aplicarse y perder su respuesta,
  * y lo último que falla es la reconexión (Codex r3). Por eso nunca se dice «no se hizo» ni se invita a repetirlo a ciegas.
  */

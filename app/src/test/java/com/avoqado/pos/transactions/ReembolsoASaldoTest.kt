@@ -810,6 +810,8 @@ class ReembolsoASaldoTest {
         val detalle = fuente("app/src/main/java/com/avoqado/pos/transactions/presentation/TransactionDetailSheet.kt")
         assertTrue(detalle.contains("antesDeReembolsar = { viewModel.motivoParaNoReembolsar(transaction.id) }"))
         assertTrue(detalle.contains("transaction.remainingRefundable > 0.001 && !reembolsoBloqueado"))
+        // hz:801a9cf9:D2: tampoco un Cambio, que devuelve productos de la misma cuenta.
+        assertTrue(detalle.contains("exchangeEntry.blockedReason ?: TextosCambio.REEMBOLSO_SIN_CONFIRMAR.takeIf { reembolsoBloqueado }"))
     }
 
     // MARK: - hz:801a9cf9:D2: TODO reembolso se guarda antes de salir, no sólo el saldo a favor
