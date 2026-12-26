@@ -138,7 +138,7 @@ class CreateReservationViewModelTest {
         coEvery { tablesRepository.fetchTables() } returns Result.success(emptyList())
         coEvery { staffRepository.getActiveStaff() } returns Result.success(emptyList())
         coEvery { productsRepository.fetchProducts(any()) } returns Unit
-        coEvery { repository.reservationSettings() } returns Result.failure(IllegalStateException("sin ajustes en la prueba"))
+        coEvery { repository.reservationSettings() } returns Result.success(ReservationSettingsContract())
         coEvery { repository.availableSlots(any(), any(), any(), any(), any(), any(), any()) } returns Result.success(emptyList())
         return CreateReservationViewModel(
             repository,
