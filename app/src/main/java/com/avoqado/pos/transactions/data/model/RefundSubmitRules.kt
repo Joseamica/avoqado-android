@@ -288,12 +288,14 @@ fun avisoDeSoloRegistro(enTerminal: Boolean, hayOpciones: Boolean, escogido: Str
 
 /**
  * El renglón de «sólo lo registra», según quién le regresa el dinero al cliente ([quien] = `refundReturnedBy` del SERVIDOR, hz:801a9cf9:D5).
- * Lo de una app de reparto lo devuelve la app: pedírselo a la cajera hacía que el negocio pagara dos veces. Lo que cuenta como efectivo sale
- * de la caja y el corte lo descuenta solo: `null`, no se avisa. Sin el dato (SERVIDOR anterior) o con uno desconocido, lo de siempre.
+ * Lo de una app de reparto lo devuelve la app: pedírselo a la cajera hacía que el negocio pagara dos veces, y Avoqado no le avisa a la app:
+ * por eso dice dónde pedirlo. Lo que cuenta como efectivo sale de la caja y el corte lo descuenta solo: `null`, no se avisa. Sin el dato
+ * (SERVIDOR anterior) o con uno desconocido, lo de siempre.
  */
 fun avisoDeQuienDevuelve(quien: String?, formaDePago: String?): String? = when (quien) {
     "CASH_DRAWER" -> null
-    "DELIVERY_APP" -> "Esto sólo lo registra: el dinero se lo devuelve ${formaDePago?.takeIf { it.isNotBlank() } ?: "la app donde pidió"}, no tú."
+    "DELIVERY_APP" -> "Esto sólo lo registra: lo devuelve ${formaDePago?.takeIf { it.isNotBlank() } ?: "la app donde pidió"}, no tú. " +
+        "Si aún no lo hace, que el cliente lo pida en su app."
     else -> "Esto sólo lo registra: devuélvele el dinero por el mismo medio con que pagó."
 }
 

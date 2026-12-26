@@ -48,7 +48,7 @@ class AnticipoPagadoEnLineaTest {
     @Test fun `la tarjeta de un pedido en linea apaga el reembolso y no el cambio`() {
         val venta = json.decodeFromString<Transaction>("""{"id":"p","amount":200.0,"remainingRefundable":200.0,"refundReturnedBy":"ONLINE_ORDERS"}""")
             .copy(exchangeable = true, payoutOptions = emptyList(), exchange = ExchangeLinks(0, emptyList()))
-        assertEquals("Se pagó con tarjeta en línea: se reembolsa desde el panel, en Pedidos en línea.", venta.motivoDelReembolsoApagado)
+        assertEquals("Se pagó con tarjeta en línea: se reembolsa desde el panel, en Historial de ventas.", venta.motivoDelReembolsoApagado)
         assertNull(ExchangeEntry.decide(venta, true, true, true, false).blockedReason)
         for (quien in listOf(null, "DELIVERY_APP", "CASH_DRAWER", "OTRO_NUEVO")) assertNull(venta.copy(refundReturnedBy = quien).motivoDelReembolsoApagado)
         assertNull(venta.copy(amount = -200.0).motivoDelReembolsoApagado)

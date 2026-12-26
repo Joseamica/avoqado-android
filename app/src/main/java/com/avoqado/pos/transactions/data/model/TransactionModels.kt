@@ -297,9 +297,10 @@ data class Transaction(
     /** Por qué «Emitir reembolso» y «Cambio» salen apagados. Nulo en el reverso (importe negativo): ahí no hay nada que devolver. */
     val motivoSinReembolso: String? get() = refundBlockedReason?.takeIf { it.isNotBlank() && totalAmount > 0 }
 
-    /** Por qué sale apagado sólo «Emitir reembolso»: la tarjeta de un pedido en línea se reembolsa desde el panel, pero sí admite «Cambio». Ya reembolsada, nada. */
+    /** Por qué sale apagado sólo «Emitir reembolso»: la tarjeta de un pedido en línea se reembolsa desde el panel, pero sí admite «Cambio». Ya reembolsada, nada.
+     * Dice «Historial de ventas» y no «Pedidos en línea»: ahí la Bandeja sólo guarda 24 horas. */
     val motivoDelReembolsoApagado: String?
-        get() = motivoSinReembolso ?: "Se pagó con tarjeta en línea: se reembolsa desde el panel, en Pedidos en línea."
+        get() = motivoSinReembolso ?: "Se pagó con tarjeta en línea: se reembolsa desde el panel, en Historial de ventas."
             .takeIf { refundReturnedBy == "ONLINE_ORDERS" && totalAmount > 0 && remainingRefundable > 0.001 }
 
     /**

@@ -347,9 +347,9 @@ class RefundSubmitRulesTest {
     // hz:801a9cf9:D5: con Uber o Rappi, «devuélvele el dinero» hacía que el negocio pagara dos veces.
     @Test
     fun `lo que cobro una app de reparto lo devuelve la app y no la cajera`() {
-        assertEquals("Esto sólo lo registra: el dinero se lo devuelve Uber Eats, no tú.", avisoDeQuienDevuelve("DELIVERY_APP", "Uber Eats"))
+        assertEquals("Esto sólo lo registra: lo devuelve Uber Eats, no tú. Si aún no lo hace, que el cliente lo pida en su app.", avisoDeQuienDevuelve("DELIVERY_APP", "Uber Eats"))
         for (sinNombre in listOf(null, " ")) {
-            assertEquals("Esto sólo lo registra: el dinero se lo devuelve la app donde pidió, no tú.", avisoDeQuienDevuelve("DELIVERY_APP", sinNombre))
+            assertEquals("Esto sólo lo registra: lo devuelve la app donde pidió, no tú. Si aún no lo hace, que el cliente lo pida en su app.", avisoDeQuienDevuelve("DELIVERY_APP", sinNombre))
         }
     }
 

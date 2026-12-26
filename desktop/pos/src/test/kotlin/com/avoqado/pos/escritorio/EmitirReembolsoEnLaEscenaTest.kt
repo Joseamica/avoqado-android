@@ -457,7 +457,7 @@ class EmitirReembolsoEnLaEscenaTest {
             refundOnTerminal = false, canChooseRefundMethod = false, storeCreditOption = StoreCreditOption(available = false), refundReturnedBy = "DELIVERY_APP",
         )
         pantalla(1007, 601, uber, saldoDisponible = true) {
-            aLaVista("Esto sólo lo registra: el dinero se lo devuelve Uber Eats, no tú.", "Reembolsar")
+            aLaVista("Esto sólo lo registra: lo devuelve Uber Eats, no tú. Si aún no lo hace, que el cliente lo pida en su app.", "Reembolsar")
             onNodeWithText(soloLoRegistra).assertDoesNotExist()
         }
         // Con un SERVIDOR anterior, lo de hoy.
