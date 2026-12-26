@@ -42,6 +42,7 @@ import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -50,7 +51,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -494,11 +494,12 @@ internal fun CustomDatePickerSection(
     var eligeDesde by remember { mutableStateOf<Boolean?>(null) }
     eligeDesde?.let { desde ->
         val dia = com.avoqado.pos.core.util.VenueTimeZone.at(java.time.Instant.ofEpochMilli(if (desde) startDateMillis else endDateMillis)).toLocalDate()
-        val estado = rememberDatePickerState(initialSelectedDateMillis = FechaDelCalendario.aMilisDelPicker(dia))
+        // Con `remember` y no `rememberDatePickerState`: éste guarda lo elegido al girar la tableta y se lo daba al otro botón.
+        val estado = remember(desde) { DatePickerState(Locale.getDefault(), initialSelectedDateMillis = FechaDelCalendario.aMilisDelPicker(dia)) }
         AvoqadoDatePickerDialog(
             onDismissRequest = { eligeDesde = null },
             confirmButton = {
-                TextButton(onClick = {
+                TextButton(enabled = estado.selectedDateMillis != null, onClick = {   // null = fecha a medio escribir
                     estado.selectedDateMillis?.let(FechaDelCalendario::deMilisDelPicker)?.let {
                         val zona = java.util.TimeZone.getTimeZone(com.avoqado.pos.core.util.VenueTimeZone.current)
                         if (desde) onStartDateChanged(FechaDelCalendario.inicioDelDia(it.year, it.monthValue - 1, it.dayOfMonth, zona))

@@ -7,15 +7,28 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
+import androidx.compose.runtime.saveable.SaveableStateRegistry
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
@@ -37,8 +50,10 @@ import com.avoqado.pos.designsystem.components.AvoqadoDropdownMenu
 import com.avoqado.pos.designsystem.components.AvoqadoWarningToast
 import com.avoqado.pos.designsystem.components.LocalEsEscritorio
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import com.avoqado.pos.escritorio.AppEscritorio
 import com.avoqado.pos.escritorio.BancoDeEscritorio
 import com.avoqado.pos.escritorio.RaizDeEscritorio
+import com.avoqado.pos.escritorio.teclado.TecladoDeLaVentana
 import com.avoqado.pos.pos.presentation.checkout.CuentaDelAtajo
 import com.avoqado.pos.reports.presentation.CustomDatePickerSection
 import com.avoqado.pos.reservations.data.model.Reservation
@@ -158,6 +173,63 @@ class CuentaDelAtajoYElBloqueoTest {
         cuadros()
         assertEquals(fin, hasta)
         aceptar.assertDoesNotExist()
+    }
+
+    /** Con el reloj de la PC mal puesto (2200) la app se cerraba, y una fecha a medio escribir se «aceptaba» sin cambiar nada (Codex r3 #2 y #4). */
+    @Test fun `el calendario de Informes sin fecha valida no deja aceptar`() = runDesktopComposeUiTest(1280, 800) {
+        val lejos = FechaDelCalendario.inicioDelDia(2200, 0, 1, java.util.TimeZone.getTimeZone(VenueTimeZone.current))
+        enLaCaja { CustomDatePickerSection(lejos, lejos, {}, {}, {}, {}) }
+        onNodeWithText("Desde").performClick()
+        cuadros()
+        onNodeWithText("Aceptar").assertIsNotEnabled()
+        onAllNodesWithText("Cancelar").onLast().performClick()
+        cuadros()
+        onNodeWithText("Aceptar").assertDoesNotExist()
+    }
+
+    /** Girar la tableta con «Desde» abierto cerraba Informes, pero lo elegido ahí volvía al abrir «Hasta» (Codex r3 #3). */
+    @Test fun `lo que se eligio en Desde y no se acepto no aparece en Hasta`() = runDesktopComposeUiTest(1280, 800) {
+        val zona = java.util.TimeZone.getTimeZone(VenueTimeZone.current)
+        val fin = FechaDelCalendario.finDelDia(2026, 9, 15, zona)
+        var hasta = 0L
+        var registro by mutableStateOf<SaveableStateRegistry?>(SaveableStateRegistry(null) { true })
+        enLaCaja {
+            registro?.let {
+                CompositionLocalProvider(LocalSaveableStateRegistry provides it) {
+                    CustomDatePickerSection(FechaDelCalendario.inicioDelDia(2026, 9, 1, zona), fin, {}, { hasta = it }, {}, {})
+                }
+            }
+        }
+        onNodeWithText("Desde").performClick()
+        cuadros()
+        onAllNodes(SemanticsMatcher("el día 5") { n -> n.config.getOrNull(SemanticsProperties.Text).orEmpty().any { Regex("""\b5\b.*2026""").containsMatchIn(it.text) } } and
+            hasClickAction(), useUnmergedTree = true).onFirst().performClick()
+        cuadros()
+        val guardado = registro!!.performSave()
+        registro = null
+        cuadros()
+        registro = SaveableStateRegistry(guardado) { true }
+        cuadros()
+        onNodeWithText("Hasta").performClick()
+        cuadros()
+        onNodeWithText("Aceptar").performClick()
+        cuadros()
+        assertEquals(fin, hasta)
+    }
+
+    /** «123», «⇧», «´» y «▾» no escriben nada en el campo: sólo el toque dice que alguien está usando la caja (Codex r3 #1). */
+    @Test fun `el teclado tactil de Windows`() = runDesktopComposeUiTest(1280, 800) {
+        try {
+            enLaCaja { AppEscritorio { } }
+            @Suppress("UNCHECKED_CAST")
+            campo(TecladoDeLaVentana, "_visible") { (get(TecladoDeLaVentana) as MutableState<Boolean>).value = true }
+            cuadros()
+            assertTrue(trasUnMinuto { cuadros() }, "solo, la caja sí se bloquea")
+            for (tecla in listOf("Mayúsculas", "Acento", "Números y símbolos"))
+                assertFalse(trasUnMinuto { onNodeWithContentDescription(tecla).performMouseInput { click() }; cuadros() }, tecla)
+        } finally {
+            TecladoDeLaVentana.reiniciar()
+        }
     }
 
     /** Sale solo y no detiene el reloj (`dejaBloquear`): leer una comanda larga, sí (Codex r2 #1). */

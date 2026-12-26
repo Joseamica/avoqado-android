@@ -11,7 +11,7 @@
 - **La caja ya no se bloquea mientras se usa una ventana (ANDROID y WINDOWS, hz:f240839f:D11).** Un aviso, un menú, el «+» del calendario, «Reprogramar cita»,
   «¿Por qué lo rechazas?» y las comandas recientes son otra ventana, y lo que se tocaba ahí no llegaba al reloj del bloqueo: salía el PIN con la persona
   usándola. Ahora cuenta como usar la caja; si nadie la toca, se bloquea a su hora. En la tableta también cuentan las letras del teclado de la pantalla,
-  ahí y en el resto de la app: antes salía el PIN a media frase. También leer un «No salió la comanda» y elegir fechas en Informes, que en la tableta ahora
+  ahí y en el resto de la app: antes salía el PIN a media frase. En la PC, el teclado táctil completo, con «123» y «⇧». También leer un «No salió la comanda» y elegir fechas en Informes, que en la tableta ahora
   abre el mismo calendario que las citas. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Los demás buscadores ya no distinguen acentos (ANDROID y WINDOWS, hz:f240839f:D10).** En Promociones, Catálogo, el servicio de una cita, existencias,
   conteos, etiquetas, transferencias y compras (artículo, proveedor y lista), «cafe» no encontraba «Café…». Ahora sí, con o sin internet; los códigos se

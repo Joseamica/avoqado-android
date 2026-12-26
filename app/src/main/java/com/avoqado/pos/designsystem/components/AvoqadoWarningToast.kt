@@ -137,9 +137,9 @@ fun AvoqadoWarningToast(
         Surface(
             // Con `dejaBloquear` el reloj corre, y leer o desplazar una comanda larga también es usar la caja (hz:f240839f:D11).
             modifier = Modifier
-                .cuentaComoUso()
                 .widthIn(min = 260.dp, max = 360.dp)
                 .padding(horizontal = AvoqadoTheme.spacing.xl)
+                .cuentaComoUso()
                 .scale(scale)
                 .anilloDeFoco(),
             shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.xl),
