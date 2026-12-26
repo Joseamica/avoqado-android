@@ -83,7 +83,10 @@ data class RefundPreviewPart(
     /** El nombre propio de la forma de pago; sin él, el de siempre de [method]. */
     val label: String? = null,
     val refundToGiftCardBalance: Boolean = false,
+    /** Sale de la gaveta: el efectivo y un vale que el negocio cuenta como efectivo. Un SERVIDOR anterior no lo manda. */
+    val fromDrawer: Boolean? = null,
 ) {
+    val saleDeLaCaja: Boolean get() = fromDrawer ?: (method == "CASH")
     val nombre: String get() = label?.takeIf { it.isNotBlank() } ?: PaymentMethodDisplay.label(method)
 
     fun paraEnvio(conPropina: Boolean) = RefundPart(paymentId, saleCents, if (conPropina) tipCents else 0)
@@ -167,13 +170,13 @@ fun conQueSeDevuelve(
 
 /** ¿Alguna parte la entrega una persona fuera de la caja? Lo demás lo mueve Avoqado (tarjeta de regalo, saldo a favor) o sale de la caja. */
 fun hayPartePorFuera(partes: List<RefundPreviewPart>, aSaldo: Boolean): Boolean =
-    partes.any { !aSaldo && !it.refundToGiftCardBalance && it.method != "CASH" }
+    partes.any { !aSaldo && !it.refundToGiftCardBalance && !it.saleDeLaCaja }
 
 /** Qué pasa con el dinero de esa parte: cada cobro regresa por su medio y la cajera tiene que saber cuál entrega ella. */
 fun leyendaDeLaParte(parte: RefundPreviewPart, aSaldo: Boolean): String = when {
     parte.refundToGiftCardBalance -> "Regresa a su tarjeta de regalo."
     aSaldo -> "Queda como saldo a favor."
-    parte.method == "CASH" -> "Sale de la caja."
+    parte.saleDeLaCaja -> "Sale de la caja."
     parte.method == "BANK_TRANSFER" || parte.method == "TRANSFER" -> "Tú le haces la transferencia."
     else -> "Devuélveselo tú por ese mismo medio."
 }

@@ -35,9 +35,7 @@ import com.avoqado.pos.transactions.data.ExchangePendingStore
 import com.avoqado.pos.transactions.data.DesenlaceDeReembolso
 import com.avoqado.pos.transactions.data.PendingRefund
 import com.avoqado.pos.transactions.data.RefundPendingStore
-import com.avoqado.pos.transactions.data.EnvioDeReembolso
 import com.avoqado.pos.transactions.data.avisoDelPendiente
-import com.avoqado.pos.transactions.data.enviarReembolsoPendiente
 import com.avoqado.pos.transactions.presentation.exchange.exchangeStoreCreditNotice
 import com.avoqado.pos.transactions.data.model.AmountOperator
 import com.avoqado.pos.transactions.data.model.ResultadoDeReimpresion
@@ -154,8 +152,11 @@ class TransactionsViewModel @Inject constructor(
             }
         }
         val reembolsos = leerAvisos(avisosDeReembolsos) {
-            // El que va en camino todavía no es «sin confirmar»: si se queda sin respuesta, su desenlace vuelve a leer esto.
-            refundPendingStore?.deLaSucursal(venue).orEmpty().filterNot { it.idempotencyKey == reembolsoEnCamino.value?.idempotencyKey }
+            // El que va en camino todavía no es «sin confirmar» (si se queda sin respuesta, su desenlace vuelve a leer esto), y el que ya
+            // dice cómo quedó en la pantalla, tampoco.
+            val sabido = ReembolsoEnPantalla.sabido(secureStorage.generacion)
+            refundPendingStore?.deLaSucursal(venue).orEmpty()
+                .filterNot { it.idempotencyKey == reembolsoEnCamino.value?.idempotencyKey || it.idempotencyKey == sabido }
                 .map { PendingExchangeNotice(it.paymentId, "${avisoDelPendiente(it)}. Toca para verlo.") }
         }
         if (generation != pendingExchangeGeneration || venue != secureStorage.venueId || actor != secureStorage.userId) return@launch
@@ -312,10 +313,9 @@ class TransactionsViewModel @Inject constructor(
     private val reembolsoEnCamino = MutableStateFlow<PendingRefund?>(null)
 
     /** Lo manda detrás de [PantallaDelReembolso], que al terminar dice cómo quedó. `null` = ya había otro en camino y éste no salió. */
-    private suspend fun conSuPantalla(pending: PendingRefund, sesion: Long, reenvio: Boolean, enviar: suspend () -> DesenlaceDeReembolso): DesenlaceDeReembolso? {
+    private suspend fun conSuPantalla(store: RefundPendingStore, pending: PendingRefund, sesion: Long, reenvio: Boolean): DesenlaceDeReembolso? {
         if (!reembolsoEnCamino.compareAndSet(null, pending)) return null
-        val texto = if (reenvio) TextosCambio.confirmandoReembolso(pending.importeCents) else TextosCambio.reembolsando(pending.importeCents)
-        return try { ReembolsoEnPantalla.mientras(sesion, texto, { comoQuedo(it, pending, sesion, reenvio) }, enviar) } finally { reembolsoEnCamino.value = null }
+        return try { ReembolsoEnPantalla.mandar(refundRepository, store, pending, sesion, reenvio) } finally { reembolsoEnCamino.value = null }
     }
 
     /** La cuenta de la venta abierta, si el SERVIDOR ya la manda. */
@@ -355,8 +355,9 @@ class TransactionsViewModel @Inject constructor(
         val store = refundPendingStore ?: return
         val venue = scope.venueId ?: return
         val version = versionDelPendiente.incrementAndGet()
+        val sabido = ReembolsoEnPantalla.sabido(selloDelToque) // Antes de leer el disco: «Listo» lo borra y lo olvida mientras se lee.
         val pending = try {
-            store.pendiente(venue, scope.paymentId, cuentaDe(scope.paymentId))
+            store.pendiente(venue, scope.paymentId, cuentaDe(scope.paymentId))?.takeIf { it.idempotencyKey != sabido }
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) {
             if (current(scope)) _avisoDeReembolso.value = TextosCambio.REEMBOLSO_RECUPERACION_FALLIDA
@@ -370,7 +371,7 @@ class TransactionsViewModel @Inject constructor(
             return
         }
         _avisoDeReembolso.value = null
-        val desenlace = conSuPantalla(pending, selloDelToque, reenvio = true) { enviarReembolsoPendiente(refundRepository, store, pending, selloDelToque) } ?: return
+        val desenlace = conSuPantalla(store, pending, selloDelToque, reenvio = true) ?: return
         // En esta venta, aunque se haya pedido desde otro cobro de su cuenta.
         decirDesenlace(desenlace, pending, scope.paymentId, reenvio = true)
     }
@@ -385,14 +386,10 @@ class TransactionsViewModel @Inject constructor(
             val selloDelToque = secureStorage.generacion // Antes de escribir en disco: sale con la sesión de quien tocó, o no sale.
             val store = refundPendingStore ?: return@async DesenlaceDeReembolso.GuardadoFallido
             if (pedido.venueId != secureStorage.venueId) return@async DesenlaceDeReembolso.GuardadoFallido
-            // «Quién lo pidió» (para el aviso): el nombre de la sesión de ahora, al tocar «Reembolsar».
-            val pending = pedido.copy(staffName = listOfNotNull(secureStorage.userFirstName, secureStorage.userLastName).joinToString(" ").trim().ifEmpty { null })
-            fun yaSalio(desenlace: DesenlaceDeReembolso) = desenlace is DesenlaceDeReembolso.Hecho || desenlace is DesenlaceDeReembolso.Pendiente
-            // Lo escrito se olvida con el envío: si este modelo ya se fue, la hoja que se abra después no debe traer lo que ya se reembolsó.
-            val desenlace = conSuPantalla(pending, selloDelToque, reenvio = false) {
-                EnvioDeReembolso(refundRepository, store).enviar(pending, selloDelToque).also { if (yaSalio(it)) BorradorDelReembolso.olvidarDe(pending.paymentId) }
-            } ?: return@async DesenlaceDeReembolso.OtroPendiente
-            if (yaSalio(desenlace) && detalleAbierto(pending.paymentId) != null) _issueRefundSheetVisible.value = false
+            val pending = pedido.loPide(secureStorage)
+            val desenlace = conSuPantalla(store, pending, selloDelToque, reenvio = false) ?: return@async DesenlaceDeReembolso.OtroPendiente
+            if ((desenlace is DesenlaceDeReembolso.Hecho || desenlace is DesenlaceDeReembolso.Pendiente) && detalleAbierto(pending.paymentId) != null)
+                _issueRefundSheetVisible.value = false
             decirDesenlace(desenlace, pending, pending.paymentId, reenvio = false)
             desenlace
         }

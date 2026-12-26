@@ -190,6 +190,11 @@ class RefundSplitTest {
         assertEquals("Vales", conQueSeDevuelve(null, true, null, "OTHER", "Vales"))
         assertEquals("Efectivo", conQueSeDevuelve(null, true, null, "CASH", null))
         assertNull(conQueSeDevuelve(null, true, DEVOLVER_CON_SALDO, "CASH", null))
+        // Codex r8 #7: un vale que el negocio cuenta como efectivo sale de la gaveta. Un SERVIDOR anterior no lo dice y queda como siempre.
+        val vale = RefundPreviewPart("v", 5000, method = "OTHER", label = "Vales", fromDrawer = true)
+        assertEquals("Vales. Sale de la caja.", conQueSeDevuelve(listOf(vale), true, null, "CASH", null))
+        assertFalse(hayPartePorFuera(listOf(vale), aSaldo = false))
+        assertEquals("Vales. Devuélveselo tú por ese mismo medio.", conQueSeDevuelve(listOf(vale.copy(fromDrawer = null)), true, null, "CASH", null))
         assertEquals("Uber Eats\nLo devuelve Uber Eats, no tú.", conQueSeDevuelve(null, true, null, "OTHER", "Uber Eats", "Lo devuelve Uber Eats, no tú."))
     }
 

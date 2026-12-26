@@ -9,10 +9,12 @@ import com.avoqado.pos.core.util.formatMoney
 import com.avoqado.pos.designsystem.components.*
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.giftcards.domain.TextosDeTarjetas
+import com.avoqado.pos.transactions.data.avisoDelPendiente
 import com.avoqado.pos.transactions.data.model.Transaction
 import com.avoqado.pos.transactions.presentation.EstadoDelReembolso
 import com.avoqado.pos.transactions.presentation.IssueRefundSheet
 import com.avoqado.pos.transactions.presentation.ReembolsoEnPantalla
+import com.avoqado.pos.transactions.presentation.exchange.TextosCambio
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
@@ -28,6 +30,7 @@ internal fun GestionDeCuentaDeTarjetas(orderId: String, onActualizada: () -> Uni
 ) {
     val cuenta by viewModel.cuenta.collectAsState()
     val pagos by viewModel.pagosPorDevolver.collectAsState()
+    val sinConfirmar by viewModel.sinConfirmar.collectAsState()
     val aviso by viewModel.aviso.collectAsState()
     val avisoDeVentana by viewModel.avisoDeVentana.collectAsState()
     val ocupado by viewModel.ocupado.collectAsState()
@@ -73,6 +76,12 @@ internal fun GestionDeCuentaDeTarjetas(orderId: String, onActualizada: () -> Uni
         if (!conectado || !servidor) Text(TextosDeTarjetas.SIN_RED)
         else if (aviso != cuenta?.cancel?.message) aviso?.let { Text(it) }
         if (ocupado) AvoqadoBrandLoader()
+        sinConfirmar?.let { guardado ->
+            Text(avisoDelPendiente(guardado),color=MaterialTheme.colorScheme.error)
+            TextButton(enabled=!ocupado && conectado && servidor,onClick={
+                scope.launch { viewModel.confirmarReembolso()?.join() ?: return@launch;if (vigente()) onActualizada() }
+            }) { Text(TextosCambio.CONFIRMAR_ESTADO) }
+        }
         if (viewModel.muestraCancelar) TextButton(enabled=!ocupado && conectado && servidor,onClick={
             viewModel.abrirDialogo();dialogo=false;comprobado=false
         }) { Text(TextosDeTarjetas.CANCELAR_VENTA) }
@@ -84,7 +93,7 @@ internal fun GestionDeCuentaDeTarjetas(orderId: String, onActualizada: () -> Uni
             }
             if (!viewModel.roles.canIssueRefund) Text("No tienes permiso para reembolsar. Pídeselo a tu gerente.")
             // Permisos 4e-3 (hz:1c2e2347:D7): sin su fecha (la relectura falló) no se sabe cuál se liberaría: antes se consulta.
-            TextButton(enabled=!ocupado && conectado && servidor && cuenta?.cancel?.desde != null,onClick={
+            TextButton(enabled=!ocupado && conectado && servidor && cuenta?.cancel?.desde != null && sinConfirmar == null,onClick={
                 viewModel.abrirDialogo(liberar=true);dialogo=true;comprobado=false
             }) { Text(TextosDeTarjetas.LIBERAR) }
         }

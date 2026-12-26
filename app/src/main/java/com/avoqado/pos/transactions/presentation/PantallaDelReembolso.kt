@@ -31,14 +31,21 @@ import com.avoqado.pos.designsystem.components.yaVolvieronLasVentanas
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Success
 import com.avoqado.pos.transactions.data.DesenlaceDeReembolso
+import com.avoqado.pos.transactions.data.EnvioDeReembolso
 import com.avoqado.pos.transactions.data.PendingRefund
+import com.avoqado.pos.transactions.data.RefundPendingStore
+import com.avoqado.pos.transactions.data.RefundRepository
+import com.avoqado.pos.transactions.data.borrarALoMejor
+import com.avoqado.pos.transactions.data.enviarReembolsoPendiente
 import com.avoqado.pos.transactions.presentation.exchange.TextosCambio
 import com.avoqado.pos.transactions.presentation.exchange.exchangeStoreCreditNotice
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 
 /** Lo que dice [PantallaDelReembolso]. [sesion]: de quién es (`SecureStorage.generacion`); quien entra después no lo ve. */
 sealed interface EstadoDelReembolso {
@@ -46,7 +53,12 @@ sealed interface EstadoDelReembolso {
 
     /** No es `data`: dos envíos del mismo importe no son el mismo, y el que termina sólo cambia el suyo. */
     class EnCamino(override val sesion: Long, val texto: String) : EstadoDelReembolso
-    data class Termino(override val sesion: Long, val titulo: String, val detalle: String?, val hecho: Boolean) : EstadoDelReembolso
+    /** [sobra]: lo guardado en el aparato que ya no hace falta en cuanto alguien lea esto; `null` = se queda (no se sabe cómo quedó). */
+    data class Termino(
+        override val sesion: Long, val titulo: String, val detalle: String?, val hecho: Boolean, val sobra: Sobra? = null,
+    ) : EstadoDelReembolso
+
+    class Sobra(val llave: String, val borrar: suspend () -> Boolean)
 }
 
 /**
@@ -66,6 +78,39 @@ object ReembolsoEnPantalla {
             var termino: EstadoDelReembolso.Termino? = null
             try { enviar().also { termino = comoQuedo(it) } } finally { estado.compareAndSet(enCamino, termino) }
         }.await()
+    }
+
+    /**
+     * Todo reembolso sale por aquí, de una venta o de una de tarjetas de regalo: se guarda en el aparato ANTES de tocar la red ([reenvio] = ya
+     * estaba, es «Confirmar estado») y lo guardado se queda hasta que alguien lea cómo quedó.
+     */
+    suspend fun mandar(repo: RefundRepository, store: RefundPendingStore, pending: PendingRefund, sesion: Long, reenvio: Boolean): DesenlaceDeReembolso =
+        mientras(
+            sesion,
+            if (reenvio) TextosCambio.confirmandoReembolso(pending.importeCents) else TextosCambio.reembolsando(pending.importeCents),
+            { desenlace ->
+                val yaSeSabe = desenlace is DesenlaceDeReembolso.Hecho || desenlace is DesenlaceDeReembolso.Rechazado
+                comoQuedo(desenlace, pending, sesion, reenvio)
+                    .copy(sobra = if (yaSeSabe) EstadoDelReembolso.Sobra(pending.idempotencyKey) { borrarALoMejor(store, pending) } else null)
+            },
+        ) {
+            if (reenvio) enviarReembolsoPendiente(repo, pending, sesion)
+            else EnvioDeReembolso(repo, store).enviar(pending, sesion).also {
+                // Lo escrito se olvida con el envío: la hoja que se abra después no debe traer lo que ya se reembolsó.
+                if (it is DesenlaceDeReembolso.Hecho || it is DesenlaceDeReembolso.Pendiente) BorradorDelReembolso.olvidarDe(pending.paymentId)
+            }
+        }
+
+    /** La llave del que ya se sabe cómo quedó y sólo falta que quien está toque «Listo»: para esa persona ya no está «sin confirmar». */
+    fun sabido(sesion: Long): String? = (estado.value as? EstadoDelReembolso.Termino)?.takeIf { it.sesion == sesion }?.sobra?.llave
+
+    /** «Listo» o «Entendido». Lo guardado se borra antes de quitar la pantalla: el siguiente reembolso ya no lo encuentra. */
+    fun leido(termino: EstadoDelReembolso.Termino): Job = duenno.launch {
+        val seBorro = termino.sobra?.borrar?.invoke() ?: true
+        // No se hizo, pero el disco no lo soltó: «Confirmar estado» SÍ lo haría, así que se dice.
+        val siguiente = if (seBorro || termino.hecho) null
+        else EstadoDelReembolso.Termino(termino.sesion, TextosCambio.REEMBOLSO_QUEDO_SIN_CONFIRMAR, TextosCambio.REEMBOLSO_SIGUE_GUARDADO, hecho = false)
+        estado.compareAndSet(termino, siguiente)
     }
 }
 
@@ -88,8 +133,7 @@ fun comoQuedo(desenlace: DesenlaceDeReembolso, pending: PendingRefund, sesion: L
             hecho = true,
         )
         is DesenlaceDeReembolso.Pendiente -> falta(TextosCambio.REEMBOLSO_QUEDO_SIN_CONFIRMAR, desenlace.mensaje)
-        is DesenlaceDeReembolso.Rechazado ->
-            falta(if (desenlace.consta) TextosCambio.REEMBOLSO_NO_SE_HIZO else TextosCambio.REEMBOLSO_QUEDO_SIN_CONFIRMAR, desenlace.mensaje)
+        is DesenlaceDeReembolso.Rechazado -> falta(TextosCambio.REEMBOLSO_NO_SE_HIZO, desenlace.mensaje)
         DesenlaceDeReembolso.OtroPendiente -> falta(TextosCambio.REEMBOLSO_NO_SE_HIZO, TextosCambio.REEMBOLSO_SIN_CONFIRMAR)
         DesenlaceDeReembolso.GuardadoFallido -> falta(TextosCambio.REEMBOLSO_NO_SE_HIZO, TextosCambio.REEMBOLSO_GUARDADO_FALLIDO)
     }
@@ -110,7 +154,7 @@ fun PantallaDelReembolso(sesion: Long) {
     val estado = actual?.takeIf { it.sesion == sesion } ?: return
     // Medio segundo sin poder quitarlo: el toque impaciente de la espera (la X, Atrás o el botón) no lo contesta sin leer.
     val sePuedeQuitar = yaSePudoLeer(estado) && estado is EstadoDelReembolso.Termino
-    val cerrar: () -> Unit = { ReembolsoEnPantalla.estado.compareAndSet(estado, null) }
+    val cerrar: () -> Unit = { if (estado is EstadoDelReembolso.Termino) ReembolsoEnPantalla.leido(estado) }
     AvoqadoFullScreenModal(title = "Reembolso", onDismiss = cerrar, enviando = !sePuedeQuitar) {
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(AvoqadoTheme.spacing.xl),

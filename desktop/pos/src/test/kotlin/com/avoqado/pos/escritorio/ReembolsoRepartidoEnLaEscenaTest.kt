@@ -47,7 +47,6 @@ import com.avoqado.pos.designsystem.components.TecladoDelGerente
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.payment.data.TerminalPaymentService
 import com.avoqado.pos.transactions.data.DesenlaceDeReembolso
-import com.avoqado.pos.transactions.data.EnvioDeReembolso
 import com.avoqado.pos.transactions.data.PendingRefund
 import com.avoqado.pos.transactions.data.RefundPendingStore
 import com.avoqado.pos.transactions.data.RefundRepository
@@ -58,9 +57,7 @@ import com.avoqado.pos.transactions.presentation.ConexionDeDevolucionViewModel
 import com.avoqado.pos.transactions.presentation.IssueRefundSheet
 import com.avoqado.pos.transactions.presentation.PantallaDelReembolso
 import com.avoqado.pos.transactions.presentation.ReembolsoEnPantalla
-import com.avoqado.pos.transactions.presentation.comoQuedo
 import com.avoqado.pos.transactions.presentation.SaldoAFavorDelReembolsoViewModel
-import com.avoqado.pos.transactions.presentation.exchange.TextosCambio
 import com.sun.net.httpserver.HttpServer
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -201,13 +198,8 @@ class ReembolsoRepartidoEnLaEscenaTest {
                             terminalPaymentService = terminales,
                             puedeDevolverEnEfectivo = true, codigoDeEncargadoActivo = false, onDismiss = { cerradas++ }, releerVenta = { rechazos++ },
                             enviar = { pedido -> detalle.async {
-                                ReembolsoEnPantalla.mientras(almacen.generacion, TextosCambio.reembolsando(pedido.importeCents), { comoQuedo(it, pedido, almacen.generacion) }) {
-                                    EnvioDeReembolso(repositorio, guardados).enviar(pedido)
-                                }.also {
-                                    if (it is DesenlaceDeReembolso.Hecho || it is DesenlaceDeReembolso.Pendiente) {
-                                        BorradorDelReembolso.olvidarDe(pedido.paymentId)
-                                        abierta.value = false
-                                    }
+                                ReembolsoEnPantalla.mandar(repositorio, guardados, pedido, almacen.generacion, reenvio = false).also {
+                                    if (it is DesenlaceDeReembolso.Hecho || it is DesenlaceDeReembolso.Pendiente) abierta.value = false
                                     if (it is DesenlaceDeReembolso.Hecho) { aviso = pedido.aviso; terminado++ }
                                     if (it is DesenlaceDeReembolso.Pendiente) sinConfirmar = guardados.pendiente("venue-a", pedido.paymentId)
                                 }
@@ -357,6 +349,18 @@ class ReembolsoRepartidoEnLaEscenaTest {
         esperar("Reembolso registrado")
         assertTrue(hay("lo devuelve Uber Eats, no tú"))
         assertFalse(hay("Reembolso completado"))
+    }
+
+    /** Codex r8 #7: decía «Otro», y quien entrega el dinero no sabía con qué. */
+    @Test fun `el credito de un cambio dice con que se devuelve de verdad`() = pantalla(operacion = venta.copy(
+        method = "OTHER", tenderLabel = "Crédito de cambio", tenderSystemKind = "EXCHANGE_CREDIT", chainRefundMethod = "OTHER", chainRefundLabel = "Vales",
+        canChooseRefundMethod = false, hasOtherPayments = false, amount = 800.0, remainingRefundable = 800.0, remainingRefundableSale = 800.0)) {
+        escoger()
+        onNodeWithText("Reembolsar $800.00").assertIsEnabled().performClick()
+        hasta("termina") { terminado == 1 }
+        esperar("Reembolso registrado")
+        assertTrue(hay("Vales\n"), "el nombre del medio, antes de quién lo entrega")
+        assertFalse(hay("Otro") || hay("Crédito de cambio\n"))
     }
 
     @Test fun `si falta una tarjeta de la terminal sigue el aviso y no se puede confirmar`() {

@@ -30,6 +30,7 @@ import com.avoqado.pos.giftcards.presentation.CuentaDeTarjetasViewModel
 import com.avoqado.pos.giftcards.presentation.GestionDeCuentaDeTarjetas
 import com.avoqado.pos.orders.data.model.OrderDetail
 import com.avoqado.pos.orders.data.model.OrderPaymentInfo
+import com.avoqado.pos.transactions.data.PendingRefund
 import com.avoqado.pos.transactions.data.model.Transaction
 import com.avoqado.pos.transactions.presentation.ConexionDeDevolucionViewModel
 import com.avoqado.pos.transactions.presentation.EstadoDelReembolso
@@ -67,6 +68,7 @@ class CuentaDeTarjetasConPinPantallaTest {
     private val fechas = mutableListOf<String?>()
     private var actualizadas = 0
     private var puedeReembolsar = false
+    private var guardado: PendingRefund? = null
     private var sesion = 1L
     private val cambio = "Esta cancelación cambió mientras la revisabas. Vuelve a abrir la venta para ver su estado."
     private val vm = CuentaDeTarjetasViewModel(
@@ -98,6 +100,7 @@ class CuentaDeTarjetasConPinPantallaTest {
         refundRepository = mockk(),
         terminalPaymentService = mockk(),
         ajustes = mockk { every { managerPinOverrideEnabled } returns pin },
+        reembolsos = mockk { coEvery { deLaSucursal(any()) } answers { listOfNotNull(guardado) } },
         coordinador = mockk {
             coEvery { preauthorize(any(), any(), any()) } returns true
             every { tomarPreautorizado(any(), any()) } returns "tok"
@@ -161,6 +164,23 @@ class CuentaDeTarjetasConPinPantallaTest {
             rule.waitForIdle()
             assertEquals("la cuenta y la venta", 2 to 1, lecturas to actualizadas)
         } finally { ReembolsoEnPantalla.estado.value = null }
+    }
+
+    @Test fun `con un reembolso sin confirmar sólo se ofrece confirmarlo - ni otro, ni liberar`() {
+        cancelacion = enCurso
+        puedeReembolsar = true
+        guardado = PendingRefund("v", "p1", "{}", "llave", staffName = "Ana", orderId = orden, importeCents = 50000)
+        pintar()
+        rule.onNode(hasText("Reembolso de $500.00 sin confirmar (lo pidió Ana)")).assertExists()
+        enPantalla("Confirmar estado").assertIsEnabled()
+        rule.onNode(hasText("Reembolsar completo", substring = true)).assertDoesNotExist()
+        enPantalla(LIBERAR).assertIsNotEnabled()
+        guardado = guardado!!.copy(orderId = "otra-venta")
+        rule.runOnIdle { vm.refrescar() }
+        rule.waitForIdle()
+        rule.onNode(hasText("Confirmar estado")).assertDoesNotExist()
+        enPantalla(LIBERAR).assertIsEnabled()
+        rule.onNode(hasText("Reembolsar completo", substring = true)).assertIsEnabled()
     }
 
     @Test fun `si contestó mientras la tableta giraba, la venta de abajo también se entera`() {

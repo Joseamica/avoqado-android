@@ -138,7 +138,6 @@ class PantallaDelReembolsoTest {
         mapOf(
             DesenlaceDeReembolso.Pendiente("x") to ("Reembolso sin confirmar" to "x"),
             DesenlaceDeReembolso.Rechazado("x", null) to ("El reembolso no se hizo" to "x"),
-            DesenlaceDeReembolso.Rechazado("x", null, consta = false) to ("Reembolso sin confirmar" to "x"),
             DesenlaceDeReembolso.OtroPendiente to ("El reembolso no se hizo" to TextosCambio.REEMBOLSO_SIN_CONFIRMAR),
             DesenlaceDeReembolso.GuardadoFallido to ("El reembolso no se hizo" to TextosCambio.REEMBOLSO_GUARDADO_FALLIDO),
         ).forEach { (desenlace, dice) -> assertEquals(EstadoDelReembolso.Termino(1, dice.first, dice.second, hecho = false), de(desenlace)) }

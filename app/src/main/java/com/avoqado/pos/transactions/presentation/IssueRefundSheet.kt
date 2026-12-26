@@ -1250,7 +1250,7 @@ fun IssueRefundSheet(
                                 val pedido = PendingRefund(sucursal, transaction.id, armar(llave), llave, orderId = transaction.orderId,
                                     importeCents = centavosDelImporte(importeQueSale), aviso = avisoSiSalioDeOtro(partes, transaction.id),
                                     conQue = conQueSeDevuelve(partes, conPropina = propinaArticulosCents != null, devolverCon, medioOriginal,
-                                        transaction.tenderLabel.takeIf { !chain.isCredit }, porFuera),
+                                        if (chain.isCredit) transaction.chainRefundLabel else transaction.tenderLabel, porFuera),
                                     porFuera = porFuera != null || partes?.let { hayPartePorFuera(it, aSaldoAFavor) } == true)
                                 // 🔴 Se GUARDA en el aparato antes del POST y, si la respuesta no consta, «Confirmar estado» lo reenvía con la
                                 // misma llave (founder, 2-nov y 26-dic: hz:801a9cf9:D2). Nunca se encola sin red.

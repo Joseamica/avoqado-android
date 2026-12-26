@@ -14,8 +14,15 @@ import com.avoqado.pos.giftcards.presentation.CuentaDeTarjetasViewModel
 import com.avoqado.pos.orders.data.OrdersRepository
 import com.avoqado.pos.orders.data.model.*
 import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
+import com.avoqado.pos.transactions.data.AssociatedRefundData
+import com.avoqado.pos.transactions.data.DesenlaceDeReembolso
+import com.avoqado.pos.transactions.data.PendingRefund
+import com.avoqado.pos.transactions.data.RefundPendingStore
+import com.avoqado.pos.transactions.data.RefundRepository
 import com.avoqado.pos.transactions.data.TransactionRepository
 import com.avoqado.pos.transactions.data.model.Transaction
+import com.avoqado.pos.transactions.presentation.EstadoDelReembolso
+import com.avoqado.pos.transactions.presentation.ReembolsoEnPantalla
 import io.mockk.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -49,8 +56,15 @@ class CuentaDeTarjetasViewModelTest {
         coEvery { preauthorize(any(),any(),any()) } coAnswers { teclados += Triple(firstArg(),secondArg(),thirdArg());alTeclear();autoriza }
         every { tomarPreautorizado(any(),any()) } answers { "tok-${teclados.size}" }
     }
-    private val vm = CuentaDeTarjetasViewModel(repo,orders,txs,storage,roles,red,mockk(relaxed=true),mockk(relaxed=true),
-        mockk<TpvSettingsRepository> { every { managerPinOverrideEnabled } returns pinPrendido },gerente)
+    private var guardado: PendingRefund? = null
+    private val guardados = mockk<RefundPendingStore> {
+        coEvery { deLaSucursal(any()) } answers { listOfNotNull(guardado) }
+        coEvery { guardar(any()) } answers { (guardado == null).also { guardado=firstArg() } }
+        coEvery { borrar(any()) } answers { guardado=null }
+    }
+    private val reembolsos = mockk<RefundRepository>()
+    private val vm = CuentaDeTarjetasViewModel(repo,orders,txs,storage,roles,red,reembolsos,mockk(relaxed=true),
+        mockk<TpvSettingsRepository> { every { managerPinOverrideEnabled } returns pinPrendido },guardados,gerente)
     private var cancellation = Cancelacion(true)
     /** Permisos 4e-3: en curso, el SERVIDOR siempre dice desde cuándo; «Liberar» sin esa fecha no se ofrece. */
     private val enCurso = Cancelacion(false,"IN_PROGRESS",desde="2026-12-21T10:00:00.000Z")
@@ -75,7 +89,30 @@ class CuentaDeTarjetasViewModelTest {
         coEvery { orders.fetchOrderDetail(any()) } answers { OrderDetail(firstArg(),payments=listOf(OrderPaymentInfo("p1",status="COMPLETED"),OrderPaymentInfo("p2",status="PENDING"),OrderPaymentInfo("p3",status="COMPLETED"))) }
         coEvery { txs.fetchTransactionDetail(any()) } answers { Transaction(firstArg(),method="CASH",remainingRefundable=500.01) }
     }
-    @After fun close() { vm.cerrar();vm.viewModelScope.cancel() }
+    @After fun close() { vm.cerrar();vm.viewModelScope.cancel();ReembolsoEnPantalla.estado.value=null }
+
+    /** hz:801a9cf9:D2 (Codex r8 #2, #3 y #6): iba por un camino aparte que no guardaba nada y podía decir «no se hizo» de uno en duda. */
+    @Test fun `el reembolso sin respuesta se queda guardado, no deja hacer otro y Confirmar estado manda lo mismo con la sesión de quien toca`() = runBlocking {
+        suspend fun listo() = ReembolsoEnPantalla.leido(ReembolsoEnPantalla.estado.value as EstadoDelReembolso.Termino).join()
+        cancellation=enCurso;vm.abrir(order).join()
+        assertEquals(listOf("p1","p3"),vm.pagosPorDevolver.value.map{it.id});assertNull(vm.sinConfirmar.value)
+        coEvery { reembolsos.enviarCuerpo(any(),any(),any()) } returns Result.failure(java.io.IOException("se perdió"))
+        assertTrue(vm.enviarReembolso(PendingRefund(venue,"p1","{}","llave-1",importeCents=50001)).await() is DesenlaceDeReembolso.Pendiente)
+        assertEquals("Reembolso sin confirmar",(ReembolsoEnPantalla.estado.value as EstadoDelReembolso.Termino).titulo)
+        listo();vm.refrescar().join()
+        assertEquals("es de esta venta aunque el SERVIDOR no mande su cuenta",order,vm.sinConfirmar.value?.orderId)
+        assertTrue(vm.pagosPorDevolver.value.isEmpty())
+
+        online.value=false;assertNull("sin red no sale",vm.confirmarReembolso());online.value=true
+        sesion=2
+        coEvery { reembolsos.enviarCuerpo(any(),any(),any()) } returns Result.success(AssociatedRefundData("r",500.01,0.0,"COMPLETED"))
+        vm.confirmarReembolso()!!.join()
+        assertEquals("Se confirmó el reembolso",(ReembolsoEnPantalla.estado.value as EstadoDelReembolso.Termino).titulo)
+        assertNull("ya se sabe cómo quedó",vm.sinConfirmar.value);assertNotNull("pero nadie lo ha leído",guardado)
+        listo();assertNull(guardado)
+        coVerifyOrder { reembolsos.enviarCuerpo("p1","{}",1L);reembolsos.enviarCuerpo("p1","{}",2L) }
+        assertNull(vm.confirmarReembolso())
+    }
     @Test fun permisoYAllowedGobiernanCancelarYElMessageEsLiteral() = runBlocking {
         vm.abrir(order).join(); assertTrue(vm.puedeCancelar)
         every { roles.canManageGiftCards } returns false; assertFalse(vm.puedeCancelar)

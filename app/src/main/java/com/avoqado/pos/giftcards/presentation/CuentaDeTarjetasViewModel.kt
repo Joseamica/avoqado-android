@@ -17,12 +17,10 @@ import com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea
 import com.avoqado.pos.orders.data.OrdersRepository
 import com.avoqado.pos.transactions.data.DesenlaceDeReembolso
 import com.avoqado.pos.transactions.data.PendingRefund
+import com.avoqado.pos.transactions.data.RefundPendingStore
 import com.avoqado.pos.transactions.data.TransactionRepository
 import com.avoqado.pos.transactions.data.RefundRepository
-import com.avoqado.pos.transactions.data.enviarSinGuardar
 import com.avoqado.pos.transactions.presentation.ReembolsoEnPantalla
-import com.avoqado.pos.transactions.presentation.comoQuedo
-import com.avoqado.pos.transactions.presentation.exchange.TextosCambio
 import com.avoqado.pos.transactions.data.model.Transaction
 import com.avoqado.pos.payment.data.TerminalPaymentService
 import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
@@ -50,6 +48,7 @@ class CuentaDeTarjetasViewModel @Inject constructor(
     val refundRepository: RefundRepository,
     val terminalPaymentService: TerminalPaymentService,
     val ajustes: TpvSettingsRepository,
+    private val reembolsos: RefundPendingStore,
     /** Permisos 4e-3 (hz:1c2e2347:D7): el teclado del PIN del gerente. null (pruebas viejas) = apagado, como siempre. */
     coordinador: ManagerOverrideCoordinator? = null,
 ): ViewModel() {
@@ -59,6 +58,9 @@ class CuentaDeTarjetasViewModel @Inject constructor(
     val cuenta = valor.asStateFlow()
     private val pagos = MutableStateFlow<List<Transaction>>(emptyList())
     val pagosPorDevolver = pagos.asStateFlow()
+    private val sinConfirmarValor = MutableStateFlow<PendingRefund?>(null)
+    /** hz:801a9cf9:D2: el reembolso de esta venta que se quedó sin respuesta. Mientras siga, no se hace otro ni se libera la cancelación. */
+    val sinConfirmar = sinConfirmarValor.asStateFlow()
     private val avisoValor = MutableStateFlow<String?>(null)
     val aviso = avisoValor.asStateFlow()
     private val avisoDeVentanaValor = MutableStateFlow<String?>(null)
@@ -135,6 +137,10 @@ class CuentaDeTarjetasViewModel @Inject constructor(
     private suspend fun leerCuenta(c: Contexto) {
         valor.value=valor.value?.let { it.copy(cancel=it.cancel.copy(allowed=false,desde=null)) }
         pagos.value=emptyList()
+        val sabido=ReembolsoEnPantalla.sabido(almacen.generacion)
+        val guardado=reembolsos.deLaSucursal(c.venue).firstOrNull { it.orderId == c.orden && it.idempotencyKey != sabido }
+        if (!vigente(c)) return
+        sinConfirmarValor.value=guardado
         if (!enLinea()) return
         val r = repo.cuenta(c.venue,c.orden)
         if (!vigente(c)) return
@@ -143,7 +149,7 @@ class CuentaDeTarjetasViewModel @Inject constructor(
                 if (r.valor.orderId != c.orden) { valor.value=null;avisoValor.value=TextosDeTarjetas.CUENTA_NO_ENCONTRADA;return }
                 valor.value=r.valor
                 avisoValor.value=r.valor.cancel.message
-                if (muestraLiberar) prepararDevoluciones(c)
+                if (muestraLiberar && guardado == null) prepararDevoluciones(c)
             }
             // Sin aviso, la pantalla no enseña «Volver a consultar la cuenta».
             else -> avisoValor.value=(r as? Respuesta.Rechazo)?.fallo?.message?.ifBlank { null } ?: "No se pudo consultar la cuenta. Reintenta."
@@ -267,18 +273,28 @@ class CuentaDeTarjetasViewModel @Inject constructor(
             }
         }
     }
-    /** hz:801a9cf9:D2: el reembolso completo de un cobro. Girar la tableta quita la hoja, pero no lo corta: cómo quedó lo dice [ReembolsoEnPantalla]. */
+    /** hz:801a9cf9:D2: el reembolso completo de un cobro, por el mismo camino que los de Ventas. Girar la tableta quita la hoja, pero no lo corta. */
     fun enviarReembolso(pedido: PendingRefund): Deferred<DesenlaceDeReembolso> {
         val sesion=almacen.generacion
-        return viewModelScope.async {
-            ReembolsoEnPantalla.mientras(sesion,TextosCambio.reembolsando(pedido.importeCents),{ comoQuedo(it,pedido,sesion) }) { enviarSinGuardar(refundRepository,pedido) }
+        val suyo=pedido.loPide(almacen).copy(orderId=pedido.orderId ?: contexto?.orden)
+        return viewModelScope.async { ReembolsoEnPantalla.mandar(refundRepository,reembolsos,suyo,sesion,reenvio=false) }
+    }
+    /** «Confirmar estado»: lo mismo, con su misma llave. Nunca hace otro. */
+    fun confirmarReembolso(): Job? {
+        val c=contexto?.takeIf(::vigente) ?: return null
+        val guardado=sinConfirmarValor.value ?: return null
+        val sesion=almacen.generacion
+        if (ocupacion.value || !enLinea()) return null
+        return operar(c) {
+            ReembolsoEnPantalla.mandar(refundRepository,reembolsos,guardado,sesion,reenvio=true)
+            if (vigente(c)) leerCuenta(c)
         }
     }
     fun consumirExito() { exitoValor.value=null }
     fun cerrar() {
         conTeclado?.cancel()
         generacion++;contexto=null;dialogo=null
-        valor.value=null;pagos.value=emptyList();avisoValor.value=null
+        valor.value=null;pagos.value=emptyList();sinConfirmarValor.value=null;avisoValor.value=null
         exitoValor.value=null;ocupacion.value=false
     }
 }
