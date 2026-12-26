@@ -59,8 +59,8 @@ class CuentaDeTarjetasViewModelTest {
     private var guardado: PendingRefund? = null
     private val guardados = mockk<RefundPendingStore> {
         coEvery { deLaSucursal(any()) } answers { listOfNotNull(guardado) }
-        coEvery { guardar(any()) } answers { (guardado == null).also { guardado=firstArg() } }
-        coEvery { borrar(any()) } answers { guardado=null }
+        coEvery { guardar(any()) } answers { RefundPendingStore.Intento(nuevo=guardado == null).also { guardado=firstArg() } }
+        coEvery { borrar(any(),any()) } answers { guardado=null }
     }
     private val reembolsos = mockk<RefundRepository>()
     private val vm = CuentaDeTarjetasViewModel(repo,orders,txs,storage,roles,red,reembolsos,mockk(relaxed=true),

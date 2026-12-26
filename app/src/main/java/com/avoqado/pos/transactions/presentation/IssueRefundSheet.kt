@@ -206,8 +206,7 @@ fun IssueRefundSheet(
     soloCompleto: Boolean = false,
     /**
      * El envío lo lleva el modelo de quien abre la hoja, en un ámbito que la sobrevive (I2): si la cierran con el POST en vuelo, sigue y
-     * [PantallaDelReembolso] dice cómo acabó. El del detalle (`TransactionsViewModel.enviarReembolso`) además lo guarda en el aparato antes de
-     * que salga; el de una venta de tarjetas de regalo ([soloCompleto]) no.
+     * [PantallaDelReembolso] dice cómo acabó. Siempre por `ReembolsoEnPantalla.reembolsar`, que lo guarda en el aparato antes de que salga.
      */
     enviar: (PendingRefund) -> kotlinx.coroutines.Deferred<DesenlaceDeReembolso>,
     /**
@@ -1892,9 +1891,8 @@ internal fun formatRefundError(throwable: Throwable, refundMethod: String?): Str
 }
 
 /**
- * D7: el texto crudo de la excepción llegaba a la pantalla («Failed to connect to…»). Lo que no se guarda en el aparato
- * (`enviarSinGuardar`) pierde su llave con la hoja, y
- * ningún fallo de red prueba que no se aplicó: OkHttp reintenta, así que el primer POST pudo aplicarse y perder su respuesta,
+ * D7: el texto crudo de la excepción llegaba a la pantalla («Failed to connect to…»). Lo que no se guarda en el aparato (lo que se abre en
+ * la terminal) pierde su llave con la hoja, y ningún fallo de red prueba que no se aplicó: OkHttp reintenta, así que el primer POST pudo aplicarse y perder su respuesta,
  * y lo último que falla es la reconexión (Codex r3). Por eso nunca se dice «no se hizo» ni se invita a repetirlo a ciegas.
  */
 private fun textoDeFalloDeRed(error: Throwable): String? = when {

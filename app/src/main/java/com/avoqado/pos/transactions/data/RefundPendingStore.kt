@@ -2,6 +2,7 @@ package com.avoqado.pos.transactions.data
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -19,6 +20,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -51,61 +53,74 @@ fun avisoDelPendiente(pending: PendingRefund): String = listOfNotNull(
 
 /**
  * Los reembolsos sin confirmar (spec 2026-10-30 §7, Codex r1 h4; desde hz:801a9cf9:D2 todos, no sólo a saldo a favor), en disco como
- * `ExchangePendingStore`. Se guardan ANTES del POST y se borran cuando alguien LEE cómo quedó ([ReembolsoEnPantalla.leido]), no cuando
- * contesta el SERVIDOR: si la app muere o cambia la persona antes de leerlo, la venta sigue diciendo que falta confirmar. Opción A (founder, 2-nov): al abrir la venta NO se reenvía nada; el detalle lo
- * muestra y sólo «Confirmar estado» (un toque humano, con la sesión de quien toca) lo reenvía con la MISMA llave (el SERVIDOR reconoce la
+ * `ExchangePendingStore`. Se guardan ANTES del POST. El que se hizo se borra cuando alguien LEE cómo quedó ([ReembolsoEnPantalla.leido]): si la
+ * app muere o cambia la persona antes, la venta sigue diciendo que falta confirmar, y confirmarlo no devuelve dos veces. El que NO se hizo se
+ * borra en cuanto se sabe: ahí «Confirmar estado» lo haría por primera vez. Opción A (founder, 2-nov): al abrir la venta NO se reenvía nada; el
+ * detalle lo muestra y sólo «Confirmar estado» (un toque humano, con la sesión de quien toca) lo reenvía con la MISMA llave (el SERVIDOR reconoce la
  * repetición y no devuelve dos veces). Uno por cuenta: el de cualquiera de sus cobros frena a los demás. Espejo de `RefundPendingStore.swift`.
  */
 @Singleton
 class RefundPendingStore internal constructor(private val dataStore: DataStore<Preferences>) {
     @Inject constructor(@ApplicationContext context: Context) : this(context.refundPendingDataStore)
     private fun key(venue: String, payment: String) = stringPreferencesKey("$venue:$payment")
+    private fun leer(guardado: Any?): PendingRefund? = runCatching { jsonReembolsos.decodeFromString<PendingRefund>(guardado as String) }.getOrNull()
+    private val PendingRefund.sigue get() = idempotencyKey !in resueltas
+
+    /** El último envío de cada llave: sólo ése sabe si su «no se hizo» todavía cuenta. */
+    private val ultimos = ConcurrentHashMap<String, Intento>()
+    /** Llaves que ya no hay que confirmar. Aunque el disco no las suelte, aquí ya no salen; el siguiente cambio que sí entre las quita. */
+    private val resueltas: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /** Un envío de lo guardado. [nuevo]: no estaba. El que ya estaba pudo salir antes, y lo que le pase a este intento no prueba nada de aquél. */
+    class Intento(val nuevo: Boolean)
 
     /** El de ese cobro o, si no, el de otro cobro de la misma cuenta. */
     suspend fun pendiente(venue: String, payment: String, order: String? = null): PendingRefund? = dataStore.data.first().buscar(venue, payment, order)
 
     /** Todos los de la sucursal, para avisar en la lista de Ventas. Uno ilegible no esconde a los demás. */
     suspend fun deLaSucursal(venue: String): List<PendingRefund> = dataStore.data.first().asMap().values
-        .mapNotNull { runCatching { jsonReembolsos.decodeFromString<PendingRefund>(it as String) }.getOrNull() }.filter { it.venueId == venue }
+        .mapNotNull(::leer).filter { it.venueId == venue && it.sigue }
 
     private fun Preferences.buscar(venue: String, payment: String, order: String?): PendingRefund? =
-        this[key(venue, payment)]?.let { jsonReembolsos.decodeFromString<PendingRefund>(it) }
+        this[key(venue, payment)]?.let { jsonReembolsos.decodeFromString<PendingRefund>(it) }?.takeIf { it.sigue }
             // Uno ilegible de otra venta no frena a ésta.
             ?: order?.let { cuenta ->
-                asMap().values.firstNotNullOfOrNull { guardado ->
-                    runCatching { jsonReembolsos.decodeFromString<PendingRefund>(guardado as String) }.getOrNull()?.takeIf { it.venueId == venue && it.orderId == cuenta }
-                }
+                asMap().values.firstNotNullOfOrNull { guardado -> leer(guardado)?.takeIf { it.venueId == venue && it.orderId == cuenta && it.sigue } }
             }
 
-    /**
-     * Nunca empieza otro con un pendiente de OTRA llave en la cuenta: ése puede estar escrito en el servidor. Contesta si es nuevo: el que ya
-     * estaba pudo salir antes, y lo que le pase a este intento no prueba nada de aquél.
-     */
-    suspend fun guardar(pending: PendingRefund): Boolean {
-        var nuevo = true
+    /** Nunca empieza otro con un pendiente de OTRA llave en la cuenta: ése puede estar escrito en el servidor. */
+    suspend fun guardar(pending: PendingRefund): Intento {
+        lateinit var intento: Intento
         dataStore.edit { prefs ->
             val old = prefs.buscar(pending.venueId, pending.paymentId, pending.orderId)
             if (old != null && old.idempotencyKey != pending.idempotencyKey) throw OtroReembolsoSinConfirmar()
-            nuevo = old == null
+            intento = Intento(nuevo = old == null)
+            ultimos[pending.idempotencyKey] = intento
+            resueltas -= pending.idempotencyKey
+            prefs.quitarResueltas()
             prefs[key(pending.venueId, pending.paymentId)] = jsonReembolsos.encodeToString(pending)
         }
-        return nuevo
+        return intento
     }
 
-    /** Sólo borra si lo guardado es ESE envío (misma llave). */
-    suspend fun borrar(pending: PendingRefund) {
+    /**
+     * Ya no hay qué confirmar de [pending]. Con [de], sólo si fue su último envío: si otra persona lo mandó después con la misma llave, el «no»
+     * que llega tarde no quita lo que ella está confirmando.
+     */
+    suspend fun borrar(pending: PendingRefund, de: Intento? = null) {
         dataStore.edit { prefs ->
-            val key = key(pending.venueId, pending.paymentId)
-            val old = prefs[key]?.let { jsonReembolsos.decodeFromString<PendingRefund>(it) }
-            if (old?.idempotencyKey == pending.idempotencyKey) prefs.remove(key)
+            if (de == null || ultimos[pending.idempotencyKey] === de) resueltas += pending.idempotencyKey
+            prefs.quitarResueltas()
         }
     }
+
+    private fun MutablePreferences.quitarResueltas() = asMap().filterValues { leer(it)?.sigue == false }.keys.forEach { remove(it) }
 }
 
 /** Ya hay en el aparato un reembolso de esa cuenta con OTRA llave: no se pisa (puede estar escrito en el servidor). */
 class OtroReembolsoSinConfirmar : IllegalStateException("Hay otro reembolso sin confirmar")
 
-/** El desenlace de mandar (o reenviar) un reembolso. Con los dos primeros ya se sabe, y lo guardado sobra en cuanto alguien lo lee. */
+/** El desenlace de mandar (o reenviar) un reembolso. */
 sealed interface DesenlaceDeReembolso {
     /** El servidor lo escribió (o reconoció la llave y contestó lo de la primera vez). */
     data class Hecho(val data: AssociatedRefundData) : DesenlaceDeReembolso
@@ -172,33 +187,33 @@ private fun textoDeQueNoSeHizo(e: Throwable, refundMethod: String?): String = wh
     else -> TextosCambio.REEMBOLSO_NO_SALIO_SIN_RED
 }
 
-/**
- * Borrar lo que ya se leyó es a lo mejor posible (como el `try?` de iOS): si el disco falla, lo pendiente se queda y «Confirmar
- * estado» lo reenvía con la misma llave; el SERVIDOR repite la respuesta. Nunca tumba la app.
- */
-suspend fun borrarALoMejor(store: RefundPendingStore, pending: PendingRefund): Boolean =
+/** Borrar es a lo mejor posible (como el `try?` de iOS): si el disco falla, esta app ya no lo enseña y nunca se cae. */
+suspend fun borrarALoMejor(store: RefundPendingStore, pending: PendingRefund, de: RefundPendingStore.Intento? = null) {
     try {
-        store.borrar(pending)
-        true
+        store.borrar(pending, de)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
         android.util.Log.w("💸 RefundPending", "No se pudo borrar el reembolso pendiente", e)
-        false
     }
+}
 
-/** El envío: guarda ANTES de tocar la red y manda. Si no se pudo guardar, no se manda nada. */
+/** El envío: guarda ANTES de tocar la red y manda. Si no se pudo guardar, no se manda nada; en un [reenvio] ya estaba guardado y sale igual. */
 class EnvioDeReembolso(private val repo: RefundRepository, private val store: RefundPendingStore) {
-    suspend fun enviar(pending: PendingRefund, sello: Long? = null): DesenlaceDeReembolso {
-        val nuevo = try {
+    suspend fun enviar(pending: PendingRefund, sello: Long? = null, reenvio: Boolean = false): DesenlaceDeReembolso {
+        val intento = try {
             store.guardar(pending)
         } catch (e: CancellationException) {
             throw e
         } catch (_: OtroReembolsoSinConfirmar) {
             return DesenlaceDeReembolso.OtroPendiente
         } catch (_: Exception) {
-            return DesenlaceDeReembolso.GuardadoFallido
+            if (!reenvio) return DesenlaceDeReembolso.GuardadoFallido
+            null
         }
-        return enviarReembolsoPendiente(repo, pending, sello, primero = nuevo)
+        val desenlace = enviarReembolsoPendiente(repo, pending, sello, primero = !reenvio && intento?.nuevo == true)
+        // No se hizo: no queda nada que confirmar, y otra persona no debe hacerlo por primera vez creyendo que sólo pregunta (Codex r9 #1 y #2).
+        if (desenlace is DesenlaceDeReembolso.Rechazado) borrarALoMejor(store, pending, intento)
+        return desenlace
     }
 }

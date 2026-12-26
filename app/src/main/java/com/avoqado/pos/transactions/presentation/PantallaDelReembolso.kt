@@ -36,7 +36,6 @@ import com.avoqado.pos.transactions.data.PendingRefund
 import com.avoqado.pos.transactions.data.RefundPendingStore
 import com.avoqado.pos.transactions.data.RefundRepository
 import com.avoqado.pos.transactions.data.borrarALoMejor
-import com.avoqado.pos.transactions.data.enviarReembolsoPendiente
 import com.avoqado.pos.transactions.presentation.exchange.TextosCambio
 import com.avoqado.pos.transactions.presentation.exchange.exchangeStoreCreditNotice
 import kotlinx.coroutines.CoroutineScope
@@ -53,12 +52,12 @@ sealed interface EstadoDelReembolso {
 
     /** No es `data`: dos envíos del mismo importe no son el mismo, y el que termina sólo cambia el suyo. */
     class EnCamino(override val sesion: Long, val texto: String) : EstadoDelReembolso
-    /** [sobra]: lo guardado en el aparato que ya no hace falta en cuanto alguien lea esto; `null` = se queda (no se sabe cómo quedó). */
+    /** [sobra]: se hizo, y lo guardado en el aparato ya no hace falta en cuanto alguien lea esto. */
     data class Termino(
         override val sesion: Long, val titulo: String, val detalle: String?, val hecho: Boolean, val sobra: Sobra? = null,
     ) : EstadoDelReembolso
 
-    class Sobra(val llave: String, val borrar: suspend () -> Boolean)
+    class Sobra(val llave: String, val borrar: suspend () -> Unit)
 }
 
 /**
@@ -82,35 +81,30 @@ object ReembolsoEnPantalla {
 
     /**
      * Todo reembolso sale por aquí, de una venta o de una de tarjetas de regalo: se guarda en el aparato ANTES de tocar la red ([reenvio] = ya
-     * estaba, es «Confirmar estado») y lo guardado se queda hasta que alguien lea cómo quedó.
+     * estaba, es «Confirmar estado») y, si se hizo, lo guardado se queda hasta que alguien lo lea.
      */
     suspend fun reembolsar(repo: RefundRepository, store: RefundPendingStore, pending: PendingRefund, sesion: Long, reenvio: Boolean): DesenlaceDeReembolso =
         mientras(
             sesion,
             if (reenvio) TextosCambio.confirmandoReembolso(pending.importeCents) else TextosCambio.reembolsando(pending.importeCents),
             { desenlace ->
-                val yaSeSabe = desenlace is DesenlaceDeReembolso.Hecho || desenlace is DesenlaceDeReembolso.Rechazado
-                comoQuedo(desenlace, pending, sesion, reenvio)
-                    .copy(sobra = if (yaSeSabe) EstadoDelReembolso.Sobra(pending.idempotencyKey) { borrarALoMejor(store, pending) } else null)
+                val sobra = EstadoDelReembolso.Sobra(pending.idempotencyKey) { borrarALoMejor(store, pending) }
+                comoQuedo(desenlace, pending, sesion, reenvio).copy(sobra = sobra.takeIf { desenlace is DesenlaceDeReembolso.Hecho })
             },
         ) {
-            if (reenvio) enviarReembolsoPendiente(repo, pending, sesion)
-            else EnvioDeReembolso(repo, store).enviar(pending, sesion).also {
+            EnvioDeReembolso(repo, store).enviar(pending, sesion, reenvio).also {
                 // Lo escrito se olvida con el envío: la hoja que se abra después no debe traer lo que ya se reembolsó.
                 if (it is DesenlaceDeReembolso.Hecho || it is DesenlaceDeReembolso.Pendiente) BorradorDelReembolso.olvidarDe(pending.paymentId)
             }
         }
 
-    /** La llave del que ya se sabe cómo quedó y sólo falta que quien está toque «Listo»: para esa persona ya no está «sin confirmar». */
+    /** La llave del que ya se hizo y sólo falta que quien está toque «Listo»: para esa persona ya no está «sin confirmar». */
     fun sabido(sesion: Long): String? = (estado.value as? EstadoDelReembolso.Termino)?.takeIf { it.sesion == sesion }?.sobra?.llave
 
     /** «Listo» o «Entendido». Lo guardado se borra antes de quitar la pantalla: el siguiente reembolso ya no lo encuentra. */
     fun leido(termino: EstadoDelReembolso.Termino): Job = duenno.launch {
-        val seBorro = termino.sobra?.borrar?.invoke() ?: true
-        // No se hizo, pero el disco no lo soltó: «Confirmar estado» SÍ lo haría, así que se dice.
-        val siguiente = if (seBorro || termino.hecho) null
-        else EstadoDelReembolso.Termino(termino.sesion, TextosCambio.REEMBOLSO_QUEDO_SIN_CONFIRMAR, TextosCambio.REEMBOLSO_SIGUE_GUARDADO, hecho = false)
-        estado.compareAndSet(termino, siguiente)
+        termino.sobra?.borrar?.invoke()
+        estado.compareAndSet(termino, null)
     }
 }
 
