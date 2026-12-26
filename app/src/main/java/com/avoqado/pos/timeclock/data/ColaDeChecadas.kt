@@ -104,7 +104,7 @@ private const val DESFASE_CREIBLE_MS = 2 * 60_000L
 /** Los rechazos que no se arreglan solos. Los demás con código se reintentan: otra checada puede venir en camino. */
 private val DEFINITIVOS = setOf(
     "HORA_FUERA_DE_RANGO", "PERSONA_DADA_DE_BAJA", "FIRMA_INVALIDA", "ATTENDANCE_DISABLED", "SALIDA_ANTES_DE_ENTRADA", "LLAVE_REUSADA",
-    "YA_TIENE_SALIDA", "SALIDA_SE_ENCIMA",
+    "YA_TIENE_SALIDA", "SALIDA_SE_ENCIMA", "DESCANSO_POR_REVISAR",
 )
 private const val EN_PROCESO = "CHECADA_EN_PROCESO"
 private const val ENTRADA_NO_ENCONTRADA = "ENTRADA_NO_ENCONTRADA"
