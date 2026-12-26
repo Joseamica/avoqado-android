@@ -413,20 +413,6 @@ class PaymentFlowViewModelMaquinaTest {
         verify(exactly = 0) { cashPaymentRepository.processCashPayment(any(), any()) }
     }
 
-    /** hz:e37ffebf:D4: las estrellas van en el carrito congelado: suben con el cierre aunque la PC se apague a medio cobro. */
-    @Test
-    fun `D4 las estrellas del cliente quedan en el carrito que congela la maquina`() = runTest {
-        val vm = vm(pideCalificacion = true)
-        vm.startPaymentFlow(CartState(nacioEnEstaCaja = true, items = listOf(cafe)))
-        runCurrent()
-        vm.submitRating(4)
-        vm.cobrarConMaquina()
-        runCurrent()
-
-        val ref = requireNotNull(canal.paycash()) { "no salió el paycash" }.getString("referenceCC")
-        assertEquals("4", JSONObject(dao.fila(ref)!!.pedidoJson).getString("reviewRating"))
-    }
-
     @Test
     fun `P1 el PAGADO de la maquina cobra la venta en efectivo, sin caja y sin abrir el cajon`() = runTest {
         val vm = vm()

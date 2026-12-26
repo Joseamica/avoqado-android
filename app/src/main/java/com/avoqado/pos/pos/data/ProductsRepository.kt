@@ -9,6 +9,7 @@ import com.avoqado.pos.core.data.network.ForbiddenInterceptor
 import com.avoqado.pos.core.data.network.RespuestaProhibida
 import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.core.data.network.conSello
+import com.avoqado.pos.customers.domain.sinAcentos
 import com.avoqado.pos.pos.data.model.CategoriesResponse
 import com.avoqado.pos.pos.data.model.CreateProductRequest
 import com.avoqado.pos.pos.data.model.CreateProductResponse
@@ -310,12 +311,14 @@ class ProductsRepository @Inject constructor(
     }
 
     fun searchProducts(query: String): List<Product> {
-        if (query.isBlank()) return _products.value
-        val lower = query.lowercase()
+        // Sin acentos, como «Buscar» (hz:f240839f:D7); el código sólo ignora las mayúsculas.
+        val q = sinAcentos(query)
+        if (q.isBlank()) return _products.value
+        val codigo = query.lowercase()
         return _products.value.filter {
-            it.name.lowercase().contains(lower) ||
-                it.sku?.lowercase()?.contains(lower) == true ||
-                it.description?.lowercase()?.contains(lower) == true
+            sinAcentos(it.name).contains(q) ||
+                it.sku?.lowercase()?.contains(codigo) == true ||
+                it.description?.let(::sinAcentos)?.contains(q) == true
         }
     }
 

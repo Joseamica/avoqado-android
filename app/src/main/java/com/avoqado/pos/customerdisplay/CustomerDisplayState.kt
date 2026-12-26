@@ -53,12 +53,6 @@ sealed interface CustomerContent {
     }
 
     /**
-     * Las estrellas: el cliente califica en SU pantalla. [de] = el cobro que las pide: las de otra venta por el mismo importe NO son las
-     * mismas (se vuelven a dibujar y un toque sobre las de antes no cuenta, ver [CustomerDisplayState.sigueEnPantalla]).
-     */
-    data class Rating(val amountCents: Int, val de: CobroALaVista? = null) : CustomerContent
-
-    /**
      * Propina: el cliente elige en SU pantalla.
      *
      * 🔴 `options` lleva el monto YA calculado por el ViewModel (la misma base del cajero,
@@ -70,7 +64,10 @@ sealed interface CustomerContent {
         val amountCents: Int,
         val options: List<TipOption>,
         val selectedTipCents: Int?,
-        /** El cobro que la pide, como en [Rating]. */
+        /**
+         * El cobro que la pide: la de otra venta por el mismo importe NO es la misma (se vuelve a dibujar y un toque sobre la de antes no
+         * cuenta, ver [CustomerDisplayState.sigueEnPantalla]).
+         */
         val de: CobroALaVista? = null,
     ) : CustomerContent
 
@@ -111,6 +108,8 @@ sealed interface CustomerContent {
         val roundingCents: Int = 0,
         /** false = el cobro que enviaba el ticket ya no existe ([CustomerDisplayState.olvidar]): queda el QR, sin el formulario. */
         val conFormulario: Boolean = true,
+        /** La llave del ticket que se le pregunta al cliente ([CalificacionYaPagada]); null = este cobro no se califica. */
+        val ticketPorCalificar: String? = null,
     ) : CustomerContent {
         /** La venta exacta: [totalCents] − [roundingCents]. */
         val saleCents: Int get() = totalCents - roundingCents
@@ -155,6 +154,9 @@ data class AppliedDesign(val ficha: Ficha, val logoFile: File?, val logoStamp: L
 @Singleton
 class CustomerDisplayState @Inject constructor() {
 
+    /** Las estrellas ya pagado. Entra por el setter para que `CustomerDisplayState()` siga siendo un espejo sin red en las pruebas. */
+    @set:Inject var calificacion: CalificacionYaPagada? = null
+
     /** Marca del NEGOCIO en reposo: logo si lo hay, si no el nombre. No la de Avoqado. */
     private val _venueName = MutableStateFlow<String?>(null)
     val venueName: StateFlow<String?> = _venueName.asStateFlow()
@@ -182,13 +184,13 @@ class CustomerDisplayState @Inject constructor() {
     /**
      * true cuando hay una pantalla de cliente montada AHORA. Sirve para la UI
      * de ajustes ("¿la detectamos?"); NO basta por sí sola para mover la
-     * captura de propina/calificación al cliente — ver customerCapturesInput.
+     * captura de propina al cliente — ver customerCapturesInput.
      */
     private val _isPresenting = MutableStateFlow(false)
     val isPresenting: StateFlow<Boolean> = _isPresenting.asStateFlow()
 
     /**
-     * Quién captura propina y calificación. Solo el CLIENTE cuando hay pantalla
+     * Quién captura la propina, y si se le piden las estrellas ya pagado. Solo el CLIENTE cuando hay pantalla
      * montada Y el negocio activó la opción en Ajustes.
      *
      * 🔴 Tener doble pantalla NO implica que el cliente esté enfrente: el mismo
@@ -329,7 +331,6 @@ class CustomerDisplayState @Inject constructor() {
     }
 
     /** Callbacks de VUELTA: lo que el cliente toca en su pantalla. */
-    var onRatingPicked: ((Int) -> Unit)? = null
     var onTipPicked: ((Int) -> Unit)? = null
 
     /**
@@ -407,7 +408,6 @@ class CustomerDisplayState @Inject constructor() {
         cobrosALaVista.removeAll { it === cobro }
         if (pintor !== cobro) return
         pintor = null
-        onRatingPicked = null
         onTipPicked = null
         onWhatsAppSubmit = null
         onEmailSubmit = null
@@ -423,10 +423,10 @@ class CustomerDisplayState @Inject constructor() {
      */
     fun sigueEnPantalla(dibujado: CustomerContent): Boolean = _content.value == dibujado
 
-    /** La cajera salió sin cobrar (la X): el cliente deja de ver las estrellas, la propina o el desglose de ese cobro. */
+    /** La cajera salió sin cobrar (la X): el cliente deja de ver la propina o el desglose de ese cobro. */
     fun quitarBotones() {
         val c = _content.value
-        if (c is CustomerContent.Rating || c is CustomerContent.Tip || c is CustomerContent.Total) show(CustomerContent.Idle)
+        if (c is CustomerContent.Tip || c is CustomerContent.Total) show(CustomerContent.Idle)
     }
 
     /** [de] = el cobro que lo pinta; sin él, lo pinta la caja (carrito, sugerencia, marca). */
@@ -497,7 +497,6 @@ class CustomerDisplayState @Inject constructor() {
         revertJob?.cancel()
         _content.value = CustomerContent.Idle
         promotePendingDesign()
-        onRatingPicked = null
         onTipPicked = null
     }
 

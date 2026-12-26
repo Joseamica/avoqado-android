@@ -39,7 +39,7 @@ class PantallasDelCobroViewModelTest {
     private fun viewModel(): SetupWizardViewModel {
         every { repository.settings } returns MutableStateFlow(TpvSettings.DEFAULT)
         every { repository.terminalNavigation } returns navegacion
-        return SetupWizardViewModel(repository)
+        return SetupWizardViewModel(repository, com.avoqado.pos.customerdisplay.CustomerDisplayState())
     }
 
     @Test
