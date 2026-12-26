@@ -80,11 +80,7 @@ fun RescheduleConfirmSheet(
     sePuede: Boolean = true,
 ) {
     // nafc2b18: «push» ya avisa por WhatsApp o correo; sin teléfono ni correo viene marcado «Sin notificación».
-    // hz:b0318b41:D8: el aviso sólo dice cuándo empieza; si eso no cambia, el cliente recibiría un «cambio» a la misma hora.
-    val mismoInicio = remember { ZonedDateTime.parse(reservation.startsAt).toInstant() == newStarts.toInstant() }
-    var selected by remember {
-        mutableStateOf(if (mismoInicio) RescheduleNotificationChannel.none else CanalDeAviso.porOmision(reservation))
-    }
+    var selected by remember { mutableStateOf(CanalDeAviso.porOmision(reservation)) }
     var message by remember { mutableStateOf("") }
     val customerName = reservation.displayName
     val queEs = reservation.displayServiceName ?: reservation.table?.let { etiquetaDeMesa(it.number) } ?: "Reserva"

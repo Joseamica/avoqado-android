@@ -91,6 +91,14 @@ class ReagendarConSuHoraTest {
         rule.onNodeWithText("Continuar").assertIsNotEnabled()
     }
 
+    /** Codex, ronda de dirección #4: con el inicio en la segunda 1:30, cambiar sólo el fin lo regresaba a la primera. */
+    @Test
+    fun `la noche que se atrasa el reloj, cambiar el fin no mueve el inicio`() {
+        abrir(sabado.copy(startsAt = "2027-11-07T09:30:00.000Z", endsAt = "2027-11-07T10:30:00.000Z"), zona = "America/Tijuana")
+        eligeHora("Fin", 3)
+        assertManda("2027-11-07T09:30:00Z", "2027-11-07T11:30:00Z")
+    }
+
     /** Codex r2 #2: el tipo del servicio llega con el catálogo, que puede tardar más que la hoja. */
     @Test
     fun `si el catalogo llega con la hoja abierta, se vuelve a ver si el fin se puede cambiar`() {
@@ -144,21 +152,6 @@ class ReagendarConSuHoraTest {
         eligeHora("Fin", 11) // 01:00 a 11:00
         rule.onNodeWithText("La reserva puede durar hasta 8 h").assertExists()
         rule.onNodeWithText("Continuar").assertIsNotEnabled()
-    }
-
-    /** El aviso sólo dice cuándo empieza: con el mismo inicio, el cliente recibía un «cambio» a la misma hora. */
-    @Test
-    fun `si solo cambia el fin no viene marcado avisarle al cliente`() {
-        val conTelefono = sabado.copy(guestPhone = "5555555555")
-        abrir(conTelefono)
-        eligeHora("Fin", 10)
-        rule.onNodeWithText("Continuar").performClick()
-        rule.onNodeWithText("Sin notificación").assertExists()
-        rule.onNode(hasText("Cancelar") and hasClickAction()).performClick()
-
-        eligeHora("Inicio", 7)
-        rule.onNodeWithText("Continuar").performClick()
-        rule.onNodeWithText("WhatsApp o correo (el que tenga)").assertExists()
     }
 
     private fun assertDice(dia: Int, inicio: String, fin: String) {

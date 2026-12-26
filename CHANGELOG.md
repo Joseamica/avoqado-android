@@ -23,7 +23,7 @@
   iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **«Reagendar» ya no ofrece cambiar el «Fin» donde no se puede (ANDROID y WINDOWS, hz:b0318b41:D8).** En un negocio que agenda por profesionista
   la cita conserva su duración: el «Fin» se aceptaba y no pasaba nada. Ahora sale apagado y dice cuánto dura. La confirmación enseña de qué hora a
-  qué hora, «Continuar» se apaga si pasa de lo que se puede apartar, y si el inicio no cambia, el aviso al cliente viene en «Sin notificación».
+  qué hora, y «Continuar» se apaga si pasa de lo que se puede apartar.
   iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **En los negocios de comida y bebida el aviso de anticipo en Cobrar dice «reserva», no «cita» (ANDROID y WINDOWS, hz:b0318b41:D9).** Y al prender
   las reservas, la pantalla ya no habla de «citas» en ningún negocio: «Permite recibir reservas.». iOS: ficha en
