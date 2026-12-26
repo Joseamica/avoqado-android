@@ -1143,7 +1143,7 @@ class SyncOutbox @Inject constructor(
         val p = json.parseToJsonElement(payloadJson) as JsonObject
         fun texto(k: String) = (p[k] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
         AperturaPendiente(tableId = texto("tableId")!!, localOrderId = texto("localOrderId"),
-            covers = (p["covers"] as? JsonPrimitive)?.content?.toIntOrNull(), nombre = texto("customerName"),
+            covers = (p["covers"] as? JsonPrimitive)?.content?.toIntOrNull()?.takeIf { it > 0 }, nombre = texto("customerName"),
             folio = texto("folioLocal"), mesero = texto("meseroNombre"), creadaEnMillis = creadaEn, confirmada = confirmada, seq = seq)
     }.getOrNull()
 

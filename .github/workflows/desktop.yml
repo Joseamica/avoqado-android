@@ -16,6 +16,8 @@ on:
       - 'gradle/**'
       - '.github/workflows/desktop.yml'
   pull_request:
+    # CI por grupo (26-dic-2026): lo terminado espera en `siguiente` y se prueba junto, en el PR de su grupo hacia develop.
+    branches-ignore: [siguiente]
     paths:
       - 'app/src/main/**'
       - 'desktop/**'
