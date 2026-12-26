@@ -136,6 +136,7 @@ class EmitirReembolsoEnLaEscenaTest {
         val inyector = Escritorio.inyector
         val almacen = inyector.getInstance(SecureStorage::class.java)
         almacenDeLaPrueba = almacen
+        almacen.venueId = "venue-a" // el reembolso se guarda con su sucursal antes de salir
         if (saldoDisponible) almacen.storeCreditAvailable = true
         if (soloSaldo) almacen.storeCreditOnly = true
         val conexion = Escritorio.crearViewModel(ConexionDeDevolucionViewModel::class.java, SavedStateHandle())
