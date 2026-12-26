@@ -529,4 +529,23 @@ class BuscarClienteEnTodoElNegocioTest {
         assertEquals(1, busquedas.size)
         compose.onNode(hasText("Zulema") and hasClickAction() and !hasSetTextAction()).assertExists()
     }
+
+    /** Codex r2 #1: el orden contrario. Si la búsqueda falló sin nadie guardado, la lista que llega después sí la completa. */
+    @Test
+    fun `cita - si la busqueda fallo, la lista que llega tarde ensena a quien se buscaba`() {
+        guardados.clear()
+        coEvery { clientes.fetchCustomers(any(), any()) } returns Result.failure(UnknownHostException())
+        abrirClienteDeLaCita()
+        val tarde = CompletableDeferred<Result<List<Customer>>>()
+        coEvery { clientes.fetchCustomers(any(), any()) } coAnswers { tarde.await() }
+        compose.onNodeWithText("Reintentar").tocar()
+        escribir("Zulema")
+        pasar(300)
+        contestar(0, Result.failure(UnknownHostException()))
+        seVe("Sin resultados para \"Zulema\"")
+        guardados += zulema
+        tarde.complete(Result.success(listOf(zulema)))
+        pasar(300)
+        compose.onNode(hasText("Zulema") and hasClickAction() and !hasSetTextAction()).assertExists()
+    }
 }

@@ -60,13 +60,39 @@ class ReagendarConSuHoraTest {
         every { state } returns estado
         every { overCapacityConfirmation } returns MutableStateFlow(null)
         every { cosa } returns "reserva"
+        every { catalogo } returns MutableStateFlow(emptyList())
     }
 
     private fun llega(reserva: Reservation) = estado.update { it.copy(isLoading = false, reservation = reserva) }
 
-    private fun abrir(reserva: Reservation? = sabado) {
+    private fun abrir(reserva: Reservation? = sabado, zona: String = "America/Mexico_City") {
         reserva?.let(::llega)
-        rule.setContent { AvoqadoTheme { RescheduleSheet(ZoneId.of("America/Mexico_City"), onDismiss = {}, viewModel = vm) } }
+        rule.setContent { AvoqadoTheme { RescheduleSheet(ZoneId.of(zona), onDismiss = {}, viewModel = vm) } }
+    }
+
+    /** Codex r1 #4 y r2 #4: en la frontera, el 14-mar-2027 de las 2:00 se pasa a las 3:00. Dos horas desde la 1:30 acaban a las 4:30. */
+    @Test
+    fun `la noche del cambio de horario el fin es el del reloj del negocio, y corregirlo si se manda`() {
+        abrir(sabado.copy(startsAt = "2027-03-14T09:30:00.000Z", endsAt = "2027-03-14T11:30:00.000Z"), zona = "America/Tijuana")
+        rule.onNodeWithText("Inicio: 01:30").assertExists()
+        rule.onNodeWithText("Fin: 04:30").assertExists()
+
+        eligeHora("Fin", 3)
+        rule.onNodeWithText("Fin: 03:30").assertExists()
+        assertManda("2027-03-14T09:30:00Z", "2027-03-14T10:30:00Z")
+    }
+
+    /** Codex r2 #2: el tipo del servicio llega con el catálogo, que puede tardar más que la hoja. */
+    @Test
+    fun `si el catalogo llega con la hoja abierta, se vuelve a ver si el fin se puede cambiar`() {
+        val catalogo = MutableStateFlow(emptyList<com.avoqado.pos.pos.data.model.Product>())
+        every { vm.catalogo } returns catalogo
+        coEvery { vm.duracionFija(any()) } answers { catalogo.value.isEmpty() }
+        abrir()
+        rule.onNodeWithText("Fin: ", substring = true).assertIsNotEnabled()
+        catalogo.value = listOf(com.avoqado.pos.pos.data.model.Product(id = "cena", name = "Cena", type = "SERVICE"))
+        rule.waitForIdle()
+        rule.onNodeWithText("Fin: ", substring = true).assertIsEnabled()
     }
 
     /** hz:b0318b41:D8: el SERVIDOR conserva la duración; «Fin» se aceptaba y no pasaba nada. */

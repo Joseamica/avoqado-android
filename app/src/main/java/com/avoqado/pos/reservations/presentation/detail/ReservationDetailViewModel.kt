@@ -202,6 +202,9 @@ class ReservationDetailViewModel @Inject constructor(
         return repository.reservationSettings().getOrNull()?.isStaffAware != false
     }
 
+    /** El tipo de cada servicio, para [duracionFija]: puede llegar con la hoja ya abierta. */
+    val catalogo get() = productsRepository.products
+
     fun runAction(action: ReservationAction, payload: ReservationRepository.ActionPayload? = null) {
         if (_state.value.isAllowed(action)) ejecutar(action, payload)
     }
