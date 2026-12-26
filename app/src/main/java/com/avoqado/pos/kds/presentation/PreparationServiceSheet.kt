@@ -24,11 +24,13 @@ import com.avoqado.pos.kds.domain.*
 import com.avoqado.pos.pos.domain.juntarExtrasRepetidos
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.designsystem.components.panelEncima
@@ -238,7 +240,8 @@ class PreparationServiceViewModel @Inject constructor(
         val generation = epoch
         viewModelScope.launch {
             try {
-                val updated = repository.act(venueId, selected, action, quantity, from, reason, etiqueta = etiqueta()).associateBy { it.stableKey }
+                // Salirse de la mesa mientras se lee su letrero no la corta (hz:0dc01bdd:D1).
+                val updated = withContext(NonCancellable) { repository.act(venueId, selected, action, quantity, from, reason, etiqueta = etiqueta()) }.associateBy { it.stableKey }
                 if (generation != epoch || storage.venueId != venueId) return@launch
                 remoteRows = remoteRows.map { updated[it.stableKey] ?: it }
                 localRows = localRows.map { updated[it.stableKey] ?: it }
@@ -257,7 +260,7 @@ class PreparationServiceViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 val selected = selectUrgentProducts(_state.value.items, keys)
-                val updated = repository.act(venueId, selected, PreparationAction.URGENT, 1, etiqueta = etiqueta()).associateBy { it.stableKey }
+                val updated = withContext(NonCancellable) { repository.act(venueId, selected, PreparationAction.URGENT, 1, etiqueta = etiqueta()) }.associateBy { it.stableKey }
                 if (generation != epoch || storage.venueId != venueId) return@launch
                 remoteRows = remoteRows.map { updated[it.stableKey] ?: it }; localRows = localRows.map { updated[it.stableKey] ?: it }
                 _state.value = _state.value.copy(items = _state.value.items.map { updated[it.stableKey] ?: it },
