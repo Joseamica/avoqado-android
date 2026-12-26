@@ -163,6 +163,11 @@ class CuentaDeTarjetasConPinPantallaTest {
         } finally { ReembolsoEnPantalla.estado.value = null }
     }
 
+    @Test fun `si contestó mientras la tableta giraba, la venta de abajo también se entera`() {
+        ReembolsoEnPantalla.estado.value = EstadoDelReembolso.Termino(1, "Reembolso completado", null, hecho = true)
+        try { pintar(); assertEquals(1, actualizadas) } finally { ReembolsoEnPantalla.estado.value = null }
+    }
+
     @Test fun `cancelar con PIN - la ventana se cierra, «Liberar» queda listo y el reembolso sigue pidiendo su permiso`() {
         pintar()
         enPantalla(CANCELAR_VENTA).performClick()

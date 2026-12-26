@@ -18,6 +18,7 @@ import com.avoqado.pos.transactions.data.*
 import com.avoqado.pos.transactions.data.model.*
 import com.avoqado.pos.transactions.presentation.EstadoDelReembolso
 import com.avoqado.pos.transactions.data.enviarSinGuardar
+import com.avoqado.pos.transactions.presentation.BorradorDelReembolso
 import com.avoqado.pos.transactions.presentation.ReembolsoEnPantalla
 import com.avoqado.pos.transactions.presentation.TransactionsViewModel
 import com.avoqado.pos.transactions.presentation.exchange.TextosCambio
@@ -1039,6 +1040,22 @@ class ReembolsoASaldoTest {
         Unit
     }
 
+    /** Quien lo pidió ya no está cuando contesta: ni el dinero, ni lo guardado, ni lo escrito en la hoja dependen de él. */
+    @Test fun `D2 P1 - si a media espera se va quien lo pidió, el reembolso termina completo`() = runBlocking {
+        val hoja = "payment|actor"
+        val escrito = BorradorDelReembolso.estado(hoja, "motivo") { "" }.also { it.value = "Cambió de opinión" }
+        val vm = vm(conRed, ventaDe())
+        server.enqueue(respuesta(201, okEfectivo).setHeadersDelay(800, TimeUnit.MILLISECONDS))
+        val espera = vm.enviarReembolso(enEfectivo())
+        withTimeout(5_000) { ReembolsoEnPantalla.estado.first { it is EstadoDelReembolso.EnCamino } }
+        vm.viewModelScope.cancel()
+        assertEquals("Reembolso completado", (withTimeout(5_000) { ReembolsoEnPantalla.estado.first { it is EstadoDelReembolso.Termino } } as EstadoDelReembolso.Termino).titulo)
+        assertTrue(espera.isCancelled)
+        assertNull("ya no queda nada por confirmar", store.pendiente("venue", "payment"))
+        assertNotSame("la hoja empieza de cero", escrito, BorradorDelReembolso.estado(hoja, "motivo") { "" })
+        BorradorDelReembolso.olvidar(hoja)
+    }
+
     /** Lo de una venta de tarjetas de regalo no se guarda: la única que puede decir si se hizo o no se sabe es la respuesta. */
     @Test fun `D2 P1 - sin guardarse, sólo se dice que no se hizo cuando consta`() = runBlocking {
         suspend fun consta(con: RefundRepository = repo) = (enviarSinGuardar(con, enEfectivo()) as DesenlaceDeReembolso.Rechazado).consta
@@ -1142,13 +1159,13 @@ class ReembolsoASaldoTest {
             withTimeout(5_000) { vm.selectedTransaction.first { it != null } }
             vm.onIssueRefundTapped()
             assertTrue(vm.issueRefundSheetVisible.value)
-            com.avoqado.pos.transactions.presentation.BorradorDelReembolso.reanudar("payment|actor")
+            BorradorDelReembolso.reanudar("payment|actor")
             server.enqueue(caso)
             // Nadie espera el resultado: la hoja que lo pidió ya no existe.
             vm.tocarYEsperar { enviarReembolso(enEfectivo()) }
             assertFalse("una hoja viva aquí mandaría otra llave", vm.issueRefundSheetVisible.value)
-            assertFalse("empieza de cero", com.avoqado.pos.transactions.presentation.BorradorDelReembolso.reanudar("payment|actor"))
-            com.avoqado.pos.transactions.presentation.BorradorDelReembolso.olvidar("payment|actor")
+            assertFalse("empieza de cero", BorradorDelReembolso.reanudar("payment|actor"))
+            BorradorDelReembolso.olvidar("payment|actor")
             store.pendiente("venue", "payment")?.let { store.borrar(it) }
         }
     }

@@ -387,12 +387,12 @@ class TransactionsViewModel @Inject constructor(
             if (pedido.venueId != secureStorage.venueId) return@async DesenlaceDeReembolso.GuardadoFallido
             // «Quién lo pidió» (para el aviso): el nombre de la sesión de ahora, al tocar «Reembolsar».
             val pending = pedido.copy(staffName = listOfNotNull(secureStorage.userFirstName, secureStorage.userLastName).joinToString(" ").trim().ifEmpty { null })
-            val desenlace = conSuPantalla(pending, selloDelToque, reenvio = false) { EnvioDeReembolso(refundRepository, store).enviar(pending, selloDelToque) }
-                ?: return@async DesenlaceDeReembolso.OtroPendiente
-            if (desenlace is DesenlaceDeReembolso.Hecho || desenlace is DesenlaceDeReembolso.Pendiente) {
-                BorradorDelReembolso.olvidarDe(pending.paymentId)
-                if (detalleAbierto(pending.paymentId) != null) _issueRefundSheetVisible.value = false
-            }
+            fun yaSalio(desenlace: DesenlaceDeReembolso) = desenlace is DesenlaceDeReembolso.Hecho || desenlace is DesenlaceDeReembolso.Pendiente
+            // Lo escrito se olvida con el envío: si este modelo ya se fue, la hoja que se abra después no debe traer lo que ya se reembolsó.
+            val desenlace = conSuPantalla(pending, selloDelToque, reenvio = false) {
+                EnvioDeReembolso(refundRepository, store).enviar(pending, selloDelToque).also { if (yaSalio(it)) BorradorDelReembolso.olvidarDe(pending.paymentId) }
+            } ?: return@async DesenlaceDeReembolso.OtroPendiente
+            if (yaSalio(desenlace) && detalleAbierto(pending.paymentId) != null) _issueRefundSheetVisible.value = false
             decirDesenlace(desenlace, pending, pending.paymentId, reenvio = false)
             desenlace
         }

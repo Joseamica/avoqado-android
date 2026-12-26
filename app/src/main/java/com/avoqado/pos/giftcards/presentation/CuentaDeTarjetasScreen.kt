@@ -55,10 +55,11 @@ internal fun GestionDeCuentaDeTarjetas(orderId: String, onActualizada: () -> Uni
         }
     }
     LaunchedEffect(viewModel,orderId) {
-        // Si la tableta giró con un reembolso en camino, lo que se lea ahora es de antes de que se hiciera (hz:801a9cf9:D2).
-        val aMedioReembolso=ReembolsoEnPantalla.estado.value is EstadoDelReembolso.EnCamino
+        // Si la tableta giró con un reembolso en camino, lo que se lea ahora puede ser de antes de que se hiciera; y si contestó mientras
+        // giraba, nadie le avisó a la venta de abajo (hz:801a9cf9:D2).
+        val girandoConUnReembolso=ReembolsoEnPantalla.estado.value!=null
         viewModel.abrir(orderId).join()
-        if (aMedioReembolso) {
+        if (girandoConUnReembolso) {
             ReembolsoEnPantalla.estado.first { it !is EstadoDelReembolso.EnCamino }
             releer(false)
         }
