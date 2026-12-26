@@ -220,9 +220,13 @@ class ReservationApi @Inject constructor(
     }
 
     suspend fun complete(id: String, llave: String? = null) = stateTransition(id, "complete", llave)
-    /** [deposit]: qué se hace con lo que ya pagó (`REFUND` o `KEEP`). Sin permiso de cancelar, el SERVIDOR contesta 200 y no lo guarda. */
-    suspend fun noShow(id: String, llave: String? = null, contestaElAnticipo: Boolean = false, deposit: String? = null) =
-        stateTransition(id, "no-show", llave, contestaElAnticipo, deposit)
+    /**
+     * [deposit]: qué se hace con lo que ya pagó (`REFUND` o `KEEP`). Sin permiso de cancelar, el SERVIDOR contesta 200 y no lo guarda.
+     * [expectedStartsAt]: la hora de la cita que se decidió; si la movieron, contesta 409 y no toca nada.
+     */
+    suspend fun noShow(
+        id: String, llave: String? = null, contestaElAnticipo: Boolean = false, deposit: String? = null, expectedStartsAt: String? = null,
+    ) = stateTransition(id, "no-show", llave, contestaElAnticipo, deposit, expectedStartsAt)
 
     /** «Le cobramos sólo lo que faltaba»: la caja ya lo tomó en cuenta. */
     suspend fun depositSettled(id: String, llave: String? = null): Result<Reservation> =
@@ -300,16 +304,17 @@ class ReservationApi @Inject constructor(
     }.mapCatching { json.parseToJsonElement(it).jsonObject["resolvedAt"]?.jsonPrimitive?.contentOrNull }
 
     private suspend fun stateTransition(
-        id: String, action: String, llave: String?, contestaElAnticipo: Boolean = false, deposit: String? = null,
+        id: String, action: String, llave: String?, contestaElAnticipo: Boolean = false, deposit: String? = null, expectedStartsAt: String? = null,
     ): Result<Reservation> =
-        transicion(id, action, llave, contestaElAnticipo, deposit).mapCatching { json.decodeFromString(Reservation.serializer(), it) }
+        transicion(id, action, llave, contestaElAnticipo, deposit, expectedStartsAt).mapCatching { json.decodeFromString(Reservation.serializer(), it) }
 
     private suspend fun transicion(
-        id: String, action: String, llave: String?, contestaElAnticipo: Boolean = false, deposit: String? = null,
+        id: String, action: String, llave: String?, contestaElAnticipo: Boolean = false, deposit: String? = null, expectedStartsAt: String? = null,
     ): Result<String> = escribir(llave) {
         val cuerpo = buildJsonObject {
             if (contestaElAnticipo) put("answersDepositQuestion", JsonPrimitive(true))
             deposit?.let { put("deposit", JsonPrimitive(it)) }
+            expectedStartsAt?.let { put("expectedStartsAt", JsonPrimitive(it)) }
         }.takeIf { it.isNotEmpty() }?.toString().orEmpty() // sin nada que decir va vacío, como siempre
         Request.Builder().url("${base() ?: error("No venue")}/$id/$action").post(cuerpo.toByteArray().toRequestBody(jsonMedia))
     }

@@ -120,13 +120,13 @@ class CancelarConDepositoTest {
     private val cancelada = cita.copy(status = ReservationStatus.CANCELLED, updatedAt = "2026-04-29T16:01:00.000Z")
 
     /** [leida]: lo que contesta la lectura corta. La general (30 s) nunca contesta: la hoja no la espera. */
-    private fun hoja(leida: Reservation, contesta: suspend () -> Result<Reservation?> = { Result.success(null) }) {
+    private fun hoja(leida: Reservation, contesta: suspend () -> Result<Reservation?> = { Result.success(null) }): ReservationDetailViewModel {
         coEvery { api.releer("r1") } returns Result.success(leida)
         coEvery { api.cancel("r1", capture(mandados), any()) } coAnswers { contesta() }
-        pintarLaHoja()
+        return pintarLaHoja()
     }
 
-    private fun pintarLaHoja() {
+    private fun pintarLaHoja(): ReservationDetailViewModel {
         coEvery { api.get("r1", any(), any()) } coAnswers { awaitCancellation() }
         val vm = ReservationDetailViewModel(
             ReservationRepository(api, mockk<PendingReservationActionDao> { every { pendingCount() } returns flowOf(0) }, red),
@@ -135,6 +135,7 @@ class CancelarConDepositoTest {
         )
         rule.setContent { AvoqadoTheme { if (abierta) CancelReservationSheet(onDismiss = { abierta = false }, viewModel = vm) } }
         rule.waitForIdle()
+        return vm
     }
 
     private fun confirmar() {
@@ -148,7 +149,7 @@ class CancelarConDepositoTest {
         rule.onAllNodes(isSelectable()).assertCountEquals(0)
         noSale(queHacemos)
         confirmar()
-        assertEquals(listOf(CancelReservationRequest(null, "REFUND")), mandados)
+        assertEquals(listOf(CancelReservationRequest(null, "REFUND", cita.startsAt)), mandados)
         assertEquals("salió bien: se cierra", false, abierta)
     }
 
@@ -167,7 +168,7 @@ class CancelarConDepositoTest {
         confirmar()
         boton(GUARDANDO).assertIsNotEnabled().performClick()
         boton(DEVOLVER).assertIsNotEnabled()
-        assertEquals(listOf(CancelReservationRequest("Ya no puede", "KEEP")), mandados)
+        assertEquals(listOf(CancelReservationRequest("Ya no puede", "KEEP", cita.startsAt)), mandados)
         respuesta.complete(Result.success(cancelada.copy(depositStatus = DepositStatus.FORFEITED)))
         rule.waitForIdle()
         assertEquals(false, abierta)
@@ -207,6 +208,64 @@ class CancelarConDepositoTest {
         boton(DEVOLVER).performClick()
         confirmar()
         assertEquals(listOf("KEEP", "REFUND"), mandados.map { it.deposit })
+    }
+
+    private val LAS_DOCE = "2026-04-29T18:00:00.000Z"
+    private val CAMBIO_DE_HORA = "Esta cita cambió de horario. Revísala antes de decidir."
+    private fun Reservation.aLasDoce() = copy(startsAt = LAS_DOCE, endsAt = "2026-04-29T19:00:00.000Z", updatedAt = "2026-04-29T16:02:00.000Z")
+    private val yaCambioDeHora = ReservationApiException(409, CAMBIO_DE_HORA, code = "APPOINTMENT_TIME_CHANGED")
+
+    @Test fun `P1 la reagendaron - lo dice, borra lo elegido y el siguiente intento lleva la hora nueva`() {
+        hoja(pregunta) { if (mandados.size == 1) Result.failure(yaCambioDeHora) else Result.success(null) }
+        coEvery { api.get("r1", any(), any()) } returns Result.success(pregunta.aLasDoce())
+        boton(QUEDARSELOS).performClick()
+        confirmar()
+        sale(CAMBIO_DE_HORA)
+        nadaMarcado(2)
+        boton(CONFIRMAR).assertIsNotEnabled()
+        assertEquals("no se repite solo", 1, mandados.size)
+
+        boton(QUEDARSELOS).performClick()
+        confirmar()
+        assertEquals(listOf(cita.startsAt, LAS_DOCE), mandados.map { it.expectedStartsAt })
+        assertEquals(false, abierta)
+    }
+
+    /** La hoja no enseña la hora: si cambió sin que nadie se lo dijera, tiene que rechazarla el SERVIDOR. */
+    @Test fun `P1 se relee sola con otra hora - se borra lo elegido y se manda la que se vio`() {
+        val vm = hoja(pregunta) { if (mandados.size == 1) Result.failure(yaCambioDeHora) else Result.success(null) }
+        boton(QUEDARSELOS).performClick()
+        coEvery { api.get("r1", any(), any()) } returns Result.success(pregunta.aLasDoce())
+        vm.refrescar()
+        rule.waitForIdle()
+        nadaMarcado(2)
+        boton(QUEDARSELOS).performClick()
+        confirmar()
+        sale(CAMBIO_DE_HORA)
+        confirmar()
+        assertEquals(listOf(cita.startsAt, LAS_DOCE), mandados.map { it.expectedStartsAt })
+    }
+
+    @Test fun `si ya no se puede cancelar la hoja dice por que`() {
+        rule.setContent { AvoqadoTheme { CancelReservationSheet(onDismiss = {}, viewModel = vm) } }
+        val textos = mapOf(
+            ReservationStatus.CHECKED_IN to "El cliente ya llegó: esta reserva ya no se puede cancelar.",
+            ReservationStatus.CANCELLED to "Esta reserva ya está cancelada.",
+            ReservationStatus.COMPLETED to "Esta reserva ya está completada.",
+            ReservationStatus.NO_SHOW to "Esta reserva ya está en «No se presentó».",
+            ReservationStatus.PENDING to null,
+            ReservationStatus.CONFIRMED to null,
+        )
+        for ((status, texto) in textos) {
+            estado.update { it.copy(reservation = cita.copy(status = status)) }
+            rule.waitForIdle()
+            boton(CONFIRMAR).run { if (texto == null) assertIsEnabled() else assertIsNotEnabled() }
+            textos.values.filterNotNull().forEach { if (it == texto) sale(it) else noSale(it) }
+        }
+        // La acaba de cancelar ella misma: la hoja se está cerrando.
+        estado.update { it.copy(reservation = cancelada, justCompletedAction = ReservationAction.CANCEL) }
+        rule.waitForIdle()
+        noSale("Esta reserva ya está cancelada.")
     }
 
     @Test fun `P1 mientras lee no se puede confirmar, y si no se pudo leer lo dice y deja reintentar`() {
@@ -326,7 +385,29 @@ class CancelarConDepositoTest {
         botonDeLaVentana(NO_SE_PRESENTO).performClick()
         rule.waitForIdle()
         sinVentana()
-        verify(exactly = 1) { vm.runAction(ReservationAction.NO_SHOW, ActionPayload.NoSePresento("KEEP", contestaElAnticipo = false)) }
+        verify(exactly = 1) { vm.runAction(ReservationAction.NO_SHOW, ActionPayload.NoSePresento("KEEP", contestaElAnticipo = false, cita.startsAt)) }
+    }
+
+    /** Quedarse con el dinero de una cita que movieron: la ventana no enseña la hora, así que se manda la que se vio y la rechaza el SERVIDOR. */
+    @Test fun `P1 la reagendan con la ventana abierta - se borra lo elegido y se manda la hora de cuando se abrio`() {
+        ficha(alNoVenir)
+        fun quedarselos() {
+            botonDeLaVentana(NO_SE_PRESENTO).assertIsNotEnabled()
+            botonDeLaVentana(QUEDARSELOS).performClick()
+            botonDeLaVentana(NO_SE_PRESENTO).performClick()
+            rule.waitForIdle()
+            sinVentana()
+        }
+        boton(NO_SE_PRESENTO).performClick()
+        botonDeLaVentana(QUEDARSELOS).performClick()
+        cambia(alNoVenir.aLasDoce())
+        nadaMarcado(2)
+        quedarselos()
+        verify(exactly = 1) { vm.runAction(ReservationAction.NO_SHOW, ActionPayload.NoSePresento("KEEP", false, cita.startsAt)) }
+
+        boton(NO_SE_PRESENTO).performClick()
+        quedarselos()
+        verify(exactly = 1) { vm.runAction(ReservationAction.NO_SHOW, ActionPayload.NoSePresento("KEEP", false, LAS_DOCE)) }
     }
 
     @Test fun `P1 No vino usa la misma ventana, y sin dinero que decidir la de siempre`() {
@@ -338,7 +419,7 @@ class CancelarConDepositoTest {
         botonDeLaVentana(NO_VINO.texto).performClick()
         rule.waitForIdle()
         sinVentana()
-        verify(exactly = 1) { vm.contestarAnticipo(NO_VINO, REFUND) }
+        verify(exactly = 1) { vm.contestarAnticipo(NO_VINO, REFUND, cita.startsAt) }
 
         cambia(alNoVenir.copy(depositDecision = alNoVenir.depositDecision!!.copy(noShowOptions = emptyList())))
         boton(NO_VINO.texto).performScrollTo().performClick()

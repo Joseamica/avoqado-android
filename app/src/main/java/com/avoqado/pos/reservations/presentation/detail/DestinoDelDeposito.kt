@@ -29,6 +29,7 @@ import com.avoqado.pos.pos.presentation.checkout.montoDelAnticipo
 import com.avoqado.pos.pos.presentation.checkout.palabraDelAnticipo
 import com.avoqado.pos.reservations.data.ReservationRepository
 import com.avoqado.pos.reservations.data.model.DecisionDelDeposito
+import com.avoqado.pos.reservations.data.model.DepositStatus
 import com.avoqado.pos.reservations.data.model.Reservation
 import com.avoqado.pos.reservations.data.model.ReservationStatus
 import com.avoqado.pos.reservations.domain.ReservationAction
@@ -39,6 +40,10 @@ enum class DestinoDelDeposito { REFUND, KEEP, SETTLED }
 
 /** Las que esta caja conoce: una nueva del SERVIDOR se ignora. */
 internal fun List<String>.destinos(): List<DestinoDelDeposito> = DestinoDelDeposito.entries.filter { it.name in this }
+
+/** Pagó en línea y nadie ha dicho qué se hace con eso. */
+internal val Reservation.dineroSinDecidir: Boolean
+    get() = depositStatus == DepositStatus.PAID && refundStatus == null && depositSettledAt == null
 
 internal val Reservation.palabra: String get() = palabraDelAnticipo(pagadoAlReservar = depositRequestedAt == null)
 internal val Reservation.palabraConMayuscula: String get() = palabra.replaceFirstChar(Char::uppercase)
@@ -157,16 +162,18 @@ internal fun NoSePresentoDialog(
     puedeCancelar: Boolean,
     isOnline: Boolean,
     onDismiss: () -> Unit,
-    onMarcar: (DestinoDelDeposito?) -> Unit,
+    onMarcar: (DestinoDelDeposito?, String) -> Unit,
 ) {
-    var elegido by remember(r.depositDecision) { mutableStateOf<DestinoDelDeposito?>(null) }
+    var elegido by remember(r.depositDecision, r.startsAt) { mutableStateOf<DestinoDelDeposito?>(null) }
+    // La de cuando se abrió y no la de ahora: la ventana no la enseña, y si la movieron es el SERVIDOR quien lo dice.
+    val hora = remember { r.startsAt }
     val dinero = depositoAlNoVenir(r.depositDecision, elegido, puedeCancelar)
     AvoqadoDialog(
         title = titulo,
         description = NO_SE_PRESENTO_PREGUNTA,
         onDismiss = onDismiss,
         actionButton = {
-            PrimaryButton(text = titulo, onClick = { onDismiss(); onMarcar(dinero.deposit) }, enabled = isOnline && !dinero.falta, fullWidth = true)
+            PrimaryButton(text = titulo, onClick = { onDismiss(); onMarcar(dinero.deposit, hora) }, enabled = isOnline && !dinero.falta, fullWidth = true)
         },
     ) {
         // Aquí y no en los renglones: AvoqadoDialog no se desliza sin teclado, y la hoja y la ficha ya se deslizan solas.

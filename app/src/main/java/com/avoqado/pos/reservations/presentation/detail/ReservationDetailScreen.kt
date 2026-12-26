@@ -200,7 +200,8 @@ fun ReservationDetailScreen(
                         PreguntaDelAnticipoPanel(
                             state, isOnline, ocupada = undoUi.busyId != null, hora = formatter.formatTime(r.startsAt),
                             onDecidir = viewModel::decidirDeposito,
-                            onNoVino = { viewModel.contestarAnticipo(RespuestaDelAnticipo.NO_VINO, it) }, onContestar = { viewModel.contestarAnticipo(it) },
+                            onNoVino = { deposit, hora -> viewModel.contestarAnticipo(RespuestaDelAnticipo.NO_VINO, deposit, hora) },
+                            onContestar = { viewModel.contestarAnticipo(it) },
                         )
                         if (state.openPendingTexts.isNotEmpty()) {
                             PendingPanel(UndoNoShowTexts.BANNER_TITLE, state.openPendingTexts) {
@@ -283,8 +284,8 @@ fun ReservationDetailScreen(
         ) {}
     }
     state.reservation?.takeIf { marcandoQueNoVino }?.let { r ->
-        NoSePresentoDialog(r, "No se presentó", state.capability.canCancel, isOnline, onDismiss = { marcandoQueNoVino = false }) { deposit ->
-            val payload = deposit?.let { ReservationRepository.ActionPayload.NoSePresento(it.name, contestaElAnticipo = false) }
+        NoSePresentoDialog(r, "No se presentó", state.capability.canCancel, isOnline, onDismiss = { marcandoQueNoVino = false }) { deposit, hora ->
+            val payload = deposit?.let { ReservationRepository.ActionPayload.NoSePresento(it.name, contestaElAnticipo = false, hora) }
             viewModel.runAction(ReservationAction.NO_SHOW, payload)
         }
     }
@@ -319,7 +320,8 @@ internal fun successCopy(action: ReservationAction, r: Reservation?): String = w
     ReservationAction.UPDATE -> "¡Reserva actualizada!"
     // Cómo quedó su dinero, no qué se pidió: otra persona pudo contestar un segundo antes.
     ReservationAction.DEPOSIT_SETTLED, ReservationAction.DEPOSIT_REFUND, ReservationAction.DEPOSIT_KEEP ->
-        r?.let(::estadoDelAnticipo) ?: "Respuesta guardada"
+        // Sin decidir es la de antes de contestar: no se pudo leer cómo quedó, y «Pagado» diría que no se guardó.
+        r?.takeUnless { it.dineroSinDecidir }?.let(::estadoDelAnticipo) ?: "Respuesta guardada"
 }
 
 internal const val DESHACER_LLEGADA = "Deshacer llegada"

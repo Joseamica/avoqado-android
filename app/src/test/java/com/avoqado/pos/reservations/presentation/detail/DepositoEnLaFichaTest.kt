@@ -158,7 +158,7 @@ class DepositoEnLaFichaTest {
         boton("Guardando…").assertIsNotEnabled().performClick()
         boton(DEVOLVER).assertIsNotEnabled()
         verify(exactly = 1) { vm.decidirDeposito(KEEP) }
-        verify(exactly = 0) { vm.contestarAnticipo(any(), any()) }
+        verify(exactly = 0) { vm.contestarAnticipo(any(), any(), any()) }
     }
 
     @Test fun `Si vino ensena las de la caja, y Volver regresa sin nada marcado`() {
@@ -185,7 +185,7 @@ class DepositoEnLaFichaTest {
         boton("Sí vino").performClick()
         rule.mainClock.advanceTimeBy(200)
         for (r in listOf(TODAVIA_NO, SOLO_LO_QUE_FALTABA, TODO)) boton(r.texto).assertIsNotEnabled().performClick()
-        verify(exactly = 0) { vm.contestarAnticipo(any(), any()) }
+        verify(exactly = 0) { vm.contestarAnticipo(any(), any(), any()) }
         rule.mainClock.advanceTimeBy(1_200)
         boton(TODAVIA_NO.texto).assertIsEnabled()
     }

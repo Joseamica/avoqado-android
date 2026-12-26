@@ -26,9 +26,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.avoqado.pos.reservations.data.ReservationRepository
+import com.avoqado.pos.reservations.data.model.ReservationStatus
 import com.avoqado.pos.reservations.domain.ReservationAction
 import com.avoqado.pos.reservations.domain.ReservationStateMachine
 import com.avoqado.pos.designsystem.components.HojaQueEnvia
+import com.avoqado.pos.reservations.presentation.components.displayLabel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -37,8 +39,12 @@ fun CancelReservationSheet(
     viewModel: ReservationDetailViewModel = hiltViewModel(),
 ) {
     var reason by remember { mutableStateOf("") }
-    var elegido by remember { mutableStateOf<DestinoDelDeposito?>(null) }
     val state by viewModel.state.collectAsState()
+    val r = state.reservation
+    // Si la reagendan con la hoja abierta se vuelve a elegir, y se manda la hora de cuando se abrió: la hoja no la enseña, así que lo dice el
+    // SERVIDOR al rechazarla. Ya con ese aviso a la vista, el siguiente intento lleva la nueva.
+    var elegido by remember(r?.startsAt) { mutableStateOf<DestinoDelDeposito?>(null) }
+    val hora = remember(r == null, r?.startsAt.takeIf { state.error != null }) { r?.startsAt }
 
     LaunchedEffect(viewModel) { viewModel.leerParaCancelar() }
     LaunchedEffect(state.justCompletedAction) {
@@ -46,9 +52,8 @@ fun CancelReservationSheet(
     }
     // D6 · B (Codex A2 #3 y #4): si la reserva ya no se puede cancelar (otra recepción la canceló, o ya llegó), el botón se apaga y
     // la hoja se queda abierta con su aviso; antes se cerraba sola y el aviso se perdía.
-    val yaNoSePuede = state.reservation?.let { !ReservationStateMachine.canExecute(it.status, ReservationAction.CANCEL) } == true
+    val yaNoSePuede = r?.let { !ReservationStateMachine.canExecute(it.status, ReservationAction.CANCEL) } == true
     // hz:0e9fdf20:D4: sin haberla leído no se sabe qué pasa con lo que ya pagó, y no se confirma.
-    val r = state.reservation
     val dinero = depositoAlCancelar(r?.depositDecision, elegido)
 
     HojaQueEnvia(enviando = state.pendingAction == ReservationAction.CANCEL, onCerrar = onDismiss) {
@@ -99,12 +104,18 @@ fun CancelReservationSheet(
                     modifier = Modifier.padding(top = 8.dp),
                 )
             }
+            // Recién cancelada aquí mismo se está cerrando: no hay nada que explicar.
+            if (r != null && yaNoSePuede && state.justCompletedAction == null) {
+                Text(porQueNoSeCancela(r.status), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 8.dp))
+            }
             Spacer(Modifier.padding(12.dp))
             Button(
                 onClick = {
                     viewModel.runAction(
                         ReservationAction.CANCEL,
-                        ReservationRepository.ActionPayload.Cancel(reason.takeIf { it.isNotBlank() }, dinero.deposit?.name),
+                        ReservationRepository.ActionPayload.Cancel(
+                            reason.takeIf { it.isNotBlank() }, dinero.deposit?.name, hora.takeIf { dinero.deposit != null },
+                        ),
                     )
                 },
                 enabled = state.pendingAction == null && !yaNoSePuede && r != null && !dinero.falta,
@@ -119,4 +130,10 @@ fun CancelReservationSheet(
             Spacer(Modifier.padding(8.dp))
         }
     }
+}
+
+private fun porQueNoSeCancela(status: ReservationStatus) = when (status) {
+    ReservationStatus.CHECKED_IN -> "El cliente ya llegó: esta reserva ya no se puede cancelar."
+    ReservationStatus.NO_SHOW -> "Esta reserva ya está en «${status.displayLabel}»." // en minúsculas y sin comillas no se entiende
+    else -> "Esta reserva ya está ${status.displayLabel.lowercase()}."
 }

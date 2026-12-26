@@ -48,7 +48,7 @@ data class ReservationDetailUiState(
                 (it.depositRequestedAt != null && it.depositStatus == DepositStatus.PENDING && it.porLlegar) ||
                 // Recién cancelada o marcada: lo que contestó esa escritura no trae la pregunta, y la relectura pudo fallar.
                 ((it.status == ReservationStatus.NO_SHOW || it.status == ReservationStatus.CANCELLED) &&
-                    it.depositStatus == DepositStatus.PAID && it.refundStatus == null && it.depositSettledAt == null)
+                    it.dineroSinDecidir)
         } == true
 
     /**

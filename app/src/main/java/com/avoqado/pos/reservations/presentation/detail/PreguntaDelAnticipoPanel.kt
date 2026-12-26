@@ -84,8 +84,8 @@ internal fun PreguntaDelAnticipoPanel(
     hora: String,
     ahora: () -> Long = System::currentTimeMillis,
     onDecidir: (DestinoDelDeposito) -> Unit = {},
-    /** «No vino» con lo que se hace con su dinero; null, sin decidir. */
-    onNoVino: (DestinoDelDeposito?) -> Unit = {},
+    /** «No vino» con lo que se hace con su dinero (null, sin decidir) y la hora de la cita que se decidió. */
+    onNoVino: (DestinoDelDeposito?, String) -> Unit = { _, _ -> },
     onContestar: (RespuestaDelAnticipo) -> Unit,
 ) {
     val r = state.reservation ?: return

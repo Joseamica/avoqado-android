@@ -214,9 +214,9 @@ class ReservationDetailViewModel @Inject constructor(
     }
 
     /** hz:0e9fdf20:D1 · «¿Qué pasó en la caja?». Va por el mismo camino, y con el mismo candado, que los botones de la barra. */
-    fun contestarAnticipo(cual: RespuestaDelAnticipo, deposit: DestinoDelDeposito? = null) {
+    fun contestarAnticipo(cual: RespuestaDelAnticipo, deposit: DestinoDelDeposito? = null, expectedStartsAt: String? = null) {
         if (cual !in _state.value.respuestasDelAnticipo) return
-        val payload = deposit?.let { ReservationRepository.ActionPayload.NoSePresento(it.name, contestaElAnticipo = true) }
+        val payload = deposit?.let { ReservationRepository.ActionPayload.NoSePresento(it.name, contestaElAnticipo = true, expectedStartsAt) }
         ejecutar(cual.accion, payload ?: ReservationRepository.ActionPayload.ContestaElAnticipo, cual)
     }
 
@@ -283,7 +283,7 @@ class ReservationDetailViewModel @Inject constructor(
             val quedoMal = when {
                 sinCuenta -> if (respuesta == null) LLEGADA_SIN_CUENTA else ANTICIPO_SIN_CUENTA
                 quedo?.refundStatus == "FAILED" && (decidio || action == ReservationAction.DEPOSIT_REFUND) -> loQueSiQuedo + DEVOLUCION_RECHAZADA
-                decidio && quedo?.depositStatus == DepositStatus.PAID && quedo.refundStatus == null && quedo.depositSettledAt == null ->
+                decidio && quedo?.dineroSinDecidir == true ->
                     loQueSiQuedo + DINERO_SIN_GUARDAR
                 // Otra persona contestó antes, y otra cosa: sin decirlo, al cliente le prometen lo que se eligió aquí.
                 mandado != null && ganador != null && mandado != ganador.name -> loQueSiQuedo + yaHabianContestado(ganador)

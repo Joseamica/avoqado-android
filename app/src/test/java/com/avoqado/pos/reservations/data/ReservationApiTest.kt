@@ -588,6 +588,16 @@ class ReservationApiTest {
         assertEquals(ReservationStatus.CANCELLED, r?.status)
     }
 
+    /** El SERVIDOR la compara con la de ahora antes de tocar su dinero: pudieron reagendarla. */
+    @Test
+    fun `P1 la hora que se vio viaja con la decision, al cancelar y al marcar No se presento`() = runTest {
+        repeat(2) { server.enqueue(MockResponse().setBody(una)) }
+        val hora = "2026-04-29T16:00:00.000Z"
+        api.cancel("r1", CancelReservationRequest(deposit = "KEEP", expectedStartsAt = hora), "k")
+        api.noShow("r1", "k", deposit = "KEEP", expectedStartsAt = hora)
+        repeat(2) { assertEquals("""{"deposit":"KEEP","expectedStartsAt":"$hora"}""", server.takeRequest().body.readUtf8()) }
+    }
+
     /** La cancelación quedó: que no se pueda leer cómo no la vuelve «no sabemos si se guardó». */
     @Test
     fun `P1 cancelar con 204 o con un cuerpo que no se lee es un exito`() = runTest {

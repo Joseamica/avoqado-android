@@ -124,7 +124,9 @@ class ReservationRepository @Inject constructor(
         if (deshace) llaves.keys.removeIf { it.reservationId == reservationId && it.action == ReservationAction.CHECK_IN }
         val contestaElAnticipo = payload == ActionPayload.ContestaElAnticipo || (payload as? ActionPayload.NoSePresento)?.contestaElAnticipo == true
         val plazo = if (deshace) PLAZO_CON_GERENTE_MS else PLAZO_DE_ESCRITURA_MS
-        val r = conLlave(toque, action, reservationId, sinSaberSiSeGuardo(action), llaveDe(toque), plazo) { llave ->
+        val usada = llaves[toque]
+        val llave = llaveDe(toque)
+        val r = conLlave(toque, action, reservationId, sinSaberSiSeGuardo(action), llave, plazo) { llave ->
             when (action) {
                 ReservationAction.CONFIRM -> api.confirm(reservationId, llave).map { it as Reservation? }
                 ReservationAction.CHECK_IN -> api.checkIn(reservationId, llave, contestaElAnticipo).map { it as Reservation? }
@@ -133,7 +135,9 @@ class ReservationRepository @Inject constructor(
                     api.undoCheckIn(reservationId, UndoCheckInRequest(it.expectedCheckedInAt), contexto)
                 }
                 ReservationAction.COMPLETE -> api.complete(reservationId, llave).map { it as Reservation? }
-                ReservationAction.NO_SHOW -> api.noShow(reservationId, llave, contestaElAnticipo, payload?.deposit).map { it as Reservation? }
+                ReservationAction.NO_SHOW -> api.noShow(
+                    reservationId, llave, contestaElAnticipo, payload?.deposit, (payload as? ActionPayload.NoSePresento)?.expectedStartsAt,
+                ).map { it as Reservation? }
                 ReservationAction.DEPOSIT_SETTLED -> api.depositSettled(reservationId, llave).map { it as Reservation? }
                 ReservationAction.DEPOSIT_REFUND ->
                     if (payload == ActionPayload.DevolverAQuienNoVino) api.noShow(reservationId, llave, deposit = payload.deposit).map { it as Reservation? }
@@ -157,6 +161,9 @@ class ReservationRepository @Inject constructor(
         return when {
             action == ReservationAction.RESCHEDULE && r.isSuccess && payload is ActionPayload.Reschedule ->
                 comoQuedoAlReagendar(reservationId, payload, r)
+            // hz:0e9fdf20:D4: con la llave de un toque sin respuesta, el SERVIDOR repite lo que contestó entonces, y su dinero pudo cambiar desde ahí.
+            r.isSuccess && llave == usada && (action == ReservationAction.DEPOSIT_KEEP || action == ReservationAction.DEPOSIT_REFUND) ->
+                Result.success(withTimeoutOrNull(PLAZO_DE_RELECTURA_MS) { api.releer(reservationId) }?.getOrNull())
             // Sin respuesta, y al releerla ya hay OTRA llegada: con «no sabemos si se guardó» se volvería a tocar y se borraría la verdadera.
             payload is ActionPayload.UndoCheckIn && releida?.status == ReservationStatus.CHECKED_IN &&
                 releida.checkedInAt != payload.expectedCheckedInAt -> Result.failure(AvisoConReserva(ES_OTRA_LLEGADA, releida))
@@ -363,8 +370,9 @@ class ReservationRepository @Inject constructor(
         /** hz:0e9fdf20:D4: qué se contestó por lo que el cliente ya pagó en línea; null si no se contestó nada. */
         val deposit: String? get() = null
 
-        data class Cancel(val reason: String?, override val deposit: String? = null) : ActionPayload {
-            fun toRequest() = CancelReservationRequest(reason, deposit)
+        /** [expectedStartsAt], aquí y en [NoSePresento]: la hora de la cita que se decidió. Si la movieron, el SERVIDOR lo rechaza. */
+        data class Cancel(val reason: String?, override val deposit: String? = null, val expectedStartsAt: String? = null) : ActionPayload {
+            fun toRequest() = CancelReservationRequest(reason, deposit, expectedStartsAt)
         }
 
         /** [expectedCheckedInAt]: la llegada que enseña la ficha; el SERVIDOR no deshace otra. [deQuien]: lo que lee el gerente. */
@@ -374,7 +382,7 @@ class ReservationRepository @Inject constructor(
         data object ContestaElAnticipo : ActionPayload
 
         /** Marcar «No se presentó» y decir qué se hace con su dinero. [contestaElAnticipo]: salió de «No vino». */
-        data class NoSePresento(override val deposit: String, val contestaElAnticipo: Boolean) : ActionPayload
+        data class NoSePresento(override val deposit: String, val contestaElAnticipo: Boolean, val expectedStartsAt: String? = null) : ActionPayload
 
         /**
          * «Se le devuelven» en una que ya dice «No se presentó». Va por la ruta de marcarla: si en ese rato le pusieron «Sí llegó», contesta

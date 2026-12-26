@@ -300,6 +300,74 @@ class DecidirElDepositoTest {
         assertNotEquals(llaves[0], deKeep.single())
     }
 
+    /** Con la llave de antes el SERVIDOR repite lo que contestó entonces, y en ese rato otra persona pudo cambiarlo. */
+    @Test fun `P1 segundo toque tras una respuesta perdida - dice como esta ahora, no lo que contesto la primera vez`() {
+        val perdida = Result.failure<Reservation>(SocketTimeoutException("timeout"))
+        val vm = abrir(noVino)
+        coEvery { api.releer("r1") } returns perdida
+        coEvery { api.depositKeep("r1", any()) } returnsMany listOf(perdida, Result.success(retenido))
+        vm.decidirDeposito(KEEP)
+        val yaDevuelto = retenido.copy(updatedAt = "2026-04-29T16:05:00.000Z", depositStatus = DepositStatus.REFUNDED, refundStatus = "SUCCEEDED")
+        coEvery { api.releer("r1") } returns Result.success(yaDevuelto)
+        vm.decidirDeposito(KEEP)
+        vm.dice("Ya habían contestado: se le devuelven.")
+        assertEquals("SUCCEEDED", vm.state.value.reservation?.refundStatus)
+
+        // Y al revés, por las dos rutas de devolver.
+        coEvery { api.noShow("r1", any(), any(), "REFUND") } returnsMany listOf(perdida, Result.success(enProceso))
+        coEvery { api.depositRefund("r1", any(), any()) } returnsMany listOf(perdida, Result.success(enProceso.copy(status = ReservationStatus.CANCELLED)))
+        for (r in listOf(noVino, cancelada)) {
+            coEvery { api.releer("r1") } returns perdida
+            val otra = abrir(r).apply { decidirDeposito(REFUND) }
+            coEvery { api.releer("r1") } returns Result.success(r.contestada().copy(refundStatus = "FAILED"))
+            otra.apply { decidirDeposito(REFUND) }.dice(DEVOLUCION_RECHAZADA)
+        }
+    }
+
+    @Test fun `P1 segundo toque tras una respuesta perdida, y sin poder releerla - solo dice que se guardo`() {
+        val perdida = Result.failure<Reservation>(SocketTimeoutException("timeout"))
+        val vm = abrir(noVino)
+        coEvery { api.releer("r1") } returns perdida
+        coEvery { api.depositKeep("r1", any()) } returnsMany listOf(perdida, Result.success(retenido))
+        vm.decidirDeposito(KEEP)
+        coEvery { api.get("r1", any(), any()) } returns perdida
+        vm.decidirDeposito(KEEP)
+        vm.salioBien(ReservationAction.DEPOSIT_KEEP)
+        assertEquals("Respuesta guardada", successCopy(ReservationAction.DEPOSIT_KEEP, vm.state.value.reservation))
+        assertTrue("se sigue poniendo al día", vm.state.value.esperaDelAnticipo)
+    }
+
+    @Test fun `la respuesta del primer toque vale como llego, sin releer`() {
+        coEvery { api.depositKeep("r1", any()) } returns Result.success(retenido)
+        val vm = abrir(noVino).apply { decidirDeposito(KEEP) }
+        vm.salioBien(ReservationAction.DEPOSIT_KEEP)
+        assertEquals("Retenido", successCopy(ReservationAction.DEPOSIT_KEEP, vm.state.value.reservation))
+        coVerify(exactly = 0) { api.releer(any()) }
+    }
+
+    @Test fun `P1 la reagendaron antes de confirmar - dice el mensaje del SERVIDOR, no se repite y relee la ficha`() {
+        val cambio = "Esta cita cambió de horario. Revísala antes de decidir."
+        val no = Result.failure<Reservation>(ReservationApiException(409, cambio, code = "APPOINTMENT_TIME_CHANGED"))
+        val lasDoce = "2026-04-29T18:00:00.000Z"
+        val mandadas = mutableListOf<String?>()
+        coEvery { api.noShow("r1", any(), any(), "KEEP", captureNullable(mandadas)) } returns no
+        coEvery { api.cancel("r1", any(), any()) } answers { mandadas += secondArg<CancelReservationRequest>().expectedStartsAt; no }
+        val acciones = listOf<(ReservationDetailViewModel) -> Unit>(
+            { it.runAction(ReservationAction.NO_SHOW, ActionPayload.NoSePresento("KEEP", false, viva.startsAt)) },
+            { it.contestarAnticipo(NO_VINO, KEEP, viva.startsAt) },
+            { it.runAction(ReservationAction.CANCEL, ActionPayload.Cancel(null, "KEEP", viva.startsAt)) },
+        )
+        acciones.forEachIndexed { i, accion ->
+            val vm = abrir(viva)
+            coEvery { api.get("r1", any(), any()) } returns Result.success(viva.copy(startsAt = lasDoce, updatedAt = "2026-04-29T16:05:00.000Z"))
+            accion(vm)
+            vm.dice(cambio)
+            assertFalse("en rojo, como los demás rechazos", vm.state.value.errorSinRed)
+            assertEquals(lasDoce, vm.state.value.reservation?.startsAt)
+            assertEquals(List(i + 1) { viva.startsAt }, mandadas)
+        }
+    }
+
     @Test fun `sin red no sale nada y dice para que hace falta, con la palabra de su dinero`() {
         val vm = abrir(cancelada)
         val conAnticipo = abrir(cancelada.copy(depositRequestedAt = "2026-04-28T09:00:00.000Z"))
