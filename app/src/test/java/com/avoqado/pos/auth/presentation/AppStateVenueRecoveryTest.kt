@@ -182,6 +182,44 @@ class AppStateVenueRecoveryTest {
         assertEquals(null, pantalla.venueLogoUrl.value)
     }
 
+    // ── hz:427d8cf9:D4: «Cerrar sesión» soltaba sin avisar la venta con una parte ya cobrada, y quedaba debiendo ──
+
+    @Test
+    fun `con una parte ya cobrada cerrar sesion no suelta la venta y dice por que`() = runTest {
+        val pasos = mutableListOf<String>()
+        val appState = createAppState(true, {}, {}, {}, onInventoryStop = { pasos += "cerró" }, onOutboxStart = {})
+        advanceUntilIdle()
+        val aviso = com.avoqado.pos.pos.presentation.cart.VENTA_A_MEDIAS_NO_SE_GUARDA
+        appState.anotarCarritoDeCobrar(Any(), { null }, { aviso })
+
+        appState.onLogout()
+        advanceUntilIdle()
+
+        assertEquals(emptyList<String>(), pasos)
+        assertTrue(appState.isLoggedIn.value)
+        assertEquals(aviso, appState.sessionGuardMessage.value)
+        assertEquals("Venta a medias", appState.tituloDelAviso(aviso))
+
+        appState.anotarCarritoDeCobrar(Any(), { null }, { null }) // la terminó de cobrar, o la vació
+        appState.onLogout()
+        advanceUntilIdle()
+        assertEquals(listOf("cerró"), pasos)
+    }
+
+    /** «Vaciar» no deja soltar los vales con abono: si cerrar sesión tampoco, la caja se quedaba sin salida. */
+    @Test
+    fun `lo demas que frena Cambiar usuario no frena cerrar sesion`() = runTest {
+        val pasos = mutableListOf<String>()
+        val appState = createAppState(true, {}, {}, {}, onInventoryStop = { pasos += "cerró" }, onOutboxStart = {})
+        advanceUntilIdle()
+        appState.anotarCarritoDeCobrar(Any(), { null }, { com.avoqado.pos.payment.presentation.VALES_CON_ABONO })
+
+        appState.onLogout()
+        advanceUntilIdle()
+
+        assertEquals(listOf("cerró"), pasos)
+    }
+
     // hz:52819893:D4: el aviso del cambio vive en memoria mientras la app siga abierta; a quien entra después no se le pide.
     @Test
     fun `cerrar sesion olvida los cambios por entregar de las mesas`() = runTest {

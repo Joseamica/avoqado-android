@@ -51,7 +51,7 @@ class TecladosDelClienteEnLaEscenaTest {
                 CompositionLocalProvider(
                     LocalContext provides contexto, LocalView provides View(contexto),
                     LocalConfiguration provides configuracionDeAndroid(ancho.dp, alto.dp, 1f),
-                ) { AvoqadoTheme(darkTheme = false) { CustomerDisplayScreen(state, onRating = {}, onTip = {}, onWhatsApp = { whatsApp = it }, onEmail = { correo = it }) } }
+                ) { AvoqadoTheme(darkTheme = false) { CustomerDisplayScreen(state, onTip = {}, onWhatsApp = { whatsApp = it }, onEmail = { correo = it }) } }
             }
             waitForIdle()
             prueba(state)

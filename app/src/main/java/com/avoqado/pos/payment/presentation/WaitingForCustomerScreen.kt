@@ -37,8 +37,8 @@ import kotlinx.coroutines.delay
  * Lo que ve el CAJERO mientras el CLIENTE decide en su pantalla.
  *
  * 🔴 El punto de esta pantalla es la integridad del dato: con doble pantalla,
- * propina y calificación las captura el cliente y el cajero NO puede tocarlas
- * — así la propina y las estrellas son del cliente de verdad, no del mesero.
+ * la propina la captura el cliente y el cajero NO puede tocarla
+ * — así es del cliente de verdad, no del mesero.
  *
  * La salida de emergencia aparece a los pocos segundos y NUNCA antes: si el
  * cliente se va, la pantalla falla o simplemente no quiere responder, la caja
@@ -52,7 +52,7 @@ fun WaitingForCustomerScreen(
     skipLabel: String,
     onSkip: () -> Unit,
     secondsBeforeSkip: Int = 8,
-    /** Salir del cobro — sin esto el mesero queda atrapado (ver RatingScreen). */
+    /** Salir del cobro — sin esto el mesero queda atrapado: el back está deshabilitado en el diálogo del pago. */
     onCancel: (() -> Unit)? = null,
 ) {
     var canSkip by remember { mutableStateOf(false) }
