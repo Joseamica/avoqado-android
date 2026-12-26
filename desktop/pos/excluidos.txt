@@ -46,3 +46,5 @@ com/avoqado/pos/dactilar/di/DactilarModule.kt # reemplazo: el lector de huellas 
 com/avoqado/pos/payment/presentation/SonidoDeNoCobro.kt          # reemplazo: sin ToneGenerator; toca «Windows Critical Stop.wav» (sin él, el bip) | huella: 1895e1ea54ab2b3c6eaef170ac36a3d3fa886265b58bee2fa58bb9ee7afbb72d
 
 com/avoqado/pos/core/data/local/PreferenciasFirmes.kt # reemplazo: la carpeta de las preferencias al disco; en escritorio lo hace PreferenciasEnArchivo.commit() (hz:f04f51bf:D6) | huella: 72842e878305fc279940878b3e80e23bc01a652e2bc1a6a34da749a774bfb89e
+
+com/avoqado/pos/bloqueo/TecladoDePantalla.kt # reemplazo: InputConnection no existe en escritorio; en la PC se teclea con teclas de verdad y ésas ya cuentan (hz:f240839f:D11) | huella: 685ece0bf53cd15e69ed9bc8003539bea3d023986a37ddfeeaf3d187d8f28287

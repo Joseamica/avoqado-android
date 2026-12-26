@@ -11115,9 +11115,7 @@ class PaymentFlowViewModel @Inject constructor(
         }
     }
 
-    private fun hasProductItems(cart: CartState): Boolean {
-        return cart.items.any { it.type is CartItemType.ProductItem }
-    }
+    private fun hasProductItems(cart: CartState): Boolean = cart.conProductos
 
     /** D5 · B1: la mesa de este cobro va por la cola de mesas (lo prende B2b antes de abrir el cobro). En B1 siempre `false`. */
     fun cobroDeMesaSinRed(): Boolean = mesaDelCobro?.cobroSinRed == true

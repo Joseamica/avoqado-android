@@ -44,6 +44,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.avoqado.pos.customers.domain.sinAcentos
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Success
 import com.avoqado.pos.inventory.data.model.StockCount
@@ -89,11 +90,14 @@ fun StockCountDetailView(
 
     var searchText by remember { mutableStateOf("") }
 
-    val filteredItems = if (searchText.isBlank()) count.items
-    else count.items.filter {
-        it.productName.contains(searchText, ignoreCase = true) ||
-            (it.sku?.contains(searchText, ignoreCase = true) == true) ||
-            (it.gtin?.contains(searchText, ignoreCase = true) == true)
+    val filteredItems = remember(count.items, searchText) {
+        val texto = sinAcentos(searchText)
+        if (searchText.isBlank()) count.items
+        else count.items.filter {
+            sinAcentos(it.productName).contains(texto) ||
+                (it.sku?.contains(searchText, ignoreCase = true) == true) ||
+                (it.gtin?.contains(searchText, ignoreCase = true) == true)
+        }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {

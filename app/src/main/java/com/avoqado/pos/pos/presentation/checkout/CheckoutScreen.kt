@@ -2919,12 +2919,13 @@ fun CheckoutScreen(
 
     // Customers sheet (full screen overlay matching iOS)
     if (showCustomersSheet) {
-        BarreraDeAtajos()   // panel propio encima del mostrador: F12/F3 esperan
         val cerrarClientes: () -> Unit = {
             showCustomersSheet = false
             showCreateCustomer = false
             customerSelectionContext = CustomerSelectionContext.GENERAL
         }
+        // Panel propio encima del mostrador: F12/F3 esperan. Esc cierra la lista, nunca el alta a medio llenar.
+        HojaConAtajo(Key.Escape, activo = !showCreateCustomer, accion = cerrarClientes)
         // «Atrás» hace lo que la ✕ de cada pantalla: sin esto mandaba el POS al fondo (hz:94a235df:D2).
         BackHandler { if (showCreateCustomer) showCreateCustomer = false else cerrarClientes() }
         Box(

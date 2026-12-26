@@ -3,6 +3,7 @@ package com.avoqado.pos.inventory.presentation
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import com.avoqado.pos.core.domain.textoDePlan
+import com.avoqado.pos.customers.domain.sinAcentos
 import com.avoqado.pos.inventory.data.model.onHandDisplay
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -167,10 +168,13 @@ fun StockCountingView(
         }
     }
 
-    val filteredItems = if (searchText.isBlank()) countItems
-    else countItems.filter {
-        it.productName.contains(searchText, ignoreCase = true) ||
-            (it.sku?.contains(searchText, ignoreCase = true) == true)
+    val filteredItems = remember(countItems, searchText) {
+        val texto = sinAcentos(searchText)
+        if (searchText.isBlank()) countItems
+        else countItems.filter {
+            sinAcentos(it.productName).contains(texto) ||
+                (it.sku?.contains(searchText, ignoreCase = true) == true)
+        }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -204,6 +208,11 @@ fun StockCountingView(
                         .weight(1f)
                         .fillMaxHeight(),
                 ) {
+                    // Un «+» cambia lo contado, no QUÉ se cuenta: las sugerencias no se vuelven a buscar en todo el catálogo.
+                    val yaEnElConteo = remember(countItems) { countItems.map { it.productId }.toSet() }
+                    val sugerencias = remember(stockItems, countableRawMaterials, yaEnElConteo, searchText) {
+                        sugerenciasDelConteo(stockItems, countableRawMaterials, yaEnElConteo, searchText)
+                    }
                     ItemListPanel(
                         items = filteredItems,
                         selectedIndex = if (searchText.isBlank()) selectedIndex else -1,
@@ -218,13 +227,7 @@ fun StockCountingView(
                         onAddItems = { showAddPopup = true },
                         isCycle = activeCountType == StockCountType.CYCLE,
                         puedeEditar = !soloConsulta,
-                        stockSuggestions = if (soloConsulta) emptyList()
-                        else sugerenciasDelConteo(
-                            catalogo = stockItems,
-                            insumos = countableRawMaterials,
-                            yaEnElConteo = countItems.map { it.productId }.toSet(),
-                            texto = searchText,
-                        ),
+                        stockSuggestions = if (soloConsulta) emptyList() else sugerencias,
                         onAddSuggestion = { stock ->
                             viewModel.addItemsToCycleCount(listOf(stock))
                             searchText = ""
@@ -595,13 +598,15 @@ internal fun sugerenciasDelConteo(
     texto: String,
 ): List<StockItem> {
     if (texto.isBlank()) return emptyList()
+    val nombre = sinAcentos(texto)
     // El mismo filtro que «Agregar artículos»: lo del catálogo, sólo si se cuenta; los insumos, siempre.
     return (catalogo.filter { it.isCountable } + insumos).filter { stock ->
         stock.id !in yaEnElConteo && (
-            stock.name.contains(texto, ignoreCase = true) ||
+            sinAcentos(stock.name).contains(nombre) ||
                 (stock.sku?.contains(texto, ignoreCase = true) == true)
             )
-    }.take(10)
+        // Sólo caben diez: el código tal cual va primero, o «CAFE» se queda fuera detrás de diez «Café…».
+    }.sortedByDescending { it.sku.equals(texto, ignoreCase = true) }.take(10)
 }
 
 /**
@@ -1360,10 +1365,13 @@ internal fun AddItemsPopup(
     val available = vigentes + marcados.values.filter { it.id !in idsVigentes && it.id !in existingIds }
     // De la lista VIGENTE cuando viene en ella: lo que se agrega lleva el «En mano» y la unidad de este momento.
     val elegidos = available.filter { it.id in marcados }
-    val filtered = if (searchText.isBlank()) available
-    else available.filter {
-        it.name.contains(searchText, ignoreCase = true) ||
-            (it.sku?.contains(searchText, ignoreCase = true) == true)
+    val filtered = remember(available, searchText) {
+        val texto = sinAcentos(searchText)
+        if (searchText.isBlank()) available
+        else available.filter {
+            sinAcentos(it.name).contains(texto) ||
+                (it.sku?.contains(searchText, ignoreCase = true) == true)
+        }
     }
 
     Surface(

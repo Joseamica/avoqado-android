@@ -41,6 +41,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.avoqado.pos.customers.domain.sinAcentos
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.components.SearchPillField
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
@@ -68,14 +69,11 @@ fun PurchaseOrdersView(viewModel: InventoryViewModel) {
     // primera y la nueva queda escondida encima (full-testing en la SAMSUNG). Por eso sube cuando cambia la primera.
     var subirAlCrear by remember { mutableStateOf(false) }
 
-    val filteredOrders = if (searchQuery.isBlank()) {
-        purchaseOrders
-    } else {
-        val query = searchQuery.lowercase()
-        purchaseOrders.filter {
-            it.supplierName.lowercase().contains(query) ||
-                it.statusDisplay.lowercase().contains(query) ||
-                it.createdByName.lowercase().contains(query)
+    val filteredOrders = remember(purchaseOrders, searchQuery) {
+        val query = sinAcentos(searchQuery)
+        if (searchQuery.isBlank()) purchaseOrders
+        else purchaseOrders.filter { o ->
+            listOf(o.supplierName, o.statusDisplay, o.createdByName).any { sinAcentos(it).contains(query) }
         }
     }
 
