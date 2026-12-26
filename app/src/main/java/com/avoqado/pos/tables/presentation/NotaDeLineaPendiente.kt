@@ -37,6 +37,8 @@ internal fun NotaDeLineaPendiente(
     nota: String,
     onGuardar: (String?) -> Unit,
     onCerrar: () -> Unit,
+    /** hz:0dc01bdd:D5: ver [NoteSubView]. */
+    conNotasRapidas: Boolean = true,
 ) {
     val contenido = @Composable {
         NoteSubView(currentNote = nota, onSave = { onGuardar(it) }, onClear = { onGuardar(null) }, onBack = onCerrar)

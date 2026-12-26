@@ -149,6 +149,8 @@ fun ProductDetailPanel(
     aMedias: (Boolean) -> Unit = {},
     /** Sólo opciones, cantidad y nota: sin descuento, ajuste de precio ni cortesía («Agregar productos» a la cuenta de una cita, hz:nube0000:na59c6c6). */
     soloOpciones: Boolean = false,
+    /** hz:0dc01bdd:D5: ver [NoteSubView]. */
+    conNotasRapidas: Boolean = true,
 ) {
     if (isTablet) {
         // En tablet es un panel, no una hoja modal: sin esto, «Atrás» con la ficha abierta mandaba el POS al fondo, y en Mesas
@@ -946,6 +948,8 @@ internal fun NoteSubView(
     /** D40: la misma pantalla sirve para la nota de una parte («Nota de Consomé»). */
     title: String = "Nota del producto",
     ayuda: String = "Agrega una nota para este producto. Se mostrará en el ticket y en la cocina.",
+    /** hz:0dc01bdd:D5: las «Notas rápidas» son de comida; false en los giros de `giroSinComida`. */
+    conNotasRapidas: Boolean = true,
 ) {
     // D20: el cursor empieza al final de la nota que ya tenía (con el foco solo, quedaba al principio).
     var campo by remember { mutableStateOf(TextFieldValue(currentNote, TextRange(currentNote.length))) }
