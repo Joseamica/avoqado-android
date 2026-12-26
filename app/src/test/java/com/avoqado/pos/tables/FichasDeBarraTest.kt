@@ -10,6 +10,7 @@ import com.avoqado.pos.core.data.sync.SyncOutbox
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
+import com.avoqado.pos.tables.data.AvisosDeMesa
 import com.avoqado.pos.tables.data.DiningTable
 import com.avoqado.pos.tables.data.FloorPlanArea
 import com.avoqado.pos.tables.data.FloorPlanPayload
@@ -1072,6 +1073,8 @@ class FichasDeBarraTest {
 
     // MARK: - Ola 9 (Codex r13)
 
+    private fun avisa(texto: String, tipo: AvisosDeMesa.Tipo = AvisosDeMesa.Tipo.NEUTRAL) = sesion.avisos.dejar(AvisosDeMesa.Aviso(texto, tipo))
+
     /** D20 (hz:0c7658c1:D20): la mesa que salió del plano porque el SERVIDOR rechazó su apertura sin red se avisa en rojo, una vez. */
     @Test fun `D20 el plano avisa en rojo una vez la apertura rechazada`() = runTest {
         val aviso = com.avoqado.pos.tables.domain.avisoDeAperturasRechazadas(listOf("«Mesa 5»"))
@@ -1088,10 +1091,12 @@ class FichasDeBarraTest {
     /** hz:14c40593:D4 (A10): la CAJERA ya está en el plano cuando sube su efectivo; antes el aviso esperaba a que saliera y volviera a entrar. */
     @Test fun `el aviso que llega con el plano a la vista se dice ahi mismo`() = runTest {
         val texto = "El cobro quedó en la cuenta #1001. Ábrela desde el plano."
-        every { repo.tomarAvisoDelPlano() } returnsMany listOf(null, texto, null)
         val subject = vm()
         try {
             subject.startPolling()
+            runCurrent()
+            assertNull(subject.actionMessage.value)
+            avisa(texto)
             runCurrent()
             assertEquals(texto, subject.actionMessage.value)
             assertTrue(subject.actionEsAviso.value)
@@ -1101,8 +1106,7 @@ class FichasDeBarraTest {
     /** hz:dcc82294:D6 (visto en la tablet): el «no» del SERVIDOR salía con el icono de «sin conexión». */
     @Test fun `lo que el SERVIDOR no acepto con la mesa cerrada sale en rojo, con lo demas debajo`() = runTest {
         val no = "Mesa 5: No se pudo mover la cuenta: La cuenta ya está cerrada"
-        every { repo.tomarRechazoDelPlano() } returnsMany listOf(no, null)
-        every { repo.tomarAvisoDelPlano() } returnsMany listOf("Mesa 7: Se aplicará al sincronizar", null)
+        avisa("Mesa 7: Se aplicará al sincronizar"); avisa(no, AvisosDeMesa.Tipo.RECHAZO)
         val subject = vm()
         try {
             subject.startPolling()
@@ -1117,8 +1121,7 @@ class FichasDeBarraTest {
     @Test fun `los avisos que llegan juntos al plano se leen juntos`() = runTest {
         val apertura = com.avoqado.pos.tables.domain.avisoDeAperturasRechazadas(listOf("«Mesa 5»"))!!
         every { repo.tomarAvisoDeAperturasRechazadas(any()) } returnsMany listOf(apertura, null)
-        every { repo.tomarRechazoDelPlano() } returnsMany listOf("Mesa 7: No se pudo mover la cuenta", null)
-        every { repo.tomarAvisoDelPlano() } returnsMany listOf("Mesa 9: Se aplicará al sincronizar", null)
+        avisa("Mesa 7: No se pudo mover la cuenta", AvisosDeMesa.Tipo.RECHAZO); avisa("Mesa 9: Se aplicará al sincronizar")
         val subject = vm()
         try {
             subject.startPolling()
@@ -1129,21 +1132,20 @@ class FichasDeBarraTest {
     }
 
     @Test fun `r13-3 el aviso de una anulacion encolada desde la cuenta se ve en el plano al regresar`() = runTest {
-        every { repo.tomarAvisoDelPlano() } returnsMany listOf(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR, null)
+        // El repositorio lo deja en la sesión, y ahí se queda hasta que se quita del plano.
+        val r = TableServiceRepository(mockk(relaxed = true), PayloadCache(mockk(relaxed = true)), mockk(relaxed = true), sesion,
+            mockk(relaxed = true), mockk(relaxed = true), coloresDeMesa)
+        r.avisarAlPlano(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
         val subject = vm()
         try {
             subject.startPolling()
             assertEquals(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR, subject.actionMessage.value)
             assertTrue(subject.actionEsAviso.value)
             assertFalse(subject.actionIsError.value)
+            subject.consumeActionMessage()
+            assertNull("una sola vez", subject.actionMessage.value)
+            assertTrue(sesion.avisos.lista.value.isEmpty())
         } finally { subject.viewModelScope.cancel() }
-        // El repositorio entrega el aviso una sola vez.
-        val r = TableServiceRepository(mockk(relaxed = true), PayloadCache(mockk(relaxed = true)), mockk(relaxed = true), TableSession(),
-            mockk(relaxed = true), mockk(relaxed = true), coloresDeMesa)
-        assertNull(r.tomarAvisoDelPlano())
-        r.avisarAlPlano(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
-        assertEquals(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR, r.tomarAvisoDelPlano())
-        assertNull(r.tomarAvisoDelPlano())
     }
 
     @Test fun `r13-4 cocina usa el nombre del SERVIDOR sólo para una ficha y la regla del POS para una mesa`() {

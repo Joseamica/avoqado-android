@@ -601,7 +601,7 @@ class TableOrderViewModel @Inject constructor(
         // un renglón, separar, mover, descuentos…): todos pasan por aquí. Pasan el propio cupón y la ronda (Codex r6 #1): la ronda ya se
         // guardó en la cola antes de llegar aquí y sólo SUBE la cuenta; frenarla la mandaba por la cola como envío incierto.
         if (_aplicandoCupon.value && !pasaConCupon) return Result.failure(IllegalStateException(CUPON_VALIDANDOSE))
-        return bloque()
+        return lector.conLosDe(bloque)
     }
 
     /** D45: la firma de los cobros de la cuenta en la cola de COBROS justo ANTES de pedir la última cuenta leída (null = no se leyó la cuenta). */
@@ -1101,6 +1101,26 @@ class TableOrderViewModel @Inject constructor(
     private val _actionMessage = MutableStateFlow<String?>(null)
     val actionMessage: StateFlow<String?> = _actionMessage.asStateFlow()
 
+    /** hz:dcc82294:D6: lo que esta mesa dice de [TableSession.avisos]. */
+    private val lector = com.avoqado.pos.tables.data.LectorDeAvisos(tableSession.avisos)
+
+    /** Lo que falta por leer de ESTA cuenta: se tocó antes de salir y volver a entrar, o se tapó con otro mensaje o con otra cuenta. */
+    private fun decirLoPendiente() {
+        if (_actionMessage.value != null || tableSession.contextoActual() != contextoDeSesion || venueId != venueDeSesion) return
+        val ids = tableSession.current()?.idsDeLaOrden ?: return
+        val falta = lector.pendiente({ syncOutbox.pendingCount.value == 0 }) { it.venueId == venueDeSesion && it.orderId in ids } ?: return
+        poner(falta.texto, error = falta.esRechazo, sinRed = !falta.esRechazo)
+        lector.seDice(falta.avisos)
+    }
+
+    /** El mensaje de la pantalla. Quien lo pone con las palabras de una acción sigue con `lector.seDice()`: así ninguno se pierde al taparlo otro. */
+    private fun poner(texto: String, error: Boolean = false, sinRed: Boolean = false, hint: String? = null) {
+        _actionMessage.value = texto
+        _actionIsError.value = error
+        _mensajeSinRed.value = texto.takeIf { sinRed }
+        _actionHint.value = hint
+    }
+
     /**
      * «Café bajó de precio: ahora cuesta $15.00.»: lo que el SERVIDOR cobró distinto de lo que mostró la tableta. Va aparte de
      * [actionMessage] porque llega solo: espera a que se quite el que se está leyendo, y dos rondas confirmadas juntas se suman.
@@ -1197,7 +1217,7 @@ class TableOrderViewModel @Inject constructor(
             else -> 2_200L
         }
         /** 70: «La cuenta cambió mientras se autorizaba. Revísala y pide el PIN otra vez.» tiene 73 y en 2.2 s no se leía (hz:1c2e2347:D7). */
-        const val AVISO_LARGO_LETRAS = 70
+        const val AVISO_LARGO_LETRAS = 50 // hz:dcc82294:D6: «Mesa 4: No se pudo asignar la cuenta: La cuenta ya está pagada» tiene 62
         const val AVISO_DE_COMANDA_MS = 60_000L
 
         /**
@@ -2189,10 +2209,8 @@ class TableOrderViewModel @Inject constructor(
     }
 
     fun showMessage(text: String) {
-        _actionMessage.value = text
-        _actionIsError.value = false
-        _mensajeSinRed.value = null
-        _actionHint.value = null
+        poner(text)
+        lector.seDice()
     }
 
     /**
@@ -2226,10 +2244,8 @@ class TableOrderViewModel @Inject constructor(
             loadCheck()
             return
         }
-        _actionMessage.value = text
-        _actionIsError.value = true
-        _mensajeSinRed.value = null
-        _actionHint.value = hint ?: causa?.dineroSinSubir
+        poner(text, error = true, hint = hint ?: causa?.dineroSinSubir)
+        lector.seDice()
     }
 
     /**
@@ -2237,10 +2253,8 @@ class TableOrderViewModel @Inject constructor(
      * wifi, nunca con el círculo rojo de [showError] ni con la palomita de [showMessage].
      */
     fun showSinRed(text: String) {
-        _actionMessage.value = text
-        _actionIsError.value = false
-        _mensajeSinRed.value = text
-        _actionHint.value = null
+        poner(text, sinRed = true)
+        lector.seDice()
     }
 
     private val _actionIsError = MutableStateFlow(false)
@@ -2255,6 +2269,10 @@ class TableOrderViewModel @Inject constructor(
 
     private val _actionHint = MutableStateFlow<String?>(null)
     val actionHint: StateFlow<String?> = _actionHint.asStateFlow()
+
+    init { // después de declarar todo lo que pinta [poner]. El `yield` deja que quien lo tocó aquí lo diga primero con sus palabras.
+        viewModelScope.launch { tableSession.avisos.lista.collect { kotlinx.coroutines.yield(); decirLoPendiente() } }
+    }
 
     fun showBlockedReason(motivo: String) {
         // hz:61702e3d:D4 (Codex r1 #1): la pantalla manda el texto de su último dibujo; un toque que cae entre el fin del envío y el
@@ -2650,7 +2668,17 @@ class TableOrderViewModel @Inject constructor(
         }
     }
 
-    fun consumeActionMessage() {
+    /** El mensaje se quitó. [mensaje] = el que se estaba enseñando: si ya llegó otro encima, ése se queda (hz:dcc82294:D6, auditoría r3 #5). */
+    fun consumeActionMessage(mensaje: String? = null) {
+        if (mensaje != null && mensaje != _actionMessage.value) return
+        lector.seLeyo()
+        borrarMensaje()
+        decirLoPendiente()
+    }
+
+    /** Lo quita sin que se haya leído: lo que decía sigue pendiente. */
+    private fun borrarMensaje() {
+        lector.seDice(emptySet())
         _actionMessage.value = null
         _mensajeSinRed.value = null
     }
@@ -2667,9 +2695,8 @@ class TableOrderViewModel @Inject constructor(
                     // salía en ese rato no se enteraba. El plano se relee solo al entrar. Igual al dividir por puesto y al cancelar.
                     if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) repository.refresh(vId)
                     tableSession.finalizar(vId, session.idsDeLaOrden, contextoDeSesion)
-                    // D19: sólo un 2xx es «movida»; sin red quedó en la cola. Esta pantalla se cierra: el aviso también va al plano.
+                    // D19: sólo un 2xx es «movida»; sin red quedó en la cola. Esta pantalla se cierra: el plano lo dice completo.
                     if (aplicado != com.avoqado.pos.tables.data.Aplicado.AHORA) {
-                        repository.avisarAlPlano(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
                         onDone(true, com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
                         return@fold
                     }
@@ -2771,7 +2798,7 @@ class TableOrderViewModel @Inject constructor(
 
         if (!libre) {
             if (!nadaPendiente()) return
-            if (leido() == null) { consumeActionMessage(); loadCheck(); esperarLaRelectura() }
+            if (leido() == null) { borrarMensaje(); loadCheck(); esperarLaRelectura() }
         }
         val visto = leido()
         if (visto == null) {
@@ -2841,7 +2868,7 @@ class TableOrderViewModel @Inject constructor(
                         } else {
                             showMessage(com.avoqado.pos.tables.domain.avisoDeDescuentosQuitados(guardado.descuentosQuitados) ?: "Cuenta actualizada")
                         }
-                    }
+                    } else lector.soltar() // hz:dcc82294:D6: se dice al volver a esa cuenta, o en el plano
                     repository.refresh(vId)
                 },
                 onFailure = { e -> showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo actualizar la cuenta"), causa = e) },
@@ -3505,10 +3532,11 @@ class TableOrderViewModel @Inject constructor(
             ponerCheque(null)
             olvidarCobroAutorizado()
         }
-        _actionMessage.value = null
+        borrarMensaje()
         _avisoDePrecio.value = null
         invalidateBlockedNotice()
         loadCheck()
+        decirLoPendiente()
         return next
     }
 
@@ -3616,18 +3644,16 @@ class TableOrderViewModel @Inject constructor(
         val juntar = mergeFrom(s.orderId, s.tableId, deshacer) { ok, msg ->
             if (ok) mostrarResultado(true, msg) else fallo = msg
         }
-        try { juntar?.join() } catch (e: kotlinx.coroutines.CancellationException) {
-            // hz:dcc82294:D6: el MESERO salió de la mesa mientras se releía el plano: el motivo se lo dice el plano.
-            fallo?.let { repository.avisarAlPlano("${s.etiqueta}: $it", rechazo = true) }
-            throw e
-        }
+        juntar?.join()
         val motivo = fallo ?: return
         val regreso = tarjetaEnElPlano(vId, s, s.orderId)
             ?.takeIf { !algoEmpezado && original.id in tableSession.current()?.idsDeLaOrden.orEmpty() }?.let(::switchToCheck)
         regreso?.let { cambioDeCuenta.value = CambioDeCuenta(it, cobrar = false) }
         // Después de regresar: [switchToCheck] borra el aviso.
-        if (regreso != null && motivo == com.avoqado.pos.tables.domain.LA_CUENTA_CAMBIO_DESPUES) noSePuedeDeshacer.value = original.id
-        else showError(motivo)
+        if (regreso != null && motivo == com.avoqado.pos.tables.domain.LA_CUENTA_CAMBIO_DESPUES) {
+            noSePuedeDeshacer.value = original.id
+            lector.dichos() // lo dice la ventana
+        } else showError(motivo)
     }
 
     /** La cuenta a la que ya no regresa la separada, porque algo cambió después: la pantalla lo dice y ofrece «Fusionar cuentas». */
@@ -3668,7 +3694,6 @@ class TableOrderViewModel @Inject constructor(
                     val ahora = aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA
                     if (ahora) repository.refresh(vId) // hz:dcc82294:D6: como en [moveTable]
                     tableSession.finalizar(vId, session.idsDeLaOrden, contextoDeSesion)
-                    if (!ahora) repository.avisarAlPlano(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR) // esta pantalla se cierra
                     onDone(true, if (ahora) "Cuenta dividida por puesto"
                         else com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
                 },
@@ -3916,10 +3941,7 @@ class TableOrderViewModel @Inject constructor(
                     if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) repository.refresh(vId) // hz:dcc82294:D6: como en [moveTable]
                     tableSession.finalizar(vId, session.idsDeLaOrden, contextoDeSesion)
                     // Ola 8 (r12 #3): sólo un 2xx es «anulada»; lo encolado se aplicará al sincronizar. Ola 9 (r13 #3): esta pantalla se
-                    // cierra, así que el aviso neutral también se le deja al plano al que regresa.
-                    if (aplicado != com.avoqado.pos.tables.data.Aplicado.AHORA) {
-                        repository.avisarAlPlano(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
-                    }
+                    // cierra; el plano al que regresa lo dice completo.
                     onDone(true, if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA)
                         com.avoqado.pos.tables.domain.avisoDeCuentaCancelada(session.etiqueta, cuentas, session.idsDeLaOrden)
                         else com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)

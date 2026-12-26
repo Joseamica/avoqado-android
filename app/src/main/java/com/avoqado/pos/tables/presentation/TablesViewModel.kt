@@ -123,8 +123,11 @@ class TablesViewModel @Inject constructor(
     private suspend fun <T> mutarCuenta(vId: String, ids: Set<String>, revisarSaldo: Boolean = true,
         bloque: suspend () -> Result<T>): Result<T> {
         bloqueoDeSaldo(vId, ids, revisarSaldo)?.let { return Result.failure(IllegalStateException(it)) }
-        return mutar { bloque() }
+        return lector.conLosDe { mutar { bloque() } }
     }
+
+    /** hz:dcc82294:D6: lo que el plano dice de [TableSession.avisos]. */
+    private val lector = com.avoqado.pos.tables.data.LectorDeAvisos(tableSession.avisos)
 
     private suspend fun <T> mutar(bloque: suspend () -> T): T {
         generacion++; mutacionesEnVuelo++
@@ -254,18 +257,22 @@ class TablesViewModel @Inject constructor(
     val actionMessage: StateFlow<String?> = _actionMessage.asStateFlow()
 
     fun showMessage(text: String) {
-        _actionMessage.value = text
-        _actionIsError.value = false
-        _actionEsAviso.value = false
-        _actionHint.value = null
+        poner(text)
+        lector.seDice()
+    }
+
+    /** El mensaje del plano. Quien lo pone con las palabras de una acción sigue con `lector.seDice()`: así ninguno se pierde al taparlo otro. */
+    private fun poner(texto: String, error: Boolean = false, aviso: Boolean = false, hint: String? = null) {
+        _actionMessage.value = texto
+        _actionIsError.value = error
+        _actionEsAviso.value = aviso
+        _actionHint.value = hint
     }
 
     /** Ola 8: un aviso neutral («Se aplicará al sincronizar»): ni la palomita del éxito ni el círculo rojo del fallo. */
     fun showAviso(text: String) {
-        _actionMessage.value = text
-        _actionIsError.value = false
-        _actionEsAviso.value = true
-        _actionHint.value = null
+        poner(text, aviso = true)
+        lector.seDice()
     }
 
     private val _actionEsAviso = MutableStateFlow(false)
@@ -282,10 +289,8 @@ class TablesViewModel @Inject constructor(
         /** hz:a3cf9914:D28: el fallo de la operación. Si se mandó con el PIN y perdió la respuesta, gris y se recarga el plano. */
         causa: Throwable? = null) {
         if (causa?.sinConfirmarTrasAutorizar() == true) { avisarSinConfirmar(); return }
-        _actionMessage.value = text
-        _actionIsError.value = true
-        _actionEsAviso.value = false
-        _actionHint.value = hint
+        poner(text, error = true, hint = hint)
+        lector.seDice()
     }
 
     /**
@@ -304,6 +309,8 @@ class TablesViewModel @Inject constructor(
             avisarSinConfirmar()
         } else {
             _actionState.value = TableActionState.Error(text)
+            // hz:dcc82294:D6: eso se lee en la hoja de la mesa. Si ya la cerró, lo dice el plano.
+            if (_selectedTableId.value != null) lector.dichos() else { lector.soltar(); decirLoPendiente() }
         }
     }
 
@@ -313,8 +320,12 @@ class TablesViewModel @Inject constructor(
     private val _actionHint = MutableStateFlow<String?>(null)
     val actionHint: StateFlow<String?> = _actionHint.asStateFlow()
 
-    fun consumeActionMessage() {
+    /** El mensaje se quitó. [mensaje] = el que se estaba enseñando: si ya llegó otro encima, ése se queda (hz:dcc82294:D6, auditoría r3 #5). */
+    fun consumeActionMessage(mensaje: String? = null) {
+        if (mensaje != null && mensaje != _actionMessage.value) return
+        lector.seLeyo()
         _actionMessage.value = null
+        decirLoPendiente()
     }
 
     /** D26 (hz:0c7658c1:D26): las mesas borradas en el panel con cuenta viva que el plano debe avisar («Ver» abre «Sin acomodar»). */
@@ -366,11 +377,13 @@ class TablesViewModel @Inject constructor(
     // MARK: - Lifecycle
 
     fun startPolling() {
-        darAvisos()
+        decirLoPendiente()
         if (pollJob?.isActive == true) return
         pollJob = viewModelScope.launch {
             // D20: el aviso sale junto con el cambio del plano, no en la siguiente vuelta (en la D3 tardaba ~9 s).
-            launch { repository.tables.collect { darAvisos() } }
+            launch { repository.tables.collect { decirLoPendiente() } }
+            // hz:dcc82294:D6: y el de un cambio, en cuanto llega. El `yield` deja que lo que se tocó en el plano lo diga primero su resumen.
+            launch { tableSession.avisos.lista.collect { kotlinx.coroutines.yield(); decirLoPendiente() } }
             var enPantalla: String? = null
             while (isActive) {
                 val vId = venueId
@@ -384,24 +397,25 @@ class TablesViewModel @Inject constructor(
                     _rememberedTab.value = secureStorage.floorAreaTab(vId)
                     poller.entrar(vId)
                 }
-                darAvisos()
+                decirLoPendiente()
                 delay(POLL_MS)
             }
         }
     }
 
-    /** Una vez cada uno. */
-    private fun darAvisos() {
-        // Ola 9 (r13 #3): lo que la pantalla de la cuenta dejó para el plano al cerrarse (p. ej. una anulación que quedó en la cola) y,
-        // hz:14c40593:D4, un cobro que al subir quedó en otra cuenta: puede llegar con el plano ya a la vista.
-        val aviso = repository.tomarAvisoDelPlano()?.takeIf { it.isNotBlank() }
-        // hz:dcc82294:D6: lo que el SERVIDOR no aceptó con la mesa ya cerrada, en rojo (gris parecería falta de internet).
-        val rechazo = repository.tomarRechazoDelPlano()?.takeIf { it.isNotBlank() }
+    /**
+     * Lo que nadie ha terminado de leer: los cambios de las cuentas que dejó la mesa al cerrarse (Ola 9 r13 #3, hz:dcc82294:D6) y, hz:14c40593:D4,
+     * un cobro que al subir quedó en otra cuenta. Espera a que se quite el mensaje que esté: ninguno tapa a otro. Los de otra sucursal, allá.
+     */
+    private fun decirLoPendiente() {
+        if (_actionMessage.value != null) return
+        val falta = lector.pendiente({ syncOutbox.pendingCount.value == 0 }) { it.venueId == null || it.venueId == venueId }
         // D20 (hz:0c7658c1:D20): en rojo, las mesas que salieron del plano porque el SERVIDOR rechazó su apertura sin red.
         val apertura = repository.tomarAvisoDeAperturasRechazadas(venueId)
-        // Se toman una vez: los que llegan juntos se leen juntos, ninguno tapa a otro.
-        if (apertura != null || rechazo != null) showError(listOfNotNull(apertura?.first, rechazo, aviso).joinToString("\n"), apertura?.second)
-        else aviso?.let(::showAviso)
+        if (falta == null && apertura == null) return
+        val rojo = apertura != null || falta?.esRechazo == true
+        poner(listOfNotNull(apertura?.first, falta?.texto).joinToString("\n"), error = rojo, aviso = !rojo, hint = apertura?.second)
+        lector.seDice(falta?.avisos.orEmpty())
     }
 
     fun stopPolling() {

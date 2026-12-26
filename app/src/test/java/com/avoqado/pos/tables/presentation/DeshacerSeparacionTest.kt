@@ -166,10 +166,11 @@ class DeshacerSeparacionTest : ConTabletaDePrueba() {
         pantalla.deshacerSeparacion()
         esperarHasta("releer el plano") { releyendo.isCompleted }
         pantalla.viewModelScope.cancel()
-        var dicho: String? = null
-        esperarHasta("avisar") { dicho = dicho ?: tablet.repo.tomarRechazoDelPlano(); dicho != null }
-        assertEquals("Mesa 4: $yaSeCobroLaOtra", dicho)
-        assertNull(tablet.repo.tomarAvisoDelPlano())
+        val plano = tablet.planoDeMesas()
+        plano.startPolling()
+        esperarHasta("avisar") { plano.actionMessage.value != null }
+        assertEquals("Mesa 4: No se pudo deshacer la separación: $yaSeCobroLaOtra", plano.actionMessage.value)
+        assertTrue(plano.actionIsError.value)
     }
 
     @Test fun `si «Fusionar cuentas» falla, también regresa a la separada`() = runTest {

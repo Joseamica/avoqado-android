@@ -10,7 +10,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -254,18 +253,10 @@ class TableServiceRepository @Inject constructor(
     private val cacheJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
 
     /**
-     * Ola 9 (Codex r13 #3): un aviso que la pantalla de la cuenta deja para el plano al que regresa (p. ej. «Se aplicará al sincronizar»
-     * al anular una cuenta que quedó en la cola). El plano lo toma una sola vez al volver ([tomarAvisoDelPlano]).
+     * Un aviso para el plano que no es de ningún cambio que se tocó en la mesa (hz:14c40593:D4: el cobro que al subir quedó en otra cuenta).
+     * Lo de los cambios lo deja [aunqueSalgaDeLaMesa]. Se queda en [TableSession.avisos] hasta que se termina de leer.
      */
-    private val avisoDelPlano = java.util.concurrent.atomic.AtomicReference<String?>(null)
-    /** hz:dcc82294:D6: el SERVIDOR dijo que no: va aparte porque sale en rojo, no con el icono de «sin conexión». */
-    private val rechazoDelPlano = java.util.concurrent.atomic.AtomicReference<String?>(null)
-    fun avisarAlPlano(texto: String, rechazo: Boolean = false) {
-        // hz:dcc82294:D6: con la mesa cerrada pueden terminar varios cambios antes de volver al plano: ninguno tapa a otro.
-        (if (rechazo) rechazoDelPlano else avisoDelPlano).updateAndGet { antes -> if (antes == null) texto else if (texto in antes.lines()) antes else "$antes\n$texto" }
-    }
-    fun tomarAvisoDelPlano(): String? = avisoDelPlano.getAndSet(null)
-    fun tomarRechazoDelPlano(): String? = rechazoDelPlano.getAndSet(null)
+    fun avisarAlPlano(texto: String) = tableSession.avisos.dejar(AvisosDeMesa.Aviso(texto, AvisosDeMesa.Tipo.NEUTRAL))
 
     /**
      * D20 (hz:0c7658c1:D20): las mesas cuya apertura sin red rechazó el SERVIDOR y que ya salieron del plano. El plano las avisa UNA vez
@@ -1464,8 +1455,9 @@ class TableServiceRepository @Inject constructor(
      * volver, otro toque no manda otro mientras el primero siga en el aire. Descuentos; desde hz:dcc82294:D4, cobros por servicio; y desde
      * hz:dcc82294:D6, todo lo de la cuenta que se encola menos «Separar» (su ventana tapa la barra).
      *
-     * Con la pantalla ya cerrada, aquí se acaba: el plano dice qué pasó ([siNo] y el motivo, o que quedó en la cola) y quien llamó no sigue
-     * (regresaría al plano desde otra pantalla o soltaría la cuenta que el mesero volvió a abrir). Lo que tenga que pasar siempre va en [envio].
+     * Lo que no se pudo ([siNo] y el motivo), no se supo o quedó en la cola se deja SIEMPRE en [TableSession.avisos]: la mesa lo dice y lo quita al
+     * leerse; si se cerró o nadie la ve, lo dice el plano. Con la pantalla ya cerrada, quien llamó no sigue (regresaría al plano desde otra pantalla
+     * o soltaría la cuenta que el mesero volvió a abrir). Lo que tenga que pasar siempre va en [envio].
      *
      * [envio] recibe lo que era cierto al tocar: quién y en qué sucursal, y si la cuenta todavía era sólo de este aparato ([putOrderRef]).
      */
@@ -1481,17 +1473,17 @@ class TableServiceRepository @Inject constructor(
         val resultado = try {
             withContext(kotlinx.coroutines.NonCancellable) { envio(quien, eraLocal) }
         } finally { enElAire.remove(gesto) }
-        // Si entró otra persona sin pasar por «Mesas», la navegación se rehizo y la mesa vieja sigue viva sin que nadie la vea: también lo dice el
-        // plano. En otra sucursal no se avisa: la mesa no es de ahí.
-        val nadieLaVe = !currentCoroutineContext().isActive || tableSession.contextoActual() != quien
-        if (nadieLaVe && tableSession.sigueEn(venueId, quien)) {
-            val e = resultado.exceptionOrNull()
+        val e = resultado.exceptionOrNull()
+        val aviso = when {
             // Sin respuesta y sin guardarse en la cola (entró otra persona, o pedía el PIN): no se sabe si el SERVIDOR lo hizo.
-            if (e != null && (isNetworkError(e) || e.sinConfirmarTrasAutorizar())) avisarAlPlano(mesa + com.avoqado.pos.tables.domain.NO_SE_PUDO_CONFIRMAR)
-            else if (e != null) avisarAlPlano(mesa + com.avoqado.pos.core.data.network.ServerErrorText.humanizeCancelacionDeCuenta(e, siNo)
-                .let { if (it == siNo) siNo else "$siNo: $it" }, rechazo = true)
-            else if (quedoEnLaCola(resultado.getOrNull())) avisarAlPlano(mesa + com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
+            e != null && (isNetworkError(e) || e.sinConfirmarTrasAutorizar()) ->
+                com.avoqado.pos.tables.domain.NO_SE_PUDO_CONFIRMAR to AvisosDeMesa.Tipo.NEUTRAL
+            e != null -> com.avoqado.pos.core.data.network.ServerErrorText.humanizeCancelacionDeCuenta(e, siNo)
+                .let { if (it == siNo) siNo else "$siNo: $it" } to AvisosDeMesa.Tipo.RECHAZO
+            quedoEnLaCola(resultado.getOrNull()) -> com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR to AvisosDeMesa.Tipo.EN_LA_COLA
+            else -> null
         }
+        aviso?.let { (texto, tipo) -> tableSession.avisos.dejar(AvisosDeMesa.Aviso(mesa + texto, tipo, venueId, orderId, currentCoroutineContext()[kotlinx.coroutines.Job])) }
         currentCoroutineContext().ensureActive()
         return resultado
     }

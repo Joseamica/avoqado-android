@@ -66,6 +66,9 @@ class SalirDeLaMesaTest {
             TableRoundDraftStore(kotlin.io.path.createTempDirectory("salir-de-la-mesa").toFile()), disco,
         )
 
+        /** Lo que quedó por leer, y se quita: así cada paso de la prueba ve sólo lo suyo. */
+        fun avisos(): List<Pair<String, AvisosDeMesa.Tipo>> = sesion.avisos.lista.value.also(sesion.avisos::quitar).map { it.texto to it.tipo }
+
         init {
             val ok = SimpleSuccessResponse(success = true)
             coEvery { api.moveOrder(venue, any(), any()) } coAnswers { atiende(); ok }
@@ -118,13 +121,18 @@ class SalirDeLaMesaTest {
         return siguio
     }
 
-    @Test fun `sale con el SERVIDOR colgado - queda en la cola una vez, el plano lo dice y la pantalla cerrada no sigue`() = runTest {
+    private val enLaCola = listOf(SE_APLICARA_AL_SINCRONIZAR to AvisosDeMesa.Tipo.EN_LA_COLA)
+    private val noSeSabe = listOf(NO_SE_PUDO_CONFIRMAR to AvisosDeMesa.Tipo.NEUTRAL)
+    private fun Accion.dijoQueNo(motivo: String) = listOf("$siNo: $motivo" to AvisosDeMesa.Tipo.RECHAZO)
+
+    @Test fun `sale con el SERVIDOR colgado - queda en la cola una vez, se avisa y la pantalla cerrada no sigue`() = runTest {
         for (a in todas) {
             val m = Mundo()
             assertFalse("${a.intent}: la pantalla cerrada no sigue", tocaYSale(m, a) { throw sinRespuesta })
             assertEquals(a.intent, listOf(a.intent), m.encolados.map { it.first })
-            assertEquals(a.intent, SE_APLICARA_AL_SINCRONIZAR, m.repo.tomarAvisoDelPlano())
-            assertNull(a.intent, m.repo.tomarAvisoDelPlano())
+            val aviso = m.sesion.avisos.lista.value.single()
+            assertEquals(a.intent, venue to "orden-1", aviso.venueId to aviso.orderId)
+            assertEquals(a.intent, enLaCola, m.avisos())
         }
     }
 
@@ -133,17 +141,16 @@ class SalirDeLaMesaTest {
             val m = Mundo()
             assertFalse(a.intent, tocaYSale(m, a) {})
             assertTrue(a.intent, m.encolados.isEmpty())
-            assertNull(a.intent, m.repo.tomarAvisoDelPlano())
+            assertTrue(a.intent, m.avisos().isEmpty())
         }
     }
 
-    @Test fun `sale y el SERVIDOR dice que no - no se encola y el plano dice que y por que`() = runTest {
+    @Test fun `sale y el SERVIDOR dice que no - no se encola y se avisa que y por que`() = runTest {
         for (a in todas) {
             val m = Mundo()
             assertFalse(a.intent, tocaYSale(m, a) { throw http(400, "La cuenta ya está pagada") })
             assertTrue(a.intent, m.encolados.isEmpty())
-            assertEquals("${a.siNo}: La cuenta ya está pagada", m.repo.tomarRechazoDelPlano())
-            assertNull(a.intent, m.repo.tomarAvisoDelPlano())
+            assertEquals(a.dijoQueNo("La cuenta ya está pagada"), m.avisos())
         }
     }
 
@@ -160,38 +167,37 @@ class SalirDeLaMesaTest {
         }
     }
 
-    @Test fun `entra otra persona mientras espera - no se guarda a su nombre y el plano lo dice`() = runTest {
+    @Test fun `entra otra persona mientras espera - no se guarda a su nombre y se avisa`() = runTest {
         for (a in todas) {
             val m = Mundo()
             m.sesion.sincronizarContexto("ana", venue)
             tocaYSale(m, a, enElAire = { m.sesion.sincronizarContexto("beto", venue) }) { throw sinRespuesta }
             assertTrue(a.intent, m.encolados.isEmpty())
-            assertEquals(a.intent, NO_SE_PUDO_CONFIRMAR, m.repo.tomarAvisoDelPlano()) // sin respuesta: quizá sí lo hizo
+            assertEquals(a.intent, noSeSabe, m.avisos()) // sin respuesta: quizá sí lo hizo
         }
     }
 
     /** Auditoría r2 #1: al entrar otra persona se rehace la navegación, pero la mesa vieja sigue viva sin que nadie la vea: su aviso se perdía. */
-    @Test fun `entra otra persona sin pasar por Mesas - el plano dice lo que paso`() = runTest {
+    @Test fun `entra otra persona sin pasar por Mesas - queda dicho lo que paso`() = runTest {
         for (a in todas) {
             val m = Mundo()
             m.sesion.sincronizarContexto("ana", venue)
             assertTrue(a.intent, tocaYSale(m, a, enElAire = { m.sesion.sincronizarContexto("beto", venue) }, porMesas = false) { throw sinRespuesta })
             assertTrue(a.intent, m.encolados.isEmpty())
-            assertEquals(a.intent, NO_SE_PUDO_CONFIRMAR, m.repo.tomarAvisoDelPlano())
+            assertEquals(a.intent, noSeSabe, m.avisos())
 
             m.sesion.sincronizarContexto("ana", venue)
             tocaYSale(m, a, enElAire = { m.sesion.sincronizarContexto("beto", venue) }, porMesas = false) { throw http(400, "La cuenta ya está pagada") }
-            assertEquals("${a.siNo}: La cuenta ya está pagada", m.repo.tomarRechazoDelPlano())
+            assertEquals(a.dijoQueNo("La cuenta ya está pagada"), m.avisos())
         }
     }
 
-    @Test fun `con la mesa abierta y la misma persona lo dice la mesa, no el plano`() = runTest {
+    /** Auditoría r3 #1 y #2: con la mesa abierta también se deja; se quita cuando ella lo termina de enseñar (`AvisoAlSalirDeLaMesaTest`). */
+    @Test fun `con la mesa abierta tambien se deja, por si nadie lo alcanza a leer`() = runTest {
         for (a in todas) {
             val m = Mundo()
-            m.sesion.sincronizarContexto("ana", venue)
             assertTrue(a.intent, tocaYSale(m, a, porMesas = false) { throw sinRespuesta })
-            assertNull(a.intent, m.repo.tomarAvisoDelPlano())
-            assertNull(a.intent, m.repo.tomarRechazoDelPlano())
+            assertEquals(a.intent, enLaCola, m.avisos())
         }
     }
 
@@ -201,7 +207,7 @@ class SalirDeLaMesaTest {
             m.sesion.sincronizarContexto("ana", venue)
             tocaYSale(m, a, enElAire = { m.sesion.sincronizarContexto("ana", "otra") }) { throw sinRespuesta }
             assertTrue(a.intent, m.encolados.isEmpty())
-            assertNull(a.intent, m.repo.tomarAvisoDelPlano())
+            assertEquals("${a.intent}: es de la suya, y sólo ahí se dice", venue, m.sesion.avisos.lista.value.single().venueId)
         }
     }
 
@@ -256,7 +262,7 @@ class SalirDeLaMesaTest {
         }
     }
 
-    @Test fun `con la pantalla abierta todo sigue como antes - sin aviso en el plano`() = runTest {
+    @Test fun `con la pantalla abierta todo sigue como antes`() = runTest {
         for (a in todas) {
             val m = Mundo()
             m.contesta = { throw sinRespuesta }
@@ -265,7 +271,6 @@ class SalirDeLaMesaTest {
             m.encolados.clear()
             assertTrue(a.intent, a.toca(m.repo, venue, "orden-1").isFailure)
             assertTrue(a.intent, m.encolados.isEmpty())
-            assertNull(a.intent, m.repo.tomarAvisoDelPlano())
         }
     }
 
@@ -274,16 +279,19 @@ class SalirDeLaMesaTest {
         coEvery { m.api.getTables(venue) } returns TablesResponse(data = listOf(DiningTable(id = "t5", number = "5", openOrders = listOf(OpenCheckSummary("orden-1")))))
         m.repo.refresh(venue).getOrThrow()
         tocaYSale(m, mover) { throw sinRespuesta }
-        assertEquals("Mesa 5: $SE_APLICARA_AL_SINCRONIZAR", m.repo.tomarAvisoDelPlano())
+        assertEquals("Mesa 5: $SE_APLICARA_AL_SINCRONIZAR", m.avisos().single().first)
         tocaYSale(m, mover) { throw http(400, "Esa mesa está ocupada") }
-        assertEquals("Mesa 5: No se pudo mover la cuenta: Esa mesa está ocupada", m.repo.tomarRechazoDelPlano())
+        assertEquals("Mesa 5: No se pudo mover la cuenta: Esa mesa está ocupada", m.avisos().single().first)
     }
 
     @Test fun `dos avisos antes de volver al plano - se leen los dos, y el repetido una vez`() {
-        val r = Mundo().repo
-        r.avisarAlPlano("Mesa 5: $SE_APLICARA_AL_SINCRONIZAR"); r.avisarAlPlano(SE_APLICARA_AL_SINCRONIZAR); r.avisarAlPlano(SE_APLICARA_AL_SINCRONIZAR)
-        assertEquals("Mesa 5: $SE_APLICARA_AL_SINCRONIZAR\n$SE_APLICARA_AL_SINCRONIZAR", r.tomarAvisoDelPlano())
-        assertNull(r.tomarAvisoDelPlano())
+        val m = Mundo()
+        val plano = LectorDeAvisos(m.sesion.avisos)
+        m.repo.avisarAlPlano("Mesa 5: movida"); m.repo.avisarAlPlano("Otra"); m.repo.avisarAlPlano("Otra")
+        val falta = plano.pendiente({ true }) { true }!!
+        assertEquals("Mesa 5: movida\nOtra", falta.texto)
+        plano.seDice(falta.avisos); plano.seLeyo()
+        assertNull(plano.pendiente({ true }) { true })
     }
 
     private fun http(codigo: Int, mensaje: String) =

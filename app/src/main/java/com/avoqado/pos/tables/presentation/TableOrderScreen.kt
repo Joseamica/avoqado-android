@@ -1015,7 +1015,7 @@ fun TableOrderScreen(
                     AvoqadoErrorToast(
                         message = mensaje,
                         subtitle = actionHint,
-                        onDismiss = { viewModel.consumeActionMessage() },
+                        onDismiss = { viewModel.consumeActionMessage(mensaje) },
                         durationMs = TableOrderViewModel.duracionDelAvisoDeError(actionHint, mensaje),
                     )
                 }
@@ -1023,8 +1023,8 @@ fun TableOrderScreen(
                 // D14: «Sin conexión… necesita internet» es un estado normal: gris con el wifi, y con tiempo para leerlo.
                 com.avoqado.pos.designsystem.components.AvoqadoWarningToast(
                     message = mensaje,
-                    onDismiss = { viewModel.consumeActionMessage() },
-                    durationMs = 4000L,
+                    onDismiss = { viewModel.consumeActionMessage(mensaje) },
+                    durationMs = maxOf(4000L, tiempoDeLeer(mensaje)),
                     sinRed = true,
                     pasajero = TableOrderViewModel.dejaSeguirLaPistola(mensaje),
                 )
@@ -1034,7 +1034,7 @@ fun TableOrderScreen(
                 androidx.compose.runtime.key(mensaje) {
                     AvoqadoSuccessToast(
                         message = mensaje,
-                        onDismiss = { viewModel.consumeActionMessage() },
+                        onDismiss = { viewModel.consumeActionMessage(mensaje) },
                         durationMs = TableOrderViewModel.duracionDelAvisoDeExito(mensaje),
                         pasajero = TableOrderViewModel.dejaSeguirLaPistola(mensaje),
                     )
