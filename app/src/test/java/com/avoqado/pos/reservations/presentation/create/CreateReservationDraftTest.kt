@@ -48,4 +48,23 @@ class CreateReservationDraftTest {
         assertEquals("base", request.windowSemantics)
         assertEquals(true, request.allowOverCapacity)
     }
+
+    // hz:b0318b41:D1
+    @Test
+    fun `lo que falta - el servicio sólo cuando es obligatorio`() {
+        val vacio = CreateReservationDraft()
+        assertEquals("Elige el cliente y el servicio para crear la cita", vacio.loQueFalta(servicioOpcional = false, "cita"))
+        assertEquals("Elige el cliente para crear la reserva", vacio.loQueFalta(servicioOpcional = true, "reserva"))
+        val conCliente = CreateReservationDraft(customerId = "c1", tableId = "m1")
+        assertEquals("Elige el servicio para crear la cita", conCliente.loQueFalta(servicioOpcional = false, "cita"))
+        assertEquals(null, conCliente.loQueFalta(servicioOpcional = true, "reserva"))
+        assertEquals(null, conCliente.copy(productId = "p1").loQueFalta(servicioOpcional = false, "cita"))
+    }
+
+    @Test
+    fun `una reserva de mesa viaja sin servicio`() {
+        val req = CreateReservationDraft(customerId = "c1", tableId = "m1").toRequest(ZoneId.of("America/Mexico_City"))
+        assertEquals(null, req.productId)
+        assertEquals("m1", req.tableId)
+    }
 }

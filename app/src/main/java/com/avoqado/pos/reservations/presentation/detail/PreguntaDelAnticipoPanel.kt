@@ -66,6 +66,7 @@ internal fun PreguntaDelAnticipoPanel(
     ocupada: Boolean,
     /** La hora de su cita, como la dice la ficha. */
     hora: String,
+    cosa: String = "cita",
     ahora: () -> Long = System::currentTimeMillis,
     onContestar: (RespuestaDelAnticipo) -> Unit,
 ) {
@@ -93,7 +94,7 @@ internal fun PreguntaDelAnticipoPanel(
     fun confirmacion(cual: RespuestaDelAnticipo): String? = when (cual) {
         RespuestaDelAnticipo.TODAVIA_NO -> {
             val falta = VenueDateTimeFormatter.parseIso(r.startsAt)?.let { it.toEpochMilli() - ahora() } ?: 0
-            if (r.porLlegar && falta > UNA_HORA_MS) "Se marca su llegada ahora y se abre su cuenta. Su cita es a las $hora" else null
+            if (r.porLlegar && falta > UNA_HORA_MS) "Se marca su llegada ahora y se abre su cuenta. Su $cosa es a las $hora" else null
         }
         RespuestaDelAnticipo.SOLO_LO_QUE_FALTABA -> if (sinRegreso.isEmpty()) null else "${renglon(cual)}.$sinRegreso"
         RespuestaDelAnticipo.TODO -> "$seLeRegresa. Sólo si ya pagó completo.$sinRegreso"

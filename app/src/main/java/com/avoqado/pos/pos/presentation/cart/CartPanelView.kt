@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -42,6 +43,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PersonRemove
 import androidx.compose.material.icons.filled.ShoppingCart
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -498,14 +500,13 @@ fun CartPanelView(
                         .padding(vertical = AvoqadoTheme.spacing.xl),
                     horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.md),
                 ) {
-                    // "Guardar carrito" button (outlined)
+                    // "Guardar carrito" button (outlined). En 360 dp, a la mitad, «Cobrar $800.00» se partía: ahí toma lo que sobra, como en Mesas (hz:0dc01bdd:D13).
                     OutlinedButton(
                         onClick = onSaveCart,
                         enabled = cartState.items.none { it.locked },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(AvoqadoTheme.dimensions.buttonLarge),
+                        modifier = (if (useDenseTabletLayout) Modifier.weight(1f) else Modifier).heightIn(min = AvoqadoTheme.dimensions.buttonLarge),
                         shape = RoundedCornerShape(50),
+                        contentPadding = if (useDenseTabletLayout) ButtonDefaults.ContentPadding else PaddingValues(horizontal = AvoqadoTheme.spacing.lg),
                     ) {
                         Text(
                             text = "Guardar carrito",
@@ -524,6 +525,7 @@ fun CartPanelView(
                         modifier = Modifier.weight(1f),
                         enabled = primaryActionEnabled,
                         tecla = teclaCobrar,
+                        horizontalPadding = if (useDenseTabletLayout) AvoqadoTheme.adaptive.primaryButtonHorizontalPadding else AvoqadoTheme.spacing.md,
                     )
                 }
             }
@@ -803,16 +805,11 @@ private fun CartItemRow(
 ) {
     val dismissState = rememberSwipeToDismissBoxState(
         confirmValueChange = { value ->
-            if (value == SwipeToDismissBoxValue.EndToStart) {
-                onDelete()
-                // En una promoción o un vale el borrado puede abrir un aviso
-                // ("se quitará el combo/vale completo"), así que la fila NO se
-                // da por desaparecida: si el cajero cancela, se quedaría barrida
-                // fuera de pantalla con el producto todavía en el carrito.
-                seDaPorQuitadaAlDeslizar(item)
-            } else {
-                false
-            }
+            if (value == SwipeToDismissBoxValue.EndToStart) onDelete()
+            // La fila nunca se da por barrida: si el producto salió, se va con su renglón. Si no salió (el combo o el vale
+            // preguntan antes; lo que falta de una venta a medio cobrar no se quita, hz:427d8cf9:D4), vuelve a su lugar en vez
+            // de quedarse fuera de pantalla con el producto todavía en el carrito.
+            false
         },
     )
     SwipeToDismissBox(
@@ -1190,7 +1187,7 @@ private fun FranjaDeAnticipos(avisos: @Composable () -> Unit) {
 
 /** El premio de cartilla aplicado: misma forma que [DiscountItemRow], con X para quitarlo. */
 @Composable
-private fun PremioDeCartillaRow(
+internal fun PremioDeCartillaRow(
     etiqueta: String,
     monto: String,
     onQuitar: (() -> Unit)?,
@@ -1207,6 +1204,7 @@ private fun PremioDeCartillaRow(
 ) {
     var confirmacion by remember { mutableStateOf<ConfirmacionSinPartes?>(null) }
     confirmacion?.let { c ->
+        BarreraDeAtajos()   // pregunta abierta: F3 cerraba el carrito y se la llevaba (hz:f240839f:D8)
         AvoqadoAlertDialog(
             onDismissRequest = { confirmacion = null },
             title = { Text(c.pregunta) },

@@ -16,6 +16,7 @@ import com.avoqado.pos.navigation.mainContentKey
 import com.avoqado.pos.navigation.resolveTerminalStartTab
 import com.avoqado.pos.payment.data.PaymentSyncService
 import com.avoqado.pos.payment.domain.PaymentOverlayState
+import com.avoqado.pos.pos.presentation.cart.VENTA_A_MEDIAS_NO_SE_GUARDA
 import com.avoqado.pos.settings.domain.PosMode
 import com.avoqado.pos.settings.domain.PosModeManager
 import com.avoqado.pos.timeclock.data.TimeEntryRepository
@@ -601,7 +602,11 @@ class AppState @Inject constructor(
     }
     private var avisoDelCierre: String? = null
 
-    fun tituloDelAviso(texto: String): String = if (texto == avisoDelCierre) "Se cerró la sesión" else "Sincronización pendiente"
+    fun tituloDelAviso(texto: String): String = when (texto) {
+        avisoDelCierre -> "Se cerró la sesión"
+        VENTA_A_MEDIAS_NO_SE_GUARDA -> "Venta a medias"
+        else -> "Sincronización pendiente"
+    }
 
     private val _reservationsEnabled = MutableStateFlow(secureStorage.reservationsEnabled)
 
@@ -814,6 +819,9 @@ class AppState @Inject constructor(
         // D4: el cierre a mano espera (revisar pendientes, vaciar la merma). Si mientras tanto entró otra persona con su
         // PIN, este cierre ya no es suyo: no se le detiene nada ni se le borra la sesión (Codex plan r1 #6).
         val sello = secureStorage.generacion
+        // hz:427d8cf9:D4: como «Cambiar usuario»: cerrar soltaba la venta con una parte ya cobrada y quedaba debiendo sin que nadie lo
+        // dijera. Se sale cobrando lo que falta o con «Vaciar», que dice cuánto queda. Sólo ésa: los vales con abono no se dejan vaciar.
+        motivoParaNoCambiarUsuario()?.takeIf { it == VENTA_A_MEDIAS_NO_SE_GUARDA }?.let { _sessionGuardMessage.value = it; return }
         viewModelScope.launch {
             val venueId = secureStorage.venueId
             // D52 (Codex r1 #4): los cobros de aquí y los de otras sucursales salen de UNA foto, no de restar dos lecturas.

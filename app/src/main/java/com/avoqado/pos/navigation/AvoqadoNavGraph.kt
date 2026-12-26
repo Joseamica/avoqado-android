@@ -16,7 +16,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.key
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -73,6 +72,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.avoqado.pos.auth.presentation.AppState
 import com.avoqado.pos.auth.presentation.LandingScreen
+import com.avoqado.pos.bloqueo.cuentaComoUso
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.core.util.VenueDateTimeFormatter
 import com.avoqado.pos.designsystem.components.ConnectivityBanner
@@ -86,6 +86,7 @@ import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.inventory.presentation.InventoryScreen
 import com.avoqado.pos.notifications.presentation.NotificationsScreen
 import com.avoqado.pos.pos.presentation.checkout.CheckoutScreen
+import com.avoqado.pos.reservations.data.model.nombreDeQuienReserva
 import com.avoqado.pos.reservations.presentation.list.ReservationsListScreen
 import com.avoqado.pos.settings.CambiarUsuario
 import com.avoqado.pos.settings.MoreMenuScreen
@@ -184,18 +185,7 @@ fun AvoqadoNavGraph(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .pointerInput(candado) {
-                awaitPointerEventScope {
-                    while (true) {
-                        awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
-                        candado.actividad()
-                    }
-                }
-            }
-            .onPreviewKeyEvent {
-                candado.actividad()
-                false
-            },
+            .cuentaComoUso(candado),
     ) {
         if (isLoggedIn) {
             if (noSeDuerme) PantallaPrendida()
@@ -820,12 +810,10 @@ private fun MainScaffold(
                         onPromote = { entry ->
                             val params = buildString {
                                 append("reservations/create?promoteWaitlistId=").append(entry.id)
-                                if (entry.customerId != null) {
-                                    append("&prefillCustomerId=").append(entry.customerId)
-                                } else if (!entry.guestName.isNullOrBlank()) {
-                                    append("&prefillGuestName=").append(
-                                        encodeNavArg(entry.guestName),
-                                    )
+                                entry.customerId?.let { append("&prefillCustomerId=").append(it) }
+                                // También el de un cliente: sin él, su renglón decía «Seleccionar cliente».
+                                nombreDeQuienReserva(entry.customer, entry.guestName)?.let {
+                                    append("&prefillGuestName=").append(encodeNavArg(it))
                                 }
                                 // hz:fa9494ad:D9 (Codex p1 #4): con su teléfono, el SERVIDOR reconoce si ya tiene esa cita.
                                 if (entry.customerId == null && !entry.guestPhone.isNullOrBlank()) {
@@ -949,7 +937,7 @@ private fun MainScaffold(
                     val id = backStackEntry.arguments?.getString("reservationId") ?: return@composable
                     com.avoqado.pos.reservations.presentation.detail.ReservationDetailScreen(
                         onClose = { navController.popBackStack() },
-                        onEdit = { navController.navigate("reservations/edit/$id") },
+                        onEdit = { navController.navigate("reservations/edit/$id") { launchSingleTop = true } },
                         onReschedule = { navController.navigate("reservations/$id/reschedule") },
                         onCancel = { navController.navigate("reservations/$id/cancel") },
                         formatter = formatter,
@@ -1173,12 +1161,10 @@ private fun MainScaffold(
                         onPromote = { entry ->
                             val params = buildString {
                                 append("reservations/create?promoteWaitlistId=").append(entry.id)
-                                if (entry.customerId != null) {
-                                    append("&prefillCustomerId=").append(entry.customerId)
-                                } else if (!entry.guestName.isNullOrBlank()) {
-                                    append("&prefillGuestName=").append(
-                                        encodeNavArg(entry.guestName),
-                                    )
+                                entry.customerId?.let { append("&prefillCustomerId=").append(it) }
+                                // También el de un cliente: sin él, su renglón decía «Seleccionar cliente».
+                                nombreDeQuienReserva(entry.customer, entry.guestName)?.let {
+                                    append("&prefillGuestName=").append(encodeNavArg(it))
                                 }
                                 // hz:fa9494ad:D9 (Codex p1 #4): con su teléfono, el SERVIDOR reconoce si ya tiene esa cita.
                                 if (entry.customerId == null && !entry.guestPhone.isNullOrBlank()) {
@@ -1302,7 +1288,7 @@ private fun MainScaffold(
                     val id = backStackEntry.arguments?.getString("reservationId") ?: return@composable
                     com.avoqado.pos.reservations.presentation.detail.ReservationDetailScreen(
                         onClose = { navController.popBackStack() },
-                        onEdit = { navController.navigate("reservations/edit/$id") },
+                        onEdit = { navController.navigate("reservations/edit/$id") { launchSingleTop = true } },
                         onReschedule = { navController.navigate("reservations/$id/reschedule") },
                         onCancel = { navController.navigate("reservations/$id/cancel") },
                         formatter = formatter,

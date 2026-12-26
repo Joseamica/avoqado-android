@@ -131,7 +131,10 @@ fun catalogoDelPos(ctx: ContextoDeAjustes, contenidos: ContenidosDelPos): List<E
             destino = contenidos.propinas,
             palabras = listOf(
                 "Pantallas del cobro", "Qué se le muestra al cliente durante el cobro, en este aparato.",
-                "Pedir calificación", "Antes de cobrar se le piden las estrellas al cliente.", "Se cobra directo, sin pedir estrellas.",
+                "Pedir calificación", "estrellas", "reseñas",
+                "Este aparato no tiene pantalla para el cliente: aquí no se piden estrellas.", "No se le piden estrellas al cliente.",
+                "Sale sólo si el cliente puede tocar su pantalla: prende «El cliente elige propina y calificación» en «Pantalla del cliente».",
+                "Ya pagado, el cliente toca de 1 a 5 estrellas en su pantalla.",
                 "Pedir propina", "Se muestra la pantalla de propina antes de confirmar.", "No se ofrece propina en el cobro.",
                 "Estos ajustes se cambian desde el panel web de Avoqado.", "Se guarda en tu cuenta, así que necesita conexión.",
                 "Porcentajes sugeridos", "Los botones que verá el cliente al dejar propina.", "Agregar %", "Agregar",
@@ -167,7 +170,7 @@ fun catalogoDelPos(ctx: ContextoDeAjustes, contenidos: ContenidosDelPos): List<E
                 "Segunda pantalla detectada. El cliente ve su carrito y el total.",
                 "No se detecta una segunda pantalla en este equipo.",
                 "El cliente elige propina y calificación",
-                "Actívalo solo si el cliente alcanza la segunda pantalla. El cajero verá una espera mientras el cliente decide.",
+                "Actívalo solo si el cliente alcanza la segunda pantalla. El cajero espera mientras elige la propina; las estrellas salen ya pagado.",
                 "Kiosco de llegadas", "check-in",
                 "La pantalla del cliente muestra los nombres de la clase: cada quien toca el suyo y confirma su llegada con un " +
                     "código que le llega por WhatsApp y correo. Se abre 20 minutos antes de la clase y se cierra pasada la " +
