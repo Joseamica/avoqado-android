@@ -18,6 +18,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isSelectable
+import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -400,24 +401,6 @@ class CancelarConDepositoTest {
 
     // MARK: - Cabe
 
-    /** Se ve entero: ni la pantalla ni lo que se desliza le quitan un pedazo. */
-    private fun SemanticsNodeInteraction.seVeEntero(que: String) {
-        val nodo = fetchSemanticsNode()
-        val visto = nodo.boundsInRoot
-        val raiz = nodo.layoutInfo.coordinates.findRootCoordinates().size
-        assertEquals("$que: alto", nodo.size.height.toFloat(), visto.height, 1f)
-        assertEquals("$que: ancho", nodo.size.width.toFloat(), visto.width, 1f)
-        assertTrue("$que se sale: $visto de $raiz", visto.top >= -1 && visto.left >= -1 && visto.bottom <= raiz.height + 1 && visto.right <= raiz.width + 1)
-    }
-
-    /** `hasVisualOverflow` no sirve (ver `BotonesDeLaCitaPantallaTest`). Puede bajar de renglón, pero no partir una palabra ni perder alto. */
-    private fun textoCompleto(texto: String, dentroDe: SemanticsMatcher) {
-        val medidas = mutableListOf<TextLayoutResult>()
-        rule.onNode(hasText(texto) and dentroDe, useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(medidas) }
-        val m = medidas.single()
-        assertTrue("«$texto» sale cortado", m.size.width >= m.multiParagraph.intrinsics.minIntrinsicWidth && m.size.height >= m.multiParagraph.height - 1)
-    }
-
     private fun cabe(boton: String, dentroDe: SemanticsMatcher, botonFijo: Boolean) {
         val alBoton = rule.onNode(hasText(boton) and hasClickAction() and dentroDe)
         if (botonFijo) alBoton.seVeEntero(boton) // a la vista sin deslizar
@@ -425,12 +408,12 @@ class CancelarConDepositoTest {
             val renglon = rule.onNode(hasText(texto) and isSelectable() and dentroDe)
             renglon.performScrollTo()
             renglon.seVeEntero(texto)
-            textoCompleto(texto, dentroDe)
-            textoCompleto(detalle, dentroDe)
+            rule.textoCompleto(texto, dentroDe)
+            rule.textoCompleto(detalle, dentroDe)
         }
         if (!botonFijo) alBoton.performScrollTo()
         alBoton.seVeEntero(boton)
-        textoCompleto(boton, dentroDe and hasAnyAncestor(hasClickAction())) // el título de la ventana dice lo mismo
+        rule.textoCompleto(boton, dentroDe and hasAnyAncestor(hasClickAction())) // el título de la ventana dice lo mismo
     }
 
     private val enCualquiera = SemanticsMatcher("en la pantalla") { true }
@@ -456,4 +439,22 @@ class CancelarConDepositoTest {
     @Test @Config(qualifiers = "w800dp-h360dp-land") fun `cabe la hoja acostada`() = cabeLaHoja()
     @Test @Config(qualifiers = "w800dp-h360dp-land") fun `cabe la ventana acostada`() = cabeLaVentana()
     @Test @Config(qualifiers = "w800dp-h360dp-land") fun `cabe la ficha acostada`() = cabeLaFicha()
+}
+
+/** Se ve entero: ni la pantalla ni lo que se desliza le quitan un pedazo. */
+internal fun SemanticsNodeInteraction.seVeEntero(que: String) {
+    val nodo = fetchSemanticsNode()
+    val visto = nodo.boundsInRoot
+    val raiz = nodo.layoutInfo.coordinates.findRootCoordinates().size
+    assertEquals("$que: alto", nodo.size.height.toFloat(), visto.height, 1f)
+    assertEquals("$que: ancho", nodo.size.width.toFloat(), visto.width, 1f)
+    assertTrue("$que se sale: $visto de $raiz", visto.top >= -1 && visto.left >= -1 && visto.bottom <= raiz.height + 1 && visto.right <= raiz.width + 1)
+}
+
+/** `hasVisualOverflow` no sirve (ver `BotonesDeLaCitaPantallaTest`). Puede bajar de renglón, pero no partir una palabra ni perder alto. */
+internal fun ComposeTestRule.textoCompleto(texto: String, dentroDe: SemanticsMatcher) {
+    val medidas = mutableListOf<TextLayoutResult>()
+    onNode(hasText(texto) and dentroDe, useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(medidas) }
+    val m = medidas.single()
+    assertTrue("«$texto» sale cortado", m.size.width >= m.multiParagraph.intrinsics.minIntrinsicWidth && m.size.height >= m.multiParagraph.height - 1)
 }

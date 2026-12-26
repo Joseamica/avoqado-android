@@ -373,7 +373,7 @@ private fun cuantoSeDevuelve(d: DevolucionesDeLaClase): String {
 /** hz:0e9fdf20:D4: no pregunta qué hacer con ese dinero: el que cancela es el negocio, y se devuelve. */
 @Composable
 private fun LoQueSeDevuelve(d: DevolucionesDeLaClase) {
-    Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.xs)) {
+    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.xs)) {
         Text(cuantoSeDevuelve(d), style = MaterialTheme.typography.bodyMedium)
         if (d.noShowCount > 0) Text("Incluye a quien no se presentó, si su pago sigue sin decidir.", style = MaterialTheme.typography.bodyMedium)
     }

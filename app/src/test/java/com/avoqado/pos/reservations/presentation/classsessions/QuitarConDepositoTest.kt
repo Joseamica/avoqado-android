@@ -16,6 +16,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.lifecycle.SavedStateHandle
 import com.avoqado.pos.core.data.local.SecureStorage
@@ -39,6 +40,8 @@ import com.avoqado.pos.reservations.data.model.Reservation
 import com.avoqado.pos.reservations.data.model.ReservationChannel
 import com.avoqado.pos.reservations.data.model.ReservationStatus
 import com.avoqado.pos.reservations.domain.ReservationsCapability
+import com.avoqado.pos.reservations.presentation.detail.seVeEntero
+import com.avoqado.pos.reservations.presentation.detail.textoCompleto
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -53,7 +56,9 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import java.net.SocketTimeoutException
 
 /** hz:0e9fdf20:D4: quitar a alguien de su clase, o cancelarla entera, dice qué pasa con lo que ya pagaron en línea. */
@@ -152,7 +157,7 @@ class QuitarConDepositoTest {
     }
 
     private fun abrirCancelar() {
-        rule.onNodeWithText("Cancelar sesión").performClick()
+        rule.onNodeWithText("Cancelar sesión").performSemanticsAction(SemanticsActions.OnClick) // con la letra grande queda más abajo
         rule.waitForIdle()
     }
 
@@ -412,5 +417,51 @@ class QuitarConDepositoTest {
         noSale("Sesión cancelada")
         assertEquals("sigue en la clase", false, cerrada)
         coVerify(exactly = 1) { api.cancel("s1") }
+    }
+
+    // MARK: - Cabe en un teléfono con la letra al máximo de Android
+
+    /** El botón, a la vista sin deslizar; lo del dinero, entero al deslizar. */
+    private fun cabe(boton: String, vararg textos: String) {
+        val alBoton = enVentana(boton)
+        alBoton.seVeEntero(boton)
+        rule.textoCompleto(boton, hasAnyAncestor(isDialog()) and hasAnyAncestor(hasClickAction()))
+        textos.forEach {
+            val renglon = rule.onNode(hasText(it) and hasAnyAncestor(isDialog()), useUnmergedTree = true)
+            renglon.performScrollTo()
+            renglon.seVeEntero(it)
+            rule.textoCompleto(it, hasAnyAncestor(isDialog()))
+        }
+        alBoton.seVeEntero(boton)
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) @Config(qualifiers = "w360dp-h740dp")
+    fun `cabe cancelar la clase en un telefono con la letra al maximo`() {
+        RuntimeEnvironment.setFontScale(2f)
+        abrir(clase(devoluciones(3, "900", noShowCount = 1)))
+        abrirCancelar()
+        cabe("Cancelar sesión", "Se devuelven \$900.00 en total de 3 reservas pagadas en línea.", SIN_PRESENTARSE)
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) @Config(qualifiers = "w360dp-h740dp")
+    fun `cabe quitar en un telefono con la letra al maximo`() {
+        RuntimeEnvironment.setFontScale(2f)
+        lee("Ana López", pregunta())
+        abrir(clase(devoluciones(1, "300")))
+        abrirQuitar()
+        cabe(
+            "Quitar", "¿Qué hacemos con sus \$300.00?",
+            "Se le devuelven", "A su tarjeta. No se puede deshacer", "El negocio se los queda", "No tiene correo: avísale tú",
+        )
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) @Config(qualifiers = "w360dp-h740dp")
+    fun `cabe quitar sin internet en un telefono con la letra al maximo`() {
+        RuntimeEnvironment.setFontScale(2f)
+        coEvery { reservas.releer("Ana López") } returns Result.failure(SocketTimeoutException("timeout"))
+        abrir(clase(devoluciones(1, "300")))
+        conectado.value = false
+        abrirQuitar()
+        cabe("Quitar", NO_PUDIMOS, "Reintentar", SIN_INTERNET)
     }
 }
