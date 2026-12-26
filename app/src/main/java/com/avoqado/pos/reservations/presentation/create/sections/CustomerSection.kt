@@ -83,10 +83,12 @@ fun CustomerSection(
 
     // hz:99e19f75:D12: lo escrito lo busca el SERVIDOR en todo el negocio; `customers` son sólo los 50 más nuevos.
     val filtered = if (query.isBlank()) customers else encontrados
-    // «Crear cliente» con el texto escrito: quien se acaba de crear tiene que salir también en lo buscado. Sólo entonces: si se repite
-    // cuando llega la lista de recientes, y esa segunda búsqueda falla, se borra lo que ya se había encontrado (hz:b0318b41:D7).
+    // «Crear cliente» con el texto escrito: quien se acaba de crear tiene que salir también en lo buscado.
     val clienteCreado by viewModel.clienteCreado.collectAsStateWithLifecycle()
     LaunchedEffect(clienteCreado) { buscador.buscarEnSelector(query) }
+    // Con la lista de recientes que llega tarde se repite sólo si no se había encontrado a nadie: repetir una búsqueda que sí encontró, si
+    // esa segunda falla, la borraba (hz:b0318b41:D7).
+    LaunchedEffect(customers) { if (query.isNotBlank() && encontrados.isEmpty()) buscador.buscarEnSelector(query) }
     val sePuedeElegir = sePuedeElegir(buscador, filtered)
 
     LazyColumn(modifier = Modifier.fillMaxSize()) {
