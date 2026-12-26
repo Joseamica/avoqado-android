@@ -21,7 +21,7 @@ import com.avoqado.pos.pos.data.LectorHidBus
 import dagger.hilt.android.EntryPointAccessors
 
 // 🔴 Archivo SÓLO de Android (ComponentDialog, AbstractComposeView): el POS de WINDOWS lo excluye en desktop/pos/excluidos.txt y
-// compila su reemplazo, desktop/pos/src/main/kotlin/com/avoqado/pos/bloqueo/VentanaDelCandado.kt (ventana propia siempre encima).
+// compila su reemplazo, desktop/pos/src/main/kotlin/com/avoqado/pos/bloqueo/VentanaDelCandado.kt (ventana propia, hija de la caja).
 // Si cambias este archivo, revisa el reemplazo y corre `./gradlew -p desktop :pos:actualizarHuellas`.
 
 /**
