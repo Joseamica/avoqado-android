@@ -206,7 +206,7 @@ class AbrirSuCitaEnLaEscenaTest {
         assertTrue(hay("El carrito está vacío"))
     }
 
-    /** hz:0e9fdf20:D4: la cita se cancela tarde y ya había pagado en línea. Lo que se elige con el mouse viaja en la misma petición, una vez. */
+    /** hz:0e9fdf20:D4: la cita se cancela tarde y ya había pagado en línea. Lo que se elige con el mouse viaja en la misma petición, una vez y con la hora de esa cita. */
     @Test fun `P1 cancelar una cita ya pagada pregunta por su dinero, y lo elegido con un clic viaja con la cancelacion`() = runDesktopComposeUiTest(1366, 768) {
         val cita = respuestas.getValue(SU_CITA)
         val decision = """"depositDecision":{"amount":"300","options":[],"onCancel":"ASK","cancelOptions":["REFUND","KEEP"],"noShowOptions":["REFUND","KEEP"]}"""
@@ -224,7 +224,7 @@ class AbrirSuCitaEnLaEscenaTest {
         toca("Confirmar cancelación")
         esperar("Confirmar cancelación", quede = false)
         val borradas = peticiones.filter { (metodo) -> metodo == "DELETE" }
-        assertEquals(listOf("""{"deposit":"KEEP"}"""), borradas.map { (_, _, cuerpo) -> cuerpo })
+        assertEquals(listOf("""{"deposit":"KEEP","expectedStartsAt":"2026-04-29T16:00:00.000Z"}"""), borradas.map { (_, _, cuerpo) -> cuerpo })
         assertTrue(borradas.single().second.endsWith(SU_CITA))
     }
 
