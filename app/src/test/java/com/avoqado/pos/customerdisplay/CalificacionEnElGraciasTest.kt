@@ -19,9 +19,11 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /** Las estrellas ya pagado, en la pantalla del cliente de la D3 (1280×800 px a densidad 1.5 = 853×533 dp). */
 @RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], application = Application::class, qualifiers = "w853dp-h533dp-land")
 class CalificacionEnElGraciasTest {
     @get:Rule val compose = createComposeRule()
@@ -93,6 +95,39 @@ class CalificacionEnElGraciasTest {
         compose.onNodeWithText("Servicio").performClick()
         assertEquals(listOf("""{"overallRating":2,"comment":"Servicio","fromDevice":true}"""), mandadas)
         entero("¡Gracias por tu opinión!", "Tu ticket")
+    }
+
+    /**
+     * Codex código r1 #1: con 1 a 3 todo subía y «Atención» quedaba donde estaban las estrellas; el segundo toque del cliente (doble toque,
+     * o corregir de 3 a 4) mandaba un motivo que no eligió.
+     */
+    private fun `el segundo toque en el mismo lugar no elige un motivo`() {
+        pagado()
+        val antes = (1..5).map { estrella(it).getUnclippedBoundsInRoot() }
+        estrella(2).performClick()
+        assertEquals(antes, (1..5).map { estrella(it).getUnclippedBoundsInRoot() })
+        val abajo = antes.maxOf { it.bottom }
+        listOf("Tiempo de espera", "Atención", "Servicio", "Otro").forEach {
+            assertTrue("«$it» quedó bajo el dedo", compose.onNodeWithText(it).getUnclippedBoundsInRoot().top >= abajo)
+        }
+        estrella(4).performClick()
+        assertEquals(listOf("""{"overallRating":4,"fromDevice":true}"""), mandadas)
+    }
+
+    @Test
+    fun `con la pregunta corta las estrellas no se mueven al pedir el motivo`() = `el segundo toque en el mismo lugar no elige un motivo`()
+
+    @Test
+    fun `con la pregunta mas larga tampoco, y todo cabe`() {
+        pregunta = "¿CÓMO MEJORAMOS NUESTROS MAGNÍFICOS DESAYUNOS Y MOMENTOS YA?"
+        pagado()
+        entero("¡Gracias por tu compra!", "\$450.00", pregunta)
+        val techo = compose.onNodeWithText(pregunta).getUnclippedBoundsInRoot().bottom
+        assertTrue(estrella(1).getUnclippedBoundsInRoot().top >= techo)
+        val antes = estrella(3).getUnclippedBoundsInRoot()
+        estrella(3).performClick()
+        assertEquals(antes, estrella(3).getUnclippedBoundsInRoot())
+        entero("¿Qué podemos mejorar?", "Tiempo de espera", "Atención", "Servicio", "Otro")
     }
 
     /** Mesas: «Listo» destruye el cobro y se va el formulario; la pregunta y lo que el cliente ya tocó siguen. */
