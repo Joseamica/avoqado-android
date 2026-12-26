@@ -179,6 +179,19 @@ class OrdersReimprimirComandaTest {
         }
     }
 
+    /**
+     * hz:0dc01bdd:D1 (Codex r2 #9): la cuenta que abre «Usar puntos» encima de Cobrar no sale de la lista de Cuentas. Ésa la acaba de armar la
+     * cajera y nunca es de vales (no se pueden pagar después).
+     */
+    @Test
+    fun `D1 la venta que abre Usar puntos conserva su Para llevar al reimprimir`() = runTest {
+        val propia = mockk<OrdersRepository.LectorDeCuenta>(relaxed = true)
+        every { propia.selectedOrder } returns MutableStateFlow(ordenDePrueba.copy(type = "TAKEOUT", source = "AVOQADO_ANDROID"))
+        every { repository.lectorPropio() } returns propia
+        createViewModel().apply { usarLibretaPropia(); selectOrder("orden-1"); reimprimirComanda("orden-1") }
+        assertEquals("Para llevar · REIMPRESIÓN", dispatcherFalso.ultimoOrderType)
+    }
+
     /** hz:4e5813dd:D2: la cocina no vuelve a preparar lo que Uber retiró del pedido. */
     @Test
     fun `lo que la app de reparto retiro no se vuelve a mandar a cocina`() = runTest {

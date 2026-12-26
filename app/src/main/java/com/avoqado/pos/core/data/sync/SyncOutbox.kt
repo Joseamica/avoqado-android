@@ -907,6 +907,12 @@ class SyncOutbox @Inject constructor(
                         .onFailure { Log.w(TAG, "No se pudo sacar del borrador la ronda ${ack.id} (cuenta aparte): ${it.message}") }
                 }
             }
+            // hz:0dc01bdd:D1: el tipo de ESTA fila, en la copia de SU cuenta y antes de que deje de estar por subir: el mesero puede ir en otra
+            // mesa, y el siguiente cambio puede salir rechazado.
+            if (ack.isAcked && row.type == "UPDATE_DETAILS") tipoDelPayload(row.payloadJson)?.let { tipo -> cuentaDeLaRonda(row.payloadJson)?.let { cuenta ->
+                runCatching { withContext(Dispatchers.IO) { tableDrafts.confirmarTipo(venueId, cuenta, tipo) } }
+                    .onFailure { Log.w(TAG, "No se pudo guardar el tipo de la cuenta: ${it.message}") }
+            } }
             dao.resolve(ack.id,if(ack.isAcked) SyncIntentEntity.STATUS_ACKED else SyncIntentEntity.STATUS_REJECTED,ack.errorCode,ack.message,resultJson)
         }
         // D22: cualquier operación de la cola que el servidor confirmó (no sólo el cobro: artículos y descuentos cambian el
@@ -1111,10 +1117,10 @@ class SyncOutbox @Inject constructor(
     suspend fun tipoDeOrdenEnLaCola(venueId: String, ids: Set<String>): String? = withContext(Dispatchers.IO) {
         val filas = dao.filasSinResolver(venueId).filter { it.type == "UPDATE_DETAILS" && it.status != SyncIntentEntity.STATUS_REJECTED }.sortedBy { it.seq }
         val expanded = conAlias(venueId, ids, filas.map { it.payloadJson })
-        filas.filter { tocaLaOrden(it.payloadJson, expanded) }.mapNotNull { fila ->
-            runCatching { json.parseToJsonElement(fila.payloadJson).jsonObject["orderType"] as? JsonPrimitive }.getOrNull()?.takeIf { it.isString }?.content
-        }.lastOrNull()
+        filas.filter { tocaLaOrden(it.payloadJson, expanded) }.mapNotNull { tipoDelPayload(it.payloadJson) }.lastOrNull()
     }
+    private fun tipoDelPayload(payloadJson: String): String? =
+        runCatching { json.parseToJsonElement(payloadJson).jsonObject["orderType"] as? JsonPrimitive }.getOrNull()?.takeIf { it.isString }?.content
 
     /**
      * D5 · B2b: las filas de la orden posteriores a [desdeSeq] en cualquier estado, más las que siguen sin resolver, con su

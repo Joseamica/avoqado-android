@@ -191,6 +191,7 @@ class ComandaDeLaRondaSinRedTest {
     }
 
     // hz:0dc01bdd:D1 · Codex r1 del código. La mesa ya existe en el SERVIDOR (o-1) y la ronda no llega: así se lee lo que dice la hoja.
+    // Lo que el SERVIDOR confirma, con la cola y el disco de verdad: `TipoConfirmadoDeLaCuentaTest`.
     private fun mesaDelServidor() {
         cola.clear()
         session.start(TableSession.Active("t1", "5", "Patio", "o-1", "ORD", 3, 0, TableSession.Mode.ORDERING))
@@ -201,27 +202,9 @@ class ComandaDeLaRondaSinRedTest {
     private fun leeUnaVezYSeVaLaRed(cuenta: com.avoqado.pos.tables.data.OrderDetail) =
         coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(cuenta) andThen Result.failure(java.io.IOException("sin red"))
 
-    private fun guarda(aplicado: com.avoqado.pos.tables.data.Aplicado) = coEvery { repository.updateOrderDetails(any(), any(), any()) } returns
-        Result.success(com.avoqado.pos.tables.data.DetallesGuardados(aplicado))
-
     private fun kotlinx.coroutines.test.TestScope.mandaUnCafe(mesa: TableOrderViewModel): Pair<String, String?> {
         mesa.agregarCafe(); mesa.sendRound(); advanceUntilIdle()
         return loQueLeyoLaCocina().last()
-    }
-
-    /** #2: «Cuenta actualizada» y se va el internet antes de releer: el tipo sólo estaba en memoria y al reabrir la app se perdía. */
-    @Test fun `D1 el tipo que el SERVIDOR confirmo se sigue diciendo si la app se reabre sin internet`() = runTest {
-        mesaDelServidor()
-        leeUnaVezYSeVaLaRed(com.avoqado.pos.tables.data.OrderDetail("o-1", version = 3, orderType = "DINE_IN"))
-        guarda(com.avoqado.pos.tables.data.Aplicado.AHORA)
-        val antes = vm(keepSession = true, enLinea = true)
-        antes.loadCheck(); advanceUntilIdle()
-        antes.updateDetails(orderType = "PICKUP"); advanceUntilIdle()
-        antes.viewModelScope.cancel()
-
-        val despues = vm(keepSession = true)
-        despues.loadCheck(); advanceUntilIdle()
-        assertEquals("Mesa 5 · Recoger" to "Mesa 5 · Recoger", mandaUnCafe(despues))
     }
 
     /** #3: la cuenta A se juntó en ésta con un «Para llevar» suyo por subir. Es de A, y el SERVIDOR no se lo pasa a ésta. */
@@ -245,20 +228,7 @@ class ComandaDeLaRondaSinRedTest {
         assertEquals("Mesa 5 · Para llevar" to "Mesa 5 · Para llevar", mandaUnCafe(mesa))
     }
 
-    /** #4: el rechazo era de otra cuenta. */
-    @Test fun `D1 el rechazo del tipo de otra cuenta no borra el que esta acaba de guardar`() = runTest {
-        mesaDelServidor()
-        leeUnaVezYSeVaLaRed(com.avoqado.pos.tables.data.OrderDetail("o-1", version = 3, orderType = "DINE_IN"))
-        guarda(com.avoqado.pos.tables.data.Aplicado.AHORA)
-        val mesa = vm(keepSession = true, enLinea = true)
-        mesa.loadCheck(); advanceUntilIdle()
-        mesa.updateDetails(orderType = "DELIVERY"); advanceUntilIdle()
-
-        acks.emit(SyncAck(id = "de-otra", status = "REJECTED", tipo = "UPDATE_DETAILS")); advanceUntilIdle()
-        assertEquals("Mesa 5 · Entrega" to "Mesa 5 · Entrega", mandaUnCafe(mesa))
-    }
-
-    /** #4, al revés: el rechazo de ÉSTA llega mientras viaja otro cambio, y después la cuenta no se puede releer. */
+    /** #4: el rechazo de ÉSTA llega mientras viaja otro cambio, y después la cuenta no se puede releer. */
     @Test fun `D1 el rechazo que llega con otro cambio en camino tambien quita el tipo`() = runTest {
         mesaDelServidor()
         leeUnaVezYSeVaLaRed(com.avoqado.pos.tables.data.OrderDetail("o-1", version = 3, orderType = "DINE_IN"))
@@ -274,41 +244,6 @@ class ComandaDeLaRondaSinRedTest {
         acks.emit(SyncAck(id = "detalles", status = "REJECTED", tipo = "UPDATE_DETAILS")); advanceUntilIdle()
         respuesta.complete(Result.failure(java.io.IOException("sin red"))); advanceUntilIdle()
 
-        assertEquals("Mesa 5" to "Mesa 5", mandaUnCafe(mesa))
-    }
-
-    /** La cola lo subió, y el internet se va antes de releer la cuenta: sigue siendo «Recoger», también con la app reabierta. */
-    @Test fun `D1 el tipo que la cola acaba de subir no se olvida aunque la cuenta no se pueda releer`() = runTest {
-        mesaDelServidor()
-        leeUnaVezYSeVaLaRed(com.avoqado.pos.tables.data.OrderDetail("o-1", version = 3, orderType = "DINE_IN"))
-        coEvery { outbox.tipoDeOrdenEnLaCola(any(), any()) } returns "PICKUP"
-        val antes = vm(keepSession = true, enLinea = true)
-        antes.loadCheck(); advanceUntilIdle()
-
-        coEvery { outbox.tipoDeOrdenEnLaCola(any(), any()) } returns null
-        acks.emit(SyncAck(id = "detalles", status = "ACKED", tipo = "UPDATE_DETAILS",
-            result = kotlinx.serialization.json.JsonObject(mapOf("orderId" to kotlinx.serialization.json.JsonPrimitive("o-1"))))); advanceUntilIdle()
-        assertEquals("PICKUP", antes.tipoDeLaCuenta)
-        antes.viewModelScope.cancel()
-
-        val despues = vm(keepSession = true)
-        despues.loadCheck(); advanceUntilIdle()
-        assertEquals("Mesa 5 · Recoger" to "Mesa 5 · Recoger", mandaUnCafe(despues))
-    }
-
-    /** Leída la cuenta, manda el SERVIDOR: otra caja pudo regresarla a «En el local». */
-    @Test fun `D1 lo que otra caja cambio despues gana en cuanto se relee la cuenta`() = runTest {
-        mesaDelServidor()
-        guarda(com.avoqado.pos.tables.data.Aplicado.AHORA)
-        coEvery { repository.getOrderDetail(any(), any()) } returns
-            Result.success(com.avoqado.pos.tables.data.OrderDetail("o-1", version = 3, orderType = "PICKUP"))
-        val mesa = vm(keepSession = true, enLinea = true)
-        mesa.loadCheck(); advanceUntilIdle()
-        mesa.updateDetails(orderType = "PICKUP"); advanceUntilIdle()
-
-        coEvery { repository.getOrderDetail(any(), any()) } returns
-            Result.success(com.avoqado.pos.tables.data.OrderDetail("o-1", version = 3, orderType = "DINE_IN"))
-        mesa.loadCheck(); advanceUntilIdle()
         assertEquals("Mesa 5" to "Mesa 5", mandaUnCafe(mesa))
     }
 

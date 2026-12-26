@@ -1271,7 +1271,7 @@ class TableServiceRepository @Inject constructor(
         val cheque = com.avoqado.pos.tables.domain.soloEstos(OrderDetail(nueva, orderNumber = folio, status = leida.status,
             paymentStatus = leida.paymentStatus, customerName = leida.customerName.takeIf { sesion.esFicha }, covers = leida.covers ?: origen?.covers,
             // hz:0dc01bdd:D1: el SERVIDOR aplica antes el tipo que sigue por subir y la nueva nace con él.
-            orderType = syncOutbox.tipoDeOrdenEnLaCola(venueId, suyas) ?: leida.orderType, discountAmount = leida.discountAmount, discounts = leida.discounts,
+            orderType = syncOutbox.tipoDeOrdenEnLaCola(venueId, suyas) ?: borrador.tipoConfirmado ?: leida.orderType, discountAmount = leida.discountAmount, discounts = leida.discounts,
             serviceChargeAmount = leida.serviceChargeAmount, serviceCharges = leida.serviceCharges, waiter = leida.waiter,
             promotions = leida.promotions, addedTaxAmount = leida.addedTaxAmount, conAjustes = leida.conAjustes), renglones)
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -1590,6 +1590,11 @@ class TableServiceRepository @Inject constructor(
     suspend fun updateOrderDetails(venueId: String, orderId: String, request: OrderDetailsRequest): Result<DetallesGuardados> = runCatching {
         detrasDeSuSeparacion(venueId, orderId)
         val respuesta = apiService.updateOrderDetails(venueId, orderId, request)
+        // hz:0dc01bdd:D1: como la cola al confirmar; si el disco no deja, lo trae la siguiente lectura.
+        request.orderType?.let { tipo ->
+            runCatching { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { draftStore.confirmarTipo(venueId, orderId, tipo) } }
+                .onFailure { Log.w(TAG, "No se pudo guardar el tipo de la cuenta: ${it.message}") }
+        }
         DetallesGuardados(Aplicado.AHORA, respuesta.data?.removedDiscounts.orEmpty().map { it.name })
     }.orQueueOffline(venueId, "UPDATE_DETAILS", DetallesGuardados(Aplicado.AL_SINCRONIZAR)) {
         putOrderRef(orderId)

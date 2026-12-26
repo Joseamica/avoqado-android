@@ -495,11 +495,13 @@ class OrdersViewModel @Inject constructor(
 
     /**
      * hz:0dc01bdd:D1: el tipo, sólo si alguien lo eligió. TAKEOUT es lo que el SERVIDOR pone solo en una venta con vales de área y en las de la
-     * terminal (hz:0dc01bdd:D2), que comparten `source` con las mesas del POS: vale en una mesa, o en una venta del POS que se sabe sin vales.
+     * terminal (hz:0dc01bdd:D2), que comparten `source` con las mesas del POS: vale en una mesa, o en una venta del POS que se sabe sin vales. La de
+     * «Usar puntos» ([libretaPropia]) no está en la lista y nunca los trae: no se pueden pagar después.
      */
     private fun tipoElegidoEnElPos(order: com.avoqado.pos.orders.data.model.OrderDetail): String? = order.orderType?.label?.takeIf {
         order.source in FUENTES_DEL_POS && (order.type != "TAKEOUT" ||
-            if (order.source == "TPV") order.esDeMesa == true else filaAlAbrir?.let { it.id == order.id && it.esDeVales != true } == true)
+            if (order.source == "TPV") order.esDeMesa == true
+            else libretaPropia != null || filaAlAbrir?.let { it.id == order.id && it.esDeVales != true } == true)
     }
 
     /** Lo que «Reimprimir comanda» manda a cocina. */
