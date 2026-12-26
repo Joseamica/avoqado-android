@@ -154,6 +154,10 @@ internal class EstadoDelChecador(
             }
         }
 
+    /** El toque de «Iniciar descanso»: reintentarlo sin respuesta manda la misma, y el SERVIDOR no abre otro (Codex c5 #5). */
+    var llaveDelDescanso = ""
+        private set
+
     /**
      * «Iniciar descanso», lo único que pide internet. A quien reconoció la caja sin él se le vuelve a preguntar al SERVIDOR: si ya volvió,
      * la hoja se pone al día y sigue; si no, lo dice antes de hacerla elegir cuál.
@@ -175,6 +179,7 @@ internal class EstadoDelChecador(
             staffData = ahora
             if (!ahora.clockedIn || ahora.onBreak) return   // el botón ya dice lo que le toca
         }
+        llaveDelDescanso = java.util.UUID.randomUUID().toString()
         pantalla = TimeClockScreen.BREAK_SELECTION
     }
 

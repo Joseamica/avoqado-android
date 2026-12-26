@@ -22,6 +22,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -269,6 +270,20 @@ class EstadoDelChecadorTest {
 
         assertEquals(TimeClockScreen.IDENTIFIED to "Ya estás en descanso.", checador.pantalla to checador.error)
         assertEquals(true, checador.neutro)
+    }
+
+    @Test fun `Reintentar el descanso sin respuesta es el mismo toque, y elegirlo de nuevo es otro (Codex c5 #5)`() = runTest {
+        coEvery { repo.identifyStaff("2468", null) } returns Result.success(adentro())
+        checador.identificar("2468", null)
+        checador.elegirDescanso()
+        val llave = checador.llaveDelDescanso
+
+        checador.checarDescanso { _, _ -> Result.failure<Unit>(sinRespuesta) }
+
+        assertEquals(TimeClockScreen.BREAK_SELECTION to llave, checador.pantalla to checador.llaveDelDescanso)
+        checador.pantalla = TimeClockScreen.IDENTIFIED   // «Cancelar»
+        checador.elegirDescanso()
+        assertNotEquals(llave, checador.llaveDelDescanso)
     }
 
     @Test fun `Cambiar usuario mientras relee descarta la relectura en silencio`() = runTest {

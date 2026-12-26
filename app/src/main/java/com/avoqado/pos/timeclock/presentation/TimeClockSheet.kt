@@ -183,7 +183,7 @@ fun TimeClockSheet(
     }
     fun iniciarDescanso(tipo: BreakType) = registrar({ hora, r ->
         acuseDeLaChecada("Descanso iniciado", "", hora, r, " (${tipo.duration} ${tipo.name})")
-    }) { staff -> checador.checarDescanso { suPin, huella -> repository.iniciarDescanso(staff, suPin, tipo.id, huella) } }
+    }) { staff -> checador.checarDescanso { suPin, huella -> repository.iniciarDescanso(staff, suPin, tipo.id, huella, checador.llaveDelDescanso) } }
     fun terminarDescanso() = checar(TipoDeChecada.FIN_DESCANSO) { hora, r -> acuseDeLaChecada("Descanso terminado", "", hora, r) }
     fun marcarSalida() = checar(TipoDeChecada.SALIDA) { hora, r -> acuseDeLaSalida(hora, r, r.cerradoA?.let(::formatClockInTime)) }
 
@@ -522,8 +522,8 @@ fun TimeClockSheet(
                         TextButton(onClick = { if (staff.clockedIn) marcarEntrada() else marcarSalida() }, enabled = !isLoading) {
                             Text(if (staff.clockedIn) "Marcar entrada" else "Marcar salida")
                         }
-                        // Su descanso empezó en otro aparato y éste no lo supo.
-                        if (staff.clockedIn && !staff.onBreak) {
+                        // Su descanso (o hasta su entrada) empezó en otro aparato y éste no lo supo.
+                        if (!staff.onBreak) {
                             TextButton(onClick = ::terminarDescanso, enabled = !isLoading) { Text("Terminar descanso") }
                         }
                     }

@@ -217,8 +217,8 @@ class ChecadorSinInternetTest {
 
     // MARK: - Iniciar descanso: lo único que pide internet
 
-    private fun empiezaElDescanso(id: String = "b-7") = server.enqueue(MockResponse().setBody(
-        """{"success":true,"timeEntry":{"id":"te-1","status":"ON_BREAK","activeBreak":{"id":"$id"}}}""",
+    private fun empiezaElDescanso(turno: String = "te-1") = server.enqueue(MockResponse().setBody(
+        """{"success":true,"timeEntry":{"id":"$turno","clockInTime":"2026-12-25T15:00:00.000Z","status":"ON_BREAK","activeBreak":{"id":"b-7"}}}""",
     ))
 
     @Test fun `el descanso que empieza aqui se puede terminar aqui sin internet`() = runBlocking {
@@ -236,6 +236,31 @@ class ChecadorSinInternetTest {
         repo.checar(sinInternet, TipoDeChecada.FIN_DESCANSO, PIN)
         assertEquals("b-7", dao.todas().single().descanso)
         assertFalse(identificada().onBreak)
+    }
+
+    @Test fun `si en otro aparato salio y volvio a entrar, el regreso es del turno en que empezo el descanso (Codex c5 #4)`() = runBlocking {
+        contestaIdentify(turno = "te-1")
+        val ana = identificada()
+        empiezaElDescanso(turno = "te-2")
+        repo.iniciarDescanso(ana, PIN, "meal").getOrThrow()
+
+        hayRed = false
+        repo.checar(identificada(), TipoDeChecada.FIN_DESCANSO, PIN)
+        assertEquals("te-2" to "b-7", dao.todas().single().let { it.timeEntryId to it.descanso })
+    }
+
+    @Test fun `un inicio repetido que ya habia terminado en otro aparato no la deja en descanso (Codex c5 #5)`() = runBlocking {
+        contestaIdentify(turno = "te-1")
+        val ana = identificada()
+        server.takeRequest()
+        server.enqueue(MockResponse().setBody(
+            """{"success":true,"timeEntry":{"id":"te-1","clockInTime":"2026-12-25T15:00:00.000Z","status":"CLOCKED_IN","activeBreak":null}}""",
+        ))
+        repo.iniciarDescanso(ana, PIN, "meal", llave = "k-9").getOrThrow()
+        assertEquals("k-9", Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject["llave"]?.jsonPrimitive?.content)
+
+        hayRed = false
+        assertEquals(listOf(true, false), identificada().let { listOf(it.clockedIn, it.onBreak) })
     }
 
     @Test fun `antes de iniciar un descanso sube lo que esa persona tenia guardado`() = runBlocking {
