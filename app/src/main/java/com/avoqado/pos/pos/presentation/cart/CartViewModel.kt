@@ -865,6 +865,10 @@ const val LO_QUE_FALTA_NO_SE_QUITA =
 const val VENTA_A_MEDIAS_NO_SE_REEMPLAZA =
     "Esta venta ya tiene un cobro parcial: cobra primero su saldo pendiente y después restaura el carrito guardado."
 
+/** hz:427d8cf9:D4: la mesa que llega a «Cobrar» con otra venta a medio cobrar en el carrito. Sirve también si la mesa ya se pagó. */
+const val MESA_CON_VENTA_A_MEDIAS =
+    "Esta venta ya tiene un cobro parcial: cobra primero su saldo pendiente. La cuenta de la mesa no cambió: revísala después en «Mesas»."
+
 /**
  * hz:427d8cf9:D4: lo que dice «¿Vaciar carrito?» de una venta a medio cobrar. 🔴 «Cuentas» enseña esa venta pero no la cobra
  * (`puedeCobrarseDesdeLaLista`: con un pago normal ya registrado no ofrece «Cobrar»). Si un día la cobra, este texto cambia.
@@ -900,7 +904,8 @@ const val PARTE_SIN_RED_PAGADA_CON_ALGO_MAS =
 fun tituloDelAviso(aviso: String): String = when {
     aviso == PAGAR_DESPUES_EN_CURSO -> "Pagar después"
     aviso == DIVIDIR_SIN_CONEXION -> "Sin conexión"
-    aviso == VENTA_A_MEDIAS_CAMBIADA || aviso == LO_QUE_FALTA_NO_SE_QUITA || aviso.startsWith("La primera parte de esta venta") ||
+    aviso == VENTA_A_MEDIAS_CAMBIADA || aviso == LO_QUE_FALTA_NO_SE_QUITA || aviso == MESA_CON_VENTA_A_MEDIAS ||
+        aviso.startsWith("La primera parte de esta venta") ||
         aviso.startsWith("Al subir la primera parte") -> "Venta a medio cobrar"
     else -> "Venta de vales"
 }
@@ -2324,12 +2329,21 @@ class CartViewModel @Inject constructor(
         if (cobroLoImpide(avisar = false)) return
         val session = tableSession.current() ?: return
         if (session.mode != com.avoqado.pos.tables.data.TableSession.Mode.PAYING) return
+        // 🔴 DINERO (hz:427d8cf9:D4). Una venta de mostrador o de vales a medio cobrar se queda, y la mesa regresa al piso como al salir de
+        // ella: sembrarla soltaba esa venta debiendo y, con la sesión en PAYING, su saldo se le pagaba a la cuenta de la mesa. Al dividir
+        // una mesa no se escribe ese vínculo: su resto vive en la sesión.
+        if (precioYaDecidido()) {
+            secureStorage.venueId?.let { tableSession.estacionar(it, session) }
+            _avisoDeVales.value = MESA_CON_VENTA_A_MEDIAS
+            return
+        }
         val label = "Cuenta ${session.etiqueta}"
-        val items = _cartState.value.items
-        if (items.any { it.name == label }) return
         // Mid-split re-entry: the cart already carries the live remainder line
         // ("Saldo pendiente") — never wipe it and re-seed the original total.
-        if (items.any { it.name == "Saldo pendiente" }) return
+        // Sólo si es de ESTA cuenta: el resto de otra mesa se le cobraba a ésta.
+        if (session.idsDeLaOrden.any { it in mesaEnElCarrito } &&
+            _cartState.value.items.any { it.name == label || it.name == "Saldo pendiente" }) return
+        mesaEnElCarrito = session.idsDeLaOrden
         clearCart()
         soltarClientaDeLaClase()
         // session.totalCents tracks the REMAINING balance after partial
@@ -2337,6 +2351,9 @@ class CartViewModel @Inject constructor(
         // what's still owed.
         addCustomAmount(name = label, amountCents = session.totalCents)
     }
+
+    /** De qué cuenta es la mesa que [consumePendingTableCobrar] puso en el carrito (los ids de su orden). */
+    private var mesaEnElCarrito = emptySet<String>()
 
     /** D13 (Codex r4 #2): una sola inscripción a la vez, en el orden en que llegaron. */
     private var consumiendoClase = false
