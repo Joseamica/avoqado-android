@@ -313,34 +313,37 @@ class TablesViewModel @Inject constructor(
             avisarSinConfirmar()
             return
         }
-        // Eso se lee en la hoja de SU cuenta. Si la cerró, abrió otra o la cuenta ya no está en el plano, lo dice el plano.
+        // Eso se lee en la hoja de SU cuenta. Si la cerró, abrió otra, ya dice otro «no» o la cuenta ya no está en el plano, lo dice el plano.
         val hoja = selectedTable()
-        if (esSuHoja(mesa, cuenta) && lector.mios().all { aviso -> hoja?.primaryCheck?.id == aviso.orderId || hoja?.openOrders.orEmpty().any { it.id == aviso.orderId } }) {
+        if (hojaLibrePara(mesa, cuenta) && lector.mios().all { aviso -> hoja?.primaryCheck?.id == aviso.orderId || hoja?.openOrders.orEmpty().any { it.id == aviso.orderId } }) {
             _actionState.value = TableActionState.Error(text)
             lector.dichos()
         } else {
             soltarLaHoja(mesa, cuenta)
             if (lector.mios().isEmpty()) { // no llegó a mandarse: no hay aviso que lo diga después
-                val de = mesaSeleccionada(tables.value, mesa, cuenta)?.takeIf { _selectedTableId.value != null }?.let { "${it.etiqueta}: " }
+                val de = (mesaSeleccionada(tables.value, mesa, cuenta) ?: mesaSeleccionada(tables.value, mesa, null))?.takeIf { _selectedTableId.value != null }?.let { "${it.etiqueta}: " }
                 showError(de.orEmpty() + text)
             }
         }
     }
 
-    /** ¿La hoja abierta es la de esa cuenta? Dos cuentas de «Sin mesa» pueden compartir ficha: ahí la distingue la cuenta. */
-    private fun esSuHoja(mesa: String?, cuenta: String?): Boolean =
-        _selectedTableId.value == mesa && _selectedOrderId.value.let { it == null || it == cuenta }
+    /**
+     * ¿Lo de esa cuenta se puede decir en la hoja abierta? Es la suya (dos cuentas de «Sin mesa» pueden compartir ficha: ahí la distingue la
+     * cuenta) y no hay un «no» leyéndose. Cada acción pone «Trabajando…» al empezar, así que ese «no» es de otra: sólo lo quita la persona.
+     */
+    private fun hojaLibrePara(mesa: String?, cuenta: String?): Boolean =
+        _selectedTableId.value == mesa && _selectedOrderId.value.let { it == null || it == cuenta } && _actionState.value !is TableActionState.Error
 
-    /** Terminó lo que se tocó en esa hoja: deja de verse «Trabajando…». Si ya hay otra hoja abierta, lo que diga es suyo. ¿Lo hizo? */
+    /** Terminó lo que se tocó en esa hoja: deja de verse «Trabajando…». Si ya hay otra hoja abierta, o un «no» en ésta, se queda. ¿Lo hizo? */
     private fun soltarLaHoja(mesa: String?, cuenta: String?): Boolean =
-        (_selectedTableId.value == null || esSuHoja(mesa, cuenta)).also { if (it) _actionState.value = TableActionState.Idle }
+        (_selectedTableId.value == null || hojaLibrePara(mesa, cuenta)).also { if (it) _actionState.value = TableActionState.Idle }
 
     /**
-     * Cómo va lo que se tocó en la hoja de [table] (la precuenta, la cortesía de un producto). Si ya hay otra abierta, ahí taparía lo de otra
-     * cuenta: lo que falló lo dice el plano.
+     * Cómo quedó lo que se tocó en la hoja de [table] (la precuenta, la cortesía de un producto). Si ya hay otra abierta, o en ésta se lee un
+     * «no», ahí taparía lo de otra cuenta: lo que falló lo dice el plano.
      */
     private fun enSuHoja(table: DiningTable, estado: TableActionState) {
-        if (_selectedTableId.value == null || esSuHoja(table.id, table.primaryCheck?.id)) _actionState.value = estado
+        if (_selectedTableId.value == null || hojaLibrePara(table.id, table.primaryCheck?.id)) _actionState.value = estado
         else if (estado is TableActionState.Error) showError("${table.etiqueta}: ${estado.message}")
     }
 

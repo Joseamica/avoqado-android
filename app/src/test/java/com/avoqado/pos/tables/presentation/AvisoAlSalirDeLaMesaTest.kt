@@ -449,10 +449,13 @@ class AvisoAlSalirDeLaMesaTest : ConTabletaDePrueba() {
         }
     }
 
-    /** Auditoría r6 #2: la precuenta y la cortesía de un producto de la 4 escribían en la hoja que estuviera abierta. */
-    @Test fun `lo que contesta otra cosa de la 4 no borra el motivo que se lee en la hoja de la 5`() = runTest {
+    /**
+     * Auditoría r6 #2: la precuenta y la cortesía de un producto de la 4 escribían en la hoja que estuviera abierta. Y r7 #2: también en la de
+     * la misma mesa, cuando otra caja cobró esa cuenta y la hoja ya enseña la siguiente.
+     */
+    @Test fun `lo que contesta otra cosa de la 4 no borra el motivo que se lee en la hoja de otra cuenta`() = runTest {
         entra("mesero-1")
-        for (cosa in listOf("precuenta", "cortesia", "cortesia que no")) {
+        for ((cosa, enLaMisma) in listOf("precuenta", "cortesia", "cortesia que no").flatMap { listOf(it to false, it to true) }) {
             tablet.plano = planoConMesa4() + mesa5
             tablet.repo.refresh(SUCURSAL).getOrThrow()
             val (pedida, puerta) = List(2) { CompletableDeferred<Unit>() }
@@ -467,14 +470,18 @@ class AvisoAlSalirDeLaMesaTest : ConTabletaDePrueba() {
             if (cosa == "precuenta") plano.viewModelScope.launch { plano.prepararPreCuenta(la4) }
             else plano.compItem(la4, "i1", "Cumpleaños")
             esperarHasta("pedir $cosa") { pedida.isCompleted }
-            plano.selectTable("m5")
+            if (enLaMisma) {
+                tablet.plano = planoConMesa4(OpenCheckSummary("o9", "1009", total = 80.0))
+                tablet.repo.refresh(SUCURSAL).getOrThrow()
+                assertEquals("o9", plano.selectedTable()!!.primaryCheck!!.id)
+            } else plano.selectTable("m5")
             plano.anularCuenta(plano.selectedTable()!!, "Se fueron")
             esperarHasta("el no de la 5") { plano.actionState.value is TableActionState.Error }
             val planos = tablet.planos.get()
             puerta.complete(Unit)
             esperarHasta("contestar $cosa") { if (cosa == "cortesia") tablet.planoAlDia(planos + 1) else plano.actionMessage.value != null }
             runCurrent()
-            assertEquals("m5", plano.selectedTableId.value)
+            assertEquals(if (enLaMisma) "m4" else "m5", plano.selectedTableId.value)
             assertEquals(cosa, motivo, (plano.actionState.value as? TableActionState.Error)?.message)
             assertEquals(cosa, when (cosa) {
                 "precuenta" -> "Mesa 4: La cuenta se está actualizando. Intenta en un momento."
