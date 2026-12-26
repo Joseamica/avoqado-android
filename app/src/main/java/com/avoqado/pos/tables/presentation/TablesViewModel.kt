@@ -1186,10 +1186,26 @@ class TablesViewModel @Inject constructor(
     private fun correrLote(lote: suspend (paso: (Int, Int) -> Unit) -> Unit) {
         if (_loteEnCurso.value != null) return
         _loteEnCurso.value = textoDeLoteEnCurso(1, 1)
+        val quien = quienToca()
+        val vId = venueId
         viewModelScope.gesto {
-            try { lote { i, total -> _loteEnCurso.value = textoDeLoteEnCurso(i, total) } }
-            finally { _loteEnCurso.value = null }
+            try {
+                lote { i, total -> _loteEnCurso.value = textoDeLoteEnCurso(i, total) }
+                if (quienToca() != quien) pasarResumenAQuienEsta(vId)
+            } finally { _loteEnCurso.value = null }
         }
+    }
+
+    /**
+     * hz:dcc82294:D6 (visto en la tablet): al entrar otra persona toda la pantalla se rehace y el lote termina en ésta, que ya nadie ve. Lo que
+     * no se hizo se deja para la que está; los motivos que decide este aparato («Entró otra persona…») no tienen otro aviso.
+     */
+    private fun pasarResumenAQuienEsta(vId: String?) {
+        val resumen = _actionMessage.value?.takeIf { _actionIsError.value } ?: return
+        val completo = listOfNotNull(resumen, _actionHint.value).joinToString("\n")
+        lector.seDice(emptySet())
+        _actionMessage.value = null
+        tableSession.avisos.dejar(com.avoqado.pos.tables.data.AvisosDeMesa.Aviso(completo, com.avoqado.pos.tables.data.AvisosDeMesa.Tipo.RECHAZO, vId))
     }
 
     /**

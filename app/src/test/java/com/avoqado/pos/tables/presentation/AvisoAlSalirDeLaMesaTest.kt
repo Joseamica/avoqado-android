@@ -403,7 +403,7 @@ class AvisoAlSalirDeLaMesaTest : ConTabletaDePrueba() {
             val plano = tablet.planoDeMesas()
             val (m4, m5) = tablet.repo.tables.value
             var dijo: Triple<Int, Int, String?>? = null
-            val listo = { ok: Int, fallaron: Int, porQue: String? -> dijo = Triple(ok, fallaron, porQue) }
+            val listo = { ok: Int, fallaron: Int, porQue: String? -> dijo = Triple(ok, fallaron, porQue); plano.showError("$fallaron falló", porQue) }
             when (lote) {
                 "asignar" -> plano.bulkAsignar(listOf(m4, m5), "ana", onDone = listo)
                 "cortesia" -> plano.bulkCortesia(listOf(m4, m5), "Cumpleaños", onDone = listo)
@@ -419,6 +419,10 @@ class AvisoAlSalirDeLaMesaTest : ConTabletaDePrueba() {
             assertEquals("$lote: no salió", 1, mandadas)
             // Cancelar en línea deja anotada la que sí se hizo (CANCEL_ORDER ACKED): lo que no debe haber es algo por subir.
             assertEquals("$lote: ni se guardó", emptyList<String>(), tablet.enLaCola().filterNot { it.endsWith("ACKED") })
+            // Visto en la tablet: al entrar otra persona la pantalla se rehace, y el resumen se quedaba en la de antes, que nadie ve.
+            esperarHasta("acabar $lote") { plano.loteEnCurso.value == null }
+            assertEquals("$lote, sin red=$sinRed", listOf("1 falló\nMesa 5: $ENTRO_OTRA_PERSONA"), leer(tablet.planoDeMesas()))
+            assertEquals("$lote: una vez", emptyList<String>(), leer(plano))
             plano.viewModelScope.cancel()
         }
     }
