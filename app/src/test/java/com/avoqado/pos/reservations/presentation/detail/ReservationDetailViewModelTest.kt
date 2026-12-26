@@ -147,7 +147,8 @@ class ReservationDetailViewModelTest {
         assertTrue("sin catálogo mandan los Ajustes", conAjustes(porPersonal, tipo = null).duracionFija(cita))
         assertFalse("un evento no es una cita", conAjustes(porPersonal, tipo = "EVENT").duracionFija(cita))
         assertFalse("por cupo sí se puede cambiar", conAjustes(Result.success(ReservationSettingsContract())).duracionFija(cita))
-        assertFalse("sin Ajustes no se afirma", conAjustes(Result.failure(Exception("sin red"))).duracionFija(cita))
+        // Codex r1 #1: con «Fin» prendido, la confirmación prometía un fin que el SERVIDOR no guarda. Apagado, lo que dice siempre es cierto.
+        assertTrue("sin Ajustes no se ofrece", conAjustes(Result.failure(Exception("sin red"))).duracionFija(cita))
         assertFalse("el lugar de una clase", conAjustes(porPersonal).duracionFija(cita.copy(classSessionId = "clase")))
         assertFalse("una mesa sin servicio", conAjustes(porPersonal).duracionFija(cita.copy(productId = null)))
     }
