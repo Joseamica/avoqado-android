@@ -20,6 +20,7 @@ import com.avoqado.pos.tables.data.DiningTable
 import com.avoqado.pos.tables.data.FloorPlanRepository
 import com.avoqado.pos.tables.data.TableServiceRepository
 import com.avoqado.pos.tables.data.TableSession
+import com.avoqado.pos.tables.data.gesto
 import com.avoqado.pos.tables.data.TablesVersionPoller
 import com.avoqado.pos.tables.domain.FloorLayout
 import com.avoqado.pos.tables.domain.FloorLayoutBuilder
@@ -123,11 +124,12 @@ class TablesViewModel @Inject constructor(
     private suspend fun <T> mutarCuenta(vId: String, ids: Set<String>, revisarSaldo: Boolean = true,
         bloque: suspend () -> Result<T>): Result<T> {
         bloqueoDeSaldo(vId, ids, revisarSaldo)?.let { return Result.failure(IllegalStateException(it)) }
-        return lector.conLosDe { mutar { bloque() } }
+        return mutar { bloque() }
     }
 
     /** hz:dcc82294:D6: lo que el plano dice de [TableSession.avisos]. */
     private val lector = com.avoqado.pos.tables.data.LectorDeAvisos(tableSession.avisos)
+    val numeroDelMensaje: StateFlow<Int> get() = lector.numero
 
     private suspend fun <T> mutar(bloque: suspend () -> T): T {
         generacion++; mutacionesEnVuelo++
@@ -256,13 +258,12 @@ class TablesViewModel @Inject constructor(
     private val _actionMessage = MutableStateFlow<String?>(null)
     val actionMessage: StateFlow<String?> = _actionMessage.asStateFlow()
 
-    fun showMessage(text: String) {
-        poner(text)
-        lector.seDice()
-    }
+    fun showMessage(text: String) = poner(text)
 
-    /** El mensaje del plano. Quien lo pone con las palabras de una acción sigue con `lector.seDice()`: así ninguno se pierde al taparlo otro. */
-    private fun poner(texto: String, error: Boolean = false, aviso: Boolean = false, hint: String? = null) {
+    /** El mensaje del plano. [dice] = los avisos que se leen en él: los del gesto que habla, si habla uno. */
+    private fun poner(texto: String, error: Boolean = false, aviso: Boolean = false, hint: String? = null,
+        dice: Set<com.avoqado.pos.tables.data.AvisosDeMesa.Aviso> = lector.mios()) {
+        lector.seDice(dice)
         _actionMessage.value = texto
         _actionIsError.value = error
         _actionEsAviso.value = aviso
@@ -270,10 +271,7 @@ class TablesViewModel @Inject constructor(
     }
 
     /** Ola 8: un aviso neutral («Se aplicará al sincronizar»): ni la palomita del éxito ni el círculo rojo del fallo. */
-    fun showAviso(text: String) {
-        poner(text, aviso = true)
-        lector.seDice()
-    }
+    fun showAviso(text: String) = poner(text, aviso = true)
 
     private val _actionEsAviso = MutableStateFlow(false)
     val actionEsAviso: StateFlow<Boolean> = _actionEsAviso.asStateFlow()
@@ -290,7 +288,6 @@ class TablesViewModel @Inject constructor(
         causa: Throwable? = null) {
         if (causa?.sinConfirmarTrasAutorizar() == true) { avisarSinConfirmar(); return }
         poner(text, error = true, hint = hint)
-        lector.seDice()
     }
 
     /**
@@ -307,11 +304,14 @@ class TablesViewModel @Inject constructor(
         if (causa?.sinConfirmarTrasAutorizar() == true) {
             _actionState.value = TableActionState.Idle
             avisarSinConfirmar()
-        } else {
-            _actionState.value = TableActionState.Error(text)
-            // hz:dcc82294:D6: eso se lee en la hoja de la mesa. Si ya la cerró, lo dice el plano.
-            if (_selectedTableId.value != null) lector.dichos() else { lector.soltar(); decirLoPendiente() }
+            return
         }
+        // hz:dcc82294:D6: eso se lee en la hoja de SU cuenta. Si la cerró, abrió otra o la cuenta ya no está en el plano, lo dice el plano.
+        val hoja = selectedTable()
+        if (lector.mios().all { aviso -> hoja?.primaryCheck?.id == aviso.orderId || hoja?.openOrders.orEmpty().any { it.id == aviso.orderId } }) {
+            _actionState.value = TableActionState.Error(text)
+            lector.dichos()
+        } else _actionState.value = TableActionState.Idle
     }
 
     private val _actionIsError = MutableStateFlow(false)
@@ -320,9 +320,9 @@ class TablesViewModel @Inject constructor(
     private val _actionHint = MutableStateFlow<String?>(null)
     val actionHint: StateFlow<String?> = _actionHint.asStateFlow()
 
-    /** El mensaje se quitó. [mensaje] = el que se estaba enseñando: si ya llegó otro encima, ése se queda (hz:dcc82294:D6, auditoría r3 #5). */
-    fun consumeActionMessage(mensaje: String? = null) {
-        if (mensaje != null && mensaje != _actionMessage.value) return
+    /** El mensaje se quitó. [mensaje] y [numero] = el que se estaba enseñando: si ya llegó otro encima, ése se queda (hz:dcc82294:D6, auditoría r3 #5). */
+    fun consumeActionMessage(mensaje: String? = null, numero: Int = lector.numero.value) {
+        if (numero != lector.numero.value || (mensaje != null && mensaje != _actionMessage.value)) return
         lector.seLeyo()
         _actionMessage.value = null
         decirLoPendiente()
@@ -377,13 +377,14 @@ class TablesViewModel @Inject constructor(
     // MARK: - Lifecycle
 
     fun startPolling() {
+        if (lector.yaSobra()) _actionMessage.value = null // el plano vuelve a verse: ya se leyó en la mesa, o ya subió (hz:dcc82294:D6)
         decirLoPendiente()
         if (pollJob?.isActive == true) return
         pollJob = viewModelScope.launch {
             // D20: el aviso sale junto con el cambio del plano, no en la siguiente vuelta (en la D3 tardaba ~9 s).
             launch { repository.tables.collect { decirLoPendiente() } }
-            // hz:dcc82294:D6: y el de un cambio, en cuanto llega. El `yield` deja que lo que se tocó en el plano lo diga primero su resumen.
-            launch { tableSession.avisos.lista.collect { kotlinx.coroutines.yield(); decirLoPendiente() } }
+            // hz:dcc82294:D6: y el de un cambio, en cuanto llega.
+            launch { tableSession.avisos.cambios.collect { decirLoPendiente() } }
             var enPantalla: String? = null
             while (isActive) {
                 val vId = venueId
@@ -409,13 +410,13 @@ class TablesViewModel @Inject constructor(
      */
     private fun decirLoPendiente() {
         if (_actionMessage.value != null) return
-        val falta = lector.pendiente({ syncOutbox.pendingCount.value == 0 }) { it.venueId == null || it.venueId == venueId }
+        val falta = lector.pendiente { it.venueId == null || it.venueId == venueId }
         // D20 (hz:0c7658c1:D20): en rojo, las mesas que salieron del plano porque el SERVIDOR rechazó su apertura sin red.
         val apertura = repository.tomarAvisoDeAperturasRechazadas(venueId)
         if (falta == null && apertura == null) return
         val rojo = apertura != null || falta?.esRechazo == true
-        poner(listOfNotNull(apertura?.first, falta?.texto).joinToString("\n"), error = rojo, aviso = !rojo, hint = apertura?.second)
-        lector.seDice(falta?.avisos.orEmpty())
+        poner(listOfNotNull(apertura?.first, falta?.texto).joinToString("\n"), error = rojo, aviso = !rojo, hint = apertura?.second,
+            dice = falta?.avisos.orEmpty())
     }
 
     fun stopPolling() {
@@ -1015,25 +1016,25 @@ class TablesViewModel @Inject constructor(
         val vId = venueId ?: return
         bloqueoDeSaldo(vId, setOf(elegida.id))?.let { _actionState.value = TableActionState.Error(it); return }
         val sessionEpoch = tableSession.contextoActual()
-        viewModelScope.launch {
+        viewModelScope.gesto {
             _actionState.value = TableActionState.Working
             // Ola 5 (r9 #1): [foto] es la mesa como se veía al ABRIR el diálogo; se anula ESA cuenta (con su id de ahora), nunca la principal
             // que tenga la mesa al confirmar (otra caja pudo cobrarla y abrir otra).
             val table = conIdVigente(vId, foto)
-            val order = table.primaryCheck ?: return@launch
+            val order = table.primaryCheck ?: return@gesto
             if (!sigueEnSuLugar(foto, order.id, elegida.id)) {
                 repository.refresh(vId)
                 _actionState.value = TableActionState.Error(CUENTA_CAMBIO_DE_LUGAR)
-                return@launch
+                return@gesto
             }
-            motivoParaNoCancelar(vId, order.id)?.let { _actionState.value = TableActionState.Error(it); return@launch }
+            motivoParaNoCancelar(vId, order.id)?.let { _actionState.value = TableActionState.Error(it); return@gesto }
             val cuentas = cuentasDeLaMesa(table)
             // Ola 4: el SERVIDOR anula sólo si la cuenta sigue en esta mesa o ficha (si no, 409 `ORDER_MOVED`).
             // Ola 8 (r12 #1): ya no se libera la mesa aparte: el SERVIDOR la libera en la misma transacción de la anulación (con sólo la
             // mesa, una liberación suelta podía pasar a libre una mesa que otra caja reservó). El plano se refresca y la muestra libre.
             mutarCuenta(vId, setOf(order.id)) { repository.cancelOrder(vId, order.id, reason, com.avoqado.pos.tables.data.EsperadoDeAnular(table.id)) }.fold(
                 onSuccess = { aplicado ->
-                    repository.refresh(vId)
+                    refrescarTrasLote(vId, if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) 0 else 1)
                     // The cancelled order must never keep steering a session.
                     tableSession.finalizar(vId, setOf(order.id), sessionEpoch)
                     lanHub.release(table.id)
@@ -1144,7 +1145,7 @@ class TablesViewModel @Inject constructor(
     private fun correrLote(lote: suspend (paso: (Int, Int) -> Unit) -> Unit) {
         if (_loteEnCurso.value != null) return
         _loteEnCurso.value = textoDeLoteEnCurso(1, 1)
-        viewModelScope.launch {
+        viewModelScope.gesto {
             try { lote { i, total -> _loteEnCurso.value = textoDeLoteEnCurso(i, total) } }
             finally { _loteEnCurso.value = null }
         }

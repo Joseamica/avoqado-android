@@ -1135,6 +1135,7 @@ class FichasDeBarraTest {
         // El repositorio lo deja en la sesión, y ahí se queda hasta que se quita del plano.
         val r = TableServiceRepository(mockk(relaxed = true), PayloadCache(mockk(relaxed = true)), mockk(relaxed = true), sesion,
             mockk(relaxed = true), mockk(relaxed = true), coloresDeMesa)
+        every { coloresDeMesa.venueId } returns venue // hz:dcc82294:D6: el aviso es de su sucursal
         r.avisarAlPlano(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
         val subject = vm()
         try {

@@ -8,8 +8,9 @@
   tocaba «Mesas» antes de que terminara, el cambio se perdía sin decir nada. Ahora termina de enviarse y, si falla la conexión, queda guardado y sube
   solo, una vez. En el plano sale «Mesa 5: Se aplicará al sincronizar» o por qué no se pudo; ese aviso espera hasta que alguien lo lee, aunque la mesa se
   cierre, lo tape otro mensaje, cambies de cuenta o entre otra persona, y no se repite. Volver a tocar lo mismo mientras espera dice «Ese cambio
-  todavía se está guardando. Espera un momento.». Y si ya estás en otra pestaña cuando termina, ya no te quita la pantalla que estás viendo. iOS:
-  ficha en `docs/proyectos/ios-por-hacer.md`.
+  todavía se está guardando. Espera un momento.». Y si ya estás en otra pestaña cuando termina, ya no te quita la pantalla que estás viendo. Los avisos
+  rojos y grises de toda la app ya no se van mientras está en segundo plano o minimizada: al volver los alcanzas a leer. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
 - **Esc cierra «Buscar» en Mesas, y F3 funciona con el carrito abierto en la ventana angosta (WINDOWS, hz:f240839f:D8).** En Mesas, Esc no hacía nada:
   ahora cierra «Buscar» como la flecha «←» y se queda en la mesa; con el cobro o una hoja encima, no toca «Buscar». Con la ventana angosta, F3 abría
   «Buscar» detrás del carrito y parecía que no servía: ahora cierra el carrito, como F12. iOS: no aplica (son teclas de la PC).

@@ -210,6 +210,7 @@ fun TablesScreen(
     var showBulkMover by remember { mutableStateOf(false) }
     var showBulkUnir by remember { mutableStateOf(false) }
     val actionMessage by viewModel.actionMessage.collectAsState()
+    val numeroDelMensaje by viewModel.numeroDelMensaje.collectAsState()
     // El aviso lo pinta el DESIGN SYSTEM, igual que en la pantalla del cheque:
     // centrado, rojo cuando es un fallo, y con subtítulo para decir qué hacer.
     // El `SnackbarHost` crudo salía gris —igual un éxito que un rechazo— y
@@ -442,30 +443,33 @@ fun TablesScreen(
         // Toast lo dibuja el sistema fuera y en la Sunmi con pantalla de cliente
         // no hay garantía de en cuál de las dos aparece.
         actionMessage?.let { mensaje ->
+            val numero = numeroDelMensaje
             if (actionIsError) {
-                // Como en la mesa: un rojo que llega encima de otro empieza su propio tiempo.
-                androidx.compose.runtime.key(mensaje) {
+                // Como en la mesa: un rojo que llega encima de otro empieza su propio tiempo, aunque diga lo mismo.
+                androidx.compose.runtime.key(numero, mensaje) {
                     AvoqadoErrorToast(
                         message = mensaje,
                         subtitle = actionHint,
-                        onDismiss = { viewModel.consumeActionMessage(mensaje) },
+                        onDismiss = { viewModel.consumeActionMessage(mensaje, numero) },
                         durationMs = duracionDelRojoEnElPlano(actionHint, mensaje),
                     )
                 }
             } else if (actionEsAviso) {
                 // Ola 8: «Se aplicará al sincronizar» es un estado normal de la cola: gris, ni éxito ni error.
-                com.avoqado.pos.designsystem.components.AvoqadoWarningToast(
-                    message = mensaje,
-                    onDismiss = { viewModel.consumeActionMessage(mensaje) },
-                    durationMs = maxOf(4000L, tiempoDeLeer(mensaje)),
-                    sinRed = true,
-                )
+                androidx.compose.runtime.key(numero, mensaje) {
+                    com.avoqado.pos.designsystem.components.AvoqadoWarningToast(
+                        message = mensaje,
+                        onDismiss = { viewModel.consumeActionMessage(mensaje, numero) },
+                        durationMs = maxOf(4000L, tiempoDeLeer(mensaje)),
+                        sinRed = true,
+                    )
+                }
             } else {
                 // Cada uno monta el suyo: con el reloj del anterior, quitaría un mensaje que ya no es el de la pantalla.
                 androidx.compose.runtime.key(mensaje) {
                     AvoqadoSuccessToast(
                         message = mensaje,
-                        onDismiss = { viewModel.consumeActionMessage(mensaje) },
+                        onDismiss = { viewModel.consumeActionMessage(mensaje, numero) },
                         // H64: al asignar puede llevar los renglones de las mesas con varias cuentas; 1.6 s no alcanzan para leerlos.
                         durationMs = if (mensaje.length > 60) 6000L else 1600L,
                     )

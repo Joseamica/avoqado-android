@@ -288,10 +288,10 @@ class SalirDeLaMesaTest {
         val m = Mundo()
         val plano = LectorDeAvisos(m.sesion.avisos)
         m.repo.avisarAlPlano("Mesa 5: movida"); m.repo.avisarAlPlano("Otra"); m.repo.avisarAlPlano("Otra")
-        val falta = plano.pendiente({ true }) { true }!!
+        val falta = plano.pendiente { true }!!
         assertEquals("Mesa 5: movida\nOtra", falta.texto)
         plano.seDice(falta.avisos); plano.seLeyo()
-        assertNull(plano.pendiente({ true }) { true })
+        assertNull(plano.pendiente { true })
     }
 
     private fun http(codigo: Int, mensaje: String) =

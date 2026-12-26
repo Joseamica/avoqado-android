@@ -2,6 +2,7 @@ package com.avoqado.pos.tables.presentation
 
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.core.data.sync.SyncAck
+import com.avoqado.pos.tables.data.DiningTable
 import com.avoqado.pos.tables.data.OpenCheckSummary
 import com.avoqado.pos.tables.data.SimpleSuccessResponse
 import com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR
@@ -13,6 +14,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -128,6 +130,19 @@ class AvisoAlSalirDeLaMesaTest : ConTabletaDePrueba() {
         assertEquals(listOf("Cuentas unidas", enElPlano), leer(plano))
     }
 
+    @Test fun `el mismo no dos veces seguidas son dos avisos - el reloj del primero no se lleva al segundo`() = runTest {
+        val mesa = mesa4EnPantalla(sinRed = false)
+        asignarDiceQueNo()
+        mesa.assignWaiter("ana", "Ana")
+        dicho(mesa, motivo)
+        val primero = mesa.numeroDelMensaje.value
+        mesa.assignWaiter("luis", "Luis")
+        esperarHasta("el segundo no") { mesa.numeroDelMensaje.value != primero }
+        mesa.consumeActionMessage(motivo, primero) // se acabó el tiempo del primero
+        assertEquals(motivo, mesa.actionMessage.value)
+        assertEquals("el primero nadie lo terminó de leer", listOf(motivo, enElPlano), leer(mesa))
+    }
+
     // MARK: - Vuelve a entrar a la mesa
 
     @Test fun `vuelve a entrar antes de la respuesta - lo lee en la mesa, no hasta regresar al plano`() = runTest {
@@ -172,6 +187,21 @@ class AvisoAlSalirDeLaMesaTest : ConTabletaDePrueba() {
         assertEquals(emptyList<String>(), leer(tablet.planoDeMesas()))
     }
 
+    /** El gris es de SU fila: antes seguía hasta que la cola entera quedara vacía. */
+    @Test fun `ya subió lo suyo y falta lo de otra cuenta - ni el plano ni la mesa guardada dicen que falta`() = runTest {
+        val mesa = mesa4EnPantalla()
+        coEvery { tablet.api.assignOrder(SUCURSAL, any(), any()) } answers { tablet.enLinea { SimpleSuccessResponse(true) } }
+        mesa.assignWaiter("ana", "Ana")
+        dicho(mesa, SE_APLICARA_AL_SINCRONIZAR) // y se va a otra pestaña: la mesa sigue viva
+        tablet.encolar("ASSIGN_ORDER", """{"orderId":"o9","staffId":"luis"}""")
+        tablet.sincronizar { _, fila -> SyncAck("", "ACKED").takeIf { fila["orderId"]?.jsonPrimitive?.content == "o1" } }
+        esperarHasta("subir lo suyo") { tablet.enLaCola() == listOf("ASSIGN_ORDER ACKED", "ASSIGN_ORDER PENDING") && tablet.sesion.avisos.lista.value.isEmpty() }
+        assertEquals(emptyList<String>(), leer(tablet.planoDeMesas()))
+        mesa.vigilarCambiosDeOtrosAparatos() // regresa a la mesa
+        mesa.dejarDeVigilarOtrosAparatos()
+        assertNull(mesa.actionMessage.value)
+    }
+
     // MARK: - Otra sucursal
 
     @Test fun `en otra sucursal no se dice - espera a que regrese a la suya`() = runTest {
@@ -199,9 +229,62 @@ class AvisoAlSalirDeLaMesaTest : ConTabletaDePrueba() {
         assertEquals(listOf("0 asignadas, 1 falló"), leer(plano))
     }
 
-    @Test fun `cancelar desde el plano - el no se lee en la hoja, o en el plano si ya la cerró`() = runTest {
+    /** Mientras el lote sigue, lo suyo es suyo: otro mensaje no lo da por dicho y la mesa que se abre no lo repite. */
+    @Test fun `un lote a medias - otro mensaje no se lleva su no, y si el plano se cierra se dice`() = runTest {
+        for (seCierra in listOf(false, true)) {
+            val (plano, puerta) = loteDeDosMesas()
+            plano.showMessage("Catálogo completo")
+            assertEquals(listOf("Catálogo completo"), leer(plano))
+            if (seCierra) {
+                plano.viewModelScope.cancel()
+                assertEquals(listOf(enElPlano), leer(tablet.planoDeMesas()))
+                puerta.complete(Unit)
+            } else {
+                puerta.complete(Unit)
+                dicho(plano, "2 fallaron")
+                assertEquals(listOf("2 fallaron"), leer(plano))
+                plano.viewModelScope.cancel()
+            }
+            esperarHasta("el lote termina") { tablet.sesion.avisos.lista.value.size == (if (seCierra) 1 else 0) }
+            tablet.sesion.avisos.quitar(tablet.sesion.avisos.lista.value)
+        }
+    }
+
+    @Test fun `un lote falla y el MESERO ya está en esa mesa - lo lee ahí y el plano no lo repite`() = runTest {
+        val puerta = asignarTarda()
+        tablet.repo.refresh(SUCURSAL).getOrThrow()
+        val plano = tablet.planoDeMesas()
+        plano.startPolling(); runCurrent()
+        plano.bulkAsignar(tablet.repo.tables.value, "ana") { _, fallaron, _ -> plano.showError("$fallaron falló") }
+        runCurrent()
+        plano.stopPolling()
+        val mesa = mesa4EnPantalla(sinRed = false)
+        puerta.complete { no() }
+        dicho(mesa, enElPlano)
+        assertEquals(listOf(enElPlano), leer(mesa))
+        assertEquals(emptyList<String>(), leer(plano))
+    }
+
+    /** Asignar las dos mesas: la 4 ya dijo que no y la 5 sigue sin contestar. */
+    private suspend fun TestScope.loteDeDosMesas(): Pair<TablesViewModel, CompletableDeferred<Unit>> {
+        val puerta = CompletableDeferred<Unit>()
+        tablet.plano = planoConMesa4() + mesa5
+        tablet.repo.refresh(SUCURSAL).getOrThrow()
+        coEvery { tablet.api.assignOrder(SUCURSAL, any(), any()) } coAnswers { if (secondArg<String>() == "o5") puerta.await(); no() }
+        val plano = tablet.planoDeMesas()
+        plano.bulkAsignar(tablet.repo.tables.value, "ana") { _, fallaron, _ -> plano.showError("$fallaron fallaron") }
+        esperarHasta("el no de la 4") { tablet.sesion.avisos.lista.value.size == 1 }
+        return plano to puerta
+    }
+    private val mesa5 = DiningTable("m5", "5", status = "OCCUPIED", openOrders = listOf(OpenCheckSummary("o5", "1005", total = 50.0)))
+    private fun TestScope.dicho(plano: TablesViewModel, que: String) = esperarHasta("leer «$que»") { plano.actionMessage.value == que }
+
+    private enum class Hoja { ABIERTA, CERRADA, DE_OTRA_MESA, SIN_ESA_CUENTA }
+
+    @Test fun `cancelar desde el plano - el no se lee en la hoja de esa cuenta, y si ya no está, en el plano`() = runTest {
         val noSePudo = "Mesa 4: No se pudo cancelar la cuenta: $motivo"
-        for (cierraLaHoja in listOf(false, true)) {
+        for (hoja in Hoja.entries) {
+            tablet.plano = planoConMesa4() + mesa5
             tablet.repo.refresh(SUCURSAL).getOrThrow()
             val puerta = CompletableDeferred<Unit>()
             coEvery { tablet.api.cancelOrder(SUCURSAL, any(), any()) } coAnswers { puerta.await(); no() }
@@ -210,11 +293,16 @@ class AvisoAlSalirDeLaMesaTest : ConTabletaDePrueba() {
             plano.selectTable("m4")
             plano.anularCuenta(plano.selectedTable()!!, "Se fueron")
             esperarHasta("pedir") { plano.actionState.value is TableActionState.Working }
-            if (cierraLaHoja) plano.selectTable(null)
+            when (hoja) {
+                Hoja.ABIERTA -> Unit
+                Hoja.CERRADA -> plano.selectTable(null)
+                Hoja.DE_OTRA_MESA -> plano.selectTable("m5")
+                Hoja.SIN_ESA_CUENTA -> { tablet.plano = planoConMesa4(*emptyArray()) + mesa5; tablet.repo.refresh(SUCURSAL).getOrThrow() }
+            }
             puerta.complete(Unit)
-            esperarHasta("contestar") { plano.actionState.value is TableActionState.Error || plano.actionMessage.value != null }
-            if (cierraLaHoja) assertEquals(listOf(noSePudo), leer(plano))
-            else { assertEquals(motivo, (plano.actionState.value as TableActionState.Error).message); assertTrue(leer(plano).isEmpty()) }
+            esperarHasta("contestar $hoja") { plano.actionState.value is TableActionState.Error || plano.actionMessage.value != null }
+            if (hoja == Hoja.ABIERTA) { assertEquals(motivo, (plano.actionState.value as TableActionState.Error).message); assertTrue(leer(plano).isEmpty()) }
+            else { assertEquals("$hoja", TableActionState.Idle, plano.actionState.value); assertEquals("$hoja", listOf(noSePudo), leer(plano)) }
             plano.viewModelScope.cancel()
         }
     }

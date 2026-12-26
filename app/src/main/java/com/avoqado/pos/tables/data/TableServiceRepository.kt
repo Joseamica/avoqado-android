@@ -109,6 +109,7 @@ class TableServiceRepository @Inject constructor(
         if (type !in NO_CAMBIAN_EL_IMPORTE && "deshacerSeparacion" !in intent)
             (intent["localOrderId"] as? kotlinx.serialization.json.JsonPrimitive)?.let { importePorSincronizar(venueId, it.content) }
         encolar(intent)
+        quedoEnLaFila(id)
         Log.w(TAG, "📴 $type sin red — encolado al outbox")
         offlineValue
     }
@@ -254,9 +255,9 @@ class TableServiceRepository @Inject constructor(
 
     /**
      * Un aviso para el plano que no es de ningún cambio que se tocó en la mesa (hz:14c40593:D4: el cobro que al subir quedó en otra cuenta).
-     * Lo de los cambios lo deja [aunqueSalgaDeLaMesa]. Se queda en [TableSession.avisos] hasta que se termina de leer.
+     * Lo de los cambios lo deja [aunqueSalgaDeLaMesa]. Se queda en [TableSession.avisos] hasta que se termina de leer, en su sucursal.
      */
-    fun avisarAlPlano(texto: String) = tableSession.avisos.dejar(AvisosDeMesa.Aviso(texto, AvisosDeMesa.Tipo.NEUTRAL))
+    fun avisarAlPlano(texto: String) = tableSession.avisos.dejar(AvisosDeMesa.Aviso(texto, AvisosDeMesa.Tipo.NEUTRAL, secureStorage.venueId))
 
     /**
      * D20 (hz:0c7658c1:D20): las mesas cuya apertura sin red rechazó el SERVIDOR y que ya salieron del plano. El plano las avisa UNA vez
@@ -1135,8 +1136,9 @@ class TableServiceRepository @Inject constructor(
         val quien = tableSession.contextoActual()
         // Como [mandarDescuento]: si ya espera en la cola de esta cuenta, otro toque no crea otro; sin poder leerla no se manda (podría ser el segundo).
         try {
-            if (syncOutbox.filasSinResolverDeLaOrden(venueId, setOf(orderId)).any { it.tipo == "APPLY_SERVICE_CHARGE" && it.estado != "REJECTED" && it.cobro?.id == serviceChargeId })
-                return Result.success(Aplicado.AL_SINCRONIZAR)
+            syncOutbox.filasSinResolverDeLaOrden(venueId, setOf(orderId))
+                .firstOrNull { it.tipo == "APPLY_SERVICE_CHARGE" && it.estado != "REJECTED" && it.cobro?.id == serviceChargeId }
+                ?.let { quedoEnLaFila(it.id); return Result.success(Aplicado.AL_SINCRONIZAR) }
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { return Result.failure(e) }
         val toque = java.util.UUID.randomUUID().toString()
         val enLinea: Result<Aplicado> = runCatching {
@@ -1470,8 +1472,9 @@ class TableServiceRepository @Inject constructor(
             ?.let { com.avoqado.pos.tables.domain.etiquetaDeMesa(t.number, t.isTabSlot, it.name) + ": " } }.orEmpty()
         val gesto = Triple(venueId, orderId, id)
         if (!enElAire.add(gesto)) return Result.failure(IllegalStateException(enCamino))
+        val fila = FilaDeLaCola()
         val resultado = try {
-            withContext(kotlinx.coroutines.NonCancellable) { envio(quien, eraLocal) }
+            withContext(kotlinx.coroutines.NonCancellable + fila) { envio(quien, eraLocal) }
         } finally { enElAire.remove(gesto) }
         val e = resultado.exceptionOrNull()
         val aviso = when {
@@ -1480,16 +1483,21 @@ class TableServiceRepository @Inject constructor(
                 com.avoqado.pos.tables.domain.NO_SE_PUDO_CONFIRMAR to AvisosDeMesa.Tipo.NEUTRAL
             e != null -> com.avoqado.pos.core.data.network.ServerErrorText.humanizeCancelacionDeCuenta(e, siNo)
                 .let { if (it == siNo) siNo else "$siNo: $it" } to AvisosDeMesa.Tipo.RECHAZO
-            quedoEnLaCola(resultado.getOrNull()) -> com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR to AvisosDeMesa.Tipo.EN_LA_COLA
+            fila.id != null -> com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR to AvisosDeMesa.Tipo.EN_LA_COLA
             else -> null
         }
-        aviso?.let { (texto, tipo) -> tableSession.avisos.dejar(AvisosDeMesa.Aviso(mesa + texto, tipo, venueId, orderId, currentCoroutineContext()[kotlinx.coroutines.Job])) }
+        aviso?.let { (texto, tipo) ->
+            tableSession.avisos.dejar(AvisosDeMesa.Aviso(mesa + texto, tipo, venueId, orderId, currentCoroutineContext()[kotlinx.coroutines.Job], fila.id))
+        }
         currentCoroutineContext().ensureActive()
         return resultado
     }
 
-    private fun quedoEnLaCola(que: Any?) = que == Aplicado.AL_SINCRONIZAR || que == DesenlaceDelManual.GUARDADO_SIN_RED ||
-        (que as? DetallesGuardados)?.aplicado == Aplicado.AL_SINCRONIZAR
+    /** La fila de la cola donde quedó lo que manda [aunqueSalgaDeLaMesa]: su aviso se quita cuando ELLA se resuelve, no cuando la cola se vacía. */
+    private class FilaDeLaCola(@Volatile var id: String? = null) : kotlin.coroutines.AbstractCoroutineContextElement(FilaDeLaCola) {
+        companion object Key : kotlin.coroutines.CoroutineContext.Key<FilaDeLaCola>
+    }
+    private suspend fun quedoEnLaFila(id: String) { currentCoroutineContext()[FilaDeLaCola]?.id = id }
 
     private val enElAire = java.util.concurrent.ConcurrentHashMap.newKeySet<Triple<String, String, String>>()
 
@@ -1499,7 +1507,8 @@ class TableServiceRepository @Inject constructor(
         // hz:a3cf9914:D23: un gesto, una llave. Si ese descuento ya espera en la cola de esta cuenta, otro toque no crea otro; sin poder leer
         // la cola no se manda (podría ser el segundo).
         try {
-            if (discountId in syncOutbox.descuentosEnLaCola(venueId, setOf(orderId)).values) return Result.success(Aplicado.AL_SINCRONIZAR)
+            syncOutbox.descuentosEnLaCola(venueId, setOf(orderId)).entries.firstOrNull { it.value == discountId }
+                ?.let { quedoEnLaFila(it.key); return Result.success(Aplicado.AL_SINCRONIZAR) }
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { return Result.failure(e) }
         val toque = java.util.UUID.randomUUID().toString()
         val quien = tableSession.contextoActual()

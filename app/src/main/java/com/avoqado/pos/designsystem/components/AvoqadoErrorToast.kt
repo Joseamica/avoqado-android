@@ -35,8 +35,22 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import com.avoqado.pos.onlineorders.data.VentanaALaVista
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+
+/**
+ * hz:dcc82294:D6: el tiempo para leer un aviso corre sólo mientras la app se ve. En segundo plano (o minimizada en WINDOWS) se detiene y al
+ * volver empieza de nuevo: antes se acababa sin que nadie lo hubiera visto.
+ */
+internal suspend fun Lifecycle.trasVerseEnPantalla(ms: Long, hacer: () -> Unit) =
+    combine(currentStateFlow, VentanaALaVista.aLaVista) { ciclo, ventana -> ventana && ciclo.isAtLeast(Lifecycle.State.STARTED) }
+        .distinctUntilChanged().collectLatest { seVe -> if (seVe) { delay(ms); hacer() } }
 
 /**
  * Reusable error overlay that mirrors [AvoqadoSuccessToast]. Red circle + X,
@@ -55,10 +69,10 @@ fun AvoqadoErrorToast(
 ) {
     var visible by remember { mutableStateOf(false) }
 
+    val pantalla = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(Unit) {
         visible = true
-        delay(durationMs)
-        onDismiss()
+        pantalla.trasVerseEnPantalla(durationMs, onDismiss)
     }
 
     val scale by animateFloatAsState(
