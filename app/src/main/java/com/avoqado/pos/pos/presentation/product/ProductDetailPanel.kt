@@ -195,6 +195,7 @@ fun ProductDetailPanel(
                     conNotaPorParte = conNotaPorParte,
                     aMedias = aMedias,
                     soloOpciones = soloOpciones,
+                    conNotasRapidas = conNotasRapidas,
                 )
             }
         }
@@ -222,6 +223,7 @@ fun ProductDetailPanel(
                 conNotaPorParte = conNotaPorParte,
                 aMedias = aMedias,
                 soloOpciones = soloOpciones,
+                conNotasRapidas = conNotasRapidas,
                 // En Windows la hoja ya trae su X, que sigue a la vista en Nota, Cortesía, Precio y Descuentos (Codex r1 #3).
                 conX = !com.avoqado.pos.designsystem.components.LocalEsEscritorio.current,
             )
@@ -253,6 +255,7 @@ private fun ProductDetailContent(
     conNotaPorParte: Boolean = true,
     aMedias: (Boolean) -> Unit = {},
     soloOpciones: Boolean = false,
+    conNotasRapidas: Boolean = true,
 ) = key(product.id) {
     val addToCartTapThrottleMs = 800L
     val selectedModifiers = remember { mutableStateListOf<SelectedModifier>() }
@@ -425,6 +428,7 @@ private fun ProductDetailContent(
                             currentSubView = DetailSubView.MAIN
                         },
                         onBack = { currentSubView = DetailSubView.MAIN },
+                        conNotasRapidas = conNotasRapidas,
                     )
                 }
                 DetailSubView.NOTA_DE_PARTE -> {
@@ -443,6 +447,7 @@ private fun ProductDetailContent(
                             currentNote = notaDelExtra(selectedModifiers, grupo.id, opcion.id) ?: "",
                             title = "Nota de ${opcion.name}",
                             ayuda = "Se mostrará en la cocina debajo de «${opcion.name}».",
+                            conNotasRapidas = conNotasRapidas,
                             onSave = { guardar(it) },
                             onClear = { guardar(null) },
                             onBack = {
@@ -1014,25 +1019,27 @@ internal fun NoteSubView(
                     .padding(top = AvoqadoTheme.spacing.xxs),
             )
 
-            Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
+            if (conNotasRapidas) {
+                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
 
-            // Quick note chips
-            Text(
-                text = "Notas rápidas",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+                // Quick note chips
+                Text(
+                    text = "Notas rápidas",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
 
-            androidx.compose.foundation.layout.FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
-                verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
-            ) {
-                quickNotes.forEach { chip ->
-                    // D20: prendida (ya está en la nota) se ve invertida, y otro toque la quita.
-                    val nueva = if (chip == PARA_LLEVAR) notaConEntrega(text, chip, MAX_DE_LA_NOTA) else notaConNotaRapida(text, chip, MAX_DE_LA_NOTA)
-                    ChipElegible(chip, puesta = tieneNotaRapida(text, chip), habilitada = nueva != null) {
-                        if (nueva != null) campo = TextFieldValue(nueva, TextRange(nueva.length))
+                androidx.compose.foundation.layout.FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
+                    verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
+                ) {
+                    quickNotes.forEach { chip ->
+                        // D20: prendida (ya está en la nota) se ve invertida, y otro toque la quita.
+                        val nueva = if (chip == PARA_LLEVAR) notaConEntrega(text, chip, MAX_DE_LA_NOTA) else notaConNotaRapida(text, chip, MAX_DE_LA_NOTA)
+                        ChipElegible(chip, puesta = tieneNotaRapida(text, chip), habilitada = nueva != null) {
+                            if (nueva != null) campo = TextFieldValue(nueva, TextRange(nueva.length))
+                        }
                     }
                 }
             }

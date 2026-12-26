@@ -1364,6 +1364,7 @@ fun CheckoutScreen(
             motivos = cartViewModel.motivosDeDescuento,
             // D40 (Codex r1 #3/#4): con vales por área la venta puede salir por el vale, que no lleva la nota de cada parte.
             conNotaPorParte = areaOperationsState.settings?.areaTickets?.let { it.entitled && it.enabled } != true,
+            conNotasRapidas = vendeComida,
             onAddToCart = { quantity, modifiers, note, isCortesia, cortesiaReason, priceAdj, discountId, motivo ->
                 // D8 (Codex r1): si el cobro ya se abrió (el «No, gracias» del cliente ganó por un instante a este toque), lo
                 // de la ficha no entra al carrito ya fotografiado para cobrar: la ficha se cierra y se agrega al terminar.
@@ -3366,7 +3367,7 @@ internal fun IPhoneCartSheet(
 internal fun CartItemDetailPanel(
     item: CartItem,
     isTablet: Boolean,
-    /** hz:0dc01bdd:D3: cómo se entrega la venta; null = el giro no vende comida y no se ofrece «Para llevar» en el producto. */
+    /** hz:0dc01bdd:D3: cómo se entrega la venta; null = el giro no vende comida: ni «Para llevar» en el producto ni notas rápidas. */
     tipoDeLaVenta: String?,
     onUpdateQuantity: (Int) -> Unit,
     onUpdateNote: (String?) -> Unit,
@@ -3471,6 +3472,7 @@ private fun CartItemDetailContent(
                 showNote = false
             },
             onBack = { showNote = false },
+            conNotasRapidas = tipoDeLaVenta != null, // null = el giro no vende comida (hz:0dc01bdd:D5)
         )
         return
     }

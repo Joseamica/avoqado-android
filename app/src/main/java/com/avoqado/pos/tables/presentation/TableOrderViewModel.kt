@@ -2868,6 +2868,9 @@ class TableOrderViewModel @Inject constructor(
             ?: leida?.takeIf { it.id in s.idsDeLaOrden }?.orderType
             ?: "DINE_IN".takeIf { naceEnElLocal in s.idsDeLaOrden }
 
+    /** hz:0dc01bdd:D5: se descifra en cada lectura: la pantalla lo recuerda. */
+    val vendeComida: Boolean get() = !giroSinComida(secureStorage.venueType)
+
     /** null = todavía no se sabe. [leida]: la cuenta que la pantalla está observando, para que se repinte con ella. */
     internal fun tipoDeLaCuenta(leida: OrderDetail? = _check.value): String? = tableSession.current()?.let { tipoDe(it, leida) }
 

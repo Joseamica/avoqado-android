@@ -387,6 +387,7 @@ fun TableOrderScreen(
     var selectedProduct by remember { mutableStateOf<Product?>(null) }
     val porPesar by viewModel.porPesar.collectAsState()
     var notaDeLinea by remember { mutableStateOf<String?>(null) }
+    val vendeComida = remember { viewModel.vendeComida }
     var showSearch by remember { mutableStateOf(false) }
     // Square's right-panel tabs: Cuenta (the check) / Acciones (the catalog).
     var panelTab by remember { mutableStateOf(PanelTab.CUENTA) }
@@ -701,7 +702,7 @@ fun TableOrderScreen(
                                 onUrgent = { if (!blockIfReadOnly()) showUrgentPreparation = true },
                                 onRemovePending = { viewModel.removePending(it) },
                                 onEditNote = { id -> if (!isSending && !blockIfReadOnly()) notaDeLinea = id },
-                                tipo = tipoDeLaCuenta,
+                                tipo = tipoDeLaCuenta.takeIf { vendeComida }, // «Corte de cabello · Para llevar» sobra (hz:0dc01bdd:D5)
                                 onNota = cambiarNota,
                                 onCycleSeat = { id ->
                                     val maxSeats = (check?.covers ?: floorTable?.currentOrder?.covers ?: 4).coerceAtLeast(1)
@@ -899,7 +900,7 @@ fun TableOrderScreen(
                                 onUrgent = { if (!blockIfReadOnly()) showUrgentPreparation = true },
                                 onRemovePending = { viewModel.removePending(it) },
                                 onEditNote = { id -> if (!isSending && !blockIfReadOnly()) notaDeLinea = id },
-                                tipo = tipoDeLaCuenta,
+                                tipo = tipoDeLaCuenta.takeIf { vendeComida }, // «Corte de cabello · Para llevar» sobra (hz:0dc01bdd:D5)
                                 onNota = cambiarNota,
                                 onCycleSeat = { id ->
                                     val maxSeats = (check?.covers ?: floorTable?.currentOrder?.covers ?: 4).coerceAtLeast(1)
@@ -1071,6 +1072,7 @@ fun TableOrderScreen(
             nota = linea.item.itemNote.orEmpty(),
             onGuardar = { viewModel.updatePendingNote(id, it); notaDeLinea = null },
             onCerrar = { notaDeLinea = null },
+            conNotasRapidas = vendeComida,
         )
     }
 
@@ -1091,6 +1093,7 @@ fun TableOrderScreen(
             teclasDeLaHoja = catalogViewModel::procesarTecla,
             // Encargo 1afe04: la cuenta de la mesa no guarda ajustes de precio (se tiraban en silencio): la fila no sale.
             ajusteDePrecio = com.avoqado.pos.pos.domain.AccesoAlAjuste.NO_APLICA,
+            conNotasRapidas = vendeComida,
         )
     }
 
