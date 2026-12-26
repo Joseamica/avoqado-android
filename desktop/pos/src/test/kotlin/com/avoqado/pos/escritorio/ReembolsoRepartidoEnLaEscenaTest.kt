@@ -263,7 +263,7 @@ class ReembolsoRepartidoEnLaEscenaTest {
             onNodeWithText("Reembolsar $800.00").assertIsNotEnabled()
             vistaPrevia = soloEfectivo
             onNodeWithText("Sí").performScrollTo().performClick()
-            esperar("La terminal ya reembolsó $500.00 a la tarjeta. Falta esto:")
+            esperar("La terminal ya reembolsó $500.00 de lo que elegiste. Falta esto:")
             assertTrue(hay("Sale de este cobro"))
             onNodeWithText("Reembolsar $300.00").assertIsEnabled().performClick()
             waitUntil("termina", 20_000) { terminado == 1 }

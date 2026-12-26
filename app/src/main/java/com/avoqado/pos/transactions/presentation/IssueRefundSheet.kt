@@ -834,7 +834,7 @@ fun IssueRefundSheet(
                         onAbrir = { tarjetaPorAbrir = it.paymentId; abrirEnTerminal() },
                         abriendo = tarjetaPorAbrir.takeIf { enviandoATerminal },
                         enabled = puedeEnviar(),
-                        mensaje = terminalMsg,
+                        mensaje = terminalMsg.takeIf { tarjetas.any { it.porAbrir } },
                         modifier = Modifier.padding(top = spacing.md),
                     )
                 }
@@ -1446,7 +1446,7 @@ private fun PartesDelReembolso(
     Column(verticalArrangement = Arrangement.spacedBy(spacing.xs)) {
         if (enLaTerminalCents > 0) {
             Text(
-                text = "La terminal ya reembolsó ${formatMoney(enLaTerminalCents / 100.0)} a la tarjeta. Falta esto:",
+                text = "La terminal ya reembolsó ${formatMoney(enLaTerminalCents / 100.0)} de lo que elegiste. Falta esto:",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
