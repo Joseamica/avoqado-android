@@ -182,6 +182,15 @@ class RefundSplitTest {
         assertFalse(server.takeRequest().body.readUtf8().contains("covers"))
     }
 
+    @Test fun `al terminar se dice con que se devolvio, con cuanto por cada medio si salio de varios`() {
+        assertEquals("$300.00 · Efectivo\n$500.00 · Transferencia", conQueSeDevuelve(listOf(efectivo, transferencia), null, "CASH", null))
+        assertEquals("Efectivo", conQueSeDevuelve(listOf(efectivo), null, "CREDIT_CARD", null))
+        assertEquals("Transferencia", conQueSeDevuelve(null, "BANK_TRANSFER", "OTHER", "Vales"))
+        assertEquals("Vales", conQueSeDevuelve(null, null, "OTHER", "Vales"))
+        assertEquals("Efectivo", conQueSeDevuelve(null, null, "CASH", null))
+        assertNull(conQueSeDevuelve(null, DEVOLVER_CON_SALDO, "CASH", null))
+    }
+
     @Test fun `el rechazo del servidor es definitivo, y un 500 o la red se reintentan`() = conServidor { server, repo ->
         val pedido = PedidoDeReparto(articulos, aSaldo = false)
         server.enqueue(MockResponse().setResponseCode(400).setBody("""{"success":false,"message":"Ese producto ya se devolvió"}"""))

@@ -265,23 +265,26 @@ class RefundSheetLayoutGuardTest {
     }
 
     /**
-     * La ✕ y el regreso cierran como hoy, también con un envío en vuelo: el envío vive en el modelo del
-     * detalle y sobrevive; la pantalla sólo lo espera.
+     * Con el reembolso en camino no se cierra (hz:801a9cf9:D2, como Square): lo tapa `PantallaDelReembolso`, en la raíz y antes del teclado
+     * del gerente. El envío vive en el modelo del detalle y sobrevive; la hoja sólo lo espera.
      */
     @Test
-    fun `cerrar no se bloquea ni cancela el envio`() {
+    fun `con el envio en camino no se cierra, y cerrar nunca lo cancela`() {
         val ventana = ventanaDeLaPantalla()
 
         assertTrue(ventana.contains("onDismissRequest = cerrar"))
         assertTrue(ventana.contains("onNav = cerrar"))
-        // `cerrar` no bloquea nada: olvida lo elegido en la hoja (D12) y lo que se mandó a la terminal (D6), y cierra, siempre.
+        // `cerrar` olvida lo elegido en la hoja (D12) y lo que se mandó a la terminal (D6).
         val fuente = leerCodigoSinComentarios("app/src/main/java/com/avoqado/pos/transactions/presentation/IssueRefundSheet.kt")
-        assertTrue(fuente.contains("val cerrar: () -> Unit = { BorradorDelReembolso.olvidar(borrador); onDismiss() }"))
+        assertTrue(fuente.contains("val cerrar: () -> Unit = { if (envio == null) { BorradorDelReembolso.olvidar(borrador); onDismiss() } }"))
         assertFalse("La ✕ quedó con un bloqueo que hoy no existe.", ventana.contains("navEnabled"))
         assertTrue("El envío ya no se lanza con `enviar`.", ventana.contains("(enviar ?: {"))
         assertTrue("La pantalla ya no sólo espera el envío.", fuente.contains("esperado.join()"))
         val quienAbre = leerCodigoSinComentarios("app/src/main/java/com/avoqado/pos/transactions/presentation/TransactionDetailSheet.kt")
         assertTrue("El envío dejó de vivir en el modelo del detalle.", quienAbre.contains("enviar = viewModel::enviarReembolso"))
+        val raiz = leerCodigoSinComentarios("app/src/main/java/com/avoqado/pos/navigation/AvoqadoNavGraph.kt")
+        assertTrue("En WINDOWS, al achicar la ventana lo de abajo se vuelve a abrir encima: las dos van con su llave, y el PIN al final.",
+            Regex("""key\(isTablet\) \{\s*\S*PantallaDelReembolso\(\)\s*TecladoDelGerente\(""").containsMatchIn(raiz))
     }
 
     /**

@@ -16,6 +16,8 @@ import com.avoqado.pos.printing.receiptlayout.ReceiptLayoutInterpreter
 import com.avoqado.pos.transactions.data.LecturaDeDetalle
 import com.avoqado.pos.transactions.data.*
 import com.avoqado.pos.transactions.data.model.*
+import com.avoqado.pos.transactions.presentation.EstadoDelReembolso
+import com.avoqado.pos.transactions.presentation.ReembolsoEnPantalla
 import com.avoqado.pos.transactions.presentation.TransactionsViewModel
 import com.avoqado.pos.transactions.presentation.exchange.TextosCambio
 import com.avoqado.pos.transactions.presentation.toReceiptData
@@ -77,6 +79,7 @@ class ReembolsoASaldoTest {
     private fun <T : androidx.lifecycle.ViewModel> apagarAlFinal(vm: T): T = vm.also { modelos += it }
 
     @After fun cleanup() {
+        ReembolsoEnPantalla.estado.value = null
         modelos.forEach { it.viewModelScope.cancel() }
         scope.cancel(); server.shutdown()
         // Lo que seguía en otro hilo termina AQUÍ, con `Dispatchers.Main` todavía puesto. Cancelar no alcanza: una lectura de
@@ -981,6 +984,69 @@ class ReembolsoASaldoTest {
         }
     }
 
+    /** Igual que en efectivo. Al confirmar no: la duda es del envío anterior. */
+    @Test fun `D2 P1 - a saldo a favor, el primero que nunca salió no queda sin confirmar`() = runBlocking {
+        repo.baseUrl = "http://127.0.0.1:1/api/v1"
+        assertEquals(DesenlaceDeReembolso.Rechazado(TextosCambio.REEMBOLSO_NO_SALIO_SIN_RED, null, definitivo = false), EnvioDeReembolso(repo, store).enviar(pendiente()))
+        assertNull(store.pendiente("venue", "payment"))
+        store.guardar(pendiente())
+        assertTrue(enviarReembolsoPendiente(repo, store, pendiente()) is DesenlaceDeReembolso.Pendiente)
+        assertEquals(pendiente(), store.pendiente("venue", "payment"))
+    }
+
+    /** Como Square: la pantalla que decía «Reembolsando…» dice cómo quedó ANTES de releer la venta, que con la red lenta tarda. */
+    @Test fun `D2 P1 - cómo quedó se dice en cuanto contesta, sin esperar a que la venta se relea`() = runBlocking {
+        val vm = vm(conRed, ventaDe())
+        vm.selectTransaction("payment")
+        withTimeout(5_000) { vm.selectedTransaction.first { it != null } }
+        val relectura = CompletableDeferred<Unit>()
+        coEvery { transaccionesDePrueba.fetchTransactionDetail("payment", "actor", "venue") } coAnswers { relectura.await(); ventaDe() }
+        server.enqueue(respuesta(201, okEfectivo))
+        vm.enviarReembolso(enEfectivo().copy(conQue = "Efectivo"))
+        val termino = withTimeout(5_000) { ReembolsoEnPantalla.estado.first { it is EstadoDelReembolso.Termino } }
+        assertEquals(EstadoDelReembolso.Termino("Reembolso completado", "$300.00\nEfectivo", hecho = true), termino)
+        assertNull("la venta todavía se está leyendo", vm.selectedTransaction.value)
+        vm.selectTransaction("ajeno")
+        assertEquals("irse a otra venta no borra lo que ya se dijo", termino, ReembolsoEnPantalla.estado.value)
+        relectura.complete(Unit)
+
+        server.enqueue(respuesta(503, "{}"))
+        vm.selectTransaction("payment")
+        withTimeout(5_000) { vm.selectedTransaction.first { it != null } }
+        vm.tocarYEsperar { enviarReembolso(enEfectivo("llave-de-otro-intento")) }
+        assertEquals(EstadoDelReembolso.Termino("Reembolso sin confirmar", TextosCambio.REEMBOLSO_NO_CONFIRMADO, hecho = false), ReembolsoEnPantalla.estado.value)
+        server.enqueue(respuesta(201, okEfectivo))
+        vm.tocarYEsperar { confirmarReembolsoPendiente() }
+        assertEquals(EstadoDelReembolso.Termino("Se confirmó el reembolso", "$300.00", hecho = true), ReembolsoEnPantalla.estado.value)
+    }
+
+    /** Los plazos de OkHttp son por tramo: sumados pasaban de lo que promete la pantalla. El gerente que busca su PIN no cuenta. */
+    @Test fun `D2 P1 - la espera completa tiene tope, y el PIN del gerente no la gasta`() = runBlocking {
+        fun con(cliente: OkHttpClient) = RefundRepository(secure, cliente).also { it.baseUrl = repo.baseUrl; it.topeDelEnvioMs = 1_000 }
+        val aGotas = respuesta(201, okEfectivo).throttleBody(1, 300, TimeUnit.MILLISECONDS) // nunca vence un tramo
+        server.enqueue(aGotas)
+        val inicio = System.nanoTime()
+        assertTrue(EnvioDeReembolso(con(clienteDePrueba().build()), store).enviar(enEfectivo()) is DesenlaceDeReembolso.Pendiente)
+        assertTrue("tardó ${(System.nanoTime() - inicio) / 1_000_000} ms", System.nanoTime() - inicio < 6_000_000_000)
+        store.borrar(enEfectivo())
+
+        // La sesión que tarda en renovarse: el único envío trae su «no», así que consta que no se hizo.
+        server.enqueue(respuesta(401, "{}"))
+        val renovando = clienteDePrueba().authenticator { _, r -> Thread.sleep(1_500); r.request.newBuilder().header("Authorization", "otra").build() }.build()
+        assertEquals(DesenlaceDeReembolso.Rechazado(TextosCambio.REEMBOLSO_NO_SALIO_SIN_RED, null, definitivo = false),
+            EnvioDeReembolso(con(renovando), store).enviar(enEfectivo()))
+        assertNull(store.pendiente("venue", "payment"))
+
+        server.enqueue(respuesta(403, "{}"))
+        server.enqueue(respuesta(201, okEfectivo))
+        val conPin = clienteDePrueba().addInterceptor { chain ->
+            chain.proceed(chain.request()).close()
+            Thread.sleep(1_500) // el gerente teclea
+            chain.proceed(chain.request())
+        }.build()
+        assertTrue(EnvioDeReembolso(con(conPin), store).enviar(enEfectivo()) is DesenlaceDeReembolso.Hecho)
+    }
+
     @Test fun `D2 P1 - al confirmar, un 403 y una red caída no lo borran, y un no definitivo sí`() = runBlocking {
         val pedido = enEfectivo()
         store.guardar(pedido)
@@ -1052,7 +1118,8 @@ class ReembolsoASaldoTest {
         server.enqueue(respuesta(400, """{"success":false,"message":"Ya no queda nada por devolver"}"""))
         vm.tocarYEsperar { confirmarReembolsoPendiente() }
         assertEquals("Ya no queda nada por devolver", vm.avisoDeReembolso.value)
-        assertEquals(0.0, vm.selectedTransaction.value!!.remainingRefundable, 0.0)
+        assertEquals(EstadoDelReembolso.Termino("El reembolso no se hizo", "Ya no queda nada por devolver", hecho = false), ReembolsoEnPantalla.estado.value)
+        withTimeout(5_000) { vm.selectedTransaction.first { it?.remainingRefundable == 0.0 } }
         assertNull(vm.reembolsoPendiente.value)
     }
 

@@ -76,11 +76,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.avoqado.pos.designsystem.components.AvoqadoBrandLoader
-import com.avoqado.pos.designsystem.components.AvoqadoFullScreenModal
 import com.avoqado.pos.designsystem.components.AvoqadoFullscreenHeader
 import com.avoqado.pos.designsystem.components.AvoqadoPillTextField
 import com.avoqado.pos.designsystem.components.FullscreenHeaderNav
@@ -97,6 +94,7 @@ import com.avoqado.pos.transactions.data.model.RefundAmountCalculator
 import com.avoqado.pos.transactions.data.model.avisoDeProductosSobreElTope
 import com.avoqado.pos.transactions.data.model.avisoDeQuienDevuelve
 import com.avoqado.pos.transactions.data.model.avisoSiSalioDeOtro
+import com.avoqado.pos.transactions.data.model.conQueSeDevuelve
 import com.avoqado.pos.transactions.data.model.avisoDeSoloRegistro
 import com.avoqado.pos.transactions.data.model.centavosDelImporte
 import com.avoqado.pos.transactions.data.model.importeEnCentavosExactos
@@ -633,8 +631,6 @@ fun IssueRefundSheet(
     ) {
         val bandaScroll = rememberScrollState()
         val pieScroll = rememberScrollState()
-        // Adentro de la hoja: al girar la tableta, su ventana siempre vuelve a abrirse encima.
-        if (envio != null) ReembolsoEnCamino(TextosCambio.reembolsando(centavosDelImporte(importeQueSale)))
         AvoqadoFullscreenHeader(
             title = "Emitir reembolso",
             onNav = cerrar,
@@ -1254,10 +1250,14 @@ fun IssueRefundSheet(
                                 val llave = llaveDelReembolso(llaveDelEnvio, armar(null)).also { llaveDelEnvio = it }.second
                                 BorradorDelReembolso.tocar(borrador)
                                 val pedido = PendingRefund(sucursal, transaction.id, armar(llave), llave, orderId = transaction.orderId,
-                                    importeCents = centavosDelImporte(importeQueSale), aviso = avisoSiSalioDeOtro(partes, transaction.id))
+                                    importeCents = centavosDelImporte(importeQueSale), aviso = avisoSiSalioDeOtro(partes, transaction.id),
+                                    conQue = conQueSeDevuelve(partes, devolverCon, if (chain.isCredit) transaction.chainRefundMethod else transaction.method,
+                                        transaction.tenderLabel.takeIf { !chain.isCredit }))
                                 // 🔴 Se GUARDA en el aparato antes del POST y, si la respuesta no consta, «Confirmar estado» lo reenvía con la
                                 // misma llave (founder, 2-nov y 26-dic: hz:801a9cf9:D2). Nunca se encola sin red.
-                                envio = conexion.iniciar(necesitaRed, ::vigente) { (enviar ?: { scope.async { enviarSinGuardar(refundRepository, it) } })(pedido) }
+                                envio = conexion.iniciar(necesitaRed, ::vigente) { (enviar ?: { scope.async {
+                                    ReembolsoEnPantalla.mientras(TextosCambio.reembolsando(it.importeCents)) { enviarSinGuardar(refundRepository, it) }
+                                } })(pedido) }
                                 if (envio == null) errorMsg = if (aSaldoAFavor) TextosCambio.SALDO_SIN_RED else com.avoqado.pos.giftcards.domain.TextosDeTarjetas.SIN_RED
                                 preparando = false
                             }
@@ -2195,26 +2195,6 @@ private fun campoQueNoSePierde(todoSeDesliza: Boolean): Modifier {
         }
     }
     return Modifier.bringIntoViewRequester(aLaVista).onFocusChanged { conFoco = it.isFocused }
-}
-
-/**
- * hz:801a9cf9:D2: como Square, no se sale de aquí hasta saber cómo quedó el reembolso. La cajera que se iba a otra venta no se enteraba de
- * que no se hizo. Siempre termina: el envío tiene plazos (`clienteDelReembolso`). El PIN del gerente sale encima.
- */
-@Composable
-internal fun ReembolsoEnCamino(texto: String) {
-    AvoqadoFullScreenModal(title = "Reembolso", onDismiss = {}, enviando = true) {
-        Column(
-            Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.lg, Alignment.CenterVertically),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            AvoqadoBrandLoader()
-            Text(texto, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
-            Text(TextosCambio.NO_CIERRES_LA_APP, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center)
-        }
-    }
 }
 
 /** «Hay más abajo»: el degradado al borde de lo que se desliza. No recibe toques: el dedo pasa a lo de atrás. */

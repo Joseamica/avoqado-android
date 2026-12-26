@@ -48,6 +48,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.ResponseBody.Companion.toResponseBody
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
@@ -233,6 +234,8 @@ class RefundRepository @Inject constructor(
     private val client: OkHttpClient,
 ) {
     internal var baseUrl = ApiConstants.BASE_URL
+    /** Lo más que tarda un envío del reembolso, sin contar el PIN. Con la sesión a medio renovar se pasa hasta 15 s: de ahí «hasta un minuto». */
+    internal var topeDelEnvioMs = 45_000L
 
     /**
      * Issue an associated refund against an existing payment.
@@ -377,10 +380,19 @@ class RefundRepository @Inject constructor(
     /**
      * El de siempre, que además anota en [EnviosSinRespuesta] cada envío que salió y no trajo un «no» cierto: un 2xx cuenta hasta que se lee
      * entero, y uno sin su eco lo pudo contestar un intermediario. Con plazos cortos: la cajera no puede salir de la pantalla hasta saber
-     * qué pasó. Van por tramo y no por llamada: el PIN del gerente se teclea dentro de la misma llamada.
+     * qué pasó. Cada plazo es de un tramo, y varias direcciones, la sesión por renovar o una respuesta a gotas los suman: [topeDelEnvioMs]
+     * corta la vuelta entera, con su respuesta ya leída. Va por dentro de quien pide el PIN: el tiempo del gerente no cuenta.
      */
     private val clienteDelReembolso by lazy {
-        client.newBuilder().connectTimeout(10, TimeUnit.SECONDS).writeTimeout(10, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS).addNetworkInterceptor { chain ->
+        client.newBuilder().connectTimeout(10, TimeUnit.SECONDS).writeTimeout(10, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS).addInterceptor { chain ->
+            val tope = object : okio.AsyncTimeout() { override fun timedOut() = chain.call().cancel() }
+            tope.timeout(topeDelEnvioMs, TimeUnit.MILLISECONDS)
+            tope.withTimeout {
+                val respuesta = chain.proceed(chain.request())
+                val cuerpo = respuesta.body
+                respuesta.newBuilder().body(cuerpo?.bytes()?.toResponseBody(cuerpo.contentType())).build()
+            }
+        }.addNetworkInterceptor { chain ->
             val envios = chain.request().tag(EnviosSinRespuesta::class.java)
             try {
                 chain.proceed(chain.request()).also {

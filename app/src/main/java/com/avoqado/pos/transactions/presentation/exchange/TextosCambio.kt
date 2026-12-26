@@ -158,7 +158,13 @@ object TextosCambio {
     fun reembolsando(importeCents: Int?) = "Reembolsando${importeCents?.let { " ${com.avoqado.pos.core.util.formatMoneyFromCents(it)}" }.orEmpty()}…"
     fun confirmandoReembolso(importeCents: Int?) =
         "Confirmando el reembolso${importeCents?.let { " de ${com.avoqado.pos.core.util.formatMoneyFromCents(it)}" }.orEmpty()}…"
-    const val NO_CIERRES_LA_APP = "No cierres la app. Con internet lento puede tardar medio minuto."
+    const val NO_CIERRES_LA_APP = "No cierres la app. Con internet lento puede tardar hasta un minuto."
+    /** Cómo quedó, en la misma pantalla. */
+    const val REEMBOLSO_COMPLETADO = "Reembolso completado"
+    const val REEMBOLSO_QUEDO_SIN_CONFIRMAR = "Reembolso sin confirmar"
+    const val REEMBOLSO_NO_SE_HIZO = "El reembolso no se hizo"
+    const val LISTO = "Listo"
+    const val ENTENDIDO = "Entendido"
     const val REEMBOLSO_SIN_CONFIRMAR = "Hay un reembolso sin confirmar"
     const val CONFIRMAR_REEMBOLSO_SIN_RED = "Sin conexión: toca «Confirmar estado» cuando vuelva internet."
     const val REEMBOLSO_PIDE_GERENTE = "No tienes permiso: pide a un gerente que lo confirme"

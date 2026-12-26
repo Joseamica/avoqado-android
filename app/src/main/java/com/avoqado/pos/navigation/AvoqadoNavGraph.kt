@@ -567,7 +567,12 @@ private fun MainScaffold(
     // la acción bloqueada.
     val overrideCoordinator = remember { entryPoint.managerOverrideCoordinator() }
     val overrideSecureStorage = remember { entryPoint.secureStorage() }
-    TecladoDelGerente(overrideCoordinator) { overrideSecureStorage.venueId }
+    // Antes va el reembolso en camino y cómo quedó (hz:801a9cf9:D2): el PIN sale encima. Con [isTablet] de llave: en WINDOWS, al cruzar de
+    // ancho a angosto lo de abajo vuelve a abrir sus ventanas y quedarían encima de estas dos.
+    key(isTablet) {
+        com.avoqado.pos.transactions.presentation.PantallaDelReembolso()
+        TecladoDelGerente(overrideCoordinator) { overrideSecureStorage.venueId }
+    }
 
     var showTimeClock by remember { mutableStateOf(false) }
     var showSwitchUser by remember { mutableStateOf(false) }

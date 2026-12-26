@@ -55,7 +55,10 @@ import com.avoqado.pos.transactions.data.model.TransactionItem
 import com.avoqado.pos.transactions.presentation.BorradorDelReembolso
 import com.avoqado.pos.transactions.presentation.ConexionDeDevolucionViewModel
 import com.avoqado.pos.transactions.presentation.IssueRefundSheet
+import com.avoqado.pos.transactions.presentation.PantallaDelReembolso
+import com.avoqado.pos.transactions.presentation.ReembolsoEnPantalla
 import com.avoqado.pos.transactions.presentation.SaldoAFavorDelReembolsoViewModel
+import com.avoqado.pos.transactions.presentation.exchange.TextosCambio
 import com.sun.net.httpserver.HttpServer
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -146,7 +149,10 @@ class ReembolsoRepartidoEnLaEscenaTest {
         Escritorio.instalar(actividad, Inyector.crear(actividad))
     }
 
-    @AfterTest fun soltar() = servidor.stop(0)
+    @AfterTest fun soltar() {
+        servidor.stop(0)
+        ReembolsoEnPantalla.estado.value = null
+    }
 
     private val montaje = mutableIntStateOf(0)
     /** La venta como la relee el detalle después de un «no». */
@@ -185,13 +191,15 @@ class ReembolsoRepartidoEnLaEscenaTest {
                 ) {
                     val detalle = rememberCoroutineScope() // como el modelo del detalle: sobrevive a girar y a cerrar la hoja
                     AvoqadoTheme(darkTheme = false) { key(montaje.intValue) {
-                        TecladoDelGerente(delGerente) { null } // en la raíz, como en la app
+                        // En la raíz, como en la app
+                        PantallaDelReembolso()
+                        TecladoDelGerente(delGerente) { null }
                         if (abierta.value) IssueRefundSheet(
                             transaction = releida.value ?: operacion, maxRefundable = operacion.remainingRefundable, refundRepository = repositorio,
                             terminalPaymentService = terminales,
                             puedeDevolverEnEfectivo = true, codigoDeEncargadoActivo = false, onDismiss = { cerradas++ }, releerVenta = { rechazos++ },
                             enviar = { pedido -> detalle.async {
-                                EnvioDeReembolso(repositorio, guardados).enviar(pedido).also {
+                                ReembolsoEnPantalla.mientras(TextosCambio.reembolsando(pedido.importeCents)) { EnvioDeReembolso(repositorio, guardados).enviar(pedido) }.also {
                                     if (it is DesenlaceDeReembolso.Hecho || it is DesenlaceDeReembolso.Pendiente) {
                                         BorradorDelReembolso.olvidarDe(pedido.paymentId)
                                         abierta.value = false
@@ -678,6 +686,15 @@ class ReembolsoRepartidoEnLaEscenaTest {
             onAllNodes(hasContentDescription("Cerrar") and isEnabled()).onLast().performClick()
             hasta("el PIN se puede tocar") { !hay("Se necesita autorización") }
             assertTrue(hay("Reembolsando $800.00…"))
+
+            // Al achicar la ventana la hoja se vuelve a abrir: lo que va en camino la sigue tapando.
+            montaje.intValue++
+            waitForIdle()
+            esperar("Reembolsando $800.00…")
+            assertTrue(PantallaDelPos.guardandoAlta.value)
+            onNodeWithText("Cancelar").performClick()
+            waitForIdle()
+            assertEquals(0, cerradas)
 
             suelta.countDown()
             esperar("Ese producto ya se devolvió")

@@ -25,12 +25,13 @@ private val Context.refundPendingDataStore by preferencesDataStore(name = "refun
 /**
  * Un reembolso ya mandado (o por mandar) cuya respuesta no consta: el cuerpo EXACTO, su llave y el nombre de QUIEN lo pidió
  * ([staffName], de la sesión al tocar «Reembolsar»), sólo para el aviso. [orderId] es su cuenta, [importeCents] lo que decía el botón y
- * [aviso] lo que el detalle dice si sale bien. Los de una versión anterior no traen lo opcional; el `staffId` que guardaba una versión
- * vieja se ignora al leer (`ignoreUnknownKeys`).
+ * [aviso] lo que se dice si sale bien, y [conQue] con qué se devolvió, para quien entrega el dinero. Los de una versión anterior no traen
+ * lo opcional; el `staffId` que guardaba una versión vieja se ignora al leer (`ignoreUnknownKeys`).
  */
 @Serializable
 data class PendingRefund(val venueId: String, val paymentId: String, val body: String, val idempotencyKey: String,
-                         val staffName: String? = null, val orderId: String? = null, val importeCents: Int? = null, val aviso: String? = null) {
+                         val staffName: String? = null, val orderId: String? = null, val importeCents: Int? = null, val aviso: String? = null,
+                         val conQue: String? = null) {
     /** Con qué se devuelve, como viaja en el cuerpo. */
     val refundMethod: String? get() = runCatching { jsonReembolsos.decodeFromString(AssociatedRefundRequest.serializer(), body).refundMethod }.getOrNull()
     val aSaldo: Boolean get() = refundMethod == DEVOLVER_CON_SALDO
@@ -131,7 +132,8 @@ suspend fun enviarReembolsoPendiente(
     if (e is CancellationException) throw e
     // Un rechazo sin el eco de SU X-Correlation-ID (un proxy, un portal, un túnel) se trata como la red: lo pendiente se conserva.
     val api = (e as? RefundApiException)?.takeIf { it.delServidor }
-    if (pending.aSaldo) {
+    // El primero que nunca salió no se hizo, tampoco a saldo a favor: ahí sigue la hoja con lo capturado.
+    if (pending.aSaldo && !(primero && e != null && nuncaSalio(e))) {
         if (api != null && esRechazoDefinitivoDeSaldo(api.statusCode, api.code)) {
             if (!borrarALoMejor(store, pending)) return SIGUE_GUARDADO
             return DesenlaceDeReembolso.Rechazado(api.message.ifBlank { TextosCambio.REEMBOLSO_NO_CONFIRMADO }, api.code)
@@ -148,7 +150,9 @@ private val SIGUE_GUARDADO = DesenlaceDeReembolso.Pendiente(TextosCambio.REEMBOL
 
 /** ¿Consta que no se hizo? Un envío que nunca conectó sólo lo prueba si fue el [primero]: al confirmar, la duda es del anterior. */
 private fun noSeHizo(e: Throwable, primero: Boolean): Boolean =
-    if (primero) (e as? RefundApiException)?.noEntro == true || e is SesionSinRenovar || e is ReembolsoNoSalio else (e as? RefundApiException)?.esDefinitivo == true
+    if (primero) (e as? RefundApiException)?.noEntro == true || nuncaSalio(e) else (e as? RefundApiException)?.esDefinitivo == true
+
+private fun nuncaSalio(e: Throwable): Boolean = e is SesionSinRenovar || e is ReembolsoNoSalio
 
 private fun textoDeQueNoSeHizo(e: Throwable, refundMethod: String?): String = when {
     // Alguien lo rehízo por otro lado: que nadie entregue el dinero dos veces.

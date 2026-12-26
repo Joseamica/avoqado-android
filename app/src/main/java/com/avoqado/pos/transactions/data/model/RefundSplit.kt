@@ -3,6 +3,7 @@ package com.avoqado.pos.transactions.data.model
 import com.avoqado.pos.core.util.VenueDateTimeFormatter
 import com.avoqado.pos.core.util.VenueTimeZone
 import com.avoqado.pos.core.util.formatMoney
+import com.avoqado.pos.core.util.formatMoneyFromCents
 import com.avoqado.pos.core.util.hora12
 import com.avoqado.pos.transactions.data.AssociatedRefundItem
 import java.time.format.DateTimeFormatter
@@ -145,6 +146,14 @@ fun faltaPorLaTerminal(
 fun avisoSiSalioDeOtro(partes: List<RefundPreviewPart>?, cobroAbierto: String): String? =
     partes?.takeIf { lista -> lista.isNotEmpty() && lista.none { it.paymentId == cobroAbierto } }
         ?.let { lista -> "Reembolso emitido. Salió de otro cobro de esta cuenta: ${lista.joinToString { it.nombre }}." }
+
+/** Con qué se devolvió, para quien entrega el dinero: «Efectivo», o cada parte con su importe. A saldo a favor lo dice su propio aviso. */
+fun conQueSeDevuelve(partes: List<RefundPreviewPart>?, escogido: String?, original: String?, nombreDelOriginal: String?): String? = when {
+    escogido == DEVOLVER_CON_SALDO -> null
+    partes == null -> (escogido ?: original)?.let { nombreDelOriginal?.takeIf { it.isNotBlank() && escogido == null } ?: PaymentMethodDisplay.label(it) }
+    partes.size == 1 -> partes.single().nombre
+    else -> partes.joinToString("\n") { "${formatMoneyFromCents(it.saleCents + it.tipCents)} · ${it.nombre}" }
+}
 
 /** Qué pasa con el dinero de esa parte: cada cobro regresa por su medio y la cajera tiene que saber cuál entrega ella. */
 fun leyendaDeLaParte(parte: RefundPreviewPart, aSaldo: Boolean): String = when {
