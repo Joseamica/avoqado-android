@@ -129,6 +129,32 @@ class ReservationApiTest {
         assertTrue(path.contains("windowSemantics=base"))
     }
 
+    // hz:dfe25992:D27
+    @Test
+    fun `las mesas se preguntan por el rato exacto, y al editar por la reserva`() = runTest {
+        repeat(3) { server.enqueue(MockResponse().setBody("""{"tableIds":["m1"]}""")) }
+        assertEquals(listOf("m1"), api.reservedTables("2027-01-01T02:07:00Z", 90, "p1", null).getOrThrow().tableIds)
+        api.reservedTables("2027-01-01T02:07:00Z", null, null, null).getOrThrow()
+        api.reservedTables("2027-01-01T02:07:00Z", 60, "p1", "r1").getOrThrow()
+        assertEquals(
+            listOf("startsAt=2027-01-01T02:07:00Z&duration=90&productId=p1", "startsAt=2027-01-01T02:07:00Z", "reservationId=r1"),
+            List(3) { server.takeRequest().path!!.substringAfter("/reservations/reserved-tables?") },
+        )
+    }
+
+    @Test
+    fun `al editar viaja sólo lo que cambió, y «Sin mesa» le llega al servidor`() = runTest {
+        repeat(3) { server.enqueue(MockResponse().setResponseCode(500)) }
+        val r = com.avoqado.pos.reservations.data.model.UpdateReservationRequest(partySize = 2)
+        api.update("r1", r)
+        api.update("r1", r.copy(tableId = kotlinx.serialization.json.JsonNull))
+        api.update("r1", r.copy(tableId = kotlinx.serialization.json.JsonPrimitive("m1")))
+        assertEquals(
+            listOf("""{"partySize":2}""", """{"partySize":2,"tableId":null}""", """{"partySize":2,"tableId":"m1"}"""),
+            List(3) { server.takeRequest().body.readUtf8() },
+        )
+    }
+
     @Test
     fun `settings and product staff decode opt in contract`() = runTest {
         server.enqueue(MockResponse().setBody("""{"scheduling":{"capacityMode":"per_staff"},"publicBooking":{"showStaffPicker":false}}"""))
