@@ -378,10 +378,10 @@ private fun cuantoSeDevuelve(d: DevolucionesDeLaClase): String {
     return (if (monto == null) "Se devuelve " else "Se devuelven ") + d.deCuales(monto)
 }
 
-/** Ya cancelada: el banco puede rechazar alguna, y no se promete que ya la aceptó. En cero, otra persona pudo cancelarla antes y sí van en camino. */
+/** Ya cancelada: sólo se sabe que se pidió, el banco pudo rechazar alguna. En cero, otra persona pudo cancelarla antes y sí van en camino. */
 private fun comoVaLaDevolucion(d: DevolucionesDeLaClase): String =
     if (d.count == 0) "En esta cancelación no se pidió ninguna devolución: revisa cómo quedó cada reserva."
-    else "Devolución en proceso: " + d.deCuales(montoDelAnticipo(d.total))
+    else "Se pidió devolver " + d.deCuales(montoDelAnticipo(d.total))
 
 /** hz:0e9fdf20:D4: no pregunta qué hacer con ese dinero: el que cancela es el negocio, y se devuelve. */
 @Composable

@@ -413,7 +413,7 @@ class QuitarConDepositoTest {
         sale("Sesión cancelada")
     }
 
-    /** El banco puede rechazar alguna: no se promete que ya la aceptó. */
+    /** Sólo lo que el SERVIDOR confirma: que se pidió. El banco pudo rechazar alguna, o ya terminar. */
     private fun diceComoQuedo(depositRefunds: String, texto: String) {
         cancelarYContesta(""","depositRefunds":$depositRefunds""")
         sale(texto)
@@ -425,14 +425,14 @@ class QuitarConDepositoTest {
     }
 
     /** La ventana decía una de $300; pagaron dos más mientras estaba abierta. */
-    @Test fun `P1 la clase cancelada dice cuanto va en camino de verdad, y se cierra despues de leerlo`() =
-        diceComoQuedo("""{"count":3,"total":"900"}""", "Devolución en proceso: \$900.00 en total de 3 reservas pagadas en línea.")
+    @Test fun `P1 la clase cancelada dice cuanto se pidio devolver de verdad, y se cierra despues de leerlo`() =
+        diceComoQuedo("""{"count":3,"total":"900"}""", "Se pidió devolver \$900.00 en total de 3 reservas pagadas en línea.")
 
     @Test fun `la clase cancelada con una sola pagada`() =
-        diceComoQuedo("""{"count":1,"total":"300"}""", "Devolución en proceso: \$300.00 de una reserva pagada en línea.")
+        diceComoQuedo("""{"count":1,"total":"300"}""", "Se pidió devolver \$300.00 de una reserva pagada en línea.")
 
     @Test fun `la clase cancelada con un monto ilegible no inventa cuanto`() =
-        diceComoQuedo("""{"count":3,"total":"?"}""", "Devolución en proceso: el dinero de 3 reservas pagadas en línea.")
+        diceComoQuedo("""{"count":3,"total":"?"}""", "Se pidió devolver el dinero de 3 reservas pagadas en línea.")
 
     /** Llegó el único que había pagado, u otra persona la canceló antes: la ventana prometía $300. */
     @Test fun `P1 se anuncio una devolucion y esta cancelacion no pidio ninguna - lo dice`() =
