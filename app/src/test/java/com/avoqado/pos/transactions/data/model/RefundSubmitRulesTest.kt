@@ -330,7 +330,7 @@ class RefundSubmitRulesTest {
     @Test
     fun `tarjeta de otra terminal con la pastilla de saldo a favor avisa que solo se registra`() {
         assertEquals(true, avisoDeSoloRegistro(enTerminal = false, hayOpciones = true, escogido = null, method = "CREDIT_CARD"))
-        // Un vale u otra forma de pago del negocio, igual: el SERVIDOR sólo lo registra.
+        // Otra forma de pago del negocio, igual. La que cuenta como efectivo de la caja también llega como `OTHER`: ver el límite en la regla.
         assertEquals(true, avisoDeSoloRegistro(enTerminal = false, hayOpciones = true, escogido = null, method = "OTHER"))
     }
 
