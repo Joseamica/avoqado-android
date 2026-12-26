@@ -105,7 +105,7 @@ class SaldoDeCuentaSeparadaTest : ConTabletaDePrueba() {
     private fun TestScope.sube(pantalla: TableOrderViewModel, vararg cola: String, contesta: (tipo: String, payload: JsonObject) -> SyncAck?) {
         val (lecturas, planos) = tablet.lecturas.get() to tablet.planos.get()
         tablet.sincronizar(contesta)
-        esperarHasta("subir ${cola.toList()}") { tablet.enLaCola() == cola.toList() && tablet.planos.get() > planos &&
+        esperarHasta("subir ${cola.toList()}") { tablet.enLaCola() == cola.toList() && tablet.planoAlDia(planos + 1) &&
             tablet.lecturas.get() > lecturas && !pantalla.isLoadingCheck.value }
     }
 
@@ -247,7 +247,7 @@ class SaldoDeCuentaSeparadaTest : ConTabletaDePrueba() {
         tablet.plano = planoConMesa4(OpenCheckSummary("o9", "1009", total = 35.0, itemCount = 1, version = 3))
         val planos = tablet.planos.get()
         tablet.sincronizar { _, _ -> SyncAck("", "ACKED", result = json("""{"localOrderId":"local-1","orderId":"o9","orderNumber":"1009","version":3}""")) }
-        esperarHasta("subir la mesa y su ronda") { tablet.enLaCola().all { it.endsWith("ACKED") } && tablet.planos.get() >= planos + 2 }
+        esperarHasta("subir la mesa y su ronda") { tablet.enLaCola().all { it.endsWith("ACKED") } && tablet.planoAlDia(planos + 2) }
         pantalla.cerrarCobroDeMesa()
         esperarHasta("leer la cuenta del SERVIDOR") { pantalla.check.value?.id == "o9" && !pantalla.isLoadingCheck.value }
 
