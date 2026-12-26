@@ -1931,7 +1931,7 @@ private fun FilaIncluirPropina(
                 )
                 Text(
                     text = when {
-                        porArticulos && includeTip -> "Se devuelve también la propina del cobro."
+                        porArticulos && includeTip -> "Se devuelve también la propina."
                         porArticulos -> "Solo se reembolsan los productos; la propina del mesero queda intacta."
                         includeTip -> "Se reparte proporcional entre venta y propina del pago original."
                         else -> "Solo se reembolsa el producto; la propina del mesero queda intacta."
