@@ -375,6 +375,7 @@ class ColaDeChecadasTest {
         assertEquals("Entrada de Persona ana", tituloDeChecada(checada("e1")))
         assertEquals("Fin de descanso de Persona ana", tituloDeChecada(checada("d2", FIN_DESCANSO)))
         assertEquals("Ya tenía una entrada abierta.", motivoDeChecada("YA_TIENE_ENTRADA", "Ya tienes entrada registrada."))
+        assertEquals("Ya tiene otro turno a esa hora o después: revisa sus checadas en Asistencia.", motivoDeChecada("ENTRADA_SE_ENCIMA", "No"))
         assertEquals("No pudimos saber a qué hora se hizo esta checada.",
             motivoDeChecada("HORA_FUERA_DE_RANGO", "No pudimos saber a qué hora se hizo esta checada."))
         assertEquals("El servidor no la aceptó.", motivoDeChecada(null, null))

@@ -159,7 +159,8 @@ internal fun tituloDeChecada(f: ChecadaPendienteEntity): String = when (TipoDeCh
 internal fun motivoDeChecada(codigo: String?, mensaje: String?): String = when (codigo) {
     "YA_TIENE_ENTRADA" -> "Ya tenía una entrada abierta."
     "ENTRADA_NO_ENCONTRADA" -> "No se encontró su entrada."
-    "ENTRADA_SE_ENCIMA", "SALIDA_SE_ENCIMA" -> "Se encima con otro turno suyo."
+    "ENTRADA_SE_ENCIMA" -> "Ya tiene otro turno a esa hora o después: revisa sus checadas en Asistencia."
+    "SALIDA_SE_ENCIMA" -> "Se encima con otro turno suyo."
     "YA_TIENE_SALIDA" -> "Ese turno ya tenía su salida."
     "SALIDA_ANTES_DE_ENTRADA" -> "Es de antes de su entrada."
     "DESCANSO_NO_ENCONTRADO" -> "No se encontró el inicio de ese descanso."
