@@ -86,8 +86,9 @@ class ReagendarConSuHoraTest {
     @Test
     fun `la noche que se atrasa el reloj, aceptar el mismo fin no acorta la reserva`() {
         abrir(sabado.copy(startsAt = "2027-11-07T06:30:00.000Z", endsAt = "2027-11-07T09:30:00.000Z"), zona = "America/Tijuana")
+        rule.onNodeWithText("Fin: 01:30 (día siguiente)").performClick()
+        rule.onNodeWithText("Aceptar").performClick()
         rule.onNodeWithText("Fin: 01:30 (día siguiente)").assertExists()
-        eligeHora("Fin", 1)
         rule.onNodeWithText("Continuar").assertIsNotEnabled()
     }
 

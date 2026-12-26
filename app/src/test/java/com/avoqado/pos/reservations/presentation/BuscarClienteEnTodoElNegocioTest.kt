@@ -526,6 +526,7 @@ class BuscarClienteEnTodoElNegocioTest {
         guardados += zulema
         contestar(0, encontro(zulema))
         tarde.complete(Result.success(primeros))
+        pasar(1) // la lista llega y repite la búsqueda, que espera sus 300 ms
         pasar(300)
         contestar(1, Result.failure(UnknownHostException()))
         compose.onNode(hasText("Zulema") and hasClickAction() and !hasSetTextAction()).assertExists()
