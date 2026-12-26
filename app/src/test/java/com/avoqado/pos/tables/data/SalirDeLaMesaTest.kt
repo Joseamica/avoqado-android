@@ -12,6 +12,7 @@ import com.avoqado.pos.tables.domain.CAMBIO_EN_CAMINO
 import com.avoqado.pos.tables.domain.DESCUENTO_EN_CAMINO
 import com.avoqado.pos.tables.domain.NO_SE_PUDO_CONFIRMAR
 import com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR
+import com.avoqado.pos.tables.presentation.esperarHasta
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -52,7 +53,7 @@ class SalirDeLaMesaTest {
         var contesta: suspend () -> Unit = {}
         private suspend fun atiende() { peticiones++; contesta() }
 
-        private val outbox = mockk<SyncOutbox>().also { o ->
+        private val outbox = mockk<SyncOutbox>(relaxed = true).also { o ->
             every { o.deviceId } returns "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
             coEvery { o.trabajoEnCamino(any(), any()) } returns false
             coEvery { o.separacionEnCamino(any(), any()) } returns false
@@ -62,7 +63,7 @@ class SalirDeLaMesaTest {
             coEvery { o.enqueue(venue, any(), any(), any()) } answers { encolados += secondArg<String>() to thirdArg<JsonObject>(); arg(3) }
         }
         val repo = TableServiceRepository(
-            api, PayloadCache(mockk<CachedPayloadDao>(relaxed = true)), outbox, sesion, mockk(relaxed = true),
+            api, PayloadCache(mockk<CachedPayloadDao>(relaxed = true).also { dao -> coEvery { dao.get(any()) } returns null }), outbox, sesion, mockk(relaxed = true),
             TableRoundDraftStore(kotlin.io.path.createTempDirectory("salir-de-la-mesa").toFile()), disco,
         )
 
@@ -95,20 +96,26 @@ class SalirDeLaMesaTest {
     private val todas = conIdPropio + juntar +
         Accion("CANCEL_ORDER", "No se pudo cancelar la cuenta") { r, v, o -> r.cancelOrder(v, o, "Se fueron") }
 
-    /** Toca [accion] con el SERVIDOR colgado, sale de la mesa y entonces el SERVIDOR hace [despues]. ¿Corrió lo que seguía en la pantalla? */
+    /**
+     * Toca [accion] con el SERVIDOR colgado, sale de la mesa y entonces el SERVIDOR hace [despues]. ¿Corrió lo que seguía en la pantalla?
+     * Juntar y cancelar leen antes el disco en otro hilo: se espera de verdad. Y el SERVIDOR se suelta pase lo que pase: el envío ya no se
+     * deja cancelar, y una prueba que falla a la mitad se quedaría esperándolo.
+     */
     private fun TestScope.tocaYSale(m: Mundo, accion: Accion, enElAire: suspend () -> Unit = {}, despues: () -> Unit): Boolean {
         val colgado = CompletableDeferred<Unit>()
         var siguio = false
+        val antes = m.peticiones
         m.contesta = { colgado.await(); despues() }
-        val pantalla = launch { accion.toca(m.repo, venue, "orden-1"); siguio = true }
-        runCurrent()
-        assertEquals("${accion.intent}: salió", 1, m.peticiones)
-        pantalla.cancel() // «Mesas», en la barra de abajo
-        runCurrent()
-        launch { enElAire() }
-        runCurrent()
-        colgado.complete(Unit)
-        advanceUntilIdle()
+        try {
+            val pantalla = launch { accion.toca(m.repo, venue, "orden-1"); siguio = true }
+            esperarHasta("${accion.intent}: salir") { m.peticiones == antes + 1 }
+            pantalla.cancel() // «Mesas», en la barra de abajo
+            val mientras = launch { enElAire() }
+            esperarHasta("${accion.intent}: lo de mientras") { mientras.isCompleted }
+            assertFalse("${accion.intent}: el envío sigue", pantalla.isCompleted)
+            colgado.complete(Unit)
+            esperarHasta("${accion.intent}: terminar") { pantalla.isCompleted }
+        } finally { colgado.complete(Unit) }
         return siguio
     }
 
@@ -210,8 +217,9 @@ class SalirDeLaMesaTest {
         for (cambio in listOf(OrderDetailsRequest(name = "Lupita", notes = ""), OrderDetailsRequest(covers = 4), OrderDetailsRequest(covers = 5)))
             launch { resultados += m.repo.updateOrderDetails(venue, "orden-1", cambio).isSuccess }
         runCurrent()
-        assertEquals("los comensales dos veces no", 2, m.peticiones)
+        val salieron = m.peticiones
         lenta.complete(Unit); advanceUntilIdle()
+        assertEquals("los comensales dos veces no", 2, salieron)
         assertEquals(listOf(false, true, true), resultados)
     }
 
@@ -240,10 +248,9 @@ class SalirDeLaMesaTest {
     @Test fun `el aviso dice de que mesa es`() = runTest {
         val m = Mundo()
         coEvery { m.api.getTables(venue) } returns TablesResponse(data = listOf(DiningTable(id = "t5", number = "5", openOrders = listOf(OpenCheckSummary("orden-1")))))
-        m.repo.refresh(venue)
+        m.repo.refresh(venue).getOrThrow()
         tocaYSale(m, mover) { throw sinRespuesta }
         assertEquals("Mesa 5: $SE_APLICARA_AL_SINCRONIZAR", m.repo.tomarAvisoDelPlano())
-        m.encolados.clear(); m.peticiones = 0
         tocaYSale(m, mover) { throw http(400, "Esa mesa está ocupada") }
         assertEquals("Mesa 5: No se pudo mover la cuenta: Esa mesa está ocupada", m.repo.tomarAvisoDelPlano())
     }

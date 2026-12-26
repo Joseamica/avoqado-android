@@ -171,12 +171,13 @@ class TableServiceRepository @Inject constructor(
 
     /**
      * hz:dcc82294:D6 · Mover, asignar y los datos de la cuenta: gana el último. Con otro [tipo] igual de esta cuenta esperando en la cola, éste
-     * va detrás aunque haya red; si se le adelantara, el viejo subiría después y ganaría. Sin poder leer la cola, detrás.
+     * va detrás aunque haya red; si se le adelantara, el viejo subiría después y ganaría. La cola ilegible ya la decidió
+     * [detrasDeSuSeparacion], que va antes.
      */
     private suspend fun detrasDeOtroIgual(venueId: String, orderId: String, tipo: String) {
         val espera = try { syncOutbox.filasSinResolverDeLaOrden(venueId, setOf(orderId)).any { it.tipo == tipo &&
             it.estado != com.avoqado.pos.core.data.local.database.SyncIntentEntity.STATUS_REJECTED } }
-            catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { true }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { false }
         if (espera) throw PorLaCola()
     }
 
