@@ -694,7 +694,8 @@ class TableServiceRepository @Inject constructor(
         check(session.tableId == tableId && session.isProvisional)
         check(_tables.value.any { it.id == tableId }) { "No se pudo guardar la mesa en este aparato" }
         val abiertaLocalEn = abiertaEnMillis?.let { java.time.Instant.ofEpochMilli(it).toString() }
-        val check = OpenCheckSummary(session.orderId, session.orderNumber, covers, version = session.version,
+        // hz:0dc01bdd:D11: «Sin comensales» viaja como 0, pero la cuenta queda sin número: ni «0 personas» ni un solo asiento.
+        val check = OpenCheckSummary(session.orderId, session.orderNumber, covers?.takeIf { it > 0 }, version = session.version,
             name = session.nombreDeCuenta, waiterId = _ownership.value.staffId, waiterName = session.meseroNombre?.takeIf { session.esFicha },
             // Una cuenta sin mesa enseña su hora desde el toque (en una mesa del plano, como hoy: sin hora hasta que suba).
             createdAt = if (session.esFicha) abiertaLocalEn ?: java.time.Instant.now().toString() else null, isProvisional = true,

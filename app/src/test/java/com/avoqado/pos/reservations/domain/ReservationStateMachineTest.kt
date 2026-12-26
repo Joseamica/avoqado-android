@@ -53,6 +53,17 @@ class ReservationStateMachineTest {
         assertFalse(ReservationStateMachine.canExecute(CANCELLED, ReservationAction.RESCHEDULE))
     }
 
+    /** hz:b0318b41:D6: el SERVIDOR sólo cambia una reserva PENDING o CONFIRMED; con «Llegó», «Guardar» siempre se rechazaba. */
+    @Test
+    fun `editar solo antes de la llegada, como el SERVIDOR`() {
+        for (antes in listOf(PENDING, CONFIRMED)) {
+            assertTrue("$antes", ReservationStateMachine.canExecute(antes, ReservationAction.UPDATE))
+        }
+        for (despues in listOf(CHECKED_IN, COMPLETED, CANCELLED, NO_SHOW)) {
+            assertFalse("$despues", ReservationStateMachine.canExecute(despues, ReservationAction.UPDATE))
+        }
+    }
+
     @Test
     fun `deshacer llegada solo desde Llego`() {
         assertTrue(ReservationStateMachine.canExecute(CHECKED_IN, ReservationAction.UNDO_CHECK_IN))
