@@ -84,16 +84,14 @@ class PaymentFlowViewModelCuentaDeTarjetasTest {
             connectivityMonitor = monitor).also { almacen.put(java.util.UUID.randomUUID().toString(), it) }
     }
 
-    @Test fun `Q14 cuenta propia omite resena y propina y venta normal las conserva`() = runTest {
+    @Test fun `Q14 cuenta propia omite la propina y venta normal la conserva`() = runTest {
         try {
             val m = vm()
             m.startPaymentFlow(cart, resumeOrderId = "orden", cuentaDeTarjetas = true)
             assertEquals(PaymentFlowState.SelectingPaymentMethod(50000), m.state.value)
-            m.submitRating(5); m.submitTip(3000)
+            m.submitTip(3000)
             assertEquals(PaymentFlowState.SelectingPaymentMethod(50000), m.state.value)
             m.startPaymentFlow(cart)
-            assertTrue(m.state.value is PaymentFlowState.CollectingRating)
-            m.submitRating(5)
             assertTrue(m.state.value is PaymentFlowState.CollectingTip)
         } finally { almacen.clear() }
     }
@@ -134,7 +132,7 @@ class PaymentFlowViewModelCuentaDeTarjetasTest {
             m.startPaymentFlow(cart, resumeOrderId = "orden", cuentaDeTarjetas = true)
             m.confirmCashPreset(50000); runCurrent(); sinRed(m)
             m.startPaymentFlow(cart)
-            assertTrue(m.state.value is PaymentFlowState.CollectingRating)
+            assertTrue(m.state.value is PaymentFlowState.CollectingTip)
         } finally { almacen.clear() }
     }
 

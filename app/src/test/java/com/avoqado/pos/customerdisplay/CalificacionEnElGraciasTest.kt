@@ -1,0 +1,152 @@
+package com.avoqado.pos.customerdisplay
+
+import android.app.Application
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/** Las estrellas ya pagado, en la pantalla del cliente de la D3 (1280×800 px a densidad 1.5 = 853×533 dp). */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class, qualifiers = "w853dp-h533dp-land")
+class CalificacionEnElGraciasTest {
+    @get:Rule val compose = createComposeRule()
+
+    private val google = "https://search.google.com/local/writereview?placeid=ChIJ12345abc"
+    private var pregunta = "¿Qué tal estuvo tu visita?"
+    private var puede = true
+    private val mandadas = mutableListOf<String>()
+    private val whatsApps = mutableListOf<String>()
+    private lateinit var state: CustomerDisplayState
+
+    private fun pagado(ticket: String? = "t1", url: String? = "https://recibo.prueba/r/1", tactil: Boolean = true, ofreceRecibo: Boolean = true) {
+        state = CustomerDisplayState().apply {
+            setPresenting(true); setCustomerCaptureEnabled(tactil); setTouchCapable(tactil)
+            calificacion = CalificacionYaPagada(CoroutineScope(Dispatchers.Main.immediate)) { _, cuerpo ->
+                if (cuerpo != null) { mandadas += cuerpo; 201 to "{}" }
+                else 200 to """{"data":{"canSubmit":$puede,"question":"$pregunta","googleReviewUrl":"$google","reasons":["Tiempo de espera","Atención","Servicio","Otro"]}}"""
+            }
+        }
+        compose.setContent { AvoqadoTheme { CustomerDisplayScreen(state, onTip = {}, onWhatsApp = { whatsApps += it }) } }
+        // Después de `setContent`: al pintar por primera vez el reloj alcanza al de la prueba anterior y se comía los 30 s (hz:ae1ef5f1:D3).
+        compose.runOnIdle {
+            state.show(CustomerContent.Done(totalCents = 45_000, receiptUrl = url, offerReceipt = ofreceRecibo, ticketPorCalificar = ticket))
+        }
+    }
+
+    private fun estrella(n: Int) = compose.onNodeWithContentDescription("$n estrellas")
+    private fun noSale(texto: String) = assertEquals(texto, 0, compose.onAllNodesWithText(texto).fetchSemanticsNodes().size)
+
+    private fun entero(vararg textos: String) {
+        val pantalla = compose.onRoot().getUnclippedBoundsInRoot()
+        textos.forEach {
+            val c = compose.onNodeWithText(it).assertIsDisplayed().getUnclippedBoundsInRoot()
+            assertTrue("«$it» se sale: $c de $pantalla", c.top >= pantalla.top && c.bottom <= pantalla.bottom && c.left >= pantalla.left && c.right <= pantalla.right)
+        }
+    }
+
+    @Test
+    fun `sale la pregunta del negocio con las estrellas, sin perder WhatsApp ni Correo ni el QR`() {
+        pagado()
+        entero("¡Gracias por tu compra!", "\$450.00", pregunta, "WhatsApp", "Correo", "Tu ticket")
+        (1..5).forEach { estrella(it).assertIsDisplayed() }
+        compose.onNodeWithContentDescription("Código QR").assertIsDisplayed()
+    }
+
+    @Test
+    fun `una pregunta de 60 letras cabe entera con las estrellas`() {
+        pregunta = "¿Cómo te sentiste hoy con el servicio de nuestro equipo aquí?".take(60)
+        pagado()
+        entero("¡Gracias por tu compra!", pregunta, "WhatsApp")
+        assertTrue(estrella(5).getUnclippedBoundsInRoot().bottom <= compose.onRoot().getUnclippedBoundsInRoot().bottom)
+    }
+
+    @Test
+    fun `con 5 el QR cambia a Google y el ticket se puede pedir igual`() {
+        pagado()
+        estrella(5).performClick()
+        entero("¡Gracias! ¿Nos ayudas en Google?", "Escanea con tu celular", "WhatsApp", "Correo")
+        noSale("Tu ticket")
+        assertEquals(listOf("""{"overallRating":5,"fromDevice":true}"""), mandadas)
+    }
+
+    @Test
+    fun `con 2 pide el motivo, caben los cuatro y un toque lo manda`() {
+        pagado()
+        estrella(2).performClick()
+        entero("¿Qué podemos mejorar?", "Tiempo de espera", "Atención", "Servicio", "Otro", "WhatsApp")
+        assertTrue(mandadas.isEmpty())
+        compose.onNodeWithText("Servicio").performClick()
+        assertEquals(listOf("""{"overallRating":2,"comment":"Servicio","fromDevice":true}"""), mandadas)
+        entero("¡Gracias por tu opinión!", "Tu ticket")
+    }
+
+    /** Mesas: «Listo» destruye el cobro y se va el formulario; la pregunta y lo que el cliente ya tocó siguen. */
+    @Test
+    fun `al volver al plano se va el formulario y sigue la pregunta donde iba`() {
+        val mesa = object : CobroALaVista { override fun volverALaVista() = Unit }
+        pagado()
+        compose.runOnIdle { state.show(state.content.value, de = mesa) }
+        estrella(2).performClick()
+        compose.runOnIdle { state.olvidar(mesa) }
+        noSale("WhatsApp")
+        entero("¿Qué podemos mejorar?", "Atención", "Tu ticket")
+    }
+
+    @Test
+    fun `mandarse el ticket no quita la pregunta`() {
+        pagado()
+        compose.runOnIdle { state.setReceiptSend(CustomerDisplayState.ReceiptSend.Sent) }
+        entero(pregunta, "¡Ticket enviado!")
+        noSale("WhatsApp")
+        estrella(4).performClick()
+        entero("¡Gracias por tu opinión!")
+    }
+
+    /** Los botones no se mueven bajo el dedo del cliente cuando la pregunta llega tarde: el acomodo ya es el de dos lados. */
+    @Test
+    fun `sin respuesta del servidor quedan el gracias y el ticket, sin estrellas`() {
+        puede = false
+        pagado()
+        entero("¡Gracias por tu compra!", "\$450.00", "WhatsApp", "Correo", "Tu ticket")
+        noSale(pregunta)
+        assertEquals(0, compose.onAllNodesWithText("5 estrellas").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun `con Ofrecer recibo apagado salen las estrellas sin QR, y con 5 el de Google`() {
+        pagado(ofreceRecibo = false)
+        entero(pregunta)
+        noSale("Tu ticket"); noSale("WhatsApp")
+        estrella(5).performClick()
+        entero("¡Gracias! ¿Nos ayudas en Google?", "Escanea con tu celular")
+    }
+
+    @Test
+    fun `si el cliente no puede tocar su pantalla no se le pregunta`() {
+        pagado(tactil = false)
+        entero("¡Gracias por tu compra!", "Escanea tu ticket")
+        noSale(pregunta)
+    }
+
+    @Test
+    fun `un cobro que no se califica se ve como siempre`() {
+        pagado(ticket = null)
+        entero("¿Cómo quieres tu ticket?", "WhatsApp", "Correo")
+        noSale(pregunta)
+    }
+}

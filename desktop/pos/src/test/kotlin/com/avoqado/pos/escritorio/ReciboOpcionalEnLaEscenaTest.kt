@@ -75,7 +75,7 @@ class ReciboOpcionalEnLaEscenaTest {
         state.show(CustomerContent.Done(totalCents = 12_345, receiptUrl = "https://x", offerReceipt = false))
         // Reloj a mano, como en PantallaDelClienteEnLaEscenaTest: la pantalla tiene animaciones infinitas.
         mainClock.autoAdvance = false
-        setContent { superficie { CustomerDisplayScreen(state = state, onRating = {}, onTip = {}) } }
+        setContent { superficie { CustomerDisplayScreen(state = state, onTip = {}) } }
 
         fun soloGraciasYTotal() {
             mainClock.advanceTimeBy(1_000)
@@ -97,7 +97,7 @@ class ReciboOpcionalEnLaEscenaTest {
         val state = tactil()
         state.show(CustomerContent.Done(totalCents = 15_000, receiptUrl = "https://b"))
         mainClock.autoAdvance = false
-        setContent { superficie { CustomerDisplayScreen(state = state, onRating = {}, onTip = {}) } }
+        setContent { superficie { CustomerDisplayScreen(state = state, onTip = {}) } }
         mainClock.advanceTimeBy(1_000)
         onNodeWithText("WhatsApp").performClick()
         mainClock.advanceTimeBy(1_000)
@@ -115,7 +115,7 @@ class ReciboOpcionalEnLaEscenaTest {
         val mesa = object : com.avoqado.pos.customerdisplay.CobroALaVista { override fun volverALaVista() = Unit }
         state.show(CustomerContent.Done(totalCents = 12_345, receiptUrl = "https://x"), de = mesa)
         mainClock.autoAdvance = false
-        setContent { superficie { CustomerDisplayScreen(state = state, onRating = {}, onTip = {}) } }
+        setContent { superficie { CustomerDisplayScreen(state = state, onTip = {}) } }
         mainClock.advanceTimeBy(1_000)
         onNodeWithText("WhatsApp").assertExists()
         state.olvidar(mesa)
@@ -131,7 +131,7 @@ class ReciboOpcionalEnLaEscenaTest {
         state.show(CustomerContent.Tip(10_000, opciones, selectedTipCents = null))
         var propinas = 0
         mainClock.autoAdvance = false
-        setContent { superficie { CustomerDisplayScreen(state = state, onRating = {}, onTip = { propinas++ }) } }
+        setContent { superficie { CustomerDisplayScreen(state = state, onTip = { propinas++ }) } }
         mainClock.advanceTimeBy(1_000)
         val sinPropina = onNodeWithText("Sin propina").fetchSemanticsNode().let { nodo ->
             generateSequence(nodo) { it.parent }.firstNotNullOf { it.config.getOrNull(androidx.compose.ui.semantics.SemanticsActions.OnClick) }.action!!
@@ -153,7 +153,7 @@ class ReciboOpcionalEnLaEscenaTest {
         state.show(CustomerContent.Tip(10_000, opciones, selectedTipCents = null, de = cobro()))
         var propinas = 0
         mainClock.autoAdvance = false
-        setContent { superficie { CustomerDisplayScreen(state = state, onRating = {}, onTip = { propinas++ }) } }
+        setContent { superficie { CustomerDisplayScreen(state = state, onTip = { propinas++ }) } }
         mainClock.advanceTimeBy(1_000)
         onNodeWithText("Sin propina").performTouchInput { down(center) }
         mainClock.advanceTimeBy(100)
