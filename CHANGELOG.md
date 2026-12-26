@@ -16,6 +16,15 @@
   «Continuar» movía y acortaba la reserva. Al mover el inicio se mueve el fin, y dice cuando termina al día siguiente. iOS: anotado (`hz:b0318b41:D10`).
 - **Con la llegada marcada ya no sale «Editar» (ANDROID y WINDOWS, hz:b0318b41:D6).** Dejaba escribir y «Guardar» siempre se rechazaba. iOS: anotado
   (`hz:b0318b41:D10`).
+- **Al apuntar una reserva, si los clientes no cargaron lo dice (ANDROID y WINDOWS, hz:b0318b41:D7).** Decía «No hay clientes registrados», y se
+  podía dar de alta otra vez a quien ya estaba. Ahora dice «No pudimos cargar los clientes.» con «Reintentar», y los pide solo al abrir la lista.
+  iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **«Reagendar» ya no ofrece cambiar el «Fin» donde no se puede (ANDROID y WINDOWS, hz:b0318b41:D8).** En un negocio que agenda por profesionista
+  la cita conserva su duración: el «Fin» se aceptaba y no pasaba nada. Ahora sale apagado y dice cuánto dura. La confirmación enseña de qué hora a
+  qué hora, «Continuar» se apaga si pasa de lo que se puede apartar, y si el inicio no cambia, el aviso al cliente viene en «Sin notificación».
+  iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **En restaurantes, bares y cafeterías el aviso de anticipo en Cobrar dice «reserva», no «cita» (ANDROID y WINDOWS, hz:b0318b41:D9).** iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
 - **Esc cierra «Buscar» en Mesas, y F3 funciona con el carrito abierto en la ventana angosta (WINDOWS, hz:f240839f:D8).** En Mesas, Esc no hacía nada:
   ahora cierra «Buscar» como la flecha «←» y se queda en la mesa; con el cobro o una hoja encima, no toca «Buscar». Con la ventana angosta, F3 abría
   «Buscar» detrás del carrito y parecía que no servía: ahora cierra el carrito, como F12. iOS: no aplica (son teclas de la PC).
