@@ -464,11 +464,13 @@ class OrdersViewModel @Inject constructor(
                     _mensajeDeReimpresion.value = MensajeDeReimpresion(orderId, "No hay productos para reimprimir en esta cuenta")
                     return@launch
                 }
+                // hz:0dc01bdd:D1: el que se eligió en este aparato y todavía no sube no viene en la cuenta que ve Cuentas.
+                val tipo = venueId?.let { cuentas?.tipoPorSubir(it, order.id) }?.let { alDia.copy(type = it).orderType?.label } ?: tipoElegidoEnElPos(alDia)
                 val estado = comandaDispatcher.dispatch(
                     venueId = venueId,
                     lines = lineas,
                     orderNumber = order.orderNumber,
-                    orderType = listOfNotNull(tipoElegidoEnElPos(alDia)?.takeIf { it != EN_EL_LOCAL }, "REIMPRESIÓN").joinToString(" · "),
+                    orderType = listOfNotNull(tipo?.takeIf { it != EN_EL_LOCAL }, "REIMPRESIÓN").joinToString(" · "),
                     orderId = order.id,
                     // «No lleva comanda»: SÓLO una venta del POS. Uber/Rappi, la web o una fuente desconocida, como hoy.
                     omitirSinComanda = order.source?.let { it in FUENTES_DEL_POS } == true,

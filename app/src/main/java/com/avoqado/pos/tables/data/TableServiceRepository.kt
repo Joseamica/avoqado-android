@@ -1237,7 +1237,7 @@ class TableServiceRepository @Inject constructor(
      * cuenta original) simplemente no se mapean.
      */
     suspend fun splitOrderBySeat(venueId: String, orderId: String, seats: List<Int>): Result<Aplicado> = runCatching {
-        detrasDeSuSeparacion(venueId, orderId)
+        if (tipoVaDetras(venueId, orderId)) throw PorLaCola() // el SERVIDOR le copia a cada cuenta el tipo que tenga en ese momento
         apiService.splitOrderBySeat(venueId, orderId)
         syncOutbox.anotarHechoEnLinea(venueId, "SPLIT_BY_SEAT", orderId)
         Aplicado.AHORA
@@ -1596,6 +1596,7 @@ class TableServiceRepository @Inject constructor(
     suspend fun updateOrderDetails(venueId: String, orderId: String, request: OrderDetailsRequest, alGuardarse: suspend () -> Unit = {}): Result<DetallesGuardados> {
         // Antes de leer la cola: mientras se lee, la apertura puede subir y el id dejar de verse local (como en [mandarCargo]).
         val eraLocal = esIdLocal(orderId)
+        val quien = secureStorage.userId
         fun kotlinx.serialization.json.JsonObjectBuilder.cambio() {
             putOrderRef(orderId, eraLocal)
             cacheJson.encodeToJsonElement(OrderDetailsRequest.serializer(), request)
@@ -1618,7 +1619,8 @@ class TableServiceRepository @Inject constructor(
                     kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { // ya lo tocó: que se salga de la mesa no lo pierde
                         guardandoTipo.withLock {
                             directo = !eraLocal && !tipoVaDetras(venueId, orderId)
-                            syncOutbox.enqueue(venueId, "UPDATE_DETAILS", kotlinx.serialization.json.buildJsonObject { cambio() }, id = id, retenido = directo)
+                            syncOutbox.enqueue(venueId, "UPDATE_DETAILS", kotlinx.serialization.json.buildJsonObject { cambio() }, id = id, retenido = directo,
+                                expectedActorStaffId = quien)
                         }
                     }
                     alGuardarse()
@@ -1639,12 +1641,15 @@ class TableServiceRepository @Inject constructor(
     }
 
     /** hz:0dc01bdd:D1: el tipo de la cuenta que se eligió en este aparato y todavía no sube; null = nada, o no se pudo leer. */
-    suspend fun tipoPorSubir(venueId: String, orderId: String): String? = null
+    suspend fun tipoPorSubir(venueId: String, orderId: String): String? = try {
+        val nacioComo = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { draftStore.load(venueId, orderId).cachedCheck?.separadaDe?.newLocalOrderId }
+        syncOutbox.tiposElegidos(venueId, setOfNotNull(orderId, nacioComo)).lastOrNull { !it.confirmado }?.tipo
+    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
 
     /** Dos toques seguidos: el segundo tiene que ver la fila del primero. */
     private val guardandoTipo = Mutex()
 
-    /** hz:0dc01bdd:D1: con otro tipo de la cuenta por subir, o su separación, éste va detrás: directo, el de antes llegaría después y le ganaría. */
+    /** hz:0dc01bdd:D1: con otro tipo de la cuenta por subir, o su separación, va detrás: directo, el de antes llegaría después y le ganaría. */
     private suspend fun tipoVaDetras(venueId: String, orderId: String): Boolean = try {
         syncOutbox.separacionEnCamino(venueId, orderId) || syncOutbox.tiposElegidos(venueId, llavesEnLaCola(venueId, orderId)).any { !it.confirmado }
     } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { true }

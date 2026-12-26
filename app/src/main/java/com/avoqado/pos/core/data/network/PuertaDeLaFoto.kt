@@ -20,28 +20,31 @@ import okio.Buffer
  * MESA (`clearTableInTransaction`): nunca toca el saldo de una cuenta, así que no invalida la foto. Era la que, justo después de
  * cobrar sin red, borraba la foto y dejaba la mesa en «Saldo por confirmar» al reabrir. Y «Terminar comanda» de la cocina
  * (`POST …/kds/orders/{id}/finish`, hz:6ee38407:D2 R3-1): sólo cambia la preparación de la comanda, nunca el saldo de una cuenta, y su
- * cuerpo de un solo uso contaría como que menciona todas las mesas. Y los detalles de la cuenta (`POST …/orders/{id}/details`) si sólo cambian
- * su tipo de pedido (hz:0dc01bdd:D1): no cambia lo que se debe, y sin respuesta la mesa se quedaba sin poder cobrarse sin internet.
+ * cuerpo de un solo uso contaría como que menciona todas las mesas.
+ *
+ * Los detalles de la cuenta (`POST …/orders/{id}/details`) que sólo cambian su tipo de pedido (hz:0dc01bdd:D1) no mueven lo que se debe: la foto
+ * se queda, también sin respuesta. Sólo la borra un rechazo: la cuenta ya no es la de la foto (otra caja la cobró).
  */
 class PuertaDeLaFoto(private val fotos: FotosDeMesas) : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
         val ruta = request.url.encodedPath
         if (request.method == "GET" || request.method == "HEAD" || EXCEPCIONES.any { ruta.endsWith(it) } ||
-            request.method == "POST" && (LIBERAR_MESA.matches(ruta) || TERMINAR_COMANDA.matches(ruta) ||
-                DETALLES.matches(ruta) && cuerpoDe(request)?.let { SyncOutbox.soloCambiaElTipo("UPDATE_DETAILS", it) } == true)) return chain.proceed(request)
+            request.method == "POST" && (LIBERAR_MESA.matches(ruta) || TERMINAR_COMANDA.matches(ruta))) return chain.proceed(request)
         val ronda = request.method == "POST" && RONDA.matches(ruta)
-        val escritura = fotos.empezarEscritura(diferida = ronda) { textoDe(request) }
+        val soloTipo = request.method == "POST" && DETALLES.matches(ruta) && cuerpoDe(request)?.let { SyncOutbox.soloCambiaElTipo("UPDATE_DETAILS", it) } == true
+        val escritura = fotos.empezarEscritura(diferida = ronda || soloTipo) { textoDe(request) }
         // B3: la ruta (nunca el cuerpo) de cada escritura que tocó una mesa vigilada.
-        if (escritura.ids.isNotEmpty()) android.util.Log.d(TAG, "${if (ronda) "Ronda en vuelo sobre" else "Foto borrada por"} ${request.method} $ruta")
+        if (escritura.ids.isNotEmpty()) android.util.Log.d(TAG, "${if (ronda || soloTipo) "En vuelo sobre" else "Foto borrada por"} ${request.method} $ruta")
         val response = try { chain.proceed(request) } catch (e: Throwable) { fotos.terminarEscritura(escritura); throw e }
         // hz:4e87da3e:D9: un 401 es un rechazo de la SESIÓN antes de tocar la cuenta (la de quien salió en un «Cambiar usuario», o una
         // que ya se cerró): la ronda no se aplicó y la foto sigue siendo verdad. Igual que el 409, no la borra.
-        val borrar = ronda && (response.code in 200..299 || (response.code in 400..499 && response.code != 409 && response.code != 401))
+        val borrar = ronda && (response.code in 200..299 || (response.code in 400..499 && response.code != 409 && response.code != 401)) ||
+            soloTipo && response.code in 400..499 && response.code != 401 && response.code != 403 // sin sesión o sin permiso no dice nada de la cuenta
         // Lo que ya pasó no se convierte en falla de red: si el disco no deja borrar, la foto queda muerta y la respuesta sigue
         // tal cual (un 4xx es rechazo y la ronda no queda pendiente sumando).
         fotos.terminarEscritura(escritura, borrar)
-        if (borrar && escritura.ids.isNotEmpty()) android.util.Log.d(TAG, "Foto borrada al volver la ronda (${response.code}) $ruta")
+        if (borrar && escritura.ids.isNotEmpty()) android.util.Log.d(TAG, "Foto borrada al volver (${response.code}) $ruta")
         return response
     }
 
