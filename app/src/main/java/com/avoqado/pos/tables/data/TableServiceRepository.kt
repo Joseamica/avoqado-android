@@ -1640,10 +1640,18 @@ class TableServiceRepository @Inject constructor(
         return resultado.onFailure { Log.e(TAG, "❌ updateOrderDetails failed: ${it.message}") }
     }
 
-    /** hz:0dc01bdd:D1: el tipo de la cuenta que se eligió en este aparato y todavía no sube; null = nada, o no se pudo leer. */
-    suspend fun tipoPorSubir(venueId: String, orderId: String): String? = try {
+    /** hz:0dc01bdd:D1: se llama justo antes de pedir una cuenta fuera de la mesa; va con ella a [tipoElegidoAqui]. null = no se pudo leer la cola. */
+    suspend fun alPedirLaCuenta(venueId: String): com.avoqado.pos.core.data.sync.AlPedirLaCuenta? =
+        try { syncOutbox.alPedirLaCuenta(venueId) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
+
+    /**
+     * hz:0dc01bdd:D1: el tipo de la cuenta que se eligió en este aparato y que la lectura pedida en [alPedir] todavía no trae (la misma regla que en
+     * la mesa); null = manda lo leído, o no se pudo leer. Sin [alPedir] no se sabe qué traía: vale lo elegido aquí.
+     */
+    suspend fun tipoElegidoAqui(venueId: String, orderId: String, alPedir: com.avoqado.pos.core.data.sync.AlPedirLaCuenta?): String? = try {
         val nacioComo = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { draftStore.load(venueId, orderId).cachedCheck?.separadaDe?.newLocalOrderId }
-        syncOutbox.tiposElegidos(venueId, setOfNotNull(orderId, nacioComo)).lastOrNull { !it.confirmado }?.tipo
+        syncOutbox.tiposElegidos(venueId, setOfNotNull(orderId, nacioComo))
+            .let { com.avoqado.pos.core.data.sync.tipoDelPedido(it, alPedir?.leidaHasta(it) ?: 0, leido = null) }
     } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
 
     /** Dos toques seguidos: el segundo tiene que ver la fila del primero. */

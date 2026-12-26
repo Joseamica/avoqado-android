@@ -176,8 +176,13 @@ class OrdersViewModel @Inject constructor(
 
     private suspend fun cargarDetalle(orderId: String, silencioso: Boolean = false, reintento: Boolean = false): com.avoqado.pos.orders.data.model.OrderDetail? {
         val propia = libretaPropia
-        return if (propia != null) propia.loadOrderDetail(orderId, silencioso, reintento) else repository.loadOrderDetail(orderId, silencioso, reintento)
+        val alPedir = secureStorage.venueId?.let { cuentas?.alPedirLaCuenta(it) }
+        return (if (propia != null) propia.loadOrderDetail(orderId, silencioso, reintento) else repository.loadOrderDetail(orderId, silencioso, reintento))
+            ?.also { ultimaLectura = it to alPedir }
     }
+
+    /** hz:0dc01bdd:D1: el último detalle que contestó el SERVIDOR y cómo iba la cola al pedirlo: qué tipo elegido aquí ya trae. */
+    private var ultimaLectura: Pair<com.avoqado.pos.orders.data.model.OrderDetail, com.avoqado.pos.core.data.sync.AlPedirLaCuenta?>? = null
 
     val selectedOrder: StateFlow<com.avoqado.pos.orders.data.model.OrderDetail?> get() = libretaPropia?.selectedOrder ?: repository.selectedOrder
     val isLoading = repository.isLoading
@@ -464,8 +469,8 @@ class OrdersViewModel @Inject constructor(
                     _mensajeDeReimpresion.value = MensajeDeReimpresion(orderId, "No hay productos para reimprimir en esta cuenta")
                     return@launch
                 }
-                // hz:0dc01bdd:D1: el que se eligió en este aparato y todavía no sube no viene en la cuenta que ve Cuentas.
-                val tipo = venueId?.let { cuentas?.tipoPorSubir(it, order.id) }?.let { alDia.copy(type = it).orderType?.label } ?: tipoElegidoEnElPos(alDia)
+                // hz:0dc01bdd:D1: el que se eligió en este aparato puede no venir en la cuenta que ve Cuentas, aunque ya haya subido.
+                val tipo = venueId?.let { cuentas?.tipoElegidoAqui(it, order.id, ultimaLectura?.takeIf { leida -> leida.first == alDia }?.second) }?.let { alDia.copy(type = it).orderType?.label } ?: tipoElegidoEnElPos(alDia)
                 val estado = comandaDispatcher.dispatch(
                     venueId = venueId,
                     lines = lineas,

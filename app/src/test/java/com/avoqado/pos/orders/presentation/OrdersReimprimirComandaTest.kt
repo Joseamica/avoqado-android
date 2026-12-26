@@ -200,13 +200,28 @@ class OrdersReimprimirComandaTest {
     fun `D1 la reimpresion dice el tipo que este aparato todavia no sube`() = runTest {
         every { repository.selectedOrder } returns MutableStateFlow(ordenDePrueba.copy(type = "DINE_IN", source = "TPV", esDeMesa = true))
         for ((porSubir, esperado) in listOf("PICKUP" to "Recoger · REIMPRESIÓN", "TAKEOUT" to "Para llevar · REIMPRESIÓN", null to "REIMPRESIÓN")) {
-            val mesas = mockk<com.avoqado.pos.tables.data.TableServiceRepository>(relaxed = true) { coEvery { tipoPorSubir("venue-1", "orden-1") } returns porSubir }
+            val mesas = mockk<com.avoqado.pos.tables.data.TableServiceRepository>(relaxed = true) { coEvery { tipoElegidoAqui("venue-1", "orden-1", any()) } returns porSubir }
             createViewModel(mesas).apply { selectOrder("orden-1"); reimprimirComanda("orden-1") }
             assertEquals("$porSubir", esperado, dispatcherFalso.ultimoOrderType)
         }
         every { repository.selectedOrder } returns MutableStateFlow(ordenDePrueba.copy(type = "PICKUP", source = "TPV", esDeMesa = true))
-        createViewModel(mockk(relaxed = true) { coEvery { tipoPorSubir(any(), any()) } returns "DINE_IN" }).apply { selectOrder("orden-1"); reimprimirComanda("orden-1") }
+        createViewModel(mockk(relaxed = true) { coEvery { tipoElegidoAqui(any(), any(), any()) } returns "DINE_IN" }).apply { selectOrder("orden-1"); reimprimirComanda("orden-1") }
         assertEquals("REIMPRESIÓN", dispatcherFalso.ultimoOrderType)
+    }
+
+    /** hz:0dc01bdd:D1 (Codex r5 #4): se confirma con la cuenta ya abierta. Vale la cola de cuando se pidió ESA cuenta, no la de un intento que falló. */
+    @Test
+    fun `D1 la reimpresion pregunta con la cola de cuando se leyo la cuenta a la vista`() = runTest {
+        val leida = ordenDePrueba.copy(type = "DINE_IN", source = "TPV", esDeMesa = true)
+        every { repository.selectedOrder } returns MutableStateFlow(leida)
+        coEvery { repository.loadOrderDetail("orden-1", any(), any()) } returnsMany listOf(leida, null)
+        val (alLeer, alFallar) = List(2) { com.avoqado.pos.core.data.sync.AlPedirLaCuenta(it.toLong(), emptySet()) }
+        val mesas = mockk<com.avoqado.pos.tables.data.TableServiceRepository>(relaxed = true) {
+            coEvery { alPedirLaCuenta("venue-1") } returnsMany listOf(alLeer, alFallar)
+            coEvery { tipoElegidoAqui("venue-1", "orden-1", any()) } answers { "PICKUP".takeIf { thirdArg<Any?>() === alLeer } }
+        }
+        createViewModel(mesas).apply { selectOrder("orden-1"); selectOrder("orden-1"); reimprimirComanda("orden-1") }
+        assertEquals("Recoger · REIMPRESIÓN", dispatcherFalso.ultimoOrderType)
     }
 
     /**

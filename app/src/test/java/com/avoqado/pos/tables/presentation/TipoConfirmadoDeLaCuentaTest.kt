@@ -352,13 +352,16 @@ class TipoConfirmadoDeLaCuentaTest : ConTabletaDePrueba() {
         assertEquals(emptyList<String>(), tablet.enLaCola())
     }
 
-    /** Lo que Cuentas le pregunta a la mesa antes de reimprimir (Codex r4 #6). */
-    @Test fun `el tipo por subir de una cuenta se sabe fuera de la mesa hasta que sube`() = runTest {
+    /** Lo que Cuentas le pregunta a la mesa antes de reimprimir (Codex r4 #6 y r5 #4): la misma regla, con la lectura que tiene a la vista. */
+    @Test fun `el tipo elegido aqui se sabe fuera de la mesa hasta que una lectura ya lo trae`() = runTest {
         elige(mesa4EnPantalla(), "TAKEOUT")
         tablet.encolar("UPDATE_DETAILS", """{"orderId":"o-otra","orderType":"DELIVERY"}""")
-        assertEquals("TAKEOUT", tablet.repo.tipoPorSubir(SUCURSAL, "o1"))
+        val leidaAntesDeSubir = tablet.repo.alPedirLaCuenta(SUCURSAL)
+        assertEquals("TAKEOUT", tablet.repo.tipoElegidoAqui(SUCURSAL, "o1", leidaAntesDeSubir))
         subeLaCola { _, _ -> confirmado() }
-        assertEquals("ya subió: manda lo que diga el SERVIDOR", null, tablet.repo.tipoPorSubir(SUCURSAL, "o1"))
+        assertEquals("subió con esa cuenta a la vista, que no lo trae", "TAKEOUT", tablet.repo.tipoElegidoAqui(SUCURSAL, "o1", leidaAntesDeSubir))
+        assertEquals("no se sabe qué traía", "TAKEOUT", tablet.repo.tipoElegidoAqui(SUCURSAL, "o1", null))
+        assertEquals("leída después: manda lo que diga el SERVIDOR", null, tablet.repo.tipoElegidoAqui(SUCURSAL, "o1", tablet.repo.alPedirLaCuenta(SUCURSAL)))
     }
 
     /** La separación entró y su respuesta se perdió: la cuenta nueva se abre desde el plano, ya con su folio, antes de que suba lo demás. */

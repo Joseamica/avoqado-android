@@ -45,8 +45,8 @@ class TableRoundDraftStore(private val directory: File, private val alDisco: (Fi
         /** hz:0dc01bdd:D1: hasta qué fila de la cola ya venía en [cachedCheck] el tipo de pedido elegido aquí. Viaja siempre con ella. */
         val leidaHasta: Long? = null,
     ) {
-        /** Sin cuenta leída, nada. Una guardada antes de que esto existiera se leyó después de todo lo ya confirmado. */
-        val tiposLeidosHasta: Long get() = leidaHasta ?: if (cachedCheck == null) 0 else Long.MAX_VALUE
+        /** Una guardada antes de que esto existiera no dice qué traía: vale lo elegido aquí hasta que se vuelva a leer (Codex r5 #2). */
+        val tiposLeidosHasta: Long get() = leidaHasta ?: 0
     }
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private fun file(venueId: String, orderId: String): File {
