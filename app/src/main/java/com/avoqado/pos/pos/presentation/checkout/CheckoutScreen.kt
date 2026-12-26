@@ -1244,7 +1244,7 @@ fun CheckoutScreen(
                     )
 
                     // hz:0dc01bdd:D3 (Codex r1 #5): en el teléfono el carrito vacío no se puede abrir; se elige aquí.
-                    TipoDeLaVenta(cartState.orderType, vendeComida, Modifier.padding(bottom = AvoqadoTheme.spacing.sm)) { cartViewModel.setOrderType(it) }
+                    TipoDeLaVenta(cartState.orderType, vendeComida, Modifier.padding(bottom = AvoqadoTheme.spacing.md)) { cartViewModel.setOrderType(it) }
 
                     // Tab selector
                     TabSelectorView(

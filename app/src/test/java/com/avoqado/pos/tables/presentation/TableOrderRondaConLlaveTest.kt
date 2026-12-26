@@ -882,7 +882,7 @@ class TableOrderRondaConLlaveTest {
             vm.loadCheck()
             advanceUntilIdle()
             org.junit.Assert.assertFalse(vm.puedeCambiarElTipo())
-            assertEquals(MESA_YA_PAGADA, vm.blockedNotice.value)
+            assertEquals("La cuenta ya se pagó: el tipo de pedido ya no se cambia.", vm.actionMessage.value)
         } finally { vm.viewModelScope.cancel() }
         // La pantalla completa no se monta aquí: se vigila que la pastilla y Acciones abran la ventana por la misma puerta.
         val pantalla = java.io.File("src/main/java/com/avoqado/pos/tables/presentation/TableOrderScreen.kt").readText()
