@@ -1108,9 +1108,9 @@ fun IssueRefundSheet(
                             if (tab == RefundTab.AMOUNT && paymentTipAmount > 0) {
                                 Text(
                                     text = if (includeTip) {
-                                        "Incluye la propina del mesero"
+                                        "Incluye la propina"
                                     } else {
-                                        "Sin tocar la propina del mesero"
+                                        "Sin tocar la propina"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1122,7 +1122,7 @@ fun IssueRefundSheet(
                                     text = if (propinaArticulosCents != null) {
                                         "Incluye ${formatMoney(propinaArticulos)} de propina"
                                     } else {
-                                        "Sin tocar la propina del mesero"
+                                        "Sin tocar la propina"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -2100,9 +2100,9 @@ private fun FilaIncluirPropina(
                 Text(
                     text = when {
                         porArticulos && includeTip -> "Se devuelve también la propina."
-                        porArticulos -> "Solo se reembolsan los productos; la propina del mesero queda intacta."
+                        porArticulos -> "Solo se reembolsan los productos; la propina queda intacta."
                         includeTip -> "Se reparte proporcional entre venta y propina del pago original."
-                        else -> "Solo se reembolsa el producto; la propina del mesero queda intacta."
+                        else -> "Solo se reembolsa el producto; la propina queda intacta."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

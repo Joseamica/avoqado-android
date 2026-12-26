@@ -256,8 +256,8 @@ class EmitirReembolsoEnLaEscenaTest {
         waitForIdle()
         val mitad = 1007.dp / 2
         aLaIzquierda(mitad, "Selecciona el importe a reembolsar", "Incluir propina en el reembolso")
-        aLaDerecha(mitad, "Motivo del reembolso", "Importe a reembolsar", "Incluye la propina del mesero", "Reembolsar")
-        aLaVista("Selecciona el importe a reembolsar", "Incluir propina en el reembolso", "Incluye la propina del mesero", "Reembolsar")
+        aLaDerecha(mitad, "Motivo del reembolso", "Importe a reembolsar", "Incluye la propina", "Reembolsar")
+        aLaVista("Selecciona el importe a reembolsar", "Incluir propina en el reembolso", "Incluye la propina", "Reembolsar")
 
         onNode(hasSetTextAction()).performTextInput("12.50")
         waitForIdle()
@@ -479,7 +479,7 @@ class EmitirReembolsoEnLaEscenaTest {
         assertTrue(!seVeEntero("Reembolsar"), "montaje: sin deslizar, el botón no cabe: ${bordes("Reembolsar")}")
 
         repeat(3) { deslizar(750.dp, 250.dp, 80.dp) }
-        aLaVista("Selecciona un motivo", "Incluye la propina del mesero", "Reembolsar", "12.50")
+        aLaVista("Selecciona un motivo", "Incluye la propina", "Reembolsar", "12.50")
         onNode(hasSetTextAction()).assertIsFocused()
     }
 

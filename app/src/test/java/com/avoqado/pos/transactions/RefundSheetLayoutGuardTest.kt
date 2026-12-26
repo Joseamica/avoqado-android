@@ -151,7 +151,7 @@ class RefundSheetLayoutGuardTest {
         )
         assertEquals(1, invocaciones(piezas.queSeDevuelve, "importeYSuPropina"))
         assertEquals("Los dos lados no pueden pintar el campo.", 0, invocaciones(piezas.dosColumnas, "importeYSuPropina"))
-        listOf("Incluye la propina del mesero", "Sin tocar la propina del mesero", "Importe a reembolsar").forEach {
+        listOf("Incluye la propina", "Sin tocar la propina", "Importe a reembolsar").forEach {
             assertTrue("«$it» dejó el cierre: tiene que leerse junto al botón.", piezas.cierre.contains(it))
         }
     }
