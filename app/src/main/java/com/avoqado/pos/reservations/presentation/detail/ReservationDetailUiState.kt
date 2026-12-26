@@ -67,6 +67,8 @@ data class ReservationDetailUiState(
     val cuentaSinCobrar: CuentaSinCobrar?
         get() = reservation?.takeIf { it.status == ReservationStatus.CHECKED_IN || it.status == ReservationStatus.COMPLETED }?.unpaidOrder
             ?.takeIf { it != cobradaAqui }
+            // hz:0e9fdf20:D4: se abrió sin descontar lo que ya pagó. Mientras se pueda deshacer la llegada, eso es lo que dice la ficha.
+            ?.takeUnless { canUndoCheckIn && it.id == reservation.depositQuestion?.orderWithoutDeposit?.id }
 
     /** La franja ámbar: lo que la corrección dejó pendiente y nadie ha marcado resuelto. */
     val openPendingTexts: List<String>
