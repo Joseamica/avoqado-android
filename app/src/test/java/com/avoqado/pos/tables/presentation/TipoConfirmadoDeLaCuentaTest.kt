@@ -506,9 +506,8 @@ class TipoConfirmadoDeLaCuentaTest : ConTabletaDePrueba() {
         esperarHasta("mandar la ronda") { mandada && !pantalla.isLoadingCheck.value }
 
         assertEquals("PICKUP", pantalla.tipoDeLaCuenta())
-        val pedidos = mutableListOf<List<com.avoqado.pos.core.domain.printing.ComandaDispatcher.Pedido>>()
-        io.mockk.verify { tablet.cocina.despacharEnFondo(any(), any(), capture(pedidos), any(), any(), any(), any(), any()) }
-        assertEquals(listOf("Mesa 4 · Recoger"), pedidos.flatten().map { it.orderType })
+        esperarHasta("mandarla a la cocina") { hojas().isNotEmpty() } // sale aparte de la ronda
+        assertEquals(listOf("Mesa 4 · Recoger"), hojas())
     }
 
     // MARK: - Elegir el tipo no quita el cobro
