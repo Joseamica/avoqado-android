@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -42,6 +43,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PersonRemove
 import androidx.compose.material.icons.filled.ShoppingCart
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -484,14 +486,13 @@ fun CartPanelView(
                         .padding(vertical = AvoqadoTheme.spacing.xl),
                     horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.md),
                 ) {
-                    // "Guardar carrito" button (outlined)
+                    // "Guardar carrito" button (outlined). En 360 dp, a la mitad, «Cobrar $800.00» se partía: ahí toma lo que sobra, como en Mesas (hz:0dc01bdd:D13).
                     OutlinedButton(
                         onClick = onSaveCart,
                         enabled = cartState.items.none { it.locked },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(AvoqadoTheme.dimensions.buttonLarge),
+                        modifier = (if (useDenseTabletLayout) Modifier.weight(1f) else Modifier).heightIn(min = AvoqadoTheme.dimensions.buttonLarge),
                         shape = RoundedCornerShape(50),
+                        contentPadding = if (useDenseTabletLayout) ButtonDefaults.ContentPadding else PaddingValues(horizontal = AvoqadoTheme.spacing.lg),
                     ) {
                         Text(
                             text = "Guardar carrito",
@@ -510,6 +511,7 @@ fun CartPanelView(
                         modifier = Modifier.weight(1f),
                         enabled = primaryActionEnabled,
                         tecla = teclaCobrar,
+                        horizontalPadding = if (useDenseTabletLayout) AvoqadoTheme.adaptive.primaryButtonHorizontalPadding else AvoqadoTheme.spacing.md,
                     )
                 }
             }
