@@ -72,20 +72,23 @@ class QuarantineViewModel @Inject constructor(
 
     /** Checadas de esta sucursal que el SERVIDOR no aceptó: «Reintentar» o «Descartar». Nunca se van solas: son horas de alguien. */
     val checadasPorRevisar: StateFlow<List<com.avoqado.pos.timeclock.data.ChecadaPendienteEntity>> =
-        (colaDeChecadas?.let { cola -> secureStorage.venueId?.let(cola::porRevisar) } ?: kotlinx.coroutines.flow.flowOf(emptyList()))
+        (colaDeChecadas?.porRevisar ?: kotlinx.coroutines.flow.flowOf(emptyList()))
             .stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Eagerly, emptyList())
 
     private val _reintentandoChecada = MutableStateFlow<String?>(null)
     val reintentandoChecada: StateFlow<String?> = _reintentandoChecada.asStateFlow()
 
+    private fun estaEnLaLista(llave: String) = checadasPorRevisar.value.any { it.llave == llave }
+
     fun reintentarChecada(llave: String) {
         val cola = colaDeChecadas ?: return
-        if (!canResolve || _reintentandoChecada.value != null) return
+        if (!canResolve || !estaEnLaLista(llave) || _reintentandoChecada.value != null) return
         _reintentandoChecada.value = llave
         viewModelScope.launch {
             try {
                 when (val r = cola.reintentar(llave)) {
-                    is com.avoqado.pos.timeclock.data.RespuestaDeChecada.Subio -> _successMessage.value = "Checada registrada"
+                    is com.avoqado.pos.timeclock.data.RespuestaDeChecada.Subio -> _successMessage.value =
+                        if (r.cerradoA != null) "Ese turno ya estaba cerrado: la salida quedó anotada en Asistencia" else "Checada registrada"
                     is com.avoqado.pos.timeclock.data.RespuestaDeChecada.Rechazada ->
                         _errorMessage.value = com.avoqado.pos.timeclock.data.motivoDeChecada(r.codigo, r.mensaje)
                     else -> _errorMessage.value = "Todavía no se confirma: la checada sigue guardada en este aparato y sube sola."
@@ -99,7 +102,7 @@ class QuarantineViewModel @Inject constructor(
     /** Ya confirmado en la pantalla. */
     fun descartarChecada(llave: String) {
         val cola = colaDeChecadas ?: return
-        if (!canResolve) return
+        if (!canResolve || !estaEnLaLista(llave)) return
         viewModelScope.launch {
             cola.quitar(llave)
             _successMessage.value = "Checada descartada"

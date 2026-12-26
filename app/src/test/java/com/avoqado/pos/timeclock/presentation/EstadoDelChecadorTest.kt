@@ -523,6 +523,13 @@ class EstadoDelChecadorTest {
             acuseDeLaChecada("Descanso iniciado", "", "09:02", sinRed.copy(sinConexion = false)))
     }
 
+    @Test fun `El acuse de una salida que llego a un turno ya cerrado no dice registrada`() {
+        val r = com.avoqado.pos.timeclock.data.ChecadaRegistrada(horas = 0.0, cerradoA = "2026-12-26T02:00:00.000Z")
+        assertEquals("Ese turno ya se cerró a las 20:00. Tu salida de las 04:00 quedó anotada para tu gerente.", acuseDeLaSalida("04:00", r, "20:00"))
+        assertEquals("Ese turno ya se cerró. Tu salida de las 04:00 quedó anotada para tu gerente.", acuseDeLaSalida("04:00", r, null))
+        assertEquals("Salida registrada a las 18:00. Trabajaste 8 h 30 min.", acuseDeLaSalida("18:00", r.copy(horas = 8.5, cerradoA = null), null))
+    }
+
     // MARK: - T2 · «Hola, X» no se queda abierto (como un kiosco)
 
     @Test fun `Identificado y 60 s sin tocar nada vuelve al teclado, y un toque reinicia la cuenta`() = runTest {

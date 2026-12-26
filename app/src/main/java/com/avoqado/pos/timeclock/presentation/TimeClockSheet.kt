@@ -167,10 +167,7 @@ fun TimeClockSheet(
             checar(TipoDeChecada.ENTRADA) { hora, r -> acuseDeLaChecada("Entrada", " registrada", hora, r) }
         }
     }
-    fun marcarSalida() = checar(TipoDeChecada.SALIDA) { hora, r ->
-        // Las horas netas del SERVIDOR (sin descansos); la caja nunca las resta a mano (W3).
-        acuseDeLaChecada("Salida", " registrada", hora, r) + r.horas?.let { " Trabajaste ${horasEnPalabras(it)}." }.orEmpty()
-    }
+    fun marcarSalida() = checar(TipoDeChecada.SALIDA) { hora, r -> acuseDeLaSalida(hora, r, r.cerradoA?.let(::formatClockInTime)) }
 
     // T2: identificado y 60 s sin tocar nada, de vuelta al teclado (como un kiosco). Con el acuse en pantalla no corre: «Entendido»
     // cierra la hoja.
@@ -640,6 +637,13 @@ internal fun acuseDeLaChecada(que: String, verbo: String, hora: String, r: Checa
     if (!r.guardadaAqui) return "$que$verbo a las $hora$detalle."
     val sola = if (verbo.isEmpty()) "solo" else "sola"   // el descanso · la entrada, la salida
     return "$que a las $hora$detalle · ${if (r.sinConexion) "Sin conexión: se" else "Se"} guardó en este aparato y sube $sola."
+}
+
+/** [cerradoA]: el turno ya estaba cerrado a esa hora (a las 4:00, o lo corrigió el gerente) y esta salida no lo cambió. No se dice «registrada». */
+internal fun acuseDeLaSalida(hora: String, r: ChecadaRegistrada, cerradoA: String?): String {
+    if (r.cerradoA != null) return "Ese turno ya se cerró${cerradoA?.let { " a las $it" }.orEmpty()}. Tu salida de las $hora quedó anotada para tu gerente."
+    // Las horas netas del SERVIDOR (sin descansos); la caja nunca las resta a mano (W3).
+    return acuseDeLaChecada("Salida", " registrada", hora, r) + r.horas?.let { " Trabajaste ${horasEnPalabras(it)}." }.orEmpty()
 }
 
 /** Las horas netas del SERVIDOR en palabras: 5.33 → «5 h 20 min». */

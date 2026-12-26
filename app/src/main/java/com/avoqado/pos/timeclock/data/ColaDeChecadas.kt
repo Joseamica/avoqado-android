@@ -15,11 +15,15 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -55,7 +59,9 @@ interface TransporteDeChecadas {
 
 /** Qué significa lo que contestó el SERVIDOR a una checada. */
 sealed interface RespuestaDeChecada {
-    data class Subio(val timeEntryId: String, val horas: Double? = null, val fotoGuardada: Boolean = false) : RespuestaDeChecada
+    /** [cerradoA]: la Salida llegó a un turno que ya estaba cerrado a esa hora y no lo cambió; quedó anotada para el gerente. */
+    data class Subio(val timeEntryId: String, val horas: Double? = null, val fotoGuardada: Boolean = false, val cerradoA: String? = null) :
+        RespuestaDeChecada
 
     /** La rechazó. [definitivo]: no se arregla sola. Si no, otra checada puede venir en camino y se reintenta [PLAZO_DE_UN_CHOQUE_MS]. */
     data class Rechazada(
@@ -76,6 +82,8 @@ data class ChecadaRegistrada(
     val fotoGuardada: Boolean = false,
     val guardadaAqui: Boolean = false,
     val sinConexion: Boolean = false,
+    /** [RespuestaDeChecada.Subio.cerradoA]. */
+    val cerradoA: String? = null,
 )
 
 /** Un turno que nadie cerró tarda hasta 36 h en cerrarse solo: pasado esto, lo que sigue chocando lo ve una persona. */
@@ -83,6 +91,9 @@ internal const val PLAZO_DE_UN_CHOQUE_MS = 48 * 3_600_000L
 
 /** Lo más que la persona espera con el dedo en el botón antes de oír «se guardó en este aparato». */
 internal const val PLAZO_ENFRENTE_MS = 12_000L
+
+/** La espera más larga entre dos intentos. Una que apunta más lejos se anotó con el reloj adelantado, y ya lo corrigieron. */
+private val ESPERA_MAXIMA_MS = esperaAntesDeReintentar(Int.MAX_VALUE)
 
 /** Cada cuánto se revisa la fila aunque nada la despierte. */
 private const val PULSO_MS = 60_000L
@@ -93,7 +104,7 @@ private const val DESFASE_CREIBLE_MS = 2 * 60_000L
 /** Los rechazos que no se arreglan solos. Los demás con código se reintentan: otra checada puede venir en camino. */
 private val DEFINITIVOS = setOf(
     "HORA_FUERA_DE_RANGO", "PERSONA_DADA_DE_BAJA", "FIRMA_INVALIDA", "ATTENDANCE_DISABLED", "SALIDA_ANTES_DE_ENTRADA", "LLAVE_REUSADA",
-    "YA_TIENE_SALIDA", "SALIDA_SE_ENCIMA", "DESCANSO_SE_ENCIMA", "DESCANSO_ANTES_DE_ENTRADA",
+    "YA_TIENE_SALIDA", "SALIDA_SE_ENCIMA", "DESCANSO_ANTES_DE_ENTRADA",
 )
 private const val EN_PROCESO = "CHECADA_EN_PROCESO"
 private const val ENTRADA_NO_ENCONTRADA = "ENTRADA_NO_ENCONTRADA"
@@ -108,7 +119,10 @@ internal fun leerRespuestaDeChecada(r: RespuestaHttp): RespuestaDeChecada {
     if (r.code in 200..299) {
         // Un 2xx sin la checada no confirma nada: es el portal del WiFi o un proxy.
         val turno = cuerpo?.texto("timeEntryId") ?: return RespuestaDeChecada.SinSaber("SIN_CONFIRMACION")
-        return RespuestaDeChecada.Subio(turno, cuerpo.dato("totalHours")?.doubleOrNull, cuerpo.dato("fotoGuardada")?.booleanOrNull == true)
+        return RespuestaDeChecada.Subio(
+            turno, cuerpo.dato("totalHours")?.doubleOrNull, cuerpo.dato("fotoGuardada")?.booleanOrNull == true,
+            cerradoA = cuerpo.texto("hora").takeIf { cuerpo.dato("salidaNoUsada")?.booleanOrNull == true },
+        )
     }
     val codigo = cuerpo?.texto("code")
     val esDeForma = codigo == null && r.code == 400 && cuerpo?.texto("message") != null
@@ -137,7 +151,7 @@ internal fun siguienteEnSubir(filas: List<ChecadaPendienteEntity>, ahora: Long):
     val atoradas = atoradas(filas)
     for (f in filas) {
         if (f.llaveEntrada in atoradas) continue
-        if (f.proximoIntentoEn <= ahora) return f
+        if (f.proximoIntentoEn !in ahora + 1..ahora + ESPERA_MAXIMA_MS) return f
         if (f.llave !in atoradas) return null
     }
     return null
@@ -196,6 +210,10 @@ class ColaDeChecadas @Inject constructor(
     internal var alcance = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val arrancada = AtomicBoolean()
+
+    /** La sucursal de la sesión: de ella se cuentan y se enseñan las rechazadas. La pone al día `AppState`. */
+    val sucursal = MutableStateFlow<String?>(null)
+
     private val candados = ConcurrentHashMap<String, Mutex>()
     private val esperando = ConcurrentHashMap<String, CompletableDeferred<RespuestaDeChecada?>>()
 
@@ -227,7 +245,7 @@ class ColaDeChecadas @Inject constructor(
         val fila = nueva.copy(arranque = tocada.arranque, instanteMs = tocada.ms)
         dao.guardar(fila)
         return when (val r = mandarYEsperar(fila.llave, fila.staffId)) {
-            is RespuestaDeChecada.Subio -> Result.success(ChecadaRegistrada(r.horas, r.fotoGuardada))
+            is RespuestaDeChecada.Subio -> Result.success(ChecadaRegistrada(r.horas, r.fotoGuardada, cerradoA = r.cerradoA))
             is RespuestaDeChecada.Rechazada ->
                 // Su Entrada puede venir en camino desde otra tablet: no es un error de quien está enfrente.
                 if (r.codigo == ENTRADA_NO_ENCONTRADA && fila.timeEntryId == null) Result.success(ChecadaRegistrada(guardadaAqui = true))
@@ -247,7 +265,9 @@ class ColaDeChecadas @Inject constructor(
 
     // -- «Checadas», en «Operaciones por revisar» --
 
-    fun porRevisar(venueId: String): Flow<List<ChecadaPendienteEntity>> = dao.enRevision(venueId)
+    /** El aviso y la lista salen de aquí: si cada uno leía su sucursal, tras cambiarla la lista seguía en la anterior. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val porRevisar: Flow<List<ChecadaPendienteEntity>> = sucursal.flatMapLatest { it?.let(dao::enRevision) ?: flowOf(emptyList()) }
 
     /** Lo que contestó el SERVIDOR; null si no alcanzó a contestar (sigue en la fila). */
     suspend fun reintentar(llave: String): RespuestaDeChecada? {
@@ -314,7 +334,7 @@ class ColaDeChecadas @Inject constructor(
                 dao.borrar(f.llave)
             }
             is RespuestaDeChecada.Rechazada -> {
-                val desde = f.primerChoqueEn ?: ahora
+                val desde = f.primerChoqueEn?.takeIf { it <= ahora } ?: ahora   // en el futuro: la anotó un reloj adelantado
                 if (r.definitivo || ahora - desde >= PLAZO_DE_UN_CHOQUE_MS) dao.aRevision(f.llave, r.codigo, r.mensaje)
                 else dao.aplazar(f.llave, reintento, desde, r.codigo, r.mensaje)
             }

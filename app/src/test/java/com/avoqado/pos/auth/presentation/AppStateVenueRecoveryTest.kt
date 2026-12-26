@@ -329,16 +329,16 @@ class AppStateVenueRecoveryTest {
     @Test
     fun `hz 45c542ef D4 las checadas que el servidor no acepto suman en por revisar, las de la sucursal abierta`() = runTest {
         var sucursal = "venue-1"
-        fun fila(llave: String) = com.avoqado.pos.timeclock.data.ChecadaPendienteEntity(
-            llave = llave, venueId = "v", staffId = "ana", nombre = "Ana", tipo = "ENTRADA", ocurrioAt = 0, firma = "f",
+        fun fila(llave: String, de: String) = com.avoqado.pos.timeclock.data.ChecadaPendienteEntity(
+            llave = llave, venueId = de, staffId = "ana", nombre = "Ana", tipo = "ENTRADA", ocurrioAt = 0, firma = "f",
         )
         val appState = createAppState(
             true, {}, {}, {}, onOutboxStart = {},
             configurarSesion = { every { venueId } answers { sucursal } },
-            colaDeChecadas = mockk {
-                every { porRevisar("venue-1") } returns MutableStateFlow(listOf(fila("a"), fila("b")))
-                every { porRevisar("venue-2") } returns MutableStateFlow(emptyList())
-            },
+            colaDeChecadas = com.avoqado.pos.timeclock.data.ColaDeChecadas(
+                dao = mockk { every { enRevision(any()) } answers { MutableStateFlow(listOf(fila("a", "venue-1"), fila("b", "venue-1")).filter { it.venueId == firstArg<String>() }) } },
+                transporte = mockk(), memoria = mockk(), red = mockk(),
+            ),
         )
         advanceUntilIdle()
         assertEquals(2, appState.payLaterReviewCount.first())

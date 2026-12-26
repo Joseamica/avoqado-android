@@ -84,6 +84,7 @@ class ColaDeChecadasTest {
         alcance = backgroundScope
         reloj = { HOY + currentTime }
         instante = { InstanteMonotonico("arranque-1", currentTime) }
+        sucursal.value = VENUE
         if (arrancada) start()
     }
 
@@ -226,10 +227,25 @@ class ColaDeChecadasTest {
         assertEquals(EstadoDeChecada.PENDIENTE, dao.todas().single().estado)
         advanceTimeBy(30 * 60_000)
 
-        val fila = cola.porRevisar(VENUE).first().single()
+        val fila = cola.porRevisar.first().single()
         assertEquals("YA_TIENE_ENTRADA", fila.ultimoCodigo)
         assertEquals("Ya tienes entrada registrada.", fila.ultimoMensaje)
-        assertEquals("La bandeja de otra sucursal no la enseña", 0, cola.porRevisar("venue-2").first().size)
+        cola.sucursal.value = "venue-2"
+        assertEquals("La bandeja de otra sucursal no la enseña", 0, cola.porRevisar.first().size)
+    }
+
+    @Test fun `con el reloj adelantado y luego corregido, ni se queda esperando un año ni pierde sus 48 horas`() = runTest {
+        servidor.contesta = { rechazo(409, "YA_TIENE_ENTRADA", "Ya tienes entrada registrada.") }
+        val cola = cola(arrancada = true)
+        cola.reloj = { HOY + 365 * 24 * 3_600_000L + currentTime }
+        cola.checar(checada("e1"))
+        cola.reloj = { HOY + currentTime }
+
+        advanceTimeBy(5 * 60_000)
+        assertTrue("Se reintenta con el reloj corregido: ${servidor.mandadas.size}", servidor.mandadas.size > 1)
+        assertEquals("Todavía le tocan sus 48 h", EstadoDeChecada.PENDIENTE, dao.todas().single().estado)
+        advanceTimeBy(PLAZO_DE_UN_CHOQUE_MS + 30 * 60_000)
+        assertEquals("Y luego la ve una persona", "e1", cola.porRevisar.first().single().llave)
     }
 
     @Test fun `una entrada que va a revision suelta a su salida, que sube sin nombrarla`() = runTest {
@@ -356,7 +372,7 @@ class ColaDeChecadasTest {
         val definitivos = listOf(
             "HORA_FUERA_DE_RANGO" to 422, "PERSONA_DADA_DE_BAJA" to 409, "FIRMA_INVALIDA" to 422, "ATTENDANCE_DISABLED" to 403,
             "SALIDA_ANTES_DE_ENTRADA" to 422, "LLAVE_REUSADA" to 409, "YA_TIENE_SALIDA" to 409, "SALIDA_SE_ENCIMA" to 409,
-            "DESCANSO_SE_ENCIMA" to 409, "DESCANSO_ANTES_DE_ENTRADA" to 422,
+            "DESCANSO_ANTES_DE_ENTRADA" to 422,
         )
         for ((codigo, status) in definitivos) {
             assertEquals(codigo, RespuestaDeChecada.Rechazada(codigo, "No", true, status), leerRespuestaDeChecada(rechazo(status, codigo, "No")))
@@ -370,6 +386,11 @@ class ColaDeChecadasTest {
         )
         assertEquals("2026-12-25T20:00:00.000Z", (leerRespuestaDeChecada(RespuestaHttp(409,
             """{"message":"Ya","code":"YA_TIENE_SALIDA","details":{"clockOutTime":"2026-12-25T20:00:00.000Z"}}""")) as RespuestaDeChecada.Rechazada).clockOutTime)
+
+        // Llegó a un turno que ya estaba cerrado y no lo cambió: 201, con la hora que sí quedó.
+        val noUsada = """{"timeEntryId":"te-1","repetida":false,"hora":"2026-12-25T20:00:00.000Z","totalHours":0,"salidaNoUsada":true}"""
+        assertEquals(RespuestaDeChecada.Subio("te-1", 0.0, cerradoA = "2026-12-25T20:00:00.000Z"), leerRespuestaDeChecada(RespuestaHttp(201, noUsada)))
+        assertNull((leerRespuestaDeChecada(subio()) as RespuestaDeChecada.Subio).cerradoA)
 
         val sinSaber = listOf(
             RespuestaHttp(0, ""), RespuestaHttp(500, """{"message":"x","code":"YA_TIENE_ENTRADA"}"""), RespuestaHttp(502, "<html>"),

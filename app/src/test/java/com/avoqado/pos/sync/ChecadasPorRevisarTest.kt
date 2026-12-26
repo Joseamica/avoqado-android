@@ -32,7 +32,8 @@ class ChecadasPorRevisarTest {
         llave = "s1", venueId = "venue-1", staffId = "ana", nombre = "Ana", tipo = "SALIDA", ocurrioAt = 0, firma = "f",
         estado = "REVISION", ultimoCodigo = "YA_TIENE_SALIDA",
     )
-    private val cola = mockk<ColaDeChecadas>(relaxed = true) { every { porRevisar("venue-1") } returns MutableStateFlow(listOf(fila)) }
+    private val lista = MutableStateFlow(listOf(fila))
+    private val cola = mockk<ColaDeChecadas>(relaxed = true) { every { porRevisar } returns lista }
 
     private fun revision(rol: String): QuarantineViewModel {
         val storage = mockk<SecureStorage>(relaxed = true) {
@@ -72,6 +73,24 @@ class ChecadasPorRevisarTest {
         val sinRespuesta = revision("MANAGER").apply { reintentarChecada("s1") }
         assertEquals("Todavía no se confirma: la checada sigue guardada en este aparato y sube sola.", sinRespuesta.errorMessage.value)
         assertNull("El botón vuelve a servir", sinRespuesta.reintentandoChecada.value)
+    }
+
+    @Test fun `al cambiar de sucursal la lista cambia, y la de la anterior ya no se toca`() = runTest(scheduler) {
+        val vm = revision("MANAGER")
+        val deB = fila.copy(llave = "b1", venueId = "venue-2")
+        lista.value = listOf(deB)
+        assertEquals(listOf(deB), vm.checadasPorRevisar.value)
+
+        vm.reintentarChecada("s1")
+        vm.descartarChecada("s1")
+
+        coVerify(exactly = 0) { cola.reintentar(any()) }
+        coVerify(exactly = 0) { cola.quitar(any()) }
+    }
+
+    @Test fun `una salida que llego a un turno ya cerrado lo dice`() = runTest(scheduler) {
+        coEvery { cola.reintentar("s1") } returns RespuestaDeChecada.Subio("te-1", cerradoA = "2026-12-26T02:00:00.000Z")
+        assertEquals("Ese turno ya estaba cerrado: la salida quedó anotada en Asistencia", revision("MANAGER").apply { reintentarChecada("s1") }.successMessage.value)
     }
 
     @Test fun `el gerente la descarta`() = runTest(scheduler) {
