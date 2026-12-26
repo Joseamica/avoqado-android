@@ -97,6 +97,17 @@ class TableOrderNotaDeLineaTest {
         }
     }
 
+    // hz:0dc01bdd:D12: la segunda ensalada se sumaba al renglón de cortesía y también salía gratis.
+    @Test fun `otra pieza del catálogo no se suma a la de cortesía`() = runTest {
+        conDirectorio { root ->
+            val subject = vm(TableRoundDraftStore(root))
+            subject.addProductWithModifiers(ensalada, 1, emptyList(), null, isCortesia = true, cortesiaReason = "Cumpleaños")
+            subject.addProduct(ensalada)
+            assertEquals(listOf(true to 1, false to 1), subject.pending.value.map { it.item.isCortesia to it.item.quantity })
+            subject.viewModelScope.cancel()
+        }
+    }
+
     @Test fun `texto vacío borra la nota`() = runTest {
         conDirectorio { root ->
             val subject = vm(TableRoundDraftStore(root))

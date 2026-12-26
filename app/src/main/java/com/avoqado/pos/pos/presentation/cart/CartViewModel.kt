@@ -2536,6 +2536,8 @@ class CartViewModel @Inject constructor(
                     it.promotionInstanceId == null &&
                     // D7: tampoco con una pesada (es una venta aparte; fusionada quedaría cantidad 2 con el total de una).
                     it.weightKg == null &&
+                    // hz:0dc01bdd:D12: ni con una rebajada (sugerencia, descuento de la línea, precio a mano): ésta va a precio de lista.
+                    it.itemDiscountId == null && it.priceAdjustment == null &&
                     it.unitPrice == product.priceInCents
             }
 
