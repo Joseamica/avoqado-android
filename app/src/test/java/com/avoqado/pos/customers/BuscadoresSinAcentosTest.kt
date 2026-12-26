@@ -45,6 +45,7 @@ class BuscadoresSinAcentosTest {
         assertEquals("i", sugerenciasDelConteo(cafes, listOf(insumo), emptySet(), "cafe").first().id)
         val filtro = StockItem(id = "f", name = "Filtro 5 \u00B5m")
         assertEquals(listOf("f"), listOf(filtro).filtrarYOrdenar("5 \u03BCm", StockSortOption.NAME_ASC).map { it.id })
+        assertEquals("«½ kg» no es «2 kg»", emptyList<StockItem>(), listOf(StockItem(id = "m", name = "Azúcar ½ kg")).filtrarYOrdenar("2 kg", StockSortOption.NAME_ASC))
     }
 
     @Test fun `Existencias busca sin acentos y los codigos como siempre`() {

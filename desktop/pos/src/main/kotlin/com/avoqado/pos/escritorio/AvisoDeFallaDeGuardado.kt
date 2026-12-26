@@ -16,8 +16,8 @@ import java.time.format.DateTimeFormatter
 private val HORA = DateTimeFormatter.ofPattern("HH:mm:ss")
 
 /**
- * El aviso al cajero cuando el disco de esta computadora NO guardó algo (Ronda 2 de C1): va en la raíz de la ventana,
- * como `CalendarioPendiente`. No se cierra solo ni al tocar fuera; sólo con «Entendido» (o la X / Esc: el cajero lo cerró
+ * El aviso al cajero cuando el disco de esta computadora NO guardó algo (Ronda 2 de C1): va en la raíz de la ventana.
+ * No se cierra solo ni al tocar fuera; sólo con «Entendido» (o la X / Esc: el cajero lo cerró
  * a propósito). Si después el MISMO archivo sí se guardó, lo dice, pero el aviso se queda hasta que lo lean.
  * Sin valores de las preferencias: sólo el nombre lógico del archivo y la hora.
  */

@@ -38,9 +38,6 @@ import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import com.avoqado.escritorio.ConfiguracionDeAndroid
-import com.avoqado.escritorio.calendario.CalendarioPendiente
-import com.avoqado.pos.bloqueo.CandadoDePantalla
-import com.avoqado.pos.bloqueo.cuentaComoUso
 import com.avoqado.pos.designsystem.LocalModoLigero
 import com.avoqado.pos.designsystem.components.AvoqadoLaunchSplash
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
@@ -102,7 +99,6 @@ fun AppEscritorio(
             // Una prueba puede pintar la app sin armar el inyector (`Arranque.abrir`): entonces, los de hoy.
             val preferencias = remember { runCatching { Escritorio.inyector.getInstance(PreferenciasDelAparato::class.java) }.getOrNull() }
             val ajustesDelAparato = preferencias?.ajustes?.collectAsState()?.value ?: AjustesDelAparato()
-            val candado = remember { runCatching { Escritorio.inyector.getInstance(CandadoDePantalla::class.java) }.getOrNull() }
             val sonido = remember { runCatching { Escritorio.inyector.getInstance(com.avoqado.pos.payment.presentation.SonidoDeNoCobro::class.java) }.getOrNull() }
             AvoqadoTheme(darkTheme = ajustesDelAparato.aspecto.esOscuro(isSystemInDarkTheme()), windowSizeClass = windowSizeClass) {
                 ConModoLigero { CompositionLocalProvider(LocalRenglonesDeEscritorio provides renglones, LocalAjustesDelAparato provides ajustesDelAparato,
@@ -120,8 +116,6 @@ fun AppEscritorio(
                             ) { contenido(windowSizeClass) }
                         }
                     }
-                    // android.app.DatePickerDialog de Reportes (sustituto en desktop/plataforma). Es otra ventana y va fuera de `LocalCandado`.
-                    CalendarioPendiente((candado?.let { Modifier.cuentaComoUso(it) } ?: Modifier).anilloDeFoco())
                     AvisoDeFallaDeGuardado()   // el disco no guardó (antivirus, disco lleno): se le DICE al cajero
                     // El splash se ve y dura igual en los dos modos: su indicador sí se mueve.
                     AnimatedVisibility(visible = splash, exit = fadeOut(tween(220))) {

@@ -28,17 +28,19 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import com.avoqado.escritorio.ConfiguracionDeAndroid
 import com.avoqado.escritorio.Escritorio
-import com.avoqado.escritorio.calendario.CalendarioDeEscritorio
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.util.FechaDelCalendario
+import com.avoqado.pos.core.util.VenueTimeZone
 import com.avoqado.pos.designsystem.components.AvoqadoAlertDialog
 import com.avoqado.pos.designsystem.components.AvoqadoDatePickerDialog
 import com.avoqado.pos.designsystem.components.AvoqadoDropdownMenu
+import com.avoqado.pos.designsystem.components.AvoqadoWarningToast
 import com.avoqado.pos.designsystem.components.LocalEsEscritorio
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
-import com.avoqado.pos.escritorio.AppEscritorio
 import com.avoqado.pos.escritorio.BancoDeEscritorio
 import com.avoqado.pos.escritorio.RaizDeEscritorio
 import com.avoqado.pos.pos.presentation.checkout.CuentaDelAtajo
+import com.avoqado.pos.reports.presentation.CustomDatePickerSection
 import com.avoqado.pos.reservations.data.model.Reservation
 import com.avoqado.pos.reservations.data.model.ReservationChannel
 import com.avoqado.pos.reservations.data.model.ReservationStatus
@@ -141,17 +143,26 @@ class CuentaDelAtajoYElBloqueoTest {
 
     @Test fun `el calendario`() = usarla { AvoqadoDatePickerDialog({}, { TextButton({}) { Text("Listo") } }) { Text("Toca aquí") } }
 
-    /** En la PC el de Informes lo pinta la raíz de la app, fuera de donde se reparte `LocalCandado` (Codex r1 #2). */
+    /** Abría el calendario de Android, que es una ventana sin oído (Codex r2 #3); ahora el de la casa, y «Hasta» sigue siendo el día completo. */
     @Test fun `el calendario de Informes`() = runDesktopComposeUiTest(1280, 800) {
-        enLaCaja { AppEscritorio { } }
-        android.app.DatePickerDialog(null, { _, _, _, _ -> }, 2026, 9, 15).show()
+        val zona = java.util.TimeZone.getTimeZone(VenueTimeZone.current)
+        val fin = FechaDelCalendario.finDelDia(2026, 9, 15, zona)
+        var hasta = 0L
+        enLaCaja { CustomDatePickerSection(FechaDelCalendario.inicioDelDia(2026, 9, 1, zona), fin, {}, { hasta = it }, {}, {}) }
+        onNodeWithText("Hasta").performClick()
         cuadros()
         val aceptar = onNodeWithText("Aceptar").assertExists()
         assertTrue(trasUnMinuto { cuadros() }, "solo, la caja sí se bloquea")
         assertFalse(trasUnMinuto { aceptar.performMouseInput { scroll(120f) }; cuadros() }, "el mouse")
-        aceptar.performSemanticsAction(SemanticsActions.RequestFocus)
-        assertFalse(trasUnMinuto { aceptar.performKeyInput { pressKey(Key.DirectionDown) }; cuadros() }, "una tecla")
-        CalendarioDeEscritorio.cancelar()
+        aceptar.performClick()
+        cuadros()
+        assertEquals(fin, hasta)
+        aceptar.assertDoesNotExist()
+    }
+
+    /** Sale solo y no detiene el reloj (`dejaBloquear`): leer una comanda larga, sí (Codex r2 #1). */
+    @Test fun `el aviso de una comanda que no salio`() = usarla {
+        AvoqadoWarningToast("No salió la comanda", {}, subtitle = "Toca aquí", primaryLabel = "Volver a imprimir", onPrimary = {}, dejaBloquear = true)
     }
 
     @Test fun `un menu`() = usarla { Box { AvoqadoDropdownMenu(true, {}) { DropdownMenuItem({ Text("Toca aquí") }, {}) } } }
