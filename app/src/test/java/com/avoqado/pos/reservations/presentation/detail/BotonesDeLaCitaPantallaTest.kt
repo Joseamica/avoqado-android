@@ -53,7 +53,7 @@ class BotonesDeLaCitaPantallaTest {
     private val todas = listOf("Confirmar", "Marcar llegada", "Completar", "No se presentó", "Reagendar", "Editar", "Cancelar")
     private val pendiente = listOf("Confirmar", "Marcar llegada", "No se presentó", "Reagendar", "Editar", "Cancelar")
     private val confirmada = pendiente - "Confirmar"
-    private val llego = listOf("Completar", "Editar")
+    private val llego = listOf("Completar") // «Editar» no: el SERVIDOR ya no deja (hz:b0318b41:D6)
 
     private val cita = Reservation(
         id = "r1", venueId = "v", confirmationCode = "RES-ANA", cancelSecret = "s",
