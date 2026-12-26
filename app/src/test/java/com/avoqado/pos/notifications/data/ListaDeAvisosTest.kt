@@ -142,6 +142,27 @@ class ListaDeAvisosTest {
     }
 
     @Test
+    fun `una lista que contesta mientras viaja Marcar todo no se publica`() = runBlocking {
+        lateinit var repo: NotificationsRepository
+        var durante: List<String>? = null
+        var servidor = dosSinLeer
+        repo = NotificationsRepository(almacen, cliente {
+            if (it.method == "PATCH") {
+                servidor = dosSinLeer.replace("[{", "[{\"id\":\"b2\",\"title\":\"n\"},{")
+                runBlocking { repo.fetchNotifications() }
+                durante = repo.sinLeer()
+                servidor = servidor.replace("\"title\"", "\"readAt\":\"2026-12-26T00:00:00Z\",\"title\"")
+            }
+            servidor
+        })
+        repo.fetchNotifications()
+        repo.markAllAsRead()
+        assertEquals("ni un momento", emptyList<String>(), durante)
+        assertEquals(emptyList<String>(), repo.sinLeer())
+        assertEquals(3, repo.avisos.value?.lista?.size)
+    }
+
+    @Test
     fun `si el servidor no recibio la lectura, la siguiente consulta dice la verdad`() = runBlocking {
         val repo = NotificationsRepository(almacen, cliente { if (it.method == "PATCH") throw IOException("sin red") else dosSinLeer })
         repo.fetchNotifications()

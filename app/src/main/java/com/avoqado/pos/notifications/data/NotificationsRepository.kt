@@ -43,7 +43,7 @@ class NotificationsRepository @Inject constructor(
 
     private val turnos = AtomicInteger()
 
-    /** Las consultas hasta este turno salieron antes de que el SERVIDOR confirmara «Marcar todo»: traen sin leer lo que ya no lo está. */
+    /** Las consultas hasta este turno salieron antes de que terminara «Marcar todo»: pueden traer sin leer lo que ya no lo está. */
     private val caducas = AtomicInteger()
 
     /** Lo que se leyó aquí: una consulta que salió antes lo trae todavía sin leer. Si el SERVIDOR no lo recibió, se olvida. */
@@ -87,21 +87,23 @@ class NotificationsRepository @Inject constructor(
         }
     }
 
-    suspend fun markAsRead(notificationId: String) {
-        marcar("$notificationId/read") { it.id == notificationId }
-    }
+    suspend fun markAsRead(notificationId: String) = marcar("$notificationId/read") { it.id == notificationId }
 
     /** Marca también los que todavía no llegaban a esta lista, así que se vuelve a pedir. */
     suspend fun markAllAsRead() {
-        if (!marcar("mark-all-read") { true }) return
-        caducas.set(turnos.get())
+        caducas.set(Int.MAX_VALUE) // mientras viaja no se publica ninguna lista
+        try {
+            marcar("mark-all-read") { true }
+        } finally {
+            caducas.set(turnos.get())
+        }
         fetchNotifications()
     }
 
-    /** Baja en la pantalla al toque y luego se lo dice al SERVIDOR; `true` si lo recibió. */
-    private suspend fun marcar(ruta: String, cual: (AppNotification) -> Boolean): Boolean {
+    /** Baja en la pantalla al toque y luego se lo dice al SERVIDOR. */
+    private suspend fun marcar(ruta: String, cual: (AppNotification) -> Boolean) {
         val (sello, accessToken) = secureStorage.selloYAccess()
-        val token = accessToken ?: return false
+        val token = accessToken ?: return
         val estos = _avisos.value?.lista.orEmpty().filter { !it.isRead && cual(it) }.map { it.id }.toSet()
         // Primero se anota y luego se pinta: una consulta que publique en medio ya los trae leídos.
         leidosAqui += estos
@@ -127,7 +129,6 @@ class NotificationsRepository @Inject constructor(
         } finally {
             if (!recibido) leidosAqui -= estos
         }
-        return recibido
     }
 
     fun clearCache() {
