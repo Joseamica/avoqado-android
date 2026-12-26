@@ -1625,8 +1625,6 @@ class TableOrderViewModel @Inject constructor(
                 line.item.unitPrice == product.priceInCents &&
                 line.item.selectedModifiers.isEmpty() && line.item.promotionInstanceId == null && line.item.serviceCourse == selectedSnapshot() &&
                 line.item.weightKg == null &&
-                // hz:0dc01bdd:D12: ni a la de cortesía, o la segunda pieza también salía gratis (como en Cobrar).
-                !line.item.isCortesia &&
                 // Una línea anotada («sin aceite») es de UN platillo: el siguiente toque va en su propia línea.
                 line.item.itemNote.isNullOrBlank()
         }
