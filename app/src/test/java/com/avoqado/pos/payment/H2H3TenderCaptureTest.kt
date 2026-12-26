@@ -68,9 +68,11 @@ import com.avoqado.pos.core.data.local.database.SyncIntentEntity
 import com.avoqado.pos.core.data.network.ApiService
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.test.TestScope
 import io.mockk.*
 import java.nio.file.Files
@@ -269,6 +271,10 @@ class H2H3TenderCaptureTest {
 
     private suspend fun TestScope.finishCash() {
         runCurrent()
+        // El cobro de una mesa lee la cola en IO, fuera del reloj de la prueba: se espera en tiempo real a que termine.
+        repeat(300) {
+            if (viewModel.state.value is PaymentFlowState.Processing) { withContext(Dispatchers.Default) { kotlinx.coroutines.delay(10) }; runCurrent() }
+        }
         if (drawerStarted) drawerFinished.await()
         advanceUntilIdle()
     }
@@ -403,6 +409,79 @@ class H2H3TenderCaptureTest {
         recordCashPaymentDe("order-R", 0)
         assertTrue("nada en la cola de cobros", rows.isEmpty())
         assertEquals("una venta en el cajón, con la llave del cobro", CashDrawerRepository.idDeLaVentaEnEfectivo(cobro.id), ventasDelCajon().single().id)
+    }
+
+    // MARK: - hz:0dc01bdd:D1 (Codex r5 #1): el SERVIDOR rechaza un cambio de la cuenta con el cobro ya abierto
+
+    /** Otra caja cobró la cuenta: el «Recoger» que faltaba subir vuelve rechazado. [cuenta]: de cuál es el rechazo. */
+    private fun rechazan(cuenta: String, tipo: String = "UPDATE_DETAILS") {
+        coEvery { intentDao.sinResolver("venue-1") } returns listOf(com.avoqado.pos.core.data.local.database.IntentSinResolver(
+            type = tipo, status = SyncIntentEntity.STATUS_REJECTED, payloadJson = """{"orderId":"$cuenta","orderType":"PICKUP"}"""))
+        coEvery { intentDao.findForVenue(any(), any()) } coAnswers { intents.firstOrNull { it.id == secondArg<String>() } }
+    }
+
+    private fun noRecibioElEfectivo(motivo: String) {
+        val lectura = viewModel.state.value as PaymentFlowState.LeyendoLaCuenta
+        assertEquals(PaymentFlowState.LeyendoLaCuenta.Paso.CERRADA, lectura.paso)
+        assertEquals(motivo, lectura.aviso)
+        assertTrue("nada en la cola de mesas", intents.isEmpty())
+        assertTrue("ni en el cajón", ventasDelCajon().isEmpty())
+    }
+
+    @Test fun `con un cambio de la cuenta rechazado ya con el cobro abierto, no recibe el efectivo y dice por qué`() = runTest {
+        coEvery { cashDrawerRepository.getOpenSession() } returns sesionLocal("drawer-A", openedAt = 1L)
+        mesaDelServidor(cobroSinRed = true)
+        rechazan("order-R")
+        viewModel.processCashPayment(4500); finishCash()
+
+        noRecibioElEfectivo(com.avoqado.pos.tables.presentation.MESA_CAMBIO_RECHAZADO)
+        viewModel.salirDeLaLecturaMixta()
+        assertFalse("se puede salir a la cuenta", viewModel.state.value is PaymentFlowState.LeyendoLaCuenta)
+    }
+
+    @Test fun `con otro cobro de la cuenta rechazado, el motivo es ése`() = runTest {
+        coEvery { cashDrawerRepository.getOpenSession() } returns sesionLocal("drawer-A", openedAt = 1L)
+        mesaDelServidor(cobroSinRed = true)
+        rechazan("order-R", tipo = "PAY_CASH")
+        viewModel.processCashPayment(4500); finishCash()
+        noRecibioElEfectivo(com.avoqado.pos.tables.presentation.MESA_COBRO_POR_REVISAR)
+    }
+
+    /** Vecinas: el rechazo de OTRA cuenta no toca ésta, y la que se abrió sin internet recibe su dinero como hoy. */
+    @Test fun `el rechazo de otra cuenta no detiene el efectivo de ésta`() = runTest {
+        coEvery { cashDrawerRepository.getOpenSession() } returns sesionLocal("drawer-A", openedAt = 1L)
+        mesaDelServidor(cobroSinRed = true)
+        rechazan("order-OTRA")
+        viewModel.processCashPayment(4500); finishCash()
+        assertEquals("PAY_CASH", intents.single().type)
+    }
+
+    @Test fun `la mesa abierta sin internet cobra como hoy aunque le rechacen un cambio`() = runTest {
+        coEvery { cashDrawerRepository.getOpenSession() } returns sesionLocal("drawer-A", openedAt = 1L)
+        provisional()
+        rechazan("local-A")
+        viewModel.processCashPayment(4500); finishCash()
+        assertEquals("PAY_CASH", intents.single().type)
+    }
+
+    /** «Reintentar» de un efectivo que SÍ se guardó no se detiene: la fila ya está y el cajón tiene que saberlo. */
+    @Test fun `reintentar un efectivo que ya se guardó lo termina aunque llegue un rechazo`() = runTest {
+        coEvery { cashDrawerRepository.getOpenSession() } returns sesionLocal("drawer-A", openedAt = 1L)
+        colaQueConservaElMismoId()
+        var fallarTrasGuardar = true
+        coEvery { intentDao.pendingCount(any()) } coAnswers {
+            if (fallarTrasGuardar && intents.isNotEmpty()) { fallarTrasGuardar = false; throw IllegalStateException("contadores") }
+            intents.size
+        }
+        mesaDelServidor(cobroSinRed = true)
+        viewModel.processCashPayment(4500); finishCash()
+        assertTrue("el primer intento termina en error", viewModel.state.value is PaymentFlowState.Error)
+        rechazan("order-R")
+        viewModel.retry(); finishCash()
+
+        assertTrue(viewModel.state.value is PaymentFlowState.Success)
+        assertEquals(1, intents.size)
+        assertEquals(1, ventasDelCajon().size)
     }
 
     /** hz:14c40593:D4: la cuenta separada sin internet todavía no tiene id del SERVIDOR: cobra con su llave y manda lo que la tablet creía que debía. */
