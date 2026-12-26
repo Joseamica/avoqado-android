@@ -735,8 +735,8 @@ internal const val AVISO_CARRITO_SIN_IMPUESTO =
 sealed interface Restauracion {
     data object Hecha : Restauracion
     data class PideConfirmacion(val cobroIniciadoEn: Long) : Restauracion
-    /** D5: este carrito es una venta de vales con abono; restaurar otro la vaciaría. */
-    data object BloqueadaPorAbono : Restauracion
+    /** D5: este carrito trae una venta con una parte ya cobrada; restaurar otro la vaciaría. [motivo] es lo que lee la cajera. */
+    data class BloqueadaPorAbono(val motivo: String) : Restauracion
     /** 27-oct (Codex): la copia está ligada a una cuenta de «Pagar después» viva; venderla otra vez la duplicaría. */
     data object YaDejadaParaDespues : Restauracion
     /** D9: con el cobro abierto no se sustituye la venta que se cobra. */
@@ -850,6 +850,35 @@ const val PAGAR_DESPUES_NO_SE_GUARDO = "No se pudo guardar la cuenta en el apara
 const val VENTA_A_MEDIAS_CAMBIADA =
     "Esta venta ya tiene un cobro parcial: cobra primero su saldo pendiente. Quita lo que agregaste y véndelo aparte."
 
+/**
+ * hz:427d8cf9:D1. Con una parte ya cobrada, la orden del SERVIDOR ya lleva sus precios y su descuento: moverlos aquí le decía un
+ * total al cliente y dejaba el resto pendiente. Tampoco se quitan: subían el total y trababan el siguiente cobro.
+ */
+const val PRECIO_CON_PARTE_COBRADA =
+    "Esta venta ya tiene un cobro parcial: sus precios y descuentos ya no cambian. Cobra su saldo pendiente."
+
+/** hz:427d8cf9:D4: quitar o bajar lo que falta vaciaba el carrito y la orden se quedaba debiendo sin nadie que la cobrara. */
+const val LO_QUE_FALTA_NO_SE_QUITA =
+    "Esta venta ya tiene un cobro parcial: lo que falta por cobrar no se quita, sólo lo que agregaste después. Cobra su saldo pendiente."
+
+/** hz:427d8cf9:D4: abrir un carrito guardado encima soltaba la venta a medio cobrar. */
+const val VENTA_A_MEDIAS_NO_SE_REEMPLAZA =
+    "Esta venta ya tiene un cobro parcial: cobra primero su saldo pendiente y después restaura el carrito guardado."
+
+/** hz:427d8cf9:D4: la mesa que llega a «Cobrar» con otra venta a medio cobrar en el carrito. Sirve también si la mesa ya se pagó. */
+const val MESA_CON_VENTA_A_MEDIAS =
+    "Esta venta ya tiene un cobro parcial: cobra primero su saldo pendiente. La cuenta de la mesa no cambió: revísala después en «Mesas»."
+
+/**
+ * hz:427d8cf9:D4: lo que dice «¿Vaciar carrito?» de una venta a medio cobrar. 🔴 «Cuentas» enseña esa venta pero no la cobra
+ * (`puedeCobrarseDesdeLaLista`: con un pago normal ya registrado no ofrece «Cobrar»). Si un día la cobra, este texto cambia.
+ * Con el cobro detenido ([CartViewModel.mensajeDeParteEnEspera]) no manda a cobrar: ahí no se puede.
+ */
+fun vaciarVentaAMedias(faltaCents: Int, cobroDetenido: Boolean = false): String =
+    "Esta venta ya tiene un cobro parcial y faltan ${com.avoqado.pos.core.util.formatMoneyFromCents(faltaCents)}. Si la vacías, quedará " +
+        "debiendo en Más › Cuentas y desde ahí no podrás cobrar lo que falta." +
+        if (cobroDetenido) "" else " Cobra primero su saldo pendiente."
+
 // D1 (26-oct, founder «B»): dividir en tienda pide conexión; una parte guardada sin red hace esperar al resto. Mismos textos en iOS.
 /** D10: «Por producto» en gris — promoción + descuento de toda la cuenta (o premio). */
 const val POR_PRODUCTO_CON_PROMOCION =
@@ -877,7 +906,8 @@ const val PARTE_SIN_RED_PAGADA_CON_ALGO_MAS =
 fun tituloDelAviso(aviso: String): String = when {
     aviso == PAGAR_DESPUES_EN_CURSO -> "Pagar después"
     aviso == DIVIDIR_SIN_CONEXION -> "Sin conexión"
-    aviso == VENTA_A_MEDIAS_CAMBIADA || aviso.startsWith("La primera parte de esta venta") ||
+    aviso == VENTA_A_MEDIAS_CAMBIADA || aviso == LO_QUE_FALTA_NO_SE_QUITA || aviso == MESA_CON_VENTA_A_MEDIAS ||
+        aviso.startsWith("La primera parte de esta venta") ||
         aviso.startsWith("Al subir la primera parte") -> "Venta a medio cobrar"
     else -> "Venta de vales"
 }
@@ -1169,11 +1199,14 @@ class CartViewModel @Inject constructor(
      */
     fun motivoParaNoCambiarDePersona(): String? {
         if (cerrado || _cartState.value.isEmpty) return null
-        if (cobroLoImpide(avisar = false)) return "Termina el cobro en curso antes de cambiar de usuario."
-        return bloqueoDeEntrega()
+        val porLaVenta = bloqueoDeEntrega()
             ?: com.avoqado.pos.payment.presentation.VALES_CON_ABONO.takeIf { vaciarBloqueadoPorAbono() }
             ?: VENTA_A_MEDIAS_NO_SE_GUARDA.takeIf { hayVentaAMedias() }
-            ?: PAGAR_DESPUES_EN_CURSO.takeIf { _pagarDespuesEnCurso.value != null }
+        // hz:427d8cf9:D4: la venta a medio cobrar se dice también con el cobro del resto abierto: «Cerrar sesión» y la sucursal frenan con ese motivo.
+        if (porLaVenta != VENTA_A_MEDIAS_NO_SE_GUARDA && cobroLoImpide(avisar = false)) {
+            return "Termina el cobro en curso antes de cambiar de usuario."
+        }
+        return porLaVenta ?: PAGAR_DESPUES_EN_CURSO.takeIf { _pagarDespuesEnCurso.value != null }
     }
 
     /** ¿Se perdería algo si se va la pantalla de «Cobrar»? (hz:d4b40380:D1) */
@@ -1222,6 +1255,22 @@ class CartViewModel @Inject constructor(
     private fun cobroLoImpide(avisar: Boolean = true): Boolean {
         if (!cobroAbierto || escribeElCobro.get() > 0) return false
         if (avisar) _avisoDelCobroAbierto.value = AVISO_COBRO_ABIERTO
+        return true
+    }
+
+    /**
+     * 🔴 DINERO (hz:427d8cf9:D1). Con una parte ya cobrada, la orden del SERVIDOR lleva sus precios y su descuento, y nadie se los vuelve a
+     * decir: un 10 % puesto aquí cobraba $180 de un saldo de $200 y la venta quedaba debiendo $20. El precio de lo que falta ya no se
+     * mueve, ni para abajo ni para arriba (quitarlo trababa el siguiente cobro). Un carrito vacío no tiene precio que cuidar: al pagar
+     * todo «Por producto» la venta termina y ningún descuento, ni el de la clienta ni el puesto a mano, pasa a la siguiente
+     * (hz:427d8cf9:D3).
+     */
+    internal fun precioYaDecidido(): Boolean = hayVentaAMedias() && !_cartState.value.isEmpty
+
+    /** Lo consulta todo lo que la cajera toca y mueve el precio, junto a [cobroLoImpide]. true = no se hace, y se dice por qué. */
+    private fun parteCobradaLoImpide(avisar: Boolean = true): Boolean {
+        if (!precioYaDecidido() || escribeElCobro.get() > 0) return false
+        if (avisar) _avisoDeDescuento.value = PRECIO_CON_PARTE_COBRADA
         return true
     }
 
@@ -1549,6 +1598,13 @@ class CartViewModel @Inject constructor(
     /** El carrito continúa una venta cobrada a medias (tiene saldo en su orden). */
     fun hayVentaAMedias(): Boolean = _pendingSplitOrder.value != null
 
+    /** Lo que le falta a la venta a medio cobrar, sin contar lo que se agregó después; null = no hay una. */
+    fun faltaPorCobrarCents(): Int? = _pendingSplitOrder.value?.let { venta ->
+        // La parte sin red ya subió y Avoqado dice que debe otra cantidad: vale la suya.
+        (_estadoDeParte.value as? com.avoqado.pos.payment.data.EstadoDeParte.SaldoDistinto)?.saldoCents?.takeIf { venta.parteEnCola != null }
+            ?: venta.totalCents
+    }
+
     /**
      * Hay un renglón que la orden no tiene, uno que lleva MÁS que en su foto, o el carrito creció en dinero (`addProduct`
      * FUSIONA: misma línea, cantidad 2). Mirar sólo el total no basta: quitar C y llevar otra B deja B×2 al mismo precio
@@ -1558,10 +1614,12 @@ class CartViewModel @Inject constructor(
         // Exacta: renglones, descuento Y total (quitar al cliente quita su premio y sube el total sin tocar renglones, Codex r2 #1).
         if (pendiente.exacta) cart.items != pendiente.renglones || cart.orderDiscount != pendiente.descuentoDeCuenta ||
             cart.totalCents != pendiente.totalCents
-        else cart.totalCents > pendiente.totalCents || cart.items.any { item ->
+        // hz:427d8cf9:D1: y si BAJÓ sin quitar mercancía (otro descuento, una cortesía, un precio a mano): se cobraría menos que el saldo.
+        else cart.totalCents > pendiente.totalCents || cart.orderDiscount != pendiente.descuentoDeCuenta || cart.items.any { item ->
             val foto = pendiente.renglones.firstOrNull { it.id == item.id }
             item.id !in pendiente.itemIds ||
-                (foto != null && (item.quantity > foto.quantity || item.grossPrice > foto.grossPrice))
+                (foto != null && (item.quantity > foto.quantity || item.grossPrice > foto.grossPrice ||
+                    (item.quantity == foto.quantity && item.totalPrice < foto.totalPrice)))
         }
 
     // MARK: - D1: la parte que se guardó sin red (founder «B», 26-oct)
@@ -2021,12 +2079,16 @@ class CartViewModel @Inject constructor(
             }
         }
 
+        // Bloqueo de pantalla (hz:5e806e4b): un carrito con abono no es reposo; tras cobrar «Por producto» no trae «Saldo pendiente» (hz:427d8cf9:D4).
+        viewModelScope.launch {
+            combine(_cartState, _pendingSplitOrder) { state, aMedias -> aMedias != null || state.items.any { it.name == "Saldo pendiente" } }
+                .collect { com.avoqado.pos.bloqueo.PantallaDelPos.carritoConAbono.value = it }
+        }
+
         // Keep ActiveCartState in sync so other screens can check if cart has items
         viewModelScope.launch {
             _cartState.collect { state ->
                 activeCartState.update(state.itemCount, state.totalDisplay)
-                // Bloqueo de pantalla (hz:5e806e4b): un carrito con abono («Saldo pendiente») no es reposo.
-                com.avoqado.pos.bloqueo.PantallaDelPos.carritoConAbono.value = state.items.any { it.name == "Saldo pendiente" }
                 // Espejo a la pantalla del cliente (POS de doble pantalla): el
                 // cliente ve su carrito en vivo mientras el cajero teclea.
                 // No-op en equipos de una sola pantalla.
@@ -2276,12 +2338,21 @@ class CartViewModel @Inject constructor(
         if (cobroLoImpide(avisar = false)) return
         val session = tableSession.current() ?: return
         if (session.mode != com.avoqado.pos.tables.data.TableSession.Mode.PAYING) return
+        // 🔴 DINERO (hz:427d8cf9:D4). Una venta de mostrador o de vales a medio cobrar se queda, y la mesa regresa al piso como al salir de
+        // ella: sembrarla soltaba esa venta debiendo y, con la sesión en PAYING, su saldo se le pagaba a la cuenta de la mesa. Al dividir
+        // una mesa no se escribe ese vínculo: su resto vive en la sesión.
+        if (precioYaDecidido()) {
+            secureStorage.venueId?.let { tableSession.estacionar(it, session) }
+            _avisoDeVales.value = MESA_CON_VENTA_A_MEDIAS
+            return
+        }
         val label = "Cuenta ${session.etiqueta}"
-        val items = _cartState.value.items
-        if (items.any { it.name == label }) return
         // Mid-split re-entry: the cart already carries the live remainder line
         // ("Saldo pendiente") — never wipe it and re-seed the original total.
-        if (items.any { it.name == "Saldo pendiente" }) return
+        // Sólo si es de ESTA cuenta: el resto de otra mesa se le cobraba a ésta.
+        if (session.idsDeLaOrden.any { it in mesaEnElCarrito } &&
+            _cartState.value.items.any { it.name == label || it.name == "Saldo pendiente" }) return
+        mesaEnElCarrito = session.idsDeLaOrden
         clearCart()
         soltarClientaDeLaClase()
         // session.totalCents tracks the REMAINING balance after partial
@@ -2289,6 +2360,9 @@ class CartViewModel @Inject constructor(
         // what's still owed.
         addCustomAmount(name = label, amountCents = session.totalCents)
     }
+
+    /** De qué cuenta es la mesa que [consumePendingTableCobrar] puso en el carrito (los ids de su orden). */
+    private var mesaEnElCarrito = emptySet<String>()
 
     /** D13 (Codex r4 #2): una sola inscripción a la vez, en el orden en que llegaron. */
     private var consumiendoClase = false
@@ -2682,6 +2756,7 @@ class CartViewModel @Inject constructor(
      */
     fun quitarPromocion(instanceId: String) {
         if (cobroLoImpide()) return
+        if (_cartState.value.items.any { it.promotionInstanceId == instanceId && loQueFaltaLoImpide(it.id) }) return
         quitarLineasDePromocion(instanceId)
         soltarClientaDeLaClase() // el combo pudo traer su clase
         // D2: sin el combo, el descuento del cliente que bloqueaba vuelve a ponerse solo (si no se quitó). Sólo aquí, en lo que
@@ -2859,18 +2934,24 @@ class CartViewModel @Inject constructor(
     private fun esLineaFija(itemId: String): Boolean =
         _cartState.value.items.any { it.id == itemId && (it.locked || it.isPromotionLine) }
 
+    /** 🔴 DINERO: con una parte ya cobrada, el renglón [itemId] no baja de lo que traía al cobrarla ([quedan] = 0: quitarlo). Avisa. */
+    // Lo que falta no se quita ni se baja; lo agregado después sí (founder, 7-dic, para mesas: hz:bfdfe409:D3; aquí hz:427d8cf9:D4)
+    private fun loQueFaltaLoImpide(itemId: String, quedan: Int = 0): Boolean {
+        val enLaVenta = _pendingSplitOrder.value?.renglones?.find { it.id == itemId } ?: return false
+        if (quedan >= enLaVenta.quantity) return false
+        _avisoDeVales.value =
+            if (vaciarBloqueadoPorAbono()) com.avoqado.pos.payment.presentation.VALES_CON_ABONO else LO_QUE_FALTA_NO_SE_QUITA
+        return true
+    }
+
     /**
-     * Quitar un renglón a mano (deslizar, «Anular artículos», cantidad a cero). 🔴 D5 (Codex r5 #3): en una venta de vales con
-     * abono, quitar su «Saldo pendiente» la vaciaba igual que «Vaciar»: no se deja y se dice por qué. Los cobros por artículo
+     * Quitar un renglón a mano (deslizar, «Anular artículos», cantidad a cero). 🔴 D5 (Codex r5 #3) y hz:427d8cf9:D4: con una parte
+     * cobrada, quitar su «Saldo pendiente» la vaciaba igual que «Vaciar»: no se deja y se dice por qué. Los cobros por artículo
      * quitan lo pagado con [removeItem], sin pasar por aquí.
      */
     fun quitarPorElCajero(itemId: String): Boolean {
         if (cobroLoImpide()) return false
-        // Lo que se agregó encima sí se quita (es la salida de la regla 11); lo de la venta con abono, no.
-        if (vaciarBloqueadoPorAbono() && _pendingSplitOrder.value?.itemIds?.contains(itemId) == true) {
-            _avisoDeVales.value = com.avoqado.pos.payment.presentation.VALES_CON_ABONO
-            return false
-        }
+        if (loQueFaltaLoImpide(itemId)) return false
         removeItem(itemId)
         soltarClientaDeLaClase()
         // D2: lo que quitó el cajero (un combo, un vale sin apartado) pudo ser lo que bloqueaba el descuento del cliente.
@@ -2890,6 +2971,7 @@ class CartViewModel @Inject constructor(
             quitarPorElCajero(itemId)
             return
         }
+        if (loQueFaltaLoImpide(itemId, quedan = newQuantity)) return
         _cartState.update { state ->
             state.copy(
                 items = state.items.map {
@@ -2916,10 +2998,12 @@ class CartViewModel @Inject constructor(
         if (cobroLoImpide()) return
         if (esLineaFija(itemId)) return
         // Bajar de 1 es quitar el renglón: pasa por el mismo candado que deslizar (D5).
-        if ((_cartState.value.items.find { it.id == itemId }?.quantity ?: 0) <= 1) {
+        val cantidad = _cartState.value.items.find { it.id == itemId }?.quantity ?: 0
+        if (cantidad <= 1) {
             quitarPorElCajero(itemId)
             return
         }
+        if (loQueFaltaLoImpide(itemId, quedan = cantidad - 1)) return
         _cartState.update { state ->
             val item = state.items.find { it.id == itemId } ?: return@update state
             if (item.quantity <= 1) {
@@ -2937,6 +3021,7 @@ class CartViewModel @Inject constructor(
     fun applyOrderDiscount(discount: Discount?, motivo: com.avoqado.pos.pos.domain.MotivoElegido? = null) {
         if (cobroLoImpide()) return
         if (_cartState.value.items.any { it.locked }) return
+        if (parteCobradaLoImpide(avisar = discount != _cartState.value.orderDiscount)) return
         // D6: sin «Aplicar descuentos», el descuento se pone con el PIN de un gerente (como Square); sin red o sin PIN, se dice.
         if (discount != null && pedirPinDelDescuentoDeCuenta(discount, motivo)) return
         ponerDescuentoDeCuenta(discount, motivo, autorizacion = null)
@@ -3027,7 +3112,11 @@ class CartViewModel @Inject constructor(
                 return@launch
             }
             val autorizacion = AutorizacionDeCuenta(token, etiqueta, venta = venta, valor = valor)
-            if (!alCobrar) return@launch ponerDescuentoDeCuenta(discount, motivo, autorizacion)
+            if (!alCobrar) {
+                // hz:427d8cf9:D1: mientras el GERENTE tecleaba se cobró una parte.
+                if (!parteCobradaLoImpide()) ponerDescuentoDeCuenta(discount, motivo, autorizacion)
+                return@launch
+            }
             // D9: al cobrar sólo faltaba el PIN; el descuento (su motivo, su monto) se queda como está, si sigue siendo ése. El cobro
             // no sigue solo (Codex D9 r1 #4 a #6): la cajera toca «Cobrar» otra vez y pasa por todas las puertas con la venta de ahora.
             if (_cartState.value.orderDiscount != discount) return@launch
@@ -3072,6 +3161,7 @@ class CartViewModel @Inject constructor(
         // producto suelto de cortesía. (El guard es sólo de promoción: el de
         // `locked` no estaba aquí y no es de esta task cambiarlo.)
         if (_cartState.value.items.any { it.id == itemId && it.isPromotionLine }) return
+        if (cambiaElPrecio(itemId) { !it.isCortesia } && parteCobradaLoImpide()) return
         _cartState.update { state ->
             state.copy(
                 items = state.items.map {
@@ -3095,9 +3185,14 @@ class CartViewModel @Inject constructor(
         }
     }
 
+    /** La ficha del producto guarda la cortesía y el precio aunque nadie los haya tocado: sólo cuenta lo que de verdad cambia. */
+    private fun cambiaElPrecio(itemId: String, cambia: (CartItem) -> Boolean): Boolean =
+        _cartState.value.items.any { it.id == itemId && cambia(it) }
+
     fun updateItemCortesia(itemId: String, isCortesia: Boolean, reason: String?) {
         if (cobroLoImpide()) return
         if (esLineaFija(itemId)) return
+        if (cambiaElPrecio(itemId) { it.isCortesia != isCortesia } && parteCobradaLoImpide()) return
         _cartState.update { state ->
             state.copy(
                 items = state.items.map {
@@ -3111,6 +3206,7 @@ class CartViewModel @Inject constructor(
     fun updateItemPriceAdjustment(itemId: String, priceCents: Int?, motivo: com.avoqado.pos.pos.domain.MotivoElegido? = null) {
         if (cobroLoImpide()) return
         if (esLineaFija(itemId)) return
+        if (cambiaElPrecio(itemId) { it.priceAdjustment != priceCents } && parteCobradaLoImpide()) return
         _cartState.update { state ->
             state.copy(
                 items = state.items.map {
@@ -3465,8 +3561,9 @@ class CartViewModel @Inject constructor(
                 paidItemIds.filterNot { id -> deVales.any { it.id == id } }.forEach { removeItem(it) }
                 // 🔴 El servidor dice que ya no se debe nada: lo que quede en el carrito ya es parte de esa
                 // orden PAGADA (pasa con un premio mayor que la parte cobrada). Dejarlo permitía cobrarlo
-                // otra vez en una orden nueva (hallazgo P1 de Codex, ronda 2).
-                if (remainingBalanceCents <= 0 && !_cartState.value.isEmpty) clearCart()
+                // otra vez en una orden nueva (hallazgo P1 de Codex, ronda 2). hz:427d8cf9:D3: y aunque ya no quede renglón, lo
+                // demás de la venta (descuento, cupón, nota, marca de tarjeta) tampoco pasa a la siguiente.
+                if (remainingBalanceCents <= 0) clearCart()
                 if (comandaMandada) _cartState.update { it.copy(items = it.items.map { linea -> linea.copy(piezasEnCocina = linea.quantity, notaEnCocina = linea.itemNote) }) }
                 // D7 (27-oct): el SERVIDOR confirmó un saldo que no es lo que valen los renglones que quedan (otra caja
                 // abonó, la terminal quitó un descuento) o ya no queda renglón: el carrito enseña ESE saldo, en la misma
@@ -3496,8 +3593,8 @@ class CartViewModel @Inject constructor(
         val ventaTerminada = remainingBalanceCents <= 0 && _cartState.value.isEmpty
         if (ventaTerminada) {
             if (_cartState.value.identidadDeVenta == identidadOriginal) {
-                // hz:83064746:D5: la venta siguiente es otra también para la tarjeta y la máquina. D6 (Codex r4 #6): y la vende quien
-                // entró, como una venta nueva; el vendedor conservado era de la venta que ya terminó (pagada por producto).
+                // Sólo si el vaciado de arriba se negó (`bloqueoDeEntrega`). hz:83064746:D5: la venta siguiente es otra también para la
+                // tarjeta y la máquina. D6 (Codex r4 #6): y la vende quien entró; el vendedor conservado era de la venta que terminó.
                 val (id, nombre) = vendedorDeLaSesion()
                 _cartState.update { it.copy(identidadDeVenta = UUID.randomUUID().toString(), llaveDeLaMaquina = null, selectedStaffId = id, selectedStaffName = nombre) }
             }
@@ -4081,27 +4178,29 @@ class CartViewModel @Inject constructor(
         _selectedCustomer.value = nuevo
         if (previous != id) {
             _eventosDelAviso.update { it.copy(sinRedAlPedir = false) }
+            // hz:427d8cf9:D1: con una parte cobrada, la orden ya lleva el descuento y el premio de quien era: se quedan.
+            val yaDecidido = precioYaDecidido()
             // D2: el descuento del cliente (y su PIN) es de ESE cliente: con otro, o sin cliente, se va sólo lo marcado.
             _cartState.update { e ->
                 e.copy(
-                    orderDiscount = e.orderDiscount.takeUnless { e.descuentoEsDelCliente },
-                    descuentoDeCuentaCongelado = e.descuentoDeCuentaCongelado.takeUnless { e.descuentoEsDelCliente },
-                    autorizacionDelDescuento = e.autorizacionDelDescuento?.takeIf { it.customerId == id },
+                    orderDiscount = e.orderDiscount.takeUnless { e.descuentoEsDelCliente && !yaDecidido },
+                    descuentoDeCuentaCongelado = e.descuentoDeCuentaCongelado.takeUnless { e.descuentoEsDelCliente && !yaDecidido },
+                    autorizacionDelDescuento = e.autorizacionDelDescuento?.takeIf { it.customerId == id || yaDecidido },
                     // D21 r1 #1: el PIN del descuento de cuenta se dio viendo a ESE cliente; cambiarlo o quitarlo lo pide otra vez.
                     // Ponerle cliente a una venta sin cliente lo conserva (límite declarado A5 de la promesa).
-                    autorizacionDeCuenta = e.autorizacionDeCuenta.takeIf { previous == null },
+                    autorizacionDeCuenta = e.autorizacionDeCuenta.takeIf { previous == null || yaDecidido },
                     generacionDelPinDeCuenta = e.generacionDelPinDeCuenta + if (previous != null) 1 else 0,
                 )
             }
             // 🔴 El premio es de UN cliente: con otro, el servidor no lo aplica y el carrito ya
             // habría bajado el total por un descuento que no existe.
-            if (_cartState.value.pendingStampReward != null) {
+            if (_cartState.value.pendingStampReward != null && !yaDecidido) {
                 _cartState.update { it.copy(pendingStampReward = null) }
             }
             if (previous != null) {
                 // Customer changed (incl. switch-to-null). Any cached referral
                 // state is for the previous customer, drop it.
-                clearReferral()
+                soltarReferido()
             }
         } else if (anterior?.descuentoDelCliente != descuento && !hayVentaAMedias() && !cobrandoUnaMesa()) {
             // D2 (C10, Codex r5 #2): el MISMO cliente volvió con otro descuento (el panel lo cambió o se lo quitó). Lo marcado con los
@@ -4216,6 +4315,8 @@ class CartViewModel @Inject constructor(
      */
     private fun quitarElDelClientePorOtro() {
         if (!_cartState.value.descuentoEsDelCliente) return
+        // hz:427d8cf9:D1: con una parte cobrada la orden ya lo lleva; sin él, quitar el combo recién puesto no destrababa el cobro.
+        if (precioYaDecidido()) return
         val cliente = _selectedCustomer.value
         _cartState.update { e ->
             e.copy(
@@ -4362,6 +4463,7 @@ class CartViewModel @Inject constructor(
         }
         val code = _referralCode.value.trim()
         if (code.isBlank()) return
+        if (parteCobradaLoImpide()) return
 
         viewModelScope.launch {
             _referralValidation.value = ReferralCaptureUiState.Validating
@@ -4381,7 +4483,8 @@ class CartViewModel @Inject constructor(
                 return@launch
             }
             // D9: el cobro se abrió mientras se validaba: la venta que se cobra no cambia (ni se pone ni se quita el descuento).
-            if (cobroLoImpide()) {
+            // hz:427d8cf9:D1: tampoco si en ese rato ya se cobró una parte.
+            if (cobroLoImpide() || parteCobradaLoImpide()) {
                 if (_referralValidation.value is ReferralCaptureUiState.Validating) _referralValidation.value = ReferralCaptureUiState.Idle
                 return@launch
             }
@@ -4415,8 +4518,15 @@ class CartViewModel @Inject constructor(
         }
     }
 
-    /** Resets referral state and any discount it had applied. */
+    /** «Quitar» en la tarjeta del referido. hz:427d8cf9:D1: con una parte cobrada su descuento se queda, así que la tarjeta también. */
     fun clearReferral() {
+        if (cobroLoImpide()) return
+        if (_cartState.value.orderDiscount?.source == REFERRAL_DISCOUNT_SOURCE && parteCobradaLoImpide()) return
+        soltarReferido()
+    }
+
+    /** Resets referral state and any discount it had applied. */
+    private fun soltarReferido() {
         if (cobroLoImpide()) return
         _referralCode.value = ""
         _referralValidation.value = ReferralCaptureUiState.Idle
@@ -4429,6 +4539,8 @@ class CartViewModel @Inject constructor(
      * one independently before the referral validation kicked in.
      */
     private fun clearReferralDiscountOnly(reponerElDelCliente: Boolean = true) {
+        // hz:427d8cf9:D1: con una parte cobrada la orden ya lo lleva; quitarlo aquí subía el total y trababa el siguiente cobro.
+        if (precioYaDecidido()) return
         _cartState.update { state ->
             if (state.orderDiscount?.source == REFERRAL_DISCOUNT_SOURCE) {
                 state.copy(orderDiscount = null, descuentoDeCuentaCongelado = null)
@@ -4684,7 +4796,8 @@ class CartViewModel @Inject constructor(
             return Restauracion.YaDejadaParaDespues
         }
         // D5 (Codex r3 #5): restaurar reemplaza el carrito; con una venta de vales con abono la escondía.
-        if (vaciarBloqueadoPorAbono()) return Restauracion.BloqueadaPorAbono
+        if (vaciarBloqueadoPorAbono()) return Restauracion.BloqueadaPorAbono(com.avoqado.pos.payment.presentation.VALES_CON_ABONO)
+        if (precioYaDecidido()) return Restauracion.BloqueadaPorAbono(VENTA_A_MEDIAS_NO_SE_REEMPLAZA) // hz:427d8cf9:D4
         savedCart.cobroIniciadoEn?.let {
             if (!confirmado || !savedCartsRepository.quitarMarca(savedCart.id)) return Restauracion.PideConfirmacion(it)
         }
@@ -4750,7 +4863,7 @@ class CartViewModel @Inject constructor(
         // Referral-sourced discounts must NOT survive a restore without a live
         // validation — the referrer would never be credited for the new sale.
         val restoredDiscount = descuentoDeCuentaRestaurado(savedCart.orderDiscount, catalogoVivo)
-        clearReferral()
+        soltarReferido()
         _cartState.value = CartState(
             items = items,
             orderDiscount = restoredDiscount,

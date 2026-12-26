@@ -110,6 +110,7 @@ import com.avoqado.pos.customers.presentation.CustomersScreen
 import com.avoqado.pos.designsystem.components.TierBadge
 import com.avoqado.pos.designsystem.theme.AvoqadoAdaptiveSizeClass
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import com.avoqado.pos.pos.presentation.cart.VENTA_A_MEDIAS_NO_SE_GUARDA
 import com.avoqado.pos.settings.domain.PreferenciasDelMenu
 import com.avoqado.pos.settings.ajustes.ContenidosDelPos
 import com.avoqado.pos.settings.ajustes.ContextoDeAjustes
@@ -1415,7 +1416,13 @@ fun MoreMenuScreen(
     }
 
     // Venue Switcher Sheet
-    if (showVenueSwitcher) {
+    // hz:427d8cf9:D4: «Descartar» soltaba la venta con una parte ya cobrada y quedaba debiendo. Mismo freno que «Cerrar sesión».
+    val ventaAMedias = remember(showVenueSwitcher) {
+        if (showVenueSwitcher) antesDeCambiarUsuario()?.takeIf { it == VENTA_A_MEDIAS_NO_SE_GUARDA } else null
+    }
+    if (ventaAMedias != null) {
+        AvisoDeVentaAMedias(ventaAMedias) { showVenueSwitcher = false }
+    } else if (showVenueSwitcher) {
         val cartItemCount by viewModel.activeCartState.itemCount.collectAsState()
         val cartTotal by viewModel.activeCartState.totalDisplay.collectAsState()
 
