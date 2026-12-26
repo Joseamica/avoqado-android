@@ -57,6 +57,7 @@ fun ServiceSection(
 ) {
     val draft by viewModel.draft.collectAsStateWithLifecycle()
     val products by viewModel.products.collectAsStateWithLifecycle()
+    val servicioOpcional by viewModel.servicioOpcional.collectAsStateWithLifecycle()
 
     var query by remember { mutableStateOf("") }
     var selectedCategoryId: String? by remember { mutableStateOf(null) }
@@ -129,6 +130,25 @@ fun ServiceSection(
                     placeholder = "Buscar servicio",
                     modifier = Modifier.weight(1f),
                 )
+            }
+        }
+
+        if (servicioOpcional && draft.productId != null) {
+            item("sin-servicio") {
+                Text(
+                    text = "Sin servicio",
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            viewModel.selectProduct(null)
+                            onServicePicked?.invoke()
+                        }
+                        .padding(AvoqadoTheme.spacing.lg),
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
         }
 
