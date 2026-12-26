@@ -232,6 +232,42 @@ class ReagendarConSuHoraTest {
         assertDice(26, "19:00", "20:30")
     }
 
+    private fun mandados(): List<Reschedule> = mutableListOf<Reschedule>().also {
+        verify { vm.runAction(ReservationAction.RESCHEDULE, capture(it)) }
+    }
+
+    /** hz:4088e050:D6: el SERVIDOR sólo puede saber que otra persona la movió si la hoja le dice de qué horario partió. */
+    @Test
+    fun `manda el horario del que se partio, aunque una recarga ya traiga otro`() {
+        abrir()
+        eligeHora("Fin", 10)
+        llega(sabado.copy(startsAt = "2026-12-27T02:15:00.000Z", endsAt = "2026-12-27T03:45:00.000Z"))
+        assertManda("2026-12-27T02:00:00Z", "2026-12-27T04:30:00Z")
+        assertEquals(sabado.startsAt to sabado.endsAt, mandados().single().let { it.expectedStartsAt to it.expectedEndsAt })
+    }
+
+    @Test
+    fun `ya la habian movido - regresa a la hoja con el horario de hoy, y lo que se elija parte de ahi`() {
+        abrir()
+        eligeHora("Fin", 10)
+        assertManda("2026-12-27T02:00:00Z", "2026-12-27T04:30:00Z")
+
+        val hoy = sabado.copy(startsAt = "2026-12-27T01:00:00.000Z", endsAt = "2026-12-27T02:30:00.000Z")
+        estado.update { it.copy(reservation = hoy, error = "Ya la habían movido: ahora es sáb 26 de dic, 19:00 a 20:30.", errorSinRed = true, yaLaMovieron = true) }
+        rule.waitForIdle()
+        rule.onNodeWithText("Reprogramar reserva").assertDoesNotExist()
+        rule.onNodeWithText("Ya la habían movido", substring = true).assertExists()
+        assertDice(26, "19:00", "20:30")
+        rule.onNodeWithText("Continuar").assertIsNotEnabled() // un toque impaciente no la regresa
+
+        eligeHora("Fin", 9)
+        rule.onNodeWithText("Continuar").performClick()
+        rule.onNode(hasText("Reprogramar reserva") and hasClickAction()).performClick()
+        val segundo = mandados().last()
+        assertEquals(hoy.startsAt to hoy.endsAt, segundo.expectedStartsAt to segundo.expectedEndsAt)
+        assertEquals("2026-12-27T01:00:00Z" to "2026-12-27T03:30:00Z", segundo.startsAt to segundo.endsAt)
+    }
+
     @Test
     fun `sin haber tocado nada, la recarga ensena como quedo`() {
         abrir()

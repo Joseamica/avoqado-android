@@ -526,6 +526,25 @@ class ReservasSoloConInternetTest {
         endsAt = "2026-11-21T19:00:00Z",
     )
 
+    /** hz:4088e050:D6: otra persona la movió con la hoja abierta; el SERVIDOR no guardó nada. */
+    @Test
+    fun `reagendar manda el horario que se veia, y si ya no es ese trae la de hoy`() = runTest {
+        conRed()
+        val visto = mover.copy(expectedStartsAt = "2026-11-20T16:00:00.000Z", expectedEndsAt = "2026-11-20T17:00:00.000Z")
+        val texto = "Ya la habían movido: ahora es vie 20 de nov, 10:15 a 11:15."
+        coEvery { api.reschedule("r1", any(), any()) } returns
+            Result.failure(ReservationApiException(409, texto, code = "APPOINTMENT_TIME_CHANGED"))
+        val hoy = reserva(ReservationStatus.CONFIRMED, startsAt = "2026-11-20T16:15:00.000Z")
+        coEvery { api.releer("r1") } returns Result.success(hoy)
+
+        val e = repo.runAction("r1", ReservationAction.RESCHEDULE, visto).exceptionOrNull()
+
+        coVerify { api.reschedule("r1", match { it.expectedStartsAt == visto.expectedStartsAt && it.expectedEndsAt == visto.expectedEndsAt }, any()) }
+        assertTrue("$e", e is ReservationRepository.YaLaMovieronException)
+        assertEquals(texto, e!!.message)
+        assertSame(hoy, (e as ReservationRepository.AvisoConReserva).current)
+    }
+
     @Test
     fun `Codex A4 3 - reagendar con exito pero la cita releida esta cancelada - lo dice, sin celebrar`() = runTest {
         conRed()

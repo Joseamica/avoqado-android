@@ -164,6 +164,33 @@ class ReagendarSinRedTest {
         assertEquals("enseña la reserva releída, no la de antes", ahora, v.state.value.reservation)
     }
 
+    /** hz:4088e050:D6. */
+    @Test
+    fun `ya la habian movido - lo dice en gris, ensena la de hoy y avisa a la hoja`() = runTest(dispatcher) {
+        val repo: ReservationRepository = mockk(relaxed = true)
+        every { repo.changes } returns MutableSharedFlow()
+        coEvery { repo.fetchOne("r1", any()) } returns Result.success(cita())
+        val hoy = cita().copy(startsAt = "2026-11-20T16:15:00.000Z", endsAt = "2026-11-20T17:15:00.000Z")
+        val texto = "Ya la habían movido: ahora es vie 20 de nov, 10:15 a 11:15."
+        coEvery { repo.runAction("r1", com.avoqado.pos.reservations.domain.ReservationAction.RESCHEDULE, reagendar) } returns
+            Result.failure(ReservationRepository.YaLaMovieronException(texto, hoy))
+
+        val v = vm(repo)
+        advanceUntilIdle()
+        v.runAction(com.avoqado.pos.reservations.domain.ReservationAction.RESCHEDULE, reagendar)
+        advanceUntilIdle()
+
+        assertEquals(texto, v.state.value.error)
+        assertEquals(listOf(true, true), listOf(v.state.value.errorSinRed, v.state.value.yaLaMovieron))
+        assertEquals(hoy, v.state.value.reservation)
+
+        // El siguiente intento empieza de cero: si vuelve a pasar, la hoja se entera otra vez.
+        coEvery { repo.runAction("r1", any(), any()) } returns Result.success(hoy)
+        v.runAction(com.avoqado.pos.reservations.domain.ReservationAction.RESCHEDULE, reagendar)
+        advanceUntilIdle()
+        assertEquals(false, v.state.value.yaLaMovieron)
+    }
+
     @Test
     fun `la sesion que no se renovo conserva su propio texto`() = runTest(dispatcher) {
         val repo: ReservationRepository = mockk(relaxed = true)

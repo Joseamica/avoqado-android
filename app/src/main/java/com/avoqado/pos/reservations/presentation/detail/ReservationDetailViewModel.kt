@@ -219,7 +219,7 @@ class ReservationDetailViewModel @Inject constructor(
         // simultaneously; without this a 2nd tap fired two concurrent mutations
         // on the same reservation (e.g. confirm + no-show racing).
         if (_state.value.pendingAction != null) return
-        _state.update { it.copy(pendingAction = action, respuestaElegida = respuesta, error = null, errorSinRed = false, justCompletedAction = null) }
+        _state.update { it.copy(pendingAction = action, respuestaElegida = respuesta, error = null, errorSinRed = false, yaLaMovieron = false, justCompletedAction = null) }
         // D6 · B (Codex A2 #3): cerrar la hoja a media escritura no corta la respuesta: el aviso pasa a la ficha ([cerrado]).
         // Lo acota el repositorio (un solo intento con su tope), como el cobro en `PaymentFlowViewModel`.
         viewModelScope.launch(kotlinx.coroutines.NonCancellable) {
@@ -270,6 +270,7 @@ class ReservationDetailViewModel @Inject constructor(
                         pendingAction = null,
                         errorSinRed = true,
                         error = aviso.message,
+                        yaLaMovieron = aviso is ReservationRepository.YaLaMovieronException,
                     )
                     r.exceptionOrNull() is SesionSinRenovar -> current.copy(
                         pendingAction = null,

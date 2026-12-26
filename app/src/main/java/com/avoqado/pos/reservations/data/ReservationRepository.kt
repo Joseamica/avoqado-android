@@ -150,7 +150,11 @@ class ReservationRepository @Inject constructor(
             }
         }
         val releida = (r.exceptionOrNull() as? UnknownOutcomeException)?.current
+        val rechazo = r.exceptionOrNull() as? ReservationApiException
         return when {
+            action == ReservationAction.RESCHEDULE && rechazo?.code == "APPOINTMENT_TIME_CHANGED" -> Result.failure(
+                YaLaMovieronException(rechazo.message, withTimeoutOrNull(PLAZO_DE_RELECTURA_MS) { api.releer(reservationId) }?.getOrNull()),
+            )
             action == ReservationAction.RESCHEDULE && r.isSuccess && payload is ActionPayload.Reschedule ->
                 comoQuedoAlReagendar(reservationId, payload, r)
             // Sin respuesta, y al releerla ya hay OTRA llegada: con «no sabemos si se guardó» se volvería a tocar y se borraría la verdadera.
@@ -381,6 +385,8 @@ class ReservationRepository @Inject constructor(
             val notificationChannel: com.avoqado.pos.reservations.data.model.RescheduleNotificationChannel? = null,
             val customMessage: String? = null,
             val allowOverCapacity: Boolean? = null,
+            val expectedStartsAt: String? = null,
+            val expectedEndsAt: String? = null,
         ) : ActionPayload {
             fun toRequest() = RescheduleRequest(
                 startsAt,
@@ -388,6 +394,8 @@ class ReservationRepository @Inject constructor(
                 notificationChannel,
                 customMessage,
                 allowOverCapacity,
+                expectedStartsAt,
+                expectedEndsAt,
             )
         }
     }
@@ -403,6 +411,9 @@ class ReservationRepository @Inject constructor(
 
     /** El SERVIDOR dijo que ya estaba así (`outcome = already`): no se cambió nada y no se repiten efectos (la comanda). */
     class AlreadyDoneException(current: Reservation, message: String = YA_ESTABA) : AvisoConReserva(message, current)
+
+    /** hz:4088e050:D6: otra persona le cambió el horario mientras se reagendaba. No se guardó nada: se elige otra vez, desde el de hoy. */
+    class YaLaMovieronException(message: String, current: Reservation?) : AvisoConReserva(message, current)
 
     /** Sin respuesta: no sabemos si quedó. [current] es la relectura, sin deducir nada de ella. */
     class UnknownOutcomeException(message: String, current: Reservation? = null) : AvisoConReserva(message, current)

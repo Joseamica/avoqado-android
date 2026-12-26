@@ -17,6 +17,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -77,6 +78,8 @@ fun CalendarTabHost(
     var pendingReschedule by remember {
         mutableStateOf<Triple<Reservation, ZonedDateTime, ZonedDateTime>?>(null)
     }
+    // Como se veía al arrastrarla. Aparte de la confirmación, que enseña la releída: repetir el mismo toque lleva los mismos datos.
+    var arrastrada by remember { mutableStateOf<Reservation?>(null) }
     var rescheduleSuccessLabel by remember { mutableStateOf<String?>(null) }
     // D6 · B (Codex A2 #6): si reagendar falla, la confirmación se queda abierta (con su canal y su mensaje) y el aviso adentro.
     var rescheduleAviso by remember { mutableStateOf<String?>(null) }
@@ -156,6 +159,7 @@ fun CalendarTabHost(
             }
             val openReschedule: (Reservation, ZonedDateTime, ZonedDateTime) -> Unit = { r, s, e ->
                 pendingReschedule = Triple(r, s, e)
+                arrastrada = r
             }
             val avisos = listOfNotNull(
                 "No se pudieron cargar las clases.".takeIf { state.faltanSoloClases },
@@ -209,7 +213,7 @@ fun CalendarTabHost(
             sePuede = ReservationStateMachine.canExecute(reservation.status, ReservationAction.RESCHEDULE),
             onConfirm = { channel, message ->
                 viewModel.reschedule(
-                    reservationId = reservation.id,
+                    vista = arrastrada ?: reservation,
                     newStarts = newStarts,
                     newEnds = newEnds,
                     channel = channel,
@@ -219,6 +223,11 @@ fun CalendarTabHost(
                         pendingReschedule = null
                         rescheduleAviso = null
                         rescheduleSuccessLabel = "¡Reserva reagendada!"
+                    } else if (error is ReservationRepository.YaLaMovieronException) {
+                        // hz:4088e050:D6: el calendario ya se está releyendo; desde ahí se vuelve a mover.
+                        pendingReschedule = null
+                        rescheduleAviso = null
+                        scope.launch { snackbar.showSnackbar(error.message.orEmpty(), duration = SnackbarDuration.Long) }
                     } else if (error != null) {
                         // Codex A3 #9: sin saber si se guardó, la confirmación sigue a la reserva como la releyó el SERVIDOR
                         // (si ya llegó, «Reprogramar cita» se apaga), sin deducir nada de ella.

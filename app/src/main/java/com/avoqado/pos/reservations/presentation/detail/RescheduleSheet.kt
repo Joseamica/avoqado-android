@@ -63,6 +63,12 @@ fun RescheduleSheet(
 
     // Mientras no se toque nada es el horario de la reserva (null si aún no llega); lo elegido no lo pisa una recarga.
     var elegido by remember { mutableStateOf<Horario?>(null) }
+    // hz:4088e050:D6: la reserva de la que partió lo elegido. El SERVIDOR no guarda si alguien ya le cambió el horario.
+    var partio by remember { mutableStateOf<Reservation?>(null) }
+    fun elige(nuevo: Horario) {
+        if (elegido == null) partio = reservation
+        elegido = nuevo
+    }
     val horario = elegido ?: reservation?.horario(venueTimezone)
     val isValid = horario != null && horario.minutos in 1..horario.tope
     // `null` mientras se sabe: el «Fin» espera apagado, para no ofrecer un cambio que el SERVIDOR ignoraría.
@@ -84,6 +90,13 @@ fun RescheduleSheet(
         if (state.justCompletedAction == ReservationAction.RESCHEDULE) onDismiss()
     }
 
+    LaunchedEffect(state.yaLaMovieron) {
+        if (state.yaLaMovieron) {
+            pendingConfirm = null
+            elegido = null
+        }
+    }
+
     if (showDatePicker && horario != null) {
         val datePickerState = rememberDatePickerState(
             initialSelectedDateMillis = FechaDelCalendario.aMilisDelPicker(horario.inicio.toLocalDate()),
@@ -94,7 +107,7 @@ fun RescheduleSheet(
                 TextButton(onClick = {
                     datePickerState.selectedDateMillis?.let { ms ->
                         // El DatePicker habla en medianoche UTC; la zona del negocio entra al armar la hora.
-                        elegido = horario.copy(inicio = horario.inicio.with(FechaDelCalendario.deMilisDelPicker(ms)))
+                        elige(horario.copy(inicio = horario.inicio.with(FechaDelCalendario.deMilisDelPicker(ms))))
                     }
                     showDatePicker = false
                 }) { Text("Aceptar") }
@@ -118,7 +131,7 @@ fun RescheduleSheet(
             confirmButton = {
                 TextButton(onClick = {
                     val new = LocalTime.of(tps.hour, tps.minute)
-                    elegido = if (slot == TimeSlot.START) horario.empiezaA(new) else horario.terminaA(new)
+                    elige(if (slot == TimeSlot.START) horario.empiezaA(new) else horario.terminaA(new))
                     pickingTime = null
                 }) { Text("Aceptar") }
             },
@@ -151,6 +164,8 @@ fun RescheduleSheet(
                             endsAt = newEnds.withZoneSameInstant(java.time.ZoneOffset.UTC).format(DateTimeFormatter.ISO_INSTANT),
                             notificationChannel = channel,
                             customMessage = message,
+                            expectedStartsAt = partio?.startsAt,
+                            expectedEndsAt = partio?.endsAt,
                         ),
                     )
                 },
