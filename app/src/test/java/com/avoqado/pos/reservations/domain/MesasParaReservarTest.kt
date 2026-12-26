@@ -1,5 +1,6 @@
 package com.avoqado.pos.reservations.domain
 
+import com.avoqado.pos.reservations.data.model.ReservationChannel
 import com.avoqado.pos.tables.data.Table
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -66,5 +67,12 @@ class MesasParaReservarTest {
             assertEquals("$giro con servicios", false, servicioOpcional(giro, hayMesas = true, ofreceServicios = true))
         }
         for (giro in listOf("SALON", "CLINIC", "SPA")) assertEquals(giro, false, servicioOpcional(giro, hayMesas = true, ofreceServicios = false))
+    }
+
+    @Test
+    fun `cada giro con su palabra, también el canal de quien llegó sin apartar`() {
+        for (giro in listOf("RESTAURANT", "cafe")) assertEquals("reserva", cosaQueSeReserva(giro))
+        for (giro in listOf("SPA", "OTHER", null)) assertEquals("cita", cosaQueSeReserva(giro))
+        assertEquals("Sin reserva", ReservationChannel.WALK_IN.displayLabel(cosaQueSeReserva("BAR")))
     }
 }

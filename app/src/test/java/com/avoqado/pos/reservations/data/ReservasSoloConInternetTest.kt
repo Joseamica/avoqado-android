@@ -536,7 +536,7 @@ class ReservasSoloConInternetTest {
         val e = repo.runAction("r1", ReservationAction.RESCHEDULE, mover).exceptionOrNull()
 
         assertTrue("un aviso en gris con la reserva releída: $e", e is ReservationRepository.AvisoConReserva)
-        assertEquals("La cita ya está cancelada.", e!!.message)
+        assertEquals("La reserva ya está cancelada.", e!!.message)
         assertSame(cancelada, (e as ReservationRepository.AvisoConReserva).current)
     }
 
@@ -549,7 +549,7 @@ class ReservasSoloConInternetTest {
         val e = repo.runAction("r1", ReservationAction.RESCHEDULE, mover).exceptionOrNull()
 
         assertTrue(e is ReservationRepository.AvisoConReserva)
-        assertEquals("La cita no quedó en ese horario: así está ahora.", e!!.message)
+        assertEquals("La reserva no quedó en ese horario: así está ahora.", e!!.message)
     }
 
     @Test
@@ -578,7 +578,7 @@ class ReservasSoloConInternetTest {
         val e = repo.runAction("r1", ReservationAction.RESCHEDULE, mover).exceptionOrNull()
 
         assertTrue(e is ReservationRepository.AvisoConReserva)
-        assertEquals("La cita no quedó en ese horario: así está ahora.", e!!.message)
+        assertEquals("La reserva no quedó en ese horario: así está ahora.", e!!.message)
     }
 
     @Test

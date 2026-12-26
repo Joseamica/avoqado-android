@@ -63,6 +63,9 @@ fun reservaMesas(giro: String?): Boolean = giro?.trim()?.uppercase() in setOf(
     "RESTAURANT", "BAR", "CAFE", "BAKERY", "FOOD_TRUCK", "FAST_FOOD", "CATERING", "CLOUD_KITCHEN", "HOTEL_RESTAURANT", "NIGHTCLUB",
 )
 
+/** Cómo se le dice en pantalla, según el giro: «reserva» o «cita» (las dos, femeninas). */
+fun cosaQueSeReserva(giro: String?): String = if (reservaMesas(giro)) "reserva" else "cita"
+
 /** Los productos que se reservan: servicios y clases. */
 val TIPOS_QUE_SE_RESERVAN = setOf("SERVICE", "APPOINTMENTS_SERVICE", "CLASS")
 

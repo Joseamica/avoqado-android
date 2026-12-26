@@ -207,7 +207,7 @@ fun DetailsSection(viewModel: CreateReservationViewModel) {
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
-                        text = "Este servicio no tiene profesionistas configurados. Asígnalos desde el dashboard antes de crear la cita.",
+                        text = "Este servicio no tiene profesionistas configurados. Asígnalos desde el dashboard antes de crear la ${viewModel.cosa}.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(AvoqadoTheme.spacing.lg),

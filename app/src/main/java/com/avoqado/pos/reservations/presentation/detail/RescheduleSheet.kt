@@ -118,6 +118,7 @@ fun RescheduleSheet(
         if (reservation != null) {
             RescheduleConfirmSheet(
                 reservation = reservation,
+                cosa = viewModel.cosa,
                 newStarts = newStarts,
                 newEnds = newEnds,
                 venueZone = venueTimezone,

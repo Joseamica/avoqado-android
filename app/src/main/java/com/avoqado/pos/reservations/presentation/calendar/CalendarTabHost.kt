@@ -199,6 +199,7 @@ fun CalendarTabHost(
     pendingReschedule?.let { (reservation, newStarts, newEnds) ->
         RescheduleConfirmSheet(
             reservation = reservation,
+            cosa = viewModel.cosa,
             newStarts = newStarts,
             newEnds = newEnds,
             venueZone = venueZone,
@@ -280,7 +281,7 @@ fun CalendarTabHost(
             },
             actions = listOf(
                 ActionSheetItem(
-                    label = if (viewModel.reservaMesas) "Crear reserva" else "Crear cita",
+                    label = "Crear ${viewModel.cosa}",
                     onClick = {
                         onCreateReservation(target.first, target.second, false)
                         pendingSlot = null
@@ -288,7 +289,7 @@ fun CalendarTabHost(
                     },
                 ),
                 ActionSheetItem(
-                    label = if (viewModel.reservaMesas) "Registrar sin reserva" else "Registrar sin cita",
+                    label = "Registrar sin ${viewModel.cosa}",
                     onClick = {
                         pendingSlot = null
                         showSheetForNow = false

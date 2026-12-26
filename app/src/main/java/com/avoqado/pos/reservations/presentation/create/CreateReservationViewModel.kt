@@ -21,7 +21,7 @@ import com.avoqado.pos.reservations.data.model.ReservationChannel
 import com.avoqado.pos.reservations.domain.CreateReservationDraft
 import com.avoqado.pos.reservations.domain.MesasOcupadas
 import com.avoqado.pos.reservations.domain.TIPOS_QUE_SE_RESERVAN
-import com.avoqado.pos.reservations.domain.reservaMesas
+import com.avoqado.pos.reservations.domain.cosaQueSeReserva
 import com.avoqado.pos.reservations.domain.seReserva
 import com.avoqado.pos.reservations.domain.servicioOpcional
 import com.avoqado.pos.tables.data.Table
@@ -178,8 +178,7 @@ class CreateReservationViewModel @Inject constructor(
     private val _tables = MutableStateFlow<List<Table>>(emptyList())
     val tables: StateFlow<List<Table>> = _tables.asStateFlow()
 
-    /** Donde se reservan mesas se dice «reserva»; en lo demás, «cita». */
-    val cosa: String = if (reservaMesas(secureStorage.venueType)) "reserva" else "cita"
+    val cosa: String = cosaQueSeReserva(secureStorage.venueType)
 
     /** Al editar: la reserva ya venía sin servicio (una mesa). El lugar de una clase tampoco lo trae y no es lo mismo. */
     private val _editandoMesa = MutableStateFlow(false)

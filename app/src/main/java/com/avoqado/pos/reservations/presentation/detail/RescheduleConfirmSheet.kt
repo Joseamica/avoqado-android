@@ -65,6 +65,8 @@ private val SUCCESS_GREEN = Color(0xFF1F9D55)
 @Composable
 fun RescheduleConfirmSheet(
     reservation: Reservation,
+    /** «reserva» o «cita», según el giro. */
+    cosa: String,
     newStarts: ZonedDateTime,
     newEnds: ZonedDateTime,
     venueZone: ZoneId,
@@ -97,7 +99,7 @@ fun RescheduleConfirmSheet(
                 contentWindowInsets = WindowInsets(0),
                 topBar = {
                     AvoqadoFullscreenHeader(
-                        title = "Reprogramar cita",
+                        title = "Reprogramar $cosa",
                         onNav = onDismiss,
                     )
                 },
@@ -128,7 +130,7 @@ fun RescheduleConfirmSheet(
                                 ) { Text("Cancelar", style = MaterialTheme.typography.titleMedium) }
                                 // D6: mientras espera al SERVIDOR, en gris y diciendo «Guardando…» (red lenta).
                                 PrimaryButton(
-                                    text = if (isSubmitting) GUARDANDO else "Reprogramar cita",
+                                    text = if (isSubmitting) GUARDANDO else "Reprogramar $cosa",
                                     onClick = { onConfirm(selected, message.ifBlank { null }) },
                                     modifier = Modifier.weight(1f),
                                     enabled = !isSubmitting && sePuede,
@@ -149,7 +151,7 @@ fun RescheduleConfirmSheet(
                     verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.lg),
                 ) {
                     Text(
-                        "¿Confirmas que deseas cambiar la cita para $customerName?",
+                        "¿Confirmas que deseas cambiar la $cosa para $customerName?",
                         style = MaterialTheme.typography.bodyLarge,
                     )
 
