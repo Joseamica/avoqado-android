@@ -43,12 +43,7 @@ fun CancelReservationSheet(
     var reason by remember { mutableStateOf("") }
     val state by viewModel.state.collectAsState()
     val r = state.reservation
-    // Si la reagendan con la hoja abierta se vuelve a elegir.
-    var elegido by remember(r?.startsAt) { mutableStateOf<DestinoDelDeposito?>(null) }
-
-    // Y vuelve arriba, donde están la hora nueva y lo que hay que elegir.
-    val deslizado = rememberScrollState()
-    LaunchedEffect(r?.startsAt) { deslizado.scrollTo(0) }
+    var elegido by remember { mutableStateOf<DestinoDelDeposito?>(null) }
 
     LaunchedEffect(viewModel) { viewModel.leerParaCancelar() }
     LaunchedEffect(state.justCompletedAction) {
@@ -57,6 +52,14 @@ fun CancelReservationSheet(
     // D6 · B (Codex A2 #3 y #4): si la reserva ya no se puede cancelar (otra recepción la canceló, o ya llegó), el botón se apaga y
     // la hoja se queda abierta con su aviso; antes se cerraba sola y el aviso se perdía.
     val yaNoSePuede = r?.let { !ReservationStateMachine.canExecute(it.status, ReservationAction.CANCEL) } == true
+    // hz:0e9fdf20:D4: si la cambian de hora se cierra y la ficha lo dice. A media cancelación espera a que el SERVIDOR conteste.
+    val seMovio = state.cambioDeHora && !yaNoSePuede && state.pendingAction == null && state.justCompletedAction == null
+    LaunchedEffect(seMovio) {
+        if (seMovio) {
+            viewModel.avisarQueCambioDeHora()
+            onDismiss()
+        }
+    }
     // hz:0e9fdf20:D4: sin haberla leído no se sabe qué pasa con lo que ya pagó, y no se confirma.
     val dinero = depositoAlCancelar(r?.depositDecision, elegido)
 
@@ -71,7 +74,7 @@ fun CancelReservationSheet(
         ) {
             // Lo de arriba se desplaza; el motivo del fallo y el botón quedan a la vista con el teclado abierto y acostada
             // (hz:94a235df:D15).
-            Column(Modifier.weight(1f, fill = false).verticalScroll(deslizado)) {
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                 Text("Cancelar reserva", style = MaterialTheme.typography.headlineSmall)
                 r?.let { Text(formatter.cuando(it), style = MaterialTheme.typography.bodyMedium) }
                 Text(
@@ -123,7 +126,7 @@ fun CancelReservationSheet(
                         ),
                     )
                 },
-                enabled = state.pendingAction == null && !yaNoSePuede && r != null && !dinero.falta,
+                enabled = state.pendingAction == null && !yaNoSePuede && r != null && !dinero.falta && !seMovio,
                 modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                 shape = RoundedCornerShape(50),

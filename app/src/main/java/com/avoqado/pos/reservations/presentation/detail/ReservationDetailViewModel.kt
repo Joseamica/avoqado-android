@@ -102,7 +102,7 @@ class ReservationDetailViewModel @Inject constructor(
         // estar colgada; pedirla por el cliente general podría prender «Sin conexión» en la caja).
         viewModelScope.launch {
             repository.avisosDeHojas.collect { id ->
-                if (id != reservationId) return@collect
+                if (id != reservationId || cerrado) return@collect // el que dejó esta misma hoja es para la ficha
                 val aviso = repository.tomarAviso(id)
                 _state.update { it.conAviso(aviso) }
             }
@@ -114,7 +114,11 @@ class ReservationDetailViewModel @Inject constructor(
      * Las dos fechas son ISO en UTC, del mismo SERVIDOR: se comparan como texto.
      */
     private fun ReservationDetailUiState.conLaMasNueva(nueva: Reservation?) =
-        if (nueva != null && nueva.updatedAt >= reservation?.updatedAt.orEmpty()) copy(reservation = nueva) else this
+        if (nueva != null && nueva.updatedAt >= reservation?.updatedAt.orEmpty()) {
+            copy(reservation = nueva, cambioDeHora = cambioDeHora || (reservation != null && nueva.startsAt != reservation.startsAt))
+        } else {
+            this
+        }
 
     /** Sin uno nuevo se queda el que ya estaba: pudo llegar antes que la consulta que abre la ficha. */
     private fun ReservationDetailUiState.conAviso(a: ReservationRepository.Aviso?) =
@@ -234,6 +238,14 @@ class ReservationDetailViewModel @Inject constructor(
         super.onCleared()
     }
 
+    /** hz:0e9fdf20:D4: la hoja de cancelar se cierra porque la cita cambió de hora. Lo dice la ficha, donde se ve la nueva. */
+    fun avisarQueCambioDeHora() {
+        val r = _state.value.reservation ?: return
+        cerrado = true
+        val que = if (depositoAlCancelar(r.depositDecision, null).falta) "decir qué hacemos con su dinero" else "cancelarla"
+        repository.dejarAviso(reservationId, ReservationRepository.Aviso("La $cosa cambió de hora. Revísala antes de $que.", sinRed = true, r))
+    }
+
     fun runAction(action: ReservationAction, payload: ReservationRepository.ActionPayload? = null) {
         if (_state.value.isAllowed(action)) ejecutar(action, payload)
     }
@@ -344,6 +356,7 @@ class ReservationDetailViewModel @Inject constructor(
                     )
                     else -> current.copy(
                         pendingAction = null,
+                        cambioDeHora = current.cambioDeHora || apiError?.code == "APPOINTMENT_TIME_CHANGED",
                         error = if (action == ReservationAction.UNDO_CHECK_IN && apiError?.status == 403 && "orders:cancel-unpaid" in apiError.message) {
                             DESHACER_PIDE_GERENTE
                         } else {

@@ -21,6 +21,7 @@ import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -133,13 +134,16 @@ class CancelarConDepositoTest {
         return pintarLaHoja()
     }
 
+    private val repo by lazy { ReservationRepository(api, mockk<PendingReservationActionDao> { every { pendingCount() } returns flowOf(0) }, red) }
+    private var giro: String? = null
+    private fun modelo() = ReservationDetailViewModel(
+        repo, { todo }, mockk<SecureStorage>(relaxed = true) { every { venueType } answers { giro } }, mockk(relaxed = true), mockk(relaxed = true),
+        mockk(relaxed = true), SavedStateHandle(mapOf("reservationId" to "r1")), red, mockk(),
+    )
+
     private fun pintarLaHoja(): ReservationDetailViewModel {
         coEvery { api.get("r1", any(), any()) } coAnswers { awaitCancellation() }
-        val vm = ReservationDetailViewModel(
-            ReservationRepository(api, mockk<PendingReservationActionDao> { every { pendingCount() } returns flowOf(0) }, red),
-            { todo }, mockk<SecureStorage>(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true),
-            SavedStateHandle(mapOf("reservationId" to "r1")), red, mockk(),
-        )
+        val vm = modelo()
         rule.setContent { AvoqadoTheme { if (abierta) CancelReservationSheet({ abierta = false }, VenueDateTimeFormatter(reloj), vm) } }
         rule.waitForIdle()
         return vm
@@ -223,59 +227,121 @@ class CancelarConDepositoTest {
     private fun Reservation.aLasDoce() = copy(startsAt = LAS_DOCE, endsAt = "2026-04-29T19:00:00.000Z", updatedAt = "2026-04-29T16:02:00.000Z")
     private val yaCambioDeHora = ReservationApiException(409, CAMBIO_DE_HORA, code = "APPOINTMENT_TIME_CHANGED")
 
-    @Test fun `P1 la reagendaron - lo dice, borra lo elegido y el siguiente intento lleva la hora nueva`() {
-        hoja(pregunta) { if (mandados.size == 1) Result.failure(yaCambioDeHora) else Result.success(null) }
+    private val ANTES_DEL_DINERO = "La cita cambió de hora. Revísala antes de decir qué hacemos con su dinero."
+    private val ANTES_DE_CANCELAR = "La cita cambió de hora. Revísala antes de cancelarla."
+
+    /** Como en la app: la ficha, con su propio modelo y el mismo repositorio, y la hoja encima. */
+    private fun hojaSobreLaFicha(r: Reservation, contesta: suspend () -> Result<Reservation?> = { Result.success(null) }) {
+        coEvery { api.get("r1", any(), any()) } returns Result.success(r)
+        coEvery { api.releer("r1") } returns Result.success(r)
+        coEvery { api.cancel("r1", capture(mandados), any()) } coAnswers { contesta() }
+        val deLaFicha = modelo()
+        val deLaHoja = modelo()
+        rule.setContent {
+            AvoqadoTheme {
+                if (abierta) CancelReservationSheet({ abierta = false; cierres++ }, VenueDateTimeFormatter(reloj), deLaHoja)
+                else ReservationDetailScreen(onClose = {}, onReschedule = {}, onCancel = {}, formatter = VenueDateTimeFormatter(reloj), viewModel = deLaFicha)
+            }
+        }
+        rule.waitForIdle()
+        assertEquals("la primera lectura no la cierra", true, abierta)
+    }
+    private var cierres = 0
+
+    private fun cambiaEnElServidor(r: Reservation) {
+        coEvery { api.get("r1", any(), any()) } returns Result.success(r)
+        coEvery { api.releer("r1") } returns Result.success(r)
+        repo.notifyChanged()
+        rule.waitForIdle()
+    }
+
+    /** El aviso sale una vez, en la ficha, y ahí ya está la hora nueva. */
+    private fun laFichaDice(aviso: String) {
+        rule.waitForIdle()
+        assertEquals("se cerró una vez", 1, cierres)
+        rule.onAllNodesWithText(aviso).assertCountEquals(1)
+        noSale(CAMBIO_DE_HORA)
+        sale("12:00 – 13:00")
+        noSale("10:00 – 11:00")
+        rule.mainClock.advanceTimeBy(15_000)
+        rule.waitForIdle()
+        noSale(aviso)
+    }
+
+    @Test fun `P1 la reagendan con la hoja abierta - se cierra y la ficha lo dice una vez, con la hora nueva`() {
+        hojaSobreLaFicha(pregunta)
+        boton(QUEDARSELOS).performClick()
+        cambiaEnElServidor(pregunta.aLasDoce())
+        laFichaDice(ANTES_DEL_DINERO)
+        assertTrue(mandados.isEmpty())
+    }
+
+    @Test fun `P1 al confirmar le dicen que cambio de hora - se cierra, no se repite sola y la ficha lo dice`() {
+        hojaSobreLaFicha(pregunta) { Result.failure(yaCambioDeHora) }
         coEvery { api.get("r1", any(), any()) } returns Result.success(pregunta.aLasDoce())
         boton(QUEDARSELOS).performClick()
         confirmar()
-        sale(CAMBIO_DE_HORA)
-        sale(A_LAS_DOCE)
-        noSale(A_LAS_DIEZ)
-        nadaMarcado(2)
+        laFichaDice(ANTES_DEL_DINERO)
+        assertEquals(listOf(cita.startsAt), mandados.map { it.expectedStartsAt })
+    }
+
+    /** Se cae la red justo después del rechazo: no se queda con la hora vieja y el botón prendido. */
+    @Test fun `P1 le dicen que cambio de hora y la relectura no llega - se cierra igual y la ficha lo dice`() {
+        hojaSobreLaFicha(pregunta) { Result.failure(yaCambioDeHora) }
+        coEvery { api.get("r1", any(), any()) } returns Result.failure(SocketTimeoutException("timeout"))
+        boton(QUEDARSELOS).performClick()
+        confirmar()
+        assertEquals(1, cierres)
+        rule.onAllNodesWithText(ANTES_DEL_DINERO).assertCountEquals(1)
+    }
+
+    @Test fun `sin dinero que decidir el aviso no habla de dinero`() {
+        hojaSobreLaFicha(cita)
+        cambiaEnElServidor(cita.aLasDoce())
+        laFichaDice(ANTES_DE_CANCELAR)
+    }
+
+    /** «Se le devuelven $300.00 a su tarjeta.»: ahí no se elige nada. */
+    @Test fun `si se devuelve sin preguntar el aviso tampoco pide decidir, y en un restaurante dice reserva`() {
+        giro = "RESTAURANT"
+        hojaSobreLaFicha(seDevuelve)
+        cambiaEnElServidor(seDevuelve.aLasDoce())
+        laFichaDice("La reserva cambió de hora. Revísala antes de cancelarla.")
+    }
+
+    @Test fun `P1 cambia de hora a media cancelacion - espera la respuesta, y si se cancelo no avisa nada`() {
+        val respuesta = CompletableDeferred<Result<Reservation?>>()
+        hojaSobreLaFicha(pregunta) { respuesta.await() }
+        boton(QUEDARSELOS).performClick()
+        confirmar()
+        cambiaEnElServidor(pregunta.aLasDoce())
+        assertEquals("sigue abierta mientras va", true, abierta)
+        boton(GUARDANDO).assertIsNotEnabled()
+
+        respuesta.complete(Result.success(null)) // sin la reserva: no se sabe por ella que ya se canceló
+        rule.waitForIdle()
+        assertEquals("se cerró una vez", 1, cierres)
+        rule.onNodeWithText("cambió de hora", substring = true).assertDoesNotExist()
+    }
+
+    @Test fun `P1 cambia de hora a media cancelacion y el SERVIDOR la rechaza - entonces se cierra y avisa`() {
+        val respuesta = CompletableDeferred<Result<Reservation?>>()
+        hojaSobreLaFicha(pregunta) { respuesta.await() }
+        boton(QUEDARSELOS).performClick()
+        confirmar()
+        cambiaEnElServidor(pregunta.aLasDoce())
+        respuesta.complete(Result.failure(yaCambioDeHora))
+        laFichaDice(ANTES_DEL_DINERO)
+    }
+
+    /** Ya no hay nada que revisar antes de cancelarla: la hoja dice por qué no se puede. */
+    @Test fun `la movieron y ademas ya llego - la hoja sigue abierta y dice por que`() {
+        hojaSobreLaFicha(pregunta)
+        cambiaEnElServidor(pregunta.aLasDoce().copy(status = ReservationStatus.CHECKED_IN))
+        assertEquals(true, abierta)
+        sale("El cliente ya llegó: esta reserva ya no se puede cancelar.")
         boton(CONFIRMAR).assertIsNotEnabled()
-        assertEquals("no se repite solo", 1, mandados.size)
-
-        boton(QUEDARSELOS).performClick()
-        confirmar()
-        assertEquals(listOf(cita.startsAt, LAS_DOCE), mandados.map { it.expectedStartsAt })
-        assertEquals(false, abierta)
     }
-
-    @Test fun `P1 se relee sola con otra hora - la dice, borra lo elegido y manda esa`() {
-        val vm = hoja(pregunta)
-        boton(QUEDARSELOS).performClick()
-        coEvery { api.get("r1", any(), any()) } returns Result.success(pregunta.aLasDoce())
-        vm.refrescar()
-        rule.waitForIdle()
-        sale(A_LAS_DOCE)
-        noSale(A_LAS_DIEZ)
-        nadaMarcado(2)
-        boton(CONFIRMAR).assertIsNotEnabled()
-        boton(QUEDARSELOS).performClick()
-        confirmar()
-        assertEquals(listOf(CancelReservationRequest(null, "KEEP", LAS_DOCE)), mandados)
-        assertEquals(false, abierta)
-    }
-
-    /** Con el motivo escrito, la hora nueva y lo que hay que volver a elegir quedaban arriba, fuera de la vista. */
-    private fun vuelveArriba(laMueven: (ReservationDetailViewModel) -> Unit) {
-        val vm = hoja(pregunta) { Result.failure(yaCambioDeHora) }
-        coEvery { api.get("r1", any(), any()) } returns Result.success(pregunta.aLasDoce())
-        boton(QUEDARSELOS).performScrollTo().performClick()
-        rule.onNodeWithText("Motivo (opcional)").performScrollTo().performTextInput("Ya no puede")
-        rule.waitForIdle()
-        assertEquals("deslizada hasta abajo", 0f, rule.onNodeWithText(A_LAS_DIEZ).fetchSemanticsNode().boundsInRoot.height)
-
-        laMueven(vm)
-        rule.waitForIdle()
-        rule.onNodeWithText(A_LAS_DOCE).seVeEntero(A_LAS_DOCE)
-        rule.onNodeWithText(queHacemos).seVeEntero(queHacemos)
-        assertEquals("sigue abierta", true, abierta)
-        rule.onNodeWithText("Ya no puede").assertExists("lo escrito se queda")
-    }
-
-    @Test @Config(qualifiers = "w800dp-h360dp-land") fun `P1 la reagendan con la hoja deslizada - vuelve arriba`() = vuelveArriba { it.refrescar() }
-    @Test @Config(qualifiers = "w800dp-h360dp-land") fun `P1 al confirmar le dicen que cambio de hora - vuelve arriba`() = vuelveArriba { confirmar() }
 
     @Test fun `si ya no se puede cancelar la hoja dice por que`() {
         rule.setContent { AvoqadoTheme { CancelReservationSheet({}, VenueDateTimeFormatter(reloj), vm) } }

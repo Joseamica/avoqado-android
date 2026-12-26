@@ -23,6 +23,8 @@ data class ReservationDetailUiState(
      */
     val errorSinRed: Boolean = false,
     val justCompletedAction: ReservationAction? = null,
+    /** hz:0e9fdf20:D4: cambió de hora después de leerla aquí. Lo mira la hoja de cancelar, que se cierra: ahí se decidió con la otra. */
+    val cambioDeHora: Boolean = false,
     /** Con [justCompletedAction]: el folio de la cuenta que se canceló al deshacer la llegada (la relectura de la reserva ya no lo trae). */
     val cuentaCancelada: String? = null,
     /** hz:97e5caff:D1: la cuenta que se acabó de cobrar aquí, como se debía. Ya no se pide aunque la lectura tarde o el efectivo siga sin
