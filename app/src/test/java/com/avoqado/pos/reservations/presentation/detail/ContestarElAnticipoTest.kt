@@ -33,9 +33,15 @@ import io.mockk.confirmVerified
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -286,6 +292,58 @@ class ContestarElAnticipoTest {
         assertEquals("completada", debe, porCobrar(r.copy(status = ReservationStatus.COMPLETED)))
         assertEquals("con un pase", debe, porCobrar(r.copy(checkInMethod = "PASS")))
         assertEquals("corrigió un «No se presentó»", debe, porCobrar(r.copy(noShowCorrection = NoShowCorrection())))
+    }
+
+    /** Pagó y otra caja abrió su cuenta sin descontarlo: aquí todavía sale su pago pendiente y «Cobrar» con todo. */
+    @Test fun `P1 con su pago pendiente se relee antes de cobrar su cuenta, y con cualquier otro no`() = runTest {
+        val porPagar = llego.copy(depositStatus = DepositStatus.PENDING, unpaidOrder = debe, outcome = null)
+        suspend fun sePuede(leida: Result<Reservation>, vm: ReservationDetailViewModel = abrir(porPagar)): Pair<Boolean, ReservationDetailUiState> {
+            coEvery { api.releer("r1") } returns leida
+            return vm.sePuedeCobrar(debe) to vm.state.value
+        }
+        val pagada = porPagar.copy(
+            updatedAt = "2026-04-29T16:02:00.000Z", depositStatus = DepositStatus.PAID,
+            depositQuestion = PreguntaDelAnticipo("300", CuentaSinAnticipo(debe.id, "RES-77")),
+        )
+        val (seCobra, s) = sePuede(Result.success(pagada))
+        assertFalse(seCobra)
+        assertEquals("la ficha enseña lo nuevo", pagada, s.reservation)
+        assertNull("sin aviso: lo dice la ficha", s.error)
+        assertFalse("ya la cobraron", sePuede(Result.success(porPagar.copy(unpaidOrder = null))).first)
+        assertFalse("es otra cuenta", sePuede(Result.success(porPagar.copy(unpaidOrder = debe.copy(id = "o2")))).first)
+        assertTrue("sigue sin pagar", sePuede(Result.success(porPagar)).first)
+
+        val (sinRed, avisa) = sePuede(Result.failure(java.net.UnknownHostException("x")))
+        assertFalse(sinRed)
+        assertEquals("Sin conexión: para cobrar esta cuenta necesitas internet", avisa.error)
+        assertTrue("en gris, no en rojo", avisa.errorSinRed)
+        val (lenta, tarda) = sePuede(Result.failure(SocketTimeoutException("timeout")))
+        assertFalse(lenta)
+        assertEquals("El servidor tardó demasiado en responder. Inténtalo de nuevo.", tarda.error)
+        coVerify(exactly = 6) { api.releer("r1") }
+
+        for (otro in DepositStatus.entries - DepositStatus.PENDING + null) {
+            assertTrue("$otro", abrir(porPagar.copy(depositStatus = otro)).sePuedeCobrar(debe))
+        }
+        coVerify(exactly = 6) { api.releer("r1") }
+    }
+
+    /** La lectura cortada llega como una falla cualquiera: al volver a la ficha saldría un aviso de algo que nadie espera. */
+    @Test fun `si sale de la ficha mientras se relee, ese toque se olvida sin aviso`() = runTest {
+        val vm = abrir(llego.copy(depositStatus = DepositStatus.PENDING, unpaidOrder = debe, outcome = null))
+        coEvery { api.releer("r1") } coAnswers { runCatching { awaitCancellation() } }
+        val toque = launch(start = CoroutineStart.UNDISPATCHED) { vm.sePuedeCobrar(debe) }
+        toque.cancelAndJoin()
+        assertNull(vm.state.value.error)
+    }
+
+    /** Tocó «Cobrar» y, mientras se relee, «Completar»: el cobro no se abre encima de lo que va en camino. */
+    @Test fun `si mientras se relee va otra accion en camino, el cobro no se abre`() = runTest {
+        val porPagar = llego.copy(depositStatus = DepositStatus.PENDING, unpaidOrder = debe, outcome = null)
+        val vm = abrir(porPagar)
+        coEvery { api.complete("r1", any()) } coAnswers { awaitCancellation() }
+        coEvery { api.releer("r1") } coAnswers { vm.runAction(ReservationAction.COMPLETE); Result.success(porPagar) }
+        assertFalse(vm.sePuedeCobrar(debe))
     }
 
     /** Deshecha la llegada que quedó sin respuesta, contestar otra vez es otro toque: con la llave vieja el SERVIDOR diría que ésa ya se deshizo. */

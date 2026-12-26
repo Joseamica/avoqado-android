@@ -8,6 +8,7 @@ import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.core.data.network.SesionSinRenovar
 import com.avoqado.pos.core.util.ConnectivityMonitor
+import com.avoqado.pos.giftcards.domain.TextosDeTarjetas
 import com.avoqado.pos.pos.data.ProductsRepository
 import com.avoqado.pos.printing.data.ComandaPrinter
 import com.avoqado.pos.printing.routing.PrintConfigRepository
@@ -15,6 +16,7 @@ import com.avoqado.pos.printing.routing.PrintRoutingMapper
 import com.avoqado.pos.printing.routing.RoutableItem
 import com.avoqado.pos.reservations.data.ReservationRepository
 import com.avoqado.pos.reservations.data.ReservationApiException
+import com.avoqado.pos.reservations.data.model.CuentaSinCobrar
 import com.avoqado.pos.reservations.data.model.DepositStatus
 import com.avoqado.pos.reservations.data.model.NoShowCorrection
 import com.avoqado.pos.reservations.data.model.Reservation
@@ -29,6 +31,7 @@ import com.avoqado.pos.settings.domain.PosMode
 import com.avoqado.pos.settings.domain.PosModeManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -158,6 +161,25 @@ class ReservationDetailViewModel @Inject constructor(
             ensureActive()
             _state.update { it.conLaMasNueva(r.getOrNull()).copy(isLoading = false) }
         }
+    }
+
+    /**
+     * hz:0e9fdf20:D4: con su pago pendiente, el cliente pudo pagar y otra caja abrir su cuenta sin descontarlo, y esta ficha no saberlo. Se
+     * relee al tocar «Cobrar»: false si ya no toca cobrar [cuenta], o si no se pudo leer (y lo dice).
+     */
+    suspend fun sePuedeCobrar(cuenta: CuentaSinCobrar): Boolean {
+        if (_state.value.reservation?.depositStatus != DepositStatus.PENDING) return true
+        val leida = repository.releer(reservationId)
+        currentCoroutineContext().ensureActive() // salió de la ficha: ese toque se olvida, sin aviso
+        val e = leida.exceptionOrNull()
+        _state.update {
+            if (e == null) it.conLaMasNueva(leida.getOrNull())
+            else it.copy(
+                error = ServerErrorText.humanize(e, "No se pudo cargar la reserva.", TextosDeTarjetas.COBRAR_CUENTA_SIN_RED),
+                errorSinRed = ServerErrorText.isOffline(e),
+            )
+        }
+        return e == null && _state.value.let { it.pendingAction == null && it.cuentaSinCobrar?.id == cuenta.id }
     }
 
     /** Se cerró el cobro de su cuenta. */

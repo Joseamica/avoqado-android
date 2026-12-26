@@ -31,6 +31,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -70,6 +71,7 @@ import com.avoqado.pos.reservations.presentation.undo.UndoNoShowOverlays
 import com.avoqado.pos.reservations.presentation.components.ReservationStatusBadge
 import com.avoqado.pos.tables.domain.etiquetaDeMesa
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -120,6 +122,9 @@ fun ReservationDetailScreen(
     }
     /** La cuenta que se está cobrando: es la del toque, aunque la ficha se actualice con el cobro abierto. */
     var cobrando by rememberSaveable { mutableStateOf<Pair<String, Int>?>(null) }
+    /** Se tocó «Cobrar» y falta saber si todavía se puede. Al salir de la ficha, ese toque se olvida. */
+    var consultando by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
 
     // Con la pregunta abierta, otro aparato la completó o la deshizo: ya no aplica.
     LaunchedEffect(state.canUndoCheckIn) { if (!state.canUndoCheckIn) porDeshacer = null }
@@ -187,10 +192,18 @@ fun ReservationDetailScreen(
                                 when {
                                     cuenta.isTableOrder -> Text("Está en una mesa: cóbrala ${dondeSeCobra(true, viewModel.conMesas)}.", style = MaterialTheme.typography.bodySmall)
                                     else -> OutlinedButton(
-                                        onClick = { cobrando = cuenta.id to cuenta.amountDueCents },
-                                        enabled = isOnline && state.pendingAction == null && cobrando == null,
+                                        onClick = {
+                                            consultando = true
+                                            scope.launch {
+                                                if (viewModel.sePuedeCobrar(cuenta)) cobrando = cuenta.id to cuenta.amountDueCents
+                                                consultando = false
+                                            }
+                                        },
+                                        enabled = isOnline && state.pendingAction == null && !consultando && cobrando == null,
                                         shape = RoundedCornerShape(50),
-                                    ) { Text(if (cobrando == null) TextosDeTarjetas.cobrar(cuenta.amountDueCents) else TextosDeTarjetas.CONSULTANDO) }
+                                    ) {
+                                        Text(if (consultando || cobrando != null) TextosDeTarjetas.CONSULTANDO else TextosDeTarjetas.cobrar(cuenta.amountDueCents))
+                                    }
                                 }
                                 if (!isOnline && !cuenta.isTableOrder) {
                                     Text(TextosDeTarjetas.COBRAR_CUENTA_SIN_RED, style = MaterialTheme.typography.bodySmall)
