@@ -14,8 +14,10 @@ import com.avoqado.pos.pos.presentation.cart.CartPromotionTest
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -179,6 +181,37 @@ class CarritosGuardadosPorSucursalTest {
         cart.markPendingSplitOrder("orden-con-abono")
 
         assertEquals(com.avoqado.pos.pos.presentation.cart.VENTA_A_MEDIAS_NO_SE_GUARDA, cart.motivoParaNoCambiarDePersona())
+    }
+
+    /** hz:427d8cf9:D4 (auditoría del código r1 #4): decía «Termina el cobro…», y «Cerrar sesión» y la sucursal soltaban la venta. */
+    @Test
+    fun `P1 con el cobro del resto abierto el motivo sigue siendo la venta a medio cobrar`() = runTest {
+        val cart = CartPromotionTest().apply { setup() }.createViewModel(SavedCartsRepository(disco.context, storage))
+        cart.addCustomAmount(name = "Shampoo", amountCents = 5750)
+        cart.abrirCobro()
+        assertEquals("sin abono se pide terminar el cobro", "Termina el cobro en curso antes de cambiar de usuario.", cart.motivoParaNoCambiarDePersona())
+
+        cart.markPendingSplitOrder("orden-con-abono")
+
+        assertEquals(com.avoqado.pos.pos.presentation.cart.VENTA_A_MEDIAS_NO_SE_GUARDA, cart.motivoParaNoCambiarDePersona())
+    }
+
+    /** hz:427d8cf9:D4 (auditoría del código r1 #3): sólo se reconocía «Saldo pendiente»; «Por producto» quedan los productos. */
+    @Test
+    fun `P1 una venta a medio cobrar por producto no es reposo y el bloqueo de pantalla no la tapa`() = runTest {
+        val conAbono = com.avoqado.pos.bloqueo.PantallaDelPos.carritoConAbono
+        val cart = CartPromotionTest().apply { setup() }.createViewModel(SavedCartsRepository(disco.context, storage))
+        cart.addCustomAmount(name = "Shampoo", amountCents = 5750)
+        advanceUntilIdle()
+        assertFalse("una venta sin cobrar sí es reposo", conAbono.value)
+
+        cart.markPendingSplitOrder("orden-con-abono")
+        advanceUntilIdle()
+        assertTrue(conAbono.value)
+
+        cart.clearCart()
+        advanceUntilIdle()
+        assertFalse(conAbono.value)
     }
 
     @Test
