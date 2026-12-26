@@ -145,12 +145,15 @@ class CalendarViewModel @Inject constructor(
         fetch()
     }
 
-    fun setVisibleStatuses(statuses: Set<ReservationStatus>) {
-        _state.update { it.copy(visibleStatuses = statuses) }
-    }
+    fun setVisibleStatuses(statuses: Set<ReservationStatus>) = cambiarEstados { it.copy(visibleStatuses = statuses) }
 
-    fun setShowCancelled(show: Boolean) {
-        _state.update { it.copy(showCancelled = show) }
+    fun setShowCancelled(show: Boolean) = cambiarEstados { it.copy(showCancelled = show) }
+
+    /** Lo recién prendido no venía en lo leído ni en la carga que [setView] acaba de pedir al guardar los ajustes: se pide otra, que la reemplaza. */
+    private fun cambiarEstados(cambio: (CalendarUiState) -> CalendarUiState) {
+        val yaVenian = _state.value.todosLosEstados
+        _state.update(cambio)
+        if (_state.value.todosLosEstados && !yaVenian) fetch()
     }
 
     fun setShowClassSessions(show: Boolean) {
@@ -256,6 +259,7 @@ class CalendarViewModel @Inject constructor(
         // nunca fallaba, y la pantalla se quedaba en blanco sin decir nada.
         if (background && fetchJob?.isActive == true) return
         val dias = _state.value.diasEnPantalla
+        val todosLosEstados = _state.value.todosLosEstados
         // El aviso de la carga anterior se queda hasta saber cómo salió ésta: quitarlo antes enseñaba la cuadrícula vacía cada 30 s.
         if (showLoading) _state.update { it.copy(isLoading = true) }
         fetchJob?.cancel()
@@ -266,7 +270,7 @@ class CalendarViewModel @Inject constructor(
             // D26: reservas y clases piden «ver reservas»; con la misma marca, sin el permiso sale UN PIN de gerente.
             val rafaga = java.util.UUID.randomUUID().toString()
             val reservationsDeferred = async {
-                repository.fetchCalendar(fromString, toString, background = background, rafaga = rafaga)
+                repository.fetchCalendar(fromString, toString, background = background, rafaga = rafaga, todosLosEstados = todosLosEstados)
             }
             val classSessionsDeferred = async {
                 classSessionRepository.fetchList(fromString, toString, background = background, rafaga = rafaga)

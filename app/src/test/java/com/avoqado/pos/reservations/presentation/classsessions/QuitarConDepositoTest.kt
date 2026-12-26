@@ -268,7 +268,31 @@ class QuitarConDepositoTest {
         coVerify(exactly = 0) { reservas.releer(any()) }
     }
     @Test fun `sin dinero en la clase no lee nada`() = laVentanaDeSiempre(clase(devoluciones(0, "0")))
-    @Test fun `con un SERVIDOR anterior no lee nada`() = laVentanaDeSiempre(clase(""))
+    @Test fun `con un SERVIDOR anterior no lee nada`() {
+        laVentanaDeSiempre(clase(""))
+        assertEquals("la clase, al abrirla y después de quitar", 2, lecturas)
+    }
+
+    @Test fun `P1 a quien acaba de pagar con la clase abierta tambien se le pregunta`() {
+        abrir(clase(devoluciones(0, "0")))
+        laClase = clase(devoluciones(1, "300"))
+        val laDeAna = CompletableDeferred<Result<Reservation>>()
+        coEvery { reservas.releer("Ana López") } coAnswers { laDeAna.await() }
+        val antes = lecturas
+        abrirQuitar()
+        assertEquals("se relee al tocar quitar", antes + 1, lecturas)
+        sale("Cargando…")
+        enVentana("Quitar").assertIsNotEnabled()
+
+        laDeAna.complete(Result.success(ficha("Ana López", pregunta())))
+        rule.waitForIdle()
+        sale("¿Qué hacemos con sus \$300.00?")
+        nadaMarcado(2)
+        enVentana("Quitar").assertIsNotEnabled()
+        tocar("El negocio se los queda")
+        tocar("Quitar")
+        assertEquals(listOf("Ana López" to "KEEP"), quitadas)
+    }
 
     @Test fun `P1 lo que se marco para una persona no pasa a la otra`() {
         lee("Ana López", pregunta("300"))
@@ -396,6 +420,36 @@ class QuitarConDepositoTest {
         rule.mainClock.advanceTimeBy(5_000)
         assertEquals(true, cerrada)
         noSale("Sesión cancelada")
+    }
+
+    @Test fun `P1 mientras se cancela la clase el boton lo dice, y no se puede tocar otra vez`() {
+        val respuesta = CompletableDeferred<Result<ClassSession>>()
+        abrir(clase(devoluciones(1, "300")))
+        coEvery { api.cancel("s1") } coAnswers { respuesta.await() }
+        abrirCancelar()
+        tocar("Cancelar sesión")
+        sinVentana()
+        rule.onNodeWithText("Cancelando…").assertIsNotEnabled()
+        noSale("Cancelar sesión")
+
+        respuesta.complete(Result.failure(IllegalStateException("La clase ya empezó.")))
+        rule.waitForIdle()
+        rule.onNodeWithText("Cancelar sesión").assertIsEnabled()
+        noSale("Cancelando…")
+    }
+
+    @Test fun `mientras quita a alguien no se puede cancelar la clase, y no dice que la cancela`() {
+        val respuesta = CompletableDeferred<Unit>()
+        abrir(clase("")) { respuesta.await(); Result.success(Unit) }
+        abrirQuitar()
+        tocar("Quitar")
+        rule.onNodeWithText("Detalles").performSemanticsAction(SemanticsActions.OnClick)
+        rule.waitForIdle()
+        rule.onNodeWithText("Cancelar sesión").assertIsNotEnabled()
+        noSale("Cancelando…")
+        respuesta.complete(Unit)
+        rule.waitForIdle()
+        rule.onNodeWithText("Cancelar sesión").assertIsEnabled()
     }
 
     private fun comoSiempre(depositRefunds: String) {

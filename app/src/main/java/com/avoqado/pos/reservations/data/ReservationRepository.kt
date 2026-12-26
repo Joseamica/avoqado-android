@@ -91,8 +91,9 @@ class ReservationRepository @Inject constructor(
         dateTo: String,
         background: Boolean = false,
         rafaga: String? = null,
+        todosLosEstados: Boolean = false,
     ): Result<List<Reservation>> =
-        api.calendar(dateFrom, dateTo, background = background, rafaga = rafaga)
+        api.calendar(dateFrom, dateTo, background = background, rafaga = rafaga, todosLosEstados = todosLosEstados)
 
     /** [venueId]: la sucursal de un aviso de la franja (null = la de la sesión). */
     /** [background]: sin el aviso de permisos ni el PIN de gerente en un 403 (D13: la consulta de la clase pendiente es opcional). */

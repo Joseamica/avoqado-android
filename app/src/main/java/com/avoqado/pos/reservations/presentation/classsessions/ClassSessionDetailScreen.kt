@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -120,6 +121,7 @@ fun ClassSessionDetailScreen(
     val undoUi by viewModel.undo.ui.collectAsStateWithLifecycle()
     val alInscribir by viewModel.alInscribir.collectAsStateWithLifecycle()
     val isSubmitting by viewModel.isSubmitting.collectAsStateWithLifecycle()
+    val cancelando by viewModel.cancelando.collectAsStateWithLifecycle()
     // Una clase en $0 no tiene nada que llevar a la caja.
     val puedeCobrar = onChargeSeeded != null && session?.esGratis != true
     val snackbar = remember { SnackbarHostState() }
@@ -210,7 +212,7 @@ fun ClassSessionDetailScreen(
                     Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Asistentes (${s.asistentes}/${s.capacity})") })
                 }
                 if (selectedTab == 0) {
-                    DetailsTab(s, viewModel.zone, onCancel = {
+                    DetailsTab(s, viewModel.zone, ocupada = isSubmitting, cancelando = cancelando, onCancel = {
                         showCancelConfirm = true
                         // Alguien pudo pagar o faltar con la pantalla abierta (hz:0e9fdf20:D4).
                         if (s.cancelRefunds != null) viewModel.refresh(background = true)
@@ -221,7 +223,11 @@ fun ClassSessionDetailScreen(
                         zone = viewModel.zone,
                         listaVieja = listaVieja,
                         onAdd = { showAdd = true },
-                        onRemove = { attendeeToRemove = it },
+                        onRemove = {
+                            attendeeToRemove = it
+                            // Pudo pagar con la pantalla abierta (hz:0e9fdf20:D4).
+                            if (s.cancelRefunds != null) viewModel.refresh(background = true)
+                        },
                         canUndo = viewModel::canUndo,
                         onUndo = viewModel::undoNoShow,
                         online = isOnline,
@@ -400,7 +406,7 @@ private fun VentanaAlInscribir(aviso: AlInscribir.Pregunta, puedeCobrar: Boolean
 }
 
 @Composable
-private fun DetailsTab(session: ClassSession, zone: ZoneId, onCancel: () -> Unit) {
+private fun DetailsTab(session: ClassSession, zone: ZoneId, ocupada: Boolean, cancelando: Boolean, onCancel: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -415,9 +421,11 @@ private fun DetailsTab(session: ClassSession, zone: ZoneId, onCancel: () -> Unit
         InfoRow("Notas", session.internalNotes ?: "Sin notas")
         if (session.status != ClassSessionStatus.CANCELLED) {
             Spacer(Modifier.height(AvoqadoTheme.spacing.lg))
-            TextButton(onClick = onCancel) {
-                Text("Cancelar sesión", color = MaterialTheme.colorScheme.error)
-            }
+            TextButton(
+                onClick = onCancel,
+                enabled = !ocupada,
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+            ) { Text(if (cancelando) "Cancelando…" else "Cancelar sesión") }
         }
     }
 }

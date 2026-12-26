@@ -455,9 +455,9 @@
   paga al reservar en línea, no sólo para el anticipo que pide el personal. Sólo con internet. Necesita el SERVIDOR nuevo; con uno viejo se ve como
   antes. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Quitar a alguien de una clase o cancelarla dice qué pasa con lo que pagó en línea (ANDROID y WINDOWS, hz:0e9fdf20:D4).** Al quitar a alguien sale la
-  misma pregunta. «Cancelar sesión» avisa «Se devuelven $900.00 en total de 3 reservas pagadas en línea.» y, al terminar, cuánto se devolvió de verdad.
-  Si el SERVIDOR no contesta, dice que no sabemos si se guardó y vuelve a leer la clase. Necesita el SERVIDOR nuevo; con uno viejo se ve como antes.
-  iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+  misma pregunta. «Cancelar sesión» avisa «Se devuelven $900.00 en total de 3 reservas pagadas en línea.» y, al terminar, cuánto se devolvió de verdad;
+  mientras tanto, el botón dice «Cancelando…». Si el SERVIDOR no contesta, dice que no sabemos si se guardó y vuelve a leer la clase. Necesita el
+  SERVIDOR nuevo; con uno viejo se ve como antes. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **«Cobrar» le dice depósito a lo que se pagó al reservar en línea (ANDROID y WINDOWS, hz:0e9fdf20:D4).** «Anticipo» queda para lo que pidió el
   personal. Con un SERVIDOR viejo sigue diciendo «anticipo». iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Cobrar avisa si el cliente ya dejó un anticipo de su cita de hoy (ANDROID y WINDOWS, hz:0e9fdf20:D1).** Al elegirlo sale «Ana trae $300.00 de

@@ -601,11 +601,13 @@ class ReservationApiTest {
         }
     }
 
-    /** Sin esto, la cita cancelada o que no vino no llega a la caja y su pregunta no se puede volver a abrir. */
+    /** Sin esto, la cita cancelada o que no vino no llega al Calendario aunque la persona la prenda; siempre, pesa el doble. */
     @Test
-    fun `el Calendario pide todos los estados`() = runTest {
-        server.enqueue(MockResponse().setBody("[]"))
+    fun `el Calendario pide todos los estados solo cuando se van a ver`() = runTest {
+        repeat(2) { server.enqueue(MockResponse().setBody("[]")) }
         api.calendar("2026-04-29", "2026-04-29")
+        assertNull(server.takeRequest().requestUrl?.queryParameter("allStatuses"))
+        api.calendar("2026-04-29", "2026-04-29", todosLosEstados = true)
         assertEquals("1", server.takeRequest().requestUrl?.queryParameter("allStatuses"))
     }
 

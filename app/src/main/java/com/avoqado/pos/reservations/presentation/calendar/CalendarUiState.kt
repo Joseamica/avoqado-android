@@ -98,6 +98,10 @@ data class CalendarUiState(
     val sinActualizarDesde: ZonedDateTime?
         get() = leidoDesde.takeIf { huboCorte || falloDeCitas != null || (fallo != null && !faltanClases) }
 
+    /** Se ve algún estado que el SERVIDOR sólo manda si se le pide (hz:0e9fdf20:D4). */
+    val todosLosEstados: Boolean
+        get() = showCancelled || visibleStatuses.any { !it.isActive }
+
     val visibleReservations: List<Reservation>
         get() = reservations.filter {
             it.classSessionId == null &&

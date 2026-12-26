@@ -782,4 +782,64 @@ class CalendarViewModelTest {
         assertEquals("2026-12-24", vm.state.value.today.toString())
         assertEquals("2026-12-23", vm.state.value.selectedDate.toString())
     }
+
+    // MARK: - hz:0e9fdf20:D4: las canceladas, terminadas y «No se presentó» sólo se piden si se van a ver
+
+    @Test
+    fun `pide todos los estados solo si alguno se va a ver, y al prenderlo los pide en ese momento`() = runTest(dispatcher) {
+        val deFabrica = CalendarUiState().visibleStatuses
+        val prender = mapOf<String, (CalendarViewModel) -> Unit>(
+            "terminadas" to { it.setVisibleStatuses(deFabrica + ReservationStatus.COMPLETED) },
+            "no se presentó" to { it.setVisibleStatuses(deFabrica + ReservationStatus.NO_SHOW) },
+            "canceladas" to { it.setShowCancelled(true) },
+        )
+        for ((cual, prende) in prender) {
+            contestan(Result.success(emptyList()))
+            val pedidas = mutableListOf<Boolean>()
+            coEvery { lasReservas.fetchCalendar(any(), any(), any(), any(), capture(pedidas)) } returns Result.success(emptyList())
+            val vm = calendario()
+            advanceUntilIdle()
+            vm.setVisibleStatuses(setOf(ReservationStatus.PENDING)) // apagar uno no pide nada
+            advanceUntilIdle()
+            assertEquals(cual, listOf(false), pedidas)
+
+            prende(vm)
+            advanceUntilIdle()
+            assertEquals(cual, listOf(false, true), pedidas)
+            vm.refresh(showLoading = false, background = true)
+            advanceUntilIdle()
+            assertEquals(cual, listOf(false, true, true), pedidas)
+
+            vm.setVisibleStatuses(deFabrica)
+            vm.setShowCancelled(false)
+            advanceUntilIdle()
+            assertEquals("$cual: apagarlo no pide nada", 3, pedidas.size)
+            vm.refresh(showLoading = false, background = true)
+            advanceUntilIdle()
+            assertEquals(cual, false, pedidas.last())
+        }
+    }
+
+    /** «Guardar» de «Ajustes del calendario» cambia la vista primero, y ésa ya carga: esa lectura no trae lo que se prende después. */
+    @Test
+    fun `al guardar los ajustes, la carga que gana es la que ya trae lo prendido`() = runTest(dispatcher) {
+        contestan(Result.success(emptyList()))
+        val vm = calendario()
+        advanceUntilIdle()
+        val sinTodos = kotlinx.coroutines.CompletableDeferred<Result<List<Reservation>>>()
+        coEvery { lasReservas.fetchCalendar(any(), any(), any(), any(), false) } coAnswers { sinTodos.await() }
+        coEvery { lasReservas.fetchCalendar(any(), any(), any(), any(), true) } returns
+            Result.success(listOf(stub("cancelada", ReservationStatus.CANCELLED)))
+
+        vm.setView(CalendarView.WEEK)
+        runCurrent() // ya va en camino
+        vm.setVisibleStatuses(CalendarUiState().visibleStatuses)
+        vm.setShowCancelled(true)
+        advanceUntilIdle()
+        sinTodos.complete(Result.success(emptyList()))
+        advanceUntilIdle()
+
+        assertEquals(listOf("cancelada"), vm.state.value.visibleReservations.map { it.id })
+        assertFalse(vm.state.value.isLoading)
+    }
 }

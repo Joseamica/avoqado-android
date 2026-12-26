@@ -133,12 +133,12 @@ class ReservationApi @Inject constructor(
         background: Boolean = false,
         /** D26: la marca de la carga del Calendario (reservas + clases comparten UN PIN de gerente). */
         rafaga: String? = null,
+        todosLosEstados: Boolean = false,
     ): Result<List<Reservation>> = call(background, cancelable = true) {
         val params = buildList {
             add("dateFrom=$dateFrom"); add("dateTo=$dateTo")
-            // hz:0e9fdf20:D4: también la cancelada y la que no vino, para poder abrirla y contestar por su dinero. Qué se ve lo eligen
-            // los interruptores del Calendario.
-            add("allStatuses=1")
+            // hz:0e9fdf20:D4: sin esto no trae la cancelada, la terminada ni la que no vino. Desde media semana pesa el doble: sólo si se van a ver.
+            if (todosLosEstados) add("allStatuses=1")
             groupBy?.let { add("groupBy=$it") }
         }.joinToString("&")
         Request.Builder().url("${base() ?: error("No venue")}/calendar?$params").get()

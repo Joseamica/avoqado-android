@@ -95,6 +95,10 @@ class ClassSessionDetailViewModel @Inject constructor(
     private val _isSubmitting = MutableStateFlow(false)
     val isSubmitting: StateFlow<Boolean> = _isSubmitting.asStateFlow()
 
+    /** Lo que corre es cancelar la clase entera: puede tardar 35 s y el botón lo dice (hz:0e9fdf20:D4). */
+    private val _cancelando = MutableStateFlow(false)
+    val cancelando: StateFlow<Boolean> = _cancelando.asStateFlow()
+
     private val _message = MutableStateFlow<Result<String>?>(null)
     val message: StateFlow<Result<String>?> = _message.asStateFlow()
 
@@ -394,7 +398,10 @@ class ClassSessionDetailViewModel @Inject constructor(
 
     fun cancel() {
         submit("Sesión cancelada") {
-            repository.cancel(sessionId).onSuccess { clase -> devuelto = clase.depositRefunds?.takeIf { it.count > 0 } }
+            _cancelando.value = true
+            repository.cancel(sessionId)
+                .onSuccess { clase -> devuelto = clase.depositRefunds?.takeIf { it.count > 0 } }
+                .also { _cancelando.value = false }
         }
     }
 
