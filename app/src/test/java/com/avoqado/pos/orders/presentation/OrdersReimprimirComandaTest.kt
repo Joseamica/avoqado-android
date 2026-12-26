@@ -113,10 +113,10 @@ class OrdersReimprimirComandaTest {
         every { repository.listaSinRed } returns kotlinx.coroutines.flow.MutableStateFlow(false)
     }
 
-    private fun createViewModel(): OrdersViewModel {
+    private fun createViewModel(cuentas: com.avoqado.pos.tables.data.TableServiceRepository? = null): OrdersViewModel {
         val refreshGateFactory = mockk<RefreshGateFactory>()
         every { refreshGateFactory.create(any(), any()) } returns RefreshGate(clock = { Duration.ZERO })
-        return OrdersViewModel(repository, refreshGateFactory, dispatcherFalso.mock, secureStorage, productsRepository)
+        return OrdersViewModel(repository, refreshGateFactory, dispatcherFalso.mock, secureStorage, productsRepository, cuentas = cuentas)
     }
 
     @Test
@@ -192,6 +192,20 @@ class OrdersReimprimirComandaTest {
         every { repository.selectedOrder } returns MutableStateFlow(ordenDePrueba.copy(id = "orden-2", type = "TAKEOUT", source = "AVOQADO_ANDROID"))
         createViewModel().apply { lista.value = listOf(com.avoqado.pos.orders.data.model.OrderSummary(id = "orden-1")); selectOrder("orden-1")
             lista.value = emptyList(); selectOrder("orden-2"); reimprimirComanda("orden-2") }
+        assertEquals("REIMPRESIÓN", dispatcherFalso.ultimoOrderType)
+    }
+
+    /** hz:0dc01bdd:D1 (Codex r4 #6): lo eligió el MESERO en este aparato y todavía no sube: la cuenta que ve Cuentas trae el de antes. */
+    @Test
+    fun `D1 la reimpresion dice el tipo que este aparato todavia no sube`() = runTest {
+        every { repository.selectedOrder } returns MutableStateFlow(ordenDePrueba.copy(type = "DINE_IN", source = "TPV", esDeMesa = true))
+        for ((porSubir, esperado) in listOf("PICKUP" to "Recoger · REIMPRESIÓN", "TAKEOUT" to "Para llevar · REIMPRESIÓN", null to "REIMPRESIÓN")) {
+            val mesas = mockk<com.avoqado.pos.tables.data.TableServiceRepository>(relaxed = true) { coEvery { tipoPorSubir("venue-1", "orden-1") } returns porSubir }
+            createViewModel(mesas).apply { selectOrder("orden-1"); reimprimirComanda("orden-1") }
+            assertEquals("$porSubir", esperado, dispatcherFalso.ultimoOrderType)
+        }
+        every { repository.selectedOrder } returns MutableStateFlow(ordenDePrueba.copy(type = "PICKUP", source = "TPV", esDeMesa = true))
+        createViewModel(mockk(relaxed = true) { coEvery { tipoPorSubir(any(), any()) } returns "DINE_IN" }).apply { selectOrder("orden-1"); reimprimirComanda("orden-1") }
         assertEquals("REIMPRESIÓN", dispatcherFalso.ultimoOrderType)
     }
 

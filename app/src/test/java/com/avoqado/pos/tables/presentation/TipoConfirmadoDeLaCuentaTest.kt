@@ -9,6 +9,8 @@ import com.avoqado.pos.tables.data.OrderDetailsResponse
 import com.avoqado.pos.tables.data.TableSession
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.verify
 import java.net.UnknownHostException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -237,6 +239,59 @@ class TipoConfirmadoDeLaCuentaTest : ConTabletaDePrueba() {
         val hojas = mutableListOf<String>()
         esperarHasta("imprimir") { runCatching { hojas.clear(); coVerify { tablet.impresora.printComandas(any(), any(), any(), capture(hojas), any(), any(), any(), any()) } }.isSuccess }
         assertEquals("Mesa 4 · Entrega · REIMPRESIÓN", hojas.last())
+
+        // Codex r4 #5: la hoja que sigue, ya sin internet, dice lo mismo que ésta.
+        esperarHasta("terminar de imprimir") { !pantalla.isReprinting.value }
+        tablet.conRed.value = false
+        assertEquals("Mesa 4 · Entrega · ¡MARCHAR Inmediato!", marcha(pantalla))
+        assertEquals("DELIVERY", alReabrirSinRed())
+    }
+
+    /** Lo que dice la hoja de «¡MARCHAR!» tocado en este instante. */
+    private fun marcha(pantalla: TableOrderViewModel): String? {
+        pantalla.marcharCourse(null)
+        val pedidos = mutableListOf<List<com.avoqado.pos.core.domain.printing.ComandaDispatcher.Pedido>>()
+        verify { tablet.cocina.despacharEnFondo(any(), any(), capture(pedidos), any(), any(), any(), any(), any()) }
+        return pedidos.last().single().orderType
+    }
+
+    /** Codex r4 #8: con el disco lento, «¡MARCHAR!» no espera a que termine «Guardar». */
+    @Test fun `marchar en cuanto se toca Guardar ya dice el tipo`() = runTest {
+        val pantalla = mesa4EnPantalla(cuenta = mesa4().copy(orderType = "DINE_IN"))
+        dice("DINE_IN", pantalla)
+        pantalla.updateDetails(orderType = "DELIVERY")
+        assertEquals("Mesa 4 · Entrega · ¡MARCHAR Inmediato!", marcha(pantalla))
+        esperarHasta("guardarlo") { tablet.enLaCola() == listOf("UPDATE_DETAILS PENDING") && !pantalla.hayMutacionEnVuelo }
+        dice("DELIVERY", pantalla)
+    }
+
+    /** Codex r4 #4: la app se actualizó con la cuenta abierta. */
+    @Test fun `en una cuenta guardada por la version anterior el tipo que se elige despues no se pierde al confirmarse`() = runTest {
+        mesa4EnPantalla(cuenta = mesa4().copy(orderType = "DINE_IN"))
+        tablet.borradoresDeLaVersionAnterior()
+        assertEquals("DINE_IN", alReabrirSinRed())
+        elige(tablet.pantalla().also { it.loadCheck() }, "PICKUP")
+        tablet.sesion.clear()
+        laCuentaNoSePuedeLeer()
+        subeLaCola { _, _ -> confirmado() }
+        assertEquals("PICKUP", alReabrirSinRed())
+    }
+
+    /** Codex r4 #9: mientras se revisa la cola, otra persona entra con su PIN. */
+    @Test fun `lo que eligio un mesero no se guarda a nombre del que acaba de entrar`() = runTest {
+        mesa4EnPantalla(sinRed = false)
+        tablet.disco.antesDeLeerLosTipos = { every { tablet.storage.userId } returns "mesero-2" }
+        assertTrue(tablet.repo.updateOrderDetails(SUCURSAL, "o1", com.avoqado.pos.tables.data.OrderDetailsRequest(orderType = "PICKUP")).isFailure)
+        assertEquals(emptyList<String>(), tablet.enLaCola())
+    }
+
+    /** Lo que Cuentas le pregunta a la mesa antes de reimprimir (Codex r4 #6). */
+    @Test fun `el tipo por subir de una cuenta se sabe fuera de la mesa hasta que sube`() = runTest {
+        elige(mesa4EnPantalla(), "TAKEOUT")
+        tablet.encolar("UPDATE_DETAILS", """{"orderId":"o-otra","orderType":"DELIVERY"}""")
+        assertEquals("TAKEOUT", tablet.repo.tipoPorSubir(SUCURSAL, "o1"))
+        subeLaCola { _, _ -> confirmado() }
+        assertEquals("ya subió: manda lo que diga el SERVIDOR", null, tablet.repo.tipoPorSubir(SUCURSAL, "o1"))
     }
 
     /** La separación entró y su respuesta se perdió: la cuenta nueva se abre desde el plano, ya con su folio, antes de que suba lo demás. */

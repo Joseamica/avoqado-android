@@ -107,19 +107,22 @@ class FotosEnLaColaTest {
         assertNotNull(enDisco("order-F"))
     }
 
-    /** hz:0dc01bdd:D1: no cambia lo que se debe, ni al elegirlo, ni si el SERVIDOR lo rechaza, ni al marcarlo resuelto. Con comensales, sí puede. */
+    /**
+     * hz:0dc01bdd:D1: elegirlo no cambia lo que se debe (con comensales, sí puede). Pero si el SERVIDOR lo rechaza, la cuenta ya no es la de la
+     * foto: casi siempre es que otra caja la cobró (Codex r4 #1).
+     */
     @Test fun `D1 cambiar sólo el tipo de pedido no borra la foto`() = runTest {
         tomar("order-F")
         val subject = cola()
         val recoger = """{"orderId":"order-F","orderType":"PICKUP"}"""
         val fila = SyncIntentEntity("tipo-1", "v1", "staff", 9, "UPDATE_DETAILS", recoger)
         subject.enqueue("v1", "UPDATE_DETAILS", payload(recoger))
-        subject.conservarAck(SyncAck("tipo-1", "REJECTED", "BUSINESS_RULE", "x"), fila, "v1", "d1", "d1")
-        coEvery { dao.findForVenue("v1", "tipo-1") } returns fila.copy(status = SyncIntentEntity.STATUS_REJECTED)
-        subject.dismissRejected("v1", "tipo-1")
-        assertEquals(listOf(true, true, true), fotoAlEscribir)
+        subject.conservarAck(SyncAck("tipo-1", "ACKED"), fila, "v1", "d1", "d1")
         assertNotNull(enDisco("order-F"))
+        subject.conservarAck(SyncAck("tipo-1", "REJECTED", "BUSINESS_RULE", "La cuenta ya está cerrada"), fila, "v1", "d1", "d1")
+        assertNull(enDisco("order-F"))
 
+        tomar("order-F")
         subject.enqueue("v1", "UPDATE_DETAILS", payload("""{"orderId":"order-F","orderType":"PICKUP","covers":8}"""))
         assertNull(enDisco("order-F"))
     }

@@ -45,25 +45,30 @@ class TrabajoDeLaOrdenTest {
         assertTrue(outbox(dao).trabajoEnCamino("v1", ids))
     }
 
-    // hz:0dc01bdd:D1: «Recoger» elegido sin internet dejaba la cuenta sin poder cobrarse. No cambia lo que se debe, pero sí sale ANTES que el
-    // cobro: con la cuenta ya cobrada, el SERVIDOR lo rechazaría.
-    @Test fun `hz 0dc01bdd D1 cambiar el tipo no pesa en el saldo y lo de detras si lo espera`() = runTest {
+    // hz:0dc01bdd:D1: elegir «Recoger» es un cambio de la cuenta como los demás (lo que cobra, separa o imprime la precuenta lo espera; rechazado,
+    // hace dudar de ella: puede ser que otra caja ya la cobró). Sólo no aparece entre lo que cambia lo que se debe, para poder cobrarla sin internet.
+    @Test fun `hz 0dc01bdd D1 cambiar el tipo cuenta como trabajo pero no como cambio de lo que se debe`() = runTest {
         val recoger = """{"orderId":"o1","orderType":"PICKUP"}"""
         fun trabajo(estado: String, payload: String = recoger) = SyncOutbox.resumirTrabajo(listOf(
             IntentSinResolver("UPDATE_DETAILS", estado, payload, 1_000L), IntentSinResolver("PAY_CASH", "PENDING", """{"orderId":"o1","amountCents":5000}""", 2_000L)), ids)
         for (estado in listOf("PENDING", "HELD")) trabajo(estado).let {
-            assertEquals(1, it.intents); assertEquals(setOf("PAY_CASH"), it.tipos); assertEquals(2, it.enCamino); assertEquals(1_000L, it.primeroEnCamino)
+            assertEquals(2, it.intents); assertEquals(setOf("PAY_CASH"), it.tipos); assertEquals(2, it.enCamino); assertEquals(1_000L, it.primeroEnCamino)
         }
-        trabajo("REJECTED").let { assertEquals(1, it.intents); assertEquals(0, it.rechazados); assertEquals(1, it.enCamino); assertEquals(2_000L, it.primeroEnCamino) }
-        assertEquals("los comensales sí pueden cambiar lo que se debe", 2, trabajo("PENDING", """{"orderId":"o1","orderType":"PICKUP","covers":8}""").intents)
+        trabajo("REJECTED").let { assertEquals(2, it.intents); assertEquals(1, it.rechazados); assertEquals(1, it.enCamino); assertEquals(2_000L, it.primeroEnCamino) }
+        assertEquals("los comensales sí pueden cambiar lo que se debe", setOf("UPDATE_DETAILS", "PAY_CASH"),
+            trabajo("PENDING", """{"orderId":"o1","orderType":"PICKUP","covers":8}""").tipos)
+        // Con internet, ningún cobro se le adelanta (Codex r4 #2: «Monto personalizado» sí podía).
+        val soloElTipo = SyncOutbox.resumirTrabajo(listOf(IntentSinResolver("UPDATE_DETAILS", "PENDING", recoger)), ids)
+        assertEquals(com.avoqado.pos.tables.presentation.CAMBIOS_SIN_SINCRONIZAR, com.avoqado.pos.tables.presentation.motivoParaNoCobrarLaMesa(
+            false, com.avoqado.pos.tables.data.OrderDetail("o1"), "o1", chequeAlDia = true, enVuelo = false, vioCambios = false, trabajo = soloElTipo))
 
         val dao = mockk<SyncIntentDao>(relaxed = true)
         coEvery { dao.filasSinResolver("v1") } returns listOf(FilaSinResolver("t", "UPDATE_DETAILS", "REJECTED", recoger), FilaSinResolver("a", "ADD_ITEMS", "PENDING", """{"orderId":"o1"}"""))
-        assertEquals(listOf("a"), outbox(dao).filasSinResolverDeLaOrden("v1", ids).map { it.id })
+        assertEquals(listOf("t" to true, "a" to false), outbox(dao).filasSinResolverDeLaOrden("v1", ids).map { it.id to it.soloTipo })
         // Cancelar, juntar y separar salen detrás de él.
         coEvery { dao.sinResolver("v1") } returns listOf(IntentSinResolver("UPDATE_DETAILS", "PENDING", recoger))
         assertTrue(outbox(dao).trabajoEnCamino("v1", ids))
-        assertFalse("uno rechazado no hace dudar del saldo de otra cuenta", outbox(dao.also { coEvery { it.sinResolver("v1") } returns
+        assertTrue(outbox(dao.also { coEvery { it.sinResolver("v1") } returns
             listOf(IntentSinResolver("UPDATE_DETAILS", "REJECTED", recoger)) }).hayCambiosDeCuentaRechazados("v1"))
     }
 

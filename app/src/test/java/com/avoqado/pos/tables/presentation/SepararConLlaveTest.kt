@@ -197,6 +197,16 @@ class SepararConLlaveTest : ConTabletaDePrueba() {
         nadaSalioEnDirecto()
     }
 
+    /** hz:0dc01bdd:D1 (Codex r4 #7): el SERVIDOR copia el tipo a cada cuenta al dividirla. Directa, las nuevas nacían con el de antes. */
+    @Test fun `dividir por puesto va detrás del tipo de pedido que sigue por subir`() = runTest {
+        elServidorAceptaTodo()
+        abrirMesa4()
+        tablet.encolar("UPDATE_DETAILS", """{"orderId":"o1","orderType":"PICKUP"}""")
+        assertEquals(Aplicado.AL_SINCRONIZAR, tablet.repo.splitOrderBySeat(SUCURSAL, "o1", listOf(1, 2)).getOrNull())
+        assertEquals(listOf("UPDATE_DETAILS PENDING", "SPLIT_BY_SEAT PENDING"), tablet.enLaCola())
+        coVerify(exactly = 0) { api.splitOrderBySeat(any(), any()) }
+    }
+
     @Test fun `una separación de otra cuenta, una rechazada o una unión normal no detienen a nadie`() = runTest {
         elServidorAceptaTodo()
         tablet.encolar("SPLIT_ORDER", """{"orderId":"o9","itemRefs":[{"id":"x"}],"newLocalOrderId":"k9"}""")

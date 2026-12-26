@@ -93,6 +93,8 @@ data class FilaDeLaOrden(
     val deshace: String? = null,
     /** hz:28d26371:D2: en un `APPLY_SERVICE_CHARGE`, el cobro que el MESERO vio al tocarlo. Sin él (lo encoló otra versión) no se sabe cuánto vale. */
     val cobro: ServiceChargeOption? = null,
+    /** hz:0dc01bdd:D1: sólo cambia el tipo de pedido: no mueve lo que se debe. */
+    val soloTipo: Boolean = false,
 )
 
 /**

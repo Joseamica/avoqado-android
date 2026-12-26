@@ -1638,6 +1638,9 @@ class TableServiceRepository @Inject constructor(
         return resultado.onFailure { Log.e(TAG, "❌ updateOrderDetails failed: ${it.message}") }
     }
 
+    /** hz:0dc01bdd:D1: el tipo de la cuenta que se eligió en este aparato y todavía no sube; null = nada, o no se pudo leer. */
+    suspend fun tipoPorSubir(venueId: String, orderId: String): String? = null
+
     /** Dos toques seguidos: el segundo tiene que ver la fila del primero. */
     private val guardandoTipo = Mutex()
 
