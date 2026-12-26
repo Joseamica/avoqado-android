@@ -4,6 +4,7 @@ import android.util.Log
 import com.avoqado.pos.core.data.network.ApiService
 import com.avoqado.pos.core.data.network.SelloDePeticion
 import com.avoqado.pos.core.data.network.sinConfirmarTrasAutorizar
+import com.avoqado.pos.core.data.sync.tipoDelPedido
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.StateFlow
@@ -1271,11 +1272,12 @@ class TableServiceRepository @Inject constructor(
         val cheque = com.avoqado.pos.tables.domain.soloEstos(OrderDetail(nueva, orderNumber = folio, status = leida.status,
             paymentStatus = leida.paymentStatus, customerName = leida.customerName.takeIf { sesion.esFicha }, covers = leida.covers ?: origen?.covers,
             // hz:0dc01bdd:D1: el SERVIDOR aplica antes el tipo que sigue por subir y la nueva nace con él.
-            orderType = syncOutbox.tipoDeOrdenEnLaCola(venueId, suyas) ?: borrador.tipoConfirmado ?: leida.orderType, discountAmount = leida.discountAmount, discounts = leida.discounts,
+            orderType = tipoDelPedido(syncOutbox.tiposElegidos(venueId, suyas + listOfNotNull(leida.separadaDe?.newLocalOrderId)),
+                borrador.tiposLeidosHasta, leida.orderType), discountAmount = leida.discountAmount, discounts = leida.discounts,
             serviceChargeAmount = leida.serviceChargeAmount, serviceCharges = leida.serviceCharges, waiter = leida.waiter,
             promotions = leida.promotions, addedTaxAmount = leida.addedTaxAmount, conAjustes = leida.conAjustes), renglones)
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            draftStore.save(venueId, nueva, emptyList(), emptyMap(), cachedCheck = cheque, separadaDe = original)
+            draftStore.save(venueId, nueva, emptyList(), emptyMap(), cachedCheck = cheque, separadaDe = original, leidaHasta = 0) // nada elegido para ella todavía
         }
         // La tarjeta de la original trae lo que el aparato leyó del SERVIDOR, no sus rondas «Por sincronizar».
         val contados = renglones.filter { r -> leida.items.any { it.id == r.id } }
@@ -1586,22 +1588,62 @@ class TableServiceRepository @Inject constructor(
     /**
      * Detalles del cheque: nombre/notas/comensales/cliente (null = sin cambio). hz:d8f737a3:D3: dice si el SERVIDOR lo aplicó ya
      * ([Aplicado.AHORA], con lo que quitó al cambiar la clienta) o quedó en la cola ([Aplicado.AL_SINCRONIZAR]).
+     *
+     * hz:0dc01bdd:D1: con el tipo de pedido, se escribe en la cola ANTES de tocar la red ([alGuardarse]): de ahí lo leen la comanda y la pantalla,
+     * se salga el mesero de la mesa o se cierre la app.
      */
-    suspend fun updateOrderDetails(venueId: String, orderId: String, request: OrderDetailsRequest): Result<DetallesGuardados> = runCatching {
-        detrasDeSuSeparacion(venueId, orderId)
-        val respuesta = apiService.updateOrderDetails(venueId, orderId, request)
-        // hz:0dc01bdd:D1: como la cola al confirmar; si el disco no deja, lo trae la siguiente lectura.
-        request.orderType?.let { tipo ->
-            runCatching { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { draftStore.confirmarTipo(venueId, orderId, tipo) } }
-                .onFailure { Log.w(TAG, "No se pudo guardar el tipo de la cuenta: ${it.message}") }
+    suspend fun updateOrderDetails(venueId: String, orderId: String, request: OrderDetailsRequest, alGuardarse: suspend () -> Unit = {}): Result<DetallesGuardados> {
+        // Antes de leer la cola: mientras se lee, la apertura puede subir y el id dejar de verse local (como en [mandarCargo]).
+        val eraLocal = esIdLocal(orderId)
+        fun kotlinx.serialization.json.JsonObjectBuilder.cambio() {
+            putOrderRef(orderId, eraLocal)
+            cacheJson.encodeToJsonElement(OrderDetailsRequest.serializer(), request)
+                .let { it as kotlinx.serialization.json.JsonObject }
+                .forEach { (k, v) -> if (v !is kotlinx.serialization.json.JsonNull) put(k, v) }
         }
-        DetallesGuardados(Aplicado.AHORA, respuesta.data?.removedDiscounts.orEmpty().map { it.name })
-    }.orQueueOffline(venueId, "UPDATE_DETAILS", DetallesGuardados(Aplicado.AL_SINCRONIZAR)) {
-        putOrderRef(orderId)
-        cacheJson.encodeToJsonElement(OrderDetailsRequest.serializer(), request)
-            .let { it as kotlinx.serialization.json.JsonObject }
-            .forEach { (k, v) -> if (v !is kotlinx.serialization.json.JsonNull) put(k, v) }
-    }.onFailure { Log.e(TAG, "❌ updateOrderDetails failed: ${it.message}") }
+        suspend fun enLinea() = runCatching {
+            DetallesGuardados(Aplicado.AHORA, apiService.updateOrderDetails(venueId, orderId, request).data?.removedDiscounts.orEmpty().map { it.name })
+        }
+        val resultado = if (request.orderType == null) runCatching {
+            if (eraLocal) throw PorLaCola() // el SERVIDOR todavía no la conoce
+            detrasDeSuSeparacion(venueId, orderId)
+            enLinea().getOrThrow()
+        }.orQueueOffline(venueId, "UPDATE_DETAILS", DetallesGuardados(Aplicado.AL_SINCRONIZAR)) { cambio() }
+        else {
+            val id = java.util.UUID.randomUUID().toString()
+            var directo = false
+            when (val fin = RondaConLlave.enviar(
+                guardarRetenido = {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { // ya lo tocó: que se salga de la mesa no lo pierde
+                        guardandoTipo.withLock {
+                            directo = !eraLocal && !tipoVaDetras(venueId, orderId)
+                            syncOutbox.enqueue(venueId, "UPDATE_DETAILS", kotlinx.serialization.json.buildJsonObject { cambio() }, id = id, retenido = directo)
+                        }
+                    }
+                    alGuardarse()
+                },
+                enLinea = { if (directo) enLinea() else Result.failure(PorLaCola()) },
+                soltar = { syncOutbox.soltar(venueId, id) },
+                descartar = { syncOutbox.descartar(venueId, id) },
+                esErrorDeRed = { isNetworkError(it) && !it.sinConfirmarTrasAutorizar() }, // con el PIN del gerente nada va a la cola (D28)
+                confirmar = { syncOutbox.confirmar(venueId, id) },
+            )) {
+                is RondaConLlave.Desenlace.Enviada -> Result.success(fin.valor)
+                RondaConLlave.Desenlace.Encolada -> Result.success(DetallesGuardados(Aplicado.AL_SINCRONIZAR))
+                is RondaConLlave.Desenlace.Rechazada -> Result.failure(fin.error)
+                is RondaConLlave.Desenlace.NoSeGuardo -> Result.failure(IllegalStateException("No se pudo guardar en este aparato. Libera espacio e inténtalo otra vez."))
+            }
+        }
+        return resultado.onFailure { Log.e(TAG, "❌ updateOrderDetails failed: ${it.message}") }
+    }
+
+    /** Dos toques seguidos: el segundo tiene que ver la fila del primero. */
+    private val guardandoTipo = Mutex()
+
+    /** hz:0dc01bdd:D1: con otro tipo de la cuenta por subir, o su separación, éste va detrás: directo, el de antes llegaría después y le ganaría. */
+    private suspend fun tipoVaDetras(venueId: String, orderId: String): Boolean = try {
+        syncOutbox.separacionEnCamino(venueId, orderId) || syncOutbox.tiposElegidos(venueId, llavesEnLaCola(venueId, orderId)).any { !it.confirmado }
+    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { true }
 
     /** "Dar de cortesía": comps one line of the open order (stays on the check, costs 0). */
     suspend fun compItem(venueId: String, orderId: String, itemId: String, reason: String): Result<Unit> = runCatching {

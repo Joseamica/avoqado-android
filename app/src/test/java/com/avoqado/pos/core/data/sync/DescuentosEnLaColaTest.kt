@@ -53,21 +53,6 @@ class DescuentosEnLaColaTest {
         assertEquals(emptyMap<String, String>(), outbox().descuentosEnLaCola("v1", setOf("o-otra")))
     }
 
-    /** hz:0dc01bdd:D1: el «Cumplimiento» que sigue por subir: gana el último; lo rechazado, lo de otra cuenta y otros detalles no cuentan. */
-    @Test fun `D1 el tipo de orden por subir es el ultimo que se eligio en esta cuenta`() = runTest {
-        fun detalle(id: String, seq: Long, payload: String, estado: String = "PENDING") = fila(id, estado, payload, tipo = "UPDATE_DETAILS").copy(seq = seq)
-        hay(
-            detalle("i3", 3, """{"orderId":"o1","orderType":"PICKUP"}"""), // la consulta no promete orden
-            detalle("i1", 1, """{"orderId":"o1","orderType":"TAKEOUT"}"""),
-            detalle("i4", 4, """{"orderId":"o1","name":"Ana"}"""),
-            detalle("i5", 5, """{"orderId":"o1","orderType":"DELIVERY"}""", estado = "REJECTED"),
-            detalle("i6", 6, """{"orderId":"o2","orderType":"DINE_IN"}"""),
-            detalle("i7", 7, "{roto"),
-        )
-        assertEquals("PICKUP", outbox().tipoDeOrdenEnLaCola("v1", setOf("o1")))
-        assertEquals(null, outbox().tipoDeOrdenEnLaCola("v1", setOf("o-otra")))
-    }
-
     /** hz:c17d3715:D1 (auditoría r1 #2): cocina y «Liberar mesa» no pesan en el saldo, pero también salen en «Operaciones por revisar». */
     @Test fun `con algo sin resolver - tambien cocina y Liberar mesa, y la mesa abierta sin internet`() = runTest {
         TableRoundDraftStore(context).promote("v1", "L-3", "o3")

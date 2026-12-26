@@ -38,7 +38,11 @@ import com.avoqado.pos.payment.domain.PreparacionDeMesa
 import com.avoqado.pos.payment.presentation.AvisosDeCambioDeMesa
 import com.avoqado.pos.payment.presentation.PaymentFlowViewModel
 import com.avoqado.pos.pos.data.ProductsRepository
+import com.avoqado.pos.printing.data.ComandaPrinter
 import com.avoqado.pos.printing.data.ComandasPendientesStore
+import com.avoqado.pos.printing.data.PrinterService
+import com.avoqado.pos.printing.data.model.PrinterRole
+import com.avoqado.pos.printing.data.model.SavedPrinter
 import com.avoqado.pos.printing.routing.PrintConfig
 import com.avoqado.pos.printing.routing.PrintConfigRepository
 import com.avoqado.pos.tables.data.ApiFuenteDeVersiones
@@ -127,6 +131,10 @@ internal class DiscoDeLaTablet(resto: SyncIntentDao = mockk(relaxed = true)) : S
     val guardado = ConcurrentHashMap<String, CachedPayloadEntity>()
     /** La app murió (o se llenó el disco) justo entre la fila y la tarjeta del plano. */
     @Volatile var muereAlGuardarLaTarjeta = false
+    /** Lo que pasa justo antes de que una fila deje de estar por subir: ahí cabe una respuesta que venía en camino. */
+    @Volatile var alResolver: () -> Unit = {}
+    /** El disco se llenó: nada nuevo se puede escribir en la cola. */
+    @Volatile var lleno = false
     /** La cola no se puede leer (escribir sí): nunca quiere decir «no hay nada». */
     @Volatile var ilegible = false
     private val ultima = AtomicLong()
@@ -143,6 +151,7 @@ internal class DiscoDeLaTablet(resto: SyncIntentDao = mockk(relaxed = true)) : S
     override suspend fun maxSeq(): Long = filas.maxOfOrNull { it.seq } ?: 0L
     override suspend fun advanceSequenceState(floor: Long): Int { ultima.updateAndGet { maxOf(it, floor) }; return 1 }
     override suspend fun insertSqlQ16(entity: SyncIntentEntity): Long {
+        if (lleno) error("El disco se llenó")
         if (filas.any { it.id == entity.id }) return -1L
         enDisco.update { it + entity }
         return entity.seq
@@ -163,8 +172,10 @@ internal class DiscoDeLaTablet(resto: SyncIntentDao = mockk(relaxed = true)) : S
         super<SyncIntentDao>.resolverCobroQ15(id, venueId, sentSeq, status, errorCode, message, resultJson, motivo, economicJson, ahora)
     override suspend fun registrarResultadoQ15(venueId: String, id: String, motivo: String?, resultadoJson: String?, ahora: Long): Int = 1
     override suspend fun retenerIntentQ15(venueId: String, id: String, motivo: String, ahora: Long): Int { cambiar(id) { it.copy(q15Reason = motivo) }; return 1 }
-    override suspend fun resolve(id: String, status: String, errorCode: String?, message: String?, resultJson: String?) =
+    override suspend fun resolve(id: String, status: String, errorCode: String?, message: String?, resultJson: String?) {
+        alResolver()
         cambiar(id) { it.copy(status = status, errorCode = errorCode, message = message, resultJson = resultJson) }
+    }
 
     private inline fun enUnaTransaccion(escribir: () -> Long): Long {
         val antes = enDisco.value
@@ -182,6 +193,9 @@ internal class DiscoDeLaTablet(resto: SyncIntentDao = mockk(relaxed = true)) : S
         return de(venueId, STATUS_PENDING, STATUS_HELD, STATUS_REJECTED).map { FilaSinResolver(it.id, it.type, it.status, it.payloadJson, it.q15Reason, it.seq) } }
     override suspend fun filasDesde(venueId: String, desde: Long): List<FilaConSecuencia> { leer()
         return filas.filter { it.venueId == venueId && (it.seq > desde || it.status in setOf(STATUS_PENDING, STATUS_HELD, STATUS_REJECTED)) }
+            .map { FilaConSecuencia(it.id, it.type, it.status, it.seq, it.payloadJson) } }
+    override suspend fun cambiosDeTipo(venueId: String): List<FilaConSecuencia> { leer()
+        return de(venueId, STATUS_PENDING, STATUS_HELD, STATUS_ACKED).filter { it.type == "UPDATE_DETAILS" && "\"orderType\"" in it.payloadJson }
             .map { FilaConSecuencia(it.id, it.type, it.status, it.seq, it.payloadJson) } }
     override suspend fun canceladasYSeparadas(venueId: String): List<IntentSinResolver> =
         filas.filter { it.venueId == venueId && it.status != STATUS_REJECTED && it.type in setOf("CANCEL_ORDER", "SPLIT_ORDER", "SPLIT_BY_SEAT") }
@@ -253,6 +267,10 @@ internal class TabletaDePrueba {
     val puertas = ConcurrentLinkedQueue<CompletableDeferred<Unit>>()
     /** Quien imprime en cocina: lo que manda «¡MARCHAR!». */
     val cocina = mockk<ComandaDispatcher>(relaxed = true)
+    /** La impresora de «Volver a imprimir comanda»: siempre imprime. */
+    val impresora = mockk<ComandaPrinter>(relaxed = true).also { coEvery { it.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } returns ComandaPrinter.Result(1, 1, 0, null) }
+    private val impresoras = mockk<PrinterService>(relaxed = true).also { every { it.getDefaultPrinter(PrinterRole.KITCHEN) } returns
+        SavedPrinter(id = "pr1", name = "Cocina", connectionType = "wifi", address = "192.168.1.50", port = 9100, roles = listOf(PrinterRole.KITCHEN.value)) }
     /** Los pagos que el MESERO dejó preparados en la cuenta, los cambios sin entregar y, si la prueba los pone, la cola de COBROS y los tiempos. */
     @Volatile var pagosPreparados: PreparacionDeMesa? = null
     /** Lo que el cobro deja guardado de cada cuenta (su propina sin cobrar), en el disco: sigue al volver a abrir la app. */
@@ -330,7 +348,7 @@ internal class TabletaDePrueba {
     fun pantalla(): TableOrderViewModel {
         val impresion = mockk<PrintConfigRepository>(relaxed = true)
         every { impresion.getCurrentConfig() } returns PrintConfig()
-        return TableOrderViewModel(repo, sesion, impresion, mockk(relaxed = true), mockk(relaxed = true), storage, cola, catalogo,
+        return TableOrderViewModel(repo, sesion, impresion, impresora, impresoras, storage, cola, catalogo,
             red, mockk(relaxed = true), cocina, mockk(relaxed = true), draftStore = borradores, cobrosLocales = cobrosLocales,
             efectivoEnColaDeCobros = colaDeCobros, avisosDeCambio = cambios, preparacion = tiempos).also {
             // Con `Dispatchers.IO` este disco en memoria a veces contesta antes de que la pantalla alcance a suspenderse: se salta la fila y pasa

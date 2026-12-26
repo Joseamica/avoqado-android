@@ -3,6 +3,7 @@ package com.avoqado.pos.tables.presentation
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.sync.TipoElegido
 import com.avoqado.pos.core.data.sync.FilaDeLaOrden
 import com.avoqado.pos.core.data.sync.SyncAck
 import com.avoqado.pos.core.data.sync.SyncOutbox
@@ -73,7 +74,14 @@ class ComandaDeLaRondaSinRedTest {
         root.deleteRecursively()
     }
 
+    /** hz:0dc01bdd:D1: el tipo elegido aquí que la cola guarda, y con qué llave. */
+    private var elegido: Pair<String, String>? = null
+    private fun guardaElTipo(tipo: String) { elegido = session.current()!!.orderId to tipo }
+
     private fun vm(keepSession: Boolean = false, enLinea: Boolean = false): TableOrderViewModel {
+        coEvery { outbox.tiposElegidos(any(), any()) } answers {
+            elegido?.takeIf { it.first in secondArg<Set<String>>() }?.let { listOf(TipoElegido(7, it.second, confirmado = false)) }.orEmpty()
+        }
         every { repository.tables } returns MutableStateFlow(emptyList())
         every { repository.ownership } returns MutableStateFlow(TableServiceRepository.TableOwnership())
         every { outbox.acks } returns acks
@@ -117,6 +125,12 @@ class ComandaDeLaRondaSinRedTest {
         assertTrue("la reimpresión lleva el Café de la ronda en cola: $planes", planes.flatten().toString().contains("Café"))
     }
 
+    private fun guardarVaALaCola() = coEvery { repository.updateOrderDetails(any(), any(), any(), any()) } coAnswers {
+        guardaElTipo(thirdArg<com.avoqado.pos.tables.data.OrderDetailsRequest>().orderType!!)
+        arg<suspend () -> Unit>(3)()
+        Result.success(com.avoqado.pos.tables.data.DetallesGuardados(com.avoqado.pos.tables.data.Aplicado.AL_SINCRONIZAR))
+    }
+
     private fun loQueLeyoLaCocina(): List<Pair<String, String?>> {
         val pedidos = mutableListOf<List<ComandaDispatcher.Pedido>>()
         verify { despachador.despacharEnFondo(any(), any(), capture(pedidos), any(), any(), any(), any(), any()) }
@@ -125,9 +139,7 @@ class ComandaDeLaRondaSinRedTest {
 
     /** hz:0dc01bdd:D1: sin internet el cambio se va a la cola y la cuenta leída sigue diciendo lo de antes; la cocina lo sabe igual. */
     @Test fun `D1 sin red la ronda dice el tipo que el mesero acaba de elegir`() = runTest {
-        coEvery { outbox.tipoDeOrdenEnLaCola(any(), any()) } returns null
-        coEvery { repository.updateOrderDetails(any(), any(), any()) } returns
-            Result.success(com.avoqado.pos.tables.data.DetallesGuardados(com.avoqado.pos.tables.data.Aplicado.AL_SINCRONIZAR))
+        guardarVaALaCola()
         val mesa = vm()
         mesa.updateDetails(orderType = "TAKEOUT"); advanceUntilIdle()
         assertEquals("«Cumplimiento» enseña lo elegido", "TAKEOUT", mesa.tipoDeLaCuenta)
@@ -138,9 +150,11 @@ class ComandaDeLaRondaSinRedTest {
 
     /** Con el WiFi lento el mesero guarda «Para llevar» y manda la ronda antes de que contesten. */
     @Test fun `D1 la ronda que se manda mientras el tipo sigue en camino ya lo dice, y si el SERVIDOR lo rechaza la siguiente no`() = runTest {
-        coEvery { outbox.tipoDeOrdenEnLaCola(any(), any()) } returns null
         val respuesta = kotlinx.coroutines.CompletableDeferred<Result<com.avoqado.pos.tables.data.DetallesGuardados>>()
-        coEvery { repository.updateOrderDetails(any(), any(), any()) } coAnswers { respuesta.await() }
+        coEvery { repository.updateOrderDetails(any(), any(), any(), any()) } coAnswers {
+            guardaElTipo("TAKEOUT"); arg<suspend () -> Unit>(3)()
+            respuesta.await().onFailure { elegido = null }
+        }
         val mesa = vm()
         mesa.updateDetails(orderType = "TAKEOUT"); advanceUntilIdle()
         mesa.agregarCafe(); mesa.sendRound(); advanceUntilIdle()
@@ -152,7 +166,7 @@ class ComandaDeLaRondaSinRedTest {
     }
 
     @Test fun `D1 sin red y con la app reabierta, el tipo sale de la cola`() = runTest {
-        coEvery { outbox.tipoDeOrdenEnLaCola(any(), any()) } answers { "PICKUP".takeIf { "local-1" in secondArg<Set<String>>() } }
+        elegido = "local-1" to "PICKUP"
         val mesa = vm()
         mesa.loadCheck(); advanceUntilIdle()
         mesa.agregarCafe(); mesa.sendRound(); advanceUntilIdle()
@@ -161,13 +175,11 @@ class ComandaDeLaRondaSinRedTest {
     }
 
     @Test fun `D1 regresarla a En el local sin red tampoco deja el tipo de antes`() = runTest {
-        coEvery { outbox.tipoDeOrdenEnLaCola(any(), any()) } returns "TAKEOUT"
-        coEvery { repository.updateOrderDetails(any(), any(), any()) } returns
-            Result.success(com.avoqado.pos.tables.data.DetallesGuardados(com.avoqado.pos.tables.data.Aplicado.AL_SINCRONIZAR))
+        elegido = "local-1" to "TAKEOUT"
+        guardarVaALaCola()
         val mesa = vm()
         mesa.loadCheck(); advanceUntilIdle()
         assertEquals("TAKEOUT", mesa.tipoDeLaCuenta)
-        coEvery { outbox.tipoDeOrdenEnLaCola(any(), any()) } returns "DINE_IN"
         mesa.updateDetails(orderType = "DINE_IN"); advanceUntilIdle()
         mesa.agregarCafe(); mesa.sendRound(); advanceUntilIdle()
 
@@ -176,14 +188,12 @@ class ComandaDeLaRondaSinRedTest {
 
     /** Codex r1 de D3 (#3): el rechazo puede llegar después, por la cola. La cuenta sigue «En el local» y la siguiente ronda no puede decir otra cosa. */
     @Test fun `D1 si la cola rechaza el tipo, la siguiente ronda ya no lo dice`() = runTest {
-        coEvery { outbox.tipoDeOrdenEnLaCola(any(), any()) } returns "TAKEOUT"
-        coEvery { repository.updateOrderDetails(any(), any(), any()) } returns
-            Result.success(com.avoqado.pos.tables.data.DetallesGuardados(com.avoqado.pos.tables.data.Aplicado.AL_SINCRONIZAR))
+        guardarVaALaCola()
         val mesa = vm()
         mesa.updateDetails(orderType = "TAKEOUT"); advanceUntilIdle()
         assertEquals("mientras sigue por subir, vale", "TAKEOUT", mesa.tipoDeLaCuenta)
 
-        coEvery { outbox.tipoDeOrdenEnLaCola(any(), any()) } returns null // lo rechazado ya no cuenta
+        elegido = null // lo rechazado ya no cuenta
         acks.emit(SyncAck(id = "detalles", status = "REJECTED", tipo = "UPDATE_DETAILS")); advanceUntilIdle()
         mesa.agregarCafe(); mesa.sendRound(); advanceUntilIdle()
 
@@ -196,7 +206,6 @@ class ComandaDeLaRondaSinRedTest {
         cola.clear()
         session.start(TableSession.Active("t1", "5", "Patio", "o-1", "ORD", 3, 0, TableSession.Mode.ORDERING))
         coEvery { repository.addRound(any(), any(), any(), any()) } returns Result.failure(java.io.IOException("sin red"))
-        coEvery { outbox.tipoDeOrdenEnLaCola(any(), any()) } returns null
     }
 
     private fun leeUnaVezYSeVaLaRed(cuenta: com.avoqado.pos.tables.data.OrderDetail) =
@@ -211,7 +220,7 @@ class ComandaDeLaRondaSinRedTest {
     @Test fun `D1 el tipo pendiente de una cuenta que se junto en esta no es de esta`() = runTest {
         mesaDelServidor()
         leeUnaVezYSeVaLaRed(com.avoqado.pos.tables.data.OrderDetail("o-1", version = 3, orderType = "DINE_IN", cuentasUnidas = listOf("o-A")))
-        coEvery { outbox.tipoDeOrdenEnLaCola(any(), any()) } answers { "TAKEOUT".takeIf { "o-A" in secondArg<Set<String>>() } }
+        elegido = "o-A" to "TAKEOUT"
         val mesa = vm(keepSession = true, enLinea = true)
         mesa.loadCheck(); advanceUntilIdle()
         assertEquals("Mesa 5" to "Mesa 5", mandaUnCafe(mesa))
@@ -222,7 +231,7 @@ class ComandaDeLaRondaSinRedTest {
         mesaDelServidor()
         leeUnaVezYSeVaLaRed(com.avoqado.pos.tables.data.OrderDetail("o-1", version = 3, orderType = "DINE_IN",
             separadaDe = com.avoqado.pos.tables.data.CuentaDeOrigen("o-A", newLocalOrderId = "nacio-1")))
-        coEvery { outbox.tipoDeOrdenEnLaCola(any(), any()) } answers { "TAKEOUT".takeIf { "nacio-1" in secondArg<Set<String>>() } }
+        elegido = "nacio-1" to "TAKEOUT"
         val mesa = vm(keepSession = true, enLinea = true)
         mesa.loadCheck(); advanceUntilIdle()
         assertEquals("Mesa 5 · Para llevar" to "Mesa 5 · Para llevar", mandaUnCafe(mesa))
@@ -232,15 +241,15 @@ class ComandaDeLaRondaSinRedTest {
     @Test fun `D1 el rechazo que llega con otro cambio en camino tambien quita el tipo`() = runTest {
         mesaDelServidor()
         leeUnaVezYSeVaLaRed(com.avoqado.pos.tables.data.OrderDetail("o-1", version = 3, orderType = "DINE_IN"))
-        coEvery { outbox.tipoDeOrdenEnLaCola(any(), any()) } returns "TAKEOUT"
+        elegido = "o-1" to "TAKEOUT"
         val mesa = vm(keepSession = true, enLinea = true)
         mesa.loadCheck(); advanceUntilIdle()
         assertEquals("TAKEOUT", mesa.tipoDeLaCuenta)
 
         val respuesta = CompletableDeferred<Result<com.avoqado.pos.tables.data.DetallesGuardados>>()
-        coEvery { repository.updateOrderDetails(any(), any(), any()) } coAnswers { respuesta.await() }
+        coEvery { repository.updateOrderDetails(any(), any(), any(), any()) } coAnswers { respuesta.await() }
         mesa.updateDetails(name = "Ana"); advanceUntilIdle()
-        coEvery { outbox.tipoDeOrdenEnLaCola(any(), any()) } returns null
+        elegido = null
         acks.emit(SyncAck(id = "detalles", status = "REJECTED", tipo = "UPDATE_DETAILS")); advanceUntilIdle()
         respuesta.complete(Result.failure(java.io.IOException("sin red"))); advanceUntilIdle()
 

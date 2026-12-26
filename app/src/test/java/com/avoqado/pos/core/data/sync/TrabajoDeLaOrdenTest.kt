@@ -45,6 +45,28 @@ class TrabajoDeLaOrdenTest {
         assertTrue(outbox(dao).trabajoEnCamino("v1", ids))
     }
 
+    // hz:0dc01bdd:D1: «Recoger» elegido sin internet dejaba la cuenta sin poder cobrarse. No cambia lo que se debe, pero sí sale ANTES que el
+    // cobro: con la cuenta ya cobrada, el SERVIDOR lo rechazaría.
+    @Test fun `hz 0dc01bdd D1 cambiar el tipo no pesa en el saldo y lo de detras si lo espera`() = runTest {
+        val recoger = """{"orderId":"o1","orderType":"PICKUP"}"""
+        fun trabajo(estado: String, payload: String = recoger) = SyncOutbox.resumirTrabajo(listOf(
+            IntentSinResolver("UPDATE_DETAILS", estado, payload, 1_000L), IntentSinResolver("PAY_CASH", "PENDING", """{"orderId":"o1","amountCents":5000}""", 2_000L)), ids)
+        for (estado in listOf("PENDING", "HELD")) trabajo(estado).let {
+            assertEquals(1, it.intents); assertEquals(setOf("PAY_CASH"), it.tipos); assertEquals(2, it.enCamino); assertEquals(1_000L, it.primeroEnCamino)
+        }
+        trabajo("REJECTED").let { assertEquals(1, it.intents); assertEquals(0, it.rechazados); assertEquals(1, it.enCamino); assertEquals(2_000L, it.primeroEnCamino) }
+        assertEquals("los comensales sí pueden cambiar lo que se debe", 2, trabajo("PENDING", """{"orderId":"o1","orderType":"PICKUP","covers":8}""").intents)
+
+        val dao = mockk<SyncIntentDao>(relaxed = true)
+        coEvery { dao.filasSinResolver("v1") } returns listOf(FilaSinResolver("t", "UPDATE_DETAILS", "REJECTED", recoger), FilaSinResolver("a", "ADD_ITEMS", "PENDING", """{"orderId":"o1"}"""))
+        assertEquals(listOf("a"), outbox(dao).filasSinResolverDeLaOrden("v1", ids).map { it.id })
+        // Cancelar, juntar y separar salen detrás de él.
+        coEvery { dao.sinResolver("v1") } returns listOf(IntentSinResolver("UPDATE_DETAILS", "PENDING", recoger))
+        assertTrue(outbox(dao).trabajoEnCamino("v1", ids))
+        assertFalse("uno rechazado no hace dudar del saldo de otra cuenta", outbox(dao.also { coEvery { it.sinResolver("v1") } returns
+            listOf(IntentSinResolver("UPDATE_DETAILS", "REJECTED", recoger)) }).hayCambiosDeCuentaRechazados("v1"))
+    }
+
     @Test fun `incluye retenidos y rechazados por el id real y local`() {
         val t = SyncOutbox.resumirTrabajo(listOf(
             fila("ADD_ITEMS", "PENDING", """{"orderId":"o1"}"""),

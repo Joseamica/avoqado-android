@@ -108,7 +108,7 @@ class AvisoSinLiberarTest {
             items = enLaCuenta.map { it.copy(serviceCourse = tiempo.takeUnless { sinTiempo }) })) }
         every { outbox.acks } returns acuses
         every { outbox.pendingCount } returns MutableStateFlow(0)
-        coEvery { outbox.tipoDeOrdenEnLaCola(any(), any()) } returns null
+        coEvery { outbox.tiposElegidos(any(), any()) } returns emptyList()
         coEvery { outbox.trabajoSinResolverDeLaOrden(any(), any()) } returns TrabajoSinResolver(0, 0, emptySet(), 0)
         session.start(TableSession.Active(tableId = "mesa", tableNumber = "5", areaName = null, orderId = "cuenta", orderNumber = "1",
             version = 1, totalCents = 100_000, mode = TableSession.Mode.ORDERING), "sucursal")

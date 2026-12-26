@@ -199,7 +199,7 @@ class TableOrderReprintComandasTest {
         val syncOutbox = mockk<SyncOutbox>(relaxed = true)
         every { syncOutbox.acks } returns MutableSharedFlow()
         every { syncOutbox.pendingCount } returns MutableStateFlow(0)
-        coEvery { syncOutbox.tipoDeOrdenEnLaCola(any(), any()) } returns null
+        coEvery { syncOutbox.tiposElegidos(any(), any()) } returns emptyList()
         every { syncOutbox.observarEstado(any()) } returns flowOf(estadoDeRondas)
         val orden = if (provisional) "local-1" else "o1"
         if (rondas.isNotEmpty()) borradores!!.save("venue-1", orden, emptyList(), rondas)
