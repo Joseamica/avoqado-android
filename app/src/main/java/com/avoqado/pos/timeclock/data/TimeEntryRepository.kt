@@ -161,7 +161,6 @@ class TimeEntryRepository @Inject constructor(
         huella: HuellaDelPin? = null,
         nota: String? = null,
         foto: ByteArray? = null,
-        descanso: String? = null,
     ): Result<ChecadaRegistrada> {
         val venueId = secureStorage.venueId ?: return Result.failure(Exception("No venue"))
         if (cola != null && staff.firma != null) {
@@ -191,10 +190,12 @@ class TimeEntryRepository @Inject constructor(
         return when (tipo) {
             TipoDeChecada.ENTRADA -> clockInConSelfie(pin, nota, foto, huella).map { ChecadaRegistrada(fotoGuardada = it) }
             TipoDeChecada.SALIDA -> clockOut(pin, nota, huella, staff.entryId).map { ChecadaRegistrada(horas = it) }
-            TipoDeChecada.INICIO_DESCANSO -> startBreak(pin, descanso, huella).map { ChecadaRegistrada() }
             TipoDeChecada.FIN_DESCANSO -> endBreak(pin, nota, huella).map { ChecadaRegistrada() }
         }
     }
+
+    suspend fun iniciarDescanso(staff: StaffData, pin: String, breakType: String?, huella: HuellaDelPin? = null): Result<ChecadaRegistrada> =
+        startBreak(pin, breakType, huella).map { ChecadaRegistrada() }
 
     /** La hoja ya le dijo a la persona por qué no se registró: no se queda en la fila ([ErrorDelServidor.llave]). */
     suspend fun olvidarChecada(llave: String) {
@@ -305,6 +306,7 @@ private fun humanNetworkMessage(e: Exception): String = when (e) {
 
 /** Quien nunca se identificó en esta caja con internet (hz:45c542ef:D4). */
 internal const val NO_TE_CONOCE_SIN_INTERNET = "Sin conexión. Este aparato todavía no conoce tu PIN: la primera vez necesita internet."
+internal const val DESCANSO_PIDE_INTERNET = "Sin conexión: para iniciar tu descanso se necesita internet."
 internal const val ESPERA_30_SEGUNDOS = "Sin conexión. Espera 30 segundos y vuelve a intentar."
 private const val DESCONOCIDOS_SEGUIDOS = 5
 
@@ -356,6 +358,9 @@ class ErrorDelServidor(
 
 /** La petición del checador salió (o pudo salir) y no hubo respuesta: el SERVIDOR pudo haberla registrado. La hoja dice el aviso y no relee (W9, hz:45c542ef:D1): el siguiente toque trae su 400/409. */
 class SinRespuesta(message: String) : Exception(message)
+
+/** Iniciar un descanso necesita internet y no hay: no salió nada, no hay qué confirmar. */
+class PideInternet : Exception(DESCANSO_PIDE_INTERNET)
 
 @Serializable
 private data class TimeClockErrorResponse(

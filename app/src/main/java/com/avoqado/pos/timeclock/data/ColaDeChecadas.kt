@@ -140,7 +140,7 @@ internal fun leerRespuestaDeChecada(r: RespuestaHttp): RespuestaDeChecada {
 
 /** Las que el SERVIDOR ya rechazó y las que hablan de una de ésas: no detienen a las demás ni cuentan para lo que se ve en la hoja. */
 private fun atoradas(filas: List<ChecadaPendienteEntity>): Set<String> = buildSet {
-    for (f in filas) if (f.primerChoqueEn != null || f.llaveEntrada in this || f.descanso in this) add(f.llave)
+    for (f in filas) if (f.primerChoqueEn != null || f.llaveEntrada in this) add(f.llave)
 }
 
 /**
@@ -150,7 +150,7 @@ private fun atoradas(filas: List<ChecadaPendienteEntity>): Set<String> = buildSe
 internal fun siguienteEnSubir(filas: List<ChecadaPendienteEntity>, ahora: Long): ChecadaPendienteEntity? {
     val atoradas = atoradas(filas)
     for (f in filas) {
-        if (f.llaveEntrada in atoradas || f.descanso in atoradas) continue
+        if (f.llaveEntrada in atoradas) continue
         if (f.proximoIntentoEn !in ahora + 1..ahora + ESPERA_MAXIMA_MS) return f
         if (f.llave !in atoradas) return null
     }
@@ -161,7 +161,6 @@ private fun TurnoRecordado?.tras(f: ChecadaPendienteEntity, timeEntryId: String?
     TipoDeChecada.ENTRADA ->
         TurnoRecordado(Instant.ofEpochMilli(f.ocurrioAt).toString(), timeEntryId, f.llave.takeIf { timeEntryId == null })
     TipoDeChecada.SALIDA -> null
-    TipoDeChecada.INICIO_DESCANSO -> this?.copy(enDescanso = true, descanso = f.llave)
     TipoDeChecada.FIN_DESCANSO -> this?.copy(enDescanso = false, descanso = null)
 }
 
@@ -373,7 +372,6 @@ class TransporteHttpDeChecadas @Inject constructor(client: OkHttpClient) : Trans
             edadMs?.let { put("edadMs", it) }
             // Sólo uno: el SERVIDOR rechaza los dos juntos.
             if (fila.timeEntryId != null) put("timeEntryId", fila.timeEntryId) else fila.llaveEntrada?.let { put("llaveEntrada", it) }
-            fila.descanso?.let { put("descanso", it) }
             fila.nota?.let { put("nota", it) }
             foto?.let { put("checkInPhoto", Base64.getEncoder().encodeToString(it)) }
         }.toString()

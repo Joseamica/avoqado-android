@@ -8,6 +8,7 @@ import com.avoqado.pos.inventory.data.RespuestaHttp
 import com.avoqado.pos.timeclock.data.ChecadaPendienteEntity
 import com.avoqado.pos.timeclock.data.ChecadaRegistrada
 import com.avoqado.pos.timeclock.data.ColaDeChecadas
+import com.avoqado.pos.timeclock.data.DESCANSO_PIDE_INTERNET
 import com.avoqado.pos.timeclock.data.ESPERA_30_SEGUNDOS
 import com.avoqado.pos.timeclock.data.ErrorDelServidor
 import com.avoqado.pos.timeclock.data.MemoriaDelChecador
@@ -88,14 +89,6 @@ class ChecadorSinInternetTest {
     private suspend fun identificada() = repo.identifyStaff(PIN).getOrThrow()
 
     // MARK: - Identificarse
-
-    @Test fun `el descanso que empezo un POS se nombra con la llave de ese toque, igual que en su fila`() = runBlocking {
-        server.enqueue(MockResponse().setBody(
-            """{"success":true,"staff":{"id":"ana","firstName":"Ana"},"firma":"f","currentEntry":{"id":"te-1","status":"ON_BREAK","isOnBreak":true,
-               "clockInTime":"2026-12-25T15:00:00.000Z","activeBreak":{"id":"b-1","llaveInicio":"toque-1"}}}""",
-        ))
-        assertEquals("toque-1", identificada().descanso)
-    }
 
     @Test fun `sin internet reconoce a quien ya puso su PIN aqui, con su ultimo turno`() = runBlocking {
         contestaIdentify(turno = "te-1", descanso = true)
@@ -208,7 +201,7 @@ class ChecadorSinInternetTest {
     @Test fun `cada checada se guarda con su persona, su firma y el turno del que habla`() = runBlocking {
         val adentro = StaffData(id = "ana", name = "Ana Ruiz", clockedIn = true, entryId = "te-1", firma = "firma-ana")
         assertEquals(ChecadaRegistrada(guardadaAqui = true, sinConexion = true), repo.checar(adentro, TipoDeChecada.SALIDA, PIN, nota = "n".repeat(600)).getOrThrow())
-        repo.checar(adentro.copy(id = "beto", entryId = null, llaveEntrada = "e-1"), TipoDeChecada.INICIO_DESCANSO, PIN)
+        repo.checar(adentro.copy(id = "beto", entryId = null, llaveEntrada = "e-1"), TipoDeChecada.FIN_DESCANSO, PIN)
         repo.checar(adentro.copy(id = "caro"), TipoDeChecada.ENTRADA, PIN, foto = byteArrayOf(7))
 
         val (salida, descanso, entrada) = dao.todas()
@@ -222,16 +215,61 @@ class ChecadorSinInternetTest {
         assertTrue("El PIN nunca se guarda con la checada", dao.todas().none { PIN in it.toString() })
     }
 
-    @Test fun `el regreso dice de que descanso es, el que dijo el SERVIDOR o el que empezo aqui`() = runBlocking {
-        contestaIdentify(turno = "te-1", descanso = true)
-        repo.checar(identificada(), TipoDeChecada.FIN_DESCANSO, PIN)
-        hayRed = false
-        repo.checar(identificada(), TipoDeChecada.INICIO_DESCANSO, PIN)
-        repo.checar(identificada(), TipoDeChecada.FIN_DESCANSO, PIN)
-        repo.checar(identificada(), TipoDeChecada.SALIDA, PIN)
+    // MARK: - Iniciar descanso: lo único que pide internet
 
-        val (delServidor, inicio, deAqui, salida) = dao.todas()
-        assertEquals(listOf("b-1", null, inicio.llave, null), listOf(delServidor, inicio, deAqui, salida).map { it.descanso })
+    private fun empiezaElDescanso(id: String = "b-7") = server.enqueue(MockResponse().setBody(
+        """{"success":true,"timeEntry":{"id":"te-1","status":"ON_BREAK","activeBreak":{"id":"$id"}}}""",
+    ))
+
+    @Test fun `el descanso que empieza aqui se puede terminar aqui sin internet`() = runBlocking {
+        contestaIdentify(turno = "te-1")
+        val ana = identificada()
+        server.takeRequest()
+        empiezaElDescanso()
+        assertEquals(ChecadaRegistrada(), repo.iniciarDescanso(ana, PIN, "meal").getOrThrow())
+        assertTrue(server.takeRequest().path!!.endsWith("/time-clock/break/start"))
+        assertEquals("No pasa por la fila", 0, dao.todas().size)
+
+        hayRed = false
+        val sinInternet = identificada()
+        assertTrue("La caja ya sabe que está en descanso", sinInternet.onBreak)
+        repo.checar(sinInternet, TipoDeChecada.FIN_DESCANSO, PIN)
+        assertEquals("b-7", dao.todas().single().descanso)
+        assertFalse(identificada().onBreak)
+    }
+
+    @Test fun `antes de iniciar un descanso sube lo que esa persona tenia guardado`() = runBlocking {
+        contestaIdentify(turno = "te-1", descanso = true)
+        val ana = identificada()
+        server.takeRequest()
+        contesta = { RespuestaHttp(0, "") }
+        repo.checar(ana, TipoDeChecada.FIN_DESCANSO, PIN)
+        assertEquals(1, dao.todas().size)
+
+        assertEquals(DESCANSO_PIDE_INTERNET, repo.iniciarDescanso(ana, PIN, "meal").exceptionOrNull()?.message)
+        assertEquals("Si su regreso no ha subido, el inicio ni sale: el SERVIDOR diría que sigue en descanso", 1, server.requestCount)
+
+        contesta = { RespuestaHttp(201, """{"success":true,"timeEntryId":"te-1"}""") }
+        empiezaElDescanso()
+        assertTrue(repo.iniciarDescanso(ana, PIN, "meal").isSuccess)
+        assertEquals(0, dao.todas().size)
+    }
+
+    @Test fun `una checada que el SERVIDOR ya rechazo no le impide empezar su descanso`() = runBlocking {
+        contesta = { RespuestaHttp(409, """{"message":"Ya tienes entrada.","code":"YA_TIENE_ENTRADA"}""") }
+        val ana = StaffData(id = "ana", name = "Ana", clockedIn = true, entryId = "te-1", firma = "f")
+        repo.checar(ana, TipoDeChecada.ENTRADA, PIN)
+        empiezaElDescanso()
+        assertTrue(repo.iniciarDescanso(ana, PIN, "meal").isSuccess)
+    }
+
+    @Test fun `sin internet dice que el inicio de descanso lo necesita`() = runBlocking {
+        hayRed = false
+        val ana = StaffData(id = "ana", name = "Ana", clockedIn = true, entryId = "te-1", firma = "f", sinInternet = true)
+        val falla = repo.iniciarDescanso(ana, PIN, "meal").exceptionOrNull()
+        assertEquals(DESCANSO_PIDE_INTERNET, falla?.message)
+        assertFalse("No es «Sin confirmar»: no salió", falla is SinRespuesta)
+        assertEquals(0, dao.todas().size)
     }
 
     @Test fun `sin firma, o si el disco no deja guardar, va por las rutas de siempre`() = runBlocking {
@@ -244,8 +282,8 @@ class ChecadorSinInternetTest {
 
         dao.guarda = false
         server.enqueue(MockResponse().setBody("""{"success":true}"""))
-        assertEquals(ChecadaRegistrada(), repo.checar(adentro.copy(firma = "f"), TipoDeChecada.INICIO_DESCANSO, PIN, descanso = "meal").getOrThrow())
-        assertTrue(server.takeRequest().path!!.endsWith("/time-clock/break/start"))
+        assertEquals(ChecadaRegistrada(), repo.checar(adentro.copy(firma = "f"), TipoDeChecada.FIN_DESCANSO, PIN).getOrThrow())
+        assertTrue(server.takeRequest().path!!.endsWith("/time-clock/break/end"))
     }
 
     @Test fun `lo que rechaza se puede quitar de la fila`() = runBlocking {
@@ -271,7 +309,7 @@ class ChecadorSinInternetTest {
         assertNull("De fondo no tiene prisa", pedida.getHeader(RendirseRapido.HEADER))
         assertEquals(
             Json.parseToJsonElement("""{"tipo":"FIN_DESCANSO","llave":"k-1","firma":"f-1","ocurrioAt":"2026-12-25T15:02:03Z","edadMs":4000,"timeEntryId":"te-1",
-                "descanso":"b-1","nota":"ya","checkInPhoto":"AQI="}"""),
+                "nota":"ya","checkInPhoto":"AQI="}"""),
             Json.parseToJsonElement(pedida.body.readUtf8()),
         )
 

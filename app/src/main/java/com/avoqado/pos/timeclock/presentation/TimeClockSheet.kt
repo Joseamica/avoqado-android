@@ -54,6 +54,7 @@ import com.avoqado.pos.designsystem.theme.Warning
 import com.avoqado.pos.timeclock.data.ChecadaRegistrada
 import com.avoqado.pos.timeclock.data.TimeEntryRepository
 import com.avoqado.pos.timeclock.data.TipoDeChecada
+import com.avoqado.pos.timeclock.data.model.StaffData
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -141,21 +142,26 @@ fun TimeClockSheet(
      * Toda checada sale de aquí. Con la firma de la persona se guarda en la caja antes de mandarla (hz:45c542ef:D4). El acuse dice la hora
      * del toque, que es la que se registra, aunque el SERVIDOR tarde en contestar.
      */
-    fun checar(tipo: TipoDeChecada, foto: ByteArray? = null, descanso: String? = null, dicho: (hora: String, r: ChecadaRegistrada) -> String) {
+    fun mandar(dicho: (hora: String, r: ChecadaRegistrada) -> String, como: suspend (StaffData) -> Result<ChecadaRegistrada>) {
         val staff = checador.staffData
         if (isLoading || staff == null) return
         val hora = horaActual()
-        val nota = note.ifBlank { null }
         isLoading = true
         scope.launch {
+            como(staff).onSuccess { acuse = dicho(hora, it) }
+            isLoading = false
+        }
+    }
+    fun checar(tipo: TipoDeChecada, foto: ByteArray? = null, dicho: (hora: String, r: ChecadaRegistrada) -> String) {
+        val nota = note.ifBlank { null }
+        mandar(dicho) { staff ->
             val accion: suspend (String, HuellaDelPin?) -> Result<ChecadaRegistrada> =
-                { suPin, huella -> repository.checar(staff, tipo, suPin, huella, nota, foto, descanso) }
+                { suPin, huella -> repository.checar(staff, tipo, suPin, huella, nota, foto) }
             when (tipo) {
                 TipoDeChecada.ENTRADA -> checador.checarEntrada(accion)
                 TipoDeChecada.SALIDA -> checador.checarSalida { suPin, huella, _ -> accion(suPin, huella) }
-                TipoDeChecada.INICIO_DESCANSO, TipoDeChecada.FIN_DESCANSO -> checador.checarDescanso(accion)
-            }.onSuccess { acuse = dicho(hora, it) }
-            isLoading = false
+                TipoDeChecada.FIN_DESCANSO -> checador.checarDescanso(accion)
+            }
         }
     }
     fun marcarEntrada() {
@@ -167,6 +173,7 @@ fun TimeClockSheet(
             checar(TipoDeChecada.ENTRADA) { hora, r -> acuseDeLaChecada("Entrada", " registrada", hora, r) }
         }
     }
+    fun terminarDescanso() = checar(TipoDeChecada.FIN_DESCANSO) { hora, r -> acuseDeLaChecada("Descanso terminado", "", hora, r) }
     fun marcarSalida() = checar(TipoDeChecada.SALIDA) { hora, r -> acuseDeLaSalida(hora, r, r.cerradoA?.let(::formatClockInTime)) }
 
     // T2: identificado y 60 s sin tocar nada, de vuelta al teclado (como un kiosco). Con el acuse en pantalla no corre: «Entendido»
@@ -478,9 +485,7 @@ fun TimeClockSheet(
                             } else {
                                 PrimaryButton(
                                     text = "Terminar descanso",
-                                    onClick = {
-                                        checar(TipoDeChecada.FIN_DESCANSO) { hora, r -> acuseDeLaChecada("Descanso terminado", "", hora, r) }
-                                    },
+                                    onClick = ::terminarDescanso,
                                     isLoading = isLoading,
                                     fullWidth = true,
                                 )
@@ -506,6 +511,10 @@ fun TimeClockSheet(
                         )
                         TextButton(onClick = { if (staff.clockedIn) marcarEntrada() else marcarSalida() }, enabled = !isLoading) {
                             Text(if (staff.clockedIn) "Marcar entrada" else "Marcar salida")
+                        }
+                        // Su descanso empezó en otro aparato y éste no lo supo.
+                        if (staff.clockedIn && !staff.onBreak) {
+                            TextButton(onClick = ::terminarDescanso, enabled = !isLoading) { Text("Terminar descanso") }
                         }
                     }
 
@@ -582,8 +591,8 @@ fun TimeClockSheet(
                             PrimaryButton(
                                 text = "${breakType.duration} ${breakType.name}",
                                 onClick = {
-                                    checar(TipoDeChecada.INICIO_DESCANSO, descanso = breakType.id) { hora, r ->
-                                        acuseDeLaChecada("Descanso iniciado", "", hora, r, " (${breakType.duration} ${breakType.name})")
+                                    mandar({ hora, r -> acuseDeLaChecada("Descanso iniciado", "", hora, r, " (${breakType.duration} ${breakType.name})") }) { staff ->
+                                        checador.checarDescanso { suPin, huella -> repository.iniciarDescanso(staff, suPin, breakType.id, huella) }
                                     }
                                 },
                                 isLoading = isLoading,

@@ -17,7 +17,6 @@ import com.avoqado.pos.timeclock.data.RespuestaDeChecada
 import com.avoqado.pos.timeclock.data.TipoDeChecada
 import com.avoqado.pos.timeclock.data.TipoDeChecada.ENTRADA
 import com.avoqado.pos.timeclock.data.TipoDeChecada.FIN_DESCANSO
-import com.avoqado.pos.timeclock.data.TipoDeChecada.INICIO_DESCANSO
 import com.avoqado.pos.timeclock.data.TipoDeChecada.SALIDA
 import com.avoqado.pos.timeclock.data.TransporteDeChecadas
 import com.avoqado.pos.timeclock.data.TurnoRecordado
@@ -425,28 +424,20 @@ class ColaDeChecadasTest {
         assertEquals("La que ya chocó sólo detiene a las que la nombran", "e2", siguienteEnSubir(listOf(chocada, s1, e2), 10)?.llave)
         assertEquals("Y a su hora se reintenta", "e1", siguienteEnSubir(listOf(chocada, s1, e2), 50)?.llave)
         assertNull(siguienteEnSubir(emptyList(), 0))
-
-        // El regreso no se adelanta a su «me fui»: el SERVIDOR lo tomaría por repetido (Codex c3 #2).
-        val inicio = checada("d1", INICIO_DESCANSO).copy(proximoIntentoEn = 50, primerChoqueEn = 5)
-        val fin = checada("d2", FIN_DESCANSO).copy(descanso = "d1")
-        assertEquals("s9", siguienteEnSubir(listOf(inicio, fin, checada("s9", SALIDA)), 10)?.llave)
-        assertEquals("d1", siguienteEnSubir(listOf(inicio, fin), 50)?.llave)
     }
 
     @Test fun `el turno con lo guardado encima`() {
         val deAyer = TurnoRecordado("2026-12-24T15:00:00Z", timeEntryId = "te-1")
         val e1 = checada("e1").copy(ocurrioAt = 1_798_200_000_000)
         assertEquals(TurnoRecordado("2026-12-25T12:00:00Z", llaveEntrada = "e1"), turnoConLoGuardado(deAyer, listOf(e1)))
-        assertEquals(deAyer.copy(enDescanso = true, descanso = "d1"), turnoConLoGuardado(deAyer, listOf(checada("d1", INICIO_DESCANSO))))
-        assertEquals(deAyer, turnoConLoGuardado(deAyer, listOf(checada("d1", INICIO_DESCANSO), checada("d2", FIN_DESCANSO))))
         assertNull(turnoConLoGuardado(deAyer, listOf(checada("s1", SALIDA))))
-        assertNull("Un descanso sin turno no inventa uno", turnoConLoGuardado(null, listOf(checada("d1", INICIO_DESCANSO))))
         val enElSegundo = deAyer.copy(enDescanso = true, descanso = "d2")
         val fin1 = checada("f1", FIN_DESCANSO).copy(descanso = "d1")
         assertEquals("El SERVIDOR ya dice que está en OTRO descanso: el regreso del anterior, que se quedó sin respuesta, no lo termina",
-            enElSegundo, turnoConLoGuardado(enElSegundo, listOf(checada("d1", INICIO_DESCANSO), fin1)))
-        assertEquals(enElSegundo, turnoConLoGuardado(enElSegundo, listOf(fin1, checada("d2", INICIO_DESCANSO))))
+            enElSegundo, turnoConLoGuardado(enElSegundo, listOf(fin1)))
         assertEquals("El suyo sí", deAyer, turnoConLoGuardado(enElSegundo, listOf(fin1, checada("f2", FIN_DESCANSO).copy(descanso = "d2"))))
+        assertEquals("«Terminar descanso» cuando la caja no sabía que estaba en uno", deAyer, turnoConLoGuardado(deAyer, listOf(checada("f3", FIN_DESCANSO))))
+        assertNull("Un regreso sin turno no inventa uno", turnoConLoGuardado(null, listOf(fin1)))
         val chocada = e1.copy(primerChoqueEn = 5)
         assertEquals("Lo que el SERVIDOR ya rechazó, y lo que lo nombra, no cuenta",
             deAyer, turnoConLoGuardado(deAyer, listOf(chocada, checada("s1", SALIDA, llaveEntrada = "e1"))))

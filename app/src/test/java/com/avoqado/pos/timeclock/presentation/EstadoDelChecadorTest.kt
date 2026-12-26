@@ -3,6 +3,7 @@ package com.avoqado.pos.timeclock.presentation
 import com.avoqado.pos.dactilar.DedoAPin
 import com.avoqado.pos.dactilar.DedoDePrueba
 import com.avoqado.pos.timeclock.data.ErrorDelServidor
+import com.avoqado.pos.timeclock.data.PideInternet
 import com.avoqado.pos.timeclock.data.TimeEntryRepository
 import com.avoqado.pos.timeclock.data.model.LastEntryPayload
 import com.avoqado.pos.timeclock.data.model.StaffData
@@ -201,6 +202,16 @@ class EstadoDelChecadorTest {
             assertEquals(true, checador.sinConfirmar)
         }
         coVerify(exactly = 1) { repo.identifyStaff(any(), any()) }
+    }
+
+    @Test fun `Iniciar descanso sin internet dice que lo necesita, en color neutro y sin quedar por confirmar`() = runTest {
+        coEvery { repo.identifyStaff("2468", null) } returns Result.success(adentro().copy(sinInternet = true))
+        checador.identificar("2468", null)
+
+        checador.checarDescanso { _, _ -> Result.failure<Unit>(PideInternet()) }
+
+        assertEquals("Sin conexión: para iniciar tu descanso se necesita internet.", checador.error)
+        assertEquals(listOf(true, false), listOf(checador.neutro, checador.sinConfirmar))
     }
 
     @Test fun `Cambiar usuario mientras relee descarta la relectura en silencio`() = runTest {
