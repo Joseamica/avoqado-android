@@ -38,7 +38,7 @@ internal const val RESERVA_DE_MESA_EN_LINEA = "RESERVATION_ONLINE_TABLE"
  * ([deMesa]). Molde: `VigilanteDeReparto`. Se registra en `AvoqadoApp.onCreate` y, en WINDOWS, en `Arranque.iniciar`.
  *
  * - Consulta y no Socket.IO: la app no trae ese cliente, y un aviso que tarda hasta un minuto no justifica estrenarlo.
- * - Lo que ya estaba al entrar sólo cuenta, no suena. Si la primera lista tarda (abrió sin internet), lo que llegó mientras tanto sí avisa:
+ * - Lo que ya estaba al entrar sólo cuenta, no suena (al segundo: lo que llegó justo antes de entrar nadie lo vio, y sí avisa). Si la primera lista tarda (abrió sin internet), lo que llegó mientras tanto sí avisa:
  *   se compara con la hora del SERVIDOR, no con la del aparato. Un aviso suena una vez, aunque la lista vuelva a traerlo.
  * - Sin red no pasa nada: el repositorio se traga el error y se queda el último número.
  */
@@ -131,8 +131,8 @@ class VigilanteDeAvisos internal constructor(
         return lista.filter { n -> VenueDateTimeFormatter.parseIso(n.createdAt)?.let { it.toEpochMilli() > empezo } == true }
     }
 
-    /** «Entendido», o ya vio ésa en la lista ([id]): la franja se quita; siguen sin leer y en el número. */
-    fun entendido(id: String? = null) { porAvisar.update { if (id == null) emptySet() else it - id } }
+    /** «Entendido»: la franja se quita; siguen sin leer y en el número. */
+    fun entendido() { porAvisar.value = emptySet() }
 
     @Synchronized
     override fun onStart(owner: LifecycleOwner) {

@@ -607,7 +607,6 @@ private fun MainScaffold(
     val notificacionesSinLeer by vigilanteDeAvisos.sinLeer.collectAsState()
     val avisoDeMesa by vigilanteDeAvisos.deMesa.collectAsState()
     val alcanceDeAvisos = rememberCoroutineScope()
-    val enNotificaciones = pestanaDeLaRuta == MainTab.NOTIFICATIONS
     val franjaDeReservaDeMesa: @Composable () -> Unit = {
         val ventanasAbiertas by com.avoqado.pos.bloqueo.PantallaDelPos.ventanasAbiertas.collectAsState()
         val ventaAMedias = carritoVivo?.cartState?.collectAsState()?.value?.isEmpty == false
@@ -615,7 +614,7 @@ private fun MainScaffold(
         val tecladoAbierto = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
         com.avoqado.pos.notifications.presentation.FranjaDeReservaDeMesa(
             aviso = avisoDeMesa,
-            libre = enRaizDePestana && !enNotificaciones && ventanasAbiertas == 0 && !tapada && !guardandoAlta && !tecladoAbierto && !importeTecleado &&
+            libre = enRaizDePestana && ventanasAbiertas == 0 && !tapada && !guardandoAlta && !tecladoAbierto && !importeTecleado &&
                 !(ventaAMedias && pestanaDeLaRuta == MainTab.CHECKOUT),
             cobrando = isPaying || isExchanging || cobrandoEnCobrar,
             quieta = { candadoEnLaCaja.quietaPor(3_000) },

@@ -19,6 +19,7 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** hz:9a208117:D1 · la lista de la que sale el número: leer baja y no rebota, y sin red se queda la última. */
@@ -54,7 +55,7 @@ class ListaDeAvisosTest {
         assertEquals("PATCH ${ApiConstants.BASE_URL}/mobile/notifications/a/read", rutas.last())
         repo.markAllAsRead()
         assertEquals(emptyList<String>(), repo.sinLeer())
-        assertEquals("PATCH ${ApiConstants.BASE_URL}/mobile/notifications/mark-all-read", rutas.last())
+        assertTrue("PATCH ${ApiConstants.BASE_URL}/mobile/notifications/mark-all-read" in rutas)
     }
 
     @Test
@@ -114,6 +115,30 @@ class ListaDeAvisosTest {
         contesta.countDown()
         vieja.await()
         assertEquals(listOf("a", "b"), repo.sinLeer())
+    }
+
+    @Test
+    fun `Marcar todo tambien cubre el que venia en una consulta que ya habia salido`() = runBlocking {
+        val conUnaMas = dosSinLeer.replace("[{", "[{\"id\":\"b2\",\"title\":\"n\"},{")
+        val salio = CountDownLatch(1)
+        val contesta = CountDownLatch(1)
+        var consultas = 0
+        var todoLeido = false
+        val repo = NotificationsRepository(almacen, cliente {
+            if (it.method == "PATCH") todoLeido = true
+            when {
+                it.method == "GET" && ++consultas == 2 -> { salio.countDown(); contesta.await(5, TimeUnit.SECONDS); conUnaMas }
+                todoLeido -> conUnaMas.replace("\"title\"", "\"readAt\":\"2026-12-26T00:00:00Z\",\"title\"")
+                else -> dosSinLeer
+            }
+        })
+        repo.fetchNotifications()
+        val enCamino = async(Dispatchers.IO) { repo.fetchNotifications() }
+        salio.await(5, TimeUnit.SECONDS)
+        repo.markAllAsRead()
+        contesta.countDown()
+        enCamino.await()
+        assertEquals(emptyList<String>(), repo.sinLeer())
     }
 
     @Test

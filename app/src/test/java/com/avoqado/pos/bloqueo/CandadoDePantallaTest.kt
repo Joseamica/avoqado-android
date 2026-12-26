@@ -494,6 +494,7 @@ class CandadoDePantallaTest {
         assertEquals(1, fuente.preparaciones)
         assertEquals(1, fuente.entradas)
         assertFalse(candado.estado.value.tapada)
+        assertFalse("su PIN cuenta como toque (hz:9a208117:D1)", candado.quietaPor(3_000))
     }
 
     @Test fun `P1 con operaciones sin enviar no se puede relevar y se dice antes de escribir`() = runTest {

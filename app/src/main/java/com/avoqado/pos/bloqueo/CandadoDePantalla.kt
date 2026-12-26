@@ -284,7 +284,7 @@ class CandadoDePantalla internal constructor(
                     val ahora = fuente.sesion()
                     sidVisto = ahora?.sid
                     conElDedo(sesion, dedo, pin, ahora?.staffId, ResultadoDelDestape.ENTRO_OTRA_PERSONA)
-                    reposo.actividad()
+                    actividad()
                     quitar()
                     ResultadoDelDestape.ENTRO_OTRA_PERSONA
                 }

@@ -108,7 +108,7 @@ class VigilanteDeAvisosTest {
         assertEquals(2, c.sinLeer)
         assertEquals("mientras", c.franja)
         assertEquals(1, c.sonidos)
-        c.vigilante.entendido("mientras"); runCurrent()
+        c.vigilante.entendido(); runCurrent()
         assertNull("la de ayer no esperaba turno", c.franja)
     }
 
@@ -121,15 +121,6 @@ class VigilanteDeAvisosTest {
         runCurrent()
         assertEquals(0, c.sonidos)
         assertNull(c.franja)
-    }
-
-    @Test
-    fun `ver una en la lista no descarta las demas`() = caja { c ->
-        c.vigilante.onStart(owner); runCurrent()
-        c.servidor = listOf(mesa("m2"), mesa("m1"))
-        pasaUnMinuto()
-        c.vigilante.entendido("m2"); runCurrent()
-        assertEquals("m1", c.franja)
     }
 
     @Test
