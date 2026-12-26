@@ -131,7 +131,11 @@ class ReservationDetailViewModelTest {
     fun `la duracion es fija solo en la cita de un servicio donde se agenda por profesionista`() = runTest(dispatcher) {
         val cita = stub(productId = "corte")
         fun conAjustes(ajustes: Result<ReservationSettingsContract>, tipo: String? = "APPOINTMENTS_SERVICE") = buildVm(
-            mockk(relaxed = true) { coEvery { reservationSettings() } returns ajustes },
+            mockk {
+                every { changes } returns kotlinx.coroutines.flow.MutableSharedFlow()
+                coEvery { fetchOne("r1") } returns Result.success(cita)
+                coEvery { reservationSettings() } returns ajustes
+            },
             productsRepository = mockk(relaxed = true) {
                 every { products } returns MutableStateFlow(
                     listOfNotNull(tipo?.let { com.avoqado.pos.pos.data.model.Product(id = "corte", name = "Corte", type = it) }),
