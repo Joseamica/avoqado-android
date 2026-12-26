@@ -174,6 +174,6 @@ class CuentaDelAtajoYElBloqueoTest {
         val cita = Reservation(id = "r1", venueId = "venue-a", confirmationCode = "C1", cancelSecret = "s", status = ReservationStatus.CONFIRMED,
             channel = ReservationChannel.DASHBOARD, startsAt = "2026-12-26T16:00:00Z", endsAt = "2026-12-26T17:00:00Z", duration = 60,
             guestName = "Toca aquí", createdAt = "2026-12-26T15:00:00Z", updatedAt = "2026-12-26T15:00:00Z")
-        RescheduleConfirmSheet(cita, inicio, inicio.plusHours(1), inicio.zone, isSubmitting = false, onConfirm = { _, _ -> }, onDismiss = {})
+        RescheduleConfirmSheet(cita, "cita", inicio, inicio.plusHours(1), inicio.zone, isSubmitting = false, onConfirm = { _, _ -> }, onDismiss = {})
     }
 }
