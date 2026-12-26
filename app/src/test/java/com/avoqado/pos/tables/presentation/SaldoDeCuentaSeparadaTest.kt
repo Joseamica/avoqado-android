@@ -866,6 +866,7 @@ class SaldoDeCuentaSeparadaTest : ConTabletaDePrueba() {
         assertFalse(abreElCobro(pantalla))
         assertEquals("Esperando que suba el pago anterior", pantalla.blockedNotice.value)
         tablet.conRed.value = false // la red regresó sólo un momento
+        esperarHasta("terminar la relectura que pidió «Pagar»") { !pantalla.isLoadingCheck.value } // mientras dura dice «se está actualizando»
         assertFalse(abreElCobro(pantalla))
         assertEquals(hayCambios, pantalla.blockedNotice.value)
     }
