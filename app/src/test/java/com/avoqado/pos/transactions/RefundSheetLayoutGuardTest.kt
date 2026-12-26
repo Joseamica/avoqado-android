@@ -168,8 +168,9 @@ class RefundSheetLayoutGuardTest {
                 "val metodo = refundMethodForSubmit(transaction.tenderSystemKind, devolverCon.takeIf { opcionesDeDevolucion.isNotEmpty() })",
             ),
         )
-        // hz:79185340:D3: el medio va en `metodo` (también decide la llave del reembolso) y las dos ramas del envío lo pasan.
-        assertEquals(2, Regex("""refundMethod = metodo,""").findAll(piezas.cierre).count())
+        // hz:79185340:D3: el medio va en `metodo` (también decide la llave del reembolso) y llega al único cuerpo que se arma.
+        assertEquals(1, Regex("""refundMethod = medio,""").findAll(piezas.cierre).count())
+        assertTrue(piezas.cierre.contains("armar(metodo, llaveDelReembolso("))
     }
 
     /**
@@ -414,7 +415,7 @@ class RefundSheetLayoutGuardTest {
         val envio = cierre.substringAfter("text = textoDelBotonDeReembolso(", "").substringBefore("enabled = canSubmit", "")
 
         assertTrue("No se encontró el envío entre `text = textoDelBotonDeReembolso(` y `enabled = canSubmit`.", envio.isNotBlank())
-        listOf("antesDeReembolsar()", "puedeEnviar()", "conexion.iniciar(", "refundRepository.issueAssociatedRefund(", "centavosDelImporte(", "tipRefundCentsParaEnvio(")
+        listOf("antesDeReembolsar()", "puedeEnviar()", "conexion.iniciar(", "refundRepository.cuerpoDeReembolso(", "refundRepository.enviarCuerpo(", "centavosDelImporte(", "tipRefundCentsParaEnvio(")
             .forEach { assertTrue("El envío perdió `$it`.", envio.contains(it)) }
     }
 

@@ -141,7 +141,7 @@ class IssueRefundNetworkGateControlsTest {
         val trozos = listOf(
             Triple(fuente.substring(inicio, lista), "enviandoATerminal = false", "requestRefundOnTerminal("),
             Triple(fuente.substring(lista, fuente.indexOf("// Include-tip", lista)), "enviandoATerminal = false", "fetchOnlineTerminals()"),
-            Triple(fuente.substring(devolver, fuente.indexOf("enabled = canSubmit", devolver)), "submitting = false", "issueAssociatedRefund("))
+            Triple(fuente.substring(devolver, fuente.indexOf("enabled = canSubmit", devolver)), "submitting = false", "refundRepository.enviarCuerpo("))
         for ((trozo, salida, llamada) in trozos) {
             assertTrue(trozo.indexOf("if (!puedeEnviar()") < trozo.indexOf("scope.launch"))
             assertTrue(trozo.indexOf("conexion.iniciar(necesitaRed, ::vigente)") in 1 until trozo.indexOf(llamada))
@@ -150,7 +150,9 @@ class IssueRefundNetworkGateControlsTest {
             assertTrue(trozo.contains("TextosDeTarjetas.SIN_RED; return@launch") ||
                 trozo.contains("textoDeFalloDeListaDeTerminales(null, pudoLlegar(pago)); return@launch"))
         }
-        assertEquals(2, Regex("refundRepository\\.issueAssociatedRefund\\(").findAll(trozos.last().first).count())
+        // hz:801a9cf9:D2: por artículos y por importe salen por el mismo envío, con el cuerpo que se guardó antes de tocar la red.
+        assertEquals(1, Regex("refundRepository\\.enviarCuerpo\\(").findAll(trozos.last().first).count())
+        assertTrue(trozos.last().first.indexOf("enCamino = envio") in 1 until trozos.last().first.indexOf("refundRepository.enviarCuerpo("))
         assertTrue(Regex("""submitting = true\s+errorMsg = null\s+scope\.launch""").containsMatchIn(fuente))
         assertTrue(fuente.contains("submitting || enviandoATerminal"))
     }

@@ -15,10 +15,14 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -71,6 +75,7 @@ class ReembolsoRepartidoEnLaEscenaTest {
     /** Qué contesta la terminal al abrirla, y si se hace esperar. */
     @Volatile private var alAbrir: Pair<Int, String> = 200 to "{}"
     @Volatile private var esperaAlAbrir: CountDownLatch? = null
+    @Volatile private var esperaAlReembolsar: CountDownLatch? = null
     private val hecho = 201 to """{"success":true,"data":{"refundId":"r","amount":800.0,"remainingRefundable":0.0,"status":"COMPLETED"}}"""
 
     private val servidor: HttpServer = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0).apply {
@@ -82,7 +87,7 @@ class ReembolsoRepartidoEnLaEscenaTest {
                     ruta.endsWith("/preview") -> vistaPrevia.also { preguntas += cuerpo }
                     ruta.endsWith("/terminals/online") -> 200 to """{"success":true,"terminals":[{"terminalId":"t1","name":"Caja"}]}"""
                     ruta.endsWith("/refund-request") -> { aLaTerminal += cuerpo; esperaAlAbrir?.await(20, TimeUnit.SECONDS); alAbrir }
-                    else -> { enviados += cuerpo; if (respuestas.isEmpty()) hecho else respuestas.removeAt(0) }
+                    else -> { enviados += cuerpo; esperaAlReembolsar?.await(20, TimeUnit.SECONDS); if (respuestas.isEmpty()) hecho else respuestas.removeAt(0) }
                 }
                 if (contesta != null) {
                     // Como el SERVIDOR de verdad: el eco prueba que la respuesta es suya.
@@ -175,6 +180,14 @@ class ReembolsoRepartidoEnLaEscenaTest {
         waitForIdle()
         onNodeWithText("Productos devueltos").performClick()
         waitForIdle()
+    }
+
+    /** Con algo en camino no cambia qué se devuelve: ni la pestaña ni el producto, aunque los toquen. */
+    private fun ComposeUiTest.loElegidoSeQueda(producto: String = "Chamarra") {
+        onNodeWithText("Reembolsos por importe").assertIsNotEnabled().performClick()
+        onNodeWithText(producto).performScrollTo().assertIsNotEnabled().performClick()
+        waitForIdle()
+        assertTrue(hay("Selecciona los productos a reembolsar"), "sigue en productos")
     }
 
     private fun campo(cuerpo: String, nombre: String) = Regex(""""$nombre":("[^"]*"|\[[^]]*]|[^,}]+)""").find(cuerpo)?.groupValues?.get(1)
@@ -392,29 +405,94 @@ class ReembolsoRepartidoEnLaEscenaTest {
             hasta("salen las dos, una por una") { aLaTerminal.map { campo(it, "paymentId") } == listOf("\"venta\"", "\"segunda\"") }
             vistaPrevia = todoDevuelto
             esperar("Ya se reembolsó toda la venta")
-            hasta("se vuelve a leer") { rechazos == 2 }
+            hasta("se vuelve a leer") { rechazos >= 2 }
             fun ComposeUiTest.nadaMiente() = listOf("no se ha reembolsado nada", "Ábrelo desde aquí", "Esto no reembolsa el dinero", "Falta que confirmen")
                 .forEach { assertFalse(hay(it), "sigue diciendo «$it»") }
             nadaMiente()
             assertTrue(hay("Ya se reembolsó en la terminal: no lo reembolses otra vez."))
-            onNodeWithText("Reembolsos por importe").performScrollTo().performClick()
+            onNodeWithText("Reembolsos por importe").assertIsEnabled().performClick()
             waitForIdle()
             nadaMiente()
             assertTrue(hay("Ya se reembolsó en la terminal: no lo reembolses otra vez."))
         }
     }
 
-    @Test fun `P1 con una tarjeta en la terminal tampoco se abre la de este cobro por importe`() {
+    @Test fun `P1 con una tarjeta en la terminal no cambia lo elegido, y al volver sigue lo demas`() {
+        vistaPrevia = faltaTarjeta("OPEN")
+        pantalla(alto = 900) {
+            escoger()
+            esperar("$500.00 se pagaron con la tarjeta •••• 4242")
+            onNodeWithText("Abrir en la terminal").performScrollTo().performClick()
+            esperar("Falta que confirmen el reembolso en la terminal")
+            // Por importe se confirmaban $300 con los $500 todavía abiertos allá, y la hoja dejaba de preguntar.
+            loElegidoSeQueda()
+            onNodeWithText("Reembolsar $800.00").assertIsNotEnabled()
+            vistaPrevia = soloEfectivo
+            esperar("Ya se reembolsaron $500.00 de lo que elegiste. Falta esto:")
+            onNodeWithText("Reembolsos por importe").assertIsEnabled()
+            onNodeWithText("Reembolsar $300.00").assertIsEnabled().performClick()
+            hasta("termina") { terminado == 1 }
+        }
+    }
+
+    @Test fun `P1 abierta por importe tampoco se confirma aqui, y dice que se termina alla`() =
+        pantalla(alto = 900, operacion = conDosTarjetas) {
+            onNodeWithText("Reembolsos por importe").performClick()
+            waitForIdle()
+            onNode(hasSetTextAction()).performTextInput("300")
+            onNodeWithText("Selecciona un motivo").performScrollTo().performClick()
+            waitForIdle()
+            onNodeWithText("Productos devueltos").performClick()
+            waitForIdle()
+            onNodeWithText("Reembolsar $300.00").assertIsEnabled()
+            onNodeWithText("Abrir en la terminal").performClick()
+            esperar("Esto se termina en la terminal: ya puedes cerrar esta pantalla.")
+            onNodeWithText("Reembolsar $300.00").assertIsNotEnabled()
+            onNodeWithText("Reembolsar productos").assertIsNotEnabled()
+            assertTrue(enviados.isEmpty())
+        }
+
+    /** La terminal devolvió y la hoja ya lo sabe; lo que contesta después «Abrir» no la regresa a «falta que confirmen». */
+    private fun contestaTarde(antes: Pair<Int, String>?, tarde: Pair<Int, String>) {
+        vistaPrevia = faltaTarjeta("OPEN")
+        pantalla(alto = 900) {
+            escoger()
+            esperar("$500.00 se pagaron con la tarjeta •••• 4242")
+            if (antes != null) {
+                alAbrir = antes
+                onNodeWithText("Abrir en la terminal").performScrollTo().performClick()
+                esperar("No se pudo confirmar que el reembolso se abrió")
+            }
+            alAbrir = tarde
+            val suelta = CountDownLatch(1).also { esperaAlAbrir = it }
+            onNodeWithText("Abrir en la terminal").performScrollTo().performClick()
+            hasta("sale a la terminal") { aLaTerminal.size == if (antes == null) 1 else 2 }
+            vistaPrevia = soloEfectivo
+            esperar("Ya se reembolsaron $500.00 de lo que elegiste. Falta esto:")
+            suelta.countDown()
+            hasta("se puede terminar") { onAllNodes(hasText("Reembolsar $300.00") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+            assertFalse(hay("Falta que confirmen"))
+            assertFalse(hay("No se pudo confirmar que el reembolso se abrió"))
+            assertFalse(hay("La terminal está ocupada"))
+        }
+    }
+
+    @Test fun `P1 la respuesta tardia de Abrir no deshace que la tarjeta ya volvio`() = contestaTarde(antes = null, tarde = 200 to "{}")
+
+    @Test fun `P1 tampoco el no tardio de un segundo intento`() = contestaTarde(
+        antes = 504 to """{"success":false,"status":"timeout","errorMessage":"La terminal no respondió."}""",
+        tarde = 409 to """{"success":false,"message":"La terminal está ocupada con un cobro."}""",
+    )
+
+    @Test fun `P1 con dos tarjetas, abierta una no se abre la otra ni se pasa a por importe`() {
         vistaPrevia = dosTarjetas("OPEN", "OPEN")
         pantalla(alto = 900, operacion = conDosTarjetas) {
             escoger()
             esperar("Abre una tarjeta a la vez")
             onAllNodesWithText("Abrir en la terminal")[1].performScrollTo().performClick()
             esperar("Primero que terminen la que ya mandaste a la terminal.")
-            onNodeWithText("Reembolsos por importe").performScrollTo().performClick()
-            waitForIdle()
-            assertTrue(hay("Primero que terminen la que ya mandaste a la terminal."))
             onNodeWithText("Abrir en la terminal").assertIsNotEnabled()
+            loElegidoSeQueda()
             assertEquals(1, aLaTerminal.size)
         }
     }
@@ -473,11 +551,11 @@ class ReembolsoRepartidoEnLaEscenaTest {
             montaje.intValue++
             waitForIdle()
             assertTrue(hay("Abierta en la terminal. Falta que la confirmen ahí"))
-            assertFalse(hay("Abrir en la terminal"))
+            assertTrue(onAllNodesWithText("Abrir en la terminal").fetchSemanticsNodes().isEmpty(), "regresó el botón")
             assertEquals(1, aLaTerminal.size)
         }
 
-    @Test fun `P1 se pierde la respuesta, marca otro producto y lo quita - sigue siendo el mismo reembolso`() {
+    @Test fun `P1 sin respuesta la hoja se queda en ese reembolso - no se intenta otro, y el segundo toque es el mismo`() {
         respuestas += null
         val gorra = TransactionItem(id = "a2", productName = "Gorra", unitPrice = 100.0, amount = 100.0, remainingQty = 1)
         pantalla(operacion = venta.copy(items = venta.items + gorra)) {
@@ -485,16 +563,67 @@ class ReembolsoRepartidoEnLaEscenaTest {
             esperar("Reembolsar $800.00")
             onNodeWithText("Reembolsar $800.00").performClick()
             esperar("Antes de repetirlo, revisa en Ventas")
-            // Ya quedó hecho: con lo que el SERVIDOR diga ahora serían otras partes, otra llave y otro reembolso.
+            assertTrue(hay("es el mismo reembolso: no sale dos veces"))
+            // Ya quedó hecho: otro intento que rechazaran le quitaba su llave, y volver a éste era un segundo reembolso.
             vistaPrevia = 200 to reparto(10000, 80000)
-            onNodeWithText("Gorra").performScrollTo().performClick()
-            hasta("pregunta por los dos") { preguntas.size == 2 && hay("Reembolsar $900.00") && hay("Sale de 2 cobros") }
-            onNodeWithText("Gorra").performScrollTo().performClick()
-            esperar("Reembolsar $800.00")
+            loElegidoSeQueda("Gorra")
             onNodeWithText("Reembolsar $800.00").assertIsEnabled().performClick()
             hasta("termina") { terminado == 1 }
             assertEquals(2, enviados.size)
             assertEquals(enviados[0], enviados[1], "mismo cuerpo: misma llave y mismas partes")
+            assertEquals(1, preguntas.size, "no se vuelve a preguntar de dónde sale")
+        }
+    }
+
+    @Test fun `P1 si gira a media espera sigue en ese reembolso, y tocar otra vez no hace otro`() {
+        val suelta = CountDownLatch(1).also { esperaAlReembolsar = it }
+        pantalla {
+            escoger()
+            esperar("Reembolsar $800.00")
+            onNodeWithText("Reembolsar $800.00").performClick()
+            hasta("sale") { enviados.size == 1 }
+            montaje.intValue++
+            esperar("es el mismo reembolso: no sale dos veces")
+            loElegidoSeQueda()
+            onNodeWithText("Reembolsar $800.00").assertIsEnabled().performClick()
+            hasta("sale otra vez") { enviados.size == 2 }
+            suelta.countDown()
+            hasta("termina") { terminado == 1 }
+            assertEquals(enviados[0], enviados[1])
+        }
+    }
+
+    @Test fun `P1 sin respuesta tampoco se abre la tarjeta en la terminal`() {
+        respuestas += null
+        pantalla(alto = 900, operacion = conDosTarjetas.copy(hasOtherPayments = false)) {
+            onNodeWithText("Reembolsos por importe").performClick()
+            waitForIdle()
+            onNode(hasSetTextAction()).performTextInput("300")
+            onNodeWithText("Selecciona un motivo").performScrollTo().performClick()
+            waitForIdle()
+            onNodeWithText("Productos devueltos").performClick()
+            waitForIdle()
+            onNodeWithText("Reembolsar $300.00").performClick()
+            esperar("Antes de repetirlo, revisa en Ventas")
+            onNodeWithText("Abrir en la terminal").assertIsNotEnabled()
+            onNodeWithText("Reembolsar productos").assertIsNotEnabled()
+            onNodeWithText("Reembolsar $300.00").assertIsEnabled()
+        }
+    }
+
+    @Test fun `un no por permiso suelta la hoja - la cajera puede escoger otra cosa`() {
+        respuestas += 403 to """{"success":false,"message":"No tienes permiso"}"""
+        pantalla {
+            escoger()
+            esperar("Reembolsar $800.00")
+            onNodeWithText("Reembolsar $800.00").performClick()
+            esperar("permiso")
+            onNodeWithText("Reembolsos por importe").assertIsEnabled()
+            onNodeWithText("Chamarra").assertIsEnabled()
+            assertFalse(hay("es el mismo reembolso"))
+            onNodeWithText("Reembolsar $800.00").performClick()
+            hasta("termina") { terminado == 1 }
+            assertEquals(1, enviados.toSet().size, "lo mismo otra vez sigue llevando la misma llave")
         }
     }
 

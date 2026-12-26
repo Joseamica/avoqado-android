@@ -69,6 +69,8 @@ class RefundApiException(
      */
     val esDefinitivo: Boolean get() = delServidor && statusCode in 400..499 && statusCode !in setOf(401, 403, 408, 429) &&
         code !in setOf("IDEMPOTENCY_KEY_REUSED", "REFUND_AUTHORITY_UNAVAILABLE", "REFUND_AUTHORITY_CHANGED", "ORDER_LOCK_SCOPE_TOO_LARGE")
+    /** ¿Prueba al menos que ESTE intento no entró? No dice nada de uno anterior que se quedó sin respuesta. */
+    val noEntro: Boolean get() = delServidor && statusCode in 400..499 && statusCode != 408
 }
 
 @Serializable
