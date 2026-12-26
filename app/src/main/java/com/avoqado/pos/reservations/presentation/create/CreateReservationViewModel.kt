@@ -513,10 +513,11 @@ class CreateReservationViewModel @Inject constructor(
     /** Toda lectura al editar pasa por aquí. Falso: ya no se puede editar y la pantalla dice por qué. */
     private fun ponerLeida(r: Reservation): Boolean {
         // La ficha abierta en esta tablet puede ir atrás: otra ya marcó la llegada y «Guardar» sólo daría un rechazo.
-        val sePuede = ReservationStateMachine.canExecute(r.status, ReservationAction.UPDATE)
-        _editLoadError.value = if (sePuede) null else "Esta $cosa ya está como «${r.status.displayLabel}» y no se puede editar."
-        _editLoaded.value = sePuede
-        if (!sePuede) return false
+        if (!ReservationStateMachine.canExecute(r.status, ReservationAction.UPDATE)) {
+            _editLoaded.value = false
+            _editLoadError.value = "Esta $cosa ya está como «${r.status.displayLabel}» y no se puede editar."
+            return false
+        }
         val comoEsta = seedFromReservation(_draft.value, r)
         leida = comoEsta
         enDuda = null
@@ -525,6 +526,7 @@ class CreateReservationViewModel @Inject constructor(
         _draft.value = comoEsta
         refreshStaffForCurrentProduct() // la lista que venía en camino era del servicio que se había elegido
         reconcileSelectedProduct()
+        _editLoaded.value = true
         return true
     }
 
