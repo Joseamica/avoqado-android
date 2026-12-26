@@ -26,9 +26,8 @@ class BuscarAbreVacioTest {
     }
 
     @Test fun `F3 abre el buscador vacio y respeta la pausa de Pagar despues`() {
-        assertEquals(1, cobrar.lines().count {
-            it.contains("AtajoDeTeclado(Key.F3") && it.contains("if (!cartViewModel.detenerPorPagarDespues()) abrirBuscador()")
-        })
+        val f3 = cobrar.substringAfter("AtajoDeTeclado(Key.F3, activo = !showPaymentFlow && !showSearch").substringBefore("AtajoDeTeclado(")
+        assertEquals(1, f3.veces("if (!cartViewModel.detenerPorPagarDespues()) { showIPhoneCart = false; abrirBuscador() }"))
     }
 
     @Test fun `la barra de tableta y la de telefono abren el buscador vacio`() {

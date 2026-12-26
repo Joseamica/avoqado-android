@@ -19,6 +19,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.isRoot
@@ -338,8 +339,8 @@ class TecladoEnLaCapaDeArribaTest {
      * «Buscar» pedía el cursor antes de que existiera su campo y la prueba tronaba.
      */
     @OptIn(InternalTestApi::class, InternalComposeUiApi::class)
-    private fun comoEnLaVentana(prueba: SkikoComposeUiTest.() -> Unit) =
-        SkikoComposeUiTest(1280, 800, density = Density(1f), semanticsOwnerListener = null, coroutineDispatcher = StandardTestDispatcher()).runTest(prueba)
+    private fun comoEnLaVentana(ancho: Int = 1280, prueba: SkikoComposeUiTest.() -> Unit) =
+        SkikoComposeUiTest(ancho, 800, density = Density(1f), semanticsOwnerListener = null, coroutineDispatcher = StandardTestDispatcher()).runTest(prueba)
 
     private fun ComposeUiTest.f3(): Boolean = runOnIdle { AtajosDeTeclado.atender(Key.F3) }.also { waitForIdle() }
 
@@ -394,5 +395,36 @@ class TecladoEnLaCapaDeArribaTest {
         clic("Cobrar")
         f3NoHaceNada("cobro")
         tecladoSoloEn(cobro, "cobro sobre «Buscar»")
+    }
+
+    // MARK: - F3 en la ventana angosta, con el carrito a toda la pantalla (hz:f240839f:D8)
+
+    @Test fun `en la ventana angosta F3 cierra el carrito y abre Buscar listo para escribir`() = comoEnLaVentana(ancho = 500) {
+        cobrar(ancho = 500)
+        clic("Ver carrito")
+        assertEquals(1, nodos(panel("Carrito")).size)
+        assertTrue(f3())
+        assertEquals(0, nodos(hasTestTag("panel-encima")).size, "el carrito sigue tapando «Buscar»")
+        onNode(hasSetTextAction() and isFocused()).performTextInput("fla"); waitForIdle()
+        assertEquals("fla", carrito.searchQuery.value)
+    }
+
+    @Test fun `en la ventana angosta, con algo encima del carrito F3 no hace nada`() = comoEnLaVentana(ancho = 500) {
+        cobrar(ancho = 500)
+        fun nada(encima: String) {
+            assertFalse(f3(), "$encima: F3 llegó a la venta de atrás")
+            assertEquals(0, nodos(hasText("Buscar productos...")).size, "$encima: se abrió «Buscar»")
+        }
+        clic("Ver carrito")
+        abrirDetalle()
+        nada("detalle")
+        cerrar(detalle)
+        clic("Agregar descuento")
+        nada("hoja de descuento")
+        cerrar(isDialog())
+        clic("Ver carrito") // «Agregar descuento» lo cierra antes de abrir su hoja
+        clic("Cobrar")
+        assertEquals(1, nodos(cobro).size)
+        nada("cobro")
     }
 }

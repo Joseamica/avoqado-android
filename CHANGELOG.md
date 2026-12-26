@@ -3,6 +3,9 @@
 ## [Unreleased]
 
 ### Fixed
+- **Esc cierra «Buscar» en Mesas, y F3 funciona con el carrito abierto en la ventana angosta (WINDOWS, hz:f240839f:D8).** En Mesas, Esc no hacía nada:
+  ahora cierra «Buscar» como la flecha «←» y se queda en la mesa; con el cobro o una hoja encima, no toca «Buscar». Con la ventana angosta, F3 abría
+  «Buscar» detrás del carrito y parecía que no servía: ahora cierra el carrito, como F12. iOS: no aplica (son teclas de la PC).
 - **La caja ya no se bloquea mientras se usa la cuenta de «Usar puntos» (ANDROID y WINDOWS, hz:f240839f:D6).** Esa cuenta es otra ventana y lo que se
   tocaba ahí no llegaba al reloj del bloqueo: con el bloqueo a 1 minuto, salía el PIN a media venta. Ahora tocar, deslizar o teclear en ella cuenta
   como usar la caja; si nadie la toca, la caja se bloquea a su hora. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
